@@ -870,8 +870,13 @@ static void flush_focus_loss_text(_GLFWwindow *window);
     // With the default macOS keybindings, pressing certain key combinations
     // (e.g. Ctrl+/, Ctrl+Cmd+Down/Left/Right) will produce a beep sound.
     debug_input("\n\tTextInputCtx: doCommandBySelector: (%s)\n", [NSStringFromSelector(selector) UTF8String]);
-    if (selector == @selector(cancelOperation:) || selector == @selector(startDictation:)) {
+    if (selector == @selector(cancelOperation:)) {
         [self.client doCommandBySelector:selector];
+        return;
+    }
+    if (selector == @selector(startDictation:)) {
+        // Preserve the nil sender used when forwarding input-context commands.
+        [(id)self.client performSelector:selector withObject:nil];
         return;
     }
     if (forward_dictation_selector_to_app(selector, nil)) return;
@@ -917,7 +922,8 @@ static void flush_focus_loss_text(_GLFWwindow *window);
     NSRect markedRect;
     bool marked_text_cleared_by_insert;
     bool committing_marked_text, marked_text_committed_by_ime;
-    bool ime_session_cancelled;
+    monotonic_t ignore_ime_until;
+    bool handling_ime_escape, ime_committed_on_escape;
     NSString *focus_loss_text;
     bool focus_loss_text_sent;
     int in_key_handler;
@@ -987,7 +993,6 @@ static void flush_focus_loss_text(_GLFWwindow *window);
 }
 
 - (void)removeGLFWWindow {
-    ime_session_cancelled = true;
     [self clearFocusLossText];
     window = NULL;
 }
@@ -1228,6 +1233,24 @@ is_ascii_control_char(char x) {
     return x == 0 || (1 <= x && x <= 31) || x == 127;
 }
 
+- (void)ignoreCancelledIMEText {
+    ignore_ime_until = monotonic() + s_to_monotonic_t(2);
+    [self clearFocusLossText];
+    debug_input("Ignoring delayed IME results for two seconds after cancellation\n");
+}
+
+- (void)interpretIMEKeyEvent:(NSEvent *)event wasComposing:(bool)was_composing {
+    const bool previous_escape = handling_ime_escape, previous_commit = ime_committed_on_escape;
+    handling_ime_escape = [event keyCode] == 0x35 /* escape */ && was_composing;
+    ime_committed_on_escape = false;
+    [self interpretKeyEvents:@[ event ]];
+    // Let keyboard IMEs apply their own Escape behavior first: conversion can
+    // revert to a reading or commit a partially composed character.
+    if (handling_ime_escape && ![self hasMarkedText] && !ime_committed_on_escape && window) [self ignoreCancelledIMEText];
+    handling_ime_escape = previous_escape;
+    ime_committed_on_escape |= previous_commit;
+}
+
 - (void)keyDown:(NSEvent *)event {
 #define CLEAR_PRE_EDIT_TEXT                             \
     glfw_keyevent.text = NULL;                          \
@@ -1240,15 +1263,6 @@ is_ascii_control_char(char x) {
     _glfwInputKeyboard(window, &glfw_keyevent);
 
     const bool previous_has_marked_text = [self hasMarkedText];
-    const unsigned int keycode = [event keyCode];
-    const NSUInteger flags = remap_cocoa_flags([event modifierFlags]);
-    event = event_with_remapped_flags(event, flags);
-    const int mods = translateFlags(flags);
-    const bool cancel_key = keycode == 0x35 /* escape */;
-    if (cancel_key) {
-        [self cancelOperation:nil];
-        if (!window) return;
-    }
     if (input_context && (!input_source_at_last_key_event || ![input_source_at_last_key_event isEqualToString:input_context.selectedKeyboardInputSource])) {
         if (input_source_at_last_key_event) {
             debug_input("Input source changed, clearing pre-edit text and resetting deadkey state\n");
@@ -1262,17 +1276,17 @@ is_ascii_control_char(char x) {
         [self unmarkText];
     }
 
+    const unsigned int keycode = [event keyCode];
+    const NSUInteger flags = remap_cocoa_flags([event modifierFlags]);
+    event = event_with_remapped_flags(event, flags);
+    const int mods = translateFlags(flags);
     const uint32_t key = translateKey(keycode, true);
     const bool process_text =
         !_glfw.ignoreOSKeyboardProcessing && (!window->ns.textInputFilterCallback || window->ns.textInputFilterCallback(key, mods, keycode, flags) != 1);
-    const bool delete_key = keycode == 0x33 /* backspace */ || (keycode == 0x04 /* h */ && mods == GLFW_MOD_CONTROL);
-    if (!cancel_key && !delete_key && process_text && !(GLFW_FKEY_FIRST <= key && key <= GLFW_FKEY_LAST) &&
-        !(mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER | GLFW_MOD_HYPER | GLFW_MOD_META))) {
-        [self beginIMEInput];
-        if (!window) return;
-    }
+    if (process_text && !(GLFW_FKEY_FIRST <= key && key <= GLFW_FKEY_LAST) && !(mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER | GLFW_MOD_HYPER | GLFW_MOD_META)))
+        ignore_ime_until = 0;
     _glfw.ns.text[0] = 0;
-    if (delete_key) [self unmarkText];
+    if (keycode == 0x33 /* backspace */ || keycode == 0x35 /* escape */ || (keycode == 0x04 /* h */ && mods == GLFW_MOD_CONTROL)) [self unmarkText];
     GLFWkeyevent glfw_keyevent = {.key = key, .native_key = keycode, .native_key_id = keycode, .action = GLFW_PRESS, .mods = mods};
     if (!_glfw.ns.unicodeData) {
         // Using the cocoa API for key handling is disabled, as there is no
@@ -1280,7 +1294,7 @@ is_ascii_control_char(char x) {
         // keyboard unicode data is not available.
         if (process_text) {
             // this will call insertText with the text for this event, if any
-            [self interpretKeyEvents:@[ event ]];
+            [self interpretIMEKeyEvent:event wasComposing:previous_has_marked_text];
         }
     } else {
         static UniChar text[256];
@@ -1314,7 +1328,7 @@ is_ascii_control_char(char x) {
         if (process_text) {
             in_key_handler = 1;
             // this will call insertText which will fill up _glfw.ns.text
-            [self interpretKeyEvents:@[ event ]];
+            [self interpretIMEKeyEvent:event wasComposing:previous_has_marked_text];
             in_key_handler = 0;
         } else {
             window->ns.deadKeyState = 0;
@@ -1411,11 +1425,6 @@ is_modifier_pressed(NSUInteger flags, NSUInteger target_mask, NSUInteger other_m
         safe_name_for_keycode(keycode),
         key,
         format_mods(mods));
-    if (action == GLFW_PRESS && process_text && (key == GLFW_FKEY_LEFT_ALT || key == GLFW_FKEY_RIGHT_ALT) &&
-        !(mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER | GLFW_MOD_HYPER | GLFW_MOD_META))) {
-        [self beginIMEInput];
-        if (!window) return;
-    }
     marked_text_cleared_by_insert = false;
     if (process_text && input_context) {
         // this will call insertText which will fill up _glfw.ns.text
@@ -2085,12 +2094,14 @@ glfwCocoaPreserveDroppedFilePromises(GLFWwindow *w) {
 }
 
 - (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
+    if (!window) return;
     if (committing_marked_text) return;
-    if (ime_session_cancelled) {
+    if (!in_key_handler && !handling_ime_escape && monotonic() < ignore_ime_until) {
         debug_input("Ignoring pre-edit text from a cancelled IME session\n");
         return;
     }
     const char *s = polymorphic_string_as_utf8(string);
+    if (in_key_handler && string && s[0]) ignore_ime_until = 0;
     debug_input(
         "\n\tsetMarkedText: %s selectedRange: (%lu, %lu) replacementRange: (%lu, %lu)\n",
         s,
@@ -2174,7 +2185,7 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
     [self clearFocusLossText];
     [input_context discardMarkedText];
     committing_marked_text = false;
-    if (!window || marked_text_committed_by_ime || ime_session_cancelled) return;
+    if (!window || marked_text_committed_by_ime || monotonic() < ignore_ime_until) return;
     // Other input methods may deliver their final result asynchronously, so
     // wait briefly for it before committing the pre-edit text.
     debug_input("Waiting for IME result before committing pre-edit text on focus loss: %s\n", [text UTF8String]);
@@ -2211,12 +2222,6 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
     [self clearFocusLossText];
 }
 
-- (void)beginIMEInput {
-    if (!window) return;
-    if (ime_session_cancelled) debug_input("Starting a fresh IME session after cancellation\n");
-    ime_session_cancelled = false;
-}
-
 - (void)updateIMEStateFor:(GLFWIMEUpdateType)which focused:(bool)focused {
     if (which == GLFW_IME_UPDATE_FOCUS && !focused && [self hasMarkedText] && window) {
         if (!_glfwPlatformWindowFocused(window)) {
@@ -2226,6 +2231,8 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
         } else {
             // Focus moved to another kitty window or the window is being
             // closed, cancel the composition
+            // Ignore late callbacks from the composition cancelled by this
+            // internal focus change, using the same short grace period.
             [self cancelOperation:nil];
         }
     }
@@ -2288,7 +2295,8 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
 }
 
 - (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
-    if (ime_session_cancelled) {
+    if (!window) return;
+    if (!in_key_handler && !handling_ime_escape && monotonic() < ignore_ime_until) {
         debug_input("Ignoring final text from a cancelled IME session\n");
         return;
     }
@@ -2297,6 +2305,8 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
         return;
     }
     const char *utf8 = polymorphic_string_as_utf8(string);
+    if (handling_ime_escape && !is_ascii_control_char(utf8[0])) ime_committed_on_escape = true;
+    if (in_key_handler && !is_ascii_control_char(utf8[0])) ignore_ime_until = 0;
     debug_input("\n\tinsertText: %s replacementRange: (%lu, %lu)\n", utf8, replacementRange.location, replacementRange.length);
     if (focus_loss_text && !in_key_handler && !committing_marked_text) {
         // The input method delivered its result after the OS window lost focus
@@ -2361,18 +2371,18 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
         [self cancelOperation:nil];
         return;
     }
-    if (selector == @selector(startDictation:)) { [self beginIMEInput]; }
+    if (selector == @selector(startDictation:)) ignore_ime_until = 0;
     if (forward_dictation_selector_to_app(selector, self)) return;
 }
 
 - (void)cancelOperation:(id)sender {
     (void)sender;
+    // During Escape handling the IME owns the conversion. Decide whether it
+    // ended only after interpretKeyEvents: has returned.
+    if (handling_ime_escape) return;
     const bool had_marked_text = [self hasMarkedText];
-    // Input methods can deliver more preedit and a final result after Escape.
-    // Accept callbacks again only after a fresh input action starts a session.
-    debug_input("Cancelling IME session\n");
-    ime_session_cancelled = true;
-    [self clearFocusLossText];
+    if (!had_marked_text && !focus_loss_text && !committing_marked_text) return;
+    [self ignoreCancelledIMEText];
     [self unmarkText];
     if (had_marked_text && window && (!in_key_handler || in_key_handler == 2)) {
         GLFWkeyevent event = {.ime_state = GLFW_IME_PREEDIT_CHANGED};
@@ -2383,7 +2393,7 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
 }
 
 - (void)startDictation:(id)sender {
-    [self beginIMEInput];
+    ignore_ime_until = 0;
     forward_dictation_selector_to_app(_cmd, sender);
 }
 
