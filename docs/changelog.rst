@@ -374,6 +374,9 @@ Detailed list of changes
   directory of a different process sometimes being used for new windows
   (:pull:`11005`)
 
+- macOS: Fix cancelled dictation text reappearing shortly after pressing
+  Escape (:pull:`10860`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -450,9 +453,6 @@ Detailed list of changes
 
 0.51.0 [2026-11-18]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-- macOS: Ignore delayed IME and dictation results after composition is
-  explicitly cancelled, allowing fresh typing or dictation to start normally
 
 - Allow docking kitty windows to an edge of the OS window, below the tab bar,
   with :code:`launch --type=os-window-dock`. The dock is shown in every tab of
