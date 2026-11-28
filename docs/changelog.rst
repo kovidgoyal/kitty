@@ -131,7 +131,9 @@ Detailed list of changes
   GNOME do, remembers choices and can be used as a replacement for
   :program:`xdg-open`. The :doc:`desktop-ui kitten </kittens/desktop-ui>`
   uses it to implement the AppChooser portal, used by programs such as
-  Flatpaks to choose the application to open files and links with
+  Flatpaks to choose the application to open files and links with. SVG icons
+  are drawn as vector graphics using the :ref:`glyph protocol
+  <glyph_protocol>`, without needing external programs to render them
 
 - A new escape code to allow programs to request :ref:`XDG activation tokens
   <activation_tokens>`, so that programs they launch can get keyboard focus on

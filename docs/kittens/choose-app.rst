@@ -28,9 +28,14 @@ keywords and the names of their programs. You can also use the arrow keys or
 the mouse to select an application. Use :option:`--ask <kitty +kitten choose_app --ask>`
 to always be asked, like the :guilabel:`Open with` menu of file managers.
 
-.. note:: Application icons are displayed using the :doc:`graphics protocol
-   </graphics-protocol>`. To display icons in the SVG format, used by most
-   icon themes, either :program:`rsvg-convert` from `librsvg
+.. note:: Application icons in the SVG format, used by most icon themes, are
+   drawn by the terminal as vector graphics, using the :ref:`glyph protocol
+   <glyph_protocol>`, so they are sharp at any size. Other icons, and SVG icons
+   that use features the glyph protocol cannot represent, such as filters,
+   masks and text, are displayed using the :doc:`graphics protocol
+   </graphics-protocol>`. To display such SVG icons, and all SVG icons in
+   terminals that do not support the glyph protocol, either
+   :program:`rsvg-convert` from `librsvg
    <https://gitlab.gnome.org/GNOME/librsvg>`__ or `ImageMagick
    <https://imagemagick.org>`__ must be installed. Rendered icons are cached
    in the kitty cache directory. The icon theme configured for your desktop is

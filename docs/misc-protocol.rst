@@ -688,6 +688,8 @@ The status is shown in the tab bar via the :code:`tab.program_status` field of
 :code:`on_program_status_change`.
 
 
+.. _glyph_protocol:
+
 Glyphs registered by programs
 ---------------------------------
 

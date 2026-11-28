@@ -232,6 +232,12 @@ func (h *Handler) on_escape_code(etype loop.EscapeCodeType, payload []byte) erro
 		if gc := graphics.GraphicsCommandFromAPC(payload); gc != nil && h.icon_display.HandleGraphicsCommand(gc) {
 			return h.draw_screen()
 		}
+		if handled, redraw := h.icon_display.HandleGlyphReply(payload); handled {
+			if redraw {
+				return h.draw_screen()
+			}
+			return nil
+		}
 	}
 	return nil
 }
@@ -784,7 +790,7 @@ func (h *Handler) draw_tile_line(it *item, idx, x, y, k, row int, with_placehold
 	}
 	if ik := k - 1; ik >= 0 && ik < t.icon_rows {
 		if with_placeholder {
-			h.draw_placeholder_line(it, x, y, ik)
+			h.draw_scaled_icon_line(it, x, y, ik)
 		} else if ik == 0 || row == 0 {
 			// The icon is placed from its first line, the terminal clips it
 			// to the grid and reveals the rest as it is scrolled. When its
@@ -808,12 +814,50 @@ func (h *Handler) draw_tile_line(it *item, idx, x, y, k, row int, with_placehold
 	}
 }
 
-// icon_for returns the icon of the item, if it is loaded and the terminal can display it
-func (h *Handler) icon_for(it *item) (icon_info, bool) {
+type icon_kind int
+
+const (
+	// The item has no icon or it is not yet available, a placeholder is drawn
+	no_icon icon_kind = iota
+	// The icon is drawn as an image with the graphics protocol
+	image_icon
+	// The icon is drawn as a vector glyph with the glyph protocol, as scaled
+	// text like placeholders
+	glyph_icon
+)
+
+// icon_for returns the icon of the item and how it is drawn
+func (h *Handler) icon_for(it *item) (icon_info, icon_kind) {
 	if !h.icon_display.CanDisplay() || it.entry.Icon == "" {
-		return icon_info{}, false
+		return icon_info{}, no_icon
 	}
-	return h.icon_loader.get(it.entry.Icon)
+	ii, found := h.icon_loader.get(it.entry.Icon)
+	switch {
+	case !found:
+		return ii, no_icon
+	case h.icon_display.CanDisplayGlyph(ii) && h.glyph_width() > 0:
+		return ii, glyph_icon
+	case ii.path != "":
+		return ii, image_icon
+	case ii.glyph != nil:
+		// The glyph cannot be displayed, render the icon as a PNG instead
+		h.icon_loader.request_png(it.entry.Icon, h.icon_renderer, func() { h.lp.WakeupMainThread() })
+	}
+	return ii, no_icon
+}
+
+// glyph_width returns the width in cells at normal size of icons drawn as
+// glyphs, scaled to the height of the box of the icon. It is chosen to make
+// the box at least as wide as it is high, so that square icons fill its
+// height, as icons drawn as images do. Returns zero if the box is too narrow.
+func (h *Handler) glyph_width() int {
+	t := h.tiles
+	cw, ch := max(1, int(h.screen_size.CellWidth)), max(1, int(h.screen_size.CellHeight))
+	w := max(1, (ch+cw-1)/cw)
+	if t.icon_rows < 1 || t.icon_rows > t.content_width {
+		return 0
+	}
+	return min(w, t.content_width/t.icon_rows, 7)
 }
 
 // draw_icon draws the icon of the item, in the box of the icon, whose top
@@ -821,8 +865,8 @@ func (h *Handler) icon_for(it *item) (icon_info, bool) {
 // skip_rows rows of the box not being drawn
 func (h *Handler) draw_icon(it *item, idx, x, box_y, skip_rows int) {
 	t := h.tiles
-	ii, found := h.icon_for(it)
-	if !found {
+	ii, kind := h.icon_for(it)
+	if kind != image_icon {
 		return
 	}
 	if err := h.icon_display.Place(h.lp, ii, uint32(idx+1), x+1, box_y, t.content_width, t.icon_rows, skip_rows, h.screen_size); err != nil && h.paint_err == nil {
@@ -830,11 +874,24 @@ func (h *Handler) draw_icon(it *item, idx, x, box_y, skip_rows int) {
 	}
 }
 
-// placeholder_layout returns the text of the placeholder for an application
-// without an icon, the first letter of its name, drawn in the box of the
-// icon of the tile whose left edge is the zero based column x, scaled to
-// the height of the box, its width in cells at normal size and the zero
-// based column of its left edge. ok is false when it does not fit.
+// scaled_icon_layout returns the text drawn in the box of the icon of the
+// tile whose left edge is the zero based column x, scaled to the height of
+// the box: the glyph of the icon of the item or for an application without
+// an icon, a placeholder, the first letter of its name. Also returns its
+// width in cells at normal size and the zero based column of its left edge.
+// ok is false when it does not fit.
+func (h *Handler) scaled_icon_layout(it *item, x int) (glyph string, width, left int, is_placeholder, ok bool) {
+	t := h.tiles
+	if ii, kind := h.icon_for(it); kind == glyph_icon {
+		width = h.glyph_width()
+		return string(h.icon_display.GlyphCodepoint(h.lp, ii)), width, x + 1 + (t.content_width-t.icon_rows*width)/2, false, true
+	}
+	glyph, width, left, ok = h.placeholder_layout(it, x)
+	return glyph, width, left, true, ok
+}
+
+// placeholder_layout returns the layout of the placeholder for an
+// application without an icon, see scaled_icon_layout()
 func (h *Handler) placeholder_layout(it *item, x int) (glyph string, width, left int, ok bool) {
 	t := h.tiles
 	if glyph = placeholder_text(it); glyph == command_placeholder {
@@ -847,16 +904,16 @@ func (h *Handler) placeholder_layout(it *item, x int) (glyph string, width, left
 	return glyph, width, x + 1 + (t.content_width-t.icon_rows*width)/2, true
 }
 
-// draw_placeholder_line draws line ik of the placeholder of the item in the
-// tile whose left edge is the zero based column x, in the zero based row y
-// of the screen. Each line is drawn separately, as part of the scaled
-// placeholder, so that it can be partially displayed, as the grid is
+// draw_scaled_icon_line draws line ik of the glyph or placeholder of the
+// item in the tile whose left edge is the zero based column x, in the zero
+// based row y of the screen. Each line is drawn separately, as part of the
+// scaled text, so that it can be partially displayed, as the grid is
 // scrolled. Terminals that cannot draw parts of characters draw it only when
 // it is entirely in the grid.
-func (h *Handler) draw_placeholder_line(it *item, x, y, ik int) {
+func (h *Handler) draw_scaled_icon_line(it *item, x, y, ik int) {
 	lp := h.lp
 	t := h.tiles
-	glyph, width, left, ok := h.placeholder_layout(it, x)
+	glyph, width, left, is_placeholder, ok := h.scaled_icon_layout(it, x)
 	if !ok {
 		return
 	}
@@ -870,6 +927,11 @@ func (h *Handler) draw_placeholder_line(it *item, x, y, ik int) {
 		}
 	}
 	lp.MoveCursorTo(left+1, y+1)
+	if !is_placeholder {
+		// Glyphs that use the foreground color are drawn in the default one
+		lp.DrawSizedText(glyph, spec)
+		return
+	}
 	pre, post, _ := strings.Cut(h.styled(dim_style, " "), " ")
 	lp.QueueWriteString(pre)
 	lp.DrawSizedText(glyph, spec)
@@ -877,8 +939,8 @@ func (h *Handler) draw_placeholder_line(it *item, x, y, ik int) {
 }
 
 // placeholder_columns returns the zero based columns [start, end) of the
-// parts of placeholders drawn in the specified line of the specified row of
-// the grid, those of the tiles whose with_placeholder is true
+// parts of placeholders and glyphs drawn in the specified line of the
+// specified row of the grid, those of the tiles whose with_placeholder is true
 func (h *Handler) placeholder_columns(gr grid_row, k int, with_placeholder []bool) (ans [][2]int) {
 	t := h.tiles
 	if !h.text_parts.Supported || k < 1 || k > t.icon_rows {
@@ -886,7 +948,7 @@ func (h *Handler) placeholder_columns(gr grid_row, k int, with_placeholder []boo
 	}
 	for c, idx := range gr.items {
 		if with_placeholder[c] {
-			if _, width, left, ok := h.placeholder_layout(h.matches[idx], h.grid_left+c*t.width()); ok {
+			if _, width, left, _, ok := h.scaled_icon_layout(h.matches[idx], h.grid_left+c*t.width()); ok {
 				ans = append(ans, [2]int{left, left + t.icon_rows*width})
 			}
 		}
@@ -919,12 +981,13 @@ func (h *Handler) paint_grid_line(row, line int) {
 		return
 	}
 	gr := h.rows[r]
+	// Whether the icon is drawn as scaled text, a glyph or a placeholder
 	with_placeholder := make([]bool, len(gr.items))
 	for c, idx := range gr.items {
-		_, found := h.icon_for(h.matches[idx])
-		with_placeholder[c] = !found
+		_, kind := h.icon_for(h.matches[idx])
+		with_placeholder[c] = kind != image_icon
 	}
-	// Erase the row, except for the cells of the parts of placeholders, as
+	// Erase the row, except for the cells of the parts of scaled text, as
 	// erasing them would erase the whole placeholder, including its parts in
 	// the rows above and below. They are drawn over, which replaces them in
 	// place when they are unchanged.

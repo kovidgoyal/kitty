@@ -10,7 +10,7 @@ import (
 
 // Applications without an icon are shown with a placeholder: the first
 // letter of their name, or a terminal icon for custom commands, drawn scaled
-// with the text sizing protocol, see draw_placeholder_line().
+// with the text sizing protocol, see draw_scaled_icon_line().
 
 // The text used for custom commands and names whose first letter is not a
 // single cell wide

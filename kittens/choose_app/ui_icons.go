@@ -8,11 +8,13 @@ import (
 	_ "image/png"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 
 	"github.com/kovidgoyal/kitty/tools/tui"
+	"github.com/kovidgoyal/kitty/tools/tui/glyphs"
 	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -21,11 +23,23 @@ import (
 
 var _ = fmt.Print
 
-// A rendered icon ready for display
+// An icon ready for display, as a vector glyph drawn with the glyph protocol
+// or a PNG file drawn with the graphics protocol, or both
 type icon_info struct {
-	// The path to the rendered icon, a PNG file
+	// The path to the rendered icon, a PNG file, empty if not rendered
 	path          string
 	width, height int
+	// The icon converted for the glyph protocol, nil if it could not be
+	glyph *glyphs.Glyph
+	// The icon file
+	source string
+	// Whether rendering a PNG for an icon with a glyph was requested
+	png_requested bool
+}
+
+func is_svg(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".svg" || ext == ".svgz"
 }
 
 // icon_loader finds and renders icons in the background
@@ -96,11 +110,25 @@ func (l *icon_loader) load(dirs *XDGDirs, renderer *IconRenderer, theme_for func
 		for range max(1, runtime.NumCPU()) {
 			wg.Go(func() {
 				for name := range jobs {
-					rendered, err := renderer.Render(paths[name], px)
+					src := paths[name]
 					var ii icon_info
-					if err == nil {
-						ii, err = read_icon_info(rendered)
+					var err error
+					// SVG icons are converted to vector glyphs when possible,
+					// rendered by the terminal at any size. A PNG is rendered
+					// only if the terminal cannot display the glyph, see
+					// request_png().
+					if is_svg(src) {
+						if g, gerr := glyphs.FromSVGFile(src); gerr == nil {
+							ii.glyph = g
+						}
 					}
+					if ii.glyph == nil {
+						var rendered string
+						if rendered, err = renderer.Render(src, px); err == nil {
+							ii, err = read_icon_info(rendered)
+						}
+					}
+					ii.source = src
 					l.mutex.Lock()
 					if l.epoch != epoch {
 						// the icons have since been reloaded
@@ -123,6 +151,41 @@ func (l *icon_loader) load(dirs *XDGDirs, renderer *IconRenderer, theme_for func
 	}()
 }
 
+// request_png renders a PNG for an icon that has only a glyph, in the
+// background, calling wakeup when it is available
+func (l *icon_loader) request_png(name string, renderer *IconRenderer, wakeup func()) {
+	l.mutex.Lock()
+	ii, found := l.icons[name]
+	if !found || ii.path != "" || ii.png_requested {
+		l.mutex.Unlock()
+		return
+	}
+	ii.png_requested = true
+	l.icons[name] = ii
+	epoch, px := l.epoch, l.px
+	l.mutex.Unlock()
+	go func() {
+		rendered, err := renderer.Render(ii.source, px)
+		var png icon_info
+		if err == nil {
+			png, err = read_icon_info(rendered)
+		}
+		l.mutex.Lock()
+		defer l.mutex.Unlock()
+		if l.epoch != epoch {
+			return
+		}
+		if err != nil {
+			l.errors = append(l.errors, fmt.Errorf("failed to render the icon %s with error: %w", ii.source, err))
+			return
+		}
+		cur := l.icons[name]
+		cur.path, cur.width, cur.height = png.path, png.width, png.height
+		l.icons[name] = cur
+		wakeup()
+	}()
+}
+
 func read_icon_info(path string) (ans icon_info, err error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -142,6 +205,17 @@ func read_icon_info(path string) (ans icon_info, err error) {
 // icon_display handles transmitting icons to the terminal and placing them
 type icon_display struct {
 	running_in_tmux bool
+	// Whether the terminal supports the glyph protocol, known when
+	// detection_done is true, as the reply to the query for it is received
+	// before the reply to the graphics protocol query
+	glyphs_supported bool
+	// The codepoints of registered glyphs, by the path of their icon
+	glyph_codepoints map[string]rune
+	glyph_sources    map[rune]string
+	next_codepoint   rune
+	// Icons whose glyphs the terminal failed to register
+	glyph_failed *utils.Set[string]
+
 	// Whether the terminal has responded to the graphics protocol query,
 	// if it never does, it does not support the protocol
 	detection_done  bool
@@ -175,6 +249,8 @@ func (d *icon_display) Initialize(lp *loop.Loop) {
 	d.next_id = 1 + uint32(rand.Int32N(1<<24))<<6
 	d.transmitted = map[string]uint32{}
 	d.placed, d.placing = utils.NewSet[placement_key](), utils.NewSet[placement_key]()
+	d.glyph_codepoints, d.glyph_sources, d.next_codepoint = map[string]rune{}, map[rune]string{}, glyphs.FirstCodepoint
+	d.glyph_failed = utils.NewSet[string]()
 	if tui.TmuxSocketAddress() != "" && tui.TmuxAllowPassthrough() == nil {
 		// Transmission by file cannot be detected through tmux
 		d.running_in_tmux, d.detection_done = true, true
@@ -193,6 +269,9 @@ func (d *icon_display) Initialize(lp *loop.Loop) {
 	}
 	d.detection_id = d.next_id
 	d.next_id++
+	// Sent before the graphics protocol query, so that its reply, if any,
+	// is received before the reply to that query
+	lp.QueueWriteString(glyphs.SupportQuery)
 	gc := d.new_command()
 	gc.SetTransmission(graphics.GRT_transmission_tempfile).SetAction(graphics.GRT_action_query).SetImageId(d.detection_id).SetDataWidth(1).SetDataHeight(1).SetFormat(graphics.GRT_format_rgb)
 	_ = gc.WriteWithPayloadToLoop(lp, []byte(tf.Name()))
@@ -209,6 +288,63 @@ func (d *icon_display) HandleGraphicsCommand(gc *graphics.GraphicsCommand) bool 
 	return false
 }
 
+// HandleGlyphReply processes replies to glyph protocol commands, returning
+// whether the payload was such a reply and whether a redraw is needed
+func (d *icon_display) HandleGlyphReply(payload []byte) (handled, redraw bool) {
+	if is_reply, vg := glyphs.ParseSupportReply(payload); is_reply {
+		if !d.detection_done {
+			d.glyphs_supported = vg
+		}
+		return true, false
+	}
+	r, ok := glyphs.ParseReply(payload)
+	if !ok {
+		return false, false
+	}
+	if r.Verb == 'r' && !r.OK {
+		// The icon is displayed as a PNG instead
+		if src, found := d.glyph_sources[r.Codepoint]; found {
+			d.glyph_failed.Add(src)
+			delete(d.glyph_codepoints, src)
+			delete(d.glyph_sources, r.Codepoint)
+			return true, true
+		}
+	}
+	return true, false
+}
+
+// CanDisplayGlyph returns whether the icon can be displayed as a glyph
+func (d *icon_display) CanDisplayGlyph(ii icon_info) bool {
+	return ii.glyph != nil && d.glyphs_supported && !d.running_in_tmux && !d.glyph_failed.Has(ii.source)
+}
+
+// GlyphCodepoint returns the codepoint for the glyph of the icon,
+// registering it if needed. Codepoints are reused once all of them are used,
+// which does not affect icons already drawn, as the terminal binds glyphs to
+// text when it is drawn.
+func (d *icon_display) GlyphCodepoint(lp *loop.Loop, ii icon_info) rune {
+	if cp, found := d.glyph_codepoints[ii.source]; found {
+		return cp
+	}
+	cp := d.next_codepoint
+	if d.next_codepoint++; d.next_codepoint > glyphs.LastCodepoint {
+		d.next_codepoint = glyphs.FirstCodepoint
+	}
+	if old, found := d.glyph_sources[cp]; found {
+		delete(d.glyph_codepoints, old)
+	}
+	d.glyph_codepoints[ii.source], d.glyph_sources[cp] = cp, ii.source
+	lp.QueueWriteString(ii.glyph.RegisterCommand(cp))
+	return cp
+}
+
+func (d *icon_display) clear_glyphs(lp *loop.Loop) {
+	for cp := range d.glyph_sources {
+		lp.QueueWriteString(glyphs.ClearCommand(cp))
+	}
+	d.glyph_codepoints, d.glyph_sources = map[string]rune{}, map[rune]string{}
+}
+
 func (d *icon_display) CanDisplay() bool { return d.detection_done }
 
 func (d *icon_display) Cleanup() {
@@ -217,8 +353,9 @@ func (d *icon_display) Cleanup() {
 	}
 }
 
-// Finalize frees all transmitted images from the terminal
+// Finalize frees all transmitted images and registered glyphs from the terminal
 func (d *icon_display) Finalize(lp *loop.Loop) {
+	d.clear_glyphs(lp)
 	for _, id := range d.transmitted {
 		_ = d.new_command().SetAction(graphics.GRT_action_delete).SetDelete(graphics.GRT_free_by_id).SetImageId(id).SetQuiet(graphics.GRT_quiet_silent).WriteWithPayloadToLoop(lp, nil)
 	}
