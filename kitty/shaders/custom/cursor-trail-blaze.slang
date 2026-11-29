@@ -131,5 +131,8 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // Fade: effect is weakest toward the previous cursor end.
     newColor = lerp(color, newColor, 1.0 - alphaModifier);
     // Restore original pixels inside the cursor rectangle.
-    return lerp(newColor, color, step(sdfCursor, 0.0));
+    float4 ans = lerp(newColor, color, step(sdfCursor, 0.0));
+    // Floating windows over the active window hide its cursor and so its trail too
+    if (any(ans != color) && t.windows.covers_active_window(t.pos)) return color;
+    return ans;
 }

@@ -143,6 +143,8 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // Never paint over the cursor itself, so that it renders cleanly on top.
     coverage *= 1.0 - rect_coverage(p, cursor_lo, cursor_hi);
     if (coverage <= 0.0) return color;
+    // Floating windows over the active window hide its cursor and so its trail too
+    if (t.windows.covers_active_window(t.pos)) return color;
 
     return float4(lerp(color.rgb, d.cursor_trail_color.rgb, saturate(opacity * coverage)), color.a);
 }

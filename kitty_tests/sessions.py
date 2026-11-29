@@ -169,7 +169,7 @@ class TestSessions(BaseTest):
             matches_query = Window.matches_query
 
         class Group(list[SessionWindow]):
-            docks = ()
+            docks = floats = ()
 
             def __init__(self, window: SessionWindow) -> None:
                 super().__init__([window])
@@ -203,11 +203,16 @@ class TestSessions(BaseTest):
             os_window_dock = windows[3]
             groups = [Group(w) for w in windows[:3]]
             tab.windows = SimpleNamespace(
-                active_group=groups[1], groups=groups, tab_docks=(), dock_owner=lambda g: None, is_in_os_window_dock=lambda w: w is os_window_dock
+                active_group=groups[1],
+                groups=groups,
+                tab_docks=(),
+                tab_floats=(),
+                dock_owner=lambda g: None,
+                is_in_os_window_scope=lambda w: w is os_window_dock,
             )
             tab.active_window = windows[1]
             tab.serialize_state_as_session = partial(Tab.serialize_state_as_session, cast(Tab, tab))
-            tm = SimpleNamespace(tabs=[tab], active_tab=tab, wm_class='', wm_name='', os_window_docks=())
+            tm = SimpleNamespace(tabs=[tab], active_tab=tab, wm_class='', wm_name='', os_window_docks=(), os_window_floats=())
             tm.serialize_state_as_session = partial(TabManager.serialize_state_as_session, cast(TabManager, tm))
             boss = SessionBoss(
                 active_tab=tab,
@@ -269,7 +274,7 @@ class TestSessions(BaseTest):
         save_opts.save_only = True
 
         class Group(list[SimpleNamespace]):
-            docks = ()
+            docks = floats = ()
 
             def __init__(self, window: SimpleNamespace) -> None:
                 super().__init__([window])
@@ -304,14 +309,14 @@ class TestSessions(BaseTest):
                 (original / name).mkdir(parents=True)
             groups = [make_group(i, original / name) for i, name in enumerate(names, 1)]
             tab = SimpleNamespace(
-                windows=SimpleNamespace(active_group=groups[0], groups=groups, tab_docks=(), dock_owner=lambda g: None),
+                windows=SimpleNamespace(active_group=groups[0], groups=groups, tab_docks=(), tab_floats=(), dock_owner=lambda g: None),
                 enabled_layouts=['tall'],
                 _current_layout_name='tall',
                 name=literal,
                 serialize_layout_state_for_session=dict,
             )
             tab.serialize_state_as_session = partial(Tab.serialize_state_as_session, cast(Tab, tab))
-            tm = SimpleNamespace(tabs=[tab], active_tab=tab, wm_class=literal, wm_name=literal, os_window_docks=())
+            tm = SimpleNamespace(tabs=[tab], active_tab=tab, wm_class=literal, wm_name=literal, os_window_docks=(), os_window_floats=())
             tm.serialize_state_as_session = partial(TabManager.serialize_state_as_session, cast(TabManager, tm))
             boss = SimpleNamespace(os_window_map={1: tm})
             boss.serialize_state_as_session = partial(Boss.serialize_state_as_session, cast(Boss, boss))
@@ -435,11 +440,11 @@ class TestSessions(BaseTest):
                     )
                     for i, cwd in enumerate(cwds)
                 )
-                self.id, self.docks = gid, ()
+                self.id, self.docks, self.floats = gid, (), ()
 
         groups = [Group(1, evil_cwd, evil_cwd), Group(2, '/home')]
         tab = SimpleNamespace(
-            windows=SimpleNamespace(active_group=groups[0], groups=groups, tab_docks=(), dock_owner=lambda g: None),
+            windows=SimpleNamespace(active_group=groups[0], groups=groups, tab_docks=(), tab_floats=(), dock_owner=lambda g: None),
             enabled_layouts=['tall'],
             _current_layout_name='tall',
             name='name' + injected,

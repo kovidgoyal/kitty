@@ -133,6 +133,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float insideCursor = step(d.cursor_trail_edge.x, t.pos.x) * step(t.pos.x, d.cursor_trail_edge.y) * step(d.cursor_trail_edge.w, t.pos.y) *
                          step(t.pos.y, d.cursor_trail_edge.z);
     rgb = lerp(rgb, color.rgb, insideCursor);
-
+    // Floating windows over the active window hide its cursor and so its trail too
+    if (any(rgb != color.rgb) && t.windows.covers_active_window(t.pos)) return color;
     return float4(rgb, color.a);
 }

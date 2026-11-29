@@ -1105,6 +1105,8 @@ prepare_to_render_os_window(
         Window *w = tab->windows + i;
 #define WD w->render_data
         if (w->visible && WD.screen) {
+            // Translucent floating windows must be blended with the windows below them
+            if (w->float_z && w->float_opacity < 1.f) os_window->needs_layers = true;
             screen_check_pause_rendering(WD.screen, now);
             *num_visible_windows += 1;
             if (WD.screen->progress_state != PROGRESS_STATE_UNSET) progress_bar_visible = true;
@@ -1311,28 +1313,65 @@ render_prepared_os_window(
     Tab *tab = os_window->tabs + os_window->active_tab;
     setup_os_window_for_rendering(os_window, tab, NULL, true, now);
     BorderRects *br = &tab->border_rects;
-    draw_borders(br->vao_idx, br->num_border_rects, br->rect_buf, br->is_dirty, active_window_bg, num_visible_windows, all_windows_have_same_bg, os_window);
-    br->is_dirty = false;
+#define BORDER_ARGS active_window_bg, num_visible_windows, all_windows_have_same_bg, os_window
+    draw_borders(br, 0, br->num_base_rects, BORDER_ARGS, NULL);
     if (TD.screen && os_window->num_tabs && !os_window->has_too_few_tabs) draw_cells(&TD, os_window, true, true, false, NULL, NULL, now);
     unsigned int num_of_visible_windows = 0;
     Window *active_window = NULL;
     for (unsigned int i = 0; i < tab->num_windows; i++) {
         if (tab->windows[i].visible) num_of_visible_windows++;
     }
+    // Floating windows come after all other windows, see set_floating_windows(),
+    // they are drawn after the rounded borders of the other windows, each along
+    // with its own borders and blank areas, so that they are on top.
+    // The cursor trail is drawn at the stacking level of the active window: after
+    // all other windows when the active window is not floating, as the trail can
+    // cross other windows, otherwise right after the active floating window. So
+    // floating windows above the active window hide its trail.
+    bool drew_base_rounded_borders = false, drew_cursor_trail = false;
+    const bool active_window_is_floating = tab->active_window < tab->num_windows && tab->windows[tab->active_window].float_z;
     for (unsigned int i = 0; i < tab->num_windows; i++) {
         Window *w = tab->windows + i;
+        unsigned float_rects_start = 0, num_float_rects = 0;
+        if (w->float_z) {
+            if (!drew_base_rounded_borders) {
+                drew_base_rounded_borders = true;
+                draw_rounded_borders(br, 0, br->num_base_rects, BORDER_ARGS, NULL);
+                if (!active_window_is_floating) {
+                    drew_cursor_trail = true;
+                    draw_cursor_trail_if_needed(tab, active_window);
+                }
+            }
+            // The rects of each floating window are contiguous, after the base rects
+            for (unsigned r = br->num_base_rects; r < br->num_border_rects; r++) {
+                if (br->rect_buf[r].owner == w->id) {
+                    float_rects_start = r;
+                    while (r < br->num_border_rects && br->rect_buf[r].owner == w->id) r++;
+                    num_float_rects = r - float_rects_start;
+                    break;
+                }
+            }
+        }
         if (w->visible && WD.screen) {
             bool is_active_window = i == tab->active_window;
             if (is_active_window) active_window = w;
+            // The frame draws the shadow, padding and border of the floating window, around its cells
+            if (num_float_rects) draw_rounded_borders(br, float_rects_start, num_float_rects, BORDER_ARGS, w);
             draw_cells(&WD, os_window, is_active_window, false, num_of_visible_windows == 1, w, NULL, now);
             if (WD.screen->start_visual_bell_at | WD.screen->start_drag_overlay_at) set_maximum_wait(ANIMATION_SAMPLE_WAIT);
             if (progress_bar_is_animating(WD.screen, now)) set_maximum_wait(ANIMATION_SAMPLE_WAIT);
             WindowRenderData *trd = &w->window_title_render_data;
             if (trd->screen && trd->geometry.right > trd->geometry.left && trd->geometry.bottom > trd->geometry.top)
                 draw_cells(trd, os_window, i == tab->active_window, true, false, NULL, w, now);
+            if (is_active_window && w->float_z) {
+                drew_cursor_trail = true;
+                draw_cursor_trail_if_needed(tab, active_window);
+            }
         }
     }
-    draw_rounded_borders(br, active_window_bg, num_visible_windows, all_windows_have_same_bg, os_window);
+    if (!drew_base_rounded_borders) draw_rounded_borders(br, 0, br->num_base_rects, BORDER_ARGS, NULL);
+    if (!drew_cursor_trail) draw_cursor_trail_if_needed(tab, active_window);
+#undef BORDER_ARGS
     setup_os_window_for_rendering(os_window, tab, active_window, false, now);
     if (global_state.thumbnail_callback.os_window == os_window->id) thumbnail_callback(os_window);
     swap_window_buffers(os_window);

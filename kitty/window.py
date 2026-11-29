@@ -938,6 +938,16 @@ class Window:
         self.os_window_id = tab.os_window_id
         self.tabref = weakref.ref(tab)
 
+    def uses_single_window_spacing(self) -> bool:
+        """
+        True if this window uses the single window margin and padding. Floating
+        windows never do, so that their size does not depend on the number of
+        windows in the tab they are in, and OS window floats have the same size
+        in every tab.
+        """
+        tab = self.tabref()
+        return tab is not None and tab.has_single_window_visible() and not tab.windows.is_in_float(self)
+
     def effective_margin(self, edge: EdgeLiteral) -> int:
         q = getattr(self.margin, edge)
         if q is not None:
@@ -947,8 +957,7 @@ class Window:
     def default_margin(self, edge: EdgeLiteral) -> int:
         "The margin from the options, ignoring any margin set for this window specifically"
         opts = get_options()
-        tab = self.tabref()
-        is_single_window = tab is not None and tab.has_single_window_visible()
+        is_single_window = self.uses_single_window_spacing()
         if is_single_window:
             q = getattr(opts.single_window_margin_width, edge)
             if q > -0.1:
@@ -961,8 +970,7 @@ class Window:
         if q is not None:
             return pt_to_px(q, self.os_window_id)
         opts = get_options()
-        tab = self.tabref()
-        is_single_window = tab is not None and tab.has_single_window_visible()
+        is_single_window = self.uses_single_window_spacing()
         if is_single_window:
             q = getattr(opts.single_window_padding_width, edge)
             if q > -0.1:
@@ -1018,12 +1026,12 @@ class Window:
     def effective_session_name(self) -> str:
         """
         The session this window belongs to: the one it was created in, or else the one its tab was created in.
-        OS window docks move between the tabs of their OS window, so they do not belong to the session of a tab.
+        OS window docks and floats move between the tabs of their OS window, so they do not belong to the session of a tab.
         """
         if self.created_in_session_name:
             return self.created_in_session_name
         tab = self.tabref()
-        if tab is None or tab.windows.is_in_os_window_dock(self):
+        if tab is None or tab.windows.is_in_os_window_scope(self):
             return ''
         return tab.created_in_session_name
 
@@ -1114,6 +1122,18 @@ class Window:
                 return self is self_window
             if query == 'overlay_parent':
                 return self_window is not None and self is self_window.overlay_parent
+            if query == 'visible':
+                # Shown on screen: visible in the layout of its tab, which is the active tab of its OS window
+                tab = self.tabref()
+                if tab is None or not self.is_visible_in_layout:
+                    return False
+                tm = tab.tab_manager_ref()
+                return tm is not None and tm.active_tab is tab
+            if query in ('floating', 'hidden'):
+                tab = self.tabref()
+                if tab is None or (group := tab.windows.float_for_window_id(self.id)) is None or group.floating is None:
+                    return False
+                return query == 'floating' or group.floating.hidden
             return False
         if field == 'neighbor':
             t = get_boss().active_tab

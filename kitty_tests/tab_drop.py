@@ -850,7 +850,7 @@ class TestWindowDropTargets(BaseTest):
         if tab is None:
             tab = MagicMock(current_layout=SimpleNamespace(drag_overlay_mode=mode))
             tab.__iter__.side_effect = lambda: iter(windows)
-            tab.windows.group_for_window.side_effect = lambda w: SimpleNamespace(id=w.id, dock=DockSpec() if w.id in docks else None)
+            tab.windows.group_for_window.side_effect = lambda w: SimpleNamespace(id=w.id, dock=DockSpec() if w.id in docks else None, is_attached=w.id in docks)
         tm = SimpleNamespace(
             os_window_id=1,
             active_tab=tab,
@@ -879,7 +879,7 @@ class TestWindowDropTargets(BaseTest):
     def drop_window(self, tm, regions, boss, x, y, window_id):
         with (
             patch('kitty.fast_data_types.viewport_for_window', return_value=regions),
-            patch('kitty.fast_data_types.cell_size_for_window', return_value=(10, 20)),
+            patch('kitty.tabs.cell_size_for_window', return_value=(10, 20)),
             patch('kitty.fast_data_types.set_window_drag_overlay'),
             patch('kitty.tabs.get_options', return_value=SimpleNamespace(window_title_bar='top')),
             patch('kitty.tabs.get_boss', return_value=boss),

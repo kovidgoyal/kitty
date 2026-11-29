@@ -224,6 +224,7 @@ def detach_tab_parse(func: str, rest: str) -> FuncArgsType:
     'toggle_layout',
     'toggle_tab',
     'clear_bell_indicators',
+    'toggle_floating_window',
     'kitty_shell',
     'show_kitty_doc',
     'set_tab_title',

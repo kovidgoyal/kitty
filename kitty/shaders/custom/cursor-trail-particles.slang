@@ -189,6 +189,8 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     }
     coverage *= OPACITY;
     if (coverage <= 0.0) return color;
+    // Floating windows over the active window hide its cursor and so its trail too
+    if (t.windows.covers_active_window(t.pos)) return color;
     float3 pcol = PARTICLE_COLOR.a > 0.0 ? PARTICLE_COLOR.rgb : d.cursor_trail_color.rgb;
     return float4(lerp(color.rgb, pcol, saturate(coverage)), color.a);
 }

@@ -40,10 +40,10 @@ and :option:`kitten @ set-session --match-tab` to select tabs, both can be used 
 The :italic:`SESSION` is the name of a session, :code:`.` for the session of the window this
 command is run in, or :code:`!` to make them belong to no session.
 
-A window is moved along with its overlays and the docks attached to it. If no other window
-in its tab remains in a different session, the tab, along with the docks of the tab, is moved
+A window is moved along with its overlays and the docks and floats attached to it. If no other window
+in its tab remains in a different session, the tab, along with the docks and floats of the tab, is moved
 as well, otherwise the window stays in its tab, which remains in its original session. A tab
-is moved along with all its windows. The docks of the OS Window are never moved.
+is moved along with all its windows. The docks and floats of the OS Window are never moved.
 
 Note that a window of no session belongs to the session of its tab, so a window removed from
 its session that shares its tab with windows of another session will then belong to the

@@ -125,6 +125,17 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- Allow kitty windows to float over another window, the tab or the OS window,
+  with :code:`launch --type=float-window`, :code:`--type=float-tab` and
+  :code:`--type=float-os-window`. Floating windows can be moved and resized
+  with the mouse, the keyboard and the new :ref:`kitten @ set-float-spec
+  <at-set-float-spec>` command, hidden and shown, for instance, as scratch
+  pads, and have their own border styles and drop shadows, see :ref:`floats`
+
+- :doc:`launch <launch>`: The placement of docked windows is now specified
+  with :option:`launch --dock-spec`, the :code:`--dock-edge`,
+  :code:`--dock-size` and :code:`--dock-skip-focus` options are deprecated
+
 - A new :doc:`choose-app kitten </kittens/choose-app>` to choose the
   application used to open files and URLs, from a grid of application icons,
   using a keyboard first interface. It finds applications the same way KDE and

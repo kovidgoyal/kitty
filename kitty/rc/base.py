@@ -108,7 +108,7 @@ The field :code:`neighbor` refers to a neighbor of the active window in the spec
 
 The field :code:`session` matches windows that belong to the specified session.
 A window belongs to the session it was created in or, if it was not created in a session,
-to the session its tab was created in. Windows in OS window docks do not belong to the
+to the session its tab was created in. Windows in OS window docks and floats do not belong to the
 session of their tab.
 Use the expression :code:`^$` to match windows that do not belong to a session and
 :code:`.` to match the currently active session and :code:`~` to match either the currently
@@ -123,14 +123,24 @@ as with the :code:`env` field.
 The field :code:`state` matches on the state of the window. Supported states
 are: :code:`active`, :code:`focused`, :code:`needs_attention`,
 :code:`parent_active`, :code:`parent_focused`, :code:`focused_os_window`,
-:code:`self`, :code:`overlay_parent`.  Active windows are the windows that are
+:code:`self`, :code:`overlay_parent`, :code:`floating`, :code:`hidden`,
+:code:`visible`.  Active windows are the windows that are
 active in their parent tab. There is only one focused window and it is the
 window to which keyboard events are delivered. If no window is focused, the
 last focused window is matched. The value :code:`focused_os_window` matches
 all windows in the currently focused OS window. The value :code:`self` matches
 the window in which the remote control command is run. The value
 :code:`overlay_parent` matches the window that is under the :code:`self`
-window, when the self window is an overlay.
+window, when the self window is an overlay. The value :code:`floating` matches
+:ref:`floating windows <floats>`. The value :code:`hidden` matches floating
+windows that have been explicitly hidden, for example with
+:ac:`toggle_floating_window` or :code:`hidden=yes` in :option:`launch
+--float-spec`. It does *not* match windows that merely happen to not be shown,
+such as windows covered by an overlay, the inactive windows in the
+:doc:`Stack layout </layouts>` or windows in inactive tabs. Use :code:`not
+state:visible` for those. The value :code:`visible` matches windows that are
+currently shown: they are not covered by an overlay, hidden by the layout or
+explicitly hidden, and are in the active tab of their OS window.
 
 Note that you can use the :ref:`kitten @ ls <at-ls>` command to get a list of windows.
 """

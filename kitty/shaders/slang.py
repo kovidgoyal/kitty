@@ -39,6 +39,7 @@ from kitty.fast_data_types import (
     DECORATION,
     DECORATION_MASK,
     DIM,
+    FRAME_PROGRAM,
     GRAPHICS_ALPHA_MASK_PROGRAM,
     GRAPHICS_INDEXED_PROGRAM,
     GRAPHICS_INDEXED_UNSCALED_PROGRAM,
@@ -367,6 +368,7 @@ class LoadShaderPrograms:
             'rounded_rect': ROUNDED_RECT_PROGRAM,
             'border': BORDERS_PROGRAM,
             'padding': PADDING_PROGRAM,
+            'frame': FRAME_PROGRAM,
         }.items():
             vert, frag, metadata = builtin_program(target, name)
             compile_program(prog, (vert,), (frag,), metadata, allow_recompile)

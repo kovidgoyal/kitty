@@ -317,13 +317,16 @@ status bars, file trees or a shell kept next to an editor. Create them with the
 :doc:`launch <launch>` action, for example::
 
     # A one line status bar at the bottom of the tab that never gets keyboard focus
-    map f1 launch --type=tab-dock --dock-edge=bottom --dock-size=1 --dock-skip-focus my-status-bar
+    map f1 launch --type=tab-dock --dock-spec "edge=bottom size=1 focusable=no" my-status-bar
     # A file tree using a quarter of the width of the active window, at its left
-    map f2 launch --type=window-dock --dock-edge=left --dock-size=25% yazi
+    map f2 launch --type=window-dock --dock-spec "edge=left size=25%" yazi
     # A list of projects at the left of every tab in the OS window
-    map f3 launch --type=os-window-dock --dock-edge=left --dock-size=30 my-project-list
+    map f3 launch --type=os-window-dock --dock-spec "edge=left size=30" my-project-list
 
-The size of a dock is a number of rows (for docks at the top or bottom edge) or
+The placement of a dock is controlled by the settings in :option:`launch
+--dock-spec`. The :code:`--dock-edge`, :code:`--dock-size` and
+:code:`--dock-skip-focus` options of earlier versions are deprecated, but
+still work. The :code:`size` of a dock is a number of rows (for docks at the top or bottom edge) or
 columns (for docks at the left or right edge), or with a :code:`%` suffix, a
 percentage of the window, tab or OS window being docked to. When there are several docks
 at an edge, later docks are placed inside earlier ones. When there is not
@@ -347,7 +350,7 @@ aligned with the other windows.
 A :code:`window-dock` belongs to the window it is docked to. It is shown
 whenever that window is shown, moves with it when it is moved to another tab
 and is closed when it is closed. A :code:`tab-dock` is closed when the last
-window in the tab that is not docked is closed.
+window in the tab that is not docked or floating is closed.
 
 An :code:`os-window-dock` is shown in every tab of its OS window, below the tab
 bar, at the same position and size, outside the docks of the tab. It is a
@@ -357,14 +360,129 @@ is closed, and does not keep a tab open. It is listed as part of the active
 tab, for example in the output of :ref:`kitten @ ls <at-ls>`, where the
 :code:`dock` entry of its group in :code:`groups` has a :code:`scope` of
 :code:`os-window`. The :code:`scope` of the other docks is :code:`window` or
-:code:`tab`.
+:code:`tab`. The :code:`spec` of the :code:`dock` entry holds its settings
+in the syntax of :option:`launch --dock-spec`.
 
 Docks can be focused like other windows, by clicking on them, with
 :ac:`neighboring_window` or :ac:`nth_window` with a negative number, unless they
-were created with :option:`launch --dock-skip-focus`. Docks are not part of the
+were created with :code:`focusable=no` in :option:`launch --dock-spec`. Docks are not part of the
 layout, so they are not affected by actions such as :ac:`move_window`,
 :ac:`next_window` or :ac:`layout_action`. Docks are saved in :doc:`sessions
 <sessions>`.
+
+
+.. _floats:
+
+Floating windows
+------------------
+
+.. versionadded:: 1.0.0
+
+A kitty window can *float* over another kitty window, over the tab or over the
+OS window. Floating windows are placed outside the layout, on top of the other
+windows, which are not moved or resized to make room for them. They are useful
+for things like pop-up shells, pickers or scratch pads. Create them with the
+:doc:`launch <launch>` action, for example::
+
+    # A shell floating in the middle of the tab, using half its width and height
+    map f1 launch --type=float-tab
+    # A file picker floating at the top right of the active window
+    map f2 launch --type=float-window --float-spec "anchor=top-right size=40x50%" yazi
+    # A scratch pad with a title bar, shown in every tab of the OS window
+    map f3 launch --type=float-os-window --float-spec "size=80%x80% title-bar=yes"
+
+The placement and appearance of a floating window is controlled by the
+settings in :option:`launch --float-spec`. Its :code:`size` is of the form
+:code:`WIDTHxHEIGHT`, where each of the width and height is a number of cells
+or, with a :code:`%` suffix, a percentage of the window, tab or OS window being
+floated over. It is placed using its :code:`anchor`, such as :code:`center` or
+:code:`top-left`, and then moved by the number of cells given by its
+:code:`offset`. Floating windows are always kept inside the area they float
+over, being moved and made smaller as needed when the area shrinks.
+
+A :code:`float-window` belongs to the window it floats over. It is shown
+whenever that window is shown, moves with it when it is moved to another tab
+and is closed when it is closed. A :code:`float-tab` is closed when the last
+window in the tab that is not docked or floating is closed. A
+:code:`float-os-window` is shown in every tab of its OS window, at the same
+position and size, and is closed when the OS window is closed, like an
+:code:`os-window-dock`. Floating windows are drawn on top of all other
+windows, the ones floating over a window first, then the ones floating over the
+tab and then the ones floating over the OS window, each in the order they were
+created, later ones on top.
+
+Floating windows always have a full border, regardless of
+:opt:`draw_minimal_borders` and :opt:`draw_window_borders_for_single_window`.
+By default, it uses :opt:`window_border_width`, :opt:`window_border_radius`
+and the border colors, but each floating window can have its own border
+style, width, corner radius and colors, as well as a drop shadow, using the
+:code:`border-*` and :code:`shadow*` settings of :option:`launch
+--float-spec`, for example::
+
+    launch --type=float-tab --float-spec "border-style=dashed border-width=3px border-radius=10px border-active-color=#ffaa00 shadow=16px shadow-offset=4,6"
+
+Borders are always opaque. Their margin is left transparent, so that the windows below show through. The :code:`opacity`
+setting of :option:`launch --float-spec` controls the opacity of their
+background, which is blended with the windows below, even when
+:opt:`background_opacity` is one. They are drawn with their own background,
+so the :opt:`background_image` does not show through them.
+
+Floating windows can be focused like other windows, by clicking on them, with
+:ac:`nth_window` with a negative number or with :ac:`toggle_float_focus`, which
+switches the focus between the floating windows and the other windows, unless
+they were created with :code:`focusable=no` in :option:`launch --float-spec`.
+Focusing a floating window, or grabbing it with the mouse, raises it above the
+other floating windows floating over the same thing.
+
+Floating windows can be moved by dragging their title bar, see
+:code:`title-bar` in :option:`launch --float-spec`, and resized by dragging
+their border, with the mouse. The :ac:`move_window` action with a direction,
+such as :code:`move_window left`, moves the active floating window by a cell.
+The :ac:`resize_window` action and :ref:`kitten @ resize-window
+<at-resize-window>` change its size in whole cells, keeping its anchor and
+offset. Moving or resizing a floating window with the mouse or with
+:ac:`move_window` makes its placement absolute, relative to the top left
+corner of the area it floats over, with its size in cells.
+
+Floating windows can be hidden and shown again with the
+:ac:`toggle_floating_window` action, the programs running in hidden floating
+windows keep running. They can be created hidden with :code:`hidden=yes` in
+:option:`launch --float-spec`. Together, these are useful for scratch pads,
+for example::
+
+    # Create a hidden scratch pad and show or hide it with F12
+    map f12 toggle_floating_window var:scratch
+
+with the scratch pad created at startup, for example in a :doc:`session
+<sessions>`, with::
+
+    launch --type=float-os-window --float-spec "size=80%x80% hidden=yes" --var scratch
+
+Floating windows can be controlled from scripts with :doc:`remote control
+<remote-control>`. :ref:`kitten @ set-float-spec <at-set-float-spec>` changes
+the settings of floating windows, using the syntax of :option:`launch
+--float-spec`, so it can move, resize, hide and show them, for example::
+
+    kitten @ set-float-spec --match var:scratch size=100x30 anchor=top offset=0,1
+    kitten @ set-float-spec --match var:scratch hidden=toggle
+
+Focusing a hidden floating window, for example with :ref:`kitten @
+focus-window <at-focus-window>` or :option:`launch --focus-existing`, shows it.
+In :ref:`match expressions <search_syntax>`, :code:`state:floating` matches
+floating windows and :code:`state:hidden` matches floating windows that have
+been *explicitly* hidden, as described above. It does not match windows that
+are merely not shown at the moment, for example, because they are covered by an
+overlay or are in an inactive tab, use :code:`not state:visible` for those.
+
+Floating windows are not part of the layout, so they are not affected by
+actions such as :ac:`next_window`, :ac:`neighboring_window` or
+:ac:`layout_action`. They are listed in the
+:code:`groups` of their tab in the output of :ref:`kitten @ ls <at-ls>`, with
+a :code:`float` entry describing their placement, whose :code:`scope` is
+:code:`window`, :code:`tab` or :code:`os-window` and whose :code:`spec` holds
+the settings that differ from the defaults, in the syntax of
+:option:`launch --float-spec`. Floating windows are saved in
+:doc:`sessions <sessions>`.
 
 
 .. _window_resizing:

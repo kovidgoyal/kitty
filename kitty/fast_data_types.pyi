@@ -285,6 +285,7 @@ CELL_BG_PROGRAM: int
 BLIT_PROGRAM: int
 SCREENSHOT_PROGRAM: int
 ROUNDED_RECT_PROGRAM: int
+FRAME_PROGRAM: int
 DECORATION: int
 BLINK: int
 DIM: int
@@ -581,6 +582,17 @@ def set_os_window_chrome(os_window_id: int) -> bool:
     pass
 
 def set_borders_rects(os_window_id: int, tab_id: int, rects: list[Border]) -> None: ...
+def set_floating_windows(os_window_id: int, tab_id: int, floats: Sequence[tuple[int, float]]) -> None: ...
+def test_sort_windows_by_stacking_order(windows: Sequence[tuple[int, int]], active_window: int) -> tuple[tuple[int, ...], int]: ...
+def test_window_under_mouse(
+    screen: Screen,
+    windows: Sequence[tuple[int, int, int, int, int, int, int, int, int, int]],
+    rects: Sequence[tuple[int, int, int, int, int, bool, int]],
+    viewport_width: int,
+    viewport_height: int,
+    x: float,
+    y: float,
+) -> tuple[int, int]: ...
 def os_window_has_background_image(os_window_id: int) -> bool:
     pass
 

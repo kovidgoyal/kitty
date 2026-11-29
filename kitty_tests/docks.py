@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from kitty.boss import Boss
 from kitty.fast_data_types import BOTTOM_EDGE, LEFT_EDGE, RIGHT_EDGE, TOP_EDGE, Region
+from kitty.launch import parse_launch_args
 from kitty.layout.base import carve_docks, lgd, outer_region_of
 from kitty.layout.interface import Splits, Stack, Tall
 from kitty.tabs import DetachedGroup
@@ -60,7 +61,7 @@ class OSWindowTab:
         self.tm = tm
         self.os_window_id = tm.os_window_id
         self.current_layout = make_layout(Tall)
-        self.windows = WindowList(self, tm.os_window_docks)
+        self.windows = WindowList(self, tm.os_window_docks, tm.os_window_floats)
         for wid in window_ids:
             self.current_layout.add_window(self.windows, CountingWindow(wid))
         tm.tabs.append(self)
@@ -112,6 +113,7 @@ class OSWindowTabManager:
     def __init__(self, os_window_id=1):
         self.os_window_id = os_window_id
         self.os_window_docks = []
+        self.os_window_floats = []
         self._os_window_docks_host = None
         self._os_window_docks_parked = False
         self.tabs = []
@@ -143,15 +145,19 @@ def make_windows(layout, num=2):
     return ans
 
 
+def dock_spec(edge, size, focusable=True):
+    return parse_dock_spec(f'edge={edge} size={size}', f'focusable={"yes" if focusable else "no"}')
+
+
 def add_dock(layout, windows, win_id, edge='bottom', size='1', focusable=True, owner=None):
     w = CountingWindow(win_id)
-    layout.add_window(windows, w, dock=parse_dock_spec(edge, size, focusable), dock_owner=owner)
+    layout.add_window(windows, w, dock=dock_spec(edge, size, focusable), dock_owner=owner)
     return w
 
 
 def add_os_window_dock(tab, win_id, edge='left', size='1', focusable=True):
     w = CountingWindow(win_id)
-    tab.current_layout.add_window(tab.windows, w, dock=parse_dock_spec(edge, size, focusable), os_window_dock=True)
+    tab.current_layout.add_window(tab.windows, w, dock=dock_spec(edge, size, focusable), os_window_dock=True)
     return w
 
 
@@ -185,20 +191,52 @@ class TestDocks(BaseTest):
                 self.assertFalse(overlaps(r, o), f'groups {gid} and {oid} overlap: {r} {o}')
 
     def test_dock_spec_parsing(self):
-        self.ae(parse_dock_spec('left', '3'), DockSpec('left', 3, False, True))
-        self.ae(parse_dock_spec('top', ' 12.5% ', False), DockSpec('top', 12.5, True, False))
-        self.ae(parse_dock_spec('top', '100%').size_as_string, '100%')
-        for edge, size in (('middle', '1'), ('top', '0'), ('top', '-1'), ('top', '0%'), ('top', '101%'), ('top', 'x'), ('top', '1.5'), ('top', 'nan%')):
-            with self.subTest(edge=edge, size=size), self.assertRaises(ValueError):
-                parse_dock_spec(edge, size)
-        spec = parse_dock_spec('right', '30%', False)
-        self.ae(spec.as_launch_args('window'), ['--type=window-dock', '--dock-edge=right', '--dock-size=30%', '--dock-skip-focus'])
-        self.ae(parse_dock_spec('top', '2').as_launch_args('tab'), ['--type=tab-dock', '--dock-edge=top', '--dock-size=2'])
-        self.ae(parse_dock_spec('left', '20%').as_launch_args('os-window'), ['--type=os-window-dock', '--dock-edge=left', '--dock-size=20%'])
+        self.ae(parse_dock_spec(), DockSpec())
+        self.ae(parse_dock_spec('edge=left size=3'), DockSpec('left', 3, False, True))
+        self.ae(parse_dock_spec('edge=top', ' size=12.5%  focusable=no '), DockSpec('top', 12.5, True, False))
+        self.ae(parse_dock_spec('size=100%').size_as_string, '100%')
+        # later settings override earlier ones
+        self.ae(parse_dock_spec('edge=top size=2 focusable=no', 'edge=right focusable=yes'), DockSpec('right', 2, False, True))
+        for bad in (
+            'edge=middle',
+            'size=0',
+            'size=-1',
+            'size=0%',
+            'size=101%',
+            'size=x',
+            'size=1.5',
+            'size=nan%',
+            'focusable=maybe',
+            'colour=red',
+            'edge',
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_dock_spec(bad)
+        spec = parse_dock_spec('edge=right size=30% focusable=no')
+        self.ae(spec.as_launch_args('window'), ['--type=window-dock', '--dock-spec=edge=right size=30% focusable=no'])
+        self.ae(parse_dock_spec('edge=top size=2').as_launch_args('tab'), ['--type=tab-dock', '--dock-spec=edge=top size=2'])
+        self.ae(parse_dock_spec('edge=left size=20%').as_launch_args('os-window'), ['--type=os-window-dock', '--dock-spec=edge=left size=20%'])
+        self.ae(spec.as_dict(), {'edge': 'right', 'size': '30%', 'focusable': False, 'spec': 'edge=right size=30% focusable=no'})
+
+    def test_dock_launch_options(self):
+        from kitty.launch import dock_spec_from_opts
+
+        def spec_for(*args):
+            return dock_spec_from_opts(parse_launch_args(list(args))[0])
+
+        self.ae(spec_for('--type=tab-dock'), DockSpec())
+        self.ae(spec_for('--type=tab-dock', '--dock-spec', 'edge=left size=25%', '--dock-spec', 'focusable=no'), DockSpec('left', 25, True, False))
+        # The deprecated options still work, and are overridden by --dock-spec
+        self.ae(spec_for('--type=tab-dock', '--dock-edge=top', '--dock-size=3', '--dock-skip-focus'), DockSpec('top', 3, False, False))
+        self.ae(spec_for('--type=tab-dock', '--dock-edge=top', '--dock-size=3', '--dock-spec=size=4'), DockSpec('top', 4, False, True))
+        self.ae(spec_for('--type=tab-dock', '--dock-size', '10 %'), DockSpec('bottom', 10, True, True))
+        # Saved launch arguments round trip
+        spec = DockSpec('right', 12.5, True, False)
+        self.ae(spec_for(*spec.as_launch_args('tab')), spec)
 
     def test_carving(self):
         def dock(edge, size):
-            g = WindowGroup(parse_dock_spec(edge, size))
+            g = WindowGroup(dock_spec(edge, size))
             g.add_window(Window(len(groups) + 1))
             groups.append(g)
             return g
@@ -422,7 +460,7 @@ class TestDocks(BaseTest):
             dest.attach_windows(detached)
         new_owner = dest_windows.group_for_window(detached.windows[0])
         self.ae([[w.id for w in d] for d in new_owner.docks], [[10, 11]])
-        self.ae(new_owner.docks[0].dock, parse_dock_spec('right', '3'))
+        self.ae(new_owner.docks[0].dock, dock_spec('right', '3'))
         self.assertIs(dest_windows.active_window, detached.windows[0])
 
     def test_closing_last_window_closes_docks(self):
@@ -459,15 +497,15 @@ class TestDocks(BaseTest):
         self.assertTrue(t1.windows.hosts_os_window_docks)
         self.assertFalse(t2.windows.hosts_os_window_docks)
         with self.assertRaises(ValueError):
-            t2.current_layout.add_window(t2.windows, CountingWindow(99), dock=parse_dock_spec('left', '10%'), os_window_dock=True)
+            t2.current_layout.add_window(t2.windows, CountingWindow(99), dock=dock_spec('left', '10%'), os_window_dock=True)
         side = add_dock(t1.current_layout, t1.windows, 10, 'left', '10%')
         t1.windows.remove_window(side)
         side = CountingWindow(10)
-        t1.current_layout.add_window(t1.windows, side, dock=parse_dock_spec('left', '10%'), os_window_dock=True)
+        t1.current_layout.add_window(t1.windows, side, dock=dock_spec('left', '10%'), os_window_dock=True)
         tab_dock = add_dock(t1.current_layout, t1.windows, 11, 'left', '3')
         group = t1.windows.group_for_window(side)
         self.ae(tm.os_window_docks, [group])
-        self.ae(group.as_simple_dict()['dock'], {'edge': 'left', 'size': '10%', 'focusable': True, 'scope': 'os-window'})
+        self.ae(group.as_simple_dict()['dock'], {'edge': 'left', 'size': '10%', 'focusable': True, 'spec': 'edge=left size=10%', 'scope': 'os-window'})
         self.ae(t1.windows.group_for_window(tab_dock).as_simple_dict()['dock']['scope'], 'tab')
         self.assertTrue(t1.windows.is_in_os_window_dock(side))
         self.assertFalse(t1.windows.is_in_os_window_dock(tab_dock))
@@ -562,7 +600,7 @@ class TestDocks(BaseTest):
                 dock = SpacingWindow(10)
                 dock.change_tab(t1)
                 owner = t1.windows.groups[0] if kind == 'window' else None
-                t1.current_layout.add_window(t1.windows, dock, dock=parse_dock_spec('left', '3'), dock_owner=owner, os_window_dock=kind == 'os-window')
+                t1.current_layout.add_window(t1.windows, dock, dock=dock_spec('left', '3'), dock_owner=owner, os_window_dock=kind == 'os-window')
                 self.assertFalse(t1.has_single_window_visible())
                 # The OS window docks count in tabs that do not currently host them
                 self.ae(t2.has_single_window_visible(), kind != 'os-window')
@@ -599,6 +637,7 @@ class TestDocks(BaseTest):
         reset_group_id_counter()
         tab = OSWindowTab(OSWindowTabManager(), 101, 1)
         window = SimpleNamespace(tabref=lambda: tab, os_window_id=1, padding=EdgeWidths())
+        window.uses_single_window_spacing = RealWindow.uses_single_window_spacing.__get__(window)
 
         def spacing():
             return RealWindow.default_margin(window, 'left'), RealWindow.effective_padding(window, 'left')
@@ -633,7 +672,7 @@ class TestDocks(BaseTest):
                 tm.sync_os_window_docks()
                 dock = SpacingWindow(10)
                 dock.change_tab(single)
-                single.current_layout.add_window(single.windows, dock, dock=parse_dock_spec('left', '10%'), os_window_dock=True)
+                single.current_layout.add_window(single.windows, dock, dock=dock_spec('left', '10%'), os_window_dock=True)
                 single.os_window_docks_changed()
                 single.relayout()
                 geometry = dock.geometry
@@ -670,7 +709,7 @@ class TestDocks(BaseTest):
                 self.assertLess(rect(outer_region_of(other.geometry))[0], outer[0])
                 dock = SpacingWindow(11)
                 dock.change_tab(single)
-                single.current_layout.add_window(single.windows, dock, dock=parse_dock_spec('left', '10%'), os_window_dock=True)
+                single.current_layout.add_window(single.windows, dock, dock=dock_spec('left', '10%'), os_window_dock=True)
                 single.os_window_docks_changed()
                 self.ae(rect(outer_region_of(other.geometry)), outer)
                 self.ae(decoration(), normal_decoration)
@@ -687,7 +726,7 @@ class TestDocks(BaseTest):
                     # A dock at the bottom keeps its full width when a window is added to the right
                     dock = SpacingWindow(10)
                     dock.change_tab(tab)
-                    tab.current_layout.add_window(tab.windows, dock, dock=parse_dock_spec('bottom', '2'), dock_owner=owner)
+                    tab.current_layout.add_window(tab.windows, dock, dock=dock_spec('bottom', '2'), dock_owner=owner)
                     tab.relayout()
                     before = dock.geometry
                     self.check_aligned(dock, tab.windows.id_map[1], ('left',))
@@ -707,7 +746,7 @@ class TestDocks(BaseTest):
             tm.active_tab = t1
             tm.sync_os_window_docks()
             dock = CountingWindow(10)
-            t1.current_layout.add_window(t1.windows, dock, dock=parse_dock_spec('top', '1'), os_window_dock=True)
+            t1.current_layout.add_window(t1.windows, dock, dock=dock_spec('top', '1'), os_window_dock=True)
             boss = SimpleNamespace(shutting_down=False, mark_window_for_close=Mock(), mark_os_window_for_close=Mock())
             cleanup = Boss._cleanup_tab_after_window_removal.__get__(boss)
             t1.windows.remove_window(t1.windows.id_map[1])
@@ -738,7 +777,7 @@ class TestDocks(BaseTest):
         for tm, tab, wid in ((src, moved, 10), (dest, target, 20)):
             tm.active_tab = tab
             tm.sync_os_window_docks()
-            tab.current_layout.add_window(tab.windows, CountingWindow(wid), dock=parse_dock_spec('left', '5'), os_window_dock=True)
+            tab.current_layout.add_window(tab.windows, CountingWindow(wid), dock=dock_spec('left', '5'), os_window_dock=True)
         src_dock, dest_dock = src.os_window_docks[0], dest.os_window_docks[0]
         # The source tab will be removed, so the docks go to the other tab
         src.active_tab = staying
@@ -939,7 +978,7 @@ class TestDocks(BaseTest):
         self.ae(width(right), cells * CELL_WIDTH + 2 * DECORATION)
         self.ae(int(owner_width * spec(right).size / 100), width(right))
         # The new size is what is serialized
-        self.ae(parse_dock_spec('right', windows.group_for_window(right).as_simple_dict()['dock']['size']), spec(right))
+        self.ae(dock_spec('right', windows.group_for_window(right).as_simple_dict()['dock']['size']), spec(right))
         self.check_no_overlaps(windows)
 
         # Dragging the inner border of a dock

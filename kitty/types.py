@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2021, Kovid Goyal <kovid at kovidgoyal.net>
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from enum import Enum
 from functools import update_wrapper
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict, TypeVar, Union, cast
@@ -49,6 +49,8 @@ class FloatEdges(NamedTuple):
 DockEdge = Literal['left', 'top', 'right', 'bottom']
 # What a dock is docked to: a window, a tab or an OS window
 DockScope = Literal['window', 'tab', 'os-window']
+# What a floating window floats over: a window, a tab or an OS window
+FloatScope = DockScope
 CloseReason = Literal['window', 'os_window', 'quit']
 
 
@@ -79,19 +81,40 @@ class DockSpec(NamedTuple):
     def size_as_string(self) -> str:
         return f'{self.size:g}%' if self.size_is_percent else str(int(self.size))
 
-    def as_launch_args(self, scope: DockScope) -> list[str]:
-        ans = [f'--type={scope}-dock', f'--dock-edge={self.edge}', f'--dock-size={self.size_as_string}']
+    @property
+    def as_spec_string(self) -> str:
+        "The settings in the syntax of launch --dock-spec, the edge and size are always included"
+        ans = [f'edge={self.edge}', f'size={self.size_as_string}']
         if not self.focusable:
-            ans.append('--dock-skip-focus')
-        return ans
+            ans.append('focusable=no')
+        return ' '.join(ans)
+
+    def as_launch_args(self, scope: DockScope) -> list[str]:
+        return [f'--type={scope}-dock', f'--dock-spec={self.as_spec_string}']
 
     def as_dict(self) -> dict[str, Any]:
-        return {'edge': self.edge, 'size': self.size_as_string, 'focusable': self.focusable}
+        return {'edge': self.edge, 'size': self.size_as_string, 'focusable': self.focusable, 'spec': self.as_spec_string}
 
 
-def parse_dock_spec(edge: str, size: str, focusable: bool = True) -> DockSpec:
-    if edge not in dock_edges:
-        raise ValueError(f'{edge!r} is not a valid dock edge, must be one of: {", ".join(dock_edges)}')
+def parse_spec_bool(what: str, key: str, val: str) -> bool:
+    match val.lower():
+        case 'y' | 'yes' | 'true':
+            return True
+        case 'n' | 'no' | 'false':
+            return False
+    raise ValueError(f'{val!r} is not a valid value for the {what} setting {key}, must be yes or no')
+
+
+def iter_spec_settings(what: str, settings: Iterable[str]) -> Iterator[tuple[str, str]]:
+    "Yield the (key, value) pairs of space separated settings of the form key=value, with underscores in keys replaced by hyphens"
+    for item in (x for setting in settings for x in setting.split()):
+        key, sep, val = item.partition('=')
+        if not sep:
+            raise ValueError(f'{item!r} is not a valid {what} setting, must be of the form key=value')
+        yield key.replace('_', '-'), val
+
+
+def parse_dock_size(size: str) -> tuple[float, bool]:
     raw = size.strip()
     if raw.endswith('%'):
         try:
@@ -100,14 +123,298 @@ def parse_dock_spec(edge: str, size: str, focusable: bool = True) -> DockSpec:
             raise ValueError(f'{size!r} is not a valid dock size') from None
         if not 0 < percent <= 100:
             raise ValueError(f'The dock size {size!r} must be a percentage greater than zero and no more than 100')
-        return DockSpec(edge, percent, True, focusable)
+        return percent, True
     try:
         cells = int(raw)
     except ValueError:
         raise ValueError(f'{size!r} is not a valid dock size, must be a number of cells or a percentage') from None
     if cells < 1:
         raise ValueError(f'The dock size {size!r} must be at least one cell')
-    return DockSpec(edge, cells, False, focusable)
+    return cells, False
+
+
+def parse_dock_spec(*settings: str) -> DockSpec:
+    """
+    Parse the settings of launch --dock-spec. Each string contains settings of
+    the form key=value separated by spaces, later settings override earlier ones.
+    """
+    ans = DockSpec()
+    for key, val in iter_spec_settings('dock', settings):
+        match key:
+            case 'edge':
+                if (edge := next((e for e in dock_edges if e == val), None)) is None:
+                    raise ValueError(f'{val!r} is not a valid dock edge, must be one of: {", ".join(dock_edges)}')
+                ans = ans._replace(edge=edge)
+            case 'size':
+                size, size_is_percent = parse_dock_size(val)
+                ans = ans._replace(size=size, size_is_percent=size_is_percent)
+            case 'focusable':
+                ans = ans._replace(focusable=parse_spec_bool('dock', key, val))
+            case _:
+                raise ValueError(f'{key!r} is not a valid dock setting, must be one of: edge, size, focusable')
+    return ans
+
+
+FloatBorderStyle = Literal['solid', 'double', 'dashed', 'dotted', 'none']
+# The order defines the numbers used for the styles by the frame shader
+float_border_styles: tuple[FloatBorderStyle, ...] = ('solid', 'double', 'dashed', 'dotted', 'none')
+# A length and its unit, px or pt
+Length = tuple[float, Literal['px', 'pt']]
+
+
+def parse_length(raw: str, what: str) -> Length:
+    "A length in pixels (px) or points (pt), points if no unit is specified"
+    unit: Literal['px', 'pt'] = 'pt'
+    num = raw.strip()
+    if num.endswith('px'):
+        unit, num = 'px', num[:-2]
+    elif num.endswith('pt'):
+        num = num[:-2]
+    try:
+        val = float(num)
+    except ValueError:
+        raise ValueError(f'{raw!r} is not a valid {what}, must be a number with an optional px or pt suffix') from None
+    if not 0 <= val < 10000:
+        raise ValueError(f'{raw!r} is not a valid {what}, must not be negative')
+    return val, unit
+
+
+def length_as_string(x: Length) -> str:
+    return f'{x[0]:g}{x[1]}'
+
+
+def parse_color_setting(raw: str, what: str) -> int:
+    from .fast_data_types import Color
+
+    if (c := Color.parse_color(raw)) is None:
+        raise ValueError(f'{raw!r} is not a valid color for {what}')
+    return int(c) & 0xFFFFFF
+
+
+def color_setting_as_string(c: int) -> str:
+    return f'#{c:06x}'
+
+
+FloatAnchor = Literal['center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right']
+float_anchors: tuple[FloatAnchor, ...] = ('center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right')
+
+
+class FloatSpec(NamedTuple):
+    "The placement of a floating window within the window, tab or OS window it floats over"
+
+    anchor: FloatAnchor = 'center'
+    # Either a number of cells or a percentage of the area being floated over
+    width: float = 50
+    width_is_percent: bool = True
+    height: float = 50
+    height_is_percent: bool = True
+    # Offsets in cells from the anchored position, positive values move right and down
+    x_offset: int = 0
+    y_offset: int = 0
+    focusable: bool = True
+    opacity: float = 1
+    title_bar: bool = False
+    # Hidden floating windows are not shown, but their programs keep running
+    hidden: bool = False
+    border_style: FloatBorderStyle = 'solid'
+    # None means use the corresponding option
+    border_width: Length | None = None
+    border_radius: Length | None = None
+    # RGB colors, None means use the corresponding option
+    border_color: int | None = None
+    border_active_color: int | None = None
+    # The blur size of the shadow, None for no shadow
+    shadow: Length | None = None
+    shadow_color: int = 0
+    shadow_opacity: float = 0.4
+    # In pixels
+    shadow_offset: tuple[int, int] = (0, 0)
+
+    @property
+    def size_as_string(self) -> str:
+        def fmt(val: float, is_percent: bool) -> str:
+            return f'{val:g}%' if is_percent else str(int(val))
+
+        return f'{fmt(self.width, self.width_is_percent)}x{fmt(self.height, self.height_is_percent)}'
+
+    @property
+    def offset_as_string(self) -> str:
+        return f'{self.x_offset},{self.y_offset}'
+
+    @property
+    def as_spec_string(self) -> str:
+        "The settings that differ from the defaults, in the syntax of launch --float-spec"
+        d = FloatSpec()
+        ans = []
+        if self.size_as_string != d.size_as_string:
+            ans.append(f'size={self.size_as_string}')
+        if self.anchor != d.anchor:
+            ans.append(f'anchor={self.anchor}')
+        if self.x_offset or self.y_offset:
+            ans.append(f'offset={self.offset_as_string}')
+        if self.opacity != d.opacity:
+            ans.append(f'opacity={self.opacity:g}')
+        if self.focusable != d.focusable:
+            ans.append(f'focusable={"yes" if self.focusable else "no"}')
+        if self.title_bar != d.title_bar:
+            ans.append(f'title-bar={"yes" if self.title_bar else "no"}')
+        if self.hidden != d.hidden:
+            ans.append(f'hidden={"yes" if self.hidden else "no"}')
+        if self.border_style != d.border_style:
+            ans.append(f'border-style={self.border_style}')
+        if self.border_width is not None:
+            ans.append(f'border-width={length_as_string(self.border_width)}')
+        if self.border_radius is not None:
+            ans.append(f'border-radius={length_as_string(self.border_radius)}')
+        if self.border_color is not None:
+            ans.append(f'border-color={color_setting_as_string(self.border_color)}')
+        if self.border_active_color is not None:
+            ans.append(f'border-active-color={color_setting_as_string(self.border_active_color)}')
+        if self.shadow is not None:
+            ans.append(f'shadow={length_as_string(self.shadow)}')
+        if (self.shadow_color, self.shadow_opacity) != (d.shadow_color, d.shadow_opacity):
+            ans.append(f'shadow-color={color_setting_as_string(self.shadow_color)}@{self.shadow_opacity:g}')
+        if self.shadow_offset != d.shadow_offset:
+            ans.append(f'shadow-offset={self.shadow_offset[0]},{self.shadow_offset[1]}')
+        return ' '.join(ans)
+
+    def as_launch_args(self, scope: FloatScope) -> list[str]:
+        ans = [f'--type=float-{scope}']
+        if spec := self.as_spec_string:
+            ans.append(f'--float-spec={spec}')
+        return ans
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            'anchor': self.anchor,
+            'size': self.size_as_string,
+            'offset': self.offset_as_string,
+            'focusable': self.focusable,
+            'opacity': self.opacity,
+            'title_bar': self.title_bar,
+            'hidden': self.hidden,
+            'border_style': self.border_style,
+            'border_width': None if self.border_width is None else length_as_string(self.border_width),
+            'border_radius': None if self.border_radius is None else length_as_string(self.border_radius),
+            'border_color': None if self.border_color is None else color_setting_as_string(self.border_color),
+            'border_active_color': None if self.border_active_color is None else color_setting_as_string(self.border_active_color),
+            'shadow': None if self.shadow is None else length_as_string(self.shadow),
+            'shadow_color': color_setting_as_string(self.shadow_color),
+            'shadow_opacity': self.shadow_opacity,
+            'shadow_offset': f'{self.shadow_offset[0]},{self.shadow_offset[1]}',
+            'spec': self.as_spec_string,
+        }
+
+
+def parse_float_size(size: str) -> tuple[float, bool, float, bool]:
+    parts = size.lower().split('x')
+    if len(parts) != 2:
+        raise ValueError(f'{size!r} is not a valid float size, must be of the form WIDTHxHEIGHT, for example: 80x24 or 50%x40%')
+
+    def component(raw: str) -> tuple[float, bool]:
+        raw = raw.strip()
+        if raw.endswith('%'):
+            try:
+                percent = float(raw[:-1])
+            except ValueError:
+                raise ValueError(f'{size!r} is not a valid float size') from None
+            if not 0 < percent <= 100:
+                raise ValueError(f'The percentages in the float size {size!r} must be greater than zero and no more than 100')
+            return percent, True
+        try:
+            cells = int(raw)
+        except ValueError:
+            raise ValueError(f'{size!r} is not a valid float size, each of the width and height must be a number of cells or a percentage') from None
+        if cells < 1:
+            raise ValueError(f'The sizes in the float size {size!r} must be at least one cell')
+        return cells, False
+
+    return component(parts[0]) + component(parts[1])
+
+
+def parse_float_spec(*settings: str, base: FloatSpec = FloatSpec()) -> FloatSpec:
+    """
+    Parse the settings of launch --float-spec. Each string contains settings of
+    the form key=value separated by spaces, later settings override earlier ones.
+    The settings are applied to base.
+    """
+    ans = base
+    for key, val in iter_spec_settings('float', settings):
+        match key:
+            case 'size':
+                w, wp, h, hp = parse_float_size(val)
+                ans = ans._replace(width=w, width_is_percent=wp, height=h, height_is_percent=hp)
+            case 'anchor':
+                if (anchor := next((a for a in float_anchors if a == val), None)) is None:
+                    raise ValueError(f'{val!r} is not a valid float anchor, must be one of: {", ".join(float_anchors)}')
+                ans = ans._replace(anchor=anchor)
+            case 'offset':
+                parts = val.split(',')
+                if len(parts) != 2:
+                    raise ValueError(f'{val!r} is not a valid float offset, must be of the form X,Y, for example: 2,-1')
+                try:
+                    x_offset, y_offset = int(parts[0]), int(parts[1])
+                except ValueError:
+                    raise ValueError(f'{val!r} is not a valid float offset, the offsets must be whole numbers of cells') from None
+                ans = ans._replace(x_offset=x_offset, y_offset=y_offset)
+            case 'opacity':
+                try:
+                    opacity = float(val)
+                except ValueError:
+                    raise ValueError(f'{val!r} is not a valid float opacity') from None
+                if not 0 <= opacity <= 1:
+                    raise ValueError(f'The float opacity {val!r} must be between zero and one')
+                ans = ans._replace(opacity=opacity)
+            case 'focusable':
+                ans = ans._replace(focusable=parse_spec_bool('float', key, val))
+            case 'title-bar':
+                ans = ans._replace(title_bar=parse_spec_bool('float', key, val))
+            case 'hidden':
+                ans = ans._replace(hidden=parse_spec_bool('float', key, val))
+            case 'border-style':
+                if (style := next((x for x in float_border_styles if x == val), None)) is None:
+                    raise ValueError(f'{val!r} is not a valid border style, must be one of: {", ".join(float_border_styles)}')
+                ans = ans._replace(border_style=style)
+            case 'border-width':
+                ans = ans._replace(border_width=parse_length(val, 'border width'))
+            case 'border-radius':
+                ans = ans._replace(border_radius=parse_length(val, 'border radius'))
+            case 'border-color':
+                ans = ans._replace(border_color=parse_color_setting(val, key))
+            case 'border-active-color':
+                ans = ans._replace(border_active_color=parse_color_setting(val, key))
+            case 'shadow':
+                if val.lower() == 'none':
+                    ans = ans._replace(shadow=None)
+                else:
+                    blur = parse_length(val, 'shadow size')
+                    ans = ans._replace(shadow=blur if blur[0] > 0 else None)
+            case 'shadow-color':
+                color, sep, opacity = val.partition('@')
+                shadow_opacity = ans.shadow_opacity
+                if sep:
+                    try:
+                        shadow_opacity = float(opacity)
+                    except ValueError:
+                        raise ValueError(f'{val!r} is not a valid shadow color, the opacity after the @ must be a number') from None
+                    if not 0 <= shadow_opacity <= 1:
+                        raise ValueError(f'The shadow opacity in {val!r} must be between zero and one')
+                ans = ans._replace(shadow_color=parse_color_setting(color, key), shadow_opacity=shadow_opacity)
+            case 'shadow-offset':
+                parts = val.split(',')
+                try:
+                    dx, dy = int(parts[0]), int(parts[1])
+                    if len(parts) != 2:
+                        raise IndexError()
+                except (ValueError, IndexError):
+                    raise ValueError(f'{val!r} is not a valid shadow offset, must be of the form X,Y, a number of pixels for each') from None
+                ans = ans._replace(shadow_offset=(dx, dy))
+            case _:
+                raise ValueError(
+                    f'{key!r} is not a valid float setting, must be one of: size, anchor, offset, opacity, focusable, title-bar, hidden,'
+                    ' border-style, border-width, border-radius, border-color, border-active-color, shadow, shadow-color, shadow-offset'
+                )
+    return ans
 
 
 class WindowGeometry(NamedTuple):
@@ -328,6 +635,12 @@ class WindowResizeDragData(NamedTuple):
     height_increases_downwards: bool = True
     # The ids are window ids of a docked window, rather than layout specific ids
     is_dock: bool = False
+    # Set when moving or resizing a floating window, the ids are its window id.
+    # The edges being dragged, zero when moving it, and its position and size
+    # in cells, as (x, y, width, height), when the drag started, see Tab.float_box()
+    is_float: bool = False
+    float_edges: int = 0
+    float_start: tuple[int, int, int, int] = (0, 0, 0, 0)
 
 
 class WindowResizeDrag(NamedTuple):

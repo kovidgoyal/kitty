@@ -30,7 +30,11 @@ To open the new window in a new tab::
 To open a window docked to the bottom of the active window, using ten lines,
 see :ref:`docks`::
 
-    map f1 launch --type=window-dock --dock-edge=bottom --dock-size=10
+    map f1 launch --type=window-dock --dock-spec "edge=bottom size=10"
+
+To open a shell floating over the middle of the tab, see :ref:`floats`::
+
+    map f1 launch --type=float-tab --float-spec size=80x24
 
 To run multiple commands in a shell, use::
 

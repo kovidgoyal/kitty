@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 
 from kitty.cli_stub import LaunchCLIOptions
 from kitty.launch import launch as do_launch
+from kitty.launch import launch_types, parse_launch_args
 from kitty.launch import options_spec as launch_options_spec
-from kitty.launch import parse_launch_args
 from kitty.types import AsyncResponse
 
 from .base import MATCH_TAB_OPTION, ArgsType, Boss, PayloadGetType, PayloadType, RCOptions, RemoteCommand, ResponseType, Window
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class Launch(RemoteCommand):
-    protocol_spec = __doc__ = """
+    protocol_spec = __doc__ = f"""
     args+/list.str: The command line to run in the new window, as a list, use an empty list to run the default shell
     match/str: The tab to open the new window in
     next_to/str: The window next to which to create the new window or empty string to use active window
@@ -30,10 +30,12 @@ class Launch(RemoteCommand):
     var/list.str: List of user variables of the form NAME=VALUE
     os_panel/list.str: List of panel settings
     tab_title/str: Title for the new tab
-    type/choices.window.window-dock.tab.tab-dock.os-window-dock.os-window.os-panel.overlay.overlay-main.background.clipboard.primary: The type of window to open
-    dock_edge/choices.left.top.right.bottom: The edge at which to place a docked window
-    dock_size/str: The size of a docked window as a number of cells or a percentage
-    dock_skip_focus/bool: Boolean indicating whether the docked window should never get keyboard focus
+    type/choices.{'.'.join(launch_types)}: The type of window to open
+    dock_spec/list.str: List of settings for a docked window, each of the form key=value
+    dock_edge/choices.left.top.right.bottom: Deprecated, use the edge setting in dock_spec instead
+    dock_size/str: Deprecated, use the size setting in dock_spec instead
+    dock_skip_focus/bool: Deprecated, use the focusable setting in dock_spec instead
+    float_spec/list.str: List of settings for a floating window, each of the form key=value
     keep_focus/bool: Boolean indicating whether the current window should retain focus or not
     focus_existing/str: Match expression for an existing window/tab to focus instead of launching
     copy_colors/bool: Boolean indicating whether to copy the colors from the current window

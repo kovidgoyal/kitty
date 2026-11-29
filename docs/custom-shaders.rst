@@ -297,6 +297,13 @@ frames, as it would to animate its own progress bars. So pipelines that draw
 progress bars can use ``animation_step 0`` and still animate them, without
 redrawing continuously while the progress is not changing.
 
+The windows are listed in the order they are drawn, bottom to top: first the
+windows of the layout and docks, then the :ref:`floating windows <floats>`,
+which can overlap the windows below them, see ``KittyWindow.is_floating``.
+``window_at()`` returns the topmost window at a position. The area around the
+contents of a floating window, its border and margin, hides the windows below
+it too, so there is no window at such positions, unless padding is included.
+
 The windows are stored in a small texture, so their number is unlimited.
 Finding the window at a position checks every window, so do it only once per
 pixel. The texture is only created and updated for pipelines that use
@@ -698,7 +705,12 @@ be combined with ``|`` — any one of them will trigger the action.
        ``d.cursor_trail_corners_x``, ``d.cursor_trail_corners_y``, and
        ``d.cursor_trail_edge``. When any group subscribes to this event,
        kitty's built-in cursor trail rendering is suppressed so the shader
-       takes over completely.
+       takes over completely. The built-in trail is hidden by the
+       :ref:`floating windows <floats>` above the active window, as its cursor
+       is. To do the same, do not draw the trail where
+       ``t.windows.covers_active_window(t.pos)`` is true, as the cursor trail
+       shaders that come with kitty do. Check it only for the pixels the trail
+       affects, as it checks every window.
 
    * - ``cursor-trail-stop``
      - The cursor trail stops moving. Typically used as an ``animation_stop``

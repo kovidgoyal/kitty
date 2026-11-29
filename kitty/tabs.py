@@ -12,6 +12,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from contextlib import suppress
 from functools import wraps
 from gettext import gettext as _
+from itertools import chain
 from typing import TYPE_CHECKING, Any, Concatenate, Deque, Literal, NamedTuple, Optional, ParamSpec, TypeVar, cast
 
 from .borders import Border, Borders
@@ -19,10 +20,14 @@ from .child import Child, process_data_cache
 from .cli_stub import CLIOptions, SaveAsSessionOptions
 from .constants import appname, is_wayland
 from .fast_data_types import (
+    BOTTOM_EDGE,
     GLFW_MOUSE_BUTTON_LEFT,
     GLFW_MOUSE_BUTTON_MIDDLE,
     GLFW_PRESS,
     GLFW_RELEASE,
+    LEFT_EDGE,
+    RIGHT_EDGE,
+    TOP_EDGE,
     WINDOW_FULLSCREEN,
     WINDOW_MAXIMIZED,
     WINDOW_MINIMIZED,
@@ -30,6 +35,7 @@ from .fast_data_types import (
     add_timer,
     attach_window,
     buffer_keys_in_window,
+    cell_size_for_window,
     current_focused_os_window_id,
     detach_window,
     draw_single_line_of_text,
@@ -53,6 +59,7 @@ from .fast_data_types import (
     ring_bell,
     set_active_tab,
     set_active_window,
+    set_floating_windows,
     set_redirect_keys_to_overlay,
     set_tab_being_dragged,
     set_window_being_dragged,
@@ -65,7 +72,7 @@ from .layout.base import DragOverlayMode, Layout
 from .layout.interface import all_layouts, create_layout_object_for, evict_cached_layouts
 from .progress import ProgressState
 from .tab_bar import TabBar, TabBarData, WindowDropTarget, apply_title_template
-from .types import CloseEvent, DockSpec, WindowResizeDragData, ac
+from .types import CloseEvent, DockSpec, FloatSpec, WindowResizeDragData, ac
 from .typing_compat import EdgeLiteral, SessionTab, SessionType, TypedDict
 from .utils import cmdline_for_hold, color_as_int, log_error, natsort_key, platform_window_id, resolved_shell, shlex_split, which
 from .window import CwdRequest, Watchers, Window, WindowCreationSpec, WindowDict, global_watchers
@@ -243,10 +250,11 @@ def index_for_new_tab(existing_titles: Sequence[str], active_idx: int, location:
 
 
 class DetachedGroup(NamedTuple):
-    "The windows of a group removed from a tab, along with its docks"
+    "The windows of a group removed from a tab, along with its docks and floats"
 
     windows: tuple[Window, ...]
     docks: tuple[tuple[DockSpec, tuple[Window, ...]], ...] = ()
+    floats: tuple[tuple[FloatSpec, tuple[Window, ...]], ...] = ()
 
 
 class Tab:  # {{{
@@ -282,7 +290,7 @@ class Tab:  # {{{
         self.name = getattr(session_tab, 'name', '')
         self.enabled_layouts = [x.lower() for x in getattr(session_tab, 'enabled_layouts', None) or get_options().enabled_layouts]
         self.borders = Borders(self.os_window_id, self.id)
-        self.windows: WindowList = WindowList(self, tab_manager.os_window_docks)
+        self.windows: WindowList = WindowList(self, tab_manager.os_window_docks, tab_manager.os_window_floats)
         self._last_used_layout: str | None = None
         self._current_layout_name: str | None = None
         # Layouts this tab has used, by name. Their state is preserved when
@@ -382,12 +390,14 @@ class Tab:  # {{{
             self.mark_tab_bar_dirty()
         for window in other_tab.windows:
             detach_window(other_tab.os_window_id, other_tab.id, window.id)
-        # Each WindowList must keep referring to the OS window docks of the OS window its tab is in
+        # Each WindowList must keep referring to the OS window docks and floats of the OS window its tab is in
         own_os_window_docks, other_os_window_docks = self.windows.os_window_docks, other_tab.windows.os_window_docks
+        own_os_window_floats, other_os_window_floats = self.windows.os_window_floats, other_tab.windows.os_window_floats
         self.windows = other_tab.windows
         self.windows.change_tab(self)
         self.windows.os_window_docks = own_os_window_docks
-        other_tab.windows = WindowList(other_tab, other_os_window_docks)
+        self.windows.os_window_floats = own_os_window_floats
+        other_tab.windows = WindowList(other_tab, other_os_window_docks, other_os_window_floats)
         for window in self.windows:
             window.change_tab(self)
             attach_window(self.os_window_id, self.id, window.id)
@@ -513,19 +523,20 @@ class Tab:  # {{{
         ser_opts: SaveAsSessionOptions,
         saved_windows: list[Window] | None = None,
         os_window_docks: Sequence[WindowGroup] = (),
+        os_window_floats: Sequence[WindowGroup] = (),
     ) -> list[str]:
         """
         If saved_windows is not None, the windows written to the session are
-        appended to it. The os_window_docks are written after the windows of this
-        tab, but only if this tab has some windows to write.
+        appended to it. The os_window_docks and os_window_floats are written
+        after the windows of this tab, but only if this tab has some windows to write.
         """
         from .session import escape_session_value, is_safe_for_session_line, sanitize_for_session_line, session_launch_line
 
         launch_cmds = []
         active_group = self.windows.active_group
-        # Docks are launched immediately after the group they are docked to, so
-        # that it is the active group when they are created. Tab docks come
-        # next, followed by the OS window docks.
+        # Docks and floats are launched immediately after the group they are
+        # attached to, so that it is the active group when they are created. Tab
+        # docks and floats come next, followed by the OS window docks and floats.
         groups: list[WindowGroup] = []
         dock_args: dict[int, list[str]] = {}
         for g in self.windows.groups:
@@ -534,15 +545,28 @@ class Tab:  # {{{
                 if d.dock is not None:
                     groups.append(d)
                     dock_args[d.id] = d.dock.as_launch_args('window')
+            for d in g.floats:
+                if d.floating is not None:
+                    groups.append(d)
+                    dock_args[d.id] = d.floating.as_launch_args('window')
         for d in self.windows.tab_docks:
             if d.dock is not None:
                 groups.append(d)
                 dock_args[d.id] = d.dock.as_launch_args('tab')
+        for d in self.windows.tab_floats:
+            if d.floating is not None:
+                groups.append(d)
+                dock_args[d.id] = d.floating.as_launch_args('tab')
         os_window_dock_ids: set[int] = set()
         for d in os_window_docks:
             if d.dock is not None:
                 groups.append(d)
                 dock_args[d.id] = d.dock.as_launch_args('os-window')
+                os_window_dock_ids.add(d.id)
+        for d in os_window_floats:
+            if d.floating is not None:
+                groups.append(d)
+                dock_args[d.id] = d.floating.as_launch_args('os-window')
                 os_window_dock_ids.add(d.id)
         session_base_dir = os.path.dirname(session_path) if session_path else ''
 
@@ -556,7 +580,7 @@ class Tab:  # {{{
 
         most_common_cwd = ''
         cwds = {w.id: make_relative(w.cwd_for_serialization) for g in groups for w in g}
-        # The OS window docks do not belong to this tab, so they do not influence its cwd
+        # The OS window docks and floats do not belong to this tab, so they do not influence its cwd
         # The tab cwd is written as is in a cd line, so only cwds that are safe
         # for that are eligible. Windows with other cwds get an explicit,
         # quoted --cwd in their launch command.
@@ -567,7 +591,7 @@ class Tab:  # {{{
         emitted_group_ids: set[int] = set()
         for g in groups:
             if (owner := self.windows.dock_owner(g)) is not None and owner.id not in emitted_group_ids:
-                # cannot dock to a group that is not in the session
+                # cannot dock or float over a group that is not in the session
                 continue
             if g.id in os_window_dock_ids and not launch_cmds:
                 break
@@ -653,9 +677,11 @@ class Tab:  # {{{
     def active_window_changed(self) -> None:
         w = self.active_window
         set_active_window(self.os_window_id, self.id, 0 if w is None else w.id)
+        # Focusing a floating window raises it
+        self.update_floating_windows()
         self.mark_tab_bar_dirty()
-        if self.current_layout.only_active_window_visible and any(g.docks for g in self.windows.groups):
-            # Which docks are visible depends on the active window, and
+        if self.current_layout.only_active_window_visible and any(g.docks or g.floats for g in self.windows.groups):
+            # Which docks and floats are visible depends on the active window, and
             # the blank areas around them need to be recalculated
             self.relayout()
         else:
@@ -702,7 +728,7 @@ class Tab:  # {{{
         # share it between windows and rapid updates as the render loop does
         prev = process_data_cache.start_caching()
         try:
-            for wg in self.windows.iter_all_layoutable_groups(only_visible=True):
+            for wg in self.windows.iter_visible_groups():
                 is_active = wg is active_group
                 for w in wg.windows:
                     w.update_title_bar(is_active=is_active)
@@ -725,7 +751,16 @@ class Tab:  # {{{
                 self.windows.force_show_title_bars = self.force_show_title_bars
                 self.current_layout(self.windows)
                 self.windows.force_show_title_bars = False
+            self.update_floating_windows()
             self.relayout_borders()
+
+    def update_floating_windows(self) -> None:
+        "Tell the rendering code which windows are floating, in stacking order, bottommost first"
+        set_floating_windows(
+            self.os_window_id,
+            self.id,
+            tuple((w.id, g.floating.opacity) for g in self.windows.iter_float_groups() if g.floating is not None for w in g),
+        )
 
     def relayout_borders(self) -> None:
         tm = self.tab_manager_ref()
@@ -831,6 +866,13 @@ class Tab:  # {{{
             self.goto_layout(layout_name)
 
     def resize_window_by(self, window_id: int, increment: float, is_horizontal: bool, fraction: float = 0) -> str | None:
+        if (f := self.windows.float_for_window_id(window_id)) is not None:
+            if fraction and (box := self.float_box(f)) is not None:
+                # Resize by a fraction of the current size, as for the steps of the resize_window kitten
+                increment *= max(1, box[2] if is_horizontal else box[3]) * fraction
+            # At least one cell, like docks
+            cells = math.copysign(max(1, round(abs(increment))), increment) if increment else 0
+            return self.resize_float(f, int(cells), is_horizontal)
         if (dock := self.windows.dock_for_window_id(window_id)) is not None and dock.dock is not None:
             if is_horizontal == dock.dock.is_horizontal:
                 which = 'taller or shorter' if dock.dock.is_horizontal else 'wider or narrower'
@@ -863,7 +905,112 @@ class Tab:  # {{{
                 self.os_window_docks_changed()
         return applied
 
+    def float_box(self, group: WindowGroup) -> tuple[int, int, int, int] | None:
+        """
+        The position, relative to the area it floats over, and the size of the
+        content of a floating group, in cells, as (x, y, width, height). The
+        title bar is not included in the height.
+        """
+        if group.floating is None or group.float_area is None or (geom := group.geometry) is None:
+            return None
+        cw, ch = cell_size_for_window(self.os_window_id)
+        if cw < 1 or ch < 1:
+            return None
+        area, s = group.float_area, geom.spaces
+        x = round((geom.left - s.left - area.left) / cw)
+        y = round((geom.top - s.top - area.top) / ch)
+        title_bar = 1 if group.floating.title_bar and geom.ynum > 1 else 0
+        return x, y, geom.xnum, geom.ynum - title_bar
+
+    def set_float_box(self, group: WindowGroup, x: int, y: int, width: int, height: int) -> bool:
+        """
+        Place a floating group at the specified position, relative to the
+        area it floats over, with the specified size of its content, in cells,
+        keeping it inside that area. Its placement becomes absolute, anchored at
+        the top left corner of the area. Returns True if anything changed.
+        """
+        if (spec := group.floating) is None or (area := group.float_area) is None:
+            return False
+        cw, ch = cell_size_for_window(self.os_window_id)
+        if cw < 1 or ch < 1:
+            return False
+        xdec = group.decoration('left') + group.decoration('right')
+        ydec = group.decoration('top') + group.decoration('bottom') + (ch if spec.title_bar else 0)
+        width = max(1, min(width, (area.width - xdec) // cw))
+        height = max(1, min(height, (area.height - ydec) // ch))
+        x = max(0, min(x, (area.width - width * cw - xdec) // cw))
+        y = max(0, min(y, (area.height - height * ch - ydec) // ch))
+        new_spec = spec._replace(anchor='top-left', width=width, width_is_percent=False, height=height, height_is_percent=False, x_offset=x, y_offset=y)
+        if new_spec == spec:
+            return False
+        group.floating = new_spec
+        self.relayout()
+        return True
+
+    def resize_float(self, group: WindowGroup, increment: int, is_horizontal: bool) -> str | None:
+        "Resize a floating group by a number of cells, keeping its anchor and offset. Its size becomes a number of cells."
+        if (spec := group.floating) is None or (box := self.float_box(group)) is None or (area := group.float_area) is None:
+            return 'Could not resize'
+        cw, ch = cell_size_for_window(self.os_window_id)
+        _, _, width, height = box
+        if is_horizontal:
+            limit = (area.width - group.decoration('left') - group.decoration('right')) // max(1, cw)
+            new_spec = spec._replace(width=max(1, min(width + increment, limit)), width_is_percent=False)
+        else:
+            ydec = group.decoration('top') + group.decoration('bottom') + (ch if spec.title_bar else 0)
+            limit = (area.height - ydec) // max(1, ch)
+            new_spec = spec._replace(height=max(1, min(height + increment, limit)), height_is_percent=False)
+        if (new_spec.width, new_spec.height) == (width, height) and not spec.width_is_percent and not spec.height_is_percent:
+            return 'Could not resize'
+        group.floating = new_spec
+        self.relayout()
+        return None
+
+    def drag_float(self, window_id: int, edges: int, start: tuple[int, int, int, int], dx: int, dy: int) -> None:
+        """
+        Move a floating window, when edges is zero, or resize it by moving the
+        specified edges, by the specified number of cells from where it was when
+        the drag started.
+        """
+        if (group := self.windows.float_for_window_id(window_id)) is None or group.floating is None or (area := group.float_area) is None:
+            return
+        cw, ch = cell_size_for_window(self.os_window_id)
+        if cw < 1 or ch < 1:
+            return
+        xdec = group.decoration('left') + group.decoration('right')
+        ydec = group.decoration('top') + group.decoration('bottom') + (ch if group.floating.title_bar else 0)
+        x, y, width, height = start
+        if not edges:
+            x, y = x + dx, y + dy
+        else:
+            if edges & LEFT_EDGE:
+                # The right edge stays put
+                dx = min(dx, width - 1)
+                x, width = x + dx, width - dx
+                if x < 0:
+                    x, width = 0, width + x
+            elif edges & RIGHT_EDGE:
+                # The left edge stays put, so the window can only grow up to the edge of the area
+                width = min(width + dx, (area.width - xdec - x * cw) // cw)
+            if edges & TOP_EDGE:
+                dy = min(dy, height - 1)
+                y, height = y + dy, height - dy
+                if y < 0:
+                    y, height = 0, height + y
+            elif edges & BOTTOM_EDGE:
+                height = min(height + dy, (area.height - ydec - y * ch) // ch)
+        self.set_float_box(group, x, y, width, height)
+
     def drag_resize_target_windows(self, window: Window, x: float, y: float, edges: int) -> WindowResizeDragData:
+        if (f := self.windows.float_for_window_id(window.id)) is not None:
+            if (box := self.float_box(f)) is None:
+                return WindowResizeDragData()
+            # Grabbing a floating window focuses and raises it
+            if f.focusable:
+                self.set_active_window(window)
+            else:
+                self.raise_float(f)
+            return WindowResizeDragData(horizontal_id=window.id, vertical_id=window.id, is_float=True, float_edges=edges, float_start=box)
         if (dock := self.windows.dock_for_window_id(window.id)) is None or dock.dock is None:
             return self.current_layout.drag_resize_target_windows(window, x, y, edges, self.windows)
         # A dock has a border only on its inner edge, its outer edges stay put
@@ -917,7 +1064,7 @@ class Tab:  # {{{
     @ac('lay', 'Perform a layout specific action. See :doc:`layouts` for details')
     def layout_action(self, action_name: str, args: Sequence[str]) -> None:
         # Layouts only know about normal windows, not docked ones
-        ret = None if self.windows.active_dock is not None else self.current_layout.layout_action(action_name, args, self.windows)
+        ret = None if self.windows.active_attached is not None else self.current_layout.layout_action(action_name, args, self.windows)
         if ret is None:
             if get_options().enable_audio_bell:
                 ring_bell(self.os_window_id)
@@ -1020,6 +1167,7 @@ class Tab:  # {{{
         dock: DockSpec | None = None,
         dock_owner: WindowGroup | None = None,
         os_window_dock: bool = False,
+        floating: FloatSpec | None = None,
     ) -> None:
         self.current_layout.add_window(
             self.windows,
@@ -1032,8 +1180,9 @@ class Tab:  # {{{
             dock=dock,
             dock_owner=dock_owner,
             os_window_dock=os_window_dock,
+            floating=floating,
         )
-        if os_window_dock:
+        if os_window_dock and floating is None:
             self.os_window_docks_changed()
         if overlay_behind and (w := self.active_window):
             set_redirect_keys_to_overlay(self.os_window_id, self.id, w.id, window.id)
@@ -1073,12 +1222,15 @@ class Tab:  # {{{
         os_window_dock: bool = False,
         launch_request: LaunchRequest | None = None,
         expand_cwd: bool = True,
+        floating: FloatSpec | None = None,
     ) -> Window:
         """
         Create a new window. When dock is specified, the window is docked to
         dock_owner, or if dock_owner is None, to the OS window if os_window_dock
         is True, otherwise to the tab. Docking to the OS window requires this
         tab to host the OS window docks, see TabManager.host_os_window_docks_in().
+        When floating is specified, the window floats over dock_owner, the OS
+        window or the tab, in the same way.
         """
         cs = WindowCreationSpec(
             use_shell=use_shell,
@@ -1141,6 +1293,7 @@ class Tab:  # {{{
             dock=dock,
             dock_owner=dock_owner,
             os_window_dock=os_window_dock,
+            floating=floating,
         )
         if marker:
             try:
@@ -1213,10 +1366,10 @@ class Tab:  # {{{
             remove_window(self.os_window_id, self.id, window.id)
         else:
             detach_window(self.os_window_id, self.id, window.id)
-        # Docks go away with whatever they are docked to
+        # Docks and floats go away with whatever they are attached to
         doomed = [w for d in self.windows.orphaned_docks if d not in orphans_before for w in d]
         if had_normal_windows and not self.windows.groups:
-            doomed.extend(w for d in self.windows.tab_docks for w in d)
+            doomed.extend(w for d in chain(self.windows.tab_docks, self.windows.tab_floats) for w in d)
         if doomed:
             boss = get_boss()
             for w in doomed:
@@ -1236,21 +1389,31 @@ class Tab:  # {{{
         set_active_window(self.os_window_id, self.id, active_window.id if active_window else 0)
 
     def detach_window(self, window: Window) -> DetachedGroup:
-        "Remove the group containing window from this tab, along with its docks. A docked group becomes a normal group when re-attached."
+        """
+        Remove the group containing window from this tab, along with its docks and floats.
+        A docked or floating group becomes a normal group when re-attached.
+        """
         group = self.windows.group_for_window(window)
         windows = tuple(self.windows.windows_in_group_of(window))
         docks: list[tuple[DockSpec, tuple[Window, ...]]] = []
-        if group is not None and group.dock is None:
+        floats: list[tuple[FloatSpec, tuple[Window, ...]]] = []
+        if group is not None and not group.is_attached:
             for d in tuple(group.docks):
                 dock_windows = tuple(d)
                 for w in reversed(dock_windows):
                     self.remove_window(w, destroy=False, do_post_removal_update=False)
                 if d.dock is not None:
                     docks.append((d.dock, dock_windows))
+            for f in tuple(group.floats):
+                float_windows = tuple(f)
+                for w in reversed(float_windows):
+                    self.remove_window(w, destroy=False, do_post_removal_update=False)
+                if f.floating is not None:
+                    floats.append((f.floating, float_windows))
         for w in reversed(windows):
             self.remove_window(w, destroy=False, do_post_removal_update=False)
         self.post_window_removal_update()
-        return DetachedGroup(windows, tuple(docks))
+        return DetachedGroup(windows, tuple(docks), tuple(floats))
 
     def _take_ownership_of_window(self, window: Window) -> None:
         window.change_tab(self)
@@ -1273,8 +1436,9 @@ class Tab:  # {{{
 
     def attach_windows(self, windows: Iterable[Window] | DetachedGroup, *, next_to: Window | None = None, horizontal: bool = True, after: bool = True) -> None:
         docks: Sequence[tuple[DockSpec, tuple[Window, ...]]] = ()
+        floats: Sequence[tuple[FloatSpec, tuple[Window, ...]]] = ()
         if isinstance(windows, DetachedGroup):
-            windows, docks = windows.windows, windows.docks
+            windows, docks, floats = windows.windows, windows.docks, windows.floats
         if next_to is not None:
             next_to = self.windows.main_window_for(next_to)
         overlay_for: int | None = None
@@ -1284,22 +1448,36 @@ class Tab:  # {{{
             else:
                 self.attach_window(window, overlay_for)
             overlay_for = window.id
-        if docks and overlay_for is not None and (owner := self.windows.group_for_window(overlay_for)) is not None:
-            for spec, dock_windows in docks:
-                dock_overlay_for: int | None = None
-                for window in dock_windows:
+        if (docks or floats) and overlay_for is not None and (owner := self.windows.group_for_window(overlay_for)) is not None:
+            attached: list[tuple[DockSpec | None, FloatSpec | None, tuple[Window, ...]]] = [(spec, None, ws) for spec, ws in docks]
+            attached.extend((None, spec, ws) for spec, ws in floats)
+            for dock_spec, float_spec, attached_windows in attached:
+                attached_overlay_for: int | None = None
+                for window in attached_windows:
                     self._take_ownership_of_window(window)
-                    if dock_overlay_for is None:
-                        self._add_window(window, dock=spec, dock_owner=owner)
+                    if attached_overlay_for is None:
+                        self._add_window(window, dock=dock_spec, dock_owner=owner, floating=float_spec)
                     else:
-                        self._add_window(window, overlay_for=dock_overlay_for)
-                    dock_overlay_for = window.id
+                        self._add_window(window, overlay_for=attached_overlay_for)
+                    attached_overlay_for = window.id
             self.set_active_window(overlay_for)
 
     def set_active_window(self, x: Window | int, for_keep_focus: Window | None = None) -> None:
         if (w := self.windows.window_for_id(x) if isinstance(x, int) else x) is not None:
+            if (f := self.windows.float_for_window_id(w.id)) is not None and f.floating is not None and f.floating.hidden:
+                # Focusing a hidden floating window, for instance with kitten @ focus-window, shows it
+                self.set_float_hidden(w, False)
             self.windows.set_active_window_group_for(w, for_keep_focus=for_keep_focus)
             self.windows.move_window_to_top_of_group(w)
+            # Focusing a floating window raises it, even when it already had the focus
+            if f is not None:
+                self.raise_float(f)
+
+    def raise_float(self, group: WindowGroup) -> None:
+        "Raise a floating group above the other floats in its container, see WindowList.raise_float()"
+        if self.windows.raise_float(group):
+            self.update_floating_windows()
+            self.relayout_borders()
 
     def get_nth_window(self, n: int) -> Window | None:
         if self.windows:
@@ -1434,6 +1612,13 @@ class Tab:  # {{{
         """,
     )
     def move_window(self, delta: EdgeLiteral | int = 1) -> None:
+        if (f := self.windows.active_float) is not None:
+            # Floating windows are moved by a cell in the specified direction
+            if isinstance(delta, str) and (box := self.float_box(f)) is not None:
+                x, y, width, height = box
+                dx, dy = {'left': (-1, 0), 'right': (1, 0), 'top': (0, -1), 'bottom': (0, 1)}.get(delta, (0, 0))
+                self.set_float_box(f, x + dx, y + dy, width, height)
+            return
         if isinstance(delta, int):
             if self.current_layout.move_window(self.windows, delta):
                 self.relayout()
@@ -1479,8 +1664,47 @@ class Tab:  # {{{
             if tab and window:
                 tab.swap_active_window_with(window.id)
 
-        docked = {w.id for g in self.windows.iter_dock_groups() for w in g}
+        docked = {w.id for g in self.windows.iter_attached_groups() for w in g}
         get_boss().visual_window_select_action(self, callback, 'Choose window to swap with', only_window_ids=self.all_window_ids_except_active_window - docked)
+
+    @ac(
+        'win',
+        """
+        Switch the keyboard focus between the floating windows and the other windows in the tab
+
+        When a floating window has the focus, the focus moves to the window that
+        last had it, otherwise to the topmost visible floating window that can be focused.
+        See :ref:`floats`.
+        """,
+    )
+    def toggle_float_focus(self) -> None:
+        if self.windows.active_float is not None:
+            self.windows.set_active_group_idx(self.windows.active_group_idx)
+            return
+        for g in reversed(tuple(self.windows.iter_float_groups(only_visible=True))):
+            if g.focusable:
+                self.windows.set_active_group(g.id)
+                break
+
+    def set_float_spec(self, window: Window, spec: FloatSpec) -> bool:
+        """
+        Change the placement and appearance of a floating window. Showing it
+        focuses it, hiding it moves the focus to the previously active window.
+        Returns True if anything changed.
+        """
+        if (group := self.windows.float_for_window_id(window.id)) is None or (current := group.floating) is None or spec == current:
+            return False
+        group.floating = spec._replace(hidden=current.hidden)
+        self.windows.set_float_hidden(group, spec.hidden)
+        self.relayout()
+        return True
+
+    def set_float_hidden(self, window: Window, hidden: bool) -> bool:
+        "Hide or show the floating window, returns True if it was changed"
+        if (group := self.windows.float_for_window_id(window.id)) is None or not self.windows.set_float_hidden(group, hidden):
+            return False
+        self.relayout()
+        return True
 
     @ac('win', 'Move active window to the top (make it the first window)')
     def move_window_to_top(self) -> None:
@@ -1509,7 +1733,7 @@ class Tab:  # {{{
                 )
 
     def list_groups(self) -> list[dict[str, Any]]:
-        return [g.as_simple_dict() for g in self.windows.groups] + [g.as_simple_dict() for g in self.windows.iter_dock_groups()]
+        return [g.as_simple_dict() for g in self.windows.groups] + [g.as_simple_dict() for g in self.windows.iter_attached_groups()]
 
     def matches_query(
         self, field: str, query: str, active_tab_manager: Optional['TabManager'] = None, active_session: str = '', most_recent_session: str = ''
@@ -1590,7 +1814,7 @@ class Tab:  # {{{
         evict_cached_layouts(self.id)
         for w in self.windows:
             w.destroy(close_event)
-        self.windows = WindowList(self, self.windows.os_window_docks)
+        self.windows = WindowList(self, self.windows.os_window_docks, self.windows.os_window_floats)
 
     def __repr__(self) -> str:
         return f'Tab(title={self.effective_title}, id={self.id})'
@@ -1674,6 +1898,9 @@ class TabManager:  # {{{
         # They are shared by all its tabs, but their windows are present only in
         # the host tab, which is kept equal to the active tab, see sync_os_window_docks()
         self.os_window_docks: list[WindowGroup] = []
+        # The groups floating over this OS window, bottommost first. They are
+        # hosted together with the OS window docks.
+        self.os_window_floats: list[WindowGroup] = []
         self._os_window_docks_host: weakref.ReferenceType[Tab] | None = None
         # True when the windows of the OS window docks are in no tab, see park_os_window_docks()
         self._os_window_docks_parked = False
@@ -1812,7 +2039,7 @@ class TabManager:  # {{{
                 aw = host.active_window
                 set_active_window(self.os_window_id, host.id, aw.id if aw else 0)
         elif self._os_window_docks_parked:
-            moved = [w for g in self.os_window_docks for w in g]
+            moved = [w for g in chain(self.os_window_docks, self.os_window_floats) for w in g]
             for w in moved:
                 attach_window(self.os_window_id, tab.id, w.id)
         self._os_window_docks_parked = False
@@ -2019,10 +2246,11 @@ class TabManager:  # {{{
         # The OS window docks are written in the first tab that has windows
         # to write. When restored, they are moved to the active tab.
         os_window_docks: Sequence[WindowGroup] = self.os_window_docks
+        os_window_floats: Sequence[WindowGroup] = self.os_window_floats
         for tab in self.tabs:
             saved_windows: list[Window] = []
-            if lines := tab.serialize_state_as_session(session_path, matched_windows, ser_opts, saved_windows, os_window_docks):
-                os_window_docks = ()
+            if lines := tab.serialize_state_as_session(session_path, matched_windows, ser_opts, saved_windows, os_window_docks, os_window_floats):
+                os_window_docks = os_window_floats = ()
                 if tab is self.active_tab:
                     active_tab_idx = len(last_focused_at)
                 last_focused_at.append(max((w.last_focused_at for w in saved_windows), default=0))
@@ -2533,6 +2761,13 @@ class TabManager:  # {{{
         rel_x, rel_y = x, y
         if (active_tab := self.active_tab) is None:
             return None
+        # Visible floating windows are on top of the other windows, so they hide
+        # them, including at their decorations. The topmost one is found first.
+        for fg in reversed(tuple(active_tab.windows.iter_float_groups(only_visible=True))):
+            if (g := fg.geometry) is not None:
+                s = g.spaces
+                if g.left - s.left <= rel_x < g.right + s.right and g.top - s.top <= rel_y < g.bottom + s.bottom:
+                    return active_tab.windows.window_for_id(fg.active_window_id)
         # Only visible windows can be drop targets. Overlaid windows and the
         # inactive groups of a Stack layout share the geometry of the window
         # covering them, so without this the hit test depends on iteration order.
@@ -2547,8 +2782,6 @@ class TabManager:  # {{{
     def _pointer_in_title_bar_of(self, win: 'Window', y: int) -> bool:
         if not win.show_title_bar:
             return False
-        from .fast_data_types import cell_size_for_window
-
         _, ch = cell_size_for_window(self.os_window_id)
         g = win.geometry
         tb_top = g.top if get_options().window_title_bar == 'top' else g.bottom - ch
@@ -2631,8 +2864,8 @@ class TabManager:  # {{{
         dest = windows.group_for_window(dest_window)
         w = get_boss().window_id_map.get(window_id)
         src = None if w is None or w.tabref() is not tab else windows.group_for_window(w)
-        # Docks are outside the layout so windows cannot be swapped with or inserted next to them
-        if dest is None or dest.dock is not None or (src is not None and (src is dest or src.dock is not None)):
+        # Docks and floats are outside the layout so windows cannot be swapped with or inserted next to them
+        if dest is None or dest.is_attached or (src is not None and (src is dest or src.is_attached)):
             return None
         if self._pointer_in_title_bar_of(dest_window, y):
             return SWAP_QUADRANT, None
