@@ -334,7 +334,9 @@ func (self *remote_file) apply_metadata() {
 				break
 			}
 		}
-	} else {
+	} else if st, err := os.Lstat(self.expanded_local_path); err == nil && st.Mode()&fs.ModeSymlink == 0 {
+		// Dont chmod if the path has been replaced by a symlink, as chmod
+		// follows symlinks and would change the permissions of its target.
 		_ = os.Chmod(self.expanded_local_path, self.permissions)
 	}
 }
@@ -638,15 +640,7 @@ func (self *manager) finalize_transfer() (err error) {
 			if err = os.MkdirAll(f.expanded_local_path, 0o755); err != nil {
 				return fmt.Errorf("Failed to create directory with error: %w", err)
 			}
-			// MkdirAll succeeds if the path is a symlink to a directory, in
-			// which case dont apply metadata as chmod would follow the symlink.
-			var st fs.FileInfo
-			if st, err = os.Lstat(f.expanded_local_path); err != nil {
-				return fmt.Errorf("Failed to stat directory with error: %w", err)
-			}
-			if st.IsDir() {
-				directories[f.expanded_local_path] = f
-			}
+			directories[f.expanded_local_path] = f
 			continue
 		case FileType_link:
 			tgt, found := rid_map[f.remote_target]
@@ -655,6 +649,15 @@ func (self *manager) finalize_transfer() (err error) {
 			}
 			if err = check_parents(tgt.expanded_local_path, created_symlinks); err != nil {
 				return err
+			}
+			// Hard links are only sent for regular files. Refuse anything else
+			// as link() on some platforms follows symlinks.
+			var st fs.FileInfo
+			if st, err = os.Lstat(tgt.expanded_local_path); err != nil {
+				return fmt.Errorf(`Failed to stat hard link target with error: %w`, err)
+			}
+			if !st.Mode().IsRegular() {
+				return fmt.Errorf(`Hard link target %s is not a regular file`, tgt.expanded_local_path)
 			}
 			if err = os.MkdirAll(filepath.Dir(f.expanded_local_path), 0o755); err == nil {
 				if err = remove_empty_dir_for_link(f.expanded_local_path); err == nil {
@@ -686,6 +689,12 @@ func (self *manager) finalize_transfer() (err error) {
 			}
 			if err = remove_empty_dir_for_link(f.expanded_local_path); err != nil {
 				return err
+			}
+			// An identical pre-existing symlink is left in place by
+			// AtomicCreateSymlink, treat it as pre-existing so that entries
+			// below it, such as in mirror mode with overlapping specs, work.
+			if existing, rerr := os.Readlink(f.expanded_local_path); rerr == nil && existing == lt {
+				break
 			}
 			if err = utils.AtomicCreateSymlink(lt, f.expanded_local_path); err != nil {
 				return fmt.Errorf(`Failed to create symlink with error: %w`, err)

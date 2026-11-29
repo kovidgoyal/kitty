@@ -7,12 +7,15 @@ import (
 	"compress/zlib"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -492,64 +495,98 @@ func TestReceiveHardlinkOverExistingLinks(t *testing.T) {
 }
 
 func TestReceiveRefusesPathsViaCreatedSymlink(t *testing.T) {
-	dir := t.TempDir()
-	dest, outside := filepath.Join(dir, "dest"), filepath.Join(dir, "outside")
-	for _, d := range []string{dest, outside} {
-		if err := os.Mkdir(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	secret := filepath.Join(outside, "secret")
-	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	reg := filepath.Join(dest, "reg")
-	link := filepath.Join(dest, "link")
-	assert_outside_untouched := func(t *testing.T) {
+	type env struct{ dest, outside, link string }
+	setup := func(t *testing.T) env {
 		t.Helper()
-		if entries, err := os.ReadDir(outside); err != nil || len(entries) != 1 || entries[0].Name() != "secret" {
-			t.Fatalf("Directory outside the destination was modified: %v, %v", entries, err)
-		}
-		if st, err := os.Stat(outside); err != nil || st.Mode().Perm() != 0o700 {
-			t.Fatalf("Permissions of directory outside the destination were changed: %v, %v", st, err)
-		}
-	}
-	files := func(extra ...*remote_file) []*remote_file {
-		return append([]*remote_file{
-			{ftype: FileType_regular, remote_id: "reg", expanded_local_path: reg, permissions: 0o644},
-			{ftype: FileType_regular, remote_id: "secret", expanded_local_path: filepath.Join(link, "secret"), permissions: 0o644},
-			{ftype: FileType_symlink, remote_id: "link", expanded_local_path: link, remote_symlink_value: outside, permissions: 0o777},
-			// A directory at the path of the symlink must not chmod the symlink target
-			{ftype: FileType_directory, remote_id: "linkdir", expanded_local_path: link, permissions: 0o555},
-		}, extra...)
-	}
-	for _, tc := range []struct {
-		name  string
-		entry *remote_file
-	}{
-		{"directory", &remote_file{ftype: FileType_directory, expanded_local_path: filepath.Join(link, "d"), permissions: 0o755}},
-		{"symlink", &remote_file{ftype: FileType_symlink, expanded_local_path: filepath.Join(link, "s"), remote_symlink_value: "/", permissions: 0o777}},
-		{"hardlink", &remote_file{ftype: FileType_link, expanded_local_path: filepath.Join(link, "h"), remote_target: "reg"}},
-		{"hardlink_target", &remote_file{ftype: FileType_link, expanded_local_path: filepath.Join(dest, "h"), remote_target: "secret"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := os.WriteFile(reg, []byte("reg"), 0o644); err != nil {
+		dir := t.TempDir()
+		e := env{dest: filepath.Join(dir, "dest"), outside: filepath.Join(dir, "outside")}
+		e.link = filepath.Join(e.dest, "link")
+		for _, d := range []string{e.dest, e.outside} {
+			if err := os.Mkdir(d, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = os.Remove(link); _ = os.Remove(reg) }()
-			m := manager{files: files(tc.entry)}
-			err := m.finalize_transfer()
-			if err == nil || !strings.Contains(err.Error(), "created earlier in this transfer") {
-				t.Fatalf("Creating %s via a symlink created in the same transfer did not fail correctly: %v", tc.entry.expanded_local_path, err)
+		}
+		if err := os.WriteFile(filepath.Join(e.outside, "secret"), []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(e.dest, "reg"), []byte("reg"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	assert_outside_untouched := func(t *testing.T, e env) {
+		t.Helper()
+		if entries, err := os.ReadDir(e.outside); err != nil || len(entries) != 1 || entries[0].Name() != "secret" {
+			t.Fatalf("Directory outside the destination was modified: %v, %v", entries, err)
+		}
+		for _, x := range []string{e.outside, filepath.Join(e.outside, "secret")} {
+			if st, err := os.Stat(x); err != nil || st.Mode().Perm() != utils.IfElse(x == e.outside, fs.FileMode(0o700), 0o600) {
+				t.Fatalf("Permissions of %s outside the destination were changed: %v, %v", x, st, err)
 			}
-			assert_outside_untouched(t)
-			assert_no_temp_files(t, dest, "link", "reg")
+		}
+	}
+	// The symlink link -> outside followed by entries that try to use it
+	files := func(e env, extra ...*remote_file) []*remote_file {
+		return append([]*remote_file{
+			{ftype: FileType_regular, remote_id: "reg", expanded_local_path: filepath.Join(e.dest, "reg"), permissions: 0o644},
+			{ftype: FileType_symlink, remote_id: "link", expanded_local_path: e.link, remote_symlink_value: e.outside, permissions: 0o777},
+		}, extra...)
+	}
+
+	for _, tc := range []struct {
+		name, expected_error string
+		entries              func(env) []*remote_file
+	}{
+		{"directory", "created earlier in this transfer", func(e env) []*remote_file {
+			return []*remote_file{{ftype: FileType_directory, expanded_local_path: filepath.Join(e.link, "d"), permissions: 0o755}}
+		}},
+		{"symlink", "created earlier in this transfer", func(e env) []*remote_file {
+			return []*remote_file{{ftype: FileType_symlink, expanded_local_path: filepath.Join(e.link, "s"), remote_symlink_value: "/", permissions: 0o777}}
+		}},
+		{"hardlink", "created earlier in this transfer", func(e env) []*remote_file {
+			return []*remote_file{{ftype: FileType_link, expanded_local_path: filepath.Join(e.link, "h"), remote_target: "reg"}}
+		}},
+		{"regular_metadata", "created earlier in this transfer", func(e env) []*remote_file {
+			return []*remote_file{{ftype: FileType_regular, expanded_local_path: filepath.Join(e.link, "secret"), permissions: 0o777}}
+		}},
+		{"hardlink_target", "created earlier in this transfer", func(e env) []*remote_file {
+			return []*remote_file{
+				{ftype: FileType_regular, remote_id: "secret", expanded_local_path: filepath.Join(e.link, "secret"), permissions: 0o600},
+				{ftype: FileType_link, expanded_local_path: filepath.Join(e.dest, "h"), remote_target: "secret"},
+			}
+		}},
+		{"hardlink_to_symlink", "is not a regular file", func(e env) []*remote_file {
+			return []*remote_file{{ftype: FileType_link, expanded_local_path: filepath.Join(e.dest, "h"), remote_target: "link", permissions: 0o777}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setup(t)
+			m := manager{files: files(e, tc.entries(e)...)}
+			err := m.finalize_transfer()
+			if err == nil || !strings.Contains(err.Error(), tc.expected_error) {
+				t.Fatalf("Did not fail with %q: %v", tc.expected_error, err)
+			}
+			assert_outside_untouched(t, e)
+			assert_no_temp_files(t, e.dest, "link", "reg")
+		})
+	}
+
+	// Entries at the same path as a created symlink must not chmod its target
+	for _, ftype := range []FileType{FileType_directory, FileType_regular} {
+		t.Run(fmt.Sprintf("no_chmod_via_symlink/%s", ftype), func(t *testing.T) {
+			e := setup(t)
+			m := manager{files: files(e, &remote_file{ftype: ftype, expanded_local_path: e.link, permissions: 0o555})}
+			if err := m.finalize_transfer(); err != nil {
+				t.Fatal(err)
+			}
+			assert_outside_untouched(t, e)
 		})
 	}
 
 	t.Run("no_metadata_on_failure", func(t *testing.T) {
-		ro := filepath.Join(dest, "ro")
-		defer func() { _ = os.Chmod(ro, 0o755); _ = os.RemoveAll(ro) }()
+		e := setup(t)
+		ro := filepath.Join(e.dest, "ro")
+		defer func() { _ = os.Chmod(ro, 0o755) }()
 		m := manager{files: []*remote_file{
 			{ftype: FileType_directory, expanded_local_path: ro, permissions: 0o555},
 			{ftype: FileType_link, expanded_local_path: filepath.Join(ro, "h"), remote_target: "missing"},
@@ -563,18 +600,31 @@ func TestReceiveRefusesPathsViaCreatedSymlink(t *testing.T) {
 	})
 
 	t.Run("pre_existing_symlink_followed", func(t *testing.T) {
-		pre := filepath.Join(dest, "pre")
-		if err := os.Symlink(outside, pre); err != nil {
+		e := setup(t)
+		pre := filepath.Join(e.dest, "pre")
+		if err := os.Symlink(e.outside, pre); err != nil {
 			t.Fatal(err)
 		}
-		ok := filepath.Join(outside, "ok")
-		defer func() { _ = os.Remove(pre); _ = os.Remove(ok) }()
-		m := manager{files: []*remote_file{{ftype: FileType_directory, expanded_local_path: filepath.Join(pre, "ok"), permissions: 0o755}}}
+		// The created symlink ensures the parent check is not skipped
+		m := manager{files: files(e, &remote_file{ftype: FileType_directory, expanded_local_path: filepath.Join(pre, "ok"), permissions: 0o755})}
 		if err := m.finalize_transfer(); err != nil {
 			t.Fatal(err)
 		}
-		if st, err := os.Stat(ok); err != nil || !st.IsDir() {
+		if st, err := os.Stat(filepath.Join(e.outside, "ok")); err != nil || !st.IsDir() {
 			t.Fatalf("Directory was not created via a pre-existing symlink: %v, %v", st, err)
 		}
+	})
+
+	t.Run("identical_pre_existing_symlink", func(t *testing.T) {
+		// For example, mirror mode with overlapping specs
+		e := setup(t)
+		if err := os.Symlink(e.outside, e.link); err != nil {
+			t.Fatal(err)
+		}
+		m := manager{files: files(e, &remote_file{ftype: FileType_regular, expanded_local_path: filepath.Join(e.link, "secret"), permissions: 0o600})}
+		if err := m.finalize_transfer(); err != nil {
+			t.Fatal(err)
+		}
+		assert_outside_untouched(t, e)
 	})
 }
