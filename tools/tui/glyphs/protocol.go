@@ -4,6 +4,7 @@ package glyphs
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,7 +60,7 @@ func ParseReply(payload []byte) (ans Reply, ok bool) {
 		key, val, _ := strings.Cut(field, "=")
 		switch key {
 		case "cp":
-			if cp, err := strconv.ParseUint(val, 16, 32); err == nil {
+			if cp, err := strconv.ParseUint(val, 16, 32); err == nil && cp <= math.MaxInt32 {
 				ans.Codepoint = rune(cp)
 			}
 		case "status":
