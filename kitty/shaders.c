@@ -3334,7 +3334,30 @@ describe_window_for_custom_shaders(const OSWindow *os_window, const Window *w, b
         t[10] = UINT32_MAX;
         t[11] = 0;
     }
-    for (unsigned i = 12; i < CUSTOM_SHADER_WINDOW_TEXELS; i++) t[i] = 0;
+    // The area covered by the window, left, top, right, bottom in pixels. For
+    // floating windows this is their frame, up to the outer edge of their
+    // border, their margin is transparent. For other windows it is the area
+    // including their padding.
+    const BorderRect *frame = NULL;
+    if (w->float_z && os_window->num_tabs > 0) {
+        const BorderRects *br = &os_window->tabs[os_window->active_tab].border_rects;
+        for (unsigned i = br->num_base_rects; i < br->num_border_rects && !frame; i++) {
+            if (br->rect_buf[i].owner == w->id && br->rect_buf[i].is_frame) frame = br->rect_buf + i;
+        }
+    }
+    if (frame) {
+        t[12] = frame->px.left;
+        t[13] = frame->px.top;
+        t[14] = frame->px.right;
+        t[15] = frame->px.bottom;
+    } else {
+        // t[4..7] are the padding as left, bottom, right, top
+        t[12] = g->left - MIN(g->left, t[4]);
+        t[13] = g->top - MIN(g->top, t[7]);
+        t[14] = g->right + t[6];
+        t[15] = g->bottom + t[5];
+    }
+    for (unsigned i = 16; i < CUSTOM_SHADER_WINDOW_TEXELS; i++) t[i] = 0;
 }
 
 // Upload the description of the visible windows of the active tab to the

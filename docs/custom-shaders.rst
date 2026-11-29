@@ -301,8 +301,10 @@ The windows are listed in the order they are drawn, bottom to top: first the
 windows of the layout and docks, then the :ref:`floating windows <floats>`,
 which can overlap the windows below them, see ``KittyWindow.is_floating``.
 ``window_at()`` returns the topmost window at a position. The area around the
-contents of a floating window, its border and margin, hides the windows below
+contents of a floating window, its padding and border, hides the windows below
 it too, so there is no window at such positions, unless padding is included.
+The margin of a floating window is transparent, the windows below it are
+visible there, so it is not part of it, see ``KittyWindow.frame``.
 
 The windows are stored in a small texture, so their number is unlimited.
 Finding the window at a position checks every window, so do it only once per
