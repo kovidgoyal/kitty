@@ -86,7 +86,7 @@ Linux+Wayland system.
 
 The measurements below were taken with the same font (DejaVu Sans Mono 11pt),
 window size (120x40 cells) and otherwise default settings for all terminals,
-on the same computer, running Linux 7.2 under Wayland  with an ``AMD
+on the same computer, running Linux 7.3 under Wayland with an ``AMD
 Ryzen AI 7 PRO 360``, with the terminals pinned to its fast cores. The numbers
 are megabytes per second of data that the terminal processes, higher is better,
 and are the median of several runs.
@@ -95,15 +95,15 @@ Entries are in order of decreasing average performance.
 ===========================  =====  =======  =====  ======  ======  =======
 Terminal                     ASCII  Unicode  CSI    Colors  Images  Average
 ===========================  =====  =======  =====  ======  ======  =======
-kitty 1.0.0                  564.3  178.4    200.1  282.4   794.5   403.9
-ghostty 1.4.0                496.7  145.4    151.7  185.6   792.6   354.4
-foot 1.28.0                  284.8  99.5     62.0   318.3   488.5   250.6
-alacritty 0.17.0             159.0  117.2    75.9   236.0   414.5   200.5
-ptyxis 50.1                  271.9  95.4     38.4   145.6   249.2   160.1
-wezterm 20260716             29.1   37.3     14.2   43.9    268.1   78.5
-konsole 26.08.3              44.1   60.6     45.4   110.9   31.0    58.4
-xterm 411                    58.7   44.7     < 2.8  41.0    91.2    < 47.7
-alacritty 0.17.0 + tmux 3.8  54.8   9.0      24.3   33.2    53.2    34.9
+kitty 1.0.0                  570.1  198.4    207.1  282.9   836.9   419.1
+ghostty 1.4.0                524.8  150.5    164.7  192.8   843.1   375.2
+foot 1.28.0                  306.6  101.9    64.4   328.5   496.7   259.6
+alacritty 0.17.0             161.9  119.6    79.4   239.7   421.8   204.5
+ptyxis 50.1                  280.1  97.8     40.0   148.7   263.2   165.9
+wezterm 20260716             32.5   39.0     15.2   45.6    272.1   80.9
+konsole 26.08.3              47.3   64.6     46.3   113.1   31.8    60.6
+xterm 411                    62.1   45.8     < 2.8  59.0    118.5   < 57.6
+alacritty 0.17.0 + tmux 3.8  57.1   9.3      25.2   35.9    56.0    36.7
 ===========================  =====  =======  =====  ======  ======  =======
 
 In this table, each column represents different types of data. The CSI column
@@ -119,36 +119,39 @@ four fastest terminals are below.
       =================  =====  =======  ========  =========
       Benchmark          MB/s   Cells/s  Time (s)  Data (MB)
       =================  =====  =======  ========  =========
-      ascii              564.3  566.6 M  0.71      399
-      unicode            178.4  103.3 M  3.88      693
-      scrollback         415.9  417.6 M  0.96      399
-      render             541.7  543.9 M  0.74      399
-      unique_unicode     78.2   -        11.19     875
-      csi                200.1  -        2.50      500
-      long_escape_codes  818.3  -        4.79      3920
-      truecolor_text     282.4  -        3.54      1000
-      palette16_text     336.9  -        2.97      1000
-      halfblocks         362.3  -        2.76      1001
-      images             794.5  -        3.36      2667
+      ascii              570.1  572.4 M  0.70      399
+      unicode            198.4  114.8 M  3.49      692
+      scrollback         416.0  417.7 M  0.96      399
+      render             549.6  551.8 M  0.73      399
+      bidi               530.7  532.8 M  0.75      399
+      indic              142.3  -        8.66      1233
+      unique_unicode     89.8   -        9.74      875
+      csi                207.1  -        2.41      500
+      long_escape_codes  852.5  -        4.60      3920
+      truecolor_text     282.9  -        3.54      1000
+      palette16_text     347.9  -        2.87      1000
+      halfblocks         403.1  -        2.48      1001
+      images             836.9  -        3.19      2667
       =================  =====  =======  ========  =========
-
 
    .. tab-item:: ghostty
 
       =================  =====  =======  ========  =========
       Benchmark          MB/s   Cells/s  Time (s)  Data (MB)
       =================  =====  =======  ========  =========
-      ascii              496.7  498.7 M  0.80      399
-      unicode            145.4  84.2 M   4.76      692
-      scrollback         369.9  371.4 M  1.08      399
-      render             385.3  386.8 M  1.04      399
-      unique_unicode     62.7   -        13.95     875
-      csi                151.7  -        3.30      500
-      long_escape_codes  808.0  -        4.85      3920
-      truecolor_text     185.6  -        5.39      1000
-      palette16_text     248.5  -        4.02      1000
-      halfblocks         189.2  -        5.29      1001
-      images             792.6  -        3.37      2667
+      ascii              524.8  526.9 M  0.76      399
+      unicode            150.5  87.1 M   4.60      692
+      scrollback         385.7  387.3 M  1.04      399
+      render             413.6  415.2 M  0.97      399
+      bidi               413.3  414.9 M  0.97      399
+      indic              91.8   -        13.44     1233
+      unique_unicode     65.8   -        13.30     875
+      csi                164.7  -        3.04      500
+      long_escape_codes  841.2  -        4.66      3920
+      truecolor_text     192.8  -        5.19      1000
+      palette16_text     260.1  -        3.84      1000
+      halfblocks         199.1  -        5.03      1001
+      images             843.1  -        3.16      2667
       =================  =====  =======  ========  =========
 
    .. tab-item:: foot
@@ -156,17 +159,19 @@ four fastest terminals are below.
       =================  =====  =======  ========  =========
       Benchmark          MB/s   Cells/s  Time (s)  Data (MB)
       =================  =====  =======  ========  =========
-      ascii              284.8  286.0 M  1.40      399
-      unicode            99.5   57.6 M   6.96      693
-      scrollback         275.4  276.5 M  1.45      399
-      render             249.3  250.3 M  1.60      399
-      unique_unicode     9.8    -        89.35     875
-      csi                62.0   -        8.06      500
-      long_escape_codes  266.8  -        14.69     3920
-      truecolor_text     318.3  -        3.14      1000
-      palette16_text     311.3  -        3.21      1000
-      halfblocks         296.3  -        3.38      1001
-      images             488.5  -        5.46      2667
+      ascii              306.6  307.8 M  1.30      399
+      unicode            101.9  59.0 M   6.79      692
+      scrollback         305.3  306.6 M  1.31      399
+      render             285.9  287.0 M  1.40      399
+      bidi               286.8  287.9 M  1.39      399
+      indic              87.8   -        14.05     1233
+      unique_unicode     11.5   -        76.17     875
+      csi                64.4   -        7.76      500
+      long_escape_codes  281.1  -        13.95     3920
+      truecolor_text     328.5  -        3.04      1000
+      palette16_text     327.0  -        3.06      1000
+      halfblocks         301.5  -        3.32      1001
+      images             496.7  -        5.37      2667
       =================  =====  =======  ========  =========
 
    .. tab-item:: alacritty
@@ -174,25 +179,27 @@ four fastest terminals are below.
       =================  =====  =======  ========  =========
       Benchmark          MB/s   Cells/s  Time (s)  Data (MB)
       =================  =====  =======  ========  =========
-      ascii              159.0  159.7 M  2.51      399
-      unicode            117.2  67.9 M   5.91      692
-      scrollback         80.3   80.7 M   4.97      399
-      render             155.1  155.7 M  2.57      399
-      unique_unicode     57.2   -        15.30     875
-      csi                75.9   -        6.58      500
-      long_escape_codes  158.9  -        24.67     3920
-      truecolor_text     236.0  -        4.24      1000
-      palette16_text     236.3  -        4.23      1000
-      halfblocks         254.2  -        3.94      1001
-      images             414.5  -        6.43      2667
+      ascii              161.9  162.5 M  2.47      399
+      unicode            119.6  69.2 M   5.79      692
+      scrollback         82.5   82.8 M   4.84      399
+      render             159.0  159.6 M  2.51      399
+      bidi               159.3  159.9 M  2.51      399
+      indic              127.1  -        9.70      1233
+      unique_unicode     60.5   -        14.47     875
+      csi                79.4   -        6.29      500
+      long_escape_codes  159.6  -        24.57     3920
+      truecolor_text     239.7  -        4.17      1000
+      palette16_text     239.4  -        4.18      1000
+      halfblocks         258.1  -        3.88      1001
+      images             421.8  -        6.32      2667
       =================  =====  =======  ========  =========
 
 .. note::
 
    The benchmark kitten suppresses actual rendering, to better focus on parser
-   speed, except in its ``render`` benchmark. However, modern terminals
-   typically render asynchronously, therefore the numbers from that benchmark
-   are not really useful for comparison, as it is just a game about how much
+   speed, except in its ``render`` and ``bidi`` benchmarks. However, modern
+   terminals typically render asynchronously, therefore the numbers from those
+   benchmarks are not really useful for comparison, as it is just a game about how much
    input to *batch* before rendering the next frame.
 
 .. note::
