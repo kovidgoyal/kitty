@@ -589,6 +589,11 @@ func (self *manager) finalize_transfer() (err error) {
 	self.transfer_done = true
 	directories := make(map[string]*remote_file)
 	defer func() {
+		if err != nil {
+			// Dont make a partially received tree read-only as that would
+			// prevent retrying or cleaning up.
+			return
+		}
 		// Restore directory metadata after creating their contents, deepest first.
 		dirs := slices.SortedFunc(maps.Values(directories), func(a, b *remote_file) int {
 			return len(b.expanded_local_path) - len(a.expanded_local_path)
@@ -607,7 +612,15 @@ func (self *manager) finalize_transfer() (err error) {
 			if err = os.MkdirAll(f.expanded_local_path, 0o755); err != nil {
 				return fmt.Errorf("Failed to create directory with error: %w", err)
 			}
-			directories[f.expanded_local_path] = f
+			// MkdirAll succeeds if the path is a symlink to a directory, in
+			// which case dont apply metadata as chmod would follow the symlink.
+			var st fs.FileInfo
+			if st, err = os.Lstat(f.expanded_local_path); err != nil {
+				return fmt.Errorf("Failed to stat directory with error: %w", err)
+			}
+			if st.IsDir() {
+				directories[f.expanded_local_path] = f
+			}
 			continue
 		case FileType_link:
 			tgt, found := rid_map[f.remote_target]

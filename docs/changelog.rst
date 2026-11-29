@@ -335,6 +335,10 @@ Detailed list of changes
   :option:`launch --os-panel` being ignored when creating a desktop panel
   (:iss:`10959`)
 
+- :doc:`transfer kitten </kittens/transfer>`: Fix receiving directory trees
+  that contain read-only directories and preserve the modification times of
+  received directories (:pull:`10958`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
