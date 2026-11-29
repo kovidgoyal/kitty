@@ -493,8 +493,8 @@ type=list
 Options to control the creation of desktop panels. Takes the same settings
 as the :doc:`panel kitten </kittens/panel>`, except for :option:`--override <kitty +kitten panel --override>`
 and :option:`--config <kitty +kitten panel --config>`. Can be specified multiple times.
-The :option:`--app-id <kitty +kitten panel --app-id>` and :option:`--name <kitty +kitten panel --name>`
-settings, when specified, take precedence over :option:`--os-window-class <launch --os-window-class>`
+The ``app-id`` and ``name``
+settings (not available on macOS), when specified, take precedence over :option:`--os-window-class <launch --os-window-class>`
 and :option:`--os-window-name <launch --os-window-name>`.
 For example, to create a desktop panel at the bottom of the screen two lines high::
 
