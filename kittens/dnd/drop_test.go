@@ -82,7 +82,7 @@ func TestLocalCopyHardlinkPolicy(t *testing.T) {
 			}
 			buildTree(t, src, files, nil)
 
-			if err := do_local_copy(context.Background(), openDir(t, dst), []string{filepath.Join(src, "file.txt"), filepath.Join(src, "folder")}, tc.action, tc.copy_mode); err != nil {
+			if err := do_local_copy(context.Background(), openDir(t, dst), []string{filepath.Join(src, "file.txt"), filepath.Join(src, "folder")}, tc.action, tc.copy_mode, nil); err != nil {
 				t.Fatalf("do_local_copy: %v", err)
 			}
 			for path, content := range files {
@@ -327,6 +327,47 @@ func TestLocalMoveSourceRemovedWhileAwaitingConfirmation(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(src, "a")); !os.IsNotExist(err) {
 		t.Errorf("move source still present: %v", err)
+	}
+}
+
+func TestLocalMovePreservesNewAndReplacedSourceFiles(t *testing.T) {
+	tmp := t.TempDir()
+	src, dst := filepath.Join(tmp, "src"), filepath.Join(tmp, "dst")
+	const report = "project/subdir/report.txt"
+	const edited = "project/subdir/edited.txt"
+	const added = "project/subdir/added.txt"
+	buildTree(t, src, map[string]string{report: "new report", edited: "before edit"}, nil)
+	buildTree(t, dst, map[string]string{report: "old report"}, nil)
+	d, err := runLocalDropConfirming(t, dst, []parsed_uri{{kind: parsed_uri_file, path: filepath.Join(src, "project")}}, move_on_drop, "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.confirm_drop.staging_dir == nil {
+		t.Fatal("expected overwrite confirmation")
+	}
+	buildTree(t, src, map[string]string{added: "new file"}, nil)
+	replacement := filepath.Join(tmp, "replacement")
+	if err := os.WriteFile(replacement, []byte("after edit"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, filepath.Join(src, edited)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.drop_confirm(true); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		filepath.Join(dst, report): "new report",
+		filepath.Join(dst, edited): "before edit",
+		filepath.Join(src, edited): "after edit",
+		filepath.Join(src, added):  "new file",
+	} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Errorf("%s: got %q, %v, want %q", path, got, err, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(src, report)); !os.IsNotExist(err) {
+		t.Errorf("unchanged move source still present: %v", err)
 	}
 }
 
@@ -756,7 +797,7 @@ func TestLocalCopySkipsStagingDirectory(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer staging.Close()
-			if err := do_local_copy(context.Background(), staging, []string{source}, action, "auto"); err != nil {
+			if err := do_local_copy(context.Background(), staging, []string{source}, action, "auto", nil); err != nil {
 				t.Fatal(err)
 			}
 			if data, err := os.ReadFile(filepath.Join(staging_path, "source", "data.txt")); err != nil || string(data) != "source data" {
@@ -809,7 +850,7 @@ func TestLocalCopyDuplicateBasenames(t *testing.T) {
 						buildTree(t, dst, map[string]string{"file.txt": "existing", fmt.Sprintf(case_conflict_template, 1, "file.txt"): "existing conflict"}, nil)
 						want = append(want, "existing", "existing conflict")
 					}
-					if err := do_local_copy(context.Background(), openDir(t, dst), paths, tc.action, tc.copy_mode); err != nil {
+					if err := do_local_copy(context.Background(), openDir(t, dst), paths, tc.action, tc.copy_mode, nil); err != nil {
 						t.Fatal(err)
 					}
 					for path, want := range files {
@@ -872,7 +913,7 @@ func TestLocalCopySymlinkNameConflict(t *testing.T) {
 			if tc.symlink_first {
 				paths[0], paths[1] = paths[1], paths[0]
 			}
-			if err := do_local_copy(context.Background(), openDir(t, dst), paths, copy_on_drop, "auto"); err != nil {
+			if err := do_local_copy(context.Background(), openDir(t, dst), paths, copy_on_drop, "auto", nil); err != nil {
 				t.Fatal(err)
 			}
 			for path, want := range files {

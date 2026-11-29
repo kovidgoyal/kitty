@@ -150,7 +150,11 @@ func uniqify_name(name string, seen *utils.Set[string], is_case_sensitive_filesy
 	return ans
 }
 
-func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, action int, copy_mode string) (err error) {
+func local_copy_supports(mode fs.FileMode) bool {
+	return mode.IsDir() || mode.IsRegular() || mode&fs.ModeSymlink != 0
+}
+
+func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, action int, copy_mode string, staged_children map[string][]move_source) (err error) {
 	disallow_hardlinks := action == copy_on_drop && copy_mode == "independent"
 	// Never copy the staging directory into itself, even if it is reachable
 	// from a source by a route the up-front check cannot see, such as a bind mount.
@@ -202,10 +206,15 @@ func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, ac
 			err = utils.CopyFolderContents(ctx, src_file, d, utils.CopyFolderOptions{
 				Disallow_hardlinks: disallow_hardlinks,
 				Filter_files: func(parent *os.File, child os.FileInfo) bool {
-					if child.IsDir() {
-						return !os.SameFile(child, staging_info)
+					if !local_copy_supports(child.Mode()) || child.IsDir() && os.SameFile(child, staging_info) {
+						return false
 					}
-					return child.Mode().IsRegular() || child.Mode()&fs.ModeSymlink != 0
+					if staged_children != nil {
+						parent_path := parent.Name()
+						path := filepath.Join(parent_path, child.Name())
+						staged_children[parent_path] = append(staged_children[parent_path], move_source{info: child, birth: birth_time(path, child)})
+					}
+					return true
 				},
 			})
 			d.Close()
@@ -246,7 +255,7 @@ func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, ac
 	return
 }
 
-func do_local_copy_in_goroutine(ctx context.Context, dest_dir *os.File, completion chan error, uri_list []string, action int, copy_mode string, wakeup func()) {
+func do_local_copy_in_goroutine(ctx context.Context, dest_dir *os.File, completion chan error, uri_list []string, action int, copy_mode string, staged_children map[string][]move_source, wakeup func()) {
 	var err error
 	defer func() {
 		if r := recover(); r != nil {
@@ -255,7 +264,7 @@ func do_local_copy_in_goroutine(ctx context.Context, dest_dir *os.File, completi
 		completion <- err
 		wakeup()
 	}()
-	err = do_local_copy(ctx, dest_dir, uri_list, action, copy_mode)
+	err = do_local_copy(ctx, dest_dir, uri_list, action, copy_mode, staged_children)
 }
 
 type path_stack[T any] struct {
@@ -620,7 +629,8 @@ type drop_status struct {
 	reading_data       bool
 	is_remote_client   bool
 	source_allowed_ops int
-	move_sources       map[int]move_source // local move sources, by index in uri_list
+	move_sources       map[int]move_source      // local move sources, by index in uri_list
+	staged_children    map[string][]move_source // staged descendants of local move sources, by source parent path
 
 	dropping_to          *dir_handle
 	root_remote_dir      *remote_dir_entry
@@ -689,17 +699,7 @@ func (dnd *dnd) end_drop(success bool) {
 		// so that the drop is complete when the terminal is told it has finished
 		if success && dnd.drop_status.action == move_on_drop && !dnd.drop_status.is_remote_client {
 			for i, src := range dnd.drop_status.move_sources {
-				// Placement can replace a source path through a destination symlink.
-				path := dnd.drop_status.uri_list[i].path
-				st, err := src.current(path)
-				if err != nil || st == nil {
-					continue
-				}
-				if st.IsDir() {
-					os.RemoveAll(path)
-				} else {
-					os.Remove(path)
-				}
+				src.remove(dnd.drop_status.uri_list[i].path, dnd.drop_status.staged_children)
 			}
 		}
 		dnd.lp.QueueDnDData(DC{
@@ -915,6 +915,29 @@ func (s move_source) current(path string) (os.FileInfo, error) {
 	return info, nil
 }
 
+// Remove staged entries only. Other files can be added to a source directory
+// while a drop is in progress, including while awaiting overwrite confirmation.
+func (s move_source) remove(path string, staged_children map[string][]move_source) {
+	info, err := s.current(path)
+	if err != nil || info == nil {
+		return
+	}
+	if info.IsDir() {
+		for _, child := range staged_children[path] {
+			child.remove(filepath.Join(path, child.info.Name()), staged_children)
+		}
+		if info, err = s.current(path); err != nil || info == nil {
+			return
+		}
+	} else if info.Mode() != s.info.Mode() || info.Size() != s.info.Size() || !info.ModTime().Equal(s.info.ModTime()) {
+		// A staged file may be a separate copy, for example on a different
+		// filesystem. Leave the source if it was edited after staging.
+		return
+	}
+	// The directory is removed only if empty.
+	_ = os.Remove(path)
+}
+
 func (dnd *dnd) all_mime_data_dropped() (err error) {
 	drop_status := &dnd.drop_status
 	if len(drop_status.uri_list) == 0 {
@@ -944,7 +967,7 @@ func (dnd *dnd) all_mime_data_dropped() (err error) {
 					return fmt.Errorf("cannot drop directory %q into itself or one of its subdirectories", u.path)
 				}
 			}
-			if drop_status.action != move_on_drop {
+			if drop_status.action != move_on_drop || !local_copy_supports(source_info.Mode()) {
 				continue
 			}
 			parent_info, err := os.Stat(filepath.Dir(u.path))
@@ -1013,7 +1036,11 @@ func (dnd *dnd) all_mime_data_dropped() (err error) {
 		}
 		drop_status.local_copy.ctx, drop_status.local_copy.cancel_ctx = context.WithCancel(context.Background())
 		drop_status.local_copy.completion = make(chan error, 1)
-		go do_local_copy_in_goroutine(drop_status.local_copy.ctx, f, drop_status.local_copy.completion, file_paths, drop_status.action, dnd.opts.CopyMode, func() { dnd.lp.WakeupMainThread() })
+		if len(drop_status.move_sources) > 0 {
+			// Read only after the worker signals that staging has finished.
+			drop_status.staged_children = make(map[string][]move_source)
+		}
+		go do_local_copy_in_goroutine(drop_status.local_copy.ctx, f, drop_status.local_copy.completion, file_paths, drop_status.action, dnd.opts.CopyMode, drop_status.staged_children, func() { dnd.lp.WakeupMainThread() })
 	}
 	return
 }
