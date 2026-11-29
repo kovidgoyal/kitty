@@ -579,7 +579,9 @@ class Tab:  # {{{
             return cwd
 
         most_common_cwd = ''
-        cwds = {w.id: make_relative(w.cwd_for_serialization) for g in groups for w in g}
+        # Computed once per window, as it inspects running processes, which can change between calls
+        serialized = {w.id: w.serialized_child(ser_opts) for g in groups for w in g}
+        cwds = {w.id: make_relative(w.cwd_for_serialization(serialized[w.id])) for g in groups for w in g}
         # The OS window docks and floats do not belong to this tab, so they do not influence its cwd
         # The tab cwd is written as is in a cd line, so only cwds that are safe
         # for that are eligible. Windows with other cwds get an explicit,
@@ -601,7 +603,11 @@ class Tab:  # {{{
                     continue
                 cwd = cwds[window.id]
                 lc = window.as_launch_command(
-                    ser_opts, '' if cwd == most_common_cwd else cwd, is_overlay=bool(gw), extra_launch_args=() if gw else dock_args.get(g.id, ())
+                    ser_opts,
+                    '' if cwd == most_common_cwd else cwd,
+                    is_overlay=bool(gw),
+                    extra_launch_args=() if gw else dock_args.get(g.id, ()),
+                    serialized=serialized[window.id],
                 )
                 if lc:
                     gw.append(session_launch_line(lc))

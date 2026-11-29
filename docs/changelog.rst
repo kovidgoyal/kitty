@@ -265,6 +265,10 @@ Detailed list of changes
 - :doc:`dnd kitten </kittens/dnd>`: Preserve an existing destination file when
   replacing it with a dropped directory fails (:pull:`10963`)
 
+- :ac:`save_as_session`: Fix the working directory of a program running in the
+  shell being saved instead of that of the shell, so the restored shell started
+  in the wrong directory (:iss:`10964`)
+
 - Linux: Desktop notifications: Look up icons in the configured icon theme,
   not just the default one
 

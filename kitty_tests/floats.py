@@ -503,11 +503,16 @@ class TestFloats(BaseTest):
         from kitty.launch import dock_spec_from_opts
         from kitty.session import parse_session
         from kitty.types import parse_dock_spec
+        from kitty.window import SerializedChild
 
         class SessionWindow(CountingWindow):
-            cwd_for_serialization = '/tmp'
+            def serialized_child(self, ser_opts: SaveAsSessionOptions) -> SerializedChild:
+                return SerializedChild()
 
-            def as_launch_command(self, ser_opts, cwd, is_overlay=False, extra_launch_args=()):
+            def cwd_for_serialization(self, serialized: SerializedChild) -> str:
+                return '/tmp'
+
+            def as_launch_command(self, ser_opts, cwd, is_overlay=False, extra_launch_args=(), serialized=None):
                 return ['launch', f'--title=w{self.id}', *extra_launch_args, 'sh']
 
         q = make_layout(Tall)
