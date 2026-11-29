@@ -225,8 +225,13 @@ class Mappings:
         if is_modifier_key(ev.key):
             return False
         if self.keyboard_mode_stack:
-            # Keyboard modes entered before the popup appeared, such as for multi-key sequences
+            # Keyboard modes entered before the popup appeared, such as for
+            # multi-key sequences, end. The keys of an unfinished sequence go to
+            # the popup, as they would to any window when the sequence is not matched.
+            pending = [k for mode in self.keyboard_mode_stack if mode.sequence_keys for k in mode.sequence_keys]
             self.clear_keyboard_modes()
+            if pending:
+                popup.send_key_sequence(*pending)
         candidates = get_shortcut(self.keyboard_modes[''].keymap, ev)
         if candidates is None and self.global_shortcuts_map:
             candidates = get_shortcut(self.global_shortcuts_map, ev)

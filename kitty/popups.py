@@ -14,7 +14,7 @@ from .options.types import Options
 from .options.utils import MapType
 from .types import FloatSpec
 from .typing_compat import EdgeLiteral
-from .utils import color_as_int, kitty_ansi_sanitizer_pat
+from .utils import color_as_int, kitty_ansi_sanitizer_pat, log_error
 
 if TYPE_CHECKING:
     from .window import Window
@@ -58,6 +58,10 @@ MODAL_POPUP_ACTIONS = frozenset(
         'change_font_size',
         'discard_event',
         'no_op',
+        # These act on the window that has the focus, the popup, as for line editing shortcuts
+        'send_text',
+        'send_key',
+        'clear_selection',
     )
 )
 # Mouse actions that act on the window they are triggered in, as for selecting text and clicking links
@@ -68,8 +72,9 @@ def is_allowed_in_modal_popup(action_definition: str, map_type: MapType = MapTyp
     "True if all the actions in action_definition can be triggered while a modal popup has the focus"
     try:
         actions = (opts or get_options()).alias_map.resolve_aliases(action_definition, map_type)
-    except Exception:
+    except Exception as e:
         # An action that cannot be parsed is not known to act on the popup only, so it is blocked
+        log_error(f'Failed to parse the action: {action_definition} with error: {e}')
         return False
 
     def allowed(func: str) -> bool:

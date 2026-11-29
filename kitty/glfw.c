@@ -1285,18 +1285,29 @@ drop_dest_callback(GLFWwindow *window, GLFWDropEvent *ev) {
     }
     bool is_client_drop = !is_kitty_ui_drag && wid && (w = window_for_window_id(wid)) && w->drop.wanted;
     const id_type modal_id = modal_window_id(os_window);
-    if (modal_id) {
-        // Nothing can be dropped while a modal popup gets all input
+    if (modal_id && !is_kitty_ui_drag) {
+        // Nothing can be dropped while a modal popup gets all input. Drags of
+        // kitty tabs and windows are allowed to finish, as they are with the
+        // mouse, refusing their drop would detach them into a new OS window.
         switch (ev->type) {
             case GLFW_DROP_ENTER:
             case GLFW_DROP_MOVE:
             case GLFW_DROP_STATUS_UPDATE:
-                ev->num_mimes = 0;
-                zero_at_ptr(&ev->operation);
-                return;
             case GLFW_DROP_DROP:
-                call_boss(modal_input_blocked, "K", modal_id);
-                ev->finish_drop(window, GLFW_DRAG_OPERATION_GENERIC);
+                // The windows the drag was over before the popup appeared are told it has left
+                for (size_t tc = 0; tc < os_window->num_tabs; tc++) {
+                    Tab *t = os_window->tabs + tc;
+                    for (size_t i = 0; i < t->num_windows; i++) {
+                        if (t->windows[i].drop.hovered) drop_left_child(t->windows + i);
+                    }
+                }
+                if (ev->type == GLFW_DROP_DROP) {
+                    call_boss(modal_input_blocked, "K", modal_id);
+                    ev->finish_drop(window, GLFW_DRAG_OPERATION_GENERIC);
+                } else {
+                    ev->num_mimes = 0;
+                    zero_at_ptr(&ev->operation);
+                }
                 return;
             default: break;
         }

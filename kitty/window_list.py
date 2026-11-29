@@ -473,10 +473,14 @@ class WindowList:
 
     @property
     def modal_group(self) -> WindowGroup | None:
-        "The topmost floating group that is a modal popup, see Window.is_modal_popup"
+        """
+        The topmost floating group that is a modal popup, see
+        Window.is_modal_popup. A hidden popup is not modal, as it cannot be
+        seen, it becomes modal again when it is shown.
+        """
         ans = None
         for g in self.iter_float_groups():
-            if any(w.is_modal_popup for w in g):
+            if g.floating is not None and not g.floating.hidden and any(w.is_modal_popup for w in g):
                 ans = g
         return ans
 

@@ -877,6 +877,15 @@ class TestFloats(BaseTest):
         with patch('kitty.tabs.set_floating_windows') as sfw:
             RealTab.update_floating_windows(cast(RealTab, tab))
         self.ae(sfw.call_args.args[3], popup.id)
+        # A hidden popup is not modal, it cannot be seen, until it is shown again
+        pg = windows.group_for_window(popup)
+        self.assertTrue(windows.set_float_hidden(pg, True))
+        self.assertIsNone(windows.modal_window)
+        tab.set_active_window(first)
+        self.assertIs(windows.active_window, first)
+        self.assertTrue(windows.set_float_hidden(pg, False))
+        self.assertIs(windows.modal_window, popup)
+        self.assertIs(windows.active_window, popup)
         # A popup over a popup takes the focus and gives it back when it is closed
         nested = add_popup(11)
         self.assertIs(windows.active_window, nested)
@@ -909,6 +918,30 @@ class TestFloats(BaseTest):
         popup.border_flash_on = True
         frame = next(r for r in float_rects(pg, True, True, 0) if r.is_frame)
         self.ae(frame.color, BorderColor.bell)
+
+    def test_float_title_bar_drag_threshold(self):
+        from kitty.boss import Boss
+        from kitty.types import WindowResizeDrag, WindowResizeDragData
+
+        tab, q, windows = self.make_float_tab()
+        f = self.add_tab_float(tab, 10, 'size=20x10 anchor=top-left offset=10,10')
+        fg = windows.group_for_window(f)
+        start = tab.float_box(fg)
+        left, top = region_of(f)[:2]
+        boss = SimpleNamespace(tab_for_id=lambda tab_id: tab)
+        boss.drag_resize_of_window = WindowResizeDrag(
+            is_active=True, initial_x=100, initial_y=100, data=WindowResizeDragData(horizontal_id=f.id, vertical_id=f.id, is_float=True, float_start=start)
+        )
+        update = Boss.drag_resize_update.__get__(boss)
+        # The jitter of a click does not move the window
+        update(102, 103)
+        self.ae(region_of(f)[:2], (left, top))
+        self.assertFalse(boss.drag_resize_of_window.float_move_started)
+        # Once the pointer has moved far enough, the window follows it exactly, also back to small offsets
+        update(110, 100)
+        self.ae(region_of(f)[:2], (left + 10, top))
+        update(101, 102)
+        self.ae(region_of(f)[:2], (left + 1, top + 2))
 
     def test_move_float_by_pixels(self):
         tab, q, windows = self.make_float_tab()

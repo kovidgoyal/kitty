@@ -5,6 +5,7 @@
 import base64
 import errno
 import json
+import math
 import os
 import re
 import socket
@@ -1308,6 +1309,9 @@ class Boss:
         windows = sorted(windows, key=lambda w: 0 if w is active_window else 1)
         with cached_process_data():
             for window in windows:
+                if window.is_modal_popup:
+                    # A popup asking a question is not a program whose work would be lost
+                    continue
                 if window.has_running_program:
                     num_running_programs += 1
                     running_program = running_program or (window.child.foreground_cmdline or [''])[0]
@@ -2548,11 +2552,6 @@ class Boss:
         if tm is None:
             self.mark_os_window_for_close(os_window_id)
             return
-        if (tab := tm.active_tab) is not None and (modal := tab.windows.modal_window) is not None:
-            # The OS window cannot be closed while a modal popup gets all its input
-            self.mark_os_window_for_close(os_window_id, NO_CLOSE_REQUESTED)
-            self.modal_input_blocked(modal.id)
-            return
         if self.current_visual_select is not None and self.current_visual_select.os_window_id == os_window_id:
             self.cancel_current_visual_select()
         active_window = tm.active_window
@@ -2565,6 +2564,11 @@ class Boss:
         needs_confirmation = tm is not None and q != 0 and num >= abs(q)
         if not needs_confirmation:
             self.mark_os_window_for_close(os_window_id)
+            return
+        if (tab := tm.active_tab) is not None and (modal := tab.windows.modal_window) is not None:
+            # A confirmation cannot be shown over a modal popup, it has to be answered first
+            self.mark_os_window_for_close(os_window_id, NO_CLOSE_REQUESTED)
+            self.modal_input_blocked(modal.id)
             return
         current_confirmation_window: Window | None = None
         if tm.confirm_close_window_id:
@@ -3228,8 +3232,16 @@ class Boss:
                 if r.data.float_edges:
                     tab.drag_float(wid, r.data.float_edges, r.data.float_start, int((x - r.initial_x) / r.cell_width), int((y - r.initial_y) / r.cell_height))
                 else:
-                    # Moving follows the pointer to the pixel, the position is snapped to cells when the drag ends
-                    tab.move_float_by_pixels(wid, r.data.float_start, round(x - r.initial_x), round(y - r.initial_y))
+                    # Moving follows the pointer to the pixel, the position is kept as a fractional number of cells when the drag ends.
+                    # It starts only once the pointer has moved more than the drag threshold, so that clicks and double
+                    # clicks on the title bar do not move the window by however much the pointer jitters.
+                    dx, dy = x - r.initial_x, y - r.initial_y
+                    if not r.float_move_started:
+                        threshold = get_options().drag_threshold
+                        if math.hypot(dx, dy) <= (threshold if threshold > 0 else 5):
+                            return
+                        self.drag_resize_of_window = r._replace(float_move_started=True)
+                    tab.move_float_by_pixels(wid, r.data.float_start, round(dx), round(dy))
             return
         if (h := r.data.horizontal_id) is not None:
             mult = 1 if r.data.width_increases_rightwards else -1

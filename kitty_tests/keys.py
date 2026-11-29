@@ -702,6 +702,24 @@ class TestKeys(BaseTest):
         af(tm.keyboard_mode_stack)
         # other keys go to the popup
         self.ae(tm('a', 'shift'), [False, False])
+        # as do actions that act on the window with the focus, the popup, such as for line editing
+        tm = TM(
+            'map alt+left send_key ctrl+left',
+            'map alt+u send_text all \\x15',
+            'map alt+1>2 new_window',
+            'map --new-mode mw kitty_mod+f7',
+            'map --mode mw a new_window',
+            active_window=popup,
+        )
+        self.ae(tm('alt+left', 'alt+u'), [True, True])
+        self.ae(tm.actions, ['send_key ctrl+left', 'send_text all \\x15'])
+        # the keys of a sequence started before the popup got the focus go to it
+        popup.is_modal_popup = False
+        self.ae(tm('alt+1'), [True])
+        popup.is_modal_popup = True
+        self.ae(tm('b'), [False])
+        self.ae(len(popup.key_seqs), 1)
+        af(tm.keyboard_mode_stack)
         # keyboard modes entered before the popup got the focus are ended
         popup.is_modal_popup = False
         self.ae(tm('ctrl+shift+f7'), [True])

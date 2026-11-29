@@ -1835,10 +1835,10 @@ block_cocoa_actions_for_modal_popup(void) {
         if (global_state.os_windows[i].is_focused) modal_id = modal_window_id(global_state.os_windows + i);
     }
     if (!modal_id) return;
+    // CLOSE_OS_WINDOW is not blocked, Boss.confirm_os_window_close() decides if the OS window can be closed
     static const CocoaPendingAction blocked[] = {
         PREFERENCES_WINDOW,
         NEW_TAB_WITH_WD,
-        CLOSE_OS_WINDOW,
         CLOSE_TAB,
         NEW_TAB,
         NEXT_TAB,
