@@ -252,6 +252,10 @@ Detailed list of changes
   file in a directory that is not writable, preserve the file if the transfer
   is interrupted (:pull:`10961`)
 
+- :doc:`dnd kitten </kittens/dnd>`: When moving files, only remove source
+  files that were actually moved, leaving files added or changed during the
+  drop in place and listing them (:pull:`10962`)
+
 - Linux: Desktop notifications: Look up icons in the configured icon theme,
   not just the default one
 

@@ -10,9 +10,19 @@ import (
 // Return the birth time of the file at path, which must be the file
 // described by info, or the zero time if it is unknown.
 func birth_time(path string, info os.FileInfo) time.Time {
+	return birth_time_at(nil, path, info)
+}
+
+// Like birth_time but with name relative to the directory parent, or to the
+// working directory if parent is nil.
+func birth_time_at(parent *os.File, name string, info os.FileInfo) time.Time {
+	dirfd := unix.AT_FDCWD
+	if parent != nil {
+		dirfd = int(parent.Fd())
+	}
 	var sx unix.Statx_t
 	for {
-		err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_INO|unix.STATX_BTIME, &sx)
+		err := unix.Statx(dirfd, name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_INO|unix.STATX_BTIME, &sx)
 		if err == nil {
 			break
 		}

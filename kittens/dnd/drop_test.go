@@ -371,6 +371,68 @@ func TestLocalMovePreservesNewAndReplacedSourceFiles(t *testing.T) {
 	}
 }
 
+func TestMoveSourceRemoveKeepsEditedFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		change    func(t *testing.T, path string)
+		want_kept bool
+	}{
+		{"unchanged", func(*testing.T, string) {}, false},
+		{"edited with restored mtime", func(t *testing.T, path string) {
+			info, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("EDITED"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"hard linked then edited", func(t *testing.T, path string) {
+			if err := os.Link(path, path+".staged"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("EDITED"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "dir")
+			path := filepath.Join(dir, "file.txt")
+			buildTree(t, dir, map[string]string{"file.txt": "staged"}, nil)
+			snapshot := func(path string) move_source {
+				info, err := lstat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ans, err := new_move_source(info, time.Time{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ans
+			}
+			root := snapshot(dir)
+			staged := map[string][]move_source{dir: {snapshot(path)}}
+			// Ensure that a change gets a different change time even on
+			// filesystems with coarse timestamps
+			time.Sleep(20 * time.Millisecond)
+			tc.change(t, path)
+			kept := root.remove(dir, staged)
+			_, err := os.Lstat(path)
+			if tc.want_kept {
+				if err != nil || len(kept) != 1 || !strings.HasPrefix(kept[0], path+":") {
+					t.Fatalf("changed file not kept and reported: %v, %q", err, kept)
+				}
+			} else if !os.IsNotExist(err) || len(kept) != 0 {
+				t.Fatalf("file not removed: %v, %q", err, kept)
+			}
+		})
+	}
+}
+
 func TestLocalMoveDirectoryAndFileThroughAlias(t *testing.T) {
 	for _, mode := range []string{"auto", "independent"} {
 		for _, confirm := range []bool{false, true} {
@@ -465,7 +527,7 @@ func TestMoveSourceReplacementReusingInode(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Lstat(path)
+	info, err := lstat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,11 +535,16 @@ func TestMoveSourceReplacementReusingInode(t *testing.T) {
 	if birth.IsZero() {
 		t.Skip("filesystem does not record birth times")
 	}
-	if got, err := (move_source{info, birth}).current(path); err != nil || got == nil {
+	src, err := new_move_source(info, birth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := src.current(path); err != nil || got == nil {
 		t.Fatalf("unchanged source not recognized: %v, %v", got, err)
 	}
 	// A replacement with the same inode number differs only in birth time
-	if got, err := (move_source{info, birth.Add(-time.Second)}).current(path); err != nil || got != nil {
+	src.birth -= int64(time.Second)
+	if got, err := src.current(path); err != nil || got != nil {
 		t.Fatalf("replacement recognized as the source: %v, %v", got, err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
@@ -119,6 +120,17 @@ func (dnd *dnd) render_screen() error {
 					noun = "file"
 				}
 				render_paragraph(fmt.Sprintf(`%d %s %s been dropped in the last drop event. You can drop more data or press Esc to quit.`, dnd.num_dropped_files, noun, verb))
+				if n := len(dnd.kept_move_sources); n > 0 {
+					next_line()
+					render_paragraph(fmt.Sprintf("\x1b[31m%d %s of the move left in place\x1b[39m, as changed during the drop or could not be removed:", n, utils.IfElse(n == 1, "source was", "sources were")))
+					const max_shown = 5
+					for _, x := range dnd.kept_move_sources[:min(n, max_shown)] {
+						render_paragraph(x)
+					}
+					if n > max_shown {
+						render_paragraph(fmt.Sprintf("... (%d more)", n-max_shown))
+					}
+				}
 			} else {
 				render_paragraph(`Drag some data from another application into this window to transfer the files here.`)
 			}

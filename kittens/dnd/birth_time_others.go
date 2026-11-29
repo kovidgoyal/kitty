@@ -12,3 +12,9 @@ import (
 func birth_time(path string, info os.FileInfo) time.Time {
 	return time.Time{}
 }
+
+// Like birth_time but with name relative to the directory parent, or to the
+// working directory if parent is nil.
+func birth_time_at(parent *os.File, name string, info os.FileInfo) time.Time {
+	return time.Time{}
+}
