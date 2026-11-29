@@ -3210,7 +3210,11 @@ class Boss:
             return
         if r.data.is_float:
             if (wid := r.data.horizontal_id) is not None:
-                tab.drag_float(wid, r.data.float_edges, r.data.float_start, int((x - r.initial_x) / r.cell_width), int((y - r.initial_y) / r.cell_height))
+                if r.data.float_edges:
+                    tab.drag_float(wid, r.data.float_edges, r.data.float_start, int((x - r.initial_x) / r.cell_width), int((y - r.initial_y) / r.cell_height))
+                else:
+                    # Moving follows the pointer to the pixel, the position is snapped to cells when the drag ends
+                    tab.move_float_by_pixels(wid, r.data.float_start, round(x - r.initial_x), round(y - r.initial_y))
             return
         if (h := r.data.horizontal_id) is not None:
             mult = 1 if r.data.width_increases_rightwards else -1
@@ -3234,6 +3238,7 @@ class Boss:
                 cw.pause_resize_notifications_to_child(pause=False)
             tab.drag_resize_ended(r.data)
             if r.data.is_float and not r.data.float_edges and (wid := r.data.horizontal_id) is not None:
+                tab.end_float_move(wid)
                 self.float_title_bar_released(tab, wid, r.data.float_start)
         self.drag_resize_of_window = WindowResizeDrag()
 

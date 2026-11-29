@@ -83,6 +83,10 @@ class WindowGroup:
         self.floats: list[WindowGroup] = []
         # The area a floating group was placed in by the last layout, see Layout.layout_floats()
         self.float_area: Region | None = None
+        # A temporary offset in pixels, added to the placement of a floating
+        # group while it is being moved with the mouse, so that it follows the
+        # pointer smoothly rather than jumping a cell at a time, see Tab.move_float_by_pixels()
+        self.float_drag_offset: tuple[int, int] = (0, 0)
         # The geometry the layout allocated to this group, includes the area of its docks
         self.allocated_geometry: WindowGeometry | None = None
 

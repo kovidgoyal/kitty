@@ -1001,6 +1001,30 @@ class Tab:  # {{{
                 height = min(height + dy, (area.height - ydec - y * ch) // ch)
         self.set_float_box(group, x, y, width, height)
 
+    def move_float_by_pixels(self, window_id: int, start: tuple[int, int, int, int], dx: int, dy: int) -> None:
+        """
+        Move a floating window by the specified number of pixels from where it
+        was when the drag started, so that it follows the mouse smoothly. Its
+        position is snapped to a whole number of cells by end_float_move().
+        """
+        if (group := self.windows.float_for_window_id(window_id)) is None or group.floating is None:
+            return
+        changed = self.set_float_box(group, *start)
+        if group.float_drag_offset != (dx, dy):
+            group.float_drag_offset = (dx, dy)
+            changed = True
+        if changed:
+            self.relayout()
+
+    def end_float_move(self, window_id: int) -> None:
+        "Snap a floating window moved by move_float_by_pixels() to the nearest cell"
+        if (group := self.windows.float_for_window_id(window_id)) is None or group.float_drag_offset == (0, 0):
+            return
+        box = self.float_box(group)
+        group.float_drag_offset = (0, 0)
+        if box is None or not self.set_float_box(group, *box):
+            self.relayout()
+
     def drag_resize_target_windows(self, window: Window, x: float, y: float, edges: int) -> WindowResizeDragData:
         if (f := self.windows.float_for_window_id(window.id)) is not None:
             if (box := self.float_box(f)) is None:

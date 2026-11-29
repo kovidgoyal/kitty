@@ -720,6 +720,8 @@ class TestFloats(BaseTest):
             'set_float_box',
             'resize_float',
             'drag_float',
+            'move_float_by_pixels',
+            'end_float_move',
             'drag_resize_target_windows',
             'move_window',
             'toggle_float_focus',
@@ -816,6 +818,36 @@ class TestFloats(BaseTest):
         self.assertIs(windows.active_window, f)
         tab.set_active_window(f)
         self.assertIs(windows.tab_floats[-1], fg)
+
+    def test_move_float_by_pixels(self):
+        tab, q, windows = self.make_float_tab()
+        f = self.add_tab_float(tab, 10, 'size=20x10 anchor=top-left offset=10,10')
+        fg = windows.group_for_window(f)
+        start = (10, 10, 20, 10)
+        left, top = region_of(f)[:2]
+        # Moving follows the pointer to the pixel, without changing the spec
+        tab.move_float_by_pixels(f.id, start, 3, -2)
+        self.ae(region_of(f)[:2], (left + 3, top - 2))
+        self.ae(fg.floating, parse_float_spec('size=20x10 anchor=top-left offset=10,10'))
+        tab.move_float_by_pixels(f.id, start, 2 * CELL_WIDTH + 1, CELL_HEIGHT - 1)
+        self.ae(region_of(f)[:2], (left + 2 * CELL_WIDTH + 1, top + CELL_HEIGHT - 1))
+        # When the move ends the float is snapped to the nearest cell
+        tab.end_float_move(f.id)
+        self.ae(fg.float_drag_offset, (0, 0))
+        self.ae(tab.float_box(fg), (12, 11, 20, 10))
+        self.ae(region_of(f)[:2], (left + 2 * CELL_WIDTH, top + CELL_HEIGHT))
+        # Moving is limited to the area
+        start = tab.float_box(fg)
+        tab.move_float_by_pixels(f.id, start, -10000, 10000)
+        self.ae(region_of(f)[0], 0)
+        tab.end_float_move(f.id)
+        self.ae(tab.float_box(fg), (0, (600 - 10 * CELL_HEIGHT - 2 * DECORATION) // CELL_HEIGHT, 20, 10))
+        # A move that ends where it started leaves the float unchanged
+        start = tab.float_box(fg)
+        tab.move_float_by_pixels(f.id, start, 1, 1)
+        tab.move_float_by_pixels(f.id, start, 0, 0)
+        tab.end_float_move(f.id)
+        self.ae(tab.float_box(fg), start)
 
     def test_resize_and_move_floats(self):
         tab, q, windows = self.make_float_tab()

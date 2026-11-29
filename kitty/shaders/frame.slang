@@ -120,13 +120,69 @@ border_coverage(float depth, float thickness, int style, float2 p, float2 h, flo
     return band;
 }
 
+// An approximation of the error function, with a maximum error of about 5e-4
+float2
+erf_approx(float2 x) {
+    float2 s = sign(x), a = abs(x);
+    x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    x *= x;
+    return s - s / (x * x);
+}
+
+float
+gaussian(float x, float sigma) {
+    return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * PI) * sigma);
+}
+
+// The integral along the x axis of a gaussian blur of the row at y of a
+// rounded rectangle centered on the origin with half size half_size and corner radius r
+float
+blurred_row(float x, float y, float sigma, float r, float2 half_size) {
+    float delta = min(half_size.y - r - abs(y), 0.0);
+    float curved = half_size.x - r + sqrt(max(0.0, r * r - delta * delta));
+    float2 integral = 0.5 + 0.5 * erf_approx((x + float2(-curved, curved)) * (sqrt(0.5) / sigma));
+    return integral.y - integral.x;
+}
+
+// The coverage at p of a rounded rectangle centered on the origin, with half
+// size half_size and corner radius r, blurred with a gaussian of standard
+// deviation sigma. This is exact along the x axis and sampled along the y
+// axis, see https://madebyevan.com/shaders/fast-rounded-rectangle-shadows/
+float
+blurred_rounded_rectangle(float2 p, float2 half_size, float r, float sigma) {
+    // The blur is only significant within three standard deviations
+    float low = p.y - half_size.y, high = p.y + half_size.y;
+    float start = clamp(-3.0 * sigma, low, high), end = clamp(3.0 * sigma, low, high);
+    float step = (end - start) / 4.0;
+    float y = start + 0.5 * step;
+    float ans = 0.0;
+    for (int i = 0; i < 4; i++) {
+        ans += blurred_row(p.x, p.y - y, sigma, r, half_size) * gaussian(y, sigma) * step;
+        y += step;
+    }
+    return ans;
+}
+
+// The opacity of the drop shadow at q, relative to the center of the window.
+// Like the shadows of windows in desktop environments, it is made of a wide,
+// soft, ambient shadow, that fades out at the blur distance, and a tighter,
+// darker, contact shadow near the edges of the window, that gives a sense of
+// depth.
+float
+shadow_mask(float2 q, float2 half_size, float r, float blur, float2 offset) {
+    float ambient = blurred_rounded_rectangle(q - offset, half_size, r, blur / 3.0);
+    // The contact shadow is offset only slightly, so that it stays close to the window
+    float contact = blurred_rounded_rectangle(q - clamp(0.25 * offset, -0.25 * blur, 0.25 * blur), half_size, r, max(0.5, blur / 10.0));
+    return clamp(0.7 * ambient + 0.45 * contact, 0.0, 1.0);
+}
+
 [shader("fragment")]
 float4
 fragment_main(float2 uv: TEXCOORD)
     : SV_Target {
     // Not computed from SV_Position, as its origin differs between backends.
-    // NDC +1 is the top of the viewport.
-    float2 p = float2(uv.x, 1.0 - uv.y) * uniforms.size;
+    // NDC -1 is the top of the viewport, see gpu/api.h, so uv is zero at the top left.
+    float2 p = uv * uniforms.size;
     float4 rect = uniforms.rect;
     float thickness = uniforms.params[0];
     float2 half_size = 0.5 * (rect.zw - rect.xy);
@@ -142,9 +198,8 @@ fragment_main(float2 uv: TEXCOORD)
 
     // The shadow is only drawn outside the window
     float4 ans = float4(0.0);
-    if (blur > 0.0) {
-        float sd = rounded_rectangle_sdf(q - uniforms.shadow_offset, h, radius);
-        float a = uniforms.shadow_color.a * (1.0 - smoothstep(0.0, blur, sd)) * (1.0 - inside);
+    if (blur > 0.0 && inside < 1.0) {
+        float a = uniforms.shadow_color.a * shadow_mask(q, half_size, radius, blur, uniforms.shadow_offset) * (1.0 - inside);
         ans = float4(uniforms.shadow_color.rgb * a, a);
     }
     // The padding, inside the border but outside the hole

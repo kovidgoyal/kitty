@@ -336,8 +336,9 @@ def float_region(area: Region, group: WindowGroup, cell_width: int, cell_height:
         top = area.top + area.height - height
     else:
         top = area.top + (area.height - height) // 2
-    left = max(area.left, min(left + spec.x_offset * cell_width, area.left + area.width - width))
-    top = max(area.top, min(top + spec.y_offset * cell_height, area.top + area.height - height))
+    dx, dy = group.float_drag_offset
+    left = max(area.left, min(left + spec.x_offset * cell_width + dx, area.left + area.width - width))
+    top = max(area.top, min(top + spec.y_offset * cell_height + dy, area.top + area.height - height))
     return region(left, top, width, height)
 
 
