@@ -272,6 +272,9 @@ Detailed list of changes
   shell being saved instead of that of the shell, so the restored shell started
   in the wrong directory (:iss:`10964`)
 
+- :ac:`save_as_session`: Preserve keyboard focus on an OS-window floating
+  window when the saved session is restored
+
 - Linux: Desktop notifications: Look up icons in the configured icon theme,
   not just the default one
 

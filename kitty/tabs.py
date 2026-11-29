@@ -2352,15 +2352,37 @@ class TabManager:  # {{{
         ans: list[str] = []
         active_tab_idx = -1
         last_focused_at: list[float] = []
-        # The OS window docks are written in the first tab that has windows
-        # to write. When restored, they are moved to the active tab.
+        # OS-window groups are written once, normally in the first tab with
+        # windows to save.
         os_window_docks: Sequence[WindowGroup] = self.os_window_docks
         os_window_floats: Sequence[WindowGroup] = self.os_window_floats
+        active_tab = self.active_tab
+        active_tab_session: tuple[list[str], list[Window]] | None = None
+        if os_window_floats and active_tab is not None:
+            group = active_tab.windows.active_group
+            if (
+                group is not None
+                and group in os_window_floats
+                and group.floating is not None
+                and not group.floating.modal
+                and (matched_windows is None or any(w in matched_windows for w in group))
+            ):
+                # Save the focused float with its active tab so the focus
+                # command applies when that tab is restored.
+                active_windows: list[Window] = []
+                lines = active_tab.serialize_state_as_session(session_path, matched_windows, ser_opts, active_windows, os_window_docks, os_window_floats)
+                active_tab_session = lines, active_windows
+                if lines:
+                    os_window_docks = os_window_floats = ()
         for tab in self.tabs:
-            saved_windows: list[Window] = []
-            if lines := tab.serialize_state_as_session(session_path, matched_windows, ser_opts, saved_windows, os_window_docks, os_window_floats):
+            if tab is active_tab and active_tab_session is not None:
+                lines, saved_windows = active_tab_session
+            else:
+                saved_windows = []
+                lines = tab.serialize_state_as_session(session_path, matched_windows, ser_opts, saved_windows, os_window_docks, os_window_floats)
+            if lines:
                 os_window_docks = os_window_floats = ()
-                if tab is self.active_tab:
+                if tab is active_tab:
                     active_tab_idx = len(last_focused_at)
                 last_focused_at.append(max((w.last_focused_at for w in saved_windows), default=0))
                 ans.extend(lines)

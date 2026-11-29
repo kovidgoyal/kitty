@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock, patch
 
+from kitty.cli_stub import SaveAsSessionOptions
 from kitty.launch import parse_launch_args
 from kitty.layout.base import float_region, outer_region_of
 from kitty.layout.base import region as make_region
@@ -12,7 +13,7 @@ from kitty.layout.interface import Stack, Tall
 from kitty.tabs import DetachedGroup
 from kitty.tabs import Tab as RealTab
 from kitty.types import FloatEdges, FloatSpec, float_offset, parse_float_spec
-from kitty.window import EdgeWidths
+from kitty.window import EdgeWidths, SerializedChild
 from kitty.window import Window as RealWindow
 from kitty.window_list import WindowGroup, reset_group_id_counter
 
@@ -32,6 +33,19 @@ def add_float(layout, windows, win_id, size='50%x50%', anchor='center', offset='
 
 def region_of(w):
     return rect(outer_region_of(w.geometry))
+
+
+class SessionWindow(CountingWindow):
+    last_focused_at = 1.0
+
+    def serialized_child(self, ser_opts: SaveAsSessionOptions) -> SerializedChild:
+        return SerializedChild()
+
+    def cwd_for_serialization(self, serialized: SerializedChild) -> str:
+        return '/tmp'
+
+    def as_launch_command(self, ser_opts, cwd, is_overlay=False, extra_launch_args=(), serialized=None):
+        return ['launch', f'--title=w{self.id}', *extra_launch_args, 'sh']
 
 
 class TestFloats(BaseTest):
@@ -512,21 +526,9 @@ class TestFloats(BaseTest):
             self.assertIsNone(target(tab, 1, f, 0, 0))
 
     def test_session_round_trip(self):
-        from kitty.cli_stub import SaveAsSessionOptions
         from kitty.launch import dock_spec_from_opts
         from kitty.session import parse_session
         from kitty.types import parse_dock_spec
-        from kitty.window import SerializedChild
-
-        class SessionWindow(CountingWindow):
-            def serialized_child(self, ser_opts: SaveAsSessionOptions) -> SerializedChild:
-                return SerializedChild()
-
-            def cwd_for_serialization(self, serialized: SerializedChild) -> str:
-                return '/tmp'
-
-            def as_launch_command(self, ser_opts, cwd, is_overlay=False, extra_launch_args=(), serialized=None):
-                return ['launch', f'--title=w{self.id}', *extra_launch_args, 'sh']
 
         q = make_layout(Tall)
         windows = make_windows(q, 0)
@@ -575,6 +577,47 @@ class TestFloats(BaseTest):
         # Session files written by older versions of kitty can still be read
         (session,) = parse_session('launch --type=window-dock --dock-edge=top --dock-size=3 --dock-skip-focus sh', self.set_options({}))
         self.ae(dock_spec_from_opts(session.tabs[-1].windows[-1].launch_spec.opts), parse_dock_spec('edge=top size=3 focusable=no'))
+
+    def test_save_session_focus_in_os_window_float(self):
+        from kitty.session import parse_session
+        from kitty.tabs import TabManager as RealTabManager
+
+        class SessionTab(OSWindowTab):
+            serialize_state_as_session = RealTab.serialize_state_as_session
+            serialize_layout_state_for_session = dict
+            _current_layout_name = 'tall'
+
+        self.patch_c_calls()
+        tm = OSWindowTabManager()
+        tm.wm_class = tm.wm_name = ''
+        first, second = SessionTab(tm, 101), SessionTab(tm, 102)
+        first_window, second_window = SessionWindow(1), SessionWindow(2)
+        first.current_layout.add_window(first.windows, first_window)
+        second.current_layout.add_window(second.windows, second_window)
+        tm.active_tab = second
+        tm.sync_os_window_docks()
+        focused, other = SessionWindow(10), SessionWindow(11)
+        for w in (focused, other):
+            second.current_layout.add_window(second.windows, w, floating=FloatSpec(), os_window_dock=True)
+        second.windows.set_active_window_group_for(focused)
+        self.assertIs(second.active_window, focused)
+
+        ser_opts = SaveAsSessionOptions()
+        ser_opts.os_window_geometry = False
+        opts = self.set_options({'tab_bar_style': 'hidden'})
+        for match, titles, tab_idx, title in (
+            (None, [['w1'], ['w2', 'w11', 'w10']], '1', 'w10'),
+            (frozenset((first_window, focused)), [['w1', 'w10']], '0', 'w1'),
+            (frozenset((first_window, second_window, other)), [['w1', 'w11'], ['w2']], '1', 'w2'),
+        ):
+            with self.subTest(titles=titles):
+                lines = RealTabManager.serialize_state_as_session(cast(RealTabManager, tm), '', match, ser_opts, is_first=True)
+                (session,) = parse_session('\n'.join(lines), opts)
+                self.ae([[w.launch_spec.opts.window_title for w in t.windows] for t in session.tabs], titles)
+                self.ae(session.focus_tab_spec, tab_idx)
+                restored_tab = session.tabs[int(tab_idx)]
+                self.assertGreaterEqual(restored_tab.active_window_idx, 0)
+                self.ae(restored_tab.windows[restored_tab.active_window_idx].launch_spec.opts.window_title, title)
 
     def test_stacking_order(self):
         from kitty.fast_data_types import test_sort_windows_by_stacking_order as sort
