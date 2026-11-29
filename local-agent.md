@@ -1,4 +1,4 @@
-initialize_command: make debug
+initialize_command: make
 copy_resource: fonts
 copy_resource: bypy/b/linux/64/pkg/slang
 add_to_path: bypy/b/linux/64/pkg/slang/bin
@@ -23,11 +23,11 @@ You must always use the following custom scripts to build, verify, and test chan
 ### 🛠️ Build Commands
 Execute the following command to compile all modules and check for syntax or type errors. Do not try to build go code using `go build` or similar generic commands.
 ```bash
-make debug
+make
 ```
 
 When creating a work tree always copy the ./fonts directory, otherwise building
-in the work tree will fail.
+in the work tree will fail. If you need to create a debug build, use `make debug`.
 
 ### Lint commands
 
