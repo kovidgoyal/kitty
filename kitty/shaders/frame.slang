@@ -200,6 +200,12 @@ fragment_main(float2 uv: TEXCOORD)
     float4 ans = float4(0.0);
     if (blur > 0.0 && inside < 1.0) {
         float a = uniforms.shadow_color.a * shadow_mask(q, half_size, radius, blur, uniforms.shadow_offset) * (1.0 - inside);
+        // Blending is done in linear space, which makes translucent dark
+        // colors look much lighter than when blending in sRGB space, as
+        // desktop environments do for their shadows. Use the opacity that
+        // darkens what is below the shadow as much as blending in sRGB space
+        // would, exact for black shadows.
+        a = 1.0 - pow(1.0 - a, 2.2);
         ans = float4(uniforms.shadow_color.rgb * a, a);
     }
     // The padding, inside the border but outside the hole

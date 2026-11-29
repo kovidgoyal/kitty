@@ -1567,11 +1567,9 @@ mouse_region(bool detect_borders, bool detect_title_bar) {
         // Searched from the end, so that floating windows are found before the windows below them
         for (unsigned int i = is_over_float ? float_under_mouse + 1 : t->num_windows; i-- > 0;) {
             Window *win = t->windows + i;
-            if (contains_mouse(win) && win->render_data.screen) {
-                ans.window_idx = i;
-                ans.window = win;
-                break;
-            } else if (detect_title_bar && win->visible) {
+            // The title bar is checked first, as the area of the window used by
+            // contains_mouse() extends over it by the padding of the window
+            if (detect_title_bar && win->visible) {
                 const WindowRenderData *trd = &win->window_title_render_data;
                 if (trd->screen && trd->geometry.right > trd->geometry.left && trd->geometry.bottom > trd->geometry.top) {
                     if (w->mouse_x >= trd->geometry.left && w->mouse_x < trd->geometry.right && w->mouse_y >= trd->geometry.top &&
@@ -1582,6 +1580,11 @@ mouse_region(bool detect_borders, bool detect_title_bar) {
                         break;
                     }
                 }
+            }
+            if (contains_mouse(win) && win->render_data.screen) {
+                ans.window_idx = i;
+                ans.window = win;
+                break;
             }
             // The mouse is over the decorations of a floating window, not the windows below it
             if (i == float_under_mouse) break;
