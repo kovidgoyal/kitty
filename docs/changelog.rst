@@ -257,6 +257,9 @@ Detailed list of changes
   drop in place and listing them. Never follow symlinks when removing the
   moved files, and sanitize file names before displaying them (:pull:`10962`)
 
+- :doc:`dnd kitten </kittens/dnd>`: Preserve an existing destination file when
+  replacing it with a dropped directory fails
+
 - Linux: Desktop notifications: Look up icons in the configured icon theme,
   not just the default one
 

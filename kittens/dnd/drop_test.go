@@ -5,7 +5,9 @@ package dnd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -1368,7 +1370,34 @@ func TestRenameContents_DirReplacesNonDir(t *testing.T) {
 			if data, err := os.ReadFile(filepath.Join(dst, "conflict", "a.txt")); err != nil || string(data) != "a" {
 				t.Errorf("dst/conflict/a.txt: got %q %v", data, err)
 			}
+			if entries, err := os.ReadDir(dst); err != nil || len(entries) != 1 {
+				t.Errorf("unexpected destination entries after replacement: %v, %v", entries, err)
+			}
 		})
+	}
+}
+
+func TestReplaceWithDirectoryRestoresDestinationOnFailure(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	const name, content = "conflict", "original contents"
+	buildTree(t, dst, map[string]string{name: content}, nil)
+	path := filepath.Join(dst, name)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The missing staged entry makes placement fail after backing up the destination.
+	if err := replace_with_directory(openDir(t, src), openDir(t, dst), name); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expected placement to fail with ENOENT, got %v", err)
+	}
+	if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
+		t.Errorf("original destination was not restored: %v, %v", after, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != content {
+		t.Errorf("restored destination: got %q, %v, want %q", data, err, content)
+	}
+	if entries, err := os.ReadDir(dst); err != nil || len(entries) != 1 {
+		t.Errorf("unexpected destination entries after failed replacement: %v, %v", entries, err)
 	}
 }
 

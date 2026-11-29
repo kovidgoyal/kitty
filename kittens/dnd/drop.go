@@ -427,6 +427,47 @@ func find_overwrites(src_dir *os.File, dest_dir *os.File, move_sources []os.File
 	return
 }
 
+// Keep the old entry in the destination directory until the new directory
+// has been placed. A failed restoration leaves a recoverable backup outside
+// the drop's temporary directory.
+func replace_with_directory(src_dir, dest_dir *os.File, name string) (err error) {
+	var backup_name string
+	var backup *os.File
+	for {
+		backup_name = ".dnd-kitten-backup-" + utils.RandomFilename()
+		backup, err = utils.CreateExclusiveAt(dest_dir, backup_name, 0o600)
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+	}
+	if err != nil {
+		return err
+	}
+	remove_backup := true
+	defer func() {
+		if remove_backup {
+			if cleanup_err := utils.UnlinkAt(dest_dir, backup_name); cleanup_err != nil && !errors.Is(cleanup_err, fs.ErrNotExist) {
+				err = errors.Join(err, cleanup_err)
+			}
+		}
+	}()
+	if err = backup.Close(); err != nil {
+		return err
+	}
+	if err = utils.RenameAt(dest_dir, name, dest_dir, backup_name); err != nil {
+		return err
+	}
+	remove_backup = false
+	if err = utils.RenameAt(src_dir, name, dest_dir, name); err != nil {
+		// Restore without overwriting a new entry created at the destination.
+		if restore_err := utils.LinkAt(dest_dir, backup_name, dest_dir, name, false); restore_err != nil {
+			return errors.Join(err, fmt.Errorf("could not restore the previous destination from %q: %w", filepath.Join(dest_dir.Name(), backup_name), restore_err))
+		}
+	}
+	remove_backup = true
+	return err
+}
+
 // Rename the contents of src_dir into dest_dir, handling the case of
 // directories already existing in dest_dir transparently. Existing
 // directories and symlinks to directories are merged into, other existing
@@ -478,10 +519,7 @@ func rename_contents(src_dir *os.File, dest_dir *os.File) (err error) {
 						return fmt.Errorf("cannot replace the existing directory %s with a dropped file: %w", filepath.Join(dest_dir.Name(), crelpath), rerr)
 					case child.IsDir():
 						// rename() cannot replace a non-directory with a directory
-						if err := utils.UnlinkAt(dd, child.Name()); err != nil {
-							return err
-						}
-						if err := utils.RenameAt(sd, child.Name(), dd, child.Name()); err != nil {
+						if err := replace_with_directory(sd, dd, child.Name()); err != nil {
 							return err
 						}
 					default:
