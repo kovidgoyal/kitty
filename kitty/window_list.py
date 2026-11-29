@@ -698,6 +698,25 @@ class WindowList:
         owner = self.dock_owner(g) or self.active_main_group
         return None if owner is None else self.id_map.get(owner.active_window_id)
 
+    def popup_target_for(self, window: WindowType) -> tuple[WindowGroup | None, bool]:
+        """
+        What a popup for the window should float over, as (dock_owner,
+        os_window_dock) suitable for add_window(). Popups float over the group
+        of a normal window. For docked and floating windows they float over
+        whatever the window is attached to, so that they are drawn above it.
+        """
+        g = self.group_for_window(window)
+        if g is None:
+            return None, False
+        if not g.is_attached:
+            return g, False
+        scope = g.float_scope if g.floating is not None else g.dock_scope
+        if scope == 'os-window':
+            return None, self.hosts_os_window_docks
+        if scope == 'window':
+            return self.dock_owner(g), False
+        return None, False
+
     def iter_windows_with_number(self, only_visible: bool = True) -> Iterator[tuple[int, WindowType]]:
         for i, g in enumerate(self.groups):
             if not only_visible or g.is_visible_in_layout:

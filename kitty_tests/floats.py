@@ -1160,3 +1160,60 @@ class TestFloats(BaseTest):
         self.assertIn('size=33.33333333%x50%', spec.as_spec_string)
         dock = parse_dock_spec('size=12.3456789%')
         self.ae(parse_dock_spec(dock.as_spec_string), dock)
+
+    def test_popup_target(self):
+        from kitty.types import parse_dock_spec
+
+        q = make_layout(Tall)
+        windows = make_windows(q, 2)
+        w1 = windows.id_map[1]
+        g0, g1 = windows.groups
+        self.ae(windows.popup_target_for(w1), (g0, False))
+        # Popups for floats and docks float over what they are attached to, so that they are above them
+        wf = add_float(q, windows, 10, owner=g1)
+        self.ae(windows.popup_target_for(wf), (g1, False))
+        tf = add_float(q, windows, 11)
+        self.ae(windows.popup_target_for(tf), (None, False))
+        d = CountingWindow(12)
+        q.add_window(windows, d, dock=parse_dock_spec('edge=left size=10'), dock_owner=g0)
+        self.ae(windows.popup_target_for(d), (g0, False))
+        windows.hosts_os_window_docks = True
+        of = CountingWindow(13)
+        q.add_window(windows, of, floating=parse_float_spec(), os_window_dock=True)
+        self.ae(windows.popup_target_for(of), (None, True))
+
+    def test_popup_sizes(self):
+        from kitty.popups import MAX_WIDTH, MIN_WIDTH, popup_for_choices, popup_for_line, rows_for_line
+
+        self.ae(rows_for_line('', 10), 1)
+        self.ae(rows_for_line('aaaa bbbb', 6), 2)
+        self.ae(rows_for_line('aaaa bbbb', 9), 1)
+        # Words longer than the width are broken
+        self.ae(rows_for_line('a' * 25, 10), 3)
+        # Only short trailing words are moved to the next row
+        self.ae(rows_for_line('a ' + 'b' * 30, 10), 4)
+        self.ae(rows_for_line('a ' + 'b' * 30, 20), 2)
+
+        def check(spec, width, height, title_bar=False):
+            self.ae((spec.width, spec.width_is_percent, spec.height, spec.height_is_percent), (width, False, height, False))
+            self.ae(spec.title_bar, title_bar)
+            self.ae(spec.opacity, 0.85)
+            self.assertIsNotNone(spec.shadow)
+            self.ae(spec.border_color, spec.border_active_color)
+
+        # An empty row above and below the message, a row between the message and the boxes and one below the boxes
+        check(popup_for_choices('Are you sure?'), MIN_WIDTH, 7)
+        check(popup_for_choices('Are you sure?', title='Close'), MIN_WIDTH, 7, True)
+        # Formatting does not take up space
+        check(popup_for_choices('\x1b[31m' + 'x' * 50 + '\x1b[m'), 56, 7)
+        check(popup_for_choices('line one\nline two\n\nline four'), MIN_WIDTH, 10)
+        long = ' '.join(['word'] * 40)
+        check(popup_for_choices(long), MAX_WIDTH, 9)
+        # Choices that do not fit in one row of boxes are wrapped onto more rows
+        choices = [f'{c}:{c} choice with a long name' for c in 'abcde']
+        spec = popup_for_choices('Choose', choices)
+        self.ae(spec.width, MAX_WIDTH)
+        self.assertGreaterEqual(spec.height, 1 + 1 + 1 + 3 * 3 + 1)
+        # The message, the prompt and an empty row
+        check(popup_for_line('Enter a name:'), MIN_WIDTH + 20, 3)
+        check(popup_for_line('Enter a name:', title='Name', extra_rows=10), MIN_WIDTH + 20, 13, True)

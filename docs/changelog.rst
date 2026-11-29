@@ -140,6 +140,11 @@ Detailed list of changes
   with :option:`launch --dock-spec`, the :code:`--dock-edge`,
   :code:`--dock-size` and :code:`--dock-skip-focus` options are deprecated
 
+- The confirmations and questions kitty asks, such as when closing a tab or OS
+  window or when a program wants to read the clipboard, are now shown in
+  translucent popups floating over the window, sized to fit, rather than in
+  overlay windows that cover it
+
 - Support for **bidirectional text** (Arabic, Hebrew, etc.), with correct
   shaping, cursor movement, IME and selection on right-to-left text, see
   :ref:`bidi_support`

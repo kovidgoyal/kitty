@@ -155,6 +155,7 @@ from .notifications import NotificationManager
 from .options.types import Options, nullable_colors
 from .options.utils import KeyboardMode, KeyDefinition, MapType, clamp_font_size
 from .os_window_size import initial_window_size_func
+from .popups import pad_popup, popup_for_choices, popup_for_line
 from .session import (
     Session,
     close_session_with_confirm,
@@ -168,7 +169,7 @@ from .session import (
 from .shaders.slang import load_shader_programs
 from .simple_cli_definitions import grab_keyboard_docs
 from .tabs import DropDirection, SpecialWindow, SpecialWindowInstance, Tab, TabDict, TabManager
-from .types import AsyncResponse, CloseEvent, LayerShellConfig, SingleInstanceData, WindowSystemMouseEvent, ac
+from .types import AsyncResponse, CloseEvent, FloatSpec, LayerShellConfig, SingleInstanceData, WindowSystemMouseEvent, ac
 from .typing_compat import PopenType, TypedDict
 from .utils import (
     cleanup_ssh_control_masters,
@@ -1421,6 +1422,7 @@ class Boss:
             custom_callback=callback_,
             action_on_removal=on_popup_overlay_removal,
             default_data={'response': 'y' if confirm_on_cancel else 'n'},
+            floating=popup_for_choices(msg, title=title),
         )
         assert isinstance(w, Window)
         return w
@@ -1445,6 +1447,8 @@ class Boss:
 
         if hidden_text:
             msg = msg.replace(hidden_text, hidden_text_placeholder)
+        # The ask kitten shows this text in place of the hidden text
+        popup = popup_for_choices(msg.replace(hidden_text_placeholder, f'Press {unhide_key} or click to show'), choices, title)
         cmd = ['--type=choices', '--message', msg]
         if default:
             cmd += ['-d', default]
@@ -1469,6 +1473,7 @@ class Boss:
             input_data=input_data,
             default_data={'response': ''},
             action_on_removal=on_popup_overlay_removal,
+            floating=popup,
         )
         if isinstance(ans, Window):
             return ans
@@ -1499,7 +1504,13 @@ class Boss:
         if window_title:
             cmd.append(f'--title={window_title}')
         w = self.run_kitten_with_metadata(
-            'ask', cmd, window=window, custom_callback=callback_, default_data={'response': ''}, action_on_removal=on_popup_overlay_removal
+            'ask',
+            cmd,
+            window=window,
+            custom_callback=callback_,
+            default_data={'response': ''},
+            action_on_removal=on_popup_overlay_removal,
+            floating=popup_for_line(msg, title=window_title),
         )
         return w if isinstance(w, Window) else None
 
@@ -1532,6 +1543,8 @@ class Boss:
             default_data={'response': ''},
             action_on_removal=on_popup_overlay_removal,
             cwd=cwd,
+            # leave room for the completions
+            floating=popup_for_line(msg, extra_rows=10),
         )
 
     def _windows_closed_with_tab(self, tab: Tab) -> tuple[Window, ...]:
@@ -2796,6 +2809,7 @@ class Boss:
         action_on_removal: Callable[[int, 'Boss'], None] | None = None,
         default_data: dict[str, Any] | None = None,
         cwd: str = '',
+        floating: FloatSpec | None = None,  # show the kitten in a popup floating over window rather than an overlay
     ) -> Any:
         from kittens.runner import CLIOnlyKitten, KittenMetadata, create_kitten_handler, resolved_kitten
 
@@ -2887,6 +2901,7 @@ class Boss:
                     initial_data = p.encode() + b'\n'
                 remote = self.add_fd_based_remote_control(remote_control_passwords, initial_data)
                 remote_control_fd = remote.fileno()
+            dock_owner, os_window_dock = tab.windows.popup_target_for(w) if floating is not None else (None, False)
             try:
                 overlay_window = tab.new_special_window(
                     SpecialWindow(
@@ -2894,15 +2909,21 @@ class Boss:
                         stdin=data,
                         env=env,
                         cwd=cwd or CwdRequest(w).cwd_of_child or w.cwd_of_child,
-                        overlay_for=w.id,
-                        overlay_behind=end_kitten.has_ready_notification,
+                        overlay_for=None if floating is not None else w.id,
+                        overlay_behind=end_kitten.has_ready_notification and floating is None,
                     ),
                     copy_colors_from=w,
                     remote_control_fd=remote_control_fd,
+                    floating=floating,
+                    dock_owner=dock_owner,
+                    os_window_dock=os_window_dock,
                 )
             finally:
                 if end_kitten.allow_remote_control:
                     remote.close()
+            if floating is not None:
+                pad_popup(overlay_window)
+                tab.relayout()
             wid = w.id
             overlay_window.actions_on_close.append(partial(self.on_kitten_finish, wid, custom_callback or end_kitten.handle_result, default_data=default_data))
             overlay_window.open_url_handler = end_kitten.open_url_handler

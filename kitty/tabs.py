@@ -1313,6 +1313,9 @@ class Tab:  # {{{
         remote_control_passwords: dict[str, Sequence[str]] | None = None,
         pass_fds: tuple[int, ...] = (),
         remote_control_fd: int = -1,
+        floating: FloatSpec | None = None,
+        dock_owner: WindowGroup | None = None,
+        os_window_dock: bool = False,
     ) -> Window:
         return self.new_window(
             use_shell=False,
@@ -1333,6 +1336,9 @@ class Tab:  # {{{
             pass_fds=pass_fds,
             remote_control_fd=remote_control_fd,
             launch_request=special_window.launch_request,
+            floating=floating,
+            dock_owner=dock_owner,
+            os_window_dock=os_window_dock,
         )
 
     @ac('win', 'Close all windows in the tab other than the currently active window')

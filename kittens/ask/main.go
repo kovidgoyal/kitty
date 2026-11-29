@@ -5,11 +5,14 @@ package ask
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/cli/markup"
+	"github.com/kovidgoyal/kitty/tools/tty"
 	"github.com/kovidgoyal/kitty/tools/tui"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils/style"
 )
 
 var _ = fmt.Print
@@ -24,6 +27,11 @@ func show_message(msg, title string) {
 		fmt.Printf("%s", loop.EscapeCodeToSetWindowTitle(title))
 	}
 	if msg != "" {
+		// Wrap at word boundaries rather than letting the terminal break
+		// words when wrapping
+		if sz, err := tty.GetSize(int(os.Stdout.Fd())); err == nil && sz.Col > 1 {
+			msg = style.WrapText(msg, int(sz.Col), style.WrapOptions{Trim_whitespace: true})
+		}
 		m := markup.New(true)
 		fmt.Println(m.Bold(msg))
 	}
