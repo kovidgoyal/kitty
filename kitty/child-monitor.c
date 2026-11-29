@@ -1826,38 +1826,35 @@ set_cocoa_pending_action(CocoaPendingAction action, const char *data) {
     wakeup_main_loop();
 }
 
+bool
+is_cocoa_action_blocked_by_modal_popup(CocoaPendingAction action) {
+    // The menu actions that act on the focused OS window, or the windows in
+    // it, are not done while it has a modal popup, which gets all input.
+    // CLOSE_OS_WINDOW and QUIT are not blocked, Boss.confirm_os_window_close()
+    // and Boss.quit() decide if they can be done. USER_MENU_ACTION is not
+    // blocked, Boss.user_menu_action() allows the actions that act on the popup.
+    // The menu items for the blocked actions are disabled, see validateMenuItem
+    // in cocoa_window.m.
+    switch (action) {
+        case PREFERENCES_WINDOW: case NEW_TAB_WITH_WD: case CLOSE_TAB: case NEW_TAB: case NEXT_TAB: case PREVIOUS_TAB:
+        case DETACH_TAB: case NEW_WINDOW: case CLOSE_WINDOW: case RESET_TERMINAL: case CLEAR_TERMINAL_AND_SCROLLBACK:
+        case CLEAR_SCROLLBACK: case CLEAR_SCREEN: case CLEAR_LAST_COMMAND: case SEARCH_SCROLLBACK:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static void
 block_cocoa_actions_for_modal_popup(void) {
-    // The menu actions that act on the focused OS window, or the windows in
-    // it, are not done while it has a modal popup, which gets all input
-    id_type modal_id = 0;
-    for (size_t i = 0; i < global_state.num_os_windows && !modal_id; i++) {
-        if (global_state.os_windows[i].is_focused) modal_id = modal_window_id(global_state.os_windows + i);
-    }
+    // Catches the blocked actions triggered while their menu items were not
+    // yet disabled, such as when the popup appeared with the menu open
+    const id_type modal_id = focused_os_window_modal_id();
     if (!modal_id) return;
-    // CLOSE_OS_WINDOW is not blocked, Boss.confirm_os_window_close() decides if the OS window can be closed
-    static const CocoaPendingAction blocked[] = {
-        PREFERENCES_WINDOW,
-        NEW_TAB_WITH_WD,
-        CLOSE_TAB,
-        NEW_TAB,
-        NEXT_TAB,
-        PREVIOUS_TAB,
-        DETACH_TAB,
-        NEW_WINDOW,
-        CLOSE_WINDOW,
-        RESET_TERMINAL,
-        CLEAR_TERMINAL_AND_SCROLLBACK,
-        CLEAR_SCROLLBACK,
-        CLEAR_SCREEN,
-        CLEAR_LAST_COMMAND,
-        SEARCH_SCROLLBACK,
-        USER_MENU_ACTION,
-    };
     bool was_blocked = false;
-    for (size_t i = 0; i < arraysz(blocked); i++) {
-        if (cocoa_pending_actions[blocked[i]]) {
-            cocoa_pending_actions[blocked[i]] = false;
+    for (int i = 0; i < NUM_COCOA_PENDING_ACTIONS; i++) {
+        if (cocoa_pending_actions[i] && is_cocoa_action_blocked_by_modal_popup((CocoaPendingAction)i)) {
+            cocoa_pending_actions[i] = false;
             was_blocked = true;
         }
     }

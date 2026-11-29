@@ -2214,6 +2214,14 @@ class Boss:
 
     def user_menu_action(self, defn: str) -> None:
         "Callback from user actions in the macOS global menu bar or other menus"
+        # Menu actions act on the OS window that has the focus
+        if (modal := self.modal_popup_in(self.os_window_map.get(current_focused_os_window_id()))) is not None:
+            from .popups import is_allowed_in_modal_popup
+
+            if not is_allowed_in_modal_popup(defn):
+                # Only the actions that act on the popup can be done while it gets all input
+                self.modal_input_blocked(modal.id)
+                return
         self.combine(defn)
 
     @ac(
@@ -2565,7 +2573,7 @@ class Boss:
         if not needs_confirmation:
             self.mark_os_window_for_close(os_window_id)
             return
-        if (tab := tm.active_tab) is not None and (modal := tab.windows.modal_window) is not None:
+        if (modal := self.modal_popup_in(tm)) is not None:
             # A confirmation cannot be shown over a modal popup, it has to be answered first
             self.mark_os_window_for_close(os_window_id, NO_CLOSE_REQUESTED)
             self.modal_input_blocked(modal.id)
@@ -2586,6 +2594,12 @@ class Boss:
         msg = _('Are you sure you want to close this OS Window?') + ' ' + msg
         w = self.confirm(msg, self.handle_close_os_window_confirmation, os_window_id, window=tm.active_window, title=_('Close OS window'))
         tm.confirm_close_window_id = w.id
+
+    def modal_popup_in(self, tm: TabManager | None) -> Window | None:
+        "The modal popup in the active tab of the OS window of tm, which gets all input to it, if any, see Window.is_modal_popup"
+        if tm is not None and (tab := tm.active_tab) is not None:
+            return tab.windows.modal_window
+        return None
 
     def modal_input_blocked(self, window_id: int) -> None:
         "Called when input to an OS window is blocked by the modal popup in it, see Window.is_modal_popup"
@@ -2694,6 +2708,13 @@ class Boss:
                         ctm.set_active_tab(tab)
                         tab.set_active_window(w)
                         return
+            return
+        if cause == QUIT_CAUSE_ACTION and (modal := self.modal_popup_in(self.active_tab_manager)) is not None:
+            # A confirmation cannot be shown over a modal popup, it has to be
+            # answered first. Quits requested by the OS, as for logging out,
+            # or by a signal are not refused, their confirmation is shown over the popup.
+            set_application_quit_request(NO_CLOSE_REQUESTED)
+            self.modal_input_blocked(modal.id)
             return
         if not self._call_on_quit_watchers({'confirmed': False}):
             set_application_quit_request(NO_CLOSE_REQUESTED)

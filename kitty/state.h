@@ -1024,6 +1024,16 @@ modal_window_id(const OSWindow *osw) {
     return 0;
 }
 
+// The modal popup in the OS window that has the focus, zero if there is none,
+// see modal_window_id()
+static inline id_type
+focused_os_window_modal_id(void) {
+    for (size_t i = 0; i < global_state.num_os_windows; i++) {
+        if (global_state.os_windows[i].is_focused) return modal_window_id(global_state.os_windows + i);
+    }
+    return 0;
+}
+
 void map_pointer_position(const OSWindow *os_window, double *x, double *y);
 void set_os_window_mouse_position(OSWindow *window, double x, double y);
 void swap_window_buffers(OSWindow *w);

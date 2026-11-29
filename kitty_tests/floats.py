@@ -919,6 +919,89 @@ class TestFloats(BaseTest):
         frame = next(r for r in float_rects(pg, True, True, 0) if r.is_frame)
         self.ae(frame.color, BorderColor.bell)
 
+    def test_modal_popup_quit_and_menu_actions(self):
+        from kitty.boss import Boss
+        from kitty.fast_data_types import IMPERATIVE_CLOSE_REQUESTED, NO_CLOSE_REQUESTED, QUIT_CAUSE_NONE, QUIT_CAUSE_OS_REQUEST
+
+        tab, q, windows = self.make_float_tab()
+        popup = CountingWindow(10)
+        popup.tabref = lambda: tab
+        popup.is_modal_popup = True
+        q.add_window(windows, popup, floating=parse_float_spec('size=10x5'))
+        tab.relayout()
+        self.assertIs(windows.modal_window, popup)
+
+        class TM(SimpleNamespace):
+            def __iter__(self):
+                return iter((self.active_tab,))
+
+        tm = TM(active_tab=tab)
+        boss = SimpleNamespace(
+            os_window_map={1: tm},
+            active_tab_manager=tm,
+            active_window=popup,
+            quit_confirmed=False,
+            _call_on_quit_watchers=lambda data: True,
+            save_session_if_logging_out=lambda: None,
+            handle_quit_confirmation=lambda confirmed: None,
+        )
+        blocked, combined, confirms, requests = [], [], [], []
+        boss.modal_input_blocked = blocked.append
+        boss.combine = combined.append
+
+        def confirm(*a, **kw):
+            confirms.append(a)
+            return SimpleNamespace(id=99)
+
+        boss.confirm = confirm
+        boss.modal_popup_in = Boss.modal_popup_in.__get__(boss)
+        quit = Boss.quit.__get__(boss)
+        menu_action = Boss.user_menu_action.__get__(boss)
+
+        def run_quit(num_running, cause=QUIT_CAUSE_NONE):
+            boss.close_windows_with_confirmation_msg = lambda windows, active_window: ('', num_running)
+            with (
+                patch('kitty.boss.current_application_quit_cause', return_value=cause),
+                patch('kitty.boss.current_application_quit_request', return_value=NO_CLOSE_REQUESTED),
+                patch('kitty.boss.set_application_quit_request', side_effect=lambda *a: requests.append(a[0])),
+            ):
+                quit()
+
+        self.addCleanup(self.set_options)
+        self.set_options({'confirm_os_window_close': (-1, False)})
+        # Quitting needs no confirmation, it is done
+        run_quit(0)
+        self.ae(requests, [IMPERATIVE_CLOSE_REQUESTED])
+        self.ae(blocked, [])
+        # A confirmation cannot be shown over the popup, quitting is refused and the popup flashes
+        requests.clear()
+        run_quit(1)
+        self.ae(requests, [NO_CLOSE_REQUESTED])
+        self.ae(blocked, [popup.id])
+        self.ae(confirms, [])
+        # A quit requested by the OS, as for logging out, is not refused, its confirmation is shown
+        requests.clear()
+        blocked.clear()
+        run_quit(1, QUIT_CAUSE_OS_REQUEST)
+        self.ae(len(confirms), 1)
+        self.ae(blocked, [])
+        self.assertNotIn(NO_CLOSE_REQUESTED, requests)
+        # The actions of the macOS global menu that act on the popup are done, others are blocked
+        with patch('kitty.boss.current_focused_os_window_id', return_value=1):
+            menu_action('copy_to_clipboard')
+            menu_action('new_tab')
+            menu_action('combine : copy_to_clipboard : new_window')
+        self.ae(combined, ['copy_to_clipboard'])
+        self.ae(blocked, [popup.id, popup.id])
+        # When no OS window has the focus, as with the about panel, menu actions are not blocked
+        with patch('kitty.boss.current_focused_os_window_id', return_value=0):
+            menu_action('new_tab')
+        self.ae(combined, ['copy_to_clipboard', 'new_tab'])
+        windows.remove_window(popup)
+        with patch('kitty.boss.current_focused_os_window_id', return_value=1):
+            menu_action('new_window')
+        self.ae(combined, ['copy_to_clipboard', 'new_tab', 'new_window'])
+
     def test_float_title_bar_drag_threshold(self):
         from kitty.boss import Boss
         from kitty.types import WindowResizeDrag, WindowResizeDragData

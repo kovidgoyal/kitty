@@ -245,6 +245,45 @@ update_secure_input_menu_bar_indicator(BOOL enabled) {
 + (GlobalMenuTarget *)shared_instance;
 @end
 
+// The menu actions that are done by setting a pending action, as selector, action
+#define GLOBAL_MENU_PENDING_ACTIONS(X) \
+    X(edit_config_file, PREFERENCES_WINDOW) \
+    X(new_os_window, NEW_OS_WINDOW) \
+    X(detach_tab, DETACH_TAB) \
+    X(close_os_window, CLOSE_OS_WINDOW) \
+    X(close_tab, CLOSE_TAB) \
+    X(new_tab, NEW_TAB) \
+    X(next_tab, NEXT_TAB) \
+    X(previous_tab, PREVIOUS_TAB) \
+    X(new_window, NEW_WINDOW) \
+    X(close_window, CLOSE_WINDOW) \
+    X(reset_terminal, RESET_TERMINAL) \
+    X(clear_terminal_and_scrollback, CLEAR_TERMINAL_AND_SCROLLBACK) \
+    X(clear_scrollback, CLEAR_SCROLLBACK) \
+    X(clear_screen, CLEAR_SCREEN) \
+    X(clear_last_command, CLEAR_LAST_COMMAND) \
+    X(reload_config, RELOAD_CONFIG) \
+    X(toggle_macos_secure_keyboard_entry, TOGGLE_MACOS_SECURE_KEYBOARD_ENTRY) \
+    X(macos_cycle_through_os_windows, MACOS_CYCLE_THROUGH_OS_WINDOWS) \
+    X(macos_cycle_through_os_windows_backwards, MACOS_CYCLE_THROUGH_OS_WINDOWS_BACKWARDS) \
+    X(search_scrollback, SEARCH_SCROLLBACK) \
+    X(toggle_fullscreen, TOGGLE_FULLSCREEN) \
+    X(open_kitty_website, OPEN_KITTY_WEBSITE) \
+    X(hide_macos_app, HIDE) \
+    X(hide_macos_other_apps, HIDE_OTHERS) \
+    X(minimize_macos_window, MINIMIZE) \
+    X(quit, QUIT) \
+    X(paste_from_clipboard, PASTE_FROM_CLIPBOARD) \
+    X(copy_or_noop, COPY_OR_NOOP)
+
+static CocoaPendingAction
+pending_action_for_selector(SEL sel) {
+#define X(name, which) if (sel == @selector(name:)) return which;
+    GLOBAL_MENU_PENDING_ACTIONS(X)
+#undef X
+    return NUM_COCOA_PENDING_ACTIONS;
+}
+
 #define PENDING(selector, which)               \
     -(void)selector : (id)sender {             \
         (void)sender;                          \
@@ -260,36 +299,16 @@ update_secure_input_menu_bar_indicator(BOOL enabled) {
     }
 }
 
-PENDING(edit_config_file, PREFERENCES_WINDOW)
-PENDING(new_os_window, NEW_OS_WINDOW)
-PENDING(detach_tab, DETACH_TAB)
-PENDING(close_os_window, CLOSE_OS_WINDOW)
-PENDING(close_tab, CLOSE_TAB)
-PENDING(new_tab, NEW_TAB)
-PENDING(next_tab, NEXT_TAB)
-PENDING(previous_tab, PREVIOUS_TAB)
-PENDING(new_window, NEW_WINDOW)
-PENDING(close_window, CLOSE_WINDOW)
-PENDING(reset_terminal, RESET_TERMINAL)
-PENDING(clear_terminal_and_scrollback, CLEAR_TERMINAL_AND_SCROLLBACK)
-PENDING(clear_scrollback, CLEAR_SCROLLBACK)
-PENDING(clear_screen, CLEAR_SCREEN)
-PENDING(clear_last_command, CLEAR_LAST_COMMAND)
-PENDING(reload_config, RELOAD_CONFIG)
-PENDING(toggle_macos_secure_keyboard_entry, TOGGLE_MACOS_SECURE_KEYBOARD_ENTRY)
-PENDING(macos_cycle_through_os_windows, MACOS_CYCLE_THROUGH_OS_WINDOWS)
-PENDING(macos_cycle_through_os_windows_backwards, MACOS_CYCLE_THROUGH_OS_WINDOWS_BACKWARDS)
-PENDING(search_scrollback, SEARCH_SCROLLBACK)
-PENDING(toggle_fullscreen, TOGGLE_FULLSCREEN)
-PENDING(open_kitty_website, OPEN_KITTY_WEBSITE)
-PENDING(hide_macos_app, HIDE)
-PENDING(hide_macos_other_apps, HIDE_OTHERS)
-PENDING(minimize_macos_window, MINIMIZE)
-PENDING(quit, QUIT)
-PENDING(paste_from_clipboard, PASTE_FROM_CLIPBOARD)
-PENDING(copy_or_noop, COPY_OR_NOOP)
+GLOBAL_MENU_PENDING_ACTIONS(PENDING)
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    const CocoaPendingAction pending_action = pending_action_for_selector(item.action);
+    if (pending_action < NUM_COCOA_PENDING_ACTIONS && is_cocoa_action_blocked_by_modal_popup(pending_action) && focused_os_window_modal_id()) {
+        // Not done while the focused OS window has a modal popup, which gets
+        // all input. A disabled item does not take its shortcut, which then
+        // goes to kitty, that blocks it and flashes the popup.
+        return NO;
+    }
     if (item.action == @selector(toggle_macos_secure_keyboard_entry:)) {
         item.state = [SecureKeyboardEntryController sharedInstance].isDesired ? NSControlStateValueOn : NSControlStateValueOff;
     } else if (item.action == @selector(toggle_fullscreen:)) {

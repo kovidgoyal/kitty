@@ -64,6 +64,11 @@ MODAL_POPUP_ACTIONS = frozenset(
         'clear_selection',
     )
 )
+# Actions that check for themselves if a modal popup in the active tab allows
+# them: closing the OS window and quitting are done when they need no
+# confirmation, otherwise they are refused, as a confirmation cannot be shown
+# over a modal popup. See Boss.confirm_os_window_close() and Boss.quit()
+MODAL_POPUP_SELF_CHECKING_ACTIONS = frozenset(('close_os_window', 'quit'))
 # Mouse actions that act on the window they are triggered in, as for selecting text and clicking links
 MODAL_POPUP_MOUSE_ACTIONS = frozenset(('mouse_handle_click', 'mouse_selection', 'mouse_click_url', 'mouse_click_url_or_select'))
 
@@ -78,7 +83,9 @@ def is_allowed_in_modal_popup(action_definition: str, map_type: MapType = MapTyp
         return False
 
     def allowed(func: str) -> bool:
-        return func in MODAL_POPUP_ACTIONS or func.startswith('scroll_') or (map_type is MapType.MOUSE_MAP and func in MODAL_POPUP_MOUSE_ACTIONS)
+        if func in MODAL_POPUP_ACTIONS or func in MODAL_POPUP_SELF_CHECKING_ACTIONS or func.startswith('scroll_'):
+            return True
+        return map_type is MapType.MOUSE_MAP and func in MODAL_POPUP_MOUSE_ACTIONS
 
     return bool(actions) and all(allowed(a.func) for a in actions)
 

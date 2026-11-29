@@ -689,13 +689,26 @@ class TestKeys(BaseTest):
         # paste, font size changes and scrolling, the popup flashes its border
         popup = Window(3)
         popup.is_modal_popup = True
-        tm = TM('map alt+1>2 new_window', 'map --new-mode mw kitty_mod+f7', 'map --mode mw a new_window', active_window=popup)
+        tm = TM(
+            'map alt+1>2 new_window',
+            'map --new-mode mw kitty_mod+f7',
+            'map --mode mw a new_window',
+            'map alt+w close_os_window',
+            'map alt+q quit',
+            active_window=popup,
+        )
         self.ae(tm('ctrl+shift+t', 'ctrl+shift+enter', 'ctrl+shift+right'), [True, True, True])
         af(tm.actions)
         self.ae(popup.flashes, 3)
         self.ae(tm('ctrl+shift+c', 'ctrl+shift+v', 'ctrl+shift+equal', 'ctrl+shift+up', 'ctrl+shift+page_up'), [True] * 5)
         self.ae([a.split()[0] for a in tm.actions], ['copy_to_clipboard', 'paste_from_clipboard', 'change_font_size', 'scroll_line_up', 'scroll_page_up'])
         self.ae(popup.flashes, 3)
+        # closing the OS window and quitting are not blocked, they are refused when they need a confirmation
+        tm.actions.clear()
+        self.ae(tm('alt+w', 'alt+q'), [True, True])
+        self.ae(tm.actions, ['close_os_window', 'quit'])
+        self.ae(popup.flashes, 3)
+        tm.actions.clear()
         # multi-key sequences cannot be started
         self.ae(tm('alt+1', '2'), [True, False])
         af(tm.actions)
