@@ -1836,12 +1836,22 @@ is_cocoa_action_blocked_by_modal_popup(CocoaPendingAction action) {
     // The menu items for the blocked actions are disabled, see validateMenuItem
     // in cocoa_window.m.
     switch (action) {
-        case PREFERENCES_WINDOW: case NEW_TAB_WITH_WD: case CLOSE_TAB: case NEW_TAB: case NEXT_TAB: case PREVIOUS_TAB:
-        case DETACH_TAB: case NEW_WINDOW: case CLOSE_WINDOW: case RESET_TERMINAL: case CLEAR_TERMINAL_AND_SCROLLBACK:
-        case CLEAR_SCROLLBACK: case CLEAR_SCREEN: case CLEAR_LAST_COMMAND: case SEARCH_SCROLLBACK:
-            return true;
-        default:
-            return false;
+        case PREFERENCES_WINDOW:
+        case NEW_TAB_WITH_WD:
+        case CLOSE_TAB:
+        case NEW_TAB:
+        case NEXT_TAB:
+        case PREVIOUS_TAB:
+        case DETACH_TAB:
+        case NEW_WINDOW:
+        case CLOSE_WINDOW:
+        case RESET_TERMINAL:
+        case CLEAR_TERMINAL_AND_SCROLLBACK:
+        case CLEAR_SCROLLBACK:
+        case CLEAR_SCREEN:
+        case CLEAR_LAST_COMMAND:
+        case SEARCH_SCROLLBACK: return true;
+        default: return false;
     }
 }
 

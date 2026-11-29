@@ -246,39 +246,40 @@ update_secure_input_menu_bar_indicator(BOOL enabled) {
 @end
 
 // The menu actions that are done by setting a pending action, as selector, action
-#define GLOBAL_MENU_PENDING_ACTIONS(X) \
-    X(edit_config_file, PREFERENCES_WINDOW) \
-    X(new_os_window, NEW_OS_WINDOW) \
-    X(detach_tab, DETACH_TAB) \
-    X(close_os_window, CLOSE_OS_WINDOW) \
-    X(close_tab, CLOSE_TAB) \
-    X(new_tab, NEW_TAB) \
-    X(next_tab, NEXT_TAB) \
-    X(previous_tab, PREVIOUS_TAB) \
-    X(new_window, NEW_WINDOW) \
-    X(close_window, CLOSE_WINDOW) \
-    X(reset_terminal, RESET_TERMINAL) \
-    X(clear_terminal_and_scrollback, CLEAR_TERMINAL_AND_SCROLLBACK) \
-    X(clear_scrollback, CLEAR_SCROLLBACK) \
-    X(clear_screen, CLEAR_SCREEN) \
-    X(clear_last_command, CLEAR_LAST_COMMAND) \
-    X(reload_config, RELOAD_CONFIG) \
-    X(toggle_macos_secure_keyboard_entry, TOGGLE_MACOS_SECURE_KEYBOARD_ENTRY) \
-    X(macos_cycle_through_os_windows, MACOS_CYCLE_THROUGH_OS_WINDOWS) \
+#define GLOBAL_MENU_PENDING_ACTIONS(X)                                                    \
+    X(edit_config_file, PREFERENCES_WINDOW)                                               \
+    X(new_os_window, NEW_OS_WINDOW)                                                       \
+    X(detach_tab, DETACH_TAB)                                                             \
+    X(close_os_window, CLOSE_OS_WINDOW)                                                   \
+    X(close_tab, CLOSE_TAB)                                                               \
+    X(new_tab, NEW_TAB)                                                                   \
+    X(next_tab, NEXT_TAB)                                                                 \
+    X(previous_tab, PREVIOUS_TAB)                                                         \
+    X(new_window, NEW_WINDOW)                                                             \
+    X(close_window, CLOSE_WINDOW)                                                         \
+    X(reset_terminal, RESET_TERMINAL)                                                     \
+    X(clear_terminal_and_scrollback, CLEAR_TERMINAL_AND_SCROLLBACK)                       \
+    X(clear_scrollback, CLEAR_SCROLLBACK)                                                 \
+    X(clear_screen, CLEAR_SCREEN)                                                         \
+    X(clear_last_command, CLEAR_LAST_COMMAND)                                             \
+    X(reload_config, RELOAD_CONFIG)                                                       \
+    X(toggle_macos_secure_keyboard_entry, TOGGLE_MACOS_SECURE_KEYBOARD_ENTRY)             \
+    X(macos_cycle_through_os_windows, MACOS_CYCLE_THROUGH_OS_WINDOWS)                     \
     X(macos_cycle_through_os_windows_backwards, MACOS_CYCLE_THROUGH_OS_WINDOWS_BACKWARDS) \
-    X(search_scrollback, SEARCH_SCROLLBACK) \
-    X(toggle_fullscreen, TOGGLE_FULLSCREEN) \
-    X(open_kitty_website, OPEN_KITTY_WEBSITE) \
-    X(hide_macos_app, HIDE) \
-    X(hide_macos_other_apps, HIDE_OTHERS) \
-    X(minimize_macos_window, MINIMIZE) \
-    X(quit, QUIT) \
-    X(paste_from_clipboard, PASTE_FROM_CLIPBOARD) \
+    X(search_scrollback, SEARCH_SCROLLBACK)                                               \
+    X(toggle_fullscreen, TOGGLE_FULLSCREEN)                                               \
+    X(open_kitty_website, OPEN_KITTY_WEBSITE)                                             \
+    X(hide_macos_app, HIDE)                                                               \
+    X(hide_macos_other_apps, HIDE_OTHERS)                                                 \
+    X(minimize_macos_window, MINIMIZE)                                                    \
+    X(quit, QUIT)                                                                         \
+    X(paste_from_clipboard, PASTE_FROM_CLIPBOARD)                                         \
     X(copy_or_noop, COPY_OR_NOOP)
 
 static CocoaPendingAction
 pending_action_for_selector(SEL sel) {
-#define X(name, which) if (sel == @selector(name:)) return which;
+#define X(name, which) \
+    if (sel == @selector(name:)) return which;
     GLOBAL_MENU_PENDING_ACTIONS(X)
 #undef X
     return NUM_COCOA_PENDING_ACTIONS;
