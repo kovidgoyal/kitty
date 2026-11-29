@@ -254,21 +254,73 @@ func TestReceiveSymlinkReplacesLongBasename(t *testing.T) {
 	assert_no_temp_files(t, dir, name)
 }
 
+func make_unwritable(t *testing.T, dir string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("Directory permissions are not enforced for root")
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+}
+
+// Use an empty staging directory for the duration of the test, returning it
+func use_staging_dir(t *testing.T) string {
+	t.Helper()
+	staging := t.TempDir()
+	orig := staging_dir
+	staging_dir = func() string { return staging }
+	t.Cleanup(func() { staging_dir = orig })
+	return staging
+}
+
+func use_staging_file(t *testing.T, create func(int64) (*os.File, error)) {
+	t.Helper()
+	orig := create_staging_file
+	create_staging_file = create
+	t.Cleanup(func() { create_staging_file = orig })
+}
+
+func TestStagingFileRequiresSpace(t *testing.T) {
+	use_staging_dir(t)
+	if f, err := create_staging_file(1 << 62); err == nil {
+		f.Close()
+		t.Fatal("Creating a staging file larger than the available space should fail")
+	}
+	f, err := create_staging_file(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+}
+
 func TestReceiveInterruptedLeavesDestinationIntact(t *testing.T) {
-	for _, symlink := range []bool{false, true} {
-		t.Run(fmt.Sprintf("symlink=%t", symlink), func(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		symlink, unwritable bool
+	}{
+		{name: "regular"},
+		{name: "symlink", symlink: true},
+		{name: "unwritable-directory", unwritable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
+			staging := use_staging_dir(t)
 			target := filepath.Join(dir, "existing")
 			const original = "keep these contents"
 			if err := os.WriteFile(target, []byte(original), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			dest, expected := target, []string{"existing"}
-			if symlink {
+			if tc.symlink {
 				dest, expected = filepath.Join(dir, "link"), []string{"existing", "link"}
 				if err := os.Symlink(target, dest); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tc.unwritable {
+				make_unwritable(t, dir)
 			}
 			before, err := os.Lstat(dest)
 			if err != nil {
@@ -284,6 +336,9 @@ func TestReceiveInterruptedLeavesDestinationIntact(t *testing.T) {
 			if _, err := f.write_data([]byte("partial"), false); err != nil {
 				t.Fatal(err)
 			}
+			if actual, err := os.ReadFile(target); err != nil || string(actual) != original {
+				t.Fatalf("Destination was modified before the transfer finished: %q, %v", actual, err)
+			}
 			if err := f.close(); err != nil {
 				t.Fatal(err)
 			}
@@ -295,15 +350,14 @@ func TestReceiveInterruptedLeavesDestinationIntact(t *testing.T) {
 				t.Fatalf("Destination was modified by an incomplete transfer: %q, %v", actual, err)
 			}
 			assert_no_temp_files(t, dir, expected...)
+			assert_no_temp_files(t, staging)
 		})
 	}
 }
 
 func TestReceiveIntoUnwritableDirectory(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("Directory permissions are not enforced for root")
-	}
 	dir := t.TempDir()
+	staging := use_staging_dir(t)
 	dest := filepath.Join(dir, "existing")
 	if err := os.WriteFile(dest, []byte("stale contents"), 0o600); err != nil {
 		t.Fatal(err)
@@ -312,10 +366,7 @@ func TestReceiveIntoUnwritableDirectory(t *testing.T) {
 	if err := os.Link(dest, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	make_unwritable(t, dir)
 	// A hard linked file cannot be safely written in place
 	if _, err := receive_regular_file(t, dest, []byte("new")); err == nil {
 		t.Fatal("Receiving into a hard linked file in an unwritable directory should fail")
@@ -323,7 +374,7 @@ func TestReceiveIntoUnwritableDirectory(t *testing.T) {
 	if actual, err := os.ReadFile(link); err != nil || string(actual) != "stale contents" {
 		t.Fatalf("Hard linked file was modified: %q, %v", actual, err)
 	}
-	// A file with a single link is written in place
+	// A file with a single link is updated in place
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -333,11 +384,101 @@ func TestReceiveIntoUnwritableDirectory(t *testing.T) {
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := receive_regular_file(t, dest, []byte("new")); err != nil {
+	before, err := os.Stat(dest)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if actual, err := os.ReadFile(dest); err != nil || string(actual) != "new" {
-		t.Fatalf("Incorrect received contents: %q, %v", actual, err)
+	for _, chunks := range [][][]byte{
+		{[]byte("new")}, // shrink
+		{[]byte("much longer "), []byte("new contents")}, // grow
+		{[]byte("x")}, // shrink again
+		{},            // empty
+	} {
+		if _, err := receive_regular_file(t, dest, append(chunks, nil)...); err != nil {
+			t.Fatal(err)
+		}
+		if actual, err := os.ReadFile(dest); err != nil || string(actual) != string(bytes.Join(chunks, nil)) {
+			t.Fatalf("Incorrect received contents: %q, %v", actual, err)
+		}
+		after, err := os.Stat(dest)
+		if err != nil || !os.SameFile(before, after) {
+			t.Fatalf("Destination was replaced: %v", err)
+		}
+		assert_no_temp_files(t, dir, "existing")
+		assert_no_temp_files(t, staging)
+	}
+}
+
+// A staging area that is out of space, writes to /dev/full fail with ENOSPC
+func full_staging_file(t *testing.T) func(int64) (*os.File, error) {
+	t.Helper()
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("/dev/full is not available")
+	}
+	return func(int64) (*os.File, error) { return os.OpenFile("/dev/full", os.O_RDWR, 0) }
+}
+
+func unavailable_staging_file(int64) (*os.File, error) { return nil, fs.ErrPermission }
+
+func TestReceiveIntoUnwritableDirectoryWithoutStaging(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		staging func(*testing.T) func(int64) (*os.File, error)
+	}{
+		{name: "staging-full", staging: full_staging_file},
+		{name: "staging-unavailable", staging: func(*testing.T) func(int64) (*os.File, error) { return unavailable_staging_file }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			staging := tc.staging(t)
+			const original = "some stale contents"
+			setup := func(t *testing.T) (dir, dest string) {
+				use_staging_file(t, staging)
+				dir = t.TempDir()
+				dest = filepath.Join(dir, "existing")
+				if err := os.WriteFile(dest, []byte(original), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				make_unwritable(t, dir)
+				return
+			}
+			t.Run("complete", func(t *testing.T) {
+				dir, dest := setup(t)
+				if _, err := receive_regular_file(t, dest, []byte("new "), []byte("data"), nil); err != nil {
+					t.Fatal(err)
+				}
+				if actual, err := os.ReadFile(dest); err != nil || string(actual) != "new data" {
+					t.Fatalf("Incorrect received contents: %q, %v", actual, err)
+				}
+				assert_no_temp_files(t, dir, "existing")
+			})
+			// The original contents cannot be preserved, but the result must
+			// not look complete
+			for _, partial := range []string{"", "new"} {
+				t.Run(fmt.Sprintf("interrupted-%q", partial), func(t *testing.T) {
+					_, dest := setup(t)
+					f, err := new_remote_file(&Options{Compress: "never"}, &FileTransmissionCommand{
+						File_id: "0", Ftype: FileType_regular, Size: 100,
+					}, 1)
+					if err != nil {
+						t.Fatal(err)
+					}
+					f.expanded_local_path = dest
+					if _, err := f.write_data([]byte(partial), false); err != nil {
+						t.Fatal(err)
+					}
+					if err := f.close(); err != nil {
+						t.Fatal(err)
+					}
+					expected := partial
+					if partial == "" {
+						expected = original
+					}
+					if actual, err := os.ReadFile(dest); err != nil || string(actual) != expected {
+						t.Fatalf("Incorrect contents after interrupted transfer: %q != %q, %v", actual, expected, err)
+					}
+				})
+			}
+		})
 	}
 }
 

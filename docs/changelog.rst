@@ -248,6 +248,10 @@ Detailed list of changes
   (:pull:`10958`) and don't lose the existing destination when creating a link
   fails
 
+- :doc:`transfer kitten </kittens/transfer>`: When receiving over an existing
+  file in a directory that is not writable, preserve the file if the transfer
+  is interrupted (:pull:`10961`)
+
 - Linux: Desktop notifications: Look up icons in the configured icon theme,
   not just the default one
 

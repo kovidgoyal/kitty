@@ -50,18 +50,60 @@ type output_file interface {
 	tell() (int64, error)
 }
 
+type filesystem_file_mode int
+
+const (
+	// Data is written to a temporary file next to the destination that is
+	// atomically renamed over it on commit.
+	write_and_rename filesystem_file_mode = iota
+	// The destination directory is not writable, data is staged in an
+	// anonymous temporary file and copied into the existing destination on
+	// commit.
+	stage_and_copy
+	// Data is written directly into the existing destination. Used only when
+	// staging is not possible, an interrupted transfer leaves the destination
+	// truncated to the data received so far, as there is no way to preserve
+	// the original contents.
+	write_in_place
+)
+
 type filesystem_file struct {
+	mode filesystem_file_mode
+	// The file data is currently being written to
 	f *os.File
-	// The destination the temporary file f is renamed to on commit. Empty
-	// when f is the destination itself.
+	// The destination path
 	dest string
+	// The existing destination, opened for writing, when the destination
+	// directory is not writable
+	dest_file *os.File
+}
+
+// The directory in which data is staged. The cache directory is used rather
+// than the temporary directory as the latter is often RAM backed and the
+// staged file can be large.
+var staging_dir = utils.CacheDir
+
+// Create an anonymous file in which size bytes are to be staged, ensuring
+// there is enough space for them, so that running out of space part way
+// through the transfer is unlikely. A negative size means the size is not
+// known.
+var create_staging_file = func(size int64) (*os.File, error) {
+	dir := staging_dir()
+	if size > 0 {
+		if avail, err := available_space(dir); err == nil && avail < uint64(size) {
+			return nil, fmt.Errorf("not enough space in %s to stage %d bytes", dir, size)
+		}
+	}
+	return utils.CreateAnonymousTemp(dir)
 }
 
 // Create a temporary file in the same directory as path that is atomically
 // renamed to path once it is completely written. This ensures that symlinks
 // and hard links at path are replaced rather than their targets overwritten
-// and that interrupted transfers do not leave truncated files behind.
-func new_filesystem_file(path string) (*filesystem_file, error) {
+// and that interrupted transfers do not leave truncated files behind. If the
+// directory is not writable, the existing file at path is updated in place,
+// but only if that cannot affect any other file.
+func new_filesystem_file(path string, expected_size int64) (*filesystem_file, error) {
 	if s, err := os.Stat(path); err == nil && s.IsDir() {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: unix.EISDIR}
 	}
@@ -69,41 +111,175 @@ func new_filesystem_file(path string) (*filesystem_file, error) {
 	if err == nil {
 		return &filesystem_file{f: f, dest: path}, nil
 	}
-	if errors.Is(err, fs.ErrPermission) {
-		// The directory is not writable, fallback to writing in place, but
-		// only if that cannot affect any other file.
-		var st unix.Stat_t
-		if unix.Lstat(path, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink == 1 {
-			if f, ferr := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|unix.O_NOFOLLOW, 0); ferr == nil {
-				return &filesystem_file{f: f}, nil
-			}
-		}
+	if !errors.Is(err, fs.ErrPermission) {
+		return nil, err
 	}
-	return nil, err
+	var st unix.Stat_t
+	if unix.Lstat(path, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
+		return nil, err
+	}
+	// O_NONBLOCK prevents hanging if path is replaced by a FIFO after the
+	// check above, it has no effect on regular files.
+	dest_file, err := os.OpenFile(path, os.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	ans := &filesystem_file{dest: path, dest_file: dest_file}
+	if opened, cerr := ans.check_destination_unchanged(); cerr != nil || opened.Dev != st.Dev || opened.Ino != st.Ino {
+		_ = dest_file.Close() // the check failure is the error to report
+		if cerr == nil {
+			cerr = &fs.PathError{Op: "open", Path: path, Err: errors.New("the file was changed by another process")}
+		}
+		return nil, cerr
+	}
+	if ans.f, err = create_staging_file(expected_size); err == nil {
+		ans.mode = stage_and_copy
+	} else {
+		// Staging is not possible, fall back to writing in place so that
+		// the transfer can still succeed
+		ans.mode = write_in_place
+		ans.f = dest_file
+	}
+	return ans, nil
+}
+
+// Check that the opened destination is still a regular file with a single
+// link at dest, so that writing to it cannot affect any other file. Returns
+// the status of the opened destination.
+func (ff *filesystem_file) check_destination_unchanged() (opened unix.Stat_t, err error) {
+	var current unix.Stat_t
+	if err = unix.Fstat(int(ff.dest_file.Fd()), &opened); err != nil {
+		return
+	}
+	if err = unix.Lstat(ff.dest, &current); err != nil {
+		return
+	}
+	if opened.Mode&unix.S_IFMT != unix.S_IFREG || opened.Nlink != 1 || current.Dev != opened.Dev || current.Ino != opened.Ino {
+		err = &fs.PathError{Op: "open", Path: ff.dest, Err: errors.New("the file was changed by another process")}
+	}
+	return
 }
 
 func (ff *filesystem_file) tell() (int64, error) {
 	return ff.f.Seek(0, io.SeekCurrent)
 }
 
-func (ff *filesystem_file) close(commit bool) (err error) {
-	err = ff.f.Close()
-	if ff.dest == "" {
-		return
+// Copy the first size bytes of the staged data into the destination. The part
+// of the staged data that extends beyond the current size of the destination
+// is written first so that running out of space, the likeliest cause of
+// failure, leaves the existing contents intact. Note that on copy-on-write
+// filesystems overwriting existing data can also run out of space, in which
+// case the destination is left partially overwritten. This copy is
+// synchronous, which is acceptable as this is a fallback for the rare case of
+// an unwritable destination directory.
+func (ff *filesystem_file) copy_staged_data(size int64) (err error) {
+	st, err := ff.check_destination_unchanged()
+	if err != nil {
+		return err
 	}
-	if commit && err == nil {
-		if err = os.Rename(ff.f.Name(), ff.dest); err == nil {
-			return
+	existing_size := st.Size
+	copy_range := func(start, end int64) error {
+		if _, err := ff.f.Seek(start, io.SeekStart); err != nil {
+			return err
+		}
+		if _, err := ff.dest_file.Seek(start, io.SeekStart); err != nil {
+			return err
+		}
+		_, err := io.CopyN(ff.dest_file, ff.f, end-start)
+		return err
+	}
+	if size > existing_size {
+		if err = copy_range(existing_size, size); err != nil {
+			if terr := ff.dest_file.Truncate(existing_size); terr != nil {
+				return fmt.Errorf("%w, additionally the destination could not be restored to its original size and may be corrupted: %s", err, terr)
+			}
+			return err
 		}
 	}
-	if rerr := os.Remove(ff.f.Name()); err == nil {
-		err = rerr
+	if err = copy_range(0, min(size, existing_size)); err != nil {
+		return fmt.Errorf("%w, the destination was partially overwritten and is corrupted", err)
+	}
+	return ff.dest_file.Truncate(size)
+}
+
+// Switch from staging to writing directly into the destination, used when the
+// staging area runs out of space despite the check in create_staging_file, for
+// example because some other process used up the space. This allows the
+// transfer to succeed at the cost of no longer preserving the destination if
+// it is interrupted.
+func (ff *filesystem_file) switch_to_writing_in_place() error {
+	pos, err := ff.f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	if err = ff.copy_staged_data(pos); err != nil {
+		return err
+	}
+	if _, err = ff.dest_file.Seek(pos, io.SeekStart); err != nil {
+		return err
+	}
+	// The staged data has been copied and the staging file is anonymous, so
+	// there is nothing to lose if closing it fails
+	_ = ff.f.Close()
+	ff.f = ff.dest_file
+	ff.mode = write_in_place
+	return nil
+}
+
+func is_out_of_space(err error) bool {
+	return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT) || errors.Is(err, unix.EFBIG)
+}
+
+func (ff *filesystem_file) close(commit bool) (err error) {
+	switch ff.mode {
+	case write_and_rename:
+		err = ff.f.Close()
+		if commit && err == nil {
+			if err = os.Rename(ff.f.Name(), ff.dest); err == nil {
+				return
+			}
+		}
+		if rerr := os.Remove(ff.f.Name()); err == nil {
+			err = rerr
+		}
+	case stage_and_copy:
+		if commit {
+			var size int64
+			if size, err = ff.f.Seek(0, io.SeekCurrent); err == nil {
+				err = ff.copy_staged_data(size)
+			}
+		}
+		// The staging file is anonymous so closing it frees its storage
+		if cerr := ff.f.Close(); err == nil {
+			err = cerr
+		}
+		if cerr := ff.dest_file.Close(); err == nil {
+			err = cerr
+		}
+	case write_in_place:
+		// Truncate even when not committing, unless nothing was written, so
+		// that an incomplete transfer leaves a visibly short file rather than
+		// new data followed by stale data
+		var size int64
+		if size, err = ff.f.Seek(0, io.SeekCurrent); err == nil && (commit || size > 0) {
+			err = ff.f.Truncate(size)
+		}
+		if cerr := ff.f.Close(); err == nil {
+			err = cerr
+		}
 	}
 	return
 }
 
 func (ff *filesystem_file) write(data []byte) (int, error) {
 	n, err := ff.f.Write(data)
+	if err != nil && ff.mode == stage_and_copy && is_out_of_space(err) {
+		if serr := ff.switch_to_writing_in_place(); serr != nil {
+			return n, fmt.Errorf("%w, and could not write directly to the destination either: %s", err, serr)
+		}
+		m, werr := ff.f.Write(data[n:])
+		n, err = n+m, werr
+	}
 	if err == nil && n < len(data) {
 		err = io.ErrShortWrite
 	}
@@ -252,7 +428,7 @@ func (self *remote_file) ensure_open() (err error) {
 		}
 		self.actual_file = pf
 	} else {
-		ff, err := new_filesystem_file(self.expanded_local_path)
+		ff, err := new_filesystem_file(self.expanded_local_path, self.expected_size)
 		if err != nil {
 			return err
 		}
