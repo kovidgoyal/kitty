@@ -51,16 +51,14 @@ type output_file interface {
 }
 
 type filesystem_file struct {
-	f *os.File
-	// The destination the temporary file f is renamed to on commit. Empty
-	// when f is the destination itself.
-	dest string
+	f        *os.File
+	dest     string
+	in_place *os.File // Existing destination when its directory cannot be written.
 }
 
-// Create a temporary file in the same directory as path that is atomically
-// renamed to path once it is completely written. This ensures that symlinks
-// and hard links at path are replaced rather than their targets overwritten
-// and that interrupted transfers do not leave truncated files behind.
+// Stage the received data next to the destination for an atomic rename.
+// If that directory is unwritable, stage in the system temporary directory
+// and update the existing file once it has been completely received.
 func new_filesystem_file(path string) (*filesystem_file, error) {
 	if s, err := os.Stat(path); err == nil && s.IsDir() {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: unix.EISDIR}
@@ -69,29 +67,65 @@ func new_filesystem_file(path string) (*filesystem_file, error) {
 	if err == nil {
 		return &filesystem_file{f: f, dest: path}, nil
 	}
-	if errors.Is(err, fs.ErrPermission) {
-		// The directory is not writable, fallback to writing in place, but
-		// only if that cannot affect any other file.
-		var st unix.Stat_t
-		if unix.Lstat(path, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink == 1 {
-			if f, ferr := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC|unix.O_NOFOLLOW, 0); ferr == nil {
-				return &filesystem_file{f: f}, nil
-			}
-		}
+	if !errors.Is(err, fs.ErrPermission) {
+		return nil, err
 	}
-	return nil, err
+	var st unix.Stat_t
+	if lerr := unix.Lstat(path, &st); lerr != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
+		return nil, err
+	}
+	dst, oerr := os.OpenFile(path, os.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if oerr != nil {
+		return nil, err
+	}
+	f, err = os.CreateTemp("", "kitty-transfer-")
+	if err != nil {
+		dst.Close()
+		return nil, err
+	}
+	return &filesystem_file{f: f, dest: path, in_place: dst}, nil
 }
 
 func (ff *filesystem_file) tell() (int64, error) {
 	return ff.f.Seek(0, io.SeekCurrent)
 }
 
-func (ff *filesystem_file) close(commit bool) (err error) {
-	err = ff.f.Close()
-	if ff.dest == "" {
-		return
+func (ff *filesystem_file) overwrite_destination() error {
+	// The destination can change while data is being received.
+	var opened, current unix.Stat_t
+	if err := unix.Fstat(int(ff.in_place.Fd()), &opened); err != nil {
+		return err
 	}
-	if commit && err == nil {
+	if err := unix.Lstat(ff.dest, &current); err != nil {
+		return err
+	}
+	if opened.Mode&unix.S_IFMT != unix.S_IFREG || opened.Nlink != 1 ||
+		opened.Dev != current.Dev || opened.Ino != current.Ino {
+		return errors.New("Destination changed before it could be overwritten")
+	}
+	if _, err := ff.f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	n, err := io.Copy(ff.in_place, ff.f)
+	if err != nil {
+		return err
+	}
+	return ff.in_place.Truncate(n)
+}
+
+func (ff *filesystem_file) close(commit bool) (err error) {
+	if ff.in_place != nil {
+		if commit {
+			err = ff.overwrite_destination()
+		}
+		if cerr := ff.in_place.Close(); err == nil {
+			err = cerr
+		}
+	}
+	if cerr := ff.f.Close(); err == nil {
+		err = cerr
+	}
+	if commit && err == nil && ff.in_place == nil {
 		if err = os.Rename(ff.f.Name(), ff.dest); err == nil {
 			return
 		}

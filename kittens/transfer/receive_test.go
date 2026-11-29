@@ -255,20 +255,38 @@ func TestReceiveSymlinkReplacesLongBasename(t *testing.T) {
 }
 
 func TestReceiveInterruptedLeavesDestinationIntact(t *testing.T) {
-	for _, symlink := range []bool{false, true} {
-		t.Run(fmt.Sprintf("symlink=%t", symlink), func(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		symlink, unwritable bool
+	}{
+		{name: "regular"},
+		{name: "symlink", symlink: true},
+		{name: "unwritable-directory", unwritable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.unwritable && os.Geteuid() == 0 {
+				t.Skip("Directory permissions are not enforced for root")
+			}
 			dir := t.TempDir()
+			staging := t.TempDir()
+			t.Setenv("TMPDIR", staging)
 			target := filepath.Join(dir, "existing")
 			const original = "keep these contents"
 			if err := os.WriteFile(target, []byte(original), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			dest, expected := target, []string{"existing"}
-			if symlink {
+			if tc.symlink {
 				dest, expected = filepath.Join(dir, "link"), []string{"existing", "link"}
 				if err := os.Symlink(target, dest); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tc.unwritable {
+				if err := os.Chmod(dir, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 			}
 			before, err := os.Lstat(dest)
 			if err != nil {
@@ -284,6 +302,9 @@ func TestReceiveInterruptedLeavesDestinationIntact(t *testing.T) {
 			if _, err := f.write_data([]byte("partial"), false); err != nil {
 				t.Fatal(err)
 			}
+			if actual, err := os.ReadFile(target); err != nil || string(actual) != original {
+				t.Errorf("Destination was modified before the transfer finished: %q, %v", actual, err)
+			}
 			if err := f.close(); err != nil {
 				t.Fatal(err)
 			}
@@ -295,6 +316,7 @@ func TestReceiveInterruptedLeavesDestinationIntact(t *testing.T) {
 				t.Fatalf("Destination was modified by an incomplete transfer: %q, %v", actual, err)
 			}
 			assert_no_temp_files(t, dir, expected...)
+			assert_no_temp_files(t, staging)
 		})
 	}
 }
@@ -304,6 +326,8 @@ func TestReceiveIntoUnwritableDirectory(t *testing.T) {
 		t.Skip("Directory permissions are not enforced for root")
 	}
 	dir := t.TempDir()
+	staging := t.TempDir()
+	t.Setenv("TMPDIR", staging)
 	dest := filepath.Join(dir, "existing")
 	if err := os.WriteFile(dest, []byte("stale contents"), 0o600); err != nil {
 		t.Fatal(err)
@@ -339,6 +363,7 @@ func TestReceiveIntoUnwritableDirectory(t *testing.T) {
 	if actual, err := os.ReadFile(dest); err != nil || string(actual) != "new" {
 		t.Fatalf("Incorrect received contents: %q, %v", actual, err)
 	}
+	assert_no_temp_files(t, staging)
 }
 
 func TestReceivePreservesExistingDirectory(t *testing.T) {
