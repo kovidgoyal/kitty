@@ -331,6 +331,10 @@ Detailed list of changes
   <search_syntax>`, closing a session and choosing sessions. This fixes
   ``save_as_session --match=session:.`` leaving out such windows (:pull:`10956`)
 
+- :doc:`launch <launch>`: Fix the :code:`app-id` and :code:`name` settings in
+  :option:`launch --os-panel` being ignored when creating a desktop panel
+  (:iss:`10959`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

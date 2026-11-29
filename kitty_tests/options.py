@@ -171,6 +171,32 @@ class TestConfParsing(BaseTest):
         apply_colors(window, ('transparent_background_colors=',))
         self.ae(window.screen.color_profile.as_dict().get('transparent_background_colors', ()), ())
 
+    def test_launch_os_panel_class_and_name(self) -> None:
+        from unittest.mock import MagicMock
+
+        from kitty.constants import is_macos
+        from kitty.launch import parse_launch_args, tab_for_window
+
+        if is_macos:
+            self.skipTest('The panel kitten has no --app-id or --name options on macOS')
+        cases = (
+            ((), (None, None)),
+            (('--os-window-class=c', '--os-window-name=n'), ('c', 'n')),
+            (('--os-panel=app-id=foo',), ('foo', None)),
+            (('--os-panel=class=foo', '--os-panel=name=bar'), ('foo', 'bar')),
+            (('--os-window-class=c', '--os-window-name=n', '--os-panel=app-id=foo'), ('foo', 'n')),
+            (('--os-window-class=c', '--os-window-name=n', '--os-panel', 'name=bar', '--os-panel=lines=3'), ('c', 'bar')),
+        )
+        for args, expected in cases:
+            with self.subTest(args=args):
+                spec = parse_launch_args(['--type=os-panel', '--os-panel=edge=top', *args])
+                boss = MagicMock()
+                boss.add_os_panel.return_value = 1
+                tab_for_window(boss, spec.opts, None, None, '')
+                boss.add_os_panel.assert_called_once()
+                lsc, wclass, wname = boss.add_os_panel.call_args.args
+                self.ae((wclass, wname), expected)
+
 
 def render_interval_parsing(self) -> None:
     from kitty.config import load_config

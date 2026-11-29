@@ -493,6 +493,9 @@ type=list
 Options to control the creation of desktop panels. Takes the same settings
 as the :doc:`panel kitten </kittens/panel>`, except for :option:`--override <kitty +kitten panel --override>`
 and :option:`--config <kitty +kitten panel --config>`. Can be specified multiple times.
+The :option:`--app-id <kitty +kitten panel --app-id>` and :option:`--name <kitty +kitten panel --name>`
+settings, when specified, take precedence over :option:`--os-window-class <launch --os-window-class>`
+and :option:`--os-window-name <launch --os-window-name>`.
 For example, to create a desktop panel at the bottom of the screen two lines high::
 
     launch --type os-panel --os-panel lines=2 --os-panel edge=bottom sh -c "echo; echo; echo hello; sleep 5s"
@@ -530,15 +533,27 @@ def get_env(opts: LaunchCLIOptions, active_child: Child | None = None, base_env:
     return env
 
 
-def layer_shell_config_from_panel_opts(panel_opts: Iterable[str]) -> LayerShellConfig:
+class OSPanelSettings(NamedTuple):
+    layer_shell_config: LayerShellConfig
+    # Only set when explicitly specified in the panel settings
+    wclass: str | None
+    wname: str | None
+
+
+def os_panel_settings_from_panel_opts(panel_opts: Iterable[str]) -> OSPanelSettings:
     from kittens.panel.main import layer_shell_config, parse_panel_args
 
     args = [('' if x.startswith('--') else '--') + x for x in panel_opts]
+    seen: dict[str, object] = {}
     try:
-        opts, _ = parse_panel_args(args)
+        opts, _ = parse_panel_args(args, track_seen_options=seen)
     except SystemExit as e:
         raise ValueError(str(e))
-    return layer_shell_config(opts)
+    return OSPanelSettings(layer_shell_config(opts), opts.cls if 'cls' in seen else None, opts.name if 'name' in seen else None)
+
+
+def layer_shell_config_from_panel_opts(panel_opts: Iterable[str]) -> LayerShellConfig:
+    return os_panel_settings_from_panel_opts(panel_opts).layer_shell_config
 
 
 def parse_os_window_position(position: str | None) -> tuple[int | None, int | None]:
@@ -553,7 +568,8 @@ def tab_for_window(boss: Boss, opts: LaunchCLIOptions, target_tab: Tab | None, n
     def create_tab(tm: TabManager | None = None) -> Tab:
         if tm is None:
             if opts.type == 'os-panel':
-                oswid = boss.add_os_panel(layer_shell_config_from_panel_opts(opts.os_panel), opts.os_window_class, opts.os_window_name)
+                ps = os_panel_settings_from_panel_opts(opts.os_panel)
+                oswid = boss.add_os_panel(ps.layer_shell_config, ps.wclass or opts.os_window_class, ps.wname or opts.os_window_name)
             else:
                 x, y = (None, None) if is_wayland() else parse_os_window_position(opts.os_window_position)
                 oswid = boss.add_os_window(
