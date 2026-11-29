@@ -439,6 +439,11 @@ type CopyFolderOptions struct {
 	Disallow_hardlinks bool
 	Follow_symlinks    bool
 	Filter_files       func(parent *os.File, child os.FileInfo) bool
+	// Called after child, as described before it was copied, has been copied
+	// from parent, with whether it was copied by making a hard link. For
+	// directories it is called once they have been opened, before their
+	// contents are copied.
+	On_copied func(parent *os.File, child os.FileInfo, hardlinked bool)
 }
 
 // Copy the file objects as efficiently as possible with cancellation. The
@@ -515,6 +520,10 @@ func CopyFolderContents(ctx context.Context, src_folder *os.File, dest_folder *o
 	if is_ok == nil {
 		is_ok = func(*os.File, os.FileInfo) bool { return true }
 	}
+	on_copied := opts.On_copied
+	if on_copied == nil {
+		on_copied = func(*os.File, os.FileInfo, bool) {}
+	}
 	type item struct {
 		src_parent, dest_parent *RefCountedFile
 		child                   os.FileInfo
@@ -570,6 +579,7 @@ func CopyFolderContents(ctx context.Context, src_folder *os.File, dest_folder *o
 		mark_as_seen(dest.File(), child)
 		// First try a hardlink which works for regular files and symlinks at least
 		if !opts.Disallow_hardlinks && LinkAt(src.File(), child.Name(), dest.File(), child.Name(), opts.Follow_symlinks) == nil {
+			on_copied(src.File(), child, true)
 			return true
 		}
 		t := child.Mode().Type()
@@ -636,7 +646,10 @@ func CopyFolderContents(ctx context.Context, src_folder *os.File, dest_folder *o
 			if err := MknodAt(dest.File(), child.Name(), child.Mode(), child.(*UnixFileInfo).Dev()); err != nil {
 				return fail(err)
 			}
+		default:
+			return true
 		}
+		on_copied(src.File(), child, false)
 		return true
 	}
 
@@ -660,7 +673,10 @@ func CopyFolderContents(ctx context.Context, src_folder *os.File, dest_folder *o
 				if is_cancelled() {
 					return false
 				}
-				child, err := entry.Info()
+				// Unlike entry.Info() this does not look up the path of the
+				// entry, which refers to some other file if an ancestor of
+				// src has been renamed.
+				child, err := LstatAt(src.File(), entry.Name())
 				if err != nil {
 					return fail(err)
 				}
@@ -690,8 +706,19 @@ func CopyFolderContents(ctx context.Context, src_folder *os.File, dest_folder *o
 				}
 			}
 		}()
-		sf, err := OpenDirAt(src_parent.File(), child.Name())
+		// Do not follow a symlink that has replaced the directory since it
+		// was listed and check that it is still the same directory, so that
+		// nothing outside the source is copied.
+		sf, err := OpenDirNoFollowAt(src_parent.File(), child.Name())
 		if err != nil {
+			final_error = err
+			return false
+		}
+		if opened, err := sf.Stat(); err != nil || get_dir_ident(opened) != get_dir_ident(child) {
+			sf.Close()
+			if err == nil {
+				err = fmt.Errorf("the directory %s was replaced while being copied", sf.Name())
+			}
 			final_error = err
 			return false
 		}
@@ -702,6 +729,7 @@ func CopyFolderContents(ctx context.Context, src_folder *os.File, dest_folder *o
 			return false
 		}
 		src, dest = NewRefCountedFile(sf), NewRefCountedFile(df)
+		on_copied(src_parent.File(), child, false)
 		ok = true
 		return
 	}

@@ -254,7 +254,8 @@ Detailed list of changes
 
 - :doc:`dnd kitten </kittens/dnd>`: When moving files, only remove source
   files that were actually moved, leaving files added or changed during the
-  drop in place and listing them (:pull:`10962`)
+  drop in place and listing them. Never follow symlinks when removing the
+  moved files, and sanitize file names before displaying them (:pull:`10962`)
 
 - Linux: Desktop notifications: Look up icons in the configured icon theme,
   not just the default one

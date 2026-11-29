@@ -154,7 +154,7 @@ func local_copy_supports(mode fs.FileMode) bool {
 	return mode.IsDir() || mode.IsRegular() || mode&fs.ModeSymlink != 0
 }
 
-func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, action int, copy_mode string, staged_children map[string][]move_source) (err error) {
+func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, action int, copy_mode string, staged *staged_moves) (err error) {
 	disallow_hardlinks := action == copy_on_drop && copy_mode == "independent"
 	// Never copy the staging directory into itself, even if it is reachable
 	// from a source by a route the up-front check cannot see, such as a bind mount.
@@ -196,7 +196,8 @@ func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, ac
 			name = fmt.Sprintf(case_conflict_template, q, filepath.Base(path))
 		}
 		if st.IsDir() {
-			if src_file, err = os.Open(path); err != nil {
+			// Never follow a symlink that has replaced the source since it was examined
+			if src_file, err = os.OpenFile(path, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0); err != nil {
 				return err
 			}
 			d, err := utils.CreateExclusiveDirAt(dest_dir, name, st.Mode().Perm())
@@ -207,32 +208,22 @@ func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, ac
 			err = utils.CopyFolderContents(ctx, src_file, d, utils.CopyFolderOptions{
 				Disallow_hardlinks: disallow_hardlinks,
 				Filter_files: func(parent *os.File, child os.FileInfo) bool {
-					if !local_copy_supports(child.Mode()) || child.IsDir() && os.SameFile(child, staging_info) {
+					if !local_copy_supports(child.Mode()) {
 						return false
 					}
-					if staged_children != nil {
-						// child comes from a stat of its path, which no longer refers
-						// to it if an ancestor is renamed, so record the entry relative
-						// to the parent directory that is actually being copied.
-						info, err := utils.LstatAt(parent, child.Name())
-						if err != nil {
+					if child.IsDir() {
+						same, err := same_file(child, staging_info)
+						if err != nil && record_err == nil {
 							record_err = err
-							return false
 						}
-						var birth time.Time
-						if info.IsDir() {
-							// For other entries the change time identifies a replacement
-							birth = birth_time_at(parent, child.Name(), info)
-						}
-						src, err := new_move_source(info, birth)
-						if err != nil {
-							record_err = err
-							return false
-						}
-						parent_path := parent.Name()
-						staged_children[parent_path] = append(staged_children[parent_path], src)
+						return err == nil && !same
 					}
 					return true
+				},
+				On_copied: func(parent *os.File, child os.FileInfo, hardlinked bool) {
+					if staged != nil && record_err == nil {
+						record_err = staged.record(parent, child, hardlinked)
+					}
 				},
 			})
 			d.Close()
@@ -247,10 +238,13 @@ func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, ac
 				// First try a hard link
 				dest := filepath.Join(dest_dir.Name(), name)
 				if err = os.Link(path, dest); err == nil {
+					if staged != nil {
+						staged.linked[path] = true
+					}
 					continue
 				}
 			}
-			if src_file, err = os.Open(path); err != nil {
+			if src_file, err = os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0); err != nil {
 				return err
 			}
 			d, err := utils.CreateExclusiveAt(dest_dir, name, st.Mode().Perm())
@@ -276,7 +270,7 @@ func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, ac
 	return
 }
 
-func do_local_copy_in_goroutine(ctx context.Context, dest_dir *os.File, completion chan error, uri_list []string, action int, copy_mode string, staged_children map[string][]move_source, wakeup func()) {
+func do_local_copy_in_goroutine(ctx context.Context, dest_dir *os.File, completion chan error, uri_list []string, action int, copy_mode string, staged *staged_moves, wakeup func()) {
 	var err error
 	defer func() {
 		if r := recover(); r != nil {
@@ -285,7 +279,7 @@ func do_local_copy_in_goroutine(ctx context.Context, dest_dir *os.File, completi
 		completion <- err
 		wakeup()
 	}()
-	err = do_local_copy(ctx, dest_dir, uri_list, action, copy_mode, staged_children)
+	err = do_local_copy(ctx, dest_dir, uri_list, action, copy_mode, staged)
 }
 
 type path_stack[T any] struct {
@@ -650,8 +644,8 @@ type drop_status struct {
 	reading_data       bool
 	is_remote_client   bool
 	source_allowed_ops int
-	move_sources       map[int]move_source      // local move sources, by index in uri_list
-	staged_children    map[string][]move_source // staged descendants of local move sources, by source parent path
+	move_sources       map[int]move_source // local move sources, by index in uri_list
+	staged_moves       *staged_moves
 
 	dropping_to          *dir_handle
 	root_remote_dir      *remote_dir_entry
@@ -718,12 +712,13 @@ func (dnd *dnd) end_drop(success bool) {
 	if dnd.drop_status.reading_data {
 		// Remove the sources of a move before signalling the end of the drop,
 		// so that the drop is complete when the terminal is told it has finished
-		dnd.kept_move_sources = nil
+		dnd.kept_move_sources, dnd.num_kept_move_sources = nil, 0
 		if success && dnd.drop_status.action == move_on_drop && !dnd.drop_status.is_remote_client {
+			r := move_remover{staged: dnd.drop_status.staged_moves}
 			for i, src := range dnd.drop_status.move_sources {
-				dnd.kept_move_sources = append(dnd.kept_move_sources, src.remove(dnd.drop_status.uri_list[i].path, dnd.drop_status.staged_children)...)
+				r.remove_source(src, dnd.drop_status.uri_list[i].path)
 			}
-			slices.Sort(dnd.kept_move_sources)
+			dnd.kept_move_sources, dnd.num_kept_move_sources = r.kept, r.num_kept
 		}
 		dnd.lp.QueueDnDData(DC{
 			Type: 'r', Operation: utils.IfElse(success, dnd.drop_status.action, 0)}) // end drop
@@ -913,6 +908,14 @@ func destination_is_within_source(dest_dir *os.File, sources []os.FileInfo) (boo
 	}
 }
 
+// Identifies a file by device and inode number
+type file_id struct{ dev, ino uint64 }
+
+func file_id_of(info os.FileInfo) (file_id, error) {
+	dev, ino, err := file_identity(info)
+	return file_id{dev, ino}, err
+}
+
 // The state of a local move source before staging, so that end_drop does
 // not remove anything that has since replaced or changed it. The birth time,
 // where the filesystem records one, distinguishes a replacement that reuses
@@ -920,12 +923,13 @@ func destination_is_within_source(dest_dir *os.File, sources []os.FileInfo) (boo
 // recorded for every entry of a moved directory tree.
 type move_source struct {
 	name         string
-	dev, ino     uint64
+	id           file_id
 	nlink        uint64
 	mode         fs.FileMode
 	size         int64
 	mtime, ctime int64 // nanoseconds since the epoch
 	birth        int64 // nanoseconds since the epoch, zero if unknown
+	linked       bool  // staged by making a hard link
 }
 
 func new_move_source(info os.FileInfo, birth time.Time) (ans move_source, err error) {
@@ -934,7 +938,7 @@ func new_move_source(info os.FileInfo, birth time.Time) (ans move_source, err er
 		return ans, fmt.Errorf("unknown stat result type for %s: %T", info.Name(), info.Sys())
 	}
 	ans = move_source{
-		name: info.Name(), dev: uint64(st.Dev), ino: uint64(st.Ino), nlink: uint64(st.Nlink),
+		name: info.Name(), id: file_id{uint64(st.Dev), uint64(st.Ino)}, nlink: uint64(st.Nlink),
 		mode: info.Mode(), size: st.Size, mtime: st.Mtim.Nano(), ctime: st.Ctim.Nano(),
 	}
 	if !birth.IsZero() {
@@ -965,7 +969,7 @@ func (s move_source) current(path string) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	if dev, ino, err := file_identity(info); err != nil || dev != s.dev || ino != s.ino {
+	if id, err := file_id_of(info); err != nil || id != s.id {
 		return nil, err
 	}
 	if s.birth != 0 && birth_time(path, info).UnixNano() != s.birth {
@@ -974,65 +978,203 @@ func (s move_source) current(path string) (os.FileInfo, error) {
 	return info, nil
 }
 
-// Return whether the move source, whose current file info is info, is still
-// as it was when staged.
-func (s move_source) unchanged(info os.FileInfo) (bool, error) {
-	c, err := new_move_source(info, time.Time{})
-	if err != nil {
+// Return whether info, the file info of name in parent, is the move source
+func (s move_source) is(parent *os.File, name string, info os.FileInfo) (bool, error) {
+	if id, err := file_id_of(info); err != nil || id != s.id {
 		return false, err
 	}
-	if c.nlink > s.nlink {
-		// Staging hard linked it, so the destination is the same file, and
-		// in any case removing one of several links cannot lose data.
-		return true, nil
+	return s.birth == 0 || birth_time_at(parent, name, info).UnixNano() == s.birth, nil
+}
+
+// The coarsest timestamp resolution of common filesystems, that of FAT
+const timestamp_resolution = int64(2 * time.Second)
+
+// Return why the move source, a file whose current file info is info, must
+// be kept rather than removed, or the empty string if it can be removed.
+func (s move_source) reason_to_keep(info os.FileInfo, staging_started time.Time) string {
+	c, err := new_move_source(info, time.Time{})
+	if err != nil {
+		return err.Error()
+	}
+	if s.linked {
+		// The moved copy is the same file, so it has any changes, unless it
+		// has been removed, leaving this as the only link.
+		if c.nlink > 1 {
+			return ""
+		}
+		return "the moved copy no longer exists"
 	}
 	// The change time is updated by every modification, unlike the
 	// modification time which can be set to anything, for example by touch -r.
-	return c.mode == s.mode && c.size == s.size && c.mtime == s.mtime && c.ctime == s.ctime, nil
+	if c.mode != s.mode || c.size != s.size || c.mtime != s.mtime || c.ctime != s.ctime {
+		return "changed during the drop"
+	}
+	// A change made within the timestamp resolution of the one before
+	// staging is not detectable from the timestamps.
+	if s.mode.IsRegular() && max(s.mtime, s.ctime) >= staging_started.UnixNano()-timestamp_resolution {
+		return "changed too shortly before the drop to verify that it was copied unchanged"
+	}
+	return ""
+}
+
+// The entries staged from the sources of a local move. It is filled by the
+// staging goroutine and only read once that has finished.
+type staged_moves struct {
+	started  time.Time                 // before any move source was examined
+	children map[file_id][]move_source // staged entries of moved directories, by directory
+	linked   map[string]bool           // move sources staged by making a hard link, by path
+
+	last_parent    *os.File // kept referenced so that its address is not reused
+	last_parent_id file_id
+}
+
+func new_staged_moves(started time.Time) *staged_moves {
+	return &staged_moves{started: started, children: make(map[file_id][]move_source), linked: make(map[string]bool)}
+}
+
+// Record child of parent, as it was before being staged
+func (s *staged_moves) record(parent *os.File, child os.FileInfo, hardlinked bool) error {
+	if parent != s.last_parent {
+		info, err := parent.Stat()
+		if err != nil {
+			return err
+		}
+		if s.last_parent_id, err = file_id_of(info); err != nil {
+			return err
+		}
+		s.last_parent = parent
+	}
+	var birth time.Time
+	if child.IsDir() {
+		// For other entries the change time identifies a replacement
+		birth = birth_time_at(parent, child.Name(), child)
+	}
+	src, err := new_move_source(child, birth)
+	if err != nil {
+		return err
+	}
+	src.linked = hardlinked
+	s.children[s.last_parent_id] = append(s.children[s.last_parent_id], src)
+	return nil
+}
+
+// The maximum number of entries left in place by a move that are shown
+const max_kept_move_sources = 5
+
+// Removes the sources of a local move. All operations are relative to file
+// descriptors of directories opened without following symlinks, so that
+// files outside the sources cannot be removed even if the sources are
+// changed concurrently, for example by replacing a directory with a symlink.
+type move_remover struct {
+	staged   *staged_moves
+	kept     []string // the first max_kept_move_sources entries left in place, with why
+	num_kept int
+}
+
+func (r *move_remover) keep(path string, reason any) {
+	r.num_kept++
+	if len(r.kept) < max_kept_move_sources {
+		if err, ok := reason.(error); ok {
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				reason = pe.Err // the path is already shown
+			}
+		}
+		r.kept = append(r.kept, fmt.Sprintf("%s: %v", path, reason))
+	}
 }
 
 // Remove the move source at path along with its staged descendants. Other
 // files can be added to a source directory while a drop is in progress,
 // including while awaiting overwrite confirmation, and staged ones can be
-// changed, so those are left in place. Return the paths of the staged entries
-// left in place because they changed or could not be removed.
-func (s move_source) remove(path string, staged_children map[string][]move_source) (kept []string) {
-	info, err := s.current(path)
+// changed, so those are left in place.
+func (r *move_remover) remove_source(s move_source, path string) {
+	if r.staged == nil {
+		return // nothing was staged
+	}
+	s.linked = r.staged.linked[path]
+	parent, err := os.OpenFile(filepath.Dir(path), os.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		r.keep(path, err)
+		return
+	}
+	defer parent.Close()
+	r.remove(s, parent, filepath.Base(path), path)
+}
+
+func (r *move_remover) remove(s move_source, parent *os.File, name, path string) {
+	info, err := utils.LstatAt(parent, name)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			kept = append(kept, fmt.Sprintf("%s: %s", path, err))
+			r.keep(path, err)
 		}
 		return
 	}
-	if info == nil {
+	if same, err := s.is(parent, name, info); err != nil || !same {
 		// Replaced, for example by placement through a destination symlink
+		if err != nil {
+			r.keep(path, err)
+		}
 		return
 	}
 	if info.IsDir() {
-		for _, child := range staged_children[path] {
-			kept = append(kept, child.remove(filepath.Join(path, child.name), staged_children)...)
+		r.remove_dir(s, parent, name, path)
+		return
+	}
+	if reason := s.reason_to_keep(info, r.staged.started); reason != "" {
+		r.keep(path, reason)
+		return
+	}
+	if err = utils.UnlinkAt(parent, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		r.keep(path, err)
+	}
+}
+
+func (r *move_remover) remove_dir(s move_source, parent *os.File, name, path string) {
+	d, err := utils.OpenDirNoFollowAt(parent, name)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			r.keep(path, err)
 		}
-		if info, err = s.current(path); err != nil || info == nil {
-			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				kept = append(kept, fmt.Sprintf("%s: %s", path, err))
-			}
-			return
-		}
-	} else if same, err := s.unchanged(info); err != nil || !same {
-		reason := "changed during the drop"
+		return
+	}
+	opened, err := d.Stat()
+	if err != nil {
+		d.Close()
+		r.keep(path, err)
+		return
+	}
+	if id, err := file_id_of(opened); err != nil || id != s.id {
+		d.Close()
 		if err != nil {
-			reason = err.Error()
+			r.keep(path, err)
 		}
-		return append(kept, fmt.Sprintf("%s: %s", path, reason))
+		return // replaced since it was checked
 	}
-	if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		if info.IsDir() && (errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST)) {
-			// Holds entries that were kept or added during the drop
-			return
+	for _, child := range r.staged.children[s.id] {
+		r.remove(child, d, child.name, filepath.Join(path, child.name))
+	}
+	d.Close()
+	// Check again as name may have been replaced while removing the children
+	info, err := utils.LstatAt(parent, name)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			r.keep(path, err)
 		}
-		kept = append(kept, err.Error())
+		return
 	}
-	return
+	if same, err := s.is(parent, name, info); err != nil || !same {
+		if err != nil {
+			r.keep(path, err)
+		}
+		return
+	}
+	if err = utils.RemoveDirAt(parent, name); err != nil && !errors.Is(err, fs.ErrNotExist) &&
+		!errors.Is(err, unix.ENOTEMPTY) && !errors.Is(err, unix.EEXIST) {
+		// Not being empty means it holds entries that were kept or added
+		// during the drop, which is expected.
+		r.keep(path, err)
+	}
 }
 
 func (dnd *dnd) all_mime_data_dropped() (err error) {
@@ -1042,6 +1184,8 @@ func (dnd *dnd) all_mime_data_dropped() (err error) {
 		dnd.end_drop(true)
 		return dnd.render_screen()
 	}
+	// Before any move source is examined, see move_source.reason_to_keep()
+	staging_started := time.Now()
 	if !drop_status.is_remote_client {
 		dest_info, err := dnd.drop_output_dir.Stat()
 		if err != nil {
@@ -1137,9 +1281,9 @@ func (dnd *dnd) all_mime_data_dropped() (err error) {
 		drop_status.local_copy.completion = make(chan error, 1)
 		if len(drop_status.move_sources) > 0 {
 			// Read only after the worker signals that staging has finished.
-			drop_status.staged_children = make(map[string][]move_source)
+			drop_status.staged_moves = new_staged_moves(staging_started)
 		}
-		go do_local_copy_in_goroutine(drop_status.local_copy.ctx, f, drop_status.local_copy.completion, file_paths, drop_status.action, dnd.opts.CopyMode, drop_status.staged_children, func() { dnd.lp.WakeupMainThread() })
+		go do_local_copy_in_goroutine(drop_status.local_copy.ctx, f, drop_status.local_copy.completion, file_paths, drop_status.action, dnd.opts.CopyMode, drop_status.staged_moves, func() { dnd.lp.WakeupMainThread() })
 	}
 	return
 }

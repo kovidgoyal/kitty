@@ -94,7 +94,8 @@ type dnd struct {
 	tdir_counter                           int
 	is_case_sensitive_filesystem           bool // false if names differing in case or Unicode normalization are aliases
 	num_dropped_files                      int
-	kept_move_sources                      []string // entries left in place by the last move, with the reason
+	kept_move_sources                      []string // some entries left in place by the last move, with the reason
+	num_kept_move_sources                  int
 	drag_status                            drag_status
 	in_test_mode                           bool
 	copy_button_region, move_button_region button_region

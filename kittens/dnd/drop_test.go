@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -371,14 +372,47 @@ func TestLocalMovePreservesNewAndReplacedSourceFiles(t *testing.T) {
 	}
 }
 
-func TestMoveSourceRemoveKeepsEditedFiles(t *testing.T) {
+// Snapshot a directory and its files as staging does
+func snapshotForMove(t *testing.T, dir string, linked bool, started time.Time) (move_source, *staged_moves) {
+	t.Helper()
+	staged := new_staged_moves(started)
+	var walk func(path string) move_source
+	walk = func(path string) move_source {
+		info, err := lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ans, err := new_move_source(info, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.IsDir() {
+			entries, err := os.ReadDir(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				staged.children[ans.id] = append(staged.children[ans.id], walk(filepath.Join(path, e.Name())))
+			}
+		} else {
+			ans.linked = linked
+		}
+		return ans
+	}
+	return walk(dir), staged
+}
+
+func TestMoveSourceRemoval(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		change    func(t *testing.T, path string)
-		want_kept bool
+		name         string
+		linked       bool
+		just_changed bool
+		change       func(t *testing.T, dir string)
+		want_kept    string // reason substring, empty if removed
 	}{
-		{"unchanged", func(*testing.T, string) {}, false},
-		{"edited with restored mtime", func(t *testing.T, path string) {
+		{"unchanged", false, false, func(*testing.T, string) {}, ""},
+		{"edited with restored mtime", false, false, func(t *testing.T, dir string) {
+			path := filepath.Join(dir, "sub", "file.txt")
 			info, err := os.Lstat(path)
 			if err != nil {
 				t.Fatal(err)
@@ -389,47 +423,75 @@ func TestMoveSourceRemoveKeepsEditedFiles(t *testing.T) {
 			if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
 				t.Fatal(err)
 			}
-		}, true},
-		{"hard linked then edited", func(t *testing.T, path string) {
+		}, "changed during the drop"},
+		{"changed shortly before staging", false, true, func(*testing.T, string) {}, "too shortly"},
+		{"hard linked then edited", true, false, func(t *testing.T, dir string) {
+			path := filepath.Join(dir, "sub", "file.txt")
 			if err := os.Link(path, path+".staged"); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(path, []byte("EDITED"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-		}, false},
+		}, ""},
+		{"hard linked but moved copy deleted", true, false, func(*testing.T, string) {}, "no longer exists"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "dir")
-			path := filepath.Join(dir, "file.txt")
-			buildTree(t, dir, map[string]string{"file.txt": "staged"}, nil)
-			snapshot := func(path string) move_source {
-				info, err := lstat(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				ans, err := new_move_source(info, time.Time{})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return ans
+			path := filepath.Join(dir, "sub", "file.txt")
+			buildTree(t, dir, map[string]string{"sub/file.txt": "staged"}, nil)
+			// Files cannot be given an old change time, so instead pretend
+			// staging started well after they were created.
+			started := time.Now()
+			if !tc.just_changed {
+				started = started.Add(time.Minute)
 			}
-			root := snapshot(dir)
-			staged := map[string][]move_source{dir: {snapshot(path)}}
+			root, staged := snapshotForMove(t, dir, tc.linked, started)
 			// Ensure that a change gets a different change time even on
 			// filesystems with coarse timestamps
 			time.Sleep(20 * time.Millisecond)
-			tc.change(t, path)
-			kept := root.remove(dir, staged)
+			tc.change(t, dir)
+			r := move_remover{staged: staged}
+			r.remove_source(root, dir)
 			_, err := os.Lstat(path)
-			if tc.want_kept {
-				if err != nil || len(kept) != 1 || !strings.HasPrefix(kept[0], path+":") {
-					t.Fatalf("changed file not kept and reported: %v, %q", err, kept)
+			if tc.want_kept != "" {
+				if err != nil || r.num_kept != 1 || !strings.HasPrefix(r.kept[0], path+": ") || !strings.Contains(r.kept[0], tc.want_kept) {
+					t.Fatalf("file not kept and reported: %v, %q", err, r.kept)
 				}
-			} else if !os.IsNotExist(err) || len(kept) != 0 {
-				t.Fatalf("file not removed: %v, %q", err, kept)
+			} else if !os.IsNotExist(err) || r.num_kept != 0 {
+				t.Fatalf("file not removed: %v, %q", err, r.kept)
 			}
 		})
+	}
+}
+
+func TestMoveSourceRemovalDoesNotFollowSymlinks(t *testing.T) {
+	tmp := t.TempDir()
+	dir, outside := filepath.Join(tmp, "dir"), filepath.Join(tmp, "outside")
+	buildTree(t, dir, map[string]string{"sub/file.txt": "staged"}, nil)
+	buildTree(t, outside, map[string]string{"file.txt": "precious"}, nil)
+	started := time.Now().Add(time.Minute) // so that the files are not too recent to remove
+	root, staged := snapshotForMove(t, dir, false, started)
+	// Record the outside directory as the staged sub, as an attacker able to
+	// swap sub for a symlink between checking and using it could arrange, so
+	// that following the symlink anywhere would remove the outside file.
+	outside_root, outside_staged := snapshotForMove(t, outside, false, started)
+	outside_root.name = "sub"
+	staged.children[root.id] = []move_source{outside_root}
+	maps.Copy(staged.children, outside_staged.children)
+	if err := os.Rename(filepath.Join(dir, "sub"), filepath.Join(tmp, "sub.real")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	r := move_remover{staged: staged}
+	r.remove_source(root, dir)
+	if data, err := os.ReadFile(filepath.Join(outside, "file.txt")); err != nil || string(data) != "precious" {
+		t.Fatalf("file outside the move source was removed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "sub")); err != nil {
+		t.Fatalf("symlink replacing a source directory was removed: %v", err)
 	}
 }
 

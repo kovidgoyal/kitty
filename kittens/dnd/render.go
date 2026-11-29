@@ -82,7 +82,7 @@ func (dnd *dnd) render_screen() error {
 		next_line()
 		overwrites := dnd.confirm_drop.overwrites[:max(0, min(int(sz.HeightCells)-y-1, len(dnd.confirm_drop.overwrites)))]
 		for _, x := range overwrites {
-			lp.Println(x)
+			lp.Println(utils.SanitizeName(x))
 		}
 		if left := len(dnd.confirm_drop.overwrites) - len(overwrites); left > 0 {
 			lp.Printf("... (%d more)", left)
@@ -99,11 +99,11 @@ func (dnd *dnd) render_screen() error {
 		if dnd.drop_status.action == 0 {
 			render_paragraph("A drag is active. Drop it into one of the boxes below to perform that action on the dragged data. Available MIME types in the drag:")
 			next_line()
-			render_paragraph(strings.Join(dnd.drop_status.offered_mimes, " "))
+			render_paragraph(utils.SanitizeName(strings.Join(dnd.drop_status.offered_mimes, " ")))
 		} else {
 			render_paragraph("The drag can be dropped. Supported MIME types:")
 			next_line()
-			render_paragraph(strings.Join(dnd.drop_status.accepted_mimes, " "))
+			render_paragraph(utils.SanitizeName(strings.Join(dnd.drop_status.accepted_mimes, " ")))
 		}
 	} else {
 		// Neither active drag nor drop over window
@@ -120,15 +120,14 @@ func (dnd *dnd) render_screen() error {
 					noun = "file"
 				}
 				render_paragraph(fmt.Sprintf(`%d %s %s been dropped in the last drop event. You can drop more data or press Esc to quit.`, dnd.num_dropped_files, noun, verb))
-				if n := len(dnd.kept_move_sources); n > 0 {
+				if n := dnd.num_kept_move_sources; n > 0 {
 					next_line()
 					render_paragraph(fmt.Sprintf("\x1b[31m%d %s of the move left in place\x1b[39m, as changed during the drop or could not be removed:", n, utils.IfElse(n == 1, "source was", "sources were")))
-					const max_shown = 5
-					for _, x := range dnd.kept_move_sources[:min(n, max_shown)] {
-						render_paragraph(x)
+					for _, x := range dnd.kept_move_sources {
+						render_paragraph(utils.SanitizeName(x))
 					}
-					if n > max_shown {
-						render_paragraph(fmt.Sprintf("... (%d more)", n-max_shown))
+					if left := n - len(dnd.kept_move_sources); left > 0 {
+						render_paragraph(fmt.Sprintf("... (%d more)", left))
 					}
 				}
 			} else {

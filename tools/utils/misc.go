@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/simdstring"
 	"golang.org/x/exp/constraints"
@@ -358,6 +359,46 @@ var LanguageTag = sync.OnceValue(func() language.Tag {
 	return tag
 
 })
+
+// ReplaceC1Controls replaces the UTF-8 encoded C1 control characters
+// (U+0080 to U+009F) with U+FFFD. Some terminals interpret these as escape
+// code introducers, for example U+009B as CSI. Each control is replaced by
+// exactly one rune so that rune offsets into the text remain valid.
+func ReplaceC1Controls(text string) string {
+	// All C1 controls are encoded as 0xc2 followed by a byte in 0x80-0x9f
+	idx := strings.IndexByte(text, 0xc2)
+	if idx < 0 {
+		return text
+	}
+	var buf strings.Builder
+	for idx > -1 {
+		if idx+1 < len(text) && text[idx+1] >= 0x80 && text[idx+1] <= 0x9f {
+			if buf.Cap() == 0 {
+				buf.Grow(len(text) + 16)
+			}
+			buf.WriteString(text[:idx])
+			buf.WriteRune(utf8.RuneError)
+			text = text[idx+2:]
+			idx = strings.IndexByte(text, 0xc2)
+		} else if n := strings.IndexByte(text[idx+1:], 0xc2); n > -1 {
+			idx += n + 1
+		} else {
+			break
+		}
+	}
+	if buf.Cap() == 0 {
+		return text
+	}
+	buf.WriteString(text)
+	return buf.String()
+}
+
+// SanitizeName replaces control codes, including newlines and tabs, in
+// untrusted text that must occupy a single line, such as file names. Every
+// control character is replaced by exactly one rune.
+func SanitizeName(text string) string {
+	return ReplaceC1Controls(ReplaceControlCodes(text, "␉", "␤"))
+}
 
 // Replace control codes by unicode codepoints that describe the codes
 // making the text safe to send to a terminal
