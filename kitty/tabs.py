@@ -72,7 +72,7 @@ from .layout.base import DragOverlayMode, Layout
 from .layout.interface import all_layouts, create_layout_object_for, evict_cached_layouts
 from .progress import ProgressState
 from .tab_bar import TabBar, TabBarData, WindowDropTarget, apply_title_template
-from .types import CloseEvent, DockSpec, FloatSpec, WindowResizeDragData, ac
+from .types import CloseEvent, DockSpec, FloatSpec, WindowResizeDragData, ac, float_offset
 from .typing_compat import EdgeLiteral, SessionTab, SessionType, TypedDict
 from .utils import cmdline_for_hold, color_as_int, log_error, natsort_key, platform_window_id, resolved_shell, shlex_split, which
 from .window import CwdRequest, Watchers, Window, WindowCreationSpec, WindowDict, global_watchers
@@ -905,11 +905,12 @@ class Tab:  # {{{
                 self.os_window_docks_changed()
         return applied
 
-    def float_box(self, group: WindowGroup) -> tuple[int, int, int, int] | None:
+    def float_box(self, group: WindowGroup) -> tuple[float, float, int, int] | None:
         """
         The position, relative to the area it floats over, and the size of the
         content of a floating group, in cells, as (x, y, width, height). The
-        title bar is not included in the height.
+        position can be fractional, the size is whole cells. The title bar is
+        not included in the height.
         """
         if group.floating is None or group.float_area is None or (geom := group.geometry) is None:
             return None
@@ -917,12 +918,12 @@ class Tab:  # {{{
         if cw < 1 or ch < 1:
             return None
         area, s = group.float_area, geom.spaces
-        x = round((geom.left - s.left - area.left) / cw)
-        y = round((geom.top - s.top - area.top) / ch)
+        x = float_offset((geom.left - s.left - area.left) / cw)
+        y = float_offset((geom.top - s.top - area.top) / ch)
         title_bar = 1 if group.floating.title_bar and geom.ynum > 1 else 0
         return x, y, geom.xnum, geom.ynum - title_bar
 
-    def set_float_box(self, group: WindowGroup, x: int, y: int, width: int, height: int) -> bool:
+    def set_float_box(self, group: WindowGroup, x: float, y: float, width: int, height: int) -> bool:
         """
         Place a floating group at the specified position, relative to the
         area it floats over, with the specified size of its content, in cells,
@@ -938,8 +939,8 @@ class Tab:  # {{{
         ydec = group.decoration('top') + group.decoration('bottom') + (ch if spec.title_bar else 0)
         width = max(1, min(width, (area.width - xdec) // cw))
         height = max(1, min(height, (area.height - ydec) // ch))
-        x = max(0, min(x, (area.width - width * cw - xdec) // cw))
-        y = max(0, min(y, (area.height - height * ch - ydec) // ch))
+        x = float_offset(max(0, min(x, (area.width - width * cw - xdec) / cw)))
+        y = float_offset(max(0, min(y, (area.height - height * ch - ydec) / ch)))
         new_spec = spec._replace(anchor='top-left', width=width, width_is_percent=False, height=height, height_is_percent=False, x_offset=x, y_offset=y)
         if new_spec == spec:
             return False
@@ -966,7 +967,7 @@ class Tab:  # {{{
         self.relayout()
         return None
 
-    def drag_float(self, window_id: int, edges: int, start: tuple[int, int, int, int], dx: int, dy: int) -> None:
+    def drag_float(self, window_id: int, edges: int, start: tuple[float, float, int, int], dx: int, dy: int) -> None:
         """
         Move a floating window, when edges is zero, or resize it by moving the
         specified edges, by the specified number of cells from where it was when
@@ -988,24 +989,24 @@ class Tab:  # {{{
                 dx = min(dx, width - 1)
                 x, width = x + dx, width - dx
                 if x < 0:
-                    x, width = 0, width + x
+                    x, width = 0, int(width + x)
             elif edges & RIGHT_EDGE:
                 # The left edge stays put, so the window can only grow up to the edge of the area
-                width = min(width + dx, (area.width - xdec - x * cw) // cw)
+                width = min(width + dx, int((area.width - xdec - x * cw) // cw))
             if edges & TOP_EDGE:
                 dy = min(dy, height - 1)
                 y, height = y + dy, height - dy
                 if y < 0:
-                    y, height = 0, height + y
+                    y, height = 0, int(height + y)
             elif edges & BOTTOM_EDGE:
-                height = min(height + dy, (area.height - ydec - y * ch) // ch)
+                height = min(height + dy, int((area.height - ydec - y * ch) // ch))
         self.set_float_box(group, x, y, width, height)
 
-    def move_float_by_pixels(self, window_id: int, start: tuple[int, int, int, int], dx: int, dy: int) -> None:
+    def move_float_by_pixels(self, window_id: int, start: tuple[float, float, int, int], dx: int, dy: int) -> None:
         """
         Move a floating window by the specified number of pixels from where it
-        was when the drag started, so that it follows the mouse smoothly. Its
-        position is snapped to a whole number of cells by end_float_move().
+        was when the drag started, so that it follows the mouse smoothly. The
+        move is made permanent by end_float_move().
         """
         if (group := self.windows.float_for_window_id(window_id)) is None or group.floating is None:
             return
@@ -1017,7 +1018,7 @@ class Tab:  # {{{
             self.relayout()
 
     def end_float_move(self, window_id: int) -> None:
-        "Snap a floating window moved by move_float_by_pixels() to the nearest cell"
+        "Store the position of a floating window moved by move_float_by_pixels() in its spec, as a fractional number of cells"
         if (group := self.windows.float_for_window_id(window_id)) is None or group.float_drag_offset == (0, 0):
             return
         box = self.float_box(group)

@@ -11,7 +11,7 @@ from kitty.layout.base import region as make_region
 from kitty.layout.interface import Stack, Tall
 from kitty.tabs import DetachedGroup
 from kitty.tabs import Tab as RealTab
-from kitty.types import FloatEdges, FloatSpec, parse_float_spec
+from kitty.types import FloatEdges, FloatSpec, float_offset, parse_float_spec
 from kitty.window import EdgeWidths
 from kitty.window import Window as RealWindow
 from kitty.window_list import WindowGroup, reset_group_id_counter
@@ -64,6 +64,11 @@ class TestFloats(BaseTest):
             FloatSpec('top-left', 80, False, 24, False, 2, -1, False, 0.5, True),
         )
         self.ae(parse_float_spec('size=80X25%').size_as_string, '80x25%')
+        # Offsets can be fractional, with enough precision for an exact position in pixels
+        spec = parse_float_spec('offset=1.5,-0.25')
+        self.ae((spec.x_offset, spec.y_offset), (1.5, -0.25))
+        self.ae(spec.as_spec_string, 'offset=1.5,-0.25')
+        self.ae(parse_float_spec('offset=2.0,0.12345').offset_as_string, '2,0.123')
         # later settings override earlier ones, keys can use underscores
         expected = FloatSpec(width=2, width_is_percent=False, height=3, height_is_percent=False)
         self.ae(parse_float_spec('size=1x1 title_bar=y', 'size=2x3 title-bar=false'), expected)
@@ -77,8 +82,9 @@ class TestFloats(BaseTest):
             'size=1.5x10',
             'size=10x10x10',
             'offset=1',
-            'offset=1.5,2',
             'offset=a,b',
+            'offset=nan,1',
+            'offset=1,inf',
             'opacity=1.5',
             'opacity=-0.1',
             'opacity=nan',
@@ -165,6 +171,8 @@ class TestFloats(BaseTest):
         self.ae(region('10x5', 'top-left'), (0, 0, w, h))
         self.ae(region('10x5', 'top-left', '2,1'), (2 * CELL_WIDTH, CELL_HEIGHT, 2 * CELL_WIDTH + w, CELL_HEIGHT + h))
         self.ae(region('10x5', 'bottom-right'), (1000 - w, 600 - h, 1000, 600))
+        # Fractional offsets are rounded to the nearest pixel
+        self.ae(region('10x5', 'top-left', '2.5,1.26'), (25, 25, 25 + w, 25 + h))
         self.ae(region('10x5', 'bottom-right', '-1,-1'), (1000 - w - CELL_WIDTH, 600 - h - CELL_HEIGHT, 1000 - CELL_WIDTH, 600 - CELL_HEIGHT))
         self.ae(region('10x5', 'top'), ((1000 - w) // 2, 0, (1000 - w) // 2 + w, h))
         self.ae(region('10x5', 'left'), (0, (600 - h) // 2, w, (600 - h) // 2 + h))
@@ -749,16 +757,18 @@ class TestFloats(BaseTest):
         f = self.add_tab_float(tab, 10)
         fg = windows.group_for_window(f)
         w, h = 10 * CELL_WIDTH + 2 * DECORATION, 5 * CELL_HEIGHT + 2 * DECORATION
-        self.ae(tab.float_box(fg), (round((1000 - w) // 2 / CELL_WIDTH), round((600 - h) // 2 / CELL_HEIGHT), 10, 5))
+        # The position is exact, in fractions of a cell
+        self.ae(tab.float_box(fg), (float_offset((1000 - w) // 2 / CELL_WIDTH), float_offset((600 - h) // 2 / CELL_HEIGHT), 10, 5))
         # Setting the box makes the placement absolute
         self.assertTrue(tab.set_float_box(fg, 2, 3, 20, 4))
         self.ae(fg.floating, parse_float_spec('anchor=top-left size=20x4 offset=2,3'))
         self.ae(region_of(f), (2 * CELL_WIDTH, 3 * CELL_HEIGHT, 2 * CELL_WIDTH + 206, 3 * CELL_HEIGHT + 86))
         self.ae(tab.float_box(fg), (2, 3, 20, 4))
         self.assertFalse(tab.set_float_box(fg, 2, 3, 20, 4))
-        # The float is kept inside its area
+        # The float is kept inside its area, flush with its edges
         tab.set_float_box(fg, 1000, 1000, 10, 5)
-        self.ae(tab.float_box(fg), ((1000 - w) // CELL_WIDTH, (600 - h) // CELL_HEIGHT, 10, 5))
+        self.ae(tab.float_box(fg), (float_offset((1000 - w) / CELL_WIDTH), float_offset((600 - h) / CELL_HEIGHT), 10, 5))
+        self.ae(region_of(f)[2:], (1000, 600))
         tab.set_float_box(fg, -5, -5, 1000, 1000)
         self.ae(tab.float_box(fg), (0, 0, (1000 - 2 * DECORATION) // CELL_WIDTH, (600 - 2 * DECORATION) // CELL_HEIGHT))
         # The title bar is not part of the height
@@ -795,7 +805,7 @@ class TestFloats(BaseTest):
         self.ae(drag(BOTTOM_EDGE, 0, 500), (10, 10, 20, (600 - 2 * DECORATION - 10 * CELL_HEIGHT) // CELL_HEIGHT))
         self.ae(drag(RIGHT_EDGE | BOTTOM_EDGE, 500, 500)[:2], (10, 10))
         # Moving is limited to the area
-        self.ae(drag(0, -100, 1000), (0, (600 - 10 * CELL_HEIGHT - 2 * DECORATION) // CELL_HEIGHT, 20, 10))
+        self.ae(drag(0, -100, 1000), (0, (600 - 10 * CELL_HEIGHT - 2 * DECORATION) / CELL_HEIGHT, 20, 10))
         # Grabbing a float focuses and raises it and records where it was
         windows.set_active_window_group_for(other)
         self.ae(windows.tab_floats[-1].id, windows.group_for_window(other).id)
@@ -831,17 +841,24 @@ class TestFloats(BaseTest):
         self.ae(fg.floating, parse_float_spec('size=20x10 anchor=top-left offset=10,10'))
         tab.move_float_by_pixels(f.id, start, 2 * CELL_WIDTH + 1, CELL_HEIGHT - 1)
         self.ae(region_of(f)[:2], (left + 2 * CELL_WIDTH + 1, top + CELL_HEIGHT - 1))
-        # When the move ends the float is snapped to the nearest cell
+        # When the move ends the float stays where it was dropped, its offset is fractional
         tab.end_float_move(f.id)
         self.ae(fg.float_drag_offset, (0, 0))
-        self.ae(tab.float_box(fg), (12, 11, 20, 10))
-        self.ae(region_of(f)[:2], (left + 2 * CELL_WIDTH, top + CELL_HEIGHT))
-        # Moving is limited to the area
+        self.ae(tab.float_box(fg), (12.1, 10.95, 20, 10))
+        self.ae(fg.floating, parse_float_spec('size=20x10 anchor=top-left offset=12.1,10.95'))
+        self.ae(region_of(f)[:2], (left + 2 * CELL_WIDTH + 1, top + CELL_HEIGHT - 1))
+        # Moving is limited to the area, the float can be moved flush with its edges
         start = tab.float_box(fg)
         tab.move_float_by_pixels(f.id, start, -10000, 10000)
         self.ae(region_of(f)[0], 0)
         tab.end_float_move(f.id)
-        self.ae(tab.float_box(fg), (0, (600 - 10 * CELL_HEIGHT - 2 * DECORATION) // CELL_HEIGHT, 20, 10))
+        self.ae(tab.float_box(fg), (0, (600 - 10 * CELL_HEIGHT - 2 * DECORATION) / CELL_HEIGHT, 20, 10))
+        self.ae(region_of(f)[3], 600)
+        # Moving by a cell with the keyboard keeps the fractional part
+        tab.set_float_box(fg, 3.5, 4.25, 20, 10)
+        tab.windows.set_active_window_group_for(f)
+        tab.move_window('right')
+        self.ae(tab.float_box(fg), (4.5, 4.25, 20, 10))
         # A move that ends where it started leaves the float unchanged
         start = tab.float_box(fg)
         tab.move_float_by_pixels(f.id, start, 1, 1)

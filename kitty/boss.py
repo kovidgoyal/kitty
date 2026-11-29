@@ -3242,7 +3242,7 @@ class Boss:
                 self.float_title_bar_released(tab, wid, r.data.float_start)
         self.drag_resize_of_window = WindowResizeDrag()
 
-    def float_title_bar_released(self, tab: Tab, window_id: int, start: tuple[int, int, int, int]) -> None:
+    def float_title_bar_released(self, tab: Tab, window_id: int, start: tuple[float, float, int, int]) -> None:
         "Double clicking the title bar of a floating window, without moving it, changes its title, as for other windows"
         if (tm := tab.tab_manager_ref()) is None:
             return

@@ -258,7 +258,8 @@ The available settings are:
 :code:`offset`
     The offset, in cells, of the window from where the anchor places it, of
     the form :code:`X,Y`. Positive values move the window right and down,
-    negative values left and up. The window is kept within the area it floats
+    negative values left and up. The offsets can be fractional, for example:
+    :code:`2.5,-1`. The window is kept within the area it floats
     over. Defaults to :code:`0,0`.
 
 :code:`opacity`
