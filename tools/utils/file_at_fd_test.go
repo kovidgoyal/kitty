@@ -432,6 +432,38 @@ func TestRenameAt(t *testing.T) {
 	}
 }
 
+func TestRenameNoReplaceAt(t *testing.T) {
+	tmp := t.TempDir()
+	os.WriteFile(filepath.Join(tmp, "a.txt"), []byte("aaa"), 0644)
+	os.WriteFile(filepath.Join(tmp, "b.txt"), []byte("bbb"), 0644)
+	d := openTestDir(t, tmp)
+
+	err := RenameNoReplaceAt(d, "a.txt", d, "c.txt")
+	if errors.Is(err, errors.ErrUnsupported) {
+		t.Skipf("no-replace rename is not supported here: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("RenameNoReplaceAt: %v", err)
+	}
+	if got := mustReadFile(t, filepath.Join(tmp, "c.txt")); got != "aaa" {
+		t.Errorf("c.txt after rename: got %q, want %q", got, "aaa")
+	}
+	if _, err := os.Lstat(filepath.Join(tmp, "a.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a.txt should be gone after rename: %v", err)
+	}
+
+	// An existing destination must not be replaced.
+	if err := RenameNoReplaceAt(d, "c.txt", d, "b.txt"); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("expected fs.ErrExist when the destination exists, got %v", err)
+	}
+	if got := mustReadFile(t, filepath.Join(tmp, "b.txt")); got != "bbb" {
+		t.Errorf("b.txt was replaced: got %q, want %q", got, "bbb")
+	}
+	if got := mustReadFile(t, filepath.Join(tmp, "c.txt")); got != "aaa" {
+		t.Errorf("c.txt after failed rename: got %q, want %q", got, "aaa")
+	}
+}
+
 // --- RemoveChildren tests (pre-existing, kept for reference) ---
 
 func TestRemoveChildren(t *testing.T) {

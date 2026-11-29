@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1377,27 +1378,103 @@ func TestRenameContents_DirReplacesNonDir(t *testing.T) {
 	}
 }
 
-func TestReplaceWithDirectoryRestoresDestinationOnFailure(t *testing.T) {
-	src, dst := t.TempDir(), t.TempDir()
+// Filesystem capabilities simulated by simulate_rename_support
+var rename_support_modes = []string{"native", "no rename noreplace", "no rename noreplace or hard links"}
+
+// Make rename_noreplace behave as on a filesystem with the specified
+// capabilities, such as exFAT, which supports neither no-replace renames nor
+// hard links.
+func simulate_rename_support(t *testing.T, mode string) {
+	t.Helper()
+	orig_rename, orig_link := rename_noreplace_at, link_at
+	t.Cleanup(func() { rename_noreplace_at, link_at = orig_rename, orig_link })
+	switch mode {
+	case "native":
+	case "no rename noreplace or hard links":
+		link_at = func(oldparent *os.File, oldname string, newparent *os.File, newname string, follow_symlinks bool) error {
+			return &os.PathError{Op: "linkat", Path: filepath.Join(newparent.Name(), newname), Err: syscall.EPERM}
+		}
+		fallthrough
+	case "no rename noreplace":
+		rename_noreplace_at = func(old_parent *os.File, old_name string, new_parent *os.File, new_name string) error {
+			return &os.LinkError{Op: "renameat_noreplace", Old: old_name, New: new_name, Err: errors.ErrUnsupported}
+		}
+	default:
+		t.Fatalf("unknown rename support mode: %s", mode)
+	}
+}
+
+func TestReplaceWithDirectory(t *testing.T) {
 	const name, content = "conflict", "original contents"
-	buildTree(t, dst, map[string]string{name: content}, nil)
-	path := filepath.Join(dst, name)
-	before, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
+	for _, mode := range rename_support_modes {
+		t.Run(mode+"/success", func(t *testing.T) {
+			simulate_rename_support(t, mode)
+			src, dst := t.TempDir(), t.TempDir()
+			buildTree(t, src, map[string]string{name + "/a.txt": "a"}, nil)
+			buildTree(t, dst, map[string]string{name: content}, nil)
+			cleanup_err, err := replace_with_directory(openDir(t, src), openDir(t, dst), name)
+			if err != nil || cleanup_err != nil {
+				t.Fatalf("replace_with_directory: %v, cleanup: %v", err, cleanup_err)
+			}
+			if data, err := os.ReadFile(filepath.Join(dst, name, "a.txt")); err != nil || string(data) != "a" {
+				t.Errorf("dst/%s/a.txt: got %q %v", name, data, err)
+			}
+			if entries, err := os.ReadDir(dst); err != nil || len(entries) != 1 {
+				t.Errorf("unexpected destination entries after replacement: %v, %v", entries, err)
+			}
+		})
+		t.Run(mode+"/restores destination on failure", func(t *testing.T) {
+			simulate_rename_support(t, mode)
+			src, dst := t.TempDir(), t.TempDir()
+			buildTree(t, dst, map[string]string{name: content}, nil)
+			path := filepath.Join(dst, name)
+			before, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The missing staged entry makes placement fail after backing up the destination.
+			cleanup_err, err := replace_with_directory(openDir(t, src), openDir(t, dst), name)
+			if !errors.Is(err, fs.ErrNotExist) || cleanup_err != nil {
+				t.Fatalf("expected placement to fail with ENOENT, got %v, cleanup: %v", err, cleanup_err)
+			}
+			if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
+				t.Errorf("original destination was not restored: %v, %v", after, err)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != content {
+				t.Errorf("restored destination: got %q, %v, want %q", data, err, content)
+			}
+			if entries, err := os.ReadDir(dst); err != nil || len(entries) != 1 {
+				t.Errorf("unexpected destination entries after failed replacement: %v, %v", entries, err)
+			}
+		})
 	}
-	// The missing staged entry makes placement fail after backing up the destination.
-	if err := replace_with_directory(openDir(t, src), openDir(t, dst), name); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("expected placement to fail with ENOENT, got %v", err)
-	}
-	if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
-		t.Errorf("original destination was not restored: %v, %v", after, err)
-	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != content {
-		t.Errorf("restored destination: got %q, %v, want %q", data, err, content)
-	}
-	if entries, err := os.ReadDir(dst); err != nil || len(entries) != 1 {
-		t.Errorf("unexpected destination entries after failed replacement: %v, %v", entries, err)
+}
+
+func TestRenameNoreplaceDoesNotOverwrite(t *testing.T) {
+	for _, mode := range rename_support_modes {
+		t.Run(mode, func(t *testing.T) {
+			simulate_rename_support(t, mode)
+			dst := t.TempDir()
+			buildTree(t, dst, map[string]string{"a": "a", "b": "b"}, nil)
+			d := openDir(t, dst)
+			if err := rename_noreplace(d, "a", "b"); !errors.Is(err, fs.ErrExist) {
+				t.Errorf("expected fs.ErrExist, got %v", err)
+			}
+			for name, want := range map[string]string{"a": "a", "b": "b"} {
+				if data, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(data) != want {
+					t.Errorf("%s: got %q %v, want %q", name, data, err, want)
+				}
+			}
+			if err := rename_noreplace(d, "a", "c"); err != nil {
+				t.Fatalf("rename_noreplace: %v", err)
+			}
+			if entries, err := os.ReadDir(dst); err != nil || len(entries) != 2 {
+				t.Errorf("unexpected entries after rename: %v, %v", entries, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(dst, "c")); err != nil || string(data) != "a" {
+				t.Errorf("c: got %q %v, want %q", data, err, "a")
+			}
+		})
 	}
 }
 

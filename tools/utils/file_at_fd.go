@@ -360,6 +360,26 @@ func RenameAt(old_parent *os.File, old_name string, new_parent *os.File, new_nam
 	return
 }
 
+// RenameNoReplaceAt atomically renames old_name to new_name, failing with an
+// error matching fs.ErrExist if new_name already exists. Fails with an error
+// matching errors.ErrUnsupported if the platform or filesystem has no atomic
+// no-replace rename.
+func RenameNoReplaceAt(old_parent *os.File, old_name string, new_parent *os.File, new_name string) (err error) {
+	for {
+		if err = renameNoReplaceAt(int(old_parent.Fd()), old_name, int(new_parent.Fd()), new_name); err != unix.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		if err == unix.EINVAL {
+			// Filesystems that do not support the no-replace flag fail with EINVAL
+			err = fmt.Errorf("%w: %w", errors.ErrUnsupported, err)
+		}
+		err = &os.LinkError{Op: "renameat_noreplace", Old: filepath.Join(old_parent.Name(), old_name), New: filepath.Join(new_parent.Name(), new_name), Err: err}
+	}
+	return
+}
+
 func ConvertFileModeToUnix(goMode os.FileMode) uint32 {
 	// 1. Start with the basic permission bits (0777)
 	unixMode := uint32(goMode.Perm())

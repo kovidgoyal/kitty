@@ -427,52 +427,82 @@ func find_overwrites(src_dir *os.File, dest_dir *os.File, move_sources []os.File
 	return
 }
 
-// Keep the old entry in the destination directory until the new directory
-// has been placed. A failed restoration leaves a recoverable backup outside
-// the drop's temporary directory.
-func replace_with_directory(src_dir, dest_dir *os.File, name string) (err error) {
+// Overridden in tests to simulate filesystems lacking these operations
+var rename_noreplace_at = utils.RenameNoReplaceAt
+var link_at = utils.LinkAt
+
+// Rename the non-directory old_name to new_name in dir, failing with an error
+// matching fs.ErrExist if new_name already exists. Filesystems without an
+// atomic no-replace rename, such as FAT, exFAT, SMB and many FUSE mounts, get
+// a hard link followed by an unlink and, if they do not support hard links
+// either, a check followed by a rename.
+func rename_noreplace(dir *os.File, old_name, new_name string) (err error) {
+	if err = rename_noreplace_at(dir, old_name, dir, new_name); err == nil || !errors.Is(err, errors.ErrUnsupported) {
+		return err
+	}
+	if err = link_at(dir, old_name, dir, new_name, false); err == nil {
+		if err = utils.UnlinkAt(dir, old_name); err != nil {
+			if undo_err := utils.UnlinkAt(dir, new_name); undo_err != nil {
+				err = errors.Join(err, undo_err)
+			}
+		}
+		return err
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	// Hard links are unsupported or forbidden, for example by
+	// fs.protected_hardlinks
+	if _, err = utils.LstatAt(dir, new_name); err == nil {
+		return &os.LinkError{Op: "rename", Old: filepath.Join(dir.Name(), old_name), New: filepath.Join(dir.Name(), new_name), Err: fs.ErrExist}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return utils.RenameAt(dir, old_name, dir, new_name)
+}
+
+// Replace the non-directory name in dest_dir with the directory name from
+// src_dir. The old entry is kept in dest_dir under a hidden name until the new
+// directory has been placed, so a failed placement can restore it. A failed
+// restoration leaves the old entry recoverable under the hidden name, which
+// is included in the error. cleanup_err is set if the directory was placed
+// but the old entry could not be removed.
+func replace_with_directory(src_dir, dest_dir *os.File, name string) (cleanup_err, err error) {
 	var backup_name string
-	var backup *os.File
 	for {
 		backup_name = ".dnd-kitten-backup-" + utils.RandomFilename()
-		backup, err = utils.CreateExclusiveAt(dest_dir, backup_name, 0o600)
-		if !errors.Is(err, fs.ErrExist) {
+		if err = rename_noreplace(dest_dir, name, backup_name); !errors.Is(err, fs.ErrExist) {
 			break
 		}
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	remove_backup := true
-	defer func() {
-		if remove_backup {
-			if cleanup_err := utils.UnlinkAt(dest_dir, backup_name); cleanup_err != nil && !errors.Is(cleanup_err, fs.ErrNotExist) {
-				err = errors.Join(err, cleanup_err)
-			}
-		}
-	}()
-	if err = backup.Close(); err != nil {
-		return err
-	}
-	if err = utils.RenameAt(dest_dir, name, dest_dir, backup_name); err != nil {
-		return err
-	}
-	remove_backup = false
+	backup_path := filepath.Join(dest_dir.Name(), backup_name)
 	if err = utils.RenameAt(src_dir, name, dest_dir, name); err != nil {
 		// Restore without overwriting a new entry created at the destination.
-		if restore_err := utils.LinkAt(dest_dir, backup_name, dest_dir, name, false); restore_err != nil {
-			return errors.Join(err, fmt.Errorf("could not restore the previous destination from %q: %w", filepath.Join(dest_dir.Name(), backup_name), restore_err))
+		if restore_err := rename_noreplace(dest_dir, backup_name, name); restore_err != nil {
+			err = errors.Join(err, fmt.Errorf("could not restore the previous destination from %q: %w", backup_path, restore_err))
 		}
+		return nil, err
 	}
-	remove_backup = true
-	return err
+	if err = utils.UnlinkAt(dest_dir, backup_name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("placed the dropped directory %q but could not remove the previous destination saved as %q: %w", filepath.Join(dest_dir.Name(), name), backup_path, err), nil
+	}
+	return nil, nil
 }
 
 // Rename the contents of src_dir into dest_dir, handling the case of
 // directories already existing in dest_dir transparently. Existing
 // directories and symlinks to directories are merged into, other existing
-// entries are replaced.
+// entries are replaced. Failures to remove replaced entries after their
+// replacements have been placed do not stop the rest of the contents from
+// being renamed, but are reported in the returned error.
 func rename_contents(src_dir *os.File, dest_dir *os.File) (err error) {
+	var cleanup_errs []error
+	defer func() {
+		err = errors.Join(append([]error{err}, cleanup_errs...)...)
+	}()
 	stack := path_stack[string]{}
 	stack.push(".")
 	for !stack.empty() {
@@ -519,8 +549,13 @@ func rename_contents(src_dir *os.File, dest_dir *os.File) (err error) {
 						return fmt.Errorf("cannot replace the existing directory %s with a dropped file: %w", filepath.Join(dest_dir.Name(), crelpath), rerr)
 					case child.IsDir():
 						// rename() cannot replace a non-directory with a directory
-						if err := replace_with_directory(sd, dd, child.Name()); err != nil {
+						cleanup_err, err := replace_with_directory(sd, dd, child.Name())
+						if err != nil {
 							return err
+						}
+						if cleanup_err != nil {
+							// The directory was placed, so continue with the rest of the drop
+							cleanup_errs = append(cleanup_errs, cleanup_err)
 						}
 					default:
 						return rerr

@@ -28,3 +28,7 @@ func readLinkAt(parent *os.File, name string, buf []byte) (n int, err error) {
 	}
 	return
 }
+
+func renameNoReplaceAt(old_dirfd int, old_name string, new_dirfd int, new_name string) error {
+	return unix.RenameatxNp(old_dirfd, old_name, new_dirfd, new_name, unix.RENAME_EXCL)
+}

@@ -263,7 +263,7 @@ Detailed list of changes
   moved files, and sanitize file names before displaying them (:pull:`10962`)
 
 - :doc:`dnd kitten </kittens/dnd>`: Preserve an existing destination file when
-  replacing it with a dropped directory fails
+  replacing it with a dropped directory fails (:pull:`10963`)
 
 - Linux: Desktop notifications: Look up icons in the configured icon theme,
   not just the default one
