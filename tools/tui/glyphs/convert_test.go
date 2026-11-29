@@ -124,7 +124,7 @@ func TestSVGPlacement(t *testing.T) {
 	if g.ViewBox != [4]float64{0, 0, 20, 10} {
 		t.Fatalf("Unexpected viewBox: %v", g.ViewBox)
 	}
-	if diff := cmp.Diff("\x1b_25a1;r;cp=100001;fmt=vg;vb=0 0 20 10;fit=contain;align=center,center;reply=2;"+g.Payload+"\x1b\\", g.RegisterCommand(0x100001)); diff != "" {
+	if diff := cmp.Diff("\x1b_25a1;r;cp=100001;fmt=vg;reply=2;vb=0 0 20 10;fit=contain;align=center,center;"+g.Payload+"\x1b\\", g.RegisterCommand(0x100001)); diff != "" {
 		t.Fatal(diff)
 	}
 }

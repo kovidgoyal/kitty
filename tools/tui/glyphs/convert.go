@@ -1271,10 +1271,17 @@ func fmt_float(v float64) string {
 	return strconv.FormatFloat(float64(float32(v)), 'f', -1, 32)
 }
 
+// Serialize returns the vb, fit and align keys of the register command for
+// the glyph, followed by its payload, in the form used in the register
+// command: vb=x y w h;fit=...;align=h,v;payload
+func (g *Glyph) Serialize() string {
+	return fmt.Sprintf("vb=%s %s %s %s;fit=%s;align=%s,%s;%s",
+		fmt_float(g.ViewBox[0]), fmt_float(g.ViewBox[1]), fmt_float(g.ViewBox[2]), fmt_float(g.ViewBox[3]),
+		g.Fit, g.AlignH, g.AlignV, g.Payload)
+}
+
 // RegisterCommand returns the escape code to register the glyph for the
 // specified codepoint, which must be in the registration block
 func (g *Glyph) RegisterCommand(cp rune) string {
-	return fmt.Sprintf("\x1b_25a1;r;cp=%x;fmt=vg;vb=%s %s %s %s;fit=%s;align=%s,%s;reply=2;%s\x1b\\",
-		cp, fmt_float(g.ViewBox[0]), fmt_float(g.ViewBox[1]), fmt_float(g.ViewBox[2]), fmt_float(g.ViewBox[3]),
-		g.Fit, g.AlignH, g.AlignV, g.Payload)
+	return fmt.Sprintf("\x1b_25a1;r;cp=%x;fmt=vg;reply=2;%s\x1b\\", cp, g.Serialize())
 }
