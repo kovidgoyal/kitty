@@ -59,6 +59,8 @@ getDisplayName(CGDirectDisplayID displayID, NSScreen *screen) {
 
     while ((service = IOIteratorNext(it)) != 0) {
         info = IODisplayCreateInfoDictionary(service, kIODisplayOnlyPreferredName);
+        IOObjectRelease(service);
+        if (!info) continue;
 
         CFNumberRef vendorIDRef = CFDictionaryGetValue(info, CFSTR(kDisplayVendorID));
         CFNumberRef productIDRef = CFDictionaryGetValue(info, CFSTR(kDisplayProductID));

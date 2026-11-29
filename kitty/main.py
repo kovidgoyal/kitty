@@ -175,7 +175,11 @@ def set_macos_app_custom_icon() -> None:
         # the application icon here. This will revert when kitty quits, but
         # can't be helped since there appears to be no way to get the dock
         # to reload short of killing it.
-        cocoa_set_dock_icon(custom_icon_path)
+        try:
+            cocoa_set_dock_icon(custom_icon_path)
+        except OSError as e:
+            log_error(str(e))
+            log_error('Failed to set custom dock icon, ignoring')
 
 
 def get_icon128_path(base_path: str) -> str:

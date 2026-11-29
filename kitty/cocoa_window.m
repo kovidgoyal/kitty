@@ -1294,6 +1294,7 @@ cocoa_set_dock_icon(PyObject UNUSED *self, PyObject *args) {
             custom_dock_icon = [icon_image retain];
             Py_RETURN_NONE;
         }
+        PyErr_Format(PyExc_FileNotFoundError, "Icon file not found: %s", icon_path);
         return NULL;
 
     } // autoreleasepool
@@ -1301,6 +1302,7 @@ cocoa_set_dock_icon(PyObject UNUSED *self, PyObject *args) {
 }
 
 static NSSound *beep_sound = nil;
+static char *beep_path = NULL;
 
 static void
 cleanup(void) {
@@ -1309,6 +1311,8 @@ cleanup(void) {
         dockMenu = nil;
         if (beep_sound) [beep_sound release];
         beep_sound = nil;
+        free(beep_path);
+        beep_path = NULL;
 
         drain_pending_notifications(NO);
         free(notification_queue.notifications);
@@ -1325,10 +1329,11 @@ cocoa_system_beep(const char *path) {
         NSBeep();
         return;
     }
-    static const char *beep_path = NULL;
-    if (beep_path != path) {
+    if (!beep_path || strcmp(beep_path, path) != 0) {
         if (beep_sound) [beep_sound release];
         beep_sound = [[NSSound alloc] initWithContentsOfFile:@(path) byReference:YES];
+        free(beep_path);
+        beep_path = strdup(path);
     }
     if (beep_sound) [beep_sound play];
     else NSBeep();

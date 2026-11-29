@@ -3737,6 +3737,7 @@ load_hidden_system_cursor(NSString *name, SEL fallback) {
 
     cursor = [[NSCursor alloc] initWithImage:image hotSpot:NSMakePoint([[info valueForKey:@"hotx"] doubleValue], [[info valueForKey:@"hoty"] doubleValue])];
     [image release];
+    if (cursor == nil) { return [NSCursor performSelector:fallback]; }
     return [cursor autorelease];
 }
 
