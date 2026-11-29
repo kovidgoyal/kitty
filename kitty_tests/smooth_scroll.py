@@ -1206,3 +1206,157 @@ class TestSmoothScroll(BaseTest):
         ae(reply('a=q:e=d:p=2'), f'\x1b]{SMOOTH_SCROLL_CODE};a=q:e=d\x1b\\')
         reply('a=d:i=1:p=2')
         ae(s.smooth_scroll_regions(), ())
+
+    def test_smooth_scroll_absolute(self):
+        import random
+
+        from kitty.fast_data_types import SMOOTH_SCROLL_CODE
+
+        ae = self.ae
+
+        def state(s):
+            r = region(s)
+            return lines(s), r['offset'], r['num_before'], r['num_after'], s.smooth_scroll_overflow(1, True), s.smooth_scroll_overflow(1, False)
+
+        # Scrolling to absolute positions is the same as scrolling by the
+        # differences between them, including for regions using the scrollback,
+        # whose shifts are capped
+        rng = random.Random(1234)
+        for horizontal, rect, start in ((False, (1, 1, 7, 5), 0), (True, (1, 1, 7, 5), -30), (False, (0, 0, 8, 4), 3 * H)):
+            rel, ab = self.create_screen(cols=8, lines=6, scrollback=20), self.create_screen(cols=8, lines=6, scrollback=20)
+            for s in (rel, ab):
+                fill(s)
+                self.assertTrue(s.smooth_scroll_define(1, *rect, 2, False, horizontal, start))
+            ae(region(ab)['uses_history'], rect[0] == 0)
+            pos = start
+            for i in range(200):
+                d = rng.choice((rng.randint(-25, 25), rng.randint(-90, 90), 0))
+                pos += d
+                ae(rel.smooth_scroll(1, d), ab.smooth_scroll_to(1, pos), (horizontal, i, d))
+                ae(state(rel), state(ab), (horizontal, i, d))
+                ae((region(rel)['position'], region(rel)['first_row']), (region(ab)['position'], region(ab)['first_row']))
+                ae(rel.historybuf.count, ab.historybuf.count)
+            ae(region(ab)['position'], pos)
+
+        # Scrolling to an absolute position restores the offset the program
+        # expects after the terminal reset it
+        s = self.create_screen(cols=4, lines=6)
+        fill(s)
+        self.assertTrue(s.smooth_scroll_define(1, 0, 1, 4, 4))
+        ae(s.smooth_scroll(1, 5), 1)
+        ae((region(s)['offset'], region(s)['position'], region(s)['first_row']), (H - 5, 5, 1))
+        parse_bytes(s, b'\x1b[2J')
+        ae(region(s)['offset'], 0)
+        ae(s.smooth_scroll_to(1, 5), 0)
+        ae(region(s)['offset'], H - 5)
+        # and the rows move exactly as the program calculated from the offset
+        # it expected, here backwards by one row to an offset of -3
+        parse_bytes(s, b'\x1b[2J')
+        ae(s.smooth_scroll_to(1, 3), -1)
+        ae((region(s)['offset'], region(s)['first_row']), (-3, 0))
+        parse_bytes(s, b'\x1b[2J')
+        ae(s.smooth_scroll_to(1, H + 3), 2)
+        ae((region(s)['offset'], region(s)['first_row']), (H - 3, 2))
+        # The position a region is defined with sets the row of content at its top
+        self.assertTrue(s.smooth_scroll_define(1, 0, 1, 4, 4, 1, False, False, 2 * H))
+        ae((region(s)['position'], region(s)['first_row'], region(s)['offset']), (2 * H, 2, 0))
+        ae(s.smooth_scroll_to(1, 2 * H + 5), 1)
+        ae(region(s)['offset'], H - 5)
+        ae(s.smooth_scroll_to(1, 2 * H), -1)
+        ae(region(s)['offset'], 0)
+        self.assertTrue(s.smooth_scroll_define(1, 0, 1, 4, 4, 1, False, False, -2 * H))
+        ae((region(s)['first_row'], region(s)['offset']), (-2, 0))
+        ae(s.smooth_scroll_to(1, -H - 5), 1)
+        ae(region(s)['offset'], 5)
+        # The position must be at the start of a row (column) and in range,
+        # invalid definitions leave the existing region unchanged
+        for bad in (-H - 5, 1, 2**31, -(2**31)):
+            self.assertFalse(s.smooth_scroll_define(1, 0, 1, 4, 4, 1, False, False, bad), bad)
+        ae(region(s)['position'], -H - 5)
+        self.assertIsNone(s.smooth_scroll_to(2, 0))
+        # Positions are clamped
+        s.smooth_scroll_to(1, 2**63 - 1)
+        ae(region(s)['position'], 2**31 - 1)
+        ae(region(s)['offset'], (region(s)['first_row'] * H) - (2**31 - 1))
+        s.smooth_scroll(1, 100)
+        ae(region(s)['position'], 2**31 - 1)
+
+        # Recovering from other resets: moving the lines of the screen does
+        # not change the position, the program has to draw the region again,
+        # but the offset is restored, for vertical and horizontal regions
+        for horizontal, reset in ((False, b'\x1b[S'), (False, b'\x1b[3;1H\x1b[L'), (True, b'\x1b[3;3H\x1b[@'), (True, b'\x1b[2J')):
+            s = self.create_screen(cols=6, lines=6)
+            fill(s)
+            h = 10 if horizontal else H  # the cell width and height used by create_screen()
+            self.assertTrue(s.smooth_scroll_define(1, 1, 1, 5, 5, 1, False, horizontal))
+            ae(s.smooth_scroll_to(1, 3 * h + 4), 4)
+            before = region(s)['offset'], region(s)['first_row']
+            parse_bytes(s, reset)
+            ae(region(s)['offset'], 0, reset)
+            ae(s.smooth_scroll_to(1, 3 * h + 4), 0)
+            ae((region(s)['offset'], region(s)['first_row']), before, reset)
+            ae(s.smooth_scroll_to(1, 3 * h + 1), -1)
+            ae(region(s)['offset'], -1)
+
+        # Scrolling the screen into the scrollback moves the top row of a
+        # region using it into the scrollback, as if it was scrolled by a row
+        s = self.create_screen(cols=4, lines=5, scrollback=10)
+        fill(s)
+        self.assertTrue(s.smooth_scroll_define(1, 0, 0, 4, 3))
+        ae(s.smooth_scroll(1, 5), 1)
+        parse_bytes(s, b'\x1b[5H\n')
+        ae((region(s)['position'], region(s)['first_row'], region(s)['offset']), (H + 5, 2, H - 5))
+        ae(s.smooth_scroll_to(1, H + 5), 0)
+        ae(region(s)['offset'], H - 5)
+        # a negative offset is reset to zero and restored by the next absolute scroll
+        ae(s.smooth_scroll_to(1, H + 2), -1)
+        ae(region(s)['offset'], -2)
+        parse_bytes(s, b'\x1b[5H\n')
+        ae((region(s)['position'], region(s)['first_row'], region(s)['offset']), (2 * H + 2, 2, 0))
+        ae(s.smooth_scroll_to(1, 2 * H + 2), 0)
+        ae(region(s)['offset'], -2)
+
+        # The escape codes
+        s = self.create_screen(cols=10, lines=6)
+        prefix = f'\x1b]{SMOOTH_SCROLL_CODE};a=q'
+
+        def cmd(payload):
+            parse_bytes(s, f'\x1b]{SMOOTH_SCROLL_CODE};{payload}\x1b\\'.encode())
+
+        def reply(payload):
+            s.callbacks.clear()
+            cmd(payload)
+            return s.callbacks.wtcbuf.decode()
+
+        fill(s)
+        cmd('a=d:i=1:y=2:h=3:k=2:P=40')
+        ae((region(s)['position'], region(s)['first_row']), (40, 2))
+        cmd('a=d:i=1:y=2:h=3:k=2:P=41')  # not at the start of a row
+        ae(region(s)['position'], 40)
+        cmd('a=s:i=1:P=45')
+        ae((region(s)['position'], region(s)['offset']), (45, H - 5))
+        cmd('a=s:i=1:P=0:d=7')  # P takes precedence over d
+        ae((region(s)['position'], region(s)['offset']), (0, 0))
+        cmd('a=s:i=1:P=-3')
+        ae((region(s)['position'], region(s)['offset'], region(s)['first_row']), (-3, -(H - 3), -1))
+        cmd('a=s:i=1:d=3')
+        ae((region(s)['position'], region(s)['offset']), (0, 0))
+        ae(s.callbacks.wtcbuf, b'')
+        # Querying the state of a region
+        cmd('a=s:i=1:P=25')
+        ae(reply('a=q:i=1'), f'{prefix}:i=1:P=25:r={H - 5}:b=2:f=0\x1b\\')
+        parse_bytes(s, b'\x1b[2J')
+        ae(reply('a=q:i=1'), f'{prefix}:i=1:P=25:r=0:b=0:f=0\x1b\\')
+        ae(reply('a=q:i=7'), f'{prefix}:i=7\x1b\\')  # no such region
+        # with the scrollback as the overflow buffer above the region
+        s = self.create_screen(cols=4, lines=5, scrollback=10)
+        fill(s)
+        cmd('a=d:i=1:h=3')
+        cmd('a=s:i=1:P=45')
+        ae(reply('a=q:i=1'), f'{prefix}:i=1:P=45:r={H - 5}:b=3:f=0\x1b\\')
+        # Feature queries
+        ae(reply('a=q:e=s:P=0'), f'{prefix}:e=s:P=0\x1b\\')
+        ae(reply('a=q:e=s:P=-5:d=2'), f'{prefix}:e=s:d=2:P=-5\x1b\\')
+        ae(reply('a=q:e=d:P=40'), f'{prefix}:e=d:P=40\x1b\\')
+        ae(reply('a=q:e=d:P=0'), f'{prefix}:e=d\x1b\\')
+        ae(reply('a=q:e=r:i=1'), f'{prefix}:e=r\x1b\\')  # i in feature queries is not a region query

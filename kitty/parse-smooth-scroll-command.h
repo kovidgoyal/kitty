@@ -11,6 +11,7 @@ parse_smooth_scroll_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_
     enum PARSER_STATES { KEY, EQUAL, UINT, INT, FLAG, AFTER_VALUE };
     enum PARSER_STATES state = KEY, value_state = FLAG;
     SmoothScrollCommand g = {0};
+    g.position = SMOOTH_SCROLL_NO_POSITION;
     unsigned int i, code;
     uint64_t lcode;
     bool is_negative;
@@ -29,7 +30,8 @@ parse_smooth_scroll_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_
         orientation = 'o',
         capacity = 'k',
         private_overflow = 'p',
-        delta = 'd'
+        delta = 'd',
+        position = 'P'
     };
 
     enum KEYS key = 'a';
@@ -52,6 +54,7 @@ parse_smooth_scroll_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_
                     case capacity: value_state = UINT; break;
                     case private_overflow: value_state = UINT; break;
                     case delta: value_state = INT; break;
+                    case position: value_state = INT; break;
                     default: REPORT_ERROR("Malformed SmoothScrollCommand control block, invalid key character: 0x%x", key); return;
                 }
                 break;
@@ -129,6 +132,7 @@ parse_smooth_scroll_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_
                 }
                 switch (key) {
                     I(delta);
+                    I(position);
                     default: break;
                 }
                 state = AFTER_VALUE;
@@ -175,7 +179,7 @@ parse_smooth_scroll_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_
     }
 
     REPORT_VA_COMMAND(
-        "K s {sc sc sc sI sI sI sI sI sI sI si}",
+        "K s {sc sc sc sI sI sI sI sI sI sI si si}",
         self->window_id,
         "smooth_scroll_command",
         "action",
@@ -199,7 +203,9 @@ parse_smooth_scroll_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_
         "private_overflow",
         (unsigned int)g.private_overflow,
         "delta",
-        (int)g.delta);
+        (int)g.delta,
+        "position",
+        (int)g.position);
 
     screen_handle_smooth_scroll_command(self->screen, &g);
 }

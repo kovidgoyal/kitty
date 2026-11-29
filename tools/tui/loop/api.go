@@ -8,7 +8,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -815,6 +817,10 @@ type SmoothScrollRegion struct {
 	Capacity uint32
 	// Do not push rows moving out of a region at the top of the main screen into the scrollback
 	PrivateOverflow bool
+	// The scroll position of the region, in pixels, for scrolling to absolute
+	// positions with SmoothScrollTo(). Should be a multiple of the cell height
+	// (width).
+	Position int32
 }
 
 func (self *Loop) write_smooth_scroll_command(payload string) {
@@ -839,6 +845,9 @@ func (self *Loop) DefineSmoothScrollRegion(r SmoothScrollRegion) {
 	if r.PrivateOverflow {
 		payload += ":p=1"
 	}
+	if r.Position != 0 {
+		payload += fmt.Sprintf(":P=%d", r.Position)
+	}
 	self.write_smooth_scroll_command(payload)
 }
 
@@ -847,6 +856,87 @@ func (self *Loop) DefineSmoothScrollRegion(r SmoothScrollRegion) {
 // into the region in a single atomic update.
 func (self *Loop) SmoothScroll(id uint32, delta_pixels int) {
 	self.write_smooth_scroll_command(fmt.Sprintf("a=s:i=%d:d=%d", id, delta_pixels))
+}
+
+// The largest magnitude of a position of a smooth scroll region
+const MAX_SMOOTH_SCROLL_POSITION = math.MaxInt32
+
+// Limit pos to the range of positions of smooth scroll regions
+func ClampSmoothScrollPosition(pos int) int32 {
+	return int32(max(-MAX_SMOOTH_SCROLL_POSITION, min(MAX_SMOOTH_SCROLL_POSITION, pos)))
+}
+
+// Scroll the region to the absolute position, in pixels. Correct even if the
+// terminal reset the offset of the region since the last scroll. Should be
+// sent together with the drawing of the cells that move into the region in a
+// single atomic update.
+func (self *Loop) SmoothScrollTo(id uint32, position int32) {
+	self.write_smooth_scroll_command(fmt.Sprintf("a=s:i=%d:P=%d", id, position))
+}
+
+// Query the terminal for the state of the region with the specified id, the
+// reply is an OSC escape code delivered to OnEscapeCode, see
+// ParseSmoothScrollRegionReply()
+func (self *Loop) QuerySmoothScrollRegion(id uint32) {
+	self.write_smooth_scroll_command(fmt.Sprintf("a=q:i=%d", id))
+}
+
+// The state of a smooth scroll region, as reported by the terminal in reply to
+// QuerySmoothScrollRegion()
+type SmoothScrollRegionState struct {
+	Id uint32
+	// False if there is no region with the id
+	Exists bool
+	// The position and offset of the region in pixels
+	Position, Offset int64
+	// The number of rows (columns) the terminal keeps before and after the region
+	KeptBefore, KeptAfter uint64
+}
+
+// Parse the reply to QuerySmoothScrollRegion(), ok is false if the OSC escape
+// code is not such a reply
+func ParseSmoothScrollRegionReply(raw []byte) (ans SmoothScrollRegionState, ok bool) {
+	prefix := fmt.Appendf(nil, "%d;a=q:", SMOOTH_SCROLL_CODE)
+	if !bytes.HasPrefix(raw, prefix) {
+		return
+	}
+	has_id, num_state_keys := false, 0
+	for _, kv := range bytes.Split(raw[len(prefix):], []byte{':'}) {
+		k, v, found := bytes.Cut(kv, []byte{'='})
+		if !found || len(k) != 1 {
+			return ans, false
+		}
+		var err error
+		switch k[0] {
+		case 'i':
+			var id uint64
+			id, err = strconv.ParseUint(string(v), 10, 32)
+			ans.Id, has_id = uint32(id), true
+		case 'P':
+			ans.Position, err = strconv.ParseInt(string(v), 10, 64)
+			num_state_keys++
+		case 'r':
+			ans.Offset, err = strconv.ParseInt(string(v), 10, 64)
+			num_state_keys++
+		case 'b':
+			ans.KeptBefore, err = strconv.ParseUint(string(v), 10, 64)
+			num_state_keys++
+		case 'f':
+			ans.KeptAfter, err = strconv.ParseUint(string(v), 10, 64)
+			num_state_keys++
+		default:
+			// Not a reply to a region query
+			return ans, false
+		}
+		if err != nil {
+			return ans, false
+		}
+	}
+	if !has_id || (num_state_keys != 0 && num_state_keys != 4) {
+		return ans, false
+	}
+	ans.Exists = num_state_keys == 4
+	return ans, true
 }
 
 // Remove the region with the specified id, or all regions if the id is zero
@@ -858,14 +948,32 @@ func (self *Loop) RemoveSmoothScrollRegion(id uint32) {
 	}
 }
 
-// Query the terminal for support for smooth scrolling, a terminal that
-// supports it replies with an OSC escape code, delivered to OnEscapeCode, see
+// Query the terminal for support for smooth scrolling, including scrolling to
+// absolute positions with SmoothScrollTo(). A terminal that supports the
+// protocol replies with an OSC escape code, delivered to OnEscapeCode, see
 // IsSmoothScrollQueryResponse()
 func (self *Loop) QuerySmoothScrolling() {
-	self.write_smooth_scroll_command("a=q")
+	self.write_smooth_scroll_command("a=q:e=s:P=0")
 }
 
-// Whether the OSC escape code is the reply to QuerySmoothScrolling()
+// Whether the OSC escape code is a reply to QuerySmoothScrolling() from a
+// terminal that supports smooth scrolling, including scrolling to absolute
+// positions. Replies to other queries, such as QuerySmoothScrollRegion(), and
+// from terminals that support only scrolling by amounts, return false.
 func IsSmoothScrollQueryResponse(raw []byte) bool {
-	return bytes.HasPrefix(raw, fmt.Appendf(nil, "%d;a=q", SMOOTH_SCROLL_CODE))
+	prefix := fmt.Appendf(nil, "%d;a=q:", SMOOTH_SCROLL_CODE)
+	if !bytes.HasPrefix(raw, prefix) {
+		return false
+	}
+	// Keys in the reply can be in any order
+	has_action, has_position := false, false
+	for _, kv := range bytes.Split(raw[len(prefix):], []byte{':'}) {
+		switch string(kv) {
+		case "e=s":
+			has_action = true
+		case "P=0":
+			has_position = true
+		}
+	}
+	return has_action && has_position
 }

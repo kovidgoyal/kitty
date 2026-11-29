@@ -1352,6 +1352,7 @@ class TestParser(BaseTest):
                 k[f] = k.get(f, '\0').encode('ascii')
             for f in 'id x y width height capacity private_overflow delta'.split():
                 k.setdefault(f, 0)
+            k.setdefault('position', -(2**31))  # not specified
             return ('smooth_scroll_command', k)
 
         def t(cmd, **kw):
@@ -1365,6 +1366,10 @@ class TestParser(BaseTest):
         t('a=d:i=1:x=2:y=3:w=4:h=5:o=h:k=2:p=1', action='d', id=1, x=2, y=3, width=4, height=5, orientation='h', capacity=2, private_overflow=1)
         t('a=s:i=1:d=-17', action='s', id=1, delta=-17)
         t('a=s:i=1:d=17', action='s', id=1, delta=17)
+        t('a=s:i=1:P=-17', action='s', id=1, position=-17)
+        t('a=d:i=1:P=0', action='d', id=1, position=0)
+        t('a=s:P=2147483647', action='s', position=2**31 - 1)
+        t('a=s:P=-2147483648', action='s')  # out of the range of positions, same as not specified
         t('a=r', action='r')
         t('a=q:e=Z', action='q', query_action='Z')
         t('a=s:d=-2147483648', action='s', delta=-(2**31))

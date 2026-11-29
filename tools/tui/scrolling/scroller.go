@@ -60,10 +60,14 @@ type Scroller struct {
 	pending float64
 	// The position in pixels used when the terminal does not support smooth scrolling
 	fallback_pos int
+	// Sends the command to scroll the region to an absolute position,
+	// replaced in tests
+	send_scroll_to func(lp *loop.Loop, id uint32, position int32)
 }
 
 // SetSupported must be called when the terminal is found to support smooth
-// scrolling, see loop.QuerySmoothScrolling(). Call Draw() afterwards.
+// scrolling, including scrolling to absolute positions, see
+// loop.QuerySmoothScrolling(). Call Draw() afterwards.
 func (s *Scroller) SetSupported() {
 	if s.supported {
 		return
@@ -202,7 +206,7 @@ func (s *Scroller) Draw(lp *loop.Loop) {
 			lp.DefineSmoothScrollRegion(loop.SmoothScrollRegion{
 				Id: s.Id, X: uint32(s.left + 1), Y: uint32(s.top + 1),
 				Width: uint32(s.width), Height: uint32(s.height), Capacity: s.Capacity,
-				PrivateOverflow: true,
+				PrivateOverflow: true, Position: loop.ClampSmoothScrollPosition(s.Position()),
 			})
 		}
 		s.drawn = true
@@ -232,15 +236,27 @@ func (s *Scroller) RedrawAll(lp *loop.Loop) {
 	}
 	// The partially visible line is not in the rectangle, scroll it into
 	// the rectangle, draw it and scroll it out again, see the protocol docs
-	h, r := s.cell_height, s.offset
+	h, r, pos := s.cell_height, s.offset, s.Position()
 	if r > 0 {
-		lp.SmoothScroll(s.Id, -(h - r))
+		s.scroll_to(lp, pos-(h-r))
 		s.Paint(0, s.first_line-1)
-		lp.SmoothScroll(s.Id, h-r)
 	} else {
-		lp.SmoothScroll(s.Id, h+r)
+		s.scroll_to(lp, pos+h+r)
 		s.Paint(s.height-1, s.first_line+s.height)
-		lp.SmoothScroll(s.Id, -(h + r))
+	}
+	s.scroll_to(lp, pos)
+}
+
+// scroll_to sends the command to scroll the region to the absolute position.
+// Absolute positions keep the offset of the region in the terminal what it
+// is here, even if the terminal reset it, for instance, when the screen was
+// erased, see the protocol docs.
+func (s *Scroller) scroll_to(lp *loop.Loop, pos int) {
+	p := loop.ClampSmoothScrollPosition(pos)
+	if s.send_scroll_to != nil {
+		s.send_scroll_to(lp, s.Id, p)
+	} else {
+		lp.SmoothScrollTo(s.Id, p)
 	}
 }
 
@@ -322,7 +338,7 @@ func (s *Scroller) scroll_pixels(lp *loop.Loop, d int) {
 	shift, offset := RowShift(s.offset, s.cell_height, d)
 	s.offset = offset
 	s.first_line += shift
-	lp.SmoothScroll(s.Id, d)
+	s.scroll_to(lp, s.Position())
 	n := min(max(shift, -shift), s.height)
 	start := 0
 	if shift > 0 {

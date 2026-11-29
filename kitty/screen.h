@@ -29,7 +29,13 @@ typedef struct SmoothScrollCommand {
     char action, query_action, orientation;
     uint32_t id, x, y, width, height, capacity, private_overflow;
     int32_t delta;
+    // The absolute position, the P key, SMOOTH_SCROLL_NO_POSITION when not specified
+    int32_t position;
 } SmoothScrollCommand;
+#define SMOOTH_SCROLL_NO_POSITION INT32_MIN
+// Positions are limited to [-SMOOTH_SCROLL_MAX_POSITION, SMOOTH_SCROLL_MAX_POSITION],
+// the values that can be specified with the P key
+#define SMOOTH_SCROLL_MAX_POSITION INT32_MAX
 
 typedef struct {
     bool mLNM, mIRM, mDECTCEM, mDECSCNM, mDECOM, mDECAWM, mDECCOLM, mDECARM, mDECCKM, mCOLOR_PREFERENCE_NOTIFICATION, mBRACKETED_PASTE, mFOCUS_TRACKING,
@@ -163,6 +169,14 @@ typedef struct SmoothScrollRegion {
     bool horizontal;
     // Do not use the scrollback as the overflow buffer above the rectangle
     bool private_overflow;
+    // The position of the region in pixels, the sum of the amounts it was
+    // scrolled by, starting from the position it was defined with, and the
+    // index of the row (column) of content in its first row (column), where
+    // row n starts at position n * cell height (width). Normally, offset ==
+    // first_row * cell height - position. The terminal resetting the offset,
+    // see ssr_discard_overflow(), changes neither, so that scrolling to an
+    // absolute position restores the offset the program expects.
+    int64_t position, first_row;
     // The number of rows moved from the rectangle into the scrollback, when it
     // is the overflow buffer. Only these rows are taken back from it.
     index_type pushed_to_history;
@@ -566,10 +580,12 @@ bool screen_smooth_scroll_define(
     index_type bottom,
     index_type capacity,
     bool private_overflow,
-    bool horizontal);
+    bool horizontal,
+    int64_t position);
 bool screen_smooth_scroll_remove(Screen *self, uint32_t id);
 void screen_smooth_scroll_remove_all(Screen *self);
 bool screen_smooth_scroll(Screen *self, uint32_t id, int delta_pixels, int *rows_shifted);
+bool screen_smooth_scroll_to(Screen *self, uint32_t id, int64_t position, int *rows_shifted);
 bool screen_prepare_smooth_scroll_render(Screen *self);
 void screen_handle_smooth_scroll_command(Screen *self, const SmoothScrollCommand *cmd);
 PyObject *as_text_history_buf(HistoryBuf *self, PyObject *args, ANSIBuf *output);

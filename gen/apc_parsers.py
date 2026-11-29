@@ -394,6 +394,7 @@ def parsers() -> None:
         'k': ('capacity', 'uint'),
         'p': ('private_overflow', 'uint'),
         'd': ('delta', 'int'),
+        'P': ('position', 'int'),
     }
     text = generate(
         'parse_smooth_scroll_code',
@@ -404,6 +405,7 @@ def parsers() -> None:
         payload_allowed=False,
         start_parsing_at=0,
         field_sep=':',
+        post_init='g.position = SMOOTH_SCROLL_NO_POSITION;',
     )
     write_header(text, 'kitty/parse-smooth-scroll-command.h')
 

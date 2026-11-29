@@ -959,6 +959,22 @@ ssr_nearest_column(const SmoothScrollRegion *r, bool before) {
     return before ? r->capacity - 1 : 0;
 }
 
+static int64_t
+ssr_floor_div(int64_t a, int64_t b) {
+    const int64_t q = a / b;
+    return (a % b && (a < 0) != (b < 0)) ? q - 1 : q;
+}
+
+static int
+ssr_cell_length(const Screen *self, bool horizontal) {
+    return (int)MAX(1u, horizontal ? self->cell_size.width : self->cell_size.height);
+}
+
+static int64_t
+ssr_clamp_position(int64_t position) {
+    return MAX(-(int64_t)SMOOTH_SCROLL_MAX_POSITION, MIN((int64_t)SMOOTH_SCROLL_MAX_POSITION, position));
+}
+
 static SmoothScrollRegion *
 ssr_for_id(Screen *self, uint32_t id) {
     for (unsigned i = 0; i < self->smooth_scroll.count; i++)
@@ -1593,9 +1609,13 @@ screen_smooth_scroll_define(
     index_type bottom,
     index_type capacity,
     bool private_overflow,
-    bool horizontal) {
+    bool horizontal,
+    int64_t position) {
     if (!id || left >= right || top >= bottom || right > self->columns || bottom > self->lines) return false;
     if (!capacity || capacity > (horizontal ? right - left : bottom - top)) return false;
+    // The offset of a new region is zero, so its position must be at the
+    // start of a row (column) for it to match the offset
+    if (position != ssr_clamp_position(position) || position % ssr_cell_length(self, horizontal)) return false;
     for (unsigned i = 0; i < self->smooth_scroll.count; i++) {
         const SmoothScrollRegion *q = self->smooth_scroll.regions + i;
         if (q->id != id && left < q->right && q->left < right && top < q->bottom && q->top < bottom) return false;
@@ -1619,6 +1639,8 @@ screen_smooth_scroll_define(
         .capacity = capacity,
         .horizontal = horizontal,
         .private_overflow = private_overflow,
+        .position = position,
+        .first_row = ssr_floor_div(position, ssr_cell_length(self, horizontal)),
         .overflow = overflow};
     ssr_dirty_line_graphics(self, r);
     if (self->bidi_maps && !ssr_is_full_width(self, r)) bidi_maps_edges_changed(self->bidi_maps);
@@ -1630,35 +1652,17 @@ screen_smooth_scroll_define(
     return true;
 }
 
-bool
-screen_smooth_scroll(Screen *self, uint32_t id, int delta_pixels, int *cells_shifted) {
-    // Scroll the region by delta_pixels, positive values move the content up
-    // (left), that is, towards the end of the content, as for scroll wheel
-    // events. On return cells_shifted is the number of rows (columns) by which
-    // the cells were moved, positive for up (left). The rows (columns) that
-    // entered the rectangle at the edge in the direction of the scroll are the
-    // ones the application must draw.
-    *cells_shifted = 0;
-    SmoothScrollRegion *r = ssr_for_id(self, id);
-    if (!r) return false;
-    const int h = (int)MAX(1u, r->horizontal ? self->cell_size.width : self->cell_size.height);
-    if (!delta_pixels) return true;
-    // offset is the position of the first row (column) of the rectangle
-    // relative to its top (left) edge. Moving the content by delta moves it
-    // to offset - delta. The row (column) entering in the direction of the
-    // scroll must be in the rectangle, so for scrolls forward the offset must
-    // be in [0, h) and for scrolls backward in (-h, 0].
-    const int64_t moved = (int64_t)r->offset - delta_pixels;
-    int64_t shift;
-    if (delta_pixels > 0) shift = moved < 0 ? (-moved + h - 1) / h : 0;
-    else shift = moved > 0 ? -((moved + h - 1) / h) : 0;
-    const int new_offset = (int)(moved + shift * h);
+static void
+ssr_apply_scroll(Screen *self, SmoothScrollRegion *r, int64_t shift, int new_offset, int *cells_shifted) {
+    // Move the cells of the region by shift rows (columns), positive for up
+    // (left), and set its offset to new_offset
     if (new_offset != r->offset) {
         r->offset = new_offset;
         self->smooth_scroll.offsets_changed = true;
         // Images moving with the region are drawn shifted by the offset
         if (grman_has_any_images(self->grman)) grman_mark_layers_dirty(self->grman);
     }
+    r->first_row += shift;
     *cells_shifted = (int)MAX((int64_t)INT_MIN, MIN((int64_t)INT_MAX, shift));
     // Shifting by more than the rows (columns) in the rectangle and the
     // overflow buffer only moves blank ones. When the scrollback is the
@@ -1672,6 +1676,59 @@ screen_smooth_scroll(Screen *self, uint32_t id, int delta_pixels, int *cells_shi
         else ssr_shift_by_one_row(self, r, forward);
     }
     self->is_dirty = true;
+}
+
+bool
+screen_smooth_scroll(Screen *self, uint32_t id, int delta_pixels, int *cells_shifted) {
+    // Scroll the region by delta_pixels, positive values move the content up
+    // (left), that is, towards the end of the content, as for scroll wheel
+    // events. On return cells_shifted is the number of rows (columns) by which
+    // the cells were moved, positive for up (left). The rows (columns) that
+    // entered the rectangle at the edge in the direction of the scroll are the
+    // ones the application must draw.
+    *cells_shifted = 0;
+    SmoothScrollRegion *r = ssr_for_id(self, id);
+    if (!r) return false;
+    const int h = ssr_cell_length(self, r->horizontal);
+    if (!delta_pixels) return true;
+    // offset is the position of the first row (column) of the rectangle
+    // relative to its top (left) edge. Moving the content by delta moves it
+    // to offset - delta. The row (column) entering in the direction of the
+    // scroll must be in the rectangle, so for scrolls forward the offset must
+    // be in [0, h) and for scrolls backward in (-h, 0].
+    const int64_t moved = (int64_t)r->offset - delta_pixels;
+    int64_t shift;
+    if (delta_pixels > 0) shift = moved < 0 ? (-moved + h - 1) / h : 0;
+    else shift = moved > 0 ? -((moved + h - 1) / h) : 0;
+    r->position = ssr_clamp_position(r->position + delta_pixels);
+    ssr_apply_scroll(self, r, shift, (int)(moved + shift * h), cells_shifted);
+    return true;
+}
+
+bool
+screen_smooth_scroll_to(Screen *self, uint32_t id, int64_t position, int *cells_shifted) {
+    // Scroll the region to the absolute position. The rows (columns) of the
+    // region and its offset are computed from the position alone, as they
+    // would be by scrolling to it from the current position, without the
+    // terminal having reset the offset in between. This repairs the offset
+    // after such resets and makes it impossible for the program and the
+    // terminal to disagree about it.
+    *cells_shifted = 0;
+    SmoothScrollRegion *r = ssr_for_id(self, id);
+    if (!r) return false;
+    position = ssr_clamp_position(position);
+    const int64_t h = ssr_cell_length(self, r->horizontal);
+    // The row entering in the direction of the scroll must be in the
+    // rectangle, so scrolling forward leaves the first row at or after the
+    // position and scrolling backward at or before it. When the position is
+    // unchanged the first row is kept, if possible.
+    const int64_t floor_row = ssr_floor_div(position, h), ceil_row = floor_row + (floor_row * h != position ? 1 : 0);
+    bool forward;
+    if (position != r->position) forward = position > r->position;
+    else forward = r->first_row >= ceil_row;
+    const int64_t target_row = forward ? ceil_row : floor_row;
+    r->position = position;
+    ssr_apply_scroll(self, r, target_row - r->first_row, (int)(target_row * h - position), cells_shifted);
     return true;
 }
 
@@ -1686,8 +1743,11 @@ ssr_lines_moved(Screen *self, index_type top, index_type bottom, bool up, bool v
         SmoothScrollRegion *r = self->smooth_scroll.regions + i;
         if (!ssr_rows_intersect(r, top, bottom)) continue;
         if (up && via_history && top == 0 && bottom + 1 >= r->bottom && ssr_uses_history(self, r)) {
-            // The top row of the rectangle moves into the scrollback
+            // The top row of the rectangle moves into the scrollback, as if
+            // the region was scrolled by a row
             r->pushed_to_history = MIN(r->pushed_to_history + 1, self->historybuf->ynum);
+            r->first_row++;
+            r->position = ssr_clamp_position(r->position + ssr_cell_length(self, false));
             ssr_clear_overflow(r, false);
             ssr_release_images(self, r, false);
             if (r->offset < 0) {
@@ -2035,6 +2095,21 @@ ssr_release_pause_capture(Screen *self) {
 // }}}
 
 static void
+ssr_reply_to_region_query(Screen *self, uint32_t id) {
+    // A query for the state of a region, a=q with i=<id>, replies with the id
+    // and, if the region exists, its position, offset and the number of rows
+    // (columns) kept on each side of it
+    char buf[256];
+    int n = snprintf(buf, sizeof(buf), "%d;a=q:i=%u", SMOOTH_SCROLL_CODE, id);
+    const SmoothScrollRegion *r = ssr_for_id(self, id);
+    if (r && n > 0 && (size_t)n < sizeof(buf)) {
+        const index_type before = ssr_uses_history(self, r) ? MIN(r->pushed_to_history, self->historybuf->count) : r->num_before;
+        snprintf(buf + n, sizeof(buf) - n, ":P=%lld:r=%d:b=%u:f=%u", (long long)r->position, r->offset, (unsigned)before, (unsigned)r->num_after);
+    }
+    write_escape_code_to_child(self, ESC_OSC, buf);
+}
+
+static void
 ssr_reply_to_query(Screen *self, const SmoothScrollCommand *cmd) {
     // A query, a=q, replies with the maximum number of regions. A feature
     // query, a=q with e=<action>, replies with e and every key of the query
@@ -2062,9 +2137,12 @@ ssr_reply_to_query(Screen *self, const SmoothScrollCommand *cmd) {
                 ECHO_UINT('k', capacity, 1u);
                 if (cmd->orientation == 'h') print(":o=%c", cmd->orientation);
                 if (cmd->private_overflow == 1) print(":p=%u", 1u);
+                if (cmd->position != SMOOTH_SCROLL_NO_POSITION && cmd->position) print(":P=%d", cmd->position);
                 break;
             case 's':
                 if (cmd->delta) print(":d=%d", cmd->delta);
+                // P has no default value when scrolling
+                if (cmd->position != SMOOTH_SCROLL_NO_POSITION) print(":P=%d", cmd->position);
                 break;
             default: break;
         }
@@ -2089,18 +2167,32 @@ screen_handle_smooth_scroll_command(Screen *self, const SmoothScrollCommand *cmd
             const uint64_t length = horizontal ? right - left : bottom - top;
             const index_type capacity = (index_type)MAX(1u, MIN((uint64_t)cmd->capacity, length));
             screen_smooth_scroll_define(
-                self, cmd->id, (index_type)left, (index_type)top, (index_type)right, (index_type)bottom, capacity, cmd->private_overflow == 1, horizontal);
+                self,
+                cmd->id,
+                (index_type)left,
+                (index_type)top,
+                (index_type)right,
+                (index_type)bottom,
+                capacity,
+                cmd->private_overflow == 1,
+                horizontal,
+                cmd->position == SMOOTH_SCROLL_NO_POSITION ? 0 : cmd->position);
         } break;
         case 's': {
             if (!cmd->id) return;
             int cells_shifted;
-            screen_smooth_scroll(self, cmd->id, cmd->delta, &cells_shifted);
+            // The absolute form, P, takes precedence over the relative one, d
+            if (cmd->position != SMOOTH_SCROLL_NO_POSITION) screen_smooth_scroll_to(self, cmd->id, cmd->position, &cells_shifted);
+            else screen_smooth_scroll(self, cmd->id, cmd->delta, &cells_shifted);
         } break;
         case 'r':
             if (cmd->id) screen_smooth_scroll_remove(self, cmd->id);
             else screen_smooth_scroll_remove_all(self);
             break;
-        case 'q': ssr_reply_to_query(self, cmd); break;
+        case 'q':
+            if (cmd->id && !cmd->query_action) ssr_reply_to_region_query(self, cmd->id);
+            else ssr_reply_to_query(self, cmd);
+            break;
         default: break;
     }
 }
@@ -10320,8 +10412,19 @@ static PyObject *
 smooth_scroll_define(Screen *self, PyObject *args) {
     unsigned int id, left, top, right, bottom, capacity = 1;
     int private_overflow = 0, horizontal = 0;
-    if (!PyArg_ParseTuple(args, "IIIII|Ipp", &id, &left, &top, &right, &bottom, &capacity, &private_overflow, &horizontal)) return NULL;
-    return Py_NewRef(screen_smooth_scroll_define(self, id, left, top, right, bottom, capacity, private_overflow, horizontal) ? Py_True : Py_False);
+    long long position = 0;
+    if (!PyArg_ParseTuple(args, "IIIII|IppL", &id, &left, &top, &right, &bottom, &capacity, &private_overflow, &horizontal, &position)) return NULL;
+    return Py_NewRef(screen_smooth_scroll_define(self, id, left, top, right, bottom, capacity, private_overflow, horizontal, position) ? Py_True : Py_False);
+}
+
+static PyObject *
+smooth_scroll_to(Screen *self, PyObject *args) {
+    unsigned int id;
+    long long position;
+    int rows_shifted;
+    if (!PyArg_ParseTuple(args, "IL", &id, &position)) return NULL;
+    if (!screen_smooth_scroll_to(self, id, position, &rows_shifted)) Py_RETURN_NONE;
+    return PyLong_FromLong(rows_shifted);
 }
 
 static PyObject *
@@ -10347,7 +10450,7 @@ smooth_scroll_regions(Screen *self, PyObject *args UNUSED) {
     for (unsigned i = 0; i < self->smooth_scroll.count; i++) {
         const SmoothScrollRegion *r = self->smooth_scroll.regions + i;
         PyObject *d = Py_BuildValue(
-            "{sI sI sI sI sI sI si sI sI sO sO sO}",
+            "{sI sI sI sI sI sI si sI sI sO sO sO sL sL}",
             "id",
             r->id,
             "left",
@@ -10371,7 +10474,11 @@ smooth_scroll_regions(Screen *self, PyObject *args UNUSED) {
             "uses_history",
             ssr_uses_history(self, r) ? Py_True : Py_False,
             "horizontal",
-            r->horizontal ? Py_True : Py_False);
+            r->horizontal ? Py_True : Py_False,
+            "position",
+            (long long)r->position,
+            "first_row",
+            (long long)r->first_row);
         if (!d) return NULL;
         PyTuple_SET_ITEM(ans, i, d);
     }
@@ -11341,15 +11448,16 @@ static PyMethodDef methods[] = {
                 MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS) MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O)
                     MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS) MND(send_escape_code_to_child, METH_VARARGS)
                         MND(pause_rendering, METH_VARARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
-                            MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(smooth_scroll_overflow, METH_VARARGS)
-                                MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS) MND(toggle_alt_screen, METH_NOARGS)
-                                    MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O) MND(paste_bytes, METH_O) MND(focus_changed, METH_O)
-                                        MND(has_focus, METH_NOARGS) MND(has_activity_since_last_focus, METH_NOARGS) MND(copy_colors_from, METH_O)
-                                            MND(set_marker, METH_VARARGS) MND(marked_cells, METH_NOARGS) MND(scroll_to_next_mark, METH_VARARGS)
-                                                MND(update_only_line_graphics_data, METH_NOARGS) MND(bell, METH_NOARGS) MND(current_selections, METH_VARARGS)
-                                                    MND(update_graphics_layers, METH_NOARGS) MND(rendered_scroll_state, METH_NOARGS)
-                                                        MND(scrollbar_geometry, METH_NOARGS) MND(has_scrollbar, METH_O) MND(is_selection_dirty, METH_NOARGS){
-                                                            "select_graphic_rendition", (PyCFunction)_select_graphic_rendition, METH_VARARGS, ""},
+                            MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS)
+                                MND(smooth_scroll_overflow, METH_VARARGS) MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS)
+                                    MND(toggle_alt_screen, METH_NOARGS) MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O) MND(paste_bytes, METH_O)
+                                        MND(focus_changed, METH_O) MND(has_focus, METH_NOARGS) MND(has_activity_since_last_focus, METH_NOARGS)
+                                            MND(copy_colors_from, METH_O) MND(set_marker, METH_VARARGS) MND(marked_cells, METH_NOARGS)
+                                                MND(scroll_to_next_mark, METH_VARARGS) MND(update_only_line_graphics_data, METH_NOARGS) MND(bell, METH_NOARGS)
+                                                    MND(current_selections, METH_VARARGS) MND(update_graphics_layers, METH_NOARGS)
+                                                        MND(rendered_scroll_state, METH_NOARGS) MND(scrollbar_geometry, METH_NOARGS) MND(has_scrollbar, METH_O)
+                                                            MND(is_selection_dirty, METH_NOARGS){
+                                                                "select_graphic_rendition", (PyCFunction)_select_graphic_rendition, METH_VARARGS, ""},
 
     {NULL} /* Sentinel */
 };

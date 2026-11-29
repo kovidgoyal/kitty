@@ -35,10 +35,20 @@ func TestRowShift(t *testing.T) {
 
 type painted struct{ row, line int }
 
+// The positions the region was scrolled to, painted rows have row -1 and the
+// position as the line
+const scrolled_to = -1
+
 func new_test_scroller(supported bool) (*Scroller, *loop.Loop, *[]painted) {
 	lp, _ := loop.New()
 	var p []painted
 	s := &Scroller{Id: 1, Paint: func(row, line int) { p = append(p, painted{row, line}) }}
+	s.send_scroll_to = func(_ *loop.Loop, id uint32, pos int32) {
+		if id != 1 {
+			panic(fmt.Sprintf("Scrolled the wrong region: %d", id))
+		}
+		p = append(p, painted{scrolled_to, int(pos)})
+	}
 	if supported {
 		s.SetSupported()
 	}
@@ -68,12 +78,12 @@ func TestScroller(t *testing.T) {
 		t.Fatalf("Scrolled before the start")
 	}
 	s.ScrollPixels(lp, 3)
-	check(1, 7, painted{4, 5})
+	check(1, 7, painted{scrolled_to, 3}, painted{4, 5})
 	s.ScrollPixels(lp, 2)
-	check(1, 5)
+	check(1, 5, painted{scrolled_to, 5})
 	// Scrolling back moves the row back into the rectangle
 	s.ScrollPixels(lp, -4)
-	check(0, -1, painted{0, 0})
+	check(0, -1, painted{scrolled_to, 1}, painted{0, 0})
 	if s.Position() != 1 {
 		t.Fatalf("Incorrect position: %d", s.Position())
 	}
@@ -81,10 +91,10 @@ func TestScroller(t *testing.T) {
 	s.ScrollLines(lp, 0.05)
 	check(0, -1)
 	s.ScrollLines(lp, 0.05)
-	check(1, 8, painted{4, 5})
+	check(1, 8, painted{scrolled_to, 2}, painted{4, 5})
 	// Scrolling by more than the height paints all rows
 	s.ScrollToLine(lp, 50)
-	check(50, 0, painted{0, 50}, painted{1, 51}, painted{2, 52}, painted{3, 53}, painted{4, 54})
+	check(50, 0, painted{scrolled_to, 500}, painted{0, 50}, painted{1, 51}, painted{2, 52}, painted{3, 53}, painted{4, 54})
 	// Scrolling is limited to the content
 	s.ScrollPixels(lp, 10000)
 	if s.Position() != s.MaxPosition() || s.MaxPosition() != 950 || s.FirstLine() != 95 {
@@ -96,15 +106,19 @@ func TestScroller(t *testing.T) {
 	}
 	// Redrawing paints the partially visible row as well
 	s.ScrollPixels(lp, -3)
-	check(94, -7, painted{0, 94})
+	check(94, -7, painted{scrolled_to, 947}, painted{0, 94})
+	// The partially visible row is scrolled into the rectangle, to a
+	// position at the start of a line, and back out again
 	s.RedrawAll(lp)
-	check(94, -7, painted{0, 94}, painted{1, 95}, painted{2, 96}, painted{3, 97}, painted{4, 98}, painted{4, 99})
+	check(94, -7, painted{0, 94}, painted{1, 95}, painted{2, 96}, painted{3, 97}, painted{4, 98},
+		painted{scrolled_to, 950}, painted{4, 99}, painted{scrolled_to, 947})
 	s.ScrollPixels(lp, -14)
-	check(93, -3, painted{0, 93})
+	check(93, -3, painted{scrolled_to, 933}, painted{0, 93})
 	s.ScrollPixels(lp, 5)
-	check(94, 2, painted{4, 98})
+	check(94, 2, painted{scrolled_to, 938}, painted{4, 98})
 	s.RedrawAll(lp)
-	check(94, 2, painted{0, 94}, painted{1, 95}, painted{2, 96}, painted{3, 97}, painted{4, 98}, painted{0, 93})
+	check(94, 2, painted{0, 94}, painted{1, 95}, painted{2, 96}, painted{3, 97}, painted{4, 98},
+		painted{scrolled_to, 930}, painted{0, 93}, painted{scrolled_to, 938})
 	// When the content shrinks, drawing scrolls to its end
 	s.SetNumLines(50)
 	s.Draw(lp)
