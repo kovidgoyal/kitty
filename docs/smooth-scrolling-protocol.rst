@@ -623,3 +623,15 @@ Future versions of this protocol may add new actions and new keys, for
 example, to have the terminal animate scrolling by itself. As commands with
 unknown keys are ignored entirely, programs must use a feature query to check
 for support before using them.
+
+Terminal multiplexers
+------------------------
+
+Terminal multiplexers can support this protocol by translating the rectangles
+of regions, and the positions in queries and replies, between the coordinates
+of their panes and those of the terminal they are running in, and by keeping
+track of the rows (columns) the terminal adds to and removes from each region
+when it is scrolled, so that their own copy of the screen contents stays in
+sync with what the terminal displays. Multiplexers that do not wish to
+implement this can simply not respond to the query for :ref:`detecting support
+<smooth_scroll_queries>`, so that programs fall back to scrolling normally.
