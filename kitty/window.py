@@ -878,6 +878,12 @@ class Window:
         self.last_reported_pty_size = (-1, -1, -1, -1)
         self._pause_resize_notifications_to_child: tuple[int, int, int, int] | None = None
         self.needs_attention = False
+        # A popup that keeps the focus, and gets all the input to its OS
+        # window, while its tab is active, until it is closed
+        self.is_modal_popup = False
+        # The number of remaining steps of the flashing of the border, see flash_border()
+        self.border_flash_steps = 0
+        self.border_flash_timer_id: int | None = None
         self.activation_token_request_pending = False
         self.activation_token_invalid_request_logged = False
         self.ignore_focus_changes = self.initial_ignore_focus_changes
@@ -1579,6 +1585,14 @@ class Window:
         action = get_options().mousemap.get(ev)
         if action is None:
             return False
+        if self.is_modal_popup:
+            from .options.utils import MapType
+            from .popups import is_allowed_in_modal_popup
+
+            if not is_allowed_in_modal_popup(action, MapType.MOUSE_MAP):
+                # Only the actions that act on the popup itself work in a modal popup
+                self.flash_border()
+                return True
         handled = False
         for _step in range(steps):
             handled = get_boss().combine(action, window_for_dispatch=self, dispatch_type='MouseEvent') or handled
@@ -1733,6 +1747,36 @@ class Window:
         elif self.os_window_id == current_focused_os_window_id():
             # Cancel IME composition after loses focus
             update_ime_position_for_window(self.id, False, -1)
+
+    @property
+    def border_flash_on(self) -> bool:
+        "True while the border is shown in the bell color by flash_border()"
+        return self.border_flash_steps > 0 and self.border_flash_steps % 2 == 0
+
+    def flash_border(self) -> None:
+        "Flash the border, as when input is blocked by this window being a modal popup. Ignored while already flashing."
+        if self.border_flash_steps or self.destroyed:
+            return
+        # Two flashes, each on and then off, the steps count down from 4: on, off, on, off
+        self.border_flash_steps = 4
+        self._update_border_flash()
+        self.border_flash_timer_id = add_timer(self._border_flash_step, 0.1, True)
+
+    def _border_flash_step(self, timer_id: int | None) -> None:
+        self.border_flash_steps = max(0, self.border_flash_steps - 1)
+        if not self.border_flash_steps or self.destroyed:
+            self.border_flash_steps = 0
+            self._stop_border_flash_timer()
+        self._update_border_flash()
+
+    def _stop_border_flash_timer(self) -> None:
+        if self.border_flash_timer_id is not None:
+            remove_timer(self.border_flash_timer_id)
+            self.border_flash_timer_id = None
+
+    def _update_border_flash(self) -> None:
+        if not self.destroyed and (tab := self.tabref()) is not None:
+            tab.relayout_borders()
 
     def clear_needs_attention(self) -> None:
         if self.needs_attention:
@@ -2445,6 +2489,7 @@ class Window:
         if self.clear_progress_timer:
             remove_timer(self.clear_progress_timer)
             self.clear_progress_timer = 0
+        self._stop_border_flash_timer()
         self.clipboard_request_manager.close()
         del self.kitten_result_processors
         if hasattr(self, 'screen'):

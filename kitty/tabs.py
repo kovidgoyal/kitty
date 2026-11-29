@@ -755,11 +755,13 @@ class Tab:  # {{{
             self.relayout_borders()
 
     def update_floating_windows(self) -> None:
-        "Tell the rendering code which windows are floating, in stacking order, bottommost first"
+        "Tell the rendering code which windows are floating, in stacking order, bottommost first, and which is a modal popup"
+        modal = self.windows.modal_window
         set_floating_windows(
             self.os_window_id,
             self.id,
             tuple((w.id, g.floating.opacity) for g in self.windows.iter_float_groups() if g.floating is not None for w in g),
+            0 if modal is None else modal.id,
         )
 
     def relayout_borders(self) -> None:
@@ -1248,6 +1250,7 @@ class Tab:  # {{{
         launch_request: LaunchRequest | None = None,
         expand_cwd: bool = True,
         floating: FloatSpec | None = None,
+        modal: bool = False,
     ) -> Window:
         """
         Create a new window. When dock is specified, the window is docked to
@@ -1255,7 +1258,9 @@ class Tab:  # {{{
         is True, otherwise to the tab. Docking to the OS window requires this
         tab to host the OS window docks, see TabManager.host_os_window_docks_in().
         When floating is specified, the window floats over dock_owner, the OS
-        window or the tab, in the same way.
+        window or the tab, in the same way. A modal floating window is a popup
+        that keeps the focus and the input until it is closed, see
+        Window.is_modal_popup.
         """
         cs = WindowCreationSpec(
             use_shell=use_shell,
@@ -1306,6 +1311,8 @@ class Tab:  # {{{
         )
         window.creation_spec = cs
         window.restored_scrollback = restored_scrollback
+        # Set before adding the window, so that it can take the focus from another modal popup
+        window.is_modal_popup = modal and floating is not None
         # Must add child before laying out so that resize_pty succeeds
         get_boss().add_child(window)
         self._add_window(
@@ -1341,6 +1348,7 @@ class Tab:  # {{{
         floating: FloatSpec | None = None,
         dock_owner: WindowGroup | None = None,
         os_window_dock: bool = False,
+        modal: bool = False,
     ) -> Window:
         return self.new_window(
             use_shell=False,
@@ -1364,6 +1372,7 @@ class Tab:  # {{{
             floating=floating,
             dock_owner=dock_owner,
             os_window_dock=os_window_dock,
+            modal=modal,
         )
 
     @ac('win', 'Close all windows in the tab other than the currently active window')
@@ -1495,6 +1504,9 @@ class Tab:  # {{{
 
     def set_active_window(self, x: Window | int, for_keep_focus: Window | None = None) -> None:
         if (w := self.windows.window_for_id(x) if isinstance(x, int) else x) is not None:
+            if self.windows.focus_blocked_by_modal(self.windows.group_for_window(w)):
+                # Do not raise or show floats either, they could cover the modal popup
+                return
             if (f := self.windows.float_for_window_id(w.id)) is not None and f.floating is not None and f.floating.hidden:
                 # Focusing a hidden floating window, for instance with kitten @ focus-window, shows it
                 self.set_float_hidden(w, False)

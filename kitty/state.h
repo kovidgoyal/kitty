@@ -515,6 +515,9 @@ typedef struct CursorTrail {
 typedef struct Tab {
     id_type id;
     unsigned int active_window, num_windows, capacity;
+    // The floating window that is a modal popup, it gets all input to its OS
+    // window while this tab is active, see modal_window_id()
+    id_type modal_window_id;
     Window *windows;
     BorderRects border_rects;
     CursorTrail cursor_trail;
@@ -1007,6 +1010,20 @@ record_os_window_focus_change_for_shaders(OSWindow *osw, bool focused) {
     osw->shader_anim_event_registry = (osw->shader_anim_event_registry & ~(focused ? out : in)) | (focused ? in : out);
 }
 bool custom_shader_needs_render(const ShaderAnimState *before, const ShaderAnimState *after, ShaderAnimEventMask event_mask, monotonic_t now);
+
+// The modal popup in the active tab of the OS window, which gets all input to
+// the OS window, zero if there is none, see Tab.modal_window_id
+static inline id_type
+modal_window_id(const OSWindow *osw) {
+    if (!osw || !osw->num_tabs || osw->active_tab >= osw->num_tabs) return 0;
+    const Tab *t = osw->tabs + osw->active_tab;
+    if (!t->modal_window_id) return 0;
+    for (unsigned i = 0; i < t->num_windows; i++) {
+        if (t->windows[i].id == t->modal_window_id) return t->modal_window_id;
+    }
+    return 0;
+}
+
 void map_pointer_position(const OSWindow *os_window, double *x, double *y);
 void set_os_window_mouse_position(OSWindow *window, double x, double y);
 void swap_window_buffers(OSWindow *w);

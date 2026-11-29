@@ -1284,6 +1284,23 @@ drop_dest_callback(GLFWwindow *window, GLFWDropEvent *ev) {
         }
     }
     bool is_client_drop = !is_kitty_ui_drag && wid && (w = window_for_window_id(wid)) && w->drop.wanted;
+    const id_type modal_id = modal_window_id(os_window);
+    if (modal_id) {
+        // Nothing can be dropped while a modal popup gets all input
+        switch (ev->type) {
+            case GLFW_DROP_ENTER:
+            case GLFW_DROP_MOVE:
+            case GLFW_DROP_STATUS_UPDATE:
+                ev->num_mimes = 0;
+                zero_at_ptr(&ev->operation);
+                return;
+            case GLFW_DROP_DROP:
+                call_boss(modal_input_blocked, "K", modal_id);
+                ev->finish_drop(window, GLFW_DRAG_OPERATION_GENERIC);
+                return;
+            default: break;
+        }
+    }
     switch (ev->type) {
         case GLFW_DROP_ENTER:
         case GLFW_DROP_MOVE:

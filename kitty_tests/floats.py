@@ -568,7 +568,7 @@ class TestFloats(BaseTest):
         )
 
         def under(x, y, *floats, rects=()):
-            return test_window_under_mouse(screen, (left, right) + floats, (border,) + rects, 1000, 600, x, y)
+            return test_window_under_mouse(screen, (left, right) + floats, (border,) + rects, 1000, 600, x, y)[:2]
 
         self.ae(under(300, 300), (1, 0))
         self.ae(under(700, 300), (2, 0))
@@ -599,6 +599,22 @@ class TestFloats(BaseTest):
         # The borders of a float and of another window are never combined, the nearer one wins
         self.ae(under(503, 405, lower, rects=lower_border), (10, BOTTOM_EDGE))
         self.ae(under(501, 406, lower, rects=lower_border), (2, RIGHT_EDGE))
+
+        # Only a modal popup gets input, the mouse is blocked everywhere else
+        def blocked(x, y, modal_window_id, *floats, rects=()):
+            return test_window_under_mouse(screen, (left, right) + floats, (border,) + rects, 1000, 600, x, y, modal_window_id)[2]
+
+        self.assertFalse(blocked(500, 300, 10, lower, rects=lower_border))
+        # including its border
+        self.assertFalse(blocked(397, 300, 10, lower, rects=lower_border))
+        self.assertTrue(blocked(300, 100, 10, lower, rects=lower_border))
+        self.assertTrue(blocked(700, 100, 10, lower, rects=lower_border))
+        # and the borders of other windows
+        self.assertTrue(blocked(500, 100, 10, lower))
+        self.assertTrue(blocked(500, 300, 10, lower, upper))
+        # Nothing is blocked without a modal popup, or when it is not in the tab
+        self.assertFalse(blocked(300, 100, 0, lower))
+        self.assertFalse(blocked(300, 100, 99, lower))
 
     def test_float_borders(self):
         from kitty.borders import BorderColor, Borders
@@ -710,7 +726,7 @@ class TestFloats(BaseTest):
         tab = SimpleNamespace(os_window_id=1, id=2, windows=windows)
         with patch('kitty.tabs.set_floating_windows') as sfw:
             RealTab.update_floating_windows(cast(RealTab, tab))
-        sfw.assert_called_once_with(1, 2, ((owner_float.id, 1), (tab_float.id, 0.5), (overlay.id, 0.5)))
+        sfw.assert_called_once_with(1, 2, ((owner_float.id, 1), (tab_float.id, 0.5), (overlay.id, 0.5)), 0)
 
     def make_float_tab(self, num_windows=1):
         class FakeTab(SimpleNamespace):
@@ -828,6 +844,71 @@ class TestFloats(BaseTest):
         self.assertIs(windows.active_window, f)
         tab.set_active_window(f)
         self.assertIs(windows.tab_floats[-1], fg)
+
+    def test_modal_popups(self):
+        from kitty.borders import BorderColor, float_rects
+
+        tab, q, windows = self.make_float_tab(2)
+        first, second = windows.all_windows[:2]
+        tab.set_active_window(second)
+        other_float = self.add_tab_float(tab, 9)
+        tab.set_active_window(second)
+
+        def add_popup(win_id, owner=None):
+            w = CountingWindow(win_id)
+            w.tabref = lambda: tab
+            w.is_modal_popup = True
+            q.add_window(windows, w, floating=parse_float_spec('size=10x5'), dock_owner=owner)
+            tab.relayout()
+            return w
+
+        popup = add_popup(10, windows.group_for_window(second))
+        self.assertIs(windows.active_window, popup)
+        self.assertIs(windows.modal_window, popup)
+        # The popup keeps the focus, nothing else can be focused or raised over it
+        for w in (first, second, other_float):
+            tab.set_active_window(w)
+            self.assertIs(windows.active_window, popup)
+        self.assertFalse(windows.set_active_group_idx(0))
+        windows.make_previous_group_active()
+        self.assertIs(windows.active_window, popup)
+        self.assertIs(windows.tab_floats[-1], windows.group_for_window(other_float))
+        # The rendering code is told which window is modal
+        with patch('kitty.tabs.set_floating_windows') as sfw:
+            RealTab.update_floating_windows(cast(RealTab, tab))
+        self.ae(sfw.call_args.args[3], popup.id)
+        # A popup over a popup takes the focus and gives it back when it is closed
+        nested = add_popup(11)
+        self.assertIs(windows.active_window, nested)
+        self.assertIs(windows.modal_window, nested)
+        tab.set_active_window(popup)
+        self.assertIs(windows.active_window, nested)
+        windows.remove_window(nested)
+        self.assertIs(windows.active_window, popup)
+        self.assertIs(windows.modal_window, popup)
+        # When the popup is closed, the focus returns to the window that had it before
+        windows.remove_window(popup)
+        self.assertIsNone(windows.modal_window)
+        self.assertIs(windows.active_window, second)
+        tab.set_active_window(first)
+        self.assertIs(windows.active_window, first)
+        # A popup is no longer modal once the window it floats over is closed, the tab closes it
+        popup = add_popup(12, windows.group_for_window(first))
+        self.assertIs(windows.modal_window, popup)
+        windows.remove_window(first)
+        self.assertIsNone(windows.modal_window)
+        windows.remove_window(popup)
+        tab.set_active_window(second)
+        self.assertIs(windows.active_window, second)
+        # The border of a popup is drawn in the bell color while it flashes
+        popup = add_popup(13)
+        popup.os_window_id, popup.needs_attention = 1, False
+        pg = windows.group_for_window(popup)
+        frame = next(r for r in float_rects(pg, True, True, 0) if r.is_frame)
+        self.assertNotEqual(frame.color, BorderColor.bell)
+        popup.border_flash_on = True
+        frame = next(r for r in float_rects(pg, True, True, 0) if r.is_frame)
+        self.ae(frame.color, BorderColor.bell)
 
     def test_move_float_by_pixels(self):
         tab, q, windows = self.make_float_tab()

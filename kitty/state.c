@@ -914,9 +914,9 @@ pyset_floating_windows(PyObject *self UNUSED, PyObject *args) {
     // floating. The windows array is kept sorted by stacking order, so that
     // floating windows are drawn after the other windows and are found first
     // when searching for the window under the mouse from the end of the array.
-    id_type os_window_id, tab_id;
+    id_type os_window_id, tab_id, modal_window_id = 0;
     PyObject *floats;
-    if (!PyArg_ParseTuple(args, "KKO", &os_window_id, &tab_id, &floats)) return NULL;
+    if (!PyArg_ParseTuple(args, "KKO|K", &os_window_id, &tab_id, &floats, &modal_window_id)) return NULL;
     RAII_PyObject(seq, PySequence_Fast(floats, "floats must be a sequence"));
     if (!seq) return NULL;
     const Py_ssize_t num = PySequence_Fast_GET_SIZE(seq);
@@ -935,6 +935,10 @@ pyset_floating_windows(PyObject *self UNUSED, PyObject *args) {
         }
     }
     if (sort_windows_by_stacking_order(tab)) osw->needs_mouse_hover_update = true;
+    if (tab->modal_window_id != modal_window_id) {
+        tab->modal_window_id = modal_window_id;
+        osw->needs_mouse_hover_update = true;
+    }
     osw->needs_render = true;
     END_WITH_TAB
     Py_RETURN_NONE;

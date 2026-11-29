@@ -21,6 +21,8 @@ from .base import BaseTest
 
 class Window:
     show_title_bar = False
+    is_modal_popup = False
+    border_flash_on = False
 
     def __init__(self, win_id, overlay_for=None, overlay_window_id=None):
         self.id = win_id

@@ -1827,7 +1827,46 @@ set_cocoa_pending_action(CocoaPendingAction action, const char *data) {
 }
 
 static void
+block_cocoa_actions_for_modal_popup(void) {
+    // The menu actions that act on the focused OS window, or the windows in
+    // it, are not done while it has a modal popup, which gets all input
+    id_type modal_id = 0;
+    for (size_t i = 0; i < global_state.num_os_windows && !modal_id; i++) {
+        if (global_state.os_windows[i].is_focused) modal_id = modal_window_id(global_state.os_windows + i);
+    }
+    if (!modal_id) return;
+    static const CocoaPendingAction blocked[] = {
+        PREFERENCES_WINDOW,
+        NEW_TAB_WITH_WD,
+        CLOSE_OS_WINDOW,
+        CLOSE_TAB,
+        NEW_TAB,
+        NEXT_TAB,
+        PREVIOUS_TAB,
+        DETACH_TAB,
+        NEW_WINDOW,
+        CLOSE_WINDOW,
+        RESET_TERMINAL,
+        CLEAR_TERMINAL_AND_SCROLLBACK,
+        CLEAR_SCROLLBACK,
+        CLEAR_SCREEN,
+        CLEAR_LAST_COMMAND,
+        SEARCH_SCROLLBACK,
+        USER_MENU_ACTION,
+    };
+    bool was_blocked = false;
+    for (size_t i = 0; i < arraysz(blocked); i++) {
+        if (cocoa_pending_actions[blocked[i]]) {
+            cocoa_pending_actions[blocked[i]] = false;
+            was_blocked = true;
+        }
+    }
+    if (was_blocked) call_boss(modal_input_blocked, "K", modal_id);
+}
+
+static void
 process_cocoa_pending_actions(void) {
+    block_cocoa_actions_for_modal_popup();
     if (cocoa_pending_actions[PREFERENCES_WINDOW]) { call_boss(edit_config_file, NULL); }
     if (cocoa_pending_actions[NEW_OS_WINDOW]) { call_boss(new_os_window, NULL); }
     if (cocoa_pending_actions[CLOSE_OS_WINDOW]) { call_boss(close_os_window, NULL); }

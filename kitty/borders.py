@@ -109,7 +109,8 @@ def float_rects(wg: WindowGroup, is_active: bool, draw_active_borders: bool, rad
         return []
     os_window_id = wg.windows[0].os_window_id
     color: int
-    if wg.needs_attention:
+    if wg.needs_attention or any(w.border_flash_on for w in wg.windows):
+        # Modal popups flash their border when input to other windows is blocked
         color = BorderColor.bell
     elif is_active and draw_active_borders:
         color = BorderColor.active if spec.border_active_color is None else (spec.border_active_color << 8) | BorderColor.window_bg

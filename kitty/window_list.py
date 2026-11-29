@@ -471,8 +471,30 @@ class WindowList:
                 self.active_group_history.remove(g.id)
             self.active_group_history.append(g.id)
 
+    @property
+    def modal_group(self) -> WindowGroup | None:
+        "The topmost floating group that is a modal popup, see Window.is_modal_popup"
+        ans = None
+        for g in self.iter_float_groups():
+            if any(w.is_modal_popup for w in g):
+                ans = g
+        return ans
+
+    @property
+    def modal_window(self) -> WindowType | None:
+        "The modal popup that has the focus and gets all input, if any"
+        g = self.modal_group
+        return None if g is None else self.id_map.get(g.active_window_id)
+
+    def focus_blocked_by_modal(self, group: WindowGroup | None) -> bool:
+        "True if focusing group is not allowed, because a modal popup keeps the focus until it is closed"
+        m = self.modal_group
+        return m is not None and group is not m
+
     def set_active_group_idx(self, i: int, notify: bool = True) -> bool:
         changed = False
+        if 0 <= i < len(self.groups) and self.focus_blocked_by_modal(self.groups[i]):
+            return False
         if 0 <= i < len(self.groups) and (i != self._active_group_idx or self._active_attached_id):
             old_active_window = self.active_window
             self._push_to_history(self.active_group)
@@ -486,7 +508,7 @@ class WindowList:
         return changed
 
     def _set_active_attached(self, group: WindowGroup, notify: bool = True) -> bool:
-        if not group.is_attached or not group.focusable or group.id == self._active_attached_id:
+        if not group.is_attached or not group.focusable or group.id == self._active_attached_id or self.focus_blocked_by_modal(group):
             return False
         old_active_window = self.active_window
         self._push_to_history(self.active_group)
@@ -978,6 +1000,9 @@ class WindowList:
                     self._remove_attached_group(group)
                 else:
                     self._remove_main_group(group)
+        if (modal := self.modal_group) is not None and self.active_group is not modal:
+            # The focus returns to a modal popup below the removed window, as when closing a popup over a popup
+            self._set_active_attached(modal, notify=False)
         new_active_window = self.active_window
         if old_active_window is not new_active_window:
             self.notify_on_active_window_change(old_active_window, new_active_window)

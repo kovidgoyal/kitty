@@ -210,6 +210,36 @@ class Mappings:
 
     def dispatch_possible_special_key(self, ev: KeyEvent) -> bool:
         # Handles shortcuts, return True if the key was consumed
+        if (w := self.get_active_window()) is not None and w.is_modal_popup and self.blocked_by_modal_popup(ev, w):
+            return True
+        return self._dispatch_possible_special_key(ev)
+
+    def blocked_by_modal_popup(self, ev: KeyEvent, popup: 'Window') -> bool:
+        """
+        True if the shortcut for ev is blocked because the modal popup has the
+        focus. Only the shortcuts for actions that act on the popup itself
+        work, see is_allowed_in_modal_popup(). Other keys go to the popup.
+        """
+        from .popups import is_allowed_in_modal_popup
+
+        if is_modifier_key(ev.key):
+            return False
+        if self.keyboard_mode_stack:
+            # Keyboard modes entered before the popup appeared, such as for multi-key sequences
+            self.clear_keyboard_modes()
+        candidates = get_shortcut(self.keyboard_modes[''].keymap, ev)
+        if candidates is None and self.global_shortcuts_map:
+            candidates = get_shortcut(self.global_shortcuts_map, ev)
+        if candidates is None:
+            return False
+        actions = self.matching_key_actions(candidates)
+        if actions and (actions[0].is_sequence or not is_allowed_in_modal_popup(actions[0].definition, opts=self.get_options())):
+            self.debug_print('\n\x1b[35mKeyPress\x1b[m shortcut blocked by modal popup', end='')
+            popup.flash_border()
+            return True
+        return False
+
+    def _dispatch_possible_special_key(self, ev: KeyEvent) -> bool:
         is_root_mode = not self.keyboard_mode_stack
         mode = self.keyboard_modes[''] if is_root_mode else self.keyboard_mode_stack[-1]
         key_action = get_shortcut(mode.keymap, ev)

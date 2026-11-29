@@ -10,6 +10,8 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from .fast_data_types import get_options, wcswidth
+from .options.types import Options
+from .options.utils import MapType
 from .types import FloatSpec
 from .typing_compat import EdgeLiteral
 from .utils import color_as_int, kitty_ansi_sanitizer_pat
@@ -34,6 +36,46 @@ POPUP_STYLE = FloatSpec(
     shadow_opacity=0.6,
     shadow_offset=(0, 8),
 )
+
+
+# Popups are modal, while one has the focus the only actions that keyboard
+# shortcuts and mouse actions can trigger are these, that act on the popup
+# itself, and the scroll_* actions. See Window.is_modal_popup
+MODAL_POPUP_ACTIONS = frozenset(
+    (
+        'copy_to_clipboard',
+        'copy_ansi_to_clipboard',
+        'copy_or_interrupt',
+        'copy_or_noop',
+        'copy_and_clear_or_interrupt',
+        'copy_to_buffer',
+        'paste',
+        'paste_from_clipboard',
+        'paste_from_selection',
+        'paste_from_buffer',
+        'paste_selection',
+        'paste_selection_or_clipboard',
+        'change_font_size',
+        'discard_event',
+        'no_op',
+    )
+)
+# Mouse actions that act on the window they are triggered in, as for selecting text and clicking links
+MODAL_POPUP_MOUSE_ACTIONS = frozenset(('mouse_handle_click', 'mouse_selection', 'mouse_click_url', 'mouse_click_url_or_select'))
+
+
+def is_allowed_in_modal_popup(action_definition: str, map_type: MapType = MapType.MAP, opts: Options | None = None) -> bool:
+    "True if all the actions in action_definition can be triggered while a modal popup has the focus"
+    try:
+        actions = (opts or get_options()).alias_map.resolve_aliases(action_definition, map_type)
+    except Exception:
+        # An action that cannot be parsed is not known to act on the popup only, so it is blocked
+        return False
+
+    def allowed(func: str) -> bool:
+        return func in MODAL_POPUP_ACTIONS or func.startswith('scroll_') or (map_type is MapType.MOUSE_MAP and func in MODAL_POPUP_MOUSE_ACTIONS)
+
+    return bool(actions) and all(allowed(a.func) for a in actions)
 
 
 def strip_formatting(text: str) -> str:

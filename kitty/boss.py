@@ -2548,6 +2548,11 @@ class Boss:
         if tm is None:
             self.mark_os_window_for_close(os_window_id)
             return
+        if (tab := tm.active_tab) is not None and (modal := tab.windows.modal_window) is not None:
+            # The OS window cannot be closed while a modal popup gets all its input
+            self.mark_os_window_for_close(os_window_id, NO_CLOSE_REQUESTED)
+            self.modal_input_blocked(modal.id)
+            return
         if self.current_visual_select is not None and self.current_visual_select.os_window_id == os_window_id:
             self.cancel_current_visual_select()
         active_window = tm.active_window
@@ -2577,6 +2582,11 @@ class Boss:
         msg = _('Are you sure you want to close this OS Window?') + ' ' + msg
         w = self.confirm(msg, self.handle_close_os_window_confirmation, os_window_id, window=tm.active_window, title=_('Close OS window'))
         tm.confirm_close_window_id = w.id
+
+    def modal_input_blocked(self, window_id: int) -> None:
+        "Called when input to an OS window is blocked by the modal popup in it, see Window.is_modal_popup"
+        if (w := self.window_id_map.get(window_id)) is not None:
+            w.flash_border()
 
     def handle_close_os_window_confirmation(self, confirmed: bool, os_window_id: int) -> None:
         tm = self.os_window_map.get(os_window_id)
@@ -2917,6 +2927,8 @@ class Boss:
                     floating=floating,
                     dock_owner=dock_owner,
                     os_window_dock=os_window_dock,
+                    # Popups are modal, see Window.is_modal_popup
+                    modal=floating is not None,
                 )
             finally:
                 if end_kitten.allow_remote_control:
@@ -2924,6 +2936,9 @@ class Boss:
             if floating is not None:
                 pad_popup(overlay_window)
                 tab.relayout()
+                if self.current_visual_select is not None and self.current_visual_select.tab_id == tab.id:
+                    # Selecting a window in the tab is not possible while the modal popup keeps the focus
+                    self.cancel_current_visual_select()
             wid = w.id
             overlay_window.actions_on_close.append(partial(self.on_kitten_finish, wid, custom_callback or end_kitten.handle_result, default_data=default_data))
             overlay_window.open_url_handler = end_kitten.open_url_handler
