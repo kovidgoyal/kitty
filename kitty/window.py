@@ -966,6 +966,15 @@ class Window:
         return pt_to_px(q, self.os_window_id)
 
     def effective_padding(self, edge: EdgeLiteral) -> int:
+        ans = self.configured_padding(edge)
+        tab = self.tabref()
+        if tab is not None and (group := tab.windows.float_for_window_id(self.id)) is not None:
+            # Floating windows with rounded corners need some padding to keep their cells inside their border
+            ans = max(ans, group.float_corner_padding())
+        return ans
+
+    def configured_padding(self, edge: EdgeLiteral) -> int:
+        "The padding from the options or set for this window specifically"
         q = getattr(self.padding, edge)
         if q is not None:
             return pt_to_px(q, self.os_window_id)

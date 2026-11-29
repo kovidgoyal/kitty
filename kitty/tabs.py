@@ -1695,6 +1695,9 @@ class Tab:  # {{{
         if (group := self.windows.float_for_window_id(window.id)) is None or (current := group.floating) is None or spec == current:
             return False
         group.floating = spec._replace(hidden=current.hidden)
+        if not spec.focusable and self.windows.active_float is group:
+            # A window that can no longer be focused gives the focus back
+            self.windows.make_previous_group_active()
         self.windows.set_float_hidden(group, spec.hidden)
         self.relayout()
         return True

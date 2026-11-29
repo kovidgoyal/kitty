@@ -636,8 +636,9 @@ class TestDocks(BaseTest):
         )
         reset_group_id_counter()
         tab = OSWindowTab(OSWindowTabManager(), 101, 1)
-        window = SimpleNamespace(tabref=lambda: tab, os_window_id=1, padding=EdgeWidths())
+        window = SimpleNamespace(id=99, tabref=lambda: tab, os_window_id=1, padding=EdgeWidths())
         window.uses_single_window_spacing = RealWindow.uses_single_window_spacing.__get__(window)
+        window.configured_padding = RealWindow.configured_padding.__get__(window)
 
         def spacing():
             return RealWindow.default_margin(window, 'left'), RealWindow.effective_padding(window, 'left')

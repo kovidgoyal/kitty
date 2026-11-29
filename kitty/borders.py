@@ -41,8 +41,6 @@ class Border(NamedTuple):
     hole_top: int = 0
     hole_right: int = 0
     hole_bottom: int = 0
-    # The RGB background color, used for the padding
-    background: int = 0
     shadow_blur: int = 0
     shadow_dx: int = 0
     shadow_dy: int = 0
@@ -151,7 +149,6 @@ def float_rects(wg: WindowGroup, is_active: bool, draw_active_borders: bool, rad
             hole_top=hole[1],
             hole_right=hole[2],
             hole_bottom=hole[3],
-            background=color_as_int(wg.default_bg),
             shadow_blur=shadow_blur,
             shadow_dx=spec.shadow_offset[0],
             shadow_dy=spec.shadow_offset[1],

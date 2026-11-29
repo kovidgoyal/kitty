@@ -6,6 +6,7 @@ from collections import deque
 from collections.abc import Iterator, Sequence
 from contextlib import suppress
 from itertools import chain, count
+from math import ceil, sqrt
 from typing import Any, Deque, Union
 
 from .fast_data_types import Color, Region, get_options, pt_to_px
@@ -21,7 +22,7 @@ def reset_group_id_counter() -> None:
     group_id_counter = count(start=1)
 
 
-def length_in_pixels(length: Length, os_window_id: int) -> int:
+def length_in_pixels(length: Length | tuple[float, str], os_window_id: int) -> int:
     "Convert a length to pixels, as for the window_border_width option, a non-zero length is at least a pixel"
     val, unit = length
     if unit == 'pt':
@@ -220,9 +221,24 @@ class WindowGroup:
             return 0
         w = self.windows[0]
         margin = w.effective_margin(which)
-        if get_options().collapse_window_margins:
+        # Floating windows are not part of the layout, which supplies the rest of collapsed margins
+        if get_options().collapse_window_margins and self.floating is None:
             margin = collapsed_margin(margin, which)
         return margin + self.effective_border() * border_mult + w.effective_padding(which)
+
+    def float_corner_padding(self) -> int:
+        """
+        The padding a floating window with rounded corners needs at least, so
+        that its cells, which are drawn as a rectangle, fit inside the inner
+        curve of its border and do not stick out of its rounded corners.
+        """
+        if (spec := self.floating) is None or not self.windows:
+            return 0
+        w = self.windows[0]
+        radius = length_in_pixels(spec.border_radius if spec.border_radius is not None else get_options().window_border_radius, w.os_window_id)
+        inner_radius = radius - self.effective_border()
+        # The corner of a square of side inner_radius is this far from the curve, along each axis
+        return ceil(inner_radius * (1 - 1 / sqrt(2))) if inner_radius > 0 else 0
 
     def effective_padding(self, which: EdgeLiteral) -> int:
         if not self.windows:

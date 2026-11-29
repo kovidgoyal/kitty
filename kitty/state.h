@@ -466,7 +466,6 @@ typedef struct BorderRect {
     struct {
         int left, top, right, bottom;
     } hole;
-    color_type background;
     unsigned shadow_blur;
     int shadow_dx, shadow_dy;
     color_type shadow_color;

@@ -12,6 +12,7 @@ from kitty.layout.interface import Stack, Tall
 from kitty.tabs import DetachedGroup
 from kitty.tabs import Tab as RealTab
 from kitty.types import FloatEdges, FloatSpec, parse_float_spec
+from kitty.window import EdgeWidths
 from kitty.window import Window as RealWindow
 from kitty.window_list import WindowGroup, reset_group_id_counter
 
@@ -444,6 +445,7 @@ class TestFloats(BaseTest):
             uses_single_window_spacing = RealWindow.uses_single_window_spacing
             default_margin = RealWindow.default_margin
             effective_padding = RealWindow.effective_padding
+            configured_padding = RealWindow.configured_padding
 
             def tabref(self):
                 return tab
@@ -1061,3 +1063,68 @@ class TestFloats(BaseTest):
         # Windows in inactive tabs are not visible
         tm.active_tab = None
         self.assertFalse(matches(overlay, 'visible'))
+
+    def test_rounded_floats_keep_cells_inside_their_border(self):
+        from math import ceil, sqrt
+
+        self.set_options({'tab_bar_style': 'hidden', 'window_padding_width': FloatEdges(0, 0, 0, 0), 'window_border_radius': (0, 'px')})
+        reset_group_id_counter()
+        tm = OSWindowTabManager()
+        self.patch_c_calls()
+        tab = OSWindowTab(tm, 101)
+
+        class PaddingWindow(CountingWindow):
+            "Uses the padding logic of real windows"
+
+            os_window_id = 1
+            uses_single_window_spacing = RealWindow.uses_single_window_spacing
+            effective_padding = RealWindow.effective_padding
+            configured_padding = RealWindow.configured_padding
+
+            def tabref(self):
+                return tab
+
+        main, square, rounded = PaddingWindow(1), PaddingWindow(10), PaddingWindow(11)
+        tab.current_layout.add_window(tab.windows, main)
+        tab.current_layout.add_window(tab.windows, square, floating=parse_float_spec())
+        tab.current_layout.add_window(tab.windows, rounded, floating=parse_float_spec('border-radius=21px'))
+        rg = tab.windows.group_for_window(rounded)
+        with patch('kitty.window.pt_to_px', side_effect=lambda val, os_window_id: round(val)):
+            self.ae((main.effective_padding('left'), square.effective_padding('left')), (0, 0))
+            # The border of the test windows is one pixel wide
+            expected = ceil((21 - 1) * (1 - 1 / sqrt(2)))
+            self.ae(rg.float_corner_padding(), expected)
+            self.ae([rounded.effective_padding(e) for e in ('left', 'top', 'right', 'bottom')], [expected] * 4)
+            # More padding than needed is kept
+            rounded.padding = EdgeWidths({'left': 30, 'top': 30, 'right': 30, 'bottom': 30})
+            self.ae(rounded.effective_padding('left'), 30)
+            # The global corner radius is used when the float does not set one
+            self.set_options({'tab_bar_style': 'hidden', 'window_padding_width': FloatEdges(0, 0, 0, 0), 'window_border_radius': (11, 'px')})
+            self.ae(tab.windows.group_for_window(square).float_corner_padding(), ceil(10 * (1 - 1 / sqrt(2))))
+
+    def test_floats_do_not_collapse_margins(self):
+        self.set_options({'tab_bar_style': 'hidden', 'collapse_window_margins': True})
+        q = make_layout(Tall)
+        windows = make_windows(q, 1)
+        f = add_float(q, windows, 10)
+        # The test windows have a margin, border and padding of one pixel, a collapsed margin of one pixel is zero or one pixel
+        self.ae([windows.group_for_window(f).decoration(e) for e in ('left', 'right')], [DECORATION, DECORATION])
+        self.ae([windows.groups[0].decoration(e) for e in ('left', 'right')], [DECORATION, DECORATION - 1])
+
+    def test_unfocusable_float_gives_back_focus(self):
+        tab, q, windows = self.make_float_tab()
+        f = self.add_tab_float(tab, 10)
+        self.assertIs(windows.active_window, f)
+        fg = windows.group_for_window(f)
+        self.assertTrue(tab.set_float_spec(f, fg.floating._replace(focusable=False)))
+        self.assertIs(windows.active_window, windows.id_map[1])
+        self.assertTrue(f.is_visible_in_layout)
+
+    def test_spec_numbers_round_trip(self):
+        from kitty.types import parse_dock_spec
+
+        spec = parse_float_spec('size=33.33333333%x50% opacity=0.123456789 shadow-color=red@0.333333 border-width=1.5px')
+        self.ae(parse_float_spec(spec.as_spec_string), spec)
+        self.assertIn('size=33.33333333%x50%', spec.as_spec_string)
+        dock = parse_dock_spec('size=12.3456789%')
+        self.ae(parse_dock_spec(dock.as_spec_string), dock)

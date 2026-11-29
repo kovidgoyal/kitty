@@ -294,7 +294,8 @@ The available settings are:
 :code:`border-radius`
     The radius of the corners of the border, in pixels or points, as for
     :code:`border-width`, zero for square corners. The padding of the window
-    follows the curve of the border. Defaults to :opt:`window_border_radius`.
+    follows the curve of the border and is made large enough that the text of
+    the window stays inside it. Defaults to :opt:`window_border_radius`.
 
 :code:`border-color`
     The color of the border when the window does not have the keyboard focus.

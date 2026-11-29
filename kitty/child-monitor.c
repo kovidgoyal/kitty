@@ -1108,14 +1108,17 @@ prepare_to_render_os_window(
             // Translucent floating windows must be blended with the windows below them
             if (w->float_z && w->float_opacity < 1.f) os_window->needs_layers = true;
             screen_check_pause_rendering(WD.screen, now);
-            *num_visible_windows += 1;
             if (WD.screen->progress_state != PROGRESS_STATE_UNSET) progress_bar_visible = true;
             color_type window_bg =
                 colorprofile_to_color(
                     WD.screen->color_profile, WD.screen->color_profile->overridden.default_bg, WD.screen->color_profile->configured.default_bg)
                     .rgb;
-            if (*num_visible_windows == 1) first_window_bg = window_bg;
-            if (first_window_bg != window_bg) *all_windows_have_same_bg = false;
+            // Floating windows draw their own padding and must not change how the other windows are drawn
+            if (!w->float_z) {
+                *num_visible_windows += 1;
+                if (*num_visible_windows == 1) first_window_bg = window_bg;
+                if (first_window_bg != window_bg) *all_windows_have_same_bg = false;
+            }
             if (w->last_drag_scroll_at > 0) {
                 if (now - w->last_drag_scroll_at >= ms_to_monotonic_t(20ll)) {
                     if (drag_scroll(w, os_window)) {
@@ -1213,6 +1216,10 @@ prepare_to_render_os_window(
             }
         }
     }
+    // The active window background is used for the blank areas around the
+    // other windows, which a floating window, that draws its own, must not change
+    if (tab->active_window < tab->num_windows && tab->windows[tab->active_window].float_z)
+        *active_window_bg = *num_visible_windows ? first_window_bg : OPT(background);
     if (OPT(cursor_stop_blinking_after) > 0) {
         monotonic_t time_since_last_activity = now - os_window->cursor_blink_zero_time;
         bool blink_has_ceased = time_since_last_activity > OPT(cursor_stop_blinking_after);
@@ -1318,8 +1325,9 @@ render_prepared_os_window(
     if (TD.screen && os_window->num_tabs && !os_window->has_too_few_tabs) draw_cells(&TD, os_window, true, true, false, NULL, NULL, now);
     unsigned int num_of_visible_windows = 0;
     Window *active_window = NULL;
+    // Floating windows do not change whether a window is shown alone
     for (unsigned int i = 0; i < tab->num_windows; i++) {
-        if (tab->windows[i].visible) num_of_visible_windows++;
+        if (tab->windows[i].visible && !tab->windows[i].float_z) num_of_visible_windows++;
     }
     // Floating windows come after all other windows, see set_floating_windows(),
     // they are drawn after the rounded borders of the other windows, each along
@@ -1357,7 +1365,7 @@ render_prepared_os_window(
             if (is_active_window) active_window = w;
             // The frame draws the shadow, padding and border of the floating window, around its cells
             if (num_float_rects) draw_rounded_borders(br, float_rects_start, num_float_rects, BORDER_ARGS, w);
-            draw_cells(&WD, os_window, is_active_window, false, num_of_visible_windows == 1, w, NULL, now);
+            draw_cells(&WD, os_window, is_active_window, false, num_of_visible_windows == 1 && !w->float_z, w, NULL, now);
             if (WD.screen->start_visual_bell_at | WD.screen->start_drag_overlay_at) set_maximum_wait(ANIMATION_SAMPLE_WAIT);
             if (progress_bar_is_animating(WD.screen, now)) set_maximum_wait(ANIMATION_SAMPLE_WAIT);
             WindowRenderData *trd = &w->window_title_render_data;

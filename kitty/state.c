@@ -793,10 +793,10 @@ pyset_borders_rects(PyObject *self UNUSED, PyObject *args) {
         BorderRect *r = br->rect_buf + i;
         int horizontal, render, left, top, right, bottom;
         int is_frame;
-        unsigned long background, shadow_color;
+        unsigned long shadow_color;
         if (!PyArg_ParseTuple(
                 pr,
-                "iiiikLppIIKpIiiiikIiikf",
+                "iiiikLppIIKpIiiiiIiikf",
                 &left,
                 &top,
                 &right,
@@ -814,7 +814,6 @@ pyset_borders_rects(PyObject *self UNUSED, PyObject *args) {
                 &r->hole.top,
                 &r->hole.right,
                 &r->hole.bottom,
-                &background,
                 &r->shadow_blur,
                 &r->shadow_dx,
                 &r->shadow_dy,
@@ -822,7 +821,6 @@ pyset_borders_rects(PyObject *self UNUSED, PyObject *args) {
                 &r->shadow_opacity))
             return NULL;
         r->is_frame = is_frame;
-        r->background = background & 0xffffff;
         r->shadow_color = shadow_color & 0xffffff;
         if (r->owner) {
             if (i < br->num_base_rects) br->num_base_rects = i;

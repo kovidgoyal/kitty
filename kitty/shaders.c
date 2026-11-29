@@ -2745,7 +2745,7 @@ draw_borders(
 }
 
 static void
-draw_frame(const BorderRect *r, color_type color, float background_opacity, const OSWindow *w) {
+draw_frame(const BorderRect *r, color_type color, color_type background, float background_opacity, const OSWindow *w) {
     // Draw the frame of a floating window, see frame.slang. The quad covers the
     // window and its shadow, clipped to the OS window.
     const int extra_x = (int)r->shadow_blur + abs(r->shadow_dx), extra_y = (int)r->shadow_blur + abs(r->shadow_dy);
@@ -2761,7 +2761,7 @@ draw_frame(const BorderRect *r, color_type color, float background_opacity, cons
     param_4f(P(hole), (float)(r->hole.left - left), (float)(r->hole.top - top), (float)(r->hole.right - left), (float)(r->hole.bottom - top));
     param_4f(P(params), (float)r->thickness, (float)r->radius, (float)r->style, (float)r->shadow_blur);
     color_vec4(P(color), color, 1.f);
-    color_vec4(P(background_color), r->background, background_opacity);
+    color_vec4(P(background_color), background, background_opacity);
     color_vec4(P(shadow_color), r->shadow_color, r->shadow_blur ? r->shadow_opacity : 0.f);
 #undef P
     save_viewport(left, top, right - left, bottom - top);
@@ -2783,14 +2783,18 @@ draw_rounded_borders(
     uint32_t colors[9];
     populate_border_colors(colors, active_window_bg, num_visible_windows, all_windows_have_same_bg, w);
     if (floating_window) {
-        // Floating windows have frames, which draw their shadow, padding and border
+        // Floating windows have frames, which draw their shadow, padding and border.
+        // The padding uses the current background of the window, which programs can change.
+        const Screen *s = floating_window->render_data.screen;
+        const color_type background =
+            s ? colorprofile_to_color(s->color_profile, s->color_profile->overridden.default_bg, s->color_profile->configured.default_bg).rgb : OPT(background);
         bind_vertex_array(br->vao_idx);
         if (!w->needs_layers) gpu_set_srgb_output(true);
         for (unsigned i = start; i < start + count; i++) {
             const BorderRect *r = br->rect_buf + i;
             if (!r->is_frame) continue;
             unsigned color_index = r->color & 0xff;
-            draw_frame(r, color_index == 3 ? r->color >> 8 : colors[MIN(color_index, 8u)], floating_window->float_opacity, w);
+            draw_frame(r, color_index == 3 ? r->color >> 8 : colors[MIN(color_index, 8u)], background, floating_window->float_opacity, w);
         }
         if (!w->needs_layers) gpu_set_srgb_output(false);
         unbind_program();
@@ -2801,9 +2805,7 @@ draw_rounded_borders(
     // framebuffer is never cleared, kitty relies on full pixel coverage.
     // Fill them with the default background at the same opacity draw_borders()
     // uses for non-border rects, so corners match the surrounding gaps.
-    // Floating windows are drawn over other windows, which must show through
-    // their corners, so those are left transparent.
-    float corner_bg_alpha = floating_window ? 0.f : (has_bgimage(w) ? OPT(background_tint) * OPT(background_tint_gaps) : effective_os_window_alpha(w));
+    float corner_bg_alpha = has_bgimage(w) ? OPT(background_tint) * OPT(background_tint_gaps) : effective_os_window_alpha(w);
     bind_vertex_array(br->vao_idx);
     if (!w->needs_layers) gpu_set_srgb_output(true);
     for (unsigned i = start; i < start + count; i++) {

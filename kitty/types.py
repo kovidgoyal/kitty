@@ -46,6 +46,11 @@ class FloatEdges(NamedTuple):
     bottom: float = 0
 
 
+def number_as_string(x: float) -> str:
+    "A short representation of a number that is parsed back to the same number, as used in specs saved in sessions"
+    return repr(int(x)) if x == int(x) else repr(x)
+
+
 DockEdge = Literal['left', 'top', 'right', 'bottom']
 # What a dock is docked to: a window, a tab or an OS window
 DockScope = Literal['window', 'tab', 'os-window']
@@ -79,7 +84,7 @@ class DockSpec(NamedTuple):
 
     @property
     def size_as_string(self) -> str:
-        return f'{self.size:g}%' if self.size_is_percent else str(int(self.size))
+        return f'{number_as_string(self.size)}%' if self.size_is_percent else str(int(self.size))
 
     @property
     def as_spec_string(self) -> str:
@@ -175,12 +180,12 @@ def parse_length(raw: str, what: str) -> Length:
     except ValueError:
         raise ValueError(f'{raw!r} is not a valid {what}, must be a number with an optional px or pt suffix') from None
     if not 0 <= val < 10000:
-        raise ValueError(f'{raw!r} is not a valid {what}, must not be negative')
+        raise ValueError(f'{raw!r} is not a valid {what}, must be at least zero and less than 10000')
     return val, unit
 
 
 def length_as_string(x: Length) -> str:
-    return f'{x[0]:g}{x[1]}'
+    return f'{number_as_string(x[0])}{x[1]}'
 
 
 def parse_color_setting(raw: str, what: str) -> int:
@@ -233,7 +238,7 @@ class FloatSpec(NamedTuple):
     @property
     def size_as_string(self) -> str:
         def fmt(val: float, is_percent: bool) -> str:
-            return f'{val:g}%' if is_percent else str(int(val))
+            return f'{number_as_string(val)}%' if is_percent else str(int(val))
 
         return f'{fmt(self.width, self.width_is_percent)}x{fmt(self.height, self.height_is_percent)}'
 
@@ -253,7 +258,7 @@ class FloatSpec(NamedTuple):
         if self.x_offset or self.y_offset:
             ans.append(f'offset={self.offset_as_string}')
         if self.opacity != d.opacity:
-            ans.append(f'opacity={self.opacity:g}')
+            ans.append(f'opacity={number_as_string(self.opacity)}')
         if self.focusable != d.focusable:
             ans.append(f'focusable={"yes" if self.focusable else "no"}')
         if self.title_bar != d.title_bar:
@@ -273,7 +278,7 @@ class FloatSpec(NamedTuple):
         if self.shadow is not None:
             ans.append(f'shadow={length_as_string(self.shadow)}')
         if (self.shadow_color, self.shadow_opacity) != (d.shadow_color, d.shadow_opacity):
-            ans.append(f'shadow-color={color_setting_as_string(self.shadow_color)}@{self.shadow_opacity:g}')
+            ans.append(f'shadow-color={color_setting_as_string(self.shadow_color)}@{number_as_string(self.shadow_opacity)}')
         if self.shadow_offset != d.shadow_offset:
             ans.append(f'shadow-offset={self.shadow_offset[0]},{self.shadow_offset[1]}')
         return ' '.join(ans)
