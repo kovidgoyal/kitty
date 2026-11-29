@@ -134,9 +134,15 @@ class ChildRootTest(BaseTest):
 import sys, threading, time
 def run_child(started):
     import subprocess, sys, time
-    subprocess.Popen(
-        [sys.executable, '-c', 'import time; time.sleep(300)'], cwd={child_cwd!r},
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # sys.executable is the kitty launcher so use +runpy to run python. Wait
+    # for the child to report it is running, as Popen returns before the exec
+    # has fully completed, when /proc/pid/cmdline can still be empty.
+    p = subprocess.Popen(
+        [sys.executable, '+runpy', 'import sys, time; sys.stdout.write("1"); sys.stdout.flush(); time.sleep(300)'],
+        cwd={child_cwd!r}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if p.stdout.read(1) != b'1':
+        raise SystemExit('Child failed to start')
+    p.stdout.close()
     started.set()
     time.sleep(300)  # keep the thread alive so the child stays its child
 if {start_child!r}:
