@@ -2765,11 +2765,12 @@ class TabManager:  # {{{
         if (active_tab := self.active_tab) is None:
             return None
         # Visible floating windows are on top of the other windows, so they hide
-        # them, including at their decorations. The topmost one is found first.
+        # them, up to the outer edge of their border, their margin is transparent.
+        # The topmost one is found first.
         for fg in reversed(tuple(active_tab.windows.iter_float_groups(only_visible=True))):
-            if (g := fg.geometry) is not None:
-                s = g.spaces
-                if g.left - s.left <= rel_x < g.right + s.right and g.top - s.top <= rel_y < g.bottom + s.bottom:
+            if (edges := fg.frame_edges()) is not None:
+                left, top, right, bottom = edges
+                if left <= rel_x < right and top <= rel_y < bottom:
                     return active_tab.windows.window_for_id(fg.active_window_id)
         # Only visible windows can be drop targets. Overlaid windows and the
         # inactive groups of a Stack layout share the geometry of the window

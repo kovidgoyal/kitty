@@ -4561,8 +4561,9 @@ class Boss:
         running. With no argument, the focused floating window is hidden, or, if no floating
         window has the focus, the topmost hidden floating window in the current tab is shown.
         Otherwise, the argument is a match expression selecting floating windows, see
-        :ref:`search_syntax`. If any of them is shown, they are all hidden, otherwise they
-        are all shown and the last one is focused. See :ref:`floats`. For example::
+        :ref:`search_syntax`. If one of them has the focus, they are all hidden. If some of
+        them are shown, but none has the focus, the last shown one is focused. Otherwise,
+        they are all shown and the last one is focused. See :ref:`floats`. For example::
 
             # A scratch pad, created hidden, that is shown and hidden with F12
             map f12 toggle_floating_window var:scratch
@@ -4592,7 +4593,12 @@ class Boss:
                 windows = [w for w in hidden[-1] if w.id == hidden[-1].active_window_id] if hidden else []
         if not windows:
             return
-        hide = any(not is_hidden(w) for w in windows)
+        shown = [w for w in windows if not is_hidden(w)]
+        if match_expression and shown and self.active_window not in shown:
+            # Shown, but not focused, for example, an OS window float after switching tabs, so focus it first
+            self.set_active_window(shown[-1], switch_os_window_if_needed=True)
+            return
+        hide = bool(shown)
         for w in windows:
             if (tab := w.tabref()) is not None:
                 tab.set_float_hidden(w, hide)

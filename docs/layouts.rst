@@ -400,8 +400,9 @@ floated over. It is placed using its :code:`anchor`, such as :code:`center` or
 :code:`offset`. Floating windows are always kept inside the area they float
 over, being moved and made smaller as needed when the area shrinks.
 
-A :code:`float-window` belongs to the window it floats over. It is shown
-whenever that window is shown, moves with it when it is moved to another tab
+A :code:`float-window` belongs to the window it floats over. It is placed
+within the area of that window, including the area of the windows docked to
+it, see :ref:`docks`. It is shown whenever that window is shown, moves with it when it is moved to another tab
 and is closed when it is closed. A :code:`float-tab` is closed when the last
 window in the tab that is not docked or floating is closed. A
 :code:`float-os-window` is shown in every tab of its OS window, at the same
@@ -421,7 +422,8 @@ style, width, corner radius and colors, as well as a drop shadow, using the
 
     launch --type=float-tab --float-spec "border-style=dashed border-width=3px border-radius=10px border-active-color=#ffaa00 shadow=16px shadow-offset=4,6"
 
-Borders are always opaque. Their margin is left transparent, so that the windows below show through. The :code:`opacity`
+Borders are always opaque. Their margin is left transparent, so that the
+windows below show through, and the mouse acts on the windows below there. The :code:`opacity`
 setting of :option:`launch --float-spec` controls the opacity of their
 background, which is blended with the windows below, even when
 :opt:`background_opacity` is one. They are drawn with their own background,
@@ -436,7 +438,8 @@ other floating windows floating over the same thing.
 
 Floating windows can be moved by dragging their title bar, see
 :code:`title-bar` in :option:`launch --float-spec`, and resized by dragging
-their border, with the mouse. The :ac:`move_window` action with a direction,
+their border, with the mouse. Floating windows without a border can be resized
+by dragging their outer edges. The :ac:`move_window` action with a direction,
 such as :code:`move_window left`, moves the active floating window by a cell.
 The :ac:`resize_window` action and :ref:`kitten @ resize-window
 <at-resize-window>` change its size in whole cells, keeping its anchor and
@@ -457,6 +460,9 @@ with the scratch pad created at startup, for example in a :doc:`session
 <sessions>`, with::
 
     launch --type=float-os-window --float-spec "size=80%x80% hidden=yes" --var scratch
+
+When the scratch pad is shown, but does not have the keyboard focus, for
+example, after switching tabs, the key focuses it, otherwise it hides it.
 
 Floating windows can be controlled from scripts with :doc:`remote control
 <remote-control>`. :ref:`kitten @ set-float-spec <at-set-float-spec>` changes

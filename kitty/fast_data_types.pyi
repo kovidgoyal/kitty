@@ -587,7 +587,7 @@ def test_sort_windows_by_stacking_order(windows: Sequence[tuple[int, int]], acti
 def test_window_under_mouse(
     screen: Screen,
     windows: Sequence[tuple[int, int, int, int, int, int, int, int, int, int]],
-    rects: Sequence[tuple[int, int, int, int, int, bool, int]],
+    rects: Sequence[tuple[int, int, int, int, int, bool, int, bool]],
     viewport_width: int,
     viewport_height: int,
     x: float,

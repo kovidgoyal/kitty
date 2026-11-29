@@ -226,6 +226,22 @@ class WindowGroup:
             margin = collapsed_margin(margin, which)
         return margin + self.effective_border() * border_mult + w.effective_padding(which)
 
+    def frame_edges(self) -> tuple[int, int, int, int] | None:
+        """
+        The outer edges of the border of the window, as (left, top, right, bottom)
+        in pixels. For floating windows, this is the area that belongs to them, for
+        drawing and the mouse, their margin is transparent.
+        """
+        if (geometry := self.geometry) is None:
+            return None
+        c, width = geometry.compensatory, self.effective_border()
+        return (
+            geometry.left - self.effective_padding('left') - c.left - width,
+            geometry.top - self.effective_padding('top') - c.top - width,
+            geometry.right + self.effective_padding('right') + c.right + width,
+            geometry.bottom + self.effective_padding('bottom') + c.bottom + width,
+        )
+
     def float_corner_padding(self) -> int:
         """
         The padding a floating window with rounded corners needs at least, so

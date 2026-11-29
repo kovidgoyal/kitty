@@ -118,16 +118,24 @@ def float_rects(wg: WindowGroup, is_active: bool, draw_active_borders: bool, rad
     if spec.border_radius is not None:
         radius = length_in_pixels(spec.border_radius, os_window_id)
     width = wg.effective_border()
+    if (edges := wg.frame_edges()) is None:
+        return []
+    left, top, right, bottom = edges
     rects: list[Border] = []
+    # The edges of the border are not drawn, the frame draws the border, but are used to resize
+    # the window by dragging its border. Windows without a border get invisible edges, one pixel
+    # wide, inside their outer edges, so that they can be resized by dragging too.
     if width > 0:
-        # Not drawn, the frame draws the border, but used to resize the window by dragging its border
         add_borders(rects, BorderColor.inactive, wg, render_edges=False)
-    # The outer edge of the border
+    else:
+        h = partial(horizontal_edge, rects, BorderColor.inactive, 1)
+        v = partial(vertical_edge, rects, BorderColor.inactive, 1)
+        wid = wg.active_window_id
+        h(left, right, top, -wid, False)
+        h(left, right, bottom - 1, wid, False)
+        v(top, bottom, left, -wid, False)
+        v(top, bottom, right - 1, wid, False)
     c = geometry.compensatory
-    left = geometry.left - wg.effective_padding('left') - c.left - width
-    top = geometry.top - wg.effective_padding('top') - c.top - width
-    right = geometry.right + wg.effective_padding('right') + c.right + width
-    bottom = geometry.bottom + wg.effective_padding('bottom') + c.bottom + width
     # The compensatory padding is drawn by the padding shader, to match the neighboring cells
     hole = (geometry.left, geometry.top, geometry.right, geometry.bottom)
     if lgd.fill_padding_with_neighboring_cell:

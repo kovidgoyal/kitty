@@ -311,10 +311,18 @@ contains_mouse(Window *w) {
 }
 
 static bool
-floating_window_area_contains_mouse(Window *w) {
+floating_window_area_contains_mouse(const Tab *t, Window *w) {
     // True if the mouse is anywhere over a visible floating window, including
-    // its title bar, padding, border and margin
+    // its title bar, padding and border. Its margin is transparent, so the
+    // mouse is over the windows below there. The outer edge of the border is
+    // that of the frame of the window, see float_rects() in borders.py.
     if (!w->float_z || !w->visible || !w->render_data.screen) return false;
+    const double mx = global_state.callback_os_window->mouse_x, my = global_state.callback_os_window->mouse_y;
+    for (unsigned i = t->border_rects.num_base_rects; i < t->border_rects.num_border_rects; i++) {
+        const BorderRect *r = t->border_rects.rect_buf + i;
+        if (r->owner == w->id && r->is_frame) return r->px.left <= mx && mx < r->px.right && r->px.top <= my && my < r->px.bottom;
+    }
+    // No frame, use the whole area of the window
     const WindowGeometry *g = &w->render_data.geometry;
     double top = g->top, bottom = g->bottom;
     const WindowRenderData *trd = &w->window_title_render_data;
@@ -1464,7 +1472,7 @@ mouse_region(bool detect_borders, bool detect_title_bar) {
         // borders and windows below it
         unsigned float_under_mouse = t->num_windows;
         for (unsigned i = t->num_windows; i-- > 0 && t->windows[i].float_z;) {
-            if (floating_window_area_contains_mouse(t->windows + i)) {
+            if (floating_window_area_contains_mouse(t, t->windows + i)) {
                 float_under_mouse = i;
                 break;
             }
@@ -3218,7 +3226,7 @@ test_window_under_mouse(PyObject *self UNUSED, PyObject *args) {
     // windows is a sequence of (id, float_z, left, top, right, bottom,
     // space_left, space_top, space_right, space_bottom) in the order of the
     // windows array, rects a sequence of (left, top, right, bottom, border_type,
-    // horizontal, owner) border rects. Returns the id of the window under the mouse,
+    // horizontal, owner, is_frame) border rects. Returns the id of the window under the mouse,
     // zero if none, and whether the mouse is over a window border.
     Screen *screen;
     PyObject *wspec, *rspec;
@@ -3255,11 +3263,21 @@ test_window_under_mouse(PyObject *self UNUSED, PyObject *args) {
     }
     for (Py_ssize_t i = 0; i < num_rects; i++) {
         BorderRect *r = rects + i;
-        int horizontal;
+        int horizontal, is_frame;
         if (!PyArg_ParseTuple(
-                PySequence_Fast_GET_ITEM(rseq, i), "IIIILpK", &r->px.left, &r->px.top, &r->px.right, &r->px.bottom, &r->border_type, &horizontal, &r->owner))
+                PySequence_Fast_GET_ITEM(rseq, i),
+                "IIIILpKp",
+                &r->px.left,
+                &r->px.top,
+                &r->px.right,
+                &r->px.bottom,
+                &r->border_type,
+                &horizontal,
+                &r->owner,
+                &is_frame))
             return NULL;
         r->horizontal = horizontal;
+        r->is_frame = is_frame;
     }
     Tab tab = {.windows = windows, .num_windows = (unsigned)num_windows};
     tab.border_rects.rect_buf = rects;

@@ -548,15 +548,15 @@ class TestFloats(BaseTest):
 
         screen = self.create_screen()
         left, right = (1, 0, 0, 0, 495, 600, 0, 0, 5, 0), (2, 0, 505, 0, 1000, 600, 5, 0, 0, 0)
-        border = (498, 0, 502, 600, 2, False, 0)
+        border = (498, 0, 502, 600, 2, False, 0, False)
         lower = (10, 1, 400, 200, 600, 400, 5, 5, 5, 5)
         upper = (11, 2, 450, 250, 650, 450, 5, 5, 5, 5)
         # The border of lower, inside its margin of one pixel
         lower_border = (
-            (396, 196, 398, 404, -10, False, 10),
-            (602, 196, 604, 404, 10, False, 10),
-            (396, 196, 604, 198, -10, True, 10),
-            (396, 402, 604, 404, 10, True, 10),
+            (396, 196, 398, 404, -10, False, 10, False),
+            (602, 196, 604, 404, 10, False, 10, False),
+            (396, 196, 604, 198, -10, True, 10, False),
+            (396, 402, 604, 404, 10, True, 10, False),
         )
 
         def under(x, y, *floats, rects=()):
@@ -579,6 +579,13 @@ class TestFloats(BaseTest):
         self.ae(under(603, 403, lower, rects=lower_border), (10, RIGHT_EDGE | BOTTOM_EDGE))
         self.ae(under(397, 197, lower, rects=lower_border), (10, LEFT_EDGE | TOP_EDGE))
         self.ae(under(500, 300, lower, rects=lower_border), (10, 0))
+        # The margin of a float is transparent, the mouse is over the window below there.
+        # The frame of the float is its area, up to the outer edge of its border.
+        frame = (396, 196, 604, 404, 0, False, 10, True)
+        self.ae(under(395, 300, lower, rects=(frame,)), (1, 0))
+        self.ae(under(396, 300, lower, rects=(frame,)), (0, 0))
+        self.ae(under(450, 405, lower, rects=(frame,)), (1, 0))
+        self.ae(under(500, 300, lower, rects=(frame,)), (10, 0))
         # but not where a float above it hides them
         self.ae(under(603, 300, lower, upper, rects=lower_border), (11, 0))
         # The borders of a float and of another window are never combined, the nearer one wins
@@ -666,6 +673,21 @@ class TestFloats(BaseTest):
         q(windows)
         self.ae(region_of(styled)[2] - region_of(styled)[0], 10 * CELL_WIDTH + 2 * (DECORATION - 1))
         self.ae(next(r for r in borders() if r.is_frame and r.owner == styled.id).thickness, 0)
+        # but has invisible edges, one pixel wide, inside its outer edges, that can be dragged to resize it
+        frame = next(r for r in borders() if r.is_frame and r.owner == styled.id)
+        edges = sorted((r.left, r.top, r.right, r.bottom, r.border_type) for r in borders() if r.owner == styled.id and not r.is_frame)
+        self.assertFalse(any(r.render for r in borders() if r.owner == styled.id))
+        self.ae(
+            edges,
+            sorted(
+                [
+                    (frame.left, frame.top, frame.right, frame.top + 1, -styled.id),
+                    (frame.left, frame.bottom - 1, frame.right, frame.bottom, styled.id),
+                    (frame.left, frame.top, frame.left + 1, frame.bottom, -styled.id),
+                    (frame.right - 1, frame.top, frame.right, frame.bottom, styled.id),
+                ]
+            ),
+        )
         # The blank areas of the layout do not include the floats
         self.ae(q.blank_rects, blank_rects_without_floats)
 
@@ -909,8 +931,16 @@ class TestFloats(BaseTest):
         toggle('var:scratch')
         self.ae((hidden(a), hidden(b)), (False, True))
         boss.set_active_window.assert_called_once_with(a, switch_os_window_if_needed=True)
+        # A shown match that does not have the focus is focused rather than hidden
+        boss.set_active_window.reset_mock()
+        toggle('var:scratch')
+        self.ae((hidden(a), hidden(b)), (False, True))
+        boss.set_active_window.assert_called_once_with(a, switch_os_window_if_needed=True)
+        # A focused match is hidden
+        boss.active_window = a
         toggle('var:scratch')
         self.ae((hidden(a), hidden(b)), (True, True))
+        boss.active_window = None
         # With no match expression, the topmost hidden float is shown, or the
         # focused float is hidden. Showing a float raised it, so it is topmost.
         toggle()
@@ -956,14 +986,16 @@ class TestFloats(BaseTest):
         from kitty.tabs import TabManager as RealTabManager
 
         tab, q, windows = self.make_float_tab(2)
-        f = self.add_tab_float(tab, 10, 'size=10x5 anchor=top-left')
+        f = self.add_tab_float(tab, 10, 'size=10x5 anchor=top-left offset=1,1')
         self.add_tab_float(tab, 11, 'size=10x5 anchor=top-left hidden=yes offset=20,0')
         tm = SimpleNamespace(os_window_id=1, active_tab=tab)
         find = RealTabManager._find_window_at.__get__(tm)
         with patch('kitty.fast_data_types.viewport_for_window', return_value=(SimpleNamespace(left=0, top=0, right=1000, bottom=600),)):
+            # The float is at (10, 20) with a margin of one pixel
             self.assertIs(find(50, 50), f)
-            # including its margin
-            self.assertIs(find(0, 0), f)
+            self.assertIs(find(11, 21), f)
+            # its margin is transparent
+            self.assertIs(find(10, 20), windows.id_map[1])
             self.assertIs(find(50, 300), windows.id_map[1])
             # hidden floats do not hide the windows below them
             self.assertIs(find(205, 50), windows.id_map[1])
