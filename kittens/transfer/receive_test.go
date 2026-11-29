@@ -490,3 +490,91 @@ func TestReceiveHardlinkOverExistingLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestReceiveRefusesPathsViaCreatedSymlink(t *testing.T) {
+	dir := t.TempDir()
+	dest, outside := filepath.Join(dir, "dest"), filepath.Join(dir, "outside")
+	for _, d := range []string{dest, outside} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := filepath.Join(outside, "secret")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg := filepath.Join(dest, "reg")
+	link := filepath.Join(dest, "link")
+	assert_outside_untouched := func(t *testing.T) {
+		t.Helper()
+		if entries, err := os.ReadDir(outside); err != nil || len(entries) != 1 || entries[0].Name() != "secret" {
+			t.Fatalf("Directory outside the destination was modified: %v, %v", entries, err)
+		}
+		if st, err := os.Stat(outside); err != nil || st.Mode().Perm() != 0o700 {
+			t.Fatalf("Permissions of directory outside the destination were changed: %v, %v", st, err)
+		}
+	}
+	files := func(extra ...*remote_file) []*remote_file {
+		return append([]*remote_file{
+			{ftype: FileType_regular, remote_id: "reg", expanded_local_path: reg, permissions: 0o644},
+			{ftype: FileType_regular, remote_id: "secret", expanded_local_path: filepath.Join(link, "secret"), permissions: 0o644},
+			{ftype: FileType_symlink, remote_id: "link", expanded_local_path: link, remote_symlink_value: outside, permissions: 0o777},
+			// A directory at the path of the symlink must not chmod the symlink target
+			{ftype: FileType_directory, remote_id: "linkdir", expanded_local_path: link, permissions: 0o555},
+		}, extra...)
+	}
+	for _, tc := range []struct {
+		name  string
+		entry *remote_file
+	}{
+		{"directory", &remote_file{ftype: FileType_directory, expanded_local_path: filepath.Join(link, "d"), permissions: 0o755}},
+		{"symlink", &remote_file{ftype: FileType_symlink, expanded_local_path: filepath.Join(link, "s"), remote_symlink_value: "/", permissions: 0o777}},
+		{"hardlink", &remote_file{ftype: FileType_link, expanded_local_path: filepath.Join(link, "h"), remote_target: "reg"}},
+		{"hardlink_target", &remote_file{ftype: FileType_link, expanded_local_path: filepath.Join(dest, "h"), remote_target: "secret"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(reg, []byte("reg"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = os.Remove(link); _ = os.Remove(reg) }()
+			m := manager{files: files(tc.entry)}
+			err := m.finalize_transfer()
+			if err == nil || !strings.Contains(err.Error(), "created earlier in this transfer") {
+				t.Fatalf("Creating %s via a symlink created in the same transfer did not fail correctly: %v", tc.entry.expanded_local_path, err)
+			}
+			assert_outside_untouched(t)
+			assert_no_temp_files(t, dest, "link", "reg")
+		})
+	}
+
+	t.Run("no_metadata_on_failure", func(t *testing.T) {
+		ro := filepath.Join(dest, "ro")
+		defer func() { _ = os.Chmod(ro, 0o755); _ = os.RemoveAll(ro) }()
+		m := manager{files: []*remote_file{
+			{ftype: FileType_directory, expanded_local_path: ro, permissions: 0o555},
+			{ftype: FileType_link, expanded_local_path: filepath.Join(ro, "h"), remote_target: "missing"},
+		}}
+		if err := m.finalize_transfer(); err == nil {
+			t.Fatal("Hard link to a missing target did not fail")
+		}
+		if st, err := os.Stat(ro); err != nil || st.Mode().Perm() != 0o755 {
+			t.Fatalf("Directory metadata was applied despite failure: %v, %v", st, err)
+		}
+	})
+
+	t.Run("pre_existing_symlink_followed", func(t *testing.T) {
+		pre := filepath.Join(dest, "pre")
+		if err := os.Symlink(outside, pre); err != nil {
+			t.Fatal(err)
+		}
+		ok := filepath.Join(outside, "ok")
+		defer func() { _ = os.Remove(pre); _ = os.Remove(ok) }()
+		m := manager{files: []*remote_file{{ftype: FileType_directory, expanded_local_path: filepath.Join(pre, "ok"), permissions: 0o755}}}
+		if err := m.finalize_transfer(); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := os.Stat(ok); err != nil || !st.IsDir() {
+			t.Fatalf("Directory was not created via a pre-existing symlink: %v, %v", st, err)
+		}
+	})
+}

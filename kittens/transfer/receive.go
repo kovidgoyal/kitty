@@ -585,6 +585,28 @@ func remove_empty_dir_for_link(path string) error {
 	return nil
 }
 
+type inode_id struct{ dev, ino uint64 }
+
+// O_NOFOLLOW and friends only protect the final path component. Refuse to
+// create anything whose path passes through a symlink created earlier in this
+// transfer, as otherwise a sender could plant a symlink and then use it to
+// redirect subsequent entries outside the destination. Pre-existing symlinks
+// are still followed.
+func check_parents(path string, created_symlinks map[inode_id]bool) error {
+	if len(created_symlinks) == 0 {
+		return nil
+	}
+	var st unix.Stat_t
+	for p, parent := path, filepath.Dir(path); parent != p; p, parent = parent, filepath.Dir(parent) {
+		if unix.Lstat(parent, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK && created_symlinks[inode_id{uint64(st.Dev), uint64(st.Ino)}] {
+			return fmt.Errorf("Refusing to create %s via the symbolic link %s created earlier in this transfer", path, parent)
+		}
+	}
+	return nil
+}
+
+// Regular files are all written before this is called, so only the entries
+// created here can be redirected by symlinks created here.
 func (self *manager) finalize_transfer() (err error) {
 	self.transfer_done = true
 	directories := make(map[string]*remote_file)
@@ -606,7 +628,11 @@ func (self *manager) finalize_transfer() (err error) {
 	for _, f := range self.files {
 		rid_map[f.remote_id] = f
 	}
+	created_symlinks := make(map[inode_id]bool)
 	for _, f := range self.files {
+		if err = check_parents(f.expanded_local_path, created_symlinks); err != nil {
+			return err
+		}
 		switch f.ftype {
 		case FileType_directory:
 			if err = os.MkdirAll(f.expanded_local_path, 0o755); err != nil {
@@ -626,6 +652,9 @@ func (self *manager) finalize_transfer() (err error) {
 			tgt, found := rid_map[f.remote_target]
 			if !found {
 				return fmt.Errorf(`Hard link with remote id: {%s} not found`, f.remote_target)
+			}
+			if err = check_parents(tgt.expanded_local_path, created_symlinks); err != nil {
+				return err
 			}
 			if err = os.MkdirAll(filepath.Dir(f.expanded_local_path), 0o755); err == nil {
 				if err = remove_empty_dir_for_link(f.expanded_local_path); err == nil {
@@ -661,6 +690,11 @@ func (self *manager) finalize_transfer() (err error) {
 			if err = utils.AtomicCreateSymlink(lt, f.expanded_local_path); err != nil {
 				return fmt.Errorf(`Failed to create symlink with error: %w`, err)
 			}
+			var st unix.Stat_t
+			if err = unix.Lstat(f.expanded_local_path, &st); err != nil {
+				return fmt.Errorf(`Failed to stat created symlink with error: %w`, err)
+			}
+			created_symlinks[inode_id{uint64(st.Dev), uint64(st.Ino)}] = true
 		}
 		// A link can replace an empty directory at the same path.
 		delete(directories, f.expanded_local_path)
