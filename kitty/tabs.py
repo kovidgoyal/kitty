@@ -296,6 +296,8 @@ class Tab:  # {{{
         # Layouts this tab has used, by name. Their state is preserved when
         # switching away, so it can be saved to a session as well.
         self._used_layouts: dict[str, Layout] = {}
+        # The OS window dock or float a session focuses in this tab, see _startup()
+        self.session_os_window_focus_id = 0
         self.cwd = self.args.directory
         # Session files expand variables in the cwd when they are parsed, so it
         # must not be expanded again when launching children.
@@ -512,7 +514,13 @@ class Tab:  # {{{
         if not did_focus_matching_spec and not active_window_id:
             active_window_id = first_window_id
         if active_window_id and not did_focus_matching_spec:
-            self.windows.set_active_window_group_for(active_window_id)
+            if self.windows.window_for_id(active_window_id) is None:
+                # An OS window dock or float, hosted in the active tab while the
+                # session is loaded. It is focused when this tab becomes the active
+                # tab, see TabManager.add_tabs_from_session()
+                self.session_os_window_focus_id = active_window_id
+            else:
+                self.windows.set_active_window_group_for(active_window_id)
         if session_tab.layout_state:
             self.unserialize_layout_state_from_session(session_tab.layout_state)
 
@@ -553,11 +561,13 @@ class Tab:  # {{{
         saved_windows: list[Window] | None = None,
         os_window_docks: Sequence[WindowGroup] = (),
         os_window_floats: Sequence[WindowGroup] = (),
+        os_window_focus: WindowGroup | None = None,
     ) -> list[str]:
         """
         If saved_windows is not None, the windows written to the session are
         appended to it. The os_window_docks and os_window_floats are written
         after the windows of this tab, but only if this tab has some windows to write.
+        If os_window_focus is one of them and is written, it gets the focus.
         """
         from .session import escape_session_value, is_safe_for_session_line, sanitize_for_session_line, session_launch_line
 
@@ -622,17 +632,13 @@ class Tab:  # {{{
             from collections import Counter
 
             most_common_cwd, _ = Counter(tab_cwds).most_common(1)[0]
-        focus_group = active_group
-        if active_group is not None and not any(g is active_group for g in groups):
-            # The active group is a modal window, which is not saved, focus the window that had the focus before it
-            saved_groups = {g.id: g for g in groups}
-            focus_group = next((saved_groups[gid] for gid in reversed(self.windows.active_group_history) if gid in saved_groups), None)
         emitted_group_ids: set[int] = set()
+        group_cmds: list[tuple[WindowGroup, list[str]]] = []
         for g in groups:
             if (owner := self.windows.dock_owner(g)) is not None and owner.id not in emitted_group_ids:
                 # cannot dock or float over a group that is not in the session
                 continue
-            if g.id in os_window_dock_ids and not launch_cmds:
+            if g.id in os_window_dock_ids and not group_cmds:
                 break
             gw: list[str] = []
             for window in g:
@@ -652,9 +658,25 @@ class Tab:  # {{{
                         saved_windows.append(window)
             if gw:
                 emitted_group_ids.add(g.id)
-                launch_cmds.extend(gw)
-                if g is focus_group:
-                    launch_cmds.append('focus')
+                group_cmds.append((g, gw))
+        if os_window_focus is not None and os_window_focus.id in emitted_group_ids:
+            focus_group_id = os_window_focus.id
+        elif active_group is not None and active_group.id in emitted_group_ids:
+            focus_group_id = active_group.id
+        else:
+            # The active group is not saved, either because it is a modal window
+            # or because none of its windows matched, focus the saved group that
+            # had the focus before it. Groups that cannot take the focus, such as
+            # hidden floats, are skipped, and so are the OS window docks and floats
+            # unless this tab hosts them, as they lose the focus when they move
+            # between tabs.
+            hosted_os_window_group_ids = {g.id for g in chain(self.windows.os_window_docks, self.windows.os_window_floats)}
+            focus_candidates = {g.id for g, _gw in group_cmds if g.focusable and (g.id not in os_window_dock_ids or g.id in hosted_os_window_group_ids)}
+            focus_group_id = next((gid for gid in reversed(self.windows.active_group_history) if gid in focus_candidates), -1)
+        for g, gw in group_cmds:
+            launch_cmds.extend(gw)
+            if g.id == focus_group_id:
+                launch_cmds.append('focus')
         if launch_cmds:
             enabled_layouts = list(self.enabled_layouts)
             layout = self._current_layout_name
@@ -2033,7 +2055,10 @@ class TabManager:  # {{{
 
         if active_tab is not None:
             idx = self.tabs.index(active_tab)
+            # Moves the OS window docks and floats into the active tab
             self._set_active_tab(idx)
+        self.apply_session_os_window_focus(added_tabs)
+        if active_tab is not None:
             # We need to update last_focused_at so that switch_to_session is
             # called after the session is created respects the result of
             # focus_tab.
@@ -2044,6 +2069,21 @@ class TabManager:  # {{{
             w = tab.active_window
             for q in tab:
                 q.focus_changed(w is q and tab is active_tab)
+
+    def apply_session_os_window_focus(self, added_tabs: Sequence[Tab]) -> None:
+        """
+        Focus the OS window dock or float that a just loaded session focuses in
+        the active tab, which now hosts them, see Tab._startup(). Only the tabs
+        added by the session are considered, the OS window docks and floats do
+        not keep the focus in the other tabs.
+        """
+        pending = {t.id: t.session_os_window_focus_id for t in added_tabs}
+        for t in added_tabs:
+            t.session_os_window_focus_id = 0
+        if (at := self.active_tab) is None or not (wid := pending.get(at.id, 0)):
+            return
+        if (w := at.windows.window_for_id(wid)) is not None and (g := at.windows.group_for_window(w)) is not None and g.focusable:
+            at.set_active_window(w)
 
     @property
     def active_tab_idx(self) -> int:
@@ -2352,18 +2392,51 @@ class TabManager:  # {{{
         ans: list[str] = []
         active_tab_idx = -1
         last_focused_at: list[float] = []
-        # The OS window docks are written in the first tab that has windows
-        # to write. When restored, they are moved to the active tab.
+        # The OS window docks and floats are written once, in the active tab if
+        # it has windows to write, otherwise in the first tab that does. When
+        # restored, they are moved to the active tab. Writing them in the active
+        # tab means the focus is restored to them when one of them had it.
         os_window_docks: Sequence[WindowGroup] = self.os_window_docks
         os_window_floats: Sequence[WindowGroup] = self.os_window_floats
-        for tab in self.tabs:
-            saved_windows: list[Window] = []
-            if lines := tab.serialize_state_as_session(session_path, matched_windows, ser_opts, saved_windows, os_window_docks, os_window_floats):
+        active_tab = self.active_tab
+        os_window_focus: WindowGroup | None = None
+        active_tab_session: tuple[list[str], list[Window]] | None = None
+        if active_tab is not None:
+            ag = active_tab.windows.active_group
+            if ag is not None and any(g is ag for g in chain(os_window_docks, os_window_floats)):
+                os_window_focus = ag
+            active_windows: list[Window] = []
+            lines = active_tab.serialize_state_as_session(session_path, matched_windows, ser_opts, active_windows, os_window_docks, os_window_floats)
+            active_tab_session = lines, active_windows
+            if lines:
                 os_window_docks = os_window_floats = ()
-                if tab is self.active_tab:
+        saved_tabs: list[tuple[Tab, list[str]]] = []
+        # The tab that is not the active tab and hosts the OS window docks and floats, with its index in saved_tabs
+        fallback_host: tuple[Tab, int] | None = None
+        for tab in self.tabs:
+            if tab is active_tab and active_tab_session is not None:
+                lines, saved_windows = active_tab_session
+            else:
+                saved_windows = []
+                lines = tab.serialize_state_as_session(
+                    session_path, matched_windows, ser_opts, saved_windows, os_window_docks, os_window_floats, os_window_focus
+                )
+            if lines:
+                if tab is active_tab:
                     active_tab_idx = len(last_focused_at)
+                elif os_window_docks or os_window_floats:
+                    fallback_host = tab, len(saved_tabs)
+                os_window_docks = os_window_floats = ()
                 last_focused_at.append(max((w.last_focused_at for w in saved_windows), default=0))
-                ans.extend(lines)
+                saved_tabs.append((tab, lines))
+        focus_tab_idx = index_of_tab_to_focus_in_session(active_tab_idx, last_focused_at)
+        if fallback_host is not None and os_window_focus is not None and fallback_host[1] != focus_tab_idx:
+            # The OS window docks and floats are moved to the focused tab when the
+            # session is loaded, losing the focus, so the fallback host keeps its own
+            tab, i = fallback_host
+            saved_tabs[i] = tab, tab.serialize_state_as_session(session_path, matched_windows, ser_opts, None, self.os_window_docks, self.os_window_floats)
+        for _tab, lines in saved_tabs:
+            ans.extend(lines)
         if ans:
             prefix = [] if is_first else ['', '', 'new_os_window']
             from .session import sanitize_for_session_line
@@ -2376,7 +2449,7 @@ class TabManager:  # {{{
                 prefix.extend(self.serialize_geometry_as_session())
             ans = prefix + ans
             ans.append('')
-            ans.append(f'focus_tab {index_of_tab_to_focus_in_session(active_tab_idx, last_focused_at)}')
+            ans.append(f'focus_tab {focus_tab_idx}')
         return ans
 
     def serialize_geometry_as_session(self) -> list[str]:

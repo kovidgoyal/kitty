@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock, patch
 
+from kitty.cli_stub import SaveAsSessionOptions
 from kitty.launch import parse_launch_args
 from kitty.layout.base import float_region, outer_region_of
 from kitty.layout.base import region as make_region
@@ -12,7 +13,7 @@ from kitty.layout.interface import Stack, Tall
 from kitty.tabs import DetachedGroup
 from kitty.tabs import Tab as RealTab
 from kitty.types import FloatEdges, FloatSpec, float_offset, parse_float_spec
-from kitty.window import EdgeWidths
+from kitty.window import EdgeWidths, SerializedChild
 from kitty.window import Window as RealWindow
 from kitty.window_list import WindowGroup, reset_group_id_counter
 
@@ -32,6 +33,19 @@ def add_float(layout, windows, win_id, size='50%x50%', anchor='center', offset='
 
 def region_of(w):
     return rect(outer_region_of(w.geometry))
+
+
+class SessionWindow(CountingWindow):
+    last_focused_at = 1.0
+
+    def serialized_child(self, ser_opts: SaveAsSessionOptions) -> SerializedChild:
+        return SerializedChild()
+
+    def cwd_for_serialization(self, serialized: SerializedChild) -> str:
+        return '/tmp'
+
+    def as_launch_command(self, ser_opts, cwd, is_overlay=False, extra_launch_args=(), serialized=None):
+        return ['launch', f'--title=w{self.id}', *extra_launch_args, 'sh']
 
 
 class TestFloats(BaseTest):
@@ -512,21 +526,9 @@ class TestFloats(BaseTest):
             self.assertIsNone(target(tab, 1, f, 0, 0))
 
     def test_session_round_trip(self):
-        from kitty.cli_stub import SaveAsSessionOptions
         from kitty.launch import dock_spec_from_opts
         from kitty.session import parse_session
         from kitty.types import parse_dock_spec
-        from kitty.window import SerializedChild
-
-        class SessionWindow(CountingWindow):
-            def serialized_child(self, ser_opts: SaveAsSessionOptions) -> SerializedChild:
-                return SerializedChild()
-
-            def cwd_for_serialization(self, serialized: SerializedChild) -> str:
-                return '/tmp'
-
-            def as_launch_command(self, ser_opts, cwd, is_overlay=False, extra_launch_args=(), serialized=None):
-                return ['launch', f'--title=w{self.id}', *extra_launch_args, 'sh']
 
         q = make_layout(Tall)
         windows = make_windows(q, 0)
@@ -575,6 +577,148 @@ class TestFloats(BaseTest):
         # Session files written by older versions of kitty can still be read
         (session,) = parse_session('launch --type=window-dock --dock-edge=top --dock-size=3 --dock-skip-focus sh', self.set_options({}))
         self.ae(dock_spec_from_opts(session.tabs[-1].windows[-1].launch_spec.opts), parse_dock_spec('edge=top size=3 focusable=no'))
+
+    def test_save_session_focus_in_os_window_groups(self):
+        from kitty.session import parse_session
+        from kitty.tabs import TabManager as RealTabManager
+        from kitty.types import parse_dock_spec
+
+        class SessionTab(OSWindowTab):
+            serialize_state_as_session = RealTab.serialize_state_as_session
+            serialize_layout_state_for_session = dict
+            _current_layout_name = 'tall'
+
+        self.patch_c_calls()
+        ser_opts = SaveAsSessionOptions()
+        ser_opts.os_window_geometry = False
+        opts = self.set_options({'tab_bar_style': 'hidden'})
+        for kind in ('float', 'dock'):
+            tm = OSWindowTabManager()
+            tm.wm_class = tm.wm_name = ''
+            first, second = SessionTab(tm, 101), SessionTab(tm, 102)
+            first_window, second_window = SessionWindow(1), SessionWindow(2)
+            first.current_layout.add_window(first.windows, first_window)
+            second.current_layout.add_window(second.windows, second_window)
+            tm.active_tab = second
+            tm.sync_os_window_docks()
+            focused, other = SessionWindow(10), SessionWindow(11)
+            for w, edge in ((focused, 'top'), (other, 'bottom')):
+                if kind == 'float':
+                    second.current_layout.add_window(second.windows, w, floating=FloatSpec(), os_window_dock=True)
+                else:
+                    second.current_layout.add_window(second.windows, w, dock=parse_dock_spec(f'edge={edge} size=3'), os_window_dock=True)
+            second.windows.set_active_window_group_for(focused)
+            self.assertIs(second.active_window, focused)
+            os_titles = ['w11', 'w10'] if kind == 'float' else ['w10', 'w11']
+            for match, titles, tab_idx, title in (
+                # The OS window groups are written in the active tab, so that the focus is restored to them
+                (None, [['w1'], ['w2', *os_titles]], '1', 'w10'),
+                # The active tab is not saved, the focused OS window group keeps the focus in the tab it is written in
+                (frozenset((first_window, focused)), [['w1', 'w10']], '0', 'w10'),
+                # The focused OS window group is not saved, the group focused before it gets the focus
+                (frozenset((first_window, second_window, other)), [['w1'], ['w2', 'w11']], '1', 'w11'),
+                # The active tab has no windows of its own to save, so the OS window groups go into the first tab
+                (frozenset((first_window, other)), [['w1', 'w11']], '0', 'w1'),
+            ):
+                with self.subTest(kind=kind, titles=titles):
+                    lines = RealTabManager.serialize_state_as_session(cast(RealTabManager, tm), '', match, ser_opts, is_first=True)
+                    (session,) = parse_session('\n'.join(lines), opts)
+                    self.ae([[w.launch_spec.opts.window_title for w in t.windows] for t in session.tabs], titles)
+                    self.ae(session.focus_tab_spec, tab_idx)
+                    restored_tab = session.tabs[int(tab_idx)]
+                    self.assertGreaterEqual(restored_tab.active_window_idx, 0)
+                    self.ae(restored_tab.windows[restored_tab.active_window_idx].launch_spec.opts.window_title, title)
+
+    def test_save_session_focus_fallbacks(self):
+        from kitty.session import parse_session
+        from kitty.tabs import TabManager as RealTabManager
+
+        class SessionTab(OSWindowTab):
+            serialize_state_as_session = RealTab.serialize_state_as_session
+            serialize_layout_state_for_session = dict
+            _current_layout_name = 'tall'
+
+        self.patch_c_calls()
+        ser_opts = SaveAsSessionOptions()
+        ser_opts.os_window_geometry = False
+        opts = self.set_options({'tab_bar_style': 'hidden'})
+
+        def focused_windows(match):
+            lines = RealTabManager.serialize_state_as_session(cast(RealTabManager, tm), '', match, ser_opts, is_first=True)
+            (session,) = parse_session('\n'.join(lines), opts)
+            return session.focus_tab_spec, [
+                t.windows[t.active_window_idx].launch_spec.opts.window_title if t.active_window_idx >= 0 else '' for t in session.tabs
+            ]
+
+        tm = OSWindowTabManager()
+        tm.wm_class = tm.wm_name = ''
+        tabs = [SessionTab(tm, 101 + i) for i in range(3)]
+        w1, w3, w2, w4 = SessionWindow(1), SessionWindow(3), SessionWindow(2), SessionWindow(4)
+        tabs[0].current_layout.add_window(tabs[0].windows, w1)
+        tabs[1].current_layout.add_window(tabs[1].windows, w3)
+        tabs[2].current_layout.add_window(tabs[2].windows, w2)
+        tm.active_tab = tabs[2]
+        tm.sync_os_window_docks()
+        scratch, focused = SessionWindow(10), SessionWindow(11)
+        for w in (scratch, focused):
+            tabs[2].current_layout.add_window(tabs[2].windows, w, floating=FloatSpec(), os_window_dock=True)
+        tabs[2].current_layout.add_window(tabs[2].windows, w4)
+        # Hiding a focused float puts it at the top of the focus history, it
+        # does not get the focus when the focused window is not saved
+        tabs[2].windows.set_active_window_group_for(w2)
+        tabs[2].windows.set_active_window_group_for(scratch)
+        tabs[2].windows.set_float_hidden(tabs[2].windows.group_for_window(scratch), True)
+        self.assertIs(tabs[2].active_window, w2)
+        self.ae(focused_windows(frozenset((w4, scratch))), ('0', ['w4']))
+        # The OS window floats saved in a tab that is not the active tab do not
+        # take the focus from its own windows, unless it becomes the focused tab
+        tabs[2].windows.set_active_window_group_for(focused)
+        self.assertIs(tabs[2].active_window, focused)
+        w1.last_focused_at, w3.last_focused_at, focused.last_focused_at = 1, 3, 2
+        self.ae(focused_windows(frozenset((w1, w3, focused))), ('1', ['w1', 'w3']))
+        w3.last_focused_at = 1
+        self.ae(focused_windows(frozenset((w1, w3, focused))), ('0', ['w11', 'w3']))
+
+    def test_apply_session_os_window_focus(self):
+        from kitty.tabs import TabManager as RealTabManager
+
+        class FocusTab(OSWindowTab):
+            set_active_window = RealTab.set_active_window
+            raise_float = RealTab.raise_float
+            session_os_window_focus_id = 0
+
+        class FocusTabManager(OSWindowTabManager):
+            apply_session_os_window_focus = RealTabManager.apply_session_os_window_focus
+
+        self.patch_c_calls()
+        tm = FocusTabManager()
+        old, t1, t2 = FocusTab(tm, 100, 9), FocusTab(tm, 101, 1), FocusTab(tm, 102, 2)
+        tm.active_tab = t1
+        tm.sync_os_window_docks()
+        # While a session is loaded the OS window floats are in the active tab, not the tab being loaded
+        f, hidden = CountingWindow(10), CountingWindow(11)
+        t1.current_layout.add_window(t1.windows, f, floating=FloatSpec(), os_window_dock=True)
+        t1.current_layout.add_window(t1.windows, hidden, floating=parse_float_spec('hidden=yes'), os_window_dock=True)
+        t1.windows.set_active_window_group_for(t1.windows.id_map[1])
+        t2.session_os_window_focus_id = f.id
+        old.session_os_window_focus_id = hidden.id
+        tm.active_tab = t2
+        tm.sync_os_window_docks()
+        self.assertEqual(t2.active_window.id, 2)
+        tm.apply_session_os_window_focus((t1, t2))
+        self.assertIs(t2.active_window, f)
+        self.ae((t1.session_os_window_focus_id, t2.session_os_window_focus_id), (0, 0))
+        # Only the tabs added by the session are considered, and hidden floats are not focused
+        tm.active_tab = old
+        tm.sync_os_window_docks()
+        tm.apply_session_os_window_focus((t1, t2))
+        self.ae(old.active_window.id, 9)
+        t2.session_os_window_focus_id = hidden.id
+        tm.active_tab = t2
+        tm.sync_os_window_docks()
+        tm.apply_session_os_window_focus((t2,))
+        self.ae(t2.active_window.id, 2)
+        self.assertTrue(t2.windows.group_for_window(hidden).floating.hidden)
 
     def test_stacking_order(self):
         from kitty.fast_data_types import test_sort_windows_by_stacking_order as sort
