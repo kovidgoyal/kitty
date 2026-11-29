@@ -490,6 +490,12 @@ class WindowList:
         g = self.modal_group
         return None if g is None else self.id_map.get(g.active_window_id)
 
+    def focus_modal_group(self, notify: bool = True) -> bool:
+        "Give the focus to the modal popup, if there is one and it does not have the focus. Returns True if the focus changed."
+        if (m := self.modal_group) is not None and self.active_group is not m:
+            return self._set_active_group(m, notify)
+        return False
+
     def focus_blocked_by_modal(self, group: WindowGroup | None) -> bool:
         "True if focusing group is not allowed, because a modal popup keeps the focus until it is closed"
         m = self.modal_group

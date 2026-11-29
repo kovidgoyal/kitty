@@ -143,7 +143,10 @@ Detailed list of changes
 - The confirmations and questions kitty asks, such as when closing a tab or OS
   window or when a program wants to read the clipboard, are now shown in
   translucent popups floating over the window, sized to fit, rather than in
-  overlay windows that cover it
+  overlay windows that cover it. Floating windows created with
+  :code:`modal=yes` in :option:`launch --float-spec` are modal in the same
+  way. The :ac:`close_window` action can be used to close modal windows,
+  including kitty's own popups
 
 - Support for **bidirectional text** (Arabic, Hebrew, etc.), with correct
   shaping, cursor movement, IME and selection on right-to-left text, see
@@ -264,10 +267,6 @@ Detailed list of changes
 
 - :doc:`dnd kitten </kittens/dnd>`: Preserve an existing destination file when
   replacing it with a dropped directory fails (:pull:`10963`)
-
-- :ac:`save_as_session`: Fix the working directory of a program running in the
-  shell being saved instead of that of the shell, so the restored shell started
-  in the wrong directory (:iss:`10964`)
 
 - Linux: Desktop notifications: Look up icons in the configured icon theme,
   not just the default one

@@ -40,7 +40,9 @@ POPUP_STYLE = FloatSpec(
 
 # Popups are modal, while one has the focus the only actions that keyboard
 # shortcuts and mouse actions can trigger are these, that act on the popup
-# itself, and the scroll_* actions. See Window.is_modal_popup
+# itself, and the scroll_* actions. See Window.is_modal_popup. These also
+# apply to floating windows launched with modal=yes, which can run arbitrary
+# programs, so closing the popup must always be possible.
 MODAL_POPUP_ACTIONS = frozenset(
     (
         'copy_to_clipboard',
@@ -58,6 +60,8 @@ MODAL_POPUP_ACTIONS = frozenset(
         'change_font_size',
         'discard_event',
         'no_op',
+        # Closes the popup, for kitty's own popups this is the same as cancelling them
+        'close_window',
         # These act on the window that has the focus, the popup, as for line editing shortcuts
         'send_text',
         'send_key',

@@ -6,6 +6,7 @@ import os
 import shutil
 from collections.abc import Callable, Container, Iterable, Iterator, Sequence
 from contextlib import suppress
+from copy import copy
 from typing import Any, Literal, NamedTuple, TypedDict
 
 from .boss import Boss
@@ -321,6 +322,18 @@ The available settings are:
     The offset of the shadow from the window, in pixels, of the form
     :code:`X,Y`. Positive values move it right and down. Defaults to
     :code:`0,0`.
+
+:code:`modal`
+    Whether the window is modal, :code:`yes` or :code:`no`. A modal window
+    takes the keyboard focus, even with :option:`launch --keep-focus`, and
+    keeps it, getting all keyboard and mouse input to its OS window while its
+    tab is active, until it is closed. Only shortcuts and mouse actions that
+    act on the window itself work, such as copying, pasting, scrolling,
+    changing the font size and :ac:`close_window`; everything else makes its
+    border flash. A hidden modal window is not modal until it is shown again.
+    Modal windows must be focusable, cannot be made modal or non-modal after
+    they are created and are not saved in :ref:`sessions <sessions>`.
+    Defaults to :code:`no`.
 
 
 --keep-focus --dont-take-focus
@@ -1212,6 +1225,16 @@ def _launch(
     return None
 
 
+def is_modal_launch(opts: LaunchCLIOptions) -> bool:
+    "True if opts create a modal floating window. Invalid float settings are reported when the window is created."
+    if opts.type not in float_launch_types:
+        return False
+    try:
+        return parse_float_spec(*opts.float_spec).modal
+    except ValueError:
+        return False
+
+
 def launch(
     boss: Boss,
     opts: LaunchCLIOptions,
@@ -1227,6 +1250,10 @@ def launch(
     use_launch_wrapper: bool = True,
     expand_cwd: bool = True,
 ) -> Window | None:
+    if opts.keep_focus and is_modal_launch(opts):
+        # A modal window always takes the focus, it keeps it until it is closed
+        opts = copy(opts)
+        opts.keep_focus = False
     active = boss.active_window
     if opts.keep_focus and active:
         orig, active.ignore_focus_changes = active.ignore_focus_changes, True

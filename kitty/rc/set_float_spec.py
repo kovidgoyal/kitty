@@ -33,6 +33,8 @@ def split_hidden_toggle(settings: list[str]) -> tuple[list[str], bool]:
     for key, val in iter_spec_settings('float', settings):
         if key == 'opacity':
             raise ValueError('The opacity of a floating window can only be set when it is created')
+        if key == 'modal':
+            raise ValueError('Whether a floating window is modal can only be set when it is created')
         if key == 'hidden' and val.lower() == 'toggle':
             toggle = True
             continue
@@ -53,7 +55,7 @@ class SetFloatSpec(RemoteCommand):
         'Change the placement and appearance of the specified :ref:`floating windows <floats>`. The settings use the'
         ' syntax of :option:`launch --float-spec` and are applied on top of the current settings of each window, for example::\n\n'
         '    kitten @ set-float-spec --match var:scratch size=100x30 anchor=top offset=0,1\n\n'
-        'All settings except :code:`opacity` can be changed. Additionally, :code:`hidden=toggle` hides the windows'
+        'All settings except :code:`opacity` and :code:`modal` can be changed. Additionally, :code:`hidden=toggle` hides the windows'
         ' if they are shown and shows them if they are hidden. Shown windows are given the keyboard focus, if they can be'
         ' focused. If you use the :option:`kitten @ set-float-spec --match` option, all matched floating windows are'
         ' changed, windows that are not floating are ignored. By default, only the window in which the command is run'

@@ -686,7 +686,7 @@ class TestKeys(BaseTest):
         af(tm.ignore_os_keyboard_processing)
 
         # a modal popup blocks the shortcuts for anything other than copy,
-        # paste, font size changes and scrolling, the popup flashes its border
+        # paste, font size changes, scrolling and closing it, the popup flashes its border
         popup = Window(3)
         popup.is_modal_popup = True
         tm = TM(
@@ -700,8 +700,11 @@ class TestKeys(BaseTest):
         self.ae(tm('ctrl+shift+t', 'ctrl+shift+enter', 'ctrl+shift+right'), [True, True, True])
         af(tm.actions)
         self.ae(popup.flashes, 3)
-        self.ae(tm('ctrl+shift+c', 'ctrl+shift+v', 'ctrl+shift+equal', 'ctrl+shift+up', 'ctrl+shift+page_up'), [True] * 5)
-        self.ae([a.split()[0] for a in tm.actions], ['copy_to_clipboard', 'paste_from_clipboard', 'change_font_size', 'scroll_line_up', 'scroll_page_up'])
+        self.ae(tm('ctrl+shift+c', 'ctrl+shift+v', 'ctrl+shift+equal', 'ctrl+shift+up', 'ctrl+shift+page_up', 'ctrl+shift+w'), [True] * 6)
+        self.ae(
+            [a.split()[0] for a in tm.actions],
+            ['copy_to_clipboard', 'paste_from_clipboard', 'change_font_size', 'scroll_line_up', 'scroll_page_up', 'close_window'],
+        )
         self.ae(popup.flashes, 3)
         # closing the OS window and quitting are not blocked, they are refused when they need a confirmation
         tm.actions.clear()

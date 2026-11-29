@@ -243,6 +243,9 @@ class FloatSpec(NamedTuple):
     shadow_opacity: float = 0.4
     # In pixels
     shadow_offset: tuple[int, int] = (0, 0)
+    # A modal floating window keeps the focus and gets all the input to its OS
+    # window, while its tab is active, until it is closed, see Window.is_modal_popup
+    modal: bool = False
 
     @property
     def size_as_string(self) -> str:
@@ -290,6 +293,8 @@ class FloatSpec(NamedTuple):
             ans.append(f'shadow-color={color_setting_as_string(self.shadow_color)}@{number_as_string(self.shadow_opacity)}')
         if self.shadow_offset != d.shadow_offset:
             ans.append(f'shadow-offset={self.shadow_offset[0]},{self.shadow_offset[1]}')
+        if self.modal != d.modal:
+            ans.append(f'modal={"yes" if self.modal else "no"}')
         return ' '.join(ans)
 
     def as_launch_args(self, scope: FloatScope) -> list[str]:
@@ -316,6 +321,7 @@ class FloatSpec(NamedTuple):
             'shadow_color': color_setting_as_string(self.shadow_color),
             'shadow_opacity': self.shadow_opacity,
             'shadow_offset': f'{self.shadow_offset[0]},{self.shadow_offset[1]}',
+            'modal': self.modal,
             'spec': self.as_spec_string,
         }
 
@@ -387,6 +393,8 @@ def parse_float_spec(*settings: str, base: FloatSpec = FloatSpec()) -> FloatSpec
                 ans = ans._replace(title_bar=parse_spec_bool('float', key, val))
             case 'hidden':
                 ans = ans._replace(hidden=parse_spec_bool('float', key, val))
+            case 'modal':
+                ans = ans._replace(modal=parse_spec_bool('float', key, val))
             case 'border-style':
                 if (style := next((x for x in float_border_styles if x == val), None)) is None:
                     raise ValueError(f'{val!r} is not a valid border style, must be one of: {", ".join(float_border_styles)}')
@@ -428,8 +436,10 @@ def parse_float_spec(*settings: str, base: FloatSpec = FloatSpec()) -> FloatSpec
             case _:
                 raise ValueError(
                     f'{key!r} is not a valid float setting, must be one of: size, anchor, offset, opacity, focusable, title-bar, hidden,'
-                    ' border-style, border-width, border-radius, border-color, border-active-color, shadow, shadow-color, shadow-offset'
+                    ' border-style, border-width, border-radius, border-color, border-active-color, shadow, shadow-color, shadow-offset, modal'
                 )
+    if ans.modal and not ans.focusable:
+        raise ValueError('A modal floating window must be focusable, as it keeps the focus until it is closed')
     return ans
 
 

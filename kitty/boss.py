@@ -1309,8 +1309,9 @@ class Boss:
         windows = sorted(windows, key=lambda w: 0 if w is active_window else 1)
         with cached_process_data():
             for window in windows:
-                if window.is_modal_popup:
-                    # A popup asking a question is not a program whose work would be lost
+                if window.is_kitty_popup:
+                    # A popup asking a question is not a program whose work
+                    # would be lost, unlike programs in modal windows created by launch
                     continue
                 if window.has_running_program:
                     num_running_programs += 1
@@ -2949,16 +2950,16 @@ class Boss:
                     ),
                     copy_colors_from=w,
                     remote_control_fd=remote_control_fd,
-                    floating=floating,
+                    # Popups are modal, see Window.is_modal_popup
+                    floating=None if floating is None else floating._replace(modal=True),
                     dock_owner=dock_owner,
                     os_window_dock=os_window_dock,
-                    # Popups are modal, see Window.is_modal_popup
-                    modal=floating is not None,
                 )
             finally:
                 if end_kitten.allow_remote_control:
                     remote.close()
             if floating is not None:
+                overlay_window.is_kitty_popup = True
                 pad_popup(overlay_window)
                 tab.relayout()
                 if self.current_visual_select is not None and self.current_visual_select.tab_id == tab.id:

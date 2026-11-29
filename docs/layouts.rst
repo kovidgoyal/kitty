@@ -466,6 +466,23 @@ with the scratch pad created at startup, for example in a :doc:`session
 When the scratch pad is shown, but does not have the keyboard focus, for
 example, after switching tabs, the key focuses it, otherwise it hides it.
 
+Floating windows created with :code:`modal=yes` in :option:`launch
+--float-spec` are *modal*, like the popups kitty uses for its own
+confirmations and questions. A modal window keeps the keyboard focus and gets
+all keyboard and mouse input to its OS window while its tab is active, until
+it is closed. Only shortcuts and mouse actions that act on the modal window
+itself work, such as copying, pasting, scrolling, changing the font size and
+:ac:`close_window`, which can always be used to dismiss it. Anything else
+makes its border flash. This is useful for dialogs run from scripts, for
+example::
+
+    kitten @ launch --type=float-window --float-spec "size=60x10 modal=yes" --cwd=current --hold sh -c 'read -p "Deploy? [y/N] " a && [ "$a" = y ] && ./deploy.sh'
+
+Modal windows are not saved by :ac:`save_as_session`. They can be created in
+session files, in which case they become modal once the whole session has been
+loaded. Remote control commands are not blocked by modal windows, so scripts can still
+close, hide or switch away from them.
+
 Floating windows can be controlled from scripts with :doc:`remote control
 <remote-control>`. :ref:`kitten @ set-float-spec <at-set-float-spec>` changes
 the settings of floating windows, using the syntax of :option:`launch
