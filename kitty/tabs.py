@@ -1443,7 +1443,11 @@ class Tab:  # {{{
     def close_other_windows_in_tab(self) -> None:
         if len(self.windows) > 1:
             active_window = self.active_window
-            # The OS window docks do not belong to this tab
+            if active_window is not None and self.windows.active_attached is not None and not self.windows.is_in_os_window_scope(active_window):
+                # The active window must survive closing its owner or the last normal window.
+                with get_boss().suppress_focus_change_events():
+                    self.attach_windows(self.detach_window(active_window))
+            # The OS window docks and floats do not belong to this tab
             for window in tuple(self.windows.iter_tab_windows()):
                 if window is not active_window:
                     self.remove_window(window)

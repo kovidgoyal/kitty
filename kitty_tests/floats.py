@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock, patch
@@ -354,6 +355,42 @@ class TestFloats(BaseTest):
             boss.mark_window_for_close.assert_not_called()
             remove(windows.id_map[1])
             self.ae([c.args[0] for c in boss.mark_window_for_close.call_args_list], [tab_float])
+
+    def test_close_other_windows_keeps_active_float(self):
+        self.patch_c_calls()
+        for scope in ('window', 'tab', 'os-window'):
+            with self.subTest(scope=scope):
+                tab = OSWindowTab(OSWindowTabManager(), 2, 1, 2)
+                windows, layout = tab.windows, tab.current_layout
+                windows.hosts_os_window_docks = True
+                floating = CountingWindow(10)
+                owner = windows.groups[0] if scope == 'window' else None
+                layout.add_window(windows, floating, floating=parse_float_spec(), dock_owner=owner, os_window_dock=scope == 'os-window')
+                active = floating
+                if scope == 'window':
+                    active = CountingWindow(11)
+                    layout.add_window(windows, active, overlay_for=floating.id)
+                self.assertIs(tab.active_window, active)
+                tab.title_changed = Mock()
+                for name in (
+                    'remove_window',
+                    'post_window_removal_update',
+                    'detach_window',
+                    'attach_windows',
+                    'attach_window',
+                    '_take_ownership_of_window',
+                    '_add_window',
+                ):
+                    setattr(tab, name, getattr(RealTab, name).__get__(tab))
+                boss = SimpleNamespace(mark_window_for_close=Mock(), suppress_focus_change_events=nullcontext)
+                with patch('kitty.tabs.remove_window'), patch('kitty.tabs.get_boss', return_value=boss):
+                    RealTab.close_other_windows_in_tab(tab)
+
+                boss.mark_window_for_close.assert_not_called()
+                self.ae(list(windows), [active])
+                self.assertIs(tab.active_window, active)
+                self.ae(windows.is_in_os_window_scope(active), scope == 'os-window')
+                self.ae(len(windows.groups), int(scope != 'os-window'))
 
     def test_detach_and_attach_carry_floats(self):
         q = make_layout(Tall)
