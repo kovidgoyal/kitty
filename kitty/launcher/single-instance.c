@@ -294,6 +294,8 @@ create_unix_socket(void) {
 
 extern char **environ;
 
+// The caller must clear cleanup_entries.si.path1 and path2 before calling this, as they
+// may refer to the socket and lock files of the instance we are talking to.
 static void
 talk_to_instance(int s, struct sockaddr_un *server_addr, int argc, char *argv[], const CLIOptions *opts) {
     membuf session_data = {0};

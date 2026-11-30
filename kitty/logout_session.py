@@ -56,6 +56,7 @@ CLAIMED_MARKER = '.claimed-by-'
 # A snapshot that has failed to be restored this many times, for example because kitty crashed, is deleted
 MAX_RESTORE_ATTEMPTS = 2
 # The environment variable used to tell a kitty instance started to restore a snapshot which snapshot to restore
+# Also read by the C launcher in kitty/launcher/single-instance.c, keep the name in sync
 SNAPSHOT_ENV_VAR = 'KITTY_RESTORE_LOGOUT_SNAPSHOT'
 # A quit confirmed by the user later than this many seconds after the OS asked kitty to quit for a logout is treated as an
 # ordinary quit, since the OS will have given up on the logout by then
