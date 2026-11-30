@@ -1366,10 +1366,9 @@ render_box_cell(FontGroup *fg, RunFont rf, CPUCell *cpu_cell, GPUCell *gpu_cell,
     // must be calculated before apply_scale_to_font_group() as it changes fg->font_sz_in_pts
     const double line_scale = line_thickness_scale_for_font_size((FONTS_DATA_HANDLE)fg);
     float scale = apply_scale_to_font_group(fg, &rf);
-    ensure_canvas_can_fit(fg, num_glyphs + 1, rf.scale);
+    reserve_canvas(fg, num_glyphs + 1, rf.scale, 0); // the alpha mask is rendered into at the scaled size
     FontCellMetrics scaled_metrics = fg->fcm;
     if (scale != 1) apply_scale_to_font_group(fg, NULL);
-    ensure_canvas_can_fit(fg, num_glyphs + 1, rf.scale); // in case unscaled size is larger is than scaled size
     unsigned mask_stride = scaled_metrics.cell_width * num_glyphs, right_shift = 0;
     if (rf.subscale_n && rf.subscale_d && rf.align.horizontal && scaled_metrics.cell_width <= unscaled_metrics.cell_width) {
         int delta = unscaled_metrics.cell_width * num_cells - mask_stride;
@@ -1379,6 +1378,12 @@ render_box_cell(FontGroup *fg, RunFont rf, CPUCell *cpu_cell, GPUCell *gpu_cell,
             mask_stride += delta;
         }
     }
+    // The canvas holds the image of the cells, at a stride of mask_stride, and at its end the space cells are extracted
+    // to, see pointer_to_space_for_last_sprite(). Extracting reads up to num_cells unscaled cell widths into each row,
+    // which can be more than mask_stride.
+    const size_t image_size = (size_t)MAX(mask_stride, unscaled_metrics.cell_width * num_cells) * scaled_metrics.cell_height;
+    reserve_canvas(fg, num_glyphs + 1, rf.scale, sizeof(pixel) * (image_size + sprite_size_with_exclusion_zone(unscaled_metrics)));
+    memset(fg->canvas.buf, 0, sizeof(pixel) * image_size);
     Region src = {.right = scaled_metrics.cell_width, .bottom = scaled_metrics.cell_height}, dest = src;
     for (unsigned i = 0, cnum = 0; i < num_glyphs; i++) {
         unsigned int ch = global_glyph_render_scratch.lc->chars[cnum++];
@@ -1612,7 +1617,6 @@ render_registered_glyph(FontGroup *fg, RunFont rf, CPUCell *cpu_cell, GPUCell *g
     const float scale = apply_scale_to_font_group(fg, &rf);
     const FontCellMetrics scaled_metrics = fg->fcm;
     if (scale != 1) apply_scale_to_font_group(fg, NULL);
-    ensure_canvas_can_fit(fg, num_cols + 1, rf.scale);
     const unsigned glyph_w = scaled_metrics.cell_width * glyph_width, glyph_h = scaled_metrics.cell_height;
     const unsigned full_width = unscaled_metrics.cell_width * num_cols;
     unsigned right_shift = 0;
@@ -1621,6 +1625,11 @@ render_registered_glyph(FontGroup *fg, RunFont rf, CPUCell *cpu_cell, GPUCell *g
         if (rf.align.horizontal == 2) right_shift /= 2;
     }
     const unsigned stride = MAX(glyph_w + right_shift, full_width);
+    // The canvas holds the image of the glyph, at a stride of stride, and at its end the space cells are extracted to,
+    // see pointer_to_space_for_last_sprite()
+    const size_t image_size = (size_t)stride * glyph_h;
+    reserve_canvas(fg, num_cols + 1, rf.scale, sizeof(pixel) * (image_size + sprite_size_with_exclusion_zone(unscaled_metrics)));
+    memset(fg->canvas.buf, 0, sizeof(pixel) * image_size);
     VGRender r;
     switch (vg_render(g, glyph_w, glyph_h, &r)) {
         case VG_RENDER_OK: break;

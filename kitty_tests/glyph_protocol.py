@@ -833,6 +833,20 @@ class GlyphRendering(FontBaseTest):
         self.ae(cov[0], cw * ch)
         self.ae(cov[2], 0)
 
+    def test_registered_glyph_subscaled_and_centered(self):
+        # A centered subscaled glyph leaves the canvas uncovered on either side of it,
+        # which must be blank
+        s = self.create_screen(cols=8, lines=1, scrollback=0)
+        cw, ch = self.cell_width, self.cell_height
+        self.register(s, 0x100000, 'fill=nonzero,fg:M0 0H24V24H0Z', fit='stretch')
+        draw_multicell(s, '\U00100000', width=2, subscale_n=1, subscale_d=2, horizontal_align=2)
+        line = s.line(0)
+        test_render_line(line)
+        cov = [sum(p & 0xFF for p in self.sprite(line.sprite_at(x))) / 255 for x in range(2)]
+        # the glyph covers the middle half of the top half of the 2 cell wide area
+        self.assertAlmostEqual(sum(cov), cw * ch / 2, delta=ch)
+        self.assertAlmostEqual(cov[0], cov[1], delta=ch)
+
     def test_registered_glyphs_are_bound_when_printed(self):
         s = self.create_screen(cols=8, lines=4, scrollback=20)
         base_memory = vg_live_glyph_memory()
