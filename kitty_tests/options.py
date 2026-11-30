@@ -48,6 +48,15 @@ class TestConfParsing(BaseTest):
         for bad in ('', 'prompt', '1 2 3', 'prompt 2'):
             self.assertRaises(ValueError, c, bad)
 
+    def test_number_with_unit(self):
+        from kitty.conf.utils import number_with_unit as n
+
+        self.ae(n('10', '%', 'ratio'), (10.0, '%'))
+        self.ae(n('  10 %  ', '%', 'ratio'), (10.0, '%'))
+        self.ae(n('4.5 ratio', '%', 'ratio'), (4.5, 'ratio'))
+        for bad in ('10% garbage', '4.5 ratio junk', '0.5ratio extra', '10 px', 'abc'):
+            self.assertRaises(ValueError, n, bad, '%', 'ratio')
+
     def test_font_size_clamping(self):
         font_size_clamping(self)
 
