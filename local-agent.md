@@ -16,6 +16,7 @@ This is a multi-language repository. Adhere strictly to the idiomatic styling, p
 - **Error Handling**: Implement explicit error handling. Avoid silent failures or empty catch blocks.
 - **Dependency Minimization**: Use existing project utilities and native standard libraries before suggesting new external packages.
 - **Local Context**: Search the codebase for existing patterns before writing boilerplate structure from scratch.
+- **Fast tests**: When writing tests keep them robust, focused and fast, overall runtime of the full test suite is very important.
 
 ## Project Execution Workflows
 You must always use the following custom scripts to build, verify, and test changes. Do not use generic toolchains such as `go test` or `pytest` or `./setup.py test`.
