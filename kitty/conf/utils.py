@@ -71,7 +71,7 @@ def signed_unit_float(x: ConvertibleToNumbers) -> float:
 
 
 def number_with_unit(x: str, default_unit: str, *extra_units: str) -> tuple[float, str]:
-    if (mat := number_unit_pat.match(x)) is not None:
+    if (mat := number_unit_pat.fullmatch(x.strip())) is not None:
         try:
             value = float(mat.group(1))
         except Exception as e:
