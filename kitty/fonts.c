@@ -263,22 +263,25 @@ python_send_to_gpu(FontGroup *fg, sprite_index idx, pixel *buf) {
     else Py_DECREF(ret);
 }
 
+static size_t
+canvas_size_for(const FontGroup *fg, unsigned cells, unsigned scale) {
+    return sizeof(fg->canvas.buf[0]) * 3u * cells * fg->fcm.cell_width * (fg->fcm.cell_height + 1) * scale * scale;
+}
+
+// Grow the canvas to hold at least cells at scale and min_size_in_bytes, without clearing it
 static void
-ensure_canvas_can_fit_at_least(FontGroup *fg, unsigned cells, unsigned scale, size_t min_size_in_bytes) {
-#define cs(cells, scale) (sizeof(fg->canvas.buf[0]) * 3u * cells * fg->fcm.cell_width * (fg->fcm.cell_height + 1) * scale * scale)
-    const size_t size_in_bytes = MAX(cs(cells, scale), min_size_in_bytes);
+reserve_canvas(FontGroup *fg, unsigned cells, unsigned scale, size_t min_size_in_bytes) {
+    const size_t size_in_bytes = MAX(canvas_size_for(fg, cells, scale), min_size_in_bytes);
     if (size_in_bytes > fg->canvas.size_in_bytes) {
         free(fg->canvas.buf);
         fg->canvas.alloced_cells = MAX(8u, cells + 4u);
         fg->canvas.alloced_scale = MAX(scale, 4u);
-        fg->canvas.size_in_bytes = MAX(cs(fg->canvas.alloced_cells, fg->canvas.alloced_scale), size_in_bytes);
+        fg->canvas.size_in_bytes = MAX(canvas_size_for(fg, fg->canvas.alloced_cells, fg->canvas.alloced_scale), size_in_bytes);
         fg->canvas.buf = malloc(fg->canvas.size_in_bytes);
         if (!fg->canvas.buf) fatal("Out of memory allocating canvas");
     }
     fg->canvas.current_cells = cells;
     fg->canvas.current_scale = scale;
-    if (fg->canvas.buf) memset(fg->canvas.buf, 0, size_in_bytes);
-#undef cs
     const size_t mask_size_in_bytes =
         sizeof(fg->canvas.alpha_mask[0]) * SUPERSAMPLE_FACTOR * SUPERSAMPLE_FACTOR * 2 * fg->fcm.cell_width * fg->fcm.cell_height * scale * scale;
     if (mask_size_in_bytes > fg->canvas.alpha_mask_sz_in_bytes) {
@@ -291,9 +294,9 @@ ensure_canvas_can_fit_at_least(FontGroup *fg, unsigned cells, unsigned scale, si
 
 static void
 ensure_canvas_can_fit(FontGroup *fg, unsigned cells, unsigned scale) {
-    ensure_canvas_can_fit_at_least(fg, cells, scale, 0);
+    reserve_canvas(fg, cells, scale, 0);
+    if (fg->canvas.buf) memset(fg->canvas.buf, 0, canvas_size_for(fg, cells, scale));
 }
-
 
 static void
 save_window_font_groups(void) {
@@ -1170,9 +1173,15 @@ apply_scale_to_font_group(FontGroup *fg, RunFont *rf) {
 #undef apply_scaling
 }
 
+// The size in pixels of a sprite, including the extra row for the underline exclusion zone
+static unsigned
+sprite_size_with_exclusion_zone(FontCellMetrics fcm) {
+    return fcm.cell_width * (fcm.cell_height + 1);
+}
+
 static pixel *
 pointer_to_space_for_last_sprite(Canvas *canvas, FontCellMetrics fcm, unsigned *sz) {
-    *sz = fcm.cell_width * (fcm.cell_height + 1);
+    *sz = sprite_size_with_exclusion_zone(fcm);
     return canvas->buf + (canvas->size_in_bytes / sizeof(canvas->buf[0]) - *sz);
 }
 
@@ -1817,17 +1826,25 @@ render_group(
         return;
     }
 
-    ensure_canvas_can_fit(fg, MAX(num_cells, num_scaled_cells) + 1, rf.scale);
-    size_t scratch_offset = 0;
-    if (rendering_in_smaller_area) {
-        size_t min_size_in_bytes = 0;
-        if (canvas_width != scaled_canvas_width) {
-            // Leave room for every row copied back from scratch so the source and destination do not overlap.
-            scratch_offset = (size_t)canvas_width * MAX(unscaled_metrics.cell_height, scaled_metrics.cell_height);
-            min_size_in_bytes = sizeof(pixel) * (scratch_offset + (size_t)scaled_canvas_width * scaled_metrics.cell_height);
-        }
-        ensure_canvas_can_fit_at_least(fg, 2 * num_cells + 1, (unsigned)ceil(scale), min_size_in_bytes);
-    }
+    // Layout of the canvas, in pixels:
+    // * [0, image_size): the image of the group, with one more row for the underline exclusion zone, which is read
+    //   when a cell is sent to the GPU straight from the canvas. Glyphs are rendered here at a stride of
+    //   scaled_canvas_width, unless they are rendered into scratch.
+    // * [scratch_offset, scratch_offset + render_size): scratch, used when rendering into a smaller area with a
+    //   different stride. Glyphs are rendered here and their rows copied to the start of the canvas, at a stride of
+    //   canvas_width. It starts after the image, so that the copies do not overwrite rows not yet copied.
+    // * The last sprite_size pixels: where cells are extracted to, see pointer_to_space_for_last_sprite(). They are
+    //   after the image and scratch, as both are read while cells are extracted.
+    const bool use_scratch = rendering_in_smaller_area && canvas_width != scaled_canvas_width;
+    const size_t render_size = (size_t)scaled_canvas_width * scaled_metrics.cell_height;
+    const size_t image_size = (size_t)MAX(canvas_width, scaled_canvas_width) * (MAX(unscaled_metrics.cell_height, scaled_metrics.cell_height) + 1);
+    const size_t scratch_offset = use_scratch ? image_size : 0;
+    const size_t sprite_size = sprite_size_with_exclusion_zone(unscaled_metrics);
+    reserve_canvas(fg, MAX(num_cells, num_scaled_cells) + 1, rf.scale, sizeof(pixel) * (image_size + (use_scratch ? render_size : 0) + sprite_size));
+    // Clear only what is rendered into, the rows copied from scratch overwrite the image and the extracted cells
+    // are cleared when extracting them
+    if (use_scratch) memset(fg->canvas.buf + scratch_offset, 0, sizeof(pixel) * render_size);
+    else memset(fg->canvas.buf, 0, sizeof(pixel) * image_size);
     pixel *canvas = fg->canvas.buf + scratch_offset;
     text_in_cell(cpu_cells, tc, global_glyph_render_scratch.lc);
     bool is_only_filled_boxes = false;
@@ -1864,7 +1881,7 @@ render_group(
     }
     // printf("num_cells: %u num_scaled_cells: %u num_glyphs: %u scale: %f unscaled: %ux%u scaled: %ux%u rendered_width: %d\n", num_cells, num_scaled_cells,
     // num_glyphs, scale, unscaled_metrics.cell_width, unscaled_metrics.cell_height, scaled_metrics.cell_width, scaled_metrics.cell_height, ri.rendered_width);
-    if (scratch_offset) {
+    if (use_scratch) {
         unsigned stride = MIN(canvas_width, scaled_canvas_width);
         for (unsigned y = 0; y < scaled_metrics.cell_height; y++) {
             pixel *dest_row = fg->canvas.buf + y * canvas_width;

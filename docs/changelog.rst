@@ -272,6 +272,9 @@ Detailed list of changes
   shell being saved instead of that of the shell, so the restored shell started
   in the wrong directory (:iss:`10964`)
 
+- Fix a crash when rendering long runs of text in a smaller area with the
+  :doc:`text sizing protocol </text-sizing-protocol>` (:pull:`10968`)
+
 - Linux: Desktop notifications: Look up icons in the configured icon theme,
   not just the default one
 

@@ -1429,6 +1429,23 @@ class Rendering(FontBaseTest):
         self.ae(coalesce_symbol_maps(q), {(0, 0): 'a', (1, 2): 'c', (3, 9): 'a', (10, 11): 'b', (12, 30): 'a'})
 
 
+class LargeFontRendering(FontBaseTest):
+    # With large cells and a small subscale, the scratch area used to render into a smaller
+    # area is much larger than the canvas needed for the scaled cells
+    font_size = 40.0
+
+    def test_subscaled_rendering_of_long_group(self):
+        # Regression test for rendering past the end of the canvas. The = are rendered as a single
+        # ligature group, which is too large for the canvas of a new font group.
+        n = 1001
+        s = self.create_screen(cols=n + 1, lines=1, scrollback=0)
+        parse_bytes(s, f'\x1b]66;n=2:d=15;{"=" * n}\x07'.encode())
+        line = s.line(0)
+        test_render_line(line)
+        sprites = (self.sprites[sprite_idx_to_pos(line.sprite_at(x), setup_for_testing.xnum, setup_for_testing.ynum)] for x in range(n))
+        self.assertTrue(any(any(sprite) for sprite in sprites), 'the group was not rendered')
+
+
 class BidiRenderingBase(FontBaseTest):
     def render_cells(self, line, levels=None, sprites=None):
         test_render_line(line, None if levels is None else bytes(levels))
