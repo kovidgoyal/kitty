@@ -23,6 +23,8 @@ This protocol is designed to be used together with :ref:`detailed reporting of
 scroll events <detailed_wheel_events>`, which reports scrolling in pixels, in
 the same units as used by this protocol.
 
+For some discussion regarding the design choices, see :iss:`10936`.
+
 Quickstart
 --------------
 
