@@ -288,6 +288,9 @@ Detailed list of changes
 
 - macOS: Fix notification urgency being ignored
 
+- macOS: Fix the Paste menu and its keyboard shortcut not working with non-text
+  clipboard data when the terminal application enables enhanced paste events.
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
