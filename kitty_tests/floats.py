@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
-from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock, patch
@@ -356,50 +355,46 @@ class TestFloats(BaseTest):
             remove(windows.id_map[1])
             self.ae([c.args[0] for c in boss.mark_window_for_close.call_args_list], [tab_float])
 
-    def test_close_other_windows_keeps_active_float(self):
+    def test_close_other_windows_keeps_active_attached_window(self):
         self.patch_c_calls()
-        for scope in ('window', 'tab', 'os-window', 'dock-window', 'dock-tab'):
+        for scope in ('float-window', 'float-tab', 'float-os-window', 'dock-window', 'dock-tab'):
             with self.subTest(scope=scope):
+                window_owned = scope in ('float-window', 'dock-window')
                 tab = OSWindowTab(OSWindowTabManager(), 2, 1, 2)
                 windows, layout = tab.windows, tab.current_layout
                 windows.hosts_os_window_docks = True
                 attached = CountingWindow(10)
-                owner = windows.groups[0] if scope in ('window', 'dock-window') else None
+                owner = windows.groups[0] if window_owned else None
                 spec = {'dock': dock_spec('bottom', '1')} if scope.startswith('dock-') else {'floating': parse_float_spec()}
-                layout.add_window(windows, attached, dock_owner=owner, os_window_dock=scope == 'os-window', **spec)
+                layout.add_window(windows, attached, dock_owner=owner, os_window_dock=scope == 'float-os-window', **spec)
                 active = attached
-                if scope in ('window', 'dock-window'):
+                if window_owned:
                     active = CountingWindow(11)
                     layout.add_window(windows, active, overlay_for=attached.id)
-                # Docks remain docks, along with the normal window they need
-                host = windows.id_map[1 if scope == 'dock-window' else 2]
+                # Docks and floats remain attached, along with the normal window they need
+                host = windows.id_map[1 if window_owned else 2]
                 self.assertIs(tab.active_window, active)
                 tab.title_changed = Mock()
-                for name in (
-                    'remove_window',
-                    'post_window_removal_update',
-                    'detach_window',
-                    'attach_windows',
-                    'attach_window',
-                    '_take_ownership_of_window',
-                    '_add_window',
-                ):
+                for name in ('remove_window', 'post_window_removal_update'):
                     setattr(tab, name, getattr(RealTab, name).__get__(tab))
-                boss = SimpleNamespace(mark_window_for_close=Mock(), suppress_focus_change_events=nullcontext)
+                boss = SimpleNamespace(mark_window_for_close=Mock())
                 with patch('kitty.tabs.remove_window'), patch('kitty.tabs.get_boss', return_value=boss):
                     RealTab.close_other_windows_in_tab(tab)
 
                 boss.mark_window_for_close.assert_not_called()
-                if scope.startswith('dock-'):
-                    self.ae(set(windows), {active, host})
-                    self.ae(windows.groups[0].windows, [host])
-                    self.assertIs(windows.active_dock, windows.group_for_window(active))
-                    self.assertIs(windows.dock_owner(windows.active_dock), windows.groups[0] if scope == 'dock-window' else None)
-                else:
-                    self.ae(list(windows), [active])
                 self.assertIs(tab.active_window, active)
-                self.ae(windows.is_in_os_window_scope(active), scope == 'os-window')
-                self.ae(len(windows.groups), int(scope != 'os-window'))
+                if scope == 'float-os-window':
+                    self.ae(list(windows), [active])
+                    self.assertTrue(windows.is_in_os_window_scope(active))
+                    self.ae(len(windows.groups), 0)
+                    continue
+                self.ae(set(windows), {active, host})
+                self.ae(windows.groups[0].windows, [host])
+                group = windows.active_attached
+                self.assertIs(group, windows.group_for_window(active))
+                self.ae(group.dock is not None, scope.startswith('dock-'))
+                self.ae(group.floating is not None, not scope.startswith('dock-'))
+                self.assertIs(windows.dock_owner(group), windows.groups[0] if window_owned else None)
 
     def test_detach_and_attach_carry_floats(self):
         q = make_layout(Tall)
