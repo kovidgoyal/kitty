@@ -23,8 +23,6 @@ This protocol is designed to be used together with :ref:`detailed reporting of
 scroll events <detailed_wheel_events>`, which reports scrolling in pixels, in
 the same units as used by this protocol.
 
-For some discussion regarding the design choices, see :iss:`10936`.
-
 Quickstart
 --------------
 
@@ -453,6 +451,14 @@ unshifted. All regions are removed when the terminal is reset (RIS or DECSTR),
 when switching between the main and alternate screens, when the terminal is
 resized and when the font size changes, as the offsets of the regions are in
 pixels.
+
+Switching screens removes the regions even when it is done by another
+program. For example, a program that uses regions in the main screen and
+runs a child program, such as an editor, that uses the alternate screen,
+finds its regions removed when the child program exits, even though the
+contents of the main screen are unchanged. Such a program should
+:ref:`query <smooth_scroll_region_query>` its regions when it resumes and
+define them again if they were removed.
 
 Interactions with other features
 ------------------------------------
