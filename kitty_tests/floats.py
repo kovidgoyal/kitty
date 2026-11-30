@@ -22,7 +22,7 @@ from .base import BaseTest
 
 if TYPE_CHECKING:
     from kitty.boss import Boss
-from .docks import CELL_HEIGHT, CELL_WIDTH, DECORATION, VIEWPORT, CountingWindow, OSWindowTab, OSWindowTabManager, make_layout, make_windows, rect
+from .docks import CELL_HEIGHT, CELL_WIDTH, DECORATION, VIEWPORT, CountingWindow, OSWindowTab, OSWindowTabManager, dock_spec, make_layout, make_windows, rect
 
 
 def add_float(layout, windows, win_id, size='50%x50%', anchor='center', offset='0,0', focusable=True, owner=None, title_bar=False):
@@ -358,18 +358,21 @@ class TestFloats(BaseTest):
 
     def test_close_other_windows_keeps_active_float(self):
         self.patch_c_calls()
-        for scope in ('window', 'tab', 'os-window'):
+        for scope in ('window', 'tab', 'os-window', 'dock-window', 'dock-tab'):
             with self.subTest(scope=scope):
                 tab = OSWindowTab(OSWindowTabManager(), 2, 1, 2)
                 windows, layout = tab.windows, tab.current_layout
                 windows.hosts_os_window_docks = True
-                floating = CountingWindow(10)
-                owner = windows.groups[0] if scope == 'window' else None
-                layout.add_window(windows, floating, floating=parse_float_spec(), dock_owner=owner, os_window_dock=scope == 'os-window')
-                active = floating
-                if scope == 'window':
+                attached = CountingWindow(10)
+                owner = windows.groups[0] if scope in ('window', 'dock-window') else None
+                spec = {'dock': dock_spec('bottom', '1')} if scope.startswith('dock-') else {'floating': parse_float_spec()}
+                layout.add_window(windows, attached, dock_owner=owner, os_window_dock=scope == 'os-window', **spec)
+                active = attached
+                if scope in ('window', 'dock-window'):
                     active = CountingWindow(11)
-                    layout.add_window(windows, active, overlay_for=floating.id)
+                    layout.add_window(windows, active, overlay_for=attached.id)
+                # Docks remain docks, along with the normal window they need
+                host = windows.id_map[1 if scope == 'dock-window' else 2]
                 self.assertIs(tab.active_window, active)
                 tab.title_changed = Mock()
                 for name in (
@@ -387,7 +390,13 @@ class TestFloats(BaseTest):
                     RealTab.close_other_windows_in_tab(tab)
 
                 boss.mark_window_for_close.assert_not_called()
-                self.ae(list(windows), [active])
+                if scope.startswith('dock-'):
+                    self.ae(set(windows), {active, host})
+                    self.ae(windows.groups[0].windows, [host])
+                    self.assertIs(windows.active_dock, windows.group_for_window(active))
+                    self.assertIs(windows.dock_owner(windows.active_dock), windows.groups[0] if scope == 'dock-window' else None)
+                else:
+                    self.ae(list(windows), [active])
                 self.assertIs(tab.active_window, active)
                 self.ae(windows.is_in_os_window_scope(active), scope == 'os-window')
                 self.ae(len(windows.groups), int(scope != 'os-window'))

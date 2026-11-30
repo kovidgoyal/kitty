@@ -1443,14 +1443,27 @@ class Tab:  # {{{
     def close_other_windows_in_tab(self) -> None:
         if len(self.windows) > 1:
             active_window = self.active_window
-            if active_window is not None and self.windows.active_attached is not None and not self.windows.is_in_os_window_scope(active_window):
+            keep = {active_window.id} if active_window is not None else set()
+            attached = self.windows.active_attached
+            if active_window is not None and attached is not None and not self.windows.is_in_os_window_scope(active_window):
                 # The active window must survive closing its owner or the last normal window.
-                with get_boss().suppress_focus_change_events():
-                    self.attach_windows(self.detach_window(active_window))
+                if attached.dock is not None:
+                    # A dock stays a dock, so keep the normal window it is docked to, or for a
+                    # tab dock, the active normal window, as tab docks need a normal window
+                    if (host := self.windows.active_main_window) is not None:
+                        keep.add(host.id)
+                else:
+                    # A float becomes a normal window
+                    with get_boss().suppress_focus_change_events():
+                        self.attach_windows(self.detach_window(active_window))
             # The OS window docks and floats do not belong to this tab
+            removed = False
             for window in tuple(self.windows.iter_tab_windows()):
-                if window is not active_window:
-                    self.remove_window(window)
+                if window.id not in keep:
+                    self.remove_window(window, do_post_removal_update=False)
+                    removed = True
+            if removed:
+                self.post_window_removal_update()
 
     def move_window_to_top_of_group(self, window: Window) -> bool:
         return self.windows.move_window_to_top_of_group(window)
