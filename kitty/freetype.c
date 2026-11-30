@@ -1234,7 +1234,8 @@ render_glyphs_in_cells(
     GlyphRenderInfo *ri) {
     Face *self = (Face *)f;
     bool is_emoji = *was_colored;
-    *was_colored = is_emoji && self->has_color;
+    // Text presentation chars only reach a color font via symbol_map, so render them in color.
+    *was_colored = self->has_color && (is_emoji || glyph_color_type(self, info[0].codepoint) != NOT_COLORED);
     float x = 0.f, y = 0.f, shift = 0.f;
     ProcessedBitmap bm;
     unsigned int canvas_width = cell_width * num_cells;
