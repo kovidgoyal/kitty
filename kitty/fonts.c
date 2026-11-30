@@ -264,28 +264,34 @@ python_send_to_gpu(FontGroup *fg, sprite_index idx, pixel *buf) {
 }
 
 static void
-ensure_canvas_can_fit(FontGroup *fg, unsigned cells, unsigned scale) {
+ensure_canvas_can_fit_at_least(FontGroup *fg, unsigned cells, unsigned scale, size_t min_size_in_bytes) {
 #define cs(cells, scale) (sizeof(fg->canvas.buf[0]) * 3u * cells * fg->fcm.cell_width * (fg->fcm.cell_height + 1) * scale * scale)
-    size_t size_in_bytes = cs(cells, scale);
+    const size_t size_in_bytes = MAX(cs(cells, scale), min_size_in_bytes);
     if (size_in_bytes > fg->canvas.size_in_bytes) {
         free(fg->canvas.buf);
         fg->canvas.alloced_cells = MAX(8u, cells + 4u);
         fg->canvas.alloced_scale = MAX(scale, 4u);
-        fg->canvas.size_in_bytes = cs(fg->canvas.alloced_cells, fg->canvas.alloced_scale);
+        fg->canvas.size_in_bytes = MAX(cs(fg->canvas.alloced_cells, fg->canvas.alloced_scale), size_in_bytes);
         fg->canvas.buf = malloc(fg->canvas.size_in_bytes);
         if (!fg->canvas.buf) fatal("Out of memory allocating canvas");
     }
     fg->canvas.current_cells = cells;
     fg->canvas.current_scale = scale;
-    if (fg->canvas.buf) memset(fg->canvas.buf, 0, cs(cells, scale));
+    if (fg->canvas.buf) memset(fg->canvas.buf, 0, size_in_bytes);
 #undef cs
-    size_in_bytes = (sizeof(fg->canvas.alpha_mask[0]) * SUPERSAMPLE_FACTOR * SUPERSAMPLE_FACTOR * 2 * fg->fcm.cell_width * fg->fcm.cell_height * scale * scale);
-    if (size_in_bytes > fg->canvas.alpha_mask_sz_in_bytes) {
+    const size_t mask_size_in_bytes =
+        sizeof(fg->canvas.alpha_mask[0]) * SUPERSAMPLE_FACTOR * SUPERSAMPLE_FACTOR * 2 * fg->fcm.cell_width * fg->fcm.cell_height * scale * scale;
+    if (mask_size_in_bytes > fg->canvas.alpha_mask_sz_in_bytes) {
         free(fg->canvas.alpha_mask);
-        fg->canvas.alpha_mask_sz_in_bytes = size_in_bytes;
+        fg->canvas.alpha_mask_sz_in_bytes = mask_size_in_bytes;
         fg->canvas.alpha_mask = malloc(fg->canvas.alpha_mask_sz_in_bytes);
         if (!fg->canvas.alpha_mask) fatal("Out of memory allocating canvas");
     }
+}
+
+static void
+ensure_canvas_can_fit(FontGroup *fg, unsigned cells, unsigned scale) {
+    ensure_canvas_can_fit_at_least(fg, cells, scale, 0);
 }
 
 
@@ -1812,10 +1818,17 @@ render_group(
     }
 
     ensure_canvas_can_fit(fg, MAX(num_cells, num_scaled_cells) + 1, rf.scale);
-    if (rendering_in_smaller_area) ensure_canvas_can_fit(fg, 2 * num_cells + 1, (unsigned)ceil(scale)); // scratch space
-    // The scratch area must start after the last row that is copied back into the canvas from it, otherwise
-    // the copy will overwrite not yet copied rows of the scratch area.
-    pixel *scratch = fg->canvas.buf + canvas_width * MAX(unscaled_metrics.cell_height, scaled_metrics.cell_height);
+    size_t scratch_offset = 0;
+    if (rendering_in_smaller_area) {
+        size_t min_size_in_bytes = 0;
+        if (canvas_width != scaled_canvas_width) {
+            // Leave room for every row copied back from scratch so the source and destination do not overlap.
+            scratch_offset = (size_t)canvas_width * MAX(unscaled_metrics.cell_height, scaled_metrics.cell_height);
+            min_size_in_bytes = sizeof(pixel) * (scratch_offset + (size_t)scaled_canvas_width * scaled_metrics.cell_height);
+        }
+        ensure_canvas_can_fit_at_least(fg, 2 * num_cells + 1, (unsigned)ceil(scale), min_size_in_bytes);
+    }
+    pixel *canvas = fg->canvas.buf + scratch_offset;
     text_in_cell(cpu_cells, tc, global_glyph_render_scratch.lc);
     bool is_only_filled_boxes = false;
     if (global_glyph_render_scratch.lc->chars[0] == 0x2588) {
@@ -1826,7 +1839,6 @@ render_group(
     }
     bool was_colored = !is_only_filled_boxes && has_emoji_presentation(cpu_cells, global_glyph_render_scratch.lc);
     GlyphRenderInfo ri = {0};
-    pixel *canvas = rendering_in_smaller_area && canvas_width != scaled_canvas_width ? scratch : fg->canvas.buf;
     if (is_only_filled_boxes) { // special case rendering of █ for tests
         render_filled_sprite(canvas, num_glyphs, scaled_metrics, num_scaled_cells);
         ri.canvas_width = canvas_width;
@@ -1852,17 +1864,15 @@ render_group(
     }
     // printf("num_cells: %u num_scaled_cells: %u num_glyphs: %u scale: %f unscaled: %ux%u scaled: %ux%u rendered_width: %d\n", num_cells, num_scaled_cells,
     // num_glyphs, scale, unscaled_metrics.cell_width, unscaled_metrics.cell_height, scaled_metrics.cell_width, scaled_metrics.cell_height, ri.rendered_width);
-    if (canvas == scratch) {
-        if (canvas_width != scaled_canvas_width) {
-            unsigned stride = MIN(canvas_width, scaled_canvas_width);
-            for (unsigned y = 0; y < scaled_metrics.cell_height; y++) {
-                pixel *dest_row = fg->canvas.buf + y * canvas_width;
-                memcpy(dest_row, canvas + y * scaled_canvas_width, sizeof(pixel) * stride);
-                if (scaled_canvas_width < canvas_width) memset(dest_row + scaled_canvas_width, 0, sizeof(pixel) * (canvas_width - scaled_canvas_width));
-            }
-            ri.canvas_width = canvas_width;
-            scaled_canvas_width = canvas_width;
-        } else memcpy(fg->canvas.buf, canvas, sizeof(pixel) * canvas_width * scaled_metrics.cell_height);
+    if (scratch_offset) {
+        unsigned stride = MIN(canvas_width, scaled_canvas_width);
+        for (unsigned y = 0; y < scaled_metrics.cell_height; y++) {
+            pixel *dest_row = fg->canvas.buf + y * canvas_width;
+            memcpy(dest_row, canvas + y * scaled_canvas_width, sizeof(pixel) * stride);
+            if (scaled_canvas_width < canvas_width) memset(dest_row + scaled_canvas_width, 0, sizeof(pixel) * (canvas_width - scaled_canvas_width));
+        }
+        ri.canvas_width = canvas_width;
+        scaled_canvas_width = canvas_width;
         canvas = fg->canvas.buf;
     }
     const bool subscaled = rf.subscale_n && rf.subscale_d;
