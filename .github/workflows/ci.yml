@@ -57,7 +57,7 @@ jobs:
               python-version: ${{ matrix.pyver }}
 
           - name: Install Go
-            uses: actions/setup-go@v7.0.0
+            uses: actions/setup-go@v7.1.0
             with:
               go-version-file: go.mod
 
@@ -91,7 +91,7 @@ jobs:
               python-version: "3.14"
 
           - name: Install Go
-            uses: actions/setup-go@v7.0.0
+            uses: actions/setup-go@v7.1.0
             with:
               go-version-file: go.mod
               cache: false
@@ -144,7 +144,7 @@ jobs:
               persist-credentials: false
 
           - name: Install Go
-            uses: actions/setup-go@v7.0.0
+            uses: actions/setup-go@v7.1.0
             with:
               go-version-file: go.mod
 
@@ -170,7 +170,7 @@ jobs:
               python-version: "3.14"
 
           - name: Install Go
-            uses: actions/setup-go@v7.0.0
+            uses: actions/setup-go@v7.1.0
             with:
               go-version-file: go.mod
 
@@ -197,7 +197,7 @@ jobs:
             run: sudo apt-get update && sudo apt-get install -y curl xz-utils build-essential git pkg-config libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev libxkbcommon-x11-dev libfontconfig-dev libx11-xcb-dev libdbus-1-dev libfribidi-dev
 
           - name: Install Go
-            uses: actions/setup-go@v7.0.0
+            uses: actions/setup-go@v7.1.0
             with:
               go-version-file: go.mod
 
