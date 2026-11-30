@@ -291,7 +291,7 @@ pending_action_for_selector(SEL sel) {
         set_cocoa_pending_action(which, NULL); \
     }
 
-static Screen*
+static Screen *
 active_screen(void) {
     OSWindow *osw = current_os_window();
     if (!osw || osw->active_tab >= osw->num_tabs) return NULL;
