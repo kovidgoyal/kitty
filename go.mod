@@ -7,14 +7,14 @@ toolchain go1.27.4
 require (
 	github.com/ALTree/bigfloat v0.3.0
 	github.com/alecthomas/chroma/v2 v2.27.0
-	github.com/bmatcuk/doublestar/v4 v4.10.4
-	github.com/dlclark/regexp2/v2 v2.13.0
+	github.com/bmatcuk/doublestar/v4 v4.10.7
+	github.com/dlclark/regexp2/v2 v2.13.2
 	github.com/ebitengine/purego v0.11.3
 	github.com/emmansun/base64 v0.11.0
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
 	github.com/hako/durafmt v0.0.0-20210608085754-5c1018a4e16b
-	github.com/klauspost/compress v1.20.4
+	github.com/klauspost/compress v1.20.5
 	github.com/kovidgoyal/dbus v0.0.0-20250519011319-e811c41c0bc1
 	github.com/kovidgoyal/go-parallel v1.1.1
 	github.com/kovidgoyal/go-shm/v2 v2.0.1
