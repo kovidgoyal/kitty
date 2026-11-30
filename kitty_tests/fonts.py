@@ -22,6 +22,7 @@ from kitty.fast_data_types import (
     sprite_idx_to_pos,
     sprite_map_set_layout,
     sprite_map_set_limits,
+    test_canvas_size,
     test_render_line,
     test_shape,
     test_sprite_position_increment,
@@ -1442,6 +1443,12 @@ class LargeFontRendering(FontBaseTest):
         parse_bytes(s, f'\x1b]66;n=2:d=15;{"=" * n}\x07'.encode())
         line = s.line(0)
         test_render_line(line)
+        # The glyphs are rendered into scratch after the image of the group, which is
+        # at least as large as the unscaled cells, so the canvas must have grown to
+        # hold both. It must not get the much larger slack of the cell based estimate.
+        image_size = 4 * n * self.cell_width * self.cell_height
+        self.assertGreater(test_canvas_size(), image_size)
+        self.assertLess(test_canvas_size(), 3 * image_size)
         sprites = (self.sprites[sprite_idx_to_pos(line.sprite_at(x), setup_for_testing.xnum, setup_for_testing.ynum)] for x in range(n))
         self.assertTrue(any(any(sprite) for sprite in sprites), 'the group was not rendered')
 

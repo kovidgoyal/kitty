@@ -1126,6 +1126,9 @@ def test_shape(line: Line, path: Optional[str] = None, index: int = 0, rtl: bool
 def test_render_line(line: Line, levels: Optional[bytes] = None) -> None:
     pass
 
+def test_canvas_size() -> int:
+    pass
+
 def sprite_map_set_limits(w: int, h: int) -> None:
     pass
 
