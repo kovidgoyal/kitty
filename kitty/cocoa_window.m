@@ -291,6 +291,15 @@ pending_action_for_selector(SEL sel) {
         set_cocoa_pending_action(which, NULL); \
     }
 
+static Screen*
+active_screen(void) {
+    OSWindow *osw = current_os_window();
+    if (!osw || osw->active_tab >= osw->num_tabs) return NULL;
+    Tab *tab = osw->tabs + osw->active_tab;
+    if (tab->active_window >= tab->num_windows) return NULL;
+    return tab->windows[tab->active_window].render_data.screen;
+}
+
 @implementation GlobalMenuTarget
 
 - (void)user_menu_action:(id)sender {
@@ -327,26 +336,13 @@ GLOBAL_MENU_PENDING_ACTIONS(PENDING)
     } else if (item.action == @selector(paste_from_clipboard:)) {
         if (![NSApp keyWindow]) return NO;
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
-        OSWindow *osw = current_os_window();
-        if (osw && osw->num_tabs > osw->active_tab) {
-            Tab *tab = osw->tabs + osw->active_tab;
-            if (tab->num_windows > tab->active_window) {
-                Screen *screen = tab->windows[tab->active_window].render_data.screen;
-                if (screen && screen->modes.mPASTE_EVENTS) return [pb types].count > 0;
-            }
-        }
+        Screen *screen = active_screen();
+        if (screen && screen->modes.mPASTE_EVENTS) return [pb types].count > 0;
         if (![pb stringForType:NSPasteboardTypeString]) return NO;
     } else if (item.action == @selector(copy_or_noop:)) {
         if (![NSApp keyWindow]) return NO;
-        OSWindow *osw = current_os_window();
-        if (osw && osw->num_tabs > osw->active_tab) {
-            Tab *tab = osw->tabs + osw->active_tab;
-            if (tab->num_windows > tab->active_window) {
-                Screen *screen = tab->windows[tab->active_window].render_data.screen;
-                if (screen && screen_has_selection(screen)) return YES;
-            }
-        }
-        return NO;
+        Screen *screen = active_screen();
+        return screen && screen_has_selection(screen);
     }
     return YES;
 }
