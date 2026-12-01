@@ -310,6 +310,9 @@ Detailed list of changes
   block or powerline character, that are in reverse video, that have the same
   background color as the tab bar or that use its default colors
 
+- Fix the cursor ending up below its line after a resize when the re-wrapped
+  lines below it overflow into the scrollback (:iss:`10981`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
