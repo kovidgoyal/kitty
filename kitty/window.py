@@ -2876,8 +2876,6 @@ class Window:
                 ans.append(f'--watcher={wr}')
             if self.creation_spec.hold:
                 ans.append('--hold')
-            if self.creation_spec.hold_after_ssh:
-                ans.append('--hold-after-ssh')
         ans.extend(f'--var={k}={v}' for k, v in self.user_vars.items())
         ans.extend(self.padding.as_launch_args())
         ans.extend(self.margin.as_launch_args('margin'))
