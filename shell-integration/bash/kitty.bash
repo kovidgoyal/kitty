@@ -175,16 +175,25 @@ _ksi_main() {
     _ksi_last_newline_is_top_level() {
         # Succeeds if the last newline in $1 is not inside a $(), `` or ${}
         # construct, so that inserting marks after it cannot change how the
-        # prompt is expanded. Requires extglob. Any unmatched closer after the
-        # last newline means it is inside such a construct. This errs on the
-        # side of returning false, for example for case statements.
-        builtin local s="${1##*@('\n'|$'\n')}" b
+        # prompt is expanded. Requires extglob. An unmatched closer in the
+        # suffix may close a construct started before the newline. Err on the
+        # side of returning false for ambiguous shell syntax such as case arms.
+        # Plain text before the newline cannot have started a substitution.
+        [[ "${1%@('\n'|$'\n')*}" == *[\$\`\\]* ]] || builtin return 0
+        builtin local s="${1##*@('\n'|$'\n')}" b prev=''
         s="${s//\\?/}"
         b="${s//[^\`]/}"
         (( ${#b} % 2 == 0 )) || builtin return 1
-        s="${s//[^(){\}]/}"
-        while [[ "$s" == *@('()'|'{}')* ]]; do s="${s//'()'/}"; s="${s//'{}'/}"; done
-        [[ "$s" != *[\)\}]* ]]
+        s="${s//[^(){\}\'\"\`]/}"
+        # A quoted opener cannot balance a closer outside its quotes. Keep
+        # unmatched closers even between quotes, since a quote can start
+        # before the newline. Backticks are literal inside single quotes.
+        while [[ "$s" != "$prev" ]]; do
+            prev="$s"
+            s="${s//@('()'|'{}'|'``')/}"
+            s="${s//\'*([\(\{\`])\'/}"; s="${s//\"*([\(\{])\"/}"
+        done
+        [[ "$s" != *[\)\}\`]* ]]
     }
 
     _ksi_prompt_command() {
