@@ -424,6 +424,7 @@ class PTY:
         self.write_buf = b''
         self.child_pid = 0
         self.child_waited_for = False
+        self.child_exit_status = None
         self.cell_width = cell_width
         self.cell_height = cell_height
         if argv is None:
@@ -580,15 +581,23 @@ class PTY:
                 msg += '. '
             raise TimeoutError(f'Timed out after {timeout} seconds: {msg}{self.screen_contents_for_error()}')
 
-    def wait_till_child_exits(self, timeout=30 if BaseTest.is_ci else 10, require_exit_code=None):
-        end_time = time.monotonic() + timeout
-        while time.monotonic() <= end_time:
+    def reap_child(self):
+        '''Reap the child if it has exited, without blocking. Returns the wait
+        status of the child or None if it is still running.'''
+        if self.child_exit_status is None and not self.child_waited_for:
             si_pid, status = os.waitpid(self.child_pid, os.WNOHANG)
             if si_pid == self.child_pid:
                 # The child has been reaped, calling waitpid() on it again
-                # would fail with ECHILD, so handle every kind of termination
-                # here, not just a normal exit.
+                # would fail with ECHILD, so remember its status.
                 self.child_waited_for = True
+                self.child_exit_status = status
+        return self.child_exit_status
+
+    def wait_till_child_exits(self, timeout=30 if BaseTest.is_ci else 10, require_exit_code=None):
+        end_time = time.monotonic() + timeout
+        while time.monotonic() <= end_time:
+            status = self.reap_child()
+            if status is not None:
                 with suppress(OSError):
                     while self.process_input_from_child(timeout=0):
                         pass
@@ -598,7 +607,8 @@ class PTY:
                         signame = signal.Signals(sig).name
                     except ValueError:
                         signame = str(sig)
-                    raise AssertionError(f'Child was killed by signal: {signame}. {self.screen_contents_for_error()}')
+                    raise AssertionError(
+                        f'Child was killed by signal: {signame} after sending {len(self.received_bytes)} bytes. {self.screen_contents_for_error()}')
                 ec = os.waitstatus_to_exitcode(status)
                 if require_exit_code is not None and ec != require_exit_code:
                     raise AssertionError(f'Child exited with exit status: {status} code: {ec} != {require_exit_code}. {self.screen_contents_for_error()}')
