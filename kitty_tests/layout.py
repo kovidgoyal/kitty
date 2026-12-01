@@ -12,7 +12,7 @@ from kitty.layout.base import DragOverlayMode, blank_rects_for_window, layout_di
 from kitty.layout.interface import Fat, Grid, Horizontal, Splits, Stack, Tall, Vertical
 from kitty.layout.splits import Pair, SplitsLayoutOpts
 from kitty.rc.set_spacing import parse_spacing_settings
-from kitty.types import DockSpec, WindowGeometry
+from kitty.types import DockSpec, OverlayType, WindowGeometry
 from kitty.window import DeferredWatcherCalls, EdgeWidths, GlobalWatchers, Watchers
 from kitty.window_list import WindowList, reset_group_id_counter
 
@@ -23,6 +23,7 @@ class Window:
     show_title_bar = False
     is_modal_popup = False
     border_flash_on = False
+    overlay_type = OverlayType.transient
 
     def __init__(self, win_id, overlay_for=None, overlay_window_id=None):
         self.id = win_id
@@ -77,6 +78,9 @@ def create_layout(cls, opts=None, border_width=2):
 class Tab:
     def active_window_changed(self):
         self.current_layout.update_visibility(self.windows)
+
+    def title_window_changed(self):
+        pass
 
 
 def create_windows(layout, num=5, window_class=Window):

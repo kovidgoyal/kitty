@@ -2535,12 +2535,14 @@ use :code:`{sup.index}`. All data available is:
 :code:`secure_input_symbol`
     A key symbol when secure input is enabled on macOS and the tab is the active tab, empty otherwise.
 :code:`tab.active_wd`
-    The working directory of the currently active window in the tab
-    (expensive, requires syscall). Use :code:`tab.active_oldest_wd` to get
+    The working directory of the currently active window in the tab, or of
+    the window whose title is used, when that is a different window, see
+    :ref:`floats` (expensive, requires syscall). Use :code:`tab.active_oldest_wd` to get
     the directory of the oldest foreground process rather than the newest.
 :code:`tab.active_exe`
     The name of the executable running in the foreground of the currently
-    active window in the tab (expensive, requires syscall). Use
+    active window in the tab, or of the window whose title is used, see
+    :code:`tab.active_wd` (expensive, requires syscall). Use
     :code:`tab.active_oldest_exe` for the oldest foreground process.
 :code:`max_title_length`
     The maximum title length available.

@@ -582,8 +582,8 @@ class PTY:
             raise TimeoutError(f'Timed out after {timeout} seconds: {msg}{self.screen_contents_for_error()}')
 
     def reap_child(self):
-        '''Reap the child if it has exited, without blocking. Returns the wait
-        status of the child or None if it is still running.'''
+        """Reap the child if it has exited, without blocking. Returns the wait
+        status of the child or None if it is still running."""
         if self.child_exit_status is None and not self.child_waited_for:
             si_pid, status = os.waitpid(self.child_pid, os.WNOHANG)
             if si_pid == self.child_pid:
@@ -608,7 +608,8 @@ class PTY:
                     except ValueError:
                         signame = str(sig)
                     raise AssertionError(
-                        f'Child was killed by signal: {signame} after sending {len(self.received_bytes)} bytes. {self.screen_contents_for_error()}')
+                        f'Child was killed by signal: {signame} after sending {len(self.received_bytes)} bytes. {self.screen_contents_for_error()}'
+                    )
                 ec = os.waitstatus_to_exitcode(status)
                 if require_exit_code is not None and ec != require_exit_code:
                     raise AssertionError(f'Child exited with exit status: {status} code: {ec} != {require_exit_code}. {self.screen_contents_for_error()}')

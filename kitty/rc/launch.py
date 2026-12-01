@@ -6,12 +6,23 @@ import os
 from typing import TYPE_CHECKING
 
 from kitty.cli_stub import LaunchCLIOptions
+from kitty.launch import float_launch_types, launch_types, parse_launch_args
 from kitty.launch import launch as do_launch
-from kitty.launch import launch_types, parse_launch_args
 from kitty.launch import options_spec as launch_options_spec
-from kitty.types import AsyncResponse
+from kitty.types import AsyncResponse, parse_float_spec
 
-from .base import MATCH_TAB_OPTION, ArgsType, Boss, PayloadGetType, PayloadType, RCOptions, RemoteCommand, ResponseType, Window
+from .base import (
+    MATCH_TAB_OPTION,
+    ArgsType,
+    Boss,
+    PayloadGetType,
+    PayloadType,
+    RCOptions,
+    RemoteCommand,
+    RemoteControlErrorWithoutTraceback,
+    ResponseType,
+    Window,
+)
 
 if TYPE_CHECKING:
     from kitty.cli_stub import LaunchRCOptions as CLIOptions
@@ -140,6 +151,12 @@ instead of the active tab
                     base_env[k] = v
             elif isinstance(ceval, bool):
                 opts.copy_env = ceval
+        if opts.type in float_launch_types:
+            try:
+                parse_float_spec(*opts.float_spec)
+            except ValueError as e:
+                # Report invalid settings without a traceback, as for set-float-spec
+                raise RemoteControlErrorWithoutTraceback(str(e)) from e
         target_tab = None
         tabs = self.tabs_for_match_payload(boss, window, payload_get)
         if tabs and tabs[0]:

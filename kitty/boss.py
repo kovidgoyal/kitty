@@ -3252,7 +3252,13 @@ class Boss:
         if r.data.is_float:
             if (wid := r.data.horizontal_id) is not None:
                 if r.data.float_edges:
-                    tab.drag_float(wid, r.data.float_edges, r.data.float_start, int((x - r.initial_x) / r.cell_width), int((y - r.initial_y) / r.cell_height))
+                    # Resizing makes the placement absolute, so it starts only once the size actually changes, so
+                    # that pressing on the border, or dragging it along itself or out of the area, leaves a relative
+                    # placement unchanged. Once started, coming back to the start restores the original size.
+                    dx, dy = int((x - r.initial_x) / r.cell_width), int((y - r.initial_y) / r.cell_height)
+                    started = r.float_move_started
+                    if tab.drag_float(wid, r.data.float_edges, r.data.float_start, dx, dy, only_if_changed=not started) and not started:
+                        self.drag_resize_of_window = r._replace(float_move_started=True)
                 else:
                     # Moving follows the pointer to the pixel, the position is kept as a fractional number of cells when the drag ends.
                     # It starts only once the pointer has moved more than the drag threshold, so that clicks and double

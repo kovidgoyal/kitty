@@ -1032,17 +1032,29 @@ class TestFloats(BaseTest):
 
     def make_float_tab(self, num_windows=1):
         class FakeTab(SimpleNamespace):
+            title_window = RealTab.title_window
+            active_window_for_cwd = RealTab.active_window_for_cwd
+            get_cwd_of_active_window = RealTab.get_cwd_of_active_window
+            get_exe_of_active_window = RealTab.get_exe_of_active_window
+
             def __iter__(self):
                 return iter(self.windows)
 
+            @property
+            def active_window(self):
+                return self.windows.active_window
+
         q = make_layout(Tall)
         windows = make_windows(q, num_windows)
-        tab = FakeTab(os_window_id=1, id=2, windows=windows, current_layout=q, update_floating_windows=Mock(), relayout_borders=Mock())
+        tab = FakeTab(os_window_id=1, id=2, windows=windows, current_layout=q, update_floating_windows=Mock(), relayout_borders=Mock(), title_changed=Mock())
         tab.relayout = lambda: q(windows)
         for name in (
             'set_active_window',
+            'sync_active_window',
+            'title_window_changed',
             'raise_float',
             'float_box',
+            'clamped_float_box',
             'set_float_box',
             'resize_float',
             'drag_float',
@@ -1211,6 +1223,38 @@ class TestFloats(BaseTest):
         windows.remove_window(popup)
         tab.set_active_window(second)
         self.assertIs(windows.active_window, second)
+        # A modal popup does not supply the title of the tab, its owner does, other floats do
+        popup = add_popup(14, windows.group_for_window(second))
+        self.assertIs(windows.active_window, popup)
+        self.assertIs(tab.title_window, second)
+        # New windows copy the working directory, etc. from the owner of a modal popup,
+        # and the tab bar shows its working directory and program, matching the title
+        self.assertIs(tab.active_window_for_cwd, second)
+        with (
+            patch.object(CountingWindow, 'get_cwd_of_child', lambda self, oldest=False: f'/cwd{self.id}', create=True),
+            patch.object(CountingWindow, 'get_exe_of_child', lambda self, oldest=False: f'exe{self.id}', create=True),
+        ):
+            self.ae((tab.get_cwd_of_active_window(), tab.get_exe_of_active_window()), (f'/cwd{second.id}', f'exe{second.id}'))
+        # An overlay over the owner of a popup supplies the title, the tab is told without the focus changing
+        overlay = CountingWindow(15)
+        overlay.tabref = lambda: tab
+        notified = Mock()
+        with patch.object(windows, 'tabref', return_value=notified):
+            q.add_window(windows, overlay, overlay_for=second.id)
+        notified.title_window_changed.assert_called_once_with()
+        notified.active_window_changed.assert_not_called()
+        self.assertIs(windows.active_window, popup)
+        self.assertIs(tab.title_window, overlay)
+        # and it tells the C code, which window has the focus and which supplies the title
+        with patch('kitty.tabs.set_active_window') as saw:
+            tab.title_window_changed()
+        saw.assert_called_once_with(1, 2, popup.id, overlay.id)
+        windows.remove_window(overlay)
+        windows.remove_window(popup)
+        tab.set_active_window(other_float)
+        self.assertIs(tab.title_window, other_float)
+        # Other floats are used like other windows
+        self.assertIs(tab.active_window_for_cwd, other_float)
         # The border of a popup is drawn in the bell color while it flashes
         popup = add_popup(13)
         popup.os_window_id, popup.needs_attention = 1, False
@@ -1336,7 +1380,9 @@ class TestFloats(BaseTest):
         switch_to(t2)
         self.assertIs(t2.windows.modal_window, f)
         self.assertIs(t2.active_window, f)
-        c_calls['set_active_window'].assert_called_with(1, 102, 10)
+        # The modal popup has the focus, but the title is that of the active window of the tab
+        c_calls['set_active_window'].assert_called_with(1, 102, 10, 3)
+        self.assertIs(t2.title_window, t2.windows.id_map[3])
         t2.windows.set_active_window_group_for(3)
         self.assertIs(t2.active_window, f)
         switch_to(t1)
@@ -1490,6 +1536,51 @@ class TestFloats(BaseTest):
         self.ae(region_of(f)[:2], (left + 10, top))
         update(101, 102)
         self.ae(region_of(f)[:2], (left + 1, top + 2))
+
+    def test_float_border_press_keeps_relative_placement(self):
+        from kitty.boss import Boss
+        from kitty.fast_data_types import BOTTOM_EDGE, RIGHT_EDGE
+        from kitty.types import WindowResizeDrag, WindowResizeDragData
+
+        tab, q, windows = self.make_float_tab()
+        boss = SimpleNamespace(tab_for_id=lambda tab_id: tab)
+        update = Boss.drag_resize_update.__get__(boss)
+
+        def start_drag(f, edges):
+            fg = windows.group_for_window(f)
+            spec, start = fg.floating, tab.float_box(fg)
+            boss.drag_resize_of_window = WindowResizeDrag(
+                is_active=True,
+                initial_x=100,
+                initial_y=100,
+                cell_width=CELL_WIDTH,
+                cell_height=CELL_HEIGHT,
+                data=WindowResizeDragData(horizontal_id=f.id, vertical_id=f.id, is_float=True, float_edges=edges, float_start=start),
+            )
+            return fg, spec, start
+
+        # Dragging an edge out of the area does not change the size, so the placement stays relative
+        edge = self.add_tab_float(tab, 11, 'size=50%x50% anchor=bottom')
+        fg, spec, start = start_drag(edge, BOTTOM_EDGE)
+        update(100, 100 + 3 * CELL_HEIGHT)
+        self.ae(fg.floating, spec)
+        self.assertFalse(boss.drag_resize_of_window.float_move_started)
+
+        f = self.add_tab_float(tab, 10, 'size=50%x50%')
+        fg, spec, start = start_drag(f, RIGHT_EDGE)
+        # Pressing on the border, with less than a cell of jitter, leaves the placement relative
+        update(100, 100)
+        update(101 + CELL_WIDTH // 2, 99)
+        self.ae(fg.floating, spec)
+        # as does moving along the axis that the edge being dragged does not resize
+        update(100, 100 + 3 * CELL_HEIGHT)
+        self.ae(fg.floating, spec)
+        # Resizing by a cell makes it absolute, coming back restores the original size
+        update(100 + CELL_WIDTH, 100)
+        self.ae(tab.float_box(fg)[2], start[2] + 1)
+        update(100, 100)
+        self.ae(tab.float_box(fg), start)
+        self.assertFalse(fg.floating.width_is_percent)
 
     def test_move_float_by_pixels(self):
         tab, q, windows = self.make_float_tab()
@@ -1766,6 +1857,15 @@ class TestFloats(BaseTest):
                 run(bad, m)
         self.assertTrue(tab.set_float_spec(m, parse_float_spec('size=12x5')))
         self.ae(mg.floating, parse_float_spec('size=12x5 modal=yes'))
+
+    def test_launch_with_invalid_float_spec(self):
+        from kitty.rc.base import PayloadGetter, RemoteControlErrorWithoutTraceback
+        from kitty.rc.launch import launch
+
+        payload = PayloadGetter(launch, {'type': 'float-tab', 'float_spec': ['size=bad']})
+        with patch('kitty.rc.launch.do_launch') as do_launch, self.assertRaises(RemoteControlErrorWithoutTraceback):
+            launch.response_from_kitty(cast('Boss', None), None, payload)
+        do_launch.assert_not_called()
 
     def test_float_match_states(self):
         tab, q, windows = self.make_float_tab()

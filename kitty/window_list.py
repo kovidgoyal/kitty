@@ -465,6 +465,21 @@ class WindowList:
         if tab is not None:
             tab.active_window_changed()
 
+    def notify_on_change(self, old_active_window: WindowType | None, old_active_main_window: WindowType | None) -> bool:
+        """
+        Notify the tab if the active window changed or, when a dock or float has
+        the focus, if the active window of the active normal group changed, as
+        that can be the window that supplies the title of the tab, see Tab.title_window.
+        Returns True if the active window changed.
+        """
+        new_active_window = self.active_window
+        if new_active_window is not old_active_window:
+            self.notify_on_active_window_change(old_active_window, new_active_window)
+            return True
+        if self.active_main_window is not old_active_main_window and (tab := self.tabref()) is not None:
+            tab.title_window_changed()
+        return False
+
     def _push_to_history(self, g: WindowGroup | None) -> None:
         if g is not None:
             with suppress(ValueError):
@@ -838,14 +853,10 @@ class WindowList:
         g = self.group_for_window(window)
         if g is None:
             return False
-        before = self.active_window
+        before, before_main = self.active_window, self.active_main_window
         if not g.move_window_to_top_of_group(window):
             return False
-        after = self.active_window
-        changed = before is not after
-        if changed:
-            self.notify_on_active_window_change(before, after)
-        return changed
+        return self.notify_on_change(before, before_main)
 
     def windows_in_group_of(self, x: WindowOrId) -> Iterator[WindowType]:
         g = self.group_for_window(x)
@@ -985,13 +996,11 @@ class WindowList:
             else:
                 self.groups.append(target_group)
 
-        old_active_window = self.active_window
+        old_active_window, old_active_main_window = self.active_window, self.active_main_window
         target_group.add_window(window, head_of_group=head_of_group)
         if make_active:
             self._set_active_group(target_group, notify=False)
-        new_active_window = self.active_window
-        if new_active_window is not old_active_window:
-            self.notify_on_active_window_change(old_active_window, new_active_window)
+        self.notify_on_change(old_active_window, old_active_main_window)
         return target_group
 
     def remove_window(self, x: WindowOrId) -> None:

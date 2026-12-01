@@ -614,8 +614,11 @@ class TestFileTransmission(BaseTest):
                         pty.process_input_from_child(timeout=0.02)
                 status = pty.child_exit_status
                 if (
-                    attempt < max_attempts - 1 and status is not None and not pty.received_bytes and
-                    os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL
+                    attempt < max_attempts - 1
+                    and status is not None
+                    and not pty.received_bytes
+                    and os.WIFSIGNALED(status)
+                    and os.WTERMSIG(status) == signal.SIGKILL
                 ):
                     pty.__exit__()
                     print(f'\nkitten was killed by SIGKILL at startup, retrying (attempt {attempt + 2} of {max_attempts})', file=sys.stderr)

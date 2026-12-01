@@ -757,9 +757,20 @@ class Tab:  # {{{
             t.active_session_name,
         )
 
-    def active_window_changed(self) -> None:
+    def sync_active_window(self) -> None:
+        "Tell the C code which window is active and which one supplies the title of the tab and OS window"
         w = self.active_window
-        set_active_window(self.os_window_id, self.id, 0 if w is None else w.id)
+        tw = self.title_window
+        set_active_window(self.os_window_id, self.id, 0 if w is None else w.id, 0 if tw is None or tw is w else tw.id)
+
+    def title_window_changed(self) -> None:
+        "Called when the window that supplies the title may have changed without the active window changing"
+        self.sync_active_window()
+        if (tw := self.title_window) is not None:
+            self.title_changed(tw)
+
+    def active_window_changed(self) -> None:
+        self.sync_active_window()
         # Focusing a floating window raises it
         self.update_floating_windows()
         self.mark_tab_bar_dirty()
@@ -782,11 +793,36 @@ class Tab:  # {{{
 
     @property
     def active_window_for_cwd(self) -> Window | None:
+        """
+        The window new windows copy the working directory, environment, colors,
+        etc. from. This is the main window of the active group, ignoring any
+        overlays over it. Similarly, modal popups are ignored, as they ask
+        something about the window below them, so for them, it is the main window
+        of the active normal group, which is the owner of a popup floating over a
+        window. Other floating windows count, they are used like other windows.
+        """
+        w = self.active_window
+        if w is not None and w.is_modal_popup and (g := self.windows.active_main_group) is not None:
+            return self.windows.id_map.get(g.main_window_id) or self.windows.active_group_main
         return self.windows.active_group_main
 
     @property
-    def title(self) -> str:
+    def title_window(self) -> Window | None:
+        """
+        The window whose title is the title of this tab and its OS window. This
+        is the active window, unless it is a modal popup or in an OS window dock
+        or float, which do not belong to the tab, in which case it is the active
+        window of the active normal group. That is the owner of a popup floating
+        over a window, otherwise the normal window that had the focus last.
+        """
         w = self.active_window
+        if w is not None and (w.is_modal_popup or self.windows.is_in_os_window_scope(w)):
+            return self.windows.active_main_window or w
+        return w
+
+    @property
+    def title(self) -> str:
+        w = self.title_window
         return w.title if w else appname
 
     @property
@@ -794,11 +830,13 @@ class Tab:  # {{{
         return self.name or self.title
 
     def get_cwd_of_active_window(self, oldest: bool = False) -> str | None:
-        w = self.active_window
+        "The working directory of the window that supplies the title, so that it matches the title in the tab bar"
+        w = self.title_window
         return w.get_cwd_of_child(oldest) if w else None
 
     def get_exe_of_active_window(self, oldest: bool = False) -> str | None:
-        w = self.active_window
+        "The program running in the window that supplies the title, so that it matches the title in the tab bar"
+        w = self.title_window
         return w.get_exe_of_child(oldest) if w else None
 
     def set_title(self, title: str) -> None:
@@ -820,7 +858,7 @@ class Tab:  # {{{
 
     def title_changed(self, window: Window) -> None:
         self.update_window_title_bars()
-        if window is self.active_window:
+        if window is self.title_window:
             tm = self.tab_manager_ref()
             if tm is not None:
                 tm.title_changed(self)
@@ -1008,6 +1046,21 @@ class Tab:  # {{{
         title_bar = 1 if group.floating.title_bar and geom.ynum > 1 else 0
         return x, y, geom.xnum, geom.ynum - title_bar
 
+    def clamped_float_box(self, group: WindowGroup, x: float, y: float, width: int, height: int) -> tuple[float, float, int, int] | None:
+        "The specified box of a floating group, as for set_float_box(), limited to the area it floats over. None if it has no area."
+        if (spec := group.floating) is None or (area := group.float_area) is None:
+            return None
+        cw, ch = cell_size_for_window(self.os_window_id)
+        if cw < 1 or ch < 1:
+            return None
+        xdec = group.decoration('left') + group.decoration('right')
+        ydec = group.decoration('top') + group.decoration('bottom') + (ch if spec.title_bar else 0)
+        width = max(1, min(width, (area.width - xdec) // cw))
+        height = max(1, min(height, (area.height - ydec) // ch))
+        x = float_offset(max(0, min(x, (area.width - width * cw - xdec) / cw)))
+        y = float_offset(max(0, min(y, (area.height - height * ch - ydec) / ch)))
+        return x, y, width, height
+
     def set_float_box(self, group: WindowGroup, x: float, y: float, width: int, height: int) -> bool:
         """
         Place a floating group at the specified position, relative to the
@@ -1015,17 +1068,9 @@ class Tab:  # {{{
         keeping it inside that area. Its placement becomes absolute, anchored at
         the top left corner of the area. Returns True if anything changed.
         """
-        if (spec := group.floating) is None or (area := group.float_area) is None:
+        if (spec := group.floating) is None or (box := self.clamped_float_box(group, x, y, width, height)) is None:
             return False
-        cw, ch = cell_size_for_window(self.os_window_id)
-        if cw < 1 or ch < 1:
-            return False
-        xdec = group.decoration('left') + group.decoration('right')
-        ydec = group.decoration('top') + group.decoration('bottom') + (ch if spec.title_bar else 0)
-        width = max(1, min(width, (area.width - xdec) // cw))
-        height = max(1, min(height, (area.height - ydec) // ch))
-        x = float_offset(max(0, min(x, (area.width - width * cw - xdec) / cw)))
-        y = float_offset(max(0, min(y, (area.height - height * ch - ydec) / ch)))
+        x, y, width, height = box
         new_spec = spec._replace(anchor='top-left', width=width, width_is_percent=False, height=height, height_is_percent=False, x_offset=x, y_offset=y)
         if new_spec == spec:
             return False
@@ -1052,17 +1097,19 @@ class Tab:  # {{{
         self.relayout()
         return None
 
-    def drag_float(self, window_id: int, edges: int, start: tuple[float, float, int, int], dx: int, dy: int) -> None:
+    def drag_float(self, window_id: int, edges: int, start: tuple[float, float, int, int], dx: int, dy: int, only_if_changed: bool = False) -> bool:
         """
         Move a floating window, when edges is zero, or resize it by moving the
         specified edges, by the specified number of cells from where it was when
-        the drag started.
+        the drag started. When only_if_changed is True, nothing is done if the
+        box of the window would be the same as at the start, as that would still
+        make its placement absolute. Returns True if the box was set.
         """
         if (group := self.windows.float_for_window_id(window_id)) is None or group.floating is None or (area := group.float_area) is None:
-            return
+            return False
         cw, ch = cell_size_for_window(self.os_window_id)
         if cw < 1 or ch < 1:
-            return
+            return False
         xdec = group.decoration('left') + group.decoration('right')
         ydec = group.decoration('top') + group.decoration('bottom') + (ch if group.floating.title_bar else 0)
         x, y, width, height = start
@@ -1085,7 +1132,10 @@ class Tab:  # {{{
                     y, height = 0, int(height + y)
             elif edges & BOTTOM_EDGE:
                 height = min(height + dy, int((area.height - ydec - y * ch) // ch))
+        if only_if_changed and self.clamped_float_box(group, x, y, width, height) == self.clamped_float_box(group, *start):
+            return False
         self.set_float_box(group, x, y, width, height)
+        return True
 
     def move_float_by_pixels(self, window_id: int, start: tuple[float, float, int, int], dx: int, dy: int) -> None:
         """
@@ -1516,10 +1566,10 @@ class Tab:  # {{{
         # equalize_on_close rebalances the pruned tree, requiring a second relayout
         if self.current_layout.on_window_removed(self.windows):
             self.relayout()
-        active_window = self.active_window
-        if active_window:
-            self.title_changed(active_window)
-        set_active_window(self.os_window_id, self.id, active_window.id if active_window else 0)
+        # The C code must know the new title window before the OS window title is updated
+        self.sync_active_window()
+        if (tw := self.title_window) is not None:
+            self.title_changed(tw)
 
     def detach_window(self, window: Window) -> DetachedGroup:
         """
@@ -2199,8 +2249,7 @@ class TabManager:  # {{{
                     detach_window(self.os_window_id, host.id, w.id)
                     attach_window(self.os_window_id, tab.id, w.id)
             if moved:
-                aw = host.active_window
-                set_active_window(self.os_window_id, host.id, aw.id if aw else 0)
+                host.sync_active_window()
         elif self._os_window_docks_parked:
             moved = [w for g in chain(self.os_window_docks, self.os_window_floats) for w in g]
             for w in moved:
@@ -2211,8 +2260,8 @@ class TabManager:  # {{{
             w.change_tab(tab)
         tab.windows.adopt_os_window_docks()
         # A modal OS window float keeps the focus in every tab it is shown in
-        if tab.windows.focus_modal_group(notify=False) and (aw := tab.active_window) is not None:
-            set_active_window(self.os_window_id, tab.id, aw.id)
+        if tab.windows.focus_modal_group(notify=False) and tab.active_window is not None:
+            tab.sync_active_window()
         if moved:
             # The space for the docks is reserved in every tab, so the other
             # windows in tab are not resized, but the docks need to be placed
@@ -2243,6 +2292,8 @@ class TabManager:  # {{{
                 tabs[tab.id] = tab
         for tab in tabs.values():
             tab.windows.focus_modal_group()
+            # The window may already have had the focus, it no longer supplies the title
+            tab.title_window_changed()
             tab.relayout()
 
     def sync_os_window_docks(self) -> None:

@@ -434,7 +434,15 @@ Floating windows can be focused like other windows, by clicking on them, with
 switches the focus between the floating windows and the other windows, unless
 they were created with :code:`focusable=no` in :option:`launch --float-spec`.
 Focusing a floating window, or grabbing it with the mouse, raises it above the
-other floating windows floating over the same thing.
+other floating windows floating over the same thing. As with other windows,
+the title of the focused floating window becomes the title of its tab and OS
+window, except for modal windows and windows floating over or docked to the
+OS window, which leave the title of the tab unchanged. New windows created
+with, for example, :ac:`new_window_with_cwd` or :option:`launch --copy-env`,
+take their working directory, environment, etc. from the focused floating
+window, except when it is a modal window, which asks something about the
+window below it, so they are taken from that window instead, as for overlay
+windows.
 
 Floating windows can be moved by dragging their title bar, see
 :code:`title-bar` in :option:`launch --float-spec`, and resized by dragging

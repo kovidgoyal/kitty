@@ -1133,7 +1133,8 @@ prepare_to_render_os_window(
                 *active_window_id = w->id;
                 if (collect_cursor_info(&WD.screen->cursor_render_info, w, now, os_window)) needs_render = true;
                 WD.screen->cursor_render_info.is_focused = os_window->is_focused;
-                set_os_window_title_from_window(w, os_window);
+                Window *tw = title_window_for_tab(tab);
+                if (tw) set_os_window_title_from_window(tw, os_window);
                 *active_window_bg = window_bg;
                 {
                     // Fire events for shell integration command and alternate screen changes

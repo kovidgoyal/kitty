@@ -677,7 +677,7 @@ class WindowResizeDrag(NamedTuple):
     initial_y: float = 0
     last_step_x: float = 0
     last_step_y: float = 0
-    # Set once the pointer has moved far enough for a floating window being moved to follow it
+    # Set once the pointer has moved far enough for a floating window being moved or resized to follow it
     float_move_started: bool = False
     tab_id: int = 0
     data: WindowResizeDragData = WindowResizeDragData()

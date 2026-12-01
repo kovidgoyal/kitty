@@ -89,11 +89,16 @@ class OSWindowTab:
     drag_resize_target_windows = RealTab.drag_resize_target_windows
     drag_resize_ended = RealTab.drag_resize_ended
     reset_window_sizes = RealTab.reset_window_sizes
+    sync_active_window = RealTab.sync_active_window
+    title_window = RealTab.title_window
 
     def mark_tab_bar_dirty(self):
         pass
 
     def active_window_changed(self):
+        pass
+
+    def title_window_changed(self):
         pass
 
     @property
@@ -535,7 +540,7 @@ class TestDocks(BaseTest):
         self.assertIs(t1.active_window, side)
         switch_to(t2)
         c_calls['move_window_to_tab'].assert_called_once_with(1, 101, 102, 10)
-        c_calls['set_active_window'].assert_called_once_with(1, 101, 2)
+        c_calls['set_active_window'].assert_called_once_with(1, 101, 2, 0)
         self.assertIs(side.tab, t2)
         self.assertNotIn(side, t1.windows)
         self.assertIn(side, t2.windows)

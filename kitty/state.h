@@ -518,6 +518,9 @@ typedef struct Tab {
     // The floating window that is a modal popup, it gets all input to its OS
     // window while this tab is active, see modal_window_id()
     id_type modal_window_id;
+    // The window whose title is the title of the tab and OS window, when it is
+    // not the active window, see title_window_for_tab()
+    id_type title_window_id;
     Window *windows;
     BorderRects border_rects;
     CursorTrail cursor_trail;
@@ -1022,6 +1025,23 @@ modal_window_id(const OSWindow *osw) {
         if (t->windows[i].id == t->modal_window_id) return t->modal_window_id;
     }
     return 0;
+}
+
+// The window whose title is used for the OS window when tab is active, this is
+// the active window, unless Python has set a different one, see Tab.title_window.
+// NULL if there is none or that window is no longer in the tab, in which case
+// the title is left unchanged until Python sets the new one, rather than using
+// the active window, which could be a modal popup.
+static inline Window *
+title_window_for_tab(Tab *t) {
+    if (!t->num_windows) return NULL;
+    if (t->title_window_id) {
+        for (unsigned i = 0; i < t->num_windows; i++) {
+            if (t->windows[i].id == t->title_window_id) return t->windows + i;
+        }
+        return NULL;
+    }
+    return t->active_window < t->num_windows ? t->windows + t->active_window : NULL;
 }
 
 // The modal popup in the OS window that has the focus, zero if there is none,

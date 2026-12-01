@@ -423,11 +423,8 @@ set_os_window_title_from_window(Window *w, OSWindow *os_window) {
 void
 update_os_window_title(OSWindow *os_window) {
     if (os_window->num_tabs) {
-        Tab *tab = os_window->tabs + os_window->active_tab;
-        if (tab->num_windows) {
-            Window *w = tab->windows + tab->active_window;
-            set_os_window_title_from_window(w, os_window);
-        }
+        Window *w = title_window_for_tab(os_window->tabs + os_window->active_tab);
+        if (w) set_os_window_title_from_window(w, os_window);
     }
 }
 
@@ -687,8 +684,9 @@ set_active_tab(id_type os_window_id, unsigned int idx) {
 }
 
 static void
-set_active_window(id_type os_window_id, id_type tab_id, id_type window_id) {
+set_active_window(id_type os_window_id, id_type tab_id, id_type window_id, id_type title_window_id) {
     WITH_TAB(os_window_id, tab_id)
+    tab->title_window_id = title_window_id;
     tab->active_window = 0;
     for (unsigned w = 0; w < tab->num_windows; w++) {
         if (tab->windows[w].id == window_id) {
@@ -2255,7 +2253,7 @@ PYWRAP0(current_os_window) {
 TWO_ID(remove_tab)
 KI(set_active_tab)
 K(mark_os_window_dirty)
-KKK(set_active_window)
+KKKK(set_active_window)
 KII(swap_tabs)
 KKKK(set_redirect_keys_to_overlay)
 
