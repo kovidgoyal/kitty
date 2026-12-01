@@ -3,7 +3,10 @@
 package remote_file
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -141,35 +144,22 @@ for arg in "$@"; do
         exit) touch "$KITTY_TEST_SSH_CLOSED"; exit 0 ;;
         hostname) printf 'test-host\n'; exit 0 ;;
         '>')
-            case "$KITTY_TEST_SSH_MODE" in
-                success) ;;
-                retry) if [ ! -f "$KITTY_TEST_EDITED_PATH" ]; then printf 'partial\n' > "$KITTY_TEST_REMOTE_FILE"; exit 255; fi ;;
-                *) cat >/dev/null; exit 255 ;;
-            esac
+            if [ "$KITTY_TEST_SSH_MODE" != success ]; then cat >/dev/null; exit 255; fi
             cat > "$KITTY_TEST_REMOTE_FILE"; exit $? ;;
     esac
 done
 cat "$KITTY_TEST_REMOTE_FILE"
 `
-	const edit = `printf 'edited content\n' > "$1"`
-	const concurrent_edit = `printf 'changed elsewhere\n' > "$KITTY_TEST_REMOTE_FILE"`
-	const edit_and_wait_for_upload = edit + `
-i=0
-until grep -Eq '^(edited content|partial)$' "$KITTY_TEST_REMOTE_FILE"; do
-    i=$((i + 1))
-    [ "$i" -lt 100 ] || exit 1
-    sleep 0.05
-done
+	const editor_script = `#!/bin/sh
+printf 'edited content\n' > "$1"
+printf '%s' "$1" > "$KITTY_TEST_EDITED_PATH"
 `
 	for _, tc := range []struct {
-		name, mode, script, remote_contents string
-		ssh_kitten, editor_missing          bool
-		want_error, want_copy               bool
+		name, mode                 string
+		ssh_kitten, editor_missing bool
+		want_error, want_copy      bool
 	}{
 		{name: "uploaded", mode: "success"},
-		{name: "unchanged", mode: "success", script: concurrent_edit, remote_contents: "changed elsewhere\n"},
-		{name: "already_uploaded", mode: "success", script: edit_and_wait_for_upload + concurrent_edit, remote_contents: "changed elsewhere\n"},
-		{name: "retry_after_partial_upload", mode: "retry", script: edit_and_wait_for_upload + `printf 'original content\n' > "$1"`, remote_contents: "original content\n"},
 		{name: "upload_failed", mode: "upload-failed", want_error: true, want_copy: true},
 		{name: "master_died", mode: "master-died", want_error: true, want_copy: true},
 		{name: "editor_start_failed", mode: "success", editor_missing: true, want_error: true},
@@ -186,13 +176,6 @@ done
 			t.Setenv("KITTY_TEST_EDITED_PATH", filepath.Join(directory, "edited-path"))
 			t.Setenv("KITTY_TEST_SSH_CLOSED", closed)
 			t.Setenv("KITTY_TEST_SSH_MODE", tc.mode)
-			script := tc.script
-			if script == "" {
-				script = edit
-			}
-			editor_script := "#!/bin/sh\n" + script + `
-printf '%s' "$1" > "$KITTY_TEST_EDITED_PATH"
-`
 			for path, data := range map[string]string{remote: "original content\n", ssh: ssh_script, editor: editor_script} {
 				if err := os.WriteFile(path, []byte(data), 0700); err != nil {
 					t.Fatal(err)
@@ -233,9 +216,7 @@ printf '%s' "$1" > "$KITTY_TEST_EDITED_PATH"
 			}
 			data, read_err = os.ReadFile(remote)
 			want := "original content\n"
-			if tc.remote_contents != "" {
-				want = tc.remote_contents
-			} else if !tc.want_error {
+			if !tc.want_error {
 				want = "edited content\n"
 			}
 			if read_err != nil || string(data) != want {
@@ -248,5 +229,33 @@ printf '%s' "$1" > "$KITTY_TEST_EDITED_PATH"
 				t.Error("borrowed ssh kitten connection was closed")
 			}
 		})
+	}
+}
+
+func TestUploadSkipsSyncedContents(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "file")
+	write := func(data string) {
+		if err := os.WriteFile(dest, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A missing binary makes any upload attempt fail without spawning a process.
+	conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{filepath.Join(filepath.Dir(dest), "missing-ssh")}}
+	master := new_control_master(conn, "/remote/file", dest)
+	write("synced")
+	master.last_synced = sha256.New()
+	master.last_synced.Write([]byte("synced"))
+	if err := master.Upload(true); err != nil {
+		t.Fatalf("upload of already synced contents was attempted: %v", err)
+	}
+	write("edited")
+	if err := master.Upload(true); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("upload of edited contents was not attempted: %v", err)
+	}
+	// A failed upload may have partially overwritten the remote, so even the
+	// previously synced contents must be uploaded again.
+	write("synced")
+	if err := master.Upload(true); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("upload after a failed upload was skipped: %v", err)
 	}
 }
