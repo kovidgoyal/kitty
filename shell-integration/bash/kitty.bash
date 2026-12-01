@@ -172,21 +172,11 @@ _ksi_main() {
     builtin unset -f _ksi_set_mark
     _ksi_prompt[secondary_prompt]="\n${_ksi_prompt[start_secondary_mark]}\[\e]133;A;k=s\a\]${_ksi_prompt[end_secondary_mark]}"
 
-    _ksi_last_newline_is_top_level() {
-        # Succeeds if the last newline in $1 is not inside a $(), `` or ${}
-        # construct, so that inserting marks after it cannot change how the
-        # prompt is expanded. Requires extglob. An unmatched closer in the
-        # suffix may close a construct started before the newline. Err on the
-        # side of returning false for ambiguous shell syntax such as case arms.
-        # ${1##*\n} is much slower than slicing off the prefix for long prompts
-        builtin local pre="${1%@('\n'|$'\n')*}" s p b prev='' q
-        s="${1:${#pre}}"; s="${s#@('\n'|$'\n')}"
-        # A backslash just before the newline escapes it, or the newline is
-        # really a literal backslash followed by n, so do not split there.
-        if [[ "$pre" == *\\ ]]; then
-            p="${pre##*[^\\]}"
-            (( ${#p} % 2 == 0 )) || builtin return 1
-        fi
+    _ksi_newline_is_top_level() {
+        # An unmatched closer in the suffix may close a $(), `` or ${} started
+        # in the prefix. Err on the side of returning false for ambiguous shell
+        # syntax such as case arms. Requires extglob.
+        builtin local pre="$1" s="$2" p b prev='' q
         # A prefix that cannot start a substitution means the newline is at
         # top level, where quotes are literal. \$ is the prompt escape for $
         # or # and is never expanded, but octal escapes such as \044 are.
@@ -244,21 +234,23 @@ _ksi_main() {
         fi
         if [[ -n "${_ksi_prompt[ps1]}" ]]; then
             if [[ "${_ksi_prompt[mark]}" == "y" && ( "${PS1}" == *"\n"* || "${PS1}" == *$'\n'* ) ]]; then
-                builtin local oldval
+                builtin local oldval masked pre suf
                 oldval=$(builtin shopt -p extglob)
                 builtin shopt -s extglob
                 # bash does not redraw the leading lines in a multiline prompt so
                 # mark the last line as a secondary prompt. Otherwise on resize the
                 # lines before the last line will be erased by kitty.
-                # the first part removes everything from the last \n onwards
-                # the second part appends a newline with the secondary marking
-                # the third part appends everything after the last newline
-                # Skip it if the newline is inside a command substitution or
-                # parameter expansion as the marks would then become part of that.
-                if _ksi_last_newline_is_top_level "$PS1"; then
-                    builtin local pre="${PS1%@('\n'|$'\n')*}" suf
-                    suf="${PS1:${#pre}}"
-                    PS1="${pre}${_ksi_prompt[secondary_prompt]}${suf#@('\n'|$'\n')}"
+                # Mask pairs of backslashes without shifting offsets in PS1,
+                # since a literal \\n can follow the last newline. A remaining
+                # backslash before a physical newline can escape it.
+                masked="${PS1//\\\\/..}"
+                pre="${masked%@('\n'|$'\n')*}"
+                if [[ "$pre" != "$masked" && "$pre" != *\\ ]]; then
+                    pre="${PS1:0:${#pre}}"; suf="${PS1:${#pre}}"
+                    suf="${suf#@('\n'|$'\n')}"
+                    if _ksi_newline_is_top_level "$pre" "$suf"; then
+                        PS1="${pre}${_ksi_prompt[secondary_prompt]}${suf}"
+                    fi
                 fi
                 builtin eval "$oldval"
             fi

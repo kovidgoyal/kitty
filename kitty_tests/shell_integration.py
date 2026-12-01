@@ -246,7 +246,10 @@ class ShellIntegration(BaseTest):
             ('$(printf x)\\n(Bob\'s "venv)> ', True),
             ('\\D{%H}\\n\\D{%M}> ', True),
             ('a\\\\\\nb> ', True),
+            (r'a\nb\nC:\\notes> ', True),
+            ('a\n' r'C:\\notes\\new> ', True),
             ('${x:+\\n}> ', False),
+            (r'${x:+a\nb\\n}> ', False),
             ('${x:+\\n"{"}> ', False),
             ('$(printf %s "a\\n")> ', False),
             ('$(printf %s "a\\n(")> ', False),
@@ -283,6 +286,7 @@ class ShellIntegration(BaseTest):
         secondary = '\x1b]133;A;k=s\x07'
         for (ps1, has_secondary), original, modified in zip(cases, outputs[::2], outputs[1::2]):
             self.assertEqual(secondary in modified, has_secondary, repr(ps1))
+            self.assertNotIn(secondary, modified.rpartition('\n')[0], repr(ps1))
             stripped = re.sub('\x1b\\]133;[^\x07]*\x07', '', modified.replace('\x01', '').replace('\x02', ''))
             # the integration replaces a literal newline with \n which bash renders as \r\n
             self.assertEqual(stripped.replace('\r\n', '\n'), original.replace('\r\n', '\n'), repr(ps1))
