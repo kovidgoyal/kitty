@@ -178,15 +178,27 @@ _ksi_main() {
         # prompt is expanded. Requires extglob. An unmatched closer in the
         # suffix may close a construct started before the newline. Err on the
         # side of returning false for ambiguous shell syntax such as case arms.
-        builtin local pre="${1%@('\n'|$'\n')*}" s="${1##*@('\n'|$'\n')}" p b prev='' q
+        # ${1##*\n} is much slower than slicing off the prefix for long prompts
+        builtin local pre="${1%@('\n'|$'\n')*}" s p b prev='' q
+        s="${1:${#pre}}"; s="${s#@('\n'|$'\n')}"
+        # A backslash just before the newline escapes it, or the newline is
+        # really a literal backslash followed by n, so do not split there.
+        if [[ "$pre" == *\\ ]]; then
+            p="${pre##*[^\\]}"
+            (( ${#p} % 2 == 0 )) || builtin return 1
+        fi
         # A prefix that cannot start a substitution means the newline is at
         # top level, where quotes are literal. \$ is the prompt escape for $
         # or # and is never expanded, but octal escapes such as \044 are.
         p="${pre//\\\\/}"; p="${p//\\\$/}"
-        [[ "$p" == *[\$\`]* || "$p" == *\\[0-7]* ]] || builtin return 0
+        # \D{format} can contain the newline itself
+        [[ "$p" == *[\$\`]* || "$p" == *\\[0-7D]* ]] || builtin return 0
         # Inside single quotes a backslash is literal, so \' may close a quote
         # started before the newline. Keep such quotes, erring towards false.
-        s="${s//\\\\/}"; s="${s//\\\'/\'}"; s="${s//\\?/}"
+        s="${s//\\\\/}"
+        # Octal escapes can produce delimiters or quotes, so give up on them
+        [[ "$s" != *\\[0-7]* ]] || builtin return 1
+        s="${s//\\\'/\'}"; s="${s//\\?/}"
         b="${s//[^\`]/}"
         (( ${#b} % 2 == 0 )) || builtin return 1
         s="${s//[^(){\}\'\"\`]/}"
@@ -244,7 +256,9 @@ _ksi_main() {
                 # Skip it if the newline is inside a command substitution or
                 # parameter expansion as the marks would then become part of that.
                 if _ksi_last_newline_is_top_level "$PS1"; then
-                    PS1=${PS1%@('\n'|$'\n')*}${_ksi_prompt[secondary_prompt]}${PS1##*@('\n'|$'\n')}
+                    builtin local pre="${PS1%@('\n'|$'\n')*}" suf
+                    suf="${PS1:${#pre}}"
+                    PS1="${pre}${_ksi_prompt[secondary_prompt]}${suf#@('\n'|$'\n')}"
                 fi
                 builtin eval "$oldval"
             fi
