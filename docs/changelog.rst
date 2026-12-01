@@ -317,6 +317,8 @@ Detailed list of changes
 - When :doc:`editing a remote file <kittens/remote_file>`, preserve changes
   made on the remote machine when the editor closes with no local changes to upload
 
+- Fix pixel scrolling in kittens occasionally stopping one pixel short at some cell heights
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

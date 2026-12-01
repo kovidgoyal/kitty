@@ -263,10 +263,14 @@ func (s *Scroller) scroll_to(lp *loop.Loop, pos int) {
 // ScrollLines scrolls by the specified number of lines, which can be
 // fractional, returning false if nothing was scrolled
 func (s *Scroller) ScrollLines(lp *loop.Loop, lines float64) bool {
+	return s.scrollFractionalPixels(lp, lines*float64(s.cell_height))
+}
+
+func (s *Scroller) scrollFractionalPixels(lp *loop.Loop, pixels float64) bool {
 	if !s.drawn {
 		return false
 	}
-	s.pending += lines * float64(s.cell_height)
+	s.pending += pixels
 	d := int(s.pending)
 	s.pending -= float64(d)
 	if d == 0 {
@@ -356,6 +360,11 @@ func (s *Scroller) scroll_pixels(lp *loop.Loop, d int) {
 // the event is a wheel event and whether anything was scrolled.
 func (s *Scroller) HandleWheel(lp *loop.Loop, ev *loop.MouseEvent, default_lines_per_click float64) (is_wheel, scrolled bool) {
 	switch {
+	case ev.Event_type == loop.MOUSE_WHEEL && ev.Wheel.Unit == loop.WHEEL_UNIT_PIXELS:
+		// Keep pixel deltas in pixels. A round trip through fractional lines
+		// can leave an entire pixel pending after the last event of a gesture.
+		_, pixels := ev.Wheel.PixelDeltas()
+		return true, s.scrollFractionalPixels(lp, pixels)
 	case ev.Event_type == loop.MOUSE_WHEEL:
 		_, lines := ev.Wheel.Lines(s.cell_height, default_lines_per_click)
 		return true, s.ScrollLines(lp, lines)
