@@ -178,10 +178,15 @@ _ksi_main() {
         # prompt is expanded. Requires extglob. An unmatched closer in the
         # suffix may close a construct started before the newline. Err on the
         # side of returning false for ambiguous shell syntax such as case arms.
-        # Plain text before the newline cannot have started a substitution.
-        [[ "${1%@('\n'|$'\n')*}" == *[\$\`\\]* ]] || builtin return 0
-        builtin local s="${1##*@('\n'|$'\n')}" b prev=''
-        s="${s//\\?/}"
+        builtin local pre="${1%@('\n'|$'\n')*}" s="${1##*@('\n'|$'\n')}" p b prev='' q
+        # A prefix that cannot start a substitution means the newline is at
+        # top level, where quotes are literal. \$ is the prompt escape for $
+        # or # and is never expanded, but octal escapes such as \044 are.
+        p="${pre//\\\\/}"; p="${p//\\\$/}"
+        [[ "$p" == *[\$\`]* || "$p" == *\\[0-7]* ]] || builtin return 0
+        # Inside single quotes a backslash is literal, so \' may close a quote
+        # started before the newline. Keep such quotes, erring towards false.
+        s="${s//\\\\/}"; s="${s//\\\'/\'}"; s="${s//\\?/}"
         b="${s//[^\`]/}"
         (( ${#b} % 2 == 0 )) || builtin return 1
         s="${s//[^(){\}\'\"\`]/}"
@@ -192,6 +197,16 @@ _ksi_main() {
             prev="$s"
             s="${s//@('()'|'{}'|'``')/}"
             s="${s//\'*([\(\{\`])\'/}"; s="${s//\"*([\(\{])\"/}"
+            # When the prefix has no quote of a kind, the newline cannot be
+            # inside such quotes, so a leftover unpaired quote of that kind in
+            # the suffix is literal, for example an apostrophe in (Bob's venv).
+            # Dropping it only lets delimiters around it pair up.
+            for q in \' \"; do
+                if [[ "$s" == "$prev" && "$pre" != *"$q"* ]]; then
+                    b="${s//[^$q]/}"
+                    if (( ${#b} % 2 == 1 )); then s="${s/$q/}"; fi
+                fi
+            done
         done
         [[ "$s" != *[\)\}\`]* ]]
     }
