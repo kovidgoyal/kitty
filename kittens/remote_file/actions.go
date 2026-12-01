@@ -3,7 +3,11 @@
 package remote_file
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"fmt"
+	"hash"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +22,7 @@ type ControlMaster struct {
 	remote_path     string
 	tdir            string
 	keep_local_copy bool
+	last_synced     hash.Hash
 	Dest            string
 	LastErrorLog    string
 }
@@ -83,6 +88,10 @@ func (m *ControlMaster) Download() error {
 	defer f.Close()
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdout = f
+	if m.tdir != "" { // Only the editor uses a temporary copy owned by the master.
+		m.last_synced = sha256.New()
+		cmd.Stdout = io.MultiWriter(f, m.last_synced)
+	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -92,7 +101,26 @@ func (m *ControlMaster) Download() error {
 	return nil
 }
 
+// Upload sends local edits made since the download or last successful upload.
 func (m *ControlMaster) Upload(suppress_output bool) error {
+	f, err := os.Open(m.Dest)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	if m.last_synced != nil && bytes.Equal(h.Sum(nil), m.last_synced.Sum(nil)) {
+		return nil
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if !m.IsAlive() {
+		return fmt.Errorf("SSH master process died")
+	}
 	prefix := m.conn.cmd_prefix()
 	if !suppress_output {
 		prefix = m.conn.batch_cmd_prefix()
@@ -101,23 +129,26 @@ func (m *ControlMaster) Upload(suppress_output bool) error {
 	if !suppress_output {
 		fmt.Println(strings.Join(argv, " "))
 	}
-	f, err := os.Open(m.Dest)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
+	// The editor can save again during an upload. Remember the bytes SSH actually reads.
+	h.Reset()
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdin = f
+	cmd.Stdin = io.TeeReader(f, h)
+	// Even a failed upload may have overwritten part of the remote file.
+	m.last_synced = nil
 	if suppress_output {
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			m.LastErrorLog = fmt.Sprintf("The command: %s failed\n%s", strings.Join(argv, " "), string(out))
 			return err
 		}
-		return nil
+	} else {
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return err
+		}
 	}
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
+	m.last_synced = h
+	return nil
 }
 
 // remote_hostname returns the remote machine's `hostname -f` output, or "" on failure.
@@ -197,19 +228,14 @@ func edit_loop(master *ControlMaster, editor []string) (editor_started bool, err
 		select {
 		case <-done:
 			reset_terminal()
-			if master.IsAlive() {
-				if err := master.Upload(false); err != nil {
-					return true, fmt.Errorf("failed to upload %s: %w", master.remote_path, err)
-				}
-				return true, nil
+			if err := master.Upload(false); err != nil {
+				return true, fmt.Errorf("failed to upload %s: %w", master.remote_path, err)
 			}
-			return true, fmt.Errorf("failed to upload %s, SSH master process died", master.remote_path)
+			return true, nil
 		case <-time.After(100 * time.Millisecond):
 			if st, err := os.Stat(master.Dest); err == nil && st.ModTime().After(mtime) {
 				mtime = st.ModTime()
-				if master.IsAlive() {
-					_ = master.Upload(true)
-				}
+				_ = master.Upload(true)
 			}
 		}
 	}
