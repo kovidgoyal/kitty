@@ -938,6 +938,12 @@ def find_existing(boss: Boss, opts: LaunchCLIOptions, rc_from_window: Window | N
     return next(boss.match_windows(q, rc_from_window), None)
 
 
+def tab_containing(window: Window) -> Tab | None:
+    """The tab the window is in, None if it has been closed or detached from its tab"""
+    tab = window.tabref()
+    return tab if tab is not None and window in tab else None
+
+
 def _launch(
     boss: Boss,
     opts: LaunchCLIOptions,
@@ -1110,9 +1116,9 @@ def _launch(
     if next_to and opts.type in non_window_launch_types:
         next_to = None
     if opts.type in overlay_launch_types:
-        if overlay_target is not None:
-            base_for_overlay = overlay_target
-            target_tab = overlay_target.tabref() or target_tab
+        if overlay_target is not None and (overlay_tab := tab_containing(overlay_target)) is not None:
+            base_for_overlay: Window | None = overlay_target
+            target_tab = overlay_tab
         else:
             base_for_overlay = next_to
             if target_tab and (not base_for_overlay or base_for_overlay not in target_tab):

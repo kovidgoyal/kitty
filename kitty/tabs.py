@@ -460,38 +460,49 @@ class Tab:  # {{{
         active_window_id = 0
         did_focus_matching_spec = False
         first_window_id = 0
-        previous_serialized_window: Window | None = None
+        # The window that saved overlays are placed on top of. Saved groups are
+        # written consecutively, base window first, including groups whose
+        # windows cannot take focus, such as hidden floats.
+        saved_overlay_target: Window | None = None
+        saved_group_failed = False
         for i, window in enumerate(session_tab.windows):
             spec = window.launch_spec
             launched_window: Window | None = None
+            is_saved_overlay = False
             if isinstance(spec, SpecialWindowInstance):
                 launched_window = self.new_special_window(spec)
                 if launched_window is not None:
                     launched_window.created_in_session_name = self.created_in_session_name
             else:
-                from .launch import launch, overlay_launch_types
+                from .launch import launch, overlay_launch_types, tab_containing
 
                 spec.opts.add_to_session = self.created_in_session_name
-                # Each saved group is written consecutively, including groups whose windows cannot take focus.
-                overlay_target = None
-                if window.serialized_id and spec.opts.type in overlay_launch_types and not spec.opts.next_to:
-                    overlay_target = previous_serialized_window
-                launched_window = launch(
-                    boss,
-                    spec.opts,
-                    spec.args,
-                    target_tab=target_tab,
-                    force_target_tab=True,
-                    startup_command_via_shell_integration=window.run_command_at_shell_startup,
-                    restored_scrollback=window.restored_scrollback,
-                    # The session parser has already expanded and resolved --cwd
-                    expand_cwd=False,
-                    overlay_target=overlay_target,
-                )
+                is_saved_overlay = bool(window.serialized_id) and spec.opts.type in overlay_launch_types and not spec.opts.next_to
+                if is_saved_overlay and (saved_group_failed or (saved_overlay_target is not None and tab_containing(saved_overlay_target) is None)):
+                    # Placing the overlay on whatever window is active would put it in the wrong group
+                    log_error(f'Not restoring saved overlay window {window.serialized_id} as the window it belongs to failed to launch or was closed')
+                    saved_group_failed = True
+                else:
+                    launched_window = launch(
+                        boss,
+                        spec.opts,
+                        spec.args,
+                        target_tab=target_tab,
+                        force_target_tab=True,
+                        startup_command_via_shell_integration=window.run_command_at_shell_startup,
+                        restored_scrollback=window.restored_scrollback,
+                        # The session parser has already expanded and resolved --cwd
+                        expand_cwd=False,
+                        overlay_target=saved_overlay_target if is_saved_overlay else None,
+                    )
                 window.restored_scrollback = b''  # free the memory, it is no longer needed
                 if launched_window is not None:
                     launched_window.serialized_id = window.serialized_id
-            previous_serialized_window = launched_window if window.serialized_id else None
+            if not window.serialized_id:
+                saved_overlay_target, saved_group_failed = None, False
+            elif not is_saved_overlay:
+                # A new saved group starts
+                saved_overlay_target, saved_group_failed = launched_window, launched_window is None
             if launched_window is not None:
                 if not first_window_id:
                     first_window_id = launched_window.id

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock, patch
 
-from kitty.cli_stub import SaveAsSessionOptions
+from kitty.cli_stub import LaunchCLIOptions, SaveAsSessionOptions
 from kitty.launch import parse_launch_args
 from kitty.layout.base import float_region, outer_region_of
 from kitty.layout.base import region as make_region
@@ -623,12 +623,22 @@ class TestFloats(BaseTest):
         from itertools import count
 
         from kitty.constants import unserialize_launch_flag
+        from kitty.launch import launch as real_launch
         from kitty.session import parse_session, session_launch_line
 
         window_ids = count(10)
 
         class RestoreTab(OSWindowTab):
-            def new_window(self, override_title=None, overlay_for=None, floating=None, os_window_dock=False, **kwargs):
+            __contains__ = RealTab.__contains__
+
+            def new_window(
+                self,
+                override_title: str | None = None,
+                overlay_for: int | None = None,
+                floating: FloatSpec | None = None,
+                os_window_dock: bool = False,
+                **kwargs: object,
+            ) -> CountingWindow:
                 window = CountingWindow(next(window_ids))
                 window.title = override_title
                 window.tabref = lambda: self
@@ -636,39 +646,60 @@ class TestFloats(BaseTest):
                 self.current_layout.add_window(self.windows, window, overlay_for=overlay_for, floating=floating, os_window_dock=os_window_dock)
                 return window
 
+        def saved(wid: int, *opts: str) -> str:
+            return session_launch_line(['launch', f'{unserialize_launch_flag}{{"id": {wid}}}', *opts])
+
         for float_type in ('float-tab', 'float-os-window'):
-            with self.subTest(float_type=float_type):
-                tm = OSWindowTabManager()
-                tab = RestoreTab(tm, 2)
-                host = tab if float_type == 'float-tab' else RestoreTab(tm, 1, 1)
-                tm.active_tab = host
+            # what happens to the float window the overlays belong to
+            for float_fate in ('launched', 'failed', 'closed'):
+                with self.subTest(float_type=float_type, float_fate=float_fate):
+                    tm = OSWindowTabManager()
+                    tab = RestoreTab(tm, 2)
+                    host = tab if float_type == 'float-tab' else RestoreTab(tm, 1, 1)
+                    tm.active_tab = host
 
-                class RestoreBoss:
-                    active_window_for_cwd = None
+                    class RestoreBoss:
+                        active_window_for_cwd = None
 
-                    @property
-                    def active_window(self):
-                        return host.active_window
+                        @property
+                        def active_window(self) -> RealWindow | None:
+                            return host.active_window
 
-                def saved(wid, *opts):
-                    return session_launch_line(['launch', f'{unserialize_launch_flag}{{"id": {wid}}}', *opts])
+                    def launch(boss: RestoreBoss, opts: LaunchCLIOptions, *args: object, **kwargs: object) -> RealWindow | None:
+                        if opts.window_title == 'float' and float_fate == 'failed':
+                            return None
+                        window = real_launch(boss, opts, *args, **kwargs)
+                        if opts.window_title == 'float' and float_fate == 'closed':
+                            host.windows.remove_window(window)
+                        return window
 
-                lines = [
-                    saved(1, '--title=normal'),
-                    'focus',
-                    saved(2, f'--type={float_type}', '--float-spec=hidden=yes', '--title=float'),
-                    saved(3, '--type=overlay', '--title=overlay'),
-                    saved(4, '--type=overlay-main', '--title=top'),
-                ]
-                opts = self.set_options({'tab_bar_style': 'hidden'})
-                (session,) = parse_session('\n'.join(lines), opts)
-                with patch('kitty.tabs.get_boss', return_value=RestoreBoss()):
-                    RealTab._startup(tab, session.tabs[0])
-                groups = host.windows.tab_floats if host is tab else host.windows.os_window_floats
-                (group,) = groups
-                self.ae([w.title for w in group], ['float', 'overlay', 'top'])
-                self.assertTrue(group.floating.hidden)
-                self.ae(tab.active_window.title, 'normal')
+                    lines = [
+                        saved(1, '--title=normal'),
+                        'focus',
+                        saved(2, f'--type={float_type}', '--float-spec=hidden=yes', '--title=float'),
+                        saved(3, '--type=overlay', '--title=overlay'),
+                        saved(4, '--type=overlay-main', '--title=top'),
+                    ]
+                    opts = self.set_options({'tab_bar_style': 'hidden'})
+                    (session,) = parse_session('\n'.join(lines), opts)
+                    with (
+                        patch('kitty.tabs.get_boss', return_value=RestoreBoss()),
+                        patch('kitty.launch.launch', side_effect=launch),
+                        patch('kitty.tabs.log_error') as log_error,
+                    ):
+                        RealTab._startup(tab, session.tabs[0])
+                    groups = host.windows.tab_floats if host is tab else host.windows.os_window_floats
+                    if float_fate == 'launched':
+                        (group,) = groups
+                        self.ae([w.title for w in group], ['float', 'overlay', 'top'])
+                        self.assertTrue(group.floating.hidden)
+                        log_error.assert_not_called()
+                    else:
+                        # The overlays must not end up on top of the normal window
+                        self.ae(list(groups), [])
+                        self.ae(log_error.call_count, 2)
+                    self.ae([[w.title for w in g] for g in tab.windows.iter_all_layoutable_groups()], [['normal']])
+                    self.ae(tab.active_window.title, 'normal')
 
     def test_save_session_focus_in_os_window_groups(self):
         from kitty.session import parse_session
