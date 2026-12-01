@@ -276,7 +276,7 @@ class TestTabBar(BaseTest):
         # The tab bar is 105 px long, holding cells of 10x20 px, leaving
         # strips of 2 and 3 px at its ends
         L, R = BorderColor.tab_bar_left_edge_color, BorderColor.tab_bar_right_edge_color
-        M, D = BorderColor.tab_bar_margin_color, BorderColor.default_bg
+        M, D = BorderColor.tab_bar_margin_color, BorderColor.tab_bar_bg
 
         def end_strips(vertical: bool, margin_color: Color | None, margin_width: int, edges_are_default: bool) -> tuple[int, ...]:
             self.set_options({'tab_bar_edge': LEFT_EDGE if vertical else TOP_EDGE, 'tab_bar_margin_color': margin_color})

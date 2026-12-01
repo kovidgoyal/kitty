@@ -712,7 +712,7 @@ colorprofile_to_color(const ColorProfile *self, DynamicColor entry, DynamicColor
 
 // Resolve to an actual RGB color, using fallback for special colors, that
 // is colors that depend on the cell they are used in.
-static color_type
+color_type
 resolved_dynamic_color(const ColorProfile *self, DynamicColor overridden, DynamicColor configured, color_type fallback) {
     DynamicColor ans = colorprofile_to_color(self, overridden, configured);
     if (ans.type == COLOR_IS_INDEX) ans = colorprofile_to_color(self, ans, ans);

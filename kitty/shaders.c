@@ -2652,7 +2652,11 @@ populate_border_colors(uint32_t colors[9], color_type active_window_bg, unsigned
     colors[2] = OPT(inactive_border_color);
     colors[3] = 0;
     colors[4] = OPT(bell_border_color);
-    colors[5] = OPT(tab_bar_background);
+    // The current default background of the tab bar, which can differ from
+    // tab_bar_background as it can be changed for a single tab bar
+    const Screen *tab_bar = w->tab_bar_render_data.screen;
+    const ColorProfile *tcp = tab_bar ? tab_bar->color_profile : NULL;
+    colors[5] = tcp ? resolved_dynamic_color(tcp, tcp->overridden.default_bg, tcp->configured.default_bg, OPT(background)) : OPT(background);
     colors[6] = OPT(tab_bar_margin_color);
     colors[7] = w->tab_bar_edge_color.left;
     colors[8] = w->tab_bar_edge_color.right;
@@ -2715,7 +2719,7 @@ draw_borders(
         }
     }
     if (!count || start + count > br->num_border_rects) return;
-    float background_opacity = effective_os_window_alpha(w);
+    float background_opacity = effective_os_window_alpha(w), tab_bar_bg_opacity = background_opacity;
     bool blend = false;
     if (floating_window) {
         // Floating windows are drawn over other windows, so their background
@@ -2724,6 +2728,8 @@ draw_borders(
         blend = background_opacity < 1.f;
     } else if (has_bgimage(w)) {
         background_opacity = OPT(background_tint) * OPT(background_tint_gaps);
+        // The default background of the tab bar cells is drawn as the tint of the background image
+        tab_bar_bg_opacity = OPT(background_tint);
         blend = true;
     }
     bind_program(BORDERS_PROGRAM);
@@ -2737,6 +2743,7 @@ draw_borders(
     write_uint_array_to_ubo(colors_buf, colors, arraysz(colors), &border_colors_array);
     unmap_vao_buffer(shader_globals_vao_idx, BORDER_COLORS_GLOBAL_BUFFER);
     param_1f(program_param(BORDERS_PROGRAM, "background_opacity"), background_opacity);
+    param_1f(program_param(BORDERS_PROGRAM, "tab_bar_bg_opacity"), tab_bar_bg_opacity);
     if (!w->needs_layers) gpu_set_srgb_output(true);
     draw_quad(blend, count);
     if (!w->needs_layers) gpu_set_srgb_output(false);

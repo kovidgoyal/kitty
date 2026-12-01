@@ -980,8 +980,8 @@ class TabBar:
         use_edge_colors = opts.tab_bar_margin_color is None or self.margin_width == 0
         if self.is_vertical:
             if use_edge_colors:
-                top_bg = BorderColor.default_bg if self.left_edge_is_default else BorderColor.tab_bar_left_edge_color
-                bottom_bg = BorderColor.default_bg if self.right_edge_is_default else BorderColor.tab_bar_right_edge_color
+                top_bg = BorderColor.tab_bar_bg if self.left_edge_is_default else BorderColor.tab_bar_left_edge_color
+                bottom_bg = BorderColor.tab_bar_bg if self.right_edge_is_default else BorderColor.tab_bar_right_edge_color
             else:
                 top_bg = bottom_bg = bg
             if g.left > tab_bar.left:
@@ -994,8 +994,8 @@ class TabBar:
                 blank_rects.append(Border(g.left, g.bottom, g.right, tab_bar.bottom, bottom_bg))
         else:
             if use_edge_colors:
-                left_bg = BorderColor.default_bg if self.left_edge_is_default else BorderColor.tab_bar_left_edge_color
-                right_bg = BorderColor.default_bg if self.right_edge_is_default else BorderColor.tab_bar_right_edge_color
+                left_bg = BorderColor.tab_bar_bg if self.left_edge_is_default else BorderColor.tab_bar_left_edge_color
+                right_bg = BorderColor.tab_bar_bg if self.right_edge_is_default else BorderColor.tab_bar_right_edge_color
             else:
                 left_bg = right_bg = bg
             if g.left > tab_bar.left:

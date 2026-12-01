@@ -2644,11 +2644,10 @@ opt(
     long_text="""
 Color for the tab bar margin area. Defaults to using the terminal background
 color for margins above and below the tab bar. For side margins the default
-color is chosen to match the background color of the neighboring tab, unless
-the window is translucent, in which case the default background is used as it
-looks better. When :opt:`tab_bar_margin_width` is zero there are no side
-margins, and the space left over at the ends of the tab bar, when the window
-size is not a multiple of the cell size, always matches the neighboring cells.
+color is chosen to match the neighboring cells of the tab bar. When
+:opt:`tab_bar_margin_width` is zero there are no side margins, and the space
+left over at the ends of the tab bar, when the window size is not a multiple of
+the cell size, always matches the neighboring cells.
 """,
 )
 
