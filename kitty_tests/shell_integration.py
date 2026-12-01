@@ -4,6 +4,7 @@
 
 import errno
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -228,6 +229,45 @@ class ShellIntegration(BaseTest):
             cp = run_interactive_bash(command, env, cwd=home_dir)
             self.assertEqual(cp.returncode, 0, cp.stderr.decode())
             self.assertIn(': ~\x07', cp.stdout.decode())
+
+    @unittest.skipUnless(bash_ok(), 'bash not installed, too old, or debug build')
+    def test_bash_secondary_prompt_mark(self):
+        if self.with_kitten:
+            return
+        # (PS1, whether the last line should be marked as a secondary prompt)
+        cases = (
+            ('a\\nb\\$ ', True),
+            ('a\nb ', True),
+            ('\\u\\n(venv) $(echo br)${x:+[$x]}\\$ ', True),
+            ('w\\n`echo d`> ', True),
+            ('${x:+\\n}> ', False),
+            ('$(printf %s "a\\n")> ', False),
+            ('`echo "a\\n"`> ', False),
+            ('$(echo a\\necho b)> ', False),
+            ('$(case $x in 1) echo "z\\n";; esac)> ', False),
+        )
+        # Run all cases in a single bash process for speed, printing the prompt
+        # rendered without and with the integration's changes for each one.
+        command = (
+            'x=1; source "$KITTY_BASH_INTEGRATION"; for p in '
+            + ' '.join(shlex.quote(p) for p, _ in cases)
+            + ('; do PS1=$p; printf "%s\\0" "${PS1@P}"; _ksi_prompt_command; printf "%s\\0" "${PS1@P}"; done')
+        )
+        with tempfile.TemporaryDirectory() as home_dir:
+            env = basic_shell_env(home_dir)
+            env['KITTY_BASH_INTEGRATION'] = os.path.join(shell_integration_dir, 'bash', 'kitty.bash')
+            env['KITTY_SHELL_INTEGRATION'] = 'enabled no-cursor no-title no-cwd no-complete no-sudo'
+            cp = run_interactive_bash(command, env)
+        self.assertEqual(cp.returncode, 0, cp.stderr.decode())
+        self.assertNotIn(b'not found', cp.stderr, cp.stderr.decode())
+        outputs = cp.stdout.decode().split('\0')[:-1]
+        self.assertEqual(len(outputs), 2 * len(cases))
+        secondary = '\x1b]133;A;k=s\x07'
+        for (ps1, has_secondary), original, modified in zip(cases, outputs[::2], outputs[1::2]):
+            self.assertEqual(secondary in modified, has_secondary, repr(ps1))
+            stripped = re.sub('\x1b\\]133;[^\x07]*\x07', '', modified.replace('\x01', '').replace('\x02', ''))
+            # the integration replaces a literal newline with \n which bash renders as \r\n
+            self.assertEqual(stripped.replace('\r\n', '\n'), original.replace('\r\n', '\n'), repr(ps1))
 
     @unittest.skipUnless(shutil.which('fish'), 'fish not installed')
     def test_fish_sudo_parser(self):

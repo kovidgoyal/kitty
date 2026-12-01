@@ -172,6 +172,21 @@ _ksi_main() {
     builtin unset -f _ksi_set_mark
     _ksi_prompt[secondary_prompt]="\n${_ksi_prompt[start_secondary_mark]}\[\e]133;A;k=s\a\]${_ksi_prompt[end_secondary_mark]}"
 
+    _ksi_last_newline_is_top_level() {
+        # Succeeds if the last newline in $1 is not inside a $(), `` or ${}
+        # construct, so that inserting marks after it cannot change how the
+        # prompt is expanded. Requires extglob. Any unmatched closer after the
+        # last newline means it is inside such a construct. This errs on the
+        # side of returning false, for example for case statements.
+        builtin local s="${1##*@('\n'|$'\n')}" b
+        s="${s//\\?/}"
+        b="${s//[^\`]/}"
+        (( ${#b} % 2 == 0 )) || builtin return 1
+        s="${s//[^(){\}]/}"
+        while [[ "$s" == *@('()'|'{}')* ]]; do s="${s//'()'/}"; s="${s//'{}'/}"; done
+        [[ "$s" != *[\)\}]* ]]
+    }
+
     _ksi_prompt_command() {
         # we first remove any previously added kitty code from the prompt variables and then add
         # it back, to ensure we have only a single instance
@@ -202,7 +217,11 @@ _ksi_main() {
                 # the first part removes everything from the last \n onwards
                 # the second part appends a newline with the secondary marking
                 # the third part appends everything after the last newline
-                PS1=${PS1%@('\n'|$'\n')*}${_ksi_prompt[secondary_prompt]}${PS1##*@('\n'|$'\n')}
+                # Skip it if the newline is inside a command substitution or
+                # parameter expansion as the marks would then become part of that.
+                if _ksi_last_newline_is_top_level "$PS1"; then
+                    PS1=${PS1%@('\n'|$'\n')*}${_ksi_prompt[secondary_prompt]}${PS1##*@('\n'|$'\n')}
+                fi
                 builtin eval "$oldval"
             fi
             PS1="${_ksi_prompt[ps1]}$PS1"
