@@ -234,6 +234,10 @@ Detailed list of changes
 - Fix selections jumping to other text when only part of the screen scrolls
   (:iss:`10930`)
 
+- OpenGL: Report the error and exit cleanly instead of crashing when the
+  driver fails to map a GPU buffer, for example when it is out of memory
+  (:iss:`10976`)
+
 - Fix various text rendering issues: pointed Hebrew and Arabic lam-alef
   ligatures being grouped with the wrong cells (:iss:`10891`), combining chars
   at the start of a soft wrapped line not being drawn (:iss:`10929`), the

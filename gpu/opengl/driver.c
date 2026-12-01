@@ -155,24 +155,29 @@ discard_pending_gl_errors(void) {
     for (unsigned i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++);
 }
 
+static const char *
+gl_error_message(GLenum code) {
+    switch (code) {
+        case GL_NO_ERROR: return "No error (GL_NO_ERROR)";
+        case GL_INVALID_ENUM: return "An enum value is invalid (GL_INVALID_ENUM)";
+        case GL_INVALID_VALUE: return "An numeric value is invalid (GL_INVALID_VALUE)";
+        case GL_INVALID_OPERATION: return "This operation is invalid (GL_INVALID_OPERATION)";
+        case GL_INVALID_FRAMEBUFFER_OPERATION: return "The framebuffer object is not complete (GL_INVALID_FRAMEBUFFER_OPERATION)";
+        case GL_OUT_OF_MEMORY: return "There is not enough memory left to execute the command. (GL_OUT_OF_MEMORY)";
+        case GL_STACK_UNDERFLOW:
+            return "An attempt has been made to perform an operation that would cause an internal stack to underflow. (GL_STACK_UNDERFLOW)";
+        case GL_STACK_OVERFLOW: return "An attempt has been made to perform an operation that would cause an internal stack to overflow. (GL_STACK_OVERFLOW)";
+    }
+    return NULL;
+}
+
 static void
 check_for_gl_error(void UNUSED *ret, const char *name, GLADapiproc UNUSED funcptr, int UNUSED len_args, ...) {
-#define f(msg)                                                               \
-    fatal(the_driver, "OpenGL error: %s (calling function: %s)", msg, name); \
-    break;
     GLenum code = glad_glGetError();
-    switch (code) {
-        case GL_NO_ERROR: break;
-        case GL_INVALID_ENUM: f("An enum value is invalid (GL_INVALID_ENUM)");
-        case GL_INVALID_VALUE: f("An numeric value is invalid (GL_INVALID_VALUE)");
-        case GL_INVALID_OPERATION: f("This operation is invalid (GL_INVALID_OPERATION)");
-        case GL_INVALID_FRAMEBUFFER_OPERATION: f("The framebuffer object is not complete (GL_INVALID_FRAMEBUFFER_OPERATION)");
-        case GL_OUT_OF_MEMORY: f("There is not enough memory left to execute the command. (GL_OUT_OF_MEMORY)");
-        case GL_STACK_UNDERFLOW: f("An attempt has been made to perform an operation that would cause an internal stack to underflow. (GL_STACK_UNDERFLOW)");
-        case GL_STACK_OVERFLOW: f("An attempt has been made to perform an operation that would cause an internal stack to overflow. (GL_STACK_OVERFLOW)");
-        default: fatal(the_driver, "An unknown OpenGL error occurred with code: %d (calling function: %s)", code, name); break;
-    }
-#undef f
+    if (code == GL_NO_ERROR) return;
+    const char *msg = gl_error_message(code);
+    if (msg) fatal(the_driver, "OpenGL error: %s (calling function: %s)", msg, name);
+    fatal(the_driver, "An unknown OpenGL error occurred with code: %d (calling function: %s)", code, name);
 }
 // }}}
 
@@ -744,16 +749,34 @@ buffer_allocate(void *driver UNUSED, gpu_buffer_t buffer, size_t size, GPUUpdate
 }
 
 static void *
-buffer_map(void *driver UNUSED, gpu_buffer_t buffer, GPUMapMode mode, size_t offset, size_t size) {
+buffer_map(void *driver, gpu_buffer_t buffer, GPUMapMode mode, size_t offset, size_t size) {
     Buffer *b = AS_BUFFER(buffer);
     glBindBuffer(b->target, b->id);
+    discard_pending_gl_errors();
+    void *ans = NULL;
+    size_t mapped_size = b->size;
     switch (mode) {
-        case GPU_MAP_WRITE: return glMapBuffer(b->target, GL_WRITE_ONLY);
-        case GPU_MAP_WRITE_DISCARD_RANGE: return glMapBufferRange(b->target, offset, size, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT);
-        case GPU_MAP_WRITE_DISCARD_ALL: return glMapBufferRange(b->target, offset, size, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
-        case GPU_MAP_READ: return glMapBuffer(b->target, GL_READ_ONLY);
+        case GPU_MAP_WRITE: ans = glMapBuffer(b->target, GL_WRITE_ONLY); break;
+        case GPU_MAP_WRITE_DISCARD_RANGE:
+            ans = glMapBufferRange(b->target, offset, size, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT);
+            mapped_size = size;
+            break;
+        case GPU_MAP_WRITE_DISCARD_ALL:
+            ans = glMapBufferRange(b->target, offset, size, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+            mapped_size = size;
+            break;
+        case GPU_MAP_READ: ans = glMapBuffer(b->target, GL_READ_ONLY); break;
     }
-    return NULL;
+    // Drivers can fail to map a buffer, for example with GL_OUT_OF_MEMORY,
+    // the callers write to the returned pointer unconditionally, so this is
+    // fatal, just as failing to allocate buffer storage is in the other drivers.
+    if (!ans && mapped_size) {
+        const GLenum code = glGetError();
+        const char *msg = gl_error_message(code);
+        if (msg) fatal(driver, "Failed to map a GPU buffer of %zu bytes with OpenGL error: %s", mapped_size, msg);
+        fatal(driver, "Failed to map a GPU buffer of %zu bytes with OpenGL error code: %d", mapped_size, code);
+    }
+    return ans;
 }
 
 static void
