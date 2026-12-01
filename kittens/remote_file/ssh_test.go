@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 )
 
 func TestParseConnData(t *testing.T) {
@@ -134,8 +136,7 @@ func TestPythonSplitExt(t *testing.T) {
 }
 
 func TestRemoteEditFinalUpload(t *testing.T) {
-	const ssh_script = `#!/bin/sh
-for arg in "$@"; do
+	const ssh_script = `for arg in "$@"; do
     case "$arg" in
         -fN) exit 0 ;;
         check)
@@ -150,8 +151,7 @@ for arg in "$@"; do
 done
 cat "$KITTY_TEST_REMOTE_FILE"
 `
-	const editor_script = `#!/bin/sh
-printf 'edited content\n' > "$1"
+	const editor_script = `printf 'edited content\n' > "$1"
 printf '%s' "$1" > "$KITTY_TEST_EDITED_PATH"
 `
 	for _, tc := range []struct {
@@ -167,16 +167,16 @@ printf '%s' "$1" > "$KITTY_TEST_EDITED_PATH"
 		{name: "ssh_kitten_upload_failed", mode: "upload-failed", ssh_kitten: true, want_error: true, want_copy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			directory := t.TempDir()
 			remote := filepath.Join(directory, "remote.txt")
 			ssh := filepath.Join(directory, "ssh")
 			editor := filepath.Join(directory, "editor")
 			closed := filepath.Join(directory, "closed")
-			t.Setenv("KITTY_TEST_REMOTE_FILE", remote)
-			t.Setenv("KITTY_TEST_EDITED_PATH", filepath.Join(directory, "edited-path"))
-			t.Setenv("KITTY_TEST_SSH_CLOSED", closed)
-			t.Setenv("KITTY_TEST_SSH_MODE", tc.mode)
-			for path, data := range map[string]string{remote: "original content\n", ssh: ssh_script, editor: editor_script} {
+			// Settings are embedded in the scripts rather than the environment so cases can run in parallel.
+			header := fmt.Sprintf("#!/bin/sh\nKITTY_TEST_REMOTE_FILE=%s\nKITTY_TEST_EDITED_PATH=%s\nKITTY_TEST_SSH_CLOSED=%s\nKITTY_TEST_SSH_MODE=%s\n",
+				shlex.Quote(remote), shlex.Quote(filepath.Join(directory, "edited-path")), shlex.Quote(closed), shlex.Quote(tc.mode))
+			for path, data := range map[string]string{remote: "original content\n", ssh: header + ssh_script, editor: header + editor_script} {
 				if err := os.WriteFile(path, []byte(data), 0700); err != nil {
 					t.Fatal(err)
 				}
