@@ -973,10 +973,15 @@ class TabBar:
                 if opts.tab_bar_margin_height.inner:
                     blank_rects.append(Border(0, tab_bar.bottom, vw, central.top, bg))
         g = self.window_geometry
+        # The strips at the ends of the tab bar, perpendicular to its edge, are
+        # margins only when tab_bar_margin_width is non-zero. Otherwise they are
+        # just the space left over by the cells, so they are drawn to match the
+        # neighboring cells, whatever tab_bar_margin_color is.
+        use_edge_colors = opts.tab_bar_margin_color is None or self.margin_width == 0
         if self.is_vertical:
-            if opts.tab_bar_margin_color is None:
-                top_bg = bg if self.left_edge_is_default else BorderColor.tab_bar_left_edge_color
-                bottom_bg = bg if self.right_edge_is_default else BorderColor.tab_bar_right_edge_color
+            if use_edge_colors:
+                top_bg = BorderColor.default_bg if self.left_edge_is_default else BorderColor.tab_bar_left_edge_color
+                bottom_bg = BorderColor.default_bg if self.right_edge_is_default else BorderColor.tab_bar_right_edge_color
             else:
                 top_bg = bottom_bg = bg
             if g.left > tab_bar.left:
@@ -988,9 +993,9 @@ class TabBar:
             if g.bottom < tab_bar.bottom:
                 blank_rects.append(Border(g.left, g.bottom, g.right, tab_bar.bottom, bottom_bg))
         else:
-            if opts.tab_bar_margin_color is None:
-                left_bg = bg if self.left_edge_is_default else BorderColor.tab_bar_left_edge_color
-                right_bg = bg if self.right_edge_is_default else BorderColor.tab_bar_right_edge_color
+            if use_edge_colors:
+                left_bg = BorderColor.default_bg if self.left_edge_is_default else BorderColor.tab_bar_left_edge_color
+                right_bg = BorderColor.default_bg if self.right_edge_is_default else BorderColor.tab_bar_right_edge_color
             else:
                 left_bg = right_bg = bg
             if g.left > tab_bar.left:

@@ -5,7 +5,8 @@ from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, GLFW_RELEASE, LEFT_EDGE, Color, Region, Screen
+from kitty.borders import BorderColor
+from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, GLFW_RELEASE, LEFT_EDGE, TOP_EDGE, Color, Region, Screen
 from kitty.options.utils import copy_on_select, tab_title_wrap
 from kitty.tab_bar import CellRange, DrawData, ExtraData, TabBar, TabBarData, TabExtent, WindowDropTarget, as_rgb, powerline_symbols, truncate_line, wrap_title
 from kitty.tabs import MouseEvents, TabManager
@@ -270,6 +271,46 @@ class TestTabBar(BaseTest):
             primary.assert_called_once_with('text')
             self.ae(clipboard.call_count, clipboard_calls)
             self.ae(boss.clipboard_buffers, buffers)
+
+    def test_tab_bar_end_strip_colors(self) -> None:
+        # The tab bar is 105 px long, holding cells of 10x20 px, leaving
+        # strips of 2 and 3 px at its ends
+        L, R = BorderColor.tab_bar_left_edge_color, BorderColor.tab_bar_right_edge_color
+        M, D = BorderColor.tab_bar_margin_color, BorderColor.default_bg
+
+        def end_strips(vertical: bool, margin_color: Color | None, margin_width: int, edges_are_default: bool) -> tuple[int, ...]:
+            self.set_options({'tab_bar_edge': LEFT_EDGE if vertical else TOP_EDGE, 'tab_bar_margin_color': margin_color})
+            if vertical:
+                central, tab_bar = region(40, 0, 400, 105), region(0, 0, 40, 105)
+            else:
+                central, tab_bar = region(0, 20, 105, 400), region(0, 0, 105, 20)
+            with (
+                patch('kitty.tab_bar.cell_size_for_window', return_value=(10, 20)),
+                patch('kitty.tab_bar.viewport_for_window', return_value=(central, tab_bar, 400, 400, 10, 20)),
+                patch('kitty.tab_bar.set_tab_bar_render_data'),
+            ):
+                tb = TabBar(1)
+                tb.margin_width = margin_width
+                tb.left_edge_is_default = tb.right_edge_is_default = edges_are_default
+                tb.layout()
+            g = tb.window_geometry
+            if vertical:
+                return tuple(r.color for r in tb.blank_rects if (r.left, r.right) == (g.left, g.right))
+            return tuple(r.color for r in tb.blank_rects if (r.top, r.bottom) == (g.top, g.bottom))
+
+        for vertical in (False, True):
+            for margin_color in (None, Color(255, 0, 0)):
+                with self.subTest(vertical=vertical, margin_color=margin_color):
+                    # Without margins the strips match the neighboring cells,
+                    # translucent like them when they have the default background
+                    self.ae(end_strips(vertical, margin_color, 0, False), (L, R))
+                    self.ae(end_strips(vertical, margin_color, 0, True), (D, D))
+            with self.subTest(vertical=vertical):
+                # Actual margins use tab_bar_margin_color when it is set
+                self.ae(end_strips(vertical, Color(255, 0, 0), 2, False), (M, M))
+                self.ae(end_strips(vertical, None, 2, False), (L, R))
+                self.ae(end_strips(vertical, Color(255, 0, 0), 2, True), (M, M))
+                self.ae(end_strips(vertical, None, 2, True), (D, D))
 
     def test_vertical_tab_bar_alignment(self) -> None:
         self.set_options(

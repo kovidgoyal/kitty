@@ -298,6 +298,10 @@ Detailed list of changes
 - macOS: Fix the Paste menu and its keyboard shortcut not working with non-text
   clipboard data when the terminal application enables enhanced paste events.
 
+- Fix the strips left at the ends of the tab bar when the window size is not a
+  multiple of the cell size being drawn in :opt:`tab_bar_margin_color` even
+  when :opt:`tab_bar_margin_width` is zero (:iss:`10977`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
