@@ -135,7 +135,7 @@ class Session:
         self.tabs[-1].layout_state = json.loads(val)
 
     def add_window(self, cmd: None | str | list[str], expand: Callable[[str], str] = lambda x: x, session_base_dir: str = '') -> None:
-        from .launch import parse_launch_args
+        from .launch import hold_after_ssh_cwd_values, parse_launch_args
 
         needs_expandvars = False
         if isinstance(cmd, str):
@@ -165,6 +165,9 @@ class Session:
             if spec.opts.cwd not in CwdRequestType.__members__:
                 spec.opts.cwd = resolve_session_cwd(spec.opts.cwd, session_base_dir)
         spec.opts.cwd = spec.opts.cwd or t.cwd
+        # Older saved sessions wrote this source-window option alongside a concrete working directory.
+        if serialize_data['id'] and spec.opts.hold_after_ssh and spec.opts.cwd not in hold_after_ssh_cwd_values:
+            spec.opts.hold_after_ssh = False
         t.windows.append(WindowSpec(spec, serialized_id=serialize_data['id'], run_command_at_shell_startup=serialize_data.get('cmd_at_shell_startup', ())))
         t.next_title = None
         if t.pending_resize_spec is not None:

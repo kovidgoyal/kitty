@@ -460,6 +460,7 @@ class Tab:  # {{{
         active_window_id = 0
         did_focus_matching_spec = False
         first_window_id = 0
+        previous_serialized_window: Window | None = None
         for i, window in enumerate(session_tab.windows):
             spec = window.launch_spec
             launched_window: Window | None = None
@@ -468,9 +469,13 @@ class Tab:  # {{{
                 if launched_window is not None:
                     launched_window.created_in_session_name = self.created_in_session_name
             else:
-                from .launch import launch
+                from .launch import launch, overlay_launch_types
 
                 spec.opts.add_to_session = self.created_in_session_name
+                # Each saved group is written consecutively, including groups whose windows cannot take focus.
+                overlay_target = None
+                if window.serialized_id and spec.opts.type in overlay_launch_types and not spec.opts.next_to:
+                    overlay_target = previous_serialized_window
                 launched_window = launch(
                     boss,
                     spec.opts,
@@ -481,10 +486,12 @@ class Tab:  # {{{
                     restored_scrollback=window.restored_scrollback,
                     # The session parser has already expanded and resolved --cwd
                     expand_cwd=False,
+                    overlay_target=overlay_target,
                 )
                 window.restored_scrollback = b''  # free the memory, it is no longer needed
                 if launched_window is not None:
                     launched_window.serialized_id = window.serialized_id
+            previous_serialized_window = launched_window if window.serialized_id else None
             if launched_window is not None:
                 if not first_window_id:
                     first_window_id = launched_window.id

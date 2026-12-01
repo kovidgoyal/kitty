@@ -350,6 +350,50 @@ class TestSessions(BaseTest):
                         child = Child(spec.args, spec.opts.cwd, env=get_env(spec.opts), expand_cwd=False)
                         self.ae((child.cwd, child.env['SESSION_VALUE']), (str(root / name), literal))
 
+    def test_saved_session_hold_after_ssh(self) -> None:
+        from kitty.launch import LaunchSpec, launch
+        from kitty.session import default_save_as_session_opts, session_launch_line
+        from kitty.window import EdgeWidths, SerializedChild, Window, WindowCreationSpec
+
+        opts = self.set_options()
+        window = SimpleNamespace(
+            id=1,
+            os_window_id=0,
+            tab_id=0,
+            creation_spec=WindowCreationSpec(hold=True, hold_after_ssh=True),
+            actions_on_close=(),
+            actions_on_focus_change=(),
+            actions_on_removal=(),
+            allow_remote_control=False,
+            remote_control_passwords=None,
+            user_vars={},
+            override_title='',
+            padding=EdgeWidths(),
+            margin=EdgeWidths(),
+        )
+        boss = SimpleNamespace(active_window_for_cwd=None, active_window=None)
+        child_window = SimpleNamespace(creation_spec=None)
+        tab = SimpleNamespace(active_window=None, new_window=Mock(return_value=child_window))
+
+        def load(args: list[str]) -> None:
+            (session,) = parse_session('cd /tmp\n' + session_launch_line(args), opts)
+            spec = cast(LaunchSpec, session.tabs[0].windows[0].launch_spec)
+            tab.new_window.reset_mock()
+            self.assertIs(launch(boss, spec.opts, spec.args, target_tab=tab, force_target_tab=True), child_window)
+
+        for cwd in ('', '/var/tmp'):
+            with self.subTest(cwd=cwd):
+                saved = Window.as_launch_command(cast(Window, window), default_save_as_session_opts(), cwd, serialized=SerializedChild(cmd=('/bin/true',)))
+                self.assertNotIn('--hold-after-ssh', saved)
+                for args in (saved, [*saved[:2], '--hold-after-ssh', *saved[2:]]):
+                    load(args)
+                    kw = tab.new_window.call_args.kwargs
+                    self.ae((kw['cwd'], kw['hold'], kw['hold_after_ssh']), (cwd or '/tmp', True, False))
+        load(['launch', '--cwd=current', '--hold-after-ssh', '/bin/true'])
+        self.assertTrue(tab.new_window.call_args.kwargs['hold_after_ssh'])
+        with self.assertRaisesRegex(ValueError, '--hold-after-ssh can only be supplied'):
+            load(['launch', '--cwd=/tmp', '--hold-after-ssh', '/bin/true'])
+
     def test_session_cwd_resolution(self) -> None:
         from kitty.child import Child
         from kitty.launch import LaunchSpec
