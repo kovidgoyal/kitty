@@ -119,6 +119,14 @@ first_dest_line(Rewrap *r) {
     }
 }
 
+static void
+move_placed_cursors_up(Rewrap *r) {
+    // the rows written so far moved up by one, the cursors placed on them must follow
+    for (TrackCursor *t = r->cursors; !t->is_sentinel; t++) {
+        if (t->placed && t->dest_y) t->dest_y--;
+    }
+}
+
 static index_type
 linebuf_next_dest_line(Rewrap *r, bool continued) {
 #define dest_y r->dest.y
@@ -133,6 +141,7 @@ linebuf_next_dest_line(Rewrap *r, bool continued) {
             historybuf_note_bidi(r->dest.hb, dest->line->attrs);
         }
         linebuf_clear_line(dest, dest->ynum - 1, true);
+        move_placed_cursors_up(r);
     } else dest_y++;
     linebuf_init_line_at(dest, dest_y, &r->dest.line);
     set_dest_line_attrs(dest_y);
@@ -182,6 +191,7 @@ update_tracked_cursors(Rewrap *r, index_type num_cells, index_type src_y, index_
             t->dest_y = dest_y;
             t->dest_x = r->dest.x + (t->x - r->src.x);
             if (t->dest_x > dest_xnum) t->dest_x = dest_xnum;
+            t->placed = true;
         }
     }
 }
@@ -462,6 +472,7 @@ resize_screen_buffers(
     for (TrackCursor *t = cursors; !t->is_sentinel; t++) {
         t->dest_x = t->x;
         t->dest_y = t->y;
+        t->placed = false;
     }
     rewrap(&r);
     ans.num_content_lines_before = r.num_content_lines_before;

@@ -831,6 +831,21 @@ class TestScreen(BaseTest):
         s.resize(5, s.columns)
         self.assertEqual(s.cursor.x, 0)
 
+        # rewrapped lines after the cursor push lines into the scrollback,
+        # the cursor and the saved cursor must stay on their line
+        s = self.create_screen(cols=10, lines=5)
+        draw('a' * 9), draw('b' * 9), draw('prompt'), draw('c' * 9)
+        draw('footer', end_line=False)
+        s.cursor_position(3, 3)
+        parse_bytes(s, b'\x1b7')
+        s.resize(s.lines, s.columns - 2)
+        self.ae(str(s.line(s.cursor.y)), 'prompt')
+        self.ae(s.cursor.x, 2)
+        s.cursor_position(5, 1)
+        parse_bytes(s, b'\x1b8')
+        self.ae(str(s.line(s.cursor.y)), 'prompt')
+        self.ae(s.cursor.x, 2)
+
     def test_scrollback_fill_after_resize(self):
         def prepare_screen(content=()):
             ans = self.create_screen(options={'scrollback_fill_enlarged_window': True})
