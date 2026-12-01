@@ -153,8 +153,22 @@ func TestHandlePixelWheel(t *testing.T) {
 	ev.Wheel.DY, ev.Wheel.Multiplier = 1, 0.5
 	check(0, false)
 	check(1, true)
+	// Multipliers that are inexact in binary must not lose a pixel
+	ev.Wheel.Multiplier = 0.1
+	for range 9 {
+		check(1, false)
+	}
+	check(2, true)
 	ev.Wheel = loop.WheelEvent{Unit: loop.WHEEL_UNIT_V120, DY: 120, Multiplier: 2}
-	check(23, true)
+	check(24, true)
+	// Neither must fractional lines: three thirds of a line is 11 pixels
+	ev.Wheel.DY, ev.Wheel.Multiplier = 40, 1
+	check(27, true)
+	check(31, true)
+	check(35, true)
+	if _, _, ok := ev.Wheel.PixelDeltas(); ok {
+		t.Fatal("PixelDeltas() succeeded for a non-pixel wheel event")
+	}
 }
 
 func TestScrollerFallback(t *testing.T) {

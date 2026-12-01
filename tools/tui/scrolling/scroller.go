@@ -9,6 +9,7 @@ package scrolling
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
@@ -266,13 +267,24 @@ func (s *Scroller) ScrollLines(lp *loop.Loop, lines float64) bool {
 	return s.scrollFractionalPixels(lp, lines*float64(s.cell_height))
 }
 
+// Accumulated fractional deltas closer than this to a whole number of pixels
+// are snapped to it, so that floating point error, for example, from ten
+// deltas of 0.1 pixels summing to 0.9999999999999999, does not leave a whole
+// pixel pending at the end of a gesture.
+const pixel_snap_tolerance = 1e-6
+
 func (s *Scroller) scrollFractionalPixels(lp *loop.Loop, pixels float64) bool {
 	if !s.drawn {
 		return false
 	}
 	s.pending += pixels
-	d := int(s.pending)
-	s.pending -= float64(d)
+	var d int
+	if r := math.Round(s.pending); math.Abs(s.pending-r) < pixel_snap_tolerance {
+		d, s.pending = int(r), 0
+	} else {
+		d = int(s.pending)
+		s.pending -= float64(d)
+	}
 	if d == 0 {
 		return false
 	}
@@ -360,12 +372,12 @@ func (s *Scroller) scroll_pixels(lp *loop.Loop, d int) {
 // the event is a wheel event and whether anything was scrolled.
 func (s *Scroller) HandleWheel(lp *loop.Loop, ev *loop.MouseEvent, default_lines_per_click float64) (is_wheel, scrolled bool) {
 	switch {
-	case ev.Event_type == loop.MOUSE_WHEEL && ev.Wheel.Unit == loop.WHEEL_UNIT_PIXELS:
-		// Keep pixel deltas in pixels. A round trip through fractional lines
-		// can leave an entire pixel pending after the last event of a gesture.
-		_, pixels := ev.Wheel.PixelDeltas()
-		return true, s.scrollFractionalPixels(lp, pixels)
 	case ev.Event_type == loop.MOUSE_WHEEL:
+		// Keep pixel deltas in pixels, a round trip through fractional lines
+		// adds floating point error.
+		if _, pixels, ok := ev.Wheel.PixelDeltas(); ok {
+			return true, s.scrollFractionalPixels(lp, pixels)
+		}
 		_, lines := ev.Wheel.Lines(s.cell_height, default_lines_per_click)
 		return true, s.ScrollLines(lp, lines)
 	case ev.Event_type == loop.MOUSE_PRESS && ev.Buttons&loop.MOUSE_WHEEL_UP != 0:
