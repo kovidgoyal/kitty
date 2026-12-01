@@ -314,6 +314,8 @@ Detailed list of changes
 - Fix the cursor ending up below its line after a resize when the re-wrapped
   lines below it overflow into the scrollback (:iss:`10981`)
 
+- Fix pixel scrolling in kittens occasionally stopping one pixel short at some cell heights
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
