@@ -6738,63 +6738,88 @@ screen_pause_rendering(Screen *self, bool pause, int for_in_ms) {
     return true;
 }
 
-static color_type
-effective_cell_edge_color(char_type ch, color_type fg, color_type bg, bool is_left_edge) {
+typedef enum { LEFT_CELL_EDGE, RIGHT_CELL_EDGE, TOP_CELL_EDGE, BOTTOM_CELL_EDGE } CellEdge;
+
+static bool
+edge_is_drawn_in_foreground(char_type ch, CellEdge edge) {
+    // Whether the character covers the specified edge of its cell with the foreground color
     START_ALLOW_CASE_RANGE
-    if (ch == 0x2588) return fg; // full block
-    if (is_left_edge) {
-        switch (ch) {
-            case 0x2589 ... 0x258f: // left eighth blocks
-            case 0xe0b0:
-            case 0xe0b4:
-            case 0xe0b8:
-            case 0xe0bc:  // powerline blocks
-            case 0x1fb6a: // 🭪
-                return fg;
-        }
-    } else {
-        switch (ch) {
-            case 0x2590:              // right half block
-            case 0x1fb87 ... 0x1fb8b: // eighth right blocks
-            case 0xe0b2:
-            case 0xe0b6:
-            case 0xe0ba:
-            case 0xe0be:
-            case 0x1fb68: // 🭨
-                return fg;
-        }
+    if (ch == 0x2588) return true; // full block
+    switch (edge) {
+        case LEFT_CELL_EDGE:
+            switch (ch) {
+                case 0x2589 ... 0x258f: // left eighth blocks
+                case 0xe0b0:
+                case 0xe0b4:
+                case 0xe0b8:
+                case 0xe0bc:  // powerline blocks
+                case 0x1fb6a: // 🭪
+                    return true;
+            }
+            break;
+        case RIGHT_CELL_EDGE:
+            switch (ch) {
+                case 0x2590:              // right half block
+                case 0x2595:              // right one eighth block
+                case 0x1fb87 ... 0x1fb8b: // eighth right blocks
+                case 0xe0b2:
+                case 0xe0b6:
+                case 0xe0ba:
+                case 0xe0be:
+                case 0x1fb68: // 🭨
+                    return true;
+            }
+            break;
+        case TOP_CELL_EDGE:
+            switch (ch) {
+                case 0x2580:              // upper half block
+                case 0x2594:              // upper one eighth block
+                case 0x1fb82 ... 0x1fb86: // eighth upper blocks
+                    return true;
+            }
+            break;
+        case BOTTOM_CELL_EDGE:
+            switch (ch) {
+                case 0x2581 ... 0x2587: // eighth lower blocks
+                    return true;
+            }
+            break;
     }
-    return bg;
+    return false;
     END_ALLOW_CASE_RANGE
 }
 
-
-bool
-get_line_edge_colors_at_row(Screen *self, index_type y, color_type *left, color_type *right, bool *left_is_default, bool *right_is_default) {
-    // Return the color at the left and right edges of the specified row.
-    // Any of the output pointers may be NULL if that value is not needed.
+static bool
+cell_edge_color(Screen *self, index_type x, index_type y, CellEdge edge, color_type *color, bool *is_default) {
     Line *line = range_line_(self, y);
-    if (!line) return false;
-    color_type left_cell_fg = OPT(foreground), left_cell_bg = OPT(background), right_cell_bg = OPT(background), right_cell_fg = OPT(foreground);
-    index_type cell_color_x = 0;
-    char_type left_char = line_get_char(line, cell_color_x);
+    if (!line || x >= line->xnum) return false;
+    // Cells with the default colors use the colors of this screen, which can
+    // differ from the configured ones, for example in the tab bar
+    const ColorProfile *cp = self->color_profile;
+    const color_type default_bg = resolved_dynamic_color(cp, cp->overridden.default_bg, cp->configured.default_bg, OPT(background));
+    color_type fg = resolved_dynamic_color(cp, cp->overridden.default_fg, cp->configured.default_fg, OPT(foreground)), bg = default_bg;
     bool reversed = false;
-    colors_for_cell(line, self->color_profile, &cell_color_x, &left_cell_fg, &left_cell_bg, &reversed);
-    if (left_is_default) *left_is_default = (line_cell_style(line, cell_color_x)->bg & 0xff) == 0;
-    if (left) *left = effective_cell_edge_color(left_char, left_cell_fg, left_cell_bg, true);
-    if (line->xnum > 0) cell_color_x = line->xnum - 1;
-    char_type right_char = line_get_char(line, cell_color_x);
-    reversed = false; // reset: colors_for_cell only sets this flag, never clears it
-    colors_for_cell(line, self->color_profile, &cell_color_x, &right_cell_fg, &right_cell_bg, &reversed);
-    if (right_is_default) *right_is_default = (line_cell_style(line, cell_color_x)->bg & 0xff) == 0;
-    if (right) *right = effective_cell_edge_color(right_char, right_cell_fg, right_cell_bg, false);
+    colors_for_cell(line, cp, &x, &fg, &bg, &reversed); // moves x to the start of a multicell character
+    const bool in_fg = edge_is_drawn_in_foreground(line_get_char(line, x), edge);
+    *color = in_fg ? fg : bg;
+    // As in the cell shaders, the background of a cell is the translucent default
+    // background when it has the value of the default background, unless the cell
+    // is in reverse video, which is drawn opaque
+    *is_default = !in_fg && !reversed && bg == default_bg;
     return true;
 }
 
 bool
-get_line_edge_colors(Screen *self, color_type *left, color_type *right) {
-    // Return the color at the left and right edges of the line with the cursor on it
-    return get_line_edge_colors_at_row(self, self->cursor->y, left, right, NULL, NULL);
+get_screen_edge_colors(Screen *self, bool vertical, color_type *start, color_type *end, bool *start_is_default, bool *end_is_default) {
+    // Return the colors at the edges of the screen, and whether they are the
+    // default background. For horizontal screens these are the left and right
+    // edges of the line with the cursor, for vertical ones the top and bottom
+    // edges of the screen, using the colors of its first column.
+    if (vertical)
+        return cell_edge_color(self, 0, 0, TOP_CELL_EDGE, start, start_is_default) &&
+               cell_edge_color(self, 0, self->lines - 1, BOTTOM_CELL_EDGE, end, end_is_default);
+    return cell_edge_color(self, 0, self->cursor->y, LEFT_CELL_EDGE, start, start_is_default) &&
+           cell_edge_color(self, self->columns - 1, self->cursor->y, RIGHT_CELL_EDGE, end, end_is_default);
 }
 
 
@@ -10866,13 +10891,16 @@ ime_text_around_cursor(Screen *self, PyObject *a UNUSED) {
 }
 
 static PyObject *
-line_edge_colors(Screen *self, PyObject *a UNUSED) {
-    color_type left, right;
-    if (!get_line_edge_colors(self, &left, &right)) {
+edge_colors(Screen *self, PyObject *args) {
+    int vertical = 0;
+    if (!PyArg_ParseTuple(args, "|p", &vertical)) return NULL;
+    color_type start, end;
+    bool start_is_default, end_is_default;
+    if (!get_screen_edge_colors(self, vertical, &start, &end, &start_is_default, &end_is_default)) {
         PyErr_SetString(PyExc_IndexError, "Line number out of range");
         return NULL;
     }
-    return Py_BuildValue("kk", (unsigned long)left, (unsigned long)right);
+    return Py_BuildValue("kkOO", (unsigned long)start, (unsigned long)end, start_is_default ? Py_True : Py_False, end_is_default ? Py_True : Py_False);
 }
 
 // With strips true, the data of the strips, laid out as the renderer lays them out, follows that of the screen cells
@@ -11422,7 +11450,7 @@ static PyMethodDef methods[] = {
     METHODB(test_update_overlay_text, METH_VARARGS),
     METHODB(restore_scrollback, METH_O),
     METHODB(cursor_prompt_line, METH_NOARGS),
-    MND(overlay_line_start, METH_NOARGS) MND(line_edge_colors, METH_NOARGS) MND(ime_text_around_cursor, METH_NOARGS) MND(line, METH_O)
+    MND(overlay_line_start, METH_NOARGS) MND(edge_colors, METH_VARARGS) MND(ime_text_around_cursor, METH_NOARGS) MND(line, METH_O)
         MND(dump_lines_with_attrs, METH_VARARGS) MND(cpu_cells, METH_VARARGS)
             MND(cursor_at_prompt, METH_NOARGS){"visual_line", (PyCFunction)pyvisual_line, METH_VARARGS, ""},
     MND(current_url_text, METH_NOARGS) MND(draw, METH_O) MND(apply_sgr, METH_O) MND(cursor_position, METH_VARARGS) MND(erase_last_command, METH_NOARGS)

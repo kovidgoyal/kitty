@@ -12,7 +12,7 @@ from kitty.tab_bar import CellRange, DrawData, ExtraData, TabBar, TabBarData, Ta
 from kitty.tabs import MouseEvents, TabManager
 from kitty.utils import color_as_int
 
-from .base import BaseTest
+from .base import BaseTest, parse_bytes
 
 
 def region(left: int, top: int, right: int, bottom: int) -> Region:
@@ -311,6 +311,40 @@ class TestTabBar(BaseTest):
                 self.ae(end_strips(vertical, None, 2, False), (L, R))
                 self.ae(end_strips(vertical, Color(255, 0, 0), 2, True), (M, M))
                 self.ae(end_strips(vertical, None, 2, True), (D, D))
+
+    def test_edge_colors(self) -> None:
+        s = self.create_screen(cols=4, lines=3, options={'foreground': Color(1, 1, 1), 'background': Color(2, 2, 2)})
+        fg, bg = 0x112233, 0x445566
+
+        def edges(text: str, sgr: str = '', vertical: bool = False) -> tuple[int, int, bool, bool]:
+            s.reset()
+            # The default colors of the screen, such as those of the tab bar,
+            # are used rather than the configured ones
+            s.color_profile.default_fg = Color(0x11, 0x22, 0x33)
+            s.color_profile.default_bg = Color(0x44, 0x55, 0x66)
+            parse_bytes(s, f'\x1b[{sgr}m{text}'.encode())
+            return s.edge_colors(vertical)
+
+        self.ae(edges(''), (bg, bg, True, True))
+        # Characters covering the edge of their cell are drawn in the
+        # foreground color, which is opaque
+        self.ae(edges('█  █'), (fg, fg, False, False))
+        self.ae(edges('\ue0b0  \ue0b2'), (fg, fg, False, False))
+        # but only at the edge they cover
+        self.ae(edges('\ue0b2  \ue0b0'), (bg, bg, True, True))
+        # including multicell characters
+        self.ae(edges('  \x1b]66;w=2;█\x07'), (bg, fg, True, False))
+        # Cells with a background color or reverse video are opaque
+        self.ae(edges('x  x', '48;2;1;2;3'), (0x010203, 0x010203, False, False))
+        self.ae(edges('x  x', '7'), (fg, fg, False, False))
+        # unless the color is the same as the default background, as the cells
+        # are then drawn translucent
+        self.ae(edges('x  x', '48;2;68;85;102'), (bg, bg, True, True))
+        # For vertical screens the top and bottom edges of the first column are used
+        self.ae(edges('▀   \r\n\r\n▄', vertical=True), (fg, fg, False, False))
+        self.ae(edges('▄   \r\n\r\n▀', vertical=True), (bg, bg, True, True))
+        self.ae(edges('\ue0b0\x1b[42m   \r\n\r\n\x1b[mx', vertical=True), (bg, bg, True, True))
+        self.ae(edges('\x1b[48;2;1;2;3mx   \r\n\r\n\x1b[7mx', vertical=True), (0x010203, fg, False, False))
 
     def test_vertical_tab_bar_alignment(self) -> None:
         self.set_options(

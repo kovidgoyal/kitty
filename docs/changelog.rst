@@ -306,6 +306,10 @@ Detailed list of changes
   in the terminal background color instead of :opt:`tab_bar_background`, and
   with a different tint when there is a background image
 
+- Fix the strips at the ends of the tab bar not matching tabs that end with a
+  block or powerline character, that are in reverse video, that have the same
+  background color as the tab bar or that use its default colors
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

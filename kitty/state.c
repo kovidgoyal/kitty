@@ -1953,27 +1953,10 @@ PYWRAP1(update_tab_bar_edge_colors) {
     PA("K|p", &os_window_id, &is_vertical);
     WITH_OS_WINDOW(os_window_id)
     Screen *screen = os_window->tab_bar_render_data.screen;
-    if (screen) {
-        bool left_is_default = true, right_is_default = true;
-        bool ok;
-        if (!is_vertical) {
-            ok = get_line_edge_colors_at_row(
-                screen, screen->cursor->y, &os_window->tab_bar_edge_color.left, &os_window->tab_bar_edge_color.right, &left_is_default, &right_is_default);
-        } else {
-            color_type top_color = 0, bottom_color = 0;
-            bool top_is_default = true, bottom_is_default = true;
-            // For vertical bars we only need the left-edge color of each row (the
-            // right-edge output is unused since tabs span the full row width).
-            ok = get_line_edge_colors_at_row(screen, 0, &top_color, NULL, &top_is_default, NULL) &&
-                 get_line_edge_colors_at_row(screen, screen->lines - 1, &bottom_color, NULL, &bottom_is_default, NULL);
-            if (ok) {
-                os_window->tab_bar_edge_color.left = top_color;
-                os_window->tab_bar_edge_color.right = bottom_color;
-                left_is_default = top_is_default;
-                right_is_default = bottom_is_default;
-            }
-        }
-        if (ok) { return Py_BuildValue("OO", left_is_default ? Py_True : Py_False, right_is_default ? Py_True : Py_False); }
+    bool start_is_default, end_is_default;
+    if (screen && get_screen_edge_colors(
+                      screen, is_vertical, &os_window->tab_bar_edge_color.left, &os_window->tab_bar_edge_color.right, &start_is_default, &end_is_default)) {
+        return Py_BuildValue("OO", start_is_default ? Py_True : Py_False, end_is_default ? Py_True : Py_False);
     }
     END_WITH_OS_WINDOW
     Py_RETURN_NONE;
