@@ -320,6 +320,9 @@ Detailed list of changes
 - Fix smooth scrolling in kittens occasionally stopping one pixel short of
   where it should
 
+- Fix the character after a restored cursor overwriting the last cell of a
+  full row, for example after leaving a full screen program
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
