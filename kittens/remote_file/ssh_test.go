@@ -135,6 +135,68 @@ func TestPythonSplitExt(t *testing.T) {
 	}
 }
 
+func TestDownloadFailurePreservesDestination(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		name := "new"
+		if existing {
+			name = "existing"
+		}
+		t.Run(name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "file")
+			const original = "existing local contents"
+			if existing {
+				if err := os.WriteFile(dest, []byte(original), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/bin/sh", "-c", "printf partial; exit 1"}}
+			master := new_control_master(conn, "/remote/file", dest)
+			if err := master.Download(); err == nil {
+				t.Fatal("download succeeded despite the SSH command failing")
+			}
+			data, err := os.ReadFile(dest)
+			if existing {
+				if err != nil || string(data) != original {
+					t.Fatalf("destination: %q, %v, want %q", data, err, original)
+				}
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("failed download created a destination: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestDownloadWritesThroughSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target, dest := filepath.Join(dir, "target"), filepath.Join(dir, "link")
+	if err := os.WriteFile(target, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target", dest); err != nil {
+		t.Fatal(err)
+	}
+	conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/bin/sh", "-c", "printf downloaded"}}
+	if err := new_control_master(conn, "/remote/file", dest).Download(); err != nil {
+		t.Fatal(err)
+	}
+	if link, err := os.Readlink(dest); err != nil || link != "target" {
+		t.Fatalf("destination symlink: %q, %v", link, err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "downloaded" {
+		t.Fatalf("destination contents: %q, %v", data, err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0640 {
+		t.Fatalf("destination mode: %o, want 640", mode)
+	}
+}
+
 func TestRemoteEditFinalUpload(t *testing.T) {
 	const ssh_script = `for arg in "$@"; do
     case "$arg" in
