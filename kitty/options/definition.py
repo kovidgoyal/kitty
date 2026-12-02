@@ -1559,7 +1559,13 @@ monitor, as signalled by the windowing system, which prevents
 :link:`screen tearing <https://en.wikipedia.org/wiki/Screen_tearing>` and
 wasted work. On X11, this requires the X server to support the Present
 extension, without it, kitty falls back to syncing using buffer swaps, which
-block, and redraws at most 100 times a second.
+block, and redraws at most 100 times a second. Note that on X11 with the
+proprietary NVIDIA driver, a :link:`driver bug
+<https://forums.developer.nvidia.com/t/390898>` combined with a :link:`KWin bug
+<https://bugs.kde.org/show_bug.cgi?id=529729>` can make the whole KDE desktop
+very slow while kitty is redrawing. To work around it, either set this option
+to a number, such as :code:`10`, or run KWin with the environment variable
+:code:`KWIN_X11_FORCE_SOFTWARE_VSYNC` set to :code:`1`.
 
 You can additionally specify a minimum interval between frames in milliseconds,
 for example, :code:`monitor 16` will sync to the monitor but never redraw more
