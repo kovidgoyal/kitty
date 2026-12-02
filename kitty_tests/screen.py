@@ -591,6 +591,14 @@ class TestScreen(BaseTest):
         self.ae(continuations(s), (False, False, False, False, False))
         self.assertFalse(s.line(0).cursor_from(1).bold)
 
+    def test_pending_wrap_on_restore(self):
+        for trip in (b'', b'\x1b7\x1b[3;2H\x1b8', b'\x1b[?1049hALT\x1b[?1049l'):
+            for placement in (b'', b'\x1b[1;6H'):
+                with self.subTest(trip=trip, placement=placement):
+                    s = self.create_screen(cols=6, lines=3)
+                    parse_bytes(s, b'violet' + placement + trip + b'!')
+                    self.ae((str(s.line(0)), str(s.line(1)), s.linebuf.is_continued(1)), ('viole!', '', False) if placement else ('violet', '!', True))
+
     def test_cursor_movement(self):
         s = self.create_screen()
         s.draw('12345' * 5)
