@@ -1528,8 +1528,15 @@ render_simple_text_impl(PyObject *s, const char *text, unsigned int baseline) {
         if (error) continue;
         FT_Bitmap *bitmap = &self->face->glyph->bitmap;
         pbm = EMPTY_PBM;
-        populate_processed_bitmap(self->face->glyph, bitmap, &pbm, false);
+        // Embedded bitmap strikes are 1-bit, convert them as render_bitmap() does
+        if (bitmap->pixel_mode == FT_PIXEL_MODE_MONO) {
+            FT_Bitmap converted;
+            if (!freetype_convert_mono_bitmap(bitmap, &converted)) { PyErr_Clear(); continue; }
+            populate_processed_bitmap(self->face->glyph, &converted, &pbm, true);
+            FT_Bitmap_Done(library, &converted);
+        } else populate_processed_bitmap(self->face->glyph, bitmap, &pbm, false);
         place_bitmap_in_canvas(canvas, &pbm, canvas_width, canvas_height, 0, 0, baseline, n, 0xffffff, pen_x, 0);
+        free_processed_bitmap(&pbm);
         pen_x += self->face->glyph->advance.x >> 6;
     }
     ans.width = pen_x;
