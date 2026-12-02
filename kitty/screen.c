@@ -347,6 +347,7 @@ typedef struct CursorTrack {
     struct {
         index_type x, y;
     } temp;
+    bool pending_wrap;
 } CursorTrack;
 
 // A line only becomes empty by an erase, a shift or a scroll, which is when prepare looks for a buffer left without a record
@@ -431,9 +432,11 @@ rewrap(
     }
     alt_saved_cursor->temp.x = cursors[0].dest_x;
     alt_saved_cursor->temp.y = cursors[0].dest_y;
+    alt_saved_cursor->pending_wrap = cursors[0].pending_wrap;
     if (!main_is_active) {
         cursor->temp.x = cursors[1].dest_x;
         cursor->temp.y = cursors[1].dest_y;
+        cursor->pending_wrap = cursors[1].pending_wrap;
     }
 
     cursors[0] = (TrackCursor){.x = main_saved_cursor->before.x, .y = main_saved_cursor->before.y};
@@ -454,9 +457,11 @@ rewrap(
     }
     main_saved_cursor->temp.x = cursors[0].dest_x;
     main_saved_cursor->temp.y = cursors[0].dest_y;
+    main_saved_cursor->pending_wrap = cursors[0].pending_wrap;
     if (main_is_active) {
         cursor->temp.x = cursors[1].dest_x;
         cursor->temp.y = cursors[1].dest_y;
+        cursor->pending_wrap = cursors[1].pending_wrap;
     }
     Py_CLEAR(screen->main_linebuf);
     Py_CLEAR(screen->alt_linebuf);
@@ -2320,6 +2325,16 @@ remove_blank_output_line_reservation_marker(Cursor *cursor, LineBuf *linebuf) {
     }
 }
 
+static void
+keep_pending_wrap(Cursor *c, const CursorTrack *t, LineBuf *lb) {
+    // A cursor that was waiting to wrap and is still just past the end of a
+    // full row must stay there, so that the next char does not overwrite the
+    // last cell of the row
+    if (!t->pending_wrap || t->after.y >= lb->ynum || c->y >= lb->ynum) return;
+    const CPUCell *last = linebuf_cpu_cells_for_line(lb, c->y) + lb->xnum - 1;
+    if (cell_has_text(last) || last->is_multicell) c->x = lb->xnum;
+}
+
 static bool
 screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     screen_pause_rendering(self, false, 0);
@@ -2407,6 +2422,8 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     S((&(self->main_savepoint.cursor)), main_saved_cursor);
     S((&(self->alt_savepoint.cursor)), alt_saved_cursor);
 #undef S
+    keep_pending_wrap(&self->main_savepoint.cursor, &main_saved_cursor, self->main_linebuf);
+    keep_pending_wrap(&self->alt_savepoint.cursor, &alt_saved_cursor, self->alt_linebuf);
     if (cursor.is_beyond_content) {
         self->cursor->y = cursor.num_content_lines;
         if (self->cursor->y >= self->lines) {
@@ -2451,6 +2468,8 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
             else if (UNLIKELY(line_has_bidi_bits(lb->line_attrs[y]))) bidi_buffer_stamped(self, lb);
         }
     }
+    // done last, as the prompt lines above can replace the row the cursor is on
+    if (!cursor.is_beyond_content) keep_pending_wrap(self->cursor, &cursor, self->linebuf);
     return true;
 }
 

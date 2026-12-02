@@ -599,6 +599,35 @@ class TestScreen(BaseTest):
                     parse_bytes(s, b'violet' + placement + trip + b'!')
                     self.ae((str(s.line(0)), str(s.line(1)), s.linebuf.is_continued(1)), ('viole!', '', False) if placement else ('violet', '!', True))
 
+        def resized(text, save, restore, *sizes):
+            s = self.create_screen(cols=6, lines=3)
+            parse_bytes(s, text + save)
+            for size in sizes:
+                s.resize(*size)
+            parse_bytes(s, restore + b'!')
+            return tuple(str(s.line(y)) for y in range(s.lines)), tuple(s.linebuf.is_continued(y) for y in range(s.lines))
+
+        n = False, False, False
+        for name, prefix, save, restore in (
+            ('live', b'', b'', b''),
+            ('alt screen', b'', b'\x1b[?1049h', b'\x1b[?1049l'),
+            ('DECSC', b'', b'\x1b7\x1b[2;1H', b'\x1b8'),
+            ('SCOSC', b'', b'\x1b[s\x1b[2;1H', b'\x1b[u'),
+            ('DECSC in alt screen', b'\x1b[?1049h', b'\x1b7\x1b[2;1H', b'\x1b8'),
+        ):
+            with self.subTest(name):
+                # pending wrap survives a resize that keeps the row full
+                self.ae(resized(prefix + b'violet', save, restore, (3, 7), (3, 6)), (('violet', '!', ''), (False, True, False)))
+                self.ae(resized(prefix + 'viol\u4e2d'.encode(), save, restore, (3, 7), (3, 6)), (('viol\u4e2d', '!', ''), (False, True, False)))
+                self.ae(resized(prefix + b'violet', save, restore, (4, 6)), (('violet', '!', '', ''), (False, True, False, False)))
+                if not prefix:  # the alt screen does not rewrap
+                    self.ae(resized(b'violet', save, restore, (3, 3)), (('vio', 'let', '!'), (False, True, True)))
+                    self.ae(resized(b'abc\x1b[1;6H', save, restore, (3, 3)), (('ab!', '', ''), n))
+                # a cursor that was not waiting to wrap is unaffected
+                self.ae(resized(prefix + b'violet\x1b[1;6H', save, restore, (3, 7), (3, 6)), (('viole!', '', ''), n))
+                self.ae(resized(prefix + b'ab\x1b[1;6H', save, restore, (3, 3)), (('ab!', '', ''), n))
+                self.ae(resized(prefix + b'\x1b[?7lviolet', save, restore, (3, 7), (3, 6)), (('viole!', '', ''), n))
+
     def test_cursor_movement(self):
         s = self.create_screen()
         s.draw('12345' * 5)

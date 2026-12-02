@@ -190,6 +190,7 @@ update_tracked_cursors(Rewrap *r, index_type num_cells, index_type src_y, index_
         if (t->y == src_y && r->src.x <= t->x && (t->x < r->src.x + num_cells || t->x >= x_limit)) {
             t->dest_y = dest_y;
             t->dest_x = r->dest.x + (t->x - r->src.x);
+            t->pending_wrap = t->dest_x == dest_xnum;
             if (t->dest_x > dest_xnum) t->dest_x = dest_xnum;
             t->placed = true;
         }
@@ -473,6 +474,7 @@ resize_screen_buffers(
         t->dest_x = t->x;
         t->dest_y = t->y;
         t->placed = false;
+        t->pending_wrap = t->x >= lb->xnum;
     }
     rewrap(&r);
     ans.num_content_lines_before = r.num_content_lines_before;
@@ -602,6 +604,8 @@ resize_screen_buffer_without_rewrap(LineBuf *lb, index_type lines, index_type co
         }
     }
     for (TrackCursor *tc = cursors; !tc->is_sentinel; tc++) {
+        // waiting to wrap before, or just past the last cell after the resize
+        tc->pending_wrap = tc->x >= lb->xnum || tc->x == ans.lb->xnum;
         tc->dest_x = MIN(tc->x, ans.lb->xnum - 1);
         tc->dest_y = MIN(tc->y, ans.lb->ynum - 1);
     }

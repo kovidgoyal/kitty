@@ -14,6 +14,9 @@ typedef struct TrackCursor {
     index_type dest_x, dest_y;
     // dest_x, dest_y have been set by the rewrap, so dest_y moves with the rows above it
     bool placed;
+    // the cursor was one cell past the end of the content of its row and is
+    // still there in dest, that is, it is waiting to wrap
+    bool pending_wrap;
     bool is_sentinel;
 } TrackCursor;
 
