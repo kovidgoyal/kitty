@@ -357,21 +357,26 @@ printf '%s' "$1" > "$KITTY_TEST_EDITED_PATH"
 		{name: "ssh_kitten_uploaded", mode: "success", ssh_kitten: true},
 		{name: "ssh_kitten_upload_failed", mode: "upload-failed", ssh_kitten: true, want_error: true, want_copy: true},
 	} {
+		// Create the scripts before any subtest runs. Writing an executable
+		// while a parallel subtest forks a child would leak the writable fd into
+		// that child until it execs, causing exec of the script to fail with
+		// ETXTBSY (text file busy).
+		directory := t.TempDir()
+		remote := filepath.Join(directory, "remote.txt")
+		ssh := filepath.Join(directory, "ssh")
+		editor := filepath.Join(directory, "editor")
+		closed := filepath.Join(directory, "closed")
+		// Settings are embedded in the scripts rather than the environment so cases can run in parallel.
+		header := fmt.Sprintf("#!/bin/sh\nKITTY_TEST_REMOTE_FILE=%s\nKITTY_TEST_EDITED_PATH=%s\nKITTY_TEST_SSH_CLOSED=%s\nKITTY_TEST_SSH_MODE=%s\n",
+			shlex.Quote(remote), shlex.Quote(filepath.Join(directory, "edited-path")), shlex.Quote(closed), shlex.Quote(tc.mode))
+		for path, data := range map[string]string{remote: "original content\n", ssh: header + ssh_script, editor: header + editor_script} {
+			if err := os.WriteFile(path, []byte(data), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			directory := t.TempDir()
-			remote := filepath.Join(directory, "remote.txt")
-			ssh := filepath.Join(directory, "ssh")
-			editor := filepath.Join(directory, "editor")
-			closed := filepath.Join(directory, "closed")
-			// Settings are embedded in the scripts rather than the environment so cases can run in parallel.
-			header := fmt.Sprintf("#!/bin/sh\nKITTY_TEST_REMOTE_FILE=%s\nKITTY_TEST_EDITED_PATH=%s\nKITTY_TEST_SSH_CLOSED=%s\nKITTY_TEST_SSH_MODE=%s\n",
-				shlex.Quote(remote), shlex.Quote(filepath.Join(directory, "edited-path")), shlex.Quote(closed), shlex.Quote(tc.mode))
-			for path, data := range map[string]string{remote: "original content\n", ssh: header + ssh_script, editor: header + editor_script} {
-				if err := os.WriteFile(path, []byte(data), 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
+			editor := editor
 			conn := &SSHConnectionData{Binary: ssh, Hostname: "test-host", IsSSHKitten: tc.ssh_kitten, SSHKittenCmdline: []string{ssh}}
 			master := new_control_master(conn, "/remote/note with spaces.txt", "")
 			if err := master.Start(); err != nil {
