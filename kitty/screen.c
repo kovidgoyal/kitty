@@ -5448,7 +5448,9 @@ screen_restore_cursor(Screen *self) {
         set_mode_from_const(self, DECSCNM, sp->mDECSCNM);
         cursor_copy_to(&(sp->cursor), self->cursor);
         memcpy(&self->charset, &sp->charset, sizeof(self->charset));
-        screen_ensure_bounds(self, false, false);
+        // A saved cursor one cell past the right margin is waiting to wrap.
+        self->cursor->x = MIN(self->cursor->x, self->columns);
+        self->cursor->y = MIN(self->cursor->y, self->lines - 1);
     }
 }
 
