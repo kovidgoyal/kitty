@@ -122,9 +122,11 @@ has_untried_gpu_drivers(void) {
 
 // Try the remaining candidates in order, at most max_attempts of them,
 // until one can render to windows on display. Returns true on success,
-// otherwise the reasons the candidates failed are appended to errbuf.
+// otherwise the reasons the candidates failed are appended to errbuf. If
+// failed_driver is not NULL, a driver that loaded but could not connect is
+// moved into it, instead of being destroyed, see async_load_thread().
 static bool
-load_gpu_driver_candidates(const GPUNativeWindow *display, size_t max_attempts, char *errbuf, size_t errbuf_sz, size_t *pos) {
+load_gpu_driver_candidates(const GPUNativeWindow *display, size_t max_attempts, char *errbuf, size_t errbuf_sz, size_t *pos, GPUDriver *failed_driver) {
 #define add_error(...) \
     if (*pos < errbuf_sz) *pos += snprintf(errbuf + *pos, errbuf_sz - *pos, __VA_ARGS__);
     if (gpu_driver.driver) {
@@ -154,7 +156,12 @@ load_gpu_driver_candidates(const GPUNativeWindow *display, size_t max_attempts, 
         }
         if (candidates.debug_rendering) timed_debug_print("The %s%s GPU driver is not usable: %s\n", c->name, kind, err);
         add_error("%sThe %s%s GPU driver is not usable: %s", *pos ? "\n" : "", c->name, kind, err);
-        if (gpu_driver.driver) unload_gpu_driver();
+        if (gpu_driver.driver) {
+            if (failed_driver && !failed_driver->driver) {
+                *failed_driver = gpu_driver;
+                zero_at_ptr(&gpu_driver);
+            } else unload_gpu_driver();
+        }
     }
     return false;
 #undef add_error
@@ -165,7 +172,7 @@ load_next_gpu_driver(const GPUNativeWindow *display) {
     static char errbuf[8192];
     size_t pos = 0;
     errbuf[0] = 0;
-    return load_gpu_driver_candidates(display, SIZE_MAX, errbuf, sizeof(errbuf), &pos) ? NULL : errbuf;
+    return load_gpu_driver_candidates(display, SIZE_MAX, errbuf, sizeof(errbuf), &pos, NULL) ? NULL : errbuf;
 }
 
 // Asynchronous loading {{{
@@ -184,13 +191,20 @@ static struct {
     size_t pos;
     bool loaded, failed;
     monotonic_t started_at, finished_at;
+    GPUDriver failed_driver;
 } async_load = {0};
 
+// A driver that fails to connect is destroyed only after this thread has
+// exited. Destroying the Vulkan instance makes the Vulkan loader unload the
+// ICDs it loaded, however ICDs can register thread exit handlers, for thread
+// local storage, which would then run after their code is unloaded, crashing
+// kitty. This happens with the dzn ICD (Vulkan on Direct3D 12) in WSL.
 static void *
 async_load_thread(void *x UNUSED) {
     set_thread_name("KittyGPULoad");
     async_load.started_at = monotonic_clock_now();
-    async_load.loaded = load_gpu_driver_candidates(&async_load.display, 1, async_load.errbuf, sizeof(async_load.errbuf), &async_load.pos);
+    async_load.loaded =
+        load_gpu_driver_candidates(&async_load.display, 1, async_load.errbuf, sizeof(async_load.errbuf), &async_load.pos, &async_load.failed_driver);
     async_load.finished_at = monotonic_clock_now();
     return NULL;
 }
@@ -219,11 +233,16 @@ wait_for_gpu_driver(void) {
     int ret = pthread_join(async_load.thread, NULL);
     async_load.pending = false;
     if (ret != 0) fatal("Failed to join the thread loading the GPU driver with error: %s", strerror(ret));
+    if (async_load.failed_driver.driver) {
+        async_load.failed_driver.api.destroy(async_load.failed_driver.driver);
+        zero_at_ptr(&async_load.failed_driver);
+    }
     if (candidates.debug_rendering) timed_debug_print("Finished waiting for the GPU driver to load\n");
     startup_timing_thread("Loading the GPU driver", async_load.started_at, async_load.finished_at);
     if (async_load.loaded) return NULL;
     // Try the remaining candidates, appending to the reasons the first failed
-    if (has_untried_gpu_drivers() && load_gpu_driver_candidates(&async_load.display, SIZE_MAX, async_load.errbuf, sizeof(async_load.errbuf), &async_load.pos))
+    if (has_untried_gpu_drivers() &&
+        load_gpu_driver_candidates(&async_load.display, SIZE_MAX, async_load.errbuf, sizeof(async_load.errbuf), &async_load.pos, NULL))
         return NULL;
     async_load.failed = true;
     return async_load.errbuf;
