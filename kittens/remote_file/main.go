@@ -3,6 +3,7 @@
 package remote_file
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -307,6 +308,43 @@ func save_as(conn *SSHConnectionData, remote_path, hostname string) error {
 	return nil
 }
 
+// The prefix of the temporary directory used for the "open" action, which
+// handle_result in main.py relies on.
+const open_tdir_prefix = "kitty-remote-file-open-"
+
+// open_file downloads remote_path into a new temporary directory and returns
+// the local path for kitty to open, or "" on failure. On success, kitty
+// deletes the directory when it exits, as the file must outlive this kitten
+// for the program opening it.
+func open_file(conn *SSHConnectionData, remote_path, hostname string) (result string, err error) {
+	tdir, err := os.MkdirTemp("", open_tdir_prefix)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if result == "" {
+			if rerr := os.RemoveAll(tdir); rerr != nil {
+				err = errors.Join(err, rerr)
+			}
+		}
+	}()
+	dest := filepath.Join(tdir, filepath.Base(remote_path))
+	master := new_control_master(conn, remote_path, dest)
+	if err = master.Start(); err != nil {
+		return "", err
+	}
+	defer master.Close()
+	ok, err := check_hostname_matches(master, hostname)
+	if err != nil || !ok {
+		return "", err
+	}
+	if err = master.Download(); err != nil {
+		master_show_error(master, "Failed to copy file from remote machine")
+		return "", nil
+	}
+	return dest, nil
+}
+
 // handle_action returns the path to open locally (for the "open" action) or "".
 func handle_action(action string, opts *Options) (result string, err error) {
 	conn, err := parse_conn_data(opts.SshConnectionData)
@@ -317,28 +355,7 @@ func handle_action(action string, opts *Options) (result string, err error) {
 	switch action {
 	case "open":
 		fmt.Println("Opening", opts.Path, "from", opts.Hostname)
-		tdir, err := os.MkdirTemp("", "kitty-remote-file")
-		if err != nil {
-			return "", err
-		}
-		dest := filepath.Join(tdir, filepath.Base(remote_path))
-		master := new_control_master(conn, remote_path, dest)
-		if err := master.Start(); err != nil {
-			return "", err
-		}
-		defer master.Close()
-		ok, err := check_hostname_matches(master, opts.Hostname)
-		if err != nil {
-			return "", err
-		}
-		if !ok {
-			return "", nil
-		}
-		if err := master.Download(); err != nil {
-			master_show_error(master, "Failed to copy file from remote machine")
-			return "", nil
-		}
-		return dest, nil
+		return open_file(conn, remote_path, opts.Hostname)
 	case "edit":
 		fmt.Println("Editing", opts.Path, "from", opts.Hostname)
 		master := new_control_master(conn, remote_path, "")

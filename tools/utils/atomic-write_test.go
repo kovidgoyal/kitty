@@ -69,7 +69,7 @@ func TestAtomicWriteFileSymlinkFailure(t *testing.T) {
 func TestAtomicTempName(t *testing.T) {
 	dir := t.TempDir()
 	for _, base := range []string{"short", strings.Repeat("a", 255), strings.Repeat("a", 31) + "é" + strings.Repeat("b", 200)} {
-		name := atomic_temp_name(filepath.Join(dir, base))
+		name := AtomicTempName(filepath.Join(dir, base))
 		if filepath.Dir(name) != dir {
 			t.Fatalf("Temp name %q not in the destination directory", name)
 		}

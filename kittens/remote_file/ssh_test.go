@@ -9,11 +9,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestParseConnData(t *testing.T) {
@@ -162,6 +167,9 @@ func TestDownloadFailurePreservesDestination(t *testing.T) {
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("failed download created a destination: %q, %v", data, err)
 			}
+			if entries, err := os.ReadDir(filepath.Dir(dest)); err != nil || len(entries) != utils.IfElse(existing, 1, 0) {
+				t.Fatalf("failed download left files behind: %v, %v", entries, err)
+			}
 		})
 	}
 }
@@ -194,6 +202,127 @@ func TestDownloadWritesThroughSymlink(t *testing.T) {
 	}
 	if mode := info.Mode().Perm(); mode != 0640 {
 		t.Fatalf("destination mode: %o, want 640", mode)
+	}
+}
+
+func TestDownloadReplaceOrWriteInPlace(t *testing.T) {
+	conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/bin/sh", "-c", "printf new"}}
+	inode := func(path string) uint64 {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return uint64(st.Sys().(*syscall.Stat_t).Ino)
+	}
+	for _, tc := range []struct {
+		name string
+		// setup prepares dir/file and returns the other paths that must
+		// see the new contents, or nil to skip the test.
+		setup        func(t *testing.T, dir, dest string) []string
+		want_replace bool
+	}{
+		{name: "plain", want_replace: runtime.GOOS == "linux", setup: func(t *testing.T, dir, dest string) []string { return []string{} }},
+		{name: "hardlink", setup: func(t *testing.T, dir, dest string) []string {
+			link := filepath.Join(dir, "hardlink")
+			if err := os.Link(dest, link); err != nil {
+				t.Fatal(err)
+			}
+			return []string{link}
+		}},
+		{name: "xattr", setup: func(t *testing.T, dir, dest string) []string {
+			if err := unix.Setxattr(dest, "user.kitty-test", []byte("x"), 0); err != nil {
+				return nil
+			}
+			return []string{}
+		}},
+		{name: "readonly_dir", setup: func(t *testing.T, dir, dest string) []string {
+			if os.Geteuid() == 0 {
+				return nil // directory permissions do not apply to root
+			}
+			if err := os.Chmod(dir, 0500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(dir, 0700); err != nil {
+					t.Error(err)
+				}
+			})
+			return []string{}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dest := filepath.Join(dir, "file")
+			if err := os.WriteFile(dest, []byte("original contents"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			before := inode(dest)
+			others := tc.setup(t, dir, dest)
+			if others == nil {
+				t.Skip("not supported here")
+			}
+			if err := new_control_master(conn, "/remote/file", dest).Download(); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range append(others, dest) {
+				if data, err := os.ReadFile(path); err != nil || string(data) != "new" {
+					t.Fatalf("%s contents: %q, %v", path, data, err)
+				}
+			}
+			if replaced := inode(dest) != before; replaced != tc.want_replace {
+				t.Fatalf("destination replaced: %v, want: %v", replaced, tc.want_replace)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != len(others)+1 {
+				t.Fatalf("unexpected directory contents: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestDownloadReportsLocalErrors(t *testing.T) {
+	conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/bin/sh", "-c", "printf new"}}
+	fifo := filepath.Join(t.TempDir(), "fifo")
+	if err := unix.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{t.TempDir(): "is a directory", fifo: "no process reading"}
+	// Writing to /dev/full fails only after the download succeeds.
+	if _, err := os.Stat("/dev/full"); err == nil {
+		cases["/dev/full"] = "no space left"
+	}
+	for dest, expected := range cases {
+		master := new_control_master(conn, "/remote/file", dest)
+		if err := master.Download(); err == nil {
+			t.Fatalf("download to %s succeeded", dest)
+		}
+		if !strings.Contains(master.LastErrorLog, expected) {
+			t.Fatalf("error log for %s does not contain %q: %q", dest, expected, master.LastErrorLog)
+		}
+	}
+}
+
+func TestOpenFileTempDir(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	// A failure must not leave the temporary directory behind.
+	conn := &SSHConnectionData{Binary: filepath.Join(tmp, "missing-ssh"), Hostname: "test-host"}
+	if result, err := open_file(conn, "/remote/file.txt", "test-host"); err == nil || result != "" {
+		t.Fatalf("open with a failing ssh: %q, %v", result, err)
+	}
+	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
+		t.Fatalf("failed open left files behind: %v, %v", entries, err)
+	}
+	// On success the directory is kept, for kitty to delete when it exits.
+	conn = &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/bin/sh", "-c", "printf data"}}
+	result, err := open_file(conn, "/remote/file.txt", "test-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(filepath.Base(filepath.Dir(result)), open_tdir_prefix) || filepath.Base(result) != "file.txt" {
+		t.Fatalf("unexpected path for opened file: %s", result)
+	}
+	if data, err := os.ReadFile(result); err != nil || string(data) != "data" {
+		t.Fatalf("opened file contents: %q, %v", data, err)
 	}
 }
 

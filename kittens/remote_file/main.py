@@ -2,6 +2,7 @@
 # License: GPLv3 Copyright: 2020, Kovid Goyal <kovid at kovidgoyal.net>
 
 
+import os
 import sys
 
 from kitty.typing_compat import BossType
@@ -47,6 +48,11 @@ def handle_result(args: list[str], data: str | None, target_window_id: int, boss
     if data:
         from kitty.fast_data_types import get_options
 
+        # The file is in a temporary directory created by the open action in
+        # main.go, which must outlive the program opening the file.
+        tdir = os.path.dirname(data)
+        if os.path.basename(tdir).startswith('kitty-remote-file-open-'):
+            boss.atexit.rmtree(tdir)
         cmd = command_for_open(get_options().open_url_with)
         open_cmd(cmd, data)
 

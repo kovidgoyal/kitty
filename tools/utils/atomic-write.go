@@ -19,7 +19,7 @@ var _ = fmt.Print
 // is kept short so that it fits within the filesystem's file name length limit
 // even when the basename of path is at that limit, while still containing a
 // prefix of the basename so that stray temporary files can be identified.
-func atomic_temp_name(path string) string {
+func AtomicTempName(path string) string {
 	dir, base := filepath.Split(path)
 	const max_prefix_len = 32
 	if len(base) > max_prefix_len {
@@ -36,7 +36,7 @@ func atomic_temp_name(path string) string {
 // so that if anything fails any existing file at newname is left untouched.
 func atomic_create_link(newname string, create func(tempname string) error) (err error) {
 	for {
-		tempname := atomic_temp_name(newname)
+		tempname := AtomicTempName(newname)
 		if err = create(tempname); err == nil {
 			if err = os.Rename(tempname, newname); err != nil {
 				os.Remove(tempname)
