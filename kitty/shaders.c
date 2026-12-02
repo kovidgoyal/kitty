@@ -2917,10 +2917,11 @@ draw_bg_image(OSWindow *os_window, Tab *tab) {
 
 static void
 gpu_data_for_centered_image(ImageRenderData *ans, unsigned int screen_width_px, unsigned int screen_height_px, unsigned int width, unsigned int height) {
-    float width_frac = 2 * MIN(1, width / (float)screen_width_px), height_frac = 2 * MIN(1, height / (float)screen_height_px);
-    float hmargin = (2 - width_frac) / 2;
-    float vmargin = (2 - height_frac) / 2;
-    gpu_data_for_image(ans, -1 + hmargin, -1 + vmargin, -1 + hmargin + width_frac, -1 + vmargin + height_frac);
+    // Use whole pixels, otherwise nearest filtering drops or doubles rows and columns
+    width = MIN(width, screen_width_px); height = MIN(height, screen_height_px);
+    const unsigned int x0 = (screen_width_px - width) / 2, y0 = (screen_height_px - height) / 2;
+    const float left = -1 + 2.f * x0 / screen_width_px, top = -1 + 2.f * y0 / screen_height_px;
+    gpu_data_for_image(ans, left, top, left + 2.f * width / screen_width_px, top + 2.f * height / screen_height_px);
 }
 
 // Draw an alpha mask directly into the window, after any layers have been
