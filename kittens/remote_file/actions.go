@@ -14,7 +14,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
+
+	"golang.org/x/sys/unix"
 )
 
 type ControlMaster struct {
@@ -80,17 +83,41 @@ func (m *ControlMaster) IsAlive() bool {
 }
 
 func (m *ControlMaster) Download() error {
-	argv := append(m.conn.batch_cmd_prefix(), m.conn.Hostname, "cat", shlex.Quote(m.remote_path))
-	f, err := os.Create(m.Dest)
+	dest, err := utils.EvalSymlinksThatExist(m.Dest)
+	if err != nil {
+		return err
+	}
+	original, err := os.Stat(dest)
+	if err == nil {
+		if !original.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", dest)
+		}
+		if err := unix.Access(dest, unix.W_OK); err != nil {
+			return &os.PathError{Op: "write", Path: dest, Err: err}
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	// Stage next to the destination for an atomic rename. A private directory
+	// lets os.Create apply the user's umask to newly downloaded files.
+	staging, err := os.MkdirTemp(filepath.Dir(dest), ".kitty-download-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	f, err := os.Create(filepath.Join(staging, "download"))
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	argv := append(m.conn.batch_cmd_prefix(), m.conn.Hostname, "cat", shlex.Quote(m.remote_path))
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdout = f
+	// Have exec.Command report any local write error from copying stdout.
+	cmd.Stdout = io.MultiWriter(f)
+	var downloaded hash.Hash
 	if m.tdir != "" { // Only the editor uses a temporary copy owned by the master.
-		m.last_synced = sha256.New()
-		cmd.Stdout = io.MultiWriter(f, m.last_synced)
+		downloaded = sha256.New()
+		cmd.Stdout = io.MultiWriter(f, downloaded)
 	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -98,6 +125,21 @@ func (m *ControlMaster) Download() error {
 		m.LastErrorLog = fmt.Sprintf("The command: %s failed\n%s", strings.Join(argv, " "), stderr.String())
 		return err
 	}
+	if original != nil {
+		if err := f.Chmod(original.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), dest); err != nil {
+		return err
+	}
+	m.last_synced = downloaded
 	return nil
 }
 
