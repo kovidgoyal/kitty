@@ -2434,7 +2434,9 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     if (is_main && OPT(scrollback_fill_enlarged_window)) {
         const unsigned int top = 0, bottom = self->lines - 1;
         Savepoint *sp = is_main ? &self->main_savepoint : &self->alt_savepoint;
-        while (self->cursor->y + 1 < self->lines && self->lines - self->cursor->y > lines_after_cursor_before_resize) {
+        // Rewrap can move the cursor up while leaving content below it.
+        index_type occupied_lines = MAX(num_content_lines_after, self->cursor->y + 1);
+        while (occupied_lines < self->lines && self->lines - self->cursor->y > lines_after_cursor_before_resize) {
             if (!self->historybuf->count) break;
             // must be done before popping the history line
             nuke_multiline_chars_torn_by_scroll(self, top, bottom, false, true);
@@ -2442,6 +2444,7 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
             INDEX_DOWN(true);
             linebuf_copy_line_to(self->main_linebuf, self->alt_linebuf->line, 0);
             bidi_note_line_from_history(self, 0);
+            occupied_lines++;
             self->cursor->y++;
             sp->cursor.y = MIN(sp->cursor.y + 1, self->lines - 1);
         }

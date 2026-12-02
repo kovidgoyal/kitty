@@ -942,6 +942,19 @@ class TestScreen(BaseTest):
         s.resize(s.lines + 2, s.columns)
         assert_lines('xxxxx', 'xxxxx', 'xxxxx', 'xxxxx', 'xxxxx', 'abcde', '>')
 
+        # Rewrap can leave text below the cursor in rows that a refill would discard.
+        for size, text, visible, history, cursor_y in (
+            ((2, 2), b'A\r\nK12', ('K1', '2'), ('A',), 0),
+            ((4, 2), b'Q\r\nR\r\nS\r\nA\r\nK12', ('S', 'A', 'K1', '2'), ('Q', 'R'), 2),
+        ):
+            with self.subTest(size=size):
+                s = self.create_screen(cols=4, lines=2, options={'scrollback_fill_enlarged_window': True})
+                parse_bytes(s, text + b'\x1b[2;1H')
+                s.resize(*size)
+                assert_lines(*visible)
+                self.ae(tuple(str(s.historybuf.line(i)) for i in reversed(range(s.historybuf.count))), history)
+                self.ae((s.cursor.x, s.cursor.y), (0, cursor_y))
+
     def test_height_resize_reuses_history(self):
         import random
 

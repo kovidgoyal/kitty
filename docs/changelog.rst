@@ -314,6 +314,9 @@ Detailed list of changes
 - Fix the cursor ending up below its line after a resize when the re-wrapped
   lines below it overflow into the scrollback (:iss:`10981`)
 
+- Fix terminal output being truncated on resize with
+  :opt:`scrollback_fill_enlarged_window` enabled
+
 - When :doc:`editing a remote file <kittens/remote_file>`, preserve changes
   made on the remote machine when the editor closes with no local changes to upload
 
