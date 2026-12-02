@@ -397,9 +397,11 @@ render_run(RenderCtx *ctx, RenderState *rs) {
                 render_color_bitmap(&pbm, rs);
                 free(buf);
             } break;
-            case FT_PIXEL_MODE_MONO: {
+            case FT_PIXEL_MODE_MONO:
+            case FT_PIXEL_MODE_GRAY2:
+            case FT_PIXEL_MODE_GRAY4: {
                 FT_Bitmap bitmap;
-                freetype_convert_mono_bitmap(&face->glyph->bitmap, &bitmap);
+                if (!freetype_convert_bitmap_to_gray(&face->glyph->bitmap, &bitmap)) return false;
                 populate_processed_bitmap(face->glyph, &bitmap, &pbm);
                 setup_regions(&pbm, rs, baseline);
                 render_gray_bitmap(&pbm, rs);
@@ -675,9 +677,11 @@ render_single_ascii_char_as_mask(FreeTypeRenderCtx ctx_, const char ch, size_t *
     }
     uint8_t *rendered = NULL;
     switch (face->freetype->glyph->bitmap.pixel_mode) {
-        case FT_PIXEL_MODE_MONO: {
+        case FT_PIXEL_MODE_MONO:
+        case FT_PIXEL_MODE_GRAY2:
+        case FT_PIXEL_MODE_GRAY4: {
             FT_Bitmap bitmap;
-            if (!freetype_convert_mono_bitmap(&face->freetype->glyph->bitmap, &bitmap)) return NULL;
+            if (!freetype_convert_bitmap_to_gray(&face->freetype->glyph->bitmap, &bitmap)) return NULL;
             rendered = render_single_char_bitmap(&bitmap, result_width, result_height);
             FT_Bitmap_Done(freetype_library(), &bitmap);
         } break;

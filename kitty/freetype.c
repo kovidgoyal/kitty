@@ -8,6 +8,7 @@
 #include "fonts.h"
 #include "colors.h"
 #include "cleanup.h"
+#include "freetype_render_ui_text.h"
 #include "state.h"
 #include <math.h>
 #include <structmember.h>
@@ -729,7 +730,7 @@ populate_processed_bitmap(FT_GlyphSlotRec *slot, FT_Bitmap *bitmap, ProcessedBit
 }
 
 bool
-freetype_convert_mono_bitmap(FT_Bitmap *src, FT_Bitmap *dest) {
+freetype_convert_bitmap_to_gray(FT_Bitmap *src, FT_Bitmap *dest) {
     FT_Bitmap_Init(dest);
     // This also sets pixel_mode to FT_PIXEL_MODE_GRAY so we don't have to
     int error = FT_Bitmap_Convert(library, src, dest, 1);
@@ -737,13 +738,16 @@ freetype_convert_mono_bitmap(FT_Bitmap *src, FT_Bitmap *dest) {
         set_freetype_error("Failed to convert bitmap, with error:", error);
         return false;
     }
-    // Normalize gray levels to the range [0..255]
-    dest->num_grays = 256;
-    unsigned int stride = dest->pitch < 0 ? -dest->pitch : dest->pitch;
-    for (unsigned i = 0; i < (unsigned)dest->rows; ++i) {
-        // We only have 2 levels
-        for (unsigned j = 0; j < (unsigned)dest->width; ++j) dest->buffer[i * stride + j] *= 255;
+    // Normalize gray levels from [0..num_grays-1] to the range [0..255]
+    const unsigned max_level = dest->num_grays > 1 ? dest->num_grays - 1u : 1u;
+    if (max_level != 255) {
+        unsigned int stride = dest->pitch < 0 ? -dest->pitch : dest->pitch;
+        for (unsigned i = 0; i < (unsigned)dest->rows; ++i) {
+            unsigned char *row = dest->buffer + (size_t)i * stride;
+            for (unsigned j = 0; j < (unsigned)dest->width; ++j) row[j] = (unsigned char)((row[j] * 255u) / max_level);
+        }
     }
+    dest->num_grays = 256;
     return true;
 }
 
@@ -763,9 +767,9 @@ render_bitmap(
     unsigned int max_width = cell_width * num_cells;
 
     // Embedded bitmap glyph?
-    if (self->face->glyph->bitmap.pixel_mode == FT_PIXEL_MODE_MONO) {
+    if (freetype_bitmap_needs_gray_conversion(&self->face->glyph->bitmap)) {
         FT_Bitmap bitmap;
-        freetype_convert_mono_bitmap(&self->face->glyph->bitmap, &bitmap);
+        if (!freetype_convert_bitmap_to_gray(&self->face->glyph->bitmap, &bitmap)) return false;
         populate_processed_bitmap(self->face->glyph, &bitmap, ans, true);
         FT_Bitmap_Done(library, &bitmap);
     } else {
@@ -797,9 +801,11 @@ render_bitmap(
                     0,
                     fg->fcm.cell_height)) {
                 free_processed_bitmap(ans);
-                if (!render_bitmap(self, glyph_id, ans, cell_width, cell_height, num_cells, bold, italic, false, fg)) return false;
-                ans->rescaled = true;
+                const bool rendered = render_bitmap(self, glyph_id, ans, cell_width, cell_height, num_cells, bold, italic, false, fg);
+                // Restore the size even on failure, otherwise all later glyphs from this face are rendered too small
                 if (!set_font_size(self, char_width, char_height, self->xdpi, self->ydpi, 0, fg->fcm.cell_height)) return false;
+                if (!rendered) return false;
+                ans->rescaled = true;
             } else return false;
         }
     }
@@ -1528,16 +1534,22 @@ render_simple_text_impl(PyObject *s, const char *text, unsigned int baseline) {
         if (error) continue;
         FT_Bitmap *bitmap = &self->face->glyph->bitmap;
         pbm = EMPTY_PBM;
-        // Embedded bitmap strikes are 1-bit, convert them as render_bitmap() does
-        if (bitmap->pixel_mode == FT_PIXEL_MODE_MONO) {
+        const size_t advance = self->face->glyph->advance.x >> 6;
+        // Embedded bitmap strikes may use packed pixel modes, convert them as render_bitmap() does
+        if (freetype_bitmap_needs_gray_conversion(bitmap)) {
             FT_Bitmap converted;
-            if (!freetype_convert_mono_bitmap(bitmap, &converted)) { PyErr_Clear(); continue; }
+            if (!freetype_convert_bitmap_to_gray(bitmap, &converted)) {
+                // Leave a gap for the glyph rather than overlapping the following glyphs with it
+                PyErr_Print();
+                pen_x += advance;
+                continue;
+            }
             populate_processed_bitmap(self->face->glyph, &converted, &pbm, true);
             FT_Bitmap_Done(library, &converted);
         } else populate_processed_bitmap(self->face->glyph, bitmap, &pbm, false);
         place_bitmap_in_canvas(canvas, &pbm, canvas_width, canvas_height, 0, 0, baseline, n, 0xffffff, pen_x, 0);
         free_processed_bitmap(&pbm);
-        pen_x += self->face->glyph->advance.x >> 6;
+        pen_x += advance;
     }
     ans.width = pen_x;
     ans.height = canvas_height;

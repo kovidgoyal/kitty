@@ -326,6 +326,10 @@ Detailed list of changes
 - Fix the character after a restored cursor overwriting the last cell of a
   full row, for example after leaving a full screen program
 
+- Fix the window size shown while resizing being garbled with fonts that have
+  embedded bitmaps, such as Terminus TTF, and the glyphs of fonts with 2 or 4
+  bit embedded bitmaps being garbled (:pull:`10992`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

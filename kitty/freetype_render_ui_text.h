@@ -42,7 +42,13 @@ typedef struct FontConfigFace {
 bool information_for_font_family(const char *family, bool bold, bool italic, FontConfigFace *ans);
 FT_Face native_face_from_path(const char *path, int index);
 bool fallback_font(char_type ch, const char *family, bool bold, bool italic, bool prefer_color, FontConfigFace *ans);
-bool freetype_convert_mono_bitmap(FT_Bitmap *src, FT_Bitmap *dest);
+bool freetype_convert_bitmap_to_gray(FT_Bitmap *src, FT_Bitmap *dest);
+// Embedded bitmap strikes can use packed pixel modes, these must be converted
+// with freetype_convert_bitmap_to_gray() before use
+static inline bool
+freetype_bitmap_needs_gray_conversion(const FT_Bitmap *b) {
+    return b->pixel_mode == FT_PIXEL_MODE_MONO || b->pixel_mode == FT_PIXEL_MODE_GRAY2 || b->pixel_mode == FT_PIXEL_MODE_GRAY4;
+}
 FT_Library freetype_library(void);
 void set_freetype_error(const char *prefix, int err_code);
 int
