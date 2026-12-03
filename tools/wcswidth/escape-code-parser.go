@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 
+	"github.com/kovidgoyal/kitty/tools/simdstring"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
@@ -42,10 +43,10 @@ const (
 
 type EscapeCodeParser struct {
 	state                  parser_state
-	utf8_state, utf8_codep utils.UTF8State
+	utf8_state, utf8_codep simdstring.UTF8State
 	csi_state              csi_state
 	current_buffer         []byte
-	bracketed_paste_buffer []utils.UTF8State
+	bracketed_paste_buffer []simdstring.UTF8State
 	current_callback       func([]byte) error
 
 	ReplaceInvalidUtf8Bytes bool
@@ -71,21 +72,21 @@ func (self *EscapeCodeParser) ParseByte(b byte) error {
 	switch self.state {
 	case normal, bracketed_paste:
 		prev_utf8_state := self.utf8_state
-		switch utils.DecodeUtf8(&self.utf8_state, &self.utf8_codep, b) {
-		case utils.UTF8_ACCEPT:
+		switch simdstring.DecodeUtf8(&self.utf8_state, &self.utf8_codep, b) {
+		case simdstring.UTF8_ACCEPT:
 			err := self.dispatch_char(self.utf8_codep)
 			if err != nil {
 				self.reset_state()
 				return err
 			}
-		case utils.UTF8_REJECT:
-			self.utf8_state = utils.UTF8_ACCEPT
-			if prev_utf8_state != utils.UTF8_ACCEPT {
+		case simdstring.UTF8_REJECT:
+			self.utf8_state = simdstring.UTF8_ACCEPT
+			if prev_utf8_state != simdstring.UTF8_ACCEPT {
 				// reparse this byte with state set to UTF8_ACCEPT
 				return self.ParseByte(b)
 			}
 			if self.ReplaceInvalidUtf8Bytes {
-				err := self.dispatch_char(utils.UTF8State(0xfffd))
+				err := self.dispatch_char(simdstring.UTF8State(0xfffd))
 				if err != nil {
 					return err
 				}
@@ -136,8 +137,8 @@ func (self *EscapeCodeParser) reset_state() {
 	self.current_buffer = self.current_buffer[:0]
 	self.bracketed_paste_buffer = self.bracketed_paste_buffer[:0]
 	self.state = normal
-	self.utf8_state = utils.UTF8_ACCEPT
-	self.utf8_codep = utils.UTF8_ACCEPT
+	self.utf8_state = simdstring.UTF8_ACCEPT
+	self.utf8_codep = simdstring.UTF8_ACCEPT
 	self.current_callback = nil
 	self.csi_state = parameter
 }
@@ -160,14 +161,14 @@ func (self *EscapeCodeParser) invalid_escape_code() {
 	self.reset_state()
 }
 
-func (self *EscapeCodeParser) dispatch_rune(ch utils.UTF8State) error {
+func (self *EscapeCodeParser) dispatch_rune(ch simdstring.UTF8State) error {
 	if self.HandleRune != nil {
 		return self.HandleRune(rune(ch))
 	}
 	return nil
 }
 
-func (self *EscapeCodeParser) bp_buffer_equals(chars []utils.UTF8State) bool {
+func (self *EscapeCodeParser) bp_buffer_equals(chars []simdstring.UTF8State) bool {
 	if len(self.bracketed_paste_buffer) != len(chars) {
 		return false
 	}
@@ -179,7 +180,7 @@ func (self *EscapeCodeParser) bp_buffer_equals(chars []utils.UTF8State) bool {
 	return true
 }
 
-func (self *EscapeCodeParser) dispatch_char(ch utils.UTF8State) error {
+func (self *EscapeCodeParser) dispatch_char(ch simdstring.UTF8State) error {
 	if self.state == bracketed_paste {
 		dispatch := func() error {
 			if len(self.bracketed_paste_buffer) > 0 {
@@ -193,7 +194,7 @@ func (self *EscapeCodeParser) dispatch_char(ch utils.UTF8State) error {
 			}
 			return self.dispatch_rune(ch)
 		}
-		handle_ch := func(chars ...utils.UTF8State) error {
+		handle_ch := func(chars ...simdstring.UTF8State) error {
 			if self.bp_buffer_equals(chars) {
 				self.bracketed_paste_buffer = append(self.bracketed_paste_buffer, ch)
 				if self.bracketed_paste_buffer[len(self.bracketed_paste_buffer)-1] == '~' {

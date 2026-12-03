@@ -85,11 +85,8 @@ func simd_impls() []*impl_set {
 
 // Load a vector from p + off. Used instead of LoadUint8x*(data[off:]) as
 // the compiler cannot prove such slicing in bounds in the unrolled loops
-// and so adds several bounds checks and pointer masking per load.
-func load16(p unsafe.Pointer, off int) archsimd.Uint8x16 {
-	return archsimd.LoadUint8x16Array((*[16]byte)(unsafe.Add(p, off)))
-}
-
+// and so adds several bounds checks and pointer masking per load. load16()
+// is in utf8_decode_simd.go as it is also used on arm64.
 func load32(p unsafe.Pointer, off int) archsimd.Uint8x32 {
 	return archsimd.LoadUint8x32Array((*[32]byte)(unsafe.Add(p, off)))
 }

@@ -1,12 +1,12 @@
 // License: GPLv3 Copyright: 2022, Kovid Goyal, <kovid at kovidgoyal.net>
 
-package utils
+package simdstring
 
 // UTF-8 decode taken from: https://bjoern.hoehrmann.de/utf-8/decoder/dfa/
 
 type UTF8State uint32
 
-var utf8_data []uint8 = []uint8{
+var utf8_data = [...]uint8{
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 00..1f
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 20..3f
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 40..5f
@@ -29,18 +29,22 @@ const (
 )
 
 func DecodeUtf8(state *UTF8State, codep *UTF8State, byte_ byte) UTF8State {
+	*state, *codep = decode_utf8(*state, *codep, byte_)
+	return *state
+}
+
+// DecodeUtf8() without pointers, so that loops can keep the state in registers
+func decode_utf8(state, codep UTF8State, byte_ byte) (UTF8State, UTF8State) {
 	typ := UTF8State(utf8_data[byte_])
 	b := UTF8State(byte_)
 
-	if *state != UTF8_ACCEPT {
-		*codep = (b & 0x3f) | (*codep << 6)
+	if state != UTF8_ACCEPT {
+		codep = (b & 0x3f) | (codep << 6)
 	} else {
-		*codep = (0xff >> typ) & (b)
+		codep = (0xff >> typ) & (b)
 	}
 
-	idx := 256 + *state*16 + typ
-	*state = UTF8State(utf8_data[idx])
-	return *state
+	return UTF8State(utf8_data[256+state*16+typ]), codep
 }
 
 func EncodeUtf8(ch UTF8State, dest []byte) int {
