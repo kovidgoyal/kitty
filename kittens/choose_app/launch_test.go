@@ -270,3 +270,91 @@ func TestCommandDesktopFiles(t *testing.T) {
 		t.Fatalf("Creating a desktop file for a desktop id did not fail")
 	}
 }
+
+func TestOpenTargetsWait(t *testing.T) {
+	tdir := t.TempDir()
+	w := func(path, text string) string {
+		write_test_file(t, filepath.Join(tdir, path), text)
+		return filepath.Join(tdir, path)
+	}
+	w("sys/applications/org.example.Viewer.desktop", "[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer %f\nDBusActivatable=true\n")
+	w("sys/applications/org.example.NoExec.desktop", "[Desktop Entry]\nType=Application\nName=NoExec\nDBusActivatable=true\n")
+	db := new_app_database(&XDGDirs{
+		DataHome: filepath.Join(tdir, "home"), ConfigHome: filepath.Join(tdir, "config"),
+		DataDirs: []string{filepath.Join(tdir, "sys")},
+	}, func(m string) []string { return []string{m} })
+	store, err := LoadChoiceStore(filepath.Join(tdir, "choices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := settings_from_config(NewConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Resolver{Settings: settings, Store: store, DB: db}
+	a, b := w("files/a.kt-unknown-ext", ""), w("files/b.kt-unknown-ext", "")
+	targets := []Target{{Path: a}, {Path: b}}
+	var answer Choice
+	ask := func([]Target) (*Result, error) { return &Result{Choice: answer}, nil }
+
+	var runs [][]string
+	var activated []string
+	waited := 0
+	run := func(argv []string, cwd string, env []string) error {
+		runs = append(runs, argv)
+		return nil
+	}
+	activate := func(bus_name string, uris []string, token string) error {
+		activated = append(activated, bus_name)
+		return nil
+	}
+	wait := func() error { waited++; return nil }
+	check := func(l launchers, choice Choice, expected_runs [][]string, expected_activated []string, expected_waits int) {
+		t.Helper()
+		runs, activated, waited, answer = nil, nil, 0, choice
+		if err := open_targets(r, targets, true, ask, l); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(expected_runs, runs); diff != "" {
+			t.Fatalf("Incorrect launches for %s:\n%s", choice, diff)
+		}
+		if diff := cmp.Diff(expected_activated, activated); diff != "" {
+			t.Fatalf("Incorrect activations for %s:\n%s", choice, diff)
+		}
+		if waited != expected_waits {
+			t.Fatalf("Waited %d times instead of %d for %s", waited, expected_waits, choice)
+		}
+	}
+	viewer, no_exec := ChoiceForDesktopID("org.example.Viewer"), ChoiceForDesktopID("org.example.NoExec")
+	// Without waiting, D-Bus is used
+	check(launchers{run: run, activate: activate}, viewer, nil, []string{"org.example.Viewer"}, 0)
+	// When waiting, the Exec line is used instead of D-Bus, if present
+	check(launchers{run: run, activate: activate, wait: wait}, viewer, [][]string{{"viewer", a}, {"viewer", b}}, nil, 1)
+	check(launchers{run: run, activate: activate, wait: wait}, no_exec, nil, []string{"org.example.NoExec"}, 1)
+
+	// Real programs are run concurrently, and waited for
+	l := waiting_launchers()
+	l.activate = func(string, []string, string) error {
+		t.Fatalf("D-Bus activation used for a command")
+		return nil
+	}
+	answer = Choice{Cmdline: []string{"sh", "-c", `sleep 0.4; echo done > "$1.out"`, "sh", "%f"}}
+	start := time.Now()
+	if err := open_targets(r, targets, true, ask, l); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	for _, x := range []string{a, b} {
+		if data, err := os.ReadFile(x + ".out"); err != nil || strings.TrimSpace(string(data)) != "done" {
+			t.Fatalf("Did not wait for the program to exit: %v %q", err, data)
+		}
+	}
+	if elapsed > 700*time.Millisecond {
+		t.Fatalf("Programs were not run concurrently, took: %s", elapsed)
+	}
+	// The exit status of the programs does not matter
+	answer = Choice{Cmdline: []string{"false"}}
+	if err := open_targets(r, targets[:1], true, ask, waiting_launchers()); err != nil {
+		t.Fatalf("A non-zero exit status caused an error: %v", err)
+	}
+}

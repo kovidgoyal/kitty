@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/kovidgoyal/kitty/tools/tty"
@@ -43,9 +45,9 @@ type launch_func func(argv []string, cwd string, env []string) error
 // returning nil if the user cancels
 type ask_func func(targets []Target) (*Result, error)
 
-// launch_detached runs the command in a new session, with its standard
-// input and output connected to /dev/null, without waiting for it.
-func launch_detached(argv []string, cwd string, env []string) error {
+// detached_command creates a command that runs in a new session, with its
+// standard input and output connected to /dev/null
+func detached_command(argv []string, cwd string, env []string) *exec.Cmd {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = cwd
 	if len(env) > 0 {
@@ -55,10 +57,66 @@ func launch_detached(argv []string, cwd string, env []string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// nil means /dev/null for os/exec
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+	return cmd
+}
+
+// launch_detached runs the command in a new session, with its standard
+// input and output connected to /dev/null, without waiting for it.
+func launch_detached(argv []string, cwd string, env []string) error {
+	cmd := detached_command(argv, cwd, env)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// waiting_launchers returns launchers that start programs the same way as
+// launch_detached, and wait for all of them to exit when wait is called
+func waiting_launchers() launchers {
+	var started []*exec.Cmd
+	run := func(argv []string, cwd string, env []string) error {
+		cmd := detached_command(argv, cwd, env)
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		started = append(started, cmd)
+		return nil
+	}
+	wait := func() error {
+		return wait_for_processes(started, syscall.SIGINT, syscall.SIGTERM)
+	}
+	return launchers{run: run, activate: dbus_activate, wait: wait}
+}
+
+// wait_for_processes waits for all the started commands to exit, returning
+// early if one of the specified signals is received. The children are left
+// running in that case. The exit status of the children is ignored, only
+// failures to wait for them are returned.
+func wait_for_processes(cmds []*exec.Cmd, sigs ...os.Signal) error {
+	if len(cmds) == 0 {
+		return nil
+	}
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, sigs...)
+	defer signal.Stop(signals)
+	done := make(chan error, 1)
+	go func() {
+		var errs []error
+		for _, cmd := range cmds {
+			if err := cmd.Wait(); err != nil {
+				if _, exited := errors.AsType[*exec.ExitError](err); !exited {
+					errs = append(errs, fmt.Errorf("failed to wait for %s to exit with error: %w", join_cmdline(cmd.Args), err))
+				}
+			}
+		}
+		done <- errors.Join(errs...)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case sig := <-signals:
+		return fmt.Errorf("interrupted by a signal (%s) while waiting for the opened programs to exit", sig)
+	}
 }
 
 // terminal_command returns the command line used to run argv in a terminal
@@ -80,6 +138,9 @@ func (s *Settings) terminal_command(argv []string) ([]string, error) {
 type launchers struct {
 	run      launch_func
 	activate activate_func
+	// If not nil, programs are not started via D-Bus, when possible, and
+	// this is called to wait for the programs started by run to exit
+	wait func() error
 }
 
 var default_launchers = launchers{run: launch_detached, activate: dbus_activate}
@@ -87,14 +148,19 @@ var default_launchers = launchers{run: launch_detached, activate: dbus_activate}
 // launch opens the targets with the chosen application. The activation
 // token, if any, is used for the first command, as tokens can be used only
 // once. Applications that support it are started via D-Bus, falling back to
-// running their Exec line, if any, if that fails.
+// running their Exec line, if any, if that fails. When waiting for programs
+// to exit, the Exec line is used instead of D-Bus, if present.
 func launch(settings *Settings, db *AppDatabase, choice Choice, targets []Target, activation_token string, l launchers) error {
 	e, err := choice.Entry(db)
 	if err != nil {
 		return err
 	}
-	if e.DBusActivatable {
+	waiting := l.wait != nil
+	if e.DBusActivatable && (!waiting || e.Exec == "") {
 		if bus_name, ok := e.dbus_name(); ok {
+			if waiting {
+				fmt.Fprintf(os.Stderr, "Warning: %s can only be started via D-Bus, so cannot wait for it to exit\n", e.ID)
+			}
 			token := activation_token
 			if token == "" {
 				// the token we were started with, the same as when running Exec
@@ -114,6 +180,12 @@ func launch(settings *Settings, db *AppDatabase, choice Choice, targets []Target
 	cmds, err := e.Commands(targets...)
 	if err != nil {
 		return err
+	}
+	if waiting && e.bundle_path != "" {
+		// make open wait for the application to exit
+		for i, cmd := range cmds {
+			cmds[i] = slices.Insert(cmd, 1, "-W")
+		}
 	}
 	cwd := e.WorkingDir
 	if cwd == "" {
@@ -161,6 +233,8 @@ func group_targets[K comparable](targets []Target, key func(Target) K) (keys []K
 // open_targets opens the targets with the applications configured or
 // remembered for them, asking the user to choose for the rest, once per
 // MIME type. If always_ask is true, the user is asked for all targets.
+// If waiting for the launched programs, the wait starts after all programs
+// have been launched, so that they all run concurrently.
 // Returns an open_error for failures.
 func open_targets(r *Resolver, targets []Target, always_ask bool, ask ask_func, l launchers) error {
 	var missing []string
@@ -225,6 +299,11 @@ func open_targets(r *Resolver, targets []Target, always_ask bool, ask ask_func, 
 		}
 		if err := launch(r.Settings, r.DB, result.Choice, by_mime[m], result.ActivationToken, l); err != nil {
 			fail(err, exit_launch_error)
+		}
+	}
+	if l.wait != nil {
+		if err := l.wait(); err != nil {
+			fail(err, 1)
 		}
 	}
 	if len(errs) > 0 {

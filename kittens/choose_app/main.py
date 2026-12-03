@@ -204,6 +204,16 @@ type=bool-set
 When opening files, always ask which application to use, even if one is known.
 
 
+--wait
+type=bool-set
+When opening files, wait for the programs used to open the files to exit, before exiting. Useful when
+the files are temporary and are deleted as soon as this command returns, for
+example, when used in a mailcap file. Applications are not started via D-Bus when
+waiting, since there is no process to wait for. Note that some programs, such as
+those that pass the file to an already running instance of themselves, exit
+immediately, in which case there is nothing to wait for. Has no effect on other actions.
+
+
 --ask-in
 choices=auto,terminal,panel
 default=auto

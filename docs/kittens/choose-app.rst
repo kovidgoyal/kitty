@@ -125,6 +125,21 @@ with the contents:
     #!/bin/sh
     exec kitten choose-app "$@"
 
+By default, the kitten exits as soon as the applications have been started.
+Some programs, such as mail clients using :file:`mailcap`, open temporary files
+and delete them as soon as the program used to open them exits. For these, use
+:option:`--wait <kitty +kitten choose_app --wait>` to wait for the applications
+to exit, for example, in :file:`~/.mailcap`::
+
+    image/*; kitten choose-app --wait %s
+
+Note that when waiting, applications are run using their :code:`Exec` line rather than
+D-Bus. Programs that hand the file over to an already running instance of
+themselves exit immediately, so they cannot be waited for. Similarly, terminal
+programs can be waited for with the default :opt:`terminal <kitten-choose_app.terminal>`
+setting, but not if it is set to a terminal that runs the program in an existing
+instance, such as :code:`kitty --single-instance`.
+
 Note that some programs, particularly sandboxed ones such as Flatpaks, instead
 use the OpenURI desktop portal to open files, which shows a chooser
 provided by your desktop. Similarly, some programs use the GIO library from GNOME
