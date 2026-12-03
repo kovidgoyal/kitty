@@ -83,7 +83,17 @@ func expand_stdin_args(args []string, stdin io.Reader) (ans []string, err error)
 			return nil, fmt.Errorf("failed to read the files or URLs to open from STDIN with error: %w", err)
 		}
 		for line := range strings.Lines(string(data)) {
-			if line = strings.TrimSpace(line); line != "" {
+			if text, ok := strings.CutSuffix(line, "\n"); ok {
+				line = strings.TrimSuffix(text, "\r")
+			}
+			trimmed := strings.TrimSpace(line)
+			if trimmed != line && (trimmed == "" || url_for_target(trimmed) != nil) {
+				// Whitespace can be part of an existing file name.
+				if _, err := os.Lstat(line); err != nil {
+					line = trimmed
+				}
+			}
+			if line != "" {
 				ans = append(ans, line)
 			}
 		}

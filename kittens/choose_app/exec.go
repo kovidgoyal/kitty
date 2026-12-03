@@ -77,16 +77,23 @@ type Target struct {
 	Path, URL string
 }
 
+func url_for_target(path_or_url string) *url.URL {
+	u, err := url.Parse(path_or_url)
+	if err != nil || len(u.Scheme) < 2 {
+		return nil
+	}
+	if _, err := os.Lstat(path_or_url); err == nil {
+		// An existing file can look like a URL, such as notes:2026.
+		return nil
+	}
+	return u
+}
+
 func NewTarget(path_or_url string) (Target, error) {
 	if path_or_url == "" {
 		return Target{}, fmt.Errorf("cannot open an empty path")
 	}
-	if _, serr := os.Lstat(path_or_url); serr == nil {
-		// an existing file whose name looks like a URL, such as a:b.txt
-		p, err := filepath.Abs(path_or_url)
-		return Target{Path: p}, err
-	}
-	if u, err := url.Parse(path_or_url); err == nil && u.Scheme != "" && len(u.Scheme) > 1 {
+	if u := url_for_target(path_or_url); u != nil {
 		if u.Scheme == "file" {
 			if u.Host != "" && u.Host != "localhost" {
 				return Target{}, fmt.Errorf("file URLs on remote hosts are not supported: %s", path_or_url)
