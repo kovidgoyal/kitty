@@ -234,11 +234,11 @@ useful when replacing scripts that ran the program directly. If several programs
 run, the first non-zero exit status, in the order the programs were started, is used.
 Programs killed by a signal give 128 plus the signal number, as in the shell.
 Failures to open the files, such as missing files or programs that could not be started,
-still result in the :program:`xdg-open` exit codes. Programs that are started via D-Bus,
-since they cannot be waited for, count as having exited successfully.
-On macOS, :code:`program` reports an error before launching a :code:`.app` bundle
-because :program:`open` cannot report the application's exit status. Use :code:`xdg-open`
-to wait for the application to exit.
+still result in the :program:`xdg-open` exit codes. Applications whose exit status cannot
+be known are not started and result in a launch failure. These are applications that can
+only be started via D-Bus, since they have no :code:`Exec` line, and on macOS, :code:`.app`
+bundles, since :program:`open` cannot report the application's exit status. Use :code:`xdg-open`
+to open such applications.
 
 
 --ask-in

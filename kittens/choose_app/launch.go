@@ -78,8 +78,8 @@ func launch_detached(argv []string, cwd string, env []string) error {
 
 // waiting_launchers returns launchers that start programs the same way as
 // launch_detached, and wait for all of them to exit when wait is called. If
-// use_exit_status is true, wait returns the exit status of the programs,
-// see wait_for_processes, otherwise zero.
+// use_exit_status is true, the exit status of the programs is used as the
+// exit status, see wait_for_processes.
 func waiting_launchers(use_exit_status bool) launchers {
 	var started []*exec.Cmd
 	run := func(argv []string, cwd string, env []string) error {
@@ -91,8 +91,7 @@ func waiting_launchers(use_exit_status bool) launchers {
 		return nil
 	}
 	wait := func() (int, error) {
-		status, err := wait_for_processes(started, syscall.SIGINT, syscall.SIGTERM)
-		return utils.IfElse(use_exit_status, status, 0), err
+		return wait_for_processes(started, syscall.SIGINT, syscall.SIGTERM)
 	}
 	return launchers{run: run, activate: dbus_activate, wait: wait, use_exit_status: use_exit_status}
 }
@@ -164,13 +163,21 @@ func (s *Settings) terminal_command(argv []string) ([]string, error) {
 
 // launchers are the ways of starting applications
 type launchers struct {
-	run             launch_func
-	activate        activate_func
-	use_exit_status bool
+	run      launch_func
+	activate activate_func
 	// If not nil, programs are not started via D-Bus, when possible, and
 	// this is called to wait for the programs started by run to exit. It
-	// returns the exit status to exit with, if not zero.
+	// returns the exit status of the programs, see wait_for_processes.
 	wait func() (int, error)
+	// If true, the exit status returned by wait is used as the exit status,
+	// and applications whose exit status is not available cannot be opened.
+	use_exit_status bool
+}
+
+// exit_status_unavailable returns the error for opening an application whose
+// exit status cannot be known, when the exit status of programs is used
+func exit_status_unavailable(e *DesktopEntry, reason string) error {
+	return fmt.Errorf("cannot use the exit status of %q because %s, use --wait-exit-code=xdg-open instead", e.Name, reason)
 }
 
 var default_launchers = launchers{run: launch_detached, activate: dbus_activate}
@@ -189,6 +196,9 @@ func launch(settings *Settings, db *AppDatabase, choice Choice, targets []Target
 	if e.DBusActivatable && (!waiting || e.Exec == "") {
 		if bus_name, ok := e.dbus_name(); ok {
 			if waiting {
+				if l.use_exit_status {
+					return exit_status_unavailable(e, "it has no Exec line and can only be started via D-Bus")
+				}
 				fmt.Fprintf(os.Stderr, "Warning: %s can only be started via D-Bus, so cannot wait for it to exit\n", e.ID)
 			}
 			token := activation_token
@@ -213,7 +223,7 @@ func launch(settings *Settings, db *AppDatabase, choice Choice, targets []Target
 	}
 	if waiting && e.bundle_path != "" {
 		if l.use_exit_status {
-			return fmt.Errorf("cannot use --wait-exit-code=program with macOS application %q because /usr/bin/open cannot report its exit status", e.Name)
+			return exit_status_unavailable(e, "it is a macOS application and /usr/bin/open cannot report its exit status")
 		}
 		// make open wait for the application to exit
 		for i, cmd := range cmds {
@@ -341,6 +351,7 @@ func open_targets(r *Resolver, targets []Target, always_ask bool, ask ask_func, 
 		if exit_status, err = l.wait(); err != nil {
 			fail(err, 1)
 		}
+		exit_status = utils.IfElse(l.use_exit_status, exit_status, 0)
 	}
 	if len(errs) > 0 {
 		return &open_error{errors.Join(errs...), exit_code}

@@ -336,6 +336,17 @@ func TestOpenTargetsWait(t *testing.T) {
 	// When waiting, the Exec line is used instead of D-Bus, if present
 	check(launchers{run: run, activate: activate, wait: wait}, viewer, [][]string{{"viewer", a}, {"viewer", b}}, nil, 1)
 	check(launchers{run: run, activate: activate, wait: wait}, no_exec, nil, []string{"org.example.NoExec"}, 1)
+	// When using the exit status of programs, the Exec line is still used if present
+	check(launchers{run: run, activate: activate, wait: wait, use_exit_status: true}, viewer, [][]string{{"viewer", a}, {"viewer", b}}, nil, 1)
+	// but applications that can only be started via D-Bus fail, as their exit status is unavailable
+	runs, activated, answer = nil, nil, no_exec
+	err = open_targets(r, targets, true, ask, launchers{run: run, activate: activate, wait: wait, use_exit_status: true})
+	if oe, ok := errors.AsType[*open_error](err); !ok || oe.exit_code != exit_launch_error || oe.err == nil || !strings.Contains(oe.err.Error(), "D-Bus") {
+		t.Fatalf("Expected a launch error for a D-Bus only application when using exit status, got %v", err)
+	}
+	if len(runs) > 0 || len(activated) > 0 {
+		t.Fatalf("D-Bus only application was started when using exit status: %v %v", runs, activated)
+	}
 
 	// Real programs are run concurrently, and waited for
 	l := waiting_launchers(false)
@@ -431,7 +442,7 @@ func TestOpenTargetsWaitForBundle(t *testing.T) {
 	l = waiting_launchers(true)
 	l.run = run
 	err := open_targets(r, targets, true, ask, l)
-	if oe, ok := errors.AsType[*open_error](err); !ok || oe.exit_code != exit_launch_error || oe.err == nil || !strings.Contains(oe.err.Error(), "--wait-exit-code=program") {
+	if oe, ok := errors.AsType[*open_error](err); !ok || oe.exit_code != exit_launch_error || oe.err == nil || !strings.Contains(oe.err.Error(), "/usr/bin/open") {
 		t.Fatalf("Expected a launch error for the bundle's unavailable exit status, got %v", err)
 	}
 	if diff := cmp.Diff([][]string{{"viewer", targets[1].URL}}, runs); diff != "" {
