@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -63,6 +64,33 @@ func forget(store *ChoiceStore, targets []Target) error {
 	return nil
 }
 
+// expand_stdin_args replaces arguments that are - with the lines read from
+// stdin, ignoring blank lines. stdin is read only once, later occurrences of
+// - are removed.
+func expand_stdin_args(args []string, stdin io.Reader) (ans []string, err error) {
+	read := false
+	for _, x := range args {
+		if x != "-" {
+			ans = append(ans, x)
+			continue
+		}
+		if read {
+			continue
+		}
+		read = true
+		data, err := io.ReadAll(stdin)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read the files or URLs to open from STDIN with error: %w", err)
+		}
+		for line := range strings.Lines(string(data)) {
+			if line = strings.TrimSpace(line); line != "" {
+				ans = append(ans, line)
+			}
+		}
+	}
+	return
+}
+
 func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	if opts.Action == "clear-cache" {
 		if err = os.RemoveAll(filepath.Dir(ChoicesPath())); err != nil {
@@ -72,6 +100,9 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	}
 	settings, err := LoadSettings(opts.Config, opts.Override)
 	if err != nil {
+		return 1, err
+	}
+	if args, err = expand_stdin_args(args, os.Stdin); err != nil {
 		return 1, err
 	}
 	targets := make([]Target, len(args))

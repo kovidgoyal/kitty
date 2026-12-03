@@ -298,10 +298,11 @@ Open the specified files or URLs with the appropriate application, as a replacem
 type of file. Applications are found the same way as the KDE and GNOME desktops do, from
 the installed :file:`.desktop` files and the :file:`mimeapps.list` files. Use
 :option:`--action` to instead choose an application and print it, list the applications
-that can open the files, forget remembered choices, etc.
+that can open the files, forget remembered choices, etc. Use :code:`-` to read the
+files or URLs, one per line, from STDIN.
 """
 
-usage = '[file or URL ...]'
+usage = '[file or URL or - ...]'
 
 
 def main(args: list[str]) -> None:
