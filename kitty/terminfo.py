@@ -65,6 +65,9 @@ bool_capabilities = {
     'fullkbd',
     # Terminal supports focus events: https://lists.gnu.org/archive/html/bug-ncurses/2023-10/msg00117.html
     'XF',
+    # Terminal understands xterm sequences such as OSC titles and mouse tracking
+    # (non-standard, originated in GNU screen, also used by tmux)
+    'XT',
     # The following are entries that we don't use
     # # background color erase
     # 'bce',
@@ -498,7 +501,7 @@ queryable_capabilities = cast(dict[str, str], numeric_capabilities.copy())
 queryable_capabilities.update(string_capabilities)
 extra = (bool_capabilities | numeric_capabilities.keys() | string_capabilities.keys()) - set(termcap_aliases.values())
 no_termcap_for = frozenset(
-    'XR XM xm Ms RV kxIN kxOUT Cr Cs Se Ss Setulc Su Smulx Sync Tc PS PE BE BD setrgbf setrgbb fullkbd kUP kDN kbeg kBEG fe fd XF'.split()
+    'XR XM xm Ms RV kxIN kxOUT Cr Cs Se Ss Setulc Su Smulx Sync Tc PS PE BE BD setrgbf setrgbb fullkbd kUP kDN kbeg kBEG fe fd XF XT'.split()
     + [f'k{key}{mod}' for key in 'UP DN RIT LFT BEG END HOM IC DC PRV NXT'.split() for mod in range(3, 8)]
 )
 if extra - no_termcap_for:

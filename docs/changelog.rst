@@ -337,6 +337,10 @@ Detailed list of changes
 - X11: Honor modifiers added or cleared by a custom XKB keymap when it
   redirects a key press or release (:iss:`1990`)
 
+- terminfo: Add the non-standard :code:`XT` boolean capability, indicating
+  support for xterm sequences such as OSC titles and mouse tracking, as used
+  by GNU screen and tmux
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
