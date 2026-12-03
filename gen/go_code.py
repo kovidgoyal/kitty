@@ -186,9 +186,12 @@ def stringify() -> None:
 
 def make_simdstring() -> None:
     from .simdstring import OUTPUT_PATH, generate_simdstring_amd64
+    from .utf8_decode_tables import GO_OUTPUT_PATH, generate
 
     with replace_if_needed(OUTPUT_PATH) as buf:
         print(generate_simdstring_amd64(), file=buf)
+    with replace_if_needed(GO_OUTPUT_PATH) as buf:
+        print('\n'.join(generate(go=True)), file=buf)
 
 
 # {{{ Bitfields
