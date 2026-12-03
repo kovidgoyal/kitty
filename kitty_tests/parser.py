@@ -1,10 +1,15 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2016, Kovid Goyal <kovid at kovidgoyal.net>
 
+import codecs
+import json
 import random
 from binascii import hexlify
-from functools import partial
+from collections.abc import Sequence
+from functools import lru_cache, partial
+from typing import NamedTuple
 
+from kitty.constants import read_kitty_resource
 from kitty.fast_data_types import (
     CURSOR_BLOCK,
     VT_PARSER_BUFFER_SIZE,
@@ -51,6 +56,62 @@ class CmdDump(list):
         if current:
             q.append(('draw', current))
         return tuple(q)
+
+
+class UTF8DecodeTests(NamedTuple):
+    # (input, decoded text with ESC where an ESC was found)
+    expected: tuple[tuple[bytes, str], ...]
+    # inputs as parts decoded by successive calls
+    consistency: tuple[tuple[bytes, ...], ...]
+    alphabets: dict[str, tuple[bytes, ...]]
+
+
+def unescape_bytes(x: object) -> bytes:
+    if not isinstance(x, str):
+        raise TypeError(f'Expected an escaped byte string, got: {x!r}')
+    return codecs.escape_decode(x.encode())[0]
+
+
+def unescape_list(x: object) -> tuple[bytes, ...]:
+    if not isinstance(x, list):
+        raise TypeError(f'Expected a list of escaped byte strings, got: {x!r}')
+    return tuple(map(unescape_bytes, x))
+
+
+def int_list(x: object) -> tuple[int, ...]:
+    if not isinstance(x, list) or not all(isinstance(i, int) for i in x):
+        raise TypeError(f'Expected a list of integers, got: {x!r}')
+    return tuple(x)
+
+
+@lru_cache(maxsize=1)
+def utf8_decode_tests() -> UTF8DecodeTests:
+    # The test data shared with the Go UTF-8 decoder in tools/simdstring
+    data = json.loads(read_kitty_resource('utf8_decode_tests.json', __name__.rpartition('.')[0]))
+    expected: list[tuple[bytes, str]] = []
+    for group in data['expected']:
+        for inp, out in group['cases']:
+            if not isinstance(out, str):
+                raise TypeError(f'Expected a string, got: {out!r}')
+            expected.append((unescape_bytes(inp), out))
+    consistency: list[tuple[bytes, ...]] = []
+    for group in data['consistency']:
+        for case in group['cases']:
+            parts = unescape_list(case['parts'])
+            for n in int_list(case.get('repeat', group.get('repeat', [1]))):
+                consistency.append(parts * n)
+    for group in data['sliding']:
+        pad = unescape_bytes(group['pad'])
+        suffixes = unescape_list(group['suffixes'])
+        for pos in int_list(group['positions']):
+            for seq in group['seqs']:
+                for suffix in suffixes:
+                    seq_parts = list(unescape_list(seq))
+                    seq_parts[0] = pad * pos + seq_parts[0]
+                    seq_parts[-1] += suffix
+                    consistency.append(tuple(seq_parts))
+    alphabets = {k: unescape_list(v) for k, v in data['alphabets'].items()}
+    return UTF8DecodeTests(tuple(expected), tuple(consistency), alphabets)
 
 
 class TestParser(BaseTest):
@@ -193,49 +254,87 @@ class TestParser(BaseTest):
         pb('😀'.encode()[:-1])
         pb('\x1b\x1b%a', '\ufffd', ('Unknown char after ESC: 0x1b',), ('draw', '%a'))
 
-    def test_utf8_simd_decode_long_inputs(self):
-        # Long inputs exercise the decoding of 64 byte blocks of valid UTF-8,
-        # compare with the scalar decoder, including when the blocks contain
-        # invalid UTF-8 or ESC, at all positions and split at all boundaries
-        import random
+    def utf8_decode_impls(self, with_scalar: bool = False) -> tuple[int, ...]:
+        # 1 is the scalar decoder, 2 and 3 the 128 and 256 bit SIMD decoders and
+        # 0 the dispatcher, which mixes the scalar and SIMD decoders
+        ans = [1] if with_scalar else []
+        ans.append(0)
+        if has_sse4_2:
+            ans.append(2)
+        if has_avx2:
+            ans.append(3)
+        return tuple(ans)
 
-        def unsupported(which):
-            return (which == 2 and not has_sse4_2) or (which == 3 and not has_avx2)
+    def utf8_decode(self, parts: Sequence[bytes], which: int) -> str:
+        # Decode all of parts with successive calls, like a real consumer,
+        # with ESC in the output for every ESC found
+        test_utf8_decode_to_sentinel(b'', -1)
+        ans = []
+        for part in parts:
+            while part:
+                found_esc, text, consumed = test_utf8_decode_to_sentinel(part, which)
+                if consumed < 1 or consumed > len(part):
+                    raise AssertionError(f'Decoder {which=} consumed {consumed} of {len(part)} bytes of: {part!r}')
+                ans.append(text)
+                if found_esc:
+                    ans.append('\x1b')
+                part = part[consumed:]
+        test_utf8_decode_to_sentinel(b'', -1)
+        return ''.join(ans)
 
-        def decode(parts, which):
-            test_utf8_decode_to_sentinel(b'', -1)
-            ans = []
-            for part in parts:
-                ans.append(test_utf8_decode_to_sentinel(part, which))
-            return ans
+    def check_utf8_decode(self, *parts: bytes) -> None:
+        # The SIMD decoders and the dispatcher must give the same result as the
+        # scalar decoder without cuts
+        expected = self.utf8_decode((b''.join(parts),), 1)
+        for which in self.utf8_decode_impls(with_scalar=True):
+            actual = self.utf8_decode(parts, which)
+            if actual != expected:
+                self.ae(expected, actual, f'Decoding failed with {which=} for: {parts!r}')
 
-        valid = ('a', ' ', '\n', 'é', 'ß', 'Ω', 'ж', '日', '本', '語', '€', '…', '😀', '𝄞', '\U0010ffff', 'ࠀ', '￿', '\x7f', '\x80', '߿')
-        runs = ('日本語の文字列' * 3, 'абвгдежзий' * 2, 'abcdefghijklmnop' * 2, '😀😛😇😈')
-        invalid = (
-            b'\x80',
-            b'\xbf',
-            b'\xc0\x80',
-            b'\xc1\xbf',
-            b'\xc2',
-            b'\xe0\x80\x80',
-            b'\xe0\x9f\xbf',
-            b'\xed\xa0\x80',
-            b'\xed\xbf\xbf',
-            b'\xf0\x80\x80\x80',
-            b'\xf0\x8f\xbf\xbf',
-            b'\xf4\x90\x80\x80',
-            b'\xf5\x80\x80\x80',
-            b'\xff',
-            b'\xfe',
-            b'\xe2\x89',
-            b'\xf0\x9f\x98',
-            b'\xe1\x28\xa1',
-            b'\xc2\xc2',
-            b'\xe0\xa0\xc0',
-        )
+    def test_utf8_decode_expected(self):
+        data = utf8_decode_tests()
+        for which in self.utf8_decode_impls(with_scalar=True):
+            for src, expected in data.expected:
+                # the filler prefix means the SIMD decoders have to deal with
+                # sequences not at the start of a vector
+                src, expected = b'filler' + src, 'filler' + expected
+                for cut in range(6, len(src)):
+                    actual = self.utf8_decode((src[:cut], src[cut:]), which)
+                    if actual != expected:
+                        self.ae(expected, actual, f'Decoding failed with {which=} for: {src!r} cut at: {cut}')
+        for x in data.alphabets['runs'] + data.alphabets['valid']:
+            x *= 1 + 200 // len(x)
+            for which in self.utf8_decode_impls(with_scalar=True):
+                self.ae(x.decode(), self.utf8_decode((x,), which), f'Decoding failed with {which=} for: {x!r}')
 
-        def data_for(seed):
-            rng = random.Random(seed)
+    def test_utf8_decode_consistency(self):
+        for parts in utf8_decode_tests().consistency:
+            self.check_utf8_decode(*parts)
+
+    def test_utf8_decode_long_inputs(self):
+        # Long inputs exercise the decoding of blocks and vectors, put every
+        # invalid sequence and an ESC at every position of an input of every
+        # kind of valid text, split at every position.
+        alphabets = utf8_decode_tests().alphabets
+        for run in alphabets['runs'] + alphabets['long_input_bases']:
+            base = run * (1 + 100 // len(run))
+            self.check_utf8_decode(base)
+            for bad in alphabets['invalid'] + (b'\x1b',):
+                for pos in range(len(base)):
+                    src = base[:pos] + bad + base[pos:]
+                    self.check_utf8_decode(src)
+                    self.check_utf8_decode(src[: pos + 1], src[pos + 1 :])
+            for cut in range(1, len(base)):
+                self.check_utf8_decode(base[:cut], base[cut:])
+
+    def test_utf8_decode_random(self):
+        # Seeded random inputs compared against the scalar decoder, split at
+        # random positions to exercise the state carried between calls
+        alphabets = utf8_decode_tests().alphabets
+        valid, runs, invalid = alphabets['valid'], alphabets['runs'], alphabets['invalid']
+        fuzz_chars, fuzz_bytes = alphabets['fuzz_chars'], alphabets['fuzz_bytes']
+
+        def text_with_errors(rng: random.Random) -> bytes:
             out = bytearray()
             target = rng.randint(70, 700)
             bad_rate = rng.choice((0, 0, 0.01, 0.05))
@@ -247,587 +346,31 @@ class TestParser(BaseTest):
                 elif r < bad_rate + esc_rate:
                     out += b'\x1b'
                 elif r < 0.3:
-                    out += rng.choice(runs).encode()
+                    out += rng.choice(runs)
                 else:
-                    out += rng.choice(valid).encode()
+                    out += rng.choice(valid)
             return bytes(out)
 
-        for seed in range(2000):
-            data = data_for(seed)
+        def fuzz(rng: random.Random) -> bytes:
+            out = bytearray()
+            for _ in range(rng.randint(1, 80)):
+                r = rng.random()
+                if r < 0.5:
+                    out += rng.choice(fuzz_chars)
+                elif r < 0.8:
+                    out += rng.choice(fuzz_bytes)
+                else:
+                    out.append(rng.randint(0, 255))
+            return bytes(out)
+
+        for seed in range(3000):
             rng = random.Random(seed)
-            cuts = sorted(rng.sample(range(1, len(data)), min(len(data) - 1, rng.choice((0, 0, 1, 3)))))
-            parts = [data[a:b] for a, b in zip([0] + cuts, cuts + [len(data)])]
-            expected = decode(parts, 1)
-            # 0 is the dispatcher, which mixes the scalar and SIMD decoders
-            for which in (0, 2, 3):
-                if not unsupported(which):
-                    self.ae(expected, decode(parts, which), f'seed={seed} {which=} {parts=}')
-        test_utf8_decode_to_sentinel(b'', -1)
-
-    def test_utf8_simd_decode(self):
-        def unsupported(which):
-            return (which == 2 and not has_sse4_2) or (which == 3 and not has_avx2)
-
-        def reset_state():
-            test_utf8_decode_to_sentinel(b'', -1)
-
-        def asbytes(x):
-            if isinstance(x, str):
-                x = x.encode()
-            return x
-
-        def t(*a, which=2):
-            if unsupported(which):
-                return
-
-            def parse_parts(which):
-                total_consumed = 0
-                esc_found = False
-                parts = []
-                for x in a:
-                    found_sentinel, x, num_consumed = test_utf8_decode_to_sentinel(asbytes(x), which)
-                    total_consumed += num_consumed
-                    if found_sentinel:
-                        esc_found = found_sentinel
-                    parts.append(x)
-                return esc_found, ''.join(parts), total_consumed
-
-            reset_state()
-            expected = parse_parts(1)
-            reset_state()
-            actual = parse_parts(which)
-            self.ae(expected, actual, msg=f'Failed for {a} with {which=}\n{expected!r} !=\n{actual!r}')
-            return actual
-
-        def double_test(x):
-            for which in (2, 3):
-                t(x, which=which)
-            t(x * 2, which=3)
-            t(x * 4, which=3)
-            reset_state()
-
-        # incomplete trailer at end of vector
-        t('a' * 10 + '😸😸' + 'b' * 15)
-
-        x = double_test
-        x('2:α3')
-        x('2:α\x1b3')
-        x('2:α3:≤4:😸|')
-        x('abcd1234efgh5678')
-        x('abc\x1bd1234efgh5678')
-        x('abcd1234efgh5678ijklABCDmnopEFGH')
-
-        for which in (2, 3):
-            x = partial(t, which=which)
-            x('abcdef', 'ghijk')
-            x('2:α3', ':≤4:😸|')
-            # trailing incomplete sequence
-            for prefix in (b'abcd', '😸'.encode()):
-                for suffix in (b'1234', '😸'.encode()):
-                    x(prefix + b'\xf0\x9f', b'\x98\xb8' + suffix)
-                    x(prefix + b'\xf0\x9f\x9b', b'\xb8' + suffix)
-                    x(prefix + b'\xf0', b'\x9f\x98\xb8' + suffix)
-                    x(prefix + b'\xc3', b'\xa4' + suffix)
-                    x(prefix + b'\xe2', b'\x89\xa4' + suffix)
-                    x(prefix + b'\xe2\x89', b'\xa4' + suffix)
-
-        # The dispatcher decodes short runs before an ESC without SIMD,
-        # including when an incomplete sequence from the previous call is pending
-        for which in (0, 2, 3):
-            x = partial(t, which=which)
-            for n in range(18):
-                x(b'a' * n + b'\x1b')
-                x(b'a' * n + '日'.encode() + b'\x1bb')
-            for pending in (b'\xc3', b'\xe2', b'\xe2\x89', b'\xf0\x9f\x98'):
-                for after in (b'', b'ab', '日'.encode(), b'\x80ab', b'\xa4ab'):
-                    x(b'z' + pending, after + b'\x1bcd')
-                    x(b'z' * 40 + pending, after + b'\x1bcd')
-            for invalid in (b'\x80', b'\xff', b'\xc0\x80', b'\xed\xa0\x80'):
-                x(b'ab' + invalid + b'cd\x1b')
-
-        def test_expected(src, expected, which=2):
-            if unsupported(which):
-                return
-            reset_state()
-            _, actual, _ = t(b'filler' + asbytes(src), which=which)
-            expected = 'filler' + expected
-            self.ae(expected, actual, f'Failed for: {src!r} with {which=}')
-
-        for which in (1, 2, 3):
-            pb = partial(test_expected, which=which)
-            pb('ニチ', 'ニチ')
-            pb('\x84\x85', '\x84\x85')
-            pb('\x84\x85', '\x84\x85')
-            pb('\uf4df', '\uf4df')
-            pb('\uffff', '\uffff')
-            pb('\0', '\0')
-            pb(chr(0x10FFFF), chr(0x10FFFF))
-            # Kitty's UTF-8 decoding uses `U+FFFD substitution of maximal subparts
-            # <https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/#G66453>`_,
-            # same as in the WHATWG Encoding Standard.
-            # This means that ill-formed sequences may be replaced by multiple
-            # U+FFFD REPLACEMENT CHARACTERs.
-            pb(b'abcd\xf51234', 'abcd\ufffd1234')  # bytes > 0xf4
-            pb(b'abcd\xff1234', 'abcd\ufffd1234')  # bytes > 0xf4
-            pb(b'"\xbf"', '"\ufffd"')
-            pb(b'"\x80"', '"\ufffd"')
-            pb(b'"\x80\xbf"', '"\ufffd\ufffd"')
-            pb(b'"\x80\xbf\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xc0 "', '"\ufffd "')
-            pb(b'"\xfe"', '"\ufffd"')
-            pb(b'"\xff"', '"\ufffd"')
-            pb(b'"\xff\xfe"', '"\ufffd\ufffd"')
-            pb(b'"\xfe\xfe\xff\xff"', '"\ufffd\ufffd\ufffd\ufffd"')
-            pb(b'"\xef\xbf"', '"\ufffd"')
-            pb(b'"\xe0\xa0"', '"\ufffd"')
-            pb(b'"\xf0\x9f\x98"', '"\ufffd"')
-            pb(b'"\xef\x93\x94\x95"', '"\uf4d4\ufffd"')
-
-            # Lone continuation bytes with no leading starts
-            pb(b'"\xbf"', '"\ufffd"')
-            pb(b'"\x80"', '"\ufffd"')
-
-            # Multiple lone continuation bytes
-            pb(b'"\x80\xbf"', '"\ufffd\ufffd"')
-            pb(b'"\x80\xbf\x80"', '"\ufffd\ufffd\ufffd"')
-
-            # Lone starter byte of 2-byte sequence
-            pb(b'"\xc0 "', '"\ufffd "')
-
-            # Single never-valid bytes
-            pb(b'"\xfe"', '"\ufffd"')
-            pb(b'"\xff"', '"\ufffd"')
-
-            # Multiple never-valid bytes
-            pb(b'"\xff\xfe"', '"\ufffd\ufffd"')
-            pb(b'"\xfe\xfe\xff\xff"', '"\ufffd\ufffd\ufffd\ufffd"')
-
-            # Truncated 2-byte sequence (only 1 byte)
-            pb(b'"\xc2"', '"\ufffd"')
-
-            # Truncated 3-byte sequences (only 2 bytes)
-            pb(b'"\xef\xbf"', '"\ufffd"')
-            pb(b'"\xe0\xa0"', '"\ufffd"')
-
-            # Truncated 4-byte sequence (only 2 or 3 bytes)
-            pb(b'"\xf0\x9f"', '"\ufffd"')
-            pb(b'"\xf0\x9f\x98"', '"\ufffd"')
-
-            # Bad continuation byte (restored as ASCII)
-            pb(b'"\xe1\x28\xa1"', '"\ufffd(\ufffd"')  # )
-
-            # Overlong 2-byte sequence for U+0000 (should be `0x00`)
-            pb(b'"\xc0\x80"', '"\ufffd\ufffd"')
-
-            # Overlong 3-byte sequence for U+0000 (violates boundary)
-            pb(b'"\xe0\x80\x80"', '"\ufffd\ufffd\ufffd"')
-
-            # Overlong 4-byte sequence for U+0000 (violates boundary)
-            pb(b'"\xf0\x80\x80\x80"', '"\ufffd\ufffd\ufffd\ufffd"')
-
-            # High surrogate code point
-            pb(b'"\xed\xa0\x80"', '"\ufffd\ufffd\ufffd"')
-
-            # Low surrogate code point
-            pb(b'"\xed\xb0\x80"', '"\ufffd\ufffd\ufffd"')
-
-            # Too large starter byte
-            pb(b'"\xff\x80\x80\x80"', '"\ufffd\ufffd\ufffd\ufffd"')
-
-            # The following boundary cases come from the table of well-formed UTF-8 byte sequences
-            # <https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/#G27506>`_.
-            # For continuation bytes, both 0xC0 and 0xC2 are tested as values that exceed the valid maximum.
-            # This is because 0xC0 is an invalid starter byte, but 0xC2 is also a starter byte for 2-byte sequences.
-            # simd-string-impl.h prefers classifying bytes as starter bytes when possible (e.g., in "\xf0\x90\xc2\x80").
-            # The tests need to check that simd-string-impl.h correctly detects
-            # starter bytes that are actually invalid continution bytes, like 0xC2.
-
-            # Boundary cases: 2-byte sequences
-            pb(b'"\xc1\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xc1\x80"', '"\ufffd\ufffd"')
-            pb(b'"\xc1\xbf"', '"\ufffd\ufffd"')
-            pb(b'"\xc1\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xc1\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xc2\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xc2\x80"', '"\x80"')
-            pb(b'"\xc2\xbf"', '"\xbf"')
-            pb(b'"\xc2\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xc2\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xdf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xdf\x80"', '"\u07c0"')
-            pb(b'"\xdf\xbf"', '"\u07ff"')
-            pb(b'"\xdf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xdf\xc2"', '"\ufffd\ufffd"')
-
-            # Boundary cases: 3-byte sequences starting with 0xE0
-            pb(b'"\xe0\x9f\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xe0\xa0\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xe0\xa0\x80"', '"\u0800"')
-            pb(b'"\xe0\xa0\xbf"', '"\u083f"')
-            pb(b'"\xe0\xa0\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xe0\xa0\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xe0\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xe0\xbf\x80"', '"\u0fc0"')
-            pb(b'"\xe0\xbf\xbf"', '"\u0fff"')
-            pb(b'"\xe0\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xe0\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xe0\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xe0\xc2\x80"', '"\ufffd\x80"')
-
-            # Boundary cases: 3-byte sequences starting with 0xE1..0xEC
-            pb(b'"\xe1\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xe1\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xe1\x80\x80"', '"\u1000"')
-            pb(b'"\xe1\x80\xbf"', '"\u103f"')
-            pb(b'"\xe1\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xe1\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xe1\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xe1\xbf\x80"', '"\u1fc0"')
-            pb(b'"\xe1\xbf\xbf"', '"\u1fff"')
-            pb(b'"\xe1\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xe1\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xe1\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xe1\xc2\x80"', '"\ufffd\x80"')
-            pb(b'"\xec\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xec\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xec\x80\x80"', '"\uc000"')
-            pb(b'"\xec\x80\xbf"', '"\uc03f"')
-            pb(b'"\xec\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xec\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xec\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xec\xbf\x80"', '"\ucfc0"')
-            pb(b'"\xec\xbf\xbf"', '"\ucfff"')
-            pb(b'"\xec\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xec\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xec\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xec\xc2\x80"', '"\ufffd\x80"')
-
-            # Boundary cases: 3-byte sequences starting with 0xED
-            pb(b'"\xed\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xed\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xed\x80\x80"', '"\ud000"')
-            pb(b'"\xed\x80\xbf"', '"\ud03f"')
-            pb(b'"\xed\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xed\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xed\x9f\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xed\x9f\x80"', '"\ud7c0"')
-            pb(b'"\xed\x9f\xbf"', '"\ud7ff"')
-            pb(b'"\xed\x9f\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xed\x9f\xc2"', '"\ufffd\ufffd"')
-
-            # Boundary cases: 3-byte sequences starting with 0xEE..0xEF
-            pb(b'"\xed\xa0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xee\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xee\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xee\x80\x80"', '"\ue000"')
-            pb(b'"\xee\x80\xbf"', '"\ue03f"')
-            pb(b'"\xee\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xee\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xee\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xee\xbf\x80"', '"\uefc0"')
-            pb(b'"\xee\xbf\xbf"', '"\uefff"')
-            pb(b'"\xee\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xee\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xee\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xee\xc2\x80"', '"\ufffd\x80"')
-            pb(b'"\xef\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xef\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xef\x80\x80"', '"\uf000"')
-            pb(b'"\xef\x80\xbf"', '"\uf03f"')
-            pb(b'"\xef\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xef\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xef\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xef\xbf\x80"', '"\uffc0"')
-            pb(b'"\xef\xbf\xbf"', '"\uffff"')
-            pb(b'"\xef\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xef\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xef\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xef\xc2\x80"', '"\ufffd\x80"')
-
-            # Boundary cases: 4-byte sequences starting with 0xF0
-            pb(b'"\xf0\x8f\x80\x80"', '"\ufffd\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\x90\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xf0\x90\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf0\x90\x80\x80"', '"\U00010000"')
-            pb(b'"\xf0\x90\x80\xbf"', '"\U0001003f"')
-            pb(b'"\xf0\x90\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf0\x90\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf0\x90\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf0\x90\xbf\x80"', '"\U00010fc0"')
-            pb(b'"\xf0\x90\xbf\xbf"', '"\U00010fff"')
-            pb(b'"\xf0\x90\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf0\x90\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf0\x90\xc0\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf0\x90\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\x90\xc0\xbf"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\x90\xc0\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\x90\xc0\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\x90\xc2\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf0\x90\xc2\x80"', '"\ufffd\x80"')
-            pb(b'"\xf0\x90\xc2\xbf"', '"\ufffd\xbf"')
-            pb(b'"\xf0\x90\xc2\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\x90\xc2\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\xbf\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xf0\xbf\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf0\xbf\x80\x80"', '"\U0003f000"')
-            pb(b'"\xf0\xbf\x80\xbf"', '"\U0003f03f"')
-            pb(b'"\xf0\xbf\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf0\xbf\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf0\xbf\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf0\xbf\xbf\x80"', '"\U0003ffc0"')
-            pb(b'"\xf0\xbf\xbf\xbf"', '"\U0003ffff"')
-            pb(b'"\xf0\xbf\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf0\xbf\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf0\xbf\xc0\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf0\xbf\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\xbf\xc0\xbf"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\xbf\xc0\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\xbf\xc0\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\xbf\xc2\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf0\xbf\xc2\x80"', '"\ufffd\x80"')
-            pb(b'"\xf0\xbf\xc2\xbf"', '"\ufffd\xbf"')
-            pb(b'"\xf0\xbf\xc2\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\xbf\xc2\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf0\xc0\x80\x80"', '"\ufffd\ufffd\ufffd\ufffd"')
-
-            # Boundary cases: 4-byte sequences starting with 0xF1..0xF3
-            pb(b'"\xf1\x7f\x80\x80"', '"\ufffd\x7f\ufffd\ufffd"')
-            pb(b'"\xf1\x80\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xf1\x80\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf1\x80\x80\x80"', '"\U00040000"')
-            pb(b'"\xf1\x80\x80\xbf"', '"\U0004003f"')
-            pb(b'"\xf1\x80\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf1\x80\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf1\x80\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf1\x80\xbf\x80"', '"\U00040fc0"')
-            pb(b'"\xf1\x80\xbf\xbf"', '"\U00040fff"')
-            pb(b'"\xf1\x80\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf1\x80\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf1\x80\xc0\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf1\x80\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\x80\xc0\xbf"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\x80\xc0\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\x80\xc2\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf1\x80\xc2\x80"', '"\ufffd\x80"')
-            pb(b'"\xf1\x80\xc2\xbf"', '"\ufffd\xbf"')
-            pb(b'"\xf1\x80\xc2\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\xbf\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xf1\xbf\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf1\xbf\x80\x80"', '"\U0007f000"')
-            pb(b'"\xf1\xbf\x80\xbf"', '"\U0007f03f"')
-            pb(b'"\xf1\xbf\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf1\xbf\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf1\xbf\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf1\xbf\xbf\x80"', '"\U0007ffc0"')
-            pb(b'"\xf1\xbf\xbf\xbf"', '"\U0007ffff"')
-            pb(b'"\xf1\xbf\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf1\xbf\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf1\xbf\xc0\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf1\xbf\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\xbf\xc0\xbf"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\xbf\xc0\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\xbf\xc0\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\xbf\xc2\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf1\xbf\xc2\x80"', '"\ufffd\x80"')
-            pb(b'"\xf1\xbf\xc2\xbf"', '"\ufffd\xbf"')
-            pb(b'"\xf1\xbf\xc2\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\xbf\xc2\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\xc0\x80\x80"', '"\ufffd\ufffd\ufffd\ufffd"')
-            pb(b'"\xf1\xc2\x80\x80"', '"\ufffd\x80\ufffd"')
-            pb(b'"\xf3\x7f\x80\x80"', '"\ufffd\x7f\ufffd\ufffd"')
-            pb(b'"\xf3\x80\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xf3\x80\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf3\x80\x80\x80"', '"\U000c0000"')
-            pb(b'"\xf3\x80\x80\xbf"', '"\U000c003f"')
-            pb(b'"\xf3\x80\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf3\x80\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf3\x80\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf3\x80\xbf\x80"', '"\U000c0fc0"')
-            pb(b'"\xf3\x80\xbf\xbf"', '"\U000c0fff"')
-            pb(b'"\xf3\x80\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf3\x80\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf3\x80\xc0\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf3\x80\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\x80\xc0\xbf"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\x80\xc0\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\x80\xc0\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\x80\xc2\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf3\x80\xc2\x80"', '"\ufffd\x80"')
-            pb(b'"\xf3\x80\xc2\xbf"', '"\ufffd\xbf"')
-            pb(b'"\xf3\x80\xc2\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\x80\xc2\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\xbf\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xf3\xbf\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf3\xbf\x80\x80"', '"\U000ff000"')
-            pb(b'"\xf3\xbf\x80\xbf"', '"\U000ff03f"')
-            pb(b'"\xf3\xbf\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf3\xbf\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf3\xbf\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf3\xbf\xbf\x80"', '"\U000fffc0"')
-            pb(b'"\xf3\xbf\xbf\xbf"', '"\U000fffff"')
-            pb(b'"\xf3\xbf\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf3\xbf\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf3\xbf\xc0\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf3\xbf\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\xbf\xc0\xbf"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\xbf\xc0\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\xbf\xc0\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\xbf\xc2\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf3\xbf\xc2\x80"', '"\ufffd\x80"')
-            pb(b'"\xf3\xbf\xc2\xbf"', '"\ufffd\xbf"')
-            pb(b'"\xf3\xbf\xc2\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\xbf\xc2\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\xc0\x80\x80"', '"\ufffd\ufffd\ufffd\ufffd"')
-            pb(b'"\xf3\xc2\x80\x80"', '"\ufffd\x80\ufffd"')
-
-            # Boundary cases: 4-byte sequences starting with 0xF4
-            pb(b'"\xf4\x7f\x80\x80"', '"\ufffd\x7f\ufffd\ufffd"')
-            pb(b'"\xf4\x80\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xf4\x80\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf4\x80\x80\x80"', '"\U00100000"')
-            pb(b'"\xf4\x80\x80\xbf"', '"\U0010003f"')
-            pb(b'"\xf4\x80\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf4\x80\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf4\x80\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf4\x80\xbf\x80"', '"\U00100fc0"')
-            pb(b'"\xf4\x80\xbf\xbf"', '"\U00100fff"')
-            pb(b'"\xf4\x80\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf4\x80\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf4\x80\xc0\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf4\x80\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x80\xc0\xbf"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x80\xc0\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x80\xc0\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x80\xc2\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf4\x80\xc2\x80"', '"\ufffd\x80"')
-            pb(b'"\xf4\x80\xc2\xbf"', '"\ufffd\xbf"')
-            pb(b'"\xf4\x80\xc2\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x80\xc2\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x8f\x7f\x80"', '"\ufffd\x7f\ufffd"')
-            pb(b'"\xf4\x8f\x80\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf4\x8f\x80\x80"', '"\U0010f000"')
-            pb(b'"\xf4\x8f\x80\xbf"', '"\U0010f03f"')
-            pb(b'"\xf4\x8f\x80\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf4\x8f\x80\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf4\x8f\xbf\x7f"', '"\ufffd\x7f"')
-            pb(b'"\xf4\x8f\xbf\x80"', '"\U0010ffc0"')
-            pb(b'"\xf4\x8f\xbf\xbf"', '"\U0010ffff"')
-            pb(b'"\xf4\x8f\xbf\xc0"', '"\ufffd\ufffd"')
-            pb(b'"\xf4\x8f\xbf\xc2"', '"\ufffd\ufffd"')
-            pb(b'"\xf4\x8f\xc0\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf4\x8f\xc0\x80"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x8f\xc0\xbf"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x8f\xc0\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x8f\xc0\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x8f\xc2\x7f"', '"\ufffd\ufffd\x7f"')
-            pb(b'"\xf4\x8f\xc2\x80"', '"\ufffd\x80"')
-            pb(b'"\xf4\x8f\xc2\xbf"', '"\ufffd\xbf"')
-            pb(b'"\xf4\x8f\xc2\xc0"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x8f\xc2\xc2"', '"\ufffd\ufffd\ufffd"')
-            pb(b'"\xf4\x90\x80\x80"', '"\ufffd\ufffd\ufffd\ufffd"')
-            pb(b'"\xf5\x80\x80\x80"', '"\ufffd\ufffd\ufffd\ufffd"')
-
-            # Boundary case: too large codepoint (> U+10FFFF)
-            pb(b'"\xf5\x80\x80\x80"', '"\ufffd\ufffd\ufffd\ufffd"')
-
-        # The tests below compare SIMD implementations against the scalar one via t().
-        # SIMD chunks are 16 (SSE), 32 (AVX2) or 64 (AVX-512) bytes and implementations
-        # may compact bytes within 16-byte lanes, so slide multi-byte sequences across
-        # every lane and chunk boundary.
-        simd_impls = 2, 3, 4
-        multibyte = '\xb5'.encode(), 'α'.encode(), '≤'.encode(), '\U0001f638'.encode()
-        for which in simd_impls:
-            for mb in multibyte:
-                for filler_len in range(70):
-                    t(b'a' * filler_len + mb + b'b' * 40, which=which)
-                    t(b'a' * filler_len + mb * 3 + b'b' * 40, which=which)
-
-        # ESC at and around lane/chunk boundaries, adjacent to multi-byte sequences
-        # and cutting off incomplete sequences
-        for which in simd_impls:
-            for esc_pos in (0, 1, 14, 15, 16, 17, 30, 31, 32, 33, 47, 48, 63, 64, 65):
-                buf = bytearray(b'x' * 80)
-                buf[esc_pos] = 0x1B
-                t(bytes(buf), which=which)
-                t(b'y' * esc_pos + '≤'.encode() + b'\x1b' + '\u03c6'.encode(), which=which)
-                t(b'y' * esc_pos + b'\xe2\x89\x1b' + b'z' * 8, which=which)
-                t(b'y' * esc_pos + b'\xf0\x9f\x98\x1b', which=which)
-
-        # Invalid/incomplete sequences sliding across lane/chunk boundaries, both
-        # followed by more data and truncated at the end of input
-        bad_seqs = (
-            b'\x80',
-            b'\xbf\xbf',
-            b'\xc0\x80',
-            b'\xc1\xbf',
-            b'\xe0\x80\x80',
-            b'\xe0\x9f\x80',
-            b'\xed\xa0\x80',
-            b'\xf0\x8f\x80\x80',
-            b'\xf4\x90\x80\x80',
-            b'\xf5\x81\x82\x83',
-            b'\xfe',
-            b'\xff',
-            b'\xc2',
-            b'\xe2\x89',
-            b'\xf0\x9f\x98',
-        )
-        for which in simd_impls:
-            for bad in bad_seqs:
-                for pos in (0, 13, 14, 15, 16, 17, 29, 30, 31, 32, 33, 62, 63, 64):
-                    t(b'k' * pos + bad + b'm' * 9, which=which)
-                    t(b'k' * pos + bad, which=which)
-
-        # Overlapping sequences at the end of a chunk. These make counts[last] > 1,
-        # triggering the incomplete-trailing-sequence check, without there being an
-        # actual incomplete trailing sequence.
-        for which in simd_impls:
-            for sz in (16, 32, 64, 128):
-                for pattern in (b'\xc0\xefh\x7f', b'\xc2\xefh\x7f', b'\xc0\xefhq', b'\xe0\xa0\xc2\xe2\x89'[:4]):
-                    t(b'k' * (sz - 4) + pattern, which=which)
-                    t(b'k' * (sz - 4) + pattern + b'more data', which=which)
-
-        # Dense/alternating sequence widths (maximum compaction churn) and exact
-        # chunk-multiple sizes
-        for which in simd_impls:
-            t(b'\x80' * 32, which=which)
-            t(b'\xbf' * 64, which=which)
-            t(('α' * 32).encode(), which=which)
-            t(('aα' * 24).encode(), which=which)
-            t(('≤' * 22).encode(), which=which)
-            t(('\U0001f638' * 17).encode(), which=which)
-            t(('a\U0001f638' * 13).encode(), which=which)
-            t(('α≤\U0001f638' * 11).encode(), which=which)
-            t(b'a' * 32, which=which)
-            t(b'a' * 33, which=which)
-            t(b'a' * 64, which=which)
-            t(b'a' * 65, which=which)
-            t(b'a' * 128, which=which)
-            t(b'a' * 129, which=which)
-            t(('α' * 16).encode() + b'\x1b[m', which=which)
-            t(('α' * 32).encode() + b'\x1b[m', which=which)
-
-        # Seeded random fuzzing against the scalar implementation, including
-        # split inputs to exercise cross-call state carry-over
-        rng = random.Random(0x1BADF00D)
-        interesting = 0x1B, 0x00, 0x7F, 0x80, 0xBF, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xED, 0xEE, 0xEF, 0xF0, 0xF4, 0xF5, 0xFF
-        valid_chars = 'a', '\xb5', 'α', '≤', '\U0001f638', '\u07ff', '\u0800', '\ud7ff', '\ue000', '\uffff', '\U00010000', '\U0010ffff'
-        for which in simd_impls:
-            for _ in range(300):
-                parts = []
-                for _ in range(rng.randint(1, 80)):
-                    r = rng.random()
-                    if r < 0.5:
-                        parts.append(rng.choice(valid_chars).encode())
-                    elif r < 0.8:
-                        parts.append(bytes((rng.choice(interesting),)))
-                    else:
-                        parts.append(bytes((rng.randint(0, 255),)))
-                data = b''.join(parts)
-                t(data, which=which)
-                if len(data) > 2:
-                    cut = rng.randint(1, len(data) - 1)
-                    t(data[:cut], data[cut:], which=which)
+            data = text_with_errors(rng) if seed % 2 else fuzz(rng)
+            if len(data) < 2:
+                self.check_utf8_decode(data)
+                continue
+            cuts = sorted(rng.sample(range(1, len(data)), min(len(data) - 1, rng.choice((0, 0, 1, 3, 10)))))
+            self.check_utf8_decode(*(data[a:b] for a, b in zip([0] + cuts, cuts + [len(data)])))
 
     def test_find_either_of_two_bytes(self):
         sizes = []

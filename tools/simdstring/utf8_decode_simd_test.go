@@ -13,7 +13,7 @@ import (
 func TestUTF8DecodeBlocksAreUsed(t *testing.T) {
 	// The block decoder must decode all but the tail of valid text, falling
 	// back to decoding chunks would give correct results, only slower
-	for _, run := range append(utf8_test_runs, utf8_test_valid...) {
+	for _, run := range append(utf8_test_alphabet(t, "runs"), utf8_test_alphabet(t, "valid")...) {
 		src := bytes.Repeat([]byte(run), 1+1000/len(run))
 		out := make([]rune, len(src)+utf8_output_slack)
 		consumed, produced := utf8_decode_valid_blocks(out, src)
