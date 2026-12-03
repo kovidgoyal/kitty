@@ -236,6 +236,9 @@ Programs killed by a signal give 128 plus the signal number, as in the shell.
 Failures to open the files, such as missing files or programs that could not be started,
 still result in the :program:`xdg-open` exit codes. Programs that are started via D-Bus,
 since they cannot be waited for, count as having exited successfully.
+On macOS, :code:`program` reports an error before launching a :code:`.app` bundle
+because :program:`open` cannot report the application's exit status. Use :code:`xdg-open`
+to wait for the application to exit.
 
 
 --ask-in

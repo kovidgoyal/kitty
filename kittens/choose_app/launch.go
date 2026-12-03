@@ -94,7 +94,7 @@ func waiting_launchers(use_exit_status bool) launchers {
 		status, err := wait_for_processes(started, syscall.SIGINT, syscall.SIGTERM)
 		return utils.IfElse(use_exit_status, status, 0), err
 	}
-	return launchers{run: run, activate: dbus_activate, wait: wait}
+	return launchers{run: run, activate: dbus_activate, wait: wait, use_exit_status: use_exit_status}
 }
 
 // wait_for_processes waits for all the started commands to exit, returning
@@ -164,8 +164,9 @@ func (s *Settings) terminal_command(argv []string) ([]string, error) {
 
 // launchers are the ways of starting applications
 type launchers struct {
-	run      launch_func
-	activate activate_func
+	run             launch_func
+	activate        activate_func
+	use_exit_status bool
 	// If not nil, programs are not started via D-Bus, when possible, and
 	// this is called to wait for the programs started by run to exit. It
 	// returns the exit status to exit with, if not zero.
@@ -211,6 +212,9 @@ func launch(settings *Settings, db *AppDatabase, choice Choice, targets []Target
 		return err
 	}
 	if waiting && e.bundle_path != "" {
+		if l.use_exit_status {
+			return fmt.Errorf("cannot use --wait-exit-code=program with macOS application %q because /usr/bin/open cannot report its exit status", e.Name)
+		}
 		// make open wait for the application to exit
 		for i, cmd := range cmds {
 			cmds[i] = slices.Insert(cmd, 1, "-W")
