@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -312,7 +313,7 @@ func TestOpenTargetsWait(t *testing.T) {
 		activated = append(activated, bus_name)
 		return nil
 	}
-	wait := func() error { waited++; return nil }
+	wait := func() (int, error) { waited++; return 0, nil }
 	check := func(l launchers, choice Choice, expected_runs [][]string, expected_activated []string, expected_waits int) {
 		t.Helper()
 		runs, activated, waited, answer = nil, nil, 0, choice
@@ -337,7 +338,7 @@ func TestOpenTargetsWait(t *testing.T) {
 	check(launchers{run: run, activate: activate, wait: wait}, no_exec, nil, []string{"org.example.NoExec"}, 1)
 
 	// Real programs are run concurrently, and waited for
-	l := waiting_launchers()
+	l := waiting_launchers(false)
 	l.activate = func(string, []string, string) error {
 		t.Fatalf("D-Bus activation used for a command")
 		return nil
@@ -356,9 +357,45 @@ func TestOpenTargetsWait(t *testing.T) {
 	if elapsed > 700*time.Millisecond {
 		t.Fatalf("Programs were not run concurrently, took: %s", elapsed)
 	}
-	// The exit status of the programs does not matter
-	answer = Choice{Cmdline: []string{"false"}}
-	if err := open_targets(r, targets[:1], true, ask, waiting_launchers()); err != nil {
+	// The exit status of the programs does not matter by default
+	answer = Choice{Cmdline: []string{"sh", "-c", "'exit 7'"}}
+	if err := open_targets(r, targets[:1], true, ask, waiting_launchers(false)); err != nil {
 		t.Fatalf("A non-zero exit status caused an error: %v", err)
+	}
+	// Using the exit status of the programs, the first non-zero one, or 128 +
+	// signal number for programs killed by a signal
+	exit_status := func(cmdline ...string) int {
+		t.Helper()
+		answer = Choice{Cmdline: cmdline}
+		err := open_targets(r, targets, true, ask, waiting_launchers(true))
+		if err == nil {
+			return 0
+		}
+		oe, ok := errors.AsType[*open_error](err)
+		if !ok || oe.err != nil {
+			t.Fatalf("Unexpected error when using the exit status of programs: %v", err)
+		}
+		return oe.exit_code
+	}
+	for _, tc := range []struct {
+		script   string
+		expected int
+	}{
+		{`'exit 0'`, 0},
+		{`'exit 7'`, 7},
+		{`'case "$1" in *b.*) exit 5;; esac'`, 5},
+		{`'case "$1" in *b.*) sleep 0.05; exit 5;; *) exit 3;; esac'`, 3},
+		{`'kill -TERM $$'`, 128 + int(syscall.SIGTERM)},
+	} {
+		if actual := exit_status("sh", "-c", tc.script, "sh", "%f"); actual != tc.expected {
+			t.Errorf("Incorrect exit status for %s: %d != %d", tc.script, actual, tc.expected)
+		}
+	}
+	// Failures to launch take precedence over the exit status of programs
+	answer = Choice{Cmdline: []string{filepath.Join(tdir, "nonexistent-program")}}
+	if err := open_targets(r, targets, true, ask, waiting_launchers(true)); err == nil {
+		t.Fatalf("Launching a non-existent program did not fail")
+	} else if oe, ok := errors.AsType[*open_error](err); !ok || oe.exit_code != exit_launch_error {
+		t.Fatalf("Incorrect exit code for a launch failure: %v", err)
 	}
 }

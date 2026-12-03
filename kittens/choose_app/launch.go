@@ -34,7 +34,13 @@ type open_error struct {
 	exit_code int
 }
 
-func (e *open_error) Error() string { return e.err.Error() }
+func (e *open_error) Error() string {
+	if e.err == nil {
+		// used to exit with the exit status of an opened program
+		return fmt.Sprintf("exit code: %d", e.exit_code)
+	}
+	return e.err.Error()
+}
 func (e *open_error) Unwrap() error { return e.err }
 
 // launch_func runs a command in the background, in the specified working
@@ -71,8 +77,10 @@ func launch_detached(argv []string, cwd string, env []string) error {
 }
 
 // waiting_launchers returns launchers that start programs the same way as
-// launch_detached, and wait for all of them to exit when wait is called
-func waiting_launchers() launchers {
+// launch_detached, and wait for all of them to exit when wait is called. If
+// use_exit_status is true, wait returns the exit status of the programs,
+// see wait_for_processes, otherwise zero.
+func waiting_launchers(use_exit_status bool) launchers {
 	var started []*exec.Cmd
 	run := func(argv []string, cwd string, env []string) error {
 		cmd := detached_command(argv, cwd, env)
@@ -82,41 +90,61 @@ func waiting_launchers() launchers {
 		started = append(started, cmd)
 		return nil
 	}
-	wait := func() error {
-		return wait_for_processes(started, syscall.SIGINT, syscall.SIGTERM)
+	wait := func() (int, error) {
+		status, err := wait_for_processes(started, syscall.SIGINT, syscall.SIGTERM)
+		return utils.IfElse(use_exit_status, status, 0), err
 	}
 	return launchers{run: run, activate: dbus_activate, wait: wait}
 }
 
 // wait_for_processes waits for all the started commands to exit, returning
 // early if one of the specified signals is received. The children are left
-// running in that case. The exit status of the children is ignored, only
-// failures to wait for them are returned.
-func wait_for_processes(cmds []*exec.Cmd, sigs ...os.Signal) error {
+// running in that case. Returns the first non-zero exit status of the
+// children, in the order they were started, with 128 + the signal number,
+// as in the shell, for children killed by a signal. A non-zero exit status
+// is not an error, only failures to wait for the children are returned.
+func wait_for_processes(cmds []*exec.Cmd, sigs ...os.Signal) (exit_status int, err error) {
 	if len(cmds) == 0 {
-		return nil
+		return 0, nil
 	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, sigs...)
 	defer signal.Stop(signals)
-	done := make(chan error, 1)
+	type result struct {
+		exit_status int
+		err         error
+	}
+	done := make(chan result, 1)
 	go func() {
 		var errs []error
+		status := 0
 		for _, cmd := range cmds {
 			if err := cmd.Wait(); err != nil {
-				if _, exited := errors.AsType[*exec.ExitError](err); !exited {
+				ee, exited := errors.AsType[*exec.ExitError](err)
+				if !exited {
 					errs = append(errs, fmt.Errorf("failed to wait for %s to exit with error: %w", join_cmdline(cmd.Args), err))
+				} else if status == 0 {
+					status = exit_status_of(ee.ProcessState)
 				}
 			}
 		}
-		done <- errors.Join(errs...)
+		done <- result{status, errors.Join(errs...)}
 	}()
 	select {
-	case err := <-done:
-		return err
+	case r := <-done:
+		return r.exit_status, r.err
 	case sig := <-signals:
-		return fmt.Errorf("interrupted by a signal (%s) while waiting for the opened programs to exit", sig)
+		return 0, fmt.Errorf("interrupted by a signal (%s) while waiting for the opened programs to exit", sig)
 	}
+}
+
+// exit_status_of returns the exit status of an exited process, using 128 +
+// the signal number for processes killed by a signal, as in the shell
+func exit_status_of(ps *os.ProcessState) int {
+	if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return ps.ExitCode()
 }
 
 // terminal_command returns the command line used to run argv in a terminal
@@ -139,8 +167,9 @@ type launchers struct {
 	run      launch_func
 	activate activate_func
 	// If not nil, programs are not started via D-Bus, when possible, and
-	// this is called to wait for the programs started by run to exit
-	wait func() error
+	// this is called to wait for the programs started by run to exit. It
+	// returns the exit status to exit with, if not zero.
+	wait func() (int, error)
 }
 
 var default_launchers = launchers{run: launch_detached, activate: dbus_activate}
@@ -234,8 +263,9 @@ func group_targets[K comparable](targets []Target, key func(Target) K) (keys []K
 // remembered for them, asking the user to choose for the rest, once per
 // MIME type. If always_ask is true, the user is asked for all targets.
 // If waiting for the launched programs, the wait starts after all programs
-// have been launched, so that they all run concurrently.
-// Returns an open_error for failures.
+// have been launched, so that they all run concurrently. Returns an
+// open_error for failures, or with a nil error and the exit status returned
+// by the wait, if not zero and there are no failures.
 func open_targets(r *Resolver, targets []Target, always_ask bool, ask ask_func, l launchers) error {
 	var missing []string
 	for _, t := range targets {
@@ -301,13 +331,18 @@ func open_targets(r *Resolver, targets []Target, always_ask bool, ask ask_func, 
 			fail(err, exit_launch_error)
 		}
 	}
+	exit_status := 0
 	if l.wait != nil {
-		if err := l.wait(); err != nil {
+		var err error
+		if exit_status, err = l.wait(); err != nil {
 			fail(err, 1)
 		}
 	}
 	if len(errs) > 0 {
 		return &open_error{errors.Join(errs...), exit_code}
+	}
+	if exit_status != 0 {
+		return &open_error{nil, exit_status}
 	}
 	return nil
 }

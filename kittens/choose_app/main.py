@@ -220,6 +220,22 @@ example, when used in a mailcap file. Applications are not started via D-Bus whe
 waiting, since there is no process to wait for. Note that some programs, such as
 those that pass the file to an already running instance of themselves, exit
 immediately, in which case there is nothing to wait for. Has no effect on other actions.
+See also :option:`--wait-exit-code`.
+
+
+--wait-exit-code
+choices=xdg-open,program
+default=xdg-open
+The exit code to use when waiting for the opened programs with :option:`--wait`.
+:code:`xdg-open` uses the same exit codes as :program:`xdg-open`, which indicate
+whether the files were opened successfully, ignoring the exit status of the programs.
+:code:`program` instead exits with the exit status of the program that opened the files,
+useful when replacing scripts that ran the program directly. If several programs are
+run, the first non-zero exit status, in the order the programs were started, is used.
+Programs killed by a signal give 128 plus the signal number, as in the shell.
+Failures to open the files, such as missing files or programs that could not be started,
+still result in the :program:`xdg-open` exit codes. Programs that are started via D-Bus,
+since they cannot be waited for, count as having exited successfully.
 
 
 --ask-in

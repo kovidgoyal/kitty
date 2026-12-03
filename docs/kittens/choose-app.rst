@@ -139,6 +139,9 @@ themselves exit immediately, so they cannot be waited for. Similarly, terminal
 programs can be waited for with the default :opt:`terminal <kitten-choose_app.terminal>`
 setting, but not if it is set to a terminal that runs the program in an existing
 instance, such as :code:`kitty --single-instance`.
+By default, the exit code indicates only whether the files were opened, use
+:option:`--wait-exit-code <kitty +kitten choose_app --wait-exit-code>` to
+exit with the exit status of the program instead.
 
 Note that some programs, particularly sandboxed ones such as Flatpaks, instead
 use the OpenURI desktop portal to open files, which shows a chooser

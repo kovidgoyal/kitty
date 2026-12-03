@@ -144,7 +144,10 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		if len(targets) == 0 {
 			return 1, fmt.Errorf("must specify at least one file or URL to open")
 		}
-		l := utils.IfElse(opts.Wait, waiting_launchers(), default_launchers)
+		l := default_launchers
+		if opts.Wait {
+			l = waiting_launchers(opts.WaitExitCode == "program")
+		}
 		err = open_targets(resolver, targets, opts.Ask, func(t []Target) (*Result, error) {
 			return ask(opts, resolver, NewChooserInput(t), []string{"--for-opening"})
 		}, l)
