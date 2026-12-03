@@ -1142,6 +1142,10 @@ glfw_xkb_handle_x11_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, const XKey
     xkb_mod_mask_t mods = event->state & 0xff;
     if (_glfw.modifierRemapMask) mods = remap_xkb_mask(xkb, mods);
     const xkb_layout_index_t layout = XkbGroupForCoreState(event->state);
+    // The server delivers a key event before the XkbStateNotify for any state
+    // change it causes, so the event's state normally equals the cached state,
+    // including for modifier keys themselves. Only fall through to building a
+    // temporary state when they genuinely differ.
     if (mods == (xkb_state_serialize_mods(xkb->states.state, XKB_STATE_MODS_EFFECTIVE) & 0xff) &&
         layout == xkb_state_serialize_layout(xkb->states.state, XKB_STATE_LAYOUT_EFFECTIVE)) {
         handle_key_event(window, xkb, &xkb->states, event->keycode, action);
@@ -1155,7 +1159,11 @@ glfw_xkb_handle_x11_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, const XKey
         xkb_state_update_mask(sg.clean_state, 0, 0, 0, 0, 0, layout);
         update_modifiers(xkb, &sg);
         handle_key_event(window, xkb, &sg, event->keycode, action);
-    } else _glfwInputError(GLFW_OUT_OF_MEMORY, "Failed to create XKB event state");
+    } else {
+        // Better to deliver the key with the device modifiers than to drop it
+        _glfwInputError(GLFW_OUT_OF_MEMORY, "Failed to create XKB event state");
+        handle_key_event(window, xkb, &xkb->states, event->keycode, action);
+    }
     xkb_state_unref(sg.clean_state);
     xkb_state_unref(sg.state);
 }
