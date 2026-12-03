@@ -399,3 +399,42 @@ func TestOpenTargetsWait(t *testing.T) {
 		t.Fatalf("Incorrect exit code for a launch failure: %v", err)
 	}
 }
+
+func TestOpenTargetsWaitForBundle(t *testing.T) {
+	const bundle_path = "/Applications/Viewer.app"
+	bundle := ChoiceForDesktopID("org.example.Viewer")
+	db := &AppDatabase{by_id: map[string]*DesktopEntry{bundle.DesktopID: {Name: "Viewer", bundle_path: bundle_path}}}
+	r := &Resolver{Settings: &Settings{}, DB: db}
+	targets := []Target{{URL: "https://example.com"}, {URL: "mailto:user@example.com"}}
+	ask := func(group []Target) (*Result, error) {
+		if group[0] == targets[0] {
+			return &Result{Choice: bundle}, nil
+		}
+		return &Result{Choice: Choice{Cmdline: []string{"viewer", "%u"}}}, nil
+	}
+	var runs [][]string
+	run := func(argv []string, cwd string, env []string) error {
+		runs = append(runs, argv)
+		return nil
+	}
+
+	l := waiting_launchers(false)
+	l.run = run
+	if err := open_targets(r, targets[:1], true, ask, l); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([][]string{{"/usr/bin/open", "-W", "-a", bundle_path, targets[0].URL}}, runs); diff != "" {
+		t.Fatalf("Incorrect bundle launch when waiting:\n%s", diff)
+	}
+
+	runs = nil
+	l = waiting_launchers(true)
+	l.run = run
+	err := open_targets(r, targets, true, ask, l)
+	if oe, ok := errors.AsType[*open_error](err); !ok || oe.exit_code != exit_launch_error || oe.err == nil || !strings.Contains(oe.err.Error(), "--wait-exit-code=program") {
+		t.Fatalf("Expected a launch error for the bundle's unavailable exit status, got %v", err)
+	}
+	if diff := cmp.Diff([][]string{{"viewer", targets[1].URL}}, runs); diff != "" {
+		t.Fatalf("Incorrect launches when requesting program exit status:\n%s", diff)
+	}
+}
