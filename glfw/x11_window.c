@@ -2150,7 +2150,7 @@ processEvent(XEvent *event) {
             UPDATE_KEYMAP_IF_NEEDED(seed_xkb_modifiers_from_key_event(&event->xkey));
             x11_cancel_scroll_gesture();
             glfw_cancel_momentum_scroll();
-            glfw_xkb_handle_key_event(window, &_glfw.x11.xkb, event->xkey.keycode, GLFW_PRESS);
+            glfw_xkb_handle_x11_key_event(window, &_glfw.x11.xkb, &event->xkey, GLFW_PRESS);
             return;
         }
 
@@ -2184,7 +2184,7 @@ processEvent(XEvent *event) {
                 }
             }
 
-            glfw_xkb_handle_key_event(window, &_glfw.x11.xkb, event->xkey.keycode, GLFW_RELEASE);
+            glfw_xkb_handle_x11_key_event(window, &_glfw.x11.xkb, &event->xkey, GLFW_RELEASE);
             return;
         }
 
