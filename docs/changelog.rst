@@ -330,6 +330,10 @@ Detailed list of changes
   embedded bitmaps, such as Terminus TTF, and the glyphs of fonts with 2 or 4
   bit embedded bitmaps being garbled (:pull:`10992`)
 
+- X11: Fix text typed by text expanders such as espanso or by xdotool
+  sometimes having the wrong modifiers, for example being shifted, after
+  switching from the physical keyboard (:pull:`10993`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
