@@ -348,25 +348,31 @@ func TestOpenTargetsWait(t *testing.T) {
 		t.Fatalf("D-Bus only application was started when using exit status: %v %v", runs, activated)
 	}
 
-	// Real programs are run concurrently, and waited for
-	l := waiting_launchers(false)
-	l.activate = func(string, []string, string) error {
-		t.Fatalf("D-Bus activation used for a command")
-		return nil
-	}
-	answer = Choice{Cmdline: []string{"sh", "-c", `'sleep 0.4; echo done > "$1.out"'`, "sh", "%f"}}
-	start := time.Now()
-	if err := open_targets(r, targets, true, ask, l); err != nil {
+	// Real programs are run concurrently, and waited for. The program for a
+	// blocks reading from a FIFO until the program for b writes to it, so
+	// this deadlocks unless both run concurrently, and a.out exists only if
+	// the program for a was waited for.
+	if err := syscall.Mkfifo(filepath.Join(tdir, "files", "fifo"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	elapsed := time.Since(start)
-	for _, x := range []string{a, b} {
-		if data, err := os.ReadFile(x + ".out"); err != nil || strings.TrimSpace(string(data)) != "done" {
-			t.Fatalf("Did not wait for the program to exit: %v %q", err, data)
-		}
+	l := waiting_launchers(false)
+	l.activate = func(string, []string, string) error {
+		t.Errorf("D-Bus activation used for a command")
+		return nil
 	}
-	if elapsed > 700*time.Millisecond {
-		t.Fatalf("Programs were not run concurrently, took: %s", elapsed)
+	answer = Choice{Cmdline: []string{"sh", "-c", `'case "$1" in *a.*) cat "$(dirname "$1")/fifo" > "$1.out";; *) echo done > "$(dirname "$1")/fifo";; esac'`, "sh", "%f"}}
+	done := make(chan error, 1)
+	go func() { done <- open_targets(r, targets, true, ask, l) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Programs were not run concurrently")
+	}
+	if data, err := os.ReadFile(a + ".out"); err != nil || strings.TrimSpace(string(data)) != "done" {
+		t.Fatalf("Did not wait for the program to exit: %v %q", err, data)
 	}
 	// The exit status of the programs does not matter by default
 	answer = Choice{Cmdline: []string{"sh", "-c", "'exit 7'"}}
@@ -395,7 +401,7 @@ func TestOpenTargetsWait(t *testing.T) {
 		{`'exit 0'`, 0},
 		{`'exit 7'`, 7},
 		{`'case "$1" in *b.*) exit 5;; esac'`, 5},
-		{`'case "$1" in *b.*) sleep 0.05; exit 5;; *) exit 3;; esac'`, 3},
+		{`'case "$1" in *b.*) exit 5;; *) exit 3;; esac'`, 3},
 		{`'kill -TERM $$'`, 128 + int(syscall.SIGTERM)},
 	} {
 		if actual := exit_status("sh", "-c", tc.script, "sh", "%f"); actual != tc.expected {
