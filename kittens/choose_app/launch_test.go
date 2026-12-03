@@ -214,12 +214,16 @@ func TestCommandDesktopFiles(t *testing.T) {
 	tdir := t.TempDir()
 	dirs := &XDGDirs{DataHome: filepath.Join(tdir, "home"), DataDirs: []string{filepath.Join(tdir, "sys")}, ConfigHome: filepath.Join(tdir, "config")}
 	target := Target{Path: "/some dir/a file.txt"}
+	t.Setenv("KT_TEST_PROGRAM", "prog 100%")
 	ids := utils.NewSet[string]()
+	// the command lines are shell words, so quote the arguments
+	words := func(argv ...string) []string { return utils.Map(quote_shell_word, argv) }
 	for _, c := range []Choice{
-		{Cmdline: []string{"nvim", "-R"}, Terminal: true},
-		{Cmdline: []string{"sh", "-c", `echo "$1" \ $HOME ` + "`x`" + ` 'q' # (y) > z; a|b & c*?~<`, "sh", "%F"}},
-		{Cmdline: []string{"my viewer", "--title=%c", "", "%u"}},
-		{Cmdline: []string{"multi\nline\targ", "%f"}},
+		{Cmdline: words("nvim", "-R"), Terminal: true},
+		{Cmdline: words("sh", "-c", `echo "$1" \ $HOME `+"`x`"+` 'q' # (y) > z; a|b & c*?~<`, "sh", "%F")},
+		{Cmdline: words("my viewer", "--title=%c", "", "%u")},
+		{Cmdline: words("multi\nline\targ", "%f")},
+		{Cmdline: []string{"$KT_TEST_PROGRAM", `"${KT_TEST_ARG:-a b}"`, "%u"}},
 	} {
 		id, err := WriteCommandDesktopFile(dirs, c)
 		if err != nil {
@@ -338,7 +342,7 @@ func TestOpenTargetsWait(t *testing.T) {
 		t.Fatalf("D-Bus activation used for a command")
 		return nil
 	}
-	answer = Choice{Cmdline: []string{"sh", "-c", `sleep 0.4; echo done > "$1.out"`, "sh", "%f"}}
+	answer = Choice{Cmdline: []string{"sh", "-c", `'sleep 0.4; echo done > "$1.out"'`, "sh", "%f"}}
 	start := time.Now()
 	if err := open_targets(r, targets, true, ask, l); err != nil {
 		t.Fatal(err)

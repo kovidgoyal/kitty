@@ -204,7 +204,7 @@ func TestTerminalChoices(t *testing.T) {
 			t.Errorf("Parsing %#v did not fail", spec)
 		}
 	}
-	c := Choice{Cmdline: []string{"nvim", "my file"}, Terminal: true}
+	c := Choice{Cmdline: []string{"nvim", "'my file'"}, Terminal: true}
 	if s := c.String(); s != "terminal:nvim 'my file'" {
 		t.Fatalf("Incorrect string for terminal choice: %#v", s)
 	}

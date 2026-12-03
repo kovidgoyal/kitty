@@ -59,12 +59,20 @@ If none of these are present, the path to the file is added to the end. Use :cod
 literal :code:`%`. Programs that accept
 only a single file are run once for every file. Prefix the program with :code:`terminal:` to run it in a
 terminal, useful for terminal programs such as editors. Alternately, use :code:`desktop:application-id` to open
-with an installed application, for example: :code:`desktop:org.kde.okular`. Examples::
+with an installed application, for example: :code:`desktop:org.kde.okular`.
+
+Environment variables in the program and its arguments, of the form :code:`$VAR`,
+:code:`${VAR}` or :code:`${VAR:-default}`, are expanded when the program is run, as in
+the shell. They are not expanded inside single quotes, or when preceded by a
+backslash. Use :code:`$$` for a literal :code:`$`. An argument that is only an unquoted variable,
+such as :code:`$EDITOR`, is split into multiple arguments, so that, for example,
+:code:`EDITOR="nvim -p"` works. Examples::
 
     open_with mime:image/* imv %F
     open_with ext:pdf,epub zathura %f
     open_with glob:~/notes/** terminal:nvim %F
     open_with scheme:https,http desktop:firefox
+    open_with mime:text/* kitty --detach $EDITOR %f
 """,
 )
 
@@ -245,7 +253,8 @@ choices=text,json
 default=text
 The format in which to write the output. The :code:`text` format is :code:`desktop:` followed
 by the id of the chosen application, or the chosen command line. The :code:`json` format
-is an object with the key :code:`choice` containing either :code:`desktop_id` or :code:`cmdline`
+is an object with the key :code:`choice` containing either :code:`desktop_id` or :code:`cmdline`,
+which is a list of shell words with their quoting intact and environment variables not expanded,
 and the key :code:`remember` indicating if the user chose to remember the choice. When running in kitty,
 it also has the key :code:`activation_token` with an XDG activation token, for the chosen application to
 get keyboard focus when launched.

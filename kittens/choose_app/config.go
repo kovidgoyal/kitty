@@ -4,6 +4,7 @@ package choose_app
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -24,7 +25,10 @@ const terminal_choice_prefix = "terminal:"
 // installed application or a custom command line
 type Choice struct {
 	DesktopID string `json:"desktop_id,omitempty"`
-	// A command line using the same field codes as the Exec key of desktop files
+	// A command line using the same field codes as the Exec key of desktop
+	// files, as shell words, that is, with their quoting intact, so that
+	// environment variables in them are expanded when the command is run,
+	// see expand_shell_words
 	Cmdline []string `json:"cmdline,omitempty"`
 	// Whether the command line must be run in a terminal
 	Terminal bool `json:"terminal,omitempty"`
@@ -48,7 +52,17 @@ func (c Choice) String() string {
 	if c.DesktopID != "" {
 		return desktop_choice_prefix + c.DesktopID
 	}
-	return utils.IfElse(c.Terminal, terminal_choice_prefix, "") + join_cmdline(c.Cmdline)
+	return utils.IfElse(c.Terminal, terminal_choice_prefix, "") + strings.Join(c.Cmdline, " ")
+}
+
+// expanded_cmdline returns the command line with the environment variables
+// in it expanded, and the quoting of the shell words removed
+func (c Choice) expanded_cmdline() ([]string, error) {
+	ans, err := expand_shell_words(c.Cmdline, os.Getenv)
+	if err != nil {
+		return nil, fmt.Errorf("the command line %s is invalid: %w", strings.Join(c.Cmdline, " "), err)
+	}
+	return ans, nil
 }
 
 func ChoiceForDesktopID(id string) Choice {
@@ -56,8 +70,8 @@ func ChoiceForDesktopID(id string) Choice {
 }
 
 // Entry returns the application for this choice, creating one for custom
-// command lines. Returns an error if the chosen application is no longer
-// installed.
+// command lines, with the environment variables in them expanded. Returns
+// an error if the chosen application is no longer installed.
 func (c Choice) Entry(db *AppDatabase) (*DesktopEntry, error) {
 	if c.DesktopID != "" {
 		if e := db.AppByID(c.DesktopID); e != nil {
@@ -68,11 +82,15 @@ func (c Choice) Entry(db *AppDatabase) (*DesktopEntry, error) {
 	if len(c.Cmdline) == 0 {
 		return nil, fmt.Errorf("no application chosen")
 	}
-	toks := make([]exec_token, len(c.Cmdline))
-	for i, x := range c.Cmdline {
+	argv, err := c.expanded_cmdline()
+	if err != nil {
+		return nil, err
+	}
+	toks := make([]exec_token, len(argv))
+	for i, x := range argv {
 		toks[i] = exec_token{text: x}
 	}
-	cmd := join_cmdline(c.Cmdline)
+	cmd := strings.Join(c.Cmdline, " ")
 	return &DesktopEntry{ID: cmd, Name: cmd, Exec: cmd, exec_tokens: toks, entry_type: true, Terminal: c.Terminal}, nil
 }
 
@@ -95,16 +113,21 @@ type OpenWithRule struct {
 
 func ParseOpenWith(spec string) (ans OpenWithRule, err error) {
 	ans.Spec = spec
-	parts, err := shlex.Split(spec)
+	// the command line is kept as shell words, see Choice.Cmdline
+	parts, err := split_shell_words(spec)
 	if err != nil {
 		return ans, fmt.Errorf("invalid open_with %#v with error: %w", spec, err)
 	}
 	if len(parts) < 2 {
 		return ans, fmt.Errorf("invalid open_with %#v: no program specified", spec)
 	}
-	prefix, patterns, found := strings.Cut(parts[0], ":")
+	criterion, err := unquote_shell_word(parts[0])
+	if err != nil {
+		return ans, fmt.Errorf("invalid open_with %#v with error: %w", spec, err)
+	}
+	prefix, patterns, found := strings.Cut(criterion, ":")
 	if !found {
-		return ans, fmt.Errorf("invalid open_with %#v: the criterion %#v does not start with one of mime:, ext:, glob: or scheme:", spec, parts[0])
+		return ans, fmt.Errorf("invalid open_with %#v: the criterion %#v does not start with one of mime:, ext:, glob: or scheme:", spec, criterion)
 	}
 	switch prefix {
 	case "mime":
@@ -140,7 +163,11 @@ func ParseOpenWith(spec string) (ans OpenWithRule, err error) {
 			return ans, fmt.Errorf("invalid open_with %#v: %#v is not a valid pattern", spec, p)
 		}
 	}
-	if id, is_desktop := strings.CutPrefix(parts[1], desktop_choice_prefix); is_desktop {
+	program, err := unquote_shell_word(parts[1])
+	if err != nil {
+		return ans, fmt.Errorf("invalid open_with %#v with error: %w", spec, err)
+	}
+	if id, is_desktop := strings.CutPrefix(program, desktop_choice_prefix); is_desktop {
 		if len(parts) > 2 || id == "" {
 			return ans, fmt.Errorf("invalid open_with %#v: %s must be followed by only the application id", spec, desktop_choice_prefix)
 		}
@@ -154,8 +181,19 @@ func ParseOpenWith(spec string) (ans OpenWithRule, err error) {
 	return
 }
 
-// parse_cmdline_choice creates a choice from a command line, which is run in
-// a terminal if it starts with terminal:
+// unquote_shell_word removes the quoting from a shell word, without
+// expanding environment variables
+func unquote_shell_word(word string) (string, error) {
+	parts, err := shlex.Split(word)
+	if err != nil || len(parts) != 1 {
+		return "", utils.IfElse(err != nil, err, fmt.Errorf("%#v is not a single word", word))
+	}
+	return parts[0], nil
+}
+
+// parse_cmdline_choice creates a choice from a command line split into shell
+// words by split_shell_words, which is run in a terminal if it starts with
+// terminal:
 func parse_cmdline_choice(parts []string) (ans Choice, err error) {
 	if len(parts) > 0 {
 		if rest, found := strings.CutPrefix(parts[0], terminal_choice_prefix); found {
@@ -168,7 +206,16 @@ func parse_cmdline_choice(parts []string) (ans Choice, err error) {
 			}
 		}
 	}
-	if len(parts) == 0 || parts[0] == "" {
+	if len(parts) == 0 {
+		return ans, fmt.Errorf("no program specified")
+	}
+	// check the syntax of variable references, and that the program is not
+	// an empty quoted string, independent of the current environment
+	argv, err := expand_shell_words(parts, func(string) string { return "x" })
+	if err != nil {
+		return ans, err
+	}
+	if len(argv) == 0 || argv[0] == "" {
 		return ans, fmt.Errorf("no program specified")
 	}
 	ans.Cmdline = parts

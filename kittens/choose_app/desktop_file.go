@@ -51,12 +51,17 @@ func WriteCommandDesktopFile(dirs *XDGDirs, c Choice) (id string, err error) {
 		return "", err
 	}
 	id = fmt.Sprintf("%s%016x.desktop", command_desktop_file_prefix, xxh3.Hash(key))
-	argv := c.Cmdline
+	// the values of environment variables are those at the time the
+	// desktop file is created
+	argv, err := c.expanded_cmdline()
+	if err != nil {
+		return "", err
+	}
 	if !has_field_code(utils.Map(func(x string) exec_token { return exec_token{text: x} }, argv), "fFuU") {
 		// the same as when launching the command directly
 		argv = append(argv[:len(argv):len(argv)], "%f")
 	}
-	name := string_value_escaper.Replace(join_cmdline(c.Cmdline))
+	name := string_value_escaper.Replace(strings.Join(c.Cmdline, " "))
 	text := strings.Join([]string{
 		"[Desktop Entry]",
 		"Type=Application",

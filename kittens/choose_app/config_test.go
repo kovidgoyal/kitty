@@ -100,7 +100,8 @@ func TestOpenWithRules(t *testing.T) {
 	if diff := cmp.Diff([][]string{{"my viewer", "--title", e.Name, png.Path, tgz.Path}}, cmds); diff != "" {
 		t.Fatalf("Incorrect commands for custom command:\n%s", diff)
 	}
-	if e.Name != `'my viewer' --title %c %F` {
+	// the name is the command line as written
+	if e.Name != `'my viewer' --title "%c" %F` {
 		t.Fatalf("Incorrect name for custom command: %#v", e.Name)
 	}
 	rule, err = ParseOpenWith(`ext:pdf viewer`)
@@ -278,5 +279,86 @@ func TestResolver(t *testing.T) {
 	}
 	if res, found, _ = r.Resolve(txt); found {
 		t.Fatalf("Unknown file type resolved: %#v", res)
+	}
+}
+
+func TestShellWords(t *testing.T) {
+	words, err := split_shell_words(` a 'b c'	"d \" e" f\ g $X"y z" `)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"a", "'b c'", `"d \" e"`, `f\ g`, `$X"y z"`}, words); diff != "" {
+		t.Fatalf("Incorrect split:\n%s", diff)
+	}
+	for _, s := range []string{"a 'b", `a "b\"`, `a\`} {
+		if _, err := split_shell_words(s); err == nil {
+			t.Errorf("Splitting %#v did not fail", s)
+		}
+	}
+	env := map[string]string{"EDITOR": "nvim -p", "HOME": "/h", "EMPTY": "", "PCT": "50%"}
+	getenv := func(k string) string { return env[k] }
+	for word, expected := range map[string][]string{
+		// unquoted whole word references are split
+		"$EDITOR": {"nvim", "-p"}, "${EDITOR}": {"nvim", "-p"}, `"$EDITOR"`: {"nvim -p"},
+		"$UNSET": nil, `"$UNSET"`: {""},
+		// defaults
+		"${UNSET:-vim}": {"vim"}, "${EMPTY:-a b}": {"a", "b"}, `"${UNSET:-a b}"`: {"a b"},
+		"${HOME:-x}": {"/h"}, "${UNSET:-${HOME}/x}": {"/h/x"},
+		// partial references and quoting
+		"$HOME/x": {"/h/x"}, `"$HOME"'$HOME'`: {"/h$HOME"}, `\$HOME`: {"$HOME"}, `"\$HOME"`: {"$HOME"},
+		"$$HOME": {"$HOME"}, "a$$": {"a$"}, "$1": {"$1"}, "$": {"$"}, "a$-b": {"a$-b"},
+		// field codes in values are escaped
+		"$PCT": {"50%%"}, "x$PCT%f": {"x50%%%f"},
+	} {
+		actual, err := expand_shell_word(word, getenv)
+		if err != nil {
+			t.Fatalf("Expanding %#v failed with error: %s", word, err)
+		}
+		if diff := cmp.Diff(expected, actual); diff != "" {
+			t.Errorf("Incorrect expansion of %#v:\n%s", word, diff)
+		}
+	}
+	for _, word := range []string{"${HOME", "${}", "${HOME:x}", "a${1}"} {
+		if _, err := expand_shell_word(word, getenv); err == nil {
+			t.Errorf("Expanding %#v did not fail", word)
+		}
+	}
+
+	// open_with rules store the command unexpanded, and expand it when run
+	t.Setenv("KT_TEST_EDITOR", "nvim -p")
+	target := Target{Path: "/a b"}
+	for spec, expected := range map[string][]string{
+		"ext:x kitty --detach $KT_TEST_EDITOR %f":                     {"kitty", "--detach", "nvim", "-p", "/a b"},
+		`ext:x sh -c 'exec x ${KT_TEST_EDITOR:-vim} "$1"' sh %f`:      {"sh", "-c", `exec x ${KT_TEST_EDITOR:-vim} "$1"`, "sh", "/a b"},
+		`ext:x terminal:"${KT_TEST_UNSET:-$KT_TEST_EDITOR}" "x y" %f`: {"nvim -p", "x y", "/a b"},
+	} {
+		rule, err := ParseOpenWith(spec)
+		if err != nil {
+			t.Fatalf("Failed to parse %#v with error: %s", spec, err)
+		}
+		if strings.Contains(strings.Join(rule.Choice.Cmdline, " "), "nvim") {
+			t.Fatalf("The command line of %#v was expanded when parsing: %#v", spec, rule.Choice.Cmdline)
+		}
+		e, err := rule.Choice.Entry(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmds, err := e.Commands(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([][]string{expected}, cmds); diff != "" {
+			t.Fatalf("Incorrect command for %#v:\n%s", spec, diff)
+		}
+		// the string form of the choice is a valid open_with that gives the same choice
+		again, err := ParseOpenWith("ext:x " + rule.Choice.String())
+		if err != nil || !again.Choice.Equal(rule.Choice) {
+			t.Fatalf("The string form of %#v does not round trip: %#v %v", spec, again.Choice, err)
+		}
+	}
+	for _, spec := range []string{"ext:x ${A", "ext:x ''", "ext:x terminal:''"} {
+		if _, err := ParseOpenWith(spec); err == nil {
+			t.Errorf("Parsing %#v did not fail", spec)
+		}
 	}
 }

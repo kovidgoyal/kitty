@@ -130,7 +130,7 @@ type saved_command struct {
 
 // typed_choice returns the choice for the typed command line, or an error if it is invalid
 func (h *Handler) typed_choice() (Choice, error) {
-	parts, err := shlex.Split(strings.TrimSpace(h.cmd_rl.AllText()))
+	parts, err := split_shell_words(strings.TrimSpace(h.cmd_rl.AllText()))
 	if err != nil {
 		return Choice{}, err
 	}
@@ -195,8 +195,9 @@ func (h *Handler) command_preview() (lines []string) {
 	if err != nil {
 		return []string{h.styled("fg=red", "Invalid command: "+sanitize(err.Error()))}
 	}
-	if !program_exists(c.Cmdline[0]) {
-		lines = append(lines, h.styled("fg=yellow", "Warning: "+sanitize(c.Cmdline[0])+" was not found"))
+	// the commands have the environment variables expanded
+	if program := cmds[0][0]; !program_exists(program) {
+		lines = append(lines, h.styled("fg=yellow", "Warning: "+sanitize(program)+" was not found"))
 	}
 	where := utils.IfElse(c.Terminal, " in a terminal", "")
 	switch len(cmds) {
