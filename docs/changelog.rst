@@ -334,6 +334,9 @@ Detailed list of changes
   sometimes having the wrong modifiers, for example being shifted, after
   switching from the physical keyboard (:pull:`10993`)
 
+- X11: Honor modifiers added or cleared by a custom XKB keymap when it
+  redirects a key press or release (:iss:`1990`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

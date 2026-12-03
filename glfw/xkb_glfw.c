@@ -709,8 +709,8 @@ update_one_modifier(XKBStateGroup *group, xkb_mod_mask_t mask, xkb_mod_index_t i
 }
 
 static void
-update_modifiers(_GLFWXKBData *xkb) {
-    XKBStateGroup *group = &xkb->states;
+update_modifiers(_GLFWXKBData *xkb, XKBStateGroup *group) {
+    group->modifiers = 0;
 #define S(attr, name) group->modifiers |= update_one_modifier(group, xkb->attr##Mask, xkb->attr##Idx, GLFW_MOD_##name)
     S(control, CONTROL);
     S(alt, ALT);
@@ -721,7 +721,7 @@ update_modifiers(_GLFWXKBData *xkb) {
     S(capsLock, CAPS_LOCK);
     S(numLock, NUM_LOCK);
 #undef S
-    xkb->states.activeUnknownModifiers = active_unknown_modifiers(xkb, xkb->states.state);
+    group->activeUnknownModifiers = active_unknown_modifiers(xkb, group->state);
 }
 
 #ifdef _GLFW_X11
@@ -789,9 +789,7 @@ glfw_xkb_compile_keymap(_GLFWXKBData *xkb, const char *map_str) {
     // remap is expressed in, and before update_modifiers() reads the state
     reapply_modifier_remap_to_state(xkb);
 #endif
-    xkb->states.modifiers = 0;
-    xkb->states.activeUnknownModifiers = 0;
-    update_modifiers(xkb);
+    update_modifiers(xkb, &xkb->states);
     return true;
 }
 
@@ -843,7 +841,6 @@ glfw_xkb_update_modifiers(
     xkb_layout_index_t latched_group,
     xkb_layout_index_t locked_group) {
     if (!xkb->keymap) return;
-    xkb->states.modifiers = 0;
     if (_glfw.modifierRemapMask) {
         const xkb_mod_mask_t before = depressed;
         depressed = remap_xkb_mask(xkb, depressed);
@@ -855,7 +852,7 @@ glfw_xkb_update_modifiers(
     // We have to update the groups in clean_state, as they change for
     // different keyboard layouts, see https://github.com/kovidgoyal/kitty/issues/488
     xkb_state_update_mask(xkb->states.clean_state, 0, 0, 0, base_group, latched_group, locked_group);
-    update_modifiers(xkb);
+    update_modifiers(xkb, &xkb->states);
 }
 
 bool
@@ -1024,8 +1021,8 @@ is_switch_layout_key(xkb_keysym_t xkb_sym) {
            xkb_sym == XKB_KEY_Mode_switch;
 }
 
-void
-glfw_xkb_handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, xkb_keycode_t xkb_keycode, int action) {
+static void
+handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, XKBStateGroup *sg, xkb_keycode_t xkb_keycode, int action) {
     if (!xkb->keymap) return;
     static char key_text[64] = {0};
     const xkb_keysym_t *syms, *clean_syms, *default_syms;
@@ -1038,7 +1035,6 @@ glfw_xkb_handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, xkb_keycode_t 
     ibus_keycode -= 8;
 #endif
     debug("%s xkb_keycode: 0x%x ", action == GLFW_RELEASE ? "\x1b[32mRelease\x1b[m" : "\x1b[31mPress\x1b[m", xkb_keycode);
-    XKBStateGroup *sg = &xkb->states;
     int num_syms = xkb_state_key_get_syms(sg->state, code_for_sym, &syms);
     int num_clean_syms = xkb_state_key_get_syms(sg->clean_state, code_for_sym, &clean_syms);
     key_text[0] = 0;
@@ -1136,3 +1132,36 @@ glfw_xkb_handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, xkb_keycode_t 
         _glfwInputKeyboard(window, &glfw_ev);
     }
 }
+
+#ifdef _GLFW_X11
+void
+glfw_xkb_handle_x11_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, const XKeyEvent *event, int action) {
+    if (!xkb->keymap) return;
+    // RedirectKey can change the effective modifiers of a single event without
+    // changing the device state reported by XkbStateNotify.
+    xkb_mod_mask_t mods = event->state & 0xff;
+    if (_glfw.modifierRemapMask) mods = remap_xkb_mask(xkb, mods);
+    const xkb_layout_index_t layout = XkbGroupForCoreState(event->state);
+    if (mods == (xkb_state_serialize_mods(xkb->states.state, XKB_STATE_MODS_EFFECTIVE) & 0xff) &&
+        layout == xkb_state_serialize_layout(xkb->states.state, XKB_STATE_LAYOUT_EFFECTIVE)) {
+        handle_key_event(window, xkb, &xkb->states, event->keycode, action);
+        return;
+    }
+    XKBStateGroup sg = xkb->states;
+    sg.state = xkb_state_new(xkb->keymap);
+    sg.clean_state = xkb_state_new(xkb->keymap);
+    if (sg.state && sg.clean_state) {
+        xkb_state_update_mask(sg.state, mods, 0, 0, 0, 0, layout);
+        xkb_state_update_mask(sg.clean_state, 0, 0, 0, 0, 0, layout);
+        update_modifiers(xkb, &sg);
+        handle_key_event(window, xkb, &sg, event->keycode, action);
+    } else _glfwInputError(GLFW_OUT_OF_MEMORY, "Failed to create XKB event state");
+    xkb_state_unref(sg.clean_state);
+    xkb_state_unref(sg.state);
+}
+#else
+void
+glfw_xkb_handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, xkb_keycode_t keycode, int action) {
+    handle_key_event(window, xkb, &xkb->states, keycode, action);
+}
+#endif
