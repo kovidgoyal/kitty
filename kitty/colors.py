@@ -364,6 +364,7 @@ def patch_colors(
     if windows is None:
         windows = tuple(boss.all_windows)
     bg_colors_before = {w.id: w.screen.color_profile.default_bg for w in windows}
+    configured_bg_colors_before = {w.id: w.screen.color_profile.configured_default_bg for w in windows}
     profiles = tuple(w.screen.color_profile for w in windows if w)
     patch_color_profiles(spec, transparent_background_colors, profiles, COLOR_LAYER_GLOBAL if configured else COLOR_LAYER_OVERRIDE, replace_window_colors)
     if configured:
@@ -396,6 +397,15 @@ def patch_colors(
         )
     for w in windows:
         if w:
-            if notify_bg and w.screen.color_profile.default_bg != bg_colors_before.get(w.id):
-                boss.default_bg_changed_for(w.id)
+            if notify_bg:
+                if w.screen.color_profile.default_bg != bg_colors_before.get(w.id):
+                    boss.default_bg_changed_for(w.id)
+                elif (before := configured_bg_colors_before.get(w.id)) is not None and (
+                    w.screen.color_profile.configured_default_bg.is_dark != before.is_dark
+                ):
+                    # The program running in the window has set the background
+                    # color, so it does not change, but the program still needs
+                    # to know the color scheme changed, for example, to switch
+                    # to a theme with a different background color.
+                    w.report_color_scheme_preference_if_wanted(configured=True)
             w.refresh()
