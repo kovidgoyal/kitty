@@ -2866,6 +2866,32 @@ grman_remove_cell_images(GraphicsManager *self, int32_t top, int32_t bottom, con
     filter_refs(self, &data, false, cell_image_row_filter_func, dummy, false, true);
 }
 
+typedef struct CellImageRowSetFilterData {
+    int32_t first_row;
+    uint32_t num_rows;
+    const uint8_t *rows;
+} CellImageRowSetFilterData;
+
+static bool
+cell_image_row_set_filter_func(const ImageRef *ref, Image UNUSED *img, const void *data, CellPixelSize cell UNUSED) {
+    if (ref->is_virtual_ref || !is_cell_image(ref)) return false;
+    const CellImageRowSetFilterData *d = data;
+    // Same as removing the cell images within each row of the set with
+    // grman_remove_cell_images(), with no regions to keep, in a single pass
+    if (ref->effective_num_rows > 1 || ref->start_row < d->first_row) return false;
+    const int64_t idx = (int64_t)ref->start_row - d->first_row;
+    return idx < d->num_rows && d->rows[idx];
+}
+
+// Remove the cell images within the rows first_row + i for which rows[i] is
+// non-zero, see grman_remove_cell_images()
+void
+grman_remove_cell_images_in_rows(GraphicsManager *self, int32_t first_row, uint32_t num_rows, const uint8_t *rows) {
+    CellPixelSize dummy = {0};
+    const CellImageRowSetFilterData data = {.first_row = first_row, .num_rows = num_rows, .rows = rows};
+    filter_refs(self, &data, false, cell_image_row_set_filter_func, dummy, false, true);
+}
+
 typedef struct RegionCellImageFilterData {
     int32_t row;
     uint32_t region_id;

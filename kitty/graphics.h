@@ -311,6 +311,7 @@ typedef struct CellImageRegionRows {
 } CellImageRegionRows;
 void grman_remove_cell_images(GraphicsManager *self, int32_t top, int32_t bottom, const CellImageRegionRows *kept, unsigned num_kept);
 void grman_remove_region_cell_images(GraphicsManager *self, int32_t row, uint32_t region_id);
+void grman_remove_cell_images_in_rows(GraphicsManager *self, int32_t first_row, uint32_t num_rows, const uint8_t *rows);
 void grman_remove_all_cell_images(GraphicsManager *self);
 void gpu_data_for_image(ImageRenderData *ans, float left, float top, float right, float bottom);
 bool png_from_file_pointer(FILE *fp, const char *path, uint8_t **data, unsigned int *width, unsigned int *height, size_t *sz);
