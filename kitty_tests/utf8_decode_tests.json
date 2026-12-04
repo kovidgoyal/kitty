@@ -500,7 +500,9 @@
      "suffixes": [""],
      "seqs": [
       ["\\x1b"],
-      ["日\\x1bb"]
+      ["日\\x1bb"],
+      ["\\xc3\\x1bb"],
+      ["\\xffaaaaaaa\\x1bb"]
     ]},
     {"comment": "Short runs before an ESC with an incomplete sequence from the previous call pending",
      "pad": "z", "positions": [0, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 40, 63, 64],

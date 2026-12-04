@@ -2,7 +2,17 @@
 
 package simdstring
 
-import "bytes"
+import (
+	"encoding/binary"
+	"math/bits"
+)
+
+// Returns a mask with the high bit of the first ESC byte in x set and no bits
+// of the bytes before it set, the bits of the bytes after it are undefined
+func esc_bits(x uint64) uint64 {
+	x ^= 0x1b1b1b1b1b1b1b1b
+	return (x - 0x0101010101010101) &^ x & 0x8080808080808080
+}
 
 // A port of the UTF-8 decoder in kitty/simd-string.c. Input is decoded up to
 // the first ESC byte, incomplete sequences at the end of the input are kept in
@@ -25,6 +35,10 @@ const utf8_output_slack = 64
 
 var utf8_decode_to_esc_impl = (*UTF8Decoder).decode_to_esc_scalar
 
+// Converts the sixteen bytes of lo and hi to code points, set when there is a
+// vector implementation
+var copy_ascii16_simd func(dest *[16]rune, lo, hi uint64)
+
 // Discard any incomplete sequence from the previous call
 func (d *UTF8Decoder) Reset() {
 	d.state, d.codep = UTF8_ACCEPT, 0
@@ -38,24 +52,43 @@ func (d *UTF8Decoder) DecodeToEsc(src []byte) (found_esc bool) {
 	// char per SGR code in colored text, too short for the SIMD decoder to
 	// pay off. Copy short runs of ASCII directly, as the scalar decoder is
 	// slower than the SIMD decoder for them, and use the scalar decoder for
-	// the rest. As in utf8_decode_to_esc() in kitty/simd-string.c.
-	head := src[:min(len(src), 16)]
-	if n := bytes.IndexByte(head, 0x1b); n > -1 {
-		var all_bits byte
-		for _, ch := range head[:n] {
-			all_bits |= ch
-		}
-		if all_bits&0x80 != 0 || d.state != UTF8_ACCEPT {
-			return d.decode_to_esc_scalar(src)
-		}
-		out := d.output_buffer(n)
-		for i, ch := range head[:n] {
-			out[i] = rune(ch)
-		}
-		d.Output, d.NumConsumed = out[:n], n+1
-		return true
+	// the rest. As in utf8_decode_to_esc() in kitty/simd-string.c, but
+	// without branches that depend on the length of the run, as it varies
+	// from call to call.
+	var lo, hi uint64
+	if len(src) >= 16 {
+		lo, hi = binary.LittleEndian.Uint64(src), binary.LittleEndian.Uint64(src[8:])
+	} else {
+		var padded [16]byte // zeros are not ESC
+		copy(padded[:], src)
+		lo, hi = binary.LittleEndian.Uint64(padded[:]), binary.LittleEndian.Uint64(padded[8:])
 	}
-	return utf8_decode_to_esc_impl(d, src)
+	// The index of the first ESC, 16 if there is none, and the bytes before it
+	var n int
+	var before uint64
+	if elo, ehi := esc_bits(lo), esc_bits(hi); elo != 0 {
+		n, before = bits.TrailingZeros64(elo)/8, lo&(elo&-elo-1)
+	} else {
+		n, before = 8+bits.TrailingZeros64(ehi)/8, lo|hi&(ehi&-ehi-1)
+	}
+	if n == 16 {
+		return utf8_decode_to_esc_impl(d, src)
+	}
+	if before&0x8080808080808080 != 0 || d.state != UTF8_ACCEPT {
+		return d.decode_to_esc_scalar(src)
+	}
+	out := d.output_buffer(n)
+	dest := (*[16]rune)(out)
+	if copy_ascii16_simd != nil {
+		copy_ascii16_simd(dest, lo, hi)
+	} else {
+		for i := range 8 {
+			dest[i], dest[i+8] = rune(byte(lo)), rune(byte(hi))
+			lo, hi = lo>>8, hi>>8
+		}
+	}
+	d.Output, d.NumConsumed = out[:n], n+1
+	return true
 }
 
 // Returns the output buffer with room for the code points decoded from
