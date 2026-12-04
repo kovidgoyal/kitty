@@ -346,6 +346,12 @@ Detailed list of changes
   support for xterm sequences such as OSC titles and mouse tracking, as used
   by GNU screen and tmux
 
+- :doc:`Custom shaders </custom-shaders>`: Compile shaders much faster by using
+  the shader-slang compiler library via a new :file:`kitty-slangc` helper
+  program that is started once for many compilations, instead of running
+  :file:`slangc` for every compilation. Building kitty now needs the
+  shader-slang development files and a C++ compiler
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

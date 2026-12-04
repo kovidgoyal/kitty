@@ -6,14 +6,17 @@ import importlib.resources as ir
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from kitty.constants import gpu_driver_path, is_macos, shaders_dir, slangc
+from kitty.constants import gpu_driver_path, is_macos, kitty_slangc_exe, shaders_dir
 from kitty.fast_data_types import gpu_shader_target, load_gpu_driver
+from kitty.shaders import slangc
 from kitty.shaders.slang import (
     METAL_FIXUP_MARKER,
     MSL_PUSH_CONSTANTS_NAME,
@@ -56,6 +59,11 @@ from kitty.shaders.slang import (
 from .base import BaseTest
 
 _SUPPORT_SHADER_NAMES = frozenset(('types', 'pipeline'))
+
+
+def skip_if_no_slangc(self: BaseTest) -> None:
+    if not os.access(exe := kitty_slangc_exe(), os.X_OK):
+        self.skipTest(f'The slang shader compiler {exe} does not exist')
 
 
 def driver_shader_target() -> ShaderTarget:
@@ -919,15 +927,78 @@ float f() { static const float SCAN = 2; return SCAN; }
 """,
         )
 
+    def test_slangc_server(self):
+        skip_if_no_slangc(self)
+        exe = kitty_slangc_exe()
+        src = b"""
+#language slang 2026
+[shader("vertex")]
+float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_id, 1, 0, 1); }
+"""
+        glsl = '-lang slang -entry main -stage vertex -target glsl -o out.glsl -- -'.split()
+        pool = slangc.Pool()
+        with pool.keep_alive(), tempfile.TemporaryDirectory() as tdir:
+            # The output is the same as from running the compiler once, relative paths use cwd
+            cp = pool.run(glsl, input=src, cwd=tdir)
+            self.ae(cp.returncode, 0, cp.stderr.decode())
+            with open(os.path.join(tdir, 'out.glsl'), 'rb') as f:
+                server_output = f.read()
+            subprocess.run([exe] + glsl, input=src, cwd=tdir, check=True)
+            with open(os.path.join(tdir, 'out.glsl'), 'rb') as f:
+                self.ae(server_output, f.read())
+            # The input of each request is used, even when reusing a server
+            self.ae(len(pool.idle), 1)
+            for name in ('first', 'second'):
+                cp = pool.run(['-lang', 'slang', '-E', '--', '-'], input=f'float {name}_fn() {{ return 1; }}'.encode())
+                self.ae(cp.returncode, 0, cp.stderr.decode())
+                self.assertIn(f'{name}_fn', cp.stdout.decode())
+            cp = pool.run(['-lang', 'slang', '-E', '--', '-'])
+            self.ae((cp.returncode, cp.stdout.strip()), (0, b''))
+            # Errors are reported as slangc does
+            cp = pool.run(glsl, input=b'garbage(', cwd=tdir)
+            self.ae(cp.returncode, 255)
+            self.assertIn('error', cp.stderr.decode())
+            self.ae(cp.args, [exe] + glsl)
+            # Requests run concurrently on several servers
+            results = dict(pool.run_many([slangc.Request(['-lang', 'slang', '-E', '--', '-'], input=f'float f{i}();'.encode()) for i in range(3)], 2))
+            self.ae(sorted(results), [0, 1, 2])
+            for i, cp in results.items():
+                self.assertIn(f'f{i}', cp.stdout.decode())
+            self.ae(len(pool.idle), 2)
+            # Stopping early, with other servers completing at the same time, does not hang
+            gen = pool.run_many([slangc.Request(['-lang', 'slang', '-E', '--', '-'])] * 4, 3)
+            next(gen)
+            gen.close()
+            self.ae(len(pool.idle), 3)
+            # Crashes are reported and the crashed server is not reused
+            s = pool.checkout()
+            cp = s.crash()
+            self.assertTrue(s.dead)
+            self.ae(cp.returncode, -signal.SIGKILL)
+            self.assertIn('SIGKILL', cp.stderr.decode())
+            pool.checkin(s)
+            self.ae(len(pool.idle), 2)
+            self.ae(pool.run(['-lang', 'slang', '-E', '--', '-'], input=src).returncode, 0)
+        # Servers are closed outside keep_alive()
+        self.assertFalse(pool.idle)
+        # Missing or broken compilers are reported
+        self.assertRaises(slangc.SlangcNotAvailable, slangc.Pool('/does/not/exist').run, glsl)
+        if false := shutil.which('false'):
+            self.assertRaises(slangc.SlangcNotAvailable, slangc.Pool(false).run, glsl)
+
     def test_shader_query(self):
-        if not shutil.which(slangc()[0]):
-            self.skipTest(f'slangc ({slangc()[0]}) not found in PATH')
+        skip_if_no_slangc(self)
 
         def q(src: str) -> SlangShaderQuery:
             return SlangShaderQuery(src.encode(), 'test')
 
         def has_pm(src: str) -> bool:
             return defines_pointer_map(q(src))
+
+        with slangc.keep_alive():  # use a single compiler server
+            self.check_shader_query(has_pm)
+
+    def check_shader_query(self, has_pm: Callable[[str], bool]) -> None:
 
         self.assertTrue(has_pm(custom_shader('crt')[2].decode()))
         self.assertFalse(has_pm(custom_shader('sample')[2].decode()))
@@ -998,8 +1069,7 @@ float f() { static const float SCAN = 2; return SCAN; }
         self.assertEqual(p['groups'][1]['shaders'], ('sample',))
 
     def test_build_custom_shader_pipeline(self):
-        if not shutil.which(slangc()[0]):
-            self.skipTest(f'slangc ({slangc()[0]}) not found in PATH')
+        skip_if_no_slangc(self)
 
         with tempfile.TemporaryDirectory() as cache_dir:
             # Clear the lru_cache so the temp cache_dir is actually used
@@ -1097,8 +1167,7 @@ float f() { static const float SCAN = 2; return SCAN; }
         os.makedirs(cache_base, exist_ok=True)
 
         _CACHE_FILE = os.path.join(cache_base, 'custom-shaders-test.json')
-        if not shutil.which(slangc()[0]):
-            self.skipTest(f'slangc ({slangc()[0]}) not found in PATH')
+        skip_if_no_slangc(self)
 
         current_hash = self._content_hash()
 
@@ -1182,13 +1251,14 @@ float f() { static const float SCAN = 2; return SCAN; }
                 check(label, target, vert_src, frag_src, cache_dir)
 
         # Each job uses its own cache dir, as building is serialized per cache
-        # dir. Compilation happens in slangc subprocesses so threads are fine.
+        # dir. Compilation happens in kitty-slangc servers so threads are fine.
         # The first job is run alone and its cache dir used to seed the others,
         # so that the shared types module is built only once. This matters
         # when running under emulation, where slangc is very slow.
         clear_caches()
         try:
-            with tempfile.TemporaryDirectory() as tdir:
+            # Reuse compiler servers across jobs
+            with slangc.keep_alive(), tempfile.TemporaryDirectory() as tdir:
                 seed = os.path.join(tdir, 'seed')
                 compile_job(*jobs[0], seed)
 

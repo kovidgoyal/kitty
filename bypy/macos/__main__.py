@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 from collections.abc import Iterable
 
-from bypy.constants import BIN, LIBDIR, PREFIX, PYTHON, SW, python_major_minor_version
+from bypy.constants import LIBDIR, PREFIX, PYTHON, SW, python_major_minor_version
 from bypy.freeze import extract_extension_modules, freeze_python, path_to_freeze_dir
 from bypy.macos_sign import codesign, create_entitlements_file, make_certificate_useable, notarize_app, verify_signature
 from bypy.utils import current_dir, mkdtemp, py_compile, run_shell, timeit, walk
@@ -119,7 +119,7 @@ def do_sign(app_dir: str) -> None:
             sign(expand_dirs(items))
         # Sign executables
         with current_dir('MacOS'):
-            sign(('kitten', 'slangc'))
+            sign(('kitten', 'kitty-slangc'))
         # Sign sub-apps
         for x in os.listdir('.'):
             if x.endswith('.app'):
@@ -342,10 +342,6 @@ class Freeze(object):
             shutil.copy2(os.path.join(LIBDIR, x), self.frameworks_dir)
             dest = join(self.frameworks_dir, x)
             self.set_id(dest, f'{self.FID}/{x}')
-        dest = os.path.join(self.contents_dir, 'MacOS')
-        shutil.copy2(os.path.join(BIN, 'slangc'), dest)
-        dest = os.path.join(dest, 'slangc')
-        self.fix_dependencies_in_lib(dest)
 
     @flush
     def add_package_dir(self, x, dest=None) -> None:
@@ -423,9 +419,10 @@ class Freeze(object):
         freeze_python(self.python_stdlib, pdir, self.obj_dir, ext_map, develop_mode_env_var='KITTY_DEVELOP_FROM', remove_pyc_files=True)
         shutil.rmtree(self.python_stdlib)
         iv['build_frozen_launcher']([path_to_freeze_dir(), self.obj_dir])
-        os.rename(join(dirname(self.contents_dir), 'bin', 'kitty'), join(self.contents_dir, 'MacOS', 'kitty'))
+        for exe in ('kitty', 'kitty-slangc'):
+            os.rename(join(dirname(self.contents_dir), 'bin', exe), join(self.contents_dir, 'MacOS', exe))
+            self.fix_dependencies_in_lib(join(self.contents_dir, 'MacOS', exe))
         shutil.rmtree(join(dirname(self.contents_dir), 'bin'))
-        self.fix_dependencies_in_lib(join(self.contents_dir, 'MacOS', 'kitty'))
         for f in glob.glob(join(self.contents_dir, '*.app', 'Contents', 'MacOS', '*')):
             if not os.path.islink(f):
                 self.fix_dependencies_in_lib(f)

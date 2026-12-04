@@ -21,7 +21,7 @@ from itertools import chain, product
 from types import MappingProxyType
 from typing import Any, Callable, Iterable, Iterator, Literal, NamedTuple, Sequence, TypedDict, TypeGuard
 
-from kitty.constants import config_dir, read_kitty_resource, shaders_dir, slangc
+from kitty.constants import config_dir, kitty_slangc_exe, read_kitty_resource, shaders_dir
 from kitty.fast_data_types import (
     ANIMATION_SAMPLE_WAIT,
     BGIMAGE_PROGRAM,
@@ -65,6 +65,7 @@ from kitty.fast_data_types import (
 )
 from kitty.options.types import Options, defaults
 from kitty.options.utils import USER_ANIMATION_EVENT_PREFIX, EasingFunction, is_valid_user_animation_event_name
+from kitty.shaders import slangc
 from kitty.types import run_once
 from kitty.utils import expandvars, lock_with_file, log_error
 
@@ -86,7 +87,7 @@ def get_custom_pipeline_src(name: str) -> bytes:
 
 @run_once
 def slangc_version() -> str:
-    return subprocess.check_output(list(slangc()) + ['-version'], stderr=subprocess.STDOUT).decode().strip()
+    return slangc.version()
 
 
 def is_dir_ok(path: str, checks: dict[str, str]) -> bool:
@@ -430,16 +431,9 @@ class LoadShaderPrograms:
                     vert, frag, metadata = build_custom_shader_pipeline(pipeline, current_shader_target())
                     # print(vert, file=open('/tmp/sample.vert', 'w'))
                     # print(frag, file=open('/tmp/sample.frag', 'w'))
-                except FileNotFoundError as e:
-                    if e.filename == slangc()[0]:
-                        # Without slangc no custom shader can be built at all, and
-                        # a bare "No such file or directory" gives no hint as to why.
-                        err(
-                            f'Failed to build custom shader for slot {slot} because the slang shader compiler'
-                            f' ({slangc()[0]}) was not found. Install shader-slang to use custom shaders.'
-                        )
-                    else:
-                        err(f'Failed to build custom shader for slot {slot} with error: {e}')
+                except slangc.SlangcNotAvailable as e:
+                    # Without the compiler no custom shader can be built at all
+                    err(f'Failed to build custom shader for slot {slot}, install shader-slang to use custom shaders. {e}')
                     disable(prog)
                 except Exception as e:
                     err(f'Failed to build custom shader for slot {slot} with error: {e}')
@@ -758,13 +752,13 @@ class SlangShaderQuery:
     @property
     def preprocessed(self) -> SlangDeclarations:
         if self._preprocessed is None:
-            cmd = list(slangc()) + ['-lang', 'slang', '-E']
+            cmd = ['-lang', 'slang', '-E']
             for x in self.include_dirs:
                 cmd += ['-I', x]
             cmd += ['--', '-']
             if self.invocation_tracker is not None:
                 self.invocation_tracker.add(tuple(cmd))
-            cp = subprocess.run(cmd, input=self.src, capture_output=True)
+            cp = slangc.run(cmd, input=self.src)
             if cp.returncode != 0:
                 raise SlangFailed(self.name or 'shader', cp)
             self._preprocessed = parse_slang_declarations(cp.stdout.decode())
@@ -1035,11 +1029,11 @@ def get_hash_for_self() -> str:
 class Command(NamedTuple):
     needs_build: bool
     description: str
-    cmd: list[str]
+    cmd: list[str]  # arguments for slangc or a command line, depending on context
 
 
 def commands_to_compile_dir_to_ir(sources: dict[str, SlangFile], src_dir: str, output_dirpath: str) -> Iterator[Command]:
-    cmdbase = list(slangc()) + ['-warnings-as-errors', 'all']
+    cmdbase = ['-warnings-as-errors', 'all']
     for name, sfile in sources.items():
         if sfile.should_compile_to_ir:
             parts = name.split('.')
@@ -1072,7 +1066,7 @@ def commands_to_compile_dir_to_ir(sources: dict[str, SlangFile], src_dir: str, o
 
 
 def iter_entry_point_shaders(sources: dict[str, SlangFile], build_dir: str, dest_dir: str) -> Iterator[tuple[str, str, str, list[str], SlangFile]]:
-    cmdbase = list(slangc()) + ['-warnings-as-errors', 'all']
+    cmdbase = ['-warnings-as-errors', 'all']
     for name, sfile in sources.items():
         if not sfile.entry_points:
             continue
@@ -1781,10 +1775,14 @@ def create_specialisations(sources: dict[str, SlangFile], build_dir: str) -> Ite
                             fw.write(payload)
                     else:
                         os.remove(dest)
-                yield Command(needs_build, f'Compiling specialisation |{os.path.basename(dest)}| ...', list(slangc()) + [dest, '-o', dest + '-module'])
+                yield Command(needs_build, f'Compiling specialisation |{os.path.basename(dest)}| ...', [dest, '-o', dest + '-module'])
 
 
-def compile_builtin_shaders(build_dir: str, dest_dir: str, parallel_run: ParallelRun, targets: Sequence[ShaderTarget]) -> None:
+def compile_builtin_shaders(build_dir: str, dest_dir: str, run_slangc: ParallelRun, run_tools: ParallelRun, targets: Sequence[ShaderTarget]) -> None:
+    """
+    Compile the built-in shaders. run_slangc() runs commands that are slangc arguments
+    and run_tools() runs commands that are command lines.
+    """
     ensure_cache_dir(build_dir)
     ensure_cache_dir(dest_dir)
     src_dir = os.path.abspath('kitty/shaders')
@@ -1794,9 +1792,9 @@ def compile_builtin_shaders(build_dir: str, dest_dir: str, parallel_run: Paralle
     # Compile IR layer by layer so each module's dependencies finish before it starts
     for layer in topological_layers(source_tree):
         layer_sources = {k: source_tree[k] for k in layer}
-        parallel_run(commands_to_compile_dir_to_ir(layer_sources, src_dir, build_dir))
+        run_slangc(commands_to_compile_dir_to_ir(layer_sources, src_dir, build_dir))
     # Create the specializations
-    parallel_run(create_specialisations(source_tree, build_dir))
+    run_slangc(create_specialisations(source_tree, build_dir))
     # Now the shaders for the targets of the GPU drivers
     built_files: dict[ShaderTarget, list[str]] = {}
     target_commands: list[Iterator[Command]] = []
@@ -1807,7 +1805,7 @@ def compile_builtin_shaders(build_dir: str, dest_dir: str, parallel_run: Paralle
         else:
             target_commands.append(commands_to_compile_to_glsl(source_tree, build_dir, dest_dir, target, built_files[target]))
     # Now run all commands
-    parallel_run(chain(*target_commands))
+    run_slangc(chain(*target_commands))
     # Write the metadata of every target before validating any of them, as
     # outputs are only rebuilt when out of date, so metadata not written
     # because validation of another target failed would never be written.
@@ -1827,7 +1825,7 @@ def compile_builtin_shaders(build_dir: str, dest_dir: str, parallel_run: Paralle
 
             cmds = [(True, f'Validating |{os.path.basename(x)}| ...', validation_command_for_file(x)) for x in built]
         try:
-            parallel_run(cmds)
+            run_tools(cmds)
         except BaseException:
             # Remove the outputs that failed validation, so that they are
             # built, and validated, again by the next build
@@ -1837,9 +1835,49 @@ def compile_builtin_shaders(build_dir: str, dest_dir: str, parallel_run: Paralle
             raise
 
 
+def run_slangc_commands(cmds: Iterable[tuple[bool, str, list[str]]], verbose: bool, emphasis: Callable[[str], str]) -> None:
+    "Run the commands that need building, with output like that of parallel_run() in setup.py"
+    needed = [(desc, args) for needs_build, desc, args in cmds if needs_build]
+    if not needed:
+        return
+    num, total = 0, len(needed)
+    isatty = sys.stdout.isatty()
+
+    def on_start(idx: int) -> None:
+        nonlocal num
+        num += 1
+        desc, args = needed[idx]
+        if verbose:
+            print(shlex.join([kitty_slangc_exe()] + args), flush=True)
+        else:
+            desc = re.sub(r'\|(.+?)\|', lambda m: emphasis(m.group(1)), desc)
+            if isatty:
+                print(f'\r\x1b[K[{num}/{total}] {desc}', end='', flush=True)  # ]]
+            else:
+                print(f'[{num}/{total}] {desc}', flush=True)
+
+    failed: tuple[str, subprocess.CompletedProcess[bytes]] | None = None
+    results = slangc.run_many((slangc.Request(args) for _, args in needed), on_start=on_start)
+    for idx, cp in results:
+        if cp.returncode != 0:
+            failed = needed[idx][0], cp
+            results.close()  # waits for the running commands to complete
+            break
+    if not verbose:
+        print(' done', flush=True)
+    if failed is not None:
+        desc, cp = failed
+        print(re.sub(r'\|(.+?)\|', r'\1', desc), file=sys.stderr)
+        print(shlex.join(cp.args), file=sys.stderr)
+        sys.stderr.buffer.write(cp.stdout + cp.stderr)
+        raise SystemExit(f'Compiling shaders failed with exit code: {cp.returncode}')
+
+
 def main() -> None:
-    if not shutil.which(slangc()[0]):
-        raise SystemExit(f'The shader slang compiler ({slangc()[0]}) not in PATH: {os.environ.get("PATH")}')
+    try:
+        slangc.version()
+    except slangc.SlangcNotAvailable as e:
+        raise SystemExit(str(e))
     setup = runpy.run_path('setup.py')
     verbose = 'verbose' in sys.argv
     targets = []
@@ -1852,7 +1890,7 @@ def main() -> None:
     parallel_run = setup['parallel_run']
     emphasis = setup['emphasis']
 
-    def prun(cmds: Iterable[tuple[bool, str, list[str]]]) -> None:
+    def run_tools(cmds: Iterable[tuple[bool, str, list[str]]]) -> None:
         cmds = tuple(cmds)
         needed = []
         for needs_build, desc, cmd in cmds:
@@ -1861,7 +1899,8 @@ def main() -> None:
                 needed.append(Command(desc, cmd, lambda: True))
         parallel_run(needed, verbose)
 
-    compile_builtin_shaders(sys.argv[-2], sys.argv[-1], prun, targets)
+    with slangc.keep_alive():
+        compile_builtin_shaders(sys.argv[-2], sys.argv[-1], partial(run_slangc_commands, verbose=verbose, emphasis=emphasis), run_tools, targets)
 
 
 class SlangFailed(Exception):
@@ -2405,7 +2444,7 @@ def build_custom_shader_pipeline_ir(pipeline: Pipeline, cache_dir: str, invocati
     slot_dir = os.path.join(cache_dir, slot)
     libdir = os.path.join(cache_dir, 'lib')
     import_dirs = [slot_dir, libdir]
-    bc = list(slangc()) + ['-warnings-as-errors', 'all', '-lang', 'slang', '-I', libdir]
+    bc = ['-warnings-as-errors', 'all', '-lang', 'slang', '-I', libdir]
     _, _, ct_shader, ct_key = custom_shader()
     os.makedirs(libdir, exist_ok=True)
     os.makedirs(slot_dir, exist_ok=True)
@@ -2423,7 +2462,7 @@ def build_custom_shader_pipeline_ir(pipeline: Pipeline, cache_dir: str, invocati
     if not cache_ok:
         cmd = bc + ['-module-name', 'kitty_custom_shader_types', '-o', j('kitty-custom-shader-types.slang-module'), '--', '-']
         invocation_tracker.add(tuple(cmd))
-        cp = subprocess.run(cmd, input=ct_shader, capture_output=True)
+        cp = slangc.run(cmd, input=ct_shader)
         if cp.returncode != 0:
             raise SlangFailed('custom-types.slang', cp)
         ct_key_path = j('ct.key')
@@ -2472,7 +2511,7 @@ def build_custom_shader_pipeline_ir(pipeline: Pipeline, cache_dir: str, invocati
             defines = [f'-D{func}={entry_point(g_idx, s_idx, func)}' for func in ('fragment_main', 'pointer_map')]
             cmd = bc + inc + defines + ['-module-name', modname, '-o', module_file, '--', '-']
             invocation_tracker.add(tuple(cmd))
-            cp = subprocess.run(cmd, input=src, capture_output=True)
+            cp = slangc.run(cmd, input=src)
             if cp.returncode != 0:
                 raise SlangFailed(name, cp)
             mtime = max(mtime, os.stat(module_file).st_mtime_ns)
@@ -2510,7 +2549,7 @@ def build_custom_shader_pipeline_ir(pipeline: Pipeline, cache_dir: str, invocati
             inc.extend(('-I', x))
         cmd = bc + inc + [f'-DPOINTER_MAP_SIZE={POINTER_MAP_SIZE}', '-module-name', slot_module_name, '-o', ans, '--', '-']
         invocation_tracker.add(tuple(cmd))
-        cp = subprocess.run(cmd, cwd=tdir, capture_output=True, input=mod_src.encode())
+        cp = slangc.run(cmd, cwd=tdir, input=mod_src.encode())
         if cp.returncode != 0:
             raise SlangFailed(f'{slot}.slang', cp)
 
@@ -2572,26 +2611,14 @@ def build_custom_shader_pipeline(
         invocation_tracker = set()
 
     def run(cmds: Sequence[tuple[str, list[str]]], src: bytes) -> None:
-        procs = []
-        try:
-            for name, cmd in cmds:
-                invocation_tracker.add(tuple(cmd))
-                p = subprocess.Popen(cmd, stderr=subprocess.PIPE, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
-                procs.append((name, cmd, p))
-                assert p.stdin is not None
-                p.stdin.write(src), p.stdin.close()
-            for name, cmd, p in procs:
-                assert p.stderr is not None
-                if (rc := p.wait()) != 0:
-                    raise SlangFailed(name, subprocess.CompletedProcess(cmd, rc, stderr=p.stderr.read()))
-        finally:
-            for _, _, p in procs:
-                if p.stderr is not None:
-                    p.stderr.close()
+        for name, cmd in cmds:
+            invocation_tracker.add(tuple(cmd))
+            cp = slangc.run(cmd, input=src)
+            if cp.returncode != 0:
+                raise SlangFailed(name, cp)
 
-    with lock_with_file(
-        os.path.join(cache_dir, 'lock'),
-    ):
+    # The several compiles needed to build a pipeline share a compiler server
+    with slangc.keep_alive(), lock_with_file(os.path.join(cache_dir, 'lock')):
         pipeline_ir = build_custom_shader_pipeline_ir(pipeline, cache_dir, invocation_tracker)
         import_dirs, slang_module_path = pipeline_ir.import_dirs, pipeline_ir.module_path
         out_dir = os.path.join(os.path.dirname(os.path.dirname(slang_module_path)), target.id)
@@ -2603,7 +2630,7 @@ def build_custom_shader_pipeline(
         inc = []
         for x in import_dirs:
             inc.extend(('-I', x))
-        cmd = list(slangc()) + inc + ['-warnings-as-errors', 'all', '-line-directive-mode', 'none', '-lang', 'slang'] + target.slangc_args
+        cmd = inc + ['-warnings-as-errors', 'all', '-line-directive-mode', 'none', '-lang', 'slang'] + target.slangc_args
         src = module_wrapper_for_slot(slot)
         if target.is_single_module:
             # A single module containing both entry points
@@ -2647,9 +2674,9 @@ def clear_caches() -> None:
 
 
 def test_slang_build() -> None:
-
-    if shutil.which(slangc()[0]) is None:
-        raise AssertionError(f'The shader slang compiler ({slangc()[0]}) not in PATH: {os.environ.get("PATH")}')
+    exe = kitty_slangc_exe()
+    if not os.access(exe, os.X_OK):
+        raise AssertionError(f'The shader slang compiler ({exe}) does not exist')
     # The built-in shaders are compiled for the shader target of every GPU driver in the build
     targets = [x for x in os.listdir(shaders_dir) if os.path.isfile(os.path.join(shaders_dir, x, 'graphics.json'))]
     if not targets:
@@ -2661,9 +2688,14 @@ def test_slang_build() -> None:
 [shader("vertex")]
 float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_id, 1, 0, 1); }
 """
-    cp = subprocess.run(list(slangc()) + '-lang slang -entry main -stage vertex -target glsl -o /dev/stdout -- -'.split(), input=src, capture_output=True)
-    if cp.returncode != 0:
-        raise AssertionError(f'Test compile of shader to GLSL failed with returncode: {cp.returncode} and stderr: {cp.stderr.decode()}')
+    with tempfile.TemporaryDirectory() as tdir:
+        dest = os.path.join(tdir, 'main.glsl')
+        cp = slangc.run('-lang slang -entry main -stage vertex -target glsl -o'.split() + [dest, '--', '-'], input=src)
+        if cp.returncode != 0:
+            raise AssertionError(f'Test compile of shader to GLSL failed with returncode: {cp.returncode} and stderr: {cp.stderr.decode()}')
+        with open(dest) as f:
+            if 'gl_Position' not in f.read():
+                raise AssertionError('Test compile of shader to GLSL did not produce a vertex shader')
 
 
 if __name__ == '__main__':

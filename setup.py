@@ -1741,6 +1741,114 @@ def build_static_binaries(args: Options, launcher_dir: str) -> None:
             build_static_kittens(args, launcher_dir, args.dir_for_static_binaries, for_platform=(os_, arch))
 
 
+def cxx_compiler(cc: Sequence[str]) -> List[str]:
+    "The C++ compiler from the CXX environment variable or matching the C compiler"
+    if q := os.environ.get('CXX'):
+        return shlex.split(q)
+    # The compiler is the last item, the others are wrappers such as ccache
+    base = os.path.basename(cc[-1])
+    for c, cxx in (('clang', 'clang++'), ('gcc', 'g++'), ('cc', 'c++')):
+        if c in base:
+            exe = os.path.join(os.path.dirname(cc[-1]), base.replace(c, cxx, 1))
+            if shutil.which(exe):
+                return list(cc[:-1]) + [exe]
+            break
+    raise SystemExit(f'Could not find the C++ compiler for the C compiler: {shlex.join(cc)}. Set the CXX environment variable to the C++ compiler.')
+
+
+class SlangFlags(NamedTuple):
+    cflags: List[str]
+    libs: List[str]
+    libdir: str
+
+
+@lru_cache(maxsize=2)
+def slang_compiler_flags() -> SlangFlags:
+    """
+    The flags to build against the shader-slang compiler library. Note that the
+    pkg-config package named slang is S-Lang, an unrelated library with a header
+    also named slang.h.
+    """
+    with suppress(subprocess.CalledProcessError, FileNotFoundError):
+        cflags = pkg_config('slang-compiler', '--cflags-only-I', fatal=False)
+        libs = pkg_config('slang-compiler', '--libs', fatal=False)
+        libdir = pkg_config('slang-compiler', '--variable=libdir', fatal=False)
+        return SlangFlags(cflags, libs, libdir[0] if libdir else '')
+    # Use the location of the slangc compiler
+    slangc = os.environ.get('SLANGC') or shutil.which('slangc') or ''
+    if slangc:
+        prefix = os.path.dirname(os.path.dirname(os.path.realpath(slangc)))
+        inc = os.path.join(prefix, 'include')
+        if os.path.exists(os.path.join(inc, 'slang-com-ptr.h')):
+            for libdir in (os.path.join(prefix, 'lib64'), os.path.join(prefix, 'lib')):
+                # Older versions of shader-slang name the library libslang
+                for name in ('slang-compiler', 'slang'):
+                    if glob.glob(os.path.join(libdir, f'lib{name}.*')):
+                        return SlangFlags([f'-I{inc}'], [f'-L{libdir}', f'-l{name}'], libdir)
+    raise SystemExit(
+        'Could not find the shader-slang compiler library and headers. Either install shader-slang such that'
+        ' pkg-config can find slang-compiler or set the SLANGC environment variable to the path to slangc from shader-slang.'
+    )
+
+
+def is_system_lib_dir(path: str) -> bool:
+    return path.startswith(('/usr/lib', '/lib')) or path == '/usr/local/lib'
+
+
+def kitty_slangc_dir(launcher_dir: str, bundle_type: str, libdir_name: str) -> str:
+    "The directory kitty-slangc is placed in, see kitty_slangc_exe() in kitty/constants.py"
+    if bundle_type.startswith('linux-'):
+        return os.path.join(launcher_dir, '..', libdir_name.strip('/'), 'kitty')
+    return launcher_dir
+
+
+def build_kitty_slangc(args: Options, launcher_dir: str, bundle_type: str) -> str:
+    "Build kitty-slangc, which compiles shaders using the shader-slang library, see kitty/launcher/slangc.cpp"
+    slang = slang_compiler_flags()
+    cxx = cxx_compiler(env.cc)
+    cflags = ['-std=c++17', '-Wall', '-Wextra']
+    if not args.ignore_compiler_warnings:
+        cflags.extend(('-pedantic-errors', '-Werror'))
+    # use -isystem so that warnings from slang headers are ignored
+    cflags.extend('-isystem' + x[2:] for x in slang.cflags if x.startswith('-I'))
+    ldflags = shlex.split(os.environ.get('LDFLAGS', '')) + [f'-L{x}' for x in args.extra_library_dirs]
+    # Never built with the sanitizers, as the dlopen() interceptor of the gcc
+    # ASAN runtime breaks the loading of its downstream compiler libraries by
+    # slang, since their search path depends on the caller of dlopen().
+    cflags.append('-g3' if args.debug or args.profile or args.sanitize else '-O2')
+    for path in args.extra_include_dirs:
+        cflags.append(f'-I{path}')
+    cflags += shlex.split(os.environ.get('CPPFLAGS', '')) + shlex.split(os.environ.get('CXXFLAGS', ''))
+    if args.building_arch:
+        set_arches(cflags, args.building_arch)
+        set_arches(ldflags, args.building_arch)
+    if bundle_type == 'linux-freeze':
+        # The libraries are in the parent directory of <libdir>/kitty
+        ldflags += ['-Wl,--disable-new-dtags', '-Wl,-rpath,$ORIGIN/..']
+    elif bundle_type != 'macos-freeze' and slang.libdir and not is_system_lib_dir(slang.libdir):
+        # The macOS freeze process changes the paths to the libraries itself
+        ldflags.append(f'-Wl,-rpath,{slang.libdir}')
+    src = 'kitty/launcher/slangc.cpp'
+    obj = os.path.join(build_dir, src.replace('/', '-').replace('.cpp', '.o'))
+    os.makedirs(build_dir, exist_ok=True)
+    cmd = cxx + cflags + ['-c', src, '-o', obj]
+    args.compilation_database.add_command(
+        f'Compiling {emphasis(src)} ...', cmd, partial(newer, obj, src), key=CompileKey(src, os.path.basename(obj)), keyfile=src
+    )
+    dest_dir = kitty_slangc_dir(launcher_dir, bundle_type, args.libdir_name)
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, 'kitty-slangc')
+    link_targets.append(os.path.abspath(dest))
+    cmd = cxx + ldflags + [obj] + slang.libs + ['-o', dest]
+    args.compilation_database.add_command(f'Linking {emphasis("kitty-slangc")} ...', cmd, partial(newer, dest, obj), key=LinkKey(dest))
+    if args.build_dsym and is_macos:
+        dsym = f'{dest}.dSYM/Contents/Resources/DWARF/{os.path.basename(dest)}'
+        args.compilation_database.add_command(
+            f'Linking dSYM {emphasis("kitty-slangc")} ...', ['dsymutil', dest], partial(newer, dsym, dest), key=LinkKey(dsym), is_post_link=True
+        )
+    return dest
+
+
 def build_launcher(args: Options, launcher_dir: str = '.', bundle_type: str = 'source') -> str:
     cflags = ['-Wall']
     if not args.ignore_compiler_warnings:
@@ -1820,6 +1928,8 @@ def build_launcher(args: Options, launcher_dir: str = '.', bundle_type: str = 's
         desc = f'Linking dSYM {emphasis("launcher")} ...'
         dsym = f'{dest}.dSYM/Contents/Resources/DWARF/{os.path.basename(dest)}'
         args.compilation_database.add_command(desc, ['dsymutil', dest], partial(newer, dsym, dest), key=LinkKey(dsym), is_post_link=True)
+    # Needed before the shaders can be compiled, see build_shaders()
+    build_kitty_slangc(args, launcher_dir, bundle_type)
     args.compilation_database.build_all()
     return kitty_exe
 
@@ -2212,6 +2322,7 @@ def create_minimal_macos_bundle(args: Options, launcher_dir: str, relocate: bool
     if relocate:
         shutil.copy2(os.path.join(launcher_dir, 'kitty'), bin_dir)
         shutil.copy2(os.path.join(launcher_dir, 'kitten'), bin_dir)
+        shutil.copy2(os.path.join(launcher_dir, 'kitty-slangc'), bin_dir)
     else:
         build_launcher(args, bin_dir)
         build_static_kittens(args, launcher_dir=bin_dir)
@@ -2283,7 +2394,8 @@ def package(args: Options, bundle_type: str, do_build_all: bool = True) -> None:
     allowed_extensions = frozenset('py pyi slang pipeline glsl so'.split())
 
     def src_ignore(parent: str, entries: Iterable[str]) -> List[str]:
-        return [x for x in entries if '.' in x and x.rpartition('.')[2] not in allowed_extensions]
+        # kitty-slangc from building in the source tree
+        return [x for x in entries if ('.' in x and x.rpartition('.')[2] not in allowed_extensions) or x == 'kitty-slangc']
 
     shutil.copytree('kitty', os.path.join(libdir, 'kitty'), ignore=src_ignore)
     shutil.copytree('kittens', os.path.join(libdir, 'kittens'), ignore=src_ignore)
@@ -2312,7 +2424,7 @@ def package(args: Options, bundle_type: str, do_build_all: bool = True) -> None:
     compile_python(libdir)
 
     def should_be_executable(path: str) -> bool:
-        if path.endswith('.so'):
+        if path.endswith('.so') or os.path.basename(path) == 'kitty-slangc':
             return True
         q = path.split(os.sep)[-2:]
         if len(q) == 2 and q[0] == 'ssh' and q[1] in ('kitty', 'kitten'):

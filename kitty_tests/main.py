@@ -243,7 +243,6 @@ def report_test_env() -> None:
 @contextmanager
 def env_for_python_tests() -> Iterator[None]:
     gohome = os.path.expanduser('~/go')
-    slangc = os.environ.get('SLANGC') or shutil.which('slangc') or 'slangc'
     path = path_for_python_tests()
     with (
         TemporaryDirectory() as tdir,
@@ -253,7 +252,6 @@ def env_for_python_tests() -> Iterator[None]:
             USERPROFILE=tdir,
             PATH=path,
             TERM='xterm-kitty',
-            SLANGC=slangc,
             XDG_CONFIG_HOME=os.path.join(tdir, '.config'),
             XDG_CONFIG_DIRS=os.path.join(tdir, '.config'),
             XDG_DATA_DIRS=os.path.join(tdir, '.local', 'xdg'),

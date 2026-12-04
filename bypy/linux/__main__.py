@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 import time
 
-from bypy.constants import BIN, LIBDIR, OUTPUT_DIR, PREFIX, python_major_minor_version
+from bypy.constants import LIBDIR, OUTPUT_DIR, PREFIX, python_major_minor_version
 from bypy.freeze import extract_extension_modules, freeze_python, path_to_freeze_dir
 from bypy.utils import get_dll_path, mkdtemp, py_compile, walk
 
@@ -125,7 +125,6 @@ def copy_libs(env) -> None:
     for x in ('glsl-module', 'glslang'):
         x = f'libslang-{x}-0.0.0.so'
         shutil.copy2(os.path.join(LIBDIR, x), env.lib_dir)
-    shutil.copy2(os.path.join(BIN, 'slangc'), env.bin_dir)
 
 
 GPU_DRIVERS = {'opengl': 'glsl-', 'vulkan': 'spirv-'}  # driver name -> shader target prefix

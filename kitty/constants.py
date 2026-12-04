@@ -35,21 +35,6 @@ kitty_run_data: dict[str, Any] = getattr(sys, 'kitty_run_data', {})
 launched_by_launch_services = kitty_run_data.get('launched_by_launch_services', False)
 is_quick_access_terminal_app = kitty_run_data.get('is_quick_access_terminal_app', False)
 unserialize_launch_flag = 'kitty-unserialize-data='
-_slangc: tuple[str, ...] = ()
-
-
-def slangc() -> tuple[str, ...]:
-    global _slangc
-    if not _slangc:
-        from kitty.fast_data_types import DEVELOP_ROOT, Shlex
-
-        if DEVELOP_ROOT:
-            _slangc = (os.path.join(DEVELOP_ROOT, 'bin', 'slangc'),)
-        else:
-            _slangc = tuple(Shlex(os.environ.get('SLANGC', 'slangc'), False))
-    return _slangc
-
-
 if getattr(sys, 'frozen', False):
     extensions_dir: str = kitty_run_data['extensions_dir']
 
@@ -76,9 +61,7 @@ if getattr(sys, 'frozen', False):
         return ans
 
     kitty_base_dir = get_frozen_base()
-    if rpath := kitty_run_data.get('bundle_exe_dir'):
-        _slangc = (os.path.join(rpath, 'slangc'),)
-    del get_frozen_base, rpath
+    del get_frozen_base
 else:
     kitty_base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     extensions_dir = os.path.join(kitty_base_dir, 'kitty')
@@ -104,6 +87,24 @@ def kitty_exe() -> str:
 @run_once
 def kitten_exe() -> str:
     return os.path.join(os.path.dirname(kitty_exe()), 'kitten')
+
+
+@run_once
+def kitty_slangc_exe() -> str:
+    "The kitty-slangc helper, which runs the shader-slang compiler, see kitty/shaders/slangc.py"
+    name = 'kitty-slangc'
+    candidates = []
+    if exe_dir := kitty_run_data.get('bundle_exe_dir'):
+        candidates.append(os.path.join(exe_dir, name))  # macOS and running from source
+    candidates.append(os.path.join(kitty_base_dir, name))  # Linux packages, it is in <libdir>/kitty
+    candidates.append(os.path.join(kitty_base_dir, 'kitty', 'launcher', name))  # running from source without the launcher
+    for q in candidates:
+        if os.access(q, os.X_OK):
+            return q
+    # Not found, use the location for this kind of install, for error messages
+    if is_macos or os.path.isdir(os.path.join(kitty_base_dir, 'kitty', 'launcher')):
+        return candidates[0]
+    return os.path.join(kitty_base_dir, name)
 
 
 def _get_config_dir() -> str:
