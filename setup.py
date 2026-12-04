@@ -1758,6 +1758,24 @@ def cxx_compiler(cc: Sequence[str]) -> List[str]:
     raise SystemExit(f'Could not find the C++ compiler for the C compiler: {shlex.join(cc)}. Set the CXX environment variable to the C++ compiler.')
 
 
+def slang_include_dir(candidates: Sequence[str]) -> Optional[str]:
+    """
+    The directory containing the shader-slang headers. Some distros, such as
+    Arch, install them in <includedir>/shader-slang to avoid conflicting with
+    the slang.h of S-Lang, without updating the include directory in
+    slang-compiler.pc. Returns an empty string if the headers are in a
+    standard system include directory, as passing such directories to the
+    compiler breaks #include_next in the C++ standard library headers, and None
+    if the headers are not found.
+    """
+    for base in candidates:
+        for inc in (os.path.join(base, 'shader-slang'), base):
+            if os.path.exists(os.path.join(inc, 'slang-com-ptr.h')):
+                inc = os.path.normpath(inc)
+                return '' if inc in ('/usr/include', '/usr/local/include') else inc
+    return None
+
+
 class SlangFlags(NamedTuple):
     cflags: List[str]
     libs: List[str]
@@ -1775,18 +1793,22 @@ def slang_compiler_flags() -> SlangFlags:
         cflags = pkg_config('slang-compiler', '--cflags-only-I', fatal=False)
         libs = pkg_config('slang-compiler', '--libs', fatal=False)
         libdir = pkg_config('slang-compiler', '--variable=libdir', fatal=False)
-        return SlangFlags(cflags, libs, libdir[0] if libdir else '')
+        # pkg-config omits system include directories
+        incdirs = [x[2:] for x in cflags if x.startswith('-I')] or ['/usr/include', '/usr/local/include']
+        if (inc := slang_include_dir(incdirs)) is None:
+            raise SystemExit(f'Could not find the shader-slang headers in the include directories from pkg-config: {incdirs}')
+        cflags = [f'-I{inc}'] if inc else []
+        return SlangFlags(cflags, libs, os.path.normpath(libdir[0]) if libdir else '')
     # Use the location of the slangc compiler
     slangc = os.environ.get('SLANGC') or shutil.which('slangc') or ''
     if slangc:
         prefix = os.path.dirname(os.path.dirname(os.path.realpath(slangc)))
-        inc = os.path.join(prefix, 'include')
-        if os.path.exists(os.path.join(inc, 'slang-com-ptr.h')):
+        if (inc := slang_include_dir([os.path.join(prefix, 'include')])) is not None:
             for libdir in (os.path.join(prefix, 'lib64'), os.path.join(prefix, 'lib')):
                 # Older versions of shader-slang name the library libslang
                 for name in ('slang-compiler', 'slang'):
                     if glob.glob(os.path.join(libdir, f'lib{name}.*')):
-                        return SlangFlags([f'-I{inc}'], [f'-L{libdir}', f'-l{name}'], libdir)
+                        return SlangFlags([f'-I{inc}'] if inc else [], [f'-L{libdir}', f'-l{name}'], libdir)
     raise SystemExit(
         'Could not find the shader-slang compiler library and headers. Either install shader-slang such that'
         ' pkg-config can find slang-compiler or set the SLANGC environment variable to the path to slangc from shader-slang.'
