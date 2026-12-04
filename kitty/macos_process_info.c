@@ -24,7 +24,7 @@ cwd_of_process(PyObject *self UNUSED, PyObject *pid_) {
     }
     struct proc_vnodepathinfo vpi;
     int ret = proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &vpi, sizeof(vpi));
-    if (ret < 0) {
+    if (ret <= 0) {
         PyErr_SetFromErrno(PyExc_OSError);
         return NULL;
     }
