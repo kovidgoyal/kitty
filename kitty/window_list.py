@@ -791,12 +791,13 @@ class WindowList:
                 return x
         return len(self.groups) - 1
 
-    def make_previous_group_active(self, which: int = 1, notify: bool = True) -> None:
+    def make_previous_group_active(self, which: int = 1, notify: bool = True, *, include_floats: bool = True) -> None:
         which = max(1, which)
         gid_map = {g.id: g for g in self.groups}
-        for d in self.iter_attached_groups():
-            if d.focusable:
-                gid_map[d.id] = d
+        attached = self.iter_attached_groups() if include_floats else self.iter_dock_groups()
+        for g in attached:
+            if g.focusable:
+                gid_map[g.id] = g
         num = len(self.active_group_history)
         for i in range(num):
             idx = num - i - 1
@@ -807,7 +808,8 @@ class WindowList:
                 if which < 1:
                     self._set_active_group(x, notify=notify)
                     return
-        self.set_active_group_idx(len(self.groups) - 1, notify=notify)
+        fallback_idx = len(self.groups) - 1 if include_floats else self.active_group_idx
+        self.set_active_group_idx(fallback_idx, notify=notify)
 
     @property
     def num_groups(self) -> int:

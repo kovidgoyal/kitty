@@ -1869,7 +1869,7 @@ class Tab:  # {{{
     )
     def toggle_float_focus(self) -> None:
         if self.windows.active_float is not None:
-            self.windows.set_active_group_idx(self.windows.active_group_idx)
+            self.windows.make_previous_group_active(include_floats=False)
             return
         for g in reversed(tuple(self.windows.iter_float_groups(only_visible=True))):
             if g.focusable:
