@@ -68,6 +68,8 @@ is_netbsd = 'netbsd' in _plat
 is_linux = 'linux' in _plat
 is_dragonflybsd = 'dragonfly' in _plat
 is_bsd = is_freebsd or is_netbsd or is_dragonflybsd or is_openbsd
+# See the comment for ASAN_OPTIONS in kitty_tests/main.py for why use_userspace_mutexes is needed on macOS
+ASAN_OPTIONS = 'detect_leaks=0' + (':use_userspace_mutexes=1' if is_macos else '')
 is_windows = sys.platform == 'win32'
 is_arm = platform.processor() == 'arm' or platform.machine() in ('arm64', 'aarch64')
 c_std = '' if is_openbsd else '-std=c11'
@@ -1553,7 +1555,7 @@ def build_shaders(args: Options, kitty_exe: str, shaders_dest: str = '') -> None
 
 def generate_shaders(kitty_exe: str) -> None:
     env = os.environ.copy()
-    env['ASAN_OPTIONS'] = 'detect_leaks=0'
+    env['ASAN_OPTIONS'] = ASAN_OPTIONS
     cp = subprocess.run(
         [
             kitty_exe,
@@ -1606,7 +1608,7 @@ def update_go_generated_files(args: Options, kitty_exe: str) -> None:
         print('Updating Go generated files...', flush=True)
 
     env = os.environ.copy()
-    env['ASAN_OPTIONS'] = 'detect_leaks=0'
+    env['ASAN_OPTIONS'] = ASAN_OPTIONS
     cp = subprocess.run([kitty_exe, '+launch', os.path.join(src_base, 'gen/go_code.py')], stdout=subprocess.DEVNULL, env=env)
     if cp.returncode != 0:
         if os.environ.get('CI') == 'true' and cp.returncode < 0 and shutil.which('coredumpctl'):

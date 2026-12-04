@@ -209,6 +209,8 @@ def test_kitty() -> None:
         run('sudo chmod -R 777 /cores')
         if running_under_sanitizer:
             os.environ['MallocNanoZone'] = '0'
+            # See the comment for ASAN_OPTIONS in kitty_tests/main.py
+            os.environ['ASAN_OPTIONS'] = 'detect_leaks=0:use_userspace_mutexes=1'
     set_slangc()
     run('./test.py', print_crash_reports=True)
 

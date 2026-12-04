@@ -27,6 +27,18 @@ from kitty.constants import list_kitty_resources
 from . import is_ci
 
 PARALLEL_THRESHOLD = 20
+# On macOS the AddressSanitizer runtime that ships with recent Xcode uses
+# os_unfair_lock for its internal mutexes and registers pthread_atfork()
+# handlers that lock its stack depot before fork() and unlock it in the child.
+# However, libSystem runs its own child side fork handlers, such as
+# xpc_atfork_child() and _notify_fork_child(), which allocate memory, before
+# the pthread_atfork() child handlers. Allocating memory records a stack trace in the stack depot and if
+# that needs a new storage block, the child tries to acquire a lock held by a
+# thread that does not exist in the child. os_unfair_lock detects this as lock
+# corruption and aborts, which causes macOS to kill the forked child with
+# SIGKILL before it gets to exec(). Using userspace mutexes makes ASAN skip
+# locking in its fork handlers, avoiding the problem.
+ASAN_OPTIONS = 'detect_leaks=0' + (':use_userspace_mutexes=1' if sys.platform == 'darwin' else '')
 
 
 def itertests(suite: unittest.TestSuite) -> Generator[unittest.TestCase, None, None]:
@@ -902,7 +914,7 @@ def run_tests(report_env: bool = False) -> None:
 
     go_pkgs = reduce_go_pkgs(args.module, args.name)
     has_go = bool(go_pkgs)
-    os.environ['ASAN_OPTIONS'] = 'detect_leaks=0'
+    os.environ['ASAN_OPTIONS'] = ASAN_OPTIONS
 
     # Validate filters before doing any work
     if args.module and not tests_list and not has_go:
