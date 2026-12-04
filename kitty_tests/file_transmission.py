@@ -601,13 +601,18 @@ class TestFileTransmission(BaseTest):
         env = {'PWD': cwd}
         env['HOME'] = home_dir or self.kitten_home or self.tdir
         with set_paths(home=self.kitty_home, cwd=self.kitty_cwd):
-            max_attempts = 3
+            # macOS on CI occasionally kills freshly spawned processes with
+            # SIGKILL before they get to run any code. The kitten writes to
+            # the tty immediately on startup, so if it is killed without
+            # having written anything, it is safe to simply try again. These
+            # kills tend to come in bursts, so on CI retry more often and wait
+            # (with increasing delays) before respawning, as immediate
+            # respawns are often killed as well.
+            max_attempts = 6 if self.is_ci else 3
             for attempt in range(max_attempts):
+                if attempt and self.is_ci:
+                    time.sleep(attempt)
                 pty = TransferPTY(cmd, cwd=cwd, allow=allow, env=env)
-                # macOS on CI occasionally kills freshly spawned processes with
-                # SIGKILL before they get to run any code. The kitten writes to
-                # the tty immediately on startup, so if it is killed without
-                # having written anything, it is safe to simply try again.
                 end_time = time.monotonic() + (30 if self.is_ci else 10)
                 while not pty.received_bytes and pty.reap_child() is None and time.monotonic() < end_time:
                     with suppress(OSError):

@@ -2,6 +2,7 @@
 # License: GPLv3 Copyright: 2021, Kovid Goyal <kovid at kovidgoyal.net>
 
 import importlib
+import io
 import json
 import os
 import re
@@ -276,10 +277,35 @@ def send_record(write_fd: int, record: dict[str, Any]) -> None:
 class PipeTestResult(unittest.TestResult):
     """Writes test results as newline-delimited JSON records to a file descriptor."""
 
-    def __init__(self, write_fd: int) -> None:
+    def __init__(self, write_fd: int, output_fd: int = -1) -> None:
         super().__init__()
         self._wfd = write_fd
+        self._output_fd = output_fd
         self._test_start: float = 0.0
+
+    def _flush_stdio(self) -> None:
+        for f in (sys.stdout, sys.stderr):
+            with suppress(Exception):
+                f.flush()
+
+    def _reset_output(self) -> None:
+        if self._output_fd > -1:
+            self._flush_stdio()
+            os.ftruncate(self._output_fd, 0)
+            os.lseek(self._output_fd, 0, os.SEEK_SET)
+
+    def _failure_msg(self, err: Any, test: unittest.TestCase) -> str:
+        msg: str = self._exc_info_to_string(err, test)
+        if self._output_fd > -1:
+            self._flush_stdio()
+            size = os.fstat(self._output_fd).st_size
+            limit = 64 * 1024
+            start = max(0, size - limit)
+            output = os.pread(self._output_fd, size - start, start).decode('utf-8', 'replace').rstrip()
+            if output:
+                truncated = f' (last {limit} bytes)' if start else ''
+                msg = f'{msg.rstrip()}\n\nOutput from the test process{truncated}:\n{output}\n'
+        return msg
 
     def _send(self, record: dict[str, Any]) -> None:
         send_record(self._wfd, record)
@@ -290,6 +316,7 @@ class PipeTestResult(unittest.TestResult):
     def startTest(self, test: unittest.TestCase) -> None:
         super().startTest(test)
         self._test_start = time.monotonic()
+        self._reset_output()
         self._send({'t': 'start', 'id': str(test)})
 
     def addSuccess(self, test: unittest.TestCase) -> None:
@@ -297,11 +324,11 @@ class PipeTestResult(unittest.TestResult):
 
     def addError(self, test: unittest.TestCase, err: Any) -> None:
         super().addError(test, err)
-        self._send({'t': 'error', 'id': str(test), 'e': self._elapsed(), 'msg': self._exc_info_to_string(err, test)})
+        self._send({'t': 'error', 'id': str(test), 'e': self._elapsed(), 'msg': self._failure_msg(err, test)})
 
     def addFailure(self, test: unittest.TestCase, err: Any) -> None:
         super().addFailure(test, err)
-        self._send({'t': 'fail', 'id': str(test), 'e': self._elapsed(), 'msg': self._exc_info_to_string(err, test)})
+        self._send({'t': 'fail', 'id': str(test), 'e': self._elapsed(), 'msg': self._failure_msg(err, test)})
 
     def addSkip(self, test: unittest.TestCase, reason: str) -> None:
         super().addSkip(test, reason)
@@ -319,7 +346,29 @@ class PipeTestResult(unittest.TestResult):
         super().addSubTest(test, subtest, err)
         if err is not None:
             record_type = 'fail' if issubclass(err[0], test.failureException) else 'error'
-            self._send({'t': record_type, 'id': str(subtest), 'e': self._elapsed(), 'msg': self._exc_info_to_string(err, test)})
+            self._send({'t': record_type, 'id': str(subtest), 'e': self._elapsed(), 'msg': self._failure_msg(err, test)})
+
+
+def capture_worker_output() -> int:
+    """Point stdout and stderr of this (detached) worker process at an
+    anonymous temporary file, so that output from a failing test, including
+    output from any processes it spawns, can be reported. The file is opened
+    in append mode so that writes from other processes sharing it always go to
+    its end, even after it is truncated at the start of a test."""
+    import fcntl
+    from tempfile import mkstemp
+
+    fd, path = mkstemp(prefix='kitty-test-output-')
+    os.unlink(path)
+    fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) | os.O_APPEND)
+    for f in (sys.stdout, sys.stderr):
+        f.flush()
+    os.dup2(fd, sys.stdout.fileno())
+    os.dup2(fd, sys.stderr.fileno())
+    # keep the relative order of stdout and stderr output intact
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(line_buffering=True)
+    return fd
 
 
 def run_test_worker(tests: list[unittest.TestCase], write_fd: int, verbosity: Optional[int] = None) -> None:
@@ -340,8 +389,9 @@ def run_test_worker(tests: list[unittest.TestCase], write_fd: int, verbosity: Op
             else:
                 from .base import forwardable_stdio
 
+                output_fd = capture_worker_output()
                 with forwardable_stdio():
-                    unittest.TestSuite(tests).run(PipeTestResult(write_fd))
+                    unittest.TestSuite(tests).run(PipeTestResult(write_fd, output_fd))
                 ok = True
         exit_code = 0 if ok else 1
     except BaseException:
