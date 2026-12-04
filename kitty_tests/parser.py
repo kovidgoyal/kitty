@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2016, Kovid Goyal <kovid at kovidgoyal.net>
 
-import codecs
 import json
 import random
 from binascii import hexlify
@@ -25,13 +24,7 @@ from kitty.fast_data_types import (
     test_xor64,
 )
 
-from .base import BaseTest, parse_bytes
-
-
-def cnv(x):
-    if isinstance(x, memoryview):
-        x = str(x, 'utf-8')
-    return x
+from .base import BaseTest, cnv, parse_bytes, unescape_bytes
 
 
 class CmdDump(list):
@@ -64,12 +57,6 @@ class UTF8DecodeTests(NamedTuple):
     # inputs as parts decoded by successive calls
     consistency: tuple[tuple[bytes, ...], ...]
     alphabets: dict[str, tuple[bytes, ...]]
-
-
-def unescape_bytes(x: object) -> bytes:
-    if not isinstance(x, str):
-        raise TypeError(f'Expected an escaped byte string, got: {x!r}')
-    return codecs.escape_decode(x.encode())[0]
 
 
 def unescape_list(x: object) -> tuple[bytes, ...]:
@@ -137,6 +124,9 @@ class TestParser(BaseTest):
         cmds = tuple(('draw', x) if isinstance(x, str) else tuple(map(cnv, x)) for x in cmds)
         parse_bytes(s, x, cd)
         self.ae(cmds, cd.get_result())
+
+    def test_shared_data(self):
+        self.run_shared_tests('parser_tests.json')
 
     def test_charsets(self):
         s = self.create_screen()
@@ -225,34 +215,6 @@ class TestParser(BaseTest):
         for invalid in ('bGlnaHQgdw=', 'bGlnaHQgdw', 'bGln!!Qgdw==', 'bGlnaHQgdw==\n', '!!!!', 'bGl'):
             self.assertRaises(ValueError, base64_decode, invalid.encode(), True)
         self.ae(base64_decode(b'', True), b'')
-
-    def test_simple_parsing(self):
-        s = self.create_screen()
-        pb = partial(self.parse_bytes_dump, s)
-
-        pb('12', '12')
-        self.ae(str(s.line(0)), '12')
-        self.ae(s.cursor.x, 2)
-        pb('3456', '3456')
-        self.ae(str(s.line(0)), '12345')
-        self.ae(str(s.line(1)), '6')
-        pb(b'\n123\n\r45', ('screen_linefeed',), '123', ('screen_linefeed',), ('screen_carriage_return',), '45')
-        self.ae(str(s.line(1)), '6')
-        self.ae(str(s.line(2)), ' 123')
-        self.ae(str(s.line(3)), '45')
-        pb(b'\rabcde', ('screen_carriage_return',), 'abcde')
-        self.ae(str(s.line(3)), 'abcde')
-        pb('\rßxyz1', ('screen_carriage_return',), 'ßxyz1')
-        self.ae(str(s.line(3)), 'ßxyz1')
-        pb('ニチ ', 'ニチ ')
-        self.ae(str(s.line(4)), 'ニチ ')
-        s.reset()
-        self.assertFalse(str(s.line(1)) + str(s.line(2)) + str(s.line(3)))
-        c1_controls = '\x84\x85\x88\x8d\x8e\x8f\x90\x96\x97\x98\x9a\x9b\x9c\x9d\x9e\x9f'
-        pb(c1_controls, c1_controls)
-        self.assertFalse(str(s.line(1)) + str(s.line(2)) + str(s.line(3)))
-        pb('😀'.encode()[:-1])
-        pb('\x1b\x1b%a', '\ufffd', ('Unknown char after ESC: 0x1b',), ('draw', '%a'))
 
     def utf8_decode_impls(self, with_scalar: bool = False) -> tuple[int, ...]:
         # 1 is the scalar decoder, 2 and 3 the 128 and 256 bit SIMD decoders and
@@ -501,17 +463,6 @@ class TestParser(BaseTest):
             # keep the destination pixels 4-byte aligned for the mask variant
             t('mask', dst4, mask, color=0x123456, align_offsets=(0, 4, 12, 36))
 
-    def test_esc_codes(self):
-        s = self.create_screen()
-        pb = partial(self.parse_bytes_dump, s)
-        pb('12\033Da', '12', ('screen_index',), 'a')
-        self.ae(str(s.line(0)), '12')
-        self.ae(str(s.line(1)), '  a')
-        pb('\033xa', ('Unknown char after ESC: 0x%x' % ord('x'),), 'a')
-        pb('\033c123', ('screen_reset',), '123')
-        self.ae(str(s.line(0)), '123')
-        pb('\033.\033a', ('Unhandled charset related escape code: 0x2e 0x1b',), 'a')
-
     def test_csi_codes(self):
         s = self.create_screen()
         pb = partial(self.parse_bytes_dump, s)
@@ -738,53 +689,6 @@ class TestParser(BaseTest):
         s.reset()
         b']]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]'
 
-    def test_osc_codes(self):
-        s = self.create_screen()
-        pb = partial(self.parse_bytes_dump, s)
-        c = s.callbacks
-        pb('a\033]2;x\\ryz\033\\bcde', 'a', ('set_title', 'x\\ryz'), 'bcde')
-        self.ae(str(s.line(0)), 'abcde')
-        self.ae(c.titlebuf, ['x\\ryz'])
-        c.clear()
-        pb('\033]\x07', ('set_title', ''), ('set_icon', ''))
-        self.ae(c.titlebuf, ['']), self.ae(c.iconbuf, '')
-        pb('1\033]ab\x072', '1', ('set_title', 'ab'), ('set_icon', 'ab'), '2')
-        self.ae(c.titlebuf, ['', 'ab']), self.ae(c.iconbuf, 'ab')
-        c.clear()
-        pb('\033]2;;;;\x07', ('set_title', ';;;'))
-        self.ae(c.titlebuf, [';;;'])
-        c.clear()
-        pb('\033]2;\x07', ('set_title', ''))
-        self.ae(c.titlebuf, [''])
-        pb('\033]110\x07', ('set_dynamic_color', 110, ''))
-        self.ae(c.colorbuf, '')
-        c.clear()
-        pb('\033]9;\x07', ('desktop_notify', 9, ''))
-        pb('\033]9;test it with a nice long string\x07', ('desktop_notify', 9, 'test it with a nice long string'))
-        pb('\033]99;moo=foo;test it\x07', ('desktop_notify', 99, 'moo=foo;test it'))
-        self.ae(c.notifications, [(9, ''), (9, 'test it with a nice long string'), (99, 'moo=foo;test it')])
-        c.clear()
-        pb('\033]8;;\x07', ('set_active_hyperlink', None, None))
-        pb('\033]8moo\x07', ('Ignoring malformed OSC 8 code',))
-        pb('\033]8;moo\x07', ('Ignoring malformed OSC 8 code',))
-        pb('\033]8;id=xyz;\x07', ('set_active_hyperlink', 'xyz', None))
-        pb('\033]8;moo:x=z:id=xyz:id=abc;http://yay;.com\x07', ('set_active_hyperlink', 'xyz', 'http://yay;.com'))
-        pb(b'\033]8;id=a\xffb;http://x/\xffa\xe4\xb8b\xe4\xb8\x07', ('set_active_hyperlink', 'a\ufffdb', 'http://x/\ufffda\ufffdb\ufffd'))
-        c.clear()
-        payload = '1' * 1024
-        pb(f'\033]52;p;{payload}\x07', ('clipboard_control', 52, f'p;{payload}'))
-        c.clear()
-        pb('\033]52;p;xyz\x07', ('clipboard_control', 52, 'p;xyz'))
-        c.clear()
-        pb('\033]22;?__current__\x07', ('set_dynamic_color', 22, '?__current__'))
-        c.clear()
-        pb('\033]7501;?\033\\', ('program_status_report', '?'))
-        pb('\033]7501;state=working:progress=40\x07', ('program_status_report', 'state=working:progress=40'))
-        self.ae(c.program_status_reports, ['?', 'state=working:progress=40'])
-        pb('\033]5524;i=x1\033\\', ('activation_token_request', 'i=x1'))
-        pb('\033]5524;i=x2:p=?\x07', ('activation_token_request', 'i=x2:p=?'))
-        self.ae(c.activation_token_requests, ['i=x1', 'i=x2:p=?'])
-
     def test_dcs_codes(self):
         s = self.create_screen()
         c = s.callbacks
@@ -830,13 +734,6 @@ class TestParser(BaseTest):
         c.clear()
         pb('\033[?2026$p', ('report_mode_status', 2026, 1))
         self.ae(c.wtcbuf, b'\x1b[?2026;2$y')
-
-    def test_oth_codes(self):
-        s = self.create_screen()
-        pb = partial(self.parse_bytes_dump, s)
-        pb('a\033_+\\+\033\\bcde', ('draw', 'a'), ('Unrecognized APC code: 0x2b',), ('draw', 'bcde'))
-        pb('a\033^+\\+\033\\bcde', ('draw', 'a'), ('Unrecognized PM code: 0x2b',), ('draw', 'bcde'))
-        pb('a\033X+\\+\033\\bcde', ('draw', 'a'), ('Unrecognized SOS code: 0x2b',), ('draw', 'bcde'))
 
     def test_graphics_command(self):
         from base64 import standard_b64encode
@@ -969,27 +866,3 @@ class TestParser(BaseTest):
             parse_bytes(s, seq.encode())
             after = [[s.line(y).cursor_from(x).bold for x in range(s.columns)] for y in range(s.lines)]
             self.ae(before, after, seq)
-
-    def test_cht_large_count(self):
-        s = self.create_screen(cols=80)
-        parse_bytes(s, b'\033[3I')
-        self.ae(s.cursor.x, 24)
-        parse_bytes(s, b'\033[2147483647I')
-        self.ae(s.cursor.x, s.columns - 1)
-
-    def test_bidi_controls(self):
-        s = self.create_screen()
-        c = s.callbacks
-        pb = partial(self.parse_bytes_dump, s)
-        pb('\033[2 k\033[ k', ('screen_set_bidi_direction', 2, 0), ('screen_set_bidi_direction', 0, 0))
-        pb('\033[2;5 k\033[;1 k', ('screen_set_bidi_direction', 2, 5), ('screen_set_bidi_direction', 0, 1))
-        pb('\033[1;2;3 k', ('CSI code k has 3 > 2 parameters',))
-        pb('\033[?1 k', ("Unknown CSI k sequence with start and end modifiers: '?' ' '",))
-        pb('\033[4;8h\033[?2501l', ('screen_set_mode', 4, 0), ('screen_set_mode', 8, 0), ('screen_reset_mode', 2501, 1))
-        for setup, bdsm, auto in (('', 1, 2), ('\033[?2501h', 1, 1), ('\033[8l', 2, 1), ('\033[?2501l', 2, 2)):
-            c.clear()
-            parse_bytes(s, f'{setup}\033[8$p\033[?2501$p'.encode())
-            self.ae(c.wtcbuf, f'\033[8;{bdsm}$y\033[?2501;{auto}$y'.encode(), setup)
-        s = self.create_screen(options={'force_ltr': True})
-        parse_bytes(s, b'\033[8h\033[?2501h\033[8$p\033[?2501$p')
-        self.ae(s.callbacks.wtcbuf, b'\033[8;4$y\033[?2501;4$y')

@@ -1,8 +1,10 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2016, Kovid Goyal <kovid at kovidgoyal.net>
 
+import codecs
 import fcntl
 import io
+import json
 import os
 import select
 import shlex
@@ -16,7 +18,9 @@ from contextlib import contextmanager, suppress
 from functools import wraps
 from unittest import TestCase
 
+from kitty import fast_data_types
 from kitty.config import finalize_keys, finalize_mouse_mappings
+from kitty.constants import read_kitty_resource
 from kitty.fast_data_types import TEXT_SIZE_CODE, Cursor, HistoryBuf, LineBuf, Screen, get_options, monotonic, set_options
 from kitty.options.parse import merge_result_dicts
 from kitty.options.types import Options, defaults
@@ -301,6 +305,52 @@ def retry_on_failure(max_attempts=max_attempts, sleep_duration=sleep_duration):
     return decorator
 
 
+def cnv(x):
+    if isinstance(x, memoryview):
+        x = str(x, 'utf-8')
+    return x
+
+
+def unescape_bytes(x: object) -> bytes:
+    if not isinstance(x, str):
+        raise TypeError(f'Expected an escaped byte string, got: {x!r}')
+    return codecs.escape_decode(x.encode())[0]
+
+
+class EventDump(list):
+    # The dispatches of the parser as in kitty_tests/parser_tests.json: drawn
+    # text as strings, merged, everything else as lists
+    def __call__(self, window_id, *a):
+        if a and a[0] == 'bytes':
+            return
+        a = list(map(cnv, a))
+        if a[0] == 'draw' and self and isinstance(self[-1], str):
+            self[-1] += a[1]
+        else:
+            self.append(a[1] if a[0] == 'draw' else a)
+
+
+def as_json(x):
+    # tuples as lists, for comparison with values from JSON
+    if isinstance(x, (list, tuple)):
+        return list(map(as_json, x))
+    return x
+
+
+def as_test_value(attr: str, val: object) -> object:
+    # colors as in kitty_tests/parser_tests.json: palette colors as their
+    # index, RGB as #rrggbb and the default as None
+    if attr in ('fg', 'bg', 'decoration_fg') and isinstance(val, int):
+        match val & 0xFF:
+            case 0:
+                return None
+            case 1:
+                return val >> 8
+            case 2:
+                return f'#{val >> 8:06x}'
+    return val
+
+
 class BaseTest(TestCase):
     ae = TestCase.assertEqual
     maxDiff = 2048
@@ -346,6 +396,68 @@ class BaseTest(TestCase):
             self._screens_to_verify_styles = []
         self._screens_to_verify_styles.append(s)
         return s
+
+    def run_shared_tests(self, name: str) -> None:
+        # Run the tests in kitty_tests/name, the test data shared with the Go
+        # VT implementation, see the description in kitty_tests/parser_tests.json
+        for test in json.loads(read_kitty_resource(name, __name__.rpartition('.')[0]))['tests']:
+            with self.subTest(test['name']):
+                self.run_shared_test(test)
+
+    def run_shared_test(self, test: dict) -> None:
+        s = None
+        for i, step in enumerate(test['steps']):
+            msg = f'{test["name"]} step {i}: {step}'
+            if s is None or 'screen' in step:
+                sc = step.get('screen', test.get('screen', {}))
+                s = self.create_screen(cols=sc.get('cols', 5), lines=sc.get('lines', 5), scrollback=sc.get('scrollback', 5), options=sc.get('options'))
+                c = s.callbacks
+            result = None
+            for name, *args in step.get('ops', ()):
+                if name == 'set':
+                    obj_name, _, attr = args[0].rpartition('.')
+                    setattr(getattr(s, obj_name) if obj_name else s, attr, args[1])
+                elif step.get('raises'):
+                    with self.assertRaises(Exception, msg=msg):
+                        getattr(s, name)(*args)
+                else:
+                    if name in ('set_mode', 'reset_mode'):
+                        # modes by name, as their values are internal to kitty
+                        args = [getattr(fast_data_types, x) if isinstance(x, str) else x for x in args]
+                    result = getattr(s, name)(*args)
+            if 'result' in step:
+                self.ae(step['result'], as_json(result), msg)
+            if 'input' in step:
+                events = EventDump()
+                parse_bytes(s, unescape_bytes(step['input']), events)
+                if 'events' in step:
+                    self.ae(step['events'], events, msg)
+            for y, text in step.get('lines', {}).items():
+                self.ae(text, str(s.line(int(y))), msg)
+            for y, text in step.get('ansi', {}).items():
+                self.ae(text, s.line(int(y)).as_ansi(), msg)
+            for y, val in step.get('continued', {}).items():
+                self.ae(val, s.linebuf.is_continued(int(y)), msg)
+            for y, val in step.get('hyperlink_ids', {}).items():
+                self.ae(val, list(s.line(int(y)).hyperlink_ids()), msg)
+            for attr, val in step.get('state', {}).items():
+                self.ae(val, getattr(s, attr), msg)
+            if 'linebuf' in step:
+                self.ae(step['linebuf'], str(s.linebuf), msg)
+            if 'history' in step:
+                self.ae(step['history'], str(s.historybuf), msg)
+            for attr, val in step.get('cursor', {}).items():
+                self.ae(val, as_test_value(attr, getattr(s.cursor, attr)), msg)
+            for x, y, attrs in step.get('cells', ()):
+                cell = s.line(y).cursor_from(x)
+                for attr, val in attrs.items():
+                    self.ae(val, as_test_value(attr, getattr(cell, attr)), f'{msg} cell: {x}, {y}')
+            if 'written' in step:
+                self.ae(unescape_bytes(step['written']), c.wtcbuf, msg)
+            for attr, val in step.get('callbacks', {}).items():
+                self.ae(val, as_json(getattr(c, attr)), msg)
+            if step.get('clear_callbacks'):
+                c.clear()
 
     def create_pty(
         self,

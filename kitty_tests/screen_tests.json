@@ -1,0 +1,64 @@
+{
+  "description": [
+    "Tests of the Screen, see kitty_tests/parser_tests.json for the format."
+  ],
+  "tests": [
+    {"name": "backspace_wide_characters", "steps": [
+      {"ops": [["draw", "⛅"]], "cursor": {"x": 2}},
+      {"ops": [["backspace"], ["draw", " "], ["backspace"]], "cursor": {"x": 1}}
+    ]},
+    {"name": "rep", "steps": [
+      {"ops": [["draw", "a"]]},
+      {"input": "\\x1b[b", "lines": {"0": "aa"}},
+      {"input": "\\x1b[3b", "lines": {"0": "aaaaa"}},
+      {"ops": [["draw", " "]], "input": "\\x1b[3b", "lines": {"1": "    "}}
+    ]},
+    {"name": "sgr", "steps": [
+      {"ops": [["select_graphic_rendition", 0, 1, 5, 37, 42], ["draw", "a"]], "cells": [[0, 0, {"bold": true, "blink": true, "bg": 2}]], "ansi": {"0": "\u001b[22;1;5;37;42ma"}},
+      {"ops": [["cursor_position", 2, 1], ["select_graphic_rendition", 0, 35], ["draw", "b"]], "cells": [[0, 1, {"fg": 5, "bg": null}]]},
+      {"ops": [["cursor_position", 2, 2], ["select_graphic_rendition", 38, 2, 99, 1, 2, 3], ["draw", "c"]], "cells": [[1, 1, {"fg": "#010203"}]]}
+    ]},
+    {"name": "top_margin", "screen": {"cols": 80, "lines": 6, "scrollback": 4}, "steps": [
+      {"ops": [["set_margins", 2, 6], ["draw", "0"], ["linefeed"], ["carriage_return"], ["draw", "1"], ["linefeed"], ["carriage_return"], ["draw", "2"], ["linefeed"], ["carriage_return"], ["draw", "3"], ["linefeed"], ["carriage_return"], ["draw", "4"], ["linefeed"], ["carriage_return"], ["draw", "5"], ["linefeed"], ["carriage_return"], ["draw", "6"], ["linefeed"], ["carriage_return"], ["draw", "7"], ["linefeed"], ["carriage_return"]], "linebuf": "0\n4\n5\n6\n7\n", "history": ""}
+    ]},
+    {"name": "scroll_huge_count", "steps": [
+      {"input": "0\\r\\n1\\r\\n2\\r\\n3\\r\\n4", "lines": {"0": "0", "1": "1", "2": "2", "3": "3", "4": "4"}},
+      {"input": "\\x1b[2147483647S", "lines": {"0": "", "1": "", "2": "", "3": "", "4": ""}}
+    ]},
+    {"name": "draw_batched_ascii_run", "steps": [
+      {"comment": "The batched fast path for runs of printable ASCII in draw_text_loop must behave identically to drawing char by char. A run crossing multiple line wraps.", "screen": {}, "ops": [["draw", "abcdefghijkl"]], "lines": {"0": "abcde", "1": "fghij", "2": "kl"}, "continued": {"1": true, "2": true}, "cursor": {"x": 2, "y": 2}},
+      {"comment": "Without line-wrap the run must stop at the right margin and overwrite the last column", "screen": {}, "ops": [["reset_mode", "DECAWM"], ["draw", "abcdefgh"]], "lines": {"0": "abcdh"}, "cursor": {"x": 5, "y": 0}},
+      {"comment": "Insert mode must bypass the batch and insert per char", "screen": {}, "ops": [["draw", "12345"], ["cursor_position", 1, 1], ["set_mode", "IRM"], ["draw", "abc"]], "lines": {"0": "abc12"}, "cursor": {"x": 3, "y": 0}},
+      {"comment": "Charset translation must still be applied to every char of a run", "screen": {}, "input": "\\x1b(0qqq\\x1b(B", "lines": {"0": "───"}},
+      {"comment": "Overwriting the first cell of a wide char nukes the whole wide char", "screen": {}, "ops": [["draw", "ニチ"], ["cursor_position", 1, 1], ["draw", "ab"]], "lines": {"0": "abチ"}},
+      {"comment": "Overwriting the second cell of a wide char replaces it with spaces", "screen": {}, "ops": [["draw", "ニチ"], ["cursor_position", 1, 2], ["draw", "a"]], "lines": {"0": " aチ"}},
+      {"comment": "A run drawn over a multiline multicell char must be handled by the scalar path", "screen": {}, "input": "\\x1b]66;w=0:s=2:n=0:d=0:v=0:h=0;X\\a", "lines": {"1": ""}},
+      {"ops": [["cursor_position", 1, 1], ["draw", "abc"]], "lines": {"0": "abc", "1": ""}},
+      {"comment": "Drawing on a lower row of a multiline char moves the cursor past it", "screen": {}, "input": "\\x1b]66;w=0:s=2:n=0:d=0:v=0:h=0;X\\a"},
+      {"ops": [["cursor_position", 2, 1], ["draw", "ab"]], "lines": {"0": "X"}, "cursor": {"x": 4, "y": 1}},
+      {"comment": "A line scrolled in by a line feed is known to have no multicell chars, which must stop being assumed once one is drawn on it, all in a single draw", "screen": {}, "input": "x\\r\\nx\\r\\nx\\r\\nx\\r\\nx\\r\\nニチ\\ra", "lines": {"4": "a チ"}, "cursor": {"x": 1, "y": 4}},
+      {"screen": {}, "input": "x\\r\\nx\\r\\nx\\r\\nx\\r\\nx\\r\\nニチ\\r\\t\\ra", "lines": {"4": "a チ"}},
+      {"comment": "REP must repeat the last char of a batched run", "screen": {}, "ops": [["draw", "abc"]], "input": "\\x1b[2b", "lines": {"0": "abccc"}},
+      {"comment": "A combining char following a run attaches to the run's last char, also when the run ends exactly at the right margin", "screen": {}, "ops": [["draw", "ab́cd"]], "lines": {"0": "ab́cd"}, "cursor": {"x": 4, "y": 0}},
+      {"screen": {}, "ops": [["draw", "abcdé"]], "lines": {"0": "abcdé"}, "cursor": {"x": 5, "y": 0}},
+      {"comment": "A wide ZWJ emoji following a run", "screen": {}, "ops": [["draw", "ab👨\u200d👦"]], "lines": {"0": "ab👨\u200d👦"}, "cursor": {"x": 4, "y": 0}},
+      {"comment": "The active hyperlink must be applied to all cells of a run", "screen": {}, "input": "\\x1b]8;;http://x.com\\x1b\\\\"},
+      {"ops": [["draw", "abc"]], "input": "\\x1b]8;;\\x1b\\\\"},
+      {"ops": [["draw", "d"]], "hyperlink_ids": {"0": [1, 1, 1, 0, 0]}},
+      {"comment": "SGR attributes must be applied to all cells of a run", "screen": {}, "input": "\\x1b[31mabc\\x1b[39md", "ansi": {"0": "\u001b[31mabc\u001b[39md"}},
+      {"comment": "Drawing over a selection must clear it", "screen": {}, "ops": [["draw", "hello"], ["start_selection", 0, 0], ["update_selection", 4, 0], ["text_for_selection"]], "result": ["hello"]},
+      {"ops": [["cursor_position", 1, 1], ["draw", "bye"], ["text_for_selection"]], "result": []},
+      {"comment": "Also when the run wraps onto the selected line", "screen": {}, "ops": [["draw", "hello"], ["carriage_return"], ["linefeed"], ["draw", "world"], ["start_selection", 0, 1], ["update_selection", 4, 1], ["text_for_selection"]], "result": ["world"]},
+      {"ops": [["cursor_position", 1, 1], ["draw", "aaaaaa"], ["text_for_selection"]], "result": []},
+      {"comment": "Scrolling must keep an existing selection anchored to its content", "screen": {}, "ops": [["draw", "00000"], ["carriage_return"], ["linefeed"], ["draw", "11111"], ["carriage_return"], ["linefeed"], ["draw", "22222"], ["carriage_return"], ["linefeed"], ["draw", "33333"], ["carriage_return"], ["linefeed"], ["draw", "44444"], ["start_selection", 0, 0], ["update_selection", 4, 0], ["text_for_selection"]], "result": ["00000"]},
+      {"ops": [["linefeed"], ["text_for_selection"]], "result": ["00000"]},
+      {"comment": "Tabs at various offsets, exercising the memoized tab text lookup", "screen": {"cols": 32}, "ops": [["draw", "a\tbc\td\te"]], "cursor": {"x": 25, "y": 0}, "ansi": {"0": "a\tbc\td\te"}},
+      {"comment": "A tab spanning more columns than the memo covers, after clearing all tab stops", "screen": {"cols": 40}, "input": "\\x1b[3g"},
+      {"ops": [["draw", "a\tb"]], "cursor": {"x": 40, "y": 0}, "ansi": {"0": "a\tb"}},
+      {"comment": "Spaces immediately after a tab stop must not be swallowed (issue #10609)", "screen": {"cols": 20}, "ops": [["draw", "x\t y"], ["carriage_return"], ["linefeed"], ["draw", "x\t\t  z"]], "ansi": {"0": "x\t y", "1": "x\t\t  z"}, "lines": {"0": "x\t y", "1": "x\t\t  z"}}
+    ]},
+    {"name": "cursor_hidden", "steps": [
+      {"ops": [["toggle_alt_screen"], ["set", "cursor_visible", false], ["toggle_alt_screen"]], "state": {"cursor_visible": false}}
+    ]}
+  ]
+}

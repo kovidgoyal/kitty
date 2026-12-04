@@ -1,0 +1,97 @@
+{
+  "description": [
+    "Test data for the VT parser and Screen in kitty/vt-parser.c and kitty/screen.c, shared",
+    "by the tests in kitty_tests and, in the future, the Go port. This describes the format",
+    "of all the *_tests.json files that use it.",
+    "Byte strings have printable ASCII and valid UTF-8 as is and everything else",
+    "as \\xNN, \\a, \\t, \\n, \\r, \\\\ or \\\" escapes.",
+    "Each test runs its steps on a screen created by its first step, then by any step with",
+    "screen: {cols, lines, scrollback, options}, by default the screen of the test or 5x5",
+    "with 5 lines of scrollback and default options. Each step does, in order:",
+    "ops: [[name, args...], ...] calls of Screen methods, [\"set\", \"attribute.path\", value]",
+    "to set an attribute. raises: true if the calls must fail.",
+    "result: the value returned by the last call.",
+    "input: a byte string to parse.",
+    "events: the parser dispatches for input, if present. A string is drawn text, merged",
+    "for consecutive draws, [\"error\", message] a parse error, [name, args...] others.",
+    "lines: {y: text} and ansi: {y: text with SGR codes} of screen lines.",
+    "linebuf, history: the text of all screen and scrollback lines.",
+    "cursor: {attribute: value} of the cursor, cells: [[x, y, {attribute: value}], ...]",
+    "of the cell at x, y. Colors are null for the default, the index for palette colors",
+    "and #rrggbb for RGB.",
+    "written: the byte string written to the child since the callbacks were cleared,",
+    "callbacks: {attribute: value} of the recorded callbacks.",
+    "clear_callbacks: true to clear the recorded callbacks after the checks."
+  ],
+  "tests": [
+    {"name": "esc_codes", "steps": [
+      {"input": "12\\x1bDa", "events": ["12", ["screen_index"], "a"], "lines": {"0": "12", "1": "  a"}},
+      {"input": "\\x1bxa", "events": [["error", "Unknown char after ESC: 0x78"], "a"]},
+      {"input": "\\x1bc123", "events": [["screen_reset"], "123"], "lines": {"0": "123"}},
+      {"input": "\\x1b.\\x1ba", "events": [["error", "Unhandled charset related escape code: 0x2e 0x1b"], "a"]}
+    ]},
+    {"name": "simple_parsing", "steps": [
+      {"input": "12", "events": ["12"], "lines": {"0": "12"}, "cursor": {"x": 2}},
+      {"input": "3456", "events": ["3456"], "lines": {"0": "12345", "1": "6"}},
+      {"input": "\\n123\\n\\r45", "events": [["screen_linefeed"], "123", ["screen_linefeed"], ["screen_carriage_return"], "45"], "lines": {"1": "6", "2": " 123", "3": "45"}},
+      {"input": "\\rabcde", "events": [["screen_carriage_return"], "abcde"], "lines": {"3": "abcde"}},
+      {"input": "\\rßxyz1", "events": [["screen_carriage_return"], "ßxyz1"], "lines": {"3": "ßxyz1"}},
+      {"input": "ニチ ", "events": ["ニチ "], "lines": {"4": "ニチ "}},
+      {"ops": [["reset"]], "lines": {"1": "", "2": "", "3": ""}},
+      {"input": "\\xc2\\x84\\xc2\\x85\\xc2\\x88\\xc2\\x8d\\xc2\\x8e\\xc2\\x8f\\xc2\\x90\\xc2\\x96\\xc2\\x97\\xc2\\x98\\xc2\\x9a\\xc2\\x9b\\xc2\\x9c\\xc2\\x9d\\xc2\\x9e\\xc2\\x9f", "events": ["\u0084\u0085\u0088\u008d\u008e\u008f\u0090\u0096\u0097\u0098\u009a\u009b\u009c\u009d\u009e\u009f"], "lines": {"1": "", "2": "", "3": ""}},
+      {"input": "\\xf0\\x9f\\x98", "events": []},
+      {"input": "\\x1b\\x1b%a", "events": ["�", ["error", "Unknown char after ESC: 0x1b"], "%a"]}
+    ]},
+    {"name": "oth_codes", "steps": [
+      {"input": "a\\x1b_+\\\\+\\x1b\\\\bcde", "events": ["a", ["error", "Unrecognized APC code: 0x2b"], "bcde"]},
+      {"input": "a\\x1b^+\\\\+\\x1b\\\\bcde", "events": ["a", ["error", "Unrecognized PM code: 0x2b"], "bcde"]},
+      {"input": "a\\x1bX+\\\\+\\x1b\\\\bcde", "events": ["a", ["error", "Unrecognized SOS code: 0x2b"], "bcde"]}
+    ]},
+    {"name": "osc_codes", "steps": [
+      {"input": "a\\x1b]2;x\\\\ryz\\x1b\\\\bcde", "events": ["a", ["set_title", "x\\ryz"], "bcde"], "lines": {"0": "abcde"}, "callbacks": {"titlebuf": ["x\\ryz"]}, "clear_callbacks": true},
+      {"input": "\\x1b]\\a", "events": [["set_title", ""], ["set_icon", ""]], "callbacks": {"titlebuf": [""], "iconbuf": ""}},
+      {"input": "1\\x1b]ab\\a2", "events": ["1", ["set_title", "ab"], ["set_icon", "ab"], "2"], "callbacks": {"titlebuf": ["", "ab"], "iconbuf": "ab"}, "clear_callbacks": true},
+      {"input": "\\x1b]2;;;;\\a", "events": [["set_title", ";;;"]], "callbacks": {"titlebuf": [";;;"]}, "clear_callbacks": true},
+      {"input": "\\x1b]2;\\a", "events": [["set_title", ""]], "callbacks": {"titlebuf": [""]}},
+      {"input": "\\x1b]110\\a", "events": [["set_dynamic_color", 110, ""]], "callbacks": {"colorbuf": ""}, "clear_callbacks": true},
+      {"input": "\\x1b]9;\\a", "events": [["desktop_notify", 9, ""]]},
+      {"input": "\\x1b]9;test it with a nice long string\\a", "events": [["desktop_notify", 9, "test it with a nice long string"]]},
+      {"input": "\\x1b]99;moo=foo;test it\\a", "events": [["desktop_notify", 99, "moo=foo;test it"]], "callbacks": {"notifications": [[9, ""], [9, "test it with a nice long string"], [99, "moo=foo;test it"]]}, "clear_callbacks": true},
+      {"input": "\\x1b]8;;\\a", "events": [["set_active_hyperlink", null, null]]},
+      {"input": "\\x1b]8moo\\a", "events": [["error", "Ignoring malformed OSC 8 code"]]},
+      {"input": "\\x1b]8;moo\\a", "events": [["error", "Ignoring malformed OSC 8 code"]]},
+      {"input": "\\x1b]8;id=xyz;\\a", "events": [["set_active_hyperlink", "xyz", null]]},
+      {"input": "\\x1b]8;moo:x=z:id=xyz:id=abc;http://yay;.com\\a", "events": [["set_active_hyperlink", "xyz", "http://yay;.com"]]},
+      {"input": "\\x1b]8;id=a\\xffb;http://x/\\xffa\\xe4\\xb8b\\xe4\\xb8\\a", "events": [["set_active_hyperlink", "a�b", "http://x/�a�b�"]], "clear_callbacks": true},
+      {"input": "\\x1b]52;p;1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\\a", "events": [["clipboard_control", 52, "p;1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"]], "clear_callbacks": true},
+      {"input": "\\x1b]52;p;xyz\\a", "events": [["clipboard_control", 52, "p;xyz"]], "clear_callbacks": true},
+      {"input": "\\x1b]22;?__current__\\a", "events": [["set_dynamic_color", 22, "?__current__"]], "clear_callbacks": true},
+      {"input": "\\x1b]7501;?\\x1b\\\\", "events": [["program_status_report", "?"]]},
+      {"input": "\\x1b]7501;state=working:progress=40\\a", "events": [["program_status_report", "state=working:progress=40"]], "callbacks": {"program_status_reports": ["?", "state=working:progress=40"]}},
+      {"input": "\\x1b]5524;i=x1\\x1b\\\\", "events": [["activation_token_request", "i=x1"]]},
+      {"input": "\\x1b]5524;i=x2:p=?\\a", "events": [["activation_token_request", "i=x2:p=?"]], "callbacks": {"activation_token_requests": ["i=x1", "i=x2:p=?"]}}
+    ]},
+    {"name": "cht_large_count", "screen": {"cols": 80}, "steps": [
+      {"input": "\\x1b[3I", "cursor": {"x": 24}},
+      {"input": "\\x1b[2147483647I", "cursor": {"x": 79}}
+    ]},
+    {"name": "bidi_controls", "steps": [
+      {"input": "\\x1b[2 k\\x1b[ k", "events": [["screen_set_bidi_direction", 2, 0], ["screen_set_bidi_direction", 0, 0]]},
+      {"input": "\\x1b[2;5 k\\x1b[;1 k", "events": [["screen_set_bidi_direction", 2, 5], ["screen_set_bidi_direction", 0, 1]]},
+      {"input": "\\x1b[1;2;3 k", "events": [["error", "CSI code k has 3 > 2 parameters"]]},
+      {"input": "\\x1b[?1 k", "events": [["error", "Unknown CSI k sequence with start and end modifiers: '?' ' '"]]},
+      {"input": "\\x1b[4;8h\\x1b[?2501l", "events": [["screen_set_mode", 4, 0], ["screen_set_mode", 8, 0], ["screen_reset_mode", 2501, 1]]},
+      {"clear_callbacks": true},
+      {"input": "\\x1b[8$p\\x1b[?2501$p", "written": "\\x1b[8;1$y\\x1b[?2501;2$y"},
+      {"clear_callbacks": true},
+      {"input": "\\x1b[?2501h\\x1b[8$p\\x1b[?2501$p", "written": "\\x1b[8;1$y\\x1b[?2501;1$y"},
+      {"clear_callbacks": true},
+      {"input": "\\x1b[8l\\x1b[8$p\\x1b[?2501$p", "written": "\\x1b[8;2$y\\x1b[?2501;1$y"},
+      {"clear_callbacks": true},
+      {"input": "\\x1b[?2501l\\x1b[8$p\\x1b[?2501$p", "written": "\\x1b[8;2$y\\x1b[?2501;2$y"}
+    ]},
+    {"name": "bidi_controls_force_ltr", "screen": {"options": {"force_ltr": true}}, "steps": [
+      {"input": "\\x1b[8h\\x1b[?2501h\\x1b[8$p\\x1b[?2501$p", "written": "\\x1b[8;4$y\\x1b[?2501;4$y"}
+    ]}
+  ]
+}

@@ -26,6 +26,9 @@ from .base import BaseTest, draw_multicell, parse_bytes
 
 
 class TestScreen(BaseTest):
+    def test_shared_data(self):
+        self.run_shared_tests('screen_tests.json')
+
     def test_wide_character_after_scaled_text_collision(self) -> None:
         for lines in (2, 4):
             with self.subTest(lines=lines):
@@ -126,173 +129,6 @@ class TestScreen(BaseTest):
         self.ae(str(s.line(s.cursor.y)), 'abcdef')
         self.ae(s.cursor.x, 6)
 
-    def test_draw_batched_ascii_run(self):
-        # The batched fast path for runs of printable ASCII in draw_text_loop
-        # must behave identically to drawing char by char
-
-        # a run crossing multiple line wraps
-        s = self.create_screen()
-        s.draw('abcdefghijkl')
-        self.ae(str(s.line(0)), 'abcde')
-        self.ae(str(s.line(1)), 'fghij')
-        self.ae(str(s.line(2)), 'kl')
-        self.assertTrue(s.linebuf.is_continued(1))
-        self.assertTrue(s.linebuf.is_continued(2))
-        self.ae((s.cursor.x, s.cursor.y), (2, 2))
-
-        # without line-wrap the run must stop at the right margin and
-        # overwrite the last column
-        s = self.create_screen()
-        s.reset_mode(DECAWM)
-        s.draw('abcdefgh')
-        self.ae(str(s.line(0)), 'abcdh')
-        self.ae((s.cursor.x, s.cursor.y), (5, 0))
-
-        # insert mode must bypass the batch and insert per char
-        s = self.create_screen()
-        s.draw('12345')
-        s.cursor_position(1, 1)
-        s.set_mode(IRM)
-        s.draw('abc')
-        self.ae(str(s.line(0)), 'abc12')
-        self.ae((s.cursor.x, s.cursor.y), (3, 0))
-
-        # charset translation must still be applied to every char of a run
-        s = self.create_screen()
-        parse_bytes(s, b'\x1b(0qqq\x1b(B')
-        self.ae(str(s.line(0)), '─' * 3)
-
-        # overwriting the first cell of a wide char nukes the whole wide char
-        s = self.create_screen()
-        s.draw('ニチ')
-        s.cursor_position(1, 1)
-        s.draw('ab')
-        self.ae(str(s.line(0)), 'abチ')
-        # overwriting the second cell of a wide char replaces it with spaces
-        s = self.create_screen()
-        s.draw('ニチ')
-        s.cursor_position(1, 2)
-        s.draw('a')
-        self.ae(str(s.line(0)), ' aチ')
-
-        # a run drawn over a multiline multicell char must be handled by the
-        # scalar path
-        s = self.create_screen()
-        draw_multicell(s, 'X', scale=2)
-        before_line1 = str(s.line(1))
-        s.cursor_position(1, 1)
-        s.draw('abc')
-        self.ae(str(s.line(0)), 'abc')
-        self.ae(str(s.line(1)), before_line1)
-        # drawing on a lower row of a multiline char moves the cursor past it
-        s = self.create_screen()
-        draw_multicell(s, 'X', scale=2)
-        s.cursor_position(2, 1)
-        s.draw('ab')
-        self.ae(str(s.line(0)), 'X')
-        self.ae((s.cursor.x, s.cursor.y), (4, 1))
-
-        # a line scrolled in by a line feed is known to have no multicell
-        # chars, which must stop being assumed once one is drawn on it, all
-        # in a single draw
-        s = self.create_screen()
-        parse_bytes(s, b'x\r\n' * s.lines + 'ニチ\ra'.encode())
-        self.ae(str(s.line(s.lines - 1)), 'a チ')
-        self.ae((s.cursor.x, s.cursor.y), (1, s.lines - 1))
-        s = self.create_screen()
-        parse_bytes(s, b'x\r\n' * s.lines + 'ニチ\r\t\ra'.encode())
-        self.ae(str(s.line(s.lines - 1)), 'a チ')
-
-        # REP must repeat the last char of a batched run
-        s = self.create_screen()
-        s.draw('abc')
-        parse_bytes(s, b'\x1b[2b')
-        self.ae(str(s.line(0)), 'abccc')
-
-        # a combining char following a run attaches to the run's last char,
-        # also when the run ends exactly at the right margin
-        s = self.create_screen()
-        s.draw('ab́cd')
-        self.ae(str(s.line(0)), 'ab́cd')
-        self.ae((s.cursor.x, s.cursor.y), (4, 0))
-        s = self.create_screen()
-        s.draw('abcdé')
-        self.ae(str(s.line(0)), 'abcdé')
-        self.ae((s.cursor.x, s.cursor.y), (5, 0))
-
-        # a wide ZWJ emoji following a run
-        s = self.create_screen()
-        s.draw('ab\U0001f468‍\U0001f466')
-        self.ae(str(s.line(0)), 'ab\U0001f468‍\U0001f466')
-        self.ae((s.cursor.x, s.cursor.y), (4, 0))
-
-        # the active hyperlink must be applied to all cells of a run
-        s = self.create_screen()
-        parse_bytes(s, '\x1b]8;;http://x.com\x1b\\'.encode('utf-8'))
-        s.draw('abc')
-        parse_bytes(s, '\x1b]8;;\x1b\\'.encode('utf-8'))
-        s.draw('d')
-        self.ae(s.line(0).hyperlink_ids(), (1, 1, 1, 0, 0))
-
-        # SGR attributes must be applied to all cells of a run
-        s = self.create_screen()
-        parse_bytes(s, b'\x1b[31mabc\x1b[39md')
-        self.ae(s.line(0).as_ansi(), '\x1b[31mabc\x1b[39md')
-
-        # drawing over a selection must clear it
-        s = self.create_screen()
-        s.draw('hello')
-        s.start_selection(0, 0)
-        s.update_selection(4, 0)
-        self.ae(''.join(s.text_for_selection()), 'hello')
-        s.cursor_position(1, 1)
-        s.draw('bye')
-        self.ae(s.text_for_selection(), ())
-        # also when the run wraps onto the selected line
-        s = self.create_screen()
-        s.draw('hello')
-        s.carriage_return(), s.linefeed()
-        s.draw('world')
-        s.start_selection(0, 1)
-        s.update_selection(4, 1)
-        self.ae(''.join(s.text_for_selection()), 'world')
-        s.cursor_position(1, 1)
-        s.draw('a' * (s.columns + 1))
-        self.ae(s.text_for_selection(), ())
-
-        # scrolling must keep an existing selection anchored to its content
-        s = self.create_screen()
-        for i in range(s.lines):
-            if i:
-                s.carriage_return(), s.linefeed()
-            s.draw(str(i) * s.columns)
-        s.start_selection(0, 0)
-        s.update_selection(4, 0)
-        self.ae(''.join(s.text_for_selection()), '00000')
-        s.linefeed()
-        self.ae(''.join(s.text_for_selection()), '00000')
-
-        # tabs at various offsets, exercising the memoized tab text lookup
-        s = self.create_screen(cols=32)
-        s.draw('a\tbc\td\te')
-        self.ae((s.cursor.x, s.cursor.y), (25, 0))
-        self.ae(s.line(0).as_ansi(), 'a\tbc\td\te')
-        # a tab spanning more columns than the memo covers
-        s = self.create_screen(cols=40)
-        parse_bytes(s, b'\x1b[3g')  # clear all tab stops
-        s.draw('a\tb')
-        self.ae((s.cursor.x, s.cursor.y), (40, 0))
-        self.ae(s.line(0).as_ansi(), 'a\tb')
-        # spaces immediately after a tab stop must not be swallowed (issue #10609)
-        s = self.create_screen(cols=20)
-        s.draw('x\t y')
-        s.carriage_return(), s.linefeed()
-        s.draw('x\t\t  z')
-        self.ae(s.line(0).as_ansi(), 'x\t y')
-        self.ae(str(s.line(0)), 'x\t y')
-        self.ae(s.line(1).as_ansi(), 'x\t\t  z')
-        self.ae(str(s.line(1)), 'x\t\t  z')
-
     def test_draw_char(self):
         # Test in line-wrap, non-insert mode
         s = self.create_screen()
@@ -353,32 +189,6 @@ class TestScreen(BaseTest):
         s.draw(txt)
         ln = s.line(0)
         self.ae(txt, ln.as_ansi())
-
-    def test_rep(self):
-        s = self.create_screen()
-        s.draw('a')
-        parse_bytes(s, b'\x1b[b')
-        self.ae(str(s.line(0)), 'aa')
-        parse_bytes(s, b'\x1b[3b')
-        self.ae(str(s.line(0)), 'a' * 5)
-        s.draw(' ')
-        parse_bytes(s, b'\x1b[3b')
-        self.ae(str(s.line(1)), ' ' * 4)
-
-    def test_scroll_huge_count(self):
-        # CSI Ps S (Scroll Up) with a huge count must not busy-loop for
-        # billions of iterations. Scrolling up by more than the number of
-        # lines blanks the region, so the result is identical to scrolling
-        # by the screen height. Regression test for a hang on e.g. CSI
-        # 2147483647 S.
-        s = self.create_screen()
-        for i in range(s.lines):
-            s.draw(str(i))
-            if i + 1 < s.lines:
-                parse_bytes(s, b'\r\n')
-        parse_bytes(s, b'\x1b[2147483647S')  # INT_MAX scroll up
-        for i in range(s.lines):
-            self.ae(str(s.line(i)).strip(), '')
 
     def test_fractional_scroll(self):
         s = self.create_screen(cols=5, lines=5, scrollback=10, cell_height=20, options={'pixel_scroll': True})
@@ -657,15 +467,6 @@ class TestScreen(BaseTest):
         self.ae(str(s.line(0)), '')
         for i in range(1, 5):
             self.ae(str(s.line(i)), '12345')
-
-    def test_backspace_wide_characters(self):
-        s = self.create_screen()
-        s.draw('⛅')
-        self.ae(s.cursor.x, 2)
-        s.backspace()
-        s.draw(' ')
-        s.backspace()
-        self.ae(s.cursor.x, 1)
 
     def test_resize(self):
         from kitty.window import as_text
@@ -1356,34 +1157,6 @@ class TestScreen(BaseTest):
         self.ae(s.cursor.y, 9)
         s.reverse_index()
         self.ae(s.cursor.y, 8)
-
-    def test_sgr(self):
-        s = self.create_screen()
-        s.select_graphic_rendition(0, 1, 5, 37, 42)
-        s.draw('a')
-        c = s.line(0).cursor_from(0)
-        self.assertTrue(c.bold)
-        self.assertTrue(c.blink)
-        self.ae(c.bg, (2 << 8) | 1)
-        self.ae('\x1b[22;1;5;37;42ma', s.line(0).as_ansi())
-        s.cursor_position(2, 1)
-        s.select_graphic_rendition(0, 35)
-        s.draw('b')
-        c = s.line(1).cursor_from(0)
-        self.ae(c.fg, (5 << 8) | 1)
-        self.ae(c.bg, 0)
-        s.cursor_position(2, 2)
-        s.select_graphic_rendition(38, 2, 99, 1, 2, 3)
-        s.draw('c')
-        c = s.line(1).cursor_from(1)
-        self.ae(c.fg, (1 << 24) | (2 << 16) | (3 << 8) | 2)
-
-    def test_cursor_hidden(self):
-        s = self.create_screen()
-        s.toggle_alt_screen()
-        s.cursor_visible = False
-        s.toggle_alt_screen()
-        self.assertFalse(s.cursor_visible)
 
     def test_dirty_lines(self):
         s = self.create_screen()
@@ -2783,17 +2556,6 @@ class TestScreen(BaseTest):
 
         self.ae(str(s.linebuf), '4\n5\n6\n7\n\n')
         self.ae(str(s.historybuf), '3\n2\n1\n0')
-
-    def test_top_margin(self):
-        s = self.create_screen(cols=80, lines=6, scrollback=4)
-        s.set_margins(2, 6)
-        for i in range(8):
-            s.draw(str(i))
-            s.linefeed()
-            s.carriage_return()
-
-        self.ae(str(s.linebuf), '0\n4\n5\n6\n7\n')
-        self.ae(str(s.historybuf), '')
 
     def test_top_and_bottom_margin(self):
         s = self.create_screen(cols=80, lines=6, scrollback=4)
