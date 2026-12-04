@@ -2918,6 +2918,7 @@ class Boss:
         default_data: dict[str, Any] | None = None,
         cwd: str = '',
         floating: FloatSpec | None = None,  # show the kitten in a popup floating over window rather than an overlay
+        float_over_tab: bool = False,  # make the popup float over the tab of window rather than window
     ) -> Any:
         from kittens.runner import CLIOnlyKitten, KittenMetadata, create_kitten_handler, resolved_kitten
 
@@ -3009,7 +3010,7 @@ class Boss:
                     initial_data = p.encode() + b'\n'
                 remote = self.add_fd_based_remote_control(remote_control_passwords, initial_data)
                 remote_control_fd = remote.fileno()
-            dock_owner, os_window_dock = tab.windows.popup_target_for(w) if floating is not None else (None, False)
+            dock_owner, os_window_dock = tab.windows.popup_target_for(w, float_over_tab) if floating is not None else (None, False)
             try:
                 overlay_window = tab.new_special_window(
                     SpecialWindow(
@@ -3059,9 +3060,37 @@ class Boss:
 
     _run_kitten = run_kitten_with_metadata
 
-    @ac('misc', 'Run the specified kitten. See :doc:`/kittens/custom` for details')
-    def kitten(self, kitten: str, *kargs: str) -> None:
-        self.run_kitten_with_metadata(kitten, kargs, window=self.window_for_dispatch)
+    @ac(
+        'misc',
+        """
+        Run the specified kitten. See :doc:`/kittens/custom` for details
+
+        The kitten is shown in an overlay window covering the current window. To show
+        it in a modal popup floating over the current window instead, use
+        :code:`--float-spec` options before the name of the kitten. They take the same
+        settings as :option:`launch --float-spec`, an empty value gives a
+        popup with the default placement and appearance. For example::
+
+            map f1 kitten --float-spec "" unicode_input
+            map f2 kitten --float-spec "size=60%x60% anchor=right" themes
+
+        Kittens that work with the contents of the current window, such as
+        :doc:`/kittens/hints`, should not be run in popups, as the popup does not
+        show the window's contents where they are on screen.
+        """,
+    )
+    def kitten(self, *args: str) -> None:
+        from .popups import parse_kitten_popup_args, popup_for_kitten
+
+        try:
+            specs, rest = parse_kitten_popup_args(args)
+            if not rest:
+                raise ValueError('No kitten specified')
+            floating = None if specs is None else popup_for_kitten(*specs)
+        except ValueError as e:
+            self.show_error(_('Invalid kitten arguments'), str(e))
+            return
+        self.run_kitten_with_metadata(rest[0], rest[1:], window=self.window_for_dispatch, floating=floating)
 
     def run_kitten(self, kitten: str, *args: str) -> None:
         self.run_kitten_with_metadata(kitten, args)
@@ -3086,14 +3115,35 @@ class Boss:
     @ac(
         'misc',
         """
-        Browse and trigger keyboard shortcuts and actions in a searchable overlay (:doc:`/kittens/command-palette`)
+        Browse and trigger keyboard shortcuts and actions in a searchable popup (:doc:`/kittens/command-palette`)
+
+        The popup floats over the current tab. Its placement and appearance can be
+        changed with :code:`--float-spec` options, which take the same settings as
+        :option:`launch --float-spec`, for example::
+
+            map f1 command_palette --float-spec "size=60%x60% anchor=top offset=0,2"
+
+        Use :code:`--overlay` to show it in an overlay window covering the
+        current window instead::
+
+            map f1 command_palette --overlay
         """,
     )
-    def command_palette(self) -> None:
+    def command_palette(self, *args: str) -> None:
         from kittens.command_palette.main import collect_keys_data
 
+        from .popups import parse_kitten_popup_args, popup_for_kitten
+
+        try:
+            specs, rest = parse_kitten_popup_args(args)
+            if rest and rest != ['--overlay']:
+                raise ValueError(f'Unknown arguments: {" ".join(rest)}')
+            floating = None if rest else popup_for_kitten(*(specs or ()))
+        except ValueError as e:
+            self.show_error(_('Invalid command_palette arguments'), str(e))
+            return
         data = collect_keys_data(get_options())
-        self.run_kitten_with_metadata('command-palette', input_data=json.dumps(data), window=self.window_for_dispatch)
+        self.run_kitten_with_metadata('command-palette', input_data=json.dumps(data), window=self.window_for_dispatch, floating=floating, float_over_tab=True)
 
     @ac(
         'tab',
@@ -4722,9 +4772,11 @@ class Boss:
         them are shown, but none has the focus, the last shown one is focused. Otherwise,
         they are all shown and the last one is focused. See :ref:`floats`. For example::
 
-            # A scratch pad, created hidden, that is shown and hidden with F12
+            # Show or hide floating windows with the user variable scratch
             map f12 toggle_floating_window var:scratch
-            launch --type=float-os-window --float-spec "size=80%x80% hidden=yes" --var scratch
+
+        See :ref:`floats` for how to use the same key to also create a scratch pad
+        the first time it is pressed.
         """,
     )
     def toggle_floating_window(self, match_expression: str = '') -> None:

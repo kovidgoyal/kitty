@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from .fast_data_types import get_options, wcswidth
 from .options.types import Options
 from .options.utils import MapType
-from .types import FloatSpec
+from .types import FloatSpec, parse_float_spec
 from .typing_compat import EdgeLiteral
 from .utils import color_as_int, kitty_ansi_sanitizer_pat, log_error
 
@@ -181,6 +181,40 @@ def popup_for_line(message: str, title: str = '', extra_rows: int = 0) -> FloatS
     # completions, or the text wrapping onto another row
     height = rows_for_message(lines, width) + 2 + extra_rows
     return styled(POPUP_STYLE._replace(width=width, height=height), title)
+
+
+def popup_for_kitten(*settings: str) -> FloatSpec:
+    """
+    The popup for a kitten, such as the command palette, filling most of the
+    area it floats over, with settings of the form used by launch --float-spec
+    applied. Raises ValueError for invalid settings.
+    """
+    base = styled(POPUP_STYLE._replace(width=80, width_is_percent=True, height=80, height_is_percent=True), '')
+    return parse_float_spec(*settings, base=base)
+
+
+def parse_kitten_popup_args(args: Sequence[str]) -> tuple[list[str] | None, list[str]]:
+    """
+    Split the leading --float-spec options, used by the kitten and
+    command_palette actions, off args. Returns the float specs, None if there
+    were no such options, and the remaining arguments.
+    """
+    specs: list[str] | None = None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == '--float-spec':
+            if i + 1 >= len(args):
+                raise ValueError('The --float-spec option needs a value')
+            val = args[i + 1]
+            i += 2
+        elif arg.startswith('--float-spec='):
+            val = arg.partition('=')[2]
+            i += 1
+        else:
+            break
+        specs = (specs or []) + [val]
+    return specs, list(args[i:])
 
 
 def pad_popup(window: 'Window') -> None:

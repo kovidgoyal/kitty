@@ -120,6 +120,7 @@ class InvalidMods(ValueError):
     'save_as_session',
     'close_session',
     'set_session',
+    'command_palette',
 )
 def shlex_parse(func: str, rest: str) -> FuncArgsType:
     return func, to_cmdline(rest)

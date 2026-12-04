@@ -2021,6 +2021,10 @@ class TestFloats(BaseTest):
         of = CountingWindow(13)
         q.add_window(windows, of, floating=parse_float_spec(), os_window_dock=True)
         self.ae(windows.popup_target_for(of), (None, True))
+        # Popups over the tab float over the tab, unless they need to be above an OS window float
+        for w in (w1, wf, tf, d):
+            self.ae(windows.popup_target_for(w, over_tab=True), (None, False))
+        self.ae(windows.popup_target_for(of, over_tab=True), (None, True))
 
     def test_popup_sizes(self):
         from kitty.popups import MAX_WIDTH, MIN_WIDTH, popup_for_choices, popup_for_line, rows_for_line
@@ -2057,3 +2061,26 @@ class TestFloats(BaseTest):
         # The message, the prompt and an empty row
         check(popup_for_line('Enter a name:'), MIN_WIDTH + 20, 3)
         check(popup_for_line('Enter a name:', title='Name', extra_rows=10), MIN_WIDTH + 20, 13, True)
+
+    def test_kitten_popups(self):
+        from kitty.options.utils import parse_key_action
+        from kitty.popups import POPUP_STYLE, parse_kitten_popup_args, popup_for_kitten
+
+        p = parse_kitten_popup_args
+        self.ae(p(['hints', '--float-spec', 'x']), (None, ['hints', '--float-spec', 'x']))
+        self.ae(p(['--float-spec', '', 'themes', '--x']), ([''], ['themes', '--x']))
+        self.ae(p(['--float-spec=size=10x10', '--float-spec', 'anchor=top', 'a']), (['size=10x10', 'anchor=top'], ['a']))
+        self.ae(p(['--float-spec=a=b']), (['a=b'], []))
+        self.assertRaises(ValueError, p, ['--float-spec'])
+        spec = popup_for_kitten()
+        self.ae((spec.width, spec.width_is_percent, spec.height, spec.height_is_percent), (80, True, 80, True))
+        self.ae((spec.opacity, spec.shadow, spec.title_bar), (POPUP_STYLE.opacity, POPUP_STYLE.shadow, False))
+        self.ae(spec.border_color, spec.border_active_color)
+        spec = popup_for_kitten('size=20x10 opacity=1', 'anchor=top title-bar=yes')
+        self.ae((spec.width, spec.width_is_percent, spec.height, spec.anchor, spec.opacity, spec.title_bar), (20, False, 10, 'top', 1, True))
+        self.assertRaises(ValueError, popup_for_kitten, 'nonsense')
+        ka = parse_key_action('kitten --float-spec "size=10x10 anchor=top" unicode_input --tab x')
+        self.ae((ka.func, ka.args), ('kitten', ('--float-spec', 'size=10x10 anchor=top', 'unicode_input', '--tab', 'x')))
+        ka = parse_key_action('command_palette --float-spec "size=10x10"')
+        self.ae((ka.func, ka.args), ('command_palette', ('--float-spec', 'size=10x10')))
+        self.ae(parse_key_action('command_palette').args, ())

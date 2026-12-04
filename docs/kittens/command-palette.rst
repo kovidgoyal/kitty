@@ -8,8 +8,10 @@ Command palette
 
 
 The command palette lets you browse, search and trigger all keyboard shortcuts
-and actions in |kitty| from a single searchable overlay. Press
-:sc:`command_palette` to open it (default: :kbd:`Ctrl+Shift+F3`).
+and actions in |kitty| from a single searchable popup, floating over the current
+tab. Press :sc:`command_palette` to open it (default: :kbd:`Ctrl+Shift+F3`).
+The placement and appearance of the popup can be changed, or the palette shown
+in an overlay window instead, see :ac:`command_palette`.
 
 .. figure:: ../screenshots/command-palette.webp
     :alt: A screenshot of the command palette kitten

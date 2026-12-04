@@ -460,19 +460,20 @@ number of cells.
 Floating windows can be hidden and shown again with the
 :ac:`toggle_floating_window` action, the programs running in hidden floating
 windows keep running. They can be created hidden with :code:`hidden=yes` in
-:option:`launch --float-spec`. Together, these are useful for scratch pads,
-for example::
+:option:`launch --float-spec`. Together, these are useful for scratch pads, for
+example, to create a scratch pad the first time F12 is pressed and then show or
+hide it with F12::
 
-    # Create a hidden scratch pad and show or hide it with F12
-    map f12 toggle_floating_window var:scratch
+    map f12 combine | launch --type=float-os-window --float-spec "size=80%x80% hidden=yes" --var scratch --focus-existing=var:scratch --keep-focus | toggle_floating_window var:scratch
 
-with the scratch pad created at startup, for example in a :doc:`session
-<sessions>`, with::
-
-    launch --type=float-os-window --float-spec "size=80%x80% hidden=yes" --var scratch
-
-When the scratch pad is shown, but does not have the keyboard focus, for
-example, after switching tabs, the key focuses it, otherwise it hides it.
+Here, :option:`launch --focus-existing` creates the scratch pad, hidden, only
+if it does not already exist, and then :ac:`toggle_floating_window` shows or
+hides it. The scratch pad must be created hidden and with :option:`launch
+--keep-focus`, as focusing a hidden floating window shows it. Note that
+:code:`|` is used to separate the actions in :ac:`combine`, as :code:`:` is
+used in the match expressions. When the scratch pad is shown, but does not have
+the keyboard focus, for example, after switching tabs, the key focuses it,
+otherwise it hides it.
 
 Floating windows created with :code:`modal=yes` in :option:`launch
 --float-spec` are *modal*, like the popups kitty uses for its own

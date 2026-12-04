@@ -146,7 +146,9 @@ Detailed list of changes
   overlay windows that cover it. Floating windows created with
   :code:`modal=yes` in :option:`launch --float-spec` are modal in the same
   way. The :ac:`close_window` action can be used to close modal windows,
-  including kitty's own popups
+  including kitty's own popups. The :ac:`command_palette` is now shown in a
+  popup floating over the tab and the :ac:`kitten` action can show kittens in
+  popups with :code:`--float-spec`
 
 - Support for **bidirectional text** (Arabic, Hebrew, etc.), with correct
   shaping, cursor movement, IME and selection on right-to-left text, see
