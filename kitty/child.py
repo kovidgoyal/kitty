@@ -9,7 +9,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from itertools import count
 from time import monotonic
-from typing import TYPE_CHECKING, Any, DefaultDict, NamedTuple, Optional, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, DefaultDict, NamedTuple, Optional, TypedDict
 
 import kitty.fast_data_types as fast_data_types
 
@@ -455,6 +455,7 @@ class Child:
     # Wrapper processes kitty itself inserted around the command, outermost first
     kitty_wrappers: tuple[KittyWrapper, ...] = ()
     resolved_root_pid: int | None = None
+    startup_command_status_file: ClassVar[str] = ''
 
     def __init__(
         self,
@@ -712,6 +713,14 @@ class Child:
             final_exe = argv[0]
             # run-shell runs the command as a child and then execs the shell
             kitty_wrappers.insert(0, KittyWrapper(tuple(hold_argv), True))
+        if status_file := Child.startup_command_status_file:
+            Child.startup_command_status_file = ''
+            # Wrap the resolved startup command so Kitty still applies its
+            # executable search, shell integration, and user launch wrapper.
+            status_argv = (kitten_exe(), '__choose_app_terminal_program__', status_file, final_exe)
+            kitty_wrappers.insert(0, KittyWrapper(status_argv, False))
+            argv = [*status_argv, *argv]
+            final_exe = status_argv[0]
         self.kitty_wrappers = tuple(kitty_wrappers)
         env = tuple(f'{k}={v}' for k, v in self.final_env.items())
         pid = fast_data_types.spawn(

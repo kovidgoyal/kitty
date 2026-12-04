@@ -24,6 +24,44 @@ def patch_env(**kw):
 
 
 class TestOpenActions(BaseTest):
+    def test_choose_app_terminal_exit_status(self) -> None:
+        import shlex
+        import signal
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        from kitty.constants import kitten_exe
+
+        with tempfile.TemporaryDirectory() as tdir:
+            root = Path(tdir)
+            terminal = root / 'terminal'
+            terminal.write_text('#!/bin/sh\n"$@"\nexit 0\n')
+            terminal.chmod(0o700)
+            target = root / 'example.txt'
+            target.touch()
+            config = root / 'choose-app.conf'
+            args = [kitten_exe(), 'choose-app', '--config', str(config), '--wait']
+
+            def run(command: str, terminal_prefix: str = 'terminal:', mode: str = 'program') -> subprocess.CompletedProcess[str]:
+                config.write_text(f'terminal {shlex.quote(str(terminal))}\nopen_with ext:txt {terminal_prefix}{command}\n')
+                cmd = [*args, f'--wait-exit-code={mode}', str(target)]
+                return subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+
+            for command, expected in (("/bin/sh -c 'exit 17'", 17), ("/bin/sh -c 'exit 0'", 0), ("/bin/sh -c 'kill -TERM $$'", 128 + signal.SIGTERM)):
+                with self.subTest(command=command):
+                    result = run(command)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+            self.ae(run("/bin/sh -c 'exit 17'", terminal_prefix='').returncode, 17)
+            self.ae(run("/bin/sh -c 'exit 17'", mode='xdg-open').returncode, 0)
+            missing = run(shlex.quote(str(root / 'missing-program')))
+            self.assertEqual(missing.returncode, 4, missing.stderr)
+            self.assertIn('missing-program', missing.stderr)
+            terminal.write_text('#!/bin/sh\nexit 0\n')
+            missing_status = run('/bin/true')
+            self.assertEqual(missing_status.returncode, 4, missing_status.stderr)
+            self.assertIn('exit status', missing_status.stderr)
+
     def test_parsing_of_open_actions(self):
         from kitty.open_actions import KeyAction, actions_for_url
 

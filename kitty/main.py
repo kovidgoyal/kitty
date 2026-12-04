@@ -686,6 +686,11 @@ def kitty_main(called_from_panel: bool = False) -> None:
         cli_opts.args = []
     else:
         cli_opts.args = rest
+    # choose-app sets this for the startup command in a dedicated Kitty process.
+    if (status_file := os.environ.pop('KITTY_CHOOSE_APP_STATUS_FILE', '')) and cli_opts.args:
+        from .child import Child
+
+        Child.startup_command_status_file = status_file
     if cli_opts.debug_startup:
         krd = getattr(sys, 'kitty_run_data', {})
         set_startup_timing(krd.get('launch_time', 0), krd.get('python_initialized_time', 0))

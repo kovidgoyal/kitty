@@ -10,9 +10,11 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 
+	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/tty"
 	"github.com/kovidgoyal/kitty/tools/tui"
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -76,24 +78,152 @@ func launch_detached(argv []string, cwd string, env []string) error {
 	return cmd.Process.Release()
 }
 
+const (
+	// kitty.main consumes this before setting up the child environment.
+	terminal_status_env      = "KITTY_CHOOSE_APP_STATUS_FILE"
+	terminal_program_command = "__choose_app_terminal_program__"
+)
+
+type terminal_program_result struct {
+	ExitCode int    `json:"exit_code"`
+	Error    string `json:"error,omitempty"`
+}
+
+func TerminalProgramEntryPoint(root *cli.Command) {
+	root.AddSubCommand(&cli.Command{
+		Name:            terminal_program_command,
+		Hidden:          true,
+		OnlyArgsAllowed: true,
+		Run: func(_ *cli.Command, args []string) (int, error) {
+			if len(args) < 3 {
+				return 1, fmt.Errorf("expected a status file, executable, and command line")
+			}
+			return run_terminal_program(args[0], args[1], args[2:])
+		},
+	})
+}
+
+func run_terminal_program(status_file, executable string, argv []string) (int, error) {
+	// The program shares the terminal's foreground process group. Let it
+	// receive terminal signals normally while this process waits for its status.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	cmd := exec.Command(executable, argv[1:]...)
+	cmd.Args[0] = argv[0]
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	var result terminal_program_result
+	if err := cmd.Run(); err != nil {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			result.ExitCode = exit_status_of(ee.ProcessState)
+		} else {
+			result.ExitCode, result.Error = exit_launch_error, err.Error()
+		}
+	}
+	// If choose-app was interrupted, it has removed the status file.
+	f, err := os.OpenFile(status_file, os.O_WRONLY, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return result.ExitCode, nil
+	}
+	if err != nil {
+		return 1, err
+	}
+	if err = errors.Join(json.NewEncoder(f).Encode(result), f.Close()); err != nil {
+		return 1, err
+	}
+	return result.ExitCode, nil
+}
+
+type started_program struct {
+	cmd         *exec.Cmd
+	status_file string
+}
+
+func (p started_program) wait() (int, error) {
+	err := p.cmd.Wait()
+	if err != nil {
+		if _, exited := errors.AsType[*exec.ExitError](err); !exited {
+			return 0, fmt.Errorf("failed to wait for %s to exit with error: %w", join_cmdline(p.cmd.Args), err)
+		}
+	}
+	if p.status_file == "" {
+		return exit_status_of(p.cmd.ProcessState), nil
+	}
+	var result terminal_program_result
+	raw, read_err := os.ReadFile(p.status_file)
+	if read_err != nil || json.Unmarshal(raw, &result) != nil {
+		return 0, &open_error{fmt.Errorf("the terminal %q exited without reporting the program's exit status, use a terminal that waits for the program or use --wait-exit-code=xdg-open", p.cmd.Args[0]), exit_launch_error}
+	}
+	if result.Error != "" {
+		return 0, &open_error{fmt.Errorf("failed to run the program in the terminal: %s", result.Error), exit_launch_error}
+	}
+	return result.ExitCode, nil
+}
+
 // waiting_launchers returns launchers that start programs the same way as
 // launch_detached, and wait for all of them to exit when wait is called. If
 // use_exit_status is true, the exit status of the programs is used as the
 // exit status, see wait_for_processes.
 func waiting_launchers(use_exit_status bool) launchers {
-	var started []*exec.Cmd
-	run := func(argv []string, cwd string, env []string) error {
+	var started []started_program
+	start := func(argv []string, cwd string, env []string, status_file string) error {
 		cmd := detached_command(argv, cwd, env)
 		if err := cmd.Start(); err != nil {
 			return err
 		}
-		started = append(started, cmd)
+		started = append(started, started_program{cmd, status_file})
 		return nil
 	}
+	run := func(argv []string, cwd string, env []string) error {
+		return start(argv, cwd, env, "")
+	}
 	wait := func() (int, error) {
+		defer func() {
+			for _, p := range started {
+				if p.status_file != "" {
+					_ = os.Remove(p.status_file)
+				}
+			}
+		}()
 		return wait_for_processes(started, syscall.SIGINT, syscall.SIGTERM)
 	}
-	return launchers{run: run, activate: dbus_activate, wait: wait, use_exit_status: use_exit_status}
+	ans := launchers{run: run, activate: dbus_activate, wait: wait, use_exit_status: use_exit_status}
+	if use_exit_status {
+		ans.run_in_terminal = func(settings *Settings, argv []string, cwd string, env []string) (err error) {
+			f, err := os.CreateTemp("", "kitty-choose-app-status-")
+			if err != nil {
+				return err
+			}
+			status_file := utils.Abspath(f.Name())
+			defer func() {
+				if err != nil {
+					_ = os.Remove(status_file)
+				}
+			}()
+			if err = f.Close(); err != nil {
+				return err
+			}
+			builtin := settings.uses_default_terminal()
+			if builtin {
+				env = append(env, terminal_status_env+"="+status_file)
+			} else {
+				exe, err := os.Executable()
+				if err != nil {
+					return err
+				}
+				argv = append([]string{exe, terminal_program_command, status_file, argv[0]}, argv...)
+			}
+			cmd, err := settings.terminal_command(argv)
+			if err != nil {
+				return err
+			}
+			if builtin && runtime.GOOS == "darwin" {
+				cmd = slices.Insert(cmd, 1, "-o", "macos_quit_when_last_window_closed=yes")
+			}
+			return start(cmd, cwd, env, status_file)
+		}
+	}
+	return ans
 }
 
 // wait_for_processes waits for all the started commands to exit, returning
@@ -102,7 +232,7 @@ func waiting_launchers(use_exit_status bool) launchers {
 // children, in the order they were started, with 128 + the signal number,
 // as in the shell, for children killed by a signal. A non-zero exit status
 // is not an error, only failures to wait for the children are returned.
-func wait_for_processes(cmds []*exec.Cmd, sigs ...os.Signal) (exit_status int, err error) {
+func wait_for_processes(cmds []started_program, sigs ...os.Signal) (exit_status int, err error) {
 	if len(cmds) == 0 {
 		return 0, nil
 	}
@@ -117,14 +247,12 @@ func wait_for_processes(cmds []*exec.Cmd, sigs ...os.Signal) (exit_status int, e
 	go func() {
 		var errs []error
 		status := 0
-		for _, cmd := range cmds {
-			if err := cmd.Wait(); err != nil {
-				ee, exited := errors.AsType[*exec.ExitError](err)
-				if !exited {
-					errs = append(errs, fmt.Errorf("failed to wait for %s to exit with error: %w", join_cmdline(cmd.Args), err))
-				} else if status == 0 {
-					status = exit_status_of(ee.ProcessState)
-				}
+		for _, p := range cmds {
+			rc, err := p.wait()
+			if err != nil {
+				errs = append(errs, err)
+			} else if status == 0 {
+				status = rc
 			}
 		}
 		done <- result{status, errors.Join(errs...)}
@@ -148,7 +276,7 @@ func exit_status_of(ps *os.ProcessState) int {
 
 // terminal_command returns the command line used to run argv in a terminal
 func (s *Settings) terminal_command(argv []string) ([]string, error) {
-	if s.Terminal == "" || s.Terminal == "kitty" {
+	if s.uses_default_terminal() {
 		return append([]string{utils.KittyExe(), "--"}, argv...), nil
 	}
 	prefix, err := shlex.Split(s.Terminal)
@@ -161,10 +289,15 @@ func (s *Settings) terminal_command(argv []string) ([]string, error) {
 	return append(prefix, argv...), nil
 }
 
+func (s *Settings) uses_default_terminal() bool {
+	return s.Terminal == "" || s.Terminal == "kitty"
+}
+
 // launchers are the ways of starting applications
 type launchers struct {
-	run      launch_func
-	activate activate_func
+	run             launch_func
+	run_in_terminal func(*Settings, []string, string, []string) error
+	activate        activate_func
 	// If not nil, programs are not started via D-Bus, when possible, and
 	// this is called to wait for the programs started by run to exit. It
 	// returns the exit status of the programs, see wait_for_processes.
@@ -238,16 +371,21 @@ func launch(settings *Settings, db *AppDatabase, choice Choice, targets []Target
 	}
 	var errs []error
 	for i, cmd := range cmds {
-		if e.Terminal {
-			if cmd, err = settings.terminal_command(cmd); err != nil {
-				return err
-			}
-		}
 		var env []string
 		if i == 0 && activation_token != "" {
 			env = append(env, "XDG_ACTIVATION_TOKEN="+activation_token)
 		}
-		if err = l.run(cmd, cwd, env); err != nil {
+		if e.Terminal && l.run_in_terminal != nil {
+			err = l.run_in_terminal(settings, cmd, cwd, env)
+		} else {
+			if e.Terminal {
+				if cmd, err = settings.terminal_command(cmd); err != nil {
+					return err
+				}
+			}
+			err = l.run(cmd, cwd, env)
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to run %s with error: %w", join_cmdline(cmd), err))
 		}
 	}
@@ -349,7 +487,11 @@ func open_targets(r *Resolver, targets []Target, always_ask bool, ask ask_func, 
 	if l.wait != nil {
 		var err error
 		if exit_status, err = l.wait(); err != nil {
-			fail(err, 1)
+			code := 1
+			if oe, ok := errors.AsType[*open_error](err); ok {
+				code = oe.exit_code
+			}
+			fail(err, code)
 		}
 		exit_status = utils.IfElse(l.use_exit_status, exit_status, 0)
 	}

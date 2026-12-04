@@ -597,6 +597,25 @@ read -r _
                 self.ae(argv, ('/bin/prog', 'arg'))
         self.ae(len(errors), 6)
 
+    def test_startup_command_status_wrapper(self) -> None:
+        from kitty.constants import kitten_exe
+
+        with tempfile.TemporaryDirectory() as tdir:
+            name = 'kitty-test-status-program'
+            program = os.path.join(tdir, name)
+            with open(program, 'w') as f:
+                f.write('#!/bin/sh\nexit 17\n')
+            os.chmod(program, 0o700)
+            self.set_options({'exe_search_path': {tdir: tdir}})
+            status_file = os.path.join(tdir, 'status')
+            with patch.object(Child, 'startup_command_status_file', status_file):
+                _, exe, argv = self._fork(argv=(name, 'arg'))
+                self.ae(exe, kitten_exe())
+                self.ae(argv, (exe, '__choose_app_terminal_program__', status_file, program, program, 'arg'))
+                _, exe, argv = self._fork(argv=(name, 'arg'))
+                self.ae(exe, program)
+                self.ae(argv, (program, 'arg'))
+
     def test_launch_wrapper_empty_path(self):
         from kitty.launch import get_env, parse_launch_args
         from kitty.launch_wrapper import LaunchRequest

@@ -115,6 +115,7 @@ func KittyToolEntryPoints(root *cli.Command) {
 	choose_files.EntryPoint(root)
 	// choose-app
 	choose_app.EntryPoint(root)
+	choose_app.TerminalProgramEntryPoint(root)
 	// command-palette
 	command_palette.EntryPoint(root)
 	// query-terminal

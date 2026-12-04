@@ -238,7 +238,9 @@ still result in the :program:`xdg-open` exit codes. Applications whose exit stat
 be known are not started and result in a launch failure. These are applications that can
 only be started via D-Bus, since they have no :code:`Exec` line, and on macOS, :code:`.app`
 bundles, since :program:`open` cannot report the application's exit status. Use :code:`xdg-open`
-to open such applications.
+to open such applications. For terminal programs, the terminal must wait for the
+program to exit. If it exits before the program reports its status, a launch
+failure is reported.
 
 
 --ask-in
