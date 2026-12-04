@@ -2533,6 +2533,8 @@ dealloc(Screen *self) {
     free(self->last_rendered_window_char.canvas);
     free(self->extra_cursors.locations);
     free(self->paused_rendering.extra_cursors.locations);
+    free(self->cell_image_batch.rows);
+    free(self->cell_image_batch.items);
     if (self->lc) {
         cleanup_list_of_chars(self->lc);
         free(self->lc);
@@ -6671,6 +6673,10 @@ copy_selections(Selections *dest, const Selections *src) {
 }
 
 static Line *render_line_for_virtual_y(Screen *self, int y, Line *line, index_type *lnum, bool *is_history);
+static void screen_render_line_graphics(Screen *self, Line *line, int32_t row);
+static void ssr_render_edge_line_graphics(Screen *self, bool mark_clean);
+static void begin_cell_image_batch(Screen *self, int32_t first_row, uint32_t num_rows);
+static void flush_cell_image_batch(Screen *self);
 
 // For a frame without maps: the history rows rendered at levels are shown in logical order from now on
 static void
@@ -6704,6 +6710,11 @@ screen_pause_rendering(Screen *self, bool pause, int for_in_ms) {
         return true;
     }
     if (self->paused_rendering.expires_at) return false;
+    // The cell images of unicode placeholders are only created when rendering,
+    // and graphics commands can remove them without a render since, for
+    // example, adding a virtual placement removes all of them. Create them
+    // now so that the images snapshotted below are complete, see #11003
+    if (UNLIKELY(self->smooth_scroll.count)) ssr_render_edge_line_graphics(self, false);
     if (!self->paused_rendering.grman) self->paused_rendering.grman = grman_alloc(true);
     if (!self->paused_rendering.grman) return false;
     if (for_in_ms <= 0) for_in_ms = 2000;
@@ -6734,16 +6745,22 @@ screen_pause_rendering(Screen *self, bool pause, int for_in_ms) {
     if (!b && self->bidi_maps) bidi_frame_unmapped(self);
     self->paused_rendering.linebuf->bidi_stamped = b != NULL;
     Line line = {.text_cache = self->text_cache};
+    begin_cell_image_batch(self, -(int32_t)row_offset - (int32_t)self->scrolled_by, num_rows);
     for (index_type y = 0; y < num_rows; y++) {
         index_type lnum;
         bool is_history;
         Line *src = render_line_for_virtual_y(self, (int)y - (int)row_offset, &line, &lnum, &is_history);
         if (src) {
+            // As in screen_update_cell_data(), the lines of the screen are only
+            // rendered when dirty, and they stay dirty so that their text is
+            // rendered after the pause
+            if (is_history || src->attrs.has_dirty_text) screen_render_line_graphics(self, src, (int)y - (int)row_offset - (int)self->scrolled_by);
             linebuf_init_line(self->paused_rendering.linebuf, y);
             copy_line(src, self->paused_rendering.linebuf->line);
             self->paused_rendering.linebuf->line_attrs[y] = src->attrs;
         } else linebuf_clear_line(self->paused_rendering.linebuf, y, true);
     }
+    flush_cell_image_batch(self);
     copy_selections(&self->paused_rendering.selections, &self->selections);
     copy_selections(&self->paused_rendering.url_ranges, &self->url_ranges);
     if (self->extra_cursors.count) {
@@ -6939,6 +6956,90 @@ ssr_history_region_for_row(const Screen *self, int32_t row) {
     return 0;
 }
 
+typedef struct PendingCellImage {
+    int32_t row;
+    index_type col;
+    uint32_t image_id, placement_id, img_col, img_row, columns;
+} PendingCellImage;
+
+// Removing the cell images of a row goes over all the image refs, so when
+// rendering many rows, it is done for all of them at once, by
+// flush_cell_image_batch(), which also creates their new cell images. The
+// rows are first_row + i for i in [0, num_rows). The cell images of smooth
+// scroll regions are kept or not depending on their rows, so they are
+// handled row by row.
+static void
+begin_cell_image_batch(Screen *self, int32_t first_row, uint32_t num_rows) {
+    __typeof__(self->cell_image_batch) *b = &self->cell_image_batch;
+    if (b->active || UNLIKELY(self->smooth_scroll.count) || !num_rows || !grman_has_any_images(self->grman)) return;
+    if (num_rows > b->rows_capacity) {
+        uint8_t *rows = realloc(b->rows, num_rows);
+        if (!rows) return; // render row by row
+        b->rows = rows;
+        b->rows_capacity = num_rows;
+    }
+    memset(b->rows, 0, num_rows);
+    b->first_row = first_row;
+    b->num_rows = num_rows;
+    b->has_rows = false;
+    b->count = 0;
+    b->active = true;
+}
+
+static void
+flush_cell_image_batch(Screen *self) {
+    __typeof__(self->cell_image_batch) *b = &self->cell_image_batch;
+    if (!b->active) return;
+    b->active = false;
+    if (b->has_rows) grman_remove_cell_images_in_rows(self->grman, b->first_row, b->num_rows, b->rows);
+    for (size_t i = 0; i < b->count; i++) {
+        const PendingCellImage *p = b->items + i;
+        grman_put_cell_image(self->grman, p->row, p->col, p->image_id, p->placement_id, p->img_col, p->img_row, p->columns, 1, 0, self->cell_size);
+    }
+    b->count = 0;
+}
+
+static bool
+batch_cell_image_row(Screen *self, int32_t row) {
+    __typeof__(self->cell_image_batch) *b = &self->cell_image_batch;
+    if (!b->active || row < b->first_row || (int64_t)row - b->first_row >= b->num_rows) return false;
+    b->rows[row - b->first_row] = 1;
+    b->has_rows = true;
+    return true;
+}
+
+static void
+put_cell_image(
+    Screen *self,
+    int32_t row,
+    index_type col,
+    uint32_t image_id,
+    uint32_t placement_id,
+    uint32_t img_col,
+    uint32_t img_row,
+    uint32_t columns,
+    uint32_t region) {
+    __typeof__(self->cell_image_batch) *b = &self->cell_image_batch;
+    if (b->active && !region) {
+        if (b->count >= b->capacity) {
+            const size_t capacity = MAX(64u, b->capacity * 2);
+            PendingCellImage *items = realloc(b->items, capacity * sizeof(items[0]));
+            // Create the cell images now, and render the rest row by row
+            if (!items) flush_cell_image_batch(self);
+            else {
+                b->items = items;
+                b->capacity = capacity;
+            }
+        }
+        if (b->active) {
+            b->items[b->count++] = (PendingCellImage){
+                .row = row, .col = col, .image_id = image_id, .placement_id = placement_id, .img_col = img_col, .img_row = img_row, .columns = columns};
+            return;
+        }
+    }
+    grman_put_cell_image(self->grman, row, col, image_id, placement_id, img_col, img_row, columns, 1, region, self->cell_size);
+}
+
 // Scan the line and create cell images in place of unicode placeholders
 // reserved for image placement. The line is at row of the screen and starts
 // at column x. When overflow_region is non-zero, the line is in the overflow
@@ -6950,7 +7051,7 @@ render_line_graphics(Screen *self, Line *line, int32_t row, index_type x, uint32
     // Remove existing images.
     uint32_t region = overflow_region;
     if (overflow_region) grman_remove_region_cell_images(self->grman, row, overflow_region);
-    else {
+    else if (!batch_cell_image_row(self, row)) {
         // The images of the cells of the screen do not replace the images
         // in the overflow buffers of regions at the same row, except for the
         // scrollback, which is the overflow buffer of the region using it
@@ -7013,18 +7114,7 @@ render_line_graphics(Screen *self, Line *line, int32_t row, index_type x, uint32
             // has a non-zero length.
             if (run_length > 0) {
                 uint32_t img_id = prev_img_id_lower24bits | (prev_img_id_higher8bits - 1) << 24;
-                grman_put_cell_image(
-                    self->grman,
-                    row,
-                    x + i - run_length,
-                    img_id,
-                    prev_placement_id,
-                    prev_img_col - run_length,
-                    prev_img_row - 1,
-                    run_length,
-                    1,
-                    region,
-                    self->cell_size);
+                put_cell_image(self, row, x + i - run_length, img_id, prev_placement_id, prev_img_col - run_length, prev_img_row - 1, run_length, region);
             }
             // Start a new run.
             if (cell_first_char(cpu_cell, self->text_cache) == IMAGE_PLACEHOLDER_CHAR) {
@@ -7043,18 +7133,7 @@ render_line_graphics(Screen *self, Line *line, int32_t row, index_type x, uint32
     if (run_length > 0) {
         // Render the last run.
         uint32_t img_id = prev_img_id_lower24bits | (prev_img_id_higher8bits - 1) << 24;
-        grman_put_cell_image(
-            self->grman,
-            row,
-            x + i - run_length,
-            img_id,
-            prev_placement_id,
-            prev_img_col - run_length,
-            prev_img_row - 1,
-            run_length,
-            1,
-            region,
-            self->cell_size);
+        put_cell_image(self, row, x + i - run_length, img_id, prev_placement_id, prev_img_col - run_length, prev_img_row - 1, run_length, region);
     }
 }
 
@@ -7116,6 +7195,7 @@ screen_update_only_line_graphics_data(Screen *self) {
     // Rows marked clean here were not seen by a walk
     if (self->bidi_maps) self->bidi_maps->reusable = false;
     Line line = {.text_cache = self->text_cache};
+    begin_cell_image_batch(self, -render_row_offset - (int32_t)self->scrolled_by, render_lines);
     for (unsigned int render_row = 0; render_row < render_lines; render_row++) {
         const int virtual_y = (int)render_row - render_row_offset;
         bool is_history = false;
@@ -7128,6 +7208,7 @@ screen_update_only_line_graphics_data(Screen *self) {
             }
         }
     }
+    flush_cell_image_batch(self);
     if (UNLIKELY(self->smooth_scroll.count)) ssr_render_edge_line_graphics(self, true);
 }
 
@@ -7438,6 +7519,7 @@ screen_update_cell_data(Screen *self, void *address, FONTS_DATA_HANDLE fonts_dat
     const uint16_t *v2l = NULL;
     bool relevel = false;
     const RenderCursor render_cursor = render_cursor_for(self, self->cursor);
+    begin_cell_image_batch(self, -render_row_offset - (int32_t)self->scrolled_by, render_lines);
     for (unsigned int render_row = 0; render_row < render_lines; render_row++) {
         const int virtual_y = (int)render_row - render_row_offset;
         bool is_history = false;
@@ -7482,6 +7564,7 @@ screen_update_cell_data(Screen *self, void *address, FONTS_DATA_HANDLE fonts_dat
         if (UNLIKELY(v2l)) update_line_data_permuted(linep, render_row, address, v2l);
         else update_line_data(linep, render_row, address);
     }
+    flush_cell_image_batch(self);
     if (is_overlay_active && self->overlay_line.ynum + self->scrolled_by < self->lines) {
         if (self->overlay_line.is_dirty) {
             linebuf_init_line(self->linebuf, self->overlay_line.ynum);

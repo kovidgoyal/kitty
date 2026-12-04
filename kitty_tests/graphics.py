@@ -1305,6 +1305,67 @@ class TestGraphics(BaseTest):
         self.ae(refs[1]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 1.0})
         self.ae(refs[2]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 0.5})
 
+    def test_unicode_placeholders_virtual_placement_before_pause(self):
+        # Adding a virtual placement removes the cell images of all the
+        # placeholders on the screen. A synchronized update starting before
+        # they are rendered again must still show them, see #11003
+        cw, ch = 10, 20
+        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, lines=4, scrollback=10)
+
+        def draw_placeholders(imgid):
+            s.apply_sgr(f'38;5;{imgid}')
+            s.draw('\U0010eeee̅̅\U0010eeee̅̍')
+            s.apply_sgr('39')
+
+        def rendered():
+            # Recreated cell images get new ref ids
+            return [{k: v for k, v in r.items() if k != 'ref_id'} for r in s.update_graphics_layers()]
+
+        for imgid in (1, 2):
+            put_image(s, 20, 20, num_cols=2, num_lines=1, unicode_placeholder=1, id=imgid)
+        draw_placeholders(1)
+        s.carriage_return(), s.linefeed()
+        draw_placeholders(2)
+        for scrolled_by in (0, 1):
+            with self.subTest(scrolled_by=scrolled_by):
+                if scrolled_by:
+                    # Image 1 moves into the scrollback, which is shown
+                    for i in range(3):
+                        s.carriage_return(), s.linefeed()
+                    s.scroll(scrolled_by, True)
+                s.update_only_line_graphics_data()
+                before = rendered()
+                self.ae(len(before), 2)
+                put_image(s, 20, 20, num_cols=2, num_lines=1, unicode_placeholder=1, id=1)
+                parse_bytes(s, b'\x1b[?2026h')
+                self.ae(rendered(), before)
+                parse_bytes(s, b'\x1b[?2026l')
+                s.update_only_line_graphics_data()
+                self.ae(rendered(), before)
+
+    def test_unicode_placeholders_many_runs(self):
+        # More cell images than fit in the initial batch of pending cell images
+        cw, ch = 10, 20
+        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, cols=20, lines=10)
+        for imgid in (1, 2):
+            put_image(s, 20, 20, num_cols=1, num_lines=1, unicode_placeholder=1, id=imgid)
+        for y in range(s.lines):
+            s.cursor_position(y + 1, 1)
+            for x in range(s.columns):
+                # Alternating images, so that every cell is a run of its own
+                s.apply_sgr(f'38;5;{x % 2 + 1}')
+                s.draw('\U0010eeee̅̅')
+        s.apply_sgr('39')
+        s.update_only_line_graphics_data()
+        refs = layers(s)
+        self.ae(len(refs), s.lines * s.columns)
+        self.ae(len({(r['dest_rect']['left'], r['dest_rect']['top']) for r in refs}), s.lines * s.columns)
+        # Rendering again replaces the cell images
+        s.cursor_position(1, 1)
+        s.erase_in_line(2)
+        s.update_only_line_graphics_data()
+        self.ae(len(layers(s)), (s.lines - 1) * s.columns)
+
     def test_unicode_placeholders_scroll(self):
         # Here we test scrolling of a region. We'll draw an image spanning 8
         # rows and then scroll only the middle part of this image. Each

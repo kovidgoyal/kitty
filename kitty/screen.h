@@ -415,6 +415,17 @@ typedef struct {
         char_type idx_plus_1[16];
     } tab_cache;
     monotonic_t parsing_at;
+    // While active, the cell images of the unicode placeholders of the rows
+    // being rendered are removed and created in one go by
+    // flush_cell_image_batch(), instead of row by row, see begin_cell_image_batch()
+    struct {
+        bool active, has_rows;
+        int32_t first_row;
+        uint32_t num_rows, rows_capacity;
+        uint8_t *rows; // non-zero for the rows whose cell images are to be removed
+        struct PendingCellImage *items;
+        size_t count, capacity;
+    } cell_image_batch;
     ExtraCursors extra_cursors;
     struct {
         bool active;
