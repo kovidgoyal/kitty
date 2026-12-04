@@ -366,6 +366,9 @@ Detailed list of changes
   for new windows when the working directory of the foreground process cannot
   be read, for example because it is running as another user (:pull:`11005`)
 
+- Remote control: Fix ``kitten @ set-colors`` crashing on an ``rgb:`` color
+  whose components have different numbers of digits, such as ``rgb:12/3/4``
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
