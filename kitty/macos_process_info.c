@@ -22,9 +22,13 @@ cwd_of_process(PyObject *self UNUSED, PyObject *pid_) {
         PyErr_SetString(PyExc_TypeError, "pid cannot be negative");
         return NULL;
     }
-    struct proc_vnodepathinfo vpi;
+    struct proc_vnodepathinfo vpi = {0};
+    errno = 0;
     int ret = proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &vpi, sizeof(vpi));
-    if (ret <= 0) {
+    // proc_pidinfo returns the number of bytes written, which is 0 on failure.
+    // A short write means vpi is not fully populated, so treat it as failure too.
+    if (ret < (int)sizeof(vpi)) {
+        if (!errno) errno = EINVAL;
         PyErr_SetFromErrno(PyExc_OSError);
         return NULL;
     }

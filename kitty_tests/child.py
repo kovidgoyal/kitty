@@ -172,12 +172,12 @@ time.sleep(300)
         c.kitty_wrappers = wrappers
         return c
 
-    def test_cwd_of_dead_process(self):
-        p = subprocess.Popen([kitty_exe(), '+runpy', 'pass'])
-        p.wait()
-        # A failed lookup must not return the cwd of the previous one
+    def test_cwd_of_nonexistent_process(self):
+        # A failed lookup must not return the cwd of the previous one. Use a
+        # pid larger than the maximum pid on any supported OS so it can never
+        # refer to a live process.
         ans = []
-        for pid in (os.getpid(), p.pid):
+        for pid in (os.getpid(), 2**30):
             try:
                 ans.append(cwd_of_process(pid))
             except (OSError, ValueError):

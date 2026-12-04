@@ -362,6 +362,10 @@ Detailed list of changes
   <clone_shell>` hanging forever when ``PATH`` contains a directory with a
   space in its name (:pull:`11004`)
 
+- macOS: Fix the working directory of a different process sometimes being used
+  for new windows when the working directory of the foreground process cannot
+  be read, for example because it is running as another user (:pull:`11005`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
