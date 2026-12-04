@@ -1572,6 +1572,15 @@ report_reaped_pids(void) {
     for (size_t n = 0; n < i; n++) { call_boss(on_monitored_pid_death, "li", (long)pids[n].pid, pids[n].status); }
 }
 
+static PyObject *
+py_report_reaped_pids(PyObject *self UNUSED, PyObject *args UNUSED) {
+    // Used at shutdown, after the I/O thread has stopped, to report pids it
+    // reaped after the last tick of the main loop
+    report_reaped_pids();
+    if (PyErr_Occurred()) return NULL;
+    Py_RETURN_NONE;
+}
+
 static void *
 thread_write(void *x) {
     ThreadWriteData *data = (ThreadWriteData *)x;
@@ -2910,6 +2919,7 @@ static PyMethodDef module_methods[] = {
     {"add_timer", (PyCFunction)add_python_timer, METH_VARARGS, ""},
     {"remove_timer", (PyCFunction)remove_python_timer, METH_VARARGS, ""},
     METHODB(monitor_pid, METH_VARARGS),
+    {"report_reaped_pids", (PyCFunction)py_report_reaped_pids, METH_NOARGS, ""},
     METHODB(send_data_to_peer, METH_VARARGS),
     METHODB(cocoa_set_menubar_title, METH_VARARGS),
     METHODB(mask_kitty_signals_process_wide, METH_NOARGS),

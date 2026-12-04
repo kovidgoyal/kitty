@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -347,6 +349,24 @@ func TestOpenTargetsWait(t *testing.T) {
 	if len(runs) > 0 || len(activated) > 0 {
 		t.Fatalf("D-Bus only application was started when using exit status: %v %v", runs, activated)
 	}
+	// kitty is asked to exit with the exit status of terminal programs only
+	// when it is used, other terminals are run unchanged. On macOS, kitty is
+	// also made to quit when its window is closed, so that it can be waited for.
+	in_terminal := Choice{Cmdline: []string{"nvim"}, Terminal: true}
+	kitty := []string{utils.KittyExe()}
+	if runtime.GOOS == "darwin" {
+		kitty = append(kitty, "-o", "macos_quit_when_last_window_closed=yes")
+	}
+	in_kitty := func(flags ...string) [][]string {
+		prefix := append(append(slices.Clone(kitty), flags...), "--", "nvim")
+		return [][]string{append(slices.Clone(prefix), a), append(slices.Clone(prefix), b)}
+	}
+	check(launchers{run: run, activate: activate, wait: wait}, in_terminal, in_kitty(), nil, 1)
+	check(launchers{run: run, activate: activate, wait: wait, use_exit_status: true}, in_terminal, in_kitty("--exit-code-from-first-window"), nil, 1)
+	default_terminal := settings.Terminal
+	settings.Terminal = "foot -e"
+	check(launchers{run: run, activate: activate, wait: wait, use_exit_status: true}, in_terminal, [][]string{{"foot", "-e", "nvim", a}, {"foot", "-e", "nvim", b}}, nil, 1)
+	settings.Terminal = default_terminal
 
 	// Real programs are run concurrently, and waited for. The program for a
 	// blocks reading from a FIFO until the program for b writes to it, so

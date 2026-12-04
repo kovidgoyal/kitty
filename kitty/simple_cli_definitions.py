@@ -458,6 +458,21 @@ affects the first window. You can quit by either using the close window
 shortcut or running the exit command.
 
 
+--exit-code-from-first-window
+type=bool-set
+When :italic:`{appname}` quits, exit with the exit code of the program running in
+the first window, instead of zero. Programs killed by a signal give 128 plus the
+signal number, as in the shell. If the program is still running when
+:italic:`{appname}` quits, it is sent the SIGHUP signal, as usual, and its exit code
+is used, if it exits within five seconds, otherwise the exit code is one. Useful for
+scripts that run a program in :italic:`{appname}` and need to know whether it
+succeeded. The exit code is that of the process :italic:`{appname}` starts, so with
+:option:`{appname} --hold` it is that of the shell, and with a :ref:`launch wrapper
+<launch_wrapper>` that does not replace itself with the program, that of the wrapper.
+Has no effect with :option:`{appname} --detach` or when the program is run in an
+already running instance, with :option:`{appname} --single-instance`.
+
+
 --single-instance -1
 type=bool-set
 If specified only a single instance of :italic:`{appname}` will run. New

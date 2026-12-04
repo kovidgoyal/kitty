@@ -218,6 +218,11 @@ Detailed list of changes
 - A new option :opt:`ime_preedit_style` to control how the pre-edit text of
   input methods and dictation is styled (:iss:`10739`)
 
+- A new :option:`kitty --exit-code-from-first-window` flag to have kitty exit
+  with the exit code of the program running in its first window. The choose-app
+  kitten uses it to report the exit status of programs run in kitty, with
+  :option:`--wait-exit-code <kitty +kitten choose_app --wait-exit-code>`
+
 - Remote control: Automatically remove stale sockets left behind by a killed
   kitty when using :option:`kitty --listen-on`
 

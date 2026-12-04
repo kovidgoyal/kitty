@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 
@@ -146,10 +147,21 @@ func exit_status_of(ps *os.ProcessState) int {
 	return ps.ExitCode()
 }
 
-// terminal_command returns the command line used to run argv in a terminal
-func (s *Settings) terminal_command(argv []string) ([]string, error) {
+// terminal_command returns the command line used to run argv in a terminal.
+// If waiting is true and the terminal is kitty, kitty is made to quit when
+// argv exits, even on macOS, where it otherwise keeps running with no
+// windows, and if use_exit_status is also true, to exit with the exit status
+// of argv. Other terminals are run as is.
+func (s *Settings) terminal_command(argv []string, waiting, use_exit_status bool) ([]string, error) {
 	if s.Terminal == "" || s.Terminal == "kitty" {
-		return append([]string{utils.KittyExe(), "--"}, argv...), nil
+		ans := []string{utils.KittyExe()}
+		if waiting && runtime.GOOS == "darwin" {
+			ans = append(ans, "-o", "macos_quit_when_last_window_closed=yes")
+		}
+		if waiting && use_exit_status {
+			ans = append(ans, "--exit-code-from-first-window")
+		}
+		return append(append(ans, "--"), argv...), nil
 	}
 	prefix, err := shlex.Split(s.Terminal)
 	if err != nil {
@@ -239,7 +251,7 @@ func launch(settings *Settings, db *AppDatabase, choice Choice, targets []Target
 	var errs []error
 	for i, cmd := range cmds {
 		if e.Terminal {
-			if cmd, err = settings.terminal_command(cmd); err != nil {
+			if cmd, err = settings.terminal_command(cmd, waiting, l.use_exit_status); err != nil {
 				return err
 			}
 		}

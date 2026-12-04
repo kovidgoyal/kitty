@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from functools import partial
 from gettext import gettext as _
 from gettext import ngettext
 from itertools import chain
+from time import monotonic as time_monotonic
 from time import sleep
 from typing import (
     TYPE_CHECKING,
@@ -125,6 +127,7 @@ from .fast_data_types import (
     os_window_focus_counters,
     os_window_font_size,
     redirect_mouse_handling,
+    report_reaped_pids,
     request_callback_with_thumbnail,
     ring_bell,
     run_with_activation_token,
@@ -395,6 +398,72 @@ class DumpCommands:  # {{{
 # }}}
 
 
+class FirstWindowExitCode:
+    """
+    Tracks the exit code of the program in the first window, for
+    kitty --exit-code-from-first-window
+    """
+
+    def __init__(self) -> None:
+        self.pid = 0
+        self.exit_code: int | None = None
+
+    def monitor(self, pid: int, boss: 'Boss') -> None:
+        # Must be called before the child is marked as ready, as it cannot
+        # exit before that, so it cannot be reaped before it is monitored
+        self.pid = pid
+        boss.monitor_pid(pid, self.on_child_death)
+
+    def on_child_death(self, wait_status: int, err: Exception | None) -> None:
+        if err is None:
+            self.exit_code = exit_code_of_wait_status(wait_status)
+
+    def wait_for_exit(self, timeout: float = 5) -> int:
+        """
+        Return the exit code, waiting for the program to exit if necessary.
+        Must be called after the I/O thread has stopped and the reaped pids
+        have been reported, in Boss.destroy(), as otherwise it could reap the
+        program first. Called after the GUI is shut down, so that kitty does
+        not appear hung while waiting.
+        """
+        if self.exit_code is not None:
+            return self.exit_code
+        if not self.pid:
+            log_error('No program was started in the first window, cannot report its exit code')
+            return 1
+        hangup_sent = False
+        deadline = time_monotonic() + timeout
+        while True:
+            try:
+                pid, wait_status = os.waitpid(self.pid, os.WNOHANG)
+            except ChildProcessError:
+                log_error(f'The exit code of the program in the first window (pid: {self.pid}) is not available')
+                return 1
+            if pid:
+                return exit_code_of_wait_status(wait_status)
+            if not hangup_sent:
+                # The program is still running. The I/O thread hangs up the
+                # programs in all windows when it stops, but the first window
+                # might have been closed earlier, so hang it up again
+                hangup_sent = True
+                try:
+                    os.killpg(os.getpgid(self.pid), signal.SIGHUP)
+                except ProcessLookupError:
+                    pass
+                except OSError as e:
+                    log_error(f'Failed to send SIGHUP to the program in the first window (pid: {self.pid}) with error: {e}')
+            if time_monotonic() > deadline:
+                log_error(f'The program in the first window (pid: {self.pid}) did not exit, cannot report its exit code')
+                return 1
+            sleep(0.01)
+
+
+def exit_code_of_wait_status(wait_status: int) -> int:
+    # 128 + the signal number for programs killed by a signal, as in the shell
+    code = os.waitstatus_to_exitcode(wait_status)
+    return 128 - code if code < 0 else code
+
+
 class VisualSelect:
     def __init__(
         self,
@@ -524,6 +593,7 @@ class Boss:
             listen_fd,
         )
         self.args: CLIOptions = args
+        self.first_window_exit_code = FirstWindowExitCode() if args.exit_code_from_first_window else None
         self.mouse_handler: Callable[[WindowSystemMouseEvent], None] | None = None
         set_boss(self)
         self.mappings: Mappings = Mappings(global_shortcuts, self.refresh_active_tab_bar)
@@ -861,6 +931,8 @@ class Boss:
         assert window.child.pid is not None and window.child.child_fd is not None
         self.child_monitor.add_child(window.id, window.child.pid, window.child.child_fd, window.screen)
         self.window_id_map[window.id] = window
+        if (fw := self.first_window_exit_code) is not None and not fw.pid:
+            fw.monitor(window.child.pid, self)
 
     def _handle_remote_command(self, cmd: memoryview, window: Window | None = None, peer_id: int = 0) -> RCResponse:
         from .remote_control import is_cmd_allowed, parse_cmd, remote_control_allowed
@@ -3367,6 +3439,10 @@ class Boss:
     def destroy(self) -> None:
         self.shutting_down = True
         self.child_monitor.shutdown_monitor()
+        if self.first_window_exit_code is not None:
+            # Report the pids reaped by the I/O thread after the last tick of
+            # the main loop, see FirstWindowExitCode.wait_for_exit()
+            report_reaped_pids()
         self.set_update_check_process()
         self.update_check_process = None
         del self.child_monitor

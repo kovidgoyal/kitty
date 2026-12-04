@@ -550,6 +550,9 @@ def remove_timer(timer_id: int) -> None:
 def monitor_pid(pid: int) -> None:
     pass
 
+def report_reaped_pids() -> None:
+    pass
+
 def is_render_in_progress() -> bool:
     pass
 

@@ -11,6 +11,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager, suppress
 from gettext import gettext as _
 from threading import Thread
+from typing import TYPE_CHECKING
 
 from . import logout_session
 from .child import set_default_env, set_LANG_in_default_env
@@ -82,6 +83,9 @@ from .utils import (
     safe_mtime,
     startup_notification_handler,
 )
+
+if TYPE_CHECKING:
+    from .boss import FirstWindowExitCode
 
 
 def set_custom_ibeam_cursor() -> None:
@@ -334,7 +338,7 @@ def import_slow_modules() -> None:
 slow_modules_importer: Thread | None = None
 
 
-def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (), talk_fd: int = -1) -> None:
+def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (), talk_fd: int = -1) -> 'FirstWindowExitCode | None':
     # Joined here rather than in kitty_main() so that font selection, started
     # in AppRunner.__call__(), runs in parallel with the imports
     if slow_modules_importer is not None:
@@ -347,7 +351,7 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
     _is_panel_kitten = run_app.cached_values_name == 'panel'
     if _is_panel_kitten and run_app.layer_shell_config and run_app.layer_shell_config.output_name in ('list', 'listjson'):
         list_monitors(run_app.layer_shell_config.output_name == 'listjson')
-        return
+        return None
     if is_macos:
         global_shortcuts = set_cocoa_global_shortcuts(opts)
         if opts.macos_custom_beam_cursor:
@@ -444,6 +448,7 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
             boss.child_monitor.main_loop()
         finally:
             boss.destroy()
+        return boss.first_window_exit_code
 
 
 class AppRunner:
@@ -453,7 +458,7 @@ class AppRunner:
         self.layer_shell_config: LayerShellConfig | None = None
         self.initial_window_size_func = initial_window_size_func
 
-    def __call__(self, opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (), talk_fd: int = -1) -> None:
+    def __call__(self, opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (), talk_fd: int = -1) -> 'FirstWindowExitCode | None':
         if theme_colors.refresh():
             theme_colors.patch_opts(opts, args.debug_rendering)
         set_options(opts, is_wayland(), args.debug_rendering, args.debug_font_fallback)
@@ -462,7 +467,7 @@ class AppRunner:
             # the results are used when the first OS Window is created
             set_font_family(opts, add_builtin_nerd_font=True, threaded=True)
             startup_timing('Font selection started')
-            _run_app(opts, args, bad_lines, talk_fd)
+            return _run_app(opts, args, bad_lines, talk_fd)
         finally:
             set_options(None)
             free_font_data()  # must free font data before glfw/freetype/fontconfig/opengl etc are finalized
@@ -656,7 +661,7 @@ def set_locale() -> None:
             set_LANG_in_default_env(old_lang)
 
 
-def kitty_main(called_from_panel: bool = False) -> None:
+def kitty_main(called_from_panel: bool = False) -> int:
     running_in_kitty(True)
 
     args = sys.argv[1:]
@@ -705,7 +710,7 @@ def kitty_main(called_from_panel: bool = False) -> None:
         from kitty.client import main as client_main
 
         client_main(cli_opts.replay_commands)
-        return
+        return 0
     set_ignore_config_dir_files('NONE' in cli_opts.config)
     bad_lines: list[BadLine] = []
     opts = create_opts(cli_opts, accumulate_bad_lines=bad_lines)
@@ -741,10 +746,12 @@ def kitty_main(called_from_panel: bool = False) -> None:
     try:
         with setup_profiling():
             # Avoid needing to launch threads to reap zombies
-            run_app(opts, cli_opts, bad_lines, talk_fd)
+            first_window_exit_code = run_app(opts, cli_opts, bad_lines, talk_fd)
     finally:
         glfw_terminate()
         cleanup_ssh_control_masters()
+    # Waited for after the GUI is shut down, so that kitty does not appear hung
+    return 0 if first_window_exit_code is None else first_window_exit_code.wait_for_exit()
 
 
 def main(called_from_panel: bool = False) -> None:
@@ -757,7 +764,7 @@ def main(called_from_panel: bool = False) -> None:
                 # the config and re-run
                 os.execl(kitten_exe(), kitten_exe(), 'quick-access-terminal')
             set_use_os_log(True)
-        kitty_main(called_from_panel)
+        exit_code = kitty_main(called_from_panel)
     except Exception:
         import traceback
 
@@ -768,3 +775,5 @@ def main(called_from_panel: bool = False) -> None:
         # we cant rely on this running during module unloading of fast_data_types as Python fails
         # to unload the module, due to reference cycles, I am guessing.
         run_at_exit_cleanup_functions()
+    if exit_code:
+        raise SystemExit(exit_code)
