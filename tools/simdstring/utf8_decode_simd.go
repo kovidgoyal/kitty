@@ -26,6 +26,9 @@ import (
 func init() {
 	if simd_vector_size() > 0 {
 		utf8_decode_to_esc_impl = (*UTF8Decoder).decode_to_esc_simd
+		copy_ascii16_simd = func(dest *[16]rune, lo, hi uint64) {
+			store_u8_as_u32(unsafe.Pointer(dest), 0, archsimd.Uint64x2{}.SetElem(0, lo).SetElem(1, hi).ReshapeToUint8s())
+		}
 	}
 }
 
