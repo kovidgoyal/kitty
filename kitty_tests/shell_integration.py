@@ -243,7 +243,7 @@ class ShellIntegration(BaseTest):
             spaced = os.path.join(home_dir, 'my tools', 'bin')
             base = os.pathsep.join(dict.fromkeys(x for x in env['PATH'].split(os.pathsep) if x))
             env['KITTY_IS_CLONE_LAUNCH'] = serialize_env('bash', {'PATH': os.pathsep.join((spaced, base, spaced, base))})
-            cp = run_interactive_bash(command, env, timeout=10)
+            cp = run_interactive_bash(command, env, timeout=3)
         self.assertEqual(cp.returncode, 0, cp.stderr.decode())
         self.assertEqual(cp.stdout.decode(), os.pathsep.join((spaced, base)))
 

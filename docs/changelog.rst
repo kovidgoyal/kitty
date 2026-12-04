@@ -358,7 +358,7 @@ Detailed list of changes
 
 - Bash integration: Fix the shell started by :ref:`clone-in-kitty
   <clone_shell>` hanging forever when ``PATH`` contains a directory with a
-  space in its name
+  space in its name (:pull:`11004`)
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
