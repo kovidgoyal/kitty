@@ -6671,6 +6671,8 @@ copy_selections(Selections *dest, const Selections *src) {
 }
 
 static Line *render_line_for_virtual_y(Screen *self, int y, Line *line, index_type *lnum, bool *is_history);
+static void screen_render_line_graphics(Screen *self, Line *line, int32_t row);
+static void ssr_render_edge_line_graphics(Screen *self, bool mark_clean);
 
 // For a frame without maps: the history rows rendered at levels are shown in logical order from now on
 static void
@@ -6704,6 +6706,11 @@ screen_pause_rendering(Screen *self, bool pause, int for_in_ms) {
         return true;
     }
     if (self->paused_rendering.expires_at) return false;
+    // The cell images of unicode placeholders are only created when rendering,
+    // and graphics commands can remove them without a render since, for
+    // example, adding a virtual placement removes all of them. Create them
+    // now so that the images snapshotted below are complete, see #11003
+    if (UNLIKELY(self->smooth_scroll.count)) ssr_render_edge_line_graphics(self, false);
     if (!self->paused_rendering.grman) self->paused_rendering.grman = grman_alloc(true);
     if (!self->paused_rendering.grman) return false;
     if (for_in_ms <= 0) for_in_ms = 2000;
@@ -6739,6 +6746,10 @@ screen_pause_rendering(Screen *self, bool pause, int for_in_ms) {
         bool is_history;
         Line *src = render_line_for_virtual_y(self, (int)y - (int)row_offset, &line, &lnum, &is_history);
         if (src) {
+            // As in screen_update_cell_data(), the lines of the screen are only
+            // rendered when dirty, and they stay dirty so that their text is
+            // rendered after the pause
+            if (is_history || src->attrs.has_dirty_text) screen_render_line_graphics(self, src, (int)y - (int)row_offset - (int)self->scrolled_by);
             linebuf_init_line(self->paused_rendering.linebuf, y);
             copy_line(src, self->paused_rendering.linebuf->line);
             self->paused_rendering.linebuf->line_attrs[y] = src->attrs;

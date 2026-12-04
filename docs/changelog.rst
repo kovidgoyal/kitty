@@ -308,6 +308,10 @@ Detailed list of changes
   multiple of the cell size being drawn in :opt:`tab_bar_margin_color` even
   when :opt:`tab_bar_margin_width` is zero (:iss:`10977`)
 
+- Graphics protocol: Fix images displayed using Unicode placeholders vanishing
+  briefly when a synchronized update starts just after a virtual placement is
+  created (:iss:`11003`)
+
 - Fix the strips at the ends of the tab bar next to its empty part being drawn
   in the terminal background color instead of :opt:`tab_bar_background`, and
   with a different tint when there is a background image
