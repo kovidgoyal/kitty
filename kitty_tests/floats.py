@@ -1720,8 +1720,8 @@ class TestFloats(BaseTest):
         tab.toggle_float_focus()
         self.assertIs(windows.active_window, window_float)
         tab.toggle_float_focus()
-        self.assertIs(windows.active_window, windows.id_map[2])
-
+        self.assertIs(windows.active_group, other)
+        # A focused dock is restored too, skipping the floats focused after it
         dock = CountingWindow(11)
         q.add_window(windows, dock, dock=dock_spec('bottom', '1'))
         self.assertIs(windows.active_window, dock)

@@ -1869,7 +1869,15 @@ class Tab:  # {{{
     )
     def toggle_float_focus(self) -> None:
         if self.windows.active_float is not None:
-            self.windows.make_previous_group_active(include_floats=False)
+            # Focusing a float makes its owner the active normal group, which
+            # need not be the window that had the focus before, so use the history
+            candidates = {g.id: g for g in self.windows.groups}
+            candidates.update((g.id, g) for g in self.windows.iter_dock_groups() if g.focusable)
+            for gid in reversed(self.windows.active_group_history):
+                if (g := candidates.get(gid)) is not None:
+                    self.windows.set_active_group(g.id)
+                    return
+            self.windows.set_active_group_idx(self.windows.active_group_idx)
             return
         for g in reversed(tuple(self.windows.iter_float_groups(only_visible=True))):
             if g.focusable:
