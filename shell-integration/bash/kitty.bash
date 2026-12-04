@@ -416,7 +416,7 @@ _ksi_main() {
         builtin unset -f _ksi_s_is_ok
         # Ensure PATH has no duplicate entries
         if [ -n "$PATH" ]; then
-            builtin local old_PATH=$PATH:; PATH=
+            builtin local old_PATH="$PATH:"; PATH=
             while [ -n "$old_PATH" ]; do
                 builtin local x
                 x=${old_PATH%%:*}
