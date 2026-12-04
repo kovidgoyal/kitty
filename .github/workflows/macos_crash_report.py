@@ -448,6 +448,31 @@ class UserModeCrashReport(CrashReportBase):
             return self._parse_field('Exception Subtype')
 
     @cached_property
+    def signal(self) -> Optional[str]:
+        if self._is_json:
+            return self._data['exception'].get('signal')
+        return None
+
+    @cached_property
+    def termination_reason(self) -> Optional[str]:
+        # The termination reason identifies who killed the process, for
+        # example the kernel for code signing failures (namespace CODESIGNING)
+        if self._is_json:
+            t = self._data.get('termination')
+            if not t:
+                return None
+            parts = [f'Namespace {t.get("namespace")}', f'Code {t.get("code")}']
+            if t.get('indicator'):
+                parts.append(str(t['indicator']))
+            if t.get('byProc'):
+                parts.append(f'by process: {t["byProc"]} [{t.get("byPid")}]')
+            ans = ', '.join(parts)
+            if reasons := t.get('reasons'):
+                ans += '\n' + '\n'.join(map(str, reasons))
+            return ans
+        return self._parse_field('Termination Reason')
+
+    @cached_property
     def application_specific_information(self) -> Optional[str]:
         result = ''
         if self._is_json:
@@ -481,14 +506,28 @@ class UserModeCrashReport(CrashReportBase):
             result += bold('Exception Subtype: ')
             result += f'{self.exception_subtype}\n'
 
+        if self.signal:
+            result += bold('Signal: ')
+            result += f'{self.signal}\n'
+
+        if self.termination_reason:
+            result += bold('Termination Reason: ')
+            result += f'{self.termination_reason}\n'
+
         if self.application_specific_information:
             result += bold('Application Specific Information: ')
             result += str(self.application_specific_information)
 
         result += '\n'
+        try:
+            registers, frames = self.registers, self.frames
+        except (KeyError, IndexError, TypeError) as e:
+            # Processes killed before they run, for instance on code signing
+            # failures, may not have any thread state
+            return result + f'No thread state available: {e!r}\n'
 
         result += bold('Registers:')
-        for i, register in enumerate(self.registers):
+        for i, register in enumerate(registers):
             if i % 4 == 0:
                 result += '\n'
 
@@ -496,9 +535,9 @@ class UserModeCrashReport(CrashReportBase):
 
         result += '\n\n'
 
-        source_locations = _get_source_locations(self.frames)
+        source_locations = _get_source_locations(frames)
         result += bold('Frames:\n')
-        for i, frame in enumerate(self.frames):
+        for i, frame in enumerate(frames):
             image_base = '_HEADER'
             if frame.image_base is not None:
                 image_base = f'0x{frame.image_base:x}'
@@ -511,6 +550,32 @@ class UserModeCrashReport(CrashReportBase):
                 result += f' [{source_locations[i]}]'
             result += '\n'
 
+        return result
+
+
+class JetsamReport(CrashReportBase):
+    def __str__(self) -> str:
+        result = super().__str__()
+        if not self._is_json or not isinstance(self._data, dict):
+            return result + self._data
+        data: dict = self._data
+        page_size = data.get('memoryStatus', {}).get('pageSize') or 16384
+        result += bold('Largest process: ') + f'{data.get("largestProcess")}\n'
+        if stats := data.get('memoryStatus', {}).get('memoryPages'):
+            result += bold('Memory pages: ') + ', '.join(f'{k}={v}' for k, v in stats.items()) + '\n'
+        if cs := data.get('memoryStatus', {}).get('compressorSize'):
+            result += bold('Compressor size: ') + f'{cs * page_size // (1024 * 1024)} MB\n'
+        procs = [p for p in data.get('processes', ()) if isinstance(p, dict)]
+        killed = [p for p in procs if p.get('reason')]
+        if killed:
+            result += bold('Killed processes:\n')
+            for p in killed:
+                result += f'\t{p.get("name")} [{p.get("pid")}] reason: {p.get("reason")} rpages: {p.get("rpages")}\n'
+        procs.sort(key=lambda p: p.get('rpages', 0), reverse=True)
+        result += bold('Processes using the most memory:\n')
+        for p in procs[:15]:
+            mb = p.get('rpages', 0) * page_size // (1024 * 1024)
+            result += f'\t{p.get("name")} [{p.get("pid")}] {mb} MB\n'
         return result
 
 
@@ -527,6 +592,9 @@ def get_crash_report_from_file(crash_report_file: IO[str]) -> CrashReportBase:
         BugType.Crash_309: UserModeCrashReport,
         BugType.ExcResourceThreads_327: UserModeCrashReport,
         BugType.ExcResource_385: UserModeCrashReport,
+        BugType.Jetsam_298: JetsamReport,
+        BugType.Jetsam_98: JetsamReport,
+        BugType.LegacyJetsam: JetsamReport,
     }
 
     parser = bug_type_parsers.get(bug_type)

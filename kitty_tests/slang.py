@@ -1197,7 +1197,14 @@ float f() { static const float SCAN = 2; return SCAN; }
                     shutil.copytree(seed, cache_dir)
                     compile_job(*jobs[i], cache_dir)
 
-                with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as executor:
+                # On CI, the machines are small and other tests run in
+                # parallel, so limit concurrency to avoid exhausting memory,
+                # which on macOS causes the kernel to SIGKILL processes
+                # spawned by other tests.
+                max_workers = os.cpu_count() or 1
+                if self.is_ci:
+                    max_workers = max(1, max_workers // 2)
+                with ThreadPoolExecutor(max_workers=max_workers) as executor:
                     for future in [executor.submit(run_job, i) for i in range(1, len(jobs))]:
                         future.result()
         finally:

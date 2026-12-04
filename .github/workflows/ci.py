@@ -27,23 +27,45 @@ SW = ''
 SLANG_INSTALL_DIR = '/tmp/slang'
 
 
-def do_print_crash_reports() -> None:
+def print_macos_crash_report(path: str) -> None:
+    print(os.path.basename(path), flush=True)
+    if not os.access(path, os.R_OK):
+        # Reports in /Library/Logs/DiagnosticReports are not readable by
+        # regular users
+        subprocess.call(['sudo', 'chmod', 'a+r', path])
+    sdir = os.path.dirname(os.path.abspath(__file__))
+    try:
+        subprocess.check_call([sys.executable, os.path.join(sdir, 'macos_crash_report.py'), path])
+    except subprocess.CalledProcessError as e:
+        print(f'Failed to print the crash report {path} with error: {e}', file=sys.stderr)
+
+
+def macos_crash_reports(*patterns: str) -> list[str]:
+    ans: list[str] = []
+    for base in (os.path.expanduser('~/Library/Logs/DiagnosticReports'), '/Library/Logs/DiagnosticReports'):
+        for pat in patterns:
+            ans.extend(glob.glob(os.path.join(base, pat)))
+    return sorted(ans, key=os.path.getmtime)
+
+
+def do_print_crash_reports(killed_by_signal: bool = True) -> None:
     sys.stdout.flush()
     sys.stderr.flush()
     time.sleep(2)
     print('Printing available crash reports...')
     if is_macos:
-        end_time = time.monotonic() + 90
-        while time.monotonic() < end_time:
+        if killed_by_signal:
+            # Wait for ReportCrash to generate the report for the process
+            # that was killed
+            end_time = time.monotonic() + 90
+            while time.monotonic() < end_time and not macos_crash_reports('kitty-*.ips'):
+                time.sleep(1)
             time.sleep(1)
-            items = glob.glob(os.path.join(os.path.expanduser('~/Library/Logs/DiagnosticReports'), 'kitty-*.ips'))
-            if items:
-                break
-        if items:
-            time.sleep(1)
-            print(os.path.basename(items[0]))
-            sdir = os.path.dirname(os.path.abspath(__file__))
-            subprocess.check_call([sys.executable, os.path.join(sdir, 'macos_crash_report.py'), items[0]])
+        # Also print reports for any kitten processes killed by the kernel and
+        # for any processes killed by jetsam because of memory pressure, these
+        # can cause test failures without the test runner itself crashing
+        for path in macos_crash_reports('kitty-*.ips', 'kitten-*.ips', 'JetsamEvent-*.ips'):
+            print_macos_crash_report(path)
     else:
         run('sh -c "echo bt | coredumpctl debug"')
     print(flush=True)
@@ -68,6 +90,8 @@ def run(*a: str, print_crash_reports: bool = False) -> None:
                 if print_crash_reports:
                     do_print_crash_reports()
                 raise SystemExit(f'The following process was killed by signal: {sig.name}:\n{cmd}')
+        if print_crash_reports and is_macos:
+            do_print_crash_reports(killed_by_signal=False)
         raise SystemExit(f'The following process failed with exit code: {ret}:\n{cmd}')
 
 
