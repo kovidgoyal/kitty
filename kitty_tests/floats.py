@@ -1711,6 +1711,26 @@ class TestFloats(BaseTest):
         tab.toggle_float_focus()
         self.assertIs(windows.active_window, a)
 
+    def test_toggle_float_focus_restores_previous_window(self):
+        tab, q, windows = self.make_float_tab(2)
+        owner, other = windows.groups
+        window_float = add_float(q, windows, 10, owner=owner)
+        tab.relayout()
+        windows.set_active_group(other.id)
+        tab.toggle_float_focus()
+        self.assertIs(windows.active_window, window_float)
+        tab.toggle_float_focus()
+        self.assertIs(windows.active_window, windows.id_map[2])
+
+        dock = CountingWindow(11)
+        q.add_window(windows, dock, dock=dock_spec('bottom', '1'))
+        self.assertIs(windows.active_window, dock)
+        tab_float = self.add_tab_float(tab, 12)
+        windows.set_active_window_group_for(window_float)
+        windows.set_active_window_group_for(tab_float)
+        tab.toggle_float_focus()
+        self.assertIs(windows.active_window, dock)
+
     def test_toggle_floating_window(self):
         from kitty.boss import Boss
 
