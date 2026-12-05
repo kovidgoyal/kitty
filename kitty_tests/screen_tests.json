@@ -1485,6 +1485,14 @@
       [[{"ops": [["draw", "r0"], ["scroll_to_prompt", -2]], "result": true}, {"ops": [["scroll", 9, false], ["erase_last_command"]], "result": true, "cmd_output": {"2": "0a\n1a"}}, {"ops": [["scroll", 1, true], ["scroll_to_prompt", 0]], "result": true, "visual_lines": {"0": "$ p0"}}],
        [{"ops": [["draw", "r0"], ["scroll_to_prompt", -1]], "result": true}, {"ops": [["scroll", 6, false], ["erase_last_command"]], "result": true, "cmd_output": {"2": ""}}, {"ops": [["scroll_to_prompt", 0]], "result": false}],
        [{"ops": [["draw", "r0"]], "cursor": {"y": 4}}, {"ops": [["set_last_visited_prompt", 3]], "result": true}, {"ops": [["erase_last_command"]], "result": true, "cmd_output": {"2": "r0\n\n\n"}}, {"ops": [["scroll", 10, true], ["scroll_to_prompt", 0]], "result": true}, {"comment": "Shown at the row it was visited at", "visual_lines": {"3": "$ live"}}]]
+    ]},
+    {"name": "historybuf_continued_after_wraparound", "steps": [
+      {"comment": "Lines wrapped into the line below keep that in the history after it wraps around, as next_char_was_wrapped of their last cell", "screen": {"lines": 2, "scrollback": 4}, "input": "0000000\\r\\n1111111\\r\\n2222222\\r\\n3333333\\r\\n4444444\\r\\n5555555\\r\\n6666666\\r\\n", "state": {"historybuf.count": 4}, "cpu_cells": [[4, -4, {"next_char_was_wrapped": false}], [4, -3, {"next_char_was_wrapped": true}], [4, -2, {"next_char_was_wrapped": false}], [4, -1, {"next_char_was_wrapped": true}]], "lines": {"-4": "44", "-3": "55555", "-2": "55", "-1": "66666", "0": "66", "1": ""}}
+    ]},
+    {"name": "draw_combining_and_nul", "steps": [
+      {"comment": "A full line leaves the cursor after its last cell", "screen": {"cols": 12}, "ops": [["draw", "aaaaaaaaaaaa"]], "cursor": {"x": 12, "y": 0}},
+      {"comment": "A combining char drawn then is added to the last cell, without wrapping", "ops": [["draw", "̆"]], "lines": {"0": "aaaaaaaaaaaă"}, "cursor": {"x": 12, "y": 0}},
+      {"comment": "NUL is not drawn", "screen": {"cols": 12}, "ops": [["draw", "\u0000"]], "lines": {"0": ""}, "cursor": {"x": 0, "y": 0}}
     ]}
   ]
 }
