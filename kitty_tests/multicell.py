@@ -175,99 +175,29 @@ class TestMulticell(BaseTest):
         self.assertIn('\x1b]66;s=2;F\a', ansi)
         self.assertNotIn('y=1', ansi)
 
-    def test_multicell_parts_selection_and_cursor(self):
-        # Selections and the cursor cover only the cells of a multiline char
-        # that are present, as it can be partial
-        ae = self.ae
-
-        def draw_at(s, y, x, *a, **kw):
-            s.cursor_position(y + 1, x + 1)
-            multicell(s, *a, **kw)
-
-        s = self.create_screen(cols=6, lines=4)
-        draw_at(s, 0, 0, 'A', scale=2)  # a complete char in rows 0 and 1
-        draw_at(s, 2, 0, 'B', width=1, scale=2, part=(0, 1, 0, 1))  # the bottom row of a char
-        draw_at(s, 3, 0, 'C', width=1, scale=2, part=(0, 0, 0, 1))  # the top row of a char
-        draw_at(s, 3, 4, '好', width=2, part=(1, 0, 1, 0))  # the right half of a wide char
-
-        def selected_rows(x0, y0, x1, y1):
-            s.start_selection(x0, y0)
-            s.update_selection(x1, y1)
-            sel = s.current_selections()
-            leading = len(sel) // s.columns - s.lines  # the selection data can have extra leading rows
-            return [y for y in range(s.lines) if sel[(y + leading) * s.columns] & 1]
-
-        ae(selected_rows(0, 0, 1, 0), [0, 1])
-        ae(selected_rows(0, 1, 1, 1), [0, 1])
-        ae(selected_rows(0, 2, 1, 2), [2])
-        ae(selected_rows(0, 3, 1, 3), [3])
-        s.clear_selection()
-
-        ae(s.test_large_cursor_extent(0, 0), (2, 2))
-        for x, y in ((1, 0), (0, 1), (1, 2), (5, 3)):
-            self.assertIsNone(s.test_large_cursor_extent(x, y), (x, y))
-        ae(s.test_large_cursor_extent(0, 2), (1, 2))
-        ae(s.test_large_cursor_extent(0, 3), (1, 2))
-        ae(s.test_large_cursor_extent(4, 3), (1, 1))
-
-    def test_multicell_chars_in_scrollback(self):
-        # Multiline chars split between the scrollback and the screen, and
-        # those whose top rows were moved out of the top of the scrollback,
-        # into the pager history or discarded
+    def test_multicell_chars_in_scrollback_as_text(self):
+        # The text of multiline chars split between the scrollback and the
+        # screen, and of those whose top rows were moved out of the top of the
+        # scrollback, into the pager history or discarded. The rest of these
+        # tests are multicell_chars_in_scrollback in multicell_tests.json
         from kitty.window import as_text
-
-        ae = self.ae
 
         def screen(scrollback, num_lines, **opts):
             s = self.create_screen(cols=6, lines=5, scrollback=scrollback, options=opts or None)
-            s.draw('top')
-            s.cursor_position(2, 1)
-            multicell(s, 'A', scale=3)
-            s.draw('x')
-            parse_bytes(s, b'\x1b[5;1H' + b'\n' * num_lines)
+            parse_bytes(s, b'top\x1b[2;1H\x1b]66;s=3;A\x07x\x1b[5;1H' + b'\n' * num_lines)
             return s
 
-        def selected_rows(s, y0, y1):
-            # the range lines highlighted when selecting the visual rows y0 to y1
-            s.start_selection(0, y0)
-            s.update_selection(3, y1)
-            sel = s.current_selections()
-            leading = len(sel) // s.columns - s.lines
-            ans = [y - s.scrolled_by for y in range(-leading, s.lines) if sel[(y + leading) * s.columns] & 1]
-            return ans
-
-        # split between the scrollback and the screen
         s = screen(5, 2)
-        ae([s.cpu_cells(y, 0)['y'] for y in (-1, 0, 1)], [0, 1, 2])
-        ae(as_text(s, as_ansi=True, add_history=True).count('A'), 1)
-        self.assertIn('\x1b]66;s=3;A\x07x', as_text(s, as_ansi=True, add_history=True))
+        ansi = as_text(s, as_ansi=True, add_history=True)
+        self.ae(ansi.count('A'), 1)
+        self.assertIn('\x1b]66;s=3;A\x07x', ansi)
         self.assertIn('\x1b]66;w=1:s=3:y=1;A\x07', as_text(s, as_ansi=True))
-        s.start_selection(0, -1)
-        s.update_selection(3, 1)
-        ae(s.text_for_selection(False, False), ('Ax',))
-        ae(s.text_for_selection(True, False), ('\x1b]66;s=3;A\x07x', '\x1b[m'))
-        s.scroll(2, True)
-        ae(selected_rows(s, 1, 1), [-1, 0, 1])
 
-        # with the top row in the pager history or discarded
         for ph in (1024, 0):
             s = screen(2, 7, scrollback_pager_history_size=ph)
-            top = -s.historybuf.count
-            ae([s.cpu_cells(y, 0)['y'] for y in (top, top + 1)], [1, 2], ph)
             ansi = as_text(s, as_ansi=True, add_history=True)
-            ae(ansi.count('A'), 1, ph)
-            if ph:
-                # written complete into the pager history, which the scrollback continues
-                self.assertIn('\x1b]66;s=3;A\x07x', s.historybuf.pagerhist_as_text())
-            else:
-                self.assertIn('\x1b]66;w=1:s=3:y=1;A\x07', ansi)
-            # selections are only of the scrollback and the screen
-            s.start_selection(0, top)
-            s.update_selection(3, top)
-            ae(s.text_for_selection(False, False), ('A',), ph)
-            ae(s.text_for_selection(True, False), ('\x1b]66;w=1:s=3:y=1;A\x07', '\x1b[m'), ph)
-            s.scroll(s.historybuf.count, True)
-            ae(selected_rows(s, 0, 0), [top, top + 1], ph)
+            self.ae(ansi.count('A'), 1, ph)
+            self.assertIn('\x1b]66;s=3;A\x07x' if ph else '\x1b]66;w=1:s=3:y=1;A\x07', ansi, ph)
 
     def test_multicell_parts_edge_cases(self):
         from kitty.window import as_text

@@ -508,6 +508,37 @@
     {"name": "multicell_url_detection", "steps": [
       {"screen": {"cols": 60}, "ops": [["reset"]], "input": "\\x1b]66;s=2;http://moo.com\\a"},
       {"comment": "More tests of URL detection are in test_detect_url in screen.py", "ops": [["detect_url", 0, 0], ["current_url_text"]], "result": "http://moo.com", "selections": {"0": [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "1": [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "2": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "3": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "4": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}}
+    ]},
+    {"name": "multicell_parts_selections_and_cursor", "steps": [
+      {"comment": "Selections and the cursor cover only the cells of a multiline char that are present, as it can be partial: a complete char in rows 0 and 1, the bottom row of a char in row 2, the top row of a char and the right half of a wide char in row 3", "screen": {"cols": 6, "lines": 4}, "input": "\\x1b]66;s=2;A\\a\\x1b[3;1H\\x1b]66;w=1:s=2:y=1:r=1;B\\a\\x1b[4;1H\\x1b]66;w=1:s=2:r=1;C\\a\\x1b[4;5H\\x1b]66;w=2:x=1:c=1;好\\a"},
+      {"ops": [["start_selection", 0, 0], ["update_selection", 1, 0]], "selections": {"0": [1, 1, 0, 0, 0, 0], "1": [1, 1, 0, 0, 0, 0], "2": [0, 0, 0, 0, 0, 0], "3": [0, 0, 0, 0, 0, 0]}},
+      {"ops": [["start_selection", 0, 1], ["update_selection", 1, 1]], "selections": {"0": [1, 1, 0, 0, 0, 0], "1": [1, 1, 0, 0, 0, 0], "2": [0, 0, 0, 0, 0, 0], "3": [0, 0, 0, 0, 0, 0]}},
+      {"ops": [["start_selection", 0, 2], ["update_selection", 1, 2]], "selections": {"0": [0, 0, 0, 0, 0, 0], "1": [0, 0, 0, 0, 0, 0], "2": [1, 1, 0, 0, 0, 0], "3": [0, 0, 0, 0, 0, 0]}},
+      {"ops": [["start_selection", 0, 3], ["update_selection", 1, 3]], "selections": {"0": [0, 0, 0, 0, 0, 0], "1": [0, 0, 0, 0, 0, 0], "2": [0, 0, 0, 0, 0, 0], "3": [1, 1, 0, 0, 0, 0]}},
+      {"ops": [["clear_selection"], ["test_large_cursor_extent", 0, 0]], "result": [2, 2]},
+      {"ops": [["test_large_cursor_extent", 1, 0]], "result": null},
+      {"ops": [["test_large_cursor_extent", 0, 1]], "result": null},
+      {"ops": [["test_large_cursor_extent", 1, 2]], "result": null},
+      {"ops": [["test_large_cursor_extent", 5, 3]], "result": null},
+      {"ops": [["test_large_cursor_extent", 0, 2]], "result": [1, 2]},
+      {"ops": [["test_large_cursor_extent", 0, 3]], "result": [1, 2]},
+      {"ops": [["test_large_cursor_extent", 4, 3]], "result": [1, 1]}
+    ]},
+    {"name": "multicell_chars_in_scrollback", "steps": [
+      {"comment": "A multiline char split between the scrollback and the screen", "screen": {"cols": 6}, "input": "top\\x1b[2;1H\\x1b]66;s=3;A\\ax\\x1b[5;1H\\n\\n", "cpu_cells": [[0, -1, {"y": 0}], [0, 0, {"y": 1}], [0, 1, {"y": 2}]]},
+      {"ops": [["start_selection", 0, -1], ["update_selection", 3, 1], ["text_for_selection", false, false]], "result": ["Ax"]},
+      {"ops": [["text_for_selection", true, false]], "result": ["\u001b]66;s=3;A\u0007x", "\u001b[m"]},
+      {"ops": [["scroll", 2, true], ["start_selection", 0, 1], ["update_selection", 3, 1]], "selections": {"0": [0, 0, 0, 0, 0, 0], "1": [1, 1, 1, 1, 0, 0], "2": [1, 1, 1, 0, 0, 0], "3": [1, 1, 1, 0, 0, 0], "4": [0, 0, 0, 0, 0, 0]}},
+      {"comment": "With the top row of the char written complete into the pager history, which the scrollback continues", "screen": {"cols": 6, "scrollback": 2, "options": {"scrollback_pager_history_size": 1024}}, "input": "top\\x1b[2;1H\\x1b]66;s=3;A\\ax\\x1b[5;1H\\n\\n\\n\\n\\n\\n\\n", "cpu_cells": [[0, -5, {"y": 1}], [0, -4, {"y": 2}]]},
+      {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[mtop\r\n\u001b[m\u001b]66;s=3;A\u0007x\r\n"},
+      {"comment": "Selections are only of the scrollback and the screen", "ops": [["start_selection", 0, -5], ["update_selection", 3, -5], ["text_for_selection", false, false]], "result": ["A"]},
+      {"ops": [["text_for_selection", true, false]], "result": ["\u001b]66;w=1:s=3:y=1;A\u0007", "\u001b[m"]},
+      {"ops": [["scroll", 5, true], ["start_selection", 0, 0], ["update_selection", 3, 0]], "selections": {"0": [1, 1, 1, 0, 0, 0], "1": [1, 1, 1, 0, 0, 0], "2": [0, 0, 0, 0, 0, 0], "3": [0, 0, 0, 0, 0, 0], "4": [0, 0, 0, 0, 0, 0]}},
+      {"comment": "With the top row of the char discarded", "screen": {"cols": 6, "scrollback": 2, "options": {"scrollback_pager_history_size": 0}}, "input": "top\\x1b[2;1H\\x1b]66;s=3;A\\ax\\x1b[5;1H\\n\\n\\n\\n\\n\\n\\n", "cpu_cells": [[0, -5, {"y": 1}], [0, -4, {"y": 2}]]},
+      {"ops": [["historybuf.pagerhist_as_text"]], "result": ""},
+      {"comment": "Selections are only of the scrollback and the screen", "ops": [["start_selection", 0, -5], ["update_selection", 3, -5], ["text_for_selection", false, false]], "result": ["A"]},
+      {"ops": [["text_for_selection", true, false]], "result": ["\u001b]66;w=1:s=3:y=1;A\u0007", "\u001b[m"]},
+      {"ops": [["scroll", 5, true], ["start_selection", 0, 0], ["update_selection", 3, 0]], "selections": {"0": [1, 1, 1, 0, 0, 0], "1": [1, 1, 1, 0, 0, 0], "2": [0, 0, 0, 0, 0, 0], "3": [0, 0, 0, 0, 0, 0], "4": [0, 0, 0, 0, 0, 0]}}
     ]}
   ]
 }
