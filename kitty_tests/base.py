@@ -33,6 +33,7 @@ from kitty.fast_data_types import (
     TEXT_SIZE_CODE,
     Cursor,
     HistoryBuf,
+    Line,
     LineBuf,
     Screen,
     get_options,
@@ -491,6 +492,11 @@ def cell_range(pos: list[object]) -> tuple[int, int, int, int]:
     return x1, y1, x2, y2
 
 
+def line_at(s: Screen, y: int) -> Line:
+    # negative y for the history, -1 being the line above the screen, as for cpu_cells
+    return s.line(y) if y >= 0 else s.historybuf.line(-y - 1)
+
+
 def cells_in(pos: list[object]) -> Iterator[tuple[int, int]]:
     x1, y1, x2, y2 = cell_range(pos)
     for y in range(y1, y2 + 1):
@@ -631,9 +637,9 @@ class BaseTest(TestCase):
                 if 'events' in step:
                     self.ae(step['events'], events, msg)
             for y, text in step.get('lines', {}).items():
-                self.ae(text, str(s.line(int(y))), msg)
+                self.ae(text, str(line_at(s, int(y))), f'{msg} line: {y}')
             for y, text in step.get('ansi', {}).items():
-                self.ae(text, s.line(int(y)).as_ansi(), msg)
+                self.ae(text, line_at(s, int(y)).as_ansi(), f'{msg} line: {y}')
             for y, cont in step.get('continued', {}).items():
                 self.ae(cont, s.linebuf.is_continued(int(y)), msg)
             for y, widths in step.get('widths', {}).items():
