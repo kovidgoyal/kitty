@@ -442,9 +442,11 @@ class EventDump(list[str | list[object]]):
 
 
 def as_json(x: object) -> object:
-    # tuples as lists, for comparison with values from JSON
+    # tuples as lists and sets as sorted lists, for comparison with values from JSON
     if isinstance(x, (list, tuple)):
         return list(map(as_json, x))
+    if isinstance(x, (set, frozenset)):
+        return sorted(map(as_json, x), key=repr)
     return x
 
 

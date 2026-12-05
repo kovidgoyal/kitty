@@ -15,7 +15,7 @@
     "ops: [[name, args...], ...] calls of Screen methods, or of methods at an attribute path",
     "of the screen such as historybuf.pagerhist_write, [\"set\", \"attribute.path\", value]",
     "to set an attribute. Modes are given by name.",
-    "result: the value returned by the last call.",
+    "result: the value returned by the last call, sets as sorted lists.",
     "input: a byte string to parse.",
     "events: the parser dispatches for input, if present. A string is drawn text, merged",
     "for consecutive draws, [\"error\", message] a parse error, [name, args...] others.",

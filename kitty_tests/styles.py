@@ -129,6 +129,17 @@ class TestStyles(BaseTest):
         c.x = 0
         line.set_text('hello', 0, 5, c)
         self.ae(line.cursor_from(4).fg, (2 << 8) | 1)
+        # without clear_char the style is replaced, keeping wide chars intact
+        s.cursor_position(3, 1)
+        s.cursor.bold = True
+        s.draw('xココ')
+        line = s.line(2)
+        italic = Cursor()
+        italic.italic = True
+        line.apply_cursor(italic, 0, s.columns)
+        self.ae(str(line), 'xココ')
+        self.ae([line.width(x) for x in range(5)], [1, 2, 0, 2, 0])
+        self.ae({(line.cursor_from(x).italic, line.cursor_from(x).bold) for x in range(5)}, {(True, False)})
         self.assert_styles_consistent(s)
 
     def test_style_of_multicell(self):

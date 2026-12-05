@@ -10,7 +10,6 @@ from kitty.fast_data_types import (
     VT_PARSER_BUFFER_SIZE,
     Color,
     ColorProfile,
-    Cursor,
     test_set_batched_non_ascii_draw,
 )
 from kitty.marks import marker_from_function, marker_from_regex, marker_from_text
@@ -102,26 +101,6 @@ class TestScreen(BaseTest):
         s.start_selection(0, 0)
         s.update_selection(299, 0)
         self.ae(q, ''.join(s.text_for_selection()))
-
-    def test_line_apply_cursor(self):
-        # The rest of test_char_manipulation is in screen_tests.json
-        s = self.create_screen()
-        s.draw('abcde')
-        s.cursor.bold = True
-        s.cursor_move(4)
-        s.insert_characters(2)
-        s.cursor_move(1)
-        s.insert_characters(20)
-        s.draw('xココ')
-        s.cursor_move(5)
-        s.insert_characters(1)
-        self.ae(str(s.line(0)), ' xコ')
-        c = Cursor()
-        c.italic = True
-        s.line(0).apply_cursor(c, 0, 5)
-        self.ae(s.line(0).width(2), 2)
-        self.assertTrue(s.line(0).cursor_from(2).italic)
-        self.assertFalse(s.line(0).cursor_from(2).bold)
 
     def test_height_resize_reuses_history(self):
         import random
@@ -1205,138 +1184,6 @@ class TestScreen(BaseTest):
         s.set_marker(marker_from_regex('世', 3))
         self.ae(s.marked_cells(), cells(6, 7))
 
-    def test_hyperlinks(self):
-        s = self.create_screen()
-        self.ae(s.line(0).hyperlink_ids(), tuple(0 for x in range(s.columns)))
-
-        def set_link(url=None, id=None):
-            parse_bytes(s, '\x1b]8;id={};{}\x1b\\'.format(id or '', url or '').encode('utf-8'))
-
-        set_link('wide-chars', 'XX')
-        self.ae(s.line(0).hyperlink_ids(), tuple(0 for x in range(s.columns)))
-        s.draw('状')
-        self.ae(s.line(0).hyperlink_ids(), (1, 1) + tuple(0 for x in range(s.columns - 2)))
-        set_link()
-
-        s = self.create_screen()
-        set_link('url-a', 'a')
-        self.ae(s.line(0).hyperlink_ids(), tuple(0 for x in range(s.columns)))
-        s.draw('a')
-        self.ae(s.line(0).hyperlink_ids(), (1,) + tuple(0 for x in range(s.columns - 1)))
-        s.draw('bc')
-        self.ae(s.line(0).hyperlink_ids(), (1, 1, 1, 0, 0))
-        set_link()
-        s.draw('d')
-        self.ae(s.line(0).hyperlink_ids(), (1, 1, 1, 0, 0))
-        set_link('url-a', 'a')
-        s.draw('efg')
-        self.ae(s.line(0).hyperlink_ids(), (1, 1, 1, 0, 1))
-        self.ae(s.line(1).hyperlink_ids(), (1, 1, 0, 0, 0))
-        set_link('url-b')
-        s.draw('hij')
-        self.ae(s.line(1).hyperlink_ids(), (1, 1, 2, 2, 2))
-        set_link()
-        self.ae({('a:url-a', 1), (':url-b', 2)}, s.hyperlinks_as_set())
-        s.garbage_collect_hyperlink_pool()
-        self.ae({('a:url-a', 1), (':url-b', 2)}, s.hyperlinks_as_set())
-        for i in range(s.lines + 2):
-            s.linefeed()
-        s.garbage_collect_hyperlink_pool()
-        self.ae({('a:url-a', 1), (':url-b', 2)}, s.hyperlinks_as_set())
-        for i in range(s.lines * 2):
-            s.linefeed()
-        s.garbage_collect_hyperlink_pool()
-        self.assertFalse(s.hyperlinks_as_set())
-        set_link('url-a', 'x')
-        s.draw('a')
-        set_link('url-a', 'y')
-        s.draw('a')
-        set_link()
-        self.ae({('x:url-a', 1), ('y:url-a', 2)}, s.hyperlinks_as_set())
-
-        s = self.create_screen()
-        set_link('u' * 2048)
-        s.draw('a')
-        self.ae({(':' + 'u' * 2045, 1)}, s.hyperlinks_as_set())
-        s = self.create_screen()
-        set_link('u' * 2048, 'i' * 300)
-        s.draw('a')
-        self.ae({('i' * 256 + ':' + 'u' * (2045 - 256), 1)}, s.hyperlinks_as_set())
-        # truncation must not split multi-byte UTF-8 sequences
-        s = self.create_screen()
-        set_link('u' * 2048, '链' * 86)
-        s.draw('a')
-        self.ae({('链' * 85 + ':' + 'u' * (2045 - 255), 1)}, s.hyperlinks_as_set())
-        s = self.create_screen()
-        set_link('u' + '中' * 700)
-        s.draw('a')
-        self.ae({(':u' + '中' * 681, 1)}, s.hyperlinks_as_set())
-        s = self.create_screen()
-        set_link('🙂' * 600)
-        s.draw('a')
-        self.ae({(':' + '🙂' * 511, 1)}, s.hyperlinks_as_set())
-        # invalid UTF-8 is replaced by U+FFFD when stored
-        s = self.create_screen()
-        parse_bytes(s, b'\x1b]8;id=a\xffb;http://x/\xffa\xe4\xb8b\xe4\xb8\x1b\\')
-        s.draw('a')
-        self.ae({('a\ufffdb:http://x/\ufffda\ufffdb\ufffd', 1)}, s.hyperlinks_as_set())
-        self.ae(s.hyperlink_for_id(1), 'http://x/\ufffda\ufffdb\ufffd')
-        # control characters are replaced by their graphical alternatives
-        s = self.create_screen()
-        parse_bytes(s, b'\x1b]8;id=a\tb;x\ny\rz\x7fw\xc2\x9cv\x1b\\')
-        s.draw('a')
-        self.ae({('a\u2409b:x\u240ay\u240dz\u2421w\ufffdv', 1)}, s.hyperlinks_as_set())
-        # replacement characters count towards the length limit
-        for n, expected in ((2041, 'u' * 2041 + '\ufffd'), (2042, 'u' * 2042)):
-            s = self.create_screen()
-            parse_bytes(s, b'\x1b]8;id=i;' + b'u' * n + b'\xff\x1b\\')
-            s.draw('a')
-            self.ae({('i:' + expected, 1)}, s.hyperlinks_as_set())
-
-        s = self.create_screen()
-        set_link('1'), s.draw('1')
-        set_link('2'), s.draw('2')
-        set_link('3'), s.draw('3')
-        s.cursor.x = 1
-        set_link(), s.draw('X')
-        self.ae(s.line(0).hyperlink_ids(), (1, 0, 3, 0, 0))
-        self.ae({(':1', 1), (':2', 2), (':3', 3)}, s.hyperlinks_as_set())
-        s.garbage_collect_hyperlink_pool()
-        self.ae({(':1', 1), (':3', 2)}, s.hyperlinks_as_set())
-        set_link('3'), s.draw('3')
-        self.ae({(':1', 1), (':3', 2)}, s.hyperlinks_as_set())
-        set_link('4'), s.draw('4')
-        self.ae({(':1', 1), (':3', 2), (':4', 3)}, s.hyperlinks_as_set())
-
-        s = self.create_screen()
-        set_link('1'), s.draw('1')
-        set_link('2'), s.draw('2')
-        set_link('1'), s.draw('1')
-        self.ae({(':2', 2), (':1', 1)}, s.hyperlinks_as_set())
-
-        s = self.create_screen()
-        set_link('1'), s.draw('12'), set_link(), s.draw('X'), set_link('1'), s.draw('3')
-        s.carriage_return(), s.linefeed()
-        s.draw('abc')
-        s.carriage_return(), s.linefeed()
-        set_link(), s.draw('Z ')
-        set_link('1'), s.draw('xyz')
-        s.carriage_return(), s.linefeed()
-        set_link('2'), s.draw('Z Z')
-        self.assertIsNone(s.current_url_text())
-        self.assertIsNone(s.hyperlink_at(0, 4))
-        self.assertIsNone(s.current_url_text())
-        self.ae(s.hyperlink_at(0, 0), '1')
-        self.ae(s.current_url_text(), '123abcxyz')
-        self.ae('1', s.hyperlink_at(3, 2))
-        self.ae(s.current_url_text(), '123abcxyz')
-        self.ae('2', s.hyperlink_at(1, 3))
-        self.ae(s.current_url_text(), 'Z Z')
-        # out of bounds coordinates must not crash
-        self.assertIsNone(s.hyperlink_at(0, s.lines))
-        self.assertIsNone(s.hyperlink_at(71, 54))
-        self.assertIsNone(s.hyperlink_at(s.columns, 0))
-
     def test_automatic_hyperlink_collection(self) -> None:
         s = self.create_screen()
         for i in range(1, 2 * 8192 + 3):
@@ -1346,32 +1193,10 @@ class TestScreen(BaseTest):
         self.assertLess(len(s.hyperlinks_as_set()), 8192)
 
     def test_text_cache_garbage_collection(self):
+        # The rest of this test is in screen_tests.json
         # unique multi-codepoint cell texts, single width base + combining mark
         def unique_text(i):
             return chr(0x100 + i // 0x70) + chr(0x300 + i % 0x70)
-
-        s = self.create_screen()
-        base = s.text_cache_count()
-        for i in range(10):
-            s.draw(unique_text(i))
-        self.ae(s.text_cache_count(), base + 10)
-        before = tuple(str(s.line(y)) for y in range(s.lines))
-        s.garbage_collect_text_cache()
-        # all entries are still referenced by cells, so all survive
-        self.ae(s.text_cache_count(), base + 10)
-        self.ae(before, tuple(str(s.line(y)) for y in range(s.lines)))
-
-        # scroll all multi-codepoint cells out of the screen and the history
-        # buffer, then intern one more entry, which gets a high index
-        for i in range(s.lines * 3):
-            s.linefeed()
-        s.carriage_return()
-        s.draw(unique_text(10))
-        s.garbage_collect_text_cache()
-        # only the surviving entry remains and its index was remapped
-        # without changing the cell's text
-        self.ae(s.text_cache_count(), base + 1)
-        self.ae(str(s.line(s.cursor.y)).rstrip(), unique_text(10))
 
         # the periodic GC keeps the cache bounded when unique cell texts
         # are continuously created and scrolled out, as in the DoS scenario
