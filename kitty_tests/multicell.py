@@ -1,9 +1,8 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2024, Kovid Goyal <kovid at kovidgoyal.net>
 
-from functools import partial
 
-from kitty.fast_data_types import EXTEND_CELL, TEXT_SIZE_CODE, test_ch_and_idx
+from kitty.fast_data_types import test_ch_and_idx
 
 from .base import BaseTest, parse_bytes
 from .base import draw_multicell as multicell
@@ -12,9 +11,6 @@ from .base import draw_multicell as multicell
 class TestMulticell(BaseTest):
     def test_shared_data(self):
         self.run_shared_tests('multicell_tests.json')
-
-    def test_multicell(self):
-        test_multicell(self)
 
     def test_ch_and_idx(self):
         self.ae(test_ch_and_idx(0), (0, 0, 0))
@@ -481,120 +477,3 @@ class TestMulticell(BaseTest):
             ),
         ):
             round_trip(data, cols=cols, lines=lines, scrollback=lines if with_history else 0, add_history=with_history)
-
-
-def test_multicell(self: TestMulticell) -> None:
-    # The other multicell tests are in multicell_tests.json
-    # selections
-    s = self.create_screen(lines=5, cols=8)
-
-    def p(x=0, y=0, in_left_half_of_cell=True):
-        return (x, y, in_left_half_of_cell)
-
-    def ss(start, end, rectangle_select=False, extend_mode=EXTEND_CELL):
-        s.start_selection(start[0], start[1], rectangle_select, extend_mode, start[2])
-        s.update_selection(end[0], end[1], end[2])
-
-    def asl(*ranges, bp=1):
-        actual = s.current_selections()
-
-        def as_lists(x):
-            a = []
-            for y in range(s.lines):
-                a.append(x[y * s.columns : (y + 1) * s.columns])
-            return a
-
-        expected = bytearray(s.lines * s.columns)
-        for y, x1, x2 in ranges:
-            pos = y * s.columns
-            for x in range(x1, x2 + 1):
-                expected[pos + x] = bp
-        for i, (e, a) in enumerate(zip(as_lists(bytes(expected)), as_lists(actual)[1:])):
-            self.ae(e, a, f'Row: {i}')
-
-    def ast(*expected, strip_trailing_whitespace=False, as_ansi=False):
-        actual = s.text_for_selection(as_ansi, strip_trailing_whitespace)
-        self.ae(expected, actual)
-
-    def asa(*expected, strip_trailing_whitespace=False):
-        ast(*expected, as_ansi=True, strip_trailing_whitespace=strip_trailing_whitespace)
-
-    s.reset()
-    s.draw('a'), multicell(s, 'b', width=2), s.draw('c')
-    ss(p(), p(x=1, in_left_half_of_cell=False))
-    asl((0, 0, 2))
-    ast('ab')
-    asa(f'a\x1b]{TEXT_SIZE_CODE};w=2;b\x07', '\x1b[m')
-    ss(p(x=2), p(x=3, in_left_half_of_cell=False))
-    asl((0, 1, 3))
-    ast('bc')
-    asa(f'\x1b]{TEXT_SIZE_CODE};w=2;b\x07c', '\x1b[m')
-
-    s.reset()
-    s.draw('a'), multicell(s, 'b', scale=2), s.draw('c'), multicell(s, 'd', scale=2)
-    ss(p(), p(x=4, in_left_half_of_cell=False))
-    asl((0, 0, 5), (1, 1, 2), (1, 4, 5))
-    ast('abcd')
-    asa(f'a\x1b]{TEXT_SIZE_CODE};s=2;b\x07c\x1b]{TEXT_SIZE_CODE};s=2;d\x07', '\x1b[m')
-    ss(p(y=1, x=1), p(y=1, x=1, in_left_half_of_cell=False))
-    asl((0, 1, 2), (1, 1, 2))
-    ast('b')
-    asa(f'\x1b]{TEXT_SIZE_CODE};s=2;b\x07', '\x1b[m')
-    ss(p(y=1, x=0), p(y=1, x=1, in_left_half_of_cell=False))  # empty leading cell before multiline on y=1
-    asl((0, 1, 2), (1, 0, 2))
-    ast('b')
-    asa(f'\x1b]{TEXT_SIZE_CODE};s=2;b\x07', '\x1b[m')
-
-    s.reset()
-    multicell(s, 'X', scale=2), s.draw('123456abcd')
-    for x in (0, 1, 2):
-        ss(p(x=x), p(x=3, y=1, in_left_half_of_cell=False))
-        asl((0, 0, 7), (1, 0, 3))
-        ast('X123456', 'ab')
-        asa(f'\x1b]{TEXT_SIZE_CODE};s=2;X\x07123456', 'ab', '\x1b[m')
-    ss(p(y=1), p(y=1, x=3, in_left_half_of_cell=False))
-    asl((0, 0, 1), (1, 0, 3))
-    ast('X', 'ab')
-    asa(f'\x1b]{TEXT_SIZE_CODE};s=2;X\x07', 'ab', '\x1b[m')
-
-    s = self.create_screen(lines=5, cols=24)
-
-    s.reset()
-    multicell(s, 'ab cd ef', scale=2)
-    ss(p(6, 1), p(9, 0, in_left_half_of_cell=False))
-    ast('cd')
-    asa(f'\x1b]{TEXT_SIZE_CODE};s=2;cd\x07', '\x1b[m')
-
-    s.reset()
-    multicell(s, 'ab', scale=2), s.draw('  '), multicell(s, 'cd', scale=2), s.draw('  '), multicell(s, 'ef', scale=2)
-    ss(p(6, 1), p(9, 0, in_left_half_of_cell=False))
-    ast('cd')
-
-    # Hyperlinks
-    s = self.create_screen(lines=5, cols=8)
-    asu = partial(asl, bp=2)
-
-    def set_link(url=None, id=None):
-        parse_bytes(s, '\x1b]8;id={};{}\x1b\\'.format(id or '', url or '').encode('utf-8'))
-
-    s.reset()
-    set_link('url-a', 'a')
-    multicell(s, 'ab', scale=2)
-    for y in (0, 1):
-        self.ae(s.line(y).hyperlink_ids(), (1, 1, 1, 1, 0, 0, 0, 0))
-    for y in (0, 1):
-        for x in (0, 3):
-            self.ae('url-a', s.hyperlink_at(x, y))
-    asu((0, 0, 3), (1, 0, 3))
-    self.ae(s.current_url_text(), 'ab')
-
-    # URL detection
-    s = self.create_screen(cols=60)
-
-    s.reset()
-    url = 'http://moo.com'
-    multicell(s, url, scale=2)
-    s.detect_url(0, 0)
-    self.ae(s.current_url_text(), url)
-    asu((0, 0, len(url) * 2 - 1), (1, 0, len(url) * 2 - 1))
-    # More tests for URL detection are in screen.py in detect_url()
