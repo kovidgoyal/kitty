@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2024, Kovid Goyal <kovid at kovidgoyal.net>
 
-
 from kitty.fast_data_types import test_ch_and_idx
 
 from .base import BaseTest, parse_bytes
