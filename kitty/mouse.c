@@ -73,6 +73,11 @@ static char mouse_event_buf[256];
 // The window that has grabbed the mouse because it was reported a press with
 // the detailed reporting of mouse events, see report_detailed_press()
 static id_type grab_window_id = 0;
+// The modifiers of the press being dispatched to mouse_map, -1 if none is
+static int modifiers_of_dispatched_press = -1;
+// The modifiers of the press that started the selection being made with the
+// mouse, -1 if not known
+static int active_drag_modifiers = -1;
 // The time of the mouse event being processed, on the clock of monotonic(),
 // zero if there is none
 static monotonic_t current_event_time = 0;
@@ -235,6 +240,8 @@ static bool
 dispatch_mouse_event(Window *w, int button, int count, int modifiers, bool grabbed) {
     bool handled = false;
     if (w->render_data.screen && w->render_data.screen->callbacks != Py_None) {
+        const int saved_press_modifiers = modifiers_of_dispatched_press;
+        if (count > 0 && button >= 0 && button <= GLFW_MOUSE_BUTTON_LAST) modifiers_of_dispatched_press = modifiers;
         PyObject *callback_ret = PyObject_CallMethod(
             w->render_data.screen->callbacks,
             "on_mouse_event",
@@ -247,6 +254,7 @@ dispatch_mouse_event(Window *w, int button, int count, int modifiers, bool grabb
             modifiers,
             "grabbed",
             grabbed ? Py_True : Py_False);
+        modifiers_of_dispatched_press = saved_press_modifiers;
         if (callback_ret == NULL) PyErr_Print();
         else {
             handled = callback_ret == Py_True;
@@ -638,6 +646,7 @@ end_drag(Window *w) {
     Screen *screen = w->render_data.screen;
     global_state.active_drag_in_window = 0;
     global_state.active_drag_button = -1;
+    active_drag_modifiers = -1;
     w->last_drag_scroll_at = 0;
     w->scrollbar.is_dragging = false;
     if (w->drag_source.potential_drag.type == POTENTIAL_DRAG_SELECTION) {
@@ -1896,6 +1905,7 @@ mouse_selection(Window *w, int code, int button) {
     zero_at_ptr(&w->drag_source.potential_drag);
     global_state.active_drag_in_window = w->id;
     global_state.active_drag_button = button;
+    active_drag_modifiers = modifiers_of_dispatched_press;
     Screen *screen = w->render_data.screen;
     index_type start, end;
     unsigned int y1, y2;
@@ -2024,15 +2034,24 @@ mouse_event_impl(const int button, int modifiers, int action) {
             w = window_for_id(global_state.active_drag_in_window);
             if (w) {
                 const id_type wid = w->id;
-                const bool was_scrollbar_drag = w->scrollbar.is_dragging;
+                const int kitty_modifiers = modifiers & ~GLFW_LOCK_MASK;
+                // Scrollbar drags are not started by a press dispatched to mouse_map
+                const bool dispatch_release = !w->scrollbar.is_dragging && kitty_modifiers == active_drag_modifiers;
                 end_drag(w);
                 debug("handled as drag end\n");
-                // Run release mappings after ending selection.
-                if (!was_scrollbar_drag && dispatch_mouse_event(
-                        w, button, -1, modifiers & ~GLFW_LOCK_MASK, w->render_data.screen->modes.mouse_tracking_mode != 0)) return;
-                // The callback may invalidate w.
-                w = window_for_id(wid);
-                if (w) dispatch_possible_click(w, button, modifiers);
+                // The release is dispatched after the selection has ended, so
+                // that release mappings can check it, and only if the modifiers
+                // are those of the press that started the selection, so that,
+                // for instance, releasing Alt before the button at the end of a
+                // ctrl+alt rectangle selection does not trigger a ctrl release
+                // mapping. As for releases outside drags, click mappings are
+                // dispatched as well.
+                if (dispatch_release) {
+                    dispatch_mouse_event(w, button, -1, kitty_modifiers, w->render_data.screen->modes.mouse_tracking_mode != 0);
+                    // The windows array might have been re-alloced in dispatch_mouse_event
+                    w = window_for_id(wid);
+                }
+                if (w) dispatch_possible_click(w, button, kitty_modifiers);
                 return;
             }
         }
@@ -2852,7 +2871,8 @@ mock_mouse_selection(PyObject *self UNUSED, PyObject *args) {
     if (!PyArg_ParseTuple(args, "O!ii", &PyCapsule_Type, &capsule, &button, &code)) return NULL;
     Window *w = PyCapsule_GetPointer(capsule, "Window");
     if (!w) return NULL;
-    // Use the active tab's copy during full event tests.
+    // send_mock_mouse_events() places a copy of the window in a mock tab and
+    // updates the mouse position of that copy, so use it when present
     Window *live = window_for_id(w->id);
     mouse_selection(live ? live : w, code, button);
     Py_RETURN_NONE;
@@ -2904,6 +2924,9 @@ send_mock_mouse_event_to_window(PyObject *self UNUSED, PyObject *args) {
         }
     } else {
         if (global_state.active_drag_in_window && is_release && button == global_state.active_drag_button) {
+            // Unlike mouse_event_impl(), mouse_map release mappings are not
+            // dispatched after the selection ends, use send_mock_mouse_events()
+            // to test them
             end_drag(w);
         } else {
             clear_potential_drag(w, button, is_release);

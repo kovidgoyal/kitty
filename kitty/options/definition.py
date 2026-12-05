@@ -1335,10 +1335,21 @@ opening of URLs with a plain click::
 See all the mappable actions including mouse actions :doc:`here </actions>`.
 
 .. note::
-    Release mappings run after selection ends. To move the shell cursor and
-    open links immediately on release, except when the drag selected some text, use::
+    When a button press starts a selection, releasing the button first ends the
+    selection and then triggers the :code:`release` mapping, as long as the
+    modifiers are still the ones that were held when the button was pressed.
+    If the button was released quickly enough to be a click, the :code:`click`
+    mapping is triggered as well, after the :opt:`click_interval` delay. So,
+    to open links and move the cursor at the shell prompt without that delay,
+    replace the default click mapping with a release mapping::
 
+        mouse_map left click ungrabbed
         mouse_map left release ungrabbed mouse_handle_click selection link prompt
+
+    Thanks to the :code:`selection` check, nothing happens when the button is
+    released after selecting some text. Unlike with the click mapping, the
+    action is also performed when the button is held down for a long time
+    before being released, and on the first click of a double click.
 
 """,
 )

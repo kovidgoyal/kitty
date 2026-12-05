@@ -370,6 +370,11 @@ Detailed list of changes
   ``rgb:`` color whose components have different numbers of digits, such as
   ``rgb:12/3/4`` (:pull:`11006`)
 
+- Mouse :code:`release` mappings now also work for buttons whose press starts
+  a selection, running after the selection ends. This can be used to open
+  links and move the cursor at the shell prompt without the delay of
+  :opt:`click_interval`, see :ref:`mouse_map <conf-kitty-mouse.mousemap>` (:pull:`11007`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

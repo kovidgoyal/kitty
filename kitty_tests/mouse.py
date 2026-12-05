@@ -252,51 +252,72 @@ class TestMouse(BaseTest):
 
         from kitty.window import Window
 
-        s = self.create_screen(cols=20, lines=5, options={'click_interval': 0.01})
+        s = self.create_screen(cols=20, lines=5)
         s.draw('one two three')
         w = create_mock_window(s)
-        set_options(load_config(overrides=(
-            'click_interval 0.01',
-            'mouse_map left release ungrabbed mouse_handle_click selection prompt',
-        )))
-        s.callbacks.mouse_selection = lambda code: mock_mouse_selection(w, s.callbacks.current_mouse_button, code)
-        s.callbacks.mouse_handle_click = lambda *args: Window.mouse_handle_click(s.callbacks, *args)
-        s.callbacks.screen = s
-        s.callbacks.last_focused_at = 0
-        s.callbacks.os_window_id = s.callbacks.tab_id = s.callbacks.id = 0
+        cb = s.callbacks
+        cb.mouse_selection = lambda code: mock_mouse_selection(w, cb.current_mouse_button, code)
+        cb.mouse_handle_click = lambda *args: Window.mouse_handle_click(cb, *args)
+        cb.screen = s
+        cb.last_focused_at = -1e9
+        cb.os_window_id = cb.tab_id = cb.id = 0
+        # As recommended in the docs. Click mappings are not tested, as
+        # send_mock_mouse_events() clears the click queue on release.
+        release_map = ('mouse_map left click ungrabbed', 'mouse_map left release ungrabbed mouse_handle_click selection prompt')
 
-        def e(kind, x=55, y=30):
-            return (kind, GLFW_MOUSE_BUTTON_LEFT, float(x), float(y), -1, 0)
+        def configure(*lines):
+            set_options(load_config(overrides=lines))
 
+        def e(kind, x=55, mods=0):
+            return (kind, GLFW_MOUSE_BUTTON_LEFT, float(x), 30.0, -1, mods)
+
+        configure(*release_map)
         send_mock_mouse_events(w, [], True)
         with patch('kitty.window.move_cursor_to_mouse_if_in_prompt', return_value=True) as move:
-            # Holding beyond click_interval still allows immediate movement.
-            for held in (False, True):
-                events = [e('press')]
-                if held:
-                    events.append(('call', lambda: sleep(0.02)))
-                events.append(('call', move.assert_not_called))
-                events.append(e('release'))
-                send_mock_mouse_events(w, events)
-                self.assertFalse(s.has_selection())
-                self.ae(move.call_count, 1)
-                move.reset_mock()
+            # The release mapping runs after the selection started by the press ends
+            send_mock_mouse_events(w, [e('press'), ('call', move.assert_not_called), e('release')])
+            self.assertFalse(s.has_selection())
+            self.ae(move.call_count, 1)
+            move.reset_mock()
 
-            # Drag selection prevents cursor movement.
+            # Dragging selects text, so the cursor is not moved
             send_mock_mouse_events(w, [e('press', 25), e('move', 75), e('release', 75)])
-            self.assertTrue(s.has_selection())
             self.assertTrue(''.join(s.text_for_selection()))
             move.assert_not_called()
 
-            # Word and line selection also prevent cursor movement.
+            # Neither is it for word and line selections
             for mapping in ('word', 'line'):
-                set_options(load_config(overrides=(
-                    f'mouse_map left press ungrabbed mouse_selection {mapping}',
-                    'mouse_map left release ungrabbed mouse_handle_click selection prompt',
-                )))
+                configure(f'mouse_map left press ungrabbed mouse_selection {mapping}', *release_map)
                 send_mock_mouse_events(w, [e('press'), e('release')])
                 self.assertTrue(s.has_selection())
                 move.assert_not_called()
+
+            # The release mapping must have the modifiers of the press that
+            # started the selection, not just those held at the release
+            configure('mouse_map ctrl+alt+left press ungrabbed mouse_selection rectangle', 'mouse_map ctrl+left release ungrabbed mouse_handle_click prompt')
+            send_mock_mouse_events(w, [e('press', 25, GLFW_MOD_CONTROL | GLFW_MOD_ALT), e('release', 25, GLFW_MOD_CONTROL)])
+            move.assert_not_called()
+            configure('mouse_map ctrl+left press ungrabbed mouse_selection normal', 'mouse_map ctrl+left release ungrabbed mouse_handle_click prompt')
+            send_mock_mouse_events(w, [e('press', 25, GLFW_MOD_CONTROL), e('release', 25, GLFW_MOD_CONTROL | GLFW_MOD_CAPS_LOCK)])
+            self.ae(move.call_count, 1)
+            move.reset_mock()
+
+            # With detailed mouse events, the press and release of a selection
+            # are not reported and do not affect the click count
+            configure(
+                'mouse_map shift+left press grabbed mouse_selection normal',
+                'mouse_map shift+left release grabbed mouse_handle_click selection prompt',
+            )
+            parse_bytes(s, b'\x1b[?1000h\x1b[?5523h')
+            cb.wtcbuf = b''
+            send_mock_mouse_events(w, [e('press', 25, GLFW_MOD_SHIFT), e('move', 75, GLFW_MOD_SHIFT), e('release', 75, GLFW_MOD_SHIFT)])
+            self.ae(cb.wtcbuf, b'')
+            self.assertTrue(s.has_selection())
+            move.assert_not_called()
+            send_mock_mouse_events(w, [e('press'), e('release')])
+            reports = re.findall(r'\x1b\[>([12]):[^M]*;(\d+)M', cb.wtcbuf.decode())
+            self.ae(reports, [('1', '1'), ('2', '1')])
+            parse_bytes(s, b'\x1b[?5523l\x1b[?1000l')
 
     def test_mouse_selection(self):
         s = self.create_screen(options=dict(rectangle_select_modifiers=GLFW_MOD_ALT | GLFW_MOD_CONTROL))
