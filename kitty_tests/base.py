@@ -361,6 +361,7 @@ class SharedTestStep(TypedDict, total=False):
     cmd_output: dict[str, str]
     continued: dict[str, bool]
     hyperlink_ids: dict[str, list[int]]
+    selections: dict[str, list[int]]
     widths: dict[str, list[int]]
     state: dict[str, object]
     linebuf: str
@@ -661,6 +662,9 @@ class BaseTest(TestCase):
                 elif name == 'scroll':
                     # as are the scroll amounts SCROLL_LINE, SCROLL_PAGE and SCROLL_FULL
                     args = [getattr(fast_data_types, x) if isinstance(x, str) and x.startswith('SCROLL_') else x for x in args]
+                elif name == 'start_selection':
+                    # and the extend modes EXTEND_CELL, EXTEND_WORD, ...
+                    args = [getattr(fast_data_types, x) if isinstance(x, str) and x.startswith('EXTEND_') else x for x in args]
                 func: object = s
                 for x in name.split('.'):
                     func = getattr(func, x)
@@ -691,6 +695,15 @@ class BaseTest(TestCase):
                 self.ae(widths, [line.width(x) for x in range(s.columns)], msg)
             for y, ids in step.get('hyperlink_ids', {}).items():
                 self.ae(ids, list(s.line(int(y)).hyperlink_ids()), msg)
+            if 'selections' in step:
+                sel = s.current_selections()
+                # the rows of the renderer that are not of the screen, for the line above it, come first
+                extra = len(sel) // s.columns - s.lines
+                for y, flags in step['selections'].items():
+                    if not 0 <= int(y) < s.lines:
+                        raise IndexError(f'{msg} selections line out of bounds: {y}')
+                    start = (int(y) + extra) * s.columns
+                    self.ae(flags, list(sel[start : start + s.columns]), f'{msg} selections line: {y}')
             for path, val in step.get('state', {}).items():
                 obj: object = s
                 for attr in path.split('.'):
