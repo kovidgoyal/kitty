@@ -1335,8 +1335,11 @@ opening of URLs with a plain click::
 See all the mappable actions including mouse actions :doc:`here </actions>`.
 
 .. note::
-    Once a selection is started, releasing the button that started it will
-    automatically end it and no release event will be dispatched.
+    Release mappings run after selection ends. To move the shell cursor and
+    open links immediately on release, except when the drag selected some text, use::
+
+        mouse_map left release ungrabbed mouse_handle_click selection link prompt
+
 """,
 )
 
