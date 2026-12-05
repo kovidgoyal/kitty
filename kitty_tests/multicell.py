@@ -31,9 +31,10 @@ class TestMulticell(BaseTest):
             s.draw('好好')  # two 2-cell wide chars covering columns 0..3
             s.test_draw_overlay_line('xy', xstart, 0)  # would SIGSEGV without fix
 
-    def test_multicell_parts_as_ansi(self):
+    def test_multicell_parts_as_ansi_round_trips(self):
         # Chars of which only some cells are present are written as the parts
-        # present, so that writing the ANSI text back gives the same cells
+        # present, so that writing the ANSI text back gives the same cells. The
+        # rest of this test is multicell_parts_as_ansi in multicell_tests.json
         from kitty.window import as_text
 
         ae = self.ae
@@ -107,16 +108,6 @@ class TestMulticell(BaseTest):
         s.update_selection(s.columns - 1, s.lines - 1)
         ansi = ''.join(s.text_for_selection(True, False))
         ae(cells(replay(s, ansi)), cells(s), repr(ansi))
-        # starting at a lower row of a complete char, whose top row is
-        # selected with it, and of a part, which is written from the first line
-        s.start_selection(0, 3)
-        s.update_selection(s.columns - 1, 4)
-        ae(s.text_for_selection(True, False), ('\x1b]66;s=2;C\x07', '\nc\x1b]66;w=1:s=3:x=1:y=1;D\x07f', '\x1b[m'))
-        # selecting the bottom row of a part selects its top row, as for complete chars
-        s.start_selection(0, 4)
-        s.update_selection(s.columns - 1, 4)
-        ae(s.text_for_selection(True, False), ('\x1b]66;w=1:s=3:x=1:y=1;D\x07', '\x1b[m'))
-        ae(s.text_for_selection(False, False), ('D',))
 
         # a part after the cells of the same char continuing from the rows
         # above, which are not written, is written after a space, which a
@@ -141,10 +132,8 @@ class TestMulticell(BaseTest):
         s = setup(scrollback=20)
         s.cursor_position(6, 1)
         parse_bytes(s, b'\n\n\n\n')
-        ae(s.historybuf.count, 4)
         round_trip(s, add_history=True)
         # the screen alone, its rows continuing chars in the scrollback are written as parts
-        ae(s.cpu_cells(0, 1)['y'], 2)
         ansi = as_text(s, as_ansi=True)
         self.assertIn('\x1b]66;w=1:s=3:x=1:y=2;D\a', ansi)
         ae(cells(replay(s, ansi)), cells(s, with_history=False), repr(ansi))
@@ -152,7 +141,6 @@ class TestMulticell(BaseTest):
         s = setup(scrollback=2)
         parse_bytes(s, b'\x1b[6;1H' + b'\n' * 12)
         self.assertIn('\x1b]66;w=1:s=2:y=1;A\a', s.historybuf.pagerhist_as_text())
-        ae(cells(s), [])  # all lines of the setup are in the pager history
         ansi = as_text(s, as_ansi=True, add_history=True)
         ae(cells(replay(s, ansi)), cells(setup()), repr(ansi))
 
@@ -169,7 +157,6 @@ class TestMulticell(BaseTest):
             if 'F' in s.historybuf.pagerhist_as_text():
                 break
             parse_bytes(s, b'\n')
-        ae(s.cpu_cells(-s.historybuf.count, 1)['y'], 1)
         ansi = as_text(s, as_ansi=True, add_history=True)
         ae(ansi.count('F'), 1)
         self.assertIn('\x1b]66;s=2;F\a', ansi)
@@ -199,7 +186,8 @@ class TestMulticell(BaseTest):
             self.ae(ansi.count('A'), 1, ph)
             self.assertIn('\x1b]66;s=3;A\x07x' if ph else '\x1b]66;w=1:s=3:y=1;A\x07', ansi, ph)
 
-    def test_multicell_parts_edge_cases(self):
+    def test_multicell_parts_edge_cases_as_text(self):
+        # The rest of this test is multicell_parts_edge_cases in multicell_tests.json
         from kitty.window import as_text
 
         ae = self.ae
@@ -221,13 +209,6 @@ class TestMulticell(BaseTest):
             ae(cells(r), cells(s), repr(ansi))
             return ansi
 
-        # selecting only the bottom row of a char at least three rows tall selects its top row, with its text
-        s = self.create_screen(cols=6, lines=5)
-        parse_bytes(s, b'\x1b]66;s=3;A\x07x')
-        s.start_selection(0, 2)
-        s.update_selection(5, 2)
-        ae(s.text_for_selection(False, False), ('A',))
-
         # parts after cells not written, at the start of a line continuing the
         # line above, or after the cells not written at the end of the line above
         for setup in (
@@ -242,7 +223,6 @@ class TestMulticell(BaseTest):
         # the scrollback of the main screen written while the alternate screen is active
         s = self.create_screen(cols=6, lines=4, scrollback=10)
         parse_bytes(s, b'top\r\n\x1b]66;s=3;A\x07\x1b[4;1H\n\n')
-        ae([s.cpu_cells(y, 0)['y'] for y in (-1, 0, 1)], [0, 1, 2])
         main = as_text(s, as_ansi=True, add_history=True)
         s.toggle_alt_screen()
         ae(as_text(s, as_ansi=True, add_history=True, alternate_screen=True), main)
@@ -251,24 +231,11 @@ class TestMulticell(BaseTest):
         s = self.create_screen(cols=6, lines=3)
         parse_bytes(s, b'\x1b]66;w=1:s=2:y=1;A\x07x')
         ae(as_text(s).splitlines()[0], 'Ax')
-        s.start_selection(0, 0)
-        s.update_selection(5, 0)
-        ae(s.text_for_selection(False, False), ('Ax',))
-
-        # chars that differ only in their alignment are different chars
-        s = self.create_screen(cols=6, lines=3)
-        parse_bytes(s, b'\x1b[2;1H\x1b]66;w=1:s=2:y=1:r=1;A\x07\x1b[1;1H\x1b]66;w=1:s=2:v=1:r=2;A\x07')
-        ae([(s.cpu_cells(y, 0)['y'], s.cpu_cells(y, 0)['mcd']['vertical_align']) for y in (0, 1)], [(0, 1), (1, 1)])
-        s = self.create_screen(cols=6, lines=3)
-        parse_bytes(s, b'\x1b]66;s=2;A\x07\x1b[1;1H\x1b]66;w=1:s=2:v=1:r=1;A\x07')
-        ae([s.cpu_cells(y, 0)['mcd'] is None for y in (0, 1)], [False, True])
 
         # the last line of the pager history is not used as the line above the
         # scrollback after its lines are rewrapped, as lines can be dropped
         s = self.create_screen(cols=6, lines=5, scrollback=2)
         parse_bytes(s, b'top\r\n\x1b]66;s=3;A\x07\x1b[5;1H' + b'\n' * 7)
-        top = -s.historybuf.count
-        ae([s.cpu_cells(y, 0)['y'] for y in (top, top + 1)], [1, 2])
         self.assertNotIn('y=1;A', as_text(s, as_ansi=True, add_history=True))
         s.resize(4, 6)
         self.assertIn('\x1b]66;s=3;A\x07', s.historybuf.pagerhist_as_text())
