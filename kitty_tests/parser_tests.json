@@ -74,7 +74,8 @@
     "text, rewrap(columns) replacing the history buffer and set_wrapped_flag(y, flag) of its",
     "line y. Their checks are result, state, lines and cells, y being 0 for a line and the",
     "line of the history buffer, 0 the last pushed, and chars: {x: text of the cell} of a",
-    "line, NUL for an empty cell."
+    "line, NUL for an empty cell, and url_start_at: [Line.url_start_at(x) for every x] of a",
+    "line."
   ],
   "tests": [
     {"name": "esc_codes", "steps": [
