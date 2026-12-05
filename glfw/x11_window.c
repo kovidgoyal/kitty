@@ -1646,6 +1646,10 @@ end_drop(_GLFWwindow *window, GLFWDragOperationType op) {
     // instead, so if we said we would move but did not, report failure,
     // otherwise the source would delete data that was not moved.
     if (accepted && op != GLFW_DRAG_OPERATION_MOVE && dnd.status_action == _glfw.x11.XdndActionMove) accepted = false;
+    // Conversely, if we said we would copy, do not tell the source we moved,
+    // performing an action other than the one in the last XdndStatus is
+    // discouraged by the spec and the user may have explicitly asked to copy.
+    if (accepted && op == GLFW_DRAG_OPERATION_MOVE && dnd.status_action != _glfw.x11.XdndActionMove) op = GLFW_DRAG_OPERATION_COPY;
     XEvent reply = {ClientMessage};
     reply.xclient.window = dnd.source;
     reply.xclient.message_type = _glfw.x11.XdndFinished;
@@ -1664,14 +1668,33 @@ end_drop(_GLFWwindow *window, GLFWDragOperationType op) {
 }
 
 
+static int
+drag_operation_for_action(Atom action) {
+    if (action == _glfw.x11.XdndActionCopy) return GLFW_DRAG_OPERATION_COPY;
+    if (action == _glfw.x11.XdndActionMove) return GLFW_DRAG_OPERATION_MOVE;
+    if (action == _glfw.x11.XdndActionAsk) return GLFW_DRAG_OPERATION_GENERIC;
+    return GLFW_DRAG_OPERATION_NONE;
+}
+
 // The action to tell the source we will perform. Sources such as GTK 3 decide
 // whether to delete moved data based on this action, ignoring the action in
 // XdndFinished, so only report move if the window wants to perform it.
 static Atom
 drop_status_action(const _GLFWwindow *window) {
+    // Sources older than XDND version 5 treat every drop as successful, they
+    // cannot be told that it failed, and use this action to decide whether to
+    // delete moved data. The window may yet fail or copy instead, so never
+    // offer them a move.
+    if (dnd.version < 5) return _glfw.x11.XdndActionCopy;
     const int src = window->drop_operation.source_actions, allowed = window->drop_operation.allowed;
     const bool can_move = (src & GLFW_DRAG_OPERATION_MOVE) && (allowed & (GLFW_DRAG_OPERATION_MOVE | GLFW_DRAG_OPERATION_GENERIC));
     const bool can_copy = (src & GLFW_DRAG_OPERATION_COPY) && (allowed & (GLFW_DRAG_OPERATION_COPY | GLFW_DRAG_OPERATION_GENERIC));
+    // Perform the action the user requested, for example, by pressing a
+    // modifier key, if the window allows it
+    const int requested = drag_operation_for_action(dnd.requested_action);
+    if (requested == GLFW_DRAG_OPERATION_MOVE && can_move) return _glfw.x11.XdndActionMove;
+    if (requested == GLFW_DRAG_OPERATION_COPY && can_copy) return _glfw.x11.XdndActionCopy;
+    // Otherwise, pick from the actions the source lists, as GTK and Qt do
     if (window->drop_operation.preferred == GLFW_DRAG_OPERATION_MOVE && can_move) return _glfw.x11.XdndActionMove;
     if (can_copy) return _glfw.x11.XdndActionCopy;
     if (can_move) return _glfw.x11.XdndActionMove;
@@ -1812,14 +1835,6 @@ _glfwPlatformEndDrop(GLFWwindow *w, GLFWDragOperationType op) {
     free_dnd_data();
 }
 
-
-static int
-drag_operation_for_action(Atom action) {
-    if (action == _glfw.x11.XdndActionCopy) return GLFW_DRAG_OPERATION_COPY;
-    if (action == _glfw.x11.XdndActionMove) return GLFW_DRAG_OPERATION_MOVE;
-    if (action == _glfw.x11.XdndActionAsk) return GLFW_DRAG_OPERATION_GENERIC;
-    return GLFW_DRAG_OPERATION_NONE;
-}
 
 static void
 read_source_action_list(void) {
@@ -4248,15 +4263,6 @@ _glfwPlatformStartDrag(_GLFWwindow *window, const GLFWimage *thumbnail) {
     } else {
         _glfw.x11.drag.action_atom = _glfw.x11.XdndActionCopy;
     }
-    // Tell targets all the actions allowed, so they can pick one other than
-    // the requested action, for example, move when copy is requested
-    Atom allowed_actions[2];
-    int num_allowed_actions = 0;
-    if (_glfw.drag.operations & (GLFW_DRAG_OPERATION_COPY | GLFW_DRAG_OPERATION_GENERIC) || !(_glfw.drag.operations & GLFW_DRAG_OPERATION_MOVE))
-        allowed_actions[num_allowed_actions++] = _glfw.x11.XdndActionCopy;
-    if (_glfw.drag.operations & (GLFW_DRAG_OPERATION_MOVE | GLFW_DRAG_OPERATION_GENERIC)) allowed_actions[num_allowed_actions++] = _glfw.x11.XdndActionMove;
-    XChangeProperty(
-        _glfw.x11.display, window->x11.handle, _glfw.x11.XdndActionList, XA_ATOM, 32, PropModeReplace, (unsigned char *)allowed_actions, num_allowed_actions);
 
     _glfw.x11.drag.source_window = window->x11.handle;
     _glfw.x11.drag.active = true;
@@ -4315,6 +4321,16 @@ _glfwPlatformStartDrag(_GLFWwindow *window, const GLFWimage *thumbnail) {
         }
         return EIO;
     }
+
+    // Tell targets all the actions allowed, so they can pick one other than
+    // the requested action, for example, move when copy is requested
+    Atom allowed_actions[2];
+    int num_allowed_actions = 0;
+    if (_glfw.drag.operations & (GLFW_DRAG_OPERATION_COPY | GLFW_DRAG_OPERATION_GENERIC) || !(_glfw.drag.operations & GLFW_DRAG_OPERATION_MOVE))
+        allowed_actions[num_allowed_actions++] = _glfw.x11.XdndActionCopy;
+    if (_glfw.drag.operations & (GLFW_DRAG_OPERATION_MOVE | GLFW_DRAG_OPERATION_GENERIC)) allowed_actions[num_allowed_actions++] = _glfw.x11.XdndActionMove;
+    XChangeProperty(
+        _glfw.x11.display, window->x11.handle, _glfw.x11.XdndActionList, XA_ATOM, 32, PropModeReplace, (unsigned char *)allowed_actions, num_allowed_actions);
 
     // Set ourselves as the XdndSelection owner
     XSetSelectionOwner(_glfw.x11.display, _glfw.x11.XdndSelection, window->x11.handle, CurrentTime);
