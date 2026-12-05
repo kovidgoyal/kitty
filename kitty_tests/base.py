@@ -477,11 +477,12 @@ def load_shared_tests(name: str) -> tuple[SharedTest, ...]:
                 else:
                     axis[j] = alt = [alt]
                 steps.extend((f'combination axis {a} alternative {j} step {k}', step) for k, step in enumerate(alt))
+        buffer_test = is_buffer_test(test)
         for where, step in steps:
             check_keys(f'{what} {where}', step, SharedTestStep.__annotations__)
             check_keys(f'{what} {where} screen', step.get('screen', {}), SharedTestScreen.__annotations__)
             check_subjects(f'{what} {where}', step)
-            if is_buffer_test(test):
+            if buffer_test:
                 if unknown := set(step) - set(BUFFER_STEP_KEYS):
                     raise KeyError(f'{what} {where} has keys that are only for a screen: {", ".join(sorted(unknown))}')
             elif 'line' in step or 'historybuf' in step:

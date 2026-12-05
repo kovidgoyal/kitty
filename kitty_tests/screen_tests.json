@@ -298,6 +298,18 @@
       {"screen": {}, "ops": [["draw", "1234512345123451234512345"], ["index"]], "lines": {"0": "12345", "1": "12345", "2": "12345", "3": "12345", "4": ""}},
       {"ops": [["draw", "1234512345123451234512345"], ["cursor_up", 5], ["reverse_index"]], "lines": {"0": "", "1": "12345", "2": "12345", "3": "12345", "4": "12345"}}
     ]},
+    {"name": "insert_and_delete_lines", "steps": [
+      {"comment": "Lines are inserted at the cursor, pushing lines off the bottom of the screen", "screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;1H\\x1b[2L", "lines": {"0": "00000", "1": "", "2": "", "3": "11111", "4": "22222"}},
+      {"comment": "Within the margins, lines below the bottom margin are kept", "screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;4r\\x1b[2;1H\\x1b[L", "lines": {"0": "00000", "1": "", "2": "11111", "3": "22222", "4": "44444"}},
+      {"screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;4r\\x1b[3;1H\\x1b[L", "lines": {"0": "00000", "1": "11111", "2": "", "3": "22222", "4": "44444"}},
+      {"comment": "More lines than the region clears it", "screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;4r\\x1b[2;1H\\x1b[10L", "lines": {"0": "00000", "1": "", "2": "", "3": "", "4": "44444"}},
+      {"comment": "Nothing with the cursor outside the margins", "screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;4r\\x1b[5;1H\\x1b[L", "lines": {"0": "00000", "1": "11111", "2": "22222", "3": "33333", "4": "44444"}},
+      {"comment": "Lines are deleted at the cursor, blank lines added at the bottom", "screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;1H\\x1b[2M", "lines": {"0": "00000", "1": "33333", "2": "44444", "3": "", "4": ""}},
+      {"comment": "Within the margins, at the bottom margin", "screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;4r\\x1b[2;1H\\x1b[M", "lines": {"0": "00000", "1": "22222", "2": "33333", "3": "", "4": "44444"}},
+      {"screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;4r\\x1b[3;1H\\x1b[M", "lines": {"0": "00000", "1": "11111", "2": "33333", "3": "", "4": "44444"}},
+      {"screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;4r\\x1b[2;1H\\x1b[10M", "lines": {"0": "00000", "1": "", "2": "", "3": "", "4": "44444"}},
+      {"screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;4r\\x1b[1;1H\\x1b[M", "lines": {"0": "00000", "1": "11111", "2": "22222", "3": "33333", "4": "44444"}}
+    ]},
     {"name": "erase_in_screen", "steps": [
       {"ops": [["reset"], ["draw", "1234512345123451234512345"], ["set", "cursor.x", 2], ["set", "cursor.y", 1], ["set", "cursor.bold", true]], "cpu_cells": [[4, 0, {"next_char_was_wrapped": true}], [4, 1, {"next_char_was_wrapped": true}], [4, 2, {"next_char_was_wrapped": true}], [4, 3, {"next_char_was_wrapped": true}], [4, 4, {"next_char_was_wrapped": false}]]},
       {"ops": [["erase_in_display", 0]], "lines": {"0": "12345", "1": "12", "2": "", "3": "", "4": ""}, "cpu_cells": [[4, 0, {"next_char_was_wrapped": true}], [4, 1, {"next_char_was_wrapped": false}], [4, 2, {"next_char_was_wrapped": false}], [4, 3, {"next_char_was_wrapped": false}], [4, 4, {"next_char_was_wrapped": false}]]},

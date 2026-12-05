@@ -329,6 +329,60 @@ class TestDataTypes(BaseTest):
         with self.assertRaises(IndexError):
             lb.copy_line_to(lb.ynum, lb.create_line_copy(0))
 
+    def test_linebuf(self):
+        # Methods of the Python API of LineBuf, that the Screen does not use
+        lb = filled_line_buf(5, 5, filled_cursor())
+        copy = lb.create_line_copy(2)
+        self.ae(copy, lb.line(2))
+        lb.copy_line_to(1, copy)
+        self.ae(str(copy), '11111')
+        self.ae(copy, lb.line(1))
+        lb.clear_line(0)
+        self.ae(lb.line(0), LineBuf(1, lb.xnum).create_line_copy(0))
+        self.ae(str(lb.line(1)), '11111')
+
+        lb.set_attribute('reverse', False)
+        for y in range(lb.ynum):
+            for x in range(lb.xnum):
+                c = lb.line(y).cursor_from(x)
+                self.assertFalse(c.reverse)
+                self.ae(c.bold, y > 0)
+        with self.assertRaises(KeyError):
+            lb.set_attribute('nonexistent', 1)
+
+        self.assertFalse(lb.is_continued(1))
+        lb.set_continued(1, True)
+        self.assertTrue(lb.is_continued(1))
+        self.assertFalse(lb.is_continued(0))
+        self.assertFalse(lb.is_continued(2))
+        lb.set_continued(1, False)
+        self.assertFalse(lb.is_continued(1))
+
+        # copy_old copies the lines at the bottom
+        new = LineBuf(2, 5)
+        new.copy_old(lb)
+        self.ae(new.line(0), lb.line(3))
+        self.ae(new.line(1), lb.line(4))
+        with self.assertRaises(ValueError):
+            LineBuf(2, 4).copy_old(lb)
+
+        lb.clear()
+        empty = LineBuf(1, lb.xnum).create_line_copy(0)
+        for y in range(lb.ynum):
+            self.ae(lb.line(y), empty)
+
+    def test_linebuf_rewrap(self):
+        # The rewrap of the lines is tested through the Screen, this is of the
+        # cursor y and dirty lines of the rewrapped line buffer
+        lb = filled_line_buf(5, 5)
+        lb2, _, cy = lb.rewrap(8, 5)
+        self.ae(cy, 5)
+        lb2, _, cy = lb.rewrap(3, 5)
+        self.ae(cy, 3)
+        self.ae([str(lb2.line(y)) for y in range(lb2.ynum)], ['22222', '33333', '44444'])
+        self.assertFalse(lb.dirty_lines())
+        self.ae(lb2.dirty_lines(), list(range(lb2.ynum)))
+
         c = C(3, 5)
         c.bold = c.italic = c.reverse = c.strikethrough = c.dim = True
         c.fg = c.bg = c.decoration_fg = 0x0101
