@@ -27,7 +27,7 @@ from kitty.options.utils import parse_font_spec
 from kitty.typing_compat import CoreTextFont, FontConfigPattern
 from kitty.utils import log_error
 
-from . import family_name_to_key
+from . import FontModification, family_name_to_key
 from .common import finish_font_files_selection, start_font_files_selection
 
 if TYPE_CHECKING:
@@ -252,15 +252,17 @@ class setup_for_testing:
         main_face_path: str = '',
         main_face_descriptor: FontObject | None = None,
         symbol_map_paths: dict[tuple[int, int], str] | None = None,
+        modify_font: dict[str, FontModification] | None = None,
     ):
         self.family, self.size, self.dpi = family, size, dpi
+        self.modify_font = modify_font or {}
         self.main_face_path = main_face_path
         self.main_face_descriptor = main_face_descriptor
         self.symbol_map_paths = symbol_map_paths or {}
 
     def __enter__(self) -> tuple[dict[tuple[int, int, int], bytes], int, int]:
         global descriptor_overrides
-        opts = defaults._replace(font_family=parse_font_spec(self.family), font_size=self.size, symbol_map=self.symbol_map_paths)
+        opts = defaults._replace(font_family=parse_font_spec(self.family), font_size=self.size, symbol_map=self.symbol_map_paths, modify_font=self.modify_font)
         set_options(opts)
         sprites = {}
 

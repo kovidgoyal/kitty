@@ -29,7 +29,7 @@ from kitty.fast_data_types import (
     test_sprite_tracker_ynum,
     wcwidth,
 )
-from kitty.fonts import family_name_to_key
+from kitty.fonts import FontModification, ModificationType, ModificationUnit, ModificationValue, family_name_to_key
 from kitty.fonts.common import FontSpec, all_fonts_map, face_from_descriptor, get_font_files, get_named_style, spec_for_face
 from kitty.fonts.render import coalesce_symbol_maps, create_face, render_string, setup_for_testing, shape_string
 from kitty.options.types import Options
@@ -907,6 +907,76 @@ class Rendering(FontBaseTest):
             _, w, h = f.render_codepoint(ord(char))
             self.assertGreater(w, 64)
             self.assertGreater(h, 64)
+
+    @unittest.skipIf(is_macos, 'COLR glyphs are rendered by CoreText on macOS')
+    def test_rendering_colrv0_with_empty_base_glyphs(self):
+        # The base glyphs of the COLRv0 font Twemoji Mozilla are empty, only
+        # their color layers have outlines, so the glyphs must be sized and
+        # positioned using the extents of their layers, see
+        # https://github.com/kovidgoyal/kitty/issues/11021
+        font, ppem, upem = 'twemoji_mozilla-colr_0-subset.ttf', 48, 512
+        # the extents of the union of the layers, in font units: left, bottom, right, top
+        emoji = {'🔥': (14, -64, 498, 447), '😀': (0, -64, 512, 448), '❤️': (2, -36, 510, 420)}
+
+        def px(units: int) -> float:
+            return units * ppem / upem
+
+        f = create_face(self.path_for_font(font))
+        f.set_size(ppem, 72, 72)
+        for text, (left, bottom, right, top) in emoji.items():
+            with self.subTest(text=text):
+                bitmap, w, h = f.render_codepoint(ord(text[0]))
+                self.assertAlmostEqual(w, px(right - left), delta=2)
+                self.assertAlmostEqual(h, px(top - bottom), delta=2)
+                alpha = bitmap[3::4]  # the bitmap is RGBA
+                self.assertTrue(any(alpha[:w]) and any(alpha[-w:]), 'the top or bottom of the glyph is cut off')
+                self.assertTrue(any(alpha[::w]) and any(alpha[w - 1 :: w]), 'the left or right of the glyph is cut off')
+
+        symbol_map = {(0x2764, 0x2764): self.path_for_font(font), (0x1F525, 0x1F600): self.path_for_font(font)}
+
+        def render_in_cells(**kw):
+            "Yield the emoji, their extents, the rows and columns of their ink in their two cells, and the cell height and baseline"
+            tc = setup_for_testing(size=ppem, dpi=72.0, main_face_path=self.path_for_font('FiraCode-Medium.otf'), symbol_map_paths=symbol_map, **kw)
+            with tc as (sprites, cell_width, cell_height):
+                for text, extents in emoji.items():
+                    s = Screen(None, 1, 4)
+                    s.draw(text)
+                    line = s.line(0)
+                    test_render_line(line)
+                    cells = [array.array('I', sprites[sprite_idx_to_pos(line.sprite_at(x) & 0x7FFFFFFF, tc.xnum, tc.ynum)]) for x in range(2)]
+                    alpha = [[p & 0xFF for c in cells for p in c[y * cell_width : (y + 1) * cell_width]] for y in range(cell_height)]
+                    rows = [y for y, row in enumerate(alpha) if any(row)]
+                    cols = [x for x in range(2 * cell_width) if any(row[x] for row in alpha)]
+                    yield text, extents, rows, cols, cell_height, tc.baseline
+
+        for text, (left, bottom, right, top), rows, cols, cell_height, baseline in render_in_cells():
+            with self.subTest(text=text):
+                self.assertTrue(rows, 'the emoji was not rendered')
+                # the emoji sits on the baseline, at its natural size, as it fits in the cells
+                self.assertAlmostEqual(rows[0], baseline - px(top), delta=2)
+                self.assertAlmostEqual(rows[-1] + 1, baseline - px(bottom), delta=2)
+                self.assertAlmostEqual(cols[-1] + 1 - cols[0], px(right - left), delta=2)
+
+        # In cells too short for them, emoji are shrunk to fit, and moved up
+        # rather than having their bottoms cut off
+        short = {'cell_height': FontModification(ModificationType.cell_height, ModificationValue(60, ModificationUnit.percent))}
+        for text, (left, bottom, right, top), rows, cols, cell_height, baseline in render_in_cells(modify_font=short):
+            with self.subTest(text=text, cell_height=cell_height):
+                height, width = rows[-1] + 1 - rows[0], cols[-1] + 1 - cols[0]
+                self.assertLess(height, px(top - bottom) - 2, 'the emoji was not shrunk')
+                self.assertAlmostEqual(height / width, (top - bottom) / (right - left), delta=0.1)
+
+    def test_render_codepoint_keeps_whole_glyph(self):
+        # the bitmap of a glyph is the size of its ink, which it must hold all
+        # of, whatever the bearings of the glyph
+        f = create_face(self.path_for_font('FiraCode-Medium.otf'))
+        f.set_size(20, 72, 72)
+        for char in ',_jf':
+            with self.subTest(char=char):
+                bitmap, w, h = f.render_codepoint(ord(char))
+                alpha = bitmap[3::4]  # the bitmap is RGBA
+                self.assertTrue(any(alpha[:w]) and any(alpha[-w:]), 'the top or bottom of the glyph is cut off')
+                self.assertTrue(any(alpha[::w]) and any(alpha[w - 1 :: w]), 'the left or right of the glyph is cut off')
 
     @unittest.skipIf(is_macos, 'fontconfig descriptors are not used on macOS')
     def test_shaping_uses_variation_axes(self):

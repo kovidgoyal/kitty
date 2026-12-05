@@ -379,6 +379,11 @@ Detailed list of changes
   ssh does, so that :file:`ssh.conf` settings apply to destinations whose user
   name contains an ``@``, such as ``me@example.com@myhost`` (:pull:`11018`)
 
+- Linux: Fix emoji from COLRv0 fonts whose base glyphs are empty, such as
+  Twemoji Mozilla, being drawn too low and cut off, and the tops and bottoms
+  of emoji that extend beyond the font's ascent, such as those of Segoe UI
+  Emoji, being cut off (:iss:`11021`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

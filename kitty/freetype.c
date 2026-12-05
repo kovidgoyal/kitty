@@ -964,8 +964,11 @@ ensure_cairo_resources(Face *self, size_t width, size_t height) {
         }
         self->cairo.size_in_px = 0;
     }
-    size_t stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, width);
-    if (stride * height > self->cairo.stride * self->cairo.height) {
+    // Both dimensions must fit, a surface with a larger area can still be too narrow or too short
+    if (width > self->cairo.width || height > self->cairo.height) {
+        width = MAX(width, self->cairo.width);
+        height = MAX(height, self->cairo.height);
+        size_t stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, width);
         free_cairo_surface_data(self);
         self->cairo.width = 0;
         self->cairo.height = 0;
@@ -1069,38 +1072,125 @@ set_cairo_font_size(Face *self, double size_in_pts) {
     self->cairo.size_in_px = sz_px;
 }
 
+// The extents of the ink of a glyph as rendered by cairo. cairo takes the
+// extents of a COLRv0 glyph from its base glyph, but that is only a fallback
+// for renderers without color support, it is not drawn and may be empty, as
+// in Twemoji Mozilla, see https://github.com/kovidgoyal/kitty/issues/11021
+// What is drawn are the layers of the glyph, so use the union of their extents.
+// This assumes cairo draws COLRv0 glyphs in color, which is the case for all
+// cairo versions that support color palettes, which kitty requires.
+static void
+cairo_glyph_ink_extents(Face *self, cairo_scaled_font_t *sf, unsigned glyph_id, bool is_colrv0, cairo_text_extents_t *bb) {
+    cairo_glyph_t g = {.index = glyph_id};
+    cairo_scaled_font_glyph_extents(sf, &g, 1, bb);
+    if (!is_colrv0) return;
+    FT_LayerIterator iterator = {0};
+    FT_UInt layer_glyph_index = 0, layer_color_index = 0;
+    double left = 0, top = 0, right = 0, bottom = 0;
+    bool has_ink = false;
+    while (FT_Get_Color_Glyph_Layer(self->face, glyph_id, &layer_glyph_index, &layer_color_index, &iterator)) {
+        cairo_text_extents_t e;
+        g.index = layer_glyph_index;
+        cairo_scaled_font_glyph_extents(sf, &g, 1, &e);
+        if (e.width <= 0 || e.height <= 0) continue;
+        if (has_ink) {
+            left = MIN(left, e.x_bearing);
+            top = MIN(top, e.y_bearing);
+            right = MAX(right, e.x_bearing + e.width);
+            bottom = MAX(bottom, e.y_bearing + e.height);
+        } else {
+            left = e.x_bearing;
+            top = e.y_bearing;
+            right = e.x_bearing + e.width;
+            bottom = e.y_bearing + e.height;
+            has_ink = true;
+        }
+    }
+    if (has_ink) {
+        bb->x_bearing = left;
+        bb->y_bearing = top;
+        bb->width = right - left;
+        bb->height = bottom - top;
+    }
+}
+
+// The transparent margin around the ink of glyphs rendered by cairo, in pixels
+#define CAIRO_GLYPH_MARGIN 2u
+
 static cairo_scaled_font_t *
-fit_cairo_glyph(Face *self, cairo_glyph_t *g, cairo_text_extents_t *bb, cairo_scaled_font_t *sf, unsigned width, unsigned height) {
+fit_cairo_glyph(Face *self, unsigned glyph_id, bool is_colrv0, cairo_text_extents_t *bb, cairo_scaled_font_t *sf, unsigned width, unsigned height) {
     while (self->cairo.size_in_px > 2 && (bb->width > width || bb->height > height)) {
         double ratio = MIN(width / bb->width, height / bb->height);
         unsigned sz = (unsigned)(ratio * self->cairo.size_in_px);
         if (sz >= self->cairo.size_in_px) sz = self->cairo.size_in_px - 2;
         apply_cairo_font_size(self, sz);
         sf = cairo_get_scaled_font(self->cairo.cr);
-        cairo_scaled_font_glyph_extents(sf, g, 1, bb);
+        cairo_glyph_ink_extents(self, sf, glyph_id, is_colrv0, bb);
         self->cairo.size_in_px = sz;
     }
     return sf;
 }
 
 static bool
-render_glyph_with_cairo(Face *self, int glyph_id, ProcessedBitmap *ans, unsigned width, unsigned height, ARGB32 fg, unsigned cell_baseline) {
-    cairo_glyph_t g = {.index = glyph_id};
-    cairo_text_extents_t bb = {0};
-    if (!ensure_cairo_resources(self, MAX(width, 256u), MAX(height, 256u))) return false;
+argb_span_is_empty(const ProcessedBitmap *bm, size_t x, size_t y, size_t dx, size_t dy, size_t count) {
+    for (size_t i = 0; i < count; i++, x += dx, y += dy) {
+        const pixel *row = (const pixel *)(bm->buf + y * bm->stride);
+        if (row[x] >> 24) return false;
+    }
+    return true;
+}
+
+// Remove the fully transparent rows and columns around the ink of an ARGB
+// bitmap, so that it is positioned and sized by its ink alone
+static void
+trim_empty_argb_borders(ProcessedBitmap *bm) {
+    size_t top = 0, bottom = bm->rows, left = bm->start_x, right = bm->start_x + bm->width;
+#define row_is_empty(y) argb_span_is_empty(bm, left, y, 1, 0, right - left)
+#define col_is_empty(x) argb_span_is_empty(bm, x, top, 0, 1, bottom - top)
+    while (top < bottom && row_is_empty(top)) top++;
+    while (bottom > top && row_is_empty(bottom - 1)) bottom--;
+    if (top == bottom) {
+        bm->width = 0;
+        bm->rows = 0;
+        return;
+    }
+    while (left < right && col_is_empty(left)) left++;
+    while (right > left && col_is_empty(right - 1)) right--;
+#undef col_is_empty
+#undef row_is_empty
+    bm->buf += top * bm->stride;
+    bm->rows = bottom - top;
+    bm->bitmap_top -= (int)top;
+    bm->bitmap_left += (int)(left - bm->start_x);
+    bm->start_x = left;
+    bm->width = right - left;
+}
+
+static bool
+render_glyph_with_cairo(Face *self, unsigned glyph_id, bool is_colrv0, ProcessedBitmap *ans, unsigned width, unsigned height, ARGB32 fg) {
+    // The surface has room for the margin around glyphs that fill width x height
+    if (!ensure_cairo_resources(self, MAX(width, 256u) + 2 * CAIRO_GLYPH_MARGIN, MAX(height, 256u) + 2 * CAIRO_GLYPH_MARGIN)) return false;
     set_cairo_font_size(self, self->metrics.size_in_pts);
     cairo_scaled_font_t *sf = cairo_get_scaled_font(self->cairo.cr);
-    cairo_scaled_font_glyph_extents(sf, &g, 1, &bb);
-    cairo_font_extents_t fm;
     if (!width || !height) {
+        cairo_font_extents_t fm;
         cairo_scaled_font_extents(sf, &fm);
         width = (unsigned)ceil(fm.max_x_advance);
         height = (unsigned)ceil(fm.height);
-        return render_glyph_with_cairo(self, glyph_id, ans, width, height, fg, cell_baseline);
+        return render_glyph_with_cairo(self, glyph_id, is_colrv0, ans, width, height, fg);
     }
-    sf = fit_cairo_glyph(self, &g, &bb, sf, width, height);
-    cairo_scaled_font_extents(sf, &fm);
-    g.y = fm.ascent;
+    cairo_text_extents_t bb;
+    cairo_glyph_ink_extents(self, sf, glyph_id, is_colrv0, &bb);
+    sf = fit_cairo_glyph(self, glyph_id, is_colrv0, &bb, sf, width, height);
+    // Draw the glyph with the top left corner of its ink near the origin of
+    // the canvas, so that the bitmap is just its ink, positioned relative to
+    // the pen position by bitmap_left and bitmap_top, as for bitmaps from
+    // FreeType. The ink, rather than the origin, is aligned to the pixel grid,
+    // so that the scaled bitmaps of fonts such as Noto Color Emoji stay sharp.
+    // Filtering when scaling such bitmaps spills a little outside the extents,
+    // so leave a margin for it, which is trimmed below.
+    const unsigned margin = CAIRO_GLYPH_MARGIN;
+    cairo_glyph_t g = {.index = glyph_id, .x = margin - bb.x_bearing, .y = margin - bb.y_bearing};
     memset(self->cairo.buf, 0, self->cairo.stride * self->cairo.height);
     cairo_set_source_rgba(self->cairo.cr, fg.r / 255., fg.g / 255., fg.b / 255., fg.a / 255.);
     cairo_text_extents_t extents;
@@ -1108,8 +1198,8 @@ render_glyph_with_cairo(Face *self, int glyph_id, ProcessedBitmap *ans, unsigned
     cairo_show_glyphs(self->cairo.cr, &g, 1);
     cairo_surface_flush(self->cairo.surface);
 #if 0
-        printf("canvas: %ux%u glyph: %.1fx%.1f x_bearing: %.1f y_bearing: %.1f cell_baseline: %u font_baseline: %.1f\n",
-                width, height, bb.width, bb.height, bb.x_bearing, bb.y_bearing, cell_baseline, fm.ascent);
+        printf("canvas: %ux%u glyph: %.1fx%.1f x_bearing: %.1f y_bearing: %.1f\n",
+                width, height, bb.width, bb.height, bb.x_bearing, bb.y_bearing);
         cairo_status_t s = cairo_surface_write_to_png(cairo_get_target(self->cairo.cr), "/tmp/glyph.png");
         if (s) fprintf(stderr, "Failed to write to PNG with error: %s", cairo_status_to_string(s));
 #endif
@@ -1117,11 +1207,13 @@ render_glyph_with_cairo(Face *self, int glyph_id, ProcessedBitmap *ans, unsigned
     ans->buf = self->cairo.buf;
     ans->needs_free = false;
     ans->start_x = 0;
-    ans->width = width;
+    const bool has_ink = bb.width > 0 && bb.height > 0;
+    ans->width = has_ink ? MIN((size_t)ceil(bb.width) + 2 * margin, self->cairo.width) : 0;
     ans->stride = self->cairo.stride;
-    ans->rows = height;
-    ans->bitmap_left = (int)bb.x_bearing;
-    ans->bitmap_top = -(int)bb.y_bearing;
+    ans->rows = has_ink ? MIN((size_t)ceil(bb.height) + 2 * margin, self->cairo.height) : 0;
+    ans->bitmap_left = (int)lround(bb.x_bearing) - (int)margin;
+    ans->bitmap_top = (int)lround(-bb.y_bearing) + (int)margin;
+    trim_empty_argb_borders(ans);
     ans->right_edge = (int)ceil(extents.x_advance);
     return true;
 }
@@ -1129,11 +1221,11 @@ render_glyph_with_cairo(Face *self, int glyph_id, ProcessedBitmap *ans, unsigned
 
 static bool
 render_color_bitmap(
-    Face *self, int glyph_id, ProcessedBitmap *ans, unsigned int cell_width, unsigned int cell_height, unsigned int num_cells, unsigned int baseline) {
+    Face *self, unsigned glyph_id, GlyphColorType colored, ProcessedBitmap *ans, unsigned int cell_width, unsigned int cell_height, unsigned int num_cells) {
     const unsigned int width_to_render_in = num_cells * cell_width;
     uint8_t v = is_color_dark(OPT(background)) ? 255 : 0;
     ARGB32 fg = {.red = v, .green = v, .blue = v, .alpha = 255};
-    return render_glyph_with_cairo(self, glyph_id, ans, width_to_render_in, cell_height, fg, baseline);
+    return render_glyph_with_cairo(self, glyph_id, colored == COLR_V0_COLORED, ans, width_to_render_in, cell_height, fg);
 }
 
 
@@ -1208,6 +1300,12 @@ place_bitmap_in_canvas(
     } else {
         dest.top = baseline - yoff;
     }
+    // A color glyph, such as an emoji, that fits in the cell but would
+    // overflow its bottom, for instance because it was shrunk to fit a reduced
+    // cell height, is moved up so that it is not cut off. Text glyphs are not
+    // moved, so that their descenders stay in line.
+    const bool is_color = bm->pixel_mode == FT_PIXEL_MODE_BGRA || bm->pixel_mode == FT_PIXEL_MODE_MAX;
+    if (is_color && bm->rows <= cell_height && dest.top + bm->rows > cell_height) dest.top = cell_height - bm->rows;
     dest.top += y_in_canvas;
 
     // printf("x_offset: %d y_offset: %d src_start_row: %u src_start_column: %u dest_start_row: %u dest_start_column: %u bm_width: %lu bitmap_rows: %lu\n",
@@ -1250,7 +1348,7 @@ render_glyphs_in_cells(
         // dont load the space glyph since loading it fails for some fonts/sizes and it is anyway to be rendered as a blank
         if (info[i].codepoint != self->space_glyph_id) {
             if (*was_colored && (colored = glyph_color_type(self, info[i].codepoint)) != NOT_COLORED) {
-                if (!render_color_bitmap(self, info[i].codepoint, &bm, cell_width, cell_height, num_cells, baseline)) {
+                if (!render_color_bitmap(self, info[i].codepoint, colored, &bm, cell_width, cell_height, num_cells)) {
                     if (PyErr_Occurred()) PyErr_Print();
                     if (!render_bitmap(self, info[i].codepoint, &bm, cell_width, cell_height, num_cells, bold, italic, true, fg)) {
                         free_processed_bitmap(&bm);
@@ -1578,7 +1676,7 @@ render_codepoint(Face *self, PyObject *args) {
     ProcessedBitmap pbm = EMPTY_PBM;
     GlyphColorType colored;
     if (self->has_color && (colored = glyph_color_type(self, glyph_index)) != NOT_COLORED) {
-        render_color_bitmap(self, glyph_index, &pbm, 0, 0, 0, 0);
+        render_color_bitmap(self, glyph_index, colored, &pbm, 0, 0, 0);
     } else {
         int load_flags = get_load_flags(self->hinting, self->hintstyle, FT_LOAD_RENDER);
         FT_Load_Glyph(self->face, glyph_index, load_flags);
@@ -1591,7 +1689,8 @@ render_codepoint(Face *self, PyObject *args) {
     if (!ans) return NULL;
     pixel *canvas = (pixel *)PyBytes_AS_STRING(ans);
     memset(canvas, 0, PyBytes_GET_SIZE(ans));
-    place_bitmap_in_canvas(canvas, &pbm, canvas_width, canvas_height, 0, 0, 0, 99999, fg, 0, 0);
+    // the canvas is the size of the bitmap, so place it at its top left corner rather than at its bearings
+    place_bitmap_in_canvas(canvas, &pbm, canvas_width, canvas_height, (float)-pbm.bitmap_left, (float)-pbm.bitmap_top, 0, 99999, fg, 0, 0);
     free_processed_bitmap(&pbm);
     for (pixel *c = canvas; c < canvas + canvas_width * canvas_height; c++) {
         uint8_t *p = (uint8_t *)c;
