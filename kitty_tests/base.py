@@ -368,6 +368,7 @@ class SharedTestStep(TypedDict, total=False):
     events: list[object]
     lines: dict[str, str]
     chars: dict[str, str]
+    url_start_at: list[int]
     ansi: dict[str, str]
     visual_lines: dict[str, str]
     cmd_output: dict[str, str]
@@ -409,7 +410,7 @@ def check_keys(what: str, x: object, allowed: Iterable[str]) -> None:
 
 
 # the keys of the steps of tests of a line or history buffer, instead of a screen
-BUFFER_STEP_KEYS = ('comment', 'line', 'historybuf', 'ops', 'result', 'lines', 'chars', 'cells', 'state')
+BUFFER_STEP_KEYS = ('comment', 'line', 'historybuf', 'ops', 'result', 'lines', 'chars', 'url_start_at', 'cells', 'state')
 
 
 def check_subjects(what: str, x: SharedTest | SharedTestStep) -> None:
@@ -741,6 +742,9 @@ class BaseTest(TestCase):
                 self.ae(text, str(line_of(int(y))), f'{msg} line: {y}')
             for x, text in step.get('chars', {}).items():
                 self.ae(text, line_of(0)[int(x)], f'{msg} char: {x}')
+            if 'url_start_at' in step:
+                line = line_of(0)
+                self.ae(step['url_start_at'], [line.url_start_at(x) for x in range(len(line))], f'{msg} url_start_at')
             for *pos, attrs in step.get('cells', ()):
                 if not isinstance(attrs, dict):
                     raise TypeError(f'{msg}: invalid cell attributes: {attrs!r}')
