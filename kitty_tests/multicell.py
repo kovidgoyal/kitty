@@ -207,87 +207,6 @@ class TestMulticell(BaseTest):
         ae(s.test_large_cursor_extent(0, 3), (1, 2))
         ae(s.test_large_cursor_extent(4, 3), (1, 1))
 
-    def test_multicell_parts_and_line_operations(self):
-        # Scrolling and inserting or deleting lines remove only the multiline
-        # chars they tear, chars of which only some rows are present are kept
-        ae = self.ae
-
-        def cell_y(s, y, x=0):
-            c = s.cpu_cells(y, x)
-            return c['y'] if c['mcd'] else None
-
-        def screen(*parts):
-            s = self.create_screen(cols=5, lines=6)
-            for y, part in parts:
-                s.cursor_position(y + 1, 1)
-                multicell(s, 'A', width=1, scale=2, part=part)
-            return s
-
-        top, bottom = (0, 0, 0, 1), (0, 1, 0, 1)
-        # the top row of a char at the bottom of the scroll region and the
-        # bottom row of a char at its top
-        for seq, expected in (
-            (b'\x1b[2;5r\x1b[S', [None, None, None, 0, None, None]),
-            (b'\x1b[2;5r\x1b[T', [None, None, 1, None, None, None]),
-            (b'\x1b[2;5r\x1b[5;1H\n', [None, None, None, 0, None, None]),
-            (b'\x1b[2;5r\x1b[2;1H\x1bM', [None, None, 1, None, None, None]),
-        ):
-            s = screen((4, top), (1, bottom))
-            parse_bytes(s, seq)
-            ae([cell_y(s, y) for y in range(s.lines)], expected, seq)
-        # inserting lines at the bottom row of a char and deleting lines above the top row of a char
-        s = screen((2, bottom))
-        parse_bytes(s, b'\x1b[3;1H\x1b[L')
-        ae([cell_y(s, y) for y in range(s.lines)], [None, None, None, 1, None, None])
-        s = screen((3, top))
-        parse_bytes(s, b'\x1b[2;1H\x1b[2M')
-        ae([cell_y(s, y) for y in range(s.lines)], [None, 0, None, None, None, None])
-        # a complete char below the deleted lines is moved intact
-        s = self.create_screen(cols=5, lines=6)
-        s.cursor_position(4, 1)
-        multicell(s, 'A', scale=2)
-        parse_bytes(s, b'\x1b[2;1H\x1b[2M')
-        ae([cell_y(s, y) for y in range(s.lines)], [None, 0, 1, None, None, None])
-        # rewrapping keeps parts, the rows below the first row of a part move with it
-        s = self.create_screen(cols=8, lines=6, scrollback=10)
-        s.draw('abcdef')
-        s.cursor_position(2, 7)
-        multicell(s, 'A', width=1, scale=2, part=bottom)
-        s.cursor_position(3, 1)
-        multicell(s, 'B', width=1, scale=3, part=(1, 1, 2, 2))
-        s.draw('x')
-        multicell(s, '好', width=2, part=(1, 0, 1, 0))
-        multicell(s, '猫', width=2, part=(0, 0, 1, 0))
-
-        def parts(s):
-            ans = []
-            for y in range(-s.historybuf.count, s.lines):
-                for x in range(s.columns):
-                    c = s.cpu_cells(y, x)
-                    if c['mcd']:
-                        ans.append((c['x'], c['y'], c['mcd']['scale'], c['mcd']['width']))
-            return ans
-
-        before = sorted(parts(s))
-        for lines, cols in ((6, 4), (8, 10)):
-            s.resize(lines, cols)
-            ae(sorted(parts(s)), before, (lines, cols))
-            # the second row of the part of B is below its first row
-            for y in range(-s.historybuf.count + 1, s.lines):
-                for x in range(s.columns):
-                    c = s.cpu_cells(y, x)
-                    if c['mcd'] and c['mcd']['scale'] == 3 and c['y'] == 2:
-                        a = s.cpu_cells(y - 1, x)
-                        ae((a['x'], a['y']), (c['x'], 1), (lines, cols))
-
-        # while chars split by the operations are removed
-        for seq in (b'\x1b[4;1H\x1b[L', b'\x1b[3;1H\x1b[2M', b'\x1b[1;3r\x1b[S', b'\x1b[4;6r\x1b[T'):
-            s = self.create_screen(cols=5, lines=6)
-            s.cursor_position(3, 1)
-            multicell(s, 'A', scale=2)
-            parse_bytes(s, seq)
-            ae([cell_y(s, y) for y in range(s.lines)], [None] * s.lines, seq)
-
     def test_multicell_chars_in_scrollback(self):
         # Multiline chars split between the scrollback and the screen, and
         # those whose top rows were moved out of the top of the scrollback,
@@ -560,7 +479,9 @@ class TestMulticell(BaseTest):
         # or the history buffer, such chars are kept and rendered partially.
         # Chars must never be torn by an operation, i.e. split into parts that
         # both remain, and code walking the rows of partial chars must stay
-        # within bounds.
+        # within bounds. The loops below check this for all combinations of
+        # margins, scrolls and operations, on both screens and after rewrap.
+        # The other cases are in multicell_tests.json.
         def char_runs(s, alt):
             # the runs of rows continuing each multiline char, as (x, first row, y of the first row, number of rows, scale)
             first = 0 if alt else -s.historybuf.count
@@ -597,56 +518,7 @@ class TestMulticell(BaseTest):
             for _ in char_runs(s, alt):
                 pass
 
-        def cell_y(s, y, x=0):
-            c = s.cpu_cells(y, x)
-            return c['y'] if c['mcd'] else None
-
         prefix = b'\x1b[3;1H\x1b]66;s=2;A\x07'
-        # scrolling down cuts off the bottom row of the char, the top row is kept
-        s = self.create_screen(cols=5, lines=5)
-        parse_bytes(s, prefix + b'\x1b[2T')
-        assert_not_torn(s)
-        self.ae([cell_y(s, y) for y in range(s.lines)], [None, None, None, None, 0])
-        # adding a combining char to it must stay in bounds
-        parse_bytes(s, b'\x1b[5;3H\xd9\x8b')
-        assert_not_torn(s)
-        self.ae(str(s.line(4)), 'A\u064b')
-        # and kept, partially, when it is no longer at the edge
-        parse_bytes(s, b'\x1b[S')
-        self.ae([cell_y(s, y) for y in range(s.lines)], [None, None, None, 0, None])
-        # rewrapping it must stay in bounds, partial chars are kept by rewrap
-        for lines, columns in ((3, 8), (7, 5), (5, 3)):
-            s = self.create_screen(cols=5, lines=5)
-            parse_bytes(s, prefix + b'\x1b[2T')
-            s.resize(lines, columns)
-            assert_in_bounds(s)
-            ae = self.ae
-            ae([(r[2], r[3], r[4]) for r in char_runs(s, False)], [(0, 1, 2)] * 2, (lines, columns))
-        # scrolling by one moves the char intact
-        s = self.create_screen(cols=5, lines=5)
-        parse_bytes(s, prefix + b'\x1b[T')
-        assert_not_torn(s)
-        self.ae([cell_y(s, y) for y in range(s.lines)], [None, None, None, 0, 1])
-        # on the alternate screen the top row is scrolled off the top
-        s = self.create_screen(cols=5, lines=5)
-        s.toggle_alt_screen()
-        parse_bytes(s, b'\x1b]66;s=3;A\x07\x1b[S')
-        assert_not_torn(s, True)
-        self.ae([cell_y(s, y) for y in range(s.lines)], [1, 2, None, None, None])
-        # and kept, partially, when it is no longer at the edge
-        parse_bytes(s, b'\x1b[T')
-        assert_in_bounds(s, True)
-        self.ae([cell_y(s, y) for y in range(s.lines)], [None, 1, 2, None, None])
-        # rows evicted from the history buffer, which is at least as tall as the screen
-        s = self.create_screen(cols=3, lines=3, scrollback=3)
-        parse_bytes(s, b'\x1b]66;s=3;A\x07' + b'\r\n' * 6)
-        assert_not_torn(s)
-        self.ae([cell_y(s, y) for y in range(-3, s.lines)], [1, 2, None, None, None, None])
-        s.reverse_scroll(3, True)
-        assert_not_torn(s)
-        self.ae([cell_y(s, y) for y in range(s.lines)], [1, 2, None])
-        s.resize(4, 3)
-        assert_not_torn(s)
         # chars straddling the margins or cut by them would be torn
         for margins in (b'\x1b[3;5r', b'\x1b[1;3r', b'\x1b[4;5r'):
             for scroll in (b'\x1b[T', b'\x1b[S', b'\x1bM', b'\x1bD', b'\x1b[L', b'\x1b[M', b'\x1b[2L', b'\x1b[2M'):
@@ -706,46 +578,6 @@ class TestMulticell(BaseTest):
                         assert_in_bounds(s, alt)
                         s.resize(6, 4)
                         assert_in_bounds(s, alt)
-        # a char cut off at the bottom of the alternate screen stays cut off when
-        # resizing without changing the number of lines, and is kept, partially,
-        # once it is no longer at the bottom
-        s = self.create_screen(cols=5, lines=5)
-        s.toggle_alt_screen()
-        parse_bytes(s, prefix + b'\x1b[2T')
-        s.resize(5, 7)
-        self.ae([cell_y(s, y) for y in range(s.lines)], [None, None, None, None, 0])
-        parse_bytes(s, b'\x1b[S')
-        assert_in_bounds(s, True)
-        self.ae([cell_y(s, y) for y in range(s.lines)], [None, None, None, 0, None])
-        # inserting lines at the bottom of the screen cuts chars off, they are
-        # kept, also once they are no longer at the bottom
-        for alt in (False, True):
-            s = self.create_screen(cols=5, lines=5)
-            if alt:
-                s.toggle_alt_screen()
-            parse_bytes(s, b'\x1b[4;1H\x1b]66;s=2;A\x07\x1b[1;1H\x1b[L')
-            assert_not_torn(s, alt)
-            self.ae([cell_y(s, y) for y in range(s.lines)], [None, None, None, None, 0])
-            parse_bytes(s, b'\x1b[5;1H\n')
-            assert_in_bounds(s, alt)
-            self.ae([cell_y(s, y) for y in range(s.lines)], [None, None, None, 0, None])
-        # the cursor on a partial char that is kept by rewrap stays on it
-        s = self.create_screen(cols=5, lines=6, scrollback=20)
-        parse_bytes(s, b'abcdefghij\x1b[4;1H\x1b]66;s=2;A\x07\x1b[2T\x1b[6;3HZ\x1b[6;2H')
-        self.ae(str(s.line(5)), 'AZ')
-        s.resize(6, 3)
-        self.ae(str(s.line(5)), 'AZ')
-        self.ae((s.cursor.x, s.cursor.y), (1, 5))
-        # and a cursor after it is placed relative to it
-        s = self.create_screen(cols=5, lines=6, scrollback=20)
-        parse_bytes(s, b'abcdefghij\r\nk\r\n\x1b[4;1H\x1b]66;s=2;A\x07\x1b[2T\x1b[6;4H')
-        s.resize(9, 3)
-        self.ae(str(s.line(7)), 'A')
-        self.ae((s.cursor.x, s.cursor.y), (2, 7))
-        # hard reset clears the alternate screen as well
-        s = self.create_screen(cols=5, lines=5)
-        parse_bytes(s, b'\x1b[?47h' + prefix + b'\x1b[?47l\x1bc\x1b[?47h')
-        self.ae([str(s.line(y)) for y in range(s.lines)], [''] * s.lines)
 
 
 def test_multicell(self: TestMulticell) -> None:
