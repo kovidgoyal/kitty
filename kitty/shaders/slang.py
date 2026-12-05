@@ -784,7 +784,7 @@ class SlangFile(NamedTuple):
     disable_warnings: frozenset[str] = frozenset()
 
     def asdict(self, skip_source: bool = False) -> dict[str, Any]:
-        "Return a dict useable for serialization to JSON"
+        "Return a dict usable for serialization to JSON"
         ans = self._asdict()
         ans['imports'] = tuple(ans['imports'])
         ans['entry_points'] = tuple(ep.asdict() for ep in ans['entry_points'])
