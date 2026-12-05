@@ -37,7 +37,8 @@
     ]},
     {"name": "line_url_start_at", "steps": [
       {"comment": "The start of a URL at every x of the line, the length of the line where there is none", "line": {"columns": 16}, "ops": [["set_text", "file:///etc/test", 0, 16, {}]], "url_start_at": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
-      {"comment": "Also in the spaces after it", "line": {"columns": 23}, "ops": [["set_text", "http://ab.de           ", 0, 23, {}]], "url_start_at": [0, 0, 0, 23, 0, 0, 0, 0, 0, 0, 0, 0, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23]},
+      {"comment": "At every x of a URL followed by spaces, which are not part of it", "line": {"columns": 23}, "ops": [["set_text", "http://ab.de           ", 0, 23, {}]], "url_start_at": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23]},
+      {"comment": "Or by other chars that are not part of it", "line": {"columns": 22}, "ops": [["set_text", "http://ab.de\" and text", 0, 22, {}]], "url_start_at": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22]},
       {"comment": "http URLs after 0 spaces", "line": {"columns": 15}, "ops": [["set_text", "http://acme.com", 0, 15, {}]], "url_start_at": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
       {"comment": "https URLs after 0 spaces", "line": {"columns": 16}, "ops": [["set_text", "https://acme.com", 0, 16, {}]], "url_start_at": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
       {"comment": "ftp URLs after 0 spaces", "line": {"columns": 14}, "ops": [["set_text", "ftp://acme.com", 0, 14, {}]], "url_start_at": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},

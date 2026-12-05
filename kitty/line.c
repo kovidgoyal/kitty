@@ -380,6 +380,21 @@ has_url_prefix_at(Line *self, const index_type at, index_type *ans, index_type s
     return false;
 }
 
+static index_type
+end_of_hostname_chars(Line *self, const index_type x, const index_type limit, ListOfChars *lc, const index_type scale) {
+    // The position of the last char of the run of hostname chars from x that
+    // starts at or before limit, x if there is no such char after x
+    index_type pos = x, n;
+    while ((n = next_char_pos(self, pos, 1)) < self->xnum && n <= limit) {
+        const CPUCell *c = self->cpu_cells + n;
+        if (cell_scale(c) != scale) break;
+        text_in_cell(c, self->text_cache, lc);
+        if (!is_hostname_lc(lc)) break;
+        pos = n;
+    }
+    return pos;
+}
+
 #define MIN_URL_LEN 5
 
 static bool
@@ -408,8 +423,10 @@ line_url_start_at(Line *self, index_type x, ListOfChars *lc) {
     if (x >= self->xnum || self->xnum <= MIN_URL_LEN + 3) return self->xnum;
     x = multicell_char_columns(self->cpu_cells, self->xnum, x).start;
     index_type ds_pos = 0, t, scale = cell_scale(self->cpu_cells + x);
-    // First look for :// ahead of x
-    ds_pos = find_colon_slash(self, x + OPT(url_prefixes).max_prefix_len + 3, x < 2 ? 0 : x - 2, lc, scale);
+    // First look for :// ahead of x, in the hostname chars following x, so that
+    // a char after the URL, such as a trailing space, does not prevent finding it
+    const index_type ahead = end_of_hostname_chars(self, x, x + OPT(url_prefixes).max_prefix_len + 3, lc, scale);
+    ds_pos = find_colon_slash(self, ahead, x < 2 ? 0 : x - 2, lc, scale);
     if (ds_pos != 0 && has_url_beyond_colon_slash(self, ds_pos, lc, scale)) {
         if (has_url_prefix_at(self, ds_pos, &t, scale) && t <= x) return t;
     }

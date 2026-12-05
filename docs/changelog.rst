@@ -384,6 +384,10 @@ Detailed list of changes
   of emoji that extend beyond the font's ascent, such as those of Segoe UI
   Emoji, being cut off (:iss:`11021`)
 
+- URL detection: Fix short URLs followed by a space or other character that is
+  not part of them, not being detected under the mouse at some characters of
+  their prefix, such as the ``p`` of ``http://ab.de``
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
