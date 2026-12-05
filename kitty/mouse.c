@@ -2023,9 +2023,16 @@ mouse_event_impl(const int button, int modifiers, int action) {
         } else if (action == GLFW_RELEASE && button == global_state.active_drag_button) {
             w = window_for_id(global_state.active_drag_in_window);
             if (w) {
+                const id_type wid = w->id;
+                const bool was_scrollbar_drag = w->scrollbar.is_dragging;
                 end_drag(w);
                 debug("handled as drag end\n");
-                dispatch_possible_click(w, button, modifiers);
+                // Run release mappings after ending selection.
+                if (!was_scrollbar_drag && dispatch_mouse_event(
+                        w, button, -1, modifiers & ~GLFW_LOCK_MASK, w->render_data.screen->modes.mouse_tracking_mode != 0)) return;
+                // The callback may invalidate w.
+                w = window_for_id(wid);
+                if (w) dispatch_possible_click(w, button, modifiers);
                 return;
             }
         }
@@ -2845,7 +2852,9 @@ mock_mouse_selection(PyObject *self UNUSED, PyObject *args) {
     if (!PyArg_ParseTuple(args, "O!ii", &PyCapsule_Type, &capsule, &button, &code)) return NULL;
     Window *w = PyCapsule_GetPointer(capsule, "Window");
     if (!w) return NULL;
-    mouse_selection(w, code, button);
+    // Use the active tab's copy during full event tests.
+    Window *live = window_for_id(w->id);
+    mouse_selection(live ? live : w, code, button);
     Py_RETURN_NONE;
 }
 
