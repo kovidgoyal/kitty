@@ -834,6 +834,20 @@ opt(
 Multiplier for the number of lines scrolled by a touchpad. Note that this is
 only used for high precision scrolling devices on platforms such as macOS,
 Wayland and X11 (XInput2). Use negative numbers to change scroll direction.
+For touchscreens, see :opt:`touchscreen_scroll_multiplier`.
+""",
+)
+
+opt(
+    'touchscreen_scroll_multiplier',
+    '1.0',
+    option_type='float',
+    ctype='double',
+    long_text="""
+Multiplier for the distance scrolled by dragging a finger on a touchscreen. With
+the default of 1, the content follows the finger exactly. Use negative numbers
+to change scroll direction. Note that touchscreens are currently only supported
+on Wayland.
 """,
 )
 
@@ -1282,14 +1296,15 @@ mouse. :code:`wheel_up` and :code:`wheel_down` refer to scrolling the mouse
 wheel (or touchpad) vertically, :code:`wheel_left` and :code:`wheel_right`
 horizontally. They only support the :code:`press` event type, which is triggered
 once per wheel step. A step is one click of a classic wheel,
-one notch of a high resolution wheel or 100 pixels of touchpad travel (scaled by
-:opt:`touch_scroll_multiplier`). The direction follows the scroll direction of
-kitty, so a negative :opt:`wheel_scroll_multiplier` or
-:opt:`touch_scroll_multiplier` swaps them. Inertial (momentum) scrolling does
-not trigger them. Mapping them replaces the normal scroll behavior for that
-combination of modifiers and mode. They cannot start a selection with
-:ac:`mouse_selection`. For example, to change the font size with :kbd:`Ctrl` and
-the mouse wheel::
+one notch of a high resolution wheel or 100 pixels of touchpad or touchscreen
+travel (scaled by :opt:`touch_scroll_multiplier` or
+:opt:`touchscreen_scroll_multiplier`). The direction follows the scroll direction
+of kitty, so a negative :opt:`wheel_scroll_multiplier`,
+:opt:`touch_scroll_multiplier` or :opt:`touchscreen_scroll_multiplier` swaps
+them. Inertial (momentum) scrolling does not trigger them. Mapping them replaces
+the normal scroll behavior for that combination of modifiers and mode. They
+cannot start a selection with :ac:`mouse_selection`. For example, to change the
+font size with :kbd:`Ctrl` and the mouse wheel::
 
     mouse_map ctrl+wheel_up press ungrabbed,grabbed change_font_size all +2
     mouse_map ctrl+wheel_down press ungrabbed,grabbed change_font_size all -2

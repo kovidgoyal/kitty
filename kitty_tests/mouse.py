@@ -18,6 +18,7 @@ from kitty.fast_data_types import (
     MOUSE_SELECTION_WORD_AND_LINE_FROM_POINT,
     PRESS,
     RELEASE,
+    SCROLL_FULL,
     create_mock_window,
     mock_mouse_selection,
     send_mock_mouse_event_to_window,
@@ -846,6 +847,38 @@ class TestMouse(BaseTest):
         s.callbacks.wtcbuf = b''
         parse_bytes(s, b'\x1b[?5523h\x1b[?5523$p')
         self.ae(s.callbacks.wtcbuf, b'\x1b[?5523;1$y')
+
+    def test_touchscreen_scroll_multiplier(self):
+        HIGHRES, FINGER = 2, 2  # GLFWOffsetType, GLFWScrollSource
+        s = self.create_screen(lines=5, scrollback=50)
+        for i in range(40):
+            parse_bytes(s, f'{i}\r\n'.encode())
+        w = create_mock_window(s)
+        ch = 20  # the cell height of create_screen()
+
+        def scroll(y, touchscreen):
+            send_mock_scroll_event_to_window(w, HIGHRES, 0.0, float(y), 0, 0, FINGER, 0, False, 0, touchscreen)
+
+        def scrolled_by(lines, touchscreen, pixel_scroll=False, **opts):
+            self.set_options({'pixel_scroll': pixel_scroll, **opts})
+            s.scroll(SCROLL_FULL, False)
+            scroll(lines * ch, touchscreen)
+            return s.scrolled_by
+
+        # Touchscreens use their own multiplier, which defaults to following the finger exactly
+        self.ae(scrolled_by(2, True, touch_scroll_multiplier=3.0), 2)
+        self.ae(scrolled_by(2, False, touch_scroll_multiplier=3.0), 6)
+        self.ae(scrolled_by(2, True, touch_scroll_multiplier=3.0, touchscreen_scroll_multiplier=2.0), 4)
+        # The same with per-pixel scrolling
+        self.ae(scrolled_by(2, True, pixel_scroll=True, touch_scroll_multiplier=3.0), 2)
+        self.ae(scrolled_by(2, False, pixel_scroll=True, touch_scroll_multiplier=3.0), 6)
+        # Programs receiving detailed scroll events are told the multiplier that applies
+        self.set_options({'touch_scroll_multiplier': 3.0, 'touchscreen_scroll_multiplier': 2.0})
+        parse_bytes(s, b'\x1b[?1000h\x1b[?5523h')
+        for touchscreen, hint in ((True, ';2:2000;'), (False, ';2:3000;')):
+            s.callbacks.wtcbuf = b''
+            scroll(5, touchscreen)
+            self.assertIn(hint, s.callbacks.wtcbuf.decode())
 
     def test_detailed_mouse_events(self):
         L, M, R = GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_MOUSE_BUTTON_RIGHT

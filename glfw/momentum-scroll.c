@@ -34,7 +34,7 @@ typedef struct MomentumScroller {
         double x, y;
     } velocity;
     int keyboard_modifiers;
-    bool direction_inverted;
+    bool direction_inverted, from_touchscreen;
     struct {
         monotonic_t start, duration;
         struct {
@@ -80,6 +80,7 @@ cancel_existing_scroll(bool reset_velocity) {
                     .offset_type = GLFW_SCROLL_OFFEST_HIGHRES,
                     .source = GLFW_SCROLL_SOURCE_FINGER,
                     .direction_inverted = s.direction_inverted,
+                    .from_touchscreen = s.from_touchscreen,
                     .keyboard_modifiers = s.keyboard_modifiers});
     }
     s.window_id = 0;
@@ -187,6 +188,7 @@ send_momentum_event(bool is_start) {
         .y_offset = s.scale * s.velocity.y,
         .source = GLFW_SCROLL_SOURCE_FINGER,
         .direction_inverted = s.direction_inverted,
+        .from_touchscreen = s.from_touchscreen,
         .keyboard_modifiers = s.keyboard_modifiers,
         .timestamp = monotonic()};
     _glfwInputScroll(w, &e);
@@ -249,6 +251,7 @@ handle_scroll_event(_GLFWwindow *w, const GLFWScrollEvent *ev, bool stopped, boo
     s.window_id = w->id;
     s.keyboard_modifiers = ev->keyboard_modifiers;
     s.direction_inverted = ev->direction_inverted;
+    s.from_touchscreen = ev->from_touchscreen;
     if (ev->offset_type == GLFW_SCROLL_OFFEST_HIGHRES) {
         if (!is_synthetic_momentum_start_event) add_sample(ev->unscaled.x, ev->unscaled.y, now);
         if (stopped) s.state = is_suitable_for_momentum() ? MOMENTUM_IN_PROGRESS : NONE;
@@ -292,6 +295,7 @@ glfwFeedMomentumScroller(GLFWwindow *handle, double dx, double dy, int keyboard_
         .y_offset = dy * (yscale > 0 ? yscale : 1),
         .keyboard_modifiers = keyboard_modifiers,
         .source = GLFW_SCROLL_SOURCE_FINGER,
+        .from_touchscreen = true,
         .timestamp = timestamp > 0 ? timestamp : monotonic(),
     };
     handle_scroll_event(w, &ev, stopped, true, ev.timestamp, false);

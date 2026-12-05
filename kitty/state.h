@@ -64,7 +64,7 @@ typedef struct Options {
         int unhide_threshold;
         bool scroll_unhide;
     } mouse_hide;
-    double wheel_scroll_multiplier, touch_scroll_multiplier;
+    double wheel_scroll_multiplier, touch_scroll_multiplier, touchscreen_scroll_multiplier;
     int wheel_scroll_min_lines;
     bool pixel_scroll;
     bool enable_audio_bell;

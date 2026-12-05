@@ -1484,6 +1484,9 @@ class Parser:
     def touch_scroll_multiplier(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['touch_scroll_multiplier'] = float(val)
 
+    def touchscreen_scroll_multiplier(self, val: str, ans: dict[str, typing.Any]) -> None:
+        ans['touchscreen_scroll_multiplier'] = float(val)
+
     def transparent_background_colors(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['transparent_background_colors'] = transparent_background_colors(val)
 

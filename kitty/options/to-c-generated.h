@@ -525,6 +525,19 @@ convert_from_opts_touch_scroll_multiplier(PyObject *py_opts, Options *opts) {
 }
 
 static void
+convert_from_python_touchscreen_scroll_multiplier(PyObject *val, Options *opts) {
+    opts->touchscreen_scroll_multiplier = PyFloat_AsDouble(val);
+}
+
+static void
+convert_from_opts_touchscreen_scroll_multiplier(PyObject *py_opts, Options *opts) {
+    PyObject *ret = PyObject_GetAttrString(py_opts, "touchscreen_scroll_multiplier");
+    if (ret == NULL) return;
+    convert_from_python_touchscreen_scroll_multiplier(ret, opts);
+    Py_DECREF(ret);
+}
+
+static void
 convert_from_python_pixel_scroll(PyObject *val, Options *opts) {
     opts->pixel_scroll = PyObject_IsTrue(val);
 }
@@ -1658,6 +1671,8 @@ convert_opts_from_python_opts(PyObject *py_opts, Options *opts) {
     convert_from_opts_wheel_scroll_min_lines(py_opts, opts);
     if (PyErr_Occurred()) return false;
     convert_from_opts_touch_scroll_multiplier(py_opts, opts);
+    if (PyErr_Occurred()) return false;
+    convert_from_opts_touchscreen_scroll_multiplier(py_opts, opts);
     if (PyErr_Occurred()) return false;
     convert_from_opts_pixel_scroll(py_opts, opts);
     if (PyErr_Occurred()) return false;

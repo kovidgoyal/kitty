@@ -2245,20 +2245,33 @@ mouse_event(const int button, int modifiers, int action, monotonic_t timestamp) 
     current_event_time = saved;
 }
 
+// The multiplier for high resolution scrolling, which depends on whether it
+// comes from a touchpad or from a finger dragged on a touchscreen
+static double
+highres_scroll_multiplier(bool from_touchscreen) {
+    return from_touchscreen ? OPT(touchscreen_scroll_multiplier) : OPT(touch_scroll_multiplier);
+}
+
 static int
 scale_scroll(
-    MouseTrackingMode mouse_tracking_mode, double offset, GLFWOffsetType offset_type, double *pending_scroll_pixels, int cell_size, int *last_v120_dir) {
+    MouseTrackingMode mouse_tracking_mode,
+    double offset,
+    GLFWOffsetType offset_type,
+    bool from_touchscreen,
+    double *pending_scroll_pixels,
+    int cell_size,
+    int *last_v120_dir) {
 // scale the scroll by the multiplier unless the mouse is grabbed. If the mouse is grabbed only change direction.
-#define SCALE_SCROLL(which)                            \
+#define SCALE_SCROLL(multiplier)                       \
     {                                                  \
-        double scale = OPT(which);                     \
+        double scale = multiplier;                     \
         if (mouse_tracking_mode) scale /= fabs(scale); \
         offset *= scale;                               \
     }
     int s = 0;
     switch (offset_type) {
         case GLFW_SCROLL_OFFEST_HIGHRES: {
-            SCALE_SCROLL(touch_scroll_multiplier);
+            SCALE_SCROLL(highres_scroll_multiplier(from_touchscreen));
             double pixels = *pending_scroll_pixels + offset;
             if (fabs(pixels) < cell_size) {
                 *pending_scroll_pixels = pixels;
@@ -2268,7 +2281,7 @@ scale_scroll(
             *pending_scroll_pixels = pixels - s * cell_size;
         } break;
         case GLFW_SCROLL_OFFEST_V120: {
-            SCALE_SCROLL(wheel_scroll_multiplier);
+            SCALE_SCROLL(OPT(wheel_scroll_multiplier));
             // One physical detent arrives as several VALUE120 events, so the
             // fractional remainder is carried to the next event. Detents do not
             // reliably total 120 units, and that carry is what lets an
@@ -2289,7 +2302,7 @@ scale_scroll(
             *pending_scroll_pixels = pixels - s * cell_size;
         } break;
         case GLFW_SCROLL_OFFSET_LINES: {
-            SCALE_SCROLL(wheel_scroll_multiplier);
+            SCALE_SCROLL(OPT(wheel_scroll_multiplier));
             s = (int)round(offset);
             if (offset != 0) {
                 const int min_lines = mouse_tracking_mode ? 1 : OPT(wheel_scroll_min_lines);
@@ -2315,7 +2328,7 @@ scale_scroll(
 // sign of the scaled offset, so that partial steps have a direction too.
 #define MAPPED_SCROLL_STEP_PIXELS 100.
 static int
-mapped_scroll_steps(GLFWOffsetType offset_type, double offset, double *pending, int *direction) {
+mapped_scroll_steps(GLFWOffsetType offset_type, bool from_touchscreen, double offset, double *pending, int *direction) {
     double step_size = 1;
     switch (offset_type) {
         case GLFW_SCROLL_OFFSET_LINES: offset *= copysign(1., OPT(wheel_scroll_multiplier)); break;
@@ -2324,7 +2337,7 @@ mapped_scroll_steps(GLFWOffsetType offset_type, double offset, double *pending, 
             step_size = 120;
             break;
         case GLFW_SCROLL_OFFEST_HIGHRES:
-            offset *= OPT(touch_scroll_multiplier);
+            offset *= highres_scroll_multiplier(from_touchscreen);
             step_size = MAPPED_SCROLL_STEP_PIXELS;
             break;
     }
@@ -2414,7 +2427,7 @@ dispatch_mapped_scroll_axis(OSWindow *osw, Window *w, const GLFWScrollEvent *ev,
     double p = *pending;
     int direction;
     // unscaled is in logical pixels for touchpads and equal to the offset otherwise
-    const int steps = mapped_scroll_steps(ev->offset_type, vertical ? ev->unscaled.y : ev->unscaled.x, &p, &direction);
+    const int steps = mapped_scroll_steps(ev->offset_type, ev->from_touchscreen, vertical ? ev->unscaled.y : ev->unscaled.x, &p, &direction);
     // positive offsets are upwards and leftwards
     const int button = vertical ? (direction > 0 ? MOUSE_WHEEL_UP : MOUSE_WHEEL_DOWN) : (direction > 0 ? MOUSE_WHEEL_LEFT : MOUSE_WHEEL_RIGHT);
     if (!direction || !wheel_is_mapped(button, grabbed, mods)) {
@@ -2590,7 +2603,7 @@ report_detailed_scroll(OSWindow *osw, Window *w, const GLFWScrollEvent *ev) {
     switch (ev->offset_type) {
         case GLFW_SCROLL_OFFEST_HIGHRES:
             unit = WHEEL_UNIT_PIXELS;
-            multiplier = OPT(touch_scroll_multiplier);
+            multiplier = highres_scroll_multiplier(ev->from_touchscreen);
             break;
         case GLFW_SCROLL_OFFSET_LINES:
             dx *= 120;
@@ -2702,7 +2715,7 @@ scroll_event_in_window(OSWindow *osw, Window *w, const GLFWScrollEvent *ev, unsi
             (ev->offset_type == GLFW_SCROLL_OFFEST_HIGHRES || ev->offset_type == GLFW_SCROLL_OFFEST_V120)) {
             double delta_pixels;
             if (ev->offset_type == GLFW_SCROLL_OFFEST_HIGHRES) {
-                delta_pixels = ev->y_offset * OPT(touch_scroll_multiplier);
+                delta_pixels = ev->y_offset * highres_scroll_multiplier(ev->from_touchscreen);
             } else {
                 const double offset_lines = (ev->y_offset / 120.) * OPT(wheel_scroll_multiplier);
                 delta_pixels = offset_lines * cell_height;
@@ -2711,7 +2724,13 @@ scroll_event_in_window(OSWindow *osw, Window *w, const GLFWScrollEvent *ev, unsi
             if (screen_apply_pixel_scroll(screen, delta_pixels) && screen->selections.in_progress) update_drag(w);
         } else {
             int s = scale_scroll(
-                screen->modes.mouse_tracking_mode, ev->y_offset, ev->offset_type, &osw->scroll.pending_pixels_y, cell_height, &osw->scroll.last_v120_dir_y);
+                screen->modes.mouse_tracking_mode,
+                ev->y_offset,
+                ev->offset_type,
+                ev->from_touchscreen,
+                &osw->scroll.pending_pixels_y,
+                cell_height,
+                &osw->scroll.last_v120_dir_y);
             if (s) {
                 bool upwards = s > 0;
                 if (screen->modes.mouse_tracking_mode) {
@@ -2731,7 +2750,13 @@ scroll_event_in_window(OSWindow *osw, Window *w, const GLFWScrollEvent *ev, unsi
     }
     if (ev->x_offset != 0.0) {
         int s = scale_scroll(
-            screen->modes.mouse_tracking_mode, ev->x_offset, ev->offset_type, &osw->scroll.pending_pixels_x, cell_width, &osw->scroll.last_v120_dir_x);
+            screen->modes.mouse_tracking_mode,
+            ev->x_offset,
+            ev->offset_type,
+            ev->from_touchscreen,
+            &osw->scroll.pending_pixels_x,
+            cell_width,
+            &osw->scroll.last_v120_dir_x);
         if (s) {
             if (screen->modes.mouse_tracking_mode) {
                 int sz = encode_mouse_scroll(w, s > 0 ? 6 : 7, ev->keyboard_modifiers);
@@ -3210,7 +3235,7 @@ test_scale_scroll(PyObject *self UNUSED, PyObject *args) {
             return NULL;
         }
         // ANY_MODE so that wheel_scroll_multiplier is reduced to its sign
-        const int s = scale_scroll(ANY_MODE, v120, GLFW_SCROLL_OFFEST_V120, &pending, cell_size, &last_dir);
+        const int s = scale_scroll(ANY_MODE, v120, GLFW_SCROLL_OFFEST_V120, false, &pending, cell_size, &last_dir);
         PyObject *t = PyLong_FromLong(s);
         if (!t || PyList_Append(ans, t) != 0) {
             Py_XDECREF(t);
@@ -3233,7 +3258,7 @@ test_mapped_scroll_steps(PyObject *self UNUSED, PyObject *args) {
     if (!ans) return NULL;
     for (Py_ssize_t i = 0; i < PyList_GET_SIZE(values); i++) {
         const double v = PyFloat_AsDouble(PyList_GET_ITEM(values, i));
-        PyObject *t = PyErr_Occurred() ? NULL : PyLong_FromLong(mapped_scroll_steps(offset_type, v, &pending, &direction));
+        PyObject *t = PyErr_Occurred() ? NULL : PyLong_FromLong(mapped_scroll_steps(offset_type, false, v, &pending, &direction));
         if (!t) {
             Py_DECREF(ans);
             return NULL;
@@ -3247,12 +3272,13 @@ static PyObject *
 send_mock_scroll_event_to_window(PyObject *self UNUSED, PyObject *args) {
     PyObject *capsule;
     GLFWScrollEvent ev = {0};
-    int offset_type, momentum_type = GLFW_NO_MOMENTUM_DATA, source = GLFW_SCROLL_SOURCE_UNKNOWN, phase = GLFW_SCROLL_PHASE_NONE, inverted = 0;
+    int offset_type, momentum_type = GLFW_NO_MOMENTUM_DATA, source = GLFW_SCROLL_SOURCE_UNKNOWN, phase = GLFW_SCROLL_PHASE_NONE, inverted = 0,
+                     from_touchscreen = 0;
     // The time of the event in microseconds since the wheel events mode was turned on
     long long timestamp_us = 0;
     if (!PyArg_ParseTuple(
             args,
-            "O!iddi|iiipL",
+            "O!iddi|iiipLp",
             &PyCapsule_Type,
             &capsule,
             &offset_type,
@@ -3263,7 +3289,8 @@ send_mock_scroll_event_to_window(PyObject *self UNUSED, PyObject *args) {
             &source,
             &phase,
             &inverted,
-            &timestamp_us))
+            &timestamp_us,
+            &from_touchscreen))
         return NULL;
     Window *w = PyCapsule_GetPointer(capsule, "Window");
     if (!w) return NULL;
@@ -3281,6 +3308,7 @@ send_mock_scroll_event_to_window(PyObject *self UNUSED, PyObject *args) {
     ev.source = source;
     ev.phase = phase;
     ev.direction_inverted = inverted;
+    ev.from_touchscreen = from_touchscreen;
     ev.unscaled.x = ev.x_offset;
     ev.unscaled.y = ev.y_offset;
     ev.timestamp = w->render_data.screen->mouse_events.clock_origin + timestamp_us * 1000;

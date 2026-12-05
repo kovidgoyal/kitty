@@ -465,7 +465,7 @@ typedef enum GLFWScrollSource {
     GLFW_SCROLL_SOURCE_UNKNOWN = 0,
     // A wheel, with or without high resolution
     GLFW_SCROLL_SOURCE_WHEEL = 1,
-    // Fingers on a touchpad or trackpad
+    // Fingers on a touchpad or trackpad, or on a touchscreen, see from_touchscreen
     GLFW_SCROLL_SOURCE_FINGER = 2,
     // A continuous device without a physical end of gesture, such as a trackpoint
     GLFW_SCROLL_SOURCE_CONTINUOUS = 3,
@@ -500,6 +500,9 @@ typedef struct GLFWScrollEvent {
     // true if the offsets are reversed relative to the physical movement of
     // the device, for example, because natural scrolling is enabled
     bool direction_inverted;
+    // true if the scroll comes from a finger dragged on a touchscreen, sent
+    // through glfwFeedMomentumScroller(), including its momentum
+    bool from_touchscreen;
     // When the system generated the event, on the same clock as monotonic().
     // Events synthesized by GLFW, such as for momentum scrolling, have the time
     // they were synthesized. Events can be delivered in bursts, so use this

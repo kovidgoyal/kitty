@@ -494,6 +494,7 @@ option_names = (
     'text_composition_strategy',
     'text_fg_override_threshold',
     'touch_scroll_multiplier',
+    'touchscreen_scroll_multiplier',
     'transparent_background_colors',
     'undercurl_style',
     'underline_exclusion',
@@ -712,6 +713,7 @@ class Options:
     text_composition_strategy: str = 'platform'
     text_fg_override_threshold: tuple[float, typing.Literal['%', 'ratio']] = (0.0, '%')
     touch_scroll_multiplier: float = 1.0
+    touchscreen_scroll_multiplier: float = 1.0
     transparent_background_colors: tuple[tuple[kitty.fast_data_types.Color, float], ...] = ()
     undercurl_style: choices_for_undercurl_style = 'thin-sparse'
     underline_exclusion: tuple[float, typing.Literal['', 'px', 'pt']] = (1.0, '')

@@ -405,6 +405,10 @@ Detailed list of changes
 - Wayland: A finger on the tab bar, a window title bar, a border or a scrollbar
   now drags with the left mouse button instead of scrolling
 
+- Wayland: A new option :opt:`touchscreen_scroll_multiplier` to scale scrolling
+  with a finger on a touchscreen separately from :opt:`touch_scroll_multiplier`,
+  which now only applies to touchpads
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
