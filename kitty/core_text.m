@@ -882,7 +882,7 @@ finalize(void) {
 
 
 static void
-render_color_glyph(CTFontRef font, uint8_t *buf, int glyph_id, unsigned int width, unsigned int height, unsigned int baseline) {
+render_color_glyph(CTFontRef font, uint8_t *buf, int glyph_id, unsigned int width, unsigned int height, CGFloat x, CGFloat y) {
     CGColorSpaceRef color_space = CGColorSpaceCreateDeviceRGB();
     if (color_space == NULL) fatal("Out of memory");
     CGContextRef ctx = CGBitmapContextCreate(buf, width, height, 8, 4 * width, color_space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrderDefault);
@@ -894,7 +894,8 @@ render_color_glyph(CTFontRef font, uint8_t *buf, int glyph_id, unsigned int widt
     CGContextSetTextDrawingMode(ctx, kCGTextFill);
     CGGlyph glyph = glyph_id;
     CGContextSetTextMatrix(ctx, transform);
-    CGContextSetTextPosition(ctx, -buffers.boxes[0].origin.x, MAX(2, height - baseline));
+    // x and y are the position of the glyph origin, in the coordinates of the canvas, whose origin is its bottom left corner
+    CGContextSetTextPosition(ctx, x, y);
     CGPoint p = CGPointMake(0, 0);
     CTFontDrawGlyphs(font, &glyph, &p, 1, ctx);
     CGContextRelease(ctx);
@@ -997,34 +998,73 @@ render_codepoint(CTFace *self, PyObject *args) {
     COCOA_GUARD_BEGIN;
     unsigned long cp, fg = 0xffffff;
     if (!PyArg_ParseTuple(args, "k|k", &cp, &fg)) return NULL;
-    const int num_chars = 1;
-    ensure_render_space(0, 0, num_chars);
-    buffers.glyphs[0] = glyph_id_for_codepoint_ctfont(self->ct_font, cp);
-    CGSize local_advances[num_chars];
-    CTFontGetAdvancesForGlyphs(self->ct_font, kCTFontOrientationDefault, buffers.glyphs, local_advances, num_chars);
-    CGRect bounding_box = CTFontGetBoundingRectsForGlyphs(self->ct_font, kCTFontOrientationDefault, buffers.glyphs, buffers.boxes, num_chars);
-    StringCanvas ans = {.width = (size_t)(bounding_box.size.width + 1), .height = (size_t)(1 + bounding_box.size.height)};
-    size_t baseline = ans.height;
-    ensure_render_space(ans.width, ans.height, num_chars);
-    PyObject *pbuf = PyBytes_FromStringAndSize(NULL, ans.width * ans.height * sizeof(pixel));
-    if (!pbuf) return NULL;
-    memset(PyBytes_AS_STRING(pbuf), 0, PyBytes_GET_SIZE(pbuf));
-    const unsigned long canvas_width = ans.width, canvas_height = ans.height;
-    if (CTFontSupportsColorGlyphs(self->ct_font)) {
-        render_color_glyph(self->ct_font, (uint8_t *)PyBytes_AS_STRING(pbuf), buffers.glyphs[0], ans.width, ans.height, baseline);
+    CTFontRef font = self->ct_font;
+    CGGlyph glyph = (CGGlyph)glyph_id_for_codepoint_ctfont(font, (char_type)cp);
+    const CGRect box = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationDefault, &glyph, NULL, 1);
+    // The bitmap of a glyph is the size of its ink. Antialiasing and
+    // macos_thicken_font spread the ink beyond the bounding rect of the
+    // glyph, so render it with a margin and then trim the bitmap to the ink.
+    const CGFloat margin = 2 + ceil(OPT(macos_thicken_font));
+    const CGFloat left = floor(box.origin.x) - margin, bottom = floor(box.origin.y) - margin;
+    const size_t width = (size_t)(ceil(box.origin.x + box.size.width) + margin - left);
+    const size_t height = (size_t)(ceil(box.origin.y + box.size.height) + margin - bottom);
+    const bool colored = CTFontSupportsColorGlyphs(font);
+    pixel *color_buf = NULL;
+    if (colored) {
+        color_buf = calloc(width * height, sizeof(pixel));
+        if (!color_buf) return PyErr_NoMemory();
+        render_color_glyph(font, (uint8_t *)color_buf, glyph, (unsigned)width, (unsigned)height, -left, -bottom);
     } else {
-        render_glyphs(self->ct_font, NULL, ans.width, ans.height, baseline, num_chars);
-        uint8_t r = (fg >> 16) & 0xff, g = (fg >> 8) & 0xff, b = fg & 0xff;
-        const uint8_t *last_pixel = (uint8_t *)PyBytes_AS_STRING(pbuf) + PyBytes_GET_SIZE(pbuf) - sizeof(pixel);
-        const uint8_t *s_limit = buffers.render_buf + canvas_width * canvas_height;
-        for (uint8_t *p = (uint8_t *)PyBytes_AS_STRING(pbuf), *s = buffers.render_buf; p <= last_pixel && s < s_limit; p += sizeof(pixel), s++) {
-            p[0] = r;
-            p[1] = g;
-            p[2] = b;
-            p[3] = s[0];
+        ensure_render_space(width, height, 1);
+        buffers.glyphs[0] = glyph;
+        buffers.positions[0] = CGPointMake(-left, -bottom);
+        // a baseline at the bottom of the canvas puts the glyph origin at buffers.positions[0]
+        render_glyphs(font, NULL, (unsigned)width, (unsigned)height, (unsigned)height, 1);
+    }
+#define alpha_at(r, c) (colored ? (uint8_t)(color_buf[(r) * width + (c)] & 0xff) : buffers.render_buf[(r) * width + (c)])
+    size_t top_row = height, bottom_row = 0, left_col = width, right_col = 0;
+    for (size_t r = 0; r < height; r++) {
+        for (size_t c = 0; c < width; c++) {
+            if (alpha_at(r, c)) {
+                top_row = MIN(top_row, r);
+                bottom_row = MAX(bottom_row, r);
+                left_col = MIN(left_col, c);
+                right_col = MAX(right_col, c);
+            }
         }
     }
-    return Py_BuildValue("Nkk", pbuf, canvas_width, canvas_height);
+    unsigned long canvas_width = 0, canvas_height = 0;
+    if (top_row <= bottom_row && left_col <= right_col) {
+        canvas_width = right_col + 1 - left_col;
+        canvas_height = bottom_row + 1 - top_row;
+    }
+    PyObject *ans = PyBytes_FromStringAndSize(NULL, canvas_width * canvas_height * sizeof(pixel));
+    if (!ans) {
+        free(color_buf);
+        return NULL;
+    }
+    // the bitmap is RGBA
+    uint8_t *p = (uint8_t *)PyBytes_AS_STRING(ans);
+    const uint8_t fr = (fg >> 16) & 0xff, fgg = (fg >> 8) & 0xff, fb = fg & 0xff;
+    for (size_t r = top_row; r < top_row + canvas_height; r++) {
+        for (size_t c = left_col; c < left_col + canvas_width; c++, p += 4) {
+            if (colored) {
+                const pixel px = color_buf[r * width + c];
+                p[0] = (px >> 24) & 0xff;
+                p[1] = (px >> 16) & 0xff;
+                p[2] = (px >> 8) & 0xff;
+                p[3] = px & 0xff;
+            } else {
+                p[0] = fr;
+                p[1] = fgg;
+                p[2] = fb;
+                p[3] = alpha_at(r, c);
+            }
+        }
+    }
+#undef alpha_at
+    free(color_buf);
+    return Py_BuildValue("Nkk", ans, canvas_width, canvas_height);
     COCOA_PY_GUARD_END(NULL);
 }
 
@@ -1352,7 +1392,14 @@ do_render(
         for (unsigned i = 0; i < num_glyphs; i++) buffers.positions[i].x += dx;
     }
     if (*was_colored) {
-        render_color_glyph(fonts && fonts[0] ? fonts[0] : ct_font, (uint8_t *)canvas, info[0].codepoint, cell_width * num_cells, cell_height, baseline);
+        render_color_glyph(
+            fonts && fonts[0] ? fonts[0] : ct_font,
+            (uint8_t *)canvas,
+            info[0].codepoint,
+            cell_width * num_cells,
+            cell_height,
+            -buffers.boxes[0].origin.x,
+            (CGFloat)MAX(2u, cell_height - baseline));
     } else {
         render_glyphs(ct_font, fonts, canvas_width, cell_height, baseline, num_glyphs);
         Region src = {.bottom = cell_height, .right = canvas_width}, dest = {.bottom = cell_height, .right = canvas_width};
