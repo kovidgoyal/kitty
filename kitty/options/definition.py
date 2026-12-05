@@ -806,7 +806,7 @@ opt(
     long_text="""
 Multiplier for the number of lines scrolled by the mouse wheel. Note that this
 is only used for low precision scrolling devices, not for high precision
-scrolling devices on platforms such as macOS and Wayland. Use negative numbers
+scrolling devices on platforms such as macOS, Wayland and X11 (XInput2). Use negative numbers
 to change scroll direction. See also :opt:`wheel_scroll_min_lines`.
 """,
 )
@@ -832,8 +832,8 @@ opt(
     ctype='double',
     long_text="""
 Multiplier for the number of lines scrolled by a touchpad. Note that this is
-only used for high precision scrolling devices on platforms such as macOS and
-Wayland. Use negative numbers to change scroll direction.
+only used for high precision scrolling devices on platforms such as macOS,
+Wayland and X11 (XInput2). Use negative numbers to change scroll direction.
 """,
 )
 
@@ -859,7 +859,7 @@ opt(
     long_text="""
 The amount of friction to apply to slow down momentum (inertial) scrolling. A number
 from 0 to 1, with 0 meaning no momentum scrolling and 1 meaning infinite scrolling.
-Note that this setting only applies on platforms such as Wayland, that do not provide
+Note that this setting only applies on platforms such as Wayland and X11, that do not provide
 native momentum scrolling. On macOS, the native OS based momentum scrolling is used.
 Also, momentum scrolling only applies to "finger" based devices such as touchpads
 and touchscreens. Changes to this setting only take effect after a kitty restart.
