@@ -539,6 +539,26 @@
       {"comment": "Selections are only of the scrollback and the screen", "ops": [["start_selection", 0, -5], ["update_selection", 3, -5], ["text_for_selection", false, false]], "result": ["A"]},
       {"ops": [["text_for_selection", true, false]], "result": ["\u001b]66;w=1:s=3:y=1;A\u0007", "\u001b[m"]},
       {"ops": [["scroll", 5, true], ["start_selection", 0, 0], ["update_selection", 3, 0]], "selections": {"0": [1, 1, 1, 0, 0, 0], "1": [1, 1, 1, 0, 0, 0], "2": [0, 0, 0, 0, 0, 0], "3": [0, 0, 0, 0, 0, 0], "4": [0, 0, 0, 0, 0, 0]}}
+    ]},
+    {"name": "multicell_parts_as_ansi", "steps": [
+      {"comment": "Chars of which only some cells are present are written as the parts present, when copying the selection as ANSI", "screen": {"cols": 8, "lines": 6, "scrollback": 20}, "input": "\\x1b]66;w=1:s=2:y=1:r=1;A\\aab\\x1b[3;1H\\x1b]66;w=1:s=2:r=1;B\\a\\x1b[4;1Hcdefgh\\x1b[3;5H\\x1b]66;s=2;C\\a\\x1b[4;2H\\x1b]66;w=1:s=3:x=1:y=1:c=2:r=2;D\\a\\x1b[6;1H\\x1b]66;w=2:x=1:c=1;好\\a\\x1b[6;8H\\x1b]66;w=2:c=1;猫\\a\\x1b[6;4H\\x1b]66;w=1:s=2:r=1;E\\a"},
+      {"ops": [["start_selection", 0, 0], ["update_selection", 7, 5], ["text_for_selection", true, false]], "result": ["\u001b]66;w=1:s=2:y=1;A\u0007ab", "\n", "\n\u001b]66;w=1:s=2:r=1;B\u0007  \u001b]66;s=2;C\u0007", "\nc\u001b]66;w=1:s=3:x=1:y=1;D\u0007f", "\n ", "\n\u001b]66;w=2:x=1;好\u0007  \u001b]66;w=1:s=2:r=1;E\u0007  \u001b]66;w=2:c=1;猫\u0007", "\u001b[m"]},
+      {"comment": "Starting at a lower row of a complete char, whose top row is selected with it, and of a part, which is written from the first line", "ops": [["start_selection", 0, 3], ["update_selection", 7, 4], ["text_for_selection", true, false]], "result": ["\u001b]66;s=2;C\u0007", "\nc\u001b]66;w=1:s=3:x=1:y=1;D\u0007f", "\u001b[m"]},
+      {"comment": "Selecting the bottom row of a part selects its top row, as for complete chars", "ops": [["start_selection", 0, 4], ["update_selection", 7, 4], ["text_for_selection", true, false]], "result": ["\u001b]66;w=1:s=3:x=1:y=1;D\u0007", "\u001b[m"]},
+      {"ops": [["text_for_selection", false, false]], "result": ["D"]},
+      {"comment": "Chars split between the scrollback and the screen", "input": "\\x1b[6;1H\\n\\n\\n\\n", "state": {"historybuf.count": 4}, "cpu_cells": [[1, 0, {"y": 2}]]},
+      {"comment": "All lines of the setup in the pager history", "screen": {"cols": 8, "lines": 6, "scrollback": 2}, "input": "\\x1b]66;w=1:s=2:y=1:r=1;A\\aab\\x1b[3;1H\\x1b]66;w=1:s=2:r=1;B\\a\\x1b[4;1Hcdefgh\\x1b[3;5H\\x1b]66;s=2;C\\a\\x1b[4;2H\\x1b]66;w=1:s=3:x=1:y=1:c=2:r=2;D\\a\\x1b[6;1H\\x1b]66;w=2:x=1:c=1;好\\a\\x1b[6;8H\\x1b]66;w=2:c=1;猫\\a\\x1b[6;4H\\x1b]66;w=1:s=2:r=1;E\\a\\x1b[6;1H\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n", "cpu_cells": [[0, -6, 7, 5, {"text": "", "mcd": null}]]},
+      {"comment": "A complete char whose top row is in the pager history and bottom row in the scrollback", "screen": {"cols": 4, "lines": 2}, "ops": [["draw", "x"], ["cursor_position", 1, 2]], "input": "\\x1b]66;s=2;F\\a\\x1b[2;1H\\n\\n\\n\\n\\n\\n", "state": {"historybuf.count": 5}, "cpu_cells": [[1, -5, {"y": 1}]]}
+    ]},
+    {"name": "multicell_parts_edge_cases", "steps": [
+      {"comment": "Selecting only the bottom row of a char at least three rows tall selects its top row, with its text", "screen": {"cols": 6}, "input": "\\x1b]66;s=3;A\\ax"},
+      {"ops": [["start_selection", 0, 2], ["update_selection", 5, 2], ["text_for_selection", false, false]], "result": ["A"]},
+      {"comment": "The scrollback of the main screen written while the alternate screen is active", "screen": {"cols": 6, "lines": 4, "scrollback": 10}, "input": "top\\r\\n\\x1b]66;s=3;A\\a\\x1b[4;1H\\n\\n", "cpu_cells": [[0, -1, {"y": 0}], [0, 0, {"y": 1}], [0, 1, {"y": 2}]]},
+      {"comment": "Plain text includes the text of parts", "screen": {"cols": 6, "lines": 3}, "input": "\\x1b]66;w=1:s=2:y=1;A\\ax"},
+      {"ops": [["start_selection", 0, 0], ["update_selection", 5, 0], ["text_for_selection", false, false]], "result": ["Ax"]},
+      {"comment": "Chars that differ only in their alignment are different chars", "screen": {"cols": 6, "lines": 3}, "input": "\\x1b[2;1H\\x1b]66;w=1:s=2:y=1:r=1;A\\a\\x1b[1;1H\\x1b]66;w=1:s=2:v=1:r=2;A\\a", "cpu_cells": [[0, 0, {"y": 0, "mcd": {"vertical_align": 1}}], [0, 1, {"y": 1, "mcd": {"vertical_align": 1}}]]},
+      {"comment": "A part aligned differently over the top row of a complete char replaces it, leaving no bottom row", "screen": {"cols": 6, "lines": 3}, "input": "\\x1b]66;s=2;A\\a\\x1b[1;1H\\x1b]66;w=1:s=2:v=1:r=1;A\\a", "cpu_cells": [[0, 0, {"y": 0, "mcd": {"scale": 2, "vertical_align": 1}}], [0, 1, {"mcd": null}]]},
+      {"comment": "The lower rows of a char whose top row went into the pager history, before they are rewrapped", "screen": {"cols": 6, "scrollback": 2}, "input": "top\\r\\n\\x1b]66;s=3;A\\a\\x1b[5;1H\\n\\n\\n\\n\\n\\n\\n", "state": {"historybuf.count": 5}, "cpu_cells": [[0, -5, {"y": 1}], [0, -4, {"y": 2}]]}
     ]}
   ]
 }
