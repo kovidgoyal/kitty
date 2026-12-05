@@ -631,6 +631,9 @@ class BaseTest(TestCase):
                 if name in ('set_mode', 'reset_mode'):
                     # modes by name, as their values are internal to kitty
                     args = [getattr(fast_data_types, x) if isinstance(x, str) else x for x in args]
+                elif name == 'scroll' and args and args[0] in ('SCROLL_LINE', 'SCROLL_PAGE', 'SCROLL_FULL'):
+                    # as are these scroll amounts
+                    args = [getattr(fast_data_types, args[0]), *args[1:]]
                 func: object = s
                 for x in name.split('.'):
                     func = getattr(func, x)
