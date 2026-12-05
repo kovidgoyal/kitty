@@ -553,7 +553,7 @@
     {"name": "multicell_parts_edge_cases", "steps": [
       {"comment": "Selecting only the bottom row of a char at least three rows tall selects its top row, with its text", "screen": {"cols": 6}, "input": "\\x1b]66;s=3;A\\ax"},
       {"ops": [["start_selection", 0, 2], ["update_selection", 5, 2], ["text_for_selection", false, false]], "result": ["A"]},
-      {"comment": "The scrollback of the main screen written while the alternate screen is active", "screen": {"cols": 6, "lines": 4, "scrollback": 10}, "input": "top\\r\\n\\x1b]66;s=3;A\\a\\x1b[4;1H\\n\\n", "cpu_cells": [[0, -1, {"y": 0}], [0, 0, {"y": 1}], [0, 1, {"y": 2}]]},
+      {"comment": "A char three rows tall whose top row is in the scrollback", "screen": {"cols": 6, "lines": 4, "scrollback": 10}, "input": "top\\r\\n\\x1b]66;s=3;A\\a\\x1b[4;1H\\n\\n", "cpu_cells": [[0, -1, {"y": 0}], [0, 0, {"y": 1}], [0, 1, {"y": 2}]]},
       {"comment": "Plain text includes the text of parts", "screen": {"cols": 6, "lines": 3}, "input": "\\x1b]66;w=1:s=2:y=1;A\\ax"},
       {"ops": [["start_selection", 0, 0], ["update_selection", 5, 0], ["text_for_selection", false, false]], "result": ["Ax"]},
       {"comment": "Chars that differ only in their alignment are different chars", "screen": {"cols": 6, "lines": 3}, "input": "\\x1b[2;1H\\x1b]66;w=1:s=2:y=1:r=1;A\\a\\x1b[1;1H\\x1b]66;w=1:s=2:v=1:r=2;A\\a", "cpu_cells": [[0, 0, {"y": 0, "mcd": {"vertical_align": 1}}], [0, 1, {"y": 1, "mcd": {"vertical_align": 1}}]]},

@@ -5,7 +5,7 @@
   "tests": [
     {"name": "line_combining_chars", "steps": [
       {"comment": "Empty cells are NUL", "line": {"columns": 3}, "lines": {"0": ""}, "chars": {"0": "\u0000", "1": "\u0000", "2": "\u0000"}},
-      {"comment": "Combining chars are added to the cell, up to four", "ops": [["set_text", " ", 0, 1, {}], ["add_combining_char", 0, "̀"]], "chars": {"0": " ̀"}},
+      {"comment": "Combining chars are added to the cell", "ops": [["set_text", " ", 0, 1, {}], ["add_combining_char", 0, "̀"]], "chars": {"0": " ̀"}},
       {"ops": [["add_combining_char", 0, "󠄀"]], "chars": {"0": " ̀󠄀"}},
       {"ops": [["add_combining_char", 0, "̂"]], "chars": {"0": " ̀󠄀̂"}},
       {"ops": [["add_combining_char", 0, "́"]], "chars": {"0": " ̀󠄀̂́", "1": "\u0000"}, "lines": {"0": " ̀󠄀̂́"}},
