@@ -96,6 +96,10 @@ func TestSSHConfigParsing(t *testing.T) {
 	rt(`export 'a'="b"`)
 	username = "test"
 	rt(`export 'a'="c"`, `export 'b'="b"`)
+	conf = "env a=b\nhostname test@example.com@2\nenv a=c"
+	rt(`export 'a'="b"`)
+	username = "test@example.com"
+	rt(`export 'a'="c"`)
 	conf = "env a=b\nhostname 1 2\nenv a=c\nenv b=b"
 	username = ""
 	hostname = "unmatched"
@@ -151,6 +155,7 @@ func TestSSHConfigParsing(t *testing.T) {
 		{"@localhost", un, "@localhost"},
 		{"ssh://@localhost:33", un, "localhost"},
 		{"me@localhost", "me", "localhost"},
+		{"me@example.com@localhost", "me@example.com", "localhost"},
 		{"ssh://me@localhost:12/something?else=1", "me", "localhost"},
 	} {
 		ue, uh := get_destination(x.Input)

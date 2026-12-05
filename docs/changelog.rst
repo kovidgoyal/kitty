@@ -375,6 +375,10 @@ Detailed list of changes
   links and move the cursor at the shell prompt without the delay of
   :opt:`click_interval`, see :ref:`mouse_map <conf-kitty-mouse.mousemap>` (:pull:`11007`)
 
+- ssh kitten: Split the destination into user and host at the last ``@``, like
+  ssh does, so that :file:`ssh.conf` settings apply to destinations whose user
+  name contains an ``@``, such as ``me@example.com@myhost``
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
