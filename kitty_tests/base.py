@@ -389,9 +389,25 @@ def check_keys(what: str, x: object, allowed: Iterable[str]) -> None:
         raise KeyError(f'{what} has unknown keys: {", ".join(sorted(unknown))}')
 
 
+def expand_repeated_string(obj: dict[str, object]) -> object:
+    # {"repeat": text or [text, ...], "times": n} is the concatenated text n
+    # times, usable in place of any string value. Inner objects are expanded
+    # first, so they can be nested.
+    if 'repeat' not in obj:
+        return obj
+    check_keys('repeated string', obj, ('repeat', 'times'))
+    text, times = obj['repeat'], obj.get('times')
+    parts = text if isinstance(text, list) else [text]
+    if not parts or not all(isinstance(x, str) for x in parts):
+        raise TypeError(f'repeated string must repeat a string or a non-empty list of strings, got: {text!r}')
+    if not isinstance(times, int) or isinstance(times, bool) or times < 1:
+        raise TypeError(f'repeated string must have a positive integer times, got: {times!r}')
+    return ''.join(cast(list[str], parts)) * times
+
+
 @lru_cache(maxsize=None)
 def load_shared_tests(name: str) -> tuple[SharedTest, ...]:
-    data = json.loads(read_kitty_resource(name, __name__.rpartition('.')[0]))
+    data = json.loads(read_kitty_resource(name, __name__.rpartition('.')[0]), object_hook=expand_repeated_string)
     check_keys(name, data, ('description', 'tests'))
     tests: list[SharedTest] = []
     for i, test in enumerate(data['tests']):
@@ -631,9 +647,9 @@ class BaseTest(TestCase):
                 if name in ('set_mode', 'reset_mode'):
                     # modes by name, as their values are internal to kitty
                     args = [getattr(fast_data_types, x) if isinstance(x, str) else x for x in args]
-                elif name == 'scroll' and args and args[0] in ('SCROLL_LINE', 'SCROLL_PAGE', 'SCROLL_FULL'):
-                    # as are these scroll amounts
-                    args = [getattr(fast_data_types, args[0]), *args[1:]]
+                elif name == 'scroll':
+                    # as are the scroll amounts SCROLL_LINE, SCROLL_PAGE and SCROLL_FULL
+                    args = [getattr(fast_data_types, x) if isinstance(x, str) and x.startswith('SCROLL_') else x for x in args]
                 func: object = s
                 for x in name.split('.'):
                     func = getattr(func, x)
