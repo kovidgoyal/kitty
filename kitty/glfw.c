@@ -690,8 +690,12 @@ set_os_window_mouse_position(OSWindow *window, double x, double y) {
     map_pointer_position(window, &window->mouse_x, &window->mouse_y);
 }
 
+static bool touch_blocks_pointer_events(void);
+static bool touch_filter_pointer_button(int button, int action);
+
 static void
 cursor_enter_callback(GLFWwindow *w, int entered) {
+    if (touch_blocks_pointer_events()) return;
     if (!set_callback_window(w)) return;
     double x, y;
     glfwGetCursorPos(w, &x, &y);
@@ -747,6 +751,7 @@ dispatch_mouse_button(OSWindow *window, int button, int action, int mods, monoto
 
 static void
 mouse_button_callback(GLFWwindow *w, int button, int action, int mods, monotonic_t timestamp) {
+    if (touch_filter_pointer_button(button, action)) return;
     if (!set_callback_window(w)) return;
 #ifdef __APPLE__
     cocoa_clear_dock_badge_if_set();
@@ -789,6 +794,7 @@ on_mouse_position_update(double x, double y, monotonic_t timestamp) {
 
 static void
 cursor_pos_callback(GLFWwindow *w, double x, double y, monotonic_t timestamp) {
+    if (touch_blocks_pointer_events()) return;
     if (!set_callback_window(w)) return;
     on_mouse_position_update(x, y, timestamp);
     global_state.callback_os_window = NULL;
@@ -796,6 +802,7 @@ cursor_pos_callback(GLFWwindow *w, double x, double y, monotonic_t timestamp) {
 
 static void
 scroll_callback(GLFWwindow *w, const GLFWScrollEvent *ev) {
+    if (!ev->from_touchscreen && touch_blocks_pointer_events()) return;
     if (!set_callback_window(w)) return;
     if (global_state.callback_os_window->is_focused) refresh_mouse_position_for_hit_test(w, global_state.callback_os_window);
     monotonic_t now = monotonic();
@@ -815,6 +822,8 @@ scroll_callback(GLFWwindow *w, const GLFWScrollEvent *ev) {
 // TOUCH_SELECT_HOLD before it moves drags the left button from where it landed,
 // which selects text as a mouse drag does. Off the text of a window, such as on
 // the tab bar or a scrollbar, a finger always drags the left button.
+// While a finger is in use, the mouse is ignored, and a finger that lands while a
+// mouse button is held is ignored, so the two do not fight over the left button.
 #define TOUCH_TAP_SLOP 8.0
 #define TOUCH_SELECT_HOLD ms_to_monotonic_t(400ll)
 
@@ -827,6 +836,71 @@ static struct {
     double start_x, start_y, last_x, last_y;
     monotonic_t down_at;
 } touch_gesture = {0};
+
+// The mouse buttons whose press was ignored because a finger was in use, so that
+// their release is ignored as well
+static unsigned touch_ignored_pointer_buttons = 0;
+
+static void
+touch_gesture_reset(void) {
+    zero_at_ptr(&touch_gesture);
+}
+
+// The OS window of a gesture can close before its fingers lift, and then it gets
+// no more events
+static void
+touch_gesture_drop_if_window_closed(void) {
+    if (touch_gesture.state != TOUCH_IDLE && !os_window_for_id(touch_gesture.os_window_id)) touch_gesture_reset();
+}
+
+static bool
+touch_gesture_is_active(void) {
+    switch (touch_gesture.state) {
+        case TOUCH_PENDING:
+        case TOUCH_SCROLLING:
+        case TOUCH_SELECTING: return true;
+        case TOUCH_IDLE:
+        case TOUCH_IGNORED: break;
+    }
+    return false;
+}
+
+// Whether events from the mouse must be ignored, as a finger is in use
+static bool
+touch_blocks_pointer_events(void) {
+    touch_gesture_drop_if_window_closed();
+    return touch_gesture_is_active();
+}
+
+// Returns true if the mouse button event must be ignored, as a finger is in use
+static bool
+touch_filter_pointer_button(int button, int action) {
+    if (button < 0 || button > GLFW_MOUSE_BUTTON_LAST) return false;
+    const unsigned bit = 1u << button;
+    if (action == GLFW_PRESS) {
+        if (touch_blocks_pointer_events()) {
+            touch_ignored_pointer_buttons |= bit;
+            return true;
+        }
+        touch_ignored_pointer_buttons &= ~bit;
+        return false;
+    }
+    if (touch_ignored_pointer_buttons & bit) {
+        touch_ignored_pointer_buttons &= ~bit;
+        return true;
+    }
+    return false;
+}
+
+static bool
+any_mouse_button_is_pressed(void) {
+    for (size_t o = 0; o < global_state.num_os_windows; o++) {
+        const OSWindow *osw = global_state.os_windows + o;
+        for (size_t b = 0; b < arraysz(osw->mouse_button_pressed); b++)
+            if (osw->mouse_button_pressed[b]) return true;
+    }
+    return false;
+}
 
 static const char *
 touch_event_type_name(GLFWTouchEventType t) {
@@ -899,11 +973,6 @@ static bool
 touch_lands_on_window_text(void) {
     if (!touch_os_window()) return false;
     return mouse_is_over_window_text();
-}
-
-static void
-touch_gesture_reset(void) {
-    zero_at_ptr(&touch_gesture);
 }
 
 static void
@@ -982,9 +1051,7 @@ touch_callback(GLFWwindow *w, const GLFWTouchEvent *ev) {
         timed_debug_print("\x1b[33mTouch\x1b[m %s modifiers: %s%s\n", touch_event_type_name(ev->type), format_mods(ev->keyboard_modifiers), points);
     }
     const int mods = ev->keyboard_modifiers;
-    // The OS window of a gesture can close before its fingers lift, and then it
-    // gets no more events
-    if (touch_gesture.state != TOUCH_IDLE && !os_window_for_id(touch_gesture.os_window_id)) touch_gesture_reset();
+    touch_gesture_drop_if_window_closed();
     if (touch_gesture.state != TOUCH_IDLE && touch_gesture.os_window_id != osw->id) {
         // A finger on another OS window: only the first finger of a sequence counts
         global_state.callback_os_window = NULL;
@@ -1006,6 +1073,7 @@ touch_callback(GLFWwindow *w, const GLFWTouchEvent *ev) {
             touch_gesture.start_x = touch_gesture.last_x = p->x;
             touch_gesture.start_y = touch_gesture.last_y = p->y;
             touch_gesture.down_at = ev->timestamp;
+            if (any_mouse_button_is_pressed()) touch_gesture.state = TOUCH_IGNORED;
         } else touch_gesture.state = TOUCH_IGNORED; // several fingers at once are not handled
     }
     for (size_t i = 0; i < ev->num_points && touch_gesture.state != TOUCH_IDLE; i++) {

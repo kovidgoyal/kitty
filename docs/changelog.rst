@@ -409,6 +409,9 @@ Detailed list of changes
   with a finger on a touchscreen separately from :opt:`touch_scroll_multiplier`,
   which now only applies to touchpads
 
+- Wayland: Fix a mouse and a touchscreen used at the same time interfering with
+  each other
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
