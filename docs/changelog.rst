@@ -377,7 +377,7 @@ Detailed list of changes
 
 - ssh kitten: Split the destination into user and host at the last ``@``, like
   ssh does, so that :file:`ssh.conf` settings apply to destinations whose user
-  name contains an ``@``, such as ``me@example.com@myhost``
+  name contains an ``@``, such as ``me@example.com@myhost`` (:pull:`11018`)
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

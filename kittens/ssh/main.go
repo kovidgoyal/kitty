@@ -61,14 +61,14 @@ func get_destination(hostname string) (username, hostname_for_match string) {
 				username = p.User.Username()
 			}
 		}
-	} else if strings.Contains(hostname, "@") && hostname[0] != '@' {
-		// Like ssh, split at the last @ as the username may itself contain an @
-		at := strings.LastIndexByte(hostname, '@')
-		username, hostname_for_match = hostname[:at], hostname[at+1:]
-		parsed = true
 	}
-	if !parsed && strings.Contains(hostname, "@") && hostname[0] != '@' {
-		hostname_for_match = hostname[strings.LastIndexByte(hostname, '@')+1:]
+	// Like ssh, split at the last @ as the username may itself contain an @.
+	// An empty username, as in @host, is rejected by ssh so leave it unsplit.
+	if at := strings.LastIndexByte(hostname, '@'); !parsed && at > 0 {
+		if !strings.HasPrefix(hostname, "ssh://") {
+			username = hostname[:at]
+		}
+		hostname_for_match = hostname[at+1:]
 	}
 	return
 }

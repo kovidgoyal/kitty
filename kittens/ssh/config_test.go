@@ -156,6 +156,7 @@ func TestSSHConfigParsing(t *testing.T) {
 		{"ssh://@localhost:33", un, "localhost"},
 		{"me@localhost", "me", "localhost"},
 		{"me@example.com@localhost", "me@example.com", "localhost"},
+		{"@me@localhost", "@me", "localhost"},
 		{"ssh://me@localhost:12/something?else=1", "me", "localhost"},
 	} {
 		ue, uh := get_destination(x.Input)
