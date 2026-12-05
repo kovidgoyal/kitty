@@ -14,7 +14,7 @@ import struct
 import sys
 import termios
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from functools import lru_cache, wraps
 from typing import NotRequired, TypedDict, cast
@@ -357,12 +357,16 @@ class SharedTestStep(TypedDict, total=False):
     ansi: dict[str, str]
     continued: dict[str, bool]
     hyperlink_ids: dict[str, list[int]]
+    widths: dict[str, list[int]]
     state: dict[str, object]
     linebuf: str
     history: str
     cursor: dict[str, object]
     cells: list[list[object]]
+    cpu_cells: list[list[object]]
+    wcswidth: dict[str, int]
     written: str
+    written_params: list[object]
     callbacks: dict[str, object]
     clear_callbacks: bool
 
@@ -477,6 +481,13 @@ def cell_range(pos: list[object]) -> tuple[int, int, int, int]:
     return x1, y1, x2, y2
 
 
+def cells_in(pos: list[object]) -> Iterator[tuple[int, int]]:
+    x1, y1, x2, y2 = cell_range(pos)
+    for y in range(y1, y2 + 1):
+        for x in range(x1, x2 + 1):
+            yield x, y
+
+
 class BaseTest(TestCase):
     ae = TestCase.assertEqual
     maxDiff = 2048
@@ -559,7 +570,10 @@ class BaseTest(TestCase):
                 if name in ('set_mode', 'reset_mode'):
                     # modes by name, as their values are internal to kitty
                     args = [getattr(fast_data_types, x) if isinstance(x, str) else x for x in args]
-                result = getattr(s, name)(*args)
+                func: object = s
+                for x in name.split('.'):
+                    func = getattr(func, x)
+                result = cast(Callable[..., object], func)(*args)
             if 'result' in step:
                 self.ae(step['result'], as_json(result), msg)
             if 'input' in step:
@@ -573,6 +587,9 @@ class BaseTest(TestCase):
                 self.ae(text, s.line(int(y)).as_ansi(), msg)
             for y, cont in step.get('continued', {}).items():
                 self.ae(cont, s.linebuf.is_continued(int(y)), msg)
+            for y, widths in step.get('widths', {}).items():
+                line = s.line(int(y))
+                self.ae(widths, [line.width(x) for x in range(s.columns)], msg)
             for y, ids in step.get('hyperlink_ids', {}).items():
                 self.ae(ids, list(s.line(int(y)).hyperlink_ids()), msg)
             for attr, val in step.get('state', {}).items():
@@ -586,14 +603,33 @@ class BaseTest(TestCase):
             for *pos, attrs in step.get('cells', ()):
                 if not isinstance(attrs, dict):
                     raise TypeError(f'{msg}: invalid cell attributes: {attrs!r}')
-                x1, y1, x2, y2 = cell_range(pos)
-                for y in range(y1, y2 + 1):
-                    for x in range(x1, x2 + 1):
-                        cell = s.line(y).cursor_from(x)
-                        for attr, val in attrs.items():
-                            self.ae(val, as_test_value(attr, getattr(cell, attr)), f'{msg} cell: {x}, {y} {attr}')
+                for x, y in cells_in(pos):
+                    cell = s.line(y).cursor_from(x)
+                    for attr, val in attrs.items():
+                        self.ae(val, as_test_value(attr, getattr(cell, attr)), f'{msg} cell: {x}, {y} {attr}')
+            for *pos, attrs in step.get('cpu_cells', ()):
+                if not isinstance(attrs, dict):
+                    raise TypeError(f'{msg}: invalid cell attributes: {attrs!r}')
+                for x, y in cells_in(pos):
+                    cpu_cell = s.cpu_cells(y, x)
+                    for key, val in attrs.items():
+                        actual = cpu_cell[key]
+                        if isinstance(val, dict) and isinstance(actual, dict):
+                            # mcd is compared for the given keys only
+                            actual = {k: actual[k] for k in val}
+                        self.ae(val, actual, f'{msg} cpu_cell: {x}, {y} {key}')
+            for text, width in step.get('wcswidth', {}).items():
+                self.ae(width, fast_data_types.wcswidth(text), msg)
             if 'written' in step:
                 self.ae(unescape_bytes(step['written']), c.wtcbuf, msg)
+            if 'written_params' in step:
+                prefix, params, suffix = step['written_params']
+                if not isinstance(params, list):
+                    raise TypeError(f'{msg}: invalid written_params: {params!r}')
+                pb, sb, w = unescape_bytes(prefix), unescape_bytes(suffix), c.wtcbuf
+                self.assertTrue(w.startswith(pb) and w.endswith(sb) and len(w) >= len(pb) + len(sb), f'{msg} written: {w!r}')
+                middle = w[len(pb) : len(w) - len(sb)]
+                self.ae(sorted(str(x).encode() for x in params), sorted(middle.split(b';')) if middle else [], msg)
             for attr, val in step.get('callbacks', {}).items():
                 self.ae(val, as_json(getattr(c, attr)), msg)
             if step.get('clear_callbacks'):
