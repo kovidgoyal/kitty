@@ -594,8 +594,11 @@ class BaseTest(TestCase):
                 self.ae(widths, [line.width(x) for x in range(s.columns)], msg)
             for y, ids in step.get('hyperlink_ids', {}).items():
                 self.ae(ids, list(s.line(int(y)).hyperlink_ids()), msg)
-            for attr, val in step.get('state', {}).items():
-                self.ae(val, getattr(s, attr), msg)
+            for path, val in step.get('state', {}).items():
+                obj: object = s
+                for attr in path.split('.'):
+                    obj = getattr(obj, attr)
+                self.ae(val, obj, f'{msg} {path}')
             if 'linebuf' in step:
                 self.ae(step['linebuf'], str(s.linebuf), msg)
             if 'history' in step:
