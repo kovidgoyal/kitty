@@ -126,6 +126,68 @@
       {"comment": "and a cursor after it is placed relative to it", "screen": {"cols": 5, "lines": 6, "scrollback": 20}, "input": "abcdefghij\\r\\nk\\r\\n\\x1b[4;1H\\x1b]66;s=2;A\\a\\x1b[2T\\x1b[6;4H"},
       {"ops": [["resize", 9, 3]], "lines": {"7": "A"}, "cursor": {"x": 2, "y": 7}},
       {"comment": "hard reset clears the alternate screen as well", "screen": {}, "input": "\\x1b[?47h\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[?47l\\x1bc\\x1b[?47h", "lines": {"0": "", "1": "", "2": "", "3": "", "4": ""}}
+    ]},
+    {"name": "partial_chars_cut_by_margins", "combinations": [
+      [{}, {"ops": [["toggle_alt_screen"]]}],
+      [{"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[3;5r\\x1b[T"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[3;5r\\x1b[S"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[3;5r\\x1b[3;1H\\x1bM"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[3;5r\\x1b[5;1H\\x1bD"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[3;5r\\x1b[3;1H\\x1b[L"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[3;5r\\x1b[3;1H\\x1b[M"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[3;5r\\x1b[3;1H\\x1b[2L"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[3;5r\\x1b[3;1H\\x1b[2M"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[1;3r\\x1b[T"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[1;3r\\x1b[S"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[1;3r\\x1b[1;1H\\x1bM"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[1;3r\\x1b[3;1H\\x1bD"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[1;3r\\x1b[1;1H\\x1b[L"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[1;3r\\x1b[1;1H\\x1b[M"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[1;3r\\x1b[1;1H\\x1b[2L"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[1;3r\\x1b[1;1H\\x1b[2M"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[4;5r\\x1b[T"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[4;5r\\x1b[S"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[4;5r\\x1b[4;1H\\x1bM"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[4;5r\\x1b[5;1H\\x1bD"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[4;5r\\x1b[4;1H\\x1b[L"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[4;5r\\x1b[4;1H\\x1b[M"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[4;5r\\x1b[4;1H\\x1b[2L"},
+       {"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[4;5r\\x1b[4;1H\\x1b[2M"}]
+    ], "steps": [
+      {"comment": "Chars straddling the margins or cut by them must not be torn by scrolling or inserting or deleting lines, on both screens", "multiline_chars": "not_torn"},
+      {"comment": "rewrap keeps the chars cut off at the edges of the screen, which can then be elsewhere", "ops": [["resize", 3, 8]], "multiline_chars": "in_bounds"},
+      {"ops": [["resize", 7, 4]], "multiline_chars": "in_bounds"}
+    ]},
+    {"name": "operations_on_partial_chars", "combinations": [
+      [{"input": "\\x1b[3;1H\\x1b]66;s=2;A\\a\\x1b[2T"},
+       {"input": "\\x1b[1;1H\\x1b]66;s=3;A\\a\\x1b[2S"},
+       {"input": "\\x1b[1;1H\\x1b]66;s=3;AB\\a\\x1b[2S"},
+       {"input": "\\x1b[1;1H\\x1b]66;s=3;A\\a\\x1b[3;4H\\x1b]66;s=2;B\\a\\x1b[4T"}],
+      [{}, {"ops": [["toggle_alt_screen"]]}],
+      [{"input": "\\x1b[5;1HX"},
+       {"input": "\\x1b[1;1HX"},
+       {"input": "\\x1b[5;1Hً"},
+       {"input": "\\x1b[1;2Hً"},
+       {"input": "\\x1b[5;1H\\x1b[2P"},
+       {"input": "\\x1b[1;1H\\x1b[2@"},
+       {"input": "\\x1b[J"},
+       {"input": "\\x1b[1J"},
+       {"input": "\\x1b[2J"},
+       {"input": "\\x1b[3J"},
+       {"input": "\\x1b[5;1H\\x1b[K"},
+       {"input": "\\x1b[1;1H\\x1b[L"},
+       {"input": "\\x1b[1;1H\\x1b[M"},
+       {"input": "\\x1b[5;1H\\x1b[M"},
+       {"input": "\\x1b[S"},
+       {"input": "\\x1b[T"},
+       {"input": "\\x1b[5;1H\\n"},
+       {"input": "\\x1b[1;1H\\x1bM"},
+       {"input": "\\x1b[5;1H\\x1b]66;s=2;C\\a"},
+       {"input": "\\x1b[5;1H❤︎"}],
+      [{}, {"input": "\\x1b[S"}, {"input": "\\x1b[T"}]
+    ], "steps": [
+      {"comment": "Code walking the rows of partial chars must stay within bounds for all operations on them, on both screens, also when followed by scrolling and rewrap", "multiline_chars": "in_bounds"},
+      {"ops": [["resize", 6, 4]], "multiline_chars": "in_bounds"}
     ]}
   ]
 }

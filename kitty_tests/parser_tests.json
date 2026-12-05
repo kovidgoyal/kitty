@@ -5,7 +5,7 @@
     "of all the *_tests.json files that use it.",
     "Byte strings have printable ASCII and valid UTF-8 as is and everything else",
     "as \\xNN, \\a, \\t, \\n, \\r, \\\\ or \\\" escapes.",
-    "A file has description and tests, a test has name, steps and optionally screen.",
+    "A file has description and tests, a test has name, steps and optionally screen and combinations.",
     "Unknown keys anywhere are errors, so that misspelled checks cannot silently pass.",
     "Each test runs its steps on a screen created by its first step, then recreated by any",
     "step with screen. Screens are {cols, lines, scrollback, cell_width, cell_height, options},",
@@ -40,7 +40,18 @@
     "written_params: [prefix, [params], suffix] the same, for a reply whose ;-separated",
     "params between prefix and suffix can be in any order.",
     "callbacks: {attribute: value} of the recorded callbacks.",
-    "clear_callbacks: true to clear the recorded callbacks after the checks."
+    "clear_callbacks: true to clear the recorded callbacks after the checks.",
+    "multiline_chars: in_bounds or not_torn, checks of the runs of consecutive rows of",
+    "each column of every multiline char (scale > 1) in the history and screen, only the",
+    "screen when the alternate screen is in use. A run continues while the cells below",
+    "have the same x and scale and the next y. in_bounds: the y of the first row of every",
+    "run plus its number of rows is at most the scale. not_torn: in addition, a run not",
+    "starting at the top row of its char starts at the first row of the history (of the",
+    "alternate screen) and a run not ending at the bottom row of its char ends at the last",
+    "line of the screen, i.e. chars are only cut off at the edges.",
+    "combinations: [[step, ...], ...] axes of alternative steps. The test is run for every",
+    "combination of one alternative from each axis, earlier axes varying slowest, with the",
+    "chosen alternatives, in axis order, before its steps."
   ],
   "tests": [
     {"name": "esc_codes", "steps": [

@@ -17,7 +17,8 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from functools import lru_cache, wraps
-from typing import NotRequired, TypedDict, cast
+from itertools import product
+from typing import Literal, NotRequired, TypedDict, cast
 from unittest import TestCase
 
 from kitty import fast_data_types
@@ -369,12 +370,14 @@ class SharedTestStep(TypedDict, total=False):
     written_params: list[object]
     callbacks: dict[str, object]
     clear_callbacks: bool
+    multiline_chars: Literal['in_bounds', 'not_torn']
 
 
 class SharedTest(TypedDict):
     name: str
     screen: NotRequired[SharedTestScreen]
     steps: list[SharedTestStep]
+    combinations: NotRequired[list[list[SharedTestStep]]]
 
 
 def check_keys(what: str, x: object, allowed: Iterable[str]) -> None:
@@ -394,9 +397,14 @@ def load_shared_tests(name: str) -> tuple[SharedTest, ...]:
         what = f'{name} test {test.get("name", i) if isinstance(test, dict) else i}'
         check_keys(what, test, SharedTest.__annotations__)
         check_keys(f'{what} screen', test.get('screen', {}), SharedTestScreen.__annotations__)
-        for j, step in enumerate(test['steps']):
-            check_keys(f'{what} step {j}', step, SharedTestStep.__annotations__)
-            check_keys(f'{what} step {j} screen', step.get('screen', {}), SharedTestScreen.__annotations__)
+        steps = [(f'step {j}', step) for j, step in enumerate(test['steps'])]
+        for a, axis in enumerate(test.get('combinations', ())):
+            steps.extend((f'combination axis {a} alternative {j}', step) for j, step in enumerate(axis))
+        for where, step in steps:
+            check_keys(f'{what} {where}', step, SharedTestStep.__annotations__)
+            check_keys(f'{what} {where} screen', step.get('screen', {}), SharedTestScreen.__annotations__)
+            if step.get('multiline_chars', 'in_bounds') not in ('in_bounds', 'not_torn'):
+                raise ValueError(f'{what} {where} has invalid multiline_chars: {step["multiline_chars"]!r}')
         tests.append(cast(SharedTest, test))
     return tuple(tests)
 
@@ -540,8 +548,47 @@ class BaseTest(TestCase):
         # Run the tests in kitty_tests/name, the test data shared with the Go
         # VT implementation, see the description in kitty_tests/parser_tests.json
         for test in load_shared_tests(name):
-            with self.subTest(test['name']):
-                self.run_shared_test(test)
+            if combinations := test.get('combinations'):
+                for combination in product(*map(enumerate, combinations)):
+                    indices = [i for i, _ in combination]
+                    with self.subTest(test['name'], combination=indices):
+                        steps = [step for _, step in combination] + test['steps']
+                        self.run_shared_test({'name': f'{test["name"]} combination {indices}', 'screen': test.get('screen', {}), 'steps': steps})
+            else:
+                with self.subTest(test['name']):
+                    self.run_shared_test(test)
+
+    def check_multiline_chars(self, s: Screen, not_torn: bool, msg: str) -> None:
+        # The multiline_chars check of the shared tests, see kitty_tests/parser_tests.json
+        first = 0 if s.is_using_alternate_linebuf() else -s.historybuf.count
+
+        def cell(x: int, y: int) -> tuple[int, int, int] | None:
+            # the x, y and scale of a cell of a multiline char
+            c = s.cpu_cells(y, x)
+            mcd = c['mcd']
+            return (int(c['x']), int(c['y']), int(mcd['scale'])) if mcd and mcd['scale'] > 1 else None
+
+        def continues(above: tuple[int, int, int] | None, below: tuple[int, int, int] | None) -> bool:
+            # below is the next row of the same char as above
+            return above is not None and below is not None and below == (above[0], above[1] + 1, above[2])
+
+        for y in range(first, s.lines):
+            for x in range(s.columns):
+                if (c := cell(x, y)) is None or (y > first and continues(cell(x, y - 1), c)):
+                    continue
+                last = c
+                n = 1
+                while y + n < s.lines and continues(last, below := cell(x, y + n)):
+                    last = below
+                    n += 1
+                _, cy, scale = c
+                where = f'{msg} multiline char run at ({x}, {y}): y={cy} rows={n} scale={scale}'
+                self.assertLessEqual(cy + n, scale, where)
+                if not_torn:
+                    if cy > 0:
+                        self.ae(y, first, f'{where} has its top rows removed')
+                    if cy + n < scale:
+                        self.ae(y + n, s.lines, f'{where} has its bottom rows removed')
 
     def run_shared_test(self, test: SharedTest) -> None:
         s: Screen | None = None
@@ -637,6 +684,8 @@ class BaseTest(TestCase):
                 self.ae(sorted(str(x).encode() for x in params), sorted(middle.split(b';')) if middle else [], msg)
             for attr, val in step.get('callbacks', {}).items():
                 self.ae(val, as_json(getattr(c, attr)), msg)
+            if 'multiline_chars' in step:
+                self.check_multiline_chars(s, step['multiline_chars'] == 'not_torn', msg)
             if step.get('clear_callbacks'):
                 c.clear()
 
