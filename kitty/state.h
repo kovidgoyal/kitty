@@ -988,6 +988,7 @@ void update_menu_bar_title(PyObject *title UNUSED);
 void change_live_resize_state(OSWindow *, bool);
 bool render_os_window(OSWindow *w, monotonic_t now, bool scan_for_animated_images, bool ignore_frame_pacing);
 void update_mouse_pointer_shape(void);
+bool mouse_is_over_window_text(void);
 void update_mouse_hover_for_os_window(OSWindow *os_window);
 // Ends the grab of the mouse by a window that was reported a press, reporting
 // the releases of the held buttons, for when their releases will not be delivered

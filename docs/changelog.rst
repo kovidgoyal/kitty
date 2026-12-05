@@ -402,6 +402,9 @@ Detailed list of changes
   not part of them, not being detected under the mouse at some characters of
   their prefix, such as the ``p`` of ``http://ab.de``
 
+- Wayland: A finger on the tab bar, a window title bar, a border or a scrollbar
+  now drags with the left mouse button instead of scrolling
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

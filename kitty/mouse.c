@@ -1617,6 +1617,17 @@ mouse_region(bool detect_borders, bool detect_title_bar) {
     return ans;
 }
 
+// True if the mouse position of global_state.callback_os_window is over the
+// text of a kitty window, rather than the tab bar, a window title bar, a window
+// border or a scrollbar, where a left button drag does something other than
+// selecting text. Used to decide what a finger moving on a touchscreen does.
+bool
+mouse_is_over_window_text(void) {
+    if (!global_state.callback_os_window) return false;
+    const MouseRegion r = mouse_region(true, true);
+    return r.window && !r.in_tab_bar && !r.in_title_bar && !r.window_border && !pointer_over_scrollbar(r.window);
+}
+
 // True if the OS window has a modal popup and the mouse is over anything
 // other than it, input to which is blocked, see Window.is_modal_popup
 static bool

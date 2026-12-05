@@ -813,7 +813,8 @@ scroll_callback(GLFWwindow *w, const GLFWScrollEvent *ev) {
 // moves at once scrolls, through the momentum scroller, so the content follows it
 // and coasts once it lifts, as with a touchpad. A finger held still for
 // TOUCH_SELECT_HOLD before it moves drags the left button from where it landed,
-// which selects text as a mouse drag does.
+// which selects text as a mouse drag does. Off the text of a window, such as on
+// the tab bar or a scrollbar, a finger always drags the left button.
 #define TOUCH_TAP_SLOP 8.0
 #define TOUCH_SELECT_HOLD ms_to_monotonic_t(400ll)
 
@@ -892,6 +893,14 @@ touch_scroll(GLFWwindow *w, double dx, double dy, bool stopped, int mods, monoto
     touch_os_window();
 }
 
+// Whether the mouse position, moved to where the finger landed, is over the text
+// of a window
+static bool
+touch_lands_on_window_text(void) {
+    if (!touch_os_window()) return false;
+    return mouse_is_over_window_text();
+}
+
 static void
 touch_gesture_reset(void) {
     zero_at_ptr(&touch_gesture);
@@ -919,16 +928,15 @@ touch_gesture_moved(GLFWwindow *w, const GLFWTouchPoint *p, int mods, monotonic_
     switch (touch_gesture.state) {
         case TOUCH_PENDING:
             if (fabs(p->x - touch_gesture.start_x) <= TOUCH_TAP_SLOP && fabs(p->y - touch_gesture.start_y) <= TOUCH_TAP_SLOP) return;
-            if (timestamp - touch_gesture.down_at >= TOUCH_SELECT_HOLD) {
+            touch_move_mouse(touch_gesture.start_x, touch_gesture.start_y, mods);
+            if (timestamp - touch_gesture.down_at >= TOUCH_SELECT_HOLD || !touch_lands_on_window_text()) {
                 touch_gesture.state = TOUCH_SELECTING;
-                touch_move_mouse(touch_gesture.start_x, touch_gesture.start_y, mods);
                 touch_press_left_button(GLFW_PRESS, mods);
                 touch_move_mouse(p->x, p->y, mods);
             } else {
                 touch_gesture.state = TOUCH_SCROLLING;
                 // Scroll events go to the kitty window under the mouse position, and
                 // are reported at it to programs that track the mouse
-                touch_move_mouse(touch_gesture.start_x, touch_gesture.start_y, mods);
                 touch_scroll(w, p->x - touch_gesture.start_x, p->y - touch_gesture.start_y, false, mods, timestamp);
             }
             break;
