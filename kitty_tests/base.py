@@ -677,6 +677,8 @@ class BaseTest(TestCase):
             for y, text in step.get('ansi', {}).items():
                 self.ae(text, line_at(s, int(y)).as_ansi(), f'{msg} line: {y}')
             for y, text in step.get('visual_lines', {}).items():
+                if not 0 <= int(y) < s.lines:
+                    raise IndexError(f'{msg} visual line out of bounds: {y}')
                 self.ae(text, str(s.visual_line(int(y))), f'{msg} visual line: {y}')
             for which, text in step.get('cmd_output', {}).items():
                 output: list[str] = []
