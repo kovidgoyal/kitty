@@ -38,6 +38,7 @@
     "cmd_output: {which: text} of the output of a command, as given by Screen.cmd_output(),",
     "which is 0 for the last run command, 1 the first on the screen, 2 the last visited and 3",
     "the last with non-empty output.",
+    "cmd_output_ansi: the same with the output as ANSI.",
     "linebuf, history: the text of all screen and scrollback lines.",
     "state: {attribute.path: value} of the screen, cursor: {attribute: value} of the cursor.",
     "cells: [[x, y, {attribute: value}], ...] of the cell at x, y or",
