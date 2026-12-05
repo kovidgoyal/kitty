@@ -8,7 +8,8 @@
     "Any string, including a byte string, can be given as {\"repeat\": text, \"times\": n},",
     "text n times, where text is a string or a list of strings that are concatenated,",
     "and can itself contain repeated strings.",
-    "A file has description and tests, a test has name, steps and optionally screen and combinations.",
+    "A file has description and tests, a test has name, steps and optionally combinations and",
+    "screen, or line or historybuf, see below.",
     "Unknown keys anywhere are errors, so that misspelled checks cannot silently pass.",
     "Each test runs its steps on a screen created by its first step, then recreated by any",
     "step with screen. Screens are {cols, lines, scrollback, cell_width, cell_height, options},",
@@ -65,7 +66,15 @@
     "combinations: [[alternative, ...], ...] axes of alternatives, each a step or a list of",
     "steps. The test is run for every combination of one alternative from each axis, earlier",
     "axes varying slowest, with the steps of the chosen alternatives, in axis order, before",
-    "its steps."
+    "its steps.",
+    "Tests of a line or history buffer instead of a screen have line: {columns} or",
+    "historybuf: {lines, columns}, on the test or a step, created as screens are. Their ops",
+    "call methods of the Line or HistoryBuf with cursors given as {attribute: value} as in",
+    "cells, copy_char(from x, to x) within the line, push(text[, cursor]) of a line of the",
+    "text, rewrap(columns) replacing the history buffer and set_wrapped_flag(y, flag) of its",
+    "line y. Their checks are result, state, lines and cells, y being 0 for a line and the",
+    "line of the history buffer, 0 the last pushed, and chars: {x: text of the cell} of a",
+    "line, NUL for an empty cell."
   ],
   "tests": [
     {"name": "esc_codes", "steps": [
