@@ -396,8 +396,8 @@ func config_for_hostname(hostname_to_match, username_to_match string, cs *Config
 	matcher := func(q *Config) bool {
 		for pat := range strings.SplitSeq(q.Hostname, " ") {
 			upat := "*"
-			if strings.Contains(pat, "@") {
-				upat, pat, _ = strings.Cut(pat, "@")
+			if at := strings.LastIndexByte(pat, '@'); at > -1 {
+				upat, pat = pat[:at], pat[at+1:]
 			}
 			var host_matched, user_matched bool
 			if matched, err := filepath.Match(pat, hostname_to_match); matched && err == nil {
