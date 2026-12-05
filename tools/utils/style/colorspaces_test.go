@@ -21,7 +21,6 @@ func TestParseColor(t *testing.T) {
 		c(`rgb:abc/abc/def`, 0xab, 0xab, 0xde),
 		c(`rgb:12/3/4`, 0x12, 0x33, 0x44),
 		c(`rgb:1/23/456`, 0x11, 0x23, 0x45),
-		c(`rgb:12//34`, 0, 0, 0),
 		c(`red`, 0xff, 0, 0),
 		c(`alice blue # comment`, 240, 248, 255),
 		c(`oklch(1,0,0)`, 255, 255, 255),
@@ -40,6 +39,13 @@ func TestParseColor(t *testing.T) {
 			actual, err := ParseColor(tt.input)
 			if actual != tt.expected {
 				t.Errorf("ParseColor(%#v) error = %v, got %v wanted %v", tt.input, err, actual, tt.expected)
+			}
+		})
+	}
+	for _, bad := range []string{`rgb:12//34`, `rgb:1/2`, `rgb:1/2/g`, `#12345`} {
+		t.Run(bad, func(t *testing.T) {
+			if actual, err := ParseColor(bad); err == nil {
+				t.Errorf("ParseColor(%#v) did not fail, got %v", bad, actual)
 			}
 		})
 	}
