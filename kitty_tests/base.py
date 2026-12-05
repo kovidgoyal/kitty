@@ -494,7 +494,13 @@ def cell_range(pos: list[object]) -> tuple[int, int, int, int]:
 
 def line_at(s: Screen, y: int) -> Line:
     # negative y for the history, -1 being the line above the screen, as for cpu_cells
-    return s.line(y) if y >= 0 else s.historybuf.line(-y - 1)
+    if y >= 0:
+        return s.line(y)
+    if s.is_using_alternate_linebuf():
+        # the history belongs to the main screen, so as for cpu_cells there is
+        # no line above the alternate screen
+        raise IndexError(f'y out of bounds on the alternate screen: {y}')
+    return s.historybuf.line(-y - 1)
 
 
 def cells_in(pos: list[object]) -> Iterator[tuple[int, int]]:
