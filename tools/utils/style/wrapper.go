@@ -62,21 +62,23 @@ func (self RGBA) AsRGBSharp() string {
 	return fmt.Sprintf("#%02x%02x%02x", self.Red, self.Green, self.Blue)
 }
 
+func parse_rgb_component(x string) (uint64, error) {
+	if len(x) == 1 {
+		x += x
+	}
+	return strconv.ParseUint(x[:min(len(x), 2)], 16, 8)
+}
+
 func (self *RGBA) parse_rgb_strings(r string, g string, b string) bool {
 	var rv, gv, bv uint64
 	var err error
-	if len(r) == 1 {
-		r += r
-		g += g
-		b += b
-	}
-	if rv, err = strconv.ParseUint(r[:min(len(r), 2)], 16, 8); err != nil {
+	if rv, err = parse_rgb_component(r); err != nil {
 		return false
 	}
-	if gv, err = strconv.ParseUint(g[:min(len(r), 2)], 16, 8); err != nil {
+	if gv, err = parse_rgb_component(g); err != nil {
 		return false
 	}
-	if bv, err = strconv.ParseUint(b[:min(len(r), 2)], 16, 8); err != nil {
+	if bv, err = parse_rgb_component(b); err != nil {
 		return false
 	}
 	self.Red, self.Green, self.Blue = uint8(rv), uint8(gv), uint8(bv)
