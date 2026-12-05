@@ -378,7 +378,8 @@ class SharedTest(TypedDict):
     name: str
     screen: NotRequired[SharedTestScreen]
     steps: list[SharedTestStep]
-    combinations: NotRequired[list[list[SharedTestStep]]]
+    # alternatives are a step or a list of steps in the data, always a list once loaded
+    combinations: NotRequired[list[list[list[SharedTestStep]]]]
 
 
 def check_keys(what: str, x: object, allowed: Iterable[str]) -> None:
@@ -416,7 +417,15 @@ def load_shared_tests(name: str) -> tuple[SharedTest, ...]:
         check_keys(f'{what} screen', test.get('screen', {}), SharedTestScreen.__annotations__)
         steps = [(f'step {j}', step) for j, step in enumerate(test['steps'])]
         for a, axis in enumerate(test.get('combinations', ())):
-            steps.extend((f'combination axis {a} alternative {j}', step) for j, step in enumerate(axis))
+            if not isinstance(axis, list) or not axis:
+                raise TypeError(f'{what} combination axis {a} must be a non-empty list, got: {axis!r}')
+            for j, alt in enumerate(axis):
+                if isinstance(alt, list):
+                    if not alt:
+                        raise ValueError(f'{what} combination axis {a} alternative {j} is an empty list of steps')
+                else:
+                    axis[j] = alt = [alt]
+                steps.extend((f'combination axis {a} alternative {j} step {k}', step) for k, step in enumerate(alt))
         for where, step in steps:
             check_keys(f'{what} {where}', step, SharedTestStep.__annotations__)
             check_keys(f'{what} {where} screen', step.get('screen', {}), SharedTestScreen.__annotations__)
@@ -580,7 +589,7 @@ class BaseTest(TestCase):
                 for combination in product(*map(enumerate, combinations)):
                     indices = [i for i, _ in combination]
                     with self.subTest(test['name'], combination=indices):
-                        steps = [step for _, step in combination] + test['steps']
+                        steps = [step for _, alt in combination for step in alt] + test['steps']
                         self.run_shared_test({'name': f'{test["name"]} combination {indices}', 'screen': test.get('screen', {}), 'steps': steps})
             else:
                 with self.subTest(test['name']):

@@ -54,9 +54,10 @@
     "starting at the top row of its char starts at the first row of the history (of the",
     "alternate screen) and a run not ending at the bottom row of its char ends at the last",
     "line of the screen, i.e. chars are only cut off at the edges.",
-    "combinations: [[step, ...], ...] axes of alternative steps. The test is run for every",
-    "combination of one alternative from each axis, earlier axes varying slowest, with the",
-    "chosen alternatives, in axis order, before its steps."
+    "combinations: [[alternative, ...], ...] axes of alternatives, each a step or a list of",
+    "steps. The test is run for every combination of one alternative from each axis, earlier",
+    "axes varying slowest, with the steps of the chosen alternatives, in axis order, before",
+    "its steps."
   ],
   "tests": [
     {"name": "esc_codes", "steps": [
