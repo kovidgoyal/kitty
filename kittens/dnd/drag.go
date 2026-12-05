@@ -223,8 +223,14 @@ func (dnd *dnd) on_drag_event(x, y, operation int) (err error) {
 	case 3:
 		dnd.drag_status.dropped = true
 	case 4:
-		was_dropped := dnd.drag_status.dropped
-		was_move := dnd.drag_status.accepted_operation == 2
+		// Only delete the source files if the terminal reports that the drop
+		// target confirmed it performed a move. The action negotiated during
+		// the drag is not enough, the target can fail to save the data after
+		// selecting a move. Older terminals or platforms that cannot confirm
+		// the action do not send o, so the files are kept.
+		was_canceled := y == 1
+		was_move := !was_canceled && operation == 2
+		was_dropped := dnd.drag_status.dropped || (!was_canceled && operation > 0)
 		dnd.reset_drag()
 		if was_dropped && dnd.has_exit_on("drag-finish") {
 			dnd.lp.Quit(0)

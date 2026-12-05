@@ -2605,9 +2605,29 @@ drag_leave(void *data UNUSED, struct wl_data_device *wl_data_device UNUSED) {
 }
 
 void
-_glfwPlatformEndDrop(GLFWwindow *w UNUSED, GLFWDragOperationType op UNUSED) {
+_glfwPlatformEndDrop(GLFWwindow *w, GLFWDragOperationType op) {
     _GLFWWaylandDataOffer *offer = &_glfw.wl.drop_data_offer;
-    if (offer->id) destroy_data_offer(offer);
+    // The offer may belong to a newer drop on some other window
+    if (!offer->id || offer->surface != ((_GLFWwindow *)w)->wl.surface) return;
+    // Tell the source the drop was performed successfully, without this it
+    // receives wl_data_source.cancelled instead of dnd_finished, so it
+    // cannot tell the drop succeeded. The source treats the last negotiated
+    // action as the action performed and the action cannot be changed after
+    // the drop, so only finish if that is the action actually performed,
+    // otherwise, for example, the source would delete data that was only
+    // copied. finish is also a protocol error unless a MIME type was accepted.
+    uint32_t performed = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+    switch (op) {
+        case GLFW_DRAG_OPERATION_COPY: performed = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY; break;
+        case GLFW_DRAG_OPERATION_MOVE: performed = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE; break;
+        default: break;
+    }
+    if (performed != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE && offer->dnd_action == performed && offer->dropped && !offer->is_primary && offer->mime_for_drop &&
+        wl_data_offer_get_version(offer->id) >= WL_DATA_OFFER_FINISH_SINCE_VERSION) {
+        debug_input("Drop finished with action: %u\n", offer->dnd_action);
+        wl_data_offer_finish(offer->id);
+    }
+    destroy_data_offer(offer);
 }
 
 ssize_t
@@ -2704,7 +2724,10 @@ drop(void *data UNUSED, struct wl_data_device *wl_data_device UNUSED) {
             if (reset_copy_mimes(offer)) {
                 size_t num_accepted = _glfwInputDropEvent(window, GLFW_DROP_DROP, 0, 0, offer->copy_mimes, offer->copy_mimes_count, offer->is_self_offer);
                 if (offer->copy_mimes) { // a self drop will cause this to be NULL as glfw.c calls end drop from within the drop event handler
-                    update_drop_state(offer, window, num_accepted);
+                    // Do not call update_drop_state() here, the drop has happened, so the
+                    // accepted MIME type and action are final. Changing them would make
+                    // it impossible to report a successful drop via wl_data_offer.finish.
+                    offer->copy_mimes_count = num_accepted;
                     for (size_t i = 0; i < num_accepted; i++) request_drop_data(offer, offer->copy_mimes[i]);
                 }
             }
@@ -3580,7 +3603,10 @@ drag_source_dnd_finished(void *data UNUSED, struct wl_data_source *source UNUSED
     debug_input("Drag source finished\n");
     _GLFWwindow *window = _glfwWindowForId(_glfw.drag.window_id);
     if (window) {
-        GLFWDragEvent ev = {.type = GLFW_DRAG_FINSHED, .action = _glfw.wl.drag.action};
+        // dnd_finished is only sent once the target has called
+        // wl_data_offer.finish, which it does after successfully performing
+        // the drop, and the last action event is the action it performed.
+        GLFWDragEvent ev = {.type = GLFW_DRAG_FINSHED, .action = _glfw.wl.drag.action, .action_confirmed = true};
         _glfwInputDragSourceRequest(window, &ev);
     }
     _glfwFreeDragSourceData();

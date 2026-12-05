@@ -488,6 +488,38 @@ class TestDnDProtocol(BaseTest):
             # No immediate output expected.
             self._assert_no_output(cap)
 
+    def test_drop_finish_reported_operation(self) -> None:
+        """The operation reported to the OS when a drop finishes is clamped to what the source allowed
+        and nothing is reported for a drop superseded by a newer one."""
+        from kitty.fast_data_types import GLFW_DRAG_OPERATION_COPY, GLFW_DRAG_OPERATION_MOVE, GLFW_DRAG_OPERATION_NONE
+
+        def finish(operation: int) -> bytes:
+            return _osc(f'{DND_CODE};t=r:o={operation}')
+
+        for source_ops, client_op, expected in (
+            (GLFW_DRAG_OPERATION_COPY | GLFW_DRAG_OPERATION_MOVE, 2, GLFW_DRAG_OPERATION_MOVE),
+            (GLFW_DRAG_OPERATION_COPY, 2, GLFW_DRAG_OPERATION_COPY),
+            (GLFW_DRAG_OPERATION_COPY | GLFW_DRAG_OPERATION_MOVE, 1, GLFW_DRAG_OPERATION_COPY),
+            (GLFW_DRAG_OPERATION_COPY | GLFW_DRAG_OPERATION_MOVE, 0, GLFW_DRAG_OPERATION_NONE),
+        ):
+            with self.subTest(source_ops=source_ops, client_op=client_op), dnd_test_window() as (screen, cap):
+                self._register_for_drops(screen, cap, 'text/plain')
+                dnd_test_fake_drop_event(cap.window_id, True, ['text/plain'], -2, -2, source_ops)
+                parse_bytes(screen, finish(client_op))
+                self.ae(dnd_test_probe_state(cap.window_id, 'last_drop_end_operation'), expected)
+
+        with dnd_test_window() as (screen, cap):
+            self._register_for_drops(screen, cap, 'text/plain')
+            dnd_test_fake_drop_event(cap.window_id, True, ['text/plain'], -2, -2, GLFW_DRAG_OPERATION_MOVE)
+            # A newer drop happens on another window before the client finishes the first one
+            other_os_window_id, other_window_id = dnd_test_create_fake_window()
+            try:
+                dnd_test_fake_drop_event(other_window_id, True, ['text/plain'], -2, -2, GLFW_DRAG_OPERATION_MOVE)
+                parse_bytes(screen, finish(2))
+                self.ae(dnd_test_probe_state(cap.window_id, 'last_drop_end_operation'), -1)
+            finally:
+                dnd_test_cleanup_fake_window(other_os_window_id)
+
     def test_full_drop_flow(self) -> None:
         """Complete happy-path: move → accept → drop → request → data → finish."""
         payload_data = b'hello world'
@@ -3285,6 +3317,30 @@ class TestDnDProtocol(BaseTest):
             self.ae(events[0]['type'], 'e')
             self.ae(events[0]['meta'].get('x'), '4')  # FINISHED = type+1 = 4
             self.ae(events[0]['meta'].get('y'), '0')  # was_canceled = 0
+            self.assertNotIn('o', events[0]['meta'])  # final action not confirmed
+
+    def test_drag_notify_finished_final_action(self) -> None:
+        """drag_notify FINISHED reports the final action only when confirmed by the drop target."""
+        from kitty.fast_data_types import GLFW_DRAG_OPERATION_COPY, GLFW_DRAG_OPERATION_GENERIC, GLFW_DRAG_OPERATION_MOVE, GLFW_DRAG_OPERATION_NONE
+
+        DRAG_NOTIFY_FINISHED = 3
+
+        for final_action, was_canceled, expected in (
+            (GLFW_DRAG_OPERATION_MOVE, 0, '2'),
+            (GLFW_DRAG_OPERATION_COPY, 0, '1'),
+            (GLFW_DRAG_OPERATION_GENERIC, 0, '1'),
+            (GLFW_DRAG_OPERATION_NONE, 0, '0'),
+            (GLFW_DRAG_OPERATION_MOVE, 1, None),
+        ):
+            with self.subTest(final_action=final_action, was_canceled=was_canceled), dnd_test_window() as (screen, cap):
+                self._setup_drag_offer(screen, cap, 'text/plain')
+                dnd_test_force_drag_dropped(cap.window_id)
+                dnd_test_drag_notify(cap.window_id, DRAG_NOTIFY_FINISHED, '', 0, was_canceled, final_action)
+                events = self._get_events(cap)
+                self.assertEqual(len(events), 1, events)
+                self.ae(events[0]['meta'].get('x'), '4')
+                self.ae(events[0]['meta'].get('y'), str(was_canceled))
+                self.ae(events[0]['meta'].get('o'), expected)
 
     def test_remote_drag_children_freed_on_cleanup(self) -> None:
         """Remote drag with directories properly frees the children array on cleanup."""

@@ -381,6 +381,10 @@ typedef struct Window {
         char *accepted_mimes;
         size_t accepted_mimes_sz;
         int accepted_operation, allowed_operations;
+        // The drop this window received, see drop_dest.drop_generation, and the
+        // operations the drag source allowed for it
+        uint64_t drop_generation;
+        int source_operations_at_drop;
         bool accept_in_progress;
         char *getting_data_for_mime;
 
@@ -822,6 +826,9 @@ typedef struct GlobalState {
         size_t num_left;
         bool drop_has_happened;
         int allowed_ops;
+        // Incremented for every drop so that finishing a drop that has been
+        // superseded by a newer one does not finish the newer one
+        uint64_t drop_generation;
     } drop_dest;
 
     struct {
@@ -829,6 +836,9 @@ typedef struct GlobalState {
         id_type from_window, from_os_window;
         char *accepted_mime_type;
         int action, thumbnail_idx;
+        // The action the drop target reported it performed, valid only if final_action_confirmed
+        int final_action;
+        bool final_action_confirmed;
         PyObject *drag_data, *thumbnails;
     } drag_source;
     struct {

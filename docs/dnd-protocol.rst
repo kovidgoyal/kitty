@@ -30,6 +30,9 @@ the first chunk in a chain of chunks only.
 All integer values used in this escape code must be 32-bit signed or unsigned
 integers encoded in decimal representation.
 
+Programs **must** ignore metadata keys they do not recognize, as new keys
+may be added to escape codes in the future.
+
 When transferring binary data the payload is :rfc:`base64 <4648>` encoded. The
 4096 bytes limit applies to *encoded bytes*, that is, it is applied after
 encoding. base64 padding bytes are optional and may or may not be present at
@@ -370,10 +373,27 @@ code. The variants are listed in the table below:
      - The action the client is likely to perform has changed to the value indicated by the ``o`` key
    * - ``t=e : x=3``
      - The drag offer has been dropped onto a client, there are likely to be requests for data in the near future
-   * - ``t=e : x=4 : y=0 or 1``
+   * - ``t=e : x=4 : y=0 or 1 : o=O``
      - The drag is finished. If ``y=1`` then the drag was canceled by the user.
+       See below for the meaning of the optional ``o`` key.
    * - ``t=e : x=5 : y=idx``
      - Request data for the MIME type at the zero based index ``idx`` in the list of MIME types
+
+When the drag finishes with ``y=0``, the terminal **may** set the ``o`` key to
+the action the drop target reported it actually performed: ``o=0`` means the
+target did not perform the drop, for example, because it failed to read or save
+the data, ``o=1`` means copy and ``o=2`` means move. Note that on some
+platforms a failed drop is indistinguishable from a canceled one and is
+reported with ``y=1`` instead. The terminal **must** only
+set this key when the windowing system provides confirmation from the
+drop target, it must not report the action from the ``x=2`` events. If the key
+is absent, the action performed is unknown. Programs that delete the dragged
+data after a move **must** only do so when the drag finishes with ``o=2``,
+otherwise the drop target may have failed to save the data and deleting it
+would lose it.
+
+.. versionadded:: 1.0.0
+   The ``o`` key in the drag finished event
 
 The client program should respond to data requests with escape codes of the
 form::

@@ -1636,7 +1636,11 @@ handle_xi_motion_event(_GLFWwindow *window, XIDeviceEvent *de) {
 
 static void
 end_drop(_GLFWwindow *window, GLFWDragOperationType op) {
-    bool accepted = dnd.drag_accepted || dnd.dropped;
+    // XdndFinished must only be sent in response to XdndDrop
+    if (!dnd.dropped || dnd.source == None) return;
+    // The accepted flag tells the source the drop was performed successfully,
+    // it uses it to decide, for example, whether to delete moved data.
+    bool accepted = op != GLFW_DRAG_OPERATION_NONE;
     XEvent reply = {ClientMessage};
     reply.xclient.window = dnd.source;
     reply.xclient.message_type = _glfw.x11.XdndFinished;
@@ -1644,12 +1648,10 @@ end_drop(_GLFWwindow *window, GLFWDragOperationType op) {
     reply.xclient.data.l[0] = window->x11.handle;
     reply.xclient.data.l[1] = accepted ? 1 : 0;
     reply.xclient.data.l[2] = None;
-    if (dnd.version >= 5) {
+    if (dnd.version >= 5 && accepted) {
         switch (op) {
-            case GLFW_DRAG_OPERATION_COPY: reply.xclient.data.l[2] = _glfw.x11.XdndActionCopy; break;
             case GLFW_DRAG_OPERATION_MOVE: reply.xclient.data.l[2] = _glfw.x11.XdndActionMove; break;
-            case GLFW_DRAG_OPERATION_GENERIC: reply.xclient.data.l[2] = _glfw.x11.XdndActionCopy; break;
-            case GLFW_DRAG_OPERATION_NONE: reply.xclient.data.l[2] = _glfw.x11.XdndActionCopy; break;
+            default: reply.xclient.data.l[2] = _glfw.x11.XdndActionCopy; break;
         }
     }
     send_foreign_event(dnd.source, &reply);
@@ -4125,19 +4127,27 @@ handle_xdnd_finished(const XClientMessageEvent *event) {
     if (window) {
         bool accepted = (event->data.l[1] & 1) != 0;
         GLFWDragOperationType action = 0;
+        // Whether the action the target performed is known
+        bool action_known = !accepted;
 
         if (accepted && event->data.l[2] != None) {
             Atom action_atom = event->data.l[2];
+            action_known = true;
             if (action_atom == _glfw.x11.XdndActionCopy) {
                 action = GLFW_DRAG_OPERATION_COPY;
             } else if (action_atom == _glfw.x11.XdndActionMove) {
                 action = GLFW_DRAG_OPERATION_MOVE;
             } else if (action_atom == _glfw.x11.XdndActionLink) {
                 action = GLFW_DRAG_OPERATION_GENERIC;
-            }
+            } else action_known = false; // XdndActionAsk, XdndActionPrivate, etc.
         }
 
-        GLFWDragEvent ev = {.type = GLFW_DRAG_FINSHED, .action = action};
+        // A target cannot move data the drag did not offer for moving
+        if (action == GLFW_DRAG_OPERATION_MOVE && !(_glfw.drag.operations & (GLFW_DRAG_OPERATION_MOVE | GLFW_DRAG_OPERATION_GENERIC)))
+            action = GLFW_DRAG_OPERATION_COPY;
+        // Targets older than XDND version 5 do not report whether the drop
+        // succeeded or the action they performed.
+        GLFWDragEvent ev = {.type = GLFW_DRAG_FINSHED, .action = action, .action_confirmed = action_known && _glfw.x11.drag.xdnd_version >= 5};
         _glfwInputDragSourceRequest(window, &ev);
     }
 

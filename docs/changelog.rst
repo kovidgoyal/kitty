@@ -279,6 +279,16 @@ Detailed list of changes
 - :doc:`dnd kitten </kittens/dnd>`: Preserve an existing destination file when
   replacing it with a dropped directory fails (:pull:`10963`)
 
+- :doc:`DnD protocol </dnd-protocol>`: Report the action the drop target
+  actually performed when a drag finishes, so that programs only delete moved
+  data once the target confirms the move. The :doc:`dnd kitten </kittens/dnd>`
+  now uses this, instead of the action negotiated during the drag, to decide
+  whether to remove moved files (:iss:`11023`)
+
+- Wayland: Fix programs that dragged data into a terminal program in kitty
+  never being told the drop was successful. X11: Fix programs that dragged data
+  into kitty being told the drop succeeded when it failed or was rejected
+
 - :ac:`save_as_session`: Fix the working directory of a program running in the
   shell being saved instead of that of the shell, so the restored shell started
   in the wrong directory (:iss:`10964`)

@@ -4564,6 +4564,8 @@ static void fire_drag_finished(void);
 static void schedule_drag_finish_timer(void);
 static GLFWid drag_finish_window_id = 0;
 static GLFWDragOperationType drag_finish_action = 0;
+// Set when fulfilling a file promise of the current drag fails
+static bool drag_promise_failed = false;
 static NSTimer *drag_finish_timer = nil;
 static NSMutableArray<GLFWFilePromiseProviderDelegate *> *file_promise_providers = nil;
 #define DRAG_FINISH_TIMEOUT_SECONDS 2.0
@@ -4670,9 +4672,16 @@ fire_drag_finished(void) {
     GLFWDragOperationType action = drag_finish_action;
     drag_finish_window_id = 0;
     drag_finish_action = 0;
+    // The operation reported by AppKit is chosen by the target before it
+    // fulfills any file promises. If fulfilling one failed, the target did not
+    // get all the data. If some promises are still outstanding, the finish timer
+    // fired and whether the target will fulfill them is unknown.
+    bool confirmed = true;
+    if (drag_promise_failed) action = GLFW_DRAG_OPERATION_NONE;
+    else if (file_promise_providers && [file_promise_providers count] > 0) confirmed = false;
     _GLFWwindow *window = wid ? _glfwWindowForId(wid) : NULL;
     if (window) {
-        GLFWDragEvent ev = {.type = GLFW_DRAG_FINSHED, .action = action};
+        GLFWDragEvent ev = {.type = GLFW_DRAG_FINSHED, .action = action, .action_confirmed = confirmed};
         _glfwInputDragSourceRequest(window, &ev);
     }
     _glfwFreeDragSourceData();
@@ -4858,6 +4867,7 @@ _glfwPlatformStartDrag(_GLFWwindow *window, const GLFWimage *thumbnail) {
                 [d end_transfer:EINVAL];
             }
         }
+        drag_promise_failed = false;
         NSMutableArray<NSDraggingItem *> *dragItems = [NSMutableArray array];
         NSMutableArray<GLFWFilePromiseProviderDelegate *> *delegates = [NSMutableArray array];
         for (size_t i = 0; i < _glfw.drag.item_count; i++) {
@@ -4912,6 +4922,7 @@ _glfwPlatformStartDrag(_GLFWwindow *window, const GLFWimage *thumbnail) {
 @implementation GLFWFilePromiseProviderDelegate
 
 - (void)end_transfer_with_error:(NSError *)err {
+    if (err) drag_promise_failed = true;
     if (err && file_url) {
         NSError *error;
         NSFileManager *fileManager = [NSFileManager defaultManager];

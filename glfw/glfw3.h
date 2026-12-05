@@ -1680,6 +1680,10 @@ typedef struct GLFWDragEvent {
     int err_num;                  // POSIX error code indicating failure fetching data
     GLFWDragOperationType action; // can be 0 indicating no action
     bool drop_maybe_a_cancel;     // Happens on wayland compositors that dont implement top-level drag
+    // Only for GLFW_DRAG_FINSHED: true if action is the action the drop target
+    // reported it actually performed, with 0 meaning the target did not
+    // perform the drop. When false, the action the target performed is unknown.
+    bool action_confirmed;
 } GLFWDragEvent;
 
 typedef void (*GLFWdragsourcefun)(GLFWwindow *window, GLFWDragEvent *ev);
