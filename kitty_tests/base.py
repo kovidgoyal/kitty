@@ -14,14 +14,30 @@ import struct
 import sys
 import termios
 import time
+from collections.abc import Iterable
 from contextlib import contextmanager, suppress
-from functools import wraps
+from functools import lru_cache, wraps
+from typing import NotRequired, TypedDict, cast
 from unittest import TestCase
 
 from kitty import fast_data_types
 from kitty.config import finalize_keys, finalize_mouse_mappings
 from kitty.constants import read_kitty_resource
-from kitty.fast_data_types import TEXT_SIZE_CODE, Cursor, HistoryBuf, LineBuf, Screen, get_options, monotonic, set_options
+from kitty.fast_data_types import (
+    CURSOR_BEAM,
+    CURSOR_BLOCK,
+    CURSOR_HOLLOW,
+    CURSOR_UNDERLINE,
+    NO_CURSOR_SHAPE,
+    TEXT_SIZE_CODE,
+    Cursor,
+    HistoryBuf,
+    LineBuf,
+    Screen,
+    get_options,
+    monotonic,
+    set_options,
+)
 from kitty.options.parse import merge_result_dicts
 from kitty.options.types import Options, defaults
 from kitty.options.utils import mouse_wheel_buttons
@@ -305,7 +321,7 @@ def retry_on_failure(max_attempts=max_attempts, sleep_duration=sleep_duration):
     return decorator
 
 
-def cnv(x):
+def cnv(x: object) -> object:
     if isinstance(x, memoryview):
         x = str(x, 'utf-8')
     return x
@@ -317,37 +333,129 @@ def unescape_bytes(x: object) -> bytes:
     return codecs.escape_decode(x.encode())[0]
 
 
-class EventDump(list):
+# The format of the test data shared with the Go VT implementation, described
+# in kitty_tests/parser_tests.json
+
+
+class SharedTestScreen(TypedDict, total=False):
+    cols: int
+    lines: int
+    scrollback: int
+    cell_width: int
+    cell_height: int
+    options: dict[str, object]
+
+
+class SharedTestStep(TypedDict, total=False):
+    comment: str
+    screen: SharedTestScreen
+    ops: list[list[object]]
+    result: object
+    input: str
+    events: list[object]
+    lines: dict[str, str]
+    ansi: dict[str, str]
+    continued: dict[str, bool]
+    hyperlink_ids: dict[str, list[int]]
+    state: dict[str, object]
+    linebuf: str
+    history: str
+    cursor: dict[str, object]
+    cells: list[list[object]]
+    written: str
+    callbacks: dict[str, object]
+    clear_callbacks: bool
+
+
+class SharedTest(TypedDict):
+    name: str
+    screen: NotRequired[SharedTestScreen]
+    steps: list[SharedTestStep]
+
+
+def check_keys(what: str, x: object, allowed: Iterable[str]) -> None:
+    # Unknown keys are errors, so that misspelled checks do not silently pass
+    if not isinstance(x, dict):
+        raise TypeError(f'{what} must be an object, got: {x!r}')
+    if unknown := set(x) - set(allowed):
+        raise KeyError(f'{what} has unknown keys: {", ".join(sorted(unknown))}')
+
+
+@lru_cache(maxsize=None)
+def load_shared_tests(name: str) -> tuple[SharedTest, ...]:
+    data = json.loads(read_kitty_resource(name, __name__.rpartition('.')[0]))
+    check_keys(name, data, ('description', 'tests'))
+    tests: list[SharedTest] = []
+    for i, test in enumerate(data['tests']):
+        what = f'{name} test {test.get("name", i) if isinstance(test, dict) else i}'
+        check_keys(what, test, SharedTest.__annotations__)
+        check_keys(f'{what} screen', test.get('screen', {}), SharedTestScreen.__annotations__)
+        for j, step in enumerate(test['steps']):
+            check_keys(f'{what} step {j}', step, SharedTestStep.__annotations__)
+            check_keys(f'{what} step {j} screen', step.get('screen', {}), SharedTestScreen.__annotations__)
+        tests.append(cast(SharedTest, test))
+    return tuple(tests)
+
+
+# The value of the position field of a smooth scroll command when no position
+# is specified, SMOOTH_SCROLL_NO_POSITION in kitty/screen.h
+SMOOTH_SCROLL_NO_POSITION = -(2**31)
+
+
+def command_fields(event: str, fields: dict[str, object]) -> dict[str, object]:
+    # command structs as their specified fields with flags as strings. A field
+    # is specified when non-zero, except for the position of smooth scroll
+    # commands, for which zero is a valid position
+    ans: dict[str, object] = {}
+    for k, v in fields.items():
+        k = k or 'payload'
+        if isinstance(v, bytes):
+            v = v.decode()
+        if event == 'smooth_scroll_command' and k == 'position':
+            if v != SMOOTH_SCROLL_NO_POSITION:
+                ans[k] = v
+        elif v not in (0, '', '\0'):
+            ans[k] = v
+    return ans
+
+
+class EventDump(list[str | list[object]]):
     # The dispatches of the parser as in kitty_tests/parser_tests.json: drawn
     # text as strings, merged, everything else as lists
-    def __call__(self, window_id, *a):
-        if a and a[0] == 'bytes':
+    def __call__(self, window_id: int, *a: object) -> None:
+        if not a or a[0] == 'bytes':
             return
-        a = [event_arg(x) for x in a]
-        if a[0] == 'draw' and self and isinstance(self[-1], str):
-            self[-1] += a[1]
+        event = str(a[0])
+        args = [command_fields(event, x) if isinstance(x, dict) else cnv(x) for x in a[1:]]
+        if event == 'draw':
+            text = str(args[0])
+            if self and isinstance(self[-1], str):
+                self[-1] += text
+            else:
+                self.append(text)
         else:
-            self.append(a[1] if a[0] == 'draw' else a)
+            self.append([event, *args])
 
 
-def event_arg(x):
-    # command structs as their non-zero fields with flags as strings
-    if isinstance(x, dict):
-        x = {('payload' if k == '' else k): (v.decode() if isinstance(v, bytes) else v) for k, v in x.items()}
-        return {k: v for k, v in x.items() if v not in (0, '', '\0')}
-    return cnv(x)
-
-
-def as_json(x):
+def as_json(x: object) -> object:
     # tuples as lists, for comparison with values from JSON
     if isinstance(x, (list, tuple)):
         return list(map(as_json, x))
     return x
 
 
+CURSOR_SHAPE_NAMES: dict[int, str | None] = {
+    NO_CURSOR_SHAPE: None,
+    CURSOR_BLOCK: 'block',
+    CURSOR_BEAM: 'beam',
+    CURSOR_UNDERLINE: 'underline',
+    CURSOR_HOLLOW: 'hollow',
+}
+
+
 def as_test_value(attr: str, val: object) -> object:
-    # colors as in kitty_tests/parser_tests.json: palette colors as their
-    # index, RGB as #rrggbb and the default as None
+    # values as in kitty_tests/parser_tests.json: palette colors as their
+    # index, RGB as #rrggbb and the default as None, cursor shapes by name
     if attr in ('fg', 'bg', 'decoration_fg') and isinstance(val, int):
         match val & 0xFF:
             case 0:
@@ -356,7 +464,17 @@ def as_test_value(attr: str, val: object) -> object:
                 return val >> 8
             case 2:
                 return f'#{val >> 8:06x}'
+    if attr == 'shape' and isinstance(val, int):
+        return CURSOR_SHAPE_NAMES[val]
     return val
+
+
+def cell_range(pos: list[object]) -> tuple[int, int, int, int]:
+    # [x, y] or [x1, y1, x2, y2] of the cells checks
+    if len(pos) not in (2, 4) or not all(isinstance(p, int) for p in pos):
+        raise ValueError(f'Invalid cell position: {pos!r}')
+    x1, y1, x2, y2 = cast(list[int], pos * 2 if len(pos) == 2 else pos)
+    return x1, y1, x2, y2
 
 
 class BaseTest(TestCase):
@@ -408,31 +526,40 @@ class BaseTest(TestCase):
     def run_shared_tests(self, name: str) -> None:
         # Run the tests in kitty_tests/name, the test data shared with the Go
         # VT implementation, see the description in kitty_tests/parser_tests.json
-        for test in json.loads(read_kitty_resource(name, __name__.rpartition('.')[0]))['tests']:
+        for test in load_shared_tests(name):
             with self.subTest(test['name']):
                 self.run_shared_test(test)
 
-    def run_shared_test(self, test: dict) -> None:
-        s = None
+    def run_shared_test(self, test: SharedTest) -> None:
+        s: Screen | None = None
         for i, step in enumerate(test['steps']):
-            msg = f'{test["name"]} step {i}: {step}'
+            msg = f'{test["name"]} step {i}'
             if s is None or 'screen' in step:
-                sc = step.get('screen', test.get('screen', {}))
-                s = self.create_screen(cols=sc.get('cols', 5), lines=sc.get('lines', 5), scrollback=sc.get('scrollback', 5), options=sc.get('options'))
-                c = s.callbacks
-            result = None
+                sc: SharedTestScreen = {**test.get('screen', {}), **step.get('screen', {})}
+                s = self.create_screen(
+                    cols=sc.get('cols', 5),
+                    lines=sc.get('lines', 5),
+                    scrollback=sc.get('scrollback', 5),
+                    cell_width=sc.get('cell_width', 10),
+                    cell_height=sc.get('cell_height', 20),
+                    options=sc.get('options'),
+                )
+            c: Callbacks = s.callbacks
+            result: object = None
             for name, *args in step.get('ops', ()):
+                if not isinstance(name, str):
+                    raise TypeError(f'{msg}: invalid op name: {name!r}')
                 if name == 'set':
-                    obj_name, _, attr = args[0].rpartition('.')
-                    setattr(getattr(s, obj_name) if obj_name else s, attr, args[1])
-                elif step.get('raises'):
-                    with self.assertRaises(Exception, msg=msg):
-                        getattr(s, name)(*args)
-                else:
-                    if name in ('set_mode', 'reset_mode'):
-                        # modes by name, as their values are internal to kitty
-                        args = [getattr(fast_data_types, x) if isinstance(x, str) else x for x in args]
-                    result = getattr(s, name)(*args)
+                    path, val = args
+                    if not isinstance(path, str):
+                        raise TypeError(f'{msg}: invalid attribute path: {path!r}')
+                    obj_name, _, attr = path.rpartition('.')
+                    setattr(getattr(s, obj_name) if obj_name else s, attr, val)
+                    continue
+                if name in ('set_mode', 'reset_mode'):
+                    # modes by name, as their values are internal to kitty
+                    args = [getattr(fast_data_types, x) if isinstance(x, str) else x for x in args]
+                result = getattr(s, name)(*args)
             if 'result' in step:
                 self.ae(step['result'], as_json(result), msg)
             if 'input' in step:
@@ -444,10 +571,10 @@ class BaseTest(TestCase):
                 self.ae(text, str(s.line(int(y))), msg)
             for y, text in step.get('ansi', {}).items():
                 self.ae(text, s.line(int(y)).as_ansi(), msg)
-            for y, val in step.get('continued', {}).items():
-                self.ae(val, s.linebuf.is_continued(int(y)), msg)
-            for y, val in step.get('hyperlink_ids', {}).items():
-                self.ae(val, list(s.line(int(y)).hyperlink_ids()), msg)
+            for y, cont in step.get('continued', {}).items():
+                self.ae(cont, s.linebuf.is_continued(int(y)), msg)
+            for y, ids in step.get('hyperlink_ids', {}).items():
+                self.ae(ids, list(s.line(int(y)).hyperlink_ids()), msg)
             for attr, val in step.get('state', {}).items():
                 self.ae(val, getattr(s, attr), msg)
             if 'linebuf' in step:
@@ -457,12 +584,14 @@ class BaseTest(TestCase):
             for attr, val in step.get('cursor', {}).items():
                 self.ae(val, as_test_value(attr, getattr(s.cursor, attr)), msg)
             for *pos, attrs in step.get('cells', ()):
-                x1, y1, x2, y2 = pos * 2 if len(pos) == 2 else pos
+                if not isinstance(attrs, dict):
+                    raise TypeError(f'{msg}: invalid cell attributes: {attrs!r}')
+                x1, y1, x2, y2 = cell_range(pos)
                 for y in range(y1, y2 + 1):
                     for x in range(x1, x2 + 1):
                         cell = s.line(y).cursor_from(x)
                         for attr, val in attrs.items():
-                            self.ae(val, as_test_value(attr, getattr(cell, attr)), f'{msg} cell: {x}, {y}')
+                            self.ae(val, as_test_value(attr, getattr(cell, attr)), f'{msg} cell: {x}, {y} {attr}')
             if 'written' in step:
                 self.ae(unescape_bytes(step['written']), c.wtcbuf, msg)
             for attr, val in step.get('callbacks', {}).items():
