@@ -494,6 +494,11 @@ typedef struct _GLFWlibraryX11 {
         size_t copy_mimes_count; // Accepted count after last callback
         bool drag_accepted;      // Whether the callback accepted at least one MIME type
         bool from_self, dropped;
+        // GLFW operations the source lists in XdndActionList
+        int listed_source_actions;
+        // The action the source requested in the last XdndPosition and the
+        // action we last told the source in XdndStatus that we will perform
+        Atom requested_action, status_action;
         Time drop_time;
         XdndSelectionRequest *selection_requests;
         size_t selection_requests_count, selection_requests_capacity;

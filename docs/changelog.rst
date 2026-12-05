@@ -285,9 +285,13 @@ Detailed list of changes
   now uses this, instead of the action negotiated during the drag, to decide
   whether to remove moved files (:iss:`11023`)
 
-- Wayland: Fix programs that dragged data into a terminal program in kitty
-  never being told the drop was successful. X11: Fix programs that dragged data
-  into kitty being told the drop succeeded when it failed or was rejected
+- Wayland: Fix programs that dragged data into kitty never being told the
+  drop was successful
+
+- X11: Fix programs that dragged data into kitty always being told it would be
+  copied, even when it would be moved, and being told the drop succeeded when
+  it failed or was rejected. Also tell programs that data dragged from kitty
+  can be moved
 
 - :ac:`save_as_session`: Fix the working directory of a program running in the
   shell being saved instead of that of the shell, so the restored shell started

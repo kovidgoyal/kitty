@@ -1352,7 +1352,12 @@ drop_dest_callback(GLFWwindow *window, GLFWDropEvent *ev) {
                     ev->operation.preferred = GLFW_DRAG_OPERATION_MOVE;
                     ev->operation.allowed = GLFW_DRAG_OPERATION_MOVE;
                 } else {
-                    ev->operation.preferred = GLFW_DRAG_OPERATION_MOVE;
+                    // The dropped data is only ever copied, so prefer copy,
+                    // a move would make some sources delete it. Allow move
+                    // for sources that only allow moving.
+                    const bool source_disallows_copy =
+                        ev->operation.source_actions && !(ev->operation.source_actions & (GLFW_DRAG_OPERATION_COPY | GLFW_DRAG_OPERATION_GENERIC));
+                    ev->operation.preferred = source_disallows_copy ? GLFW_DRAG_OPERATION_MOVE : GLFW_DRAG_OPERATION_COPY;
                     ev->operation.allowed = GLFW_DRAG_OPERATION_MOVE | GLFW_DRAG_OPERATION_COPY;
                 }
             }
