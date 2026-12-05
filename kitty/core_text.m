@@ -900,8 +900,8 @@ render_color_glyph(CTFontRef font, uint8_t *buf, int glyph_id, unsigned int widt
     CTFontDrawGlyphs(font, &glyph, &p, 1, ctx);
     CGContextRelease(ctx);
     CGColorSpaceRelease(color_space);
-    for (size_t r = 0; r < width; r++) {
-        for (size_t c = 0; c < height; c++, buf += 4) {
+    for (size_t r = 0; r < height; r++) {
+        for (size_t c = 0; c < width; c++, buf += 4) {
             uint32_t px = (buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3];
             *((pixel *)buf) = px;
         }
@@ -1004,7 +1004,9 @@ render_codepoint(CTFace *self, PyObject *args) {
     // The bitmap of a glyph is the size of its ink. Antialiasing and
     // macos_thicken_font spread the ink beyond the bounding rect of the
     // glyph, so render it with a margin and then trim the bitmap to the ink.
-    const CGFloat margin = 2 + ceil(OPT(macos_thicken_font));
+    // The stroke of macos_thicken_font uses miter joins, which extend up to
+    // miterLimit (10 by default) * lineWidth / 2 beyond the outline at sharp corners.
+    const CGFloat margin = 2 + ceil(5 * OPT(macos_thicken_font));
     const CGFloat left = floor(box.origin.x) - margin, bottom = floor(box.origin.y) - margin;
     const size_t width = (size_t)(ceil(box.origin.x + box.size.width) + margin - left);
     const size_t height = (size_t)(ceil(box.origin.y + box.size.height) + margin - bottom);
