@@ -323,11 +323,19 @@ class EventDump(list):
     def __call__(self, window_id, *a):
         if a and a[0] == 'bytes':
             return
-        a = list(map(cnv, a))
+        a = [event_arg(x) for x in a]
         if a[0] == 'draw' and self and isinstance(self[-1], str):
             self[-1] += a[1]
         else:
             self.append(a[1] if a[0] == 'draw' else a)
+
+
+def event_arg(x):
+    # command structs as their non-zero fields with flags as strings
+    if isinstance(x, dict):
+        x = {('payload' if k == '' else k): (v.decode() if isinstance(v, bytes) else v) for k, v in x.items()}
+        return {k: v for k, v in x.items() if v not in (0, '', '\0')}
+    return cnv(x)
 
 
 def as_json(x):
@@ -448,10 +456,13 @@ class BaseTest(TestCase):
                 self.ae(step['history'], str(s.historybuf), msg)
             for attr, val in step.get('cursor', {}).items():
                 self.ae(val, as_test_value(attr, getattr(s.cursor, attr)), msg)
-            for x, y, attrs in step.get('cells', ()):
-                cell = s.line(y).cursor_from(x)
-                for attr, val in attrs.items():
-                    self.ae(val, as_test_value(attr, getattr(cell, attr)), f'{msg} cell: {x}, {y}')
+            for *pos, attrs in step.get('cells', ()):
+                x1, y1, x2, y2 = pos * 2 if len(pos) == 2 else pos
+                for y in range(y1, y2 + 1):
+                    for x in range(x1, x2 + 1):
+                        cell = s.line(y).cursor_from(x)
+                        for attr, val in attrs.items():
+                            self.ae(val, as_test_value(attr, getattr(cell, attr)), f'{msg} cell: {x}, {y}')
             if 'written' in step:
                 self.ae(unescape_bytes(step['written']), c.wtcbuf, msg)
             for attr, val in step.get('callbacks', {}).items():
