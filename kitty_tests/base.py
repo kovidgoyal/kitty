@@ -357,6 +357,8 @@ class SharedTestStep(TypedDict, total=False):
     events: list[object]
     lines: dict[str, str]
     ansi: dict[str, str]
+    visual_lines: dict[str, str]
+    cmd_output: dict[str, str]
     continued: dict[str, bool]
     hyperlink_ids: dict[str, list[int]]
     widths: dict[str, list[int]]
@@ -674,6 +676,12 @@ class BaseTest(TestCase):
                 self.ae(text, str(line_at(s, int(y))), f'{msg} line: {y}')
             for y, text in step.get('ansi', {}).items():
                 self.ae(text, line_at(s, int(y)).as_ansi(), f'{msg} line: {y}')
+            for y, text in step.get('visual_lines', {}).items():
+                self.ae(text, str(s.visual_line(int(y))), f'{msg} visual line: {y}')
+            for which, text in step.get('cmd_output', {}).items():
+                output: list[str] = []
+                s.cmd_output(int(which), output.append)
+                self.ae(text, ''.join(output), f'{msg} cmd_output: {which}')
             for y, cont in step.get('continued', {}).items():
                 self.ae(cont, s.linebuf.is_continued(int(y)), msg)
             for y, widths in step.get('widths', {}).items():
