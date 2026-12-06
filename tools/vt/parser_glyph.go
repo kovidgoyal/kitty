@@ -428,5 +428,6 @@ func (self *Parser) dispatch_glyph_code(buf []byte) {
 		self.errorf("Ignoring APC escape code that is not a valid glyph protocol message: %s", err)
 		return
 	}
-	self.h.HandleGlyphCommand(&cmd, payload)
+	self.glyph = cmd
+	self.h.HandleGlyphCommand(&self.glyph, payload)
 }

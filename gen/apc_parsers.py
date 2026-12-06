@@ -322,7 +322,9 @@ type @CLASS@ struct {
 }
 
 func (self *Parser) @FUNC@(buf []byte) {
-	var g @CLASS@
+	// The command is kept in the parser as passing a local to the handler allocates it
+	g := &self.@SCRATCH@
+	*g = @CLASS@{}
 	@POST_INIT@
 	const (
 		key_state = iota
@@ -432,7 +434,7 @@ func (self *Parser) @FUNC@(buf []byte) {
 		self.h.Error("Malformed @CLASS@ control block, expecting a flag value")
 		return
 	}
-	self.h.@HANDLER@(&g@PAYLOAD_ARG@)
+	self.h.@HANDLER@(g@PAYLOAD_ARG@)
 }
 """
 
@@ -442,6 +444,7 @@ def generate_go(
     handler_method: str,
     keymap: KeymapType,
     command_class: str,
+    scratch_field: str,
     initial_key: str = 'a',
     payload_allowed: bool = True,
     payload_is_base64: bool = False,
@@ -487,6 +490,7 @@ def generate_go(
     ans = GO_TEMPLATE
     for k, v in {
         'CLASS': command_class,
+        'SCRATCH': scratch_field,
         'FIELDS': '\n'.join(fields),
         'FUNC': function_name,
         'POST_INIT': post_init,
@@ -576,7 +580,7 @@ def parsers(go_only: bool = False) -> str:
     text = generate('parse_graphics_code', 'screen_handle_graphics_command', 'graphics_command', keymap, 'GraphicsCommand')
     if not go_only:
         write_header(text, 'kitty/parse-graphics-command.h')
-    go_text.append(generate_go('parse_graphics_code', 'HandleGraphicsCommand', keymap, 'GraphicsCommand', payload_is_base64=True))
+    go_text.append(generate_go('parse_graphics_code', 'HandleGraphicsCommand', keymap, 'GraphicsCommand', 'graphics', payload_is_base64=True))
 
     keymap = {
         'w': ('width', 'uint'),
@@ -602,7 +606,7 @@ def parsers(go_only: bool = False) -> str:
     )
     if not go_only:
         write_header(text, 'kitty/parse-multicell-command.h')
-    go_text.append(generate_go('parse_multicell_code', 'HandleMultiCellCommand', keymap, 'MultiCellCommand', start_parsing_at=0, field_sep=':'))
+    go_text.append(generate_go('parse_multicell_code', 'HandleMultiCellCommand', keymap, 'MultiCellCommand', 'multicell', start_parsing_at=0, field_sep=':'))
 
     keymap = {
         't': ('type', flag('aAmMrRopPqeEk')),
@@ -628,7 +632,7 @@ def parsers(go_only: bool = False) -> str:
     )
     if not go_only:
         write_header(text, 'kitty/parse-dnd-command.h')
-    go_text.append(generate_go('parse_dnd_code', 'HandleDnDCommand', keymap, 'DnDCommand', start_parsing_at=0, field_sep=':', ignore_unknown_keys=True))
+    go_text.append(generate_go('parse_dnd_code', 'HandleDnDCommand', keymap, 'DnDCommand', 'dnd', start_parsing_at=0, field_sep=':', ignore_unknown_keys=True))
 
     keymap = {
         'a': ('action', flag('dsrq')),
@@ -664,6 +668,7 @@ def parsers(go_only: bool = False) -> str:
             'HandleSmoothScrollCommand',
             keymap,
             'SmoothScrollCommand',
+            'smooth_scroll',
             payload_allowed=False,
             start_parsing_at=0,
             field_sep=':',
