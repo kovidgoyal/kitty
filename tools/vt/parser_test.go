@@ -54,6 +54,54 @@ func TestLengthLimitsOfSplitInput(t *testing.T) {
 		[]any{"error", "CSI escape too long ignoring and truncating"}, strings.Repeat("1", 399998-262145))
 }
 
+// An OSC 52 that is too long is sent in parts, as C does. Each is the code, the length of
+// the data and its end, the results of kitty/vt-parser.c
+func TestOSC52TooLong(t *testing.T) {
+	type part struct {
+		code, size int
+		end        string
+	}
+	check := func(what string, chunks []string, expected ...part) {
+		t.Helper()
+		r := &recorder{events: []any{}}
+		p := NewParser(r)
+		for _, c := range chunks {
+			p.Parse([]byte(c))
+		}
+		var got []part
+		for _, e := range r.events {
+			if l, is_list := e.([]any); is_list && l[0] == "clipboard_control" {
+				data := l[2].(string)
+				got = append(got, part{l[1].(int), len(data), data[max(0, len(data)-6):]})
+			}
+		}
+		if fmt.Sprint(got) != fmt.Sprint(expected) {
+			t.Errorf("%s:\nexpected: %v\n     got: %v", what, expected, got)
+		}
+	}
+	a := func(n int) string { return strings.Repeat("A", n) }
+	const start = "\x1b]52;c;"
+	check("Complete", []string{start + a(300000) + "\x07"}, part{52, 300002, "AAAAAA"})
+	check("Too long", []string{start + a(300000)}, part{-52, 300001, "AAAAAA"})
+	check("Too long and then the end", []string{start + a(300000), "BBB\x07"}, part{-52, 300001, "AAAAAA"}, part{52, 5, ";ABBB"})
+	check("Too long twice", []string{start + a(600000), strings.Repeat("B", 600000), "\x07"},
+		part{-52, 600001, "AAAAAA"}, part{-52, 600001, "BBBBBB"}, part{52, 2, ";B"})
+	check("At the limit", []string{start + a(max_escape_code_length-5)})
+	check("Over the limit", []string{start + a(max_escape_code_length-4), "xyz\x07"}, part{-52, 262141, "AAAAAA"}, part{52, 5, ";Axyz"})
+	check("Split", []string{start + a(100000), strings.Repeat("B", 100000), strings.Repeat("C", 100000), strings.Repeat("D", 100000), "\x07"},
+		part{-52, 300001, "CCCCCC"}, part{52, 100002, "DDDDDD"})
+	// only OSC 52 is sent in parts
+	expect_events(t, "OSC 5522 too long", "\x1b]5522;c;"+a(300000), 0, []any{"error", "VTE_OSC escape code too long (300007 bytes), ignoring it"})
+	expect_events(t, "OSC 2 too long", "\x1b]2;"+a(300000), 0, []any{"error", "VTE_OSC escape code too long (300002 bytes), ignoring it"})
+}
+
+// C reports this once for the process, a Parser does once
+func TestOSC6ReportedOnce(t *testing.T) {
+	msg := "Ignoring OSC 6/106, used by XTerm to enable/disable special colors used for rendering bold/italic/underline"
+	expect_events(t, "OSC 6 and 106", "\x1b]6;x\x07\x1b]106;x\x07\x1b]6;x\x07", 0, []any{"error", msg})
+	expect_events(t, "OSC 106", "\x1b]106;x\x07", 0, []any{"error", msg})
+}
+
 // The text given to the decoder, which allocates for all of it, is bounded
 func TestLargeInput(t *testing.T) {
 	const size = 32 * 1024 * 1024

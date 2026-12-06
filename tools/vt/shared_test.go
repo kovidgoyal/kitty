@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 var _ = fmt.Print
@@ -191,7 +192,14 @@ func (r *recorder) take() []any {
 	return ans
 }
 
+// An event with a string that is not valid UTF-8 is not recorded, as in the
+// Python EventDump the conversion of the argument fails
 func (r *recorder) add(name string, args ...any) {
+	for _, a := range args {
+		if s, is_str := a.(string); is_str && !utf8.ValidString(s) {
+			return
+		}
+	}
 	r.flush_text()
 	r.events = append(r.events, append([]any{name}, args...))
 }
@@ -345,6 +353,44 @@ func (r *recorder) MultiCursor(first int32, params []int32) {
 	r.add("screen_multi_cursor", text)
 }
 
+func (r *recorder) SetTitle(title []byte) { r.add("set_title", string(title)) }
+func (r *recorder) SetIcon(icon []byte)   { r.add("set_icon", string(icon)) }
+func (r *recorder) SetColorTableColor(code uint, data []byte) {
+	r.add("set_color_table_color", code, string(data))
+}
+func (r *recorder) ProcessCwdNotification(code uint, data []byte) {
+	r.add("process_cwd_notification", code, string(data))
+}
+func (r *recorder) DesktopNotify(code uint, data []byte) { r.add("desktop_notify", code, string(data)) }
+func (r *recorder) SetDynamicColor(code uint, data []byte) {
+	r.add("set_dynamic_color", code, string(data))
+}
+func (r *recorder) ColorControl(code uint, data []byte) { r.add("color_control", code, string(data)) }
+func (r *recorder) ClipboardControl(code int, data []byte) {
+	r.add("clipboard_control", code, string(data))
+}
+func (r *recorder) ShellPromptMarking(data []byte)  { r.add("shell_prompt_marking", 133, string(data)) }
+func (r *recorder) FileTransmission(data []byte)    { r.add("file_transmission", string(data)) }
+func (r *recorder) PushDynamicColors()              { r.add("screen_push_dynamic_colors") }
+func (r *recorder) PopDynamicColors()               { r.add("screen_pop_dynamic_colors") }
+func (r *recorder) OscContext(data []byte)          { r.add("osc_context", string(data)) }
+func (r *recorder) ProgramStatusReport(data []byte) { r.add("program_status_report", string(data)) }
+func (r *recorder) ActivationTokenRequest(data []byte) {
+	r.add("activation_token_request", string(data))
+}
+
+// The fields of OSC 8 are decoded with the invalid UTF-8 replaced, as the
+// Python EventDump gets them
+func (r *recorder) SetActiveHyperlink(id []byte, url []byte) {
+	field := func(x []byte) any {
+		if x == nil {
+			return nil
+		}
+		return decode_utf8_replacing(x)
+	}
+	r.add("set_active_hyperlink", field(id), field(url))
+}
+
 var _ Handler = (*recorder)(nil)
 
 // The events the parser dispatches so far
@@ -361,14 +407,18 @@ var supported_events = []string{
 	"screen_modify_other_keys", "screen_pop_colors", "screen_report_color_stack", "screen_reset_tab_stops", "report_device_attributes",
 	"report_device_status", "screen_report_size", "screen_manipulate_title_stack", "screen_report_key_encoding_flags",
 	"screen_set_key_encoding_flags", "screen_push_key_encoding_flags", "screen_pop_key_encoding_flags", "screen_decsace",
-	"screen_set_bidi_direction", "screen_set_cursor", "screen_multi_cursor", "screen_xtversion", "report_mode_status", "screen_soft_reset",
+	"screen_set_bidi_direction", "screen_set_cursor", "screen_multi_cursor", "set_title", "set_icon", "set_color_table_color", "process_cwd_notification",
+	"set_active_hyperlink", "desktop_notify", "set_dynamic_color", "color_control", "clipboard_control", "shell_prompt_marking",
+	"file_transmission", "screen_push_dynamic_colors", "screen_pop_dynamic_colors", "osc_context", "program_status_report",
+	"activation_token_request", "screen_xtversion", "report_mode_status", "screen_soft_reset",
 }
 
 // The messages of the errors the parser reports so far
 var supported_error_prefixes = []string{
 	"Unknown char after ESC", "Ignoring attempt to", "Unhandled Esc", "Unhandled ESC SP", "Unknown charset",
 	"Unhandled charset related escape code", "Invalid character in CSI", "CSI escape code has too many parameters",
-	"CSI escape too long", "CSI code", "SGR escape code", "Unknown CSI", "DECSTR escape code", "Escape codes to resize", "Unrecognized APC code", "Unrecognized PM code", "Unrecognized SOS code",
+	"CSI escape too long", "CSI code", "SGR escape code", "Unknown CSI", "Unknown OSC escape code", "Ignoring OSC", "Ignoring malformed OSC 8",
+	"DECSTR escape code", "Escape codes to resize", "Unrecognized APC code", "Unrecognized PM code", "Unrecognized SOS code",
 }
 
 func has_unsupported_event(t testing.TB, events any) bool {
@@ -466,4 +516,48 @@ func TestSharedParserTests(t *testing.T) {
 			t.Logf("Parsed the input of %d steps, checked the events of %d and skipped %d that have codes the parser does not dispatch yet", stats.parsed, stats.checked, stats.skipped)
 		})
 	}
+}
+
+// Python decodes with errors="replace", so each maximal subpart of an invalid
+// sequence is replaced with one U+FFFD
+func decode_utf8_replacing(b []byte) string {
+	var sb strings.Builder
+	for len(b) > 0 {
+		r, sz := utf8.DecodeRune(b)
+		if r != utf8.RuneError || sz > 1 {
+			sb.WriteRune(r)
+			b = b[sz:]
+			continue
+		}
+		// the number of bytes of the longest prefix that can start a valid sequence
+		n := 1
+		lead := b[0]
+		var need int
+		lo, hi := byte(0x80), byte(0xbf)
+		switch {
+		case lead >= 0xc2 && lead <= 0xdf:
+			need = 1
+		case lead >= 0xe0 && lead <= 0xef:
+			need = 2
+			if lead == 0xe0 {
+				lo = 0xa0
+			} else if lead == 0xed {
+				hi = 0x9f
+			}
+		case lead >= 0xf0 && lead <= 0xf4:
+			need = 3
+			if lead == 0xf0 {
+				lo = 0x90
+			} else if lead == 0xf4 {
+				hi = 0x8f
+			}
+		}
+		for n <= need && n < len(b) && b[n] >= lo && b[n] <= hi {
+			n++
+			lo, hi = 0x80, 0xbf
+		}
+		sb.WriteRune(utf8.RuneError)
+		b = b[n:]
+	}
+	return sb.String()
 }
