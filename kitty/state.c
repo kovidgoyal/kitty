@@ -638,7 +638,15 @@ remove_os_window(id_type os_window_id) {
     bool found = false;
     WITH_OS_WINDOW(os_window_id)
     found = true;
-    make_os_window_context_current(os_window);
+    if (os_window->gpu_surface) make_os_window_context_current(os_window);
+    else {
+        for (size_t i = 0; i < global_state.num_os_windows; i++) {
+            if (global_state.os_windows[i].gpu_surface) {
+                make_os_window_context_current(global_state.os_windows + i);
+                break;
+            }
+        }
+    }
     END_WITH_OS_WINDOW
     if (found) {
         WITH_OS_WINDOW_REFS
