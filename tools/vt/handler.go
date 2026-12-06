@@ -199,8 +199,8 @@ type Handler interface {
 	// OSC 2254
 	HandleSmoothScrollCommand(cmd *SmoothScrollCommand)
 
-	// APC G, the payload is decoded from base64 and is valid only until the
-	// call returns
+	// APC G, the command and the payload, which is decoded from base64, are
+	// valid only until the call returns
 	HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte)
 	// APC 25a1, the glyph protocol. The command and payload are valid only
 	// until the call returns.

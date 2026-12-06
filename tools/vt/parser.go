@@ -154,6 +154,13 @@ type Parser struct {
 	one     [1]rune
 	// The decoded payload of a graphics command
 	base64_buf []byte
+	// The commands that are passed to the handler, they are kept here as
+	// passing local variables to an interface allocates them
+	graphics      GraphicsCommand
+	multicell     MultiCellCommand
+	dnd           DnDCommand
+	smooth_scroll SmoothScrollCommand
+	glyph         GlyphCommand
 }
 
 func NewParser(h Handler) *Parser {

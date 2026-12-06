@@ -54,8 +54,12 @@ func parser_benchmarks() []parser_benchmark {
 		{name: "osc", data: benchmark_data(func(i int) string {
 			return fmt.Sprintf("\x1b]2;title %d\x07\x1b]8;id=%d;https://example.com/%d\x1b\\link\x1b]8;;\x1b\\\x1b]133;A\x1b\\prompt\x1b]133;C\x1b\\", i, i%5, i)
 		})},
-		// graphics commands, with a payload of base64 that is decoded, allocates a command for every code
-		{name: "graphics", allocates: true, data: benchmark_data(func(i int) string {
+		// text sized with OSC 66, a short command with a payload for every few chars
+		{name: "multicell", data: benchmark_data(func(i int) string {
+			return fmt.Sprintf("\x1b]66;s=%d:w=%d;%s\x07", i%7+1, i%3, strings.Repeat("a", i%5+1))
+		})},
+		// graphics commands, with a payload of base64 that is decoded
+		{name: "graphics", data: benchmark_data(func(i int) string {
 			return fmt.Sprintf("\x1b_Ga=T,f=24,s=10,v=10,i=%d,m=0;%s\x1b\\", i, image)
 		})},
 		// bytes that are mostly not valid escape codes, so the parser reports errors, allocates the error messages
