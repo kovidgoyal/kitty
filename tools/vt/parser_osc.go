@@ -5,6 +5,7 @@ package vt
 import (
 	"bytes"
 	"fmt"
+	"sync/atomic"
 )
 
 var _ = fmt.Print
@@ -16,6 +17,9 @@ const (
 	file_transfer_code    = 5113
 	activation_token_code = 5524
 )
+
+// OSC 6 is reported only once for the process, as in C
+var reported_osc_6 atomic.Bool
 
 // The part of data before the first NUL
 func c_string(data []byte) []byte {
@@ -76,8 +80,7 @@ func (self *Parser) dispatch_osc(buf []byte, is_extended_osc bool) {
 		h.Error("Ignoring OSC 5/105, used by XTerm to change special colors used for rendering bold/italic/underline")
 	case 6, 106:
 		// reported only once as this is used by the benchmark kitten, causing log spam
-		if !self.reported_osc_6 {
-			self.reported_osc_6 = true
+		if reported_osc_6.CompareAndSwap(false, true) {
 			h.Error("Ignoring OSC 6/106, used by XTerm to enable/disable special colors used for rendering bold/italic/underline")
 		}
 	case 4, 104:

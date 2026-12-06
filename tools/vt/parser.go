@@ -152,9 +152,6 @@ type Parser struct {
 	// across calls to Parse()
 	pending []byte
 	one     [1]rune
-	// OSC 6 is only reported once
-	reported_osc_6 bool
-
 	// The number of escape codes that were complete but not dispatched
 	// because the dispatch of that kind of code is not implemented
 	undispatched int
@@ -309,7 +306,8 @@ func (self *Parser) consume_string(data []byte) []byte {
 			// An OSC 52 that is too long is sent in parts, the rest is a new OSC 52 with an empty first field
 			last := self.pending[n-1]
 			self.dispatch_osc(self.pending[:n-1], true)
-			self.pending = append(self.pending[:0], '5', '2', ';', ';', last)
+			// a new slice so that the large buffer of the part is freed
+			self.pending = []byte{'5', '2', ';', ';', last}
 			return nil
 		}
 		self.errorf("%s escape code too long (%d bytes), ignoring it", self.state, n)

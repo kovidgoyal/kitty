@@ -95,11 +95,13 @@ func TestOSC52TooLong(t *testing.T) {
 	expect_events(t, "OSC 2 too long", "\x1b]2;"+a(300000), 0, []any{"error", "VTE_OSC escape code too long (300002 bytes), ignoring it"})
 }
 
-// C reports this once for the process, a Parser does once
+// As in C, this is reported once for the process
 func TestOSC6ReportedOnce(t *testing.T) {
+	reported_osc_6.Store(false)
+	defer reported_osc_6.Store(false)
 	msg := "Ignoring OSC 6/106, used by XTerm to enable/disable special colors used for rendering bold/italic/underline"
 	expect_events(t, "OSC 6 and 106", "\x1b]6;x\x07\x1b]106;x\x07\x1b]6;x\x07", 0, []any{"error", msg})
-	expect_events(t, "OSC 106", "\x1b]106;x\x07", 0, []any{"error", msg})
+	expect_events(t, "OSC 106 in another Parser", "\x1b]106;x\x07", 0)
 }
 
 // The text given to the decoder, which allocates for all of it, is bounded

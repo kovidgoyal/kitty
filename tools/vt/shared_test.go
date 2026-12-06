@@ -192,14 +192,19 @@ func (r *recorder) take() []any {
 	return ans
 }
 
-// An event with a string that is not valid UTF-8 is not recorded, as in the
-// Python EventDump the conversion of the argument fails
-func (r *recorder) add(name string, args ...any) {
+// For the events whose strings are the bytes of the escape code: one with a
+// string that is not valid UTF-8 is not recorded, as in the Python EventDump
+// the conversion of the argument fails
+func (r *recorder) add_if_utf8(name string, args ...any) {
 	for _, a := range args {
 		if s, is_str := a.(string); is_str && !utf8.ValidString(s) {
 			return
 		}
 	}
+	r.add(name, args...)
+}
+
+func (r *recorder) add(name string, args ...any) {
 	r.flush_text()
 	r.events = append(r.events, append([]any{name}, args...))
 }
@@ -229,7 +234,7 @@ func (r *recorder) Draw(text []rune) {
 	}
 }
 
-func (r *recorder) Error(msg string)     { r.add("error", msg) }
+func (r *recorder) Error(msg string)     { r.add_if_utf8("error", msg) }
 func (r *recorder) Index()               { r.add("screen_index") }
 func (r *recorder) NextLine()            { r.add("screen_nel") }
 func (r *recorder) ReverseIndex()        { r.add("screen_reverse_index") }
@@ -353,30 +358,38 @@ func (r *recorder) MultiCursor(first int32, params []int32) {
 	r.add("screen_multi_cursor", text)
 }
 
-func (r *recorder) SetTitle(title []byte) { r.add("set_title", string(title)) }
-func (r *recorder) SetIcon(icon []byte)   { r.add("set_icon", string(icon)) }
+func (r *recorder) SetTitle(title []byte) { r.add_if_utf8("set_title", string(title)) }
+func (r *recorder) SetIcon(icon []byte)   { r.add_if_utf8("set_icon", string(icon)) }
 func (r *recorder) SetColorTableColor(code uint, data []byte) {
-	r.add("set_color_table_color", code, string(data))
+	r.add_if_utf8("set_color_table_color", code, string(data))
 }
 func (r *recorder) ProcessCwdNotification(code uint, data []byte) {
-	r.add("process_cwd_notification", code, string(data))
+	r.add_if_utf8("process_cwd_notification", code, string(data))
 }
-func (r *recorder) DesktopNotify(code uint, data []byte) { r.add("desktop_notify", code, string(data)) }
+func (r *recorder) DesktopNotify(code uint, data []byte) {
+	r.add_if_utf8("desktop_notify", code, string(data))
+}
 func (r *recorder) SetDynamicColor(code uint, data []byte) {
-	r.add("set_dynamic_color", code, string(data))
+	r.add_if_utf8("set_dynamic_color", code, string(data))
 }
-func (r *recorder) ColorControl(code uint, data []byte) { r.add("color_control", code, string(data)) }
+func (r *recorder) ColorControl(code uint, data []byte) {
+	r.add_if_utf8("color_control", code, string(data))
+}
 func (r *recorder) ClipboardControl(code int, data []byte) {
-	r.add("clipboard_control", code, string(data))
+	r.add_if_utf8("clipboard_control", code, string(data))
 }
-func (r *recorder) ShellPromptMarking(data []byte)  { r.add("shell_prompt_marking", 133, string(data)) }
-func (r *recorder) FileTransmission(data []byte)    { r.add("file_transmission", string(data)) }
-func (r *recorder) PushDynamicColors()              { r.add("screen_push_dynamic_colors") }
-func (r *recorder) PopDynamicColors()               { r.add("screen_pop_dynamic_colors") }
-func (r *recorder) OscContext(data []byte)          { r.add("osc_context", string(data)) }
-func (r *recorder) ProgramStatusReport(data []byte) { r.add("program_status_report", string(data)) }
+func (r *recorder) ShellPromptMarking(data []byte) {
+	r.add_if_utf8("shell_prompt_marking", 133, string(data))
+}
+func (r *recorder) FileTransmission(data []byte) { r.add_if_utf8("file_transmission", string(data)) }
+func (r *recorder) PushDynamicColors()           { r.add_if_utf8("screen_push_dynamic_colors") }
+func (r *recorder) PopDynamicColors()            { r.add_if_utf8("screen_pop_dynamic_colors") }
+func (r *recorder) OscContext(data []byte)       { r.add_if_utf8("osc_context", string(data)) }
+func (r *recorder) ProgramStatusReport(data []byte) {
+	r.add_if_utf8("program_status_report", string(data))
+}
 func (r *recorder) ActivationTokenRequest(data []byte) {
-	r.add("activation_token_request", string(data))
+	r.add_if_utf8("activation_token_request", string(data))
 }
 
 // The fields of OSC 8 are decoded with the invalid UTF-8 replaced, as the

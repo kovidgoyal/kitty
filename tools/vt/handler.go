@@ -169,11 +169,14 @@ type Handler interface {
 	SetDynamicColor(code uint, data []byte)
 	// OSC 21
 	ColorControl(code uint, data []byte)
-	// OSC 52 and OSC 5522. The code is -52 for an OSC 52 that is too long, the
-	// data up to the length limit is sent and the rest is sent as the data of
-	// a new OSC 52 with an empty first field.
+	// OSC 52 and OSC 5522. The code is -52 for a part of an OSC 52 that is
+	// too long. A part is all the data received so far, minus its last byte,
+	// so it is at least the length limit and can be much larger. The rest is
+	// sent as the data of a new OSC 52 with an empty first field.
 	ClipboardControl(code int, data []byte)
-	// OSC 133, the data is what follows the 133;
+	// OSC 133, the data is what follows the 133; and can be empty or contain
+	// NUL bytes. The C Screen ignores empty data and uses only the part
+	// before the first NUL, implementations must do the same.
 	ShellPromptMarking(data []byte)
 	// OSC 5113
 	FileTransmission(data []byte)
