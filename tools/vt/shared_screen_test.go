@@ -203,6 +203,35 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 			offset = int(args[1].(float64))
 		}
 		return s.ScrollToPrompt(num, offset)
+	case "start_selection":
+		self_x, self_y := count(0, 0), count(1, 0)
+		rect, mode, left := false, EXTEND_CELL, true
+		if len(args) > 2 {
+			rect = args[2] == true
+		}
+		if len(args) > 3 {
+			mode = SelectionExtendMode(args[3].(float64))
+		}
+		if len(args) > 4 {
+			left = args[4] == true
+		}
+		s.StartSelection(self_x, self_y, left, rect, mode)
+		return nil
+	case "update_selection":
+		left, ended, nearest := false, true, false
+		if len(args) > 2 {
+			left = args[2] == true
+		}
+		if len(args) > 3 {
+			ended = args[3] == true
+		}
+		if len(args) > 4 {
+			nearest = args[4] == true
+		}
+		s.UpdateSelection(count(0, 0), count(1, 0), left, SelectionUpdate{Ended: ended, Set_as_nearest_extend: nearest})
+		return nil
+	case "text_for_selection":
+		return s.TextForSelection(len(args) > 0 && args[0] == true, len(args) > 1 && args[1] == true)
 	case "erase_last_command":
 		return s.EraseLastCommand()
 	case "clear_scrollback":

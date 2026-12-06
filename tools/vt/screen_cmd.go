@@ -228,6 +228,7 @@ func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upp
 func (self *Screen) delete_lines_impl(start, count, top, bottom uint) {
 	self.linebuf.DeleteLines(count, start, bottom)
 	self.IsDirty = true
+	self.clear_all_selections()
 }
 
 // Remove the multicell chars on screen whose top was in lines deleted from the
@@ -343,6 +344,7 @@ func (self *Screen) EraseLastCommand() bool {
 			self.scrolled_by = 0
 		}
 		self.scrolled_by = min(self.scrolled_by, self.historybuf.Count())
+		self.clear_all_selections()
 		self.IsDirty = true
 	}
 	return true

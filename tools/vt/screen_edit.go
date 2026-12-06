@@ -21,6 +21,7 @@ func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 		}
 	}
 	self.last_visited_prompt_index(top, bottom, true, add_to_history)
+	self.index_selection(true, top, bottom, add_to_history)
 	self.linebuf.ClearLine(bottom, true)
 	self.linebuf.MarkLineDirty(bottom)
 	self.IsDirty = true
@@ -29,6 +30,7 @@ func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 func (self *Screen) index_down(top, bottom uint, scroll_history bool) {
 	self.linebuf.ReverseIndex(top, bottom)
 	self.last_visited_prompt_index(top, bottom, false, scroll_history)
+	self.index_selection(false, top, bottom, scroll_history)
 	self.linebuf.ClearLine(top, true)
 	self.linebuf.MarkLineDirty(top)
 	self.IsDirty = true
@@ -166,6 +168,7 @@ func (self *Screen) EraseInLine(how uint, private bool) {
 			line.ApplyCursor(&self.Cursor, s, n, true)
 		}
 		self.IsDirty = true
+		self.clear_intersecting_selections(self.Cursor.Y)
 		self.linebuf.MarkLineDirty(self.Cursor.Y)
 	}
 }
@@ -193,6 +196,9 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 			self.linebuf.ClearLines(&self.Cursor, a, b)
 		}
 		self.IsDirty = true
+		if self.selections.intersects_screen_lines(int(a), int(b)) {
+			self.selections.clear()
+		}
 	}
 	if how < 2 {
 		self.EraseInLine(how, private)
@@ -217,6 +223,7 @@ func (self *Screen) InsertLines(count uint) {
 		self.linebuf.InsertLines(count, self.Cursor.Y, bottom)
 		self.last_visited_prompt_insert_or_delete_lines(self.Cursor.Y, bottom, count, true)
 		self.IsDirty = true
+		self.clear_all_selections()
 		self.CarriageReturn()
 	}
 }
@@ -276,6 +283,7 @@ func (self *Screen) InsertCharacters(count uint) {
 	self.insert_characters_at(x, num, self.Cursor.Y)
 	self.linebuf.Line(self.Cursor.Y).ApplyCursor(&self.Cursor, x, num, true)
 	self.linebuf.MarkLineDirty(self.Cursor.Y)
+	self.clear_intersecting_selections(self.Cursor.Y)
 	self.IsDirty = true
 }
 
@@ -299,6 +307,7 @@ func (self *Screen) DeleteCharacters(count uint) {
 	self.nuke_split_multicell_chars(y)
 	self.linebuf.Line(y).ApplyCursor(&self.Cursor, self.columns-num, num, true)
 	self.linebuf.MarkLineDirty(y)
+	self.clear_intersecting_selections(self.Cursor.Y)
 	self.IsDirty = true
 }
 
@@ -311,6 +320,7 @@ func (self *Screen) EraseCharacters(count uint) {
 	self.nuke_multicell_chars_intersecting_with(x, x+num, self.Cursor.Y, false)
 	self.linebuf.Line(self.Cursor.Y).ApplyCursor(&self.Cursor, x, num, true)
 	self.linebuf.MarkLineDirty(self.Cursor.Y)
+	self.clear_intersecting_selections(self.Cursor.Y)
 	self.IsDirty = true
 }
 

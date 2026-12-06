@@ -82,6 +82,7 @@ func (self *Screen) Draw(text []rune) {
 
 // The cells of the line the cursor is on, the line is marked dirty
 func (self *Screen) cursor_line_cells() []Cell {
+	self.clear_intersecting_selections(self.Cursor.Y)
 	self.linebuf.MarkLineDirty(self.Cursor.Y)
 	return self.linebuf.Line(self.Cursor.Y).Cells
 }

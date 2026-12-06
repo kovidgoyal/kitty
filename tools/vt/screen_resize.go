@@ -103,6 +103,7 @@ func (self *Screen) Resize(lines, columns uint) error {
 	}
 	self.IsDirty = true
 	self.last_visited_prompt.is_set = false
+	self.clear_all_selections()
 	self.Cursor.X, self.Cursor.Y = min(cursor.after_x, columns-1), min(cursor.after_y, lines-1)
 	self.main_savepoint.cursor.X, self.main_savepoint.cursor.Y = min(main_saved.after_x, columns-1), min(main_saved.after_y, lines-1)
 	self.alt_savepoint.cursor.X, self.alt_savepoint.cursor.Y = min(alt_saved.after_x, columns-1), min(alt_saved.after_y, lines-1)

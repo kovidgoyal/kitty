@@ -70,7 +70,10 @@ type Screen struct {
 	// Pull lines from the history into view when the screen is enlarged
 	ScrollbackFillEnlargedWindow bool
 	last_visited_prompt          last_visited_prompt_state
-	prompt_settings              prompt_settings
+	selections                   selections_state
+	// The characters, other than letters and digits, that are part of words when selecting by word
+	SelectByWordCharacters, SelectByWordCharactersForward string
+	prompt_settings                                       prompt_settings
 	// Replies to the child are written here
 	Output io.Writer
 	// Whether anything on screen changed since this was last cleared
@@ -138,6 +141,7 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	self.Cursor = Cursor{}
 	self.IsDirty = true
 	if is_hard_reset {
+		self.clear_all_selections()
 		self.scrolled_by = 0
 		self.last_visited_prompt.is_set = false
 	}
@@ -416,6 +420,7 @@ func (self *Screen) toggle_screen_buffer(save_cursor, clear_alt_screen bool) {
 	}
 	self.HistoryScroll(SCROLL_FULL, false)
 	self.IsDirty = true
+	self.clear_all_selections()
 }
 
 func (self *Screen) Reset() { self.reset_state(true) }
