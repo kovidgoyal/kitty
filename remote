@@ -1,0 +1,157 @@
+#!/usr/bin/env python
+# License: GPL v3 Copyright: 2017, Kovid Goyal <kovid at kovidgoyal.net>
+
+# Perform actions involving a remote machine:
+#
+# update: Build the macOS dmg and install it on the remote machine.
+#
+# copy: Copy any new commits from the same branch in the kitty source tree on
+# the remote machine onto the current branch of this tree. The copied commits
+# are signed and have any Co-authored-by trailers removed from their messages.
+# Since this rewrites the commits, commits on the remote that have already been
+# copied are detected by their patch ids and skipped.
+
+import argparse
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+base = os.path.dirname(os.path.abspath(__file__))
+
+# Run on the remote machine with the path to the dmg as its only argument
+INSTALL_DMG_SCRIPT = '''\
+import atexit, glob, os, shutil, subprocess, sys, tempfile
+dmg = sys.argv[-1]
+mp = tempfile.mkdtemp()
+atexit.register(os.rmdir, mp)
+subprocess.check_call(['diskutil', 'image', 'attach', '--mountPoint', mp, dmg])
+try:
+    os.chdir(mp)
+    for app in glob.glob('*.app'):
+        d = os.path.join('/Applications', app)
+        if os.path.exists(d):
+            shutil.rmtree(d)
+        subprocess.check_call(['ditto', '-v', app, d])
+finally:
+    os.chdir('/')
+    subprocess.check_call(['diskutil', 'eject', mp])
+'''
+
+
+def run(what: str) -> None:
+    ret = subprocess.run(shlex.split(what))
+    if ret.returncode != 0:
+        raise SystemExit(ret.returncode)
+
+
+def output(what: str) -> str:
+    return subprocess.check_output(shlex.split(what)).decode('utf-8').strip()
+
+
+# update {{{
+
+def update(args: argparse.Namespace) -> None:
+    sys.path.insert(0, base)
+    from kitty.constants import str_version
+    dmg = f'kitty-{str_version}.dmg'
+    cmd = 'python ../bypy macos program'
+    if not args.dont_sign:
+        cmd += ' --sign-installers'
+    if not args.strip:
+        cmd += ' --dont-strip'
+    if not args.tests:
+        cmd += ' --skip-tests'
+    if args.notarize:
+        cmd += ' --sign-installers --notarize'
+    run(cmd)
+    run(f'scp bypy/b/macos/dist/{dmg} {args.host}:/tmp')
+    ret = subprocess.run(['ssh', args.host, 'python3', '-', f'/tmp/{dmg}'], input=INSTALL_DMG_SCRIPT.encode('utf-8'))
+    if ret.returncode != 0:
+        raise SystemExit(ret.returncode)
+# }}}
+
+
+# copy {{{
+
+def clean_message(msg: str) -> str:
+    lines = [x for x in msg.splitlines() if not re.match(r'\s*co-authored-by\s*:', x, flags=re.IGNORECASE)]
+    return '\n'.join(lines).rstrip() + '\n'
+
+
+class CopyFailed(Exception):
+    pass
+
+
+def copy_commit(commit: str) -> None:
+    fmt = '%an%x00%ae%x00%ad%x00%B'
+    name, email, date, msg = subprocess.check_output(
+        ['git', 'log', '-1', '--date=raw', f'--format={fmt}', commit]).decode('utf-8').split('\0', 3)
+    if subprocess.run(['git', 'cherry-pick', '--no-commit', commit]).returncode != 0:
+        raise CopyFailed(f'Failed to cherry-pick {commit}')
+    env = dict(os.environ, GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=date)
+    if subprocess.run(
+        ['git', 'commit', '--quiet', '--no-verify', '--allow-empty', '-S', '--cleanup=verbatim', '-F', '-'],
+        input=clean_message(msg).encode('utf-8'), env=env,
+    ).returncode != 0:
+        raise CopyFailed(f'Failed to commit {commit}')
+
+
+def copy(args: argparse.Namespace) -> None:
+    branch: str = args.branch or output('git branch --show-current')
+    if not branch:
+        raise SystemExit('Not on a branch and no branch specified')
+    if output('git status --porcelain --untracked-files=no'):
+        raise SystemExit('Working tree has uncommitted changes, aborting')
+    if output('git branch --show-current') != branch:
+        run(f'git checkout {branch}')
+
+    before = output('git rev-parse HEAD')
+    run(f'git fetch ssh://{args.host}/{args.remote_path} {branch}')
+    remote_head = output('git rev-parse FETCH_HEAD')
+    # Commits reachable from FETCH_HEAD but not HEAD whose changes are not
+    # already present in HEAD, oldest first
+    new_commits = [x[2:] for x in output(f'git cherry HEAD {remote_head}').splitlines() if x.startswith('+ ')]
+    if not new_commits:
+        print('No new commits to copy')
+        return
+
+    for commit in new_commits:
+        try:
+            copy_commit(commit)
+        except (CopyFailed, subprocess.CalledProcessError) as err:
+            subprocess.run(['git', 'cherry-pick', '--quit'])
+            subprocess.run(['git', 'reset', '--quiet', '--hard', before])
+            raise SystemExit(f'{err}, branch reset to its original state')
+
+    after = output('git rev-parse HEAD')
+    run(f'git log --oneline {before}..{after}')
+# }}}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description='Perform actions involving a remote machine')
+    sub = parser.add_subparsers(dest='action', required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument('--host', default='macos', help='The remote host to use. Default: %(default)s')
+
+    p = sub.add_parser('update', parents=[common], help='Build the macOS dmg and install it on the remote host')
+    p.add_argument('--dont-sign', action='store_true', help='Do not sign the installers')
+    p.add_argument('--strip', action='store_true', help='Strip the binaries')
+    p.add_argument('--tests', action='store_true', help='Run the tests during the build')
+    p.add_argument('--notarize', action='store_true', help='Sign and notarize the installers')
+    p.set_defaults(func=update)
+
+    p = sub.add_parser('copy', parents=[common], help='Copy new commits from the kitty source tree on the remote host onto the current branch')
+    p.add_argument('--branch', default='', help='The branch to copy commits from and onto. Default: the current branch')
+    p.add_argument('--remote-path', default='~/kitty-src', help='Path to the kitty source tree on the remote host. Default: %(default)s')
+    p.set_defaults(func=copy)
+
+    args = parser.parse_args()
+    os.chdir(base)
+    args.func(args)
+
+
+if __name__ == '__main__':
+    main()
