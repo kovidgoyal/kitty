@@ -55,7 +55,9 @@ cause colors to be changed in all windows.
 --configured -c
 type=bool-set
 Also change the configured colors (i.e. the colors kitty will use for new
-windows or after a reset).
+windows or after a reset). Without this option, colors are set as if by the
+program running in the window, so changing the background does not change the
+light/dark color scheme preference reported to programs.
 
 
 --reset

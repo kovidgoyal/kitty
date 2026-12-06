@@ -1975,12 +1975,30 @@ class Window:
             get_boss().default_bg_changed_for(self.id, via_escape_code=True)
 
     def apply_session_color_scheme(self, scheme: ColorSchemes | None = None) -> None:
-        cp = self.screen.color_profile
-        bg_before = cp.default_bg
-        self.session_color_schemes.apply(cp, glfw_get_system_color_theme() if scheme is None else scheme)
-        if cp.default_bg != bg_before:
-            get_boss().default_bg_changed_for(self.id)
+        bg_before = self.background_state()
+        self.session_color_schemes.apply(self.screen.color_profile, glfw_get_system_color_theme() if scheme is None else scheme)
+        self.on_background_maybe_changed(bg_before)
         self.refresh()
+
+    def background_state(self) -> tuple[Color, bool]:
+        # The current background color and whether the configured background is
+        # dark, for use with on_background_maybe_changed()
+        cp = self.screen.color_profile
+        return cp.default_bg, cp.configured_default_bg.is_dark
+
+    def on_background_maybe_changed(self, before: tuple[Color, bool]) -> None:
+        # Notify about changes to the background color since before was
+        # captured, by anything other than escape codes from the program
+        # running in the window. The program is notified only when the color
+        # scheme preference, that is the darkness of the configured background,
+        # changes. This happens even if the program has set the background
+        # color itself, so that it can, for example, switch to a theme with a
+        # different background color.
+        cp = self.screen.color_profile
+        if cp.configured_default_bg.is_dark != before[1]:
+            self.report_color_scheme_preference_if_wanted()
+        if cp.default_bg != before[0]:
+            get_boss().default_bg_changed_for(self.id)
 
     def report_color(self, code: str, col: Color) -> None:
         r, g, b = col.red, col.green, col.blue
@@ -2055,20 +2073,20 @@ class Window:
         return self.screen.color_profile.default_bg.is_dark
 
     def on_color_scheme_preference_change(self, via_escape_code: bool = False) -> None:
-        if not via_escape_code:
-            self.report_color_scheme_preference_if_wanted()
+        # Called when the background color changes, the program running in the
+        # window is notified by on_background_maybe_changed() if needed
         self.call_watchers(self.watchers.on_color_scheme_preference_change, {'is_dark': self.is_dark, 'via_escape_code': via_escape_code})
 
-    def report_color_scheme_preference_if_wanted(self, configured: bool = False) -> None:
+    def report_color_scheme_preference_if_wanted(self) -> None:
         if self.screen.color_preference_notification:
-            self.report_color_scheme_preference(configured)
+            self.report_color_scheme_preference()
 
-    def report_color_scheme_preference(self, configured: bool = False) -> None:
-        # When configured is True, report the color scheme of the configured
-        # background, ignoring any background set by the program running in the
-        # window, as that is what the program will get if it stops setting it.
-        is_dark = self.screen.color_profile.configured_default_bg.is_dark if configured else self.is_dark
-        n = 1 if is_dark else 2
+    def report_color_scheme_preference(self) -> None:
+        # Report the color scheme of the configured background, ignoring any
+        # background set by the program running in the window, as that is the
+        # color scheme preference of the user and what the program will get if
+        # it stops setting the background.
+        n = 1 if self.screen.color_profile.configured_default_bg.is_dark else 2
         self.screen.send_escape_code_to_child(ESC_CSI, f'?997;{n}n')
 
     def set_color_table_color(self, code: int, bvalue: memoryview | None = None) -> None:

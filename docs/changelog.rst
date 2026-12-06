@@ -414,6 +414,13 @@ Detailed list of changes
   not part of them, not being detected under the mouse at some characters of
   their prefix, such as the ``p`` of ``http://ab.de``
 
+- Fix programs that set their own background color not being notified of
+  light/dark color scheme preference changes via mode 2031. The reported
+  preference is now always that of the configured background color, ignoring
+  any background set by the program or by :ref:`at-set-colors` without
+  :option:`--configured <kitten @ set-colors --configured>`, and programs are
+  notified only when it changes (:pull:`11040`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

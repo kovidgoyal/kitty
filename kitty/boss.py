@@ -4000,9 +4000,7 @@ class Boss:
             window.refresh()
 
     def apply_new_options(self, opts: Options) -> None:
-        bg_before = get_options().background
-        bg_colors_before = {w.id: w.screen.color_profile.default_bg for w in self.all_windows}
-        configured_color_scheme_changed = bg_before.is_dark != opts.background.is_dark
+        bg_before = {w.id: w.background_state() for w in self.all_windows}
         # Update options storage
         set_options(opts, is_wayland(), self.args.debug_rendering, self.args.debug_font_fallback)
         apply_options_update()
@@ -4031,14 +4029,8 @@ class Boss:
         # Update colors
         theme_colors.on_config_reload()
         for w in self.all_windows:
-            if w.screen.color_profile.default_bg != bg_colors_before.get(w.id):
-                self.default_bg_changed_for(w.id)
-            elif configured_color_scheme_changed:
-                # the application running in the window could have set the
-                # background color, so it wont change because of a config
-                # reload, but the application might still want to be notified
-                # that the user's color scheme preference has changed.
-                w.report_color_scheme_preference_if_wanted(configured=True)
+            if (before := bg_before.get(w.id)) is not None:
+                w.on_background_maybe_changed(before)
             w.refresh(reload_all_gpu_data=True)
         load_shader_programs.recompile_if_needed()
         self.monitor_desktop_session_if_needed()

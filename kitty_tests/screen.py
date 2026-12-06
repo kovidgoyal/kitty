@@ -1577,6 +1577,66 @@ class TestScreen(BaseTest):
         theme({'background': int(blue)}, COLOR_LAYER_WINDOW)
         self.ae(pal(213), generated({**light, 'background': int(blue)}))
 
+    def test_color_scheme_preference_notification(self):
+        from unittest.mock import patch
+
+        from kitty.fast_data_types import COLOR_LAYER_GLOBAL, COLOR_LAYER_OVERRIDE, COLOR_LAYER_SESSION, patch_color_profiles
+        from kitty.window import Window
+
+        s = self.create_screen()
+        cp = s.color_profile
+        black, white = Color(0, 0, 0), Color(255, 255, 255)
+        bg_changes = []
+
+        class Boss:
+            def default_bg_changed_for(self, window_id: int) -> None:
+                bg_changes.append(window_id)
+
+        class W:
+            id = 1
+            screen = s
+            background_state = Window.background_state
+            on_background_maybe_changed = Window.on_background_maybe_changed
+            report_color_scheme_preference_if_wanted = Window.report_color_scheme_preference_if_wanted
+            report_color_scheme_preference = Window.report_color_scheme_preference
+
+        w = W()
+
+        def theme(bg, layer=COLOR_LAYER_GLOBAL, bg_changed=False):
+            before = w.background_state()
+            patch_color_profiles({'background': int(bg)}, None, (cp,), layer)
+            s.callbacks.clear()
+            del bg_changes[:]
+            with patch('kitty.window.get_boss', Boss):
+                w.on_background_maybe_changed(before)
+            self.ae(bg_changes, [1] if bg_changed else [])
+            return s.callbacks.wtcbuf
+
+        patch_color_profiles({'background': int(black)}, None, (cp,), COLOR_LAYER_GLOBAL)
+        s.callbacks.report_color_scheme_preference = w.report_color_scheme_preference
+        parse_bytes(s, b'\x1b[?2031h')
+        self.ae(theme(white, bg_changed=True), b'\x1b[?997;2n')
+        # no notification when the preference does not change
+        self.ae(theme(Color(250, 250, 250), bg_changed=True), b'')
+        # colors set as if by the program, such as by set-colors without
+        # --configured, do not change the preference
+        self.ae(theme(black, COLOR_LAYER_OVERRIDE, bg_changed=True), b'')
+        # the program set the background, so it does not change, but it is
+        # still notified of the changed preference
+        theme(white)
+        self.ae(theme(black), b'\x1b[?997;1n')
+        theme(white)
+        self.ae(cp.default_bg, black)
+        # querying the preference gives the same answer as the notification
+        s.callbacks.clear()
+        parse_bytes(s, b'\x1b[?996n')
+        self.ae(s.callbacks.wtcbuf, b'\x1b[?997;2n')
+        # session color schemes are part of the configured background
+        self.ae(theme(black, COLOR_LAYER_SESSION), b'\x1b[?997;1n')
+        # no notification without mode 2031
+        parse_bytes(s, b'\x1b[?2031l')
+        self.ae(theme(white, COLOR_LAYER_SESSION), b'')
+
     def test_session_color_schemes(self):
         from kitty.colors import SessionColorSchemes, parse_color_scheme_variants
         from kitty.fast_data_types import COLOR_LAYER_GLOBAL, COLOR_LAYER_SESSION, COLOR_LAYER_WINDOW, patch_color_profiles
