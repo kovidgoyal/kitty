@@ -4,6 +4,8 @@ package vt
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"reflect"
 	"runtime/debug"
@@ -41,6 +43,77 @@ type test_host struct {
 	da1                  []string
 	cc_buf               [][]any
 	num_of_resize_events int
+	// what the host of kitty does with the callbacks that need it
+	titlebuf, printbuf, program_status_reports, activation_token_requests []string
+	iconbuf, colorbuf                                                     string
+	notifications                                                         [][]any
+}
+
+// as sanitize_title() in kitty/utils.py
+func sanitize_title(x string) string {
+	var sb strings.Builder
+	for _, r := range x {
+		if r <= 0x19 || (0x80 <= r && r <= 0x9f) {
+			continue
+		}
+		sb.WriteRune(r)
+	}
+	return strings.Join(strings.Fields(sb.String()), " ")
+}
+
+func (h *test_host) SetTitle(title []byte) {
+	h.titlebuf = append(h.titlebuf, sanitize_title(string(title)))
+}
+func (h *test_host) SetIcon(icon []byte) { h.iconbuf += string(icon) }
+func (h *test_host) SetDynamicColor(code uint, data []byte) {
+	if code != 22 { // the pointer shape
+		h.colorbuf += string(data)
+	}
+}
+func (h *test_host) DesktopNotify(code uint, data []byte) {
+	h.notifications = append(h.notifications, []any{float64(code), string(data)})
+}
+func (h *test_host) ProgramStatusReport(data []byte) {
+	h.program_status_reports = append(h.program_status_reports, string(data))
+}
+func (h *test_host) ActivationTokenRequest(data []byte) {
+	h.activation_token_requests = append(h.activation_token_requests, string(data))
+}
+
+// as replace_c0_codes_except_nl_space_tab() and process_remote_print() in kitty
+func (h *test_host) HandleKittyDCS(kind KittyDCSKind, data []byte) {
+	if kind != KittyDCSPrint {
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(string(data))
+	if err != nil {
+		return
+	}
+	text := []rune(decode_utf8_replacing(raw))
+	for i, r := range text {
+		if r < ' ' && r != '\n' && r != '\t' {
+			text[i] = '\uFFFD'
+		}
+	}
+	h.printbuf = append(h.printbuf, string(text))
+}
+
+// DCS + q, with only the capabilities that the tests use
+func (h *test_host) RequestCapabilities(kind byte, query []byte) {
+	if kind != '+' {
+		h.Screen.RequestCapabilities(kind, query)
+		return
+	}
+	known := map[string]string{"kind": "\x1b[1;2B"}
+	for _, name := range strings.Split(string(query), ";") {
+		raw, err := hex.DecodeString(name)
+		if err != nil {
+			continue
+		}
+		if val, found := known[string(raw)]; found {
+			h.Screen.write_escape_code(fmt.Sprintf("1+r%s=%s", name, hex.EncodeToString([]byte(val))))
+		}
+	}
 }
 
 func (h *test_host) ReportDeviceAttributes(which uint, start_modifier byte) {
@@ -67,6 +140,8 @@ func (h *test_host) SetMode(mode uint, private bool) {
 
 func (h *test_host) clear() {
 	h.da1, h.cc_buf, h.num_of_resize_events = nil, nil, 0
+	h.titlebuf, h.printbuf, h.program_status_reports, h.activation_token_requests = nil, nil, nil, nil
+	h.iconbuf, h.colorbuf, h.notifications = "", "", nil
 }
 
 type screen_test_state struct {
@@ -336,6 +411,8 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 			s.Cursor.Y = as_uint(t, val)
 		case "cursor_visible":
 			s.Modes.DECTCEM = val == true
+		case "cursor_key_mode":
+			s.Modes.DECCKM = val == true
 		case "cursor.bold":
 			s.Cursor.Style.Attrs.Set_bold(b2u8(val == true))
 		default:
@@ -397,6 +474,7 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 			}
 			st.out.Reset()
 			st.s.Output = &st.out
+			st.s.CellWidth, st.s.CellHeight = 10, 20
 			st.host = &test_host{Screen: st.s, clipboard_control: "write-clipboard write-primary read-clipboard-ask read-primary-ask"}
 			if options, ok := spec["options"].(map[string]any); ok {
 				for name, val := range options {
@@ -405,6 +483,8 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 						st.s.ScrollbackFillEnlargedWindow = val == true
 					case "scrollback_pager_history_size":
 						st.s.historybuf.SetPagerHistorySize(as_uint(t, val))
+					case "force_ltr":
+						st.s.ForceLTR = val == true
 					case "clipboard_control":
 						st.host.clipboard_control = as_string(t, val)
 					default:
@@ -499,6 +579,20 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 				got = st.host.cc_buf
 			case "num_of_resize_events":
 				got = st.host.num_of_resize_events
+			case "titlebuf":
+				got = st.host.titlebuf
+			case "printbuf":
+				got = st.host.printbuf
+			case "iconbuf":
+				got = st.host.iconbuf
+			case "colorbuf":
+				got = st.host.colorbuf
+			case "notifications":
+				got = st.host.notifications
+			case "program_status_reports":
+				got = st.host.program_status_reports
+			case "activation_token_requests":
+				got = st.host.activation_token_requests
 			default:
 				unsupported_feature("callback " + attr)
 			}
@@ -547,6 +641,10 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 				got = float64(s.Cursor.X)
 			case "y":
 				got = float64(s.Cursor.Y)
+			case "blink": // of the cursor, text_blink is the SGR attribute
+				got = !s.Cursor.NonBlinking
+			case "shape":
+				got = []any{nil, "block", "beam", "underline", "hollow"}[s.Cursor.Shape]
 			default:
 				got = style_attr_as_test_value(t, &s.Cursor.Style, attr)
 			}
@@ -600,6 +698,12 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 				got = float64(s.historybuf.Count())
 			case "cursor_visible":
 				got = s.Modes.DECTCEM
+			case "cursor_key_mode":
+				got = s.Modes.DECCKM
+			case "margin_top":
+				got = float64(s.margin_top)
+			case "margin_bottom":
+				got = float64(s.margin_bottom)
 			case "scrolled_by":
 				got = float64(s.scrolled_by)
 			default:
@@ -651,7 +755,7 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 }
 
 func TestSharedScreenTests(t *testing.T) {
-	for _, name := range []string{"screen_tests.json", "multicell_tests.json"} {
+	for _, name := range []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json"} {
 		for _, test := range load_shared_tests(t, name) {
 			if is_buffer_test(test) {
 				continue

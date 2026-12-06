@@ -194,6 +194,7 @@ func (self *Screen) index_selection(up bool, top, bottom uint, via_history bool)
 }
 
 func (self *Screen) StartSelection(x, y uint, in_left_half_of_cell, rectangle_select bool, extend_mode SelectionExtendMode) {
+	self.pause_rendering(false)
 	b := SelectionBoundary{X: x, Y: y, In_left_half_of_cell: in_left_half_of_cell}
 	s := Selection{start: b, end: b, input_start: b, input_current: b, start_scrolled_by: self.scrolled_by,
 		end_scrolled_by: self.scrolled_by, rectangle_select: rectangle_select}

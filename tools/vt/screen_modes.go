@@ -186,6 +186,8 @@ func (self *Screen) set_mode_from_const(mode uint, val bool) {
 		if val == self.IsMainLineBuf() {
 			self.toggle_screen_buffer(mode == ALTERNATE_SCREEN, mode == ALTERNATE_SCREEN)
 		}
+	case PENDING_UPDATE:
+		self.pause_rendering(val)
 	case INBAND_RESIZE_NOTIFICATION:
 		m.INBAND_RESIZE_NOTIFICATION = val
 	case VISIBILITY_REPORTS:
@@ -281,12 +283,19 @@ func (self *Screen) ReportModeStatus(which uint, private bool) {
 	case MOUSE_SGR_PIXEL_MODE:
 		known(m.MouseTrackingProtocol == SGR_PIXEL_PROTOCOL)
 	case PENDING_UPDATE:
-		// Rendering is never paused as the Screen does not render
-		known(false)
+		known(self.RenderingPaused)
 	case BDSM:
-		known(m.BDSM)
+		if self.ForceLTR {
+			ans = 4
+		} else {
+			known(m.BDSM)
+		}
 	case BIDI_AUTODETECT:
-		known(m.BIDI_AUTODETECT)
+		if self.ForceLTR {
+			ans = 4
+		} else {
+			known(m.BIDI_AUTODETECT)
+		}
 	}
 	prefix := ""
 	if private {

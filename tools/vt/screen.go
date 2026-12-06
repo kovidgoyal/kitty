@@ -59,7 +59,13 @@ type Screen struct {
 	Hyperlinks          *HyperlinkPool
 	// Pull lines from the history into view when the screen is enlarged
 	ScrollbackFillEnlargedWindow bool
-	last_visited_prompt          last_visited_prompt_state
+	// Report the bidi modes as permanently reset, as the force_ltr option of kitty does
+	ForceLTR bool
+	// Whether a pending update is in progress, see pause_rendering()
+	RenderingPaused bool
+	// The size of a cell in pixels, for reporting the size of the screen
+	CellWidth, CellHeight uint
+	last_visited_prompt   last_visited_prompt_state
 	// Whether any multiline chars (scale > 1) were drawn since the last reset
 	multiline_chars_used bool
 	selections           selections_state
@@ -119,6 +125,7 @@ func init_tabstops(tabstops []bool) {
 }
 
 func (self *Screen) reset_state(is_hard_reset bool) {
+	self.pause_rendering(false)
 	if is_hard_reset && !self.IsMainLineBuf() {
 		self.toggle_screen_buffer(true, true)
 	}
