@@ -67,6 +67,10 @@ type Screen struct {
 	scrolled_by         uint
 	active_hyperlink_id uint16
 	Hyperlinks          *HyperlinkPool
+	// Pull lines from the history into view when the screen is enlarged
+	ScrollbackFillEnlargedWindow bool
+	last_visited_prompt          last_visited_prompt_state
+	prompt_settings              prompt_settings
 	// Replies to the child are written here
 	Output io.Writer
 	// Whether anything on screen changed since this was last cleared
@@ -127,6 +131,7 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	self.Modes = ScreenModes{DECAWM: true, DECTCEM: true}
 	self.active_hyperlink_id = 0
 	self.charset = charset_state{}
+	self.prompt_settings = prompt_settings{}
 	self.margin_top, self.margin_bottom = 0, self.lines-1
 	init_tabstops(self.main_tabstops)
 	init_tabstops(self.alt_tabstops)
@@ -134,6 +139,7 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	self.IsDirty = true
 	if is_hard_reset {
 		self.scrolled_by = 0
+		self.last_visited_prompt.is_set = false
 	}
 	self.CursorPosition(1, 1)
 	if is_hard_reset {

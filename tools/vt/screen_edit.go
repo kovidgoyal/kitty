@@ -20,13 +20,15 @@ func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 			self.scrolled_by++
 		}
 	}
+	self.last_visited_prompt_index(top, bottom, true, add_to_history)
 	self.linebuf.ClearLine(bottom, true)
 	self.linebuf.MarkLineDirty(bottom)
 	self.IsDirty = true
 }
 
-func (self *Screen) index_down(top, bottom uint) {
+func (self *Screen) index_down(top, bottom uint, scroll_history bool) {
 	self.linebuf.ReverseIndex(top, bottom)
+	self.last_visited_prompt_index(top, bottom, false, scroll_history)
 	self.linebuf.ClearLine(top, true)
 	self.linebuf.MarkLineDirty(top)
 	self.IsDirty = true
@@ -54,7 +56,7 @@ func (self *Screen) Scroll(count uint) {
 
 func (self *Screen) ReverseIndex() {
 	if self.Cursor.Y == self.margin_top {
-		self.index_down(self.margin_top, self.margin_bottom)
+		self.index_down(self.margin_top, self.margin_bottom, false)
 	} else {
 		self.CursorUp(1)
 	}
@@ -78,7 +80,7 @@ func (self *Screen) reverse_scroll(count uint, fill_from_scrollback bool) {
 				self.scrolled_by--
 			}
 		}
-		self.index_down(top, bottom)
+		self.index_down(top, bottom, copied)
 		if copied {
 			self.main_linebuf.SetLine(0, popped)
 		}
@@ -213,6 +215,7 @@ func (self *Screen) InsertLines(count uint) {
 	}
 	if top <= self.Cursor.Y && self.Cursor.Y <= bottom {
 		self.linebuf.InsertLines(count, self.Cursor.Y, bottom)
+		self.last_visited_prompt_insert_or_delete_lines(self.Cursor.Y, bottom, count, true)
 		self.IsDirty = true
 		self.CarriageReturn()
 	}
@@ -225,6 +228,7 @@ func (self *Screen) DeleteLines(count uint) {
 	}
 	if top <= self.Cursor.Y && self.Cursor.Y <= bottom {
 		self.linebuf.DeleteLines(count, self.Cursor.Y, bottom)
+		self.last_visited_prompt_insert_or_delete_lines(self.Cursor.Y, bottom, count, false)
 		self.IsDirty = true
 		self.CarriageReturn()
 	}

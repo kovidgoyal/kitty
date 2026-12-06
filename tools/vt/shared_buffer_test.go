@@ -37,7 +37,6 @@ var skipped_buffer_tests = map[string]string{
 	"line_url_end_at":                      "URL detection is not yet ported",
 	"line_url_end_at_trailing_punctuation": "URL detection is not yet ported",
 	"line_url_end_at_trailing_url_chars":   "URL detection is not yet ported",
-	"historybuf_rewrap":                    "rewrapping is not yet ported",
 }
 
 // The name in skipped_buffer_tests of the test, which is that of the test with
@@ -334,7 +333,12 @@ func run_shared_buffer_test(t *testing.T, test shared_test) {
 		}
 		for _, op := range step.Ops {
 			var err error
-			if hb != nil {
+			if hb != nil && op.name == "rewrap" {
+				// replaces the history buffer with one of the lines rewrapped to the new width
+				var r resize_result
+				r, err = resize_screen_buffers(NewLineBuf(hb.Xnum(), 4, hb.TextCache()), hb, 8, op_arg[uint](t, op, 0), nil)
+				hb = r.hb
+			} else if hb != nil {
 				err = run_historybuf_op(t, msg, hb, op)
 			} else {
 				err = run_line_op(t, msg, line, op)

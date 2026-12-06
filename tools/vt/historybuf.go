@@ -5,6 +5,7 @@ package vt
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -158,6 +159,15 @@ func (self *HistoryBuf) Push(line Line) error {
 		Line{Cells: dest, text_cache: self.text_cache}.remap_style_idx_range(line.text_cache.Styles, 0, uint(n))
 	}
 	return nil
+}
+
+// Make this buffer, which must be empty and have the same size as src, a copy of src
+func (self *HistoryBuf) copy_from(src *HistoryBuf) {
+	self.count, self.num_pushed, self.start_of_data = src.count, uint64(src.count), src.start_of_data
+	self.segments = make([]history_segment, len(src.segments))
+	for i, s := range src.segments {
+		self.segments[i] = history_segment{cells: slices.Clone(s.cells), attrs: slices.Clone(s.attrs)}
+	}
 }
 
 // Remove the newest line and return it. The cells of the returned line are

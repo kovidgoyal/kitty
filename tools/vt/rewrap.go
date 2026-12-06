@@ -1,0 +1,535 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package vt
+
+import (
+	"fmt"
+)
+
+var _ = fmt.Print
+
+// This is a port of kitty/resize.c, except that bidi is not yet supported and
+// the reuse of the oldest lines of the history that rewrap to themselves is
+// not done, as it is only an optimization.
+
+// The maximum scale of a multicell char, which is the number of rows that
+// rewrap holds back at a time to copy multiline chars
+const max_multicell_scale = 1<<3 - 1
+
+// A cursor whose position is followed through a rewrap
+type tracked_cursor struct {
+	x, y           uint
+	dest_x, dest_y uint
+	pending_wrap   bool
+	placed         bool
+}
+
+type rewrap_state struct {
+	src_lb       *LineBuf
+	src_hb       *HistoryBuf
+	dest_lb      *LineBuf
+	dest_hb      *HistoryBuf
+	src_x        uint
+	src_y        uint
+	dest_x       uint
+	dest_y       uint
+	src_hb_count uint
+	src_line     Line
+	dest_line    Line
+	// Holds the rows below the first of multiline chars until they are written
+	sb      *LineBuf
+	cursors []*tracked_cursor
+
+	num_content_lines_before, src_x_limit                                      uint
+	prev_src_line_ended_with_wrap                                              bool
+	current_src_line_has_multline_cells, current_dest_line_has_multiline_cells bool
+	dest_line_from_linebuf, src_is_in_linebuf                                  bool
+}
+
+func (r *rewrap_state) src_xnum() uint  { return r.src_lb.xnum }
+func (r *rewrap_state) dest_xnum() uint { return r.dest_lb.xnum }
+
+func (r *rewrap_state) exclude_empty_lines_at_bottom() {
+	// Find the first line that contains some content
+	lb := r.src_lb
+	first := lb.ynum
+	is_empty := true
+	for is_empty && first > 0 {
+		first--
+		for _, c := range lb.cells_for_line(first) {
+			if c.Ch != 0 {
+				is_empty = false
+				break
+			}
+		}
+	}
+	if !is_empty {
+		r.num_content_lines_before = first + 1
+	}
+}
+
+func (r *rewrap_state) init_src_line_basic(y uint, update_state bool) Line {
+	switch {
+	case r.src_is_in_linebuf:
+		return r.src_lb.Line(y - r.src_hb_count)
+	case y >= r.src_hb_count:
+		if update_state {
+			r.src_is_in_linebuf = true
+		}
+		return r.src_lb.Line(y - r.src_hb_count)
+	}
+	// the history is indexed from the newest line
+	return r.src_hb.Line(r.src_hb_count - y - 1)
+}
+
+// Returns true if a new dest line is needed for the src line
+func (r *rewrap_state) init_src_line() bool {
+	newline_needed := !r.prev_src_line_ended_with_wrap
+	r.src_line = r.init_src_line_basic(r.src_y, true)
+	cells := r.src_line.Cells
+	r.src_x_limit = r.src_xnum()
+	r.prev_src_line_ended_with_wrap = cells[r.src_xnum()-1].W1.Next_char_was_wrapped() != 0
+	cells[r.src_xnum()-1].W1.Set_next_char_was_wrapped(0)
+	// Trim trailing blanks
+	for r.src_x_limit > 0 && cells[r.src_x_limit-1].Ch == 0 {
+		r.src_x_limit--
+	}
+	r.src_x = 0
+	r.current_src_line_has_multline_cells = false
+	for _, c := range cells[:r.src_x_limit] {
+		if c.W2.Is_multicell() != 0 && c.W1.Scale() > 1 {
+			r.current_src_line_has_multline_cells = true
+			break
+		}
+	}
+	return newline_needed
+}
+
+// The next line has the attributes of the src line, but only the first line of
+// a prompt is marked as one
+func (r *rewrap_state) set_dest_line_attrs(dest_y uint) {
+	r.dest_lb.attrs[dest_y] = r.src_line.Attrs
+	r.src_line.Attrs.Set_prompt_kind(uint8(UNKNOWN_PROMPT_KIND))
+}
+
+func (r *rewrap_state) first_dest_line() {
+	if r.src_hb_count > 0 {
+		r.dest_line = r.hb_next_dest_line(false)
+		r.src_line.Attrs.Set_prompt_kind(uint8(UNKNOWN_PROMPT_KIND))
+	} else {
+		r.dest_line_from_linebuf = true
+		r.dest_line = r.dest_lb.Line(0)
+		r.set_dest_line_attrs(0)
+	}
+}
+
+// Add a line to the destination history with the attributes of the src line.
+// The cells of the new line are blank.
+func (r *rewrap_state) hb_next_dest_line(continued bool) Line {
+	hb := r.dest_hb
+	hb.SetLastCharAsContinuation(0, continued)
+	hb.Push(Line{Cells: make([]Cell, hb.xnum), Attrs: r.src_line.Attrs, text_cache: hb.text_cache})
+	return hb.Line(0)
+}
+
+func (r *rewrap_state) move_placed_cursors_up() {
+	// the rows written so far moved up by one, the cursors placed on them must follow
+	for _, t := range r.cursors {
+		if t.placed && t.dest_y > 0 {
+			t.dest_y--
+		}
+	}
+}
+
+func (r *rewrap_state) linebuf_next_dest_line(continued bool) uint {
+	dest := r.dest_lb
+	dest.SetLastCharAsContinuation(r.dest_y, continued)
+	if r.dest_y >= dest.ynum-1 {
+		dest.Index(0, dest.ynum-1)
+		if r.dest_hb != nil {
+			r.dest_hb.Push(dest.Line(dest.ynum - 1))
+		}
+		dest.ClearLine(dest.ynum-1, true)
+		r.move_placed_cursors_up()
+	} else {
+		r.dest_y++
+	}
+	r.dest_line = dest.Line(r.dest_y)
+	r.set_dest_line_attrs(r.dest_y)
+	return r.dest_y
+}
+
+func (r *rewrap_state) next_dest_line(continued bool) {
+	r.dest_x = 0
+	r.current_dest_line_has_multiline_cells = false
+	switch {
+	case r.dest_line_from_linebuf:
+		r.dest_y = r.linebuf_next_dest_line(continued)
+	case r.src_is_in_linebuf:
+		r.dest_line_from_linebuf = true
+		r.dest_y = 0
+		r.dest_line = r.dest_lb.Line(0)
+		r.set_dest_line_attrs(0)
+		if continued && r.dest_hb != nil && r.dest_hb.Count() > 0 {
+			r.dest_hb.SetLastCharAsContinuation(0, true)
+		}
+	default:
+		r.dest_line = r.hb_next_dest_line(continued)
+		r.dest_y++
+		r.src_line.Attrs.Set_prompt_kind(uint8(UNKNOWN_PROMPT_KIND))
+	}
+	if r.sb.attrs[0].Has_dirty_text() != 0 {
+		copy(r.dest_line.Cells, r.sb.cells_for_line(0))
+		r.current_dest_line_has_multiline_cells = true
+	}
+	r.sb.Index(0, r.sb.ynum-1)
+	if r.sb.attrs[r.sb.ynum-1].Has_dirty_text() != 0 {
+		r.sb.ClearLine(r.sb.ynum-1, true)
+	}
+}
+
+func (r *rewrap_state) update_tracked_cursors(num_cells, src_y, dest_y, x_limit uint) {
+	if !r.src_is_in_linebuf {
+		return
+	}
+	src_y -= r.src_hb_count
+	for _, t := range r.cursors {
+		if t.y == src_y && r.src_x <= t.x && (t.x < r.src_x+num_cells || t.x >= x_limit) {
+			t.dest_y = dest_y
+			t.dest_x = r.dest_x + (t.x - r.src_x)
+			t.pending_wrap = t.dest_x == r.dest_xnum()
+			if t.dest_x > r.dest_xnum() {
+				t.dest_x = r.dest_xnum()
+			}
+			t.placed = true
+		}
+	}
+}
+
+func (r *rewrap_state) find_space_in_dest_line(num_cells uint) bool {
+	cells := r.dest_line.Cells
+	for r.dest_x+num_cells <= r.dest_xnum() {
+		before := r.dest_x
+		for x := r.dest_x; x < r.dest_x+num_cells; x++ {
+			if cells[x].W2.Is_multicell() != 0 {
+				// past the cells of the char, which can be partial
+				_, r.dest_x = multicell_char_columns(cells, x)
+				break
+			}
+		}
+		if before == r.dest_x {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *rewrap_state) find_space_in_dest(num_cells uint) {
+	for !r.find_space_in_dest_line(num_cells) {
+		r.next_dest_line(true)
+	}
+}
+
+func (r *rewrap_state) copy_multiline_extra_lines(mc_width, num_rows uint) {
+	// Copy the rows below the first of the multicell char at the src and dest
+	// positions, num_rows in all, which src_rows_continuing_char() has checked
+	// are present in src. The bound is kept so that this never reads out of bounds.
+	num_src_lines := r.src_hb_count + r.src_lb.ynum
+	for i := uint(1); i < num_rows && i <= r.sb.ynum && r.src_y+i < num_src_lines; i++ {
+		src := r.init_src_line_basic(r.src_y+i, false)
+		r.sb.MarkLineDirty(i - 1)
+		copy(r.sb.cells_for_line(i - 1)[r.dest_x:r.dest_x+mc_width], src.Cells[r.src_x:r.src_x+mc_width])
+		// ensure the cursor is moved only if in the region being copied
+		r.update_tracked_cursors(mc_width, r.src_y+i, r.dest_y+i, r.src_xnum()+10000)
+	}
+}
+
+// The number of src rows, up to max, below the current one when step is 1 and
+// above it when step is -1, that continue the multicell char whose cells in the
+// current row are in the columns start to limit, with the same columns. Chars
+// can be partial, with some of their rows scrolled off, torn, or drawn partially,
+// so rows are not trusted to be present.
+func (r *rewrap_state) src_rows_continuing_char(start, limit uint, step int, max uint) uint {
+	ref := r.src_line.Cells[start]
+	num_src_lines := int64(r.src_hb_count + r.src_lb.ynum)
+	for n := uint(0); n < max; n++ {
+		dy := step * int(n+1)
+		y := int64(r.src_y) + int64(dy)
+		if y < 0 || y >= num_src_lines {
+			return n
+		}
+		// The src row is got from where it is, regardless of how far the
+		// copying has progressed, as the row above can be in the history
+		// while the current one is in the linebuf. src is not modified while
+		// copying, so the rows above are intact.
+		var other Line
+		if y >= int64(r.src_hb_count) {
+			other = r.src_lb.Line(uint(y) - r.src_hb_count)
+		} else {
+			other = r.src_hb.Line(r.src_hb_count - uint(y) - 1)
+		}
+		if !other.Cells[start].continues_multicell_char(&ref, uint8(int(ref.W2.Y())+dy)) {
+			return n
+		}
+		ostart, olimit := multicell_char_columns(other.Cells, start)
+		if ostart != start || olimit != limit {
+			return n
+		}
+	}
+	return max
+}
+
+func (r *rewrap_state) multiline_copy_src_to_dest() {
+	for r.src_x < r.src_x_limit {
+		c := &r.src_line.Cells[r.src_x]
+		num_rows := uint(1)
+		mc_width := uint(1)
+		if c.W2.Is_multicell() != 0 {
+			// The char can be partial, missing some of its columns or rows,
+			// so only the cells that actually continue it are copied, as a
+			// block, from the top row of the part of it present
+			start, limit := multicell_char_columns(r.src_line.Cells, r.src_x)
+			mc_width = limit - r.src_x
+			if mc_width > r.dest_xnum() {
+				r.update_tracked_cursors(mc_width, r.src_y, r.dest_y, r.src_x_limit)
+				r.src_x += mc_width
+				continue
+			}
+			if c.W2.Y() != 0 && r.src_rows_continuing_char(start, limit, -1, 1) > 0 {
+				// copied with the row above
+				r.src_x += mc_width
+				continue
+			}
+			if scale := uint(c.W1.Scale()); scale > uint(c.W2.Y())+1 {
+				num_rows += r.src_rows_continuing_char(start, limit, 1, scale-uint(c.W2.Y())-1)
+			}
+		}
+		r.find_space_in_dest(mc_width)
+		copy(r.dest_line.Cells[r.dest_x:r.dest_x+mc_width], r.src_line.Cells[r.src_x:r.src_x+mc_width])
+		r.update_tracked_cursors(mc_width, r.src_y, r.dest_y, r.src_x_limit)
+		if num_rows > 1 {
+			r.copy_multiline_extra_lines(mc_width, num_rows)
+		}
+		r.src_x += mc_width
+		r.dest_x += mc_width
+	}
+}
+
+func (r *rewrap_state) fast_copy_src_to_dest() {
+	for r.src_x < r.src_x_limit {
+		if r.dest_x >= r.dest_xnum() {
+			r.next_dest_line(true)
+			if r.current_dest_line_has_multiline_cells {
+				r.multiline_copy_src_to_dest()
+				return
+			}
+		}
+		num := min(r.src_x_limit-r.src_x, r.dest_xnum()-r.dest_x)
+		if num > 0 {
+			if c := &r.src_line.Cells[r.src_x+num-1]; c.W2.Is_multicell() != 0 && uint(c.W2.X()) != c.multicell_x_limit()-1 {
+				// we have a split multicell at the right edge of the copy region
+				r.multiline_copy_src_to_dest()
+				return
+			}
+		}
+		copy(r.dest_line.Cells[r.dest_x:r.dest_x+num], r.src_line.Cells[r.src_x:r.src_x+num])
+		r.update_tracked_cursors(num, r.src_y, r.dest_y, r.src_x_limit)
+		r.src_x += num
+		r.dest_x += num
+	}
+}
+
+func (r *rewrap_state) rewrap() {
+	r.src_hb_count = 0
+	if r.src_hb != nil {
+		r.src_hb_count = r.src_hb.Count()
+	}
+	// Fast path
+	if r.dest_lb.xnum == r.src_lb.xnum && r.dest_lb.ynum == r.src_lb.ynum {
+		copy(r.dest_lb.line_map, r.src_lb.line_map)
+		copy(r.dest_lb.attrs, r.src_lb.attrs)
+		copy(r.dest_lb.cells, r.src_lb.cells)
+		r.num_content_lines_before = r.src_lb.ynum
+		if r.dest_hb != nil && r.src_hb != nil {
+			r.dest_hb.copy_from(r.src_hb)
+		}
+		r.dest_y = r.src_lb.ynum - 1
+		return
+	}
+	r.exclude_empty_lines_at_bottom()
+	for ; r.src_y < r.num_content_lines_before+r.src_hb_count; r.src_y++ {
+		if r.init_src_line() {
+			if r.src_y > 0 {
+				r.next_dest_line(false)
+			} else {
+				r.first_dest_line()
+			}
+		}
+		if r.current_src_line_has_multline_cells || r.current_dest_line_has_multiline_cells {
+			r.multiline_copy_src_to_dest()
+		} else {
+			r.fast_copy_src_to_dest()
+		}
+	}
+	// The lower rows of multiline chars are written to dest from sb when moving to
+	// the next dest line. If the src ended without that happening, for example,
+	// because the lines after a multiline char were continuations that fit on
+	// its first row, write out the remaining rows.
+	for i := uint(0); i < r.sb.ynum && r.sb.attrs[0].Has_dirty_text() != 0; i++ {
+		r.next_dest_line(false)
+	}
+}
+
+type resize_result struct {
+	lb, sb                                            *LineBuf
+	hb                                                *HistoryBuf
+	num_content_lines_before, num_content_lines_after uint
+}
+
+// Resize the screen buffers, rewrapping lines, to the specified size. The
+// history buffer is consumed. The positions of cursors are tracked.
+func resize_screen_buffers(lb *LineBuf, hb *HistoryBuf, lines, columns uint, cursors []*tracked_cursor) (ans resize_result, err error) {
+	ans.lb = NewLineBuf(columns, lines, lb.text_cache)
+	sb := NewLineBuf(columns, 2*max_multicell_scale, lb.text_cache)
+	if hb != nil {
+		if ans.hb, err = NewHistoryBuf(columns, hb.ynum, hb.text_cache); err != nil {
+			return resize_result{}, err
+		}
+	}
+	r := rewrap_state{src_lb: lb, src_hb: hb, dest_lb: ans.lb, dest_hb: ans.hb, sb: sb, cursors: cursors}
+	for _, t := range cursors {
+		t.dest_x, t.dest_y, t.placed = t.x, t.y, false
+		t.pending_wrap = t.x >= lb.xnum
+	}
+	r.rewrap()
+	ans.num_content_lines_before = r.num_content_lines_before
+	ans.num_content_lines_after = min(r.dest_y+1, ans.lb.ynum)
+	if ans.hb != nil {
+		for i := uint(0); i < ans.hb.count; i++ {
+			ans.hb.attrs_at((ans.hb.start_of_data + i) % ans.hb.ynum).Set_has_dirty_text(1)
+		}
+	}
+	for i := uint(0); i < ans.num_content_lines_after; i++ {
+		ans.lb.MarkLineDirty(i)
+	}
+	for _, t := range cursors {
+		t.dest_x = min(t.dest_x, columns)
+		t.dest_y = min(t.dest_y, lines)
+	}
+	return ans, nil
+}
+
+// Resize a buffer without rewrapping its lines, they are cut off or extended
+func resize_screen_buffer_without_rewrap(lb *LineBuf, lines, columns uint, cursors []*tracked_cursor) resize_result {
+	var ans resize_result
+	ans.lb = NewLineBuf(columns, lines, lb.text_cache)
+	r := rewrap_state{src_lb: lb}
+	r.exclude_empty_lines_at_bottom()
+	ans.num_content_lines_before = r.num_content_lines_before
+	ans.num_content_lines_after = min(lines, r.num_content_lines_before)
+	xcommon := min(lb.xnum, ans.lb.xnum)
+	for y := uint(0); y < ans.num_content_lines_after; y++ {
+		src, dest := lb.Line(y), ans.lb.Line(y)
+		ans.lb.attrs[y] = lb.attrs[y]
+		ans.lb.attrs[y].Set_has_dirty_text(1)
+		copy(dest.Cells, src.Cells[:xcommon])
+		if xcommon < lb.xnum {
+			// remove multicell chars that were split at the right edge
+			last_x := xcommon - 1
+			if c := &dest.Cells[last_x]; c.W2.Is_multicell() != 0 && uint(c.W2.X())+1 < c.multicell_x_limit() {
+				for dest.Cells[last_x].W2.X() != 0 && last_x > 0 {
+					last_x--
+				}
+				for x := last_x; x < ans.lb.xnum; x++ {
+					nuke_cell(&dest.Cells[x], 0)
+				}
+			}
+		}
+	}
+	// Fill new empty lines at the bottom with the most common background color
+	// from the existing content, so expanding the screen looks visually smooth
+	// without flashing app-specific colors (e.g. a statusline at the last row).
+	if ans.num_content_lines_before < lines {
+		freq := map[CellColor]uint{}
+		var fill_bg CellColor
+		var best_count uint
+		styles := lb.text_cache.Styles
+		for y := uint(0); y < ans.num_content_lines_after; y++ {
+			for _, c := range lb.cells_for_line(y) {
+				bg := styles.Get(c.W2.Style_idx()).Bg
+				freq[bg]++
+				if n := freq[bg]; n > best_count || (n == best_count && bg < fill_bg) {
+					best_count, fill_bg = n, bg
+				}
+			}
+		}
+		if fill_bg != 0 {
+			var style_cache uint32
+			dest_styles := ans.lb.text_cache.Styles
+			for y := ans.num_content_lines_after; y < ans.lb.ynum; y++ {
+				for x := range ans.lb.cells_for_line(y) {
+					c := &ans.lb.cells_for_line(y)[x]
+					st := *dest_styles.Get(c.W2.Style_idx())
+					st.Bg = fill_bg
+					c.W2.Set_style_idx(dest_styles.InternCached(&st, &style_cache))
+				}
+			}
+		}
+	}
+	if n := ans.num_content_lines_after; n > 0 && (n < ans.num_content_lines_before || n < lines) {
+		// delete multicell chars split at the bottom, and chars that were cut
+		// off at the bottom of the screen but no longer are, as there are now
+		// lines below them
+		for x, c := range ans.lb.cells_for_line(n - 1) {
+			if c.W2.Is_multicell() != 0 && c.W2.Y() < c.W1.Scale()-1 {
+				nuke_multicell_char_in_linebuf(ans.lb, uint(x), n-1, false)
+			}
+		}
+	}
+	for _, t := range cursors {
+		// waiting to wrap before, or just past the last cell after the resize
+		t.pending_wrap = t.x >= lb.xnum || t.x == ans.lb.xnum
+		t.dest_x = min(t.x, ans.lb.xnum-1)
+		t.dest_y = min(t.y, ans.lb.ynum-1)
+	}
+	return ans
+}
+
+func nuke_cell(c *Cell, ch rune) {
+	c.SetChar(ch)
+	c.W2.Set_is_multicell(0)
+	c.W2.Set_x(0)
+	c.W2.Set_y(0)
+	c.W2.Set_width(0)
+	c.W2.Set_natural_width(0)
+	c.W1.Set_scale(0)
+}
+
+// Remove the multicell char with a cell at x, y, using only the cells of the rows that continue it
+func nuke_multicell_char_in_linebuf(lb *LineBuf, x, y uint, replace_with_spaces bool) {
+	ref := lb.cells_for_line(y)[x]
+	// only the adjacent rows that continue the char, as it may be partial or torn
+	y_start, y_limit := y, y+1
+	for y_start > 0 && y-y_start < uint(ref.W2.Y()) && lb.cells_for_line(y_start - 1)[x].continues_multicell_char(&ref, ref.W2.Y()-uint8(y-y_start)-1) {
+		y_start--
+	}
+	for y_limit < lb.ynum && y_limit-y+uint(ref.W2.Y()) < uint(ref.W1.Scale()) &&
+		lb.cells_for_line(y_limit)[x].continues_multicell_char(&ref, ref.W2.Y()+uint8(y_limit-y)) {
+		y_limit++
+	}
+	for lb.cells_for_line(y)[x].W2.X() != 0 && x > 0 {
+		x--
+	}
+	cells := lb.cells_for_line(y)
+	x_limit := min(lb.xnum, x+cells[x].multicell_x_limit())
+	ch := rune(0)
+	if replace_with_spaces {
+		ch = ' '
+	}
+	for row := y_start; row < y_limit; row++ {
+		for i := x; i < x_limit; i++ {
+			nuke_cell(&lb.cells_for_line(row)[i], ch)
+		}
+		lb.MarkLineDirty(row)
+	}
+}

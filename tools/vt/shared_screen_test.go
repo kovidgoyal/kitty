@@ -188,6 +188,21 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 		s.ScrollToAbsolute(as_uint(t, args[0]))
 	case "reverse_scroll":
 		s.reverse_scroll(count(0, 1), len(args) > 1 && args[1] == true)
+	case "resize":
+		if err := s.Resize(count(0, 1), count(1, 1)); err != nil {
+			t.Fatal(err)
+		}
+	case "set_last_visited_prompt":
+		return s.SetLastVisitedPrompt(count(0, 0))
+	case "scroll_to_prompt":
+		num, offset := -1, 0
+		if len(args) > 0 {
+			num = int(args[0].(float64))
+		}
+		if len(args) > 1 {
+			offset = int(args[1].(float64))
+		}
+		return s.ScrollToPrompt(num, offset)
 	case "clear_scrollback":
 		s.ClearScrollback()
 	case "garbage_collect_hyperlink_pool":
@@ -257,9 +272,6 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 					spec[k] = v
 				}
 			}
-			if _, has_options := spec["options"]; has_options {
-				unsupported_feature("screen options")
-			}
 			dim := func(key string, def uint) uint {
 				if v, found := spec[key]; found {
 					return as_uint(t, v)
@@ -270,6 +282,16 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 			st.s, err = NewScreen(dim("cols", 5), dim("lines", 5), dim("scrollback", 5))
 			if err != nil {
 				t.Fatal(err)
+			}
+			if options, ok := spec["options"].(map[string]any); ok {
+				for name, val := range options {
+					switch name {
+					case "scrollback_fill_enlarged_window":
+						st.s.ScrollbackFillEnlargedWindow = val == true
+					default:
+						unsupported_feature("option " + name)
+					}
+				}
 			}
 			st.p = NewParser(st.s)
 		}
