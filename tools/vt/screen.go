@@ -81,6 +81,7 @@ func NewScreen(columns, lines, scrollback uint) (*Screen, error) {
 		return nil, err
 	}
 	ans := &Screen{columns: columns, lines: lines, text_cache: tc, historybuf: hb, Hyperlinks: NewHyperlinkPool()}
+	ans.Hyperlinks.Collect = ans.garbage_collect_hyperlink_pool
 	ans.main_linebuf = NewLineBuf(columns, lines, tc)
 	ans.alt_linebuf = NewLineBuf(columns, lines, tc)
 	ans.linebuf = ans.main_linebuf
@@ -130,6 +131,9 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	self.Cursor = Cursor{}
 	self.IsDirty = true
 	self.CursorPosition(1, 1)
+	if is_hard_reset {
+		self.reset_style_table_if_unused()
+	}
 }
 
 func (self *Screen) cursor_within_margins() bool {

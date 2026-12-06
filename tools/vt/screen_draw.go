@@ -65,6 +65,12 @@ func (self *Screen) set_draw_template(s *draw_state) {
 }
 
 func (self *Screen) Draw(text []rune) {
+	if self.text_cache.ShouldGC() {
+		self.GarbageCollectTextCache()
+	}
+	if self.text_cache.Styles.NeedsGC() {
+		self.GarbageCollectStyleTable()
+	}
 	var s draw_state
 	self.set_draw_template(&s)
 	self.IsDirty = true

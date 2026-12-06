@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
 var _ = fmt.Print
@@ -36,6 +38,52 @@ type screen_test_state struct {
 	p     *Parser
 	msg   string
 	lines uint
+}
+
+// The values of Screen.cpu_cells(y, x)
+func (st *screen_test_state) cpu_cell_as_dict(y int, x uint) map[string]any {
+	line := st.screen_line(y)
+	c := &line.Cells[x]
+	text := string(line.append_cell_text(nil, c))
+	if (c.W2.Is_multicell() != 0 && (c.W2.X() != 0 || c.W2.Y() != 0)) || text == "\x00" {
+		text = ""
+	}
+	var mcd any
+	if c.W2.Is_multicell() != 0 {
+		mcd = map[string]any{
+			"scale": float64(c.W1.Scale()), "width": float64(c.W2.Width()), "subscale_n": float64(c.W1.Subscale_n()),
+			"subscale_d": float64(c.W1.Subscale_d()), "natural_width": c.W2.Natural_width() != 0,
+			"vertical_align": float64(c.W1.Valign()), "horizontal_align": float64(c.W1.Halign()),
+		}
+	}
+	var hyperlink any
+	if id := c.W1.Hyperlink_id(); id != 0 {
+		hyperlink = st.s.Hyperlinks.Get(id, true)
+	}
+	return map[string]any{
+		"text": text, "hyperlink": hyperlink, "x": float64(c.W2.X()), "y": float64(c.W2.Y()), "mcd": mcd,
+		"next_char_was_wrapped": c.W1.Next_char_was_wrapped() != 0,
+	}
+}
+
+// Like cells_in() but y can be negative, for lines of the history
+func signed_cells_in(t testing.TB, pos []any) (x1 uint, y1 int, x2 uint, y2 int) {
+	t.Helper()
+	if len(pos) != 2 && len(pos) != 4 {
+		t.Fatalf("Invalid cell position: %v", pos)
+	}
+	p := make([]int, 0, 4)
+	for _, x := range pos {
+		f, ok := x.(float64)
+		if !ok {
+			t.Fatalf("Invalid cell position: %v", pos)
+		}
+		p = append(p, int(f))
+	}
+	if len(p) == 2 {
+		p = append(p, p...)
+	}
+	return uint(p[0]), p[1], uint(p[2]), p[3]
 }
 
 func parse_int(t testing.TB, s string) int {
@@ -127,6 +175,23 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 		s.toggle_screen_buffer(true, true)
 	case "is_main_linebuf":
 		return s.IsMainLineBuf()
+	case "clear_scrollback":
+		s.ClearScrollback()
+	case "garbage_collect_hyperlink_pool":
+		s.GarbageCollectHyperlinkPool()
+	case "garbage_collect_text_cache":
+		s.GarbageCollectTextCache()
+	case "text_cache_count":
+		return float64(s.text_cache.NumEntries())
+	case "hyperlink_for_id":
+		return s.Hyperlinks.Get(uint16(count(0, 0)), true)
+	case "hyperlinks_as_set":
+		ans := []any{}
+		for key, id := range s.Hyperlinks.All() {
+			ans = append(ans, []any{key, float64(id)})
+		}
+		slices.SortFunc(ans, func(a, b any) int { return strings.Compare(a.([]any)[0].(string), b.([]any)[0].(string)) })
+		return ans
 	case "select_graphic_rendition":
 		params := make([]int32, len(args))
 		for i, a := range args {
@@ -140,6 +205,8 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 			s.Cursor.X = as_uint(t, val)
 		case "cursor.y":
 			s.Cursor.Y = as_uint(t, val)
+		case "cursor_visible":
+			s.Modes.DECTCEM = val == true
 		case "cursor.bold":
 			s.Cursor.Style.Attrs.Set_bold(b2u8(val == true))
 		default:
@@ -213,7 +280,7 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 		}
 		for key := range step {
 			switch key {
-			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history":
+			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth":
 			default:
 				unsupported_feature("check " + key)
 			}
@@ -255,13 +322,66 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 		for _, c := range as_list(t, msg+" cells", or_empty_list(step["cells"])) {
 			cell := as_list(t, msg+" cell", c)
 			attrs := as_map(t, msg+" cell attributes", cell[len(cell)-1])
-			x1, y1, x2, y2 := cells_in(t, cell[:len(cell)-1])
+			x1, y1, x2, y2 := signed_cells_in(t, cell[:len(cell)-1])
 			for y := y1; y <= y2; y++ {
 				for x := x1; x <= x2; x++ {
-					style := s.Line(y).Style(x)
+					style := st.screen_line(y).Style(x)
 					for attr, want := range attrs {
 						if got := style_attr_as_test_value(t, style, attr); !reflect.DeepEqual(got, want) {
 							t.Errorf("%s cell %d, %d %s: expected %v got %v", msg, x, y, attr, want, got)
+						}
+					}
+				}
+			}
+		}
+		for y, want := range as_map(t, msg+" hyperlink_ids", or_empty(step["hyperlink_ids"])) {
+			line := st.screen_line(int(parse_int(t, y)))
+			got := make([]any, s.columns)
+			for x := range got {
+				got[x] = float64(line.Cells[x].W1.Hyperlink_id())
+			}
+			if g, w := as_json(t, got), as_json(t, want); g != w {
+				t.Errorf("%s hyperlink_ids %s: expected %s got %s", msg, y, w, g)
+			}
+		}
+		for text, want := range as_map(t, msg+" wcswidth", or_empty(step["wcswidth"])) {
+			if got := wcswidth.Stringwidth(text); float64(got) != want {
+				t.Errorf("%s wcswidth of %q: expected %v got %d", msg, text, want, got)
+			}
+		}
+		for path, want := range as_map(t, msg+" state", or_empty(step["state"])) {
+			var got any
+			switch path {
+			case "historybuf.count":
+				got = float64(s.historybuf.Count())
+			case "cursor_visible":
+				got = s.Modes.DECTCEM
+			default:
+				unsupported_feature("state " + path)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s state %s: expected %v got %v", msg, path, want, got)
+			}
+		}
+		for _, c := range as_list(t, msg+" cpu_cells", or_empty_list(step["cpu_cells"])) {
+			cell := as_list(t, msg+" cpu_cell", c)
+			attrs := as_map(t, msg+" cpu_cell attributes", cell[len(cell)-1])
+			x1, y1, x2, y2 := signed_cells_in(t, cell[:len(cell)-1])
+			for y := y1; y <= y2; y++ {
+				for x := x1; x <= x2; x++ {
+					d := st.cpu_cell_as_dict(y, x)
+					for key, want := range attrs {
+						got := d[key]
+						if m, ok := want.(map[string]any); ok && got != nil {
+							// mcd is compared for the given keys only
+							sub := map[string]any{}
+							for k := range m {
+								sub[k] = got.(map[string]any)[k]
+							}
+							got = sub
+						}
+						if g, w := as_json(t, got), as_json(t, want); g != w {
+							t.Errorf("%s cpu_cell %d, %d %s: expected %s got %s", msg, x, y, key, w, g)
 						}
 					}
 				}

@@ -98,7 +98,11 @@ func (self *Screen) continue_to_next_line() {
 // Remove the multicell char that has a cell at x, y, replacing its cells with
 // spaces if replace_with_spaces, otherwise with empty cells
 func (self *Screen) nuke_multicell_char_at(x, y uint, replace_with_spaces bool) {
-	cells := self.linebuf.Line(y).Cells
+	self.nuke_multicell_char_in(self.linebuf, x, y, replace_with_spaces)
+}
+
+func (self *Screen) nuke_multicell_char_in(lb *LineBuf, x, y uint, replace_with_spaces bool) {
+	cells := lb.Line(y).Cells
 	start, limit := multicell_char_columns(cells, x)
 	ch := rune(0)
 	if replace_with_spaces {
@@ -114,7 +118,7 @@ func (self *Screen) nuke_multicell_char_at(x, y uint, replace_with_spaces bool) 
 		c.W2.Set_natural_width(0)
 		c.W1.Set_scale(0)
 	}
-	self.linebuf.MarkLineDirty(y)
+	lb.MarkLineDirty(y)
 	self.IsDirty = true
 }
 
@@ -182,7 +186,10 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 		}
 	}
 	if how == 3 && self.IsMainLineBuf() {
-		self.historybuf.Clear()
+		self.ClearScrollback()
+	}
+	if how == 3 {
+		self.reset_style_table_if_unused()
 	}
 }
 
@@ -306,4 +313,38 @@ func (self *Screen) RepeatCharacter(count uint) {
 	for i := uint(0); i < count; i += uint(len(buf)) {
 		self.Draw(buf[:min(count-i, uint(len(buf)))])
 	}
+}
+
+// Remove all the lines in the history
+func (self *Screen) ClearScrollback() {
+	self.historybuf.Clear()
+	// a multiline char that extended into the history is cut off
+	cells := self.main_linebuf.Line(0).Cells
+	for x := range cells {
+		if cells[x].W2.Is_multicell() != 0 && cells[x].W2.Y() > 0 {
+			self.nuke_multicell_char_in(self.main_linebuf, uint(x), 0, false)
+		}
+	}
+	self.reset_style_table_if_unused()
+}
+
+// When the scrollback is empty and no cell has a style, empty the style table,
+// which frees the memory used by styles from, for example, a burst of output
+// with many colors. Done only on hard resets and clearing of the scrollback,
+// not on erasing the screen, as full screen programs erase the screen on every
+// redraw, and resetting would then force all their styles to be interned again.
+// Small tables are not worth emptying for the same reason.
+func (self *Screen) reset_style_table_if_unused() {
+	t := self.text_cache.Styles
+	if self.historybuf.Count() > 0 || !t.IsWorthResetting() {
+		return
+	}
+	for _, lb := range []*LineBuf{self.main_linebuf, self.alt_linebuf} {
+		for i := range lb.cells {
+			if lb.cells[i].W2.Style_idx() != 0 {
+				return
+			}
+		}
+	}
+	t.Reset()
 }
