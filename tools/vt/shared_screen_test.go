@@ -293,6 +293,8 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 			params[i] = int32(as_uint(t, a))
 		}
 		s.SelectGraphicRendition(params, false)
+	case "detect_url":
+		s.DetectURL(DefaultURLConfig, as_uint(t, args[0]), as_uint(t, args[1]), true)
 	case "hyperlink_at":
 		if url := s.HyperlinkAt(as_uint(t, args[0]), as_uint(t, args[1])); url != "" {
 			return url
