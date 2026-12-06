@@ -5,6 +5,7 @@ package vt
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
@@ -22,7 +23,11 @@ type pager_history struct {
 	maximum_size int
 	// Whether the screen was resized since the history was written
 	rewrap_needed bool
+	// The cells of the last line written, so that the lines of the history buffer know the line above them
+	last_line []Cell
 }
+
+func (ph *pager_history) forget_last_line() { ph.last_line = nil }
 
 func (ph *pager_history) len() int { return len(ph.buf) - ph.start }
 
@@ -30,6 +35,7 @@ func (ph *pager_history) bytes() []byte { return ph.buf[ph.start:] }
 
 func (ph *pager_history) clear() {
 	ph.buf, ph.start, ph.rewrap_needed = ph.buf[:0], 0, false
+	ph.forget_last_line()
 }
 
 // Returns false if b is too large to be stored
@@ -52,17 +58,20 @@ func (ph *pager_history) write(b []byte) bool {
 func (ph *pager_history) write_string(s string) bool { return ph.write([]byte(s)) }
 
 // Add the line, which is leaving the history buffer
-func (ph *pager_history) push(line Line) {
-	var s ANSIState
-	s.WriteLine(line, 0, uint(len(line.Cells)), 0)
+func (ph *pager_history) push(line Line, neighbour_row func(dy int) ([]Cell, bool)) {
+	s := ANSIState{NeighbourRow: neighbour_row}
+	s.WriteLine(line, 0, uint(len(line.Cells)), 0, true)
 	continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
 	ph.write_string("\x1b[m")
 	if ph.write_string(string(s.Output)) {
+		ph.last_line = slices.Clone(line.Cells)
 		if continued {
 			ph.write_string("\r")
 		} else {
 			ph.write_string("\r\n")
 		}
+	} else {
+		ph.forget_last_line() // the line is not in it
 	}
 }
 

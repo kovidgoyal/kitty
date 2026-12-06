@@ -1089,10 +1089,15 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 	if min_y >= y_limit {
 		return nil
 	}
-	s := ANSIState{Hyperlinks: self.Hyperlinks}
+	var y int
+	s := ANSIState{Hyperlinks: self.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) {
+		// Selections are of the screen and the scrollback, the rows above the
+		// scrollback, including the last line of the pager history, are not part of them
+		return self.scrollback_row_cells(y + dy), true
+	}}
 	ans := make([]string, 0, y_limit-min_y+1)
 	has_escape_codes, need_newline := false, false
-	for y := min_y; y < y_limit; y++ {
+	for y = min_y; y < y_limit; y++ {
 		s.Output = s.Output[:0]
 		line := self.range_line(y)
 		x_limit, x_start := uint(len(line.Cells)), uint(0)
@@ -1130,7 +1135,7 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 				for end < x_limit && sc.is_selected(y, end) {
 					end++
 				}
-				if s.WriteLine(line, x_start, end, prefix_char) {
+				if s.WriteLine(line, x_start, end, prefix_char, y != min_y) {
 					has_escape_codes = true
 				}
 				need_newline = insert_newlines && line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() == 0
@@ -1164,4 +1169,72 @@ func (self *Screen) TextForSelection(ansi, strip_trailing_whitespace bool) []str
 		}
 	}
 	return lines
+}
+
+// The cells of range line y, nil if there is no such line. All rows of the
+// screen and the scrollback are known, so that multiline chars crossing the
+// edges of the lines being written are written as they are.
+func (self *Screen) range_row_cells(y int) ([]Cell, bool) {
+	switch {
+	case y >= int(self.lines):
+		return nil, true
+	case y >= 0:
+		return self.linebuf.Line(uint(y)).Cells, true
+	case !self.IsMainLineBuf(): // the scrollback is above the main screen only
+		return nil, true
+	}
+	return self.historybuf.row_cells(uint(-y - 1)), true
+}
+
+// The state of each cell of the viewport, row by row, for rendering: bit 0 is set for cells in a selection, bit 1 for
+// cells in the URL under the mouse and the bits from bit 2 for the shape of the extra cursor in the cell
+func (self *Screen) SelectionFlags() []uint8 {
+	ans := make([]uint8, self.lines*self.columns)
+	scrolled_by := int(self.scrolled_by)
+	apply := func(s *Selection, mask uint8) {
+		idata := s.iteration_data(self.columns, -int(self.historybuf.Count()), 0)
+		y_min, y_limit := idata.y, min(idata.y_limit, int(self.lines)-scrolled_by)
+		for y := max(-scrolled_by, y_min); y < y_limit; y++ {
+			line, ok := self.checked_range_line(y)
+			if !ok {
+				continue
+			}
+			y_in_data := y + scrolled_by
+			xr := idata.xrange_for_with_multicells(y, line)
+			for x := xr.x; x < xr.x_limit; x++ {
+				ans[uint(y_in_data)*self.columns+x] |= mask
+				c := &line.Cells[x]
+				if c.W2.Is_multicell() == 0 || c.W1.Scale() <= 1 {
+					continue
+				}
+				// The rows of the char above and below, only those present, as it can be partial
+				for k := 1; k <= int(c.W2.Y()) && y_in_data-k >= 0; k++ {
+					other := self.scrollback_row_cells(y - k)
+					if other == nil || !other[x].continues_multicell_char(c, c.W2.Y()-uint8(k)) {
+						break
+					}
+					ans[uint(y_in_data-k)*self.columns+x] |= mask
+				}
+				for k := 1; int(c.W2.Y())+k < int(c.W1.Scale()) && y_in_data+k < int(self.lines); k++ {
+					other := self.scrollback_row_cells(y + k)
+					if other == nil || !other[x].continues_multicell_char(c, c.W2.Y()+uint8(k)) {
+						break
+					}
+					ans[uint(y_in_data+k)*self.columns+x] |= mask
+				}
+			}
+		}
+	}
+	for i := range self.selections.items {
+		apply(&self.selections.items[i], 1)
+	}
+	for i := range self.url_ranges.items {
+		apply(&self.url_ranges.items[i], 2)
+	}
+	for _, c := range self.extra_cursors.locations {
+		if int(c.cell) < len(ans) {
+			ans[c.cell] |= (c.shape & 7) << 2
+		}
+	}
+	return ans
 }

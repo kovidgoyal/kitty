@@ -12,7 +12,7 @@ var _ = fmt.Print
 
 const (
 	// matches MAX_NUM_CODEPOINTS_PER_CELL in kitty/line.h
-	max_num_codepoints_per_cell = 32
+	max_num_codepoints_per_cell = 24
 	vs15                        = 0xfe0e
 	vs16                        = 0xfe0f
 )

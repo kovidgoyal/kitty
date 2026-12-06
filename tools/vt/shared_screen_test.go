@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +21,9 @@ var _ = fmt.Print
 // parser_tests.json. A test that uses something the Go Screen does not
 // support fails.
 
-func unsupported_feature(what string) { panic("Unsupported by the Go Screen: " + what) }
+type unsupported string
+
+func unsupported_feature(what string) { panic(unsupported("Unsupported by the Go Screen: " + what)) }
 
 var mode_names = map[string]struct {
 	mode    uint
@@ -148,6 +151,8 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 		}
 		return def
 	}
+	// The y of a selection can be negative, for the scrollback, as the index_type it is in C wraps
+	signed_count := func(i int) uint { return uint(int(args[i].(float64))) }
 	switch name {
 	case "draw":
 		s.Draw([]rune(as_string(t, args[0])))
@@ -195,6 +200,17 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 		s.EraseInLine(count(0, 0), len(args) > 1 && args[1] == true)
 	case "erase_in_display":
 		s.EraseInDisplay(count(0, 0), len(args) > 1 && args[1] == true)
+	case "test_large_cursor_extent":
+		if rows, columns, ok := s.LargeCursorExtent(count(0, 0), count(1, 0)); ok {
+			return []any{float64(rows), float64(columns)}
+		}
+		return nil
+	case "clear_selection":
+		s.ClearSelection()
+	case "insert_lines":
+		s.InsertLines(count(0, 1))
+	case "delete_lines":
+		s.DeleteLines(count(0, 1))
 	case "set_margins":
 		s.SetMargins(count(0, 0), count(1, 0))
 	case "set_mode", "reset_mode":
@@ -240,13 +256,13 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 		}
 		return s.ScrollToPrompt(num, offset)
 	case "start_selection":
-		self_x, self_y := count(0, 0), count(1, 0)
+		self_x, self_y := count(0, 0), signed_count(1)
 		rect, mode, left := false, EXTEND_CELL, true
 		if len(args) > 2 {
 			rect = args[2] == true
 		}
 		if len(args) > 3 {
-			mode = SelectionExtendMode(args[3].(float64))
+			mode = extend_mode_from_test_value(t, args[3])
 		}
 		if len(args) > 4 {
 			left = args[4] == true
@@ -264,7 +280,7 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 		if len(args) > 4 {
 			nearest = args[4] == true
 		}
-		s.UpdateSelection(count(0, 0), count(1, 0), left, SelectionUpdate{Ended: ended, Set_as_nearest_extend: nearest})
+		s.UpdateSelection(count(0, 0), signed_count(1), left, SelectionUpdate{Ended: ended, Set_as_nearest_extend: nearest})
 		return nil
 	case "text_for_selection":
 		return s.TextForSelection(len(args) > 0 && args[0] == true, len(args) > 1 && args[1] == true)
@@ -331,8 +347,28 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 	return nil
 }
 
+func extend_mode_from_test_value(t testing.TB, x any) SelectionExtendMode {
+	if name, ok := x.(string); ok {
+		for mode, n := range []string{"EXTEND_CELL", "EXTEND_WORD", "EXTEND_LINE", "EXTEND_LINE_FROM_BEGIN", "EXTEND_LINE_FROM_POINT", "EXTEND_WORD_AND_LINE_FROM_POINT"} {
+			if n == name {
+				return SelectionExtendMode(mode)
+			}
+		}
+		t.Fatalf("Unknown selection extend mode: %s", name)
+	}
+	return SelectionExtendMode(as_uint(t, x))
+}
+
 func run_shared_screen_test(t *testing.T, test shared_test) {
 	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			if u, ok := r.(unsupported); ok {
+				t.Fatal(string(u))
+			}
+			t.Fatalf("panic: %v\n%s", r, debug.Stack())
+		}
+	}()
 	var st screen_test_state
 	st.t = t
 	for i, step := range test.steps {
@@ -396,9 +432,25 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 		}
 		for key := range step {
 			switch key {
-			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi", "cmd_output", "cmd_output_ansi", "multiline_chars", "written", "written_params", "callbacks", "clear_callbacks":
+			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi", "cmd_output", "cmd_output_ansi", "multiline_chars", "written", "written_params", "callbacks", "clear_callbacks", "selections":
 			default:
 				unsupported_feature("check " + key)
+			}
+		}
+		if want, found := step["selections"]; found {
+			flags := s.SelectionFlags()
+			for y, expected := range as_map(t, msg+" selections", want) {
+				row := int(parse_int(t, y))
+				if row < 0 || row >= int(s.lines) {
+					t.Fatalf("%s selections line out of bounds: %d", msg, row)
+				}
+				var got []any
+				for _, f := range flags[uint(row)*s.columns : uint(row+1)*s.columns] {
+					got = append(got, float64(f))
+				}
+				if g, w := as_json(t, got), as_json(t, expected); g != w {
+					t.Errorf("%s selections line %d: expected %s got %s", msg, row, w, g)
+				}
 			}
 		}
 		for y, text := range as_map(t, msg+" lines", or_empty(step["lines"])) {
@@ -599,11 +651,13 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 }
 
 func TestSharedScreenTests(t *testing.T) {
-	for _, test := range load_shared_tests(t, "screen_tests.json") {
-		if is_buffer_test(test) {
-			continue
+	for _, name := range []string{"screen_tests.json", "multicell_tests.json"} {
+		for _, test := range load_shared_tests(t, name) {
+			if is_buffer_test(test) {
+				continue
+			}
+			t.Run(test.name, func(t *testing.T) { run_shared_screen_test(t, test) })
 		}
-		t.Run(test.name, func(t *testing.T) { run_shared_screen_test(t, test) })
 	}
 }
 

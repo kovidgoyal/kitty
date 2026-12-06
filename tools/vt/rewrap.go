@@ -405,6 +405,9 @@ func resize_screen_buffers(lb *LineBuf, hb *HistoryBuf, lines, columns uint, cur
 	if hb != nil && hb.pagerhist != nil {
 		ans.hb.pagerhist = hb.pagerhist
 		hb.pagerhist = nil
+		// Its last line no longer adjoins the oldest line of the history when its lines are rewrapped or
+		// when lines that did not fit in the history were dropped while rewrapping, without being written to it
+		ans.hb.pagerhist.forget_last_line()
 		if ans.hb.xnum != hb.xnum && ans.hb.pagerhist.len() > 0 {
 			ans.hb.pagerhist.rewrap_needed = true
 		}

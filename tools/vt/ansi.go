@@ -11,9 +11,7 @@ import (
 var _ = fmt.Print
 
 // Writing lines as text with ANSI escape codes. This is a port of
-// line_as_ansi() in kitty/line.c. Multicell chars with an explicit size are not
-// yet written with the escape code that sets their size, as the Screen cannot
-// yet create them.
+// line_as_ansi() in kitty/line.c, except for bidi.
 
 // The state of writing lines as ANSI, which is kept across lines so that
 // formatting is only written when it changes
@@ -28,6 +26,16 @@ type ANSIState struct {
 	wrote_text              bool
 	// Whether anything other than text was written for the line
 	escape_code_written bool
+	// Returns the cells of the row dy rows below, if dy is positive, or above the line being
+	// written, nil if there is no such row. known is false if it is not known whether there is
+	// such a row, in which case rows are assumed to continue multiline chars.
+	NeighbourRow func(dy int) (cells []Cell, known bool)
+	// The cell whose escape code for its size is currently open, if mc_open
+	mc      Cell
+	mc_open bool
+	// The cells not written because they continue multiline chars written with the rows above
+	skipped_start, skipped_limit                          uint
+	skipped_before_line, skipped_to_end_of_continued_line bool
 }
 
 func (self *ANSIState) write(s string) {
@@ -37,11 +45,13 @@ func (self *ANSIState) write(s string) {
 }
 
 func (self *ANSIState) write_sgr(val string) {
+	self.close_multicell()
 	self.escape_code_written = true
 	self.write("\x1b[" + val + "m")
 }
 
 func (self *ANSIState) write_hyperlink(hid uint16) {
+	self.close_multicell()
 	self.escape_code_written = true
 	var key string
 	if hid != 0 {
@@ -150,16 +160,175 @@ func xlimit_for_line(cells []Cell) uint {
 	return xlimit
 }
 
-// Write the text of the cell at x, returns the number of cells after it that
-// are covered by it, which is non zero for tabs
-func (self *ANSIState) text_in_cell(line Line, x uint) (num_cells_to_skip_for_tab uint) {
-	c := &line.Cells[x]
-	if c.W2.Is_multicell() != 0 {
-		// A multicell char is written at its first cell
-		if start, _ := multicell_char_columns(line.Cells, x); x != start {
-			return 0
+// The text size escape code that draws the part of a multicell char that is
+// columns by rows cells, nil if the whole char is drawn
+type multicell_ansi_part struct{ columns, rows uint }
+
+func (self *ANSIState) write_multicell_prefix(mcd *Cell, part *multicell_ansi_part) {
+	// When part is not nil, the escape code draws the part of the char
+	// that is part.columns by part.rows cells from the cell mcd
+	self.mc, self.mc_open = *mcd, true
+	self.escape_code_written = true
+	self.write("\x1b]66;")
+	var params []string
+	add := func(name string, val uint) { params = append(params, name+"="+strconv.FormatUint(uint64(val), 10)) }
+	if mcd.W2.Natural_width() == 0 || part != nil {
+		add("w", uint(mcd.W2.Width()))
+	}
+	if mcd.W1.Scale() > 1 {
+		add("s", uint(mcd.W1.Scale()))
+	}
+	if mcd.W1.Subscale_n() != 0 {
+		add("n", uint(mcd.W1.Subscale_n()))
+	}
+	if mcd.W1.Subscale_d() != 0 {
+		add("d", uint(mcd.W1.Subscale_d()))
+	}
+	if mcd.W1.Valign() != 0 {
+		add("v", uint(mcd.W1.Valign()))
+	}
+	if mcd.W1.Halign() != 0 {
+		add("h", uint(mcd.W1.Halign()))
+	}
+	if part != nil {
+		if mcd.W2.X() != 0 {
+			add("x", uint(mcd.W2.X()))
+		}
+		if mcd.W2.Y() != 0 {
+			add("y", uint(mcd.W2.Y()))
+		}
+		if part.columns != mcd.multicell_x_limit()-uint(mcd.W2.X()) {
+			add("c", part.columns)
+		}
+		if part.rows != uint(mcd.W1.Scale())-uint(mcd.W2.Y()) {
+			add("r", part.rows)
 		}
 	}
+	self.write(strings.Join(params, ":"))
+	self.write(";")
+}
+
+func (self *ANSIState) close_multicell() {
+	if self.mc_open {
+		self.Output = append(self.Output, '\a')
+		self.mc_open = false
+	}
+}
+
+func (self *ANSIState) start_multicell_if_needed(c *Cell) {
+	if c.W2.Natural_width() == 0 || c.W1.Scale() > 1 || c.W1.Subscale_n() != 0 || c.W1.Subscale_d() != 0 || c.W1.Valign() != 0 || c.W1.Halign() != 0 {
+		self.write_multicell_prefix(c, nil)
+	}
+}
+
+func multicell_is_continuation_of_previous(prev, curr *Cell) bool {
+	if prev.W1.Scale() != curr.W1.Scale() || prev.W1.Subscale_n() != curr.W1.Subscale_n() || prev.W1.Subscale_d() != curr.W1.Subscale_d() ||
+		prev.W1.Valign() != curr.W1.Valign() || prev.W1.Halign() != curr.W1.Halign() {
+		return false
+	}
+	// All the text of an escape code with a non zero width is drawn in a single block, so only chars of natural width, whose
+	// text is split into cells, can be written in the same escape code
+	return prev.W2.Natural_width() != 0 && curr.W2.Natural_width() != 0
+}
+
+func (self *ANSIState) neighbour_row(dy int) (cells []Cell, known bool) {
+	if self.NeighbourRow == nil {
+		return nil, false
+	}
+	return self.NeighbourRow(dy)
+}
+
+// The number of rows, up to max, next to the line being written, below it
+// when step is 1 and above it when step is -1, that continue the multicell
+// char whose cells in the line are in the columns [start, limit). Rows that
+// are not known are assumed to continue it.
+func (self *ANSIState) rows_continuing_multicell_char(line Line, start, limit uint, step int, max uint) uint {
+	ref := &line.Cells[start]
+	for n := uint(0); n < max; n++ {
+		dy := step * int(n+1)
+		other, known := self.neighbour_row(dy)
+		if !known {
+			return max
+		}
+		y := int(ref.W2.Y()) + dy
+		if other == nil || y < 0 || !other[start].continues_multicell_char(ref, uint8(y)) {
+			return n
+		}
+		if ostart, olimit := multicell_char_columns(other, start); ostart != start || olimit != limit {
+			return n
+		}
+	}
+	return max
+}
+
+// A multicell char is written at its first cell. When
+// skip_multiline_non_zero_lines is true, chars continuing from the row
+// above are not written, as they are written with it. A complete char,
+// whose top row is the line, is written as such, with its rows below the
+// line, as a terminal skips the cells of the rows after the first of a
+// multiline char when writing the lines below. Otherwise the part of the
+// char present, from the line down, is written, see the "Drawing part of
+// a character" section of docs/text-sizing-protocol.rst.
+// Returns the number of cells after it that are covered by it, which is non zero for tabs.
+func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_lines bool) (num_cells_to_skip_for_tab uint) {
+	c := &line.Cells[x]
+	is_part := false
+	if c.W2.Is_multicell() != 0 {
+		start, limit := multicell_char_columns(line.Cells, x)
+		if x != start {
+			return 0
+		}
+		if skip_multiline_non_zero_lines && c.W2.Y() != 0 && self.rows_continuing_multicell_char(line, start, limit, -1, 1) != 0 {
+			if self.skipped_limit == 0 || self.skipped_limit != start {
+				self.skipped_start = start
+			}
+			self.skipped_limit = limit
+			return 0
+		}
+		var below uint
+		if scale, y := uint(c.W1.Scale()), uint(c.W2.Y()); scale > y+1 {
+			below = scale - y - 1
+		}
+		var down uint
+		if below != 0 {
+			down = self.rows_continuing_multicell_char(line, start, limit, 1, below)
+		}
+		if c.W2.Y() == 0 && down == below && multicell_char_columns_are_complete(line.Cells, start, limit) {
+			if self.mc_open {
+				if !multicell_is_continuation_of_previous(&self.mc, c) {
+					self.close_multicell()
+					self.start_multicell_if_needed(c)
+				}
+			} else {
+				self.start_multicell_if_needed(c)
+			}
+		} else {
+			self.close_multicell()
+			var skipped bool
+			if self.skipped_limit != 0 {
+				skipped = self.skipped_limit == x
+			} else {
+				skipped = self.skipped_before_line && x == 0
+			}
+			if skipped {
+				// A terminal moves the cursor past the cells not written when
+				// writing text over them, but parts are drawn exactly at the
+				// cursor. So write a space, which is moved past them, and move
+				// back over it, rather than moving the cursor forward, which
+				// would not wrap when the cells are at the start of a line
+				// that continues the line above.
+				self.write(" \x1b[D")
+				self.escape_code_written = true
+			}
+			self.write_multicell_prefix(c, &multicell_ansi_part{limit - start, down + 1})
+			is_part = true
+		}
+	} else {
+		self.close_multicell()
+	}
+	self.skipped_limit = 0
+	self.skipped_before_line = false
+
 	self.wrote_text = true
 	pos := len(self.Output)
 	self.Output = line.append_cell_text(self.Output, c)
@@ -174,72 +343,123 @@ func (self *ANSIState) text_in_cell(line Line, x uint) (num_cells_to_skip_for_ta
 			}
 		}
 	}
+	// A part is never continued by the next char, as it is drawn in a block of cells of its own
+	if is_part {
+		self.close_multicell()
+	}
 	return num_cells_to_skip_for_tab
+}
+
+// Whether all the columns of the multicell char are present
+func multicell_char_columns_are_complete(cells []Cell, start, limit uint) bool {
+	return cells[start].W2.X() == 0 && limit-start == cells[start].multicell_x_limit()
 }
 
 // The blank cells at the end of a line that continues on the next line are
 // written as well, so that a terminal writing the text wraps it at the same
 // place, rather than continuing the next line after the last non-blank cell.
-func continued_line_limit(line Line) uint {
+// Except when they are fewer than the cells of the char at the start of the
+// next line, which was wrapped as it did not fit in them, as a terminal
+// writing the text wraps it as well. They are also not written when the next
+// line is not known.
+func (self *ANSIState) continued_line_limit(line Line, skip_multiline_non_zero_lines bool) uint {
+	xnum := uint(len(line.Cells))
 	xlimit := xlimit_for_line(line.Cells)
-	if xlimit == uint(len(line.Cells)) {
+	if xlimit == xnum {
 		return xlimit
 	}
-	// the next line is not known, so the blank cells are not written
-	return xlimit
+	// When the cells before them are not written, as they continue a
+	// multiline char written with the rows above, a terminal writing the text
+	// is before those cells, so the blank cells are written to move past them
+	if last := &line.Cells[xlimit-1]; xlimit > 0 && skip_multiline_non_zero_lines && last.W2.Is_multicell() != 0 && last.W2.Y() != 0 {
+		start, limit := multicell_char_columns(line.Cells, xlimit-1)
+		if self.rows_continuing_multicell_char(line, start, limit, -1, 1) != 0 {
+			return xnum
+		}
+	}
+	below, known := self.neighbour_row(1)
+	if !known || below == nil {
+		return xlimit
+	}
+	// The cells at the start of the next line continuing a multiline char
+	// from this line are not written in it, so they are not a char that was wrapped
+	if b := &below[0]; b.W2.Is_multicell() != 0 && b.W2.Y() != 0 && line.Cells[0].continues_multicell_char(b, b.W2.Y()-1) {
+		return xnum
+	}
+	width := uint(1)
+	if below[0].W2.Is_multicell() != 0 {
+		_, width = multicell_char_columns(below, 0)
+	}
+	if xnum-xlimit < width {
+		return xlimit
+	}
+	return xnum
+}
+
+func (self *ANSIState) finish_line(line Line, continues_previous_line, continued bool) {
+	if continues_previous_line && !self.wrote_text {
+		// A terminal writing the text is at the end of the line above, which
+		// continues on this line, until text is written for this line, so
+		// that the line break after this line would be written in this line.
+		// So write a space in its first blank cell, the cells before it are
+		// not written, as they continue multiline chars written with the rows
+		// above, and a terminal moves text written over them past them.
+		for _, c := range line.Cells {
+			if c.Ch == 0 && c.W2.Is_multicell() == 0 {
+				self.close_multicell()
+				self.Output = append(self.Output, ' ')
+				break
+			}
+		}
+	}
+	self.previous_line_continued = continued
 }
 
 // Write the line to the output of s, from start_at to stop_before, preceded by
-// prefix_char if non zero. Returns whether any escape codes were written.
-func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_char rune) bool {
+// prefix_char if non zero. See text_in_cell() for skip_multiline_non_zero_lines.
+// Returns whether any escape codes were written.
+func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_char rune, skip_multiline_non_zero_lines bool) bool {
 	cells := line.Cells
 	xnum := uint(len(cells))
 	continued := cells[xnum-1].W1.Next_char_was_wrapped() != 0
 	limit := xlimit_for_line(cells)
 	if continued {
-		limit = continued_line_limit(line)
+		limit = self.continued_line_limit(line, skip_multiline_non_zero_lines)
 	}
 	limit = min(stop_before, limit)
 	continues_previous_line := self.previous_line_continued && start_at == 0
 	self.previous_line_continued = false
 	self.wrote_text = false
+	self.mc_open = false
+	self.skipped_limit = 0
+	self.skipped_before_line = self.skipped_to_end_of_continued_line && start_at == 0
+	self.skipped_to_end_of_continued_line = false
 	self.escape_code_written = false
 	if prefix_char != 0 {
+		self.close_multicell()
 		self.Output = append(self.Output, prefix_char)
 	}
 	if start_at == 0 {
+		mark := ""
 		switch PromptKind(line.Attrs.Prompt_kind()) {
 		case PROMPT_START:
-			self.escape_code_written = true
-			self.write("\x1b]133;A\x1b\\")
+			mark = "A"
 		case SECONDARY_PROMPT:
-			self.escape_code_written = true
-			self.write("\x1b]133;A;k=s\x1b\\")
+			mark = "A;k=s"
 		case OUTPUT_START:
+			mark = "C"
+		}
+		if mark != "" {
+			self.close_multicell()
 			self.escape_code_written = true
-			self.write("\x1b]133;C\x1b\\")
+			self.write("\x1b]133;" + mark + "\x1b\\")
 		}
-	}
-	finish := func() {
-		if continues_previous_line && !self.wrote_text {
-			// A terminal writing the text is at the end of the line above, which
-			// continues on this line, until text is written for this line, so
-			// that the line break after this line would be written in this line.
-			// So write a space in its first blank cell.
-			for _, c := range cells {
-				if c.Ch == 0 && c.W2.Is_multicell() == 0 {
-					self.Output = append(self.Output, ' ')
-					break
-				}
-			}
-		}
-		self.previous_line_continued = continued && stop_before >= xnum
 	}
 	if limit <= start_at {
 		if self.Hyperlinks != nil && self.active_hyperlink_id != 0 && start_at == 0 && cells[0].W1.Hyperlink_id() == 0 {
 			self.write_hyperlink(0)
 		}
-		finish()
+		self.finish_line(line, continues_previous_line, continued && stop_before >= xnum)
 		return self.escape_code_written
 	}
 	prev_style_idx := ^uint32(0)
@@ -259,11 +479,14 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 				self.prev_style = *cs
 			}
 		}
-		for n := self.text_in_cell(line, pos); n > 0 && pos+1 < limit && cells[pos+1].IsChar(' '); n-- {
+		for n := self.text_in_cell(line, pos, skip_multiline_non_zero_lines); n > 0 && pos+1 < limit && cells[pos+1].IsChar(' '); n-- {
 			pos++
 		}
 	}
-	finish()
+	self.finish_line(line, continues_previous_line, continued && stop_before >= xnum)
+	self.close_multicell()
+	// A terminal writing the text of the next line moves the cursor past the cells not written at the end of this line
+	self.skipped_to_end_of_continued_line = self.skipped_limit == xnum && continued
 	if self.Hyperlinks != nil && self.active_hyperlink_id != 0 && limit < xnum && cells[limit].W1.Hyperlink_id() == 0 {
 		self.write_hyperlink(0)
 	}
@@ -273,6 +496,6 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 // The line with ANSI escape codes for its formatting, but not hyperlinks
 func (self Line) AsANSI() string {
 	var s ANSIState
-	s.WriteLine(self, 0, uint(len(self.Cells)), 0)
+	s.WriteLine(self, 0, uint(len(self.Cells)), 0, true)
 	return string(s.Output)
 }

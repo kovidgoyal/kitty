@@ -197,8 +197,10 @@ func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upp
 	}
 	var sb strings.Builder
 	need_newline := false
-	ansi := ANSIState{Hyperlinks: self.Hyperlinks}
+	var row int
+	ansi := ANSIState{Hyperlinks: self.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) { return self.range_row_cells(oo.start + row + dy) }}
 	for y := range int(oo.num_lines) {
+		row = y
 		if need_newline {
 			sb.WriteByte('\n')
 		}
@@ -209,13 +211,13 @@ func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upp
 			// see https://github.com/kovidgoyal/kitty/issues/2381
 			ansi.prev_style = CellStyle{}
 			ansi.Output = ansi.Output[:0]
-			ansi.WriteLine(line, 0, uint(len(line.Cells)), 0)
+			ansi.WriteLine(line, 0, uint(len(line.Cells)), 0, y > 0)
 			if len(ansi.Output) > 0 {
 				sb.WriteString("\x1b[m")
 			}
 			sb.WriteString(string(ansi.Output))
 		} else {
-			sb.WriteString(line.String())
+			sb.WriteString(string(self.unicode_in_range(nil, line, oo.start+y, 0, xlimit_for_line(line.Cells), false, y > 0)))
 		}
 		need_newline = line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() == 0
 	}

@@ -196,7 +196,7 @@ func (self *Screen) nuke_multiline_chars_torn_by_scroll(top, bottom uint, up, hi
 // Remove the multiline chars crossing the boundaries of an erase of lines [a, b)
 func (self *Screen) nuke_multiline_chars_split_by_erase(how, a, b uint) {
 	for _, top := range []bool{true, false} {
-		if (top && how == 3) || (!top && how == 1) {
+		if (top && how == 3) || (!top && how != 1) {
 			continue
 		}
 		y := a
@@ -481,7 +481,7 @@ func (self *Screen) HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte
 			} else {
 				lc = lc[:0]
 			}
-		case w < 0:
+		case w == -1:
 			lc = lc[:0]
 		default:
 			lc = append(lc[:0], ch)
@@ -490,4 +490,37 @@ func (self *Screen) HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte
 	if len(lc) > 0 {
 		self.handle_variable_width_multicell_command(mcd, lc)
 	}
+}
+
+// Whether a cursor at (x, y) in the screen is large, covering rows by columns
+// cells of a multicell char. It is large in the top left cell of the part of
+// the char present, which covers only the cells present, as a char can be cut
+// off at the edges of the screen or drawn partially.
+func (self *Screen) LargeCursorExtent(x, y uint) (rows, columns uint, ok bool) {
+	if x >= self.columns || y >= self.lines {
+		return 0, 0, false
+	}
+	cells := self.linebuf.Line(y).Cells
+	c := &cells[x]
+	if c.W2.Is_multicell() == 0 {
+		return 0, 0, false
+	}
+	start, limit := multicell_char_columns(cells, x)
+	if start != x {
+		return 0, 0, false
+	}
+	if c.W2.Y() != 0 {
+		// whether the char continues from the row above, rather than that row being the top row of the part of it present
+		if above := self.scrollback_row_cells(int(y) - 1); above != nil && above[x].continues_multicell_char(c, c.W2.Y()-1) {
+			return 0, 0, false
+		}
+	}
+	// Only the rows that actually continue the char are counted, as the char can be cut off at the bottom of the screen
+	rows = 1
+	for ; uint(c.W2.Y())+rows < uint(c.W1.Scale()); rows++ {
+		if y+rows >= self.lines || !self.linebuf.Line(y + rows).Cells[x].continues_multicell_char(c, uint8(uint(c.W2.Y())+rows)) {
+			break
+		}
+	}
+	return rows, limit - x, true
 }

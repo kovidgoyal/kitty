@@ -150,7 +150,7 @@ func (self *HistoryBuf) Push(line Line) error {
 	self.num_pushed++
 	if self.count == self.ynum {
 		if self.pagerhist != nil {
-			self.pagerhist.push(self.line_at(self.start_of_data))
+			self.pagerhist.push(self.line_at(self.start_of_data), self.neighbour_row_of_oldest_line)
 		}
 		self.start_of_data = (self.start_of_data + 1) % self.ynum
 	} else {
@@ -221,6 +221,10 @@ func (self *HistoryBuf) DeleteNewestLines(count uint) {
 	if count == 0 {
 		return
 	}
+	// With no lines left, the last line of the pager history no longer adjoins the lines added after
+	if count >= self.count && self.pagerhist != nil {
+		self.pagerhist.forget_last_line()
+	}
 	self.num_pushed -= uint64(count)
 	// the oldest of the lines being deleted
 	cells := self.cells_at((self.start_of_data + self.count - count) % self.ynum)
@@ -249,6 +253,10 @@ func (self *HistoryBuf) DeleteLines(num_newer, count uint) {
 	}
 	count = min(count, self.count-num_newer)
 	oldest_deleted := num_newer + count - 1
+	// The last line of the pager history no longer adjoins the oldest line when it is deleted
+	if oldest_deleted+1 >= self.count && self.pagerhist != nil {
+		self.pagerhist.forget_last_line()
+	}
 	// Remove the parts of multicell chars that are cut by the deletion: those
 	// that start above the deleted lines and extend into them...
 	for x := uint(0); x < self.xnum; x++ {
@@ -289,4 +297,27 @@ func (self *HistoryBuf) DeleteLines(num_newer, count uint) {
 	self.count -= count
 	// Lines older than the deleted ones keep their absolute line numbers
 	self.num_pushed -= uint64(count)
+}
+
+// The cells of the row dy rows below, if dy is positive, otherwise above, the oldest line, as for ANSIState.NeighbourRow.
+// The rows below the newest line are not known. The row above the oldest line is not remembered, so is not a line.
+func (self *HistoryBuf) neighbour_row_of_oldest_line(dy int) ([]Cell, bool) {
+	// line numbers count from the newest line, so the rows below have smaller ones
+	lnum := int(self.count) - 1 - dy
+	if lnum < 0 {
+		return nil, false
+	}
+	return self.row_cells(uint(lnum)), true
+}
+
+// The cells of the line with line number lnum, counting from the newest. The row above the oldest line is the last
+// line written to the pager history, if there is one. Otherwise there is no such line and nil is returned.
+func (self *HistoryBuf) row_cells(lnum uint) []Cell {
+	if lnum < self.count {
+		return self.Line(lnum).Cells
+	}
+	if ph := self.pagerhist; lnum == self.count && ph != nil && uint(len(ph.last_line)) == self.xnum {
+		return ph.last_line
+	}
+	return nil
 }
