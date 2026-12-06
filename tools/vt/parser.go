@@ -152,6 +152,9 @@ type Parser struct {
 	// across calls to Parse()
 	pending []byte
 	one     [1]rune
+	// The decoded payload of a graphics command
+	base64_buf []byte
+
 	// The number of escape codes that were complete but not dispatched
 	// because the dispatch of that kind of code is not implemented
 	undispatched int
@@ -341,16 +344,11 @@ func (self *Parser) dispatch_string(s vte_state, code []byte) {
 			self.errorf("Unrecognized SOS code: 0x%x", code[0])
 		}
 	case state_apc:
-		if len(code) >= 2 {
-			switch code[0] {
-			case 'G', '2':
-				self.undispatched++
-			default:
-				self.errorf("Unrecognized APC code: 0x%x", code[0])
-			}
-		}
+		self.dispatch_apc(code)
 	case state_osc:
 		self.dispatch_osc(code, false)
+	case state_dcs:
+		self.dispatch_dcs(code)
 	default:
 		self.undispatched++
 	}

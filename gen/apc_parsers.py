@@ -444,13 +444,13 @@ def generate_go(
     command_class: str,
     initial_key: str = 'a',
     payload_allowed: bool = True,
+    payload_is_base64: bool = False,
     start_parsing_at: int = 1,
     field_sep: str = ',',
     post_init: str = '',
     ignore_unknown_keys: bool = False,
 ) -> str:
-    # The Go version of generate(), for commands whose payload is not base64
-    # encoded. The result is formatted by gofmt.
+    # The Go version of generate(), the result is formatted by gofmt
     fields, key_cases, flag_cases, int_cases, uint_cases = [], [], [], [], []
     for ch, (attr, atype) in keymap.items():
         field = attr.capitalize()
@@ -481,6 +481,7 @@ def generate_go(
             }}"""
     else:
         unknown_key = f'self.errorf("Malformed {command_class} control block, invalid key character: 0x%x", key); return'
+    payload_value = 'self.decode_base64_payload(buf[pos:])' if payload_is_base64 else 'buf[pos:]'
     ans = GO_TEMPLATE
     for k, v in {
         'CLASS': command_class,
@@ -499,7 +500,7 @@ def generate_go(
         'PAYLOAD_AFTER_VALUE': "case ';': state = payload_state" if payload_allowed else '',
         'PAYLOAD_ARG': ', payload' if payload_allowed else '',
         'PAYLOAD_DECL': 'var payload []byte' if payload_allowed else '',
-        'PAYLOAD_CASE': 'case payload_state: payload = buf[pos:]; pos = len(buf)' if payload_allowed else '',
+        'PAYLOAD_CASE': f'case payload_state: payload = {payload_value}; pos = len(buf)' if payload_allowed else '',
         'SKIP_CASE': skip_case,
     }.items():
         ans = ans.replace(f'@{k}@', v)
@@ -579,6 +580,7 @@ def parsers(go_only: bool = False) -> None:
     text = generate('parse_graphics_code', 'screen_handle_graphics_command', 'graphics_command', keymap, 'GraphicsCommand')
     if not go_only:
         write_header(text, 'kitty/parse-graphics-command.h')
+    go_text.append(generate_go('parse_graphics_code', 'HandleGraphicsCommand', keymap, 'GraphicsCommand', payload_is_base64=True))
 
     keymap = {
         'w': ('width', 'uint'),
