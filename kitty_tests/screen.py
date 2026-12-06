@@ -1483,6 +1483,8 @@ class TestScreen(BaseTest):
         osc21(background='#ff0000', **{'1': '#00ff00'})
         theme(light)
         check(red, black, green, Color(12, 12, 12))
+        # the configured background ignores the background set by the program
+        self.ae(cp.configured_default_bg, white)
         # and are reset to the new configured colors
         parse_bytes(s, b'\x1b]21;background;1\a')
         check(white, black, Color(11, 11, 11), Color(12, 12, 12))
@@ -1509,6 +1511,7 @@ class TestScreen(BaseTest):
         check(blue, white, Color(1, 1, 1), red)
         osc21(background='#00ff00', **{'2': '#00ff00'})
         check(green, white, Color(1, 1, 1), green)
+        self.ae(cp.configured_default_bg, blue)
         parse_bytes(s, b'\x1b]21;background;2\a')
         check(blue, white, Color(1, 1, 1), red)
         osc21(background='#00ff00', **{'2': '#00ff00'})

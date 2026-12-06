@@ -1076,9 +1076,17 @@ CGETSET(highlight_bg, true)
 CGETSET(visual_bell_color, true)
 #undef CGETSET
 
+// The background color ignoring any color set by the program running in the window
+static PyObject *
+configured_default_bg_get(ColorProfile *self, void UNUSED *closure) {
+    const color_type c = colorprofile_to_color(self, self->configured.default_bg, self->configured.default_bg).rgb;
+    return (PyObject *)alloc_color((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff, 0);
+}
+
 static PyGetSetDef cp_getsetters[] = {
     GETSET(default_fg) GETSET(default_bg) GETSET(cursor_color) GETSET(cursor_text_color) GETSET(highlight_fg) GETSET(highlight_bg)
-        GETSET(visual_bell_color){NULL} /* Sentinel */
+        GETSET(visual_bell_color){"configured_default_bg", (getter)configured_default_bg_get, NULL, "configured_default_bg", NULL},
+    {NULL} /* Sentinel */
 };
 
 

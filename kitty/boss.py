@@ -4038,7 +4038,7 @@ class Boss:
                 # background color, so it wont change because of a config
                 # reload, but the application might still want to be notified
                 # that the user's color scheme preference has changed.
-                w.report_color_scheme_preference_if_wanted()
+                w.report_color_scheme_preference_if_wanted(configured=True)
             w.refresh(reload_all_gpu_data=True)
         load_shader_programs.recompile_if_needed()
         self.monitor_desktop_session_if_needed()

@@ -2059,12 +2059,16 @@ class Window:
             self.report_color_scheme_preference_if_wanted()
         self.call_watchers(self.watchers.on_color_scheme_preference_change, {'is_dark': self.is_dark, 'via_escape_code': via_escape_code})
 
-    def report_color_scheme_preference_if_wanted(self) -> None:
+    def report_color_scheme_preference_if_wanted(self, configured: bool = False) -> None:
         if self.screen.color_preference_notification:
-            self.report_color_scheme_preference()
+            self.report_color_scheme_preference(configured)
 
-    def report_color_scheme_preference(self) -> None:
-        n = 1 if self.is_dark else 2
+    def report_color_scheme_preference(self, configured: bool = False) -> None:
+        # When configured is True, report the color scheme of the configured
+        # background, ignoring any background set by the program running in the
+        # window, as that is what the program will get if it stops setting it.
+        is_dark = self.screen.color_profile.configured_default_bg.is_dark if configured else self.is_dark
+        n = 1 if is_dark else 2
         self.screen.send_escape_code_to_child(ESC_CSI, f'?997;{n}n')
 
     def set_color_table_color(self, code: int, bvalue: memoryview | None = None) -> None:
