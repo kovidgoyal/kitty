@@ -2048,7 +2048,7 @@ def create_linux_bundle_gunk(ddir: str, args: Options) -> None:
         shutil.copy2(f'logo/kitty.{ext}', icdir)
     deskdir = os.path.join(ddir, 'share', 'applications')
     safe_makedirs(deskdir)
-    with open(os.path.join(deskdir, 'kitty.desktop'), 'w') as f:
+    with open(os.path.join(deskdir, 'kitty.desktop'), 'w', encoding='utf-8') as f:
         f.write(
             """\
 [Desktop Entry]
@@ -2056,7 +2056,9 @@ Version=1.0
 Type=Application
 Name=kitty
 GenericName=Terminal emulator
+GenericName[ru]=Эмулятор терминала
 Comment=Fast, feature-rich, GPU based terminal
+Comment[ru]=Быстрый многофункциональный терминал с отрисовкой на GPU
 TryExec=kitty
 StartupNotify=true
 Exec=kitty
@@ -2069,15 +2071,18 @@ X-TerminalArgDir=--working-directory
 X-TerminalArgHold=--hold
 """
         )
-    with open(os.path.join(deskdir, 'kitty-open.desktop'), 'w') as f:
+    with open(os.path.join(deskdir, 'kitty-open.desktop'), 'w', encoding='utf-8') as f:
         f.write(
             """\
 [Desktop Entry]
 Version=1.0
 Type=Application
 Name=kitty URL Launcher
+Name[ru]=Открытие ссылок в kitty
 GenericName=Terminal emulator
+GenericName[ru]=Эмулятор терминала
 Comment=Open URLs with kitty
+Comment[ru]=Открывать ссылки в kitty
 StartupNotify=true
 TryExec=kitty
 Exec=kitty +open %U
