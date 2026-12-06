@@ -4,6 +4,7 @@ package vt
 
 import (
 	"fmt"
+	"math"
 )
 
 var _ = fmt.Print
@@ -189,7 +190,16 @@ type Handler interface {
 	ProgramStatusReport(data []byte)
 	// OSC 5524
 	ActivationTokenRequest(data []byte)
+	// OSC 66, the payload is the text
+	HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte)
+	// OSC 72
+	HandleDnDCommand(cmd *DnDCommand, payload []byte)
+	// OSC 2254
+	HandleSmoothScrollCommand(cmd *SmoothScrollCommand)
 }
+
+// The position of a SmoothScrollCommand when it is not specified
+const SmoothScrollNoPosition = math.MinInt32
 
 // The rectangle of the parameters of CSI $ r
 type Region struct {
@@ -213,73 +223,76 @@ func (NoopHandler) Align()                                     {}
 func (NoopHandler) Reset()                                     {}
 func (NoopHandler) DesignateCharset(which uint8, charset byte) {}
 
-func (NoopHandler) InsertCharacters(n uint)                                {}
-func (NoopHandler) RepeatCharacter(n uint)                                 {}
-func (NoopHandler) CursorUp(n uint)                                        {}
-func (NoopHandler) CursorDown(n uint)                                      {}
-func (NoopHandler) CursorForward(n uint)                                   {}
-func (NoopHandler) CursorBack(n uint)                                      {}
-func (NoopHandler) CursorNextLine(n uint)                                  {}
-func (NoopHandler) CursorPrevLine(n uint)                                  {}
-func (NoopHandler) CursorToColumn(n uint)                                  {}
-func (NoopHandler) CursorToLine(n uint)                                    {}
-func (NoopHandler) BackTab(n uint)                                         {}
-func (NoopHandler) TabN(n uint)                                            {}
-func (NoopHandler) CursorPosition(y uint, x uint)                          {}
-func (NoopHandler) EraseInDisplay(how uint, private bool)                  {}
-func (NoopHandler) EraseInLine(how uint, private bool)                     {}
-func (NoopHandler) InsertLines(n uint)                                     {}
-func (NoopHandler) DeleteLines(n uint)                                     {}
-func (NoopHandler) DeleteCharacters(n uint)                                {}
-func (NoopHandler) EraseCharacters(n uint)                                 {}
-func (NoopHandler) PushColors(n uint)                                      {}
-func (NoopHandler) PopColors(n uint)                                       {}
-func (NoopHandler) ReportColorStack()                                      {}
-func (NoopHandler) ReportDeviceAttributes(which uint, start_modifier byte) {}
-func (NoopHandler) ClearTabStop(how uint)                                  {}
-func (NoopHandler) ResetTabStops()                                         {}
-func (NoopHandler) ReportDeviceStatus(which uint, private bool)            {}
-func (NoopHandler) SetMode(mode uint, private bool)                        {}
-func (NoopHandler) ResetMode(mode uint, private bool)                      {}
-func (NoopHandler) SaveMode(mode uint, private bool)                       {}
-func (NoopHandler) RestoreMode(mode uint, private bool)                    {}
-func (NoopHandler) SaveModes()                                             {}
-func (NoopHandler) RestoreModes()                                          {}
-func (NoopHandler) ReportSize(which uint, unused uint)                     {}
-func (NoopHandler) ManipulateTitleStack(op uint, which uint)               {}
-func (NoopHandler) ReportKeyEncodingFlags()                                {}
-func (NoopHandler) SetKeyEncodingFlags(flags uint, how uint)               {}
-func (NoopHandler) PushKeyEncodingFlags(flags uint)                        {}
-func (NoopHandler) PopKeyEncodingFlags(count uint)                         {}
-func (NoopHandler) SetMargins(top uint, bottom uint)                       {}
-func (NoopHandler) DECSACE(n uint)                                         {}
-func (NoopHandler) SetBidiDirection(direction uint, flags uint)            {}
-func (NoopHandler) SetCursorShape(shape uint, end_modifier byte)           {}
-func (NoopHandler) XTVersion(n uint)                                       {}
-func (NoopHandler) Scroll(n uint)                                          {}
-func (NoopHandler) ReverseScroll(n uint)                                   {}
-func (NoopHandler) ReverseScrollAndFillFromScrollback(n uint)              {}
-func (NoopHandler) ReportModeStatus(mode uint, private bool)               {}
-func (NoopHandler) SoftReset()                                             {}
-func (NoopHandler) ModifyOtherKeys(level uint, flags uint)                 {}
-func (NoopHandler) SelectGraphicRendition(params []int32, is_group bool)   {}
-func (NoopHandler) DECCARA(region Region, params []int32, is_group bool)   {}
-func (NoopHandler) MultiCursor(first int32, params []int32)                {}
-func (NoopHandler) SetTitle(title []byte)                                  {}
-func (NoopHandler) SetIcon(icon []byte)                                    {}
-func (NoopHandler) SetColorTableColor(code uint, data []byte)              {}
-func (NoopHandler) ProcessCwdNotification(code uint, data []byte)          {}
-func (NoopHandler) SetActiveHyperlink(id []byte, url []byte)               {}
-func (NoopHandler) DesktopNotify(code uint, data []byte)                   {}
-func (NoopHandler) SetDynamicColor(code uint, data []byte)                 {}
-func (NoopHandler) ColorControl(code uint, data []byte)                    {}
-func (NoopHandler) ClipboardControl(code int, data []byte)                 {}
-func (NoopHandler) ShellPromptMarking(data []byte)                         {}
-func (NoopHandler) FileTransmission(data []byte)                           {}
-func (NoopHandler) PushDynamicColors()                                     {}
-func (NoopHandler) PopDynamicColors()                                      {}
-func (NoopHandler) OscContext(data []byte)                                 {}
-func (NoopHandler) ProgramStatusReport(data []byte)                        {}
-func (NoopHandler) ActivationTokenRequest(data []byte)                     {}
+func (NoopHandler) InsertCharacters(n uint)                                      {}
+func (NoopHandler) RepeatCharacter(n uint)                                       {}
+func (NoopHandler) CursorUp(n uint)                                              {}
+func (NoopHandler) CursorDown(n uint)                                            {}
+func (NoopHandler) CursorForward(n uint)                                         {}
+func (NoopHandler) CursorBack(n uint)                                            {}
+func (NoopHandler) CursorNextLine(n uint)                                        {}
+func (NoopHandler) CursorPrevLine(n uint)                                        {}
+func (NoopHandler) CursorToColumn(n uint)                                        {}
+func (NoopHandler) CursorToLine(n uint)                                          {}
+func (NoopHandler) BackTab(n uint)                                               {}
+func (NoopHandler) TabN(n uint)                                                  {}
+func (NoopHandler) CursorPosition(y uint, x uint)                                {}
+func (NoopHandler) EraseInDisplay(how uint, private bool)                        {}
+func (NoopHandler) EraseInLine(how uint, private bool)                           {}
+func (NoopHandler) InsertLines(n uint)                                           {}
+func (NoopHandler) DeleteLines(n uint)                                           {}
+func (NoopHandler) DeleteCharacters(n uint)                                      {}
+func (NoopHandler) EraseCharacters(n uint)                                       {}
+func (NoopHandler) PushColors(n uint)                                            {}
+func (NoopHandler) PopColors(n uint)                                             {}
+func (NoopHandler) ReportColorStack()                                            {}
+func (NoopHandler) ReportDeviceAttributes(which uint, start_modifier byte)       {}
+func (NoopHandler) ClearTabStop(how uint)                                        {}
+func (NoopHandler) ResetTabStops()                                               {}
+func (NoopHandler) ReportDeviceStatus(which uint, private bool)                  {}
+func (NoopHandler) SetMode(mode uint, private bool)                              {}
+func (NoopHandler) ResetMode(mode uint, private bool)                            {}
+func (NoopHandler) SaveMode(mode uint, private bool)                             {}
+func (NoopHandler) RestoreMode(mode uint, private bool)                          {}
+func (NoopHandler) SaveModes()                                                   {}
+func (NoopHandler) RestoreModes()                                                {}
+func (NoopHandler) ReportSize(which uint, unused uint)                           {}
+func (NoopHandler) ManipulateTitleStack(op uint, which uint)                     {}
+func (NoopHandler) ReportKeyEncodingFlags()                                      {}
+func (NoopHandler) SetKeyEncodingFlags(flags uint, how uint)                     {}
+func (NoopHandler) PushKeyEncodingFlags(flags uint)                              {}
+func (NoopHandler) PopKeyEncodingFlags(count uint)                               {}
+func (NoopHandler) SetMargins(top uint, bottom uint)                             {}
+func (NoopHandler) DECSACE(n uint)                                               {}
+func (NoopHandler) SetBidiDirection(direction uint, flags uint)                  {}
+func (NoopHandler) SetCursorShape(shape uint, end_modifier byte)                 {}
+func (NoopHandler) XTVersion(n uint)                                             {}
+func (NoopHandler) Scroll(n uint)                                                {}
+func (NoopHandler) ReverseScroll(n uint)                                         {}
+func (NoopHandler) ReverseScrollAndFillFromScrollback(n uint)                    {}
+func (NoopHandler) ReportModeStatus(mode uint, private bool)                     {}
+func (NoopHandler) SoftReset()                                                   {}
+func (NoopHandler) ModifyOtherKeys(level uint, flags uint)                       {}
+func (NoopHandler) SelectGraphicRendition(params []int32, is_group bool)         {}
+func (NoopHandler) DECCARA(region Region, params []int32, is_group bool)         {}
+func (NoopHandler) MultiCursor(first int32, params []int32)                      {}
+func (NoopHandler) SetTitle(title []byte)                                        {}
+func (NoopHandler) SetIcon(icon []byte)                                          {}
+func (NoopHandler) SetColorTableColor(code uint, data []byte)                    {}
+func (NoopHandler) ProcessCwdNotification(code uint, data []byte)                {}
+func (NoopHandler) SetActiveHyperlink(id []byte, url []byte)                     {}
+func (NoopHandler) DesktopNotify(code uint, data []byte)                         {}
+func (NoopHandler) SetDynamicColor(code uint, data []byte)                       {}
+func (NoopHandler) ColorControl(code uint, data []byte)                          {}
+func (NoopHandler) ClipboardControl(code int, data []byte)                       {}
+func (NoopHandler) ShellPromptMarking(data []byte)                               {}
+func (NoopHandler) FileTransmission(data []byte)                                 {}
+func (NoopHandler) PushDynamicColors()                                           {}
+func (NoopHandler) PopDynamicColors()                                            {}
+func (NoopHandler) OscContext(data []byte)                                       {}
+func (NoopHandler) ProgramStatusReport(data []byte)                              {}
+func (NoopHandler) ActivationTokenRequest(data []byte)                           {}
+func (NoopHandler) HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte) {}
+func (NoopHandler) HandleDnDCommand(cmd *DnDCommand, payload []byte)             {}
+func (NoopHandler) HandleSmoothScrollCommand(cmd *SmoothScrollCommand)           {}
 
 var _ Handler = NoopHandler{}
