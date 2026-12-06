@@ -39,7 +39,9 @@ func parse_osc_8(data []byte) (id, url []byte, ok bool) {
 	if boundary+1 < len(data) {
 		url = data[boundary+1:]
 	}
-	for _, token := range bytes.Split(data[:boundary], []byte{':'}) {
+	for params := data[:boundary]; len(params) > 0; {
+		var token []byte
+		token, params, _ = bytes.Cut(params, []byte{':'})
 		if len(token) > 3 && token[0] == 'i' && token[1] == 'd' && token[2] == '=' {
 			id = token[3:]
 			break
