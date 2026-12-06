@@ -1062,7 +1062,7 @@ static void
 _parse_multi_cursors(PS *self, ParsedCSI *csi) {
     switch (csi->num_params) {
         case 0:
-            REPORT_COMMAND("screen_multi_cursor");
+            REPORT_PARAMS_WITH_FIRST("screen_multi_cursor", 0, NULL, 0);
             screen_multi_cursor(self->screen, 0, NULL, 0);
             break;
         case 1:

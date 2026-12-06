@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -326,12 +325,19 @@ func join_params(params []int32, sep string) string {
 	return strings.Join(parts, sep)
 }
 
+func sgr_separator(is_group bool) string {
+	if is_group {
+		return ":"
+	}
+	return ";"
+}
+
 func (r *recorder) SelectGraphicRendition(params []int32, is_group bool) {
-	r.add("select_graphic_rendition", join_params(params, map[bool]string{true: ":", false: ";"}[is_group]))
+	r.add("select_graphic_rendition", join_params(params, sgr_separator(is_group)))
 }
 
 func (r *recorder) DECCARA(region Region, params []int32, is_group bool) {
-	r.add("deccara", fmt.Sprintf("%d;%d;%d;%d;", region.Top, region.Left, region.Bottom, region.Right)+join_params(params, map[bool]string{true: ":", false: ";"}[is_group]))
+	r.add("deccara", fmt.Sprintf("%d;%d;%d;%d;", region.Top, region.Left, region.Bottom, region.Right)+join_params(params, sgr_separator(is_group)))
 }
 
 func (r *recorder) MultiCursor(first int32, params []int32) {
@@ -352,19 +358,18 @@ var supported_events = []string{
 	"screen_insert_lines", "screen_delete_lines", "screen_delete_characters", "screen_push_colors", "screen_erase_characters",
 	"screen_clear_tab_stop", "screen_scroll", "select_graphic_rendition", "deccara", "screen_set_mode", "screen_reset_mode",
 	"screen_save_mode", "screen_restore_mode", "screen_save_modes", "screen_restore_modes", "screen_set_margins", "screen_reverse_scroll", "screen_reverse_scroll_and_fill_from_scrollback",
+	"screen_modify_other_keys", "screen_pop_colors", "screen_report_color_stack", "screen_reset_tab_stops", "report_device_attributes",
+	"report_device_status", "screen_report_size", "screen_manipulate_title_stack", "screen_report_key_encoding_flags",
+	"screen_set_key_encoding_flags", "screen_push_key_encoding_flags", "screen_pop_key_encoding_flags", "screen_decsace",
+	"screen_set_bidi_direction", "screen_set_cursor", "screen_multi_cursor", "screen_xtversion", "report_mode_status", "screen_soft_reset",
 }
 
 // The messages of the errors the parser reports so far
 var supported_error_prefixes = []string{
 	"Unknown char after ESC", "Ignoring attempt to", "Unhandled Esc", "Unhandled ESC SP", "Unknown charset",
 	"Unhandled charset related escape code", "Invalid character in CSI", "CSI escape code has too many parameters",
-	"CSI escape too long", "SGR escape code", "Unknown CSI s sequence", "Unknown CSI r sequence", "Unrecognized APC code", "Unrecognized PM code", "Unrecognized SOS code",
+	"CSI escape too long", "CSI code", "SGR escape code", "Unknown CSI", "DECSTR escape code", "Escape codes to resize", "Unrecognized APC code", "Unrecognized PM code", "Unrecognized SOS code",
 }
-
-// The final chars of the CSI codes that are dispatched so far
-const supported_csi_codes = "@bABeCaDEFG`dZIHfJKLMPXgSThlsrm"
-
-var csi_code_error = regexp.MustCompile(`^CSI code (\S+) `)
 
 func has_unsupported_event(t testing.TB, events any) bool {
 	for _, e := range as_list(t, "events", events) {
@@ -378,9 +383,6 @@ func has_unsupported_event(t testing.TB, events any) bool {
 		}
 		if name == "error" {
 			msg := l[1].(string)
-			if m := csi_code_error.FindStringSubmatch(msg); m != nil && !strings.Contains(supported_csi_codes, m[1]) {
-				return true
-			}
 			if !slices.ContainsFunc(supported_error_prefixes, func(prefix string) bool { return strings.HasPrefix(msg, prefix) }) {
 				return true
 			}
