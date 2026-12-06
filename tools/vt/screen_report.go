@@ -24,3 +24,24 @@ func (self *Screen) ReportSize(which uint, modifier uint) {
 	}
 	self.write_csi(fmt.Sprintf("%d;%d;%dt", code, height, width))
 }
+
+// ESC # 8, DECALN
+func (self *Screen) Align() {
+	self.CursorPosition(1, 1)
+	self.margin_top, self.margin_bottom = 0, self.lines-1
+	for y := uint(0); y < self.lines; y++ {
+		self.linebuf.Line(y).ClearText(0, self.columns, 'E')
+		self.linebuf.MarkLineDirty(y)
+	}
+}
+
+// OSC 30001 and OSC 30101
+func (self *Screen) PushDynamicColors() { self.PushColors(0) }
+func (self *Screen) PopDynamicColors()  { self.PopColors(0) }
+
+// CSI SP S, in the part of the screen that is not left to the host to render
+func (self *Screen) SetBidiDirection(direction uint, flags uint) {
+	if direction <= 2 {
+		self.bidi_rtl = direction == 2
+	}
+}

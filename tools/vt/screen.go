@@ -63,6 +63,7 @@ type Screen struct {
 	ForceLTR bool
 	// Whether a pending update is in progress, see pause_rendering()
 	RenderingPaused bool
+	bidi_rtl        bool
 	// The size of a cell in pixels, for reporting the size of the screen
 	CellWidth, CellHeight uint
 	last_visited_prompt   last_visited_prompt_state
