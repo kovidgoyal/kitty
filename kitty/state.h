@@ -671,7 +671,7 @@ typedef struct OSWindow {
     } indirect_output;
     gpu_texture_t persist_texture_id;
     gpu_render_target_t persist_fbo_id;
-    uint32_t persist_texture_generation;
+    int persist_texture_width, persist_texture_height;
     unsigned int active_tab, num_tabs, capacity, last_active_tab, last_num_tabs, last_active_window_id;
     bool focused_at_last_render, needs_render, needs_layers;
     unsigned keep_rendering_till_swap;
