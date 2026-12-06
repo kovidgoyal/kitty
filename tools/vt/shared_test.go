@@ -516,59 +516,6 @@ func (r *recorder) HandleKittyDCS(kind KittyDCSKind, data []byte) {
 
 var _ Handler = (*recorder)(nil)
 
-// The events the parser dispatches so far
-var supported_events = []string{
-	"error", "screen_bell", "screen_backspace", "screen_tab", "screen_change_charset", "screen_linefeed", "screen_carriage_return",
-	"screen_index", "screen_nel", "screen_reverse_index", "screen_set_tab_stop", "screen_save_cursor", "screen_restore_cursor",
-	"screen_normal_keypad_mode", "screen_alternate_keypad_mode", "screen_align", "screen_reset", "screen_designate_charset",
-	"screen_insert_characters", "screen_repeat_character", "screen_cursor_up2", "screen_cursor_down", "screen_cursor_forward",
-	"screen_cursor_back1", "screen_cursor_down1", "screen_cursor_up1", "screen_cursor_to_column", "screen_cursor_to_line",
-	"screen_backtab", "screen_tabn", "screen_cursor_position", "screen_erase_in_display", "screen_erase_in_line",
-	"screen_insert_lines", "screen_delete_lines", "screen_delete_characters", "screen_push_colors", "screen_erase_characters",
-	"screen_clear_tab_stop", "screen_scroll", "select_graphic_rendition", "deccara", "screen_set_mode", "screen_reset_mode",
-	"screen_save_mode", "screen_restore_mode", "screen_save_modes", "screen_restore_modes", "screen_set_margins", "screen_reverse_scroll", "screen_reverse_scroll_and_fill_from_scrollback",
-	"screen_modify_other_keys", "screen_pop_colors", "screen_report_color_stack", "screen_reset_tab_stops", "report_device_attributes",
-	"report_device_status", "screen_report_size", "screen_manipulate_title_stack", "screen_report_key_encoding_flags",
-	"screen_set_key_encoding_flags", "screen_push_key_encoding_flags", "screen_pop_key_encoding_flags", "screen_decsace",
-	"screen_set_bidi_direction", "screen_set_cursor", "screen_multi_cursor", "set_title", "set_icon", "set_color_table_color", "process_cwd_notification",
-	"set_active_hyperlink", "desktop_notify", "set_dynamic_color", "color_control", "clipboard_control", "shell_prompt_marking",
-	"file_transmission", "screen_push_dynamic_colors", "screen_pop_dynamic_colors", "osc_context", "program_status_report",
-	"activation_token_request", "screen_xtversion", "report_mode_status", "screen_soft_reset",
-	"multicell_command", "dnd_command", "smooth_scroll_command", "graphics_command", "glyph_command",
-	"screen_request_capabilities", "screen_start_pending_mode", "screen_stop_pending_mode",
-	"handle_remote_cmd", "handle_overlay_ready", "handle_kitten_result", "handle_remote_print", "handle_remote_echo",
-	"handle_remote_ssh", "handle_remote_askpass", "handle_remote_clone", "handle_remote_edit", "handle_remote_color_scheme",
-	"handle_restore_cursor_appearance",
-}
-
-// The messages of the errors the parser reports so far
-var supported_error_prefixes = []string{
-	"Unknown char after ESC", "Ignoring attempt to", "Unhandled Esc", "Unhandled ESC SP", "Unknown charset",
-	"Unhandled charset related escape code", "Invalid character in CSI", "CSI escape code has too many parameters",
-	"CSI escape too long", "CSI code", "SGR escape code", "Unknown CSI", "Unknown OSC escape code", "Unknown DCS escape code", "Ignoring OSC", "Ignoring malformed OSC 8",
-	"DECSTR escape code", "Escape codes to resize", "Unrecognized APC code", "Ignoring APC escape code", "Unrecognized PM code", "Unrecognized SOS code",
-}
-
-func has_unsupported_event(t testing.TB, events any) bool {
-	for _, e := range as_list(t, "events", events) {
-		l, is_list := e.([]any)
-		if !is_list {
-			continue
-		}
-		name := l[0].(string)
-		if !slices.Contains(supported_events, name) {
-			return true
-		}
-		if name == "error" {
-			msg := l[1].(string)
-			if !slices.ContainsFunc(supported_error_prefixes, func(prefix string) bool { return strings.HasPrefix(msg, prefix) }) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func as_json(t testing.TB, x any) string {
 	t.Helper()
 	b, err := json.Marshal(x)
@@ -591,10 +538,9 @@ func parse_in_chunks(p *Parser, data []byte, chunk_size int) {
 	}
 }
 
-type shared_stats struct{ checked, skipped, parsed int }
+type shared_stats struct{ checked, parsed int }
 
 // Run the steps of a test, checking the events of the steps that have them
-// unless they include the results of codes the parser does not dispatch yet
 func run_shared_test(t *testing.T, test shared_test, chunk_size int, stats *shared_stats) {
 	var p *Parser
 	var r *recorder
@@ -608,15 +554,10 @@ func run_shared_test(t *testing.T, test shared_test, chunk_size int, stats *shar
 			continue
 		}
 		r.take()
-		undispatched := p.undispatched
 		parse_in_chunks(p, unescape_bytes(t, input), chunk_size)
 		stats.parsed++
 		expected, has_events := step["events"]
 		if !has_events {
-			continue
-		}
-		if p.undispatched != undispatched && has_unsupported_event(t, expected) {
-			stats.skipped++
 			continue
 		}
 		stats.checked++
@@ -641,7 +582,7 @@ func TestSharedParserTests(t *testing.T) {
 			if stats.checked == 0 {
 				t.Fatal("No steps with events were checked")
 			}
-			t.Logf("Parsed the input of %d steps, checked the events of %d and skipped %d that have codes the parser does not dispatch yet", stats.parsed, stats.checked, stats.skipped)
+			t.Logf("Parsed the input of %d steps and checked the events of %d", stats.parsed, stats.checked)
 		})
 	}
 }
