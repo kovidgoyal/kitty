@@ -350,18 +350,19 @@ var supported_events = []string{
 	"screen_cursor_back1", "screen_cursor_down1", "screen_cursor_up1", "screen_cursor_to_column", "screen_cursor_to_line",
 	"screen_backtab", "screen_tabn", "screen_cursor_position", "screen_erase_in_display", "screen_erase_in_line",
 	"screen_insert_lines", "screen_delete_lines", "screen_delete_characters", "screen_push_colors", "screen_erase_characters",
-	"screen_clear_tab_stop", "screen_scroll", "screen_reverse_scroll", "screen_reverse_scroll_and_fill_from_scrollback",
+	"screen_clear_tab_stop", "screen_scroll", "select_graphic_rendition", "deccara", "screen_set_mode", "screen_reset_mode",
+	"screen_save_mode", "screen_restore_mode", "screen_save_modes", "screen_restore_modes", "screen_set_margins", "screen_reverse_scroll", "screen_reverse_scroll_and_fill_from_scrollback",
 }
 
 // The messages of the errors the parser reports so far
 var supported_error_prefixes = []string{
 	"Unknown char after ESC", "Ignoring attempt to", "Unhandled Esc", "Unhandled ESC SP", "Unknown charset",
 	"Unhandled charset related escape code", "Invalid character in CSI", "CSI escape code has too many parameters",
-	"CSI escape too long", "Unrecognized APC code", "Unrecognized PM code", "Unrecognized SOS code",
+	"CSI escape too long", "SGR escape code", "Unknown CSI s sequence", "Unknown CSI r sequence", "Unrecognized APC code", "Unrecognized PM code", "Unrecognized SOS code",
 }
 
 // The final chars of the CSI codes that are dispatched so far
-const supported_csi_codes = "@bABeCaDEFG`dZIHfJKLMPXgST"
+const supported_csi_codes = "@bABeCaDEFG`dZIHfJKLMPXgSThlsrm"
 
 var csi_code_error = regexp.MustCompile(`^CSI code (\S+) `)
 

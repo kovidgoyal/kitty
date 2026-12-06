@@ -65,6 +65,160 @@ func (self *Parser) no_modifiers(modifier, special byte, special_msg string) boo
 	return false
 }
 
+const decoration_fg_code = 58
+
+func (c *parsed_csi) is_sub(idx int) bool {
+	return c.is_sub_param[idx/64]&(1<<(idx%64)) != 0
+}
+
+// The rectangle of DECCARA from the first four parameters, returns how many it used
+func (c *parsed_csi) parse_region(r *Region) int {
+	n := min(c.num_params, 4)
+	switch n {
+	case 4:
+		r.Right = uint32(c.params[3])
+		fallthrough
+	case 3:
+		r.Bottom = uint32(c.params[2])
+		fallthrough
+	case 2:
+		r.Left = uint32(c.params[1])
+		fallthrough
+	case 1:
+		r.Top = uint32(c.params[0])
+	}
+	return int(n)
+}
+
+type sgr_state uint8
+
+const (
+	sgr_normal sgr_state = iota
+	sgr_sub_params
+	sgr_color
+	sgr_color1
+	sgr_color3
+)
+
+// SGR and DECCARA, the handler is called once for each SGR code, a color or an
+// attribute with sub-parameters being one code
+func (self *Parser) parse_sgr() {
+	c := &self.csi
+	var region Region
+	pos := 0
+	if c.trailer == 'r' {
+		if c.num_params == 0 {
+			for ; c.num_params < 5; c.num_params++ {
+				c.params[c.num_params] = 0
+			}
+		}
+		pos = c.parse_region(&region)
+	} else if c.num_params == 0 {
+		c.params[0] = 0
+		c.num_params++
+	}
+	state := sgr_normal
+	first_param, num_params, total := pos, 0, int(c.num_params)
+	send := func() {
+		if num_params > 0 {
+			params, is_group := c.params[first_param:first_param+num_params], state != sgr_normal
+			if c.trailer == 'r' {
+				self.h.DECCARA(region, params, is_group)
+			} else {
+				self.h.SelectGraphicRendition(params, is_group)
+			}
+			state = sgr_normal
+			first_param += num_params
+			num_params = 0
+		}
+	}
+	for ; pos < total; pos++ {
+		switch state {
+		case sgr_normal:
+			if c.is_sub(pos) {
+				if num_params == 0 || pos == 0 {
+					self.h.Error("SGR escape code has an unexpected sub-parameter ignoring the full code")
+					return
+				}
+				num_params--
+				send()
+				state = sgr_sub_params
+				first_param = pos - 1
+				num_params = 1
+			}
+			switch c.params[pos] {
+			case 38, 48, decoration_fg_code:
+				send()
+				state = sgr_color
+				first_param = pos
+				num_params = 1
+			default:
+				num_params++
+			}
+		case sgr_sub_params:
+			if c.is_sub(pos) {
+				num_params++
+			} else {
+				send()
+				pos--
+			}
+		case sgr_color:
+			switch c.params[pos] {
+			case 2:
+				state = sgr_color3
+				if c.is_sub(pos) {
+					state = sgr_sub_params
+				}
+				num_params++
+			case 5:
+				state = sgr_color1
+				if c.is_sub(pos) {
+					state = sgr_sub_params
+				}
+				num_params++
+			default:
+				self.errorf("SGR escape code has unknown color type: %d ignoring the full code", c.params[pos])
+				return
+			}
+		case sgr_color1:
+			num_params++
+			send()
+		case sgr_color3:
+			num_params++
+			if num_params >= 5 {
+				send()
+			}
+		}
+	}
+	send()
+}
+
+// SM, RM and the saving and restoring of modes, once for each mode
+func (self *Parser) handle_mode() {
+	c := &self.csi
+	private := c.primary == '?'
+	for _, v := range c.params[:c.num_params] {
+		if v < 0 {
+			continue
+		}
+		switch c.trailer {
+		case 'h':
+			self.h.SetMode(uint(v), private)
+		case 'l':
+			self.h.ResetMode(uint(v), private)
+		case 's':
+			self.h.SaveMode(uint(v), private)
+		case 'r':
+			self.h.RestoreMode(uint(v), private)
+		}
+	}
+}
+
+func (self *Parser) unknown_csi_with_modifiers() {
+	c := &self.csi
+	self.errorf("Unknown CSI %c sequence with start and end modifiers: '%c' '%c' and %d parameters", c.trailer, c.primary, c.secondary, c.num_params)
+}
+
 func (self *Parser) dispatch_csi() {
 	c := &self.csi
 	switch c.trailer {
@@ -171,6 +325,42 @@ func (self *Parser) dispatch_csi() {
 			if n, ok := self.one_param(1); ok {
 				self.h.ReverseScroll(n)
 			}
+		}
+	case 'h', 'l': // SM, RM
+		self.handle_mode()
+	case 's':
+		if c.primary == 0 && c.secondary == 0 && c.num_params == 0 {
+			self.h.SaveCursor()
+		} else if c.primary == '?' && c.secondary == 0 {
+			if c.num_params == 0 {
+				self.h.SaveModes()
+			} else {
+				self.handle_mode()
+			}
+		} else {
+			self.unknown_csi_with_modifiers()
+		}
+	case 'r':
+		if c.primary == 0 && c.secondary == 0 { // DECSTBM
+			if top, bottom, ok := self.two_params(0, 0); ok {
+				self.h.SetMargins(top, bottom)
+			}
+		} else if c.primary == '?' && c.secondary == 0 {
+			if c.num_params == 0 {
+				self.h.RestoreModes()
+			} else {
+				self.handle_mode()
+			}
+		} else if c.primary == 0 && c.secondary == '$' { // DECCARA
+			self.parse_sgr()
+		} else {
+			self.unknown_csi_with_modifiers()
+		}
+	case 'm':
+		if c.primary == 0 && c.secondary == 0 {
+			self.parse_sgr()
+		} else {
+			self.undispatched++
 		}
 	default:
 		self.undispatched++
