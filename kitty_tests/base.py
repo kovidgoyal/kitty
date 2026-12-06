@@ -526,7 +526,12 @@ class EventDump(list[str | list[object]]):
         if not a or a[0] == 'bytes':
             return
         event = str(a[0])
-        args = [command_fields(event, x) if isinstance(x, dict) else cnv(x) for x in a[1:]]
+        try:
+            args = [command_fields(event, x) if isinstance(x, dict) else cnv(x) for x in a[1:]]
+        except UnicodeDecodeError:
+            # events with strings that are not valid UTF-8 are not recorded,
+            # as the C parser fails to build the arguments of some of them
+            return
         if event == 'draw':
             text = str(args[0])
             if self and isinstance(self[-1], str):

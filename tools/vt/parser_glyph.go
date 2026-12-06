@@ -93,7 +93,8 @@ type GlyphCommand struct {
 	Reply  GlyphReplyLevel
 
 	// The vb, fit and align keys. PlacementValid is false if any of them has
-	// an invalid value, HasViewBox is true if the vb key is present.
+	// an invalid value, HasViewBox is true if the vb key is present. The viewBox
+	// is zero if the vb key is absent or invalid.
 	HasViewBox, PlacementValid bool
 	Placement                  GlyphPlacement
 
@@ -111,8 +112,9 @@ func is_digit(ch byte) bool { return '0' <= ch && ch <= '9' }
 
 // Parse a number as defined for SVG path data: an optional sign, then digits,
 // digits with a fraction or a fraction alone, then an optional exponent. A .
-// must be followed by a digit. Returns the number and the position after it.
-// It does not parse numbers that do not fit in a float32.
+// must be followed by a digit. Returns the number and the position after it,
+// or pos if there is no number. It does not parse numbers that do not fit in a
+// float32.
 func glyph_parse_number(buf []byte, pos int) (float32, int, bool) {
 	i := pos
 	negative := false
@@ -140,7 +142,7 @@ func glyph_parse_number(buf []byte, pos int) (float32, int, bool) {
 	if i < len(buf) && buf[i] == '.' {
 		// A . must be followed by a digit, so 1. is not a number
 		if i+1 >= len(buf) || !is_digit(buf[i+1]) {
-			return 0, 0, false
+			return 0, pos, false
 		}
 		for i++; i < len(buf) && is_digit(buf[i]); i++ {
 			has_frac_digits = true
@@ -154,7 +156,7 @@ func glyph_parse_number(buf []byte, pos int) (float32, int, bool) {
 		}
 	}
 	if !has_int_digits && !has_frac_digits {
-		return 0, 0, false
+		return 0, pos, false
 	}
 	// An exponent is only consumed if it has at least one digit
 	if i < len(buf) && (buf[i] == 'e' || buf[i] == 'E') {
@@ -192,7 +194,7 @@ func glyph_parse_number(buf []byte, pos int) (float32, int, bool) {
 		}
 	}
 	if math.IsInf(val, 0) || val > math.MaxFloat32 {
-		return 0, 0, false
+		return 0, pos, false
 	}
 	if negative {
 		val = -val
@@ -256,7 +258,15 @@ func parse_glyph_format(f []byte) GlyphPayloadFormat {
 	return GlyphFormatUnknown
 }
 
-func parse_viewbox(f []byte) (vb [4]float32, ok bool) {
+// Parse a viewBox, which is zero if it is invalid
+func parse_viewbox(f []byte) ([4]float32, bool) {
+	if vb, ok := parse_viewbox_values(f); ok {
+		return vb, true
+	}
+	return [4]float32{}, false
+}
+
+func parse_viewbox_values(f []byte) (vb [4]float32, ok bool) {
 	pos := 0
 	for n := range vb {
 		if n > 0 {

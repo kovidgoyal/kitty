@@ -136,9 +136,21 @@ func TestGlyphParseNumber(t *testing.T) {
 		{"1e18446744073709551617", 0, -1},
 		{"0." + zeros + "1e2000000", 0, -1},
 	} {
-		got, end, ok := glyph_parse_number([]byte(tc.input), 0)
-		if ok != (tc.end >= 0) || (ok && (got != tc.want || end != tc.end || math.Signbit(float64(got)) != math.Signbit(float64(tc.want)))) {
+		// parse after a prefix, the position is unchanged on failure
+		got, end, ok := glyph_parse_number([]byte(","+tc.input), 1)
+		end--
+		if ok != (tc.end >= 0) || (ok && (got != tc.want || end != tc.end || math.Signbit(float64(got)) != math.Signbit(float64(tc.want)))) || (!ok && end != 0) {
 			t.Errorf("Parsing %.30q: got %v, %d, %v expected %v, %d", tc.input, got, end, ok, tc.want, tc.end)
+		}
+	}
+}
+
+// An invalid viewBox is zero, even when some of its numbers were parsed
+func TestGlyphInvalidViewBoxIsZero(t *testing.T) {
+	for _, input := range []string{"25a1;r;vb=5,6,0,24;x", "25a1;r;vb=0,0,24,24;vb=5,6,7;x"} {
+		cmd, _, err := parse_glyph_command([]byte(input))
+		if err != nil || !cmd.HasViewBox || cmd.PlacementValid || cmd.Placement.ViewBox != [4]float32{} {
+			t.Errorf("Parsing %q: got %+v, %v", input, cmd, err)
 		}
 	}
 }
