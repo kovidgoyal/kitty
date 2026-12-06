@@ -157,7 +157,10 @@ func FuzzParserChunking(f *testing.F) {
 		if chunk_size == 0 {
 			return
 		}
+		// OSC 6 is reported once per process, but both parses must report it
+		reported_osc_6.Store(false)
 		whole := parse_to_events(input, 0)
+		reported_osc_6.Store(false)
 		chunked := parse_to_events(input, int(chunk_size))
 		if got, want := as_json(t, chunked), as_json(t, whole); got != want {
 			t.Fatalf("Parsing %q in chunks of %d\nexpected: %s\n     got: %s", input, chunk_size, want, got)
