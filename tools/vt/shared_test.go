@@ -436,6 +436,9 @@ func (r *recorder) add_command(name string, cmd any, payload []byte) {
 	}
 	// the Python EventDump leaves out the payload if it is a single NUL, as for the other fields
 	if len(payload) > 0 && string(payload) != "\x00" {
+		if !utf8.Valid(payload) {
+			return
+		}
 		fields["payload"] = string(payload)
 	}
 	r.add(name, fields)
@@ -443,6 +446,10 @@ func (r *recorder) add_command(name string, cmd any, payload []byte) {
 
 func (r *recorder) HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte) {
 	r.add_command("multicell_command", cmd, payload)
+}
+
+func (r *recorder) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) {
+	r.add_command("graphics_command", cmd, payload)
 }
 
 func (r *recorder) HandleDnDCommand(cmd *DnDCommand, payload []byte) {
@@ -454,7 +461,7 @@ func (r *recorder) HandleSmoothScrollCommand(cmd *SmoothScrollCommand) {
 }
 
 func (r *recorder) RequestCapabilities(kind byte, query []byte) {
-	r.add("screen_request_capabilities", int(kind), string(query))
+	r.add_if_utf8("screen_request_capabilities", int(kind), string(query))
 }
 func (r *recorder) StartPendingMode() { r.add("screen_start_pending_mode") }
 func (r *recorder) StopPendingMode()  { r.add("screen_stop_pending_mode") }
@@ -467,7 +474,7 @@ var kitty_dcs_events = map[string]string{
 }
 
 func (r *recorder) HandleKittyDCS(kind string, data []byte) {
-	r.add(kitty_dcs_events[kind], string(data))
+	r.add_if_utf8(kitty_dcs_events[kind], string(data))
 }
 
 var _ Handler = (*recorder)(nil)
@@ -490,7 +497,7 @@ var supported_events = []string{
 	"set_active_hyperlink", "desktop_notify", "set_dynamic_color", "color_control", "clipboard_control", "shell_prompt_marking",
 	"file_transmission", "screen_push_dynamic_colors", "screen_pop_dynamic_colors", "osc_context", "program_status_report",
 	"activation_token_request", "screen_xtversion", "report_mode_status", "screen_soft_reset",
-	"multicell_command", "dnd_command", "smooth_scroll_command",
+	"multicell_command", "dnd_command", "smooth_scroll_command", "graphics_command",
 	"screen_request_capabilities", "screen_start_pending_mode", "screen_stop_pending_mode",
 	"handle_remote_cmd", "handle_overlay_ready", "handle_kitten_result", "handle_remote_print", "handle_remote_echo",
 	"handle_remote_ssh", "handle_remote_askpass", "handle_remote_clone", "handle_remote_edit", "handle_remote_color_scheme",

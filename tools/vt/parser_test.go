@@ -3,6 +3,8 @@
 package vt
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"runtime"
 	"strings"
@@ -102,6 +104,34 @@ func TestOSC6ReportedOnce(t *testing.T) {
 	msg := "Ignoring OSC 6/106, used by XTerm to enable/disable special colors used for rendering bold/italic/underline"
 	expect_events(t, "OSC 6 and 106", "\x1b]6;x\x07\x1b]106;x\x07\x1b]6;x\x07", 0, []any{"error", msg})
 	expect_events(t, "OSC 106 in another Parser", "\x1b]106;x\x07", 0)
+}
+
+type payload_handler struct {
+	NoopHandler
+	payloads [][]byte
+}
+
+func (h *payload_handler) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) {
+	h.payloads = append(h.payloads, bytes.Clone(payload))
+}
+
+// Binary data of every length, with and without padding, split at every size
+func TestGraphicsPayload(t *testing.T) {
+	data := make([]byte, 5000)
+	for i := range data {
+		data[i] = byte(i * 7)
+	}
+	for _, n := range []int{0, 1, 2, 3, 4, 5, 6, 7, 100, 4999, 5000} {
+		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+			for _, chunk_size := range []int{0, 1, 3, 1000} {
+				h := &payload_handler{}
+				parse_in_chunks(NewParser(h), []byte("\x1b_Ga=t;"+enc.EncodeToString(data[:n])+"\x1b\\"), chunk_size)
+				if len(h.payloads) != 1 || !bytes.Equal(h.payloads[0], data[:n]) {
+					t.Fatalf("Payload of %d bytes with chunks of %d not as expected, got %d payloads", n, chunk_size, len(h.payloads))
+				}
+			}
+		}
+	}
 }
 
 // The text given to the decoder, which allocates for all of it, is bounded
