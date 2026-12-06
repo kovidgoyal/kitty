@@ -203,6 +203,8 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 			offset = int(args[1].(float64))
 		}
 		return s.ScrollToPrompt(num, offset)
+	case "erase_last_command":
+		return s.EraseLastCommand()
 	case "clear_scrollback":
 		s.ClearScrollback()
 	case "garbage_collect_hyperlink_pool":
@@ -315,7 +317,7 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 		}
 		for key := range step {
 			switch key {
-			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi":
+			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi", "cmd_output", "cmd_output_ansi":
 			default:
 				unsupported_feature("check " + key)
 			}
@@ -328,6 +330,18 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 		for y, text := range as_map(t, msg+" ansi", or_empty(step["ansi"])) {
 			if got := st.screen_line(int(parse_int(t, y))).AsANSI(); got != as_string(t, text) {
 				t.Errorf("%s ansi %s: expected %q got %q", msg, y, text, got)
+			}
+		}
+		for _, as_ansi := range []bool{false, true} {
+			key := "cmd_output"
+			if as_ansi {
+				key += "_ansi"
+			}
+			for which, text := range as_map(t, msg+" "+key, or_empty(step[key])) {
+				got, _, _ := st.s.CmdOutput(int(parse_int(t, which)), as_ansi)
+				if got != as_string(t, text) {
+					t.Errorf("%s %s %s: expected %q got %q", msg, key, which, text, got)
+				}
 			}
 		}
 		for y, want := range as_map(t, msg+" continued", or_empty(step["continued"])) {

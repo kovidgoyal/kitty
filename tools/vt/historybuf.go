@@ -190,3 +190,95 @@ func (self *HistoryBuf) String() string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+func (self *HistoryBuf) clear_multicell_cell(lnum, x uint) {
+	idx := self.index_of(lnum)
+	c := &self.cells_at(idx)[x]
+	c.SetChar(0)
+	c.W2.Set_is_multicell(0)
+	c.W2.Set_x(0)
+	c.W2.Set_y(0)
+	c.W2.Set_width(0)
+	c.W2.Set_natural_width(0)
+	c.W1.Set_scale(0)
+	self.attrs_at(idx).Set_has_dirty_text(1)
+}
+
+// Delete the count newest lines
+func (self *HistoryBuf) DeleteNewestLines(count uint) {
+	if count == 0 {
+		return
+	}
+	count = min(self.count, count)
+	if count == 0 {
+		return
+	}
+	self.num_pushed -= uint64(count)
+	// the oldest of the lines being deleted
+	cells := self.cells_at((self.start_of_data + self.count - count) % self.ynum)
+	self.count -= count
+	// now nuke multi cell chars that overlap onto the last line
+	for x := range cells {
+		c := cells[x]
+		if c.W2.Is_multicell() != 0 && c.W2.Y() > 0 {
+			// the rows above, stopping at the first that does not continue the char, as it may be partial or torn
+			for lnum := uint(0); lnum < uint(c.W2.Y()) && lnum < self.count; lnum++ {
+				if !self.cells_at(self.index_of(lnum))[x].continues_multicell_char(&c, c.W2.Y()-1-uint8(lnum)) {
+					break
+				}
+				self.clear_multicell_cell(lnum, uint(x))
+			}
+		}
+	}
+}
+
+// Delete count lines that have num_newer more recently added lines after
+// them, i.e. the lines with line numbers [num_newer, num_newer + count),
+// moving the num_newer lines up to take their place.
+func (self *HistoryBuf) DeleteLines(num_newer, count uint) {
+	if count == 0 || num_newer >= self.count {
+		return
+	}
+	count = min(count, self.count-num_newer)
+	oldest_deleted := num_newer + count - 1
+	// Remove the parts of multicell chars that are cut by the deletion: those
+	// that start above the deleted lines and extend into them...
+	for x := uint(0); x < self.xnum; x++ {
+		c := self.cells_at(self.index_of(oldest_deleted))[x]
+		if c.W2.Is_multicell() != 0 && c.W2.Y() > 0 {
+			limit := min(oldest_deleted+uint(c.W2.Y())+1, self.count)
+			for lnum := oldest_deleted + 1; lnum < limit; lnum++ {
+				// stop at the first row that does not continue the char, as it may be partial or torn
+				if !self.cells_at(self.index_of(lnum))[x].continues_multicell_char(&c, c.W2.Y()-uint8(lnum-oldest_deleted)) {
+					break
+				}
+				self.clear_multicell_cell(lnum, x)
+			}
+		}
+	}
+	// ...and those that start in or above the deleted lines and extend below them
+	for below := uint(0); below < num_newer; below++ {
+		lnum := num_newer - 1 - below
+		found := false
+		for x := uint(0); x < self.xnum; x++ {
+			c := self.cells_at(self.index_of(lnum))[x]
+			if c.W2.Is_multicell() != 0 && uint(c.W2.Y()) > below {
+				found = true
+				self.clear_multicell_cell(lnum, x)
+			}
+		}
+		if !found {
+			break // a multicell char cannot skip a line
+		}
+	}
+	// Move the newer lines up, oldest first so that no source is overwritten before it is copied
+	for i := num_newer; i > 0; i-- {
+		src, dest := self.index_of(i-1), self.index_of(i-1+count)
+		copy(self.cells_at(dest), self.cells_at(src))
+		*self.attrs_at(dest) = *self.attrs_at(src)
+		self.attrs_at(dest).Set_has_dirty_text(1)
+	}
+	self.count -= count
+	// Lines older than the deleted ones keep their absolute line numbers
+	self.num_pushed -= uint64(count)
+}
