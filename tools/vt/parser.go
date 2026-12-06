@@ -351,6 +351,8 @@ func (self *Parser) dispatch_string(s vte_state, code []byte) {
 		}
 	case state_osc:
 		self.dispatch_osc(code, false)
+	case state_dcs:
+		self.dispatch_dcs(code)
 	default:
 		self.undispatched++
 	}

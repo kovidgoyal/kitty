@@ -196,6 +196,16 @@ type Handler interface {
 	HandleDnDCommand(cmd *DnDCommand, payload []byte)
 	// OSC 2254
 	HandleSmoothScrollCommand(cmd *SmoothScrollCommand)
+
+	// DCS codes. The data is valid only until the call returns.
+	// DCS + q and DCS $ q, kind is the + or $ and query the rest of the code
+	RequestCapabilities(kind byte, query []byte)
+	// DCS = 1 s and DCS = 2 s
+	StartPendingMode()
+	StopPendingMode()
+	// DCS @kitty-<kind>, the data is what follows the | or for the cmd kind,
+	// what follows the cmd, so it starts with the {
+	HandleKittyDCS(kind string, data []byte)
 }
 
 // The position of a SmoothScrollCommand when it is not specified
@@ -293,6 +303,10 @@ func (NoopHandler) ProgramStatusReport(data []byte)                             
 func (NoopHandler) ActivationTokenRequest(data []byte)                           {}
 func (NoopHandler) HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte) {}
 func (NoopHandler) HandleDnDCommand(cmd *DnDCommand, payload []byte)             {}
+func (NoopHandler) RequestCapabilities(kind byte, query []byte)                  {}
+func (NoopHandler) StartPendingMode()                                            {}
+func (NoopHandler) StopPendingMode()                                             {}
+func (NoopHandler) HandleKittyDCS(kind string, data []byte)                      {}
 func (NoopHandler) HandleSmoothScrollCommand(cmd *SmoothScrollCommand)           {}
 
 var _ Handler = NoopHandler{}

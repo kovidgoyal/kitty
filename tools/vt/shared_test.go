@@ -453,6 +453,23 @@ func (r *recorder) HandleSmoothScrollCommand(cmd *SmoothScrollCommand) {
 	r.add_command("smooth_scroll_command", cmd, nil)
 }
 
+func (r *recorder) RequestCapabilities(kind byte, query []byte) {
+	r.add("screen_request_capabilities", int(kind), string(query))
+}
+func (r *recorder) StartPendingMode() { r.add("screen_start_pending_mode") }
+func (r *recorder) StopPendingMode()  { r.add("screen_stop_pending_mode") }
+
+var kitty_dcs_events = map[string]string{
+	"cmd": "handle_remote_cmd", "overlay-ready": "handle_overlay_ready", "kitten-result": "handle_kitten_result",
+	"print": "handle_remote_print", "echo": "handle_remote_echo", "ssh": "handle_remote_ssh", "ask": "handle_remote_askpass",
+	"clone": "handle_remote_clone", "edit": "handle_remote_edit", "color-scheme": "handle_remote_color_scheme",
+	"restore-cursor-appearance": "handle_restore_cursor_appearance",
+}
+
+func (r *recorder) HandleKittyDCS(kind string, data []byte) {
+	r.add(kitty_dcs_events[kind], string(data))
+}
+
 var _ Handler = (*recorder)(nil)
 
 // The events the parser dispatches so far
@@ -474,13 +491,17 @@ var supported_events = []string{
 	"file_transmission", "screen_push_dynamic_colors", "screen_pop_dynamic_colors", "osc_context", "program_status_report",
 	"activation_token_request", "screen_xtversion", "report_mode_status", "screen_soft_reset",
 	"multicell_command", "dnd_command", "smooth_scroll_command",
+	"screen_request_capabilities", "screen_start_pending_mode", "screen_stop_pending_mode",
+	"handle_remote_cmd", "handle_overlay_ready", "handle_kitten_result", "handle_remote_print", "handle_remote_echo",
+	"handle_remote_ssh", "handle_remote_askpass", "handle_remote_clone", "handle_remote_edit", "handle_remote_color_scheme",
+	"handle_restore_cursor_appearance",
 }
 
 // The messages of the errors the parser reports so far
 var supported_error_prefixes = []string{
 	"Unknown char after ESC", "Ignoring attempt to", "Unhandled Esc", "Unhandled ESC SP", "Unknown charset",
 	"Unhandled charset related escape code", "Invalid character in CSI", "CSI escape code has too many parameters",
-	"CSI escape too long", "CSI code", "SGR escape code", "Unknown CSI", "Unknown OSC escape code", "Ignoring OSC", "Ignoring malformed OSC 8",
+	"CSI escape too long", "CSI code", "SGR escape code", "Unknown CSI", "Unknown OSC escape code", "Unknown DCS escape code", "Ignoring OSC", "Ignoring malformed OSC 8",
 	"DECSTR escape code", "Escape codes to resize", "Unrecognized APC code", "Unrecognized PM code", "Unrecognized SOS code",
 }
 
