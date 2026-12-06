@@ -82,6 +82,8 @@ func expand_repeated(t testing.TB, x any) any {
 type shared_test struct {
 	name  string
 	steps []map[string]any
+	// The line or history buffer of the test, for tests of buffers, see is_buffer_test()
+	line, historybuf map[string]any
 }
 
 func as_map(t testing.TB, what string, x any) map[string]any {
@@ -149,7 +151,10 @@ func load_shared_tests(t testing.TB, name string) (ans []shared_test) {
 			if len(prefixes) > 1 {
 				n += fmt.Sprintf(" combination %d", j)
 			}
-			ans = append(ans, shared_test{n, append(prefix, steps(test["steps"])...)})
+			st := shared_test{name: n, steps: append(prefix, steps(test["steps"])...)}
+			st.line, _ = test["line"].(map[string]any)
+			st.historybuf, _ = test["historybuf"].(map[string]any)
+			ans = append(ans, st)
 		}
 	}
 	return
