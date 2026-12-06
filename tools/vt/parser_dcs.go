@@ -9,11 +9,22 @@ import (
 
 var _ = fmt.Print
 
-// The kinds of @kitty-<kind>| DCS codes, @kitty-cmd{ is handled separately
-var kitty_dcs_kinds = []string{
-	"overlay-ready", "kitten-result", "print", "echo", "ssh", "ask", "clone", "edit", "color-scheme",
-	"restore-cursor-appearance",
+type kitty_dcs_prefix struct {
+	prefix []byte
+	kind   KittyDCSKind
 }
+
+// The @kitty-<kind>| DCS codes, with the | in the prefix, @kitty-cmd{ is
+// handled separately
+var kitty_dcs_prefixes = func() (ans []kitty_dcs_prefix) {
+	for _, kind := range []KittyDCSKind{
+		KittyDCSOverlayReady, KittyDCSKittenResult, KittyDCSPrint, KittyDCSEcho, KittyDCSSSH, KittyDCSAsk,
+		KittyDCSClone, KittyDCSEdit, KittyDCSColorScheme, KittyDCSRestoreCursorAppearance,
+	} {
+		ans = append(ans, kitty_dcs_prefix{[]byte(string(kind) + "|"), kind})
+	}
+	return
+}()
 
 func (self *Parser) parse_kitty_dcs(buf []byte) bool {
 	buf, found := bytes.CutPrefix(buf, []byte("kitty-"))
@@ -22,12 +33,12 @@ func (self *Parser) parse_kitty_dcs(buf []byte) bool {
 	}
 	if bytes.HasPrefix(buf, []byte("cmd{")) {
 		// the { is part of the command
-		self.h.HandleKittyDCS("cmd", buf[3:])
+		self.h.HandleKittyDCS(KittyDCSCmd, buf[3:])
 		return true
 	}
-	for _, kind := range kitty_dcs_kinds {
-		if data, found := bytes.CutPrefix(buf, []byte(kind+"|")); found {
-			self.h.HandleKittyDCS(kind, data)
+	for _, k := range kitty_dcs_prefixes {
+		if data, found := bytes.CutPrefix(buf, k.prefix); found {
+			self.h.HandleKittyDCS(k.kind, data)
 			return true
 		}
 	}

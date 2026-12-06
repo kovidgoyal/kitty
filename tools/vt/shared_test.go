@@ -429,7 +429,11 @@ func (r *recorder) add_command(name string, cmd any, payload []byte) {
 				fields[key] = f.Uint()
 			}
 		case reflect.Int32:
-			if f.Int() != 0 && !(key == "position" && f.Int() == SmoothScrollNoPosition) || key == "position" && f.Int() != SmoothScrollNoPosition {
+			keep := f.Int() != 0
+			if key == "position" {
+				keep = f.Int() != SmoothScrollNoPosition
+			}
+			if keep {
 				fields[key] = f.Int()
 			}
 		}
@@ -466,14 +470,14 @@ func (r *recorder) RequestCapabilities(kind byte, query []byte) {
 func (r *recorder) StartPendingMode() { r.add("screen_start_pending_mode") }
 func (r *recorder) StopPendingMode()  { r.add("screen_stop_pending_mode") }
 
-var kitty_dcs_events = map[string]string{
-	"cmd": "handle_remote_cmd", "overlay-ready": "handle_overlay_ready", "kitten-result": "handle_kitten_result",
-	"print": "handle_remote_print", "echo": "handle_remote_echo", "ssh": "handle_remote_ssh", "ask": "handle_remote_askpass",
-	"clone": "handle_remote_clone", "edit": "handle_remote_edit", "color-scheme": "handle_remote_color_scheme",
-	"restore-cursor-appearance": "handle_restore_cursor_appearance",
+var kitty_dcs_events = map[KittyDCSKind]string{
+	KittyDCSCmd: "handle_remote_cmd", KittyDCSOverlayReady: "handle_overlay_ready", KittyDCSKittenResult: "handle_kitten_result",
+	KittyDCSPrint: "handle_remote_print", KittyDCSEcho: "handle_remote_echo", KittyDCSSSH: "handle_remote_ssh",
+	KittyDCSAsk: "handle_remote_askpass", KittyDCSClone: "handle_remote_clone", KittyDCSEdit: "handle_remote_edit",
+	KittyDCSColorScheme: "handle_remote_color_scheme", KittyDCSRestoreCursorAppearance: "handle_restore_cursor_appearance",
 }
 
-func (r *recorder) HandleKittyDCS(kind string, data []byte) {
+func (r *recorder) HandleKittyDCS(kind KittyDCSKind, data []byte) {
 	r.add_if_utf8(kitty_dcs_events[kind], string(data))
 }
 

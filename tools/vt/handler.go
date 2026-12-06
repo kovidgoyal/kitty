@@ -190,6 +190,8 @@ type Handler interface {
 	ProgramStatusReport(data []byte)
 	// OSC 5524
 	ActivationTokenRequest(data []byte)
+	// OSC 66, OSC 72 and OSC 2254, the commands and payloads are valid only
+	// until the call returns
 	// OSC 66, the payload is the text
 	HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte)
 	// OSC 72
@@ -197,7 +199,8 @@ type Handler interface {
 	// OSC 2254
 	HandleSmoothScrollCommand(cmd *SmoothScrollCommand)
 
-	// APC G, the payload is decoded from base64
+	// APC G, the payload is decoded from base64 and is valid only until the
+	// call returns
 	HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte)
 
 	// DCS codes. The data is valid only until the call returns.
@@ -208,8 +211,25 @@ type Handler interface {
 	StopPendingMode()
 	// DCS @kitty-<kind>, the data is what follows the | or for the cmd kind,
 	// what follows the cmd, so it starts with the {
-	HandleKittyDCS(kind string, data []byte)
+	HandleKittyDCS(kind KittyDCSKind, data []byte)
 }
+
+// The kind of a DCS @kitty-<kind> code
+type KittyDCSKind string
+
+const (
+	KittyDCSCmd                     KittyDCSKind = "cmd"
+	KittyDCSOverlayReady            KittyDCSKind = "overlay-ready"
+	KittyDCSKittenResult            KittyDCSKind = "kitten-result"
+	KittyDCSPrint                   KittyDCSKind = "print"
+	KittyDCSEcho                    KittyDCSKind = "echo"
+	KittyDCSSSH                     KittyDCSKind = "ssh"
+	KittyDCSAsk                     KittyDCSKind = "ask"
+	KittyDCSClone                   KittyDCSKind = "clone"
+	KittyDCSEdit                    KittyDCSKind = "edit"
+	KittyDCSColorScheme             KittyDCSKind = "color-scheme"
+	KittyDCSRestoreCursorAppearance KittyDCSKind = "restore-cursor-appearance"
+)
 
 // The position of a SmoothScrollCommand when it is not specified
 const SmoothScrollNoPosition = math.MinInt32
@@ -310,7 +330,7 @@ func (NoopHandler) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte)  
 func (NoopHandler) RequestCapabilities(kind byte, query []byte)                  {}
 func (NoopHandler) StartPendingMode()                                            {}
 func (NoopHandler) StopPendingMode()                                             {}
-func (NoopHandler) HandleKittyDCS(kind string, data []byte)                      {}
+func (NoopHandler) HandleKittyDCS(kind KittyDCSKind, data []byte)                {}
 func (NoopHandler) HandleSmoothScrollCommand(cmd *SmoothScrollCommand)           {}
 
 var _ Handler = NoopHandler{}
