@@ -63,6 +63,12 @@ func (self *LineBuf) AddLines(n uint) {
 		self.scratch = self.scratch[0:ynum:cap(self.scratch)]
 		self.attrs = self.attrs[0:ynum:cap(self.attrs)]
 		self.cells = self.cells[0 : ynum*self.xnum : cap(self.cells)]
+		// the memory beyond the old length can hold what was there before the lines were removed
+		clear(self.attrs[self.ynum:])
+		clear(self.cells[self.ynum*self.xnum:])
+		for i := self.ynum; i < ynum; i++ {
+			self.line_map[i] = i
+		}
 	} else {
 		newattrs := make([]LineAttrs, ynum, ynum+extra_capacity)
 		copy(newattrs, self.attrs)

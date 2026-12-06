@@ -74,8 +74,11 @@ func color_from_test_value(t testing.TB, x any) CellColor {
 	case nil:
 		return 0
 	case string:
+		if len(x) == 0 || x[0] != '#' {
+			t.Fatalf("Invalid color: %s", x)
+		}
 		v, err := strconv.ParseUint(x[1:], 16, 24)
-		if err != nil || x[0] != '#' {
+		if err != nil {
 			t.Fatalf("Invalid color: %s", x)
 		}
 		return RGBColor(uint8(v>>16), uint8(v>>8), uint8(v))
@@ -395,7 +398,7 @@ func TestSharedBufferTests(t *testing.T) {
 			continue
 		}
 		ran++
-		run_shared_buffer_test(t, test)
+		t.Run(test.name, func(t *testing.T) { run_shared_buffer_test(t, test) })
 	}
 	if ran == 0 {
 		t.Fatal("No tests were run")

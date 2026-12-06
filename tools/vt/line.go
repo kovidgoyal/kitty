@@ -47,7 +47,9 @@ func (self Line) Style(x uint) *CellStyle {
 // A copy of the line that does not share cells with the buffer it came from
 func (self Line) Copy() Line {
 	self.Cells = slices.Clone(self.Cells)
-	self.style_generation = self.text_cache.Styles.generation
+	if self.style_generation == 0 { // a view of a buffer, its styles are valid now
+		self.style_generation = self.text_cache.Styles.generation
+	}
 	return self
 }
 
@@ -237,7 +239,7 @@ func (self Line) ClearText(at, num uint, ch rune) {
 		c := &self.Cells[i]
 		style_idx := c.W2.Style_idx()
 		*c = Cell{}
-		c.Ch = Ch(ch)
+		c.SetChar(ch)
 		c.W2.Set_style_idx(style_idx)
 	}
 }
