@@ -56,8 +56,8 @@ func (c DynamicColor) as_multi_cursor_param() string {
 	return "0"
 }
 
-// CSI > SP q. As the C Screen, a first of 0 with no params is a query for the
-// supported shapes, which a query of the shape 0 with no params cannot be told apart from.
+// CSI > SP q. Without params, a shape of 0 queries the supported shapes, 100
+// the positions of the extra cursors and 101 their colors.
 func (self *Screen) MultiCursor(queried_shape int32, params []int32) {
 	if len(params) == 0 {
 		switch queried_shape {
