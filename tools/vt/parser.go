@@ -154,6 +154,13 @@ type Parser struct {
 	one     [1]rune
 	// The decoded payload of a graphics command
 	base64_buf []byte
+	// The commands that are passed to the handler, they are kept here as
+	// passing local variables to an interface allocates them
+	graphics      GraphicsCommand
+	multicell     MultiCellCommand
+	dnd           DnDCommand
+	smooth_scroll SmoothScrollCommand
+	glyph         GlyphCommand
 }
 
 func NewParser(h Handler) *Parser {
@@ -177,6 +184,12 @@ func (self *Parser) Parse(data []byte) {
 			data = data[self.decoder.NumConsumed:]
 			if found_esc {
 				self.state, self.esc_intermediate = state_esc, 0
+				// CSI is the most common code, skip the trip through consume_esc()
+				if len(data) > 0 && data[0] == '[' {
+					self.state = state_csi
+					self.csi.reset()
+					data = data[1:]
+				}
 			}
 		case state_esc:
 			self.consume_esc(data[0])
