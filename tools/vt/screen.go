@@ -3,6 +3,7 @@
 package vt
 
 import (
+	"errors"
 	"fmt"
 	"io"
 )
@@ -78,6 +79,9 @@ type Screen struct {
 }
 
 func NewScreen(columns, lines, scrollback uint) (*Screen, error) {
+	if columns == 0 || lines == 0 {
+		return nil, errors.New("Cannot create a screen with no columns or no lines")
+	}
 	tc := NewTextCache()
 	// As in C the history can hold at least as many lines as the screen
 	hb, err := NewHistoryBuf(columns, max(scrollback, lines), tc)
@@ -303,8 +307,12 @@ func (self *Screen) fill_tab_cells(x, diff uint) {
 }
 
 func (self *Screen) TabN(n uint) {
-	for ; n > 0; n-- {
+	for range max(1, n) {
+		x := self.Cursor.X
 		self.Tab()
+		if self.Cursor.X == x {
+			break
+		}
 	}
 }
 
@@ -358,12 +366,13 @@ func (self *Screen) RestoreCursor() {
 	sp := self.savepoint()
 	if !sp.valid {
 		self.CursorPosition(1, 1)
-		self.Modes.DECOM = false
+		self.set_mode_from_const(DECOM, false)
 		self.set_mode_from_const(DECSCNM, false)
 		self.charset = charset_state{}
 		return
 	}
-	self.Modes.DECOM, self.Modes.DECAWM = sp.DECOM, sp.DECAWM
+	self.set_mode_from_const(DECOM, sp.DECOM)
+	self.set_mode_from_const(DECAWM, sp.DECAWM)
 	self.set_mode_from_const(DECSCNM, sp.DECSCNM)
 	self.Cursor = sp.cursor
 	self.charset = sp.charset

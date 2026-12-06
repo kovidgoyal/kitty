@@ -280,6 +280,9 @@ func (self *Screen) ReportModeStatus(which uint, private bool) {
 		known(m.MouseTrackingProtocol == UTF8_PROTOCOL)
 	case MOUSE_SGR_PIXEL_MODE:
 		known(m.MouseTrackingProtocol == SGR_PIXEL_PROTOCOL)
+	case PENDING_UPDATE:
+		// Rendering is never paused as the Screen does not render
+		known(false)
 	case BDSM:
 		known(m.BDSM)
 	case BIDI_AUTODETECT:

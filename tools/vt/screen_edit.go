@@ -263,32 +263,59 @@ func (self *Screen) DeleteLines(count uint) {
 func (self *Screen) insert_characters_at(at, num, y uint, replace_with_spaces bool) {
 	// multiline chars at x >= at are deleted
 	self.nuke_multiline_char_intersecting_with(at, self.columns, y, y+1, replace_with_spaces)
+	self.nuke_split_multicell_char_at_left_boundary(at, y, replace_with_spaces)
 	cells := self.linebuf.Line(y).Cells
-	// a multicell char split at the insertion point is removed
-	if at > 0 && at < self.columns && cells[at].W2.Is_multicell() != 0 && cells[at].W2.X() > 0 {
-		self.nuke_multicell_char_at(at, y, false)
-	}
 	for i := self.columns - 1; i >= at+num; i-- {
 		cells[i] = cells[i-num]
 	}
 	self.linebuf.MarkLineDirty(y)
-	self.nuke_split_multicell_chars(y)
+	self.nuke_incomplete_single_line_multicell_chars_in_range(at, at+num, y, replace_with_spaces)
+	self.nuke_split_multicell_char_at_right_boundary(self.columns-1, y, replace_with_spaces)
 }
 
-// Remove multicell chars in the line y that have lost some of their cells
-func (self *Screen) nuke_split_multicell_chars(y uint) {
+// Remove the multicell char that has a cell at x if x is not its first column
+func (self *Screen) nuke_split_multicell_char_at_left_boundary(x, y uint, replace_with_spaces bool) {
+	if x >= self.columns {
+		return
+	}
+	if c := &self.linebuf.Line(y).Cells[x]; c.W2.Is_multicell() != 0 && c.W2.X() != 0 {
+		self.nuke_multicell_char_at(x, y, replace_with_spaces)
+	}
+}
+
+// Remove the multicell char that has a cell at x if x is not its last column
+func (self *Screen) nuke_split_multicell_char_at_right_boundary(x, y uint, replace_with_spaces bool) {
+	if c := &self.linebuf.Line(y).Cells[x]; c.W2.Is_multicell() != 0 && uint(c.W2.X()) < c.multicell_x_limit()-1 {
+		self.nuke_multicell_char_at(x, y, replace_with_spaces)
+	}
+}
+
+// Remove the multicell chars in [start, limit) of the line y that are not entirely in it
+func (self *Screen) nuke_incomplete_single_line_multicell_chars_in_range(start, limit, y uint, replace_with_spaces bool) {
 	cells := self.linebuf.Line(y).Cells
-	for x := uint(0); x < uint(len(cells)); {
+	ch := rune(0)
+	if replace_with_spaces {
+		ch = ' '
+	}
+	for x := start; x < limit; x++ {
 		c := &cells[x]
 		if c.W2.Is_multicell() == 0 {
-			x++
 			continue
 		}
-		start, limit := multicell_char_columns(cells, x)
-		if cells[start].W2.X() != 0 || limit-start < uint(cells[start].W2.Width()) {
-			self.nuke_multicell_char_at(x, y, false)
+		// The end of the char, at least x + 1, so that the loop always makes
+		// progress, even for fragments of chars whose first cell is missing
+		w := c.multicell_x_limit()
+		char_limit := x + 1
+		if w > uint(c.W2.X()) {
+			char_limit = x + w - uint(c.W2.X())
 		}
-		x = max(limit, x+1)
+		if c.W2.X() != 0 || char_limit > limit {
+			for i := x; i < min(char_limit, limit); i++ {
+				nuke_cell(&cells[i], ch)
+			}
+			self.linebuf.MarkLineDirty(y)
+		}
+		x = char_limit - 1
 	}
 }
 
@@ -320,14 +347,12 @@ func (self *Screen) DeleteCharacters(count uint) {
 	y := self.Cursor.Y
 	// multiline chars at x >= at are deleted
 	self.nuke_multiline_char_intersecting_with(x, self.columns, y, y+1, false)
+	self.nuke_split_multicell_char_at_left_boundary(x, y, false)
 	cells := self.linebuf.Line(y).Cells
-	if x > 0 && cells[x].W2.Is_multicell() != 0 && cells[x].W2.X() > 0 {
-		self.nuke_multicell_char_at(x, y, false)
-	}
 	for i := x; i < self.columns-num; i++ {
 		cells[i] = cells[i+num]
 	}
-	self.nuke_split_multicell_chars(y)
+	self.nuke_incomplete_single_line_multicell_chars_in_range(x, self.columns, y, false)
 	self.linebuf.Line(y).ApplyCursor(&self.Cursor, self.columns-num, num, true)
 	self.linebuf.MarkLineDirty(y)
 	self.clear_intersecting_selections(self.Cursor.Y)
