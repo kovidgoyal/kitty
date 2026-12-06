@@ -175,6 +175,19 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 		s.toggle_screen_buffer(true, true)
 	case "is_main_linebuf":
 		return s.IsMainLineBuf()
+	case "scroll":
+		amt := 0
+		switch x := args[0].(type) {
+		case string:
+			amt = map[string]int{"SCROLL_LINE": SCROLL_LINE, "SCROLL_PAGE": SCROLL_PAGE, "SCROLL_FULL": SCROLL_FULL}[x]
+		default:
+			amt = int(as_uint(t, x))
+		}
+		return s.HistoryScroll(amt, args[1] == true)
+	case "scroll_to_absolute":
+		s.ScrollToAbsolute(as_uint(t, args[0]))
+	case "reverse_scroll":
+		s.reverse_scroll(count(0, 1), len(args) > 1 && args[1] == true)
 	case "clear_scrollback":
 		s.ClearScrollback()
 	case "garbage_collect_hyperlink_pool":
@@ -280,7 +293,7 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 		}
 		for key := range step {
 			switch key {
-			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth":
+			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines":
 			default:
 				unsupported_feature("check " + key)
 			}
@@ -334,6 +347,15 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 				}
 			}
 		}
+		for y, text := range as_map(t, msg+" visual_lines", or_empty(step["visual_lines"])) {
+			row := parse_uint(t, y)
+			if row >= s.lines {
+				t.Fatalf("%s visual line out of bounds: %d", msg, row)
+			}
+			if got := s.VisualLine(row).String(); got != as_string(t, text) {
+				t.Errorf("%s visual line %s: expected %q got %q", msg, y, text, got)
+			}
+		}
 		for y, want := range as_map(t, msg+" hyperlink_ids", or_empty(step["hyperlink_ids"])) {
 			line := st.screen_line(int(parse_int(t, y)))
 			got := make([]any, s.columns)
@@ -356,6 +378,8 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 				got = float64(s.historybuf.Count())
 			case "cursor_visible":
 				got = s.Modes.DECTCEM
+			case "scrolled_by":
+				got = float64(s.scrolled_by)
 			default:
 				unsupported_feature("state " + path)
 			}

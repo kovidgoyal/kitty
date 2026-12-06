@@ -160,6 +160,18 @@ func (self *HistoryBuf) Push(line Line) error {
 	return nil
 }
 
+// Remove the newest line and return it. The cells of the returned line are
+// valid until another line is pushed.
+func (self *HistoryBuf) Pop() (Line, bool) {
+	if self.count == 0 {
+		return Line{}, false
+	}
+	ans := self.line_at((self.start_of_data + self.count - 1) % self.ynum)
+	self.count--
+	self.num_pushed--
+	return ans, true
+}
+
 // The text of all the lines, the newest first, separated by newlines
 func (self *HistoryBuf) String() string {
 	lines := make([]string, self.count)

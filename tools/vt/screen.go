@@ -46,23 +46,25 @@ type savepoint struct {
 // a Parser are applied to it.
 type Screen struct {
 	NoopHandler
-	columns, lines      uint
-	text_cache          *TextCache
-	main_linebuf        *LineBuf
-	alt_linebuf         *LineBuf
-	linebuf             *LineBuf
-	historybuf          *HistoryBuf
-	Cursor              Cursor
-	Modes               ScreenModes
-	margin_top          uint
-	margin_bottom       uint
-	tabstops            []bool
-	main_tabstops       []bool
-	alt_tabstops        []bool
-	charset             charset_state
-	main_savepoint      savepoint
-	alt_savepoint       savepoint
-	last_graphic_char   rune
+	columns, lines    uint
+	text_cache        *TextCache
+	main_linebuf      *LineBuf
+	alt_linebuf       *LineBuf
+	linebuf           *LineBuf
+	historybuf        *HistoryBuf
+	Cursor            Cursor
+	Modes             ScreenModes
+	margin_top        uint
+	margin_bottom     uint
+	tabstops          []bool
+	main_tabstops     []bool
+	alt_tabstops      []bool
+	charset           charset_state
+	main_savepoint    savepoint
+	alt_savepoint     savepoint
+	last_graphic_char rune
+	// The number of lines the viewport is scrolled back into the history
+	scrolled_by         uint
 	active_hyperlink_id uint16
 	Hyperlinks          *HyperlinkPool
 	// Replies to the child are written here
@@ -130,6 +132,9 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	init_tabstops(self.alt_tabstops)
 	self.Cursor = Cursor{}
 	self.IsDirty = true
+	if is_hard_reset {
+		self.scrolled_by = 0
+	}
 	self.CursorPosition(1, 1)
 	if is_hard_reset {
 		self.reset_style_table_if_unused()
@@ -403,6 +408,7 @@ func (self *Screen) toggle_screen_buffer(save_cursor, clear_alt_screen bool) {
 			self.RestoreCursor()
 		}
 	}
+	self.HistoryScroll(SCROLL_FULL, false)
 	self.IsDirty = true
 }
 

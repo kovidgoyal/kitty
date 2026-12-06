@@ -15,6 +15,10 @@ func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 	if add_to_history {
 		// the line that was at top is now at bottom
 		self.historybuf.Push(self.linebuf.Line(bottom))
+		// Keep a scrolled back viewport anchored on the same content
+		if self.scrolled_by > 0 && self.scrolled_by < self.historybuf.Count() {
+			self.scrolled_by++
+		}
 	}
 	self.linebuf.ClearLine(bottom, true)
 	self.linebuf.MarkLineDirty(bottom)
@@ -65,9 +69,18 @@ func (self *Screen) reverse_scroll(count uint, fill_from_scrollback bool) {
 		count = min(self.lines, count)
 	}
 	for ; count > 0; count-- {
-		self.index_down(top, bottom)
+		var popped Line
+		copied := false
 		if fill_from_scrollback {
-			// TODO: pop the line from the history, see historybuf_pop_line
+			popped, copied = self.historybuf.Pop()
+			// Keep a scrolled back viewport anchored on the same content
+			if copied && self.scrolled_by > 0 {
+				self.scrolled_by--
+			}
+		}
+		self.index_down(top, bottom)
+		if copied {
+			self.main_linebuf.SetLine(0, popped)
 		}
 	}
 }
@@ -318,6 +331,7 @@ func (self *Screen) RepeatCharacter(count uint) {
 // Remove all the lines in the history
 func (self *Screen) ClearScrollback() {
 	self.historybuf.Clear()
+	self.scrolled_by = 0
 	// a multiline char that extended into the history is cut off
 	cells := self.main_linebuf.Line(0).Cells
 	for x := range cells {
