@@ -315,7 +315,7 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 		}
 		for key := range step {
 			switch key {
-			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines":
+			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi":
 			default:
 				unsupported_feature("check " + key)
 			}
@@ -323,6 +323,11 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 		for y, text := range as_map(t, msg+" lines", or_empty(step["lines"])) {
 			if got := st.screen_line(int(parse_int(t, y))).String(); got != as_string(t, text) {
 				t.Errorf("%s line %s: expected %q got %q", msg, y, text, got)
+			}
+		}
+		for y, text := range as_map(t, msg+" ansi", or_empty(step["ansi"])) {
+			if got := st.screen_line(int(parse_int(t, y))).AsANSI(); got != as_string(t, text) {
+				t.Errorf("%s ansi %s: expected %q got %q", msg, y, text, got)
 			}
 		}
 		for y, want := range as_map(t, msg+" continued", or_empty(step["continued"])) {
