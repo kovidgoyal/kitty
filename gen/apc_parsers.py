@@ -75,7 +75,7 @@ def parse_flag(keymap: KeymapType, type_map: dict[str, Any], command_class: str)
             case {attr}: {{
                 g.{attr} = parser_buf[pos++];
                 if ({q}) {{
-                    REPORT_ERROR("Malformed {command_class} control block, unknown flag value for {attr}: 0x%x", g.{attr});
+                    REPORT_ERROR("Malformed {command_class} control block, unknown flag value for {attr}: 0x%x", (unsigned char)g.{attr});
                     return;
                 }};
             }}

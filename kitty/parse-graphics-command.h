@@ -110,7 +110,7 @@ case report_supported: value_state = FLAG; break;
             case action: {
                 g.action = parser_buf[pos++];
                 if (g.action != 'T' && g.action != 'a' && g.action != 'c' && g.action != 'd' && g.action != 'f' && g.action != 'p' && g.action != 'q' && g.action != 't') {
-                    REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for action: 0x%x", g.action);
+                    REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for action: 0x%x", (unsigned char)g.action);
                     return;
                 };
             }
@@ -120,7 +120,7 @@ case report_supported: value_state = FLAG; break;
             case delete_action: {
                 g.delete_action = parser_buf[pos++];
                 if (g.delete_action != 'A' && g.delete_action != 'C' && g.delete_action != 'F' && g.delete_action != 'I' && g.delete_action != 'N' && (g.delete_action < 'P' || g.delete_action > 'R') && (g.delete_action < 'X' || g.delete_action > 'Z') && g.delete_action != 'a' && g.delete_action != 'c' && g.delete_action != 'f' && g.delete_action != 'i' && g.delete_action != 'n' && (g.delete_action < 'p' || g.delete_action > 'r') && (g.delete_action < 'x' || g.delete_action > 'z')) {
-                    REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for delete_action: 0x%x", g.delete_action);
+                    REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for delete_action: 0x%x", (unsigned char)g.delete_action);
                     return;
                 };
             }
@@ -130,7 +130,7 @@ case report_supported: value_state = FLAG; break;
             case transmission_type: {
                 g.transmission_type = parser_buf[pos++];
                 if (g.transmission_type != 'd' && g.transmission_type != 'f' && g.transmission_type != 's' && g.transmission_type != 't') {
-                    REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for transmission_type: 0x%x", g.transmission_type);
+                    REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for transmission_type: 0x%x", (unsigned char)g.transmission_type);
                     return;
                 };
             }
@@ -140,7 +140,7 @@ case report_supported: value_state = FLAG; break;
             case compressed: {
                 g.compressed = parser_buf[pos++];
                 if (g.compressed != 'z') {
-                    REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for compressed: 0x%x", g.compressed);
+                    REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for compressed: 0x%x", (unsigned char)g.compressed);
                     return;
                 };
             }
@@ -150,7 +150,7 @@ case report_supported: value_state = FLAG; break;
             case report_supported: {
                 g.report_supported = parser_buf[pos++];
                 if ((g.report_supported < 'A' || g.report_supported > 'Z') && (g.report_supported < 'a' || g.report_supported > 'z')) {
-                    REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for report_supported: 0x%x", g.report_supported);
+                    REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for report_supported: 0x%x", (unsigned char)g.report_supported);
                     return;
                 };
             }
