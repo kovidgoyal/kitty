@@ -22,14 +22,21 @@ type bench_screen struct {
 	template  Cell
 	style     CellStyle
 	style_idx uint32
-	hyperlink uint16
+	// Whether style has changed since its index was put in template
+	style_changed bool
+	hyperlink     uint16
 }
 
 func new_bench_screen(xnum, ynum uint) *bench_screen {
-	return &bench_screen{lb: NewLineBuf(xnum, ynum), styles: NewCellStyleTable()}
+	tc := NewTextCache()
+	return &bench_screen{lb: NewLineBuf(xnum, ynum, tc), styles: tc.Styles}
 }
 
 func (self *bench_screen) Draw(text []rune) {
+	if self.style_changed {
+		self.template.W2.Set_style_idx(self.styles.InternCached(&self.style, &self.style_idx))
+		self.style_changed = false
+	}
 	line := self.lb.Line(self.y).Cells
 	for _, ch := range text {
 		switch ch {
@@ -52,12 +59,12 @@ func (self *bench_screen) Draw(text []rune) {
 		c := &line[self.x]
 		*c = self.template
 		c.Ch.Set_ch_or_idx(uint32(ch))
-		c.W2.Set_style_idx(self.styles.InternCached(&self.style, &self.style_idx))
 		self.x++
 	}
 }
 
 func (self *bench_screen) SelectGraphicRendition(params []int32, is_group bool) {
+	self.style_changed = true
 	if is_group {
 		// a color, 38 or 48 and then 2 and r, g, b or 5 and the index
 		var c CellColor

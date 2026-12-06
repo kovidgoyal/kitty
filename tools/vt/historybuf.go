@@ -1,0 +1,170 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package vt
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+var _ = fmt.Print
+
+// The history buffer is allocated in segments of this many lines as needed, to
+// not allocate the memory for the maximum number of lines up front
+const history_segment_size = 2048
+
+type history_segment struct {
+	cells []Cell
+	attrs []LineAttrs
+}
+
+// A ring buffer of the lines that have scrolled off the top of the screen. A
+// port of kitty/history.c, without the pager history, rewrapping and deleting
+// lines, which are added with the Screen.
+type HistoryBuf struct {
+	xnum, ynum           uint // ynum is the maximum number of lines
+	segments             []history_segment
+	start_of_data, count uint
+	// The number of lines pushed minus the number popped, so that the newest
+	// line has the absolute line number num_pushed - 1, which does not change
+	// while it is in the buffer.
+	num_pushed uint64
+	text_cache *TextCache
+}
+
+// Create a history buffer for at most ynum lines of xnum cells. The text cache,
+// which also holds the style table, is shared between the buffers of a screen,
+// a new one is created if tc is nil.
+func NewHistoryBuf(xnum, ynum uint, tc *TextCache) (*HistoryBuf, error) {
+	if xnum == 0 || ynum == 0 {
+		return nil, errors.New("Cannot create an empty history buffer")
+	}
+	if tc == nil {
+		tc = NewTextCache()
+	}
+	return &HistoryBuf{xnum: xnum, ynum: ynum, text_cache: tc}, nil
+}
+
+func (self *HistoryBuf) Xnum() uint        { return self.xnum }
+func (self *HistoryBuf) Ynum() uint        { return self.ynum }
+func (self *HistoryBuf) Count() uint       { return self.count }
+func (self *HistoryBuf) NumPushed() uint64 { return self.num_pushed }
+
+func (self *HistoryBuf) TextCache() *TextCache { return self.text_cache }
+
+// The segment holding the line at buffer position pos and the index of the line in it
+func (self *HistoryBuf) segment_for(pos uint) (*history_segment, uint) {
+	seg_num := pos / history_segment_size
+	for seg_num >= uint(len(self.segments)) {
+		self.segments = append(self.segments, history_segment{
+			cells: make([]Cell, self.xnum*history_segment_size), attrs: make([]LineAttrs, history_segment_size),
+		})
+	}
+	return &self.segments[seg_num], pos % history_segment_size
+}
+
+func (self *HistoryBuf) cells_at(pos uint) []Cell {
+	s, i := self.segment_for(pos)
+	return s.cells[i*self.xnum : (i+1)*self.xnum]
+}
+
+func (self *HistoryBuf) attrs_at(pos uint) *LineAttrs {
+	s, i := self.segment_for(pos)
+	return &s.attrs[i]
+}
+
+// The buffer position of the line with line number lnum, line number 0 being
+// the last line in the buffer, the most recently added.
+func (self *HistoryBuf) index_of(lnum uint) uint {
+	if self.count == 0 {
+		return 0
+	}
+	idx := self.count - 1 - min(self.count-1, lnum)
+	return (self.start_of_data + idx) % self.ynum
+}
+
+func (self *HistoryBuf) line_at(pos uint) Line {
+	return Line{Cells: self.cells_at(pos), Attrs: *self.attrs_at(pos), text_cache: self.text_cache}
+}
+
+// The line with line number lnum, 0 being the most recently added line. This
+// is a view into the buffer, see Line. lnum must be less than Count(),
+// otherwise the oldest line is returned, or a blank line if the buffer is empty.
+func (self *HistoryBuf) Line(lnum uint) Line {
+	return self.line_at(self.index_of(lnum))
+}
+
+func (self *HistoryBuf) MarkLineClean(lnum uint) {
+	self.attrs_at(self.index_of(lnum)).Set_has_dirty_text(0)
+}
+func (self *HistoryBuf) MarkLineDirty(lnum uint) {
+	self.attrs_at(self.index_of(lnum)).Set_has_dirty_text(1)
+}
+
+func (self *HistoryBuf) SetLineHasImagePlaceholders(lnum uint, val bool) {
+	self.attrs_at(self.index_of(lnum)).Set_has_image_placeholders(b2u8(val))
+}
+
+// Whether the line with line number lnum continues the line before it, which
+// is the next older line. Does not consider the pager history, which is not
+// yet implemented.
+func (self *HistoryBuf) IsLineContinued(lnum uint) bool {
+	pos := self.index_of(lnum)
+	if pos == self.start_of_data {
+		return false
+	}
+	return self.cells_at((pos + self.ynum - 1) % self.ynum)[self.xnum-1].W1.Next_char_was_wrapped() != 0
+}
+
+// Whether the newest line is wrapped, which means that the next line pushed continues it
+func (self *HistoryBuf) EndsWithWrap() bool {
+	return self.cells_at(self.index_of(0))[self.xnum-1].W1.Next_char_was_wrapped() != 0
+}
+
+func (self *HistoryBuf) SetLastCharAsContinuation(lnum uint, wrapped bool) {
+	if self.count > 0 {
+		self.cells_at(self.index_of(lnum))[self.xnum-1].W1.Set_next_char_was_wrapped(b2u8(wrapped))
+	}
+}
+
+// Remove all the lines
+func (self *HistoryBuf) Clear() {
+	self.count, self.start_of_data = 0, 0
+	self.segments = nil
+}
+
+// Add the line as the newest line, removing the oldest line if the buffer is
+// full. The line can belong to a different screen.
+func (self *HistoryBuf) Push(line Line) error {
+	if !line.styles_are_valid() {
+		return ErrStaleStyles
+	}
+	pos := (self.start_of_data + self.count) % self.ynum
+	self.num_pushed++
+	if self.count == self.ynum {
+		self.start_of_data = (self.start_of_data + 1) % self.ynum
+	} else {
+		self.count++
+	}
+	dest := self.cells_at(pos)
+	n := copy(dest, line.Cells)
+	clear(dest[n:])
+	attrs := self.attrs_at(pos)
+	*attrs = line.Attrs
+	// the render data of the line is not stored, so it must be rendered if displayed
+	attrs.Set_has_dirty_text(1)
+	if line.text_cache != self.text_cache {
+		Line{Cells: dest, text_cache: self.text_cache}.remap_style_idx_range(line.text_cache.Styles, 0, uint(n))
+	}
+	return nil
+}
+
+// The text of all the lines, the newest first, separated by newlines
+func (self *HistoryBuf) String() string {
+	lines := make([]string, self.count)
+	for i := range lines {
+		lines[i] = self.Line(uint(i)).String()
+	}
+	return strings.Join(lines, "\n")
+}

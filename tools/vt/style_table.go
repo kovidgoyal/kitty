@@ -300,15 +300,15 @@ func (self *CellStyleTable) GCMap(gc *StyleTableGC, old_idx uint32, quantize boo
 
 // Returns true the first time a GC that reduced the color precision of styles
 // finishes. The owner should tell the user about it, as C kitty does.
-func (self *CellStyleTable) GCEnd(gc *StyleTableGC, degraded bool) (first_lossy bool) {
+func (self *CellStyleTable) GCEnd(gc *StyleTableGC, degraded bool) bool {
 	self.bump_generation()
 	self.misses_since_gc = 0
 	self.gc_count++
 	self.degraded = degraded
 	self.last_gc_quantize_bits = gc.quantize_bits
-	if gc.quantize_bits > 0 && !self.lossy_reported {
+	first_lossy := gc.quantize_bits > 0 && !self.lossy_reported
+	if first_lossy {
 		self.lossy_reported = true
-		first_lossy = true
 	}
-	return
+	return first_lossy
 }

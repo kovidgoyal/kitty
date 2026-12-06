@@ -209,7 +209,7 @@ def make_bitfields() -> None:
         with replace_if_needed(output_path) as buf:
             print(ans, file=buf)
 
-    # The layout of the cell types must match CPUCell and CellAttrs in the C
+    # The layout of the cell types and LineAttrs must match CPUCell, CellAttrs and LineAttrs in the C
     # code. Fields are listed from the most significant to the least.
     mb(
         'tools/vt',
@@ -250,7 +250,13 @@ def make_bitfields() -> None:
     mb(
         'tools/vt',
         'LineAttrs',
+        'bidi_auto 1',
+        'bidi_rtl 1',
+        'bidi_may_reorder 1',
+        'bidi_stamp 1',
         'prompt_kind 2',
+        'has_image_placeholders 1',
+        'has_dirty_text 1',
     )
     mb('kittens/choose_files', 'CombinedScore', 'score 16', 'length 16', 'index 32')
 
