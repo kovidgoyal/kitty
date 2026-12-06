@@ -426,21 +426,30 @@ func (dnd *dnd) send_remote_symlink(path string, idx_in_uri_list, parent_dir_han
 		dnd.finish_drag("EIO")
 		return err
 	}
+	for _, cmd := range dnd.remote_symlink_cmds(path, target, idx_in_uri_list, parent_dir_handle, idx) {
+		dnd.drag_status.remote_item_write_id = dnd.lp.QueueDnDData(cmd)
+	}
+	return
+}
+
+// The escape codes to send the symlink at path with the specified target: the
+// target, if not empty, followed by the end of data marker
+func (dnd *dnd) remote_symlink_cmds(path, target string, idx_in_uri_list, parent_dir_handle, idx int) (ans []DC) {
 	target_type := 0
 	// Only send the T key to terminals that accept it, as older terminals
 	// reject escape codes with unknown keys
 	if dnd.terminal_accepts_symlink_target_type {
 		target_type = symlink_target_type(path)
 	}
-	send := func(payload []byte) loop.IdType {
+	add := func(payload []byte) {
 		cmd := remote_item_cmd(parent_dir_handle, idx, idx_in_uri_list, 1, payload)
 		cmd.SymlinkTargetType = target_type
-		return dnd.lp.QueueDnDData(cmd)
+		ans = append(ans, cmd)
 	}
 	if len(target) > 0 {
-		send(utils.UnsafeStringToBytes(target))
+		add(utils.UnsafeStringToBytes(target))
 	}
-	dnd.drag_status.remote_item_write_id = send(nil)
+	add(nil)
 	return
 }
 

@@ -287,6 +287,10 @@ Detailed list of changes
   dragging symlinks to remote machines. kitty now ignores unknown keys in DnD
   protocol escape codes, as required by the specification
 
+- :doc:`DnD protocol </dnd-protocol>`: Fix queries for protocol support sent
+  while a chunked transfer is in progress being treated as part of the transfer
+  instead of being answered
+
 - :doc:`DnD protocol </dnd-protocol>`: Report the action the drop target
   actually performed when a drag finishes, so that programs only delete moved
   data once the target confirms the move. The :doc:`dnd kitten </kittens/dnd>`

@@ -36,3 +36,29 @@ func TestMalformedResizeReport(t *testing.T) {
 		t.Fatalf("unexpected screen size: %#v", s)
 	}
 }
+
+// Query responses may arrive between the chunks of a chunked transfer and
+// must neither be treated as a chunk nor disturb the transfer
+func TestDnDQueryDuringChunkedTransfer(t *testing.T) {
+	lp := &Loop{}
+	var received []DndCommand
+	lp.OnDnDData = func(cmd DndCommand) error {
+		cmd.Payload = append([]byte(nil), cmd.Payload...)
+		received = append(received, cmd)
+		return nil
+	}
+	for _, data := range []string{"t=r:x=2:X=1:T=2:m=1;abc", "t=q:m=0;T=1", "m=0;def"} {
+		if err := lp.handle_dnd([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(received) != 3 {
+		t.Fatalf("expected 3 commands got: %#v", received)
+	}
+	if q := received[1]; q.Type != 'q' || string(q.Payload) != "T=1" {
+		t.Fatalf("unexpected query response: %#v", q)
+	}
+	if c := received[2]; c.Type != 'r' || c.X != 2 || c.Xp != 1 || c.SymlinkTargetType != 2 || c.Has_more || string(c.Payload) != "def" {
+		t.Fatalf("unexpected final chunk: %#v", c)
+	}
+}

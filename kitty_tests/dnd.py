@@ -2512,7 +2512,11 @@ class TestDnDProtocol(BaseTest):
             self.assert_drag_data_complete(cap)
 
     def test_remote_drag_symlink_with_target_type(self) -> None:
-        """Symlinks sent via t=k with the T key are accepted, at top level and in directories."""
+        """Symlinks sent via t=k with the T key are accepted, at top level and in directories.
+
+        kitty does not need the type of the target to create symlinks so it only
+        has to accept escape codes carrying the key, which older versions did not.
+        """
         import os
 
         uri_list = b'file:///home/user/link\r\nfile:///home/user/dir/\r\n'
@@ -3450,6 +3454,25 @@ class TestDnDProtocol(BaseTest):
             events = self._get_events(cap)
             self.assertEqual(len(events), 1, events)
             self.ae(events[0]['type'], 'q')
+
+    def test_query_during_chunked_transfer(self) -> None:
+        """A query sent while a chunked transfer is in progress is answered without disturbing the transfer."""
+        with dnd_test_window() as (screen, cap):
+            parse_bytes(screen, client_drag_register())
+            parse_bytes(screen, client_drag_offer_mimes(1, 'text/plain ', more=True))
+            self._assert_no_output(cap)
+            parse_bytes(screen, client_query(9))
+            events = self._get_events(cap)
+            self.assertEqual(len(events), 1, events)
+            self.ae(events[0]['type'], 'q')
+            self.ae(events[0]['meta'].get('i'), '9')
+            self.ae(events[0]['payload'], b'T=1')
+            # The chunked MIME offer continues and both MIME types are offered
+            parse_bytes(screen, _osc(f'{DND_CODE};m=0;text/html'))
+            self._assert_no_output(cap)
+            for idx, data in enumerate((b'plain', b'html')):
+                parse_bytes(screen, client_drag_pre_send(idx, standard_b64encode(data).decode()))
+                self._assert_no_output(cap)
 
     def test_query_works_without_registration(self) -> None:
         """A query can be issued even without registering for drops."""

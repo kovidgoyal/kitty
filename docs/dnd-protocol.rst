@@ -12,7 +12,8 @@ There is one central escape code used for this protocol, which is of the form::
     OSC _dnd_code ; metadata ; payload ST
 
 Here, ``OSC`` is the bytes ``ESC ] (0x1b 0x5d)`` and ST is ``ESC \\ (0x1b 0x5c)``.
-The ``metadata`` is a colon separated list of ``key=value`` pairs.
+The ``metadata`` is a colon separated list of ``key=value`` pairs. Every key
+is a single ASCII letter.
 The final part of the escape code is the payload data, whose meaning depends on the metadata.
 
 The payload must be no more than 4096 bytes. When the payload is larger than 4096
@@ -30,8 +31,10 @@ the first chunk in a chain of chunks only.
 All integer values used in this escape code must be 32-bit signed or unsigned
 integers encoded in decimal representation.
 
-Programs **must** ignore metadata keys they do not recognize, as new keys
-may be added to escape codes in the future.
+Programs **must** ignore metadata keys they do not recognize, along with their
+values, as new keys may be added to escape codes in the future. Note that
+versions of kitty before 1.0 reject escape codes containing unknown keys,
+see :ref:`dnd_symlink_target_type` for how to deal with that.
 
 When transferring binary data the payload is :rfc:`base64 <4648>` encoded. The
 4096 bytes limit applies to *encoded bytes*, that is, it is applied after
@@ -266,13 +269,17 @@ sending side should add the ``T`` key to indicate the type of the object the
 symlink ultimately resolves to on the sending machine: ``T=1`` for a file
 (anything other than a directory) and ``T=2`` for a directory. If the type
 cannot be determined, for example, because the symlink is dangling, the ``T``
-key must be omitted. Receivers must treat a missing ``T`` key as meaning the
-type of the target is unknown, and must ignore values of ``T`` they do not
-recognize. This applies to symlinks at the top level of the URI list as well
+key should be omitted. Receivers must treat a missing ``T`` key, ``T=0`` and
+values of ``T`` they do not recognize as meaning the type of the target is
+unknown. This applies to symlinks at the top level of the URI list as well
 as symlinks inside directories, both when terminals send dropped data and when
-clients send :ref:`data for drags to remote machines <dnd_remote_drag>`. The
-``T`` key was added to the protocol after its initial release, so older
-terminals will never send it and may reject escape codes that contain it.
+clients send :ref:`data for drags to remote machines <dnd_remote_drag>`.
+
+The ``T`` key was added to the protocol after its initial release. Older
+terminals never send it with dropped data. When sending drag data, clients must
+only send it to terminals that advertise support for it, since some older
+terminals reject escape codes containing unknown keys, see
+:ref:`dnd_remote_drag`.
 
 Once the client is done reading a directory it should transmit ``t=r:Y=handle`` to the terminal. The
 terminal can then free any resources associated with that directory. The
@@ -476,7 +483,10 @@ Symlinks should carry the ``T`` key indicating the type of their target, as
 described in :ref:`dnd_symlink_target_type`. However, some older terminals
 reject escape codes with keys they do not recognize, so clients must only send
 the ``T`` key if the terminal advertises support for it with ``T=1`` in its
-response to the :ref:`query for protocol support <dnd_query>`.
+response to the :ref:`query for protocol support <dnd_query>`. Terminals that
+ignore unknown keys, as required by this specification, should advertise
+``T=1`` even if they do not use the ``T`` key themselves, so that clients send
+it.
 
 Every directory must be transmitted with ``X=handle``. The payload
 is a null separated list of regular files, directories and symlinks in the
@@ -521,7 +531,8 @@ from the terminal. A terminal supporting this protocol **must** respond with::
 
     OSC _dnd_code ; t=q:i=echoed ; payload ST
 
-Here, ``payload`` is a colon separated list of ``key=value`` pairs. These
+Like other escape codes with a payload, the response may also contain the
+``m=0`` key. Here, ``payload`` is a colon separated list of ``key=value`` pairs. These
 specify support for optional/future parts of this protocol. Clients must ignore
 keys they do not recognize. The currently defined keys are:
 

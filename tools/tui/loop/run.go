@@ -285,6 +285,11 @@ func (self *Loop) handle_dnd(data []byte) error {
 			}
 		}
 	}
+	// Query responses may arrive while a chunked transfer is in progress and
+	// must not disturb it
+	if cmd.Type == 'q' {
+		return self.OnDnDData(cmd)
+	}
 	if self.dnd_chunking.active {
 		self.dnd_chunking.metadata.Payload = cmd.Payload
 		self.dnd_chunking.metadata.Has_more = cmd.Has_more

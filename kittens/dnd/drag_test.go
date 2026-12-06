@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 // Sent files must only be removed when the terminal reports that the drop
@@ -89,8 +90,28 @@ func TestSymlinkTargetType(t *testing.T) {
 		}
 	}
 	for name, expected := range map[string]int{"to_dir": 2, "to_file": 1, "dangling": 0, "chain": 2} {
-		if actual := symlink_target_type(filepath.Join(dir, name)); actual != expected {
+		path := filepath.Join(dir, name)
+		if actual := symlink_target_type(path); actual != expected {
 			t.Fatalf("symlink %s: expected target type %d got %d", name, expected, actual)
+		}
+		// The T key must only be sent to terminals that advertise support for it
+		for _, accepts := range []bool{false, true} {
+			dnd.terminal_accepts_symlink_target_type = accepts
+			cmds := dnd.remote_symlink_cmds(path, "target", 2, 3, 4)
+			if len(cmds) != 2 {
+				t.Fatalf("symlink %s: expected 2 escape codes got %d", name, len(cmds))
+			}
+			for _, cmd := range cmds {
+				if e := utils.IfElse(accepts, expected, 0); cmd.SymlinkTargetType != e {
+					t.Fatalf("symlink %s, terminal accepts T: %v: expected T=%d got T=%d", name, accepts, e, cmd.SymlinkTargetType)
+				}
+				if cmd.Type != 'k' || cmd.Xp != 1 || cmd.X != 3 || cmd.Yp != 3 || cmd.Y != 5 {
+					t.Fatalf("symlink %s: unexpected escape code: %#v", name, cmd)
+				}
+			}
+			if string(cmds[1].Payload) != "" {
+				t.Fatalf("symlink %s: end of data marker has payload: %#v", name, cmds[1].Payload)
+			}
 		}
 	}
 }

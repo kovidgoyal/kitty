@@ -4358,6 +4358,12 @@ void
 screen_handle_dnd_command(Screen *self, const DnDCommand *cmd_, const uint8_t *payload) {
     Window *w;
     if (!self->window_id || !(w = window_for_window_id(self->window_id))) return;
+    // Queries are allowed while a chunked transfer is in progress and must
+    // not disturb it
+    if (cmd_->type == 'q') {
+        dnd_query(w, cmd_->client_id);
+        return;
+    }
     const DnDCommand *cmd;
     DnDCommand copy;
     if (self->dnd_chunking.active) {
@@ -4409,9 +4415,6 @@ screen_handle_dnd_command(Screen *self, const DnDCommand *cmd_, const uint8_t *p
         } break;
         case 'k': {
             drag_remote_file_data(w, cmd->cell_x, cmd->cell_y, cmd->pixel_x, cmd->pixel_y, cmd->more != 0, payload, cmd->payload_sz);
-        } break;
-        case 'q': {
-            dnd_query(w, cmd->client_id);
         } break;
     }
 }
