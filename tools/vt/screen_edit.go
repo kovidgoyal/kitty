@@ -206,6 +206,9 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 		if self.selections.intersects_screen_lines(int(a), int(b)) {
 			self.selections.clear()
 		}
+		if self.url_ranges.intersects_screen_lines(int(a), int(b)) {
+			self.url_ranges.clear()
+		}
 	}
 	if how < 2 {
 		self.EraseInLine(how, private)

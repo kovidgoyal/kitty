@@ -67,6 +67,7 @@ func (self *selections_state) clear() {
 
 func (self *Screen) clear_all_selections() {
 	self.selections.clear()
+	self.url_ranges.clear()
 }
 
 func (s *Selection) is_empty() bool {
@@ -108,6 +109,9 @@ func (self *selections_state) has_screen_line(y int) bool {
 func (self *Screen) clear_intersecting_selections(y uint) {
 	if self.selections.has_screen_line(int(y)) {
 		self.selections.clear()
+	}
+	if self.url_ranges.has_screen_line(int(y)) {
+		self.url_ranges.clear()
 	}
 }
 
@@ -164,6 +168,7 @@ func (self *Screen) move_selection_by_one_row(s *Selection, up bool) {
 // alone and selections that span moving and stationary rows or are on the line
 // that is discarded are cleared.
 func (self *Screen) index_selection(up bool, top, bottom uint, via_history bool) {
+	self.url_ranges.clear()
 	first_moving, last_moving := int(top), int(bottom)
 	if via_history {
 		first_moving = math.MinInt

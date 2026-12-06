@@ -298,6 +298,16 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 			params[i] = int32(as_uint(t, a))
 		}
 		s.SelectGraphicRendition(params, false)
+	case "hyperlink_at":
+		if url := s.HyperlinkAt(as_uint(t, args[0]), as_uint(t, args[1])); url != "" {
+			return url
+		}
+		return nil
+	case "current_url_text":
+		if text, found := s.CurrentURLText(); found {
+			return text
+		}
+		return nil
 	case "historybuf.pagerhist_as_text":
 		return s.historybuf.PagerHistoryAsText(false)
 	case "historybuf.pagerhist_write":
