@@ -11,8 +11,11 @@ var _ = fmt.Print
 // The position and formatting of the cursor. The shape and blinking of the
 // cursor are added with the Screen.
 type Cursor struct {
-	X, Y  uint
-	Style CellStyle
+	X, Y uint
+	// One of the CURSOR_ constants, 0 means the default shape
+	Shape       uint8
+	NonBlinking bool
+	Style       CellStyle
 	// A cache of the index of Style in the CellStyleTable of the screen, see
 	// CellStyleTable.InternCached(). It needs no invalidation.
 	style_idx uint32

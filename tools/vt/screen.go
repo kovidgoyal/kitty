@@ -9,24 +9,6 @@ import (
 
 var _ = fmt.Print
 
-// The modes that can be set with SM and RM, see kitty/modes.h
-const (
-	LNM_MODE         = 20
-	IRM_MODE         = 4
-	DECCOLM          = 3
-	DECOM            = 6
-	DECAWM           = 7
-	DECTCEM          = 25
-	ALT_SCREEN_47    = 47
-	ALT_SCREEN_1047  = 1047
-	ALT_SCREEN_1049  = 1049
-	SAVE_CURSOR_1048 = 1048
-)
-
-type ScreenModes struct {
-	LNM, IRM, DECCOLM, DECOM, DECAWM, DECTCEM bool
-}
-
 type charset_state struct {
 	// The table in use, nil for ASCII, and the tables for G0 and G1
 	current, zero, one *[256]rune
@@ -34,10 +16,10 @@ type charset_state struct {
 }
 
 type savepoint struct {
-	cursor        Cursor
-	DECOM, DECAWM bool
-	charset       charset_state
-	valid         bool
+	cursor                 Cursor
+	DECOM, DECAWM, DECSCNM bool
+	charset                charset_state
+	valid                  bool
 }
 
 // The state of a terminal: the cells of the screen and its scrollback, the
@@ -46,14 +28,21 @@ type savepoint struct {
 // a Parser are applied to it.
 type Screen struct {
 	NoopHandler
-	columns, lines    uint
-	text_cache        *TextCache
-	main_linebuf      *LineBuf
-	alt_linebuf       *LineBuf
-	linebuf           *LineBuf
-	historybuf        *HistoryBuf
-	Cursor            Cursor
-	Modes             ScreenModes
+	columns, lines uint
+	text_cache     *TextCache
+	main_linebuf   *LineBuf
+	alt_linebuf    *LineBuf
+	linebuf        *LineBuf
+	historybuf     *HistoryBuf
+	Cursor         Cursor
+	Modes          ScreenModes
+	saved_modes    ScreenModes
+	extra_cursors  extra_cursors_state
+	// The stacks of the flags of the kitty keyboard protocol of the main and alternate screens
+	main_key_encoding_flags, alt_key_encoding_flags [8]uint8
+	key_encoding_flags                              *[8]uint8
+	// 0 is unknown, 1 visible, 2 not visible
+	visibility_state  uint8
 	margin_top        uint
 	margin_bottom     uint
 	tabstops          []bool
@@ -98,6 +87,7 @@ func NewScreen(columns, lines, scrollback uint) (*Screen, error) {
 	ans.linebuf = ans.main_linebuf
 	ans.main_tabstops, ans.alt_tabstops = make([]bool, columns), make([]bool, columns)
 	ans.tabstops = ans.main_tabstops
+	ans.key_encoding_flags = &ans.main_key_encoding_flags
 	ans.reset_state(true)
 	return ans, nil
 }
@@ -124,6 +114,8 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	if is_hard_reset && !self.IsMainLineBuf() {
 		self.toggle_screen_buffer(true, true)
 	}
+	self.main_key_encoding_flags, self.alt_key_encoding_flags = [8]uint8{}, [8]uint8{}
+	self.extra_cursors = extra_cursors_state{}
 	self.last_graphic_char = 0
 	self.main_savepoint.valid, self.alt_savepoint.valid = false, false
 	self.tab_cache = [16]uint32{}
@@ -133,7 +125,8 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 		self.historybuf.Clear()
 		self.Hyperlinks.Clear()
 	}
-	self.Modes = ScreenModes{DECAWM: true, DECTCEM: true}
+	self.Modes = ScreenModes{DECAWM: true, DECTCEM: true, DECARM: true}
+	self.saved_modes = self.Modes
 	self.active_hyperlink_id = 0
 	self.charset = charset_state{}
 	self.prompt_settings = prompt_settings{}
@@ -345,34 +338,6 @@ func (self *Screen) ClearTabStop(how uint) {
 
 func (self *Screen) ResetTabStops() { init_tabstops(self.tabstops) }
 
-func (self *Screen) SetMode(mode uint, private bool)   { self.set_mode(mode, private, true) }
-func (self *Screen) ResetMode(mode uint, private bool) { self.set_mode(mode, private, false) }
-
-func (self *Screen) set_mode(mode uint, private, val bool) {
-	if !private {
-		switch mode {
-		case LNM_MODE:
-			self.Modes.LNM = val
-		case IRM_MODE:
-			self.Modes.IRM = val
-		}
-		return
-	}
-	switch mode {
-	case DECOM:
-		self.Modes.DECOM = val
-		self.CursorPosition(1, 1)
-	case DECAWM:
-		self.Modes.DECAWM = val
-	case DECTCEM:
-		self.Modes.DECTCEM = val
-	case ALT_SCREEN_47, ALT_SCREEN_1047, ALT_SCREEN_1049:
-		if val != !self.IsMainLineBuf() {
-			self.toggle_screen_buffer(mode == ALT_SCREEN_1049, mode != ALT_SCREEN_47)
-		}
-	}
-}
-
 func (self *Screen) savepoint() *savepoint {
 	if self.IsMainLineBuf() {
 		return &self.main_savepoint
@@ -381,7 +346,7 @@ func (self *Screen) savepoint() *savepoint {
 }
 
 func (self *Screen) SaveCursor() {
-	*self.savepoint() = savepoint{cursor: self.Cursor, DECOM: self.Modes.DECOM, DECAWM: self.Modes.DECAWM, charset: self.charset, valid: true}
+	*self.savepoint() = savepoint{cursor: self.Cursor, DECOM: self.Modes.DECOM, DECAWM: self.Modes.DECAWM, DECSCNM: self.Modes.DECSCNM, charset: self.charset, valid: true}
 }
 
 func (self *Screen) RestoreCursor() {
@@ -389,10 +354,12 @@ func (self *Screen) RestoreCursor() {
 	if !sp.valid {
 		self.CursorPosition(1, 1)
 		self.Modes.DECOM = false
+		self.set_mode_from_const(DECSCNM, false)
 		self.charset = charset_state{}
 		return
 	}
 	self.Modes.DECOM, self.Modes.DECAWM = sp.DECOM, sp.DECAWM
+	self.set_mode_from_const(DECSCNM, sp.DECSCNM)
 	self.Cursor = sp.cursor
 	self.charset = sp.charset
 	// A saved cursor one cell past the right margin is waiting to wrap.
@@ -412,11 +379,13 @@ func (self *Screen) toggle_screen_buffer(save_cursor, clear_alt_screen bool) {
 		}
 		self.linebuf = self.alt_linebuf
 		self.tabstops = self.alt_tabstops
+		self.key_encoding_flags = &self.alt_key_encoding_flags
 		self.CursorPosition(1, 1)
 		self.Cursor = Cursor{}
 	} else {
 		self.linebuf = self.main_linebuf
 		self.tabstops = self.main_tabstops
+		self.key_encoding_flags = &self.main_key_encoding_flags
 		if save_cursor {
 			self.RestoreCursor()
 		}
@@ -424,6 +393,7 @@ func (self *Screen) toggle_screen_buffer(save_cursor, clear_alt_screen bool) {
 	self.HistoryScroll(SCROLL_FULL, false)
 	self.IsDirty = true
 	self.clear_all_selections()
+	self.clear_extra_cursors()
 }
 
 func (self *Screen) Reset() { self.reset_state(true) }

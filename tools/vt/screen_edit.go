@@ -179,7 +179,12 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 		a, b = self.Cursor.Y+1, self.lines
 	case 1:
 		a, b = 0, self.Cursor.Y
+	case 22:
+		self.move_into_scrollback()
+		how = 2
+		fallthrough
 	case 2, 3:
+		self.clear_extra_cursors()
 		a, b = 0, self.lines
 	default:
 		return
@@ -390,4 +395,23 @@ func (self *Screen) reset_style_table_if_unused() {
 		}
 	}
 	t.Reset()
+}
+
+// Move the content of the screen into the scrollback
+func (self *Screen) move_into_scrollback() {
+	if !self.IsMainLineBuf() || self.margin_top != 0 || self.margin_bottom != self.lines-1 {
+		return
+	}
+	num_of_lines_to_move := self.lines
+	for num_of_lines_to_move > 0 {
+		// the lines of the screen, not the visual lines, which are lines from
+		// the scrollback when it is scrolled
+		if !line_is_empty(self.linebuf.Line(num_of_lines_to_move - 1)) {
+			break
+		}
+		num_of_lines_to_move--
+	}
+	for ; num_of_lines_to_move > 0; num_of_lines_to_move-- {
+		self.index_up(0, num_of_lines_to_move-1, true)
+	}
 }

@@ -3,8 +3,10 @@
 package vt
 
 import (
+	"bytes"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +21,8 @@ var _ = fmt.Print
 // parser_tests.json. Tests that use something the Go Screen does not have yet
 // are skipped, see unsupported_screen_features. That list must end empty.
 
+var color_stack_re = regexp.MustCompile("\x1b\\[[0-9]*#[PQR]")
+
 type unsupported struct{ what string }
 
 func unsupported_feature(what string) { panic(unsupported{what}) }
@@ -27,14 +31,52 @@ var mode_names = map[string]struct {
 	mode    uint
 	private bool
 }{
-	"IRM": {IRM_MODE, false}, "LNM": {LNM_MODE, false}, "DECAWM": {DECAWM, true}, "DECOM": {DECOM, true},
-	"DECCOLM": {DECCOLM, true}, "DECTCEM": {DECTCEM, true},
+	"IRM": {IRM, false}, "LNM": {LNM, false}, "DECAWM": {DECAWM >> 5, true}, "DECOM": {DECOM >> 5, true},
+	"DECCOLM": {DECCOLM >> 5, true}, "DECTCEM": {DECTCEM >> 5, true},
+}
+
+// The handler that gets the parsed input in tests. Like the Callbacks of the
+// Python tests it records what the host of a Screen is told about
+type test_host struct {
+	*Screen
+	clipboard_control    string
+	da1                  []string
+	cc_buf               [][]any
+	num_of_resize_events int
+}
+
+func (h *test_host) ReportDeviceAttributes(which uint, start_modifier byte) {
+	if which == 0 && start_modifier == 0 {
+		payload := "?62;"
+		if strings.Contains(h.clipboard_control, "write-clipboard") {
+			// see https://github.com/contour-terminal/vt-extensions/blob/master/clipboard-extension.md
+			payload += "52;"
+		}
+		h.da1 = append(h.da1, payload+"c")
+	}
+}
+
+func (h *test_host) ClipboardControl(code int, data []byte) {
+	h.cc_buf = append(h.cc_buf, []any{string(data), code == -52})
+}
+
+func (h *test_host) SetMode(mode uint, private bool) {
+	h.Screen.SetMode(mode, private)
+	if private && mode == INBAND_RESIZE_NOTIFICATION>>5 {
+		h.num_of_resize_events++
+	}
+}
+
+func (h *test_host) clear() {
+	h.da1, h.cc_buf, h.num_of_resize_events = nil, nil, 0
 }
 
 type screen_test_state struct {
 	t     *testing.T
 	s     *Screen
 	p     *Parser
+	host  *test_host
+	out   bytes.Buffer
 	msg   string
 	lines uint
 }
@@ -166,9 +208,9 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 			unsupported_feature("mode " + as_string(t, args[0]))
 		}
 		if name == "set_mode" {
-			s.set_mode(m.mode, m.private, true)
+			s.SetMode(m.mode, m.private)
 		} else {
-			s.set_mode(m.mode, m.private, false)
+			s.ResetMode(m.mode, m.private)
 		}
 	case "toggle_alt_screen":
 		s.toggle_screen_buffer(true, true)
@@ -313,17 +355,22 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 			if err != nil {
 				t.Fatal(err)
 			}
+			st.out.Reset()
+			st.s.Output = &st.out
+			st.host = &test_host{Screen: st.s, clipboard_control: "write-clipboard write-primary read-clipboard-ask read-primary-ask"}
 			if options, ok := spec["options"].(map[string]any); ok {
 				for name, val := range options {
 					switch name {
 					case "scrollback_fill_enlarged_window":
 						st.s.ScrollbackFillEnlargedWindow = val == true
+					case "clipboard_control":
+						st.host.clipboard_control = as_string(t, val)
 					default:
 						unsupported_feature("option " + name)
 					}
 				}
 			}
-			st.p = NewParser(st.s)
+			st.p = NewParser(st.host)
 		}
 		s := st.s
 		var result any
@@ -338,11 +385,15 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 		}
 		if input, found := step["input"]; found {
 			data := unescape_bytes(t, input)
+			if color_stack_re.Match(data) {
+				// needs the color profile
+				unsupported_feature("color stack")
+			}
 			st.p.Parse(data)
 		}
 		for key := range step {
 			switch key {
-			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi", "cmd_output", "cmd_output_ansi", "multiline_chars":
+			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi", "cmd_output", "cmd_output_ansi", "multiline_chars", "written", "written_params", "callbacks", "clear_callbacks":
 			default:
 				unsupported_feature("check " + key)
 			}
@@ -356,6 +407,53 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 			if got := st.screen_line(int(parse_int(t, y))).AsANSI(); got != as_string(t, text) {
 				t.Errorf("%s ansi %s: expected %q got %q", msg, y, text, got)
 			}
+		}
+		if want, found := step["written"]; found {
+			if got, want := st.out.String(), string(unescape_bytes(t, want)); got != want {
+				t.Errorf("%s written: expected %q got %q", msg, want, got)
+			}
+		}
+		if params, found := step["written_params"]; found {
+			parts := as_list(t, msg+" written_params", params)
+			prefix, suffix := string(unescape_bytes(t, parts[0])), string(unescape_bytes(t, parts[2]))
+			w := st.out.String()
+			if !(strings.HasPrefix(w, prefix) && strings.HasSuffix(w, suffix) && len(w) >= len(prefix)+len(suffix)) {
+				t.Errorf("%s written: %q", msg, w)
+			} else {
+				var got []string
+				if middle := w[len(prefix) : len(w)-len(suffix)]; middle != "" {
+					got = strings.Split(middle, ";")
+				}
+				want := []string{}
+				for _, x := range as_list(t, msg+" written_params params", parts[1]) {
+					want = append(want, fmt.Sprint(x))
+				}
+				slices.Sort(got)
+				slices.Sort(want)
+				if !slices.Equal(got, want) && !(len(got) == 0 && len(want) == 0) {
+					t.Errorf("%s written params: expected %v got %v", msg, want, got)
+				}
+			}
+		}
+		for attr, want := range as_map(t, msg+" callbacks", or_empty(step["callbacks"])) {
+			var got any
+			switch attr {
+			case "da1":
+				got = st.host.da1
+			case "cc_buf":
+				got = st.host.cc_buf
+			case "num_of_resize_events":
+				got = st.host.num_of_resize_events
+			default:
+				unsupported_feature("callback " + attr)
+			}
+			if g, w := as_json(t, got), as_json(t, want); g != w {
+				t.Errorf("%s callbacks %s: expected %s got %s", msg, attr, w, g)
+			}
+		}
+		if step["clear_callbacks"] == true {
+			st.out.Reset()
+			st.host.clear()
 		}
 		if mode, found := step["multiline_chars"]; found {
 			check_multiline_chars(t, st.s, mode == "not_torn", msg)
