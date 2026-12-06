@@ -154,10 +154,6 @@ type Parser struct {
 	one     [1]rune
 	// The decoded payload of a graphics command
 	base64_buf []byte
-
-	// The number of escape codes that were complete but not dispatched
-	// because the dispatch of that kind of code is not implemented
-	undispatched int
 }
 
 func NewParser(h Handler) *Parser {
@@ -349,8 +345,6 @@ func (self *Parser) dispatch_string(s vte_state, code []byte) {
 		self.dispatch_osc(code, false)
 	case state_dcs:
 		self.dispatch_dcs(code)
-	default:
-		self.undispatched++
 	}
 }
 

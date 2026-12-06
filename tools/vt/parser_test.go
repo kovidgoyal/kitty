@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"testing"
@@ -104,6 +105,42 @@ func TestOSC6ReportedOnce(t *testing.T) {
 	msg := "Ignoring OSC 6/106, used by XTerm to enable/disable special colors used for rendering bold/italic/underline"
 	expect_events(t, "OSC 6 and 106", "\x1b]6;x\x07\x1b]106;x\x07\x1b]6;x\x07", 0, []any{"error", msg})
 	expect_events(t, "OSC 106 in another Parser", "\x1b]106;x\x07", 0)
+}
+
+// The numbers of glyph protocol viewBoxes, the results are those of the C
+// glyph_parse_number(). The shared test data has the ones that fit in a viewBox.
+func TestGlyphParseNumber(t *testing.T) {
+	zeros := strings.Repeat("0", 200000)
+	for _, tc := range []struct {
+		input string
+		want  float32
+		end   int
+	}{
+		{"0.1", 0.1, 3},
+		{"-0", float32(math.Copysign(0, -1)), 2},
+		{".5e1x", 5, 4},
+		{"1ex", 1, 1},
+		{"1e+", 1, 1},
+		{"1234567890123456789012", math.Float32frombits(0x6285da24), 22},
+		{"0." + zeros + "1e200001", 1, 200010},
+		{"1" + zeros + "e-200000", 1, 200009},
+		{"1" + zeros + "e-2000000", 0, 200010},
+		{"3.4e38", 3.4e38, 6},
+		// not a number, or one that does not fit in a float32
+		{"1.", 0, -1},
+		{".", 0, -1},
+		{"e5", 0, -1},
+		{"", 0, -1},
+		{"3.4028236e38", 0, -1},
+		{"1e39", 0, -1},
+		{"1e18446744073709551617", 0, -1},
+		{"0." + zeros + "1e2000000", 0, -1},
+	} {
+		got, end, ok := glyph_parse_number([]byte(tc.input), 0)
+		if ok != (tc.end >= 0) || (ok && (got != tc.want || end != tc.end || math.Signbit(float64(got)) != math.Signbit(float64(tc.want)))) {
+			t.Errorf("Parsing %.30q: got %v, %d, %v expected %v, %d", tc.input, got, end, ok, tc.want, tc.end)
+		}
+	}
 }
 
 type payload_handler struct {

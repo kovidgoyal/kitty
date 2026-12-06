@@ -502,8 +502,11 @@ SMOOTH_SCROLL_NO_POSITION = -(2**31)
 def command_fields(event: str, fields: dict[str, object]) -> dict[str, object]:
     # command structs as their specified fields with flags as strings. A field
     # is specified when non-zero, except for the position of smooth scroll
-    # commands, for which zero is a valid position
+    # commands, for which zero is a valid position. Glyph protocol commands
+    # have all the fields that were parsed, as zero is a valid value for them.
     ans: dict[str, object] = {}
+    if event == 'glyph_command':
+        return {k: v.decode() if isinstance(v, bytes) else as_json(v) for k, v in fields.items()}
     for k, v in fields.items():
         k = k or 'payload'
         if isinstance(v, bytes):
