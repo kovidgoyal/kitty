@@ -82,7 +82,17 @@
       {"input": "12\\x1bDa", "events": ["12", ["screen_index"], "a"], "lines": {"0": "12", "1": "  a"}},
       {"input": "\\x1bxa", "events": [["error", "Unknown char after ESC: 0x78"], "a"]},
       {"input": "\\x1bc123", "events": [["screen_reset"], "123"], "lines": {"0": "123"}},
-      {"input": "\\x1b.\\x1ba", "events": [["error", "Unhandled charset related escape code: 0x2e 0x1b"], "a"]}
+      {"input": "\\x1b.\\x1ba", "events": [["error", "Unhandled charset related escape code: 0x2e 0x1b"], "a"]},
+      {"comment": "ESC codes without parameters", "input": "\\x1bE\\x1bM\\x1bH\\x1b7\\x1b8\\x1b>\\x1b=\\x1b#8", "events": [["screen_nel"], ["screen_reverse_index"], ["screen_set_tab_stop"], ["screen_save_cursor"], ["screen_restore_cursor"], ["screen_normal_keypad_mode"], ["screen_alternate_keypad_mode"], ["screen_align"]]},
+      {"comment": "Designating the character sets", "input": "\\x1b(A\\x1b(B\\x1b(0\\x1b(U\\x1b(V\\x1b)A\\x1b)B\\x1b)0\\x1b)U\\x1b)V", "events": [["screen_designate_charset", 0, 65], ["screen_designate_charset", 0, 66], ["screen_designate_charset", 0, 48], ["screen_designate_charset", 0, 85], ["screen_designate_charset", 0, 86], ["screen_designate_charset", 1, 65], ["screen_designate_charset", 1, 66], ["screen_designate_charset", 1, 48], ["screen_designate_charset", 1, 85], ["screen_designate_charset", 1, 86]]},
+      {"comment": "Unsupported and unknown codes after an ESC and a char that takes another", "input": "\\x1b%@\\x1b%G\\x1b%x\\x1b#x\\x1b F\\x1b G\\x1b x\\x1b(x\\x1b)x\\x1b*0", "events": [["error", "Ignoring attempt to switch to non-utf8 encoding"], ["error", "Ignoring attempt to switch to utf8 encoding as we are always utf-8"], ["error", "Unhandled Esc % code: 0x78"], ["error", "Unhandled Esc # code: 0x78"], ["error", "Ignoring attempt to turn on/off C1 controls as we only support C0 controls"], ["error", "Ignoring attempt to turn on/off C1 controls as we only support C0 controls"], ["error", "Unhandled ESC SP escape code: 0x78"], ["error", "Unknown charset: 0x78"], ["error", "Unknown charset: 0x78"], ["error", "Unhandled charset related escape code: 0x2a 0x30"]]},
+      {"comment": "An ESC code split before its last char", "input": "\\x1b", "events": []},
+      {"input": "E", "events": [["screen_nel"]]},
+      {"input": "\\x1b#", "events": []},
+      {"input": "8", "events": [["screen_align"]]},
+      {"input": "\\x1b(", "events": []},
+      {"input": "0", "events": [["screen_designate_charset", 0, 48]]},
+      {"comment": "An ESC after an ESC is not the start of a code", "input": "\\x1b\\x1bD", "events": [["error", "Unknown char after ESC: 0x1b"], "D"]}
     ]},
     {"name": "simple_parsing", "steps": [
       {"input": "12", "events": ["12"], "lines": {"0": "12"}, "cursor": {"x": 2}},
@@ -100,6 +110,34 @@
       {"input": "a\\x1b_+\\\\+\\x1b\\\\bcde", "events": ["a", ["error", "Unrecognized APC code: 0x2b"], "bcde"]},
       {"input": "a\\x1b^+\\\\+\\x1b\\\\bcde", "events": ["a", ["error", "Unrecognized PM code: 0x2b"], "bcde"]},
       {"input": "a\\x1bX+\\\\+\\x1b\\\\bcde", "events": ["a", ["error", "Unrecognized SOS code: 0x2b"], "bcde"]}
+    ]},
+    {"name": "c0_controls", "steps": [
+      {"comment": "C0 controls in text are separate events, those that are not handled are ignored and DEL is drawn", "input": "a\\x07b\\x08c\\td\\x0ee\\x0ff\\ng\\x0bh\\x0ci\\rj\\x00\\x01\\x1fk\\x7fl", "events": ["a", ["screen_bell"], "b", ["screen_backspace"], "c", ["screen_tab"], "d", ["screen_change_charset", 1], "e", ["screen_change_charset", 0], "f", ["screen_linefeed"], "g", ["screen_linefeed"], "h", ["screen_linefeed"], "i", ["screen_carriage_return"], "jk\u007fl"]}
+    ]},
+    {"name": "csi_framing", "steps": [
+      {"comment": "An ESC ends a CSI code, with an error, and is not the start of a code", "input": "\\x1b[\\x1bA", "events": [["error", "Invalid character in CSI: 0x1b (0x1b), ignoring the sequence"], "A"]},
+      {"comment": "Invalid chars at the start of a code, in its parameters and after an intermediate char", "input": "\\x1b[1;\\x01\\x1b[\\x80\\x1b[ \\x1bC\\x1b[1 \\x01", "events": [["error", "Invalid character in CSI: 0x1 (0x1), ignoring the sequence"], ["error", "Invalid character in CSI: 0x80 (0x80), ignoring the sequence"], ["error", "Invalid character in CSI: 0x1b (0x1b), ignoring the sequence"], "C", ["error", "Invalid character in CSI: 0x1 (0x1), ignoring the sequence"]]},
+      {"comment": "A private marker after the parameters is invalid", "input": "\\x1b[1?", "events": [["error", "Invalid character in CSI: ? (0x3f), ignoring the sequence"]]},
+      {"comment": "Controls at the start of a CSI code are drawn and the code continues", "input": "\\x1b[\\x07\\x08\\x1b", "events": [["screen_bell"], ["screen_backspace"], ["error", "Invalid character in CSI: 0x1b (0x1b), ignoring the sequence"]]},
+      {"comment": "[, \\, ], ^ and _ are not final chars of a CSI code", "input": "\\x1b[[\\x1b[\\\\\\x1b[]\\x1b[^\\x1b[_\\x1b[1[\\x1b[1\\\\\\x1b[1]\\x1b[1^\\x1b[1_", "events": [["error", "Invalid character in CSI: [ (0x5b), ignoring the sequence"], ["error", "Invalid character in CSI: \\ (0x5c), ignoring the sequence"], ["error", "Invalid character in CSI: ] (0x5d), ignoring the sequence"], ["error", "Invalid character in CSI: ^ (0x5e), ignoring the sequence"], ["error", "Invalid character in CSI: _ (0x5f), ignoring the sequence"], ["error", "Invalid character in CSI: [ (0x5b), ignoring the sequence"], ["error", "Invalid character in CSI: \\ (0x5c), ignoring the sequence"], ["error", "Invalid character in CSI: ] (0x5d), ignoring the sequence"], ["error", "Invalid character in CSI: ^ (0x5e), ignoring the sequence"], ["error", "Invalid character in CSI: _ (0x5f), ignoring the sequence"]]},
+      {"comment": "Controls in a CSI code are drawn and the code continues", "input": "\\x1b[1\\x07\\x08;\\r\\x1b", "events": [["screen_bell"], ["screen_backspace"], ["screen_carriage_return"], ["error", "Invalid character in CSI: 0x1b (0x1b), ignoring the sequence"]]},
+      {"comment": "A control after the intermediate char is drawn and ends the code", "input": "\\x1b[ \\x07qr", "events": [["screen_bell"], "qr"]},
+      {"comment": "A CSI code split across calls", "input": "\\x1b[", "events": []},
+      {"input": "1;", "events": []},
+      {"input": "2\\x07", "events": [["screen_bell"]]},
+      {"input": "\\x1b", "events": [["error", "Invalid character in CSI: 0x1b (0x1b), ignoring the sequence"]]}
+    ]},
+    {"name": "string_code_framing", "steps": [
+      {"comment": "An ST is BEL or ESC \\", "input": "\\x1b^ab\\x07c\\x1b^de\\x1b\\\\f", "events": [["error", "Unrecognized PM code: 0x61"], "c", ["error", "Unrecognized PM code: 0x64"], "f"]},
+      {"comment": "A \\ that does not follow an ESC is part of the code, as is an ESC that is not followed by a \\", "input": "\\x1b^ab\\\\c\\x1b[d\\x1b\\x1b\\\\e", "events": [["error", "Unrecognized PM code: 0x61"], "e"]},
+      {"comment": "Codes of less than two bytes are ignored", "input": "\\x1b^\\x07x\\x1b^a\\x07y\\x1bX\\x1b\\\\z", "events": ["xyz"]},
+      {"comment": "An ST split across calls", "input": "\\x1bXab\\x1b", "events": []},
+      {"input": "\\\\c", "events": [["error", "Unrecognized SOS code: 0x61"], "c"]},
+      {"input": "\\x1bXab", "events": []},
+      {"input": "\\x07d", "events": [["error", "Unrecognized SOS code: 0x61"], "d"]},
+      {"input": "\\x1bXa\\\\", "events": []},
+      {"input": "\\x1b", "events": []},
+      {"input": "\\\\e", "events": [["error", "Unrecognized SOS code: 0x61"], "e"]}
     ]},
     {"name": "osc_codes", "steps": [
       {"input": "a\\x1b]2;x\\\\ryz\\x1b\\\\bcde", "events": ["a", ["set_title", "x\\ryz"], "bcde"], "lines": {"0": "abcde"}, "callbacks": {"titlebuf": ["x\\ryz"]}, "clear_callbacks": true},
