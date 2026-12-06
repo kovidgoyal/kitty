@@ -64,6 +64,8 @@ type Screen struct {
 	selections           selections_state
 	// The ranges of the cells of the URL or hyperlink under the mouse
 	url_ranges selections_state
+	// The colors changed by the program, see ColorProfile
+	ColorProfile ColorProfile
 	// The characters, other than letters and digits, that are part of words when selecting by word
 	SelectByWordCharacters, SelectByWordCharactersForward string
 	prompt_settings                                       prompt_settings
@@ -118,6 +120,7 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	}
 	self.main_key_encoding_flags, self.alt_key_encoding_flags = [8]uint8{}, [8]uint8{}
 	self.extra_cursors = extra_cursors_state{}
+	self.ColorProfile.Reset()
 	self.last_graphic_char = 0
 	self.main_savepoint.valid, self.alt_savepoint.valid = false, false
 	self.tab_cache = [16]uint32{}

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,14 +17,10 @@ import (
 var _ = fmt.Print
 
 // Runs the tests of the Screen in screen_tests.json, see the description in
-// parser_tests.json. Tests that use something the Go Screen does not have yet
-// are skipped, see unsupported_screen_features. That list must end empty.
+// parser_tests.json. A test that uses something the Go Screen does not
+// support fails.
 
-var color_stack_re = regexp.MustCompile("\x1b\\[[0-9]*#[PQR]")
-
-type unsupported struct{ what string }
-
-func unsupported_feature(what string) { panic(unsupported{what}) }
+func unsupported_feature(what string) { panic("Unsupported by the Go Screen: " + what) }
 
 var mode_names = map[string]struct {
 	mode    uint
@@ -334,17 +329,8 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 	return nil
 }
 
-func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what string) {
+func run_shared_screen_test(t *testing.T, test shared_test) {
 	t.Helper()
-	defer func() {
-		if r := recover(); r != nil {
-			if u, ok := r.(unsupported); ok {
-				unsupported_what = u.what
-				return
-			}
-			panic(r)
-		}
-	}()
 	var st screen_test_state
 	st.t = t
 	for i, step := range test.steps {
@@ -403,10 +389,7 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 		}
 		if input, found := step["input"]; found {
 			data := unescape_bytes(t, input)
-			if color_stack_re.Match(data) {
-				// needs the color profile
-				unsupported_feature("color stack")
-			}
+
 			st.p.Parse(data)
 		}
 		for key := range step {
@@ -611,31 +594,15 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 			}
 		}
 	}
-	return ""
 }
 
 func TestSharedScreenTests(t *testing.T) {
-	ran := 0
-	skipped := map[string][]string{}
 	for _, test := range load_shared_tests(t, "screen_tests.json") {
 		if is_buffer_test(test) {
 			continue
 		}
-		t.Run(test.name, func(t *testing.T) {
-			if what := run_shared_screen_test(t, test); what != "" {
-				skipped[what] = append(skipped[what], test.name)
-				t.Skip(what)
-			} else {
-				ran++
-			}
-		})
+		t.Run(test.name, func(t *testing.T) { run_shared_screen_test(t, test) })
 	}
-	var features []string
-	for f, names := range skipped {
-		features = append(features, fmt.Sprintf("%s (%d)", f, len(names)))
-	}
-	slices.Sort(features)
-	t.Logf("Ran %d tests, skipped for: %s", ran, strings.Join(features, ", "))
 }
 
 // The multiline_chars check of the shared tests, see kitty_tests/parser_tests.json
