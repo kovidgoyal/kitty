@@ -177,6 +177,12 @@ func (self *Parser) Parse(data []byte) {
 			data = data[self.decoder.NumConsumed:]
 			if found_esc {
 				self.state, self.esc_intermediate = state_esc, 0
+				// CSI is the most common code, skip the trip through consume_esc()
+				if len(data) > 0 && data[0] == '[' {
+					self.state = state_csi
+					self.csi.reset()
+					data = data[1:]
+				}
 			}
 		case state_esc:
 			self.consume_esc(data[0])
