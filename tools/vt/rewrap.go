@@ -402,6 +402,13 @@ func resize_screen_buffers(lb *LineBuf, hb *HistoryBuf, lines, columns uint, cur
 		t.pending_wrap = t.x >= lb.xnum
 	}
 	r.rewrap()
+	if hb != nil && hb.pagerhist != nil {
+		ans.hb.pagerhist = hb.pagerhist
+		hb.pagerhist = nil
+		if ans.hb.xnum != hb.xnum && ans.hb.pagerhist.len() > 0 {
+			ans.hb.pagerhist.rewrap_needed = true
+		}
+	}
 	ans.num_content_lines_before = r.num_content_lines_before
 	ans.num_content_lines_after = min(r.dest_y+1, ans.lb.ynum)
 	if ans.hb != nil {

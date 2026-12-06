@@ -167,6 +167,9 @@ func (self *WCWidthIterator) Parse(b []byte) (ans int) {
 	return self.current_width
 }
 
+// Whether the last rune parsed was added to the cell before it, rather than starting a new cell
+func (self *WCWidthIterator) LastCombined() bool { return self.combined }
+
 func (self *WCWidthIterator) CurrentWidth() int {
 	return self.current_width
 }

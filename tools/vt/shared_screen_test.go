@@ -298,6 +298,12 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 			params[i] = int32(as_uint(t, a))
 		}
 		s.SelectGraphicRendition(params, false)
+	case "historybuf.pagerhist_as_text":
+		return s.historybuf.PagerHistoryAsText(false)
+	case "historybuf.pagerhist_write":
+		s.historybuf.PagerHistoryWrite(as_string(t, args[0]))
+	case "historybuf.pagerhist_rewrap":
+		s.historybuf.PagerHistoryRewrap(as_uint(t, args[0]))
 	case "set":
 		path, val := as_string(t, args[0]), args[1]
 		switch path {
@@ -363,6 +369,8 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 					switch name {
 					case "scrollback_fill_enlarged_window":
 						st.s.ScrollbackFillEnlargedWindow = val == true
+					case "scrollback_pager_history_size":
+						st.s.historybuf.SetPagerHistorySize(as_uint(t, val))
 					case "clipboard_control":
 						st.host.clipboard_control = as_string(t, val)
 					default:

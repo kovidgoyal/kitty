@@ -32,6 +32,8 @@ type HistoryBuf struct {
 	// while it is in the buffer.
 	num_pushed uint64
 	text_cache *TextCache
+	// Lines that no longer fit, nil if disabled
+	pagerhist *pager_history
 }
 
 // Create a history buffer for at most ynum lines of xnum cells. The text cache,
@@ -133,6 +135,9 @@ func (self *HistoryBuf) SetLastCharAsContinuation(lnum uint, wrapped bool) {
 func (self *HistoryBuf) Clear() {
 	self.count, self.start_of_data = 0, 0
 	self.segments = nil
+	if self.pagerhist != nil {
+		self.pagerhist.clear()
+	}
 }
 
 // Add the line as the newest line, removing the oldest line if the buffer is
@@ -144,6 +149,9 @@ func (self *HistoryBuf) Push(line Line) error {
 	pos := (self.start_of_data + self.count) % self.ynum
 	self.num_pushed++
 	if self.count == self.ynum {
+		if self.pagerhist != nil {
+			self.pagerhist.push(self.line_at(self.start_of_data))
+		}
 		self.start_of_data = (self.start_of_data + 1) % self.ynum
 	} else {
 		self.count++
