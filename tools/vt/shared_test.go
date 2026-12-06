@@ -456,6 +456,39 @@ func (r *recorder) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) {
 	r.add_command("graphics_command", cmd, payload)
 }
 
+// The fields of glyph_command_as_dict(), all that were parsed
+func (r *recorder) HandleGlyphCommand(cmd *GlyphCommand, payload []byte) {
+	fields := map[string]any{"verb": string(rune(cmd.Verb)), "fmt": string(cmd.Format), "reply": int(cmd.Reply)}
+	if cmd.HasCP {
+		fields["cp"] = nil
+		if cmd.CPValid {
+			fields["cp"] = int(cmd.CP)
+		}
+	}
+	if cmd.HasGrapheme {
+		fields["grapheme"] = nil
+		if cmd.GraphemeValid {
+			fields["grapheme"] = cmd.Grapheme
+		}
+	}
+	if p := cmd.Placement; !cmd.PlacementValid {
+		fields["placement_invalid"] = true
+	} else {
+		if cmd.HasViewBox {
+			fields["vb"] = []float64{float64(p.ViewBox[0]), float64(p.ViewBox[1]), float64(p.ViewBox[2]), float64(p.ViewBox[3])}
+		}
+		fields["fit"] = string(p.Fit)
+		fields["align"] = []string{string(p.AlignH), string(p.AlignV)}
+	}
+	if cmd.HasPayload {
+		if !utf8.Valid(payload) {
+			return
+		}
+		fields["payload"] = string(payload)
+	}
+	r.add("glyph_command", fields)
+}
+
 func (r *recorder) HandleDnDCommand(cmd *DnDCommand, payload []byte) {
 	r.add_command("dnd_command", cmd, payload)
 }
@@ -501,7 +534,7 @@ var supported_events = []string{
 	"set_active_hyperlink", "desktop_notify", "set_dynamic_color", "color_control", "clipboard_control", "shell_prompt_marking",
 	"file_transmission", "screen_push_dynamic_colors", "screen_pop_dynamic_colors", "osc_context", "program_status_report",
 	"activation_token_request", "screen_xtversion", "report_mode_status", "screen_soft_reset",
-	"multicell_command", "dnd_command", "smooth_scroll_command", "graphics_command",
+	"multicell_command", "dnd_command", "smooth_scroll_command", "graphics_command", "glyph_command",
 	"screen_request_capabilities", "screen_start_pending_mode", "screen_stop_pending_mode",
 	"handle_remote_cmd", "handle_overlay_ready", "handle_kitten_result", "handle_remote_print", "handle_remote_echo",
 	"handle_remote_ssh", "handle_remote_askpass", "handle_remote_clone", "handle_remote_edit", "handle_remote_color_scheme",
@@ -513,7 +546,7 @@ var supported_error_prefixes = []string{
 	"Unknown char after ESC", "Ignoring attempt to", "Unhandled Esc", "Unhandled ESC SP", "Unknown charset",
 	"Unhandled charset related escape code", "Invalid character in CSI", "CSI escape code has too many parameters",
 	"CSI escape too long", "CSI code", "SGR escape code", "Unknown CSI", "Unknown OSC escape code", "Unknown DCS escape code", "Ignoring OSC", "Ignoring malformed OSC 8",
-	"DECSTR escape code", "Escape codes to resize", "Unrecognized APC code", "Unrecognized PM code", "Unrecognized SOS code",
+	"DECSTR escape code", "Escape codes to resize", "Unrecognized APC code", "Ignoring APC escape code", "Unrecognized PM code", "Unrecognized SOS code",
 }
 
 func has_unsupported_event(t testing.TB, events any) bool {

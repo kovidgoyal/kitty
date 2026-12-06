@@ -59,7 +59,7 @@ func (self *Parser) dispatch_apc(buf []byte) {
 	case 'G':
 		self.parse_graphics_code(buf)
 	case '2':
-		self.undispatched++
+		self.dispatch_glyph_code(buf)
 	default:
 		self.errorf("Unrecognized APC code: 0x%x", buf[0])
 	}

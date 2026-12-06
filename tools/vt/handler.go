@@ -202,6 +202,9 @@ type Handler interface {
 	// APC G, the payload is decoded from base64 and is valid only until the
 	// call returns
 	HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte)
+	// APC 25a1, the glyph protocol. The command and payload are valid only
+	// until the call returns.
+	HandleGlyphCommand(cmd *GlyphCommand, payload []byte)
 
 	// DCS codes. The data is valid only until the call returns.
 	// DCS + q and DCS $ q, kind is the + or $ and query the rest of the code
@@ -327,6 +330,7 @@ func (NoopHandler) ActivationTokenRequest(data []byte)                          
 func (NoopHandler) HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte) {}
 func (NoopHandler) HandleDnDCommand(cmd *DnDCommand, payload []byte)             {}
 func (NoopHandler) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte)   {}
+func (NoopHandler) HandleGlyphCommand(cmd *GlyphCommand, payload []byte)         {}
 func (NoopHandler) RequestCapabilities(kind byte, query []byte)                  {}
 func (NoopHandler) StartPendingMode()                                            {}
 func (NoopHandler) StopPendingMode()                                             {}
