@@ -72,7 +72,7 @@ parse_smooth_scroll_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_
                     case action: {
                         g.action = parser_buf[pos++];
                         if (g.action != 'd' && (g.action < 'q' || g.action > 's')) {
-                            REPORT_ERROR("Malformed SmoothScrollCommand control block, unknown flag value for action: 0x%x", g.action);
+                            REPORT_ERROR("Malformed SmoothScrollCommand control block, unknown flag value for action: 0x%x", (unsigned char)g.action);
                             return;
                         };
                     } break;
@@ -81,7 +81,8 @@ parse_smooth_scroll_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_
                     case query_action: {
                         g.query_action = parser_buf[pos++];
                         if ((g.query_action < 'A' || g.query_action > 'Z') && (g.query_action < 'a' || g.query_action > 'z')) {
-                            REPORT_ERROR("Malformed SmoothScrollCommand control block, unknown flag value for query_action: 0x%x", g.query_action);
+                            REPORT_ERROR(
+                                "Malformed SmoothScrollCommand control block, unknown flag value for query_action: 0x%x", (unsigned char)g.query_action);
                             return;
                         };
                     } break;
@@ -90,7 +91,7 @@ parse_smooth_scroll_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_
                     case orientation: {
                         g.orientation = parser_buf[pos++];
                         if (g.orientation != 'h' && g.orientation != 'v') {
-                            REPORT_ERROR("Malformed SmoothScrollCommand control block, unknown flag value for orientation: 0x%x", g.orientation);
+                            REPORT_ERROR("Malformed SmoothScrollCommand control block, unknown flag value for orientation: 0x%x", (unsigned char)g.orientation);
                             return;
                         };
                     } break;

@@ -122,8 +122,12 @@ func (self *Parser) dispatch_osc(buf []byte, is_extended_osc bool) {
 		h.Error("Ignoring OSC 51 used by emacs shell")
 	case 60, 61:
 		h.Error("Ignoring OSC 60/61 used for query control in XTerm")
-	case text_size_code, dnd_code, smooth_scroll_code:
-		self.undispatched++
+	case text_size_code:
+		self.parse_multicell_code(data)
+	case dnd_code:
+		self.parse_dnd_code(data)
+	case smooth_scroll_code:
+		self.parse_smooth_scroll_code(data)
 	case 133:
 		h.ShellPromptMarking(data)
 	case file_transfer_code:

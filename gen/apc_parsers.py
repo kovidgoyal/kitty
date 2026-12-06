@@ -75,7 +75,7 @@ def parse_flag(keymap: KeymapType, type_map: dict[str, Any], command_class: str)
             case {attr}: {{
                 g.{attr} = parser_buf[pos++];
                 if ({q}) {{
-                    REPORT_ERROR("Malformed {command_class} control block, unknown flag value for {attr}: 0x%x", g.{attr});
+                    REPORT_ERROR("Malformed {command_class} control block, unknown flag value for {attr}: 0x%x", (unsigned char)g.{attr});
                     return;
                 }};
             }}
@@ -309,6 +309,226 @@ static inline void
     """
 
 
+def go_field_type(atype: Union[frozenset[str], str]) -> str:
+    if isinstance(atype, str):
+        return {'int': 'int32', 'uint': 'uint32'}[atype]
+    return 'byte'
+
+
+GO_TEMPLATE = """
+// The fields of a command, as parsed by @FUNC@()
+type @CLASS@ struct {
+@FIELDS@
+}
+
+func (self *Parser) @FUNC@(buf []byte) {
+	var g @CLASS@
+	@POST_INIT@
+	const (
+		key_state = iota
+		equal_state
+		uint_state
+		int_state
+		flag_state
+		after_value_state
+		skip_value_state
+		payload_state
+	)
+	state, value_state := key_state, flag_state
+	key := byte('@INITIAL_KEY@')
+	pos := @START@
+	@PAYLOAD_DECL@
+	if pos < len(buf) && buf[pos] == ';' {
+		state = after_value_state
+	}
+	for pos < len(buf) {
+		switch state {
+		case key_state:
+			key = buf[pos]
+			pos++
+			state = equal_state
+			switch key {
+			@KEY_CASES@
+			default:
+				@UNKNOWN_KEY@
+			}
+		case equal_state:
+			pos++
+			if buf[pos-1] != '=' {
+				self.errorf("Malformed @CLASS@ control block, no = after key, found: 0x%x instead", buf[pos-1])
+				return
+			}
+			state = value_state
+		case flag_state:
+			switch key {
+			@FLAG_CASES@
+			}
+			state = after_value_state
+		case int_state, uint_state:
+			negative := false
+			if state == int_state && buf[pos] == '-' {
+				negative = true
+				pos++
+			}
+			var lcode uint64
+			i := pos
+			for ; i < min(len(buf), pos+10); i++ {
+				n := buf[i] - '0'
+				if n > 9 {
+					break
+				}
+				lcode = lcode*10 + uint64(n)
+			}
+			if i == pos {
+				self.errorf("Malformed @CLASS@ control block, expecting an integer value for key: %c", key)
+				return
+			}
+			pos = i
+			if lcode > math.MaxUint32 {
+				self.h.Error("Malformed @CLASS@ control block, number is too large")
+				return
+			}
+			code := uint32(lcode)
+			if state == int_state {
+				limit := uint32(math.MaxInt32)
+				if negative {
+					limit++
+				}
+				if code > limit {
+					self.h.Error("Malformed @CLASS@ control block, number is too large")
+					return
+				}
+				switch key {
+				@INT_CASES@
+				}
+			} else {
+				switch key {
+				@UINT_CASES@
+				}
+			}
+			state = after_value_state
+		case after_value_state:
+			pos++
+			switch buf[pos-1] {
+			case '@FIELD_SEP@':
+				state = key_state
+			@PAYLOAD_AFTER_VALUE@
+			default:
+				self.errorf("Malformed @CLASS@ control block, expecting a @FIELD_SEP@ or semi-colon after a value, found: 0x%x", buf[pos-1])
+				return
+			}
+		@SKIP_CASE@
+		@PAYLOAD_CASE@
+		}
+	}
+	switch state {
+	case equal_state:
+		self.h.Error("Malformed @CLASS@ control block, no = after key")
+		return
+	case int_state, uint_state:
+		self.h.Error("Malformed @CLASS@ control block, expecting an integer value")
+		return
+	case flag_state:
+		self.h.Error("Malformed @CLASS@ control block, expecting a flag value")
+		return
+	}
+	self.h.@HANDLER@(&g@PAYLOAD_ARG@)
+}
+"""
+
+
+def generate_go(
+    function_name: str,
+    handler_method: str,
+    keymap: KeymapType,
+    command_class: str,
+    initial_key: str = 'a',
+    payload_allowed: bool = True,
+    start_parsing_at: int = 1,
+    field_sep: str = ',',
+    post_init: str = '',
+    ignore_unknown_keys: bool = False,
+) -> str:
+    # The Go version of generate(), for commands whose payload is not base64
+    # encoded. The result is formatted by gofmt.
+    fields, key_cases, flag_cases, int_cases, uint_cases = [], [], [], [], []
+    for ch, (attr, atype) in keymap.items():
+        field = attr.capitalize()
+        fields.append(f'{field} {go_field_type(atype)}')
+        value_state = atype + '_state' if isinstance(atype, str) else 'flag_state'
+        key_cases.append(f"case '{ch}': value_state = {value_state}")
+        if atype == 'int':
+            int_cases.append(f"case '{ch}': g.{field} = signed_value(code, negative)")
+        elif atype == 'uint':
+            uint_cases.append(f"case '{ch}': g.{field} = code")
+        else:
+            bad_value = ' && '.join(disallowed_checks(f'g.{field}', atype))
+            flag_cases.append(f"""case '{ch}':
+                g.{field} = buf[pos]
+                pos++
+                if {bad_value} {{
+                    self.errorf("Malformed {command_class} control block, unknown flag value for {attr}: 0x%x", g.{field})
+                    return
+                }}""")
+    skip_case = ''
+    if ignore_unknown_keys:
+        unknown_key = 'value_state = skip_value_state'
+        skip_case = f"""case skip_value_state:
+            if buf[pos] == '{field_sep}' || buf[pos] == ';' {{
+                state = after_value_state
+            }} else {{
+                pos++
+            }}"""
+    else:
+        unknown_key = f'self.errorf("Malformed {command_class} control block, invalid key character: 0x%x", key); return'
+    ans = GO_TEMPLATE
+    for k, v in {
+        'CLASS': command_class,
+        'FIELDS': '\n'.join(fields),
+        'FUNC': function_name,
+        'POST_INIT': post_init,
+        'INITIAL_KEY': initial_key,
+        'START': str(start_parsing_at),
+        'KEY_CASES': '\n'.join(key_cases),
+        'UNKNOWN_KEY': unknown_key,
+        'FLAG_CASES': '\n'.join(flag_cases),
+        'INT_CASES': '\n'.join(int_cases),
+        'UINT_CASES': '\n'.join(uint_cases),
+        'FIELD_SEP': field_sep,
+        'HANDLER': handler_method,
+        'PAYLOAD_AFTER_VALUE': "case ';': state = payload_state" if payload_allowed else '',
+        'PAYLOAD_ARG': ', payload' if payload_allowed else '',
+        'PAYLOAD_DECL': 'var payload []byte' if payload_allowed else '',
+        'PAYLOAD_CASE': 'case payload_state: payload = buf[pos:]; pos = len(buf)' if payload_allowed else '',
+        'SKIP_CASE': skip_case,
+    }.items():
+        ans = ans.replace(f'@{k}@', v)
+    return ans
+
+
+GO_PREAMBLE = """
+func signed_value(code uint32, negative bool) int32 {
+	if negative {
+		return int32(-int64(code))
+	}
+	return int32(code)
+}
+"""
+
+
+def write_go_file(text: str, path: str) -> None:
+    src = f'// Code generated by {os.path.basename(__file__)}; DO NOT EDIT.\n\npackage vt\n\nimport (\n\t"math"\n)\n\n{GO_PREAMBLE}{text}'
+    ans = subprocess.run(['gofmt', '-s'], input=src, capture_output=True, text=True, check=True).stdout
+    try:
+        with open(path) as f:
+            if f.read() == ans:
+                return
+    except FileNotFoundError:
+        pass
+    with open(path, 'w') as f:
+        f.write(ans)
+
+
 def write_header(text: str, path: str) -> None:
     with open(path, 'w') as f:
         print(f'// This file is generated by {os.path.basename(__file__)} do not edit!', file=f, end='\n\n')
@@ -318,8 +538,10 @@ def write_header(text: str, path: str) -> None:
     subprocess.check_call([os.path.abspath('autoformat')])
 
 
-def parsers() -> None:
+def parsers(go_only: bool = False) -> None:
+    # The C headers are checked in, the Go code is generated when building
     flag = frozenset
+    go_text: list[str] = []
     keymap: KeymapType = {
         'a': ('action', flag('tTqpdfac')),
         'd': ('delete_action', flag('aAiIcCfFnNpPqQrRxXyYzZ')),
@@ -355,7 +577,8 @@ def parsers() -> None:
         'e': ('report_supported', flag(string.ascii_letters)),
     }
     text = generate('parse_graphics_code', 'screen_handle_graphics_command', 'graphics_command', keymap, 'GraphicsCommand')
-    write_header(text, 'kitty/parse-graphics-command.h')
+    if not go_only:
+        write_header(text, 'kitty/parse-graphics-command.h')
 
     keymap = {
         'w': ('width', 'uint'),
@@ -379,7 +602,9 @@ def parsers() -> None:
         start_parsing_at=0,
         field_sep=':',
     )
-    write_header(text, 'kitty/parse-multicell-command.h')
+    if not go_only:
+        write_header(text, 'kitty/parse-multicell-command.h')
+    go_text.append(generate_go('parse_multicell_code', 'HandleMultiCellCommand', keymap, 'MultiCellCommand', start_parsing_at=0, field_sep=':'))
 
     keymap = {
         't': ('type', flag('aAmMrRopPqeEk')),
@@ -403,7 +628,9 @@ def parsers() -> None:
         # The DnD protocol requires unknown keys to be ignored
         ignore_unknown_keys=True,
     )
-    write_header(text, 'kitty/parse-dnd-command.h')
+    if not go_only:
+        write_header(text, 'kitty/parse-dnd-command.h')
+    go_text.append(generate_go('parse_dnd_code', 'HandleDnDCommand', keymap, 'DnDCommand', start_parsing_at=0, field_sep=':', ignore_unknown_keys=True))
 
     keymap = {
         'a': ('action', flag('dsrq')),
@@ -431,7 +658,21 @@ def parsers() -> None:
         field_sep=':',
         post_init='g.position = SMOOTH_SCROLL_NO_POSITION;',
     )
-    write_header(text, 'kitty/parse-smooth-scroll-command.h')
+    if not go_only:
+        write_header(text, 'kitty/parse-smooth-scroll-command.h')
+    go_text.append(
+        generate_go(
+            'parse_smooth_scroll_code',
+            'HandleSmoothScrollCommand',
+            keymap,
+            'SmoothScrollCommand',
+            payload_allowed=False,
+            start_parsing_at=0,
+            field_sep=':',
+            post_init='g.Position = SmoothScrollNoPosition',
+        )
+    )
+    write_go_file('\n'.join(go_text), 'tools/vt/commands_generated.go')
 
 
 def main(args: list[str] = sys.argv) -> None:

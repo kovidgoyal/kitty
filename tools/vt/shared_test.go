@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -199,6 +200,11 @@ func (r *recorder) add_if_utf8(name string, args ...any) {
 	for _, a := range args {
 		if s, is_str := a.(string); is_str && !utf8.ValidString(s) {
 			return
+		}
+		if m, is_map := a.(map[string]any); is_map {
+			if s, is_str := m["payload"].(string); is_str && !utf8.ValidString(s) {
+				return
+			}
 		}
 	}
 	r.add(name, args...)
@@ -404,6 +410,49 @@ func (r *recorder) SetActiveHyperlink(id []byte, url []byte) {
 	r.add("set_active_hyperlink", field(id), field(url))
 }
 
+// The fields of a command as in the Python EventDump: the fields that are not
+// zero, with flags as strings, except for the position of smooth scroll
+// commands, for which zero is a valid position. The payload is a field too, it
+// has to be UTF-8 as for the strings of the other events.
+func (r *recorder) add_command(name string, cmd any, payload []byte) {
+	v := reflect.ValueOf(cmd).Elem()
+	fields := map[string]any{}
+	for i := 0; i < v.NumField(); i++ {
+		key := strings.ToLower(v.Type().Field(i).Name)
+		switch f := v.Field(i); f.Kind() {
+		case reflect.Uint8:
+			if f.Uint() != 0 {
+				fields[key] = string(rune(f.Uint()))
+			}
+		case reflect.Uint32:
+			if f.Uint() != 0 {
+				fields[key] = f.Uint()
+			}
+		case reflect.Int32:
+			if f.Int() != 0 && !(key == "position" && f.Int() == SmoothScrollNoPosition) || key == "position" && f.Int() != SmoothScrollNoPosition {
+				fields[key] = f.Int()
+			}
+		}
+	}
+	// the Python EventDump leaves out the payload if it is a single NUL, as for the other fields
+	if len(payload) > 0 && string(payload) != "\x00" {
+		fields["payload"] = string(payload)
+	}
+	r.add(name, fields)
+}
+
+func (r *recorder) HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte) {
+	r.add_command("multicell_command", cmd, payload)
+}
+
+func (r *recorder) HandleDnDCommand(cmd *DnDCommand, payload []byte) {
+	r.add_command("dnd_command", cmd, payload)
+}
+
+func (r *recorder) HandleSmoothScrollCommand(cmd *SmoothScrollCommand) {
+	r.add_command("smooth_scroll_command", cmd, nil)
+}
+
 var _ Handler = (*recorder)(nil)
 
 // The events the parser dispatches so far
@@ -424,6 +473,7 @@ var supported_events = []string{
 	"set_active_hyperlink", "desktop_notify", "set_dynamic_color", "color_control", "clipboard_control", "shell_prompt_marking",
 	"file_transmission", "screen_push_dynamic_colors", "screen_pop_dynamic_colors", "osc_context", "program_status_report",
 	"activation_token_request", "screen_xtversion", "report_mode_status", "screen_soft_reset",
+	"multicell_command", "dnd_command", "smooth_scroll_command",
 }
 
 // The messages of the errors the parser reports so far
