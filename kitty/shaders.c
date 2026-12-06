@@ -3159,22 +3159,20 @@ start_os_window_rendering(OSWindow *os_window, Tab *tab) {
         } else {
             if (os_window->indirect_output.fbo_b_id) free_framebuffer(&os_window->indirect_output.fbo_b_id);
         }
-        // Named texture persist: per-window, recreated when global texture dimensions change
+        // Named texture persist: per-window, sized to and recreated with the viewport
         if (custom_shaders.end.textures & (1u << CUSTOM_SHADER_TEXTURE_PERSIST)) {
-            if (os_window->persist_texture_generation != global_state.layers_render_texture.texture_generation) {
+            if (os_window->persist_texture_width != os_window->viewport_width || os_window->persist_texture_height != os_window->viewport_height) {
                 if (os_window->persist_texture_id) free_texture(&os_window->persist_texture_id);
                 if (os_window->persist_fbo_id) free_framebuffer(&os_window->persist_fbo_id);
                 setup_texture_as_render_target(
-                    (unsigned)global_state.layers_render_texture.width,
-                    (unsigned)global_state.layers_render_texture.height,
-                    &os_window->persist_texture_id,
-                    &os_window->persist_fbo_id);
-                os_window->persist_texture_generation = global_state.layers_render_texture.texture_generation;
+                    (unsigned)os_window->viewport_width, (unsigned)os_window->viewport_height, &os_window->persist_texture_id, &os_window->persist_fbo_id);
+                os_window->persist_texture_width = os_window->viewport_width;
+                os_window->persist_texture_height = os_window->viewport_height;
             }
         } else {
             if (os_window->persist_texture_id) {
                 free_texture(&os_window->persist_texture_id);
-                os_window->persist_texture_generation = 0;
+                os_window->persist_texture_width = 0;
             }
             if (os_window->persist_fbo_id) free_framebuffer(&os_window->persist_fbo_id);
         }

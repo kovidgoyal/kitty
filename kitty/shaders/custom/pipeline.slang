@@ -96,6 +96,19 @@ encode_pointer_map(float2 texel_pos, uint active_groups) {
     return float4(hi / 255.f, (q - hi * 256.f) / 255.f);
 }
 
+// The size of a combined texture sampler, see texture_size() in
+// kitty/shaders/utils.slang for why this is needed.
+int2
+kitty_texture_size(Sampler2D s) {
+    __target_switch {
+    case metal: __intrinsic_asm "int2($0.get_width(), $0.get_height())";
+    default:
+        int w, h;
+        s.GetDimensions(w, h);
+        return int2(w, h);
+    }
+}
+
 public float4
 pipeline_fragment_main(float2 backbuffer_pos, int group, float4 viewport, float animation_progress, bool convert_to_srgb, uint active_groups) {
     float4 color = backbuffer.Sample(backbuffer_pos); // pre multiplied linear RGB
@@ -119,7 +132,8 @@ pipeline_fragment_main(float2 backbuffer_pos, int group, float4 viewport, float 
         { backbuffer, src_scale, max_pos },
         { a, src_scale, max_pos },
         { b, src_scale, max_pos },
-        { persist, src_scale, max_pos },
+        // persist is sized to the viewport, unless the backbuffer stands in for it
+        { persist, float2(csd.viewport_size_pixels) / float2(kitty_texture_size(persist)), max_pos },
         { csd.num_windows, kitty_windows, csd.viewport_size_pixels, csd.timestamp_seconds, csd.timestamp_fraction },
         viewport_pos,
         viewport,
