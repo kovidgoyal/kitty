@@ -172,9 +172,27 @@ func unescape_bytes(t testing.TB, x any) []byte {
 // EventDump does.
 type recorder struct {
 	events []any
+	// The text drawn since the last event that is not text
+	text []rune
+}
+
+func (r *recorder) flush_text() {
+	if len(r.text) > 0 {
+		r.events = append(r.events, string(r.text))
+		r.text = r.text[:0]
+	}
+}
+
+// The events so far, which are then cleared
+func (r *recorder) take() []any {
+	r.flush_text()
+	ans := r.events
+	r.events = []any{}
+	return ans
 }
 
 func (r *recorder) add(name string, args ...any) {
+	r.flush_text()
 	r.events = append(r.events, append([]any{name}, args...))
 }
 
@@ -197,13 +215,7 @@ func (r *recorder) Draw(text []rune) {
 			r.add("screen_carriage_return")
 		default:
 			if ch >= ' ' {
-				if n := len(r.events); n > 0 {
-					if s, is_str := r.events[n-1].(string); is_str {
-						r.events[n-1] = s + string(ch)
-						continue
-					}
-				}
-				r.events = append(r.events, string(ch))
+				r.text = append(r.text, ch)
 			}
 		}
 	}
@@ -298,7 +310,7 @@ func run_shared_test(t *testing.T, test shared_test, chunk_size int, stats *shar
 		if !has_input {
 			continue
 		}
-		r.events = []any{}
+		r.take()
 		undispatched := p.undispatched
 		parse_in_chunks(p, unescape_bytes(t, input), chunk_size)
 		stats.parsed++
@@ -311,7 +323,7 @@ func run_shared_test(t *testing.T, test shared_test, chunk_size int, stats *shar
 			continue
 		}
 		stats.checked++
-		if got, want := as_json(t, r.events), as_json(t, expected); got != want {
+		if got, want := as_json(t, r.take()), as_json(t, expected); got != want {
 			t.Errorf("%s step %d: events not as expected with chunks of %d\nexpected: %s\n     got: %s", test.name, i, chunk_size, want, got)
 		}
 	}

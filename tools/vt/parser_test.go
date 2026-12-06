@@ -15,7 +15,7 @@ var _ = fmt.Print
 func parse_to_events(data string, chunk_size int) []any {
 	r := &recorder{events: []any{}}
 	parse_in_chunks(NewParser(r), []byte(data), chunk_size)
-	return r.events
+	return r.take()
 }
 
 func expect_events(t *testing.T, what, input string, chunk_size int, expected ...any) {
