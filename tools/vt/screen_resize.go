@@ -121,6 +121,11 @@ func (self *Screen) Resize(lines, columns uint) error {
 		occupied_lines := max(num_content_lines_after, self.Cursor.Y+1)
 		sp := self.savepoint()
 		for occupied_lines < self.lines && self.lines-self.Cursor.Y > lines_after_cursor_before_resize {
+			if self.historybuf.Count() == 0 {
+				break
+			}
+			// must be done before popping the history line
+			self.nuke_multiline_chars_torn_by_scroll(0, self.lines-1, false, true)
 			popped, ok := self.historybuf.Pop()
 			if !ok {
 				break

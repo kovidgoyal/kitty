@@ -3,7 +3,6 @@
 package vt
 
 import (
-	"bytes"
 	"fmt"
 	"reflect"
 	"slices"
@@ -339,14 +338,11 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 		}
 		if input, found := step["input"]; found {
 			data := unescape_bytes(t, input)
-			if bytes.Contains(data, []byte("\x1b]66;")) {
-				unsupported_feature("OSC 66")
-			}
 			st.p.Parse(data)
 		}
 		for key := range step {
 			switch key {
-			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi", "cmd_output", "cmd_output_ansi":
+			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi", "cmd_output", "cmd_output_ansi", "multiline_chars":
 			default:
 				unsupported_feature("check " + key)
 			}
@@ -360,6 +356,9 @@ func run_shared_screen_test(t *testing.T, test shared_test) (unsupported_what st
 			if got := st.screen_line(int(parse_int(t, y))).AsANSI(); got != as_string(t, text) {
 				t.Errorf("%s ansi %s: expected %q got %q", msg, y, text, got)
 			}
+		}
+		if mode, found := step["multiline_chars"]; found {
+			check_multiline_chars(t, st.s, mode == "not_torn", msg)
 		}
 		for _, as_ansi := range []bool{false, true} {
 			key := "cmd_output"
@@ -521,4 +520,53 @@ func TestSharedScreenTests(t *testing.T) {
 	}
 	slices.Sort(features)
 	t.Logf("Ran %d tests, skipped for: %s", ran, strings.Join(features, ", "))
+}
+
+// The multiline_chars check of the shared tests, see kitty_tests/parser_tests.json
+func check_multiline_chars(t *testing.T, s *Screen, not_torn bool, msg string) {
+	t.Helper()
+	first := 0
+	if s.IsMainLineBuf() {
+		first = -int(s.historybuf.Count())
+	}
+	type mc struct{ x, y, scale int }
+	cell := func(x uint, y int) *mc {
+		c := &s.range_line(y).Cells[x]
+		if c.W2.Is_multicell() == 0 || c.W1.Scale() <= 1 {
+			return nil
+		}
+		return &mc{int(c.W2.X()), int(c.W2.Y()), int(c.W1.Scale())}
+	}
+	continues := func(above, below *mc) bool {
+		return above != nil && below != nil && *below == mc{above.x, above.y + 1, above.scale}
+	}
+	for y := first; y < int(s.lines); y++ {
+		for x := uint(0); x < s.columns; x++ {
+			c := cell(x, y)
+			if c == nil || (y > first && continues(cell(x, y-1), c)) {
+				continue
+			}
+			last, n := c, 1
+			for y+n < int(s.lines) {
+				below := cell(x, y+n)
+				if !continues(last, below) {
+					break
+				}
+				last = below
+				n++
+			}
+			where := fmt.Sprintf("%s multiline char run at (%d, %d): y=%d rows=%d scale=%d", msg, x, y, c.y, n, c.scale)
+			if c.y+n > c.scale {
+				t.Errorf("%s: run too long", where)
+			}
+			if not_torn {
+				if c.y > 0 && y != first {
+					t.Errorf("%s has its top rows removed", where)
+				}
+				if c.y+n < c.scale && y+n != int(s.lines) {
+					t.Errorf("%s has its bottom rows removed", where)
+				}
+			}
+		}
+	}
 }

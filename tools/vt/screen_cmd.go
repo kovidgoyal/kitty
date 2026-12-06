@@ -226,6 +226,13 @@ func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upp
 }
 
 func (self *Screen) delete_lines_impl(start, count, top, bottom uint) {
+	// remove the multiline chars intersecting the deleted lines [start, start + count)
+	self.nuke_multiline_char_intersecting_with(0, self.columns, start, start+1, false)
+	if int64(start)+int64(count) <= int64(bottom) {
+		self.nuke_multiline_chars_crossing(int(start + count - 1))
+	}
+	// blank lines come in at the bottom, separating the chars crossing the bottom margin
+	self.nuke_multiline_chars_crossing(int(bottom))
 	self.linebuf.DeleteLines(count, start, bottom)
 	self.IsDirty = true
 	self.clear_all_selections()

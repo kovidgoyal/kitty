@@ -70,7 +70,9 @@ type Screen struct {
 	// Pull lines from the history into view when the screen is enlarged
 	ScrollbackFillEnlargedWindow bool
 	last_visited_prompt          last_visited_prompt_state
-	selections                   selections_state
+	// Whether any multiline chars (scale > 1) were drawn since the last reset
+	multiline_chars_used bool
+	selections           selections_state
 	// The characters, other than letters and digits, that are part of words when selecting by word
 	SelectByWordCharacters, SelectByWordCharactersForward string
 	prompt_settings                                       prompt_settings
@@ -142,6 +144,7 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	self.IsDirty = true
 	if is_hard_reset {
 		self.clear_all_selections()
+		self.multiline_chars_used = false
 		self.scrolled_by = 0
 		self.last_visited_prompt.is_set = false
 	}

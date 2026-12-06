@@ -11,6 +11,7 @@ var _ = fmt.Print
 // Scroll the lines in [top, bottom] up by one, adding the first line to the
 // history when add_to_history
 func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
+	self.nuke_multiline_chars_torn_by_scroll(top, bottom, true, add_to_history)
 	self.linebuf.Index(top, bottom)
 	if add_to_history {
 		// the line that was at top is now at bottom
@@ -58,6 +59,7 @@ func (self *Screen) Scroll(count uint) {
 
 func (self *Screen) ReverseIndex() {
 	if self.Cursor.Y == self.margin_top {
+		self.nuke_multiline_chars_torn_by_scroll(self.margin_top, self.margin_bottom, false, false)
 		self.index_down(self.margin_top, self.margin_bottom, false)
 	} else {
 		self.CursorUp(1)
@@ -75,6 +77,9 @@ func (self *Screen) reverse_scroll(count uint, fill_from_scrollback bool) {
 	for ; count > 0; count-- {
 		var popped Line
 		copied := false
+		// must be done before popping the history line as removing chars
+		// can modify the parts of them that are in the history buffer
+		self.nuke_multiline_chars_torn_by_scroll(top, bottom, false, fill_from_scrollback && self.historybuf.Count() > 0)
 		if fill_from_scrollback {
 			popped, copied = self.historybuf.Pop()
 			// Keep a scrolled back viewport anchored on the same content
@@ -110,12 +115,6 @@ func (self *Screen) continue_to_next_line() {
 	self.linebuf.SetLastCharAsContinuation(self.Cursor.Y, true)
 	self.Cursor.X = 0
 	self.Linefeed()
-}
-
-// Remove the multicell char that has a cell at x, y, replacing its cells with
-// spaces if replace_with_spaces, otherwise with empty cells
-func (self *Screen) nuke_multicell_char_at(x, y uint, replace_with_spaces bool) {
-	self.nuke_multicell_char_in(self.linebuf, x, y, replace_with_spaces)
 }
 
 func (self *Screen) nuke_multicell_char_in(lb *LineBuf, x, y uint, replace_with_spaces bool) {
@@ -186,6 +185,9 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 		return
 	}
 	if b > a {
+		if how < 3 {
+			self.nuke_multiline_chars_split_by_erase(how, a, b)
+		}
 		if private {
 			for i := a; i < b; i++ {
 				self.linebuf.Line(i).ClearText(0, self.columns, 0)
@@ -220,6 +222,16 @@ func (self *Screen) InsertLines(count uint) {
 		count = 1
 	}
 	if top <= self.Cursor.Y && self.Cursor.Y <= bottom {
+		// remove multiline chars split at the cursor line
+		self.nuke_multiline_chars_crossing(int(self.Cursor.Y) - 1)
+		// and at the bottom of the region, chars crossing the bottom margin,
+		// and chars whose lower rows are pushed out of the region, except at
+		// the bottom of the screen, where they are partially scrolled off, as
+		// when scrolling down
+		self.nuke_multiline_chars_crossing(int(bottom))
+		if bottom+1 < self.lines && int64(bottom) >= int64(self.Cursor.Y)+int64(count) {
+			self.nuke_multiline_chars_crossing(int(bottom - count))
+		}
 		self.linebuf.InsertLines(count, self.Cursor.Y, bottom)
 		self.last_visited_prompt_insert_or_delete_lines(self.Cursor.Y, bottom, count, true)
 		self.IsDirty = true
@@ -234,14 +246,15 @@ func (self *Screen) DeleteLines(count uint) {
 		count = 1
 	}
 	if top <= self.Cursor.Y && self.Cursor.Y <= bottom {
-		self.linebuf.DeleteLines(count, self.Cursor.Y, bottom)
+		self.delete_lines_impl(self.Cursor.Y, count, top, bottom)
 		self.last_visited_prompt_insert_or_delete_lines(self.Cursor.Y, bottom, count, false)
-		self.IsDirty = true
 		self.CarriageReturn()
 	}
 }
 
-func (self *Screen) insert_characters_at(at, num, y uint) {
+func (self *Screen) insert_characters_at(at, num, y uint, replace_with_spaces bool) {
+	// multiline chars at x >= at are deleted
+	self.nuke_multiline_char_intersecting_with(at, self.columns, y, y+1, replace_with_spaces)
 	cells := self.linebuf.Line(y).Cells
 	// a multicell char split at the insertion point is removed
 	if at > 0 && at < self.columns && cells[at].W2.Is_multicell() != 0 && cells[at].W2.X() > 0 {
@@ -280,7 +293,7 @@ func (self *Screen) InsertCharacters(count uint) {
 	if num == 0 {
 		return
 	}
-	self.insert_characters_at(x, num, self.Cursor.Y)
+	self.insert_characters_at(x, num, self.Cursor.Y, false)
 	self.linebuf.Line(self.Cursor.Y).ApplyCursor(&self.Cursor, x, num, true)
 	self.linebuf.MarkLineDirty(self.Cursor.Y)
 	self.clear_intersecting_selections(self.Cursor.Y)
@@ -297,6 +310,8 @@ func (self *Screen) DeleteCharacters(count uint) {
 		return
 	}
 	y := self.Cursor.Y
+	// multiline chars at x >= at are deleted
+	self.nuke_multiline_char_intersecting_with(x, self.columns, y, y+1, false)
 	cells := self.linebuf.Line(y).Cells
 	if x > 0 && cells[x].W2.Is_multicell() != 0 && cells[x].W2.X() > 0 {
 		self.nuke_multicell_char_at(x, y, false)

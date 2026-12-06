@@ -64,15 +64,19 @@ func (self *Screen) set_draw_template(s *draw_state) {
 	s.template.W2.Set_style_idx(self.cursor_style_idx())
 }
 
-func (self *Screen) Draw(text []rune) {
+func (self *Screen) prepare_for_draw_text(s *draw_state) {
 	if self.text_cache.ShouldGC() {
 		self.GarbageCollectTextCache()
 	}
 	if self.text_cache.Styles.NeedsGC() {
 		self.GarbageCollectStyleTable()
 	}
+	self.set_draw_template(s)
+}
+
+func (self *Screen) Draw(text []rune) {
 	var s draw_state
-	self.set_draw_template(&s)
+	self.prepare_for_draw_text(&s)
 	self.IsDirty = true
 	self.init_draw_state(&s)
 	for _, ch := range text {
@@ -98,7 +102,14 @@ func (self *Screen) draw_control_char(s *draw_state, ch rune) {
 				self.continue_to_next_line()
 			} else if self.columns > 0 {
 				self.Cursor.X = self.columns - 1
-				self.nuke_multicell_chars_intersecting_with(self.Cursor.X, self.Cursor.X+1, self.Cursor.Y, true)
+				if c := &self.linebuf.Line(self.Cursor.Y).Cells[self.Cursor.X]; c.W2.Is_multicell() != 0 {
+					if c.W2.Y() != 0 {
+						// The move can go to another row or scroll
+						self.move_cursor_past_multicell(1)
+					} else {
+						self.nuke_multicell_char_at(self.Cursor.X, self.Cursor.Y, true)
+					}
+				}
 				self.Tab()
 			}
 		} else {
@@ -158,7 +169,13 @@ func (self *Screen) draw_char(s *draw_state, ch rune) {
 	}
 	cells := self.cursor_line_cells()
 	if self.Cursor.X < self.columns && cells[self.Cursor.X].W2.Is_multicell() != 0 {
-		self.nuke_multicell_char_at(self.Cursor.X, self.Cursor.Y, cells[self.Cursor.X].W2.X() != 0)
+		if cells[self.Cursor.X].W2.Y() != 0 {
+			self.move_cursor_past_multicell(1)
+
+			cells = self.cursor_line_cells()
+		} else {
+			self.nuke_multicell_char_at(self.Cursor.X, self.Cursor.Y, cells[self.Cursor.X].W2.X() != 0)
+		}
 	}
 	self.last_graphic_char = ch
 	if self.columns < self.Cursor.X+uint(width) {
@@ -172,16 +189,29 @@ func (self *Screen) draw_char(s *draw_state, ch rune) {
 			self.Cursor.X = self.columns - uint(width)
 		}
 		if c := &cells[self.Cursor.X]; c.W2.Is_multicell() != 0 {
-			self.nuke_multicell_char_at(self.Cursor.X, self.Cursor.Y, c.W2.X() > 0)
+			if c.W2.Y() != 0 {
+				// this also removes the multicell chars in the cells the char will occupy
+				self.move_cursor_past_multicell(uint(width))
+				cells = self.cursor_line_cells()
+			} else {
+				self.nuke_multicell_char_at(self.Cursor.X, self.Cursor.Y, c.W2.X() > 0)
+			}
 		}
 	}
 	if self.Modes.IRM {
-		self.insert_characters_at(self.Cursor.X, uint(width), self.Cursor.Y)
+		self.insert_characters_at(self.Cursor.X, uint(width), self.Cursor.Y, true)
 	}
 	fc := cells[self.Cursor.X:]
 	if width == 2 {
 		if fc[1].W2.Is_multicell() != 0 {
-			self.nuke_multicell_char_at(self.Cursor.X+1, self.Cursor.Y, true)
+			if fc[1].W2.Y() != 0 {
+				self.Cursor.X++
+				self.move_cursor_past_multicell(2)
+				cells = self.cursor_line_cells()
+				fc = cells[self.Cursor.X:]
+			} else {
+				self.nuke_multicell_char_at(self.Cursor.X+1, self.Cursor.Y, true)
+			}
 		}
 		self.write_multicell_char(fc, ch, s.template, uint(width))
 		s.prev_y, s.prev_x, s.have_prev = self.Cursor.Y, self.Cursor.X, true
@@ -235,14 +265,23 @@ func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit 
 	if len(text) >= max_num_codepoints_per_cell {
 		return start, limit, false
 	}
+	// must be computed before the char is changed
+	rows_start, rows_limit := int(y), int(y)+1
+	if cell.W2.Is_multicell() != 0 {
+		rows_start, rows_limit = self.multicell_char_rows(start, y)
+	}
 	text = append(text, chars[:min(len(chars), max_num_codepoints_per_cell-len(text))]...)
 	ch := Ch(0)
 	ch.Set_ch_or_idx(self.text_cache.GetOrInsertChars(text))
 	ch.Set_is_idx(1)
-	for i := start; i < limit; i++ {
-		cells[i].Ch = ch
+	// the cell has y == 0 so rows_start == y, the lower rows can be cut off at the bottom of the screen
+	for r := rows_start; r < rows_limit; r++ {
+		row := self.range_line(r).Cells
+		for i := start; i < limit; i++ {
+			row[i].Ch = ch
+		}
+		self.mark_range_line_dirty(r)
 	}
-	self.linebuf.MarkLineDirty(y)
 	return start, limit, true
 }
 
@@ -312,6 +351,10 @@ func (self *Screen) widen_cell(s *draw_state, xpos, new_width uint) {
 	}
 	for x := xpos + old_width; x < xpos+new_width; x++ {
 		if cells[x].W2.Is_multicell() != 0 {
+			if cells[x].W2.Y() != 0 {
+				self.move_widened_char(s, xpos, y, old_width, cell, new_width)
+				return
+			}
 			self.nuke_multicell_char_at(x, y, false)
 		}
 	}
@@ -323,54 +366,58 @@ func (self *Screen) widen_cell(s *draw_state, xpos, new_width uint) {
 	self.Cursor.X = max(self.Cursor.X, xpos+new_width)
 }
 
-// Move the char, of old_width cells at xpos in the line y, to the start of the
-// next line, at its new width
+// Move the char, of old_width cells at xpos in the line y, to the first place
+// at or after it with enough room for it at its new width, which is the width
+// of c, the cell to write.
 func (self *Screen) move_widened_char(s *draw_state, xpos, y, old_width uint, c Cell, new_width uint) {
 	cells := self.linebuf.Line(y).Cells
+	// Remove the char from its current cells before moving it, so that it is
+	// not removed as a multicell char in the way and the cells it is moved to
+	// can include its current cells
 	clear(cells[xpos:min(xpos+old_width, self.columns)])
 	self.linebuf.MarkLineDirty(y)
 	if new_width > self.columns {
+		// The char is too wide for the screen and is discarded, leaving the
+		// cursor where it was.
 		self.init_draw_state(s)
 		return
 	}
 	self.Cursor.X, self.Cursor.Y = xpos, y
-	if self.Modes.DECAWM {
-		self.continue_to_next_line()
-	} else {
-		self.Cursor.X = self.columns - new_width
-	}
-	dest := self.cursor_line_cells()
-	if dest[self.Cursor.X].W2.Is_multicell() != 0 {
-		self.nuke_multicell_char_at(self.Cursor.X, self.Cursor.Y, dest[self.Cursor.X].W2.X() > 0)
-	}
-	for x := uint(0); x < new_width; x++ {
-		dest[self.Cursor.X] = c
-		dest[self.Cursor.X].W2.Set_x(uint8(x))
-		self.Cursor.X++
+	if self.move_cursor_past_multicell(new_width) {
+		dest := self.cursor_line_cells()
+		for x := uint(0); x < new_width; x++ {
+			dest[self.Cursor.X] = c
+			dest[self.Cursor.X].W2.Set_x(uint8(x))
+			self.Cursor.X++
+		}
 	}
 	s.prev_y, s.prev_x, s.have_prev = self.Cursor.Y, self.Cursor.X-new_width, true
 }
 
 // Halve the width of the wide char whose first cell is at x in the line y
 func (self *Screen) halve_multicell_width(x, y uint) {
-	cells := self.linebuf.Line(y).Cells
-	start, limit := multicell_char_columns(cells, x)
-	new_width := cells[start].W2.Width() / 2
-	half_limit := min(limit, start+cells[start].multicell_x_limit()/2)
-	for i := start; i < half_limit; i++ {
-		cells[i].W2.Set_width(new_width)
+	start, limit := multicell_char_columns(self.linebuf.Line(y).Cells, x)
+	rows_start, rows_limit := self.multicell_char_rows(start, y)
+	ref := self.linebuf.Line(y).Cells[start]
+	new_width := ref.W2.Width() / 2
+	half_limit := min(limit, start+ref.multicell_x_limit()/2)
+	for r := rows_start; r < rows_limit; r++ {
+		cells := self.range_line(r).Cells
+		for i := start; i < half_limit; i++ {
+			cells[i].W2.Set_width(new_width)
+		}
+		for i := half_limit; i < limit; i++ {
+			// preserve the soft wrap marker, which lives in the last cell of the line
+			var blank Cell
+			blank.W2.Set_style_idx(cells[i].W2.Style_idx())
+			blank.W1.Set_next_char_was_wrapped(cells[i].W1.Next_char_was_wrapped())
+			cells[i] = blank
+		}
+		self.mark_range_line_dirty(r)
 	}
-	for i := half_limit; i < limit; i++ {
-		// preserve the soft wrap marker, which lives in the last cell of the line
-		var blank Cell
-		blank.W2.Set_style_idx(cells[i].W2.Style_idx())
-		blank.W1.Set_next_char_was_wrapped(cells[i].W1.Next_char_was_wrapped())
-		cells[i] = blank
-	}
-	self.linebuf.MarkLineDirty(y)
 	self.IsDirty = true
-	old_limit := start + 2
-	new_limit := old_limit - 1
+	old_limit := start + uint(ref.W1.Scale())*uint(ref.W2.Width())
+	new_limit := old_limit - (uint(ref.W1.Scale())*uint(ref.W2.Width()))/2
 	if self.Cursor.Y == y && self.Cursor.X > new_limit {
 		if self.Cursor.X >= old_limit {
 			self.Cursor.X -= old_limit - new_limit
