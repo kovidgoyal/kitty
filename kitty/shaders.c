@@ -2904,7 +2904,7 @@ draw_bg_image(OSWindow *os_window, Tab *tab) {
         } break;
     }
     bind_program(BGIMAGE_PROGRAM);
-    // altough we dont use this VO we need to ensure *some* VAO is bound at this point.
+    // although we dont use this VO we need to ensure *some* VAO is bound at this point.
     bind_vertex_array(tab->border_rects.vao_idx);
     param_4f(program_param(BGIMAGE_PROGRAM, "sizes"), vwidth, vheight, iwidth, iheight);
     param_1f(program_param(BGIMAGE_PROGRAM, "tiled"), tiled);

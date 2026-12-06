@@ -672,7 +672,7 @@ opt(
     option_type='positive_float',
     ctype='float',
     long_text="""
-The extra area around the handle to allow easier grabbing of the scollbar in units of cell width.""",
+The extra area around the handle to allow easier grabbing of the scrollbar in units of cell width.""",
 )
 
 opt(

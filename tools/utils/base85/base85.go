@@ -92,7 +92,7 @@ func encodeChunk(dst, src []byte) int {
 var decode_base = [5]uint32{85 * 85 * 85 * 85, 85 * 85 * 85, 85 * 85, 85, 1}
 
 // decodeChunk decodes 5 byte-chunk to 4 byte
-// if chunk size is less then 5, then it is padded before convertion.
+// if chunk size is less then 5, then it is padded before conversion.
 // return written bytes and error input index
 func decodeChunk(decode *[256]byte, dst, src []byte) (int, int) {
 	if len(src) == 0 {
