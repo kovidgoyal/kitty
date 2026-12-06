@@ -567,13 +567,17 @@ the pipeline via the ``KittyTextures`` struct (``t.a``, ``t.b``, ``t.persist``).
     Like ``a``/``b`` but survives across frames. Whatever is written to
     ``t.persist`` during frame *N* can be read back from ``t.persist`` during
     frame *N+1*. This allows effects that accumulate state over time (e.g.
-    simulation steps, trails, fluid simulations).
+    simulation steps, trails, fluid simulations). Each OS Window has its own
+    ``persist`` texture. It starts out fully transparent and its contents are
+    kept when the OS Window is resized, anchored at the top left corner, with
+    any newly exposed area being fully transparent.
 
 All three named textures cover the same area as the OS Window viewport and are
 sampled in the same UV co-ordinate space as ``t.pos``, via the ``Sample()``
 method on ``KittyTexture``. Note that the underlying GPU textures can be larger
-than the viewport, since kitty grows them to fit the largest OS Window and
-never shrinks them again, so always sample via ``Sample()`` rather than using
+than the viewport, since kitty grows them to fit the largest OS Window (for
+``persist``, the largest size its own OS Window has had) and never shrinks
+them again, so always sample via ``Sample()`` rather than using
 the raw ``tex`` sampler. They must be declared in the top-level ``textures``
 directive before they can be referenced. A named texture that is the output
 target for the current group cannot simultaneously be sampled as input; kitty

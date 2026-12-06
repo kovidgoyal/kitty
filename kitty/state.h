@@ -672,6 +672,8 @@ typedef struct OSWindow {
     gpu_texture_t persist_texture_id;
     gpu_render_target_t persist_fbo_id;
     int persist_texture_width, persist_texture_height;
+    // The size of the top left area of the persist texture that holds content written by shaders
+    int persist_valid_width, persist_valid_height;
     unsigned int active_tab, num_tabs, capacity, last_active_tab, last_num_tabs, last_active_window_id;
     bool focused_at_last_render, needs_render, needs_layers;
     unsigned keep_rendering_till_swap;

@@ -3159,22 +3159,55 @@ start_os_window_rendering(OSWindow *os_window, Tab *tab) {
         } else {
             if (os_window->indirect_output.fbo_b_id) free_framebuffer(&os_window->indirect_output.fbo_b_id);
         }
-        // Named texture persist: per-window, sized to and recreated with the viewport
+        // Named texture persist: per-window, grown to fit the largest viewport of this OS Window and
+        // never shrunk, so that its contents survive resizes and shrinking does not reallocate it.
+        // Its contents are anchored at the top left corner, like the viewport.
         if (custom_shaders.end.textures & (1u << CUSTOM_SHADER_TEXTURE_PERSIST)) {
-            if (os_window->persist_texture_width != os_window->viewport_width || os_window->persist_texture_height != os_window->viewport_height) {
-                if (os_window->persist_texture_id) free_texture(&os_window->persist_texture_id);
+            const int vw = os_window->viewport_width, vh = os_window->viewport_height;
+            bool needs_clear = vw > os_window->persist_valid_width || vh > os_window->persist_valid_height;
+            if (!os_window->persist_texture_id || os_window->persist_texture_width < vw || os_window->persist_texture_height < vh) {
+                gpu_texture_t old_texture = os_window->persist_texture_id;
+                os_window->persist_texture_id = 0;
                 if (os_window->persist_fbo_id) free_framebuffer(&os_window->persist_fbo_id);
+                if (!old_texture) os_window->persist_valid_width = os_window->persist_valid_height = 0;
+                os_window->persist_texture_width = MAX(os_window->persist_texture_width, vw);
+                os_window->persist_texture_height = MAX(os_window->persist_texture_height, vh);
                 setup_texture_as_render_target(
-                    (unsigned)os_window->viewport_width, (unsigned)os_window->viewport_height, &os_window->persist_texture_id, &os_window->persist_fbo_id);
-                os_window->persist_texture_width = os_window->viewport_width;
-                os_window->persist_texture_height = os_window->viewport_height;
+                    (unsigned)os_window->persist_texture_width,
+                    (unsigned)os_window->persist_texture_height,
+                    &os_window->persist_texture_id,
+                    &os_window->persist_fbo_id);
+                if (old_texture) {
+                    gpu_texture_copy(old_texture, os_window->persist_texture_id);
+                    free_texture(&old_texture);
+                }
+                needs_clear = true;
             }
+            if (needs_clear) {
+                // Only the area covered by the previous viewport holds content written by shaders,
+                // everything else is either undefined or stale from before the OS Window was last
+                // shrunk, so clear it, to make newly exposed areas transparent.
+                const unsigned tw = (unsigned)os_window->persist_texture_width, th = (unsigned)os_window->persist_texture_height;
+                const unsigned pw = (unsigned)MIN(os_window->persist_valid_width, os_window->persist_texture_width);
+                const unsigned ph = (unsigned)MIN(os_window->persist_valid_height, os_window->persist_texture_height);
+                bind_framebuffer_for_output(os_window->persist_fbo_id);
+                if (pw < tw) {
+                    enable_scissor((Viewport){.left = pw, .top = 0, .width = tw - pw, .height = th});
+                    clear_current_framebuffer();
+                }
+                if (ph < th && pw) {
+                    enable_scissor((Viewport){.left = 0, .top = ph, .width = pw, .height = th - ph});
+                    clear_current_framebuffer();
+                }
+                disable_scissor();
+            }
+            os_window->persist_valid_width = vw;
+            os_window->persist_valid_height = vh;
         } else {
-            if (os_window->persist_texture_id) {
-                free_texture(&os_window->persist_texture_id);
-                os_window->persist_texture_width = 0;
-            }
+            if (os_window->persist_texture_id) free_texture(&os_window->persist_texture_id);
             if (os_window->persist_fbo_id) free_framebuffer(&os_window->persist_fbo_id);
+            os_window->persist_texture_width = os_window->persist_texture_height = 0;
+            os_window->persist_valid_width = os_window->persist_valid_height = 0;
         }
         set_framebuffer_to_use_for_output(os_window->indirect_output.framebuffer_id);
         bind_framebuffer_for_output(0);

@@ -132,7 +132,8 @@ pipeline_fragment_main(float2 backbuffer_pos, int group, float4 viewport, float 
         { backbuffer, src_scale, max_pos },
         { a, src_scale, max_pos },
         { b, src_scale, max_pos },
-        // persist is sized to the viewport, unless the backbuffer stands in for it
+        // persist is per OS Window, so its size differs from that of the shared textures, unless
+        // the backbuffer stands in for it, so compute its scale from the bound texture
         { persist, float2(csd.viewport_size_pixels) / float2(kitty_texture_size(persist)), max_pos },
         { csd.num_windows, kitty_windows, csd.viewport_size_pixels, csd.timestamp_seconds, csd.timestamp_fraction },
         viewport_pos,
