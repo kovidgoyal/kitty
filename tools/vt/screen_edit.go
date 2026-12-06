@@ -1,0 +1,309 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package vt
+
+import (
+	"fmt"
+)
+
+var _ = fmt.Print
+
+// Scroll the lines in [top, bottom] up by one, adding the first line to the
+// history when add_to_history
+func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
+	self.linebuf.Index(top, bottom)
+	if add_to_history {
+		// the line that was at top is now at bottom
+		self.historybuf.Push(self.linebuf.Line(bottom))
+	}
+	self.linebuf.ClearLine(bottom, true)
+	self.linebuf.MarkLineDirty(bottom)
+	self.IsDirty = true
+}
+
+func (self *Screen) index_down(top, bottom uint) {
+	self.linebuf.ReverseIndex(top, bottom)
+	self.linebuf.ClearLine(top, true)
+	self.linebuf.MarkLineDirty(top)
+	self.IsDirty = true
+}
+
+func (self *Screen) adds_to_history() bool {
+	return self.IsMainLineBuf() && self.margin_top == 0
+}
+
+func (self *Screen) Index() {
+	if self.Cursor.Y == self.margin_bottom {
+		self.index_up(self.margin_top, self.margin_bottom, self.adds_to_history())
+	} else {
+		self.CursorDown(1)
+	}
+}
+
+func (self *Screen) Scroll(count uint) {
+	count = min(count, self.lines)
+	add_to_history := self.adds_to_history()
+	for ; count > 0; count-- {
+		self.index_up(self.margin_top, self.margin_bottom, add_to_history)
+	}
+}
+
+func (self *Screen) ReverseIndex() {
+	if self.Cursor.Y == self.margin_top {
+		self.index_down(self.margin_top, self.margin_bottom)
+	} else {
+		self.CursorUp(1)
+	}
+}
+
+func (self *Screen) reverse_scroll(count uint, fill_from_scrollback bool) {
+	top, bottom := self.margin_top, self.margin_bottom
+	fill_from_scrollback = fill_from_scrollback && self.IsMainLineBuf() && top == 0
+	if fill_from_scrollback {
+		count = min(max(self.lines, self.historybuf.Count()), count)
+	} else {
+		count = min(self.lines, count)
+	}
+	for ; count > 0; count-- {
+		self.index_down(top, bottom)
+		if fill_from_scrollback {
+			// TODO: pop the line from the history, see historybuf_pop_line
+		}
+	}
+}
+
+func (self *Screen) ReverseScroll(n uint)                      { self.reverse_scroll(n, false) }
+func (self *Screen) ReverseScrollAndFillFromScrollback(n uint) { self.reverse_scroll(n, true) }
+
+func (self *Screen) NextLine() {
+	self.Linefeed()
+	self.CarriageReturn()
+}
+
+func (self *Screen) Linefeed() {
+	in_margins := self.cursor_within_margins()
+	self.Index()
+	if self.Modes.LNM {
+		self.CarriageReturn()
+	}
+	self.ensure_bounds(false, in_margins)
+}
+
+func (self *Screen) continue_to_next_line() {
+	self.linebuf.SetLastCharAsContinuation(self.Cursor.Y, true)
+	self.Cursor.X = 0
+	self.Linefeed()
+}
+
+// Remove the multicell char that has a cell at x, y, replacing its cells with
+// spaces if replace_with_spaces, otherwise with empty cells
+func (self *Screen) nuke_multicell_char_at(x, y uint, replace_with_spaces bool) {
+	cells := self.linebuf.Line(y).Cells
+	start, limit := multicell_char_columns(cells, x)
+	ch := rune(0)
+	if replace_with_spaces {
+		ch = ' '
+	}
+	for i := start; i < limit; i++ {
+		c := &cells[i]
+		c.SetChar(ch)
+		c.W2.Set_is_multicell(0)
+		c.W2.Set_x(0)
+		c.W2.Set_y(0)
+		c.W2.Set_width(0)
+		c.W2.Set_natural_width(0)
+		c.W1.Set_scale(0)
+	}
+	self.linebuf.MarkLineDirty(y)
+	self.IsDirty = true
+}
+
+// Remove the multicell chars that intersect the columns [x_start, x_limit) of the line y
+func (self *Screen) nuke_multicell_chars_intersecting_with(x_start, x_limit, y uint, replace_with_spaces bool) {
+	cells := self.linebuf.Line(y).Cells
+	for x := x_start; x < min(x_limit, uint(len(cells))); x++ {
+		if cells[x].W2.Is_multicell() != 0 {
+			self.nuke_multicell_char_at(x, y, replace_with_spaces)
+		}
+	}
+}
+
+func (self *Screen) EraseInLine(how uint, private bool) {
+	var s, n uint
+	switch how {
+	case 0:
+		s, n = self.Cursor.X, self.columns-self.Cursor.X
+	case 1:
+		n = self.Cursor.X + 1
+	case 2:
+		n = self.columns
+	}
+	if n > 0 {
+		self.nuke_multicell_chars_intersecting_with(s, s+n, self.Cursor.Y, false)
+		line := self.linebuf.Line(self.Cursor.Y)
+		if private {
+			line.ClearText(s, n, 0)
+		} else {
+			line.ApplyCursor(&self.Cursor, s, n, true)
+		}
+		self.IsDirty = true
+		self.linebuf.MarkLineDirty(self.Cursor.Y)
+	}
+}
+
+func (self *Screen) EraseInDisplay(how uint, private bool) {
+	var a, b uint
+	switch how {
+	case 0:
+		a, b = self.Cursor.Y+1, self.lines
+	case 1:
+		a, b = 0, self.Cursor.Y
+	case 2, 3:
+		a, b = 0, self.lines
+	default:
+		return
+	}
+	if b > a {
+		if private {
+			for i := a; i < b; i++ {
+				self.linebuf.Line(i).ClearText(0, self.columns, 0)
+				self.linebuf.SetLastCharAsContinuation(i, false)
+				self.linebuf.clear_attrs_and_dirty(i)
+			}
+		} else {
+			self.linebuf.ClearLines(&self.Cursor, a, b)
+		}
+		self.IsDirty = true
+	}
+	if how < 2 {
+		self.EraseInLine(how, private)
+		if how == 1 {
+			self.linebuf.clear_attrs_and_dirty(self.Cursor.Y)
+		}
+	}
+	if how == 3 && self.IsMainLineBuf() {
+		self.historybuf.Clear()
+	}
+}
+
+func (self *Screen) InsertLines(count uint) {
+	top, bottom := self.margin_top, self.margin_bottom
+	if count == 0 {
+		count = 1
+	}
+	if top <= self.Cursor.Y && self.Cursor.Y <= bottom {
+		self.linebuf.InsertLines(count, self.Cursor.Y, bottom)
+		self.IsDirty = true
+		self.CarriageReturn()
+	}
+}
+
+func (self *Screen) DeleteLines(count uint) {
+	top, bottom := self.margin_top, self.margin_bottom
+	if count == 0 {
+		count = 1
+	}
+	if top <= self.Cursor.Y && self.Cursor.Y <= bottom {
+		self.linebuf.DeleteLines(count, self.Cursor.Y, bottom)
+		self.IsDirty = true
+		self.CarriageReturn()
+	}
+}
+
+func (self *Screen) insert_characters_at(at, num, y uint) {
+	cells := self.linebuf.Line(y).Cells
+	// a multicell char split at the insertion point is removed
+	if at > 0 && at < self.columns && cells[at].W2.Is_multicell() != 0 && cells[at].W2.X() > 0 {
+		self.nuke_multicell_char_at(at, y, false)
+	}
+	for i := self.columns - 1; i >= at+num; i-- {
+		cells[i] = cells[i-num]
+	}
+	self.linebuf.MarkLineDirty(y)
+	self.nuke_split_multicell_chars(y)
+}
+
+// Remove multicell chars in the line y that have lost some of their cells
+func (self *Screen) nuke_split_multicell_chars(y uint) {
+	cells := self.linebuf.Line(y).Cells
+	for x := uint(0); x < uint(len(cells)); {
+		c := &cells[x]
+		if c.W2.Is_multicell() == 0 {
+			x++
+			continue
+		}
+		start, limit := multicell_char_columns(cells, x)
+		if cells[start].W2.X() != 0 || limit-start < uint(cells[start].W2.Width()) {
+			self.nuke_multicell_char_at(x, y, false)
+		}
+		x = max(limit, x+1)
+	}
+}
+
+func (self *Screen) InsertCharacters(count uint) {
+	if count == 0 {
+		count = 1
+	}
+	x := self.Cursor.X
+	num := min(self.columns-x, count)
+	if num == 0 {
+		return
+	}
+	self.insert_characters_at(x, num, self.Cursor.Y)
+	self.linebuf.Line(self.Cursor.Y).ApplyCursor(&self.Cursor, x, num, true)
+	self.linebuf.MarkLineDirty(self.Cursor.Y)
+	self.IsDirty = true
+}
+
+func (self *Screen) DeleteCharacters(count uint) {
+	if count == 0 {
+		count = 1
+	}
+	x := self.Cursor.X
+	num := min(self.columns-x, count)
+	if num == 0 {
+		return
+	}
+	y := self.Cursor.Y
+	cells := self.linebuf.Line(y).Cells
+	if x > 0 && cells[x].W2.Is_multicell() != 0 && cells[x].W2.X() > 0 {
+		self.nuke_multicell_char_at(x, y, false)
+	}
+	for i := x; i < self.columns-num; i++ {
+		cells[i] = cells[i+num]
+	}
+	self.nuke_split_multicell_chars(y)
+	self.linebuf.Line(y).ApplyCursor(&self.Cursor, self.columns-num, num, true)
+	self.linebuf.MarkLineDirty(y)
+	self.IsDirty = true
+}
+
+func (self *Screen) EraseCharacters(count uint) {
+	if count == 0 {
+		count = 1
+	}
+	x := self.Cursor.X
+	num := min(self.columns-x, count)
+	self.nuke_multicell_chars_intersecting_with(x, x+num, self.Cursor.Y, false)
+	self.linebuf.Line(self.Cursor.Y).ApplyCursor(&self.Cursor, x, num, true)
+	self.linebuf.MarkLineDirty(self.Cursor.Y)
+	self.IsDirty = true
+}
+
+func (self *Screen) RepeatCharacter(count uint) {
+	if self.last_graphic_char == 0 {
+		return
+	}
+	if count == 0 {
+		count = 1
+	}
+	// matches CSI_REP_MAX_REPETITIONS in kitty/screen.h
+	count = min(count, 65535)
+	buf := make([]rune, min(count, 64))
+	for i := range buf {
+		buf[i] = self.last_graphic_char
+	}
+	for i := uint(0); i < count; i += uint(len(buf)) {
+		self.Draw(buf[:min(count-i, uint(len(buf)))])
+	}
+}
