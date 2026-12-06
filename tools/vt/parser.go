@@ -476,7 +476,7 @@ func (self *Parser) consume_csi(data []byte) []byte {
 func (self *Parser) finish_csi(rest []byte) []byte {
 	self.state = state_normal
 	if self.csi.is_valid {
-		self.undispatched++
+		self.dispatch_csi()
 	}
 	return rest
 }

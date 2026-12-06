@@ -847,11 +847,16 @@ dispatch_dcs(PS *self, uint8_t *buf, size_t bufsz, bool is_extended UNUSED) {
     case SI
 
 static const char *
+csi_letter_into(char *buf, size_t sz, unsigned code) {
+    if (33 <= code && code <= 126) snprintf(buf, sz, "%c", code);
+    else snprintf(buf, sz, "0x%x", code);
+    return buf;
+}
+
+static const char *
 csi_letter(unsigned code) {
     static char buf[8];
-    if (33 <= code && code <= 126) snprintf(buf, sizeof(buf), "%c", code);
-    else snprintf(buf, sizeof(buf), "0x%x", code);
-    return buf;
+    return csi_letter_into(buf, sizeof(buf), code);
 }
 
 static bool
@@ -1057,7 +1062,7 @@ static void
 _parse_multi_cursors(PS *self, ParsedCSI *csi) {
     switch (csi->num_params) {
         case 0:
-            REPORT_COMMAND("screen_multi_cursor");
+            REPORT_PARAMS_WITH_FIRST("screen_multi_cursor", 0, NULL, 0);
             screen_multi_cursor(self->screen, 0, NULL, 0);
             break;
         case 1:
@@ -1344,17 +1349,19 @@ dispatch_csi(PS *self) {
     name(self->screen, p1, p2);                                                          \
     break;
 
+// csi_letter() returns the same buffer every time, so the letters are written to different ones
 #define NO_MODIFIERS(modifier, special, special_msg)                                      \
     {                                                                                     \
         if (self->csi.primary || self->csi.secondary) {                                   \
             if (special && modifier == special) {                                         \
                 REPORT_ERROR(special_msg);                                                \
             } else {                                                                      \
+                char l1[8], l2[8], l3[8];                                                 \
                 REPORT_ERROR(                                                             \
                     "CSI code %s has unsupported start modifier: %s or end modifier: %s", \
-                    csi_letter(self->csi.trailer),                                        \
-                    csi_letter(self->csi.primary),                                        \
-                    csi_letter(self->csi.secondary));                                     \
+                    csi_letter_into(l1, sizeof(l1), self->csi.trailer),                   \
+                    csi_letter_into(l2, sizeof(l2), self->csi.primary),                   \
+                    csi_letter_into(l3, sizeof(l3), self->csi.secondary));                \
             }                                                                             \
             break;                                                                        \
         }                                                                                 \
