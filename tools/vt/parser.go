@@ -152,6 +152,9 @@ type Parser struct {
 	// across calls to Parse()
 	pending []byte
 	one     [1]rune
+	// OSC 6 is only reported once
+	reported_osc_6 bool
+
 	// The number of escape codes that were complete but not dispatched
 	// because the dispatch of that kind of code is not implemented
 	undispatched int
@@ -302,6 +305,13 @@ func (self *Parser) consume_string(data []byte) []byte {
 	}
 	self.pending = append(self.pending, data...)
 	if n := len(self.pending); n > max_escape_code_length {
+		if self.state == state_osc && is_osc_52(self.pending) {
+			// An OSC 52 that is too long is sent in parts, the rest is a new OSC 52 with an empty first field
+			last := self.pending[n-1]
+			self.dispatch_osc(self.pending[:n-1], true)
+			self.pending = append(self.pending[:0], '5', '2', ';', ';', last)
+			return nil
+		}
 		self.errorf("%s escape code too long (%d bytes), ignoring it", self.state, n)
 		self.state = state_normal
 		self.pending = nil
@@ -341,6 +351,8 @@ func (self *Parser) dispatch_string(s vte_state, code []byte) {
 				self.errorf("Unrecognized APC code: 0x%x", code[0])
 			}
 		}
+	case state_osc:
+		self.dispatch_osc(code, false)
 	default:
 		self.undispatched++
 	}

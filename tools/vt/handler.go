@@ -150,6 +150,42 @@ type Handler interface {
 	DECCARA(region Region, params []int32, is_group bool)
 	// CSI > SP q, first is the first parameter
 	MultiCursor(first int32, params []int32)
+
+	// OSC codes. The data is the bytes after the code and its ;, valid only
+	// until the call returns. It is not checked to be UTF-8.
+	// OSC 0 and OSC 2
+	SetTitle(title []byte)
+	// OSC 0 and OSC 1
+	SetIcon(icon []byte)
+	// OSC 4 and OSC 104
+	SetColorTableColor(code uint, data []byte)
+	// OSC 7 and OSC 9;9, code is the first number of the OSC
+	ProcessCwdNotification(code uint, data []byte)
+	// OSC 8, id and url are nil if not specified
+	SetActiveHyperlink(id []byte, url []byte)
+	// OSC 9, 99, 777 and 1337
+	DesktopNotify(code uint, data []byte)
+	// OSC 10, 11, 12, 17, 19, 22, 110, 111, 112, 117 and 119
+	SetDynamicColor(code uint, data []byte)
+	// OSC 21
+	ColorControl(code uint, data []byte)
+	// OSC 52 and OSC 5522. The code is -52 for an OSC 52 that is too long, the
+	// data up to the length limit is sent and the rest is sent as the data of
+	// a new OSC 52 with an empty first field.
+	ClipboardControl(code int, data []byte)
+	// OSC 133, the data is what follows the 133;
+	ShellPromptMarking(data []byte)
+	// OSC 5113
+	FileTransmission(data []byte)
+	// OSC 30001 and OSC 30101
+	PushDynamicColors()
+	PopDynamicColors()
+	// OSC 3008
+	OscContext(data []byte)
+	// OSC 7501
+	ProgramStatusReport(data []byte)
+	// OSC 5524
+	ActivationTokenRequest(data []byte)
 }
 
 // The rectangle of the parameters of CSI $ r
@@ -226,5 +262,21 @@ func (NoopHandler) ModifyOtherKeys(level uint, flags uint)                 {}
 func (NoopHandler) SelectGraphicRendition(params []int32, is_group bool)   {}
 func (NoopHandler) DECCARA(region Region, params []int32, is_group bool)   {}
 func (NoopHandler) MultiCursor(first int32, params []int32)                {}
+func (NoopHandler) SetTitle(title []byte)                                  {}
+func (NoopHandler) SetIcon(icon []byte)                                    {}
+func (NoopHandler) SetColorTableColor(code uint, data []byte)              {}
+func (NoopHandler) ProcessCwdNotification(code uint, data []byte)          {}
+func (NoopHandler) SetActiveHyperlink(id []byte, url []byte)               {}
+func (NoopHandler) DesktopNotify(code uint, data []byte)                   {}
+func (NoopHandler) SetDynamicColor(code uint, data []byte)                 {}
+func (NoopHandler) ColorControl(code uint, data []byte)                    {}
+func (NoopHandler) ClipboardControl(code int, data []byte)                 {}
+func (NoopHandler) ShellPromptMarking(data []byte)                         {}
+func (NoopHandler) FileTransmission(data []byte)                           {}
+func (NoopHandler) PushDynamicColors()                                     {}
+func (NoopHandler) PopDynamicColors()                                      {}
+func (NoopHandler) OscContext(data []byte)                                 {}
+func (NoopHandler) ProgramStatusReport(data []byte)                        {}
+func (NoopHandler) ActivationTokenRequest(data []byte)                     {}
 
 var _ Handler = NoopHandler{}
