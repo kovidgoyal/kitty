@@ -281,7 +281,11 @@ Detailed list of changes
 
 - :doc:`DnD protocol </dnd-protocol>`: Indicate whether the target of a dropped
   symlink is a file or a directory using a new ``T`` key, needed to recreate
-  symlinks on platforms such as Windows (:iss:`11025`)
+  symlinks on platforms such as Windows (:iss:`11025`). Terminals that accept
+  this key in data sent by drag sources advertise it in their response to the
+  protocol support query. The :doc:`dnd kitten </kittens/dnd>` uses it when
+  dragging symlinks to remote machines. kitty now ignores unknown keys in DnD
+  protocol escape codes, as required by the specification
 
 - :doc:`DnD protocol </dnd-protocol>`: Report the action the drop target
   actually performed when a drag finishes, so that programs only delete moved

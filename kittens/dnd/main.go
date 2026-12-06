@@ -87,21 +87,35 @@ type dnd struct {
 	drag_thumbnail           image.Image
 	allow_drops, allow_drags bool
 
-	lp                                     *loop.Loop
-	drop_status                            drop_status
-	drop_output_dir                        *os.File
-	base_tempdir                           *os.File
-	tdir_counter                           int
-	is_case_sensitive_filesystem           bool // false if names differing in case or Unicode normalization are aliases
-	num_dropped_files                      int
-	kept_move_sources                      []string // some entries left in place by the last move, with the reason
-	num_kept_move_sources                  int
-	drag_status                            drag_status
-	in_test_mode                           bool
+	lp                           *loop.Loop
+	drop_status                  drop_status
+	drop_output_dir              *os.File
+	base_tempdir                 *os.File
+	tdir_counter                 int
+	is_case_sensitive_filesystem bool // false if names differing in case or Unicode normalization are aliases
+	num_dropped_files            int
+	kept_move_sources            []string // some entries left in place by the last move, with the reason
+	num_kept_move_sources        int
+	drag_status                  drag_status
+	in_test_mode                 bool
+	// Whether the terminal accepts the T key for symlinks sent with t=k, as
+	// advertised in its response to t=q. Terminals that predate this key
+	// reject escape codes containing it.
+	terminal_accepts_symlink_target_type   bool
 	copy_button_region, move_button_region button_region
 	confirm_drop                           struct {
 		overwrites  []string
 		staging_dir *os.File
+	}
+}
+
+// Process the colon separated key=value pairs describing optional protocol
+// features in the response to a t=q query
+func (dnd *dnd) on_query_response(payload []byte) {
+	for field := range strings.SplitSeq(utils.UnsafeBytesToString(payload), ":") {
+		if k, v, found := strings.Cut(field, "="); found && k == "T" {
+			dnd.terminal_accepts_symlink_target_type = v == "1"
+		}
 	}
 }
 
@@ -214,6 +228,10 @@ func (dnd *dnd) run_loop() (err error) {
 			dnd.lp.StartAcceptingDrops("", slices.Collect(maps.Keys(dnd.drop_dests))...)
 		}
 		if dnd.allow_drags {
+			// Query the terminal for optional protocol features before
+			// offering drags so that the response arrives before any
+			// requests for data from the terminal
+			dnd.lp.QueueDnDData(DC{Type: 'q'})
 			dnd.lp.StartOfferingDrags("")
 		}
 		dnd.lp.SetWindowTitle("Drag and drop")
@@ -283,6 +301,8 @@ func (dnd *dnd) run_loop() (err error) {
 					paths[i] = u.path
 				}
 				dnd.send_test_response(strings.Join(paths, "|"))
+			case "ACCEPTS_SYMLINK_TARGET_TYPE":
+				dnd.send_test_response(utils.IfElse(dnd.terminal_accepts_symlink_target_type, "True", "False"))
 			case "DRAG_ACTIVE":
 				dnd.send_test_response(utils.IfElse(dnd.drag_status.active, "DRAG_ACTIVE", "DRAG_INACTIVE"))
 			case "DRAG_OK":
@@ -319,6 +339,8 @@ func (dnd *dnd) run_loop() (err error) {
 			return dnd.on_drag_event(cmd.X, cmd.Y, cmd.Operation)
 		case 'k':
 			return dnd.on_drag_remote_data_request(cmd.X - 1)
+		case 'q':
+			dnd.on_query_response(cmd.Payload)
 		}
 		return nil
 	}

@@ -269,8 +269,10 @@ cannot be determined, for example, because the symlink is dangling, the ``T``
 key must be omitted. Receivers must treat a missing ``T`` key as meaning the
 type of the target is unknown, and must ignore values of ``T`` they do not
 recognize. This applies to symlinks at the top level of the URI list as well
-as symlinks inside directories. The ``T`` key was added to the protocol after
-its initial release, so older terminals will never send it.
+as symlinks inside directories, both when terminals send dropped data and when
+clients send :ref:`data for drags to remote machines <dnd_remote_drag>`. The
+``T`` key was added to the protocol after its initial release, so older
+terminals will never send it and may reject escape codes that contain it.
 
 Once the client is done reading a directory it should transmit ``t=r:Y=handle`` to the terminal. The
 terminal can then free any resources associated with that directory. The
@@ -439,6 +441,8 @@ If ``t=e`` or ``t=E`` escape codes are sent to the terminal before the drag is
 started and the terminal has responded with ``t=E ; OK``, the terminal must respond
 with ``t=E ; EINVAL`` and abort the drag.
 
+.. _dnd_remote_drag:
+
 Dragging to remote machines
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -457,7 +461,7 @@ Here ``idx`` is the one based index into the list of entries in the
 for that entry with an escape code of the form::
 
     OSC _dnd_code ; t=k:x=idx:m=0 or 1 ; base64 encoded file data ST
-    OSC _dnd_code ; t=k:x=idx:X=1:m=0 or 1 ; base64 encoded symlink target ST
+    OSC _dnd_code ; t=k:x=idx:X=1:T=type:m=0 or 1 ; base64 encoded symlink target ST
     OSC _dnd_code ; t=k:x=idx:X=handle:m=0 or 1 ; base64 encoded null separated list of directory entries ST
 
 These represent possibly chunked data for files, symlinks and directories, as
@@ -467,6 +471,12 @@ based index into the list of entries in the ``text/uri-list`` MIME type.
 Only regular files, symlinks and directories should be sent. Terminals may send
 multiple requests before the data for the first request is received. Client
 programs should queue the requests and handle them in FIFO order.
+
+Symlinks should carry the ``T`` key indicating the type of their target, as
+described in :ref:`dnd_symlink_target_type`. However, some older terminals
+reject escape codes with keys they do not recognize, so clients must only send
+the ``T`` key if the terminal advertises support for it with ``T=1`` in its
+response to the :ref:`query for protocol support <dnd_query>`.
 
 Every directory must be transmitted with ``X=handle``. The payload
 is a null separated list of regular files, directories and symlinks in the
@@ -496,6 +506,8 @@ inform the client of it with::
 The error code for too many resources is ``EMFILE``,
 for IO errors is ``EIO`` and so on.
 
+.. _dnd_query:
+
 Detecting support for this protocol
 -------------------------------------
 
@@ -510,8 +522,12 @@ from the terminal. A terminal supporting this protocol **must** respond with::
     OSC _dnd_code ; t=q:i=echoed ; payload ST
 
 Here, ``payload`` is a colon separated list of ``key=value`` pairs. These
-specify support for optional/future parts of this protocol. Currently the
-payload is empty, but that might change as the protocol evolves.
+specify support for optional/future parts of this protocol. Clients must ignore
+keys they do not recognize. The currently defined keys are:
+
+``T=1``
+    The terminal accepts the ``T`` key for symlinks sent with ``t=k``, see
+    :ref:`dnd_symlink_target_type`. Absent in terminals that predate this key.
 
 The client should send these escape codes followed by a request for the `primary device
 attributes <https://vt100.net/docs/vt510-rm/DA1.html>`_. If a response for the

@@ -8,7 +8,7 @@ static inline void
 parse_dnd_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos) {
     unsigned int pos = 0;
     size_t payload_start = 0;
-    enum PARSER_STATES { KEY, EQUAL, UINT, INT, FLAG, AFTER_VALUE, PAYLOAD };
+    enum PARSER_STATES { KEY, EQUAL, UINT, INT, FLAG, AFTER_VALUE, SKIP_VALUE, PAYLOAD };
     enum PARSER_STATES state = KEY, value_state = FLAG;
     DnDCommand g = {0};
     unsigned int i, code;
@@ -37,7 +37,7 @@ parse_dnd_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos) {
                     case cell_y: value_state = INT; break;
                     case pixel_x: value_state = INT; break;
                     case pixel_y: value_state = INT; break;
-                    default: REPORT_ERROR("Malformed DnDCommand control block, invalid key character: 0x%x", key); return;
+                    default: value_state = SKIP_VALUE; break;
                 }
                 break;
 
@@ -129,6 +129,11 @@ parse_dnd_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos) {
                 }
                 break;
 
+
+            case SKIP_VALUE:
+                if (parser_buf[pos] == ':' || parser_buf[pos] == ';') state = AFTER_VALUE;
+                else pos++;
+                break;
 
             case PAYLOAD: {
                 sz = parser_buf_pos - pos;

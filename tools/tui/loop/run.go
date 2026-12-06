@@ -278,6 +278,10 @@ func (self *Loop) handle_dnd(data []byte) error {
 				if val, err := strconv.Atoi(utils.UnsafeBytesToString(v)); err == nil {
 					cmd.Yp = val
 				}
+			case 'T':
+				if val, err := strconv.Atoi(utils.UnsafeBytesToString(v)); err == nil {
+					cmd.SymlinkTargetType = val
+				}
 			}
 		}
 	}

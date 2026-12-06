@@ -49,7 +49,10 @@ type DndCommand struct {
 	Has_more     bool
 	Operation    int
 	X, Y, Xp, Yp int
-	Payload      []byte
+	// The T key, the type of the target of a symlink: 0 for unknown, 1 for a
+	// file and 2 for a directory
+	SymlinkTargetType int
+	Payload           []byte
 }
 
 type Loop struct {
@@ -730,6 +733,7 @@ func (self *Loop) QueueDnDData(cmd DndCommand) IdType {
 	add('y', cmd.Y)
 	add('X', cmd.Xp)
 	add('Y', cmd.Yp)
+	add('T', cmd.SymlinkTargetType)
 	payload := utils.UnsafeBytesToString(cmd.Payload)
 	payload_sz := len(payload)
 	if payload_sz == 0 {

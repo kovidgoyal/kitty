@@ -55,3 +55,42 @@ func TestDragFinishOnlyRemovesConfirmedMoves(t *testing.T) {
 		})
 	}
 }
+
+func TestSymlinkTargetType(t *testing.T) {
+	dnd := &dnd{}
+	for _, tc := range []struct {
+		payload  string
+		expected bool
+	}{
+		{"", false},
+		{"T=1", true},
+		{"x=3:T=1:y=2", true},
+		{"T=0", false},
+		{"TT=1", false},
+	} {
+		dnd.terminal_accepts_symlink_target_type = false
+		dnd.on_query_response([]byte(tc.payload))
+		if dnd.terminal_accepts_symlink_target_type != tc.expected {
+			t.Fatalf("query response %#v: expected %v", tc.payload, tc.expected)
+		}
+	}
+
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Relative targets resolve against the directory containing the link
+	for name, target := range map[string]string{"to_dir": "d", "to_file": "f", "dangling": "missing", "chain": "to_dir"} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, expected := range map[string]int{"to_dir": 2, "to_file": 1, "dangling": 0, "chain": 2} {
+		if actual := symlink_target_type(filepath.Join(dir, name)); actual != expected {
+			t.Fatalf("symlink %s: expected target type %d got %d", name, expected, actual)
+		}
+	}
+}

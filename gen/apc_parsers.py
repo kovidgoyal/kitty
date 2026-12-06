@@ -132,6 +132,7 @@ def generate(
     start_parsing_at: int = 1,
     field_sep: str = ',',
     post_init: str = '',
+    ignore_unknown_keys: bool = False,
 ) -> str:
     type_map = resolve_keys(keymap)
     keys_enum = enum(keymap)
@@ -141,6 +142,21 @@ def generate(
     report_cmd = cmd_for_report(report_name, keymap, type_map, payload_allowed, payload_is_base64)
     post_init_line = f'\n    {post_init}' if post_init else ''
     extra_init = ''
+    if ignore_unknown_keys:
+        # Skip the value of an unrecognized key, leaving the field separator or
+        # payload separator for AFTER_VALUE to consume
+        unknown_key = 'value_state = SKIP_VALUE; break;'
+        skip_state = ', SKIP_VALUE'
+        skip_case = f"""
+            case SKIP_VALUE:
+                if (parser_buf[pos] == '{field_sep}' || parser_buf[pos] == ';') state = AFTER_VALUE;
+                else pos++;
+                break;
+        """
+    else:
+        unknown_key = f"""REPORT_ERROR("Malformed {command_class} control block, invalid key character: 0x%x", key);
+                        return;"""
+        skip_state = skip_case = ''
     if payload_allowed:
         payload_after_value = "case ';': state = PAYLOAD; break;"
         payload = ', PAYLOAD'
@@ -180,7 +196,7 @@ static inline void
 {function_name}(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos) {{
     unsigned int pos = {start_parsing_at};
     {extra_init}
-    enum PARSER_STATES {{ KEY, EQUAL, UINT, INT, FLAG, AFTER_VALUE {payload} }};
+    enum PARSER_STATES {{ KEY, EQUAL, UINT, INT, FLAG, AFTER_VALUE{skip_state} {payload} }};
     enum PARSER_STATES state = KEY, value_state = FLAG;
     {command_class} g = {{0}};{post_init_line}
     unsigned int i, code;
@@ -199,8 +215,7 @@ static inline void
                 switch(key) {{
                     {handle_key}
                     default:
-                        REPORT_ERROR("Malformed {command_class} control block, invalid key character: 0x%x", key);
-                        return;
+                        {unknown_key}
                 }}
                 break;
 
@@ -270,7 +285,7 @@ static inline void
                 }}
                 break;
 
-            {payload_case}
+            {skip_case}{payload_case}
 
         }} // end switch
     }} // end while
@@ -377,7 +392,16 @@ def parsers() -> None:
         'Y': ('pixel_y', 'int'),
     }
     text = generate(
-        'parse_dnd_code', 'screen_handle_dnd_command', 'dnd_command', keymap, 'DnDCommand', payload_is_base64=False, start_parsing_at=0, field_sep=':'
+        'parse_dnd_code',
+        'screen_handle_dnd_command',
+        'dnd_command',
+        keymap,
+        'DnDCommand',
+        payload_is_base64=False,
+        start_parsing_at=0,
+        field_sep=':',
+        # The DnD protocol requires unknown keys to be ignored
+        ignore_unknown_keys=True,
     )
     write_header(text, 'kitty/parse-dnd-command.h')
 

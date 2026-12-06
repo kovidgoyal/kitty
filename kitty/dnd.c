@@ -356,7 +356,10 @@ void
 dnd_query(Window *w, uint32_t client_id) {
     char buf[64];
     ssize_t header_size = snprintf(buf, sizeof(buf), "\x1b]%d;t=q", DND_CODE);
-    send_payload_to_child(w->id, client_id, buf, header_size, NULL, 0, false);
+    // Colon separated key=value pairs advertising optional protocol features:
+    // T=1 means the T key is accepted for symlinks sent with t=k
+    static const char features[] = "T=1";
+    send_payload_to_child(w->id, client_id, buf, header_size, features, sizeof(features) - 1, false);
 }
 
 static bool

@@ -559,6 +559,10 @@ class TestDnDKitten(BaseTest):
             wait_for_drag_active(False)
             self.wait_for_state('drag_operations', 0)
 
+        # The kitten learns from the response to its t=q query that it may
+        # send the type of symlink targets
+        self.send_dnd_command_to_kitten('ACCEPTS_SYMLINK_TARGET_TYPE')
+        self.wait_for_responses('True')
         start_drag(move[0] + 1, move[1] + 1, 2)
         self.assertEqual(set(self.probe_state('drag_mimes')), {'image/png', 'text/uri-list'})
         end_drag()
