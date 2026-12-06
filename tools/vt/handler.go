@@ -12,6 +12,12 @@ var _ = fmt.Print
 // The methods called by Parser, one for each thing the VT parser in
 // kitty/vt-parser.c dispatches, see kitty_tests/parser_tests.json for the
 // calls made for a given input.
+//
+// Arguments that are pointers or slices are owned by the parser and are
+// reused for later escape codes, so a handler that needs one after it
+// returns must copy it, for example *cmd for a command. A handler must not
+// call Parse() on the parser that is calling it, as that overwrites the
+// arguments it is still using.
 type Handler interface {
 	// Text to draw, valid only until Draw() returns. As in kitty, the C0
 	// controls BEL, BS, HT, LF, VT, FF, CR, SO and SI in the text are not
