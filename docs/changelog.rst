@@ -279,6 +279,10 @@ Detailed list of changes
 - :doc:`dnd kitten </kittens/dnd>`: Preserve an existing destination file when
   replacing it with a dropped directory fails (:pull:`10963`)
 
+- :doc:`DnD protocol </dnd-protocol>`: Indicate whether the target of a dropped
+  symlink is a file or a directory using a new ``T`` key, needed to recreate
+  symlinks on platforms such as Windows (:iss:`11025`)
+
 - :doc:`DnD protocol </dnd-protocol>`: Report the action the drop target
   actually performed when a drag finishes, so that programs only delete moved
   data once the target confirms the move. The :doc:`dnd kitten </kittens/dnd>`

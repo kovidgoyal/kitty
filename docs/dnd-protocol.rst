@@ -196,7 +196,7 @@ If the client requests an entry that is not a supported URI type the
 terminal must reply with ``EUNKNOWN``.
 
 Terminals must ONLY send data for regular files, symbolic links and directories.
-See below for more details about sending symlinks.
+See :ref:`dnd_symlink_target_type` for more details about sending symlinks.
 
 If the terminal does not have permission to read the file it must reply with
 ``EPERM``. Terminals must respond with ``EINVAL`` if the file is not a regular
@@ -241,7 +241,7 @@ Here ``num`` is the 1-based index into the list of directory entries previously 
 to the client. The terminal will respond with an escape code of the forms ::
 
     OSC _dnd_code ; t=r:Y=handle:x=num ; base64 encoded data of regular file ST
-    OSC _dnd_code ; t=r:Y=handle:x=num:X=1 ; base64 encoded symlink target ST
+    OSC _dnd_code ; t=r:Y=handle:x=num:X=1:T=type ; base64 encoded symlink target ST
     OSC _dnd_code ; t=r:Y=handle:x=num:X=child-handle ; base64 encoded list of entries in sub-dir ST
 
 In case of any errors, the terminal will respond with::
@@ -251,6 +251,26 @@ In case of any errors, the terminal will respond with::
 In the above, the ``Y=handle`` and ``x=num`` keys allow the client to know
 which directory entry the response concerns. The ``handle`` points to the
 parent directory and ``num`` to the entry within the parent dir.
+
+.. _dnd_symlink_target_type:
+
+Sending symlinks
++++++++++++++++++++
+
+Symlinks are sent with ``X=1`` and the payload is the target of the symlink,
+exactly as stored in the symlink, that is, it may be a relative path. Some
+platforms, such as Windows, need to know whether the target of a symlink is a
+file or a directory when creating the symlink. Since a relative target may not
+exist or may refer to something different on the receiving machine, the
+sending side should add the ``T`` key to indicate the type of the object the
+symlink ultimately resolves to on the sending machine: ``T=1`` for a file
+(anything other than a directory) and ``T=2`` for a directory. If the type
+cannot be determined, for example, because the symlink is dangling, the ``T``
+key must be omitted. Receivers must treat a missing ``T`` key as meaning the
+type of the target is unknown, and must ignore values of ``T`` they do not
+recognize. This applies to symlinks at the top level of the URI list as well
+as symlinks inside directories. The ``T`` key was added to the protocol after
+its initial release, so older terminals will never send it.
 
 Once the client is done reading a directory it should transmit ``t=r:Y=handle`` to the terminal. The
 terminal can then free any resources associated with that directory. The
@@ -548,6 +568,13 @@ Key      Value                 Default    Description
 ``y``    Integer               ``0``      Cell y-coordinate origin is 0, 0 at top left of screen
 ``X``    Integer               ``0``      Pixel x-coordinate origin is 0, 0 at top left of screen
 ``Y``    Integer               ``0``      Pixel y-coordinate origin is 0, 0 at top left of screen
+
+**Keys for transferring files**
+-----------------------------------------------------------
+``T``    Positive integer      ``0``      The type of the target of a symlink, ``0``
+                                          means unknown, ``1`` means a file and ``2``
+                                          means a directory. See
+                                          :ref:`dnd_symlink_target_type`.
 =======  ====================  =========  =================
 
 

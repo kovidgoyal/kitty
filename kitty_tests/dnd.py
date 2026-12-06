@@ -950,6 +950,7 @@ class TestDnDProtocol(BaseTest):
                 r_events = [e for e in events if e['type'] == 'r']
                 self.assertTrue(r_events, 'expected t=r response for broken symlink')
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'broken symlink response must have X=1')
+                self.assertNotIn('T', r_events[0]['meta'], 'target type of a broken symlink is unknown and must be omitted')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
                 self.ae(target, does_not_exist.encode())
 
@@ -974,6 +975,7 @@ class TestDnDProtocol(BaseTest):
                 r_events = [e for e in events if e['type'] == 'r']
                 self.assertTrue(r_events, 'expected t=r response for symlink to file')
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'symlink to file must have X=1')
+                self.assertEqual(r_events[0]['meta'].get('T'), '1', 'symlink to file must have T=1')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
                 self.ae(target, real_file.encode())
 
@@ -998,6 +1000,7 @@ class TestDnDProtocol(BaseTest):
                 r_events = [e for e in events if e['type'] == 'r']
                 self.assertTrue(r_events, 'expected t=r response for symlink to directory')
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'symlink to directory must have X=1')
+                self.assertEqual(r_events[0]['meta'].get('T'), '2', 'symlink to directory must have T=2')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
                 self.ae(target, real_dir.encode())
 
@@ -1254,6 +1257,8 @@ class TestDnDProtocol(BaseTest):
                 self.assertTrue(r_events, 'expected t=r response for symlink')
                 # Check X=1 flag indicating symlink
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'symlink response must have X=1')
+                # Relative target resolved against the link's directory is a file
+                self.assertEqual(r_events[0]['meta'].get('T'), '1', 'symlink to file must have T=1')
                 # Payload should be the symlink target
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
                 self.ae(target, b'real.txt')
@@ -1286,6 +1291,8 @@ class TestDnDProtocol(BaseTest):
                 r_events = [e for e in events if e['type'] == 'r']
                 self.assertTrue(r_events, 'expected t=r response for dir symlink')
                 self.assertEqual(r_events[0]['meta'].get('X'), '1')
+                # Relative target resolved against the link's directory is a directory
+                self.assertEqual(r_events[0]['meta'].get('T'), '2', 'symlink to directory must have T=2')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
                 self.ae(target, b'subdir')
 
@@ -1475,6 +1482,7 @@ class TestDnDProtocol(BaseTest):
                 r_events = [e for e in events if e['type'] == 'r']
                 self.assertTrue(r_events, 'top-level symlink to file should be transmitted as symlink')
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'top-level symlink to file must have X=1')
+                self.assertEqual(r_events[0]['meta'].get('T'), '1', 'top-level symlink to file must have T=1')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
                 self.ae(target, real.encode())
 
@@ -1499,6 +1507,7 @@ class TestDnDProtocol(BaseTest):
                 r_events = [e for e in events if e['type'] == 'r']
                 self.assertTrue(r_events, 'top-level symlink to dir should be transmitted as symlink')
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'top-level symlink to directory must have X=1')
+                self.assertEqual(r_events[0]['meta'].get('T'), '2', 'top-level symlink to directory must have T=2')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
                 self.ae(target, sub.encode())
 

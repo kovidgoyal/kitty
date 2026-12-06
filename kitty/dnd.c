@@ -1159,6 +1159,33 @@ drop_send_dir_listing(Window *w, const char *path) {
     queue_payload_to_child(w->id, w->drop.client_id, &w->drop.pending, hdr, hdr_sz, NULL, 0, true);
 }
 
+/* Values of the T key describing what a symlink resolves to. Some platforms,
+ * such as Windows, need to know this when creating a symlink. */
+typedef enum { SYMLINK_TARGET_UNKNOWN = 0, SYMLINK_TARGET_FILE = 1, SYMLINK_TARGET_DIR = 2 } SymlinkTargetType;
+
+static SymlinkTargetType
+symlink_target_type(const char *link_path) {
+    struct stat st;
+    // stat() follows the full chain of links, resolving relative targets
+    // against the directory containing each link
+    if (stat(link_path, &st) != 0) return SYMLINK_TARGET_UNKNOWN; // dangling, loop, permission denied, etc.
+    return S_ISDIR(st.st_mode) ? SYMLINK_TARGET_DIR : SYMLINK_TARGET_FILE;
+}
+
+/* Send the target of the symlink at link_path to the client as t=r:X=1, adding
+ * T= to indicate the type of the resolved target when it can be determined. */
+static void
+drop_send_symlink_target(Window *w, const char *link_path, const char *target, size_t target_sz) {
+    char hdr[128];
+    int hdr_sz = snprintf(hdr, sizeof(hdr), "\x1b]%d;t=r", DND_CODE);
+    hdr_sz += drop_append_request_keys(w, hdr + hdr_sz, sizeof(hdr) - hdr_sz);
+    hdr_sz += snprintf(hdr + hdr_sz, sizeof(hdr) - hdr_sz, ":X=1");
+    SymlinkTargetType tt = symlink_target_type(link_path);
+    if (tt != SYMLINK_TARGET_UNKNOWN) hdr_sz += snprintf(hdr + hdr_sz, sizeof(hdr) - hdr_sz, ":T=%d", (int)tt);
+    queue_payload_to_child(w->id, w->drop.client_id, &w->drop.pending, hdr, hdr_sz, target, target_sz, true);
+    queue_payload_to_child(w->id, w->drop.client_id, &w->drop.pending, hdr, hdr_sz, NULL, 0, true);
+}
+
 static void
 drop_send_symlink(Window *w, const char *path) {
     char target[PATH_MAX];
@@ -1167,12 +1194,7 @@ drop_send_symlink(Window *w, const char *path) {
         drop_send_error(w, EIO, "failed to read symlink for drop data");
         return;
     }
-    char hdr[128];
-    int hdr_sz = snprintf(hdr, sizeof(hdr), "\x1b]%d;t=r", DND_CODE);
-    hdr_sz += drop_append_request_keys(w, hdr + hdr_sz, sizeof(hdr) - hdr_sz);
-    hdr_sz += snprintf(hdr + hdr_sz, sizeof(hdr) - hdr_sz, ":X=1");
-    queue_payload_to_child(w->id, w->drop.client_id, &w->drop.pending, hdr, hdr_sz, target, tgtsz, true);
-    queue_payload_to_child(w->id, w->drop.client_id, &w->drop.pending, hdr, hdr_sz, NULL, 0, true);
+    drop_send_symlink_target(w, path, target, (size_t)tgtsz);
 }
 
 /* Send the file/directory at URI-list index idx.
@@ -1287,7 +1309,7 @@ do_drop_handle_dir_request(Window *w, uint32_t handle_id, int32_t entry_num) {
     }
 
     if (S_ISLNK(lst.st_mode)) {
-        /* Symlink: send the symlink target as t=r:X=1 */
+        /* Symlink: send the symlink target as t=r:X=1 with T= for the target type */
         char target[PATH_MAX];
         ssize_t tlen = readlink(full, target, sizeof(target) - 1);
         if (tlen < 0) {
@@ -1301,12 +1323,7 @@ do_drop_handle_dir_request(Window *w, uint32_t handle_id, int32_t entry_num) {
             return true;
         }
         target[tlen] = '\0';
-        char hdr[128];
-        int hdr_sz = snprintf(hdr, sizeof(hdr), "\x1b]%d;t=r", DND_CODE);
-        hdr_sz += drop_append_request_keys(w, hdr + hdr_sz, sizeof(hdr) - hdr_sz);
-        hdr_sz += snprintf(hdr + hdr_sz, sizeof(hdr) - hdr_sz, ":X=1");
-        queue_payload_to_child(w->id, w->drop.client_id, &w->drop.pending, hdr, hdr_sz, target, (size_t)tlen, true);
-        queue_payload_to_child(w->id, w->drop.client_id, &w->drop.pending, hdr, hdr_sz, NULL, 0, true);
+        drop_send_symlink_target(w, full, target, (size_t)tlen);
         return true;
     }
 
