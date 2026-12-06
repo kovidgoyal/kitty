@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,12 +33,7 @@ func is_buffer_test(test shared_test) bool {
 }
 
 // Tests that need things that are not yet ported. This must end up empty.
-var skipped_buffer_tests = map[string]string{
-	"line_url_start_at":                    "URL detection is not yet ported",
-	"line_url_end_at":                      "URL detection is not yet ported",
-	"line_url_end_at_trailing_punctuation": "URL detection is not yet ported",
-	"line_url_end_at_trailing_url_chars":   "URL detection is not yet ported",
-}
+var skipped_buffer_tests = map[string]string{}
 
 // The name in skipped_buffer_tests of the test, which is that of the test with
 // combinations, not of a single combination
@@ -255,6 +251,7 @@ type buffer_test_step struct {
 	Historybuf *buffer_spec    `json:"historybuf"`
 	Ops        []test_op       `json:"ops"`
 	Result     json.RawMessage `json:"result"`
+	URLStartAt []uint          `json:"url_start_at"`
 	Lines      map[uint]string `json:"lines"`
 	Chars      map[uint]string `json:"chars"`
 	Cells      []test_cells    `json:"cells"`
@@ -328,9 +325,7 @@ func run_shared_buffer_test(t *testing.T, test shared_test) {
 				line, hb = NewLineBuf(spec.Columns, 1, nil).Line(0), nil
 			}
 		}
-		if step.Result != nil {
-			t.Fatalf("%s: no op of a buffer has a result yet", msg)
-		}
+		var result any
 		for _, op := range step.Ops {
 			var err error
 			if hb != nil && op.name == "rewrap" {
@@ -341,10 +336,28 @@ func run_shared_buffer_test(t *testing.T, test shared_test) {
 			} else if hb != nil {
 				err = run_historybuf_op(t, msg, hb, op)
 			} else {
-				err = run_line_op(t, msg, line, op)
+				result, err = run_line_op(t, msg, line, op)
 			}
 			if err != nil {
 				t.Fatalf("%s: %s failed: %s", msg, op.name, err)
+			}
+		}
+		if step.Result != nil {
+			var want any
+			if err := json.Unmarshal(step.Result, &want); err != nil {
+				t.Fatalf("%s: invalid result: %s", msg, err)
+			}
+			if got, want := fmt.Sprint(result), fmt.Sprint(want); got != want {
+				t.Errorf("%s: result is %s expected %s", msg, got, want)
+			}
+		}
+		if step.URLStartAt != nil {
+			got := make([]uint, len(line.Cells))
+			for x := range got {
+				got[x] = line.URLStartAt(uint(x), DefaultURLConfig)
+			}
+			if !slices.Equal(got, step.URLStartAt) {
+				t.Errorf("%s: url_start_at is %v expected %v", msg, got, step.URLStartAt)
 			}
 		}
 		for y, text := range step.Lines {
@@ -377,14 +390,18 @@ func run_shared_buffer_test(t *testing.T, test shared_test) {
 	}
 }
 
-func run_line_op(t *testing.T, msg string, line Line, op test_op) error {
+func run_line_op(t *testing.T, msg string, line Line, op test_op) (result any, err error) {
 	t.Helper()
 	switch op.name {
+	case "url_end_at":
+		sentinel := rune(op_arg(t, op, 1, uint(0)))
+		next_line := op_arg(t, op, 2, false)
+		return float64(line.URLEndAt(op_arg[uint](t, op, 0), true, sentinel, next_line, false, uint(len(line.Cells)), DefaultURLConfig)), nil
 	case "set_text":
 		text := []rune(op_arg[string](t, op, 0))
-		return line.SetText(text, op_arg[uint](t, op, 1), op_arg[uint](t, op, 2), op_cursor_arg(t, op, 3))
+		return nil, line.SetText(text, op_arg[uint](t, op, 1), op_arg[uint](t, op, 2), op_cursor_arg(t, op, 3))
 	case "add_combining_char":
-		return line.AddCombiningChar(op_arg[uint](t, op, 0), op_rune_arg(t, op, 1))
+		return nil, line.AddCombiningChar(op_arg[uint](t, op, 0), op_rune_arg(t, op, 1))
 	case "clear_text":
 		line.ClearText(op_arg[uint](t, op, 0), op_arg[uint](t, op, 1), op_rune_arg(t, op, 2, 0))
 	case "set_char":
@@ -396,17 +413,17 @@ func run_line_op(t *testing.T, msg string, line Line, op test_op) error {
 		if len(op.args) > 3 {
 			cursor = op_cursor_arg(t, op, 3)
 		}
-		return line.SetChar(op_arg[uint](t, op, 0), op_rune_arg(t, op, 1), cursor, op_arg(t, op, 4, uint16(0)))
+		return nil, line.SetChar(op_arg[uint](t, op, 0), op_rune_arg(t, op, 1), cursor, op_arg(t, op, 4, uint16(0)))
 	case "copy_char":
-		return line.CopyChar(op_arg[uint](t, op, 0), line, op_arg[uint](t, op, 1))
+		return nil, line.CopyChar(op_arg[uint](t, op, 0), line, op_arg[uint](t, op, 1))
 	case "apply_cursor":
-		return line.ApplyCursor(op_cursor_arg(t, op, 0), op_arg(t, op, 1, uint(0)), op_arg(t, op, 2, uint(1)), op_arg(t, op, 3, false))
+		return nil, line.ApplyCursor(op_cursor_arg(t, op, 0), op_arg(t, op, 1, uint(0)), op_arg(t, op, 2, uint(1)), op_arg(t, op, 3, false))
 	case "set_wrapped_flag":
 		line.SetWrappedFlag(op_arg[bool](t, op, 0))
 	default:
 		t.Fatalf("%s: unknown line op: %s", msg, op.name)
 	}
-	return nil
+	return nil, nil
 }
 
 func run_historybuf_op(t *testing.T, msg string, hb *HistoryBuf, op test_op) error {
