@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -236,6 +237,108 @@ func (r *recorder) DesignateCharset(which uint8, charset byte) {
 	r.add("screen_designate_charset", which, charset)
 }
 
+func (r *recorder) InsertCharacters(n uint)       { r.add("screen_insert_characters", n) }
+func (r *recorder) RepeatCharacter(n uint)        { r.add("screen_repeat_character", n) }
+func (r *recorder) CursorUp(n uint)               { r.add("screen_cursor_up2", n) }
+func (r *recorder) CursorDown(n uint)             { r.add("screen_cursor_down", n) }
+func (r *recorder) CursorForward(n uint)          { r.add("screen_cursor_forward", n) }
+func (r *recorder) CursorBack(n uint)             { r.add("screen_cursor_back1", n) }
+func (r *recorder) CursorNextLine(n uint)         { r.add("screen_cursor_down1", n) }
+func (r *recorder) CursorPrevLine(n uint)         { r.add("screen_cursor_up1", n) }
+func (r *recorder) CursorToColumn(n uint)         { r.add("screen_cursor_to_column", n) }
+func (r *recorder) CursorToLine(n uint)           { r.add("screen_cursor_to_line", n) }
+func (r *recorder) BackTab(n uint)                { r.add("screen_backtab", n) }
+func (r *recorder) TabN(n uint)                   { r.add("screen_tabn", n) }
+func (r *recorder) CursorPosition(y uint, x uint) { r.add("screen_cursor_position", y, x) }
+func (r *recorder) EraseInDisplay(how uint, private bool) {
+	r.add("screen_erase_in_display", how, b2i(private))
+}
+func (r *recorder) EraseInLine(how uint, private bool) {
+	r.add("screen_erase_in_line", how, b2i(private))
+}
+func (r *recorder) InsertLines(n uint)      { r.add("screen_insert_lines", n) }
+func (r *recorder) DeleteLines(n uint)      { r.add("screen_delete_lines", n) }
+func (r *recorder) DeleteCharacters(n uint) { r.add("screen_delete_characters", n) }
+func (r *recorder) EraseCharacters(n uint)  { r.add("screen_erase_characters", n) }
+func (r *recorder) PushColors(n uint)       { r.add("screen_push_colors", n) }
+func (r *recorder) PopColors(n uint)        { r.add("screen_pop_colors", n) }
+func (r *recorder) ReportColorStack()       { r.add("screen_report_color_stack") }
+func (r *recorder) ReportDeviceAttributes(which uint, start_modifier byte) {
+	r.add("report_device_attributes", which, start_modifier)
+}
+func (r *recorder) ClearTabStop(how uint) { r.add("screen_clear_tab_stop", how) }
+func (r *recorder) ResetTabStops()        { r.add("screen_reset_tab_stops") }
+func (r *recorder) ReportDeviceStatus(which uint, private bool) {
+	r.add("report_device_status", which, b2i(private))
+}
+func (r *recorder) SetMode(mode uint, private bool)   { r.add("screen_set_mode", mode, b2i(private)) }
+func (r *recorder) ResetMode(mode uint, private bool) { r.add("screen_reset_mode", mode, b2i(private)) }
+func (r *recorder) SaveMode(mode uint, private bool)  { r.add("screen_save_mode", mode, b2i(private)) }
+func (r *recorder) RestoreMode(mode uint, private bool) {
+	r.add("screen_restore_mode", mode, b2i(private))
+}
+func (r *recorder) SaveModes()                         { r.add("screen_save_modes") }
+func (r *recorder) RestoreModes()                      { r.add("screen_restore_modes") }
+func (r *recorder) ReportSize(which uint, unused uint) { r.add("screen_report_size", which, unused) }
+func (r *recorder) ManipulateTitleStack(op uint, which uint) {
+	r.add("screen_manipulate_title_stack", op, which)
+}
+func (r *recorder) ReportKeyEncodingFlags() { r.add("screen_report_key_encoding_flags") }
+func (r *recorder) SetKeyEncodingFlags(flags uint, how uint) {
+	r.add("screen_set_key_encoding_flags", flags, how)
+}
+func (r *recorder) PushKeyEncodingFlags(flags uint)  { r.add("screen_push_key_encoding_flags", flags) }
+func (r *recorder) PopKeyEncodingFlags(count uint)   { r.add("screen_pop_key_encoding_flags", count) }
+func (r *recorder) SetMargins(top uint, bottom uint) { r.add("screen_set_margins", top, bottom) }
+func (r *recorder) DECSACE(n uint)                   { r.add("screen_decsace", n) }
+func (r *recorder) SetBidiDirection(direction uint, flags uint) {
+	r.add("screen_set_bidi_direction", direction, flags)
+}
+func (r *recorder) SetCursorShape(shape uint, end_modifier byte) {
+	r.add("screen_set_cursor", shape, end_modifier)
+}
+func (r *recorder) XTVersion(n uint)     { r.add("screen_xtversion", n) }
+func (r *recorder) Scroll(n uint)        { r.add("screen_scroll", n) }
+func (r *recorder) ReverseScroll(n uint) { r.add("screen_reverse_scroll", n) }
+func (r *recorder) ReverseScrollAndFillFromScrollback(n uint) {
+	r.add("screen_reverse_scroll_and_fill_from_scrollback", n)
+}
+func (r *recorder) ReportModeStatus(mode uint, private bool) {
+	r.add("report_mode_status", mode, b2i(private))
+}
+func (r *recorder) SoftReset() { r.add("screen_soft_reset") }
+func (r *recorder) ModifyOtherKeys(level uint, flags uint) {
+	r.add("screen_modify_other_keys", level, flags)
+}
+
+func b2i(x bool) int {
+	if x {
+		return 1
+	}
+	return 0
+}
+
+func join_params(params []int32, sep string) string {
+	parts := make([]string, len(params))
+	for i, p := range params {
+		parts[i] = strconv.Itoa(int(p))
+	}
+	return strings.Join(parts, sep)
+}
+
+func (r *recorder) SelectGraphicRendition(params []int32, is_group bool) {
+	r.add("select_graphic_rendition", join_params(params, map[bool]string{true: ":", false: ";"}[is_group]))
+}
+
+func (r *recorder) DECCARA(region Region, params []int32, is_group bool) {
+	r.add("deccara", fmt.Sprintf("%d;%d;%d;%d;", region.Top, region.Left, region.Bottom, region.Right)+join_params(params, map[bool]string{true: ":", false: ";"}[is_group]))
+}
+
+func (r *recorder) MultiCursor(first int32, params []int32) {
+	text := fmt.Sprintf("%d;", first) + join_params(params, ":")
+	r.add("screen_multi_cursor", text)
+}
+
 var _ Handler = (*recorder)(nil)
 
 // The events the parser dispatches so far
@@ -243,6 +346,11 @@ var supported_events = []string{
 	"error", "screen_bell", "screen_backspace", "screen_tab", "screen_change_charset", "screen_linefeed", "screen_carriage_return",
 	"screen_index", "screen_nel", "screen_reverse_index", "screen_set_tab_stop", "screen_save_cursor", "screen_restore_cursor",
 	"screen_normal_keypad_mode", "screen_alternate_keypad_mode", "screen_align", "screen_reset", "screen_designate_charset",
+	"screen_insert_characters", "screen_repeat_character", "screen_cursor_up2", "screen_cursor_down", "screen_cursor_forward",
+	"screen_cursor_back1", "screen_cursor_down1", "screen_cursor_up1", "screen_cursor_to_column", "screen_cursor_to_line",
+	"screen_backtab", "screen_tabn", "screen_cursor_position", "screen_erase_in_display", "screen_erase_in_line",
+	"screen_insert_lines", "screen_delete_lines", "screen_delete_characters", "screen_push_colors", "screen_erase_characters",
+	"screen_clear_tab_stop", "screen_scroll", "screen_reverse_scroll", "screen_reverse_scroll_and_fill_from_scrollback",
 }
 
 // The messages of the errors the parser reports so far
@@ -251,6 +359,11 @@ var supported_error_prefixes = []string{
 	"Unhandled charset related escape code", "Invalid character in CSI", "CSI escape code has too many parameters",
 	"CSI escape too long", "Unrecognized APC code", "Unrecognized PM code", "Unrecognized SOS code",
 }
+
+// The final chars of the CSI codes that are dispatched so far
+const supported_csi_codes = "@bABeCaDEFG`dZIHfJKLMPXgST"
+
+var csi_code_error = regexp.MustCompile(`^CSI code (\S+) `)
 
 func has_unsupported_event(t testing.TB, events any) bool {
 	for _, e := range as_list(t, "events", events) {
@@ -264,6 +377,9 @@ func has_unsupported_event(t testing.TB, events any) bool {
 		}
 		if name == "error" {
 			msg := l[1].(string)
+			if m := csi_code_error.FindStringSubmatch(msg); m != nil && !strings.Contains(supported_csi_codes, m[1]) {
+				return true
+			}
 			if !slices.ContainsFunc(supported_error_prefixes, func(prefix string) bool { return strings.HasPrefix(msg, prefix) }) {
 				return true
 			}

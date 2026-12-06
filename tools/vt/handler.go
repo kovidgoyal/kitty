@@ -41,6 +41,120 @@ type Handler interface {
 	// ESC ( and ESC ), which is 0 for G0 and 1 for G1, and the final char of
 	// the code, one of A, B, 0, U or V
 	DesignateCharset(which uint8, charset byte)
+
+	// CSI codes. Counts are the parameter or its default, a negative
+	// parameter is reported with Error() instead. Which codes the same method
+	// is for is noted for each.
+	// CSI @
+	InsertCharacters(n uint)
+	// CSI b
+	RepeatCharacter(n uint)
+	// CSI A
+	CursorUp(n uint)
+	// CSI B and CSI e
+	CursorDown(n uint)
+	// CSI C and CSI a
+	CursorForward(n uint)
+	// CSI D
+	CursorBack(n uint)
+	// CSI E
+	CursorNextLine(n uint)
+	// CSI F
+	CursorPrevLine(n uint)
+	// CSI G and CSI `
+	CursorToColumn(n uint)
+	// CSI d
+	CursorToLine(n uint)
+	// CSI Z
+	BackTab(n uint)
+	// CSI I
+	TabN(n uint)
+	// CSI H and CSI f
+	CursorPosition(y uint, x uint)
+	// CSI J, private is CSI ? J
+	EraseInDisplay(how uint, private bool)
+	// CSI K, private is CSI ? K
+	EraseInLine(how uint, private bool)
+	// CSI L
+	InsertLines(n uint)
+	// CSI M
+	DeleteLines(n uint)
+	// CSI P
+	DeleteCharacters(n uint)
+	// CSI X
+	EraseCharacters(n uint)
+	// CSI # P
+	PushColors(n uint)
+	// CSI # Q
+	PopColors(n uint)
+	// CSI # R
+	ReportColorStack()
+	// CSI c, start_modifier is the char after the CSI, if any
+	ReportDeviceAttributes(which uint, start_modifier byte)
+	// CSI g
+	ClearTabStop(how uint)
+	// CSI ? 5 W
+	ResetTabStops()
+	// CSI n, private is CSI ? n
+	ReportDeviceStatus(which uint, private bool)
+	// CSI h, once for each mode, private is CSI ? h
+	SetMode(mode uint, private bool)
+	// CSI l, once for each mode
+	ResetMode(mode uint, private bool)
+	// CSI ? s with modes
+	SaveMode(mode uint, private bool)
+	// CSI ? r with modes
+	RestoreMode(mode uint, private bool)
+	// CSI ? s
+	SaveModes()
+	// CSI ? r
+	RestoreModes()
+	// CSI 14, 16 and 18 t
+	ReportSize(which uint, unused uint)
+	// CSI 22 and 23 t
+	ManipulateTitleStack(op uint, which uint)
+	// CSI ? u
+	ReportKeyEncodingFlags()
+	// CSI = u
+	SetKeyEncodingFlags(flags uint, how uint)
+	// CSI > u
+	PushKeyEncodingFlags(flags uint)
+	// CSI < u
+	PopKeyEncodingFlags(count uint)
+	// CSI r
+	SetMargins(top uint, bottom uint)
+	// CSI * x
+	DECSACE(n uint)
+	// CSI SP k
+	SetBidiDirection(direction uint, flags uint)
+	// CSI SP q
+	SetCursorShape(shape uint, end_modifier byte)
+	// CSI > q
+	XTVersion(n uint)
+	// CSI S
+	Scroll(n uint)
+	// CSI T
+	ReverseScroll(n uint)
+	// CSI + T
+	ReverseScrollAndFillFromScrollback(n uint)
+	// CSI $ p, private is CSI ? $ p
+	ReportModeStatus(mode uint, private bool)
+	// CSI ! p
+	SoftReset()
+	// CSI > m
+	ModifyOtherKeys(level uint, flags uint)
+	// CSI m. The params that are slices are only valid until the call returns.
+	// is_group is true for the sub-parameters of a color given with :
+	SelectGraphicRendition(params []int32, is_group bool)
+	// CSI $ r
+	DECCARA(region Region, params []int32, is_group bool)
+	// CSI > SP q, first is the first parameter
+	MultiCursor(first int32, params []int32)
+}
+
+// The rectangle of the parameters of CSI $ r
+type Region struct {
+	Left, Top, Right, Bottom uint32
 }
 
 // Embed this in a Handler that only needs some of the methods
@@ -59,5 +173,58 @@ func (NoopHandler) AlternateKeypadMode()                       {}
 func (NoopHandler) Align()                                     {}
 func (NoopHandler) Reset()                                     {}
 func (NoopHandler) DesignateCharset(which uint8, charset byte) {}
+
+func (NoopHandler) InsertCharacters(n uint)                                {}
+func (NoopHandler) RepeatCharacter(n uint)                                 {}
+func (NoopHandler) CursorUp(n uint)                                        {}
+func (NoopHandler) CursorDown(n uint)                                      {}
+func (NoopHandler) CursorForward(n uint)                                   {}
+func (NoopHandler) CursorBack(n uint)                                      {}
+func (NoopHandler) CursorNextLine(n uint)                                  {}
+func (NoopHandler) CursorPrevLine(n uint)                                  {}
+func (NoopHandler) CursorToColumn(n uint)                                  {}
+func (NoopHandler) CursorToLine(n uint)                                    {}
+func (NoopHandler) BackTab(n uint)                                         {}
+func (NoopHandler) TabN(n uint)                                            {}
+func (NoopHandler) CursorPosition(y uint, x uint)                          {}
+func (NoopHandler) EraseInDisplay(how uint, private bool)                  {}
+func (NoopHandler) EraseInLine(how uint, private bool)                     {}
+func (NoopHandler) InsertLines(n uint)                                     {}
+func (NoopHandler) DeleteLines(n uint)                                     {}
+func (NoopHandler) DeleteCharacters(n uint)                                {}
+func (NoopHandler) EraseCharacters(n uint)                                 {}
+func (NoopHandler) PushColors(n uint)                                      {}
+func (NoopHandler) PopColors(n uint)                                       {}
+func (NoopHandler) ReportColorStack()                                      {}
+func (NoopHandler) ReportDeviceAttributes(which uint, start_modifier byte) {}
+func (NoopHandler) ClearTabStop(how uint)                                  {}
+func (NoopHandler) ResetTabStops()                                         {}
+func (NoopHandler) ReportDeviceStatus(which uint, private bool)            {}
+func (NoopHandler) SetMode(mode uint, private bool)                        {}
+func (NoopHandler) ResetMode(mode uint, private bool)                      {}
+func (NoopHandler) SaveMode(mode uint, private bool)                       {}
+func (NoopHandler) RestoreMode(mode uint, private bool)                    {}
+func (NoopHandler) SaveModes()                                             {}
+func (NoopHandler) RestoreModes()                                          {}
+func (NoopHandler) ReportSize(which uint, unused uint)                     {}
+func (NoopHandler) ManipulateTitleStack(op uint, which uint)               {}
+func (NoopHandler) ReportKeyEncodingFlags()                                {}
+func (NoopHandler) SetKeyEncodingFlags(flags uint, how uint)               {}
+func (NoopHandler) PushKeyEncodingFlags(flags uint)                        {}
+func (NoopHandler) PopKeyEncodingFlags(count uint)                         {}
+func (NoopHandler) SetMargins(top uint, bottom uint)                       {}
+func (NoopHandler) DECSACE(n uint)                                         {}
+func (NoopHandler) SetBidiDirection(direction uint, flags uint)            {}
+func (NoopHandler) SetCursorShape(shape uint, end_modifier byte)           {}
+func (NoopHandler) XTVersion(n uint)                                       {}
+func (NoopHandler) Scroll(n uint)                                          {}
+func (NoopHandler) ReverseScroll(n uint)                                   {}
+func (NoopHandler) ReverseScrollAndFillFromScrollback(n uint)              {}
+func (NoopHandler) ReportModeStatus(mode uint, private bool)               {}
+func (NoopHandler) SoftReset()                                             {}
+func (NoopHandler) ModifyOtherKeys(level uint, flags uint)                 {}
+func (NoopHandler) SelectGraphicRendition(params []int32, is_group bool)   {}
+func (NoopHandler) DECCARA(region Region, params []int32, is_group bool)   {}
+func (NoopHandler) MultiCursor(first int32, params []int32)                {}
 
 var _ Handler = NoopHandler{}
