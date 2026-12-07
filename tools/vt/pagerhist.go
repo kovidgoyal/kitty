@@ -25,6 +25,8 @@ type pager_history struct {
 	rewrap_needed bool
 	// The cells of the last line written, so that the lines of the history buffer know the line above them
 	last_line []Cell
+	// The hyperlink that is open at the end of the text, which continues in the lines that follow
+	active_hyperlink_id uint16
 }
 
 func (ph *pager_history) forget_last_line() { ph.last_line = nil }
@@ -34,7 +36,7 @@ func (ph *pager_history) len() int { return len(ph.buf) - ph.start }
 func (ph *pager_history) bytes() []byte { return ph.buf[ph.start:] }
 
 func (ph *pager_history) clear() {
-	ph.buf, ph.start, ph.rewrap_needed = ph.buf[:0], 0, false
+	ph.buf, ph.start, ph.rewrap_needed, ph.active_hyperlink_id = ph.buf[:0], 0, false, 0
 	ph.forget_last_line()
 }
 
@@ -43,6 +45,26 @@ func (ph *pager_history) write(b []byte) bool {
 	if len(b) > ph.maximum_size {
 		return false
 	}
+	ph.append(b)
+	return true
+}
+
+// Write text of any size, of which only the last maximum_size bytes are kept, as it is written character by
+// character. Returns false if a character is too large to be stored.
+func (ph *pager_history) write_text(s string) bool {
+	for _, r := range s {
+		if utf8.RuneLen(r) > ph.maximum_size {
+			return false
+		}
+	}
+	if len(s) > ph.maximum_size {
+		s = s[len(s)-ph.maximum_size:]
+	}
+	ph.append([]byte(s))
+	return true
+}
+
+func (ph *pager_history) append(b []byte) {
 	if ph.start > 0 && ph.start >= ph.len() {
 		// remove the part that was dropped, amortized
 		ph.buf = ph.buf[:copy(ph.buf, ph.buf[ph.start:])]
@@ -52,18 +74,18 @@ func (ph *pager_history) write(b []byte) bool {
 	if excess := ph.len() - ph.maximum_size; excess > 0 {
 		ph.start += excess
 	}
-	return true
 }
 
 func (ph *pager_history) write_string(s string) bool { return ph.write([]byte(s)) }
 
 // Add the line, which is leaving the history buffer
-func (ph *pager_history) push(line Line, neighbour_row func(dy int) ([]Cell, bool)) {
-	s := ANSIState{NeighbourRow: neighbour_row}
+func (ph *pager_history) push(line Line, hyperlinks *HyperlinkPool, neighbour_row func(dy int) ([]Cell, bool)) {
+	s := ANSIState{Hyperlinks: hyperlinks, NeighbourRow: neighbour_row, active_hyperlink_id: ph.active_hyperlink_id}
 	s.WriteLine(line, 0, uint(len(line.Cells)), 0, true)
 	continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
 	ph.write_string("\x1b[m")
-	if ph.write_string(string(s.Output)) {
+	if ph.write_text(string(s.Output)) {
+		ph.active_hyperlink_id = s.active_hyperlink_id
 		ph.last_line = slices.Clone(line.Cells)
 		if continued {
 			ph.write_string("\r")

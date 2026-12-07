@@ -98,6 +98,7 @@ func NewScreen(columns, lines, scrollback uint) (*Screen, error) {
 	}
 	ans := &Screen{columns: columns, lines: lines, text_cache: tc, historybuf: hb, Hyperlinks: NewHyperlinkPool()}
 	ans.Hyperlinks.Collect = ans.garbage_collect_hyperlink_pool
+	hb.Hyperlinks = ans.Hyperlinks
 	ans.main_linebuf = NewLineBuf(columns, lines, tc)
 	ans.alt_linebuf = NewLineBuf(columns, lines, tc)
 	ans.linebuf = ans.main_linebuf
@@ -145,6 +146,7 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	}
 	self.Modes = ScreenModes{DECAWM: true, DECTCEM: true, DECARM: true}
 	self.saved_modes = self.Modes
+	self.main_bidi_stash, self.bidi_rtl = bidi_stash{}, false
 	self.active_hyperlink_id = 0
 	self.charset = charset_state{}
 	self.prompt_settings = prompt_settings{}

@@ -403,6 +403,7 @@ func resize_screen_buffers(lb *LineBuf, hb *HistoryBuf, lines, columns uint, cur
 	}
 	r.rewrap()
 	if hb != nil && hb.pagerhist != nil {
+		ans.hb.Hyperlinks = hb.Hyperlinks
 		ans.hb.pagerhist = hb.pagerhist
 		hb.pagerhist = nil
 		// Its last line no longer adjoins the oldest line of the history when its lines are rewrapped or

@@ -143,6 +143,9 @@ pagerhist_clear(HistoryBuf *self) {
     if (self->pagerhist) pagerhist_forget_last_line(self->pagerhist);
     if (self->pagerhist && self->pagerhist->ringbuf) {
         self->pagerhist->bidi_open = 0;
+        self->pagerhist->active_hyperlink_id = 0;
+        // there is nothing to rewrap, and what is written after it is at the current width
+        self->pagerhist->rewrap_needed = false;
         ringbuf_reset(self->pagerhist->ringbuf);
         size_t rsz = initial_pagerhist_ringbuf_sz(self->pagerhist->maximum_size);
         void *rbuf = ringbuf_new(rsz);
@@ -393,12 +396,14 @@ pagerhist_push(HistoryBuf *self, ANSIBuf *as_ansi_buf) {
     HistoryNeighbourRows neighbours = {.historybuf = self, .lnum = self->count - 1};
     ANSILineState s = {.output_buf = as_ansi_buf, .bidi_open = ph->bidi_open, .neighbour_row = history_neighbour_row, .neighbour_row_ctx = &neighbours};
     as_ansi_buf->len = 0;
+    as_ansi_buf->active_hyperlink_id = ph->active_hyperlink_id;
     const bool continued = l.cpu_cells[l.xnum - 1].next_char_was_wrapped;
     ansi_bidi_row_start(&s, &l);
     line_as_ansi(&l, &s, 0, l.xnum, 0, true);
     ansi_bidi_row_end(&s, continued);
     pagerhist_write_bytes(ph, (const uint8_t *)"\x1b[m", 3);
     if (pagerhist_write_ucs4(ph, as_ansi_buf->buf, as_ansi_buf->len)) {
+        ph->active_hyperlink_id = as_ansi_buf->active_hyperlink_id;
         pagerhist_remember_last_line(ph, l.cpu_cells, l.xnum);
         ph->bidi_open = s.bidi_open;
         char line_end[2];

@@ -35,6 +35,8 @@ type HistoryBuf struct {
 	text_cache *TextCache
 	// Lines that no longer fit, nil if disabled
 	pagerhist *pager_history
+	// The hyperlinks of the lines, which are written to the pager history. Set by the Screen.
+	Hyperlinks *HyperlinkPool
 }
 
 // Create a history buffer for at most ynum lines of xnum cells. The text cache,
@@ -155,7 +157,7 @@ func (self *HistoryBuf) Push(line Line) error {
 	self.num_pushed++
 	if self.count == self.ynum {
 		if self.pagerhist != nil {
-			self.pagerhist.push(self.line_at(self.start_of_data), self.neighbour_row_of_oldest_line)
+			self.pagerhist.push(self.line_at(self.start_of_data), self.Hyperlinks, self.neighbour_row_of_oldest_line)
 		}
 		self.start_of_data = (self.start_of_data + 1) % self.ynum
 	} else {

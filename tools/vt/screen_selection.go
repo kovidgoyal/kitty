@@ -988,6 +988,16 @@ func limit_without_trailing_whitespace(line Line, limit uint) uint {
 // skip_multiline_non_zero_lines is true, cells continuing a multiline char
 // from the row above are not written, as they are written with it.
 func (self *Screen) unicode_in_range(dest []rune, line Line, y int, start, limit uint, add_trailing_newline, skip_multiline_non_zero_lines bool) []rune {
+	var above []Cell
+	if skip_multiline_non_zero_lines {
+		// The rows above the screen, and scrollback, are not known
+		above = self.scrollback_row_cells(y - 1)
+	}
+	return self.unicode_in_range_with_row_above(dest, line, above, start, limit, add_trailing_newline, skip_multiline_non_zero_lines)
+}
+
+// As unicode_in_range() with the cells of the row above the line, nil if there is none
+func (self *Screen) unicode_in_range_with_row_above(dest []rune, line Line, above []Cell, start, limit uint, add_trailing_newline, skip_multiline_non_zero_lines bool) []rune {
 	for i := start; i < limit; i++ {
 		c := &line.Cells[i]
 		if c.W2.Is_multicell() != 0 {
@@ -997,8 +1007,7 @@ func (self *Screen) unicode_in_range(dest []rune, line Line, y int, start, limit
 				}
 			}
 			if skip_multiline_non_zero_lines && c.W2.Y() != 0 {
-				// The rows above the screen, and scrollback, are not known
-				if above := self.scrollback_row_cells(y - 1); above != nil && above[i].continues_multicell_char(c, c.W2.Y()-1) {
+				if above != nil && above[i].continues_multicell_char(c, c.W2.Y()-1) {
 					continue
 				}
 			}
