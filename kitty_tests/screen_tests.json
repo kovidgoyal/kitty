@@ -1509,6 +1509,7 @@
       {"comment": "A full line leaves the cursor after its last cell", "screen": {"cols": 12}, "ops": [["draw", "aaaaaaaaaaaa"]], "cursor": {"x": 12, "y": 0}},
       {"comment": "A combining char drawn then is added to the last cell, without wrapping", "ops": [["draw", "̆"]], "lines": {"0": "aaaaaaaaaaaă"}, "cursor": {"x": 12, "y": 0}},
       {"comment": "NUL is not drawn", "screen": {"cols": 12}, "ops": [["draw", "\u0000"]], "lines": {"0": ""}, "cursor": {"x": 0, "y": 0}}
-    ]}
+    ]},
+  {"name": "erase_to_start_of_line_with_wrap_pending", "steps": [{"comment": "The cursor is past the last column when a wrap is pending, which must not make the erase reach the cells of another line", "screen": {"cols": 2, "lines": 2, "scrollback": 0}, "input": "ab\\r\\n\\xe4\\xb8\\x96\\r\\nxy", "cursor": {"x": 2, "y": 1}, "lines": {"0": "世", "1": "xy"}}, {"input": "\\x1b[1K", "lines": {"0": "世", "1": ""}, "cpu_cells": [[0, 0, {"text": "世", "mcd": {"width": 2}}], [1, 0, {"x": 1, "mcd": {"width": 2}}]]}]}
   ]
 }
