@@ -1083,7 +1083,7 @@ set_params(void *driver, gpu_pipeline_t pipeline, uint32_t block, const void *da
 // Vertex layouts {{{
 static gpu_vertex_layout_t
 vertex_layout_create(void *driver UNUSED) {
-    GLuint vao_id;
+    GLuint vao_id = 0;
     glGenVertexArrays(1, &vao_id);
     return vao_id;
 }

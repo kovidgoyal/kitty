@@ -6,7 +6,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from kitty.boss import Boss
-from kitty.fast_data_types import BOTTOM_EDGE, LEFT_EDGE, RIGHT_EDGE, TOP_EDGE, Region
+from kitty.fast_data_types import (
+    BOTTOM_EDGE,
+    LEFT_EDGE,
+    RIGHT_EDGE,
+    TOP_EDGE,
+    Region,
+    add_tab,
+    add_window,
+    dnd_test_cleanup_fake_window,
+    dnd_test_create_fake_window,
+)
 from kitty.launch import parse_launch_args
 from kitty.layout.base import carve_docks, lgd, outer_region_of
 from kitty.layout.interface import Splits, Stack, Tall
@@ -194,6 +204,20 @@ class TestDocks(BaseTest):
             self.assertTrue(0 <= left and 0 <= top and right <= 1000 and bottom <= 600, f'group {gid} is outside the viewport: {r}')
             for oid, o in regions[i + 1 :]:
                 self.assertFalse(overlaps(r, o), f'groups {gid} and {oid} overlap: {r} {o}')
+
+    def test_no_gpu_resources_without_gpu_surface(self):
+        # Python code run while an OS window is being closed, after its GPU
+        # surface is destroyed, such as TabManager.destroy() putting parked
+        # docks back, can add tabs and windows to it. No GPU objects must be
+        # created for them as there is no GPU context. The fake OS window has
+        # no GPU surface and no GPU driver is loaded, so creating any crashes.
+        os_window_id = dnd_test_create_fake_window()[0]
+        try:
+            tab_id = add_tab(os_window_id)
+            self.assertTrue(tab_id)
+            self.assertTrue(add_window(os_window_id, tab_id, 'title'))
+        finally:
+            dnd_test_cleanup_fake_window(os_window_id)
 
     def test_dock_spec_parsing(self):
         self.ae(parse_dock_spec(), DockSpec())

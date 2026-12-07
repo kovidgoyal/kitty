@@ -319,14 +319,27 @@ add_os_window(void) {
     return ans;
 }
 
+// GPU objects must not be created for an OS Window whose GPU surface has been
+// destroyed, such as by Python code run while the OS Window is being closed. With
+// OpenGL there would be no current context to create them in. The vao_idx of such
+// objects is left at -1, which every free path handles. Such OS Windows are never
+// rendered.
+static bool
+os_window_can_have_gpu_resources(const OSWindow *os_window) {
+    return os_window->gpu_surface != GPU_NULL_HANDLE;
+}
+
 static id_type
 add_tab(id_type os_window_id) {
     WITH_OS_WINDOW(os_window_id)
-    make_os_window_context_current(os_window);
     ensure_space_for(os_window, tabs, Tab, os_window->num_tabs + 1, capacity, 1, true);
     zero_at_i(os_window->tabs, os_window->num_tabs);
     os_window->tabs[os_window->num_tabs].id = ++global_state.tab_id_counter;
-    os_window->tabs[os_window->num_tabs].border_rects.vao_idx = create_border_vao();
+    os_window->tabs[os_window->num_tabs].border_rects.vao_idx = -1;
+    if (os_window_can_have_gpu_resources(os_window)) {
+        make_os_window_context_current(os_window);
+        os_window->tabs[os_window->num_tabs].border_rects.vao_idx = create_border_vao();
+    }
     return os_window->tabs[os_window->num_tabs++].id;
     END_WITH_OS_WINDOW
     return 0;
@@ -384,8 +397,8 @@ initialize_window(Window *w, PyObject *title, bool init_gpu_resources) {
     }
     if (init_gpu_resources) create_gpu_resources_for_window(w);
     else {
-        // Mock windows have no graphics context. Neither VAO may be deleted when
-        // the mock window is destroyed by the mouse regression tests.
+        // Mock windows and windows in OS windows without a GPU surface have no
+        // graphics context. Neither VAO may be deleted when the window is destroyed.
         w->render_data.vao_idx = w->window_title_render_data.vao_idx = -1;
     }
 }
@@ -394,9 +407,10 @@ static id_type
 add_window(id_type os_window_id, id_type tab_id, PyObject *title) {
     WITH_TAB(os_window_id, tab_id);
     ensure_space_for(tab, windows, Window, tab->num_windows + 1, capacity, 1, true);
-    make_os_window_context_current(osw);
+    const bool init_gpu_resources = os_window_can_have_gpu_resources(osw);
+    if (init_gpu_resources) make_os_window_context_current(osw);
     zero_at_i(tab->windows, tab->num_windows);
-    initialize_window(tab->windows + tab->num_windows, title, true);
+    initialize_window(tab->windows + tab->num_windows, title, init_gpu_resources);
     return tab->windows[tab->num_windows++].id;
     END_WITH_TAB;
     return 0;
@@ -562,8 +576,11 @@ attach_window(id_type os_window_id, id_type tab_id, id_type id) {
             memcpy(w, detached_windows.windows + i, sizeof(Window));
             zero_at_i(detached_windows.windows, i);
             remove_i_from_array(detached_windows.windows, i, detached_windows.num_windows);
-            make_os_window_context_current(osw);
-            create_gpu_resources_for_window(w);
+            // detach_window() released the GPU resources, so vao_idx is -1 if they are not created
+            if (os_window_can_have_gpu_resources(osw)) {
+                make_os_window_context_current(osw);
+                create_gpu_resources_for_window(w);
+            }
             if (cell_size_differs(osw, w->render_data.screen)) resize_screen(osw, w->render_data.screen, true);
             else screen_dirty_sprite_positions(w->render_data.screen);
             w->render_data.screen->reload_all_gpu_data = true;
