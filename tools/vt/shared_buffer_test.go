@@ -89,12 +89,14 @@ func (self *test_color) UnmarshalJSON(data []byte) error {
 // see cursor_from_test_value() in kitty_tests/base.py. Attributes that are
 // absent are not given.
 type test_style struct {
-	Bold          *bool      `json:"bold"`
-	Italic        *bool      `json:"italic"`
-	Reverse       *bool      `json:"reverse"`
-	Strikethrough *bool      `json:"strikethrough"`
-	Dim           *bool      `json:"dim"`
-	Text_blink    *bool      `json:"text_blink"`
+	Bold          *bool `json:"bold"`
+	Italic        *bool `json:"italic"`
+	Reverse       *bool `json:"reverse"`
+	Strikethrough *bool `json:"strikethrough"`
+	Dim           *bool `json:"dim"`
+	Text_blink    *bool `json:"text_blink"`
+	// The same as text_blink, as in the cells of the Python tests
+	Blink         *bool      `json:"blink"`
 	Decoration    *uint8     `json:"decoration"`
 	Fg            test_color `json:"fg"`
 	Bg            test_color `json:"bg"`
@@ -118,6 +120,7 @@ func (self *test_style) cursor() *Cursor {
 	flag(self.Strikethrough, a.Set_strike)
 	flag(self.Dim, a.Set_dim)
 	flag(self.Text_blink, a.Set_blink)
+	flag(self.Blink, a.Set_blink)
 	if self.Decoration != nil {
 		a.Set_decoration(*self.Decoration)
 	}
@@ -149,6 +152,7 @@ func (self *test_style) mismatches(s *CellStyle) (ans []string) {
 	flag("strikethrough", self.Strikethrough, s.Attrs.Strike())
 	flag("dim", self.Dim, s.Attrs.Dim())
 	flag("text_blink", self.Text_blink, s.Attrs.Blink())
+	flag("blink", self.Blink, s.Attrs.Blink())
 	if self.Decoration != nil && *self.Decoration != s.Attrs.Decoration() {
 		ans = append(ans, fmt.Sprintf("decoration: expected %d got %d", *self.Decoration, s.Attrs.Decoration()))
 	}
@@ -162,8 +166,9 @@ func (self *test_style) mismatches(s *CellStyle) (ans []string) {
 }
 
 // A cells check: [x, y] or [x1, y1, x2, y2] and then the attributes
+// The y of a cell is negative for the lines of the history of a screen.
 type test_cells struct {
-	x1, y1, x2, y2 uint
+	x1, y1, x2, y2 int
 	style          test_style
 }
 
@@ -175,7 +180,7 @@ func (self *test_cells) UnmarshalJSON(data []byte) error {
 	if len(items) != 3 && len(items) != 5 {
 		return fmt.Errorf("invalid cells: %s", data)
 	}
-	pos := make([]uint, len(items)-1)
+	pos := make([]int, len(items)-1)
 	for i := range pos {
 		if err := json.Unmarshal(items[i], &pos[i]); err != nil {
 			return fmt.Errorf("invalid cell position in %s: %w", data, err)
@@ -209,7 +214,7 @@ func (self *test_op) UnmarshalJSON(data []byte) error {
 }
 
 type test_op_arg interface {
-	uint | uint8 | uint16 | bool | string | test_style
+	uint | uint8 | uint16 | int | bool | string | test_style | test_scroll_amount | test_extend_mode
 }
 
 // The argument i of op, the default if it is optional and absent
@@ -261,14 +266,14 @@ type buffer_test_step struct {
 }
 
 // Decode data rejecting unknown fields, so that typos in the test data are caught
-func strict_unmarshal[T test_op_arg | buffer_spec | buffer_test_step](data []byte, dest *T) error {
+func strict_unmarshal[T any](data []byte, dest *T) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	return d.Decode(dest)
 }
 
 // Convert part of the test data as loaded by load_shared_tests() to its type
-func decode_test_data[T buffer_spec | buffer_test_step](t testing.TB, what string, x map[string]any) (ans T) {
+func decode_test_data[T any](t testing.TB, what string, x map[string]any) (ans T) {
 	t.Helper()
 	data, err := json.Marshal(x)
 	if err == nil {
@@ -371,9 +376,12 @@ func run_shared_buffer_test(t *testing.T, test shared_test) {
 			}
 		}
 		for _, c := range step.Cells {
+			if min(c.x1, c.y1) < 0 {
+				t.Fatalf("%s: cells of a buffer have no negative position", msg)
+			}
 			for y := c.y1; y <= c.y2; y++ {
 				for x := c.x1; x <= c.x2; x++ {
-					for _, m := range c.style.mismatches(line_of(msg, y).Style(x)) {
+					for _, m := range c.style.mismatches(line_of(msg, uint(y)).Style(uint(x))) {
 						t.Errorf("%s cell %d, %d %s", msg, x, y, m)
 					}
 				}

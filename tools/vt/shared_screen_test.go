@@ -4,11 +4,12 @@ package vt
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"reflect"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,12 +21,7 @@ import (
 var _ = fmt.Print
 
 // Runs the tests of the Screen in screen_tests.json, see the description in
-// parser_tests.json. A test that uses something the Go Screen does not
-// support fails.
-
-type unsupported string
-
-func unsupported_feature(what string) { panic(unsupported("Unsupported by the Go Screen: " + what)) }
+// parser_tests.json.
 
 var mode_names = map[string]struct {
 	mode    uint
@@ -154,61 +150,6 @@ type screen_test_state struct {
 	lines uint
 }
 
-// The values of Screen.cpu_cells(y, x)
-func (st *screen_test_state) cpu_cell_as_dict(y int, x uint) map[string]any {
-	line := st.screen_line(y)
-	c := &line.Cells[x]
-	text := string(line.append_cell_text(nil, c))
-	if (c.W2.Is_multicell() != 0 && (c.W2.X() != 0 || c.W2.Y() != 0)) || text == "\x00" {
-		text = ""
-	}
-	var mcd any
-	if c.W2.Is_multicell() != 0 {
-		mcd = map[string]any{
-			"scale": float64(c.W1.Scale()), "width": float64(c.W2.Width()), "subscale_n": float64(c.W1.Subscale_n()),
-			"subscale_d": float64(c.W1.Subscale_d()), "natural_width": c.W2.Natural_width() != 0,
-			"vertical_align": float64(c.W1.Valign()), "horizontal_align": float64(c.W1.Halign()),
-		}
-	}
-	var hyperlink any
-	if id := c.W1.Hyperlink_id(); id != 0 {
-		hyperlink = st.s.Hyperlinks.Get(id, true)
-	}
-	return map[string]any{
-		"text": text, "hyperlink": hyperlink, "x": float64(c.W2.X()), "y": float64(c.W2.Y()), "mcd": mcd,
-		"next_char_was_wrapped": c.W1.Next_char_was_wrapped() != 0,
-	}
-}
-
-// Like cells_in() but y can be negative, for lines of the history
-func signed_cells_in(t testing.TB, pos []any) (x1 uint, y1 int, x2 uint, y2 int) {
-	t.Helper()
-	if len(pos) != 2 && len(pos) != 4 {
-		t.Fatalf("Invalid cell position: %v", pos)
-	}
-	p := make([]int, 0, 4)
-	for _, x := range pos {
-		f, ok := x.(float64)
-		if !ok {
-			t.Fatalf("Invalid cell position: %v", pos)
-		}
-		p = append(p, int(f))
-	}
-	if len(p) == 2 {
-		p = append(p, p...)
-	}
-	return uint(p[0]), p[1], uint(p[2]), p[3]
-}
-
-func parse_int(t testing.TB, s string) int {
-	t.Helper()
-	ans, err := strconv.Atoi(s)
-	if err != nil {
-		t.Fatalf("Invalid number: %s", s)
-	}
-	return ans
-}
-
 func (st *screen_test_state) screen_line(y int) Line {
 	st.t.Helper()
 	if y >= 0 {
@@ -217,20 +158,256 @@ func (st *screen_test_state) screen_line(y int) Line {
 	return st.s.historybuf.Line(uint(-y - 1))
 }
 
-func (st *screen_test_state) run_op(name string, args []any) any {
+// The size and options of a screen. Values that are absent are not given, so
+// that those of a step override those of the test.
+type screen_spec struct {
+	Cols       *uint `json:"cols"`
+	Lines      *uint `json:"lines"`
+	Scrollback *uint `json:"scrollback"`
+	Options    *struct {
+		Scrollback_fill_enlarged_window *bool   `json:"scrollback_fill_enlarged_window"`
+		Scrollback_pager_history_size   *uint   `json:"scrollback_pager_history_size"`
+		Force_ltr                       *bool   `json:"force_ltr"`
+		Clipboard_control               *string `json:"clipboard_control"`
+	} `json:"options"`
+}
+
+// The spec with the values that are given in other, which can be nil, replacing its own
+func (self screen_spec) overridden_by(other *screen_spec) screen_spec {
+	if other == nil {
+		return self
+	}
+	self.Cols, self.Lines, self.Scrollback = cmp.Or(other.Cols, self.Cols), cmp.Or(other.Lines, self.Lines), cmp.Or(other.Scrollback, self.Scrollback)
+	self.Options = cmp.Or(other.Options, self.Options)
+	return self
+}
+
+// The amount of the scroll op: a number of lines or the name of a constant
+type test_scroll_amount int
+
+func (self *test_scroll_amount) UnmarshalJSON(data []byte) error {
+	var name string
+	if err := json.Unmarshal(data, &name); err != nil {
+		var n int
+		if err = json.Unmarshal(data, &n); err != nil {
+			return fmt.Errorf("invalid scroll amount: %s", data)
+		}
+		*self = test_scroll_amount(n)
+		return nil
+	}
+	switch name {
+	case "SCROLL_LINE":
+		*self = SCROLL_LINE
+	case "SCROLL_PAGE":
+		*self = SCROLL_PAGE
+	case "SCROLL_FULL":
+		*self = SCROLL_FULL
+	default:
+		return fmt.Errorf("unknown scroll amount: %s", name)
+	}
+	return nil
+}
+
+// The extend mode of a selection: the name of a constant or its value
+type test_extend_mode SelectionExtendMode
+
+func (self *test_extend_mode) UnmarshalJSON(data []byte) error {
+	var name string
+	if err := json.Unmarshal(data, &name); err != nil {
+		var n uint
+		if err = json.Unmarshal(data, &n); err != nil {
+			return fmt.Errorf("invalid selection extend mode: %s", data)
+		}
+		*self = test_extend_mode(n)
+		return nil
+	}
+	for mode, n := range []string{"EXTEND_CELL", "EXTEND_WORD", "EXTEND_LINE", "EXTEND_LINE_FROM_BEGIN", "EXTEND_LINE_FROM_POINT", "EXTEND_WORD_AND_LINE_FROM_POINT"} {
+		if n == name {
+			*self = test_extend_mode(mode)
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown selection extend mode: %s", name)
+}
+
+// The attributes of a cursor: those of a cell, its position, blink and shape.
+type test_cursor struct {
+	test_style
+	Blink *bool `json:"blink"`
+	// null for no shape, absent if not given
+	Shape json.RawMessage `json:"shape"`
+}
+
+// The values of Screen.cpu_cells(y, x) of the test data. Absent values are not
+// given.
+type test_cpu_cell struct {
+	Text *string `json:"text"`
+	// null if the cell has no hyperlink
+	Hyperlink json.RawMessage `json:"hyperlink"`
+	X         *uint           `json:"x"`
+	Y         *uint           `json:"y"`
+	// null if the cell is not a multicell char
+	Mcd                   json.RawMessage `json:"mcd"`
+	Next_char_was_wrapped *bool           `json:"next_char_was_wrapped"`
+}
+
+type test_mcd struct {
+	Scale            *uint `json:"scale"`
+	Width            *uint `json:"width"`
+	Subscale_n       *uint `json:"subscale_n"`
+	Subscale_d       *uint `json:"subscale_d"`
+	Natural_width    *bool `json:"natural_width"`
+	Vertical_align   *uint `json:"vertical_align"`
+	Horizontal_align *uint `json:"horizontal_align"`
+}
+
+// A cpu_cells check: [x, y] or [x1, y1, x2, y2] and then the values, y is
+// negative for the history
+type test_cpu_cells struct {
+	x1, y1, x2, y2 int
+	want           test_cpu_cell
+}
+
+func (self *test_cpu_cells) UnmarshalJSON(data []byte) error {
+	var items []json.RawMessage
+	if err := json.Unmarshal(data, &items); err != nil {
+		return err
+	}
+	if len(items) != 3 && len(items) != 5 {
+		return fmt.Errorf("invalid cpu_cells: %s", data)
+	}
+	pos := make([]int, len(items)-1)
+	for i := range pos {
+		if err := json.Unmarshal(items[i], &pos[i]); err != nil {
+			return fmt.Errorf("invalid cell position in %s: %w", data, err)
+		}
+	}
+	if len(pos) == 2 {
+		pos = append(pos, pos...)
+	}
+	self.x1, self.y1, self.x2, self.y2 = pos[0], pos[1], pos[2], pos[3]
+	return strict_unmarshal(items[len(items)-1], &self.want)
+}
+
+// The values of the written_params check: the text before the parameters, the
+// parameters, in any order, and the text after them
+type test_written_params struct {
+	prefix, suffix string
+	params         []string
+}
+
+func (self *test_written_params) UnmarshalJSON(data []byte) error {
+	var parts [3]json.RawMessage
+	if err := json.Unmarshal(data, &parts); err != nil {
+		return fmt.Errorf("invalid written_params: %s", data)
+	}
+	var params []any
+	if err := json.Unmarshal(parts[1], &params); err != nil {
+		return fmt.Errorf("invalid written_params: %s", data)
+	}
+	for _, i := range []int{0, 2} {
+		var s string
+		if err := json.Unmarshal(parts[i], &s); err != nil {
+			return fmt.Errorf("invalid written_params: %s", data)
+		}
+		b, err := strconv.Unquote(`"` + s + `"`)
+		if err != nil {
+			return fmt.Errorf("invalid escaped byte string %q: %w", s, err)
+		}
+		if i == 0 {
+			self.prefix = b
+		} else {
+			self.suffix = b
+		}
+	}
+	for _, p := range params {
+		self.params = append(self.params, fmt.Sprint(p))
+	}
+	return nil
+}
+
+// A step of a test of a screen, see the description in parser_tests.json.
+// Checks that are absent are not done.
+type screen_test_step struct {
+	Comment string          `json:"comment"`
+	Screen  *screen_spec    `json:"screen"`
+	Ops     []test_op       `json:"ops"`
+	Result  json.RawMessage `json:"result"`
+	Input   *string         `json:"input"`
+	// The events of the parser, checked by the parser tests
+	Events          json.RawMessage      `json:"events"`
+	Lines           map[int]string       `json:"lines"`
+	Ansi            map[int]string       `json:"ansi"`
+	Visual_lines    map[uint]string      `json:"visual_lines"`
+	Cmd_output      map[int]string       `json:"cmd_output"`
+	Cmd_output_ansi map[int]string       `json:"cmd_output_ansi"`
+	Continued       map[uint]bool        `json:"continued"`
+	Hyperlink_ids   map[int][]uint16     `json:"hyperlink_ids"`
+	Selections      map[uint][]uint8     `json:"selections"`
+	Widths          map[int][]uint       `json:"widths"`
+	Wcswidth        map[string]int       `json:"wcswidth"`
+	Linebuf         *string              `json:"linebuf"`
+	History         *string              `json:"history"`
+	Cursor          *test_cursor         `json:"cursor"`
+	Cells           []test_cells         `json:"cells"`
+	Cpu_cells       []test_cpu_cells     `json:"cpu_cells"`
+	Multiline_chars string               `json:"multiline_chars"`
+	Written         *string              `json:"written"`
+	Written_params  *test_written_params `json:"written_params"`
+	Clear_callbacks bool                 `json:"clear_callbacks"`
+	State           *struct {
+		Historybuf_count *uint `json:"historybuf.count"`
+		Cursor_visible   *bool `json:"cursor_visible"`
+		Cursor_key_mode  *bool `json:"cursor_key_mode"`
+		Margin_top       *uint `json:"margin_top"`
+		Margin_bottom    *uint `json:"margin_bottom"`
+		Scrolled_by      *uint `json:"scrolled_by"`
+	} `json:"state"`
+	Style_table *struct {
+		Count      *uint `json:"count"`
+		Max_count  *uint `json:"max_count"`
+		Generation *uint `json:"generation"`
+		Gc_count   *uint `json:"gc_count"`
+		Degraded   *bool `json:"degraded"`
+	} `json:"style_table"`
+	Callbacks *struct {
+		Da1                       *[]string       `json:"da1"`
+		Cc_buf                    json.RawMessage `json:"cc_buf"`
+		Num_of_resize_events      *int            `json:"num_of_resize_events"`
+		Titlebuf                  *[]string       `json:"titlebuf"`
+		Printbuf                  *[]string       `json:"printbuf"`
+		Iconbuf                   *string         `json:"iconbuf"`
+		Colorbuf                  *string         `json:"colorbuf"`
+		Notifications             json.RawMessage `json:"notifications"`
+		Program_status_reports    *[]string       `json:"program_status_reports"`
+		Activation_token_requests *[]string       `json:"activation_token_requests"`
+	} `json:"callbacks"`
+}
+
+// Whether the value, which is encoded as JSON, is that of the expected JSON
+func json_equal(t testing.TB, got any, want json.RawMessage) bool {
+	t.Helper()
+	var w, g any
+	data, err := json.Marshal(got)
+	if err == nil {
+		err = json.Unmarshal(data, &g)
+	}
+	if err == nil {
+		err = json.Unmarshal(want, &w)
+	}
+	if err != nil {
+		t.Fatalf("Invalid value: %s", err)
+	}
+	return reflect.DeepEqual(g, w)
+}
+
+func (st *screen_test_state) run_op(op test_op) any {
 	t, s := st.t, st.s
 	t.Helper()
-	count := func(i int, def uint) uint {
-		if i < len(args) {
-			return as_uint(t, args[i])
-		}
-		return def
-	}
-	// The y of a selection can be negative, for the scrollback, as the index_type it is in C wraps
-	signed_count := func(i int) uint { return uint(int(args[i].(float64))) }
-	switch name {
+	count := func(i int, def uint) uint { return op_arg(t, op, i, def) }
+	switch op.name {
 	case "draw":
-		s.Draw([]rune(as_string(t, args[0])))
+		s.Draw([]rune(op_arg[string](t, op, 0)))
 	case "carriage_return":
 		s.CarriageReturn()
 	case "linefeed":
@@ -272,16 +449,16 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 	case "erase_characters":
 		s.EraseCharacters(count(0, 1))
 	case "erase_in_line":
-		s.EraseInLine(count(0, 0), len(args) > 1 && args[1] == true)
+		s.EraseInLine(count(0, 0), op_arg(t, op, 1, false))
 	case "erase_in_display":
-		s.EraseInDisplay(count(0, 0), len(args) > 1 && args[1] == true)
+		s.EraseInDisplay(count(0, 0), op_arg(t, op, 1, false))
 	case "test_set_style_table_limit":
 		s.text_cache.Styles.SetMaxCount(uint32(count(0, 0)))
 	case "test_gc_style_table":
 		s.garbage_collect_style_table(count(0, 0), false)
 	case "test_large_cursor_extent":
 		if rows, columns, ok := s.LargeCursorExtent(count(0, 0), count(1, 0)); ok {
-			return []any{float64(rows), float64(columns)}
+			return []uint{rows, columns}
 		}
 		return nil
 	case "clear_selection":
@@ -293,11 +470,12 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 	case "set_margins":
 		s.SetMargins(count(0, 0), count(1, 0))
 	case "set_mode", "reset_mode":
-		m, found := mode_names[as_string(t, args[0])]
+		name := op_arg[string](t, op, 0)
+		m, found := mode_names[name]
 		if !found {
-			unsupported_feature("mode " + as_string(t, args[0]))
+			t.Fatalf("%s: unknown mode: %s", st.msg, name)
 		}
-		if name == "set_mode" {
+		if op.name == "set_mode" {
 			s.SetMode(m.mode, m.private)
 		} else {
 			s.ResetMode(m.mode, m.private)
@@ -307,18 +485,11 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 	case "is_main_linebuf":
 		return s.IsMainLineBuf()
 	case "scroll":
-		amt := 0
-		switch x := args[0].(type) {
-		case string:
-			amt = map[string]int{"SCROLL_LINE": SCROLL_LINE, "SCROLL_PAGE": SCROLL_PAGE, "SCROLL_FULL": SCROLL_FULL}[x]
-		default:
-			amt = int(as_uint(t, x))
-		}
-		return s.HistoryScroll(amt, args[1] == true)
+		return s.HistoryScroll(int(op_arg[test_scroll_amount](t, op, 0)), op_arg[bool](t, op, 1))
 	case "scroll_to_absolute":
-		s.ScrollToAbsolute(as_uint(t, args[0]))
+		s.ScrollToAbsolute(count(0, 0))
 	case "reverse_scroll":
-		s.reverse_scroll(count(0, 1), len(args) > 1 && args[1] == true)
+		s.reverse_scroll(count(0, 1), op_arg(t, op, 1, false))
 	case "resize":
 		if err := s.Resize(count(0, 1), count(1, 1)); err != nil {
 			t.Fatal(err)
@@ -326,43 +497,14 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 	case "set_last_visited_prompt":
 		return s.SetLastVisitedPrompt(count(0, 0))
 	case "scroll_to_prompt":
-		num, offset := -1, 0
-		if len(args) > 0 {
-			num = int(args[0].(float64))
-		}
-		if len(args) > 1 {
-			offset = int(args[1].(float64))
-		}
-		return s.ScrollToPrompt(num, offset)
+		return s.ScrollToPrompt(op_arg(t, op, 0, -1), op_arg(t, op, 1, 0))
 	case "start_selection":
-		self_x, self_y := count(0, 0), signed_count(1)
-		rect, mode, left := false, EXTEND_CELL, true
-		if len(args) > 2 {
-			rect = args[2] == true
-		}
-		if len(args) > 3 {
-			mode = extend_mode_from_test_value(t, args[3])
-		}
-		if len(args) > 4 {
-			left = args[4] == true
-		}
-		s.StartSelection(self_x, self_y, left, rect, mode)
-		return nil
+		// the y can be negative, for the scrollback, as the index_type it is in C wraps
+		s.StartSelection(count(0, 0), uint(op_arg[int](t, op, 1)), op_arg(t, op, 4, true), op_arg(t, op, 2, false), SelectionExtendMode(op_arg(t, op, 3, test_extend_mode(EXTEND_CELL))))
 	case "update_selection":
-		left, ended, nearest := false, true, false
-		if len(args) > 2 {
-			left = args[2] == true
-		}
-		if len(args) > 3 {
-			ended = args[3] == true
-		}
-		if len(args) > 4 {
-			nearest = args[4] == true
-		}
-		s.UpdateSelection(count(0, 0), signed_count(1), left, SelectionUpdate{Ended: ended, Set_as_nearest_extend: nearest})
-		return nil
+		s.UpdateSelection(count(0, 0), uint(op_arg[int](t, op, 1)), op_arg(t, op, 2, false), SelectionUpdate{Ended: op_arg(t, op, 3, true), Set_as_nearest_extend: op_arg(t, op, 4, false)})
 	case "text_for_selection":
-		return s.TextForSelection(len(args) > 0 && args[0] == true, len(args) > 1 && args[1] == true)
+		return s.TextForSelection(op_arg(t, op, 0, false), op_arg(t, op, 1, false))
 	case "erase_last_command":
 		return s.EraseLastCommand()
 	case "clear_scrollback":
@@ -372,26 +514,34 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 	case "garbage_collect_text_cache":
 		s.GarbageCollectTextCache()
 	case "text_cache_count":
-		return float64(s.text_cache.NumEntries())
+		return s.text_cache.NumEntries()
 	case "hyperlink_for_id":
 		return s.Hyperlinks.Get(uint16(count(0, 0)), true)
 	case "hyperlinks_as_set":
-		ans := []any{}
-		for key, id := range s.Hyperlinks.All() {
-			ans = append(ans, []any{key, float64(id)})
+		type key_and_id struct {
+			key string
+			id  uint16
 		}
-		slices.SortFunc(ans, func(a, b any) int { return strings.Compare(a.([]any)[0].(string), b.([]any)[0].(string)) })
+		var all []key_and_id
+		for key, id := range s.Hyperlinks.All() {
+			all = append(all, key_and_id{key, id})
+		}
+		slices.SortFunc(all, func(a, b key_and_id) int { return strings.Compare(a.key, b.key) })
+		ans := make([][]any, len(all))
+		for i, x := range all {
+			ans[i] = []any{x.key, x.id}
+		}
 		return ans
 	case "select_graphic_rendition":
-		params := make([]int32, len(args))
-		for i, a := range args {
-			params[i] = int32(as_uint(t, a))
+		params := make([]int32, len(op.args))
+		for i := range params {
+			params[i] = int32(op_arg[uint](t, op, i))
 		}
 		s.SelectGraphicRendition(params, false)
 	case "detect_url":
-		s.DetectURL(DefaultURLConfig, as_uint(t, args[0]), as_uint(t, args[1]), true)
+		s.DetectURL(DefaultURLConfig, op_arg[uint](t, op, 0), op_arg[uint](t, op, 1), true)
 	case "hyperlink_at":
-		if url := s.HyperlinkAt(as_uint(t, args[0]), as_uint(t, args[1])); url != "" {
+		if url := s.HyperlinkAt(op_arg[uint](t, op, 0), op_arg[uint](t, op, 1)); url != "" {
 			return url
 		}
 		return nil
@@ -403,368 +553,376 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 	case "historybuf.pagerhist_as_text":
 		return s.historybuf.PagerHistoryAsText(false)
 	case "historybuf.pagerhist_write":
-		s.historybuf.PagerHistoryWrite(as_string(t, args[0]))
+		s.historybuf.PagerHistoryWrite(op_arg[string](t, op, 0))
 	case "historybuf.pagerhist_rewrap":
-		s.historybuf.PagerHistoryRewrap(as_uint(t, args[0]))
+		s.historybuf.PagerHistoryRewrap(op_arg[uint](t, op, 0))
 	case "set":
-		path, val := as_string(t, args[0]), args[1]
-		switch path {
+		switch path := op_arg[string](t, op, 0); path {
 		case "cursor.x":
-			s.Cursor.X = as_uint(t, val)
+			s.Cursor.X = op_arg[uint](t, op, 1)
 		case "cursor.y":
-			s.Cursor.Y = as_uint(t, val)
+			s.Cursor.Y = op_arg[uint](t, op, 1)
 		case "cursor_visible":
-			s.Modes.DECTCEM = val == true
+			s.Modes.DECTCEM = op_arg[bool](t, op, 1)
 		case "cursor_key_mode":
-			s.Modes.DECCKM = val == true
+			s.Modes.DECCKM = op_arg[bool](t, op, 1)
 		case "cursor.bold":
-			s.Cursor.Style.Attrs.Set_bold(b2u8(val == true))
+			s.Cursor.Style.Attrs.Set_bold(b2u8(op_arg[bool](t, op, 1)))
 		default:
-			unsupported_feature("set " + path)
+			t.Fatalf("%s: unknown attribute to set: %s", st.msg, path)
 		}
 	default:
-		unsupported_feature("op " + name)
+		t.Fatalf("%s: unknown op: %s", st.msg, op.name)
 	}
 	return nil
 }
 
-func extend_mode_from_test_value(t testing.TB, x any) SelectionExtendMode {
-	if name, ok := x.(string); ok {
-		for mode, n := range []string{"EXTEND_CELL", "EXTEND_WORD", "EXTEND_LINE", "EXTEND_LINE_FROM_BEGIN", "EXTEND_LINE_FROM_POINT", "EXTEND_WORD_AND_LINE_FROM_POINT"} {
-			if n == name {
-				return SelectionExtendMode(mode)
-			}
-		}
-		t.Fatalf("Unknown selection extend mode: %s", name)
+// Create the screen and the parser of a step, which are replaced when it gives a screen
+func (st *screen_test_state) new_screen(spec screen_spec) {
+	t := st.t
+	t.Helper()
+	var err error
+	st.s, err = NewScreen(deref_or(spec.Cols, 5), deref_or(spec.Lines, 5), deref_or(spec.Scrollback, 5))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return SelectionExtendMode(as_uint(t, x))
+	st.out.Reset()
+	st.s.Output = &st.out
+	st.s.CellWidth, st.s.CellHeight = 10, 20
+	st.host = &test_host{Screen: st.s, clipboard_control: "write-clipboard write-primary read-clipboard-ask read-primary-ask"}
+	if o := spec.Options; o != nil {
+		if o.Scrollback_fill_enlarged_window != nil {
+			st.s.ScrollbackFillEnlargedWindow = *o.Scrollback_fill_enlarged_window
+		}
+		if o.Scrollback_pager_history_size != nil {
+			st.s.historybuf.SetPagerHistorySize(*o.Scrollback_pager_history_size)
+		}
+		if o.Force_ltr != nil {
+			st.s.ForceLTR = *o.Force_ltr
+		}
+		if o.Clipboard_control != nil {
+			st.host.clipboard_control = *o.Clipboard_control
+		}
+	}
+	st.p = NewParser(st.host)
+}
+
+// The value of the pointer, or the default if it is nil
+func deref_or[T any](x *T, def T) T {
+	if x == nil {
+		return def
+	}
+	return *x
+}
+
+func (st *screen_test_state) check_cpu_cell(x uint, y int, want *test_cpu_cell) {
+	t := st.t
+	t.Helper()
+	line := st.screen_line(y)
+	c := &line.Cells[x]
+	where := fmt.Sprintf("%s cpu_cell %d, %d", st.msg, x, y)
+	if want.Text != nil {
+		text := string(line.append_cell_text(nil, c))
+		if (c.W2.Is_multicell() != 0 && (c.W2.X() != 0 || c.W2.Y() != 0)) || text == "\x00" {
+			text = ""
+		}
+		if text != *want.Text {
+			t.Errorf("%s text: expected %q got %q", where, *want.Text, text)
+		}
+	}
+	if want.Hyperlink != nil {
+		var got any
+		if id := c.W1.Hyperlink_id(); id != 0 {
+			got = st.s.Hyperlinks.Get(id, true)
+		}
+		if !json_equal(t, got, want.Hyperlink) {
+			t.Errorf("%s hyperlink: expected %s got %v", where, want.Hyperlink, got)
+		}
+	}
+	check := func(name string, want *uint, got uint) {
+		if want != nil && *want != got {
+			t.Errorf("%s %s: expected %d got %d", where, name, *want, got)
+		}
+	}
+	check("x", want.X, uint(c.W2.X()))
+	check("y", want.Y, uint(c.W2.Y()))
+	if want.Next_char_was_wrapped != nil && *want.Next_char_was_wrapped != (c.W1.Next_char_was_wrapped() != 0) {
+		t.Errorf("%s next_char_was_wrapped: expected %v", where, *want.Next_char_was_wrapped)
+	}
+	if want.Mcd == nil {
+		return
+	}
+	if string(want.Mcd) == "null" {
+		if c.W2.Is_multicell() != 0 {
+			t.Errorf("%s mcd: expected none", where)
+		}
+		return
+	}
+	if c.W2.Is_multicell() == 0 {
+		t.Errorf("%s mcd: expected %s got none", where, want.Mcd)
+		return
+	}
+	var m test_mcd
+	if err := strict_unmarshal(want.Mcd, &m); err != nil {
+		t.Fatalf("%s: invalid mcd: %s", where, err)
+	}
+	check("mcd scale", m.Scale, uint(c.W1.Scale()))
+	check("mcd width", m.Width, uint(c.W2.Width()))
+	check("mcd subscale_n", m.Subscale_n, uint(c.W1.Subscale_n()))
+	check("mcd subscale_d", m.Subscale_d, uint(c.W1.Subscale_d()))
+	check("mcd vertical_align", m.Vertical_align, uint(c.W1.Valign()))
+	check("mcd horizontal_align", m.Horizontal_align, uint(c.W1.Halign()))
+	if m.Natural_width != nil && *m.Natural_width != (c.W2.Natural_width() != 0) {
+		t.Errorf("%s mcd natural_width: expected %v", where, *m.Natural_width)
+	}
 }
 
 func run_shared_screen_test(t *testing.T, test shared_test) {
 	t.Helper()
-	defer func() {
-		if r := recover(); r != nil {
-			if u, ok := r.(unsupported); ok {
-				t.Fatal(string(u))
-			}
-			t.Fatalf("panic: %v\n%s", r, debug.Stack())
-		}
-	}()
+	var test_spec screen_spec
+	if test.screen != nil {
+		test_spec = decode_test_data[screen_spec](t, test.name+" screen", test.screen)
+	}
 	var st screen_test_state
 	st.t = t
-	for i, step := range test.steps {
+	for i, raw_step := range test.steps {
 		st.msg = fmt.Sprintf("%s step %d", test.name, i)
 		msg := st.msg
-		if st.s == nil || step["screen"] != nil {
-			spec := map[string]any{}
-			for k, v := range test.screen {
-				spec[k] = v
-			}
-			if x, ok := step["screen"].(map[string]any); ok {
-				for k, v := range x {
-					spec[k] = v
-				}
-			}
-			dim := func(key string, def uint) uint {
-				if v, found := spec[key]; found {
-					return as_uint(t, v)
-				}
-				return def
-			}
-			var err error
-			st.s, err = NewScreen(dim("cols", 5), dim("lines", 5), dim("scrollback", 5))
-			if err != nil {
-				t.Fatal(err)
-			}
-			st.out.Reset()
-			st.s.Output = &st.out
-			st.s.CellWidth, st.s.CellHeight = 10, 20
-			st.host = &test_host{Screen: st.s, clipboard_control: "write-clipboard write-primary read-clipboard-ask read-primary-ask"}
-			if options, ok := spec["options"].(map[string]any); ok {
-				for name, val := range options {
-					switch name {
-					case "scrollback_fill_enlarged_window":
-						st.s.ScrollbackFillEnlargedWindow = val == true
-					case "scrollback_pager_history_size":
-						st.s.historybuf.SetPagerHistorySize(as_uint(t, val))
-					case "force_ltr":
-						st.s.ForceLTR = val == true
-					case "clipboard_control":
-						st.host.clipboard_control = as_string(t, val)
-					default:
-						unsupported_feature("option " + name)
-					}
-				}
-			}
-			st.p = NewParser(st.host)
+		step := decode_test_data[screen_test_step](t, msg, raw_step)
+		if st.s == nil || step.Screen != nil {
+			st.new_screen(test_spec.overridden_by(step.Screen))
 		}
 		s := st.s
 		var result any
-		for _, o := range as_list(t, msg+" ops", or_empty_list(step["ops"])) {
-			op := as_list(t, msg+" op", o)
-			result = st.run_op(as_string(t, op[0]), op[1:])
+		for _, op := range step.Ops {
+			result = st.run_op(op)
 		}
-		if expected, found := step["result"]; found {
-			if got, want := as_json(t, result), as_json(t, expected); got != want {
-				t.Errorf("%s: result is %s expected %s", msg, got, want)
-			}
+		if step.Result != nil && !json_equal(t, result, step.Result) {
+			t.Errorf("%s: result is %v expected %s", msg, result, step.Result)
 		}
-		if input, found := step["input"]; found {
-			data := unescape_bytes(t, input)
+		if step.Input != nil {
+			st.p.Parse(unescape_bytes(t, *step.Input))
+		}
+		st.check(step)
+		_ = s
+	}
+}
 
-			st.p.Parse(data)
+func (st *screen_test_state) check(step screen_test_step) {
+	t, s, msg := st.t, st.s, st.msg
+	t.Helper()
+	for y, expected := range step.Selections {
+		if y >= s.lines {
+			t.Fatalf("%s selections line out of bounds: %d", msg, y)
 		}
-		for key := range step {
-			switch key {
-			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "style_table", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi", "cmd_output", "cmd_output_ansi", "multiline_chars", "written", "written_params", "callbacks", "clear_callbacks", "selections":
-			default:
-				unsupported_feature("check " + key)
+		flags := s.SelectionFlags()[y*s.columns : (y+1)*s.columns]
+		if !slices.Equal(flags, expected) {
+			t.Errorf("%s selections line %d: expected %v got %v", msg, y, expected, flags)
+		}
+	}
+	for y, text := range step.Lines {
+		if got := st.screen_line(y).String(); got != text {
+			t.Errorf("%s line %d: expected %q got %q", msg, y, text, got)
+		}
+	}
+	for y, text := range step.Ansi {
+		if got := st.screen_line(y).AsANSI(); got != text {
+			t.Errorf("%s ansi %d: expected %q got %q", msg, y, text, got)
+		}
+	}
+	if step.Written != nil {
+		if got, want := st.out.String(), string(unescape_bytes(t, *step.Written)); got != want {
+			t.Errorf("%s written: expected %q got %q", msg, want, got)
+		}
+	}
+	if p := step.Written_params; p != nil {
+		w := st.out.String()
+		if !(strings.HasPrefix(w, p.prefix) && strings.HasSuffix(w, p.suffix) && len(w) >= len(p.prefix)+len(p.suffix)) {
+			t.Errorf("%s written: %q", msg, w)
+		} else {
+			var got []string
+			if middle := w[len(p.prefix) : len(w)-len(p.suffix)]; middle != "" {
+				got = strings.Split(middle, ";")
 			}
-		}
-		if want, found := step["selections"]; found {
-			flags := s.SelectionFlags()
-			for y, expected := range as_map(t, msg+" selections", want) {
-				row := int(parse_int(t, y))
-				if row < 0 || row >= int(s.lines) {
-					t.Fatalf("%s selections line out of bounds: %d", msg, row)
-				}
-				var got []any
-				for _, f := range flags[uint(row)*s.columns : uint(row+1)*s.columns] {
-					got = append(got, float64(f))
-				}
-				if g, w := as_json(t, got), as_json(t, expected); g != w {
-					t.Errorf("%s selections line %d: expected %s got %s", msg, row, w, g)
-				}
-			}
-		}
-		for y, text := range as_map(t, msg+" lines", or_empty(step["lines"])) {
-			if got := st.screen_line(int(parse_int(t, y))).String(); got != as_string(t, text) {
-				t.Errorf("%s line %s: expected %q got %q", msg, y, text, got)
-			}
-		}
-		for y, text := range as_map(t, msg+" ansi", or_empty(step["ansi"])) {
-			if got := st.screen_line(int(parse_int(t, y))).AsANSI(); got != as_string(t, text) {
-				t.Errorf("%s ansi %s: expected %q got %q", msg, y, text, got)
-			}
-		}
-		if want, found := step["written"]; found {
-			if got, want := st.out.String(), string(unescape_bytes(t, want)); got != want {
-				t.Errorf("%s written: expected %q got %q", msg, want, got)
-			}
-		}
-		if params, found := step["written_params"]; found {
-			parts := as_list(t, msg+" written_params", params)
-			prefix, suffix := string(unescape_bytes(t, parts[0])), string(unescape_bytes(t, parts[2]))
-			w := st.out.String()
-			if !(strings.HasPrefix(w, prefix) && strings.HasSuffix(w, suffix) && len(w) >= len(prefix)+len(suffix)) {
-				t.Errorf("%s written: %q", msg, w)
-			} else {
-				var got []string
-				if middle := w[len(prefix) : len(w)-len(suffix)]; middle != "" {
-					got = strings.Split(middle, ";")
-				}
-				want := []string{}
-				for _, x := range as_list(t, msg+" written_params params", parts[1]) {
-					want = append(want, fmt.Sprint(x))
-				}
-				slices.Sort(got)
-				slices.Sort(want)
-				if !slices.Equal(got, want) && !(len(got) == 0 && len(want) == 0) {
-					t.Errorf("%s written params: expected %v got %v", msg, want, got)
-				}
+			want := slices.Clone(p.params)
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("%s written params: expected %v got %v", msg, want, got)
 			}
 		}
-		for attr, want := range as_map(t, msg+" callbacks", or_empty(step["callbacks"])) {
-			var got any
-			switch attr {
-			case "da1":
-				got = st.host.da1
-			case "cc_buf":
-				got = st.host.cc_buf
-			case "num_of_resize_events":
-				got = st.host.num_of_resize_events
-			case "titlebuf":
-				got = st.host.titlebuf
-			case "printbuf":
-				got = st.host.printbuf
-			case "iconbuf":
-				got = st.host.iconbuf
-			case "colorbuf":
-				got = st.host.colorbuf
-			case "notifications":
-				got = st.host.notifications
-			case "program_status_reports":
-				got = st.host.program_status_reports
-			case "activation_token_requests":
-				got = st.host.activation_token_requests
-			default:
-				unsupported_feature("callback " + attr)
-			}
-			if g, w := as_json(t, got), as_json(t, want); g != w {
-				t.Errorf("%s callbacks %s: expected %s got %s", msg, attr, w, g)
+	}
+	if c := step.Callbacks; c != nil {
+		h := st.host
+		strings_equal := func(name string, want *[]string, got []string) {
+			if want != nil && !slices.Equal(*want, got) {
+				t.Errorf("%s callbacks %s: expected %q got %q", msg, name, *want, got)
 			}
 		}
-		if step["clear_callbacks"] == true {
-			st.out.Reset()
-			st.host.clear()
+		strings_equal("da1", c.Da1, h.da1)
+		strings_equal("titlebuf", c.Titlebuf, h.titlebuf)
+		strings_equal("printbuf", c.Printbuf, h.printbuf)
+		strings_equal("program_status_reports", c.Program_status_reports, h.program_status_reports)
+		strings_equal("activation_token_requests", c.Activation_token_requests, h.activation_token_requests)
+		if c.Cc_buf != nil && !json_equal(t, h.cc_buf, c.Cc_buf) {
+			t.Errorf("%s callbacks cc_buf: expected %s got %v", msg, c.Cc_buf, h.cc_buf)
 		}
-		if mode, found := step["multiline_chars"]; found {
-			check_multiline_chars(t, st.s, mode == "not_torn", msg)
+		if c.Notifications != nil && !json_equal(t, h.notifications, c.Notifications) {
+			t.Errorf("%s callbacks notifications: expected %s got %v", msg, c.Notifications, h.notifications)
 		}
-		for _, as_ansi := range []bool{false, true} {
-			key := "cmd_output"
-			if as_ansi {
-				key += "_ansi"
-			}
-			for which, text := range as_map(t, msg+" "+key, or_empty(step[key])) {
-				got, _, _ := st.s.CmdOutput(int(parse_int(t, which)), as_ansi)
-				if got != as_string(t, text) {
-					t.Errorf("%s %s %s: expected %q got %q", msg, key, which, text, got)
-				}
+		if c.Num_of_resize_events != nil && *c.Num_of_resize_events != h.num_of_resize_events {
+			t.Errorf("%s callbacks num_of_resize_events: expected %d got %d", msg, *c.Num_of_resize_events, h.num_of_resize_events)
+		}
+		if c.Iconbuf != nil && *c.Iconbuf != h.iconbuf {
+			t.Errorf("%s callbacks iconbuf: expected %q got %q", msg, *c.Iconbuf, h.iconbuf)
+		}
+		if c.Colorbuf != nil && *c.Colorbuf != h.colorbuf {
+			t.Errorf("%s callbacks colorbuf: expected %q got %q", msg, *c.Colorbuf, h.colorbuf)
+		}
+	}
+	if step.Clear_callbacks {
+		st.out.Reset()
+		st.host.clear()
+	}
+	switch step.Multiline_chars {
+	case "":
+	case "not_torn", "in_bounds":
+		check_multiline_chars(t, s, step.Multiline_chars == "not_torn", msg)
+	default:
+		t.Fatalf("%s: unknown multiline_chars check: %s", msg, step.Multiline_chars)
+	}
+	for which, text := range step.Cmd_output {
+		if got, _, _ := s.CmdOutput(which, false); got != text {
+			t.Errorf("%s cmd_output %d: expected %q got %q", msg, which, text, got)
+		}
+	}
+	for which, text := range step.Cmd_output_ansi {
+		if got, _, _ := s.CmdOutput(which, true); got != text {
+			t.Errorf("%s cmd_output_ansi %d: expected %q got %q", msg, which, text, got)
+		}
+	}
+	for y, want := range step.Continued {
+		if got := s.linebuf.IsContinued(y); got != want {
+			t.Errorf("%s continued %d: expected %v got %v", msg, y, want, got)
+		}
+	}
+	for y, want := range step.Widths {
+		line := st.screen_line(y)
+		got := make([]uint, s.columns)
+		for x := range got {
+			got[x] = uint(line.Width(uint(x)))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s widths %d: expected %v got %v", msg, y, want, got)
+		}
+	}
+	if want := step.Cursor; want != nil {
+		c := &s.Cursor
+		if want.X != nil && *want.X != c.X {
+			t.Errorf("%s cursor x: expected %d got %d", msg, *want.X, c.X)
+		}
+		if want.Y != nil && *want.Y != c.Y {
+			t.Errorf("%s cursor y: expected %d got %d", msg, *want.Y, c.Y)
+		}
+		if want.Blink != nil && *want.Blink != !c.NonBlinking {
+			t.Errorf("%s cursor blink: expected %v got %v", msg, *want.Blink, !c.NonBlinking)
+		}
+		if want.Shape != nil {
+			// of the cursor, text_blink is the SGR attribute
+			shape := []any{nil, "block", "beam", "underline", "hollow"}[c.Shape]
+			if !json_equal(t, shape, want.Shape) {
+				t.Errorf("%s cursor shape: expected %s got %v", msg, want.Shape, shape)
 			}
 		}
-		for y, want := range as_map(t, msg+" continued", or_empty(step["continued"])) {
-			if got := s.linebuf.IsContinued(parse_uint(t, y)); got != want {
-				t.Errorf("%s continued %s: expected %v got %v", msg, y, want, got)
-			}
+		style := want.test_style
+		style.X, style.Y = nil, nil
+		for _, m := range style.mismatches(&c.Style) {
+			t.Errorf("%s cursor %s", msg, m)
 		}
-		for y, widths := range as_map(t, msg+" widths", or_empty(step["widths"])) {
-			line := st.screen_line(int(parse_int(t, y)))
-			got := make([]any, s.columns)
-			for x := range got {
-				got[x] = float64(line.Width(uint(x)))
-			}
-			if g, w := as_json(t, got), as_json(t, widths); g != w {
-				t.Errorf("%s widths %s: expected %s got %s", msg, y, w, g)
-			}
-		}
-		for attr, want := range as_map(t, msg+" cursor", or_empty(step["cursor"])) {
-			var got any
-			switch attr {
-			case "x":
-				got = float64(s.Cursor.X)
-			case "y":
-				got = float64(s.Cursor.Y)
-			case "blink": // of the cursor, text_blink is the SGR attribute
-				got = !s.Cursor.NonBlinking
-			case "shape":
-				got = []any{nil, "block", "beam", "underline", "hollow"}[s.Cursor.Shape]
-			default:
-				got = style_attr_as_test_value(t, &s.Cursor.Style, attr)
-			}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("%s cursor %s: expected %v got %v", msg, attr, want, got)
-			}
-		}
-		for _, c := range as_list(t, msg+" cells", or_empty_list(step["cells"])) {
-			cell := as_list(t, msg+" cell", c)
-			attrs := as_map(t, msg+" cell attributes", cell[len(cell)-1])
-			x1, y1, x2, y2 := signed_cells_in(t, cell[:len(cell)-1])
-			for y := y1; y <= y2; y++ {
-				for x := x1; x <= x2; x++ {
-					style := st.screen_line(y).Style(x)
-					for attr, want := range attrs {
-						if got := style_attr_as_test_value(t, style, attr); !reflect.DeepEqual(got, want) {
-							t.Errorf("%s cell %d, %d %s: expected %v got %v", msg, x, y, attr, want, got)
-						}
-					}
+	}
+	for _, c := range step.Cells {
+		for y := c.y1; y <= c.y2; y++ {
+			for x := c.x1; x <= c.x2; x++ {
+				for _, m := range c.style.mismatches(st.screen_line(y).Style(uint(x))) {
+					t.Errorf("%s cell %d, %d %s", msg, x, y, m)
 				}
 			}
 		}
-		if want, found := step["style_table"]; found {
-			st := s.text_cache.Styles
-			info := map[string]any{"count": float64(st.Count()), "max_count": float64(st.MaxCount()), "generation": float64(st.Generation()), "gc_count": float64(st.GCCount()), "degraded": st.IsDegraded()}
-			for key, w := range as_map(t, msg+" style_table", want) {
-				if g, found := info[key]; !found {
-					t.Fatalf("%s: unknown style_table key: %s", msg, key)
-				} else if !reflect.DeepEqual(g, w) {
-					t.Errorf("%s style_table %s: expected %v got %v", msg, key, w, g)
-				}
+	}
+	if want := step.Style_table; want != nil {
+		table := s.text_cache.Styles
+		check := func(name string, want *uint, got uint) {
+			if want != nil && *want != got {
+				t.Errorf("%s style_table %s: expected %d got %d", msg, name, *want, got)
 			}
 		}
-		for y, text := range as_map(t, msg+" visual_lines", or_empty(step["visual_lines"])) {
-			row := parse_uint(t, y)
-			if row >= s.lines {
-				t.Fatalf("%s visual line out of bounds: %d", msg, row)
-			}
-			if got := s.VisualLine(row).String(); got != as_string(t, text) {
-				t.Errorf("%s visual line %s: expected %q got %q", msg, y, text, got)
+		check("count", want.Count, uint(table.Count()))
+		check("max_count", want.Max_count, uint(table.MaxCount()))
+		check("generation", want.Generation, uint(table.Generation()))
+		check("gc_count", want.Gc_count, uint(table.GCCount()))
+		if want.Degraded != nil && *want.Degraded != table.IsDegraded() {
+			t.Errorf("%s style_table degraded: expected %v", msg, *want.Degraded)
+		}
+	}
+	for y, text := range step.Visual_lines {
+		if y >= s.lines {
+			t.Fatalf("%s visual line out of bounds: %d", msg, y)
+		}
+		if got := s.VisualLine(y).String(); got != text {
+			t.Errorf("%s visual line %d: expected %q got %q", msg, y, text, got)
+		}
+	}
+	for y, want := range step.Hyperlink_ids {
+		line := st.screen_line(y)
+		got := make([]uint16, s.columns)
+		for x := range got {
+			got[x] = line.Cells[x].W1.Hyperlink_id()
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s hyperlink_ids %d: expected %v got %v", msg, y, want, got)
+		}
+	}
+	for text, want := range step.Wcswidth {
+		if got := wcswidth.Stringwidth(text); got != want {
+			t.Errorf("%s wcswidth of %q: expected %d got %d", msg, text, want, got)
+		}
+	}
+	if want := step.State; want != nil {
+		check := func(name string, want *uint, got uint) {
+			if want != nil && *want != got {
+				t.Errorf("%s state %s: expected %d got %d", msg, name, *want, got)
 			}
 		}
-		for y, want := range as_map(t, msg+" hyperlink_ids", or_empty(step["hyperlink_ids"])) {
-			line := st.screen_line(int(parse_int(t, y)))
-			got := make([]any, s.columns)
-			for x := range got {
-				got[x] = float64(line.Cells[x].W1.Hyperlink_id())
-			}
-			if g, w := as_json(t, got), as_json(t, want); g != w {
-				t.Errorf("%s hyperlink_ids %s: expected %s got %s", msg, y, w, g)
+		check("historybuf.count", want.Historybuf_count, s.historybuf.Count())
+		check("margin_top", want.Margin_top, s.margin_top)
+		check("margin_bottom", want.Margin_bottom, s.margin_bottom)
+		check("scrolled_by", want.Scrolled_by, s.scrolled_by)
+		if want.Cursor_visible != nil && *want.Cursor_visible != s.Modes.DECTCEM {
+			t.Errorf("%s state cursor_visible: expected %v", msg, *want.Cursor_visible)
+		}
+		if want.Cursor_key_mode != nil && *want.Cursor_key_mode != s.Modes.DECCKM {
+			t.Errorf("%s state cursor_key_mode: expected %v", msg, *want.Cursor_key_mode)
+		}
+	}
+	for _, c := range step.Cpu_cells {
+		for y := c.y1; y <= c.y2; y++ {
+			for x := c.x1; x <= c.x2; x++ {
+				st.check_cpu_cell(uint(x), y, &c.want)
 			}
 		}
-		for text, want := range as_map(t, msg+" wcswidth", or_empty(step["wcswidth"])) {
-			if got := wcswidth.Stringwidth(text); float64(got) != want {
-				t.Errorf("%s wcswidth of %q: expected %v got %d", msg, text, want, got)
-			}
+	}
+	if step.Linebuf != nil {
+		lines := make([]string, s.lines)
+		for y := range lines {
+			lines[y] = s.Line(uint(y)).String()
 		}
-		for path, want := range as_map(t, msg+" state", or_empty(step["state"])) {
-			var got any
-			switch path {
-			case "historybuf.count":
-				got = float64(s.historybuf.Count())
-			case "cursor_visible":
-				got = s.Modes.DECTCEM
-			case "cursor_key_mode":
-				got = s.Modes.DECCKM
-			case "margin_top":
-				got = float64(s.margin_top)
-			case "margin_bottom":
-				got = float64(s.margin_bottom)
-			case "scrolled_by":
-				got = float64(s.scrolled_by)
-			default:
-				unsupported_feature("state " + path)
-			}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("%s state %s: expected %v got %v", msg, path, want, got)
-			}
+		if got := strings.Join(lines, "\n"); got != *step.Linebuf {
+			t.Errorf("%s linebuf: expected %q got %q", msg, *step.Linebuf, got)
 		}
-		for _, c := range as_list(t, msg+" cpu_cells", or_empty_list(step["cpu_cells"])) {
-			cell := as_list(t, msg+" cpu_cell", c)
-			attrs := as_map(t, msg+" cpu_cell attributes", cell[len(cell)-1])
-			x1, y1, x2, y2 := signed_cells_in(t, cell[:len(cell)-1])
-			for y := y1; y <= y2; y++ {
-				for x := x1; x <= x2; x++ {
-					d := st.cpu_cell_as_dict(y, x)
-					for key, want := range attrs {
-						got := d[key]
-						if m, ok := want.(map[string]any); ok && got != nil {
-							// mcd is compared for the given keys only
-							sub := map[string]any{}
-							for k := range m {
-								sub[k] = got.(map[string]any)[k]
-							}
-							got = sub
-						}
-						if g, w := as_json(t, got), as_json(t, want); g != w {
-							t.Errorf("%s cpu_cell %d, %d %s: expected %s got %s", msg, x, y, key, w, g)
-						}
-					}
-				}
-			}
-		}
-		if want, found := step["linebuf"]; found {
-			lines := make([]string, s.lines)
-			for y := range lines {
-				lines[y] = s.Line(uint(y)).String()
-			}
-			if got := strings.Join(lines, "\n"); got != as_string(t, want) {
-				t.Errorf("%s linebuf: expected %q got %q", msg, want, got)
-			}
-		}
-		if want, found := step["history"]; found {
-			if got := s.historybuf.String(); got != as_string(t, want) {
-				t.Errorf("%s history: expected %q got %q", msg, want, got)
-			}
+	}
+	if step.History != nil {
+		if got := s.historybuf.String(); got != *step.History {
+			t.Errorf("%s history: expected %q got %q", msg, *step.History, got)
 		}
 	}
 }
