@@ -13,7 +13,7 @@ import unittest
 from contextlib import contextmanager
 from functools import lru_cache, partial
 
-from kitty.bash import decode_ansi_c_quoted_string
+from kitty.bash import decode_ansi_c_quoted_string, parse_bash_env
 from kitty.constants import is_macos, kitten_exe, kitty_base_dir, shell_integration_dir, terminfo_dir
 from kitty.fast_data_types import CURSOR_BEAM, CURSOR_BLOCK, CURSOR_UNDERLINE
 from kitty.shell_integration import bash_sys_startup_files_from_binary_data, serialize_env, setup_bash_env, setup_fish_env, setup_zsh_env
@@ -733,7 +733,7 @@ PS1="{ps1}"
         run_test('bash -il -- .bashrc', 'profile', rc='echo ok;read', wait_string='ok')
 
         with self.run_shell(
-            shell='bash', setup_env=partial(setup_env, set(), None), cmd='bash', rc=f'''PS1="{ps1}"\nexport ES=$'a\n `b` c\n$d'\nexport ES2="XXX" '''
+            shell='bash', setup_env=partial(setup_env, set(), None), cmd='bash', rc=f'''PS1="{ps1}"\nexport ES=$'a\n `b` c\n$d'\nexport ES1\nexport ES2="XXX"'''
         ) as pty:
             pty.callbacks.clear()
             pty.send_cmd_to_child('clone-in-kitty')
@@ -751,6 +751,14 @@ PS1="{ps1}"
             r'a\c b': 'a\0b',
         }.items():
             self.ae(decode_ansi_c_quoted_string(f"$'{q}'"), e, f'Failed to decode: {q!r}')
+
+        # Exported variables without a value must not stop parsing
+        env_text = 'declare -x A="1"\ndeclare -x OLDPWD\ndeclare -x PATH="/bin"\ndeclare -x Z=$\'a\\nb\'\n'
+        for bash_version in ('5.2.21', '5.1.16'):
+            env = parse_bash_env(env_text, bash_version)
+            self.ae(env.get('PATH'), '/bin', bash_version)
+            self.assertNotIn('OLDPWD', env)
+        self.ae(parse_bash_env(env_text, '5.2.21'), {'A': '1', 'PATH': '/bin', 'Z': 'a\nb'})
 
 
 class ShellIntegrationWithKitten(ShellIntegration):

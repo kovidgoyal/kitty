@@ -437,6 +437,11 @@ Detailed list of changes
   sometimes linking to a different URL, or to none, after unused hyperlinks are
   freed
 
+- Bash integration: Fix :ref:`clone-in-kitty <clone_shell>` on bash >= 5.2
+  dropping all environment variables that sort after an exported variable
+  without a value, such as ``OLDPWD`` before the first ``cd``, so that
+  ``PATH`` and ``VIRTUAL_ENV`` were not cloned
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
