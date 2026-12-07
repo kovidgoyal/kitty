@@ -1974,10 +1974,11 @@ class Window:
         if bg_changed:
             get_boss().default_bg_changed_for(self.id, via_escape_code=True)
 
-    def apply_session_color_scheme(self, scheme: ColorSchemes | None = None) -> None:
-        bg_before = self.background_state()
+    def apply_session_color_scheme(self, scheme: ColorSchemes | None = None, *, notify_on_bg_change: bool = True) -> None:
+        bg_before = self.background_state() if notify_on_bg_change else None
         self.session_color_schemes.apply(self.screen.color_profile, glfw_get_system_color_theme() if scheme is None else scheme)
-        self.on_background_maybe_changed(bg_before)
+        if bg_before is not None:
+            self.on_background_maybe_changed(bg_before)
         self.refresh()
 
     def background_state(self) -> tuple[Color, bool]:

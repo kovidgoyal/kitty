@@ -1637,6 +1637,64 @@ class TestScreen(BaseTest):
         parse_bytes(s, b'\x1b[?2031l')
         self.ae(theme(white, COLOR_LAYER_SESSION), b'')
 
+    def test_system_color_scheme_preference_notification(self):
+        import json
+        from base64 import b64encode
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from kitty.boss import Boss
+        from kitty.colors import SessionColorSchemes, ThemeColors
+        from kitty.fast_data_types import set_boss
+        from kitty.window import Watchers, Window
+
+        class TestWindow(Window):
+            def __init__(self, window_id, screen):
+                self.id, self.os_window_id, self.screen = window_id, 0, screen
+                self.session_color_schemes = SessionColorSchemes()
+                self.watchers = Watchers()
+                screen.callbacks.report_color_scheme_preference = self.report_color_scheme_preference
+
+            def refresh(self, reload_all_gpu_data=False):
+                self.screen.mark_as_dirty()
+
+        plain, ssh = (TestWindow(i, self.create_screen()) for i in (1, 2))
+        ssh.screen.callbacks.handle_remote_color_scheme = ssh.handle_remote_color_scheme
+
+        class TestBoss(Boss):
+            @property
+            def all_windows(self):
+                return iter((plain, ssh))
+
+        boss = TestBoss.__new__(TestBoss)
+        boss.args = SimpleNamespace(debug_rendering=False)
+        boss.os_window_map = {}
+        boss.window_id_map = {w.id: w for w in boss.all_windows}
+        set_boss(boss)
+        self.addCleanup(set_boss, None)
+
+        with (
+            tempfile.TemporaryDirectory() as config_dir,
+            patch('kitty.colors.config_dir', config_dir),
+            patch('kitty.boss.theme_colors', ThemeColors()),
+            patch('kitty.window.glfw_get_system_color_theme', return_value='light'),
+        ):
+            (Path(config_dir) / 'light-theme.auto.conf').write_text('background #ffffff\n')
+            (Path(config_dir) / 'dark-theme.auto.conf').write_text('background #000000\n')
+            boss.on_system_color_scheme_change('light', False)
+            variants = b64encode(json.dumps({'dark': {'background': 0xFFFFFF}}).encode())
+            parse_bytes(ssh.screen, b'\x1b[#P\x1bP@kitty-color-scheme|' + variants + b'\x1b\\')
+            for w in boss.all_windows:
+                parse_bytes(w.screen, b'\x1b[?2031h\x1b[?996n')
+                self.ae(w.screen.callbacks.wtcbuf, b'\x1b[?997;2n')
+                w.screen.callbacks.clear()
+            boss.on_system_color_scheme_change('dark', False)
+            self.ae(plain.screen.callbacks.wtcbuf, b'\x1b[?997;1n')
+            self.ae(ssh.screen.callbacks.wtcbuf, b'')
+            parse_bytes(ssh.screen, b'\x1b[?996n')
+            self.ae(ssh.screen.callbacks.wtcbuf, b'\x1b[?997;2n')
+
     def test_session_color_schemes(self):
         from kitty.colors import SessionColorSchemes, parse_color_scheme_variants
         from kitty.fast_data_types import COLOR_LAYER_GLOBAL, COLOR_LAYER_SESSION, COLOR_LAYER_WINDOW, patch_color_profiles

@@ -4689,10 +4689,14 @@ class Boss:
         return sanitize_url_for_display_to_user(url)
 
     def on_system_color_scheme_change(self, appearance: ColorSchemes, is_initial_value: bool) -> None:
-        theme_colors.on_system_color_scheme_change(appearance, is_initial_value)
+        bg_before = {w.id: w.background_state() for w in self.all_windows}
+        theme_colors.on_system_color_scheme_change(appearance, is_initial_value, notify_on_bg_change=False)
         for w in self.all_windows:
             if w.session_color_schemes:
-                w.apply_session_color_scheme(appearance)
+                w.apply_session_color_scheme(appearance, notify_on_bg_change=False)
+        for window_id, before in bg_before.items():
+            if (w := self.window_id_map.get(window_id)) is not None:
+                w.on_background_maybe_changed(before)
 
     @ac(
         'win',
