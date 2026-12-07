@@ -1649,6 +1649,10 @@ class TestScreen(BaseTest):
         from kitty.fast_data_types import set_boss
         from kitty.window import Watchers, Window
 
+        # Minimal Window and Boss objects that do not run the real constructors,
+        # they have only the attributes used when applying color schemes and
+        # notifying about background changes. os_window_map is empty, so
+        # Boss.default_bg_changed_for() does not touch tabs or OS windows.
         class TestWindow(Window):
             def __init__(self, window_id, screen):
                 self.id, self.os_window_id, self.screen = window_id, 0, screen
