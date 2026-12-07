@@ -125,6 +125,7 @@ func (self *ColorProfile) Reset() {
 	self.stack_idx = 0
 	self.Overridden = DynamicColors{}
 	self.TransparentColors = [8]TransparentDynamicColor{}
+	self.MarkColors = MarkColors{}
 	clear(self.stack)
 }
 
