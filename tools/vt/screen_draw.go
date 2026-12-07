@@ -79,9 +79,44 @@ func (self *Screen) Draw(text []rune) {
 	self.prepare_for_draw_text(&s)
 	self.IsDirty = true
 	self.init_draw_state(&s)
-	for _, ch := range text {
-		self.draw_char(&s, ch)
+	for i := 0; i < len(text); {
+		if n := self.draw_ascii_run(&s, text[i:]); n > 0 {
+			i += n
+			continue
+		}
+		self.draw_char(&s, text[i])
+		i++
 	}
+}
+
+func is_printable_ascii(ch rune) bool { return ' ' <= ch && ch < 0x7f }
+
+// Draw the printable ASCII chars at the start of text that fit in the cursor line, as draw_char() would, without
+// looking up the line for every char. Returns the number of chars drawn, which is zero if the first one needs the
+// general code, as it is not ASCII, is mapped by a charset, wraps or overwrites a multicell char.
+func (self *Screen) draw_ascii_run(s *draw_state, text []rune) int {
+	if !is_printable_ascii(text[0]) || self.charset.current != nil || self.Modes.IRM || self.Cursor.X >= self.columns ||
+		s.seg.Grapheme_break() > uint8(wcswidth.GBP_None) {
+		return 0
+	}
+	cells := self.cursor_line_cells()[:self.columns]
+	x := self.Cursor.X
+	n := 0
+	for n < len(text) && x < self.columns && is_printable_ascii(text[n]) && cells[x].W2.Is_multicell() == 0 {
+		c := &cells[x]
+		*c = s.template
+		c.SetChar(text[n])
+		x++
+		n++
+	}
+	if n > 0 {
+		s.seg.Reset()
+		s.seg.Set_grapheme_break(uint8(wcswidth.GBP_None))
+		self.last_graphic_char = text[n-1]
+		s.prev_y, s.prev_x, s.have_prev = self.Cursor.Y, x-1, true
+		self.Cursor.X = x
+	}
+	return n
 }
 
 // The cells of the line the cursor is on, the line is marked dirty
