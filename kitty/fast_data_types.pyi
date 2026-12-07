@@ -1160,10 +1160,10 @@ def get_fallback_font(text: str, bold: bool, italic: bool) -> Any:
 def create_test_font_group(sz: float, dpix: float, dpiy: float) -> tuple[int, int, int]: ...
 
 class HistoryBuf:
-    def pagerhist_as_text(self, upto_output_start: bool = False) -> str:
+    def pagerhist_as_text(self, upto_output_start: bool = False, close_hyperlink: bool = False, /) -> str:
         pass
 
-    def pagerhist_as_bytes(self) -> bytes:
+    def pagerhist_as_bytes(self, upto_output_start: bool = False, close_hyperlink: bool = False, /) -> bytes:
         pass
 
 class LineBuf:

@@ -531,7 +531,7 @@ class WindowCreationSpec(NamedTuple):
 
 
 def pagerhist(screen: Screen, as_ansi: bool = False, add_wrap_markers: bool = True, upto_output_start: bool = False) -> str:
-    pht = screen.historybuf.pagerhist_as_text(upto_output_start)
+    pht = screen.historybuf.pagerhist_as_text(upto_output_start, as_ansi)
     if pht and (not as_ansi or not add_wrap_markers):
         sanitizer = text_sanitizer(as_ansi, add_wrap_markers)
         pht = sanitizer(pht)

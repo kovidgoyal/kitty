@@ -821,22 +821,25 @@ reverse_find(const uint8_t *haystack, size_t haystack_sz, const uint8_t *needle)
 
 static PyObject *
 pagerhist_as_bytes(HistoryBuf *self, PyObject *args) {
-    int upto_output_start = 0;
-    if (!PyArg_ParseTuple(args, "|p", &upto_output_start)) return NULL;
+    int upto_output_start = 0, close_hyperlink = 0;
+    if (!PyArg_ParseTuple(args, "|pp", &upto_output_start, &close_hyperlink)) return NULL;
 #define ph self->pagerhist
     if (!ph || !ringbuf_bytes_used(ph->ringbuf)) return PyBytes_FromStringAndSize("", 0);
     pagerhist_ensure_start_is_valid_utf8(ph);
     if (ph->rewrap_needed) pagerhist_rewrap_to(self, self->xnum);
 
-    size_t sz = ringbuf_bytes_used(ph->ringbuf);
-    PyObject *ans = PyBytes_FromStringAndSize(NULL, sz);
+    const size_t sz = ringbuf_bytes_used(ph->ringbuf);
+    const char hyperlink_close[] = "\x1b]8;;\x1b\\";
+    const size_t close_sz = sz && close_hyperlink && ph->active_hyperlink_id ? sizeof(hyperlink_close) - 1 : 0;
+    PyObject *ans = PyBytes_FromStringAndSize(NULL, sz + close_sz);
     if (!ans) return NULL;
     uint8_t *buf = (uint8_t *)PyBytes_AS_STRING(ans);
     ringbuf_memcpy_from(buf, ph->ringbuf, sz);
+    if (close_sz) memcpy(buf + sz, hyperlink_close, close_sz);
     if (upto_output_start) {
         const uint8_t *p = reverse_find(buf, sz, (const uint8_t *)"\x1b]133;C\x1b\\");
         if (p) {
-            PyObject *t = PyBytes_FromStringAndSize((const char *)p, sz - (p - buf));
+            PyObject *t = PyBytes_FromStringAndSize((const char *)p, sz + close_sz - (p - buf));
             Py_DECREF(ans);
             ans = t;
         }

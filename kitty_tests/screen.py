@@ -894,6 +894,27 @@ class TestScreen(BaseTest):
         parse_bytes(screen, b'\x1b]8;id=a\xffb;http://x/\xffa\xe4\xb8b\xe4\xb8\x1b\\X\x1b]8;;\x1b\\')
         self.assertIn('\x1b]8;id=a\ufffdb;http://x/\ufffda\ufffdb\ufffd\x1b\\X' + closing, as_text(screen, as_ansi=True))
 
+    def test_pager_history_hyperlink_export(self):
+        from kitty.window import as_text, cmd_output
+
+        opening, closing = '\x1b]8;;https://example.com\x1b\\', '\x1b]8;;\x1b\\'
+        source = f'\x1b]133;A\x07$ p\r\n\x1b]133;C\x07{opening}LINK{closing}\r\nb\r\nc\r\nd\r\ne'.encode()
+        for cols in (4, 5):
+            screen = self.create_screen(cols=cols, lines=2, scrollback=2)
+            parse_bytes(screen, source)
+            exports = (
+                (as_text(screen, as_ansi=True, add_history=True), 1),
+                (cmd_output(screen, as_ansi=True), 0),
+            )
+            for output, first_row in exports:
+                with self.subTest(cols=cols, includes_prompt=bool(first_row)):
+                    replay = self.create_screen(cols=8, lines=8)
+                    parse_bytes(replay, output.replace('\n', '\r\n').encode())
+                    rows = range(first_row, first_row + 5)
+                    self.ae([str(replay.line(y)) for y in rows], ['LINK', 'b', 'c', 'd', 'e'])
+                    self.ae([replay.line(y).hyperlink_ids()[0] for y in rows], [1, 0, 0, 0, 0])
+                    self.ae(output.count(closing), 1)
+
     def test_wrapping_serialization(self):
         from kitty.window import as_text
 
