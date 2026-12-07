@@ -419,7 +419,9 @@ Detailed list of changes
   preference is now always that of the configured background color, ignoring
   any background set by the program or by :ref:`at-set-colors` without
   :option:`--configured <kitten @ set-colors --configured>`, and programs are
-  notified only when it changes (:pull:`11040`)
+  notified only when it changes (:pull:`11040`). When the system theme changes,
+  kitty applies both the automatic theme and the SSH session colors before
+  reporting the new preference.
 
 - Linux: Add translations of the names and descriptions in the desktop files
   for many languages

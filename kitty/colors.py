@@ -164,11 +164,11 @@ class ThemeColors:
             if debug_rendering:
                 log_error(f'Applied {self.applied_theme} color theme')
 
-    def on_system_color_scheme_change(self, new_value: ColorSchemes, is_initial_value: bool = False) -> bool:
+    def on_system_color_scheme_change(self, new_value: ColorSchemes, is_initial_value: bool = False, *, notify_on_bg_change: bool = True) -> bool:
         if is_initial_value:
             return False
         self.refresh()
-        return self.apply_theme(new_value)
+        return self.apply_theme(new_value, notify_on_bg_change=notify_on_bg_change)
 
     def on_config_reload(self) -> None:
         # Reloading the config resets colors to those from kitty.conf, so apply the
@@ -363,7 +363,8 @@ def patch_colors(
     opts = get_options()
     if windows is None:
         windows = tuple(boss.all_windows)
-    bg_before = {w.id: w.background_state() for w in windows if w}
+    notify_bg = notify_on_bg_change and 'background' in spec
+    bg_before = {w.id: w.background_state() for w in windows if w} if notify_bg else {}
     profiles = tuple(w.screen.color_profile for w in windows if w)
     patch_color_profiles(spec, transparent_background_colors, profiles, COLOR_LAYER_GLOBAL if configured else COLOR_LAYER_OVERRIDE, replace_window_colors)
     if configured:
@@ -380,8 +381,6 @@ def patch_colors(
     patch_global_colors(spec, configured)  # changes macos_titlebar_color
     for oswid in os_window_ids:
         set_os_window_chrome(oswid)
-    default_bg_changed = 'background' in spec
-    notify_bg = notify_on_bg_change and default_bg_changed
     boss = get_boss()
     if background_image_options is not None:
         bg = background_image_options.get('background_image')
