@@ -128,7 +128,7 @@ func (r *rewrap_state) first_dest_line() {
 func (r *rewrap_state) hb_next_dest_line(continued bool) Line {
 	hb := r.dest_hb
 	hb.SetLastCharAsContinuation(0, continued)
-	hb.Push(Line{Cells: make([]Cell, hb.xnum), Attrs: r.src_line.Attrs, text_cache: hb.text_cache})
+	hb.push(Line{Cells: make([]Cell, hb.xnum), Attrs: r.src_line.Attrs, text_cache: hb.text_cache})
 	return hb.Line(0)
 }
 
@@ -147,7 +147,7 @@ func (r *rewrap_state) linebuf_next_dest_line(continued bool) uint {
 	if r.dest_y >= dest.ynum-1 {
 		dest.Index(0, dest.ynum-1)
 		if r.dest_hb != nil {
-			r.dest_hb.Push(dest.Line(dest.ynum - 1))
+			r.dest_hb.push(dest.Line(dest.ynum - 1))
 		}
 		dest.ClearLine(dest.ynum-1, true)
 		r.move_placed_cursors_up()
@@ -395,6 +395,8 @@ func resize_screen_buffers(lb *LineBuf, hb *HistoryBuf, lines, columns uint, cur
 		if ans.hb, err = NewHistoryBuf(columns, hb.ynum, hb.text_cache); err != nil {
 			return resize_result{}, err
 		}
+		// Needed whenever the pager history is on, which it can be turned on after the resize
+		ans.hb.Hyperlinks = hb.Hyperlinks
 	}
 	r := rewrap_state{src_lb: lb, src_hb: hb, dest_lb: ans.lb, dest_hb: ans.hb, sb: sb, cursors: cursors}
 	for _, t := range cursors {
@@ -403,7 +405,6 @@ func resize_screen_buffers(lb *LineBuf, hb *HistoryBuf, lines, columns uint, cur
 	}
 	r.rewrap()
 	if hb != nil && hb.pagerhist != nil {
-		ans.hb.Hyperlinks = hb.Hyperlinks
 		ans.hb.pagerhist = hb.pagerhist
 		hb.pagerhist = nil
 		// Its last line no longer adjoins the oldest line of the history when its lines are rewrapped or
