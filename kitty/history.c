@@ -731,6 +731,18 @@ pagerhist_remove_char(PagerHistoryBuf *ph, unsigned *count, uint8_t record[8]) {
     return codep;
 }
 
+void
+historybuf_remap_pagerhist_hyperlink(HistoryBuf *self, const hyperlink_id_type *map, size_t map_sz) {
+    // The garbage collection of the hyperlink pool renumbers the hyperlinks of the cells, the hyperlink open at the end
+    // of the pager history must follow, otherwise its old id can be that of another hyperlink, which the line written
+    // next would then not open. A hyperlink no cell has is dropped from the pool while it is still open in the pager
+    // history, it gets an id no hyperlink has, so that the line written next closes it or opens its own.
+    PagerHistoryBuf *ph = self->pagerhist;
+    if (!ph || !ph->active_hyperlink_id) return;
+    const hyperlink_id_type new_id = ph->active_hyperlink_id < map_sz ? map[ph->active_hyperlink_id] : 0;
+    ph->active_hyperlink_id = new_id ? new_id : HYPERLINK_MAX_NUMBER;
+}
+
 static void
 pagerhist_rewrap_to(HistoryBuf *self, index_type cells_in_line) {
     PagerHistoryBuf *ph = self->pagerhist;

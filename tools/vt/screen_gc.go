@@ -99,6 +99,7 @@ func (self *Screen) garbage_collect_hyperlink_pool(preserve_hyperlinks_in_histor
 			}
 		}
 	})
+	self.historybuf.remap_pagerhist_hyperlink(gc)
 	self.Hyperlinks.GCEnd(gc)
 }
 

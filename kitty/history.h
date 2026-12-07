@@ -23,7 +23,9 @@ typedef struct {
     // The bidi record of the paragraph its text ends in, which the history lines continuing it continue, see
     // ansi_bidi_row_start()
     uint8_t bidi_open;
-    // The hyperlink open at the end of its text, which the lines written after it continue
+    // The hyperlink open at the end of its text, which the lines written after it continue. HYPERLINK_MAX_NUMBER, which
+    // is the id of no hyperlink, when the hyperlink is no longer in the hyperlink pool, see
+    // historybuf_remap_pagerhist_hyperlink()
     hyperlink_id_type active_hyperlink_id;
     // The cells of the last line written to it, of last_line_xnum cells, the row above the oldest line of the history, used to
     // write the multiline chars of which only some rows are present, see ANSILineState. NULL when there is no such line.
@@ -100,3 +102,4 @@ index_type historybuf_next_dest_line(HistoryBuf *self, ANSIBuf *as_ansi_buf, Lin
 bool historybuf_is_line_continued(HistoryBuf *self, index_type lnum);
 void historybuf_delete_newest_lines(HistoryBuf *self, index_type count);
 void historybuf_delete_lines(HistoryBuf *self, index_type num_newer, index_type count);
+void historybuf_remap_pagerhist_hyperlink(HistoryBuf *self, const hyperlink_id_type *map, size_t map_sz);

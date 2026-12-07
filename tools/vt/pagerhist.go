@@ -25,7 +25,8 @@ type pager_history struct {
 	rewrap_needed bool
 	// The cells of the last line written, so that the lines of the history buffer know the line above them
 	last_line []Cell
-	// The hyperlink that is open at the end of the text, which continues in the lines that follow
+	// The hyperlink that is open at the end of the text, which continues in the lines that follow.
+	// hyperlink_max_number, the id of no hyperlink, when it is no longer in the pool, see remap_pagerhist_hyperlink()
 	active_hyperlink_id uint16
 }
 
@@ -203,6 +204,20 @@ func (self *HistoryBuf) PagerHistoryAsText(upto_output_start bool) string {
 }
 
 // Set the maximum size in bytes of the scrollback pager history of the screen, zero disables it
+// The garbage collection of the hyperlink pool renumbers the hyperlinks of the
+// cells, the hyperlink open at the end of the pager history must follow,
+// otherwise its old id can be that of another hyperlink, which the line
+// written next would then not open. A hyperlink no cell has is dropped from
+// the pool while it is still open in the pager history, it gets an id no
+// hyperlink has, so that the line written next closes it or opens its own.
+func (self *HistoryBuf) remap_pagerhist_hyperlink(gc *HyperlinkGC) {
+	if ph := self.pagerhist; ph != nil && ph.active_hyperlink_id != 0 {
+		if ph.active_hyperlink_id = gc.mapped(ph.active_hyperlink_id); ph.active_hyperlink_id == 0 {
+			ph.active_hyperlink_id = hyperlink_max_number
+		}
+	}
+}
+
 func (self *Screen) SetScrollbackPagerHistorySize(sz uint) { self.historybuf.SetPagerHistorySize(sz) }
 
 // The text of the scrollback pager history, see HistoryBuf.PagerHistoryAsBytes()

@@ -429,8 +429,8 @@ Detailed list of changes
 - Linux: Add translations of the names and descriptions in the desktop files
   for many languages
 
-- Fix text following a hyperlink that spans lines being shown as part of the
-  link when viewing the scrollback in a pager
+- Fix text following a hyperlink at the end of a line being shown as part of
+  that link, or of a different link, when viewing the scrollback in a pager
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

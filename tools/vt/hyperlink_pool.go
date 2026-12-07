@@ -198,3 +198,12 @@ func (self *HyperlinkPool) GCMap(gc *HyperlinkGC, old_id uint16) uint16 {
 }
 
 func (self *HyperlinkPool) GCEnd(gc *HyperlinkGC) {}
+
+// The new id of the hyperlink with the old id, zero if no cell had it so it was dropped. Unlike GCMap() it does
+// not keep the hyperlink, for ids held by something other than a cell after the cells have been mapped.
+func (gc *HyperlinkGC) mapped(old_id uint16) uint16 {
+	if int(old_id) >= len(gc.remap) {
+		return 0
+	}
+	return gc.remap[old_id]
+}

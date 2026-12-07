@@ -128,6 +128,7 @@ _screen_garbage_collect_hyperlink_pool(Screen *screen, bool preserve_hyperlinks_
     vt_cleanup(&pool->map);
     pool->array.count = 1; // First id must be 1
     remap_hyperlink_ids(screen, preserve_hyperlinks_in_history, map, clone);
+    historybuf_remap_pagerhist_hyperlink(screen->historybuf, map, clone.count);
     free_hyperlink_items(clone);
 }
 
