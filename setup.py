@@ -2048,17 +2048,65 @@ def create_linux_bundle_gunk(ddir: str, args: Options) -> None:
         shutil.copy2(f'logo/kitty.{ext}', icdir)
     deskdir = os.path.join(ddir, 'share', 'applications')
     safe_makedirs(deskdir)
+    # Translations of the user visible strings in the desktop files, as tuples of:
+    # (generic name, kitty comment, URL launcher name, URL launcher comment)
+    desktop_translations: dict[str, tuple[str, str, str, str]] = {
+        'ar': ('محاكي الطرفية', 'طرفية سريعة وغنية بالميزات تعتمد على وحدة معالجة الرسومات', 'مشغّل روابط kitty', 'فتح الروابط باستخدام kitty'),
+        'bg': ('Терминален емулатор', 'Бърз терминал с богати възможности, базиран на GPU', 'Отваряне на адреси в kitty', 'Отваряне на адреси с kitty'),
+        'ca': ('Emulador de terminal', 'Terminal ràpid i ric en funcionalitats basat en GPU', "Llançador d'URL del kitty", 'Obre URL amb el kitty'),
+        'cs': ('Emulátor terminálu', 'Rychlý terminál s bohatými funkcemi využívající GPU', 'Otevírání URL v kitty', 'Otevírat URL pomocí kitty'),
+        'da': ('Terminalemulator', 'Hurtig, funktionsrig GPU-baseret terminal', 'kitty URL-starter', "Åbn URL'er med kitty"),
+        'de': ('Terminalemulator', 'Schnelles, funktionsreiches, GPU-basiertes Terminal', 'kitty URL-Starter', 'URLs mit kitty öffnen'),
+        'el': ('Εξομοιωτής τερματικού', 'Γρήγορο τερματικό με πλούσιες δυνατότητες, βασισμένο στην GPU', 'Εκκινητής URL του kitty', 'Άνοιγμα URL με το kitty'),
+        'es': ('Emulador de terminal', 'Terminal rápido y repleto de funciones basado en GPU', 'Lanzador de URL de kitty', 'Abrir URL con kitty'),
+        'fi': ('Pääte-emulaattori', 'Nopea, monipuolinen GPU-pohjainen pääte', 'kitty URL-käynnistin', 'Avaa URL-osoitteet kittyllä'),
+        'fr': ('Émulateur de terminal', 'Terminal rapide et riche en fonctionnalités, basé sur le GPU', "Lanceur d'URL kitty", 'Ouvrir des URL avec kitty'),
+        'he': ('מדמה מסוף', 'מסוף מהיר ועשיר בתכונות מבוסס GPU', 'משגר כתובות של kitty', 'פתיחת כתובות עם kitty'),
+        'hr': ('Emulator terminala', 'Brzi terminal bogat značajkama temeljen na GPU-u', 'kitty pokretač URL-ova', 'Otvori URL-ove s kittyjem'),
+        'hu': ('Terminálemulátor', 'Gyors, sokoldalú, GPU-alapú terminál', 'kitty URL-indító', 'URL-ek megnyitása a kittyvel'),
+        'id': ('Emulator terminal', 'Terminal cepat dan kaya fitur berbasis GPU', 'Peluncur URL kitty', 'Buka URL dengan kitty'),
+        'it': ('Emulatore di terminale', 'Terminale veloce e ricco di funzionalità basato su GPU', 'Lanciatore URL di kitty', 'Apri URL con kitty'),
+        'ja': ('端末エミュレーター', '高速で多機能な GPU ベースの端末', 'kitty URL ランチャー', 'kitty で URL を開く'),
+        'ko': ('터미널 에뮬레이터', '빠르고 기능이 풍부한 GPU 기반 터미널', 'kitty URL 실행기', 'kitty로 URL 열기'),
+        'nb': ('Terminalemulator', 'Rask, funksjonsrik GPU-basert terminal', 'kitty URL-starter', 'Åpne URL-er med kitty'),
+        'nl': ('Terminalemulator', 'Snelle, veelzijdige terminal op basis van de GPU', 'kitty URL-starter', "URL's openen met kitty"),
+        'pl': (
+            'Emulator terminala',
+            'Szybki terminal o bogatych możliwościach, wykorzystujący GPU',
+            'Otwieranie adresów URL w kitty',
+            'Otwiera adresy URL w kitty',
+        ),
+        'pt': ('Emulador de terminal', 'Terminal rápido e repleto de funcionalidades, baseado na GPU', 'Lançador de URL do kitty', 'Abrir URL com o kitty'),
+        'pt_BR': ('Emulador de terminal', 'Terminal rápido e repleto de recursos, baseado em GPU', 'Lançador de URLs do kitty', 'Abrir URLs com o kitty'),
+        'ro': ('Emulator de terminal', 'Terminal rapid, bogat în funcționalități, bazat pe GPU', 'Lansator de URL-uri kitty', 'Deschide URL-uri cu kitty'),
+        'ru': ('Эмулятор терминала', 'Быстрый многофункциональный терминал с отрисовкой на GPU', 'Открытие ссылок в kitty', 'Открывать ссылки в kitty'),
+        'sk': ('Emulátor terminálu', 'Rýchly terminál s bohatými funkciami využívajúci GPU', 'Otváranie URL v kitty', 'Otvárať URL pomocou kitty'),
+        'sv': ('Terminalemulator', 'Snabb och funktionsrik GPU-baserad terminal', 'kitty URL-startare', 'Öppna URL:er med kitty'),
+        'tr': ('Uçbirim öykünücüsü', 'Hızlı, zengin özellikli, GPU tabanlı uçbirim', 'kitty URL Başlatıcı', "URL'leri kitty ile aç"),
+        'uk': (
+            'Емулятор термінала',
+            'Швидкий багатофункціональний термінал з рендерингом на GPU',
+            'Відкриття посилань у kitty',
+            'Відкривати посилання в kitty',
+        ),
+        'vi': ('Trình giả lập terminal', 'Terminal nhanh, giàu tính năng, dựa trên GPU', 'Trình mở URL kitty', 'Mở URL bằng kitty'),
+        'zh_CN': ('终端模拟器', '快速、功能丰富、基于 GPU 的终端', 'kitty URL 启动器', '使用 kitty 打开 URL'),
+        'zh_TW': ('終端機模擬器', '快速、功能豐富、以 GPU 為基礎的終端機', 'kitty URL 啟動器', '使用 kitty 開啟 URL'),
+    }
+
+    def localized(key: str, untranslated: str, idx: int) -> str:
+        lines = [f'{key}={untranslated}'] + [f'{key}[{lang}]={t[idx]}' for lang, t in desktop_translations.items()]
+        return '\n'.join(lines)
+
     with open(os.path.join(deskdir, 'kitty.desktop'), 'w', encoding='utf-8') as f:
         f.write(
-            """\
+            f"""\
 [Desktop Entry]
 Version=1.0
 Type=Application
 Name=kitty
-GenericName=Terminal emulator
-GenericName[ru]=Эмулятор терминала
-Comment=Fast, feature-rich, GPU based terminal
-Comment[ru]=Быстрый многофункциональный терминал с отрисовкой на GPU
+{localized('GenericName', 'Terminal emulator', 0)}
+{localized('Comment', 'Fast, feature-rich, GPU based terminal', 1)}
 TryExec=kitty
 StartupNotify=true
 Exec=kitty
@@ -2073,16 +2121,13 @@ X-TerminalArgHold=--hold
         )
     with open(os.path.join(deskdir, 'kitty-open.desktop'), 'w', encoding='utf-8') as f:
         f.write(
-            """\
+            f"""\
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=kitty URL Launcher
-Name[ru]=Открытие ссылок в kitty
-GenericName=Terminal emulator
-GenericName[ru]=Эмулятор терминала
-Comment=Open URLs with kitty
-Comment[ru]=Открывать ссылки в kitty
+{localized('Name', 'kitty URL Launcher', 2)}
+{localized('GenericName', 'Terminal emulator', 0)}
+{localized('Comment', 'Open URLs with kitty', 3)}
 StartupNotify=true
 TryExec=kitty
 Exec=kitty +open %U

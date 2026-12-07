@@ -421,6 +421,9 @@ Detailed list of changes
   :option:`--configured <kitten @ set-colors --configured>`, and programs are
   notified only when it changes (:pull:`11040`)
 
+- Linux: Add translations of the names and descriptions in the desktop files
+  for many languages
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
