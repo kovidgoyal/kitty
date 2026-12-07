@@ -163,9 +163,14 @@ func (self *WCWidthIterator) ParseByte(b byte) (ans int) {
 
 func (self *WCWidthIterator) Parse(b []byte) (ans int) {
 	self.current_width = 0
+	// the start of an escape code is not handled until it is complete, but it is not added to the previous cell
+	self.combined = false
 	self.parser.Parse(b)
 	return self.current_width
 }
+
+// Whether the last rune parsed was added to the cell before it, rather than starting a new cell
+func (self *WCWidthIterator) LastCombined() bool { return self.combined }
 
 func (self *WCWidthIterator) CurrentWidth() int {
 	return self.current_width

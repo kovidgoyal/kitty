@@ -155,7 +155,8 @@ type Handler interface {
 	SelectGraphicRendition(params []int32, is_group bool)
 	// CSI $ r
 	DECCARA(region Region, params []int32, is_group bool)
-	// CSI > SP q, first is the first parameter
+	// CSI > SP q, first is the first parameter. params is nil if there are no parameters at all
+	// and empty if there is only the first.
 	MultiCursor(first int32, params []int32)
 
 	// OSC codes. The data is the bytes after the code and its ;, valid only

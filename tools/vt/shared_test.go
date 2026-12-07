@@ -84,6 +84,8 @@ type shared_test struct {
 	steps []map[string]any
 	// The line or history buffer of the test, for tests of buffers, see is_buffer_test()
 	line, historybuf map[string]any
+	// The size and options of the screen of the test, for tests of a screen
+	screen map[string]any
 }
 
 func as_map(t testing.TB, what string, x any) map[string]any {
@@ -154,6 +156,7 @@ func load_shared_tests(t testing.TB, name string) (ans []shared_test) {
 			st := shared_test{name: n, steps: append(prefix, steps(test["steps"])...)}
 			st.line, _ = test["line"].(map[string]any)
 			st.historybuf, _ = test["historybuf"].(map[string]any)
+			st.screen, _ = test["screen"].(map[string]any)
 			ans = append(ans, st)
 		}
 	}

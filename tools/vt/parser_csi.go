@@ -250,7 +250,7 @@ func (self *Parser) multi_cursors() {
 	case 0:
 		self.h.MultiCursor(0, nil)
 	case 1:
-		self.h.MultiCursor(c.params[0], nil)
+		self.h.MultiCursor(c.params[0], c.params[:0])
 	default:
 		pos, first_param := 1, 1
 		for ; pos < int(c.num_params); pos++ {

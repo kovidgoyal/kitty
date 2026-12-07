@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,13 +33,7 @@ func is_buffer_test(test shared_test) bool {
 }
 
 // Tests that need things that are not yet ported. This must end up empty.
-var skipped_buffer_tests = map[string]string{
-	"line_url_start_at":                    "URL detection is not yet ported",
-	"line_url_end_at":                      "URL detection is not yet ported",
-	"line_url_end_at_trailing_punctuation": "URL detection is not yet ported",
-	"line_url_end_at_trailing_url_chars":   "URL detection is not yet ported",
-	"historybuf_rewrap":                    "rewrapping is not yet ported",
-}
+var skipped_buffer_tests = map[string]string{}
 
 // The name in skipped_buffer_tests of the test, which is that of the test with
 // combinations, not of a single combination
@@ -94,12 +89,14 @@ func (self *test_color) UnmarshalJSON(data []byte) error {
 // see cursor_from_test_value() in kitty_tests/base.py. Attributes that are
 // absent are not given.
 type test_style struct {
-	Bold          *bool      `json:"bold"`
-	Italic        *bool      `json:"italic"`
-	Reverse       *bool      `json:"reverse"`
-	Strikethrough *bool      `json:"strikethrough"`
-	Dim           *bool      `json:"dim"`
-	Text_blink    *bool      `json:"text_blink"`
+	Bold          *bool `json:"bold"`
+	Italic        *bool `json:"italic"`
+	Reverse       *bool `json:"reverse"`
+	Strikethrough *bool `json:"strikethrough"`
+	Dim           *bool `json:"dim"`
+	Text_blink    *bool `json:"text_blink"`
+	// The same as text_blink, as in the cells of the Python tests
+	Blink         *bool      `json:"blink"`
 	Decoration    *uint8     `json:"decoration"`
 	Fg            test_color `json:"fg"`
 	Bg            test_color `json:"bg"`
@@ -123,6 +120,7 @@ func (self *test_style) cursor() *Cursor {
 	flag(self.Strikethrough, a.Set_strike)
 	flag(self.Dim, a.Set_dim)
 	flag(self.Text_blink, a.Set_blink)
+	flag(self.Blink, a.Set_blink)
 	if self.Decoration != nil {
 		a.Set_decoration(*self.Decoration)
 	}
@@ -154,6 +152,7 @@ func (self *test_style) mismatches(s *CellStyle) (ans []string) {
 	flag("strikethrough", self.Strikethrough, s.Attrs.Strike())
 	flag("dim", self.Dim, s.Attrs.Dim())
 	flag("text_blink", self.Text_blink, s.Attrs.Blink())
+	flag("blink", self.Blink, s.Attrs.Blink())
 	if self.Decoration != nil && *self.Decoration != s.Attrs.Decoration() {
 		ans = append(ans, fmt.Sprintf("decoration: expected %d got %d", *self.Decoration, s.Attrs.Decoration()))
 	}
@@ -167,8 +166,9 @@ func (self *test_style) mismatches(s *CellStyle) (ans []string) {
 }
 
 // A cells check: [x, y] or [x1, y1, x2, y2] and then the attributes
+// The y of a cell is negative for the lines of the history of a screen.
 type test_cells struct {
-	x1, y1, x2, y2 uint
+	x1, y1, x2, y2 int
 	style          test_style
 }
 
@@ -180,7 +180,7 @@ func (self *test_cells) UnmarshalJSON(data []byte) error {
 	if len(items) != 3 && len(items) != 5 {
 		return fmt.Errorf("invalid cells: %s", data)
 	}
-	pos := make([]uint, len(items)-1)
+	pos := make([]int, len(items)-1)
 	for i := range pos {
 		if err := json.Unmarshal(items[i], &pos[i]); err != nil {
 			return fmt.Errorf("invalid cell position in %s: %w", data, err)
@@ -214,7 +214,7 @@ func (self *test_op) UnmarshalJSON(data []byte) error {
 }
 
 type test_op_arg interface {
-	uint | uint8 | uint16 | bool | string | test_style
+	uint | uint8 | uint16 | int | bool | string | test_style | test_scroll_amount | test_extend_mode
 }
 
 // The argument i of op, the default if it is optional and absent
@@ -256,6 +256,7 @@ type buffer_test_step struct {
 	Historybuf *buffer_spec    `json:"historybuf"`
 	Ops        []test_op       `json:"ops"`
 	Result     json.RawMessage `json:"result"`
+	URLStartAt []uint          `json:"url_start_at"`
 	Lines      map[uint]string `json:"lines"`
 	Chars      map[uint]string `json:"chars"`
 	Cells      []test_cells    `json:"cells"`
@@ -265,14 +266,14 @@ type buffer_test_step struct {
 }
 
 // Decode data rejecting unknown fields, so that typos in the test data are caught
-func strict_unmarshal[T test_op_arg | buffer_spec | buffer_test_step](data []byte, dest *T) error {
+func strict_unmarshal[T any](data []byte, dest *T) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	return d.Decode(dest)
 }
 
 // Convert part of the test data as loaded by load_shared_tests() to its type
-func decode_test_data[T buffer_spec | buffer_test_step](t testing.TB, what string, x map[string]any) (ans T) {
+func decode_test_data[T any](t testing.TB, what string, x map[string]any) (ans T) {
 	t.Helper()
 	data, err := json.Marshal(x)
 	if err == nil {
@@ -329,18 +330,39 @@ func run_shared_buffer_test(t *testing.T, test shared_test) {
 				line, hb = NewLineBuf(spec.Columns, 1, nil).Line(0), nil
 			}
 		}
-		if step.Result != nil {
-			t.Fatalf("%s: no op of a buffer has a result yet", msg)
-		}
+		var result any
 		for _, op := range step.Ops {
 			var err error
-			if hb != nil {
+			if hb != nil && op.name == "rewrap" {
+				// replaces the history buffer with one of the lines rewrapped to the new width
+				var r resize_result
+				r, err = resize_screen_buffers(NewLineBuf(hb.Xnum(), 4, hb.TextCache()), hb, 8, op_arg[uint](t, op, 0), nil)
+				hb = r.hb
+			} else if hb != nil {
 				err = run_historybuf_op(t, msg, hb, op)
 			} else {
-				err = run_line_op(t, msg, line, op)
+				result, err = run_line_op(t, msg, line, op)
 			}
 			if err != nil {
 				t.Fatalf("%s: %s failed: %s", msg, op.name, err)
+			}
+		}
+		if step.Result != nil {
+			var want any
+			if err := json.Unmarshal(step.Result, &want); err != nil {
+				t.Fatalf("%s: invalid result: %s", msg, err)
+			}
+			if got, want := fmt.Sprint(result), fmt.Sprint(want); got != want {
+				t.Errorf("%s: result is %s expected %s", msg, got, want)
+			}
+		}
+		if step.URLStartAt != nil {
+			got := make([]uint, len(line.Cells))
+			for x := range got {
+				got[x] = line.URLStartAt(uint(x), DefaultURLConfig)
+			}
+			if !slices.Equal(got, step.URLStartAt) {
+				t.Errorf("%s: url_start_at is %v expected %v", msg, got, step.URLStartAt)
 			}
 		}
 		for y, text := range step.Lines {
@@ -354,9 +376,12 @@ func run_shared_buffer_test(t *testing.T, test shared_test) {
 			}
 		}
 		for _, c := range step.Cells {
+			if min(c.x1, c.y1) < 0 {
+				t.Fatalf("%s: cells of a buffer have no negative position", msg)
+			}
 			for y := c.y1; y <= c.y2; y++ {
 				for x := c.x1; x <= c.x2; x++ {
-					for _, m := range c.style.mismatches(line_of(msg, y).Style(x)) {
+					for _, m := range c.style.mismatches(line_of(msg, uint(y)).Style(uint(x))) {
 						t.Errorf("%s cell %d, %d %s", msg, x, y, m)
 					}
 				}
@@ -373,14 +398,18 @@ func run_shared_buffer_test(t *testing.T, test shared_test) {
 	}
 }
 
-func run_line_op(t *testing.T, msg string, line Line, op test_op) error {
+func run_line_op(t *testing.T, msg string, line Line, op test_op) (result any, err error) {
 	t.Helper()
 	switch op.name {
+	case "url_end_at":
+		sentinel := rune(op_arg(t, op, 1, uint(0)))
+		next_line := op_arg(t, op, 2, false)
+		return float64(line.URLEndAt(op_arg[uint](t, op, 0), true, sentinel, next_line, false, uint(len(line.Cells)), DefaultURLConfig)), nil
 	case "set_text":
 		text := []rune(op_arg[string](t, op, 0))
-		return line.SetText(text, op_arg[uint](t, op, 1), op_arg[uint](t, op, 2), op_cursor_arg(t, op, 3))
+		return nil, line.SetText(text, op_arg[uint](t, op, 1), op_arg[uint](t, op, 2), op_cursor_arg(t, op, 3))
 	case "add_combining_char":
-		return line.AddCombiningChar(op_arg[uint](t, op, 0), op_rune_arg(t, op, 1))
+		return nil, line.AddCombiningChar(op_arg[uint](t, op, 0), op_rune_arg(t, op, 1))
 	case "clear_text":
 		line.ClearText(op_arg[uint](t, op, 0), op_arg[uint](t, op, 1), op_rune_arg(t, op, 2, 0))
 	case "set_char":
@@ -392,17 +421,17 @@ func run_line_op(t *testing.T, msg string, line Line, op test_op) error {
 		if len(op.args) > 3 {
 			cursor = op_cursor_arg(t, op, 3)
 		}
-		return line.SetChar(op_arg[uint](t, op, 0), op_rune_arg(t, op, 1), cursor, op_arg(t, op, 4, uint16(0)))
+		return nil, line.SetChar(op_arg[uint](t, op, 0), op_rune_arg(t, op, 1), cursor, op_arg(t, op, 4, uint16(0)))
 	case "copy_char":
-		return line.CopyChar(op_arg[uint](t, op, 0), line, op_arg[uint](t, op, 1))
+		return nil, line.CopyChar(op_arg[uint](t, op, 0), line, op_arg[uint](t, op, 1))
 	case "apply_cursor":
-		return line.ApplyCursor(op_cursor_arg(t, op, 0), op_arg(t, op, 1, uint(0)), op_arg(t, op, 2, uint(1)), op_arg(t, op, 3, false))
+		return nil, line.ApplyCursor(op_cursor_arg(t, op, 0), op_arg(t, op, 1, uint(0)), op_arg(t, op, 2, uint(1)), op_arg(t, op, 3, false))
 	case "set_wrapped_flag":
 		line.SetWrappedFlag(op_arg[bool](t, op, 0))
 	default:
 		t.Fatalf("%s: unknown line op: %s", msg, op.name)
 	}
-	return nil
+	return nil, nil
 }
 
 func run_historybuf_op(t *testing.T, msg string, hb *HistoryBuf, op test_op) error {

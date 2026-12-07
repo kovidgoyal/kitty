@@ -1,0 +1,211 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package vt
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"unicode/utf8"
+
+	"github.com/kovidgoyal/kitty/tools/wcswidth"
+)
+
+var _ = fmt.Print
+
+// The lines that no longer fit in the history buffer, as the UTF-8 encoded text
+// with ANSI formatting codes that the lines are written as. Only the last
+// maximum_size bytes are kept. Soft wrapped lines are separated by \r and
+// hard wrapped lines by \r\n, so it can be rewrapped when the screen is resized.
+type pager_history struct {
+	buf          []byte
+	start        int // the first byte of buf that is part of the history
+	maximum_size int
+	// Whether the screen was resized since the history was written
+	rewrap_needed bool
+	// The cells of the last line written, so that the lines of the history buffer know the line above them
+	last_line []Cell
+	// The hyperlink that is open at the end of the text, which continues in the lines that follow
+	active_hyperlink_id uint16
+}
+
+func (ph *pager_history) forget_last_line() { ph.last_line = nil }
+
+func (ph *pager_history) len() int { return len(ph.buf) - ph.start }
+
+func (ph *pager_history) bytes() []byte { return ph.buf[ph.start:] }
+
+func (ph *pager_history) clear() {
+	ph.buf, ph.start, ph.rewrap_needed, ph.active_hyperlink_id = ph.buf[:0], 0, false, 0
+	ph.forget_last_line()
+}
+
+// Returns false if b is too large to be stored
+func (ph *pager_history) write(b []byte) bool {
+	if len(b) > ph.maximum_size {
+		return false
+	}
+	ph.append(b)
+	return true
+}
+
+// Write text of any size, of which only the last maximum_size bytes are kept, as it is written character by
+// character. Returns false if a character is too large to be stored.
+func (ph *pager_history) write_text(s string) bool {
+	for _, r := range s {
+		if utf8.RuneLen(r) > ph.maximum_size {
+			return false
+		}
+	}
+	if len(s) > ph.maximum_size {
+		s = s[len(s)-ph.maximum_size:]
+	}
+	ph.append([]byte(s))
+	return true
+}
+
+func (ph *pager_history) append(b []byte) {
+	if ph.start > 0 && ph.start >= ph.len() {
+		// remove the part that was dropped, amortized
+		ph.buf = ph.buf[:copy(ph.buf, ph.buf[ph.start:])]
+		ph.start = 0
+	}
+	ph.buf = append(ph.buf, b...)
+	if excess := ph.len() - ph.maximum_size; excess > 0 {
+		ph.start += excess
+	}
+}
+
+func (ph *pager_history) write_string(s string) bool { return ph.write([]byte(s)) }
+
+// Add the line, which is leaving the history buffer
+func (ph *pager_history) push(line Line, hyperlinks *HyperlinkPool, neighbour_row func(dy int) ([]Cell, bool)) {
+	s := ANSIState{Hyperlinks: hyperlinks, NeighbourRow: neighbour_row, active_hyperlink_id: ph.active_hyperlink_id}
+	s.WriteLine(line, 0, uint(len(line.Cells)), 0, true)
+	continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
+	ph.write_string("\x1b[m")
+	if ph.write_text(string(s.Output)) {
+		ph.active_hyperlink_id = s.active_hyperlink_id
+		ph.last_line = slices.Clone(line.Cells)
+		if continued {
+			ph.write_string("\r")
+		} else {
+			ph.write_string("\r\n")
+		}
+	} else {
+		ph.forget_last_line() // the line is not in it
+	}
+}
+
+// Remove the leading bytes that are not valid UTF-8, as it is cut off at an arbitrary byte
+func (ph *pager_history) ensure_start_is_valid_utf8() {
+	b := ph.bytes()
+	n := 0
+	for n < min(len(b), 8) {
+		r, sz := utf8.DecodeRune(b[n:])
+		if r != utf8.RuneError || sz > 1 {
+			break
+		}
+		n++
+	}
+	ph.start += n
+}
+
+// Rewrap the history to have at most cells_in_line cells in a line, the soft wraps being \r
+func (ph *pager_history) rewrap(cells_in_line int) {
+	ph.rewrap_needed = false
+	if ph.len() == 0 {
+		return
+	}
+	src := ph.bytes()
+	out := make([]byte, 0, len(src)+4096)
+	w := wcswidth.CreateWCWidthIterator()
+	num_in_current_line := 0
+	for len(src) > 0 {
+		r, sz := utf8.DecodeRune(src)
+		rec := src[:sz]
+		src = src[sz:]
+		if r == '\r' {
+			continue
+		}
+		var ch_width int
+		if r == '\n' {
+			w.Reset()
+			ch_width = 1
+		} else {
+			ch_width = w.Parse(rec)
+		}
+		// a char added to the previous cell, such as a spacing mark, must not be wrapped away from it
+		if num_in_current_line+ch_width > cells_in_line && !(r != '\n' && w.LastCombined()) {
+			out = append(out, '\r')
+			num_in_current_line = 0
+		}
+		if ch_width >= 0 || num_in_current_line >= -ch_width {
+			num_in_current_line += ch_width
+		}
+		out = append(out, rec...)
+		if r == '\n' {
+			num_in_current_line = 0
+		}
+	}
+	ph.buf, ph.start = out, 0
+	if ph.len() > ph.maximum_size {
+		ph.start = ph.len() - ph.maximum_size
+	}
+}
+
+// Set the maximum size in bytes of the scrollback pager history, zero disables it. Existing contents are removed.
+func (self *HistoryBuf) SetPagerHistorySize(sz uint) {
+	if sz == 0 {
+		self.pagerhist = nil
+	} else {
+		self.pagerhist = &pager_history{maximum_size: int(sz)}
+	}
+}
+
+// Write text directly to the pager history
+func (self *HistoryBuf) PagerHistoryWrite(text string) {
+	if self.pagerhist != nil {
+		self.pagerhist.write_string(text)
+	}
+}
+
+func (self *HistoryBuf) PagerHistoryRewrap(cells_in_line uint) {
+	if self.pagerhist != nil {
+		self.pagerhist.ensure_start_is_valid_utf8()
+		self.pagerhist.rewrap(int(cells_in_line))
+	}
+}
+
+// The pager history as bytes. If upto_output_start is true then only from the last shell integration output start mark.
+func (self *HistoryBuf) PagerHistoryAsBytes(upto_output_start bool) []byte {
+	ph := self.pagerhist
+	if ph == nil || ph.len() == 0 {
+		return nil
+	}
+	ph.ensure_start_is_valid_utf8()
+	if ph.rewrap_needed {
+		ph.rewrap(int(self.xnum))
+	}
+	ans := ph.bytes()
+	if upto_output_start {
+		if p := bytes.LastIndex(ans, []byte("\x1b]133;C\x1b\\")); p > -1 {
+			ans = ans[p:]
+		}
+	}
+	return bytes.Clone(ans)
+}
+
+// The text of the pager history, see PagerHistoryAsBytes(), with invalid UTF-8
+// removed. Empty if there is no pager history.
+func (self *HistoryBuf) PagerHistoryAsText(upto_output_start bool) string {
+	return string(bytes.ToValidUTF8(self.PagerHistoryAsBytes(upto_output_start), nil))
+}
+
+// Set the maximum size in bytes of the scrollback pager history of the screen, zero disables it
+func (self *Screen) SetScrollbackPagerHistorySize(sz uint) { self.historybuf.SetPagerHistorySize(sz) }
+
+// The text of the scrollback pager history, see HistoryBuf.PagerHistoryAsBytes()
+func (self *Screen) ScrollbackPagerHistory(upto_output_start bool) []byte {
+	return self.historybuf.PagerHistoryAsBytes(upto_output_start)
+}

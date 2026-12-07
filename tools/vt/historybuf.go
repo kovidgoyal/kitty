@@ -3,8 +3,10 @@
 package vt
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -31,6 +33,10 @@ type HistoryBuf struct {
 	// while it is in the buffer.
 	num_pushed uint64
 	text_cache *TextCache
+	// Lines that no longer fit, nil if disabled
+	pagerhist *pager_history
+	// The hyperlinks of the lines, which are written to the pager history. Set by the Screen.
+	Hyperlinks *HyperlinkPool
 }
 
 // Create a history buffer for at most ynum lines of xnum cells. The text cache,
@@ -112,6 +118,10 @@ func (self *HistoryBuf) SetLineHasImagePlaceholders(lnum uint, val bool) {
 func (self *HistoryBuf) IsLineContinued(lnum uint) bool {
 	pos := self.index_of(lnum)
 	if pos == self.start_of_data {
+		// the line continues the last one in the pager history if that does not end with a newline
+		if ph := self.pagerhist; ph != nil && ph.len() > 0 {
+			return !bytes.HasSuffix(ph.bytes(), []byte("\n"))
+		}
 		return false
 	}
 	return self.cells_at((pos + self.ynum - 1) % self.ynum)[self.xnum-1].W1.Next_char_was_wrapped() != 0
@@ -132,6 +142,9 @@ func (self *HistoryBuf) SetLastCharAsContinuation(lnum uint, wrapped bool) {
 func (self *HistoryBuf) Clear() {
 	self.count, self.start_of_data = 0, 0
 	self.segments = nil
+	if self.pagerhist != nil {
+		self.pagerhist.clear()
+	}
 }
 
 // Add the line as the newest line, removing the oldest line if the buffer is
@@ -143,6 +156,9 @@ func (self *HistoryBuf) Push(line Line) error {
 	pos := (self.start_of_data + self.count) % self.ynum
 	self.num_pushed++
 	if self.count == self.ynum {
+		if self.pagerhist != nil {
+			self.pagerhist.push(self.line_at(self.start_of_data), self.Hyperlinks, self.neighbour_row_of_oldest_line)
+		}
 		self.start_of_data = (self.start_of_data + 1) % self.ynum
 	} else {
 		self.count++
@@ -160,6 +176,27 @@ func (self *HistoryBuf) Push(line Line) error {
 	return nil
 }
 
+// Make this buffer, which must be empty and have the same size as src, a copy of src
+func (self *HistoryBuf) copy_from(src *HistoryBuf) {
+	self.count, self.num_pushed, self.start_of_data = src.count, uint64(src.count), src.start_of_data
+	self.segments = make([]history_segment, len(src.segments))
+	for i, s := range src.segments {
+		self.segments[i] = history_segment{cells: slices.Clone(s.cells), attrs: slices.Clone(s.attrs)}
+	}
+}
+
+// Remove the newest line and return it. The cells of the returned line are
+// valid until another line is pushed.
+func (self *HistoryBuf) Pop() (Line, bool) {
+	if self.count == 0 {
+		return Line{}, false
+	}
+	ans := self.line_at((self.start_of_data + self.count - 1) % self.ynum)
+	self.count--
+	self.num_pushed--
+	return ans, true
+}
+
 // The text of all the lines, the newest first, separated by newlines
 func (self *HistoryBuf) String() string {
 	lines := make([]string, self.count)
@@ -167,4 +204,127 @@ func (self *HistoryBuf) String() string {
 		lines[i] = self.Line(uint(i)).String()
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (self *HistoryBuf) clear_multicell_cell(lnum, x uint) {
+	idx := self.index_of(lnum)
+	c := &self.cells_at(idx)[x]
+	c.SetChar(0)
+	c.W2.Set_is_multicell(0)
+	c.W2.Set_x(0)
+	c.W2.Set_y(0)
+	c.W2.Set_width(0)
+	c.W2.Set_natural_width(0)
+	c.W1.Set_scale(0)
+	self.attrs_at(idx).Set_has_dirty_text(1)
+}
+
+// Delete the count newest lines
+func (self *HistoryBuf) DeleteNewestLines(count uint) {
+	if count == 0 {
+		return
+	}
+	count = min(self.count, count)
+	if count == 0 {
+		return
+	}
+	// With no lines left, the last line of the pager history no longer adjoins the lines added after
+	if count >= self.count && self.pagerhist != nil {
+		self.pagerhist.forget_last_line()
+	}
+	self.num_pushed -= uint64(count)
+	// the oldest of the lines being deleted
+	cells := self.cells_at((self.start_of_data + self.count - count) % self.ynum)
+	self.count -= count
+	// now nuke multi cell chars that overlap onto the last line
+	for x := range cells {
+		c := cells[x]
+		if c.W2.Is_multicell() != 0 && c.W2.Y() > 0 {
+			// the rows above, stopping at the first that does not continue the char, as it may be partial or torn
+			for lnum := uint(0); lnum < uint(c.W2.Y()) && lnum < self.count; lnum++ {
+				if !self.cells_at(self.index_of(lnum))[x].continues_multicell_char(&c, c.W2.Y()-1-uint8(lnum)) {
+					break
+				}
+				self.clear_multicell_cell(lnum, uint(x))
+			}
+		}
+	}
+}
+
+// Delete count lines that have num_newer more recently added lines after
+// them, i.e. the lines with line numbers [num_newer, num_newer + count),
+// moving the num_newer lines up to take their place.
+func (self *HistoryBuf) DeleteLines(num_newer, count uint) {
+	if count == 0 || num_newer >= self.count {
+		return
+	}
+	count = min(count, self.count-num_newer)
+	oldest_deleted := num_newer + count - 1
+	// The last line of the pager history no longer adjoins the oldest line when it is deleted
+	if oldest_deleted+1 >= self.count && self.pagerhist != nil {
+		self.pagerhist.forget_last_line()
+	}
+	// Remove the parts of multicell chars that are cut by the deletion: those
+	// that start above the deleted lines and extend into them...
+	for x := uint(0); x < self.xnum; x++ {
+		c := self.cells_at(self.index_of(oldest_deleted))[x]
+		if c.W2.Is_multicell() != 0 && c.W2.Y() > 0 {
+			limit := min(oldest_deleted+uint(c.W2.Y())+1, self.count)
+			for lnum := oldest_deleted + 1; lnum < limit; lnum++ {
+				// stop at the first row that does not continue the char, as it may be partial or torn
+				if !self.cells_at(self.index_of(lnum))[x].continues_multicell_char(&c, c.W2.Y()-uint8(lnum-oldest_deleted)) {
+					break
+				}
+				self.clear_multicell_cell(lnum, x)
+			}
+		}
+	}
+	// ...and those that start in or above the deleted lines and extend below them
+	for below := uint(0); below < num_newer; below++ {
+		lnum := num_newer - 1 - below
+		found := false
+		for x := uint(0); x < self.xnum; x++ {
+			c := self.cells_at(self.index_of(lnum))[x]
+			if c.W2.Is_multicell() != 0 && uint(c.W2.Y()) > below {
+				found = true
+				self.clear_multicell_cell(lnum, x)
+			}
+		}
+		if !found {
+			break // a multicell char cannot skip a line
+		}
+	}
+	// Move the newer lines up, oldest first so that no source is overwritten before it is copied
+	for i := num_newer; i > 0; i-- {
+		src, dest := self.index_of(i-1), self.index_of(i-1+count)
+		copy(self.cells_at(dest), self.cells_at(src))
+		*self.attrs_at(dest) = *self.attrs_at(src)
+		self.attrs_at(dest).Set_has_dirty_text(1)
+	}
+	self.count -= count
+	// Lines older than the deleted ones keep their absolute line numbers
+	self.num_pushed -= uint64(count)
+}
+
+// The cells of the row dy rows below, if dy is positive, otherwise above, the oldest line, as for ANSIState.NeighbourRow.
+// The rows below the newest line are not known. The row above the oldest line is not remembered, so is not a line.
+func (self *HistoryBuf) neighbour_row_of_oldest_line(dy int) ([]Cell, bool) {
+	// line numbers count from the newest line, so the rows below have smaller ones
+	lnum := int(self.count) - 1 - dy
+	if lnum < 0 {
+		return nil, false
+	}
+	return self.row_cells(uint(lnum)), true
+}
+
+// The cells of the line with line number lnum, counting from the newest. The row above the oldest line is the last
+// line written to the pager history, if there is one. Otherwise there is no such line and nil is returned.
+func (self *HistoryBuf) row_cells(lnum uint) []Cell {
+	if lnum < self.count {
+		return self.Line(lnum).Cells
+	}
+	if ph := self.pagerhist; lnum == self.count && ph != nil && uint(len(ph.last_line)) == self.xnum {
+		return ph.last_line
+	}
+	return nil
 }
