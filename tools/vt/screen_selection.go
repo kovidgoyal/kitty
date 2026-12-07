@@ -205,6 +205,7 @@ func (self *Screen) StartSelection(x, y uint, in_left_half_of_cell, rectangle_se
 
 func (self *Screen) ClearSelection() { self.selections.clear() }
 
+// Whether the first selection is a rectangle, false if there are no selections
 func (self *Screen) IsRectangleSelect() bool {
 	return len(self.selections.items) > 0 && self.selections.items[0].rectangle_select
 }
@@ -261,17 +262,18 @@ func boundary_x_after(b *SelectionBoundary) uint {
 	return b.X + 1
 }
 
-func (sel *Selection) iteration_data(x_limit uint, min_y int, add_scrolled_by int) (ans iteration_data) {
+func (sel *Selection) iteration_data(x_limit uint, min_y int, add_scrolled_by int) iteration_data {
+	ans := iteration_data{}
 	start, end := &sel.start, &sel.end
 	start_y, end_y := int(start.Y)-int(sel.start_scrolled_by), int(end.Y)-int(sel.end_scrolled_by)
 	// empty selection
 	if start.X == end.X && start_y == end_y && start.In_left_half_of_cell == end.In_left_half_of_cell {
-		return
+		return iteration_data{}
 	}
 	if sel.rectangle_select {
 		// empty selection
 		if start.X == end.X && (!start.In_left_half_of_cell || end.In_left_half_of_cell) {
-			return
+			return iteration_data{}
 		}
 		ans.y = min(start_y, end_y)
 		ans.y_limit = max(start_y, end_y) + 1
@@ -309,7 +311,7 @@ func (sel *Selection) iteration_data(x_limit uint, min_y int, add_scrolled_by in
 					r := x_range{start.X, start.X + 1}
 					ans.first, ans.body, ans.last = r, r, r
 				} else {
-					return // empty selection
+					return iteration_data{} // empty selection
 				}
 			} else if start.X <= end.X {
 				// single line selection
@@ -337,7 +339,7 @@ func (sel *Selection) iteration_data(x_limit uint, min_y int, add_scrolled_by in
 	ans.y_limit += add_scrolled_by
 	ans.y = max(ans.y, min_y)
 	ans.y_limit = max(ans.y, ans.y_limit) // iteration is from y to y_limit
-	return
+	return ans
 }
 
 func (idata *iteration_data) xrange_for(y int, line Line) x_range {

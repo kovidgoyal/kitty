@@ -61,11 +61,13 @@ type Screen struct {
 	ScrollbackFillEnlargedWindow bool
 	// Report the bidi modes as permanently reset, as the force_ltr option of kitty does
 	ForceLTR bool
-	// Whether a pending update is in progress, see pause_rendering()
+	// Whether a pending update is in progress, see pause_rendering(). The host
+	// must end it when it times out.
 	RenderingPaused bool
 	bidi_rtl        bool
 	main_bidi_stash bidi_stash
-	// The size of a cell in pixels, for reporting the size of the screen
+	// The size of a cell in pixels, for reporting the size of the screen. If
+	// zero the reports give a size of zero.
 	CellWidth, CellHeight uint
 	last_visited_prompt   last_visited_prompt_state
 	// Whether any multiline chars (scale > 1) were drawn since the last reset

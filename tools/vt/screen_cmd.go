@@ -139,12 +139,14 @@ const (
 	CMD_OUTPUT_LAST_NON_EMPTY
 )
 
-// The text of the output of a command, ok is false if there is no such output.
-// reached_upper_limit is true when the output starts at the oldest line of the
-// history, in which case it may continue in the pager history.
+// The text of the output of a command, ok is false if there is no such output,
+// in which case text is empty. That is also the case when the alternate screen
+// is in use, with reached_upper_limit false. reached_upper_limit is true when
+// the output starts at the oldest line of the history, in which case it may
+// continue in the pager history.
 func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upper_limit, ok bool) {
 	if !self.IsMainLineBuf() {
-		return
+		return "", false, false
 	}
 	var oo output_offset
 	found := false
@@ -291,6 +293,8 @@ func (self *Screen) remove_multicell_fragments_cut_off_above_screen(num_lines_ab
 // ...) emit no OSC 133;C, so a search anchored on OUTPUT_START would skip them
 // and erase an older command instead. Selecting by prompt marks makes every
 // submitted command one unit, removed newest-first.
+// Returns false, changing nothing, if the alternate screen is in use or there is
+// no prompt above the live one.
 func (self *Screen) EraseLastCommand() bool {
 	if !self.IsMainLineBuf() {
 		return false

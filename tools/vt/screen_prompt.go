@@ -145,7 +145,8 @@ func (self *Screen) last_visited_prompt_viewport() (y, scrolled_by uint, ok bool
 	return uint(p.row + sb), uint(sb), true
 }
 
-// Remember the prompt at row y of the viewport as the last visited
+// Remember the prompt at row y of the viewport as the last visited. Returns
+// false, leaving it unchanged, if y is not a row of the screen.
 func (self *Screen) SetLastVisitedPrompt(y uint) bool {
 	if y >= self.lines {
 		return false

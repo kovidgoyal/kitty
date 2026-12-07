@@ -196,6 +196,8 @@ func (self *HistoryBuf) PagerHistoryAsBytes(upto_output_start bool) []byte {
 	return bytes.Clone(ans)
 }
 
+// The text of the pager history, see PagerHistoryAsBytes(), with invalid UTF-8
+// removed. Empty if there is no pager history.
 func (self *HistoryBuf) PagerHistoryAsText(upto_output_start bool) string {
 	return string(bytes.ToValidUTF8(self.PagerHistoryAsBytes(upto_output_start), nil))
 }
