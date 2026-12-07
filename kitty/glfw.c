@@ -418,9 +418,10 @@ cocoa_out_of_sequence_render(OSWindow *window) {
             request_tick_callback();
             return;
         }
-        // Recreation creates a new context, which does not inherit per-context
-        // state such as uniform buffer binding points
-        bind_shader_globals_to_current_context();
+        // Recreation creates a new context, which does not have the per-context
+        // objects and state, such as vertex arrays, framebuffers and uniform
+        // buffer binding points, of the old one
+        recreate_gpu_resources_for_os_window(window);
     }
 
     bool rendered = false;

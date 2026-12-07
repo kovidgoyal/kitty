@@ -3092,6 +3092,33 @@ create_render_target_for(gpu_render_target_t *fb, gpu_texture_t texture) {
     if (!*fb) fatal("Failed to create a GPU render target with error: %s", gpu_last_error());
 }
 
+// Frees the render targets of the OS Window, for when its GPU surface was
+// recreated, see recreate_gpu_resources_for_os_window(). Its surface must be
+// current. All of them must be freed before any new ones are created, as with
+// OpenGL a new one can have the same name as a stale one.
+void
+free_render_targets_for_os_window(OSWindow *w) {
+    // These are recreated by start_os_window_rendering() and update_pointer_map()
+    if (w->indirect_output.framebuffer_id) free_framebuffer(&w->indirect_output.framebuffer_id);
+    if (w->indirect_output.extra_fbo_id) free_framebuffer(&w->indirect_output.extra_fbo_id);
+    if (w->indirect_output.fbo_a_id) free_framebuffer(&w->indirect_output.fbo_a_id);
+    if (w->indirect_output.fbo_b_id) free_framebuffer(&w->indirect_output.fbo_b_id);
+    w->indirect_output.attached_texture_generation = 0;
+    w->indirect_output.extra_fbo_generation = 0;
+    w->indirect_output.fbo_a_generation = 0;
+    w->indirect_output.fbo_b_generation = 0;
+    if (w->pointer_map.framebuffer_id) free_framebuffer(&w->pointer_map.framebuffer_id);
+    if (w->persist_fbo_id) free_framebuffer(&w->persist_fbo_id);
+}
+
+// Creates the render targets freed by free_render_targets_for_os_window()
+// that are not created when needed
+void
+create_render_targets_for_os_window(OSWindow *w) {
+    // Keeps the contents of the persist texture, which are drawn by custom shaders
+    if (w->persist_texture_id) create_render_target_for(&w->persist_fbo_id, w->persist_texture_id);
+}
+
 static void
 start_os_window_rendering(OSWindow *os_window, Tab *tab) {
     // note that during live resize rendering is done in layers

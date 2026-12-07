@@ -663,6 +663,59 @@ free_gpu_resources_for_os_window(OSWindow *w) {
     if (w->shader_windows.texture) free_texture(&w->shader_windows.texture);
 }
 
+static void
+reload_screen_gpu_data(Screen *screen) {
+    if (screen) screen->reload_all_gpu_data = true;
+}
+
+// Recreates the GPU objects of the OS Window that belong to the context of its
+// GPU surface, must be called after the surface is recreated, see
+// surface_recreate() in gpu/api.h. The surface must be current. With OpenGL the
+// recreated surface has a new context, sharing textures and buffers with the
+// old one, but not vertex arrays and framebuffers.
+void
+recreate_gpu_resources_for_os_window(OSWindow *w) {
+    if (!w->gpu_surface) return;
+    // Free everything before creating anything, as a stale name can be the
+    // same as a new one in the new context. Deleting a stale name in the new
+    // context does nothing, unless the driver shares the object, in which case it
+    // is freed.
+    for (size_t t = 0; t < w->num_tabs; t++) {
+        Tab *tab = w->tabs + t;
+        for (size_t i = 0; i < tab->num_windows; i++) {
+            Window *window = tab->windows + i;
+            if (window->render_data.vao_idx > -1) free_vao(window->render_data.vao_idx);
+            window->render_data.vao_idx = -1;
+            if (window->window_title_render_data.vao_idx > -1) free_vao(window->window_title_render_data.vao_idx);
+            window->window_title_render_data.vao_idx = -1;
+        }
+        if (tab->border_rects.vao_idx > -1) free_vao(tab->border_rects.vao_idx);
+        tab->border_rects.vao_idx = -1;
+    }
+    if (w->tab_bar_render_data.vao_idx > -1) free_vao(w->tab_bar_render_data.vao_idx);
+    w->tab_bar_render_data.vao_idx = -1;
+    free_render_targets_for_os_window(w);
+
+    // The new objects have no data, so it must all be sent again
+    for (size_t t = 0; t < w->num_tabs; t++) {
+        Tab *tab = w->tabs + t;
+        for (size_t i = 0; i < tab->num_windows; i++) {
+            Window *window = tab->windows + i;
+            create_gpu_resources_for_window(window);
+            reload_screen_gpu_data(window->render_data.screen);
+            reload_screen_gpu_data(window->window_title_render_data.screen);
+        }
+        tab->border_rects.vao_idx = create_border_vao();
+        tab->border_rects.is_dirty = true;
+    }
+    w->tab_bar_render_data.vao_idx = create_cell_vao();
+    reload_screen_gpu_data(w->tab_bar_render_data.screen);
+    create_render_targets_for_os_window(w);
+    // Uniform buffer binding points are per context too
+    bind_shader_globals_to_current_context();
+    w->needs_render = true;
+}
+
 // Frees the GPU objects of the OS Window, must be called before its GPU surface
 // is destroyed. With OpenGL, vertex arrays and framebuffers belong to the context
 // of the surface and cannot be deleted from any other context, and without a

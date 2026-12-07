@@ -905,6 +905,9 @@ sprite_index_to_pos(unsigned idx, unsigned xnum, unsigned ynum, unsigned *x, uns
 bool initialize_gpu(void);
 void free_vao(ssize_t vao_idx);
 void free_layers_render_texture(void);
+void free_render_targets_for_os_window(OSWindow *w);
+void create_render_targets_for_os_window(OSWindow *w);
+void recreate_gpu_resources_for_os_window(OSWindow *w);
 void free_pointer_map_texture(void);
 void cleanup_shader_resources_on_terminate(void);
 bool remove_os_window(id_type os_window_id);
