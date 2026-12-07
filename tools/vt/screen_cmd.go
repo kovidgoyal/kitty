@@ -194,15 +194,24 @@ func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upp
 			y--
 		}
 	}
-	if !found {
-		return "", oo.reached_upper_limit, false
-	}
 	// The caller then puts the scrollback pager history before the output
 	after_pagerhist := oo.reached_upper_limit && self.historybuf.pagerhist != nil
+	if !found {
+		if !after_pagerhist {
+			return "", oo.reached_upper_limit, false
+		}
+		// With no output found below the pager history, no line is written, only the close of the hyperlink left
+		// open at its end, as the output is then all in the pager history
+		oo.num_lines = 0
+	}
 	var sb strings.Builder
 	need_newline := false
 	var row int
 	ansi := ANSIState{Hyperlinks: self.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) { return self.range_row_cells(oo.start + row + dy) }}
+	if as_ansi && after_pagerhist {
+		// The output continues or closes the hyperlink left open at the end of the pager history
+		ansi.active_hyperlink_id = self.historybuf.pagerhist.active_hyperlink_id
+	}
 	for y := range int(oo.num_lines) {
 		row = y
 		if need_newline {
@@ -245,7 +254,7 @@ func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upp
 	if ansi.active_hyperlink_id != 0 {
 		sb.WriteString("\x1b]8;;\x1b\\")
 	}
-	return sb.String(), oo.reached_upper_limit, true
+	return sb.String(), oo.reached_upper_limit, found
 }
 
 func (self *Screen) delete_lines_impl(start, count, top, bottom uint) {

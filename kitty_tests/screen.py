@@ -894,6 +894,29 @@ class TestScreen(BaseTest):
         parse_bytes(screen, b'\x1b]8;id=a\xffb;http://x/\xffa\xe4\xb8b\xe4\xb8\x1b\\X\x1b]8;;\x1b\\')
         self.assertIn('\x1b]8;id=a\ufffdb;http://x/\ufffda\ufffdb\ufffd\x1b\\X' + closing, as_text(screen, as_ansi=True))
 
+    def test_pager_history_hyperlink_export(self):
+        # The text after the scrollback pager history continues or closes the hyperlink left open at its end, the rest of
+        # this test is in screen_tests.json
+        from kitty.window import as_text, cmd_output
+
+        closing = '\x1b]8;;\x1b\\'
+        # The hyperlink ends with the last line of the pager history, or continues on the oldest line of the history
+        for linked, after, pagerhist_end, expected_ids in (
+            ('LINK', 'b\r\nc\r\nd\r\ne', 'LINK\r\n', [1, 0, 0, 0, 0]),
+            ('LINKxy', 'b\r\nc\r\nd', 'LINK\r', [1, 1, 0, 0, 0]),
+        ):
+            s = self.create_screen(cols=4, lines=2, scrollback=1)
+            parse_bytes(s, f'\x1b]133;A\x07$ p\r\n\x1b]133;C\x07\x1b]8;;http://A\x1b\\{linked}{closing}\r\n{after}'.encode())
+            self.assertTrue(s.historybuf.pagerhist_as_text().endswith(pagerhist_end))
+            for output, first_row in ((as_text(s, as_ansi=True, add_history=True), 1), (cmd_output(s, as_ansi=True), 0)):
+                with self.subTest(linked=linked, first_row=first_row):
+                    self.ae(output.count(closing), 1)
+                    replay = self.create_screen(cols=4, lines=8)
+                    parse_bytes(replay, output.replace('\n', '\r\n').encode())
+                    rows = range(first_row, first_row + len(expected_ids))
+                    self.ae([replay.line(y).hyperlink_ids()[0] for y in rows], expected_ids)
+            self.assertNotIn('\x1b', as_text(s, add_history=True))
+
     def test_wrapping_serialization(self):
         from kitty.window import as_text
 

@@ -1381,6 +1381,7 @@ as_text_generic(
     ANSIBuf *ansibuf,
     bool add_trailing_newline,
     ansi_bidi_above_func *bidi_above,
+    hyperlink_id_type hyperlink_above,
     bool continues_previous) {
 #define APPEND(x)                                                           \
     {                                                                       \
@@ -1401,7 +1402,8 @@ as_text_generic(
     }
     PyObject *callback;
     // continues_previous: the output is appended to that of the lines above, so a bidi paragraph it opened stays open, see
-    // ansi_bidi_continue(). continued_by_next: the output of the lines below is appended to it, so a paragraph they continue is
+    // ansi_bidi_continue(). hyperlink_above: the hyperlink left open by the output of the lines above, which the output then
+    // continues or closes. continued_by_next: the output of the lines below is appended to it, so a paragraph they continue is
     // left open.
     int as_ansi = 0, insert_wrap_markers = 0, continues_previous_arg = 0, continued_by_next = 0;
     if (!PyArg_ParseTuple(args, "O|pppp", &callback, &as_ansi, &insert_wrap_markers, &continues_previous_arg, &continued_by_next)) return NULL;
@@ -1412,7 +1414,7 @@ as_text_generic(
     if (nl == NULL || cr == NULL || sgr_reset == NULL) return NULL;
     GenericNeighbourRows neighbours = {.container = container, .row_cells = row_cells};
     ANSILineState s = {.output_buf = ansibuf, .neighbour_row = generic_neighbour_row, .neighbour_row_ctx = &neighbours};
-    ansibuf->active_hyperlink_id = 0;
+    ansibuf->active_hyperlink_id = as_ansi && (continues_previous || continues_previous_arg) ? hyperlink_above : 0;
     // before any line is got, as the lines may be views that reading the lines above changes
     if (as_ansi && bidi_above && lines) ansi_bidi_continue(&s, bidi_above(container), continues_previous || continues_previous_arg);
     bool need_newline = false, last_continued = false;

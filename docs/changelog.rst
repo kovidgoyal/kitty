@@ -430,7 +430,8 @@ Detailed list of changes
   for many languages
 
 - Fix text following a hyperlink at the end of a line being shown as part of
-  that link, or of a different link, when viewing the scrollback in a pager
+  that link, or of a different link, when viewing the scrollback in a pager or
+  getting it, or the output of a command, as ANSI text
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

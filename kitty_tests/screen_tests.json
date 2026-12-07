@@ -621,7 +621,12 @@
       {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]8;;http://A\u001b\\aaaa\r\n\u001b[m\u001b]8;;\u001b\\b\r\n"},
       {"comment": "and is continued by the next line when the garbage collection renumbers it", "screen": {"cols": 4, "lines": 2, "scrollback": 1}, "input": "\\x1b]8;;http://X\\x1b\\\\x\\x1b]8;;\\x1b\\\\\\r\\n\\x1b]8;;http://A\\x1b\\\\aaaaaa\\x1b]8;;\\x1b\\\\\\r\\nc\\r\\nd\\r\\n"},
       {"ops": [["garbage_collect_hyperlink_pool"], ["hyperlinks_as_set"]], "result": [[":http://A", 1]], "input": "e\\r\\n"},
-      {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]8;;http://X\u001b\\x\u001b]8;;\u001b\\\r\n\u001b[m\u001b]8;;http://A\u001b\\aaaa\r\u001b[maa\u001b]8;;\u001b\\\r\n"}
+      {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]8;;http://X\u001b\\x\u001b]8;;\u001b\\\r\n\u001b[m\u001b]8;;http://A\u001b\\aaaa\r\u001b[maa\u001b]8;;\u001b\\\r\n"},
+      {"comment": "The output of a command that starts in the pager history closes the hyperlink left open at its end, as the lines after it have none", "screen": {"cols": 4, "lines": 2, "scrollback": 1}, "input": "\\x1b]133;A\\a$ p\\r\\n\\x1b]133;C\\a\\x1b]8;;http://A\\x1b\\\\LINK\\x1b]8;;\\x1b\\\\\\r\\nb\\r\\nc\\r\\nd\\r\\ne"},
+      {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]133;A\u001b\\$ p\r\n\u001b[m\u001b]133;C\u001b\\\u001b]8;;http://A\u001b\\LINK\r\n", "cmd_output": {"0": "b\nc\nd\ne"}, "cmd_output_ansi": {"0": "\u001b[m\u001b]8;;\u001b\\b\n\u001b[mc\n\u001b[md\n\u001b[me"}},
+      {"comment": "and when no output is found below the pager history, as the output is all in it", "ops": [["set_last_visited_prompt", 1]], "result": true, "cmd_output": {"2": ""}, "cmd_output_ansi": {"2": "\u001b]8;;\u001b\\"}},
+      {"comment": "and continues it, without opening it again, when the hyperlink continues on the oldest line", "screen": {"cols": 4, "lines": 2, "scrollback": 1}, "input": "\\x1b]133;A\\a$ p\\r\\n\\x1b]133;C\\a\\x1b]8;;http://A\\x1b\\\\LINKxy\\x1b]8;;\\x1b\\\\\\r\\nb\\r\\nc\\r\\nd"},
+      {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]133;A\u001b\\$ p\r\n\u001b[m\u001b]133;C\u001b\\\u001b]8;;http://A\u001b\\LINK\r", "cmd_output_ansi": {"0": "\u001b[mxy\u001b]8;;\u001b\\\n\u001b[mb\n\u001b[mc\n\u001b[md"}}
     ]},
     {"name": "visibility_reports", "steps": [
       {"input": "\\x1b[?2033$p", "written": "\\x1b[?2033;2$y", "clear_callbacks": true},

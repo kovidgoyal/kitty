@@ -891,7 +891,8 @@ as_text_history_buf(HistoryBuf *self, PyObject *args, ANSIBuf *output) {
     GetLineWrapper glw = {.self = self};
     glw.line.xnum = self->xnum;
     glw.line.text_cache = self->text_cache;
-    PyObject *ans = as_text_generic(args, &glw, get_line_wrapper, history_row_cells, self->count, output, true, pagerhist_bidi_above, false);
+    PyObject *ans = as_text_generic(
+        args, &glw, get_line_wrapper, history_row_cells, self->count, output, true, pagerhist_bidi_above, historybuf_pagerhist_hyperlink_open(self), false);
     return ans;
 }
 

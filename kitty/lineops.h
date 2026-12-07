@@ -227,5 +227,6 @@ PyObject *as_text_generic(
     ANSIBuf *ansibuf,
     bool add_trailing_newline,
     ansi_bidi_above_func *bidi_above,
+    hyperlink_id_type hyperlink_above,
     bool continues_previous);
 bool colors_for_cell(Line *self, const ColorProfile *cp, index_type *x, color_type *fg, color_type *bg, bool *reversed);

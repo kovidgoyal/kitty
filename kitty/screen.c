@@ -9027,22 +9027,32 @@ range_bidi_above(void *x) {
 
 static PyObject *
 as_text(Screen *self, PyObject *args) {
-    return as_text_generic(args, self, get_visual_line, visual_row_cells, self->lines, &self->as_ansi_buf, false, visual_bidi_above, false);
+    return as_text_generic(args, self, get_visual_line, visual_row_cells, self->lines, &self->as_ansi_buf, false, visual_bidi_above, 0, false);
 }
 
 static PyObject *
 as_text_non_visual(Screen *self, PyObject *args) {
-    return as_text_generic(args, self, get_range_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, false);
+    return as_text_generic(args, self, get_range_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, 0, false);
 }
 
 static PyObject *
 as_text_for_history_buf(Screen *self, PyObject *args) {
-    return as_text_generic(args, self, get_history_line, history_row_cells, self->historybuf->count, &self->as_ansi_buf, true, pagerhist_bidi_above, false);
+    return as_text_generic(
+        args,
+        self,
+        get_history_line,
+        history_row_cells,
+        self->historybuf->count,
+        &self->as_ansi_buf,
+        true,
+        pagerhist_bidi_above,
+        historybuf_pagerhist_hyperlink_open(self->historybuf),
+        false);
 }
 
 static PyObject *
 as_text_generic_wrapper(Screen *self, PyObject *args, get_line_func get_line) {
-    return as_text_generic(args, self, get_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, false);
+    return as_text_generic(args, self, get_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, 0, false);
 }
 
 static PyObject *
@@ -9344,11 +9354,22 @@ cmd_output(Screen *self, PyObject *args) {
     }
     // The caller then puts the scrollback pager history before the output
     const bool after_pagerhist = oo.reached_upper_limit && self->linebuf == self->main_linebuf && OPT(scrollback_pager_history_size) > 0;
-    if (found) {
+    if (found || after_pagerhist) {
+        // With no output found below the pager history, no line is written, only the close of the hyperlink left open at
+        // its end, as the output is then all in the pager history
         RAII_PyObject(
             ret,
             as_text_generic(
-                as_text_args, &oo, get_line_from_offset, offset_row_cells, oo.num_lines, &self->as_ansi_buf, false, offset_bidi_above, after_pagerhist));
+                as_text_args,
+                &oo,
+                get_line_from_offset,
+                offset_row_cells,
+                found ? oo.num_lines : 0,
+                &self->as_ansi_buf,
+                false,
+                offset_bidi_above,
+                historybuf_pagerhist_hyperlink_open(self->historybuf),
+                after_pagerhist));
         if (!ret) return NULL;
     }
     if (after_pagerhist) Py_RETURN_TRUE;
