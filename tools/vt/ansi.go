@@ -371,10 +371,12 @@ func (self *ANSIState) continued_line_limit(line Line, skip_multiline_non_zero_l
 	// When the cells before them are not written, as they continue a
 	// multiline char written with the rows above, a terminal writing the text
 	// is before those cells, so the blank cells are written to move past them
-	if last := &line.Cells[xlimit-1]; xlimit > 0 && skip_multiline_non_zero_lines && last.W2.Is_multicell() != 0 && last.W2.Y() != 0 {
-		start, limit := multicell_char_columns(line.Cells, xlimit-1)
-		if self.rows_continuing_multicell_char(line, start, limit, -1, 1) != 0 {
-			return xnum
+	if xlimit > 0 && skip_multiline_non_zero_lines {
+		if last := &line.Cells[xlimit-1]; last.W2.Is_multicell() != 0 && last.W2.Y() != 0 {
+			start, limit := multicell_char_columns(line.Cells, xlimit-1)
+			if self.rows_continuing_multicell_char(line, start, limit, -1, 1) != 0 {
+				return xnum
+			}
 		}
 	}
 	below, known := self.neighbour_row(1)

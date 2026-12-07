@@ -3,6 +3,7 @@
 package vt
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
@@ -115,6 +116,10 @@ func (self *HistoryBuf) SetLineHasImagePlaceholders(lnum uint, val bool) {
 func (self *HistoryBuf) IsLineContinued(lnum uint) bool {
 	pos := self.index_of(lnum)
 	if pos == self.start_of_data {
+		// the line continues the last one in the pager history if that does not end with a newline
+		if ph := self.pagerhist; ph != nil && ph.len() > 0 {
+			return !bytes.HasSuffix(ph.bytes(), []byte("\n"))
+		}
 		return false
 	}
 	return self.cells_at((pos + self.ynum - 1) % self.ynum)[self.xnum-1].W1.Next_char_was_wrapped() != 0

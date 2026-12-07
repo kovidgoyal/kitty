@@ -27,8 +27,9 @@ func (self *Screen) ReportSize(which uint, modifier uint) {
 
 // ESC # 8, DECALN
 func (self *Screen) Align() {
-	self.CursorPosition(1, 1)
 	self.margin_top, self.margin_bottom = 0, self.lines-1
+	self.CursorPosition(1, 1)
+	self.linebuf.Clear()
 	for y := uint(0); y < self.lines; y++ {
 		self.linebuf.Line(y).ClearText(0, self.columns, 'E')
 		self.linebuf.MarkLineDirty(y)

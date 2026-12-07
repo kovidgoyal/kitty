@@ -60,10 +60,10 @@ func (c DynamicColor) as_multi_cursor_param() string {
 // the positions of the extra cursors and 101 their colors.
 func (self *Screen) MultiCursor(queried_shape int32, params []int32) {
 	if len(params) == 0 {
-		switch queried_shape {
-		case 0:
+		switch {
+		case params == nil:
 			self.write_csi(">1;2;3;29;30;40;100;101 q")
-		case 100:
+		case queried_shape == 100:
 			var sb strings.Builder
 			sb.WriteString(">100;")
 			for _, c := range self.extra_cursors.locations {
@@ -77,7 +77,7 @@ func (self *Screen) MultiCursor(queried_shape int32, params []int32) {
 			}
 			ans := strings.TrimSuffix(sb.String(), ";")
 			self.write_csi(ans + " q")
-		case 101:
+		case queried_shape == 101:
 			self.write_csi(">101;30:" + self.extra_cursors.color.text.as_multi_cursor_param() + ";40:" +
 				self.extra_cursors.color.cursor.as_multi_cursor_param() + " q")
 		}

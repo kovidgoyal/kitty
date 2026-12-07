@@ -64,6 +64,7 @@ type Screen struct {
 	// Whether a pending update is in progress, see pause_rendering()
 	RenderingPaused bool
 	bidi_rtl        bool
+	main_bidi_stash bidi_stash
 	// The size of a cell in pixels, for reporting the size of the screen
 	CellWidth, CellHeight uint
 	last_visited_prompt   last_visited_prompt_state
@@ -399,12 +400,16 @@ func (self *Screen) toggle_screen_buffer(save_cursor, clear_alt_screen bool) {
 		if save_cursor {
 			self.SaveCursor()
 		}
+		// the bidi modes are not used on the alternate screen
+		self.main_bidi_stash = bidi_stash{self.Modes.BDSM, self.Modes.BIDI_AUTODETECT, self.bidi_rtl}
+		self.Modes.BDSM, self.Modes.BIDI_AUTODETECT, self.bidi_rtl = false, false, false
 		self.linebuf = self.alt_linebuf
 		self.tabstops = self.alt_tabstops
 		self.key_encoding_flags = &self.alt_key_encoding_flags
 		self.CursorPosition(1, 1)
 		self.Cursor = Cursor{}
 	} else {
+		self.Modes.BDSM, self.Modes.BIDI_AUTODETECT, self.bidi_rtl = self.main_bidi_stash.bdsm, self.main_bidi_stash.autodetect, self.main_bidi_stash.rtl
 		self.linebuf = self.main_linebuf
 		self.tabstops = self.main_tabstops
 		self.key_encoding_flags = &self.main_key_encoding_flags
@@ -462,3 +467,6 @@ func (self *Screen) map_char(ch rune) rune {
 func (self *Screen) cursor_style_idx() uint32 {
 	return self.Cursor.style_idx_in(self.text_cache.Styles)
 }
+
+// The bidi state of the main screen while the alternate screen is shown
+type bidi_stash struct{ bdsm, autodetect, rtl bool }
