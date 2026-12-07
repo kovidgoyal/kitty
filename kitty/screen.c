@@ -880,6 +880,8 @@ has_multicell_in_range(const CPUCell *cells, index_type x_start, index_type x_li
 
 static void
 nuke_multicell_char_intersecting_with(Screen *self, index_type x_start, index_type x_limit, index_type y_start, index_type y_limit, bool replace_with_spaces) {
+    // The cursor can be past the last column, with a wrap pending, and the cells after the line are those of another line
+    x_limit = MIN(x_limit, self->columns);
     for (index_type y = y_start; y < y_limit; y++) {
         CPUCell *cp;
         linebuf_init_cells(self->linebuf, y, &cp, NULL);
