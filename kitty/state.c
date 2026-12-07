@@ -577,7 +577,8 @@ attach_window(id_type os_window_id, id_type tab_id, id_type id) {
 static void
 destroy_tab(Tab *tab) {
     for (size_t i = tab->num_windows; i > 0; i--) remove_window_inner(tab, tab->windows[i - 1].id);
-    free_vao(tab->border_rects.vao_idx);
+    if (tab->border_rects.vao_idx > -1) free_vao(tab->border_rects.vao_idx);
+    tab->border_rects.vao_idx = -1;
     free(tab->border_rects.rect_buf);
     tab->border_rects.rect_buf = NULL;
     free(tab->windows);
@@ -608,16 +609,28 @@ remove_tab(id_type os_window_id, id_type id) {
 }
 
 static void
-destroy_os_window_item(OSWindow *w) {
-    for (size_t t = w->num_tabs; t > 0; t--) {
-        Tab *tab = w->tabs + t - 1;
-        remove_tab_inner(w, tab->id);
+reset_layers_render_texture(void) {
+    free_layers_render_texture();
+    global_state.layers_render_texture.width = 0;
+    global_state.layers_render_texture.height = 0;
+}
+
+// Idempotent, safe to call again once the GPU objects have been freed
+static void
+free_gpu_resources_for_os_window(OSWindow *w) {
+    for (size_t t = 0; t < w->num_tabs; t++) {
+        Tab *tab = w->tabs + t;
+        for (size_t i = 0; i < tab->num_windows; i++) {
+            // Window logos are not freed here as their textures are shared by all
+            // contexts and the window can still be moved to another OS Window
+            release_gpu_resources_for_window(tab->windows + i);
+        }
+        if (tab->border_rects.vao_idx > -1) free_vao(tab->border_rects.vao_idx);
+        tab->border_rects.vao_idx = -1;
     }
-    Py_CLEAR(w->window_title);
     Py_CLEAR(w->tab_bar_render_data.screen);
-    free_vao(w->tab_bar_render_data.vao_idx);
-    free(w->tabs);
-    w->tabs = NULL;
+    if (w->tab_bar_render_data.vao_idx > -1) free_vao(w->tab_bar_render_data.vao_idx);
+    w->tab_bar_render_data.vao_idx = -1;
     free_bgimage(&w->background_image.override, true);
     zero_at_ptr(&w->background_image);
     if (w->indirect_output.framebuffer_id) free_framebuffer(&w->indirect_output.framebuffer_id);
@@ -626,9 +639,40 @@ destroy_os_window_item(OSWindow *w) {
     if (w->indirect_output.fbo_b_id) free_framebuffer(&w->indirect_output.fbo_b_id);
     if (w->persist_texture_id) free_texture(&w->persist_texture_id);
     if (w->persist_fbo_id) free_framebuffer(&w->persist_fbo_id);
+    if (w->shader_windows.texture) free_texture(&w->shader_windows.texture);
+}
+
+// Frees the GPU objects of the OS Window, must be called before its GPU surface
+// is destroyed. With OpenGL, vertex arrays and framebuffers belong to the context
+// of the surface and cannot be deleted from any other context, and without a
+// current context nothing is deleted at all.
+void
+release_gpu_resources_for_os_window(OSWindow *w) {
+    if (!w->gpu_surface) return;
+    make_os_window_context_current(w);
+    free_gpu_resources_for_os_window(w);
+    bool is_last = true;
+    for (size_t i = 0; i < global_state.num_os_windows && is_last; i++) {
+        const OSWindow *q = global_state.os_windows + i;
+        if (q != w && q->gpu_surface) is_last = false;
+    }
+    // The layers render texture is shared by all OS Windows
+    if (is_last) reset_layers_render_texture();
+}
+
+static void
+destroy_os_window_item(OSWindow *w) {
+    for (size_t t = w->num_tabs; t > 0; t--) {
+        Tab *tab = w->tabs + t - 1;
+        remove_tab_inner(w, tab->id);
+    }
+    Py_CLEAR(w->window_title);
+    // Normally a no-op as the GPU objects were freed by destroy_os_window()
+    free_gpu_resources_for_os_window(w);
+    free(w->tabs);
+    w->tabs = NULL;
     free(w->pointer_map.data);
     zero_at_ptr(&w->pointer_map);
-    if (w->shader_windows.texture) free_texture(&w->shader_windows.texture);
     free(w->shader_windows.uploaded);
     zero_at_ptr(&w->shader_windows);
 }
@@ -645,18 +689,8 @@ remove_os_window(id_type os_window_id) {
         REMOVER(global_state.os_windows, os_window_id, global_state.num_os_windows, destroy_os_window_item, global_state.capacity);
         END_WITH_OS_WINDOW_REFS
         update_os_window_references();
-        if (global_state.num_os_windows == 0) {
-            if (global_state.layers_render_texture.texture_id) free_texture(&global_state.layers_render_texture.texture_id);
-            if (global_state.layers_render_texture.framebuffer_id) free_framebuffer(&global_state.layers_render_texture.framebuffer_id);
-            if (global_state.layers_render_texture.extra_texture_id) free_texture(&global_state.layers_render_texture.extra_texture_id);
-            if (global_state.layers_render_texture.extra_texture_setup_fbo_id) free_framebuffer(&global_state.layers_render_texture.extra_texture_setup_fbo_id);
-            if (global_state.layers_render_texture.texture_a_id) free_texture(&global_state.layers_render_texture.texture_a_id);
-            if (global_state.layers_render_texture.texture_a_fbo_id) free_framebuffer(&global_state.layers_render_texture.texture_a_fbo_id);
-            if (global_state.layers_render_texture.texture_b_id) free_texture(&global_state.layers_render_texture.texture_b_id);
-            if (global_state.layers_render_texture.texture_b_fbo_id) free_framebuffer(&global_state.layers_render_texture.texture_b_fbo_id);
-            global_state.layers_render_texture.width = 0;
-            global_state.layers_render_texture.height = 0;
-        }
+        // Normally a no-op as it was freed by destroy_os_window() of the last OS Window
+        if (global_state.num_os_windows == 0) reset_layers_render_texture();
     }
     return found;
 }

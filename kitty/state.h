@@ -900,8 +900,10 @@ sprite_index_to_pos(unsigned idx, unsigned xnum, unsigned ynum, unsigned *x, uns
 // Initialize the GPU driver, returns false on failure, with the error available from gpu_last_error()
 bool initialize_gpu(void);
 void free_vao(ssize_t vao_idx);
+void free_layers_render_texture(void);
 void cleanup_shader_resources_on_terminate(void);
 bool remove_os_window(id_type os_window_id);
+void release_gpu_resources_for_os_window(OSWindow *w);
 gpu_surface_t make_os_window_context_current(OSWindow *w);
 void set_os_window_size(OSWindow *os_window, int x, int y);
 void get_os_window_size(OSWindow *os_window, int *w, int *h, int *fw, int *fh);

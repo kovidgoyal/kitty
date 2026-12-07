@@ -245,6 +245,9 @@ Detailed list of changes
   driver fails to map a GPU buffer, for example when it is out of memory
   (:iss:`10976`)
 
+- OpenGL: Fix the GPU memory of a closed OS window not being freed until kitty
+  exits
+
 - Fix various text rendering issues: pointed Hebrew and Arabic lam-alef
   ligatures being grouped with the wrong cells (:iss:`10891`), combining chars
   at the start of a soft wrapped line not being drawn (:iss:`10929`), the
