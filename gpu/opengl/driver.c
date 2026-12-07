@@ -1082,9 +1082,12 @@ set_params(void *driver, gpu_pipeline_t pipeline, uint32_t block, const void *da
 
 // Vertex layouts {{{
 static gpu_vertex_layout_t
-vertex_layout_create(void *driver UNUSED) {
+vertex_layout_create(void *driver) {
+    Driver *d = driver;
     GLuint vao_id = 0;
     glGenVertexArrays(1, &vao_id);
+    // Vertex arrays belong to the current context, so there must be one
+    if (!vao_id) set_error(d, "Failed to create a vertex array%s", d->current_surface ? "" : ", no surface is current");
     return vao_id;
 }
 
