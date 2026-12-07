@@ -413,11 +413,9 @@ static struct {
     unsigned generation; // incremented every time the end pipeline changes
 } custom_shaders;
 
-// Shared by all OS Windows, each renders into it with a render target of its own,
-// see OSWindow.pointer_map
-static struct {
-    gpu_texture_t texture_id;
-} pointer_map_target;
+// The texture the pointer map is computed in, shared by all OS Windows, each of
+// which renders into it with a render target of its own, see OSWindow.pointer_map
+static gpu_texture_t pointer_map_texture = GPU_NULL_HANDLE;
 
 static void
 write_uint_array_to_ubo(void *dest, const uint32_t *src, size_t count, const ArrayInformation *ai) {
@@ -3288,8 +3286,8 @@ update_pointer_map(OSWindow *os_window, int32_t group_loc) {
     // No pointer_map() applies, such as when content moving groups are toggled off, so pointer events are not moved
     if (!groups) return;
     if (!os_window->pointer_map.data && !(os_window->pointer_map.data = malloc(sizeof(float) * 2 * POINTER_MAP_SIZE * POINTER_MAP_SIZE))) return;
-    if (!pointer_map_target.texture_id) setup_shared_render_texture(POINTER_MAP_SIZE, POINTER_MAP_SIZE, &pointer_map_target.texture_id);
-    if (!os_window->pointer_map.framebuffer_id) create_render_target_for(&os_window->pointer_map.framebuffer_id, pointer_map_target.texture_id);
+    if (!pointer_map_texture) setup_shared_render_texture(POINTER_MAP_SIZE, POINTER_MAP_SIZE, &pointer_map_texture);
+    if (!os_window->pointer_map.framebuffer_id) create_render_target_for(&os_window->pointer_map.framebuffer_id, pointer_map_texture);
     // The pointer map does not sample any textures, but every sampler must be bound to a valid one
     static const char *const names[] = {"backbuffer", "a", "b", "persist"};
     for (size_t i = 0; i < arraysz(names); i++) {
@@ -3325,9 +3323,9 @@ update_pointer_map(OSWindow *os_window, int32_t group_loc) {
     os_window->pointer_map.groups = groups;
 }
 
-static void
-free_pointer_map_target(void) {
-    if (pointer_map_target.texture_id) free_texture(&pointer_map_target.texture_id);
+void
+free_pointer_map_texture(void) {
+    if (pointer_map_texture) free_texture(&pointer_map_texture);
 }
 
 // The visible windows texture for custom shaders {{{
@@ -4485,7 +4483,7 @@ free_layers_render_texture(void) {
 
 void
 cleanup_shader_resources_on_terminate(void) {
-    free_pointer_map_target();
+    free_pointer_map_texture();
     if (shader_globals_vao_idx != -1) {
         remove_vao(shader_globals_vao_idx);
         shader_globals_vao_idx = -1;

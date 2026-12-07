@@ -625,8 +625,11 @@ remove_tab(id_type os_window_id, id_type id) {
     END_WITH_OS_WINDOW
 }
 
+// With OpenGL, the textures shared by all OS Windows die with the last context
+// on some platforms, so they are freed with the last OS Window
 static void
-reset_layers_render_texture(void) {
+free_shared_render_textures(void) {
+    free_pointer_map_texture();
     free_layers_render_texture();
     global_state.layers_render_texture.width = 0;
     global_state.layers_render_texture.height = 0;
@@ -674,8 +677,7 @@ release_gpu_resources_for_os_window(OSWindow *w) {
         const OSWindow *q = global_state.os_windows + i;
         if (q != w && q->gpu_surface) is_last = false;
     }
-    // The layers render texture is shared by all OS Windows
-    if (is_last) reset_layers_render_texture();
+    if (is_last) free_shared_render_textures();
 }
 
 static void
@@ -707,8 +709,8 @@ remove_os_window(id_type os_window_id) {
         REMOVER(global_state.os_windows, os_window_id, global_state.num_os_windows, destroy_os_window_item, global_state.capacity);
         END_WITH_OS_WINDOW_REFS
         update_os_window_references();
-        // Normally a no-op as it was freed by destroy_os_window() of the last OS Window
-        if (global_state.num_os_windows == 0) reset_layers_render_texture();
+        // Normally a no-op as they were freed by destroy_os_window() of the last OS Window
+        if (global_state.num_os_windows == 0) free_shared_render_textures();
     }
     return found;
 }
