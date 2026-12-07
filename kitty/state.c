@@ -656,6 +656,7 @@ free_gpu_resources_for_os_window(OSWindow *w) {
     if (w->indirect_output.fbo_b_id) free_framebuffer(&w->indirect_output.fbo_b_id);
     if (w->persist_texture_id) free_texture(&w->persist_texture_id);
     if (w->persist_fbo_id) free_framebuffer(&w->persist_fbo_id);
+    if (w->pointer_map.framebuffer_id) free_framebuffer(&w->pointer_map.framebuffer_id);
     if (w->shader_windows.texture) free_texture(&w->shader_windows.texture);
 }
 

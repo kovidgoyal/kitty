@@ -766,6 +766,8 @@ typedef struct OSWindow {
         // Bitmask of the groups whose pointer_map() functions data was computed
         // from, zero when there are none and so pointer events are not moved
         uint32_t groups;
+        // Renders into the texture shared by all OS Windows the pointer map is computed in
+        gpu_render_target_t framebuffer_id;
     } pointer_map;
 } OSWindow;
 
@@ -861,17 +863,17 @@ typedef struct GlobalState {
         bool drag_started;
         double x, y;
     } window_being_dragged;
+    // Textures shared by all OS Windows, each of which renders into them with
+    // render targets of its own, see OSWindow.indirect_output. With OpenGL,
+    // render targets belong to the context they were created in, so they must
+    // never be global.
     struct {
         gpu_texture_t texture_id;
-        gpu_render_target_t framebuffer_id;
         uint32_t texture_generation;
         int width, height;
         gpu_texture_t extra_texture_id;
-        gpu_render_target_t extra_texture_setup_fbo_id;
         gpu_texture_t texture_a_id;
-        gpu_render_target_t texture_a_fbo_id;
         gpu_texture_t texture_b_id;
-        gpu_render_target_t texture_b_fbo_id;
     } layers_render_texture;
 } GlobalState;
 
