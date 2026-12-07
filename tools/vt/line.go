@@ -259,6 +259,12 @@ func (self Line) ApplyCursor(cursor *Cursor, at, num uint, clear_char bool) erro
 	if !self.styles_are_valid() {
 		return ErrStaleStyles
 	}
+	self.apply_cursor(cursor, at, num, clear_char)
+	return nil
+}
+
+// ApplyCursor() for a line whose styles are known to be valid, such as a view of a buffer
+func (self Line) apply_cursor(cursor *Cursor, at, num uint, clear_char bool) {
 	at = min(at, uint(len(self.Cells)))
 	num = min(num, uint(len(self.Cells))-at)
 	style_idx := cursor.style_idx_in(self.text_cache.Styles)
@@ -274,7 +280,6 @@ func (self Line) ApplyCursor(cursor *Cursor, at, num uint, clear_char bool) erro
 			cells[i].W2.Set_style_idx(style_idx)
 		}
 	}
-	return nil
 }
 
 // Set the char at x, with the style of the cursor if there is one, otherwise

@@ -15,7 +15,7 @@ func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 	self.linebuf.Index(top, bottom)
 	if add_to_history {
 		// the line that was at top is now at bottom
-		self.historybuf.Push(self.linebuf.Line(bottom))
+		self.historybuf.push(self.linebuf.Line(bottom))
 		// Keep a scrolled back viewport anchored on the same content
 		if self.scrolled_by > 0 && self.scrolled_by < self.historybuf.Count() {
 			self.scrolled_by++
@@ -164,7 +164,7 @@ func (self *Screen) EraseInLine(how uint, private bool) {
 		if private {
 			line.ClearText(s, n, 0)
 		} else {
-			line.ApplyCursor(&self.Cursor, s, n, true)
+			line.apply_cursor(&self.Cursor, s, n, true)
 		}
 		self.IsDirty = true
 		self.clear_intersecting_selections(self.Cursor.Y)
@@ -329,7 +329,7 @@ func (self *Screen) InsertCharacters(count uint) {
 		return
 	}
 	self.insert_characters_at(x, num, self.Cursor.Y, false)
-	self.linebuf.Line(self.Cursor.Y).ApplyCursor(&self.Cursor, x, num, true)
+	self.linebuf.Line(self.Cursor.Y).apply_cursor(&self.Cursor, x, num, true)
 	self.linebuf.MarkLineDirty(self.Cursor.Y)
 	self.clear_intersecting_selections(self.Cursor.Y)
 	self.IsDirty = true
@@ -353,7 +353,7 @@ func (self *Screen) DeleteCharacters(count uint) {
 		cells[i] = cells[i+num]
 	}
 	self.nuke_incomplete_single_line_multicell_chars_in_range(x, self.columns, y, false)
-	self.linebuf.Line(y).ApplyCursor(&self.Cursor, self.columns-num, num, true)
+	self.linebuf.Line(y).apply_cursor(&self.Cursor, self.columns-num, num, true)
 	self.linebuf.MarkLineDirty(y)
 	self.clear_intersecting_selections(self.Cursor.Y)
 	self.IsDirty = true
@@ -366,7 +366,7 @@ func (self *Screen) EraseCharacters(count uint) {
 	x := self.Cursor.X
 	num := min(self.columns-x, count)
 	self.nuke_multicell_chars_intersecting_with(x, x+num, self.Cursor.Y, false)
-	self.linebuf.Line(self.Cursor.Y).ApplyCursor(&self.Cursor, x, num, true)
+	self.linebuf.Line(self.Cursor.Y).apply_cursor(&self.Cursor, x, num, true)
 	self.linebuf.MarkLineDirty(self.Cursor.Y)
 	self.clear_intersecting_selections(self.Cursor.Y)
 	self.IsDirty = true

@@ -153,6 +153,12 @@ func (self *HistoryBuf) Push(line Line) error {
 	if !line.styles_are_valid() {
 		return ErrStaleStyles
 	}
+	self.push(line)
+	return nil
+}
+
+// Push a line whose styles are known to be valid, such as a view of a buffer
+func (self *HistoryBuf) push(line Line) {
 	pos := (self.start_of_data + self.count) % self.ynum
 	self.num_pushed++
 	if self.count == self.ynum {
@@ -173,7 +179,6 @@ func (self *HistoryBuf) Push(line Line) error {
 	if line.text_cache != self.text_cache {
 		Line{Cells: dest, text_cache: self.text_cache}.remap_style_idx_range(line.text_cache.Styles, 0, uint(n))
 	}
-	return nil
 }
 
 // Make this buffer, which must be empty and have the same size as src, a copy of src
