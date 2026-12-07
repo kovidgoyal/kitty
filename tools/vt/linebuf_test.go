@@ -28,3 +28,26 @@ func TestLineBufAddLines(t *testing.T) {
 		t.Fatalf("line 4 is %q", got)
 	}
 }
+
+func TestLineBufSetLine(t *testing.T) {
+	lb := NewLineBuf(3, 2, nil)
+	lb.Line(0).SetText([]rune("abc"), 0, 3, &Cursor{})
+	cp, err := lb.CreateLineCopy(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = lb.SetLine(1, cp); err != nil {
+		t.Fatal(err)
+	}
+	if got := lb.Line(1).String(); got != "abc" {
+		t.Fatalf("line 1 is %q", got)
+	}
+	if err = lb.SetLine(2, cp); err == nil {
+		t.Fatal("SetLine() did not fail for an out of bounds line")
+	}
+	st := lb.TextCache().Styles
+	st.GCEnd(st.GCBegin(0), false)
+	if err = lb.SetLine(1, cp); err != ErrStaleStyles {
+		t.Fatalf("SetLine() with a stale copy returned: %v", err)
+	}
+}

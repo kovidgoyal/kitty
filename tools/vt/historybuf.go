@@ -135,7 +135,7 @@ func (self *HistoryBuf) Clear() {
 }
 
 // Add the line as the newest line, removing the oldest line if the buffer is
-// full. The line can belong to a different screen.
+// full. The line can belong to a different screen, see Line for the limitations.
 func (self *HistoryBuf) Push(line Line) error {
 	if !line.styles_are_valid() {
 		return ErrStaleStyles

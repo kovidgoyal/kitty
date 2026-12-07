@@ -24,6 +24,12 @@ var ErrStaleStyles = errors.New("The formatting of this copy of a line is no lon
 // A line of cells. Lines returned by LineBuf.Line() and HistoryBuf.Line() are
 // views into the buffer: Cells is a slice of the cells in it, but changes to
 // Attrs are not seen by the buffer.
+//
+// When cells are copied between lines of different screens, only their style
+// indices are remapped to the style table of the destination. Their text cache
+// indices (cells with more than one codepoint) and hyperlink ids are copied
+// unchanged, so they are only meaningful in the destination if the cells have
+// a single codepoint and no hyperlink. The same is true of the C implementation.
 type Line struct {
 	Cells []Cell
 	Attrs LineAttrs
@@ -32,6 +38,9 @@ type Line struct {
 	// For lines that are copies, the generation of the style table when the
 	// copy was made, zero for lines that are views into a buffer. The style
 	// indices in a copy are invalid after the style table is garbage collected.
+	// Similarly, the text cache indices in a copy are invalid after the text
+	// cache is garbage collected, but this is not detected, as in the C
+	// implementation, so copies must not be kept across a text cache GC.
 	style_generation uint32
 }
 
@@ -291,7 +300,8 @@ func (self Line) SetChar(x uint, ch rune, cursor *Cursor, hyperlink_id uint16) e
 	return nil
 }
 
-// Copy the cell at src to the cell at x of dest, which can be on a different screen
+// Copy the cell at src to the cell at x of dest, which can be on a different
+// screen, see Line for the limitations
 func (self Line) CopyChar(src uint, dest Line, x uint) error {
 	if !self.styles_are_valid() || !dest.styles_are_valid() {
 		return ErrStaleStyles
@@ -317,7 +327,8 @@ func (self Line) remap_style_idx_range(src *CellStyleTable, at, num uint) {
 }
 
 // Whether the cells of the lines are the same, comparing their styles by value
-// if the lines are from different screens.
+// if the lines are from different screens. Text cache indices and hyperlink ids
+// are compared as raw numbers, see Line.
 func (self Line) Equal(other Line) bool {
 	if len(self.Cells) != len(other.Cells) || !self.styles_are_valid() || !other.styles_are_valid() {
 		return false

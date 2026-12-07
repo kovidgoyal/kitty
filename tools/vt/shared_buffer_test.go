@@ -3,8 +3,10 @@
 package vt
 
 import (
+	"bytes"
+	"cmp"
+	"encoding/json"
 	"fmt"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -49,145 +51,237 @@ func skip_name(test shared_test) (string, bool) {
 	return "", false
 }
 
-func as_uint(t testing.TB, x any) uint {
-	t.Helper()
-	f, ok := x.(float64)
-	if !ok || f < 0 || f != float64(uint(f)) {
-		t.Fatalf("Expected a non-negative integer, got: %v", x)
-	}
-	return uint(f)
+// The line or history buffer of a test or step
+type buffer_spec struct {
+	Columns uint `json:"columns"`
+	Lines   uint `json:"lines"`
 }
 
-func as_string(t testing.TB, x any) string {
-	t.Helper()
-	s, ok := x.(string)
-	if !ok {
-		t.Fatalf("Expected a string, got: %v", x)
-	}
-	return s
+// A color of the test data: null for the default, an index or #rrggbb. Absent
+// colors are not given.
+type test_color struct {
+	given bool
+	color CellColor
 }
 
-// The colors of the test data: None for the default, an index or #rrggbb
-func color_from_test_value(t testing.TB, x any) CellColor {
-	t.Helper()
-	switch x := x.(type) {
-	case nil:
-		return 0
-	case string:
-		if len(x) == 0 || x[0] != '#' {
-			t.Fatalf("Invalid color: %s", x)
-		}
-		v, err := strconv.ParseUint(x[1:], 16, 24)
-		if err != nil {
-			t.Fatalf("Invalid color: %s", x)
-		}
-		return RGBColor(uint8(v>>16), uint8(v>>8), uint8(v))
-	case float64:
-		return IndexColor(uint8(x))
+func (self *test_color) UnmarshalJSON(data []byte) error {
+	self.given = true
+	if string(data) == "null" {
+		self.color = 0
+		return nil
 	}
-	t.Fatalf("Invalid color: %v", x)
-	return 0
-}
-
-func color_as_test_value(c CellColor) any {
-	switch c.Kind() {
-	case COLOR_INDEX:
-		return float64(c.Value())
-	case COLOR_RGB:
-		return fmt.Sprintf("#%06x", c.Value())
+	var idx uint8
+	if err := json.Unmarshal(data, &idx); err == nil {
+		self.color = IndexColor(idx)
+		return nil
 	}
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return fmt.Errorf("invalid color: %s", data)
+	}
+	if len(s) != 7 || s[0] != '#' {
+		return fmt.Errorf("invalid color: %s", s)
+	}
+	v, err := strconv.ParseUint(s[1:], 16, 24)
+	if err != nil {
+		return fmt.Errorf("invalid color: %s", s)
+	}
+	self.color = RGBColor(uint8(v>>16), uint8(v>>8), uint8(v))
 	return nil
 }
 
-// The attributes of a cell as in the test data, which are also those of a Cursor
-func style_attr_as_test_value(t testing.TB, s *CellStyle, attr string) any {
-	t.Helper()
-	switch attr {
-	case "bold":
-		return s.Attrs.Bold() != 0
-	case "italic":
-		return s.Attrs.Italic() != 0
-	case "reverse":
-		return s.Attrs.Reverse() != 0
-	case "strikethrough":
-		return s.Attrs.Strike() != 0
-	case "dim":
-		return s.Attrs.Dim() != 0
-	case "text_blink":
-		return s.Attrs.Blink() != 0
-	case "decoration":
-		return float64(s.Attrs.Decoration())
-	case "fg":
-		return color_as_test_value(s.Fg)
-	case "bg":
-		return color_as_test_value(s.Bg)
-	case "decoration_fg":
-		return color_as_test_value(s.Decoration_fg)
-	}
-	t.Fatalf("Unknown cell attribute: %s", attr)
-	return nil
+// The attributes of a cell in the test data, which are also those of a cursor,
+// see cursor_from_test_value() in kitty_tests/base.py. Attributes that are
+// absent are not given.
+type test_style struct {
+	Bold          *bool      `json:"bold"`
+	Italic        *bool      `json:"italic"`
+	Reverse       *bool      `json:"reverse"`
+	Strikethrough *bool      `json:"strikethrough"`
+	Dim           *bool      `json:"dim"`
+	Text_blink    *bool      `json:"text_blink"`
+	Decoration    *uint8     `json:"decoration"`
+	Fg            test_color `json:"fg"`
+	Bg            test_color `json:"bg"`
+	Decoration_fg test_color `json:"decoration_fg"`
+	// Only for cursors
+	X *uint `json:"x"`
+	Y *uint `json:"y"`
 }
 
-// A cursor given by its attributes, see cursor_from_test_value() in kitty_tests/base.py
-func cursor_from_test_value(t testing.TB, x any) *Cursor {
-	t.Helper()
-	attrs := as_map(t, "cursor", x)
+func (self *test_style) cursor() *Cursor {
 	ans := &Cursor{}
-	flag := func(val any) uint8 {
-		b, ok := val.(bool)
-		if !ok {
-			t.Fatalf("Expected a boolean, got: %v", val)
+	a := &ans.Style.Attrs
+	flag := func(val *bool, set func(uint8)) {
+		if val != nil {
+			set(b2u8(*val))
 		}
-		return b2u8(b)
 	}
-	for attr, val := range attrs {
-		a := &ans.Style.Attrs
-		switch attr {
-		case "bold":
-			a.Set_bold(flag(val))
-		case "italic":
-			a.Set_italic(flag(val))
-		case "reverse":
-			a.Set_reverse(flag(val))
-		case "strikethrough":
-			a.Set_strike(flag(val))
-		case "dim":
-			a.Set_dim(flag(val))
-		case "text_blink":
-			a.Set_blink(flag(val))
-		case "decoration":
-			a.Set_decoration(uint8(as_uint(t, val)))
-		case "fg":
-			ans.Style.Fg = color_from_test_value(t, val)
-		case "bg":
-			ans.Style.Bg = color_from_test_value(t, val)
-		case "decoration_fg":
-			ans.Style.Decoration_fg = color_from_test_value(t, val)
-		case "x":
-			ans.X = as_uint(t, val)
-		case "y":
-			ans.Y = as_uint(t, val)
-		default:
-			t.Fatalf("Unknown cursor attribute: %s", attr)
-		}
+	flag(self.Bold, a.Set_bold)
+	flag(self.Italic, a.Set_italic)
+	flag(self.Reverse, a.Set_reverse)
+	flag(self.Strikethrough, a.Set_strike)
+	flag(self.Dim, a.Set_dim)
+	flag(self.Text_blink, a.Set_blink)
+	if self.Decoration != nil {
+		a.Set_decoration(*self.Decoration)
+	}
+	ans.Style.Fg, ans.Style.Bg, ans.Style.Decoration_fg = self.Fg.color, self.Bg.color, self.Decoration_fg.color
+	if self.X != nil {
+		ans.X = *self.X
+	}
+	if self.Y != nil {
+		ans.Y = *self.Y
 	}
 	return ans
 }
 
-// The cells of a cells check: [x, y] or [x1, y1, x2, y2] and then the attributes
-func cells_in(t testing.TB, pos []any) (x1, y1, x2, y2 uint) {
+// The descriptions of the given attributes of the style that differ from s
+func (self *test_style) mismatches(s *CellStyle) (ans []string) {
+	flag := func(name string, want *bool, got uint8) {
+		if want != nil && *want != (got != 0) {
+			ans = append(ans, fmt.Sprintf("%s: expected %v got %v", name, *want, got != 0))
+		}
+	}
+	color := func(name string, want test_color, got CellColor) {
+		if want.given && want.color != got {
+			ans = append(ans, fmt.Sprintf("%s: expected %#x got %#x", name, uint32(want.color), uint32(got)))
+		}
+	}
+	flag("bold", self.Bold, s.Attrs.Bold())
+	flag("italic", self.Italic, s.Attrs.Italic())
+	flag("reverse", self.Reverse, s.Attrs.Reverse())
+	flag("strikethrough", self.Strikethrough, s.Attrs.Strike())
+	flag("dim", self.Dim, s.Attrs.Dim())
+	flag("text_blink", self.Text_blink, s.Attrs.Blink())
+	if self.Decoration != nil && *self.Decoration != s.Attrs.Decoration() {
+		ans = append(ans, fmt.Sprintf("decoration: expected %d got %d", *self.Decoration, s.Attrs.Decoration()))
+	}
+	color("fg", self.Fg, s.Fg)
+	color("bg", self.Bg, s.Bg)
+	color("decoration_fg", self.Decoration_fg, s.Decoration_fg)
+	if self.X != nil || self.Y != nil {
+		ans = append(ans, "cells have no position")
+	}
+	return
+}
+
+// A cells check: [x, y] or [x1, y1, x2, y2] and then the attributes
+type test_cells struct {
+	x1, y1, x2, y2 uint
+	style          test_style
+}
+
+func (self *test_cells) UnmarshalJSON(data []byte) error {
+	var items []json.RawMessage
+	if err := json.Unmarshal(data, &items); err != nil {
+		return err
+	}
+	if len(items) != 3 && len(items) != 5 {
+		return fmt.Errorf("invalid cells: %s", data)
+	}
+	pos := make([]uint, len(items)-1)
+	for i := range pos {
+		if err := json.Unmarshal(items[i], &pos[i]); err != nil {
+			return fmt.Errorf("invalid cell position in %s: %w", data, err)
+		}
+	}
+	if len(pos) == 2 {
+		pos = append(pos, pos...)
+	}
+	self.x1, self.y1, self.x2, self.y2 = pos[0], pos[1], pos[2], pos[3]
+	return strict_unmarshal(items[len(items)-1], &self.style)
+}
+
+// An op: [name, args...]
+type test_op struct {
+	name string
+	args []json.RawMessage
+}
+
+func (self *test_op) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, &self.args); err != nil {
+		return err
+	}
+	if len(self.args) == 0 {
+		return fmt.Errorf("empty op")
+	}
+	if err := json.Unmarshal(self.args[0], &self.name); err != nil {
+		return fmt.Errorf("invalid op name in %s: %w", data, err)
+	}
+	self.args = self.args[1:]
+	return nil
+}
+
+type test_op_arg interface {
+	uint | uint8 | uint16 | bool | string | test_style
+}
+
+// The argument i of op, the default if it is optional and absent
+func op_arg[T test_op_arg](t testing.TB, op test_op, i int, def ...T) (ans T) {
 	t.Helper()
-	if len(pos) != 2 && len(pos) != 4 {
-		t.Fatalf("Invalid cell position: %v", pos)
+	if i >= len(op.args) {
+		if len(def) == 0 {
+			t.Fatalf("%s: missing argument %d", op.name, i)
+		}
+		return def[0]
 	}
-	p := make([]uint, 0, 4)
-	for _, x := range pos {
-		p = append(p, as_uint(t, x))
+	if err := strict_unmarshal(op.args[i], &ans); err != nil {
+		t.Fatalf("%s: invalid argument %d: %s", op.name, i, err)
 	}
-	if len(p) == 2 {
-		p = append(p, p...)
+	return
+}
+
+func op_rune_arg(t testing.TB, op test_op, i int, def ...rune) rune {
+	t.Helper()
+	if i >= len(op.args) && len(def) > 0 {
+		return def[0]
 	}
-	return p[0], p[1], p[2], p[3]
+	text := []rune(op_arg[string](t, op, i))
+	if len(text) == 0 {
+		t.Fatalf("%s: argument %d must not be empty", op.name, i)
+	}
+	return text[0]
+}
+
+func op_cursor_arg(t testing.TB, op test_op, i int) *Cursor {
+	t.Helper()
+	s := op_arg(t, op, i, test_style{})
+	return s.cursor()
+}
+
+type buffer_test_step struct {
+	Comment    string          `json:"comment"`
+	Line       *buffer_spec    `json:"line"`
+	Historybuf *buffer_spec    `json:"historybuf"`
+	Ops        []test_op       `json:"ops"`
+	Result     json.RawMessage `json:"result"`
+	Lines      map[uint]string `json:"lines"`
+	Chars      map[uint]string `json:"chars"`
+	Cells      []test_cells    `json:"cells"`
+	State      struct {
+		Count *uint `json:"count"`
+	} `json:"state"`
+}
+
+// Decode data rejecting unknown fields, so that typos in the test data are caught
+func strict_unmarshal[T test_op_arg | buffer_spec | buffer_test_step](data []byte, dest *T) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	return d.Decode(dest)
+}
+
+// Convert part of the test data as loaded by load_shared_tests() to its type
+func decode_test_data[T buffer_spec | buffer_test_step](t testing.TB, what string, x map[string]any) (ans T) {
+	t.Helper()
+	data, err := json.Marshal(x)
+	if err == nil {
+		err = strict_unmarshal(data, &ans)
+	}
+	if err != nil {
+		t.Fatalf("Invalid %s: %s", what, err)
+	}
+	return
 }
 
 func run_shared_buffer_test(t *testing.T, test shared_test) {
@@ -207,184 +301,127 @@ func run_shared_buffer_test(t *testing.T, test shared_test) {
 		}
 		return line
 	}
-	for i, step := range test.steps {
+	var test_line, test_historybuf *buffer_spec
+	if test.line != nil {
+		s := decode_test_data[buffer_spec](t, test.name+" line", test.line)
+		test_line = &s
+	}
+	if test.historybuf != nil {
+		s := decode_test_data[buffer_spec](t, test.name+" historybuf", test.historybuf)
+		test_historybuf = &s
+	}
+	for i, raw_step := range test.steps {
 		msg := fmt.Sprintf("%s step %d", test.name, i)
-		_, has_line := step["line"]
-		_, has_historybuf := step["historybuf"]
-		no_subject_yet := line.Cells == nil && hb == nil
-		if no_subject_yet || has_line || has_historybuf {
-			if has_historybuf || (test.historybuf != nil && !has_line) {
-				spec := test.historybuf
-				if has_historybuf {
-					spec = as_map(t, msg+" historybuf", step["historybuf"])
-				}
+		step := decode_test_data[buffer_test_step](t, msg, raw_step)
+		if (line.Cells == nil && hb == nil) || step.Line != nil || step.Historybuf != nil {
+			if step.Historybuf != nil || (test_historybuf != nil && step.Line == nil) {
+				spec := cmp.Or(step.Historybuf, test_historybuf)
 				var err error
-				hb, err = NewHistoryBuf(as_uint(t, spec["columns"]), as_uint(t, spec["lines"]), nil)
-				if err != nil {
+				if hb, err = NewHistoryBuf(spec.Columns, spec.Lines, nil); err != nil {
 					t.Fatalf("%s: %s", msg, err)
 				}
 				line = Line{}
 			} else {
-				spec := test.line
-				if has_line {
-					spec = as_map(t, msg+" line", step["line"])
+				spec := cmp.Or(step.Line, test_line)
+				if spec == nil {
+					t.Fatalf("%s: no line or history buffer", msg)
 				}
-				line, hb = NewLineBuf(as_uint(t, spec["columns"]), 1, nil).Line(0), nil
+				line, hb = NewLineBuf(spec.Columns, 1, nil).Line(0), nil
 			}
 		}
-		var result any
-		ops, _ := step["ops"].([]any)
-		for _, o := range ops {
-			op := as_list(t, msg+" op", o)
-			name, args := as_string(t, op[0]), op[1:]
+		if step.Result != nil {
+			t.Fatalf("%s: no op of a buffer has a result yet", msg)
+		}
+		for _, op := range step.Ops {
 			var err error
 			if hb != nil {
-				result, err = run_historybuf_op(t, msg, hb, name, args)
+				err = run_historybuf_op(t, msg, hb, op)
 			} else {
-				result, err = run_line_op(t, msg, line, name, args)
+				err = run_line_op(t, msg, line, op)
 			}
 			if err != nil {
-				t.Fatalf("%s: %s failed: %s", msg, name, err)
+				t.Fatalf("%s: %s failed: %s", msg, op.name, err)
 			}
 		}
-		if expected, found := step["result"]; found {
-			if got, want := as_json(t, result), as_json(t, expected); got != want {
-				t.Errorf("%s: result is %s expected %s", msg, got, want)
+		for y, text := range step.Lines {
+			if got := line_of(msg, y).String(); got != text {
+				t.Errorf("%s line %d: expected %q got %q", msg, y, text, got)
 			}
 		}
-		for y, text := range as_map(t, msg+" lines", or_empty(step["lines"])) {
-			if got := line_of(msg, parse_uint(t, y)).String(); got != as_string(t, text) {
-				t.Errorf("%s line %s: expected %q got %q", msg, y, text, got)
+		for x, text := range step.Chars {
+			if got := string(line_of(msg, 0).TextAt(x)); got != text {
+				t.Errorf("%s char %d: expected %q got %q", msg, x, text, got)
 			}
 		}
-		for x, text := range as_map(t, msg+" chars", or_empty(step["chars"])) {
-			if got := string(line_of(msg, 0).TextAt(parse_uint(t, x))); got != as_string(t, text) {
-				t.Errorf("%s char %s: expected %q got %q", msg, x, text, got)
-			}
-		}
-		for _, c := range as_list(t, msg+" cells", or_empty_list(step["cells"])) {
-			cell := as_list(t, msg+" cell", c)
-			attrs := as_map(t, msg+" cell attributes", cell[len(cell)-1])
-			x1, y1, x2, y2 := cells_in(t, cell[:len(cell)-1])
-			for y := y1; y <= y2; y++ {
-				for x := x1; x <= x2; x++ {
-					style := line_of(msg, y).Style(x)
-					for attr, want := range attrs {
-						if got := style_attr_as_test_value(t, style, attr); !reflect.DeepEqual(got, want) {
-							t.Errorf("%s cell %d, %d %s: expected %v got %v", msg, x, y, attr, want, got)
-						}
+		for _, c := range step.Cells {
+			for y := c.y1; y <= c.y2; y++ {
+				for x := c.x1; x <= c.x2; x++ {
+					for _, m := range c.style.mismatches(line_of(msg, y).Style(x)) {
+						t.Errorf("%s cell %d, %d %s", msg, x, y, m)
 					}
 				}
 			}
 		}
-		for path, want := range as_map(t, msg+" state", or_empty(step["state"])) {
-			var got uint
-			switch {
-			case hb != nil && path == "count":
-				got = hb.Count()
-			default:
-				t.Fatalf("%s: unknown state: %s", msg, path)
+		if step.State.Count != nil {
+			if hb == nil {
+				t.Fatalf("%s: count is only a state of history buffers", msg)
 			}
-			if float64(got) != want {
-				t.Errorf("%s state %s: expected %v got %d", msg, path, want, got)
+			if got := hb.Count(); got != *step.State.Count {
+				t.Errorf("%s state count: expected %d got %d", msg, *step.State.Count, got)
 			}
 		}
 	}
 }
 
-func or_empty(x any) any {
-	if x == nil {
-		return map[string]any{}
-	}
-	return x
-}
-
-func or_empty_list(x any) any {
-	if x == nil {
-		return []any{}
-	}
-	return x
-}
-
-func parse_uint(t testing.TB, s string) uint {
+func run_line_op(t *testing.T, msg string, line Line, op test_op) error {
 	t.Helper()
-	ans, err := strconv.ParseUint(s, 10, 32)
-	if err != nil {
-		t.Fatalf("Invalid number: %s", s)
-	}
-	return uint(ans)
-}
-
-// The optional argument at index i of args, or the default
-func opt_arg[T any](args []any, i int, def T, conv func(any) T) T {
-	if i < len(args) {
-		return conv(args[i])
-	}
-	return def
-}
-
-func run_line_op(t *testing.T, msg string, line Line, name string, args []any) (result any, err error) {
-	t.Helper()
-	uarg := func(i int) uint { return as_uint(t, args[i]) }
-	cursor_arg := func(i int) *Cursor {
-		return opt_arg(args, i, &Cursor{}, func(x any) *Cursor { return cursor_from_test_value(t, x) })
-	}
-	switch name {
+	switch op.name {
 	case "set_text":
-		text := []rune(as_string(t, args[0]))
-		return nil, line.SetText(text, uarg(1), uarg(2), cursor_arg(3))
+		text := []rune(op_arg[string](t, op, 0))
+		return line.SetText(text, op_arg[uint](t, op, 1), op_arg[uint](t, op, 2), op_cursor_arg(t, op, 3))
 	case "add_combining_char":
-		return nil, line.AddCombiningChar(uarg(0), []rune(as_string(t, args[1]))[0])
+		return line.AddCombiningChar(op_arg[uint](t, op, 0), op_rune_arg(t, op, 1))
 	case "clear_text":
-		ch := opt_arg(args, 2, rune(0), func(x any) rune { return []rune(as_string(t, x))[0] })
-		line.ClearText(uarg(0), uarg(1), ch)
+		line.ClearText(op_arg[uint](t, op, 0), op_arg[uint](t, op, 1), op_rune_arg(t, op, 2, 0))
 	case "set_char":
 		// the width, which must be 1, is the third argument
-		if opt_arg(args, 2, 1, func(x any) int { return int(as_uint(t, x)) }) != 1 {
+		if op_arg(t, op, 2, uint(1)) != 1 {
 			t.Fatalf("%s: set_char only supports a width of 1", msg)
 		}
 		var cursor *Cursor
-		if len(args) > 3 {
-			cursor = cursor_arg(3)
+		if len(op.args) > 3 {
+			cursor = op_cursor_arg(t, op, 3)
 		}
-		hyperlink_id := opt_arg(args, 4, uint16(0), func(x any) uint16 { return uint16(as_uint(t, x)) })
-		return nil, line.SetChar(uarg(0), []rune(as_string(t, args[1]))[0], cursor, hyperlink_id)
+		return line.SetChar(op_arg[uint](t, op, 0), op_rune_arg(t, op, 1), cursor, op_arg(t, op, 4, uint16(0)))
 	case "copy_char":
-		return nil, line.CopyChar(uarg(0), line, uarg(1))
+		return line.CopyChar(op_arg[uint](t, op, 0), line, op_arg[uint](t, op, 1))
 	case "apply_cursor":
-		at := opt_arg(args, 1, uint(0), func(x any) uint { return as_uint(t, x) })
-		num := opt_arg(args, 2, uint(1), func(x any) uint { return as_uint(t, x) })
-		clear_char := opt_arg(args, 3, false, func(x any) bool { return x.(bool) })
-		return nil, line.ApplyCursor(cursor_arg(0), at, num, clear_char)
+		return line.ApplyCursor(op_cursor_arg(t, op, 0), op_arg(t, op, 1, uint(0)), op_arg(t, op, 2, uint(1)), op_arg(t, op, 3, false))
 	case "set_wrapped_flag":
-		line.SetWrappedFlag(args[0].(bool))
+		line.SetWrappedFlag(op_arg[bool](t, op, 0))
 	default:
-		t.Fatalf("%s: unknown line op: %s", msg, name)
+		t.Fatalf("%s: unknown line op: %s", msg, op.name)
 	}
-	return nil, nil
+	return nil
 }
 
-func run_historybuf_op(t *testing.T, msg string, hb *HistoryBuf, name string, args []any) (result any, err error) {
+func run_historybuf_op(t *testing.T, msg string, hb *HistoryBuf, op test_op) error {
 	t.Helper()
-	switch name {
+	switch op.name {
 	case "push":
 		// a line of the text, written with the cursor if given
-		text := []rune(as_string(t, args[0]))
+		text := []rune(op_arg[string](t, op, 0))
 		line := NewLineBuf(hb.Xnum(), 1, nil).Line(0)
-		cursor := &Cursor{}
-		if len(args) > 1 {
-			cursor = cursor_from_test_value(t, args[1])
+		if err := line.SetText(text, 0, uint(len(text)), op_cursor_arg(t, op, 1)); err != nil {
+			return err
 		}
-		if err = line.SetText(text, 0, uint(len(text)), cursor); err != nil {
-			return
-		}
-		return nil, hb.Push(line)
+		return hb.Push(line)
 	case "set_wrapped_flag":
-		hb.Line(as_uint(t, args[0])).SetWrappedFlag(args[1].(bool))
+		hb.Line(op_arg[uint](t, op, 0)).SetWrappedFlag(op_arg[bool](t, op, 1))
 	default:
-		t.Fatalf("%s: unknown history buffer op: %s", msg, name)
+		t.Fatalf("%s: unknown history buffer op: %s", msg, op.name)
 	}
-	return nil, nil
+	return nil
 }
 
 func TestSharedBufferTests(t *testing.T) {

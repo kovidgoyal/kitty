@@ -235,7 +235,8 @@ func (self *LineBuf) CreateLineCopy(y uint) (Line, error) {
 	return self.Line(y).Copy(), nil
 }
 
-// Copy the line y to dest, which can belong to a different screen, setting its attributes to those of the line
+// Copy the line y to dest, which can belong to a different screen (see Line for
+// the limitations), setting its attributes to those of the line
 func (self *LineBuf) CopyLineTo(y uint, dest *Line) error {
 	if y >= self.ynum {
 		return errors.New("Out of bounds")
@@ -254,8 +255,15 @@ func (self *LineBuf) CopyLineTo(y uint, dest *Line) error {
 }
 
 // Set the line at y to a copy of the line, which must belong to the same screen
-func (self *LineBuf) SetLine(y uint, line Line) {
+func (self *LineBuf) SetLine(y uint, line Line) error {
+	if y >= self.ynum {
+		return errors.New("Out of bounds")
+	}
+	if !line.styles_are_valid() {
+		return ErrStaleStyles
+	}
 	copy(self.cells_for_line(y), line.Cells)
 	self.attrs[y] = line.Attrs
 	self.attrs[y].Set_has_dirty_text(1)
+	return nil
 }
