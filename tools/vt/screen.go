@@ -78,7 +78,8 @@ type Screen struct {
 	// The characters, other than letters and digits, that are part of words when selecting by word
 	SelectByWordCharacters, SelectByWordCharactersForward string
 	prompt_settings                                       prompt_settings
-	// Replies to the child are written here
+	// Replies to the child are written here. If nil they are discarded, errors
+	// writing to it are ignored.
 	Output io.Writer
 	// Whether anything on screen changed since this was last cleared
 	IsDirty bool
