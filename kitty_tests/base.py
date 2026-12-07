@@ -382,6 +382,7 @@ class SharedTestStep(TypedDict, total=False):
     history: str
     cursor: dict[str, object]
     cells: list[list[object]]
+    style_table: dict[str, object]
     cpu_cells: list[list[object]]
     wcswidth: dict[str, int]
     written: str
@@ -858,9 +859,12 @@ class BaseTest(TestCase):
                 if not isinstance(attrs, dict):
                     raise TypeError(f'{msg}: invalid cell attributes: {attrs!r}')
                 for x, y in cells_in(pos):
-                    cell = s.line(y).cursor_from(x)
+                    cell = line_at(s, y).cursor_from(x)
                     for attr, val in attrs.items():
                         self.ae(val, as_test_value(attr, getattr(cell, attr)), f'{msg} cell: {x}, {y} {attr}')
+            if 'style_table' in step:
+                info = s.style_table_info()
+                self.ae(step['style_table'], {k: info[k] for k in step['style_table']}, f'{msg} style_table')
             for *pos, attrs in step.get('cpu_cells', ()):
                 if not isinstance(attrs, dict):
                     raise TypeError(f'{msg}: invalid cell attributes: {attrs!r}')

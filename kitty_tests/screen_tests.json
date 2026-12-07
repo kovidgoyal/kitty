@@ -1501,6 +1501,10 @@
     {"name": "historybuf_continued_after_wraparound", "steps": [
       {"comment": "Lines wrapped into the line below keep that in the history after it wraps around, as next_char_was_wrapped of their last cell", "screen": {"lines": 2, "scrollback": 4}, "input": "0000000\\r\\n1111111\\r\\n2222222\\r\\n3333333\\r\\n4444444\\r\\n5555555\\r\\n6666666\\r\\n", "state": {"historybuf.count": 4}, "cpu_cells": [[4, -4, {"next_char_was_wrapped": false}], [4, -3, {"next_char_was_wrapped": true}], [4, -2, {"next_char_was_wrapped": false}], [4, -1, {"next_char_was_wrapped": true}]], "lines": {"-4": "44", "-3": "55555", "-2": "55", "-1": "66666", "0": "66", "1": ""}}
     ]},
+    {"name": "style_lossy_gc_reuses_exact_styles", "steps": [
+      {"comment": "Four styles fill a table of five, three of them are used on screen and all four in the scrollback", "screen": {"cols": 4, "lines": 1, "scrollback": 4}, "ops": [["test_set_style_table_limit", 5]], "input": "\\x1b[38;2;16;0;0mx\\x1b[38;2;80;0;0mx\\x1b[38;2;144;0;0mx\\x1b[38;2;208;0;0mx\\r\\n\\x1b[38;2;16;0;0my\\x1b[38;2;80;0;0my\\x1b[38;2;144;0;0my\\x1b[m", "style_table": {"count": 5}},
+      {"comment": "A GC reducing color precision keeps the exact styles of scrollback cells that are also on screen, so the table cannot overflow, and reduces the others", "ops": [["test_gc_style_table", 2]], "style_table": {"count": 5}, "cells": [[0, 0, {"fg": "#100000"}], [1, 0, {"fg": "#500000"}], [2, 0, {"fg": "#900000"}], [0, -1, {"fg": "#100000"}], [1, -1, {"fg": "#500000"}], [2, -1, {"fg": "#900000"}], [3, -1, {"fg": "#e02020"}]]}
+    ]},
     {"name": "draw_combining_and_nul", "steps": [
       {"comment": "A full line leaves the cursor after its last cell", "screen": {"cols": 12}, "ops": [["draw", "aaaaaaaaaaaa"]], "cursor": {"x": 12, "y": 0}},
       {"comment": "A combining char drawn then is added to the last cell, without wrapping", "ops": [["draw", "̆"]], "lines": {"0": "aaaaaaaaaaaă"}, "cursor": {"x": 12, "y": 0}},

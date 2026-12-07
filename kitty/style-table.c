@@ -296,11 +296,13 @@ style_table_gc_begin(CellStyleTable *pub, unsigned quantize_bits) {
 uint32_t
 style_table_gc_map(CellStyleTable *pub, StyleTableGC *gc, uint32_t old_idx, bool quantize) {
     // Called for every live cell, returns its new style index. quantize is ignored unless
-    // the GC was started with quantize_bits. Cannot overflow the table as the number of
-    // styles re-interned is at most the number there were before.
+    // the GC was started with quantize_bits. A cell to be quantized whose style was already
+    // re-interned exactly, for a cell that is not quantized, uses the exact style, which
+    // costs no space. So if all cells that are not quantized are mapped before those that
+    // are, every old style is re-interned at most once and the table cannot overflow.
     if (!old_idx || old_idx >= gc->old_count) return 0;
     uint32_t *map = gc->remap;
-    if (quantize && gc->quantized_remap) map = gc->quantized_remap;
+    if (quantize && gc->quantized_remap && !gc->remap[old_idx]) map = gc->quantized_remap;
     if (!map[old_idx]) {
         const CellStyle s = map == gc->remap ? gc->old_styles[old_idx] : style_quantize(gc->old_styles + old_idx, gc->quantize_bits);
         map[old_idx] = style_table_intern(pub, &s) + 1;

@@ -46,7 +46,9 @@ CellStyle style_quantize(const CellStyle *style, unsigned bits);
 // call style_table_gc_begin(), style_table_gc_map() with the style index of
 // every live cell, replacing it with the returned index, and
 // style_table_gc_end(). With quantize_bits, cells for which quantize is true
-// get styles with colors of reduced precision, to free up space.
+// get styles with colors of reduced precision, to free up space. Map the cells
+// for which quantize is false first, so that the table cannot overflow, see
+// style_table_gc_map().
 bool style_table_needs_gc(const CellStyleTable *self);
 unsigned style_table_last_gc_quantize_bits(const CellStyleTable *self);
 typedef struct StyleTableGC StyleTableGC;

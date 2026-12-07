@@ -2981,7 +2981,8 @@ garbage_collect_style_table(Screen *self, unsigned quantize_bits, bool degraded_
     CellStyleTable *t = self->style_table;
     StyleTableGC *gc = style_table_gc_begin(t, quantize_bits);
     if (!gc) return false; // allocation failure, table left unchanged
-    // Screen cells first, so they get exact styles even if the table overflows
+    // Screen cells first, so they keep their exact styles and the table cannot
+    // overflow, see style_table_gc_map()
     style_gc_process_linebuf(t, gc, self->main_linebuf);
     style_gc_process_linebuf(t, gc, self->alt_linebuf);
     style_gc_process_linebuf(t, gc, paused_linebuf_in_use(self));

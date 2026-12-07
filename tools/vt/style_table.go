@@ -246,7 +246,9 @@ func (self *CellStyleTable) InternCached(style *CellStyle, idx *uint32) uint32 {
 // at a time when no style indices are held outside of cells, call GCBegin(),
 // GCMap() with the style index of every live cell, replacing it with the
 // returned index, and GCEnd(). With quantize_bits, cells for which quantize is
-// true get styles with colors of reduced precision, to free up space.
+// true get styles with colors of reduced precision, to free up space. Map the
+// cells for which quantize is false first, so that the table cannot overflow,
+// see GCMap().
 func (self *CellStyleTable) NeedsGC() bool {
 	if self.Count() < self.max_count {
 		return false
@@ -278,19 +280,23 @@ func (self *CellStyleTable) GCBegin(quantize_bits uint) *StyleTableGC {
 }
 
 // Called for every live cell, returns its new style index. quantize is ignored
-// unless the GC was started with quantize_bits. Cannot overflow the table as
-// the number of styles re-interned is at most the number there were before.
+// unless the GC was started with quantize_bits. A cell to be quantized whose
+// style was already re-interned exactly, for a cell that is not quantized, uses
+// the exact style, which costs no space. So if all cells that are not quantized
+// are mapped before those that are, every old style is re-interned at most once
+// and the table cannot overflow.
 func (self *CellStyleTable) GCMap(gc *StyleTableGC, old_idx uint32, quantize bool) uint32 {
 	if old_idx == 0 || old_idx >= uint32(len(gc.old_styles)) {
 		return 0
 	}
+	quantize = quantize && gc.quantized_remap != nil && gc.remap[old_idx] == 0
 	m := gc.remap
-	if quantize && gc.quantized_remap != nil {
+	if quantize {
 		m = gc.quantized_remap
 	}
 	if m[old_idx] == 0 {
 		s := gc.old_styles[old_idx]
-		if quantize && gc.quantized_remap != nil {
+		if quantize {
 			s = s.Quantize(gc.quantize_bits)
 		}
 		m[old_idx] = self.Intern(&s) + 1

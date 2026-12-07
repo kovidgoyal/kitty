@@ -28,7 +28,7 @@ var test_keys = []string{"name", "screen", "line", "historybuf", "steps", "combi
 var step_keys = []string{
 	"comment", "screen", "line", "historybuf", "ops", "raises", "result", "input", "events", "lines", "chars",
 	"url_start_at", "ansi", "visual_lines", "cmd_output", "cmd_output_ansi", "continued", "hyperlink_ids",
-	"selections", "widths", "state", "linebuf", "history", "cursor", "cells", "cpu_cells", "wcswidth", "written",
+	"selections", "widths", "state", "linebuf", "history", "cursor", "cells", "style_table", "cpu_cells", "wcswidth", "written",
 	"written_params", "callbacks", "clear_callbacks", "multiline_chars",
 }
 
