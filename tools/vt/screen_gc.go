@@ -12,11 +12,13 @@ var _ = fmt.Print
 // are those of the buffers, not copies. Cells of the history are given before
 // the cells of the screen, with in_history set.
 func (self *Screen) for_each_cells(f func(cells []Cell, in_history bool)) {
+	// The cells on screen first, so they keep their exact styles when the style
+	// table is garbage collected with reduced precision, see CellStyleTable.GCMap()
+	f(self.main_linebuf.cells, false)
+	f(self.alt_linebuf.cells, false)
 	for y := self.historybuf.Count(); y > 0; y-- {
 		f(self.historybuf.cells_at(self.historybuf.index_of(y-1)), true)
 	}
-	f(self.main_linebuf.cells, false)
-	f(self.alt_linebuf.cells, false)
 }
 
 // The TextCache interns unique cell texts forever. Remap every live cell

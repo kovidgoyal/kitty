@@ -275,6 +275,10 @@ func (st *screen_test_state) run_op(name string, args []any) any {
 		s.EraseInLine(count(0, 0), len(args) > 1 && args[1] == true)
 	case "erase_in_display":
 		s.EraseInDisplay(count(0, 0), len(args) > 1 && args[1] == true)
+	case "test_set_style_table_limit":
+		s.text_cache.Styles.SetMaxCount(uint32(count(0, 0)))
+	case "test_gc_style_table":
+		s.garbage_collect_style_table(count(0, 0), false)
 	case "test_large_cursor_extent":
 		if rows, columns, ok := s.LargeCursorExtent(count(0, 0), count(1, 0)); ok {
 			return []any{float64(rows), float64(columns)}
@@ -512,7 +516,7 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 		}
 		for key := range step {
 			switch key {
-			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi", "cmd_output", "cmd_output_ansi", "multiline_chars", "written", "written_params", "callbacks", "clear_callbacks", "selections":
+			case "comment", "screen", "ops", "result", "input", "events", "lines", "continued", "cursor", "cells", "style_table", "widths", "linebuf", "history", "hyperlink_ids", "cpu_cells", "state", "wcswidth", "visual_lines", "ansi", "cmd_output", "cmd_output_ansi", "multiline_chars", "written", "written_params", "callbacks", "clear_callbacks", "selections":
 			default:
 				unsupported_feature("check " + key)
 			}
@@ -664,6 +668,17 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 							t.Errorf("%s cell %d, %d %s: expected %v got %v", msg, x, y, attr, want, got)
 						}
 					}
+				}
+			}
+		}
+		if want, found := step["style_table"]; found {
+			st := s.text_cache.Styles
+			info := map[string]any{"count": float64(st.Count()), "max_count": float64(st.MaxCount()), "generation": float64(st.Generation()), "gc_count": float64(st.GCCount()), "degraded": st.IsDegraded()}
+			for key, w := range as_map(t, msg+" style_table", want) {
+				if g, found := info[key]; !found {
+					t.Fatalf("%s: unknown style_table key: %s", msg, key)
+				} else if !reflect.DeepEqual(g, w) {
+					t.Errorf("%s style_table %s: expected %v got %v", msg, key, w, g)
 				}
 			}
 		}
