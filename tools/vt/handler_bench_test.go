@@ -18,15 +18,25 @@ type bench_screen struct {
 	NoopHandler
 	lb        *LineBuf
 	x, y      uint
+	styles    *CellStyleTable
 	template  Cell
-	hyperlink uint16
+	style     CellStyle
+	style_idx uint32
+	// Whether style has changed since its index was put in template
+	style_changed bool
+	hyperlink     uint16
 }
 
 func new_bench_screen(xnum, ynum uint) *bench_screen {
-	return &bench_screen{lb: NewLineBuf(xnum, ynum)}
+	tc := NewTextCache()
+	return &bench_screen{lb: NewLineBuf(xnum, ynum, tc), styles: tc.Styles}
 }
 
 func (self *bench_screen) Draw(text []rune) {
+	if self.style_changed {
+		self.template.W2.Set_style_idx(self.styles.InternCached(&self.style, &self.style_idx))
+		self.style_changed = false
+	}
 	line := self.lb.Line(self.y).Cells
 	for _, ch := range text {
 		switch ch {
@@ -54,48 +64,39 @@ func (self *bench_screen) Draw(text []rune) {
 }
 
 func (self *bench_screen) SelectGraphicRendition(params []int32, is_group bool) {
-	t := &self.template
+	self.style_changed = true
 	if is_group {
 		// a color, 38 or 48 and then 2 and r, g, b or 5 and the index
 		var c CellColor
 		switch {
 		case len(params) == 5 && params[1] == 2:
-			c.Set_red(uint8(params[2]))
-			c.Set_green(uint8(params[3]))
-			c.Set_blue(uint8(params[4]))
+			c = RGBColor(uint8(params[2]), uint8(params[3]), uint8(params[4]))
 		case len(params) == 3 && params[1] == 5:
-			c = index_color(uint8(params[2]))
+			c = IndexColor(uint8(params[2]))
 		default:
 			return
 		}
 		if params[0] == 38 {
-			t.Fg = c
+			self.style.Fg = c
 		} else if params[0] == 48 {
-			t.Bg = c
+			self.style.Bg = c
 		}
 		return
 	}
 	for _, p := range params {
 		switch {
 		case p == 0:
-			*t = Cell{}
-			t.Attrs.Set_hyperlink_id(self.hyperlink)
+			self.style = CellStyle{}
 		case p == 1:
-			t.Attrs.Set_bold(1)
+			self.style.Attrs.Set_bold(1)
 		case p == 3:
-			t.Attrs.Set_italic(1)
+			self.style.Attrs.Set_italic(1)
 		case 30 <= p && p <= 37:
-			t.Fg = index_color(uint8(p - 30))
+			self.style.Fg = IndexColor(uint8(p - 30))
 		case 40 <= p && p <= 47:
-			t.Bg = index_color(uint8(p - 40))
+			self.style.Bg = IndexColor(uint8(p - 40))
 		}
 	}
-}
-
-func index_color(idx uint8) (c CellColor) {
-	c.Set_blue(idx)
-	c.Set_is_idx(1)
-	return
 }
 
 func (self *bench_screen) SetActiveHyperlink(id, url []byte) {
@@ -104,7 +105,7 @@ func (self *bench_screen) SetActiveHyperlink(id, url []byte) {
 	} else {
 		self.hyperlink++
 	}
-	self.template.Attrs.Set_hyperlink_id(self.hyperlink)
+	self.template.W1.Set_hyperlink_id(self.hyperlink)
 }
 
 func (self *bench_screen) CursorPosition(y, x uint) {
@@ -129,13 +130,14 @@ func TestBenchScreen(t *testing.T) {
 	cells := s.lb.Line(0).Cells
 	check := func(x int, ch rune, bold uint8, fg CellColor, hyperlink uint16) {
 		t.Helper()
-		if c := cells[x]; rune(c.Ch.Ch_or_idx()) != ch || c.Attrs.Bold() != bold || c.Fg != fg || c.Attrs.Hyperlink_id() != hyperlink {
+		st := s.styles.Get(cells[x].W2.Style_idx())
+		if c := cells[x]; rune(c.Ch.Ch_or_idx()) != ch || st.Attrs.Bold() != bold || st.Fg != fg || c.W1.Hyperlink_id() != hyperlink {
 			t.Errorf("Cell %d is %+v, expected %q, bold: %d, fg: %v, hyperlink: %d", x, c, ch, bold, fg, hyperlink)
 		}
 	}
 	check(0, 'a', 0, 0, 0)
-	check(1, 'b', 1, index_color(1), 0)
-	check(2, 'c', 1, index_color(1), 1)
+	check(1, 'b', 1, IndexColor(1), 0)
+	check(2, 'c', 1, IndexColor(1), 1)
 	check(3, 'd', 0, 0, 1)
 	// e was drawn at the cursor, which was moved to the second line, and then erased
 	if s.y != 1 || s.x != 4 {
@@ -145,12 +147,10 @@ func TestBenchScreen(t *testing.T) {
 		t.Errorf("Line 2 was not erased: %+v", c)
 	}
 	NewParser(s).Parse([]byte("\x1b[1;1H\x1b[38;2;1;2;3;48;5;9mz"))
-	var fg CellColor
-	fg.Set_red(1)
-	fg.Set_green(2)
-	fg.Set_blue(3)
-	if c := cells[0]; rune(c.Ch.Ch_or_idx()) != 'z' || c.Fg != fg || c.Bg != index_color(9) {
-		t.Errorf("Cell 0 is %+v, expected z with fg %v and bg %v", c, fg, index_color(9))
+	fg := RGBColor(1, 2, 3)
+	c := cells[0]
+	if st := s.styles.Get(c.W2.Style_idx()); rune(c.Ch.Ch_or_idx()) != 'z' || st.Fg != fg || st.Bg != IndexColor(9) {
+		t.Errorf("Cell 0 is %+v with style %+v, expected z with fg %v and bg %v", c, st, fg, IndexColor(9))
 	}
 }
 

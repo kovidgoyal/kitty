@@ -200,6 +200,8 @@ def make_simdstring() -> None:
 def make_bitfields() -> None:
     from kitty.fast_data_types import SCALE_BITS, SUBSCALE_BITS, WIDTH_BITS
 
+    STYLE_IDX_BITS = 18  # STYLE_IDX_BITS in style-table.h
+
     from .bitfields import make_bitfield
 
     def mb(*args: str) -> None:
@@ -207,36 +209,54 @@ def make_bitfields() -> None:
         with replace_if_needed(output_path) as buf:
             print(ans, file=buf)
 
+    # The layout of the cell types and LineAttrs must match CPUCell, CellAttrs and LineAttrs in the C
+    # code. Fields are listed from the most significant to the least.
     mb(
         'tools/vt',
         'CellAttrs',
-        'decoration 3',
-        'bold 1',
-        'italic 1',
-        'reverse 1',
-        'strike 1',
+        'padding 21',
+        'mark 2',
+        'blink 1',
         'dim 1',
-        'hyperlink_id 16',
+        'strike 1',
+        'reverse 1',
+        'italic 1',
+        'bold 1',
+        'decoration 3',
     )
     mb('tools/vt', 'Ch', 'is_idx 1', 'ch_or_idx 31')
     mb(
         'tools/vt',
-        'MultiCell',
-        'is_multicell 1',
-        'natural_width 1',
-        f'scale {SCALE_BITS}',
-        f'subscale_n {SUBSCALE_BITS}',
+        'CellWord1',
+        'next_char_was_wrapped 1',
+        'halign 2',
+        'valign 2',
         f'subscale_d {SUBSCALE_BITS}',
-        f'width {WIDTH_BITS}',
-        f'x {WIDTH_BITS + SCALE_BITS + 1}',
-        f'y {SCALE_BITS + 1}',
-        'vertical_align 3',
+        f'subscale_n {SUBSCALE_BITS}',
+        f'scale {SCALE_BITS}',
+        'hyperlink_id 16',
     )
-    mb('tools/vt', 'CellColor', 'is_idx 1', 'red 8', 'green 8', 'blue 8')
+    mb(
+        'tools/vt',
+        'CellWord2',
+        f'style_idx {STYLE_IDX_BITS}',
+        f'width {WIDTH_BITS}',
+        f'y {SCALE_BITS}',
+        f'x {WIDTH_BITS + SCALE_BITS}',
+        'natural_width 1',
+        'is_multicell 1',
+    )
+    mb('tools/vt', 'CellColor', 'value 24', 'kind 8')
     mb(
         'tools/vt',
         'LineAttrs',
+        'bidi_auto 1',
+        'bidi_rtl 1',
+        'bidi_may_reorder 1',
+        'bidi_stamp 1',
         'prompt_kind 2',
+        'has_image_placeholders 1',
+        'has_dirty_text 1',
     )
     mb('kittens/choose_files', 'CombinedScore', 'score 16', 'length 16', 'index 32')
 

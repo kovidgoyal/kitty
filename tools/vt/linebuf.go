@@ -1,6 +1,9 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
 package vt
 
 import (
+	"errors"
 	"fmt"
 )
 
@@ -8,14 +11,23 @@ var _ = fmt.Print
 
 const extra_capacity uint = 4
 
+// A buffer of lines, the lines of the screen. A port of kitty/line-buf.c
 type LineBuf struct {
-	cells             []Cell
+	cells []Cell
+	// The attributes of each line, indexed by line number, not by index into cells
 	attrs             []LineAttrs
 	line_map, scratch []uint
 	xnum, ynum        uint
+	text_cache        *TextCache
 }
 
-func NewLineBuf(xnum, ynum uint) *LineBuf {
+// Create a LineBuf with the specified size. The text cache, which also holds
+// the style table, is shared between the buffers of a screen, a new one is
+// created if tc is nil.
+func NewLineBuf(xnum, ynum uint, tc *TextCache) *LineBuf {
+	if tc == nil {
+		tc = NewTextCache()
+	}
 	lm := make([]uint, ynum, ynum+extra_capacity)
 	var i uint
 	for i = range ynum {
@@ -25,13 +37,23 @@ func NewLineBuf(xnum, ynum uint) *LineBuf {
 		cells:   make([]Cell, xnum*ynum, xnum*(ynum+extra_capacity)),
 		attrs:   make([]LineAttrs, len(lm), cap(lm)),
 		scratch: make([]uint, len(lm), cap(lm)),
-		xnum:    xnum, ynum: ynum, line_map: lm,
+		xnum:    xnum, ynum: ynum, line_map: lm, text_cache: tc,
 	}
 }
 
-func (self *LineBuf) Line(y uint) Line {
+func (self *LineBuf) Xnum() uint { return self.xnum }
+func (self *LineBuf) Ynum() uint { return self.ynum }
+
+func (self *LineBuf) TextCache() *TextCache { return self.text_cache }
+
+func (self *LineBuf) cells_for_line(y uint) []Cell {
 	idx := self.line_map[y]
-	return Line{Attrs: self.attrs[y], Cells: self.cells[idx*self.xnum : (idx+1)*self.xnum]}
+	return self.cells[idx*self.xnum : (idx+1)*self.xnum]
+}
+
+// The line y, which is a view into the buffer, see Line
+func (self *LineBuf) Line(y uint) Line {
+	return Line{Attrs: self.attrs[y], Cells: self.cells_for_line(y), text_cache: self.text_cache}
 }
 
 func (self *LineBuf) AddLines(n uint) {
@@ -41,6 +63,12 @@ func (self *LineBuf) AddLines(n uint) {
 		self.scratch = self.scratch[0:ynum:cap(self.scratch)]
 		self.attrs = self.attrs[0:ynum:cap(self.attrs)]
 		self.cells = self.cells[0 : ynum*self.xnum : cap(self.cells)]
+		// the memory beyond the old length can hold what was there before the lines were removed
+		clear(self.attrs[self.ynum:])
+		clear(self.cells[self.ynum*self.xnum:])
+		for i := self.ynum; i < ynum; i++ {
+			self.line_map[i] = i
+		}
 	} else {
 		newattrs := make([]LineAttrs, ynum, ynum+extra_capacity)
 		copy(newattrs, self.attrs)
@@ -57,4 +85,177 @@ func (self *LineBuf) AddLines(n uint) {
 		self.scratch = make([]uint, len(self.line_map), cap(self.line_map))
 	}
 	self.ynum = ynum
+}
+
+// Clear all the lines
+func (self *LineBuf) Clear() {
+	clear(self.cells)
+	clear(self.attrs)
+	for i := range self.line_map {
+		self.line_map[i] = uint(i)
+	}
+}
+
+func (self *LineBuf) MarkLineDirty(y uint) { self.attrs[y].Set_has_dirty_text(1) }
+func (self *LineBuf) MarkLineClean(y uint) { self.attrs[y].Set_has_dirty_text(0) }
+
+func (self *LineBuf) SetLineHasImagePlaceholders(y uint, val bool) {
+	self.attrs[y].Set_has_image_placeholders(b2u8(val))
+}
+
+func (self *LineBuf) clear_attrs_and_dirty(y uint) {
+	self.attrs[y] = 0
+	self.attrs[y].Set_has_dirty_text(1)
+}
+
+// The numbers of the lines that have dirty text
+func (self *LineBuf) DirtyLines() []uint {
+	var ans []uint
+	for i, a := range self.attrs {
+		if a.Has_dirty_text() != 0 {
+			ans = append(ans, uint(i))
+		}
+	}
+	return ans
+}
+
+// Clear the lines in [start, end), setting their style to that of the cursor
+func (self *LineBuf) ClearLines(cursor *Cursor, start, end uint) {
+	var blank Cell
+	blank.W2.Set_style_idx(cursor.style_idx_in(self.text_cache.Styles))
+	first := self.cells_for_line(start)
+	for i := range first {
+		first[i] = blank
+	}
+	self.clear_attrs_and_dirty(start)
+	for i := start + 1; i < end; i++ {
+		copy(self.cells_for_line(i), first)
+		self.clear_attrs_and_dirty(i)
+	}
+}
+
+// Clear the line y, and its attributes if clear_attrs is true
+func (self *LineBuf) ClearLine(y uint, clear_attrs bool) {
+	clear(self.cells_for_line(y))
+	if clear_attrs {
+		self.attrs[y] = 0
+	}
+}
+
+// Whether the last cell of the line y is wrapped, which means that the next line continues it
+func (self *LineBuf) LineEndsWithContinuation(y uint) bool {
+	return y < self.ynum && self.cells_for_line(y)[self.xnum-1].W1.Next_char_was_wrapped() != 0
+}
+
+func (self *LineBuf) SetLastCharAsContinuation(y uint, continued bool) {
+	if y < self.ynum {
+		self.cells_for_line(y)[self.xnum-1].W1.Set_next_char_was_wrapped(b2u8(continued))
+	}
+}
+
+// Whether the line y continues the line above it
+func (self *LineBuf) IsContinued(y uint) bool {
+	return y > 0 && y < self.ynum && self.LineEndsWithContinuation(y-1)
+}
+
+// Scroll all the lines in [top, bottom] up by one. After scrolling, the line
+// at bottom is the one that was at top, it is not cleared.
+func (self *LineBuf) Index(top, bottom uint) {
+	if top+1 >= self.ynum || bottom >= self.ynum || bottom <= top {
+		return
+	}
+	old_top, old_attrs := self.line_map[top], self.attrs[top]
+	copy(self.line_map[top:bottom], self.line_map[top+1:bottom+1])
+	copy(self.attrs[top:bottom], self.attrs[top+1:bottom+1])
+	self.line_map[bottom], self.attrs[bottom] = old_top, old_attrs
+}
+
+// Scroll all the lines in [top, bottom] down by one. After scrolling, the line
+// at top is the one that was at bottom, it is not cleared.
+func (self *LineBuf) ReverseIndex(top, bottom uint) {
+	if top+1 >= self.ynum || bottom >= self.ynum || bottom <= top {
+		return
+	}
+	old_bottom, old_attrs := self.line_map[bottom], self.attrs[bottom]
+	copy(self.line_map[top+1:bottom+1], self.line_map[top:bottom])
+	copy(self.attrs[top+1:bottom+1], self.attrs[top:bottom])
+	self.line_map[top], self.attrs[top] = old_bottom, old_attrs
+}
+
+// Insert num blank lines at y, only changing lines in [y, bottom]
+func (self *LineBuf) InsertLines(num, y, bottom uint) {
+	if y >= self.ynum || y > bottom || bottom >= self.ynum {
+		return
+	}
+	ylimit := bottom + 1
+	if num = min(ylimit-y, num); num < 1 {
+		return
+	}
+	scratch := self.scratch[:num]
+	copy(scratch, self.line_map[ylimit-num:ylimit])
+	copy(self.line_map[y+num:ylimit], self.line_map[y:ylimit-num])
+	copy(self.attrs[y+num:ylimit], self.attrs[y:ylimit-num])
+	copy(self.line_map[y:y+num], scratch)
+	for i := y; i < y+num; i++ {
+		self.clear_line_and_attrs(i)
+	}
+}
+
+// Delete num lines at y, only changing lines in [y, bottom], blank lines are added at the bottom
+func (self *LineBuf) DeleteLines(num, y, bottom uint) {
+	if y >= self.ynum || y > bottom || bottom >= self.ynum {
+		return
+	}
+	ylimit := bottom + 1
+	if num = min(ylimit-y, num); num < 1 {
+		return
+	}
+	scratch := self.scratch[:num]
+	copy(scratch, self.line_map[y:y+num])
+	for i := y; i < ylimit && i+num < self.ynum; i++ {
+		self.line_map[i] = self.line_map[i+num]
+		self.attrs[i] = self.attrs[i+num]
+	}
+	copy(self.line_map[ylimit-num:ylimit], scratch)
+	for i := ylimit - num; i < ylimit; i++ {
+		self.clear_line_and_attrs(i)
+	}
+}
+
+func (self *LineBuf) clear_line_and_attrs(y uint) {
+	clear(self.cells_for_line(y))
+	self.attrs[y] = 0
+}
+
+// A copy of the line y, that does not share cells with the buffer
+func (self *LineBuf) CreateLineCopy(y uint) (Line, error) {
+	if y >= self.ynum {
+		return Line{}, errors.New("Out of bounds")
+	}
+	return self.Line(y).Copy(), nil
+}
+
+// Copy the line y to dest, which can belong to a different screen, setting its attributes to those of the line
+func (self *LineBuf) CopyLineTo(y uint, dest *Line) error {
+	if y >= self.ynum {
+		return errors.New("Out of bounds")
+	}
+	src := self.Line(y)
+	dest.Attrs = src.Attrs
+	copy(dest.Cells, src.Cells)
+	if self.text_cache != dest.text_cache {
+		dest.remap_style_idx_range(self.text_cache.Styles, 0, uint(min(len(src.Cells), len(dest.Cells))))
+	}
+	// all the cells of dest now have current style indices
+	if dest.style_generation != 0 {
+		dest.style_generation = dest.text_cache.Styles.generation
+	}
+	return nil
+}
+
+// Set the line at y to a copy of the line, which must belong to the same screen
+func (self *LineBuf) SetLine(y uint, line Line) {
+	copy(self.cells_for_line(y), line.Cells)
+	self.attrs[y] = line.Attrs
+	self.attrs[y].Set_has_dirty_text(1)
 }

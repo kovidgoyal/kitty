@@ -1,7 +1,11 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
 package vt
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 )
 
 var _ = fmt.Print
@@ -15,7 +19,322 @@ const (
 	OUTPUT_START
 )
 
+var ErrStaleStyles = errors.New("The formatting of this copy of a line is no longer valid, as the style table changed after it was copied")
+
+// A line of cells. Lines returned by LineBuf.Line() and HistoryBuf.Line() are
+// views into the buffer: Cells is a slice of the cells in it, but changes to
+// Attrs are not seen by the buffer.
 type Line struct {
 	Cells []Cell
 	Attrs LineAttrs
+	// The text cache of the screen the line belongs to, which also holds its style table
+	text_cache *TextCache
+	// For lines that are copies, the generation of the style table when the
+	// copy was made, zero for lines that are views into a buffer. The style
+	// indices in a copy are invalid after the style table is garbage collected.
+	style_generation uint32
+}
+
+func (self Line) styles_are_valid() bool {
+	return self.style_generation == 0 || self.style_generation == self.text_cache.Styles.generation
+}
+
+// The style of the cell at x
+func (self Line) Style(x uint) *CellStyle {
+	return self.text_cache.Styles.Get(self.Cells[x].W2.Style_idx())
+}
+
+// A copy of the line that does not share cells with the buffer it came from
+func (self Line) Copy() Line {
+	self.Cells = slices.Clone(self.Cells)
+	if self.style_generation == 0 { // a view of a buffer, its styles are valid now
+		self.style_generation = self.text_cache.Styles.generation
+	}
+	return self
+}
+
+// The number of cells up to and including the last one with text
+func (self Line) Length() uint {
+	for i := len(self.Cells); i > 0; i-- {
+		if self.Cells[i-1].Ch != 0 {
+			return uint(i)
+		}
+	}
+	return 0
+}
+
+func (self Line) LastCharHasWrappedFlag() bool {
+	return self.Cells[len(self.Cells)-1].W1.Next_char_was_wrapped() != 0
+}
+
+func (self Line) SetWrappedFlag(is_wrapped bool) {
+	self.Cells[len(self.Cells)-1].W1.Set_next_char_was_wrapped(b2u8(is_wrapped))
+}
+
+func b2u8(x bool) uint8 {
+	if x {
+		return 1
+	}
+	return 0
+}
+
+// Append the text of the cell c to dest, one codepoint if it has no combining
+// chars. Nothing is appended for an invalid index into the text cache.
+func (self Line) append_cell_text(dest []rune, c *Cell) []rune {
+	if c.Ch.Is_idx() != 0 {
+		return self.text_cache.AppendCharsAtIndex(c.Ch.Ch_or_idx(), dest)
+	}
+	return append(dest, rune(c.Ch.Ch_or_idx()))
+}
+
+// The text of the cell at x. For the first cell of a multicell char this is
+// the text of the char, for its other cells it is empty.
+func (self Line) TextAt(x uint) []rune {
+	c := &self.Cells[x]
+	if c.Ch.Is_idx() != 0 {
+		chars := self.text_cache.CharsAtIndex(c.Ch.Ch_or_idx())
+		if c.W2.Is_multicell() != 0 {
+			if c.W2.X() != 0 || c.W2.Y() != 0 || len(chars) == 0 {
+				return nil
+			}
+			return chars[1:]
+		}
+		return chars
+	}
+	return []rune{rune(c.Ch.Ch_or_idx())}
+}
+
+// The first codepoint of the cell at x, zero for cells that are not the first of a multicell char
+func (self Line) CharAt(x uint) rune {
+	c := &self.Cells[x]
+	if c.Ch.Is_idx() != 0 {
+		if c.W2.Is_multicell() != 0 && (c.W2.X() != 0 || c.W2.Y() != 0) {
+			return 0
+		}
+		return self.text_cache.FirstCharAtIndex(c.Ch.Ch_or_idx())
+	}
+	return rune(c.Ch.Ch_or_idx())
+}
+
+// The width of the char at x
+func (self Line) Width(x uint) uint {
+	c := &self.Cells[x]
+	if !c.HasText() {
+		return 0
+	}
+	if c.W2.Is_multicell() != 0 {
+		if c.W2.X() != 0 || c.W2.Y() != 0 {
+			return 0
+		}
+		return uint(c.W2.Width())
+	}
+	return 1
+}
+
+// Append the text of the line to dest, without trailing blank cells. Blank
+// cells are spaces, unless skip_zero_cells is true. The text of a multicell
+// char is that of its first cell, its other cells are skipped.
+func (self Line) AppendText(dest []rune, skip_zero_cells bool) []rune {
+	xlimit := self.Length()
+	for i := uint(0); i < xlimit; i++ {
+		c := &self.Cells[i]
+		start := len(dest)
+		dest = self.append_cell_text(dest, c)
+		if len(dest) == start {
+			dest = append(dest, 0)
+		}
+		if c.W2.Is_multicell() != 0 {
+			if c.W2.X() != 0 {
+				if s, _ := multicell_char_columns(self.Cells, i); s != i {
+					dest = dest[:start]
+					continue
+				}
+			}
+			// the rows of a multiline char below the first are not known here
+			if c.W2.Y() != 0 {
+				dest = dest[:start]
+				continue
+			}
+		}
+		if dest[start] == 0 {
+			if skip_zero_cells {
+				dest = dest[:start]
+				continue
+			}
+			dest[start] = ' '
+		}
+		if dest[start] == '\t' {
+			// the cells after a tab that are spaces are part of it, its second codepoint is their number
+			var num_cells_to_skip uint
+			if len(dest) > start+1 {
+				num_cells_to_skip = uint(dest[start+1])
+			}
+			dest = dest[:start+1]
+			for ; num_cells_to_skip > 0 && i+1 < xlimit && self.Cells[i+1].IsChar(' '); num_cells_to_skip-- {
+				i++
+			}
+		}
+	}
+	return dest
+}
+
+func (self Line) String() string {
+	return string(self.AppendText(make([]rune, 0, len(self.Cells)), false))
+}
+
+// Add ch as a combining char to the cell at x, which must not be part of a multicell char.
+func (self Line) AddCombiningChar(x uint, ch rune) error {
+	if x >= uint(len(self.Cells)) {
+		return errors.New("Column index out of bounds")
+	}
+	c := &self.Cells[x]
+	if c.W2.Is_multicell() != 0 {
+		return errors.New("cannot set combining char in a multicell")
+	}
+	var buf [8]rune
+	c.Ch = Ch(self.text_cache.GetOrInsertChars(append(self.append_cell_text(buf[:0], c), ch)))
+	c.Ch.Set_is_idx(1)
+	return nil
+}
+
+// Set the text and style of cells, from the cursor position, to the specified
+// part of text. The part must be in bounds, text that does not fit in the line is ignored.
+func (self Line) SetText(text []rune, offset, sz uint, cursor *Cursor) error {
+	if !self.styles_are_valid() {
+		return ErrStaleStyles
+	}
+	if offset+sz > uint(len(text)) {
+		return errors.New("Out of bounds offset/sz")
+	}
+	var template Cell
+	template.W2.Set_style_idx(self.text_cache.Styles.InternCached(&cursor.Style, &cursor.style_idx))
+	for i, ch := range text[offset : offset+sz] {
+		x := cursor.X + uint(i)
+		if x >= uint(len(self.Cells)) {
+			break
+		}
+		c := &self.Cells[x]
+		*c = template
+		c.Ch.Set_ch_or_idx(uint32(ch))
+	}
+	return nil
+}
+
+// Make a cursor with the formatting of the cell at x and the specified y
+func (self Line) CursorFrom(x, y uint) (Cursor, error) {
+	if !self.styles_are_valid() {
+		return Cursor{}, ErrStaleStyles
+	}
+	if x >= uint(len(self.Cells)) {
+		return Cursor{}, errors.New("Out of bounds x")
+	}
+	return Cursor{X: x, Y: y, Style: *self.Style(x)}, nil
+}
+
+// Clear the text of num cells from at, to ch, keeping their style. Cells out of bounds are ignored.
+func (self Line) ClearText(at, num uint, ch rune) {
+	at = min(at, uint(len(self.Cells)))
+	num = min(num, uint(len(self.Cells))-at)
+	for i := at; i < at+num; i++ {
+		c := &self.Cells[i]
+		style_idx := c.W2.Style_idx()
+		*c = Cell{}
+		c.SetChar(ch)
+		c.W2.Set_style_idx(style_idx)
+	}
+}
+
+// Apply the style of the cursor to num cells from at, optionally also clearing
+// their text and everything else about them. Cells out of bounds are ignored.
+func (self Line) ApplyCursor(cursor *Cursor, at, num uint, clear_char bool) error {
+	if !self.styles_are_valid() {
+		return ErrStaleStyles
+	}
+	at = min(at, uint(len(self.Cells)))
+	num = min(num, uint(len(self.Cells))-at)
+	style_idx := cursor.style_idx_in(self.text_cache.Styles)
+	cells := self.Cells[at : at+num]
+	if clear_char {
+		var blank Cell
+		blank.W2.Set_style_idx(style_idx)
+		for i := range cells {
+			cells[i] = blank
+		}
+	} else {
+		for i := range cells {
+			cells[i].W2.Set_style_idx(style_idx)
+		}
+	}
+	return nil
+}
+
+// Set the char at x, with the style of the cursor if there is one, otherwise
+// keeping the style of the cell. The cell is otherwise cleared. Unlike in C,
+// the style of hyperlinks, from the underline_hyperlinks option, is not applied,
+// the caller has to do that.
+func (self Line) SetChar(x uint, ch rune, cursor *Cursor, hyperlink_id uint16) error {
+	if !self.styles_are_valid() {
+		return ErrStaleStyles
+	}
+	if x >= uint(len(self.Cells)) {
+		return errors.New("Out of bounds")
+	}
+	c := &self.Cells[x]
+	style := *self.Style(x)
+	if cursor != nil {
+		style = cursor.Style
+	}
+	*c = Cell{}
+	c.SetChar(ch)
+	c.W1.Set_hyperlink_id(hyperlink_id)
+	c.W2.Set_style_idx(self.text_cache.Styles.Intern(&style))
+	return nil
+}
+
+// Copy the cell at src to the cell at x of dest, which can be on a different screen
+func (self Line) CopyChar(src uint, dest Line, x uint) error {
+	if !self.styles_are_valid() || !dest.styles_are_valid() {
+		return ErrStaleStyles
+	}
+	if src >= uint(len(self.Cells)) || x >= uint(len(dest.Cells)) {
+		return errors.New("Out of bounds")
+	}
+	dest.Cells[x] = self.Cells[src]
+	if self.text_cache != dest.text_cache {
+		dest.remap_style_idx_range(self.text_cache.Styles, x, 1)
+	}
+	return nil
+}
+
+// Change the style indices of cells copied from a buffer with a different style table
+func (self Line) remap_style_idx_range(src *CellStyleTable, at, num uint) {
+	var cache uint32
+	dest := self.text_cache.Styles
+	for i := at; i < at+num; i++ {
+		c := &self.Cells[i]
+		c.W2.Set_style_idx(dest.InternCached(src.Get(c.W2.Style_idx()), &cache))
+	}
+}
+
+// Whether the cells of the lines are the same, comparing their styles by value
+// if the lines are from different screens.
+func (self Line) Equal(other Line) bool {
+	if len(self.Cells) != len(other.Cells) || !self.styles_are_valid() || !other.styles_are_valid() {
+		return false
+	}
+	if self.text_cache == other.text_cache {
+		return slices.Equal(self.Cells, other.Cells)
+	}
+	for x, ca := range self.Cells {
+		cb := other.Cells[x]
+		if *self.Style(uint(x)) != *other.Style(uint(x)) {
+			return false
+		}
+		ca.W2.Set_style_idx(0)
+		cb.W2.Set_style_idx(0)
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }
