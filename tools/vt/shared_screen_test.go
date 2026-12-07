@@ -590,12 +590,14 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 	st.s.Output = &st.out
 	st.s.CellWidth, st.s.CellHeight = 10, 20
 	st.host = &test_host{Screen: st.s, clipboard_control: "write-clipboard write-primary read-clipboard-ask read-primary-ask"}
+	// The Python tests create their screens with a pager history of 1024 bytes unless the options give another size
+	pagerhist_size := uint(1024)
 	if o := spec.Options; o != nil {
 		if o.Scrollback_fill_enlarged_window != nil {
 			st.s.ScrollbackFillEnlargedWindow = *o.Scrollback_fill_enlarged_window
 		}
 		if o.Scrollback_pager_history_size != nil {
-			st.s.historybuf.SetPagerHistorySize(*o.Scrollback_pager_history_size)
+			pagerhist_size = *o.Scrollback_pager_history_size
 		}
 		if o.Force_ltr != nil {
 			st.s.ForceLTR = *o.Force_ltr
@@ -604,6 +606,7 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 			st.host.clipboard_control = *o.Clipboard_control
 		}
 	}
+	st.s.historybuf.SetPagerHistorySize(pagerhist_size)
 	st.p = NewParser(st.host)
 }
 
