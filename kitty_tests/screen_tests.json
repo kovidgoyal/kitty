@@ -603,7 +603,15 @@
       {"screen": {"options": {"scrollback_pager_history_size": 2048}}, "ops": [["historybuf.pagerhist_write", "abကော"], ["historybuf.pagerhist_rewrap", 3], ["historybuf.pagerhist_as_text"]], "result": "abကော"},
       {"screen": {"options": {"scrollback_pager_history_size": 8}}, "ops": [["historybuf.pagerhist_write", "😼"], ["historybuf.pagerhist_as_text"]], "result": "😼"},
       {"ops": [["historybuf.pagerhist_write", "abcd"], ["historybuf.pagerhist_as_text"]], "result": "😼abcd"},
-      {"ops": [["historybuf.pagerhist_write", "e"], ["historybuf.pagerhist_as_text"]], "result": "abcde"}
+      {"ops": [["historybuf.pagerhist_write", "e"], ["historybuf.pagerhist_as_text"]], "result": "abcde"},
+      {"comment": "A hyperlink continues across the lines of the pager history and is closed in the line it ends in", "screen": {"cols": 4, "lines": 2, "scrollback": 1}, "input": "\\x1b]8;;http://x\\x1b\\\\aaaa\\x1b]8;;\\x1b\\\\bb\\r\\nc\\r\\nd\\r\\ne\\r\\n"},
+      {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]8;;http://x\u001b\\aaaa\r\u001b[m\u001b]8;;\u001b\\bb\r\n"},
+      {"comment": "and across a rewrap of the pager history", "screen": {"cols": 4, "lines": 2, "scrollback": 1}, "input": "\\x1b]8;;http://x\\x1b\\\\aaaa\\x1b]8;;\\x1b\\\\bb\\r\\nc\\r\\nd\\r\\n"},
+      {"ops": [["resize", 2, 5], ["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]8;;http://x\u001b\\aaaa"},
+      {"input": "e\\r\\nf\\r\\ng\\r\\n"},
+      {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]8;;http://x\u001b\\aaaa\u001b[m\u001b]8;;\u001b\\bb\r\n\u001b[mc\r\n\u001b[md\r\n"},
+      {"comment": "Clearing the pager history forgets that it is to be rewrapped, what is written to it afterwards is at the current width", "screen": {"cols": 4, "lines": 2, "scrollback": 1}, "ops": [["draw", "aa"], ["carriage_return"], ["linefeed"], ["draw", "bb"], ["carriage_return"], ["linefeed"], ["draw", "cc"], ["carriage_return"], ["linefeed"], ["draw", "dd"], ["carriage_return"], ["linefeed"], ["historybuf.pagerhist_as_text"]], "result": "\u001b[maa\r\n"},
+      {"ops": [["resize", 2, 6], ["clear_scrollback"], ["draw", "ee"], ["carriage_return"], ["linefeed"], ["draw", "ff"], ["carriage_return"], ["linefeed"], ["draw", "gg"], ["carriage_return"], ["linefeed"], ["historybuf.pagerhist_as_text"]], "result": "\u001b[mdd\r\n"}
     ]},
     {"name": "visibility_reports", "steps": [
       {"input": "\\x1b[?2033$p", "written": "\\x1b[?2033;2$y", "clear_callbacks": true},

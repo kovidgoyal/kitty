@@ -739,6 +739,7 @@ pagerhist_rewrap_to(HistoryBuf *self, index_type cells_in_line) {
     if (!nph) return;
     nph->maximum_size = ph->maximum_size;
     nph->bidi_open = ph->bidi_open;
+    nph->active_hyperlink_id = ph->active_hyperlink_id;
     nph->ringbuf = ringbuf_new(MIN(ph->maximum_size, ringbuf_capacity(ph->ringbuf) + 4096));
     if (!nph->ringbuf) {
         free(nph);
