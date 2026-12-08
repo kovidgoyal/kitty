@@ -262,8 +262,13 @@ func (self *LineBuf) SetLine(y uint, line Line) error {
 	if !line.styles_are_valid() {
 		return ErrStaleStyles
 	}
+	self.set_line(y, line)
+	return nil
+}
+
+// SetLine() for a line whose styles are known to be valid, such as a view of a buffer of the same screen
+func (self *LineBuf) set_line(y uint, line Line) {
 	copy(self.cells_for_line(y), line.Cells)
 	self.attrs[y] = line.Attrs
 	self.attrs[y].Set_has_dirty_text(1)
-	return nil
 }

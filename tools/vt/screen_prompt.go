@@ -241,7 +241,7 @@ search:
 		}
 	}
 	for ; y < int(lb.ynum); y++ {
-		prompt_copy.SetLine(num_of_prompt_lines, lb.Line(uint(y)))
+		prompt_copy.set_line(num_of_prompt_lines, lb.Line(uint(y)))
 		num_of_prompt_lines++
 		lb.ClearLine(uint(y), false)
 		if y <= int(self.Cursor.Y) {

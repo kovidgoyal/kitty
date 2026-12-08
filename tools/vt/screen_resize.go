@@ -134,7 +134,7 @@ func (self *Screen) Resize(lines, columns uint) error {
 				break
 			}
 			self.index_down(0, self.lines-1, true)
-			self.main_linebuf.SetLine(0, popped)
+			self.main_linebuf.set_line(0, popped)
 			occupied_lines++
 			self.Cursor.Y++
 			sp.cursor.Y = min(sp.cursor.Y+1, self.lines-1)
@@ -164,7 +164,7 @@ func (self *Screen) Resize(lines, columns uint) error {
 			y = self.Cursor.Y - num_of_prompt_lines_above_cursor
 		}
 		for src_line := uint(0); src_line < num_of_prompt_lines && y < self.lines; src_line, y = src_line+1, y+1 {
-			self.main_linebuf.SetLine(y, prompt_copy.Line(src_line))
+			self.main_linebuf.set_line(y, prompt_copy.Line(src_line))
 		}
 	}
 	// done last, as the prompt lines above can replace the row the cursor is on

@@ -87,7 +87,7 @@ func (self *Screen) write_csi(data string) {
 
 func (self *Screen) write_escape_code(data string) {
 	if self.Output != nil {
-		self.Output.Write([]byte(data))
+		_, _ = self.Output.Write([]byte(data)) // documented on Output
 	}
 }
 

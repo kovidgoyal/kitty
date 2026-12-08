@@ -203,7 +203,6 @@ func (self *HistoryBuf) PagerHistoryAsText(upto_output_start bool) string {
 	return string(bytes.ToValidUTF8(self.PagerHistoryAsBytes(upto_output_start), nil))
 }
 
-// Set the maximum size in bytes of the scrollback pager history of the screen, zero disables it
 // The garbage collection of the hyperlink pool renumbers the hyperlinks of the
 // cells, the hyperlink open at the end of the pager history must follow,
 // otherwise its old id can be that of another hyperlink, which the line
@@ -218,6 +217,7 @@ func (self *HistoryBuf) remap_pagerhist_hyperlink(gc *HyperlinkGC) {
 	}
 }
 
+// Set the maximum size in bytes of the scrollback pager history of the screen, zero disables it
 func (self *Screen) SetScrollbackPagerHistorySize(sz uint) { self.historybuf.SetPagerHistorySize(sz) }
 
 // The text of the scrollback pager history, see HistoryBuf.PagerHistoryAsBytes()
