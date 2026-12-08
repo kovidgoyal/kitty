@@ -46,6 +46,15 @@ func (self *Screen) cell_takes_combining_chars(c *Cell) bool {
 	return c.HasText() && !(c.W2.Is_multicell() != 0 && c.W2.Y() != 0)
 }
 
+// The segmentation state after each printable ASCII char, from the reset state
+var ascii_segmentation_state = func() (ans [0x7f - ' ']wcswidth.GraphemeSegmentationResult) {
+	for i := range ans {
+		var s wcswidth.GraphemeSegmentationResult
+		ans[i] = s.Step(wcswidth.CharPropsFor(rune(i) + ' '))
+	}
+	return
+}()
+
 func (self *Screen) init_draw_state(s *draw_state) {
 	s.seg.Reset()
 	s.have_prev = false
@@ -57,12 +66,15 @@ func (self *Screen) init_draw_state(s *draw_state) {
 	if !s.have_prev {
 		return
 	}
-	line := self.linebuf.Line(s.prev_y)
-	c := &line.Cells[s.prev_x]
+	c := &self.linebuf.cells_for_line(s.prev_y)[s.prev_x]
 	if c.Ch.Is_idx() == 0 {
-		s.seg = s.seg.Step(wcswidth.CharPropsFor(rune(c.Ch.Ch_or_idx())))
+		if ch := rune(c.Ch.Ch_or_idx()); is_printable_ascii(ch) {
+			s.seg = ascii_segmentation_state[ch-' ']
+		} else {
+			s.seg = s.seg.Step(wcswidth.CharPropsFor(ch))
+		}
 	} else {
-		for _, ch := range line.append_cell_text(self.text_scratch[:0], c) {
+		for _, ch := range self.text_of_cell(c) {
 			s.seg = s.seg.Step(wcswidth.CharPropsFor(ch))
 		}
 	}
