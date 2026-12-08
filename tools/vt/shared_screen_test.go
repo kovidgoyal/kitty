@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kovidgoyal/kitty/tools/utils/style"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
@@ -41,7 +42,7 @@ type test_host struct {
 	num_of_resize_events int
 	// what the host of kitty does with the callbacks that need it
 	titlebuf, printbuf, program_status_reports, activation_token_requests []string
-	iconbuf, colorbuf                                                     string
+	iconbuf                                                               string
 	notifications                                                         [][]any
 }
 
@@ -61,11 +62,6 @@ func (h *test_host) SetTitle(title []byte) {
 	h.titlebuf = append(h.titlebuf, sanitize_title(string(title)))
 }
 func (h *test_host) SetIcon(icon []byte) { h.iconbuf += string(icon) }
-func (h *test_host) SetDynamicColor(code uint, data []byte) {
-	if code != 22 { // the pointer shape
-		h.colorbuf += string(data)
-	}
-}
 func (h *test_host) DesktopNotify(code uint, data []byte) {
 	h.notifications = append(h.notifications, []any{float64(code), string(data)})
 }
@@ -137,7 +133,7 @@ func (h *test_host) SetMode(mode uint, private bool) {
 func (h *test_host) clear() {
 	h.da1, h.cc_buf, h.num_of_resize_events = nil, nil, 0
 	h.titlebuf, h.printbuf, h.program_status_reports, h.activation_token_requests = nil, nil, nil, nil
-	h.iconbuf, h.colorbuf, h.notifications = "", "", nil
+	h.iconbuf, h.notifications = "", nil
 }
 
 type screen_test_state struct {
@@ -165,11 +161,14 @@ type screen_spec struct {
 	Lines      *uint `json:"lines"`
 	Scrollback *uint `json:"scrollback"`
 	Options    *struct {
-		Scrollback_fill_enlarged_window *bool   `json:"scrollback_fill_enlarged_window"`
-		Scrollback_pager_history_size   *uint   `json:"scrollback_pager_history_size"`
-		Force_ltr                       *bool   `json:"force_ltr"`
-		Clipboard_control               *string `json:"clipboard_control"`
+		Scrollback_fill_enlarged_window *bool    `json:"scrollback_fill_enlarged_window"`
+		Scrollback_pager_history_size   *uint    `json:"scrollback_pager_history_size"`
+		Force_ltr                       *bool    `json:"force_ltr"`
+		Clipboard_control               *string  `json:"clipboard_control"`
+		Background_opacity              *float32 `json:"background_opacity"`
 	} `json:"options"`
+	// The colors configured by the user, by the names of the options of kitty, as color specifications
+	Colors map[string]string `json:"colors"`
 }
 
 // The spec with the values that are given in other, which can be nil, replacing its own
@@ -179,6 +178,9 @@ func (self screen_spec) overridden_by(other *screen_spec) screen_spec {
 	}
 	self.Cols, self.Lines, self.Scrollback = cmp.Or(other.Cols, self.Cols), cmp.Or(other.Lines, self.Lines), cmp.Or(other.Scrollback, self.Scrollback)
 	self.Options = cmp.Or(other.Options, self.Options)
+	if other.Colors != nil {
+		self.Colors = other.Colors
+	}
 	return self
 }
 
@@ -335,24 +337,26 @@ type screen_test_step struct {
 	Result  json.RawMessage `json:"result"`
 	Input   *string         `json:"input"`
 	// The events of the parser, checked by the parser tests
-	Events          json.RawMessage      `json:"events"`
-	Lines           map[int]string       `json:"lines"`
-	Ansi            map[int]string       `json:"ansi"`
-	Visual_lines    map[uint]string      `json:"visual_lines"`
-	Cmd_output      map[int]string       `json:"cmd_output"`
-	Cmd_output_ansi map[int]string       `json:"cmd_output_ansi"`
-	Continued       map[uint]bool        `json:"continued"`
-	Hyperlink_ids   map[int][]uint16     `json:"hyperlink_ids"`
-	Selections      map[uint][]uint8     `json:"selections"`
-	Widths          map[int][]uint       `json:"widths"`
-	Wcswidth        map[string]int       `json:"wcswidth"`
-	Linebuf         *string              `json:"linebuf"`
-	History         *string              `json:"history"`
-	Cursor          *test_cursor         `json:"cursor"`
-	Cells           []test_cells         `json:"cells"`
-	Cpu_cells       []test_cpu_cells     `json:"cpu_cells"`
-	Multiline_chars string               `json:"multiline_chars"`
-	Written         *string              `json:"written"`
+	Events          json.RawMessage  `json:"events"`
+	Lines           map[int]string   `json:"lines"`
+	Ansi            map[int]string   `json:"ansi"`
+	Visual_lines    map[uint]string  `json:"visual_lines"`
+	Cmd_output      map[int]string   `json:"cmd_output"`
+	Cmd_output_ansi map[int]string   `json:"cmd_output_ansi"`
+	Continued       map[uint]bool    `json:"continued"`
+	Hyperlink_ids   map[int][]uint16 `json:"hyperlink_ids"`
+	Selections      map[uint][]uint8 `json:"selections"`
+	Widths          map[int][]uint   `json:"widths"`
+	Wcswidth        map[string]int   `json:"wcswidth"`
+	Linebuf         *string          `json:"linebuf"`
+	History         *string          `json:"history"`
+	Cursor          *test_cursor     `json:"cursor"`
+	Cells           []test_cells     `json:"cells"`
+	Cpu_cells       []test_cpu_cells `json:"cpu_cells"`
+	Multiline_chars string           `json:"multiline_chars"`
+	Written         *string          `json:"written"`
+	// The colors, by the names of kitty options, that the program running in the terminal currently sees, null for no color
+	Current_colors  map[string]*string   `json:"current_colors"`
 	Written_params  *test_written_params `json:"written_params"`
 	Clear_callbacks bool                 `json:"clear_callbacks"`
 	State           *struct {
@@ -377,7 +381,6 @@ type screen_test_step struct {
 		Titlebuf                  *[]string       `json:"titlebuf"`
 		Printbuf                  *[]string       `json:"printbuf"`
 		Iconbuf                   *string         `json:"iconbuf"`
-		Colorbuf                  *string         `json:"colorbuf"`
 		Notifications             json.RawMessage `json:"notifications"`
 		Program_status_reports    *[]string       `json:"program_status_reports"`
 		Activation_token_requests *[]string       `json:"activation_token_requests"`
@@ -605,7 +608,11 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 		if o.Clipboard_control != nil {
 			st.host.clipboard_control = *o.Clipboard_control
 		}
+		if o.Background_opacity != nil {
+			st.s.ColorProfile.BackgroundOpacity = *o.Background_opacity
+		}
 	}
+	st.configure_colors(spec.Colors)
 	st.s.historybuf.SetPagerHistorySize(pagerhist_size)
 	st.p = NewParser(st.host)
 }
@@ -711,6 +718,52 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 	}
 }
 
+// The names of the colors in the colors of the spec of tests and the checks of colors, with their getters
+var test_color_getters = map[string]func(*ColorProfile) (uint32, bool){
+	"foreground":           func(cp *ColorProfile) (uint32, bool) { return cp.DefaultFG(), true },
+	"background":           func(cp *ColorProfile) (uint32, bool) { return cp.DefaultBG(), true },
+	"cursor":               (*ColorProfile).CursorColor,
+	"cursor_text_color":    (*ColorProfile).CursorTextColor,
+	"selection_foreground": (*ColorProfile).HighlightFG,
+	"selection_background": (*ColorProfile).HighlightBG,
+	"visual_bell_color":    (*ColorProfile).VisualBellColor,
+}
+
+// The dynamic colors that can be configured by name
+var test_color_ids = map[string]dynamic_color_id{
+	"foreground": dc_default_fg, "background": dc_default_bg, "cursor": dc_cursor_color, "cursor_text_color": dc_cursor_text_color,
+	"selection_foreground": dc_highlight_fg, "selection_background": dc_highlight_bg, "visual_bell_color": dc_visual_bell_color,
+}
+
+// The name of palette colors is color and the index
+func palette_index_from_test_color_name(name string) (uint8, bool) {
+	if n, found := strings.CutPrefix(name, "color"); found {
+		if i, err := strconv.ParseUint(n, 10, 8); err == nil {
+			return uint8(i), true
+		}
+	}
+	return 0, false
+}
+
+// Configure the colors of the screen like the options of kitty in Python tests
+func (st *screen_test_state) configure_colors(colors map[string]string) {
+	t, cp := st.t, &st.s.ColorProfile
+	for name, spec := range colors {
+		c, err := style.ParseColor(spec)
+		if err != nil {
+			t.Fatalf("invalid color for %s: %s", name, spec)
+		}
+		if id, found := test_color_ids[name]; found {
+			*cp.Configured.get(id) = DynamicColor{Type: COLOR_IS_RGB, RGB: c.AsRGB()}
+		} else if i, found := palette_index_from_test_color_name(name); found {
+			cp.OrigColorTable[i] = c.AsRGB()
+		} else {
+			t.Fatalf("unknown color name: %s", name)
+		}
+	}
+	cp.Resolve()
+}
+
 func (st *screen_test_state) check(step screen_test_step) {
 	t, s, msg := st.t, st.s, st.msg
 	t.Helper()
@@ -731,6 +784,25 @@ func (st *screen_test_state) check(step screen_test_step) {
 	for y, text := range step.Ansi {
 		if got := st.screen_line(y).AsANSI(); got != text {
 			t.Errorf("%s ansi %d: expected %q got %q", msg, y, text, got)
+		}
+	}
+	for name, expected := range step.Current_colors {
+		var rgb uint32
+		is_set := true
+		if getter, found := test_color_getters[name]; found {
+			rgb, is_set = getter(&s.ColorProfile)
+		} else if i, found := palette_index_from_test_color_name(name); found {
+			rgb = s.ColorProfile.PaletteColor(i)
+		} else {
+			t.Fatalf("%s: unknown color name: %s", msg, name)
+		}
+		var got *string
+		if is_set {
+			x := fmt.Sprintf("#%06x", rgb)
+			got = &x
+		}
+		if !(got == nil && expected == nil || got != nil && expected != nil && *got == *expected) {
+			t.Errorf("%s current color %s: expected %v got %v", msg, name, expected, got)
 		}
 	}
 	if step.Written != nil {
@@ -778,9 +850,6 @@ func (st *screen_test_state) check(step screen_test_step) {
 		}
 		if c.Iconbuf != nil && *c.Iconbuf != h.iconbuf {
 			t.Errorf("%s callbacks iconbuf: expected %q got %q", msg, *c.Iconbuf, h.iconbuf)
-		}
-		if c.Colorbuf != nil && *c.Colorbuf != h.colorbuf {
-			t.Errorf("%s callbacks colorbuf: expected %q got %q", msg, *c.Colorbuf, h.colorbuf)
 		}
 	}
 	if step.Clear_callbacks {

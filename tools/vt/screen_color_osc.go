@@ -1,0 +1,310 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package vt
+
+import (
+	"encoding/base64"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/kovidgoyal/kitty/tools/utils/style"
+)
+
+// The handling of the escape codes that change colors and ask for their
+// values, which is done by the host in C, in window.py. Only palette colors,
+// the colors of the program and transparent background colors are changed, the
+// configured colors are the concern of the host.
+
+// The color of the specification in an escape code
+func parse_color_spec(spec string) (uint32, bool) {
+	c, err := style.ParseColor(spec)
+	if err != nil {
+		return 0, false
+	}
+	return c.AsRGB(), true
+}
+
+// The text of an OSC 4, 10, ... reply to a query, the color with 16 bits for each component
+func color_report_payload(code string, rgb uint32) string {
+	r, g, b := (rgb>>16)&0xff, (rgb>>8)&0xff, rgb&0xff
+	return fmt.Sprintf("%s;rgb:%04x/%04x/%04x", code, r|r<<8, g|g<<8, b|b<<8)
+}
+
+func (self *Screen) write_osc(payload string) { self.write_escape_code("\x1b]" + payload + "\x1b\\") }
+
+// The dynamic color with the OSC code, 100 more for the codes that reset it
+func dynamic_color_for_code(code uint) (id dynamic_color_id, ok bool) {
+	switch code {
+	case 10, 110:
+		return dc_default_fg, true
+	case 11, 111:
+		return dc_default_bg, true
+	case 12, 112:
+		return dc_cursor_color, true
+	case 17, 117:
+		return dc_highlight_bg, true
+	case 19, 119:
+		return dc_highlight_fg, true
+	}
+	return 0, false
+}
+
+// OSC 10-12, 17 and 19 and their reset codes 110-112, 117 and 119. Each value,
+// separated by semicolons, is for the next code. A query value of ? is answered
+// even for the reset codes.
+func (self *Screen) SetDynamicColor(code uint, data []byte) {
+	if code == 22 {
+		// pointer shapes are not handled by the Screen
+		return
+	}
+	cp := &self.ColorProfile
+	dirtied := false
+	for val := range strings.SplitSeq(string(data), ";") {
+		if id, ok := dynamic_color_for_code(code); ok {
+			if val == "?" {
+				rgb, _ := cp.resolve(id)
+				self.write_osc(color_report_payload(strconv.FormatUint(uint64(code), 10), rgb))
+			} else {
+				dirtied = true
+				// As in kitty a value that is not a color resets the color, as does the reset code
+				rgb, ok := parse_color_spec(val)
+				if ok && code < 100 {
+					cp.set_dynamic_color(id, rgb)
+				} else {
+					cp.reset_dynamic_color(id)
+				}
+			}
+		}
+		code++
+	}
+	if dirtied {
+		self.IsDirty = true
+	}
+}
+
+// Remove the underscores allowed between digits of numbers by Python, ok is false if there are others
+func remove_digit_underscores(s string) (string, bool) {
+	if !strings.Contains(s, "_") {
+		return s, true
+	}
+	is_digit := func(i int) bool { return 0 <= i && i < len(s) && '0' <= s[i] && s[i] <= '9' }
+	for i := range len(s) {
+		if s[i] == '_' && !(is_digit(i-1) && is_digit(i+1)) {
+			return "", false
+		}
+	}
+	return strings.ReplaceAll(s, "_", ""), true
+}
+
+// As Python's int() for decimal numbers, except that non-ASCII digits and
+// whitespace are not supported
+func parse_decimal(s string) (int, bool) {
+	s, ok := remove_digit_underscores(strings.TrimSpace(s))
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	return n, err == nil
+}
+
+// OSC 4, setting and querying palette colors, and OSC 104, resetting them
+func (self *Screen) SetColorTableColor(code uint, data []byte) {
+	cp := &self.ColorProfile
+	value := string(data)
+	switch code {
+	case 4:
+		parts := strings.Split(value, ";")
+		if len(parts)%2 != 0 {
+			return
+		}
+		changed := false
+		for i := 0; i < len(parts); i += 2 {
+			c, ok := parse_decimal(parts[i])
+			if !ok || c < 0 || c > 255 {
+				continue
+			}
+			if spec := parts[i+1]; spec == "?" {
+				self.write_osc(color_report_payload("4;"+strconv.Itoa(c), cp.PaletteColor(uint8(c))))
+			} else if rgb, ok := parse_color_spec(spec); ok {
+				changed = true
+				cp.SetColor(uint8(c), rgb)
+			}
+		}
+		if changed {
+			self.IsDirty = true
+		}
+	case 104:
+		if strings.TrimSpace(value) == "" {
+			cp.ResetColorTable()
+		} else {
+			for x := range strings.SplitSeq(value, ";") {
+				if y, ok := parse_decimal(x); ok && 0 <= y && y <= 255 {
+					cp.ResetColor(uint8(y))
+				}
+			}
+		}
+		self.IsDirty = true
+	}
+}
+
+// As Python's float() for decimal numbers, with the same exceptions as parse_decimal
+func parse_float(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	// hexadecimal floats are not accepted by Python
+	if strings.ContainsAny(s, "xX") {
+		return 0, false
+	}
+	s, ok := remove_digit_underscores(s)
+	if !ok {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if ne, ok := err.(*strconv.NumError); ok && ne.Err == strconv.ErrRange {
+		// out of range numbers are infinite
+		return f, true
+	}
+	return f, err == nil
+}
+
+var osc21_dynamic_colors = map[string]dynamic_color_id{
+	"foreground":           dc_default_fg,
+	"background":           dc_default_bg,
+	"selection_background": dc_highlight_bg,
+	"selection_foreground": dc_highlight_fg,
+	"cursor":               dc_cursor_color,
+	"cursor_text":          dc_cursor_text_color,
+	"visual_bell":          dc_visual_bell_color,
+}
+
+const transparent_background_color_prefix = "transparent_background_color"
+
+func is_ascii_digits(s string) bool {
+	for _, c := range []byte(s) {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+func serialize_color(rgb uint32, ok bool) string {
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("rgb:%02x/%02x/%02x", (rgb>>16)&0xff, (rgb>>8)&0xff, rgb&0xff)
+}
+
+// OSC 21, a series of key=value fields, with keys that are the names of
+// colors. If the value is ? the color is reported, if it is empty the color is
+// reset or, for colors that can be null, set to null and if there is no =
+// the color is reset to the configured one.
+func (self *Screen) ColorControl(code uint, data []byte) {
+	cp := &self.ColorProfile
+	// Only printable ASCII is allowed as it is echoed back
+	value := strings.Map(func(r rune) rune {
+		if r < ' ' || r > '~' {
+			return -1
+		}
+		return r
+	}, string(data))
+	var responses []string
+	mark_unknown := func(key string) {
+		// The field name is base64 encoded rather than echoed verbatim, otherwise
+		// this escape code could be abused to make the terminal emit arbitrary text
+		responses = append(responses, "unknown="+base64.RawStdEncoding.EncodeToString([]byte(key)))
+	}
+	for rec := range strings.SplitSeq(value, ";") {
+		key, val, has_val := strings.Cut(rec, "=")
+		if key == "" {
+			// ignore empty fields, e.g. from a stray or trailing semicolon
+			continue
+		}
+		if suffix, ok := strings.CutPrefix(key, transparent_background_color_prefix); ok {
+			// Only respond to in-range indices, any other index is an unknown field
+			if index, err := strconv.Atoi(suffix); err == nil && is_ascii_digits(suffix) && 1 <= index && index <= 8 {
+				if r, ok := self.transparent_background_color_control(index-1, key, val, has_val); ok {
+					responses = append(responses, r)
+				}
+			} else {
+				mark_unknown(key)
+			}
+			continue
+		}
+		id, is_dynamic := osc21_dynamic_colors[key]
+		colnum := -1
+		if is_ascii_digits(key) {
+			if n, err := strconv.Atoi(key); err == nil {
+				colnum = n
+			}
+		}
+		if !is_dynamic && !(0 <= colnum && colnum <= 255) {
+			mark_unknown(key)
+			continue
+		}
+		switch {
+		case has_val && val == "?":
+			if is_dynamic {
+				responses = append(responses, key+"="+serialize_color(cp.resolve(id)))
+			} else {
+				responses = append(responses, key+"="+serialize_color(cp.PaletteColor(uint8(colnum)), true))
+			}
+		case has_val && is_dynamic:
+			if val != "" {
+				val, _, _ = strings.Cut(val, "@")
+				if rgb, ok := parse_color_spec(val); ok {
+					cp.set_dynamic_color(id, rgb)
+				}
+			} else if id.is_nullable() {
+				cp.set_dynamic_color_to_none(id)
+			}
+		case has_val:
+			val, _, _ = strings.Cut(val, "@")
+			if val != "" {
+				if rgb, ok := parse_color_spec(val); ok {
+					cp.SetColor(uint8(colnum), rgb)
+				}
+			} else if colnum > 15 {
+				cp.SetColor(uint8(colnum), NULL_COLOR_VALUE)
+			} else {
+				cp.ResetColor(uint8(colnum))
+			}
+		case is_dynamic:
+			cp.reset_dynamic_color(id)
+		default:
+			cp.ResetColor(uint8(colnum))
+		}
+	}
+	if len(responses) > 0 {
+		self.write_osc(fmt.Sprintf("%d;%s", code, strings.Join(responses, ";")))
+	}
+}
+
+// The part of OSC 21 for transparent_background_colorN, the reply to a query if there is one
+func (self *Screen) transparent_background_color_control(i int, key, val string, has_val bool) (reply string, ok bool) {
+	cp := &self.ColorProfile
+	switch {
+	case !has_val:
+		cp.SetTransparentBackgroundColor(uint(i), nil, 0)
+	case val == "?":
+		rgb, opacity, is_set := cp.TransparentBackgroundColor(uint(i))
+		if !is_set {
+			return key + "=", true
+		}
+		// The opacity is reported as it is after being converted to an 8 bit alpha value
+		alpha := float32(255) * opacity
+		report := math.Max(0, math.Min(float64(uint32(alpha))/255, 1))
+		return fmt.Sprintf("%s=%s@%.4f", key, serialize_color(rgb, true), report), true
+	default:
+		col, opacity_spec, _ := strings.Cut(val, "@")
+		opacity, ok := parse_float(opacity_spec)
+		if !ok {
+			opacity = -1
+		}
+		if rgb, ok := parse_color_spec(col); ok {
+			cp.SetTransparentBackgroundColor(uint(i), &rgb, float32(opacity))
+		}
+	}
+	return "", false
+}

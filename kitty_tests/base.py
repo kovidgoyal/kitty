@@ -31,6 +31,7 @@ from kitty.fast_data_types import (
     CURSOR_UNDERLINE,
     NO_CURSOR_SHAPE,
     TEXT_SIZE_CODE,
+    ColorProfile,
     Cursor,
     HistoryBuf,
     Line,
@@ -149,7 +150,7 @@ class Callbacks:
         else:
             from kitty.window import dynamic_color_control
 
-            responses = []
+            responses: list[str] = []
             dynamic_color_control(self.color_profile, code, str(data or b'', 'utf-8', 'replace'), responses)
             for payload in responses:
                 self.write_osc(payload)
@@ -157,7 +158,7 @@ class Callbacks:
     def set_color_table_color(self, code, data='') -> None:
         from kitty.window import color_table_control
 
-        responses = []
+        responses: list[str] = []
         color_table_control(self.color_profile, code, str(data or b'', 'utf-8', 'replace'), responses)
         for payload in responses:
             self.write_osc(payload)
@@ -360,6 +361,7 @@ class SharedTestScreen(TypedDict, total=False):
     cell_width: int
     cell_height: int
     options: dict[str, object]
+    colors: dict[str, str]
 
 
 class SharedTestLine(TypedDict):
@@ -401,6 +403,7 @@ class SharedTestStep(TypedDict, total=False):
     wcswidth: dict[str, int]
     written: str
     written_params: list[object]
+    current_colors: dict[str, str | None]
     callbacks: dict[str, object]
     clear_callbacks: bool
     multiline_chars: Literal['in_bounds', 'not_torn']
@@ -573,6 +576,29 @@ CURSOR_SHAPE_NAMES: dict[int, str | None] = {
     CURSOR_UNDERLINE: 'underline',
     CURSOR_HOLLOW: 'hollow',
 }
+
+
+# the colors of the program running in the terminal, by the names of the kitty
+# options that configure them
+DYNAMIC_COLOR_OPTIONS = {
+    'foreground': 'default_fg',
+    'background': 'default_bg',
+    'cursor': 'cursor_color',
+    'cursor_text_color': 'cursor_text_color',
+    'selection_foreground': 'highlight_fg',
+    'selection_background': 'highlight_bg',
+    'visual_bell_color': 'visual_bell_color',
+}
+
+
+def current_color(cp: ColorProfile, name: str) -> str | None:
+    if attr := DYNAMIC_COLOR_OPTIONS.get(name):
+        c = getattr(cp, attr)
+    elif name.startswith('color') and name[5:].isdigit():
+        c = cp.as_color((int(name[5:]) << 8) | 1)
+    else:
+        raise KeyError(f'Unknown color name: {name}')
+    return None if c is None else f'#{c.red:02x}{c.green:02x}{c.blue:02x}'
 
 
 def as_test_value(attr: str, val: object) -> object:
@@ -795,7 +821,7 @@ class BaseTest(TestCase):
                     scrollback=sc.get('scrollback', 5),
                     cell_width=sc.get('cell_width', 10),
                     cell_height=sc.get('cell_height', 20),
-                    options=sc.get('options'),
+                    options={**sc.get('options', {}), **{k: to_color(v, True) for k, v in sc.get('colors', {}).items()}},
                 )
             c: Callbacks = s.callbacks
             result: object = None
@@ -894,6 +920,8 @@ class BaseTest(TestCase):
                 self.ae(width, fast_data_types.wcswidth(text), msg)
             if 'written' in step:
                 self.ae(unescape_bytes(step['written']), c.wtcbuf, msg)
+            if 'current_colors' in step:
+                self.ae(step['current_colors'], {name: current_color(s.color_profile, name) for name in step['current_colors']}, msg)
             if 'written_params' in step:
                 prefix, params, suffix = step['written_params']
                 if not isinstance(params, list):

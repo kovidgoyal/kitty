@@ -99,7 +99,7 @@ func NewScreen(columns, lines, scrollback uint) (*Screen, error) {
 	if err != nil {
 		return nil, err
 	}
-	ans := &Screen{columns: columns, lines: lines, text_cache: tc, historybuf: hb, Hyperlinks: NewHyperlinkPool()}
+	ans := &Screen{columns: columns, lines: lines, text_cache: tc, historybuf: hb, Hyperlinks: NewHyperlinkPool(), ColorProfile: NewColorProfile()}
 	ans.Hyperlinks.Collect = ans.garbage_collect_hyperlink_pool
 	hb.Hyperlinks = ans.Hyperlinks
 	ans.main_linebuf = NewLineBuf(columns, lines, tc)
