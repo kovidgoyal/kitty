@@ -757,9 +757,8 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
                             changed = True
                 else:
                     if 0 <= colnum <= 255:
-                        val = val.partition('@')[0]
                         if val:
-                            if (col := to_color(val)) is not None:
+                            if (col := to_color(val.partition('@')[0])) is not None:
                                 cp.set_color(colnum, color_as_int(col))
                                 changed = True
                         elif colnum > 15:

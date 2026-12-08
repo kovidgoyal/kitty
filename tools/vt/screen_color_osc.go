@@ -258,9 +258,9 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 				changed = true
 			}
 		case has_val:
-			val, _, _ = strings.Cut(val, "@")
 			if val != "" {
-				if rgb, ok := parse_color_spec(val); ok {
+				spec, _, _ := strings.Cut(val, "@")
+				if rgb, ok := parse_color_spec(spec); ok {
 					cp.SetColor(uint8(colnum), rgb)
 					changed = true
 				}
