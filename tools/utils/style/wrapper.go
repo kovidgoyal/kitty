@@ -92,14 +92,20 @@ func fas_uint8(x float64) uint8 {
 }
 
 func (self *RGBA) parse_rgb_intensities(r string, g string, b string) bool {
-	var rv, gv, bv float64
-	var err error
-	for i, x := range [3]*float64{&rv, &gv, &bv} {
-		if *x, err = strconv.ParseFloat([]string{r, g, b}[i], 64); err != nil || math.IsNaN(*x) {
-			return false
+	parse := func(s string) (uint8, bool) {
+		x, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsNaN(x) {
+			return 0, false
 		}
+		return fas_uint8(x), true
 	}
-	self.Red, self.Green, self.Blue = fas_uint8(rv), fas_uint8(gv), fas_uint8(bv)
+	rv, rok := parse(r)
+	gv, gok := parse(g)
+	bv, bok := parse(b)
+	if !rok || !gok || !bok {
+		return false
+	}
+	self.Red, self.Green, self.Blue = rv, gv, bv
 	return true
 }
 

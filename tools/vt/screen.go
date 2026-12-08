@@ -75,7 +75,7 @@ type Screen struct {
 	selections           selections_state
 	// The ranges of the cells of the URL or hyperlink under the mouse
 	url_ranges selections_state
-	// The colors changed by the program, see ColorProfile
+	// The configured colors and the colors changed by the program, see ColorProfile
 	ColorProfile ColorProfile
 	// The characters, other than letters and digits, that are part of words when selecting by word
 	SelectByWordCharacters, SelectByWordCharactersForward string

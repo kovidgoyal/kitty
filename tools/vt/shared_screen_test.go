@@ -718,18 +718,7 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 	}
 }
 
-// The names of the colors in the colors of the spec of tests and the checks of colors, with their getters
-var test_color_getters = map[string]func(*ColorProfile) (uint32, bool){
-	"foreground":           func(cp *ColorProfile) (uint32, bool) { return cp.DefaultFG(), true },
-	"background":           func(cp *ColorProfile) (uint32, bool) { return cp.DefaultBG(), true },
-	"cursor":               (*ColorProfile).CursorColor,
-	"cursor_text_color":    (*ColorProfile).CursorTextColor,
-	"selection_foreground": (*ColorProfile).HighlightFG,
-	"selection_background": (*ColorProfile).HighlightBG,
-	"visual_bell_color":    (*ColorProfile).VisualBellColor,
-}
-
-// The dynamic colors that can be configured by name
+// The dynamic colors, by the names of the options of kitty, in the colors of the spec of tests and the checks of colors
 var test_color_ids = map[string]dynamic_color_id{
 	"foreground": dc_default_fg, "background": dc_default_bg, "cursor": dc_cursor_color, "cursor_text_color": dc_cursor_text_color,
 	"selection_foreground": dc_highlight_fg, "selection_background": dc_highlight_bg, "visual_bell_color": dc_visual_bell_color,
@@ -789,8 +778,11 @@ func (st *screen_test_state) check(step screen_test_step) {
 	for name, expected := range step.Current_colors {
 		var rgb uint32
 		is_set := true
-		if getter, found := test_color_getters[name]; found {
-			rgb, is_set = getter(&s.ColorProfile)
+		if id, found := test_color_ids[name]; found {
+			// as in kitty, the colors that can not be null are black when special
+			if rgb, is_set = s.ColorProfile.resolve(id); !id.is_nullable() {
+				is_set = true
+			}
 		} else if i, found := palette_index_from_test_color_name(name); found {
 			rgb = s.ColorProfile.PaletteColor(i)
 		} else {

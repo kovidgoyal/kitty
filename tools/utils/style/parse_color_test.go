@@ -21,16 +21,13 @@ func TestParseColorMatchesC(t *testing.T) {
 		"oklch(0.5 0.1 120)":       {92, 107, 33},
 		"oklch(0.5 0.1 120 / 0.5)": {92, 107, 33},
 		"oklch(0.5 0.1 120":        nil,
-		"lab(50% 20 -30)":          nil, // checked below, must equal lab(50 20 -30)
+		"lab(50% 20 -30)":          {127, 109, 170},
+		"lab(50 20 -30)":           {127, 109, 170},
 		"#ffff":                    nil,
 		"#fffffffffffffff":         nil,
 	} {
 		got, err := ParseColor(spec)
 		switch {
-		case expected == nil && spec == "lab(50% 20 -30)":
-			if want, _ := ParseColor("lab(50 20 -30)"); err != nil || got != want {
-				t.Errorf("%q: %v %v", spec, got, err)
-			}
 		case expected == nil:
 			if err == nil {
 				t.Errorf("%q: unexpectedly parsed as %v", spec, got)
