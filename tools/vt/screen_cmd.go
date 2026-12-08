@@ -209,8 +209,7 @@ func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upp
 	var row int
 	ansi := ANSIState{Hyperlinks: self.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) { return self.range_row_cells(oo.start + row + dy) }}
 	if as_ansi && after_pagerhist {
-		// The output continues or closes the hyperlink left open at the end of the pager history
-		ansi.active_hyperlink_id = self.historybuf.pagerhist.active_hyperlink_id
+		ansi.active_hyperlink_id = self.historybuf.pager_history_hyperlink_open(true)
 	}
 	for y := range int(oo.num_lines) {
 		row = y

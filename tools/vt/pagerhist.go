@@ -178,8 +178,7 @@ func (self *HistoryBuf) PagerHistoryRewrap(cells_in_line uint) {
 	}
 }
 
-// The pager history as bytes. If upto_output_start is true then only from the last shell integration output start mark.
-func (self *HistoryBuf) PagerHistoryAsBytes(upto_output_start bool) []byte {
+func (self *HistoryBuf) pager_history_for_export(upto_output_start bool) []byte {
 	ph := self.pagerhist
 	if ph == nil || ph.len() == 0 {
 		return nil
@@ -194,7 +193,19 @@ func (self *HistoryBuf) PagerHistoryAsBytes(upto_output_start bool) []byte {
 			ans = ans[p:]
 		}
 	}
-	return bytes.Clone(ans)
+	return ans
+}
+
+// The pager history as bytes. If upto_output_start is true then only from the last shell integration output start mark.
+func (self *HistoryBuf) PagerHistoryAsBytes(upto_output_start bool) []byte {
+	return bytes.Clone(self.pager_history_for_export(upto_output_start))
+}
+
+func (self *HistoryBuf) pager_history_hyperlink_open(upto_output_start bool) uint16 {
+	if ph := self.pagerhist; ph != nil && ph.active_hyperlink_id != 0 && bytes.Contains(self.pager_history_for_export(upto_output_start), []byte("\x1b]8;")) {
+		return ph.active_hyperlink_id
+	}
+	return 0
 }
 
 // The text of the pager history, see PagerHistoryAsBytes(), with invalid UTF-8

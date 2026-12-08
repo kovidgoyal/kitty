@@ -917,6 +917,20 @@ class TestScreen(BaseTest):
                     self.ae([replay.line(y).hyperlink_ids()[0] for y in rows], expected_ids)
             self.assertNotIn('\x1b', as_text(s, add_history=True))
 
+    def test_truncated_pager_history_hyperlink_export(self):
+        from kitty.window import as_text, cmd_output
+
+        opening, closing = '\x1b]8;;http://A\x1b\\', '\x1b]8;;\x1b\\'
+        s = self.create_screen(cols=4, lines=2, scrollback=2, options={'scrollback_pager_history_size': 24})
+        parse_bytes(s, f'\x1b]133;A\x07$ p\r\n\x1b]133;C\x07{opening}aaaa\r\nbbbb\r\ncccc\r\ndddd\r\neeee{closing}\r\np\r\nq'.encode())
+        self.ae(s.historybuf.pagerhist_as_text(), 'aaaa\r\n\x1b[mbbbb\r\n\x1b[mcccc\r\n')
+        for name, output in (('scrollback', as_text(s, as_ansi=True, add_history=True)), ('command', cmd_output(s, as_ansi=True))):
+            with self.subTest(export=name):
+                replay = self.create_screen(cols=4, lines=7)
+                parse_bytes(replay, output.replace('\n', '\r\n').encode())
+                self.ae([str(replay.line(y)) for y in range(3, 7)], ['dddd', 'eeee', 'p', 'q'])
+                self.ae([replay.line(y).hyperlink_ids()[0] for y in range(3, 7)], [1, 1, 0, 0])
+
     def test_wrapping_serialization(self):
         from kitty.window import as_text
 

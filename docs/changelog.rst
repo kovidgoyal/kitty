@@ -442,6 +442,9 @@ Detailed list of changes
   without a value, such as ``OLDPWD`` before the first ``cd``, so that
   ``PATH`` and ``VIRTUAL_ENV`` were not cloned
 
+- Preserve scrollback hyperlinks in ANSI exports when their opening sequence
+  has been cut from the pager history being exported
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

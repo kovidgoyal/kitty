@@ -583,7 +583,7 @@ row_cells(void *x, int y, const CPUCell **cells) {
 static PyObject *
 as_text(LineBuf *self, PyObject *args) {
     ANSIBuf output = {0};
-    PyObject *ans = as_text_generic(args, self, get_line, row_cells, self->ynum, &output, false, NULL, 0, false);
+    PyObject *ans = as_text_generic(args, self, get_line, row_cells, self->ynum, &output, false, NULL, NULL, false);
     free(output.buf);
     return ans;
 }

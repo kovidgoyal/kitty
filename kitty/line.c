@@ -1381,7 +1381,7 @@ as_text_generic(
     ANSIBuf *ansibuf,
     bool add_trailing_newline,
     ansi_bidi_above_func *bidi_above,
-    hyperlink_id_type hyperlink_above,
+    ansi_hyperlink_above_func *hyperlink_above,
     bool continues_previous) {
 #define APPEND(x)                                                           \
     {                                                                       \
@@ -1414,7 +1414,7 @@ as_text_generic(
     if (nl == NULL || cr == NULL || sgr_reset == NULL) return NULL;
     GenericNeighbourRows neighbours = {.container = container, .row_cells = row_cells};
     ANSILineState s = {.output_buf = ansibuf, .neighbour_row = generic_neighbour_row, .neighbour_row_ctx = &neighbours};
-    ansibuf->active_hyperlink_id = as_ansi && (continues_previous || continues_previous_arg) ? hyperlink_above : 0;
+    ansibuf->active_hyperlink_id = as_ansi && hyperlink_above && (continues_previous || continues_previous_arg) ? hyperlink_above(container) : 0;
     // before any line is got, as the lines may be views that reading the lines above changes
     if (as_ansi && bidi_above && lines) ansi_bidi_continue(&s, bidi_above(container), continues_previous || continues_previous_arg);
     bool need_newline = false, last_continued = false;
