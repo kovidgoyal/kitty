@@ -1186,7 +1186,6 @@ prepare_to_render_os_window(
                     if (os_window->last_active_tab != os_window->active_tab && os_window->last_active_tab < os_window->num_tabs) {
                         tab->cursor_trail = os_window->tabs[os_window->last_active_tab].cursor_trail;
                         tab->cursor_trail.needs_render = true;
-                        tab->cursor_trail.updated_at = now;
                         os_window->cursor_blink_zero_time = now;
                     }
                     bool was_rendering = tab->cursor_trail.needs_render;

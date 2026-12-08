@@ -3,6 +3,9 @@
 
 #define WD w->render_data
 #define EDGE(axis, index) ct->cursor_edge_##axis[index]
+// The longest time step the trail takes in the first frame after the cursor
+// moves to a different window, one frame at 60 FPS
+#define WINDOW_CHANGE_MAX_STEP (MONOTONIC_T_1e9 / 60)
 
 inline static float
 norm(float x, float y) {
@@ -210,14 +213,16 @@ update_cursor_trail(CursorTrail *ct, Window *w, monotonic_t now, OSWindow *os_wi
     if (!WD.screen->paused_rendering.expires_at && OPT(cursor_trail) <= now - WD.screen->cursor->position_changed_by_client_at) {
         update_cursor_trail_target(ct, w, g);
     }
-    // No frames are rendered while the terminal is idle, so the trail clock can
-    // be arbitrarily stale when the cursor moves to a different window. Reset
-    // it, otherwise the first frame after the switch moves the trail all the
-    // way to the new cursor instead of animating there, just as when switching
-    // tabs. The opacity uses the time since the last frame, so that the trail
-    // still vanishes at once when moving to a window with a hidden cursor.
+    // No frames are rendered while the terminal is idle, so the time since the
+    // last frame can be arbitrarily long when the cursor moves to a different
+    // window or tab. Limit the step the trail takes in the first frame after
+    // such a move, otherwise the trail jumps all the way to the new cursor
+    // instead of animating there. The step is not zero, so that a trail that
+    // is still animating does not stop for a frame. The opacity uses the full
+    // time, so that the trail still vanishes at once when moving to a window
+    // with a hidden cursor.
     const monotonic_t since_last_frame = now - ct->updated_at;
-    if (ct->window_changed) ct->updated_at = now;
+    if (ct->window_changed && since_last_frame > WINDOW_CHANGE_MAX_STEP) ct->updated_at = now - WINDOW_CHANGE_MAX_STEP;
 
     const bool target_updated = ct->target_updated;
     update_cursor_trail_corners(ct, g, now, os_window, w);
@@ -245,3 +250,4 @@ update_cursor_trail(CursorTrail *ct, Window *w, monotonic_t now, OSWindow *os_wi
 
 #undef WD
 #undef EDGE
+#undef WINDOW_CHANGE_MAX_STEP
