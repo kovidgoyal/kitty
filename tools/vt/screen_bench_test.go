@@ -32,3 +32,19 @@ func BenchmarkScreenUnicodeText(b *testing.B) {
 func BenchmarkScreenFormattedText(b *testing.B) {
 	benchmark_screen_parse(b, strings.Repeat("\x1b[1;31mred bold\x1b[0m plain \x1b[38;2;10;20;30mtruecolor\x1b[m text here\r\n", 2000), 120, 50)
 }
+
+// The cells of the unique_unicode benchmark of the benchmark kitten, every one a different text
+func BenchmarkScreenUniqueUnicodeCells(b *testing.B) {
+	const cell_count = 256 * 1024
+	const combining_count = 0x70
+	var data strings.Builder
+	for i := range cell_count {
+		q := i
+		data.WriteByte('a')
+		for range 3 {
+			data.WriteRune(rune(0x300 + q%combining_count))
+			q /= combining_count
+		}
+	}
+	benchmark_screen_parse(b, data.String(), 80, 25)
+}
