@@ -790,17 +790,16 @@ def report_color_payload(code: str, col: Color) -> str:
     return f'{code};rgb:{r:04x}/{g:04x}/{b:04x}'
 
 
-def dynamic_color_control(cp: ColorProfile, code: int, value: str, responses: list[str]) -> tuple[bool, bool]:
+def dynamic_color_control(cp: ColorProfile, code: int, value: str, responses: list[str]) -> bool:
     # OSC 10-12, 17, 19 and the corresponding reset codes 110-112, 117, 119. Each
     # value, separated by ;, is for the next code. The reset codes ignore their
     # values, even queries. The payloads of the replies to queries are added to
-    # responses. Returns whether any colors were changed and
-    # whether the default background was.
-    dirtied = default_bg_changed = False
+    # responses. Returns whether any colors were changed.
+    dirtied = False
 
     def change(which: DynamicColor, val: str) -> None:
         # An empty value resets the color, a value that is not a color is ignored
-        nonlocal dirtied, default_bg_changed
+        nonlocal dirtied
         if val:
             if (v := to_color(val)) is None:
                 return
@@ -808,8 +807,6 @@ def dynamic_color_control(cp: ColorProfile, code: int, value: str, responses: li
         else:
             delattr(cp, which.name)
         dirtied = True
-        if which.name == 'default_bg':
-            default_bg_changed = True
 
     for val in value.split(';'):
         w = DYNAMIC_COLOR_CODES.get(code)
@@ -819,7 +816,7 @@ def dynamic_color_control(cp: ColorProfile, code: int, value: str, responses: li
             else:
                 change(w, '' if code >= 100 else val)
         code += 1
-    return dirtied, default_bg_changed
+    return dirtied
 
 
 def color_table_control(cp: ColorProfile, code: int, value: str, responses: list[str]) -> bool:
@@ -2159,13 +2156,15 @@ class Window:
             return
 
         responses: list[str] = []
-        dirtied, default_bg_changed = dynamic_color_control(self.screen.color_profile, code, value, responses)
+        bg_before = self.screen.color_profile.default_bg
+        dirtied = dynamic_color_control(self.screen.color_profile, code, value, responses)
         for payload in responses:
             self.screen.send_escape_code_to_child(ESC_OSC, payload)
         if dirtied:
             self.screen.mark_as_dirty()
-        if default_bg_changed:
-            get_boss().default_bg_changed_for(self.id, via_escape_code=True)
+            # as for OSC 21, only when the background is a different color
+            if self.screen.color_profile.default_bg != bg_before:
+                get_boss().default_bg_changed_for(self.id, via_escape_code=True)
 
     @property
     def is_dark(self) -> bool:
