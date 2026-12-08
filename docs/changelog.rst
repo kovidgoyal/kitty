@@ -472,6 +472,8 @@ Detailed list of changes
   documented only seven transparent background colors are supported and the
   eighth could be set but was never used
 
+- OSC 21: Preserve palette colors when a value contains only an opacity
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
