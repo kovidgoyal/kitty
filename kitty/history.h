@@ -95,12 +95,7 @@ historybuf_pagerhist_bidi_open(const HistoryBuf *hb) {
     return hb->pagerhist ? hb->pagerhist->bidi_open : 0;
 }
 
-// The hyperlink open at the end of the scrollback pager history, which the text of the oldest line, written after it, continues
-// or closes, 0 for none
-static inline hyperlink_id_type
-historybuf_pagerhist_hyperlink_open(const HistoryBuf *hb) {
-    return hb->pagerhist ? hb->pagerhist->active_hyperlink_id : 0;
-}
+hyperlink_id_type historybuf_pagerhist_hyperlink_open(HistoryBuf *hb, bool upto_output_start);
 
 HistoryBuf *historybuf_alloc_for_rewrap(unsigned int columns, HistoryBuf *self);
 void historybuf_finish_rewrap(HistoryBuf *dest, HistoryBuf *src);

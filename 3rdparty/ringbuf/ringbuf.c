@@ -142,6 +142,26 @@ ringbuf_head(const struct ringbuf_t *rb)
     return rb->head;
 }
 
+size_t
+ringbuf_find_last(const struct ringbuf_t *rb, const char *s)
+{
+    const size_t used = ringbuf_bytes_used(rb), len = strlen(s);
+    if (!len || len > used) return used;
+    const uint8_t *end = ringbuf_end(rb);
+    const size_t tail_size = end - rb->tail;
+    size_t offset = used - len;
+    const uint8_t *p = offset < tail_size ? rb->tail + offset : rb->buf + (offset - tail_size);
+    for (;;) {
+        if (*p == (uint8_t)s[0]) {
+            const size_t n = size_t_min(len, end - p);
+            if (memcmp(p, s, n) == 0 && (n == len || memcmp(rb->buf, s + n, len - n) == 0)) return offset;
+        }
+        if (!offset) return used;
+        offset--;
+        p = (p == rb->buf ? end : p) - 1;
+    }
+}
+
 /*
  * Given a ring buffer rb and a pointer to a location within its
  * contiguous buffer, return the a pointer to the next logical

@@ -433,6 +433,9 @@ Detailed list of changes
   that link, or of a different link, when viewing the scrollback in a pager or
   getting it, or the output of a command, as ANSI text
 
+- Preserve scrollback hyperlinks in ANSI exports when their opening sequence
+  has been cut from the pager history being exported
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

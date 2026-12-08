@@ -626,7 +626,11 @@
       {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]133;A\u001b\\$ p\r\n\u001b[m\u001b]133;C\u001b\\\u001b]8;;http://A\u001b\\LINK\r\n", "cmd_output": {"0": "b\nc\nd\ne"}, "cmd_output_ansi": {"0": "\u001b[m\u001b]8;;\u001b\\b\n\u001b[mc\n\u001b[md\n\u001b[me"}},
       {"comment": "and when no output is found below the pager history, as the output is all in it", "ops": [["set_last_visited_prompt", 1]], "result": true, "cmd_output": {"2": ""}, "cmd_output_ansi": {"2": "\u001b]8;;\u001b\\"}},
       {"comment": "and continues it, without opening it again, when the hyperlink continues on the oldest line", "screen": {"cols": 4, "lines": 2, "scrollback": 1}, "input": "\\x1b]133;A\\a$ p\\r\\n\\x1b]133;C\\a\\x1b]8;;http://A\\x1b\\\\LINKxy\\x1b]8;;\\x1b\\\\\\r\\nb\\r\\nc\\r\\nd"},
-      {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]133;A\u001b\\$ p\r\n\u001b[m\u001b]133;C\u001b\\\u001b]8;;http://A\u001b\\LINK\r", "cmd_output_ansi": {"0": "\u001b[mxy\u001b]8;;\u001b\\\n\u001b[mb\n\u001b[mc\n\u001b[md"}}
+      {"ops": [["historybuf.pagerhist_as_text"]], "result": "\u001b[m\u001b]133;A\u001b\\$ p\r\n\u001b[m\u001b]133;C\u001b\\\u001b]8;;http://A\u001b\\LINK\r", "cmd_output_ansi": {"0": "\u001b[mxy\u001b]8;;\u001b\\\n\u001b[mb\n\u001b[mc\n\u001b[md"}},
+      {"comment": "Reopen the link when the pager history has overwritten its opening sequence", "screen": {"cols": 4, "lines": 2, "scrollback": 2, "options": {"scrollback_pager_history_size": 24}}, "input": "\\x1b]133;A\\a$ p\\r\\n\\x1b]133;C\\a\\x1b]8;;http://A\\x1b\\\\aaaa\\r\\nbbbb\\r\\ncccc\\r\\ndddd\\r\\neeee\\x1b]8;;\\x1b\\\\\\r\\np\\r\\nq"},
+      {"ops": [["historybuf.pagerhist_as_text"]], "result": "aaaa\r\n\u001b[mbbbb\r\n\u001b[mcccc\r\n", "cmd_output_ansi": {"0": "\u001b[m\u001b]8;;http://A\u001b\\dddd\n\u001b[meeee\n\u001b[m\u001b]8;;\u001b\\p\n\u001b[mq"}},
+      {"comment": "Reopen the link when its opening sequence precedes the exported command output", "screen": {"cols": 4, "lines": 2, "scrollback": 2}, "input": "\\x1b]8;;http://A\\x1b\\\\zzzz\\r\\n\\x1b]133;A\\a$ pp\\r\\n\\x1b]133;C\\aaaaa\\r\\nbbbb\\r\\ncccc\\r\\ndddd\\r\\neeee\\x1b]8;;\\x1b\\\\\\r\\np\\r\\nq"},
+      {"cmd_output_ansi": {"0": "\u001b[m\u001b]8;;http://A\u001b\\dddd\n\u001b[meeee\n\u001b[m\u001b]8;;\u001b\\p\n\u001b[mq"}}
     ]},
     {"name": "visibility_reports", "steps": [
       {"input": "\\x1b[?2033$p", "written": "\\x1b[?2033;2$y", "clear_callbacks": true},

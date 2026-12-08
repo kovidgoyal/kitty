@@ -143,6 +143,7 @@ typedef Line *(get_line_func)(void *, int);
 typedef bool(container_row_func)(void *container, int y, const CPUCell **cells);
 // The record of the lines above the first one as_text_generic() writes, see ansi_bidi_continue()
 typedef uint8_t(ansi_bidi_above_func)(void *);
+typedef hyperlink_id_type(ansi_hyperlink_above_func)(void *);
 void line_clear_text(Line *self, unsigned int at, unsigned int num, char_type ch);
 void line_apply_cursor(Line *self, const Cursor *cursor, unsigned int at, unsigned int num, bool clear_char);
 char_type line_get_char(Line *self, index_type at);
@@ -227,6 +228,6 @@ PyObject *as_text_generic(
     ANSIBuf *ansibuf,
     bool add_trailing_newline,
     ansi_bidi_above_func *bidi_above,
-    hyperlink_id_type hyperlink_above,
+    ansi_hyperlink_above_func *hyperlink_above,
     bool continues_previous);
 bool colors_for_cell(Line *self, const ColorProfile *cp, index_type *x, color_type *fg, color_type *bg, bool *reversed);

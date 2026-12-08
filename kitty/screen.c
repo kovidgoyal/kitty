@@ -9014,6 +9014,11 @@ pagerhist_bidi_above(void *x) {
     return historybuf_pagerhist_bidi_open(((Screen *)x)->historybuf);
 }
 
+static hyperlink_id_type
+pagerhist_hyperlink_above(void *x) {
+    return historybuf_pagerhist_hyperlink_open(((Screen *)x)->historybuf, false);
+}
+
 static uint8_t
 visual_bidi_above(void *x) {
     Screen *self = x;
@@ -9027,12 +9032,12 @@ range_bidi_above(void *x) {
 
 static PyObject *
 as_text(Screen *self, PyObject *args) {
-    return as_text_generic(args, self, get_visual_line, visual_row_cells, self->lines, &self->as_ansi_buf, false, visual_bidi_above, 0, false);
+    return as_text_generic(args, self, get_visual_line, visual_row_cells, self->lines, &self->as_ansi_buf, false, visual_bidi_above, NULL, false);
 }
 
 static PyObject *
 as_text_non_visual(Screen *self, PyObject *args) {
-    return as_text_generic(args, self, get_range_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, 0, false);
+    return as_text_generic(args, self, get_range_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, NULL, false);
 }
 
 static PyObject *
@@ -9046,13 +9051,13 @@ as_text_for_history_buf(Screen *self, PyObject *args) {
         &self->as_ansi_buf,
         true,
         pagerhist_bidi_above,
-        historybuf_pagerhist_hyperlink_open(self->historybuf),
+        pagerhist_hyperlink_above,
         false);
 }
 
 static PyObject *
 as_text_generic_wrapper(Screen *self, PyObject *args, get_line_func get_line) {
-    return as_text_generic(args, self, get_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, 0, false);
+    return as_text_generic(args, self, get_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, NULL, false);
 }
 
 static PyObject *
@@ -9087,6 +9092,11 @@ static uint8_t
 offset_bidi_above(void *x) {
     OutputOffset *r = x;
     return screen_bidi_record_above(r->screen, r->start);
+}
+
+static hyperlink_id_type
+offset_pagerhist_hyperlink_above(void *x) {
+    return historybuf_pagerhist_hyperlink_open(((OutputOffset *)x)->screen->historybuf, true);
 }
 
 static bool
@@ -9368,7 +9378,7 @@ cmd_output(Screen *self, PyObject *args) {
                 &self->as_ansi_buf,
                 false,
                 offset_bidi_above,
-                historybuf_pagerhist_hyperlink_open(self->historybuf),
+                offset_pagerhist_hyperlink_above,
                 after_pagerhist));
         if (!ret) return NULL;
     }

@@ -808,41 +808,50 @@ pagerhist_write(HistoryBuf *self, PyObject *what) {
     Py_RETURN_NONE;
 }
 
-static const uint8_t *
-reverse_find(const uint8_t *haystack, size_t haystack_sz, const uint8_t *needle) {
-    const size_t needle_sz = strlen((const char *)needle);
-    if (!needle_sz || needle_sz > haystack_sz) return NULL;
-    const uint8_t *p = haystack + haystack_sz - (needle_sz - 1);
-    while (--p >= haystack) {
-        if (*p == needle[0] && memcmp(p, needle, MIN(needle_sz, haystack_sz - (p - haystack))) == 0) return p;
-    }
-    return NULL;
+static const char command_output_start[] = "\x1b]133;C\x1b\\";
+
+static PagerHistoryBuf *
+pagerhist_for_export(HistoryBuf *self) {
+    PagerHistoryBuf *ph = self->pagerhist;
+    if (!ph || !ringbuf_bytes_used(ph->ringbuf)) return NULL;
+    pagerhist_ensure_start_is_valid_utf8(ph);
+    if (ph->rewrap_needed) pagerhist_rewrap_to(self, self->xnum);
+    return self->pagerhist;
+}
+
+hyperlink_id_type
+historybuf_pagerhist_hyperlink_open(HistoryBuf *self, bool upto_output_start) {
+    if (!self->pagerhist || !self->pagerhist->active_hyperlink_id) return 0;
+    const PagerHistoryBuf *ph = pagerhist_for_export(self);
+    if (!ph) return 0;
+    // Continue a link only if the exported prefix still contains its opening sequence.
+    const size_t sz = ringbuf_bytes_used(ph->ringbuf);
+    const size_t opening = ringbuf_find_last(ph->ringbuf, "\x1b]8;");
+    if (opening == sz) return 0;
+    const size_t start = upto_output_start ? ringbuf_find_last(ph->ringbuf, command_output_start) : sz;
+    return start != sz && opening < start ? 0 : ph->active_hyperlink_id;
 }
 
 static PyObject *
 pagerhist_as_bytes(HistoryBuf *self, PyObject *args) {
     int upto_output_start = 0;
     if (!PyArg_ParseTuple(args, "|p", &upto_output_start)) return NULL;
-#define ph self->pagerhist
-    if (!ph || !ringbuf_bytes_used(ph->ringbuf)) return PyBytes_FromStringAndSize("", 0);
-    pagerhist_ensure_start_is_valid_utf8(ph);
-    if (ph->rewrap_needed) pagerhist_rewrap_to(self, self->xnum);
-
-    size_t sz = ringbuf_bytes_used(ph->ringbuf);
+    const PagerHistoryBuf *ph = pagerhist_for_export(self);
+    if (!ph) return PyBytes_FromStringAndSize("", 0);
+    const size_t sz = ringbuf_bytes_used(ph->ringbuf);
     PyObject *ans = PyBytes_FromStringAndSize(NULL, sz);
     if (!ans) return NULL;
-    uint8_t *buf = (uint8_t *)PyBytes_AS_STRING(ans);
+    char *buf = PyBytes_AS_STRING(ans);
     ringbuf_memcpy_from(buf, ph->ringbuf, sz);
     if (upto_output_start) {
-        const uint8_t *p = reverse_find(buf, sz, (const uint8_t *)"\x1b]133;C\x1b\\");
-        if (p) {
-            PyObject *t = PyBytes_FromStringAndSize((const char *)p, sz - (p - buf));
+        const size_t start = ringbuf_find_last(ph->ringbuf, command_output_start);
+        if (start && start < sz) {
+            PyObject *t = PyBytes_FromStringAndSize(buf + start, sz - start);
             Py_DECREF(ans);
             ans = t;
         }
     }
     return ans;
-#undef ph
 }
 
 static PyObject *
@@ -886,13 +895,18 @@ pagerhist_bidi_above(void *x) {
     return historybuf_pagerhist_bidi_open(((GetLineWrapper *)x)->self);
 }
 
+static hyperlink_id_type
+pagerhist_hyperlink_above(void *x) {
+    return historybuf_pagerhist_hyperlink_open(((GetLineWrapper *)x)->self, false);
+}
+
 PyObject *
 as_text_history_buf(HistoryBuf *self, PyObject *args, ANSIBuf *output) {
     GetLineWrapper glw = {.self = self};
     glw.line.xnum = self->xnum;
     glw.line.text_cache = self->text_cache;
-    PyObject *ans = as_text_generic(
-        args, &glw, get_line_wrapper, history_row_cells, self->count, output, true, pagerhist_bidi_above, historybuf_pagerhist_hyperlink_open(self), false);
+    PyObject *ans =
+        as_text_generic(args, &glw, get_line_wrapper, history_row_cells, self->count, output, true, pagerhist_bidi_above, pagerhist_hyperlink_above, false);
     return ans;
 }
 
