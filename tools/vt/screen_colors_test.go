@@ -18,3 +18,131 @@ func TestColorProfileResetForgetsMarkColors(t *testing.T) {
 		t.Fatalf("the mark colors survived a reset: %+v", s.ColorProfile.MarkColors)
 	}
 }
+
+// Which changes set Dirty, for the host to upload the colors, as in C. Notably
+// going back to the configured color of the program does not.
+func TestColorProfileDirty(t *testing.T) {
+	cp := NewColorProfile()
+	for name, change := range map[string]func(){
+		"set a color":         func() { cp.set_dynamic_color(dc_cursor_color, 1) },
+		"set to no color":     func() { cp.set_dynamic_color_to_none(dc_cursor_color) },
+		"set a palette color": func() { cp.SetColor(3, 1) },
+		"reset a palette one": func() { cp.ResetColor(3) },
+		"reset the palette":   func() { cp.ResetColorTable() },
+		"reset all":           func() { cp.Reset() },
+		"push":                func() { s := &Screen{ColorProfile: cp}; s.PushColors(0); cp = s.ColorProfile },
+		"push and pop": func() {
+			s := &Screen{ColorProfile: cp}
+			s.PushColors(0)
+			cp.Dirty = false
+			s.PopColors(0)
+			cp = s.ColorProfile
+		},
+		"set a palette to gen": func() { cp.SetColor(100, NULL_COLOR_VALUE) },
+	} {
+		cp.Dirty = false
+		change()
+		if !cp.Dirty {
+			t.Errorf("%s did not set Dirty", name)
+		}
+	}
+	cp.Dirty = false
+	cp.reset_dynamic_color(dc_cursor_color)
+	cp.SetTransparentBackgroundColor(0, nil, 0)
+	if cp.Dirty {
+		t.Errorf("resetting a color of the program set Dirty")
+	}
+}
+
+// The colors that are not set by the program follow changes to the configured colors
+func TestColorProfileConfiguredColorsChange(t *testing.T) {
+	cp := NewColorProfile()
+	cp.SetColor(5, 0x111111)
+	cp.OrigColorTable[5], cp.OrigColorTable[6] = 0x222222, 0x333333
+	cp.Configured.DefaultFG = DynamicColor{Type: COLOR_IS_RGB, RGB: 0x444444}
+	cp.Resolve()
+	if got := cp.PaletteColor(5); got != 0x111111 {
+		t.Errorf("a color set by the program changed to %x", got)
+	}
+	if got := cp.PaletteColor(6); got != 0x333333 {
+		t.Errorf("a configured color is %x", got)
+	}
+	if got := cp.DefaultFG(); got != 0x444444 {
+		t.Errorf("the foreground is %x", got)
+	}
+	cp.set_dynamic_color(dc_default_fg, 0x555555)
+	if got := cp.DefaultFG(); got != 0x555555 {
+		t.Errorf("the foreground set by the program is %x", got)
+	}
+	// popping restores the colors of the program, but not the old configured colors
+	cp.PushColors(0)
+	cp.ResetColorTable()
+	cp.reset_dynamic_color(dc_default_fg)
+	cp.OrigColorTable[6] = 0x666666
+	cp.Resolve()
+	cp.PopColors(0)
+	if cp.PaletteColor(5) != 0x111111 || cp.PaletteColor(6) != 0x666666 || cp.DefaultFG() != 0x555555 {
+		t.Errorf("popped colors: %x %x %x", cp.PaletteColor(5), cp.PaletteColor(6), cp.DefaultFG())
+	}
+}
+
+// A color that is not set when it can be null is no color, until the program sets it
+func TestColorProfileSpecialColors(t *testing.T) {
+	cp := NewColorProfile()
+	cp.Configured.HighlightBG = DynamicColor{Type: COLOR_IS_SPECIAL}
+	if _, ok := cp.HighlightBG(); ok {
+		t.Errorf("the special color is a color")
+	}
+	cp.set_dynamic_color(dc_highlight_bg, 0xabcdef)
+	if c, ok := cp.HighlightBG(); !ok || c != 0xabcdef {
+		t.Errorf("highlight: %x %v", c, ok)
+	}
+	cp.set_dynamic_color_to_none(dc_highlight_bg)
+	cp.Configured.HighlightBG = DynamicColor{Type: COLOR_IS_RGB, RGB: 1}
+	if _, ok := cp.HighlightBG(); ok {
+		t.Errorf("no color is configured")
+	}
+	// special colors that can not be null are black
+	cp.Configured.DefaultFG = DynamicColor{Type: COLOR_IS_SPECIAL, RGB: 0x123456}
+	if cp.DefaultFG() != 0 {
+		t.Errorf("a special foreground is %x", cp.DefaultFG())
+	}
+}
+
+func TestColorProfileTransparentBackgroundColors(t *testing.T) {
+	cp := NewColorProfile()
+	cp.BackgroundOpacity = 0.5
+	cp.ConfiguredTransparentColors[1] = TransparentDynamicColor{Color: 0x123456, Opacity: 0.25, IsSet: true}
+	if _, _, ok := cp.TransparentBackgroundColor(0); ok {
+		t.Errorf("an unset color is set")
+	}
+	if _, _, ok := cp.TransparentBackgroundColor(8); ok {
+		t.Errorf("a color past the end is set")
+	}
+	if c, o, ok := cp.TransparentBackgroundColor(1); !ok || c != 0x123456 || o != 0.25 {
+		t.Errorf("configured: %x %v %v", c, o, ok)
+	}
+	rgb := uint32(0xabcdef)
+	cp.SetTransparentBackgroundColor(1, &rgb, -1)
+	if c, o, ok := cp.TransparentBackgroundColor(1); !ok || c != rgb || o != 0.5 {
+		t.Errorf("without an opacity: %x %v %v", c, o, ok)
+	}
+	for in, want := range map[float32]float32{2: 1, -3: -1, 0.75: 0.75} {
+		cp.SetTransparentBackgroundColor(2, &rgb, in)
+		if _, o, _ := cp.TransparentBackgroundColor(2); o != want && !(want < 0 && o == 0.5) {
+			t.Errorf("opacity %v is %v", in, o)
+		}
+	}
+	cp.SetTransparentBackgroundColor(1, nil, 0)
+	if c, o, ok := cp.TransparentBackgroundColor(1); !ok || c != 0x123456 || o != 0.25 {
+		t.Errorf("after removing the color of the program: %x %v %v", c, o, ok)
+	}
+	// the colors of the program are saved on the stack, but not the configured colors
+	cp.SetTransparentBackgroundColor(3, &rgb, 1)
+	cp.PushColors(0)
+	cp.SetTransparentBackgroundColor(3, nil, 0)
+	cp.PopColors(0)
+	if _, _, ok := cp.TransparentBackgroundColor(3); !ok {
+		t.Errorf("the color of the program was not restored")
+	}
+}

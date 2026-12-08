@@ -29,7 +29,7 @@ var step_keys = []string{
 	"comment", "screen", "line", "historybuf", "ops", "raises", "result", "input", "events", "lines", "chars",
 	"url_start_at", "ansi", "visual_lines", "cmd_output", "cmd_output_ansi", "continued", "hyperlink_ids",
 	"selections", "widths", "state", "linebuf", "history", "cursor", "cells", "style_table", "cpu_cells", "wcswidth", "written",
-	"written_params", "callbacks", "clear_callbacks", "multiline_chars",
+	"written_params", "current_colors", "callbacks", "clear_callbacks", "multiline_chars",
 }
 
 func check_keys(t testing.TB, what string, x map[string]any, allowed []string) {
