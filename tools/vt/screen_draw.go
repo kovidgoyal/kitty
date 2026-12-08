@@ -29,8 +29,16 @@ type draw_state struct {
 // All the codepoints of the cell at x in the line y, including the first of a multicell char.
 // The result is only valid until the next call.
 func (self *Screen) cell_text(y, x uint) []rune {
-	line := self.linebuf.Line(y)
-	self.text_scratch = line.append_cell_text(self.text_scratch[:0], &line.Cells[x])
+	return self.text_of_cell(&self.linebuf.cells_for_line(y)[x])
+}
+
+// All the codepoints of the cell c, valid until the next call
+func (self *Screen) text_of_cell(c *Cell) []rune {
+	if c.Ch.Is_idx() != 0 {
+		self.text_scratch = self.text_cache.AppendCharsAtIndex(c.Ch.Ch_or_idx(), self.text_scratch[:0])
+	} else {
+		self.text_scratch = append(self.text_scratch[:0], rune(c.Ch.Ch_or_idx()))
+	}
 	return self.text_scratch
 }
 
@@ -366,13 +374,13 @@ func (self *Screen) spacing_mark_combines_with_prev_cell(s *draw_state, props wc
 // stores the text in all the cells of the char. Returns the number of codepoints added, which is less
 // than the number given when the cell has no room for all of them and zero when they cannot be added.
 func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit uint, added int) {
-	cells := self.linebuf.Line(y).Cells
+	cells := self.linebuf.cells_for_line(y)
 	start, limit = multicell_char_columns(cells, x)
 	cell := &cells[start]
 	if !self.cell_takes_combining_chars(cell) {
 		return start, limit, 0
 	}
-	text := self.cell_text(y, start)
+	text := self.text_of_cell(cell)
 	if len(text) >= max_num_codepoints_per_cell {
 		return start, limit, 0
 	}
