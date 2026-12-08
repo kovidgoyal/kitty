@@ -3,6 +3,7 @@
 package vt
 
 import (
+	"math/rand/v2"
 	"strings"
 	"testing"
 )
@@ -57,4 +58,32 @@ func BenchmarkScreenIndicText(b *testing.B) {
 // Repeating the previous char with CSI b, which the CSI benchmark of the benchmark kitten has a lot of
 func BenchmarkScreenRepeatCharacter(b *testing.B) {
 	benchmark_screen_parse(b, strings.Repeat("a\x1b[100bb\x1b[10b\r\n", 3000), 120, 50)
+}
+
+// Text mixed with many CSI escape codes, like the csi benchmark of the benchmark kitten
+func BenchmarkScreenCSI(b *testing.B) {
+	r := rand.New(rand.NewPCG(1, 2))
+	var data strings.Builder
+	for data.Len() < 1024*1024 {
+		switch q := r.IntN(100); {
+		case q < 10:
+			for range r.IntN(72) + 1 {
+				data.WriteByte(byte(' ' + r.IntN(95)))
+			}
+		case q < 30:
+			data.WriteString("\x1b[m\x1b[?1h\x1b[H")
+		case q < 40:
+			data.WriteString("\x1b[1;2;3;4:3;31m")
+		case q < 50:
+			data.WriteString("\x1b[38:5:24;48:2:125:136:147m")
+		case q < 60:
+			data.WriteString("\x1b[58;5;44;2m")
+		case q < 80:
+			data.WriteString("\x1b[m\x1b[10A\x1b[3E\x1b[2K")
+		default:
+			data.WriteString("\x1b[39m\x1b[10`a\x1b[100b\x1b[?1l")
+		}
+	}
+	data.WriteString("\x1b[m")
+	benchmark_screen_parse(b, data.String(), 80, 25)
 }
