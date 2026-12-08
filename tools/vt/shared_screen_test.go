@@ -794,7 +794,13 @@ func (st *screen_test_state) check(step screen_test_step) {
 			got = &x
 		}
 		if !(got == nil && expected == nil || got != nil && expected != nil && *got == *expected) {
-			t.Errorf("%s current color %s: expected %v got %v", msg, name, expected, got)
+			str := func(c *string) string {
+				if c == nil {
+					return "null"
+				}
+				return *c
+			}
+			t.Errorf("%s current color %s: expected %s got %s", msg, name, str(expected), str(got))
 		}
 	}
 	if step.Written != nil {

@@ -5,7 +5,7 @@ package vt
 import (
 	"encoding/base64"
 	"fmt"
-	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -83,25 +83,9 @@ func (self *Screen) SetDynamicColor(code uint, data []byte) {
 	}
 }
 
-// Remove the underscores allowed between digits of numbers by Python, ok is false if there are others
-func remove_digit_underscores(s string) (string, bool) {
-	if !strings.Contains(s, "_") {
-		return s, true
-	}
-	is_digit := func(i int) bool { return 0 <= i && i < len(s) && '0' <= s[i] && s[i] <= '9' }
-	for i := range len(s) {
-		if s[i] == '_' && !(is_digit(i-1) && is_digit(i+1)) {
-			return "", false
-		}
-	}
-	return strings.ReplaceAll(s, "_", ""), true
-}
-
-// As Python's int() for decimal numbers, except that non-ASCII digits and
-// whitespace are not supported
+// A non-negative integer in an escape code, ASCII decimal digits that can have spaces around them
 func parse_decimal(s string) (int, bool) {
-	s, ok := remove_digit_underscores(strings.TrimSpace(s))
-	if !ok {
+	if s = strings.Trim(s, " "); !is_ascii_digits(s) {
 		return 0, false
 	}
 	n, err := strconv.Atoi(s)
@@ -148,20 +132,16 @@ func (self *Screen) SetColorTableColor(code uint, data []byte) {
 	}
 }
 
-// As Python's float() for decimal numbers, with the same exceptions as parse_decimal
+var decimal_float = regexp.MustCompile(`^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
+
+// A decimal floating point number in an escape code, that can have spaces around it
 func parse_float(s string) (float64, bool) {
-	s = strings.TrimSpace(s)
-	// hexadecimal floats are not accepted by Python
-	if strings.ContainsAny(s, "xX") {
-		return 0, false
-	}
-	s, ok := remove_digit_underscores(s)
-	if !ok {
+	if s = strings.Trim(s, " "); !decimal_float.MatchString(s) {
 		return 0, false
 	}
 	f, err := strconv.ParseFloat(s, 64)
 	if ne, ok := err.(*strconv.NumError); ok && ne.Err == strconv.ErrRange {
-		// out of range numbers are infinite
+		// numbers too large are infinite and too small are zero
 		return f, true
 	}
 	return f, err == nil
@@ -296,7 +276,7 @@ func (self *Screen) transparent_background_color_control(i int, key, val string,
 		col, opacity_spec, _ := strings.Cut(val, "@")
 		// an opacity that is not a number means the opacity of the background
 		opacity, ok := parse_float(opacity_spec)
-		if !ok || math.IsNaN(opacity) {
+		if !ok {
 			opacity = -1
 		}
 		if rgb, ok := parse_color_spec(col); ok {

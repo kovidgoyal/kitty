@@ -461,6 +461,10 @@ Detailed list of changes
   reported as ``0.4980``. An opacity of ``nan`` now means the opacity of the
   background, as does any other value that is not a number
 
+- The color escape codes now accept only decimal numbers for color indices and
+  opacities, as specified, instead of the numbers accepted by Python, with
+  underscores, signs for indices, non-ASCII digits, ``inf`` and so on
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

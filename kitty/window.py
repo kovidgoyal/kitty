@@ -2,7 +2,6 @@
 # License: GPL v3 Copyright: 2016, Kovid Goyal <kovid at kovidgoyal.net>
 
 import json
-import math
 import os
 import re
 import sys
@@ -637,6 +636,23 @@ def process_remote_print(msg: memoryview) -> str:
     return replace_c0_codes_except_nl_space_tab(base64_decode(msg)).decode('utf-8', 'replace')
 
 
+DECIMAL_FLOAT = re.compile(r'[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
+
+
+def parse_escape_code_int(x: str) -> int | None:
+    # A non-negative integer in an escape code, ASCII decimal digits that can
+    # have spaces around them
+    x = x.strip(' ')
+    return int(x) if x.isascii() and x.isdigit() else None
+
+
+def parse_escape_code_float(x: str) -> float | None:
+    # A decimal floating point number in an escape code, that can have spaces
+    # around it
+    x = x.strip(' ')
+    return float(x) if DECIMAL_FLOAT.fullmatch(x) else None
+
+
 def transparent_background_color_control(cp: ColorProfile, responses: list[tuple[str, str]], index: int, key: str, sep: str, val: str) -> None:
     # index is guaranteed to be a valid transparent background color index by the caller
     if sep == '=':
@@ -649,11 +665,8 @@ def transparent_background_color_control(cp: ColorProfile, responses: list[tuple
                 responses.append((key, f'rgb:{c.red:02x}/{c.green:02x}/{c.blue:02x}@{max(0, min(opacity, 1)):.4f}'))
         else:
             col, _, o = val.partition('@')
-            try:
-                opacity = float(o)
-            except ValueError:
-                opacity = -1.0
-            if math.isnan(opacity):
+            # an opacity that is not a number means the opacity of the background
+            if (opacity := parse_escape_code_float(o)) is None:
                 opacity = -1.0
             c = to_color(col)
             if c is not None:
@@ -794,18 +807,12 @@ def color_table_control(cp: ColorProfile, code: int, value: str, responses: list
         if lp % 2 != 0:
             return
         for c_, spec in [parts[i : i + 2] for i in range(0, len(parts), 2)]:
-            try:
-                c = int(c_)
-                if c < 0 or c > 255:
-                    continue
-                if spec == '?':
-                    yield c, None
-                else:
-                    q = to_color(spec)
-                    if q is not None:
-                        yield c, color_as_int(q)
-            except Exception:
+            if (c := parse_escape_code_int(c_)) is None or c > 255:
                 continue
+            if spec == '?':
+                yield c, None
+            elif (q := to_color(spec)) is not None:
+                yield c, color_as_int(q)
 
     if code == 4:
         changed = False
@@ -823,11 +830,7 @@ def color_table_control(cp: ColorProfile, code: int, value: str, responses: list
             cp.reset_color_table()
         else:
             for x in value.split(';'):
-                try:
-                    y = int(x)
-                except Exception:
-                    continue
-                if 0 <= y <= 255:
+                if (y := parse_escape_code_int(x)) is not None and y <= 255:
                     cp.reset_color(y)
         return True
     return False
