@@ -26,15 +26,34 @@ type draw_state struct {
 	template Cell
 }
 
-// All the codepoints of the cell at x in the line y, including the first of a multicell char
+// All the codepoints of the cell at x in the line y, including the first of a multicell char.
+// The result is only valid until the next call.
 func (self *Screen) cell_text(y, x uint) []rune {
-	line := self.linebuf.Line(y)
-	return line.append_cell_text(nil, &line.Cells[x])
+	return self.text_of_cell(&self.linebuf.cells_for_line(y)[x])
+}
+
+// All the codepoints of the cell c, valid until the next call
+func (self *Screen) text_of_cell(c *Cell) []rune {
+	if c.Ch.Is_idx() != 0 {
+		self.text_scratch = self.text_cache.AppendCharsAtIndex(c.Ch.Ch_or_idx(), self.text_scratch[:0])
+	} else {
+		self.text_scratch = append(self.text_scratch[:0], rune(c.Ch.Ch_or_idx()))
+	}
+	return self.text_scratch
 }
 
 func (self *Screen) cell_takes_combining_chars(c *Cell) bool {
 	return c.HasText() && !(c.W2.Is_multicell() != 0 && c.W2.Y() != 0)
 }
+
+// The segmentation state after each printable ASCII char, from the reset state
+var ascii_segmentation_state = func() (ans [0x7f - ' ']wcswidth.GraphemeSegmentationResult) {
+	for i := range ans {
+		var s wcswidth.GraphemeSegmentationResult
+		ans[i] = s.Step(wcswidth.CharPropsFor(rune(i) + ' '))
+	}
+	return
+}()
 
 func (self *Screen) init_draw_state(s *draw_state) {
 	s.seg.Reset()
@@ -47,12 +66,15 @@ func (self *Screen) init_draw_state(s *draw_state) {
 	if !s.have_prev {
 		return
 	}
-	line := self.linebuf.Line(s.prev_y)
-	c := &line.Cells[s.prev_x]
+	c := &self.linebuf.cells_for_line(s.prev_y)[s.prev_x]
 	if c.Ch.Is_idx() == 0 {
-		s.seg = s.seg.Step(wcswidth.CharPropsFor(rune(c.Ch.Ch_or_idx())))
+		if ch := rune(c.Ch.Ch_or_idx()); is_printable_ascii(ch) {
+			s.seg = ascii_segmentation_state[ch-' ']
+		} else {
+			s.seg = s.seg.Step(wcswidth.CharPropsFor(ch))
+		}
 	} else {
-		for _, ch := range line.append_cell_text(nil, c) {
+		for _, ch := range self.text_of_cell(c) {
 			s.seg = s.seg.Step(wcswidth.CharPropsFor(ch))
 		}
 	}
@@ -79,15 +101,31 @@ func (self *Screen) Draw(text []rune) {
 	self.prepare_for_draw_text(&s)
 	self.IsDirty = true
 	self.init_draw_state(&s)
+	// Set after a run of non-ASCII chars, which stops at a char it cannot draw, so that draw_char() draws it without the run
+	// looking at it again. A run is only tried when at least two non-ASCII chars follow each other, as for one it costs more
+	// than it saves.
+	after_run := false
 	for i := 0; i < len(text); {
 		if n := self.draw_ascii_run(&s, text[i:]); n > 0 {
 			i += n
+			after_run = false
 			continue
 		}
-		self.draw_char(&s, text[i])
-		i++
+		if !after_run && text[i] > 0x7f && i+1 < len(text) && text[i+1] > 0x7f && batched_non_ascii_draw && self.charset.current == nil && !self.Modes.IRM && self.Cursor.X < self.columns {
+			if n := self.draw_non_ascii_run(&s, text[i:]); n > 0 {
+				i += n
+				after_run = true
+				continue
+			}
+		}
+		after_run = false
+		i += 1 + self.draw_char(&s, text[i], text[i+1:])
 	}
 }
+
+// Whether runs of non-ASCII text and of combining chars are drawn in batches, as C does. Tests turn it off to check
+// that drawing in batches gives the same result as drawing one char at a time.
+var batched_non_ascii_draw = true
 
 func is_printable_ascii(ch rune) bool { return ' ' <= ch && ch < 0x7f }
 
@@ -164,11 +202,12 @@ func (self *Screen) draw_control_char(s *draw_state, ch rune) {
 	self.init_draw_state(s)
 }
 
-func (self *Screen) draw_char(s *draw_state, ch rune) {
+// Draw ch, which may combine with the chars of rest that follow it, returns the number of chars of rest it drew
+func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 	ch = self.map_char(ch)
 	if ch < ' ' {
 		self.draw_control_char(s, ch)
-		return
+		return 0
 	}
 	var width int
 	if ch < 0x7f && s.seg.Grapheme_break() <= uint8(wcswidth.GBP_None) {
@@ -179,25 +218,23 @@ func (self *Screen) draw_char(s *draw_state, ch rune) {
 	} else {
 		props := wcswidth.CharPropsFor(ch)
 		if props.Is_invalid() != 0 {
-			return
+			return 0
 		}
 		s.seg = s.seg.Step(props)
 		if s.seg.Add_to_current_cell() != 0 && s.have_prev && self.spacing_mark_combines_with_prev_cell(s, props) {
-			self.draw_combining_char(s, ch, props)
-			return
+			return self.draw_combining_char_run(s, ch, props, rest)
 		}
 		width = props.Width()
 		if width < 1 {
 			if width == 0 {
 				if s.have_prev && self.spacing_mark_combines_with_prev_cell(s, props) {
-					self.draw_combining_char(s, ch, props)
-					return
+					return self.draw_combining_char_run(s, ch, props, rest)
 				}
 				if sw := int(props.Spacing_width()); sw != 0 {
 					// a spacing mark with no previous cell is in a cell of its own
 					width = sw
 				} else {
-					return
+					return 0
 				}
 			} else {
 				width = 1
@@ -217,7 +254,7 @@ func (self *Screen) draw_char(s *draw_state, ch rune) {
 	self.last_graphic_char = ch
 	if self.columns < self.Cursor.X+uint(width) {
 		if uint(width) > self.columns {
-			return // discard too wide character
+			return 0 // discard too wide character
 		}
 		if self.Modes.DECAWM {
 			self.continue_to_next_line()
@@ -263,6 +300,62 @@ func (self *Screen) draw_char(s *draw_state, ch rune) {
 		s.prev_y, s.prev_x, s.have_prev = self.Cursor.Y, self.Cursor.X, true
 		self.Cursor.X++
 	}
+	return 0
+}
+
+// Draw the chars at the start of text that are not ASCII, each of which starts a cell of width one or two in the cursor
+// line, as draw_char() would, keeping the state in locals instead of updating it for every char. Stops at the first
+// char needing draw_char(): one that is invalid, has no width or too much, combines with the previous cell, does not fit
+// in the line, or overwrites a multicell char. The caller must ensure there is no charset or insert mode and that the
+// cursor is in the line. Returns the number of chars drawn.
+func (self *Screen) draw_non_ascii_run(s *draw_state, text []rune) int {
+	cells := self.linebuf.cells_for_line(self.Cursor.Y)
+	columns := self.columns
+	x, last_x := self.Cursor.X, self.Cursor.X
+	seg := s.seg
+	// The segmentation step depends on the state and the property of the char, which usually repeat in a run of text
+	var cached_key uint32 = ^uint32(0)
+	var cached_seg wcswidth.GraphemeSegmentationResult
+	n := 0
+	for ; n < len(text); n++ {
+		ch := text[n]
+		if ch <= 0x7f || ch == 0x10EEEE {
+			break
+		}
+		props := wcswidth.CharPropsFor(ch)
+		width := uint(1)
+		if w := props.Width(); w >= 0 {
+			width = uint(w)
+		}
+		if props.Is_invalid() != 0 || width == 0 || width > 2 || x+width > columns || cells[x].W2.Is_multicell() != 0 || (width == 2 && cells[x+1].W2.Is_multicell() != 0) {
+			break
+		}
+		key := uint32(seg)<<8 | uint32(props.GraphemeSegmentationProperty())
+		if key != cached_key {
+			cached_seg, cached_key = seg.Step(props), key
+		}
+		if cached_seg.Add_to_current_cell() != 0 {
+			break
+		}
+		seg = cached_seg
+		last_x = x
+		if width == 1 {
+			cells[x] = s.template
+			cells[x].SetChar(ch)
+		} else {
+			self.write_multicell_char(cells[x:], ch, s.template, 2)
+		}
+		x += width
+	}
+	if n > 0 {
+		// The selections that intersect the line are cleared and the line is marked dirty
+		self.cursor_line_cells()
+		self.Cursor.X = x
+		self.last_graphic_char = text[n-1]
+		s.seg = seg
+		s.prev_y, s.prev_x, s.have_prev = self.Cursor.Y, last_x, true
+	}
+	return n
 }
 
 // Write a char that takes width cells, at the start of cells, as a multicell
@@ -290,27 +383,45 @@ func (self *Screen) spacing_mark_combines_with_prev_cell(s *draw_state, props wc
 }
 
 // Add the codepoints to the char that has a cell at x in the line y, which
-// stores the text in all the cells of the char. Returns false if that is not possible.
-func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit uint, ok bool) {
-	cells := self.linebuf.Line(y).Cells
+// stores the text in all the cells of the char. Returns the number of codepoints added, which is less
+// than the number given when the cell has no room for all of them and zero when they cannot be added.
+func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit uint, added int) {
+	cells := self.linebuf.cells_for_line(y)
 	start, limit = multicell_char_columns(cells, x)
 	cell := &cells[start]
 	if !self.cell_takes_combining_chars(cell) {
-		return start, limit, false
+		return start, limit, 0
 	}
-	text := self.cell_text(y, start)
+	text := self.text_of_cell(cell)
 	if len(text) >= max_num_codepoints_per_cell {
-		return start, limit, false
+		return start, limit, 0
 	}
 	// must be computed before the char is changed
+	is_multicell := cell.W2.Is_multicell() != 0
 	rows_start, rows_limit := int(y), int(y)+1
-	if cell.W2.Is_multicell() != 0 {
+	if is_multicell {
 		rows_start, rows_limit = self.multicell_char_rows(start, y)
 	}
-	text = append(text, chars[:min(len(chars), max_num_codepoints_per_cell-len(text))]...)
+	added = min(len(chars), max_num_codepoints_per_cell-len(text))
+	text = append(text, chars[:added]...)
+	self.text_scratch = text
 	ch := Ch(0)
 	ch.Set_ch_or_idx(self.text_cache.GetOrInsertChars(text))
 	ch.Set_is_idx(1)
+	if !is_multicell {
+		// the usual case of one cell, for which the line is already known
+		for i := start; i < limit; i++ {
+			cells[i].Ch = ch
+		}
+		self.linebuf.MarkLineDirty(y)
+		return start, limit, added
+	}
+	self.set_multicell_char_text(start, limit, rows_start, rows_limit, ch)
+	return start, limit, added
+}
+
+// Set the text of the cells of the multicell char, in all the rows it occupies
+func (self *Screen) set_multicell_char_text(start, limit uint, rows_start, rows_limit int, ch Ch) {
 	// the cell has y == 0 so rows_start == y, the lower rows can be cut off at the bottom of the screen
 	for r := rows_start; r < rows_limit; r++ {
 		row := self.range_line(r).Cells
@@ -319,12 +430,11 @@ func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit 
 		}
 		self.mark_range_line_dirty(r)
 	}
-	return start, limit, true
 }
 
 func (self *Screen) draw_combining_char(s *draw_state, ch rune, props wcswidth.CharProps) {
-	start, _, ok := self.add_combining_chars(s.prev_x, s.prev_y, ch)
-	if !ok {
+	start, _, added := self.add_combining_chars(s.prev_x, s.prev_y, ch)
+	if added == 0 {
 		return
 	}
 	cells := self.linebuf.Line(s.prev_y).Cells
@@ -352,6 +462,82 @@ func (self *Screen) draw_combining_char(s *draw_state, ch rune, props wcswidth.C
 			self.widen_cell(s, start, uint(new_width))
 		}
 	}
+}
+
+// Draw the combining char ch, which segmentation added to the previous cell, along with the combining chars that
+// directly follow it in rest, with a single lookup in the text cache, rather than one for each char, and widening the cell
+// once for all the spacing marks among them. Returns the number of chars from rest that were drawn.
+func (self *Screen) draw_combining_char_run(s *draw_state, ch rune, props wcswidth.CharProps, rest []rune) int {
+	const max_run = 32
+	var run [max_run]rune
+	n := 0
+	spacing_width := int(props.Spacing_width())
+	seg := s.seg
+	cells := self.linebuf.cells_for_line(s.prev_y)
+	// When the previous cell cannot take combining chars they are dropped, except for spacing marks, which are put
+	// into cells of their own, so draw them one at a time
+	if batched_non_ascii_draw && ch != vs15 && ch != vs16 && self.cell_takes_combining_chars(&cells[s.prev_x]) {
+		run[n] = ch
+		n++
+		for _, r := range rest {
+			if n == max_run {
+				break
+			}
+			c := self.map_char(r)
+			p := wcswidth.CharPropsFor(c)
+			if p.Is_invalid() != 0 || c == vs15 || c == vs16 {
+				break
+			}
+			next := seg.Step(p)
+			// zero width chars after a grapheme boundary are also added to the previous cell
+			if next.Add_to_current_cell() == 0 && p.Width() != 0 {
+				break
+			}
+			seg = next
+			run[n] = c
+			n++
+			spacing_width += int(p.Spacing_width())
+		}
+	}
+	if n < 2 {
+		self.draw_combining_char(s, ch, props)
+		return 0
+	}
+	start, _ := multicell_char_columns(cells, s.prev_x)
+	old_width, new_width := 0, 0
+	if spacing_width != 0 && cell_can_be_widened_by_spacing_mark(&cells[start]) {
+		old_width = 1
+		if cells[start].W2.Is_multicell() != 0 {
+			old_width = int(cells[start].W2.Width())
+		}
+		new_width = wcswidth.CellWidthWithSpacingWidth(old_width, spacing_width)
+		// A char that does not have room to be widened to its final width, as it would go past the end of the line or into
+		// a multiline char, is moved or discarded when a spacing mark makes it too wide, after the marks before that one have
+		// widened it where it is. Drawing only this char now and the rest one at a time after it gives that result.
+		if new_width > old_width && (start+uint(new_width) > self.columns || has_multiline_cells_in_span(cells, start+uint(old_width), uint(new_width-old_width))) {
+			n = 1
+		}
+	}
+	if n < 2 {
+		self.draw_combining_char(s, ch, props)
+		return 0
+	}
+	_, _, added := self.add_combining_chars(s.prev_x, s.prev_y, run[:n]...)
+	s.seg = seg
+	if new_width > old_width {
+		// Only the spacing marks that the cell had room for widen it
+		if added < n {
+			spacing_width = 0
+			for _, c := range run[:added] {
+				spacing_width += int(wcswidth.CharPropsFor(c).Spacing_width())
+			}
+			new_width = wcswidth.CellWidthWithSpacingWidth(old_width, spacing_width)
+		}
+		if new_width > old_width {
+			self.widen_cell(s, start, uint(new_width))
+		}
+	}
+	return n - 1
 }
 
 func cell_can_be_widened_by_spacing_mark(c *Cell) bool {

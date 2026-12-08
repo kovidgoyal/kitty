@@ -47,3 +47,27 @@ func TestTextCache(t *testing.T) {
 		t.Fatal("Many adds did not trigger a GC")
 	}
 }
+
+// Entries keep their indices when the hash table grows, and are found again afterwards
+func TestTextCacheGrowth(t *testing.T) {
+	tc := NewTextCache()
+	const n = 50000
+	for i := range n {
+		if idx := tc.GetOrInsertChars([]rune{'a', rune(0x300 + i%0x70), rune(0x300 + i/0x70)}); idx != uint32(i) {
+			t.Fatalf("Entry %d got index %d", i, idx)
+		}
+	}
+	for i := range n {
+		if idx := tc.GetOrInsertChars([]rune{'a', rune(0x300 + i%0x70), rune(0x300 + i/0x70)}); idx != uint32(i) {
+			t.Fatalf("Entry %d found at index %d", i, idx)
+		}
+	}
+	if tc.NumEntries() != n {
+		t.Fatalf("Wrong number of entries: %d", tc.NumEntries())
+	}
+	// Texts that are prefixes of each other are different entries
+	a, b := tc.GetOrInsertChars([]rune{'x'}), tc.GetOrInsertChars([]rune{'x', 0x301})
+	if a == b || tc.NumCodepoints(a) != 1 || tc.NumCodepoints(b) != 2 {
+		t.Fatal("Prefixes were confused")
+	}
+}

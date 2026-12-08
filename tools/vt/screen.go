@@ -87,6 +87,10 @@ type Screen struct {
 	IsDirty bool
 	// Text cache indices of tab cells by the number of cells they cover
 	tab_cache [16]uint32
+	// The text of a cell, to avoid allocating it when drawing combining chars
+	text_scratch []rune
+	// The char repeated by RepeatCharacter, so that it does not allocate
+	repeat_buf *[64]rune
 }
 
 func NewScreen(columns, lines, scrollback uint) (*Screen, error) {
