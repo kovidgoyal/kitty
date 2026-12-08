@@ -632,6 +632,7 @@ func help_text() string {
 }
 
 func EntryPoint(root *cli.Command) {
+	host_entry_point(root)
 	sc := root.AddSubCommand(&cli.Command{
 		Name:             "__benchmark__",
 		ShortDescription: "Run various benchmarks",

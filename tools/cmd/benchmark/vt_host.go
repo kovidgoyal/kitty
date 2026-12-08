@@ -1,0 +1,210 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package benchmark
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime/pprof"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/kovidgoyal/kitty/tools/cli"
+	"github.com/kovidgoyal/kitty/tools/tty"
+	"github.com/kovidgoyal/kitty/tools/vt"
+
+	"golang.org/x/sys/unix"
+)
+
+type HostOptions struct {
+	Engine      string
+	Repetitions int
+	Scrollback  int
+	Columns     int
+	Lines       int
+	ReadSize    int
+	CpuProfile  string
+}
+
+var host_opts HostOptions
+
+// The same cell size as benchmark.py
+const host_cell_width, host_cell_height = 10, 20
+
+// A parser handler that does nothing but answer the device status query the benchmark ends with
+type noop_host struct {
+	vt.NoopHandler
+	master int
+}
+
+func (self *noop_host) ReportDeviceStatus(which uint, private bool) {
+	if which == 5 && !private {
+		_, _ = unix.Write(self.master, []byte("\x1b[0n"))
+	}
+}
+
+// Writes the replies of the Screen to the master of the pty
+type fd_writer int
+
+func (self fd_writer) Write(p []byte) (int, error) { return unix.Write(int(self), p) }
+
+func new_engine(name string, master int) (vt.Handler, error) {
+	switch name {
+	case "noop":
+		return &noop_host{master: master}, nil
+	case "screen":
+		s, err := vt.NewScreen(uint(host_opts.Columns), uint(host_opts.Lines), uint(host_opts.Scrollback))
+		if err != nil {
+			return nil, err
+		}
+		s.CellWidth, s.CellHeight = host_cell_width, host_cell_height
+		s.Output = fd_writer(master)
+		return s, nil
+	}
+	return nil, fmt.Errorf("Unknown engine: %s", name)
+}
+
+// Run the benchmarks as a terminal, with a Go parser and the handler of the engine on the master of a pty, the
+// way benchmark.py runs them with the C parser and Screen
+func run_host(benchmarks []string) (err error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	master, slave, err := open_pty()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(master) }()
+	ws := &unix.Winsize{Row: uint16(host_opts.Lines), Col: uint16(host_opts.Columns), Xpixel: uint16(host_opts.Columns * host_cell_width), Ypixel: uint16(host_opts.Lines * host_cell_height)}
+	if err = unix.IoctlSetWinsize(master, unix.TIOCSWINSZ, ws); err != nil {
+		return err
+	}
+	handler, err := new_engine(host_opts.Engine, master)
+	if err != nil {
+		return err
+	}
+	parser := vt.NewParser(handler)
+	output, err := os.CreateTemp("", "kitty-benchmark-*.json")
+	if err != nil {
+		return err
+	}
+	if err = output.Close(); err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(output.Name()) }()
+	args := []string{"__benchmark__", "--repetitions", fmt.Sprint(host_opts.Repetitions), "--output", output.Name()}
+	cmd := exec.Command(exe, append(args, benchmarks...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	_ = slave.Close() // so that reading from the master fails once the child exits
+	if host_opts.CpuProfile != "" {
+		f, err := os.Create(host_opts.CpuProfile)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		if err = pprof.StartCPUProfile(f); err != nil {
+			return err
+		}
+		defer pprof.StopCPUProfile()
+	}
+	buf := make([]byte, host_opts.ReadSize)
+	var tail [4096]byte
+	tail_len := 0
+	start := time.Now()
+	for {
+		n, err := unix.Read(master, buf)
+		if err != nil {
+			if err == unix.EINTR || err == unix.EAGAIN {
+				continue
+			}
+			break
+		}
+		if n == 0 {
+			break
+		}
+		parser.Parse(buf[:n])
+		// For the error message if the benchmark fails
+		tail_len = min(len(tail), tail_len+n)
+		copy(tail[:], buf[max(0, n-len(tail)):n])
+	}
+	elapsed := time.Since(start)
+	if err = cmd.Wait(); err != nil {
+		return fmt.Errorf("The benchmark failed: %w, its output ended with: %q", err, string(tail[:tail_len]))
+	}
+	data, err := os.ReadFile(output.Name())
+	if err != nil {
+		return err
+	}
+	var results []json_result
+	if err = json.Unmarshal(data, &results); err != nil {
+		return err
+	}
+	fmt.Printf("Engine: Go parser with %s, %dx%d, scrollback %d, reads of %d bytes (total %v)\n", host_opts.Engine, host_opts.Columns, host_opts.Lines, host_opts.Scrollback, host_opts.ReadSize, elapsed.Round(time.Millisecond))
+	mlen := 10
+	for _, r := range results {
+		mlen = max(mlen, len(r.Description))
+	}
+	for _, r := range results {
+		cells := ""
+		if r.CellsPerSecond > 0 {
+			cells = fmt.Sprintf(" @ \x1b[32m%.1f\x1b[m Mcells/s", r.CellsPerSecond/1e6)
+		}
+		d := round(time.Duration(r.Duration*float64(time.Second)), 2)
+		fmt.Printf("  %-*s : %-10v @ \x1b[32m%-7.1f\x1b[m MB/s%s\n", mlen, r.Description, d, r.MBPerSecond, cells)
+	}
+	return nil
+}
+
+func host_entry_point(root *cli.Command) {
+	sc := root.AddSubCommand(&cli.Command{
+		Name:             "__benchmark_vt__",
+		ShortDescription: "Run the benchmarks with a Go VT parser, and optionally the Go Screen, as the terminal",
+		HelpText: "Runs the same benchmarks as benchmark.py does for the C parser and Screen, " +
+			"with a terminal that uses the Go parser in tools/vt instead, reading from a pty. " +
+			"The benchmark that sends images is not run unless asked for, as the Go Screen has no graphics.",
+		Usage:  "[options] [optional benchmark to run ...]",
+		Hidden: true,
+		Run: func(cmd *cli.Command, args []string) (ret int, err error) {
+			if err = cmd.GetOptionValues(&host_opts); err != nil {
+				return 1, err
+			}
+			host_opts.Repetitions = max(1, host_opts.Repetitions)
+			if len(args) == 0 {
+				args = slices.DeleteFunc(benchmark_names(), func(x string) bool { return x == "images" })
+			}
+			for _, a := range args {
+				if !slices.Contains(benchmark_names(), a) {
+					return 1, fmt.Errorf("Unknown benchmark: %s, choose from: %s", a, strings.Join(benchmark_names(), ", "))
+				}
+			}
+			if host_opts.Columns == 0 || host_opts.Lines == 0 {
+				host_opts.Columns, host_opts.Lines = 80, 25
+				if tty.IsTerminal(os.Stdout.Fd()) {
+					if sz, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ); err == nil && sz.Col > 0 && sz.Row > 0 {
+						host_opts.Columns, host_opts.Lines = int(sz.Col), int(sz.Row)
+					}
+				}
+			}
+			if err = run_host(args); err != nil {
+				ret = 1
+			}
+			return
+		},
+	})
+	sc.Add(cli.OptionSpec{Name: "--engine", Default: "screen", Type: "choices", Choices: "screen, noop", Help: "What handles the escape codes the parser finds: the Screen, or a handler that does nothing, to measure the parser alone"})
+	sc.Add(cli.OptionSpec{Name: "--repetitions", Default: "500", Type: "int", Help: "The number of repetitions of each benchmark"})
+	sc.Add(cli.OptionSpec{Name: "--scrollback", Default: "20000", Type: "int", Help: "The number of lines of scrollback of the Screen"})
+	sc.Add(cli.OptionSpec{Name: "--columns", Default: "0", Type: "int", Help: "The width of the screen in cells, the width of the terminal this is run in, or 80, if zero"})
+	sc.Add(cli.OptionSpec{Name: "--lines", Default: "0", Type: "int", Help: "The height of the screen in cells, the height of the terminal this is run in, or 25, if zero"})
+	sc.Add(cli.OptionSpec{Name: "--cpu-profile", Help: "Write a CPU profile of the parser and the handler, which can be viewed with go tool pprof, to this file"})
+	sc.Add(cli.OptionSpec{Name: "--read-size", Default: "1048576", Type: "int", Help: "The size of the buffer reads from the pty are made into, in bytes"})
+}
