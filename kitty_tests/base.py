@@ -102,6 +102,7 @@ class Callbacks:
 
         response = color_control(self.color_profile, code, data)
         if response:
+            self.write_osc(response)
 
             def p(x):
                 if '@' in x:
@@ -139,14 +140,27 @@ class Callbacks:
     def icon_changed(self, data) -> None:
         self.iconbuf += str(data, 'utf-8')
 
+    def write_osc(self, payload: str) -> None:
+        self.write(b'\x1b]' + payload.encode() + b'\x1b\\')
+
     def set_dynamic_color(self, code, data='') -> None:
         if code == 22:
             self.set_pointer_shape(data)
         else:
-            self.colorbuf += str(data or b'', 'utf-8')
+            from kitty.window import dynamic_color_control
+
+            responses = []
+            dynamic_color_control(self.color_profile, code, str(data or b'', 'utf-8', 'replace'), responses)
+            for payload in responses:
+                self.write_osc(payload)
 
     def set_color_table_color(self, code, data='') -> None:
-        self.ctbuf += ''
+        from kitty.window import color_table_control
+
+        responses = []
+        color_table_control(self.color_profile, code, str(data or b'', 'utf-8', 'replace'), responses)
+        for payload in responses:
+            self.write_osc(payload)
 
     def color_profile_popped(self, x) -> None:
         pass
@@ -178,7 +192,7 @@ class Callbacks:
 
     def clear(self) -> None:
         self.wtcbuf = b''
-        self.iconbuf = self.colorbuf = self.ctbuf = ''
+        self.iconbuf = ''
         self.titlebuf = []
         self.cwd_changes = []
         self.printbuf = []

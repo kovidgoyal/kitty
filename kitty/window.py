@@ -741,6 +741,92 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
     return ''
 
 
+def report_color_payload(code: str, col: Color) -> str:
+    # The payload of the OSC reply with the 16 bit color for a query
+    r, g, b = col.red, col.green, col.blue
+    r |= r << 8
+    g |= g << 8
+    b |= b << 8
+    return f'{code};rgb:{r:04x}/{g:04x}/{b:04x}'
+
+
+def dynamic_color_control(cp: ColorProfile, code: int, value: str, responses: list[str]) -> tuple[bool, bool]:
+    # OSC 10-12, 17, 19 and the corresponding reset codes 110-112, 117, 119. Each
+    # value, separated by ;, is for the next code. The payloads of the replies to
+    # queries are added to responses. Returns whether any colors were changed and
+    # whether the default background was.
+    dirtied = default_bg_changed = False
+
+    def change(which: DynamicColor, val: str) -> None:
+        nonlocal dirtied, default_bg_changed
+        dirtied = True
+        if which.name == 'default_bg':
+            default_bg_changed = True
+        v = to_color(val) if val else None
+        if v is None:
+            delattr(cp, which.name)
+        else:
+            setattr(cp, which.name, v)
+
+    for val in value.split(';'):
+        w = DYNAMIC_COLOR_CODES.get(code)
+        if w is not None:
+            if val == '?':
+                responses.append(report_color_payload(str(code), getattr(cp, w.name) or Color()))
+            else:
+                change(w, '' if code >= 100 else val)
+        code += 1
+    return dirtied, default_bg_changed
+
+
+def color_table_control(cp: ColorProfile, code: int, value: str, responses: list[str]) -> bool:
+    # OSC 4 and 104, the payloads of the replies to queries are added to
+    # responses. Returns whether the screen needs to be redrawn.
+    def parse_color_set(raw: str) -> Generator[tuple[int, int | None], None, None]:
+        parts = raw.split(';')
+        lp = len(parts)
+        if lp % 2 != 0:
+            return
+        for c_, spec in [parts[i : i + 2] for i in range(0, len(parts), 2)]:
+            try:
+                c = int(c_)
+                if c < 0 or c > 255:
+                    continue
+                if spec == '?':
+                    yield c, None
+                else:
+                    q = to_color(spec)
+                    if q is not None:
+                        yield c, color_as_int(q)
+            except Exception:
+                continue
+
+    if code == 4:
+        changed = False
+        for c, val in parse_color_set(value):
+            if val is None:  # color query
+                qc = cp.as_color((c << 8) | 1)
+                assert qc is not None
+                responses.append(report_color_payload(f'4;{c}', qc))
+            else:
+                changed = True
+                cp.set_color(c, val)
+        return changed
+    if code == 104:
+        if not value.strip():
+            cp.reset_color_table()
+        else:
+            for x in value.split(';'):
+                try:
+                    y = int(x)
+                except Exception:
+                    continue
+                if 0 <= y <= 255:
+                    cp.reset_color(y)
+        return True
+    return False
+
+
 def da1(opts: Options) -> str:
     ans = '?62;'
     if 'write-clipboard' in opts.clipboard_control:
@@ -2001,13 +2087,6 @@ class Window:
         if cp.default_bg != before[0]:
             get_boss().default_bg_changed_for(self.id)
 
-    def report_color(self, code: str, col: Color) -> None:
-        r, g, b = col.red, col.green, col.blue
-        r |= r << 8
-        g |= g << 8
-        b |= b << 8
-        self.screen.send_escape_code_to_child(ESC_OSC, f'{code};rgb:{r:04x}/{g:04x}/{b:04x}')
-
     def on_reset(self, is_hard_reset: bool = True) -> None:
         from .progress import ProgressState
 
@@ -2041,29 +2120,10 @@ class Window:
                 self.screen.send_escape_code_to_child(ESC_OSC, '22;' + ret)
             return
 
-        dirtied = default_bg_changed = False
-
-        def change(which: DynamicColor, val: str) -> None:
-            nonlocal dirtied, default_bg_changed
-            dirtied = True
-            if which.name == 'default_bg':
-                default_bg_changed = True
-            v = to_color(val) if val else None
-            if v is None:
-                delattr(self.screen.color_profile, which.name)
-            else:
-                setattr(self.screen.color_profile, which.name, v)
-
-        for val in value.split(';'):
-            w = DYNAMIC_COLOR_CODES.get(code)
-            if w is not None:
-                if val == '?':
-                    col = getattr(self.screen.color_profile, w.name) or Color()
-                    self.report_color(str(code), col)
-                else:
-                    q = '' if code >= 100 else val
-                    change(w, q)
-            code += 1
+        responses: list[str] = []
+        dirtied, default_bg_changed = dynamic_color_control(self.screen.color_profile, code, value, responses)
+        for payload in responses:
+            self.screen.send_escape_code_to_child(ESC_OSC, payload)
         if dirtied:
             self.screen.mark_as_dirty()
         if default_bg_changed:
@@ -2091,51 +2151,11 @@ class Window:
         self.screen.send_escape_code_to_child(ESC_CSI, f'?997;{n}n')
 
     def set_color_table_color(self, code: int, bvalue: memoryview | None = None) -> None:
-        value = str(bvalue or b'', 'utf-8', 'replace')
-        cp = self.screen.color_profile
-
-        def parse_color_set(raw: str) -> Generator[tuple[int, int | None], None, None]:
-            parts = raw.split(';')
-            lp = len(parts)
-            if lp % 2 != 0:
-                return
-            for c_, spec in [parts[i : i + 2] for i in range(0, len(parts), 2)]:
-                try:
-                    c = int(c_)
-                    if c < 0 or c > 255:
-                        continue
-                    if spec == '?':
-                        yield c, None
-                    else:
-                        q = to_color(spec)
-                        if q is not None:
-                            yield c, color_as_int(q)
-                except Exception:
-                    continue
-
-        if code == 4:
-            changed = False
-            for c, val in parse_color_set(value):
-                if val is None:  # color query
-                    qc = self.screen.color_profile.as_color((c << 8) | 1)
-                    assert qc is not None
-                    self.report_color(f'4;{c}', qc)
-                else:
-                    changed = True
-                    cp.set_color(c, val)
-            if changed:
-                self.refresh()
-        elif code == 104:
-            if not value.strip():
-                cp.reset_color_table()
-            else:
-                for x in value.split(';'):
-                    try:
-                        y = int(x)
-                    except Exception:
-                        continue
-                    if 0 <= y <= 255:
-                        cp.reset_color(y)
+        responses: list[str] = []
+        redraw = color_table_control(self.screen.color_profile, code, str(bvalue or b'', 'utf-8', 'replace'), responses)
+        for payload in responses:
+            self.screen.send_escape_code_to_child(ESC_OSC, payload)
+        if redraw:
             self.refresh()
 
     def request_capabilities(self, q: str) -> None:

@@ -291,7 +291,7 @@
       {"input": "1\\x1b]ab\\a2", "events": ["1", ["set_title", "ab"], ["set_icon", "ab"], "2"], "callbacks": {"titlebuf": ["", "ab"], "iconbuf": "ab"}, "clear_callbacks": true},
       {"input": "\\x1b]2;;;;\\a", "events": [["set_title", ";;;"]], "callbacks": {"titlebuf": [";;;"]}, "clear_callbacks": true},
       {"input": "\\x1b]2;\\a", "events": [["set_title", ""]], "callbacks": {"titlebuf": [""]}},
-      {"input": "\\x1b]110\\a", "events": [["set_dynamic_color", 110, ""]], "callbacks": {"colorbuf": ""}, "clear_callbacks": true},
+      {"input": "\\x1b]110\\a", "events": [["set_dynamic_color", 110, ""]], "clear_callbacks": true},
       {"input": "\\x1b]9;\\a", "events": [["desktop_notify", 9, ""]]},
       {"input": "\\x1b]9;test it with a nice long string\\a", "events": [["desktop_notify", 9, "test it with a nice long string"]]},
       {"input": "\\x1b]99;moo=foo;test it\\a", "events": [["desktop_notify", 99, "moo=foo;test it"]], "callbacks": {"notifications": [[9, ""], [9, "test it with a nice long string"], [99, "moo=foo;test it"]]}, "clear_callbacks": true},
