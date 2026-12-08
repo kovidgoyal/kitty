@@ -184,10 +184,14 @@ type TextCacheGC struct {
 	remap []uint32
 }
 
+// The most entries to reserve room for when starting a collection, to bound the memory reserved
+const max_reserved_text_cache_entries = 1 << 20
+
 func (self *TextCache) GCBegin() *TextCacheGC {
 	gc := &TextCacheGC{old_chars: self.chars, old_meta: self.meta, remap: make([]uint32, max(1, len(self.meta)))}
-	// The live entries are about as many as there were after the last collection
-	self.reset(self.adds_between_gcs + text_cache_adds_between_gcs)
+	// The live entries are about as many as there were after the last collection, and the next collection is
+	// after as many more are added, so the room for them is reserved now rather than by growing the buffers
+	self.reset(min(2*self.adds_between_gcs+text_cache_adds_between_gcs, max_reserved_text_cache_entries))
 	return gc
 }
 
