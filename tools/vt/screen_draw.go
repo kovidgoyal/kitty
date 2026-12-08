@@ -305,8 +305,9 @@ func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit 
 		return start, limit, false
 	}
 	// must be computed before the char is changed
+	is_multicell := cell.W2.Is_multicell() != 0
 	rows_start, rows_limit := int(y), int(y)+1
-	if cell.W2.Is_multicell() != 0 {
+	if is_multicell {
 		rows_start, rows_limit = self.multicell_char_rows(start, y)
 	}
 	text = append(text, chars[:min(len(chars), max_num_codepoints_per_cell-len(text))]...)
@@ -314,6 +315,20 @@ func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit 
 	ch := Ch(0)
 	ch.Set_ch_or_idx(self.text_cache.GetOrInsertChars(text))
 	ch.Set_is_idx(1)
+	if !is_multicell {
+		// the usual case of one cell, for which the line is already known
+		for i := start; i < limit; i++ {
+			cells[i].Ch = ch
+		}
+		self.linebuf.MarkLineDirty(y)
+		return start, limit, true
+	}
+	self.set_multicell_char_text(start, limit, rows_start, rows_limit, ch)
+	return start, limit, true
+}
+
+// Set the text of the cells of the multicell char, in all the rows it occupies
+func (self *Screen) set_multicell_char_text(start, limit uint, rows_start, rows_limit int, ch Ch) {
 	// the cell has y == 0 so rows_start == y, the lower rows can be cut off at the bottom of the screen
 	for r := rows_start; r < rows_limit; r++ {
 		row := self.range_line(r).Cells
@@ -322,7 +337,6 @@ func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit 
 		}
 		self.mark_range_line_dirty(r)
 	}
-	return start, limit, true
 }
 
 func (self *Screen) draw_combining_char(s *draw_state, ch rune, props wcswidth.CharProps) {
