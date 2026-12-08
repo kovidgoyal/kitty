@@ -752,8 +752,9 @@ def report_color_payload(code: str, col: Color) -> str:
 
 def dynamic_color_control(cp: ColorProfile, code: int, value: str, responses: list[str]) -> tuple[bool, bool]:
     # OSC 10-12, 17, 19 and the corresponding reset codes 110-112, 117, 119. Each
-    # value, separated by ;, is for the next code. The payloads of the replies to
-    # queries are added to responses. Returns whether any colors were changed and
+    # value, separated by ;, is for the next code. The reset codes ignore their
+    # values, even queries. The payloads of the replies to queries are added to
+    # responses. Returns whether any colors were changed and
     # whether the default background was.
     dirtied = default_bg_changed = False
 
@@ -773,7 +774,7 @@ def dynamic_color_control(cp: ColorProfile, code: int, value: str, responses: li
     for val in value.split(';'):
         w = DYNAMIC_COLOR_CODES.get(code)
         if w is not None:
-            if val == '?':
+            if val == '?' and code < 100:
                 responses.append(report_color_payload(str(code), getattr(cp, w.name) or Color()))
             else:
                 change(w, '' if code >= 100 else val)

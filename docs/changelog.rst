@@ -449,6 +449,9 @@ Detailed list of changes
   colors (OSC 10, 11, 12, 17 and 19) now ignore a value that is not a color,
   instead of resetting the color, as is done for the other color escape codes
 
+- The escape codes to reset colors (OSC 110, 111, 112, 117 and 119) no longer
+  reply to a ``?`` value with the color, they reset the color
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

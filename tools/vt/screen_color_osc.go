@@ -52,8 +52,8 @@ func dynamic_color_for_code(code uint) (id dynamic_color_id, ok bool) {
 }
 
 // OSC 10-12, 17 and 19 and their reset codes 110-112, 117 and 119. Each value,
-// separated by semicolons, is for the next code. A query value of ? is answered
-// even for the reset codes.
+// separated by semicolons, is for the next code. A query value of ? is only
+// answered for the codes that set colors, the reset codes ignore their values.
 func (self *Screen) SetDynamicColor(code uint, data []byte) {
 	if code == 22 {
 		// pointer shapes are not handled by the Screen
@@ -63,7 +63,7 @@ func (self *Screen) SetDynamicColor(code uint, data []byte) {
 	dirtied := false
 	for val := range strings.SplitSeq(string(data), ";") {
 		if id, ok := dynamic_color_for_code(code); ok {
-			if val == "?" {
+			if val == "?" && code < 100 {
 				rgb, _ := cp.resolve(id)
 				self.write_osc(color_report_payload(strconv.FormatUint(uint64(code), 10), rgb))
 			} else if code >= 100 || val == "" {
