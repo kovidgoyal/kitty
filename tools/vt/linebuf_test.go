@@ -9,6 +9,18 @@ import (
 
 var _ = fmt.Print
 
+// Check that the cells after the used ones of every row are blank, as LineBuf.used promises
+func check_used_cells(t *testing.T, lb *LineBuf, what string) {
+	t.Helper()
+	for row := range lb.ynum {
+		for x := uint(lb.used[row]); x < lb.xnum; x++ {
+			if c := lb.cells[row*lb.xnum+x]; c != (Cell{}) {
+				t.Fatalf("%s: cell %d of row %d is not blank but only %d cells of the row are used: %v", what, x, row, lb.used[row], c)
+			}
+		}
+	}
+}
+
 func TestLineBufAddLines(t *testing.T) {
 	lb := NewLineBuf(3, 2, nil)
 	for range 3 {
@@ -53,5 +65,59 @@ func TestLineBufSetLine(t *testing.T) {
 	st.GCEnd(st.GCBegin(0), false)
 	if err = lb.SetLine(1, cp); err != ErrStaleStyles {
 		t.Fatalf("SetLine() with a stale copy returned: %v", err)
+	}
+}
+
+// Check that the cells after the used ones of every line of the history are blank
+func check_used_history_cells(t *testing.T, hb *HistoryBuf, what string) {
+	t.Helper()
+	for si, seg := range hb.segments {
+		for i := range uint(history_segment_size) {
+			for x := uint(seg.used[i]); x < hb.xnum; x++ {
+				if c := seg.cells[i*hb.xnum+x]; c != (Cell{}) {
+					t.Fatalf("%s: cell %d of line %d of segment %d is not blank but only %d cells of it are used: %v", what, x, i, si, seg.used[i], c)
+				}
+			}
+		}
+	}
+}
+
+func TestLineBufUsedCells(t *testing.T) {
+	s, err := NewScreen(10, 3, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := NewParser(s)
+	check := func(y, expected uint) {
+		t.Helper()
+		if q := s.linebuf.used_cells(y); q != expected {
+			t.Fatalf("used cells of line %d: %d != %d", y, q, expected)
+		}
+		check_used_cells(t, s.linebuf, "main")
+		check_used_history_cells(t, s.historybuf, "history")
+	}
+	check(0, 0)
+	p.Parse([]byte("abc"))
+	check(0, 3)
+	p.Parse([]byte("\r\n世界"))
+	check(1, 4)
+	p.Parse([]byte("\r\n\r\nx"))
+	// scrolled once: the line with abc is in the history and the lines moved up
+	check(0, 4)
+	check(1, 0)
+	check(2, 1)
+	if got := s.historybuf.Line(0).String(); got != "abc" {
+		t.Fatalf("history line: %q", got)
+	}
+	// the history slots that lines are pushed into have no cells left from the lines that were there before
+	for range 30 {
+		p.Parse([]byte("\r\nabcdefghij"))
+	}
+	p.Parse([]byte("\r\n\r\n\r\nz"))
+	check(2, 1)
+	for i := range uint(3) {
+		if got := s.historybuf.Line(i).String(); got != "" && got != "abcdefghij" {
+			t.Fatalf("history line %d: %q", i, got)
+		}
 	}
 }

@@ -31,7 +31,7 @@ type draw_state struct {
 // All the codepoints of the cell at x in the line y, including the first of a multicell char.
 // The result is self.text_scratch, see text_of_cell().
 func (self *Screen) cell_text(y, x uint) []rune {
-	return self.text_of_cell(&self.linebuf.cells_for_line(y)[x])
+	return self.text_of_cell(&self.linebuf.cells_for_line_readonly(y)[x])
 }
 
 // All the codepoints of the cell c. To avoid allocating, the result is self.text_scratch, a buffer shared with
@@ -70,7 +70,7 @@ func (self *Screen) init_draw_state(s *draw_state) {
 	if !s.have_prev {
 		return
 	}
-	c := &self.linebuf.cells_for_line(s.prev_y)[s.prev_x]
+	c := &self.linebuf.cells_for_line_readonly(s.prev_y)[s.prev_x]
 	if c.Ch.Is_idx() == 0 {
 		if ch := rune(c.Ch.Ch_or_idx()); is_printable_ascii(ch) {
 			s.seg = ascii_segmentation_state[ch-' ']
@@ -141,7 +141,7 @@ func (self *Screen) draw_ascii_run(s *draw_state, text []rune) int {
 		s.seg.Grapheme_break() > uint8(wcswidth.GBP_None) {
 		return 0
 	}
-	cells := self.cursor_line_cells()[:self.columns]
+	cells := self.cursor_line_cells_readonly()[:self.columns]
 	x := self.Cursor.X
 	n := 0
 	for n < len(text) && x < self.columns && is_printable_ascii(text[n]) && cells[x].W2.Is_multicell() == 0 {
@@ -152,6 +152,7 @@ func (self *Screen) draw_ascii_run(s *draw_state, text []rune) int {
 		n++
 	}
 	if n > 0 {
+		self.linebuf.note_written(self.Cursor.Y, x)
 		s.seg.Reset()
 		s.seg.Set_grapheme_break(uint8(wcswidth.GBP_None))
 		self.last_graphic_char = text[n-1]
@@ -168,6 +169,15 @@ func (self *Screen) cursor_line_cells() []Cell {
 	}
 	self.linebuf.MarkLineDirty(self.Cursor.Y)
 	return self.linebuf.cells_for_line(self.Cursor.Y)
+}
+
+// Like cursor_line_cells() for code that tells the line buffer which cells it modifies, see LineBuf.note_written()
+func (self *Screen) cursor_line_cells_readonly() []Cell {
+	if len(self.selections.items) > 0 || len(self.url_ranges.items) > 0 {
+		self.clear_intersecting_selections(self.Cursor.Y)
+	}
+	self.linebuf.MarkLineDirty(self.Cursor.Y)
+	return self.linebuf.cells_for_line_readonly(self.Cursor.Y)
 }
 
 func (self *Screen) draw_control_char(s *draw_state, ch rune) {
@@ -245,7 +255,7 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 			}
 		}
 	}
-	cells := self.cursor_line_cells()
+	cells := self.cursor_line_cells_readonly()
 	if self.Cursor.X < self.columns && cells[self.Cursor.X].W2.Is_multicell() != 0 {
 		if cells[self.Cursor.X].W2.Y() != 0 {
 			self.move_cursor_past_multicell(1)
@@ -304,6 +314,7 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 		s.prev_y, s.prev_x, s.have_prev = self.Cursor.Y, self.Cursor.X, true
 		self.Cursor.X++
 	}
+	self.linebuf.note_written(self.Cursor.Y, self.Cursor.X)
 	return 0
 }
 
@@ -313,7 +324,7 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 // in the line, or overwrites a multicell char. The caller must ensure there is no charset or insert mode and that the
 // cursor is in the line. Returns the number of chars drawn.
 func (self *Screen) draw_non_ascii_run(s *draw_state, text []rune) int {
-	cells := self.linebuf.cells_for_line(self.Cursor.Y)
+	cells := self.linebuf.cells_for_line_readonly(self.Cursor.Y)
 	columns := self.columns
 	x, last_x := self.Cursor.X, self.Cursor.X
 	seg := s.seg
@@ -354,7 +365,8 @@ func (self *Screen) draw_non_ascii_run(s *draw_state, text []rune) int {
 	}
 	if n > 0 {
 		// The selections that intersect the line are cleared and the line is marked dirty
-		self.cursor_line_cells()
+		self.cursor_line_cells_readonly()
+		self.linebuf.note_written(self.Cursor.Y, x)
 		self.Cursor.X = x
 		self.last_graphic_char = text[n-1]
 		s.seg = seg
@@ -384,14 +396,15 @@ func (self *Screen) spacing_mark_combines_with_prev_cell(s *draw_state, props wc
 	if props.Spacing_width() == 0 {
 		return true
 	}
-	return s.have_prev && self.cell_takes_combining_chars(&self.linebuf.Line(s.prev_y).Cells[s.prev_x])
+	return s.have_prev && self.cell_takes_combining_chars(&self.linebuf.cells_for_line_readonly(s.prev_y)[s.prev_x])
 }
 
 // Add the codepoints to the char that has a cell at x in the line y, which
 // stores the text in all the cells of the char. Returns the number of codepoints added, which is less
 // than the number given when the cell has no room for all of them and zero when they cannot be added.
 func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit uint, added int) {
-	cells := self.linebuf.cells_for_line(y)
+	// the cells of a char that has text are not blank, so modifying their text leaves the cells after the used ones blank
+	cells := self.linebuf.cells_for_line_readonly(y)
 	start, limit = multicell_char_columns(cells, x)
 	cell := &cells[start]
 	if !self.cell_takes_combining_chars(cell) {
@@ -442,7 +455,7 @@ func (self *Screen) draw_combining_char(s *draw_state, ch rune, props wcswidth.C
 	if added == 0 {
 		return
 	}
-	cells := self.linebuf.Line(s.prev_y).Cells
+	cells := self.linebuf.cells_for_line_readonly(s.prev_y)
 	cell := &cells[start]
 	switch {
 	case ch == vs16:
@@ -478,7 +491,7 @@ func (self *Screen) draw_combining_char_run(s *draw_state, ch rune, props wcswid
 	n := 0
 	spacing_width := int(props.Spacing_width())
 	seg := s.seg
-	cells := self.linebuf.cells_for_line(s.prev_y)
+	cells := self.linebuf.cells_for_line_readonly(s.prev_y)
 	// When the previous cell cannot take combining chars they are dropped, except for spacing marks, which are put
 	// into cells of their own, so draw them one at a time
 	if batched_non_ascii_draw && ch != vs15 && ch != vs16 && self.cell_takes_combining_chars(&cells[s.prev_x]) {

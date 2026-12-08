@@ -349,6 +349,7 @@ func (r *rewrap_state) rewrap() {
 		copy(r.dest_lb.line_map, r.src_lb.line_map)
 		copy(r.dest_lb.attrs, r.src_lb.attrs)
 		copy(r.dest_lb.cells, r.src_lb.cells)
+		copy(r.dest_lb.used, r.src_lb.used)
 		r.num_content_lines_before = r.src_lb.ynum
 		if r.dest_hb != nil && r.src_hb != nil {
 			r.dest_hb.copy_from(r.src_hb)
