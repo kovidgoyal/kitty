@@ -468,6 +468,10 @@ Detailed list of changes
 - OSC 21: Notify watchers, the tab bar and the window decorations about
   changes to the background color, as is done for OSC 11
 
+- OSC 21: ``transparent_background_color8`` is now an unknown field, as
+  documented only seven transparent background colors are supported and the
+  eighth could be set but was never used
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

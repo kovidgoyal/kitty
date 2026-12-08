@@ -699,10 +699,11 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
         if not key:  # ignore empty fields, e.g. from a stray or trailing semicolon
             continue
         if key.startswith('transparent_background_color'):
-            # Only respond to canonically specified, in-range indices, any other index
-            # is an unknown field
+            # Only respond to in-range indices, any other index is an unknown
+            # field. There are 7 of these colors, as in the
+            # transparent_background_colors option.
             suffix = key[len('transparent_background_color') :]
-            if suffix.isdigit() and 1 <= (index := int(suffix)) <= 8:
+            if suffix.isdigit() and 1 <= (index := int(suffix)) <= 7:
                 if transparent_background_color_control(cp, responses, index, key, sep, val):
                     changed = True
             else:

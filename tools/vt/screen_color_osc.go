@@ -202,8 +202,11 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 			continue
 		}
 		if suffix, ok := strings.CutPrefix(key, transparent_background_color_prefix); ok {
-			// Only respond to in-range indices, any other index is an unknown field
-			if index, err := strconv.Atoi(suffix); err == nil && is_ascii_digits(suffix) && 1 <= index && index <= 8 {
+			// Only respond to in-range indices, any other index is an unknown
+			// field. There are 7 of these colors, the transparent background
+			// colors of the profile have room for 8 as in C, but the renderer
+			// uses only 7.
+			if index, err := strconv.Atoi(suffix); err == nil && is_ascii_digits(suffix) && 1 <= index && index <= 7 {
 				r, has_reply, tbc_changed := self.transparent_background_color_control(index-1, key, val, has_val)
 				if has_reply {
 					responses = append(responses, r)
