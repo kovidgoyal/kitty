@@ -4,6 +4,7 @@ package vt
 
 import (
 	"fmt"
+	"math/bits"
 	"slices"
 )
 
@@ -42,15 +43,16 @@ const (
 
 func NewTextCache() *TextCache {
 	ans := &TextCache{Styles: NewCellStyleTable()}
-	ans.reset()
+	ans.reset(256)
 	return ans
 }
 
-func (self *TextCache) reset() {
-	self.chars = make([]rune, 0, 1024)
-	self.starts = append(make([]uint32, 0, 256), 0)
-	self.hashes = make([]uint32, 0, 256)
-	self.table = make([]uint32, initial_text_cache_table_size)
+// Empty the cache, with room for the number of entries expected so that the buffers need no growing
+func (self *TextCache) reset(expected_entries uint32) {
+	self.chars = make([]rune, 0, 4*expected_entries)
+	self.starts = append(make([]uint32, 0, expected_entries+1), 0)
+	self.hashes = make([]uint32, 0, expected_entries)
+	self.table = make([]uint32, max(initial_text_cache_table_size, 2<<bits.Len32(expected_entries)))
 }
 
 func hash_chars(chars []rune) uint32 {
@@ -170,7 +172,8 @@ type TextCacheGC struct {
 
 func (self *TextCache) GCBegin() *TextCacheGC {
 	gc := &TextCacheGC{old_chars: self.chars, old_starts: self.starts, remap: make([]uint32, max(1, len(self.hashes)))}
-	self.reset()
+	// The live entries are about as many as there were after the last collection
+	self.reset(self.adds_between_gcs + text_cache_adds_between_gcs)
 	return gc
 }
 
