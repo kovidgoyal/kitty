@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -231,22 +230,25 @@ func labToOklch(l, a, b float64) (float64, float64, float64) {
 
 // parseOklch parses OKLCH color: oklch(l c h) or oklch(l, c, h)
 func parseOklch(spec string) (RGBA, error) {
-	spec = strings.TrimRight(spec, ")")
+	spec, found := strings.CutSuffix(spec, ")")
+	if !found {
+		return RGBA{}, errors.New("missing closing parenthesis")
+	}
+	// As in C, components after the third are ignored
 	parts := splitColorComponents(spec)
-
-	if len(parts) != 3 {
+	if len(parts) < 3 {
 		return RGBA{}, errors.New("not enough parts")
 	}
 
-	l, err := parseFloatValue(parts[0])
+	l, err := parseFloatValue(parts[0], 100)
 	if err != nil {
 		return RGBA{}, err
 	}
-	c, err := parseFloatValue(parts[1])
+	c, err := parseFloatValue(parts[1], 100)
 	if err != nil {
 		return RGBA{}, err
 	}
-	h, err := parseFloatValue(parts[2])
+	h, err := parseFloatValue(parts[2], 100)
 	if err != nil {
 		return RGBA{}, err
 	}
@@ -256,11 +258,6 @@ func parseOklch(spec string) (RGBA, error) {
 		math.IsNaN(c) || math.IsInf(c, 0) ||
 		math.IsNaN(h) || math.IsInf(h, 0) {
 		return RGBA{}, errors.New("invalid float value")
-	}
-
-	// Handle percentages for L
-	if strings.Contains(parts[0], "%") {
-		l /= 100.0
 	}
 
 	// Clamp to reasonable ranges
@@ -280,22 +277,25 @@ func as8bit(x float64) uint8 { return uint8(math.Round(x * 255)) }
 
 // parseLab parses LAB color: lab(l a b) or lab(l, a, b)
 func parseLab(spec string) (RGBA, error) {
-	spec = strings.TrimRight(spec, ")")
+	spec, found := strings.CutSuffix(spec, ")")
+	if !found {
+		return RGBA{}, errors.New("missing closing parenthesis")
+	}
+	// As in C, components after the third are ignored
 	parts := splitColorComponents(spec)
-
-	if len(parts) != 3 {
+	if len(parts) < 3 {
 		return RGBA{}, errors.New("not enough parts")
 	}
 
-	l, err := parseFloatValue(parts[0])
+	l, err := parseFloatValue(parts[0], 1)
 	if err != nil {
 		return RGBA{}, err
 	}
-	a, err := parseFloatValue(parts[1])
+	a, err := parseFloatValue(parts[1], 1)
 	if err != nil {
 		return RGBA{}, err
 	}
-	b, err := parseFloatValue(parts[2])
+	b, err := parseFloatValue(parts[2], 1)
 	if err != nil {
 		return RGBA{}, err
 	}
@@ -318,25 +318,18 @@ func parseLab(spec string) (RGBA, error) {
 	return RGBA{as8bit(r), as8bit(g), as8bit(bVal), 0}, nil
 }
 
-// splitColorComponents splits color components by comma or whitespace
+// splitColorComponents splits color components by comma or space
 func splitColorComponents(spec string) []string {
-	re := regexp.MustCompile(`[,\s]+`)
-	parts := re.Split(spec, -1)
-
-	var result []string
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		part = strings.TrimRight(part, "%,")
-		if part != "" {
-			result = append(result, part)
-		}
-	}
-	return result
+	return strings.FieldsFunc(spec, func(r rune) bool { return r == ',' || r == ' ' })
 }
 
-// parseFloatValue parses a float value, handling percentages
-func parseFloatValue(s string) (float64, error) {
-	s = strings.TrimSpace(s)
-	s = strings.TrimRight(s, "%,")
-	return strconv.ParseFloat(s, 64)
+// parseFloatValue parses a float value, a percentage is divided by
+// percentage_divider, as in the C parser
+func parseFloatValue(s string, percentage_divider float64) (float64, error) {
+	divisor := 1.0
+	if strings.HasSuffix(s, "%") {
+		s, divisor = s[:len(s)-1], percentage_divider
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	return f / divisor, err
 }

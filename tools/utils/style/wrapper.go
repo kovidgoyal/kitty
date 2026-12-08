@@ -4,6 +4,7 @@ package style
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,20 +88,16 @@ func (self *RGBA) parse_rgb_strings(r string, g string, b string) bool {
 
 func fas_uint8(x float64) uint8 {
 	x = max(0, min(x, 1))
-	return uint8(x * 255)
+	return uint8(math.Round(x * 255))
 }
 
 func (self *RGBA) parse_rgb_intensities(r string, g string, b string) bool {
 	var rv, gv, bv float64
 	var err error
-	if rv, err = strconv.ParseFloat(r, 64); err != nil {
-		return false
-	}
-	if gv, err = strconv.ParseFloat(g, 64); err != nil {
-		return false
-	}
-	if bv, err = strconv.ParseFloat(b, 64); err != nil {
-		return false
+	for i, x := range [3]*float64{&rv, &gv, &bv} {
+		if *x, err = strconv.ParseFloat([]string{r, g, b}[i], 64); err != nil || math.IsNaN(*x) {
+			return false
+		}
 	}
 	self.Red, self.Green, self.Blue = fas_uint8(rv), fas_uint8(gv), fas_uint8(bv)
 	return true
@@ -150,8 +147,8 @@ type color_value struct {
 }
 
 func parse_sharp(color string) (ans RGBA, err error) {
-	if len(color)%3 != 0 {
-		return RGBA{}, fmt.Errorf("length not a multiple of 3")
+	if len(color) != 3 && len(color) != 6 && len(color) != 9 && len(color) != 12 {
+		return RGBA{}, fmt.Errorf("length not 3, 6, 9 or 12")
 	}
 	part_size := len(color) / 3
 	r, g, b := color[:part_size], color[part_size:2*part_size], color[part_size*2:part_size*3]
@@ -161,10 +158,16 @@ func parse_sharp(color string) (ans RGBA, err error) {
 	return
 }
 
+// Split on slashes the way strtok() does, skipping empty components and
+// ignoring any after the third, as the C parser does
+func split_rgb_components(color string) []string {
+	return strings.FieldsFunc(color, func(r rune) bool { return r == '/' })
+}
+
 func parse_rgb(color string) (ans RGBA, err error) {
-	colors := strings.Split(color, "/")
-	if len(colors) != 3 {
-		return RGBA{}, fmt.Errorf("length not a multiple of 3")
+	colors := split_rgb_components(color)
+	if len(colors) < 3 {
+		return RGBA{}, fmt.Errorf("fewer than 3 components")
 	}
 	if ans.parse_rgb_strings(colors[0], colors[1], colors[2]) {
 		return
@@ -174,9 +177,9 @@ func parse_rgb(color string) (ans RGBA, err error) {
 }
 
 func parse_rgbi(color string) (ans RGBA, err error) {
-	colors := strings.Split(color, "/")
-	if len(colors) != 3 {
-		return RGBA{}, fmt.Errorf("length not a multiple of 3")
+	colors := split_rgb_components(color)
+	if len(colors) < 3 {
+		return RGBA{}, fmt.Errorf("fewer than 3 components")
 	}
 	if ans.parse_rgb_intensities(colors[0], colors[1], colors[2]) {
 		return
