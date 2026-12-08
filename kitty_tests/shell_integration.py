@@ -182,6 +182,17 @@ class ShellIntegration(BaseTest):
         t(b'\x00/etc/bash/bashrc\x00use /etc/profile\x00/etc/profile.d\x00', None)
         t(b'', None)
 
+    def test_bash_env_parser(self):
+        if self.with_kitten:
+            return
+        # Exported variables without a value must not stop parsing
+        env_text = 'declare -x A="1"\ndeclare -x OLDPWD\ndeclare -x PATH="/bin"\ndeclare -x Z=$\'a\\nb\'\n'
+        for bash_version in ('5.2.21', '5.1.16'):
+            env = parse_bash_env(env_text, bash_version)
+            self.ae(env.get('PATH'), '/bin', bash_version)
+            self.assertNotIn('OLDPWD', env)
+        self.ae(parse_bash_env(env_text, '5.2.21'), {'A': '1', 'PATH': '/bin', 'Z': 'a\nb'})
+
     def test_bash_sudo_parser(self):
         if self.with_kitten:
             return
@@ -741,6 +752,7 @@ PS1="{ps1}"
             env = pty.callbacks.clone_cmds[0].env
             self.ae(env.get('ES'), 'a\n `b` c\n$d', f'Screen contents: {pty.screen_contents()!r}')
             self.ae(env.get('ES2'), 'XXX', f'Screen contents: {pty.screen_contents()!r}')
+            self.assertNotIn('ES1', env)
 
         for q, e in {
             'a': 'a',
@@ -751,14 +763,6 @@ PS1="{ps1}"
             r'a\c b': 'a\0b',
         }.items():
             self.ae(decode_ansi_c_quoted_string(f"$'{q}'"), e, f'Failed to decode: {q!r}')
-
-        # Exported variables without a value must not stop parsing
-        env_text = 'declare -x A="1"\ndeclare -x OLDPWD\ndeclare -x PATH="/bin"\ndeclare -x Z=$\'a\\nb\'\n'
-        for bash_version in ('5.2.21', '5.1.16'):
-            env = parse_bash_env(env_text, bash_version)
-            self.ae(env.get('PATH'), '/bin', bash_version)
-            self.assertNotIn('OLDPWD', env)
-        self.ae(parse_bash_env(env_text, '5.2.21'), {'A': '1', 'PATH': '/bin', 'Z': 'a\nb'})
 
 
 class ShellIntegrationWithKitten(ShellIntegration):
