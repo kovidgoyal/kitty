@@ -81,24 +81,37 @@ func (self *Screen) GarbageCollectStyleTable() {
 	}
 }
 
-// Remap the hyperlink id of every live cell onto a fresh pool, so that
-// hyperlinks that are no longer used are freed
+// Remap the hyperlink id of every live cell, and of the hyperlink the program
+// has open, onto a fresh pool, so that hyperlinks that are no longer used are
+// freed. The cells are visited in the order C does, the history, the buffer not
+// in use, then the buffer in use, as the order gives the new ids.
 func (self *Screen) garbage_collect_hyperlink_pool(preserve_hyperlinks_in_history bool) {
 	if self.Hyperlinks.Count() == 0 {
 		return
 	}
 	gc := self.Hyperlinks.GCBegin()
-	self.for_each_cells(func(cells []Cell, in_history bool) {
-		if in_history && !preserve_hyperlinks_in_history {
-			return
-		}
+	remap := func(cells []Cell) {
 		for i := range cells {
 			c := &cells[i]
 			if id := c.W1.Hyperlink_id(); id != 0 {
 				c.W1.Set_hyperlink_id(self.Hyperlinks.GCMap(gc, id))
 			}
 		}
-	})
+	}
+	if preserve_hyperlinks_in_history {
+		for y := self.historybuf.Count(); y > 0; y-- {
+			remap(self.historybuf.cells_at(self.historybuf.index_of(y - 1)))
+		}
+	}
+	first, second := self.main_linebuf, self.alt_linebuf
+	if self.linebuf == first {
+		first, second = second, first
+	}
+	remap(first.cells)
+	remap(second.cells)
+	if self.active_hyperlink_id != 0 {
+		self.active_hyperlink_id = self.Hyperlinks.GCMap(gc, self.active_hyperlink_id)
+	}
 	self.historybuf.remap_pagerhist_hyperlink(gc)
 	self.Hyperlinks.GCEnd(gc)
 }
