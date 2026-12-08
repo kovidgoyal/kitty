@@ -101,7 +101,7 @@ class Callbacks:
         from kitty.fast_data_types import base64_decode
         from kitty.window import color_control
 
-        response = color_control(self.color_profile, code, data)
+        response, _ = color_control(self.color_profile, code, data)
         if response:
             self.write_osc(response)
 

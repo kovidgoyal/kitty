@@ -653,8 +653,9 @@ def parse_escape_code_float(x: str) -> float | None:
     return float(x) if DECIMAL_FLOAT.fullmatch(x) else None
 
 
-def transparent_background_color_control(cp: ColorProfile, responses: list[tuple[str, str]], index: int, key: str, sep: str, val: str) -> None:
-    # index is guaranteed to be a valid transparent background color index by the caller
+def transparent_background_color_control(cp: ColorProfile, responses: list[tuple[str, str]], index: int, key: str, sep: str, val: str) -> bool:
+    # index is guaranteed to be a valid transparent background color index by
+    # the caller. Returns whether the color was changed.
     if sep == '=':
         if val == '?':
             tbc = cp.get_transparent_background_color(index - 1)
@@ -671,14 +672,20 @@ def transparent_background_color_control(cp: ColorProfile, responses: list[tuple
             c = to_color(col)
             if c is not None:
                 cp.set_transparent_background_color(index - 1, c, opacity)
+                return True
     else:
         cp.set_transparent_background_color(index - 1)
+        return True
+    return False
 
 
-def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview = '') -> str:
+def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview = '') -> tuple[str, bool]:
+    # OSC 21, returns the payload of the reply, if any, and whether any colors
+    # were changed
     if isinstance(value, (bytes, memoryview)):
         value = str(value, 'utf-8', 'replace')
     responses: list[tuple[str, str]] = []
+    changed = False
     # Only printable ASCII payload allowed as it is echoed back
     value = re.sub(r'[^ -~]', '', value)
 
@@ -696,7 +703,8 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
             # is an unknown field
             suffix = key[len('transparent_background_color') :]
             if suffix.isdigit() and 1 <= (index := int(suffix)) <= 8:
-                transparent_background_color_control(cp, responses, index, key, sep, val)
+                if transparent_background_color_control(cp, responses, index, key, sep, val):
+                    changed = True
             else:
                 mark_unknown(key)
             continue
@@ -732,20 +740,26 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
                         col = to_color(val)
                         if col is not None:
                             setattr(cp, attr, col)
+                            changed = True
                     else:
                         with suppress(TypeError):
                             setattr(cp, attr, None)
+                            changed = True
                 else:
                     if 0 <= colnum <= 255:
                         val = val.partition('@')[0]
                         if val:
                             if (col := to_color(val)) is not None:
                                 cp.set_color(colnum, color_as_int(col))
+                                changed = True
                         elif colnum > 15:
                             cp.set_color(colnum, NULL_COLOR_VALUE)
+                            changed = True
                         else:
                             cp.reset_color(colnum)
+                            changed = True
         else:
+            changed = True
             if attr:
                 delattr(cp, attr)
             else:
@@ -753,8 +767,8 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
                     cp.reset_color(colnum)
     if responses:
         payload = ';'.join(f'{k}={v}' for k, v in responses)
-        return f'{code};{payload}'
-    return ''
+        return f'{code};{payload}', changed
+    return '', changed
 
 
 def report_color_payload(code: str, col: Color) -> str:
@@ -2116,9 +2130,14 @@ class Window:
             self.screen.send_escape_code_to_child(ESC_CSI, f'48;{pty_size[0]};{pty_size[1]};{pty_size[3]};{pty_size[2]}t')
 
     def color_control(self, code: int, value: str | bytes | memoryview = '') -> None:
-        response = color_control(self.screen.color_profile, code, value)
+        bg_before = self.screen.color_profile.default_bg
+        response, changed = color_control(self.screen.color_profile, code, value)
         if response:
             self.screen.send_escape_code_to_child(ESC_OSC, response)
+        if changed:
+            self.screen.mark_as_dirty()
+            if self.screen.color_profile.default_bg != bg_before:
+                get_boss().default_bg_changed_for(self.id, via_escape_code=True)
 
     def set_dynamic_color(self, code: int, value: str | bytes | memoryview = '') -> None:
         if isinstance(value, (bytes, memoryview)):

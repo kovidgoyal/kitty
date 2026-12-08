@@ -1459,6 +1459,29 @@ class TestScreen(BaseTest):
             parse_bytes(s, b'\x1b]21;' + ';'.join(f'{k}={v}' for k, v in send.items()).encode() + b'\a')
             self.ae(s.callbacks.color_control_responses, [expected] if expected else [])
 
+        # whether colors are changed, for the screen to be redrawn
+        from kitty.window import color_control
+
+        for payload, changed in {
+            'foreground=red': True,
+            'cursor=': True,
+            'foreground': True,
+            '1=red': True,
+            '20=': True,
+            '1': True,
+            'transparent_background_color1=red': True,
+            'transparent_background_color1': True,
+            'foreground=?': False,
+            '1=?': False,
+            'foreground=nonsense': False,
+            '1=nonsense': False,
+            'foreground=': False,
+            'transparent_background_color1=?': False,
+            'transparent_background_color1=nonsense': False,
+            'nonsense=red': False,
+        }.items():
+            self.ae(color_control(ColorProfile(), 21, payload)[1], changed, payload)
+
         # Unknown fields must be reported with their name base64 encoded, not echoed back
         # verbatim, to prevent using this escape code to emit arbitrary printable ASCII text
         q(

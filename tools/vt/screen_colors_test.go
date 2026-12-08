@@ -169,3 +169,20 @@ func TestColorProfileTransparentBackgroundColors(t *testing.T) {
 		t.Errorf("the color of the program was not restored")
 	}
 }
+
+// OSC 21 marks the screen dirty when it changes colors, not for queries or
+// values that are not colors
+func TestColorControlDirtiesScreen(t *testing.T) {
+	for payload, dirtied := range map[string]bool{
+		"foreground=red": true, "cursor=": true, "foreground": true, "1=red": true, "20=": true, "1": true,
+		"transparent_background_color1=red": true, "transparent_background_color1": true,
+		"foreground=?": false, "1=?": false, "foreground=nonsense": false, "1=nonsense": false, "foreground=": false,
+		"transparent_background_color1=?": false, "transparent_background_color1=nonsense": false, "nonsense=red": false,
+	} {
+		s := &Screen{ColorProfile: NewColorProfile()}
+		s.ColorControl(21, []byte(payload))
+		if s.IsDirty != dirtied {
+			t.Errorf("%q: dirty: %v", payload, s.IsDirty)
+		}
+	}
+}

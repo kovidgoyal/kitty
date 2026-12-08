@@ -189,6 +189,7 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 		return r
 	}, string(data))
 	var responses []string
+	changed := false
 	mark_unknown := func(key string) {
 		// The field name is base64 encoded rather than echoed verbatim, otherwise
 		// this escape code could be abused to make the terminal emit arbitrary text
@@ -203,9 +204,11 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 		if suffix, ok := strings.CutPrefix(key, transparent_background_color_prefix); ok {
 			// Only respond to in-range indices, any other index is an unknown field
 			if index, err := strconv.Atoi(suffix); err == nil && is_ascii_digits(suffix) && 1 <= index && index <= 8 {
-				if r, ok := self.transparent_background_color_control(index-1, key, val, has_val); ok {
+				r, has_reply, tbc_changed := self.transparent_background_color_control(index-1, key, val, has_val)
+				if has_reply {
 					responses = append(responses, r)
 				}
+				changed = changed || tbc_changed
 			} else {
 				mark_unknown(key)
 			}
@@ -234,44 +237,56 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 				val, _, _ = strings.Cut(val, "@")
 				if rgb, ok := parse_color_spec(val); ok {
 					cp.set_dynamic_color(id, rgb)
+					changed = true
 				}
 			} else if id.is_nullable() {
 				cp.set_dynamic_color_to_none(id)
+				changed = true
 			}
 		case has_val:
 			val, _, _ = strings.Cut(val, "@")
 			if val != "" {
 				if rgb, ok := parse_color_spec(val); ok {
 					cp.SetColor(uint8(colnum), rgb)
+					changed = true
 				}
 			} else if colnum > 15 {
 				cp.SetColor(uint8(colnum), NULL_COLOR_VALUE)
+				changed = true
 			} else {
 				cp.ResetColor(uint8(colnum))
+				changed = true
 			}
 		case is_dynamic:
 			cp.reset_dynamic_color(id)
+			changed = true
 		default:
 			cp.ResetColor(uint8(colnum))
+			changed = true
 		}
 	}
 	if len(responses) > 0 {
 		self.write_osc(fmt.Sprintf("%d;%s", code, strings.Join(responses, ";")))
 	}
+	if changed {
+		self.IsDirty = true
+	}
 }
 
-// The part of OSC 21 for transparent_background_colorN, the reply to a query if there is one
-func (self *Screen) transparent_background_color_control(i int, key, val string, has_val bool) (reply string, ok bool) {
+// The part of OSC 21 for transparent_background_colorN, the reply to a query if
+// there is one and whether the color was changed
+func (self *Screen) transparent_background_color_control(i int, key, val string, has_val bool) (reply string, has_reply, changed bool) {
 	cp := &self.ColorProfile
 	switch {
 	case !has_val:
 		cp.SetTransparentBackgroundColor(uint(i), nil, 0)
+		return "", false, true
 	case val == "?":
 		rgb, opacity, is_set := cp.TransparentBackgroundColor(uint(i))
 		if !is_set {
-			return key + "=", true
+			return key + "=", true, false
 		}
-		return fmt.Sprintf("%s=%s@%.4f", key, serialize_color(rgb, true), max(0, min(float64(opacity), 1))), true
+		return fmt.Sprintf("%s=%s@%.4f", key, serialize_color(rgb, true), max(0, min(float64(opacity), 1))), true, false
 	default:
 		col, opacity_spec, _ := strings.Cut(val, "@")
 		// an opacity that is not a number means the opacity of the background
@@ -281,7 +296,8 @@ func (self *Screen) transparent_background_color_control(i int, key, val string,
 		}
 		if rgb, ok := parse_color_spec(col); ok {
 			cp.SetTransparentBackgroundColor(uint(i), &rgb, float32(opacity))
+			return "", false, true
 		}
 	}
-	return "", false
+	return "", false, false
 }

@@ -465,6 +465,9 @@ Detailed list of changes
   opacities, as specified, instead of the numbers accepted by Python, with
   underscores, signs for indices, non-ASCII digits, ``inf`` and so on
 
+- OSC 21: Notify watchers, the tab bar and the window decorations about
+  changes to the background color, as is done for OSC 11
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
