@@ -1164,7 +1164,7 @@ get_transparent_background_color(ColorProfile *self, PyObject *index) {
         self->overriden_transparent_colors[idx].is_set ? self->overriden_transparent_colors + idx : self->configured_transparent_colors + idx;
     if (!c->is_set) Py_RETURN_NONE;
     float opacity = c->opacity >= 0 ? c->opacity : OPT(background_opacity);
-    return (PyObject *)alloc_color((c->color >> 16) & 0xff, (c->color >> 8) & 0xff, c->color & 0xff, (unsigned)(255.f * opacity));
+    return Py_BuildValue("Nf", alloc_color((c->color >> 16) & 0xff, (c->color >> 8) & 0xff, c->color & 0xff, 0), opacity);
 }
 
 static PyObject *

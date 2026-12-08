@@ -2,6 +2,7 @@
 # License: GPL v3 Copyright: 2016, Kovid Goyal <kovid at kovidgoyal.net>
 
 import json
+import math
 import os
 import re
 import sys
@@ -640,17 +641,19 @@ def transparent_background_color_control(cp: ColorProfile, responses: list[tuple
     # index is guaranteed to be a valid transparent background color index by the caller
     if sep == '=':
         if val == '?':
-            c = cp.get_transparent_background_color(index - 1)
-            if c is None:
+            tbc = cp.get_transparent_background_color(index - 1)
+            if tbc is None:
                 responses.append((key, ''))
             else:
-                opacity = max(0, min(c.alpha / 255.0, 1))
-                responses.append((key, f'rgb:{c.red:02x}/{c.green:02x}/{c.blue:02x}@{opacity:.4f}'))
+                c, opacity = tbc
+                responses.append((key, f'rgb:{c.red:02x}/{c.green:02x}/{c.blue:02x}@{max(0, min(opacity, 1)):.4f}'))
         else:
             col, _, o = val.partition('@')
             try:
                 opacity = float(o)
-            except Exception:
+            except ValueError:
+                opacity = -1.0
+            if math.isnan(opacity):
                 opacity = -1.0
             c = to_color(col)
             if c is not None:

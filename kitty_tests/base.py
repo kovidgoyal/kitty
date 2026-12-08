@@ -107,7 +107,7 @@ class Callbacks:
 
             def p(x):
                 if '@' in x:
-                    return (to_color(x.partition('@')[0]), int(255 * float(x.partition('@')[2])))
+                    return (to_color(x.partition('@')[0]), float(x.partition('@')[2]))
                 ans = to_color(x)
                 if ans is None:
                     ans = x

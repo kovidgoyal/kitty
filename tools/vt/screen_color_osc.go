@@ -291,14 +291,12 @@ func (self *Screen) transparent_background_color_control(i int, key, val string,
 		if !is_set {
 			return key + "=", true
 		}
-		// The opacity is reported as it is after being converted to an 8 bit alpha value
-		alpha := float32(255) * opacity
-		report := math.Max(0, math.Min(float64(uint32(alpha))/255, 1))
-		return fmt.Sprintf("%s=%s@%.4f", key, serialize_color(rgb, true), report), true
+		return fmt.Sprintf("%s=%s@%.4f", key, serialize_color(rgb, true), max(0, min(float64(opacity), 1))), true
 	default:
 		col, opacity_spec, _ := strings.Cut(val, "@")
+		// an opacity that is not a number means the opacity of the background
 		opacity, ok := parse_float(opacity_spec)
-		if !ok {
+		if !ok || math.IsNaN(opacity) {
 			opacity = -1
 		}
 		if rgb, ok := parse_color_spec(col); ok {

@@ -456,6 +456,11 @@ Detailed list of changes
   <indexed_color_data>` not using the new foreground, background, cursor or
   selection colors after they were reset by an escape code
 
+- OSC 21: Report the opacity of transparent background colors as it was set,
+  instead of after rounding it down to 8 bits, so that ``0.5`` is no longer
+  reported as ``0.4980``. An opacity of ``nan`` now means the opacity of the
+  background, as does any other value that is not a number
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
