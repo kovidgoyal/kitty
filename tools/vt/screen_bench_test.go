@@ -48,3 +48,8 @@ func BenchmarkScreenUniqueUnicodeCells(b *testing.B) {
 	}
 	benchmark_screen_parse(b, data.String(), 80, 25)
 }
+
+// Words of Indic and Myanmar scripts, which have many spacing combining marks
+func BenchmarkScreenIndicText(b *testing.B) {
+	benchmark_screen_parse(b, strings.Repeat("हिन्दी भाषा ਪੰਜਾਬੀ ਭਾਸ਼ਾ मराठी မြန်မာဘာသာ தமிழ் தமிழ் தமிழ்\r\n", 1500), 120, 50)
+}
