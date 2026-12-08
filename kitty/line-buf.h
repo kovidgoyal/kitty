@@ -17,6 +17,7 @@ typedef struct {
     CPUCell *cpu_cell_buf;
     index_type xnum, ynum, *line_map, *scratch;
     LineAttrs *line_attrs;
+    int64_t *line_times;
     Line *line;
     TextCache *text_cache;
     bool bidi_stamped;       // set by the first bidi record written into this buffer, cleared by RIS or when no record is left
@@ -25,3 +26,14 @@ typedef struct {
 
 
 LineBuf *alloc_linebuf(unsigned int, unsigned int, TextCache *);
+bool linebuf_record_line_times(LineBuf *self);
+
+static inline int64_t
+linebuf_line_time(const LineBuf *self, index_type y) {
+    return self->line_times ? self->line_times[self->line_map[y]] : 0;
+}
+
+static inline void
+linebuf_set_line_time(LineBuf *self, index_type y, int64_t line_time) {
+    if (self->line_times) self->line_times[self->line_map[y]] = line_time;
+}

@@ -545,6 +545,9 @@ def conf_parsing(self):
     for pos in ('top', 'bottom', 'below', 'tooltip'):
         self.ae(p(f'hyperlink_target_position {pos}').hyperlink_target_position, pos)
     self.ae(p('hyperlink_target_position xxx', bad_line_num=1).hyperlink_target_position, 'top')
+    self.ae(defaults.line_timestamps, 'off')
+    self.ae(p('line_timestamps hidden').line_timestamps, 'hidden')
+    self.ae(p('line_timestamps xxx', bad_line_num=1).line_timestamps, 'off')
     radius_opts = p('window_border_radius -2')
     self.ae(radius_opts.window_border_radius, (0.0, 'pt'))
     self.ae(opts.mouse_hide_wait[0], 0 if is_macos else 3)

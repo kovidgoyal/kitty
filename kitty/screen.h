@@ -415,6 +415,7 @@ typedef struct {
         char_type idx_plus_1[16];
     } tab_cache;
     monotonic_t parsing_at;
+    int64_t line_time_now;
     // While active, the cell images of the unicode placeholders of the rows
     // being rendered are removed and created in one go by
     // flush_cell_image_batch(), instead of row by row, see begin_cell_image_batch()
@@ -449,6 +450,13 @@ static inline void
 screen_bidi_records_writes_changed(Screen *self) {
     self->bidi_records_writes = self->modes.mBDSM || self->linebuf->bidi_stamped;
 }
+
+static inline bool
+screen_records_line_times(const Screen *self) {
+    return self->main_linebuf->line_times != NULL;
+}
+
+bool screen_record_line_times(Screen *self);
 
 static inline void
 bidi_layout_moved(Screen *self) {

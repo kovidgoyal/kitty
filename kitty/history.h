@@ -12,6 +12,7 @@
 typedef struct {
     CPUCell *cpu_cells;
     LineAttrs *line_attrs;
+    int64_t *line_times;
     void *mem;
     size_t mmap_size;
 } HistoryBufSegment;
@@ -44,6 +45,7 @@ typedef struct {
     Line *line;
     TextCache *text_cache;
     index_type start_of_data, count;
+    bool record_line_times;
     // The number of lines pushed minus the number popped, so that the newest
     // line has the absolute line number num_pushed - 1, which does not change
     // while it is in the buffer.
@@ -103,6 +105,8 @@ historybuf_pagerhist_bidi_open(const HistoryBuf *hb) {
 hyperlink_id_type historybuf_pagerhist_hyperlink_open(HistoryBuf *hb, bool upto_output_start);
 
 HistoryBuf *historybuf_alloc_for_rewrap(unsigned int columns, HistoryBuf *self);
+bool historybuf_record_line_times(HistoryBuf *self);
+int64_t historybuf_line_time(HistoryBuf *self, index_type lnum);
 void historybuf_finish_rewrap(HistoryBuf *dest, HistoryBuf *src);
 void historybuf_fast_rewrap(HistoryBuf *dest, HistoryBuf *src, index_type count, bool steal);
 index_type historybuf_next_dest_line(HistoryBuf *self, ANSIBuf *as_ansi_buf, Line *src_line, index_type dest_y, Line *dest_line, bool continued);

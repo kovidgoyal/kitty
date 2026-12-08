@@ -34,6 +34,9 @@ add_segment(HistoryBuf *self, index_type num) {
     for (HistoryBufSegment *s = self->segments + self->num_segments; s < self->segments + self->num_segments + num; s++, mem += segment_size) {
         s->cpu_cells = (CPUCell *)mem;
         s->line_attrs = (LineAttrs *)(((uint8_t *)s->cpu_cells) + cpu_cells_size);
+        s->line_times = NULL;
+        if (self->record_line_times && !(s->line_times = calloc(SEGMENT_SIZE, sizeof(s->line_times[0]))))
+            fatal("Out of memory allocating new history buffer segment");
         s->mem = NULL;
         s->mmap_size = 0;
     }
@@ -45,6 +48,7 @@ add_segment(HistoryBuf *self, index_type num) {
 static void
 free_segment(HistoryBufSegment *s) {
     if (s->mem && munmap(s->mem, s->mmap_size) != 0) log_error("Failed to unmap history buffer segment: %s", strerror(errno));
+    free(s->line_times);
     zero_at_ptr(s);
 }
 
@@ -72,6 +76,37 @@ cpu_lineptr(HistoryBuf *self, index_type y) {
 static LineAttrs *
 attrptr(HistoryBuf *self, index_type y) {
     seg_ptr(line_attrs, 1);
+}
+
+static int64_t *
+timeptr(HistoryBuf *self, index_type y) {
+    seg_ptr(line_times, 1);
+}
+
+static inline int64_t
+line_time_at(HistoryBuf *self, index_type y) {
+    return self->record_line_times ? *timeptr(self, y) : 0;
+}
+
+static inline void
+set_line_time_at(HistoryBuf *self, index_type y, int64_t line_time) {
+    if (self->record_line_times) *timeptr(self, y) = line_time;
+}
+
+bool
+historybuf_record_line_times(HistoryBuf *self) {
+    if (self->record_line_times) return true;
+    for (index_type i = 0; i < self->num_segments; i++) {
+        if (!(self->segments[i].line_times = calloc(SEGMENT_SIZE, sizeof(self->segments[i].line_times[0])))) {
+            while (i--) {
+                free(self->segments[i].line_times);
+                self->segments[i].line_times = NULL;
+            }
+            return false;
+        }
+    }
+    self->record_line_times = true;
+    return true;
 }
 
 static size_t
@@ -227,6 +262,7 @@ init_line(HistoryBuf *self, index_type num, Line *l) {
     l->cpu_cells = cpu_lineptr(self, num);
     l->render_cells = NULL;
     l->attrs = *attrptr(self, num);
+    l->time = line_time_at(self, num);
 }
 
 void
@@ -284,6 +320,11 @@ historybuf_cpu_cells(HistoryBuf *self, index_type lnum) {
 LineAttrs *
 historybuf_attrs(HistoryBuf *self, index_type lnum) {
     return attrptr(self, index_of(self, lnum));
+}
+
+int64_t
+historybuf_line_time(HistoryBuf *self, index_type lnum) {
+    return lnum < self->count ? line_time_at(self, index_of(self, lnum)) : 0;
 }
 
 void
@@ -508,6 +549,7 @@ historybuf_add_line(HistoryBuf *self, const Line *line, ANSIBuf *as_ansi_buf) {
     *attrs = line->attrs;
     // the render data of the line is not stored, so it must be rendered if displayed
     attrs->has_dirty_text = true;
+    set_line_time_at(self, idx, line->time);
 #if PREFETCH_HISTORY_LINES
     prefetch_line_for_write(self, (self->start_of_data + self->count) % self->ynum);
 #endif
@@ -610,6 +652,7 @@ historybuf_delete_lines(HistoryBuf *self, index_type num_newer, index_type count
         memcpy(cpu_lineptr(self, dest), cpu_lineptr(self, src), sizeof(CPUCell) * self->xnum);
         *attrptr(self, dest) = *attrptr(self, src);
         attrptr(self, dest)->has_dirty_text = true;
+        set_line_time_at(self, dest, line_time_at(self, src));
     }
     self->count -= count;
     // Lines older than the deleted ones keep their absolute line numbers and
@@ -998,6 +1041,7 @@ historybuf_next_dest_line(HistoryBuf *self, ANSIBuf *as_ansi_buf, Line *src_line
     bool needs_clear;
     index_type idx = historybuf_push(self, as_ansi_buf, &needs_clear);
     *attrptr(self, idx) = src_line->attrs;
+    set_line_time_at(self, idx, src_line->time);
     historybuf_note_bidi(self, src_line->attrs);
     init_line(self, idx, dest_line);
     // the slot may hold a stale line from stolen segments
@@ -1010,6 +1054,10 @@ historybuf_alloc_for_rewrap(unsigned int columns, HistoryBuf *self) {
     if (!self) return NULL;
     HistoryBuf *ans = alloc_historybuf(self->ynum, columns, 0, self->text_cache);
     if (ans) {
+        if (self->record_line_times && !historybuf_record_line_times(ans)) {
+            Py_CLEAR(ans);
+            return NULL;
+        }
         if (ans->num_segments < self->num_segments) add_segment(ans, self->num_segments - ans->num_segments);
         ans->count = 0;
         ans->start_of_data = 0;
@@ -1049,6 +1097,8 @@ historybuf_fast_rewrap(HistoryBuf *dest, HistoryBuf *src, index_type count, bool
         for (index_type i = 0; i < src->num_segments; i++) {
             memcpy(dest->segments[i].cpu_cells, src->segments[i].cpu_cells, SEGMENT_SIZE * src->xnum * sizeof(CPUCell));
             memcpy(dest->segments[i].line_attrs, src->segments[i].line_attrs, SEGMENT_SIZE * sizeof(LineAttrs));
+            if (dest->segments[i].line_times && src->segments[i].line_times)
+                memcpy(dest->segments[i].line_times, src->segments[i].line_times, SEGMENT_SIZE * sizeof(src->segments[i].line_times[0]));
         }
     }
 }

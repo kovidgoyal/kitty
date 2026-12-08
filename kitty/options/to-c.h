@@ -143,6 +143,14 @@ show_hyperlink_targets(PyObject *x) {
     }
 }
 
+static inline LineTimestamps
+line_timestamps(PyObject *x) {
+    const char *in = PyUnicode_AsUTF8(x);
+    if (!in) return LINE_TIMESTAMPS_OFF;
+    if (strcmp(in, "hidden") == 0) return LINE_TIMESTAMPS_HIDDEN;
+    return LINE_TIMESTAMPS_OFF;
+}
+
 static inline HyperlinkTargetPosition
 hyperlink_target_position(PyObject *x) {
     const char *in = PyUnicode_AsUTF8(x);

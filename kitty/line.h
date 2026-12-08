@@ -138,6 +138,7 @@ typedef struct {
     index_type xnum, ynum;
     bool needs_free;
     LineAttrs attrs;
+    int64_t time;
     TextCache *text_cache;
     // For lines that are copies, the generation of the style table when the
     // copy was made, zero for lines that are views into a buffer. The style

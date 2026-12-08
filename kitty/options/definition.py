@@ -865,6 +865,24 @@ Also, momentum scrolling only applies to "finger" based devices such as touchpad
 and touchscreens. Changes to this setting only take effect after a kitty restart.
 """,
 )
+
+opt(
+    'line_timestamps',
+    'off',
+    choices=('off', 'hidden'),
+    ctype='line_timestamps',
+    long_text="""
+Record the time at which each line of the screen and of the scrollback was
+written. The time of a line is that of the first text written to it while it
+was empty. A line that is erased completely loses its time and gets a new one
+when it is next written to, so a line that is redrawn in place without being
+erased keeps the time it first appeared. With :code:`off` no times are recorded
+and no memory is used for them. With :code:`hidden` times are recorded, which
+costs eight bytes of memory per line. Times are not kept for lines that are
+moved into the :opt:`scrollback_pager_history_size` buffer. Changing this option
+when reloading the config only affects newly created windows.
+""",
+)
 egr()  # }}}
 
 
