@@ -381,7 +381,10 @@ func (self *Screen) RepeatCharacter(count uint) {
 	}
 	// matches CSI_REP_MAX_REPETITIONS in kitty/screen.h
 	count = min(count, 65535)
-	buf := make([]rune, min(count, 64))
+	if self.repeat_buf == nil {
+		self.repeat_buf = new([64]rune)
+	}
+	buf := self.repeat_buf[:min(count, uint(len(self.repeat_buf)))]
 	for i := range buf {
 		buf[i] = self.last_graphic_char
 	}
