@@ -53,3 +53,8 @@ func BenchmarkScreenUniqueUnicodeCells(b *testing.B) {
 func BenchmarkScreenIndicText(b *testing.B) {
 	benchmark_screen_parse(b, strings.Repeat("हिन्दी भाषा ਪੰਜਾਬੀ ਭਾਸ਼ਾ मराठी မြန်မာဘာသာ தமிழ் தமிழ் தமிழ்\r\n", 1500), 120, 50)
 }
+
+// Repeating the previous char with CSI b, which the CSI benchmark of the benchmark kitten has a lot of
+func BenchmarkScreenRepeatCharacter(b *testing.B) {
+	benchmark_screen_parse(b, strings.Repeat("a\x1b[100bb\x1b[10b\r\n", 3000), 120, 50)
+}
