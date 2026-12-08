@@ -98,21 +98,35 @@ process_cell(HyperLinkPool *pool, hyperlink_id_type *map, HyperLinks clone, CPUC
 }
 
 static void
+process_cells(HyperLinkPool *pool, hyperlink_id_type *map, HyperLinks clone, CPUCell *cells, size_t count) {
+    for (size_t i = 0; i < count; i++) process_cell(pool, map, clone, cells + i);
+}
+
+static void
+process_linebuf(HyperLinkPool *pool, hyperlink_id_type *map, HyperLinks clone, LineBuf *lb) {
+    if (lb) process_cells(pool, map, clone, lb->cpu_cell_buf, (size_t)lb->xnum * lb->ynum);
+}
+
+static void
 remap_hyperlink_ids(Screen *self, bool preserve_hyperlinks_in_history, hyperlink_id_type *map, HyperLinks clone) {
     HyperLinkPool *pool = (HyperLinkPool *)self->hyperlink_pool;
     if (self->historybuf->count && preserve_hyperlinks_in_history) {
-        for (index_type y = self->historybuf->count; y-- > 0;) {
-            CPUCell *cells = historybuf_cpu_cells(self->historybuf, y);
-            for (index_type x = 0; x < self->historybuf->xnum; x++) process_cell(pool, map, clone, cells + x);
-        }
+        for (index_type y = self->historybuf->count; y-- > 0;)
+            process_cells(pool, map, clone, historybuf_cpu_cells(self->historybuf, y), self->historybuf->xnum);
     }
+    // The order the cells are visited in gives the new ids, the Go Screen visits them in the same order
     LineBuf *second = self->linebuf, *first = second == self->main_linebuf ? self->alt_linebuf : self->main_linebuf;
-    for (index_type i = 0; i < self->lines * self->columns; i++) process_cell(pool, map, clone, first->cpu_cell_buf + i);
-    for (index_type i = 0; i < self->lines * self->columns; i++) process_cell(pool, map, clone, second->cpu_cell_buf + i);
-    for (unsigned r = 0; r < self->smooth_scroll.count; r++) {
-        const LineBuf *lb = self->smooth_scroll.regions[r].overflow;
-        for (size_t i = 0; i < (size_t)lb->xnum * lb->ynum; i++) process_cell(pool, map, clone, lb->cpu_cell_buf + i);
-    }
+    process_cells(pool, map, clone, first->cpu_cell_buf, (size_t)self->lines * self->columns);
+    process_cells(pool, map, clone, second->cpu_cell_buf, (size_t)self->lines * self->columns);
+    for (unsigned r = 0; r < self->smooth_scroll.count; r++) process_linebuf(pool, map, clone, self->smooth_scroll.regions[r].overflow);
+    // The cells shown while rendering is paused and those of the overlay are drawn too, so their ids must follow the
+    // renumbering, as in screen_garbage_collect_text_cache()
+    process_linebuf(pool, map, clone, self->paused_rendering.linebuf);
+    for (unsigned i = 0; i < MAX_SMOOTH_SCROLL_REGIONS; i++) process_linebuf(pool, map, clone, self->paused_rendering.smooth_scroll.copies[i].overflow);
+    process_linebuf(pool, map, clone, self->paused_rendering.smooth_scroll.history_row);
+    // The overlay buffers have columns cells, overlay_line.xnum is the length of the overlay text, which can be larger
+    if (self->overlay_line.cpu_cells) process_cells(pool, map, clone, self->overlay_line.cpu_cells, self->columns);
+    if (self->overlay_line.original_line.cpu_cells) process_cells(pool, map, clone, self->overlay_line.original_line.cpu_cells, self->columns);
 }
 
 static void

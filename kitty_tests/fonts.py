@@ -623,6 +623,18 @@ class FontBaseTest(BaseTest):
 
 
 class Rendering(FontBaseTest):
+    def test_hyperlink_collection_of_overlay_cells(self):
+        # The cells of the overlay, as last rendered, follow the renumbering of the
+        # hyperlinks and keep theirs alive
+        s = self.create_screen(cols=6, lines=2)
+        parse_bytes(s, b'\x1b]8;;http://X\x1b\\x\x1b]8;;\x1b\\\x1b]8;;http://A\x1b\\a\x1b]8;;\x1b\\')
+        s.test_draw_overlay_line('b', 3, 0)
+        s.test_update_cell_data(self.font_size, self.dpi, self.dpi)
+        parse_bytes(s, b'\x1b[1K')  # http://X is now only in the overlay cells, without moving the cursor, and so the overlay
+        s.garbage_collect_hyperlink_pool()
+        self.ae(s.test_hyperlink_of_line_for_cursor(0, 0), 'http://X')
+        self.ae(s.test_hyperlink_of_line_for_cursor(1, 0), 'http://A')
+
     def test_decorations_map_growth(self):
         from kitty.fast_data_types import decorations_map_new_size as size
 

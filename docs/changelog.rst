@@ -433,8 +433,9 @@ Detailed list of changes
   that link, or of a different link, when viewing the scrollback in a pager or
   getting it, or the output of a command, as ANSI text
 
-- Fix text drawn after a hyperlink was garbage collected being shown as part of
-  a different hyperlink, or of none, if the hyperlink was still open
+- Fix text drawn while a hyperlink is open, or shown while rendering is paused,
+  sometimes linking to a different URL, or to none, after unused hyperlinks are
+  freed
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

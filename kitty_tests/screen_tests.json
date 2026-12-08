@@ -633,6 +633,15 @@
       {"ops": [["garbage_collect_hyperlink_pool"], ["hyperlinks_as_set"]], "result": [[":http://A", 1]], "input": "b"},
       {"ops": [["hyperlink_at", 1, 1]], "result": "http://A"}
     ]},
+    {"name": "hyperlink_open_with_no_cell_during_garbage_collection", "steps": [
+      {"comment": "The hyperlink the program has open is kept by the garbage collection of the hyperlink pool even when no cell has it yet", "screen": {"cols": 4, "lines": 2, "scrollback": 1}, "input": "\\x1b]8;;http://X\\x1b\\\\x\\x1b]8;;\\x1b\\\\\\x1b[2K\\x1b]8;;http://A\\x1b\\\\"},
+      {"ops": [["garbage_collect_hyperlink_pool"], ["hyperlinks_as_set"]], "result": [[":http://A", 1]], "input": "b"},
+      {"ops": [["hyperlink_at", 1, 0]], "result": "http://A"}
+    ]},
+    {"name": "hyperlink_ids_after_garbage_collection", "steps": [
+      {"comment": "The garbage collection of the hyperlink pool numbers the hyperlinks in the order of the history, then the screen", "screen": {"cols": 4, "lines": 2, "scrollback": 1}, "input": "\\x1b]8;;http://H\\x1b\\\\h\\x1b]8;;\\x1b\\\\\\r\\ny\\r\\n\\x1b]8;;http://S\\x1b\\\\s\\x1b]8;;\\x1b\\\\"},
+      {"ops": [["garbage_collect_hyperlink_pool"], ["hyperlinks_as_set"]], "result": [[":http://H", 1], [":http://S", 2]]}
+    ]},
     {"name": "visibility_reports", "steps": [
       {"input": "\\x1b[?2033$p", "written": "\\x1b[?2033;2$y", "clear_callbacks": true},
       {"input": "\\x1b[?998n", "written": "\\x1b[?999;1n", "clear_callbacks": true},

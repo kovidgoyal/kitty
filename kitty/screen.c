@@ -9448,6 +9448,18 @@ test_text_of_line_for_cursor(Screen *self, PyObject *args) {
 }
 
 static PyObject *
+test_hyperlink_of_line_for_cursor(Screen *self, PyObject *args) {
+    unsigned int x, y;
+    if (!PyArg_ParseTuple(args, "II", &x, &y)) return NULL;
+    Line overlay_line;
+    Line *line = screen_line_for_cursor(self, x, y, &overlay_line);
+    if (!line || x >= line->xnum || !line->cpu_cells[x].hyperlink_id) Py_RETURN_NONE;
+    const char *url = get_hyperlink_for_id(self->hyperlink_pool, line->cpu_cells[x].hyperlink_id, true);
+    if (!url) Py_RETURN_NONE;
+    return PyUnicode_FromString(url);
+}
+
+static PyObject *
 line(Screen *self, PyObject *val) {
     unsigned long y = PyLong_AsUnsignedLong(val);
     if (y >= self->lines) {
@@ -11581,6 +11593,7 @@ static PyMethodDef methods[] = {
     METHODB(test_large_cursor_extent, METH_VARARGS),
     METHODB(test_gc_style_table, METH_VARARGS),
     METHODB(test_draw_overlay_line, METH_VARARGS),
+    METHODB(test_hyperlink_of_line_for_cursor, METH_VARARGS),
     METHODB(test_update_overlay_text, METH_VARARGS),
     METHODB(restore_scrollback, METH_O),
     METHODB(cursor_prompt_line, METH_NOARGS),

@@ -1034,6 +1034,21 @@ class TestScreen(BaseTest):
             self.ae(s.hyperlink_at(0, 0), url)
         self.assertLess(len(s.hyperlinks_as_set()), 8192)
 
+    def test_hyperlink_collection_of_paused_cells(self) -> None:
+        # The cells of the snapshot taken when rendering is paused follow the
+        # renumbering of the hyperlinks and keep theirs alive
+        s = self.create_screen(cols=6, lines=2)
+        parse_bytes(s, b'\x1b]8;;http://X\x1b\\x\x1b]8;;\x1b\\\r\n\x1b]8;;http://A\x1b\\a\x1b]8;;\x1b\\')
+        self.assertTrue(s.pause_rendering(True, 5000))
+        parse_bytes(s, b'\x1b[H\x1b[2K')  # http://X is now only in the snapshot
+        s.garbage_collect_hyperlink_pool()
+        self.ae(s.test_hyperlink_of_line_for_cursor(0, 0), 'http://X')
+        self.ae(s.test_hyperlink_of_line_for_cursor(0, 1), 'http://A')
+        self.assertTrue(s.pause_rendering(False))
+        self.assertIsNone(s.test_hyperlink_of_line_for_cursor(0, 0))
+        self.ae(s.test_hyperlink_of_line_for_cursor(0, 1), 'http://A')
+        # The overlay cells are in test_hyperlink_collection_of_overlay_cells in fonts.py, as they need rendering
+
     def test_text_cache_garbage_collection(self):
         # The rest of this test is in screen_tests.json
         # unique multi-codepoint cell texts, single width base + combining mark
