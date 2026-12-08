@@ -143,10 +143,10 @@ ringbuf_head(const struct ringbuf_t *rb)
 }
 
 size_t
-ringbuf_find_last(const struct ringbuf_t *rb, const char *s)
+ringbuf_find_last(const struct ringbuf_t *rb, const char *s, size_t min_offset)
 {
     const size_t used = ringbuf_bytes_used(rb), len = strlen(s);
-    if (!len || len > used) return used;
+    if (!len || len > used || min_offset > used - len) return used;
     const uint8_t *end = ringbuf_end(rb);
     const size_t tail_size = end - rb->tail;
     size_t offset = used - len;
@@ -156,7 +156,7 @@ ringbuf_find_last(const struct ringbuf_t *rb, const char *s)
             const size_t n = size_t_min(len, end - p);
             if (memcmp(p, s, n) == 0 && (n == len || memcmp(rb->buf, s + n, len - n) == 0)) return offset;
         }
-        if (!offset) return used;
+        if (offset == min_offset) return used;
         offset--;
         p = (p == rb->buf ? end : p) - 1;
     }

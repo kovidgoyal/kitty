@@ -824,12 +824,12 @@ historybuf_pagerhist_hyperlink_open(HistoryBuf *self, bool upto_output_start) {
     if (!self->pagerhist || !self->pagerhist->active_hyperlink_id) return 0;
     const PagerHistoryBuf *ph = pagerhist_for_export(self);
     if (!ph) return 0;
-    // Continue a link only if the exported prefix still contains its opening sequence.
+    // Continue the link only if the exported part still contains its opening sequence. Searching only that part bounds
+    // the scan when the opening has been cut from the pager history, which is when the search finds nothing.
     const size_t sz = ringbuf_bytes_used(ph->ringbuf);
-    const size_t opening = ringbuf_find_last(ph->ringbuf, "\x1b]8;");
-    if (opening == sz) return 0;
-    const size_t start = upto_output_start ? ringbuf_find_last(ph->ringbuf, command_output_start) : sz;
-    return start != sz && opening < start ? 0 : ph->active_hyperlink_id;
+    size_t start = upto_output_start ? ringbuf_find_last(ph->ringbuf, command_output_start, 0) : 0;
+    if (start == sz) start = 0; // no output start mark, the whole pager history is exported, see pagerhist_as_bytes()
+    return ringbuf_find_last(ph->ringbuf, "\x1b]8;", start) == sz ? 0 : ph->active_hyperlink_id;
 }
 
 static PyObject *
@@ -844,7 +844,7 @@ pagerhist_as_bytes(HistoryBuf *self, PyObject *args) {
     char *buf = PyBytes_AS_STRING(ans);
     ringbuf_memcpy_from(buf, ph->ringbuf, sz);
     if (upto_output_start) {
-        const size_t start = ringbuf_find_last(ph->ringbuf, command_output_start);
+        const size_t start = ringbuf_find_last(ph->ringbuf, command_output_start, 0);
         if (start && start < sz) {
             PyObject *t = PyBytes_FromStringAndSize(buf + start, sz - start);
             Py_DECREF(ans);

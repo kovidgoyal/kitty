@@ -201,6 +201,9 @@ func (self *HistoryBuf) PagerHistoryAsBytes(upto_output_start bool) []byte {
 	return bytes.Clone(self.pager_history_for_export(upto_output_start))
 }
 
+// The hyperlink open at the end of the pager history, which the text of the oldest line continues or closes, 0 for none.
+// It is 0 too when the exported part of the pager history, see PagerHistoryAsBytes(), does not contain the opening
+// escape code of the link, so that the lines written after it open the link themselves.
 func (self *HistoryBuf) pager_history_hyperlink_open(upto_output_start bool) uint16 {
 	if ph := self.pagerhist; ph != nil && ph.active_hyperlink_id != 0 && bytes.Contains(self.pager_history_for_export(upto_output_start), []byte("\x1b]8;")) {
 		return ph.active_hyperlink_id

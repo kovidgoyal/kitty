@@ -95,6 +95,11 @@ historybuf_pagerhist_bidi_open(const HistoryBuf *hb) {
     return hb->pagerhist ? hb->pagerhist->bidi_open : 0;
 }
 
+// The hyperlink open at the end of the scrollback pager history, which the text of the oldest line, written after it,
+// continues or closes, 0 for none. It is 0 too when the part of the pager history that is exported, all of it or, if
+// upto_output_start, the part from its last command output start mark, does not contain the opening escape code of
+// the link, so that the lines written after it open the link themselves. Like exporting the pager history, this can
+// trim its start and rewrap it, replacing hb->pagerhist, so do not hold a pointer to it across this call.
 hyperlink_id_type historybuf_pagerhist_hyperlink_open(HistoryBuf *hb, bool upto_output_start);
 
 HistoryBuf *historybuf_alloc_for_rewrap(unsigned int columns, HistoryBuf *self);
