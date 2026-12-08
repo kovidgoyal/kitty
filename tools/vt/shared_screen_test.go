@@ -936,7 +936,14 @@ func TestSharedScreenTests(t *testing.T) {
 			if is_buffer_test(test) {
 				continue
 			}
-			t.Run(test.name, func(t *testing.T) { run_shared_screen_test(t, test) })
+			t.Run(test.name, func(t *testing.T) {
+				// with and without drawing runs of non-ASCII text in batches, which must give the same results
+				defer func() { batched_non_ascii_draw = true }()
+				for _, batched := range []bool{true, false} {
+					batched_non_ascii_draw = batched
+					t.Run(fmt.Sprintf("batched_non_ascii_draw=%v", batched), func(t *testing.T) { run_shared_screen_test(t, test) })
+				}
+			})
 		}
 	}
 }
