@@ -186,7 +186,9 @@ specification in the form :code:`@number between zero and one`. For example::
 
 The syntax for the floating point alpha component is the same as used for the
 components of ``rgbi`` defined above. When not specified, the default alpha
-value is ``1.0``. Values outside the range ``0 - 1`` must be clipped
+value is ``1.0``, except for the ``transparent_background_color`` keys, for
+which the :opt:`background_opacity` is used, as it is for a value that is not a
+number. Values outside the range ``0 - 1`` must be clipped
 to be within the range, negative values may have special context dependent
 meaning.
 
