@@ -15,6 +15,8 @@ const (
 	max_num_codepoints_per_cell = 24
 	vs15                        = 0xfe0e
 	vs16                        = 0xfe0f
+	// matches IMAGE_PLACEHOLDER_CHAR in kitty/data-types.h, the char that places images by Unicode placeholders
+	image_placeholder_char = 0x10EEEE
 )
 
 type draw_state struct {
@@ -27,12 +29,14 @@ type draw_state struct {
 }
 
 // All the codepoints of the cell at x in the line y, including the first of a multicell char.
-// The result is only valid until the next call.
+// The result is self.text_scratch, see text_of_cell().
 func (self *Screen) cell_text(y, x uint) []rune {
 	return self.text_of_cell(&self.linebuf.cells_for_line(y)[x])
 }
 
-// All the codepoints of the cell c, valid until the next call
+// All the codepoints of the cell c. To avoid allocating, the result is self.text_scratch, a buffer shared with
+// cell_text() and add_combining_chars(), so it is only valid until the next call to any of them. Callers that
+// need the text for longer must copy it, and must not pass it to code that calls them.
 func (self *Screen) text_of_cell(c *Cell) []rune {
 	if c.Ch.Is_idx() != 0 {
 		self.text_scratch = self.text_cache.AppendCharsAtIndex(c.Ch.Ch_or_idx(), self.text_scratch[:0])
@@ -319,7 +323,8 @@ func (self *Screen) draw_non_ascii_run(s *draw_state, text []rune) int {
 	n := 0
 	for ; n < len(text); n++ {
 		ch := text[n]
-		if ch <= 0x7f || ch == 0x10EEEE {
+		// the image placeholder ends the run as it does in C, which handles it specially when drawing
+		if ch <= 0x7f || ch == image_placeholder_char {
 			break
 		}
 		props := wcswidth.CharPropsFor(ch)
