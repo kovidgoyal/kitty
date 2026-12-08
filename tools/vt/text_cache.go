@@ -19,13 +19,14 @@ var _ = fmt.Print
 // Instead the owner of all the cells (the Screen) collects garbage
 // periodically: GCBegin(), GCMapIndex() for the index of every live cell, and
 // GCEnd(). Entries that are no longer referenced are then freed.
+type text_cache_meta struct{ start, hash uint32 }
+
 type TextCache struct {
 	// The codepoints of all the entries, one after the other
 	chars []rune
-	// The offset in chars of the start of each entry, and one more for the end of the last one
-	starts []uint32
-	// The hash of each entry
-	hashes []uint32
+	// The offset in chars of the start of each entry and its hash, in one slice so that adding an entry grows one
+	// buffer. There is one more item than there are entries, whose start is the end of the last entry.
+	meta []text_cache_meta
 	// An open addressing hash table of the indices of the entries plus one, zero is an empty slot
 	table              []uint32
 	adds_since_last_gc uint32
@@ -50,8 +51,7 @@ func NewTextCache() *TextCache {
 // Empty the cache, with room for the number of entries expected so that the buffers need no growing
 func (self *TextCache) reset(expected_entries uint32) {
 	self.chars = make([]rune, 0, 4*expected_entries)
-	self.starts = append(make([]uint32, 0, expected_entries+1), 0)
-	self.hashes = make([]uint32, 0, expected_entries)
+	self.meta = append(make([]text_cache_meta, 0, expected_entries+1), text_cache_meta{})
 	self.table = make([]uint32, max(initial_text_cache_table_size, 2<<bits.Len32(expected_entries)))
 }
 
@@ -64,11 +64,11 @@ func hash_chars(chars []rune) uint32 {
 	return uint32(h >> 32)
 }
 
-func (self *TextCache) NumEntries() uint32 { return uint32(len(self.hashes)) }
+func (self *TextCache) NumEntries() uint32 { return uint32(len(self.meta) - 1) }
 
 // The codepoints of the entry at idx, which must be valid
 func (self *TextCache) entry(idx uint32) []rune {
-	return self.chars[self.starts[idx]:self.starts[idx+1]]
+	return self.chars[self.meta[idx].start:self.meta[idx+1].start]
 }
 
 // The codepoints at idx appended to ans, nothing is appended for an invalid index.
@@ -93,7 +93,7 @@ func (self *TextCache) NumCodepoints(idx uint32) int {
 // The first codepoint at idx, zero for an invalid index
 func (self *TextCache) FirstCharAtIndex(idx uint32) rune {
 	if idx < self.NumEntries() {
-		return self.chars[self.starts[idx]]
+		return self.chars[self.meta[idx].start]
 	}
 	return 0
 }
@@ -101,7 +101,7 @@ func (self *TextCache) FirstCharAtIndex(idx uint32) rune {
 // The last codepoint at idx, zero for an invalid index
 func (self *TextCache) LastCharAtIndex(idx uint32) rune {
 	if idx < self.NumEntries() {
-		return self.chars[self.starts[idx+1]-1]
+		return self.chars[self.meta[idx+1].start-1]
 	}
 	return 0
 }
@@ -115,20 +115,20 @@ func (self *TextCache) get_or_insert(key []rune) (idx uint32, added bool) {
 		if v == 0 {
 			break
 		}
-		if i := v - 1; self.hashes[i] == h && slices.Equal(self.entry(i), key) {
+		if i := v - 1; self.meta[i].hash == h && slices.Equal(self.entry(i), key) {
 			return i, false
 		}
 		slot = (slot + 1) & mask
 	}
-	if uint64(len(self.hashes)) > max_text_cache_entries {
+	if uint64(len(self.meta)) > max_text_cache_entries {
 		panic("Too many items in TextCache")
 	}
-	idx = uint32(len(self.hashes))
+	idx = uint32(len(self.meta) - 1)
 	self.chars = append(self.chars, key...)
-	self.starts = append(self.starts, uint32(len(self.chars)))
-	self.hashes = append(self.hashes, h)
+	self.meta[idx].hash = h
+	self.meta = append(self.meta, text_cache_meta{start: uint32(len(self.chars))})
 	self.table[slot] = idx + 1
-	if 2*len(self.hashes) > len(self.table) {
+	if 2*int(idx+1) > len(self.table) {
 		self.grow_table()
 	}
 	return idx, true
@@ -138,8 +138,8 @@ func (self *TextCache) get_or_insert(key []rune) (idx uint32, added bool) {
 func (self *TextCache) grow_table() {
 	table := make([]uint32, 2*len(self.table))
 	mask := uint32(len(table) - 1)
-	for i, h := range self.hashes {
-		slot := h & mask
+	for i, m := range self.meta[:len(self.meta)-1] {
+		slot := m.hash & mask
 		for table[slot] != 0 {
 			slot = (slot + 1) & mask
 		}
@@ -164,14 +164,14 @@ func (self *TextCache) ShouldGC() bool {
 }
 
 type TextCacheGC struct {
-	old_chars  []rune
-	old_starts []uint32
+	old_chars []rune
+	old_meta  []text_cache_meta
 	// old index -> new index + 1, 0 means not yet remapped
 	remap []uint32
 }
 
 func (self *TextCache) GCBegin() *TextCacheGC {
-	gc := &TextCacheGC{old_chars: self.chars, old_starts: self.starts, remap: make([]uint32, max(1, len(self.hashes)))}
+	gc := &TextCacheGC{old_chars: self.chars, old_meta: self.meta, remap: make([]uint32, max(1, len(self.meta)))}
 	// The live entries are about as many as there were after the last collection
 	self.reset(self.adds_between_gcs + text_cache_adds_between_gcs)
 	return gc
@@ -180,11 +180,11 @@ func (self *TextCache) GCBegin() *TextCacheGC {
 // Called for every live cell with its old index, returns the new index and
 // false if the old index is invalid.
 func (self *TextCache) GCMapIndex(gc *TextCacheGC, old_idx uint32) (new_idx uint32, ok bool) {
-	if old_idx+1 >= uint32(len(gc.old_starts)) {
+	if old_idx+1 >= uint32(len(gc.old_meta)) {
 		return 0, false
 	}
 	if gc.remap[old_idx] == 0 {
-		idx, _ := self.get_or_insert(gc.old_chars[gc.old_starts[old_idx]:gc.old_starts[old_idx+1]])
+		idx, _ := self.get_or_insert(gc.old_chars[gc.old_meta[old_idx].start:gc.old_meta[old_idx+1].start])
 		gc.remap[old_idx] = idx + 1
 	}
 	return gc.remap[old_idx] - 1, true
@@ -193,5 +193,5 @@ func (self *TextCache) GCMapIndex(gc *TextCacheGC, old_idx uint32) (new_idx uint
 func (self *TextCache) GCEnd(gc *TextCacheGC) {
 	self.adds_since_last_gc = 0
 	// scale with the live set so remapping cost stays amortized
-	self.adds_between_gcs = uint32(len(self.hashes))
+	self.adds_between_gcs = self.NumEntries()
 }
