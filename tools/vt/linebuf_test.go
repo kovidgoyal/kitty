@@ -20,7 +20,9 @@ func TestLineBufAddLines(t *testing.T) {
 		}
 	}
 	// the added lines are separate from the existing ones
-	lb.Line(4).SetText([]rune("xyz"), 0, 3, &Cursor{})
+	if err := lb.Line(4).SetText([]rune("xyz"), 0, 3, &Cursor{}); err != nil {
+		t.Fatal(err)
+	}
 	if got := lb.Line(0).String(); got != "" {
 		t.Fatalf("line 0 is %q", got)
 	}
@@ -31,7 +33,9 @@ func TestLineBufAddLines(t *testing.T) {
 
 func TestLineBufSetLine(t *testing.T) {
 	lb := NewLineBuf(3, 2, nil)
-	lb.Line(0).SetText([]rune("abc"), 0, 3, &Cursor{})
+	if err := lb.Line(0).SetText([]rune("abc"), 0, 3, &Cursor{}); err != nil {
+		t.Fatal(err)
+	}
 	cp, err := lb.CreateLineCopy(0)
 	if err != nil {
 		t.Fatal(err)

@@ -89,7 +89,7 @@ func (self *Screen) reverse_scroll(count uint, fill_from_scrollback bool) {
 		}
 		self.index_down(top, bottom, copied)
 		if copied {
-			self.main_linebuf.SetLine(0, popped)
+			self.main_linebuf.set_line(0, popped)
 		}
 	}
 }
