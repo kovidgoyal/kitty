@@ -163,15 +163,15 @@ update_cursor_trail_corners(CursorTrail *ct, ndc_coords g, monotonic_t now, OSWi
 }
 
 static void
-update_cursor_trail_opacity(CursorTrail *ct, Window *w, monotonic_t now) {
+update_cursor_trail_opacity(CursorTrail *ct, Window *w, monotonic_t elapsed) {
     const bool cursor_trail_always_visible = false;
     if (cursor_trail_always_visible) {
         ct->opacity = 1.0f;
     } else if (WD.screen->modes.mDECTCEM) {
-        ct->opacity += (float)monotonic_t_to_s_double(now - ct->updated_at) / OPT(cursor_trail_decay_slow);
+        ct->opacity += (float)monotonic_t_to_s_double(elapsed) / OPT(cursor_trail_decay_slow);
         ct->opacity = fminf(ct->opacity, 1.0f);
     } else {
-        ct->opacity -= (float)monotonic_t_to_s_double(now - ct->updated_at) / OPT(cursor_trail_decay_slow);
+        ct->opacity -= (float)monotonic_t_to_s_double(elapsed) / OPT(cursor_trail_decay_slow);
         ct->opacity = fmaxf(ct->opacity, 0.0f);
     }
 }
@@ -214,7 +214,9 @@ update_cursor_trail(CursorTrail *ct, Window *w, monotonic_t now, OSWindow *os_wi
     // be arbitrarily stale when the cursor moves to a different window. Reset
     // it, otherwise the first frame after the switch moves the trail all the
     // way to the new cursor instead of animating there, just as when switching
-    // tabs.
+    // tabs. The opacity uses the time since the last frame, so that the trail
+    // still vanishes at once when moving to a window with a hidden cursor.
+    const monotonic_t since_last_frame = now - ct->updated_at;
     if (ct->window_changed) ct->updated_at = now;
 
     const bool target_updated = ct->target_updated;
@@ -230,7 +232,7 @@ update_cursor_trail(CursorTrail *ct, Window *w, monotonic_t now, OSWindow *os_wi
         ct->cursor_changed_at = now;
         record_cursor_move(ct, now);
     }
-    update_cursor_trail_opacity(ct, w, now);
+    update_cursor_trail_opacity(ct, w, since_last_frame);
 
     bool needs_render_prev = ct->needs_render;
     update_cursor_trail_needs_render(ct, w, g);
