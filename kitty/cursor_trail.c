@@ -210,6 +210,12 @@ update_cursor_trail(CursorTrail *ct, Window *w, monotonic_t now, OSWindow *os_wi
     if (!WD.screen->paused_rendering.expires_at && OPT(cursor_trail) <= now - WD.screen->cursor->position_changed_by_client_at) {
         update_cursor_trail_target(ct, w, g);
     }
+    // No frames are rendered while the terminal is idle, so the trail clock can
+    // be arbitrarily stale when the cursor moves to a different window. Reset
+    // it, otherwise the first frame after the switch moves the trail all the
+    // way to the new cursor instead of animating there, just as when switching
+    // tabs.
+    if (ct->window_changed) ct->updated_at = now;
 
     const bool target_updated = ct->target_updated;
     update_cursor_trail_corners(ct, g, now, os_window, w);
