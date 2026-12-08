@@ -26,10 +26,12 @@ type draw_state struct {
 	template Cell
 }
 
-// All the codepoints of the cell at x in the line y, including the first of a multicell char
+// All the codepoints of the cell at x in the line y, including the first of a multicell char.
+// The result is only valid until the next call.
 func (self *Screen) cell_text(y, x uint) []rune {
 	line := self.linebuf.Line(y)
-	return line.append_cell_text(nil, &line.Cells[x])
+	self.text_scratch = line.append_cell_text(self.text_scratch[:0], &line.Cells[x])
+	return self.text_scratch
 }
 
 func (self *Screen) cell_takes_combining_chars(c *Cell) bool {
@@ -52,7 +54,7 @@ func (self *Screen) init_draw_state(s *draw_state) {
 	if c.Ch.Is_idx() == 0 {
 		s.seg = s.seg.Step(wcswidth.CharPropsFor(rune(c.Ch.Ch_or_idx())))
 	} else {
-		for _, ch := range line.append_cell_text(nil, c) {
+		for _, ch := range line.append_cell_text(self.text_scratch[:0], c) {
 			s.seg = s.seg.Step(wcswidth.CharPropsFor(ch))
 		}
 	}
@@ -308,6 +310,7 @@ func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit 
 		rows_start, rows_limit = self.multicell_char_rows(start, y)
 	}
 	text = append(text, chars[:min(len(chars), max_num_codepoints_per_cell-len(text))]...)
+	self.text_scratch = text
 	ch := Ch(0)
 	ch.Set_ch_or_idx(self.text_cache.GetOrInsertChars(text))
 	ch.Set_is_idx(1)
