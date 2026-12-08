@@ -445,6 +445,10 @@ Detailed list of changes
 - Preserve scrollback hyperlinks in ANSI exports when their opening sequence
   has been cut from the pager history being exported
 
+- The escape codes to set the foreground, background, cursor and selection
+  colors (OSC 10, 11, 12, 17 and 19) now ignore a value that is not a color,
+  instead of resetting the color, as is done for the other color escape codes
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

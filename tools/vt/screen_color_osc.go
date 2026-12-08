@@ -66,15 +66,14 @@ func (self *Screen) SetDynamicColor(code uint, data []byte) {
 			if val == "?" {
 				rgb, _ := cp.resolve(id)
 				self.write_osc(color_report_payload(strconv.FormatUint(uint64(code), 10), rgb))
-			} else {
+			} else if code >= 100 || val == "" {
+				// the reset codes and an empty value reset the color
 				dirtied = true
-				// As in kitty a value that is not a color resets the color, as does the reset code
-				rgb, ok := parse_color_spec(val)
-				if ok && code < 100 {
-					cp.set_dynamic_color(id, rgb)
-				} else {
-					cp.reset_dynamic_color(id)
-				}
+				cp.reset_dynamic_color(id)
+			} else if rgb, ok := parse_color_spec(val); ok {
+				// a value that is not a color is ignored
+				dirtied = true
+				cp.set_dynamic_color(id, rgb)
 			}
 		}
 		code++

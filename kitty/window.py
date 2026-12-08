@@ -758,15 +758,17 @@ def dynamic_color_control(cp: ColorProfile, code: int, value: str, responses: li
     dirtied = default_bg_changed = False
 
     def change(which: DynamicColor, val: str) -> None:
+        # An empty value resets the color, a value that is not a color is ignored
         nonlocal dirtied, default_bg_changed
+        if val:
+            if (v := to_color(val)) is None:
+                return
+            setattr(cp, which.name, v)
+        else:
+            delattr(cp, which.name)
         dirtied = True
         if which.name == 'default_bg':
             default_bg_changed = True
-        v = to_color(val) if val else None
-        if v is None:
-            delattr(cp, which.name)
-        else:
-            setattr(cp, which.name, v)
 
     for val in value.split(';'):
         w = DYNAMIC_COLOR_CODES.get(code)
