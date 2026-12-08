@@ -83,9 +83,22 @@ func (self *Screen) SetDynamicColor(code uint, data []byte) {
 	}
 }
 
-// A non-negative integer in an escape code, ASCII decimal digits that can have spaces around them
+// A non-negative integer in an escape code, ASCII decimal digits that can have
+// spaces around them, false if it is not one or is larger than 999
 func parse_decimal(s string) (int, bool) {
-	if s = strings.Trim(s, " "); !is_ascii_digits(s) {
+	return parse_small_int(strings.Trim(s, " "))
+}
+
+// A non-negative integer of ASCII decimal digits, false if it is not one or is
+// larger than 999, which no index in escape codes is, as in kitty
+func parse_small_int(s string) (int, bool) {
+	if !is_ascii_digits(s) {
+		return 0, false
+	}
+	if s = strings.TrimLeft(s, "0"); s == "" {
+		return 0, true
+	}
+	if len(s) > 3 {
 		return 0, false
 	}
 	n, err := strconv.Atoi(s)
@@ -206,7 +219,7 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 			// field. There are 7 of these colors, the transparent background
 			// colors of the profile have room for 8 as in C, but the renderer
 			// uses only 7.
-			if index, err := strconv.Atoi(suffix); err == nil && is_ascii_digits(suffix) && 1 <= index && index <= 7 {
+			if index, ok := parse_small_int(suffix); ok && 1 <= index && index <= 7 {
 				r, has_reply, tbc_changed := self.transparent_background_color_control(index-1, key, val, has_val)
 				if has_reply {
 					responses = append(responses, r)
@@ -219,10 +232,8 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 		}
 		id, is_dynamic := osc21_dynamic_colors[key]
 		colnum := -1
-		if is_ascii_digits(key) {
-			if n, err := strconv.Atoi(key); err == nil {
-				colnum = n
-			}
+		if n, ok := parse_small_int(key); ok {
+			colnum = n
 		}
 		if !is_dynamic && !(0 <= colnum && colnum <= 255) {
 			mark_unknown(key)

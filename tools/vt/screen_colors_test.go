@@ -3,6 +3,7 @@
 package vt
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -184,5 +185,22 @@ func TestColorControlDirtiesScreen(t *testing.T) {
 		if s.IsDirty != dirtied {
 			t.Errorf("%q: dirty: %v", payload, s.IsDirty)
 		}
+	}
+}
+
+// Numbers of any length are handled, the ones too large ignored, as in kitty
+func TestColorEscapeCodesWithLongNumbers(t *testing.T) {
+	huge, padded := strings.Repeat("1", 5000), strings.Repeat("0", 5000)+"5"
+	var out strings.Builder
+	s := &Screen{ColorProfile: NewColorProfile(), Output: &out}
+	s.SetColorTableColor(4, []byte(huge+";red;"+padded+";?"))
+	if got := out.String(); got != "\x1b]4;5;rgb:cbcb/1e1e/d1d1\x1b\\" {
+		t.Errorf("OSC 4: %q", got)
+	}
+	out.Reset()
+	tbc := "transparent_background_color" + padded[:len(padded)-1] + "1"
+	s.ColorControl(21, []byte(huge+"=?;"+padded+"=?;"+tbc+"=?"))
+	if got, want := out.String(), "\x1b]21;unknown="+base64.RawStdEncoding.EncodeToString([]byte(huge))+";"+padded+"=rgb:cb/1e/d1;"+tbc+"=\x1b\\"; got != want {
+		t.Errorf("OSC 21: %q", got)
 	}
 }

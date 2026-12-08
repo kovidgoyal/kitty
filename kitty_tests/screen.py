@@ -1482,6 +1482,21 @@ class TestScreen(BaseTest):
         }.items():
             self.ae(color_control(ColorProfile(), 21, payload)[1], changed, payload)
 
+        # numbers of any length are handled, the ones too large ignored, as in Go
+        from kitty.fast_data_types import base64_encode
+        from kitty.window import color_table_control
+
+        huge, padded = '1' * 5000, '0' * 5000 + '5'
+        cp = ColorProfile()
+        responses: list[str] = []
+        self.assertFalse(color_table_control(cp, 4, f'{huge};red;{padded};?', responses))
+        self.ae(responses, ['4;5;rgb:cbcb/1e1e/d1d1'])
+        self.assertTrue(color_table_control(cp, 104, f'{huge};{padded}', responses))
+        self.ae(
+            color_control(cp, 21, f'{huge}=?;{padded}=?;transparent_background_color{padded[:-1]}1=?')[0],
+            f'21;unknown={base64_encode(huge).decode()};{padded}=rgb:cb/1e/d1;transparent_background_color{padded[:-1]}1=',
+        )
+
         # Unknown fields must be reported with their name base64 encoded, not echoed back
         # verbatim, to prevent using this escape code to emit arbitrary printable ASCII text
         q(

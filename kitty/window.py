@@ -639,11 +639,20 @@ def process_remote_print(msg: memoryview) -> str:
 DECIMAL_FLOAT = re.compile(r'[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
 
 
+def parse_small_int(x: str) -> int | None:
+    # A non-negative integer of ASCII decimal digits, None if it is not one or
+    # is larger than 999, which no index in escape codes is. This avoids the
+    # ValueError of int() for strings of more than 4300 digits.
+    if not x.isascii() or not x.isdigit():
+        return None
+    x = x.lstrip('0') or '0'
+    return int(x) if len(x) < 4 else None
+
+
 def parse_escape_code_int(x: str) -> int | None:
     # A non-negative integer in an escape code, ASCII decimal digits that can
-    # have spaces around them
-    x = x.strip(' ')
-    return int(x) if x.isascii() and x.isdigit() else None
+    # have spaces around them, None if it is not one or is larger than 999
+    return parse_small_int(x.strip(' '))
 
 
 def parse_escape_code_float(x: str) -> float | None:
@@ -703,7 +712,7 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
             # field. There are 7 of these colors, as in the
             # transparent_background_colors option.
             suffix = key[len('transparent_background_color') :]
-            if suffix.isdigit() and 1 <= (index := int(suffix)) <= 7:
+            if (index := parse_small_int(suffix)) is not None and 1 <= index <= 7:
                 if transparent_background_color_control(cp, responses, index, key, sep, val):
                     changed = True
             else:
@@ -718,7 +727,7 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
             'cursor_text': 'cursor_text_color',
             'visual_bell': 'visual_bell_color',
         }.get(key, '')
-        colnum = int(key) if key.isdigit() else -1
+        colnum = -1 if (n := parse_small_int(key)) is None else n
         if not attr and not 0 <= colnum <= 255:
             mark_unknown(key)
             continue
