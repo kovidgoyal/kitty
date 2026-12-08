@@ -779,10 +779,7 @@ func (st *screen_test_state) check(step screen_test_step) {
 		var rgb uint32
 		is_set := true
 		if id, found := test_color_ids[name]; found {
-			// as in kitty, the colors that can not be null are black when special
-			if rgb, is_set = s.ColorProfile.resolve(id); !id.is_nullable() {
-				is_set = true
-			}
+			rgb, is_set = s.ColorProfile.resolve(id)
 		} else if i, found := palette_index_from_test_color_name(name); found {
 			rgb = s.ColorProfile.PaletteColor(i)
 		} else {

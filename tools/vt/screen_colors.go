@@ -143,7 +143,8 @@ func (self *ColorProfile) Resolve() {
 
 // The RGB value of a color of the program or, if it has not set it, the configured color.
 // A color that is an index is the color of the palette, as in C. The boolean is
-// false for the special value of the colors that can be null.
+// false for the special value of the colors that can be null, the special
+// value of the others is black, as for the getters of the ColorProfile in C.
 func (self *ColorProfile) resolve(id dynamic_color_id) (uint32, bool) {
 	ans := *self.Overridden.get(id)
 	if ans.Type == COLOR_NOT_SET {
@@ -151,7 +152,7 @@ func (self *ColorProfile) resolve(id dynamic_color_id) (uint32, bool) {
 	}
 	switch ans.Type {
 	case COLOR_IS_SPECIAL:
-		return 0, false
+		return 0, !id.is_nullable()
 	case COLOR_IS_INDEX:
 		return self.PaletteColor(uint8(ans.RGB & 0xff)), true
 	}

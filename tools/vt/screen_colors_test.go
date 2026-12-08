@@ -3,6 +3,7 @@
 package vt
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -107,6 +108,13 @@ func TestColorProfileSpecialColors(t *testing.T) {
 	cp.Configured.DefaultFG = DynamicColor{Type: COLOR_IS_SPECIAL, RGB: 0x123456}
 	if cp.DefaultFG() != 0 {
 		t.Errorf("a special foreground is %x", cp.DefaultFG())
+	}
+	// and are reported as black, as in kitty
+	var out strings.Builder
+	s := &Screen{ColorProfile: cp, Output: &out}
+	s.ColorControl(21, []byte("foreground=?"))
+	if got := out.String(); got != "\x1b]21;foreground=rgb:00/00/00\x1b\\" {
+		t.Errorf("the special foreground is reported as %q", got)
 	}
 }
 
