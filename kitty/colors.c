@@ -1045,6 +1045,7 @@ default_color_table(PyObject *self UNUSED, PyObject *args UNUSED) {
     static int name##_set(ColorProfile *self, PyObject *v, void UNUSED *closure) {                        \
         if (v == NULL) {                                                                                  \
             self->overridden.name.val = 0;                                                                \
+            self->dirty = true;                                                                           \
             return 0;                                                                                     \
         }                                                                                                 \
         if (PyLong_Check(v)) {                                                                            \

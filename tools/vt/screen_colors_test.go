@@ -19,13 +19,15 @@ func TestColorProfileResetForgetsMarkColors(t *testing.T) {
 	}
 }
 
-// Which changes set Dirty, for the host to upload the colors, as in C. Notably
-// going back to the configured color of the program does not.
+// Which changes set Dirty, for the host to upload the colors, as in C. The
+// transparent background colors do not need it, they are not in the colors
+// uploaded when Dirty is set.
 func TestColorProfileDirty(t *testing.T) {
 	cp := NewColorProfile()
 	for name, change := range map[string]func(){
 		"set a color":         func() { cp.set_dynamic_color(dc_cursor_color, 1) },
 		"set to no color":     func() { cp.set_dynamic_color_to_none(dc_cursor_color) },
+		"reset a color":       func() { cp.reset_dynamic_color(dc_cursor_color) },
 		"set a palette color": func() { cp.SetColor(3, 1) },
 		"reset a palette one": func() { cp.ResetColor(3) },
 		"reset the palette":   func() { cp.ResetColorTable() },
@@ -34,7 +36,7 @@ func TestColorProfileDirty(t *testing.T) {
 		"push and pop": func() {
 			s := &Screen{ColorProfile: cp}
 			s.PushColors(0)
-			cp.Dirty = false
+			s.ColorProfile.Dirty = false
 			s.PopColors(0)
 			cp = s.ColorProfile
 		},
@@ -47,10 +49,9 @@ func TestColorProfileDirty(t *testing.T) {
 		}
 	}
 	cp.Dirty = false
-	cp.reset_dynamic_color(dc_cursor_color)
 	cp.SetTransparentBackgroundColor(0, nil, 0)
 	if cp.Dirty {
-		t.Errorf("resetting a color of the program set Dirty")
+		t.Errorf("removing a transparent background color set Dirty")
 	}
 }
 

@@ -452,6 +452,10 @@ Detailed list of changes
 - The escape codes to reset colors (OSC 110, 111, 112, 117 and 119) no longer
   reply to a ``?`` value with the color, they reset the color
 
+- Graphics protocol: Fix images with :ref:`indexed color data
+  <indexed_color_data>` not using the new foreground, background, cursor or
+  selection colors after they were reset by an escape code
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

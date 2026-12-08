@@ -181,9 +181,10 @@ func (self *ColorProfile) set_dynamic_color_to_none(id dynamic_color_id) {
 	self.Dirty = true
 }
 
-// Go back to the configured color, which as in C does not set Dirty
+// Go back to the configured color
 func (self *ColorProfile) reset_dynamic_color(id dynamic_color_id) {
 	*self.Overridden.get(id) = DynamicColor{}
+	self.Dirty = true
 }
 
 // Set the color i of the palette to val, which is NULL_COLOR_VALUE to go back to the generated color
