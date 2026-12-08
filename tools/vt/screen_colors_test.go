@@ -110,6 +110,20 @@ func TestColorProfileSpecialColors(t *testing.T) {
 	}
 }
 
+// A color that is an index is the color of the palette, generated or not
+func TestColorProfileIndexColors(t *testing.T) {
+	cp := NewColorProfile()
+	cp.Configured.CursorColor = DynamicColor{Type: COLOR_IS_INDEX, RGB: 1}
+	cp.Configured.DefaultBG = DynamicColor{Type: COLOR_IS_INDEX, RGB: 16 + 5}
+	cp.SetColor(1, 0x123456)
+	if c, ok := cp.CursorColor(); !ok || c != 0x123456 {
+		t.Errorf("cursor: %x %v", c, ok)
+	}
+	if c := cp.DefaultBG(); c != 0x0000ff {
+		t.Errorf("background: %x", c)
+	}
+}
+
 func TestColorProfileTransparentBackgroundColors(t *testing.T) {
 	cp := NewColorProfile()
 	cp.BackgroundOpacity = 0.5
