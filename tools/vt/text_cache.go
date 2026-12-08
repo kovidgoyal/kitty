@@ -106,6 +106,31 @@ func (self *TextCache) LastCharAtIndex(idx uint32) rune {
 	return 0
 }
 
+// Add an entry known not to be in the cache, whose hash is h
+func (self *TextCache) insert_new(key []rune, h uint32) uint32 {
+	mask := uint32(len(self.table) - 1)
+	slot := h & mask
+	for self.table[slot] != 0 {
+		slot = (slot + 1) & mask
+	}
+	return self.add_at(slot, key, h)
+}
+
+func (self *TextCache) add_at(slot uint32, key []rune, h uint32) (idx uint32) {
+	if uint64(len(self.meta)) > max_text_cache_entries {
+		panic("Too many items in TextCache")
+	}
+	idx = uint32(len(self.meta) - 1)
+	self.chars = append(self.chars, key...)
+	self.meta[idx].hash = h
+	self.meta = append(self.meta, text_cache_meta{start: uint32(len(self.chars))})
+	self.table[slot] = idx + 1
+	if 2*int(idx+1) > len(self.table) {
+		self.grow_table()
+	}
+	return idx
+}
+
 func (self *TextCache) get_or_insert(key []rune) (idx uint32, added bool) {
 	h := hash_chars(key)
 	mask := uint32(len(self.table) - 1)
@@ -120,18 +145,7 @@ func (self *TextCache) get_or_insert(key []rune) (idx uint32, added bool) {
 		}
 		slot = (slot + 1) & mask
 	}
-	if uint64(len(self.meta)) > max_text_cache_entries {
-		panic("Too many items in TextCache")
-	}
-	idx = uint32(len(self.meta) - 1)
-	self.chars = append(self.chars, key...)
-	self.meta[idx].hash = h
-	self.meta = append(self.meta, text_cache_meta{start: uint32(len(self.chars))})
-	self.table[slot] = idx + 1
-	if 2*int(idx+1) > len(self.table) {
-		self.grow_table()
-	}
-	return idx, true
+	return self.add_at(slot, key, h), true
 }
 
 // Double the size of the hash table, keeping the load below one half
@@ -184,7 +198,8 @@ func (self *TextCache) GCMapIndex(gc *TextCacheGC, old_idx uint32) (new_idx uint
 		return 0, false
 	}
 	if gc.remap[old_idx] == 0 {
-		idx, _ := self.get_or_insert(gc.old_chars[gc.old_meta[old_idx].start:gc.old_meta[old_idx+1].start])
+		// The entries of the old cache are all different, so none of these is already in the cache
+		idx := self.insert_new(gc.old_chars[gc.old_meta[old_idx].start:gc.old_meta[old_idx+1].start], gc.old_meta[old_idx].hash)
 		gc.remap[old_idx] = idx + 1
 	}
 	return gc.remap[old_idx] - 1, true
