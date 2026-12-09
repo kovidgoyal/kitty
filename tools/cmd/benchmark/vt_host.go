@@ -4,6 +4,7 @@ package benchmark
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -94,6 +95,8 @@ func run_host(benchmarks []string) (err error) {
 		return err
 	}
 	defer func() { _ = unix.Close(master) }()
+	// Closed explicitly once the child has started, closing it again here only matters for the errors before that
+	defer func() { _ = slave.Close() }()
 	ws := &unix.Winsize{Row: uint16(host_opts.Lines), Col: uint16(host_opts.Columns), Xpixel: uint16(host_opts.Columns * host_cell_width), Ypixel: uint16(host_opts.Lines * host_cell_height)}
 	if err = unix.IoctlSetWinsize(master, unix.TIOCSWINSZ, ws); err != nil {
 		return err
@@ -111,14 +114,6 @@ func run_host(benchmarks []string) (err error) {
 		return err
 	}
 	defer func() { _ = os.Remove(output.Name()) }()
-	args := []string{"__benchmark__", "--repetitions", fmt.Sprint(host_opts.Repetitions), "--output", output.Name()}
-	cmd := exec.Command(exe, append(args, benchmarks...)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-	if err = cmd.Start(); err != nil {
-		return err
-	}
-	_ = slave.Close() // so that reading from the master fails once the child exits
 	if host_opts.CpuProfile != "" {
 		f, err := os.Create(host_opts.CpuProfile)
 		if err != nil {
@@ -130,17 +125,40 @@ func run_host(benchmarks []string) (err error) {
 		}
 		defer pprof.StopCPUProfile()
 	}
+	args := []string{"__benchmark__", "--repetitions", fmt.Sprint(host_opts.Repetitions), "--output", output.Name()}
+	cmd := exec.Command(exe, append(args, benchmarks...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	child_running := true
+	defer func() {
+		if child_running {
+			if kerr := cmd.Process.Kill(); kerr != nil {
+				err = errors.Join(err, fmt.Errorf("Failed to kill the benchmark: %w", kerr))
+			}
+			_ = cmd.Wait() // always fails as the child was killed, this is only to reap it
+		}
+	}()
+	// so that reading from the master fails once the child exits
+	if err = slave.Close(); err != nil {
+		return err
+	}
 	buf := make([]byte, host_opts.ReadSize)
 	var tail [4096]byte
 	tail_len := 0
 	start := time.Now()
 	for {
-		n, err := unix.Read(master, buf)
-		if err != nil {
-			if err == unix.EINTR || err == unix.EAGAIN {
+		n, rerr := unix.Read(master, buf)
+		if rerr != nil {
+			if rerr == unix.EINTR || rerr == unix.EAGAIN {
 				continue
 			}
-			break
+			if rerr == unix.EIO { // the child exited, closing the last file descriptor of the slave
+				break
+			}
+			return fmt.Errorf("Failed to read from the pty: %w", rerr)
 		}
 		if n == 0 {
 			break
@@ -150,6 +168,7 @@ func run_host(benchmarks []string) (err error) {
 		tail_len = append_to_tail(tail[:], tail_len, buf[:n])
 	}
 	elapsed := time.Since(start)
+	child_running = false
 	if err = cmd.Wait(); err != nil {
 		return fmt.Errorf("The benchmark failed: %w, its output ended with: %q", err, string(tail[:tail_len]))
 	}
