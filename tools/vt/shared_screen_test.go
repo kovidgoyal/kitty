@@ -749,7 +749,7 @@ func palette_index_from_test_color_name(name string) (uint8, bool) {
 	return 0, false
 }
 
-// Configure the colors of the screen like the options of kitty in Python tests
+// The PaletteGeneration for a value of the palette_generate option of kitty
 func parse_palette_generation(t *testing.T, name string) PaletteGeneration {
 	switch name {
 	case "fixed":
@@ -763,6 +763,7 @@ func parse_palette_generation(t *testing.T, name string) PaletteGeneration {
 	return PaletteGenerationFixed
 }
 
+// Configure the colors of the screen like the options of kitty in Python tests
 func (st *screen_test_state) configure_colors(colors map[string]string) {
 	t, cp := st.t, &st.s.ColorProfile
 	for name, spec := range colors {
