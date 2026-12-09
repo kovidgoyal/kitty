@@ -1,0 +1,222 @@
+package vt
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+	"syscall"
+
+	"github.com/kovidgoyal/go-shm/v2"
+)
+
+// Loading the data of images from files and POSIX shared memory, matches the code of graphics.c that reads files, which
+// relies on the policy of the application to refuse the files programs must not read.
+
+// The policy of the application for transmitting images in files, which Screen.ImageFilePolicy holds. All the fields are
+// optional.
+type ImageFilePolicy struct {
+	// Whether a program may have the terminal read the file at path. It is called before the file is opened, as opening
+	// a file can have side effects and whether that works tells the program if the file exists, which it must not be
+	// able to find out for files it cannot read itself. If it is nil all paths are allowed. Matches
+	// is_ok_to_read_image_path() in graphics.c
+	OkToReadPath func(path string) bool
+	// Like OkToReadPath for the file that was opened, which is not necessarily the one that was checked, as the path can
+	// change between the check and opening. The file must only be used for the duration of the call. Matches
+	// is_ok_to_read_image_fd()
+	OkToReadFile func(path string, f *os.File) bool
+	// Remove a temporary file after its image was loaded, only files with tty-graphics-protocol in their name are
+	// passed. If it is nil the file is removed if it is in a directory for temporary files. Matches safe_delete_temp_file()
+	DeleteTempFile func(path string)
+	// Called with the reasons for failing to read files. The program is told only a generic error, to not reveal anything
+	// about the file system, so this is where the user can find out why.
+	LogError func(msg string)
+}
+
+func (self *ImageFilePolicy) log_error(format string, args ...any) {
+	if self.LogError != nil {
+		self.LogError(fmt.Sprintf(format, args...))
+	}
+}
+
+// Whether path is in a directory for temporary files, matches is_path_in_temp_dir() in kitty/utils.py
+func is_path_in_temp_dir(path string) bool {
+	if path == "" {
+		return false
+	}
+	// Like realpath() in Python, the part of the path that does not exist is kept as it is
+	var resolve func(x string) string
+	resolve = func(x string) string {
+		if x == "" {
+			return ""
+		}
+		x = filepath.Clean(x)
+		if r, err := filepath.EvalSymlinks(x); err == nil {
+			x = r
+		} else if parent := filepath.Dir(x); parent != x {
+			x = filepath.Join(resolve(parent), filepath.Base(x))
+		}
+		if a, err := filepath.Abs(x); err == nil {
+			x = a
+		}
+		return x
+	}
+	path = resolve(path)
+	for _, q := range []string{"/tmp", "/dev/shm", os.Getenv("TMPDIR"), os.TempDir()} {
+		if q = resolve(q); q != "" && strings.HasPrefix(path, q) {
+			return true
+		}
+	}
+	return false
+}
+
+func (self *ImageFilePolicy) delete_temp_file(path string) {
+	if self.DeleteTempFile != nil {
+		self.DeleteTempFile(path)
+	} else if is_path_in_temp_dir(path) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			self.log_error("Failed to remove the temporary image file: %s with error: %s", path, err)
+		}
+	}
+}
+
+// Report that the file could not be read. Matches FAIL_IMAGE_FILE in graphics.c
+func (self *graphics_manager) fail_image_file(format string, args ...any) {
+	self.policy.log_error(format, args...)
+	self.fail(image_file_error_code, "%s", image_file_error_msg)
+}
+
+// Read the data of an image from a file or a shared memory object that is open. Matches read_img_file()
+func (self *graphics_manager) read_img_file(f io.ReaderAt, size int64, sz uint64, offset uint64, max_to_read uint64) bool {
+	ld := &self.currently_loading
+	available := uint64(0)
+	if size > 0 && offset < uint64(size) {
+		available = uint64(size) - offset
+	}
+	if sz == 0 {
+		sz = available
+	}
+	sz = min(sz, max_to_read)
+	// Reading more than there is only results in insufficient data, which the caller reports
+	buf := make([]byte, min(sz, available))
+	// The data is copied rather than used from a mapping as the program is free to truncate the file at any time
+	n, err := f.ReadAt(buf, int64(offset))
+	if err != nil && !errors.Is(err, io.EOF) {
+		self.fail_image_file("Failed to read from the image file with error: %s", err)
+		ld.buf, ld.buf_capacity = nil, 0
+		return false
+	}
+	ld.buf, ld.buf_capacity = buf[:n], sz
+	return true
+}
+
+// Read the data of an image from the object in shared memory. A program that truncates the object while it is being
+// read gets a fault, which is turned into an error here.
+func (self *graphics_manager) read_shm(m shm.MMap, g *GraphicsCommand, max_to_read uint64) (ok bool) {
+	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
+	defer func() {
+		if r := recover(); r != nil {
+			self.fail_image_file("Failed to read the shared memory object: %v", r)
+			self.currently_loading.buf, self.currently_loading.buf_capacity = nil, 0
+			ok = false
+		}
+	}()
+	data := m.Slice()
+	return self.read_img_file(slice_reader(data), int64(len(data)), uint64(g.Data_sz), uint64(g.Data_offset), max_to_read)
+}
+
+type slice_reader []byte
+
+func (self slice_reader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= int64(len(self)) {
+		return 0, io.EOF
+	}
+	n := copy(p, self[off:])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+// Read the data of an image from a file or a POSIX shared memory object. Returns whether it was opened, in which case
+// the temporary files and shared memory objects of programs are to be removed, and whether the data was read. Matches
+// load_image_data_from_file()
+func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, transmission_type byte, fname string, max_to_read uint64) (was_opened, ok bool) {
+	if transmission_type == 's' {
+		// Names without a leading slash are allowed, as sandboxed applications on macOS can only use names of the
+		// form group-id/name
+		m, err := shm.Open(fname, 0)
+		if err != nil {
+			self.fail_image_file("Failed to open shared memory for graphics transmission: %s with error: %s", fname, err)
+			return false, false
+		}
+		ok = self.read_shm(m, g, max_to_read)
+		if err = m.Close(); err != nil {
+			self.policy.log_error("Failed to close the shared memory object: %s with error: %s", fname, err)
+		}
+		return true, ok
+	}
+	// The policy has to be checked before the file is opened, see ImageFilePolicy.OkToReadPath
+	if p := self.policy.OkToReadPath; p != nil && !p(fname) {
+		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
+		return false, false
+	}
+	// O_NONBLOCK so that opening a FIFO does not block
+	f, err := os.OpenFile(fname, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		self.fail_image_file("Failed to open file for graphics transmission: %s with error: %s", fname, err)
+		return false, false
+	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			self.policy.log_error("Failed to close the image file: %s with error: %s", fname, err)
+		}
+	}()
+	// Check again now that the file is open, since the path could have been pointed at a different file in between
+	if p := self.policy.OkToReadFile; p != nil && !p(fname, f) {
+		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
+		return true, false
+	}
+	st, err := f.Stat()
+	if err != nil {
+		self.fail_image_file("Failed to stat the image file: %s with error: %s", fname, err)
+		return true, false
+	}
+	// Only regular files are read, reading from FIFOs and devices can block forever or have side effects
+	if !st.Mode().IsRegular() {
+		self.fail_image_file("The image file: %s is not a regular file", fname)
+		return true, false
+	}
+	return true, self.read_img_file(f, st.Size(), uint64(g.Data_sz), uint64(g.Data_offset), max_to_read)
+}
+
+// Load the data of an image from the file or shared memory object that the payload is the name of. Matches the file
+// transmission cases of load_image_data()
+func (self *graphics_manager) load_image_data_from_file_payload(g *GraphicsCommand, transmission_type byte, data_fmt uint32, payload []byte) bool {
+	ld := &self.currently_loading
+	fname := string(payload)
+	// When the data needs further processing the entire (possibly compressed) payload is needed, otherwise reading more
+	// than the expected number of bytes is pointless.
+	max_to_read := ld.data_sz
+	if g.Compressed != 0 || data_fmt == graphics_format_png {
+		max_to_read = max_graphics_data_size
+	}
+	was_opened, ok := self.load_image_data_from_file(g, transmission_type, fname, max_to_read)
+	// Temporary files and shared memory objects of the program that were opened are removed even when loading fails, so
+	// that they are not left behind
+	if was_opened {
+		if transmission_type == 't' && strings.Contains(fname, "tty-graphics-protocol") {
+			self.policy.delete_temp_file(fname)
+		} else if transmission_type == 's' {
+			if err := shm.ShmUnlink(fname); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				self.policy.log_error("Failed to unlink the shared memory object: %s with error: %s", fname, err)
+			}
+		}
+	}
+	ld.loading_completed_successfully = ok
+	return ok
+}

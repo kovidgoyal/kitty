@@ -72,6 +72,8 @@ type Screen struct {
 	last_visited_prompt   last_visited_prompt_state
 	// The images placed on the main and alternate screens, grman is the one of the screen in use
 	main_grman, alt_grman, grman *graphics_manager
+	// What the program may have the terminal read when it transmits images in files, by default everything
+	ImageFilePolicy ImageFilePolicy
 	// Whether any multiline chars (scale > 1) were drawn since the last reset
 	multiline_chars_used bool
 	selections           selections_state
@@ -111,7 +113,7 @@ func NewScreen(columns, lines, scrollback uint) (*Screen, error) {
 	ans.main_linebuf = NewLineBuf(columns, lines, tc)
 	ans.alt_linebuf = NewLineBuf(columns, lines, tc)
 	ans.linebuf = ans.main_linebuf
-	ans.main_grman, ans.alt_grman = new_graphics_manager(), new_graphics_manager()
+	ans.main_grman, ans.alt_grman = new_graphics_manager(&ans.ImageFilePolicy), new_graphics_manager(&ans.ImageFilePolicy)
 	ans.grman = ans.main_grman
 	ans.main_tabstops, ans.alt_tabstops = make([]bool, columns), make([]bool, columns)
 	ans.tabstops = ans.main_tabstops

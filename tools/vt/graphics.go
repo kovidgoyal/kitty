@@ -130,10 +130,12 @@ type graphics_manager struct {
 	clock uint64
 	// Whether the command being handled changed something shown on the screen, matches the is_dirty argument in C
 	is_dirty bool
+	// The policy for reading files, owned by the Screen
+	policy *ImageFilePolicy
 }
 
-func new_graphics_manager() *graphics_manager {
-	return &graphics_manager{storage_limit: default_storage_limit, cache: make(map[image_and_frame][]byte)}
+func new_graphics_manager(policy *ImageFilePolicy) *graphics_manager {
+	return &graphics_manager{storage_limit: default_storage_limit, cache: make(map[image_and_frame][]byte), policy: policy}
 }
 
 // The images the manager has

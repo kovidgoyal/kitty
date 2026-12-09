@@ -9,8 +9,7 @@ import (
 )
 
 // Loading the data of images and frames, matches the code of graphics.c in the sections
-// Decode formats and Loading image data. Transmitting data in files or shared memory is not supported, as the
-// C code needs the policy of the application for it. PNG images are in graphics_png.go.
+// Decode formats and Loading image data. Files and shared memory are in graphics_file.go and PNG images in graphics_png.go.
 
 // The error that all failures to read an image file are reported with, matches IMAGE_FILE_ERROR_CODE and IMAGE_FILE_ERROR_MSG
 const (
@@ -159,11 +158,11 @@ func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCo
 		if len(payload) > 2048 {
 			return self.abort_load("EINVAL", "Filename too long")
 		}
-		// Reading files is not supported, so every file is reported as failing to read, as C does for all failures
-		self.fail(image_file_error_code, "%s", image_file_error_msg)
-		ld.loading_completed_successfully = false
-		self.free_load_data()
-		return nil
+		if !self.load_image_data_from_file_payload(g, transmission_type, data_fmt, payload) {
+			// the error response has already been set
+			self.free_load_data()
+			return nil
+		}
 	default:
 		return self.abort_load("EINVAL", "Unknown transmission type: %c", g.Transmission_type)
 	}
