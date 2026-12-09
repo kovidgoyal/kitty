@@ -9,8 +9,8 @@ import (
 )
 
 // Loading the data of images and frames, matches the code of graphics.c in the sections
-// Decode formats and Loading image data. Transmitting data in files or shared memory and PNG images are not
-// supported, as the C code needs the policy of the application for the first, and libpng and lcms2 for the second.
+// Decode formats and Loading image data. Transmitting data in files or shared memory is not supported, as the
+// C code needs the policy of the application for it. PNG images are in graphics_png.go.
 
 // The error that all failures to read an image file are reported with, matches IMAGE_FILE_ERROR_CODE and IMAGE_FILE_ERROR_MSG
 const (
@@ -100,7 +100,15 @@ func (self *graphics_manager) initialize_load_data(g *GraphicsCommand, img *grap
 	ld.height = g.Data_height
 	switch data_fmt {
 	case graphics_format_png:
-		return self.abort_load("EINVAL", "PNG images are not supported")
+		if g.Data_sz > max_graphics_data_size {
+			return self.abort_load("EINVAL", "PNG data size too large")
+		}
+		ld.is_4byte_aligned = true
+		ld.is_opaque = false
+		ld.data_sz = uint64(g.Data_sz)
+		if ld.data_sz == 0 {
+			ld.data_sz = 1024 * 100
+		}
 	case graphics_format_rgb, graphics_format_rgba:
 		ld.data_sz = uint64(g.Data_width) * uint64(g.Data_height) * uint64(data_fmt/8)
 		if ld.data_sz == 0 {
@@ -137,7 +145,10 @@ func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCo
 	case 'd': // direct
 		if ld.buf_capacity-uint64(len(ld.buf)) < uint64(len(payload)) {
 			// PNG data can be of any size up to the limit, but the other formats have a known size
-			return self.abort_load("EFBIG", "Too much data")
+			if uint64(len(ld.buf))+uint64(len(payload)) > max_graphics_data_size || data_fmt != graphics_format_png {
+				return self.abort_load("EFBIG", "Too much data")
+			}
+			ld.buf_capacity = max(min(2*ld.buf_capacity, max_graphics_data_size), uint64(len(ld.buf))+uint64(len(payload)))
 		}
 		ld.buf = append(ld.buf, payload...)
 		if g.More == 0 {
@@ -181,6 +192,10 @@ func (self *graphics_manager) process_image_data(img *graphics_image, g *Graphic
 		case 0:
 		default:
 			return self.abort_load("EINVAL", "Unknown image compression: %c", g.Compressed)
+		}
+		if data_fmt == graphics_format_png && !self.inflate_png() {
+			ld.loading_completed_successfully = false
+			return nil
 		}
 		ld.data = ld.buf
 		if uint64(len(ld.buf)) < ld.data_sz {
