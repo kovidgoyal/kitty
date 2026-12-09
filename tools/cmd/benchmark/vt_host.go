@@ -3,6 +3,7 @@
 package benchmark
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,8 +35,17 @@ type HostOptions struct {
 
 var host_opts HostOptions
 
-// The same cell size as benchmark.py
-const host_cell_width, host_cell_height = 10, 20
+const (
+	// The same cell size as benchmark.py
+	host_cell_width, host_cell_height = 10, 20
+	// Both pixel dimensions must fit in the winsize of the pty.
+	max_host_columns, max_host_lines = math.MaxUint16 / host_cell_width, math.MaxUint16 / host_cell_height
+)
+
+func (opts *HostOptions) resolve_screen_size(terminal_size unix.Winsize) {
+	opts.Columns = cmp.Or(opts.Columns, min(max_host_columns, int(terminal_size.Col)), 80)
+	opts.Lines = cmp.Or(opts.Lines, min(max_host_lines, int(terminal_size.Row)), 25)
+}
 
 // Writes the replies of the terminal to the master of the pty. The handlers ignore errors writing replies, so the
 // first one is recorded here, to report after the benchmark.
@@ -248,21 +258,18 @@ func host_entry_point(root *cli.Command) {
 			if host_opts.Scrollback < 0 {
 				return 1, fmt.Errorf("The scrollback must not be negative, not: %d", host_opts.Scrollback)
 			}
-			// The size in pixels of the screen has to fit in the winsize of the pty
-			const max_columns, max_lines = math.MaxUint16 / host_cell_width, math.MaxUint16 / host_cell_height
-			if host_opts.Columns < 0 || host_opts.Columns > max_columns {
-				return 1, fmt.Errorf("The number of columns must be between 0 and %d, not: %d", max_columns, host_opts.Columns)
+			if host_opts.Columns < 0 || host_opts.Columns > max_host_columns {
+				return 1, fmt.Errorf("The number of columns must be between 0 and %d, not: %d", max_host_columns, host_opts.Columns)
 			}
-			if host_opts.Lines < 0 || host_opts.Lines > max_lines {
-				return 1, fmt.Errorf("The number of lines must be between 0 and %d, not: %d", max_lines, host_opts.Lines)
+			if host_opts.Lines < 0 || host_opts.Lines > max_host_lines {
+				return 1, fmt.Errorf("The number of lines must be between 0 and %d, not: %d", max_host_lines, host_opts.Lines)
 			}
 			if host_opts.Columns == 0 || host_opts.Lines == 0 {
-				host_opts.Columns, host_opts.Lines = 80, 25
-				if tty.IsTerminal(os.Stdout.Fd()) {
-					if sz, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ); err == nil && sz.Col > 0 && sz.Row > 0 {
-						host_opts.Columns, host_opts.Lines = min(max_columns, int(sz.Col)), min(max_lines, int(sz.Row))
-					}
+				var size unix.Winsize
+				if sz, err := tty.GetSize(int(os.Stdout.Fd())); err == nil {
+					size = *sz
 				}
+				host_opts.resolve_screen_size(size)
 			}
 			if err = run_host(args); err != nil {
 				ret = 1
