@@ -300,15 +300,17 @@ def carve_docks(area: Region, docks: Iterable[WindowGroup], cell_width: int, cel
     return region(left, top, right - left, bottom - top), placements
 
 
-def float_region(area: Region, group: WindowGroup, cell_width: int, cell_height: int) -> Region:
+def float_region(area: Region, group: WindowGroup, cell_width: int, cell_height: int, spec: FloatSpec | None = None) -> Region:
     """
     The region, including decorations, occupied by a floating group within
     area. Sizes in cells are for the content, with the decorations, including
     any title bar, added.
     Percentages include the decorations. The region is shrunk to fit area,
     keeping at least one cell, and moved so that it lies inside area, if possible.
+    If spec is specified it is used instead of the spec of group.
     """
-    spec = group.floating
+    if spec is None:
+        spec = group.floating
     if spec is None or area.width < 1 or area.height < 1:
         return region(area.left, area.top, 0, 0)
     xdec = group.decoration('left') + group.decoration('right')
@@ -817,20 +819,56 @@ class Layout:
 
     def layout_floats(self, all_windows: WindowList) -> None:
         "Place the floating groups, the OS window floats over the whole central area, the tab floats over the area inside the OS window docks"
-        for f in all_windows.hosted_os_window_floats():
-            self.layout_floating_group(f, self.os_window_dock_area)
+        for f in (os_window_floats := all_windows.hosted_os_window_floats()):
+            self.layout_floating_group(f, self.os_window_dock_area, os_window_floats)
         for f in all_windows.tab_floats:
-            self.layout_floating_group(f, self.tab_dock_area)
+            self.layout_floating_group(f, self.tab_dock_area, all_windows.tab_floats)
         for group in all_windows.groups:
             if group.floats and (geom := group.allocated_geometry) is not None:
                 area = outer_region_of(geom)
                 for f in group.floats:
-                    self.layout_floating_group(f, area)
+                    self.layout_floating_group(f, area, group.floats)
 
-    def layout_floating_group(self, group: WindowGroup, area: Region) -> None:
+    def cascade_float(self, group: WindowGroup, area: Region, container: Sequence[WindowGroup]) -> None:
+        """
+        Move a floating group that uses the cascade setting, and is placed exactly
+        over another shown float in its container, by the fewest cascade steps
+        that place it somewhere free, by changing the offset in its spec. If
+        there is no room left in area to move it, it is left where it is.
+        """
+        if (spec := group.floating) is None or spec.cascade == (0, 0):
+            return
+        cw, ch = lgd.cell_width, lgd.cell_height
+
+        def key(r: Region) -> tuple[int, int, int, int]:
+            return r.left, r.top, r.width, r.height
+
+        # Floats still waiting to be cascaded make way for this one, so that
+        # floats added before a layout are cascaded in order
+        occupied = {
+            key(float_region(area, f, cw, ch))
+            for f in container
+            if f is not group and f.floating is not None and not f.floating.hidden and not f.cascade_pending
+        }
+        if (prev := key(float_region(area, group, cw, ch))) not in occupied:
+            return
+        # Every step moves the group, so one of the first len(occupied) steps is free
+        for steps in range(1, len(occupied) + 1):
+            candidate = spec.cascaded(steps)
+            if (r := key(float_region(area, group, cw, ch, candidate))) == prev:
+                return  # kept in place by the edges of area
+            if r not in occupied:
+                group.floating = candidate
+                return
+            prev = r
+
+    def layout_floating_group(self, group: WindowGroup, area: Region, container: Sequence[WindowGroup]) -> None:
         if group.floating is None:
             return
         group.float_area = area
+        if group.cascade_pending and not group.floating.hidden:
+            group.cascade_pending = False
+            self.cascade_float(group, area, container)
         r = float_region(area, group, lgd.cell_width, lgd.cell_height)
         xdecoration_pairs = ((group.decoration('left'), group.decoration('right')),)
         ydecoration_pairs = ((group.decoration('top'), group.decoration('bottom')),)

@@ -1093,7 +1093,7 @@ class Tab:  # {{{
             new_spec = spec._replace(height=max(1, min(height + increment, limit)), height_is_percent=False)
         if (new_spec.width, new_spec.height) == (width, height) and not spec.width_is_percent and not spec.height_is_percent:
             return 'Could not resize'
-        group.floating = new_spec
+        group.floating, group.cascade_pending = new_spec, True
         self.relayout()
         return None
 
@@ -1893,6 +1893,8 @@ class Tab:  # {{{
         if (group := self.windows.float_for_window_id(window.id)) is None or (current := group.floating) is None or spec == current:
             return False
         group.floating = spec._replace(hidden=current.hidden, modal=current.modal)
+        if spec.placement != current.placement:
+            group.cascade_pending = True
         if not spec.focusable and self.windows.active_float is group:
             # A window that can no longer be focused gives the focus back
             self.windows.make_previous_group_active()

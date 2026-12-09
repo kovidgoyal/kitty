@@ -338,6 +338,20 @@ The available settings are:
     they are created and are not saved in :ref:`sessions <sessions>`.
     Defaults to :code:`no`.
 
+:code:`cascade`
+    Move the window when it would be placed exactly over another shown
+    floating window that floats over the same window, tab or OS window, so that
+    it does not hide it. Either :code:`yes`, to move it by steps of two cells
+    across and one cell down, or the size of the step, in cells, of the form
+    :code:`X,Y`, for example: :code:`3,1.5`. The steps can be fractional.
+    Positive values move the window right and down, negative values left and
+    up, except that windows anchored at the right or bottom move away from that
+    edge, so that positive values move them left or up. The window is moved by
+    as few steps as are needed for it to not be exactly over another window,
+    when it is created or shown, or its size or placement is changed, other
+    than by moving it, and the steps are added to its :code:`offset`. If there
+    is no room left to move it, it is not moved. Defaults to :code:`no`.
+
 
 --keep-focus --dont-take-focus
 type=bool-set

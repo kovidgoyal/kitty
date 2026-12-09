@@ -87,6 +87,10 @@ class WindowGroup:
         # group while it is being moved with the mouse, so that it follows the
         # pointer smoothly rather than jumping a cell at a time, see Tab.move_float_by_pixels()
         self.float_drag_offset: tuple[int, int] = (0, 0)
+        # Set when a floating group that uses the cascade setting is to be moved
+        # by the next layout, if it is placed exactly over another float, see
+        # Layout.cascade_float()
+        self.cascade_pending = False
         # The geometry the layout allocated to this group, includes the area of its docks
         self.allocated_geometry: WindowGeometry | None = None
 
@@ -634,6 +638,7 @@ class WindowList:
             if group.id == self._active_attached_id:
                 self.make_previous_group_active()
         else:
+            group.cascade_pending = True
             self.raise_float(group)
             self._set_active_group(group)
         return True
@@ -983,6 +988,7 @@ class WindowList:
                 target_group = WindowGroup(floating=floating, float_scope='tab')
                 self.tab_floats.append(target_group)
             make_active = make_active and floating.focusable
+            target_group.cascade_pending = True
         if target_group is None and next_to is not None:
             q = self.id_map[next_to] if isinstance(next_to, int) else next_to
             pos = -1

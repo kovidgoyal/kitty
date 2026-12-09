@@ -246,6 +246,10 @@ class FloatSpec(NamedTuple):
     # A modal floating window keeps the focus and gets all the input to its OS
     # window, while its tab is active, until it is closed, see Window.is_modal_popup
     modal: bool = False
+    # The step, in cells, by which a floating window that would otherwise be
+    # placed exactly over another one is moved, (0, 0) to not move it, see
+    # Layout.cascade_float()
+    cascade: tuple[float, float] = (0, 0)
 
     @property
     def size_as_string(self) -> str:
@@ -257,6 +261,24 @@ class FloatSpec(NamedTuple):
     @property
     def offset_as_string(self) -> str:
         return f'{number_as_string(self.x_offset)},{number_as_string(self.y_offset)}'
+
+    @property
+    def cascade_as_string(self) -> str:
+        return f'{number_as_string(self.cascade[0])},{number_as_string(self.cascade[1])}'
+
+    @property
+    def placement(self) -> tuple[FloatAnchor, float, bool, float, bool, float, float, bool, tuple[float, float]]:
+        "The settings that determine the size and position of a floating window"
+        return self.anchor, self.width, self.width_is_percent, self.height, self.height_is_percent, self.x_offset, self.y_offset, self.title_bar, self.cascade
+
+    def cascaded(self, steps: int) -> 'FloatSpec':
+        """
+        This spec with its offset moved by the specified number of cascade
+        steps. Windows anchored at the right or bottom step away from that edge.
+        """
+        dx = self.cascade[0] * (-1 if 'right' in self.anchor else 1)
+        dy = self.cascade[1] * (-1 if self.anchor.startswith('bottom') else 1)
+        return self._replace(x_offset=float_offset(self.x_offset + steps * dx), y_offset=float_offset(self.y_offset + steps * dy))
 
     @property
     def as_spec_string(self) -> str:
@@ -295,6 +317,8 @@ class FloatSpec(NamedTuple):
             ans.append(f'shadow-offset={self.shadow_offset[0]},{self.shadow_offset[1]}')
         if self.modal != d.modal:
             ans.append(f'modal={"yes" if self.modal else "no"}')
+        if self.cascade != d.cascade:
+            ans.append(f'cascade={self.cascade_as_string}')
         return ' '.join(ans)
 
     def as_launch_args(self, scope: FloatScope) -> list[str]:
@@ -322,6 +346,7 @@ class FloatSpec(NamedTuple):
             'shadow_opacity': self.shadow_opacity,
             'shadow_offset': f'{self.shadow_offset[0]},{self.shadow_offset[1]}',
             'modal': self.modal,
+            'cascade': self.cascade_as_string,
             'spec': self.as_spec_string,
         }
 
@@ -350,6 +375,25 @@ def parse_float_size(size: str) -> tuple[float, bool, float, bool]:
         return cells, False
 
     return component(parts[0]) + component(parts[1])
+
+
+def parse_float_cascade(val: str) -> tuple[float, float]:
+    "Parse the cascade setting of launch --float-spec: X,Y in cells, or yes for 2,1 and no for 0,0"
+    match val.lower():
+        case 'y' | 'yes' | 'true':
+            return 2, 1
+        case 'n' | 'no' | 'false':
+            return 0, 0
+    parts = val.split(',')
+    if len(parts) != 2:
+        raise ValueError(f'{val!r} is not a valid float cascade, must be yes, no or of the form X,Y, for example: 2,1')
+    try:
+        x, y = float(parts[0]), float(parts[1])
+    except ValueError:
+        raise ValueError(f'{val!r} is not a valid float cascade, the steps must be numbers of cells') from None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise ValueError(f'{val!r} is not a valid float cascade, the steps must be finite numbers of cells')
+    return float_offset(x), float_offset(y)
 
 
 def parse_float_spec(*settings: str, base: FloatSpec = FloatSpec()) -> FloatSpec:
@@ -433,10 +477,12 @@ def parse_float_spec(*settings: str, base: FloatSpec = FloatSpec()) -> FloatSpec
                 except (ValueError, IndexError):
                     raise ValueError(f'{val!r} is not a valid shadow offset, must be of the form X,Y, a number of pixels for each') from None
                 ans = ans._replace(shadow_offset=(dx, dy))
+            case 'cascade':
+                ans = ans._replace(cascade=parse_float_cascade(val))
             case _:
                 raise ValueError(
                     f'{key!r} is not a valid float setting, must be one of: size, anchor, offset, opacity, focusable, title-bar, hidden,'
-                    ' border-style, border-width, border-radius, border-color, border-active-color, shadow, shadow-color, shadow-offset, modal'
+                    ' border-style, border-width, border-radius, border-color, border-active-color, shadow, shadow-color, shadow-offset, modal, cascade'
                 )
     if ans.modal and not ans.focusable:
         raise ValueError('A modal floating window must be focusable, as it keeps the focus until it is closed')

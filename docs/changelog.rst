@@ -135,8 +135,9 @@ Detailed list of changes
   with :code:`launch --type=float-window`, :code:`--type=float-tab` and
   :code:`--type=float-os-window`. Floating windows can be moved and resized
   with the mouse, the keyboard and :ref:`kitten @ set-float-spec
-  <at-set-float-spec>`, shown and hidden as scratch pads, and have their own
-  borders and drop shadows, see :ref:`floats`. Docked windows are now placed
+  <at-set-float-spec>`, shown and hidden as scratch pads, cascaded so that they
+  do not hide each other, and have their own borders and drop shadows, see
+  :ref:`floats`. Docked windows are now placed
   with :option:`launch --dock-spec`, the :code:`--dock-edge`,
   :code:`--dock-size` and :code:`--dock-skip-focus` options are deprecated
 

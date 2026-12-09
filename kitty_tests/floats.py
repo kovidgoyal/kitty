@@ -121,6 +121,11 @@ class TestFloats(BaseTest):
             'shadow-offset=1,2,3',
             'shadow-offset=1.5,2',
             'modal=maybe',
+            'cascade=maybe',
+            'cascade=2',
+            'cascade=1,2,3',
+            'cascade=a,1',
+            'cascade=1,nan',
             # A modal window keeps the focus, so it must be able to take it
             'modal=yes focusable=no',
             'focusable=no modal=yes',
@@ -166,6 +171,7 @@ class TestFloats(BaseTest):
                 'shadow_opacity': 0.4,
                 'shadow_offset': '0,0',
                 'modal': False,
+                'cascade': '0,0',
                 'spec': 'size=40x50% anchor=bottom offset=-3,2 opacity=0.75 focusable=no title-bar=yes',
             },
         )
@@ -186,6 +192,104 @@ class TestFloats(BaseTest):
         self.assertFalse(parse_float_spec('modal=yes', 'modal=no focusable=no').modal)
         opts = parse_launch_args(['--float-spec', 'size=10x5', '--float-spec', 'anchor=top'])[0]
         self.ae(parse_float_spec(*opts.float_spec), parse_float_spec('size=10x5 anchor=top'))
+
+    def test_cascade_parsing(self):
+        self.ae(FloatSpec().cascade, (0, 0))
+        for val in ('yes', 'Y', 'true'):
+            self.ae(parse_float_spec(f'cascade={val}').cascade, (2, 1))
+        self.ae(parse_float_spec('cascade=yes', 'cascade=no').cascade, (0, 0))
+        spec = parse_float_spec('cascade=1.5,-0.25')
+        self.ae(spec.cascade, (1.5, -0.25))
+        self.ae(spec.as_spec_string, 'cascade=1.5,-0.25')
+        self.ae(spec.as_dict()['cascade'], '1.5,-0.25')
+        self.ae(parse_float_spec(*parse_launch_args(spec.as_launch_args('tab'))[0].float_spec), spec)
+        self.ae(parse_float_spec('cascade=y').as_spec_string, 'cascade=2,1')
+
+    def test_cascade(self):
+        tab, q, windows = self.make_float_tab()
+        w, h = 10 * CELL_WIDTH + 2 * DECORATION, 5 * CELL_HEIGHT + 2 * DECORATION
+        cx, cy = (1000 - w) // 2, (600 - h) // 2
+
+        def add(win_id, spec='size=10x5 cascade=yes'):
+            f = self.add_tab_float(tab, win_id, spec)
+            return f, windows.group_for_window(f)
+
+        def pos(f):
+            return region_of(f)[:2]
+
+        def step(n, x=2, y=1):
+            return cx + n * x * CELL_WIDTH, cy + n * y * CELL_HEIGHT
+
+        (a, ag), (b, bg), (c, cg) = add(10), add(11), add(12)
+        self.ae([pos(x) for x in (a, b, c)], [step(0), step(1), step(2)])
+        # The steps are part of the offset, so they are kept in sessions and seen by kitten @ ls
+        self.ae([g.floating.offset_as_string for g in (ag, bg, cg)], ['0,0', '2,1', '4,2'])
+        self.ae(bg.floating.as_spec_string, 'size=10x5 offset=2,1 cascade=2,1')
+        # Floats that are placed elsewhere are not moved
+        o, og = add(20, 'size=11x5 cascade=yes')
+        self.ae(og.floating.as_spec_string, 'size=11x5 cascade=2,1')
+        # Closing a float frees its place for the next one and the others stay put
+        windows.remove_window(b)
+        tab.relayout()
+        self.ae(pos(c), step(2))
+        d, dg = add(13, 'size=10x5 cascade=1.5,0.5')
+        self.ae(pos(d), (cx + 15, cy + 10))
+        b, bg = add(11)
+        self.ae(pos(b), step(1))
+        # Floats that do not cascade are avoided, but are not moved themselves
+        tab.set_float_hidden(a, True)
+        plain, pg = add(14, 'size=10x5')
+        self.ae(pos(plain), step(0))
+        # Showing a float moves it, if it is over another one
+        tab.set_float_hidden(a, False)
+        self.ae(pos(a), step(3))
+        # Moving a float does not cascade it
+        self.assertTrue(tab.set_float_box(cg, *tab.float_box(ag)))
+        self.ae(pos(c), pos(a))
+        # Changing its placement or size cascades it, other changes do not
+        self.assertTrue(tab.set_float_spec(c, cg.floating._replace(opacity=0.5)))
+        self.ae(pos(c), pos(a))
+        self.assertTrue(tab.set_float_spec(c, parse_float_spec('size=10x5 cascade=yes')))
+        self.ae(pos(c), step(2))
+        self.ae(tab.resize_float(og, -1, True), None)
+        self.ae(pos(o), step(4))
+
+    def test_cascade_limits(self):
+        tab, q, windows = self.make_float_tab()
+        w, h = 10 * CELL_WIDTH + 2 * DECORATION, 5 * CELL_HEIGHT + 2 * DECORATION
+
+        def positions(spec, n=3):
+            for g in tuple(windows.tab_floats):
+                for x in tuple(g):
+                    windows.remove_window(x)
+            return [region_of(self.add_tab_float(tab, 10 + i, spec))[:2] for i in range(n)]
+
+        # Floats anchored at the right or bottom move away from that edge
+        self.ae(positions('size=10x5 anchor=bottom-right cascade=yes', 2), [(1000 - w, 600 - h), (1000 - w - 2 * CELL_WIDTH, 600 - h - CELL_HEIGHT)])
+        self.ae(positions('size=10x5 anchor=top-right cascade=yes', 2), [(1000 - w, 0), (1000 - w - 2 * CELL_WIDTH, CELL_HEIGHT)])
+        # Floats that are kept inside the area along one axis still move along the other
+        self.ae(positions('size=100%x5 cascade=yes'), [(0, (600 - h) // 2 + i * CELL_HEIGHT) for i in range(3)])
+        self.ae(positions('size=10x5 anchor=top-left offset=-3,0 cascade=yes'), [(0, 0), (0, CELL_HEIGHT), (CELL_WIDTH, 2 * CELL_HEIGHT)])
+        # With no room to move, floats are not moved
+        self.ae(positions('size=10x5 anchor=top-left cascade=-2,-1', 2), [(0, 0), (0, 0)])
+        self.ae(positions('size=100%x100% cascade=yes', 2), [(0, 0), (0, 0)])
+        # The last step is cut short by the edge of the area, after that there is
+        # no room and the float is not moved
+        rows = (600 - h) // CELL_HEIGHT
+        self.ae(positions('size=10x5 anchor=top-left cascade=0,1', rows + 3)[-3:], [(0, rows * CELL_HEIGHT), (0, 600 - h), (0, 0)])
+
+    def test_cascade_in_window_floats(self):
+        tab, q, windows = self.make_float_tab(2)
+        owner = windows.groups[0]
+        spec = parse_float_spec('size=5x2 cascade=yes')
+        fs = [CountingWindow(10 + i) for i in range(3)]
+        for f in fs[:2]:
+            q.add_window(windows, f, floating=spec, dock_owner=owner)
+        # Floats over different things do not move each other, floats added
+        # together are moved in the order they were added
+        q.add_window(windows, fs[2], floating=spec)
+        q(windows)
+        self.ae([windows.group_for_window(f).floating.offset_as_string for f in fs], ['0,0', '2,1', '0,0'])
 
     def test_float_region(self):
         def region(size='50%x50%', anchor='center', offset='0,0', area=VIEWPORT):
