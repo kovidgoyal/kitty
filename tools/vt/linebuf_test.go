@@ -121,4 +121,12 @@ func TestLineBufUsedCells(t *testing.T) {
 			t.Fatalf("history line %d: %q", i, got)
 		}
 	}
+	// erasing with the default style leaves no cells used, with another style the blank cells have it
+	p.Parse([]byte("\x1b[2J"))
+	check(2, 0)
+	p.Parse([]byte("\x1b[41m\x1b[2J"))
+	check(2, 10)
+	if c := s.linebuf.Line(2).Cells[9]; c.W2.Style_idx() == 0 {
+		t.Fatalf("erased cell does not have the style of the cursor: %v", c)
+	}
 }

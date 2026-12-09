@@ -156,6 +156,15 @@ func (self *LineBuf) DirtyLines() []uint {
 func (self *LineBuf) ClearLines(cursor *Cursor, start, end uint) {
 	var blank Cell
 	blank.W2.Set_style_idx(cursor.style_idx_in(self.text_cache.Styles))
+	if blank == (Cell{}) {
+		// the usual case of the default style, for which only the cells that are not blank already need clearing,
+		// and the lines stay cheap to scroll
+		for i := start; i < end; i++ {
+			self.clear_cells_of_line(i)
+			self.clear_attrs_and_dirty(i)
+		}
+		return
+	}
 	first := self.cells_for_line(start)
 	for i := range first {
 		first[i] = blank
