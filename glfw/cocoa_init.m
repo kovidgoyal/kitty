@@ -356,7 +356,7 @@ static NSDate *application_finished_launching_at = nil;
 
     CGDisplayRegisterReconfigurationCallback(display_reconfigured, NULL);
     _glfwCocoaPostEmptyEvent();
-    application_finished_launching_at = [NSDate date];
+    application_finished_launching_at = [[NSDate date] retain];
 }
 
 GLFWAPI GLFWColorScheme

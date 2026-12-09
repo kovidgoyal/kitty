@@ -2473,8 +2473,8 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
             [pboard declareTypes:@[ @"NSStringPboardType" ] owner:self];
             ans = [pboard setString:@(text) forType:@"NSStringPboardType"];
         }
-        free(text);
     }
+    free(text);
     return ans;
 }
 
