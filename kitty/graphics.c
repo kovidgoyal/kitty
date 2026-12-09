@@ -3301,6 +3301,11 @@ image_as_dict(GraphicsManager *self, Image *img) {
         frames,
         U(indexed_px_sz));
     free(cfd.buf);
+    if (ans) {
+        PyObject *root_frame_id = PyLong_FromUnsignedLong(img->root_frame.id);
+        if (!root_frame_id || PyDict_SetItemString(ans, "root_frame_id", root_frame_id) != 0) Py_CLEAR(ans);
+        Py_XDECREF(root_frame_id);
+    }
     return ans;
 #undef B
 #undef U
