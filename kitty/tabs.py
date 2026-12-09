@@ -779,8 +779,10 @@ class Tab:  # {{{
             # the blank areas around them need to be recalculated
             self.relayout()
         else:
-            self.relayout_borders()
+            # The borders depend on which windows are visible, a floating
+            # window is drawn only if the top window in its group is visible
             self.current_layout.update_visibility(self.windows)
+            self.relayout_borders()
 
     def mark_tab_bar_dirty(self) -> None:
         tm = self.tab_manager_ref()

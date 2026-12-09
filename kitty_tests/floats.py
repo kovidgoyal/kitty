@@ -1943,6 +1943,27 @@ class TestFloats(BaseTest):
         self.assertFalse(covered([a]))
         self.assertTrue(covered([b]))
 
+    def test_float_border_when_overlay_behind_is_raised(self):
+        # Kittens that report when they are ready, such as hints, start as an
+        # overlay behind the window and are raised when ready. The borders must be
+        # computed after the raised overlay is visible, as a floating window is
+        # only drawn when the top window in its group is visible.
+        tab, q, windows = self.make_float_tab()
+        f = self.add_tab_float(tab, 10)
+        fg = windows.group_for_window(f)
+        overlay = CountingWindow(11)
+        q.add_window(windows, overlay, overlay_for=f.id, put_overlay_behind=True)
+        q(windows)
+        self.assertIs(fg.windows[-1], f)
+        float_visible_when_borders_computed = []
+        tab.relayout_borders = lambda: float_visible_when_borders_computed.append(fg.is_visible_in_layout)
+        tab.mark_tab_bar_dirty = Mock()
+        tab.active_window_changed = RealTab.active_window_changed.__get__(tab)
+        windows.tabref = lambda: tab
+        windows.move_window_to_top_of_group(overlay)
+        self.assertTrue(overlay.is_visible_in_layout)
+        self.ae(float_visible_when_borders_computed, [True])
+
     def test_toggle_float_focus_restores_previous_window(self):
         tab, q, windows = self.make_float_tab(2)
         owner, other = windows.groups
