@@ -501,7 +501,7 @@ typedef struct CursorTrail {
     bool prev_edge_valid;            // true once cursor_edge_* has been set at least once
     bool window_changed;             // set when the most recent cursor move was into a different window
     id_type window_id;               // the window whose cursor the trail last followed
-    monotonic_t command_finished_at; // command_state.finished_at of the window the cursor last moved in, when it moved
+    monotonic_t command_finished_at; // command_state.finished_at observed at the last cursor move or window change
     monotonic_t updated_at;
     monotonic_t cursor_changed_at; // time of most recent cursor position change (for custom shaders)
     float opacity;

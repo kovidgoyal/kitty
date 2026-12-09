@@ -477,6 +477,9 @@ Detailed list of changes
 - Cursor trail: Animate the trail when the cursor moves to a different window
   after kitty has been idle, instead of jumping straight to the new cursor
 
+- Cursor trail: Respect :opt:`cursor_trail_start_threshold` after switching
+  between tabs whose cursors are at the same position
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

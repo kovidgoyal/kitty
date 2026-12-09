@@ -53,14 +53,16 @@ update_cursor_trail_target(CursorTrail *ct, Window *w, ndc_coords g) {
         if (EDGE(x, 0) != left || EDGE(x, 1) != right || EDGE(y, 0) != top || EDGE(y, 1) != bottom) {
             ct->target_updated = true;
             ct->window_changed = ct->window_id && ct->window_id != w->id;
-            ct->window_id = w->id;
             if (ct->prev_edge_valid) {
                 ct->prev_cursor_edge_x[0] = EDGE(x, 0);
                 ct->prev_cursor_edge_x[1] = EDGE(x, 1);
                 ct->prev_cursor_edge_y[0] = EDGE(y, 0);
                 ct->prev_cursor_edge_y[1] = EDGE(y, 1);
             }
+        } else if (ct->window_id != w->id) {
+            ct->command_finished_at = WD.screen->command_state.finished_at;
         }
+        ct->window_id = w->id;
         ct->prev_edge_valid = true;
         EDGE(x, 0) = left;
         EDGE(x, 1) = right;

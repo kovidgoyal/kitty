@@ -2912,9 +2912,40 @@ is_render_in_progress(PyObject *self UNUSED, PyObject *args UNUSED) {
     Py_RETURN_FALSE;
 }
 
+static PyObject *
+simulate_cursor_trail_tab_switch(PyObject *self UNUSED, PyObject *args) {
+    Screen *before, *after;
+    unsigned int column;
+    if (!PyArg_ParseTuple(args, "O!O!I", &Screen_Type, &before, &Screen_Type, &after, &column)) return NULL;
+    OSWindow os_window = {.viewport_width = 800, .viewport_height = 600, .is_focused = true};
+    Window old_window = {.id = 1, .render_data = {.screen = before}};
+    Window new_window = {.id = 2, .render_data = {.screen = after}};
+    CursorTrail trail = {0};
+    monotonic_t now = monotonic() + s_to_monotonic_t(1);
+    collect_cursor_info(&before->cursor_render_info, &old_window, now, &os_window);
+    update_cursor_trail(&trail, &old_window, now, &os_window);
+
+    now += s_to_monotonic_t(1);
+    // A tab switch carries the old trail into the new tab and forces a render.
+    trail.needs_render = true;
+    collect_cursor_info(&after->cursor_render_info, &new_window, now, &os_window);
+    update_cursor_trail(&trail, &new_window, now, &os_window);
+    const bool moved_on_switch = trail.target_updated;
+
+    now += s_to_monotonic_t(1);
+    update_cursor_trail(&trail, &new_window, now, &os_window);
+    after->parsing_at = now;
+    screen_cursor_position(after, after->cursor->y + 1, column);
+    now += ms_to_monotonic_t(16);
+    collect_cursor_info(&after->cursor_render_info, &new_window, now, &os_window);
+    update_cursor_trail(&trail, &new_window, now, &os_window);
+    return PyTuple_Pack(3, moved_on_switch ? Py_True : Py_False, trail.target_updated ? Py_True : Py_False, trail.needs_render ? Py_True : Py_False);
+}
+
 static PyMethodDef module_methods[] = {
     METHODB(safe_pipe, METH_VARARGS),
     METHODB(is_render_in_progress, METH_NOARGS),
+    METHODB(simulate_cursor_trail_tab_switch, METH_VARARGS),
     {"add_timer", (PyCFunction)add_python_timer, METH_VARARGS, ""},
     {"remove_timer", (PyCFunction)remove_python_timer, METH_VARARGS, ""},
     METHODB(monitor_pid, METH_VARARGS),

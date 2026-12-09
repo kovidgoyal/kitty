@@ -625,6 +625,30 @@ class TestScreen(BaseTest):
                 self.assertTrue(s.pause_rendering(False))
                 self.ae(lines(s), ['XXXX', '', ''], msg)
 
+    def test_cursor_trail_after_switching_tabs(self):
+        from kitty.fast_data_types import simulate_cursor_trail_tab_switch
+        from kitty.options.utils import cursor_blink_interval, cursor_trail_start_threshold
+
+        command_start = b'\x1b]133;C\x1b\\'
+        command_end = b'\x1b]133;D;0\x1b\\'
+        for new_col, move_col, threshold, shell_marks, switch_moves, cursor_moves in (
+            (6, 7, '2', b'', False, False),
+            (7, 8, '2', b'', True, False),
+            (6, 9, '2 prompt', command_start, False, False),
+            (6, 9, '2 prompt', command_start + command_end, False, True),
+        ):
+            with self.subTest(new_col=new_col, move_col=move_col, threshold=threshold, shell_marks=shell_marks):
+                opts = {
+                    'cursor_trail': 1,
+                    'cursor_blink_interval': cursor_blink_interval('0'),
+                    'cursor_trail_start_threshold': cursor_trail_start_threshold(threshold),
+                }
+                before = self.create_screen(cols=20, lines=10, options=opts)
+                after = self.create_screen(cols=20, lines=10, options=opts)
+                parse_bytes(before, b'\x1b[6;6H')
+                parse_bytes(after, shell_marks + f'\x1b[6;{new_col}H'.encode())
+                self.ae(simulate_cursor_trail_tab_switch(before, after, move_col), (switch_moves, cursor_moves, cursor_moves))
+
     def test_selection_uses_rendered_scroll_state(self):
         # A selection rendered during a pause must match the frozen frame even
         # though output has moved the live view
