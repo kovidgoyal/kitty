@@ -65,22 +65,31 @@ def compensatory_padding_away_from_title_bar(geom: WindowGeometry, title_bar_at_
     return geom._replace(top=geom.top + d, bottom=geom.bottom + d, spaces=spaces, compensatory=compensatory)
 
 
-def visual_select_char_rect(geometry: WindowGeometry, has_title: bool, cell_width: int, cell_height: int) -> tuple[int, int, int, int] | None:
+def visual_select_char_rect(geometry: WindowGeometry, cell_width: int, cell_height: int) -> tuple[int, int, int, int] | None:
     """
-    The area, as (left, top, right, bottom), in which the character that
-    identifies a window when selecting windows visually is drawn, see
-    draw_window_number() in shaders.c. The character is assumed to be as wide as
-    it is tall, which it is not wider than. None if no character is drawn.
+    An area, as (left, top, right, bottom), that contains the character that
+    identifies a window, whose screen is drawn in geometry, when selecting
+    windows visually, see draw_window_number() in shaders.c. The area is a little
+    larger than the character, as the exact size of the title bar drawn above it
+    and the width of the character depend on the font. None if no character is drawn.
     """
     width, height = geometry.right - geometry.left, geometry.bottom - geometry.top
-    # The title bar drawn above the character, assuming a border width of one pixel, see window_bar_rect()
-    title_bar_height = cell_height + 4 if has_title and height > (cell_height + 1) * 2 else 0
-    size = min(12 * cell_height, height - title_bar_height - cell_height, width - cell_width)
-    if size < 4:
+
+    def size_for(title_bar_height: int) -> int:
+        return min(12 * cell_height, height - title_bar_height - cell_height, width - cell_width)
+
+    # The title bar is one cell tall plus its borders, assume no more than two cells
+    max_title_bar_height = 2 * cell_height if height > (cell_height + 1) * 2 else 0
+    if (size := size_for(0)) < 4:
         return None
-    left = geometry.left + max(0, (width - size) // 2)
-    top = geometry.top + title_bar_height + max(0, (height - size - title_bar_height) // 2)
-    return left, top, left + size, top + size
+    # The character is lowest with the tallest title bar and highest without one
+    smallest = max(0, size_for(max_title_bar_height))
+    top = geometry.top + max(0, (height - size) // 2)
+    bottom = geometry.top + max_title_bar_height + max(0, (height - smallest - max_title_bar_height) // 2) + smallest
+    # Characters can be a little wider than they are tall
+    char_width = min(width, size * 5 // 4)
+    left = geometry.left + (width - char_width) // 2
+    return left, top, left + char_width, max(bottom, top + size)
 
 
 class WindowGroup:
@@ -821,7 +830,7 @@ class WindowList:
         if not floats:
             return False
         for w in windows:
-            if (geometry := w.geometry) is None or (r := visual_select_char_rect(geometry, bool(w.title), cell_width, cell_height)) is None:
+            if (r := visual_select_char_rect(w.render_geometry, cell_width, cell_height)) is None:
                 continue
             group = self.group_for_window(w)
             # Only the floats drawn after the group of the window can cover it

@@ -2162,7 +2162,11 @@ opt(
 The list of characters for visual window selection. For example, for selecting a
 window to focus on with :sc:`focus_visible_window`. The value should be a series
 of unique numbers or alphabets, case insensitive, from the set :code:`0-9A-Z\`-=[];',./\\`.
-Specify your preference as a string of characters.
+Specify your preference as a string of characters. The character for each window is
+the one at the position of the number of the window, so windows numbered beyond
+the last character have none. When a window that can be selected would have no
+character, or its character would be covered by a floating window, the window is
+selected from a list of window titles instead.
 """,
 )
 
@@ -4435,9 +4439,8 @@ Display overlay numbers and alphabets on the window, and switch the focus to the
 window when you press the key. When there are only two windows, the focus will
 be switched directly without displaying the overlay. You can change the overlay
 characters and their order with option :opt:`visual_window_select_characters`.
-When a character would be covered by a floating window, or there are more
-windows than characters, the windows are instead chosen from a list of their
-titles.
+When a character would be covered by a floating window, or a window would have
+no character, the windows are instead chosen from a list of their titles.
 """,
 )
 map(

@@ -57,6 +57,10 @@ class Window:
     def set_geometry(self, geometry):
         self.geometry = geometry
 
+    @property
+    def render_geometry(self):
+        return self.geometry
+
 
 def create_layout(cls, opts=None, border_width=2):
     if opts is None:

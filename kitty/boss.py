@@ -2102,12 +2102,11 @@ class Boss:
         self.current_visual_select = VisualSelect(tab.id, tab.os_window_id, initial_tab_id, initial_os_window_id, choose_msg, callback, reactivate_prev_tab)
         alphanumerics = get_options().visual_window_select_characters
         candidates = [(idx, w) for idx, w in tab.windows.iter_windows_with_number(only_visible=True) if only_window_ids is None or w.id in only_window_ids]
-        if (
-            tab.current_layout.only_active_window_visible
+        if tab.current_layout.only_active_window_visible or (
             # Choose from a list when windows would have no character to identify
-            # them, or their character would be hidden under a floating window
-            or any(idx >= len(alphanumerics) for idx, _ in candidates)
-            or tab.visual_select_chars_covered(w for _, w in candidates)
+            # them, or their character would be hidden under a floating window. A
+            # single window is chosen without showing characters.
+            len(candidates) > 1 and (any(idx >= len(alphanumerics) for idx, _ in candidates) or tab.visual_select_chars_covered([w for _, w in candidates]))
         ):
             self.select_window_in_tab_using_overlay(tab, choose_msg, only_window_ids)
             return

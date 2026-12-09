@@ -24,7 +24,11 @@ class SelectWindow(RemoteCommand):
     """
 
     short_desc = 'Visually select a window in the specified tab'
-    desc = 'Prints out the id of the selected window. Other commands can then be chained to make use of it.'
+    desc = (
+        'Prints out the id of the selected window. Other commands can then be chained to make use of it.'
+        ' The window is selected from a list of window titles when floating windows would cover the'
+        ' characters drawn over the windows, see :opt:`visual_window_select_characters`.'
+    )
     options_spec = (
         MATCH_TAB_OPTION
         + '\n\n'

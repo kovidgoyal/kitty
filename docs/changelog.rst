@@ -140,7 +140,7 @@ Detailed list of changes
   :ac:`previous_float`, and have their own borders and drop shadows, see
   :ref:`floats`. :ac:`focus_visible_window` and the other actions that select
   windows visually show a list of windows when floating windows would cover the
-  window numbers, or there are more windows than numbers. Docked windows are
+  window numbers, or windows would have no number. Docked windows are
   now placed with :option:`launch --dock-spec`, the :code:`--dock-edge`,
   :code:`--dock-size` and :code:`--dock-skip-focus` options are deprecated
 

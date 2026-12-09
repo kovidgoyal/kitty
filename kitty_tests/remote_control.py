@@ -557,6 +557,23 @@ class TestRemoteControl(BaseTest):
                 else:
                     boss.choose_entry.assert_not_called()
                     self.ae([w.screen.set_window_char.call_args.args[0] for w in windows], ['1', '2'])
+        # Only the windows that can be selected are checked, and nothing is checked for a single window
+        for only_window_ids, checked in (({2, 3}, [2, 3]), ({2}, None)):
+            with self.subTest(only_window_ids=only_window_ids):
+                self.set_options({'visual_window_select_characters': '123'})
+                windows = [Mock(id=i + 1, title=f'w{i}') for i in range(3)]
+                tab = Mock(tab_manager_ref=Mock(return_value=None), os_window_id=1)
+                tab.current_layout.only_active_window_visible = False
+                tab.visual_select_chars_covered.return_value = False
+                tab.windows.iter_windows_with_number.return_value = list(enumerate(windows))
+                boss = Mock(active_window=None)
+                with patch('kitty.boss.current_os_window', return_value=1), patch('kitty.boss.redirect_mouse_handling'):
+                    KittyBoss.visual_window_select_action(boss, tab, Mock(), 'Choose', only_window_ids=only_window_ids)
+                if checked is None:
+                    tab.visual_select_chars_covered.assert_not_called()
+                    boss.visual_window_select_action_trigger.assert_called_once_with(2)
+                else:
+                    self.ae([w.id for w in tab.visual_select_chars_covered.call_args.args[0]], checked)
 
     def test_run_mapping_ignores_stdin(self):
         from kitty.boss import Boss as KittyBoss

@@ -1843,7 +1843,7 @@ class Tab:  # {{{
         """
         Focus a visible window by pressing the number of the window. Window numbers are displayed
         over the windows for easy selection in this mode. When a number would be covered by
-        a floating window, or there are more windows than numbers, the window is chosen from a
+        a floating window, or a window would have no number, the window is chosen from a
         list of window titles instead. See :opt:`visual_window_select_characters`.
         """,
     )

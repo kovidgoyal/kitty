@@ -1032,6 +1032,8 @@ class Window:
         self.tabref: Callable[[], TabType | None] = weakref.ref(tab)
         self.destroyed = False
         self.geometry: WindowGeometry = WindowGeometry(0, 0, 0, 0, 0, 0)
+        # The part of geometry in which the screen is drawn, without the title bar, if any
+        self.render_geometry: WindowGeometry = self.geometry
         self._title_bar_screen: Any = None
         self.needs_layout = True
         self.is_visible_in_layout: bool = True
@@ -1391,6 +1393,7 @@ class Window:
 
         # Store original geometry for borders/padding calculations
         self.geometry = g = new_geometry
+        self.render_geometry = g._replace(top=render_top, bottom=render_bottom)
         # Set C-side render data with adjusted top/bottom for content area
         set_window_render_data(
             self.os_window_id,

@@ -1894,27 +1894,29 @@ class TestFloats(BaseTest):
         from kitty.types import WindowGeometry
         from kitty.window_list import visual_select_char_rect
 
-        geom = WindowGeometry(100, 50, 600, 650, 50, 30)
-        # The character is centered and at most twelve cells tall
-        self.ae(visual_select_char_rect(geom, False, CELL_WIDTH, CELL_HEIGHT), (230, 230, 470, 470))
-        # The title bar shown while selecting is above it
-        self.ae(visual_select_char_rect(geom, True, CELL_WIDTH, CELL_HEIGHT), (230, 242, 470, 482))
+        def rect(left, top, right, bottom):
+            return visual_select_char_rect(WindowGeometry(left, top, right, bottom, 0, 0), CELL_WIDTH, CELL_HEIGHT)
+
+        # The character is centered and at most twelve cells tall, the area
+        # includes where it is with a title bar of up to two cells above it, and
+        # characters up to a quarter wider than they are tall
+        self.ae(rect(100, 50, 600, 650), (200, 230, 500, 490))
         # It is limited by the size of the window
-        self.ae(visual_select_char_rect(WindowGeometry(0, 0, 110, 600, 11, 30), False, CELL_WIDTH, CELL_HEIGHT), (5, 250, 105, 350))
-        self.assertIsNone(visual_select_char_rect(WindowGeometry(0, 0, 12, 600, 1, 30), False, CELL_WIDTH, CELL_HEIGHT))
+        self.ae(rect(0, 0, 110, 600), (0, 250, 110, 370))
+        # No title bar is shown in short windows
+        self.ae(rect(0, 0, 500, 40), (237, 10, 262, 30))
+        self.assertIsNone(rect(0, 0, 12, 600))
 
     def test_visual_select_chars_covered(self):
+        from kitty.window_list import visual_select_char_rect
+
         tab, q, windows = self.make_float_tab(2)
         normal = [windows.id_map[1], windows.id_map[2]]
 
         def add(win_id, spec):
-            w = self.add_tab_float(tab, win_id, spec)
-            w.title = ''
-            return w
+            return self.add_tab_float(tab, win_id, spec)
 
         def covered(ws):
-            for w in ws:
-                w.title = getattr(w, 'title', '')
             return windows.visual_select_chars_covered(ws, CELL_WIDTH, CELL_HEIGHT)
 
         self.assertFalse(covered(normal))
@@ -1922,6 +1924,26 @@ class TestFloats(BaseTest):
         corner = add(10, 'size=5x2 anchor=top-left')
         self.assertFalse(covered(normal))
         self.assertFalse(covered([corner]))
+        # A float that touches the area of a character does not cover it, one that overlaps it does
+        r = visual_select_char_rect(normal[0].render_geometry, CELL_WIDTH, CELL_HEIGHT)
+        cg = windows.group_for_window(corner)
+        for dx, expected in ((0, False), (-1, True)):
+            margin = corner.effective_margin('left')
+            tab.set_float_box(cg, (r[2] - margin + dx) / CELL_WIDTH, r[1] / CELL_HEIGHT, 5, 2)
+            self.ae(cg.frame_edges()[0], r[2] + dx)
+            self.ae(covered([normal[0]]), expected)
+        tab.set_float_box(cg, 0, 0, 5, 2)
+        # The area in which the screen is drawn is used, without any title bar
+        render_geometry = normal[0].geometry._replace(top=normal[0].geometry.top + 300)
+        with patch.object(type(normal[0]), 'render_geometry', property(lambda w: render_geometry if w is normal[0] else w.geometry)):
+            rr = visual_select_char_rect(render_geometry, CELL_WIDTH, CELL_HEIGHT)
+            # The float placed at the top of the character without the change is clear of it
+            self.assertLess(r[1] + 3 * CELL_HEIGHT, rr[1])
+            tab.set_float_box(cg, r[0] / CELL_WIDTH, r[1] / CELL_HEIGHT, 5, 2)
+            self.assertFalse(covered([normal[0]]))
+            tab.set_float_box(cg, rr[0] / CELL_WIDTH, rr[1] / CELL_HEIGHT, 5, 2)
+            self.assertTrue(covered([normal[0]]))
+        tab.set_float_box(cg, 0, 0, 5, 2)
         # A large float covers the characters of the windows below it, but not its own
         big = add(11, 'size=50%x50%')
         self.assertTrue(covered(normal))
@@ -1942,6 +1964,11 @@ class TestFloats(BaseTest):
         tab.set_active_window(a)
         self.assertFalse(covered([a]))
         self.assertTrue(covered([b]))
+        # Floats over a window are below the floats over the tab
+        owned = CountingWindow(15)
+        q.add_window(windows, owned, floating=parse_float_spec('size=40%x40%'), dock_owner=windows.groups[0])
+        q(windows)
+        self.assertTrue(covered([owned]))
 
     def test_float_border_when_overlay_behind_is_raised(self):
         # Kittens that report when they are ready, such as hints, start as an
