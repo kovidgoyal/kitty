@@ -21,8 +21,8 @@ type LineBuf struct {
 	text_cache        *TextCache
 	// For each row of cells, indexed like cells, not by line number: all the cells of the row from this index on are
 	// blank (zero). Scrolling and clearing only need to deal with the cells before it. Getting the cells of a line
-	// that can be modified sets it to the width of the line, only the code that knows what it writes lowers it
-	// again, see note_written().
+	// that can be modified with cells_for_line() sets it to the width of the line, code that knows which cells it
+	// writes uses cells_for_line_untracked() and note_written() instead. Clearing a line lowers it again.
 	used []uint32
 }
 
@@ -59,19 +59,24 @@ func (self *LineBuf) cells_for_line(y uint) []Cell {
 	return self.cells[idx*self.xnum : (idx+1)*self.xnum]
 }
 
-// The cells of the line y, which the caller must not modify.
-func (self *LineBuf) cells_for_line_readonly(y uint) []Cell {
+// The cells of the line y, without marking them all as used, unlike cells_for_line(). The caller can modify cells that
+// are not blank, leaving them not blank, any others that it makes not blank it must report with note_written().
+func (self *LineBuf) cells_for_line_untracked(y uint) []Cell {
 	idx := self.line_map[y]
 	return self.cells[idx*self.xnum : (idx+1)*self.xnum]
 }
+
+// The cells of the line y, which the caller must not modify.
+func (self *LineBuf) cells_for_line_readonly(y uint) []Cell { return self.cells_for_line_untracked(y) }
 
 // The number of cells at the start of the line y that can be non-blank, the others are blank.
 func (self *LineBuf) used_cells(y uint) uint {
 	return uint(self.used[self.line_map[y]])
 }
 
-// Record that cells before end, which is at most the width of the line, in the line y were modified, after getting them with cells_for_line_readonly(). For
-// code that knows exactly which cells it modifies, so that cells_for_line() does not have to assume all of them.
+// Record that cells before end, which is at most the width of the line, in the line y were modified, after getting them
+// with cells_for_line_untracked(). For code that knows exactly which cells it modifies, so that cells_for_line() does
+// not have to assume all of them.
 func (self *LineBuf) note_written(y, end uint) {
 	if u := &self.used[self.line_map[y]]; end > uint(*u) {
 		*u = uint32(end)
