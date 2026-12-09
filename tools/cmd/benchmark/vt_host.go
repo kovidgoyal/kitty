@@ -5,6 +5,7 @@ package benchmark
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"runtime/pprof"
@@ -198,11 +199,25 @@ func host_entry_point(root *cli.Command) {
 					return 1, fmt.Errorf("Unknown benchmark: %s, choose from: %s", a, strings.Join(benchmark_names(), ", "))
 				}
 			}
+			if host_opts.ReadSize <= 0 {
+				return 1, fmt.Errorf("The read size must be positive, not: %d", host_opts.ReadSize)
+			}
+			if host_opts.Scrollback < 0 {
+				return 1, fmt.Errorf("The scrollback must not be negative, not: %d", host_opts.Scrollback)
+			}
+			// The size in pixels of the screen has to fit in the winsize of the pty
+			const max_columns, max_lines = math.MaxUint16 / host_cell_width, math.MaxUint16 / host_cell_height
+			if host_opts.Columns < 0 || host_opts.Columns > max_columns {
+				return 1, fmt.Errorf("The number of columns must be between 0 and %d, not: %d", max_columns, host_opts.Columns)
+			}
+			if host_opts.Lines < 0 || host_opts.Lines > max_lines {
+				return 1, fmt.Errorf("The number of lines must be between 0 and %d, not: %d", max_lines, host_opts.Lines)
+			}
 			if host_opts.Columns == 0 || host_opts.Lines == 0 {
 				host_opts.Columns, host_opts.Lines = 80, 25
 				if tty.IsTerminal(os.Stdout.Fd()) {
 					if sz, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ); err == nil && sz.Col > 0 && sz.Row > 0 {
-						host_opts.Columns, host_opts.Lines = int(sz.Col), int(sz.Row)
+						host_opts.Columns, host_opts.Lines = min(max_columns, int(sz.Col)), min(max_lines, int(sz.Row))
 					}
 				}
 			}
