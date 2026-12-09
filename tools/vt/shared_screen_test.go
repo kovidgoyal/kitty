@@ -166,6 +166,7 @@ type screen_spec struct {
 		Force_ltr                       *bool    `json:"force_ltr"`
 		Clipboard_control               *string  `json:"clipboard_control"`
 		Background_opacity              *float32 `json:"background_opacity"`
+		Palette_generate                *string  `json:"palette_generate"`
 	} `json:"options"`
 	// The colors configured by the user, by the names of the options of kitty, as color specifications
 	Colors map[string]string `json:"colors"`
@@ -611,6 +612,9 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 		if o.Background_opacity != nil {
 			st.s.ColorProfile.BackgroundOpacity = *o.Background_opacity
 		}
+		if o.Palette_generate != nil {
+			st.s.ColorProfile.PaletteGeneration = parse_palette_generation(t, *o.Palette_generate)
+		}
 	}
 	st.configure_colors(spec.Colors)
 	st.s.historybuf.SetPagerHistorySize(pagerhist_size)
@@ -735,6 +739,19 @@ func palette_index_from_test_color_name(name string) (uint8, bool) {
 }
 
 // Configure the colors of the screen like the options of kitty in Python tests
+func parse_palette_generation(t *testing.T, name string) PaletteGeneration {
+	switch name {
+	case "fixed":
+		return PaletteGenerationFixed
+	case "legacy":
+		return PaletteGenerationLegacy
+	case "semantic":
+		return PaletteGenerationSemantic
+	}
+	t.Fatalf("unknown palette_generate: %s", name)
+	return PaletteGenerationFixed
+}
+
 func (st *screen_test_state) configure_colors(colors map[string]string) {
 	t, cp := st.t, &st.s.ColorProfile
 	for name, spec := range colors {

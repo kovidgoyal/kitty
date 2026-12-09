@@ -83,6 +83,8 @@ type ColorProfile struct {
 	// The transparent background colors set by the program
 	TransparentColors [8]TransparentDynamicColor
 	MarkColors        MarkColors
+	// How the entries of the palette that are not configured are generated, set by the host
+	PaletteGeneration PaletteGeneration
 	// Set when the colors changed, for the host to clear
 	Dirty bool
 
@@ -132,13 +134,12 @@ func NewColorProfile() ColorProfile {
 }
 
 // Make the colors that are not changed by the program the configured colors,
-// to be called after changing the configured colors.
+// to be called after changing the configured colors or PaletteGeneration. The
+// entries of OrigColorTable that have GENERATED_COLOR_MASK set are generated
+// from the configured foreground and background.
 func (self *ColorProfile) Resolve() {
-	for i := range self.ColorTable {
-		if self.ColorTableMask[i>>6]>>(i&63)&1 == 0 {
-			self.ColorTable[i] = self.OrigColorTable[i]
-		}
-	}
+	self.resolve_configured()
+	self.resolve_current()
 }
 
 // The RGB value of a color of the program or, if it has not set it, the configured color.
@@ -197,8 +198,7 @@ func (self *ColorProfile) SetColor(i uint8, val uint32) {
 	self.Dirty = true
 	self.ColorTableMask[i>>6] |= 1 << (i & 63)
 	if val == NULL_COLOR_VALUE && i >= 16 {
-		// The palette is not generated dynamically from the foreground and background
-		self.ColorTable[i] = default_color_table[i]
+		self.ColorTable[i] = self.generated_color(i)
 	} else {
 		self.ColorTable[i] = val
 	}
@@ -266,7 +266,7 @@ func (self *ColorProfile) copy_from_stack_at(i uint) {
 	e := &self.stack[i]
 	self.Overridden, self.TransparentColors, self.ColorTable, self.ColorTableMask, self.MarkColors = e.dynamic_colors, e.transparent_colors, e.color_table, e.color_table_mask, e.mark_colors
 	// Only the colors set by the program are restored, the others are the current configured colors
-	self.Resolve()
+	self.resolve_current()
 }
 
 // Save the colors at idx, 1 is the bottom of the stack, 0 means the next
