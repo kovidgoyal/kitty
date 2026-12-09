@@ -978,6 +978,14 @@ cursor_needs_render(Window *w) {
     return memcmp(&w->render_data.screen->last_rendered.cursor, &w->render_data.screen->cursor_render_info, sizeof(CursorRenderInfo)) != 0;
 }
 
+static void
+carry_cursor_trail_to_tab(CursorTrail *dest, const CursorTrail *src) {
+    // The trail follows the cursor into the newly active tab, and is rendered
+    // so that it animates to the cursor there
+    *dest = *src;
+    dest->needs_render = true;
+}
+
 static bool
 collect_cursor_info(CursorRenderInfo *ans, Window *w, monotonic_t now, OSWindow *os_window) {
     WindowRenderData *rd = &w->render_data;
@@ -1184,8 +1192,7 @@ prepare_to_render_os_window(
                 if (global_state.ime_used && os_window->is_focused) sync_ime_position_with_cursor(os_window, w);
                 if (OPT(cursor_trail)) {
                     if (os_window->last_active_tab != os_window->active_tab && os_window->last_active_tab < os_window->num_tabs) {
-                        tab->cursor_trail = os_window->tabs[os_window->last_active_tab].cursor_trail;
-                        tab->cursor_trail.needs_render = true;
+                        carry_cursor_trail_to_tab(&tab->cursor_trail, &os_window->tabs[os_window->last_active_tab].cursor_trail);
                         os_window->cursor_blink_zero_time = now;
                     }
                     bool was_rendering = tab->cursor_trail.needs_render;
@@ -2920,14 +2927,13 @@ simulate_cursor_trail_tab_switch(PyObject *self UNUSED, PyObject *args) {
     OSWindow os_window = {.viewport_width = 800, .viewport_height = 600, .is_focused = true};
     Window old_window = {.id = 1, .render_data = {.screen = before}};
     Window new_window = {.id = 2, .render_data = {.screen = after}};
-    CursorTrail trail = {0};
+    CursorTrail old_tab_trail = {0}, trail;
     monotonic_t now = monotonic() + s_to_monotonic_t(1);
     collect_cursor_info(&before->cursor_render_info, &old_window, now, &os_window);
-    update_cursor_trail(&trail, &old_window, now, &os_window);
+    update_cursor_trail(&old_tab_trail, &old_window, now, &os_window);
 
     now += s_to_monotonic_t(1);
-    // A tab switch carries the old trail into the new tab and forces a render.
-    trail.needs_render = true;
+    carry_cursor_trail_to_tab(&trail, &old_tab_trail);
     collect_cursor_info(&after->cursor_render_info, &new_window, now, &os_window);
     update_cursor_trail(&trail, &new_window, now, &os_window);
     const bool moved_on_switch = trail.target_updated;
