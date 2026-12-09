@@ -335,10 +335,15 @@ def main() -> None:
             return
 
     if args.engine != 'c':
+        # The tab_bar benchmark does not use the parser, so the engine has nothing to do with it
+        if 'tab_bar' in args.benchmarks:
+            p.error(f'The tab_bar benchmark cannot be run with --engine {args.engine}, run it with --engine c')
+        if args.compare_with:
+            p.error(f'--compare-with is only for the tab_bar benchmark, which cannot be run with --engine {args.engine}')
         argv = [kitten_exe(), '__benchmark_vt__', '--engine', args.engine.partition('-')[2]]
         if args.repetitions is not None:
             argv.extend(['--repetitions', str(args.repetitions)])
-        os.execv(argv[0], argv + [b for b in args.benchmarks if b != 'tab_bar'])
+        os.execv(argv[0], argv + args.benchmarks)
     benchmarks = tuple(args.benchmarks) if args.benchmarks else ALL_BENCHMARKS
     if parsing_benchmarks := tuple(b for b in benchmarks if b in PARSING_BENCHMARKS):
         run_parsing_benchmark(benchmarks=parsing_benchmarks, repetitions=args.repetitions)
