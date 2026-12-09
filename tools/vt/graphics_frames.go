@@ -20,6 +20,7 @@ type compose_data struct {
 	over_width, over_height, under_width, under_height, over_offset_x, over_offset_y, under_offset_x, under_offset_y, stride uint32
 }
 
+// x / 255 rounded to nearest, for x <= 255*255, matches div255_round() in simd-string.h
 func div255_round(x uint32) uint32 {
 	y := x + 128
 	return (y + y>>8) >> 8
@@ -122,6 +123,7 @@ func compose(d compose_data, under_data, over_data []byte) {
 	}
 }
 
+// The number of bytes of a pixel of an image that is opaque or not
 func px_size(is_opaque bool) uint32 {
 	if is_opaque {
 		return 3
@@ -242,6 +244,7 @@ func (self *graphics_manager) get_coalesced_frame_data_impl(img *graphics_image,
 	return base_data
 }
 
+// The data of the frame f with the frames it is drawn over applied, with the cache of the image used. Matches get_coalesced_frame_data()
 func (self *graphics_manager) get_coalesced_frame_data(img *graphics_image, f *graphics_frame) coalesced_frame_data {
 	return self.get_coalesced_frame_data_impl(img, f, 0)
 }

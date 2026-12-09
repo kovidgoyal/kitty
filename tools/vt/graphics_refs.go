@@ -63,6 +63,7 @@ func (ref *image_ref) update_dest_rect(num_cols, num_rows uint32, cell cell_pixe
 	ref.effective_num_cols = num_cols
 }
 
+// Whether the ref is of an image drawn in a cell, as Unicode placeholders do
 func (ref *image_ref) is_cell_image() bool { return ref.virtual_ref_id != 0 }
 
 // Matches create_ref()
@@ -387,6 +388,7 @@ func (self *graphics_manager) scroll_images(d *scroll_data, cell cell_pixel_size
 	}
 }
 
+// Whether the manager has any images
 func (self *graphics_manager) has_any_images() bool { return len(self.images) > 0 }
 
 // Remove the placements that are on the screen, and the images that have no placements, if all also those that have
@@ -433,6 +435,7 @@ func (self *graphics_manager) rescale(cell cell_pixel_size) {
 // The filters used to delete placements
 type delete_filter = func(*image_ref, *graphics_image) bool
 
+// A delete filter that applies f only to the refs that are neither virtual refs nor cell images
 func noncell_filter(f func(*image_ref) bool) delete_filter {
 	return func(ref *image_ref, _ *graphics_image) bool {
 		if ref.is_virtual_ref || ref.is_cell_image() {

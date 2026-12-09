@@ -194,12 +194,14 @@ func create_shm(t *testing.T, data []byte) string {
 	return name
 }
 
-func shm_exists(name string) bool {
+func shm_exists(t *testing.T, name string) bool {
 	m, err := shm.Open(name, 0)
 	if err != nil {
 		return false
 	}
-	_ = m.Close()
+	if err = m.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return true
 }
 
@@ -211,14 +213,14 @@ func TestLoadImagesFromSharedMemory(t *testing.T) {
 		t.Fatalf("unexpected response: %q", r)
 	}
 	st.expect_image(data)
-	if shm_exists(name) {
+	if shm_exists(t, name) {
 		t.Fatal("the shared memory object was not removed")
 	}
 	// a window at an offset that is not aligned
 	name = create_shm(t, append(append([]byte("xxx"), data...), "yyyyy"...))
 	st.load('s', name, func(g *GraphicsCommand) { g.Data_sz, g.Data_offset = uint32(len(data)), 3 })
 	st.expect_image(data)
-	if shm_exists(name) {
+	if shm_exists(t, name) {
 		t.Fatal("the shared memory object was not removed")
 	}
 	// names without the leading slash
@@ -227,7 +229,7 @@ func TestLoadImagesFromSharedMemory(t *testing.T) {
 		t.Fatalf("unexpected response: %q", r)
 	}
 	st.expect_image(data)
-	if shm_exists(name) {
+	if shm_exists(t, name) {
 		t.Fatal("the shared memory object was not removed")
 	}
 	// an object smaller than the size given is also removed, and a missing one is not an error to remove
@@ -235,7 +237,7 @@ func TestLoadImagesFromSharedMemory(t *testing.T) {
 	if r := st.load('s', name, func(g *GraphicsCommand) { g.Data_sz = uint32(len(data)) }); r != generic_file_error {
 		t.Fatalf("got the response %q", r)
 	}
-	if shm_exists(name) {
+	if shm_exists(t, name) {
 		t.Fatal("the shared memory object was not removed")
 	}
 	for _, name := range []string{"/kitty-vt-test-missing", "kitty-vt-test-missing-without-slash"} {
@@ -256,7 +258,7 @@ func TestImageFilePolicy(t *testing.T) {
 		OkToReadPath: func(p string) bool { path_checks = append(path_checks, p); return allow_path },
 		OkToReadFile: func(p string, f *os.File) bool {
 			file_checks = append(file_checks, p)
-			if st, err := f.Stat(); err != nil || st.Size() != int64(len(data)) {
+			if info, err := f.Stat(); err != nil || info.Size() != int64(len(data)) {
 				t.Errorf("The file passed to the policy is not the image: %v", err)
 			}
 			return allow_file

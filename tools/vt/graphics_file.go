@@ -37,6 +37,7 @@ type ImageFilePolicy struct {
 	LogError func(msg string)
 }
 
+// Pass a reason for a failure to LogError, if it is set
 func (self *ImageFilePolicy) log_error(format string, args ...any) {
 	if self.LogError != nil {
 		self.LogError(fmt.Sprintf(format, args...))
@@ -74,6 +75,7 @@ func is_path_in_temp_dir(path string) bool {
 	return false
 }
 
+// Remove the temporary file at path using DeleteTempFile or by default if it is in a temporary directory
 func (self *ImageFilePolicy) delete_temp_file(path string) {
 	if self.DeleteTempFile != nil {
 		self.DeleteTempFile(path)
@@ -131,6 +133,7 @@ func (self *graphics_manager) read_shm(m shm.MMap, g *GraphicsCommand, max_to_re
 
 type slice_reader []byte
 
+// Implements io.ReaderAt for a shared memory object, so that it is read like a file
 func (self slice_reader) ReadAt(p []byte, off int64) (int, error) {
 	if off >= int64(len(self)) {
 		return 0, io.EOF

@@ -34,6 +34,7 @@ func (self *graphics_manager) abort_load(code, format string, args ...any) *grap
 	return nil
 }
 
+// Whether the transmission type reads the data from a file or shared memory, matches is_file_transmission()
 func is_file_transmission(transmission_type byte) bool {
 	return transmission_type == 'f' || transmission_type == 't' || transmission_type == 's'
 }

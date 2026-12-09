@@ -134,6 +134,7 @@ type graphics_manager struct {
 	policy *ImageFilePolicy
 }
 
+// A graphics manager that asks policy which files it may read
 func new_graphics_manager(policy *ImageFilePolicy) *graphics_manager {
 	return &graphics_manager{storage_limit: default_storage_limit, cache: make(map[image_and_frame][]byte), policy: policy}
 }
@@ -144,6 +145,7 @@ func (self *graphics_manager) image_count() int { return len(self.images) }
 // The number of bytes of data the manager has stored for its images, the value of grman.disk_cache.total_size in the shared tests
 func (self *graphics_manager) stored_size() uint64 { return self.cache_size }
 
+// The next value of the counter, which is never zero. Matches next_id()
 func (self *graphics_manager) next_id(counter *uint64) uint64 {
 	*counter++
 	if *counter == 0 {
@@ -152,6 +154,7 @@ func (self *graphics_manager) next_id(counter *uint64) uint64 {
 	return *counter
 }
 
+// Advance and return the clock that orders the use of images, which C does with monotonic() and the atime of images
 func (self *graphics_manager) tick() uint64 {
 	self.clock++
 	return self.clock
@@ -181,6 +184,7 @@ func (self *graphics_manager) read_from_cache(x image_and_frame) ([]byte, bool) 
 	return slices.Clone(d), true
 }
 
+// The image with the internal id, or nil. Matches img_by_internal_id()
 func (self *graphics_manager) img_by_internal_id(id uint64) *graphics_image {
 	for _, img := range self.images {
 		if img.internal_id == id {
@@ -211,6 +215,7 @@ func (self *graphics_manager) img_by_client_number(number uint32) *graphics_imag
 	return ans
 }
 
+// The ref of the image with the internal id, or nil. Matches ref_by_internal_id()
 func (img *graphics_image) ref_by_internal_id(id uint64) *image_ref {
 	for _, r := range img.refs {
 		if r.internal_id == id {
@@ -220,6 +225,7 @@ func (img *graphics_image) ref_by_internal_id(id uint64) *image_ref {
 	return nil
 }
 
+// The ref of the image with the client id of the placement, or nil. Matches ref_by_client_id()
 func (img *graphics_image) ref_by_client_id(id uint32) *image_ref {
 	for _, r := range img.refs {
 		if r.client_id == id {
@@ -292,6 +298,7 @@ func (self *graphics_manager) remove_images(predicate func(*graphics_image) bool
 	}
 }
 
+// Remove the ref from the image. Matches remove_ref()
 func (img *graphics_image) remove_ref(ref *image_ref) {
 	if i := slices.Index(img.refs, ref); i >= 0 {
 		img.refs = slices.Delete(img.refs, i, i+1)
@@ -388,6 +395,7 @@ func (self *graphics_manager) finish_command_response_with_keys(g *GraphicsComma
 	return b.String()
 }
 
+// The response to the command g, see finish_command_response_with_keys(). Matches finish_command_response()
 func (self *graphics_manager) finish_command_response(g *GraphicsCommand, data_loaded bool) string {
 	return self.finish_command_response_with_keys(g, data_loaded, "")
 }
@@ -395,20 +403,24 @@ func (self *graphics_manager) finish_command_response(g *GraphicsCommand, data_l
 // The keys of a response to a query that are written as ,key=value for the values that are set
 type query_keys struct{ strings.Builder }
 
+// Append the formatted text
 func (b *query_keys) printf(format string, args ...any) { b.WriteString(fmt.Sprintf(format, args...)) }
 
+// Append the key and the character value if it is not zero
 func (b *query_keys) flag(key, v byte) {
 	if v != 0 {
 		b.printf(",%c=%c", key, v)
 	}
 }
 
+// Append the key and the value if it is not zero
 func (b *query_keys) uint(key byte, v uint32) {
 	if v != 0 {
 		b.printf(",%c=%d", key, v)
 	}
 }
 
+// Append the key and the signed value if it is not zero
 func (b *query_keys) int(key byte, v int32) {
 	if v != 0 {
 		b.printf(",%c=%d", key, v)
@@ -514,6 +526,7 @@ func supported_keys_for_query(g *GraphicsCommand) string {
 
 // The keys of the commands that have different meanings in different actions, in C they are unions of the members of the command
 
+// The fields of the command under the names they have in the C union for the actions that reuse them
 func (g *GraphicsCommand) compose_mode() uint32       { return g.Cursor_movement }
 func (g *GraphicsCommand) blend_mode() uint32         { return g.Cell_x_offset }
 func (g *GraphicsCommand) bgcolor() uint32            { return g.Cell_y_offset }

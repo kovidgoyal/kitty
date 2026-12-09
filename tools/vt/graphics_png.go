@@ -27,7 +27,8 @@ const png_signature_size = 8
 
 // Read the chunks that precede the image data, like png_read_info() does, to find out how the colors of the image are
 // described. Malformed data is not an error here as decoding reports it.
-func read_png_color_info(data []byte) (ans png_color_info) {
+func read_png_color_info(data []byte) png_color_info {
+	var ans png_color_info
 	for pos := png_signature_size; pos+8 <= len(data); {
 		size, name := uint64(binary.BigEndian.Uint32(data[pos:])), string(data[pos+4:pos+8])
 		pos += 8
@@ -46,7 +47,7 @@ func read_png_color_info(data []byte) (ans png_color_info) {
 		}
 		pos += int(size) + 4 // the data and the CRC
 	}
-	return
+	return ans
 }
 
 // The exponent to apply to the encoded values of the image to display it on a screen with a gamma of 2.2, zero if no
@@ -60,12 +61,12 @@ func png_gamma_exponent(ci png_color_info) float64 {
 }
 
 // A table that maps an 8 bit value of a color channel to its value after applying the gamma exponent.
-func png_gamma_table(exponent float64) (ans *[256]uint8) {
-	ans = new([256]uint8)
+func png_gamma_table(exponent float64) *[256]uint8 {
+	ans := new([256]uint8)
 	for i := range ans {
 		ans[i] = uint8(math.Floor(255*math.Pow(float64(i)/255, exponent) + 0.5))
 	}
-	return
+	return ans
 }
 
 // Convert the pixels of a color profile embedded in the image to sRGB with perceptual intent and no black point
