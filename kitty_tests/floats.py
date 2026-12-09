@@ -1890,6 +1890,59 @@ class TestFloats(BaseTest):
         tab.toggle_float_focus()
         self.assertIs(windows.active_window, windows.id_map[2])
 
+    def test_visual_select_char_rect(self):
+        from kitty.types import WindowGeometry
+        from kitty.window_list import visual_select_char_rect
+
+        geom = WindowGeometry(100, 50, 600, 650, 50, 30)
+        # The character is centered and at most twelve cells tall
+        self.ae(visual_select_char_rect(geom, False, CELL_WIDTH, CELL_HEIGHT), (230, 230, 470, 470))
+        # The title bar shown while selecting is above it
+        self.ae(visual_select_char_rect(geom, True, CELL_WIDTH, CELL_HEIGHT), (230, 242, 470, 482))
+        # It is limited by the size of the window
+        self.ae(visual_select_char_rect(WindowGeometry(0, 0, 110, 600, 11, 30), False, CELL_WIDTH, CELL_HEIGHT), (5, 250, 105, 350))
+        self.assertIsNone(visual_select_char_rect(WindowGeometry(0, 0, 12, 600, 1, 30), False, CELL_WIDTH, CELL_HEIGHT))
+
+    def test_visual_select_chars_covered(self):
+        tab, q, windows = self.make_float_tab(2)
+        normal = [windows.id_map[1], windows.id_map[2]]
+
+        def add(win_id, spec):
+            w = self.add_tab_float(tab, win_id, spec)
+            w.title = ''
+            return w
+
+        def covered(ws):
+            for w in ws:
+                w.title = getattr(w, 'title', '')
+            return windows.visual_select_chars_covered(ws, CELL_WIDTH, CELL_HEIGHT)
+
+        self.assertFalse(covered(normal))
+        # A float that is away from the characters does not cover them
+        corner = add(10, 'size=5x2 anchor=top-left')
+        self.assertFalse(covered(normal))
+        self.assertFalse(covered([corner]))
+        # A large float covers the characters of the windows below it, but not its own
+        big = add(11, 'size=50%x50%')
+        self.assertTrue(covered(normal))
+        self.assertTrue(covered([normal[0]]))
+        self.assertFalse(covered([big]))
+        # A float covers the character of a float below it, exactly or partly
+        top = add(12, 'size=50%x50% offset=1,1')
+        self.assertTrue(covered([big]))
+        self.assertFalse(covered([top]))
+        # Hidden floats cover nothing
+        tab.set_float_hidden(top, True)
+        tab.set_float_hidden(big, True)
+        self.assertFalse(covered(normal))
+        # Raising a float changes what it covers
+        a, b = add(13, 'size=40%x40%'), add(14, 'size=40%x40%')
+        self.assertTrue(covered([a]))
+        self.assertFalse(covered([b]))
+        tab.set_active_window(a)
+        self.assertFalse(covered([a]))
+        self.assertTrue(covered([b]))
+
     def test_toggle_float_focus_restores_previous_window(self):
         tab, q, windows = self.make_float_tab(2)
         owner, other = windows.groups

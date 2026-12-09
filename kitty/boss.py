@@ -2100,20 +2100,23 @@ class Boss:
         if initial_os_window_id != tab.os_window_id:
             self.focus_os_window(tab.os_window_id, False)
         self.current_visual_select = VisualSelect(tab.id, tab.os_window_id, initial_tab_id, initial_os_window_id, choose_msg, callback, reactivate_prev_tab)
-        if tab.current_layout.only_active_window_visible:
+        alphanumerics = get_options().visual_window_select_characters
+        candidates = [(idx, w) for idx, w in tab.windows.iter_windows_with_number(only_visible=True) if only_window_ids is None or w.id in only_window_ids]
+        if (
+            tab.current_layout.only_active_window_visible
+            # Choose from a list when windows would have no character to identify
+            # them, or their character would be hidden under a floating window
+            or any(idx >= len(alphanumerics) for idx, _ in candidates)
+            or tab.visual_select_chars_covered(w for _, w in candidates)
+        ):
             self.select_window_in_tab_using_overlay(tab, choose_msg, only_window_ids)
             return
         km = KeyboardMode('__visual_select__')
         km.on_action = 'end'
         km.keymap[SingleKey(key=GLFW_FKEY_ESCAPE)].append(KeyDefinition(definition='visual_window_select_action_trigger 0'))
         fmap = get_name_to_functional_number_map()
-        alphanumerics = get_options().visual_window_select_characters
-        for idx, window in tab.windows.iter_windows_with_number(only_visible=True):
-            if only_window_ids is not None and window.id not in only_window_ids:
-                continue
+        for idx, window in candidates:
             ac = KeyDefinition(definition=f'visual_window_select_action_trigger {window.id}')
-            if idx >= len(alphanumerics):
-                break
             ch = alphanumerics[idx]
             window.screen.set_window_char(ch)
             self.current_visual_select.window_ids.append(window.id)
@@ -2169,11 +2172,13 @@ class Boss:
         windows: list[tuple[int | None, str]] = []
         selectable_windows: list[tuple[int, str]] = []
         for i, w in tab.windows.iter_windows_with_number(only_visible=False):
+            # Floating windows often have the same titles as the windows they float over
+            title = f'{w.title} (floating)' if tab.windows.float_for_window_id(w.id) is not None else w.title
             if only_window_ids is not None and w.id not in only_window_ids:
-                windows.append((None, f'Current window: {w.title}' if w is self.active_window else w.title))
+                windows.append((None, f'Current window: {title}' if w is self.active_window else title))
             else:
-                windows.append((w.id, w.title))
-                selectable_windows.append((w.id, w.title))
+                windows.append((w.id, title))
+                selectable_windows.append((w.id, title))
         if len(selectable_windows) < 2:
             self.visual_window_select_action_trigger(selectable_windows[0][0] if selectable_windows else 0)
             self.ring_bell_if_allowed(tab.os_window_id)

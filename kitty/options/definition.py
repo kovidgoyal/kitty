@@ -4435,6 +4435,9 @@ Display overlay numbers and alphabets on the window, and switch the focus to the
 window when you press the key. When there are only two windows, the focus will
 be switched directly without displaying the overlay. You can change the overlay
 characters and their order with option :opt:`visual_window_select_characters`.
+When a character would be covered by a floating window, or there are more
+windows than characters, the windows are instead chosen from a list of their
+titles.
 """,
 )
 map(

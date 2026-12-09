@@ -3,7 +3,7 @@
 
 import weakref
 from collections import deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import suppress
 from itertools import chain, count
 from math import ceil, sqrt
@@ -63,6 +63,24 @@ def compensatory_padding_away_from_title_bar(geom: WindowGeometry, title_bar_at_
             return geom
         spaces, compensatory = s._replace(top=s.top + d, bottom=s.bottom - d), c._replace(top=c.top + d, bottom=0)
     return geom._replace(top=geom.top + d, bottom=geom.bottom + d, spaces=spaces, compensatory=compensatory)
+
+
+def visual_select_char_rect(geometry: WindowGeometry, has_title: bool, cell_width: int, cell_height: int) -> tuple[int, int, int, int] | None:
+    """
+    The area, as (left, top, right, bottom), in which the character that
+    identifies a window when selecting windows visually is drawn, see
+    draw_window_number() in shaders.c. The character is assumed to be as wide as
+    it is tall, which it is not wider than. None if no character is drawn.
+    """
+    width, height = geometry.right - geometry.left, geometry.bottom - geometry.top
+    # The title bar drawn above the character, assuming a border width of one pixel, see window_bar_rect()
+    title_bar_height = cell_height + 4 if has_title and height > (cell_height + 1) * 2 else 0
+    size = min(12 * cell_height, height - title_bar_height - cell_height, width - cell_width)
+    if size < 4:
+        return None
+    left = geometry.left + max(0, (width - size) // 2)
+    top = geometry.top + title_bar_height + max(0, (height - size - title_bar_height) // 2)
+    return left, top, left + size, top + size
 
 
 class WindowGroup:
@@ -792,6 +810,29 @@ class WindowList:
                 if (w := self.id_map.get(g.active_window_id)) is not None:
                     yield num, w
                     num += 1
+
+    def visual_select_chars_covered(self, windows: Iterable[WindowType], cell_width: int, cell_height: int) -> bool:
+        """
+        True if the character that identifies any of the specified windows, when
+        selecting windows visually, would be covered, even partly, by a
+        floating window drawn above it.
+        """
+        floats = [(g, edges) for g in self.iter_float_groups(only_visible=True) if (edges := g.frame_edges()) is not None]
+        if not floats:
+            return False
+        for w in windows:
+            if (geometry := w.geometry) is None or (r := visual_select_char_rect(geometry, bool(w.title), cell_width, cell_height)) is None:
+                continue
+            group = self.group_for_window(w)
+            # Only the floats drawn after the group of the window can cover it
+            above = floats
+            for i, (g, _) in enumerate(floats):
+                if g is group:
+                    above = floats[i + 1 :]
+                    break
+            if any(r[0] < e[2] and e[0] < r[2] and r[1] < e[3] and e[1] < r[3] for _, e in above):
+                return True
+        return False
 
     def _most_recent_main_group_idx(self) -> int:
         gid_map = {g.id: i for i, g in enumerate(self.groups)}

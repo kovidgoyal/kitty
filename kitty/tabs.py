@@ -1840,7 +1840,9 @@ class Tab:  # {{{
         'win',
         """
         Focus a visible window by pressing the number of the window. Window numbers are displayed
-        over the windows for easy selection in this mode. See :opt:`visual_window_select_characters`.
+        over the windows for easy selection in this mode. When a number would be covered by
+        a floating window, or there are more windows than numbers, the window is chosen from a
+        list of window titles instead. See :opt:`visual_window_select_characters`.
         """,
     )
     def focus_visible_window(self) -> None:
@@ -1885,6 +1887,11 @@ class Tab:  # {{{
             if g.focusable:
                 self.windows.set_active_group(g.id)
                 break
+
+    def visual_select_chars_covered(self, windows: Iterable[Window]) -> bool:
+        "True if floating windows cover the character of any of the windows when selecting windows visually, see WindowList.visual_select_chars_covered()"
+        cw, ch = cell_size_for_window(self.os_window_id)
+        return self.windows.visual_select_chars_covered(windows, cw, ch)
 
     def focus_nth_next_float(self, delta: int) -> bool:
         """
