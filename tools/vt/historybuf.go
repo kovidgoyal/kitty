@@ -81,11 +81,15 @@ func (self *HistoryBuf) cells_at(pos uint) []Cell {
 	return s.cells[i*self.xnum : (i+1)*self.xnum]
 }
 
-// The cells of the line at buffer position pos, which the caller must not modify
-func (self *HistoryBuf) cells_at_readonly(pos uint) []Cell {
+// The cells of the line at buffer position pos, without marking them all as used. The caller can modify only the cells
+// that are not blank, and must leave them not blank, so that the cells after the used ones stay blank.
+func (self *HistoryBuf) cells_at_untracked(pos uint) []Cell {
 	s, i := self.segment_for(pos)
 	return s.cells[i*self.xnum : (i+1)*self.xnum]
 }
+
+// The cells of the line at buffer position pos, which the caller must not modify
+func (self *HistoryBuf) cells_at_readonly(pos uint) []Cell { return self.cells_at_untracked(pos) }
 
 func (self *HistoryBuf) attrs_at(pos uint) *LineAttrs {
 	s, i := self.segment_for(pos)
@@ -343,10 +347,11 @@ func (self *HistoryBuf) neighbour_row_of_oldest_line(dy int) ([]Cell, bool) {
 }
 
 // The cells of the line with line number lnum, counting from the newest. The row above the oldest line is the last
-// line written to the pager history, if there is one. Otherwise there is no such line and nil is returned.
+// line written to the pager history, if there is one. Otherwise there is no such line and nil is returned. The cells
+// must not be modified.
 func (self *HistoryBuf) row_cells(lnum uint) []Cell {
 	if lnum < self.count {
-		return self.Line(lnum).Cells
+		return self.cells_at_readonly(self.index_of(lnum))
 	}
 	if ph := self.pagerhist; lnum == self.count && ph != nil && uint(len(ph.last_line)) == self.xnum {
 		return ph.last_line

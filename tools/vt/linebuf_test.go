@@ -129,4 +129,22 @@ func TestLineBufUsedCells(t *testing.T) {
 	if c := s.linebuf.Line(2).Cells[9]; c.W2.Style_idx() == 0 {
 		t.Fatalf("erased cell does not have the style of the cursor: %v", c)
 	}
+	// garbage collection and reading the rows of the history do not mark all the cells of its lines as used
+	p.Parse([]byte("\x1b[m\r\nab\r\n\r\n\r\n"))
+	hb := s.historybuf
+	newest_history_used := func() uint {
+		seg, i := hb.segment_for(hb.index_of(0))
+		return uint(seg.used[i])
+	}
+	if q := newest_history_used(); q != 2 {
+		t.Fatalf("used cells of the newest history line: %d != 2", q)
+	}
+	s.GarbageCollectTextCache()
+	s.GarbageCollectStyleTable()
+	s.garbage_collect_hyperlink_pool(true)
+	_ = hb.row_cells(0)
+	if q := newest_history_used(); q != 2 {
+		t.Fatalf("used cells of the newest history line after garbage collection: %d != 2", q)
+	}
+	check(2, 0)
 }
