@@ -37,22 +37,42 @@ var host_opts HostOptions
 // The same cell size as benchmark.py
 const host_cell_width, host_cell_height = 10, 20
 
+// Writes the replies of the terminal to the master of the pty. The handlers ignore errors writing replies, so the
+// first one is recorded here, to report after the benchmark.
+type reply_writer struct {
+	fd  int
+	err error
+}
+
+func (self *reply_writer) Write(p []byte) (written int, err error) {
+	for written < len(p) {
+		n, werr := unix.Write(self.fd, p[written:])
+		if werr != nil {
+			if werr == unix.EINTR || werr == unix.EAGAIN {
+				continue
+			}
+			err = fmt.Errorf("Failed to write a reply to the pty: %w", werr)
+			if self.err == nil {
+				self.err = err
+			}
+			return
+		}
+		written += n
+	}
+	return
+}
+
 // A parser handler that does nothing but answer the device status query the benchmark ends with
 type noop_host struct {
 	vt.NoopHandler
-	master int
+	output *reply_writer
 }
 
 func (self *noop_host) ReportDeviceStatus(which uint, private bool) {
 	if which == 5 && !private {
-		_, _ = unix.Write(self.master, []byte("\x1b[0n"))
+		_, _ = self.output.Write([]byte("\x1b[0n")) // the error is recorded in output
 	}
 }
-
-// Writes the replies of the Screen to the master of the pty
-type fd_writer int
-
-func (self fd_writer) Write(p []byte) (int, error) { return unix.Write(int(self), p) }
 
 // Appends data to the first tail_len bytes of tail, dropping the oldest bytes so that it fits, and returns the new
 // length, so that tail holds the last bytes of everything appended, in order
@@ -67,17 +87,17 @@ func append_to_tail(tail []byte, tail_len int, data []byte) int {
 	return tail_len + copy(tail[tail_len:], data)
 }
 
-func new_engine(name string, master int) (vt.Handler, error) {
+func new_engine(name string, output *reply_writer) (vt.Handler, error) {
 	switch name {
 	case "noop":
-		return &noop_host{master: master}, nil
+		return &noop_host{output: output}, nil
 	case "screen":
 		s, err := vt.NewScreen(uint(host_opts.Columns), uint(host_opts.Lines), uint(host_opts.Scrollback))
 		if err != nil {
 			return nil, err
 		}
 		s.CellWidth, s.CellHeight = host_cell_width, host_cell_height
-		s.Output = fd_writer(master)
+		s.Output = output
 		return s, nil
 	}
 	return nil, fmt.Errorf("Unknown engine: %s", name)
@@ -101,7 +121,8 @@ func run_host(benchmarks []string) (err error) {
 	if err = unix.IoctlSetWinsize(master, unix.TIOCSWINSZ, ws); err != nil {
 		return err
 	}
-	handler, err := new_engine(host_opts.Engine, master)
+	replies := &reply_writer{fd: master}
+	handler, err := new_engine(host_opts.Engine, replies)
 	if err != nil {
 		return err
 	}
@@ -170,7 +191,10 @@ func run_host(benchmarks []string) (err error) {
 	elapsed := time.Since(start)
 	child_running = false
 	if err = cmd.Wait(); err != nil {
-		return fmt.Errorf("The benchmark failed: %w, its output ended with: %q", err, string(tail[:tail_len]))
+		return errors.Join(fmt.Errorf("The benchmark failed: %w, its output ended with: %q", err, string(tail[:tail_len])), replies.err)
+	}
+	if replies.err != nil {
+		return replies.err
 	}
 	data, err := os.ReadFile(output.Name())
 	if err != nil {
