@@ -52,6 +52,19 @@ type fd_writer int
 
 func (self fd_writer) Write(p []byte) (int, error) { return unix.Write(int(self), p) }
 
+// Appends data to the first tail_len bytes of tail, dropping the oldest bytes so that it fits, and returns the new
+// length, so that tail holds the last bytes of everything appended, in order
+func append_to_tail(tail []byte, tail_len int, data []byte) int {
+	if len(data) >= len(tail) {
+		return copy(tail, data[len(data)-len(tail):])
+	}
+	if keep := len(tail) - len(data); tail_len > keep {
+		copy(tail, tail[tail_len-keep:tail_len])
+		tail_len = keep
+	}
+	return tail_len + copy(tail[tail_len:], data)
+}
+
 func new_engine(name string, master int) (vt.Handler, error) {
 	switch name {
 	case "noop":
@@ -133,8 +146,7 @@ func run_host(benchmarks []string) (err error) {
 		}
 		parser.Parse(buf[:n])
 		// For the error message if the benchmark fails
-		tail_len = min(len(tail), tail_len+n)
-		copy(tail[:], buf[max(0, n-len(tail)):n])
+		tail_len = append_to_tail(tail[:], tail_len, buf[:n])
 	}
 	elapsed := time.Since(start)
 	if err = cmd.Wait(); err != nil {
