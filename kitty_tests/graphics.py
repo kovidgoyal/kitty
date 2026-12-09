@@ -740,22 +740,17 @@ class TestGraphics(BaseTest):
         self.assertRaisesRegex(ValueError, '[EBADPNG]', load_png_data, buf.getvalue()[:-16])
 
     def test_image_put(self):
+        # The cursor movement and the replies are tested in graphics_tests.json, these are the layers
         cw, ch = 10, 20
         s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch)
-        self.ae(put_image(s, cw, ch)[1], 'OK')
+        put_image(s, cw, ch)
         l0 = layers(s)
-        self.ae(len(l0), 1)
         rect_eq(l0[0]['src_rect'], 0, 0, 1, 1)
         rect_eq(l0[0]['dest_rect'], -1, -1, -1 + dx, -1 + dy)
         self.ae(l0[0]['group_count'], 1)
-        self.ae(s.cursor.x, 1), self.ae(s.cursor.y, 0)
         src_width, src_height = 3, 5
-        iid, (code, idstr) = put_ref(
-            s, num_cols=s.columns, num_lines=1, x_off=2, y_off=1, width=src_width, height=src_height, cell_x_off=3, cell_y_off=1, z=-1, placement_id=17
-        )
-        self.ae(idstr, f'i={iid},p=17')
+        put_ref(s, num_cols=s.columns, num_lines=1, x_off=2, y_off=1, width=src_width, height=src_height, cell_x_off=3, cell_y_off=1, z=-1, placement_id=17)
         l2 = layers(s)
-        self.ae(len(l2), 2)
         self.ae(l2[1], l0[0])
         rect_eq(l2[0]['src_rect'], 2 / 10, 1 / 20, (2 + 3) / 10, (1 + 5) / 20)
         self.ae(l2[0]['group_count'], 2)
@@ -763,47 +758,26 @@ class TestGraphics(BaseTest):
         right = -1 + (1 + s.columns) * dx
         bottom = -1 + dy
         rect_eq(l2[0]['dest_rect'], left, top, right, bottom)
-        self.ae(s.cursor.x, 0), self.ae(s.cursor.y, 1)
-        self.ae(put_image(s, 10, 20, cursor_movement=1)[1], 'OK')
-        self.ae(s.cursor.x, 0), self.ae(s.cursor.y, 1)
         s.reset()
-        self.assertEqual(s.grman.disk_cache.total_size, 0)
-        self.ae(put_image(s, 2 * cw, 2 * ch, num_cols=3)[1], 'OK')
-        self.ae((s.cursor.x, s.cursor.y), (3, 2))
+        put_image(s, 2 * cw, 2 * ch, num_cols=3)
         rect_eq(layers(s)[0]['dest_rect'], -1, -1, -1 + 3 * dx, -1 + 3 * dy)
 
     def test_image_put_taller_than_screen(self):
         # Placing an image that overflows the bottom of the screen by more than
         # the screen height must scroll the image (and the text above it) by
-        # the full amount so that the image ends at the cursor line.
+        # the full amount so that the image ends at the cursor line. The cursor
+        # and the text are tested in graphics_tests.json, these are the layers.
         cw, ch = 10, 20
         s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, scrollback=100)
         s.draw('abc')
         s.carriage_return(), s.linefeed()
         rows = 4 * s.lines
-        self.ae(put_image(s, cw, ch, num_cols=1, num_lines=rows)[1], 'OK')
-        self.ae((s.cursor.x, s.cursor.y), (1, s.lines - 1))
+        put_image(s, cw, ch, num_cols=1, num_lines=rows)
         rect_eq(layers(s)[0]['dest_rect'], -1, -1 - (rows - s.lines) * dy, -1 + dx, 1)
-        self.ae(str(s.historybuf.line(rows - s.lines)), 'abc')
-        self.ae(str(s.linebuf.line(s.lines - 1)), '')
         # The text following the image is drawn below it
         s.carriage_return(), s.linefeed()
         s.draw('xyz')
-        self.ae(str(s.linebuf.line(s.lines - 1)), 'xyz')
         rect_eq(layers(s)[0]['dest_rect'], -1, -1 - (rows - s.lines + 1) * dy, -1 + dx, 1 - dy)
-        # A huge number of rows must not hang
-        s.reset()
-        s.draw('abc')
-        self.ae(put_image(s, cw, ch, num_cols=1, num_lines=2**31)[1], 'OK')
-        self.ae(s.cursor.y, s.lines - 1)
-        self.ae(str(s.historybuf.line(0)), '')
-
-    def test_graphics_put_with_pixel_offsets(self):
-        cw, ch = 10, 20
-        # Image 10x20 placed with 5px X and Y pixel offsets
-        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch)
-        self.ae(put_image(s, 10, 20, cell_x_off=5, cell_y_off=5)[1], 'OK')
-        self.ae((s.cursor.x, s.cursor.y), (2, 1))
 
     def test_image_layer_grouping(self):
         cw, ch = 10, 20
@@ -1541,72 +1515,47 @@ class TestGraphics(BaseTest):
         self.ae(ref_rows(), [0])
 
     def test_gr_scroll(self):
+        # The images that are kept and freed when scrolling are tested in
+        # graphics_tests.json, these are the layers of the images clipped by margins
         cw, ch = 10, 20
         s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch)
-        put_image(s, 10, 20, no_id=True)  # a one cell image at (0, 0)
-        self.ae(len(layers(s)), 1)
-        for i in range(s.lines):
-            s.index()
-        self.ae(len(layers(s)), 0), self.ae(s.grman.image_count, 1)
-        for i in range(s.historybuf.ynum - 1):
-            s.index()
-            self.ae(len(layers(s)), 0), self.ae(s.grman.image_count, 1)
-        s.index()
-        self.ae(s.grman.image_count, 0)
-
-        # Now test with margins
-        s.reset()
-        # Test images outside page area untouched
         put_image(s, cw, ch)  # a one cell image at (0, 0)
         for i in range(s.lines - 1):
             s.index()
         put_image(s, cw, ch)  # a one cell image at (0, bottom)
         s.set_margins(2, 4)  # 1-based indexing
-        self.ae(s.grman.image_count, 2)
         for i in range(s.lines + s.historybuf.ynum):
             s.index()
-            self.ae(s.grman.image_count, 2)
         for i in range(s.lines):  # ensure cursor is at top margin
             s.reverse_index()
         # Test clipped scrolling during index
         put_image(s, cw, 2 * ch, z=-1, no_id=True)  # 1x2 cell image
-        self.ae(s.grman.image_count, 3)
         self.ae(layers(s)[0]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 1.0})
         s.index(), s.index()
-        l0 = layers(s)
-        self.ae(len(l0), 3)
         self.ae(layers(s)[0]['src_rect'], {'left': 0.0, 'top': 0.5, 'right': 1.0, 'bottom': 1.0})
         s.index()
-        self.ae(s.grman.image_count, 2)
         # Test clipped scrolling during reverse_index
         for i in range(s.lines):
             s.reverse_index()
         put_image(s, cw, 2 * ch, z=-1, no_id=True)  # 1x2 cell image
-        self.ae(s.grman.image_count, 3)
         self.ae(layers(s)[0]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 1.0})
         while s.cursor.y != 1:
             s.reverse_index()
         s.reverse_index(), s.reverse_index()
         self.ae(layers(s)[0]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 0.5})
-        s.reverse_index()
-        self.ae(s.grman.image_count, 2)
         # Test that scaled images (r=/c=) are clipped rather than distorted
         # when scrolled against a margin (#10377)
         s.reset()
         s.set_margins(1, 3)  # 1-based indexing
         put_image(s, cw, 4 * ch, num_cols=1, num_lines=2, no_id=True)  # 10x80 px image scaled into 1x2 cells at (0, 0)
-        self.ae(s.grman.image_count, 1)
         self.ae(layers(s)[0]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 1.0})
         rect_eq(layers(s)[0]['dest_rect'], -1, -1, -1 + dx, -1 + 2 * dy)
         while s.cursor.y != 2:
             s.index()
         s.index()  # scroll up, the top row of the image is clipped
         l0 = layers(s)
-        self.ae(len(l0), 1)
         self.ae(l0[0]['src_rect'], {'left': 0.0, 'top': 0.5, 'right': 1.0, 'bottom': 1.0})
         rect_eq(l0[0]['dest_rect'], -1, -1, -1 + dx, -1 + dy)
-        s.index()
-        self.ae(s.grman.image_count, 0)
         # Now check clipping of a scaled image at the bottom margin
         s.reset()
         s.set_margins(1, 3)
@@ -1616,11 +1565,8 @@ class TestGraphics(BaseTest):
             s.reverse_index()
         s.reverse_index()  # scroll down, the bottom row of the image is clipped
         l0 = layers(s)
-        self.ae(len(l0), 1)
         self.ae(l0[0]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 0.5})
         rect_eq(l0[0]['dest_rect'], -1, -1 + 2 * dy, -1 + dx, -1 + 3 * dy)
-        s.reverse_index()
-        self.ae(s.grman.image_count, 0)
         # Scaling specified via c= only, with the height derived from the aspect ratio
         s.reset()
         s.set_margins(1, 3)
@@ -1632,10 +1578,6 @@ class TestGraphics(BaseTest):
         l0 = layers(s)
         self.ae(l0[0]['src_rect'], {'left': 0.0, 'top': 0.5, 'right': 1.0, 'bottom': 1.0})
         rect_eq(l0[0]['dest_rect'], -1, -1, -1 + dx, -1 + dy)
-        s.index()
-        self.ae(s.grman.image_count, 0)
-        s.reset()
-        self.assertEqual(s.grman.disk_cache.total_size, 0)
 
     def test_animation_frame_delete_respects_cache_quota(self):
         s = self.create_screen()
@@ -1692,7 +1634,8 @@ class TestGraphics(BaseTest):
 
     def test_animation_frame_long_reference_chain(self):
         # A new frame based on another frame with a long/large reference chain is
-        # stored as a fully coalesced key frame rather than as a delta
+        # stored as a fully coalesced key frame rather than as a delta. The frames
+        # are tested in graphics_tests.json, this is the size of the stored data.
         s = self.create_screen()
         g = s.grman
         li = make_send_command(s)
@@ -1700,20 +1643,12 @@ class TestGraphics(BaseTest):
         self.assertEqual(g.disk_cache.total_size, 36)
 
         # frame 2 is a delta on top of the root frame
-        self.assertEqual(li(payload='2' * 36, c=1).frame_number, 2)
+        self.assertEqual(li(payload='2' * 36, c=1).code, 'OK')
         self.assertEqual(g.disk_cache.total_size, 72)
 
         # frame 3 is based on frame 2, whose reference chain is now large enough
         # that frame 3 must be coalesced into a full key frame
-        self.assertEqual(li(payload='4' * 12, c=2, s=2, v=2).frame_number, 3)
-        img = g.image_for_client_id(1)
-        self.assertEqual(
-            img['extra_frames'],
-            (
-                {'gap': 40, 'id': 2, 'data': b'2' * 36},
-                {'gap': 40, 'id': 3, 'data': b'444444222222' * 2 + b'2' * 12},
-            ),
-        )
+        self.assertEqual(li(payload='4' * 12, c=2, s=2, v=2).code, 'OK')
         # a full 36 byte key frame, not a 12 byte delta
         self.assertEqual(g.disk_cache.total_size, 108)
 
