@@ -14,8 +14,9 @@ func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 	self.nuke_multiline_chars_torn_by_scroll(top, bottom, true, add_to_history)
 	self.linebuf.Index(top, bottom)
 	if add_to_history {
-		// the line that was at top is now at bottom
-		self.historybuf.push(self.linebuf.Line(bottom))
+		// the line that was at top is now at bottom, only the cells that are not blank are copied
+		lb := self.linebuf
+		self.historybuf.push(Line{Attrs: lb.attrs[bottom], Cells: lb.cells_for_line_readonly(bottom)[:lb.used_cells(bottom)], text_cache: lb.text_cache})
 		// Keep a scrolled back viewport anchored on the same content
 		if self.scrolled_by > 0 && self.scrolled_by < self.historybuf.Count() {
 			self.scrolled_by++

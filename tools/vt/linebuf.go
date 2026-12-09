@@ -19,6 +19,11 @@ type LineBuf struct {
 	line_map, scratch []uint
 	xnum, ynum        uint
 	text_cache        *TextCache
+	// For each row of cells, indexed like cells, not by line number: all the cells of the row from this index on are
+	// blank (zero). Scrolling and clearing only need to deal with the cells before it. Getting the cells of a line
+	// that can be modified sets it to the width of the line, only the code that knows what it writes lowers it
+	// again, see note_written().
+	used []uint32
 }
 
 // Create a LineBuf with the specified size. The text cache, which also holds
@@ -37,6 +42,7 @@ func NewLineBuf(xnum, ynum uint, tc *TextCache) *LineBuf {
 		cells:   make([]Cell, xnum*ynum, xnum*(ynum+extra_capacity)),
 		attrs:   make([]LineAttrs, len(lm), cap(lm)),
 		scratch: make([]uint, len(lm), cap(lm)),
+		used:    make([]uint32, len(lm), cap(lm)),
 		xnum:    xnum, ynum: ynum, line_map: lm, text_cache: tc,
 	}
 }
@@ -46,9 +52,30 @@ func (self *LineBuf) Ynum() uint { return self.ynum }
 
 func (self *LineBuf) TextCache() *TextCache { return self.text_cache }
 
+// The cells of the line y, which the caller can modify.
 func (self *LineBuf) cells_for_line(y uint) []Cell {
 	idx := self.line_map[y]
+	self.used[idx] = uint32(self.xnum)
 	return self.cells[idx*self.xnum : (idx+1)*self.xnum]
+}
+
+// The cells of the line y, which the caller must not modify.
+func (self *LineBuf) cells_for_line_readonly(y uint) []Cell {
+	idx := self.line_map[y]
+	return self.cells[idx*self.xnum : (idx+1)*self.xnum]
+}
+
+// The number of cells at the start of the line y that can be non-blank, the others are blank.
+func (self *LineBuf) used_cells(y uint) uint {
+	return uint(self.used[self.line_map[y]])
+}
+
+// Record that cells before end, which is at most the width of the line, in the line y were modified, after getting them with cells_for_line_readonly(). For
+// code that knows exactly which cells it modifies, so that cells_for_line() does not have to assume all of them.
+func (self *LineBuf) note_written(y, end uint) {
+	if u := &self.used[self.line_map[y]]; end > uint(*u) {
+		*u = uint32(end)
+	}
 }
 
 // The line y, which is a view into the buffer, see Line
@@ -62,6 +89,8 @@ func (self *LineBuf) AddLines(n uint) {
 		self.line_map = self.line_map[0:ynum:cap(self.line_map)]
 		self.scratch = self.scratch[0:ynum:cap(self.scratch)]
 		self.attrs = self.attrs[0:ynum:cap(self.attrs)]
+		self.used = self.used[0:ynum:cap(self.used)]
+		clear(self.used[self.ynum:])
 		self.cells = self.cells[0 : ynum*self.xnum : cap(self.cells)]
 		// the memory beyond the old length can hold what was there before the lines were removed
 		clear(self.attrs[self.ynum:])
@@ -73,6 +102,8 @@ func (self *LineBuf) AddLines(n uint) {
 		newattrs := make([]LineAttrs, ynum, ynum+extra_capacity)
 		copy(newattrs, self.attrs)
 		newlinemap := make([]uint, ynum, ynum+extra_capacity)
+		newused := make([]uint32, ynum, ynum+extra_capacity)
+		copy(newused, self.used)
 		copy(newlinemap, self.line_map)
 		for n = self.ynum; n < ynum; n++ {
 			newlinemap[n] = n
@@ -81,6 +112,7 @@ func (self *LineBuf) AddLines(n uint) {
 		copy(newcells, self.cells)
 		self.attrs = newattrs
 		self.line_map = newlinemap
+		self.used = newused
 		self.cells = newcells
 		self.scratch = make([]uint, len(self.line_map), cap(self.line_map))
 	}
@@ -90,6 +122,7 @@ func (self *LineBuf) AddLines(n uint) {
 // Clear all the lines
 func (self *LineBuf) Clear() {
 	clear(self.cells)
+	clear(self.used)
 	clear(self.attrs)
 	for i := range self.line_map {
 		self.line_map[i] = uint(i)
@@ -136,7 +169,7 @@ func (self *LineBuf) ClearLines(cursor *Cursor, start, end uint) {
 
 // Clear the line y, and its attributes if clear_attrs is true
 func (self *LineBuf) ClearLine(y uint, clear_attrs bool) {
-	clear(self.cells_for_line(y))
+	self.clear_cells_of_line(y)
 	if clear_attrs {
 		self.attrs[y] = 0
 	}
@@ -144,7 +177,7 @@ func (self *LineBuf) ClearLine(y uint, clear_attrs bool) {
 
 // Whether the last cell of the line y is wrapped, which means that the next line continues it
 func (self *LineBuf) LineEndsWithContinuation(y uint) bool {
-	return y < self.ynum && self.cells_for_line(y)[self.xnum-1].W1.Next_char_was_wrapped() != 0
+	return y < self.ynum && self.cells_for_line_readonly(y)[self.xnum-1].W1.Next_char_was_wrapped() != 0
 }
 
 func (self *LineBuf) SetLastCharAsContinuation(y uint, continued bool) {
@@ -222,8 +255,15 @@ func (self *LineBuf) DeleteLines(num, y, bottom uint) {
 	}
 }
 
+// Blank the cells of the line y, only the ones that are not blank already
+func (self *LineBuf) clear_cells_of_line(y uint) {
+	idx := self.line_map[y]
+	clear(self.cells[idx*self.xnum : idx*self.xnum+uint(self.used[idx])])
+	self.used[idx] = 0
+}
+
 func (self *LineBuf) clear_line_and_attrs(y uint) {
-	clear(self.cells_for_line(y))
+	self.clear_cells_of_line(y)
 	self.attrs[y] = 0
 }
 

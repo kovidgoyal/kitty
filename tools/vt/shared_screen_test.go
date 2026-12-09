@@ -706,12 +706,18 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 		var result any
 		for _, op := range step.Ops {
 			result = st.run_op(op)
+			check_used_cells(t, st.s.main_linebuf, msg+" main after op")
+			check_used_cells(t, st.s.alt_linebuf, msg+" alt after op")
+			check_used_history_cells(t, st.s.historybuf, msg+" history after op")
 		}
 		if step.Result != nil && !json_equal(t, result, step.Result) {
 			t.Errorf("%s: result is %v expected %s", msg, result, step.Result)
 		}
 		if step.Input != nil {
 			st.p.Parse(unescape_bytes(t, *step.Input))
+			check_used_cells(t, st.s.main_linebuf, msg+" main after input")
+			check_used_cells(t, st.s.alt_linebuf, msg+" alt after input")
+			check_used_history_cells(t, st.s.historybuf, msg+" history after input")
 		}
 		st.check(step)
 		_ = s
