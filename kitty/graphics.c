@@ -3324,7 +3324,7 @@ W(image_for_client_id) {
 
 W(image_for_client_number) {
     unsigned long num = PyLong_AsUnsignedLong(args);
-    Image *img = img_by_client_number(self, num);
+    Image *img = num ? img_by_client_number(self, num) : NULL;
     if (!img) Py_RETURN_NONE;
     return image_as_dict(self, img);
 }
