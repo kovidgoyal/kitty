@@ -1,0 +1,104 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package vt
+
+import (
+	"slices"
+	"testing"
+)
+
+// The states of the graphics manager that the shared tests do not reach, as they are specific to this implementation
+
+func TestBlendPixels(t *testing.T) {
+	// The expected values were calculated with exact arithmetic, see blend_pixel_over_straight() in simd-string.h
+	for _, tc := range []struct{ dst, src, want [4]byte }{
+		{[4]byte{10, 20, 30, 255}, [4]byte{200, 100, 50, 128}, [4]byte{105, 60, 40, 255}},
+		// the colors are 139.91 and 128.75, which are rounded to nearest
+		{[4]byte{0, 255, 0, 200}, [4]byte{255, 0, 0, 100}, [4]byte{115, 140, 0, 222}},
+		{[4]byte{200, 30, 5, 60}, [4]byte{90, 10, 250, 77}, [4]byte{129, 17, 164, 119}},
+		// both fully transparent leaves the destination unchanged
+		{[4]byte{1, 2, 3, 0}, [4]byte{4, 5, 6, 0}, [4]byte{1, 2, 3, 0}},
+	} {
+		got := tc.dst
+		blend_pixel_over_straight(got[:], tc.src[:])
+		if got != tc.want {
+			t.Errorf("%v over %v: expected %v got %v", tc.src, tc.dst, tc.want, got)
+		}
+	}
+	dst := []byte{10, 20, 30}
+	blend_pixel_over_opaque(dst, []byte{200, 100, 50, 128}, 3)
+	if want := []byte{105, 60, 40}; !slices.Equal(dst, want) {
+		t.Errorf("opaque: expected %v got %v", want, dst)
+	}
+	dst4 := []byte{10, 20, 30, 7}
+	blend_pixel_over_opaque(dst4, []byte{200, 100, 50, 128}, 4)
+	if want := []byte{105, 60, 40, 255}; !slices.Equal(dst4, want) {
+		t.Errorf("opaque with alpha: expected %v got %v", want, dst4)
+	}
+}
+
+func TestTrimPredicates(t *testing.T) {
+	ref := []*image_ref{{}}
+	for _, tc := range []struct {
+		name                 string
+		img                  graphics_image
+		add_trim, quota_trim bool
+	}{
+		{"not loaded", graphics_image{client_id: 1, refs: ref}, true, true},
+		{"loaded, no id, no refs", graphics_image{root_frame_data_loaded: true}, true, true},
+		{"loaded, an id, no refs", graphics_image{root_frame_data_loaded: true, client_id: 1}, false, true},
+		{"loaded, an id, refs", graphics_image{root_frame_data_loaded: true, client_id: 1, refs: ref}, false, false},
+		{"loaded, no id, refs", graphics_image{root_frame_data_loaded: true, refs: ref}, false, false},
+	} {
+		if got := add_trim_predicate(&tc.img); got != tc.add_trim {
+			t.Errorf("%s: add_trim_predicate: expected %v", tc.name, tc.add_trim)
+		}
+		if got := trim_predicate(&tc.img); got != tc.quota_trim {
+			t.Errorf("%s: trim_predicate: expected %v", tc.name, tc.quota_trim)
+		}
+	}
+}
+
+func TestZeroCellSizeIsOne(t *testing.T) {
+	s, err := NewScreen(10, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a screen that does not know the size of its cells must not divide by zero when placing an image
+	s.HandleGraphicsCommand(&GraphicsCommand{Action: 'T', Id: 1, Format: graphics_format_rgb, Data_width: 1, Data_height: 1}, []byte{1, 2, 3})
+	if c := s.grman.image_count(); c != 1 {
+		t.Fatalf("expected one image got %d", c)
+	}
+}
+
+func TestGraphicsCommandsDirtyTheScreenAsInC(t *testing.T) {
+	s, err := NewScreen(10, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	px := []byte{1, 2, 3}
+	run := func(cmd GraphicsCommand, payload []byte) bool {
+		s.IsDirty = false
+		s.HandleGraphicsCommand(&cmd, payload)
+		return s.IsDirty
+	}
+	rgb := GraphicsCommand{Id: 1, Format: graphics_format_rgb, Data_width: 1, Data_height: 1}
+	rgb.Action = 't'
+	if run(rgb, px) {
+		t.Error("loading a new image dirtied the screen")
+	}
+	// replacing an image that exists, which removes what it showed, does
+	if !run(rgb, px) {
+		t.Error("replacing an image did not dirty the screen")
+	}
+	if !run(GraphicsCommand{Action: 'p', Id: 1}, nil) {
+		t.Error("placing an image did not dirty the screen")
+	}
+	if !run(GraphicsCommand{Action: 'd', Delete_action: 'a'}, nil) {
+		t.Error("deleting placements did not dirty the screen")
+	}
+	// deleting the placements of an image by number never dirties the screen
+	if run(GraphicsCommand{Action: 'd', Delete_action: 'n', Image_number: 1}, nil) {
+		t.Error("deleting by number dirtied the screen")
+	}
+}

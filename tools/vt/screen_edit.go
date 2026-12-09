@@ -13,6 +13,7 @@ var _ = fmt.Print
 func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 	self.nuke_multiline_chars_torn_by_scroll(top, bottom, true, add_to_history)
 	self.linebuf.Index(top, bottom)
+	self.index_graphics(-1, add_to_history, top, bottom)
 	if add_to_history {
 		// the line that was at top is now at bottom, only the cells that are not blank are copied
 		lb := self.linebuf
@@ -31,6 +32,7 @@ func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 
 func (self *Screen) index_down(top, bottom uint, scroll_history bool) {
 	self.linebuf.ReverseIndex(top, bottom)
+	self.index_graphics(1, scroll_history, top, bottom)
 	self.last_visited_prompt_index(top, bottom, false, scroll_history)
 	self.index_selection(false, top, bottom, scroll_history)
 	self.linebuf.ClearLine(top, true)
@@ -186,6 +188,7 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 		fallthrough
 	case 2, 3:
 		self.clear_extra_cursors()
+		self.grman.clear(how == 3)
 		a, b = 0, self.lines
 	default:
 		return
