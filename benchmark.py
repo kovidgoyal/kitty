@@ -316,7 +316,7 @@ def main() -> None:
         type=int,
         default=None,
         metavar='N',
-        help='Number of repetitions of each benchmark (default: kitten default of 100, for tab_bar it depends on the number of tabs)',
+        help='Number of repetitions of each benchmark (default: kitten default of 500, for tab_bar it depends on the number of tabs)',
     )
     p.add_argument(
         '--compare-with',
