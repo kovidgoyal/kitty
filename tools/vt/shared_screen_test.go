@@ -687,6 +687,15 @@ func (st *screen_test_state) check_cpu_cell(x uint, y int, want *test_cpu_cell) 
 	}
 }
 
+// Check that the cells after the used ones of every line of the screen and history are blank
+func (st *screen_test_state) check_used_cells(when string) {
+	st.t.Helper()
+	// the message is only formatted on failure, as this runs after every op
+	check_used_cells(st.t, st.s.main_linebuf, st.msg, "main", when)
+	check_used_cells(st.t, st.s.alt_linebuf, st.msg, "alt", when)
+	check_used_history_cells(st.t, st.s.historybuf, st.msg, when)
+}
+
 func run_shared_screen_test(t *testing.T, test shared_test) {
 	t.Helper()
 	var test_spec screen_spec
@@ -706,18 +715,14 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 		var result any
 		for _, op := range step.Ops {
 			result = st.run_op(op)
-			check_used_cells(t, st.s.main_linebuf, msg+" main after op")
-			check_used_cells(t, st.s.alt_linebuf, msg+" alt after op")
-			check_used_history_cells(t, st.s.historybuf, msg+" history after op")
+			st.check_used_cells("after op")
 		}
 		if step.Result != nil && !json_equal(t, result, step.Result) {
 			t.Errorf("%s: result is %v expected %s", msg, result, step.Result)
 		}
 		if step.Input != nil {
 			st.p.Parse(unescape_bytes(t, *step.Input))
-			check_used_cells(t, st.s.main_linebuf, msg+" main after input")
-			check_used_cells(t, st.s.alt_linebuf, msg+" alt after input")
-			check_used_history_cells(t, st.s.historybuf, msg+" history after input")
+			st.check_used_cells("after input")
 		}
 		st.check(step)
 		_ = s
