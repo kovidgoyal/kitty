@@ -3,6 +3,10 @@
 package vt
 
 import (
+	"bytes"
+	"compress/zlib"
+	"encoding/binary"
+	"hash/crc32"
 	"slices"
 	"testing"
 )
@@ -100,5 +104,54 @@ func TestGraphicsCommandsDirtyTheScreenAsInC(t *testing.T) {
 	// deleting the placements of an image by number never dirties the screen
 	if run(GraphicsCommand{Action: 'd', Delete_action: 'n', Image_number: 1}, nil) {
 		t.Error("deleting by number dirtied the screen")
+	}
+}
+
+func png_chunk(name string, data ...byte) []byte {
+	ans := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
+	ans = append(ans, name...)
+	ans = append(ans, data...)
+	return binary.BigEndian.AppendUint32(ans, crc32.ChecksumIEEE(ans[4:]))
+}
+
+// A PNG image that is a row of pixels with the given palette indices, the chunks before the palette and the alphas of
+// the entries of the palette
+func palette_png(t *testing.T, palette, alphas, indices []byte, before_palette ...[]byte) []byte {
+	var raw bytes.Buffer
+	w := zlib.NewWriter(&raw)
+	if _, err := w.Write(append([]byte{0}, indices...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ihdr := binary.BigEndian.AppendUint32(nil, uint32(len(indices)))
+	ihdr = append(binary.BigEndian.AppendUint32(ihdr, 1), 8, 3, 0, 0, 0)
+	ans := append([]byte("\x89PNG\r\n\x1a\n"), png_chunk("IHDR", ihdr...)...)
+	for _, x := range before_palette {
+		ans = append(ans, x...)
+	}
+	ans = append(ans, png_chunk("PLTE", palette...)...)
+	ans = append(ans, png_chunk("tRNS", alphas...)...)
+	return append(append(ans, png_chunk("IDAT", raw.Bytes()...)...), png_chunk("IEND")...)
+}
+
+// The shared tests cannot have a palette with a gamma as libpng does not apply the gamma to the entries of the palette,
+// but the colors of the image should not depend on how it is stored.
+func TestPNGPaletteGamma(t *testing.T) {
+	gamma := png_chunk("gAMA", binary.BigEndian.AppendUint32(nil, 100000)...)
+	for name, tc := range map[string]struct {
+		before_palette [][]byte
+		want           []byte
+	}{
+		"no gamma":  {nil, []byte{20, 100, 200, 255, 60, 60, 60, 90}},
+		"linear":    {[][]byte{gamma}, []byte{80, 167, 228, 255, 132, 132, 132, 90}},
+		"with sRGB": {[][]byte{png_chunk("sRGB", 0), gamma}, []byte{20, 100, 200, 255, 60, 60, 60, 90}},
+	} {
+		data := palette_png(t, []byte{20, 100, 200, 60, 60, 60}, []byte{255, 90}, []byte{0, 1}, tc.before_palette...)
+		pixels, w, h, code, msg := decode_png(data)
+		if code != "" || w != 2 || h != 1 || !slices.Equal(pixels, tc.want) {
+			t.Errorf("%s: expected %v got %v, %dx%d %s %s", name, tc.want, pixels, w, h, code, msg)
+		}
 	}
 }
