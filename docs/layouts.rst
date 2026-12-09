@@ -443,6 +443,13 @@ Floating windows can be focused like other windows, by clicking on them, with
 :ac:`nth_window` with a negative number or with :ac:`toggle_float_focus`, which
 switches the focus between the floating windows and the other windows, unless
 they were created with :code:`focusable=no` in :option:`launch --float-spec`.
+:ac:`next_float` and :ac:`previous_float` cycle the focus through the visible
+floating windows in the order they were added to the tab, which makes it easy
+to reach floating windows that are covered by others, for example::
+
+    map kitty_mod+f9 next_float
+    map kitty_mod+shift+f9 previous_float
+
 Focusing a floating window, or grabbing it with the mouse, raises it above the
 other floating windows floating over the same thing. As with other windows,
 the title of the focused floating window becomes the title of its tab and OS

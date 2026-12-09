@@ -1167,6 +1167,9 @@ class TestFloats(BaseTest):
             'drag_resize_target_windows',
             'move_window',
             'toggle_float_focus',
+            'focus_nth_next_float',
+            'next_float',
+            'previous_float',
             'set_float_hidden',
             'set_float_spec',
             'resize_window_by',
@@ -1814,6 +1817,78 @@ class TestFloats(BaseTest):
         # The topmost visible float that can be focused gets the focus
         tab.toggle_float_focus()
         self.assertIs(windows.active_window, a)
+
+    def test_next_and_previous_float(self):
+        tab, q, windows = self.make_float_tab(2)
+        normal = windows.id_map[1]
+        # Nothing happens without floats
+        self.assertFalse(tab.focus_nth_next_float(1))
+        self.assertIs(windows.active_window, normal)
+        a, b, c = (self.add_tab_float(tab, 10 + i) for i in range(3))
+        self.add_tab_float(tab, 13, 'focusable=no')
+        hidden = self.add_tab_float(tab, 14, 'hidden=yes')
+        owned = CountingWindow(15)
+        q.add_window(windows, owned, floating=parse_float_spec(), dock_owner=windows.groups[1])
+        q(windows)
+        windows.set_active_group_idx(0)
+        # With no float focused, the first or last one is focused
+        tab.next_float()
+        self.assertIs(windows.active_window, a)
+        windows.set_active_group_idx(0)
+        tab.previous_float()
+        self.assertIs(windows.active_window, owned)
+        # The order is the order of creation, regardless of the stacking order
+        # and of what the floats float over, wrapping around. Floats that cannot be
+        # focused or are hidden are skipped.
+        seen = []
+        for _ in range(5):
+            tab.next_float()
+            seen.append(windows.active_window)
+        self.ae(seen, [a, b, c, owned, a])
+        self.ae(windows.tab_floats[-1], windows.group_for_window(a))
+        for _ in range(2):
+            tab.previous_float()
+        self.assertIs(windows.active_window, c)
+        # Shown floats are included again, in their place in the order
+        tab.set_float_hidden(hidden, False)
+        self.assertIs(windows.active_window, hidden)
+        tab.next_float()
+        self.assertIs(windows.active_window, owned)
+        tab.previous_float()
+        tab.previous_float()
+        self.assertIs(windows.active_window, c)
+        # A modal float keeps the focus
+        m = self.add_tab_float(tab, 16, 'modal=yes')
+        m.is_modal_popup = True
+        self.assertFalse(tab.focus_nth_next_float(1))
+        self.assertIs(windows.active_window, m)
+
+    def test_next_float_details(self):
+        tab, q, windows = self.make_float_tab(2)
+        windows.set_active_group_idx(1)
+        a = self.add_tab_float(tab, 10)
+        b = self.add_tab_float(tab, 11, 'focusable=no hidden=yes')
+        ag, bg = windows.group_for_window(a), windows.group_for_window(b)
+        # A float that cannot be focused is shown over the focused float, which
+        # is the only one to cycle to, so it is raised without changing the focus
+        windows.set_float_hidden(bg, False)
+        self.ae(windows.tab_floats, [ag, bg])
+        self.assertIs(windows.active_window, a)
+        self.assertTrue(tab.focus_nth_next_float(1))
+        self.ae(windows.tab_floats, [bg, ag])
+        self.assertFalse(tab.focus_nth_next_float(1))
+        # An overlay in a float gets the focus along with its float
+        c = self.add_tab_float(tab, 12)
+        overlay = CountingWindow(13)
+        q.add_window(windows, overlay, overlay_for=c.id)
+        q(windows)
+        tab.next_float()
+        self.assertIs(windows.active_window, a)
+        tab.next_float()
+        self.assertIs(windows.active_window, overlay)
+        # toggle_float_focus still returns to the window that had the focus before
+        tab.toggle_float_focus()
+        self.assertIs(windows.active_window, windows.id_map[2])
 
     def test_toggle_float_focus_restores_previous_window(self):
         tab, q, windows = self.make_float_tab(2)
