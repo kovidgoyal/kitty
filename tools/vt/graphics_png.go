@@ -7,12 +7,13 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"slices"
 
 	"github.com/kovidgoyal/imaging"
 )
 
 // Decoding PNG images, matches inflate_png() and inflate_png_inner() in graphics.c and png-reader.c, which use
-// libpng and lcms2. The pixels are 8 bits per channel RGBA with straight alpha, 16 bit channels keep their high byte.
+// libpng and lcms2. The pixels are 8 bits per channel RGBA with straight alpha.
 // Like in C the gamma of the image is applied, unless it has an sRGB chunk, and otherwise its embedded color profile
 // is converted to sRGB. The text of errors differs from that of libpng.
 
@@ -21,6 +22,7 @@ import (
 type png_color_info struct {
 	has_srgb, has_iccp bool
 	gamma              float64 // zero if the image has no gAMA chunk
+	significant_bits   int     // maximum sBIT across the color channels of a 16-bit image
 }
 
 const png_signature_size = 8
@@ -28,7 +30,8 @@ const png_signature_size = 8
 // Read the chunks that precede the image data, like png_read_info() does, to find out how the colors of the image are
 // described. Malformed data is not an error here as decoding reports it.
 func read_png_color_info(data []byte) png_color_info {
-	var ans png_color_info
+	ans := png_color_info{significant_bits: 16}
+	var color_channels, channels int
 	for pos := png_signature_size; pos+8 <= len(data); {
 		size, name := uint64(binary.BigEndian.Uint32(data[pos:])), string(data[pos+4:pos+8])
 		pos += 8
@@ -36,6 +39,19 @@ func read_png_color_info(data []byte) png_color_info {
 			break
 		}
 		switch name {
+		case "IHDR":
+			if size == 13 && data[pos+8] == 16 {
+				switch data[pos+9] {
+				case 0:
+					color_channels, channels = 1, 1
+				case 2:
+					color_channels, channels = 3, 3
+				case 4:
+					color_channels, channels = 1, 2
+				case 6:
+					color_channels, channels = 3, 4
+				}
+			}
 		case "sRGB":
 			ans.has_srgb = true
 		case "iCCP":
@@ -43,6 +59,13 @@ func read_png_color_info(data []byte) png_color_info {
 		case "gAMA":
 			if size == 4 {
 				ans.gamma = float64(binary.BigEndian.Uint32(data[pos:])) / 100000
+			}
+		case "sBIT":
+			if color_channels != 0 && size == uint64(channels) {
+				bits := data[pos : pos+channels]
+				if slices.Min(bits) > 0 && slices.Max(bits) <= 16 {
+					ans.significant_bits = int(slices.Max(bits[:color_channels]))
+				}
 			}
 		}
 		pos += int(size) + 4 // the data and the CRC
@@ -67,6 +90,59 @@ func png_gamma_table(exponent float64) *[256]uint8 {
 		ans[i] = uint8(math.Floor(255*math.Pow(float64(i)/255, exponent) + 0.5))
 	}
 	return ans
+}
+
+type png_gamma_16_table struct {
+	values []uint8
+	shift  uint
+}
+
+// Match libpng's 16-to-8 gamma table. It uses up to 11 significant input bits and finds
+// the boundary of each output shade by applying the inverse gamma to its upper midpoint.
+func make_png_gamma_16_table(exponent float64, significant_bits int) *png_gamma_16_table {
+	const gamma_scale, gamma_threshold, max_sample = 100000, 5000, 65535
+	gamma_product := math.Round(gamma_scale / exponent)
+	if math.Abs(gamma_product-gamma_scale) <= gamma_threshold {
+		return nil // libpng skips correction when the image and screen gammas are close reciprocals
+	}
+	bits := min(11, max(8, significant_bits))
+	values := make([]uint8, 1<<bits)
+	correction := math.Round(gamma_scale * exponent)
+	inverse := math.Round(gamma_scale*gamma_scale/correction) / gamma_scale
+	next := 0
+	for shade := range 255 {
+		midpoint := float64(257*shade+128) / max_sample
+		boundary := int(math.Round(max_sample * math.Pow(midpoint, inverse)))
+		end := (boundary*(len(values)-1)+32768)/max_sample + 1
+		for ; next < end; next++ {
+			values[next] = uint8(shade)
+		}
+	}
+	for ; next < len(values); next++ {
+		values[next] = 255
+	}
+	return &png_gamma_16_table{values: values, shift: uint(16 - bits)}
+}
+
+func (table *png_gamma_16_table) sample(data []byte) uint8 {
+	if table == nil {
+		return data[0]
+	}
+	return table.correct(binary.BigEndian.Uint16(data))
+}
+
+func (table *png_gamma_16_table) correct(value uint16) uint8 {
+	if table == nil {
+		return uint8(value >> 8)
+	}
+	return table.values[value>>table.shift]
+}
+
+func (table *png_gamma_16_table) write_pixel(dst, src []byte) {
+	dst[0] = table.sample(src)
+	dst[1] = table.sample(src[2:])
+	dst[2] = table.sample(src[4:])
+	dst[3] = src[6]
 }
 
 // Convert the pixels of a color profile embedded in the image to sRGB with perceptual intent and no black point
@@ -97,14 +173,20 @@ func decode_png(data []byte) (pixels []byte, width, height uint32, code, msg str
 	}
 	ci := read_png_color_info(data)
 	var gamma *[256]uint8
+	var gamma16 *png_gamma_16_table
 	if exponent := png_gamma_exponent(ci); exponent != 0 {
-		gamma = png_gamma_table(exponent)
+		switch img.(type) {
+		case *image.Gray16, *image.NRGBA64, *image.RGBA64:
+			gamma16 = make_png_gamma_16_table(exponent, ci.significant_bits)
+		default:
+			gamma = png_gamma_table(exponent)
+		}
 	} else if ci.has_iccp && !ci.has_srgb && ci.gamma == 0 {
 		if converted := convert_png_profile_to_srgb(data); converted != nil && converted.Bounds().Size() == img.Bounds().Size() {
 			img = converted
 		}
 	}
-	return png_image_to_rgba(img, gamma), uint32(img.Bounds().Dx()), uint32(img.Bounds().Dy()), "", ""
+	return png_image_to_rgba(img, gamma, gamma16), uint32(img.Bounds().Dx()), uint32(img.Bounds().Dy()), "", ""
 }
 
 // Map the color channels of c with gamma, if it is not nil
@@ -115,9 +197,8 @@ func apply_gamma(c color.NRGBA, gamma *[256]uint8) color.NRGBA {
 	return c
 }
 
-// The 8 bit RGBA pixels with straight alpha of img. If gamma is not nil it maps the 8 bit values of the color channels
-// to the values to use, 16 bit channels are reduced to their high byte first, as libpng does.
-func png_image_to_rgba(img image.Image, gamma *[256]uint8) []byte {
+// Convert img to 8-bit RGBA with straight alpha, applying gamma correction before reducing the color samples.
+func png_image_to_rgba(img image.Image, gamma *[256]uint8, gamma16 *png_gamma_16_table) []byte {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	ans := make([]byte, 4*w*h)
@@ -135,13 +216,7 @@ func png_image_to_rgba(img image.Image, gamma *[256]uint8) []byte {
 		for y := range h {
 			row := img.Pix[y*img.Stride:]
 			for x := range w {
-				for c := range 4 {
-					i := 4*w*y + 4*x + c
-					ans[i] = row[8*x+2*c] // the high byte of each channel
-					if gamma != nil && c < 3 {
-						ans[i] = gamma[ans[i]]
-					}
-				}
+				gamma16.write_pixel(ans[4*w*y+4*x:], row[8*x:])
 			}
 		}
 	case *image.Gray:
@@ -159,10 +234,7 @@ func png_image_to_rgba(img image.Image, gamma *[256]uint8) []byte {
 		for y := range h {
 			row := img.Pix[y*img.Stride:]
 			for x := range w {
-				i, v := 4*w*y+4*x, row[2*x]
-				if gamma != nil {
-					v = gamma[v]
-				}
+				i, v := 4*w*y+4*x, gamma16.sample(row[2*x:])
 				ans[i], ans[i+1], ans[i+2], ans[i+3] = v, v, v, 255
 			}
 		}
@@ -197,23 +269,28 @@ func png_image_to_rgba(img image.Image, gamma *[256]uint8) []byte {
 		for y := range h {
 			row := img.Pix[y*img.Stride:]
 			for x := range w {
-				p := row[8*x : 8*x+8 : 8*x+8]
-				// the high byte of each channel
-				c := color.NRGBA{p[0], p[2], p[4], p[6]}
-				if p[6] != 0xff || p[7] != 0xff {
-					c = color.NRGBAModel.Convert(img.RGBA64At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
+				p, i := row[8*x:8*x+8], 4*w*y+4*x
+				if p[6] == 0xff && p[7] == 0xff {
+					gamma16.write_pixel(ans[i:], p)
+				} else {
+					c := color.NRGBA64Model.Convert(img.RGBA64At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA64)
+					ans[i], ans[i+1], ans[i+2], ans[i+3] = gamma16.correct(c.R), gamma16.correct(c.G), gamma16.correct(c.B), uint8(c.A>>8)
 				}
-				c, i := apply_gamma(c, gamma), 4*w*y+4*x
-				ans[i], ans[i+1], ans[i+2], ans[i+3] = c.R, c.G, c.B, c.A
 			}
 		}
 	default:
 		// The rest, which image/png does not produce
 		for y := range h {
 			for x := range w {
-				c := apply_gamma(color.NRGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA), gamma)
+				pixel := img.At(b.Min.X+x, b.Min.Y+y)
 				i := 4*w*y + 4*x
-				ans[i], ans[i+1], ans[i+2], ans[i+3] = c.R, c.G, c.B, c.A
+				if gamma16 != nil {
+					c := color.NRGBA64Model.Convert(pixel).(color.NRGBA64)
+					ans[i], ans[i+1], ans[i+2], ans[i+3] = gamma16.correct(c.R), gamma16.correct(c.G), gamma16.correct(c.B), uint8(c.A>>8)
+				} else {
+					c := apply_gamma(color.NRGBAModel.Convert(pixel).(color.NRGBA), gamma)
+					ans[i], ans[i+1], ans[i+2], ans[i+3] = c.R, c.G, c.B, c.A
+				}
 			}
 		}
 	}
