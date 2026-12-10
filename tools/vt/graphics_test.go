@@ -7,6 +7,9 @@ import (
 	"compress/zlib"
 	"encoding/binary"
 	"hash/crc32"
+	"image"
+	"image/color"
+	"math/rand/v2"
 	"slices"
 	"testing"
 )
@@ -152,6 +155,33 @@ func TestPNGPaletteGamma(t *testing.T) {
 		pixels, w, h, code, msg := decode_png(data)
 		if code != "" || w != 2 || h != 1 || !slices.Equal(pixels, tc.want) {
 			t.Errorf("%s: expected %v got %v, %dx%d %s %s", name, tc.want, pixels, w, h, code, msg)
+		}
+	}
+}
+
+// Hides the concrete type of an image, so that png_image_to_rgba converts it pixel by pixel
+type opaque_image_type struct{ image.Image }
+
+func TestPNGImageToRGBAFastPaths(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	rect := image.Rect(1, 2, 6, 5) // not at the origin, to exercise the offsets
+	pal := color.Palette{color.NRGBA{1, 2, 3, 255}, color.NRGBA{200, 100, 50, 128}, color.NRGBA{9, 9, 9, 0}}
+	paletted, rgba, rgba64 := image.NewPaletted(rect, pal), image.NewRGBA(rect), image.NewRGBA64(rect)
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		for x := rect.Min.X; x < rect.Max.X; x++ {
+			paletted.SetColorIndex(x, y, uint8(r.IntN(len(pal))))
+			// mostly opaque, with some translucent and transparent pixels
+			a := []uint8{255, 255, 128, 0}[r.IntN(4)]
+			rgba.Set(x, y, color.NRGBA{uint8(r.IntN(256)), uint8(r.IntN(256)), uint8(r.IntN(256)), a})
+			rgba64.Set(x, y, color.NRGBA64{uint16(r.IntN(65536)), uint16(r.IntN(65536)), uint16(r.IntN(65536)), uint16(a) * 257})
+		}
+	}
+	for _, gamma := range []*[256]uint8{nil, png_gamma_table(0.5)} {
+		for _, img := range []image.Image{paletted, rgba, rgba64} {
+			expected, actual := png_image_to_rgba(opaque_image_type{img}, gamma), png_image_to_rgba(img, gamma)
+			if !slices.Equal(expected, actual) {
+				t.Fatalf("%T with gamma: %v: expected %v got %v", img, gamma != nil, expected, actual)
+			}
 		}
 	}
 }

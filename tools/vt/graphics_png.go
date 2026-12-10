@@ -107,6 +107,14 @@ func decode_png(data []byte) (pixels []byte, width, height uint32, code, msg str
 	return png_image_to_rgba(img, gamma), uint32(img.Bounds().Dx()), uint32(img.Bounds().Dy()), "", ""
 }
 
+// Map the color channels of c with gamma, if it is not nil
+func apply_gamma(c color.NRGBA, gamma *[256]uint8) color.NRGBA {
+	if gamma != nil {
+		c.R, c.G, c.B = gamma[c.R], gamma[c.G], gamma[c.B]
+	}
+	return c
+}
+
 // The 8 bit RGBA pixels with straight alpha of img. If gamma is not nil it maps the 8 bit values of the color channels
 // to the values to use, 16 bit channels are reduced to their high byte first, as libpng does.
 func png_image_to_rgba(img image.Image, gamma *[256]uint8) []byte {
@@ -158,15 +166,52 @@ func png_image_to_rgba(img image.Image, gamma *[256]uint8) []byte {
 				ans[i], ans[i+1], ans[i+2], ans[i+3] = v, v, v, 255
 			}
 		}
+	case *image.Paletted:
+		// The palette is converted once, with the gamma applied, indices that are not in it are transparent black
+		var table [256]color.NRGBA
+		for i, c := range img.Palette[:min(len(img.Palette), len(table))] {
+			table[i] = apply_gamma(color.NRGBAModel.Convert(c).(color.NRGBA), gamma)
+		}
+		for y := range h {
+			row := img.Pix[y*img.Stride:]
+			for x := range w {
+				c, i := table[row[x]], 4*w*y+4*x
+				ans[i], ans[i+1], ans[i+2], ans[i+3] = c.R, c.G, c.B, c.A
+			}
+		}
+	case *image.RGBA:
+		// Opaque in the images that image/png decodes, but not necessarily in those with a converted color profile
+		for y := range h {
+			row := img.Pix[y*img.Stride:]
+			for x := range w {
+				p := row[4*x : 4*x+4 : 4*x+4]
+				c := color.NRGBA{p[0], p[1], p[2], p[3]}
+				if c.A != 255 {
+					c = color.NRGBAModel.Convert(color.RGBA{p[0], p[1], p[2], p[3]}).(color.NRGBA)
+				}
+				c, i := apply_gamma(c, gamma), 4*w*y+4*x
+				ans[i], ans[i+1], ans[i+2], ans[i+3] = c.R, c.G, c.B, c.A
+			}
+		}
+	case *image.RGBA64:
+		for y := range h {
+			row := img.Pix[y*img.Stride:]
+			for x := range w {
+				p := row[8*x : 8*x+8 : 8*x+8]
+				// the high byte of each channel
+				c := color.NRGBA{p[0], p[2], p[4], p[6]}
+				if p[6] != 0xff || p[7] != 0xff {
+					c = color.NRGBAModel.Convert(img.RGBA64At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
+				}
+				c, i := apply_gamma(c, gamma), 4*w*y+4*x
+				ans[i], ans[i+1], ans[i+2], ans[i+3] = c.R, c.G, c.B, c.A
+			}
+		}
 	default:
-		// Palette, RGB and the rest, none of which has partially transparent pixels that are premultiplied in
-		// a way that loses precision, as the palette entries are 8 bit and RGB images are opaque
+		// The rest, which image/png does not produce
 		for y := range h {
 			for x := range w {
-				c := color.NRGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
-				if gamma != nil {
-					c.R, c.G, c.B = gamma[c.R], gamma[c.G], gamma[c.B]
-				}
+				c := apply_gamma(color.NRGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA), gamma)
 				i := 4*w*y + 4*x
 				ans[i], ans[i+1], ans[i+2], ans[i+3] = c.R, c.G, c.B, c.A
 			}
