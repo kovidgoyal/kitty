@@ -227,12 +227,23 @@ func TestLoadImagesFromSharedMemory(t *testing.T) {
 	}
 	// names without the leading slash
 	name = create_shm(t, data)
-	if r := st.load('s', strings.TrimPrefix(name, "/"), nil); r != ok_response {
-		t.Fatalf("unexpected response: %q", r)
-	}
-	st.expect_image(data)
-	if shm_exists(t, name) {
-		t.Fatal("the shared memory object was not removed")
+	if runtime.GOOS == "darwin" {
+		// the kernel uses names verbatim, so without the slash the name is that of a different object, as with libc
+		// shm_open(). Reading objects created without the slash is tested in kitty_tests/graphics.py
+		if r := st.load('s', strings.TrimPrefix(name, "/"), nil); r != generic_file_error {
+			t.Fatalf("got the response %q", r)
+		}
+		if !shm_exists(t, name) {
+			t.Fatal("a different shared memory object was removed")
+		}
+	} else {
+		if r := st.load('s', strings.TrimPrefix(name, "/"), nil); r != ok_response {
+			t.Fatalf("unexpected response: %q", r)
+		}
+		st.expect_image(data)
+		if shm_exists(t, name) {
+			t.Fatal("the shared memory object was not removed")
+		}
 	}
 	// an object smaller than the size given is also removed, and a missing one is not an error to remove
 	name = create_shm(t, data[:64])
