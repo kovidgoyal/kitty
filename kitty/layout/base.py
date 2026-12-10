@@ -836,31 +836,50 @@ class Layout:
         that place it somewhere free, by changing the offset in its spec. If
         there is no room left in area to move it, it is left where it is.
         """
-        if (spec := group.floating) is None or spec.cascade == (0, 0):
-            return
+        spec = group.floating
         cw, ch = lgd.cell_width, lgd.cell_height
+        # The search below needs every cascade step to eventually move the
+        # float to the edge of a non-empty area
+        if spec is None or spec.cascade == (0, 0) or area.width < 1 or area.height < 1 or cw < 1 or ch < 1:
+            return
 
-        def key(r: Region) -> tuple[int, int, int, int]:
-            return r.left, r.top, r.width, r.height
+        def region_at(steps: int) -> Region:
+            return float_region(area, group, cw, ch, spec.cascaded(steps))
 
         # Floats still waiting to be cascaded make way for this one, so that
         # floats added before a layout are cascaded in order
         occupied = {
-            key(float_region(area, f, cw, ch))
-            for f in container
-            if f is not group and f.floating is not None and not f.floating.hidden and not f.cascade_pending
+            float_region(area, f, cw, ch) for f in container if f is not group and f.floating is not None and not f.floating.hidden and not f.cascade_pending
         }
-        if (prev := key(float_region(area, group, cw, ch))) not in occupied:
+        current = float_region(area, group, cw, ch)
+        if current not in occupied:
             return
-        # Every step moves the group, so one of the first len(occupied) steps is free
-        for steps in range(1, len(occupied) + 1):
-            candidate = spec.cascaded(steps)
-            if (r := key(float_region(area, group, cw, ch, candidate))) == prev:
-                return  # kept in place by the edges of area
-            if r not in occupied:
-                group.floating = candidate
+
+        dx, dy = spec.cascade_step
+        last_left, last_top = current.left, current.top
+        if dx:
+            last_left = area.left + area.width - current.width if dx > 0 else area.left
+        if dy:
+            last_top = area.top + area.height - current.height if dy > 0 else area.top
+
+        # Each axis moves monotonically toward its edge. Clamping and rounding
+        # can keep several steps at the same position, so search for the first
+        # step that changes it before checking whether the new position is free.
+        steps = 0
+        while (current.left, current.top) != (last_left, last_top):
+            lo, hi = steps, steps + 1
+            while (next_region := region_at(hi)) == current:
+                lo, hi = hi, steps + 2 * (hi - steps)
+            while lo + 1 < hi:
+                mid = (lo + hi) // 2
+                if (candidate := region_at(mid)) == current:
+                    lo = mid
+                else:
+                    hi, next_region = mid, candidate
+            if next_region not in occupied:
+                group.floating = spec.cascaded(hi)
                 return
-            prev = r
+            steps, current = hi, next_region
 
     def layout_floating_group(self, group: WindowGroup, area: Region, container: Sequence[WindowGroup]) -> None:
         if group.floating is None:

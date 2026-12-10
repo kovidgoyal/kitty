@@ -270,6 +270,11 @@ class TestFloats(BaseTest):
         # Floats that are kept inside the area along one axis still move along the other
         self.ae(positions('size=100%x5 cascade=yes'), [(0, (600 - h) // 2 + i * CELL_HEIGHT) for i in range(3)])
         self.ae(positions('size=10x5 anchor=top-left offset=-3,0 cascade=yes'), [(0, 0), (0, CELL_HEIGHT), (CELL_WIDTH, 2 * CELL_HEIGHT)])
+        # Several steps may be needed to move off a clamped or rounded position
+        self.ae(positions('size=10x5 anchor=top-left offset=-4,-2 cascade=yes', 2), [(0, 0), (2 * CELL_WIDTH, CELL_HEIGHT)])
+        self.ae(positions('size=10x5 anchor=top-left cascade=0.06,0'), [(0, 0), (1, 0), (2, 0)])
+        self.ae(windows.tab_floats[-1].floating.offset_as_string, '0.18,0')
+        self.ae(positions('size=10x5 anchor=top-left offset=-1e308,0 cascade=0.06,0', 2), [(0, 0), (1, 0)])
         # With no room to move, floats are not moved
         self.ae(positions('size=10x5 anchor=top-left cascade=-2,-1', 2), [(0, 0), (0, 0)])
         self.ae(positions('size=100%x100% cascade=yes', 2), [(0, 0), (0, 0)])

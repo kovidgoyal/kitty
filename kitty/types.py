@@ -5,6 +5,7 @@ import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from enum import Enum
 from functools import update_wrapper
+from sys import float_info
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict, TypeVar, Union, cast
 
 if TYPE_CHECKING:
@@ -47,9 +48,14 @@ class FloatEdges(NamedTuple):
     bottom: float = 0
 
 
+_float_offset_digits = 3
+_float_offset_scale = 10**_float_offset_digits
+_max_float_offset_units = int(float_info.max) * _float_offset_scale
+
+
 def float_offset(x: float) -> float:
     "The offset of a floating window in cells, with the precision kept, enough for an exact position in pixels"
-    ans = round(x, 3)
+    ans = round(x, _float_offset_digits)
     return int(ans) if ans == int(ans) else ans
 
 
@@ -271,14 +277,27 @@ class FloatSpec(NamedTuple):
         "The settings that determine the size and position of a floating window"
         return self.anchor, self.width, self.width_is_percent, self.height, self.height_is_percent, self.x_offset, self.y_offset, self.title_bar, self.cascade
 
+    @property
+    def cascade_step(self) -> tuple[float, float]:
+        "The cascade step in cells, signed according to the anchor"
+        dx, dy = self.cascade
+        return (-dx if 'right' in self.anchor else dx), (-dy if self.anchor.startswith('bottom') else dy)
+
     def cascaded(self, steps: int) -> 'FloatSpec':
         """
         This spec with its offset moved by the specified number of cascade
         steps. Windows anchored at the right or bottom step away from that edge.
         """
-        dx = self.cascade[0] * (-1 if 'right' in self.anchor else 1)
-        dy = self.cascade[1] * (-1 if self.anchor.startswith('bottom') else 1)
-        return self._replace(x_offset=float_offset(self.x_offset + steps * dx), y_offset=float_offset(self.y_offset + steps * dy))
+        dx, dy = self.cascade_step
+
+        def move(offset: float, step: float) -> float:
+            # Integer arithmetic preserves fractional steps across large offsets.
+            units = round(offset * _float_offset_scale) + steps * round(step * _float_offset_scale)
+            units = max(-_max_float_offset_units, min(_max_float_offset_units, units))
+            whole, fraction = divmod(units, _float_offset_scale)
+            return float_offset(units / _float_offset_scale) if fraction else whole
+
+        return self._replace(x_offset=move(self.x_offset, dx), y_offset=move(self.y_offset, dy))
 
     @property
     def as_spec_string(self) -> str:
