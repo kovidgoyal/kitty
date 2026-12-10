@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -244,6 +245,60 @@ func TestLoadImagesFromSharedMemory(t *testing.T) {
 		if r := st.load('s', name, nil); r != generic_file_error {
 			t.Fatalf("%s: got the response %q", name, r)
 		}
+	}
+}
+
+func TestUnsafeSharedMemoryNames(t *testing.T) {
+	for _, name := range []string{"", "/", ".", "/..", "\x00x"} {
+		if is_valid_shm_name(name) {
+			t.Fatalf("the name %q was accepted", name)
+		}
+	}
+	if shm.SHM_DIR == "" {
+		return // shared memory objects are not files, so names cannot refer to files
+	}
+	st := new_file_test_state(t)
+	// a name that refers to a file outside the directory must neither be read nor removed
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, test_image_data(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(shm.SHM_DIR, victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := st.load('s', rel, nil); r != generic_file_error {
+		t.Fatalf("got the response %q", r)
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("the file outside the shared memory directory was removed: %s", err)
+	}
+	// FIFOs must not block and symlinks must not be followed
+	if _, err := os.Stat(shm.SHM_DIR); err != nil {
+		t.Skipf("no shared memory directory: %s", err)
+	}
+	base := fmt.Sprintf("kitty-vt-test-%d-", os.Getpid())
+	fifo, link := base+"fifo", base+"link"
+	if err := mkfifo(filepath.Join(shm.SHM_DIR, fifo)); err != nil {
+		t.Skipf("cannot create a FIFO: %s", err)
+	}
+	if err := os.Symlink(victim, filepath.Join(shm.SHM_DIR, link)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, x := range []string{fifo, link} {
+			if err := os.Remove(filepath.Join(shm.SHM_DIR, x)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Error(err)
+			}
+		}
+	})
+	for _, name := range []string{fifo, link} {
+		if r := st.load('s', name, nil); r != generic_file_error {
+			t.Fatalf("%s: got the response %q", name, r)
+		}
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("the target of the symlink was removed: %s", err)
 	}
 }
 

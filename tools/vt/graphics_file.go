@@ -1,12 +1,15 @@
 package vt
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -145,13 +148,79 @@ func (self slice_reader) ReadAt(p []byte, off int64) (int, error) {
 	return n, nil
 }
 
+// Whether name is acceptable as the name of a POSIX shared memory object. Where shared memory objects are files in
+// shm.SHM_DIR the name is used to build a path, so it must not be able to refer to anything outside that directory.
+// Elsewhere names of the form group-id/name are allowed, as sandboxed applications on macOS can only use those.
+func is_valid_shm_name(name string) bool {
+	if strings.IndexByte(name, 0) > -1 {
+		return false
+	}
+	base := strings.TrimLeft(name, "/")
+	if base == "" || base == "." || base == ".." {
+		return false
+	}
+	return shm.SHM_DIR == "" || !strings.ContainsRune(base, '/')
+}
+
+// The path of the file of the shared memory object name on the platforms where shared memory objects are files in
+// shm.SHM_DIR, or "" on the platforms where they are not. Matches file_path_from_name() in go-shm, name must be valid.
+func shm_file_path(name string) string {
+	if shm.SHM_DIR == "" {
+		return ""
+	}
+	name = shm.PosixName(name)
+	if runtime.GOOS == "openbsd" {
+		h := sha256.Sum256([]byte(name))
+		return filepath.Join(shm.SHM_DIR, hex.EncodeToString(h[:])+".shm")
+	}
+	return filepath.Join(shm.SHM_DIR, name[1:])
+}
+
+// Open the file at path and read the data of an image from it. fname is the name the program used, for messages. Only
+// regular files are read, reading from FIFOs and devices can block forever or have side effects. Returns whether the
+// file was opened and whether the data was read.
+func (self *graphics_manager) read_image_file(g *GraphicsCommand, fname, path string, flags int, check_policy bool, max_to_read uint64) (was_opened, ok bool) {
+	// O_NONBLOCK so that opening a FIFO does not block
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|flags, 0)
+	if err != nil {
+		self.fail_image_file("Failed to open file for graphics transmission: %s with error: %s", fname, err)
+		return false, false
+	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			self.policy.log_error("Failed to close the image file: %s with error: %s", fname, err)
+		}
+	}()
+	// Check again now that the file is open, since the path could have been pointed at a different file in between
+	if p := self.policy.OkToReadFile; check_policy && p != nil && !p(fname, f) {
+		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
+		return true, false
+	}
+	st, err := f.Stat()
+	if err != nil {
+		self.fail_image_file("Failed to stat the image file: %s with error: %s", fname, err)
+		return true, false
+	}
+	if !st.Mode().IsRegular() {
+		self.fail_image_file("The image file: %s is not a regular file", fname)
+		return true, false
+	}
+	return true, self.read_img_file(f, st.Size(), uint64(g.Data_sz), uint64(g.Data_offset), max_to_read)
+}
+
 // Read the data of an image from a file or a POSIX shared memory object. Returns whether it was opened, in which case
 // the temporary files and shared memory objects of programs are to be removed, and whether the data was read. Matches
 // load_image_data_from_file()
 func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, transmission_type byte, fname string, max_to_read uint64) (was_opened, ok bool) {
 	if transmission_type == 's' {
-		// Names without a leading slash are allowed, as sandboxed applications on macOS can only use names of the
-		// form group-id/name
+		if !is_valid_shm_name(fname) {
+			self.fail_image_file("Refusing to open the shared memory object: %q as its name is invalid", fname)
+			return false, false
+		}
+		if path := shm_file_path(fname); path != "" {
+			// The file is opened here rather than by go-shm, so that FIFOs and symlinks are refused
+			return self.read_image_file(g, fname, path, syscall.O_NOFOLLOW, false, max_to_read)
+		}
 		m, err := shm.Open(fname, 0)
 		if err != nil {
 			self.fail_image_file("Failed to open shared memory for graphics transmission: %s with error: %s", fname, err)
@@ -168,33 +237,7 @@ func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, tran
 		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
 		return false, false
 	}
-	// O_NONBLOCK so that opening a FIFO does not block
-	f, err := os.OpenFile(fname, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		self.fail_image_file("Failed to open file for graphics transmission: %s with error: %s", fname, err)
-		return false, false
-	}
-	defer func() {
-		if err := f.Close(); err != nil {
-			self.policy.log_error("Failed to close the image file: %s with error: %s", fname, err)
-		}
-	}()
-	// Check again now that the file is open, since the path could have been pointed at a different file in between
-	if p := self.policy.OkToReadFile; p != nil && !p(fname, f) {
-		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
-		return true, false
-	}
-	st, err := f.Stat()
-	if err != nil {
-		self.fail_image_file("Failed to stat the image file: %s with error: %s", fname, err)
-		return true, false
-	}
-	// Only regular files are read, reading from FIFOs and devices can block forever or have side effects
-	if !st.Mode().IsRegular() {
-		self.fail_image_file("The image file: %s is not a regular file", fname)
-		return true, false
-	}
-	return true, self.read_img_file(f, st.Size(), uint64(g.Data_sz), uint64(g.Data_offset), max_to_read)
+	return self.read_image_file(g, fname, fname, 0, true, max_to_read)
 }
 
 // Load the data of an image from the file or shared memory object that the payload is the name of. Matches the file
