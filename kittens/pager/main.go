@@ -4,12 +4,12 @@ package pager
 
 // TODO:
 // Scroll to line when starting
+// Searching
 // Visual mode elect with copy/paste and copy-on-select
-// Mouse based wheel scroll, drag to select, drag scroll, double click to select
+// Mouse based drag to select, drag scroll, double click to select
 // Hyperlinks: Clicking should delegate to terminal and also allow user to specify action
 // Keyboard hints mode for clicking hyperlinks
 // Display images when used as scrollback pager
-// automatic follow when input is a pipe/tty and on last line like tail -f
 // syntax highlighting using chroma
 
 import (
@@ -17,55 +17,88 @@ import (
 	"os"
 
 	"github.com/kovidgoyal/kitty/tools/cli"
+	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tty"
+	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
 
 var _ = fmt.Print
 var debugprintln = tty.DebugPrintln
 var _ = debugprintln
 
-type input_line_struct struct {
-	line                 string
-	num_carriage_returns int
-	is_a_complete_line   bool
-	err                  error
+// Load pager.conf and the overrides of the command line
+func load_config(opts *Options) (*Config, error) {
+	ans := NewConfig()
+	p := config.ConfigParser{LineHandler: ans.Parse}
+	if err := p.LoadConfig("pager.conf", opts.Config, opts.Override); err != nil {
+		return nil, err
+	}
+	ans.KeyboardShortcuts = config.ResolveShortcuts(ans.KeyboardShortcuts)
+	return ans, nil
 }
 
-type global_state_struct struct {
-	input_file_name string
-	opts            *Options
-}
-
-var global_state global_state_struct
-
-func main(_ *cli.Command, opts_ *Options, args []string) (rc int, err error) {
-	global_state.opts = opts_
-	input_channel := make(chan input_line_struct, 4096)
-	var input_file *os.File
+// The entry point of the kitten
+func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	if len(args) > 1 {
 		return 1, fmt.Errorf("Only a single file can be viewed at a time")
 	}
+	conf, err := load_config(opts)
+	if err != nil {
+		return 1, err
+	}
+	input_file, name := os.Stdin, "STDIN"
 	if len(args) == 0 {
 		if tty.IsTerminal(os.Stdin.Fd()) {
 			return 1, fmt.Errorf("STDIN is a terminal and no filename specified. See --help")
 		}
-		input_file = os.Stdin
-		global_state.input_file_name = "/dev/stdin"
 	} else {
-		input_file, err = os.Open(args[0])
-		if err != nil {
+		if input_file, err = os.Open(args[0]); err != nil {
 			return 1, err
 		}
 		if tty.IsTerminal(input_file.Fd()) {
 			return 1, fmt.Errorf("%s is a terminal not paging it", args[0])
 		}
-		global_state.input_file_name = args[0]
+		name = args[0]
 	}
-	follow := global_state.opts.Follow
-	if follow && global_state.input_file_name == "/dev/stdin" {
-		follow = false
+	lp, err := loop.New()
+	if err != nil {
+		return 1, err
 	}
-	go read_input(input_file, global_state.input_file_name, input_channel, follow, global_state.opts.Role == "scrollback")
+	// laid out for the width of the window once it is known, before the input is read
+	store, err := NewStore(80)
+	if err != nil {
+		return 1, err
+	}
+	app := new_app(lp, conf, store, name, opts.Follow)
+	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents()
+	lp.OnInitialize = func() (string, error) {
+		lp.SetCursorVisible(false)
+		lp.AllowLineWrapping(false)
+		lp.SetWindowTitle(name)
+		if err := app.start_reading(input_file, opts.Follow); err != nil {
+			return "", err
+		}
+		return "", app.on_resize(loop.ScreenSize{}, loop.ScreenSize{})
+	}
+	lp.OnFinalize = func() string {
+		lp.SetCursorVisible(true)
+		return ""
+	}
+	lp.OnResize = app.on_resize
+	lp.OnWakeup = app.on_wakeup
+	lp.OnKeyEvent = app.on_key_event
+	lp.OnMouseEvent = app.on_mouse_event
+	if err = lp.Run(); err != nil {
+		return 1, err
+	}
+	if ds := lp.DeathSignalName(); ds != "" {
+		fmt.Println("Killed by signal: ", ds)
+		lp.KillIfSignalled()
+		return 1, nil
+	}
+	if e := app.input_error.Load(); e != nil {
+		return 1, *e
+	}
 	return
 }
 
