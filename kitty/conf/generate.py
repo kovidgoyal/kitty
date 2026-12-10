@@ -505,7 +505,7 @@ def go_type_data(parser_func: ParserFuncType, ctype: str, is_multiple: bool = Fa
     if p == 'str':
         return 'string', 'val, nil'
     if p == 'float':
-        return 'float64', 'strconv.ParseFloat(val, 10, 64)'
+        return 'float64', 'strconv.ParseFloat(val, 64)'
     if p == 'to_bool':
         return 'bool', 'config.StringToBool(val), nil'
     if p == 'to_color':
