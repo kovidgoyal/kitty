@@ -337,6 +337,16 @@ type screen_test_step struct {
 	Ops     []test_op       `json:"ops"`
 	Result  json.RawMessage `json:"result"`
 	Input   *string         `json:"input"`
+	// The keys and payload of a graphics command, which are an alternative to the input
+	Graphics *string `json:"graphics"`
+	Payload  *string `json:"payload"`
+	// The code of the response to a graphics command, null if there is none
+	Response_code json.RawMessage `json:"response_code"`
+	// The images by their client id or number, see check_image()
+	Images          map[string]json.RawMessage `json:"images"`
+	Numbered_images map[string]json.RawMessage `json:"numbered_images"`
+	// The number of images to draw, which is not available yet, so it is not checked, see run_shared_screen_test()
+	Layer_count *int `json:"layer_count"`
 	// The events of the parser, checked by the parser tests
 	Events          json.RawMessage  `json:"events"`
 	Lines           map[int]string   `json:"lines"`
@@ -367,6 +377,9 @@ type screen_test_step struct {
 		Margin_top       *uint `json:"margin_top"`
 		Margin_bottom    *uint `json:"margin_bottom"`
 		Scrolled_by      *uint `json:"scrolled_by"`
+		// The number of images, and the size in bytes of the data of their frames
+		Grman_image_count           *uint `json:"grman.image_count"`
+		Grman_disk_cache_total_size *uint `json:"grman.disk_cache.total_size"`
 	} `json:"state"`
 	Style_table *struct {
 		Count      *uint `json:"count"`
@@ -572,6 +585,8 @@ func (st *screen_test_state) run_op(op test_op) any {
 			s.Modes.DECCKM = op_arg[bool](t, op, 1)
 		case "cursor.bold":
 			s.Cursor.Style.Attrs.Set_bold(b2u8(op_arg[bool](t, op, 1)))
+		case "grman.storage_limit":
+			s.grman.storage_limit = uint64(op_arg[uint](t, op, 1))
 		default:
 			t.Fatalf("%s: unknown attribute to set: %s", st.msg, path)
 		}
@@ -724,6 +739,19 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 		if step.Result != nil && !json_equal(t, result, step.Result) {
 			t.Errorf("%s: result is %v expected %s", msg, result, step.Result)
 		}
+		if step.Graphics != nil || step.Payload != nil {
+			if step.Graphics == nil || step.Input != nil {
+				t.Fatalf("%s: payload and input need a graphics command, and are alternatives", msg)
+			}
+			input := "\x1b_G" + *step.Graphics
+			if payload := unescape_bytes(t, deref_or(step.Payload, "")); len(payload) > 0 {
+				input += ";" + base64.StdEncoding.EncodeToString(payload)
+			}
+			// so that written is the response to the command
+			st.out.Reset()
+			st.host.clear()
+			st.p.Parse([]byte(input + "\x1b\\"))
+		}
 		if step.Input != nil {
 			st.p.Parse(unescape_bytes(t, *step.Input))
 			st.check_used_cells("after input")
@@ -829,6 +857,7 @@ func (st *screen_test_state) check(step screen_test_step) {
 			t.Errorf("%s current color %s: expected %s got %s", msg, name, str(expected), str(got))
 		}
 	}
+	st.check_graphics(step)
 	if step.Written != nil {
 		if got, want := st.out.String(), string(unescape_bytes(t, *step.Written)); got != want {
 			t.Errorf("%s written: expected %q got %q", msg, want, got)
@@ -993,6 +1022,8 @@ func (st *screen_test_state) check(step screen_test_step) {
 		check("margin_top", want.Margin_top, s.margin_top)
 		check("margin_bottom", want.Margin_bottom, s.margin_bottom)
 		check("scrolled_by", want.Scrolled_by, s.scrolled_by)
+		check("grman.image_count", want.Grman_image_count, uint(s.grman.image_count()))
+		check("grman.disk_cache.total_size", want.Grman_disk_cache_total_size, uint(s.grman.stored_size()))
 		if want.Cursor_visible != nil && *want.Cursor_visible != s.Modes.DECTCEM {
 			t.Errorf("%s state cursor_visible: expected %v", msg, *want.Cursor_visible)
 		}
@@ -1024,7 +1055,7 @@ func (st *screen_test_state) check(step screen_test_step) {
 }
 
 func TestSharedScreenTests(t *testing.T) {
-	for _, name := range []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json"} {
+	for _, name := range []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "graphics_tests.json"} {
 		for _, test := range load_shared_tests(t, name) {
 			if is_buffer_test(test) {
 				continue

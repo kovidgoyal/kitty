@@ -1,0 +1,315 @@
+package vt
+
+import (
+	"bytes"
+	"compress/zlib"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kovidgoyal/go-shm/v2"
+)
+
+// The tests of transmitting images in files and shared memory, that need files and so are not in the shared data
+
+type file_test_state struct {
+	t      *testing.T
+	s      *Screen
+	output *bytes.Buffer
+}
+
+func new_file_test_state(t *testing.T) *file_test_state {
+	s, err := NewScreen(10, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ans := &file_test_state{t: t, s: s, output: &bytes.Buffer{}}
+	s.Output = ans.output
+	return ans
+}
+
+const ok_response = "\x1b_Gi=1;OK\x1b\\"
+
+const generic_file_error = "\x1b_Gi=1;EBADF:Failed to read image file\x1b\\"
+
+// Transmit an image 1024x8 with 4 bytes per pixel, the size of the test data, in the named file or object and return
+// the response
+func (self *file_test_state) load(transmission_type byte, name string, modify func(*GraphicsCommand)) string {
+	self.t.Helper()
+	self.output.Reset()
+	g := GraphicsCommand{Action: 't', Id: 1, Transmission_type: transmission_type, Data_width: 1024, Data_height: 8}
+	if modify != nil {
+		modify(&g)
+	}
+	self.s.HandleGraphicsCommand(&g, []byte(name))
+	return self.output.String()
+}
+
+func (self *file_test_state) expect_image(data []byte) {
+	self.t.Helper()
+	img := self.s.grman.img_by_client_id(1)
+	if img == nil {
+		self.t.Fatal("the image was not loaded")
+	}
+	if got := self.s.grman.get_coalesced_frame_data(img, &img.root_frame).buf; !bytes.Equal(got, data) {
+		self.t.Fatalf("the data of the image is %d bytes that are not the expected %d bytes", len(got), len(data))
+	}
+}
+
+func test_image_data() []byte {
+	ans := make([]byte, 1024*8*4)
+	for i := range ans {
+		ans[i] = byte(i*7 + i/256)
+	}
+	return ans
+}
+
+func write_file(t *testing.T, dir, name string, data []byte) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func compress(t *testing.T, data []byte) []byte {
+	var b bytes.Buffer
+	w := zlib.NewWriter(&b)
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func file_exists(path string) bool {
+	_, err := os.Stat(path)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+func TestLoadImagesFromFiles(t *testing.T) {
+	st := new_file_test_state(t)
+	data := test_image_data()
+	dir := t.TempDir()
+	path := write_file(t, dir, "image", data)
+	if r := st.load('f', path, nil); r != ok_response {
+		t.Fatalf("unexpected response: %q", r)
+	}
+	st.expect_image(data)
+	if !file_exists(path) {
+		t.Fatal("a file that is not temporary was removed")
+	}
+	// temporary files are removed if they have the right name, and they can be compressed
+	for name, removed := range map[string]bool{"tty-graphics-protocol-x": true, "other": false} {
+		path = write_file(t, dir, name, compress(t, data))
+		st.load('t', path, func(g *GraphicsCommand) { g.Compressed = 'z' })
+		st.expect_image(data)
+		if file_exists(path) == removed {
+			t.Fatalf("The temporary file %s was removed: %v", name, !file_exists(path))
+		}
+	}
+	// a window of the file at an offset that is not aligned
+	path = write_file(t, dir, "window", append(append([]byte("xxx"), data...), "yyyyy"...))
+	st.load('f', path, func(g *GraphicsCommand) { g.Data_sz, g.Data_offset = uint32(len(data)), 3 })
+	st.expect_image(data)
+}
+
+func num_open_fds(t *testing.T) int {
+	entries, err := os.ReadDir("/dev/fd")
+	if err != nil {
+		t.Skip("cannot count the open files")
+	}
+	return len(entries)
+}
+
+func TestFailingToLoadImagesFromFiles(t *testing.T) {
+	// All the failures of reading a file give the same response, so that programs cannot find out about the files
+	st := new_file_test_state(t)
+	data := test_image_data()
+	dir := t.TempDir()
+	path := write_file(t, dir, "image", data[:128])
+	fifo := filepath.Join(dir, "fifo")
+	if err := mkfifo(fifo); err != nil {
+		t.Skip("cannot make a FIFO")
+	}
+	small := write_file(t, dir, "small", data[:7])
+	for name, tc := range map[string]struct {
+		path   string
+		modify func(*GraphicsCommand)
+	}{
+		"truncated after the size given": {path, func(g *GraphicsCommand) { g.Data_sz = uint32(len(data)) }},
+		"size not given":                 {path, nil},
+		"offset past the end":            {path, func(g *GraphicsCommand) { g.Data_offset = 4096 }},
+		"fifo":                           {fifo, nil},
+		"directory":                      {dir, nil},
+		"missing":                        {filepath.Join(dir, "does-not-exist"), nil},
+		"too small":                      {small, nil},
+		"too long":                       {strings.Repeat("a", 3000), nil},
+	} {
+		want := generic_file_error
+		if name == "too long" {
+			want = "\x1b_Gi=1;EINVAL:Filename too long\x1b\\"
+		}
+		if r := st.load('f', tc.path, tc.modify); r != want {
+			t.Errorf("%s: got the response %q", name, r)
+		}
+	}
+	// the descriptors of the files that are not read are closed
+	paths := []string{small, dir, filepath.Join(dir, "does-not-exist"), fifo}
+	for _, p := range paths {
+		st.load('f', p, nil)
+	}
+	before := num_open_fds(t)
+	for range 64 {
+		for _, p := range paths {
+			st.load('f', p, nil)
+		}
+	}
+	if after := num_open_fds(t); after != before {
+		t.Fatalf("The number of open files went from %d to %d", before, after)
+	}
+}
+
+func create_shm(t *testing.T, data []byte) string {
+	m, err := shm.CreateTemp("kitty-vt-test-", uint64(len(data)))
+	if err != nil {
+		t.Skipf("cannot create shared memory: %s", err)
+	}
+	copy(m.Slice(), data)
+	name := m.Name()
+	if err = m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := shm.ShmUnlink(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Error(err)
+		}
+	})
+	return name
+}
+
+func shm_exists(t *testing.T, name string) bool {
+	m, err := shm.Open(name, 0)
+	if err != nil {
+		return false
+	}
+	if err = m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return true
+}
+
+func TestLoadImagesFromSharedMemory(t *testing.T) {
+	st := new_file_test_state(t)
+	data := test_image_data()
+	name := create_shm(t, data)
+	if r := st.load('s', name, nil); r != ok_response {
+		t.Fatalf("unexpected response: %q", r)
+	}
+	st.expect_image(data)
+	if shm_exists(t, name) {
+		t.Fatal("the shared memory object was not removed")
+	}
+	// a window at an offset that is not aligned
+	name = create_shm(t, append(append([]byte("xxx"), data...), "yyyyy"...))
+	st.load('s', name, func(g *GraphicsCommand) { g.Data_sz, g.Data_offset = uint32(len(data)), 3 })
+	st.expect_image(data)
+	if shm_exists(t, name) {
+		t.Fatal("the shared memory object was not removed")
+	}
+	// names without the leading slash
+	name = create_shm(t, data)
+	if r := st.load('s', strings.TrimPrefix(name, "/"), nil); r != ok_response {
+		t.Fatalf("unexpected response: %q", r)
+	}
+	st.expect_image(data)
+	if shm_exists(t, name) {
+		t.Fatal("the shared memory object was not removed")
+	}
+	// an object smaller than the size given is also removed, and a missing one is not an error to remove
+	name = create_shm(t, data[:64])
+	if r := st.load('s', name, func(g *GraphicsCommand) { g.Data_sz = uint32(len(data)) }); r != generic_file_error {
+		t.Fatalf("got the response %q", r)
+	}
+	if shm_exists(t, name) {
+		t.Fatal("the shared memory object was not removed")
+	}
+	for _, name := range []string{"/kitty-vt-test-missing", "kitty-vt-test-missing-without-slash"} {
+		if r := st.load('s', name, nil); r != generic_file_error {
+			t.Fatalf("%s: got the response %q", name, r)
+		}
+	}
+}
+
+func TestImageFilePolicy(t *testing.T) {
+	st := new_file_test_state(t)
+	data := test_image_data()
+	dir := t.TempDir()
+	path := write_file(t, dir, "image", data)
+	var path_checks, file_checks, deleted, log []string
+	allow_path, allow_file := false, true
+	st.s.ImageFilePolicy = ImageFilePolicy{
+		OkToReadPath: func(p string) bool { path_checks = append(path_checks, p); return allow_path },
+		OkToReadFile: func(p string, f *os.File) bool {
+			file_checks = append(file_checks, p)
+			if info, err := f.Stat(); err != nil || info.Size() != int64(len(data)) {
+				t.Errorf("The file passed to the policy is not the image: %v", err)
+			}
+			return allow_file
+		},
+		DeleteTempFile: func(p string) { deleted = append(deleted, p) },
+		LogError:       func(msg string) { log = append(log, msg) },
+	}
+	// a path that is refused is never opened, so the file is not checked
+	if r := st.load('f', path, nil); r != generic_file_error {
+		t.Fatalf("got the response %q", r)
+	}
+	if len(path_checks) != 1 || path_checks[0] != path || len(file_checks) != 0 || len(log) != 1 || !strings.Contains(log[0], "permission was denied") {
+		t.Fatalf("path checks: %v file checks: %v log: %v", path_checks, file_checks, log)
+	}
+	// the file that was opened can be refused after the path was allowed
+	allow_path, allow_file = true, false
+	if r := st.load('f', path, nil); r != generic_file_error {
+		t.Fatalf("got the response %q", r)
+	}
+	if len(file_checks) != 1 || file_checks[0] != path {
+		t.Fatalf("file checks: %v", file_checks)
+	}
+	// and when both allow it is read, and the policy removes the temporary files
+	allow_file = true
+	if r := st.load('f', path, nil); r != ok_response {
+		t.Fatalf("got the response %q", r)
+	}
+	st.expect_image(data)
+	temp := write_file(t, dir, "tty-graphics-protocol-1", data)
+	st.load('t', temp, nil)
+	if len(deleted) != 1 || deleted[0] != temp || !file_exists(temp) {
+		t.Fatalf("The temporary files that were deleted by the policy: %v", deleted)
+	}
+	// files refused by the path are not removed, and shared memory is not subject to the policy
+	allow_path = false
+	st.load('t', temp, nil)
+	if len(deleted) != 1 {
+		t.Fatalf("A temporary file that was refused was deleted: %v", deleted)
+	}
+	name := create_shm(t, data)
+	if r := st.load('s', name, nil); r != ok_response {
+		t.Fatalf("got the response %q", r)
+	}
+}
+
+func TestPathInTempDir(t *testing.T) {
+	dir := t.TempDir()
+	if !is_path_in_temp_dir(filepath.Join(dir, "x")) || !is_path_in_temp_dir("/tmp/x") || is_path_in_temp_dir("") {
+		t.Fatal("paths in the temporary directories were not recognized")
+	}
+	if home, err := os.UserHomeDir(); err == nil && !strings.HasPrefix(home, os.TempDir()) && is_path_in_temp_dir(filepath.Join(home, "x")) {
+		t.Fatal("a path in the home directory is in a temporary directory")
+	}
+}
