@@ -234,10 +234,14 @@ search:
 	// know what the shell will do in terms of clearing, best to be safe and
 	// nuke all
 	// The chars can extend into the history, which is why this is not done on the linebuf alone.
-	orig := self.linebuf
-	self.linebuf = lb
-	self.nuke_multiline_char_intersecting_with(0, self.columns, uint(y), lb.ynum, true)
-	self.linebuf = orig
+	if self.multiline_chars_used {
+		func() {
+			orig := self.linebuf
+			self.linebuf = lb
+			defer func() { self.linebuf = orig }()
+			self.nuke_multiline_char_intersecting_with(0, self.columns, uint(y), lb.ynum, true)
+		}()
+	}
 	for ; y < int(lb.ynum); y++ {
 		prompt_copy.set_line(num_of_prompt_lines, lb.Line(uint(y)))
 		num_of_prompt_lines++
