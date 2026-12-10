@@ -36,8 +36,9 @@ type ImageFilePolicy struct {
 	// Remove a temporary file after its image was loaded, only files with tty-graphics-protocol in their name are
 	// passed. If it is nil the file is removed if it is in a directory for temporary files. Matches safe_delete_temp_file()
 	DeleteTempFile func(path string)
-	// Called with the reasons for failing to read files. The program is told only a generic error, to not reveal anything
-	// about the file system, so this is where the user can find out why.
+	// Called with the reasons for failing to read files, where the program is told only a generic error, to not reveal
+	// anything about the file system, and with the errors in commands that are not reported to the program at all, so
+	// this is where the user can find out why commands failed.
 	LogError func(msg string)
 }
 

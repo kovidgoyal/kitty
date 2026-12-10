@@ -350,6 +350,11 @@ func (self *graphics_manager) apply_storage_quota(storage_limit, currently_added
 	}
 }
 
+// Log an error in a command that is not reported to the program, matches REPORT_ERROR in graphics.c
+func (self *graphics_manager) report_error(format string, args ...any) {
+	self.policy.log_error(format, args...)
+}
+
 // Set the error to report for the command being handled, matches set_command_failed_response()
 func (self *graphics_manager) fail(code, format string, args ...any) {
 	self.command_response = code + ":" + fmt.Sprintf(format, args...)

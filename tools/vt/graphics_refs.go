@@ -497,7 +497,7 @@ func point3d_filter(x, y uint32, z int32) delete_filter {
 	}
 }
 
-// The d action. Returns whether anything on screen changed, matches handle_delete_command()
+// The d action, sets is_dirty if anything on screen changed. Matches handle_delete_command()
 func (self *graphics_manager) handle_delete_command(g *GraphicsCommand, c *Cursor) {
 	if self.currently_loading.loading_for.image_id != 0 {
 		self.free_load_data()
@@ -566,7 +566,7 @@ func (self *graphics_manager) handle_delete_command(g *GraphicsCommand, c *Curso
 			self.is_dirty = true
 		}
 	default:
-		// REPORT_ERROR in C, which logs it
+		self.report_error("Unknown graphics command delete action: %c", g.Delete_action)
 	}
 }
 
@@ -594,7 +594,8 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		if is_query {
 			iid = 0
 			if q_iid == 0 {
-				return "", false // Query graphics command without image id
+				self.report_error("Query graphics command without image id")
+				return "", false
 			}
 		}
 		if is_query && g.Report_supported != 0 {
@@ -632,7 +633,8 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		}
 	case 'a', 'f':
 		if g.Id == 0 && g.Image_number == 0 && self.currently_loading.loading_for.image_id == 0 {
-			return "", false // Add frame data command without image id or number
+			self.report_error("Add frame data command without image id or number")
+			return "", false
 		}
 		var img *graphics_image
 		switch {
@@ -675,7 +677,8 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		}
 	case 'p':
 		if g.Id == 0 && g.Image_number == 0 {
-			return "", false // Put graphics command without image id or number
+			self.report_error("Put graphics command without image id or number")
+			return "", false
 		}
 		image_id := self.handle_put_command(g, c, nil, cell)
 		rg := *g
@@ -685,7 +688,8 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		self.handle_delete_command(g, c)
 	case 'c':
 		if g.Id == 0 && g.Image_number == 0 {
-			return "", false // Compose frame data command without image id or number
+			self.report_error("Compose frame data command without image id or number")
+			return "", false
 		}
 		var img *graphics_image
 		if g.Id != 0 {
@@ -700,7 +704,7 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		self.handle_compose_command(g, img)
 		ret = self.finish_command_response(g, true)
 	default:
-		// Unknown graphics command action, logged by C
+		self.report_error("Unknown graphics command action: %c", action)
 	}
 	return ret, self.is_dirty
 }

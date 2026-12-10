@@ -185,3 +185,18 @@ func TestPNGImageToRGBAFastPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestGraphicsCommandErrorsAreLogged(t *testing.T) {
+	var logged []string
+	gm := new_graphics_manager(&ImageFilePolicy{LogError: func(msg string) { logged = append(logged, msg) }})
+	for _, g := range []GraphicsCommand{{Action: 'Z'}, {Action: 'd', Delete_action: 'W'}, {Action: 'p'}, {Action: 'q'}} {
+		gm.handle_command(&g, nil, &Cursor{}, cell_pixel_size{width: 1, height: 1})
+	}
+	expected := []string{
+		"Unknown graphics command action: Z", "Unknown graphics command delete action: W",
+		"Put graphics command without image id or number", "Query graphics command without image id",
+	}
+	if !slices.Equal(logged, expected) {
+		t.Fatalf("expected %q got %q", expected, logged)
+	}
+}

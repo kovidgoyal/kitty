@@ -503,7 +503,8 @@ func (self *graphics_manager) dependents_fit_in_cache(img *graphics_image, base_
 // and it has only the root frame. Matches handle_delete_frame_command()
 func (self *graphics_manager) handle_delete_frame_command(g *GraphicsCommand) *graphics_image {
 	if g.Id == 0 && g.Image_number == 0 {
-		return nil // Delete frame data command without image id or number
+		self.report_error("Delete frame data command without image id or number")
+		return nil
 	}
 	var img *graphics_image
 	if g.Id != 0 {
@@ -512,7 +513,8 @@ func (self *graphics_manager) handle_delete_frame_command(g *GraphicsCommand) *g
 		img = self.img_by_client_number(g.Image_number)
 	}
 	if img == nil {
-		return nil // Animation command refers to non-existent image
+		self.report_error("Animation command refers to non-existent image with id: %d and number: %d", g.Id, g.Image_number)
+		return nil
 	}
 	frame_number := min(uint32(len(img.extra_frames))+1, g.frame_number())
 	if frame_number == 0 {
@@ -535,7 +537,8 @@ func (self *graphics_manager) handle_delete_frame_command(g *GraphicsCommand) *g
 	victim_id := victim.id
 	victim_sz := uint64(px_size(victim.is_opaque)) * uint64(victim.width) * uint64(victim.height)
 	if !self.dependents_fit_in_cache(img, victim_id, victim_sz) || !self.promote_dependents_to_keyframes(img, victim_id) {
-		return nil // Failed to preserve frames that depend on deleted frame
+		self.report_error("Failed to preserve frames that depend on deleted frame: %d", frame_number)
+		return nil
 	}
 	var removed_gap uint32
 	removed_idx := 0
