@@ -140,6 +140,12 @@ Detailed list of changes
   with :option:`launch --dock-spec`, the :code:`--dock-edge`,
   :code:`--dock-size` and :code:`--dock-skip-focus` options are deprecated
 
+- A new option :opt:`line_timestamps` to record the time at which each line
+  was written and show it at the right edge of the window, in the format set
+  by :opt:`line_timestamp_format`. The times can be shown and hidden per
+  window with the new :ac:`toggle_line_timestamps` action (:iss:`3281`,
+  :iss:`6074`)
+
 - The confirmations and questions kitty asks, such as when closing a tab or OS
   window or when a program wants to read the clipboard, are now shown in
   translucent popups floating over the window, sized to fit, rather than in

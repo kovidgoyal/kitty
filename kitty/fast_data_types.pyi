@@ -1234,6 +1234,7 @@ class Screen:
     auto_repeat_enabled: bool
     render_unfocused_cursor: bool
     track_activity: bool
+    show_line_timestamps: bool
     last_reported_cwd: Optional[bytes]
 
     def __init__(

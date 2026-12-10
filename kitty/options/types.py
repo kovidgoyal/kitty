@@ -25,7 +25,7 @@ choices_for_background_image_layout = typing.Literal['mirror-tiled', 'scaled', '
 choices_for_default_pointer_shape = typing.Literal['arrow', 'beam', 'text', 'pointer', 'hand', 'help', 'wait', 'progress', 'crosshair', 'cell', 'vertical-text', 'move', 'e-resize', 'ne-resize', 'nw-resize', 'n-resize', 'se-resize', 'sw-resize', 's-resize', 'w-resize', 'ew-resize', 'ns-resize', 'nesw-resize', 'nwse-resize', 'zoom-in', 'zoom-out', 'alias', 'copy', 'not-allowed', 'no-drop', 'grab', 'grabbing']
 choices_for_focus_follows_mouse = typing.Literal['no', 'n', 'false', 'y', 'yes', 'true', 'drop']
 choices_for_hyperlink_target_position = typing.Literal['top', 'bottom', 'below', 'tooltip']
-choices_for_line_timestamps = typing.Literal['off', 'hidden']
+choices_for_line_timestamps = typing.Literal['off', 'hidden', 'shown']
 choices_for_linux_display_server = typing.Literal['auto', 'wayland', 'x11']
 choices_for_macos_colorspace = typing.Literal['srgb', 'default', 'displayp3']
 choices_for_macos_show_window_title_in = typing.Literal['all', 'menubar', 'none', 'window']
@@ -391,6 +391,7 @@ option_names = (
     'italic_font',
     'kitten_alias',
     'kitty_mod',
+    'line_timestamp_format',
     'line_timestamps',
     'linux_bell_theme',
     'linux_display_server',
@@ -617,6 +618,7 @@ class Options:
     initial_window_width: tuple[int, str] = (640, 'px')
     italic_font: FontSpec = FontSpec(family=None, style=None, postscript_name=None, full_name=None, system='auto', axes=(), variable_name=None, features=(), created_from_string='auto')
     kitty_mod: int = 5
+    line_timestamp_format: str = '%H:%M:%S'
     line_timestamps: choices_for_line_timestamps = 'off'
     linux_bell_theme: str = '__custom'
     linux_display_server: choices_for_linux_display_server = 'auto'

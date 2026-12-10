@@ -546,7 +546,10 @@ def conf_parsing(self):
         self.ae(p(f'hyperlink_target_position {pos}').hyperlink_target_position, pos)
     self.ae(p('hyperlink_target_position xxx', bad_line_num=1).hyperlink_target_position, 'top')
     self.ae(defaults.line_timestamps, 'off')
-    self.ae(p('line_timestamps hidden').line_timestamps, 'hidden')
+    for value in ('off', 'hidden', 'shown'):
+        self.ae(p(f'line_timestamps {value}').line_timestamps, value)
+    self.ae(defaults.line_timestamp_format, '%H:%M:%S')
+    self.ae(p('line_timestamp_format %Y-%m-%d %H:%M').line_timestamp_format, '%Y-%m-%d %H:%M')
     self.ae(p('line_timestamps xxx', bad_line_num=1).line_timestamps, 'off')
     radius_opts = p('window_border_radius -2')
     self.ae(radius_opts.window_border_radius, (0.0, 'pt'))

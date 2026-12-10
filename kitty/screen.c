@@ -197,6 +197,7 @@ new_screen_object(PyTypeObject *type, PyObject *args, PyObject UNUSED *kwds) {
             Py_CLEAR(self);
             return PyErr_NoMemory();
         }
+        self->show_line_timestamps = OPT(line_timestamps) == LINE_TIMESTAMPS_SHOWN;
         grman_set_window_id(self->main_grman, self->window_id);
         grman_set_window_id(self->alt_grman, self->window_id);
         self->alt_tabstops = self->main_tabstops + self->columns;
@@ -709,6 +710,21 @@ bidi_index_down_seams(Screen *self, index_type top, index_type bottom) {
 bool
 screen_record_line_times(Screen *self) {
     return linebuf_record_line_times(self->main_linebuf) && linebuf_record_line_times(self->alt_linebuf) && historybuf_record_line_times(self->historybuf);
+}
+
+int64_t
+screen_line_time_for_render_row(Screen *self, index_type render_row) {
+    if (self->paused_rendering.expires_at) {
+        const LineBuf *snapshot = self->paused_rendering.linebuf;
+        return snapshot && render_row < snapshot->ynum ? linebuf_line_time(snapshot, render_row) : 0;
+    }
+    int y = (int)render_row - (pixel_scroll_enabled(self) ? 1 : 0);
+    if (y < (int)self->scrolled_by) {
+        const int history_line = (int)self->scrolled_by - 1 - y;
+        return history_line >= 0 ? historybuf_line_time(self->historybuf, (index_type)history_line) : 0;
+    }
+    y -= (int)self->scrolled_by;
+    return y >= 0 && y < (int)self->lines ? linebuf_line_time(self->linebuf, (index_type)y) : 0;
 }
 
 static inline void
@@ -2553,6 +2569,9 @@ dealloc(Screen *self) {
     free_hyperlink_pool(self->hyperlink_pool);
     free(self->as_ansi_buf.buf);
     free(self->last_rendered_window_char.canvas);
+    free(self->line_timestamps_overlay.canvas);
+    free(self->line_timestamps_overlay.row_times);
+    free(self->line_timestamps_overlay.format);
     free(self->extra_cursors.locations);
     free(self->paused_rendering.extra_cursors.locations);
     free(self->cell_image_batch.rows);
@@ -6786,6 +6805,7 @@ screen_pause_rendering(Screen *self, bool pause, int for_in_ms) {
             return false;
         }
     }
+    if (screen_records_line_times(self)) linebuf_record_line_times(self->paused_rendering.linebuf);
     // Mapped before the copy, which takes history rows missing from the render cache without marking them dirty
     const BidiMaps *b = bidi_live_frame_reorders(self) ? bidi_prepare_live(self, false) : NULL;
     if (!b && self->bidi_maps) bidi_frame_unmapped(self);
@@ -6804,6 +6824,7 @@ screen_pause_rendering(Screen *self, bool pause, int for_in_ms) {
             linebuf_init_line(self->paused_rendering.linebuf, y);
             copy_line(src, self->paused_rendering.linebuf->line);
             self->paused_rendering.linebuf->line_attrs[y] = src->attrs;
+            linebuf_set_line_time(self->paused_rendering.linebuf, y, src->time);
         } else linebuf_clear_line(self->paused_rendering.linebuf, y, true);
     }
     flush_cell_image_batch(self);
@@ -7517,6 +7538,7 @@ bidi_check_unmapped_levels(const Line *line) {
 
 void
 screen_update_cell_data(Screen *self, void *address, FONTS_DATA_HANDLE fonts_data, bool cursor_has_moved) {
+    self->line_timestamps_overlay.stale = true;
     if (self->paused_rendering.expires_at) {
         if (!self->paused_rendering.cell_data_updated) {
             LineBuf *linebuf = self->paused_rendering.linebuf;
@@ -9711,6 +9733,29 @@ disable_ligatures_set(Screen *self, PyObject *val, void UNUSED *closure) {
 }
 
 static PyObject *
+show_line_timestamps_get(Screen *self, void UNUSED *closure) {
+    if (self->show_line_timestamps) Py_RETURN_TRUE;
+    Py_RETURN_FALSE;
+}
+
+static int
+show_line_timestamps_set(Screen *self, PyObject *val, void UNUSED *closure) {
+    if (val == NULL) {
+        PyErr_SetString(PyExc_TypeError, "Cannot delete attribute");
+        return -1;
+    }
+    const bool show = PyObject_IsTrue(val);
+    if (show && !screen_record_line_times(self)) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    self->show_line_timestamps = show;
+    self->line_timestamps_overlay.stale = true;
+    self->is_dirty = true;
+    return 0;
+}
+
+static PyObject *
 render_unfocused_cursor_get(Screen *self, void UNUSED *closure) {
     if (self->cursor_render_info.render_even_when_unfocused) Py_RETURN_TRUE;
     Py_RETURN_FALSE;
@@ -11719,7 +11764,7 @@ static PyMethodDef methods[] = {
 static PyGetSetDef getsetters[] = {
     GETSET(in_bracketed_paste_mode) GETSET(color_preference_notification) GETSET(auto_repeat_enabled) GETSET(focus_tracking_enabled)
         GETSET(in_band_resize_notification) GETSET(paste_events) GETSET(detailed_mouse_events) GETSET(cursor_visible) GETSET(cursor_key_mode)
-            GETSET(disable_ligatures) GETSET(render_unfocused_cursor){NULL} /* Sentinel */
+            GETSET(disable_ligatures) GETSET(render_unfocused_cursor) GETSET(show_line_timestamps){NULL} /* Sentinel */
 };
 
 #if UINT_MAX == UINT32_MAX

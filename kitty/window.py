@@ -3274,6 +3274,20 @@ class Window:
             return None
         return True
 
+    @ac(
+        'sc',
+        """
+        Show or hide the time at which each line was written
+
+        The times are shown at the right edge of the window. In a window that
+        is not recording times yet, recording starts now and only lines written
+        to from now on have a time. See :opt:`line_timestamps`.
+        """,
+    )
+    def toggle_line_timestamps(self) -> None:
+        self.screen.show_line_timestamps = not self.screen.show_line_timestamps
+        self.refresh()
+
     @ac('sc', 'Scroll to the top of the scrollback buffer when in main screen')
     def scroll_home(self) -> bool | None:
         if self.screen.is_main_linebuf():

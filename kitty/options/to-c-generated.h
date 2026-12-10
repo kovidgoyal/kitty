@@ -564,6 +564,19 @@ convert_from_opts_line_timestamps(PyObject *py_opts, Options *opts) {
 }
 
 static void
+convert_from_python_line_timestamp_format(PyObject *val, Options *opts) {
+    line_timestamp_format(val, opts);
+}
+
+static void
+convert_from_opts_line_timestamp_format(PyObject *py_opts, Options *opts) {
+    PyObject *ret = PyObject_GetAttrString(py_opts, "line_timestamp_format");
+    if (ret == NULL) return;
+    convert_from_python_line_timestamp_format(ret, opts);
+    Py_DECREF(ret);
+}
+
+static void
 convert_from_python_mouse_hide_wait(PyObject *val, Options *opts) {
     mouse_hide_wait(val, opts);
 }
@@ -1677,6 +1690,8 @@ convert_opts_from_python_opts(PyObject *py_opts, Options *opts) {
     convert_from_opts_momentum_scroll(py_opts, opts);
     if (PyErr_Occurred()) return false;
     convert_from_opts_line_timestamps(py_opts, opts);
+    if (PyErr_Occurred()) return false;
+    convert_from_opts_line_timestamp_format(py_opts, opts);
     if (PyErr_Occurred()) return false;
     convert_from_opts_mouse_hide_wait(py_opts, opts);
     if (PyErr_Occurred()) return false;

@@ -44,7 +44,7 @@ typedef enum ShowHyperlinkTargets {
     SHOW_HYPERLINK_TARGETS_SUPER = 8,
     SHOW_HYPERLINK_TARGETS_ALT = 16
 } ShowHyperlinkTargets;
-typedef enum LineTimestamps { LINE_TIMESTAMPS_OFF = 0, LINE_TIMESTAMPS_HIDDEN = 1 } LineTimestamps;
+typedef enum LineTimestamps { LINE_TIMESTAMPS_OFF = 0, LINE_TIMESTAMPS_HIDDEN = 1, LINE_TIMESTAMPS_SHOWN = 2 } LineTimestamps;
 typedef enum HyperlinkTargetPosition {
     HYPERLINK_TARGET_TOP = 0,
     HYPERLINK_TARGET_BOTTOM = 1,
@@ -101,7 +101,7 @@ typedef struct Options {
     unsigned int macos_option_as_alt;
     float macos_thicken_font;
     WindowTitleIn macos_show_window_title_in;
-    char *bell_path, *bell_theme, *macos_ns_window_layer;
+    char *bell_path, *bell_theme, *macos_ns_window_layer, *line_timestamp_format;
     float background_opacity, dim_opacity;
 
     ScrollbarVisibilityPolicy scrollbar;

@@ -195,12 +195,27 @@ class TestScreen(BaseTest):
             return [t for t in times(s) if t]
 
         s = self.create_screen(cols=5, lines=4, scrollback=6)
+        self.assertFalse(s.show_line_timestamps)
         write(s, 'a', 5)
         self.ae(times(s), [0, 0, 0, 0])
         s.test_record_line_times()
+        self.assertFalse(s.show_line_timestamps)
         newline(s)
         write(s, 'b', 6)
         self.ae(times(s), [0, 6, 0, 0])
+
+        s = self.create_screen(cols=5, lines=4, scrollback=6)
+        s.show_line_timestamps = True
+        self.assertTrue(s.show_line_timestamps)
+        write(s, 'a', 7)
+        self.ae(times(s), [7, 0, 0, 0])
+        s.show_line_timestamps = False
+        newline(s)
+        write(s, 'b', 8)
+        self.ae(times(s), [7, 8, 0, 0])
+
+        self.assertTrue(self.create_screen(options={'line_timestamps': 'shown'}).show_line_timestamps)
+        self.assertFalse(self.create_screen(options={'line_timestamps': 'hidden'}).show_line_timestamps)
 
         s = self.create_screen(cols=5, lines=4, scrollback=6, options={'line_timestamps': 'hidden'})
         write(s, 'ab', 10)
