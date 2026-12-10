@@ -17,7 +17,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/kovidgoyal/dbus v0.0.0-20250519011319-e811c41c0bc1
 	github.com/kovidgoyal/go-parallel v1.1.1
-	github.com/kovidgoyal/go-shm/v2 v2.0.1
+	github.com/kovidgoyal/go-shm/v3 v3.0.0
 	github.com/kovidgoyal/imaging v1.9.0
 	github.com/nwaples/rardecode/v2 v2.4.6
 	github.com/seancfoley/ipaddress-go v1.8.5

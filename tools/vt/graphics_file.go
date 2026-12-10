@@ -1,20 +1,16 @@
 package vt
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
-	"runtime/debug"
 	"strings"
 	"syscall"
 
-	"github.com/kovidgoyal/go-shm/v2"
+	"github.com/kovidgoyal/go-shm/v3"
 )
 
 // Loading the data of images from files and POSIX shared memory, matches the code of graphics.c that reads files, which
@@ -176,69 +172,11 @@ func (self *graphics_manager) read_img_file(f io.ReaderAt, size int64, sz uint64
 	return true
 }
 
-// Read the data of an image from the object in shared memory. A program that truncates the object while it is being
-// read gets a fault, which is turned into an error here.
-func (self *graphics_manager) read_shm(m shm.MMap, g *GraphicsCommand, max_to_read uint64) (ok bool) {
-	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
-	defer func() {
-		if r := recover(); r != nil {
-			self.fail_image_file("Failed to read the shared memory object: %v", r)
-			self.currently_loading.buf, self.currently_loading.buf_capacity = nil, 0
-			ok = false
-		}
-	}()
-	data := m.Slice()
-	return self.read_img_file(slice_reader(data), int64(len(data)), uint64(g.Data_sz), uint64(g.Data_offset), max_to_read)
-}
-
-type slice_reader []byte
-
-// Implements io.ReaderAt for a shared memory object, so that it is read like a file
-func (self slice_reader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= int64(len(self)) {
-		return 0, io.EOF
-	}
-	n := copy(p, self[off:])
-	if n < len(p) {
-		return n, io.EOF
-	}
-	return n, nil
-}
-
-// Whether name is acceptable as the name of a POSIX shared memory object. Where shared memory objects are files in
-// shm.SHM_DIR the name is used to build a path, so it must not be able to refer to anything outside that directory.
-// Elsewhere names of the form group-id/name are allowed, as sandboxed applications on macOS can only use those.
-func is_valid_shm_name(name string) bool {
-	if strings.IndexByte(name, 0) > -1 {
-		return false
-	}
-	base := strings.TrimLeft(name, "/")
-	if base == "" || base == "." || base == ".." {
-		return false
-	}
-	return shm.SHM_DIR == "" || !strings.ContainsRune(base, '/')
-}
-
-// The path of the file of the shared memory object name on the platforms where shared memory objects are files in
-// shm.SHM_DIR, or "" on the platforms where they are not. Matches file_path_from_name() in go-shm, name must be valid.
-func shm_file_path(name string) string {
-	if shm.SHM_DIR == "" {
-		return ""
-	}
-	name = shm.PosixName(name)
-	if runtime.GOOS == "openbsd" {
-		h := sha256.Sum256([]byte(name))
-		return filepath.Join(shm.SHM_DIR, hex.EncodeToString(h[:])+".shm")
-	}
-	return filepath.Join(shm.SHM_DIR, name[1:])
-}
-
-// Open the file at path and read the data of an image from it. fname is the name the program used, for messages. Only
-// regular files are read, reading from FIFOs and devices can block forever or have side effects. Returns whether the
+// Open the file fname and read the data of an image from it. Only regular files are read, reading from FIFOs and devices can block forever or have side effects. Returns whether the
 // file was opened and whether the data was read.
-func (self *graphics_manager) read_image_file(g *GraphicsCommand, fname, path string, flags int, check_policy bool, max_to_read uint64) (was_opened, ok bool) {
+func (self *graphics_manager) read_image_file(g *GraphicsCommand, fname string, max_to_read uint64) (was_opened, ok bool) {
 	// O_NONBLOCK so that opening a FIFO does not block
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|flags, 0)
+	f, err := os.OpenFile(fname, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		self.fail_image_file("Failed to open file for graphics transmission: %s with error: %s", fname, err)
 		return false, false
@@ -249,7 +187,7 @@ func (self *graphics_manager) read_image_file(g *GraphicsCommand, fname, path st
 		}
 	}()
 	// Check again now that the file is open, since the path could have been pointed at a different file in between
-	if check_policy && !self.policy.ok_to_read_file(fname, f) {
+	if !self.policy.ok_to_read_file(fname, f) {
 		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
 		return true, false
 	}
@@ -270,21 +208,16 @@ func (self *graphics_manager) read_image_file(g *GraphicsCommand, fname, path st
 // load_image_data_from_file()
 func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, transmission_type byte, fname string, max_to_read uint64) (was_opened, ok bool) {
 	if transmission_type == 's' {
-		if !is_valid_shm_name(fname) {
-			self.fail_image_file("Refusing to open the shared memory object: %q as its name is invalid", fname)
-			return false, false
-		}
-		if path := shm_file_path(fname); path != "" {
-			// The file is opened here rather than by go-shm, so that FIFOs and symlinks are refused
-			return self.read_image_file(g, fname, path, syscall.O_NOFOLLOW, false, max_to_read)
-		}
-		m, err := shm.Open(fname, 0)
+		// go-shm validates the name, so that it cannot refer to files outside the shared memory directory, refuses
+		// symlinks and objects that are not regular files, does not block on FIFOs and reads without mapping the object,
+		// so that a program truncating it causes a short read rather than a fault
+		r, err := shm.OpenReader(fname)
 		if err != nil {
 			self.fail_image_file("Failed to open shared memory for graphics transmission: %s with error: %s", fname, err)
 			return false, false
 		}
-		ok = self.read_shm(m, g, max_to_read)
-		if err = m.Close(); err != nil {
+		ok = self.read_img_file(r, r.Size(), uint64(g.Data_sz), uint64(g.Data_offset), max_to_read)
+		if err = r.Close(); err != nil {
 			self.policy.log_error("Failed to close the shared memory object: %s with error: %s", fname, err)
 		}
 		return true, ok
@@ -294,7 +227,7 @@ func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, tran
 		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
 		return false, false
 	}
-	return self.read_image_file(g, fname, fname, 0, true, max_to_read)
+	return self.read_image_file(g, fname, max_to_read)
 }
 
 // Load the data of an image from the file or shared memory object that the payload is the name of. Matches the file

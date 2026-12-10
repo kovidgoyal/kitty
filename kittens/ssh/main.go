@@ -30,7 +30,7 @@ import (
 	"github.com/emmansun/base64"
 	"golang.org/x/sys/unix"
 
-	shm "github.com/kovidgoyal/go-shm/v2"
+	shm "github.com/kovidgoyal/go-shm/v3"
 	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/themes"

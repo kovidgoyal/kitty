@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/kovidgoyal/go-parallel"
-	shm "github.com/kovidgoyal/go-shm/v2"
+	shm "github.com/kovidgoyal/go-shm/v3"
 	"github.com/kovidgoyal/imaging/nrgb"
 
 	"github.com/kovidgoyal/imaging"

@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"strings"
 
-	shm "github.com/kovidgoyal/go-shm/v2"
+	shm "github.com/kovidgoyal/go-shm/v3"
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )

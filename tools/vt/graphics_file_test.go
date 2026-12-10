@@ -8,10 +8,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/kovidgoyal/go-shm/v2"
+	"github.com/kovidgoyal/go-shm/v3"
 )
 
 // The tests of transmitting images in files and shared memory, that need files and so are not in the shared data
@@ -249,19 +250,21 @@ func TestLoadImagesFromSharedMemory(t *testing.T) {
 }
 
 func TestUnsafeSharedMemoryNames(t *testing.T) {
+	st := new_file_test_state(t)
 	for _, name := range []string{"", "/", ".", "/..", "\x00x"} {
-		if is_valid_shm_name(name) {
-			t.Fatalf("the name %q was accepted", name)
+		if r := st.load('s', name, nil); r != generic_file_error {
+			t.Fatalf("the name %q got the response %q", name, r)
 		}
 	}
 	// sandboxed applications on macOS can only use names of the form group-id/name
-	if is_valid_shm_name("group-id/name") != (shm.SHM_DIR == "") {
-		t.Fatalf("names with a slash must be accepted only where shared memory objects are not files")
+	if runtime.GOOS == "darwin" {
+		if err := shm.ValidateName("group-id/name"); err != nil {
+			t.Fatalf("names of the form group-id/name must be accepted on macOS: %s", err)
+		}
 	}
 	if shm.SHM_DIR == "" {
 		return // shared memory objects are not files, so names cannot refer to files
 	}
-	st := new_file_test_state(t)
 	// a name that refers to a file outside the directory must neither be read nor removed
 	victim := filepath.Join(t.TempDir(), "victim")
 	if err := os.WriteFile(victim, test_image_data(), 0o600); err != nil {
