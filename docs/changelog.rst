@@ -484,6 +484,10 @@ Detailed list of changes
 - Cursor trail: Respect :opt:`cursor_trail_start_threshold` after switching
   between tabs whose cursors are at the same position
 
+- Graphics protocol: Only delete temporary image files that are inside a
+  temporary directory, not in directories whose names merely start with the
+  name of one, such as :file:`/tmpdata`
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
