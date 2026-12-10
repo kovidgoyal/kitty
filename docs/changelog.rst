@@ -488,6 +488,9 @@ Detailed list of changes
   temporary directory, not in directories whose names merely start with the
   name of one, such as :file:`/tmpdata`
 
+- Graphics protocol: Fix a program being able to hang kitty by transmitting an
+  image in shared memory whose name is that of a FIFO in :file:`/dev/shm`
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

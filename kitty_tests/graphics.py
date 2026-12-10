@@ -3,6 +3,7 @@
 
 import os
 import random
+import sys
 import tempfile
 import time
 import unittest
@@ -601,6 +602,17 @@ class TestGraphics(BaseTest):
         # removed, and reported with the same generic error
         self.ae(pl('/kitty-test-shm-missing', s=1024, v=8, t='s'), generic_error)
         self.ae(pl('kitty-test-shm-missing-no-leading-slash', s=1024, v=8, t='s'), generic_error)
+
+        # A FIFO in the shared memory directory must neither block nor be read
+        if sys.platform == 'linux' and os.path.isdir('/dev/shm'):
+            name = f'kitty-test-shm-fifo-{os.getpid()}'
+            os.mkfifo(os.path.join('/dev/shm', name))
+            try:
+                self.ae(pl(name, s=1024, v=8, t='s'), generic_error, 'Reading from a FIFO was not refused')
+                self.assertFalse(os.path.exists(os.path.join('/dev/shm', name)), 'The FIFO was not removed')
+            finally:
+                with suppress(FileNotFoundError):
+                    os.unlink(os.path.join('/dev/shm', name))
 
         # Names without a leading slash must be accepted, as, for example,
         # sandboxed applications on macOS cannot use a leading slash

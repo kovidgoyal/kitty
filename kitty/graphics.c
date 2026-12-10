@@ -411,8 +411,15 @@ read_img_file(GraphicsManager *self, int fd, size_t sz, off_t offset, size_t max
     // The graphics protocol specification mandates that only regular files be
     // read. Reading from FIFOs/devices/etc. can block forever or have
     // side-effects. POSIX shared memory fds on macOS do not report as regular
-    // files via fstat(), so skip this check for them.
-    if (!is_shm && !S_ISREG(s.st_mode)) FABRT("The image file with fd: %d is not a regular file", fd);
+    // files via fstat(), so skip this check for them. Elsewhere shared memory
+    // objects are regular files, or are reported as such.
+#ifdef __APPLE__
+    const bool must_be_regular = !is_shm;
+#else
+    (void)is_shm;
+    const bool must_be_regular = true;
+#endif
+    if (must_be_regular && !S_ISREG(s.st_mode)) FABRT("The image file with fd: %d is not a regular file", fd);
     const size_t available = offset < s.st_size ? (size_t)(s.st_size - offset) : 0;
     if (!sz) sz = available;
     if (sz > max_to_read) sz = max_to_read;
@@ -729,6 +736,15 @@ is_ok_to_read_image_fd(const char *path, int fd) {
     return ret == Py_True;
 }
 
+#ifdef __linux__
+// Shared memory objects are files in /dev/shm and glibc and musl pass the
+// flags on to open(), O_NONBLOCK so that opening a FIFO there does not block.
+// Elsewhere they are either not files or shm_open() refuses O_NONBLOCK.
+#define SHM_OPEN_FLAGS (O_RDONLY | O_NONBLOCK)
+#else
+#define SHM_OPEN_FLAGS O_RDONLY
+#endif
+
 // Read image data from a file or a POSIX shared memory object. The fd is
 // closed on all code paths, not just the successful one, otherwise a client
 // can exhaust the process wide file descriptor limit, taking down the entire
@@ -742,7 +758,7 @@ load_image_data_from_file(
     if (is_shm) {
         // Names without a leading slash are allowed, as, for example, macOS
         // sandboxed applications can only use names of the form group-id/name
-        fd = safe_shm_open(fname, O_RDONLY, 0);
+        fd = safe_shm_open(fname, SHM_OPEN_FLAGS, 0);
     } else {
         // The policy check has to happen before the file is opened. Merely
         // opening a file can have side-effects and whether the open succeeds
