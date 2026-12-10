@@ -559,6 +559,11 @@
       {"comment": "Chars that differ only in their alignment are different chars", "screen": {"cols": 6, "lines": 3}, "input": "\\x1b[2;1H\\x1b]66;w=1:s=2:y=1:r=1;A\\a\\x1b[1;1H\\x1b]66;w=1:s=2:v=1:r=2;A\\a", "cpu_cells": [[0, 0, {"y": 0, "mcd": {"vertical_align": 1}}], [0, 1, {"y": 1, "mcd": {"vertical_align": 1}}]]},
       {"comment": "A part aligned differently over the top row of a complete char replaces it, leaving no bottom row", "screen": {"cols": 6, "lines": 3}, "input": "\\x1b]66;s=2;A\\a\\x1b[1;1H\\x1b]66;w=1:s=2:v=1:r=1;A\\a", "cpu_cells": [[0, 0, {"y": 0, "mcd": {"scale": 2, "vertical_align": 1}}], [0, 1, {"mcd": null}]]},
       {"comment": "The lower rows of a char whose top row went into the pager history, before they are rewrapped", "screen": {"cols": 6, "scrollback": 2}, "input": "top\\r\\n\\x1b]66;s=3;A\\a\\x1b[5;1H\\n\\n\\n\\n\\n\\n\\n", "state": {"historybuf.count": 5}, "cpu_cells": [[0, -5, {"y": 1}], [0, -4, {"y": 2}]]}
+    ]},
+    {"name": "resize_does_not_tear_multiline_chars_between_history_and_screen", "screen": {"cols": 4, "lines": 4, "scrollback": 30, "options": {"scrollback_pager_history_size": 64}}, "steps": [
+      {"comment": "A multiline char with its first row in the scrollback and the others on the screen, followed by a char that is wider than its remaining space", "input": "\\x1b]66;s=4;é\\x1b\\\\\\x1b]66;n=0;😀\\a\\x1b]133;A\\x1b\\\\\\x1b[H", "multiline_chars": "not_torn"},
+      {"ops": [["resize", 26, 9]], "multiline_chars": "not_torn"},
+      {"comment": "The lines of the prompt the cursor is in are blanked before the resize, including the rows of a char that are in the scrollback", "ops": [["resize", 25, 12]], "multiline_chars": "not_torn", "cpu_cells": [[0, -1, 3, 2, {"mcd": null}]]}
     ]}
   ]
 }
