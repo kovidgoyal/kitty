@@ -19,6 +19,7 @@ import (
 	"github.com/kovidgoyal/kitty/kittens/hyperlinked_grep"
 	"github.com/kovidgoyal/kitty/kittens/icat"
 	"github.com/kovidgoyal/kitty/kittens/notify"
+	"github.com/kovidgoyal/kitty/kittens/pager"
 	"github.com/kovidgoyal/kitty/kittens/panel"
 	"github.com/kovidgoyal/kitty/kittens/query_terminal"
 	"github.com/kovidgoyal/kitty/kittens/quick_access_terminal"
@@ -79,6 +80,8 @@ func KittyToolEntryPoints(root *cli.Command) {
 	remote_file.EntryPoint(root)
 	// unicode_input
 	unicode_input.EntryPoint(root)
+	// pager
+	pager.EntryPoint(root)
 	// show_key
 	show_key.EntryPoint(root)
 	// desktop_ui
