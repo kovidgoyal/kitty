@@ -489,7 +489,9 @@ Detailed list of changes
   name of one, such as :file:`/tmpdata`
 
 - Graphics protocol: Fix a program being able to hang kitty by transmitting an
-  image in shared memory whose name is that of a FIFO in :file:`/dev/shm`
+  image in shared memory whose name is that of a FIFO in the shared memory
+  directory, and on DragonFly BSD to read and remove files outside of it with
+  a name containing :file:`..`
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

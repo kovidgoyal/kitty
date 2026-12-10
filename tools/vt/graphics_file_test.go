@@ -254,6 +254,10 @@ func TestUnsafeSharedMemoryNames(t *testing.T) {
 			t.Fatalf("the name %q was accepted", name)
 		}
 	}
+	// sandboxed applications on macOS can only use names of the form group-id/name
+	if is_valid_shm_name("group-id/name") != (shm.SHM_DIR == "") {
+		t.Fatalf("names with a slash must be accepted only where shared memory objects are not files")
+	}
 	if shm.SHM_DIR == "" {
 		return // shared memory objects are not files, so names cannot refer to files
 	}

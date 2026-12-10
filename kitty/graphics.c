@@ -19,6 +19,9 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <stdlib.h>
+#ifdef __OpenBSD__
+#include <sha2.h>
+#endif
 #include <math.h>
 
 #include <zlib.h>
@@ -736,14 +739,51 @@ is_ok_to_read_image_fd(const char *path, int fd) {
     return ret == Py_True;
 }
 
-#ifdef __linux__
-// Shared memory objects are files in /dev/shm and glibc and musl pass the
-// flags on to open(), O_NONBLOCK so that opening a FIFO there does not block.
-// Elsewhere they are either not files or shm_open() refuses O_NONBLOCK.
-#define SHM_OPEN_FLAGS (O_RDONLY | O_NONBLOCK)
+// Open the POSIX shared memory object name for reading. Where shared memory
+// objects are files, opening one must not block if it is a FIFO and the name
+// must not be able to refer to files outside the shared memory directory.
+static int
+open_shm_for_reading(const char *name) {
+#if defined(__OpenBSD__)
+    // shm_open() refuses O_NONBLOCK, so open the file it would, with the
+    // checks it does, see lib/libc/gen/shm_open.c in OpenBSD. The name is
+    // hashed, so it cannot refer to other files.
+    char digest[SHA256_DIGEST_STRING_LENGTH], path[5 + SHA256_DIGEST_STRING_LENGTH + 4];
+    SHA256Data((const uint8_t *)name, strlen(name), digest);
+    snprintf(path, sizeof(path), "/tmp/%s.shm", digest);
+    int fd = safe_open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0);
+    if (fd == -1) return -1;
+    struct stat sb;
+    if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_uid != geteuid()) {
+        safe_close(fd, __FILE__, __LINE__);
+        errno = EINVAL;
+        return -1;
+    }
+    return fd;
 #else
-#define SHM_OPEN_FLAGS O_RDONLY
+#if defined(__DragonFly__)
+    // shm_open() opens the name relative to its directory, following
+    // symlinks and .. so the name must be a single component, see
+    // lib/libc/gen/posixshm.c in DragonFly
+    const char *base = name;
+    while (*base == '/') base++;
+    if (!*base || strchr(base, '/') || strcmp(base, ".") == 0 || strcmp(base, "..") == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    const int flags = O_RDONLY | O_NONBLOCK | O_NOFOLLOW;
+#elif defined(__linux__) || defined(__NetBSD__)
+    // Shared memory objects are files, in /dev/shm and /var/shm, and the libc
+    // passes the flags on to open(). The libc refuses names with slashes or
+    // dot components (glibc, musl) or with slashes (NetBSD)
+    const int flags = O_RDONLY | O_NONBLOCK;
+#else
+    // Shared memory objects are not files (macOS, FreeBSD)
+    const int flags = O_RDONLY;
 #endif
+    return safe_shm_open(name, flags, 0);
+#endif
+}
 
 // Read image data from a file or a POSIX shared memory object. The fd is
 // closed on all code paths, not just the successful one, otherwise a client
@@ -758,7 +798,7 @@ load_image_data_from_file(
     if (is_shm) {
         // Names without a leading slash are allowed, as, for example, macOS
         // sandboxed applications can only use names of the form group-id/name
-        fd = safe_shm_open(fname, SHM_OPEN_FLAGS, 0);
+        fd = open_shm_for_reading(fname);
     } else {
         // The policy check has to happen before the file is opened. Merely
         // opening a file can have side-effects and whether the open succeeds

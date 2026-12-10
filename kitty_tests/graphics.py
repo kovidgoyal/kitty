@@ -614,6 +614,17 @@ class TestGraphics(BaseTest):
                 with suppress(FileNotFoundError):
                     os.unlink(os.path.join('/dev/shm', name))
 
+        # A name that refers to a file outside the shared memory directory
+        # must neither be read nor removed
+        with tempfile.TemporaryDirectory() as tdir:
+            victim = os.path.join(tdir, 'victim')
+            with open(victim, 'wb') as vf:
+                vf.write(random_data)
+            for shm_dir in ('/dev/shm', '/var/run/shm', '/var/shm', '/tmp'):
+                name = os.path.relpath(victim, shm_dir)
+                self.ae(pl(name, s=1024, v=8, t='s'), generic_error, name)
+                self.assertTrue(os.path.exists(victim), f'{victim} was removed via {name}')
+
         # Names without a leading slash must be accepted, as, for example,
         # sandboxed applications on macOS cannot use a leading slash
         name = 'kitty-test-shm-no-leading-slash'
