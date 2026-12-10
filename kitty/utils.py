@@ -635,7 +635,8 @@ def is_path_in_temp_dir(path: str) -> bool:
     path = abspath(path)
     candidates = frozenset(map(abspath, ('/tmp', '/dev/shm', os.environ.get('TMPDIR', None), tempfile.gettempdir())))
     for q in candidates:
-        if q and path.startswith(q):
+        # Whole components are compared so that /tmp does not match /tmpdata
+        if q and (path == q or path.startswith(q.rstrip(os.sep) + os.sep)):
             return True
     return False
 

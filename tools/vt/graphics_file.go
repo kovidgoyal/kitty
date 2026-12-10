@@ -72,8 +72,10 @@ func is_path_in_temp_dir(path string) bool {
 		return false
 	}
 	path = realpath(path)
+	sep := string(filepath.Separator)
 	for _, q := range []string{"/tmp", "/dev/shm", os.Getenv("TMPDIR"), os.TempDir()} {
-		if q = realpath(q); q != "" && strings.HasPrefix(path, q) {
+		// Whole components are compared so that /tmp does not match /tmpdata
+		if q = realpath(q); q != "" && (path == q || strings.HasPrefix(path, strings.TrimSuffix(q, sep)+sep)) {
 			return true
 		}
 	}

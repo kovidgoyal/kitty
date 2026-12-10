@@ -379,6 +379,9 @@ func TestPathInTempDir(t *testing.T) {
 	if !is_path_in_temp_dir(filepath.Join(dir, "x")) || !is_path_in_temp_dir("/tmp/x") || is_path_in_temp_dir("") {
 		t.Fatal("paths in the temporary directories were not recognized")
 	}
+	if is_path_in_temp_dir("/tmpdata/tty-graphics-protocol-x") || is_path_in_temp_dir("/dev/shmx") {
+		t.Fatal("a directory whose name starts with that of a temporary directory is a temporary directory")
+	}
 	if home, err := os.UserHomeDir(); err == nil && !strings.HasPrefix(home, os.TempDir()) && is_path_in_temp_dir(filepath.Join(home, "x")) {
 		t.Fatal("a path in the home directory is in a temporary directory")
 	}

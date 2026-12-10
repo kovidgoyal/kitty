@@ -613,7 +613,7 @@ class TestDataTypes(BaseTest):
         for prefix in ('/tmp', tempfile.gettempdir()):
             for path in ('a.png', 'x/b.jpg', 'y/../c.jpg'):
                 self.assertTrue(is_path_in_temp_dir(os.path.join(prefix, path)))
-        for path in ('/home/xy/d.png', '/tmp/../home/x.jpg'):
+        for path in ('/home/xy/d.png', '/tmp/../home/x.jpg', '/tmpdata/x.png', '/dev/shmx/y.png'):
             self.assertFalse(is_path_in_temp_dir(os.path.join(path)))
         for path in ('/proc/self/cmdline', os.devnull):
             if os.path.exists(path):
