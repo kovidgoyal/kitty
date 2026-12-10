@@ -302,6 +302,21 @@ func TestUnsafeSharedMemoryNames(t *testing.T) {
 	}
 }
 
+func TestDefaultImageFilePolicy(t *testing.T) {
+	for path, expected := range map[string]bool{
+		"": false, "/": true, "/proc/self/environ": false, "/sys/x": false, "/dev/null": false, "/dev/shm": false,
+		"/dev/shm/x": true, "/home/x/y.png": true, "/process": true,
+	} {
+		if actual := is_ok_to_read_image_path(path); actual != expected {
+			t.Fatalf("%q: expected %v got %v", path, expected, actual)
+		}
+	}
+	st := new_file_test_state(t)
+	if r := st.load('f', "/dev/null", nil); r != generic_file_error {
+		t.Fatalf("got the response %q", r)
+	}
+}
+
 func TestImageFilePolicy(t *testing.T) {
 	st := new_file_test_state(t)
 	data := test_image_data()

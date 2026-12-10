@@ -25,12 +25,13 @@ import (
 type ImageFilePolicy struct {
 	// Whether a program may have the terminal read the file at path. It is called before the file is opened, as opening
 	// a file can have side effects and whether that works tells the program if the file exists, which it must not be
-	// able to find out for files it cannot read itself. If it is nil all paths are allowed. Matches
-	// is_ok_to_read_image_path() in graphics.c
+	// able to find out for files it cannot read itself. If it is nil the files of the kernel and devices other than
+	// shared memory are refused, like is_ok_to_read_image_path() in kitty/utils.py does for kitty
 	OkToReadPath func(path string) bool
 	// Like OkToReadPath for the file that was opened, which is not necessarily the one that was checked, as the path can
-	// change between the check and opening. The file must only be used for the duration of the call. Matches
-	// is_ok_to_read_image_fd()
+	// change between the check and opening. The file must only be used for the duration of the call. If it is nil the
+	// path is checked again and the file must be the regular file it refers to, like is_ok_to_read_image_file() in
+	// kitty/utils.py. Matches is_ok_to_read_image_fd()
 	OkToReadFile func(path string, f *os.File) bool
 	// Remove a temporary file after its image was loaded, only files with tty-graphics-protocol in their name are
 	// passed. If it is nil the file is removed if it is in a directory for temporary files. Matches safe_delete_temp_file()
@@ -47,35 +48,88 @@ func (self *ImageFilePolicy) log_error(format string, args ...any) {
 	}
 }
 
+// The absolute path with symlinks resolved, like os.path.abspath(os.path.realpath(x)) in Python the part of the path
+// that does not exist is kept as it is
+func realpath(x string) string {
+	if x == "" {
+		return ""
+	}
+	x = filepath.Clean(x)
+	if r, err := filepath.EvalSymlinks(x); err == nil {
+		x = r
+	} else if parent := filepath.Dir(x); parent != x {
+		x = filepath.Join(realpath(parent), filepath.Base(x))
+	}
+	if a, err := filepath.Abs(x); err == nil {
+		x = a
+	}
+	return x
+}
+
 // Whether path is in a directory for temporary files, matches is_path_in_temp_dir() in kitty/utils.py
 func is_path_in_temp_dir(path string) bool {
 	if path == "" {
 		return false
 	}
-	// Like realpath() in Python, the part of the path that does not exist is kept as it is
-	var resolve func(x string) string
-	resolve = func(x string) string {
-		if x == "" {
-			return ""
-		}
-		x = filepath.Clean(x)
-		if r, err := filepath.EvalSymlinks(x); err == nil {
-			x = r
-		} else if parent := filepath.Dir(x); parent != x {
-			x = filepath.Join(resolve(parent), filepath.Base(x))
-		}
-		if a, err := filepath.Abs(x); err == nil {
-			x = a
-		}
-		return x
-	}
-	path = resolve(path)
+	path = realpath(path)
 	for _, q := range []string{"/tmp", "/dev/shm", os.Getenv("TMPDIR"), os.TempDir()} {
-		if q = resolve(q); q != "" && strings.HasPrefix(path, q) {
+		if q = realpath(q); q != "" && strings.HasPrefix(path, q) {
 			return true
 		}
 	}
 	return false
+}
+
+// The default for ImageFilePolicy.OkToReadPath, refuses the files of the kernel and devices, other than shared memory.
+// Matches is_ok_to_read_image_path() in kitty/utils.py
+func is_ok_to_read_image_path(path string) bool {
+	if path == "" {
+		return false
+	}
+	parts := strings.Split(realpath(path), string(filepath.Separator))[1:]
+	if len(parts) < 1 {
+		return false
+	}
+	switch parts[0] {
+	case "sys", "proc":
+		return false
+	case "dev":
+		return len(parts) > 2 && parts[1] == "shm"
+	}
+	return true
+}
+
+// The default for ImageFilePolicy.OkToReadFile, checks the path again and that the open file is the regular file it
+// refers to. Matches is_ok_to_read_image_file() in kitty/utils.py
+func is_ok_to_read_image_file(path string, f *os.File) bool {
+	if !is_ok_to_read_image_path(path) {
+		return false
+	}
+	path_st, err := os.Stat(realpath(path))
+	if err != nil {
+		return false
+	}
+	f_st, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return os.SameFile(path_st, f_st) && f_st.Mode().IsRegular()
+}
+
+// Whether the file at path may be read, using OkToReadPath or the default
+func (self *ImageFilePolicy) ok_to_read_path(path string) bool {
+	if self.OkToReadPath != nil {
+		return self.OkToReadPath(path)
+	}
+	return is_ok_to_read_image_path(path)
+}
+
+// Whether the open file f may be read, using OkToReadFile or the default
+func (self *ImageFilePolicy) ok_to_read_file(path string, f *os.File) bool {
+	if self.OkToReadFile != nil {
+		return self.OkToReadFile(path, f)
+	}
+	return is_ok_to_read_image_file(path, f)
 }
 
 // Remove the temporary file at path using DeleteTempFile or by default if it is in a temporary directory
@@ -192,7 +246,7 @@ func (self *graphics_manager) read_image_file(g *GraphicsCommand, fname, path st
 		}
 	}()
 	// Check again now that the file is open, since the path could have been pointed at a different file in between
-	if p := self.policy.OkToReadFile; check_policy && p != nil && !p(fname, f) {
+	if check_policy && !self.policy.ok_to_read_file(fname, f) {
 		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
 		return true, false
 	}
@@ -233,7 +287,7 @@ func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, tran
 		return true, ok
 	}
 	// The policy has to be checked before the file is opened, see ImageFilePolicy.OkToReadPath
-	if p := self.policy.OkToReadPath; p != nil && !p(fname) {
+	if !self.policy.ok_to_read_path(fname) {
 		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
 		return false, false
 	}
