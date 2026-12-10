@@ -176,12 +176,20 @@ func TestPNGImageToRGBAFastPaths(t *testing.T) {
 			rgba64.Set(x, y, color.NRGBA64{uint16(r.IntN(65536)), uint16(r.IntN(65536)), uint16(r.IntN(65536)), uint16(a) * 257})
 		}
 	}
-	for _, gamma := range []*[256]uint8{nil, png_gamma_table(0.5)} {
-		for _, img := range []image.Image{paletted, rgba, rgba64} {
-			expected, actual := png_image_to_rgba(opaque_image_type{img}, gamma), png_image_to_rgba(img, gamma)
-			if !slices.Equal(expected, actual) {
-				t.Fatalf("%T with gamma: %v: expected %v got %v", img, gamma != nil, expected, actual)
-			}
+	gamma, gamma16 := png_gamma_table(0.5), make_png_gamma_16_table(0.5, 16)
+	for _, tc := range []struct {
+		img     image.Image
+		gamma   *[256]uint8
+		gamma16 *png_gamma_16_table
+	}{
+		{paletted, nil, nil}, {paletted, gamma, nil},
+		{rgba, nil, nil}, {rgba, gamma, nil},
+		{rgba64, nil, nil}, {rgba64, nil, gamma16},
+	} {
+		expected := png_image_to_rgba(opaque_image_type{tc.img}, tc.gamma, tc.gamma16)
+		actual := png_image_to_rgba(tc.img, tc.gamma, tc.gamma16)
+		if !slices.Equal(expected, actual) {
+			t.Fatalf("%T with gamma: %v: expected %v got %v", tc.img, tc.gamma != nil || tc.gamma16 != nil, expected, actual)
 		}
 	}
 }
