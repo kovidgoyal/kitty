@@ -148,3 +148,50 @@ func TestLineBufUsedCells(t *testing.T) {
 	}
 	check(2, 0)
 }
+
+func TestUnlimitedScrollback(t *testing.T) {
+	s, err := NewScreen(10, 3, UnlimitedScrollback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetMode(LNM, false)
+	// more lines than fit in a few segments, every other one too long for a row
+	const n = 3*history_segment_size + 7
+	line := func(i int) string {
+		if i%2 == 0 {
+			return fmt.Sprintf("%d", i)
+		}
+		return fmt.Sprintf("%d-123456789", i)
+	}
+	for i := range n {
+		s.Draw([]rune(line(i) + "\n"))
+	}
+	check := func(columns uint) {
+		t.Helper()
+		// the rows from the oldest, joining the rows that continue a line
+		var lines []string
+		for y := -int(s.ScrollbackCount()); y < int(s.Cursor.Y); y++ {
+			text := s.range_line(y).String()
+			if s.IsRowContinued(y) {
+				lines[len(lines)-1] += text
+			} else {
+				lines = append(lines, text)
+			}
+		}
+		if len(lines) != n {
+			t.Fatalf("%d lines at %d columns, not %d", len(lines), columns, n)
+		}
+		for i, l := range lines {
+			if l != line(i) {
+				t.Fatalf("line %d at %d columns is %q, not %q", i, columns, l, line(i))
+			}
+		}
+	}
+	check(10)
+	for _, columns := range []uint{4, 13, 10} {
+		if err := s.Resize(3, columns); err != nil {
+			t.Fatal(err)
+		}
+		check(columns)
+	}
+}

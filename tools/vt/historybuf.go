@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
@@ -15,6 +16,12 @@ var _ = fmt.Print
 // The history buffer is allocated in segments of this many lines as needed, to
 // not allocate the memory for the maximum number of lines up front
 const history_segment_size = 2048
+
+// A history buffer, or the scrollback of a Screen, with this many lines keeps
+// every line that is added. Its memory is allocated a segment at a time as
+// lines are added, so the size does not cost anything up front. Half the
+// range of uint, so that the arithmetic on buffer positions cannot overflow.
+const UnlimitedScrollback uint = math.MaxUint / 2
 
 type history_segment struct {
 	cells []Cell
