@@ -20,18 +20,21 @@ import (
 // The color information of a PNG image, matches the use of png_get_sRGB(), png_get_gAMA() and png_get_iCCP() in
 // inflate_png_inner()
 type png_color_info struct {
-	has_srgb, has_iccp bool
-	gamma              float64 // zero if the image has no gAMA chunk
-	significant_bits   int     // maximum sBIT across the color channels of a 16-bit image
+	has_srgb, has_iccp, has_gamma bool
+	gamma                         uint32 // the value of the gAMA chunk, the gamma times 100000
+	significant_bits              int    // maximum sBIT across the color channels of a 16-bit image
 }
 
 const png_signature_size = 8
 
 // Read the chunks that precede the image data, like png_read_info() does, to find out how the colors of the image are
-// described. Malformed data is not an error here as decoding reports it.
+// described. Malformed data is not an error here as decoding reports it. Like libpng, the color chunks are ignored
+// after a PLTE chunk, as are sRGB, sBIT and gAMA chunks with invalid contents. A gAMA chunk with a value that is valid in
+// a PNG but that libpng does not support still hides later gAMA chunks and the color profile.
 func read_png_color_info(data []byte) png_color_info {
 	ans := png_color_info{significant_bits: 16}
-	var color_channels, channels int
+	var color_channels, channels int // only set for 16-bit images, as sBIT only matters for them
+	has_palette, has_sbit := false, false
 	for pos := png_signature_size; pos+8 <= len(data); {
 		size, name := uint64(binary.BigEndian.Uint32(data[pos:])), string(data[pos+4:pos+8])
 		pos += 8
@@ -52,19 +55,27 @@ func read_png_color_info(data []byte) png_color_info {
 					color_channels, channels = 3, 4
 				}
 			}
+		case "PLTE":
+			has_palette = true
 		case "sRGB":
-			ans.has_srgb = true
+			// the rendering intents are 0 to 3
+			if !has_palette && size == 1 && data[pos] <= 3 {
+				ans.has_srgb = true
+			}
 		case "iCCP":
-			ans.has_iccp = true
+			if !has_palette {
+				ans.has_iccp = true
+			}
 		case "gAMA":
-			if size == 4 {
-				ans.gamma = float64(binary.BigEndian.Uint32(data[pos:])) / 100000
+			// PNG integers are at most 2³¹-1
+			if !has_palette && !ans.has_gamma && size == 4 && binary.BigEndian.Uint32(data[pos:]) <= math.MaxInt32 {
+				ans.has_gamma, ans.gamma = true, binary.BigEndian.Uint32(data[pos:])
 			}
 		case "sBIT":
-			if color_channels != 0 && size == uint64(channels) {
+			if !has_palette && !has_sbit && color_channels != 0 && size == uint64(channels) {
 				bits := data[pos : pos+channels]
 				if slices.Min(bits) > 0 && slices.Max(bits) <= 16 {
-					ans.significant_bits = int(slices.Max(bits[:color_channels]))
+					has_sbit, ans.significant_bits = true, int(slices.Max(bits[:color_channels]))
 				}
 			}
 		}
@@ -73,21 +84,60 @@ func read_png_color_info(data []byte) png_color_info {
 	return ans
 }
 
-// The exponent to apply to the encoded values of the image to display it on a screen with a gamma of 2.2, zero if no
-// change is needed. Matches png_set_gamma(png, 2.2, image_gamma) and the condition for calling it.
-func png_gamma_exponent(ci png_color_info) float64 {
-	const screen_gamma = 2.2
-	if ci.has_srgb || ci.gamma == 0 || math.Abs(ci.gamma-1.0/screen_gamma) <= 0.0001 {
-		return 0
-	}
-	return 1 / (screen_gamma * ci.gamma)
+// libpng represents gammas as fixed point numbers, the value times 100000, and rounds the results of its floating point
+// calculations with them like the functions below, from png.c, do. The floating point operations are kept separate,
+// with conversions, so that they are not fused and round like in C.
+const (
+	png_fp_1                  = 100000
+	png_gamma_threshold_fixed = 5000   // PNG_GAMMA_THRESHOLD_FIXED
+	png_screen_gamma          = 220000 // the screen gamma of 2.2 in inflate_png_inner()
+	png_min_supported_gamma   = 1000   // the range of gammas that png_set_gamma_fixed() accepts
+	png_max_supported_gamma   = 10000000
+)
+
+func png_muldiv(a, times, divisor float64) float64 { return math.Floor(a*times/divisor + 0.5) }
+func png_reciprocal(a float64) float64             { return math.Floor(1e10/a + 0.5) }
+func png_reciprocal2(a, b float64) float64         { return math.Floor(1e15/a/b + 0.5) }
+
+func png_gamma_significant(gamma float64) bool {
+	return gamma < png_fp_1-png_gamma_threshold_fixed || gamma > png_fp_1+png_gamma_threshold_fixed
 }
 
-// A table that maps an 8 bit value of a color channel to its value after applying the gamma exponent.
-func png_gamma_table(exponent float64) *[256]uint8 {
+// The fixed point gamma of the image that libpng corrects for, or zero if it does not change the image. Matches
+// png_set_gamma(png, 2.2, image_gamma) and the condition for calling it in inflate_png_inner(), and the check
+// whether gamma correction is needed in png_init_read_transformations().
+func png_file_gamma(ci png_color_info) float64 {
+	if ci.has_srgb || !ci.has_gamma {
+		return 0
+	}
+	g := float64(ci.gamma) * 1e-5 // png_get_gAMA()
+	if g == 0 || math.Abs(g-1.0/2.2) <= 0.0001 {
+		return 0
+	}
+	// convert_gamma_value() takes values below 128 to be floating point and the rest to already be fixed point
+	if g < 128 {
+		g *= png_fp_1
+	}
+	g = math.Floor(g + 0.5)
+	if g < png_min_supported_gamma || g > png_max_supported_gamma || !png_gamma_significant(png_muldiv(png_screen_gamma, g, png_fp_1)) {
+		return 0
+	}
+	return g
+}
+
+// A table that maps an 8 bit value of a color channel to its value after gamma correction, matches png_build_8bit_table()
+// with png_reciprocal2(file_gamma, screen_gamma), nil if it does not change the values.
+func png_gamma_table(file_gamma float64) *[256]uint8 {
+	gamma := png_reciprocal2(file_gamma, png_screen_gamma)
+	if !png_gamma_significant(gamma) {
+		return nil
+	}
 	ans := new([256]uint8)
 	for i := range ans {
-		ans[i] = uint8(math.Floor(255*math.Pow(float64(i)/255, exponent) + 0.5))
+		ans[i] = uint8(i)
+		if i > 0 && i < 255 {
+			ans[i] = uint8(math.Floor(float64(255*math.Pow(float64(i)/255, gamma*1e-5)) + 0.5))
+		}
 	}
 	return ans
 }
@@ -97,22 +147,18 @@ type png_gamma_16_table struct {
 	shift  uint
 }
 
-// Match libpng's 16-to-8 gamma table. It uses up to 11 significant input bits and finds
-// the boundary of each output shade by applying the inverse gamma to its upper midpoint.
-func make_png_gamma_16_table(exponent float64, significant_bits int) *png_gamma_16_table {
-	const gamma_scale, gamma_threshold, max_sample = 100000, 5000, 65535
-	gamma_product := math.Round(gamma_scale / exponent)
-	if math.Abs(gamma_product-gamma_scale) <= gamma_threshold {
-		return nil // libpng skips correction when the image and screen gammas are close reciprocals
-	}
+// Match libpng's 16-to-8 gamma table, built by png_build_16to8_table(). It uses up to 11 significant input bits and
+// finds the boundary of each output shade by applying the inverse gamma, rounded to fixed point, to its upper midpoint.
+func make_png_gamma_16_table(file_gamma float64, significant_bits int) *png_gamma_16_table {
+	const max_sample = 65535
+	inverse := png_reciprocal(png_reciprocal2(file_gamma, png_screen_gamma)) * 1e-5
 	bits := min(11, max(8, significant_bits))
 	values := make([]uint8, 1<<bits)
-	correction := math.Round(gamma_scale * exponent)
-	inverse := math.Round(gamma_scale*gamma_scale/correction) / gamma_scale
 	next := 0
 	for shade := range 255 {
+		// png_gamma_16bit_correct(), the midpoint is always strictly between 0 and max_sample
 		midpoint := float64(257*shade+128) / max_sample
-		boundary := int(math.Round(max_sample * math.Pow(midpoint, inverse)))
+		boundary := int(math.Floor(float64(max_sample*math.Pow(midpoint, inverse)) + 0.5))
 		end := (boundary*(len(values)-1)+32768)/max_sample + 1
 		for ; next < end; next++ {
 			values[next] = uint8(shade)
@@ -174,14 +220,14 @@ func decode_png(data []byte) (pixels []byte, width, height uint32, code, msg str
 	ci := read_png_color_info(data)
 	var gamma *[256]uint8
 	var gamma16 *png_gamma_16_table
-	if exponent := png_gamma_exponent(ci); exponent != 0 {
+	if file_gamma := png_file_gamma(ci); file_gamma != 0 {
 		switch img.(type) {
 		case *image.Gray16, *image.NRGBA64, *image.RGBA64:
-			gamma16 = make_png_gamma_16_table(exponent, ci.significant_bits)
+			gamma16 = make_png_gamma_16_table(file_gamma, ci.significant_bits)
 		default:
-			gamma = png_gamma_table(exponent)
+			gamma = png_gamma_table(file_gamma)
 		}
-	} else if ci.has_iccp && !ci.has_srgb && ci.gamma == 0 {
+	} else if ci.has_iccp && !ci.has_srgb && !ci.has_gamma {
 		if converted := convert_png_profile_to_srgb(data); converted != nil && converted.Bounds().Size() == img.Bounds().Size() {
 			img = converted
 		}

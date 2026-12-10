@@ -167,16 +167,25 @@ func TestPNGImageToRGBAFastPaths(t *testing.T) {
 	rect := image.Rect(1, 2, 6, 5) // not at the origin, to exercise the offsets
 	pal := color.Palette{color.NRGBA{1, 2, 3, 255}, color.NRGBA{200, 100, 50, 128}, color.NRGBA{9, 9, 9, 0}}
 	paletted, rgba, rgba64 := image.NewPaletted(rect, pal), image.NewRGBA(rect), image.NewRGBA64(rect)
+	nrgba, nrgba64, gray, gray16 := image.NewNRGBA(rect), image.NewNRGBA64(rect), image.NewGray(rect), image.NewGray16(rect)
 	for y := rect.Min.Y; y < rect.Max.Y; y++ {
 		for x := rect.Min.X; x < rect.Max.X; x++ {
 			paletted.SetColorIndex(x, y, uint8(r.IntN(len(pal))))
 			// mostly opaque, with some translucent and transparent pixels
 			a := []uint8{255, 255, 128, 0}[r.IntN(4)]
 			rgba.Set(x, y, color.NRGBA{uint8(r.IntN(256)), uint8(r.IntN(256)), uint8(r.IntN(256)), a})
-			rgba64.Set(x, y, color.NRGBA64{uint16(r.IntN(65536)), uint16(r.IntN(65536)), uint16(r.IntN(65536)), uint16(a) * 257})
+			c64 := color.NRGBA64{uint16(r.IntN(65536)), uint16(r.IntN(65536)), uint16(r.IntN(65536)), uint16(a) * 257}
+			rgba64.Set(x, y, c64)
+			// the generic path premultiplies 16-bit colors, losing precision for nearly transparent pixels, which the fast path keeps
+			c64.A = max(c64.A, 128*257)
+			nrgba64.Set(x, y, c64)
+			nrgba.Set(x, y, color.NRGBA{uint8(r.IntN(256)), uint8(r.IntN(256)), uint8(r.IntN(256)), a})
+			gray.SetGray(x, y, color.Gray{uint8(r.IntN(256))})
+			gray16.SetGray16(x, y, color.Gray16{uint16(r.IntN(65536))})
 		}
 	}
-	gamma, gamma16 := png_gamma_table(0.5), make_png_gamma_16_table(0.5, 16)
+	// a file gamma of 0.9 makes the exponent about 0.5
+	gamma, gamma16 := png_gamma_table(90000), make_png_gamma_16_table(90000, 16)
 	for _, tc := range []struct {
 		img     image.Image
 		gamma   *[256]uint8
@@ -185,6 +194,10 @@ func TestPNGImageToRGBAFastPaths(t *testing.T) {
 		{paletted, nil, nil}, {paletted, gamma, nil},
 		{rgba, nil, nil}, {rgba, gamma, nil},
 		{rgba64, nil, nil}, {rgba64, nil, gamma16},
+		{nrgba, nil, nil}, {nrgba, gamma, nil},
+		{nrgba64, nil, nil}, {nrgba64, nil, gamma16},
+		{gray, nil, nil}, {gray, gamma, nil},
+		{gray16, nil, nil}, {gray16, nil, gamma16},
 	} {
 		expected := png_image_to_rgba(opaque_image_type{tc.img}, tc.gamma, tc.gamma16)
 		actual := png_image_to_rgba(tc.img, tc.gamma, tc.gamma16)
