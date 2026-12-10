@@ -39,6 +39,10 @@ func (self *Screen) range_line(y int) Line {
 	return self.linebuf.Line(uint(y))
 }
 
+// Whether the row y continues the row above it, as the line it is part of was too
+// long for the width of the screen. Rows are numbered as for RowsAsANSI().
+func (self *Screen) IsRowContinued(y int) bool { return self.range_line_is_continued(y) }
+
 func (self *Screen) range_line_is_continued(y int) bool {
 	if !(-int(self.historybuf.Count()) <= y && y < int(self.lines)) {
 		return false
