@@ -307,6 +307,10 @@ Detailed list of changes
 - Wayland: Fix programs that dragged data into kitty never being told the
   drop was successful
 
+- Wayland: Fix the shadow of the client side window decorations being left
+  behind on top of the window after maximizing it on some compositors such as
+  WSLg (:iss:`11074`)
+
 - X11: Fix programs that dragged data into kitty always being told it would be
   copied, even when it would be moved, and being told the drop succeeded when
   it failed or was rejected. Also tell programs that data dragged from kitty

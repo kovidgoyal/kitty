@@ -791,7 +791,9 @@ ensure_csd_resources(_GLFWwindow *window) {
         state_changed);
     if (!needs_update) return false;
     decs.for_window_state.fscale = current_scale; // used in create_shm_buffers
-    if (size_changed || titlebar_state_changed) {
+    // Shadows are not rendered into buffers created for docked windows
+    const bool shadows_became_needed = window_needs_shadows(window) && (decs.for_window_state.toplevel_states & TOPLEVEL_STATE_DOCKED) && decs.mapping.data;
+    if (size_changed || titlebar_state_changed || shadows_became_needed) {
         if (titlebar_state_changed) {
             free(decs.shadow_tile.data);
             decs.shadow_tile.data = NULL;
@@ -828,16 +830,23 @@ ensure_csd_resources(_GLFWwindow *window) {
         if (focus_changed || state_changed) update_title_bar(window);
         damage_csd(titlebar, decs.titlebar.buffer.front);
     }
-#define d(which) damage_csd(which, is_focused ? decs.which.buffer.front : decs.which.buffer.back);
-    d(shadow_left);
-    d(shadow_right);
-    d(shadow_top);
-    d(shadow_bottom);
-    d(shadow_upper_left);
-    d(shadow_upper_right);
-    d(shadow_lower_left);
-    d(shadow_lower_right);
+    if (window_needs_shadows(window)) {
+#define d(which) damage_csd(which, is_focused ? decs.which.buffer.front : decs.which.buffer.back)
+        all_shadow_surfaces(d);
 #undef d
+    } else {
+        // Unmap the shadows of docked windows instead of showing transparent
+        // buffers. Mapped but transparent shadows still receive pointer input
+        // and some compositors, such as the one in WSLg, keep showing their
+        // previous contents, see https://github.com/kovidgoyal/kitty/issues/11074
+#define u(which)                                           \
+    if (decs.which.surface) {                              \
+        wl_surface_attach(decs.which.surface, NULL, 0, 0); \
+        wl_surface_commit(decs.which.surface);             \
+    }
+        all_shadow_surfaces(u);
+#undef u
+    }
 
     decs.for_window_state.width = window->wl.width;
     decs.for_window_state.height = window->wl.height;
