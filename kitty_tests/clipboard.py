@@ -97,7 +97,7 @@ class TestClipboard(BaseTest):
         crm = ClipboardRequestManager(1)
         w = SimpleNamespace(id=1, screen=s, clipboard_request_manager=crm)
         c.clipboard_control = MethodType(Window.clipboard_control, w)
-        dialogs = iter(SimpleNamespace(id=i) for i in range(101, 105))
+        dialogs = iter(SimpleNamespace(id=i) for i in range(101, 106))
         boss = SimpleNamespace(
             clipboard=Clipboard(), window_id_map={w.id: w}, choose=Mock(side_effect=lambda *a, **k: next(dialogs)), mark_window_for_close=Mock()
         )
@@ -139,6 +139,13 @@ class TestClipboard(BaseTest):
                 crm.close()
                 boss.mark_window_for_close.assert_called_with(104)
                 self.ae(boss.mark_window_for_close.call_count, 3)
+                # The program name must not inject escape codes into the dialog
+                evil = encode_mime('x\x1b[2J\x1b]52;c;aGVsbG8=\x07y')
+                send(f'type=write:id=w5:pw={encode_mime("test")}:name={evil}')
+                msg = boss.choose.call_args.args[0]
+                self.assertIn('x[2J]52;c;aGVsbG8=y', msg)
+                self.assertNotIn('\x07', msg)
+                self.assertNotIn('\x1b[2J', msg)
         finally:
             set_boss(None)
 

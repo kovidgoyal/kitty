@@ -24,7 +24,7 @@ from .fast_data_types import (
     set_clipboard_data_types,
 )
 from .typing_compat import WindowType
-from .utils import log_error
+from .utils import log_error, sanitize_control_codes
 
 READ_RESPONSE_CHUNK_SIZE = 4096
 
@@ -419,7 +419,7 @@ class ClipboardRequestManager:
                 mime_types=mime_types,
                 protocol_type=ProtocolType.osc_5522,
                 id=sanitize_id(m.get('id', '')),
-                human_name=m.get('name', ''),
+                human_name=sanitize_control_codes(m.get('name', '')),
                 password=m.get('pw', ''),
             )
             self.handle_read_request(rr)
@@ -431,7 +431,7 @@ class ClipboardRequestManager:
                 is_primary_selection=m.get('loc', '') == 'primary',
                 protocol_type=ProtocolType.osc_5522,
                 id=sanitize_id(m.get('id', '')),
-                human_name=m.get('name', ''),
+                human_name=sanitize_control_codes(m.get('name', '')),
                 password=m.get('pw', ''),
             )
             self.handle_write_request(self.in_flight_write_request)

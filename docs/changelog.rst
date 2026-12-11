@@ -255,6 +255,9 @@ Detailed list of changes
   abandoned, for example, because the program started a new write request or
   sent invalid data
 
+- Remove control codes from the program name shown in the OSC 5522 clipboard
+  permission dialog, to prevent programs from spoofing the dialog
+
 - OpenGL: Report the error and exit cleanly instead of crashing when the
   driver fails to map a GPU buffer, for example when it is out of memory
   (:iss:`10976`)
