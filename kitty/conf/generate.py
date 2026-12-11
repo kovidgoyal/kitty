@@ -10,7 +10,7 @@ import types
 from collections.abc import Callable, Iterator
 from typing import Any, get_type_hints
 
-from kitty.conf.types import Definition, MultiOption, Option, ParserFuncType, unset
+from kitty.conf.types import Definition, MouseMapping, MultiOption, Option, ParserFuncType, unset
 from kitty.fast_data_types import NULL_COLOR_VALUE
 from kitty.options.utils import parse_options_for_map
 from kitty.simple_cli_definitions import serialize_as_go_string
@@ -564,19 +564,70 @@ def normalize_shortcuts(spec: str) -> Iterator[str]:
         yield normalize_shortcut(x)
 
 
+go_mouse_buttons = {
+    'left': 'LEFT_MOUSE_BUTTON',
+    'middle': 'MIDDLE_MOUSE_BUTTON',
+    'right': 'RIGHT_MOUSE_BUTTON',
+    # numbered as in kitty.conf, where b2 is the right button and b3 the middle one
+    'b1': 'LEFT_MOUSE_BUTTON',
+    'b2': 'RIGHT_MOUSE_BUTTON',
+    'b3': 'MIDDLE_MOUSE_BUTTON',
+    'b4': 'FOURTH_MOUSE_BUTTON',
+    'b5': 'FIFTH_MOUSE_BUTTON',
+    'b6': 'SIXTH_MOUSE_BUTTON',
+    'b7': 'SEVENTH_MOUSE_BUTTON',
+    'b8': 'EIGHTH_MOUSE_BUTTON',
+    'wheel_up': 'MOUSE_WHEEL_UP',
+    'wheel_down': 'MOUSE_WHEEL_DOWN',
+    'wheel_left': 'MOUSE_WHEEL_LEFT',
+    'wheel_right': 'MOUSE_WHEEL_RIGHT',
+}
+go_mouse_mods = {'shift': 'SHIFT', 'alt': 'ALT', 'ctrl': 'CTRL', 'super': 'SUPER', 'hyper': 'HYPER', 'meta': 'META'}
+go_mouse_triggers = ('press', 'release', 'doublepress', 'triplepress', 'click', 'doubleclick')
+
+
+def go_mouse_action(button_spec: str, event: str, action: str) -> str:
+    # A Go literal for a config.MouseAction, the same as config.ParseMouseMap() makes
+    parts = button_spec.lower().split('+')
+    button = go_mouse_buttons.get(parts[-1])
+    if button is None:
+        raise ValueError(f'Unknown mouse button: {parts[-1]} in mouse_map: {button_spec}')
+    mods = []
+    for m in parts[:-1]:
+        mod = go_mouse_mods.get(mod_map.get(m, ''))
+        if mod is None:
+            raise ValueError(f'Unknown modifier: {m} in mouse_map: {button_spec}')
+        mods.append(f'loop.{mod}')
+    event = event.lower()
+    if event not in go_mouse_triggers:
+        raise ValueError(f'Unknown mouse event type: {event} in mouse_map: {button_spec} {event}')
+    if parts[-1].startswith('wheel_') and event != 'press':
+        raise ValueError(f'The event type for the mouse wheel must be press in mouse_map: {button_spec} {event}')
+    aname, _, aargs = action.strip().partition(' ')
+    return (
+        f'{{Button: loop.{button}, Mods: {"|".join(mods) or "0"}, Event: config.MOUSE_TRIGGER_{event.upper()}, '
+        f'Name: "{serialize_as_go_string(aname)}", Args: "{serialize_as_go_string(aargs.strip())}"}}'
+    )
+
+
 def gen_go_code(defn: Definition) -> str:
+    keyboard_shortcuts = tuple(defn.iter_all_maps())
+    mouse_shortcuts = tuple(defn.iter_all_maps('mouse_map'))
     lines = [
         'import "fmt"',
         'import "strconv"',
         'import "github.com/kovidgoyal/kitty/tools/config"',
         'import "github.com/kovidgoyal/kitty/tools/utils/style"',
+    ]
+    if mouse_shortcuts:
+        lines += ['import "github.com/kovidgoyal/kitty/tools/tui/loop"', 'var _ = loop.SHIFT']
+    lines += [
         'var _ = fmt.Println',
         'var _ = config.StringToBool',
         'var _ = strconv.Atoi',
         'var _ = style.ParseColor',
     ]
     a = lines.append
-    keyboard_shortcuts = tuple(defn.iter_all_maps())
     choices = {}
     go_types = {}
     go_parsers = {}
@@ -611,6 +662,8 @@ def gen_go_code(defn: Definition) -> str:
             a(f'{name} {gotype}')
     if keyboard_shortcuts:
         a('KeyboardShortcuts []*config.KeyAction')
+    if mouse_shortcuts:
+        a('MouseShortcuts []*config.MouseAction')
     a('}')
 
     def cval(x: str) -> str:
@@ -662,6 +715,14 @@ def gen_go_code(defn: Definition) -> str:
             a(', '.join(f'"{serialize_as_go_string(x)}"' for x in ns) + ',')
             a('}},')
         a('},')
+    if mouse_shortcuts:
+        a('MouseShortcuts: []*config.MouseAction{')
+        for mm in mouse_shortcuts:
+            if not isinstance(mm, MouseMapping):
+                raise TypeError(f'{mm.name} is not a mouse_map')
+            if mm.add_to_default:
+                a(go_mouse_action(mm.button, mm.event, mm.action_def) + ',')
+        a('},')
 
     a('}}')
 
@@ -688,7 +749,7 @@ def gen_go_code(defn: Definition) -> str:
         a(f'default: return ans, fmt.Errorf("%#v is not a valid value for %s. Valid values are: %s", val, "{c}", "{vals}")')
         a('}}')
 
-    has_parsers = bool(go_parsers or keyboard_shortcuts)
+    has_parsers = bool(go_parsers or keyboard_shortcuts or mouse_shortcuts)
     a('func (c *Config) Parse(key, val string) (err error) {')
     if has_parsers:
         a('switch key {')
@@ -712,6 +773,11 @@ def gen_go_code(defn: Definition) -> str:
             a('tempsc, err := config.ParseMap(val)')
             a('if err != nil { return fmt.Errorf("Failed to parse map = %#v with error: %w", val, err) }')
             a('c.KeyboardShortcuts = append(c.KeyboardShortcuts, tempsc)')
+        if mouse_shortcuts:
+            a('case "mouse_map":')
+            a('tempmm, err := config.ParseMouseMap(val)')
+            a('if err != nil { return fmt.Errorf("Failed to parse mouse_map = %#v with error: %w", val, err) }')
+            a('c.MouseShortcuts = append(c.MouseShortcuts, tempmm)')
         a('}')
         a('return}')
     else:

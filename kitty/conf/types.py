@@ -497,7 +497,9 @@ class MouseMapping(Mapping):
 
     @property
     def parseable_text(self) -> str:
-        return f'{self.button} {self.event} {self.modes} {self.action_def}'
+        if self.modes:
+            return f'{self.button} {self.event} {self.modes} {self.action_def}'
+        return f'{self.button} {self.event} {self.action_def}'.rstrip()
 
     @property
     def key_text(self) -> str:
@@ -764,7 +766,15 @@ class Definition:
         self.shortcut_map.setdefault(name, []).append(sc)
 
     def add_mouse_map(self, short_text: str, defn: str, long_text: str = '', add_to_default: bool = True, documented: bool = True, only: Only = '') -> None:
-        name, button, event, modes, action_def = defn.split(maxsplit=4)
+        # Only kitty itself has modes (grabbed/ungrabbed), the mappings of
+        # kittens, parsed in Go, are: name button event [action]
+        if 'mouse_map' in self.actions:
+            name, button, event, modes, action_def = defn.split(maxsplit=4)
+        else:
+            name, button, event, *rest = defn.split(maxsplit=3)
+            modes, action_def = '', ''.join(rest)
+            if re.fullmatch(r'(?:un)?grabbed(?:,(?:un)?grabbed)*', action_def.partition(' ')[0]):
+                raise ValueError(f'The mouse_map {name} of a kitten cannot have modes: {defn}')
         mm = MouseMapping(name, button, event, modes, action_def, short_text, long_text.strip(), add_to_default, documented, self.current_group, only)
         self.current_group.append(mm)
         self.mouse_map.setdefault(name, []).append(mm)

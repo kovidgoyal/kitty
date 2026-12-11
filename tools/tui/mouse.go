@@ -237,7 +237,7 @@ func (c CellRegion) Contains(x, y int) bool { // 0-based
 
 type MouseState struct {
 	Cell, Pixel Point
-	Pressed     struct{ Left, Right, Middle, Fourth, Fifth, Sixth, Seventh bool }
+	Pressed     struct{ Left, Right, Middle, Fourth, Fifth, Sixth, Seventh, Eighth bool }
 
 	regions           []*CellRegion
 	region_id_map     map[string][]*CellRegion
@@ -410,6 +410,9 @@ func (m *MouseState) UpdateState(ev *loop.MouseEvent) (hovered_ids_changed bool)
 		}
 		if ev.Buttons&loop.SEVENTH_MOUSE_BUTTON != 0 {
 			m.Pressed.Seventh = pressed
+		}
+		if ev.Buttons&loop.EIGHTH_MOUSE_BUTTON != 0 {
+			m.Pressed.Eighth = pressed
 		}
 	}
 	return m.UpdateHoveredIds()

@@ -48,6 +48,36 @@ class TestConfParsing(BaseTest):
         for bad in ('', 'prompt', '1 2 3', 'prompt 2'):
             self.assertRaises(ValueError, c, bad)
 
+    def test_kitten_mouse_map(self):
+        from kitty.conf.generate import gen_go_code
+        from kitty.conf.types import Definition
+
+        defn = Definition('!kittens.pager')
+        defn.add_group('mouse', 'Mouse')
+        defn.add_mouse_map('Select', 'select ctrl+Shift+left doublepress select word')
+        defn.add_mouse_map('Scroll', 'scroll cmd+wheel_up press scroll_by -1')
+        defn.add_mouse_map('Unmapped', 'unmapped b2 click')
+        defn.end_group()
+        self.ae(
+            [m.parseable_text for m in defn.iter_all_maps('mouse_map')],
+            ['ctrl+Shift+left doublepress select word', 'cmd+wheel_up press scroll_by -1', 'b2 click'],
+        )
+        self.ae(''.join(defn.as_conf()).count('mouse_map ctrl+Shift+left doublepress select word'), 1)
+        code = gen_go_code(defn)
+        for expected in (
+            '{Button: loop.LEFT_MOUSE_BUTTON, Mods: loop.CTRL|loop.SHIFT, Event: config.MOUSE_TRIGGER_DOUBLEPRESS, Name: "select", Args: "word"},',
+            '{Button: loop.MOUSE_WHEEL_UP, Mods: loop.SUPER, Event: config.MOUSE_TRIGGER_PRESS, Name: "scroll_by", Args: "-1"},',
+            '{Button: loop.RIGHT_MOUSE_BUTTON, Mods: 0, Event: config.MOUSE_TRIGGER_CLICK, Name: "", Args: ""},',
+            'case "mouse_map":',
+        ):
+            self.assertIn(expected, code)
+        for bad in ('b9 press a', 'caps_lock+left press a', 'left hold a', 'wheel_down click a'):
+            defn = Definition('!kittens.pager')
+            defn.add_mouse_map('Bad', f'bad {bad}')
+            self.assertRaises(ValueError, gen_go_code, defn)
+        # kittens have no modes
+        self.assertRaises(ValueError, Definition('!kittens.pager').add_mouse_map, 'Modes', 'modes left press ungrabbed,grabbed a')
+
     def test_number_with_unit(self):
         from kitty.conf.utils import number_with_unit as n
 
