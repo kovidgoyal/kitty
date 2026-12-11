@@ -4,7 +4,6 @@ package pager
 
 // TODO:
 // Display images when used as scrollback pager
-// syntax highlighting using chroma
 
 import (
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tty"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -63,6 +63,9 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	app := new_app(lp, conf, src, name, opts.Follow)
 	app.open_link_with = opts.OpenLinkWith
 	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
+	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers}
+	// only files that are read once are highlighted, see highlighted_text()
+	highlight := opts.Syntax == "auto" && len(args) == 1 && !opts.Follow && opts.Role != "scrollback"
 	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents()
 	lp.OnInitialize = func() (string, error) {
 		lp.SetCursorVisible(false)
@@ -70,8 +73,23 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		lp.SetWindowTitle(name)
 		lp.QuerySmoothScrolling()
 		lp.QueryHorizontalSmoothScrolling()
-		app.start_reading(input_file, input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers})
+		if highlight {
+			// read once the colors of the terminal are known, to highlight with
+			lp.QueryCapabilities()
+		} else {
+			app.start_reading(input_file, in_opts)
+		}
 		return "", app.on_resize(loop.ScreenSize{}, loop.ScreenSize{})
+	}
+	lp.OnCapabilitiesReceived = func(tc loop.TerminalCapabilities) error {
+		if highlight {
+			highlight = false
+			light := tc.ColorPreference == loop.LIGHT_COLOR_PREFERENCE
+			srd := style_resolver{style: utils.IfElse(light, conf.Pygments_style, conf.Dark_pygments_style), light: light}
+			in_opts.highlight = func() (string, error) { return highlighted_text(args[0], srd) }
+			app.start_reading(input_file, in_opts)
+		}
+		return nil
 	}
 	lp.OnFinalize = func() string {
 		if app.smooth.defined {

@@ -62,6 +62,9 @@ type input_options struct {
 	// row ends with a \r, followed by a \n only if the row is not continued by
 	// the next one. Removing all \r leaves the rows that are continued joined.
 	wrap_markers bool
+	// The text of the input with its syntax highlighted, which is used
+	// instead of the input if there is no error, nil for none, see highlighted_text()
+	highlight func() (string, error)
 }
 
 // Read the data of f into the source, calling grew after the source changed.
@@ -82,6 +85,14 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 		}
 		// a pipe or other stream has no more data after its end
 		follow = st.Mode().IsRegular()
+	}
+	if opts.highlight != nil {
+		if text, err := opts.highlight(); err == nil {
+			// the file was read to be highlighted, so it is not read again
+			src.Feed([]byte(text))
+			grew()
+			return nil
+		}
 	}
 	buf := make([]byte, read_size)
 	for {

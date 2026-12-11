@@ -32,6 +32,25 @@ touchpads that scroll by pixels scroll by the lines the pixels cover instead.
 """,
 )
 
+opt(
+    'pygments_style',
+    'default',
+    long_text="""
+The pygments color scheme to highlight the syntax of files with when the colors
+of the terminal are light. See :link:`pygments builtin styles
+<https://pygments.org/styles/>` for a list of schemes.
+""",
+)
+
+opt(
+    'dark_pygments_style',
+    'github-dark',
+    long_text="""
+The pygments color scheme to highlight the syntax of files with when the colors
+of the terminal are dark.
+""",
+)
+
 opt('search_fg', 'black', option_type='to_color', long_text='The colors of the matches of a search')
 opt('search_bg', '#9a9a9a', option_type='to_color')
 opt('current_match_fg', 'black', option_type='to_color', long_text='The colors of the match of a search that was gone to')
@@ -45,9 +64,9 @@ agr(
     'mouse',
     'Mouse actions',
     """
-Map mouse buttons to actions, as :opt:`mouse_map` does in :file:`kitty.conf`,
+Map mouse buttons to actions, as :opt:`mouse_map <kitty.mouse_map>` does in :file:`kitty.conf`,
 without its modes. The text selected is copied to the primary selection, or
-the clipboard, as set by :opt:`copy_on_select` in :file:`kitty.conf`.
+the clipboard, as set by :opt:`copy_on_select <kitty.copy_on_select>` in :file:`kitty.conf`.
 """,
 )
 
@@ -195,6 +214,16 @@ The input has the markers that kitty adds at the end of every row of the
 screen, as with :option:`launch --stdin-add-line-wrap-markers`, so that the rows
 that the screen wrapped are joined and wrapped again at the width of the
 window.
+
+
+--syntax
+default=auto
+choices=auto,never
+Whether to highlight the syntax of a file, when it is source code that is not
+too large and has no escape codes of its own. Text that is read from STDIN or
+followed is never highlighted. The colors are set by :opt:`pygments_style
+<kitten-pager.pygments_style>` and :opt:`dark_pygments_style
+<kitten-pager.dark_pygments_style>`.
 
 
 --open-link-with
