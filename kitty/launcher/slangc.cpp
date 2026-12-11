@@ -8,8 +8,10 @@
 // kitty-slangc: a wrapper around the shader-slang compiler library. Run with
 // slangc command line arguments it compiles once, exactly like slangc. Run with
 // the single argument --server it compiles many times, reusing one slang global
-// session, whose creation is the bulk of the cost of running slangc. See
-// kitty/shaders/slangc.py for the client and a description of the protocol.
+// session, whose creation is the bulk of the cost of running slangc. Run with
+// the single argument --version it prints the slang version without creating a
+// global session. See kitty/shaders/slangc.py for the client and a description
+// of the protocol.
 
 #include <slang.h>
 
@@ -381,6 +383,11 @@ main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--server") == 0) {
         Server server;
         return server.run();
+    }
+    if (argc == 2 && strcmp(argv[1], "--version") == 0) {
+        const char *v = spGetBuildTagString();
+        std::cout << (v ? v : "") << '\n';
+        return 0;
     }
     return compile_once(argc, argv);
 }

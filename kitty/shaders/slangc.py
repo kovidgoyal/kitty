@@ -292,7 +292,16 @@ class Pool:
 
     def version(self) -> str:
         if not self._version:
-            self.checkin(self.checkout())
+            exe = self.exe or kitty_slangc_exe()
+            try:
+                cp = subprocess.run([exe, '--version'], capture_output=True)
+            except OSError as e:
+                raise SlangcNotAvailable(f'Failed to run the slang shader compiler {exe} with error: {e}') from e
+            ver = cp.stdout.decode('utf-8', 'replace').strip()
+            if cp.returncode != 0 or not ver:
+                msg = (cp.stdout + cp.stderr).decode('utf-8', 'replace').strip()
+                raise SlangcNotAvailable(f'The slang shader compiler {exe} failed to start. Is shader-slang installed? Output from it:\n{msg}')
+            self._version = ver
         return self._version
 
     def run_many(
