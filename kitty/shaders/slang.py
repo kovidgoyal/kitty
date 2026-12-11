@@ -1899,8 +1899,13 @@ def main() -> None:
                 needed.append(Command(desc, cmd, lambda: True))
         parallel_run(needed, verbose)
 
-    with slangc.keep_alive():
-        compile_builtin_shaders(sys.argv[-2], sys.argv[-1], partial(run_slangc_commands, verbose=verbose, emphasis=emphasis), run_tools, targets)
+    # slangc.version() above does not check that the compiler works, so a
+    # broken install is reported here
+    try:
+        with slangc.keep_alive():
+            compile_builtin_shaders(sys.argv[-2], sys.argv[-1], partial(run_slangc_commands, verbose=verbose, emphasis=emphasis), run_tools, targets)
+    except slangc.SlangcNotAvailable as e:
+        raise SystemExit(str(e))
 
 
 class SlangFailed(Exception):
