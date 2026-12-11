@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
 var _ = fmt.Print
@@ -135,5 +136,270 @@ func TestAppSideways(t *testing.T) {
 	}
 	if rows := plain(render(t, a.view).Rows); len(rows) != 5 {
 		t.Fatalf("rows with lines wrapped: %#v", rows)
+	}
+}
+
+// Cells not drawn since they moved into the window
+const unknown_cell = '?'
+
+// A terminal for tests, with the text of the rows of the window, whose
+// smooth scroll region scrolls as described in the protocol docs, keeping the
+// row (or the column of each row) that moved out of it last, on each side
+type sim_terminal struct {
+	t                       *testing.T
+	rows                    [][]rune
+	cell_width, cell_height int
+	defined, horizontal     bool
+	pos, first, offset      int
+	// the row, or the column of each row, kept before and after the
+	// region, nil if none
+	before, after []rune
+}
+
+func new_sim_terminal(t *testing.T, columns, rows int) *sim_terminal {
+	ans := &sim_terminal{t: t, rows: make([][]rune, rows), cell_width: 10, cell_height: 20}
+	for y := range ans.rows {
+		ans.rows[y] = []rune(strings.Repeat(string(unknown_cell), columns))
+	}
+	return ans
+}
+
+func (self *sim_terminal) start_update() {}
+func (self *sim_terminal) end_update()   {}
+func (self *sim_terminal) remove_region() {
+	self.defined, self.offset, self.before, self.after = false, 0, nil, nil
+}
+
+func (self *sim_terminal) clear_screen() {
+	for _, r := range self.rows {
+		for x := range r {
+			r[x] = unknown_cell
+		}
+	}
+	// the region is not shifted, its position is kept
+	self.offset, self.before, self.after = 0, nil, nil
+}
+
+func (self *sim_terminal) draw(x, y int, text string) {
+	if y >= len(self.rows) {
+		return
+	}
+	text = wcswidth.StripEscapeCodes(text)
+	if x+len(text) > len(self.rows[y]) {
+		self.t.Fatalf("%#v drawn at %d is wider than the window", text, x)
+	}
+	copy(self.rows[y][x:], []rune(text))
+}
+
+func (self *sim_terminal) define_region(horizontal bool, columns, rows int) {
+	if columns != len(self.rows[0]) || rows != len(self.rows) {
+		self.t.Fatalf("the region is %dx%d not the window", columns, rows)
+	}
+	self.defined, self.horizontal, self.pos, self.first, self.offset, self.before, self.after = true, horizontal, 0, 0, 0, nil, nil
+}
+
+func floor_div(a, b int) int {
+	if a < 0 {
+		return -((-a + b - 1) / b)
+	}
+	return a / b
+}
+
+func (self *sim_terminal) scroll_region_to(pos int) {
+	if !self.defined {
+		self.t.Fatal("a region that is not defined is scrolled")
+	}
+	h := self.cell_height
+	if self.horizontal {
+		h = self.cell_width
+	}
+	floor, ceil := floor_div(pos, h), -floor_div(-pos, h)
+	s := floor
+	if pos > self.pos || pos == self.pos && self.first >= ceil {
+		s = ceil
+	}
+	n := s - self.first
+	self.pos, self.first, self.offset = pos, s, s*h-pos
+	if self.horizontal {
+		// each row moves as a vertical region would, in a transposed window
+		before, after := make([]rune, len(self.rows)), make([]rune, len(self.rows))
+		for y, row := range self.rows {
+			cells := make([][]rune, len(row))
+			for x := range row {
+				cells[x] = []rune{row[x]}
+			}
+			var b, a []rune
+			if self.before != nil {
+				b = []rune{self.before[y]}
+			}
+			if self.after != nil {
+				a = []rune{self.after[y]}
+			}
+			b, a = move_cells(cells, n, b, a)
+			for x := range row {
+				row[x] = cells[x][0]
+			}
+			if b != nil {
+				before[y] = b[0]
+			} else {
+				before = nil
+			}
+			if a != nil {
+				after[y] = a[0]
+			} else {
+				after = nil
+			}
+		}
+		self.before, self.after = before, after
+	} else {
+		self.before, self.after = move_cells(self.rows, n, self.before, self.after)
+	}
+}
+
+// Move the rows up by n, down if negative, as the terminal moves the rows of
+// a region, returning the rows kept before and after it
+func move_cells(rows [][]rune, n int, before, after []rune) ([]rune, []rune) {
+	unknown := func() []rune { return []rune(strings.Repeat(string(unknown_cell), len(rows[0]))) }
+	h := len(rows)
+	switch {
+	case n > 0:
+		before = nil
+		if n <= h {
+			before = rows[n-1]
+		}
+		copy(rows, rows[min(n, h):])
+		for y := max(0, h-n); y < h; y++ {
+			rows[y] = unknown()
+		}
+		if after != nil && n <= h {
+			// the row that moved out of the region last moves back in
+			rows[h-n] = after
+		}
+		after = nil
+	case n < 0:
+		n = -n
+		after = nil
+		if n <= h {
+			after = rows[h-n]
+		}
+		copy(rows[min(n, h):], rows)
+		for y := range min(n, h) {
+			rows[y] = unknown()
+		}
+		if before != nil && n <= h {
+			rows[n-1] = before
+		}
+		before = nil
+	}
+	return before, after
+}
+
+func TestAppSmoothScrolling(t *testing.T) {
+	r := rand.New(rand.NewPCG(21, 22))
+	var b strings.Builder
+	letters := "abcdefghijklmnopqrstuvwxyz0123456789"
+	for i := range 300 {
+		fmt.Fprintf(&b, "%d:", i)
+		for range r.IntN(max(1, 300*(i%3))) {
+			b.WriteByte(letters[r.IntN(len(letters))])
+		}
+		b.WriteString("\n")
+	}
+	s := new_source(r, 64, b.String())
+	const columns, height = 23, 7
+	for _, wrap := range []bool{true, false} {
+		a := new_test_app(t, s, false)
+		term := new_sim_terminal(t, columns, height)
+		a.term = term
+		a.smooth.supported, a.smooth.horizontal_supported = true, true
+		a.set_size(loop.ScreenSize{WidthCells: columns, HeightCells: height + 1, CellWidth: 10, CellHeight: 20})
+		if err := a.view.SetSize(columns, height); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.view.SetWrap(wrap); err != nil {
+			t.Fatal(err)
+		}
+		var ref *window
+		if wrap {
+			ref = full_layout(t, s, columns)
+		} else {
+			ref = nowrap_reference(t, s, 8192)
+		}
+		// the text of the row of the input at the column of the screen
+		expected_row := func(row, x int) string {
+			if row < 0 || row >= ref.num_rows() || x < 0 {
+				return strings.Repeat(" ", columns)
+			}
+			text := plain(ref.rect(row, row+1, uint(x), uint(x+columns)))[0]
+			return text + strings.Repeat(" ", columns-len(text))
+		}
+		check := func(step int, what string) {
+			t.Helper()
+			msg := fmt.Sprintf("step %d: wrap: %v: %s", step, wrap, what)
+			if !term.defined || term.horizontal != a.smooth.horizontal || term.pos != a.smooth.pos || term.offset != a.smooth.offset {
+				t.Fatalf("%s: the region is at %d shifted by %d, not %d, %d", msg, term.pos, term.offset, a.smooth.pos, a.smooth.offset)
+			}
+			top, x := ref.line_start(a.view.line)+a.view.skip(), a.view.X()
+			for y, row := range term.rows {
+				if e := expected_row(top+y, x); string(row) != e {
+					t.Fatalf("%s: row %d is %#v not %#v", msg, y, string(row), e)
+				}
+			}
+			// the rows (columns) partly shown at the edges
+			if term.horizontal {
+				for side, edge := range map[int][]rune{x - 1: term.before, x + columns: term.after} {
+					if (side < x) != (term.offset > 0) || (side >= x) != (term.offset < 0) {
+						continue
+					}
+					if edge == nil {
+						t.Fatalf("%s: the column at %d partly shown is not kept", msg, side)
+					}
+					for y := range height {
+						if e := expected_row(top+y, side)[0]; edge[y] != rune(e) {
+							t.Fatalf("%s: row %d of the column at %d partly shown is %c not %c", msg, y, side, edge[y], e)
+						}
+					}
+				}
+			} else if term.offset != 0 {
+				row, edge := top-1, term.before
+				if term.offset < 0 {
+					row, edge = top+height, term.after
+				}
+				if e := expected_row(row, x); string(edge) != e {
+					t.Fatalf("%s: row %d partly shown is %#v not %#v", msg, row, string(edge), e)
+				}
+			}
+		}
+		if err := a.draw(); err != nil {
+			t.Fatal(err)
+		}
+		check(0, "drawn")
+		for i := range 600 {
+			var err error
+			var what string
+			switch k := r.IntN(20); {
+			case k < 9:
+				d := r.IntN(91) - 45
+				what = fmt.Sprintf("scrolling by %d pixels", d)
+				err = a.on_mouse_event(&loop.MouseEvent{Event_type: loop.MOUSE_WHEEL, Wheel: loop.WheelEvent{Unit: loop.WHEEL_UNIT_PIXELS, DY: d}})
+			case k < 17:
+				d := r.IntN(51) - 20
+				what = fmt.Sprintf("scrolling sideways by %d pixels", d)
+				err = a.on_mouse_event(&loop.MouseEvent{Event_type: loop.MOUSE_WHEEL, Wheel: loop.WheelEvent{Unit: loop.WHEEL_UNIT_PIXELS, DX: d}})
+			case k == 17:
+				what = "a key"
+				err = a.dispatch_action("scroll_by", fmt.Sprint(r.IntN(7)-3))
+			case k == 18:
+				what = "the start"
+				err = a.dispatch_action("scroll_to", "start")
+			default:
+				what = "the end"
+				err = a.dispatch_action("scroll_to", "end")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(i, what)
+		}
 	}
 }

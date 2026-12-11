@@ -71,10 +71,15 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		lp.SetCursorVisible(false)
 		lp.AllowLineWrapping(false)
 		lp.SetWindowTitle(name)
+		lp.QuerySmoothScrolling()
+		lp.QueryHorizontalSmoothScrolling()
 		app.start_reading(input_file, opts.Follow)
 		return "", app.on_resize(loop.ScreenSize{}, loop.ScreenSize{})
 	}
 	lp.OnFinalize = func() string {
+		if app.smooth.defined {
+			app.term.remove_region()
+		}
 		lp.SetCursorVisible(true)
 		return ""
 	}
@@ -82,6 +87,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	lp.OnWakeup = app.on_wakeup
 	lp.OnKeyEvent = app.on_key_event
 	lp.OnMouseEvent = app.on_mouse_event
+	lp.OnEscapeCode = app.on_escape_code
 	if err = lp.Run(); err != nil {
 		return 1, err
 	}

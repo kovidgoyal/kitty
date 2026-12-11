@@ -201,48 +201,52 @@ func (self *View) rows_of_line(line int) (int, bool, error) {
 	return n, false, nil
 }
 
-// Scroll down, without checking for the end of the input
-func (self *View) scroll_down(rows int) error {
+// Scroll down, without checking for the end of the input, returns the
+// number of rows scrolled
+func (self *View) scroll_down(rows int) (scrolled int, err error) {
 	for rows > 0 {
 		if _, _, err := self.locate(); err != nil {
-			return err
+			return scrolled, err
 		}
 		n, is_last, err := self.rows_of_line(self.line)
 		if err != nil {
-			return err
+			return scrolled, err
 		}
 		skip := self.skip()
 		if skip+rows < n || is_last {
-			self.set_skip(min(skip+rows, max(skip, n)))
-			return nil
+			to := min(skip+rows, max(skip, n))
+			self.set_skip(to)
+			return scrolled + to - skip, nil
 		}
 		rows -= n - skip
+		scrolled += n - skip
 		self.line, self.col = self.line+1, 0
 	}
-	return nil
+	return scrolled, nil
 }
 
-// Scroll up, not past the start of the input
-func (self *View) scroll_up(rows int) error {
+// Scroll up, not past the start of the input, returns the number of rows scrolled
+func (self *View) scroll_up(rows int) (scrolled int, err error) {
 	for rows > 0 {
 		skip := self.skip()
 		if skip >= rows {
 			self.set_skip(skip - rows)
-			return nil
+			return scrolled + rows, nil
 		}
 		rows -= skip
+		scrolled += skip
 		if self.line == 0 {
 			self.col = 0
-			return nil
+			return scrolled, nil
 		}
 		self.line--
 		n, _, err := self.rows_of_line(self.line)
 		if err != nil {
-			return err
+			return scrolled, err
 		}
 		self.set_skip(n)
 	}
-	return nil
+	return scrolled, nil
 }
 
 // Parse the input as far as needed to show the rows of the view, returns the
@@ -258,14 +262,20 @@ func (self *View) parse_shown() (*window, int, error) {
 
 // Keep the view from being so far down that the last page is not full
 func (self *View) clamp() error {
+	_, err := self.clamped()
+	return err
+}
+
+// As clamp(), returns the number of rows scrolled up
+func (self *View) clamped() (int, error) {
 	w, top, err := self.parse_shown()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if missing := int(self.height) - (w.num_rows() - top); missing > 0 {
 		return self.scroll_up(missing)
 	}
-	return nil
+	return 0, nil
 }
 
 // Whether the last row of the input is shown
@@ -336,16 +346,23 @@ func (self *View) SetWrap(wrap bool) error {
 
 // Scroll down by rows, up if negative, not past the start or past the last full page
 func (self *View) ScrollBy(rows int) error {
-	var err error
+	_, err := self.ScrollRows(rows)
+	return err
+}
+
+// As ScrollBy(), returns the number of rows scrolled, negative if up
+func (self *View) ScrollRows(rows int) (scrolled int, err error) {
 	if rows > 0 {
-		err = self.scroll_down(rows)
+		scrolled, err = self.scroll_down(rows)
 	} else {
-		err = self.scroll_up(-rows)
+		scrolled, err = self.scroll_up(-rows)
+		scrolled = -scrolled
 	}
 	if err != nil {
-		return err
+		return scrolled, err
 	}
-	return self.clamp()
+	up, err := self.clamped()
+	return scrolled - up, err
 }
 
 // Scroll by a number of pages, positive is down, a page overlaps the previous one by a row
@@ -403,19 +420,26 @@ func (self *View) X() int { return self.x }
 // wrapped, not further right than needed to show the end of the longest line
 // shown
 func (self *View) ScrollSideways(columns int) error {
+	_, err := self.ScrollColumns(columns)
+	return err
+}
+
+// As ScrollSideways(), returns the number of columns scrolled, negative if left
+func (self *View) ScrollColumns(columns int) (int, error) {
 	if self.wrap || columns == 0 {
-		return nil
+		return 0, nil
 	}
+	before := self.x
 	if columns < 0 {
 		self.x = max(0, self.x+columns)
-		return nil
+		return self.x - before, nil
 	}
 	longest, err := self.longest_line_shown()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	self.x = max(self.x, min(self.x+columns, longest-int(self.columns)))
-	return nil
+	return self.x - before, nil
 }
 
 // Show the end of the longest line shown at the right edge, when lines are not wrapped
@@ -459,6 +483,18 @@ type Frame struct {
 	Status string
 	// Whether the last row of the input is shown
 	AtEnd bool
+}
+
+// The columns from up to but not including limit of the rows shown, counted
+// from the first column shown, as for Frame.Rows, for drawing the columns
+// that are scrolled into view sideways
+func (self *View) RenderColumns(from, limit uint) ([]string, error) {
+	w, top, err := self.parse_shown()
+	if err != nil {
+		return nil, err
+	}
+	x := uint(self.x - w.layout.origin)
+	return w.rect(top, top+int(self.height), x+min(from, self.columns), x+min(limit, self.columns)), nil
 }
 
 // What to show of the input

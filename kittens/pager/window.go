@@ -588,37 +588,27 @@ func (self *window) line_of_row(row int) (line, skip int) {
 
 // The rows first up to but not including limit, as text with the escape codes
 // for their formatting and hyperlinks, ready to be written to a terminal at the
-// start of a row. Fewer rows are returned if they were not parsed, the rows
-// the window does not have are empty.
+// start of a row, over what is there, see vt.Screen.RowCellsAsANSI(). Fewer
+// rows are returned if they were not parsed, the rows the window does not
+// have are blank.
 func (self *window) rows(first, limit int) []string {
 	return self.rect(first, limit, 0, self.layout.columns)
 }
 
 // The columns x_start up to but not including x_limit of the rows, as for
-// rows(), see vt.Screen.RectAsANSI(). Tabs are written as spaces when lines
-// are not wrapped, as the rows are written starting at any column.
+// rows(). Each row is written on its own, so that the multiline chars in it
+// are written as the parts of them in it, and the rows can be written in any
+// order, or only some of them.
 func (self *window) rect(first, limit int, x_start, x_limit uint) []string {
 	first, limit = max(0, first), min(limit, self.num_rows())
 	if first >= limit {
 		return nil
 	}
+	// the rows of the screen are numbered from its first row, not counting
+	// the rows pushed into its scrollback
 	offset := int(self.h.screen.HistoryBuf().NumPushed()) + self.h.row_offset
-	ans := make([]string, 0, limit-first)
-	if missing := self.first_row() - first; missing > 0 {
-		ans = append(ans, make([]string, min(missing, limit-first))...)
-		first += missing
-	}
-	if first < limit {
-		if self.layout.wrap && x_start == 0 && x_limit == self.layout.columns {
-			ans = append(ans, self.h.screen.RowsAsANSI(first-offset, limit-offset)...)
-		} else {
-			ans = append(ans, self.h.screen.RectAsANSI(first-offset, limit-offset, x_start, x_limit)...)
-		}
-	}
-	// when lines are not wrapped, the rows multiline chars outside of the
-	// band take up can be below the screen, they are blank in the band
-	for len(ans) < cap(ans) {
-		ans = append(ans, "")
-	}
-	return ans
+	// rows the window does not have, or, when lines are not wrapped, rows
+	// that multiline chars outside of the band take up, below the screen,
+	// are blank, as the screen has no such rows
+	return self.h.screen.PaddedRowsAsANSI(first-offset, limit-offset, x_start, x_limit)
 }

@@ -73,8 +73,13 @@ func TestViewScrolling(t *testing.T) {
 		case k < 6:
 			n := r.IntN(61) - 30
 			op = fmt.Sprintf("scrolling by %d", n)
-			err = v.ScrollBy(n)
-			top += n
+			var scrolled int
+			scrolled, err = v.ScrollRows(n)
+			before := top
+			top = max(0, min(top+n, last_top))
+			if scrolled != top-before {
+				t.Fatalf("step %d: scrolling by %d from %d scrolled by %d", i, n, before, scrolled)
+			}
 		case k == 6:
 			op = "page down"
 			err = v.ScrollPages(1)
@@ -226,7 +231,8 @@ func TestViewEdgeCases(t *testing.T) {
 		{"abc\r", []string{"abc"}, 1},
 		{"a\nbc\b\b", []string{"a", "bc"}, 2},
 		{"a\n\r", []string{"a"}, 1},
-		{"a\n\t", []string{"a", "\t"}, 2},
+		// tabs are written as the blank cells they move past
+		{"a\n\t", []string{"a", ""}, 2},
 	} {
 		s := NewSource()
 		s.Feed([]byte(tc.data))
@@ -547,7 +553,21 @@ func TestViewNoWrap(t *testing.T) {
 		case 2:
 			err = v.ScrollToLineStart()
 		case 3:
-			err = v.ScrollSideways(r.IntN(41) - 20)
+			n, before := r.IntN(41)-20, v.x
+			var scrolled int
+			if scrolled, err = v.ScrollColumns(n); err == nil && scrolled != v.x-before {
+				t.Fatalf("scrolling sideways by %d from %d scrolled by %d to %d", n, before, scrolled, v.x)
+			}
+			// and the columns are those of the rows shown
+			x := v.x
+			if cols, cerr := v.RenderColumns(3, 9); cerr == nil {
+				top := ref.line_start(v.line) + v.skip()
+				if diff := cmp.Diff(ref.rect(top, top+height, uint(x+3), uint(x+9)), cols); diff != "" {
+					t.Fatalf("columns 3 to 9 at %d:\n%s", x, diff)
+				}
+			} else {
+				err = cerr
+			}
 		}
 		if err != nil {
 			t.Fatal(err)

@@ -45,13 +45,24 @@ type app struct {
 	// When the last draw was, and whether a draw was put off until later
 	last_draw          time.Time
 	draw_later_pending bool
-	// The parts of a row and a column the wheel scrolled by, that are not scrolled yet
+	// The parts of a row and a column the wheel scrolled by, that are not
+	// scrolled yet, when the terminal does not support smooth scrolling
 	wheel_pending, wheel_pending_x float64
+	// What the rows are drawn on
+	term terminal
+	// The size of a cell in pixels
+	cell_width, cell_height int
+	// The rows on the screen, as drawn, empty if not known, and a blank row
+	painted   []string
+	blank_row string
+	// Whether the screen is to be cleared before it is drawn
+	clear_pending bool
+	smooth        smooth_scroll
 }
 
 // A pager showing the input, which is read by another goroutine
 func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool) *app {
-	return &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true}
+	return &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}}
 }
 
 // Start reading the input, see read_input()
@@ -80,11 +91,37 @@ func (self *app) on_resize(_, _ loop.ScreenSize) error {
 	if err != nil {
 		return err
 	}
-	self.columns = max(1, sz.WidthCells)
+	self.set_size(sz)
 	if err = self.view.SetSize(self.columns, sz.HeightCells-min(sz.HeightCells, status_rows)); err != nil {
 		return err
 	}
 	return self.draw()
+}
+
+// Set the size of the window of the terminal, after which all of it is drawn
+func (self *app) set_size(sz loop.ScreenSize) {
+	self.columns = max(1, sz.WidthCells)
+	self.cell_width, self.cell_height = int(sz.CellWidth), int(sz.CellHeight)
+	self.painted = make([]string, sz.HeightCells-min(sz.HeightCells, status_rows))
+	self.blank_row = strings.Repeat(" ", int(self.columns))
+	// the terminal removes smooth scroll regions when it is resized
+	self.smooth.defined = false
+	self.clear_pending = true
+}
+
+// Called when the terminal replies to a query
+func (self *app) on_escape_code(etype loop.EscapeCodeType, payload []byte) error {
+	if etype != loop.OSC {
+		return nil
+	}
+	switch {
+	case loop.IsSmoothScrollQueryResponse(payload) && !self.smooth.supported:
+		self.smooth.supported = true
+		return self.draw()
+	case loop.IsHorizontalSmoothScrollQueryResponse(payload):
+		self.smooth.horizontal_supported = true
+	}
+	return nil
 }
 
 // Called when the input has grown or ended, or failed
@@ -236,13 +273,53 @@ func add_wheel_delta(pending *float64, delta float64) int {
 	return int(ans)
 }
 
-// Scroll with the wheel
-func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
-	sz, err := self.lp.ScreenSize()
-	if err != nil {
-		return err
+// The pixels to scroll by for a wheel event, horizontally and vertically,
+// negative for left and up, 0 if it is not a wheel event
+func (self *app) wheel_pixels(ev *loop.MouseEvent) (dx, dy float64) {
+	per_click := self.conf.Wheel_scroll_multiplier
+	cw, ch := float64(self.cell_width), float64(self.cell_height)
+	switch ev.Event_type {
+	case loop.MOUSE_WHEEL:
+		if px, py, ok := ev.Wheel.PixelDeltas(); ok {
+			return px, py
+		}
+		dx, dy = ev.Wheel.Lines(self.cell_height, per_click)
+		return dx * cw, dy * ch
+	case loop.MOUSE_PRESS:
+		switch {
+		case ev.Buttons&loop.MOUSE_WHEEL_UP != 0:
+			return 0, -per_click * ch
+		case ev.Buttons&loop.MOUSE_WHEEL_DOWN != 0:
+			return 0, per_click * ch
+		case ev.Buttons&loop.MOUSE_WHEEL_LEFT != 0:
+			return -per_click * cw, 0
+		case ev.Buttons&loop.MOUSE_WHEEL_RIGHT != 0:
+			return per_click * cw, 0
+		}
 	}
-	columns, rows := self.wheel_scroll(ev, int(sz.CellWidth), int(sz.CellHeight))
+	return 0, 0
+}
+
+// Scroll with the wheel, smoothly, if the terminal supports it, in the
+// direction it scrolls in most
+func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
+	if self.smooth.supported {
+		dx, dy := self.wheel_pixels(ev)
+		horizontal := math.Abs(dx) > math.Abs(dy)
+		if horizontal && self.view.Wrap() {
+			return nil
+		}
+		if dy != 0 || horizontal && self.smooth.horizontal_supported {
+			if err := self.apply_input_changes(); err != nil {
+				return err
+			}
+			if horizontal {
+				return self.scroll_smoothly(true, dx)
+			}
+			return self.scroll_smoothly(false, dy)
+		}
+	}
+	columns, rows := self.wheel_scroll(ev, self.cell_width, self.cell_height)
 	if columns == 0 && rows == 0 {
 		return nil
 	}
@@ -276,29 +353,38 @@ func (self *app) status_line(pos string) string {
 	return status
 }
 
-// Draw the rows of the view, and the status line below them
+// Draw the rows of the view that changed, and the status line below them
 func (self *app) draw() (err error) {
-	v, lp := self.view, self.lp
 	if err = self.apply_input_changes(); err != nil {
 		return err
 	}
-	frame, err := v.Render()
+	frame, err := self.view.Render()
 	if err != nil {
 		return err
 	}
+	self.term.start_update()
+	defer self.term.end_update()
+	if self.clear_pending {
+		self.term.clear_screen()
+		self.clear_pending = false
+	}
+	sm := &self.smooth
+	if sm.defined && sm.offset != 0 && self.rows_changed(frame.Rows) {
+		// the rows partly shown at the edge of the region are not on the
+		// screen, so they cannot be drawn, show the region unshifted instead
+		self.define_region(sm.horizontal)
+	}
+	self.paint(frame.Rows)
+	self.paint_status(frame)
+	if sm.supported && !sm.defined {
+		self.define_region(false)
+	}
+	return nil
+}
+
+// Draw the status line, below the rows
+func (self *app) paint_status(frame Frame) {
 	self.was_at_end = frame.AtEnd
 	self.last_draw = time.Now()
-	lp.StartAtomicUpdate()
-	defer lp.EndAtomicUpdate()
-	// cleared all at once, as erasing a row erases all of a scaled char that
-	// is in it, including its parts in the rows above it
-	lp.ClearScreenButNotGraphics()
-	for y, row := range frame.Rows {
-		lp.MoveCursorTo(1, y+1)
-		// each row ends with the formatting and hyperlink reset
-		lp.QueueWriteString(row)
-	}
-	lp.MoveCursorTo(1, int(v.height)+1)
-	lp.QueueWriteString("\x1b[7m" + self.status_line(frame.Status) + "\x1b[m")
-	return nil
+	self.term.draw(0, len(self.painted), "\x1b[7m"+self.status_line(frame.Status)+"\x1b[m")
 }

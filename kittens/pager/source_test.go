@@ -60,10 +60,11 @@ func full_layout_as(t *testing.T, s *Source, l layout) *window {
 }
 
 // The rows of the window, without formatting
+// The text of the rows, without formatting and the blank cells at their ends
 func plain(rows []string) []string {
 	ans := make([]string, len(rows))
 	for i, r := range rows {
-		ans[i] = wcswidth.StripEscapeCodes(r)
+		ans[i] = strings.TrimRight(wcswidth.StripEscapeCodes(r), " ")
 	}
 	return ans
 }
