@@ -163,6 +163,7 @@ func (self *Screen) EraseInLine(how uint, private bool) {
 	}
 	if n > 0 {
 		self.nuke_multicell_chars_intersecting_with(s, s+n, self.Cursor.Y, false)
+		self.dirty_line_graphics(self.Cursor.Y, self.Cursor.Y, self.IsMainLineBuf())
 		line := self.linebuf.Line(self.Cursor.Y)
 		if private {
 			line.ClearText(s, n, 0)
@@ -196,6 +197,9 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 	if b > a {
 		if how < 3 {
 			self.nuke_multiline_chars_split_by_erase(how, a, b)
+		}
+		if how != 3 {
+			self.dirty_line_graphics(a, b, self.IsMainLineBuf())
 		}
 		if private {
 			for i := a; i < b; i++ {
@@ -244,6 +248,7 @@ func (self *Screen) InsertLines(count uint) {
 		if bottom+1 < self.lines && int64(bottom) >= int64(self.Cursor.Y)+int64(count) {
 			self.nuke_multiline_chars_crossing(int(bottom - count))
 		}
+		self.dirty_line_graphics(top, bottom, self.IsMainLineBuf())
 		self.linebuf.InsertLines(count, self.Cursor.Y, bottom)
 		self.last_visited_prompt_insert_or_delete_lines(self.Cursor.Y, bottom, count, true)
 		self.IsDirty = true

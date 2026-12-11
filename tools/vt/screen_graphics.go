@@ -86,4 +86,8 @@ func (self *Screen) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) 
 		}
 		self.ensure_bounds(false, in_margins)
 	}
+	if cmd.Unicode_placement != 0 {
+		// the placeholders are drawn again for virtual placements that are added or changed
+		self.dirty_line_graphics(0, self.lines, self.IsMainLineBuf())
+	}
 }

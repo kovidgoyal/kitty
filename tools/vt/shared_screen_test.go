@@ -163,13 +163,18 @@ type screen_spec struct {
 	Cols       *uint `json:"cols"`
 	Lines      *uint `json:"lines"`
 	Scrollback *uint `json:"scrollback"`
-	Options    *struct {
+	// The size of a cell in pixels, 10x20 by default
+	Cell_width  *uint `json:"cell_width"`
+	Cell_height *uint `json:"cell_height"`
+	Options     *struct {
 		Scrollback_fill_enlarged_window *bool    `json:"scrollback_fill_enlarged_window"`
 		Scrollback_pager_history_size   *uint    `json:"scrollback_pager_history_size"`
 		Force_ltr                       *bool    `json:"force_ltr"`
 		Clipboard_control               *string  `json:"clipboard_control"`
 		Background_opacity              *float32 `json:"background_opacity"`
 		Palette_generate                *string  `json:"palette_generate"`
+		// The Go Screen does not scroll by pixels, so only false is supported
+		Pixel_scroll *bool `json:"pixel_scroll"`
 	} `json:"options"`
 	// The colors configured by the user, by the names of the options of kitty, as color specifications
 	Colors map[string]string `json:"colors"`
@@ -181,6 +186,7 @@ func (self screen_spec) overridden_by(other *screen_spec) screen_spec {
 		return self
 	}
 	self.Cols, self.Lines, self.Scrollback = cmp.Or(other.Cols, self.Cols), cmp.Or(other.Lines, self.Lines), cmp.Or(other.Scrollback, self.Scrollback)
+	self.Cell_width, self.Cell_height = cmp.Or(other.Cell_width, self.Cell_width), cmp.Or(other.Cell_height, self.Cell_height)
 	self.Options = cmp.Or(other.Options, self.Options)
 	if other.Colors != nil {
 		self.Colors = other.Colors
@@ -430,6 +436,8 @@ func (st *screen_test_state) run_op(op test_op) any {
 	switch op.name {
 	case "draw":
 		s.Draw([]rune(op_arg[string](t, op, 0)))
+	case "update_only_line_graphics_data":
+		s.UpdateLineGraphics()
 	case "carriage_return":
 		s.CarriageReturn()
 	case "linefeed":
@@ -612,7 +620,7 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 	}
 	st.out.Reset()
 	st.s.Output = &st.out
-	st.s.CellWidth, st.s.CellHeight = 10, 20
+	st.s.CellWidth, st.s.CellHeight = deref_or(spec.Cell_width, 10), deref_or(spec.Cell_height, 20)
 	st.host = &test_host{Screen: st.s, clipboard_control: "write-clipboard write-primary read-clipboard-ask read-primary-ask"}
 	// The Python tests create their screens with a pager history of 1024 bytes unless the options give another size
 	pagerhist_size := uint(1024)
@@ -631,6 +639,9 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 		}
 		if o.Background_opacity != nil {
 			st.s.ColorProfile.BackgroundOpacity = *o.Background_opacity
+		}
+		if o.Pixel_scroll != nil && *o.Pixel_scroll {
+			t.Fatalf("pixel_scroll is not supported by the Go Screen")
 		}
 		if o.Palette_generate != nil {
 			st.s.ColorProfile.PaletteGeneration = parse_palette_generation(t, *o.Palette_generate)

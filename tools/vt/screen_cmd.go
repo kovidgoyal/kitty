@@ -264,6 +264,7 @@ func (self *Screen) delete_lines_impl(start, count, top, bottom uint) {
 	}
 	// blank lines come in at the bottom, separating the chars crossing the bottom margin
 	self.nuke_multiline_chars_crossing(int(bottom))
+	self.dirty_line_graphics(top, bottom, self.IsMainLineBuf())
 	self.linebuf.DeleteLines(count, start, bottom)
 	self.IsDirty = true
 	self.clear_all_selections()

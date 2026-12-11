@@ -7216,13 +7216,14 @@ render_line_graphics(Screen *self, Line *line, int32_t row, index_type x, uint32
                 uint32_t img_id = prev_img_id_lower24bits | (prev_img_id_higher8bits - 1) << 24;
                 put_cell_image(self, row, x + i - run_length, img_id, prev_placement_id, prev_img_col - run_length, prev_img_row - 1, run_length, region);
             }
-            // Start a new run.
+            // Start a new run, if the cell is a placeholder, cells that are
+            // not do not continue the run before them
             if (cell_first_char(cpu_cell, self->text_cache) == IMAGE_PLACEHOLDER_CHAR) {
                 run_length = 1;
                 if (!cur_img_col) cur_img_col = 1;
                 if (!cur_img_row) cur_img_row = 1;
                 if (!cur_img_id_higher8bits) cur_img_id_higher8bits = 1;
-            }
+            } else run_length = 0;
         }
         prev_img_id_lower24bits = cur_img_id_lower24bits;
         prev_img_id_higher8bits = cur_img_id_higher8bits;

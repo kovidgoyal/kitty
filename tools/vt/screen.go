@@ -72,6 +72,8 @@ type Screen struct {
 	last_visited_prompt   last_visited_prompt_state
 	// The images placed on the main and alternate screens, grman is the one of the screen in use
 	main_grman, alt_grman, grman *graphics_manager
+	// The cell images of the rows being rendered, see UpdateLineGraphics()
+	cell_image_batch cell_image_batch
 	// What the program may have the terminal read when it transmits images in files, by default everything
 	ImageFilePolicy ImageFilePolicy
 	// Whether any multiline chars (scale > 1) were drawn since the last reset

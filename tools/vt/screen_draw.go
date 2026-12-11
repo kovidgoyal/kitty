@@ -290,6 +290,9 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 	if self.Modes.IRM {
 		self.insert_characters_at(self.Cursor.X, uint(width), self.Cursor.Y, true)
 	}
+	if ch == image_placeholder_char {
+		self.linebuf.SetLineHasImagePlaceholders(self.Cursor.Y, true)
+	}
 	fc := cells[self.Cursor.X:]
 	if width == 2 {
 		if fc[1].W2.Is_multicell() != 0 {

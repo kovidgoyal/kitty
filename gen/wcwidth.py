@@ -413,13 +413,25 @@ def gen_rowcolumn_diacritics() -> None:
             codes.append(code)
 
     go_file = 'tools/utils/images/rowcolumn_diacritics.go'
-    with create_header('kitty/rowcolumn-diacritics.c') as p, create_header(go_file, include_data_types=False) as g:
+    vt_file = 'tools/vt/rowcolumn_diacritics.go'
+    with (
+        create_header('kitty/rowcolumn-diacritics.c') as p,
+        create_header(go_file, include_data_types=False) as g,
+        create_header(vt_file, include_data_types=False) as v,
+    ):
         p('int diacritic_to_num(char_type code) {')
         p('\tswitch (code) {')
         g('package images')
         g(f'var NumberToDiacritic = [{len(codes)}]rune{{')
         g(', '.join(f'0x{x:x}' for x in codes) + ',')
         g('}')
+        if codes != sorted(codes):
+            raise Exception('The row/column diacritics are not in increasing order')
+        v('package vt')
+        v('// The row/column diacritics of Unicode placeholders, in increasing order, a diacritic is the number its index + 1, see diacritic_to_num()')
+        v(f'var rowcolumn_diacritics = [{len(codes)}]rune{{')
+        v(', '.join(f'0x{x:x}' for x in codes) + ',')
+        v('}')
 
         range_start_num = 1
         range_start = 0
@@ -444,7 +456,7 @@ def gen_rowcolumn_diacritics() -> None:
         p('\t}')
         p('\treturn 0;')
         p('}')
-    gofmt(go_file)
+    gofmt(go_file, vt_file)
 
 
 def gen_test_data() -> None:
