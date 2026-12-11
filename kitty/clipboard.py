@@ -556,7 +556,7 @@ class ClipboardRequestManager:
                             w = get_boss().window_id_map.get(wid)
                             if w is not None:
                                 w.screen.send_escape_code_to_child(ESC_OSC, wr.encode_response(status='EPERM'))
-                        self.in_flight_write_request = None
+                            self.in_flight_write_request = None
 
                     self.request_permission(w, wr.human_name, wr.password, callback, for_write=True)
             else:

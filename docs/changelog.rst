@@ -248,6 +248,9 @@ Detailed list of changes
 - Fix visual window selection failing when the only eligible window has no
   character in :opt:`visual_window_select_characters`
 
+- Fix clipboard writes being lost when permission is granted before all the
+  data has been received
+
 - OpenGL: Report the error and exit cleanly instead of crashing when the
   driver fails to map a GPU buffer, for example when it is out of memory
   (:iss:`10976`)
