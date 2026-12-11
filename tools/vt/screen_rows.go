@@ -16,8 +16,10 @@ func (self *Screen) ScrollbackCount() uint { return self.historybuf.Count() }
 // for each row. Rows are numbered as in the history buffer, negative for the
 // scrollback, -1 being the row above the screen. Each is independent of the
 // others, starting with no formatting and ending with it reset, except that
-// multiline chars are written with the row they start in, as the parts of the
-// char in the other rows are written when a row starts in the middle of one.
+// multiline chars are written with the row they start in, so that the rows
+// are written together, one below the other. The rows outside the range are
+// not written, so the part of a multiline char in the range is written as
+// such, in the first row of the range that it is in.
 func (self *Screen) RowsAsANSI(min_y, y_limit int) []string {
 	min_y = max(min_y, -int(self.historybuf.Count()))
 	y_limit = min(y_limit, int(self.lines))
@@ -27,7 +29,10 @@ func (self *Screen) RowsAsANSI(min_y, y_limit int) []string {
 	ans := make([]string, 0, y_limit-min_y)
 	var y int
 	s := ANSIState{Hyperlinks: self.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) {
-		return self.scrollback_row_cells(y + dy), true
+		if other := y + dy; min_y <= other && other < y_limit {
+			return self.scrollback_row_cells(other), true
+		}
+		return nil, true
 	}}
 	for y = min_y; y < y_limit; y++ {
 		line := self.range_line(y)
