@@ -2600,6 +2600,36 @@ float4 fmain_wrap(float2 texcoord : TEXCOORD) : SV_Target {
         """.replace('MODULE', slot.replace('-', '_')).encode()
 
 
+def custom_vertex_wrapper() -> bytes:
+    # Standalone vertex shader for two-stage targets (GLSL). It depends only on
+    # kitty_custom_shader_types so compiling it does not load the pipeline module
+    # and its custom shaders, and the compiled output can be reused across pipelines.
+    return b"""
+#language slang 2026
+import kitty_custom_shader_types;
+
+[[vk::binding(10)]]
+ConstantBuffer<KittyCustomShaderData> csd; // binding slots: see SHADER_BINDING_SLOTS in slang.py
+
+struct VertexOutput {
+    float2 texcoord : TEXCOORD;
+    float4 position : SV_Position;
+};
+
+#define left 0
+#define top 1
+#define right 2
+#define bottom 3
+static const int2 vertex_pos_map[4] = { { right, top }, { right, bottom }, { left, bottom }, { left, top } };
+
+[shader("vertex")]
+VertexOutput vmain_wrap(uint vertex_id : SV_VertexID) {
+    int2 pos = vertex_pos_map[vertex_id];
+    return {float2(csd.src_rect[pos.x], csd.src_rect[pos.y]), float4(csd.dest_rect[pos.x], csd.dest_rect[pos.y], 0, 1)};
+}
+"""
+
+
 def build_custom_shader_pipeline(
     pipeline: Pipeline, target: ShaderTarget, cache_dir: str = '', invocation_tracker: set[tuple[str, ...]] | None = None
 ) -> tuple[str | bytes, str | bytes, dict[str, Any]]:
@@ -2626,7 +2656,8 @@ def build_custom_shader_pipeline(
     with slangc.keep_alive(), lock_with_file(os.path.join(cache_dir, 'lock')):
         pipeline_ir = build_custom_shader_pipeline_ir(pipeline, cache_dir, invocation_tracker)
         import_dirs, slang_module_path = pipeline_ir.import_dirs, pipeline_ir.module_path
-        out_dir = os.path.join(os.path.dirname(os.path.dirname(slang_module_path)), target.id)
+        c_dir = os.path.dirname(os.path.dirname(slang_module_path))
+        out_dir = os.path.join(c_dir, target.id)
         os.makedirs(out_dir, exist_ok=True)
         os.makedirs(os.path.join(out_dir, target.id), exist_ok=True)
         module_mtime = safe_mtime(slang_module_path)
@@ -2635,7 +2666,8 @@ def build_custom_shader_pipeline(
         inc = []
         for x in import_dirs:
             inc.extend(('-I', x))
-        cmd = inc + ['-warnings-as-errors', 'all', '-line-directive-mode', 'none', '-lang', 'slang'] + target.slangc_args
+        base_cmd = ['-warnings-as-errors', 'all', '-line-directive-mode', 'none', '-lang', 'slang'] + target.slangc_args
+        cmd = inc + base_cmd
         src = module_wrapper_for_slot(slot)
         if target.is_single_module:
             # A single module containing both entry points
@@ -2657,9 +2689,17 @@ def build_custom_shader_pipeline(
             fragment = os.path.join(out_dir, f'{slot}.frag.glsl')
             if module_mtime > safe_mtime(metadata):
                 vrefl, frefl = reflection_path(target, out_dir, vertex), reflection_path(target, out_dir, fragment)
-                vcmd = cmd + ['-stage', 'vertex', '-entry', 'vmain_wrap', '-o', vertex, '-reflection-json', vrefl, '--', '-']
+                libdir = os.path.join(c_dir, 'lib')
+                types_mtime = safe_mtime(os.path.join(libdir, 'kitty-custom-shader-types.slang-module'))
+                raw_vertex = os.path.join(out_dir, target.id, '_custom_vertex.vert.glsl')
+                raw_vrefl = reflection_path(target, out_dir, raw_vertex)
+                if types_mtime > min(safe_mtime(raw_vertex), safe_mtime(raw_vrefl)):
+                    vcmd = ['-I', libdir] + base_cmd + ['-stage', 'vertex', '-entry', 'vmain_wrap', '-o', raw_vertex, '-reflection-json', raw_vrefl, '--', '-']
+                    run((('_custom_vertex.vert.glsl', vcmd),), custom_vertex_wrapper())
+                shutil.copyfile(raw_vertex, vertex)
+                shutil.copyfile(raw_vrefl, vrefl)
                 fcmd = cmd + ['-stage', 'fragment', '-entry', 'fmain_wrap', '-o', fragment, '-reflection-json', frefl, '--', '-']
-                run(((f'{slot}.vert.glsl', vcmd), (f'{slot}.frag.glsl', fcmd)), src)
+                run(((f'{slot}.frag.glsl', fcmd),), src)
                 fixup_opengl_files((fragment, vertex), target, out_dir)
             with open(vertex) as vf, open(fragment) as ff:
                 vcode, fcode = vf.read(), ff.read()

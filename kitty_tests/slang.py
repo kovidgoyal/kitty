@@ -1134,6 +1134,23 @@ float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_i
         self.ae(pm_metadata['pointer_map_groups'], [0, 2])
         self.assertIn('active_groups', pm_frag_src)
 
+        # Two-stage targets (GLSL) compile the custom vertex shader once and reuse it across pipelines
+        with tempfile.TemporaryDirectory() as cache_dir:
+            clear_caches()
+            p1 = parse_pipeline_definition(['startgroup', 'shaders sample', 'endgroup'], 'test')
+            p2 = parse_pipeline_definition(['startgroup', 'shaders negative', 'endgroup'], 'test')
+            glsl_target = ShaderTarget.parse('glsl-140')
+            try:
+                v1, _, m1 = build_custom_shader_pipeline(p1, glsl_target, cache_dir=cache_dir)
+                inv: set[tuple[str, ...]] = set()
+                v2, f2, m2 = build_custom_shader_pipeline(p2, glsl_target, cache_dir=cache_dir, invocation_tracker=inv)
+            finally:
+                clear_caches()
+        self.assertEqual(v1, v2)
+        self.assertTrue(f2)
+        self.assertEqual(m1['blocks'], m2['blocks'])
+        self.assertFalse(any('vmain_wrap' in cmd for cmd in inv))
+
         if not shutil.which('glslangValidator'):
             return
 
