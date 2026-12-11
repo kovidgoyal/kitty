@@ -35,15 +35,64 @@ type match_mark struct {
 	current     bool
 }
 
-// The function changing the style of the cells of the matches of the search
-// in the rows top up to but not including bottom of the window, nil if
-// there are none. The matches found by the search are offsets in the text of
-// a line, see line_text, so they are used for the lines the window has from
-// their start. For the other lines, the long lines that start above the
-// rows the window has, or that start before its band, only some of the text
-// is known, so the matches are found again in that text, and none is the
-// current one.
-func (self *View) restyle(w *window, top, bottom int) func(row int, x uint, style *vt.CellStyle) {
+// Show the text that is selected, the columns start to end, inclusive, of
+// the row of the line that bounds returns, given the last column of the row
+// that has text, -1 for none, with the style of their cells changed by
+// style. The columns and rows are those of RowInfo. nil for no selection.
+func (self *View) SetSelection(bounds func(line, row, max_x int) (start, end int), style func(*vt.CellStyle)) {
+	self.selection_bounds, self.selection_style = bounds, style
+}
+
+// The function changing the style of the cells of the selection and of the
+// matches of the search in the rows top up to but not including bottom of
+// the window, whose info is that, nil if there are none. The matches found
+// by the search are offsets in the text of a line, see line_text, so they are
+// used for the lines the window has from their start. For the other lines,
+// the long lines that start above the rows the window has, or that start
+// before its band, only some of the text is known, so the matches are found
+// again in that text, see is_current_at().
+func (self *View) restyle(w *window, top, bottom int, info []RowInfo) func(row int, x uint, style *vt.CellStyle) {
+	marks := self.match_marks(w, top, bottom)
+	// the columns of the window selected in each row
+	type bounds struct{ start, end int }
+	var selected map[int]bounds
+	if self.selection_bounds != nil {
+		origin := 0
+		if !self.wrap {
+			origin = w.layout.origin
+		}
+		for i, ri := range info {
+			if start, end := self.selection_bounds(ri.Line, ri.Row, ri.MaxX); start > -1 && end >= start {
+				if selected == nil {
+					selected = map[int]bounds{}
+				}
+				selected[top+i] = bounds{start - origin, end - origin}
+			}
+		}
+	}
+	if len(marks) == 0 && len(selected) == 0 {
+		return nil
+	}
+	return func(row int, x uint, style *vt.CellStyle) {
+		if b, ok := selected[row]; ok && b.start <= int(x) && int(x) <= b.end {
+			self.selection_style(style)
+			return
+		}
+		for _, m := range marks[row] {
+			if m.first <= x && x <= m.last {
+				if m.current {
+					self.current_style(style)
+				} else {
+					self.match_style(style)
+				}
+				return
+			}
+		}
+	}
+}
+
+// The cells of the matches of the search in the rows of the window, see restyle()
+func (self *View) match_marks(w *window, top, bottom int) map[int][]match_mark {
 	s := self.search
 	if s == nil || bottom <= top {
 		return nil
@@ -81,21 +130,7 @@ func (self *View) restyle(w *window, top, bottom int) func(row int, x uint, styl
 			}
 		}
 	}
-	if len(marks) == 0 {
-		return nil
-	}
-	return func(row int, x uint, style *vt.CellStyle) {
-		for _, m := range marks[row] {
-			if m.first <= x && x <= m.last {
-				if m.current {
-					self.current_style(style)
-				} else {
-					self.match_style(style)
-				}
-				return
-			}
-		}
-	}
+	return marks
 }
 
 // Whether the match found in the text of some rows of the line of the window
@@ -118,54 +153,26 @@ func (self *View) is_current_at(w *window, line int, lt *line_text, m Match) boo
 }
 
 // Where the char at the offset of the text of the line is shown: the row of
-// the line it is in and its column, when lines are wrapped, and its column
-// counting from the start of the line, as if it were not wrapped. ok is false
-// if the line is not in the input, or has less text.
-func (self *View) position_in_line(line, offset int) (row, x, column int, ok bool) {
-	l := layout{wrap: true, columns: self.columns}
-	var cache *layout_cache
-	if self.wrap {
-		// so that the checkpoints in the long line are recorded for the view
-		cache = self.cache()
-	}
-	w, err := new_window(self.src, self.generation, self.checkpoint_for(line, 0), l, self.history_rows(), cache)
-	if err != nil || !w.parse_to_line(line) {
-		return 0, 0, 0, false
-	}
-	// the rows of the line are added to its text as they are laid out, as
-	// a long line can have more rows than the history of the window, which
-	// are added once the cursor is below them, as the row of the cursor can
-	// still change
+// the line it is in and its column, see text_row. ok is false if the line is
+// not in the input, or has less text.
+func (self *View) position_in_line(line, offset int) (row, column int, ok bool) {
 	var lt line_text
-	start := w.line_start(line)
-	// the number of columns the rows of the line before each row take up
-	columns_before := []int{0}
-	next_row := start
-	for {
-		more := w.parse_more()
-		limit := w.num_rows()
-		if line < w.last_line() {
-			limit = w.line_start(line + 1)
+	before := 0
+	self.walk_rows(line, func(r *text_row) bool {
+		if r.line != line {
+			return false
 		}
-		if more {
-			limit = min(limit, w.h.cursor_row())
+		r.text(&lt)
+		if before+len(lt.text) > offset {
+			var x uint
+			row, x, ok = lt.position_of(offset - before)
+			column = int(x)
+			return false
 		}
-		for next_row = max(next_row, w.first_row()); next_row < limit; next_row++ {
-			l := w.row_line(next_row)
-			lt.append_row(l, next_row)
-			for len(columns_before) <= next_row-start+1 {
-				columns_before = append(columns_before, columns_before[len(columns_before)-1])
-			}
-			columns_before[next_row-start+1] = columns_before[next_row-start] + int(l.Length())
-		}
-		if len(lt.text) > offset {
-			r, x, _ := lt.position_of(offset)
-			return r - start, int(x), columns_before[r-start] + int(x), true
-		}
-		if !more || line < w.last_line() && next_row >= w.line_start(line+1) {
-			return 0, 0, 0, false
-		}
-	}
+		before += len(lt.text)
+		return true
+	})
+	return
 }
 
 // Make the match the current one, highlighted differently from the others,
@@ -173,7 +180,7 @@ func (self *View) position_in_line(line, offset int) (row, x, column int, ok boo
 // and, when lines are not wrapped, sideways to show its start, if needed
 func (self *View) ShowMatch(m Match) error {
 	self.current, self.has_current = m, true
-	row, x, column, ok := self.position_in_line(m.Line, m.Start)
+	row, column, ok := self.position_in_line(m.Line, m.Start)
 	if !ok {
 		self.current_at = match_position{}
 		return nil
@@ -181,7 +188,7 @@ func (self *View) ShowMatch(m Match) error {
 	self.line = m.Line
 	if self.wrap {
 		self.set_skip(row)
-		self.current_at = match_position{wrap: true, columns: self.columns, row: row, column: x}
+		self.current_at = match_position{wrap: true, columns: self.columns, row: row, column: column}
 	} else {
 		self.col = 0
 		if column < self.x || column >= self.x+int(self.columns) {

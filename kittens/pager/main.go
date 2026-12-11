@@ -4,10 +4,6 @@ package pager
 
 // TODO:
 // Scroll to line when starting
-// Visual mode elect with copy/paste and copy-on-select
-// Mouse based drag to select, drag scroll, double click to select
-// Hyperlinks: Clicking should delegate to terminal and also allow user to specify action
-// Keyboard hints mode for clicking hyperlinks
 // Display images when used as scrollback pager
 // syntax highlighting using chroma
 
@@ -33,6 +29,7 @@ func load_config(opts *Options) (*Config, error) {
 		return nil, err
 	}
 	ans.KeyboardShortcuts = config.ResolveShortcuts(ans.KeyboardShortcuts)
+	ans.MouseShortcuts = config.ResolveMouseShortcuts(ans.MouseShortcuts)
 	return ans, nil
 }
 
@@ -65,6 +62,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	}
 	src := NewSource()
 	app := new_app(lp, conf, src, name, opts.Follow)
+	app.open_link_with = opts.OpenLinkWith
 	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents()
 	lp.OnInitialize = func() (string, error) {
 		lp.SetCursorVisible(false)

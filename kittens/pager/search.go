@@ -131,7 +131,7 @@ func new_line_scanner(src *Source, generation uint64) (*line_scanner, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &line_scanner{w: w}, nil
+	return &line_scanner{w: w, text: line_text{text_only: true}}, nil
 }
 
 // The row from which rows can still change, as text drawn later can only

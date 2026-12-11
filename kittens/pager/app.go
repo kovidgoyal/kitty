@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kovidgoyal/kitty/tools/config"
+	"github.com/kovidgoyal/kitty/tools/tui"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
@@ -69,11 +70,26 @@ type app struct {
 	search_forward bool
 	// A jump to a match that waits for the search to find it, if any
 	jump *pending_jump
+	// The last frame drawn
+	frame Frame
+	// The text selected, and whether it was selected by clicks, as a word or line
+	selection          tui.MouseSelection
+	selected_by_clicks bool
+	mouse              config.MouseShortcutTracker
+	// The command to open hyperlinks with, empty for kitty or the program of the system
+	open_link_with string
+	// The labels of the hyperlinks shown, while choosing one to open, if any
+	hints *hint_state
+	// Selecting with the keyboard, if it is being done
+	visual *visual_state
 }
 
 // A pager showing the input, which is read by another goroutine
 func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool) *app {
-	return &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}}
+	ans := &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}}
+	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
+	ans.view.SetSelection(ans.selection_bounds, colors_style(conf.Select_fg, conf.Select_bg))
+	return ans
 }
 
 // Start reading the input, see read_input()
@@ -109,6 +125,10 @@ func (self *app) on_resize(_, _ loop.ScreenSize) error {
 		return err
 	}
 	self.set_size(sz)
+	if sz.WidthCells != self.view.columns {
+		// the rows of the selection are not the same any more
+		self.clear_selection()
+	}
 	if err = self.view.SetSize(self.columns, sz.HeightCells-min(sz.HeightCells, status_rows)); err != nil {
 		return err
 	}
@@ -180,6 +200,11 @@ func (self *app) draw_later(wait time.Duration) error {
 // changes to it scroll the view to the end, if it was there when drawn.
 func (self *app) apply_input_changes() error {
 	if self.input_changed.Swap(false) {
+		if generation, _, _ := self.src.State(); generation != self.view.generation {
+			// the lines of the selection and labels are of the input replaced
+			self.clear_selection()
+			self.visual, self.hints = nil, nil
+		}
 		return self.view.SourceChanged(self.was_at_end)
 	}
 	return nil
@@ -236,7 +261,25 @@ func (self *app) dispatch_action(name, args string) (err error) {
 			err = v.ScrollSideways(n)
 		}
 	case "toggle_wrap":
+		// the rows of the selection are not the same any more
+		self.clear_selection()
 		err = v.SetWrap(!v.Wrap())
+	case "copy_to_clipboard":
+		return self.copy_selection(false, true)
+	case "start_visual_selection":
+		return self.start_visual()
+	case "hyperlink_hints":
+		return self.start_hints()
+	case "clear_selection_or_quit":
+		// the selection, else the matches of the search, else quit
+		switch {
+		case !self.selection.IsEmpty():
+			self.clear_selection()
+		case self.search.Load() != nil:
+			self.clear_search()
+		default:
+			self.lp.Quit(0)
+		}
 	case "start_search":
 		switch strings.TrimSpace(args) {
 		case "forward":
@@ -270,6 +313,14 @@ func (self *app) dispatch_action(name, args string) (err error) {
 func (self *app) on_key_event(ev *loop.KeyEvent) error {
 	if self.prompt != nil {
 		return self.on_prompt_key_event(ev)
+	}
+	if self.hints != nil {
+		return self.on_hints_key_event(ev)
+	}
+	if self.visual != nil {
+		if err := self.on_visual_key_event(ev); err != nil || ev.Handled {
+			return err
+		}
 	}
 	// a message is shown until the next key is pressed
 	had_message := self.message != "" && ev.Type != loop.RELEASE
@@ -361,7 +412,7 @@ func (self *app) wheel_pixels(ev *loop.MouseEvent) (dx, dy float64) {
 
 // Scroll with the wheel, smoothly, if the terminal supports it, in the
 // direction it scrolls in most
-func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
+func (self *app) on_wheel(ev *loop.MouseEvent) error {
 	if self.smooth.supported {
 		dx, dy := self.wheel_pixels(ev)
 		horizontal := math.Abs(dx) > math.Abs(dy)
@@ -418,8 +469,9 @@ func (self *app) status_line(pos string) string {
 	return self.padded_status(status)
 }
 
-// The text padded to the width of the window
+// The text padded, or truncated, to the width of the window
 func (self *app) padded_status(status string) string {
+	status = wcswidth.TruncateToVisualLength(status, int(self.columns))
 	if w := uint(wcswidth.Stringwidth(status)); w < self.columns {
 		status += strings.Repeat(" ", int(self.columns-w))
 	}
@@ -435,6 +487,7 @@ func (self *app) draw() (err error) {
 	if err != nil {
 		return err
 	}
+	self.frame = frame
 	self.term.start_update()
 	defer self.term.end_update()
 	if self.clear_pending {
@@ -448,6 +501,7 @@ func (self *app) draw() (err error) {
 		self.define_region(sm.horizontal)
 	}
 	self.paint(frame.Rows)
+	self.paint_hints()
 	self.paint_status(frame)
 	if sm.supported && !sm.defined {
 		self.define_region(false)

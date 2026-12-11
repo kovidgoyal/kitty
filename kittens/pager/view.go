@@ -61,6 +61,9 @@ type View struct {
 	current_at  match_position
 	// The styles of the cells of matches and of the match that was gone to
 	match_style, current_style func(*vt.CellStyle)
+	// The columns of a row that are selected, see SetSelection()
+	selection_bounds func(line, row, max_x int) (start, end int)
+	selection_style  func(*vt.CellStyle)
 }
 
 // A view of the input, which stays at the end of it as it grows if follow is set and it is at the end
@@ -494,6 +497,8 @@ type Frame struct {
 	Status string
 	// Whether the last row of the input is shown
 	AtEnd bool
+	// What is in the rows, one for each row that has text
+	Info []RowInfo
 }
 
 // The columns from up to but not including limit of the rows shown, counted
@@ -506,7 +511,8 @@ func (self *View) RenderColumns(from, limit uint) ([]string, error) {
 	}
 	x := uint(self.x - w.layout.origin)
 	bottom := top + int(self.height)
-	return w.rect_restyled(top, bottom, x+min(from, self.columns), x+min(limit, self.columns), self.restyle(w, top, bottom)), nil
+	restyle := self.restyle(w, top, bottom, self.row_info(w, top, bottom))
+	return w.rect_restyled(top, bottom, x+min(from, self.columns), x+min(limit, self.columns), restyle), nil
 }
 
 // What to show of the input
@@ -516,7 +522,8 @@ func (self *View) Render() (ans Frame, err error) {
 		return ans, err
 	}
 	bottom := top + int(self.height)
-	restyle := self.restyle(w, top, bottom)
+	ans.Info = self.row_info(w, top, bottom)
+	restyle := self.restyle(w, top, bottom, ans.Info)
 	if self.wrap {
 		ans.Rows = w.rect_restyled(top, bottom, 0, w.layout.columns, restyle)
 	} else {

@@ -31,6 +31,9 @@ type text_char struct {
 type line_text struct {
 	text  []byte
 	chars []text_char
+	// Whether only the text is kept, without where its chars are drawn,
+	// for long lines, which can have millions of chars
+	text_only bool
 }
 
 func (self *line_text) reset() { self.text, self.chars = self.text[:0], self.chars[:0] }
@@ -69,7 +72,9 @@ func (self *line_text) append_row(l vt.Line, row int) {
 				self.text = utf8.AppendRune(self.text, r)
 			}
 		}
-		self.chars = append(self.chars, ch)
+		if !self.text_only {
+			self.chars = append(self.chars, ch)
+		}
 	}
 }
 

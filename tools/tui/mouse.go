@@ -69,6 +69,9 @@ func (self *MouseSelection) IsActive() bool { return self.is_active }
 func (self *MouseSelection) Finish()        { self.is_active = false }
 func (self *MouseSelection) Clear()         { *self = MouseSelection{} }
 
+// Make a selection that is not empty active again, so that Update() moves its end
+func (self *MouseSelection) Resume() { self.is_active = !self.IsEmpty() }
+
 func (ms *MouseSelection) StartNewSelection(ev *loop.MouseEvent, line LinePos, min_y, max_y, cell_width, cell_height int) {
 	*ms = MouseSelection{cell_width: cell_width, cell_height: cell_height, min_y: min_y, max_y: max_y}
 	ms.start.line = line

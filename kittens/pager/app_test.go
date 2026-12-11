@@ -418,8 +418,8 @@ func TestAppSearch(t *testing.T) {
 	s.Feed([]byte(b.String()))
 	a := new_test_app(t, s, false)
 	a.input_done.Store(true)
-	a.columns = 20
-	if err := a.view.SetSize(20, 5); err != nil {
+	a.columns = 60
+	if err := a.view.SetSize(60, 5); err != nil {
 		t.Fatal(err)
 	}
 	key := func(name string) *loop.KeyEvent { return &loop.KeyEvent{Type: loop.PRESS, Key: name} }

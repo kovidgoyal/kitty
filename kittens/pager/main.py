@@ -17,6 +17,7 @@ agr = definition.add_group
 egr = definition.end_group
 opt = definition.add_option
 map = definition.add_map
+mma = definition.add_mouse_map
 
 # pager {{{
 agr('pager', 'Pager')
@@ -35,13 +36,33 @@ opt('search_fg', 'black', option_type='to_color', long_text='The colors of the m
 opt('search_bg', '#9a9a9a', option_type='to_color')
 opt('current_match_fg', 'black', option_type='to_color', long_text='The colors of the match of a search that was gone to')
 opt('current_match_bg', '#f9d71c', option_type='to_color')
+opt('select_fg', 'white', option_type='to_color', long_text='The colors of the text that is selected')
+opt('select_bg', '#2c599c', option_type='to_color')
+egr()  # }}}
+
+# mouse {{{
+agr(
+    'mouse',
+    'Mouse actions',
+    """
+Map mouse buttons to actions, as :opt:`mouse_map` does in :file:`kitty.conf`,
+without its modes. The text selected is copied to the primary selection, or
+the clipboard, as set by :opt:`copy_on_select` in :file:`kitty.conf`.
+""",
+)
+
+mma('Click a hyperlink', 'click_link left click mouse_handle_click link')
+mma('Select text', 'start_selection left press mouse_selection normal')
+mma('Select a word', 'select_word left doublepress mouse_selection word')
+mma('Select a line', 'select_line left triplepress mouse_selection line')
+mma('Extend the selection', 'extend_selection right press mouse_selection extend')
 egr()  # }}}
 
 # shortcuts {{{
 agr('shortcuts', 'Keyboard shortcuts')
 
 map('Quit', 'quit --allow-fallback=shifted,ascii q quit')
-map('Quit', 'quit esc quit')
+map('Quit', 'quit esc clear_selection_or_quit')
 map('Quit', 'quit --allow-fallback=shifted,ascii ctrl+c quit')
 
 map('Scroll down', 'scroll_down --allow-fallback=shifted,ascii j scroll_by 1')
@@ -119,6 +140,9 @@ for a regular expression instead.
 map('Search backward', 'search_backward --allow-fallback=shifted,ascii ? start_search backward')
 map('Scroll to next match', 'next_match --allow-fallback=shifted,ascii n next_match next')
 map('Scroll to previous match', 'prev_match --allow-fallback=shifted,ascii shift+n next_match previous')
+map('Copy the selection to the clipboard', 'copy_to_clipboard --allow-fallback=shifted,ascii y copy_to_clipboard')
+map('Select text with the keyboard', 'start_visual_selection --allow-fallback=shifted,ascii v start_visual_selection')
+map('Open a hyperlink with the keyboard', 'hyperlink_hints --allow-fallback=shifted,ascii o hyperlink_hints')
 map(
     'Go to a line',
     'goto_line --allow-fallback=shifted,ascii : goto_line',
@@ -139,6 +163,12 @@ type=bool-set
 Keep showing the end of the text as it grows, if the end is shown. A file is
 also read for more data forever, starting again from its beginning if it is
 truncated.
+
+
+--open-link-with
+The command to open hyperlinks with when they are clicked. The URL is added as
+the last argument. By default kitty opens them, with its :doc:`open actions
+</open_actions>`, and only links to the web, mail and files are opened.
 
 
 --config

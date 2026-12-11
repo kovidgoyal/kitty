@@ -1,0 +1,129 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package pager
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/kovidgoyal/kitty/tools/tui/loop"
+)
+
+var _ = fmt.Print
+
+// The chars that the labels of hyperlinks are made of
+const hint_alphabet = "asdfghjklqwertyuiopzxcvbnm"
+
+// A hyperlink that is shown, and the label typed to open it
+type hint struct {
+	label, url string
+	// Where the label is drawn, the first cell of the link in the window of the terminal
+	x, y int
+}
+
+// Choosing a hyperlink to open with the keyboard
+type hint_state struct {
+	hints []hint
+	typed string
+}
+
+// Labels for n hyperlinks, all of the same length, one char if there are few enough
+func hint_labels(n int) []string {
+	ans := make([]string, 0, n)
+	size := len(hint_alphabet)
+	for i := range n {
+		if n <= size {
+			ans = append(ans, string(hint_alphabet[i]))
+		} else {
+			ans = append(ans, string(hint_alphabet[(i/size)%size])+string(hint_alphabet[i%size]))
+		}
+	}
+	return ans
+}
+
+// Label the hyperlinks that are shown, a hyperlink that is in more than one place has one label
+func (self *app) start_hints() error {
+	var hints []hint
+	seen := map[string]bool{}
+	for y, info := range self.frame.Info {
+		for _, l := range info.links {
+			if !seen[l.url] {
+				seen[l.url] = true
+				hints = append(hints, hint{url: l.url, x: int(l.first), y: y})
+			}
+		}
+	}
+	if len(hints) == 0 {
+		self.message = "No hyperlinks are shown"
+		return self.draw()
+	}
+	// more than two chars of labels are not needed for the hyperlinks of a screen
+	hints = hints[:min(len(hints), len(hint_alphabet)*len(hint_alphabet))]
+	for i, label := range hint_labels(len(hints)) {
+		hints[i].label = label
+	}
+	self.hints = &hint_state{hints: hints}
+	return self.draw()
+}
+
+// Add a char to the label typed, opening the hyperlink once its label is complete
+func (self *app) type_hint_char(ch string) error {
+	hs := self.hints
+	hs.typed += ch
+	var matching []hint
+	for _, h := range hs.hints {
+		if strings.HasPrefix(h.label, hs.typed) {
+			matching = append(matching, h)
+		}
+	}
+	switch {
+	case len(matching) == 0:
+		self.hints = nil
+		self.message = "No hyperlink has that label"
+	case len(matching) == 1 && matching[0].label == hs.typed:
+		self.hints = nil
+		if err := self.open_url(matching[0].url); err != nil {
+			self.message = err.Error()
+		} else {
+			self.message = "Opened " + matching[0].url
+		}
+	}
+	return self.draw()
+}
+
+// Keys while choosing a hyperlink
+func (self *app) on_hints_key_event(ev *loop.KeyEvent) error {
+	if ev.Type == loop.RELEASE {
+		return nil
+	}
+	ev.Handled = true
+	switch {
+	case ev.MatchesPressOrRepeat("esc") || ev.MatchesPressOrRepeat("ctrl+c"):
+		self.hints = nil
+		return self.draw()
+	case ev.MatchesPressOrRepeat("backspace"):
+		if self.hints.typed == "" {
+			self.hints = nil
+		} else {
+			self.hints.typed = self.hints.typed[:len(self.hints.typed)-1]
+		}
+		return self.draw()
+	case ev.Mods == 0 && len(ev.Key) == 1 && strings.Contains(hint_alphabet, ev.Key):
+		return self.type_hint_char(ev.Key)
+	}
+	return nil
+}
+
+// Draw the labels of the hyperlinks that can still be chosen, over the rows,
+// which are drawn again by the next draw
+func (self *app) paint_hints() {
+	if self.hints == nil {
+		return
+	}
+	for _, h := range self.hints.hints {
+		if strings.HasPrefix(h.label, self.hints.typed) && h.y < len(self.painted) {
+			self.term.draw(h.x, h.y, "\x1b[1;30;43m"+h.label+"\x1b[m")
+			self.painted[h.y] = ""
+		}
+	}
+}
