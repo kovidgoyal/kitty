@@ -110,9 +110,22 @@ func (self *app) draw_later(wait time.Duration) error {
 	return err
 }
 
+// Update the view for changes to the input since it was drawn. Must be done
+// before the view is changed by the user, as when the view follows the input,
+// changes to it scroll the view to the end, if it was there when drawn.
+func (self *app) apply_input_changes() error {
+	if self.input_changed.Swap(false) {
+		return self.view.SourceChanged(self.was_at_end)
+	}
+	return nil
+}
+
 // Do the action of a shortcut
 func (self *app) dispatch_action(name, args string) (err error) {
 	v := self.view
+	if err = self.apply_input_changes(); err != nil {
+		return err
+	}
 	switch name {
 	case "quit":
 		self.lp.Quit(0)
@@ -158,23 +171,24 @@ func (self *app) on_key_event(ev *loop.KeyEvent) error {
 	return nil
 }
 
-// The number of rows to scroll for a wheel event, negative for up. Parts of a
-// row, from touchpads and high resolution wheels, add up over events.
-func (self *app) wheel_rows(ev *loop.MouseEvent) int {
+// The number of rows to scroll for a wheel event, negative for up, 0 if it
+// is not a wheel event. Parts of a row, from touchpads and high resolution
+// wheels, add up over events.
+func (self *app) wheel_rows(ev *loop.MouseEvent, cell_height int) int {
 	lines_per_click := self.conf.Wheel_scroll_multiplier
 	var lines float64
 	switch {
 	case ev.Event_type == loop.MOUSE_WHEEL:
-		sz, err := self.lp.ScreenSize()
-		if err != nil {
-			return 0
-		}
-		_, lines = ev.Wheel.Lines(int(sz.CellHeight), lines_per_click)
+		_, lines = ev.Wheel.Lines(cell_height, lines_per_click)
 	case ev.Event_type == loop.MOUSE_PRESS && ev.Buttons&loop.MOUSE_WHEEL_UP != 0:
 		lines = -lines_per_click
 	case ev.Event_type == loop.MOUSE_PRESS && ev.Buttons&loop.MOUSE_WHEEL_DOWN != 0:
 		lines = lines_per_click
 	default:
+		return 0
+	}
+	if lines == 0 {
+		// scrolling sideways
 		return 0
 	}
 	if (lines < 0) != (self.wheel_pending < 0) {
@@ -189,7 +203,14 @@ func (self *app) wheel_rows(ev *loop.MouseEvent) int {
 
 // Scroll with the wheel
 func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
-	if rows := self.wheel_rows(ev); rows != 0 {
+	sz, err := self.lp.ScreenSize()
+	if err != nil {
+		return err
+	}
+	if rows := self.wheel_rows(ev, int(sz.CellHeight)); rows != 0 {
+		if err := self.apply_input_changes(); err != nil {
+			return err
+		}
 		if err := self.view.ScrollBy(rows); err != nil {
 			return err
 		}
@@ -199,11 +220,7 @@ func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
 }
 
 // The text of the status line, padded to the width of the window
-func (self *app) status_line() (string, error) {
-	pos, err := self.view.Status()
-	if err != nil {
-		return "", err
-	}
+func (self *app) status_line(pos string) string {
 	status := self.name + "  " + pos
 	if e := self.input_error.Load(); e != nil {
 		status += "  " + (*e).Error()
@@ -213,40 +230,32 @@ func (self *app) status_line() (string, error) {
 	if w := uint(wcswidth.Stringwidth(status)); w < self.columns {
 		status += strings.Repeat(" ", int(self.columns-w))
 	}
-	return status, nil
+	return status
 }
 
 // Draw the rows of the view, and the status line below them
 func (self *app) draw() (err error) {
 	v, lp := self.view, self.lp
-	if self.input_changed.Swap(false) {
-		if err = v.SourceChanged(self.was_at_end); err != nil {
-			return err
-		}
+	if err = self.apply_input_changes(); err != nil {
+		return err
 	}
-	rows, err := v.Rows()
+	frame, err := v.Render()
 	if err != nil {
 		return err
 	}
-	status, err := self.status_line()
-	if err != nil {
-		return err
-	}
-	if self.was_at_end, err = v.AtEnd(); err != nil {
-		return err
-	}
+	self.was_at_end = frame.AtEnd
 	self.last_draw = time.Now()
 	lp.StartAtomicUpdate()
 	defer lp.EndAtomicUpdate()
 	// cleared all at once, as erasing a row erases all of a scaled char that
 	// is in it, including its parts in the rows above it
 	lp.ClearScreenButNotGraphics()
-	for y, row := range rows {
+	for y, row := range frame.Rows {
 		lp.MoveCursorTo(1, y+1)
 		// each row ends with the formatting and hyperlink reset
 		lp.QueueWriteString(row)
 	}
 	lp.MoveCursorTo(1, int(v.height)+1)
-	lp.QueueWriteString("\x1b[7m" + status + "\x1b[m")
+	lp.QueueWriteString("\x1b[7m" + self.status_line(frame.Status) + "\x1b[m")
 	return nil
 }

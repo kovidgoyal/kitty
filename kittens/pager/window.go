@@ -13,12 +13,16 @@ var _ = fmt.Print
 
 // The number of lines of the screen the input is laid out on. The rows that
 // scroll off its top are kept in its history, which grows without limit, so the
-// history and the screen together hold all the rows of the window. It has to be
-// taller than the tallest multiline char.
+// history and the screen together hold all the rows of the window, which is
+// kept small by laying it out again from a later checkpoint, see View. It has
+// to be taller than the tallest multiline char.
 const screen_lines = 16
 
-// How much of the input to parse at a time when laying out more of it
+// How much of the input to parse at a time when laying out more of it, at
+// most parse_step bytes and parse_step_lines newlines, so that parsing does
+// not add many more rows than are needed
 const parse_step = 16 * 1024
+const parse_step_lines = 256
 
 // The pager only needs the text, including scaled text, formatting and
 // hyperlinks of its input, so all other escape codes are ignored. As the ones
@@ -68,8 +72,8 @@ func (h *window_handler) SetActiveHyperlink(id []byte, url []byte) {
 // The input laid out in rows for a number of columns, from a checkpoint up to
 // as far as it was needed. Rows are numbered from 0, the first row of the line
 // of the checkpoint. Scaled text in the lines above the checkpoint, which can
-// take up rows below it, is not drawn, so the first rows can be missing some
-// of it, see first_safe_line.
+// take up rows below it, is not drawn, so the rows of the first unsafe_lines
+// lines can be missing some of it.
 type window struct {
 	src        *Source
 	generation uint64
@@ -105,20 +109,14 @@ func new_window(src *Source, generation uint64, idx int, cp checkpoint, columns 
 	return &window{src: src, generation: generation, columns: max(1, columns), checkpoint: idx, first_line: cp.line, h: h, offset: cp.offset}, nil
 }
 
-// The first line whose rows are laid out as they are when parsing the input
-// from its start, see unsafe_lines
-func (self *window) first_safe_line() int {
-	if self.first_line == 0 {
-		return 0
-	}
-	return self.first_line + unsafe_lines
-}
-
 // Parse more of the input, returns false if there is no more of it
 func (self *window) parse_more() bool {
 	data := self.src.DataAt(self.generation, self.offset, parse_step)
 	if len(data) == 0 {
 		return false
+	}
+	if idx := index_of_nth_newline(data, parse_step_lines); idx > -1 {
+		data = data[:idx+1]
 	}
 	self.h.parser.Parse(data)
 	self.offset += int64(len(data))
@@ -135,10 +133,24 @@ func (self *window) parse_to_line(line int) bool {
 	return true
 }
 
-// Parse the input until there are more than rows rows or the input ends
-func (self *window) parse_to_row(rows int) {
-	for self.num_rows() <= rows && self.parse_more() {
+// Parse the input until the row and the one after it are complete, or the
+// input ends. A row is complete once the cursor is far enough below it that
+// drawing text cannot change it, which it can do by drawing over a part of a
+// multiline char that is in the row.
+func (self *window) parse_to_row(row int) {
+	for self.cursor_row() <= row+unsafe_lines && self.parse_more() {
 	}
+}
+
+// Parse all of the input
+func (self *window) parse_to_end() {
+	for self.parse_more() {
+	}
+}
+
+// The row the cursor is in
+func (self *window) cursor_row() int {
+	return int(self.h.screen.ScrollbackCount()) + int(self.h.screen.Cursor.Y)
 }
 
 // The number of the last line that started, which can have no rows yet
@@ -147,9 +159,10 @@ func (self *window) last_line() int { return self.first_line + len(self.h.line_s
 // The number of rows parsed so far
 func (self *window) num_rows() int {
 	s := self.h.screen
-	// the row the cursor is on has text if the cursor is not at its start
+	// the row the cursor is on has text if the cursor is not at its start, or
+	// it was moved back to its start, by a carriage return, for example
 	y := s.Cursor.Y
-	if s.Cursor.X > 0 {
+	if s.Cursor.X > 0 || has_text(s.Line(y).Cells) {
 		y++
 	}
 	// multiline chars take up the rows below the row they are drawn on, which the cursor stays on
@@ -159,6 +172,16 @@ func (self *window) num_rows() int {
 		}
 	}
 	return int(s.ScrollbackCount()) + int(y)
+}
+
+// Whether any of the cells have text
+func has_text(cells []vt.Cell) bool {
+	for i := range cells {
+		if cells[i].HasText() || cells[i].W2.Is_multicell() != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Whether any of the cells are part of a multicell char

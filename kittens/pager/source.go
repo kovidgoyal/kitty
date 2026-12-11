@@ -20,6 +20,10 @@ const chunk_size = 1 << 20
 // The default number of bytes of input between checkpoints, see Source
 const default_checkpoint_interval = 16 * 1024
 
+// The default number of newlines between checkpoints, see Source, so that
+// the input between checkpoints has few rows even when its lines are short
+const default_checkpoint_lines = 256
+
 // The state needed to parse the input starting at a checkpoint as if it had
 // been parsed from the start. A checkpoint is at the start of a line, just
 // after a newline that the parser saw in ground state, so the parser state is
@@ -62,10 +66,27 @@ func (h *scan_handler) Draw(text []rune) {
 	}
 	if n := count_newlines(text); n > 0 {
 		h.line_breaks += n
-		h.text_after_break = text[len(text)-1] != '\n'
-	} else {
-		h.text_after_break = true
+		h.text_after_break = false
+		// only the text after the last newline is in the last line
+		i := len(text) - 1
+		for text[i] != '\n' {
+			i--
+		}
+		text = text[i+1:]
 	}
+	h.text_after_break = h.text_after_break || moves_cursor(text)
+}
+
+// Whether drawing the text, which has no newlines, moves the cursor away from
+// the start of the line, so that the line has a row. Text with only controls
+// such as CR does not.
+func moves_cursor(text []rune) bool {
+	for _, ch := range text {
+		if ch >= ' ' && ch != 0x7f || ch == '\t' {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *scan_handler) SelectGraphicRendition(params []int32, is_group bool) {
@@ -86,7 +107,7 @@ func count_newlines(text []rune) (ans int) {
 }
 
 // The input, which can grow while it is shown, and checkpoints in it every
-// checkpoint_interval bytes or so, from which it can be parsed to lay out the
+// checkpoint_interval bytes or checkpoint_lines newlines or so, from which it can be parsed to lay out the
 // lines after them without parsing it all, see window. The data is parsed once
 // as it is added, only to find the checkpoints, which is much faster than
 // laying it out. All the methods are safe to call from different goroutines.
@@ -97,16 +118,19 @@ type Source struct {
 	// Sorted by offset, the first one is at the start of the input
 	checkpoints         []checkpoint
 	checkpoint_interval int64
+	checkpoint_lines    int
 	// The offset from which a newline in ground state is a new checkpoint
 	next_checkpoint int64
-	scanner         *scan_handler
+	// The number of newlines after the last checkpoint, before next_checkpoint
+	newlines_since_checkpoint int
+	scanner                   *scan_handler
 	// Changes when the input starts again, see Clear()
 	generation uint64
 }
 
 // An empty source
 func NewSource() *Source {
-	ans := &Source{checkpoint_interval: default_checkpoint_interval}
+	ans := &Source{checkpoint_interval: default_checkpoint_interval, checkpoint_lines: default_checkpoint_lines}
 	ans.reset()
 	return ans
 }
@@ -114,7 +138,7 @@ func NewSource() *Source {
 func (self *Source) reset() {
 	self.chunks, self.size = nil, 0
 	self.checkpoints = []checkpoint{{}}
-	self.next_checkpoint = self.checkpoint_interval
+	self.next_checkpoint, self.newlines_since_checkpoint = self.checkpoint_interval, 0
 	self.scanner = &scan_handler{}
 	self.scanner.parser = vt.NewParser(self.scanner)
 	self.generation++
@@ -151,6 +175,12 @@ func (self *Source) scan(data []byte, offset int64) {
 	for len(data) > 0 {
 		if offset < self.next_checkpoint {
 			n := int(min(int64(len(data)), self.next_checkpoint-offset))
+			if idx := index_of_nth_newline(data[:n], self.checkpoint_lines-self.newlines_since_checkpoint); idx > -1 {
+				// the checkpoint is due at this newline, as there were enough of them
+				n, self.next_checkpoint = idx, offset+int64(idx)
+			} else {
+				self.newlines_since_checkpoint += bytes.Count(data[:n], []byte{'\n'})
+			}
 			h.parser.Parse(data[:n])
 			data, offset = data[n:], offset+int64(n)
 			continue
@@ -168,9 +198,22 @@ func (self *Source) scan(data []byte, offset int64) {
 			self.checkpoints = append(self.checkpoints, checkpoint{
 				offset: offset, line: h.line_breaks, style: h.style,
 				hyperlink_id: h.hyperlink_id, hyperlink_url: h.hyperlink_url})
-			self.next_checkpoint = offset + self.checkpoint_interval
+			self.next_checkpoint, self.newlines_since_checkpoint = offset+self.checkpoint_interval, 0
 		}
 	}
+}
+
+// The index of the nth newline in data, counting from 1, -1 if there are fewer
+func index_of_nth_newline(data []byte, n int) int {
+	pos := 0
+	for ; n > 0; n-- {
+		idx := bytes.IndexByte(data[pos:], '\n')
+		if idx < 0 {
+			return -1
+		}
+		pos += idx + 1
+	}
+	return pos - 1
 }
 
 // The state of the source: its generation, see Clear(), its size and number of lines
@@ -211,5 +254,9 @@ func (self *Source) DataAt(generation uint64, offset int64, limit int) []byte {
 	}
 	c := self.chunks[offset/chunk_size]
 	start := int(offset % chunk_size)
-	return c[start:min(len(c), start+limit)]
+	end := len(c)
+	if limit < end-start {
+		end = start + max(0, limit)
+	}
+	return c[start:end]
 }

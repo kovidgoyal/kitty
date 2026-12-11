@@ -43,11 +43,11 @@ func new_test_view(t *testing.T, s *Source, follow bool, columns, height uint) *
 
 func check_rows(t *testing.T, v *View, expected []string, msg string, args ...any) {
 	t.Helper()
-	rows, err := v.Rows()
+	frame, err := v.Render()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := cmp.Diff(expected, rows); diff != "" {
+	if diff := cmp.Diff(expected, frame.Rows); diff != "" {
 		t.Fatalf("rows after %s:\n%s", fmt.Sprintf(msg, args...), diff)
 	}
 }
@@ -92,12 +92,12 @@ func TestViewScrolling(t *testing.T) {
 		}
 		top = max(0, min(top, last_top))
 		check_rows(t, v, ref_window.rows(top, top+height), "step %d: %s to %d", i, op, top)
-		at_end, err := v.AtEnd()
+		frame, err := v.Render()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if at_end != (top == last_top) {
-			t.Fatalf("step %d: at end is %v at %d", i, at_end, top)
+		if frame.AtEnd != (top == last_top) {
+			t.Fatalf("step %d: at end is %v at %d", i, frame.AtEnd, top)
 		}
 		// only the part around the view is laid out
 		if above := top - ref_window.line_start(v.win.first_line); above > 60 {
@@ -147,12 +147,9 @@ func TestViewGrowingInput(t *testing.T) {
 		if err := v.ScrollToEnd(); err != nil {
 			t.Fatal(err)
 		}
-		before, err := v.Rows()
-		if err != nil {
-			t.Fatal(err)
-		}
+		before := render(t, v).Rows
 		s.Feed([]byte(data[half:]))
-		if err = v.SourceChanged(true); err != nil {
+		if err := v.SourceChanged(true); err != nil {
 			t.Fatal(err)
 		}
 		expected := before
@@ -174,11 +171,109 @@ func TestViewGrowingInput(t *testing.T) {
 	if err := v.SourceChanged(false); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := v.Rows(); err != nil || !cmp.Equal(plain(rows), []string{"x", "y"}) {
-		t.Fatalf("rows after the input started again: %#v %v", rows, err)
+	if rows := render(t, v).Rows; !cmp.Equal(plain(rows), []string{"x", "y"}) {
+		t.Fatalf("rows after the input started again: %#v", rows)
 	}
 	// and empty input has no rows
-	if rows, err := new_test_view(t, NewSource(), false, 15, 6).Rows(); err != nil || len(rows) != 0 {
-		t.Fatalf("rows of empty input: %#v %v", rows, err)
+	if f := render(t, new_test_view(t, NewSource(), false, 15, 6)); len(f.Rows) != 0 || f.Status != "(empty)" {
+		t.Fatalf("empty input: %#v", f)
+	}
+
+	// a view that follows stays at the end when the window gets smaller
+	s = new_source(r, 64, data)
+	v = new_test_view(t, s, true, 20, 30)
+	if err := v.ScrollToEnd(); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.SetSize(17, 20); err != nil {
+		t.Fatal(err)
+	}
+	at_end := render(t, v).AtEnd
+	if !at_end {
+		t.Fatal("a view that follows is not at the end after the window got smaller")
+	}
+	s.Feed([]byte("new\n"))
+	if err := v.SourceChanged(at_end); err != nil {
+		t.Fatal(err)
+	}
+	if rows := render(t, v).Rows; plain(rows)[len(rows)-1] != "new" {
+		t.Fatalf("the last row after the window got smaller and the input grew: %#v", rows[len(rows)-1])
+	}
+}
+
+func render(t *testing.T, v *View) Frame {
+	t.Helper()
+	ans, err := v.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ans
+}
+
+func TestViewEdgeCases(t *testing.T) {
+	// the last line is shown even if the cursor was moved back to its start
+	for _, tc := range []struct {
+		data      string
+		expected  []string
+		num_lines int
+	}{
+		{"a\nb\r", []string{"a", "b"}, 2},
+		{"abc\r", []string{"abc"}, 1},
+		{"a\nbc\b\b", []string{"a", "bc"}, 2},
+		{"a\n\r", []string{"a"}, 1},
+		{"a\n\t", []string{"a", "\t"}, 2},
+	} {
+		s := NewSource()
+		s.Feed([]byte(tc.data))
+		if _, _, n := s.State(); n != tc.num_lines {
+			t.Fatalf("%#v has %d lines not %d", tc.data, n, tc.num_lines)
+		}
+		if rows := plain(render(t, new_test_view(t, s, false, 10, 5)).Rows); !cmp.Equal(rows, tc.expected) {
+			t.Fatalf("rows of %#v: %#v", tc.data, rows)
+		}
+	}
+
+	// a view with no height shows where it is
+	s := NewSource()
+	s.Feed([]byte("a\nb\nc\n"))
+	if f := render(t, new_test_view(t, s, false, 10, 0)); len(f.Rows) != 0 || f.Status != "33%" {
+		t.Fatalf("a view with no height: %#v", f)
+	}
+
+	// rows are complete when they are shown, even if the text in them is
+	// parsed later, with scaled text at the end of what is parsed
+	var b strings.Builder
+	// the first line is short, as the view lays out all of its first line
+	b.WriteString("a\n")
+	b.WriteString(strings.Repeat("x", parse_step-14))
+	b.WriteString("A\x1b]66;s=2;S\x07")
+	if b.Len() != parse_step {
+		t.Fatalf("the scaled text ends at %d not %d", b.Len(), parse_step)
+	}
+	b.WriteString("TAIL\n\n")
+	b.WriteString(strings.Repeat("y\n", 20))
+	s = NewSource()
+	s.Feed([]byte(b.String()))
+	// the row with the scaled text is the last one shown
+	height := uint(1 + (parse_step-14)/20 + 1)
+	v := new_test_view(t, s, false, 20, height)
+	ref := full_layout(t, s, 20)
+	check_rows(t, v, ref.rows(0, int(height)), "showing scaled text at the end of what is parsed")
+
+	// many short lines have checkpoints often enough that the window is small
+	s = NewSource()
+	s.Feed([]byte(strings.Repeat("\n", 100000)))
+	if n := len(s.checkpoints); n < 100000/default_checkpoint_lines {
+		t.Fatalf("only %d checkpoints for 100000 lines", n)
+	}
+	v = new_test_view(t, s, false, 300, 30)
+	v.max_checkpoint_lag = default_max_checkpoint_lag
+	for _, n := range []int{50000, 3000, -20000} {
+		if err := v.ScrollBy(n); err != nil {
+			t.Fatal(err)
+		}
+		if rows := v.win.num_rows(); rows > (default_max_checkpoint_lag+2)*default_checkpoint_lines+100 {
+			t.Fatalf("the window has %d rows", rows)
+		}
 	}
 }

@@ -49,7 +49,7 @@ func full_layout(t *testing.T, s *Source, columns uint) *window {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.parse_to_row(math.MaxInt)
+	w.parse_to_end()
 	return w
 }
 
@@ -121,7 +121,7 @@ func TestSourceCheckpoints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		w.parse_to_row(math.MaxInt)
+		w.parse_to_end()
 		expected := ref.rows(ref.line_start(cp.line), math.MaxInt)
 		if diff := cmp.Diff(expected, w.rows(0, math.MaxInt)); diff != "" {
 			t.Fatalf("rows from checkpoint %d at line %d:\n%s", i, cp.line, diff)
@@ -143,5 +143,11 @@ func TestSourceClear(t *testing.T) {
 	}
 	if source_data(s) != "x\n" {
 		t.Fatalf("data after clearing: %#v", source_data(s))
+	}
+	if d := s.DataAt(s.generation, 1, math.MaxInt); string(d) != "\n" {
+		t.Fatalf("data at 1: %#v", d)
+	}
+	if d := s.DataAt(s.generation, 0, 1); string(d) != "x" {
+		t.Fatalf("data at 0: %#v", d)
 	}
 }

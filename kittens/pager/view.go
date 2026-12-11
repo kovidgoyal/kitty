@@ -4,7 +4,6 @@ package pager
 
 import (
 	"fmt"
-	"math"
 )
 
 var _ = fmt.Print
@@ -137,7 +136,7 @@ func (self *View) clamp() error {
 }
 
 // Whether the last row of the input is shown
-func (self *View) AtEnd() (bool, error) {
+func (self *View) at_end() (bool, error) {
 	w, top, err := self.parse_shown()
 	if err != nil {
 		return false, err
@@ -145,8 +144,16 @@ func (self *View) AtEnd() (bool, error) {
 	return w.num_rows() <= top+int(self.height), nil
 }
 
-// Change the size of the window of the terminal, keeping the first row shown
+// Change the size of the window of the terminal, keeping the first row
+// shown, or the last one if the view is at the end and follows the input
 func (self *View) SetSize(columns, height uint) error {
+	stay_at_end := false
+	if self.follow && self.height > 0 {
+		var err error
+		if stay_at_end, err = self.at_end(); err != nil {
+			return err
+		}
+	}
 	columns = max(1, columns)
 	if columns != self.columns {
 		// keep showing the cells of the line that were shown, as far as possible
@@ -160,6 +167,9 @@ func (self *View) SetSize(columns, height uint) error {
 	}
 	if n := w.rows_of_line(self.line); self.skip >= n {
 		self.skip = max(0, n-1)
+	}
+	if stay_at_end {
+		return self.ScrollToEnd()
 	}
 	return self.clamp()
 }
@@ -202,7 +212,7 @@ func (self *View) ScrollToEnd() error {
 	if err != nil {
 		return err
 	}
-	w.parse_to_row(math.MaxInt)
+	w.parse_to_end()
 	self.line, self.skip = w.line_of_row(w.num_rows())
 	return self.clamp()
 }
@@ -220,30 +230,34 @@ func (self *View) SourceChanged(was_at_end bool) error {
 	return self.clamp()
 }
 
-// The rows to show, each is text with the escape codes for its formatting and
-// hyperlinks. Fewer rows than the height are returned at the end of the input.
-func (self *View) Rows() ([]string, error) {
-	w, top, err := self.parse_shown()
-	if err != nil {
-		return nil, err
-	}
-	return w.rows(top, top+int(self.height)), nil
+// What to show of the input in the window of the terminal
+type Frame struct {
+	// The rows, each is text with the escape codes for its formatting and
+	// hyperlinks. Fewer rows than the height at the end of the input.
+	Rows []string
+	// A description of where the view is in the input, for the status line
+	Status string
+	// Whether the last row of the input is shown
+	AtEnd bool
 }
 
-// A description of where the view is in the input, for the status line
-func (self *View) Status() (string, error) {
-	_, size, num_lines := self.src.State()
-	if size == 0 {
-		return "(empty)", nil
-	}
+// What to show of the input
+func (self *View) Render() (ans Frame, err error) {
 	w, top, err := self.parse_shown()
 	if err != nil {
-		return "", err
+		return ans, err
 	}
-	n := w.num_rows()
-	if n <= top+int(self.height) {
-		return "(END)", nil
+	bottom := top + int(self.height)
+	ans.Rows, ans.AtEnd = w.rows(top, bottom), w.num_rows() <= bottom
+	_, size, num_lines := self.src.State()
+	switch {
+	case size == 0:
+		ans.Status = "(empty)"
+	case ans.AtEnd:
+		ans.Status = "(END)"
+	default:
+		last, _ := w.line_of_row(max(top, bottom-1))
+		ans.Status = fmt.Sprintf("%d%%", 100*(last+1)/max(1, num_lines, last+1))
 	}
-	last, _ := w.line_of_row(top + int(self.height) - 1)
-	return fmt.Sprintf("%d%%", 100*(last+1)/max(1, num_lines, last+1)), nil
+	return ans, nil
 }
