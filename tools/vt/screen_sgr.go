@@ -33,6 +33,9 @@ func parse_sgr_color(params []int32, i int) (CellColor, int, bool) {
 	return 0, i, false
 }
 
+// Apply the params of a SGR code to the style, as the Screen does to the style of its cursor
+func (st *CellStyle) ApplySGR(params []int32, is_group bool) { st.apply_sgr(params, is_group) }
+
 // Apply SGR params to a style
 func (st *CellStyle) apply_sgr(params []int32, is_group bool) {
 	set_color := func(dest *CellColor, i int) int {

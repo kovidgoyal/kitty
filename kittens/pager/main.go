@@ -64,20 +64,14 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	if err != nil {
 		return 1, err
 	}
-	// laid out for the width of the window once it is known, before the input is read
-	store, err := NewStore(80)
-	if err != nil {
-		return 1, err
-	}
-	app := new_app(lp, conf, store, name, opts.Follow)
+	src := NewSource()
+	app := new_app(lp, conf, src, name, opts.Follow)
 	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents()
 	lp.OnInitialize = func() (string, error) {
 		lp.SetCursorVisible(false)
 		lp.AllowLineWrapping(false)
 		lp.SetWindowTitle(name)
-		if err := app.start_reading(input_file, opts.Follow); err != nil {
-			return "", err
-		}
+		app.start_reading(input_file, opts.Follow)
 		return "", app.on_resize(loop.ScreenSize{}, loop.ScreenSize{})
 	}
 	lp.OnFinalize = func() string {

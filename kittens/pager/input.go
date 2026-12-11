@@ -18,7 +18,7 @@ const read_size = 1 << 16
 
 // How often to look for more data in a file that is followed, and the longest
 // wait for a file that is not ready to be read
-const poll_interval = 250 * time.Millisecond
+var poll_interval = 250 * time.Millisecond
 
 // Wait until f can be read, or for poll_interval. The wait is only so that
 // the CPU is not used while there is no data, so errors are not returned, but
@@ -53,11 +53,11 @@ func was_truncated(f *os.File) (bool, error) {
 	return st.Size() < pos, nil
 }
 
-// Read the data of f into the store, calling grew after the store changed.
+// Read the data of f into the source, calling grew after the source changed.
 // Stops at the end of f, unless follow is set and f is a regular file, which is
 // then read forever, starting again from its beginning if it is truncated.
 // Closes f.
-func read_input(f *os.File, store *Store, follow bool, grew func()) (err error) {
+func read_input(f *os.File, src *Source, follow bool, grew func()) (err error) {
 	defer func() {
 		if cerr := f.Close(); cerr != nil && err == nil {
 			err = cerr
@@ -75,7 +75,7 @@ func read_input(f *os.File, store *Store, follow bool, grew func()) (err error) 
 	for {
 		n, rerr := f.Read(buf)
 		if n > 0 {
-			store.Feed(buf[:n])
+			src.Feed(buf[:n])
 			grew()
 		}
 		switch {
@@ -94,9 +94,7 @@ func read_input(f *os.File, store *Store, follow bool, grew func()) (err error) 
 				if _, err = f.Seek(0, io.SeekStart); err != nil {
 					return err
 				}
-				if err = store.Clear(); err != nil {
-					return err
-				}
+				src.Clear()
 				grew()
 				continue
 			}

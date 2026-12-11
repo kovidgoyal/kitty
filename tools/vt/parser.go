@@ -167,6 +167,11 @@ func NewParser(h Handler) *Parser {
 	return &Parser{h: h}
 }
 
+// Whether the parser is outside of any escape code, so that the next byte
+// starts text or a new escape code. A parser that is in ground state before a
+// newline behaves after it like a new parser would.
+func (self *Parser) InGroundState() bool { return self.state == state_normal }
+
 func (self *Parser) errorf(format string, args ...any) {
 	self.h.Error(fmt.Sprintf(format, args...))
 }

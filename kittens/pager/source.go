@@ -1,0 +1,215 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package pager
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/kovidgoyal/kitty/tools/vt"
+)
+
+var _ = fmt.Print
+
+// The input is kept in chunks of this size, which are never reallocated, so
+// that slices of them stay valid while more data is added
+const chunk_size = 1 << 20
+
+// The default number of bytes of input between checkpoints, see Source
+const default_checkpoint_interval = 16 * 1024
+
+// The state needed to parse the input starting at a checkpoint as if it had
+// been parsed from the start. A checkpoint is at the start of a line, just
+// after a newline that the parser saw in ground state, so the parser state is
+// that of a new parser, and only the formatting and hyperlink, which carry on
+// across lines, need to be kept.
+type checkpoint struct {
+	// The offset of the start of the line in the input
+	offset int64
+	// The number of the line, counting from 0
+	line  int
+	style vt.CellStyle
+	// The active hyperlink, if url is not empty
+	hyperlink_id, hyperlink_url string
+}
+
+// Whether the text is the start of a hard line break, a newline the parser saw
+// in ground state. Newlines in escape codes, for example, a CSI code, can be
+// drawn too, but do not start a new line, so that the input can only be split
+// into lines where parsing it again from the start of a line gives the same
+// result.
+func is_hard_line_break(p *vt.Parser) bool { return p.InGroundState() }
+
+// The handler for the parser that scans the input for checkpoints. It keeps
+// only the state needed for them, the formatting and hyperlink, and counts lines.
+type scan_handler struct {
+	vt.NoopHandler
+	parser *vt.Parser
+	style  vt.CellStyle
+	// The active hyperlink, if url is not empty
+	hyperlink_id, hyperlink_url string
+	// The number of hard line breaks
+	line_breaks int
+	// Whether there is text after the last hard line break
+	text_after_break bool
+}
+
+func (h *scan_handler) Draw(text []rune) {
+	if len(text) == 0 || !is_hard_line_break(h.parser) {
+		return
+	}
+	if n := count_newlines(text); n > 0 {
+		h.line_breaks += n
+		h.text_after_break = text[len(text)-1] != '\n'
+	} else {
+		h.text_after_break = true
+	}
+}
+
+func (h *scan_handler) SelectGraphicRendition(params []int32, is_group bool) {
+	h.style.ApplySGR(params, is_group)
+}
+
+func (h *scan_handler) SetActiveHyperlink(id []byte, url []byte) {
+	h.hyperlink_id, h.hyperlink_url = string(id), string(url)
+}
+
+func count_newlines(text []rune) (ans int) {
+	for _, ch := range text {
+		if ch == '\n' {
+			ans++
+		}
+	}
+	return
+}
+
+// The input, which can grow while it is shown, and checkpoints in it every
+// checkpoint_interval bytes or so, from which it can be parsed to lay out the
+// lines after them without parsing it all, see window. The data is parsed once
+// as it is added, only to find the checkpoints, which is much faster than
+// laying it out. All the methods are safe to call from different goroutines.
+type Source struct {
+	lock   sync.Mutex
+	chunks [][]byte
+	size   int64
+	// Sorted by offset, the first one is at the start of the input
+	checkpoints         []checkpoint
+	checkpoint_interval int64
+	// The offset from which a newline in ground state is a new checkpoint
+	next_checkpoint int64
+	scanner         *scan_handler
+	// Changes when the input starts again, see Clear()
+	generation uint64
+}
+
+// An empty source
+func NewSource() *Source {
+	ans := &Source{checkpoint_interval: default_checkpoint_interval}
+	ans.reset()
+	return ans
+}
+
+func (self *Source) reset() {
+	self.chunks, self.size = nil, 0
+	self.checkpoints = []checkpoint{{}}
+	self.next_checkpoint = self.checkpoint_interval
+	self.scanner = &scan_handler{}
+	self.scanner.parser = vt.NewParser(self.scanner)
+	self.generation++
+}
+
+// Remove all the data, for input that starts again, such as a file that was truncated
+func (self *Source) Clear() {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.reset()
+}
+
+// Add more data, which continues the data added before
+func (self *Source) Feed(data []byte) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	start := self.size
+	for rest := data; len(rest) > 0; {
+		if len(self.chunks) == 0 || len(self.chunks[len(self.chunks)-1]) == chunk_size {
+			self.chunks = append(self.chunks, make([]byte, 0, chunk_size))
+		}
+		c := &self.chunks[len(self.chunks)-1]
+		n := min(len(rest), chunk_size-len(*c))
+		*c = append(*c, rest[:n]...)
+		rest = rest[n:]
+	}
+	self.size += int64(len(data))
+	self.scan(data, start)
+}
+
+// Parse data, which starts at offset in the input, adding checkpoints
+func (self *Source) scan(data []byte, offset int64) {
+	h := self.scanner
+	for len(data) > 0 {
+		if offset < self.next_checkpoint {
+			n := int(min(int64(len(data)), self.next_checkpoint-offset))
+			h.parser.Parse(data[:n])
+			data, offset = data[n:], offset+int64(n)
+			continue
+		}
+		idx := bytes.IndexByte(data, '\n')
+		if idx < 0 {
+			h.parser.Parse(data)
+			return
+		}
+		h.parser.Parse(data[:idx])
+		is_break := is_hard_line_break(h.parser)
+		h.parser.Parse(data[idx : idx+1])
+		data, offset = data[idx+1:], offset+int64(idx+1)
+		if is_break {
+			self.checkpoints = append(self.checkpoints, checkpoint{
+				offset: offset, line: h.line_breaks, style: h.style,
+				hyperlink_id: h.hyperlink_id, hyperlink_url: h.hyperlink_url})
+			self.next_checkpoint = offset + self.checkpoint_interval
+		}
+	}
+}
+
+// The state of the source: its generation, see Clear(), its size and number of lines
+func (self *Source) State() (generation uint64, size int64, num_lines int) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	num_lines = self.scanner.line_breaks
+	if self.scanner.text_after_break {
+		num_lines++
+	}
+	return self.generation, self.size, num_lines
+}
+
+// The index of the last checkpoint at or before the line, and the checkpoint.
+// ok is false if the source is no longer of the generation.
+func (self *Source) CheckpointForLine(generation uint64, line int) (idx int, cp checkpoint, ok bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if generation != self.generation {
+		return 0, checkpoint{}, false
+	}
+	idx, found := slices.BinarySearchFunc(self.checkpoints, line, func(c checkpoint, line int) int { return c.line - line })
+	if !found {
+		// the first checkpoint is at line 0, so idx > 0 for line > 0
+		idx = max(0, idx-1)
+	}
+	return idx, self.checkpoints[idx], true
+}
+
+// The data at offset, at most limit bytes of it, which can be fewer if they
+// are in more than one chunk. The data stays valid and does not change. Returns
+// nil at the end of the data or if the source is no longer of the generation.
+func (self *Source) DataAt(generation uint64, offset int64, limit int) []byte {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if generation != self.generation || offset < 0 || offset >= self.size {
+		return nil
+	}
+	c := self.chunks[offset/chunk_size]
+	start := int(offset % chunk_size)
+	return c[start:min(len(c), start+limit)]
+}
