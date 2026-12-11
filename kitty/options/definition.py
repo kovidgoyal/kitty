@@ -2191,6 +2191,22 @@ you can map the :ac:`close_window_with_confirmation` action.
 )
 
 opt(
+    'confirm_quit_on_logout',
+    'yes',
+    option_type='to_bool',
+    ctype='bool',
+    long_text="""
+When disabled, kitty quits without asking for confirmation when you log out, restart
+or shut down the computer, so that it does not hold up the logout. Quitting kitty
+in any other way still asks for confirmation as specified by :opt:`confirm_os_window_close`.
+Note that programs running in kitty windows are terminated without warning, use
+:opt:`restore_session_after_logout` to have kitty restore its windows and scrollback
+the next time it starts. Only has an effect on macOS, as on other platforms kitty
+cannot hold up the logout, it is simply terminated when the desktop session ends.
+""",
+)
+
+opt(
     'window_drag_tolerance',
     '2',
     option_type='float',

@@ -1463,6 +1463,11 @@ application_close_requested_callback(int flags) {
             global_state.has_pending_closes = true;
             global_state.quit_request = CONFIRMABLE_CLOSE_REQUESTED;
             request_tick_callback();
+        } else if (global_state.quit_request == CLOSE_BEING_CONFIRMED && (flags & GLFW_APPLICATION_CLOSE_LOGOUT) && !OPT(confirm_quit_on_logout)) {
+            // Have the quit confirmation that is being shown skipped, so that it does not hold up the logout
+            global_state.has_pending_closes = true;
+            global_state.quit_request = CONFIRMABLE_CLOSE_REQUESTED;
+            request_tick_callback();
         }
     }
 }

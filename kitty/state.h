@@ -134,6 +134,7 @@ typedef struct Options {
     int tab_title_max_length;
     DisableLigature disable_ligatures;
     bool force_ltr;
+    bool confirm_quit_on_logout;
     bool resize_in_steps;
     bool close_on_child_death;
     // remap_modifier: modifier_remap[i] is the mask that the modifier at bit i

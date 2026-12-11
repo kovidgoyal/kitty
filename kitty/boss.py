@@ -2766,6 +2766,10 @@ class Boss:
         x = get_options().confirm_os_window_close[0]
         num = num_active_windows if x < 0 else len(windows)
         needs_confirmation = x != 0 and num >= abs(x)
+        if needs_confirmation and current_application_quit_cause() == QUIT_CAUSE_LOGOUT and not get_options().confirm_quit_on_logout:
+            # This also overrides a confirmation that is already being shown, so that it does not hold up the logout
+            needs_confirmation = False
+            self.quit_confirmation_window_id = 0
         if not needs_confirmation:
             if not self._call_on_quit_watchers({'confirmed': True}):
                 set_application_quit_request(NO_CLOSE_REQUESTED)
@@ -2802,6 +2806,9 @@ class Boss:
         set_application_quit_request(CLOSE_BEING_CONFIRMED, cause)
 
     def handle_quit_confirmation(self, confirmed: bool) -> None:
+        if self.is_quitting:
+            # The quit happened without waiting for this confirmation, for example, because of a logout
+            return
         self.quit_confirmation_window_id = 0
         if confirmed:
             if not self._call_on_quit_watchers({'confirmed': True}):

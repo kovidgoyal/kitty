@@ -339,6 +339,7 @@ option_names = (
     'color255',
     'command_on_bell',
     'confirm_os_window_close',
+    'confirm_quit_on_logout',
     'copy_on_select',
     'cursor',
     'cursor_beam_thickness',
@@ -570,6 +571,7 @@ class Options:
     collapse_window_margins: bool = False
     command_on_bell: list[str] = ['none']
     confirm_os_window_close: tuple[int, bool] = (-1, False)
+    confirm_quit_on_logout: bool = True
     copy_on_select: str = ''
     cursor: kitty.fast_data_types.Color | None = Color(204, 204, 204)
     cursor_beam_thickness: float = 1.5

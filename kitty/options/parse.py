@@ -924,6 +924,9 @@ class Parser:
     def confirm_os_window_close(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['confirm_os_window_close'] = confirm_close(val)
 
+    def confirm_quit_on_logout(self, val: str, ans: dict[str, typing.Any]) -> None:
+        ans['confirm_quit_on_logout'] = to_bool(val)
+
     def copy_on_select(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['copy_on_select'] = copy_on_select(val)
 

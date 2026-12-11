@@ -1796,6 +1796,76 @@ class TestWindowHelpers(BaseTest):
         self.ae(ev(f.QUIT_CAUSE_SIGNAL)['cause'], 'logout')
         self.ae(ev(f.QUIT_CAUSE_FATAL_ERROR)['cause'], 'fatal_error')
 
+    def test_quit_confirmation_on_logout(self):
+        from kitty import fast_data_types as f
+        from kitty.boss import Boss
+
+        class FakeBoss:
+            quit = Boss.quit
+            handle_quit_confirmation = Boss.handle_quit_confirmation
+            is_quitting = Boss.is_quitting
+
+            def __init__(self):
+                self.os_window_map = {1: [['w1', 'w2']]}
+                self.active_window = None
+                self.quit_confirmation_window_id = 0
+                self.quit_confirmed = False
+                self.confirmations = 0
+
+            def close_windows_with_confirmation_msg(self, windows, active_window):
+                return '', len(windows)
+
+            def _call_on_quit_watchers(self, data):
+                return True
+
+            def save_session_if_logging_out(self):
+                pass
+
+            def modal_popup_in(self, tm):
+                return None
+
+            def confirm(self, *a, **kw):
+                self.confirmations += 1
+                return SimpleNamespace(id=7)
+
+        state = {'request': f.NO_CLOSE_REQUESTED, 'cause': f.QUIT_CAUSE_NONE}
+
+        def set_request(request, cause=-1):
+            state['request'] = request
+            if request == f.NO_CLOSE_REQUESTED:
+                state['cause'] = f.QUIT_CAUSE_NONE
+            elif cause >= 0:
+                state['cause'] = cause
+
+        # quit() is called while the request is CONFIRMABLE_CLOSE_REQUESTED, which, like
+        # NO_CLOSE_REQUESTED, is not a confirmation being shown
+        def run(cause, confirm_quit_on_logout):
+            boss = FakeBoss()
+            state.update(request=f.NO_CLOSE_REQUESTED, cause=cause)
+            opts = SimpleNamespace(confirm_os_window_close=(1, False), confirm_quit_on_logout=confirm_quit_on_logout)
+            with (
+                patch('kitty.boss.get_options', lambda: opts),
+                patch('kitty.boss.set_application_quit_request', set_request),
+                patch('kitty.boss.current_application_quit_request', lambda: state['request']),
+                patch('kitty.boss.current_application_quit_cause', lambda: state['cause']),
+            ):
+                boss.quit()
+                if boss.quit_confirmation_window_id and not confirm_quit_on_logout:
+                    # a logout arrives while the confirmation is being shown, application_close_requested_callback() re-requests the quit
+                    state.update(request=f.NO_CLOSE_REQUESTED, cause=f.QUIT_CAUSE_LOGOUT)
+                    boss.quit()
+                    # the confirmation window is closed by the quit, which must not cancel it
+                    boss.handle_quit_confirmation(False)
+            return boss, state['request']
+
+        boss, request = run(f.QUIT_CAUSE_LOGOUT, False)
+        self.ae((boss.confirmations, request), (0, f.IMPERATIVE_CLOSE_REQUESTED))
+        boss, request = run(f.QUIT_CAUSE_LOGOUT, True)
+        self.ae((boss.confirmations, request), (1, f.CLOSE_BEING_CONFIRMED))
+        boss, request = run(f.QUIT_CAUSE_OS_REQUEST, False)
+        self.ae((boss.confirmations, request), (1, f.IMPERATIVE_CLOSE_REQUESTED))
+        self.ae(state['cause'], f.QUIT_CAUSE_LOGOUT)
+
     def test_deferred_watcher_calls(self):
         timers = []
         next_timer_id = [0]

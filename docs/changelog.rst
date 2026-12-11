@@ -500,6 +500,10 @@ Detailed list of changes
   directory, and on DragonFly BSD to read and remove files outside of it with
   a name containing :file:`..`
 
+- macOS: A new option :opt:`confirm_quit_on_logout` to have kitty quit without
+  asking for confirmation when logging out, restarting or shutting down
+  (:iss:`11076`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
