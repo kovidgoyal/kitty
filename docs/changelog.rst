@@ -969,6 +969,10 @@ Detailed list of changes
   interrupting a command run at shell startup, for example via a session file
   (:iss:`10748`, :iss:`10768`)
 
+- :doc:`diff kitten </kittens/diff>`: Fix mouse selections that pass the middle
+  of only a single cell selecting nothing and selections started beyond the end
+  of a line not including its last character
+
 
 0.49.2 [2026-10-01]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
