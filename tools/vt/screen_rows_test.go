@@ -4,6 +4,8 @@ package vt
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -63,6 +65,76 @@ func TestRectAsANSI(t *testing.T) {
 	} {
 		if diff := cmp.Diff(tc.expected, s.RectAsANSI(tc.min_y, tc.y_limit, uint(tc.x_start), uint(tc.x_limit))); diff != "" {
 			t.Fatalf("rect %v:\n%s", tc, diff)
+		}
+	}
+}
+
+func TestPaddedRowsAsANSI(t *testing.T) {
+	src, err := NewScreen(16, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.SetMode(LNM, false)
+	// wide, scaled, wrapped, tabs, formatting, hyperlinks and emoji
+	NewParser(src).Parse([]byte("a中b\x1b]66;s=2;XY\x07c\x1b[44m bg \x1b[m\n\n0123456789abcdefWRAP\n\x1b[31ma\tb\x1b[m\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\\n❤️\x1b]66;s=3;Z\x07end\n\n\nlast"))
+	// rows outside of the screen and its scrollback are blank
+	if got := src.PaddedRowsAsANSI(-20, -19, 2, 6); !slices.Equal(got, []string{"    "}) {
+		t.Fatalf("a row above the scrollback is %#v", got)
+	}
+	if got := src.PaddedRowsAsANSI(8, 11, 2, 6); !slices.Equal(got, []string{"st  ", "    ", "    "}) {
+		t.Fatalf("the rows at the end of the screen are %#v", got)
+	}
+	for _, cols := range [][2]uint{{0, 16}, {2, 9}, {5, 7}, {1, 16}} {
+		width := cols[1] - cols[0]
+		// the rows written from the top, as when all rows are drawn, on a
+		// blank screen, or one with other text
+		// skip_row, if not negative, is not written
+		paint := func(junk bool, skip_row int) *Screen {
+			dest, err := NewScreen(width, src.lines, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := NewParser(dest)
+			if junk {
+				for y := range src.lines {
+					p.Parse(fmt.Appendf(nil, "\x1b[%d;1H\x1b[45m%s", y+1, strings.Repeat("J", int(width))))
+				}
+				// including multiline chars, whose parts in the rows not
+				// written yet are replaced as well
+				p.Parse([]byte("\x1b[m\x1b[2;1H\x1b]66;s=2;JK\x07\x1b[5;2H\x1b]66;s=3;L\x07"))
+			}
+			for y, row := range src.PaddedRowsAsANSI(0, int(src.lines), cols[0], cols[1]) {
+				if y != skip_row {
+					p.Parse(fmt.Appendf(nil, "\x1b[%d;1H%s", y+1, row))
+				}
+			}
+			return dest
+		}
+		expected, actual := paint(false, -1), paint(true, -1)
+		for y := range src.lines {
+			if e, a := expected.RowsAsANSI(int(y), int(y)+1), actual.RowsAsANSI(int(y), int(y)+1); !slices.Equal(e, a) {
+				t.Fatalf("columns %v, row %d is %#v not %#v", cols, y, a, e)
+			}
+			// a row written on its own, after the others, in place of blank
+			// cells, as are the rows that scroll into view
+			dest := paint(false, int(y))
+			p := NewParser(dest)
+			p.Parse(fmt.Appendf(nil, "\x1b[%d;1H%s", y+1, src.PaddedRowsAsANSI(int(y), int(y)+1, cols[0], cols[1])[0]))
+			for other := range src.lines {
+				if e, a := expected.RowsAsANSI(int(other), int(other)+1), dest.RowsAsANSI(int(other), int(other)+1); !slices.Equal(e, a) {
+					t.Fatalf("columns %v, row %d is %#v not %#v, after writing row %d on its own", cols, other, a, e, y)
+				}
+			}
+			// and are the cells of the rows of the source, followed by blank
+			// cells, which have no formatting, reset in a different way
+			visible := func(row string) string {
+				row = strings.TrimRight(row, " ")
+				row = strings.TrimSuffix(strings.TrimSuffix(row, "\x1b[m"), "\x1b[49m")
+				return strings.TrimRight(row, " ")
+			}
+			if e, a := src.RectAsANSI(int(y), int(y)+1, cols[0], cols[1]), expected.RectAsANSI(int(y), int(y)+1, 0, width); visible(a[0]) != visible(e[0]) {
+				t.Fatalf("columns %v, row %d is %#v not %#v", cols, y, a, e)
+			}
 		}
 	}
 }

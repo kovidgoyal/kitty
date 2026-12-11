@@ -45,6 +45,9 @@ type ANSIState struct {
 	ExpandTabs bool
 	// The range of cells being written by WriteLine()
 	clip_start, clip_limit uint
+	// The cell after the last one written by WriteLine(), the cells from it
+	// to the end of the range are blank
+	written_limit uint
 }
 
 func (self *ANSIState) write(s string) {
@@ -452,6 +455,7 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 	}
 	limit = min(stop_before, limit)
 	self.clip_start, self.clip_limit = start_at, stop_before
+	self.written_limit = max(start_at, limit)
 	continues_previous_line := self.previous_line_continued && start_at == 0
 	self.previous_line_continued = false
 	self.wrote_text = false
