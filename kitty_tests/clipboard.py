@@ -33,6 +33,55 @@ class TestClipboard(BaseTest):
             wr.add_base64_data(x)
         self.ae(wr.data_for(), b'light wor')
 
+    def test_clipboard_write_permission(self):
+        from types import MethodType, SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        from kitty.clipboard import Clipboard, ClipboardRequestManager, encode_mime
+        from kitty.fast_data_types import set_boss
+        from kitty.window import Window
+
+        from .base import parse_bytes
+
+        mime = f'type=wdata:mime={encode_mime("text/plain")}'
+        packets = ((mime, b'first chunk;'), (mime, b'second chunk'), ('type=wdata', b''))
+        for answer in ('a', 'w', 'd', 'b'):
+            for reply_after in (0, 1, len(packets)):
+                with self.subTest(answer=answer, reply_after=reply_after):
+                    s = self.create_screen(options={'clipboard_control': ('read-clipboard-ask',)})
+                    c = s.callbacks
+                    crm = ClipboardRequestManager(1)
+                    w = SimpleNamespace(id=1, screen=s, clipboard_request_manager=crm)
+                    c.clipboard_control = MethodType(Window.clipboard_control, w)
+                    boss = SimpleNamespace(clipboard=Clipboard(), window_id_map={w.id: w}, choose=Mock())
+                    set_boss(boss)
+
+                    def send(metadata, payload=b''):
+                        data = metadata.encode('ascii')
+                        if payload:
+                            data += b';' + standard_b64encode(payload)
+                        parse_bytes(s, b'\x1b]5522;' + data + b'\x1b\\')
+
+                    try:
+                        with patch('kitty.clipboard.set_clipboard_data_types'):
+                            boss.clipboard.set_text(b'original clipboard')
+                            send(f'type=write:id=w1:pw={encode_mime("test")}:name={encode_mime("Clipboard test")}')
+                            boss.choose.assert_called_once()
+                            reply = boss.choose.call_args.args[1]
+                            for i in range(len(packets) + 1):
+                                if i == reply_after:
+                                    reply(answer)
+                                if i < len(packets):
+                                    send(*packets[i])
+                            allowed = answer in ('a', 'w')
+                            status = b'DONE' if allowed else b'EPERM'
+                            self.ae(c.wtcbuf, b'\x1b]5522;type=write:status=' + status + b':id=w1\x1b\\')
+                            self.assertIsNone(crm.in_flight_write_request)
+                            data = b''.join(iter(boss.clipboard('text/plain'), b''))
+                            self.ae(data, b'first chunk;second chunk' if allowed else b'original clipboard')
+                    finally:
+                        set_boss(None)
+
     def test_base64_streaming_decoder(self):
         d = StreamingBase64Decoder()
         c = standard_b64encode(b'abcdef')
