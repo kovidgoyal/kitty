@@ -409,6 +409,7 @@ class SharedTestStep(TypedDict, total=False):
     response_code: str | None
     images: dict[str, dict[str, object] | None]
     layer_count: int
+    layers: list[dict[str, object]]
     numbered_images: dict[str, dict[str, object] | None]
     callbacks: dict[str, object]
     clear_callbacks: bool
@@ -525,6 +526,10 @@ SMOOTH_SCROLL_NO_POSITION = -(2**31)
 
 # The attributes of the images checked by the shared tests, besides data, frames and displayed_frame
 IMAGE_KEYS = ('width', 'height', 'client_id', 'client_number', 'is_4byte_aligned', 'indexed_px_sz', 'root_frame_gap', 'current_frame_index')
+
+
+# The attributes of the layers checked by the shared tests, besides src_rect and dest_rect
+LAYER_KEYS = ('group_count', 'z_index', 'image_id', 'ref_id', 'indexed_px_sz', 'is_unscaled')
 
 
 class GraphicsFrame(TypedDict):
@@ -769,6 +774,23 @@ class BaseTest(TestCase):
             else:
                 raise KeyError(f'{msg}: unknown image key: {key}')
 
+    def check_layers(self, expected: list[dict[str, object]], layers: tuple[dict[str, object], ...], msg: str) -> None:
+        # The layers check of the shared tests, see kitty_tests/parser_tests.json
+        self.ae(len(expected), len(layers), f'{msg}: number of layers')
+        for i, (want, got) in enumerate(zip(expected, layers)):
+            for key, val in want.items():
+                if key in ('src_rect', 'dest_rect'):
+                    if not isinstance(val, list) or len(val) != 4:
+                        raise TypeError(f'{msg}: invalid {key}: {val!r}')
+                    rect = cast(dict[str, float], got[key])
+                    for side, x in zip(('left', 'top', 'right', 'bottom'), cast(list[float], val)):
+                        if abs(x - rect[side]) > 0.0001:
+                            self.ae(x, rect[side], f'{msg} {i} {key} {side}')
+                elif key in LAYER_KEYS:
+                    self.ae(val, got[key], f'{msg} {i} {key}')
+                else:
+                    raise KeyError(f'{msg}: unknown layer key: {key}')
+
     def check_multiline_chars(self, s: Screen, not_torn: bool, msg: str) -> None:
         # The multiline_chars check of the shared tests, see kitty_tests/parser_tests.json
         first = 0 if s.is_using_alternate_linebuf() else -s.historybuf.count
@@ -1007,9 +1029,12 @@ class BaseTest(TestCase):
             for key, lookup in (('images', s.grman.image_for_client_id), ('numbered_images', s.grman.image_for_client_number)):
                 for ident, expected in step.get(key, {}).items():
                     self.check_image(expected, cast(GraphicsImage | None, lookup(int(ident))), f'{msg} {key}: {ident}')
-            if 'layer_count' in step:
+            if 'layer_count' in step or 'layers' in step:
                 layers = s.grman.update_layers(s.scrolled_by, -1, -1, 2 / s.columns, 2 / s.lines, s.columns, s.lines, *cell_size)
-                self.ae(step['layer_count'], len(layers), f'{msg} layer_count')
+                if 'layer_count' in step:
+                    self.ae(step['layer_count'], len(layers), f'{msg} layer_count')
+                if 'layers' in step:
+                    self.check_layers(step['layers'], layers, f'{msg} layers')
             for attr, val in step.get('callbacks', {}).items():
                 self.ae(val, as_json(getattr(c, attr)), msg)
             if 'multiline_chars' in step:

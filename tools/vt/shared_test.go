@@ -30,7 +30,7 @@ var step_keys = []string{
 	"url_start_at", "ansi", "visual_lines", "cmd_output", "cmd_output_ansi", "continued", "hyperlink_ids",
 	"selections", "widths", "state", "linebuf", "history", "cursor", "cells", "style_table", "cpu_cells", "wcswidth", "written",
 	"written_params", "current_colors", "callbacks", "clear_callbacks", "multiline_chars", "graphics", "payload", "response_code",
-	"images", "numbered_images", "layer_count",
+	"images", "numbered_images", "layer_count", "layers",
 }
 
 func check_keys(t testing.TB, what string, x map[string]any, allowed []string) {
