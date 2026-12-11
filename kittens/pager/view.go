@@ -4,6 +4,7 @@ package pager
 
 import (
 	"fmt"
+	"math"
 )
 
 var _ = fmt.Print
@@ -384,7 +385,7 @@ func (self *View) ScrollToStart() error {
 // Show the end of the input
 func (self *View) ScrollToEnd() error {
 	_, _, num_lines := self.src.State()
-	w, err := self.window_for(max(0, num_lines-1), 1<<62)
+	w, err := self.window_for(max(0, num_lines-1), math.MaxInt/2)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@
 package loop
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -32,6 +33,11 @@ func TestDecodeDetailedMouseEvent(t *testing.T) {
 		ans.Wheel = w
 		return ans
 	}
+	// Numbers up to 32 bits, on 32-bit platforms those that do not fit in an int are rejected
+	var max32 *MouseEvent
+	if n := uint64(math.MaxUint32); n <= math.MaxInt {
+		max32 = ev(MOUSE_MOVE, math.MaxUint32, 0, 0, int(n), 0, NO_MOUSE_BUTTON, 0, 0)
+	}
 	for csi, expected := range map[string]*MouseEvent{
 		// The examples from the specification
 		">1:101;10;5;95;83;1;1;4:16000;1;1M":  press,
@@ -52,8 +58,7 @@ func TestDecodeDetailedMouseEvent(t *testing.T) {
 		// Unknown parameters, sub-parameters and types of events are ignored
 		">1:101:9;10:3;5;95;83:0:7;1;1;4:16000:5;1;1;77M": press,
 		">7:1;1;1;0;0;0;1;0:0M":                           nil,
-		// Numbers up to 32 bits
-		">3:4294967295;1;1;4294967295;0;0;1;0:0M": ev(MOUSE_MOVE, 4294967295, 0, 0, 4294967295, 0, NO_MOUSE_BUTTON, 0, 0),
+		">3:4294967295;1;1;4294967295;0;0;1;0:0M":         max32,
 		// Malformed events
 		">3:4294967296;1;1;0;0;0;1;0:0M":    nil,
 		">3:1;1;1;0;0;0;1;0M":               nil,

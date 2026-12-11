@@ -3,6 +3,7 @@
 package loop
 
 import (
+	"math"
 	"testing"
 )
 
@@ -58,7 +59,7 @@ func TestParseSmoothScrollRegionReply(t *testing.T) {
 			t.Fatalf("ParseSmoothScrollRegionReply(%#v) succeeded", raw)
 		}
 	}
-	if ClampSmoothScrollPosition(1<<40) != MAX_SMOOTH_SCROLL_POSITION || ClampSmoothScrollPosition(-(1<<40)) != -MAX_SMOOTH_SCROLL_POSITION || ClampSmoothScrollPosition(-5) != -5 {
+	if ClampSmoothScrollPosition(math.MaxInt) != MAX_SMOOTH_SCROLL_POSITION || ClampSmoothScrollPosition(math.MinInt) != -MAX_SMOOTH_SCROLL_POSITION || ClampSmoothScrollPosition(-5) != -5 {
 		t.Fatalf("ClampSmoothScrollPosition() failed")
 	}
 }
