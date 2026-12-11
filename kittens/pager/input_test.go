@@ -38,10 +38,26 @@ func TestReadInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewSource()
-	if err = read_input(f, s, false, func() {}); err != nil {
+	if err = read_input(f, s, input_options{}, func() {}); err != nil {
 		t.Fatal(err)
 	}
 	wait_for_source_data(t, s, "a\nb\n")
+
+	// the rows of wrap markers that are continued are joined
+	if err := os.WriteFile(path, []byte("a\rb\r\nc\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = os.Open(path); err != nil {
+		t.Fatal(err)
+	}
+	s = NewSource()
+	if err = read_input(f, s, input_options{wrap_markers: true}, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	wait_for_source_data(t, s, "ab\nc\n")
+	if err := os.WriteFile(path, []byte("a\nb\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	// a followed file is read as it grows, and again from its start once truncated
 	if f, err = os.Open(path); err != nil {
@@ -49,7 +65,7 @@ func TestReadInput(t *testing.T) {
 	}
 	s = NewSource()
 	done := make(chan error, 1)
-	go func() { done <- read_input(f, s, true, func() {}) }()
+	go func() { done <- read_input(f, s, input_options{follow: true}, func() {}) }()
 	wait_for_source_data(t, s, "a\nb\n")
 	w, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
@@ -81,7 +97,7 @@ func TestReadInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = NewSource()
-	go func() { done <- read_input(r, s, true, func() {}) }()
+	go func() { done <- read_input(r, s, input_options{follow: true}, func() {}) }()
 	if _, err = pw.WriteString("p\n"); err != nil {
 		t.Fatal(err)
 	}

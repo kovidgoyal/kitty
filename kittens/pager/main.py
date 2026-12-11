@@ -165,6 +165,38 @@ also read for more data forever, starting again from its beginning if it is
 truncated.
 
 
+--line
+type=int
+default=0
+The line of the input to show at the top first, counting from one, as the
+INPUT_LINE_NUMBER of :opt:`scrollback_pager`. Nothing is shown until the input
+has the lines to fill the window from it, or ends.
+
+
+--cursor-line
+type=int
+default=0
+The line of the cursor of the screen the input came from, counting from one
+from the line of :option:`--line`, as the CURSOR_LINE of
+:opt:`scrollback_pager`. Selecting with the keyboard starts at the cursor,
+while it is shown. Zero for no cursor.
+
+
+--cursor-column
+type=int
+default=0
+The column of the cursor of the screen the input came from, counting from one,
+as the CURSOR_COLUMN of :opt:`scrollback_pager`.
+
+
+--wrap-markers
+type=bool-set
+The input has the markers that kitty adds at the end of every row of the
+screen, as with :option:`launch --stdin-add-line-wrap-markers`, so that the rows
+that the screen wrapped are joined and wrapped again at the width of the
+window.
+
+
 --open-link-with
 The command to open hyperlinks with when they are clicked. The URL is added as
 the last argument. By default kitty opens them, with its :doc:`open actions

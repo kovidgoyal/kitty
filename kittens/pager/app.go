@@ -82,19 +82,51 @@ type app struct {
 	hints *hint_state
 	// Selecting with the keyboard, if it is being done
 	visual *visual_state
+	// The line to show first, counting from zero, until it is shown, -1 for none
+	start_line int
+	// The cell of the cursor of the screen the input came from, where
+	// selecting with the keyboard starts, the line counting from zero, -1 for none
+	cursor_line, cursor_column int
 }
 
 // A pager showing the input, which is read by another goroutine
 func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool) *app {
-	ans := &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}}
+	ans := &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}, start_line: -1, cursor_line: -1}
 	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
 	ans.view.SetSelection(ans.selection_bounds, colors_style(conf.Select_fg, conf.Select_bg))
 	return ans
 }
 
 // Start reading the input, see read_input()
-func (self *app) start_reading(f *os.File, follow bool) {
-	go func() { self.input_finished(read_input(f, self.src, follow, self.on_input_changed)) }()
+func (self *app) start_reading(f *os.File, opts input_options) {
+	go func() { self.input_finished(read_input(f, self.src, opts, self.on_input_changed)) }()
+}
+
+// Show the line, counting from one, first, as soon as the input has the
+// lines to fill the window from it, and start selecting with the keyboard at
+// the cell, the line counting from the line shown first, if any
+func (self *app) set_start(line, cursor_line, cursor_column int) {
+	if line < 1 {
+		return
+	}
+	self.start_line, self.was_at_end = line-1, false
+	if cursor_line > 0 {
+		self.cursor_line, self.cursor_column = line-1+cursor_line-1, max(0, cursor_column-1)
+	}
+}
+
+// Go to the line to show first, if the input has it, see set_start()
+func (self *app) apply_start_line() error {
+	if self.start_line < 0 {
+		return nil
+	}
+	_, _, num_lines := self.src.State()
+	if num_lines <= self.start_line+int(self.view.height) && !self.input_done.Load() {
+		return nil
+	}
+	line := self.start_line
+	self.start_line = -1
+	return self.view.ScrollToLine(line)
 }
 
 // Called by the goroutine reading the input when the input changed
@@ -200,6 +232,12 @@ func (self *app) draw_later(wait time.Duration) error {
 // changes to it scroll the view to the end, if it was there when drawn.
 func (self *app) apply_input_changes() error {
 	if self.input_changed.Swap(false) {
+		if self.start_line > -1 {
+			if err := self.view.SourceChanged(false); err != nil {
+				return err
+			}
+			return self.apply_start_line()
+		}
 		if generation, _, _ := self.src.State(); generation != self.view.generation {
 			// the lines of the selection and labels are of the input replaced
 			self.clear_selection()
@@ -483,9 +521,16 @@ func (self *app) draw() (err error) {
 	if err = self.apply_input_changes(); err != nil {
 		return err
 	}
+	if err = self.apply_start_line(); err != nil {
+		return err
+	}
 	frame, err := self.view.Render()
 	if err != nil {
 		return err
+	}
+	if self.start_line > -1 {
+		// not the start of the input, before the line to show first
+		frame.Rows, frame.Info, frame.AtEnd, frame.Status = nil, nil, false, ""
 	}
 	self.frame = frame
 	self.term.start_update()

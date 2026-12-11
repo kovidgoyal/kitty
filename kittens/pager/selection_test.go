@@ -230,3 +230,47 @@ func TestVisualSelection(t *testing.T) {
 	key("ESCAPE")
 	check("")
 }
+
+func TestStartLine(t *testing.T) {
+	var b strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&b, "line %d\n", i+1)
+	}
+	data := b.String()
+	a := selection_app(t, data[:strings.Index(data, "line 52\n")], 10, 3)
+	a.input_done.Store(false)
+	a.set_start(50, 2, 6)
+	draw := func() {
+		t.Helper()
+		a.input_changed.Store(true)
+		if err := a.draw(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the input does not have the lines to fill the window from the line
+	draw()
+	if len(a.frame.Rows) != 0 || a.start_line != 49 {
+		t.Fatalf("rows shown before the line: %#v", a.frame.Rows)
+	}
+	a.src.Feed([]byte(data[len(a.src.DataAt(a.view.generation, 0, 1<<20)):]))
+	draw()
+	if a.start_line != -1 || a.frame.Info[0].Line != 49 {
+		t.Fatalf("not at the line: %#v", a.frame.Info)
+	}
+	// more input does not move the view
+	a.src.Feed([]byte("more\n"))
+	draw()
+	if a.frame.Info[0].Line != 49 {
+		t.Fatalf("moved by more input: %#v", a.frame.Info[0])
+	}
+	// selecting with the keyboard starts at the cursor
+	if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: "v"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: "l"}); err != nil {
+		t.Fatal(err)
+	}
+	if text := a.selection_text(); text != "51" {
+		t.Fatalf("%#v selected", text)
+	}
+}

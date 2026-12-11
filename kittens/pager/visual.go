@@ -28,14 +28,15 @@ func (self *app) text_pos_at(x, y int) (TextPos, bool) {
 	return TextPos{ri.Line, ri.Row, ri.X + x}, true
 }
 
-// Start selecting with the keyboard at the top left of the window
+// Start selecting with the keyboard at the cursor, see cursor_cell()
 func (self *app) start_visual() error {
 	self.hints = nil
 	if len(self.frame.Info) == 0 {
 		return nil
 	}
 	self.visual = &visual_state{}
-	self.visual.anchor, _ = self.text_pos_at(0, 0)
+	self.visual.x, self.visual.y = self.cursor_cell()
+	self.visual.anchor, _ = self.text_pos_at(self.visual.x, self.visual.y)
 	return self.update_visual()
 }
 
@@ -160,4 +161,22 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) error {
 		return nil
 	}
 	return self.update_visual()
+}
+
+// The cell of the window that the cursor of the screen the input came from
+// is in, the top left cell if it is not shown, see app.cursor_line
+func (self *app) cursor_cell() (x, y int) {
+	if self.cursor_line < 0 {
+		return
+	}
+	row, column := 0, self.cursor_column
+	if self.view.wrap {
+		row, column = column/int(self.view.columns), column%int(self.view.columns)
+	}
+	for i, ri := range self.frame.Info {
+		if ri.Line == self.cursor_line && ri.Row == row && column >= ri.X && column < ri.X+int(self.view.columns) {
+			return column - ri.X, i
+		}
+	}
+	return
 }

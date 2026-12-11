@@ -3,7 +3,6 @@
 package pager
 
 // TODO:
-// Scroll to line when starting
 // Display images when used as scrollback pager
 // syntax highlighting using chroma
 
@@ -63,6 +62,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	src := NewSource()
 	app := new_app(lp, conf, src, name, opts.Follow)
 	app.open_link_with = opts.OpenLinkWith
+	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
 	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents()
 	lp.OnInitialize = func() (string, error) {
 		lp.SetCursorVisible(false)
@@ -70,7 +70,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		lp.SetWindowTitle(name)
 		lp.QuerySmoothScrolling()
 		lp.QueryHorizontalSmoothScrolling()
-		app.start_reading(input_file, opts.Follow)
+		app.start_reading(input_file, input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers})
 		return "", app.on_resize(loop.ScreenSize{}, loop.ScreenSize{})
 	}
 	lp.OnFinalize = func() string {
