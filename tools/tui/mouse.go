@@ -36,7 +36,8 @@ func (self *SelectionBoundary) LessThan(other *SelectionBoundary) bool {
 		return false
 	}
 	if self.x == other.x {
-		return !self.in_first_half_of_cell && other.in_first_half_of_cell
+		// the first half of a cell is before its second half
+		return self.in_first_half_of_cell && !other.in_first_half_of_cell
 	}
 	return self.x < other.x
 }

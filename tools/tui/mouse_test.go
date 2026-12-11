@@ -36,6 +36,12 @@ func TestMouseSelectionLineBounds(t *testing.T) {
 		start_left, end_left bool
 		first, last          int
 	}{
+		// from the left half of a cell to its right half selects it, in either direction
+		{3, 3, true, false, 3, 3},
+		{3, 3, false, true, 3, 3},
+		// within a half of a cell selects nothing
+		{3, 3, true, true, -1, -1},
+		{3, 3, false, false, -1, -1},
 		// the cells whose middles are passed, in either direction
 		{2, 5, false, true, 3, 4},
 		{5, 2, true, false, 3, 4},
