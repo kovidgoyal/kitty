@@ -514,6 +514,9 @@ Detailed list of changes
   asking for confirmation when logging out, restarting or shutting down
   (:iss:`11076`)
 
+- Fix ``~`` not being expanded in :ref:`include <include>` paths in the config
+  files of kittens, such as :file:`ssh.conf`
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
