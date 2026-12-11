@@ -156,6 +156,14 @@ Here ``ERRORCODE`` must be one of:
 Once an error occurs, the terminal must ignore all further OSC 5522 write related packets until it
 sees the start of a new write with a ``type=write`` packet.
 
+If the terminal receives a new ``type=write`` packet while a previous write
+request is still in progress, for example, while data is still being
+transmitted or while the terminal is waiting for the user to grant
+permission, the previous request is silently discarded and replaced by the
+new one. No response is sent for the discarded request. Clients that need
+to know the outcome of a write must wait for its response before starting
+a new one.
+
 The client can send to the primary selection instead of the clipboard by adding
 ``loc=primary`` to the initial ``type=write`` packet.
 
