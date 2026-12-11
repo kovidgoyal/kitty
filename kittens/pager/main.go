@@ -4,7 +4,6 @@ package pager
 
 // TODO:
 // Scroll to line when starting
-// Searching
 // Visual mode elect with copy/paste and copy-on-select
 // Mouse based drag to select, drag scroll, double click to select
 // Hyperlinks: Clicking should delegate to terminal and also allow user to specify action
@@ -86,9 +85,12 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	lp.OnResize = app.on_resize
 	lp.OnWakeup = app.on_wakeup
 	lp.OnKeyEvent = app.on_key_event
+	lp.OnText = app.on_text
 	lp.OnMouseEvent = app.on_mouse_event
 	lp.OnEscapeCode = app.on_escape_code
-	if err = lp.Run(); err != nil {
+	err = lp.Run()
+	app.clear_search()
+	if err != nil {
 		return 1, err
 	}
 	if ds := lp.DeathSignalName(); ds != "" {

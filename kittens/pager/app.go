@@ -58,6 +58,17 @@ type app struct {
 	// Whether the screen is to be cleared before it is drawn
 	clear_pending bool
 	smooth        smooth_scroll
+	// What is being typed in the status line, if anything, and whether a
+	// search is for a regular expression
+	prompt *prompt
+	regex  bool
+	// A message for the status line, until the next key is pressed
+	message string
+	// The current search, if any, which the goroutine reading the input tells of changes
+	search         atomic.Pointer[Search]
+	search_forward bool
+	// A jump to a match that waits for the search to find it, if any
+	jump *pending_jump
 }
 
 // A pager showing the input, which is read by another goroutine
@@ -73,6 +84,9 @@ func (self *app) start_reading(f *os.File, follow bool) {
 // Called by the goroutine reading the input when the input changed
 func (self *app) on_input_changed() {
 	self.input_changed.Store(true)
+	if s := self.search.Load(); s != nil {
+		s.InputChanged()
+	}
 	self.lp.WakeupMainThread()
 }
 
@@ -82,6 +96,9 @@ func (self *app) input_finished(err error) {
 		self.input_error.Store(&err)
 	}
 	self.input_done.Store(true)
+	if s := self.search.Load(); s != nil {
+		s.InputChanged()
+	}
 	self.lp.WakeupMainThread()
 }
 
@@ -124,8 +141,19 @@ func (self *app) on_escape_code(etype loop.EscapeCodeType, payload []byte) error
 	return nil
 }
 
-// Called when the input has grown or ended, or failed
+// Called when the input has grown or ended, or failed, or the search found more
 func (self *app) on_wakeup() error {
+	if self.jump != nil {
+		if err := self.apply_input_changes(); err != nil {
+			return err
+		}
+		if err := self.do_jump(); err != nil {
+			return err
+		}
+		if self.jump == nil {
+			return self.draw()
+		}
+	}
 	if !self.input_done.Load() {
 		if wait := min_draw_interval - time.Since(self.last_draw); wait > 0 {
 			return self.draw_later(wait)
@@ -209,6 +237,26 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		}
 	case "toggle_wrap":
 		err = v.SetWrap(!v.Wrap())
+	case "start_search":
+		switch strings.TrimSpace(args) {
+		case "forward":
+			return self.start_prompt('/')
+		case "backward":
+			return self.start_prompt('?')
+		default:
+			return fmt.Errorf("Unknown direction to start_search in: %#v", args)
+		}
+	case "next_match":
+		switch strings.TrimSpace(args) {
+		case "next":
+			err = self.next_match(false)
+		case "previous":
+			err = self.next_match(true)
+		default:
+			return fmt.Errorf("Unknown match for next_match: %#v", args)
+		}
+	case "goto_line":
+		return self.start_prompt(':')
 	default:
 		return fmt.Errorf("Unknown action: %#v", name)
 	}
@@ -220,9 +268,20 @@ func (self *app) dispatch_action(name, args string) (err error) {
 
 // Do the action of the shortcut the key is part of, if any
 func (self *app) on_key_event(ev *loop.KeyEvent) error {
+	if self.prompt != nil {
+		return self.on_prompt_key_event(ev)
+	}
+	// a message is shown until the next key is pressed
+	had_message := self.message != "" && ev.Type != loop.RELEASE
+	if had_message {
+		self.message = ""
+	}
 	if ac := self.shortcut.Match(ev, self.conf.KeyboardShortcuts); ac != nil {
 		ev.Handled = true
 		return self.dispatch_action(ac.Name, ac.Args)
+	}
+	if had_message {
+		return self.draw()
 	}
 	return nil
 }
@@ -341,12 +400,26 @@ func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
 
 // The text of the status line, padded to the width of the window
 func (self *app) status_line(pos string) string {
+	if self.prompt != nil {
+		return self.padded_status(self.prompt_text())
+	}
 	status := self.name + "  " + pos
+	if ss := self.search_status(); ss != "" {
+		status += "  " + ss
+	}
+	if self.message != "" {
+		status += "  " + self.message
+	}
 	if e := self.input_error.Load(); e != nil {
 		status += "  " + (*e).Error()
 	} else if !self.input_done.Load() {
 		status += "  (loading)"
 	}
+	return self.padded_status(status)
+}
+
+// The text padded to the width of the window
+func (self *app) padded_status(status string) string {
 	if w := uint(wcswidth.Stringwidth(status)); w < self.columns {
 		status += strings.Repeat(" ", int(self.columns-w))
 	}

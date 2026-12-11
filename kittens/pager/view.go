@@ -5,6 +5,8 @@ package pager
 import (
 	"fmt"
 	"math"
+
+	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
 var _ = fmt.Print
@@ -51,6 +53,14 @@ type View struct {
 	// would be used for the first row shown, before it is laid out again,
 	// which limits how much of the input is laid out
 	max_lag int64
+	// The search whose matches are highlighted, if any, and the match that
+	// was gone to, if has_current, and where it was shown, see ShowMatch()
+	search      *Search
+	current     Match
+	has_current bool
+	current_at  match_position
+	// The styles of the cells of matches and of the match that was gone to
+	match_style, current_style func(*vt.CellStyle)
 }
 
 // A view of the input, which stays at the end of it as it grows if follow is set and it is at the end
@@ -495,7 +505,8 @@ func (self *View) RenderColumns(from, limit uint) ([]string, error) {
 		return nil, err
 	}
 	x := uint(self.x - w.layout.origin)
-	return w.rect(top, top+int(self.height), x+min(from, self.columns), x+min(limit, self.columns)), nil
+	bottom := top + int(self.height)
+	return w.rect_restyled(top, bottom, x+min(from, self.columns), x+min(limit, self.columns), self.restyle(w, top, bottom)), nil
 }
 
 // What to show of the input
@@ -505,11 +516,12 @@ func (self *View) Render() (ans Frame, err error) {
 		return ans, err
 	}
 	bottom := top + int(self.height)
+	restyle := self.restyle(w, top, bottom)
 	if self.wrap {
-		ans.Rows = w.rows(top, bottom)
+		ans.Rows = w.rect_restyled(top, bottom, 0, w.layout.columns, restyle)
 	} else {
 		x := uint(self.x - w.layout.origin)
-		ans.Rows = w.rect(top, bottom, x, x+self.columns)
+		ans.Rows = w.rect_restyled(top, bottom, x, x+self.columns, restyle)
 	}
 	ans.AtEnd = w.num_rows() <= bottom
 	_, size, num_lines := self.src.State()

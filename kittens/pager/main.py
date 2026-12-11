@@ -30,6 +30,11 @@ The number of lines to scroll for a click of a mouse wheel. Wheels and
 touchpads that scroll by pixels scroll by the lines the pixels cover instead.
 """,
 )
+
+opt('search_fg', 'black', option_type='to_color', long_text='The colors of the matches of a search')
+opt('search_bg', '#9a9a9a', option_type='to_color')
+opt('current_match_fg', 'black', option_type='to_color', long_text='The colors of the match of a search that was gone to')
+opt('current_match_bg', '#f9d71c', option_type='to_color')
 egr()  # }}}
 
 # shortcuts {{{
@@ -100,6 +105,24 @@ Lines that are wider than the window are wrapped onto the rows below them, or
 cut at the right edge of the window, in which case the window can be scrolled
 sideways to show the rest of them.
 """,
+)
+
+map(
+    'Search forward',
+    'search_forward --allow-fallback=shifted,ascii / start_search forward',
+    long_text="""
+Type text to search for and press :kbd:`Enter`. A search is case sensitive only
+if the text has an upper case letter. Press :kbd:`ctrl+r` while typing to search
+for a regular expression instead.
+""",
+)
+map('Search backward', 'search_backward --allow-fallback=shifted,ascii ? start_search backward')
+map('Scroll to next match', 'next_match --allow-fallback=shifted,ascii n next_match next')
+map('Scroll to previous match', 'prev_match --allow-fallback=shifted,ascii shift+n next_match previous')
+map(
+    'Go to a line',
+    'goto_line --allow-fallback=shifted,ascii : goto_line',
+    long_text='Type a line number, or a percentage of the text such as 50%, to go to it.',
 )
 egr()  # }}}
 

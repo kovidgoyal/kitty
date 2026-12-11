@@ -600,6 +600,12 @@ func (self *window) rows(first, limit int) []string {
 // are written as the parts of them in it, and the rows can be written in any
 // order, or only some of them.
 func (self *window) rect(first, limit int, x_start, x_limit uint) []string {
+	return self.rect_restyled(first, limit, x_start, x_limit, nil)
+}
+
+// As rect(), with the style of the cells changed by restyle, if not nil,
+// which is called with the row of the window and the column of each cell
+func (self *window) rect_restyled(first, limit int, x_start, x_limit uint, restyle func(row int, x uint, style *vt.CellStyle)) []string {
 	first, limit = max(0, first), min(limit, self.num_rows())
 	if first >= limit {
 		return nil
@@ -610,5 +616,9 @@ func (self *window) rect(first, limit int, x_start, x_limit uint) []string {
 	// rows the window does not have, or, when lines are not wrapped, rows
 	// that multiline chars outside of the band take up, below the screen,
 	// are blank, as the screen has no such rows
-	return self.h.screen.PaddedRowsAsANSI(first-offset, limit-offset, x_start, x_limit)
+	var rs func(y int, x uint, style *vt.CellStyle)
+	if restyle != nil {
+		rs = func(y int, x uint, style *vt.CellStyle) { restyle(y+offset, x, style) }
+	}
+	return self.h.screen.PaddedRowsAsANSIRestyled(first-offset, limit-offset, x_start, x_limit, rs)
 }

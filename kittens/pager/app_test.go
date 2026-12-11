@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
@@ -402,4 +403,123 @@ func TestAppSmoothScrolling(t *testing.T) {
 			check(i, what)
 		}
 	}
+}
+
+func TestAppSearch(t *testing.T) {
+	var b strings.Builder
+	for i := range 50 {
+		if i == 10 || i == 30 {
+			fmt.Fprintf(&b, "%d needle\n", i)
+		} else {
+			fmt.Fprintf(&b, "line %d\n", i)
+		}
+	}
+	s := NewSource()
+	s.Feed([]byte(b.String()))
+	a := new_test_app(t, s, false)
+	a.input_done.Store(true)
+	a.columns = 20
+	if err := a.view.SetSize(20, 5); err != nil {
+		t.Fatal(err)
+	}
+	key := func(name string) *loop.KeyEvent { return &loop.KeyEvent{Type: loop.PRESS, Key: name} }
+	// wait for the search to find the match to go to, as the loop does
+	wait_for_jump := func() {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for a.jump != nil {
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for the jump to a match")
+			}
+			time.Sleep(time.Millisecond)
+			if err := a.on_wakeup(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	type_in := func(kind, text string) {
+		t.Helper()
+		action, args := "start_search", "forward"
+		switch kind {
+		case "?":
+			args = "backward"
+		case ":":
+			action, args = "goto_line", ""
+		}
+		if err := a.dispatch_action(action, args); err != nil {
+			t.Fatal(err)
+		}
+		if a.prompt == nil || string(a.prompt.kind) != kind {
+			t.Fatalf("no %s prompt", kind)
+		}
+		// keys that are shortcuts are typed as text in the prompt
+		ev := key("q")
+		if err := a.on_key_event(ev); err != nil || ev.Handled || a.prompt == nil {
+			t.Fatalf("a shortcut was used while typing: %v", err)
+		}
+		if err := a.on_text(text+"\n", false, false); err != nil {
+			t.Fatal(err)
+		}
+		if string(a.prompt.text) != text {
+			t.Fatalf("the text typed is %#v", string(a.prompt.text))
+		}
+		if err := a.on_key_event(key("ENTER")); err != nil {
+			t.Fatal(err)
+		}
+		if a.prompt != nil {
+			t.Fatal("the prompt is still there after enter")
+		}
+		wait_for_jump()
+	}
+	check := func(line int, status string) {
+		t.Helper()
+		if a.view.line != line {
+			t.Fatalf("the view is at line %d not %d", a.view.line, line)
+		}
+		if st := a.status_line(""); !strings.Contains(st, status) {
+			t.Fatalf("the status line %#v does not have %#v", st, status)
+		}
+	}
+	type_in("/", "needle")
+	check(10, "[needle: match 1 of 2]")
+	for _, tc := range []struct {
+		which    string
+		expected int
+	}{{"next", 30}, {"next", 10}, {"previous", 30}, {"previous", 10}} {
+		if err := a.dispatch_action("next_match", tc.which); err != nil {
+			t.Fatal(err)
+		}
+		wait_for_jump()
+		check(tc.expected, "[needle: match ")
+	}
+	if err := a.view.ScrollToLine(25); err != nil {
+		t.Fatal(err)
+	}
+	type_in("?", "NEEDLE")
+	check(25, "Pattern not found: NEEDLE")
+	// the message goes away with the next key
+	if err := a.on_key_event(key("x")); err != nil || strings.Contains(a.status_line(""), "Pattern") {
+		t.Fatalf("the message stayed: %v", err)
+	}
+	type_in("?", "need")
+	check(10, "[need: match 1 of 2]")
+	// a regular expression, case insensitive as it has no upper case letter
+	if err := a.dispatch_action("start_search", "forward"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: "r", Mods: loop.CTRL}); err != nil || !a.regex {
+		t.Fatalf("ctrl+r did not toggle regex: %v", err)
+	}
+	if err := a.on_key_event(key("ESCAPE")); err != nil || a.prompt != nil {
+		t.Fatalf("esc did not close the prompt: %v", err)
+	}
+	type_in("/", "^3. n")
+	check(30, "[^3. n: match 1 of 1]")
+	a.regex = false
+	type_in(":", "41")
+	check(40, "")
+	type_in(":", "50%")
+	check(25, "")
+	type_in(":", "x")
+	check(25, "Not a line number: x")
 }
