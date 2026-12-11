@@ -18,6 +18,18 @@ kitty_fetch_texel(Sampler2D<uint> s, int2 pos) {
     }
 }
 
+// The corners of the quad, as indices into a rect: left=0, top=1, right=2, bottom=3
+static const int2 kitty_blit_vertex_map[4] = { { 2, 1 }, { 2, 3 }, { 0, 3 }, { 0, 1 } };
+
+// The texture co-ordinates in .xy and the position in .zw of the vertex
+// vertex_id of the quad that blits src_rect to dest_rect. This is the vertex
+// shader of every custom shader pipeline, for all shader targets.
+public float4
+kitty_blit_vertex(uint vertex_id, float4 src_rect, float4 dest_rect) {
+    int2 pos = kitty_blit_vertex_map[vertex_id];
+    return float4(src_rect[pos.x], src_rect[pos.y], dest_rect[pos.x], dest_rect[pos.y]);
+}
+
 public struct KittyCustomShaderData {
     public float4 src_rect, dest_rect; // used by the vertex shader internally
 

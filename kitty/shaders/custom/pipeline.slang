@@ -6,28 +6,10 @@ import kitty_custom_shader_types;
 
 // IMPORTS
 
-public struct BlitOutput {
-    float2 texcoord;
-    float2 position;
-};
-
 #define left 0
 #define top 1
 #define right 2
 #define bottom 3
-
-// Static constant array mapping vertex IDs
-static const int2 vertex_pos_map[4] = { { right, top }, { right, bottom }, { left, bottom }, { left, top } };
-
-BlitOutput
-get_coords_for_blit(uint vertex_id, float4 src_rect, float4 dest_rect) {
-    int2 pos = vertex_pos_map[vertex_id];
-    BlitOutput output;
-    output.texcoord = float2(src_rect[pos.x], src_rect[pos.y]);
-    output.position = float2(dest_rect[pos.x], dest_rect[pos.y]);
-    return output;
-}
-
 
 [[vk::binding(10)]]
 public ConstantBuffer<KittyCustomShaderData> csd; // binding slots: see SHADER_BINDING_SLOTS in slang.py
@@ -35,8 +17,7 @@ public ConstantBuffer<KittyCustomShaderData> csd; // binding slots: see SHADER_B
 
 public float4
 pipeline_vertex_main(uint vertex_id) {
-    BlitOutput ans = get_coords_for_blit(vertex_id, csd.src_rect, csd.dest_rect);
-    return float4(ans.texcoord[0], ans.texcoord[1], ans.position[0], ans.position[1]);
+    return kitty_blit_vertex(vertex_id, csd.src_rect, csd.dest_rect);
 }
 
 float4

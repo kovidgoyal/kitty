@@ -1093,10 +1093,19 @@ float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_i
             """.splitlines(),
                 'test',
             )
+            target = driver_shader_target()
+            # Two-stage targets (GLSL) compile the vertex shader once and reuse it across pipelines
+            glsl_target = ShaderTarget.parse('glsl-140') if target.is_single_module else target
             try:
-                vert_src, frag_src, metadata = build_custom_shader_pipeline(p, driver_shader_target(), cache_dir=cache_dir)
+                vert_src, frag_src, metadata = build_custom_shader_pipeline(p, target, cache_dir=cache_dir)
                 invocation_tracker = set()
-                build_custom_shader_pipeline(p, driver_shader_target(), cache_dir=cache_dir, invocation_tracker=invocation_tracker)
+                build_custom_shader_pipeline(p, target, cache_dir=cache_dir, invocation_tracker=invocation_tracker)
+                glsl_vert_src, glsl_frag_src, glsl_metadata = (
+                    (vert_src, frag_src, metadata) if glsl_target is target else build_custom_shader_pipeline(p, glsl_target, cache_dir=cache_dir)
+                )
+                p2 = parse_pipeline_definition(['startgroup', 'shaders negative', 'endgroup'], 'test')
+                p2_invocations: set[tuple[str, ...]] = set()
+                p2_vert_src, p2_frag_src, p2_metadata = build_custom_shader_pipeline(p2, glsl_target, cache_dir=cache_dir, invocation_tracker=p2_invocations)
             finally:
                 clear_caches()
 
@@ -1107,6 +1116,11 @@ float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_i
         self.assertIsInstance(metadata, dict)
         self.assertFalse(metadata['has_pointer_map'])
         self.assertFalse(invocation_tracker)
+        self.ae(p2_vert_src, glsl_vert_src)
+        self.assertTrue(p2_frag_src)
+        self.ae(p2_metadata['blocks'], glsl_metadata['blocks'])
+        self.assertTrue(p2_invocations)
+        self.assertFalse([cmd for cmd in p2_invocations if 'vmain_wrap' in cmd])
 
         with tempfile.TemporaryDirectory() as cache_dir:
             clear_caches()
@@ -1134,27 +1148,10 @@ float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_i
         self.ae(pm_metadata['pointer_map_groups'], [0, 2])
         self.assertIn('active_groups', pm_frag_src)
 
-        # Two-stage targets (GLSL) compile the custom vertex shader once and reuse it across pipelines
-        with tempfile.TemporaryDirectory() as cache_dir:
-            clear_caches()
-            p1 = parse_pipeline_definition(['startgroup', 'shaders sample', 'endgroup'], 'test')
-            p2 = parse_pipeline_definition(['startgroup', 'shaders negative', 'endgroup'], 'test')
-            glsl_target = ShaderTarget.parse('glsl-140')
-            try:
-                v1, _, m1 = build_custom_shader_pipeline(p1, glsl_target, cache_dir=cache_dir)
-                inv: set[tuple[str, ...]] = set()
-                v2, f2, m2 = build_custom_shader_pipeline(p2, glsl_target, cache_dir=cache_dir, invocation_tracker=inv)
-            finally:
-                clear_caches()
-        self.assertEqual(v1, v2)
-        self.assertTrue(f2)
-        self.assertEqual(m1['blocks'], m2['blocks'])
-        self.assertFalse(any('vmain_wrap' in cmd for cmd in inv))
-
         if not shutil.which('glslangValidator'):
             return
 
-        for src, stage, ext in ((vert_src, 'vert', '.vert.glsl'), (frag_src, 'frag', '.frag.glsl')):
+        for src, stage, ext in ((glsl_vert_src, 'vert', '.vert.glsl'), (glsl_frag_src, 'frag', '.frag.glsl')):
             with tempfile.NamedTemporaryFile(suffix=ext, mode='w', delete=False) as tf:
                 tf.write(src)
                 tf_path = tf.name
