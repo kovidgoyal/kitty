@@ -36,6 +36,15 @@ type ANSIState struct {
 	// The cells not written because they continue multiline chars written with the rows above
 	skipped_start, skipped_limit                          uint
 	skipped_before_line, skipped_to_end_of_continued_line bool
+	// When set, the multicell chars, including wide chars, cut by the start
+	// or end of the range of cells written by WriteLine() are written as the
+	// parts of them in the range, rather than not at all or whole
+	ClipMulticellChars bool
+	// When set, tabs are written as spaces, for text that is not written at
+	// the tab stops of the terminal, for example, when it is scrolled sideways
+	ExpandTabs bool
+	// The range of cells being written by WriteLine()
+	clip_start, clip_limit uint
 }
 
 func (self *ANSIState) write(s string) {
@@ -275,9 +284,18 @@ func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_l
 	is_part := false
 	if c.W2.Is_multicell() != 0 {
 		start, limit := multicell_char_columns(line.Cells, x)
-		if x != start {
+		// The columns of the char that are written, when it is cut by the range of cells written
+		part_start, part_limit := start, limit
+		if self.ClipMulticellChars {
+			if start < self.clip_start && x == self.clip_start {
+				part_start = x
+			}
+			part_limit = min(limit, self.clip_limit)
+		}
+		if x != part_start {
 			return 0
 		}
+		clipped := part_start != start || part_limit != limit
 		if skip_multiline_non_zero_lines && c.W2.Y() != 0 && self.rows_continuing_multicell_char(line, start, limit, -1, 1) != 0 {
 			if self.skipped_limit == 0 || self.skipped_limit != start {
 				self.skipped_start = start
@@ -293,7 +311,7 @@ func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_l
 		if below != 0 {
 			down = self.rows_continuing_multicell_char(line, start, limit, 1, below)
 		}
-		if c.W2.Y() == 0 && down == below && multicell_char_columns_are_complete(line.Cells, start, limit) {
+		if !clipped && c.W2.Y() == 0 && down == below && multicell_char_columns_are_complete(line.Cells, start, limit) {
 			if self.mc_open {
 				if !multicell_is_continuation_of_previous(&self.mc, c) {
 					self.close_multicell()
@@ -320,7 +338,7 @@ func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_l
 				self.write(" \x1b[D")
 				self.escape_code_written = true
 			}
-			self.write_multicell_prefix(c, &multicell_ansi_part{limit - start, down + 1})
+			self.write_multicell_prefix(c, &multicell_ansi_part{part_limit - part_start, down + 1})
 			is_part = true
 		}
 	} else {
@@ -337,7 +355,11 @@ func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_l
 		case 0:
 			self.Output[pos] = ' '
 		case '\t':
-			if n := len(self.Output) - pos; n > 1 {
+			if self.ExpandTabs {
+				// the cells the tab covers have spaces and are written as such
+				self.Output[pos] = ' '
+				self.Output = self.Output[:pos+1]
+			} else if n := len(self.Output) - pos; n > 1 {
 				num_cells_to_skip_for_tab = uint(self.Output[pos+1])
 				self.Output = self.Output[:pos+1]
 			}
@@ -429,6 +451,7 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 		limit = self.continued_line_limit(line, skip_multiline_non_zero_lines)
 	}
 	limit = min(stop_before, limit)
+	self.clip_start, self.clip_limit = start_at, stop_before
 	continues_previous_line := self.previous_line_continued && start_at == 0
 	self.previous_line_continued = false
 	self.wrote_text = false
