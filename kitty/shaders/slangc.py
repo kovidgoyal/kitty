@@ -22,6 +22,10 @@ FLAG_EXITING set the server exits after sending the response. The server
 sends a response with the slang version as stdout data when it starts. Data
 the server writes directly to its stderr, such as messages from a crash, is
 added to the stderr data of the response.
+
+Running kitty-slangc with the single argument --version prints the slang
+version, the same string the server handshake sends, and exits without creating
+a global session. This is cheap, but does not check that the compiler works.
 """
 
 import os
@@ -45,6 +49,15 @@ response_header = struct.Struct('<iI')
 
 class SlangcNotAvailable(Exception):
     pass
+
+
+def failed_to_run(exe: str, e: OSError) -> SlangcNotAvailable:
+    return SlangcNotAvailable(f'Failed to run the slang shader compiler {exe} with error: {e}')
+
+
+def failed_to_start(exe: str, output: bytes) -> SlangcNotAvailable:
+    msg = output.decode('utf-8', 'replace').strip()
+    return SlangcNotAvailable(f'The slang shader compiler {exe} failed to start. Is shader-slang installed? Output from it:\n{msg}')
 
 
 class Request(NamedTuple):
@@ -119,7 +132,7 @@ class Server:
         try:
             self.proc = subprocess.Popen([exe, '--server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
         except OSError as e:
-            raise SlangcNotAvailable(f'Failed to run the slang shader compiler {exe} with error: {e}') from e
+            raise failed_to_run(exe, e) from e
         assert self.proc.stdin is not None and self.proc.stdout is not None and self.proc.stderr is not None
         self.stdin, self.stdout, self.stderr = self.proc.stdin, self.proc.stdout, self.proc.stderr
         os.set_blocking(self.stdout.fileno(), False)
@@ -133,8 +146,7 @@ class Server:
         handshake = self.wait_for_response()
         if handshake.returncode != 0 or self.dead:
             self.close()
-            msg = (handshake.stdout + handshake.stderr).decode('utf-8', 'replace').strip()
-            raise SlangcNotAvailable(f'The slang shader compiler {exe} failed to start. Is shader-slang installed? Output from it:\n{msg}')
+            raise failed_to_start(exe, handshake.stdout + handshake.stderr)
         self.version = handshake.stdout.decode('utf-8', 'replace').strip()
 
     def wait_for_response(self) -> subprocess.CompletedProcess[bytes]:
@@ -292,7 +304,18 @@ class Pool:
 
     def version(self) -> str:
         if not self._version:
-            self.checkin(self.checkout())
+            exe = self.exe or kitty_slangc_exe()
+            try:
+                cp = subprocess.run([exe, '--version'], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            except OSError as e:
+                raise failed_to_run(exe, e) from e
+            except subprocess.TimeoutExpired as e:
+                raise failed_to_start(exe, (e.stdout or b'') + (e.stderr or b'') + b'\nTimed out') from e
+            if cp.returncode != 0:
+                raise failed_to_start(exe, cp.stdout + cp.stderr)
+            # Use a placeholder for an empty build tag, as the server handshake
+            # accepts it and _version being empty means not yet queried
+            self._version = cp.stdout.decode('utf-8', 'replace').strip() or 'unknown'
         return self._version
 
     def run_many(

@@ -981,10 +981,21 @@ float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_i
             self.ae(pool.run(['-lang', 'slang', '-E', '--', '-'], input=src).returncode, 0)
         # Servers are closed outside keep_alive()
         self.assertFalse(pool.idle)
+        # version() gets the build tag without starting a compiler server
+        vpool = slangc.Pool()
+        with vpool.keep_alive():
+            ver = vpool.version()
+            self.assertTrue(ver)
+            self.assertFalse(vpool.idle)
+            s = vpool.checkout()
+            self.ae(ver, s.version)
+            vpool.checkin(s)
         # Missing or broken compilers are reported
         self.assertRaises(slangc.SlangcNotAvailable, slangc.Pool('/does/not/exist').run, glsl)
+        self.assertRaises(slangc.SlangcNotAvailable, slangc.Pool('/does/not/exist').version)
         if false := shutil.which('false'):
             self.assertRaises(slangc.SlangcNotAvailable, slangc.Pool(false).run, glsl)
+            self.assertRaises(slangc.SlangcNotAvailable, slangc.Pool(false).version)
 
     def test_shader_query(self):
         skip_if_no_slangc(self)
