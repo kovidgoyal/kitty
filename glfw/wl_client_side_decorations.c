@@ -777,9 +777,11 @@ ensure_csd_resources(_GLFWwindow *window) {
     const bool state_changed = (decs.for_window_state.toplevel_states & ~ignored_states) != (window->wl.current.toplevel_states & ~ignored_states);
     const bool titlebar_state_changed = (has_titlebar && !decs.titlebar.surface) || (!has_titlebar && decs.titlebar.surface);
     // The surfaces are destroyed when the decorations are hidden, for example,
-    // when going fullscreen, without the state above changing
-    const bool surfaces_missing = !decs.shadow_top.surface;
-    const bool needs_update = focus_changed || size_changed || titlebar_state_changed || state_changed || surfaces_missing;
+    // when going fullscreen, without the state above changing. Shadows are
+    // also destroyed when the window is docked.
+    const bool needs_shadows = window_needs_shadows(window);
+    const bool surfaces_mismatched = needs_shadows ? !decs.shadow_top.surface : decs.shadow_top.surface != NULL;
+    const bool needs_update = focus_changed || size_changed || titlebar_state_changed || state_changed || surfaces_mismatched;
     debug(
         "CSD: old.size: %dx%d new.size: %dx%d needs_update: %d size_changed: %d state_changed: %d\n",
         decs.for_window_state.width,
@@ -792,7 +794,7 @@ ensure_csd_resources(_GLFWwindow *window) {
     if (!needs_update) return false;
     decs.for_window_state.fscale = current_scale; // used in create_shm_buffers
     // Shadows are not rendered into buffers created for docked windows
-    const bool shadows_became_needed = window_needs_shadows(window) && (decs.for_window_state.toplevel_states & TOPLEVEL_STATE_DOCKED) && decs.mapping.data;
+    const bool shadows_became_needed = needs_shadows && (decs.for_window_state.toplevel_states & TOPLEVEL_STATE_DOCKED) && decs.mapping.data;
     if (size_changed || titlebar_state_changed || shadows_became_needed) {
         if (titlebar_state_changed) {
             free(decs.shadow_tile.data);
@@ -817,35 +819,38 @@ ensure_csd_resources(_GLFWwindow *window) {
             decs.dragging = false;
         }
     }
-    setup_surface(shadow_top, 0, top_y - decs.metrics.width);
-    setup_surface(shadow_bottom, 0, window->wl.height);
-    setup_surface(shadow_left, -decs.metrics.width, top_y);
-    setup_surface(shadow_right, window->wl.width, decs.shadow_left.y);
-    setup_surface(shadow_upper_left, decs.shadow_left.x, decs.shadow_top.y);
-    setup_surface(shadow_upper_right, decs.shadow_right.x, decs.shadow_top.y);
-    setup_surface(shadow_lower_left, decs.shadow_left.x, decs.shadow_bottom.y);
-    setup_surface(shadow_lower_right, decs.shadow_right.x, decs.shadow_bottom.y);
+    if (needs_shadows) {
+        setup_surface(shadow_top, 0, top_y - decs.metrics.width);
+        setup_surface(shadow_bottom, 0, window->wl.height);
+        setup_surface(shadow_left, -decs.metrics.width, top_y);
+        setup_surface(shadow_right, window->wl.width, decs.shadow_left.y);
+        setup_surface(shadow_upper_left, decs.shadow_left.x, decs.shadow_top.y);
+        setup_surface(shadow_upper_right, decs.shadow_right.x, decs.shadow_top.y);
+        setup_surface(shadow_lower_left, decs.shadow_left.x, decs.shadow_bottom.y);
+        setup_surface(shadow_lower_right, decs.shadow_right.x, decs.shadow_bottom.y);
+    } else {
+        // Destroy the shadows of docked windows rather than unmapping them
+        // with a NULL buffer. Mapped but transparent shadows still receive
+        // pointer input, and WSLg keeps showing the last contents of unmapped
+        // subsurfaces until they are destroyed, see
+        // https://github.com/kovidgoyal/kitty/issues/11074
+        if (decs.focus != CENTRAL_WINDOW && decs.focus != CSD_titlebar) {
+            decs.focus = CENTRAL_WINDOW;
+            decs.dragging = false;
+        }
+#define f(which) free_csd_surface(&decs.which)
+        all_shadow_surfaces(f);
+#undef f
+    }
 
     if (has_titlebar) {
         if (focus_changed || state_changed) update_title_bar(window);
         damage_csd(titlebar, decs.titlebar.buffer.front);
     }
-    if (window_needs_shadows(window)) {
+    if (needs_shadows) {
 #define d(which) damage_csd(which, is_focused ? decs.which.buffer.front : decs.which.buffer.back)
         all_shadow_surfaces(d);
 #undef d
-    } else {
-        // Unmap the shadows of docked windows instead of showing transparent
-        // buffers. Mapped but transparent shadows still receive pointer input
-        // and some compositors, such as the one in WSLg, keep showing their
-        // previous contents, see https://github.com/kovidgoyal/kitty/issues/11074
-#define u(which)                                           \
-    if (decs.which.surface) {                              \
-        wl_surface_attach(decs.which.surface, NULL, 0, 0); \
-        wl_surface_commit(decs.which.surface);             \
-    }
-        all_shadow_surfaces(u);
-#undef u
     }
 
     decs.for_window_state.width = window->wl.width;
