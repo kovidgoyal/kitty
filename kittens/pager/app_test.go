@@ -5,8 +5,10 @@ package pager
 import (
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
 
@@ -63,28 +65,75 @@ func TestAppWheel(t *testing.T) {
 	for i, tc := range []struct {
 		ev       *loop.MouseEvent
 		expected int
+		sideways int
 	}{
 		// clicks of a wheel that are not reported in detail
-		{press(loop.MOUSE_WHEEL_DOWN), 3},
-		{press(loop.MOUSE_WHEEL_UP), -3},
-		{&loop.MouseEvent{Event_type: loop.MOUSE_PRESS, Buttons: loop.LEFT_MOUSE_BUTTON}, 0},
+		{press(loop.MOUSE_WHEEL_DOWN), 3, 0},
+		{press(loop.MOUSE_WHEEL_UP), -3, 0},
+		{press(loop.MOUSE_WHEEL_RIGHT), 0, 3},
+		{&loop.MouseEvent{Event_type: loop.MOUSE_PRESS, Buttons: loop.LEFT_MOUSE_BUTTON}, 0, 0},
 		// parts of a click add up: 0.75 rows each
-		{wheel(loop.WHEEL_UNIT_V120, 0, 30), 0},
-		{wheel(loop.WHEEL_UNIT_V120, 0, 30), 1},
-		{wheel(loop.WHEEL_UNIT_V120, 0, 30), 1},
-		{wheel(loop.WHEEL_UNIT_V120, 0, 30), 1},
+		{wheel(loop.WHEEL_UNIT_V120, 0, 30), 0, 0},
+		{wheel(loop.WHEEL_UNIT_V120, 0, 30), 1, 0},
+		{wheel(loop.WHEEL_UNIT_V120, 0, 30), 1, 0},
+		{wheel(loop.WHEEL_UNIT_V120, 0, 30), 1, 0},
 		// scrolling sideways does not change the part of a row pending
-		{wheel(loop.WHEEL_UNIT_V120, 120, 0), 0},
-		{wheel(loop.WHEEL_UNIT_V120, 0, 120), 3},
-		// pixels, of a cell height of 20, add up too
-		{wheel(loop.WHEEL_UNIT_PIXELS, 0, 15), 0},
-		{wheel(loop.WHEEL_UNIT_PIXELS, 0, 15), 1},
+		{wheel(loop.WHEEL_UNIT_V120, 120, 0), 0, 3},
+		{wheel(loop.WHEEL_UNIT_V120, 0, 120), 3, 0},
+		// pixels, of a cell height of 20 and width of 10, add up too
+		{wheel(loop.WHEEL_UNIT_PIXELS, 0, 15), 0, 0},
+		{wheel(loop.WHEEL_UNIT_PIXELS, 0, 15), 1, 0},
+		{wheel(loop.WHEEL_UNIT_PIXELS, 15, 0), 0, 1},
+		{wheel(loop.WHEEL_UNIT_PIXELS, 7, 0), 0, 1},
 		// a change of direction starts again
-		{wheel(loop.WHEEL_UNIT_PIXELS, 0, -15), 0},
-		{wheel(loop.WHEEL_UNIT_PIXELS, 0, -25), -2},
+		{wheel(loop.WHEEL_UNIT_PIXELS, 0, -15), 0, 0},
+		{wheel(loop.WHEEL_UNIT_PIXELS, 0, -25), -2, 0},
+		{wheel(loop.WHEEL_UNIT_PIXELS, -5, 0), 0, 0},
 	} {
-		if got := a.wheel_rows(tc.ev, 20); got != tc.expected {
-			t.Fatalf("event %d scrolled by %d not %d", i, got, tc.expected)
+		if x, y := a.wheel_scroll(tc.ev, 10, 20); y != tc.expected || x != tc.sideways {
+			t.Fatalf("event %d scrolled by %d, %d not %d, %d", i, x, y, tc.sideways, tc.expected)
 		}
+	}
+}
+
+func TestAppSideways(t *testing.T) {
+	s := NewSource()
+	s.Feed([]byte(strings.Repeat("0123456789", 20) + "\nshort\n"))
+	a := new_test_app(t, s, false)
+	a.columns = 50
+	if err := a.view.SetSize(50, 5); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		action, args string
+		x            int
+	}{
+		// lines are wrapped
+		{"scroll_sideways", "half-page-right", 0},
+		{"toggle_wrap", "", 0},
+		{"scroll_sideways", "half-page-right", 25},
+		{"scroll_sideways", "7", 32},
+		{"scroll_to", "line-end", 150},
+		{"scroll_sideways", "half-page-right", 150},
+		{"scroll_sideways", "half-page-left", 125},
+		{"scroll_to", "line-start", 0},
+		{"scroll_sideways", "-3", 0},
+	} {
+		if err := a.dispatch_action(tc.action, tc.args); err != nil {
+			t.Fatal(err)
+		}
+		if x := a.view.X(); x != tc.x {
+			t.Fatalf("after %s %s the first column is %d not %d", tc.action, tc.args, x, tc.x)
+		}
+	}
+	rows := plain(render(t, a.view).Rows)
+	if !cmp.Equal(rows, []string{strings.Repeat("0123456789", 5), "short"}) {
+		t.Fatalf("rows: %#v", rows)
+	}
+	if err := a.dispatch_action("toggle_wrap", ""); err != nil {
+		t.Fatal(err)
+	}
+	if rows := plain(render(t, a.view).Rows); len(rows) != 5 {
+		t.Fatalf("rows with lines wrapped: %#v", rows)
 	}
 }

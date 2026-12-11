@@ -25,15 +25,24 @@ const default_checkpoint_interval = 16 * 1024
 const default_checkpoint_lines = 256
 
 // The state needed to parse the input starting at a checkpoint as if it had
-// been parsed from the start. A checkpoint is at the start of a line, just
-// after a newline that the parser saw in ground state, so the parser state is
-// that of a new parser, and only the formatting and hyperlink, which carry on
-// across lines, need to be kept.
+// been parsed from the start. The checkpoints of a Source are at the start of
+// a line, just after a newline that the parser saw in ground state, so the
+// parser state is that of a new parser, and only the formatting and hyperlink,
+// which carry on across lines, need to be kept. The checkpoints in long lines
+// that a window records, see window, are also where the parser is in ground
+// state, and keep where the cursor is, as that depends on the number of columns.
 type checkpoint struct {
-	// The offset of the start of the line in the input
+	// The offset in the input
 	offset int64
 	// The number of the line, counting from 0
-	line  int
+	line int
+	// The row of the line and the column the cursor is in, 0 at the start of a line
+	row int
+	x   uint
+	// For a checkpoint at the start of a line, whether no scaled text in the
+	// lines above it can reach the line, so that it is laid out from the
+	// checkpoint as from the start of the input, see window.exact_for()
+	safe  bool
 	style vt.CellStyle
 	// The active hyperlink, if url is not empty
 	hyperlink_id, hyperlink_url string
@@ -56,6 +65,9 @@ type scan_handler struct {
 	hyperlink_id, hyperlink_url string
 	// The number of hard line breaks
 	line_breaks int
+	// The last line that scaled text can take up rows of, assuming that
+	// every line takes up at least a row, -1 if there is none
+	reach int
 	// Whether there is text after the last hard line break
 	text_after_break bool
 }
@@ -91,6 +103,12 @@ func moves_cursor(text []rune) bool {
 
 func (h *scan_handler) SelectGraphicRendition(params []int32, is_group bool) {
 	h.style.ApplySGR(params, is_group)
+}
+
+func (h *scan_handler) HandleMultiCellCommand(cmd *vt.MultiCellCommand, payload []byte) {
+	// the most rows scaled text takes up
+	const max_scale = 7
+	h.reach = max(h.reach, h.line_breaks+min(max_scale, max(1, int(cmd.Scale)))-1)
 }
 
 func (h *scan_handler) SetActiveHyperlink(id []byte, url []byte) {
@@ -137,9 +155,9 @@ func NewSource() *Source {
 
 func (self *Source) reset() {
 	self.chunks, self.size = nil, 0
-	self.checkpoints = []checkpoint{{}}
+	self.checkpoints = []checkpoint{{safe: true}}
 	self.next_checkpoint, self.newlines_since_checkpoint = self.checkpoint_interval, 0
-	self.scanner = &scan_handler{}
+	self.scanner = &scan_handler{reach: -1}
 	self.scanner.parser = vt.NewParser(self.scanner)
 	self.generation++
 }
@@ -196,7 +214,7 @@ func (self *Source) scan(data []byte, offset int64) {
 		data, offset = data[idx+1:], offset+int64(idx+1)
 		if is_break {
 			self.checkpoints = append(self.checkpoints, checkpoint{
-				offset: offset, line: h.line_breaks, style: h.style,
+				offset: offset, line: h.line_breaks, style: h.style, safe: h.reach < h.line_breaks,
 				hyperlink_id: h.hyperlink_id, hyperlink_url: h.hyperlink_url})
 			self.next_checkpoint, self.newlines_since_checkpoint = offset+self.checkpoint_interval, 0
 		}

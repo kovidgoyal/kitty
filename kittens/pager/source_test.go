@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/kovidgoyal/kitty/tools/vt"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
@@ -41,11 +42,16 @@ func new_source(r *rand.Rand, interval int64, data string) *Source {
 	return s
 }
 
-// The window of all the source, from its start
+// A window of all of the source, from its start, that keeps all of its rows
 func full_layout(t *testing.T, s *Source, columns uint) *window {
 	t.Helper()
+	return full_layout_as(t, s, layout{wrap: true, columns: columns})
+}
+
+func full_layout_as(t *testing.T, s *Source, l layout) *window {
+	t.Helper()
 	generation, _, _ := s.State()
-	w, err := new_window(s, generation, 0, checkpoint{}, columns)
+	w, err := new_window(s, generation, checkpoint{}, l, vt.UnlimitedScrollback, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +95,17 @@ func TestSourceCheckpoints(t *testing.T) {
 		}
 	}
 
+	// scaled text takes up rows of the lines below it, so that the lines it
+	// can reach do not have safe checkpoints
+	s = new_source(r, 1, "a\n\x1b]66;s=3;S\x07\nb\nc\nd\n")
+	var safe []bool
+	for _, cp := range s.checkpoints {
+		safe = append(safe, cp.safe)
+	}
+	if diff := cmp.Diff([]bool{true, true, false, false, true, true}, safe); diff != "" {
+		t.Fatalf("safe checkpoints:\n%s", diff)
+	}
+
 	// the formatting and hyperlinks are carried across checkpoints, so that
 	// laying out from a checkpoint gives the rows of laying out from the start
 	var b strings.Builder
@@ -117,7 +134,7 @@ func TestSourceCheckpoints(t *testing.T) {
 		t.Fatalf("only %d checkpoints", len(s.checkpoints))
 	}
 	for i, cp := range s.checkpoints {
-		w, err := new_window(s, s.generation, i, cp, 13)
+		w, err := new_window(s, s.generation, cp, layout{wrap: true, columns: 13}, vt.UnlimitedScrollback, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

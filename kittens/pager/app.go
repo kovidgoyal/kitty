@@ -45,8 +45,8 @@ type app struct {
 	// When the last draw was, and whether a draw was put off until later
 	last_draw          time.Time
 	draw_later_pending bool
-	// The part of a row the wheel scrolled by, that is not scrolled yet
-	wheel_pending float64
+	// The parts of a row and a column the wheel scrolled by, that are not scrolled yet
+	wheel_pending, wheel_pending_x float64
 }
 
 // A pager showing the input, which is read by another goroutine
@@ -150,9 +150,28 @@ func (self *app) dispatch_action(name, args string) (err error) {
 			err = v.ScrollHalfPages(1)
 		case "prev-half-page":
 			err = v.ScrollHalfPages(-1)
+		case "line-start":
+			err = v.ScrollToLineStart()
+		case "line-end":
+			err = v.ScrollToLineEnd()
 		default:
 			return fmt.Errorf("Unknown place to scroll_to: %#v", args)
 		}
+	case "scroll_sideways":
+		switch args = strings.TrimSpace(args); args {
+		case "half-page-right":
+			err = v.ScrollSideways(max(1, int(self.columns)/2))
+		case "half-page-left":
+			err = v.ScrollSideways(-max(1, int(self.columns)/2))
+		default:
+			n, cerr := strconv.Atoi(args)
+			if cerr != nil {
+				return fmt.Errorf("The number of columns to scroll_sideways is not a number: %#v", args)
+			}
+			err = v.ScrollSideways(n)
+		}
+	case "toggle_wrap":
+		err = v.SetWrap(!v.Wrap())
 	default:
 		return fmt.Errorf("Unknown action: %#v", name)
 	}
@@ -171,33 +190,49 @@ func (self *app) on_key_event(ev *loop.KeyEvent) error {
 	return nil
 }
 
-// The number of rows to scroll for a wheel event, negative for up, 0 if it
-// is not a wheel event. Parts of a row, from touchpads and high resolution
-// wheels, add up over events.
-func (self *app) wheel_rows(ev *loop.MouseEvent, cell_height int) int {
-	lines_per_click := self.conf.Wheel_scroll_multiplier
-	var lines float64
-	switch {
-	case ev.Event_type == loop.MOUSE_WHEEL:
-		_, lines = ev.Wheel.Lines(cell_height, lines_per_click)
-	case ev.Event_type == loop.MOUSE_PRESS && ev.Buttons&loop.MOUSE_WHEEL_UP != 0:
-		lines = -lines_per_click
-	case ev.Event_type == loop.MOUSE_PRESS && ev.Buttons&loop.MOUSE_WHEEL_DOWN != 0:
-		lines = lines_per_click
-	default:
+// The number of columns and rows to scroll for a wheel event, negative for
+// left and up, 0 if it is not a wheel event. Parts of a row or column, from
+// touchpads and high resolution wheels, add up over events.
+func (self *app) wheel_scroll(ev *loop.MouseEvent, cell_width, cell_height int) (columns, rows int) {
+	per_click := self.conf.Wheel_scroll_multiplier
+	var dx, dy float64
+	switch ev.Event_type {
+	case loop.MOUSE_WHEEL:
+		if px, py, ok := ev.Wheel.PixelDeltas(); ok {
+			if cell_width > 0 && cell_height > 0 {
+				dx, dy = px/float64(cell_width), py/float64(cell_height)
+			}
+		} else {
+			dx, dy = ev.Wheel.Lines(cell_height, per_click)
+		}
+	case loop.MOUSE_PRESS:
+		switch {
+		case ev.Buttons&loop.MOUSE_WHEEL_UP != 0:
+			dy = -per_click
+		case ev.Buttons&loop.MOUSE_WHEEL_DOWN != 0:
+			dy = per_click
+		case ev.Buttons&loop.MOUSE_WHEEL_LEFT != 0:
+			dx = -per_click
+		case ev.Buttons&loop.MOUSE_WHEEL_RIGHT != 0:
+			dx = per_click
+		}
+	}
+	return add_wheel_delta(&self.wheel_pending_x, dx), add_wheel_delta(&self.wheel_pending, dy)
+}
+
+// Add delta to the part of a row or column pending, returning the whole rows
+// or columns to scroll by
+func add_wheel_delta(pending *float64, delta float64) int {
+	if delta == 0 {
 		return 0
 	}
-	if lines == 0 {
-		// scrolling sideways
-		return 0
-	}
-	if (lines < 0) != (self.wheel_pending < 0) {
+	if (delta < 0) != (*pending < 0) {
 		// a change of direction starts again
-		self.wheel_pending = 0
+		*pending = 0
 	}
-	self.wheel_pending += lines
-	ans := math.Trunc(self.wheel_pending)
-	self.wheel_pending -= ans
+	*pending += delta
+	ans := math.Trunc(*pending)
+	*pending -= ans
 	return int(ans)
 }
 
@@ -207,16 +242,24 @@ func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
 	if err != nil {
 		return err
 	}
-	if rows := self.wheel_rows(ev, int(sz.CellHeight)); rows != 0 {
-		if err := self.apply_input_changes(); err != nil {
-			return err
-		}
+	columns, rows := self.wheel_scroll(ev, int(sz.CellWidth), int(sz.CellHeight))
+	if columns == 0 && rows == 0 {
+		return nil
+	}
+	if err := self.apply_input_changes(); err != nil {
+		return err
+	}
+	if rows != 0 {
 		if err := self.view.ScrollBy(rows); err != nil {
 			return err
 		}
-		return self.draw()
 	}
-	return nil
+	if columns != 0 {
+		if err := self.view.ScrollSideways(columns); err != nil {
+			return err
+		}
+	}
+	return self.draw()
 }
 
 // The text of the status line, padded to the width of the window

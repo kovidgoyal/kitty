@@ -8,49 +8,140 @@ import (
 
 var _ = fmt.Print
 
-// The default for View.max_checkpoint_lag
-const default_max_checkpoint_lag = 4
+// The default for View.max_lag
+const default_max_lag = 64 * 1024
+
+// The number of layouts whose checkpoints and rows of long lines are cached
+const max_layout_caches = 4
+
+// Long lines whose number of rows is cached have at least this many rows
+const min_cached_line_rows = 64
 
 // What of the input is shown in a window of the terminal, height rows starting
 // at a row of a line. The rows are got from a window, see window, which is
 // laid out again from a later checkpoint when the view moves down far enough,
-// and from an earlier one when it moves up above where the window is safe, so
-// only the part of the input around the view is laid out. Not safe for
-// concurrent use.
+// and from an earlier one when it moves up above the rows the window has, so
+// only the part of the input around the view is laid out. The checkpoints
+// are those of the source, at the start of lines, and the ones windows record
+// in long lines, so that the rows of a long line can be laid out exactly
+// without laying out all of the line before them. Lines are either wrapped at
+// the width of the view, or not, in which case the view shows the columns of
+// the lines starting at x. Not safe for concurrent use.
 type View struct {
 	src             *Source
 	columns, height uint
 	// Whether the view stays at the end of the input when it grows, if it is there
 	follow bool
-	// The first row shown is row skip of line
-	line, skip int
+	// Whether lines are wrapped
+	wrap bool
+	// The first row shown is the row of line that has the cell col of the
+	// line, as if all rows were as wide as the view. It does not change when
+	// the width of the view does, so that the view keeps showing about the
+	// same part of a long line, see skip().
+	line, col int
+	// The first column of the lines shown when they are not wrapped
+	x          int
 	win        *window
 	generation uint64
-	// How many checkpoints the window can start before the one that would be
-	// used for the first line shown, before it is laid out again, which
-	// limits how much of the input is laid out
-	max_checkpoint_lag int
+	// The checkpoints and rows of long lines for the layouts the input was
+	// laid out in, by the number of columns, 0 for lines that are not wrapped
+	caches map[uint]*layout_cache
+	// How far in the input the window can start before the checkpoint that
+	// would be used for the first row shown, before it is laid out again,
+	// which limits how much of the input is laid out
+	max_lag int64
 }
 
 // A view of the input, which stays at the end of it as it grows if follow is set and it is at the end
 func NewView(src *Source, follow bool) *View {
 	generation, _, _ := src.State()
-	return &View{src: src, follow: follow, columns: 80, generation: generation, max_checkpoint_lag: default_max_checkpoint_lag}
+	return &View{src: src, follow: follow, wrap: true, columns: 80, generation: generation, caches: map[uint]*layout_cache{}, max_lag: default_max_lag}
 }
 
-// The window to get the rows of the line from, laid out from a checkpoint at
-// least unsafe_lines above the line, so that scaled text above it is drawn.
-func (self *View) window_for(line int) (*window, error) {
-	idx, cp, ok := self.src.CheckpointForLine(self.generation, line-unsafe_lines)
+// The row of the line that is the first one shown, see View.col
+func (self *View) skip() int { return self.col / int(self.columns) }
+
+func (self *View) set_skip(skip int) { self.col = skip * int(self.columns) }
+
+// The number of rows of history the window keeps, enough for the rows shown
+// and those parsed after them, see parse_step
+func (self *View) history_rows() uint { return 2*self.height + 1024 }
+
+// The layout cache for the layout of the view
+func (self *View) cache() *layout_cache {
+	key := uint(0)
+	if self.wrap {
+		key = self.columns
+	}
+	c := self.caches[key]
+	if c == nil {
+		if len(self.caches) >= max_layout_caches {
+			clear(self.caches)
+		}
+		c = new_layout_cache()
+		self.caches[key] = c
+	}
+	return c
+}
+
+// Whether the window has the layout of the view, for lines that are not
+// wrapped, whether its band has the columns shown, with enough columns on
+// either side that chars cut by its sides are not shown, see band.
+func (self *View) has_layout(w *window) bool {
+	l := w.layout
+	if l.wrap != self.wrap {
+		return false
+	}
+	if self.wrap {
+		return l.columns == self.columns
+	}
+	return (l.origin == 0 || self.x >= l.origin+band_edge) && self.x+int(self.columns)+band_edge <= l.origin+int(l.columns)
+}
+
+// The layout for the view, with a band that has room for scrolling sideways
+// on either side when lines are not wrapped
+func (self *View) layout() layout {
+	if self.wrap {
+		return layout{wrap: true, columns: self.columns}
+	}
+	margin := band_edge + max(64, int(self.columns)/2)
+	origin := max(0, self.x-margin) &^ 7
+	return layout{columns: uint(self.x+int(self.columns)+margin-origin+7) &^ 7, origin: origin}
+}
+
+// The last checkpoint from which the row of the line is laid out exactly, see window.exact_for()
+func (self *View) checkpoint_for(line, row int) checkpoint {
+	_, cp, ok := self.src.CheckpointForLine(self.generation, line)
+	if ok && !cp.safe {
+		_, cp, ok = self.src.CheckpointForLine(self.generation, line-unsafe_lines)
+	}
 	if !ok {
 		// the input started again, the view is reset by SourceChanged(),
 		// until then it shows an empty window
-		idx, cp = 0, checkpoint{}
+		cp = checkpoint{}
 	}
-	if w := self.win; w != nil && w.columns == self.columns && w.generation == self.generation && w.checkpoint <= idx && idx-w.checkpoint <= self.max_checkpoint_lag {
+	if self.wrap {
+		if c, ok := self.cache().before(line, row); ok && c.offset > cp.offset {
+			cp = c
+		}
+	}
+	return cp
+}
+
+// The window to get the row of the line from, which lays it out exactly, see checkpoint_for()
+func (self *View) window_for(line, row int) (*window, error) {
+	return self.window_from(self.checkpoint_for(line, row), line, row)
+}
+
+// The window to get the row of the line from, the current one if it lays it
+// out exactly and does not start too far before the checkpoint, or one laid
+// out from the checkpoint
+func (self *View) window_from(cp checkpoint, line, row int) (*window, error) {
+	if w := self.win; w != nil && w.generation == self.generation && self.has_layout(w) && w.history >= self.history_rows() &&
+		w.start.offset <= cp.offset && cp.offset-w.start.offset <= self.max_lag && w.exact_for(line, row) && w.retains(line, row) {
 		return w, nil
 	}
-	w, err := new_window(self.src, self.generation, idx, cp, self.columns)
+	w, err := new_window(self.src, self.generation, cp, self.layout(), self.history_rows(), self.cache())
 	if err != nil {
 		return nil, err
 	}
@@ -59,33 +150,74 @@ func (self *View) window_for(line int) (*window, error) {
 }
 
 // The window to get the rows from and the first row shown in it. If the line
-// of the view is not in the input, which can be the case after the window is
-// laid out for a different number of columns, it is moved to the last line.
+// of the view is not in the input, which can only be the case for an empty
+// window, see checkpoint_for(), it is moved to the last line.
 func (self *View) locate() (*window, int, error) {
-	w, err := self.window_for(self.line)
+	w, err := self.window_for(self.line, self.skip())
 	if err != nil {
 		return nil, 0, err
 	}
 	if !w.parse_to_line(self.line) {
-		self.line, self.skip = w.last_line(), 0
+		self.line, self.col = w.last_line(), 0
 	}
-	return w, w.line_start(self.line) + self.skip, nil
+	return w, w.line_start(self.line) + self.skip(), nil
+}
+
+// The number of rows of the line, and whether it is the last line. Parses
+// the input up to the start of the next line, the rows of the last line are
+// those parsed so far.
+func (self *View) rows_of_line(line int) (int, bool, error) {
+	c := self.cache()
+	if n, ok := c.line_rows[line]; ok {
+		return n, false, nil
+	}
+	var err error
+	w := self.win
+	switch {
+	case w != nil && w.generation == self.generation && w.layout.wrap == self.wrap && (!self.wrap || w.layout.columns == self.columns) &&
+		w.counts_rows_of(line) && line <= w.last_line():
+		// the window has the line, the rows of which do not depend on its
+		// band when lines are not wrapped
+	default:
+		// the rows of a long line are counted from a checkpoint in it, if
+		// there is one, as the rows above it in the line are known
+		if cp, ok := c.before(line+1, 0); ok && self.wrap && cp.line == line {
+			w, err = self.window_from(cp, line, cp.row+1)
+		} else {
+			w, err = self.window_for(line, 0)
+		}
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if !w.parse_to_line(line + 1) {
+		w.parse_to_end()
+		return max(0, w.num_rows()-w.line_start(line)), true, nil
+	}
+	n := w.line_start(line+1) - w.line_start(line)
+	if n >= min_cached_line_rows {
+		c.line_rows[line] = n
+	}
+	return n, false, nil
 }
 
 // Scroll down, without checking for the end of the input
 func (self *View) scroll_down(rows int) error {
 	for rows > 0 {
-		w, _, err := self.locate()
+		if _, _, err := self.locate(); err != nil {
+			return err
+		}
+		n, is_last, err := self.rows_of_line(self.line)
 		if err != nil {
 			return err
 		}
-		n := w.rows_of_line(self.line)
-		if self.skip+rows < n || self.line >= w.last_line() {
-			self.skip = min(self.skip+rows, max(self.skip, n))
+		skip := self.skip()
+		if skip+rows < n || is_last {
+			self.set_skip(min(skip+rows, max(skip, n)))
 			return nil
 		}
-		rows -= n - self.skip
-		self.line, self.skip = self.line+1, 0
+		rows -= n - skip
+		self.line, self.col = self.line+1, 0
 	}
 	return nil
 }
@@ -93,21 +225,22 @@ func (self *View) scroll_down(rows int) error {
 // Scroll up, not past the start of the input
 func (self *View) scroll_up(rows int) error {
 	for rows > 0 {
-		if self.skip >= rows {
-			self.skip -= rows
+		skip := self.skip()
+		if skip >= rows {
+			self.set_skip(skip - rows)
 			return nil
 		}
-		rows -= self.skip
+		rows -= skip
 		if self.line == 0 {
-			self.skip = 0
+			self.col = 0
 			return nil
 		}
 		self.line--
-		w, _, err := self.locate()
+		n, _, err := self.rows_of_line(self.line)
 		if err != nil {
 			return err
 		}
-		self.skip = w.rows_of_line(self.line)
+		self.set_skip(n)
 	}
 	return nil
 }
@@ -144,9 +277,21 @@ func (self *View) at_end() (bool, error) {
 	return w.num_rows() <= top+int(self.height), nil
 }
 
-// Change the size of the window of the terminal, keeping the first row
-// shown, or the last one if the view is at the end and follows the input
-func (self *View) SetSize(columns, height uint) error {
+// Keep the first row shown in its line, after the layout changed
+func (self *View) relayout() error {
+	n, _, err := self.rows_of_line(self.line)
+	if err != nil {
+		return err
+	}
+	if self.skip() >= n {
+		self.set_skip(max(0, n-1))
+	}
+	return nil
+}
+
+// Change the layout with change(), keeping the first row shown, or the last
+// one if the view is at the end and follows the input
+func (self *View) change_layout(change func()) error {
 	stay_at_end := false
 	if self.follow && self.height > 0 {
 		var err error
@@ -154,24 +299,39 @@ func (self *View) SetSize(columns, height uint) error {
 			return err
 		}
 	}
-	columns = max(1, columns)
-	if columns != self.columns {
-		// keep showing the cells of the line that were shown, as far as possible
-		self.skip = self.skip * int(self.columns) / int(columns)
-		self.columns, self.win = columns, nil
-	}
-	self.height = height
-	w, _, err := self.locate()
-	if err != nil {
+	change()
+	if err := self.relayout(); err != nil {
 		return err
-	}
-	if n := w.rows_of_line(self.line); self.skip >= n {
-		self.skip = max(0, n-1)
 	}
 	if stay_at_end {
 		return self.ScrollToEnd()
 	}
 	return self.clamp()
+}
+
+// Change the size of the window of the terminal
+func (self *View) SetSize(columns, height uint) error {
+	return self.change_layout(func() { self.columns, self.height = max(1, columns), height })
+}
+
+// Whether lines are wrapped
+func (self *View) Wrap() bool { return self.wrap }
+
+// Wrap lines, or not, keeping the line shown first. When lines are wrapped,
+// the first row shown is the one with the first column shown when they were
+// not.
+func (self *View) SetWrap(wrap bool) error {
+	if wrap == self.wrap {
+		return nil
+	}
+	return self.change_layout(func() {
+		self.wrap = wrap
+		if wrap {
+			self.col = self.x
+		} else {
+			self.col = 0
+		}
+	})
 }
 
 // Scroll down by rows, up if negative, not past the start or past the last full page
@@ -200,21 +360,80 @@ func (self *View) ScrollHalfPages(halves int) error {
 
 // Show the start of the input
 func (self *View) ScrollToStart() error {
-	self.line, self.skip = 0, 0
+	self.line, self.col = 0, 0
 	return self.clamp()
 }
 
 // Show the end of the input
 func (self *View) ScrollToEnd() error {
 	_, _, num_lines := self.src.State()
-	self.line, self.skip = max(0, num_lines-1), 0
-	w, _, err := self.locate()
+	w, err := self.window_for(max(0, num_lines-1), 1<<62)
 	if err != nil {
 		return err
 	}
 	w.parse_to_end()
-	self.line, self.skip = w.line_of_row(w.num_rows())
+	line, skip := w.line_of_row(w.num_rows())
+	self.line = line
+	self.set_skip(skip)
 	return self.clamp()
+}
+
+// The number of columns the longest line shown takes up, when lines are not wrapped
+func (self *View) longest_line_shown() (int, error) {
+	if self.wrap {
+		return 0, nil
+	}
+	w, top, err := self.parse_shown()
+	if err != nil {
+		return 0, err
+	}
+	first, _ := w.line_of_row(top)
+	last, _ := w.line_of_row(top + max(1, int(self.height)) - 1)
+	ans := 0
+	for line := first; line <= last; line++ {
+		ans = max(ans, w.line_width(line))
+	}
+	return ans, nil
+}
+
+// The first column shown when lines are not wrapped
+func (self *View) X() int { return self.x }
+
+// Scroll sideways by columns, to the right if positive, when lines are not
+// wrapped, not further right than needed to show the end of the longest line
+// shown
+func (self *View) ScrollSideways(columns int) error {
+	if self.wrap || columns == 0 {
+		return nil
+	}
+	if columns < 0 {
+		self.x = max(0, self.x+columns)
+		return nil
+	}
+	longest, err := self.longest_line_shown()
+	if err != nil {
+		return err
+	}
+	self.x = max(self.x, min(self.x+columns, longest-int(self.columns)))
+	return nil
+}
+
+// Show the end of the longest line shown at the right edge, when lines are not wrapped
+func (self *View) ScrollToLineEnd() error {
+	if self.wrap {
+		return nil
+	}
+	longest, err := self.longest_line_shown()
+	if err == nil {
+		self.x = max(0, longest-int(self.columns))
+	}
+	return err
+}
+
+// Show the start of the lines
+func (self *View) ScrollToLineStart() error {
+	self.x = 0
+	return nil
 }
 
 // Called when the input has grown or started again, scrolls to the end if the
@@ -222,7 +441,8 @@ func (self *View) ScrollToEnd() error {
 func (self *View) SourceChanged(was_at_end bool) error {
 	if generation, _, _ := self.src.State(); generation != self.generation {
 		self.generation, self.win = generation, nil
-		self.line, self.skip = 0, 0
+		clear(self.caches)
+		self.line, self.col, self.x = 0, 0, 0
 	}
 	if self.follow && was_at_end {
 		return self.ScrollToEnd()
@@ -248,7 +468,13 @@ func (self *View) Render() (ans Frame, err error) {
 		return ans, err
 	}
 	bottom := top + int(self.height)
-	ans.Rows, ans.AtEnd = w.rows(top, bottom), w.num_rows() <= bottom
+	if self.wrap {
+		ans.Rows = w.rows(top, bottom)
+	} else {
+		x := uint(self.x - w.layout.origin)
+		ans.Rows = w.rect(top, bottom, x, x+self.columns)
+	}
+	ans.AtEnd = w.num_rows() <= bottom
 	_, size, num_lines := self.src.State()
 	switch {
 	case size == 0:

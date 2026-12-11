@@ -72,6 +72,35 @@ map('Scroll down half page', 'scroll_half_page_down --allow-fallback=shifted,asc
 
 map('Scroll up half page', 'scroll_half_page_up --allow-fallback=shifted,ascii u scroll_to prev-half-page')
 map('Scroll up half page', 'scroll_half_page_up --allow-fallback=shifted,ascii ctrl+u scroll_to prev-half-page')
+
+map(
+    'Scroll right half page',
+    'scroll_right right scroll_sideways half-page-right',
+    long_text="""
+Scroll sideways, when lines are not wrapped. Use, for example,
+:code:`scroll_sideways 4` to scroll by a number of columns, to the left if negative.
+""",
+)
+map('Scroll right half page', 'scroll_right --allow-fallback=shifted,ascii alt+) scroll_sideways half-page-right')
+
+map('Scroll left half page', 'scroll_left left scroll_sideways half-page-left')
+map('Scroll left half page', 'scroll_left --allow-fallback=shifted,ascii alt+( scroll_sideways half-page-left')
+
+map('Scroll to the end of the longest line shown', 'scroll_line_end ctrl+right scroll_to line-end')
+map('Scroll to the end of the longest line shown', 'scroll_line_end --allow-fallback=shifted,ascii alt+} scroll_to line-end')
+
+map('Scroll to the start of lines', 'scroll_line_start ctrl+left scroll_to line-start')
+map('Scroll to the start of lines', 'scroll_line_start --allow-fallback=shifted,ascii alt+{ scroll_to line-start')
+
+map(
+    'Toggle wrapping of lines',
+    'toggle_wrap --allow-fallback=shifted,ascii ->shift+s toggle_wrap',
+    long_text="""
+Lines that are wider than the window are wrapped onto the rows below them, or
+cut at the right edge of the window, in which case the window can be scrolled
+sideways to show the rest of them.
+""",
+)
 egr()  # }}}
 
 OPTIONS = partial(
