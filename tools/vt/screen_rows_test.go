@@ -138,3 +138,25 @@ func TestPaddedRowsAsANSI(t *testing.T) {
 		}
 	}
 }
+
+func TestPaddedRowsAsANSIRestyled(t *testing.T) {
+	s, err := NewScreen(8, 2, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetMode(LNM, false)
+	NewParser(s).Parse([]byte("ab\x1b[1mcd\x1b[m\nxyz"))
+	// make cells 1 to 2 of the first row reverse, the others are unchanged
+	restyle := func(y int, x uint, st *CellStyle) {
+		if y == 0 && 1 <= x && x <= 2 {
+			st.Attrs.Set_reverse(1)
+		}
+	}
+	expected := []string{"a\x1b[7mb\x1b[22;1mc\x1b[27md\x1b[m    ", "xyz     "}
+	if diff := cmp.Diff(expected, s.PaddedRowsAsANSIRestyled(0, 2, 0, 8, restyle)); diff != "" {
+		t.Fatalf("restyled rows:\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"ab\x1b[22;1mcd\x1b[m    ", "xyz     "}, s.PaddedRowsAsANSI(0, 2, 0, 8)); diff != "" {
+		t.Fatalf("rows:\n%s", diff)
+	}
+}
