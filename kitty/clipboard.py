@@ -284,6 +284,7 @@ class WriteRequest:
         self.aliases: dict[str, str] = {}
         self.committed = False
         self.permission_pending = True
+        self.permission_dialog_window_id = 0
         self.commit_pending = False
         self.aborted = False
 
@@ -423,6 +424,9 @@ class ClipboardRequestManager:
             )
             self.handle_read_request(rr)
         elif typ == 'write':
+            if (old := self.in_flight_write_request) is not None:
+                # The client has abandoned the previous write
+                self.close_permission_dialog(old)
             self.in_flight_write_request = WriteRequest(
                 is_primary_selection=m.get('loc', '') == 'primary',
                 protocol_type=ProtocolType.osc_5522,
@@ -471,8 +475,14 @@ class ClipboardRequestManager:
             if wr.max_size_exceeded:
                 self.abort_write_request(wr, 'EFBIG')
 
+    def close_permission_dialog(self, wr: WriteRequest) -> None:
+        if wr.permission_dialog_window_id:
+            get_boss().mark_window_for_close(wr.permission_dialog_window_id)
+            wr.permission_dialog_window_id = 0
+
     def abort_write_request(self, wr: WriteRequest, status: str) -> None:
         self.in_flight_write_request = None
+        self.close_permission_dialog(wr)
         w = get_boss().window_id_map.get(self.window_id)
         if w is not None:
             w.screen.send_escape_code_to_child(ESC_OSC, wr.encode_response(status=status))
@@ -546,6 +556,7 @@ class ClipboardRequestManager:
                     wid = w.id
 
                     def callback(granted: bool) -> None:
+                        wr.permission_dialog_window_id = 0
                         if wr is not self.in_flight_write_request:
                             return
                         if granted:
@@ -558,15 +569,16 @@ class ClipboardRequestManager:
                                 w.screen.send_escape_code_to_child(ESC_OSC, wr.encode_response(status='EPERM'))
                             self.in_flight_write_request = None
 
-                    self.request_permission(w, wr.human_name, wr.password, callback, for_write=True)
+                    wr.permission_dialog_window_id = self.request_permission(w, wr.human_name, wr.password, callback, for_write=True)
             else:
                 self.in_flight_write_request = None
                 w.screen.send_escape_code_to_child(ESC_OSC, wr.encode_response(status='EPERM'))
 
-    def request_permission(self, window: WindowType, human_name: str, password: str, callback: Callable[[bool], None], for_write: bool = False) -> None:
+    def request_permission(self, window: WindowType, human_name: str, password: str, callback: Callable[[bool], None], for_write: bool = False) -> int:
+        "Returns the id of the permission dialog window or zero if no dialog was shown"
         if (gp := self.granted_passwords.get(password)) and (gp.write_ban if for_write else gp.read_ban):
             callback(False)
-            return
+            return 0
 
         def cb(q: str) -> None:
             p = self.granted_passwords.get(password)
@@ -595,7 +607,7 @@ class ClipboardRequestManager:
         msg += '\n\n' + ('If you choose "Ban" similar requests from this program will be automatically dis-allowed for the rest of this session.')
         from kittens.tui.operations import styled
 
-        get_boss().choose(
+        dialog = get_boss().choose(
             msg.format(styled(human_name, fg='yellow')),
             cb,
             'a;green:Allow',
@@ -606,6 +618,7 @@ class ClipboardRequestManager:
             window=window,
             title=_('A program wants to access the clipboard'),
         )
+        return 0 if dialog is None else dialog.id
 
     def password_is_allowed_already(self, password: str, for_write: bool = False) -> bool:
         q = self.granted_passwords.get(password)
@@ -731,5 +744,6 @@ class ClipboardRequestManager:
 
     def close(self) -> None:
         if self.in_flight_write_request is not None:
+            self.close_permission_dialog(self.in_flight_write_request)
             self.in_flight_write_request = None
         self.osc52_in_flight_write_requests.clear()

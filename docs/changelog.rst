@@ -251,6 +251,10 @@ Detailed list of changes
 - Fix clipboard writes being lost when permission is granted before all the
   data has been received
 
+- Close the clipboard write permission dialog when its write request is
+  abandoned, for example, because the program started a new write request or
+  sent invalid data
+
 - OpenGL: Report the error and exit cleanly instead of crashing when the
   driver fails to map a GPU buffer, for example when it is out of memory
   (:iss:`10976`)

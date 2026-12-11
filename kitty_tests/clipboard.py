@@ -82,6 +82,66 @@ class TestClipboard(BaseTest):
                     finally:
                         set_boss(None)
 
+    def test_clipboard_write_permission_dialog_closed(self):
+        from types import MethodType, SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        from kitty.clipboard import Clipboard, ClipboardRequestManager, encode_mime
+        from kitty.fast_data_types import set_boss
+        from kitty.window import Window
+
+        from .base import parse_bytes
+
+        s = self.create_screen(options={'clipboard_control': ('read-clipboard',)})
+        c = s.callbacks
+        crm = ClipboardRequestManager(1)
+        w = SimpleNamespace(id=1, screen=s, clipboard_request_manager=crm)
+        c.clipboard_control = MethodType(Window.clipboard_control, w)
+        dialogs = iter(SimpleNamespace(id=i) for i in range(101, 105))
+        boss = SimpleNamespace(
+            clipboard=Clipboard(), window_id_map={w.id: w}, choose=Mock(side_effect=lambda *a, **k: next(dialogs)), mark_window_for_close=Mock()
+        )
+        set_boss(boss)
+        auth = f'pw={encode_mime("test")}:name={encode_mime("Clipboard test")}'
+
+        def send(metadata, payload=b''):
+            data = metadata.encode('ascii')
+            if payload:
+                data += b';' + standard_b64encode(payload)
+            parse_bytes(s, b'\x1b]5522;' + data + b'\x1b\\')
+
+        try:
+            with patch('kitty.clipboard.set_clipboard_data_types'):
+                send(f'type=write:id=w1:{auth}')
+                first_reply = boss.choose.call_args.args[1]
+                send(f'type=write:id=w2:{auth}')
+                # Starting a new write closes the dialog for the abandoned one
+                boss.mark_window_for_close.assert_called_once_with(101)
+                self.ae(boss.choose.call_count, 2)
+                second_reply = boss.choose.call_args.args[1]
+                # Closing the stale dialog aborts it, which must be a no-op
+                first_reply('')
+                self.ae(c.wtcbuf, b'')
+                second_reply('a')
+                send(f'type=wdata:mime={encode_mime("text/plain")}', b'new data')
+                send('type=wdata')
+                self.ae(c.wtcbuf, b'\x1b]5522;type=write:status=DONE:id=w2\x1b\\')
+                self.ae(b''.join(iter(boss.clipboard('text/plain'), b'')), b'new data')
+                boss.mark_window_for_close.assert_called_once()
+                # Aborting a write closes its dialog
+                c.clear()
+                send(f'type=write:id=w3:{auth}')
+                send('type=wdata:mime=!!!')
+                boss.mark_window_for_close.assert_called_with(103)
+                self.ae(c.wtcbuf, b'\x1b]5522;type=write:status=EINVAL:id=w3\x1b\\')
+                # Closing the window closes the dialog
+                send(f'type=write:id=w4:{auth}')
+                crm.close()
+                boss.mark_window_for_close.assert_called_with(104)
+                self.ae(boss.mark_window_for_close.call_count, 3)
+        finally:
+            set_boss(None)
+
     def test_base64_streaming_decoder(self):
         d = StreamingBase64Decoder()
         c = standard_b64encode(b'abcdef')
