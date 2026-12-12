@@ -281,6 +281,34 @@ func TestVisualSelectionNoWrap(t *testing.T) {
 	check("one two ", 7)
 }
 
+func TestSelectionResize(t *testing.T) {
+	for _, wrap := range []bool{true, false} {
+		a := selection_app(t, "one two three four\nx\n", 10, 2)
+		if !wrap {
+			if err := a.dispatch_action("toggle_wrap", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range []string{"v", "l"} {
+			if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: name}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.term = new_sim_terminal(t, 12, 4)
+		if err := a.resize(loop.ScreenSize{WidthCells: 12, HeightCells: 4, CellWidth: 10, CellHeight: 20}); err != nil {
+			t.Fatal(err)
+		}
+		// the selection stays only if the rows of lines are the same
+		expected := "on"
+		if wrap {
+			expected = ""
+		}
+		if text := a.selection_text(); text != expected || (a.visual == nil) != wrap {
+			t.Fatalf("wrap: %v, %#v selected after resizing, selecting with the keyboard: %v", wrap, text, a.visual != nil)
+		}
+	}
+}
+
 func TestCopyOnSelect(t *testing.T) {
 	for val, expected := range map[string]bool{"clipboard": true, "Yes": true, " true ": true, "y": true, "no": false, "": false, "a1": false, "primary": false} {
 		if got := is_copy_on_select_to_clipboard(val); got != expected {

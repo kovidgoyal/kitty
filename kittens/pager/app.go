@@ -155,15 +155,28 @@ func (self *app) on_resize(_, _ loop.ScreenSize) error {
 	if err != nil {
 		return err
 	}
-	self.set_size(sz)
-	if sz.WidthCells != self.view.columns {
-		// the rows of the selection are not the same any more
-		self.clear_selection()
+	return self.resize(sz)
+}
+
+// Show the view in the window of the terminal of the size
+func (self *app) resize(sz loop.ScreenSize) error {
+	if self.view.Wrap() && max(1, sz.WidthCells) != self.view.columns {
+		// lines are wrapped at the new width, unlike when they are not wrapped
+		self.rows_changed_selection()
 	}
-	if err = self.view.SetSize(self.columns, sz.HeightCells-min(sz.HeightCells, status_rows)); err != nil {
+	self.set_size(sz)
+	if err := self.view.SetSize(self.columns, sz.HeightCells-min(sz.HeightCells, status_rows)); err != nil {
 		return err
 	}
 	return self.draw()
+}
+
+// Remove the selection, and stop selecting with the keyboard, as the rows of
+// the lines are not the same any more, which the selection is in, see
+// TextPos.
+func (self *app) rows_changed_selection() {
+	self.clear_selection()
+	self.visual = nil
 }
 
 // Set the size of the window of the terminal, after which all of it is drawn
@@ -298,8 +311,7 @@ func (self *app) dispatch_action(name, args string) (err error) {
 			err = v.ScrollSideways(n)
 		}
 	case "toggle_wrap":
-		// the rows of the selection are not the same any more
-		self.clear_selection()
+		self.rows_changed_selection()
 		err = v.SetWrap(!v.Wrap())
 	case "copy_to_clipboard":
 		return self.copy_selection()
