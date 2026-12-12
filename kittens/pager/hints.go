@@ -93,8 +93,9 @@ func (self *app) place_hints() {
 	}
 }
 
-// Add a char to the label typed, opening the hyperlink once its label is complete
-func (self *app) type_hint_char(ch string) error {
+// Add a char to the label typed, opening the hyperlink once its label is
+// complete, in response to the key event with the serial
+func (self *app) type_hint_char(ch string, serial uint32) error {
 	hs := self.hints
 	hs.typed += ch
 	var matching []hint
@@ -109,10 +110,10 @@ func (self *app) type_hint_char(ch string) error {
 		self.message = "No hyperlink has that label"
 	case len(matching) == 1 && matching[0].label == hs.typed:
 		self.hints = nil
-		if err := self.open_url(matching[0].url); err != nil {
+		if msg, err := self.open_url(matching[0].url, serial); err != nil {
 			self.message = err.Error()
 		} else {
-			self.message = "Opened " + matching[0].url
+			self.message = msg
 		}
 	}
 	return self.draw()
@@ -136,7 +137,7 @@ func (self *app) on_hints_key_event(ev *loop.KeyEvent) error {
 		}
 		return self.draw()
 	case ev.Mods == 0 && len(ev.Key) == 1 && strings.Contains(hint_alphabet, ev.Key):
-		return self.type_hint_char(ev.Key)
+		return self.type_hint_char(ev.Key, ev.Serial)
 	}
 	return nil
 }

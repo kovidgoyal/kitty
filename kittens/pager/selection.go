@@ -4,9 +4,7 @@ package pager
 
 import (
 	"fmt"
-	"net/url"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -14,7 +12,6 @@ import (
 	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tui"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
-	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 )
 
@@ -230,44 +227,114 @@ func (self *app) link_at(x, y int) string {
 }
 
 // Open the hyperlink with the command of --open-link-with, which is the
-// program and its arguments, or else through kitty, with its open actions,
-// for the kinds of links that are safe to open
-func (self *app) open_url(raw string) error {
-	var argv []string
-	if self.open_link_with != "" {
-		var err error
-		if argv, err = shlex.Split(self.open_link_with); err != nil {
-			return err
-		}
-		argv = append(argv, raw)
-	} else {
-		u, err := url.Parse(raw)
-		if err != nil {
-			return err
-		}
-		switch strings.ToLower(u.Scheme) {
-		case "http", "https", "ftp", "mailto", "file":
-		default:
-			return fmt.Errorf("Not opening a link with the scheme: %s", u.Scheme)
-		}
-		if kitty := utils.KittyExe(); kitty != "" {
-			argv = []string{kitty, "+open", raw}
-		} else if runtime.GOOS == "darwin" {
-			argv = []string{"open", raw}
-		} else {
-			argv = []string{"xdg-open", raw}
-		}
+// program and its arguments, or else ask the terminal to open it as if the
+// user clicked on a hyperlink in it, in response to the key or mouse event
+// with the serial. Returns a message to show the user, if any, as the
+// terminal replies later, see on_open_url_response().
+func (self *app) open_url(raw string, serial uint32) (string, error) {
+	if self.open_link_with == "" {
+		return "", self.request_open_url(raw, serial)
+	}
+	argv, err := shlex.Split(self.open_link_with)
+	if err != nil {
+		return "", err
 	}
 	if len(argv) == 0 {
-		return fmt.Errorf("No command to open links with")
+		return "", fmt.Errorf("No command to open links with")
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := exec.Command(argv[0], append(argv[1:], raw)...)
 	if err := cmd.Start(); err != nil {
-		return err
+		return "", err
 	}
 	// only to reap it, its exit status is of no use
 	go func() { _ = cmd.Wait() }()
+	return "Opened " + raw, nil
+}
+
+// Whether the terminal can open URLs for the pager, see docs/open-url-protocol.rst
+type open_url_support int
+
+const (
+	open_url_support_unknown open_url_support = iota
+	open_url_supported
+	open_url_unsupported
+)
+
+const open_url_unsupported_message = "The terminal cannot open links, use --open-link-with to open them"
+
+// Ask the terminal whether it can open URLs, followed by a query all terminals
+// reply to, see on_capabilities()
+func (self *app) query_open_url_support() error {
+	self.open_url_query_id = "pager-query"
+	if err := self.lp.QueryOpenURLSupport(self.open_url_query_id); err != nil {
+		return err
+	}
+	self.lp.QueryCapabilities()
 	return nil
+}
+
+// Called when the terminal replies to the query all terminals reply to, after
+// the reply to the query for opening URLs, if it supports them
+func (self *app) on_capabilities() error {
+	if self.open_url_support != open_url_support_unknown {
+		return nil
+	}
+	self.open_url_support = open_url_unsupported
+	if len(self.pending_urls) > 0 {
+		clear(self.pending_urls)
+		self.message = open_url_unsupported_message
+		return self.draw()
+	}
+	return nil
+}
+
+func (self *app) request_open_url(raw string, serial uint32) error {
+	if self.open_url_support == open_url_unsupported {
+		return fmt.Errorf("%s", open_url_unsupported_message)
+	}
+	if serial == 0 {
+		return fmt.Errorf("The terminal did not identify the click or key press, which it needs to open links")
+	}
+	self.num_url_requests++
+	id := fmt.Sprintf("pager-%d", self.num_url_requests)
+	if err := self.lp.RequestOpenURL(loop.OpenURLRequest{Id: id, Serial: serial, URL: raw}); err != nil {
+		return err
+	}
+	if self.pending_urls == nil {
+		self.pending_urls = make(map[string]string)
+	}
+	self.pending_urls[id] = raw
+	return nil
+}
+
+// Called when the terminal replies to a query or request to open a URL
+func (self *app) on_open_url_response(r loop.OpenURLResponse) error {
+	if r.IsQueryReply {
+		if r.Id == self.open_url_query_id {
+			self.open_url_support = open_url_supported
+		}
+		return nil
+	}
+	url, found := self.pending_urls[r.Id]
+	if !found {
+		return nil
+	}
+	delete(self.pending_urls, r.Id)
+	switch r.Error {
+	case "":
+		return nil
+	case "EDISABLED":
+		self.message = "Opening links is turned off in the terminal"
+	case "ENOTFOCUSED":
+		self.message = "Not opening the link as the window is not focused"
+	case "ENOINPUT":
+		self.message = "Not opening the link as it was not in response to a recent click or key press"
+	case "EINVAL":
+		self.message = "Not a valid link: " + url
+	default:
+		self.message = fmt.Sprintf("The terminal did not open the link: %s", r.Error)
+	}
+	return self.draw()
 }
 
 // The hyperlink a mouse button was released over, if text was not selected
@@ -328,7 +395,7 @@ func (self *app) dispatch_mouse_action(ac *config.MouseAction, ev *loop.MouseEve
 				return fmt.Errorf("Unknown thing for mouse_handle_click: %#v", what)
 			}
 			if u != "" {
-				if err := self.open_url(u); err != nil {
+				if _, err := self.open_url(u, ev.Serial); err != nil {
 					self.message = err.Error()
 					return self.draw()
 				}

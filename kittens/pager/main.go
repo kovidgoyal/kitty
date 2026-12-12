@@ -66,22 +66,28 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers}
 	// only regular files that are read once are highlighted, see read_input()
 	highlight := opts.Syntax == "auto" && len(args) == 1 && !opts.Follow && opts.Role != "scrollback"
-	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents()
+	// The serials of the events are needed to ask the terminal to open hyperlinks
+	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents().ReportKeySerials()
 	lp.OnInitialize = func() (string, error) {
 		lp.SetCursorVisible(false)
 		lp.AllowLineWrapping(false)
 		lp.SetWindowTitle(name)
 		lp.QuerySmoothScrolling()
 		lp.QueryHorizontalSmoothScrolling()
-		if highlight {
-			// read once the colors of the terminal are known, to highlight with
-			lp.QueryCapabilities()
-		} else {
+		// also queries the capabilities, the colors of the terminal, to
+		// highlight with, so the input is read once they are known
+		if err := app.query_open_url_support(); err != nil {
+			return "", err
+		}
+		if !highlight {
 			app.start_reading(input_file, in_opts)
 		}
 		return "", app.on_resize(loop.ScreenSize{}, loop.ScreenSize{})
 	}
 	lp.OnCapabilitiesReceived = func(tc loop.TerminalCapabilities) error {
+		if err := app.on_capabilities(); err != nil {
+			return err
+		}
 		if highlight {
 			highlight = false
 			light := tc.ColorPreference == loop.LIGHT_COLOR_PREFERENCE

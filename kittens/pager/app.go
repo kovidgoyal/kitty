@@ -75,8 +75,15 @@ type app struct {
 	// The text selected
 	selection tui.MouseSelection
 	mouse     config.MouseShortcutTracker
-	// The command to open hyperlinks with, empty for kitty or the program of the system
+	// The command to open hyperlinks with, empty to ask the terminal to open them
 	open_link_with string
+	// Whether the terminal can open hyperlinks, the identifier of the query
+	// for it, and the hyperlinks it was asked to open and did not reply about
+	// yet, by the identifiers of the requests
+	open_url_support  open_url_support
+	open_url_query_id string
+	pending_urls      map[string]string
+	num_url_requests  int
 	// The hyperlinks the mouse was released over, for the clicks that are
 	// dispatched later, see clicked_link()
 	released_links []released_link
@@ -197,6 +204,9 @@ func (self *app) set_size(sz loop.ScreenSize) {
 func (self *app) on_escape_code(etype loop.EscapeCodeType, payload []byte) error {
 	if etype != loop.OSC {
 		return nil
+	}
+	if r, ok := loop.ParseOpenURLResponse(payload); ok {
+		return self.on_open_url_response(r)
 	}
 	switch {
 	case loop.IsSmoothScrollQueryResponse(payload) && !self.smooth.supported:

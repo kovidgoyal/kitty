@@ -4,11 +4,14 @@ package pager
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/vt"
 )
@@ -475,4 +478,77 @@ func TestStartLine(t *testing.T) {
 	if text := a.selection_text(); text != "51" {
 		t.Fatalf("%#v selected", text)
 	}
+}
+
+func TestOpenURLViaTerminal(t *testing.T) {
+	link := func(url, text string) string { return "\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\" }
+	a := selection_app(t, link("https://a.example/", "a")+" "+link("file:///b", "b")+"\n", 10, 3)
+	osc := func(payload string) {
+		t.Helper()
+		if err := a.on_escape_code(loop.OSC, []byte(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	choose := func(label string, serial uint32) {
+		t.Helper()
+		a.message = ""
+		if err := a.dispatch_action("hyperlink_hints", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: label, Serial: serial}); err != nil {
+			t.Fatal(err)
+		}
+		if a.hints != nil {
+			t.Fatalf("hints not closed after choosing %#v", label)
+		}
+	}
+	check := func(message string, pending ...string) {
+		t.Helper()
+		if a.message != message {
+			t.Fatalf("message: %#v != %#v", a.message, message)
+		}
+		actual := slices.Sorted(maps.Values(a.pending_urls))
+		if diff := cmp.Diff(pending, actual, cmpopts.EquateEmpty()); diff != "" {
+			t.Fatalf("pending:\n%s", diff)
+		}
+	}
+	// the terminal is asked once support is known
+	if err := a.query_open_url_support(); err != nil {
+		t.Fatal(err)
+	}
+	osc("5525;i=other-query:p=?;ok")
+	if a.open_url_support != open_url_support_unknown {
+		t.Fatal("support detected from the reply to another query")
+	}
+	osc("5525;i=pager-query:p=?;ok")
+	if a.open_url_support != open_url_supported {
+		t.Fatal("support not detected")
+	}
+	if err := a.on_capabilities(); err != nil || a.open_url_support != open_url_supported {
+		t.Fatalf("support changed by the capabilities: %v", err)
+	}
+	choose("a", 7)
+	check("", "https://a.example/")
+	osc("5525;i=pager-1;ok")
+	check("")
+	// replies to unknown requests are ignored
+	osc("5525;i=pager-1:e=ENOINPUT")
+	check("")
+	choose("s", 9)
+	check("", "file:///b")
+	osc("5525;i=pager-2:e=ENOTFOCUSED")
+	check("Not opening the link as the window is not focused")
+	// without the serial of the key press, the terminal cannot be asked
+	choose("a", 0)
+	check("The terminal did not identify the click or key press, which it needs to open links")
+	// terminals that do not reply to the query do not support it
+	a.open_url_support = open_url_support_unknown
+	choose("a", 11)
+	check("", "https://a.example/")
+	if err := a.on_capabilities(); err != nil {
+		t.Fatal(err)
+	}
+	check(open_url_unsupported_message)
+	choose("a", 12)
+	check(open_url_unsupported_message)
 }

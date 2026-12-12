@@ -230,8 +230,13 @@ followed is never highlighted. The colors are set by :opt:`pygments_style
 
 --open-link-with
 The command to open hyperlinks with when they are clicked. The URL is added as
-the last argument. By default kitty opens them, with its :doc:`open actions
-</open_actions>`, and only links to the web, mail and files are opened.
+the last argument. By default, the terminal is asked to open them, as if they
+were clicked on in the terminal, using the :doc:`protocol to open URLs
+</open-url-protocol>`. kitty then opens them in the same way as other
+hyperlinks, respecting :opt:`allow_hyperlinks` and its :doc:`open actions
+</open_actions>`, on the computer it runs on, even when the pager runs on
+another one over SSH. Links are not opened in terminals that do not support
+this protocol, unless this option is used.
 
 
 --config
