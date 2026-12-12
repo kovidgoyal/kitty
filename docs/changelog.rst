@@ -242,6 +242,9 @@ Detailed list of changes
 - Remote control: Automatically remove stale sockets left behind by a killed
   kitty when using :option:`kitty --listen-on`
 
+- Limit how deeply :doc:`choose-files </kittens/choose-files>` searches with
+  :opt:`max_depth <kitten-choose_files.max_depth>` in :file:`choose-files.conf` (:iss:`10798`)
+
 - Include Python type stub files in the installed package for better editor
   integration (:iss:`10955`)
 
