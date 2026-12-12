@@ -455,6 +455,35 @@ class TestFloats(BaseTest):
                 windows.remove_window(closing)
                 focused.assert_called_once_with(True)
             self.assertIs(windows.active_window, previous)
+        # The closed groups do not remain in the focus history
+        self.ae(list(windows.active_group_history), [windows.active_group.id])
+
+        # Closing a modal popup focuses the float below it
+        a = self.add_tab_float(tab, 20)
+        m = self.add_tab_float(tab, 21)
+        m.is_modal_popup = True
+        windows.remove_window(m)
+        self.assertIs(windows.active_window, a)
+        windows.remove_window(a)
+        self.assertIs(windows.active_window, main)
+
+        # Closing a float over a window focuses the window focused before it,
+        # which need not be its owner
+        tab, q, windows = self.make_float_tab(3)
+        owner, other = windows.groups[0], windows.all_windows[2]
+        windows.set_active_window_group_for(other)
+        f = CountingWindow(10)
+        q.add_window(windows, f, floating=parse_float_spec('size=10x5'), dock_owner=owner)
+        self.assertIs(windows.active_window, f)
+        windows.remove_window(f)
+        self.assertIs(windows.active_window, other)
+
+        # With no usable focus history, the focus goes to the owner
+        f = CountingWindow(11)
+        q.add_window(windows, f, floating=parse_float_spec('size=10x5'), dock_owner=owner)
+        windows.active_group_history.clear()
+        windows.remove_window(f)
+        self.assertIs(windows.active_main_group, owner)
 
     def test_closing_windows_closes_floats(self):
         q = make_layout(Tall)
@@ -1336,11 +1365,10 @@ class TestFloats(BaseTest):
         windows.remove_window(nested)
         self.assertIs(windows.active_window, popup)
         self.assertIs(windows.modal_window, popup)
-        # When the popup is closed, the focus returns to the window that had it before
+        # When the popup is closed, the focus returns to the window that had it
+        # before the popup was shown, which need not be its owner
         windows.remove_window(popup)
         self.assertIsNone(windows.modal_window)
-        self.assertIs(windows.active_window, second)
-        tab.set_active_window(first)
         self.assertIs(windows.active_window, first)
         # A popup is no longer modal once the window it floats over is closed, the tab closes it
         popup = add_popup(12, windows.group_for_window(first))

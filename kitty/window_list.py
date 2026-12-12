@@ -526,7 +526,8 @@ class WindowList:
         """
         ans = None
         for g in self.iter_float_groups():
-            if g.floating is not None and not g.floating.hidden and any(w.is_modal_popup for w in g):
+            # A window being closed is no longer in id_map and is not modal
+            if g.floating is not None and not g.floating.hidden and any(w.is_modal_popup and w.id in self.id_map for w in g):
                 ans = g
         return ans
 
@@ -850,23 +851,24 @@ class WindowList:
                 return x
         return len(self.groups) - 1
 
-    def make_previous_group_active(self, which: int = 1, notify: bool = True) -> None:
-        which = max(1, which)
+    def _previous_group_in_history(self, which: int = 1, exclude: WindowGroup | None = None) -> WindowGroup | None:
+        "The which-th most recently focused group, other than exclude, that still exists and can be focused, if any"
         gid_map = {g.id: g for g in self.groups}
         for d in self.iter_attached_groups():
-            if d.focusable:
+            if d.focusable and d is not exclude:
                 gid_map[d.id] = d
-        num = len(self.active_group_history)
-        for i in range(num):
-            idx = num - i - 1
-            gid = self.active_group_history[idx]
-            x = gid_map.get(gid)
-            if x is not None:
+        for gid in reversed(self.active_group_history):
+            if (x := gid_map.get(gid)) is not None:
                 which -= 1
                 if which < 1:
-                    self._set_active_group(x, notify=notify)
-                    return
-        self.set_active_group_idx(len(self.groups) - 1, notify=notify)
+                    return x
+        return None
+
+    def make_previous_group_active(self, which: int = 1, notify: bool = True) -> None:
+        if (x := self._previous_group_in_history(max(1, which))) is not None:
+            self._set_active_group(x, notify=notify)
+        else:
+            self.set_active_group_idx(len(self.groups) - 1, notify=notify)
 
     @property
     def num_groups(self) -> int:
@@ -1074,10 +1076,7 @@ class WindowList:
         group = self.group_for_window(q)
         if group is not None:
             if group.floating is not None and group.id == self._active_attached_id and len(group) == 1:
-                # Switch before removing the float so its owner is not added to the focus history.
-                with suppress(ValueError):
-                    self.active_group_history.remove(group.id)
-                self.make_previous_group_active(notify=False)
+                self._focus_previous_before_closing_float(group)
             group.remove_window(q)
             if not group:
                 if group.is_attached:
@@ -1090,6 +1089,20 @@ class WindowList:
         new_active_window = self.active_window
         if old_active_window is not new_active_window:
             self.notify_on_active_window_change(old_active_window, new_active_window)
+
+    def _focus_previous_before_closing_float(self, group: WindowGroup) -> None:
+        """
+        The focused floating group is being closed, give the focus to the
+        previously focused group. This is done before the group is removed, as
+        otherwise the focus would pass through its owner, putting the owner at
+        the top of the focus history. When there is no previously focused group,
+        the focus goes to the active normal group, once the group is removed.
+        """
+        if (previous := self._previous_group_in_history(exclude=group)) is not None:
+            self._set_active_group(previous, notify=False)
+        # Focusing previous pushes the closing group to the history
+        with suppress(ValueError):
+            self.active_group_history.remove(group.id)
 
     def _remove_attached_group(self, group: WindowGroup) -> None:
         containers = [self.tab_docks, self.orphaned_docks, self.os_window_docks, self.tab_floats, self.os_window_floats]
