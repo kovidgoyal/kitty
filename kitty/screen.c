@@ -4690,7 +4690,11 @@ set_mode_from_const(Screen *self, unsigned int mode, bool val) {
         MOUSE_MODE(MOUSE_URXVT_MODE, mouse_tracking_protocol, URXVT_PROTOCOL)
 
         case DETAILED_MOUSE_EVENTS:
-            if (val && !self->modes.mDETAILED_MOUSE_EVENTS) zero_at_ptr(&self->mouse_events);
+            // The times of the events are relative to when the mode was turned on
+            if (val && !self->modes.mDETAILED_MOUSE_EVENTS) {
+                zero_at_ptr(&self->mouse_events);
+                self->mouse_events.clock_origin = monotonic();
+            }
             self->modes.mDETAILED_MOUSE_EVENTS = val;
             detailed_mouse_events_changed(self);
             break;
@@ -4800,7 +4804,7 @@ screen_report_key_encoding_flags(Screen *self) {
     write_escape_code_to_child(self, ESC_CSI, buf);
 }
 
-// Serials and times of reported input events {{{
+// Serials of reported input events {{{
 
 // splitmix64, used only if secure random bytes are not available
 static uint64_t
@@ -4814,7 +4818,6 @@ next_random(uint64_t *state) {
 static void
 init_reported_input_events(ReportedInputEvents *r) {
     zero_at_ptr(r);
-    r->clock_origin = monotonic();
     if (!secure_random_bytes(&r->rng_state, sizeof(r->rng_state))) { r->rng_state = (uint64_t)monotonic() ^ (uint64_t)(uintptr_t)r; }
     // Serials are from 1 to INT32_MAX
     r->serial = 1 + (uint32_t)(next_random(&r->rng_state) % INT32_MAX);
@@ -4878,20 +4881,6 @@ screen_consume_activation_serial(Screen *self, uint32_t serial, monotonic_t max_
     return false;
 }
 
-// Returns the time of an event as reported to the program, in microseconds
-// since the screen was created, rounded down to a whole millisecond, so that
-// programs do not get precise timings of the user's input. Reported times never
-// decrease, as events can come from different sources, such as the system and
-// the synthesized momentum scrolling or key repeats, whose clocks need not agree.
-unsigned long long
-screen_input_event_time(Screen *self, monotonic_t timestamp) {
-    ReportedInputEvents *r = &self->reported_input;
-    const monotonic_t since_origin = timestamp - r->clock_origin;
-    unsigned long long ans = since_origin > 0 ? (unsigned long long)(since_origin / 1000000) * 1000u : 0;
-    if (ans < r->last_reported_time) ans = r->last_reported_time;
-    r->last_reported_time = ans;
-    return ans;
-}
 // }}}
 
 void

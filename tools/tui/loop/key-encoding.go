@@ -7,7 +7,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty"
@@ -112,10 +111,6 @@ type KeyEvent struct {
 	// terminal did not report it, see Loop.ReportKeySerials(). Opaque, only
 	// comparisons for equality are meaningful.
 	Serial uint32
-	// The time of the event, on the same clock as MouseEvent.Timestamp, only
-	// differences between the times of events are meaningful. Set only if
-	// Serial is not zero.
-	Timestamp time.Duration
 
 	// The CSI string this key event was decoded from. Empty if not decoded from CSI.
 	CSI string
@@ -137,7 +132,7 @@ func (self *KeyEvent) String() string {
 		ans += "AlternateKey: " + self.AlternateKey + " "
 	}
 	if self.Serial != 0 {
-		ans += fmt.Sprintf("serial:%d t:%s ", self.Serial, self.Timestamp)
+		ans += fmt.Sprintf("serial:%d ", self.Serial)
 	}
 	return ans + "}"
 }
@@ -243,17 +238,10 @@ func KeyEventFromCSI(csi string) *KeyEvent {
 		}
 		ans.Text = string(runes)
 	}
-	// The serial and the time, as seconds:microseconds
-	if len(sections) > 4 {
-		serial, err := strconv.ParseUint(sections[3], 10, 32)
-		t := strings.Split(sections[4], ":")
-		if err == nil && serial > 0 && serial <= math.MaxInt32 && len(t) == 2 {
-			secs, serr := strconv.ParseUint(t[0], 10, 32)
-			usecs, uerr := strconv.ParseUint(t[1], 10, 32)
-			if serr == nil && uerr == nil && usecs <= 999999 {
-				ans.Serial = uint32(serial)
-				ans.Timestamp = time.Duration(secs)*time.Second + time.Duration(usecs)*time.Microsecond
-			}
+	// The serial, any fields after it are ignored, for forward compatibility
+	if len(sections) > 3 {
+		if serial, err := strconv.ParseUint(sections[3], 10, 32); err == nil && serial > 0 && serial <= math.MaxInt32 {
+			ans.Serial = uint32(serial)
 		}
 	}
 	return &ans

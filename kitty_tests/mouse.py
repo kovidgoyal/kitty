@@ -772,7 +772,7 @@ class TestMouse(BaseTest):
         w = create_mock_window(s)
 
         def scroll(y=0.0, x=0.0, offset_type=LINES, mods=0, momentum=0, source=0, phase=0, inverted=False, t=0):
-            # t is the time of the event in microseconds since the window was created
+            # t is the time of the event in microseconds since the mode was turned on
             s.callbacks.wtcbuf = b''
             send_mock_scroll_event_to_window(w, offset_type, float(x), float(y), mods, momentum, source, phase, inverted, t)
             return strip_serials(s.callbacks.wtcbuf.decode())
@@ -817,8 +817,8 @@ class TestMouse(BaseTest):
         self.set_options({'pixel_scroll': False, 'wheel_scroll_multiplier': -2.25})
         ae(['0;120:1;1:2250;1;0;2'], y=-1, source=WHEEL)
         ae(['0;120:1;1:2250;1;0;0'], y=-1, source=WHEEL, inverted=True)
-        # The time of the event, as seconds:microseconds since the window was
-        # created, rounded down to a whole millisecond
+        # The time of the event, as seconds:microseconds since the mode was
+        # turned on, rounded down to a whole millisecond
         self.ae(scroll(y=-1, source=WHEEL, t=1520042), '\x1b[>4:S;1;1;0;0;0;1;1:520000;0;120:1;1:2250;1;0;2M')
         # Times never decrease, even if events arrive out of order
         self.ae(scroll(y=-1, source=WHEEL, t=1000), '\x1b[>4:S;1;1;0;0;0;1;1:520000;0;120:1;1:2250;1;0;2M')
@@ -827,12 +827,14 @@ class TestMouse(BaseTest):
         # Unreported events do not affect the time
         self.ae(scroll(y=0.25, offset_type=HIGHRES, source=FINGER, phase=CHANGED, t=9000000), '')
         self.ae(scroll(y=0.75, offset_type=HIGHRES, source=FINGER, phase=CHANGED, t=2000000), '\x1b[>4:S;1;1;0;0;0;1;2:0;0;1:1;2:1000;2;2;0M')
-        # Turning the mode on again does not reset the origin, which is shared
-        # with the keyboard protocol, so times still never decrease, but the
-        # mouse has to enter the window again
+        # Turning the mode on again resets the origin, events from before it are
+        # at zero, and the mouse has to enter the window again
         parse_bytes(s, b'\x1b[?5523l\x1b[?5523h')
-        self.ae(scroll(y=-1, source=WHEEL, t=-5000), '\x1b[>5:S;1;1;0;0;0;1;2:0M\x1b[>4:S;1;1;0;0;0;1;2:0;0;120:1;1:2250;1;0;2M')
-        self.ae(scroll(y=-1, source=WHEEL, t=2007300), '\x1b[>4:S;1;1;0;0;0;1;2:7000;0;120:1;1:2250;1;0;2M')
+        self.ae(scroll(y=-1, source=WHEEL, t=-5000), '\x1b[>5:S;1;1;0;0;0;1;0:0M\x1b[>4:S;1;1;0;0;0;1;0:0;0;120:1;1:2250;1;0;2M')
+        self.ae(scroll(y=-1, source=WHEEL, t=7300), '\x1b[>4:S;1;1;0;0;0;1;0:7000;0;120:1;1:2250;1;0;2M')
+        # Setting the mode while it is on does not reset the origin
+        parse_bytes(s, b'\x1b[?5523h')
+        self.ae(scroll(y=-1, source=WHEEL, t=3000), '\x1b[>4:S;1;1;0;0;0;1;0:7000;0;120:1;1:2250;1;0;2M')
         # Turning the mode off restores legacy reporting
         parse_bytes(s, b'\x1b[?1006h\x1b[?5523l')
         self.assertFalse(s.detailed_mouse_events)
@@ -865,7 +867,7 @@ class TestMouse(BaseTest):
 
         # The mock window has cells 10x20 pixels, the first one at (20, 20),
         # and padding of 10 pixels, so it spans from (10, 10) to (130, 130).
-        # t is in microseconds since the window was created.
+        # t is in microseconds since the mode was turned on.
         def e(kind, x=0, y=0, t=-1, button=0, mods=0):
             if kind == 'call':
                 return (kind, x)
@@ -976,7 +978,7 @@ class TestMouse(BaseTest):
             '2:S;5;2;46;30;0;65;5:100000;2;1',
         )
         # The mouse leaving and entering the OS window, these events have the
-        # time they are processed, which is just after the window was created
+        # time they are processed, which is just after the mode was turned on
         ae([e('leave', 66, 50), e('enter', 66, 50)], '6:S;5;2;46;30;0;1;5:100000', '5:S;5;2;46;30;0;1;5:100000')
         # The window disappearing from under the mouse, the position of leaving
         # is the last reported one. Entering is always reported before other events.

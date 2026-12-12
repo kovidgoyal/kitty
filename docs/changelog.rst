@@ -130,7 +130,7 @@ Detailed list of changes
   :opt:`allow_hyperlinks` and the other settings for opening URLs, and working
   over SSH. URLs are only opened in response to a key press or click by the
   user, identified by the serials of events, which the keyboard protocol can now
-  also :ref:`report <report_serials>`, along with the times of key events
+  also :ref:`report <report_serials>`
 
 - Keyboard protocol: When querying the progressive enhancement flags, report
   only the flags kitty supports

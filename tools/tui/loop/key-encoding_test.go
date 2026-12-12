@@ -5,7 +5,6 @@ package loop
 import (
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -28,30 +27,31 @@ func TestKeyEventFromCSI(t *testing.T) {
 	}
 	test_text("121;;121u", "y", "")
 	test_text("121::122;;121u", "y", "z")
-	// An empty text field, followed by the serial and time, is no text
-	test_text("121;;;4711;3:250000u", "", "")
+	// An empty text field, followed by the serial, is no text
+	test_text("121;1;;4711u", "", "")
 
-	test_serial := func(csi string, key string, serial uint32, ts time.Duration) {
+	test_serial := func(csi string, key string, serial uint32) {
 		ev := KeyEventFromCSI(csi)
 		if ev == nil {
 			t.Fatalf("Failed to get parse %#v", csi)
 		}
-		if ev.Key != key || ev.Serial != serial || ev.Timestamp != ts {
+		if ev.Key != key || ev.Serial != serial {
 			t.Fatalf("Wrong key event from %#v: %s", csi, ev.String())
 		}
 	}
-	test_serial("97;;;4711;3:250000u", "a", 4711, 3*time.Second+250*time.Millisecond)
-	test_serial("97;5:3;97;4711;3:250000u", "a", 4711, 3*time.Second+250*time.Millisecond)
-	test_serial("1;1;;12;0:1000A", "UP", 12, time.Millisecond)
-	test_serial("5;;;7;1:0~", "PAGE_UP", 7, time.Second)
+	test_serial("97;1;;4711u", "a", 4711)
+	test_serial("97;;;4711u", "a", 4711)
+	test_serial("97;5:3;97;4711u", "a", 4711)
+	test_serial("1;1;;12A", "UP", 12)
+	test_serial("5;2;;7~", "PAGE_UP", 7)
+	// fields after the serial are ignored
+	test_serial("97;1;;12;3:5u", "a", 12)
 	// Without, or with invalid, serials
-	test_serial("97u", "a", 0, 0)
-	test_serial("97;;;0;3:0u", "a", 0, 0)
-	test_serial("97;;;3000000000;3:0u", "a", 0, 0)
-	test_serial("97;;;12;3u", "a", 0, 0)
-	test_serial("97;;;12;3:1000000u", "a", 0, 0)
-	test_serial("97;;;12;3:0:5u", "a", 0, 0)
-	test_serial("97;1;;12;3:5u", "a", 12, 3*time.Second+5*time.Microsecond)
+	test_serial("97u", "a", 0)
+	test_serial("97;1;;u", "a", 0)
+	test_serial("97;1;;0u", "a", 0)
+	test_serial("97;1;;3000000000u", "a", 0)
+	test_serial("97;1;;12:3u", "a", 0)
 }
 
 func TestIsNonASCIIKey(t *testing.T) {

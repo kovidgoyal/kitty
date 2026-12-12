@@ -10,11 +10,14 @@ import (
 
 func TestOpenURLResponses(t *testing.T) {
 	for raw, expected := range map[string]OpenURLResponse{
-		"5525;i=q:p=?;ok":         {Id: "q", IsQueryReply: true},
-		"5525;i=r1;ok":            {Id: "r1"},
-		"5525;i=r1:x=new;ok":      {Id: "r1"},
-		"5525;i=r1:e=ENOTFOCUSED": {Id: "r1", Error: "ENOTFOCUSED"},
-		"5525;i=r1:e=ENOINPUT;x":  {Id: "r1", Error: "ENOINPUT"},
+		"5525;i=q:p=?;k=m,s,t":        {Id: "q", IsQueryReply: true, SupportedKeys: []string{"m", "s", "t"}},
+		"5525;i=q:p=?;x=new:k=s:junk": {Id: "q", IsQueryReply: true, SupportedKeys: []string{"s"}},
+		"5525;i=q:p=?":                {Id: "q", IsQueryReply: true},
+		"5525;i=r1:e=ENEW":            {Id: "r1", Error: "ENEW"},
+		"5525;i=r1;ok":                {Id: "r1"},
+		"5525;i=r1:x=new;ok":          {Id: "r1"},
+		"5525;i=r1:e=ENOTFOCUSED":     {Id: "r1", Error: "ENOTFOCUSED"},
+		"5525;i=r1:e=ENOINPUT;x":      {Id: "r1", Error: "ENOINPUT"},
 	} {
 		actual, ok := ParseOpenURLResponse([]byte(raw))
 		if !ok {
@@ -24,7 +27,7 @@ func TestOpenURLResponses(t *testing.T) {
 			t.Fatalf("Incorrect parse of %#v:\n%s", raw, diff)
 		}
 	}
-	for _, raw := range []string{"", "5525", "552;i=x;ok", "5525;ok", "5525;i=r1;", "5525;i=r1;no", "5525;i=q:p=?;no", "5525;i=q:p=?:e=EINVAL", "5525;junk;ok", "5524;i=r1;ok"} {
+	for _, raw := range []string{"", "5525", "552;i=x;ok", "5525;ok", "5525;i=r1;", "5525;i=r1;no", "5525;i=q:p=?:e=EINVAL", "5525;junk;ok", "5524;i=r1;ok"} {
 		if ans, ok := ParseOpenURLResponse([]byte(raw)); ok {
 			t.Fatalf("Invalid response %#v parsed as: %#v", raw, ans)
 		}

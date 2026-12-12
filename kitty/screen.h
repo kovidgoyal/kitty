@@ -234,15 +234,10 @@ typedef struct SmoothScrollRender {
 #define smooth_scroll_render_region_strip_height(r) ((r)->height + ((r)->horizontal ? 0u : 2u))
 
 
-// The serials and times of the input events reported to the program, which
-// the detailed mouse events (mode 5523) and the keyboard protocol share, so
-// that a serial identifies a single event of either kind
+// The serials of the input events reported to the program, which the
+// detailed mouse events (mode 5523) and the keyboard protocol share, so that a
+// serial identifies a single event of either kind
 typedef struct ReportedInputEvents {
-    // The time the screen was created, which is the origin of the times of
-    // the events, and the last reported time, in microseconds since the
-    // origin, so that reported times never decrease
-    monotonic_t clock_origin;
-    unsigned long long last_reported_time;
     // The serial of the last reported event, serials start at a random value
     // and increase by random amounts, so that they cannot be guessed by
     // programs that do not read the input of the window
@@ -264,6 +259,11 @@ typedef struct ReportedInputEvents {
 
 // The state of the detailed reporting of mouse events, mode 5523
 typedef struct DetailedMouseEventsState {
+    // The time the mode was turned on, which is the origin of the times of
+    // the events, and the last reported time, in microseconds since the
+    // origin, so that reported times never decrease
+    monotonic_t clock_origin;
+    unsigned long long last_reported_time;
     // The GLFW buttons whose presses were reported and that have not been
     // released since, as a bit field
     uint32_t reported_buttons;
@@ -650,7 +650,6 @@ uint8_t screen_current_key_encoding_flags(Screen *self);
 void screen_modify_other_keys(Screen *self, unsigned, unsigned);
 void screen_report_key_encoding_flags(Screen *self);
 uint32_t screen_next_input_event_serial(Screen *self);
-unsigned long long screen_input_event_time(Screen *self, monotonic_t timestamp);
 void screen_record_activation_serial(Screen *self, uint32_t serial);
 bool screen_consume_activation_serial(Screen *self, uint32_t serial, monotonic_t max_age);
 // How long after it is reported the serial of a key or mouse button press or

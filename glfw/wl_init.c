@@ -711,7 +711,7 @@ keyboardHandleLeave(void *data UNUSED, struct wl_keyboard *keyboard UNUSED, uint
 }
 
 static void
-keyboardHandleKey(void *data UNUSED, struct wl_keyboard *keyboard UNUSED, uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
+keyboardHandleKey(void *data UNUSED, struct wl_keyboard *keyboard UNUSED, uint32_t serial, uint32_t time UNUSED, uint32_t key, uint32_t state) {
     glfw_cancel_momentum_scroll();
     _GLFWwindow *window = _glfwWindowForId(_glfw.wl.keyboardFocusId);
     if (!window) return;
@@ -729,7 +729,7 @@ keyboardHandleKey(void *data UNUSED, struct wl_keyboard *keyboard UNUSED, uint32
 
     _glfw.wl.serial = serial;
     _glfw.wl.input_serial = serial;
-    glfw_xkb_handle_key_event(window, &_glfw.wl.xkb, key, action, event_time_ms_to_monotonic(time));
+    glfw_xkb_handle_key_event(window, &_glfw.wl.xkb, key, action);
     if (action == GLFW_PRESS && needs_synthetic_key_repeat() && glfw_xkb_should_repeat(&_glfw.wl.xkb, key)) {
         _glfw.wl.keyRepeatInfo.key = key;
         _glfw.wl.keyRepeatInfo.keyboardFocusId = window->id;

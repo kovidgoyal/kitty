@@ -256,8 +256,8 @@ func DetailedMouseEvents(self *Loop) {
 	self.terminal_options.detailed_mouse_events = true
 }
 
-// Have key events reported with the serials and times of the events, in
-// KeyEvent.Serial and KeyEvent.Timestamp, in addition to the keyboard mode in
+// Have key events reported with the serials of the events, in
+// KeyEvent.Serial, in addition to the keyboard mode in
 // use. Only events reported as escape codes have them, so this is useful only
 // with keyboard modes that report all keys as escape codes, such as the
 // default one. Has an effect only if the terminal supports it, otherwise

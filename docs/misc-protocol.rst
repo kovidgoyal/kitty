@@ -333,10 +333,9 @@ The common parameters are:
     leaving the window, have the time they were generated. When the terminal
     detects the end of a scroll gesture itself, because the operating system
     does not report it, the end has the time of the last event of the
-    gesture. The origin is arbitrary, kitty uses the time the window was
-    created. The time never decreases from one event to the next while the
-    mode stays on. Key events reported with their times by the
-    :ref:`keyboard protocol <report_serials>` are on the same clock.
+    gesture. The origin is arbitrary, kitty uses the time the mode was turned
+    on. The time never decreases from one event to the next while the mode
+    stays on.
 
 The mouse buttons are numbered as ``1`` left, ``2`` middle, ``3`` right,
 ``4`` back, ``5`` forward and ``6`` and higher for any additional buttons.

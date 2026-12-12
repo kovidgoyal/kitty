@@ -80,12 +80,18 @@ type OpenURLResponse struct {
 	Id string
 	// Whether this is the reply to a query for support
 	IsQueryReply bool
-	// The error code, such as ENOTFOCUSED, empty if the terminal opened the URL
+	// For replies to queries, the keys of requests the terminal understands,
+	// other than i and p, such as "t" for the text of links. Terminals ignore
+	// the keys they do not understand.
+	SupportedKeys []string
+	// The error code, such as ENOTFOCUSED, empty if the terminal opened the
+	// URL. Treat unknown codes as failures, as for the known ones.
 	Error string
 }
 
 // ParseOpenURLResponse parses raw, the contents of an OSC escape code,
-// returning false if it is not a reply to an open URL request
+// returning false if it is not a reply to an open URL request. Unknown keys
+// are ignored, for forward compatibility.
 func ParseOpenURLResponse(raw []byte) (ans OpenURLResponse, ok bool) {
 	prefix := fmt.Appendf(nil, "%d;", OPEN_URL_CODE)
 	if !bytes.HasPrefix(raw, prefix) {
@@ -111,6 +117,15 @@ func ParseOpenURLResponse(raw []byte) (ans OpenURLResponse, ok bool) {
 	}
 	if ans.Error != "" {
 		return ans, !ans.IsQueryReply
+	}
+	if ans.IsQueryReply {
+		// The payload describes what the terminal supports, as key=value pairs
+		for item := range strings.SplitSeq(payload, ":") {
+			if k, v, found := strings.Cut(item, "="); found && k == "k" && v != "" {
+				ans.SupportedKeys = strings.Split(v, ",")
+			}
+		}
+		return ans, true
 	}
 	return ans, payload == "ok"
 }

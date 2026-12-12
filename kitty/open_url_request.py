@@ -20,6 +20,9 @@ MAX_TEXT_LENGTH = 1024
 # The key of the HMAC of the machine id, the same as for the drag and drop protocol
 MACHINE_ID_KEY = 'tty-dnd-protocol-machine-id'
 MAX_SERIAL = 2147483647
+# The keys of requests to open URLs that are understood, reported in the reply
+# to queries, other than i and p
+SUPPORTED_KEYS = ('m', 's', 't')
 
 
 class InvalidRequest(ValueError):
@@ -65,30 +68,26 @@ def decode_base64(val: str, max_length: int, what: str) -> str:
 def parse_request(raw: str) -> Request:
     # The metadata is a list of key=value pairs separated by colons, followed
     # by an optional semi-colon and payload, the base64 encoded URL. Unknown
-    # keys are ignored for forward compatibility. Requests whose metadata cannot
+    # keys are ignored for forward compatibility, so extensions that cannot be
+    # safely ignored use new values of p, which are replied to with ENOTSUP. If
+    # a key is repeated, its last value is used. Requests whose metadata cannot
     # be parsed or whose identifier is invalid are ignored, as there is no
     # identifier to reply with. Other invalid requests are replied to with
     # EINVAL, see Request.error.
     metadata, _, payload = raw.partition(';')
-    ident = ''
-    is_query = False
     fields: dict[str, str] = {}
     for item in metadata.split(':'):
         key, sep, val = item.partition('=')
         if not sep:
             raise InvalidRequest(f'invalid metadata: {item!r}')
-        if key == 'i':
-            ident = val
-        elif key == 'p':
-            if val != '?':
-                raise InvalidRequest(f'unknown value for p: {val!r}')
-            is_query = True
-        else:
-            fields[key] = val
+        fields[key] = val
+    ident = fields.get('i', '')
     if not is_valid_identifier(ident):
         raise InvalidRequest(f'missing or invalid identifier: {ident!r}')
-    if is_query:
-        return Request(ident, is_query=True)
+    if 'p' in fields:
+        if fields['p'] == '?':
+            return Request(ident, is_query=True)
+        return Request(ident, error='ENOTSUP')
     try:
         s = fields.get('s', '')
         # the length is checked first, as Python refuses to convert very long numbers
@@ -131,7 +130,9 @@ def is_remote_url(req: Request, local_hostname: str) -> bool:
 
 
 def query_reply(req: Request) -> str:
-    return f'{OSC_CODE};i={req.id}:p=?;ok'
+    # The payload describes what is supported, as key=value pairs, as for the
+    # desktop notifications protocol (OSC 99)
+    return f'{OSC_CODE};i={req.id}:p=?;k={",".join(SUPPORTED_KEYS)}'
 
 
 def ok_reply(req: Request) -> str:

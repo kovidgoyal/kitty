@@ -104,7 +104,7 @@ xkb_keysym_t glfw_xkb_sym_for_key(uint32_t key);
 #ifdef _GLFW_X11
 void glfw_xkb_handle_x11_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, const XKeyEvent *event, int action);
 #else
-void glfw_xkb_handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, xkb_keycode_t keycode, int action, monotonic_t timestamp);
+void glfw_xkb_handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, xkb_keycode_t keycode, int action);
 #endif
 int glfw_xkb_keysym_from_name(const char *name, bool case_sensitive);
 void glfw_xkb_update_ime_state(_GLFWwindow *w, _GLFWXKBData *xkb, const GLFWIMEUpdateEvent *ev);

@@ -28,10 +28,16 @@ class TestOpenUrlRequest(BaseTest):
             f's=2147483647:i=a;{b64(url, False)}': Request('a', serial=2147483647, url=url),
             f'i=a:s=1:t={b64("the docs")}:m={b64("1:abc")}:x=unknown;{b64(url)}': Request('a', serial=1, url=url, text='the docs', machine_id='1:abc'),
             f'i=a:s=1;{b64("file:///etc/hosts")}': Request('a', serial=1, url='file:///etc/hosts'),
+            # the last value of a repeated key is used
+            f'i=x:s=5:i=a:s=1;{b64(url)}': Request('a', serial=1, url=url),
+            # unknown values of p are operations that are not supported, the
+            # rest of the request is not looked at
+            'i=a:p=x': Request('a', error='ENOTSUP'),
+            'i=a:p=:s=junk;!': Request('a', error='ENOTSUP'),
         }.items():
             self.ae(parse_request(raw), expected, raw)
         # Requests without a valid identifier or with malformed metadata are ignored
-        for raw in ('', 'i=', 's=1', 'i=a b:s=1', 'i=a:s', 'i=a:p=x', f'i={"a" * 65}:s=1'):
+        for raw in ('', 'i=', 's=1', 'i=a b:s=1', 'i=a:s', 'i=a:p=x:', 'i=a:p', f'i={"a" * 65}:s=1'):
             with self.assertRaises(InvalidRequest, msg=raw):
                 parse_request(raw)
         # Other invalid requests get an error
@@ -58,7 +64,7 @@ class TestOpenUrlRequest(BaseTest):
         ):
             self.ae(parse_request(raw), Request('a', error='EINVAL'), raw)
         req = Request('a1')
-        self.ae(query_reply(req), '5525;i=a1:p=?;ok')
+        self.ae(query_reply(req), '5525;i=a1:p=?;k=m,s,t')
         self.ae(ok_reply(req), '5525;i=a1;ok')
         self.ae(error_reply(req, 'ENOINPUT'), '5525;i=a1:e=ENOINPUT')
 
@@ -103,7 +109,7 @@ class TestOpenUrlRequest(BaseTest):
         def key():
             s.callbacks.wtcbuf = b''
             defines.send_mock_key_to_window(w, defines.GLFW_FKEY_ENTER, defines.GLFW_MOD_CONTROL)
-            m = re.match(r'\x1b\[13;5;;(\d+);', s.callbacks.wtcbuf.decode())
+            m = re.match(r'\x1b\[13;5;;(\d+)u$', s.callbacks.wtcbuf.decode())
             assert m is not None, s.callbacks.wtcbuf
             return int(m.group(1))
 
@@ -116,9 +122,11 @@ class TestOpenUrlRequest(BaseTest):
         def reply(x):
             return f'\x1b]5525;{x}\x1b\\'
 
-        self.ae(request('i=q:p=?'), reply('i=q:p=?;ok'))
-        # Opened as if the user clicked on a hyperlink
+        self.ae(request('i=q:p=?'), reply('i=q:p=?;k=m,s,t'))
+        # Opened as if the user clicked on a hyperlink, unsupported operations
+        # do not use up the serial
         serial = key()
+        self.ae(request(f'i=x:p=other:s={serial};{b64(url)}'), reply('i=x:e=ENOTSUP'))
         self.ae(request(f'i=a:s={serial}:t={b64("docs")};{b64(url)}'), reply('i=a;ok'))
         self.ae(opened, [((url,), {'hyperlink_id': 1, 'text': 'docs', 'is_remote': True})])
         # Only once

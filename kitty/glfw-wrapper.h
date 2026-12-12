@@ -947,11 +947,6 @@ typedef struct GLFWkeyevent {
     // True if this is a synthesized event on focus change
     bool fake_event_on_focus_change;
 
-    // The time of the input event from the windowing system, converted to the
-    // monotonic clock, or zero when it is not known, for example, for key
-    // repeats synthesized by GLFW
-    monotonic_t timestamp;
-
     // For GLFW_IME_PREEDIT_CHANGED events: when has_ime_cursor is true, ime_cursor is the
     // position of the cursor inside the pre-edit text, in unicode code points.
     bool has_ime_cursor;

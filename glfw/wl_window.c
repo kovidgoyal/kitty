@@ -1414,7 +1414,7 @@ handle_key_repeat_events(void) {
     if (_glfw.wl.keyRepeatInfo.keyboardFocusId != _glfw.wl.keyboardFocusId || _glfw.wl.keyboardRepeatRate == 0) return;
     _GLFWwindow *window = _glfwWindowForId(_glfw.wl.keyboardFocusId);
     if (!window || !_glfw.wl.keyRepeatInfo.key) return;
-    while (num_events--) glfw_xkb_handle_key_event(window, &_glfw.wl.xkb, _glfw.wl.keyRepeatInfo.key, GLFW_REPEAT, 0);
+    while (num_events--) glfw_xkb_handle_key_event(window, &_glfw.wl.xkb, _glfw.wl.keyRepeatInfo.key, GLFW_REPEAT);
 }
 
 static void

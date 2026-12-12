@@ -516,11 +516,11 @@ func TestOpenURLViaTerminal(t *testing.T) {
 	if err := a.query_open_url_support(); err != nil {
 		t.Fatal(err)
 	}
-	osc("5525;i=other-query:p=?;ok")
+	osc("5525;i=other-query:p=?;k=m,s,t")
 	if a.open_url_support != open_url_support_unknown {
 		t.Fatal("support detected from the reply to another query")
 	}
-	osc("5525;i=pager-query:p=?;ok")
+	osc("5525;i=pager-query:p=?;k=m,s,t")
 	if a.open_url_support != open_url_supported {
 		t.Fatal("support not detected")
 	}

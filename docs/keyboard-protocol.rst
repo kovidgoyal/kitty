@@ -143,9 +143,9 @@ Spaces in the above definition are present for clarity and should be ignored.
 ``CSI`` is the bytes ``0x1b 0x5b``. All parameters are decimal numbers. Fields
 are separated by the semi-colon and sub-fields by the colon. Only the
 ``unicode-key-code`` field is mandatory, everything else is optional. The
-escape code is terminated by the ``u`` character (the byte ``0x75``). Two more
-fields, the serial and the time of the event, can follow the text, when
-requested, see :ref:`report_serials`.
+escape code is terminated by the ``u`` character (the byte ``0x75``). One more
+field, the serial of the event, can follow the text, when requested, see
+:ref:`report_serials`.
 
 
 .. _key_codes:
@@ -441,36 +441,36 @@ and is undefined if used without it.
 
 .. _report_serials:
 
-Report serials and times
+Report serials
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. versionadded:: 1.0.0
 
 This progressive enhancement (``0b100000``) causes the terminal to report a
-serial identifying each key event and the time of the event, as two more
-fields, after the text::
+serial identifying each key event, as a fourth field, after the text::
 
-    CSI unicode-key-code:alternate-key-codes ; modifiers:event-type ; text-as-codepoints ; serial ; time u
+    CSI unicode-key-code:alternate-key-codes ; modifiers:event-type ; text-as-codepoints ; serial u
 
-All the fields before them are then present. The modifiers field is always
+All the fields before it are then present. The modifiers field is always
 present, ``1`` when there are no modifiers, and the text field is empty when
 the event has no text, or its text is not reported. For example::
 
-    CSI 97 ; 5 ; ; 4711 ; 3:250000 u       ctrl+a
-    CSI 1 ; 1 ; ; 4712 ; 3:300000 A        the up arrow key
-    CSI 5 ; 2 ; ; 4713 ; 3:420000 ~        shift+page up
-    CSI 97 ; 1 ; 97 ; 4714 ; 3:500000 u    a, with all keys reported with their text
+    CSI 97 ; 5 ; ; 4711 u       ctrl+a
+    CSI 1 ; 1 ; ; 4712 A        the up arrow key
+    CSI 5 ; 2 ; ; 4713 ~        shift+page up
+    CSI 97 ; 1 ; 97 ; 4714 u    a, with all keys reported with their text
 
-Programs must still accept an empty modifiers field as ``1``.
+Programs must still accept an empty modifiers field as ``1``, and must ignore
+any fields after the serial, which are reserved for future use.
 
 This is a pure enhancement to the form of the escape codes: turning it on
 changes nothing else. Exactly the key events that are reported as ``CSI``
 escape codes without it are reported with it, with the same fields, followed by
-the serial and the time. In particular, it does not cause more events, such as
+the serial. In particular, it does not cause more events, such as
 releases or repeats, to be reported, nor lock modifiers to be added to the
 modifiers. Key events reported as text or as legacy bytes, such as :kbd:`Enter`
-as ``0x0d`` or the arrow keys as ``ESC O A`` in cursor key mode, have no serial
-or time. Programs that need the serial of every key event, including the keys
+as ``0x0d`` or the arrow keys as ``ESC O A`` in cursor key mode, have no
+serial. Programs that need the serial of every key event, including the keys
 that produce text, should use this with :ref:`report_all_keys`, and
 :ref:`report_text` to also get the text. As a press and a repeat look the same
 without the :ref:`event type <event_types>`, programs that need to tell them
@@ -478,27 +478,20 @@ apart, for instance, because only presses can be used to :doc:`open URLs
 <open-url-protocol>`, should also use :ref:`report_events`.
 
 Terminals that limit the length of the escape codes they send must shorten the
-text, at a codepoint boundary, rather than leave out the serial or the time,
-or send a partial field.
+text, at a codepoint boundary, rather than leave out the serial, or send a
+partial field.
 
-``serial``
-    An integer identifying the event, from ``1`` to ``2147483647``. Serials are
-    the same as the :ref:`serials of mouse events <mouse_event_serials>` and the
-    key and mouse events reported to a program share them, so that a serial
-    identifies a single key or mouse event. Programs must treat them as opaque
-    and only compare them for equality. They allow programs to refer to the
-    event a request to the terminal is in response to, for instance, to
-    :doc:`ask the terminal to open a URL <open-url-protocol>` the user chose
-    by pressing a key.
+The serial is an integer identifying the event, from ``1`` to ``2147483647``.
+Serials are the same as the :ref:`serials of mouse events
+<mouse_event_serials>` and the key and mouse events reported to a program share
+them, so that a serial identifies a single key or mouse event. Programs must
+treat them as opaque and only compare them for equality. They allow programs to
+refer to the event a request to the terminal is in response to, for instance,
+to :doc:`ask the terminal to open a URL <open-url-protocol>` the user chose by
+pressing a key.
 
-``time``
-    The time of the event, as ``seconds:microseconds``, exactly two sub-fields
-    of decimal digits, in the same way and on
-    the same clock as the time ``t`` of :ref:`mouse events
-    <detailed_mouse_events>`, so that the times of key and mouse events can be
-    compared. kitty reports the time of the key event from the operating system,
-    where available, rounded down to a whole millisecond. Key repeats the
-    terminal generates itself have the time they are generated.
+Only the serials of events are reported, not their times, as precise times of
+key presses can be used to identify users by the way they type.
 
 Programs can check whether the terminal supports this by setting the flag and
 then querying the :ref:`current flags <progressive_enhancement>`, terminals

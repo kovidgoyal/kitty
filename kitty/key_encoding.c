@@ -23,7 +23,7 @@ typedef struct {
     bool cursor_key_mode, disambiguate, report_all_event_types, report_alternate_key, report_text, embed_text;
     const char *text;
     bool has_text;
-    // The serial and time to report, if requested
+    // The serial to report, if requested
     KeyEventReport *report;
 } KeyEvent;
 
@@ -98,15 +98,13 @@ serialize(const EncodingData *data, char *output, const char csi_trailer) {
     const int limit = KEY_BUFFER_SIZE - 2;
     bool second_field_not_empty = data->has_mods || data->add_actions;
     bool third_field_not_empty = data->add_text;
-    // The serial and time are the fourth and fifth fields, so the fields
-    // before them are present, the modifiers always, as some parsers read an
-    // empty field as 0, and the text possibly empty. They are never cut short,
-    // the text is cut short to make room for them, if needed.
+    // The serial is the fourth field, so the fields before it are present,
+    // the modifiers always, as some parsers read an empty field as 0, and the
+    // text possibly empty. It is never cut short, the text is cut short to
+    // make room for it, if needed.
     const bool add_report = data->report != NULL;
-    char report[64] = {0};
-    if (add_report) {
-        snprintf(report, sizeof(report), ";%u;%llu:%llu", data->report->serial, data->report->time_us / 1000000u, data->report->time_us % 1000000u);
-    }
+    char report[16] = {0};
+    if (add_report) snprintf(report, sizeof(report), ";%u", data->report->serial);
     const int text_limit = limit - (int)strlen(report) - (add_report ? 1 : 0);
 #define P(...) append(output, &pos, limit, __VA_ARGS__)
     P("\x1b[");

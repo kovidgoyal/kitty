@@ -218,8 +218,6 @@ class KeyEvent(NamedTuple):
     # Identifies the event, zero when the terminal did not report it, see the
     # report serials progressive enhancement of the keyboard protocol
     serial: int = 0
-    # The time of the event in microseconds, set only when serial is not zero
-    time_us: int = 0
 
     def matches(self, spec: str | ParsedShortcut, types: int = EventType.PRESS | EventType.REPEAT) -> bool:
         mods = self.mods_without_locks
@@ -329,15 +327,12 @@ def decode_key_event(csi: str, csi_type: str) -> KeyEvent:
     second_section = get_sub_sections(parts[1], 1) if len(parts) > 1 else ()
     # The text is empty when the event has none, but the serial follows it
     third_section = get_sub_sections(parts[2]) if len(parts) > 2 and parts[2] else ()
-    serial = time_us = 0
-    if len(parts) > 4:
-        secs, _, usecs = parts[4].partition(':')
-
-        def is_number(x: str) -> bool:
-            return x.isascii() and x.isdigit() and len(x) <= 10
-
-        if is_number(parts[3]) and is_number(secs) and is_number(usecs) and 0 < int(parts[3]) <= 2147483647 and int(usecs) <= 999999:
-            serial, time_us = int(parts[3]), int(secs) * 1000000 + int(usecs)
+    serial = 0
+    # Any fields after the serial are ignored, for forward compatibility
+    if len(parts) > 3:
+        s = parts[3]
+        if s.isascii() and s.isdigit() and len(s) <= 10 and 0 < int(s) <= 2147483647:
+            serial = int(s)
     mods = (second_section[0] - 1) if second_section else 0
     action = second_section[1] if len(second_section) > 1 else 1
     keynum = first_section[0]
@@ -372,7 +367,6 @@ def decode_key_event(csi: str, csi_type: str) -> KeyEvent:
         type={1: EventType.PRESS, 2: EventType.REPEAT, 3: EventType.RELEASE}[action],
         text=''.join(map(chr, third_section)),
         serial=serial,
-        time_us=time_us,
     )
 
 

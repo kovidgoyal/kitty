@@ -49,8 +49,9 @@ To ask the terminal to open a URL, the program sends the escape code::
 
 Spaces in the above are for clarity only. The metadata is a list of
 ``key=value`` pairs separated by colons, in any order, followed by a semi-colon
-and the payload, which is the URL, :ref:`base64` encoded. Unknown keys are
-ignored. The keys are:
+and the payload, which is the URL, :ref:`base64` encoded. See
+:ref:`open_url_compat` for how unknown keys and values are handled. The keys
+are:
 
 ``i``
     An :ref:`identifier <identifier>` chosen by the program, used to match the
@@ -84,6 +85,11 @@ ignored. The keys are:
     tell whether the URL comes from a different machine than the one it is
     running on, see :ref:`open_url_remote`.
 
+``p``
+    The operation, absent to open a URL. ``p=?`` queries for support, see
+    :ref:`open_url_detection`. No other values are currently defined, see
+    :ref:`open_url_compat`.
+
 The URL must be absolute, that is, have a scheme, such as ``https:`` or
 ``file:``, be valid UTF-8 without any control characters and be at most
 ``8192`` bytes long, before encoding. The text of the link must also be valid
@@ -115,6 +121,9 @@ where ``<code>`` is one of:
     number, or the URL is missing, not :ref:`base64` encoded, has no scheme, is
     too long or has control characters.
 
+``ENOTSUP``
+    The terminal does not support the operation requested with ``p``.
+
 ``EDISABLED``
     The user has turned off the opening of hyperlinks in the terminal, in kitty,
     with :opt:`allow_hyperlinks`.
@@ -124,12 +133,12 @@ where ``<code>`` is one of:
     focused OS window, that is, not the window the user is interacting with.
 
 ``ENOINPUT``
-    The serial is not that of a recent press or release of a key or mouse
-    button in the window, reported at most five seconds ago in kitty, or it
-    was already used.
+    The serial is not that of a recent key press, or press or release of a
+    mouse button, in the window, reported at most five seconds ago in kitty, or
+    it was already used.
 
-Requests that are rejected with ``EINVAL``, ``EDISABLED`` or ``ENOTFOCUSED`` do
-not use up their serial, as the terminal does not check it.
+Requests that are rejected with any other code than ``ENOINPUT`` do not use up
+their serial, as the terminal does not check it.
 
 Programs must not open the URL themselves when the terminal replies with an
 error, as the terminal refuses to open it on purpose, for example, because the
@@ -137,18 +146,76 @@ user does not want hyperlinks opened. Requests with a missing or invalid
 identifier, or malformed metadata, such as an item that is not of the form
 ``key=value``, are ignored.
 
+.. _open_url_detection:
+
+Detecting support
+---------------------
+
 To find out if the terminal supports this protocol, send::
 
     <OSC> 5525 ; i=<id> : p=? <ST>
 
-The terminal replies immediately with ``<OSC> 5525 ; i=<id> : p=? ; ok <ST>``.
-Other values of ``p`` are reserved for future use, current terminals ignore
-requests with them.
+The terminal replies immediately with::
+
+    <OSC> 5525 ; i=<id> : p=? ; key=value : key=value <ST>
+
+where the payload describes what the terminal supports, as a list of
+``key=value`` pairs separated by colons. Currently, the following key is
+defined:
+
+``k``
+    The keys of requests to open URLs that the terminal understands, other
+    than ``i`` and ``p``, separated by commas. kitty replies with ``k=m,s,t``.
+
 Programs can send the primary device attributes request (``<CSI> c``) right
 after, as all terminals reply to it, if its reply arrives without a reply to the
 query, the terminal does not support this protocol. Programs that also need the
 serials of key events should check that the terminal supports the :ref:`flag to
 report them <report_serials>`, which can be done in the same round trip.
+
+.. _open_url_compat:
+
+Forward compatibility
+-------------------------
+
+This protocol can be extended in the future, with new keys, operations, error
+codes and keys in replies. To make that possible, terminals and programs must
+follow these rules.
+
+Terminals, when receiving requests:
+
+* Must ignore keys they do not understand. Thus, any key added in the future
+  is an optional hint, that terminals can ignore without opening a URL that
+  they would not otherwise open, or opening it in a way the program does not
+  expect. Extensions that cannot be safely ignored in this way use a new
+  value of ``p`` instead. Programs can find out which keys a terminal
+  understands from the reply to the query for support.
+
+* Must reply with ``ENOTSUP`` to requests with values of ``p`` they do not
+  understand, without looking at the rest of the request, other than the
+  identifier. Thus, programs get a definite answer when using operations added
+  in the future.
+
+* Use the last value of a key that is repeated. Programs must not repeat keys.
+
+Keys are case-sensitive. Keys and values never contain colons, semi-colons or
+control characters, values that could contain them, such as text, are
+:ref:`base64` encoded.
+
+Programs, when receiving replies:
+
+* Must ignore replies with identifiers they did not use in a request.
+
+* Must ignore keys they do not understand in replies, including in the payload
+  of the reply to the query for support. Terminals may add more keys to
+  replies in the future. The payload of successful replies to requests to open
+  URLs is always ``ok``, more information is added as keys, not to the
+  payload.
+
+* Must treat error codes they do not understand as failures, in the same way
+  as the known ones, in particular, must not open the URL themselves.
+  Terminals may add more error codes in the future, they always consist of
+  uppercase ASCII letters.
 
 .. _open_url_serials:
 
@@ -208,8 +275,12 @@ passing on a request:
   terminal to the program that made the request, with its original
   identifier, and to no other program.
 
+* It must reply with ``ENOTSUP`` itself to requests with values of ``p`` that
+  it does not understand, rather than pass them on, as it cannot check them.
+
 It must also reply to the queries for support itself, as the programs it runs
-can only use this protocol if it does all of the above.
+can only use this protocol if it does all of the above, reporting only the
+keys that both it and the terminal understand.
 
 .. _open_url_remote:
 
