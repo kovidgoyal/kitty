@@ -452,23 +452,34 @@ fields, after the text::
 
     CSI unicode-key-code:alternate-key-codes ; modifiers:event-type ; text-as-codepoints ; serial ; time u
 
-All the fields before them are then present, but can be empty. An empty
-modifiers field is the same as ``1``, that is, no modifiers and a press event,
-and an empty text field means the event has no text. For example::
+All the fields before them are then present. The modifiers field is always
+present, ``1`` when there are no modifiers, and the text field is empty when
+the event has no text, or its text is not reported. For example::
 
     CSI 97 ; 5 ; ; 4711 ; 3:250000 u       ctrl+a
-    CSI 1 ; ; ; 4712 ; 3:300000 A          the up arrow key
+    CSI 1 ; 1 ; ; 4712 ; 3:300000 A        the up arrow key
     CSI 5 ; 2 ; ; 4713 ; 3:420000 ~        shift+page up
-    CSI 97 ; ; 97 ; 4714 ; 3:500000 u      a, with all keys reported with their text
+    CSI 97 ; 1 ; 97 ; 4714 ; 3:500000 u    a, with all keys reported with their text
 
-Like :ref:`report_alternates`, this is a pure enhancement to the form of the
-escape codes, only key events that are already reported as ``CSI`` escape codes
-due to the other enhancements in effect, or in legacy mode, have a serial and a
-time. Key events reported as text or as legacy bytes, such as :kbd:`Enter` as
-``0x0d`` or the arrow keys as ``ESC O A`` in cursor key mode, do not. Programs
-that need the serial of every key event, including the keys that produce text,
-should use this with :ref:`report_all_keys`, and :ref:`report_text` to also get
-the text.
+Programs must still accept an empty modifiers field as ``1``.
+
+This is a pure enhancement to the form of the escape codes: turning it on
+changes nothing else. Exactly the key events that are reported as ``CSI``
+escape codes without it are reported with it, with the same fields, followed by
+the serial and the time. In particular, it does not cause more events, such as
+releases or repeats, to be reported, nor lock modifiers to be added to the
+modifiers. Key events reported as text or as legacy bytes, such as :kbd:`Enter`
+as ``0x0d`` or the arrow keys as ``ESC O A`` in cursor key mode, have no serial
+or time. Programs that need the serial of every key event, including the keys
+that produce text, should use this with :ref:`report_all_keys`, and
+:ref:`report_text` to also get the text. As a press and a repeat look the same
+without the :ref:`event type <event_types>`, programs that need to tell them
+apart, for instance, because only presses can be used to :doc:`open URLs
+<open-url-protocol>`, should also use :ref:`report_events`.
+
+Terminals that limit the length of the escape codes they send must shorten the
+text, at a codepoint boundary, rather than leave out the serial or the time,
+or send a partial field.
 
 ``serial``
     An integer identifying the event, from ``1`` to ``2147483647``. Serials are
@@ -481,7 +492,8 @@ the text.
     by pressing a key.
 
 ``time``
-    The time of the event, as ``seconds:microseconds``, in the same way and on
+    The time of the event, as ``seconds:microseconds``, exactly two sub-fields
+    of decimal digits, in the same way and on
     the same clock as the time ``t`` of :ref:`mouse events
     <detailed_mouse_events>`, so that the times of key and mouse events can be
     compared. kitty reports the time of the key event from the operating system,
@@ -489,7 +501,12 @@ the text.
     terminal generates itself have the time they are generated.
 
 Programs can check whether the terminal supports this by setting the flag and
-then querying the :ref:`current flags <progressive_enhancement>`.
+then querying the :ref:`current flags <progressive_enhancement>`, terminals
+must only report the flags they support. Note that kitty versions before
+1.0.0 reported unsupported flags as set too, so programs that need to work
+with them should instead check that key events have a serial, or that the
+terminal supports the :doc:`protocol to open URLs <open-url-protocol>`, which
+was added at the same time.
 
 .. _detection:
 

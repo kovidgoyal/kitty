@@ -7,6 +7,7 @@
 
 #include "keys.h"
 #include "charsets.h"
+#include <stdarg.h>
 
 typedef enum { SHIFT = 1, ALT = 2, CTRL = 4, SUPER = 8, HYPER = 16, META = 32, CAPS_LOCK = 64, NUM_LOCK = 128 } ModifierMasks;
 typedef enum { PRESS = 0, REPEAT = 1, RELEASE = 2 } KeyAction;
@@ -37,7 +38,10 @@ typedef struct {
 
 static void
 convert_glfw_mods(int mods, KeyEvent *ev, const unsigned key_encoding_flags) {
-    if (!key_encoding_flags) mods &= ~GLFW_LOCK_MASK;
+    // The lock modifiers are reported only with the enhancements that change
+    // the encoding of keys, not with the pure enhancements that only add to
+    // escape codes the keys are already encoded as
+    if (!(key_encoding_flags & ~(4u | KEY_ENCODING_REPORT_SERIALS))) mods &= ~GLFW_LOCK_MASK;
     ev->mods.alt = (mods & GLFW_MOD_ALT) > 0, ev->mods.ctrl = (mods & GLFW_MOD_CONTROL) > 0, ev->mods.shift = (mods & GLFW_MOD_SHIFT) > 0,
     ev->mods.super = (mods & GLFW_MOD_SUPER) > 0, ev->mods.hyper = (mods & GLFW_MOD_HYPER) > 0, ev->mods.meta = (mods & GLFW_MOD_META) > 0;
     ev->mods.numlock = (mods & GLFW_MOD_NUM_LOCK) > 0, ev->mods.capslock = (mods & GLFW_MOD_CAPS_LOCK) > 0;
@@ -70,25 +74,52 @@ init_encoding_data(EncodingData *ans, const KeyEvent *ev) {
     ans->report = ev->report;
 }
 
+// Appends to output at *pos, only if it fits whole before limit, returns
+// false otherwise, leaving output unchanged
+static bool
+append(char *output, int *pos, int limit, const char *fmt, ...) {
+    if (*pos >= limit) return false;
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(output + *pos, limit - *pos + 1, fmt, ap);
+    va_end(ap);
+    if (n < 0 || *pos + n > limit) {
+        output[*pos] = 0;
+        return false;
+    }
+    *pos += n;
+    return true;
+}
+
 static int
 serialize(const EncodingData *data, char *output, const char csi_trailer) {
     int pos = 0;
+    // The escape code is at most KEY_BUFFER_SIZE - 2 bytes before the trailer
+    const int limit = KEY_BUFFER_SIZE - 2;
     bool second_field_not_empty = data->has_mods || data->add_actions;
     bool third_field_not_empty = data->add_text;
     // The serial and time are the fourth and fifth fields, so the fields
-    // before them are present, even if empty
+    // before them are present, the modifiers always, as some parsers read an
+    // empty field as 0, and the text possibly empty. They are never cut short,
+    // the text is cut short to make room for them, if needed.
     const bool add_report = data->report != NULL;
-#define P(fmt, ...) pos += snprintf(output + pos, KEY_BUFFER_SIZE - 2 <= pos ? 0 : KEY_BUFFER_SIZE - 2 - pos, fmt, __VA_ARGS__)
-    P("\x1b%s", "[");
+    char report[64] = {0};
+    if (add_report) {
+        snprintf(report, sizeof(report), ";%u;%llu:%llu", data->report->serial, data->report->time_us / 1000000u, data->report->time_us % 1000000u);
+    }
+    const int text_limit = limit - (int)strlen(report) - (add_report ? 1 : 0);
+#define P(...) append(output, &pos, limit, __VA_ARGS__)
+    P("\x1b[");
     if (data->key != 1 || data->add_alternates || second_field_not_empty || third_field_not_empty || add_report) P("%u", data->key);
     if (data->add_alternates) {
-        P("%s", ":");
+        P(":");
         if (data->shifted_key) P("%u", data->shifted_key);
         if (data->alternate_key) P(":%u", data->alternate_key);
     }
     if (second_field_not_empty || third_field_not_empty || add_report) {
-        P("%s", ";");
+        P(";");
         if (second_field_not_empty) P("%s", data->encoded_mods);
+        else if (add_report) P("1");
         if (data->add_actions) P(":%u", data->action + 1);
     }
     bool third_field_written = false;
@@ -96,25 +127,21 @@ serialize(const EncodingData *data, char *output, const char csi_trailer) {
         const char *p = data->text;
         uint32_t codep;
         UTF8State state = UTF8_ACCEPT;
-        while (*p) {
+        bool fits = true;
+        while (*p && fits) {
             if (decode_utf8(&state, &codep, *p) == UTF8_ACCEPT) {
-                if (!third_field_written) {
-                    P(";%u", codep);
-                    third_field_written = true;
-                } else P(":%u", codep);
+                // whole code points only, the text is cut short if too long
+                fits = append(output, &pos, text_limit, third_field_written ? ":%u" : ";%u", codep);
+                third_field_written |= fits;
             }
             p++;
         }
     }
-    if (add_report && !third_field_written) P("%s", ";");
     if (add_report) {
-        P(";%u;%llu:%llu", data->report->serial, data->report->time_us / 1000000u, data->report->time_us % 1000000u);
-        // not reported if it did not fit, which happens only for events with
-        // a lot of text
-        data->report->reported = pos <= KEY_BUFFER_SIZE - 2;
+        if (!third_field_written) P(";");
+        data->report->reported = P("%s", report);
     }
 #undef P
-    if (pos > KEY_BUFFER_SIZE - 2) pos = KEY_BUFFER_SIZE - 2;
     output[pos++] = csi_trailer;
     output[pos] = 0;
     return pos;

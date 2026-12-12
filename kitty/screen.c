@@ -4802,9 +4802,7 @@ screen_report_key_encoding_flags(Screen *self) {
 
 // Serials and times of reported input events {{{
 
-// splitmix64, the increments of the serials need to be unpredictable only to
-// programs that do not read the input of the window, which see no serials, so
-// a generator seeded with secure random bytes is enough
+// splitmix64, used only if secure random bytes are not available
 static uint64_t
 next_random(uint64_t *state) {
     uint64_t z = (*state += 0x9e3779b97f4a7c15ull);
@@ -4828,7 +4826,11 @@ init_reported_input_events(ReportedInputEvents *r) {
 uint32_t
 screen_next_input_event_serial(Screen *self) {
     ReportedInputEvents *r = &self->reported_input;
-    const uint64_t next = (uint64_t)r->serial + 1u + (next_random(&r->rng_state) & 0xffffu);
+    // Secure random increments, so that seeing some serials, for instance in a
+    // recording of the input of a program, does not help predict later ones
+    uint16_t step;
+    if (!secure_random_bytes(&step, sizeof(step))) step = (uint16_t)next_random(&r->rng_state);
+    const uint64_t next = (uint64_t)r->serial + 1u + step;
     r->serial = (uint32_t)(next > INT32_MAX ? next - INT32_MAX : next);
     return r->serial;
 }
@@ -4901,7 +4903,7 @@ screen_set_key_encoding_flags(Screen *self, uint32_t val, uint32_t how) {
             break;
         }
     }
-    uint8_t q = val & 0x7f;
+    uint8_t q = val & KEY_ENCODING_SUPPORTED_FLAGS;
     if (how == 1) self->key_encoding_flags[idx] = q;
     else if (how == 2) self->key_encoding_flags[idx] |= q;
     else if (how == 3) self->key_encoding_flags[idx] &= ~q;
@@ -4911,7 +4913,7 @@ screen_set_key_encoding_flags(Screen *self, uint32_t val, uint32_t how) {
 
 void
 screen_push_key_encoding_flags(Screen *self, uint32_t val) {
-    uint8_t q = val & 0x7f;
+    uint8_t q = val & KEY_ENCODING_SUPPORTED_FLAGS;
     const unsigned sz = arraysz(self->main_key_encoding_flags);
     unsigned current_idx = 0;
     for (unsigned i = arraysz(self->main_key_encoding_flags); i-- > 0;) {

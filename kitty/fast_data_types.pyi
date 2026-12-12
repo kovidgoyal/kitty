@@ -351,6 +351,7 @@ def encode_key_for_tty(
     cursor_key_mode: bool = False,
     serial: int = 0,
     time_us: int = 0,
+    screen: Optional['Screen'] = None,
 ) -> str:
     pass
 

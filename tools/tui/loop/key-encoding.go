@@ -247,7 +247,7 @@ func KeyEventFromCSI(csi string) *KeyEvent {
 	if len(sections) > 4 {
 		serial, err := strconv.ParseUint(sections[3], 10, 32)
 		t := strings.Split(sections[4], ":")
-		if err == nil && serial > 0 && serial <= math.MaxInt32 && len(t) > 1 {
+		if err == nil && serial > 0 && serial <= math.MaxInt32 && len(t) == 2 {
 			secs, serr := strconv.ParseUint(t[0], 10, 32)
 			usecs, uerr := strconv.ParseUint(t[1], 10, 32)
 			if serr == nil && uerr == nil && usecs <= 999999 {

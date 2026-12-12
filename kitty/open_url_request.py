@@ -6,7 +6,7 @@
 
 import binascii
 import re
-from base64 import standard_b64decode
+from base64 import b64decode
 from functools import lru_cache
 from typing import NamedTuple
 from urllib.parse import urlparse
@@ -45,9 +45,10 @@ def control_chars_pat() -> 're.Pattern[str]':
 
 
 def decode_base64(val: str, max_length: int, what: str) -> str:
-    # Padding is optional, as for other kitty protocols
+    # Padding is optional, as for other kitty protocols, but nothing else is
+    # ignored, so that all parsers of the request agree on what it is
     try:
-        raw = standard_b64decode((val + '=' * (-len(val) % 4)).encode('ascii'))
+        raw = b64decode((val + '=' * (-len(val) % 4)).encode('ascii'), validate=True)
     except (binascii.Error, UnicodeEncodeError, ValueError):
         raise InvalidRequest(f'{what} is not valid base64')
     if len(raw) > max_length:
@@ -90,7 +91,8 @@ def parse_request(raw: str) -> Request:
         return Request(ident, is_query=True)
     try:
         s = fields.get('s', '')
-        if not (s.isascii() and s.isdigit()) or not 0 < int(s) <= MAX_SERIAL:
+        # the length is checked first, as Python refuses to convert very long numbers
+        if not (s.isascii() and s.isdigit()) or len(s) > 10 or not 0 < int(s) <= MAX_SERIAL:
             raise InvalidRequest(f'missing or invalid serial: {s!r}')
         url = decode_base64(payload, MAX_URL_LENGTH, 'URL')
         try:
@@ -113,6 +115,19 @@ def is_remote_machine(client_machine_id: str) -> bool:
 
     version, sep, mid = client_machine_id.partition(':')
     return not sep or version != '1' or mid != machine_id(MACHINE_ID_KEY)
+
+
+def is_remote_url(req: Request, local_hostname: str) -> bool:
+    # Whether a file URL is on a different machine than kitty. Without a machine
+    # id, only a URL with the hostname of this machine is local, as a program
+    # on another machine could otherwise get a local file opened by leaving
+    # out the hostname or using localhost. A URL with the hostname of another
+    # machine is remote, even if the machine id is the same, as machines cloned
+    # from the same image can share it.
+    host = urlparse(req.url).netloc.partition(':')[0]
+    if not req.machine_id:
+        return host != local_hostname
+    return is_remote_machine(req.machine_id) or host not in ('', 'localhost', local_hostname)
 
 
 def query_reply(req: Request) -> str:

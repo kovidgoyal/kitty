@@ -50,6 +50,8 @@ func TestKeyEventFromCSI(t *testing.T) {
 	test_serial("97;;;3000000000;3:0u", "a", 0, 0)
 	test_serial("97;;;12;3u", "a", 0, 0)
 	test_serial("97;;;12;3:1000000u", "a", 0, 0)
+	test_serial("97;;;12;3:0:5u", "a", 0, 0)
+	test_serial("97;1;;12;3:5u", "a", 12, 3*time.Second+5*time.Microsecond)
 }
 
 func TestIsNonASCIIKey(t *testing.T) {

@@ -332,7 +332,11 @@ def decode_key_event(csi: str, csi_type: str) -> KeyEvent:
     serial = time_us = 0
     if len(parts) > 4:
         secs, _, usecs = parts[4].partition(':')
-        if parts[3].isdigit() and secs.isdigit() and usecs.isdigit() and 0 < int(parts[3]) <= 2147483647 and int(usecs) <= 999999:
+
+        def is_number(x: str) -> bool:
+            return x.isascii() and x.isdigit() and len(x) <= 10
+
+        if is_number(parts[3]) and is_number(secs) and is_number(usecs) and 0 < int(parts[3]) <= 2147483647 and int(usecs) <= 999999:
             serial, time_us = int(parts[3]), int(secs) * 1000000 + int(usecs)
     mods = (second_section[0] - 1) if second_section else 0
     action = second_section[1] if len(second_section) > 1 else 1

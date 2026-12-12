@@ -17,6 +17,8 @@ const hint_alphabet = "asdfghjklqwertyuiopzxcvbnm"
 // A hyperlink that was shown, and the label typed to open it
 type hint struct {
 	label, url string
+	// The text of the link where it is first shown
+	text string
 	// Where the label is drawn, the first cell of the link in the window of
 	// the terminal, if the link is still shown, see place_hints()
 	x, y  int
@@ -51,7 +53,7 @@ func (self *app) start_hints() error {
 		for _, l := range info.links {
 			if !seen[l.url] {
 				seen[l.url] = true
-				hints = append(hints, hint{url: l.url})
+				hints = append(hints, hint{url: l.url, text: l.text})
 			}
 		}
 	}
@@ -110,7 +112,7 @@ func (self *app) type_hint_char(ch string, serial uint32) error {
 		self.message = "No hyperlink has that label"
 	case len(matching) == 1 && matching[0].label == hs.typed:
 		self.hints = nil
-		if msg, err := self.open_url(matching[0].url, serial); err != nil {
+		if msg, err := self.open_url(matching[0].url, matching[0].text, serial); err != nil {
 			self.message = err.Error()
 		} else {
 			self.message = msg

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import kitty.fast_data_types as defines
 from kitty.machine_id import machine_id
-from kitty.open_url_request import MACHINE_ID_KEY, InvalidRequest, Request, error_reply, is_remote_machine, ok_reply, parse_request, query_reply
+from kitty.open_url_request import MACHINE_ID_KEY, InvalidRequest, Request, error_reply, is_remote_machine, is_remote_url, ok_reply, parse_request, query_reply
 from kitty.window import Window
 
 from .base import BaseTest, parse_bytes
@@ -51,6 +51,10 @@ class TestOpenUrlRequest(BaseTest):
             f'i=a:s=1;{standard_b64encode(b"https://x/\xff").decode()}',
             f'i=a:s=1:t={b64("a" + chr(27))};{b64(url)}',
             f'i=a:s=1:t={b64("a" * 1025)};{b64(url)}',
+            f'i=a:s={"1" * 5000};{b64(url)}',
+            f'i=a:s=01234567890;{b64(url)}',
+            f'i=a:s=1;{b64(url)}!',
+            f'i=a:s=1;{b64(url)[:4]}\n{b64(url)[4:]}',
         ):
             self.ae(parse_request(raw), Request('a', error='EINVAL'), raw)
         req = Request('a1')
@@ -63,6 +67,23 @@ class TestOpenUrlRequest(BaseTest):
         self.assertFalse(is_remote_machine(local))
         for mid in ('1:' + 'a' * 64, '2:' + local[2:], local[2:], '', '1:'):
             self.assertTrue(is_remote_machine(mid), mid)
+        # Without a machine id, only file URLs with the hostname of this
+        # machine are local, with it, those with no hostname, localhost or
+        # the hostname of this machine, if the machine id is the same
+        for u, mid, remote in (
+            ('file:///x', '', True),
+            ('file://localhost/x', '', True),
+            ('file://myhost/x', '', False),
+            ('file://myhost:22/x', '', False),
+            ('file://other/x', '', True),
+            ('file:///x', local, False),
+            ('file://localhost/x', local, False),
+            ('file://myhost/x', local, False),
+            ('file://other/x', local, True),
+            ('file:///x', '1:abc', True),
+            ('file://myhost/x', '1:abc', True),
+        ):
+            self.ae(is_remote_url(Request('a', serial=1, url=u, machine_id=mid), 'myhost'), remote, (u, mid))
 
     def test_open_url_request_handling(self):
         s = self.create_screen(cols=10, lines=5)
@@ -99,7 +120,7 @@ class TestOpenUrlRequest(BaseTest):
         # Opened as if the user clicked on a hyperlink
         serial = key()
         self.ae(request(f'i=a:s={serial}:t={b64("docs")};{b64(url)}'), reply('i=a;ok'))
-        self.ae(opened, [((url,), {'hyperlink_id': 1, 'text': 'docs', 'is_remote': None})])
+        self.ae(opened, [((url,), {'hyperlink_id': 1, 'text': 'docs', 'is_remote': True})])
         # Only once
         self.ae(request(f'i=b:s={serial};{b64(url)}'), reply('i=b:e=ENOINPUT'))
         self.ae(opened, [])
@@ -108,7 +129,7 @@ class TestOpenUrlRequest(BaseTest):
         self.ae(request(f'i=c:s={serial}:m={b64("2:x")};{b64("file:///etc/hosts")}'), reply('i=c;ok'))
         self.ae(opened, [(('file:///etc/hosts',), {'hyperlink_id': 1, 'text': '', 'is_remote': True})])
         serial = key()
-        self.ae(request(f'i=c:s={serial}:m={b64("1:" + machine_id(MACHINE_ID_KEY))};{b64(url)}'), reply('i=c;ok'))
+        self.ae(request(f'i=c:s={serial}:m={b64("1:" + machine_id(MACHINE_ID_KEY))};{b64("file:///etc/hosts")}'), reply('i=c;ok'))
         self.ae(opened[0][1]['is_remote'], False)
         # Only in the window the user is interacting with
         serial = key()
@@ -124,3 +145,13 @@ class TestOpenUrlRequest(BaseTest):
         self.set_options({'allow_hyperlinks': False})
         self.ae(request(f'i=f:s={serial};{b64(url)}'), reply('i=f:e=EDISABLED'))
         self.assertEqual(opened, [])
+
+    def test_open_url_remote_files(self):
+        self.set_options()
+        remote = []
+        win = SimpleNamespace(open_url_handler=None, handle_remote_file=lambda *a: remote.append(a))
+        # The hostname of remote files is not known when they have none or localhost
+        for u, expected in (('file:///x/y', ('', '/x/y')), ('file://localhost/x', ('', '/x')), ('file://h:22/x%20y', ('h:22', '/x y'))):
+            remote.clear()
+            Window.open_url(win, u, 1, is_remote=True)  # type: ignore
+            self.ae(remote, [expected])

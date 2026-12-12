@@ -11,6 +11,8 @@
 #include "glfw-wrapper.h"
 #include <structmember.h>
 
+extern PyTypeObject Screen_Type;
+
 #ifndef __APPLE__
 #include <xkbcommon/xkbcommon.h>
 #endif
@@ -196,8 +198,7 @@ format_mods(unsigned mods) {
 
 // Encodes a key event for the program in screen, with the next serial and the
 // time of the event if the program asked for them. If is_user_input, the
-// serial of a reported press or release is remembered so that the program can
-// refer to it.
+// serial of a reported press is remembered so that the program can refer to it.
 static int
 encode_key_for_screen(Screen *screen, const GLFWkeyevent *ev, bool is_user_input, KeyEventReport *report, char *output) {
     const unsigned flags = screen_current_key_encoding_flags(screen);
@@ -210,7 +211,9 @@ encode_key_for_screen(Screen *screen, const GLFWkeyevent *ev, bool is_user_input
     report->time_us = screen_input_event_time(screen, ev->timestamp ? ev->timestamp : monotonic());
     const int ans = encode_glfw_key_event(ev, screen->modes.mDECCKM, flags, report, output);
     if (!report->reported) screen->reported_input = saved;
-    else if (is_user_input && ev->action != GLFW_REPEAT) screen_record_activation_serial(screen, report->serial);
+    // Only deliberate key presses count as the user asking for something, not
+    // releases, which happen when switching to the window, nor modifier keys
+    else if (is_user_input && ev->action == GLFW_PRESS && !is_modifier_key(ev->key)) screen_record_activation_serial(screen, report->serial);
     return ans;
 }
 
@@ -441,18 +444,46 @@ PYWRAP1(key_for_native_key_name) {
 
 static PyObject *
 pyencode_key_for_tty(PyObject *self UNUSED, PyObject *args, PyObject *kw) {
-    static char *kwds[] = {"key", "shifted_key", "alternate_key", "mods", "action", "key_encoding_flags", "text", "cursor_key_mode", "serial", "time_us", NULL};
+    static char *kwds[] = {
+        "key", "shifted_key", "alternate_key", "mods", "action", "key_encoding_flags", "text", "cursor_key_mode", "serial", "time_us", "screen", NULL};
     unsigned int key = 0, shifted_key = 0, alternate_key = 0, mods = 0, action = GLFW_PRESS, key_encoding_flags = 0, serial = 0;
     unsigned long long time_us = 0;
     const char *text = NULL;
     int cursor_key_mode = 0;
+    // If a screen is specified, the key is encoded for its program, as kitty
+    // sends it to it, with the next serial and the time now, if the program
+    // asked for them, and the other arguments for the encoding are ignored
+    PyObject *screen = Py_None;
     if (!PyArg_ParseTupleAndKeywords(
-            args, kw, "I|IIIIIzpIK", kwds, &key, &shifted_key, &alternate_key, &mods, &action, &key_encoding_flags, &text, &cursor_key_mode, &serial, &time_us))
+            args,
+            kw,
+            "I|IIIIIzpIKO",
+            kwds,
+            &key,
+            &shifted_key,
+            &alternate_key,
+            &mods,
+            &action,
+            &key_encoding_flags,
+            &text,
+            &cursor_key_mode,
+            &serial,
+            &time_us,
+            &screen))
         return NULL;
     GLFWkeyevent ev = {.key = key, .shifted_key = shifted_key, .alternate_key = alternate_key, .text = text, .action = action, .mods = mods};
     char output[KEY_BUFFER_SIZE + 1] = {0};
     KeyEventReport report = {.serial = serial, .time_us = time_us};
-    int num = encode_glfw_key_event(&ev, cursor_key_mode, key_encoding_flags, &report, output);
+    int num;
+    if (screen != Py_None) {
+        if (!PyObject_TypeCheck(screen, &Screen_Type)) {
+            PyErr_SetString(PyExc_TypeError, "screen must be a Screen");
+            return NULL;
+        }
+        // Sent by kitty, not typed by the user, so the program cannot use it
+        // to refer to user input
+        num = encode_key_for_screen((Screen *)screen, &ev, false, &report, output);
+    } else num = encode_glfw_key_event(&ev, cursor_key_mode, key_encoding_flags, &report, output);
     if (num == SEND_TEXT_TO_CHILD) return PyUnicode_FromString(text);
     return PyUnicode_FromStringAndSize(output, MAX(0, num));
 }

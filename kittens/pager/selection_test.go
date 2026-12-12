@@ -206,14 +206,14 @@ func TestClickedLink(t *testing.T) {
 	if err := a.draw(); err != nil {
 		t.Fatal(err)
 	}
-	if u := a.link_at(0, 0); u != "file:///b" {
+	if u := a.link_at(0, 0).url; u != "file:///b" {
 		t.Fatalf("not scrolled, the link at the top is %#v", u)
 	}
-	if u := a.clicked_link(release); u != "file:///a" {
+	if u := a.clicked_link(release).url; u != "file:///a" {
 		t.Fatalf("the link clicked is %#v", u)
 	}
 	// once dispatched, a click is forgotten, and a link is looked for under the mouse
-	if u := a.clicked_link(release); u != "file:///b" {
+	if u := a.clicked_link(release).url; u != "file:///b" {
 		t.Fatalf("the link under the mouse is %#v", u)
 	}
 	if timers.added != 1 {
@@ -221,7 +221,7 @@ func TestClickedLink(t *testing.T) {
 	}
 	// clicks are dispatched in order, the clicks before the one dispatched are forgotten
 	click(0, 0)
-	if u := a.clicked_link(click(0, 1)); u != "" || len(a.released_links) != 0 {
+	if u := a.clicked_link(click(0, 1)).url; u != "" || len(a.released_links) != 0 {
 		t.Fatalf("the link clicked is %#v, %d remembered", u, len(a.released_links))
 	}
 	// a release that ends selecting text does not click a link
@@ -236,7 +236,7 @@ func TestClickedLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.clear_selection()
-	if u := a.clicked_link(release); u != "" {
+	if u := a.clicked_link(release).url; u != "" {
 		t.Fatalf("selecting text clicked %#v", u)
 	}
 }
@@ -266,13 +266,13 @@ func TestSelectionOfLongLines(t *testing.T) {
 
 func TestHyperlinks(t *testing.T) {
 	a := selection_app(t, "see \x1b]8;;https://example.com\x1b\\the link\x1b]8;;\x1b\\ and \x1b]8;;file:///x\x1b\\x\x1b]8;;\x1b\\\n", 30, 3)
-	if diff := cmp.Diff([]row_link{{4, 11, "https://example.com"}, {17, 17, "file:///x"}}, a.frame.Info[0].links, cmp.AllowUnexported(row_link{})); diff != "" {
+	if diff := cmp.Diff([]row_link{{4, 11, "https://example.com", "the link"}, {17, 17, "file:///x", "x"}}, a.frame.Info[0].links, cmp.AllowUnexported(row_link{})); diff != "" {
 		t.Fatal(diff)
 	}
-	if u := a.link_at(5, 0); u != "https://example.com" {
+	if u := a.link_at(5, 0).url; u != "https://example.com" {
 		t.Fatalf("link at 5: %#v", u)
 	}
-	if u := a.link_at(12, 0); u != "" {
+	if u := a.link_at(12, 0).url; u != "" {
 		t.Fatalf("link at 12: %#v", u)
 	}
 	a.open_link_with = "true"
@@ -551,4 +551,10 @@ func TestOpenURLViaTerminal(t *testing.T) {
 	check(open_url_unsupported_message)
 	choose("a", 12)
 	check(open_url_unsupported_message)
+	// only links with known schemes are opened
+	a.open_url_support = open_url_supported
+	a.message = ""
+	if err := a.request_open_url("ssh://host", "host", 13); err == nil || len(a.pending_urls) != 0 {
+		t.Fatalf("a link with an unknown scheme was opened: %v", err)
+	}
 }

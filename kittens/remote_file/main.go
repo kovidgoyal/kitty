@@ -139,7 +139,9 @@ func check_hostname_matches(master *ControlMaster, cli_hostname string) (bool, e
 		return true, nil
 	}
 	q := master.remote_hostname()
-	if q == "" || hostname_matches(cli_hostname, q) {
+	// The hostname of the hyperlink is not known when it has none, for
+	// example, when kitty knows it is from another machine from its machine id
+	if q == "" || cli_hostname == "" || hostname_matches(cli_hostname, q) {
 		return true, nil
 	}
 	reset_terminal()

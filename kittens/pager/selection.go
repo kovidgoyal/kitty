@@ -4,6 +4,7 @@ package pager
 
 import (
 	"fmt"
+	"net/url"
 	"os/exec"
 	"slices"
 	"strings"
@@ -213,17 +214,16 @@ func (self *app) clear_selection() {
 	self.selection.Clear()
 }
 
-// The hyperlink in the cell shown at x, y, if any
-func (self *app) link_at(x, y int) string {
-	if y < 0 || y >= len(self.frame.Info) {
-		return ""
-	}
-	for _, l := range self.frame.Info[y].links {
-		if int(l.first) <= x && x <= int(l.last) {
-			return l.url
+// The hyperlink in the cell shown at x, y, if any, otherwise one with an empty URL
+func (self *app) link_at(x, y int) row_link {
+	if y >= 0 && y < len(self.frame.Info) {
+		for _, l := range self.frame.Info[y].links {
+			if int(l.first) <= x && x <= int(l.last) {
+				return l
+			}
 		}
 	}
-	return ""
+	return row_link{}
 }
 
 // Open the hyperlink with the command of --open-link-with, which is the
@@ -231,9 +231,9 @@ func (self *app) link_at(x, y int) string {
 // user clicked on a hyperlink in it, in response to the key or mouse event
 // with the serial. Returns a message to show the user, if any, as the
 // terminal replies later, see on_open_url_response().
-func (self *app) open_url(raw string, serial uint32) (string, error) {
+func (self *app) open_url(raw, text string, serial uint32) (string, error) {
 	if self.open_link_with == "" {
-		return "", self.request_open_url(raw, serial)
+		return "", self.request_open_url(raw, text, serial)
 	}
 	argv, err := shlex.Split(self.open_link_with)
 	if err != nil {
@@ -288,7 +288,19 @@ func (self *app) on_capabilities() error {
 	return nil
 }
 
-func (self *app) request_open_url(raw string, serial uint32) error {
+// The schemes of the links that are opened, the input is not trusted, and
+// links to other things, such as programs that handle custom schemes, could
+// do unexpected things
+var allowed_link_schemes = map[string]bool{"http": true, "https": true, "ftp": true, "mailto": true, "file": true}
+
+func (self *app) request_open_url(raw, text string, serial uint32) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if !allowed_link_schemes[strings.ToLower(u.Scheme)] {
+		return fmt.Errorf("Not opening a link with the scheme: %s", u.Scheme)
+	}
 	if self.open_url_support == open_url_unsupported {
 		return fmt.Errorf("%s", open_url_unsupported_message)
 	}
@@ -297,7 +309,7 @@ func (self *app) request_open_url(raw string, serial uint32) error {
 	}
 	self.num_url_requests++
 	id := fmt.Sprintf("pager-%d", self.num_url_requests)
-	if err := self.lp.RequestOpenURL(loop.OpenURLRequest{Id: id, Serial: serial, URL: raw}); err != nil {
+	if err := self.lp.RequestOpenURL(loop.OpenURLRequest{Id: id, Serial: serial, URL: raw, Text: strings.TrimSpace(text)}); err != nil {
 		return err
 	}
 	if self.pending_urls == nil {
@@ -339,8 +351,8 @@ func (self *app) on_open_url_response(r loop.OpenURLResponse) error {
 
 // The hyperlink a mouse button was released over, if text was not selected
 type released_link struct {
-	ev  loop.MouseEvent
-	url string
+	ev   loop.MouseEvent
+	link row_link
 }
 
 // The most releases whose hyperlinks are kept, the clicks of the releases
@@ -351,30 +363,30 @@ const max_released_links = 8
 // release is dispatched later, once it is known not to be a double click,
 // when the view can have scrolled and the selection changed
 func (self *app) remember_released_link(ev *loop.MouseEvent) {
-	url := ""
+	var link row_link
 	// a click that selected text does not open a link
 	if self.selection.IsEmpty() {
-		url = self.link_at(ev.Cell.X, ev.Cell.Y)
+		link = self.link_at(ev.Cell.X, ev.Cell.Y)
 	}
 	if len(self.released_links) >= max_released_links {
 		self.released_links = slices.Delete(self.released_links, 0, 1)
 	}
-	self.released_links = append(self.released_links, released_link{*ev, url})
+	self.released_links = append(self.released_links, released_link{*ev, link})
 }
 
 // The hyperlink that was clicked, which was under the mouse when it was
 // released, for a click, see remember_released_link(), and otherwise is under
 // it now, if text is not selected
-func (self *app) clicked_link(ev *loop.MouseEvent) string {
+func (self *app) clicked_link(ev *loop.MouseEvent) row_link {
 	// the clicks are dispatched in the order of their releases
 	for i, r := range self.released_links {
 		if r.ev == *ev {
 			self.released_links = slices.Delete(self.released_links, 0, i+1)
-			return r.url
+			return r.link
 		}
 	}
 	if !self.selection.IsEmpty() {
-		return ""
+		return row_link{}
 	}
 	return self.link_at(ev.Cell.X, ev.Cell.Y)
 }
@@ -389,13 +401,13 @@ func (self *app) dispatch_mouse_action(ac *config.MouseAction, ev *loop.MouseEve
 		return self.mouse_selection(strings.TrimSpace(ac.Args), ev)
 	case "mouse_handle_click":
 		// called once, as it forgets the release of a click, see clicked_link()
-		u := self.clicked_link(ev)
+		link := self.clicked_link(ev)
 		for _, what := range strings.Fields(ac.Args) {
 			if what != "link" {
 				return fmt.Errorf("Unknown thing for mouse_handle_click: %#v", what)
 			}
-			if u != "" {
-				if _, err := self.open_url(u, ev.Serial); err != nil {
+			if link.url != "" {
+				if _, err := self.open_url(link.url, link.text, ev.Serial); err != nil {
 					self.message = err.Error()
 					return self.draw()
 				}

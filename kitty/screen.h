@@ -247,7 +247,8 @@ typedef struct ReportedInputEvents {
     // and increase by random amounts, so that they cannot be guessed by
     // programs that do not read the input of the window
     uint32_t serial;
-    // The state of the generator of the random increments
+    // The state of the generator of the random increments, if secure random
+    // bytes are not available
     uint64_t rng_state;
     // The recent key and mouse button presses and releases reported with
     // serials, which programs can refer to in requests that must be in

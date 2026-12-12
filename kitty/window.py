@@ -117,6 +117,7 @@ from .typing_compat import BossType, ChildType, EdgeLiteral, TabType, TypedDict
 from .utils import (
     color_as_int,
     docs_url,
+    escape_for_display_to_user,
     is_same_executable,
     key_val_matcher,
     kitty_ansi_sanitizer_pat,
@@ -1801,7 +1802,10 @@ class Window:
                     remote_hostname = purl.netloc.partition(':')[0]
                     is_remote = bool(remote_hostname) and remote_hostname not in (get_hostname(), 'localhost')
                 if is_remote:
-                    self.handle_remote_file(purl.netloc, unquote(purl.path))
+                    # No hostname or localhost means the machine the program
+                    # runs on, which is not known
+                    netloc = '' if purl.netloc.partition(':')[0] in ('', 'localhost') else purl.netloc
+                    self.handle_remote_file(netloc, unquote(purl.path))
                     return
                 if purl.netloc:
                     url = urlunparse(purl._replace(netloc=''))
@@ -1813,7 +1817,7 @@ class Window:
                 if (text := ' '.join(text.split())) and text != url:
                     if len(text) > 200:
                         text = text[:199] + '…'
-                    msg += '\nThe text of the link is:\n' + styled(text, fg='yellow')
+                    msg += '\nThe text of the link is:\n' + styled(escape_for_display_to_user(text), fg='yellow')
                 boss.choose(
                     msg,
                     partial(self.hyperlink_open_confirmed, url, cwd),
@@ -2037,7 +2041,8 @@ class Window:
 
     def open_url_request(self, raw_data: memoryview) -> None:
         # OSC 5525, see docs/open-url-protocol.rst
-        from .open_url_request import InvalidRequest, error_reply, is_remote_machine, ok_reply, parse_request, query_reply
+        from .open_url_request import InvalidRequest, error_reply, is_remote_url, ok_reply, parse_request, query_reply
+        from .utils import get_hostname
 
         try:
             req = parse_request(str(raw_data, 'utf-8', 'replace'))
@@ -2070,9 +2075,8 @@ class Window:
             send(error_reply(req, 'ENOINPUT'))
             return
         send(ok_reply(req))
-        is_remote = is_remote_machine(req.machine_id) if req.machine_id else None
         # as for a click on a hyperlink, without a working directory
-        self.open_url(req.url, hyperlink_id=1, text=req.text, is_remote=is_remote)
+        self.open_url(req.url, hyperlink_id=1, text=req.text, is_remote=is_remote_url(req, get_hostname()))
 
     def program_status_report(self, raw_data: memoryview) -> None:
         # OSC 7501 https://www.superlogical.com/rex/docs/build/program-status
@@ -3167,8 +3171,7 @@ class Window:
             mods=key_event.mods,
             action=key_event.action,
             text=key_event.text,
-            key_encoding_flags=self.screen.current_key_encoding_flags(),
-            cursor_key_mode=self.screen.cursor_key_mode,
+            screen=self.screen,
         ).encode('ascii')
 
     @ac('cp', 'Copy the selected text from the active window to the clipboard, if no selection, send SIGINT (aka :kbd:`ctrl+c`)')

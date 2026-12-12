@@ -132,6 +132,9 @@ Detailed list of changes
   user, identified by the serials of events, which the keyboard protocol can now
   also :ref:`report <report_serials>`, along with the times of key events
 
+- Keyboard protocol: When querying the progressive enhancement flags, report
+  only the flags kitty supports
+
 - New rendering engine: kitty now renders with **Metal** on macOS and
   **Vulkan** on Linux and BSD, falling back to OpenGL and, on systems with no
   usable GPU such as virtual machines, to CPU rendering. Use the new

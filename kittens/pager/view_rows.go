@@ -14,6 +14,8 @@ var _ = fmt.Print
 type row_link struct {
 	first, last uint
 	url         string
+	// The text of the link in the row, as shown
+	text string
 }
 
 // What is in a row shown, see Frame
@@ -55,20 +57,42 @@ func (self *View) row_info(w *window, top, bottom int) (ans []RowInfo) {
 				}
 			}
 			var link *row_link
+			var text []rune
+			// the text of a cell, the other cells of a multicell char have none
+			cell_text := func(x uint) []rune {
+				chars := l.TextAt(x)
+				if chars == nil {
+					return nil
+				}
+				if len(chars) == 0 || chars[0] == 0 || chars[0] == '\t' {
+					return []rune{' '}
+				}
+				return chars
+			}
+			end_link := func() {
+				if link != nil {
+					link.text = string(text)
+				}
+				link, text = nil, text[:0]
+			}
 			for x := x_shown; x < min(uint(len(l.Cells)), x_shown+self.columns); x++ {
 				id := l.Cells[x].W1.Hyperlink_id()
 				if id == 0 {
-					link = nil
+					end_link()
 					continue
 				}
 				url := s.Hyperlinks.Get(id, true)
 				if link != nil && link.url == url {
 					link.last = x - x_shown
+					text = append(text, cell_text(x)...)
 					continue
 				}
+				end_link()
 				info.links = append(info.links, row_link{first: x - x_shown, last: x - x_shown, url: url})
 				link = &info.links[len(info.links)-1]
+				text = append(text, cell_text(x)...)
 			}
+			end_link()
 		}
 		ans = append(ans, info)
 	}
