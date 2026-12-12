@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
@@ -165,6 +166,75 @@ func TestHyperlinkHintsMove(t *testing.T) {
 	}
 	if a.hints != nil || a.message != "No hyperlink has that label" {
 		t.Fatalf("hints: %v message: %#v", a.hints, a.message)
+	}
+}
+
+// Timers that are never fired, for the clicks of a MouseShortcutTracker
+type idle_timers struct{ added int }
+
+func (self *idle_timers) AddTimer(time.Duration, bool, loop.TimerCallback) (loop.IdType, error) {
+	self.added++
+	return loop.IdType(self.added), nil
+}
+func (self *idle_timers) RemoveTimer(loop.IdType) bool { return true }
+
+func TestClickedLink(t *testing.T) {
+	link := func(url, text string) string { return "\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\" }
+	a := selection_app(t, link("file:///a", "a")+"\n"+link("file:///b", "b")+"\nc\n", 10, 2)
+	timers := &idle_timers{}
+	a.mouse.Timers = timers
+	click := func(x, y int) *loop.MouseEvent {
+		t.Helper()
+		if err := a.on_mouse_event(mouse(loop.MOUSE_PRESS, x, y)); err != nil {
+			t.Fatal(err)
+		}
+		release := mouse(loop.MOUSE_RELEASE, x, y)
+		if err := a.on_mouse_event(release); err != nil {
+			t.Fatal(err)
+		}
+		return release
+	}
+	// the click is dispatched after the release, when the view can have
+	// scrolled, but the link that was clicked is the one under the release
+	release := click(0, 0)
+	if err := a.view.ScrollBy(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.draw(); err != nil {
+		t.Fatal(err)
+	}
+	if u := a.link_at(0, 0); u != "file:///b" {
+		t.Fatalf("not scrolled, the link at the top is %#v", u)
+	}
+	if u := a.clicked_link(release); u != "file:///a" {
+		t.Fatalf("the link clicked is %#v", u)
+	}
+	// once dispatched, a click is forgotten, and a link is looked for under the mouse
+	if u := a.clicked_link(release); u != "file:///b" {
+		t.Fatalf("the link under the mouse is %#v", u)
+	}
+	if timers.added != 1 {
+		t.Fatalf("%d clicks waiting to be dispatched", timers.added)
+	}
+	// clicks are dispatched in order, the clicks before the one dispatched are forgotten
+	click(0, 0)
+	if u := a.clicked_link(click(0, 1)); u != "" || len(a.released_links) != 0 {
+		t.Fatalf("the link clicked is %#v, %d remembered", u, len(a.released_links))
+	}
+	// a release that ends selecting text does not click a link
+	if err := a.on_mouse_event(mouse(loop.MOUSE_PRESS, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.on_mouse_event(mouse(loop.MOUSE_MOVE, 1, 1)); err != nil {
+		t.Fatal(err)
+	}
+	release = mouse(loop.MOUSE_RELEASE, 1, 1)
+	if err := a.on_mouse_event(release); err != nil {
+		t.Fatal(err)
+	}
+	a.clear_selection()
+	if u := a.clicked_link(release); u != "" {
+		t.Fatalf("selecting text clicked %#v", u)
 	}
 }
 

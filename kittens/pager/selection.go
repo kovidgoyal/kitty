@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -269,6 +270,48 @@ func (self *app) open_url(raw string) error {
 	return nil
 }
 
+// The hyperlink a mouse button was released over, if text was not selected
+type released_link struct {
+	ev  loop.MouseEvent
+	url string
+}
+
+// The most releases whose hyperlinks are kept, the clicks of the releases
+// before them are long dispatched, see clicked_link()
+const max_released_links = 8
+
+// Keep the hyperlink the mouse is released over, if any, as the click of the
+// release is dispatched later, once it is known not to be a double click,
+// when the view can have scrolled and the selection changed
+func (self *app) remember_released_link(ev *loop.MouseEvent) {
+	url := ""
+	// a click that selected text does not open a link
+	if self.selection.IsEmpty() {
+		url = self.link_at(ev.Cell.X, ev.Cell.Y)
+	}
+	if len(self.released_links) >= max_released_links {
+		self.released_links = slices.Delete(self.released_links, 0, 1)
+	}
+	self.released_links = append(self.released_links, released_link{*ev, url})
+}
+
+// The hyperlink that was clicked, which was under the mouse when it was
+// released, for a click, see remember_released_link(), and otherwise is under
+// it now, if text is not selected
+func (self *app) clicked_link(ev *loop.MouseEvent) string {
+	// the clicks are dispatched in the order of their releases
+	for i, r := range self.released_links {
+		if r.ev == *ev {
+			self.released_links = slices.Delete(self.released_links, 0, i+1)
+			return r.url
+		}
+	}
+	if !self.selection.IsEmpty() {
+		return ""
+	}
+	return self.link_at(ev.Cell.X, ev.Cell.Y)
+}
+
 // Do the action of a mouse_map
 func (self *app) dispatch_mouse_action(ac *config.MouseAction, ev *loop.MouseEvent) error {
 	if err := self.apply_input_changes(); err != nil {
@@ -278,15 +321,13 @@ func (self *app) dispatch_mouse_action(ac *config.MouseAction, ev *loop.MouseEve
 	case "mouse_selection":
 		return self.mouse_selection(strings.TrimSpace(ac.Args), ev)
 	case "mouse_handle_click":
+		// called once, as it forgets the release of a click, see clicked_link()
+		u := self.clicked_link(ev)
 		for _, what := range strings.Fields(ac.Args) {
 			if what != "link" {
 				return fmt.Errorf("Unknown thing for mouse_handle_click: %#v", what)
 			}
-			// a click that selected text does not open a link
-			if !self.selection.IsEmpty() {
-				continue
-			}
-			if u := self.link_at(ev.Cell.X, ev.Cell.Y); u != "" {
+			if u != "" {
 				if err := self.open_url(u); err != nil {
 					self.message = err.Error()
 					return self.draw()
@@ -304,6 +345,9 @@ func (self *app) dispatch_mouse_action(ac *config.MouseAction, ev *loop.MouseEve
 func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
 	if is_wheel(ev) {
 		return self.on_wheel(ev)
+	}
+	if ev.Event_type == loop.MOUSE_RELEASE {
+		self.remember_released_link(ev)
 	}
 	handled, err := self.mouse.HandleEvent(ev)
 	if err != nil || handled {

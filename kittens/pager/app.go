@@ -77,6 +77,9 @@ type app struct {
 	mouse     config.MouseShortcutTracker
 	// The command to open hyperlinks with, empty for kitty or the program of the system
 	open_link_with string
+	// The hyperlinks the mouse was released over, for the clicks that are
+	// dispatched later, see clicked_link()
+	released_links []released_link
 	// The labels of the hyperlinks shown, while choosing one to open, if any
 	hints *hint_state
 	// Selecting with the keyboard, if it is being done
