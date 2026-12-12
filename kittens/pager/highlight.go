@@ -5,6 +5,7 @@ package pager
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"unicode/utf8"
 
@@ -20,22 +21,29 @@ const max_highlighted_file_size = 4 << 20
 type style_resolver struct {
 	style string
 	light bool
+	// The file whose text is highlighted, which must be a regular file, as
+	// it is read again from its start if it is not highlighted
+	f *os.File
 }
 
 func (self style_resolver) StyleName() string                { return self.style }
 func (self style_resolver) UseLightColors() bool             { return self.light }
 func (self style_resolver) SyntaxAliases() map[string]string { return nil }
 
-// The text of the file, if it is small, valid UTF-8 and has no escape codes of its own
+// The text of the file, if it is small, valid UTF-8 and has no escape codes
+// of its own. The path is only used to find the language of the text.
 func (self style_resolver) TextForPath(path string) (string, error) {
-	st, err := os.Stat(path)
+	st, err := self.f.Stat()
 	if err != nil {
 		return "", err
+	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", path)
 	}
 	if st.Size() > max_highlighted_file_size {
 		return "", fmt.Errorf("%s is too large to highlight", path)
 	}
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(self.f, max_highlighted_file_size+1))
 	switch {
 	case err != nil:
 		return "", err
@@ -49,9 +57,12 @@ func (self style_resolver) TextForPath(path string) (string, error) {
 	return string(data), nil
 }
 
-// The text of the file with its syntax highlighted, or an error if it is not
-// a file that is highlighted, see style_resolver.TextForPath()
-func highlighted_text(path string, srd style_resolver) (string, error) {
+// The text of the file f, named path, with its syntax highlighted, or an
+// error if it is not a file that is highlighted, see
+// style_resolver.TextForPath(). The text is read from f, which is not opened
+// again, as the path can be that of a pipe, whose data can be read only once.
+func highlighted_text(f *os.File, path string, srd style_resolver) (string, error) {
+	srd.f = f
 	h := highlight.NewHighlighter(func(s string) string { return s })
 	return h.HighlightFile(path, srd)
 }

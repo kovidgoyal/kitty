@@ -133,7 +133,7 @@ func TestHighlight(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := NewSource()
-		opts := input_options{highlight: func() (string, error) { return highlighted_text(path, style_resolver{style: "monokai"}) }}
+		opts := input_options{highlight: func(f *os.File) (string, error) { return highlighted_text(f, path, style_resolver{style: "monokai"}) }}
 		if err = read_input(f, s, opts, func() {}); err != nil {
 			t.Fatal(err)
 		}
@@ -153,7 +153,32 @@ func TestHighlight(t *testing.T) {
 	if data = read(write("b.go", text)); data != text {
 		t.Fatalf("%q", data)
 	}
-	if _, err := highlighted_text(filepath.Join(dir, "b.go"), style_resolver{}); err == nil {
+	f, err := os.Open(filepath.Join(dir, "b.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := highlighted_text(f, "b.go", style_resolver{}); err == nil {
 		t.Fatal("text with escape codes was highlighted")
+	}
+	// a pipe is not highlighted, and its data is not lost by trying
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_, _ = w.WriteString(text)
+		w.Close()
+	}()
+	s := NewSource()
+	opts := input_options{highlight: func(f *os.File) (string, error) {
+		t.Error("a pipe was highlighted")
+		return "", fmt.Errorf("pipe")
+	}}
+	if err = read_input(r, s, opts, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if data = source_data(s); data != text {
+		t.Fatalf("the data of the pipe is %q", data)
 	}
 }

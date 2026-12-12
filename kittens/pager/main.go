@@ -64,7 +64,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	app.open_link_with = opts.OpenLinkWith
 	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
 	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers}
-	// only files that are read once are highlighted, see highlighted_text()
+	// only regular files that are read once are highlighted, see read_input()
 	highlight := opts.Syntax == "auto" && len(args) == 1 && !opts.Follow && opts.Role != "scrollback"
 	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents()
 	lp.OnInitialize = func() (string, error) {
@@ -86,7 +86,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 			highlight = false
 			light := tc.ColorPreference == loop.LIGHT_COLOR_PREFERENCE
 			srd := style_resolver{style: utils.IfElse(light, conf.Pygments_style, conf.Dark_pygments_style), light: light}
-			in_opts.highlight = func() (string, error) { return highlighted_text(args[0], srd) }
+			in_opts.highlight = func(f *os.File) (string, error) { return highlighted_text(f, args[0], srd) }
 			app.start_reading(input_file, in_opts)
 		}
 		return nil
