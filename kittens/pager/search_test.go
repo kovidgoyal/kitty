@@ -118,6 +118,27 @@ func TestSearchLimit(t *testing.T) {
 	}
 }
 
+func TestSearchFailure(t *testing.T) {
+	// a search that failed tells why, rather than that nothing was found
+	s, err := NewSearch(NewSource(), "x", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.err, s.done = fmt.Errorf("Searching failed: oops"), true
+	if st := s.status(nil); st != "Searching failed: oops" {
+		t.Fatalf("the status of a failed search is %#v", st)
+	}
+	a := new_test_app(t, NewSource(), false)
+	a.search.Store(s)
+	a.jump = &pending_jump{forward: true}
+	if err := a.do_jump(); err != nil {
+		t.Fatal(err)
+	}
+	if a.jump != nil || a.message != "Searching failed: oops" {
+		t.Fatalf("the message of a failed search is %#v", a.message)
+	}
+}
+
 func TestSearchText(t *testing.T) {
 	// the text of a line is the text drawn in its cells: formatting is
 	// ignored, text drawn over after a carriage return or backspace is

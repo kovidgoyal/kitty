@@ -181,7 +181,11 @@ func (self *app) do_jump() error {
 	if !found {
 		if s.is_done() {
 			self.jump = nil
-			self.message = "Pattern not found: " + s.Query
+			if err := s.failure(); err != nil {
+				self.message = err.Error()
+			} else {
+				self.message = "Pattern not found: " + s.Query
+			}
 		}
 		return nil
 	}

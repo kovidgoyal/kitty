@@ -91,6 +91,8 @@ type Search struct {
 	// first that were searched
 	done     bool
 	searched int
+	// Why the search stopped before it was done, if it failed
+	err error
 
 	cancelled atomic.Bool
 	// Signalled when the input changed or ended
@@ -209,8 +211,11 @@ func (self *Search) run(input_done func() bool, changed func()) {
 		if sc == nil || generation != sc.w.generation {
 			var err error
 			if sc, err = new_line_scanner(self.src, generation); err != nil {
-				// cannot happen, as the size of the screen is valid
-				panic(err)
+				self.lock.Lock()
+				self.err, self.done = fmt.Errorf("Searching failed: %w", err), true
+				self.lock.Unlock()
+				changed()
+				return
 			}
 			self.lock.Lock()
 			restarted := self.generation != 0
@@ -314,6 +319,13 @@ func (self *Search) is_done() bool {
 	return self.done
 }
 
+// Why the search stopped before it was done, nil if it did not fail
+func (self *Search) failure() error {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return self.err
+}
+
 // The matches in the line, if it was searched, ok is false if it was not
 func (self *Search) in_line(line int) (ans []Match, ok bool) {
 	self.lock.Lock()
@@ -330,6 +342,9 @@ func (self *Search) in_line(line int) (ans []Match, ok bool) {
 func (self *Search) status(m *Match) string {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	if self.err != nil {
+		return self.err.Error()
+	}
 	more := ""
 	if !self.done || self.truncated {
 		more = "+"
