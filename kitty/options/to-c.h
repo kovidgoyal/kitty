@@ -143,6 +143,15 @@ show_hyperlink_targets(PyObject *x) {
     }
 }
 
+static inline LineTimestamps
+line_timestamps(PyObject *x) {
+    const char *in = PyUnicode_AsUTF8(x);
+    if (!in) return LINE_TIMESTAMPS_OFF;
+    if (strcmp(in, "hidden") == 0) return LINE_TIMESTAMPS_HIDDEN;
+    if (strcmp(in, "shown") == 0) return LINE_TIMESTAMPS_SHOWN;
+    return LINE_TIMESTAMPS_OFF;
+}
+
 static inline HyperlinkTargetPosition
 hyperlink_target_position(PyObject *x) {
     const char *in = PyUnicode_AsUTF8(x);
@@ -249,6 +258,11 @@ bell_path(PyObject *src, Options *opts) {
 static inline void
 bell_theme(PyObject *src, Options *opts) {
     STR_SETTER(bell_theme);
+}
+
+static inline void
+line_timestamp_format(PyObject *src, Options *opts) {
+    STR_SETTER(line_timestamp_format);
 }
 
 static inline void
@@ -803,6 +817,7 @@ free_allocs_in_options(Options *opts) {
     F(select_by_word_characters_forward);
     F(bell_path);
     F(bell_theme);
+    F(line_timestamp_format);
     F(macos_ns_window_layer);
     F(default_window_logo);
 #undef F

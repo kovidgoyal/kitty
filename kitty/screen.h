@@ -379,6 +379,15 @@ typedef struct {
         uint8_t *canvas;
         size_t requested_height, width_px, height_px;
     } last_rendered_window_char;
+    bool show_line_timestamps;
+    struct {
+        uint8_t *canvas, *row_has_time;
+        int64_t *row_times;
+        char *format;
+        size_t width;
+        unsigned cell_width, cell_height, num_rows;
+        bool stale;
+    } line_timestamps_overlay;
     struct {
         // The row of the visited line in the coordinate system used by
         // range_line_(): 0 is the top of the live screen and negative rows are
@@ -437,6 +446,7 @@ typedef struct {
         char_type idx_plus_1[16];
     } tab_cache;
     monotonic_t parsing_at;
+    int64_t line_time_now;
     // While active, the cell images of the unicode placeholders of the rows
     // being rendered are removed and created in one go by
     // flush_cell_image_batch(), instead of row by row, see begin_cell_image_batch()
@@ -471,6 +481,14 @@ static inline void
 screen_bidi_records_writes_changed(Screen *self) {
     self->bidi_records_writes = self->modes.mBDSM || self->linebuf->bidi_stamped;
 }
+
+static inline bool
+screen_records_line_times(const Screen *self) {
+    return self->main_linebuf->line_times != NULL;
+}
+
+bool screen_record_line_times(Screen *self);
+int64_t screen_line_time_for_render_row(Screen *self, index_type render_row);
 
 static inline void
 bidi_layout_moved(Screen *self) {

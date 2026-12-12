@@ -259,6 +259,11 @@ If you wish to store very large amounts of scrollback to view using the piping
 or :sc:`show_scrollback <show_scrollback>` features, you can use the
 :opt:`scrollback_pager_history_size` option.
 
+|kitty| can also record the time at which each line was written and show it at
+the right edge of the window, which is useful to see when some output appeared
+or how long a step of a command took. See :opt:`line_timestamps` and the
+:ac:`toggle_line_timestamps` action.
+
 
 Integration with shells
 ---------------------------------

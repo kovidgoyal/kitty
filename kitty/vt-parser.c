@@ -1729,6 +1729,7 @@ run_worker(void *p, ParseData *pd, bool flush) {
     Screen *screen = (Screen *)p;
     PS *self = (PS *)screen->vt_parser->state;
     screen->parsing_at = pd->now;
+    if (UNLIKELY(screen_records_line_times(screen))) screen->line_time_now = wall_clock_milliseconds();
     bool write_space_created = false;
     with_lock {
         self->read.sz += self->write.pending;

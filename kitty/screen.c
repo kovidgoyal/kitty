@@ -196,6 +196,11 @@ new_screen_object(PyTypeObject *type, PyObject *args, PyObject UNUSED *kwds) {
             Py_CLEAR(self);
             return NULL;
         }
+        if (OPT(line_timestamps) != LINE_TIMESTAMPS_OFF && !screen_record_line_times(self)) {
+            Py_CLEAR(self);
+            return PyErr_NoMemory();
+        }
+        self->show_line_timestamps = OPT(line_timestamps) == LINE_TIMESTAMPS_SHOWN;
         grman_set_window_id(self->main_grman, self->window_id);
         grman_set_window_id(self->alt_grman, self->window_id);
         self->alt_tabstops = self->main_tabstops + self->columns;
@@ -707,6 +712,31 @@ bidi_index_down_seams(Screen *self, index_type top, index_type bottom) {
     bidi_mark_seam(self, bottom + 1);
 }
 
+bool
+screen_record_line_times(Screen *self) {
+    return linebuf_record_line_times(self->main_linebuf) && linebuf_record_line_times(self->alt_linebuf) && historybuf_record_line_times(self->historybuf);
+}
+
+int64_t
+screen_line_time_for_render_row(Screen *self, index_type render_row) {
+    if (self->paused_rendering.expires_at) {
+        const LineBuf *snapshot = self->paused_rendering.linebuf;
+        return snapshot && render_row < snapshot->ynum ? linebuf_line_time(snapshot, render_row) : 0;
+    }
+    int y = (int)render_row - (pixel_scroll_enabled(self) ? 1 : 0);
+    if (y < (int)self->scrolled_by) {
+        const int history_line = (int)self->scrolled_by - 1 - y;
+        return history_line >= 0 ? historybuf_line_time(self->historybuf, (index_type)history_line) : 0;
+    }
+    y -= (int)self->scrolled_by;
+    return y >= 0 && y < (int)self->lines ? linebuf_line_time(self->linebuf, (index_type)y) : 0;
+}
+
+static inline void
+copy_line_time(const LineBuf *src, index_type src_y, LineBuf *dest, index_type dest_y) {
+    linebuf_set_line_time(dest, dest_y, linebuf_line_time(src, src_y));
+}
+
 static void
 clear_scrolled_in_line(Screen *self, index_type y) {
     // Marks are render data that is used without rendering, so the render
@@ -1023,8 +1053,10 @@ ssr_copy_row_to_slot(Screen *self, SmoothScrollRegion *r, index_type y, index_ty
     memcpy(dr, sr + r->left, w * sizeof(dr[0]));
     const LineAttrs src = self->linebuf->line_attrs[y];
     LineAttrs *dest = r->overflow->line_attrs + slot;
-    if (ssr_is_full_width(self, r)) *dest = src;
-    else {
+    if (ssr_is_full_width(self, r)) {
+        *dest = src;
+        copy_line_time(self->linebuf, y, r->overflow, slot);
+    } else {
         dest->val = 0;
         dest->has_image_placeholders = src.has_image_placeholders;
     }
@@ -1072,8 +1104,10 @@ ssr_copy_slot_to_row(Screen *self, SmoothScrollRegion *r, index_type slot, index
     memcpy(dr + r->left, sr, w * sizeof(dr[0]));
     const LineAttrs src = r->overflow->line_attrs[slot];
     LineAttrs *dest = self->linebuf->line_attrs + y;
-    if (ssr_is_full_width(self, r)) *dest = src;
-    else {
+    if (ssr_is_full_width(self, r)) {
+        *dest = src;
+        copy_line_time(r->overflow, slot, self->linebuf, y);
+    } else {
         dest->has_image_placeholders |= src.has_image_placeholders;
         if (UNLIKELY(self->linebuf->bidi_stamped || line_has_bidi_bits(src))) ssr_carry_bidi_record(self, r, y, sc, src);
     }
@@ -1640,6 +1674,7 @@ screen_smooth_scroll_define(
         PyErr_Clear();
         return false;
     }
+    if (self->linebuf->line_times && !horizontal) linebuf_record_line_times(overflow);
     self->smooth_scroll.linebuf = self->linebuf;
     SmoothScrollRegion *r = self->smooth_scroll.regions + self->smooth_scroll.count++;
     *r = (SmoothScrollRegion){
@@ -2379,6 +2414,7 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     index_type num_of_prompt_lines = 0, num_of_prompt_lines_above_cursor = 0;
     if (is_main) {
         prompt_copy = (PyObject *)alloc_linebuf(self->lines, self->columns, self->text_cache);
+        if (prompt_copy && self->main_linebuf->line_times) linebuf_record_line_times((LineBuf *)prompt_copy);
         num_of_prompt_lines = prevent_current_prompt_from_rewrapping(self, (LineBuf *)prompt_copy, &num_of_prompt_lines_above_cursor);
     }
     if (!rewrap(self, lines, columns, &num_content_lines_before, &num_content_lines_after, &cursor, &main_saved_cursor, &alt_saved_cursor, is_main))
@@ -2538,6 +2574,9 @@ dealloc(Screen *self) {
     free_hyperlink_pool(self->hyperlink_pool);
     free(self->as_ansi_buf.buf);
     free(self->last_rendered_window_char.canvas);
+    free(self->line_timestamps_overlay.canvas);
+    free(self->line_timestamps_overlay.row_times);
+    free(self->line_timestamps_overlay.format);
     free(self->extra_cursors.locations);
     free(self->paused_rendering.extra_cursors.locations);
     free(self->cell_image_batch.rows);
@@ -2567,7 +2606,19 @@ typedef struct text_loop_state {
     // other than the ASCII fast path, CR or HT, which never create multicell
     // cells, happens.
     bool line_has_no_multicell;
+    int64_t line_time;
 } text_loop_state;
+
+static inline int64_t
+line_time_to_stamp(const Screen *self) {
+    return UNLIKELY(self->linebuf->line_times != NULL) && !self->overlay_line.drawing ? self->line_time_now : 0;
+}
+
+static inline void
+stamp_line_time(Screen *self, index_type y, int64_t line_time) {
+    int64_t *stamped = self->linebuf->line_times + self->linebuf->line_map[y];
+    if (!*stamped) *stamped = line_time;
+}
 
 static void
 continue_to_next_line(Screen *self) {
@@ -3735,6 +3786,7 @@ draw_text_loop_(Screen *self, const uint32_t *chars, size_t num_chars, text_loop
                     s->prev.x = self->cursor->x + n - 1;
                     s->prev.cc = cp + n - 1;
                     self->cursor->x += n;
+                    if (UNLIKELY(s->line_time)) stamp_line_time(self, self->cursor->y, s->line_time);
                     if (implicit) record_written_line(self, self->cursor->y, record);
                     s->seg = (GraphemeSegmentationResult){.grapheme_break = GBP_None};
                     i += n - 1;
@@ -3751,6 +3803,7 @@ draw_text_loop_(Screen *self, const uint32_t *chars, size_t num_chars, text_loop
                 !batched_non_ascii_draw_disabled_for_tests) {
                 const size_t n = draw_non_ascii_run(self, s, chars + i, num_chars - i);
                 if (n) {
+                    if (UNLIKELY(s->line_time)) stamp_line_time(self, self->cursor->y, s->line_time);
                     if (implicit) {
                         record_written_line(self, self->cursor->y, record);
                         bidi_note_run(self, self->cursor->y);
@@ -3855,6 +3908,7 @@ draw_text_loop_(Screen *self, const uint32_t *chars, size_t num_chars, text_loop
             self->cursor->x++;
             fc->is_multicell = false;
         }
+        if (UNLIKELY(s->line_time)) stamp_line_time(self, s->prev.y, s->line_time);
         if (implicit) {
             record_written_line(self, s->prev.y, record);
             LineAttrs *a = self->linebuf->line_attrs + s->prev.y;
@@ -3878,6 +3932,7 @@ draw_text_loop_(Screen *self, const uint32_t *chars, size_t num_chars, text_loop
     } else draw_style_idx = screen_cursor_style_idx(self);                                                            \
     text_loop_state s = {                                                                                             \
         .cc = (CPUCell){.hyperlink_id = self->active_hyperlink_id, .style_idx = draw_style_idx},                      \
+        .line_time = line_time_to_stamp(self),                                                                        \
     };
 
 static void
@@ -4044,6 +4099,7 @@ handle_fixed_width_multicell_command(Screen *self, CPUCell mcd, ListOfChars *lc,
     for (index_type y = self->cursor->y; y < self->cursor->y + height; y++) {
         linebuf_init_cells(self->linebuf, y, &s.cp, NULL);
         linebuf_mark_line_dirty(self->linebuf, y);
+        if (UNLIKELY(s.line_time)) stamp_line_time(self, y, s.line_time);
         if (UNLIKELY(records_rows)) {
             if (self->linebuf->bidi_stamped && moved_to_other_rows) bidi_line_gets_text(self, y);
             // The first record written to a buffer is written while its flag is still unset
@@ -5727,6 +5783,7 @@ screen_erase_in_line(Screen *self, unsigned int how, bool private) {
         nuke_multicell_char_intersecting_with(self, s, s + n, self->cursor->y, self->cursor->y + 1, false);
         screen_dirty_line_graphics(self, self->cursor->y, self->cursor->y, self->linebuf == self->main_linebuf);
         linebuf_init_line(self->linebuf, self->cursor->y);
+        if (n >= self->columns) linebuf_set_line_time(self->linebuf, self->cursor->y, 0);
         if (private) {
             line_clear_text(self->linebuf->line, s, n, BLANK_CHAR);
         } else {
@@ -5876,7 +5933,9 @@ screen_erase_in_display(Screen *self, unsigned int how, bool private) {
             // the record outlives the clear of the other attrs while the row holds text
             LineAttrs *a = self->linebuf->line_attrs + self->cursor->y;
             const LineAttrs record = *a;
+            const int64_t line_time = linebuf_line_time(self->linebuf, self->cursor->y);
             linebuf_clear_attrs_and_dirty(self->linebuf, self->cursor->y);
+            linebuf_set_line_time(self->linebuf, self->cursor->y, line_time);
             if (UNLIKELY(self->linebuf->bidi_stamped)) {
                 line_attrs_set_bidi(a, record);
                 a->bidi_may_reorder = record.bidi_may_reorder;
@@ -6840,6 +6899,7 @@ screen_pause_rendering(Screen *self, bool pause, int for_in_ms) {
             return false;
         }
     }
+    if (screen_records_line_times(self)) linebuf_record_line_times(self->paused_rendering.linebuf);
     // Mapped before the copy, which takes history rows missing from the render cache without marking them dirty
     const BidiMaps *b = bidi_live_frame_reorders(self) ? bidi_prepare_live(self, false) : NULL;
     if (!b && self->bidi_maps) bidi_frame_unmapped(self);
@@ -6858,6 +6918,7 @@ screen_pause_rendering(Screen *self, bool pause, int for_in_ms) {
             linebuf_init_line(self->paused_rendering.linebuf, y);
             copy_line(src, self->paused_rendering.linebuf->line);
             self->paused_rendering.linebuf->line_attrs[y] = src->attrs;
+            linebuf_set_line_time(self->paused_rendering.linebuf, y, src->time);
         } else linebuf_clear_line(self->paused_rendering.linebuf, y, true);
     }
     flush_cell_image_batch(self);
@@ -7571,6 +7632,7 @@ bidi_check_unmapped_levels(const Line *line) {
 
 void
 screen_update_cell_data(Screen *self, void *address, FONTS_DATA_HANDLE fonts_data, bool cursor_has_moved) {
+    self->line_timestamps_overlay.stale = true;
     if (self->paused_rendering.expires_at) {
         if (!self->paused_rendering.cell_data_updated) {
             LineBuf *linebuf = self->paused_rendering.linebuf;
@@ -9765,6 +9827,29 @@ disable_ligatures_set(Screen *self, PyObject *val, void UNUSED *closure) {
 }
 
 static PyObject *
+show_line_timestamps_get(Screen *self, void UNUSED *closure) {
+    if (self->show_line_timestamps) Py_RETURN_TRUE;
+    Py_RETURN_FALSE;
+}
+
+static int
+show_line_timestamps_set(Screen *self, PyObject *val, void UNUSED *closure) {
+    if (val == NULL) {
+        PyErr_SetString(PyExc_TypeError, "Cannot delete attribute");
+        return -1;
+    }
+    const bool show = PyObject_IsTrue(val);
+    if (show && !screen_record_line_times(self)) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    self->show_line_timestamps = show;
+    self->line_timestamps_overlay.stale = true;
+    self->is_dirty = true;
+    return 0;
+}
+
+static PyObject *
 render_unfocused_cursor_get(Screen *self, void UNUSED *closure) {
     if (self->cursor_render_info.render_even_when_unfocused) Py_RETURN_TRUE;
     Py_RETURN_FALSE;
@@ -11502,6 +11587,32 @@ test_set_style_table_limit(Screen *self, PyObject *val) {
 }
 
 static PyObject *
+test_record_line_times(Screen *self, PyObject *args UNUSED) {
+    if (!screen_record_line_times(self)) return PyErr_NoMemory();
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+test_set_line_time_now(Screen *self, PyObject *val) {
+    const long long now = PyLong_AsLongLong(val);
+    if (PyErr_Occurred()) return NULL;
+    self->line_time_now = now;
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+test_line_time(Screen *self, PyObject *val) {
+    long y = PyLong_AsLong(val);
+    if (PyErr_Occurred()) return NULL;
+    if (y >= (long)self->lines || -y > (long)self->historybuf->count) {
+        PyErr_SetString(PyExc_IndexError, "Line number out of range");
+        return NULL;
+    }
+    if (y < 0) return PyLong_FromLongLong(historybuf_line_time(self->historybuf, (index_type)(-(y + 1))));
+    return PyLong_FromLongLong(linebuf_line_time(self->linebuf, (index_type)y));
+}
+
+static PyObject *
 test_bidi_line_record(Screen *self, PyObject *val) {
     unsigned long y = PyLong_AsUnsignedLong(val);
     if (PyErr_Occurred()) return NULL;
@@ -11692,6 +11803,9 @@ static PyMethodDef methods[] = {
     METHODB(style_table_info, METH_NOARGS),
     METHODB(test_set_style_table_limit, METH_O),
     METHODB(test_bidi_line_record, METH_O),
+    METHODB(test_record_line_times, METH_NOARGS),
+    METHODB(test_set_line_time_now, METH_O),
+    METHODB(test_line_time, METH_O),
     METHODB(test_bidi_range_line_record, METH_O),
     METHODB(test_bidi_may_reorder, METH_O),
     METHODB(test_writes_are_recorded, METH_NOARGS),
@@ -11755,7 +11869,7 @@ static PyMethodDef methods[] = {
 static PyGetSetDef getsetters[] = {
     GETSET(in_bracketed_paste_mode) GETSET(color_preference_notification) GETSET(auto_repeat_enabled) GETSET(focus_tracking_enabled)
         GETSET(in_band_resize_notification) GETSET(paste_events) GETSET(detailed_mouse_events) GETSET(cursor_visible) GETSET(cursor_key_mode)
-            GETSET(disable_ligatures) GETSET(render_unfocused_cursor){NULL} /* Sentinel */
+            GETSET(disable_ligatures) GETSET(render_unfocused_cursor) GETSET(show_line_timestamps){NULL} /* Sentinel */
 };
 
 #if UINT_MAX == UINT32_MAX

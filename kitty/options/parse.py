@@ -1101,6 +1101,17 @@ class Parser:
     def kitty_mod(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['kitty_mod'] = to_modifiers(val)
 
+    def line_timestamp_format(self, val: str, ans: dict[str, typing.Any]) -> None:
+        ans['line_timestamp_format'] = str(val)
+
+    def line_timestamps(self, val: str, ans: dict[str, typing.Any]) -> None:
+        val = val.lower()
+        if val not in self.choices_for_line_timestamps:
+            raise ValueError(f"The value {val} is not a valid choice for line_timestamps")
+        ans["line_timestamps"] = val
+
+    choices_for_line_timestamps = frozenset(('off', 'hidden', 'shown'))
+
     def linux_bell_theme(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['linux_bell_theme'] = str(val)
 

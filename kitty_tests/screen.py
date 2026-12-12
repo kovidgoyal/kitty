@@ -187,6 +187,162 @@ class TestScreen(BaseTest):
         finally:
             test_set_history_reuse(True)
 
+    def test_line_times(self):
+        import time
+
+        from kitty.fast_data_types import test_set_history_reuse
+
+        def write(s, text, at):
+            s.test_set_line_time_now(at)
+            s.draw(text)
+
+        def newline(s):
+            s.carriage_return(), s.linefeed()
+
+        def times(s):
+            return [s.test_line_time(y) for y in range(-s.historybuf.count, s.lines)]
+
+        def stamped(s):
+            return [t for t in times(s) if t]
+
+        s = self.create_screen(cols=5, lines=4, scrollback=6)
+        self.assertFalse(s.show_line_timestamps)
+        write(s, 'a', 5)
+        self.ae(times(s), [0, 0, 0, 0])
+        s.test_record_line_times()
+        self.assertFalse(s.show_line_timestamps)
+        newline(s)
+        write(s, 'b', 6)
+        self.ae(times(s), [0, 6, 0, 0])
+
+        s = self.create_screen(cols=5, lines=4, scrollback=6)
+        s.show_line_timestamps = True
+        self.assertTrue(s.show_line_timestamps)
+        write(s, 'a', 7)
+        self.ae(times(s), [7, 0, 0, 0])
+        s.show_line_timestamps = False
+        newline(s)
+        write(s, 'b', 8)
+        self.ae(times(s), [7, 8, 0, 0])
+
+        self.assertTrue(self.create_screen(options={'line_timestamps': 'shown'}).show_line_timestamps)
+        self.assertFalse(self.create_screen(options={'line_timestamps': 'hidden'}).show_line_timestamps)
+
+        s = self.create_screen(cols=5, lines=4, scrollback=6, options={'line_timestamps': 'hidden'})
+        write(s, 'ab', 10)
+        write(s, 'c', 20)
+        s.carriage_return()
+        write(s, 'zz', 30)
+        self.ae(times(s), [10, 0, 0, 0])
+        newline(s)
+        self.ae(times(s), [10, 0, 0, 0])
+        write(s, 'd', 40)
+        newline(s)
+        write(s, '1234567', 50)
+        self.ae(times(s), [10, 40, 50, 50])
+        newline(s)
+        self.ae(times(s), [10, 40, 50, 50, 0])
+        write(s, '日本', 60)
+        self.ae(times(s), [10, 40, 50, 50, 60])
+
+        parse_bytes(s, b'\x1b[2;1H\x1b[L')
+        self.ae(times(s), [10, 40, 0, 50, 50])
+        parse_bytes(s, b'\x1b[M')
+        self.ae(times(s), [10, 40, 50, 50, 0])
+        parse_bytes(s, b'\x1b[1;1H\x1bM')
+        self.ae(times(s), [10, 0, 40, 50, 50])
+        s.reverse_scroll(1, True)
+        self.ae(times(s), [10, 0, 40, 50])
+        parse_bytes(s, b'\x1b[2;3r\x1b[3;1H\n\x1b[r')
+        self.ae(times(s), [10, 40, 0, 50])
+
+        parse_bytes(s, b'\x1b[?1049h')
+        self.ae(times(s), [0, 0, 0, 0])
+        write(s, 'x', 70)
+        self.ae(s.test_line_time(s.cursor.y), 70)
+        parse_bytes(s, b'\x1b[?1049l')
+        self.ae(times(s), [10, 40, 0, 50])
+
+        parse_bytes(s, b'\x1b[4;1H\n\n')
+        self.ae(times(s), [10, 40, 0, 50, 0, 0])
+        s.erase_in_display(2, False)
+        self.ae(times(s), [10, 40, 0, 0, 0, 0])
+        s.erase_in_display(3, False)
+        self.ae(times(s), [0, 0, 0, 0])
+        write(s, 'q', 80)
+        s.reset()
+        self.ae(times(s), [0, 0, 0, 0])
+
+        before = int(time.time() * 1000)
+        parse_bytes(s, b'now')
+        self.assertGreaterEqual(s.test_line_time(0), before)
+        self.assertLessEqual(s.test_line_time(0), int(time.time() * 1000))
+
+        s = self.create_screen(cols=5, lines=4, scrollback=6, options={'line_timestamps': 'hidden'})
+        s.test_set_line_time_now(90)
+        s.test_draw_overlay_line('ime', 0, 0)
+        self.ae(times(s), [0, 0, 0, 0])
+
+        write(s, 'abc', 110)
+        parse_bytes(s, b'\x1b[1;2H\x1b[K')
+        write(s, 'x', 120)
+        self.ae(times(s), [110, 0, 0, 0])
+        parse_bytes(s, b'\x1b[2K')
+        self.ae(times(s), [0, 0, 0, 0])
+        write(s, 'y', 130)
+        self.ae(times(s), [130, 0, 0, 0])
+        parse_bytes(s, b'\r\x1b[K')
+        write(s, 'z', 140)
+        self.ae(times(s), [140, 0, 0, 0])
+        parse_bytes(s, b'\x1b[1;5H\x1b[1K')
+        write(s, 'w', 150)
+        self.ae(times(s), [150, 0, 0, 0])
+        parse_bytes(s, b'\x1b[1K')
+        self.ae(times(s), [0, 0, 0, 0])
+        parse_bytes(s, b'\r')
+        write(s, 'abc', 160)
+        parse_bytes(s, b'\x1b[1;2H\x1b[1J')
+        self.ae(str(s.line(0)), '  c')
+        self.ae(times(s), [160, 0, 0, 0])
+
+        s = self.create_screen(cols=5, lines=2, scrollback=6)
+        for i in range(4):
+            write(s, f'{i}', 200 + i)
+            newline(s)
+        s.test_record_line_times()
+        for i in range(2):
+            write(s, 'n', 210 + i)
+            newline(s)
+        self.ae(times(s), [0, 0, 0, 0, 210, 211, 0])
+        s.resize(2, 7)
+        self.ae(stamped(s), [210, 211])
+
+        def build():
+            s = self.create_screen(cols=6, lines=3, scrollback=20, options={'line_timestamps': 'hidden'})
+            for i in range(8):
+                write(s, f'{i}' * (3 if i % 2 else 8), 100 + i)
+                newline(s)
+            return s
+
+        s = build()
+        expected = stamped(s)
+        self.ae(expected, [100, 100, 101, 102, 102, 103, 104, 104, 105, 106, 106, 107])
+        s.resize(3, 16)
+        self.ae(stamped(s), [100, 101, 102, 103, 104, 105, 106, 107])
+        s.resize(3, 6)
+        self.ae(stamped(s), expected)
+        s.resize(3, 4)
+        self.ae(stamped(s), [100, 100, 101, 102, 102, 103, 104, 104, 105, 106, 106, 107])
+        try:
+            for reuse in (True, False):
+                test_set_history_reuse(reuse)
+                s = build()
+                for lines in (7, 2, 5):
+                    s.resize(lines, 6)
+                    self.ae(stamped(s), expected, f'{reuse=} {lines=}')
+        finally:
+            test_set_history_reuse(True)
+
     def test_batched_non_ascii_draw(self):
         import random
 
