@@ -923,6 +923,7 @@ class TestFileTransmission(BaseTest):
                 with self.run_kitten([*args, str(src), str(dest) + '/']) as pty, pty:
                     if confirm_paths:
                         pty.wait_till(lambda: 'to continue or' in pty.screen_contents())
+                        self.assertIn('total size: 0 B', pty.screen_contents())
                         self.assertTrue(pty.fc.active_receives)
                         pty.write_to_child('y')
                     pty.wait_till_child_exits(require_exit_code=0)
@@ -934,6 +935,24 @@ class TestFileTransmission(BaseTest):
                 st = received.stat()
                 self.ae(stat.S_IMODE(st.st_mode), 0o751)
                 self.ae(st.st_mtime_ns, src.stat().st_mtime_ns)
+
+    def test_transfer_send_total_size(self):
+        src = Path(self.tdir) / 'source'
+        dest = Path(self.tdir) / 'dest'
+        src.mkdir()
+        dest.mkdir()
+        (src / 'file').write_bytes(b'data')
+        os.link(src / 'file', src / 'hardlink')
+        os.symlink('missing', src / 'symlink')
+        # The receiver reports the file data and the two encoded link targets.
+        size = len(b'data') + len(b'fid:2') + len(b'path:missing')
+        with self.run_kitten(['--confirm-paths', str(src), str(dest) + '/']) as pty, pty:
+            pty.wait_till(lambda: 'to continue or' in pty.screen_contents())
+            self.assertIn(f'total size: {size} B', pty.screen_contents())
+            pty.write_to_child('y')
+            pty.wait_till_child_exits(require_exit_code=0)
+            self.assertFalse(pty.fc.active_receives)
+            self.assertRegex(pty.screen_contents(), rf'Total\s+{size}\s*B\b')
 
     def test_transfer_send_file_to_directory(self):
         src = Path(self.tdir) / 'source'
