@@ -295,6 +295,9 @@ Detailed list of changes
 - :doc:`launch <launch>`: Fix the :code:`app-id` and :code:`name` settings in
   :option:`launch --os-panel` being ignored for desktop panels (:iss:`10959`)
 
+- :doc:`transfer kitten </kittens/transfer>`: Fix the total size shown in the
+  confirmation prompt and progress display when sending directories or links
+
 - :doc:`transfer kitten </kittens/transfer>`: Fix a hang when sending only
   directories or when the receiver rejects all files before data transfer starts
   (:pull:`11088`)

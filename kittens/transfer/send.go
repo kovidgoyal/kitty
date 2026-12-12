@@ -126,7 +126,7 @@ func NewFile(opts *Options, local_path, expanded_local_path string, file_id int,
 		local_path: local_path, expanded_local_path: expanded_local_path, file_id: fmt.Sprintf("%x", file_id),
 		stat_result: stat_result, file_type: file_type, display_name: wcswidth.StripEscapeCodes(local_path),
 		file_hash: FileHash{uint64(stat.Dev), stat.Ino}, mtime: stat_result.ModTime(),
-		file_size: stat_result.Size(), bytes_to_transmit: stat_result.Size(),
+		file_size:   stat_result.Size(),
 		permissions: stat_result.Mode().Perm(), remote_path: filepath.ToSlash(get_remote_path(local_path, remote_base)),
 		rsync_capable:       file_type == FileType_regular && stat_result.Size() > 4096,
 		compression_capable: file_type == FileType_regular && stat_result.Size() > 4096 && should_be_compressed(expanded_local_path, opts.Compress),
@@ -384,9 +384,16 @@ func (self *SendManager) initialize() {
 	self.prefix = fmt.Sprintf("\x1b]%d;id=%s;", kitty.FileTransferCode, self.request_id)
 	self.suffix = "\x1b\\"
 	for _, f := range self.files {
-		if f.file_size > 0 {
-			self.progress_tracker.total_size_of_all_files += f.file_size
+		// The receiver reports file data and encoded link targets, but no bytes for directories.
+		switch f.file_type {
+		case FileType_regular:
+			f.bytes_to_transmit = f.file_size
+		case FileType_link:
+			f.bytes_to_transmit = int64(len(f.hard_link_target))
+		case FileType_symlink:
+			f.bytes_to_transmit = int64(len(f.symbolic_link_target))
 		}
+		self.progress_tracker.total_size_of_all_files += f.bytes_to_transmit
 	}
 	self.progress_tracker.total_bytes_to_transfer = self.progress_tracker.total_size_of_all_files
 }
