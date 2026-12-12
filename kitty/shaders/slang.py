@@ -2675,6 +2675,8 @@ def build_custom_shader_pipeline(
             if module_mtime > safe_mtime(metadata):
                 run(((mname, cmd + ['-o', module, '-reflection-json', reflection_path(target, out_dir, module), '--', '-']),), src)
                 write_module_metadata((module,), target, out_dir)
+                # unchanged metadata keeps its old mtime, which would rebuild this on every start
+                os.utime(metadata)
             vcode: str | bytes
             if target.is_msl:
                 with open(module) as tf:
@@ -2714,6 +2716,7 @@ def build_custom_shader_pipeline(
                 fcmd = cmd + ['-stage', 'fragment', '-entry', 'fmain_wrap', '-o', fragment, '-reflection-json', frefl, '--', '-']
                 run(((f'{slot}.frag.glsl', fcmd),), src)
                 fixup_opengl_files((fragment, vertex), target, out_dir)
+                os.utime(metadata)
             with open(vertex) as vf, open(fragment) as ff:
                 vcode, fcode = vf.read(), ff.read()
         with open(metadata) as mf:

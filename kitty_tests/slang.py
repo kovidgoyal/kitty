@@ -1168,6 +1168,31 @@ float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_i
             finally:
                 os.unlink(tf_path)
 
+    def test_custom_shader_pipeline_stays_cached_after_rebuild(self):
+        skip_if_no_slangc(self)
+        src = custom_shader('negative')[2]
+        # one two-stage and one single-module target
+        for t in map(ShaderTarget.parse, ('glsl-140', 'spirv-16')):
+            with self.subTest(target=t.id), tempfile.TemporaryDirectory() as cache_dir, tempfile.TemporaryDirectory() as pipeline_dir:
+                shader = os.path.join(pipeline_dir, 'neg.slang')
+
+                def build(code: bytes) -> set[tuple[str, ...]]:
+                    with open(shader, 'wb') as f:
+                        f.write(code)
+                    clear_caches()
+                    p = parse_pipeline_definition(['startgroup', 'shaders neg.slang', 'endgroup'], 'test', pipeline_dir)
+                    invocations: set[tuple[str, ...]] = set()
+                    try:
+                        build_custom_shader_pipeline(p, t, cache_dir=cache_dir, invocation_tracker=invocations)
+                    finally:
+                        clear_caches()
+                    return invocations
+
+                build(src)
+                # an edit that leaves the program metadata as it was
+                self.assertTrue(build(src + b'\n// edited\n'))
+                self.assertFalse(build(src + b'\n// edited\n'))
+
     def _content_hash(self) -> str:
         h = hashlib.md5(usedforsecurity=False)
         pkg = ir.files('kitty.shaders.custom')
