@@ -197,6 +197,8 @@ type Handler interface {
 	ProgramStatusReport(data []byte)
 	// OSC 5524
 	ActivationTokenRequest(data []byte)
+	// OSC 5525
+	OpenUrlRequest(data []byte)
 	// OSC 66, OSC 72 and OSC 2254, the commands and payloads are valid only
 	// until the call returns
 	// OSC 66, the payload is the text
@@ -334,6 +336,7 @@ func (NoopHandler) PopDynamicColors()                                           
 func (NoopHandler) OscContext(data []byte)                                       {}
 func (NoopHandler) ProgramStatusReport(data []byte)                              {}
 func (NoopHandler) ActivationTokenRequest(data []byte)                           {}
+func (NoopHandler) OpenUrlRequest(data []byte)                                   {}
 func (NoopHandler) HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte) {}
 func (NoopHandler) HandleDnDCommand(cmd *DnDCommand, payload []byte)             {}
 func (NoopHandler) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte)   {}

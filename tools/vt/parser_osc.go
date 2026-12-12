@@ -16,6 +16,7 @@ const (
 	smooth_scroll_code    = 2254
 	file_transfer_code    = 5113
 	activation_token_code = 5524
+	open_url_code         = 5525
 )
 
 // OSC 6 is reported only once for the process, as in C
@@ -154,6 +155,8 @@ func (self *Parser) dispatch_osc(buf []byte, is_extended_osc bool) {
 		h.ProgramStatusReport(data)
 	case activation_token_code:
 		h.ActivationTokenRequest(data)
+	case open_url_code:
+		h.OpenUrlRequest(data)
 	case 7704:
 		h.Error("Ignoring OSC 7704, used by mintty for ANSI colors")
 	case 7750:

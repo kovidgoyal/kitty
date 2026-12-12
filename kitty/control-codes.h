@@ -240,3 +240,5 @@
 #define SMOOTH_SCROLL_CODE 2254
 // Requesting XDG activation tokens
 #define ACTIVATION_TOKEN_CODE 5524
+// Asking the terminal to open URLs in response to user input
+#define OPEN_URL_CODE 5525

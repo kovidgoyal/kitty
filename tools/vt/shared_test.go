@@ -406,6 +406,9 @@ func (r *recorder) ProgramStatusReport(data []byte) {
 func (r *recorder) ActivationTokenRequest(data []byte) {
 	r.add_if_utf8("activation_token_request", string(data))
 }
+func (r *recorder) OpenUrlRequest(data []byte) {
+	r.add_if_utf8("open_url_request", string(data))
+}
 
 // The fields of OSC 8 are decoded with the invalid UTF-8 replaced, as the
 // Python EventDump gets them

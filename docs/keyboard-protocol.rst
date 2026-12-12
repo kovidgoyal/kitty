@@ -476,8 +476,9 @@ the text.
     key and mouse events reported to a program share them, so that a serial
     identifies a single key or mouse event. Programs must treat them as opaque
     and only compare them for equality. They allow programs to refer to the
-    event a request to the terminal is in response to, for instance, to ask
-    the terminal to open a URL the user chose by pressing a key.
+    event a request to the terminal is in response to, for instance, to
+    :doc:`ask the terminal to open a URL <open-url-protocol>` the user chose
+    by pressing a key.
 
 ``time``
     The time of the event, as ``seconds:microseconds``, in the same way and on

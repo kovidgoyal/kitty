@@ -1013,6 +1013,7 @@ class Window:
         self.border_flash_steps = 0
         self.border_flash_timer_id: int | None = None
         self.activation_token_request_pending = False
+        self.open_url_invalid_request_logged = False
         self.activation_token_invalid_request_logged = False
         self.ignore_focus_changes = self.initial_ignore_focus_changes
         self.override_title = override_title
@@ -1771,7 +1772,10 @@ class Window:
         except OSError as e:
             log_error(f'Failed to drag selected text: {e}')
 
-    def open_url(self, url: str, hyperlink_id: int, cwd: str | None = None) -> None:
+    def open_url(self, url: str, hyperlink_id: int, cwd: str | None = None, text: str = '', is_remote: bool | None = None) -> None:
+        # text is the text of the link, if known and is_remote whether the URL
+        # comes from a program on a different machine, None if not known, in
+        # which case it is guessed from the hostname of file URLs
         boss = get_boss()
         try:
             if self.open_url_handler and self.open_url_handler(boss, self, url, hyperlink_id, cwd or ''):
@@ -1791,20 +1795,27 @@ class Window:
             except Exception:
                 return
             if not purl.scheme or purl.scheme == 'file':
-                if purl.netloc:
+                if is_remote is None and purl.netloc:
                     from .utils import get_hostname
 
-                    hostname = get_hostname()
                     remote_hostname = purl.netloc.partition(':')[0]
-                    if remote_hostname and remote_hostname != hostname and remote_hostname != 'localhost':
-                        self.handle_remote_file(purl.netloc, unquote(purl.path))
-                        return
+                    is_remote = bool(remote_hostname) and remote_hostname not in (get_hostname(), 'localhost')
+                if is_remote:
+                    self.handle_remote_file(purl.netloc, unquote(purl.path))
+                    return
+                if purl.netloc:
                     url = urlunparse(purl._replace(netloc=''))
             if opts.allow_hyperlinks & 0b10:
                 from kittens.tui.operations import styled
 
+                msg = 'What would you like to do with this URL:\n' + styled(sanitize_url_for_display_to_user(url), fg='yellow')
+                # The text can differ from the URL, for instance, to mislead
+                if (text := ' '.join(text.split())) and text != url:
+                    if len(text) > 200:
+                        text = text[:199] + '…'
+                    msg += '\nThe text of the link is:\n' + styled(text, fg='yellow')
                 boss.choose(
-                    'What would you like to do with this URL:\n' + styled(sanitize_url_for_display_to_user(url), fg='yellow'),
+                    msg,
                     partial(self.hyperlink_open_confirmed, url, cwd),
                     'o:Open',
                     'c:Copy to clipboard',
@@ -2007,18 +2018,61 @@ class Window:
         if not run_with_activation_token(on_token, self.os_window_id):
             finish(error_reply(req, 'EFAILED'))
 
+    def is_active_in_focused_os_window(self) -> bool:
+        # Whether this is the window the user is interacting with: the active
+        # window of the OS window that has keyboard focus
+        tm = get_boss().os_window_map.get(self.os_window_id)
+        return tm is not None and tm.active_window is self and is_os_window_focused(self.os_window_id)
+
     def activation_token_denial(self, max_seconds_since_input: float) -> str:
         # A token allows another program to take focus, so only grant it to
-        # the window the user is interacting with: the active window of the
-        # OS window that has keyboard focus, in which the user has recently
+        # the window the user is interacting with, in which the user has recently
         # pressed a key or mouse button. Returns the error code if not granted.
-        tm = get_boss().os_window_map.get(self.os_window_id)
-        if tm is None or tm.active_window is not self or not is_os_window_focused(self.os_window_id):
+        if not self.is_active_in_focused_os_window():
             return 'ENOTFOCUSED'
         since_input = seconds_since_last_user_input(self.id)
         if since_input < 0 or since_input > max_seconds_since_input:
             return 'ENOINPUT'
         return ''
+
+    def open_url_request(self, raw_data: memoryview) -> None:
+        # OSC 5525, see docs/open-url-protocol.rst
+        from .open_url_request import InvalidRequest, error_reply, is_remote_machine, ok_reply, parse_request, query_reply
+
+        try:
+            req = parse_request(str(raw_data, 'utf-8', 'replace'))
+        except InvalidRequest as e:
+            if not self.open_url_invalid_request_logged:
+                # log only once, so that programs cannot flood the log
+                self.open_url_invalid_request_logged = True
+                log_error(f'Ignoring invalid OSC 5525 open URL request: {e}')
+            return
+
+        def send(payload: str) -> None:
+            self.screen.send_escape_code_to_child(ESC_OSC, payload)
+
+        if req.is_query:
+            send(query_reply(req))
+            return
+        if req.error:
+            send(error_reply(req, req.error))
+            return
+        if not get_options().allow_hyperlinks:
+            send(error_reply(req, 'EDISABLED'))
+            return
+        # The URL is opened as if the user clicked on a hyperlink, so only in
+        # response to a click or key press by the user, in the window the user
+        # is interacting with
+        if not self.is_active_in_focused_os_window():
+            send(error_reply(req, 'ENOTFOCUSED'))
+            return
+        if not self.screen.consume_activation_serial(req.serial):
+            send(error_reply(req, 'ENOINPUT'))
+            return
+        send(ok_reply(req))
+        is_remote = is_remote_machine(req.machine_id) if req.machine_id else None
+        # as for a click on a hyperlink, without a working directory
+        self.open_url(req.url, hyperlink_id=1, text=req.text, is_remote=is_remote)
 
     def program_status_report(self, raw_data: memoryview) -> None:
         # OSC 7501 https://www.superlogical.com/rex/docs/build/program-status

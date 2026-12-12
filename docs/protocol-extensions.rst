@@ -33,6 +33,7 @@ please do so by opening issues in the `GitHub bug tracker
    multiple-cursors-protocol
    file-transfer-protocol
    desktop-notifications
+   open-url-protocol
    pointer-shapes
    unscroll
    color-stack

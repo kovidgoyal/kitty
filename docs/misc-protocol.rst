@@ -482,14 +482,14 @@ the serials of each window at a random value and increases them by random
 amounts, so that programs that do not read the input of the window cannot
 guess them.
 
-Serials are reserved for future protocols that allow programs to refer to a
-particular event, for instance, to ask the terminal to open a URL the user
-clicked on. A terminal can then check that the request is the result of a
-recent, real click by the user in the window of the program. Such protocols
-will accept only the serials of button presses and releases, only once, only
-for a short time after the event and only from the program the event was
-reported to. They cannot check that the user clicked on the URL itself, as
-the program decides which URL is at the position of the click.
+Serials allow programs to refer to a particular event, for instance, to
+:doc:`ask the terminal to open a URL <open-url-protocol>` the user clicked on.
+A terminal can then check that the request is the result of a recent, real
+click by the user in the window of the program. Such protocols accept only the
+serials of button presses and releases, only once, only for a short time after
+the event and only from the program the event was reported to. They cannot
+check that the user clicked on the URL itself, as the program decides which URL
+is at the position of the click.
 
 Programs, such as terminal multiplexers, that forward the events they
 receive to other programs, adjusting their positions, must forward the

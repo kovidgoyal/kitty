@@ -125,6 +125,13 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- A new escape code :doc:`protocol <open-url-protocol>` for programs to ask
+  kitty to open URLs, exactly as if the user clicked on a hyperlink, respecting
+  :opt:`allow_hyperlinks` and the other settings for opening URLs, and working
+  over SSH. URLs are only opened in response to a key press or click by the
+  user, identified by the serials of events, which the keyboard protocol can now
+  also :ref:`report <report_serials>`, along with the times of key events
+
 - New rendering engine: kitty now renders with **Metal** on macOS and
   **Vulkan** on Linux and BSD, falling back to OpenGL and, on systems with no
   usable GPU such as virtual machines, to CPU rendering. Use the new

@@ -335,7 +335,9 @@
       {"input": "\\x1b]7501;?\\x1b\\\\", "events": [["program_status_report", "?"]]},
       {"input": "\\x1b]7501;state=working:progress=40\\a", "events": [["program_status_report", "state=working:progress=40"]], "callbacks": {"program_status_reports": ["?", "state=working:progress=40"]}},
       {"input": "\\x1b]5524;i=x1\\x1b\\\\", "events": [["activation_token_request", "i=x1"]]},
-      {"input": "\\x1b]5524;i=x2:p=?\\a", "events": [["activation_token_request", "i=x2:p=?"]], "callbacks": {"activation_token_requests": ["i=x1", "i=x2:p=?"]}}
+      {"input": "\\x1b]5524;i=x2:p=?\\a", "events": [["activation_token_request", "i=x2:p=?"]], "callbacks": {"activation_token_requests": ["i=x1", "i=x2:p=?"]}},
+      {"input": "\\x1b]5525;i=x1:s=42;aHR0cHM6Ly9rLmV4\\x1b\\\\", "events": [["open_url_request", "i=x1:s=42;aHR0cHM6Ly9rLmV4"]]},
+      {"input": "\\x1b]5525;i=x2:p=?\\a", "events": [["open_url_request", "i=x2:p=?"]], "callbacks": {"open_url_requests": ["i=x1:s=42;aHR0cHM6Ly9rLmV4", "i=x2:p=?"]}}
     ]},
     {"name": "cht_large_count", "screen": {"cols": 80}, "steps": [
       {"input": "\\x1b[3I", "cursor": {"x": 24}},

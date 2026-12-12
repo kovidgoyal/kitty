@@ -138,6 +138,9 @@ class Callbacks:
     def activation_token_request(self, data):
         self.activation_token_requests.append(str(data, 'utf-8'))
 
+    def open_url_request(self, data):
+        self.open_url_requests.append(str(data, 'utf-8'))
+
     def icon_changed(self, data) -> None:
         self.iconbuf += str(data, 'utf-8')
 
@@ -201,6 +204,7 @@ class Callbacks:
         self.notifications = []
         self.program_status_reports = []
         self.activation_token_requests = []
+        self.open_url_requests = []
         self.open_urls = []
         self.cc_buf = []
         self.bell_count = 0

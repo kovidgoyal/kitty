@@ -6479,6 +6479,11 @@ activation_token_request(Screen *self, PyObject *data) {
 }
 
 void
+open_url_request(Screen *self, PyObject *data) {
+    CALLBACK("open_url_request", "O", data);
+}
+
+void
 desktop_notify(Screen *self, unsigned int osc_code, PyObject *data) {
     CALLBACK("desktop_notify", "IO", osc_code, data);
 }
