@@ -1,0 +1,214 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package pager
+
+import (
+	"fmt"
+
+	"github.com/kovidgoyal/kitty/tools/vt"
+)
+
+var _ = fmt.Print
+
+// Highlight the matches of the search, nil for none, with the style of the
+// cells changed by match_style, and the match gone to by current_style
+func (self *View) SetSearch(s *Search, match_style, current_style func(*vt.CellStyle)) {
+	self.search, self.has_current = s, false
+	self.match_style, self.current_style = match_style, current_style
+}
+
+// Where the first char of a match is shown, so that it can be found in the
+// rows of a window that does not have its line from its start, see restyle()
+type match_position struct {
+	// The layout it was found for, the number of columns lines are wrapped at, if they are
+	wrap    bool
+	columns uint
+	// The row of the line the char is in and its column when lines are
+	// wrapped, otherwise its column counting from the start of the line
+	row    int
+	column int
+}
+
+// The cells of a match in a row of the window, see restyle()
+type match_mark struct {
+	first, last uint
+	current     bool
+}
+
+// Show the text that is selected, the columns start to end, inclusive, of
+// the row of the line that bounds returns, given the last column of the row
+// that has text, -1 for none, with the style of their cells changed by
+// style. The columns and rows are those of RowInfo. nil for no selection.
+func (self *View) SetSelection(bounds func(line, row, max_x int) (start, end int), style func(*vt.CellStyle)) {
+	self.selection_bounds, self.selection_style = bounds, style
+}
+
+// The function changing the style of the cells of the selection and of the
+// matches of the search in the rows top up to but not including bottom of
+// the window, whose info is that, nil if there are none. The matches found
+// by the search are offsets in the text of a line, see line_text, so they are
+// used for the lines the window has from their start. For the other lines,
+// the long lines that start above the rows the window has, or that start
+// before its band, only some of the text is known, so the matches are found
+// again in that text, see is_current_at().
+func (self *View) restyle(w *window, top, bottom int, info []RowInfo) func(row int, x uint, style *vt.CellStyle) {
+	marks := self.match_marks(w, top, bottom)
+	// the columns of the window selected in each row
+	type bounds struct{ start, end int }
+	var selected map[int]bounds
+	if self.selection_bounds != nil {
+		origin := 0
+		if !self.wrap {
+			origin = w.layout.origin
+		}
+		for i, ri := range info {
+			if start, end := self.selection_bounds(ri.Line, ri.Row, ri.MaxX); start > -1 && end >= start {
+				if selected == nil {
+					selected = map[int]bounds{}
+				}
+				selected[top+i] = bounds{start - origin, end - origin}
+			}
+		}
+	}
+	if len(marks) == 0 && len(selected) == 0 {
+		return nil
+	}
+	return func(row int, x uint, style *vt.CellStyle) {
+		if b, ok := selected[row]; ok && b.start <= int(x) && int(x) <= b.end {
+			self.selection_style(style)
+			return
+		}
+		for _, m := range marks[row] {
+			if m.first <= x && x <= m.last {
+				if m.current {
+					self.current_style(style)
+				} else {
+					self.match_style(style)
+				}
+				return
+			}
+		}
+	}
+}
+
+// The cells of the matches of the search in the rows of the window, see restyle()
+func (self *View) match_marks(w *window, top, bottom int) map[int][]match_mark {
+	s := self.search
+	if s == nil || bottom <= top {
+		return nil
+	}
+	marks := map[int][]match_mark{}
+	first_line, _ := w.line_of_row(top)
+	last_line, _ := w.line_of_row(bottom - 1)
+	var lt line_text
+	var found []Match
+	for line := first_line; line <= min(last_line, w.last_line()); line++ {
+		lt.reset()
+		first, limit, from_start := w.rows_of(line)
+		if !from_start {
+			first = max(first, top)
+		}
+		for row := first; row < min(limit, bottom); row++ {
+			lt.append_row(w.row_line(row), row)
+		}
+		var matches []Match
+		known := false
+		if from_start {
+			matches, known = s.in_line(line)
+		}
+		if !known {
+			// a line the search has not got to yet, or of which only some text is known
+			found = find_in_line(s.re, line, lt.text, found[:0])
+			matches = found
+		}
+		for _, m := range matches {
+			current := self.has_current && (known && self.current == m || !known && self.is_current_at(w, line, &lt, m))
+			for _, sp := range lt.spans(m.Start, m.End) {
+				if top <= sp.row && sp.row < bottom {
+					marks[sp.row] = append(marks[sp.row], match_mark{sp.first, sp.last, current})
+				}
+			}
+		}
+	}
+	return marks
+}
+
+// Whether the match found in the text of some rows of the line of the window
+// is the current match, as it is where the current match was shown, see
+// ShowMatch()
+func (self *View) is_current_at(w *window, line int, lt *line_text, m Match) bool {
+	p := self.current_at
+	if m.Line != self.current.Line || m.End-m.Start != self.current.End-self.current.Start || p.wrap != self.wrap ||
+		self.wrap && p.columns != self.columns {
+		return false
+	}
+	row, x, ok := lt.position_of(m.Start)
+	if !ok {
+		return false
+	}
+	if self.wrap {
+		return row-w.line_start(line) == p.row && int(x) == p.column
+	}
+	return int(x)+w.layout.origin == p.column
+}
+
+// Where the char at the offset of the text of the line is shown: the row of
+// the line it is in and its column, see text_row. ok is false if the line is
+// not in the input, or has less text.
+func (self *View) position_in_line(line, offset int) (row, column int, ok bool) {
+	var lt line_text
+	before := 0
+	self.walk_rows(line, func(r *text_row) bool {
+		if r.line != line {
+			return false
+		}
+		r.text(&lt)
+		if before+len(lt.text) > offset {
+			var x uint
+			row, x, ok = lt.position_of(offset - before)
+			column = int(x)
+			return false
+		}
+		before += len(lt.text)
+		return true
+	})
+	return
+}
+
+// Make the match the current one, highlighted differently from the others,
+// and scroll to show it, its row at the top, if it is still in the input,
+// and, when lines are not wrapped, sideways to show its start, if needed
+func (self *View) ShowMatch(m Match) error {
+	self.current, self.has_current = m, true
+	row, column, ok := self.position_in_line(m.Line, m.Start)
+	if !ok {
+		self.current_at = match_position{}
+		return nil
+	}
+	self.line = m.Line
+	if self.wrap {
+		self.set_skip(row)
+		self.current_at = match_position{wrap: true, columns: self.columns, row: row, column: column}
+	} else {
+		self.col = 0
+		if column < self.x || column >= self.x+int(self.columns) {
+			self.x = max(0, column-int(self.columns)/4)
+		}
+		self.current_at = match_position{column: column}
+	}
+	return self.clamp()
+}
+
+// Scroll to show the line, counting from 0, at the top, or the last line if
+// there are fewer
+func (self *View) ScrollToLine(line int) error {
+	_, _, num_lines := self.src.State()
+	self.line, self.col = max(0, min(line, num_lines-1)), 0
+	return self.clamp()
+}
+
+// The number of lines of the input so far
+func (self *View) NumLines() int {
+	_, _, num_lines := self.src.State()
+	return num_lines
+}

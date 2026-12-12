@@ -1,0 +1,276 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package pager
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/vt"
+)
+
+var _ = fmt.Print
+
+// An app showing the data, all of it read, in a window of the size
+func selection_app(t *testing.T, data string, columns, height int) *app {
+	t.Helper()
+	s := NewSource()
+	s.Feed([]byte(data))
+	a := new_test_app(t, s, false)
+	a.name = ""
+	a.input_done.Store(true)
+	a.columns, a.cell_width, a.cell_height = uint(columns), 10, 20
+	a.term = new_sim_terminal(t, columns, height+1)
+	a.painted = make([]string, height)
+	if err := a.view.SetSize(uint(columns), uint(height)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.draw(); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// A mouse event at the cell, at its left edge
+func mouse(etype loop.MouseEventType, x, y int) *loop.MouseEvent {
+	return &loop.MouseEvent{Event_type: etype, Buttons: loop.LEFT_MOUSE_BUTTON, Cell: struct{ X, Y int }{x, y}, Pixel: struct{ X, Y int }{x * 10, y*20 + 1}}
+}
+
+// The cells of the rows shown that are selected, as x, others as spaces
+func selected_cells(t *testing.T, a *app) []string {
+	t.Helper()
+	frame, err := a.view.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := vt.NewScreen(a.view.columns, uint(max(1, len(frame.Rows))), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := vt.NewParser(s)
+	for y, row := range frame.Rows {
+		p.Parse(fmt.Appendf(nil, "\x1b[%dH%s", y+1, row))
+	}
+	sel := vt.RGBColor(a.conf.Select_bg.Red, a.conf.Select_bg.Green, a.conf.Select_bg.Blue)
+	ans := make([]string, len(frame.Rows))
+	for y := range ans {
+		var b strings.Builder
+		for x := range a.view.columns {
+			if s.Line(uint(y)).Style(x).Bg == sel {
+				b.WriteByte('x')
+			} else {
+				b.WriteByte(' ')
+			}
+		}
+		ans[y] = strings.TrimRight(b.String(), " ")
+	}
+	return ans
+}
+
+func TestSelectionWithMouse(t *testing.T) {
+	a := selection_app(t, "alpha beta gamma\nsecond\nthird line\n", 10, 4)
+	ae := func(expected, actual any) {
+		t.Helper()
+		if diff := cmp.Diff(expected, actual); diff != "" {
+			t.Fatal(diff)
+		}
+	}
+	check := func(text string, cells ...string) {
+		t.Helper()
+		ae(text, a.selection_text())
+		ae(cells, selected_cells(t, a))
+	}
+	ev := func(e *loop.MouseEvent) {
+		t.Helper()
+		if err := a.on_mouse_event(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// drag from the b of beta to the a of gamma, in the second row of the line
+	ev(mouse(loop.MOUSE_PRESS, 6, 0))
+	ev(mouse(loop.MOUSE_MOVE, 3, 1))
+	// the cell the mouse is in the first half of is not selected
+	check("beta ga", "      xxxx", "xxx", "", "")
+	m := mouse(loop.MOUSE_RELEASE, 3, 1)
+	m.Pixel.X += 9
+	ev(m)
+	check("beta gam", "      xxxx", "xxxx", "", "")
+	if a.selection.IsActive() {
+		t.Fatal("the selection is active after the release")
+	}
+	// across lines
+	ae(nil, a.mouse_selection("normal", a.in_line(mouse(loop.MOUSE_PRESS, 2, 2), RowInfo{})))
+	a.selection.Update(mouse(loop.MOUSE_MOVE, 2, 3), sel_line{2, 0, 9})
+	check("cond\nth", "", "", "  xxxx", "xx")
+	// words and lines
+	ae(nil, a.mouse_selection("word", mouse(loop.MOUSE_PRESS, 8, 0)))
+	check("beta", "      xxxx", "", "", "")
+	ae(nil, a.mouse_selection("line", mouse(loop.MOUSE_PRESS, 2, 1)))
+	check("alpha beta gamma", "xxxxxxxxxx", "xxxxxx", "", "")
+	// extending the selection
+	ae(nil, a.mouse_selection("extend", mouse(loop.MOUSE_PRESS, 4, 2)))
+	check("alpha beta gamma\nseco", "xxxxxxxxxx", "xxxxxx", "xxxx", "")
+	// without wrapping, the columns are those of the line
+	a.clear_selection()
+	ae(nil, a.view.SetWrap(false))
+	ae(nil, a.view.ScrollSideways(6))
+	ae(nil, a.draw())
+	ae(nil, a.mouse_selection("word", mouse(loop.MOUSE_PRESS, 0, 0)))
+	check("beta", "xxxx", "", "")
+	ev(mouse(loop.MOUSE_PRESS, 1, 0))
+	ev(mouse(loop.MOUSE_MOVE, 3, 2))
+	// the second line is left of the columns shown
+	check("eta gamma\nsecond\nthird lin", " xxxxxxxxx", "", "xxx")
+}
+
+func TestSelectionOfLongLines(t *testing.T) {
+	long := strings.Repeat("ab", 30000)
+	a := selection_app(t, "first\n"+long+"\nlast\n", 20, 5)
+	// rows far below the rows a window keeps
+	text := a.view.SelectedText(TextPos{1, 2000, 0}, TextPos{2, 0, 0}, func(line, row, max_x int) (int, int) {
+		if line == 2 {
+			return 0, 1
+		}
+		return 0, max_x
+	})
+	if expected := strings.Repeat("ab", 10*1000) + "\nla"; text != expected {
+		t.Fatalf("%d chars selected, not %d", len(text), len(expected))
+	}
+	// without wrapping, the columns of rows are those of the line
+	if err := a.view.SetWrap(false); err != nil {
+		t.Fatal(err)
+	}
+	text = a.view.SelectedText(TextPos{1, 0, 0}, TextPos{1, 0, 0}, func(line, row, max_x int) (int, int) { return 50001, 50004 })
+	if text != "baba" {
+		t.Fatalf("%#v selected", text)
+	}
+}
+
+func TestHyperlinks(t *testing.T) {
+	a := selection_app(t, "see \x1b]8;;https://example.com\x1b\\the link\x1b]8;;\x1b\\ and \x1b]8;;file:///x\x1b\\x\x1b]8;;\x1b\\\n", 30, 3)
+	if diff := cmp.Diff([]row_link{{4, 11, "https://example.com"}, {17, 17, "file:///x"}}, a.frame.Info[0].links, cmp.AllowUnexported(row_link{})); diff != "" {
+		t.Fatal(diff)
+	}
+	if u := a.link_at(5, 0); u != "https://example.com" {
+		t.Fatalf("link at 5: %#v", u)
+	}
+	if u := a.link_at(12, 0); u != "" {
+		t.Fatalf("link at 12: %#v", u)
+	}
+	a.open_link_with = "true"
+	if err := a.dispatch_action("hyperlink_hints", ""); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"a", "s"}, []string{a.hints.hints[0].label, a.hints.hints[1].label}); diff != "" {
+		t.Fatal(diff)
+	}
+	if got := string(a.term.(*sim_terminal).rows[0][4]); got != "a" {
+		t.Fatalf("the label is not drawn: %#v", got)
+	}
+	if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if a.hints != nil || a.message != "Opened file:///x" {
+		t.Fatalf("hints: %v message: %#v", a.hints, a.message)
+	}
+	if got := string(a.term.(*sim_terminal).rows[0][4]); got != "t" {
+		t.Fatalf("the label is not removed: %#v", got)
+	}
+	if diff := cmp.Diff([]string{"a", "s", "aa", "am", "mm"}, []string{hint_labels(2)[0], hint_labels(2)[1], hint_labels(27)[0], hint_labels(27)[25], hint_labels(26 * 26)[675]}); diff != "" {
+		t.Fatal(diff)
+	}
+}
+
+func TestVisualSelection(t *testing.T) {
+	a := selection_app(t, "alpha beta gamma\nsecond\nthird line\n", 10, 2)
+	key := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: name}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check := func(text string) {
+		t.Helper()
+		if got := a.selection_text(); got != text {
+			t.Fatalf("%#v selected not %#v", got, text)
+		}
+	}
+	key("v")
+	check("a")
+	key("w")
+	check("alpha b")
+	// words are moved to in the row of the cursor
+	key("w")
+	check("alpha b")
+	key("b", "l", "l")
+	check("alp")
+	key("j", "$")
+	check("alpha beta gamma")
+	// moving below the rows shown scrolls
+	key("j", "0")
+	check("alpha beta gamma\ns")
+	if a.view.line != 0 || a.view.skip() != 1 {
+		t.Fatalf("not scrolled: line: %d skip: %d", a.view.line, a.view.skip())
+	}
+	key("G", "$")
+	check("alpha beta gamma\nsecond\nthird line")
+	key("ESCAPE")
+	check("")
+	if a.visual != nil {
+		t.Fatal("still selecting")
+	}
+	// esc clears the selection, before quitting
+	key("v", "l", "y")
+	check("se")
+	key("ESCAPE")
+	check("")
+}
+
+func TestStartLine(t *testing.T) {
+	var b strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&b, "line %d\n", i+1)
+	}
+	data := b.String()
+	a := selection_app(t, data[:strings.Index(data, "line 52\n")], 10, 3)
+	a.input_done.Store(false)
+	a.set_start(50, 2, 6)
+	draw := func() {
+		t.Helper()
+		a.input_changed.Store(true)
+		if err := a.draw(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the input does not have the lines to fill the window from the line
+	draw()
+	if len(a.frame.Rows) != 0 || a.start_line != 49 {
+		t.Fatalf("rows shown before the line: %#v", a.frame.Rows)
+	}
+	a.src.Feed([]byte(data[len(a.src.DataAt(a.view.generation, 0, 1<<20)):]))
+	draw()
+	if a.start_line != -1 || a.frame.Info[0].Line != 49 {
+		t.Fatalf("not at the line: %#v", a.frame.Info)
+	}
+	// more input does not move the view
+	a.src.Feed([]byte("more\n"))
+	draw()
+	if a.frame.Info[0].Line != 49 {
+		t.Fatalf("moved by more input: %#v", a.frame.Info[0])
+	}
+	// selecting with the keyboard starts at the cursor
+	if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: "v"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: "l"}); err != nil {
+		t.Fatal(err)
+	}
+	if text := a.selection_text(); text != "51" {
+		t.Fatalf("%#v selected", text)
+	}
+}

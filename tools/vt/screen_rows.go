@@ -22,7 +22,7 @@ func (self *Screen) ScrollbackCount() uint { return self.historybuf.Count() }
 // not written, so the part of a multiline char in the range is written as
 // such, in the first row of the range that it is in.
 func (self *Screen) RowsAsANSI(min_y, y_limit int) []string {
-	return self.rect_as_ansi(min_y, y_limit, 0, self.columns, false, false)
+	return self.rect_as_ansi(min_y, y_limit, 0, self.columns, false, false, nil)
 }
 
 // The cells in the columns x_start up to but not including x_limit of the rows
@@ -32,7 +32,7 @@ func (self *Screen) RowsAsANSI(min_y, y_limit int) []string {
 // written as the parts of them that are in it, and tabs are written as
 // spaces, as the tab stops of the terminal are not those of the rows.
 func (self *Screen) RectAsANSI(min_y, y_limit int, x_start, x_limit uint) []string {
-	return self.rect_as_ansi(min_y, y_limit, x_start, x_limit, true, false)
+	return self.rect_as_ansi(min_y, y_limit, x_start, x_limit, true, false, nil)
 }
 
 // The cells in the columns of the rows, as for RectAsANSI(), except that each
@@ -45,6 +45,13 @@ func (self *Screen) RectAsANSI(min_y, y_limit int, x_start, x_limit uint) []stri
 // rows above and below. Rows outside of the screen and its scrollback are all
 // spaces.
 func (self *Screen) PaddedRowsAsANSI(min_y, y_limit int, x_start, x_limit uint) []string {
+	return self.PaddedRowsAsANSIRestyled(min_y, y_limit, x_start, x_limit, nil)
+}
+
+// As PaddedRowsAsANSI(), with the style of the cells written changed by
+// restyle, if not nil, which is called with the row and column of each cell
+// and its style, for example, to highlight some of them
+func (self *Screen) PaddedRowsAsANSIRestyled(min_y, y_limit int, x_start, x_limit uint, restyle func(y int, x uint, style *CellStyle)) []string {
 	x_limit = min(x_limit, self.columns)
 	if min_y >= y_limit {
 		return nil
@@ -54,14 +61,14 @@ func (self *Screen) PaddedRowsAsANSI(min_y, y_limit int, x_start, x_limit uint) 
 	for y := min_y; y < min(y_limit, -int(self.historybuf.Count())); y++ {
 		ans = append(ans, blank)
 	}
-	ans = append(ans, self.rect_as_ansi(min_y, y_limit, x_start, x_limit, true, true)...)
+	ans = append(ans, self.rect_as_ansi(min_y, y_limit, x_start, x_limit, true, true, restyle)...)
 	for len(ans) < cap(ans) {
 		ans = append(ans, blank)
 	}
 	return ans
 }
 
-func (self *Screen) rect_as_ansi(min_y, y_limit int, x_start, x_limit uint, expand_tabs, pad bool) []string {
+func (self *Screen) rect_as_ansi(min_y, y_limit int, x_start, x_limit uint, expand_tabs, pad bool, restyle func(y int, x uint, style *CellStyle)) []string {
 	min_y = max(min_y, -int(self.historybuf.Count()))
 	y_limit = min(y_limit, int(self.lines))
 	x_limit = min(x_limit, self.columns)
@@ -83,6 +90,9 @@ func (self *Screen) rect_as_ansi(min_y, y_limit int, x_start, x_limit uint, expa
 		}
 		return nil, true
 	}}
+	if restyle != nil {
+		s.Restyle = func(x uint, style *CellStyle) { restyle(y, x, style) }
+	}
 	for y = min_y; y < y_limit; y++ {
 		line := self.range_line(y)
 		s.Output, s.prev_style, s.active_hyperlink_id, s.previous_line_continued = s.Output[:0], CellStyle{}, 0, false

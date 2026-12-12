@@ -1,0 +1,341 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package pager
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"unicode"
+)
+
+var _ = fmt.Print
+
+// A match of a search, a range of bytes of the text of a line, see
+// line_text. It does not depend on the layout of the lines.
+type Match struct {
+	Line       int
+	Start, End int
+}
+
+func compare_matches(a, b Match) int {
+	if a.Line != b.Line {
+		return a.Line - b.Line
+	}
+	return a.Start - b.Start
+}
+
+// The regular expression for a query. A query that has no upper case
+// letters is case insensitive. The query is a regular expression if regex
+// is set, otherwise it is the text to find.
+func compile_query(query string, regex bool) (*regexp.Regexp, error) {
+	if query == "" {
+		return nil, fmt.Errorf("Nothing to search for")
+	}
+	pattern := query
+	if !regex {
+		pattern = regexp.QuoteMeta(query)
+	}
+	if !strings.ContainsFunc(query, unicode.IsUpper) {
+		pattern = "(?i)" + pattern
+	}
+	return regexp.Compile(pattern)
+}
+
+// The non-empty matches of the regular expression in the text of a line
+func find_in_line(re *regexp.Regexp, line int, text []byte, ans []Match) []Match {
+	for _, m := range re.FindAllIndex(text, -1) {
+		if m[1] > m[0] {
+			ans = append(ans, Match{line, m[0], m[1]})
+		}
+	}
+	return ans
+}
+
+// The most matches that are kept, a search with more stops there
+const max_matches = 1 << 18
+
+// The number of columns lines are laid out at to get their text for a
+// search. The text does not depend on it, see line_text.
+const search_columns = 256
+
+// The number of rows of history of the window a search lays out lines in.
+// The rows of a line are added to its text as they are laid out, a parse
+// step at a time, which adds at most a few hundred rows, see parse_step, so
+// that long lines need not fit in it.
+const search_history = 2048
+
+// The number of parse steps between checks for new matches and cancellation
+const search_batch = 64
+
+// A search of the input, which finds all the matches in a goroutine, as the
+// input grows. Its methods are safe to call from different goroutines.
+type Search struct {
+	re    *regexp.Regexp
+	Query string
+	Regex bool
+	src   *Source
+
+	lock sync.Mutex
+	// The generation of the input that was searched, see Source.Clear()
+	generation uint64
+	matches    []Match
+	// Whether there are more matches than are kept
+	truncated bool
+	// Whether all the input was searched, and the number of lines from the
+	// first that were searched
+	done     bool
+	searched int
+
+	cancelled atomic.Bool
+	// Signalled when the input changed or ended
+	wakeup chan struct{}
+}
+
+// A search of the input for the query, which is started by run()
+func NewSearch(src *Source, query string, regex bool) (*Search, error) {
+	re, err := compile_query(query, regex)
+	if err != nil {
+		return nil, err
+	}
+	return &Search{re: re, Query: query, Regex: regex, src: src, wakeup: make(chan struct{}, 1)}, nil
+}
+
+// Tell the search that the input changed or ended, so that it searches what is new
+func (self *Search) InputChanged() {
+	select {
+	case self.wakeup <- struct{}{}:
+	default:
+	}
+}
+
+// Stop the search
+func (self *Search) Cancel() {
+	self.cancelled.Store(true)
+	self.InputChanged()
+}
+
+// Lays out the input from its start, to get the text of its lines, see line_text
+type line_scanner struct {
+	w *window
+	// The line whose text is being collected, and the next of its rows to add to it
+	line, next_row int
+	text           line_text
+}
+
+func new_line_scanner(src *Source, generation uint64) (*line_scanner, error) {
+	w, err := new_window(src, generation, checkpoint{safe: true}, layout{wrap: true, columns: search_columns}, search_history, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &line_scanner{w: w, text: line_text{text_only: true}}, nil
+}
+
+// The row from which rows can still change, as text drawn later can only
+// change the rows of the cursor and below it, and the rows above it that the
+// multiline chars that take up those rows are in, see window.parse_to_row().
+// Checking for such chars is skipped unless check_multiline is set.
+func (self *line_scanner) incomplete_from(check_multiline bool) int {
+	w := self.w
+	cursor := w.h.cursor_row()
+	if !check_multiline {
+		return cursor - unsafe_lines
+	}
+	limit := min(w.num_rows(), cursor+unsafe_lines)
+	for row := max(w.first_row(), cursor-unsafe_lines); row < limit; row++ {
+		if has_multiline_cells(w.row_line(row).Cells) {
+			return cursor - unsafe_lines
+		}
+	}
+	return cursor
+}
+
+// Add the rows that are complete to the text of the lines, calling found
+// with the text of each line that is complete, until it returns false. All
+// rows are complete once the input ended, see incomplete_from() otherwise.
+func (self *line_scanner) collect(ended, check_multiline bool, found func(line int, text []byte) bool) {
+	w := self.w
+	complete := w.num_rows()
+	if !ended {
+		complete = self.incomplete_from(check_multiline)
+	}
+	for self.line <= w.last_line() {
+		first, limit, line_ended := w.line_start(self.line), w.num_rows(), ended
+		if self.line < w.last_line() {
+			limit, line_ended = w.line_start(self.line+1), true
+		}
+		// rows that are not in the history any more are lost, which cannot
+		// happen as the rows are added after every parse step
+		self.next_row = max(self.next_row, first, w.first_row())
+		for upto := min(limit, complete); self.next_row < upto; self.next_row++ {
+			self.text.append_row(w.row_line(self.next_row), self.next_row)
+		}
+		if !line_ended || self.next_row < limit {
+			break
+		}
+		keep_going := found(self.line, self.text.text)
+		self.text.reset()
+		self.line++
+		if !keep_going {
+			return
+		}
+	}
+}
+
+// Find the matches in the input, as it grows, until the input has ended and
+// all of it was searched, or the search is cancelled. changed is called when
+// there are new matches or the search is done.
+func (self *Search) run(input_done func() bool, changed func()) {
+	var sc *line_scanner
+	var found []Match
+	add_matches := func(line int, text []byte) bool {
+		found = find_in_line(self.re, line, text, found)
+		return len(found) < max_matches
+	}
+	for !self.cancelled.Load() {
+		// read before parsing, so that all of the input is parsed once it ended
+		ended := input_done()
+		generation, _, num_lines := self.src.State()
+		if sc == nil || generation != sc.w.generation {
+			var err error
+			if sc, err = new_line_scanner(self.src, generation); err != nil {
+				// cannot happen, as the size of the screen is valid
+				panic(err)
+			}
+			self.lock.Lock()
+			restarted := self.generation != 0
+			self.generation, self.matches, self.truncated, self.done, self.searched = generation, nil, false, false, 0
+			self.lock.Unlock()
+			if restarted {
+				changed()
+			}
+		}
+		parsed := false
+		for range search_batch {
+			if !sc.w.parse_more() {
+				break
+			}
+			parsed = true
+			// the input ended only once all of it was parsed
+			sc.collect(false, false, add_matches)
+			if len(found) >= max_matches {
+				break
+			}
+		}
+		at_end := !parsed && ended
+		if !parsed {
+			// all of the input there is was parsed, so search the lines
+			// that ended, unless what is drawn next can change them
+			sc.collect(at_end, true, add_matches)
+		}
+		self.lock.Lock()
+		if generation != self.generation {
+			// cannot happen, as only this goroutine changes it
+			self.lock.Unlock()
+			continue
+		}
+		room := max_matches - len(self.matches)
+		if len(found) >= room {
+			found, self.truncated, at_end = found[:room], true, true
+		}
+		self.matches = append(self.matches, found...)
+		// the lines without text after the last newline do not count
+		self.searched = min(sc.line, num_lines)
+		self.done = at_end
+		self.lock.Unlock()
+		if len(found) > 0 || at_end {
+			changed()
+		}
+		found = found[:0]
+		if at_end {
+			return
+		}
+		if !parsed {
+			<-self.wakeup
+		}
+	}
+}
+
+// The first match after the match, or before it if not forward, wrapping
+// around at the end, once all of the input was searched. Returns false if
+// there is none or it is not known yet, as the lines it can be in were not
+// searched yet. A match with Start -1 is before the matches in its line.
+func (self *Search) next(after Match, forward bool) (Match, bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	// the index of the first match that is not before after
+	i, found := slices.BinarySearchFunc(self.matches, after, compare_matches)
+	if forward {
+		if found {
+			i++
+		}
+		if i < len(self.matches) {
+			return self.matches[i], true
+		}
+		if self.done && len(self.matches) > 0 {
+			return self.matches[0], true
+		}
+		return Match{}, false
+	}
+	// the matches are found from the first line on, so the one before is
+	// known once the lines up to after are searched, including its line if
+	// after is in it
+	needed := after.Line
+	if after.Start >= 0 {
+		needed++
+	}
+	if !self.done && self.searched < needed {
+		return Match{}, false
+	}
+	if i > 0 {
+		return self.matches[i-1], true
+	}
+	if self.done && len(self.matches) > 0 {
+		return self.matches[len(self.matches)-1], true
+	}
+	return Match{}, false
+}
+
+// Whether all the input was searched
+func (self *Search) is_done() bool {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return self.done
+}
+
+// The matches in the line, if it was searched, ok is false if it was not
+func (self *Search) in_line(line int) (ans []Match, ok bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if line >= self.searched {
+		return nil, false
+	}
+	i, _ := slices.BinarySearchFunc(self.matches, Match{Line: line, Start: -1}, compare_matches)
+	j, _ := slices.BinarySearchFunc(self.matches, Match{Line: line + 1, Start: -1}, compare_matches)
+	return slices.Clone(self.matches[i:j]), true
+}
+
+// A description of the matches, and which of them is m, if not nil, for the status line
+func (self *Search) status(m *Match) string {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	more := ""
+	if !self.done || self.truncated {
+		more = "+"
+	}
+	if len(self.matches) == 0 {
+		if self.done {
+			return "no matches"
+		}
+		return "searching"
+	}
+	if m != nil {
+		if i, found := slices.BinarySearchFunc(self.matches, *m, compare_matches); found {
+			return fmt.Sprintf("match %d of %d%s", i+1, len(self.matches), more)
+		}
+	}
+	return fmt.Sprintf("%d%s matches", len(self.matches), more)
+}

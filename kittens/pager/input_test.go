@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
 var _ = fmt.Print
@@ -38,10 +41,26 @@ func TestReadInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewSource()
-	if err = read_input(f, s, false, func() {}); err != nil {
+	if err = read_input(f, s, input_options{}, func() {}); err != nil {
 		t.Fatal(err)
 	}
 	wait_for_source_data(t, s, "a\nb\n")
+
+	// the rows of wrap markers that are continued are joined
+	if err := os.WriteFile(path, []byte("a\rb\r\nc\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = os.Open(path); err != nil {
+		t.Fatal(err)
+	}
+	s = NewSource()
+	if err = read_input(f, s, input_options{wrap_markers: true}, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	wait_for_source_data(t, s, "ab\nc\n")
+	if err := os.WriteFile(path, []byte("a\nb\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	// a followed file is read as it grows, and again from its start once truncated
 	if f, err = os.Open(path); err != nil {
@@ -49,7 +68,7 @@ func TestReadInput(t *testing.T) {
 	}
 	s = NewSource()
 	done := make(chan error, 1)
-	go func() { done <- read_input(f, s, true, func() {}) }()
+	go func() { done <- read_input(f, s, input_options{follow: true}, func() {}) }()
 	wait_for_source_data(t, s, "a\nb\n")
 	w, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
@@ -81,7 +100,7 @@ func TestReadInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = NewSource()
-	go func() { done <- read_input(r, s, true, func() {}) }()
+	go func() { done <- read_input(r, s, input_options{follow: true}, func() {}) }()
 	if _, err = pw.WriteString("p\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -96,5 +115,45 @@ func TestReadInput(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("reading a followed pipe did not stop at its end")
+	}
+}
+
+func TestHighlight(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	read := func(path string) string {
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := NewSource()
+		opts := input_options{highlight: func() (string, error) { return highlighted_text(path, style_resolver{style: "monokai"}) }}
+		if err = read_input(f, s, opts, func() {}); err != nil {
+			t.Fatal(err)
+		}
+		return source_data(s)
+	}
+	// the highlighted text has the formatting of the highlighting, and the same text
+	text := "package main\n\nfunc main() {}\n"
+	data := read(write("a.go", text))
+	if !strings.Contains(data, "\x1b[") {
+		t.Fatalf("the text is not highlighted: %q", data)
+	}
+	if plain := wcswidth.StripEscapeCodes(data); plain != text {
+		t.Fatalf("the text highlighted is %q", plain)
+	}
+	// text with escape codes of its own is not highlighted
+	text = "package \x1b[31mmain\x1b[m\n"
+	if data = read(write("b.go", text)); data != text {
+		t.Fatalf("%q", data)
+	}
+	if _, err := highlighted_text(filepath.Join(dir, "b.go"), style_resolver{}); err == nil {
+		t.Fatal("text with escape codes was highlighted")
 	}
 }

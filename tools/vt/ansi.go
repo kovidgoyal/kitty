@@ -43,6 +43,9 @@ type ANSIState struct {
 	// When set, tabs are written as spaces, for text that is not written at
 	// the tab stops of the terminal, for example, when it is scrolled sideways
 	ExpandTabs bool
+	// If not nil, called with the column and the style of each cell that is
+	// written, which it can change, for example, to highlight some cells
+	Restyle func(x uint, style *CellStyle)
 	// The range of cells being written by WriteLine()
 	clip_start, clip_limit uint
 	// The cell after the last one written by WriteLine(), the cells from it
@@ -498,10 +501,16 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 				self.write_hyperlink(hid)
 			}
 		}
-		if style_idx := cells[pos].W2.Style_idx(); style_idx != prev_style_idx {
+		if style_idx := cells[pos].W2.Style_idx(); style_idx != prev_style_idx || self.Restyle != nil {
 			// consecutive cells usually have the same style
 			prev_style_idx = style_idx
-			if cs := line.text_cache.Styles.Get(style_idx); *cs != self.prev_style {
+			cs := line.text_cache.Styles.Get(style_idx)
+			if self.Restyle != nil {
+				st := *cs
+				self.Restyle(pos, &st)
+				cs = &st
+			}
+			if *cs != self.prev_style {
 				if sgr := style_as_sgr(cs, &self.prev_style); sgr != "" {
 					self.write_sgr(sgr)
 				}
