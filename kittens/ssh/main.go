@@ -75,8 +75,8 @@ func get_destination(hostname string) (username, hostname_for_match string) {
 
 func read_data_from_shared_memory(shm_name string) ([]byte, error) {
 	data, err := shm.ReadWithSizeAndUnlink(shm_name, func(s fs.FileInfo) error {
-		if stat, ok := s.Sys().(syscall.Stat_t); ok {
-			if os.Getuid() != int(stat.Uid) || os.Getgid() != int(stat.Gid) {
+		if stat, ok := s.Sys().(*syscall.Stat_t); ok {
+			if os.Geteuid() != int(stat.Uid) {
 				return fmt.Errorf("Incorrect owner on SHM file")
 			}
 		}
@@ -109,7 +109,7 @@ func parse_kitten_args(found_extra_args []string, username, hostname_for_match s
 				le, err := add_cloned_env(val)
 				if err != nil {
 					if !errors.Is(err, fs.ErrNotExist) {
-						return nil, nil, ferr
+						return nil, nil, err
 					}
 				} else if le != nil {
 					literal_env = le
