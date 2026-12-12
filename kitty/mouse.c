@@ -841,20 +841,6 @@ format_detailed_signed(char *buf, size_t sz, long long val) {
     return buf;
 }
 
-// Returns the time of an event as reported to the program, in microseconds
-// since the mode was turned on, rounded down to a whole millisecond, so that
-// programs do not get precise timings of the user's input. Reported times never
-// decrease, as events can come from different sources, such as the system and
-// the synthesized momentum scrolling, whose clocks need not agree.
-static unsigned long long
-detailed_event_time(Screen *screen, monotonic_t timestamp) {
-    const monotonic_t since_origin = timestamp - screen->mouse_events.clock_origin;
-    unsigned long long ans = since_origin > 0 ? (unsigned long long)(since_origin / 1000000) * 1000u : 0;
-    if (ans < screen->mouse_events.last_reported_time) ans = screen->mouse_events.last_reported_time;
-    screen->mouse_events.last_reported_time = ans;
-    return ans;
-}
-
 static monotonic_t
 event_time_or_now(monotonic_t t) {
     if (t) return t;
@@ -908,15 +894,15 @@ write_detailed_mouse_event(
                 break;
         }
     }
-    s->serial = s->serial >= INT32_MAX ? 1 : s->serial + 1;
-    const unsigned long long us = detailed_event_time(screen, event_time_or_now(t));
+    const uint32_t serial = screen_next_input_event_serial(screen);
+    const unsigned long long us = screen_input_event_time(screen, event_time_or_now(t));
     char px[32], py[32];
     const int n = snprintf(
         mouse_event_buf,
         sizeof(mouse_event_buf),
         ">%u:%u;%u;%u;%s;%s;%u;%u;%llu:%llu%s%sM",
         (unsigned)type,
-        s->serial,
+        serial,
         p->x,
         p->y,
         format_detailed_signed(px, sizeof(px), p->px),
@@ -988,7 +974,7 @@ report_detailed_press(Window *w, int button, int mods) {
     // Report entering before changing the state, so that it does not include this press
     if (!s->entered) write_detailed_mouse_event(screen, DETAILED_MOUSE_ENTER, mods, t, &p, detailed_held_buttons(screen), "");
     // The count uses the times as reported to the program
-    const unsigned long long now = detailed_event_time(screen, t);
+    const unsigned long long now = screen_input_event_time(screen, t);
     const unsigned long long interval = OPT(click_interval) > 0 ? (unsigned long long)(OPT(click_interval) / 1000) : 0;
     unsigned count = 1;
     if (s->last_press.count && s->last_press.button == button && now - s->last_press.time <= interval &&
@@ -3127,7 +3113,7 @@ send_mock_mouse_events(PyObject *self UNUSED, PyObject *args) {
             ok = false;
             break;
         }
-        const monotonic_t timestamp = t < 0 ? 0 : screen->mouse_events.clock_origin + t * 1000;
+        const monotonic_t timestamp = t < 0 ? 0 : screen->reported_input.clock_origin + t * 1000;
         osw.mouse_x = x;
         osw.mouse_y = y;
         if (strcmp(kind, "press") == 0 || strcmp(kind, "release") == 0) {
@@ -3237,7 +3223,7 @@ send_mock_scroll_event_to_window(PyObject *self UNUSED, PyObject *args) {
     PyObject *capsule;
     GLFWScrollEvent ev = {0};
     int offset_type, momentum_type = GLFW_NO_MOMENTUM_DATA, source = GLFW_SCROLL_SOURCE_UNKNOWN, phase = GLFW_SCROLL_PHASE_NONE, inverted = 0;
-    // The time of the event in microseconds since the wheel events mode was turned on
+    // The time of the event in microseconds since the screen was created
     long long timestamp_us = 0;
     if (!PyArg_ParseTuple(
             args,
@@ -3272,7 +3258,7 @@ send_mock_scroll_event_to_window(PyObject *self UNUSED, PyObject *args) {
     ev.direction_inverted = inverted;
     ev.unscaled.x = ev.x_offset;
     ev.unscaled.y = ev.y_offset;
-    ev.timestamp = w->render_data.screen->mouse_events.clock_origin + timestamp_us * 1000;
+    ev.timestamp = w->render_data.screen->reported_input.clock_origin + timestamp_us * 1000;
     scroll_event_in_window(&osw, w, &ev, w->render_data.screen->cell_size.width, w->render_data.screen->cell_size.height);
     global_state.callback_os_window = saved_callback_os_window;
     osw.tabs = NULL;

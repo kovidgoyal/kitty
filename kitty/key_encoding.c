@@ -22,6 +22,8 @@ typedef struct {
     bool cursor_key_mode, disambiguate, report_all_event_types, report_alternate_key, report_text, embed_text;
     const char *text;
     bool has_text;
+    // The serial and time to report, if requested
+    KeyEventReport *report;
 } KeyEvent;
 
 typedef struct {
@@ -30,6 +32,7 @@ typedef struct {
     char encoded_mods[4];
     const char *text;
     KeyAction action;
+    KeyEventReport *report;
 } EncodingData;
 
 static void
@@ -64,6 +67,7 @@ init_encoding_data(EncodingData *ans, const KeyEvent *ev) {
     ans->add_text = ev->embed_text && ev->text && ev->text[0];
     ans->text = ev->text;
     memcpy(ans->encoded_mods, ev->mods.encoded, sizeof(ans->encoded_mods));
+    ans->report = ev->report;
 }
 
 static int
@@ -71,33 +75,43 @@ serialize(const EncodingData *data, char *output, const char csi_trailer) {
     int pos = 0;
     bool second_field_not_empty = data->has_mods || data->add_actions;
     bool third_field_not_empty = data->add_text;
+    // The serial and time are the fourth and fifth fields, so the fields
+    // before them are present, even if empty
+    const bool add_report = data->report != NULL;
 #define P(fmt, ...) pos += snprintf(output + pos, KEY_BUFFER_SIZE - 2 <= pos ? 0 : KEY_BUFFER_SIZE - 2 - pos, fmt, __VA_ARGS__)
     P("\x1b%s", "[");
-    if (data->key != 1 || data->add_alternates || second_field_not_empty || third_field_not_empty) P("%u", data->key);
+    if (data->key != 1 || data->add_alternates || second_field_not_empty || third_field_not_empty || add_report) P("%u", data->key);
     if (data->add_alternates) {
         P("%s", ":");
         if (data->shifted_key) P("%u", data->shifted_key);
         if (data->alternate_key) P(":%u", data->alternate_key);
     }
-    if (second_field_not_empty || third_field_not_empty) {
+    if (second_field_not_empty || third_field_not_empty || add_report) {
         P("%s", ";");
         if (second_field_not_empty) P("%s", data->encoded_mods);
         if (data->add_actions) P(":%u", data->action + 1);
     }
+    bool third_field_written = false;
     if (third_field_not_empty) {
         const char *p = data->text;
         uint32_t codep;
         UTF8State state = UTF8_ACCEPT;
-        bool first = true;
         while (*p) {
             if (decode_utf8(&state, &codep, *p) == UTF8_ACCEPT) {
-                if (first) {
+                if (!third_field_written) {
                     P(";%u", codep);
-                    first = false;
+                    third_field_written = true;
                 } else P(":%u", codep);
             }
             p++;
         }
+    }
+    if (add_report && !third_field_written) P("%s", ";");
+    if (add_report) {
+        P(";%u;%llu:%llu", data->report->serial, data->report->time_us / 1000000u, data->report->time_us % 1000000u);
+        // not reported if it did not fit, which happens only for events with
+        // a lot of text
+        data->report->reported = pos <= KEY_BUFFER_SIZE - 2;
     }
 #undef P
     if (pos > KEY_BUFFER_SIZE - 2) pos = KEY_BUFFER_SIZE - 2;
@@ -442,7 +456,7 @@ startswith_ascii_control_char(const char *p) {
 }
 
 int
-encode_glfw_key_event(const GLFWkeyevent *e, const bool cursor_key_mode, const unsigned key_encoding_flags, char *output) {
+encode_glfw_key_event(const GLFWkeyevent *e, const bool cursor_key_mode, const unsigned key_encoding_flags, KeyEventReport *report, char *output) {
     KeyEvent ev = {
         .key = e->key,
         .shifted_key = e->shifted_key,
@@ -453,7 +467,9 @@ encode_glfw_key_event(const GLFWkeyevent *e, const bool cursor_key_mode, const u
         .report_all_event_types = key_encoding_flags & 2,
         .report_alternate_key = key_encoding_flags & 4,
         .report_text = key_encoding_flags & 8,
-        .embed_text = key_encoding_flags & 16};
+        .embed_text = key_encoding_flags & 16,
+        .report = key_encoding_flags & KEY_ENCODING_REPORT_SERIALS ? report : NULL};
+    if (report) report->reported = false;
     if (!ev.report_text && is_modifier_key(e->key)) return 0;
     ev.has_text = e->text && !startswith_ascii_control_char(e->text);
     if (!ev.key && !ev.has_text) return 0;

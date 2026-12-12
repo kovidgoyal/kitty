@@ -234,15 +234,25 @@ typedef struct SmoothScrollRender {
 #define smooth_scroll_render_region_strip_height(r) ((r)->height + ((r)->horizontal ? 0u : 2u))
 
 
-// The state of the detailed reporting of mouse events, mode 5523
-typedef struct DetailedMouseEventsState {
-    // The time the mode was turned on, which is the origin of the times of
+// The serials and times of the input events reported to the program, which
+// the detailed mouse events (mode 5523) and the keyboard protocol share, so
+// that a serial identifies a single event of either kind
+typedef struct ReportedInputEvents {
+    // The time the screen was created, which is the origin of the times of
     // the events, and the last reported time, in microseconds since the
     // origin, so that reported times never decrease
     monotonic_t clock_origin;
     unsigned long long last_reported_time;
-    // The serial of the last reported event
+    // The serial of the last reported event, serials start at a random value
+    // and increase by random amounts, so that they cannot be guessed by
+    // programs that do not read the input of the window
     uint32_t serial;
+    // The state of the generator of the random increments
+    uint64_t rng_state;
+} ReportedInputEvents;
+
+// The state of the detailed reporting of mouse events, mode 5523
+typedef struct DetailedMouseEventsState {
     // The GLFW buttons whose presses were reported and that have not been
     // released since, as a bit field
     uint32_t reported_buttons;
@@ -313,6 +323,7 @@ typedef struct {
         monotonic_t entered_at, exited_at;
     } alternate_screen;
     DetailedMouseEventsState mouse_events;
+    ReportedInputEvents reported_input;
     monotonic_t start_drag_overlay_at; // 0 = inactive
     uint8_t drag_overlay_quadrant;     // 1=left 2=right 3=top 4=bottom 0=none
 
@@ -484,6 +495,7 @@ void screen_restore_mode(Screen *, unsigned int);
 void screen_save_modes(Screen *);
 void screen_save_mode(Screen *, unsigned int);
 bool write_escape_code_to_child(Screen *self, unsigned char which, const char *data);
+bool screen_write_to_child(Screen *self, const char *data, size_t sz);
 void screen_visibility_changed(Screen *self, bool potentially_visible);
 void screen_cursor_position(Screen *, unsigned int, unsigned int);
 void screen_cursor_move(Screen *self, unsigned int count /*=1*/, int move_direction /*=-1*/, bool allow_move_to_previous_line);
@@ -625,6 +637,8 @@ void screen_pop_key_encoding_flags(Screen *self, uint32_t num);
 uint8_t screen_current_key_encoding_flags(Screen *self);
 void screen_modify_other_keys(Screen *self, unsigned, unsigned);
 void screen_report_key_encoding_flags(Screen *self);
+uint32_t screen_next_input_event_serial(Screen *self);
+unsigned long long screen_input_event_time(Screen *self, monotonic_t timestamp);
 int screen_detect_url(Screen *screen, unsigned int x, unsigned int y, bool mark);
 int screen_cursor_at_a_shell_prompt(const Screen *);
 bool screen_prompt_supports_click_events(const Screen *, bool *is_relative);

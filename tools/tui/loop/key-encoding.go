@@ -7,6 +7,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty"
@@ -107,6 +108,14 @@ type KeyEvent struct {
 	AlternateKey string
 	Text         string
 	Handled      bool
+	// Identifies the event, among both key and mouse events, zero if the
+	// terminal did not report it, see Loop.ReportKeySerials(). Opaque, only
+	// comparisons for equality are meaningful.
+	Serial uint32
+	// The time of the event, on the same clock as MouseEvent.Timestamp, only
+	// differences between the times of events are meaningful. Set only if
+	// Serial is not zero.
+	Timestamp time.Duration
 
 	// The CSI string this key event was decoded from. Empty if not decoded from CSI.
 	CSI string
@@ -126,6 +135,9 @@ func (self *KeyEvent) String() string {
 	}
 	if self.AlternateKey != "" {
 		ans += "AlternateKey: " + self.AlternateKey + " "
+	}
+	if self.Serial != 0 {
+		ans += fmt.Sprintf("serial:%d t:%s ", self.Serial, self.Timestamp)
 	}
 	return ans + "}"
 }
@@ -168,7 +180,8 @@ func KeyEventFromCSI(csi string) *KeyEvent {
 	if len(sections) > 1 {
 		second_section = get_sub_sections(sections[1], 1)
 	}
-	if len(sections) > 2 {
+	// The text is empty when the event has none, but the serial follows it
+	if len(sections) > 2 && sections[2] != "" {
 		third_section = get_sub_sections(sections[2], 0)
 	}
 	var ans = KeyEvent{Type: PRESS, CSI: orig_csi}
@@ -229,6 +242,19 @@ func KeyEventFromCSI(csi string) *KeyEvent {
 			runes[i] = rune(ch)
 		}
 		ans.Text = string(runes)
+	}
+	// The serial and the time, as seconds:microseconds
+	if len(sections) > 4 {
+		serial, err := strconv.ParseUint(sections[3], 10, 32)
+		t := strings.Split(sections[4], ":")
+		if err == nil && serial > 0 && serial <= math.MaxInt32 && len(t) > 1 {
+			secs, serr := strconv.ParseUint(t[0], 10, 32)
+			usecs, uerr := strconv.ParseUint(t[1], 10, 32)
+			if serr == nil && uerr == nil && usecs <= 999999 {
+				ans.Serial = uint32(serial)
+				ans.Timestamp = time.Duration(secs)*time.Second + time.Duration(usecs)*time.Microsecond
+			}
+		}
 	}
 	return &ans
 }

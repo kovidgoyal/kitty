@@ -47,6 +47,9 @@
 #include "vt-parser.h"
 #include "resize.h"
 #include "bidi.h"
+#include "cross-platform-random.h"
+
+static void init_reported_input_events(ReportedInputEvents *r);
 
 static const ScreenModes empty_modes = {0, .mDECAWM = true, .mDECTCEM = true, .mDECARM = true};
 
@@ -200,6 +203,7 @@ new_screen_object(PyTypeObject *type, PyObject *args, PyObject UNUSED *kwds) {
         init_tabstops(self->main_tabstops, self->columns);
         init_tabstops(self->alt_tabstops, self->columns);
         self->key_encoding_flags = self->main_key_encoding_flags;
+        init_reported_input_events(&self->reported_input);
         if (!init_overlay_line(self, self->columns, false)) {
             Py_CLEAR(self);
             return NULL;
@@ -4230,6 +4234,11 @@ write_to_child(Screen *self, const char *data, size_t sz) {
     return written;
 }
 
+bool
+screen_write_to_child(Screen *self, const char *data, size_t sz) {
+    return write_to_child(self, data, sz);
+}
+
 static void
 get_prefix_and_suffix_for_escape_code(unsigned char which, const char **prefix, const char **suffix) {
     *suffix = "\033\\";
@@ -4681,11 +4690,7 @@ set_mode_from_const(Screen *self, unsigned int mode, bool val) {
         MOUSE_MODE(MOUSE_URXVT_MODE, mouse_tracking_protocol, URXVT_PROTOCOL)
 
         case DETAILED_MOUSE_EVENTS:
-            // The times of the events are relative to when the mode was turned on
-            if (val && !self->modes.mDETAILED_MOUSE_EVENTS) {
-                zero_at_ptr(&self->mouse_events);
-                self->mouse_events.clock_origin = monotonic();
-            }
+            if (val && !self->modes.mDETAILED_MOUSE_EVENTS) zero_at_ptr(&self->mouse_events);
             self->modes.mDETAILED_MOUSE_EVENTS = val;
             detailed_mouse_events_changed(self);
             break;
@@ -4794,6 +4799,55 @@ screen_report_key_encoding_flags(Screen *self) {
     snprintf(buf, sizeof(buf), "?%uu", screen_current_key_encoding_flags(self));
     write_escape_code_to_child(self, ESC_CSI, buf);
 }
+
+// Serials and times of reported input events {{{
+
+// splitmix64, the increments of the serials need to be unpredictable only to
+// programs that do not read the input of the window, which see no serials, so
+// a generator seeded with secure random bytes is enough
+static uint64_t
+next_random(uint64_t *state) {
+    uint64_t z = (*state += 0x9e3779b97f4a7c15ull);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return z ^ (z >> 31);
+}
+
+static void
+init_reported_input_events(ReportedInputEvents *r) {
+    zero_at_ptr(r);
+    r->clock_origin = monotonic();
+    if (!secure_random_bytes(&r->rng_state, sizeof(r->rng_state))) { r->rng_state = (uint64_t)monotonic() ^ (uint64_t)(uintptr_t)r; }
+    // Serials are from 1 to INT32_MAX
+    r->serial = 1 + (uint32_t)(next_random(&r->rng_state) % INT32_MAX);
+}
+
+// The serial of the next reported event, serials increase by random amounts
+// of at most 65536, wrapping around from INT32_MAX to 1, so that they repeat
+// only after more than 32768 events
+uint32_t
+screen_next_input_event_serial(Screen *self) {
+    ReportedInputEvents *r = &self->reported_input;
+    const uint64_t next = (uint64_t)r->serial + 1u + (next_random(&r->rng_state) & 0xffffu);
+    r->serial = (uint32_t)(next > INT32_MAX ? next - INT32_MAX : next);
+    return r->serial;
+}
+
+// Returns the time of an event as reported to the program, in microseconds
+// since the screen was created, rounded down to a whole millisecond, so that
+// programs do not get precise timings of the user's input. Reported times never
+// decrease, as events can come from different sources, such as the system and
+// the synthesized momentum scrolling or key repeats, whose clocks need not agree.
+unsigned long long
+screen_input_event_time(Screen *self, monotonic_t timestamp) {
+    ReportedInputEvents *r = &self->reported_input;
+    const monotonic_t since_origin = timestamp - r->clock_origin;
+    unsigned long long ans = since_origin > 0 ? (unsigned long long)(since_origin / 1000000) * 1000u : 0;
+    if (ans < r->last_reported_time) ans = r->last_reported_time;
+    r->last_reported_time = ans;
+    return ans;
+}
+// }}}
 
 void
 screen_set_key_encoding_flags(Screen *self, uint32_t val, uint32_t how) {
@@ -5597,7 +5651,7 @@ screen_fake_move_cursor_to_position(Screen *self, index_type start_x, index_type
             for (unsigned i = 0; i < count; i++) write_to_child(self, output, num);
         } else {
             GLFWkeyevent ev = {.key = key, .action = GLFW_PRESS};
-            int num = encode_glfw_key_event(&ev, false, 0, output);
+            int num = encode_glfw_key_event(&ev, false, 0, NULL, output);
             if (num != SEND_TEXT_TO_CHILD) {
                 for (unsigned i = 0; i < count; i++) write_to_child(self, output, num);
             }

@@ -1259,7 +1259,8 @@ is_ascii_control_char(char x) {
         !_glfw.ignoreOSKeyboardProcessing && (!window->ns.textInputFilterCallback || window->ns.textInputFilterCallback(key, mods, keycode, flags) != 1);
     _glfw.ns.text[0] = 0;
     if (keycode == 0x33 /* backspace */ || keycode == 0x35 /* escape */ || (keycode == 0x04 /* h */ && mods == GLFW_MOD_CONTROL)) [self unmarkText];
-    GLFWkeyevent glfw_keyevent = {.key = key, .native_key = keycode, .native_key_id = keycode, .action = GLFW_PRESS, .mods = mods};
+    GLFWkeyevent glfw_keyevent = {
+        .key = key, .native_key = keycode, .native_key_id = keycode, .action = GLFW_PRESS, .mods = mods, .timestamp = event_timestamp_to_monotonic(event)};
     if (!_glfw.ns.unicodeData) {
         // Using the cocoa API for key handling is disabled, as there is no
         // reliable way to handle dead keys using it. Only use it if the
@@ -1389,7 +1390,8 @@ is_modifier_pressed(NSUInteger flags, NSUInteger target_mask, NSUInteger other_m
         default: return;
     }
 #undef action_for
-    GLFWkeyevent glfw_keyevent = {.key = key, .native_key = keycode, .native_key_id = keycode, .action = action, .mods = mods};
+    GLFWkeyevent glfw_keyevent = {
+        .key = key, .native_key = keycode, .native_key_id = keycode, .action = action, .mods = mods, .timestamp = event_timestamp_to_monotonic(event)};
     debug_input(
         "\x1b[33mflagsChanged:\x1b[m modifier: %s native_key: 0x%x (%s) glfw_key: 0x%x %s\n",
         mod_name,
@@ -1419,7 +1421,8 @@ is_modifier_pressed(NSUInteger flags, NSUInteger target_mask, NSUInteger other_m
     const uint32_t key = translateKey(keycode, true);
     const int mods = translateFlags(remap_cocoa_flags([event modifierFlags]));
 
-    GLFWkeyevent glfw_keyevent = {.key = key, .native_key = keycode, .native_key_id = keycode, .action = GLFW_RELEASE, .mods = mods};
+    GLFWkeyevent glfw_keyevent = {
+        .key = key, .native_key = keycode, .native_key_id = keycode, .action = GLFW_RELEASE, .mods = mods, .timestamp = event_timestamp_to_monotonic(event)};
     add_alternate_keys(&glfw_keyevent, event);
     debug_input("\x1b[32mRelease:\x1b[m native_key: 0x%x (%s) glfw_key: 0x%x %s\n", keycode, safe_name_for_keycode(keycode), key, format_mods(mods));
     _glfwInputKeyboard(window, &glfw_keyevent);

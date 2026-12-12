@@ -143,7 +143,9 @@ Spaces in the above definition are present for clarity and should be ignored.
 ``CSI`` is the bytes ``0x1b 0x5b``. All parameters are decimal numbers. Fields
 are separated by the semi-colon and sub-fields by the colon. Only the
 ``unicode-key-code`` field is mandatory, everything else is optional. The
-escape code is terminated by the ``u`` character (the byte ``0x75``).
+escape code is terminated by the ``u`` character (the byte ``0x75``). Two more
+fields, the serial and the time of the event, can follow the text, when
+requested, see :ref:`report_serials`.
 
 
 .. _key_codes:
@@ -308,6 +310,7 @@ The value ``3`` means all set bits are reset, unset bits are left unchanged.
    "0b100 (4)", ":ref:`report_alternates`"
    "0b1000 (8)", ":ref:`report_all_keys`"
    "0b10000 (16)", ":ref:`report_text`"
+   "0b100000 (32)", ":ref:`report_serials`"
 
 The program running in the terminal can query the terminal for the
 current values of the flags by sending::
@@ -435,6 +438,57 @@ generate text to be reported as ``CSI u`` escape codes with the text embedded
 in the escape code. See :ref:`text_as_codepoints` above for details on the
 mechanism. Note that this flag is an enhancement to :ref:`report_all_keys`
 and is undefined if used without it.
+
+.. _report_serials:
+
+Report serials and times
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. versionadded:: 1.0.0
+
+This progressive enhancement (``0b100000``) causes the terminal to report a
+serial identifying each key event and the time of the event, as two more
+fields, after the text::
+
+    CSI unicode-key-code:alternate-key-codes ; modifiers:event-type ; text-as-codepoints ; serial ; time u
+
+All the fields before them are then present, but can be empty. An empty
+modifiers field is the same as ``1``, that is, no modifiers and a press event,
+and an empty text field means the event has no text. For example::
+
+    CSI 97 ; 5 ; ; 4711 ; 3:250000 u       ctrl+a
+    CSI 1 ; ; ; 4712 ; 3:300000 A          the up arrow key
+    CSI 5 ; 2 ; ; 4713 ; 3:420000 ~        shift+page up
+    CSI 97 ; ; 97 ; 4714 ; 3:500000 u      a, with all keys reported with their text
+
+Like :ref:`report_alternates`, this is a pure enhancement to the form of the
+escape codes, only key events that are already reported as ``CSI`` escape codes
+due to the other enhancements in effect, or in legacy mode, have a serial and a
+time. Key events reported as text or as legacy bytes, such as :kbd:`Enter` as
+``0x0d`` or the arrow keys as ``ESC O A`` in cursor key mode, do not. Programs
+that need the serial of every key event, including the keys that produce text,
+should use this with :ref:`report_all_keys`, and :ref:`report_text` to also get
+the text.
+
+``serial``
+    An integer identifying the event, from ``1`` to ``2147483647``. Serials are
+    the same as the :ref:`serials of mouse events <mouse_event_serials>` and the
+    key and mouse events reported to a program share them, so that a serial
+    identifies a single key or mouse event. Programs must treat them as opaque
+    and only compare them for equality. They allow programs to refer to the
+    event a request to the terminal is in response to, for instance, to ask
+    the terminal to open a URL the user chose by pressing a key.
+
+``time``
+    The time of the event, as ``seconds:microseconds``, in the same way and on
+    the same clock as the time ``t`` of :ref:`mouse events
+    <detailed_mouse_events>`, so that the times of key and mouse events can be
+    compared. kitty reports the time of the key event from the operating system,
+    where available, rounded down to a whole millisecond. Key repeats the
+    terminal generates itself have the time they are generated.
+
+Programs can check whether the terminal supports this by setting the flag and
+then querying the :ref:`current flags <progressive_enhancement>`.
 
 .. _detection:
 

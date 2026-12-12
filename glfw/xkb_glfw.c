@@ -1022,13 +1022,13 @@ is_switch_layout_key(xkb_keysym_t xkb_sym) {
 }
 
 static void
-handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, XKBStateGroup *sg, xkb_keycode_t xkb_keycode, int action) {
+handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, XKBStateGroup *sg, xkb_keycode_t xkb_keycode, int action, monotonic_t timestamp) {
     if (!xkb->keymap) return;
     static char key_text[64] = {0};
     const xkb_keysym_t *syms, *clean_syms, *default_syms;
     xkb_keysym_t xkb_sym, shifted_xkb_sym = XKB_KEY_NoSymbol, alternate_xkb_sym = XKB_KEY_NoSymbol;
     xkb_keycode_t code_for_sym = xkb_keycode, ibus_keycode = xkb_keycode;
-    GLFWkeyevent glfw_ev = {.action = GLFW_PRESS, .native_key_id = xkb_keycode};
+    GLFWkeyevent glfw_ev = {.action = GLFW_PRESS, .native_key_id = xkb_keycode, .timestamp = timestamp};
 #ifdef _GLFW_WAYLAND
     code_for_sym += 8;
 #else
@@ -1137,6 +1137,7 @@ handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, XKBStateGroup *sg, xkb_
 void
 glfw_xkb_handle_x11_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, const XKeyEvent *event, int action) {
     if (!xkb->keymap) return;
+    const monotonic_t timestamp = event_time_ms_to_monotonic((uint32_t)event->time);
     // RedirectKey can change the effective modifiers of a single event without
     // changing the device state reported by XkbStateNotify.
     xkb_mod_mask_t mods = event->state & 0xff;
@@ -1148,7 +1149,7 @@ glfw_xkb_handle_x11_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, const XKey
     // temporary state when they genuinely differ.
     if (mods == (xkb_state_serialize_mods(xkb->states.state, XKB_STATE_MODS_EFFECTIVE) & 0xff) &&
         layout == xkb_state_serialize_layout(xkb->states.state, XKB_STATE_LAYOUT_EFFECTIVE)) {
-        handle_key_event(window, xkb, &xkb->states, event->keycode, action);
+        handle_key_event(window, xkb, &xkb->states, event->keycode, action, timestamp);
         return;
     }
     XKBStateGroup sg = xkb->states;
@@ -1158,18 +1159,18 @@ glfw_xkb_handle_x11_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, const XKey
         xkb_state_update_mask(sg.state, mods, 0, 0, 0, 0, layout);
         xkb_state_update_mask(sg.clean_state, 0, 0, 0, 0, 0, layout);
         update_modifiers(xkb, &sg);
-        handle_key_event(window, xkb, &sg, event->keycode, action);
+        handle_key_event(window, xkb, &sg, event->keycode, action, timestamp);
     } else {
         // Better to deliver the key with the device modifiers than to drop it
         _glfwInputError(GLFW_OUT_OF_MEMORY, "Failed to create XKB event state");
-        handle_key_event(window, xkb, &xkb->states, event->keycode, action);
+        handle_key_event(window, xkb, &xkb->states, event->keycode, action, timestamp);
     }
     xkb_state_unref(sg.clean_state);
     xkb_state_unref(sg.state);
 }
 #else
 void
-glfw_xkb_handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, xkb_keycode_t keycode, int action) {
-    handle_key_event(window, xkb, &xkb->states, keycode, action);
+glfw_xkb_handle_key_event(_GLFWwindow *window, _GLFWXKBData *xkb, xkb_keycode_t keycode, int action, monotonic_t timestamp) {
+    handle_key_event(window, xkb, &xkb->states, keycode, action, timestamp);
 }
 #endif
