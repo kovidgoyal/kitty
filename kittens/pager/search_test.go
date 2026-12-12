@@ -139,6 +139,40 @@ func TestSearchFailure(t *testing.T) {
 	}
 }
 
+func TestSmartCase(t *testing.T) {
+	// only the upper case letters of the text found make a search case
+	// sensitive, not those of the escapes of a regular expression
+	for _, tc := range []struct {
+		query string
+		regex bool
+		upper bool
+	}{
+		{"abc", false, false},
+		{"aBc", false, true},
+		{`a\S`, false, true},
+		{`a\S+\W\D\B`, true, false},
+		{`a\pL\p{Lu}\P{Greek}\x4A\x{4A}`, true, false},
+		{`(?P<Name>x)(?i)y`, true, false},
+		{`(?i:Foo)`, true, true},
+		{`\Qa.B\E`, true, true},
+		{`\Qa.b\EC`, true, true},
+		{`\Qa.b\E\S`, true, false},
+		{`[A-Z]`, true, true},
+		{`x\`, true, false},
+	} {
+		if got := has_upper_case_text(tc.query, tc.regex); got != tc.upper {
+			t.Fatalf("%#v (regex: %v) has upper case text: %v", tc.query, tc.regex, got)
+		}
+	}
+	re, err := compile_query(`\S+x`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !re.MatchString("aaX") {
+		t.Fatalf("%s is not case insensitive", re)
+	}
+}
+
 func TestSearchText(t *testing.T) {
 	// the text of a line is the text drawn in its cells: formatting is
 	// ignored, text drawn over after a carriage return or backspace is

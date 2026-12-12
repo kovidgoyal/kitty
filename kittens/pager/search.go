@@ -39,10 +39,61 @@ func compile_query(query string, regex bool) (*regexp.Regexp, error) {
 	if !regex {
 		pattern = regexp.QuoteMeta(query)
 	}
-	if !strings.ContainsFunc(query, unicode.IsUpper) {
+	if !has_upper_case_text(query, regex) {
 		pattern = "(?i)" + pattern
 	}
 	return regexp.Compile(pattern)
+}
+
+// Whether the query has an upper case letter in the text it finds, so
+// that, in a regular expression, the letters of escapes such as \S or
+// \p{Lu}, of hex codes and the names of groups do not count
+func has_upper_case_text(query string, regex bool) bool {
+	if !regex {
+		return strings.ContainsFunc(query, unicode.IsUpper)
+	}
+	r := []rune(query)
+	// skip the runes from i up to the first of the closing ones, inclusive
+	skip_to := func(i int, closing string) int {
+		for i < len(r) && !strings.ContainsRune(closing, r[i]) {
+			i++
+		}
+		return i
+	}
+	for i := 0; i < len(r); i++ {
+		switch {
+		case r[i] == '\\' && i+1 < len(r):
+			i++
+			switch r[i] {
+			case 'Q':
+				// the text up to \E is found as it is
+				end := strings.Index(string(r[i+1:]), `\E`)
+				literal := string(r[i+1:])
+				if end > -1 {
+					literal = literal[:end]
+				}
+				if strings.ContainsFunc(literal, unicode.IsUpper) {
+					return true
+				}
+				i += len([]rune(literal)) + 2
+			case 'p', 'P', 'x':
+				// \pL, \p{Greek}, \x4A, \x{4A}
+				if i+1 < len(r) && r[i+1] == '{' {
+					i = skip_to(i+1, "}")
+				} else if r[i] == 'x' {
+					i += 2
+				} else {
+					i++
+				}
+			}
+		case r[i] == '(' && i+1 < len(r) && r[i+1] == '?':
+			// flags, and the names of groups, such as (?i) or (?P<Name>
+			i = skip_to(i+2, ">):")
+		case unicode.IsUpper(r[i]):
+			return true
+		}
+	}
+	return false
 }
 
 // The non-empty matches of the regular expression in the text of a line
