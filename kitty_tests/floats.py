@@ -441,6 +441,21 @@ class TestFloats(BaseTest):
         q(windows)
         self.assertTrue(f.is_visible_in_layout)
 
+    def test_closing_float_restores_previous_focus(self):
+        tab, q, windows = self.make_float_tab()
+        main = windows.active_window
+        a = self.add_tab_float(tab, 10)
+        b = self.add_tab_float(tab, 11)
+        c = self.add_tab_float(tab, 12)
+        overlay = CountingWindow(13)
+        q.add_window(windows, overlay, overlay_for=c.id)
+        for closing, previous in ((overlay, c), (c, b), (b, a), (a, main)):
+            self.assertIs(windows.active_window, closing)
+            with patch.object(previous, 'focus_changed') as focused:
+                windows.remove_window(closing)
+                focused.assert_called_once_with(True)
+            self.assertIs(windows.active_window, previous)
+
     def test_closing_windows_closes_floats(self):
         q = make_layout(Tall)
         windows = make_windows(q, 2)
