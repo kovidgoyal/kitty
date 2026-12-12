@@ -945,7 +945,8 @@ class TestFileTransmission(BaseTest):
         os.link(src / 'file', src / 'hardlink')
         os.symlink('missing', src / 'symlink')
         # The receiver reports the file data and the two encoded link targets.
-        size = len(b'data') + len(b'fid:2') + len(b'path:missing')
+        # The hard link target is fid:<hex file id>, a single digit for so few files.
+        size = len(b'data') + len(b'fid:') + 1 + len(b'path:missing')
         with self.run_kitten(['--confirm-paths', str(src), str(dest) + '/']) as pty, pty:
             pty.wait_till(lambda: 'to continue or' in pty.screen_contents())
             self.assertIn(f'total size: {size} B', pty.screen_contents())

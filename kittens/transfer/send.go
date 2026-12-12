@@ -271,6 +271,17 @@ func files_for_send(opts *Options, args []string) (files []*File, err error) {
 			files = slices.Delete(files, idx, idx+1)
 		}
 	}
+	// The receiver reports file data and encoded link targets, but no bytes for directories.
+	for _, f := range files {
+		switch f.file_type {
+		case FileType_regular:
+			f.bytes_to_transmit = f.file_size
+		case FileType_link:
+			f.bytes_to_transmit = int64(len(f.hard_link_target))
+		case FileType_symlink:
+			f.bytes_to_transmit = int64(len(f.symbolic_link_target))
+		}
+	}
 	return files, nil
 }
 
@@ -383,16 +394,8 @@ func (self *SendManager) initialize() {
 	self.current_chunk_for_file_id = ""
 	self.prefix = fmt.Sprintf("\x1b]%d;id=%s;", kitty.FileTransferCode, self.request_id)
 	self.suffix = "\x1b\\"
+	self.progress_tracker.total_size_of_all_files = 0
 	for _, f := range self.files {
-		// The receiver reports file data and encoded link targets, but no bytes for directories.
-		switch f.file_type {
-		case FileType_regular:
-			f.bytes_to_transmit = f.file_size
-		case FileType_link:
-			f.bytes_to_transmit = int64(len(f.hard_link_target))
-		case FileType_symlink:
-			f.bytes_to_transmit = int64(len(f.symbolic_link_target))
-		}
 		self.progress_tracker.total_size_of_all_files += f.bytes_to_transmit
 	}
 	self.progress_tracker.total_bytes_to_transfer = self.progress_tracker.total_size_of_all_files

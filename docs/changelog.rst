@@ -297,6 +297,7 @@ Detailed list of changes
 
 - :doc:`transfer kitten </kittens/transfer>`: Fix the total size shown in the
   confirmation prompt and progress display when sending directories or links
+  (:pull:`11089`)
 
 - :doc:`transfer kitten </kittens/transfer>`: Fix a hang when sending only
   directories or when the receiver rejects all files before data transfer starts
