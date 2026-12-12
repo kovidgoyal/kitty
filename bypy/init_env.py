@@ -94,9 +94,15 @@ def build_frozen_tools(kitty_exe) -> None:
         raise SystemExit('Building of kitten launcher failed')
 
 
-def sanitize_source_folder(path: str) -> None:
+def sanitize_source_folder(path: str, kitty_dir: str) -> None:
     for q in walk(path):
-        if os.path.splitext(q)[1] not in ('.py', '.glsl', '.slang', '.pipeline', '.ttf', '.otf', '.json'):
+        ext = os.path.splitext(q)[1]
+        if ext == '.pyi':
+            # Editors need the stubs on disk, outside the frozen Python library.
+            dest = os.path.join(kitty_dir, os.path.relpath(q, os.path.dirname(path)))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            os.rename(q, dest)
+        elif ext not in ('.py', '.glsl', '.slang', '.pipeline', '.ttf', '.otf', '.json'):
             os.unlink(q)
 
 
