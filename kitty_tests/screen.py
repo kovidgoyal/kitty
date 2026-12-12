@@ -2165,6 +2165,8 @@ class TestScreen(BaseTest):
         with patch('kitty.window.log_error') as log_error:
             parse_bytes(s, b'\x1b]9;4;1;50\x1b\\')
             self.ae((w.progress.state, w.progress.percent), (ProgressState.set, 50))
+            parse_bytes(s, b'\x1b]9;4;4;\x1b\\')
+            self.ae((w.progress.state, w.progress.percent), (ProgressState.paused, 50))
             parse_bytes(s, b'\x1b]9;4;0;\x1b\\')
             self.ae((w.progress.state, w.progress.percent), (ProgressState.unset, 0))
             log_error.assert_not_called()
