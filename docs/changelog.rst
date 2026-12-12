@@ -534,6 +534,9 @@ Detailed list of changes
 - Fix ``~`` not being expanded in :ref:`include <include>` paths in the config
   files of kittens, such as :file:`ssh.conf`
 
+- Fix progress bars getting stuck when programs such as Cargo clear progress
+  with a trailing semicolon in the escape sequence (``OSC 9;4;0;``)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
