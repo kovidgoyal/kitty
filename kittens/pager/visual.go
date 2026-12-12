@@ -66,7 +66,6 @@ func (self *app) update_visual() error {
 		a, b = b, a
 	}
 	self.select_cells(a, b)
-	self.selected_by_clicks = false
 	return self.draw()
 }
 

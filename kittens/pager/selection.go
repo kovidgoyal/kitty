@@ -88,7 +88,6 @@ func (self *app) select_cells(a, b TextPos) {
 	self.selection.StartNewSelection(&start, sel_line{a.Line, a.Row, a.X}, 0, int(self.view.height)-1, cw, ch)
 	self.selection.Update(&end, sel_line{b.Line, b.Row, b.X})
 	self.selection.Finish()
-	self.selected_by_clicks = true
 }
 
 // Start selecting at the mouse, or select the word or line there, or move
@@ -106,7 +105,6 @@ func (self *app) mouse_selection(how string, ev *loop.MouseEvent) error {
 		cw, ch := self.cell_size()
 		line, ri := self.sel_line_at(y)
 		self.selection.StartNewSelection(self.in_line(ev, ri), line, 0, int(self.view.height)-1, cw, ch)
-		self.selected_by_clicks = false
 		return self.draw()
 	case "extend":
 		if self.selection.IsEmpty() {
@@ -116,7 +114,6 @@ func (self *app) mouse_selection(how string, ev *loop.MouseEvent) error {
 		// the end can be moved again by dragging
 		self.selection.Resume()
 		self.selection.Update(self.in_line(ev, ri), line)
-		self.selected_by_clicks = false
 		return self.draw()
 	case "word":
 		first, last, ok = self.view.WordAt(ev.Cell.X, y)
@@ -197,7 +194,6 @@ func (self *app) copy_selection(primary, report bool) error {
 // Remove the selection
 func (self *app) clear_selection() {
 	self.selection.Clear()
-	self.selected_by_clicks = false
 }
 
 // The hyperlink in the cell shown at x, y, if any

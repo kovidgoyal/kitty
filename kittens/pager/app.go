@@ -72,10 +72,9 @@ type app struct {
 	jump *pending_jump
 	// The last frame drawn
 	frame Frame
-	// The text selected, and whether it was selected by clicks, as a word or line
-	selection          tui.MouseSelection
-	selected_by_clicks bool
-	mouse              config.MouseShortcutTracker
+	// The text selected
+	selection tui.MouseSelection
+	mouse     config.MouseShortcutTracker
 	// The command to open hyperlinks with, empty for kitty or the program of the system
 	open_link_with string
 	// The labels of the hyperlinks shown, while choosing one to open, if any
