@@ -252,6 +252,10 @@ func TestStartLine(t *testing.T) {
 	if len(a.frame.Rows) != 0 || a.start_line != 49 {
 		t.Fatalf("rows shown before the line: %#v", a.frame.Rows)
 	}
+	// the status line is shown, with how far the input got
+	if st := a.frame.Status; st != "going to line 50, 51 lines read" {
+		t.Fatalf("the status while waiting for the line is: %#v", st)
+	}
 	a.src.Feed([]byte(data[len(a.src.DataAt(a.view.generation, 0, 1<<20)):]))
 	draw()
 	if a.start_line != -1 || a.frame.Info[0].Line != 49 {

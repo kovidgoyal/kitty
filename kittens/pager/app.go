@@ -524,13 +524,14 @@ func (self *app) draw() (err error) {
 	if err = self.apply_start_line(); err != nil {
 		return err
 	}
-	frame, err := self.view.Render()
-	if err != nil {
-		return err
-	}
+	var frame Frame
 	if self.start_line > -1 {
-		// not the start of the input, before the line to show first
-		frame.Rows, frame.Info, frame.AtEnd, frame.Status = nil, nil, false, ""
+		// the rows are not shown until the input has the line to show
+		// first, rather than the start of the input, but the status line is,
+		// telling how far the input got
+		frame.Status = fmt.Sprintf("going to line %d, %d lines read", self.start_line+1, self.view.NumLines())
+	} else if frame, err = self.view.Render(); err != nil {
+		return err
 	}
 	self.frame = frame
 	self.term.start_update()
