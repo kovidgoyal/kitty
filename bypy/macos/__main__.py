@@ -414,7 +414,7 @@ class Freeze(object):
         self.check_gpu_drivers(pdir)
         shutil.copy(join(os.path.dirname(self_dir), 'site.py'), join(self.python_stdlib, 'site.py'))
         for x in bases:
-            iv['sanitize_source_folder'](join(self.python_stdlib, x))
+            iv['sanitize_source_folder'](join(self.python_stdlib, x), kitty_dir)
         self.compile_py_modules()
         freeze_python(self.python_stdlib, pdir, self.obj_dir, ext_map, develop_mode_env_var='KITTY_DEVELOP_FROM', remove_pyc_files=True)
         shutil.rmtree(self.python_stdlib)

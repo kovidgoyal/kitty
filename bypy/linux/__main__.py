@@ -195,7 +195,7 @@ def copy_python(env) -> None:
     ext_map = extract_extension_modules(env.py_dir, pdir)
     shutil.copy(os.path.join(os.path.dirname(self_dir), 'site.py'), os.path.join(env.py_dir, 'site.py'))
     for x in bases:
-        iv['sanitize_source_folder'](os.path.join(env.py_dir, x))
+        iv['sanitize_source_folder'](os.path.join(env.py_dir, x), kitty_dir)
     py_compile(env.py_dir)
     freeze_python(env.py_dir, pdir, env.obj_dir, ext_map, develop_mode_env_var='KITTY_DEVELOP_FROM', remove_pyc_files=True)
     shutil.rmtree(env.py_dir)
