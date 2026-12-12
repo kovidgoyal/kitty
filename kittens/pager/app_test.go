@@ -492,6 +492,32 @@ func TestAppSearch(t *testing.T) {
 		wait_for_jump()
 		check(tc.expected, "[needle: match ")
 	}
+	// n and N continue from the match gone to while it is shown, otherwise
+	// from the top of the rows shown going forward, or their bottom going
+	// backward, as less and vim do
+	for _, tc := range []struct {
+		scroll_to int
+		which     string
+		expected  int
+	}{
+		{8, "next", 30},
+		{35, "next", 10},
+		{0, "previous", 30},
+		{12, "previous", 10},
+		// the match in the last row shown is found going backward
+		{26, "previous", 30},
+		// and the match gone to, shown below the top, is gone on from
+		{28, "next", 10},
+	} {
+		if err := a.view.ScrollToLine(tc.scroll_to); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.dispatch_action("next_match", tc.which); err != nil {
+			t.Fatal(err)
+		}
+		wait_for_jump()
+		check(tc.expected, "[needle: match ")
+	}
 	if err := a.view.ScrollToLine(25); err != nil {
 		t.Fatal(err)
 	}

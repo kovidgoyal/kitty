@@ -130,7 +130,8 @@ func (self *app) clear_search() {
 	self.jump = nil
 }
 
-// Search for the query, from the first line shown, and go to the first match
+// Search for the query, and go to the first match after the top of the rows
+// shown, or before their bottom if not forward
 func (self *app) start_search(query string, forward bool) error {
 	s, err := NewSearch(self.src, query, self.regex)
 	if err != nil {
@@ -143,24 +144,31 @@ func (self *app) start_search(query string, forward bool) error {
 	c := self.conf
 	self.view.SetSearch(s, colors_style(c.Search_fg, c.Search_bg), colors_style(c.Current_match_fg, c.Current_match_bg))
 	go s.run(self.input_done.Load, func() { self.lp.WakeupMainThread() })
-	// a match at the start of the first line shown is after this
-	self.jump = &pending_jump{from: Match{Line: self.view.line, Start: -1}, forward: forward}
+	return self.jump_from_view(forward)
+}
+
+// Go to the first match after the top of the rows shown, or before their
+// bottom if not forward, or after or before the match that was gone to, if
+// it is still shown, see View.SearchFrom()
+func (self *app) jump_from_view(forward bool) error {
+	from, err := self.view.SearchFrom(forward)
+	if err != nil {
+		return err
+	}
+	self.jump = &pending_jump{from: from, forward: forward}
 	return self.do_jump()
 }
 
-// Go to the next match of the search, in its direction, or the other one if reverse is set
+// Go to the next match of the search, in its direction, or the other one if
+// reverse is set, from the match that was gone to if it is still shown,
+// otherwise from the rows shown, see View.SearchFrom()
 func (self *app) next_match(reverse bool) error {
 	s := self.search.Load()
 	if s == nil {
 		self.message = "No previous search"
 		return nil
 	}
-	from := Match{Line: self.view.line, Start: -1}
-	if self.view.has_current {
-		from = self.view.current
-	}
-	self.jump = &pending_jump{from: from, forward: self.search_forward != reverse}
-	return self.do_jump()
+	return self.jump_from_view(self.search_forward != reverse)
 }
 
 // Go to the match the jump waits for, if the search has found it

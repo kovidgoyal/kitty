@@ -199,6 +199,53 @@ func (self *View) ShowMatch(m Match) error {
 	return self.clamp()
 }
 
+// Whether the match that was gone to is still shown, in the rows top up to
+// but not including bottom of the window, see ShowMatch()
+func (self *View) current_shown(w *window, top, bottom int) bool {
+	first_line, _ := w.line_of_row(top)
+	last_line, _ := w.line_of_row(bottom - 1)
+	line := self.current.Line
+	if !self.has_current || line < first_line || line > last_line {
+		return false
+	}
+	p := self.current_at
+	switch {
+	case p.wrap != self.wrap || self.wrap && p.columns != self.columns:
+		// where it was shown is not known in this layout, so the line being shown will do
+		return true
+	case self.wrap:
+		row := w.line_start(line) + p.row
+		return top <= row && row < bottom
+	default:
+		return self.x <= p.column && p.column < self.x+int(self.columns)
+	}
+}
+
+// Where to look for the next match from, as less and vim do: the match that
+// was gone to, if it is still shown, otherwise the top of the rows shown,
+// going forward, or their bottom, going backward, so that what is found
+// after scrolling is near what is shown. A match with Start -1 is before the
+// matches in its line, see Search.next().
+func (self *View) SearchFrom(forward bool) (Match, error) {
+	w, top, err := self.parse_shown()
+	if err != nil {
+		return Match{}, err
+	}
+	bottom := min(top+int(self.height), w.num_rows())
+	if bottom <= top {
+		return Match{Line: self.line, Start: -1}, nil
+	}
+	if self.current_shown(w, top, bottom) {
+		return self.current, nil
+	}
+	if forward {
+		line, _ := w.line_of_row(top)
+		return Match{Line: line, Start: -1}, nil
+	}
+	line, _ := w.line_of_row(bottom - 1)
+	return Match{Line: line + 1, Start: -1}, nil
+}
+
 // Scroll to show the line, counting from 0, at the top, or the last line if
 // there are fewer
 func (self *View) ScrollToLine(line int) error {
