@@ -240,7 +240,7 @@ Detailed list of changes
 
 - Fix a crash when pressing a key immediately after clicking a hyperlink that
   opens an overlay window (:iss:`10953`) and rare crashes when mappings,
-  watchers or bell handlers create or resize windows
+  watchers, bell handlers or custom tab bars create or resize windows
 
 - Fix a crash when a soft reset of the terminal causes a watcher to shrink the
   window, leaving the cursor below the bottom of the screen (:iss:`11083`)

@@ -2809,6 +2809,7 @@ dnd_test_cleanup_fake_window(PyObject *self UNUSED, PyObject *args) {
             free(osw->tabs);
             osw->tabs = NULL;
             remove_i_from_array(global_state.os_windows, i, global_state.num_os_windows);
+            global_state.os_windows_generation++;
             break;
         }
     }

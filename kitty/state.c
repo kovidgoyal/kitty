@@ -76,6 +76,7 @@ GlobalState global_state = {{0}};
     if (global_state.callback_os_window) cb_window_id = global_state.callback_os_window->id;
 
 #define END_WITH_OS_WINDOW_REFS                                                               \
+    global_state.os_windows_generation++;                                                     \
     if (cb_window_id || focused_window_id) {                                                  \
         global_state.callback_os_window = NULL;                                               \
         for (size_t wn = 0; wn < global_state.num_os_windows; wn++) {                         \

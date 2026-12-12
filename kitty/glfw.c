@@ -430,7 +430,10 @@ cocoa_out_of_sequence_render(OSWindow *window) {
         // The window must be drawn now, as the OS expects its contents to be
         // updated synchronously, for example, during a live resize, otherwise
         // it is blanked below. Ignore both render frames and render_interval.
+        const OSWindowRef ref = os_window_ref(window);
         rendered = render_os_window(window, monotonic(), true, true);
+        // Rendering calls into Python, which can add or remove OS Windows
+        if (!(window = os_window_deref(ref))) return;
     }
     if (!rendered) {
         debug_rendering("Cocoa out of sequence render did not happen\n");

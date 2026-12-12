@@ -798,6 +798,8 @@ typedef struct GlobalState {
     } background_images;
     OSWindow *os_windows;
     size_t num_os_windows, capacity;
+    // Incremented whenever OS Windows are added to or removed from os_windows, which can move all of them, see OSWindowRef
+    uint64_t os_windows_generation;
     OSWindow *callback_os_window;
     bool is_wayland, is_apple;
     bool has_render_frames;
@@ -936,6 +938,28 @@ void set_os_window_title(OSWindow *w, const char *title);
 OSWindow *os_window_for_kitty_window(id_type);
 OSWindow *os_window_for_id(id_type);
 OSWindow *add_os_window(void);
+
+// A reference to an OS Window that remains valid across calls into Python, which can add or remove OS Windows, moving the
+// others in global_state.os_windows
+typedef struct OSWindowRef {
+    OSWindow *os_window;
+    id_type id;
+    uint64_t generation;
+} OSWindowRef;
+
+static inline OSWindowRef
+os_window_ref(OSWindow *w) {
+    return (OSWindowRef){.os_window = w, .id = w->id, .generation = global_state.os_windows_generation};
+}
+
+// The OS Window referred to, looked up again only if OS Windows were added or removed since the reference was made. NULL
+// if it was removed.
+static inline OSWindow *
+os_window_deref(OSWindowRef r) {
+    if (LIKELY(r.generation == global_state.os_windows_generation)) return r.os_window;
+    return os_window_for_id(r.id);
+}
+
 OSWindow *current_os_window(void);
 void os_window_regions(const OSWindow *, Region *main, Region *tab_bar);
 bool drag_scroll(Window *, OSWindow *);
