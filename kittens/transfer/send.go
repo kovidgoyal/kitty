@@ -1050,6 +1050,9 @@ func (self *SendHandler) start_transfer() (err error) {
 			return
 		}
 		self.draw_progress()
+	} else if self.manager.all_acknowledged {
+		// Directories and files rejected by the receiver need no data.
+		self.transfer_finished()
 	}
 	return
 }
@@ -1081,17 +1084,7 @@ func (self *SendHandler) on_text(text string, from_key_event, in_bracketed_paste
 	if self.check_paths_printed && !self.transmit_started {
 		switch strings.ToLower(text) {
 		case "y":
-			err := self.start_transfer()
-			if err != nil {
-				return err
-			}
-			if self.manager.all_acknowledged {
-				if err = self.refresh_progress(0); err != nil {
-					return err
-				}
-				self.transfer_finished()
-			}
-			return nil
+			return self.start_transfer()
 		case "n":
 			self.failed_files = nil
 			self.abort_transfer()

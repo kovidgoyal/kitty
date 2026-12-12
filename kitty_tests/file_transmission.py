@@ -909,6 +909,42 @@ class TestFileTransmission(BaseTest):
         self.setup_dirs()
         self.mirror_test(self.kitty_home, self.kitten_home)
 
+    def test_transfer_send_directories_only(self):
+        for confirm_paths in (False, True):
+            with self.subTest(confirm_paths=confirm_paths):
+                self.clean_tdir()
+                src = Path(self.tdir) / 'source'
+                dest = Path(self.tdir) / 'dest'
+                (src / 'empty').mkdir(parents=True)
+                src.chmod(0o751)
+                os.utime(src, (1234, 1234))
+                dest.mkdir()
+                args = ['--confirm-paths'] if confirm_paths else []
+                with self.run_kitten([*args, str(src), str(dest) + '/']) as pty, pty:
+                    if confirm_paths:
+                        pty.wait_till(lambda: 'to continue or' in pty.screen_contents())
+                        self.assertTrue(pty.fc.active_receives)
+                        pty.write_to_child('y')
+                    pty.wait_till_child_exits(require_exit_code=0)
+                    self.assertFalse(pty.fc.active_receives)
+                    self.assertNotIn('File data transfer has not yet started', pty.screen_contents())
+                received = dest / src.name
+                self.assertTrue((received / 'empty').is_dir())
+                st = received.stat()
+                self.ae(stat.S_IMODE(st.st_mode), 0o751)
+                self.ae(st.st_mtime_ns, src.stat().st_mtime_ns)
+
+    def test_transfer_send_file_to_directory(self):
+        src = Path(self.tdir) / 'source'
+        dest = Path(self.tdir) / 'dest'
+        src.write_bytes(b'data')
+        dest.mkdir()
+        with self.run_kitten([str(src), str(dest)]) as pty, pty:
+            pty.wait_till_child_exits(require_exit_code=1)
+            self.assertFalse(pty.fc.active_receives)
+            self.assertIn('EISDIR', pty.screen_contents())
+        self.ae(os.listdir(dest), [])
+
     def test_transfer_send(self):
         self.basic_transfer_tests()
         src = os.path.join(self.tdir, 'src')

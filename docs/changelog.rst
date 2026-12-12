@@ -295,6 +295,9 @@ Detailed list of changes
 - :doc:`launch <launch>`: Fix the :code:`app-id` and :code:`name` settings in
   :option:`launch --os-panel` being ignored for desktop panels (:iss:`10959`)
 
+- :doc:`transfer kitten </kittens/transfer>`: Fix a hang when sending only
+  directories or when the receiver rejects all files before data transfer starts
+
 - :doc:`transfer kitten </kittens/transfer>`: Fix receiving directory trees
   containing read-only directories, preserve directory modification times
   (:pull:`10958`) and don't lose the existing destination when creating a link
