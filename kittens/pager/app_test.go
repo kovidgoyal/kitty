@@ -499,24 +499,30 @@ func TestAppSearch(t *testing.T) {
 		scroll_to int
 		which     string
 		expected  int
+		wrapped   string
 	}{
-		{8, "next", 30},
-		{35, "next", 10},
-		{0, "previous", 30},
-		{12, "previous", 10},
+		{8, "next", 30, ""},
+		{35, "next", 10, "wrapped to the top"},
+		{0, "previous", 30, "wrapped to the bottom"},
+		{12, "previous", 10, ""},
 		// the match in the last row shown is found going backward
-		{26, "previous", 30},
+		{26, "previous", 30, ""},
 		// and the match gone to, shown below the top, is gone on from
-		{28, "next", 10},
+		{28, "next", 10, "wrapped to the top"},
 	} {
 		if err := a.view.ScrollToLine(tc.scroll_to); err != nil {
 			t.Fatal(err)
 		}
+		// as a key press does
+		a.message = ""
 		if err := a.dispatch_action("next_match", tc.which); err != nil {
 			t.Fatal(err)
 		}
 		wait_for_jump()
 		check(tc.expected, "[needle: match ")
+		if st := a.status_line(""); strings.Contains(st, "wrapped") != (tc.wrapped != "") || !strings.Contains(st, tc.wrapped) {
+			t.Fatalf("the status line %#v does not tell it wrapped: %#v", st, tc.wrapped)
+		}
 	}
 	if err := a.view.ScrollToLine(25); err != nil {
 		t.Fatal(err)

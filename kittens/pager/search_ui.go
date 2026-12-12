@@ -190,6 +190,12 @@ func (self *app) do_jump() error {
 		return nil
 	}
 	self.jump = nil
+	// tell that the search went on from the other end, as less and vim do
+	if c := compare_matches(m, j.from); j.forward && c <= 0 {
+		self.message = "wrapped to the top"
+	} else if !j.forward && c >= 0 {
+		self.message = "wrapped to the bottom"
+	}
 	return self.view.ShowMatch(m)
 }
 
