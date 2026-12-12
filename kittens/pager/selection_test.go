@@ -126,6 +126,48 @@ func TestSelectionWithMouse(t *testing.T) {
 	check("eta gamma\nsecond\nthird lin", " xxxxxxxxx", "", "xxx")
 }
 
+func TestHyperlinkHintsMove(t *testing.T) {
+	link := func(url, text string) string { return "\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\" }
+	a := selection_app(t, link("file:///a", "a")+"\n  "+link("file:///b", "b")+"\nxxxxxxxxx"+link("file:///c", "c")+"\nlast\n", 10, 3)
+	a.open_link_with = "true"
+	if err := a.dispatch_action("hyperlink_hints", ""); err != nil {
+		t.Fatal(err)
+	}
+	// a label of two chars, as when there are many links, for the link in
+	// the last column, is drawn in the window
+	a.hints.hints[2].label = "dd"
+	if err := a.draw(); err != nil {
+		t.Fatal(err)
+	}
+	rows := func() []string {
+		ans := []string{}
+		for _, r := range a.term.(*sim_terminal).rows[:3] {
+			ans = append(ans, string(r))
+		}
+		return ans
+	}
+	if diff := cmp.Diff([]string{"a         ", "  s       ", "xxxxxxxxdd"}, rows()); diff != "" {
+		t.Fatal(diff)
+	}
+	// the labels move with the links as the view scrolls, and the link that
+	// is not shown any more is not labelled, nor can be chosen
+	if err := a.view.ScrollBy(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.draw(); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"  s       ", "xxxxxxxxdd", "last      "}, rows()); diff != "" {
+		t.Fatal(diff)
+	}
+	if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if a.hints != nil || a.message != "No hyperlink has that label" {
+		t.Fatalf("hints: %v message: %#v", a.hints, a.message)
+	}
+}
+
 func TestSelectionOfLongLines(t *testing.T) {
 	long := strings.Repeat("ab", 30000)
 	a := selection_app(t, "first\n"+long+"\nlast\n", 20, 5)
