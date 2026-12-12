@@ -297,6 +297,7 @@ Detailed list of changes
 
 - :doc:`transfer kitten </kittens/transfer>`: Fix a hang when sending only
   directories or when the receiver rejects all files before data transfer starts
+  (:pull:`11088`)
 
 - :doc:`transfer kitten </kittens/transfer>`: Fix receiving directory trees
   containing read-only directories, preserve directory modification times

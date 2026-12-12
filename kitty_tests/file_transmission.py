@@ -928,6 +928,7 @@ class TestFileTransmission(BaseTest):
                     pty.wait_till_child_exits(require_exit_code=0)
                     self.assertFalse(pty.fc.active_receives)
                     self.assertNotIn('File data transfer has not yet started', pty.screen_contents())
+                    self.assertIn('No file data was transferred', pty.screen_contents())
                 received = dest / src.name
                 self.assertTrue((received / 'empty').is_dir())
                 st = received.stat()
@@ -943,6 +944,7 @@ class TestFileTransmission(BaseTest):
             pty.wait_till_child_exits(require_exit_code=1)
             self.assertFalse(pty.fc.active_receives)
             self.assertIn('EISDIR', pty.screen_contents())
+            self.assertIn('No file data was transferred', pty.screen_contents())
         self.ae(os.listdir(dest), [])
 
     def test_transfer_send(self):

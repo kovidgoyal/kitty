@@ -527,7 +527,7 @@ func (self *SendHandler) draw_progress() {
 		if df.err_msg != "" {
 			sc = self.ctx.Err(`✘`)
 		}
-		if df.file_type == FileType_regular {
+		if df.file_type == FileType_regular && !df.transmit_started_at.IsZero() {
 			self.draw_progress_for_current_file(df, sc, true)
 		} else {
 			self.lp.QueueWriteString(sc + ` ` + df.display_name + ` ` + self.ctx.Dim(self.ctx.Italic(df.file_type.String())))
@@ -570,6 +570,8 @@ func (self *SendHandler) draw_progress() {
 			secs_so_far: now.Sub(p.started_at).Seconds(), is_complete: is_complete,
 			bytes_per_sec: safe_divide(p.transfered_stats_amt, p.transfered_stats_interval.Abs().Seconds()),
 		})
+	} else if is_complete {
+		self.lp.QueueWriteString(`No file data was transferred`)
 	} else {
 		self.lp.QueueWriteString(`File data transfer has not yet started`)
 	}
@@ -1043,17 +1045,22 @@ func (self *SendHandler) start_transfer() (err error) {
 	if self.manager.active_file() == nil {
 		self.manager.activate_next_ready_file()
 	}
-	if self.manager.active_file() != nil {
-		self.transmit_started = true
-		self.manager.progress_tracker.start_transfer()
-		if err = self.transmit_next_chunk(); err != nil {
-			return
-		}
-		self.draw_progress()
-	} else if self.manager.all_acknowledged {
-		// Directories and files rejected by the receiver need no data.
-		self.transfer_finished()
+	// Directories and files rejected by the receiver need no data
+	no_data_needed := self.manager.active_file() == nil && self.manager.all_acknowledged
+	if self.manager.active_file() == nil && !no_data_needed {
+		return
 	}
+	self.transmit_started = true
+	self.manager.progress_tracker.start_transfer()
+	if no_data_needed {
+		// progress is drawn once the finish command has been written
+		self.transfer_finished()
+		return
+	}
+	if err = self.transmit_next_chunk(); err != nil {
+		return
+	}
+	self.draw_progress()
 	return
 }
 
