@@ -570,7 +570,7 @@ func (self *receive_progress_tracker) file_written(af *remote_file, amt int64, i
 	now := time.Now()
 	self.transfers = append(self.transfers, Transfer{amt: amt, at: now})
 	for len(self.transfers) > 2 && self.transfers[0].is_too_old(now) {
-		utils.ShiftLeft(self.transfers, 1)
+		self.transfers = utils.ShiftLeft(self.transfers, 1)
 	}
 	self.transfered_stats_interval = now.Sub(self.transfers[0].at)
 	self.transfered_stats_amt = 0
@@ -1308,7 +1308,7 @@ func (self *handler) draw_progress_for_current_file(af *remote_file, spinner_cha
 		spinner_char: spinner_char, is_complete: is_complete,
 		bytes_so_far: af.written_bytes, total_bytes: af.expected_size,
 		secs_so_far:   secs.Sub(af.transmit_started_at).Seconds(),
-		bytes_per_sec: safe_divide(p.transfered_stats_amt, p.transfered_stats_interval),
+		bytes_per_sec: safe_divide(p.transfered_stats_amt, p.transfered_stats_interval.Abs().Seconds()),
 	})
 }
 
@@ -1334,7 +1334,7 @@ func (self *handler) draw_files() {
 	p := &self.manager.progress_tracker
 	ss, _ := self.lp.ScreenSize()
 	if is_complete {
-		tui.RepeatChar(`─`, int(ss.WidthCells))
+		self.lp.QueueWriteString(tui.RepeatChar(`─`, int(ss.WidthCells)))
 	} else {
 		af := p.active_file
 		if af != nil {
