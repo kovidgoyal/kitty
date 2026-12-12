@@ -123,6 +123,7 @@ type State struct {
 	show_preview                        bool
 	respect_ignores                     bool
 	sort_by_last_modified               bool
+	max_depth                           uint64
 	global_ignores                      ignorefiles.IgnoreFile
 	keyboard_shortcuts                  []*config.KeyAction
 	display_title                       bool
@@ -145,6 +146,7 @@ func (s State) ShowHidden() bool                      { return s.show_hidden }
 func (s State) ShowPreview() bool                     { return s.show_preview }
 func (s State) RespectIgnores() bool                  { return s.respect_ignores }
 func (s State) SortByLastModified() bool              { return s.sort_by_last_modified }
+func (s State) MaxDepth() uint64                      { return s.max_depth }
 func (s State) GlobalIgnores() ignorefiles.IgnoreFile { return s.global_ignores }
 func (s State) BaseDir() string                       { return utils.IfElse(s.base_dir == "", default_cwd, s.base_dir) }
 func (s State) Filter() Filter                        { return s.filter_map[s.current_filter] }
@@ -805,6 +807,7 @@ func (h *Handler) set_state_from_config(conf *Config, opts *Options) (err error)
 	h.state.respect_ignores = true
 	h.state.show_hidden = false
 	h.state.show_preview = true
+	h.state.max_depth = conf.Max_depth
 
 	switch conf.Show_hidden {
 	case Show_hidden_true, Show_hidden_y, Show_hidden_yes:

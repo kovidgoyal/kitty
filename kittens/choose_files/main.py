@@ -45,6 +45,17 @@ used value. This setting can be toggled within the program.""",
 )
 
 opt(
+    'max_depth',
+    '0',
+    option_type='positive_int',
+    long_text="""
+Limit how many levels of the directory tree to scan. Set to :code:`1` to list
+only the contents of the current directory, :code:`2` to also scan its immediate
+subdirectories, and so on. The default of :code:`0` scans without a depth limit.
+The limit is relative to the directory you are browsing.""",
+)
+
+opt(
     'respect_ignores',
     'last',
     choices=('last', 'yes', 'y', 'true', 'no', 'n', 'false'),
