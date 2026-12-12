@@ -28,6 +28,16 @@ type text_char struct {
 // Blank cells between chars are spaces, the blank cells at the end of a row
 // are not in the text, so that the text does not depend on the number of
 // columns lines are wrapped at.
+//
+// The one exception is text that moves the cursor sideways, by escape codes
+// such as CUF or by tabs, past the end of a row, as the cursor stops at the
+// last column, which depends on the number of columns. Then the number of
+// blank cells, and so of spaces, differs, and the offsets of the matches a
+// search finds, laid out at search_columns, are a little off in the view,
+// which is laid out at its width. Such text is rare, and only where the
+// matches are highlighted is off, so it is not worth laying out the lines
+// at the width of the view to search them, which would mean searching again
+// each time it changes.
 type line_text struct {
 	text  []byte
 	chars []text_char
