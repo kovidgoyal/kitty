@@ -44,12 +44,24 @@ func (self *app) selection_bounds(line, row, max_x int) (start, end int) {
 	return self.selection.LineBounds(sel_line{line, row, max_x})
 }
 
-// Whether the selection is copied to the clipboard rather than the primary selection, as kitty does
+// Whether copy_on_select in kitty.conf is set to copy text that is selected to the clipboard
+func is_copy_on_select_to_clipboard(val string) bool {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	// the boolean values are for backwards compatibility, as in kitty
+	case "clipboard", "y", "yes", "true":
+		return true
+	}
+	return false
+}
+
+// Whether text that is selected is also copied to the clipboard, as kitty
+// does, see is_copy_on_select_to_clipboard(). The private buffers of kitty,
+// that copy_on_select can be set to, cannot be copied to by a kitten.
 var copy_on_select_to_clipboard = sync.OnceValue(func() (ans bool) {
 	// a config that cannot be read has the defaults
 	if err := config.ReadKittyConfig(func(key, val string) error {
 		if key == "copy_on_select" {
-			ans = strings.ToLower(strings.TrimSpace(val)) == "clipboard"
+			ans = is_copy_on_select_to_clipboard(val)
 		}
 		return nil
 	}); err != nil {
@@ -124,7 +136,7 @@ func (self *app) mouse_selection(how string, ev *loop.MouseEvent) error {
 	}
 	if ok {
 		self.select_cells(first, last)
-		return self.copy_selection(!copy_on_select_to_clipboard(), false)
+		return self.copy_on_select()
 	}
 	return nil
 }
@@ -173,17 +185,24 @@ func (self *app) selection_text() string {
 	return self.view.SelectedText(TextPos{a.line, a.row, 0}, TextPos{b.line, b.row, 0}, self.selection_bounds)
 }
 
-// Copy the selection to the clipboard, or the primary selection
-func (self *app) copy_selection(primary, report bool) error {
+// Copy the text that was just selected with the mouse, as kitty does: to
+// the primary selection, and also to the clipboard if copy_on_select in
+// kitty.conf is set to, see copy_on_select_to_clipboard
+func (self *app) copy_on_select() error {
+	if text := self.selection_text(); text != "" {
+		self.lp.CopyTextToPrimarySelection(text)
+		if copy_on_select_to_clipboard() {
+			self.lp.CopyTextToClipboard(text)
+		}
+	}
+	return self.draw()
+}
+
+// Copy the selection to the clipboard
+func (self *app) copy_selection() error {
 	text := self.selection_text()
 	if text == "" {
-		if report {
-			self.message = "Nothing is selected"
-		}
-		return self.draw()
-	}
-	if primary {
-		self.lp.CopyTextToPrimarySelection(text)
+		self.message = "Nothing is selected"
 	} else {
 		self.lp.CopyTextToClipboard(text)
 		self.message = fmt.Sprintf("Copied %d characters", len([]rune(text)))
@@ -301,7 +320,7 @@ func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
 				return err
 			}
 			self.selection.Finish()
-			return self.copy_selection(!copy_on_select_to_clipboard(), false)
+			return self.copy_on_select()
 		}
 	}
 	return nil

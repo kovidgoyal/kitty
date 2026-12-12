@@ -186,7 +186,7 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) error {
 		return self.draw()
 	case k("y", "enter"):
 		self.visual = nil
-		return self.copy_selection(false, true)
+		return self.copy_selection()
 	case k("h", "left"):
 		vs.x--
 	case k("l", "right"):

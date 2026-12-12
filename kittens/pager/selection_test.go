@@ -281,6 +281,14 @@ func TestVisualSelectionNoWrap(t *testing.T) {
 	check("one two ", 7)
 }
 
+func TestCopyOnSelect(t *testing.T) {
+	for val, expected := range map[string]bool{"clipboard": true, "Yes": true, " true ": true, "y": true, "no": false, "": false, "a1": false, "primary": false} {
+		if got := is_copy_on_select_to_clipboard(val); got != expected {
+			t.Fatalf("copy_on_select %#v copies to the clipboard: %v", val, got)
+		}
+	}
+}
+
 func TestStartLine(t *testing.T) {
 	var b strings.Builder
 	for i := range 100 {

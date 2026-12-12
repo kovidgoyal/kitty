@@ -302,7 +302,7 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		self.clear_selection()
 		err = v.SetWrap(!v.Wrap())
 	case "copy_to_clipboard":
-		return self.copy_selection(false, true)
+		return self.copy_selection()
 	case "start_visual_selection":
 		return self.start_visual()
 	case "hyperlink_hints":

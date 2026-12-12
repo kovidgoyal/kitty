@@ -65,8 +65,9 @@ agr(
     'Mouse actions',
     """
 Map mouse buttons to actions, as :opt:`mouse_map <kitty.mouse_map>` does in :file:`kitty.conf`,
-without its modes. The text selected is copied to the primary selection, or
-the clipboard, as set by :opt:`copy_on_select <kitty.copy_on_select>` in :file:`kitty.conf`.
+without its modes. The text selected is copied to the primary selection, and
+also to the clipboard if :opt:`copy_on_select <kitty.copy_on_select>` is set to
+:code:`clipboard` in :file:`kitty.conf`, as kitty does.
 """,
 )
 
