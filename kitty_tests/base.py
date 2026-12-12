@@ -784,8 +784,7 @@ class BaseTest(TestCase):
                         raise TypeError(f'{msg}: invalid {key}: {val!r}')
                     rect = cast(dict[str, float], got[key])
                     for side, x in zip(('left', 'top', 'right', 'bottom'), cast(list[float], val)):
-                        if abs(x - rect[side]) > 0.0001:
-                            self.ae(x, rect[side], f'{msg} {i} {key} {side}')
+                        self.assertAlmostEqual(x, rect[side], delta=0.0001, msg=f'{msg} {i} {key} {side}')
                 elif key in LAYER_KEYS:
                     self.ae(val, got[key], f'{msg} {i} {key}')
                 else:

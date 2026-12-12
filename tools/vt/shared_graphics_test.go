@@ -191,6 +191,7 @@ func (st *screen_test_state) check_layers(expected []map[string]json.RawMessage,
 	for i, want := range expected {
 		got := layers[i]
 		for key, raw := range want {
+			// numbers are compared as float64, as JSON has no integers, so that 1 and 1.0 are equal as in Python
 			var gotv any
 			switch key {
 			case "src_rect", "dest_rect":
@@ -209,22 +210,26 @@ func (st *screen_test_state) check_layers(expected []map[string]json.RawMessage,
 				}
 				continue
 			case "group_count":
-				gotv = got.group_count
+				gotv = float64(got.group_count)
 			case "z_index":
-				gotv = got.z_index
+				gotv = float64(got.z_index)
 			case "image_id":
-				gotv = got.image_id
+				gotv = float64(got.image_id)
 			case "ref_id":
-				gotv = got.ref_id
+				gotv = float64(got.ref_id)
 			case "indexed_px_sz":
-				gotv = got.indexed_px_sz
+				gotv = float64(got.indexed_px_sz)
 			case "is_unscaled":
 				gotv = got.is_unscaled
 			default:
 				t.Fatalf("%s: unknown layer key: %s", msg, key)
 			}
-			if g, _ := json.Marshal(gotv); !bytes.Equal(bytes.TrimSpace(raw), g) {
-				t.Errorf("%s %d %s: expected %s got %s", msg, i, key, raw, g)
+			var wantv any
+			if err := json.Unmarshal(raw, &wantv); err != nil {
+				t.Fatalf("%s: invalid %s: %s: %s", msg, key, raw, err)
+			}
+			if wantv != gotv {
+				t.Errorf("%s %d %s: expected %v got %v", msg, i, key, wantv, gotv)
 			}
 		}
 	}

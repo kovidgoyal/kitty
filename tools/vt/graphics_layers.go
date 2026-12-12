@@ -9,7 +9,8 @@ import (
 )
 
 // The images to draw for the screen as it is shown. Matches grman_update_layers() and ImageRenderData of graphics.c,
-// without the smooth scroll regions, which the Screen does not have yet, and the textures.
+// without the smooth scroll regions, which the Screen does not have yet, the textures, and flagging images that start
+// being drawn as needing animation, as animations are not timed here, see graphics_frames.go.
 
 // A placement to draw, matches ImageRenderData
 type image_render_data struct {
@@ -43,7 +44,8 @@ func (img *graphics_image) resolve_cell_ref(virt_ref_id uint64) (start_row, star
 	return
 }
 
-// Where the ref is, following its parents, ok is false if one of them is missing. Matches resolve_parent_offset()
+// Where the ref is, following its parents, ok is false if one of them is missing or the chain of parents is deeper
+// than parent_depth_limit, which includes cycles. Matches resolve_parent_offset()
 func (self *graphics_manager) resolve_parent_offset(ref *image_ref) (start_row, start_column int32, has_virtual_ancestor, ok bool) {
 	var x, y int32
 	depth := 0
@@ -88,10 +90,14 @@ func (self *graphics_manager) update_layers(
 	screen_width_px, screen_height_px := float32(num_cols*uint(cell.width)), float32(num_rows*uint(cell.height))
 	y0 := screen_top + dy*(float32(scrolled_by)+scroll_offset_lines)
 
-	for _, img := range slices.Clone(self.images) {
+	// Refs and images are removed in place, without copying the slices, so the index does not move past the next one
+	for i := 0; i < len(self.images); {
+		img := self.images[i]
 		ref_removed := false
 		img.is_drawn = false
-		for _, ref := range slices.Clone(img.refs) {
+		for j := 0; j < len(img.refs); {
+			ref := img.refs[j]
+			j++
 			if ref.is_virtual_ref {
 				continue
 			}
@@ -100,7 +106,8 @@ func (self *graphics_manager) update_layers(
 				r, c, has_virtual_ancestor, ok := self.resolve_parent_offset(ref)
 				if !ok {
 					if !has_virtual_ancestor {
-						img.remove_ref(ref)
+						j--
+						img.refs = slices.Delete(img.refs, j, j+1)
 						ref_removed = true
 					}
 					continue
@@ -147,8 +154,11 @@ func (self *graphics_manager) update_layers(
 			img.is_drawn = true
 		}
 		if ref_removed && len(img.refs) == 0 {
-			self.remove_image(img)
+			self.free_image_resources(img)
+			self.images = slices.Delete(self.images, i, i+1)
+			continue
 		}
+		i++
 	}
 	// Sort visible refs in draw order (z-index, img, ref)
 	slices.SortFunc(ans, func(a, b image_render_data) int {
