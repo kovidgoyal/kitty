@@ -1679,8 +1679,8 @@ class Window:
             # implemented in unix CLI programs.
             # See for example: https://github.com/kovidgoyal/kitty/issues/8011
             try:
-                parts = tuple(map(int, raw_data.split(';')))[1:]
-            except Exception:
+                parts = tuple(map(int, raw_data[2:].rstrip(';').split(';')))
+            except ValueError:
                 log_error(f'Ignoring malformed OSC 9;4 progress report: {raw_data!r}')
                 return
             self.progress.update(*parts[:2])
