@@ -78,6 +78,8 @@ type Search struct {
 	Query string
 	Regex bool
 	src   *Source
+	// The most matches that are kept, see max_matches
+	limit int
 
 	lock sync.Mutex
 	// The generation of the input that was searched, see Source.Clear()
@@ -101,7 +103,7 @@ func NewSearch(src *Source, query string, regex bool) (*Search, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Search{re: re, Query: query, Regex: regex, src: src, wakeup: make(chan struct{}, 1)}, nil
+	return &Search{re: re, Query: query, Regex: regex, src: src, limit: max_matches, wakeup: make(chan struct{}, 1)}, nil
 }
 
 // Tell the search that the input changed or ended, so that it searches what is new
@@ -190,10 +192,15 @@ func (self *line_scanner) collect(ended, check_multiline bool, found func(line i
 // there are new matches or the search is done.
 func (self *Search) run(input_done func() bool, changed func()) {
 	var sc *line_scanner
+	// the matches found since they were last added to self.matches, and
+	// the number of those, which only this goroutine changes
 	var found []Match
+	kept := 0
+	// one match more than are kept is looked for, to know if there are more
+	too_many := func() bool { return kept+len(found) > self.limit }
 	add_matches := func(line int, text []byte) bool {
 		found = find_in_line(self.re, line, text, found)
-		return len(found) < max_matches
+		return !too_many()
 	}
 	for !self.cancelled.Load() {
 		// read before parsing, so that all of the input is parsed once it ended
@@ -209,6 +216,7 @@ func (self *Search) run(input_done func() bool, changed func()) {
 			restarted := self.generation != 0
 			self.generation, self.matches, self.truncated, self.done, self.searched = generation, nil, false, false, 0
 			self.lock.Unlock()
+			found, kept = found[:0], 0
 			if restarted {
 				changed()
 			}
@@ -221,7 +229,7 @@ func (self *Search) run(input_done func() bool, changed func()) {
 			parsed = true
 			// the input ended only once all of it was parsed
 			sc.collect(false, false, add_matches)
-			if len(found) >= max_matches {
+			if too_many() {
 				break
 			}
 		}
@@ -237,11 +245,11 @@ func (self *Search) run(input_done func() bool, changed func()) {
 			self.lock.Unlock()
 			continue
 		}
-		room := max_matches - len(self.matches)
-		if len(found) >= room {
+		if room := self.limit - len(self.matches); len(found) > room {
 			found, self.truncated, at_end = found[:room], true, true
 		}
 		self.matches = append(self.matches, found...)
+		kept = len(self.matches)
 		// the lines without text after the last newline do not count
 		self.searched = min(sc.line, num_lines)
 		self.done = at_end

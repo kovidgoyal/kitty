@@ -88,6 +88,36 @@ func TestSearchFindsAllMatches(t *testing.T) {
 	}
 }
 
+func TestSearchLimit(t *testing.T) {
+	// a search stops at the most matches that are kept, and tells there are
+	// more only if there are
+	for _, tc := range []struct {
+		data      string
+		limit     int
+		matches   int
+		truncated bool
+	}{
+		{"x\nx\nx\n", 3, 3, false},
+		{"x\nx\nx\nx\n", 3, 3, true},
+		{"xx\nxx\n", 3, 3, true},
+		{"x\nx\n", 3, 2, false},
+	} {
+		src := new_source(rand.New(rand.NewPCG(1, 2)), 4096, tc.data)
+		s, err := NewSearch(src, "x", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.limit = tc.limit
+		run_search(t, s)
+		if len(s.matches) != tc.matches || s.truncated != tc.truncated {
+			t.Fatalf("%#v with a limit of %d: %d matches, truncated: %v", tc.data, tc.limit, len(s.matches), s.truncated)
+		}
+		if st := s.status(nil); strings.Contains(st, "+") != tc.truncated {
+			t.Fatalf("%#v with a limit of %d: the status is %#v", tc.data, tc.limit, st)
+		}
+	}
+}
+
 func TestSearchText(t *testing.T) {
 	// the text of a line is the text drawn in its cells: formatting is
 	// ignored, text drawn over after a carriage return or backspace is
