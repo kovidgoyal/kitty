@@ -204,11 +204,22 @@ func TestVisualSelection(t *testing.T) {
 	check("a")
 	key("w")
 	check("alpha b")
-	// words are moved to in the row of the cursor
+	// words are moved to in the rows below, of the line and of the next
+	// lines, scrolling to them, and back
 	key("w")
-	check("alpha b")
-	key("b", "l", "l")
+	check("alpha beta g")
+	key("w")
+	check("alpha beta gamma\ns")
+	if a.view.line != 0 || a.view.skip() != 1 {
+		t.Fatalf("not scrolled to the word: line: %d skip: %d", a.view.line, a.view.skip())
+	}
+	key("b")
+	check("alpha beta g")
+	key("b", "b", "l", "l")
 	check("alp")
+	if a.view.line != 0 || a.view.skip() != 0 {
+		t.Fatalf("not scrolled back to the word: line: %d skip: %d", a.view.line, a.view.skip())
+	}
 	key("j", "$")
 	check("alpha beta gamma")
 	// moving below the rows shown scrolls
@@ -229,6 +240,45 @@ func TestVisualSelection(t *testing.T) {
 	check("se")
 	key("ESCAPE")
 	check("")
+}
+
+func TestVisualSelectionNoWrap(t *testing.T) {
+	a := selection_app(t, "one two three four\nx\n", 10, 2)
+	if err := a.dispatch_action("toggle_wrap", ""); err != nil {
+		t.Fatal(err)
+	}
+	key := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: name}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check := func(text string, x int) {
+		t.Helper()
+		if got := a.selection_text(); got != text {
+			t.Fatalf("%#v selected not %#v", got, text)
+		}
+		if a.view.x != x {
+			t.Fatalf("scrolled sideways to %d not %d", a.view.x, x)
+		}
+	}
+	// the cursor moving past the columns shown scrolls sideways
+	key("v")
+	check("o", 0)
+	key("w", "w", "w")
+	check("one two three f", 5)
+	key("0")
+	check("o", 0)
+	key("$")
+	check("one two three four", 8)
+	key("b")
+	check("one two three f", 8)
+	key("h", "h", "h", "h", "h", "h")
+	check("one two t", 8)
+	key("h")
+	check("one two ", 7)
 }
 
 func TestStartLine(t *testing.T) {

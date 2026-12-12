@@ -43,6 +43,21 @@ func (self *app) start_visual() error {
 // Select from the anchor to the cursor, scrolling to keep the cursor shown
 func (self *app) update_visual() error {
 	vs := self.visual
+	if !self.view.wrap && (vs.x < 0 || vs.x >= int(self.view.columns)) {
+		// scroll sideways to show the cursor, as far as the lines shown go
+		amt := vs.x
+		if vs.x > 0 {
+			amt = vs.x - int(self.view.columns) + 1
+		}
+		n, err := self.view.ScrollColumns(amt)
+		if err != nil {
+			return err
+		}
+		vs.x -= n
+		if err := self.draw(); err != nil {
+			return err
+		}
+	}
 	if vs.y < 0 || vs.y >= int(self.view.height) {
 		amt := vs.y
 		if vs.y > 0 {
@@ -69,32 +84,84 @@ func (self *app) update_visual() error {
 	return self.draw()
 }
 
-// The column of the start of the next word, or the previous one, in the row
-// of the cursor, or the column of the cursor, if there is none
-func (self *app) word_motion(forward bool) int {
-	vs := self.visual
-	_, lt, _, row, wx, ok := self.view.line_text_at(vs.y, vs.x)
-	if !ok {
-		return vs.x
-	}
-	i := lt.char_at(row, wx)
-	if i < 0 {
-		return vs.x
-	}
+// The cell shown of the start of the first word after the cell of the
+// input, or of the last one before it if not forward, ok is false if no word
+// that is shown starts there. A line can have words in different rows.
+func (self *app) word_start_shown(from TextPos, forward bool) (x, y int, ok bool) {
+	info := self.frame.Info
+	var w *window
+	var lt line_text
+	// the line whose text lt is, and the row of the window shown first
+	text_line, top := -1, 0
 	start_of_word := func(j int) bool {
 		c := char_class(lt.char_text(j))
-		return c != 0 && (j == 0 || lt.chars[j-1].row != lt.chars[j].row || char_class(lt.char_text(j-1)) != c)
+		return c != 0 && (j == 0 || char_class(lt.char_text(j-1)) != c)
 	}
-	step := 1
-	if !forward {
-		step = -1
-	}
-	for j := i + step; j >= 0 && j < len(lt.chars) && lt.chars[j].row == row; j += step {
-		if start_of_word(j) {
-			return vs.x + int(lt.chars[j].x) - int(wx)
+	for n := range info {
+		y := n
+		if !forward {
+			y = len(info) - 1 - n
+		}
+		ri := info[y]
+		if ri.Line != text_line {
+			var row int
+			if w, lt, text_line, row, _, ok = self.view.line_text_at(y, 0); !ok {
+				return 0, 0, false
+			}
+			top = row - y
+		}
+		for m := range lt.chars {
+			j := m
+			if !forward {
+				j = len(lt.chars) - 1 - m
+			}
+			if c := lt.chars[j]; c.row == top+y && start_of_word(j) {
+				pos := self.view.text_pos(w, text_line, c.row, c.x)
+				if forward && from.before(pos) || !forward && pos.before(from) {
+					return pos.X - ri.X, y, true
+				}
+			}
 		}
 	}
-	return vs.x
+	return 0, 0, false
+}
+
+// Move the cursor to the start of the next word, or the previous one if not
+// forward, scrolling to find it if it is not shown, a row at a time, as far
+// as the height of the window
+func (self *app) word_motion(forward bool) error {
+	vs := self.visual
+	from, ok := self.text_pos_at(vs.x, vs.y)
+	if !ok {
+		return nil
+	}
+	amt := 1
+	if !forward {
+		amt = -1
+	}
+	for range self.view.height + 1 {
+		if x, y, found := self.word_start_shown(from, forward); found {
+			vs.x, vs.y = x, y
+			return nil
+		}
+		before := self.frame.Info[0]
+		if err := self.view.ScrollBy(amt); err != nil {
+			return err
+		}
+		if err := self.draw(); err != nil {
+			return err
+		}
+		if len(self.frame.Info) == 0 {
+			break
+		}
+		if after := self.frame.Info[0]; after.Line == before.Line && after.Row == before.Row {
+			// at the start or end of the input
+			break
+		}
+		// the cursor stays at the same cell of the input
+		vs.y -= amt
+	}
+	return nil
 }
 
 // Keys while selecting with the keyboard
@@ -129,16 +196,23 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) error {
 	case k("k", "up"):
 		vs.y--
 	case k("0", "home"):
-		vs.x = 0
-	case k("$", "shift+4", "end"):
+		// the first column of the line, when lines are not wrapped
+		if vs.y < len(self.frame.Info) {
+			vs.x = -self.frame.Info[vs.y].X
+		}
+	case k("$", "end"):
 		if vs.y < len(self.frame.Info) {
 			ri := self.frame.Info[vs.y]
 			vs.x = max(0, ri.MaxX-ri.X)
 		}
 	case k("w"):
-		vs.x = self.word_motion(true)
+		if err := self.word_motion(true); err != nil {
+			return err
+		}
 	case k("b"):
-		vs.x = self.word_motion(false)
+		if err := self.word_motion(false); err != nil {
+			return err
+		}
 	case k("g"):
 		if err := self.view.ScrollToStart(); err != nil {
 			return err
