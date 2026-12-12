@@ -1073,6 +1073,11 @@ class WindowList:
         self.id_map.pop(q.id, None)
         group = self.group_for_window(q)
         if group is not None:
+            if group.floating is not None and group.id == self._active_attached_id and len(group) == 1:
+                # Switch before removing the float so its owner is not added to the focus history.
+                with suppress(ValueError):
+                    self.active_group_history.remove(group.id)
+                self.make_previous_group_active(notify=False)
             group.remove_window(q)
             if not group:
                 if group.is_attached:
