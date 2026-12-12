@@ -762,84 +762,9 @@ class TestGraphics(BaseTest):
         Image.frombytes('RGBA', (w, h), byte_block(w * h * 4)).save(buf, 'PNG', icc_profile=icc)
         self.assertRaisesRegex(ValueError, '[EBADPNG]', load_png_data, buf.getvalue()[:-16])
 
-    def test_image_put(self):
-        # The cursor movement and the replies are tested in graphics_tests.json, these are the layers
+    def test_unicode_placeholders_parents(self):
+        # The parents of placements that are not made with Unicode placeholders are tested in graphics_tests.json
         cw, ch = 10, 20
-        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch)
-        put_image(s, cw, ch)
-        l0 = layers(s)
-        rect_eq(l0[0]['src_rect'], 0, 0, 1, 1)
-        rect_eq(l0[0]['dest_rect'], -1, -1, -1 + dx, -1 + dy)
-        self.ae(l0[0]['group_count'], 1)
-        src_width, src_height = 3, 5
-        put_ref(s, num_cols=s.columns, num_lines=1, x_off=2, y_off=1, width=src_width, height=src_height, cell_x_off=3, cell_y_off=1, z=-1, placement_id=17)
-        l2 = layers(s)
-        self.ae(l2[1], l0[0])
-        rect_eq(l2[0]['src_rect'], 2 / 10, 1 / 20, (2 + 3) / 10, (1 + 5) / 20)
-        self.ae(l2[0]['group_count'], 2)
-        left, top = -1 + dx + 3 * dx / cw, -1 + 1 * dy / ch
-        right = -1 + (1 + s.columns) * dx
-        bottom = -1 + dy
-        rect_eq(l2[0]['dest_rect'], left, top, right, bottom)
-        s.reset()
-        put_image(s, 2 * cw, 2 * ch, num_cols=3)
-        rect_eq(layers(s)[0]['dest_rect'], -1, -1, -1 + 3 * dx, -1 + 3 * dy)
-
-    def test_image_put_taller_than_screen(self):
-        # Placing an image that overflows the bottom of the screen by more than
-        # the screen height must scroll the image (and the text above it) by
-        # the full amount so that the image ends at the cursor line. The cursor
-        # and the text are tested in graphics_tests.json, these are the layers.
-        cw, ch = 10, 20
-        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, scrollback=100)
-        s.draw('abc')
-        s.carriage_return(), s.linefeed()
-        rows = 4 * s.lines
-        put_image(s, cw, ch, num_cols=1, num_lines=rows)
-        rect_eq(layers(s)[0]['dest_rect'], -1, -1 - (rows - s.lines) * dy, -1 + dx, 1)
-        # The text following the image is drawn below it
-        s.carriage_return(), s.linefeed()
-        s.draw('xyz')
-        rect_eq(layers(s)[0]['dest_rect'], -1, -1 - (rows - s.lines + 1) * dy, -1 + dx, 1 - dy)
-
-    def test_image_layer_grouping(self):
-        cw, ch = 10, 20
-        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch)
-
-        def group_counts():
-            return tuple(x['group_count'] for x in layers(s))
-
-        self.ae(put_image(s, 10, 20, id=1)[1], 'OK')
-        self.ae(group_counts(), (1,))
-        put_ref(s, id=1, num_cols=2, num_lines=1, placement_id=2)
-        put_ref(s, id=1, num_cols=2, num_lines=1, placement_id=3, z=-2)
-        put_ref(s, id=1, num_cols=2, num_lines=1, placement_id=4, z=-2)
-        self.ae(group_counts(), (4, 3, 2, 1))
-        self.ae(put_image(s, 8, 16, id=2, z=-1)[1], 'OK')
-        self.ae(group_counts(), (2, 1, 1, 2, 1))
-
-    def test_indexed_color_images_render_data(self):
-        # Render data
-        cw, ch = 10, 20
-        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch)
-        self.ae(put_image(s, 10, 20, id=1)[1], 'OK')
-        self.ae(parse_response(send_command(s, 'a=T,f=16,i=2,s=2,v=2,z=-1', b'\x01\xff' * 4)), 'OK')
-        self.ae(parse_response(send_command(s, 'a=T,f=8,i=3,s=2,v=2,z=1', b'\xf8' * 4)), 'OK')
-        self.ae(tuple((x['image_id'], x['indexed_px_sz']) for x in layers(s)), ((2, 2), (1, 0), (3, 1)))
-        self.ae(s.grman.image_count, 3)
-
-        # Refs drawn at natural size use a cheaper program, so must not share
-        # a group with scaled refs of the same image
-        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch)
-        self.ae(parse_response(send_command(s, 'a=T,f=8,i=1,s=2,v=2', b'\x01' * 4)), 'OK')
-        self.ae(parse_response(send_command(s, 'a=p,i=1,c=1,r=1')), 'OK')
-        self.ae(parse_response(send_command(s, 'a=p,i=1')), 'OK')
-        self.ae(parse_response(send_command(s, 'a=T,f=32,i=2,s=2,v=2', b'abcd' * 4)), 'OK')
-        self.ae(tuple((x['is_unscaled'], x['group_count']) for x in layers(s)), ((True, 1), (False, 1), (True, 1), (False, 1)))
-
-    def test_image_parents(self):
-        cw, ch = 10, 20
-        iw, ih = 10, 20
         s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch)
 
         def positions():
@@ -859,62 +784,6 @@ class TestGraphics(BaseTest):
         def p(x, y=0):
             return {'x': x, 'y': y}
 
-        self.ae(put_image(s, iw, ih, id=1)[1], 'OK')
-        self.ae(put_ref(s, id=1, placement_id=1), (1, ('OK', 'i=1,p=1')))
-        pos = {(1, 1): p(0), (1, 2): p(1)}
-        self.ae(positions(), pos)
-        # check that adding a reference to a non-existent parent fails
-        self.ae(put_ref(s, id=1, placement_id=33, parent_id=1, parent_placement_id=2), (1, ('ENOPARENT', 'i=1,p=33')))
-        self.ae(put_ref(s, id=1, placement_id=33, parent_id=33), (1, ('ENOPARENT', 'i=1,p=33')))
-        # check that we cannot add a reference that is its own parent
-        self.ae(put_ref(s, id=1, placement_id=1, parent_id=1, parent_placement_id=1), (1, ('EINVAL', 'i=1,p=1')))
-
-        self.ae(put_image(s, iw, ih, id=2)[1], 'OK')
-        pos[(2, 1)] = p(2)
-        self.ae(positions(), pos)
-        # Add two children to the first placement of img2
-        before = s.cursor.x, s.cursor.y
-        self.ae(put_ref(s, id=1, placement_id=2, parent_id=2, offset_from_parent_y=3), (1, ('OK', 'i=1,p=2')))
-        self.ae(before, (s.cursor.x, s.cursor.y), 'Cursor must not move for child image')
-        pos[(1, 3)] = p(2, 3)
-        self.ae(positions(), pos)
-        self.ae(put_ref(s, id=2, placement_id=3, parent_id=2, offset_from_parent_y=4), (2, ('OK', 'i=2,p=3')))
-        pos[(2, 2)] = p(2, 4)
-        self.ae(positions(), pos)
-        # Add a grand child to the second child of img2
-        self.ae(put_ref(s, id=2, placement_id=4, parent_id=2, parent_placement_id=3, offset_from_parent_x=-1), (2, ('OK', 'i=2,p=4')))
-        pos[(2, 3)] = p(pos[(2, 2)]['x'] - 1, pos[(2, 2)]['y'])
-        self.ae(positions(), pos)
-        # Check that creating a cycle is prevented
-        self.ae(put_ref(s, id=2, placement_id=3, parent_id=2, parent_placement_id=4), (2, ('ECYCLE', 'i=2,p=3')))
-        self.ae(positions(), pos)
-        # Check that depth is limited
-        for i in range(5, 12):
-            q = put_ref(s, id=2, placement_id=i, parent_id=2, parent_placement_id=i - 1, offset_from_parent_x=-1)[1][0]
-            if q == 'ETOODEEP':
-                break
-            self.ae(q, 'OK')
-        else:
-            self.assertTrue(False, 'Failed to limit reference chain depth')
-        # Check that deleting a parent removes all descendants
-        send_command(s, 'a=d,d=i,i=2,p=3')
-        pos.pop((2, 3)), pos.pop((2, 2))
-        self.ae(positions(), pos)
-        # Check that deleting a parent deletes all descendants and also removes
-        # images with no remaining placements
-        self.ae(put_ref(s, id=2, placement_id=3, parent_id=2, offset_from_parent_y=4), (2, ('OK', 'i=2,p=3')))
-        pos[(2, 11)] = p(2, 4)
-        self.ae(positions(), pos)
-        self.ae(put_image(s, iw, ih, id=3, placement_id=97, parent_id=2, parent_placement_id=3)[1], 'OK')
-        pos[(3, 1)] = p(2, 4)
-        self.ae(positions(), pos)
-        send_command(s, 'a=d,d=i,i=2')
-        pos.pop((3, 1)), pos.pop((2, 11)), pos.pop((2, 1)), pos.pop((1, 3))
-        self.ae(positions(), pos)
-        # Check that virtual placements that try to be relative are rejected
-        self.ae(put_ref(s, id=1, placement_id=11, parent_id=1, unicode_placeholder=1), (1, ('EINVAL', 'i=1,p=11')))
-        # Check creation of children of a unicode placeholder based image
-        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch)
         put_image(s, 20, 20, num_cols=4, num_lines=2, unicode_placeholder=1, id=42)
         s.update_only_line_graphics_data()
         self.assertFalse(positions())  # the reference is virtual
@@ -1536,71 +1405,6 @@ class TestGraphics(BaseTest):
         s.resize(s.lines + 1, s.columns)
         self.ae(str(s.line(0)), ' img')
         self.ae(ref_rows(), [0])
-
-    def test_gr_scroll(self):
-        # The images that are kept and freed when scrolling are tested in
-        # graphics_tests.json, these are the layers of the images clipped by margins
-        cw, ch = 10, 20
-        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch)
-        put_image(s, cw, ch)  # a one cell image at (0, 0)
-        for i in range(s.lines - 1):
-            s.index()
-        put_image(s, cw, ch)  # a one cell image at (0, bottom)
-        s.set_margins(2, 4)  # 1-based indexing
-        for i in range(s.lines + s.historybuf.ynum):
-            s.index()
-        for i in range(s.lines):  # ensure cursor is at top margin
-            s.reverse_index()
-        # Test clipped scrolling during index
-        put_image(s, cw, 2 * ch, z=-1, no_id=True)  # 1x2 cell image
-        self.ae(layers(s)[0]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 1.0})
-        s.index(), s.index()
-        self.ae(layers(s)[0]['src_rect'], {'left': 0.0, 'top': 0.5, 'right': 1.0, 'bottom': 1.0})
-        s.index()
-        # Test clipped scrolling during reverse_index
-        for i in range(s.lines):
-            s.reverse_index()
-        put_image(s, cw, 2 * ch, z=-1, no_id=True)  # 1x2 cell image
-        self.ae(layers(s)[0]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 1.0})
-        while s.cursor.y != 1:
-            s.reverse_index()
-        s.reverse_index(), s.reverse_index()
-        self.ae(layers(s)[0]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 0.5})
-        # Test that scaled images (r=/c=) are clipped rather than distorted
-        # when scrolled against a margin (#10377)
-        s.reset()
-        s.set_margins(1, 3)  # 1-based indexing
-        put_image(s, cw, 4 * ch, num_cols=1, num_lines=2, no_id=True)  # 10x80 px image scaled into 1x2 cells at (0, 0)
-        self.ae(layers(s)[0]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 1.0})
-        rect_eq(layers(s)[0]['dest_rect'], -1, -1, -1 + dx, -1 + 2 * dy)
-        while s.cursor.y != 2:
-            s.index()
-        s.index()  # scroll up, the top row of the image is clipped
-        l0 = layers(s)
-        self.ae(l0[0]['src_rect'], {'left': 0.0, 'top': 0.5, 'right': 1.0, 'bottom': 1.0})
-        rect_eq(l0[0]['dest_rect'], -1, -1, -1 + dx, -1 + dy)
-        # Now check clipping of a scaled image at the bottom margin
-        s.reset()
-        s.set_margins(1, 3)
-        s.index()
-        put_image(s, cw, 4 * ch, num_cols=1, num_lines=2, no_id=True)  # 1x2 cells at (0, 1)
-        while s.cursor.y != 0:
-            s.reverse_index()
-        s.reverse_index()  # scroll down, the bottom row of the image is clipped
-        l0 = layers(s)
-        self.ae(l0[0]['src_rect'], {'left': 0.0, 'top': 0.0, 'right': 1.0, 'bottom': 0.5})
-        rect_eq(l0[0]['dest_rect'], -1, -1 + 2 * dy, -1 + dx, -1 + 3 * dy)
-        # Scaling specified via c= only, with the height derived from the aspect ratio
-        s.reset()
-        s.set_margins(1, 3)
-        put_image(s, 2 * cw, 4 * ch, num_cols=1, no_id=True)  # 20x80 px image scaled into 1 col => 10x40 px => 1x2 cells
-        rect_eq(layers(s)[0]['dest_rect'], -1, -1, -1 + dx, -1 + 2 * dy)
-        while s.cursor.y != 2:
-            s.index()
-        s.index()  # scroll up, the top row of the image is clipped
-        l0 = layers(s)
-        self.ae(l0[0]['src_rect'], {'left': 0.0, 'top': 0.5, 'right': 1.0, 'bottom': 1.0})
-        rect_eq(l0[0]['dest_rect'], -1, -1, -1 + dx, -1 + dy)
 
     def test_animation_frame_delete_respects_cache_quota(self):
         s = self.create_screen()

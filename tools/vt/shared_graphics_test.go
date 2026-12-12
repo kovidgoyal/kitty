@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -38,9 +39,14 @@ func (st *screen_test_state) check_graphics(step screen_test_step) {
 			t.Errorf("%s response_code: expected %s got %s", msg, str(want), str(got))
 		}
 	}
-	if step.Layer_count != nil {
-		// The layers are computed by the part of the manager that draws the images, which is not ported yet
-		t.Logf("%s: the layer count is not checked", msg)
+	if step.Layer_count != nil || step.Layers != nil {
+		layers := s.grman.update_layers(s.scrolled_by, 0, -1, -1, 2/float32(s.columns), 2/float32(s.lines), s.columns, s.lines, s.cell_pixel_size())
+		if step.Layer_count != nil && len(layers) != *step.Layer_count {
+			t.Errorf("%s layer_count: expected %d got %d", msg, *step.Layer_count, len(layers))
+		}
+		if step.Layers != nil {
+			st.check_layers(step.Layers, layers, msg+" layers")
+		}
 	}
 	for _, x := range []struct {
 		key    string
@@ -172,4 +178,54 @@ func toAnyMap(x map[string]json.RawMessage) map[string]any {
 		ans[k] = v
 	}
 	return ans
+}
+
+// The layers check of the shared tests
+func (st *screen_test_state) check_layers(expected []map[string]json.RawMessage, layers []image_render_data, msg string) {
+	t := st.t
+	t.Helper()
+	if len(expected) != len(layers) {
+		t.Errorf("%s: number of layers: expected %d got %d", msg, len(expected), len(layers))
+		return
+	}
+	for i, want := range expected {
+		got := layers[i]
+		for key, raw := range want {
+			var gotv any
+			switch key {
+			case "src_rect", "dest_rect":
+				var rect []float64
+				if err := json.Unmarshal(raw, &rect); err != nil || len(rect) != 4 {
+					t.Fatalf("%s: invalid %s: %s", msg, key, raw)
+				}
+				r := got.src_rect
+				if key == "dest_rect" {
+					r = got.dest_rect
+				}
+				for j, side := range []float32{r.left, r.top, r.right, r.bottom} {
+					if math.Abs(rect[j]-float64(side)) > 0.0001 {
+						t.Errorf("%s %d %s %s: expected %v got %v", msg, i, key, []string{"left", "top", "right", "bottom"}[j], rect[j], side)
+					}
+				}
+				continue
+			case "group_count":
+				gotv = got.group_count
+			case "z_index":
+				gotv = got.z_index
+			case "image_id":
+				gotv = got.image_id
+			case "ref_id":
+				gotv = got.ref_id
+			case "indexed_px_sz":
+				gotv = got.indexed_px_sz
+			case "is_unscaled":
+				gotv = got.is_unscaled
+			default:
+				t.Fatalf("%s: unknown layer key: %s", msg, key)
+			}
+			if g, _ := json.Marshal(gotv); !bytes.Equal(bytes.TrimSpace(raw), g) {
+				t.Errorf("%s %d %s: expected %s got %s", msg, i, key, raw, g)
+			}
+		}
+	}
 }

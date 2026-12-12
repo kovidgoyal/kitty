@@ -345,8 +345,9 @@ type screen_test_step struct {
 	// The images by their client id or number, see check_image()
 	Images          map[string]json.RawMessage `json:"images"`
 	Numbered_images map[string]json.RawMessage `json:"numbered_images"`
-	// The number of images to draw, which is not available yet, so it is not checked, see run_shared_screen_test()
-	Layer_count *int `json:"layer_count"`
+	// The number of images to draw for the screen as it is shown
+	Layer_count *int                         `json:"layer_count"`
+	Layers      []map[string]json.RawMessage `json:"layers"`
 	// The events of the parser, checked by the parser tests
 	Events          json.RawMessage  `json:"events"`
 	Lines           map[int]string   `json:"lines"`

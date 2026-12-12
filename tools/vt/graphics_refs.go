@@ -7,7 +7,7 @@ import (
 
 // Placements of images, deleting them, scrolling them and handling commands. Matches the sections Displaying images,
 // Image lifetime/scrolling and the code of grman_handle_command() of graphics.c. Placements made with Unicode
-// placeholders, the layers used for drawing and the smooth scroll regions are not ported yet.
+// placeholders and the smooth scroll regions are not ported yet. The layers used for drawing are in graphics_layers.go.
 
 // The size of a cell in pixels, matches CellPixelSize
 type cell_pixel_size struct{ width, height uint32 }
