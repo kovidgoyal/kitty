@@ -210,7 +210,7 @@ func (self *ConfigParser) parse(scanner Scanner, name, base_path_for_includes st
 			}
 		case "include", "globinclude", "envinclude", "geninclude":
 			var includes []string
-			val = ExpandVars(val)
+			val = ExpandVars(utils.Expanduser(val))
 			switch key {
 			case "include":
 				if aval, err := make_absolute(val); err == nil {
