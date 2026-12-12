@@ -317,8 +317,9 @@ void
 screen_soft_reset(Screen *self) {
     index_type x = self->cursor->x, y = self->cursor->y;
     do_screen_reset(self, false);
-    self->cursor->x = x;
-    self->cursor->y = y;
+    // The on_reset callback runs Python code that can resize the screen
+    self->cursor->x = MIN(x, self->columns - 1);
+    self->cursor->y = MIN(y, self->lines - 1);
 }
 
 void

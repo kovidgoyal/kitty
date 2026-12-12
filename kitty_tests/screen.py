@@ -39,6 +39,17 @@ class TestScreen(BaseTest):
         self.ae(str(s.line(s.cursor.y)), 'abcdef')
         self.ae(s.cursor.x, 6)
 
+    def test_reset_callback_resizing_screen(self):
+        # The on_reset callback runs Python code that can shrink the screen,
+        # the cursor restored by a soft reset must remain on screen
+        s = self.create_screen(cols=10, lines=10)
+        s.callbacks.on_reset = lambda is_hard_reset=True: s.resize(5, 4)
+        s.cursor_position(9, 8)
+        parse_bytes(s, b'\x1b[!p')
+        self.ae((s.cursor.x, s.cursor.y), (3, 4))
+        parse_bytes(s, b'X')
+        self.ae(str(s.line(4)), '   X')
+
     def test_fractional_scroll(self):
         s = self.create_screen(cols=5, lines=5, scrollback=10, cell_height=20, options={'pixel_scroll': True})
         for i in range(15):

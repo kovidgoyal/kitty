@@ -242,6 +242,9 @@ Detailed list of changes
   opens an overlay window (:iss:`10953`) and rare crashes when mappings,
   watchers or bell handlers create or resize windows
 
+- Fix a crash when a soft reset of the terminal causes a watcher to shrink the
+  window, leaving the cursor below the bottom of the screen (:iss:`11083`)
+
 - Fix selections jumping to other text when only part of the screen scrolls
   (:iss:`10930`)
 
