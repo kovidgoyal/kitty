@@ -588,6 +588,75 @@ class TestKeys(BaseTest):
             self.ae(serial_and_time(m, r'\x1b\[>\d+:(\d+);(?:[^;]*;){6}(\d+):(\d+)'), 1800000)
         self.ae(serial_and_time(send(defines.GLFW_FKEY_PAGE_UP, t=1900000)), 1900000)
 
+    def test_activation_serials(self):
+        # The serials of recent key and mouse button presses and releases can
+        # be used once by the program to refer to them
+        from time import sleep
+
+        s = self.create_screen(cols=10, lines=5)
+        w = defines.create_mock_window(s)
+        parse_bytes(s, b'\x1b[=35u\x1b[?1000h\x1b[?5523h')
+        consume = s.consume_activation_serial
+
+        def key(k=defines.GLFW_FKEY_ESCAPE, action=defines.GLFW_PRESS):
+            s.callbacks.wtcbuf = b''
+            defines.send_mock_key_to_window(w, k, 0, action)
+            m = re.match(r'\x1b\[\d+;[^;]*;;(\d+);', s.callbacks.wtcbuf.decode())
+            assert m is not None, s.callbacks.wtcbuf
+            return int(m.group(1))
+
+        def mouse(*events):
+            s.callbacks.wtcbuf = b''
+            defines.send_mock_mouse_events(w, [(kind, defines.GLFW_MOUSE_BUTTON_LEFT, 65.0, 50.0, -1, 0) for kind in events])
+            return {int(t): int(serial) for t, serial in re.findall(r'\x1b\[>(\d+):(\d+);', s.callbacks.wtcbuf.decode())}
+
+        # Presses and releases of keys, only once
+        k = key()
+        self.assertTrue(consume(k))
+        self.assertFalse(consume(k))
+        k = key(action=defines.GLFW_RELEASE)
+        self.assertTrue(consume(k))
+        # Using an event forgets the ones before it, but not the ones after it
+        k1, k2, k3 = key(), key(), key()
+        self.assertTrue(consume(k2))
+        self.assertFalse(consume(k1))  # this forgets k3 as well
+        self.assertFalse(consume(k3))
+        # Repeats are not user actions
+        k1, k2 = key(), key(action=defines.GLFW_REPEAT)
+        self.assertFalse(consume(k2))
+        self.assertFalse(consume(k1))
+        # A wrong serial forgets all events
+        k = key()
+        self.assertFalse(consume(k + 1 if k < 2147483647 else 1))
+        self.assertFalse(consume(k))
+        self.assertFalse(consume(0))
+        self.assertFalse(consume(2**40))
+        # Mouse button presses and releases, but not the mouse entering the window
+        ev = mouse('press', 'release')
+        self.ae(sorted(ev), [1, 2, 5])
+        self.assertFalse(consume(ev[5]))
+        ev = mouse('press', 'release')
+        self.ae(sorted(ev), [1, 2])
+        self.assertTrue(consume(ev[2]))
+        self.assertFalse(consume(ev[1]))
+        # Mouse events simulated by kittens are not user actions
+        s.callbacks.wtcbuf = b''
+        self.assertTrue(defines.send_mouse_event(s, 2, 3, 1, defines.PRESS, 0))
+        m = re.match(r'\x1b\[>1:(\d+);', s.callbacks.wtcbuf.decode())
+        assert m is not None, s.callbacks.wtcbuf
+        self.assertFalse(consume(int(m.group(1))))
+        # Only the most recent events are remembered
+        keys = [key() for i in range(17)]
+        self.assertFalse(consume(keys[0]))
+        keys = [key() for i in range(17)]
+        self.assertTrue(consume(keys[1]))
+        # Only for a short time
+        k = key()
+        sleep(0.002)
+        self.assertFalse(consume(k, 0.001))
+        k = key()
+        self.assertTrue(consume(k, 60))
+
     def test_encode_mouse_event(self):
         NORMAL_PROTOCOL, UTF8_PROTOCOL, SGR_PROTOCOL, URXVT_PROTOCOL = range(4)
         L, M, R = 1, 2, 3

@@ -249,6 +249,16 @@ typedef struct ReportedInputEvents {
     uint32_t serial;
     // The state of the generator of the random increments
     uint64_t rng_state;
+    // The recent key and mouse button presses and releases reported with
+    // serials, which programs can refer to in requests that must be in
+    // response to user input, such as opening URLs, oldest first, from
+    // activations_start, wrapping around
+    struct {
+        uint32_t serial;
+        // When the event was reported
+        monotonic_t at;
+    } activations[16];
+    unsigned activations_start, num_activations;
 } ReportedInputEvents;
 
 // The state of the detailed reporting of mouse events, mode 5523
@@ -639,6 +649,11 @@ void screen_modify_other_keys(Screen *self, unsigned, unsigned);
 void screen_report_key_encoding_flags(Screen *self);
 uint32_t screen_next_input_event_serial(Screen *self);
 unsigned long long screen_input_event_time(Screen *self, monotonic_t timestamp);
+void screen_record_activation_serial(Screen *self, uint32_t serial);
+bool screen_consume_activation_serial(Screen *self, uint32_t serial, monotonic_t max_age);
+// How long after it is reported the serial of a key or mouse button press or
+// release can be used by the program to refer to it
+#define ACTIVATION_SERIAL_VALIDITY s_double_to_monotonic_t(5)
 int screen_detect_url(Screen *screen, unsigned int x, unsigned int y, bool mark);
 int screen_cursor_at_a_shell_prompt(const Screen *);
 bool screen_prompt_supports_click_events(const Screen *, bool *is_relative);

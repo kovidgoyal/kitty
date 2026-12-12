@@ -922,6 +922,9 @@ write_detailed_mouse_event(
     s->last_position.px = p->px;
     s->last_position.py = p->py;
     s->last_position.valid = true;
+    // Presses and releases by the user, not events simulated by kittens, can be
+    // referred to by the program
+    if ((type == DETAILED_MOUSE_PRESS || type == DETAILED_MOUSE_RELEASE) && !writing_simulated_events) screen_record_activation_serial(screen, serial);
     write_escape_code_to_child(screen, ESC_CSI, mouse_event_buf);
 }
 

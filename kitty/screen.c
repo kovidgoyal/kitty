@@ -4833,6 +4833,49 @@ screen_next_input_event_serial(Screen *self) {
     return r->serial;
 }
 
+// Remembers the serial of a key or mouse button press or release reported to
+// the program, a real user input in the window, as the program can then refer
+// to it, see screen_consume_activation_serial()
+void
+screen_record_activation_serial(Screen *self, uint32_t serial) {
+    ReportedInputEvents *r = &self->reported_input;
+    const unsigned sz = arraysz(r->activations);
+    if (r->num_activations == sz) {
+        // forget the oldest
+        r->activations_start = (r->activations_start + 1) % sz;
+        r->num_activations--;
+    }
+    const unsigned idx = (r->activations_start + r->num_activations++) % sz;
+    r->activations[idx].serial = serial;
+    r->activations[idx].at = monotonic();
+}
+
+// Returns true if serial is that of a recent key or mouse button press or
+// release reported to the program, that was reported at most max_age ago and
+// was not used before. The event and all those before it can then no longer
+// be used. Otherwise, forgets all events, so that programs cannot guess
+// serials, as they get only one try for each event.
+bool
+screen_consume_activation_serial(Screen *self, uint32_t serial, monotonic_t max_age) {
+    ReportedInputEvents *r = &self->reported_input;
+    const unsigned sz = arraysz(r->activations);
+    const monotonic_t now = monotonic();
+    for (unsigned i = 0; serial && i < r->num_activations; i++) {
+        const unsigned idx = (r->activations_start + i) % sz;
+        if (r->activations[idx].serial == serial) {
+            const bool fresh = now - r->activations[idx].at <= max_age;
+            if (fresh) {
+                r->activations_start = (idx + 1) % sz;
+                r->num_activations -= i + 1;
+                return true;
+            }
+            break;
+        }
+    }
+    r->num_activations = 0;
+    return false;
+}
+
 // Returns the time of an event as reported to the program, in microseconds
 // since the screen was created, rounded down to a whole millisecond, so that
 // programs do not get precise timings of the user's input. Reported times never
@@ -10772,6 +10815,17 @@ pause_rendering(Screen *self, PyObject *args) {
 }
 
 static PyObject *
+consume_activation_serial(Screen *self, PyObject *args) {
+    unsigned long long serial;
+    // For tests, the maximum age in seconds
+    double max_age = -1;
+    if (!PyArg_ParseTuple(args, "K|d", &serial, &max_age)) return NULL;
+    if (serial > UINT32_MAX) serial = 0; // not a valid serial, forgets all events, as any other
+    if (screen_consume_activation_serial(self, (uint32_t)serial, max_age < 0 ? ACTIVATION_SERIAL_VALIDITY : s_double_to_monotonic_t(max_age))) Py_RETURN_TRUE;
+    Py_RETURN_FALSE;
+}
+
+static PyObject *
 send_escape_code_to_child(Screen *self, PyObject *args) {
     int code;
     PyObject *O;
@@ -11682,22 +11736,22 @@ static PyMethodDef methods[] = {
         MND(cmd_output, METH_VARARGS) MND(tab, METH_NOARGS) MND(backspace, METH_NOARGS) MND(linefeed, METH_NOARGS) MND(carriage_return, METH_NOARGS)
             MND(set_tab_stop, METH_NOARGS) MND(clear_tab_stop, METH_VARARGS) MND(reset_tab_stops, METH_NOARGS) MND(start_selection, METH_VARARGS)
                 MND(update_selection, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
-    MND(reverse_index, METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS)
-        MND(ignore_bells_for, METH_VARARGS) MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_NOARGS)
-            MND(current_key_encoding_flags, METH_NOARGS) MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS)
-                MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS) MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O)
-                    MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS) MND(send_escape_code_to_child, METH_VARARGS)
-                        MND(pause_rendering, METH_VARARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
-                            MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS)
-                                MND(smooth_scroll_overflow, METH_VARARGS) MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS)
-                                    MND(toggle_alt_screen, METH_NOARGS) MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O) MND(paste_bytes, METH_O)
-                                        MND(focus_changed, METH_O) MND(has_focus, METH_NOARGS) MND(has_activity_since_last_focus, METH_NOARGS)
-                                            MND(copy_colors_from, METH_O) MND(set_marker, METH_VARARGS) MND(marked_cells, METH_NOARGS)
-                                                MND(scroll_to_next_mark, METH_VARARGS) MND(update_only_line_graphics_data, METH_NOARGS) MND(bell, METH_NOARGS)
-                                                    MND(current_selections, METH_VARARGS) MND(update_graphics_layers, METH_NOARGS)
-                                                        MND(rendered_scroll_state, METH_NOARGS) MND(scrollbar_geometry, METH_NOARGS) MND(has_scrollbar, METH_O)
-                                                            MND(is_selection_dirty, METH_NOARGS){
-                                                                "select_graphic_rendition", (PyCFunction)_select_graphic_rendition, METH_VARARGS, ""},
+    MND(reverse_index,
+        METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS) MND(ignore_bells_for, METH_VARARGS)
+        MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_NOARGS) MND(current_key_encoding_flags, METH_NOARGS)
+            MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS) MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS)
+                MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O) MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS)
+                    MND(send_escape_code_to_child, METH_VARARGS) MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS)
+                        MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS) MND(smooth_scroll_to, METH_VARARGS)
+                            MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(smooth_scroll_overflow, METH_VARARGS)
+                                MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS) MND(toggle_alt_screen, METH_NOARGS)
+                                    MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O) MND(paste_bytes, METH_O) MND(focus_changed, METH_O)
+                                        MND(has_focus, METH_NOARGS) MND(has_activity_since_last_focus, METH_NOARGS) MND(copy_colors_from, METH_O)
+                                            MND(set_marker, METH_VARARGS) MND(marked_cells, METH_NOARGS) MND(scroll_to_next_mark, METH_VARARGS)
+                                                MND(update_only_line_graphics_data, METH_NOARGS) MND(bell, METH_NOARGS) MND(current_selections, METH_VARARGS)
+                                                    MND(update_graphics_layers, METH_NOARGS) MND(rendered_scroll_state, METH_NOARGS)
+                                                        MND(scrollbar_geometry, METH_NOARGS) MND(has_scrollbar, METH_O) MND(is_selection_dirty, METH_NOARGS){
+                                                            "select_graphic_rendition", (PyCFunction)_select_graphic_rendition, METH_VARARGS, ""},
 
     {NULL} /* Sentinel */
 };

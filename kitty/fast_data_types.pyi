@@ -1328,6 +1328,9 @@ class Screen:
     def send_escape_code_to_child(self, code: int, text: Union[str, bytes, Tuple[Union[str, bytes], ...]]) -> bool:
         pass
 
+    def consume_activation_serial(self, serial: int, max_age: float = -1) -> bool:
+        pass
+
     def reset_callbacks(self) -> None:
         pass
 

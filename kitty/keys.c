@@ -195,9 +195,11 @@ format_mods(unsigned mods) {
 }
 
 // Encodes a key event for the program in screen, with the next serial and the
-// time of the event if the program asked for them
+// time of the event if the program asked for them. If is_user_input, the
+// serial of a reported press or release is remembered so that the program can
+// refer to it.
 static int
-encode_key_for_screen(Screen *screen, const GLFWkeyevent *ev, KeyEventReport *report, char *output) {
+encode_key_for_screen(Screen *screen, const GLFWkeyevent *ev, bool is_user_input, KeyEventReport *report, char *output) {
     const unsigned flags = screen_current_key_encoding_flags(screen);
     zero_at_ptr(report);
     if (!(flags & KEY_ENCODING_REPORT_SERIALS)) return encode_glfw_key_event(ev, screen->modes.mDECCKM, flags, NULL, output);
@@ -208,6 +210,7 @@ encode_key_for_screen(Screen *screen, const GLFWkeyevent *ev, KeyEventReport *re
     report->time_us = screen_input_event_time(screen, ev->timestamp ? ev->timestamp : monotonic());
     const int ans = encode_glfw_key_event(ev, screen->modes.mDECCKM, flags, report, output);
     if (!report->reported) screen->reported_input = saved;
+    else if (is_user_input && ev->action != GLFW_REPEAT) screen_record_activation_serial(screen, report->serial);
     return ans;
 }
 
@@ -226,7 +229,7 @@ send_key_to_child(id_type window_id, Screen *screen, const GLFWkeyevent *ev) {
     }
     char encoded_key[KEY_BUFFER_SIZE] = {0};
     KeyEventReport report;
-    int size = encode_key_for_screen(screen, ev, &report, encoded_key);
+    int size = encode_key_for_screen(screen, ev, true, &report, encoded_key);
     if (size == SEND_TEXT_TO_CHILD) {
         schedule_write_to_child(window_id, 1, text, strlen(text));
         debug("sent key as text to child (window_id: %llu): %s\n", window_id, text);
@@ -410,10 +413,10 @@ fake_scroll(Window *w, int amount, bool upwards) {
     KeyEventReport report;
     while (amount-- > 0) {
         ev.action = GLFW_PRESS;
-        int size = encode_key_for_screen(screen, &ev, &report, encoded_key);
+        int size = encode_key_for_screen(screen, &ev, false, &report, encoded_key);
         if (size > 0) schedule_write_to_child(w->id, 1, encoded_key, size);
         ev.action = GLFW_RELEASE;
-        size = encode_key_for_screen(screen, &ev, &report, encoded_key);
+        size = encode_key_for_screen(screen, &ev, false, &report, encoded_key);
         if (size > 0) schedule_write_to_child(w->id, 1, encoded_key, size);
     }
 }
@@ -472,7 +475,7 @@ send_mock_key_to_window(PyObject *self UNUSED, PyObject *args, PyObject *kw) {
     if (timestamp_us >= 0) ev.timestamp = screen->reported_input.clock_origin + timestamp_us * 1000;
     char output[KEY_BUFFER_SIZE] = {0};
     KeyEventReport report;
-    int num = encode_key_for_screen(screen, &ev, &report, output);
+    int num = encode_key_for_screen(screen, &ev, true, &report, output);
     if (num == SEND_TEXT_TO_CHILD) screen_write_to_child(screen, text, strlen(text));
     else if (num > 0) screen_write_to_child(screen, output, num);
     Py_RETURN_NONE;
