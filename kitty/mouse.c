@@ -1154,16 +1154,12 @@ release_is_click(const Window *w, int button) {
 static unsigned
 multi_click_count(const Window *w, int button) {
     const ClickQueue *q = &w->click_queues[button];
-    double multi_click_allowed_radius = radius_for_multiclick();
-    if (q->length > 2) {
-        // possible triple-click
-        if (N(1).at - N(3).at <= 2 * OPT(click_interval) && distance(N(1).x, N(1).y, N(3).x, N(3).y) <= multi_click_allowed_radius) return 3;
+    const double radius = radius_for_multiclick();
+    for (unsigned count = 1; count < q->length; count++) {
+        const Click *press = &N(count), *prev = press - 1;
+        if (press->at - prev->at > OPT(click_interval) || distance(press->x, press->y, prev->x, prev->y) > radius) return count;
     }
-    if (q->length > 1) {
-        // possible double-click
-        if (N(1).at - N(2).at <= OPT(click_interval) && distance(N(1).x, N(1).y, N(2).x, N(2).y) <= multi_click_allowed_radius) return 2;
-    }
-    return q->length ? 1 : 0;
+    return q->length;
 }
 
 
