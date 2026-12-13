@@ -125,21 +125,18 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- A new escape code :doc:`protocol <open-url-protocol>` for programs to ask
-  kitty to open URLs, exactly as if the user clicked on a hyperlink, respecting
-  :opt:`allow_hyperlinks` and the other settings for opening URLs, and working
-  over SSH. URLs are only opened in response to a key press or click by the
-  user, identified by the serials of events, which the keyboard protocol can now
-  also :ref:`report <report_serials>`
-
-- Keyboard protocol: When querying the progressive enhancement flags, report
-  only the flags kitty supports
-
 - New rendering engine: kitty now renders with **Metal** on macOS and
   **Vulkan** on Linux and BSD, falling back to OpenGL and, on systems with no
   usable GPU such as virtual machines, to CPU rendering. Use the new
   :opt:`gpu_driver` option to control which drivers are tried and
   :option:`kitty --debug-rendering` to see which one was chosen
+
+- Much faster: startup shows the first frame ~25-35ms sooner on Linux and even
+  more on macOS (see :option:`kitty --debug-startup`), output throughput is
+  greatly improved, especially for non-ASCII and CJK text, and the scrollback
+  uses less than half the memory. See :doc:`performance` for updated
+  comparisons with other terminals. The :doc:`benchmark kitten
+  <performance>` has new benchmarks and can save results as JSON
 
 - Allow kitty windows to float over another window, the tab or the OS window,
   with :code:`launch --type=float-window`, :code:`--type=float-tab` and
@@ -148,21 +145,18 @@ Detailed list of changes
   <at-set-float-spec>`, shown and hidden as scratch pads, cascaded so that they
   do not hide each other, cycled through with :ac:`next_float` and
   :ac:`previous_float`, and have their own borders and drop shadows, see
-  :ref:`floats`. :ac:`focus_visible_window` and the other actions that select
-  windows visually show a list of windows when floating windows would cover the
-  window numbers, or windows would have no number. Docked windows are
-  now placed with :option:`launch --dock-spec`, the :code:`--dock-edge`,
-  :code:`--dock-size` and :code:`--dock-skip-focus` options are deprecated
+  :ref:`floats`. Docked windows are now placed with :option:`launch
+  --dock-spec`, the :code:`--dock-edge`, :code:`--dock-size` and
+  :code:`--dock-skip-focus` options are deprecated
 
 - The confirmations and questions kitty asks, such as when closing a tab or OS
   window or when a program wants to read the clipboard, are now shown in
   translucent popups floating over the window, sized to fit, rather than in
   overlay windows that cover it. Floating windows created with
   :code:`modal=yes` in :option:`launch --float-spec` are modal in the same
-  way. The :ac:`close_window` action can be used to close modal windows,
-  including kitty's own popups. The :ac:`command_palette` is now shown in a
-  popup floating over the tab and the :ac:`kitten` action can show kittens in
-  popups with :code:`--float-spec`
+  way. The :ac:`command_palette` is now shown in a popup floating over the tab
+  and the :ac:`kitten` action can show kittens in popups with
+  :code:`--float-spec`
 
 - Support for **bidirectional text** (Arabic, Hebrew, etc.), with correct
   shaping, cursor movement, IME and selection on right-to-left text, see
@@ -196,354 +190,174 @@ Detailed list of changes
   - Requesting :ref:`XDG activation tokens <activation_tokens>`, so programs
     launched from the terminal can get keyboard focus on Wayland
 
-- Much faster: startup shows the first frame ~25-35ms sooner on Linux and even
-  more on macOS (see :option:`kitty --debug-startup`), output throughput is
-  greatly improved, especially for non-ASCII and CJK text, and the scrollback
-  uses less than half the memory. See :doc:`performance` for updated
-  comparisons with other terminals. The :doc:`benchmark kitten
-  <performance>` has new benchmarks and can save results as JSON
+  - A new escape code :doc:`protocol <open-url-protocol>` for programs to ask
+    kitty to open URLs, exactly as if the user clicked on a hyperlink, respecting
+    :opt:`allow_hyperlinks` and the other settings for opening URLs, and working
+    over SSH. URLs are only opened in response to a key press or click by the
+    user, identified by the serials of events, which the keyboard protocol can now
+    also :ref:`report <report_serials>`
 
-- The ``sync_to_monitor`` and ``repaint_delay`` options are replaced by
-  :opt:`render_interval`, which syncs redraws to the monitor refresh rate with
-  an optional frame rate cap. Old settings are converted automatically. The
-  ``input_delay`` option has been removed as it is no longer needed
-
-- macOS: kitty now requires macOS 14 or newer
+  - :doc:`DnD protocol </dnd-protocol>`: Report the action the drop target
+    actually performed when a drag finishes, so that programs only delete
+    moved data once the target confirms the move (:iss:`11023`), and indicate
+    whether the target of a dropped symlink is a file or a directory using a
+    new ``T`` key (:iss:`11025`)
 
 - Unicode: Add support for Unicode 18. Spacing combining marks, such as Indic
   and Myanmar vowel signs, now widen the cell they combine into, matching the
   widths computed by shells, readline and tmux, see :ref:`spacing_marks`
   (:iss:`8533`)
 
+- The ``sync_to_monitor`` and ``repaint_delay`` options are replaced by
+  :opt:`render_interval`, which syncs redraws to the monitor refresh rate with
+  an optional frame rate cap. Old settings are converted automatically. The
+  ``input_delay`` option has been removed as it is no longer needed
+
 - Sessions: A new :ac:`set_session` action and :ref:`kitten @ set-session
   <at-set-session>` command to move existing windows and tabs to another
-  session (:iss:`10941`)
-
-- Sessions: Fix several issues with saving and restoring sessions: windows not
-  created in a session are now treated as belonging to the session of their tab
-  (:pull:`10956`), literal dollar signs are preserved and relative paths in
-  :option:`launch --cwd` are resolved relative to the session file
+  session (:iss:`10941`). Fix several issues with saving and restoring
+  sessions, including windows not created in a session not belonging to the
+  session of their tab (:pull:`10956`) and the shell being restored in the
+  wrong working directory (:iss:`10964`)
 
 - :doc:`Custom shaders </custom-shaders>`: Allow shaders to draw the progress
   bars reported by programs with OSC 9;4, a sample shader is included
-  (:iss:`10923`)
-
-- :opt:`cursor_trail_start_threshold`: Add a ``prompt`` keyword to show the
-  cursor trail only for movement at the shell prompt (:iss:`8147`)
-
-- A new option :opt:`ime_preedit_style` to control how the pre-edit text of
-  input methods and dictation is styled (:iss:`10739`)
-
-- A new :option:`kitty --exit-code-from-first-window` flag to have kitty exit
-  with the exit code of the program running in its first window. The choose-app
-  kitten uses it to report the exit status of programs run in kitty, with
-  :option:`--wait-exit-code <kitty +kitten choose_app --wait-exit-code>`
-
-- Remote control: Automatically remove stale sockets left behind by a killed
-  kitty when using :option:`kitty --listen-on`
-
-- :doc:`choose-files </kittens/choose-files>`: Add a :opt:`max_depth
-  <kitten-choose_files.max_depth>` option to limit how deep the directory scan
-  goes (:iss:`10798`)
-
-- Include Python type stub files in the installed package for better editor
-  integration (:iss:`10955`)
-
-- Building kitty now requires libfribidi, libbrotlidec (except on macOS) and,
-  for the Vulkan driver, the Vulkan headers
-
-- Fix a crash when pressing a key immediately after clicking a hyperlink that
-  opens an overlay window (:iss:`10953`) and rare crashes when mappings,
-  watchers, bell handlers or custom tab bars create or resize windows
-
-- Fix a crash when a soft reset of the terminal causes a watcher to shrink the
-  window, leaving the cursor below the bottom of the screen (:iss:`11083`)
-
-- Fix selections jumping to other text when only part of the screen scrolls
-  (:iss:`10930`)
-
-- Fix visual window selection failing when the only eligible window has no
-  character in :opt:`visual_window_select_characters`
-
-- Fix clipboard writes being lost when permission is granted before all the
-  data has been received
-
-- Close the clipboard write permission dialog when its write request is
-  abandoned, for example, because the program started a new write request or
-  sent invalid data
-
-- Remove control codes from the program name shown in the OSC 5522 clipboard
-  permission dialog, to prevent programs from spoofing the dialog
-
-- OpenGL: Report the error and exit cleanly instead of crashing when the
-  driver fails to map a GPU buffer, for example when it is out of memory
-  (:iss:`10976`)
-
-- OpenGL: Fix the GPU memory of a closed OS window not being freed until kitty
-  exits
-
-- Fix various text rendering issues: pointed Hebrew and Arabic lam-alef
-  ligatures being grouped with the wrong cells (:iss:`10891`), combining chars
-  at the start of a soft wrapped line not being drawn (:iss:`10929`), the
-  cursor taking the colors of the cell above it (:iss:`10892`), dim text under
-  the cursor being hard to read with a fixed :opt:`cursor_text_color`
-  (:pull:`10948`) and adjacent explicitly sized characters being merged when
-  copied or viewed in the scrollback pager
-
-- Fix the wrong face being selected for named styles of variable fonts in font
-  collections. Variable fonts in WOFF/WOFF2 files are now supported
-
-- Fix screenshots and thumbnails no longer working after two were requested at
-  the same time
-
-- :doc:`launch <launch>`: Fix the :code:`app-id` and :code:`name` settings in
-  :option:`launch --os-panel` being ignored for desktop panels (:iss:`10959`)
-
-- :doc:`transfer kitten </kittens/transfer>`: Fix the total size shown in the
-  confirmation prompt and progress display when sending directories or links
-  (:pull:`11089`)
-
-- :doc:`transfer kitten </kittens/transfer>`: Fix a hang when sending only
-  directories or when the receiver rejects all files before data transfer starts
-  (:pull:`11088`)
-
-- :doc:`transfer kitten </kittens/transfer>`: Fix receiving directory trees
-  containing read-only directories, preserve directory modification times
-  (:pull:`10958`) and don't lose the existing destination when creating a link
-  fails
-
-- :doc:`transfer kitten </kittens/transfer>`: When receiving over an existing
-  file in a directory that is not writable, preserve the file if the transfer
-  is interrupted (:pull:`10961`)
-
-- :doc:`dnd kitten </kittens/dnd>`: When moving files, only remove source
-  files that were actually moved, leaving files added or changed during the
-  drop in place and listing them. Never follow symlinks when removing the
-  moved files, and sanitize file names before displaying them (:pull:`10962`)
-
-- :doc:`dnd kitten </kittens/dnd>`: Preserve an existing destination file when
-  replacing it with a dropped directory fails (:pull:`10963`)
-
-- :doc:`DnD protocol </dnd-protocol>`: Indicate whether the target of a dropped
-  symlink is a file or a directory using a new ``T`` key, needed to recreate
-  symlinks on platforms such as Windows (:iss:`11025`). Terminals that accept
-  this key in data sent by drag sources advertise it in their response to the
-  protocol support query. The :doc:`dnd kitten </kittens/dnd>` uses it when
-  dragging symlinks to remote machines. kitty now ignores unknown keys in DnD
-  protocol escape codes, as required by the specification
-
-- :doc:`DnD protocol </dnd-protocol>`: Fix queries for protocol support sent
-  while a chunked transfer is in progress being treated as part of the transfer
-  instead of being answered
-
-- :doc:`DnD protocol </dnd-protocol>`: Report the action the drop target
-  actually performed when a drag finishes, so that programs only delete moved
-  data once the target confirms the move. The :doc:`dnd kitten </kittens/dnd>`
-  now uses this, instead of the action negotiated during the drag, to decide
-  whether to remove moved files (:iss:`11023`)
-
-- Wayland: Fix programs that dragged data into kitty never being told the
-  drop was successful
-
-- Wayland: Fix the shadow of the client side window decorations being left
-  behind on top of the window after maximizing it on some compositors such as
-  WSLg (:iss:`11074`)
-
-- X11: Fix programs that dragged data into kitty always being told it would be
-  copied, even when it would be moved, and being told the drop succeeded when
-  it failed or was rejected. Also tell programs that data dragged from kitty
-  can be moved
-
-- :ac:`save_as_session`: Fix the working directory of a program running in the
-  shell being saved instead of that of the shell, so the restored shell started
-  in the wrong directory (:iss:`10964`)
-
-- Fix a crash when rendering long runs of text in a smaller area with the
-  :doc:`text sizing protocol </text-sizing-protocol>` (:pull:`10968`)
-
-- Linux: Desktop notifications: Look up icons in the configured icon theme,
-  not just the default one
-
-- Wayland: Fix a touch sometimes being ignored (:iss:`10947`)
-
-- X11: Fix dropping files into programs such as the :doc:`dnd kitten
-  </kittens/dnd>` failing silently (:iss:`10944`)
-
-- XWayland: Fix touchpad scrolling being too slow or too fast when both a
-  touchpad and a mouse wheel are used (:iss:`10938`)
-
-- macOS: Fix notification urgency being ignored
-
-- Bash integration: Fix prompts whose last newline is inside a command
-  substitution being garbled or producing errors, including when the
-  substitution contains quoted brackets
-
-- macOS: Fix the Paste menu and its keyboard shortcut not working with non-text
-  clipboard data when the terminal application enables enhanced paste events.
-
-- Fix the strips left at the ends of the tab bar when the window size is not a
-  multiple of the cell size being drawn in :opt:`tab_bar_margin_color` even
-  when :opt:`tab_bar_margin_width` is zero (:iss:`10977`)
-
-- Graphics protocol: Fix images displayed using Unicode placeholders vanishing
-  briefly when a synchronized update starts just after a virtual placement is
-  created (:iss:`11003`)
-
-- Fix the strips at the ends of the tab bar next to its empty part being drawn
-  in the terminal background color instead of :opt:`tab_bar_background`, and
-  with a different tint when there is a background image
-
-- Fix the strips at the ends of the tab bar not matching tabs that end with a
-  block or powerline character, that are in reverse video, that have the same
-  background color as the tab bar or that use its default colors
-
-- Fix the cursor ending up below its line after a resize when the re-wrapped
-  lines below it overflow into the scrollback (:iss:`10981`)
-
-- Fix terminal output being truncated on resize with
-  :opt:`scrollback_fill_enlarged_window` enabled
-
-- When :doc:`editing a remote file <kittens/remote_file>`, preserve changes
-  made on the remote machine when the editor closes with no local changes to upload
-
-- Fix smooth scrolling in kittens occasionally stopping one pixel short of
-  where it should
-
-- Fix the character after a restored cursor overwriting the last cell of a
-  full row, for example after leaving a full screen program
-
-- Fix the window size shown while resizing being garbled with fonts that have
-  embedded bitmaps, such as Terminus TTF, and the glyphs of fonts with 2 or 4
-  bit embedded bitmaps being garbled (:pull:`10992`)
-
-- X11: Fix text typed by text expanders such as espanso or by xdotool
-  sometimes having the wrong modifiers, for example being shifted, after
-  switching from the physical keyboard (:pull:`10993`)
-
-- X11: Honor modifiers added or cleared by a custom XKB keymap when it
-  redirects a key press or release (:iss:`1990`)
-
-- terminfo: Add the non-standard :code:`XT` boolean capability, indicating
-  support for xterm sequences such as OSC titles and mouse tracking, as used
-  by GNU screen and tmux
-
-- :doc:`Custom shaders </custom-shaders>`: Compile shaders much faster by using
-  the shader-slang compiler library via a new :file:`kitty-slangc` helper
-  program that is started once for many compilations, instead of running
-  :file:`slangc` for every compilation. Building kitty now needs the
-  shader-slang development files and a C++ compiler
-
-- Bash integration: Fix the shell started by :ref:`clone-in-kitty
-  <clone_shell>` hanging forever when ``PATH`` contains a directory with a
-  space in its name (:pull:`11004`)
-
-- macOS: Fix the working directory of a different process sometimes being used
-  for new windows when the working directory of the foreground process cannot
-  be read, for example because it is running as another user (:pull:`11005`)
-
-- Fix ``kitten @ set-colors`` and other kittens crashing when parsing an
-  ``rgb:`` color whose components have different numbers of digits, such as
-  ``rgb:12/3/4`` (:pull:`11006`)
+  (:iss:`10923`). Shaders are also compiled much faster, using the
+  shader-slang compiler library via a :file:`kitty-slangc` helper program
 
 - Mouse :code:`release` mappings now also work for buttons whose press starts
   a selection, running after the selection ends. This can be used to open
   links and move the cursor at the shell prompt without the delay of
   :opt:`click_interval`, see :ref:`mouse_map <conf-kitty-mouse.mousemap>` (:pull:`11007`)
 
-- ssh kitten: Split the destination into user and host at the last ``@``, like
-  ssh does, so that :file:`ssh.conf` settings apply to destinations whose user
-  name contains an ``@``, such as ``me@example.com@myhost`` (:pull:`11018`)
+- A new option :opt:`ime_preedit_style` to control how the pre-edit text of
+  input methods and dictation is styled (:iss:`10739`)
 
-- Linux: Fix emoji from COLRv0 fonts whose base glyphs are empty, such as
-  Twemoji Mozilla, being drawn too low and cut off, and the tops and bottoms
-  of emoji that extend beyond the font's ascent, such as those of Segoe UI
-  Emoji, being cut off (:iss:`11021`)
-
-- URL detection: Fix short URLs followed by a space or other character that is
-  not part of them, not being detected under the mouse at some characters of
-  their prefix, such as the ``p`` of ``http://ab.de``
-
-- Fix programs that set their own background color not being notified of
-  light/dark color scheme preference changes via mode 2031. The reported
-  preference is now always that of the configured background color, ignoring
-  any background set by the program or by :ref:`at-set-colors` without
-  :option:`--configured <kitten @ set-colors --configured>`, and programs are
-  notified only when it changes (:pull:`11040`). When the system theme changes,
-  kitty applies both the automatic theme and the SSH session colors before
-  reporting the new preference.
-
-- Linux: Add translations of the names and descriptions in the desktop files
-  for many languages
-
-- Fix text following a hyperlink at the end of a line being shown as part of
-  that link, or of a different link, when viewing the scrollback in a pager or
-  getting it, or the output of a command, as ANSI text
-
-- Fix text drawn while a hyperlink is open, or shown while rendering is paused,
-  sometimes linking to a different URL, or to none, after unused hyperlinks are
-  freed
-
-- Bash integration: Fix :ref:`clone-in-kitty <clone_shell>` on bash >= 5.2
-  dropping all environment variables that sort after an exported variable
-  without a value, such as ``OLDPWD`` before the first ``cd``, so that
-  ``PATH`` and ``VIRTUAL_ENV`` were not cloned
-
-- Preserve scrollback hyperlinks in ANSI exports when their opening sequence
-  has been cut from the pager history being exported
-
-- The escape codes to set the foreground, background, cursor and selection
-  colors (OSC 10, 11, 12, 17 and 19) now ignore a value that is not a color,
-  instead of resetting the color, as is done for the other color escape codes
-
-- The escape codes to reset colors (OSC 110, 111, 112, 117 and 119) no longer
-  reply to a ``?`` value with the color, they reset the color
-
-- Graphics protocol: Fix images with :ref:`indexed color data
-  <indexed_color_data>` not using the new foreground, background, cursor or
-  selection colors after they were reset by an escape code
-
-- OSC 21: Report the opacity of transparent background colors as it was set,
-  instead of after rounding it down to 8 bits, so that ``0.5`` is no longer
-  reported as ``0.4980``. An opacity of ``nan`` now means the opacity of the
-  background, as does any other value that is not a number
-
-- The color escape codes now accept only decimal numbers for color indices and
-  opacities, as specified, instead of the numbers accepted by Python, with
-  underscores, signs for indices, non-ASCII digits, ``inf`` and so on
-
-- OSC 21: Notify watchers, the tab bar and the window decorations about
-  changes to the background color, as is done for OSC 11
-
-- OSC 21: ``transparent_background_color8`` is now an unknown field, as
-  documented only seven transparent background colors are supported and the
-  eighth could be set but was never used
-
-- OSC 21: Preserve palette colors when a value contains only an opacity
-
-- Cursor trail: Animate the trail when the cursor moves to a different window
-  after kitty has been idle, instead of jumping straight to the new cursor
-
-- Cursor trail: Respect :opt:`cursor_trail_start_threshold` after switching
-  between tabs whose cursors are at the same position
-
-- Graphics protocol: Only delete temporary image files that are inside a
-  temporary directory, not in directories whose names merely start with the
-  name of one, such as :file:`/tmpdata`
-
-- Graphics protocol: Fix a program being able to hang kitty by transmitting an
-  image in shared memory whose name is that of a FIFO in the shared memory
-  directory, and on DragonFly BSD to read and remove files outside of it with
-  a name containing :file:`..`
+- :opt:`cursor_trail_start_threshold`: Add a ``prompt`` keyword to show the
+  cursor trail only for movement at the shell prompt (:iss:`8147`)
 
 - macOS: A new option :opt:`confirm_quit_on_logout` to have kitty quit without
   asking for confirmation when logging out, restarting or shutting down
   (:iss:`11076`)
 
-- Fix ``~`` not being expanded in :ref:`include <include>` paths in the config
-  files of kittens, such as :file:`ssh.conf`
+- A new :option:`kitty --exit-code-from-first-window` flag to have kitty exit
+  with the exit code of the program running in its first window
+
+- :doc:`choose-files </kittens/choose-files>`: Add a :opt:`max_depth
+  <kitten-choose_files.max_depth>` option to limit how deep the directory scan
+  goes (:iss:`10798`)
+
+- Remote control: Automatically remove stale sockets left behind by a killed
+  kitty when using :option:`kitty --listen-on`
+
+- Include Python type stub files in the installed package for better editor
+  integration (:iss:`10955`)
+
+- Linux: Add translations of the names and descriptions in the desktop files
+  for many languages
+
+- macOS: kitty now requires macOS 14 or newer
+
+- Building kitty now requires libfribidi, libbrotlidec (except on macOS), the
+  shader-slang development files and a C++ compiler and, for the Vulkan
+  driver, the Vulkan headers
+
+- Fix several crashes: when pressing a key immediately after clicking a
+  hyperlink that opens an overlay window (:iss:`10953`), when a watcher
+  resizes the window during a soft reset (:iss:`11083`), when rendering long runs of text in a smaller area with the
+  text sizing protocol (:pull:`10968`) and, with OpenGL, when the driver fails
+  to map a GPU buffer (:iss:`10976`)
+
+- Fix various text rendering issues: pointed Hebrew and Arabic lam-alef
+  ligatures being grouped with the wrong cells (:iss:`10891`), combining chars
+  at the start of a soft wrapped line not being drawn (:iss:`10929`), the
+  cursor taking the colors of the cell above it (:iss:`10892`), dim text under
+  the cursor being hard to read with a fixed :opt:`cursor_text_color`
+  (:pull:`10948`), fonts with embedded bitmaps such as Terminus TTF being
+  garbled (:pull:`10992`) and the wrong face being selected for named styles
+  of variable fonts in font collections. Variable fonts in WOFF/WOFF2 files
+  are now supported
+
+- Linux: Fix emoji from some COLRv0 fonts, such as Twemoji Mozilla and Segoe
+  UI Emoji, being drawn too low or cut off (:iss:`11021`)
+
+- Fix selections jumping to other text when only part of the screen scrolls
+  (:iss:`10930`)
+
+- Fix the cursor ending up below its line after a resize when the re-wrapped
+  lines below it overflow into the scrollback (:iss:`10981`) and terminal
+  output being truncated on resize with
+  :opt:`scrollback_fill_enlarged_window` enabled
+
+- Fix the strips at the ends of the tab bar being drawn in the wrong color in
+  various situations (:iss:`10977`)
+
+- Fix programs that set their own background color not being notified of
+  light/dark color scheme preference changes via mode 2031. The reported
+  preference is now always that of the configured background color
+  (:pull:`11040`)
+
+- Make the handling of color escape codes (OSC 10-19, 21 and 110-119) more
+  correct and consistent with the specification
 
 - Fix progress bars getting stuck when programs such as Cargo clear progress
   with a trailing semicolon in the escape sequence (``OSC 9;4;0;``)
+
+- Fix hyperlinks being applied to the wrong text when viewing the scrollback
+  in a pager or exporting it as ANSI text
+
+- Clipboard: Fix writes being lost when permission is granted before all the
+  data has been received, and prevent programs from spoofing the program name
+  shown in the OSC 5522 permission dialog
+
+- Graphics protocol: Fix a program being able to hang kitty by transmitting an
+  image in shared memory whose name is that of a FIFO, and only delete
+  temporary image files that are actually inside a temporary directory. Fix
+  images displayed using Unicode placeholders vanishing briefly
+  (:iss:`11003`)
+
+- :doc:`transfer </kittens/transfer>` and :doc:`dnd </kittens/dnd>` kittens:
+  Fix incorrect sizes in progress displays (:pull:`11089`), a hang when sending
+  only directories (:pull:`11088`), receiving trees containing read-only
+  directories (:pull:`10958`), and various cases where existing or source
+  files could be lost or removed (:pull:`10961`, :pull:`10962`,
+  :pull:`10963`)
+
+- Wayland/X11: Fix programs dragging data into kitty not being told the
+  correct result of the drop, and dropping files into programs such as the
+  dnd kitten failing silently on X11 (:iss:`10944`)
+
+- Bash integration: Fix prompts whose last newline is inside a command
+  substitution being garbled, and :ref:`clone-in-kitty <clone_shell>` hanging
+  when ``PATH`` contains a space (:pull:`11004`) or dropping environment
+  variables on bash >= 5.2
+
+- ssh kitten: Split the destination into user and host at the last ``@``, like
+  ssh does, so that :file:`ssh.conf` settings apply to user names containing
+  an ``@`` (:pull:`11018`)
+
+- :doc:`launch <launch>`: Fix the :code:`app-id` and :code:`name` settings in
+  :option:`launch --os-panel` being ignored for desktop panels (:iss:`10959`)
+
+- Fix ``kitten @ set-colors`` and other kittens crashing when parsing an
+  ``rgb:`` color whose components have different numbers of digits
+  (:pull:`11006`)
+
+- Wayland: Fix a touch sometimes being ignored (:iss:`10947`) and the shadow
+  of the client side decorations being left behind after maximizing on some
+  compositors such as WSLg (:iss:`11074`)
+
+- X11: Fix text typed by text expanders such as espanso or xdotool sometimes
+  having the wrong modifiers (:pull:`10993`) and honor modifiers changed by a
+  custom XKB keymap when it redirects a key (:iss:`1990`)
+
+- XWayland: Fix touchpad scrolling being too slow or too fast when both a
+  touchpad and a mouse wheel are used (:iss:`10938`)
+
+- macOS: Fix the Paste menu not working with non-text clipboard data when
+  the terminal application enables enhanced paste events, and the working
+  directory of a different process sometimes being used for new windows
+  (:pull:`11005`)
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
