@@ -1770,20 +1770,6 @@ class TestWindowHelpers(BaseTest):
                 {f'{prefix}-left': 1, f'{prefix}-right': 2, f'{prefix}-top': 3, f'{prefix}-bottom': 4},
             )
 
-    def test_close_confirmation_counts_background_windows(self):
-        from kitty.boss import Boss
-
-        def window(*commands):
-            child = SimpleNamespace(background_processes=[{'cmdline': [cmd]} for cmd in commands])
-            return SimpleNamespace(is_kitty_popup=False, has_running_program=False, child=child)
-
-        self.set_options({'confirm_os_window_close': (-2, True)})
-        boss = Boss.__new__(Boss)
-        msg, count = boss.close_windows_with_confirmation_msg([window('cat', 'sleep')])
-        self.ae(count, 1)
-        # The same two programs in separate windows should change only the window count.
-        self.ae(boss.close_windows_with_confirmation_msg([window('cat'), window('sleep')]), (msg, 2))
-
     def test_quit_close_event(self):
         from kitty import fast_data_types as f
         from kitty.boss import Boss

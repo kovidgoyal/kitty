@@ -1585,6 +1585,21 @@ class TestFloats(BaseTest):
         # Programs in modal windows created by launch are
         self.ae(msg([window('kitten', True), window('vim')])[1], 1)
 
+    def test_close_confirmation_counts_background_windows(self):
+        from kitty.boss import Boss
+
+        def window(*commands):
+            child = SimpleNamespace(background_processes=[{'cmdline': [cmd]} for cmd in commands])
+            return SimpleNamespace(is_kitty_popup=False, has_running_program=False, child=child)
+
+        self.set_options({'confirm_os_window_close': (-2, True)})
+        msg = Boss.close_windows_with_confirmation_msg.__get__(SimpleNamespace())
+        # Each window with background processes counts once towards the threshold,
+        # while the message still counts the processes
+        text, count = msg([window('cat', 'sleep')])
+        self.ae(count, 1)
+        self.ae(msg([window('cat'), window('sleep')]), (text, 2))
+
     def test_modal_popup_quit_and_menu_actions(self):
         from kitty.boss import Boss
         from kitty.fast_data_types import IMPERATIVE_CLOSE_REQUESTED, NO_CLOSE_REQUESTED, QUIT_CAUSE_NONE, QUIT_CAUSE_OS_REQUEST
