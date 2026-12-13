@@ -150,10 +150,15 @@ func TestChooseFilesIgnore(t *testing.T) {
 			}},
 		}},
 	}}
-	r := func(respect_ignores bool, expected string) {
+	r := func(respect_ignores bool, max_depth uint64, expected string, want_dirs ...string) {
 		ch := make(chan bool)
 		s := new_filesystem_scanner("/", ch, nil)
-		s.dir_reader = root.ReadDir
+		s.max_depth = max_depth
+		var dirs []string
+		s.dir_reader = func(path string) ([]fs.DirEntry, error) {
+			dirs = append(dirs, path)
+			return root.ReadDir(path)
+		}
 		s.file_reader = root.ReadFile
 		s.global_gitignore = ignorefiles.NewGitignore()
 		s.global_ignore = ignorefiles.NewGitignore()
@@ -172,12 +177,17 @@ func TestChooseFilesIgnore(t *testing.T) {
 		}
 		ci := CollectionIndex{}
 		actual := utils.Map(func(x ResultItem) string { return x.text }, s.Batch(&ci))
+		if len(want_dirs) > 0 && !slices.Equal(dirs, want_dirs) {
+			t.Errorf("Scanned directories %v at max_depth=%d, want %v", dirs, max_depth, want_dirs)
+		}
 		if diff := cmp.Diff(strings.Split(expected, ` `), actual); diff != "" {
 			t.Fatalf("Incorrect ignoring:\n%s", diff)
 		}
 	}
-	r(true, `x y b c.png x/s x/1 x/2 y/s y/3 y/4 y/5 x/s/m y/s/6`)
-	r(false, `x y a b c.png x/s x/1 x/2 x/3 y/s y/3 y/4 y/5 x/s/m x/s/n y/s/3 y/s/4 y/s/5 y/s/6`)
+	r(true, 1, "x y b c.png", "/")
+	r(false, 2, "x y a b c.png x/s x/1 x/2 x/3 y/s y/3 y/4 y/5", "/", "/x/", "/y/")
+	r(true, 0, `x y b c.png x/s x/1 x/2 y/s y/3 y/4 y/5 x/s/m y/s/6`)
+	r(false, 0, `x y a b c.png x/s x/1 x/2 x/3 y/s y/3 y/4 y/5 x/s/m x/s/n y/s/3 y/s/4 y/s/5 y/s/6`)
 }
 
 func TestChooseFilesScoring(t *testing.T) {

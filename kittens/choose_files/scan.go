@@ -84,6 +84,7 @@ type FileSystemScanner struct {
 	global_ignore                ignorefiles.IgnoreFile
 	respect_ignores, show_hidden bool
 	sort_by_last_modified        bool
+	max_depth                    uint64
 
 	err error
 }
@@ -415,6 +416,10 @@ func (fss *FileSystemScanner) worker() {
 		ignore_files = nil
 		if relpath, ignf := fss.collection.NextDir(pos); relpath != "" {
 			base = relpath + string(os.PathSeparator)
+			// The scan is breadth first, so all remaining directories are at least this deep.
+			if fss.max_depth > 0 && uint64(strings.Count(base, string(os.PathSeparator))) >= fss.max_depth {
+				break
+			}
 			dir = root_dir + base
 			if len(ignf) != 0 {
 				name := filepath.Base(relpath) + string(os.PathSeparator)
@@ -445,6 +450,7 @@ type FileSystemScorer struct {
 	global_gitignore, global_ignore ignorefiles.IgnoreFile
 	respect_ignores, show_hidden    bool
 	sort_by_last_modified           bool
+	max_depth                       uint64
 }
 
 func NewFileSystemScorer(root_dir, query string, filter Filter, only_dirs bool, on_results func(error, bool)) (ans *FileSystemScorer) {
@@ -479,6 +485,7 @@ func (fss *FileSystemScorer) Start() {
 		}
 		sc.show_hidden, sc.respect_ignores = fss.show_hidden, fss.respect_ignores
 		sc.sort_by_last_modified = fss.sort_by_last_modified
+		sc.max_depth = fss.max_depth
 		fss.scanner = sc
 		fss.scanner.Start()
 	} else {
@@ -652,6 +659,7 @@ type Settings interface {
 	ShowHidden() bool
 	RespectIgnores() bool
 	SortByLastModified() bool
+	MaxDepth() uint64
 	Filter() Filter
 	GlobalIgnores() ignorefiles.IgnoreFile
 	HighlightStyles() (string, string)
@@ -688,6 +696,7 @@ func (m *ResultManager) new_scorer() {
 	m.scorer.show_hidden = m.settings.ShowHidden()
 	m.scorer.global_ignore = m.settings.GlobalIgnores()
 	m.scorer.sort_by_last_modified = m.settings.SortByLastModified()
+	m.scorer.max_depth = m.settings.MaxDepth()
 	m.last_click_anchor = nil
 }
 
