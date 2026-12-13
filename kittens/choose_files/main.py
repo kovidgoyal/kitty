@@ -52,7 +52,10 @@ opt(
 Limit how many levels of the directory tree to scan. Set to :code:`1` to list
 only the contents of the current directory, :code:`2` to also scan its immediate
 subdirectories, and so on. The default of :code:`0` scans without a depth limit.
-The limit is relative to the directory you are browsing.""",
+The limit is relative to the directory you are browsing. Note that the limit also
+applies to searching: files deeper than the limit will not be found when you type a
+query. To change it for a single invocation, use, for example:
+:code:`kitten choose-files -o max_depth=1`.""",
 )
 
 opt(
