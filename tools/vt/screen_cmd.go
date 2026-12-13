@@ -257,6 +257,9 @@ func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upp
 }
 
 func (self *Screen) delete_lines_impl(start, count, top, bottom uint) {
+	if len(self.smooth_scroll.regions) > 0 {
+		self.ssr_lines_moved(start, bottom, true, false)
+	}
 	// remove the multiline chars intersecting the deleted lines [start, start + count)
 	self.nuke_multiline_char_intersecting_with(0, self.columns, start, start+1, false)
 	if int64(start)+int64(count) <= int64(bottom) {

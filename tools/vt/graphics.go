@@ -69,6 +69,8 @@ type image_ref struct {
 		offset   struct{ x, y int32 }
 	}
 	internal_id uint64
+	// The id of the smooth scroll region the image moves with, zero if none
+	smooth_scroll_region uint32
 }
 
 type image_rect struct {

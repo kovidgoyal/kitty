@@ -423,6 +423,14 @@ func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit 
 	rows_start, rows_limit := int(y), int(y)+1
 	if is_multicell {
 		rows_start, rows_limit = self.multicell_char_rows(start, y)
+		// The text of a multicell char is in all its cells, so it can only be changed if they are all present,
+		// rather than some of them being in the overflow buffers of a smooth scroll region, which would leave
+		// cells that no longer continue the char. A char cut off at the bottom of the screen is fine, its rows
+		// below the screen are gone. Its top row is on screen as the y of the cell is zero.
+		if !multicell_char_columns_are_complete(cells, start, limit) || (rows_limit-rows_start < int(cell.W1.Scale()) &&
+			self.ssr_char_continues_into_overflow_below(cell, start, rows_start, rows_limit)) {
+			return start, limit, 0
+		}
 	}
 	added = min(len(chars), max_num_codepoints_per_cell-len(text))
 	text = append(text, chars[:added]...)

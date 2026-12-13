@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -357,6 +358,15 @@ type screen_test_step struct {
 	// The number of images to draw for the screen as it is shown
 	Layer_count *int                         `json:"layer_count"`
 	Layers      []map[string]json.RawMessage `json:"layers"`
+	// The layers as if the screen was scrolled back by this many lines
+	Layers_scrolled_by *uint `json:"layers_scrolled_by"`
+	// The layers as they are drawn, with the smooth scroll regions
+	Drawn_layers []map[string]json.RawMessage `json:"drawn_layers"`
+	// The smooth scroll regions by id, compared for the given attributes only
+	Smooth_scroll_regions      map[string]map[string]json.RawMessage `json:"smooth_scroll_regions"`
+	Smooth_scroll_region_count *int                                  `json:"smooth_scroll_region_count"`
+	// The text in the overflow buffers of the smooth scroll regions by id, before and after them
+	Smooth_scroll_overflow map[string]map[string][]string `json:"smooth_scroll_overflow"`
 	// The events of the parser, checked by the parser tests
 	Events          json.RawMessage  `json:"events"`
 	Lines           map[int]string   `json:"lines"`
@@ -535,6 +545,25 @@ func (st *screen_test_state) run_op(op test_op) any {
 		s.UpdateSelection(count(0, 0), uint(op_arg[int](t, op, 1)), op_arg(t, op, 2, false), SelectionUpdate{Ended: op_arg(t, op, 3, true), Set_as_nearest_extend: op_arg(t, op, 4, false)})
 	case "text_for_selection":
 		return s.TextForSelection(op_arg(t, op, 0, false), op_arg(t, op, 1, false))
+	case "has_selection":
+		return s.HasSelection()
+	case "smooth_scroll_define":
+		return s.SmoothScrollDefine(uint32(count(0, 0)), count(1, 0), count(2, 0), count(3, 0), count(4, 0), count(5, 1),
+			op_arg(t, op, 6, false), op_arg(t, op, 7, false), position_arg(t, op, 8, 0))
+	case "smooth_scroll", "smooth_scroll_to":
+		var n int
+		var ok bool
+		if op.name == "smooth_scroll" {
+			n, ok = s.SmoothScroll(uint32(count(0, 0)), int32(op_arg[int](t, op, 1)))
+		} else {
+			n, ok = s.SmoothScrollTo(uint32(count(0, 0)), position_arg(t, op, 1, 0))
+		}
+		if !ok {
+			return nil
+		}
+		return n
+	case "smooth_scroll_remove":
+		return s.SmoothScrollRemove(uint32(count(0, 0)))
 	case "erase_last_command":
 		return s.EraseLastCommand()
 	case "clear_scrollback":
@@ -1072,7 +1101,7 @@ func (st *screen_test_state) check(step screen_test_step) {
 }
 
 func TestSharedScreenTests(t *testing.T) {
-	for _, name := range []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "graphics_tests.json"} {
+	for _, name := range []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "graphics_tests.json", "smooth_scroll_tests.json"} {
 		for _, test := range load_shared_tests(t, name) {
 			if is_buffer_test(test) {
 				continue
@@ -1136,4 +1165,24 @@ func check_multiline_chars(t *testing.T, s *Screen, not_torn bool, msg string) {
 			}
 		}
 	}
+}
+
+// A smooth scroll position argument of op. The test data is loaded with numbers as
+// float64, so positions beyond the range of int64 saturate, as they do in Python
+func position_arg(t testing.TB, op test_op, i int, def int64) int64 {
+	t.Helper()
+	if i >= len(op.args) {
+		return def
+	}
+	var f float64
+	if err := json.Unmarshal(op.args[i], &f); err != nil || f != math.Trunc(f) {
+		t.Fatalf("%s: invalid position argument %d: %s", op.name, i, op.args[i])
+	}
+	switch {
+	case f >= math.MaxInt64:
+		return math.MaxInt64
+	case f <= math.MinInt64:
+		return math.MinInt64
+	}
+	return int64(f)
 }

@@ -21,7 +21,7 @@ var _ = fmt.Print
 // description in kitty_tests/parser_tests.json. For now only the input of the
 // steps and the events it causes are run, the rest is for Screen.
 
-var shared_test_files = []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "linebuf_tests.json", "graphics_tests.json"}
+var shared_test_files = []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "linebuf_tests.json", "graphics_tests.json", "smooth_scroll_tests.json"}
 
 var test_keys = []string{"name", "screen", "line", "historybuf", "steps", "combinations"}
 
@@ -30,7 +30,8 @@ var step_keys = []string{
 	"url_start_at", "ansi", "visual_lines", "cmd_output", "cmd_output_ansi", "continued", "hyperlink_ids",
 	"selections", "widths", "state", "linebuf", "history", "cursor", "cells", "style_table", "cpu_cells", "wcswidth", "written",
 	"written_params", "current_colors", "callbacks", "clear_callbacks", "multiline_chars", "graphics", "payload", "response_code",
-	"images", "numbered_images", "layer_count", "layers",
+	"images", "numbered_images", "layer_count", "layers", "layers_scrolled_by", "drawn_layers", "smooth_scroll_regions",
+	"smooth_scroll_region_count", "smooth_scroll_overflow",
 }
 
 func check_keys(t testing.TB, what string, x map[string]any, allowed []string) {

@@ -15,7 +15,7 @@ var _ = fmt.Print
 // byte of the image id. Their images are made when the screen is rendered, as
 // refs of the virtual placement of the image, one for each run of cells of a
 // row. Matches the code of grman_put_cell_image() and of render_line_graphics()
-// in screen.c, without the smooth scroll regions.
+// in screen.c.
 
 // The number of a row/column diacritic, starting from 1, 0 if it is not one. Matches diacritic_to_num()
 func diacritic_to_num(ch rune) uint32 {
@@ -32,8 +32,8 @@ func color_to_id(c CellColor) uint32 { return (uint32(c) >> 8) & 0xffffff }
 // Make a ref of the virtual placement of the image, placement_id or the first
 // one if zero, showing the part of the image in the columns and rows of the
 // box of cells it is fit in starting at img_col, img_row, at the cells
-// starting at screen_row, screen_col. Matches grman_put_cell_image()
-func (self *graphics_manager) put_cell_image(screen_row int32, screen_col, image_id, placement_id, img_col, img_row, columns, rows uint32, cell cell_pixel_size) {
+// starting at screen_row, screen_col, moving with the smooth scroll region, if not zero. Matches grman_put_cell_image()
+func (self *graphics_manager) put_cell_image(screen_row int32, screen_col, image_id, placement_id, img_col, img_row, columns, rows, region uint32, cell cell_pixel_size) {
 	img := self.img_by_client_id(image_id)
 	if img == nil {
 		return
@@ -48,7 +48,7 @@ func (self *graphics_manager) put_cell_image(screen_row int32, screen_col, image
 	if virt == nil {
 		return
 	}
-	ref := image_ref{virtual_ref_id: virt.internal_id}
+	ref := image_ref{virtual_ref_id: virt.internal_id, smooth_scroll_region: region}
 	img_rows, img_columns := virt.num_rows, virt.num_cols
 	// If the number of columns or rows of the image is not set, compute them so that the image is as close as
 	// possible to its natural size
@@ -137,11 +137,36 @@ func (self *graphics_manager) put_cell_image(screen_row int32, screen_col, image
 	real.update_dest_rect(ref.num_cols, ref.num_rows, cell)
 }
 
-// Remove the cell images in the rows from top to bottom, inclusive. Matches grman_remove_cell_images() without
-// smooth scroll regions
-func (self *graphics_manager) remove_cell_images(top, bottom int32) {
+// The rows [top, bottom) of a vertically scrolling smooth scroll region. Matches CellImageRegionRows
+type cell_image_region_rows struct {
+	id          uint32
+	top, bottom int32
+}
+
+// Remove the cell images in the rows from top to bottom, inclusive, except the ones moving with the regions in kept
+// that are outside the rows of their region. Cell images in the overflow buffers of a region are created from the
+// cells of those buffers, not from the cells of the screen. Matches grman_remove_cell_images()
+func (self *graphics_manager) remove_cell_images(top, bottom int32, kept []cell_image_region_rows) {
 	self.filter_refs(func(ref *image_ref, _ *graphics_image) bool {
-		return !ref.is_virtual_ref && ref.is_cell_image() && ref.start_row >= top && ref.start_row+int32(ref.effective_num_rows)-1 <= bottom
+		if ref.is_virtual_ref || !ref.is_cell_image() || !(ref.start_row >= top && ref.start_row+int32(ref.effective_num_rows)-1 <= bottom) {
+			return false
+		}
+		if ref.smooth_scroll_region != 0 {
+			for _, r := range kept {
+				if r.id == ref.smooth_scroll_region {
+					return r.top <= ref.start_row && ref.start_row < r.bottom
+				}
+			}
+		}
+		return true
+	}, false, false, true)
+}
+
+// Remove the cell images in the row that are moving with the smooth scroll region. Matches
+// grman_remove_region_cell_images()
+func (self *graphics_manager) remove_region_cell_images(row int32, region_id uint32) {
+	self.filter_refs(func(ref *image_ref, _ *graphics_image) bool {
+		return !ref.is_virtual_ref && ref.is_cell_image() && ref.smooth_scroll_region == region_id && ref.start_row == row
 	}, false, false, true)
 }
 

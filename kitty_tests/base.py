@@ -421,6 +421,11 @@ class SharedTestStep(TypedDict, total=False):
     images: dict[str, dict[str, object] | None]
     layer_count: int
     layers: list[dict[str, object]]
+    layers_scrolled_by: int
+    drawn_layers: list[dict[str, object]]
+    smooth_scroll_regions: dict[str, dict[str, object]]
+    smooth_scroll_region_count: int
+    smooth_scroll_overflow: dict[str, dict[str, list[str]]]
     numbered_images: dict[str, dict[str, object] | None]
     callbacks: dict[str, object]
     clear_callbacks: bool
@@ -540,7 +545,7 @@ IMAGE_KEYS = ('width', 'height', 'client_id', 'client_number', 'is_4byte_aligned
 
 
 # The attributes of the layers checked by the shared tests, besides src_rect and dest_rect
-LAYER_KEYS = ('group_count', 'z_index', 'image_id', 'ref_id', 'indexed_px_sz', 'is_unscaled')
+LAYER_KEYS = ('group_count', 'z_index', 'image_id', 'ref_id', 'indexed_px_sz', 'is_unscaled', 'smooth_scroll_region')
 
 
 class GraphicsFrame(TypedDict):
@@ -1038,11 +1043,28 @@ class BaseTest(TestCase):
                 for ident, expected in step.get(key, {}).items():
                     self.check_image(expected, cast(GraphicsImage | None, lookup(int(ident))), f'{msg} {key}: {ident}')
             if 'layer_count' in step or 'layers' in step:
-                layers = s.grman.update_layers(s.scrolled_by, -1, -1, 2 / s.columns, 2 / s.lines, s.columns, s.lines, *cell_size)
+                # the layers as if the screen was scrolled back by layers_scrolled_by, without the smooth scroll regions
+                scrolled_by = step.get('layers_scrolled_by', s.scrolled_by)
+                layers = s.grman.update_layers(scrolled_by, -1, -1, 2 / s.columns, 2 / s.lines, s.columns, s.lines, *cell_size)
                 if 'layer_count' in step:
                     self.ae(step['layer_count'], len(layers), f'{msg} layer_count')
                 if 'layers' in step:
                     self.check_layers(step['layers'], layers, f'{msg} layers')
+            if 'drawn_layers' in step:
+                # the layers as they are drawn, with the smooth scroll regions
+                self.check_layers(step['drawn_layers'], s.update_graphics_layers(), f'{msg} drawn_layers')
+            if 'smooth_scroll_region_count' in step:
+                self.ae(step['smooth_scroll_region_count'], len(s.smooth_scroll_regions()), f'{msg} smooth_scroll_region_count')
+            for ident, expected_region in step.get('smooth_scroll_regions', {}).items():
+                regions = {r['id']: r for r in s.smooth_scroll_regions()}
+                self.assertIn(int(ident), regions, f'{msg} smooth_scroll_regions: {ident}')
+                for key, val in expected_region.items():
+                    self.ae(val, regions[int(ident)][key], f'{msg} smooth_scroll_regions: {ident} {key}')
+            for ident, sides in step.get('smooth_scroll_overflow', {}).items():
+                for side, rows in sides.items():
+                    if side not in ('before', 'after'):
+                        raise KeyError(f'{msg}: invalid smooth_scroll_overflow side: {side}')
+                    self.ae(tuple(rows), s.smooth_scroll_overflow(int(ident), side == 'before'), f'{msg} smooth_scroll_overflow: {ident} {side}')
             for attr, val in step.get('callbacks', {}).items():
                 self.ae(val, as_json(getattr(c, attr)), msg)
             if 'multiline_chars' in step:
