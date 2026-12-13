@@ -1376,6 +1376,7 @@ class Boss:
     def close_windows_with_confirmation_msg(self, windows: Iterable[Window], active_window: Window | None = None) -> tuple[str, int]:
         num_running_programs = 0
         num_background_programs = 0
+        num_background_windows = 0
         count_background = get_options().confirm_os_window_close[1]
         running_program = background_program = ''
         windows = sorted(windows, key=lambda w: 0 if w is active_window else 1)
@@ -1389,10 +1390,11 @@ class Boss:
                     num_running_programs += 1
                     running_program = running_program or (window.child.foreground_cmdline or [''])[0]
                 elif count_background and (bp := window.child.background_processes):
+                    num_background_windows += 1
                     num_background_programs += len(bp)
                     for q in bp:
                         background_program = background_program or (q['cmdline'] or [''])[0]
-        if num := num_running_programs + num_background_programs:
+        if num := num_running_programs + num_background_windows:
             if num_running_programs:
                 return ngettext(_('It is running: {0}.'), _('It is running: {0} and {1} other programs.'), num_running_programs).format(
                     green(running_program), num_running_programs - 1
