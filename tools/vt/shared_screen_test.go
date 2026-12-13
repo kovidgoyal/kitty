@@ -17,6 +17,8 @@ import (
 
 	"github.com/kovidgoyal/kitty/tools/utils/style"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
+
+	"github.com/kovidgoyal/kitty"
 )
 
 var _ = fmt.Print
@@ -112,6 +114,7 @@ func (h *test_host) RequestCapabilities(kind byte, query []byte) {
 }
 
 func (h *test_host) ReportDeviceAttributes(which uint, start_modifier byte) {
+	h.Screen.ReportDeviceAttributes(which, start_modifier)
 	if which == 0 && start_modifier == 0 {
 		payload := "?62;"
 		if strings.Contains(h.clipboard_control, "write-clipboard") {
@@ -370,11 +373,16 @@ type screen_test_step struct {
 	Cpu_cells       []test_cpu_cells `json:"cpu_cells"`
 	Multiline_chars string           `json:"multiline_chars"`
 	Written         *string          `json:"written"`
+	// written with {primary}, {secondary} and {version} replaced by the version of kitty
+	Written_template *string `json:"written_template"`
 	// The colors, by the names of kitty options, that the program running in the terminal currently sees, null for no color
 	Current_colors  map[string]*string   `json:"current_colors"`
 	Written_params  *test_written_params `json:"written_params"`
 	Clear_callbacks bool                 `json:"clear_callbacks"`
-	State           *struct {
+	// [[x, y, payload], ...] of the glyphs bound to cells, null for none
+	Bound_glyphs [][3]json.RawMessage `json:"bound_glyphs"`
+	Glyph_usage  map[string]int       `json:"glyph_usage"`
+	State        *struct {
 		Historybuf_count *uint `json:"historybuf.count"`
 		Cursor_visible   *bool `json:"cursor_visible"`
 		Cursor_key_mode  *bool `json:"cursor_key_mode"`
@@ -427,6 +435,9 @@ func (st *screen_test_state) run_op(op test_op) any {
 	t, s := st.t, st.s
 	t.Helper()
 	count := func(i int, def uint) uint { return op_arg(t, op, i, def) }
+	if result, handled := glyph_test_op(t, op); handled {
+		return result
+	}
 	switch op.name {
 	case "draw":
 		s.Draw([]rune(op_arg[string](t, op, 0)))
@@ -722,6 +733,7 @@ func (st *screen_test_state) check_used_cells(when string) {
 
 func run_shared_screen_test(t *testing.T, test shared_test) {
 	t.Helper()
+	defer reset_glyph_test_state()
 	var test_spec screen_spec
 	if test.screen != nil {
 		test_spec = decode_test_data[screen_spec](t, test.name+" screen", test.screen)
@@ -863,6 +875,15 @@ func (st *screen_test_state) check(step screen_test_step) {
 		}
 	}
 	st.check_graphics(step)
+	st.check_glyphs(step)
+	if step.Written_template != nil {
+		v := kitty.Version
+		want := strings.NewReplacer("{primary}", strconv.Itoa(v.Major+4000), "{secondary}", strconv.Itoa(v.Minor),
+			"{version}", fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)).Replace(*step.Written_template)
+		if got := st.out.String(); got != string(unescape_bytes(t, want)) {
+			t.Errorf("%s written_template: expected %q got %q", msg, want, got)
+		}
+	}
 	if step.Written != nil {
 		if got, want := st.out.String(), string(unescape_bytes(t, *step.Written)); got != want {
 			t.Errorf("%s written: expected %q got %q", msg, want, got)
@@ -1061,7 +1082,7 @@ func (st *screen_test_state) check(step screen_test_step) {
 }
 
 func TestSharedScreenTests(t *testing.T) {
-	for _, name := range []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "graphics_tests.json"} {
+	for _, name := range []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "graphics_tests.json", "glyph_tests.json"} {
 		for _, test := range load_shared_tests(t, name) {
 			if is_buffer_test(test) {
 				continue

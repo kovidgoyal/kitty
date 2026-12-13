@@ -161,6 +161,8 @@ typedef struct VGGlyph {
 // string.
 VGGlyph *vg_parse(const uint8_t *payload, size_t sz, const GlyphPlacement *placement, VGError *err, const char **err_msg);
 VGGlyph *vg_incref(VGGlyph *g);
+// The payload the glyph was parsed from
+const uint8_t *vg_payload(const VGGlyph *g, size_t *sz);
 
 // The result of rendering a glyph into an area of width x height pixels.
 // The rendered pixel with foreground color fg is color.rgb + fg * fg_weight

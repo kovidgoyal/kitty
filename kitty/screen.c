@@ -11034,6 +11034,30 @@ screen_is_emoji_presentation_base(PyObject UNUSED *self, PyObject *code_) {
     Py_RETURN_FALSE;
 }
 
+// The payload of the glyph protocol glyph bound to a cell when it was printed, None if none, for testing
+static PyObject *
+registered_glyph_at(Screen *self, PyObject *args) {
+    unsigned int x, y;
+    if (!PyArg_ParseTuple(args, "II", &x, &y)) return NULL;
+    if (x >= self->columns || y >= self->lines) {
+        PyErr_SetString(PyExc_IndexError, "Out of bounds");
+        return NULL;
+    }
+    const VGGlyph *g = cell_registered_glyph(linebuf_cpu_cells_for_line(self->linebuf, y) + x, self->text_cache);
+    if (!g) Py_RETURN_NONE;
+    size_t sz;
+    const uint8_t *payload = vg_payload(g, &sz);
+    return PyUnicode_FromStringAndSize((const char *)payload, sz);
+}
+
+// The number of glyphs registered with the glyph protocol and of text cache entries bound to glyphs, for testing
+static PyObject *
+glyph_usage(Screen *self, PyObject *args UNUSED) {
+    size_t count, memory;
+    tc_bound_glyph_usage(self->text_cache, &count, &memory);
+    return Py_BuildValue("{sI sn}", "registered", tc_glyph_registry(self->text_cache)->num_registered, "bound", (Py_ssize_t)count);
+}
+
 static PyObject *
 hyperlink_at(Screen *self, PyObject *args) {
     unsigned int x, y;
@@ -11740,7 +11764,7 @@ static PyMethodDef methods[] = {
                     MND(send_escape_code_to_child, METH_VARARGS) MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS)
                         MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS) MND(smooth_scroll_to, METH_VARARGS)
                             MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(smooth_scroll_overflow, METH_VARARGS)
-                                MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS) MND(toggle_alt_screen, METH_NOARGS)
+                                MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS) MND(registered_glyph_at, METH_VARARGS) MND(glyph_usage, METH_NOARGS) MND(toggle_alt_screen, METH_NOARGS)
                                     MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O) MND(paste_bytes, METH_O) MND(focus_changed, METH_O)
                                         MND(has_focus, METH_NOARGS) MND(has_activity_since_last_focus, METH_NOARGS) MND(copy_colors_from, METH_O)
                                             MND(set_marker, METH_VARARGS) MND(marked_cells, METH_NOARGS) MND(scroll_to_next_mark, METH_VARARGS)

@@ -759,6 +759,14 @@ content_hash(const uint8_t *key, size_t key_len) {
     return ans ? ans : 1;
 }
 
+const uint8_t *
+vg_payload(const VGGlyph *g, size_t *sz) {
+    // The key is the placement followed by the payload, see content_key()
+    const size_t offset = sizeof(g->placement.vb) + 3 * sizeof(int32_t);
+    *sz = g->key_len - offset;
+    return g->key + offset;
+}
+
 size_t
 vg_live_glyph_memory(void) {
     return live_glyph_memory;

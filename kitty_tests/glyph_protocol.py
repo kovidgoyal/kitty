@@ -152,319 +152,6 @@ class TestGlyphProtocol(BaseTest):
         parse_bytes(s, b'\x1b_2xyz\x1b\\', d)
         self.ae(d, [('error', 'Ignoring APC escape code that is not a valid glyph protocol message: not a glyph protocol message')])
 
-    def test_glyph_support_and_query_replies(self):
-        s = self.create_screen()
-
-        def q(cmd, expected):
-            s.callbacks.wtcbuf = b''
-            parse_bytes(s, f'\x1b_25a1;{cmd}\x1b\\'.encode())
-            self.ae(s.callbacks.wtcbuf.decode(), ''.join(f'\x1b_25a1;{x}\x1b\\' for x in expected))
-
-        q('s', ['s;fmt=vg'])
-        # replies are sent in the order the requests arrive
-        q('s\x1b\\\x1b_25a1;q;cp=41', ['s;fmt=vg', 'q;cp=41;reason=unknown'])
-        q('q;cp=E0A0', ['q;cp=e0a0;reason=unknown'])
-        q('q;cp=100000', ['q;cp=100000;status='])
-        q('q;cp=1003ff', ['q;cp=1003ff;status='])
-        q('q;cp=100400', ['q;cp=100400;reason=unknown'])
-        q('q', ['q;reason=malformed_query'])
-        q('q;cp=d800', ['q;reason=malformed_query'])
-        q('q;cp=41;grapheme=42', ['q;reason=malformed_query'])
-        q('q;grapheme=41,d800', ['q;reason=malformed_query'])
-        q('q;grapheme=1F468,200d,1f469', ['q;grapheme=1f468,200d,1f469;reason=unsupported'])
-        q('q;grapheme=' + ','.join(['10ffff'] * 32), ['q;grapheme=' + ','.join(['10ffff'] * 32) + ';reason=unsupported'])
-
-    def test_vg_parsing(self):
-        vb = (0, 0, 24, 24)
-
-        def pv(payload, vb=vb):
-            return parse_vg(payload.encode(), vb)
-
-        def path(d, vb=vb):
-            return pv('fill=nonzero,fg:' + d, vb)['layers'][0]['path']
-
-        def bad(payload, reason='malformed_payload', msg='', vb=vb):
-            with self.assertRaisesRegex(ValueError, f'^{reason}: {msg}', msg=payload):
-                pv(payload, vb)
-
-        def badpath(d, reason='malformed_payload', msg=''):
-            bad('fill=nonzero,fg:' + d, reason, msg)
-
-        # numbers and separators
-        self.ae(path('M1 2'), 'M 1 2')
-        self.ae(path('M1,2'), 'M 1 2')
-        self.ae(path('M 1 , 2'), 'M 1 2')
-        self.ae(path('M-1-2'), 'M -1 -2')
-        self.ae(path('M.5.5'), 'M 0.5 0.5')
-        self.ae(path('M1.5.5'), 'M 1.5 0.5')
-        self.ae(path('M+1e1-1E-1'), 'M 10 -0.1')
-        self.ae(path('M0.1e+1 2'), 'M 1 2')
-        self.ae(path('M 1 2 '), 'M 1 2')
-        badpath('M1. 2', msg='invalid or missing number')
-        badpath('M1,,2')
-        badpath('M,1 2')
-        badpath('M1 2,')
-        badpath('M1 2,L3 4', msg='comma not followed by a number')
-        badpath('M1e 2')
-        badpath('M1 2 3')
-        badpath('M1 2 L')
-        badpath('M1 2 X3 4', msg='invalid path command')
-        badpath('M1 2Z3 4')
-        badpath('M1 1e39', 'outline_too_large')
-        badpath('M1 1e9999', 'outline_too_large')
-        self.ae(path('M1 1e-9999'), 'M 1 0')
-        bad('stroke=1/miter,fg:M0 0', msg='invalid stroke cap')
-        badpath('', msg='path data must start with a moveto')
-        badpath('  ', msg='path data must start with a moveto')
-        badpath('L1 2', msg='path data must start with a moveto')
-
-        # commands
-        self.ae(path('M0 0 1 1 2 2'), 'M 0 0 L 1 1 L 2 2')
-        self.ae(path('m1 1 1 1'), 'M 1 1 L 2 2')
-        self.ae(path('M1 1h2v3H0V0'), 'M 1 1 L 3 1 L 3 4 L 0 4 L 0 0')
-        self.ae(path('M1 1l1 1zl1 1'), 'M 1 1 L 2 2 Z M 1 1 L 2 2')
-        self.ae(path('M1 1l1 1zm1 1'), 'M 1 1 L 2 2 Z M 2 2')
-        self.ae(path('M0 0L1 1ZZz'), 'M 0 0 L 1 1 Z')
-        self.ae(path('M0 0Z'), 'M 0 0 Z')
-        self.ae(path('M0 0C1 1 2 2 3 3S5 5 6 6'), 'M 0 0 C 1 1 2 2 3 3 C 4 4 5 5 6 6')
-        self.ae(path('M0 0c1 1 2 2 3 3s2 2 3 3'), 'M 0 0 C 1 1 2 2 3 3 C 4 4 5 5 6 6')
-        self.ae(path('M1 1S2 2 3 3'), 'M 1 1 C 1 1 2 2 3 3')
-        self.ae(path('M0 0Q1 1 2 0T4 0'), 'M 0 0 Q 1 1 2 0 Q 3 -1 4 0')
-        self.ae(path('M0 0q1 1 2 0t2 0t2 0'), 'M 0 0 Q 1 1 2 0 Q 3 -1 4 0 Q 5 1 6 0')
-        self.ae(path('M1 1T3 3'), 'M 1 1 Q 1 1 3 3')
-        self.ae(path('M0 0C1 1 2 2 3 3T5 5'), 'M 0 0 C 1 1 2 2 3 3 Q 3 3 5 5')
-
-        # arcs
-        self.ae(path('M0 0A0 5 0 0 1 10 0'), 'M 0 0 L 10 0')
-        self.ae(path('M1 1A5 5 0 0 1 1 1'), 'M 1 1')
-        self.ae(path('M0 0a5 5 0 1010 0'), path('M0 0A5 5 0 1 0 10 0'))
-        self.ae(path('M0 0a5,5,0,1,0,10,0'), path('M0 0A5 5 0 1 0 10 0'))
-        # half circle: two quarter turns
-        self.ae(path('M2 12A10 10 0 0 1 22 12').count('C'), 2)
-        # radii that are too small are scaled up to a half circle
-        self.ae(path('M2 12A1 1 0 0 1 22 12'), path('M2 12A10 10 0 0 1 22 12'))
-        # three quarters of a circle
-        self.ae(path('M12 2A10 10 0 1 1 2 12').count('C'), 3)
-        # less than a quarter
-        self.ae(path('M12 2A10 10 0 0 1 19.07 4.93').count('C'), 1)
-        p = path('M12 2A10 10 0 0 1 22 12').split()
-        self.ae(p[-2:], ['22', '12'])
-        self.ae(len(p), 3 + 7)
-        # Control points of a quarter circle are at 4/3*tan(pi/8)*r from the end points
-        k = 4 / 3 * 0.41421356237 * 10
-        self.assertAlmostEqual(float(p[4]), 12 + k, places=3)
-        self.assertAlmostEqual(float(p[7]), 12 - k, places=3)
-        # drawing after an arc of identical endpoints
-        self.ae(path('M1 1A5 5 0 0 1 1 1L2 2'), 'M 1 1 L 2 2')
-        badpath('M0 0A5 5 0 2 0 10 0', msg='invalid arc flag')
-        badpath('M0 0A5 5 0 1 0 10', msg='invalid or missing number')
-
-        # layers
-        r = pv(
-            'fill=evenodd,#FF000080:M0 0|stroke=2,fg@0.5:M0 0|stroke=1.5/butt/miter10.5,#00ff00:M0 0|stroke=1/square/bevel,fg:M0 0|'
-            'clip=1,nonzero,m 1 0 0 1 2 3:M0 0|'
-            'fill=nonzero,fg,m2 0 0 2 0 0:M0 0'
-        )
-        self.assertTrue(r['uses_fg'])
-        self.assertTrue(r['uses_fixed_color'])
-        l0, l1, l2, l3, l4, l5 = r['layers']
-        self.ae(l0['rule'], 'evenodd')
-        self.ae(l0['paint'][:3], (1, 0, 0))
-        self.assertAlmostEqual(l0['paint'][3], 128 / 255)
-        self.ae(l1, {'kind': 'stroke', 'path': 'M 0 0', 'matrix': None, 'paint': 'fg@0.5', 'width': 2, 'cap': 'round', 'join': 'round', 'miter_limit': 4})
-        self.ae((l2['cap'], l2['join'], l2['miter_limit'], l2['width']), ('butt', 'miter', 10.5, 1.5))
-        self.ae((l3['cap'], l3['join']), ('square', 'bevel'))
-        self.ae(l4, {'kind': 'clip', 'path': 'M 0 0', 'matrix': (1, 0, 0, 1, 2, 3), 'rule': 'nonzero', 'clip_count': 1})
-        self.ae(l5['matrix'], (2, 0, 0, 2, 0, 0))
-        self.assertFalse(pv('fill=nonzero,#000000:M0 0')['uses_fg'])
-        self.assertFalse(pv('fill=nonzero,fg:M0 0')['uses_fixed_color'])
-        self.ae(pv('stroke=1/round/miter,fg:M0 0')['layers'][0]['miter_limit'], 4)
-        self.ae(pv('stroke=1/butt/miter1,fg:M0 0')['layers'][0]['miter_limit'], 1)
-        for x in (
-            'stroke=0,fg',
-            'stroke=-1,fg',
-            'stroke=1/flat,fg',
-            'stroke=1/round/sharp,fg',
-            'stroke=1/round/miter0.5,fg',
-            'stroke=1/round/miter1001,fg',
-            'stroke=1/round/miter/,fg',
-            'stroke=1',
-            'stroke=1/,fg',
-            'fill=nonzero',
-            'fill=winding,fg',
-            'fill=nonzero,fg,',
-            'fill=nonzero,fg,m',
-            'fill=nonzero,fg,m 1 0 0 1 0',
-            'fill=nonzero,fg,m 1 0 0 1 0 0 1',
-            'fill=nonzero,fg ,m 1 0 0 1 0 0',
-            'fill=nonzero,fg, m 1 0 0 1 0 0',
-            'fill=nonzero,fgx',
-            'fill=nonzero,fg@',
-            'fill=nonzero,fg@1.5',
-            'fill=nonzero,fg@-0.5',
-            'fill=nonzero,#fff',
-            'fill=nonzero,#fffffff',
-            'fill=nonzero,#ff00ff00f',
-            'fill=nonzero,#gggggg',
-            'fill=nonzero,red',
-            'blur=1,fg',
-            'clip=0,nonzero',
-            'clip=128,nonzero',
-            'clip=1.5,nonzero',
-            'clip=1',
-            'clip=1,fg',
-            'fill=nonzero,fg,m 0 0 0 0 0 0',
-            'fill=nonzero,fg,m 4097 0 0 1 0 0',
-            'fill=nonzero,fg,m 1 0 0 0.0002 0 0',
-            'stroke=25,fg',
-            'stroke=13,fg,m 2 0 0 2 0 0',
-        ):
-            bad(x + ':M0 0')
-        self.ae(len(pv('stroke=24,fg:M0 0|stroke=6,fg,m 4 0 0 1 0 0:M0 0|fill=nonzero,fg,m 4096 0 0 1 0 0:M0 0')['layers']), 3)
-        bad('fill=nonzero,fg', msg='layer has no path data')
-        bad('fill=nonzero,fg:M0 0|', msg='layer has no path data')
-        bad('fill=nonzero,fg:M0 0\tL1 1', msg='payload contains invalid characters')
-        bad('fill=nonzero,fg:M0 0\x7fL1 1', msg='payload contains invalid characters')
-
-        # clips
-        self.ae(len(pv('clip=2,evenodd:M0 0|fill=nonzero,fg:M0 0|stroke=1,fg:M0 0|clip=1,nonzero:M0 0|fill=nonzero,fg:M0 0')['layers']), 5)
-        bad('clip=2,evenodd:M0 0|fill=nonzero,fg:M0 0', msg='clip layer applies to layers that do not exist')
-        bad('clip=2,evenodd:M0 0|clip=1,nonzero:M0 0|fill=nonzero,fg:M0 0', msg='clip layers cannot be clipped')
-        bad('fill=nonzero,fg:M0 0|clip=1,nonzero:M0 0')
-
-        # gradients
-        g = pv('fill=nonzero,lin(0 0 24 0 / 0 fg / 0.5 fg@0.5 / 1 #0000ff):M0 0')['layers'][0]['paint']
-        self.ae(g, {'type': 'lin', 'params': (0, 0, 24, 0), 'spread': 'pad', 'matrix': None, 'stops': ((0, 'fg'), (0.5, 'fg@0.5'), (1, (0, 0, 1, 1)))})
-        g = pv('fill=nonzero,rad(1,2,0,3,4,5 repeat m 1 0 0 1 0 0/0 fg/0 #000000):M0 0')['layers'][0]['paint']
-        self.ae(g, {'type': 'rad', 'params': (1, 2, 0, 3, 4, 5), 'spread': 'repeat', 'matrix': (1, 0, 0, 1, 0, 0), 'stops': ((0, 'fg'), (0, (0, 0, 0, 1)))})
-        g = pv('fill=nonzero,lin(0 0 1 1 reflect/0 fg/1 fg),m 2 0 0 2 0 0:M0 0')['layers'][0]
-        self.ae((g['paint']['spread'], g['matrix']), ('reflect', (2, 0, 0, 2, 0, 0)))
-        self.assertTrue(pv('stroke=1,lin(0 0 1 1 / 0 #000000 / 1 #ffffff):M0 0')['uses_fixed_color'])
-        stops = ' '.join(f'/ {i / 15} fg' for i in range(16))
-        self.ae(len(pv(f'fill=nonzero,lin(0 0 1 1 {stops}):M0 0')['layers'][0]['paint']['stops']), 16)
-        bad(f'fill=nonzero,lin(0 0 1 1 {stops} / 1 fg):M0 0', 'outline_too_large', 'too many gradient stops')
-        for x in (
-            'lin(0 0 1 1 / 0 fg)',
-            'lin(0 0 1 / 0 fg / 1 fg)',
-            'lin(0 0 1 1 / 0 fg / 1 fg',
-            'lin(0 0 1 1 / 1 fg / 0 fg)',
-            'lin(0 0 1 1 / 0 fg / 1.5 fg)',
-            'lin(0 0 1 1 / -0.5 fg / 1 fg)',
-            'lin(0 0 1 1 / 0fg / 1 fg)',
-            'lin(0 0 1 1 / 0 lin(0 0 1 1 / 0 fg / 1 fg) / 1 fg)',
-            'lin(0 0 1 1 mirror / 0 fg / 1 fg)',
-            'lin(0 0 1 1, / 0 fg / 1 fg)',
-            'lin(0 0 1 1 m 1 0 0 1 0 / 0 fg / 1 fg)',
-            'lin(0 0 1 1 m 0 0 0 0 0 0 / 0 fg / 1 fg)',
-            'rad(0 0 -1 0 0 1 / 0 fg / 1 fg)',
-            'rad(0 0 0 0 0 -1 / 0 fg / 1 fg)',
-            'rad(0 0 0 0 0 / 0 fg / 1 fg)',
-            'lin(0 0 1 1 / 0 fg / 1 fg) ',
-            'lin(0 0 1 1 / 0 fg / 1 fg)x',
-            'lin (0 0 1 1 / 0 fg / 1 fg)',
-        ):
-            bad(f'fill=nonzero,{x}:M0 0')
-
-        # limits
-        self.ae(path('M-24-24L48 48'), 'M -24 -24 L 48 48')
-        self.ae(path('M0 0L50 54', vb=(2, 6, 24, 24)), 'M 0 0 L 50 54')
-        badpath('M0 0L48.01 0', 'outline_too_large', 'path point too far outside the viewBox')
-        badpath('M0 0C0 -24.01 0 0 0 0', 'outline_too_large', 'path point too far outside the viewBox')
-        bad('fill=nonzero,fg,m 2 0 0 2 0 0:M0 0L24.01 0', 'outline_too_large', 'path point too far outside the viewBox')
-        self.ae(len(pv('fill=nonzero,fg,m 2 0 0 2 0 0:M0 0L24 0')['layers']), 1)
-        # the viewBox size is the larger dimension
-        self.ae(path('M0 0L0 -48', vb=(0, 0, 48, 8)), 'M 0 0 L 0 -48')
-        # segments: movetos, lines, curves and closes each count one
-        self.ae(len(path('M0 0' + 'L1 1' * 2047).split()), 3 + 2047 * 3)
-        badpath('M0 0' + 'L1 1' * 2048, 'outline_too_large', 'too many path segments')
-        badpath('M0 0' + 'L0 0Z' * 1024, 'outline_too_large', 'too many path segments')
-        self.ae(path('M0 0' + 'L0 0' * 2046 + 'Z' * 5000).count('Z'), 1)
-        # the implied moveto after Z counts
-        badpath('M0 0' + 'ZL0 0' * 1024, 'outline_too_large', 'too many path segments')
-        # an arc counts as its cubics
-        path('M0 0' + 'L1 1' * 2045 + 'A10 10 0 0 1 21 1')
-        badpath('M0 0' + 'L1 1' * 2046 + 'A10 10 0 0 1 21 1', 'outline_too_large', 'too many path segments')
-        # and segments are counted across layers
-        badpath('M0 0' + 'L1 1' * 1023 + '|fill=nonzero,fg:M0 0' + 'L1 1' * 1024, 'outline_too_large', 'too many path segments')
-        # path length: 64 viewBox sizes
-        self.ae(len(path('M0 0' + 'H24H0' * 32).split()), 3 + 64 * 3)
-        badpath('M0 0' + 'H24H0' * 32 + 'H0.1', 'outline_too_large', 'path too long')
-        badpath('M0 0' + 'H24H0' * 31 + 'H24V24Z', 'outline_too_large', 'path too long')
-        # curves count the length of their control polygon
-        path('M0 0' + 'C0 24 24 24 24 0C24 24 0 24 0 0' * 10)
-        badpath('M0 0' + 'C0 24 24 24 24 0C24 24 0 24 0 0' * 11, 'outline_too_large', 'path too long')
-        # strokes add their width for every segment, moveto included
-        pv('stroke=4,fg:M0 0' + 'H24H0' * 27 + 'H16')
-        bad('stroke=4,fg:M0 0' + 'H24H0' * 27 + 'H16.1', 'outline_too_large', 'path too long')
-        # lengths are measured after the layer matrix
-        pv('fill=nonzero,fg,m 2 0 0 2 0 0:M0 0' + 'H12H0' * 32)
-        bad('fill=nonzero,fg,m 2 0 0 2 0 0:M0 0' + 'H12H0' * 32 + 'H0.1', 'outline_too_large', 'path too long')
-        # layers
-        self.ae(len(pv('|'.join(['fill=nonzero,fg:M0 0'] * 128))['layers']), 128)
-        bad('|'.join(['fill=nonzero,fg:M0 0'] * 129), 'outline_too_large', 'too many layers')
-        # payload size
-        bad('fill=nonzero,fg:M0 0' + ' ' * 32 * 1024, 'outline_too_large', 'payload too large')
-
-    def test_glyph_registration(self):
-        s = self.create_screen()
-
-        def send(cmd, *expected):
-            s.callbacks.wtcbuf = b''
-            parse_bytes(s, f'\x1b_25a1;{cmd}\x1b\\'.encode())
-            self.ae(s.callbacks.wtcbuf.decode(), ''.join(f'\x1b_25a1;{x}\x1b\\' for x in expected))
-
-        icon = 'fill=nonzero,fg:M0 0H24V24Z'
-        send(f'r;cp=100000;fmt=vg;vb=0 0 24 24;{icon}', 'r;cp=100000;status=0')
-        send('q;cp=100000', 'q;cp=100000;status=glossary')
-        send('q;cp=100001', 'q;cp=100001;status=')
-        send(f'r;cp=1003ff;fmt=vg;vb=0 0 24 24;fit=cover;align=start,end;reply=2;{icon}')
-        send('q;cp=1003ff', 'q;cp=1003ff;status=glossary')
-        # failures
-        send(f'r;cp=e0a0;fmt=vg;vb=0 0 24 24;{icon}', 'r;cp=e0a0;status=1;reason=out_of_namespace')
-        send(f'r;cp=100400;fmt=vg;vb=0 0 24 24;{icon}', 'r;cp=100400;status=1;reason=out_of_namespace')
-        send(f'r;cp=d800;fmt=vg;vb=0 0 24 24;{icon}', 'r;status=1;reason=out_of_namespace')
-        send(f'r;fmt=vg;vb=0 0 24 24;{icon}', 'r;status=1;reason=out_of_namespace')
-        send('r;cp=100002;AAAA', 'r;cp=100002;status=1;reason=unsupported_format')
-        for fmt in ('glyf', 'colrv0', 'colrv1', 'svg'):
-            send(f'r;cp=100002;fmt={fmt};AAAA', 'r;cp=100002;status=1;reason=unsupported_format')
-        send(f'r;cp=100002;fmt=vg;{icon}', 'r;cp=100002;status=1;reason=malformed_payload')
-        send(f'r;cp=100002;fmt=vg;vb=0 0 0 24;{icon}', 'r;cp=100002;status=1;reason=malformed_payload')
-        send(f'r;cp=100002;fmt=vg;vb=0 0 24 24;align=center,baseline;{icon}', 'r;cp=100002;status=1;reason=malformed_payload')
-        send('r;cp=100002;fmt=vg;vb=0 0 24 24;fill=nonzero,fg:L0 0', 'r;cp=100002;status=1;reason=malformed_payload')
-        send('r;cp=100002;fmt=vg;vb=0 0 24 24;fill=nonzero,fg:M0 0L100 0', 'r;cp=100002;status=1;reason=outline_too_large')
-        send('r;cp=100002;fmt=vg;vb=0 0 24 24;fill=nonzero,fg:M0 0' + ' ' * (32 * 1024), 'r;cp=100002;status=1;reason=payload_too_large')
-        send('r;cp=100002;fmt=vg;vb=0 0 24 24;reply=2;fill=nonzero,fg:L0 0', 'r;cp=100002;status=1;reason=malformed_payload')
-        send('r;cp=100002;fmt=vg;vb=0 0 24 24;reply=0;fill=nonzero,fg:L0 0')
-        send('q;cp=100002', 'q;cp=100002;status=')
-        # a failed registration does not affect an existing one
-        send('r;cp=100000;fmt=vg;vb=0 0 24 24;fill=nonzero,fg:L0 0', 'r;cp=100000;status=1;reason=malformed_payload')
-        send('q;cp=100000', 'q;cp=100000;status=glossary')
-        # clear
-        send('c;cp=100000', 'c;cp=100000;status=0')
-        send('q;cp=100000', 'q;cp=100000;status=')
-        send('c;cp=100000;reply=2')
-        send('c;cp=100000;reply=0')
-        send('c;cp=41', 'c;cp=41;status=1;reason=out_of_namespace')
-        send('c;cp=zz', 'c;status=1;reason=out_of_namespace')
-        send('c;cp=41;reply=0')
-        send('q;cp=1003ff', 'q;cp=1003ff;status=glossary')
-        send('c', 'c;status=0')
-        send('q;cp=1003ff', 'q;cp=1003ff;status=')
-        # RIS clears registrations
-        send(f'r;cp=100005;fmt=vg;vb=0 0 24 24;reply=0;{icon}')
-        send('q;cp=100005', 'q;cp=100005;status=glossary')
-        parse_bytes(s, b'\x1bc')
-        send('q;cp=100005', 'q;cp=100005;status=')
-        # registrations are shared between the main and alternate screens but not between screens
-        send(f'r;cp=100005;fmt=vg;vb=0 0 24 24;reply=0;{icon}')
-        parse_bytes(s, b'\x1b[?1049h')
-        send('q;cp=100005', 'q;cp=100005;status=glossary')
-        parse_bytes(s, b'\x1b[?1049l')
-        s2 = self.create_screen()
-        s2.callbacks.wtcbuf = b''
-        parse_bytes(s2, b'\x1b_25a1;q;cp=100005\x1b\\')
-        self.ae(s2.callbacks.wtcbuf, b'\x1b_25a1;q;cp=100005;status=\x1b\\')
-
     def test_vg_parsing_robustness(self):
         import random
 
@@ -710,6 +397,9 @@ class TestGlyphProtocol(BaseTest):
         # Determinism
         p = 'stroke=1.5,lin(0 0 24 24 reflect / 0 fg / 1 #00ff0080):M3 12c3-8 6-8 9 0s6 8 9 0|fill=evenodd,fg@0.5:' + circle
         self.ae(r(p, 37, 71), r(p, 37, 71))
+
+    def test_shared_data(self):
+        self.run_shared_tests('glyph_tests.json')
 
 
 class GlyphRendering(FontBaseTest):
@@ -968,43 +658,21 @@ class GlyphRendering(FontBaseTest):
                 s.garbage_collect_text_cache()
         self.assertLess(len(self.sprites) - before, 40)
 
-    def test_registered_glyph_window_limits(self):
+    def test_registered_glyph_window_limits_are_per_window(self):
         self.addCleanup(vg_set_window_limits)
-        vg_set_window_limits(1 << 30, 10)
-        s = self.create_screen(cols=8, lines=4, scrollback=100)
+        vg_set_window_limits(1 << 30, 2)
+        s, s2 = self.create_screen(), self.create_screen()
 
         def reg(screen, i):
             screen.callbacks.wtcbuf = b''
-            parse_bytes(screen, f'\x1b_25a1;r;cp=100000;fmt=vg;vb=0 0 24 24;fill=nonzero,fg:M0 0H{i / 4}V1Z\x1b\\'.encode())
+            parse_bytes(screen, f'\x1b_25a1;r;cp={0x100000 + i:x};fmt=vg;vb=0 0 24 24;fill=nonzero,fg:M0 0H{i}V1Z\x1b\\'.encode())
             return screen.callbacks.wtcbuf.decode()
 
-        ok, full = '\x1b_25a1;r;cp=100000;status=0\x1b\\', '\x1b_25a1;r;cp=100000;status=1;reason=no_space\x1b\\'
-        # each new glyph printed into the scrollback is kept alive by the text
-        results = []
-        for i in range(1, 20):
-            results.append(reg(s, i))
-            s.draw('\U00100000')
-            s.linefeed()
-            s.carriage_return()
-        self.ae(results[:8], [ok] * 8)
-        self.ae(results[-1], full)
+        self.ae(reg(s, 1), '\x1b_25a1;r;cp=100001;status=0\x1b\\')
+        self.ae(reg(s, 2), '\x1b_25a1;r;cp=100002;status=0\x1b\\')
+        self.ae(reg(s, 3), '\x1b_25a1;r;cp=100003;status=1;reason=no_space\x1b\\')
         # other windows are not affected
-        s2 = self.create_screen()
-        self.ae(reg(s2, 50), ok)
-        # once the text is gone the glyphs are released and registering works again
-        s.erase_in_display(3, False)
-        s.erase_in_display(2, False)
-        s.garbage_collect_text_cache()
-        self.ae(reg(s, 60), ok)
-        # the text cache is garbage collected automatically when the limits are reached
-        s3 = self.create_screen(cols=8, lines=4, scrollback=0)
-        for i in range(1, 6):
-            self.ae(reg(s3, i), ok)
-            s3.draw('\U00100000')
-        s3.erase_in_display(2, False)
-        for i in range(6, 12):
-            self.ae(reg(s3, i), ok, f'registration {i} failed')
-            s3.draw('\U00100000')
+        self.ae(reg(s2, 4), '\x1b_25a1;r;cp=100004;status=0\x1b\\')
 
     def test_registered_glyph_sprite_limits(self):
         import gc

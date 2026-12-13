@@ -441,6 +441,14 @@
       {"comment": "Resizing the alt screen also preserves its tab stops", "screen": {}, "input": "\\x1b[?1049h"},
       {"ops": [["clear_tab_stop", 3], ["cursor_position", 1, 5], ["set_tab_stop"], ["resize", 2, 30], ["cursor_position", 1, 1], ["tab"]], "cursor": {"x": 4}}
     ]},
+    {"name": "version_reports", "steps": [
+      {"comment": "Secondary device attributes: a VT-220, 4000 plus the major version of kitty and its minor version", "input": "\\x1b[>c", "written_template": "\\x1b[>1;{primary};{secondary}c", "clear_callbacks": true},
+      {"input": "\\x1b[>0c", "written_template": "\\x1b[>1;{primary};{secondary}c", "clear_callbacks": true},
+      {"comment": "Only for a parameter of zero, and not for tertiary device attributes", "input": "\\x1b[>1c\\x1b[=c", "written": ""},
+      {"comment": "XTVERSION", "input": "\\x1b[>q", "written_template": "\\x1bP>|kitty({version})\\x1b\\\\", "clear_callbacks": true},
+      {"input": "\\x1b[>0q", "written_template": "\\x1bP>|kitty({version})\\x1b\\\\", "clear_callbacks": true},
+      {"input": "\\x1b[>1q", "written": ""}
+    ]},
     {"name": "cursor_position_report_origin_mode", "screen": {"cols": 10, "lines": 10}, "steps": [
       {"input": "\\x1b[1;8r\\x1b[?6l"},
       {"input": "\\x1b[1;5H", "clear_callbacks": true},
