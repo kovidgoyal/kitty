@@ -26,7 +26,7 @@ typedef struct MomentumScroller {
         velocity_scale;         // Scale factor for initial velocity
     monotonic_t timer_interval; // animation speed
 
-    GLFWid timer_id, window_id;
+    GLFWid timer_id, window_id, focused_window_id_at_start;
     ScrollSamples samples;
     ScrollerState state;
     double scale;
@@ -160,7 +160,10 @@ set_velocity_from_samples(monotonic_t now) {
 static void
 send_momentum_event(bool is_start) {
     _GLFWwindow *w = _glfwWindowForId(s.window_id);
-    if (!w || w != _glfwFocusedWindow()) {
+    // Momentum follows the scroll, as on macOS, so it coasts in unfocused windows
+    // such as panels that cannot take focus, but it stops when the user moves
+    // focus elsewhere, for example with a compositor keybinding kitty never sees
+    if (!w || _glfw.focusedWindowId != s.focused_window_id_at_start) {
         // Momentum that never began is not reported as cancelled
         if (is_start) s.state = NONE;
         cancel_existing_scroll(true);
@@ -200,6 +203,7 @@ momentum_timer_fired(unsigned long long timer_id UNUSED, void *data UNUSED) {
 static void
 start_momentum_scroll(monotonic_t now) {
     set_velocity_from_samples(now);
+    s.focused_window_id_at_start = _glfw.focusedWindowId;
     send_momentum_event(true);
     s.timer_id = glfwAddTimer(s.timer_interval, true, momentum_timer_fired, NULL, NULL);
 }

@@ -347,6 +347,9 @@ Detailed list of changes
   of the client side decorations being left behind after maximizing on some
   compositors such as WSLg (:iss:`11074`)
 
+- Linux: Fix touchpad (and on Wayland, touchscreen) scrolling not coasting with
+  momentum in OS windows that do not have keyboard focus, such as panels
+
 - X11: Fix text typed by text expanders such as espanso or xdotool sometimes
   having the wrong modifiers (:pull:`10993`) and honor modifiers changed by a
   custom XKB keymap when it redirects a key (:iss:`1990`)
