@@ -1474,6 +1474,11 @@ class TestScreen(BaseTest):
         check(14)
         self.assertNotIn('mark1_background', cp.as_dict())
 
+    def test_pty_color_profile(self):
+        with self.create_pty() as pty:
+            parse_bytes(pty.screen, b'\x1b]11;#123456\x07')
+            self.ae(pty.screen.color_profile.default_bg, Color(0x12, 0x34, 0x56))
+
     def test_color_profile(self):
         from kitty.fast_data_types import COLOR_LAYER_WINDOW, NULL_COLOR_VALUE, patch_color_profiles
 

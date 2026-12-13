@@ -1139,6 +1139,7 @@ class PTY:
         self.needs_da1 = needs_da1
         self.callbacks = Callbacks(self)
         self.screen = Screen(self.callbacks, rows, columns, scrollback, cell_width, cell_height, window_id, self.callbacks)
+        self.callbacks.color_profile = self.screen.color_profile
         self.received_bytes = b''
 
     def spawn_child(self, argv, rows, columns, cwd, env, stdin_fd):
