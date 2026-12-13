@@ -87,6 +87,13 @@ class Callbacks:
         self.last_cmd_cmdline = ''
         self.last_cmd_exit_status = sys.maxsize
 
+    def new_screen(self, lines: int, columns: int, scrollback: int = 0, cell_width: int = 10, cell_height: int = 20, window_id: int = 0) -> Screen:
+        # The color callbacks need the screen's color profile, so always create
+        # screens via this method to ensure it is set.
+        s = Screen(self, lines, columns, scrollback, cell_width, cell_height, window_id, self)
+        self.color_profile = s.color_profile
+        return s
+
     def write(self, data) -> None:
         self.wtcbuf += bytes(data)
 
@@ -724,9 +731,7 @@ class BaseTest(TestCase):
 
     def create_screen(self, cols=5, lines=5, scrollback=5, cell_width=10, cell_height=20, options=None):
         self.set_options(options)
-        c = Callbacks()
-        s = Screen(c, lines, cols, scrollback, cell_width, cell_height, 0, c)
-        c.color_profile = s.color_profile
+        s = Callbacks().new_screen(lines, cols, scrollback, cell_width, cell_height)
         if not hasattr(self, '_screens_to_verify_styles'):
             self._screens_to_verify_styles = []
         self._screens_to_verify_styles.append(s)
@@ -1138,8 +1143,7 @@ class PTY:
         self.set_window_size(rows=rows, columns=columns)
         self.needs_da1 = needs_da1
         self.callbacks = Callbacks(self)
-        self.screen = Screen(self.callbacks, rows, columns, scrollback, cell_width, cell_height, window_id, self.callbacks)
-        self.callbacks.color_profile = self.screen.color_profile
+        self.screen = self.callbacks.new_screen(rows, columns, scrollback, cell_width, cell_height, window_id)
         self.received_bytes = b''
 
     def spawn_child(self, argv, rows, columns, cwd, env, stdin_fd):

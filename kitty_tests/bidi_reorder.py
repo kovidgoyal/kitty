@@ -15,7 +15,6 @@ from kitty.fast_data_types import (
     CURSOR_HOLLOW,
     CURSOR_UNDERLINE,
     SCROLL_FULL,
-    Screen,
     create_mock_window,
     get_options,
     send_mock_mouse_event_to_window,
@@ -1626,9 +1625,7 @@ class TestBidiReorder(BaseTest):
 
         def replay():
             # not kept by the test base, which would hold every one until the test ends
-            c = Callbacks()
-            f = Screen(c, 6, 8, 2000, 10, 20, 0, c)
-            c.color_profile = f.color_profile
+            f = Callbacks().new_screen(6, 8, 2000)
             parse_bytes(f, b'\x1b[8h' + start)
             return f
 
