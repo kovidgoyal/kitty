@@ -2630,6 +2630,19 @@ ConstantBuffer<KittyCustomShaderData> csd; // binding slots: see SHADER_BINDING_
     ).encode()
 
 
+def rebuild_if_stale(marker: str, inputs_mtime: float, rebuild: Callable[[], None]) -> bool:
+    """
+    Call rebuild() if marker is older than inputs_mtime. rebuild() must (re)write
+    marker, which it may do only if changed, so marker is touched afterwards,
+    otherwise a rebuild that leaves it unchanged would be repeated every time.
+    """
+    if inputs_mtime <= safe_mtime(marker):
+        return False
+    rebuild()
+    os.utime(marker)
+    return True
+
+
 def build_custom_shader_pipeline(
     pipeline: Pipeline, target: ShaderTarget, cache_dir: str = '', invocation_tracker: set[tuple[str, ...]] | None = None
 ) -> tuple[str | bytes, str | bytes, dict[str, Any]]:
@@ -2672,11 +2685,12 @@ def build_custom_shader_pipeline(
             # A single module containing both entry points
             mname = f'{slot}{target.module_extension}'
             module = os.path.join(out_dir, mname)
-            if module_mtime > safe_mtime(metadata):
+
+            def build_module() -> None:
                 run(((mname, cmd + ['-o', module, '-reflection-json', reflection_path(target, out_dir, module), '--', '-']),), src)
                 write_module_metadata((module,), target, out_dir)
-                # unchanged metadata keeps its old mtime, which would rebuild this on every start
-                os.utime(metadata)
+
+            rebuild_if_stale(metadata, module_mtime, build_module)
             vcode: str | bytes
             if target.is_msl:
                 with open(module) as tf:
@@ -2688,7 +2702,8 @@ def build_custom_shader_pipeline(
         else:
             vertex = os.path.join(out_dir, f'{slot}.vert.glsl')
             fragment = os.path.join(out_dir, f'{slot}.frag.glsl')
-            if module_mtime > safe_mtime(metadata):
+
+            def build_stages() -> None:
                 vrefl, frefl = reflection_path(target, out_dir, vertex), reflection_path(target, out_dir, fragment)
                 # The vertex shader does not depend on the pipeline, so it is compiled once per
                 # target and reused. The key file is written only after a successful compile.
@@ -2716,7 +2731,8 @@ def build_custom_shader_pipeline(
                 fcmd = cmd + ['-stage', 'fragment', '-entry', 'fmain_wrap', '-o', fragment, '-reflection-json', frefl, '--', '-']
                 run(((f'{slot}.frag.glsl', fcmd),), src)
                 fixup_opengl_files((fragment, vertex), target, out_dir)
-                os.utime(metadata)
+
+            rebuild_if_stale(metadata, module_mtime, build_stages)
             with open(vertex) as vf, open(fragment) as ff:
                 vcode, fcode = vf.read(), ff.read()
         with open(metadata) as mf:

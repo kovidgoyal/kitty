@@ -48,12 +48,14 @@ from kitty.shaders.slang import (
     pipeline_definition,
     pointer_map_shaders,
     program_metadata,
+    rebuild_if_stale,
     slangc_version,
     spirv_validation_command,
     text_contrast_is_identity,
     topological_layers,
     topological_sort,
     variant_name,
+    write_if_changed,
 )
 
 from .base import BaseTest
@@ -1168,30 +1170,24 @@ float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_i
             finally:
                 os.unlink(tf_path)
 
-    def test_custom_shader_pipeline_stays_cached_after_rebuild(self):
-        skip_if_no_slangc(self)
-        src = custom_shader('negative')[2]
-        # one two-stage and one single-module target
-        for t in map(ShaderTarget.parse, ('glsl-140', 'spirv-16')):
-            with self.subTest(target=t.id), tempfile.TemporaryDirectory() as cache_dir, tempfile.TemporaryDirectory() as pipeline_dir:
-                shader = os.path.join(pipeline_dir, 'neg.slang')
+    def test_rebuild_if_stale(self):
+        with tempfile.TemporaryDirectory() as tdir:
+            marker = os.path.join(tdir, 'marker')
+            builds = 0
 
-                def build(code: bytes) -> set[tuple[str, ...]]:
-                    with open(shader, 'wb') as f:
-                        f.write(code)
-                    clear_caches()
-                    p = parse_pipeline_definition(['startgroup', 'shaders neg.slang', 'endgroup'], 'test', pipeline_dir)
-                    invocations: set[tuple[str, ...]] = set()
-                    try:
-                        build_custom_shader_pipeline(p, t, cache_dir=cache_dir, invocation_tracker=invocations)
-                    finally:
-                        clear_caches()
-                    return invocations
+            def rebuild() -> None:
+                nonlocal builds
+                builds += 1
+                write_if_changed(marker, 'unchanged')
 
-                build(src)
-                # an edit that leaves the program metadata as it was
-                self.assertTrue(build(src + b'\n// edited\n'))
-                self.assertFalse(build(src + b'\n// edited\n'))
+            self.assertTrue(rebuild_if_stale(marker, 1, rebuild))  # missing marker
+            os.utime(marker, (10, 10))
+            self.assertFalse(rebuild_if_stale(marker, 10, rebuild))
+            self.ae(builds, 1)
+            # inputs changed but the rebuild leaves the marker contents unchanged
+            self.assertTrue(rebuild_if_stale(marker, 20, rebuild))
+            self.assertFalse(rebuild_if_stale(marker, 20, rebuild))
+            self.ae(builds, 2)
 
     def _content_hash(self) -> str:
         h = hashlib.md5(usedforsecurity=False)
