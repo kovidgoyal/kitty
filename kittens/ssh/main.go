@@ -97,9 +97,9 @@ func add_cloned_env(val string) (ans map[string]string, err error) {
 	return ans, err
 }
 
-func parse_kitten_args(found_extra_args []string, username, hostname_for_match string) (overrides []string, literal_env map[string]string, ferr error) {
-	literal_env = make(map[string]string)
-	overrides = make([]string, 0, 4)
+func parse_kitten_args(found_extra_args []string, username, hostname_for_match string) ([]string, map[string]string, error) {
+	literal_env := make(map[string]string)
+	overrides := make([]string, 0, 4)
 	for i, a := range found_extra_args {
 		if i%2 == 0 {
 			continue
@@ -109,7 +109,7 @@ func parse_kitten_args(found_extra_args []string, username, hostname_for_match s
 				le, err := add_cloned_env(val)
 				if err != nil {
 					if !errors.Is(err, fs.ErrNotExist) {
-						return nil, nil, err
+						return nil, nil, fmt.Errorf("Failed to read the cloned environment from shared memory: %w", err)
 					}
 				} else if le != nil {
 					literal_env = le
@@ -119,7 +119,7 @@ func parse_kitten_args(found_extra_args []string, username, hostname_for_match s
 			}
 		}
 	}
-	return
+	return overrides, literal_env, nil
 }
 
 func connection_sharing_args(kitty_pid int) ([]string, error) {
