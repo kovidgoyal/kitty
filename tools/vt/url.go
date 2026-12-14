@@ -4,7 +4,6 @@ package vt
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -20,7 +19,7 @@ type URLConfig struct {
 	// Chars that are never part of a URL
 	ExcludedChars string
 	// The expressions of the detect_url_regex option, for text that is not a URL, from CompileDetectURLRegex()
-	Regexes []*regexp.Regexp
+	Regexes []DetectURLRegex
 }
 
 // The default of the url_prefixes option, with no excluded chars

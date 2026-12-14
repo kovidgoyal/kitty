@@ -166,10 +166,24 @@ func (st *screen_test_state) check_glyphs(step screen_test_step) {
 		}
 	}
 	if step.Glyph_usage != nil {
-		count, _ := s.text_cache.bound_glyph_usage()
-		got := map[string]int{"registered": int(s.glyph_registry().num_registered), "bound": int(count)}
-		if !maps.Equal(got, step.Glyph_usage) {
-			t.Errorf("%s glyph_usage: expected %v got %v", msg, step.Glyph_usage, got)
+		// only the keys given are checked, the memory only on 64 bit systems, as it is counted with the sizes of C
+		// structs, see vg_c_glyph_size
+		count, memory := s.text_cache.bound_glyph_usage()
+		r := s.glyph_registry()
+		usage := map[string]int{"registered": int(r.num_registered), "bound": int(count), "registered_memory": int(r.memory), "bound_memory": int(memory)}
+		got, want := map[string]int{}, map[string]int{}
+		for k, v := range step.Glyph_usage {
+			val, ok := usage[k]
+			if !ok {
+				t.Fatalf("%s: unknown glyph_usage key: %s", msg, k)
+			}
+			if strings.HasSuffix(k, "_memory") && strconv.IntSize != 64 {
+				continue
+			}
+			got[k], want[k] = val, v
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s glyph_usage: expected %v got %v", msg, want, got)
 		}
 	}
 }

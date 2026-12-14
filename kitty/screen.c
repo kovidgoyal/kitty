@@ -11051,12 +11051,23 @@ registered_glyph_at(Screen *self, PyObject *args) {
     return PyUnicode_FromStringAndSize((const char *)payload, sz);
 }
 
-// The number of glyphs registered with the glyph protocol and of text cache entries bound to glyphs, for testing
+// The number of glyphs registered with the glyph protocol and of text cache entries bound to glyphs, and the memory
+// counted for each towards the per window limits, for testing
 static PyObject *
 glyph_usage(Screen *self, PyObject *args UNUSED) {
     size_t count, memory;
     tc_bound_glyph_usage(self->text_cache, &count, &memory);
-    return Py_BuildValue("{sI sn}", "registered", tc_glyph_registry(self->text_cache)->num_registered, "bound", (Py_ssize_t)count);
+    const GlyphRegistry *r = tc_glyph_registry(self->text_cache);
+    return Py_BuildValue(
+        "{sI sn sn sn}",
+        "registered",
+        r->num_registered,
+        "bound",
+        (Py_ssize_t)count,
+        "registered_memory",
+        (Py_ssize_t)r->memory,
+        "bound_memory",
+        (Py_ssize_t)memory);
 }
 
 static PyObject *

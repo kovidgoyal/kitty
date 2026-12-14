@@ -40,12 +40,11 @@ const (
 	// used both ways are counted twice.
 	vg_window_memory_limit_default = 32 * 1024 * 1024
 	vg_window_glyph_limit_default  = 8192
-
-	// The sizes of VGGlyph and VGLayer in C on 64 bit systems, so that the memory counted for a glyph, and so the
-	// limits, are the same as in C
-	vg_c_glyph_size = 120
-	vg_c_layer_size = 592
 )
+
+// The memory counted for a glyph uses vg_c_glyph_size and vg_c_layer_size, the sizes of VGGlyph and VGLayer in C on
+// the architecture, so that the limits are reached at the same point as in C. They are defined per architecture, in
+// the vector_glyph_sizes*.go files.
 
 // The per screen limits, changed only by tests
 var vg_window_memory_limit, vg_window_glyph_limit uint64 = vg_window_memory_limit_default, vg_window_glyph_limit_default

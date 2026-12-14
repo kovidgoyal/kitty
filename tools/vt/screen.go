@@ -128,6 +128,14 @@ func NewScreen(columns, lines, scrollback uint) (*Screen, error) {
 	return ans, nil
 }
 
+// Release the glyphs registered with the glyph protocol and those bound to cells, which count towards the limits
+// shared by all screens. The screen must not be used afterwards. Closing is optional, the glyphs of screens that are
+// not closed are released some time after they are garbage collected, which can cause registrations on other screens
+// to fail in the meantime. Calling it more than once is harmless.
+func (self *Screen) Close() {
+	self.text_cache.ReleaseGlyphs()
+}
+
 func (self *Screen) Columns() uint           { return self.columns }
 func (self *Screen) Lines() uint             { return self.lines }
 func (self *Screen) IsMainLineBuf() bool     { return self.linebuf == self.main_linebuf }

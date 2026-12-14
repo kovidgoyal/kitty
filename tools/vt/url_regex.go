@@ -5,6 +5,7 @@ package vt
 import (
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"unicode/utf8"
 )
 
@@ -16,16 +17,76 @@ var _ = fmt.Print
 // The most soft wrapped lines above and below the line of the mouse that are matched
 const detect_url_regex_max_wrapped_lines = 3
 
+// An expression of the detect_url_regex option, see CompileDetectURLRegex()
+type DetectURLRegex struct {
+	// For matching at the start of the text
+	*regexp.Regexp
+	// For matching after the start of the text, where ^ does not match, as with REG_NOTBOL in C. The same as
+	// Regexp for expressions without ^.
+	not_bol *regexp.Regexp
+}
+
 // Compiles the expressions of the detect_url_regex option as POSIX extended
 // regular expressions, with leftmost longest matching, as regcomp() with
 // REG_EXTENDED does. The expressions that are invalid are left out, with their
 // errors returned.
-func CompileDetectURLRegex(patterns ...string) (ans []*regexp.Regexp, errs []error) {
+//
+// The syntax is that of Go's regexp.CompilePOSIX(), which accepts only the
+// POSIX ERE syntax the option documents, while the regcomp() of glibc, which C
+// uses, also accepts GNU extensions. So some expressions that kitty accepts
+// differ here:
+//   - \w, \W, \s, \S, \b, \B and backreferences such as \1 are errors
+//     here, so the expressions are left out.
+//   - \< and \> are word boundaries and \` and \' the start and end of the
+//     text in glibc, but here match the literal chars, silently matching
+//     different text.
+//   - a{,n} is a{0,n} in glibc, but here matches the literal text a{,n}.
+//
+// The regcomp() of macOS differs from glibc as well, so C is not consistent
+// across platforms either.
+func CompileDetectURLRegex(patterns ...string) (ans []DetectURLRegex, errs []error) {
 	for _, p := range patterns {
-		if re, err := regexp.CompilePOSIX(p); err == nil {
-			ans = append(ans, re)
-		} else {
+		re, err := compile_detect_url_regex(p)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("Ignoring invalid detect_url_regex: %s with error: %w", p, err))
+			continue
+		}
+		ans = append(ans, re)
+	}
+	return
+}
+
+func compile_detect_url_regex(pattern string) (ans DetectURLRegex, err error) {
+	if ans.Regexp, err = regexp.CompilePOSIX(pattern); err != nil {
+		return
+	}
+	ans.not_bol = ans.Regexp
+	// Parsed as CompilePOSIX() does, cannot fail as it succeeded
+	tree, err := syntax.Parse(pattern, syntax.POSIX)
+	if err != nil {
+		return ans, err
+	}
+	if remove_begin_anchors(tree) {
+		// The string of a parsed expression uses the Perl syntax, with the flags of the POSIX syntax made explicit,
+		// so it is compiled as Perl syntax, with leftmost longest matching
+		if ans.not_bol, err = regexp.Compile(tree.String()); err != nil {
+			return ans, fmt.Errorf("failed to compile %s without its ^ anchors: %w", pattern, err)
+		}
+		ans.not_bol.Longest()
+	}
+	return
+}
+
+// Replace the ^ anchors in the expression by an expression that never matches, returning whether there were any
+func remove_begin_anchors(re *syntax.Regexp) (removed bool) {
+	switch re.Op {
+	case syntax.OpBeginLine, syntax.OpBeginText:
+		*re = syntax.Regexp{Op: syntax.OpNoMatch}
+		return true
+	}
+	for _, sub := range re.Sub {
+		if remove_begin_anchors(sub) {
+			removed = true
 		}
 	}
 	return
@@ -80,7 +141,7 @@ func append_regex_row(text []byte, positions []regex_cell_pos, line Line, y uint
 // Marks the first match of the expressions, in order, that covers the cell at x, y
 // of the soft wrapped line containing y, looking only a limited number of rows above
 // and below y
-func (self *Screen) detect_url_with_regex(regexes []*regexp.Regexp, x, y uint) bool {
+func (self *Screen) detect_url_with_regex(regexes []DetectURLRegex, x, y uint) bool {
 	top, bottom := y, y
 	for top > 0 && y-top < detect_url_regex_max_wrapped_lines && self.visual_line_is_continued(top) {
 		top--
@@ -104,10 +165,15 @@ func (self *Screen) detect_url_with_regex(regexes []*regexp.Regexp, x, y uint) b
 		return false
 	}
 	for _, re := range regexes {
-		// The matches after the first do not match at the start of the text, as with
-		// REG_NOTBOL in C, and an empty match moves on by a char
-		for _, m := range re.FindAllIndex(text, -1) {
-			start, end := m[0], m[1]
+		// Search from the start of the text, then after each match until the mouse is passed, as C does, rather
+		// than finding all matches in the text
+		matcher := re.Regexp
+		for offset := 0; offset < mouse_end; matcher = re.not_bol {
+			m := matcher.FindIndex(text[offset:])
+			if m == nil {
+				break
+			}
+			start, end := offset+m[0], offset+m[1]
 			if start >= mouse_end {
 				break
 			}
@@ -118,6 +184,15 @@ func (self *Screen) detect_url_with_regex(regexes []*regexp.Regexp, x, y uint) b
 				self.url_ranges.clear()
 				self.add_url_range(s.x, s.y, limit-1, e.y)
 				return true
+			}
+			// an empty match moves on by a char
+			offset = end
+			if end == start {
+				offset = start + 1
+			}
+			// don't start matching in the middle of a UTF-8 encoded char
+			for offset < len(text) && !utf8.RuneStart(text[offset]) {
+				offset++
 			}
 		}
 	}

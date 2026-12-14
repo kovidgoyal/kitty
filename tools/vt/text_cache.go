@@ -91,11 +91,16 @@ const (
 func NewTextCache() *TextCache {
 	ans := &TextCache{Styles: NewCellStyleTable(), glyphs: &text_cache_glyphs{}}
 	ans.reset(256)
-	// The glyphs count towards the memory budget of all screens until released, which C does when the cache is
-	// freed
+	// The glyphs count towards the memory budget of all screens until released. C releases them when the cache is
+	// freed, here ReleaseGlyphs() does, and this is a fallback for caches that are dropped without calling it, as
+	// cleanups run at some unspecified time after the cache is unreachable.
 	runtime.AddCleanup(ans, func(g *text_cache_glyphs) { g.release_all() }, ans.glyphs)
 	return ans
 }
+
+// Release the references to the glyphs registered with the glyph protocol and bound to entries, after which the
+// entries are no longer bound. Calling it more than once is harmless.
+func (self *TextCache) ReleaseGlyphs() { self.glyphs.release_all() }
 
 // The glyph bound to the entry at idx, nil if none. Matches tc_glyph_at_index()
 func (self *TextCache) GlyphAtIndex(idx uint32) *vg_glyph {

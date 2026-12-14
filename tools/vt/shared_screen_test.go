@@ -658,6 +658,9 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 	t.Helper()
 	var err error
 	st.url_config = nil
+	if st.s != nil {
+		st.s.Close()
+	}
 	st.s, err = NewScreen(deref_or(spec.Cols, 5), deref_or(spec.Lines, 5), deref_or(spec.Scrollback, 5))
 	if err != nil {
 		t.Fatal(err)
@@ -790,6 +793,13 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 	}
 	var st screen_test_state
 	st.t = t
+	// release the glyphs of the screen now, as C does, rather than when it is garbage collected, so that they do not
+	// count towards the global glyph memory of later tests
+	defer func() {
+		if st.s != nil {
+			st.s.Close()
+		}
+	}()
 	for i, raw_step := range test.steps {
 		st.msg = fmt.Sprintf("%s step %d", test.name, i)
 		msg := st.msg

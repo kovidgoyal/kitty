@@ -1115,7 +1115,10 @@ class BaseTest(TestCase):
             for x, y, payload in step.get('bound_glyphs', ()):
                 self.ae(payload, s.registered_glyph_at(x, y), f'{msg} bound_glyphs: {x}, {y}')
             if 'glyph_usage' in step:
-                self.ae(step['glyph_usage'], s.glyph_usage(), f'{msg} glyph_usage')
+                # only the keys given are checked, the memory only on 64 bit systems, as it is counted with the sizes of C structs
+                usage = s.glyph_usage()
+                expected = {k: v for k, v in step['glyph_usage'].items() if sys.maxsize > 2**32 or not k.endswith('_memory')}
+                self.ae(expected, {k: usage[k] for k in expected}, f'{msg} glyph_usage')
             for attr, val in step.get('callbacks', {}).items():
                 self.ae(val, as_json(getattr(c, attr)), msg)
             if 'multiline_chars' in step:
