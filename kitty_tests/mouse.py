@@ -319,6 +319,32 @@ class TestMouse(BaseTest):
             self.ae(reports, [('1', '1'), ('2', '1')])
             parse_bytes(s, b'\x1b[?5523l\x1b[?1000l')
 
+    def test_multi_click_selection(self):
+        s = self.create_screen()
+        s.draw('ab cd')
+        w = create_mock_window(s)
+        s.callbacks.mouse_selection = lambda code: mock_mouse_selection(w, s.callbacks.current_mouse_button, code)
+
+        def click(x):
+            send_mouse_event(w, GLFW_MOUSE_BUTTON_LEFT, x=x)
+            send_mouse_event(w, GLFW_MOUSE_BUTTON_LEFT, x=x, is_release=True)
+            return ''.join(s.text_for_selection())
+
+        # Returning to the first position after a distant click starts a new sequence.
+        click(1)
+        click(4)
+        self.ae(click(1), '')
+        self.ae(click(1), 'ab')
+        self.ae(click(1), 'ab cd')
+
+        # A pause after a double click breaks the sequence even if all three
+        # presses fit within twice the click interval.
+        self.set_options({'click_interval': 0.02})
+        click(4)
+        click(4)
+        sleep(0.03)
+        self.ae(click(4), '')
+
     def test_mouse_selection(self):
         s = self.create_screen(options=dict(rectangle_select_modifiers=GLFW_MOD_ALT | GLFW_MOD_CONTROL))
         w = create_mock_window(s)

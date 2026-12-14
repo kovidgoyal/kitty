@@ -285,6 +285,9 @@ Detailed list of changes
   ``count-background`` counting each background process instead of each window
   (:pull:`11097`)
 
+- Fix three clicks being mistaken for a triple click when the middle click
+  is too far away or the gap between successive clicks exceeds :opt:`click_interval`
+
 - Fix selections jumping to other text when only part of the screen scrolls
   (:iss:`10930`)
 
