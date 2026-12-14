@@ -331,6 +331,9 @@ Detailed list of changes
   files could be lost or removed (:pull:`10961`, :pull:`10962`,
   :pull:`10963`)
 
+- :doc:`Transfer kitten </kittens/transfer>`: Keep directories starting with a
+  wide character when shortening paths in the progress display
+
 - Wayland/X11: Fix programs dragging data into kitty not being told the
   correct result of the drop, and dropping files into programs such as the
   dnd kitten failing silently on X11 (:iss:`10944`)
