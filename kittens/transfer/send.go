@@ -16,7 +16,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/exp/constraints"
 
@@ -439,15 +438,8 @@ type Progress struct {
 }
 
 func reduce_to_single_grapheme(text string) string {
-	limit := utf8.RuneCountInString(text)
-	if limit < 2 {
-		return text
-	}
-	for x := 1; x < limit; x++ {
-		tt, w := wcswidth.TruncateToVisualLengthWithWidth(text, x)
-		if w <= x {
-			return tt
-		}
+	for grapheme := range wcswidth.IteratorOverGraphemes(text) {
+		return grapheme
 	}
 	return text
 }

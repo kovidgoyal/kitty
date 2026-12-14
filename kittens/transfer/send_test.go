@@ -128,3 +128,15 @@ func TestSendFailureHints(t *testing.T) {
 	opts.Mode = "mirror"
 	th([]string{"a", "/x/d"}, []*File{eisdir("/x/d")})
 }
+
+func TestRenderPathInWidth(t *testing.T) {
+	check := func(path string, width int, expected string) {
+		t.Helper()
+		if actual := render_path_in_width(path, width); actual != expected {
+			t.Errorf("render_path_in_width(%q, %d) = %q, want %q", path, width, actual, expected)
+		}
+	}
+	check("資料/文書/a.txt", 11, "資/文/a.txt")
+	check("🌷flowers/e\u0301cole/a.txt", 10, "🌷/e\u0301/a.txt")
+	check("projects/docs/a.txt", 9, "p/d/a.txt")
+}
