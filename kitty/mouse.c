@@ -1140,7 +1140,7 @@ HANDLER(handle_move_event) {
     handle_potential_drag(w, button);
 }
 
-#define N(n) (q->clicks[q->length - n])
+#define N(n) (q->clicks[q->length - (n)])
 
 static bool
 release_is_click(const Window *w, int button) {
@@ -1148,16 +1148,23 @@ release_is_click(const Window *w, int button) {
     monotonic_t now = monotonic();
     return (
         q->length > 0 && distance(N(1).x, N(1).y, MAX(0, w->mouse_pos.global_x), MAX(0, w->mouse_pos.global_y)) <= radius_for_multiclick() &&
-        now - N(1).at < OPT(click_interval));
+        now - N(1).at <= OPT(click_interval));
 }
 
 static unsigned
 multi_click_count(const Window *w, int button) {
     const ClickQueue *q = &w->click_queues[button];
     const double radius = radius_for_multiclick();
+    // Each earlier press must be close in time and space to the press after
+    // it and also close in space to the latest press, so that a pointer
+    // drifting slowly across several presses does not make a multi-click.
+    if (!q->length) return 0;
+    const Click *latest = &N(1);
     for (unsigned count = 1; count < q->length; count++) {
-        const Click *press = &N(count), *prev = press - 1;
-        if (press->at - prev->at > OPT(click_interval) || distance(press->x, press->y, prev->x, prev->y) > radius) return count;
+        const Click *press = &N(count), *prev = &N(count + 1);
+        if (press->at - prev->at > OPT(click_interval) || distance(press->x, press->y, prev->x, prev->y) > radius ||
+            distance(latest->x, latest->y, prev->x, prev->y) > radius)
+            return count;
     }
     return q->length;
 }
@@ -2863,6 +2870,26 @@ test_encode_mouse(PyObject *self UNUSED, PyObject *args) {
     return PyUnicode_FromStringAndSize(mouse_event_buf, sz);
 }
 
+// Make the presses in the click queue of a mock window older, to test the
+// click interval without sleeping
+static PyObject *
+age_mock_window_clicks(PyObject *self UNUSED, PyObject *args) {
+    PyObject *capsule;
+    int button;
+    double seconds;
+    if (!PyArg_ParseTuple(args, "O!id", &PyCapsule_Type, &capsule, &button, &seconds)) return NULL;
+    Window *w = PyCapsule_GetPointer(capsule, "Window");
+    if (!w) return NULL;
+    if (button < 0 || button >= (int)arraysz(w->click_queues)) {
+        PyErr_SetString(PyExc_ValueError, "invalid button");
+        return NULL;
+    }
+    ClickQueue *q = &w->click_queues[button];
+    const monotonic_t delta = s_double_to_monotonic_t(seconds);
+    for (unsigned i = 0; i < q->length; i++) q->clicks[i].at -= delta;
+    Py_RETURN_NONE;
+}
+
 static PyObject *
 mock_mouse_selection(PyObject *self UNUSED, PyObject *args) {
     PyObject *capsule;
@@ -3379,6 +3406,7 @@ static PyMethodDef module_methods[] = {
     METHODB(send_mock_scroll_event_to_window, METH_VARARGS),
     METHODB(send_mock_mouse_events, METH_VARARGS),
     METHODB(mock_mouse_selection, METH_VARARGS),
+    METHODB(age_mock_window_clicks, METH_VARARGS),
     METHODB(test_window_under_mouse, METH_VARARGS),
     {NULL, NULL, 0, NULL} /* Sentinel */
 };

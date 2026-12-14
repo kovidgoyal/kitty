@@ -287,6 +287,7 @@ Detailed list of changes
 
 - Fix three clicks being mistaken for a triple click when the middle click
   is too far away or the gap between successive clicks exceeds :opt:`click_interval`
+  (:pull:`11100`)
 
 - Fix selections jumping to other text when only part of the screen scrolls
   (:iss:`10930`)
