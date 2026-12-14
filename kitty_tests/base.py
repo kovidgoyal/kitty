@@ -416,6 +416,7 @@ class SharedTestStep(TypedDict, total=False):
     wcswidth: dict[str, int]
     written: str
     written_params: list[object]
+    written_template: str
     current_colors: dict[str, str | None]
     response_code: str | None
     images: dict[str, dict[str, object] | None]
@@ -429,6 +430,8 @@ class SharedTestStep(TypedDict, total=False):
     numbered_images: dict[str, dict[str, object] | None]
     callbacks: dict[str, object]
     clear_callbacks: bool
+    bound_glyphs: list[tuple[int, int, str | None]]
+    glyph_usage: dict[str, int]
     multiline_chars: Literal['in_bounds', 'not_torn']
 
 
@@ -621,6 +624,8 @@ def as_json(x: object) -> object:
         return list(map(as_json, x))
     if isinstance(x, (set, frozenset)):
         return sorted(map(as_json, x), key=repr)
+    if isinstance(x, dict):
+        return {k: as_json(v) for k, v in x.items()}
     return x
 
 
@@ -696,6 +701,16 @@ def cells_in(pos: list[object]) -> Iterator[tuple[int, int]]:
     for y in range(y1, y2 + 1):
         for x in range(x1, x2 + 1):
             yield x, y
+
+
+def shared_screen_options(options: dict[str, object]) -> dict[str, object]:
+    # the options of a screen in the shared tests, as given to create_screen(), detect_url_regex is a list of expressions
+    if 'detect_url_regex' in options:
+        patterns = options['detect_url_regex']
+        if not isinstance(patterns, list):
+            raise TypeError(f'detect_url_regex must be a list of expressions, not: {patterns!r}')
+        options = {**options, 'detect_url_regex': {str(p): str(p) for p in patterns}}
+    return options
 
 
 class BaseTest(TestCase):
@@ -911,6 +926,13 @@ class BaseTest(TestCase):
     def run_shared_test(self, test: SharedTest, screen_options: dict[str, object] | None = None) -> None:
         if is_buffer_test(test):
             return self.run_shared_buffer_test(test)
+        try:
+            self.run_shared_screen_test(test, screen_options)
+        finally:
+            # set by the vg_set_window_limits op
+            fast_data_types.vg_set_window_limits()
+
+    def run_shared_screen_test(self, test: SharedTest, screen_options: dict[str, object] | None) -> None:
         s: Screen | None = None
         for i, step in enumerate(test['steps']):
             msg = f'{test["name"]} step {i}'
@@ -923,7 +945,7 @@ class BaseTest(TestCase):
                     cell_width=sc.get('cell_width', 10),
                     cell_height=sc.get('cell_height', 20),
                     options={
-                        **sc.get('options', {}),
+                        **shared_screen_options(sc.get('options', {})),
                         **{k: to_color(v, True) for k, v in sc.get('colors', {}).items()},
                         **(screen_options or {}),
                     },
@@ -934,6 +956,19 @@ class BaseTest(TestCase):
             for name, *args in step.get('ops', ()):
                 if not isinstance(name, str):
                     raise TypeError(f'{msg}: invalid op name: {name!r}')
+                if name in ('parse_vg', 'vg_set_window_limits'):
+                    # functions of the glyph protocol that are not methods of the screen
+                    if name == 'vg_set_window_limits':
+                        result = fast_data_types.vg_set_window_limits(*args)
+                        continue
+                    payload, vb = args
+                    if not isinstance(payload, str) or not isinstance(vb, list):
+                        raise TypeError(f'{msg}: invalid parse_vg args: {args!r}')
+                    try:
+                        result = fast_data_types.parse_vg(payload.encode(), tuple(vb))
+                    except ValueError as e:
+                        result = {'error': str(e)}
+                    continue
                 if name == 'set':
                     path, val = args
                     if not isinstance(path, str):
@@ -1031,6 +1066,13 @@ class BaseTest(TestCase):
                 self.ae(width, fast_data_types.wcswidth(text), msg)
             if 'written' in step:
                 self.ae(unescape_bytes(step['written']), c.wtcbuf, msg)
+            if 'written_template' in step:
+                # with the version of kitty for {primary}, {secondary} and {version}, as in the replies to CSI > c and XTVERSION
+                from kitty.constants import version
+
+                expected = step['written_template'].replace('{primary}', str(version.major + 4000)).replace('{secondary}', str(version.minor))
+                expected = expected.replace('{version}', f'{version.major}.{version.minor}.{version.patch}')
+                self.ae(unescape_bytes(expected), c.wtcbuf, msg)
             if 'current_colors' in step:
                 self.ae(step['current_colors'], {name: current_color(s.color_profile, name) for name in step['current_colors']}, msg)
             if 'written_params' in step:
@@ -1070,6 +1112,10 @@ class BaseTest(TestCase):
                     if side not in ('before', 'after'):
                         raise KeyError(f'{msg}: invalid smooth_scroll_overflow side: {side}')
                     self.ae(tuple(rows), s.smooth_scroll_overflow(int(ident), side == 'before'), f'{msg} smooth_scroll_overflow: {ident} {side}')
+            for x, y, payload in step.get('bound_glyphs', ()):
+                self.ae(payload, s.registered_glyph_at(x, y), f'{msg} bound_glyphs: {x}, {y}')
+            if 'glyph_usage' in step:
+                self.ae(step['glyph_usage'], s.glyph_usage(), f'{msg} glyph_usage')
             for attr, val in step.get('callbacks', {}).items():
                 self.ae(val, as_json(getattr(c, attr)), msg)
             if 'multiline_chars' in step:

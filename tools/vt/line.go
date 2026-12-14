@@ -201,7 +201,12 @@ func (self Line) AddCombiningChar(x uint, ch rune) error {
 		return errors.New("cannot set combining char in a multicell")
 	}
 	var buf [8]rune
-	c.Ch = Ch(self.text_cache.GetOrInsertChars(append(self.append_cell_text(buf[:0], c), ch)))
+	var glyph *vg_glyph
+	if c.Ch.Is_idx() != 0 {
+		// a glyph bound to the cell when it was printed stays bound
+		glyph = self.text_cache.GlyphAtIndex(c.Ch.Ch_or_idx())
+	}
+	c.Ch = Ch(self.text_cache.GetOrInsertCharsWithGlyph(append(self.append_cell_text(buf[:0], c), ch), glyph))
 	c.Ch.Set_is_idx(1)
 	return nil
 }

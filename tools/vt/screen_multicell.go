@@ -341,6 +341,9 @@ func (self *Screen) handle_fixed_width_multicell_command(mcd Cell, chars []rune,
 	mcd.W1.Set_hyperlink_id(s.template.W1.Hyperlink_id())
 	mcd.W2.Set_style_idx(s.template.W2.Style_idx())
 	self.set_cell_chars(&mcd, chars)
+	if len(chars) > 0 && is_glyph_block_codepoint(chars[0]) {
+		self.bind_registered_glyph(&mcd, chars[0])
+	}
 	// Cells drawn over the same cells of the same char replace them in place,
 	// they are neither skipped, as lower rows of a multiline char, nor removed
 	if is_part {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 )
 
 var _ = fmt.Print
@@ -96,6 +97,8 @@ type Screen struct {
 	tab_cache [16]uint32
 	// The text of a cell, to avoid allocating it when drawing combining chars
 	text_scratch []rune
+	// When the text cache was last collected to release glyphs when the glyph protocol limits were reached
+	last_glyph_limit_gc_at time.Time
 	// The char repeated by RepeatCharacter, so that it does not allocate
 	repeat_buf *[64]rune
 }
@@ -162,6 +165,7 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 		self.main_grman.clear(false) // dont delete images in scrollback
 		self.alt_grman.clear(true)
 		self.Hyperlinks.Clear()
+		self.glyph_registry().clear_all()
 	}
 	self.Modes = ScreenModes{DECAWM: true, DECTCEM: true, DECARM: true}
 	self.saved_modes = self.Modes
@@ -183,6 +187,10 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	self.CursorPosition(1, 1)
 	if is_hard_reset {
 		self.reset_style_table_if_unused()
+		// Release glyphs registered with the glyph protocol that were bound to cells that no longer exist
+		if vg_live_glyph_memory() > 0 {
+			self.GarbageCollectTextCache()
+		}
 	}
 }
 

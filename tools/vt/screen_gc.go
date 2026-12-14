@@ -47,6 +47,7 @@ func (self *Screen) GarbageCollectTextCache() {
 	self.text_cache.GCEnd(gc)
 	// the GC remaps all cache indices so the memoized tab indices are stale
 	self.tab_cache = [16]uint32{}
+	self.glyph_registry().forget_bound_indices()
 }
 
 func (self *Screen) garbage_collect_style_table(quantize_bits uint, degraded_if_full bool) {

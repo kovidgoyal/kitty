@@ -315,6 +315,9 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 	} else {
 		fc[0] = s.template
 		fc[0].SetChar(ch)
+		if is_glyph_block_codepoint(ch) {
+			self.bind_registered_glyph(&fc[0], ch)
+		}
 		s.prev_y, s.prev_x, s.have_prev = self.Cursor.Y, self.Cursor.X, true
 		self.Cursor.X++
 	}
@@ -338,8 +341,9 @@ func (self *Screen) draw_non_ascii_run(s *draw_state, text []rune) int {
 	n := 0
 	for ; n < len(text); n++ {
 		ch := text[n]
-		// the image placeholder ends the run as it does in C, which handles it specially when drawing
-		if ch <= 0x7f || ch == image_placeholder_char {
+		// the image placeholder and glyph protocol codepoints end the run as they do in C, which handles them
+		// specially when drawing
+		if ch <= 0x7f || ch == image_placeholder_char || is_glyph_block_codepoint(ch) {
 			break
 		}
 		props := wcswidth.CharPropsFor(ch)
@@ -436,7 +440,8 @@ func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit 
 	text = append(text, chars[:added]...)
 	self.text_scratch = text
 	ch := Ch(0)
-	ch.Set_ch_or_idx(self.text_cache.GetOrInsertChars(text))
+	// A glyph bound to the cell when it was printed stays bound
+	ch.Set_ch_or_idx(self.text_cache.GetOrInsertCharsWithGlyph(text, self.cell_registered_glyph(cell)))
 	ch.Set_is_idx(1)
 	if !is_multicell {
 		// the usual case of one cell, for which the line is already known

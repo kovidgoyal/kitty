@@ -71,3 +71,35 @@ func TestTextCacheGrowth(t *testing.T) {
 		t.Fatal("Prefixes were confused")
 	}
 }
+
+// Entries bound to glyphs are kept out of the hash table, also when it grows, so that the same text without a glyph is
+// a different entry. Only the Go cache has this table, C keeps bound entries in a map of their own.
+func TestTextCacheBoundEntries(t *testing.T) {
+	placement := GlyphPlacement{ViewBox: [4]float32{0, 0, 24, 24}, Fit: GlyphFitContain, AlignH: GlyphAlignCenter, AlignV: GlyphAlignCenter}
+	g, _, msg := vg_parse([]byte("fill=nonzero,fg:M0 0H24V24Z"), &placement)
+	if g == nil {
+		t.Fatal(msg)
+	}
+	defer g.decref()
+	tc := NewTextCache()
+	text := []rune("\U00100000́")
+	bound := tc.GetOrInsertCharsWithGlyph(text, g)
+	if tc.GetOrInsertCharsWithGlyph(text, g) != bound || tc.GlyphAtIndex(bound) != g {
+		t.Fatal("bound entry not interned")
+	}
+	check := func(when string) {
+		t.Helper()
+		if idx := tc.GetOrInsertChars(text); idx == bound || tc.GlyphAtIndex(idx) != nil {
+			t.Fatalf("%s: the text without a glyph is the bound entry", when)
+		}
+	}
+	check("before growing")
+	// grow the hash table
+	for i := range 4 * initial_text_cache_table_size {
+		tc.GetOrInsertChars([]rune{'a', rune(0x300 + i)})
+	}
+	check("after growing")
+	if count, memory := tc.bound_glyph_usage(); count != 1 || memory != g.memory_size {
+		t.Fatalf("bound usage: %d %d", count, memory)
+	}
+}

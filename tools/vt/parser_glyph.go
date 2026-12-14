@@ -116,6 +116,12 @@ func is_digit(ch byte) bool { return '0' <= ch && ch <= '9' }
 // or pos if there is no number. It does not parse numbers that do not fit in a
 // float32.
 func glyph_parse_number(buf []byte, pos int) (float32, int, bool) {
+	val, i, ok, _ := glyph_parse_number_checked(buf, pos)
+	return val, i, ok
+}
+
+// As glyph_parse_number(), also returning whether parsing failed because the number does not fit in a float32
+func glyph_parse_number_checked(buf []byte, pos int) (_ float32, _ int, ok, overflow bool) {
 	i := pos
 	negative := false
 	if i < len(buf) && (buf[i] == '+' || buf[i] == '-') {
@@ -142,7 +148,7 @@ func glyph_parse_number(buf []byte, pos int) (float32, int, bool) {
 	if i < len(buf) && buf[i] == '.' {
 		// A . must be followed by a digit, so 1. is not a number
 		if i+1 >= len(buf) || !is_digit(buf[i+1]) {
-			return 0, pos, false
+			return 0, pos, false, false
 		}
 		for i++; i < len(buf) && is_digit(buf[i]); i++ {
 			has_frac_digits = true
@@ -156,7 +162,7 @@ func glyph_parse_number(buf []byte, pos int) (float32, int, bool) {
 		}
 	}
 	if !has_int_digits && !has_frac_digits {
-		return 0, pos, false
+		return 0, pos, false, false
 	}
 	// An exponent is only consumed if it has at least one digit
 	if i < len(buf) && (buf[i] == 'e' || buf[i] == 'E') {
@@ -194,12 +200,12 @@ func glyph_parse_number(buf []byte, pos int) (float32, int, bool) {
 		}
 	}
 	if math.IsInf(val, 0) || val > math.MaxFloat32 {
-		return 0, pos, false
+		return 0, pos, false, true
 	}
 	if negative {
 		val = -val
 	}
-	return float32(val), i, true
+	return float32(val), i, true, false
 }
 
 // The codepoint in the hex digits of f, which must be a Unicode scalar value

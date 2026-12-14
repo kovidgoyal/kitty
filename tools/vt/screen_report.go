@@ -4,6 +4,8 @@ package vt
 
 import (
 	"fmt"
+
+	"github.com/kovidgoyal/kitty"
 )
 
 var _ = fmt.Print
@@ -45,5 +47,29 @@ func (self *Screen) PopDynamicColors()  { self.PopColors(0) }
 func (self *Screen) SetBidiDirection(direction uint, flags uint) {
 	if direction <= 2 {
 		self.bidi_rtl = direction == 2
+	}
+}
+
+// The version of kitty in the replies to CSI > c and XTVERSION. Matches PRIMARY_VERSION, SECONDARY_VERSION and
+// XT_VERSION from setup.py
+func kitty_primary_version() int   { return kitty.Version.Major + 4000 }
+func kitty_secondary_version() int { return kitty.Version.Minor }
+func kitty_xt_version() string {
+	return fmt.Sprintf("%d.%d.%d", kitty.Version.Major, kitty.Version.Minor, kitty.Version.Patch)
+}
+
+// CSI > c, secondary device attributes: a VT-220 with the version of kitty. The primary device attributes, CSI c,
+// depend on the clipboard settings, so the host replies to them, as kitty does in Python. Matches
+// report_device_attributes()
+func (self *Screen) ReportDeviceAttributes(which uint, start_modifier byte) {
+	if which == 0 && start_modifier == '>' {
+		self.write_csi(fmt.Sprintf(">1;%d;%dc", kitty_primary_version(), kitty_secondary_version()))
+	}
+}
+
+// CSI > q, XTVERSION. Matches screen_xtversion()
+func (self *Screen) XTVersion(n uint) {
+	if n == 0 {
+		self.write_escape_code("\x1bP>|kitty(" + kitty_xt_version() + ")\x1b\\")
 	}
 }
