@@ -4,7 +4,6 @@ package cli
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -30,7 +29,7 @@ func (self *MatchGroup) remove_common_prefix() string {
 		if len(self.Matches) > 1 {
 			lcp := self.longest_common_prefix()
 			if strings.Contains(lcp, utils.Sep) {
-				lcp = strings.TrimRight(filepath.Dir(lcp), utils.Sep) + utils.Sep
+				lcp = lcp[:strings.LastIndex(lcp, utils.Sep)+1]
 				self.remove_prefix_from_all_matches(lcp)
 				return lcp
 			}
