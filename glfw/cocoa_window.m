@@ -96,20 +96,13 @@ polymorphic_string_as_utf8(id string) {
     return ans ? ans : "(nil)";
 }
 
-static bool
-forward_dictation_selector_to_app(SEL selector, id sender) {
-    static SEL start_dictation_selector = NULL, stop_dictation_selector = NULL;
-    if (start_dictation_selector == NULL) {
-        start_dictation_selector = NSSelectorFromString(@"startDictation:");
-        stop_dictation_selector = NSSelectorFromString(@"stopDictation:");
+static void
+forward_dictation_selector(SEL selector, id target, id sender) {
+    if (selector != @selector(startDictation:) && selector != @selector(stopDictation:)) return;
+    if ([target respondsToSelector:selector]) {
+        debug_input("Forwarding %s to %s\n", [NSStringFromSelector(selector) UTF8String], [NSStringFromClass([target class]) UTF8String]);
+        [target performSelector:selector withObject:sender];
     }
-    if (selector != start_dictation_selector && selector != stop_dictation_selector) return false;
-    if ([NSApp respondsToSelector:selector]) {
-        debug_input("Forwarding %s to NSApp\n", [NSStringFromSelector(selector) UTF8String]);
-        [NSApp performSelector:selector withObject:sender];
-        return true;
-    }
-    return false;
 }
 
 static uint32_t
@@ -879,16 +872,8 @@ static void flush_focus_loss_text(_GLFWwindow *window);
     // With the default macOS keybindings, pressing certain key combinations
     // (e.g. Ctrl+/, Ctrl+Cmd+Down/Left/Right) will produce a beep sound.
     debug_input("\n\tTextInputCtx: doCommandBySelector: (%s)\n", [NSStringFromSelector(selector) UTF8String]);
-    if (selector == @selector(cancelOperation:)) {
-        [self.client doCommandBySelector:selector];
-        return;
-    }
-    if (selector == @selector(startDictation:)) {
-        // Preserve the nil sender used when forwarding input-context commands.
-        [(id)self.client performSelector:selector withObject:nil];
-        return;
-    }
-    if (forward_dictation_selector_to_app(selector, nil)) return;
+    if (selector == @selector(cancelOperation:)) [self.client doCommandBySelector:selector];
+    else forward_dictation_selector(selector, self.client, nil);
 }
 @end // }}}
 
@@ -932,7 +917,6 @@ static void flush_focus_loss_text(_GLFWwindow *window);
     bool marked_text_cleared_by_insert;
     bool committing_marked_text, marked_text_committed_by_ime;
     monotonic_t ignore_ime_until;
-    bool handling_ime_escape, ime_committed_on_escape;
     NSString *focus_loss_text;
     bool focus_loss_text_sent;
     int in_key_handler;
@@ -1236,22 +1220,30 @@ is_ascii_control_char(char x) {
     return x == 0 || (1 <= x && x <= 31) || x == 127;
 }
 
-- (void)ignoreCancelledIMEText {
+- (void)cancelIMEComposition {
+    // Dictation can still deliver both marked and final text after cancellation.
+    // Ordinary typing (e.g. :w in vim) must not let these results through.
     ignore_ime_until = monotonic() + s_to_monotonic_t(2);
-    [self clearFocusLossText];
     debug_input("Ignoring delayed IME results for two seconds after cancellation\n");
+    if (![self hasMarkedText]) return; // keyDown: clears the pre-edit for Escape
+    [self unmarkText];
+    GLFWkeyevent event = {.ime_state = GLFW_IME_PREEDIT_CHANGED};
+    _glfwInputKeyboard(window, &event);
+    _glfw.ns.text[0] = 0;
+    [input_context discardMarkedText];
+}
+
+- (bool)shouldIgnoreIMECallback {
+    return !window || (!in_key_handler && ignore_ime_until && monotonic() < ignore_ime_until);
 }
 
 - (void)interpretIMEKeyEvent:(NSEvent *)event wasComposing:(bool)was_composing {
-    const bool previous_escape = handling_ime_escape, previous_commit = ime_committed_on_escape;
-    handling_ime_escape = [event keyCode] == 0x35 /* escape */ && was_composing;
-    ime_committed_on_escape = false;
+    in_key_handler = 1;
     [self interpretKeyEvents:@[ event ]];
-    // Let keyboard IMEs apply their own Escape behavior first: conversion can
-    // revert to a reading or commit a partially composed character.
-    if (handling_ime_escape && ![self hasMarkedText] && !ime_committed_on_escape && window) [self ignoreCancelledIMEText];
-    handling_ime_escape = previous_escape;
-    ime_committed_on_escape |= previous_commit;
+    in_key_handler = 0;
+    // Escape can restore a reading or commit a syllable. Only filter delayed
+    // results if the IME did neither. An Escape control byte is not a commit.
+    if (was_composing && [event keyCode] == 0x35 && ![self hasMarkedText] && is_ascii_control_char(_glfw.ns.text[0])) [self cancelIMEComposition];
 }
 
 - (void)keyDown:(NSEvent *)event {
@@ -1286,8 +1278,7 @@ is_ascii_control_char(char x) {
     const uint32_t key = translateKey(keycode, true);
     const bool process_text =
         !_glfw.ignoreOSKeyboardProcessing && (!window->ns.textInputFilterCallback || window->ns.textInputFilterCallback(key, mods, keycode, flags) != 1);
-    if (process_text && !(GLFW_FKEY_FIRST <= key && key <= GLFW_FKEY_LAST) && !(mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER | GLFW_MOD_HYPER | GLFW_MOD_META)))
-        ignore_ime_until = 0;
+    marked_text_cleared_by_insert = false;
     _glfw.ns.text[0] = 0;
     if (keycode == 0x33 /* backspace */ || keycode == 0x35 /* escape */ || (keycode == 0x04 /* h */ && mods == GLFW_MOD_CONTROL)) [self unmarkText];
     GLFWkeyevent glfw_keyevent = {.key = key, .native_key = keycode, .native_key_id = keycode, .action = GLFW_PRESS, .mods = mods};
@@ -1327,12 +1318,9 @@ is_ascii_control_char(char x) {
             char_count,
             window->ns.deadKeyState,
             event.ARepeat);
-        marked_text_cleared_by_insert = false;
         if (process_text) {
-            in_key_handler = 1;
             // this will call insertText which will fill up _glfw.ns.text
             [self interpretIMEKeyEvent:event wasComposing:previous_has_marked_text];
-            in_key_handler = 0;
         } else {
             window->ns.deadKeyState = 0;
         }
@@ -2123,14 +2111,8 @@ glfwCocoaPreserveDroppedFilePromises(GLFWwindow *w) {
 }
 
 - (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
-    if (!window) return;
-    if (committing_marked_text) return;
-    if (!in_key_handler && !handling_ime_escape && monotonic() < ignore_ime_until) {
-        debug_input("Ignoring pre-edit text from a cancelled IME session\n");
-        return;
-    }
+    if (committing_marked_text || [self shouldIgnoreIMECallback]) return;
     const char *s = polymorphic_string_as_utf8(string);
-    if (in_key_handler && string && s[0]) ignore_ime_until = 0;
     debug_input(
         "\n\tsetMarkedText: %s selectedRange: (%lu, %lu) replacementRange: (%lu, %lu)\n",
         s,
@@ -2149,6 +2131,7 @@ glfwCocoaPreserveDroppedFilePromises(GLFWwindow *w) {
         }
         return;
     }
+    if (in_key_handler) ignore_ime_until = 0; // A new keyboard composition has started
     if ([string isKindOfClass:[NSAttributedString class]]) {
         if (((NSMutableAttributedString *)string).length == 0) {
             [self unmarkText];
@@ -2216,7 +2199,7 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
     [self clearFocusLossText];
     [input_context discardMarkedText];
     committing_marked_text = false;
-    if (!window || marked_text_committed_by_ime || monotonic() < ignore_ime_until) return;
+    if (!window || marked_text_committed_by_ime) return;
     // Other input methods may deliver their final result asynchronously, so
     // wait briefly for it before committing the pre-edit text.
     debug_input("Waiting for IME result before committing pre-edit text on focus loss: %s\n", [text UTF8String]);
@@ -2260,11 +2243,10 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
             // macOS applications do, so that it is not lost
             [self commitMarkedText];
         } else {
-            // Focus moved to another kitty window or the window is being
-            // closed, cancel the composition
-            // Ignore late callbacks from the composition cancelled by this
-            // internal focus change, using the same short grace period.
-            [self cancelOperation:nil];
+            // The new kitty window shares this view. Do not send it the old
+            // result. If Dictation keeps listening, this can also drop the
+            // first two seconds of speech in the new window.
+            [self cancelIMEComposition];
         }
     }
     if (which != GLFW_IME_UPDATE_CURSOR_POSITION) return;
@@ -2326,18 +2308,12 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
 }
 
 - (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
-    if (!window) return;
-    if (!in_key_handler && !handling_ime_escape && monotonic() < ignore_ime_until) {
-        debug_input("Ignoring final text from a cancelled IME session\n");
-        return;
-    }
+    if ([self shouldIgnoreIMECallback]) return;
     if (!string) {
         debug_input("\n\tinsertText: nil replacementRange: (%lu, %lu)\n", replacementRange.location, replacementRange.length);
         return;
     }
     const char *utf8 = polymorphic_string_as_utf8(string);
-    if (handling_ime_escape && !is_ascii_control_char(utf8[0])) ime_committed_on_escape = true;
-    if (in_key_handler && !is_ascii_control_char(utf8[0])) ignore_ime_until = 0;
     debug_input("\n\tinsertText: %s replacementRange: (%lu, %lu)\n", utf8, replacementRange.location, replacementRange.length);
     if (focus_loss_text && !in_key_handler && !committing_marked_text) {
         // The input method delivered its result after the OS window lost focus
@@ -2399,37 +2375,19 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
 - (void)doCommandBySelector:(SEL)selector {
     debug_input("\n\tdoCommandBySelector: (%s)\n", [NSStringFromSelector(selector) UTF8String]);
     if (selector == @selector(cancelOperation:)) {
-        [self cancelOperation:nil];
-        return;
-    }
-    if (selector == @selector(startDictation:)) ignore_ime_until = 0;
-    if (forward_dictation_selector_to_app(selector, self)) return;
-}
-
-- (void)cancelOperation:(id)sender {
-    (void)sender;
-    // During Escape handling the IME owns the conversion. Decide whether it
-    // ended only after interpretKeyEvents: has returned.
-    if (handling_ime_escape) return;
-    const bool had_marked_text = [self hasMarkedText];
-    if (!had_marked_text && !focus_loss_text && !committing_marked_text) return;
-    [self ignoreCancelledIMEText];
-    [self unmarkText];
-    if (had_marked_text && window && (!in_key_handler || in_key_handler == 2)) {
-        GLFWkeyevent event = {.ime_state = GLFW_IME_PREEDIT_CHANGED};
-        _glfwInputKeyboard(window, &event);
-        _glfw.ns.text[0] = 0;
-    }
-    if (had_marked_text && !committing_marked_text) [input_context discardMarkedText];
+        // Do not re-enter the IME from a key binding (e.g. Cmd+.) or cancel
+        // the result being committed by discardMarkedText on focus loss.
+        if (window && !in_key_handler && !committing_marked_text && [self hasMarkedText]) [self cancelIMEComposition];
+    } else forward_dictation_selector(selector, self, self);
 }
 
 - (void)startDictation:(id)sender {
     ignore_ime_until = 0;
-    forward_dictation_selector_to_app(_cmd, sender);
+    forward_dictation_selector(_cmd, NSApp, sender);
 }
 
 - (void)stopDictation:(id)sender {
-    forward_dictation_selector_to_app(_cmd, sender);
+    forward_dictation_selector(_cmd, NSApp, sender);
 }
 
 - (BOOL)isAccessibilityElement {
