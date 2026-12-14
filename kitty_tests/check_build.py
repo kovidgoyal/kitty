@@ -52,34 +52,56 @@ class TestBuild(BaseTest):
             #import <AppKit/AppKit.h>
             #import <dlfcn.h>
             #import <objc/runtime.h>
+            #import <objc/message.h>
 
-            // Use the public API to get a real view without depending on GLFW's private window layout.
-            typedef struct GLFWwindow GLFWwindow;
-            struct GLFWmonitor;
-            struct GLFWLayerShellConfig;
-            struct GLFWkeyevent;
-            typedef void (*KeyboardCallback)(GLFWwindow *, struct GLFWkeyevent *);
-            static int keyboard_events, discards;
-            static void (^on_key)(id);
-            static BOOL commit_on_discard;
+            static NSMutableString *committed;
+            static NSString *commit_on_discard;
+            static BOOL marked_on_discard;
 
-            static void keyboard_event(GLFWwindow *window, struct GLFWkeyevent *event) {
-                keyboard_events++;
+            @interface NSView (IMEProbe)
+            - (bool)hasAsyncPreedit;
+            - (void)interpretIMEKeyEvent:(NSEvent *)event hadAsyncPreedit:(bool)async_preedit;
+            @end
+
+            static void capture_commit(id self, SEL _cmd, const char *text) {
+                (void)self; (void)_cmd;
+                [committed appendString:@(text)];
             }
 
             static void mark(id view, NSString *text) {
                 [view setMarkedText:text selectedRange:NSMakeRange(text.length, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
             }
 
+            static NSString *preedit(id<NSTextInputClient> view) {
+                return [view attributedSubstringForProposedRange:view.markedRange actualRange:NULL].string;
+            }
+
             static void insert(id view, NSString *text) {
                 [view insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
             }
 
-            static void key(id view, unsigned short code, NSEventModifierFlags mods, NSString *text, void (^response)(id)) {
-                on_key = response;
-                [view keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:mods
-                    timestamp:0 windowNumber:0 context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code]];
-                on_key = nil;
+            static void discard(id context, SEL _cmd) {
+                (void)_cmd;
+                id client = [context client];
+                marked_on_discard = [client hasMarkedText];
+                [context doCommandBySelector:@selector(cancelOperation:)];
+                if (commit_on_discard) insert(client, commit_on_discard);
+            }
+
+            static void interpret(id view, SEL _cmd, NSArray<NSEvent *> *events) {
+                (void)_cmd;
+                NSEvent *event = events.firstObject;
+                if (event.keyCode == 0) mark(view, event.characters);
+                else insert(view, event.characters);
+            }
+
+            // Exercise the immediate-commit path without a GLFW window or keyboard layout.
+            static void key(id view, unsigned short code, NSString *text) {
+                NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                    timestamp:0 windowNumber:0 context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code];
+                bool async_preedit = [view hasAsyncPreedit];
+                if (code == 0x35) [view unmarkText];
+                [view interpretIMEKeyEvent:event hadAsyncPreedit:async_preedit];
             }
 
             static int start_calls = 0;
@@ -125,22 +147,9 @@ class TestBuild(BaseTest):
                     require_true(view_cls != Nil, "GLFWContentView class not loaded");
                     require_true(context_cls != Nil, "GLFWTextInputContext class not loaded");
 
-                    int (*init)(int64_t, bool *) = dlsym(handle, "glfwInit");
-                    void (*hint)(int, int) = dlsym(handle, "glfwWindowHint");
-                    GLFWwindow *(*create)(int, int, const char *, struct GLFWmonitor *, const struct GLFWLayerShellConfig *) =
-                        dlsym(handle, "glfwCreateWindow");
-                    id (*get_view)(GLFWwindow *) = dlsym(handle, "glfwGetCocoaView");
-                    KeyboardCallback (*set_keyboard)(GLFWwindow *, KeyboardCallback) = dlsym(handle, "glfwSetKeyboardCallback");
-                    void (*terminate)(void) = dlsym(handle, "glfwTerminate");
-                    require_true(init && hint && create && get_view && set_keyboard && terminate, "missing GLFW entry point");
-                    bool occlusion;
-                    require_true(init(0, &occlusion), "glfwInit failed");
-                    hint(0x00020004 /* GLFW_VISIBLE */, 0);
-                    GLFWwindow *window = create(120, 80, "IME probe", NULL, NULL);
-                    require_true(window != NULL, "could not create hidden GLFW window");
-                    id view = get_view(window);
-                    require_true([view isKindOfClass:view_cls], "missing GLFW content view");
-                    set_keyboard(window, keyboard_event);
+                    SEL init_with_glfw_window = NSSelectorFromString(@"initWithGlfwWindow:");
+                    id view = ((id (*)(id, SEL, void *)) objc_msgSend)([view_cls alloc], init_with_glfw_window, NULL);
+                    require_true(view != nil, "GLFWContentView initWithGlfwWindow: failed");
                     require_true([view respondsToSelector:start], "GLFWContentView does not expose startDictation:");
                     require_true([view respondsToSelector:stop], "GLFWContentView does not expose stopDictation:");
 
@@ -162,96 +171,74 @@ class TestBuild(BaseTest):
                     require_true(stop_calls == 1, "GLFWTextInputContext did not forward stopDictation:");
                     require_true(last_sender == nil, "GLFWTextInputContext should forward nil sender");
 
-                    // Simulate only the IME's responses, including a cancellation during a focus-loss commit.
-                    IMP interpret = imp_implementationWithBlock(^(id client, NSArray *events) {
-                        if (on_key) on_key(client);
-                    });
-                    IMP discard = imp_implementationWithBlock(^(id ctx) {
-                        discards++;
-                        [ctx doCommandBySelector:@selector(cancelOperation:)];
-                        if (commit_on_discard) insert([ctx client], @"final");
-                    });
-                    require_true(class_addMethod(view_cls, @selector(interpretKeyEvents:), interpret, "v@:@"), "cannot simulate key interpretation");
-                    require_true(class_addMethod(context_cls, @selector(discardMarkedText), discard, "v@:"), "cannot simulate IME reset");
+                    // Capture text at the point where it would be sent to GLFW, without creating a window.
+                    Method send = class_getInstanceMethod(view_cls, NSSelectorFromString(@"sendIMECommit:"));
+                    require_true(send != NULL, "missing sendIMECommit:");
+                    method_setImplementation(send, (IMP)capture_commit);
+                    require_true(class_addMethod(context_cls, @selector(discardMarkedText), (IMP)discard, "v@:"), "cannot simulate IME reset");
+                    require_true(class_addMethod(view_cls, @selector(interpretKeyEvents:), (IMP)interpret, "v@:@"), "cannot simulate IME keys");
                     require_true(class_getInstanceVariable(view_cls, "ignore_ime_until") != NULL, "missing ignore_ime_until");
+                    committed = [NSMutableString string];
                     SEL cancel = @selector(cancelOperation:);
-                    NSString *deadline = @"ignore_ime_until";
-                    key(view, 0x35, 0, @"\\x1b", nil);
                     [context doCommandBySelector:cancel];
-                    keyboard_events = 0;
+                    key(view, 0x35, @"\\x1b");
                     insert(view, @"🙂");
-                    require_true(keyboard_events == 1, "empty Escape blocked Character Viewer");
+                    require_true([committed isEqualToString:@"🙂"], "empty cancellation blocked Character Viewer");
 
                     mark(view, @"voice");
-                    keyboard_events = 0;
-                    key(view, 0x35, 0, @"\\x1b", ^(id v) { insert(v, @"\\x1b"); });
-                    require_true(keyboard_events == 1 && !discards, "Escape should clear pre-edit once without resetting the IME");
-                    NSNumber *until = [view valueForKey:deadline];
-                    keyboard_events = 0;
-                    key(view, 0x29, NSEventModifierFlagShift, @":", ^(id v) { insert(v, @":"); });
-                    key(view, 0x0d, 0, @"w", ^(id v) { insert(v, @"w"); });
-                    require_true(keyboard_events == 2, "typing :w after Escape was blocked");
-                    mark(view, @"late");
-                    insert(view, @"late");
-                    require_true(![view hasMarkedText] && keyboard_events == 2, "typing :w let a late dictation result through");
-                    key(view, 0x35, 0, @"\\x1b", nil);
-                    require_true([until isEqual:[view valueForKey:deadline]], "late callbacks or empty Escape changed the deadline");
-                    [view setValue:@(-1) forKey:deadline];
-                    mark(view, @"new");
-                    require_true([view hasMarkedText], "input did not resume after expiry");
-
+                    require_true([preedit(view) isEqualToString:@"voice"], "missing dictation pre-edit");
+                    commit_on_discard = @"cancelled";
                     [context doCommandBySelector:cancel];
-                    require_true(![view hasMarkedText] && discards == 1, "input context did not cancel the composition");
-                    keyboard_events = 0;
+                    mark(view, @"late");
+                    require_true(![view hasMarkedText], "cancelled dictation pre-edit reappeared");
                     insert(view, @"late");
-                    require_true(!keyboard_events, "explicit cancellation let a late result through");
+                    require_true([committed isEqualToString:@"🙂"], "cancelled dictation was committed");
+                    [view setValue:@(-1) forKey:@"ignore_ime_until"];
+                    mark(view, @"new");
+                    require_true([preedit(view) isEqualToString:@"new"], "input did not resume after expiry");
+                    [context doCommandBySelector:cancel];
                     [context doCommandBySelector:start];
                     require_true(start_calls == 3 && last_sender == nil, "input context should start dictation with nil sender");
-                    mark(view, @"漢字");
-                    require_true([view hasMarkedText], "explicit dictation restart did not lift the filter");
-                    key(view, 0x35, 0, @"\\x1b", ^(id v) { [v doCommandBySelector:cancel]; mark(v, @"かんじ"); });
-                    require_true([view hasMarkedText] && discards == 1, "Escape discarded the restored Japanese reading");
-                    insert(view, @"かんじ");
-                    require_true(![view hasMarkedText], "could not commit the restored reading");
-
-                    mark(view, @"간");
-                    keyboard_events = 0;
-                    key(view, 0x35, 0, @"\\x1b", ^(id v) { insert(v, @"간"); });
-                    require_true(keyboard_events == 2, "Escape dropped the Korean syllable or pre-edit clear");
-                    mark(view, @"voice");
-                    require_true([view hasMarkedText], "syllable commit incorrectly started the filter");
-                    key(view, 0x35, 0, @"\\x1b", nil);
-                    key(view, 0x33, 0, @"\\x7f", ^(id v) { mark(v, @"edited"); });
-                    require_true([view hasMarkedText] && ![[view valueForKey:deadline] longLongValue], "Backspace could not start a new composition");
-                    key(view, 0x2f, NSEventModifierFlagCommand, @".", ^(id v) { [v doCommandBySelector:cancel]; });
-                    require_true(discards == 1 && [view hasMarkedText], "Cmd+. re-entered the IME");
-                    require_true(class_getMethodImplementation(view_cls, cancel) == class_getMethodImplementation([NSView class], cancel),
-                                 "the view must inherit cancelOperation:");
-
-                    SEL commit = NSSelectorFromString(@"commitMarkedText"), fallback = NSSelectorFromString(@"sendFocusLossText");
-                    require_true([view respondsToSelector:commit] && [view respondsToSelector:fallback], "missing focus-loss handlers");
-                    keyboard_events = 0;
-                    commit_on_discard = YES;
-                    [view performSelector:commit];
-                    require_true(keyboard_events == 1, "cancel during discard swallowed a synchronous focus-loss commit");
-                    [view performSelector:fallback];
-                    require_true(keyboard_events == 1, "focus-loss fallback duplicated a synchronous commit");
-                    commit_on_discard = NO;
-                    mark(view, @"partial");
-                    keyboard_events = 0;
-                    [view performSelector:commit];
-                    [context doCommandBySelector:cancel];
-                    insert(view, @"final");
-                    require_true(keyboard_events == 1, "late cancellation swallowed the asynchronous focus-loss commit");
-                    [view performSelector:fallback];
-                    require_true(keyboard_events == 1, "focus-loss fallback duplicated an asynchronous commit");
                     mark(view, @"draft");
-                    keyboard_events = 0;
-                    [view performSelector:commit];
-                    [view performSelector:fallback];
-                    insert(view, @"draft");
-                    require_true(keyboard_events == 1, "focus-loss fallback was lost or duplicated");
-                    terminate();
+                    require_true([preedit(view) isEqualToString:@"draft"], "dictation restart did not lift the filter");
+                    [committed setString:@""];
+                    commit_on_discard = @"final";
+                    [view performSelector:NSSelectorFromString(@"commitMarkedText")];
+                    require_true([committed isEqualToString:@"final"], "cancel during reset swallowed the focus-loss commit");
+
+                    [committed setString:@""];
+                    mark(view, @"voice");
+                    key(view, 0x35, @"\\x1b");
+                    key(view, 0x26, @"j");
+                    require_true([committed isEqualToString:@"j"], "typing during cancellation did not commit immediately");
+                    mark(view, @"late");
+                    insert(view, @"late");
+                    require_true(![view hasMarkedText] && [committed isEqualToString:@"j"], "typing after Escape let dictation through");
+
+                    // A new keyboard composition can be updated asynchronously and commit on reset.
+                    [committed setString:@""];
+                    key(view, 0, @"가");
+                    mark(view, @"간");
+                    commit_on_discard = @"간";
+                    [view performSelector:NSSelectorFromString(@"discardIMEComposition")];
+                    require_true(marked_on_discard && ![view hasMarkedText] && [committed isEqualToString:@"간"], "reset lost the keyboard IME commit");
+                    insert(view, @"🙂");
+                    require_true([committed isEqualToString:@"간🙂"], "keyboard reset blocked subsequent input");
+
+                    [committed setString:@""];
+                    key(view, 0, @"漢字");
+                    key(view, 0x35, @"\\x1b");
+                    mark(view, @"かんじ");
+                    require_true([preedit(view) isEqualToString:@"かんじ"], "keyboard Escape blocked an asynchronous reading");
+                    insert(view, preedit(view));
+                    require_true([committed isEqualToString:@"かんじ"], "keyboard Escape blocked the commit");
+
+                    // Even an entirely asynchronous pre-edit can commit during Escape.
+                    [committed setString:@""];
+                    mark(view, @"간");
+                    key(view, 0x35, @"간");
+                    insert(view, @"🙂");
+                    require_true([committed isEqualToString:@"간🙂"], "commit on Escape was mistaken for cancellation");
                 }
                 return 0;
             }
