@@ -3,6 +3,8 @@
 package diff
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -12,6 +14,24 @@ import (
 )
 
 var region_eq = cmpopts.EquateComparable(Region{})
+
+func TestDiffWithCarriageReturns(t *testing.T) {
+	conf = NewConfig()
+	defer func() { conf = nil }()
+	init_caches()
+	tdir := t.TempDir()
+	// a \r in the middle of a context line and of a changed line, plus a \r\n line ending
+	left, right := filepath.Join(tdir, "left"), filepath.Join(tdir, "right")
+	_ = os.WriteFile(left, []byte("one\r\n10%\r20%\nfoo\rbar\n"), 0o600)
+	_ = os.WriteFile(right, []byte("one\r\n10%\r20%\nfoo\rbaz\n"), 0o600)
+	patch, err := do_diff(left, right, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if patch.added_count != 1 || patch.removed_count != 1 {
+		t.Fatalf("unexpected number of changed lines: +%d -%d", patch.added_count, patch.removed_count)
+	}
+}
 
 func TestWordDiffCenter(t *testing.T) {
 	re := regexp.MustCompile(`\S+`)
