@@ -112,7 +112,7 @@ func (self *History) Write() {
 	}
 	var items []HistoryItem
 	err = json.Unmarshal(data, &items)
-	if err != nil {
+	if err == nil {
 		self.merge_items(items...)
 	}
 	ndata, err := json.MarshalIndent(self.items, "", "  ")

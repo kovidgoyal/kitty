@@ -8,6 +8,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -554,6 +555,22 @@ func TestHistory(t *testing.T) {
 	ah("xy", "z2")
 	rl.perform_action(ActionTerminateHistorySearchAndRestore, 1)
 	ah("a", "")
+}
+
+func TestHistoryWriteMergesWithFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	a, b := NewHistory(path, 100), NewHistory(path, 100)
+	a.AddItem("from a", 0)
+	b.AddItem("from b", 0)
+	a.Shutdown()
+	b.Shutdown()
+	c := NewHistory(path, 100)
+	defer c.Shutdown()
+	for _, cmd := range []string{"from a", "from b"} {
+		if _, found := c.cmd_map[cmd]; !found {
+			t.Fatalf("History item %#v written by another instance was lost, have: %#v", cmd, c.cmd_map)
+		}
+	}
 }
 
 func TestReadlineCompletion(t *testing.T) {
