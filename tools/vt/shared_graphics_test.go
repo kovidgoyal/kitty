@@ -40,7 +40,7 @@ func (st *screen_test_state) check_graphics(step screen_test_step) {
 		}
 	}
 	if step.Layer_count != nil || step.Layers != nil {
-		layers := s.grman.update_layers(s.scrolled_by, 0, -1, -1, 2/float32(s.columns), 2/float32(s.lines), s.columns, s.lines, s.cell_pixel_size())
+		layers := s.grman.update_layers(deref_or(step.Layers_scrolled_by, s.scrolled_by), 0, -1, -1, 2/float32(s.columns), 2/float32(s.lines), s.columns, s.lines, s.cell_pixel_size(), nil)
 		if step.Layer_count != nil && len(layers) != *step.Layer_count {
 			t.Errorf("%s layer_count: expected %d got %d", msg, *step.Layer_count, len(layers))
 		}
@@ -48,6 +48,10 @@ func (st *screen_test_state) check_graphics(step screen_test_step) {
 			st.check_layers(step.Layers, layers, msg+" layers")
 		}
 	}
+	if step.Drawn_layers != nil {
+		st.check_layers(step.Drawn_layers, s.update_graphics_layers(), msg+" drawn_layers")
+	}
+	st.check_smooth_scroll(step)
 	for _, x := range []struct {
 		key    string
 		images map[string]json.RawMessage
@@ -221,6 +225,8 @@ func (st *screen_test_state) check_layers(expected []map[string]json.RawMessage,
 				gotv = float64(got.indexed_px_sz)
 			case "is_unscaled":
 				gotv = got.is_unscaled
+			case "smooth_scroll_region":
+				gotv = float64(got.smooth_scroll_region)
 			default:
 				t.Fatalf("%s: unknown layer key: %s", msg, key)
 			}

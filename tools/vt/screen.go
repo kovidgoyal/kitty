@@ -72,10 +72,13 @@ type Screen struct {
 	last_visited_prompt   last_visited_prompt_state
 	// The images placed on the main and alternate screens, grman is the one of the screen in use
 	main_grman, alt_grman, grman *graphics_manager
+	// The cell images of the rows being rendered, see UpdateLineGraphics()
+	cell_image_batch cell_image_batch
 	// What the program may have the terminal read when it transmits images in files, by default everything
 	ImageFilePolicy ImageFilePolicy
 	// Whether any multiline chars (scale > 1) were drawn since the last reset
 	multiline_chars_used bool
+	smooth_scroll        smooth_scroll_state
 	selections           selections_state
 	// The ranges of the cells of the URL or hyperlink under the mouse
 	url_ranges selections_state
@@ -142,6 +145,7 @@ func init_tabstops(tabstops []bool) {
 
 func (self *Screen) reset_state(is_hard_reset bool) {
 	self.pause_rendering(false)
+	self.SmoothScrollRemoveAll()
 	if is_hard_reset && !self.IsMainLineBuf() {
 		self.toggle_screen_buffer(true, true)
 	}
@@ -409,6 +413,8 @@ func (self *Screen) RestoreCursor() {
 
 func (self *Screen) toggle_screen_buffer(save_cursor, clear_alt_screen bool) {
 	to_alt := self.IsMainLineBuf()
+	// The regions are on the screen being switched away from
+	self.SmoothScrollRemoveAll()
 	self.active_hyperlink_id = 0
 	if to_alt {
 		if clear_alt_screen {

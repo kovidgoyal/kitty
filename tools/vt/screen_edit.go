@@ -11,6 +11,9 @@ var _ = fmt.Print
 // Scroll the lines in [top, bottom] up by one, adding the first line to the
 // history when add_to_history
 func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
+	if len(self.smooth_scroll.regions) > 0 {
+		self.ssr_lines_moved(top, bottom, true, add_to_history)
+	}
 	self.nuke_multiline_chars_torn_by_scroll(top, bottom, true, add_to_history)
 	self.linebuf.Index(top, bottom)
 	self.index_graphics(-1, add_to_history, top, bottom)
@@ -31,6 +34,9 @@ func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 }
 
 func (self *Screen) index_down(top, bottom uint, scroll_history bool) {
+	if len(self.smooth_scroll.regions) > 0 {
+		self.ssr_lines_moved(top, bottom, false, scroll_history)
+	}
 	self.linebuf.ReverseIndex(top, bottom)
 	self.index_graphics(1, scroll_history, top, bottom)
 	self.last_visited_prompt_index(top, bottom, false, scroll_history)
@@ -163,6 +169,7 @@ func (self *Screen) EraseInLine(how uint, private bool) {
 	}
 	if n > 0 {
 		self.nuke_multicell_chars_intersecting_with(s, s+n, self.Cursor.Y, false)
+		self.dirty_line_graphics(self.Cursor.Y, self.Cursor.Y, self.IsMainLineBuf())
 		line := self.linebuf.Line(self.Cursor.Y)
 		if private {
 			line.ClearText(s, n, 0)
@@ -187,6 +194,7 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 		how = 2
 		fallthrough
 	case 2, 3:
+		self.ssr_screen_erased()
 		self.clear_extra_cursors()
 		self.grman.clear(how == 3)
 		a, b = 0, self.lines
@@ -194,8 +202,17 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 		return
 	}
 	if b > a {
+		// Multicell chars in smooth scroll regions can have parts in the overflow buffers of the regions, which must
+		// be removed with them, rather than being left to come back into the region later, no longer continuing a
+		// char. Erasing the complete display discards the overflow buffers above.
+		if how < 2 && len(self.smooth_scroll.regions) > 0 {
+			self.nuke_multicell_char_intersecting_with(0, self.columns, a, b, false)
+		}
 		if how < 3 {
 			self.nuke_multiline_chars_split_by_erase(how, a, b)
+		}
+		if how != 3 {
+			self.dirty_line_graphics(a, b, self.IsMainLineBuf())
 		}
 		if private {
 			for i := a; i < b; i++ {
@@ -244,6 +261,10 @@ func (self *Screen) InsertLines(count uint) {
 		if bottom+1 < self.lines && int64(bottom) >= int64(self.Cursor.Y)+int64(count) {
 			self.nuke_multiline_chars_crossing(int(bottom - count))
 		}
+		if len(self.smooth_scroll.regions) > 0 {
+			self.ssr_lines_moved(self.Cursor.Y, bottom, false, false)
+		}
+		self.dirty_line_graphics(top, bottom, self.IsMainLineBuf())
 		self.linebuf.InsertLines(count, self.Cursor.Y, bottom)
 		self.last_visited_prompt_insert_or_delete_lines(self.Cursor.Y, bottom, count, true)
 		self.IsDirty = true
@@ -265,6 +286,7 @@ func (self *Screen) DeleteLines(count uint) {
 }
 
 func (self *Screen) insert_characters_at(at, num, y uint, replace_with_spaces bool) {
+	self.ssr_row_cells_moved(at, y)
 	// multiline chars at x >= at are deleted
 	self.nuke_multiline_char_intersecting_with(at, self.columns, y, y+1, replace_with_spaces)
 	self.nuke_split_multicell_char_at_left_boundary(at, y, replace_with_spaces)
@@ -349,6 +371,7 @@ func (self *Screen) DeleteCharacters(count uint) {
 		return
 	}
 	y := self.Cursor.Y
+	self.ssr_row_cells_moved(x, y)
 	// multiline chars at x >= at are deleted
 	self.nuke_multiline_char_intersecting_with(x, self.columns, y, y+1, false)
 	self.nuke_split_multicell_char_at_left_boundary(x, y, false)
@@ -401,6 +424,9 @@ func (self *Screen) RepeatCharacter(count uint) {
 func (self *Screen) ClearScrollback() {
 	self.historybuf.Clear()
 	self.scrolled_by = 0
+	for i := range self.smooth_scroll.regions {
+		self.smooth_scroll.regions[i].pushed_to_history = 0
+	}
 	// a multiline char that extended into the history is cut off
 	cells := self.main_linebuf.Line(0).Cells
 	for x := range cells {
@@ -422,7 +448,11 @@ func (self *Screen) reset_style_table_if_unused() {
 	if self.historybuf.Count() > 0 || !t.IsWorthResetting() {
 		return
 	}
-	for _, lb := range []*LineBuf{self.main_linebuf, self.alt_linebuf} {
+	bufs := []*LineBuf{self.main_linebuf, self.alt_linebuf}
+	for i := range self.smooth_scroll.regions {
+		bufs = append(bufs, self.smooth_scroll.regions[i].overflow)
+	}
+	for _, lb := range bufs {
 		for i := range lb.cells {
 			if lb.cells[i].W2.Style_idx() != 0 {
 				return

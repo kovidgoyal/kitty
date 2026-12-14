@@ -9,8 +9,52 @@ import (
 )
 
 // The images to draw for the screen as it is shown. Matches grman_update_layers() and ImageRenderData of graphics.c,
-// without the smooth scroll regions, which the Screen does not have yet, the textures, and flagging images that start
-// being drawn as needing animation, as animations are not timed here, see graphics_frames.go.
+// without the textures, and flagging images that start being drawn as needing animation, as animations are not timed
+// here, see graphics_frames.go.
+
+// A smooth scroll region of the screen, images moving with it are drawn shifted by its offset and clipped to its
+// rectangle. Matches ImageLayerRegion
+type image_layer_region struct {
+	id uint32
+	// The offset in rows, or in columns when horizontal
+	offset     float32
+	horizontal bool
+	// The rectangle of the region [left, right) x [top, bottom), in cells
+	left, top, right, bottom int32
+}
+
+// The placement at the root of the chain of parents of an image, which decides whether it moves with a smooth
+// scroll region. Matches RootPlacement
+type root_placement struct {
+	start_row, start_column, num_rows, num_cols int32
+	smooth_scroll_region                        uint32
+}
+
+func root_placement_of(ref *image_ref) root_placement {
+	return root_placement{
+		start_row: ref.start_row, start_column: ref.start_column, num_rows: max(1, int32(ref.effective_num_rows)),
+		num_cols: max(1, int32(ref.effective_num_cols)), smooth_scroll_region: ref.smooth_scroll_region,
+	}
+}
+
+// One plus the index of the region the image is drawn with, zero if none. Matches layer_region_for_image()
+func layer_region_for_image(regions []image_layer_region, p *root_placement) uint8 {
+	if p.smooth_scroll_region != 0 {
+		for k := range regions {
+			if regions[k].id == p.smooth_scroll_region {
+				return uint8(k + 1)
+			}
+		}
+		return 0
+	}
+	for k := range regions {
+		r := &regions[k]
+		if image_in_smooth_scroll_region(p.start_row, p.start_column, p.num_rows, p.num_cols, r.horizontal, r.left, r.top, r.right, r.bottom) {
+			return uint8(k + 1)
+		}
+	}
+	return 0
+}
 
 // A placement to draw, matches ImageRenderData
 type image_render_data struct {
@@ -24,8 +68,11 @@ type image_render_data struct {
 	// Zero for normal images, otherwise the number of bytes per pixel of an indexed color image
 	indexed_px_sz uint8
 	// Whether an indexed color image is drawn at its size, one pixel of the image per pixel of the screen
-	is_unscaled      bool
-	image_id, ref_id uint64
+	is_unscaled bool
+	// One plus the index of the smooth scroll region the placement is drawn shifted with and clipped to its
+	// rectangle, zero if none
+	smooth_scroll_region uint8
+	image_id, ref_id     uint64
 }
 
 // Matches resolve_cell_ref()
@@ -45,8 +92,10 @@ func (img *graphics_image) resolve_cell_ref(virt_ref_id uint64) (start_row, star
 }
 
 // Where the ref is, following its parents, ok is false if one of them is missing or the chain of parents is deeper
-// than parent_depth_limit, which includes cycles. Matches resolve_parent_offset()
-func (self *graphics_manager) resolve_parent_offset(ref *image_ref) (start_row, start_column int32, has_virtual_ancestor, ok bool) {
+// than parent_depth_limit, which includes cycles. root is the placement at the root of the chain, images move with
+// the smooth scroll region of their root ancestor. A root displayed using Unicode placeholders is the placeholder
+// cell. Matches resolve_parent_offset()
+func (self *graphics_manager) resolve_parent_offset(ref *image_ref) (start_row, start_column int32, has_virtual_ancestor bool, root root_placement, ok bool) {
 	var x, y int32
 	depth := 0
 	for ref.parent.img != 0 {
@@ -74,16 +123,18 @@ func (self *graphics_manager) resolve_parent_offset(ref *image_ref) (start_row, 
 		y += ref.parent.offset.y
 		ref = parent
 	}
-	return ref.start_row + y, ref.start_column + x, has_virtual_ancestor, true
+	return ref.start_row + y, ref.start_column + x, has_virtual_ancestor, root_placement_of(ref), true
 }
 
 // The placements to draw, in the order they are drawn, for a screen of num_cols x num_rows cells of dx x dy in
 // normalized device co-ords, with its top left corner at screen_left, screen_top, scrolled back by scrolled_by lines
-// and scroll_offset_lines more. Placements with missing parents are removed, and images left with none. Matches
-// grman_update_layers(), which only computes them again when something changed.
+// and scroll_offset_lines more, with the smooth scroll regions. Placements with missing parents are removed, and
+// images left with none. Matches grman_update_layers(), which only computes them again when something changed.
 func (self *graphics_manager) update_layers(
 	scrolled_by uint, scroll_offset_lines, screen_left, screen_top, dx, dy float32, num_cols, num_rows uint, cell cell_pixel_size,
+	regions []image_layer_region,
 ) (ans []image_render_data) {
+	regions = regions[:min(len(regions), max_smooth_scroll_regions)]
 	screen_width, screen_height := dx*float32(num_cols), dy*float32(num_rows)
 	// NDC y increases downwards
 	screen_bottom := screen_top + screen_height
@@ -102,8 +153,9 @@ func (self *graphics_manager) update_layers(
 				continue
 			}
 			start_row, start_column := ref.start_row, ref.start_column
+			root := root_placement_of(ref)
 			if ref.parent.img != 0 {
-				r, c, has_virtual_ancestor, ok := self.resolve_parent_offset(ref)
+				r, c, has_virtual_ancestor, rp, ok := self.resolve_parent_offset(ref)
 				if !ok {
 					if !has_virtual_ancestor {
 						j--
@@ -112,7 +164,7 @@ func (self *graphics_manager) update_layers(
 					}
 					continue
 				}
-				start_row, start_column = r, c
+				start_row, start_column, root = r, c, rp
 			}
 			var r image_rect
 			r.top = y0 + float32(start_row)*dy + dy*float32(ref.cell_y_offset)/float32(cell.height)
@@ -137,12 +189,25 @@ func (self *graphics_manager) update_layers(
 				height_px := width_px * float64(ref.src_height) / float64(ref.src_width)
 				r.bottom = r.top + float32((height_px/float64(screen_height_px))*float64(screen_height))
 			}
+			var region_idx uint8
+			if len(regions) > 0 {
+				region_idx = layer_region_for_image(regions, &root)
+			}
+			if region_idx != 0 {
+				if lr := &regions[region_idx-1]; lr.horizontal {
+					r.left += dx * lr.offset
+					r.right += dx * lr.offset
+				} else {
+					r.top += dy * lr.offset
+					r.bottom += dy * lr.offset
+				}
+			}
 			if r.top >= screen_bottom || r.bottom <= screen_top { // not visible
 				continue
 			}
 			rd := image_render_data{
 				dest_rect: r, src_rect: ref.src_rect, z_index: ref.z_index, image_id: img.internal_id, ref_id: ref.internal_id,
-				indexed_px_sz: img.indexed_px_sz,
+				indexed_px_sz: img.indexed_px_sz, smooth_scroll_region: region_idx,
 			}
 			if img.indexed_px_sz != 0 {
 				// The rect is in normalized device co-ordinates, so allow for rounding errors
@@ -168,7 +233,9 @@ func (self *graphics_manager) update_layers(
 	// switched only between groups.
 	for i := 0; i < len(ans); {
 		start, num_identical := i, uint32(1)
-		for i++; i < len(ans) && ans[i].image_id == ans[start].image_id && ans[i].is_unscaled == ans[start].is_unscaled; i++ {
+		// Refs clipped to different smooth scroll regions are drawn separately
+		for i++; i < len(ans) && ans[i].image_id == ans[start].image_id && ans[i].is_unscaled == ans[start].is_unscaled &&
+			ans[i].smooth_scroll_region == ans[start].smooth_scroll_region; i++ {
 			num_identical++
 		}
 		for ; num_identical > 0; num_identical-- {

@@ -1250,3 +1250,23 @@ func (self *Screen) SelectionFlags() []uint8 {
 	}
 	return ans
 }
+
+// Whether the selections have any cells. Matches screen_has_selection()
+func (self *Screen) HasSelection() bool {
+	for i := range self.selections.items {
+		s := &self.selections.items[i]
+		if s.is_empty() {
+			continue
+		}
+		idata := s.iteration_data(self.columns, -int(self.historybuf.Count()), int(self.scrolled_by))
+		if idata.y >= idata.y_limit {
+			continue
+		}
+		for _, r := range []x_range{idata.first, idata.body, idata.last} {
+			if r.x < min(r.x_limit, self.columns) {
+				return true
+			}
+		}
+	}
+	return false
+}

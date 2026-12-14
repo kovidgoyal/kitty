@@ -34,6 +34,7 @@ type cursor_track struct {
 func (self *Screen) Resize(lines, columns uint) error {
 	lines, columns = max(1, lines), max(1, columns)
 	self.pause_rendering(false)
+	self.SmoothScrollRemoveAll()
 	is_main := self.IsMainLineBuf()
 	var main_has_blank_line, alt_has_blank_line bool
 	if is_main {

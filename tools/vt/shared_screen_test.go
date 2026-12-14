@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -163,13 +164,18 @@ type screen_spec struct {
 	Cols       *uint `json:"cols"`
 	Lines      *uint `json:"lines"`
 	Scrollback *uint `json:"scrollback"`
-	Options    *struct {
+	// The size of a cell in pixels, 10x20 by default
+	Cell_width  *uint `json:"cell_width"`
+	Cell_height *uint `json:"cell_height"`
+	Options     *struct {
 		Scrollback_fill_enlarged_window *bool    `json:"scrollback_fill_enlarged_window"`
 		Scrollback_pager_history_size   *uint    `json:"scrollback_pager_history_size"`
 		Force_ltr                       *bool    `json:"force_ltr"`
 		Clipboard_control               *string  `json:"clipboard_control"`
 		Background_opacity              *float32 `json:"background_opacity"`
 		Palette_generate                *string  `json:"palette_generate"`
+		// The Go Screen does not scroll by pixels, so only false is supported
+		Pixel_scroll *bool `json:"pixel_scroll"`
 	} `json:"options"`
 	// The colors configured by the user, by the names of the options of kitty, as color specifications
 	Colors map[string]string `json:"colors"`
@@ -181,6 +187,7 @@ func (self screen_spec) overridden_by(other *screen_spec) screen_spec {
 		return self
 	}
 	self.Cols, self.Lines, self.Scrollback = cmp.Or(other.Cols, self.Cols), cmp.Or(other.Lines, self.Lines), cmp.Or(other.Scrollback, self.Scrollback)
+	self.Cell_width, self.Cell_height = cmp.Or(other.Cell_width, self.Cell_width), cmp.Or(other.Cell_height, self.Cell_height)
 	self.Options = cmp.Or(other.Options, self.Options)
 	if other.Colors != nil {
 		self.Colors = other.Colors
@@ -351,6 +358,15 @@ type screen_test_step struct {
 	// The number of images to draw for the screen as it is shown
 	Layer_count *int                         `json:"layer_count"`
 	Layers      []map[string]json.RawMessage `json:"layers"`
+	// The layers as if the screen was scrolled back by this many lines
+	Layers_scrolled_by *uint `json:"layers_scrolled_by"`
+	// The layers as they are drawn, with the smooth scroll regions
+	Drawn_layers []map[string]json.RawMessage `json:"drawn_layers"`
+	// The smooth scroll regions by id, compared for the given attributes only
+	Smooth_scroll_regions      map[string]map[string]json.RawMessage `json:"smooth_scroll_regions"`
+	Smooth_scroll_region_count *int                                  `json:"smooth_scroll_region_count"`
+	// The text in the overflow buffers of the smooth scroll regions by id, before and after them
+	Smooth_scroll_overflow map[string]map[string][]string `json:"smooth_scroll_overflow"`
 	// The events of the parser, checked by the parser tests
 	Events          json.RawMessage  `json:"events"`
 	Lines           map[int]string   `json:"lines"`
@@ -430,6 +446,8 @@ func (st *screen_test_state) run_op(op test_op) any {
 	switch op.name {
 	case "draw":
 		s.Draw([]rune(op_arg[string](t, op, 0)))
+	case "update_only_line_graphics_data":
+		s.UpdateLineGraphics()
 	case "carriage_return":
 		s.CarriageReturn()
 	case "linefeed":
@@ -527,6 +545,25 @@ func (st *screen_test_state) run_op(op test_op) any {
 		s.UpdateSelection(count(0, 0), uint(op_arg[int](t, op, 1)), op_arg(t, op, 2, false), SelectionUpdate{Ended: op_arg(t, op, 3, true), Set_as_nearest_extend: op_arg(t, op, 4, false)})
 	case "text_for_selection":
 		return s.TextForSelection(op_arg(t, op, 0, false), op_arg(t, op, 1, false))
+	case "has_selection":
+		return s.HasSelection()
+	case "smooth_scroll_define":
+		return s.SmoothScrollDefine(uint32(count(0, 0)), count(1, 0), count(2, 0), count(3, 0), count(4, 0), count(5, 1),
+			op_arg(t, op, 6, false), op_arg(t, op, 7, false), position_arg(t, op, 8, 0))
+	case "smooth_scroll", "smooth_scroll_to":
+		var n int
+		var ok bool
+		if op.name == "smooth_scroll" {
+			n, ok = s.SmoothScroll(uint32(count(0, 0)), int32(op_arg[int](t, op, 1)))
+		} else {
+			n, ok = s.SmoothScrollTo(uint32(count(0, 0)), position_arg(t, op, 1, 0))
+		}
+		if !ok {
+			return nil
+		}
+		return n
+	case "smooth_scroll_remove":
+		return s.SmoothScrollRemove(uint32(count(0, 0)))
 	case "erase_last_command":
 		return s.EraseLastCommand()
 	case "clear_scrollback":
@@ -612,7 +649,7 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 	}
 	st.out.Reset()
 	st.s.Output = &st.out
-	st.s.CellWidth, st.s.CellHeight = 10, 20
+	st.s.CellWidth, st.s.CellHeight = deref_or(spec.Cell_width, 10), deref_or(spec.Cell_height, 20)
 	st.host = &test_host{Screen: st.s, clipboard_control: "write-clipboard write-primary read-clipboard-ask read-primary-ask"}
 	// The Python tests create their screens with a pager history of 1024 bytes unless the options give another size
 	pagerhist_size := uint(1024)
@@ -631,6 +668,9 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 		}
 		if o.Background_opacity != nil {
 			st.s.ColorProfile.BackgroundOpacity = *o.Background_opacity
+		}
+		if o.Pixel_scroll != nil && *o.Pixel_scroll {
+			t.Fatalf("pixel_scroll is not supported by the Go Screen")
 		}
 		if o.Palette_generate != nil {
 			st.s.ColorProfile.PaletteGeneration = parse_palette_generation(t, *o.Palette_generate)
@@ -1061,7 +1101,7 @@ func (st *screen_test_state) check(step screen_test_step) {
 }
 
 func TestSharedScreenTests(t *testing.T) {
-	for _, name := range []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "graphics_tests.json"} {
+	for _, name := range []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "graphics_tests.json", "smooth_scroll_tests.json"} {
 		for _, test := range load_shared_tests(t, name) {
 			if is_buffer_test(test) {
 				continue
@@ -1125,4 +1165,24 @@ func check_multiline_chars(t *testing.T, s *Screen, not_torn bool, msg string) {
 			}
 		}
 	}
+}
+
+// A smooth scroll position argument of op. The test data is loaded with numbers as
+// float64, so positions beyond the range of int64 saturate, as they do in Python
+func position_arg(t testing.TB, op test_op, i int, def int64) int64 {
+	t.Helper()
+	if i >= len(op.args) {
+		return def
+	}
+	var f float64
+	if err := json.Unmarshal(op.args[i], &f); err != nil || f != math.Trunc(f) {
+		t.Fatalf("%s: invalid position argument %d: %s", op.name, i, op.args[i])
+	}
+	switch {
+	case f >= math.MaxInt64:
+		return math.MaxInt64
+	case f <= math.MinInt64:
+		return math.MinInt64
+	}
+	return int64(f)
 }

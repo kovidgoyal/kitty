@@ -27,6 +27,7 @@ func (self *Screen) ReportSize(which uint, modifier uint) {
 
 // ESC # 8, DECALN
 func (self *Screen) Align() {
+	self.ssr_screen_erased()
 	self.margin_top, self.margin_bottom = 0, self.lines-1
 	self.CursorPosition(1, 1)
 	self.linebuf.Clear()
