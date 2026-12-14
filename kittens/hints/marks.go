@@ -567,7 +567,7 @@ func mark(all_matches []Match, post_processors []PostProcessorFunc, group_proces
 		full_match = sanitize_pat.ReplaceAllLiteralString(text[match_start:match_end], "")
 		gd := make(map[string]string, len(m.Groups))
 		for idx, g := range m.Groups {
-			if idx > 0 && g.IsNamed {
+			if idx > 0 && g.IsNamed && len(g.Captures) > 0 {
 				c := g.LastCapture()
 				if s, e := c.Byte_Offsets.Start, c.Byte_Offsets.End; s > -1 && e > -1 {
 					s = max(s, match_start)
@@ -583,7 +583,7 @@ func mark(all_matches []Match, post_processors []PostProcessorFunc, group_proces
 		for k, v := range gd {
 			gd2[k] = v
 		}
-		if opts.Type == "regex" && len(m.Groups) > 1 && !m.HasNamedGroups() {
+		if opts.Type == "regex" && len(m.Groups) > 1 && len(m.Groups[1].Captures) > 0 && !m.HasNamedGroups() {
 			cp := m.Groups[1].LastCapture()
 			ms, me := cp.Byte_Offsets.Start, cp.Byte_Offsets.End
 			match_start = max(match_start, ms)
