@@ -19,6 +19,8 @@
     "options of kitty: foreground, background, cursor, cursor_text_color, selection_foreground,",
     "selection_background, visual_bell_color and color0 to color255. The colors above 15 that are not",
     "configured are generated from the others, as the palette_generate option in options says.",
+    "The Go screen does not scroll by pixels, it skips tests with screens whose options have",
+    "pixel_scroll true. The default for the shared tests is pixel_scroll false.",
     "comment: what the step tests. Each step then does, in order:",
     "ops: [[name, args...], ...] calls of Screen methods, or of methods at an attribute path",
     "of the screen such as historybuf.pagerhist_write, [\"set\", \"attribute.path\", value]",

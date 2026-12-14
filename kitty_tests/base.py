@@ -742,9 +742,10 @@ class BaseTest(TestCase):
         self._screens_to_verify_styles.append(s)
         return s
 
-    def run_shared_tests(self, name: str) -> None:
+    def run_shared_tests(self, name: str, screen_options: dict[str, object] | None = None) -> None:
         # Run the tests in kitty_tests/name, the test data shared with the Go
-        # VT implementation, see the description in kitty_tests/parser_tests.json
+        # VT implementation, see the description in kitty_tests/parser_tests.json.
+        # screen_options override the options of every screen of the tests.
         for test in load_shared_tests(name):
             if combinations := test.get('combinations'):
                 for combination in product(*map(enumerate, combinations)):
@@ -752,10 +753,10 @@ class BaseTest(TestCase):
                     with self.subTest(test['name'], combination=indices):
                         steps = [step for _, alt in combination for step in alt] + test['steps']
                         subject = {k: v for k, v in test.items() if k in ('screen', 'line', 'historybuf')}
-                        self.run_shared_test(cast(SharedTest, {'name': f'{test["name"]} combination {indices}', **subject, 'steps': steps}))
+                        self.run_shared_test(cast(SharedTest, {'name': f'{test["name"]} combination {indices}', **subject, 'steps': steps}), screen_options)
             else:
                 with self.subTest(test['name']):
-                    self.run_shared_test(test)
+                    self.run_shared_test(test, screen_options)
 
     def check_image(self, expected: dict[str, object] | None, img: GraphicsImage | None, msg: str) -> None:
         # The images and numbered_images checks of the shared tests, see kitty_tests/parser_tests.json
@@ -907,7 +908,7 @@ class BaseTest(TestCase):
                     obj = getattr(obj, attr)
                 self.ae(val, obj, f'{msg} {path}')
 
-    def run_shared_test(self, test: SharedTest) -> None:
+    def run_shared_test(self, test: SharedTest, screen_options: dict[str, object] | None = None) -> None:
         if is_buffer_test(test):
             return self.run_shared_buffer_test(test)
         s: Screen | None = None
@@ -921,7 +922,11 @@ class BaseTest(TestCase):
                     scrollback=sc.get('scrollback', 5),
                     cell_width=sc.get('cell_width', 10),
                     cell_height=sc.get('cell_height', 20),
-                    options={**sc.get('options', {}), **{k: to_color(v, True) for k, v in sc.get('colors', {}).items()}},
+                    options={
+                        **sc.get('options', {}),
+                        **{k: to_color(v, True) for k, v in sc.get('colors', {}).items()},
+                        **(screen_options or {}),
+                    },
                 )
                 cell_size = sc.get('cell_width', 10), sc.get('cell_height', 20)
             c: Callbacks = s.callbacks

@@ -196,3 +196,8 @@ class TestSmoothScroll(BaseTest):
 
     def test_shared_data(self):
         self.run_shared_tests('smooth_scroll_tests.json')
+
+    def test_shared_data_pixel_scroll(self):
+        # The shared tests run without pixel scrolling, which the Go screen does
+        # not have, the C screen gives the same results with it
+        self.run_shared_tests('smooth_scroll_tests.json', screen_options={'pixel_scroll': True})

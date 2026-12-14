@@ -174,7 +174,7 @@ type screen_spec struct {
 		Clipboard_control               *string  `json:"clipboard_control"`
 		Background_opacity              *float32 `json:"background_opacity"`
 		Palette_generate                *string  `json:"palette_generate"`
-		// The Go Screen does not scroll by pixels, so only false is supported
+		// The Go Screen does not scroll by pixels, tests with true are skipped
 		Pixel_scroll *bool `json:"pixel_scroll"`
 	} `json:"options"`
 	// The colors configured by the user, by the names of the options of kitty, as color specifications
@@ -670,7 +670,7 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 			st.s.ColorProfile.BackgroundOpacity = *o.Background_opacity
 		}
 		if o.Pixel_scroll != nil && *o.Pixel_scroll {
-			t.Fatalf("pixel_scroll is not supported by the Go Screen")
+			t.Skip("pixel_scroll is not supported by the Go Screen")
 		}
 		if o.Palette_generate != nil {
 			st.s.ColorProfile.PaletteGeneration = parse_palette_generation(t, *o.Palette_generate)
