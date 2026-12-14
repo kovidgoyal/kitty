@@ -139,4 +139,7 @@ func TestRenderPathInWidth(t *testing.T) {
 	check("資料/文書/a.txt", 11, "資/文/a.txt")
 	check("🌷flowers/e\u0301cole/a.txt", 10, "🌷/e\u0301/a.txt")
 	check("projects/docs/a.txt", 9, "p/d/a.txt")
+	check("/資料/文書/a.txt", 12, "/資/文/a.txt")
+	check("資料/文書/a.txt", 8, "資/文/a…")
+	check("\u0301xy/a.txt", 7, "\u0301x/a.txt")
 }

@@ -438,10 +438,17 @@ type Progress struct {
 }
 
 func reduce_to_single_grapheme(text string) string {
+	// Return the leading graphemes up to and including the first one with
+	// non-zero width, so that names starting with stray zero-width characters
+	// are not reduced to nothing visible.
+	end := 0
 	for grapheme := range wcswidth.IteratorOverGraphemes(text) {
-		return grapheme
+		end += len(grapheme)
+		if wcswidth.Stringwidth(grapheme) > 0 {
+			break
+		}
 	}
-	return text
+	return text[:end]
 }
 
 func render_path_in_width(path string, width int) string {
@@ -449,9 +456,9 @@ func render_path_in_width(path string, width int) string {
 	if wcswidth.Stringwidth(path) <= width {
 		return path
 	}
-	parts := strings.Split(path, string(filepath.Separator))
-	reduced := strings.Join(utils.Map(reduce_to_single_grapheme, parts[:len(parts)-1]), string(filepath.Separator))
-	path = filepath.Join(reduced, parts[len(parts)-1])
+	parts := strings.Split(path, "/")
+	reduced := strings.Join(utils.Map(reduce_to_single_grapheme, parts[:len(parts)-1]), "/")
+	path = filepath.ToSlash(filepath.Join(reduced, parts[len(parts)-1]))
 	if wcswidth.Stringwidth(path) <= width {
 		return path
 	}
