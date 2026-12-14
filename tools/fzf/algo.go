@@ -253,6 +253,8 @@ func (m *FuzzyMatcher) score_one(input *Chars, pattern []rune, pattern_is_ascii 
 
 	// Possible length of consecutive chunk at each position.
 	C := slab.alloc16(width * M)
+	// The backtrace in phase 4 reads cells of C that phase 3 never writes
+	clear(C)
 	copy(C, C0[f0:lastIdx+1])
 
 	Fsub := F[1:]
