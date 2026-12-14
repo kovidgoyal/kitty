@@ -108,20 +108,6 @@ func (self *Screen) nuke_multicell_char_at(x, y uint, replace_with_spaces bool) 
 	self.IsDirty = true
 }
 
-// Remove the multicell chars that have cells in the columns [x_start, x_limit) of the rows [y_start, y_limit).
-// Matches nuke_multicell_char_intersecting_with()
-func (self *Screen) nuke_multicell_char_intersecting_with(x_start, x_limit, y_start, y_limit uint, replace_with_spaces bool) {
-	// The cursor can be past the last column, with a wrap pending, and the cells after the line are those of another line
-	x_limit = min(x_limit, self.columns)
-	for y := y_start; y < y_limit; y++ {
-		for x := x_start; x < x_limit; x++ {
-			if self.linebuf.cells_for_line_readonly(y)[x].W2.Is_multicell() != 0 {
-				self.nuke_multicell_char_at(x, y, replace_with_spaces)
-			}
-		}
-	}
-}
-
 func (self *Screen) nuke_multiline_char_intersecting_with(x_start, x_limit, y_start, y_limit uint, replace_with_spaces bool) {
 	for y := y_start; y < y_limit; y++ {
 		cells := self.linebuf.Line(y).Cells

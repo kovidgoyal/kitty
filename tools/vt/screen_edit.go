@@ -149,7 +149,8 @@ func (self *Screen) nuke_multicell_char_in(lb *LineBuf, x, y uint, replace_with_
 
 // Remove the multicell chars that intersect the columns [x_start, x_limit) of the line y
 func (self *Screen) nuke_multicell_chars_intersecting_with(x_start, x_limit, y uint, replace_with_spaces bool) {
-	cells := self.linebuf.Line(y).Cells
+	// nuke_multicell_char_at() changes the cells through the buffer, so they are only read here
+	cells := self.linebuf.cells_for_line_readonly(y)
 	for x := x_start; x < min(x_limit, uint(len(cells))); x++ {
 		if cells[x].W2.Is_multicell() != 0 {
 			self.nuke_multicell_char_at(x, y, replace_with_spaces)
@@ -206,7 +207,9 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 		// be removed with them, rather than being left to come back into the region later, no longer continuing a
 		// char. Erasing the complete display discards the overflow buffers above.
 		if how < 2 && len(self.smooth_scroll.regions) > 0 {
-			self.nuke_multicell_char_intersecting_with(0, self.columns, a, b, false)
+			for y := a; y < b; y++ {
+				self.nuke_multicell_chars_intersecting_with(0, self.columns, y, false)
+			}
 		}
 		if how < 3 {
 			self.nuke_multiline_chars_split_by_erase(how, a, b)
