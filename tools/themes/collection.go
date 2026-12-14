@@ -472,6 +472,16 @@ type ThemeMetadata struct {
 	Author       string `json:"author"`
 }
 
+// sanitize replaces control codes in the metadata that is displayed to the
+// user, as it comes from theme files that may have been downloaded.
+func (self *ThemeMetadata) sanitize() {
+	self.Name = utils.SanitizeName(self.Name)
+	self.Author = utils.SanitizeName(self.Author)
+	self.Blurb = utils.SanitizeText(self.Blurb)
+	self.License = utils.SanitizeName(self.License)
+	self.Upstream = utils.SanitizeName(self.Upstream)
+}
+
 func ParseThemeMetadata(path string) (*ThemeMetadata, map[string]string, error) {
 	var in_metadata, in_blurb, finished_metadata bool
 	ans := ThemeMetadata{Is_dark: true} // the default background in kitty is dark
@@ -831,6 +841,7 @@ func (self *Themes) AddFromFile(path string) (*Theme, error) {
 	if m.Name == "" {
 		m.Name = ThemeNameFromFileName(filepath.Base(path))
 	}
+	m.sanitize()
 	t := Theme{metadata: m, is_user_defined: true, settings: conf, path_for_user_defined_theme: path}
 	self.name_map[m.Name] = &t
 	return &t, nil
@@ -895,6 +906,7 @@ func (self *Themes) add_from_zip_file(zippath string) (io.Closer, error) {
 		key := path.Join(theme_dir, theme.Filepath)
 		f := name_map[key]
 		if f != nil {
+			theme.sanitize()
 			t := Theme{metadata: theme, zip_reader: f}
 			self.name_map[theme.Name] = &t
 		}

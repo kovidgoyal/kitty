@@ -123,7 +123,7 @@ func NewFile(opts *Options, local_path, expanded_local_path string, file_id int,
 	}
 	ans := File{
 		local_path: local_path, expanded_local_path: expanded_local_path, file_id: fmt.Sprintf("%x", file_id),
-		stat_result: stat_result, file_type: file_type, display_name: wcswidth.StripEscapeCodes(local_path),
+		stat_result: stat_result, file_type: file_type, display_name: utils.SanitizeName(local_path),
 		file_hash: FileHash{uint64(stat.Dev), stat.Ino}, mtime: stat_result.ModTime(),
 		file_size:   stat_result.Size(),
 		permissions: stat_result.Mode().Perm(), remote_path: filepath.ToSlash(get_remote_path(local_path, remote_base)),
@@ -875,6 +875,16 @@ func (self *SendHandler) check_for_transmit_ok() (err error) {
 	return self.start_transfer()
 }
 
+// send_check_paths_line returns the line describing the transfer of df, with the
+// untrusted file names sanitized.
+func send_check_paths_line(ctx *markup.Context, df *File) string {
+	fn := utils.SanitizeName(df.remote_final_path)
+	if df.remote_initial_size > -1 {
+		fn = ctx.Red(fn)
+	}
+	return ctx.Prettify(fmt.Sprintf(":%s:`%s` ", df.file_type.Color(), df.file_type.ShortText())) + " " + df.display_name + "  →  " + fn
+}
+
 func (self *SendHandler) print_check_paths() {
 	if self.check_paths_printed {
 		return
@@ -882,13 +892,7 @@ func (self *SendHandler) print_check_paths() {
 	self.check_paths_printed = true
 	self.lp.Println(`The following file transfers will be performed. A red destination means an existing file will be overwritten.`)
 	for _, df := range self.manager.files {
-		fn := df.remote_final_path
-		if df.remote_initial_size > -1 {
-			fn = self.ctx.Red(fn)
-		}
-		self.lp.Println(
-			self.ctx.Prettify(fmt.Sprintf(":%s:`%s` ", df.file_type.Color(), df.file_type.ShortText())),
-			df.display_name, ` → `, fn)
+		self.lp.Println(send_check_paths_line(self.ctx, df))
 	}
 	hsize := humanize.Size(self.manager.progress_tracker.total_bytes_to_transfer)
 	if n := len(self.manager.files); n == 1 {
@@ -1298,7 +1302,7 @@ func send_loop(opts *Options, args []string, files []*File) (err error, rc int) 
 		fmt.Fprintf(os.Stderr, "Transfer of %d out of %d files failed\n", len(handler.failed_files), len(handler.manager.files))
 		for _, f := range handler.failed_files {
 			fmt.Println(handler.ctx.BrightRed(f.display_name))
-			fmt.Println(` `, f.err_msg)
+			fmt.Println(` `, utils.SanitizeText(f.err_msg))
 		}
 		for _, hint := range failure_hints(opts, args, handler.failed_files) {
 			fmt.Println()

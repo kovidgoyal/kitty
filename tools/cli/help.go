@@ -25,7 +25,7 @@ var _ = fmt.Print
 
 func ShowError(err error) {
 	formatter := markup.New(tty.IsTerminal(os.Stderr.Fd()))
-	msg := formatter.Prettify(err.Error())
+	msg := formatter.Prettify(utils.SanitizeText(err.Error()))
 	fmt.Fprintln(os.Stderr, formatter.Err("Error")+":", msg)
 }
 

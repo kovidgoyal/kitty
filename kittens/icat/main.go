@@ -337,11 +337,11 @@ func main(cmd *cli.Command, o *Options, args []string) (rc int, err error) {
 		imgd.use_unicode_placeholder = use_unicode_placeholder
 		imgd.passthrough_mode = passthrough_mode
 		if imgd.err != nil {
-			print_error("Failed to process \x1b[31m%s\x1b[39m: %s\r\n", imgd.source_name, imgd.err)
+			print_error("Failed to process \x1b[31m%s\x1b[39m: %s\r\n", utils.SanitizeName(imgd.source_name), utils.SanitizeText(imgd.err.Error()))
 		} else {
 			transmit_image(imgd, opts.NoTrailingNewline)
 			if imgd.err != nil {
-				print_error("Failed to transmit \x1b[31m%s\x1b[39m: %s\r\n", imgd.source_name, imgd.err)
+				print_error("Failed to transmit \x1b[31m%s\x1b[39m: %s\r\n", utils.SanitizeName(imgd.source_name), utils.SanitizeText(imgd.err.Error()))
 			}
 		}
 	}

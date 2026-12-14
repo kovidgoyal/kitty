@@ -36,7 +36,7 @@ func ask_for_permission(script_path string) (response string, err error) {
 
 	ctx := markup.New(true)
 	opts.Message = ctx.Prettify(fmt.Sprintf(
-		"Attempting to execute the script: :yellow:`%s`\nExecuting untrusted scripts can be dangerous. Proceed anyway?", script_path))
+		"Attempting to execute the script: :yellow:`%s`\nExecuting untrusted scripts can be dangerous. Proceed anyway?", utils.SanitizeName(script_path)))
 	response, err = ask.GetChoices(opts)
 	return response, err
 }
@@ -45,7 +45,7 @@ func ask_if_exe_allowed(exe_path string) (ok bool, err error) {
 	opts := &ask.Options{Type: "yesno", Default: "n"}
 	ctx := markup.New(true)
 	opts.Message = ctx.Prettify(fmt.Sprintf(
-		"Attempting to execute the program: :yellow:`%s`\nExecuting untrusted programs can be dangerous. Proceed anyway?", exe_path))
+		"Attempting to execute the program: :yellow:`%s`\nExecuting untrusted programs can be dangerous. Proceed anyway?", utils.SanitizeName(exe_path)))
 	response, err := ask.GetChoices(opts)
 	return response == "y", err
 }
@@ -98,7 +98,7 @@ func confirm_and_run_shebang(args []string, confirm_policy ConfirmPolicy) (rc in
 			if err != nil {
 				return 1, err
 			}
-			cli.ShowHelpInPager(utils.UnsafeBytesToString(raw))
+			cli.ShowHelpInPager(utils.SanitizeText(utils.UnsafeBytesToString(raw)))
 			// The pager might have exited automatically if there is less than
 			// one screen of text, so confirm manually, here, where output from
 			// pager will still be visible.

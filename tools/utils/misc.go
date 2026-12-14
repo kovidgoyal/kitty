@@ -393,6 +393,13 @@ func ReplaceC1Controls(text string) string {
 	return buf.String()
 }
 
+// SanitizeText replaces control codes other than newlines and tabs in
+// untrusted text that may span multiple lines, such as error messages, making
+// it safe to write to a terminal.
+func SanitizeText(text string) string {
+	return ReplaceC1Controls(ReplaceControlCodes(text, "\t", "\n"))
+}
+
 // SanitizeName replaces control codes, including newlines and tabs, in
 // untrusted text that must occupy a single line, such as file names. Every
 // control character is replaced by exactly one rune.

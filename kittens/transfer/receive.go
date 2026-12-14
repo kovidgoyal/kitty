@@ -524,7 +524,7 @@ func new_remote_file(opts *Options, ftc *FileTransmissionCommand, file_id uint64
 	}
 	ans := &remote_file{
 		expected_size: ftc.Size, ftype: ftc.Ftype, mtime: ftc.Mtime, spec_id: spec_id, file_id: strconv.FormatUint(file_id, 10),
-		permissions: ftc.Permissions, remote_path: ftc.Name, display_name: wcswidth.StripEscapeCodes(ftc.Name),
+		permissions: ftc.Permissions, remote_path: ftc.Name, display_name: utils.SanitizeName(ftc.Name),
 		remote_id: ftc.Status, remote_target: string(ftc.Data), parent: ftc.Parent,
 	}
 	compression_capable := ftc.Ftype == FileType_regular && ftc.Size > 4096 && should_be_compressed(ftc.Name, opts.Compress)
@@ -720,7 +720,7 @@ func (self *manager) start_transfer(send func(string) loop.IdType) {
 }
 
 func (self *handler) print_err(err error) {
-	self.lp.Println(self.ctx.BrightRed(err.Error()))
+	self.lp.Println(self.ctx.BrightRed(utils.SanitizeText(err.Error())))
 }
 
 func (self *handler) abort_with_error(err error, delay ...time.Duration) {
@@ -1114,6 +1114,16 @@ func lexists(path string) bool {
 	return err == nil
 }
 
+// receive_check_paths_line returns the line describing the transfer of df, with the
+// untrusted file names sanitized.
+func receive_check_paths_line(ctx *markup.Context, df *remote_file) string {
+	lpath := utils.SanitizeName(df.expanded_local_path)
+	if lexists(df.expanded_local_path) {
+		lpath = ctx.BrightRed(lpath)
+	}
+	return ctx.Prettify(fmt.Sprintf(":%s:`%s` ", df.ftype.Color(), df.ftype.ShortText())) + " " + df.display_name + " → " + lpath
+}
+
 func (self *handler) print_check_paths() {
 	if self.check_paths_printed {
 		return
@@ -1121,13 +1131,7 @@ func (self *handler) print_check_paths() {
 	self.check_paths_printed = true
 	self.lp.Println(`The following file transfers will be performed. A red destination means an existing file will be overwritten.`)
 	for _, df := range self.manager.files {
-		self.lp.QueueWriteString(self.ctx.Prettify(fmt.Sprintf(":%s:`%s` ", df.ftype.Color(), df.ftype.ShortText())))
-		self.lp.QueueWriteString(" ")
-		lpath := df.expanded_local_path
-		if lexists(lpath) {
-			lpath = self.ctx.Prettify(self.ctx.BrightRed(lpath) + " ")
-		}
-		self.lp.Println(df.display_name, "→", lpath)
+		self.lp.Println(receive_check_paths_line(self.ctx, df))
 	}
 	self.lp.Println(fmt.Sprintf(`Transferring %d file(s) of total size: %s`, len(self.manager.files), humanize.Size(self.manager.progress_tracker.total_size_of_all_files)))
 	self.print_continue_msg()
@@ -1218,7 +1222,7 @@ func (self *handler) on_file_transfer_response(ftc *FileTransmissionCommand) (er
 				if strings.HasPrefix(msg, `ENOENT:`) {
 					msg = `File not found`
 				}
-				self.lp.Println(fmt.Sprintf(`  %s: %s`, spec, msg))
+				self.lp.Println(fmt.Sprintf(`  %s: %s`, utils.SanitizeName(spec), utils.SanitizeText(msg)))
 			}
 			self.abort_with_error(nil)
 			return

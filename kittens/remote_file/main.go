@@ -99,7 +99,7 @@ func wait_for_any_key() error {
 
 func show_error(msg string) {
 	ctx := markup.New(true)
-	fmt.Fprintln(os.Stderr, ctx.Err(msg))
+	fmt.Fprintln(os.Stderr, ctx.Err(utils.SanitizeText(msg)))
 	fmt.Println()
 	fmt.Println("Press any key to quit")
 	_ = wait_for_any_key()
@@ -107,12 +107,12 @@ func show_error(msg string) {
 
 func ask_action(opts *Options) (string, error) {
 	draw := func(lp *loop.Loop, ctx *markup.Context) {
-		hostname := opts.Hostname
+		hostname := utils.SanitizeName(opts.Hostname)
 		if hostname == "" {
 			hostname = "unknown"
 		}
 		lp.Println("What would you like to do with the remote file on " + ctx.Magenta(hostname) + ":")
-		lp.Println(ctx.Yellow(opts.Path))
+		lp.Println(ctx.Yellow(utils.SanitizeName(opts.Path)))
 		lp.Println()
 		lp.Println(ctx.Green("E") + "dit the file")
 		lp.Println(lp.SprintStyled("dim", "The file will be downloaded and opened in an editor. Any changes you save will be automatically sent back to the remote machine"))
@@ -146,11 +146,11 @@ func check_hostname_matches(master *ControlMaster, cli_hostname string) (bool, e
 	}
 	reset_terminal()
 	draw := func(lp *loop.Loop, ctx *markup.Context) {
-		lp.Println("The remote hostname " + ctx.Green(q) + " does not match the")
-		lp.Println("hostname in the hyperlink " + ctx.Err(cli_hostname))
+		lp.Println("The remote hostname " + ctx.Green(utils.SanitizeName(q)) + " does not match the")
+		lp.Println("hostname in the hyperlink " + ctx.Err(utils.SanitizeName(cli_hostname)))
 		lp.Println("This indicates that kitty has not connected to the correct remote machine.")
 		lp.Println("This can happen, for example, when using nested SSH sessions.")
-		lp.Printf("The hostname kitty used to connect was: %s", ctx.Yellow(master.conn.Hostname))
+		lp.Printf("The hostname kitty used to connect was: %s", ctx.Yellow(utils.SanitizeName(master.conn.Hostname)))
 		if master.conn.Port > 0 {
 			lp.Printf(" with port: %d", master.conn.Port)
 		}
@@ -223,7 +223,7 @@ func get_save_path(prompt string) (result string, aborted bool, err error) {
 
 func master_show_error(m *ControlMaster, msg string) {
 	if m.LastErrorLog != "" {
-		fmt.Fprintln(os.Stderr, m.LastErrorLog)
+		fmt.Fprintln(os.Stderr, utils.SanitizeText(m.LastErrorLog))
 		m.LastErrorLog = ""
 	}
 	show_error(msg)
@@ -243,7 +243,7 @@ func save_as(conn *SSHConnectionData, remote_path, hostname string) error {
 	}
 	last_used_file := filepath.Join(last_used_path, filepath.Base(remote_path))
 	ctx := markup.New(true)
-	fmt.Println("Where do you want to save the file? Leaving it blank will save it as:", ctx.Yellow(last_used_file))
+	fmt.Println("Where do you want to save the file? Leaving it blank will save it as:", ctx.Yellow(utils.SanitizeName(last_used_file)))
 	cwd, _ := os.Getwd()
 	fmt.Println("Relative paths will be resolved from:", ctx.Bold(cwd))
 	fmt.Println()
@@ -270,7 +270,7 @@ func save_as(conn *SSHConnectionData, remote_path, hostname string) error {
 	if _, err := os.Stat(dest); err == nil {
 		reset_terminal()
 		draw := func(lp *loop.Loop, mctx *markup.Context) {
-			lp.Println("The file " + mctx.Yellow(dest) + " already exists. What would you like to do?")
+			lp.Println("The file " + mctx.Yellow(utils.SanitizeName(dest)) + " already exists. What would you like to do?")
 			lp.Println(mctx.Green("O") + "verwrite  " + mctx.Green("A") + "bort  Auto " + mctx.Green("R") + "ename " + mctx.Green("N") + "ew name")
 		}
 		response, err := get_key_press(draw, "anor", "a")
@@ -356,10 +356,10 @@ func handle_action(action string, opts *Options) (result string, err error) {
 	remote_path := opts.Path
 	switch action {
 	case "open":
-		fmt.Println("Opening", opts.Path, "from", opts.Hostname)
+		fmt.Println("Opening", utils.SanitizeName(opts.Path), "from", utils.SanitizeName(opts.Hostname))
 		return open_file(conn, remote_path, opts.Hostname)
 	case "edit":
-		fmt.Println("Editing", opts.Path, "from", opts.Hostname)
+		fmt.Println("Editing", utils.SanitizeName(opts.Path), "from", utils.SanitizeName(opts.Hostname))
 		master := new_control_master(conn, remote_path, "")
 		if err := master.Start(); err != nil {
 			return "", err
@@ -380,7 +380,7 @@ func handle_action(action string, opts *Options) (result string, err error) {
 			master_show_error(master, err.Error())
 		}
 	case "save":
-		fmt.Println("Saving", opts.Path, "from", opts.Hostname)
+		fmt.Println("Saving", utils.SanitizeName(opts.Path), "from", utils.SanitizeName(opts.Hostname))
 		if err := save_as(conn, remote_path, opts.Hostname); err != nil {
 			return "", err
 		}

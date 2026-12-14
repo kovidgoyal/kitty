@@ -349,7 +349,7 @@ func (m *ControlMaster) Upload(suppress_output bool) error {
 	}
 	argv := append(prefix, m.conn.Hostname, "cat", ">", shlex.Quote(m.remote_path))
 	if !suppress_output {
-		fmt.Println(strings.Join(argv, " "))
+		fmt.Println(utils.SanitizeName(strings.Join(argv, " ")))
 	}
 	// The editor can save again during an upload. Remember the bytes SSH actually reads.
 	h.Reset()

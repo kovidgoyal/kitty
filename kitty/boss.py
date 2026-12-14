@@ -190,6 +190,7 @@ from .utils import (
     platform_window_id,
     resolve_custom_file,
     safe_print,
+    sanitize_control_codes,
     sanitize_url_for_display_to_user,
     shlex_split,
     startup_notification_handler,
@@ -1005,11 +1006,11 @@ class Boss:
                     log_error('Denying remote command permission as there are too many existing permission requests')
                     return False
         wid = 0 if window is None else window.id
-        hidden_text = styled(pcmd['password'], fg='yellow')
+        hidden_text = styled(sanitize_control_codes(str(pcmd['password'])), fg='yellow')
         overlay_window = self.choose(
             _('A program wishes to control kitty.\nAction: {1}\nPassword: {0}\n\n{2}').format(
                 hidden_text,
-                styled(pcmd['cmd'], fg='magenta'),
+                styled(sanitize_control_codes(str(pcmd['cmd'])), fg='magenta'),
                 '\x1b[m'
                 + styled(
                     _('Note that allowing the password will allow all future actions using the same password, in this kitty instance.'), dim=True, italic=True
