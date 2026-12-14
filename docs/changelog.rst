@@ -374,13 +374,6 @@ Detailed list of changes
   directory of a different process sometimes being used for new windows
   (:pull:`11005`)
 
-- Sanitize untrusted text so it cannot inject escape codes into the terminal:
-  the destination paths shown by the :doc:`transfer kitten <kittens/transfer>`
-  with :option:`kitten transfer --confirm-paths`, file paths and hostnames from
-  remote file hyperlinks, file names in :doc:`icat <kittens/icat>` errors, theme
-  metadata in the :doc:`themes kitten <kittens/themes>`, the script path and
-  contents in the confirmation to run a script, the password and command in
-  the remote control permission prompt and the error messages of all kittens
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
