@@ -150,6 +150,8 @@ type screen_test_state struct {
 	out   bytes.Buffer
 	msg   string
 	lines uint
+	// for detect_url, from the detect_url_regex option of the screen
+	url_config *URLConfig
 }
 
 func (st *screen_test_state) screen_line(y int) Line {
@@ -173,6 +175,7 @@ type screen_spec struct {
 		Clipboard_control               *string  `json:"clipboard_control"`
 		Background_opacity              *float32 `json:"background_opacity"`
 		Palette_generate                *string  `json:"palette_generate"`
+		Detect_url_regex                []string `json:"detect_url_regex"`
 	} `json:"options"`
 	// The colors configured by the user, by the names of the options of kitty, as color specifications
 	Colors map[string]string `json:"colors"`
@@ -572,7 +575,7 @@ func (st *screen_test_state) run_op(op test_op) any {
 		}
 		s.SelectGraphicRendition(params, false)
 	case "detect_url":
-		s.DetectURL(DefaultURLConfig, op_arg[uint](t, op, 0), op_arg[uint](t, op, 1), true)
+		s.DetectURL(cmp.Or(st.url_config, DefaultURLConfig), op_arg[uint](t, op, 0), op_arg[uint](t, op, 1), true)
 	case "hyperlink_at":
 		if url := s.HyperlinkAt(op_arg[uint](t, op, 0), op_arg[uint](t, op, 1)); url != "" {
 			return url
@@ -617,6 +620,7 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 	t := st.t
 	t.Helper()
 	var err error
+	st.url_config = nil
 	st.s, err = NewScreen(deref_or(spec.Cols, 5), deref_or(spec.Lines, 5), deref_or(spec.Scrollback, 5))
 	if err != nil {
 		t.Fatal(err)
@@ -645,6 +649,12 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 		}
 		if o.Palette_generate != nil {
 			st.s.ColorProfile.PaletteGeneration = parse_palette_generation(t, *o.Palette_generate)
+		}
+		if o.Detect_url_regex != nil {
+			// invalid expressions are ignored, as in C, which logs them
+			cfg := *DefaultURLConfig
+			cfg.Regexes, _ = CompileDetectURLRegex(o.Detect_url_regex...)
+			st.url_config = &cfg
 		}
 	}
 	st.configure_colors(spec.Colors)

@@ -19,6 +19,7 @@
     "options of kitty: foreground, background, cursor, cursor_text_color, selection_foreground,",
     "selection_background, visual_bell_color and color0 to color255. The colors above 15 that are not",
     "configured are generated from the others, as the palette_generate option in options says.",
+    "The detect_url_regex option is a list of expressions, in order.",
     "comment: what the step tests. Each step then does, in order:",
     "ops: [[name, args...], ...] calls of Screen methods, or of methods at an attribute path",
     "of the screen such as historybuf.pagerhist_write, [\"set\", \"attribute.path\", value]",

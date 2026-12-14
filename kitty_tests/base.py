@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from functools import lru_cache, wraps
 from itertools import product
-from typing import Literal, NotRequired, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypedDict, cast
 from unittest import TestCase
 
 from kitty import fast_data_types
@@ -698,6 +698,13 @@ def cells_in(pos: list[object]) -> Iterator[tuple[int, int]]:
             yield x, y
 
 
+def screen_options(options: dict[str, Any]) -> dict[str, Any]:
+    # the options of a screen in the shared tests, as given to create_screen(), detect_url_regex is a list of expressions
+    if 'detect_url_regex' in options:
+        options = {**options, 'detect_url_regex': {p: p for p in options['detect_url_regex']}}
+    return options
+
+
 class BaseTest(TestCase):
     ae = TestCase.assertEqual
     maxDiff = 2048
@@ -928,7 +935,7 @@ class BaseTest(TestCase):
                     scrollback=sc.get('scrollback', 5),
                     cell_width=sc.get('cell_width', 10),
                     cell_height=sc.get('cell_height', 20),
-                    options={**sc.get('options', {}), **{k: to_color(v, True) for k, v in sc.get('colors', {}).items()}},
+                    options={**screen_options(sc.get('options', {})), **{k: to_color(v, True) for k, v in sc.get('colors', {}).items()}},
                 )
                 cell_size = sc.get('cell_width', 10), sc.get('cell_height', 20)
             c: Callbacks = s.callbacks
