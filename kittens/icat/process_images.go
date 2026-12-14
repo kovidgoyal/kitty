@@ -148,8 +148,8 @@ func set_basic_metadata(imgd *image_data) {
 	imgd.needs_scaling = imgd.canvas_width > imgd.available_width || imgd.canvas_height > imgd.available_height || opts.ScaleUp
 }
 
-func report_error(source_name, msg string, err error) {
-	imgd := image_data{source_name: source_name, err: fmt.Errorf("%s: %w", msg, err)}
+func report_error(arg input_arg, source_name, msg string, err error) {
+	imgd := image_data{source_name: source_name, input_sequence_number: arg.index, err: fmt.Errorf("%s: %w", msg, err)}
 	send_output(&imgd)
 }
 
@@ -238,19 +238,19 @@ func process_arg(arg input_arg) {
 	if arg.is_http_url {
 		resp, err := http.Get(arg.value)
 		if err != nil {
-			report_error(arg.value, "Could not get", err)
+			report_error(arg, arg.value, "Could not get", err)
 			return
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			report_error(arg.value, "Could not get", fmt.Errorf("bad status: %v", resp.Status))
+			report_error(arg, arg.value, "Could not get", fmt.Errorf("bad status: %v", resp.Status))
 			return
 		}
 		dest := bytes.Buffer{}
 		dest.Grow(64 * 1024)
 		_, err = io.Copy(&dest, resp.Body)
 		if err != nil {
-			report_error(arg.value, "Could not download", err)
+			report_error(arg, arg.value, "Could not download", err)
 			return
 		}
 		f.bytes = dest.Bytes()
@@ -258,7 +258,7 @@ func process_arg(arg input_arg) {
 	} else if arg.value == "" {
 		stdin, err := io.ReadAll(os.Stdin)
 		if err != nil {
-			report_error("<stdin>", "Could not read from", err)
+			report_error(arg, "<stdin>", "Could not read from", err)
 			return
 		}
 		f.bytes = stdin
@@ -266,7 +266,7 @@ func process_arg(arg input_arg) {
 	} else {
 		q, err := os.Open(arg.value)
 		if err != nil {
-			report_error(arg.value, "Could not open", err)
+			report_error(arg, arg.value, "Could not open", err)
 			return
 		}
 		f.file = q
@@ -312,7 +312,7 @@ func process_arg(arg input_arg) {
 		img, f.file, err = images.OpenImageFromReader(f.file, dopts...)
 	}
 	if err != nil {
-		report_error(arg.value, "Could not render image to RGB", err)
+		report_error(arg, arg.value, "Could not render image to RGB", err)
 		return
 	}
 	if !keep_going.Load() {
