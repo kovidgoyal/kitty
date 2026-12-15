@@ -2427,13 +2427,17 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
     } else forward_dictation_selector(selector, self, self);
 }
 
+- (id)dictationTarget {
+    return NSApp;
+}
+
 - (void)startDictation:(id)sender {
     ignore_ime_until = 0;
-    forward_dictation_selector(_cmd, NSApp, sender);
+    forward_dictation_selector(_cmd, [self dictationTarget], sender);
 }
 
 - (void)stopDictation:(id)sender {
-    forward_dictation_selector(_cmd, NSApp, sender);
+    forward_dictation_selector(_cmd, [self dictationTarget], sender);
 }
 
 - (BOOL)isAccessibilityElement {
@@ -5316,3 +5320,240 @@ _glfwPlatformDragDataReady(const char *mime_type, const char *data, size_t sz, i
     return 0;
     GLFW_GUARD_END(EIO);
 }
+
+// IME self test {{{
+// Exercises the IME callbacks of GLFWContentView without a GLFW window,
+// keyboard layout or real input method. Run by kitty_tests/check_build.py.
+
+@interface GLFWContentView (IMESelfTest)
+- (bool)hasAsyncPreedit;
+- (void)prepareIMEForKey:(unsigned int)keycode mods:(int)mods processText:(bool)process_text hadAsyncPreedit:(bool)async_preedit;
+- (void)interpretIMEKeyEvent:(NSEvent *)event hadAsyncPreedit:(bool)async_preedit;
+- (void)sendIMECommit:(const char *)text;
+- (void)commitMarkedText;
+- (void)discardIMEComposition;
+- (void)startDictation:(id)sender;
+@end
+
+@interface GLFWTextInputContext (IMESelfTest)
+- (void)doCommandBySelector:(SEL)selector;
+@end
+
+@interface GLFWIMETestDictationTarget : NSObject {
+  @public
+    int start_calls, stop_calls;
+    id last_sender;
+}
+@end
+
+@implementation GLFWIMETestDictationTarget
+- (void)startDictation:(id)sender {
+    start_calls++;
+    last_sender = sender;
+}
+- (void)stopDictation:(id)sender {
+    stop_calls++;
+    last_sender = sender;
+}
+@end
+
+@interface GLFWIMETestView : GLFWContentView {
+  @public
+    NSMutableString *committed;
+    NSString *commit_on_discard;
+    bool marked_on_discard;
+    GLFWIMETestDictationTarget *dictation_target;
+}
+@end
+
+// Simulates an input method that cancels and optionally commits on reset.
+@interface GLFWIMETestInputContext : GLFWTextInputContext
+@end
+
+@implementation GLFWIMETestInputContext
+- (void)discardMarkedText {
+    GLFWIMETestView *view = (GLFWIMETestView *)self.client;
+    view->marked_on_discard = [view hasMarkedText];
+    [self doCommandBySelector:@selector(cancelOperation:)];
+    if (view->commit_on_discard) [view insertText:view->commit_on_discard replacementRange:kEmptyRange];
+}
+@end
+
+@implementation GLFWIMETestView
+- (instancetype)initWithGlfwWindow:(_GLFWwindow *)initWindow {
+    self = [super initWithGlfwWindow:initWindow];
+    if (self != nil) {
+        [input_context release];
+        input_context = [[GLFWIMETestInputContext alloc] initWithClient:self];
+        committed = [[NSMutableString alloc] init];
+        dictation_target = [[GLFWIMETestDictationTarget alloc] init];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [committed release];
+    [dictation_target release];
+    [super dealloc];
+}
+
+- (id)dictationTarget {
+    return dictation_target;
+}
+
+// Capture text at the point where it would be sent to GLFW
+- (void)sendIMECommit:(const char *)text {
+    [committed appendString:@(text)];
+}
+
+// Keycode 0 composes, anything else commits its characters
+- (void)interpretKeyEvents:(NSArray<NSEvent *> *)events {
+    NSEvent *event = events.firstObject;
+    if (event.keyCode == 0) [self mark:event.characters];
+    else [self insertText:event.characters replacementRange:kEmptyRange];
+}
+
+- (void)mark:(NSString *)text {
+    [self setMarkedText:text selectedRange:NSMakeRange(text.length, 0) replacementRange:kEmptyRange];
+}
+
+- (NSString *)preedit {
+    return [self attributedSubstringForProposedRange:self.markedRange actualRange:NULL].string;
+}
+
+- (void)expireIMEFilter {
+    ignore_ime_until = -1;
+}
+
+// Mirrors the IME steps of keyDown:
+- (void)key:(unsigned short)code text:(NSString *)text processText:(bool)process_text {
+    NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                      location:NSZeroPoint
+                                 modifierFlags:0
+                                     timestamp:0
+                                  windowNumber:0
+                                       context:nil
+                                    characters:text
+                   charactersIgnoringModifiers:text
+                                     isARepeat:NO
+                                       keyCode:code];
+    const bool async_preedit = [self hasAsyncPreedit];
+    [self prepareIMEForKey:code mods:0 processText:process_text hadAsyncPreedit:async_preedit];
+    if (process_text) [self interpretIMEKeyEvent:event hadAsyncPreedit:async_preedit];
+}
+
+- (void)key:(unsigned short)code text:(NSString *)text {
+    [self key:code text:text processText:true];
+}
+@end
+
+static const char *
+run_ime_self_test(GLFWIMETestView *view) {
+#define REQUIRE(cond, msg) \
+    if (!(cond)) return msg;
+#define COMMITTED(x) [view->committed isEqualToString:x]
+#define PREEDIT(x) [[view preedit] isEqualToString:x]
+#define RESET_COMMITTED [view->committed setString:@""]
+    GLFWIMETestDictationTarget *target = view->dictation_target;
+    GLFWTextInputContext *context = (GLFWTextInputContext *)[view inputContext];
+    const SEL cancel = @selector(cancelOperation:), start = @selector(startDictation:), stop = @selector(stopDictation:);
+
+    // Dictation commands are forwarded with the appropriate sender
+    [view startDictation:@"menu sender"];
+    REQUIRE(target->start_calls == 1, "startDictation: was not forwarded");
+    REQUIRE([target->last_sender isEqual:@"menu sender"], "startDictation: forwarded the wrong sender");
+    [view doCommandBySelector:start];
+    REQUIRE(target->start_calls == 2, "doCommandBySelector:startDictation: was swallowed");
+    REQUIRE(target->last_sender == view, "doCommandBySelector:startDictation: should forward self as sender");
+    [context doCommandBySelector:stop];
+    REQUIRE(target->stop_calls == 1, "GLFWTextInputContext did not forward stopDictation:");
+    REQUIRE(target->last_sender == nil, "GLFWTextInputContext should forward nil sender");
+
+    [context doCommandBySelector:cancel];
+    [view key:0x35 text:@"\x1b"];
+    [view insertText:@"🙂" replacementRange:kEmptyRange];
+    REQUIRE(COMMITTED(@"🙂"), "empty cancellation blocked Character Viewer");
+
+    [view mark:@"voice"];
+    REQUIRE(PREEDIT(@"voice"), "missing dictation pre-edit");
+    view->commit_on_discard = @"cancelled";
+    [context doCommandBySelector:cancel];
+    [view mark:@"late"];
+    REQUIRE(![view hasMarkedText], "cancelled dictation pre-edit reappeared");
+    [view insertText:@"late" replacementRange:kEmptyRange];
+    REQUIRE(COMMITTED(@"🙂"), "cancelled dictation was committed");
+    [view expireIMEFilter];
+    [view mark:@"new"];
+    REQUIRE(PREEDIT(@"new"), "input did not resume after expiry");
+    [context doCommandBySelector:cancel];
+    [context doCommandBySelector:start];
+    REQUIRE(target->start_calls == 3 && target->last_sender == nil, "input context should start dictation with nil sender");
+    [view mark:@"draft"];
+    REQUIRE(PREEDIT(@"draft"), "dictation restart did not lift the filter");
+    RESET_COMMITTED;
+    view->commit_on_discard = @"final";
+    [view commitMarkedText];
+    REQUIRE(COMMITTED(@"final"), "cancel during reset swallowed the focus-loss commit");
+
+    RESET_COMMITTED;
+    [view mark:@"voice"];
+    [view key:0x35 text:@"\x1b"];
+    [view key:0x26 text:@"j"];
+    REQUIRE(COMMITTED(@"j"), "typing during cancellation did not commit immediately");
+    [view mark:@"late"];
+    [view insertText:@"late" replacementRange:kEmptyRange];
+    REQUIRE(![view hasMarkedText] && COMMITTED(@"j"), "typing after Escape let dictation through");
+
+    // Escape consumed by kitty (e.g. a shortcut) never reaches the IME
+    [view expireIMEFilter];
+    RESET_COMMITTED;
+    [view mark:@"voice"];
+    [view key:0x35 text:@"\x1b" processText:false];
+    [view mark:@"late"];
+    [view insertText:@"late" replacementRange:kEmptyRange];
+    REQUIRE(![view hasMarkedText] && view->committed.length == 0, "Escape handled by kitty let dictation through");
+    [view expireIMEFilter];
+
+    // A new keyboard composition can be updated asynchronously and commit on reset
+    RESET_COMMITTED;
+    [view key:0 text:@"가"];
+    [view mark:@"간"];
+    view->commit_on_discard = @"간";
+    [view discardIMEComposition];
+    REQUIRE(view->marked_on_discard && ![view hasMarkedText] && COMMITTED(@"간"), "reset lost the keyboard IME commit");
+    [view insertText:@"🙂" replacementRange:kEmptyRange];
+    REQUIRE(COMMITTED(@"간🙂"), "keyboard reset blocked subsequent input");
+
+    RESET_COMMITTED;
+    [view key:0 text:@"漢字"];
+    [view key:0x35 text:@"\x1b"];
+    [view mark:@"かんじ"];
+    REQUIRE(PREEDIT(@"かんじ"), "keyboard Escape blocked an asynchronous reading");
+    [view insertText:[view preedit] replacementRange:kEmptyRange];
+    REQUIRE(COMMITTED(@"かんじ"), "keyboard Escape blocked the commit");
+
+    // Even an entirely asynchronous pre-edit can commit during Escape
+    RESET_COMMITTED;
+    [view mark:@"간"];
+    [view key:0x35 text:@"간"];
+    [view insertText:@"🙂" replacementRange:kEmptyRange];
+    REQUIRE(COMMITTED(@"간🙂"), "commit on Escape was mistaken for cancellation");
+    return NULL;
+#undef REQUIRE
+#undef COMMITTED
+#undef PREEDIT
+#undef RESET_COMMITTED
+}
+
+// Returns NULL on success or a description of the first failure
+GLFWAPI const char *
+glfwCocoaRunIMESelfTest(void) {
+    const char *ans = NULL;
+    @autoreleasepool {
+        GLFWIMETestView *view = [[GLFWIMETestView alloc] initWithGlfwWindow:NULL];
+        ans = run_ime_self_test(view);
+        [view release];
+    }
+    return ans;
+}
+// }}}
