@@ -404,6 +404,31 @@ func (self *Parser) invalid_csi_char(ch byte) {
 	self.errorf("Invalid character in CSI: %s (0x%x), ignoring the sequence", csi_letter(ch), ch)
 }
 
+// Consume the digits and semicolons of the parameters of a CSI code, which
+// are most of its bytes, starting at data[i], without going through the
+// states of consume_csi() for each. Returns the index of the first byte that
+// is neither, and false if the code has too many parameters.
+func (self *Parser) consume_csi_params(data []byte, i int) (int, bool) {
+	c := &self.csi
+	for ; i < len(data); i++ {
+		switch ch := data[i]; {
+		case '0' <= ch && ch <= '9':
+			c.add_digit(ch)
+		case ch == ';':
+			if c.num_digits == 0 {
+				c.num_digits++ // Empty means zero
+			}
+			if !self.commit_csi_param() {
+				return i + 1, false
+			}
+			c.set_sub_param(c.num_params, false)
+		default:
+			return i, true
+		}
+	}
+	return i, true
+}
+
 // Consume the bytes of a CSI code, returns the data after it, if it ended
 func (self *Parser) consume_csi(data []byte) []byte {
 	c := &self.csi
@@ -457,6 +482,18 @@ func (self *Parser) consume_csi(data []byte) []byte {
 			return self.finish_csi(data[i:])
 		case csi_body:
 			switch {
+			case '0' <= ch && ch <= '9':
+				c.add_digit(ch)
+				for i < len(data) && '0' <= data[i] && data[i] <= '9' {
+					c.add_digit(data[i])
+					i++
+				}
+			case ch == ';':
+				// codes with more than one parameter, the rest of which are consumed in one go
+				var ok bool
+				if i, ok = self.consume_csi_params(data, i-1); !ok {
+					return self.finish_csi(data[i:])
+				}
 			case is_csi_embedded_control(ch):
 				self.draw_control(ch)
 			case is_csi_secondary(ch):
@@ -485,20 +522,6 @@ func (self *Parser) consume_csi(data []byte) []byte {
 					return self.finish_csi(data[i:])
 				}
 				c.set_sub_param(c.num_params, true)
-			case ch == ';':
-				if c.num_digits == 0 {
-					c.num_digits++ // Empty means zero
-				}
-				if !self.commit_csi_param() {
-					return self.finish_csi(data[i:])
-				}
-				c.set_sub_param(c.num_params, false)
-			case '0' <= ch && ch <= '9':
-				c.add_digit(ch)
-				for i < len(data) && '0' <= data[i] && data[i] <= '9' {
-					c.add_digit(data[i])
-					i++
-				}
 			default:
 				self.invalid_csi_char(ch)
 				return self.finish_csi(data[i:])
