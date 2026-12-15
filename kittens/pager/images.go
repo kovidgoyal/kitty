@@ -7,17 +7,21 @@ import (
 	"math"
 	"strings"
 
+	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
 var _ = fmt.Print
 
-// Images are shown when the pager shows the scrollback of a kitty window.
-// kitty copies the images of the window to the window of the pager and writes
-// only their placements in the text of the scrollback, each where it starts,
-// with the source rectangle written in full, see grman_pager_placements() in
+// When the pager shows the scrollback of a kitty window, kitty copies the
+// images of the window to the window of the pager and writes only their
+// placements in the text of the scrollback, each where it starts, with the
+// source rectangle written in full, see grman_pager_placements() in
 // kitty/graphics.c. So the pager places the images as if their data was
-// transmitted already, and knows the size of an image without it. The pager
+// transmitted already, and knows the size of an image without it. Other input
+// transmits its images, which the source keeps as the terminal would, and
+// notes the image each command placed, with its size, see vt.Images. The
+// pager transmits an image to the terminal when it first places it. The pager
 // lays the placements out with the text, and places the images that are in
 // the view in the terminal, clipped to the view. Virtual placements, which
 // images shown with Unicode placeholders use, are sent to the terminal as
@@ -39,14 +43,14 @@ const max_virtual_placements = 4096
 // A placement of an image in the input, at the cell of the row of a window and
 // of the column of the line when lines are not wrapped, otherwise of the row
 type placement struct {
-	key      placement_key
+	// The number of the graphics command that placed the image, counting
+	// from 1, which identifies the placement whatever the layout
+	n        int
 	row, col int
-	g        vt.GraphicsCommand
+	// The image to transmit to the terminal, zero if it has it, see vt.Images
+	image uint64
+	g     vt.GraphicsCommand
 }
-
-// What identifies a placement in the input, whatever its layout: the line and
-// the number of placements before it in the line
-type placement_key struct{ line, n int }
 
 // The rows an image placed by the command can take up at most, up to max_image_rows_reach
 func max_image_rows(g *vt.GraphicsCommand) int {
@@ -93,10 +97,11 @@ func (p *placement) extent(cw, ch int) (rows, cols int) {
 
 // An image shown in the view, placed at the cell x, y of the view by the escape code cmd
 type shown_image struct {
-	key  placement_key
-	id   uint32
-	x, y int
-	cmd  string
+	n     int
+	id    uint32
+	image uint64
+	x, y  int
+	cmd   string
 }
 
 // An image in one direction, horizontal or vertical, as it is clipped: the
@@ -174,40 +179,79 @@ func (p *placement) shown(x, y, columns, height, cw, ch int) (ans shown_image, o
 	if v.size == 0 || hz.size == 0 {
 		return
 	}
-	ans = shown_image{key: p.key, id: g.Id, x: x, y: y, cmd: fmt.Sprintf(
+	ans = shown_image{n: p.n, id: g.Id, image: p.image, x: x, y: y, cmd: fmt.Sprintf(
 		"x=%d,y=%d,w=%d,h=%d,c=%d,r=%d,X=%d,Y=%d,z=%d", hz.src, v.src, hz.size, v.size, hz.cells, v.cells, hz.offset, v.offset, g.Z_index)}
 	return ans, true
 }
 
-// The images placed in the terminal, by the key of their placement, and the
+// The images placed in the terminal, by the number of their placement, and the
 // placement ids they were given, so that only the images that moved or
-// changed are placed again, and those no longer shown are deleted
+// changed are placed again, and those no longer shown are deleted, and the
+// images transmitted to it, by their id on it
 type images_state struct {
-	placed  map[placement_key]shown_image
-	ids     map[placement_key]uint32
+	placed  map[int]shown_image
+	ids     map[int]uint32
 	next_id uint32
+	sent    map[uint32]uint64
 }
 
-// Update the images on the terminal to the images shown
-func (self *images_state) update(shown []shown_image, term terminal) {
+func (self *images_state) init() {
 	if self.placed == nil {
-		self.placed, self.ids = map[placement_key]shown_image{}, map[placement_key]uint32{}
+		self.placed, self.ids, self.sent = map[int]shown_image{}, map[int]uint32{}, map[uint32]uint64{}
 	}
+}
+
+// The formats of the graphics protocol that vt.Images gives pixels in
+var pixel_formats = map[uint32]graphics.GRT_f{
+	24: graphics.GRT_format_rgb, 32: graphics.GRT_format_rgba, 8: graphics.GRT_format_indexed, 16: graphics.GRT_format_indexed_alpha}
+
+// Transmit the image to the terminal with the id, unless it has it, returns
+// false if the image no longer exists
+func (self *images_state) transmit(image uint64, id uint32, term terminal, src *Source) bool {
+	self.init()
+	if image == 0 || self.sent[id] == image {
+		return true
+	}
+	data, format, width, height, ok := src.ImagePixels(image)
+	if !ok {
+		return false
+	}
+	gc := graphics.GraphicsCommand{}
+	gc.SetAction(graphics.GRT_action_transmit).SetQuiet(graphics.GRT_quiet_silent).SetImageId(id).SetFormat(
+		pixel_formats[format]).SetDataWidth(uint64(width)).SetDataHeight(uint64(height))
+	term.write(gc.AsAPC(data))
+	self.sent[id] = image
+	// the image the terminal had with the id, if any, was replaced, with its placements
+	for k, s := range self.placed {
+		if s.id == id {
+			delete(self.placed, k)
+		}
+	}
+	return true
+}
+
+// Update the images on the terminal to the images shown, transmitting those it does not have
+func (self *images_state) update(shown []shown_image, term terminal, src *Source) {
+	self.init()
 	var del strings.Builder
-	seen := make(map[placement_key]bool, len(shown))
+	seen := make(map[int]bool, len(shown))
 	for _, s := range shown {
-		seen[s.key] = true
-		if old, ok := self.placed[s.key]; ok && old == s {
+		if old, ok := self.placed[s.n]; ok && old == s {
+			seen[s.n] = true
 			continue
 		}
-		pid, ok := self.ids[s.key]
+		if !self.transmit(s.image, s.id, term, src) {
+			continue
+		}
+		seen[s.n] = true
+		pid, ok := self.ids[s.n]
 		if !ok {
 			self.next_id++
 			pid = self.next_id
-			self.ids[s.key] = pid
+			self.ids[s.n] = pid
 		}
 		term.draw(s.x, s.y, fmt.Sprintf("\x1b_Ga=p,q=2,C=1,i=%d,p=%d,%s\x1b\\", s.id, pid, s.cmd))
-		self.placed[s.key] = s
+		self.placed[s.n] = s
 	}
 	for k, s := range self.placed {
 		if !seen[k] {

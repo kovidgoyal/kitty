@@ -3,6 +3,7 @@
 package pager
 
 import (
+	"encoding/base64"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -158,6 +159,12 @@ type sim_terminal struct {
 	before, after []rune
 	// the images placed, by image and placement id
 	images map[[2]string]*sim_image
+	// the images transmitted, by id, see image(), and the number of transmissions
+	transmitted   map[string]string
+	transmissions int
+	// the ids of the images of the virtual placements made, which have to
+	// be transmitted before
+	virtual []string
 }
 
 // An image placed on a sim_terminal, at a cell, with the keys of the command
@@ -174,7 +181,8 @@ func parse_graphics_command(text string) (map[string]string, bool) {
 		return nil, false
 	}
 	ans := map[string]string{}
-	for _, kv := range strings.Split(text[3:len(text)-2], ",") {
+	keys, _, _ := strings.Cut(text[3:len(text)-2], ";")
+	for _, kv := range strings.Split(keys, ",") {
 		k, v, _ := strings.Cut(kv, "=")
 		ans[k] = v
 	}
@@ -202,11 +210,47 @@ func (self *sim_terminal) write(text string) {
 			continue
 		}
 		g, ok := parse_graphics_command(code)
+		// a transmission, t is the default action, in one chunk, uncompressed
+		if ok && (g["a"] == "" || g["a"] == "t") && g["m"] == "" && g["o"] == "" {
+			// the image with the id is replaced, with its placements
+			if self.transmitted == nil {
+				self.transmitted = map[string]string{}
+			}
+			self.transmitted[g["i"]] = code
+			self.transmissions++
+			for k := range self.images {
+				if k[0] == g["i"] {
+					delete(self.images, k)
+				}
+			}
+			continue
+		}
+		if ok && g["a"] == "p" && g["U"] == "1" {
+			if _, sent := self.transmitted[g["i"]]; sent {
+				self.virtual = append(self.virtual, g["i"])
+			}
+			continue
+		}
 		if !ok || g["a"] != "d" || g["d"] != "i" {
 			self.t.Fatalf("unexpected escape code written: %#v", code)
 		}
 		delete(self.images, [2]string{g["i"], g["p"]})
 	}
+}
+
+// The format, size and pixels of the image transmitted with the id
+func (self *sim_terminal) image(id uint32) string {
+	code, ok := self.transmitted[fmt.Sprint(id)]
+	if !ok {
+		return "not transmitted"
+	}
+	g, _ := parse_graphics_command(code)
+	_, payload, _ := strings.Cut(code[:len(code)-2], ";")
+	data, err := base64.RawStdEncoding.DecodeString(payload)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return fmt.Sprintf("f=%s,s=%s,v=%s %v", g["f"], g["s"], g["v"], data)
 }
 
 // The images placed, as sorted strings of the id, cell and command of each
@@ -383,6 +427,11 @@ func TestAppSmoothScrolling(t *testing.T) {
 		"x=0,y=0,w=30,h=50,c=0,r=0,X=0,Y=0,z=0", "x=5,y=10,w=40,h=40,c=0,r=2,X=3,Y=5,z=-1",
 		"x=0,y=0,w=20,h=30,c=4,r=0,X=0,Y=0,z=1", "x=0,y=0,w=200,h=400,c=5,r=9,X=0,Y=0,z=0",
 	}
+	// and images transmitted in the input, which replace those with the same id
+	transmitted := []struct {
+		w, h int
+		keys string
+	}{{20, 30, "c=0,r=0"}, {12, 40, "x=2,y=10,c=0,r=2,Y=5"}, {3, 5, "c=3,r=0"}}
 	for i := range 300 {
 		fmt.Fprintf(&b, "%d:", i)
 		n := r.IntN(max(1, 300*(i%3)))
@@ -392,7 +441,17 @@ func TestAppSmoothScrolling(t *testing.T) {
 		}
 		for j := range n + 1 {
 			if j == at {
-				fmt.Fprintf(&b, "\x1b_Ga=p,q=2,C=1,i=%d,p=0,%s\x1b\\", 1+ri.IntN(9), images[ri.IntN(len(images))])
+				if ri.IntN(2) > 0 {
+					fmt.Fprintf(&b, "\x1b_Ga=p,q=2,C=1,i=%d,p=0,%s\x1b\\", 1+ri.IntN(9), images[ri.IntN(len(images))])
+				} else {
+					im := transmitted[ri.IntN(len(transmitted))]
+					data := make([]byte, im.w*im.h*3)
+					for k := range data {
+						data[k] = byte(ri.IntN(256))
+					}
+					fmt.Fprintf(&b, "\x1b_Ga=T,q=2,C=1,i=%d,f=24,s=%d,v=%d,%s;%s\x1b\\", 10+ri.IntN(40), im.w, im.h, im.keys,
+						base64.StdEncoding.EncodeToString(data))
+				}
 			}
 			if j < n {
 				b.WriteByte(letters[r.IntN(len(letters))])
@@ -406,6 +465,8 @@ func TestAppSmoothScrolling(t *testing.T) {
 		a := new_test_app(t, s, false)
 		term := new_sim_terminal(t, columns, height)
 		a.term = term
+		// the transmitted images shown
+		shown := map[uint64]bool{}
 		a.smooth.supported, a.smooth.horizontal_supported = true, true
 		a.set_size(loop.ScreenSize{WidthCells: columns, HeightCells: height + 1, CellWidth: 10, CellHeight: 20})
 		if err := a.view.SetSize(columns, height); err != nil {
@@ -441,6 +502,8 @@ func TestAppSmoothScrolling(t *testing.T) {
 				}
 			}
 			var want []string
+			// the transmitted images shown, by their id
+			images := map[uint32]string{}
 			for i := range ref.h.placements {
 				p := &ref.h.placements[i]
 				px := p.col
@@ -448,12 +511,26 @@ func TestAppSmoothScrolling(t *testing.T) {
 					px -= x
 				}
 				if s, ok := p.shown(px, p.row-top, columns, height, 10, 20); ok {
+					if p.image != 0 {
+						// a transmitted image, which the terminal must have, unless the input replaced it
+						data, format, w, h, ok := a.src.ImagePixels(p.image)
+						if !ok {
+							continue
+						}
+						images[s.id] = fmt.Sprintf("f=%d,s=%d,v=%d %v", format, w, h, data)
+						shown[p.image] = true
+					}
 					want = append(want, fmt.Sprintf("%d %d,%d %s", s.id, s.x, s.y, s.cmd))
 				}
 			}
 			slices.Sort(want)
 			if d := cmp.Diff(want, term.images_placed()); d != "" {
 				t.Fatalf("%s: the images placed are not those shown:\n%s", msg, d)
+			}
+			for id, e := range images {
+				if a := term.image(id); a != e {
+					t.Fatalf("%s: image %d transmitted as %s not %s", msg, id, a, e)
+				}
 			}
 			// the rows (columns) partly shown at the edges
 			if term.horizontal {
@@ -510,6 +587,10 @@ func TestAppSmoothScrolling(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(i, what)
+		}
+		// each image is transmitted once, as no two have the same id
+		if len(shown) == 0 || term.transmissions != len(shown) {
+			t.Fatalf("wrap: %v: %d transmissions of %d images", wrap, term.transmissions, len(shown))
 		}
 	}
 }
@@ -663,4 +744,24 @@ func TestAppSearch(t *testing.T) {
 	check(25, "")
 	type_in(":", "x")
 	check(25, "Not a line number: x")
+}
+
+// The images of virtual placements are transmitted before them, unless the
+// terminal has them, as with the scrollback
+func TestAppTransmitsImagesOfVirtualPlacements(t *testing.T) {
+	s := NewSource()
+	s.Feed([]byte("a\x1b_Ga=T,U=1,i=5,f=24,s=1,v=1,c=2,r=1;AAAA\x1b\\\x1b_Ga=p,U=1,i=7,c=1,r=1\x1b\\\n"))
+	a := new_test_app(t, s, false)
+	term := new_sim_terminal(t, 10, 3)
+	a.term = term
+	a.set_size(loop.ScreenSize{WidthCells: 10, HeightCells: 4, CellWidth: 10, CellHeight: 20})
+	if err := a.view.SetSize(10, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.draw(); err != nil {
+		t.Fatal(err)
+	}
+	if d := cmp.Diff([]string{"5"}, term.virtual); d != "" || term.image(5) != "f=24,s=1,v=1 [0 0 0]" {
+		t.Fatalf("virtual placements of images transmitted: %v, image: %s", term.virtual, term.image(5))
+	}
 }

@@ -3,6 +3,7 @@
 package pager
 
 import (
+	"encoding/base64"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -126,7 +127,7 @@ func TestImageReach(t *testing.T) {
 	if d := cmp.Diff([]int{0, 0, 1, 2, 0, 0, 0}, got); d != "" {
 		t.Fatal(d)
 	}
-	if v := s.VirtualPlacements(0); len(v) != 1 || !strings.Contains(v[0], "U=1,q=2,i=2,") {
+	if v := s.VirtualPlacements(0); len(v) != 1 || !strings.Contains(virtual_placement(&v[0].Cmd), "U=1,q=2,i=2,") {
 		t.Fatalf("virtual placements: %#v", v)
 	}
 }
@@ -147,5 +148,77 @@ func TestImageAtWrap(t *testing.T) {
 	// the row the line would wrap to
 	if d := cmp.Diff([][2]int{{1, 0}, {3, 0}}, got); d != "" {
 		t.Fatal(d)
+	}
+}
+
+// Input that transmits its images, which are placed as the terminal would
+// place them, wherever the windows that lay out the input start
+func TestImagesTransmittedInInput(t *testing.T) {
+	r := rand.New(rand.NewPCG(51, 52))
+	pixels := func(n int) string { return base64.StdEncoding.EncodeToString(make([]byte, 3*n)) }
+	var b strings.Builder
+	for i := range 60 {
+		switch i % 10 {
+		case 1:
+			// transmitted and placed, with the same id every time, which replaces the image
+			fmt.Fprintf(&b, "\x1b_Ga=T,i=1,f=24,s=%d,v=1,c=2;%s\x1b\\", 1+i, pixels(1+i))
+		case 3:
+			// transmitted without an id, in chunks
+			fmt.Fprintf(&b, "\x1b_Ga=T,f=24,s=2,v=1,m=1;%s\x1b\\\x1b_Gm=0;%s\x1b\\", pixels(1), pixels(1))
+		case 5:
+			fmt.Fprintf(&b, "\x1b_Ga=t,I=%d,f=24,s=1,v=1;%s\x1b\\", i, pixels(1))
+		case 6:
+			fmt.Fprintf(&b, "a\x1b_Ga=p,I=%d,r=2\x1b\\", i-1)
+		case 8:
+			// an image the terminal has, as kitty writes them for the scrollback
+			b.WriteString("\x1b_Ga=p,q=2,C=1,i=300,p=0,x=0,y=0,w=30,h=50,c=0,r=0,X=0,Y=0,z=0\x1b\\")
+		}
+		fmt.Fprintf(&b, "line %d\n", i)
+	}
+	s := new_source(r, 1, b.String())
+	desc := func(ps []placement, after int) (ans []string) {
+		for _, p := range ps {
+			if p.n > after {
+				ans = append(ans, fmt.Sprintf("%d %d i=%d w=%d h=%d c=%d r=%d", p.n, p.image, p.g.Id, p.g.Width, p.g.Height, p.g.Num_cells, p.g.Num_lines))
+			}
+		}
+		return
+	}
+	ref := full_layout(t, s, 20)
+	all := desc(ref.h.placements, 0)
+	if len(all) != 24 {
+		t.Fatalf("placements: %d\n%s", len(all), strings.Join(all, "\n"))
+	}
+	// placements are numbered by the command that placed them, the source
+	// rectangle is that of the image, images without an id get one, those
+	// with a number have the id the terminal gives them
+	if d := cmp.Diff([]string{
+		"1 1 i=1 w=2 h=1 c=2 r=0", "3 2 i=4294967295 w=2 h=1 c=0 r=0", "5 3 i=2 w=1 h=1 c=0 r=2",
+		"6 0 i=300 w=30 h=50 c=0 r=0", "7 4 i=1 w=12 h=1 c=2 r=0", "9 5 i=4294967294 w=2 h=1 c=0 r=0",
+	}, all[:6]); d != "" {
+		t.Fatal(d)
+	}
+	seen := map[uint64]bool{}
+	for _, p := range ref.h.placements {
+		if p.image != 0 {
+			_, _, _, _, ok := s.ImagePixels(p.image)
+			// only the last transmission of the image with id 1 is shown
+			if ok != (p.g.Id != 1 || p.g.Width == 52) || seen[p.image] {
+				t.Fatalf("placement %d of image %d: exists: %v, seen: %v", p.n, p.image, ok, seen[p.image])
+			}
+			seen[p.image] = true
+		}
+	}
+	generation, _, _ := s.State()
+	for _, cp := range s.checkpoints {
+		w, err := new_window(s, generation, cp, layout{wrap: true, columns: 20}, vt.UnlimitedScrollback, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for w.parse_more() {
+		}
+		if d := cmp.Diff(desc(ref.h.placements, cp.graphics), desc(w.h.placements, 0)); d != "" {
+			t.Fatalf("laid out from line %d:\n%s", cp.line, d)
+		}
 	}
 }

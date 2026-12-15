@@ -138,6 +138,8 @@ type graphics_manager struct {
 	read_token []byte
 	// The escape codes of the reply to the last command, when it read image data, see handle_read_command()
 	read_reply string
+	// Called when a put command placed the image, see Images
+	on_put func(img *graphics_image, ref *image_ref, g *GraphicsCommand)
 }
 
 // A graphics manager that asks policy which files it may read

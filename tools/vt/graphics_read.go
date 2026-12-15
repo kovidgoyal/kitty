@@ -30,6 +30,24 @@ func (self *graphics_manager) is_read_token(payload []byte) bool {
 	return len(self.read_token) > 0 && subtle.ConstantTimeCompare(self.read_token, payload) == 1
 }
 
+// The pixels of the frame of the image, as composed with the frames it is
+// based on, in the format of the graphics protocol they are in, RGB if they
+// are all opaque, nil if they could not be read
+func (self *graphics_manager) frame_pixels(img *graphics_image, f *graphics_frame) (data []byte, format uint32) {
+	cfd := self.get_coalesced_frame_data(img, f)
+	if cfd.buf == nil {
+		return nil, 0
+	}
+	format = graphics_format_rgba
+	switch {
+	case img.indexed_px_sz != 0:
+		format = uint32(img.indexed_px_sz) * 8
+	case cfd.is_opaque:
+		format = graphics_format_rgb
+	}
+	return cfd.buf[:int(img.width)*int(img.height)*int(format/8)], format
+}
+
 // The reply to an a=r command is the data of a frame of the image, in the same chunked escape codes clients transmit
 // data with, which all have the id of the image. It is kept in read_reply for the caller to write. Returns the
 // response for errors. Matches handle_read_command()
@@ -64,24 +82,15 @@ func (self *graphics_manager) handle_read_command(g *GraphicsCommand, payload []
 		self.fail("ENOENT", "No frame with number: %d found", frame_number)
 		return self.finish_command_response(g, false)
 	}
-	cfd := self.get_coalesced_frame_data(img, f)
-	if cfd.buf == nil {
+	data, format := self.frame_pixels(img, f)
+	if data == nil {
 		self.fail("ENODATA", "Failed to read the data of frame: %d", frame_number)
 		return self.finish_command_response(g, false)
 	}
-	format := uint32(graphics_format_rgba)
-	switch {
-	case img.indexed_px_sz != 0:
-		format = uint32(img.indexed_px_sz) * 8
-	case cfd.is_opaque:
-		format = graphics_format_rgb
-	}
-	sz := uint64(img.width) * uint64(img.height) * uint64(format/8)
-	if sz > max_read_data_size {
-		self.fail("EFBIG", "The data of the frame is too large to send: %d bytes", sz)
+	if len(data) > max_read_data_size {
+		self.fail("EFBIG", "The data of the frame is too large to send: %d bytes", len(data))
 		return self.finish_command_response(g, false)
 	}
-	data := cfd.buf[:sz]
 	ids := fmt.Sprintf("i=%d", img.client_id)
 	if g.Image_number != 0 {
 		ids += fmt.Sprintf(",I=%d", g.Image_number)

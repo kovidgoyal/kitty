@@ -105,13 +105,16 @@ func (self *app) define_region(horizontal bool) {
 }
 
 // Place the images of the frame that are not where they are to be shown, and
-// delete those no longer shown, sending the virtual placements read first
+// delete those no longer shown, then send the virtual placements read, with
+// their images, if the terminal does not have them
 func (self *app) paint_images(frame Frame) {
-	if v := self.src.VirtualPlacements(self.virtual_sent); len(v) > 0 {
-		self.virtual_sent += len(v)
-		self.term.write(strings.Join(v, ""))
+	self.images.update(frame.Images, self.term, self.src)
+	for _, p := range self.src.VirtualPlacements(self.virtual_sent) {
+		self.virtual_sent++
+		if self.images.transmit(p.Image, p.Cmd.Id, self.term, self.src) {
+			self.term.write(virtual_placement(&p.Cmd))
+		}
 	}
-	self.images.update(frame.Images, self.term)
 }
 
 // The row of the window, rows after the end of the input are blank

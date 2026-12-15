@@ -74,17 +74,22 @@ type window_handler struct {
 	// lines before it in the window and the number of columns it takes up
 	on_line_end func(idx, width int)
 	// The images placed in the window, at the cursor, see images.go, sorted
-	// by row, the number of them in the current line, and the most rows that
-	// one of them can take up, see max_image_rows()
-	placements      []placement
-	line_placements int
-	max_image_rows  int
-	start_line      int
+	// by row, and the most rows that one of them can take up, see max_image_rows()
+	placements     []placement
+	max_image_rows int
+	// The number of graphics commands parsed, from the start of the input,
+	// to look up the image a command placed, which the source knows, as it
+	// depends on the commands before it, see scan_handler
+	graphics   int
+	src        *Source
+	generation uint64
 }
 
-// Place an image at the cursor, which is at the end of the text
+// Place the image the command placed, if any, at the cursor, which is at the end of the text
 func (h *window_handler) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload []byte) {
-	if cmd.Action != 'p' || cmd.Unicode_placement != 0 {
+	h.graphics++
+	p, ok := h.src.PlacedImage(h.generation, h.graphics)
+	if !ok {
 		return
 	}
 	row, col := h.cursor_row(), int(h.screen.Cursor.X)
@@ -96,9 +101,8 @@ func (h *window_handler) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload 
 		row, col = row+1, 0
 	}
 	h.placements = append(h.placements, placement{
-		key: placement_key{line: h.start_line + len(h.line_starts) - 1, n: h.line_placements}, row: row, col: col, g: *cmd})
-	h.line_placements++
-	h.max_image_rows = max(h.max_image_rows, max_image_rows(cmd))
+		n: h.graphics, row: row, col: col, image: p.Image, g: p.Cmd})
+	h.max_image_rows = max(h.max_image_rows, max_image_rows(&p.Cmd))
 }
 
 func (h *window_handler) draw(text []rune) {
@@ -145,7 +149,6 @@ func (h *window_handler) end_line() {
 		h.screen.Draw([]rune{'\n'})
 	}
 	h.line_starts = append(h.line_starts, h.cursor_row())
-	h.line_placements = 0
 }
 
 // The row of the window the cursor is in
@@ -281,7 +284,7 @@ func new_window(src *Source, generation uint64, start checkpoint, l layout, hist
 	// start of the line, as in the output of programs to a terminal
 	s.SetMode(vt.LNM, false)
 	s.Cursor.Style = start.style
-	h := &window_handler{screen: s, line_starts: []int{0}, row_offset: start.row, start_line: start.line}
+	h := &window_handler{screen: s, line_starts: []int{0}, row_offset: start.row, graphics: start.graphics, src: src, generation: generation}
 	if start.hyperlink_url != "" {
 		h.SetActiveHyperlink([]byte(start.hyperlink_id), []byte(start.hyperlink_url))
 	}
@@ -361,7 +364,7 @@ func (self *window) try_column_checkpoint() {
 	if self.h.cursor_row() != self.line_start(line) || x == 0 || x < b.width || b.multiline_rows() > 0 {
 		return
 	}
-	self.line_cps = append(self.line_cps, checkpoint{offset: self.offset, line: line, x: uint(x), style: self.h.screen.Cursor.Style,
+	self.line_cps = append(self.line_cps, checkpoint{offset: self.offset, line: line, x: uint(x), style: self.h.screen.Cursor.Style, graphics: self.h.graphics,
 		hyperlink_id: self.h.hyperlink_id, hyperlink_url: self.h.hyperlink_url})
 }
 
@@ -422,7 +425,7 @@ func (self *window) restart_parser(cp checkpoint) {
 	self.h.screen.Cursor.Style = cp.style
 	self.h.SetActiveHyperlink([]byte(cp.hyperlink_id), []byte(cp.hyperlink_url))
 	self.h.parser = vt.NewParser(self.h)
-	self.offset = cp.offset
+	self.offset, self.h.graphics = cp.offset, cp.graphics
 }
 
 // Parse data up to where it can be cut, near its end, so that parsing can
@@ -462,7 +465,7 @@ func (self *window) try_checkpoint() {
 			return
 		}
 	}
-	self.cache.add(checkpoint{offset: self.offset, line: line, row: row, x: s.Cursor.X, style: s.Cursor.Style,
+	self.cache.add(checkpoint{offset: self.offset, line: line, row: row, x: s.Cursor.X, style: s.Cursor.Style, graphics: self.h.graphics,
 		hyperlink_id: self.h.hyperlink_id, hyperlink_url: self.h.hyperlink_url})
 }
 

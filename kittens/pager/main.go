@@ -2,9 +2,6 @@
 
 package pager
 
-// TODO:
-// Display images when used as scrollback pager
-
 import (
 	"fmt"
 	"os"
