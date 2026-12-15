@@ -1420,7 +1420,17 @@ class Screen:
     as_text_alternate = as_text
     as_text_for_history_buf = as_text
 
-    def cmd_output(self, which: int, callback: Callable[[str], None], as_ansi: bool, insert_wrap_markers: bool) -> bool:
+    def cmd_output(
+        self,
+        which: int,
+        callback: Callable[[str], None],
+        as_ansi: bool,
+        insert_wrap_markers: bool,
+        continues_previous: bool = False,
+        continued_by_next: bool = False,
+        with_placements: bool = False,
+    ) -> bool:
+        # The args after which are those of as_text()
         pass
 
     def scroll_until_cursor_prompt(self, add_to_scrollback: bool = True) -> None:

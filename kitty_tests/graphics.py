@@ -1123,3 +1123,27 @@ class TestGraphics(BaseTest):
 
         check(0)
         check(4)
+
+    def test_images_in_command_output_for_scrollback_pager(self):
+        # Only the images in the output of the command are written for the
+        # pager, where they are in the output, see test_images_for_scrollback_pager
+        from kitty.window import cmd_output
+
+        cw, ch = 10, 20
+        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, cols=10, lines=8, scrollback=10)
+        put_image(s, 10, 20, id=1, cursor_movement=1)
+        s.carriage_return(), s.linefeed()
+        parse_bytes(s, b'\x1b]133;A\x07$ cmd\r\n\x1b]133;C\x07out')
+        put_image(s, 20, 40, id=2, cursor_movement=1, num_lines=2)
+        s.carriage_return(), s.linefeed()
+        s.draw('more'), s.carriage_return(), s.linefeed()
+        parse_bytes(s, b'\x1b]133;A\x07$ ')
+        text = cmd_output(s, as_ansi=True, add_placements=True)
+        self.assertNotIn('\x1b_Ga=p', cmd_output(s, as_ansi=True))
+        self.ae(text.count('\x1b_Ga=p'), 1, repr(text))
+        self.assertIn('out\x1b_Ga=p,q=2,C=1,i=2,', text)
+        d = self.create_screen(10, 8, scrollback=10, cell_width=cw, cell_height=ch)
+        d.copy_images_for_pager(s)
+        parse_bytes(d, text.replace('\n', '\r\n').encode())
+        # the image is in the first row of the output, after its text
+        self.ae([(round(r['dest_rect']['left'], 4), round(r['dest_rect']['top'], 4)) for r in layers(d)], [(round(-1 + 3 * dx, 4), -1.0)])

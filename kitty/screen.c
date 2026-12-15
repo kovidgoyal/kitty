@@ -9231,6 +9231,16 @@ offset_pagerhist_hyperlink_above(void *x) {
     return historybuf_pagerhist_hyperlink_open(((OutputOffset *)x)->screen->historybuf, true);
 }
 
+// The placements of the images of the main screen in the lines of the output, see ansi_placements_func. The images of
+// the alternate screen are not written, as there is no ANSI text of it for the scrollback pager.
+static size_t
+offset_placements(void *x, index_type lines, PagerPlacement **ans, int32_t *first_row) {
+    OutputOffset *r = x;
+    *first_row = r->start;
+    if (r->screen->linebuf != r->screen->main_linebuf) return 0;
+    return range_placements(r->screen, r->start, lines, ans);
+}
+
 static bool
 find_cmd_output(Screen *self, OutputOffset *oo, index_type start_screen_y, unsigned int scrolled_by, int direction, bool on_screen_only) {
     bool found_prompt = false, found_output = false, found_next_prompt = false;
@@ -9511,7 +9521,7 @@ cmd_output(Screen *self, PyObject *args) {
                 false,
                 offset_bidi_above,
                 offset_pagerhist_hyperlink_above,
-                NULL,
+                offset_placements,
                 after_pagerhist));
         if (!ret) return NULL;
     }

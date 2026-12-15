@@ -630,9 +630,12 @@ def text_sanitizer(as_ansi: bool, add_wrap_markers: bool) -> Callable[[str], str
     return remove_wrap_markers
 
 
-def cmd_output(screen: Screen, which: CommandOutput = CommandOutput.last_run, as_ansi: bool = False, add_wrap_markers: bool = False) -> str:
+def cmd_output(
+    screen: Screen, which: CommandOutput = CommandOutput.last_run, as_ansi: bool = False, add_wrap_markers: bool = False, add_placements: bool = False
+) -> str:
+    # add_placements: the ANSI text places the images of the output, for the scrollback pager, see as_text()
     lines: list[str] = []
-    search_in_pager_hist = screen.cmd_output(which, lines.append, as_ansi, add_wrap_markers)
+    search_in_pager_hist = screen.cmd_output(which, lines.append, as_ansi, add_wrap_markers, False, False, add_placements)
     if search_in_pager_hist:
         pht = pagerhist(screen, as_ansi, add_wrap_markers, True)
         if pht:
@@ -641,6 +644,8 @@ def cmd_output(screen: Screen, which: CommandOutput = CommandOutput.last_run, as
         x = lines[i]
         if x.startswith('\x1b]133;C'):
             lines[i] = x.partition('\\')[-1]
+    if add_placements and as_ansi:
+        lines.insert(0, screen.pager_virtual_placements())
     return ''.join(lines)
 
 
@@ -2685,8 +2690,10 @@ class Window:
     ) -> str:
         return as_text(self.screen, as_ansi, add_history, add_wrap_markers, alternate_screen, add_cursor, add_placements)
 
-    def cmd_output(self, which: CommandOutput = CommandOutput.last_run, as_ansi: bool = False, add_wrap_markers: bool = False) -> str:
-        return cmd_output(self.screen, which, as_ansi, add_wrap_markers)
+    def cmd_output(
+        self, which: CommandOutput = CommandOutput.last_run, as_ansi: bool = False, add_wrap_markers: bool = False, add_placements: bool = False
+    ) -> str:
+        return cmd_output(self.screen, which, as_ansi, add_wrap_markers, add_placements)
 
     def get_cwd_of_child(self, oldest: bool = False) -> str | None:
         return self.child.get_foreground_cwd(oldest) or self.child.current_cwd
@@ -3113,9 +3120,11 @@ class Window:
                 w.send_key('enter')
 
     def show_cmd_output(self, which: CommandOutput, title: str = 'Command output', as_ansi: bool = True, add_wrap_markers: bool = True) -> None:
-        text = self.cmd_output(which, as_ansi=as_ansi, add_wrap_markers=add_wrap_markers)
+        boss = get_boss()
+        with_images = as_ansi and boss.scrollback_pager_shows_images()
+        text = self.cmd_output(which, as_ansi=as_ansi, add_wrap_markers=add_wrap_markers, add_placements=with_images)
         text = text.replace('\r\n', '\n').replace('\r', '\n')
-        get_boss().display_scrollback(self, text, title=title, report_cursor=False)
+        boss.display_scrollback(self, text, title=title, report_cursor=False, with_images=with_images)
 
     @ac(
         'sc',
