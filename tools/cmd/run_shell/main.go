@@ -77,8 +77,10 @@ func inject_self_onto_path() {
 }
 
 func main(args []string, opts *Options) (rc int, err error) {
+	// taken even if there is no program, so that the shell does not see it
+	process_exit_token := tui.TakeProcessExitToken()
 	if len(args) > 0 {
-		tui.RunCommandRestoringTerminalToSaneStateAfter(args)
+		tui.RunCommandRestoringTerminalToSaneStateAfter(args, process_exit_token)
 	}
 	env_before := os.Environ()
 	changed := false

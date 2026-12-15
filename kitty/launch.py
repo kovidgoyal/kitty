@@ -18,6 +18,7 @@ from .constants import is_wayland
 from .fast_data_types import COLOR_LAYER_WINDOW, add_timer, get_boss, get_options, get_os_window_title, patch_color_profiles
 from .launch_wrapper import LaunchRequest
 from .options.utils import env as parse_env
+from .program_status import PROCESS_EXIT_TOKEN_ENV_VAR
 from .tabs import Tab, TabManager
 from .types import (
     DockSpec,
@@ -959,10 +960,18 @@ def tab_containing(window: Window) -> Tab | None:
 
 
 def report_held_program_exit_on_close(window: Window) -> None:
-    # the window is closed before the program run with --hold exits, see launch()
-    if (cb := window.on_held_program_exit) is not None:
+    # the window is closed before the program run with --hold exits
+    if window.on_held_program_exit is not None:
+        cb = window.on_held_program_exit[1]
         window.on_held_program_exit = None
         cb(window.child_exit_status)
+
+
+def watch_for_held_program_exit(window: Window, token: str, child_death_callback: Callable[[int, Exception | None], None]) -> None:
+    # The program run with --hold is run by the run-shell kitten, which then
+    # runs the shell, so it tells kitty when the program exits, with the token
+    window.on_held_program_exit = token.encode(), lambda status: child_death_callback(status, None)
+    window.reporting_actions_on_close.append(report_held_program_exit_on_close)
 
 
 def _launch(
@@ -1023,6 +1032,12 @@ def _launch(
                     etm.set_active_tab(existing)
             return existing if isinstance(existing, Window) else existing.active_window
     env = get_env(opts, source_child, base_env)
+    process_exit_token = ''
+    if child_death_callback is not None and opts.hold and opts.type not in non_window_launch_types:
+        # the run-shell kitten reports the exit of the program with this token
+        import secrets
+
+        process_exit_token = env[PROCESS_EXIT_TOKEN_ENV_VAR] = secrets.token_hex(16)
     kw: LaunchKwds = {
         'allow_remote_control': opts.allow_remote_control,
         'remote_control_passwords': parse_remote_control_passwords(opts.allow_remote_control, opts.remote_control_password),
@@ -1224,12 +1239,8 @@ def _launch(
             )
             new_window.created_in_session_name = add_to_session
             if child_death_callback is not None:
-                if opts.hold:
-                    # the program is run by the run-shell kitten, which then
-                    # runs the shell, so it tells kitty when the program exits
-                    cb = child_death_callback
-                    new_window.on_held_program_exit = lambda status: cb(status, None)
-                    new_window.actions_on_close.append(report_held_program_exit_on_close)
+                if process_exit_token:
+                    watch_for_held_program_exit(new_window, process_exit_token, child_death_callback)
                 else:
                     boss.monitor_pid(new_window.child.pid or 0, child_death_callback)
             if new_window.creation_spec:
@@ -1615,6 +1626,8 @@ def excluded_env_vars() -> frozenset[str]:
             'RPS1',
             'PROMPT_COMMAND',
             'SHLVL',
+            # only valid for the window it was created for
+            PROCESS_EXIT_TOKEN_ENV_VAR,
             # conda state env vars
             'CONDA_SHLVL',
             'CONDA_PREFIX',

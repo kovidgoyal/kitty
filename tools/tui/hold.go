@@ -17,11 +17,43 @@ var _ = fmt.Print
 // the program status (OSC 7501) records that do not outlive the program
 const PROGRAM_STATUS_PROCESS_EXITED = "\x1b]7501;process-exited\x1b\\"
 
+// Set by kitty for launch --hold --wait-for-child-to-exit, kitty only accepts
+// the exit status of the program if it comes with this token, so that it
+// cannot come from the output of the program
+const PROCESS_EXIT_TOKEN_ENV_VAR = "KITTY_PROCESS_EXIT_TOKEN"
+
 // Like PROGRAM_STATUS_PROCESS_EXITED, with the wait status of the program, as
-// waitpid() gives it, for launch --hold --wait-for-child-to-exit, which
-// reports the exit of the program, not of the shell run after it
-func ProgramStatusProcessExited(wait_status int) string {
-	return fmt.Sprintf("\x1b]7501;process-exited:status=%d\x1b\\", wait_status)
+// waitpid() gives it, and the token from PROCESS_EXIT_TOKEN_ENV_VAR, if there is one,
+// for launch --hold --wait-for-child-to-exit, which reports the exit of the
+// program, not of the shell run after it
+func ProgramStatusProcessExited(wait_status int, token string) string {
+	if token == "" {
+		// kitty only needs the status with the token, so keep the
+		// form older versions understand
+		return PROGRAM_STATUS_PROCESS_EXITED
+	}
+	return fmt.Sprintf("\x1b]7501;process-exited:status=%d:token=%s\x1b\\", wait_status, token)
+}
+
+// Removes the token from the environment, so that the programs run after
+// this do not see it, and returns it, if it is safe to put in an escape code
+func TakeProcessExitToken() string {
+	token, found := os.LookupEnv(PROCESS_EXIT_TOKEN_ENV_VAR)
+	if !found {
+		return ""
+	}
+	if err := os.Unsetenv(PROCESS_EXIT_TOKEN_ENV_VAR); err != nil {
+		// the program would see the token, so do not use it, kitty then
+		// reports the exit status when the window is closed
+		fmt.Fprintln(os.Stderr, "Failed to remove", PROCESS_EXIT_TOKEN_ENV_VAR, "from the environment with error:", err)
+		return ""
+	}
+	for _, ch := range token {
+		if !(('0' <= ch && ch <= '9') || ('a' <= ch && ch <= 'z') || ('A' <= ch && ch <= 'Z')) {
+			return ""
+		}
+	}
+	return token
 }
 
 func HoldTillEnter(start_with_newline bool) {

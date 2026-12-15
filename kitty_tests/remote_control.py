@@ -124,7 +124,7 @@ class TestRemoteControl(BaseTest):
         from types import SimpleNamespace
 
         from kitty.boss import Boss as KittyBoss
-        from kitty.launch import report_held_program_exit_on_close
+        from kitty.launch import watch_for_held_program_exit
         from kitty.program_status import ProgramStatus
         from kitty.rc.base import RemoteControlErrorWithoutTraceback
         from kitty.window import Window as KittyWindow
@@ -136,6 +136,7 @@ class TestRemoteControl(BaseTest):
             w = SimpleNamespace(
                 id=1,
                 actions_on_close=[],
+                reporting_actions_on_close=[],
                 on_held_program_exit=None,
                 child_exit_status=0,
                 program_status=ProgramStatus(),
@@ -146,9 +147,7 @@ class TestRemoteControl(BaseTest):
             def do_launch(boss: Any, opts: Any, args: Any, child_death_callback: Any = None, **kw: Any) -> Any:
                 launched['opts'], launched['cb'] = opts, child_death_callback
                 if opts.hold and child_death_callback is not None:
-                    # as launch() does, see report_held_program_exit_on_close()
-                    w.on_held_program_exit = lambda status: child_death_callback(status, None)
-                    w.actions_on_close.append(report_held_program_exit_on_close)
+                    watch_for_held_program_exit(cast(KittyWindow, w), 'tok3n', child_death_callback)
                 return w
 
             with (
@@ -161,11 +160,11 @@ class TestRemoteControl(BaseTest):
 
         def close(w: Any, exit_status: int = 0) -> None:
             w.child_exit_status = exit_status
-            for action in w.actions_on_close:
+            for action in (*w.reporting_actions_on_close, *w.actions_on_close):
                 action(w)
 
-        def held_program_exited(w: Any, exit_status: int) -> None:
-            KittyWindow.program_status_report(cast(KittyWindow, w), memoryview(f'process-exited:status={exit_status}'.encode()))
+        def held_program_exited(w: Any, exit_status: int, token: str = 'tok3n') -> None:
+            KittyWindow.program_status_report(cast(KittyWindow, w), memoryview(f'process-exited:status={exit_status}:token={token}'.encode()))
 
         responder, w, cb = launch(wait_for_child_to_exit=True)
         cb(3 << 8, None)
@@ -191,6 +190,12 @@ class TestRemoteControl(BaseTest):
         # with --hold the exit of the program is reported by the run-shell kitten, not that of the shell
         for capture, expected in (('none', '2'), ('plain', '2\noutput as_ansi=False add_history=True')):
             responder, w, cb = launch(wait_for_child_to_exit=True, hold=True, capture_output=capture)
+            # the reporting does not prevent the window from being saved in a session
+            self.ae(w.actions_on_close, [])
+            # without the token the report can come from the output of the program
+            KittyWindow.program_status_report(cast(KittyWindow, w), memoryview(b'process-exited:status=0'))
+            held_program_exited(w, 0, 'wrong')
+            responder.send_data.assert_not_called()
             held_program_exited(w, 2 << 8)
             responder.send_data.assert_called_once_with(expected)
             held_program_exited(w, 5 << 8)
@@ -201,7 +206,11 @@ class TestRemoteControl(BaseTest):
         close(w, 9)
         responder.send_data.assert_called_once_with('SIGKILL\noutput as_ansi=False add_history=True')
 
-        for payload in ({'capture_output': 'plain'}, {'wait_for_child_to_exit': True, 'capture_output': 'plain', 'type': 'background'}):
+        for payload in (
+            {'capture_output': 'plain'},
+            {'wait_for_child_to_exit': True, 'capture_output': 'plain', 'type': 'background'},
+            {'wait_for_child_to_exit': True, 'capture_output': 'plain', 'focus_existing': 'id:1'},
+        ):
             with self.subTest(payload=payload), self.assertRaises(RemoteControlErrorWithoutTraceback):
                 launch(**payload)
 

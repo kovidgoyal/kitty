@@ -1319,7 +1319,7 @@ class Boss:
         window.child_died, window.child_exit_status = child_died, exit_status
         window.child_exit_code = os.waitstatus_to_exitcode(exit_status)
         with self.suppress_focus_change_events():
-            for close_action in window.actions_on_close:
+            for close_action in (*window.reporting_actions_on_close, *window.actions_on_close):
                 try:
                     close_action(window)
                 except Exception:
@@ -1351,7 +1351,7 @@ class Boss:
                     import traceback
 
                     traceback.print_exc()
-            del window.actions_on_close[:], window.actions_on_removal[:]
+            del window.actions_on_close[:], window.reporting_actions_on_close[:], window.actions_on_removal[:]
 
         window = self.active_window
         if window is not prev_active_window:

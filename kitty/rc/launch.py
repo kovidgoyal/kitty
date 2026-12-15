@@ -6,7 +6,7 @@ import os
 from typing import TYPE_CHECKING
 
 from kitty.cli_stub import LaunchCLIOptions
-from kitty.launch import float_launch_types, launch_types, parse_launch_args
+from kitty.launch import float_launch_types, launch_types, non_window_launch_types, parse_launch_args
 from kitty.launch import launch as do_launch
 from kitty.launch import options_spec as launch_options_spec
 from kitty.types import AsyncResponse, parse_float_spec
@@ -96,7 +96,9 @@ Wait until the launched program exits and print out its exit code. The exit code
 printed out instead of the window id. If the program exited normally its exit code is printed, which
 is always greater than or equal to zero. If the program was killed by a signal, the symbolic name
 of the SIGNAL is printed, if available, otherwise the signal number with a leading minus sign is printed.
-With :option:`--hold` it is the exit code of the program, not of the shell run after it.
+With :option:`--hold` it is the exit code of the program, not of the shell run after it, unless the
+program cannot report its exit, for example, if a launch wrapper runs it on a remote host, in which
+case it is the exit code of the shell, once the window is closed.
 
 
 --capture-output
@@ -181,8 +183,10 @@ instead of the active tab
         if capture != 'none':
             if not payload_get('wait_for_child_to_exit'):
                 raise RemoteControlErrorWithoutTraceback('--capture-output can only be used with --wait-for-child-to-exit')
-            if opts.type in ('background', 'clipboard', 'primary'):
+            if opts.type in non_window_launch_types:
                 raise RemoteControlErrorWithoutTraceback(f'--capture-output cannot be used with --type={opts.type}')
+            if opts.focus_existing:
+                raise RemoteControlErrorWithoutTraceback('--capture-output cannot be used with --focus-existing')
         w: Window | None = None
         exit_code: str | None = None
         output: str | None = None
@@ -228,7 +232,7 @@ instead of the active tab
         if payload_get('no_response'):
             return None
         if capture != 'none' and w is not None:
-            w.actions_on_close.append(capture_output)
+            w.reporting_actions_on_close.append(capture_output)
 
         if not payload_get('wait_for_child_to_exit'):
             return str(0 if w is None else w.id)

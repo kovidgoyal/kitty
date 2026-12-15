@@ -204,7 +204,7 @@ func RunShell(shell_cmd []string, shell_integration_env_var_val, cwd string) (er
 var debugprintln = tty.DebugPrintln
 var _ = debugprintln
 
-func RunCommandRestoringTerminalToSaneStateAfter(cmd []string) {
+func RunCommandRestoringTerminalToSaneStateAfter(cmd []string, process_exit_token string) {
 	exe := utils.FindExe(cmd[0])
 	c := exec.Command(exe, cmd[1:]...)
 	c.Stdout = os.Stdout
@@ -233,7 +233,7 @@ func RunCommandRestoringTerminalToSaneStateAfter(cmd []string) {
 					loop.RESTORE_PRIVATE_MODE_VALUES,
 					"\x1b[=u", // reset kitty keyboard protocol to legacy
 					"\x1bP@kitty-restore-cursor-appearance|\a",
-					ProgramStatusProcessExited(wait_status),
+					ProgramStatusProcessExited(wait_status, process_exit_token),
 				}, ""))
 				_ = term.Tcsetattr(tty.TCSANOW, &state_before)
 				term.Close()
@@ -253,7 +253,9 @@ func RunCommandRestoringTerminalToSaneStateAfter(cmd []string) {
 	signal.Notify(ignore_sigint_channel, os.Interrupt)
 	wait_err = c.Wait()
 	signal.Reset(os.Interrupt)
-	if ws, ok := c.ProcessState.Sys().(syscall.WaitStatus); ok {
-		wait_status = int(ws)
+	if c.ProcessState != nil {
+		if ws, ok := c.ProcessState.Sys().(syscall.WaitStatus); ok {
+			wait_status = int(ws)
+		}
 	}
 }

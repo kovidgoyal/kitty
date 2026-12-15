@@ -15,7 +15,7 @@ from kitty.program_status import (
     State,
     combined_status_symbol,
     parse_report,
-    process_exit_status,
+    process_exit_report,
     status_symbol,
 )
 
@@ -103,9 +103,24 @@ class TestProgramStatus(BaseTest):
         self.ae(ps.handle_escape_code(b'process-exited'), ('', False))
         ps.apply(parse_report('state=working'))
         self.ae(ps.handle_escape_code(b'process-exited:status=256'), ('', True))
-        self.ae(process_exit_status(b'process-exited:status=256'), 256)
-        for raw in (b'process-exited', b'process-exited:status=', b'process-exited:status=-1', b'process-exited:status=1:x=y', b'state=done:status=1'):
-            self.assertIsNone(process_exit_status(memoryview(raw)), raw)
+        ps.apply(parse_report('state=working'))
+        self.ae(ps.handle_escape_code(b'process-exited:status=0:token=ab12'), ('', True))
+        self.ae(process_exit_report(b'process-exited:status=256'), (256, b''))
+        self.ae(process_exit_report(memoryview(b'process-exited:status=256:token=ab12')), (256, b'ab12'))
+        for raw in (
+            b'process-exited',
+            b'process-exited:status=',
+            b'process-exited:status=-1',
+            b'process-exited:status=1:x=y',
+            b'state=done:status=1',
+            b'process-exited:token=ab12',
+            b'process-exited:status=1:status=2',
+            b'process-exited:status=1:token',
+            b'process-exited:status=65536',
+            b'process-exited:status=99999999999999999999',
+            b'process-exited:status=127',  # 127 is stopped
+        ):
+            self.assertIsNone(process_exit_report(memoryview(raw)), raw)
         ps.clear()
 
         def apply(body: str) -> bool:

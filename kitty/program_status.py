@@ -4,6 +4,7 @@
 # Program Status Protocol (OSC 7501), revision 0.4
 # https://www.superlogical.com/rex/docs/build/program-status
 
+import os
 import re
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
@@ -52,8 +53,14 @@ class Kind(Enum):
 # Sent by kittens that run a program before handing the terminal to something
 # else, such as a shell for launch --hold, as kitty cannot otherwise see the
 # program exit. It is not a valid report so other terminals ignore it. It can
-# be followed by :status=<the wait status of the program>, see process_exit_status()
+# be followed by :status=<the wait status of the program> and :token=<the value
+# of PROCESS_EXIT_TOKEN_ENV_VAR>, see process_exit_report()
 PROCESS_EXITED = b'process-exited'
+# Set by kitty for the run-shell kitten, which removes it from the environment
+# of the program it runs, so that text the program outputs cannot report the
+# exit status of the program. It does not stop the program itself, which can
+# read it from /proc, but the program can lie about its exit in any case
+PROCESS_EXIT_TOKEN_ENV_VAR = 'KITTY_PROCESS_EXIT_TOKEN'
 # Reply to the feature detection query, lists the states and kinds we accept
 QUERY_REPLY = '{};?:states={}:kinds={}'.format(OSC_CODE, ','.join(s.value for s in State), ','.join(k.value for k in Kind))
 # Records that are dropped when the process exits or a new shell prompt begins
@@ -180,13 +187,26 @@ def parse_report(raw: str | bytes | memoryview) -> Record | Clear:
     return Record(id=rid, state=state, kind=kind, progress=progress, app=app, title=title, msg=msg)
 
 
-def process_exit_status(raw: memoryview | bytes) -> int | None:
-    "The wait status in a process-exited code, None if it is not one with a status"
-    prefix = PROCESS_EXITED + b':status='
+def process_exit_report(raw: memoryview | bytes) -> tuple[int, bytes] | None:
+    "The wait status and token in a process-exited code, None if it is not one with a status"
     raw = bytes(raw)
-    if raw.startswith(prefix) and (status := raw[len(prefix) :]).isdigit():
-        return int(status)
-    return None
+    prefix = PROCESS_EXITED + b':'
+    if not raw.startswith(prefix):
+        return None
+    fields: dict[bytes, bytes] = {}
+    for item in raw[len(prefix) :].split(b':'):
+        key, sep, val = item.partition(b'=')
+        if not sep or key in fields or key not in (b'status', b'token'):
+            return None
+        fields[key] = val
+    status = fields.get(b'status', b'')
+    if not status.isdigit() or len(status) > 5:
+        return None
+    ws = int(status)
+    # Only the status of a process that has exited, as waitpid() gives it
+    if ws > 0xFFFF or not (os.WIFEXITED(ws) or os.WIFSIGNALED(ws)):
+        return None
+    return ws, fields.get(b'token', b'')
 
 
 def is_descendant_or_self(rid: str, ancestor: str) -> bool:
@@ -218,7 +238,7 @@ class ProgramStatus:
         """
         if raw == b'?':
             return QUERY_REPLY, False
-        if raw == PROCESS_EXITED or process_exit_status(raw) is not None:
+        if raw == PROCESS_EXITED or process_exit_report(raw) is not None:
             return '', self.on_process_exit_or_prompt()
         return '', self.apply(parse_report(raw))
 

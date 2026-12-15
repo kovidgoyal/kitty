@@ -108,7 +108,7 @@ from .keys import keyboard_mode_name, mod_mask
 from .notifications import NotificationManager
 from .options.types import Options
 from .options.utils import mouse_wheel_buttons
-from .program_status import ProgramStatus
+from .program_status import PROCESS_EXIT_TOKEN_ENV_VAR, ProgramStatus
 from .progress import Progress
 from .rgb import to_color
 from .terminfo import get_capabilities
@@ -247,7 +247,9 @@ class CwdRequest:
                         'VISUAL',
                     ):
                         env.pop(k, None)
-                    set_env_in_cmdline(env, argv, clone=False)
+                    # The token is for the local run-shell kitten, it must not
+                    # be on the command line or sent to the remote host
+                    set_env_in_cmdline({k: v for k, v in env.items() if k != PROCESS_EXIT_TOKEN_ENV_VAR}, argv, clone=False)
                 return ''
             if not window.child_is_remote and (self.request_type is CwdRequestType.last_reported or window.at_prompt):
                 return reported_cwd
@@ -995,9 +997,14 @@ class Window:
         self.last_cmd_cmdline = ''
         self.last_cmd_exit_status = 0
         self.actions_on_close: list[Callable[['Window'], None]] = []
-        # Called with the wait status of the program launched with --hold when
-        # it exits, see launch()
-        self.on_held_program_exit: Callable[[int], None] | None = None
+        # Like actions_on_close, but they only report on the window to whoever
+        # launched it, so unlike actions_on_close they do not prevent the window
+        # from being serialized, see launch()
+        self.reporting_actions_on_close: list[Callable[['Window'], None]] = []
+        # The token the run-shell kitten reports the exit of the program
+        # launched with --hold with, and the callback for the wait status of the
+        # program, see launch()
+        self.on_held_program_exit: tuple[bytes, Callable[[int], None]] | None = None
         self.actions_on_focus_change: list[Callable[['Window', bool], None]] = []
         self.actions_on_removal: list[Callable[['Window'], None]] = []
         self.current_marker_spec: tuple[str, str | tuple[tuple[int, str], ...]] | None = None
@@ -2083,11 +2090,16 @@ class Window:
 
     def program_status_report(self, raw_data: memoryview) -> None:
         # OSC 7501 https://www.superlogical.com/rex/docs/build/program-status
-        from .program_status import InvalidReport, process_exit_status
+        from .program_status import InvalidReport, process_exit_report
 
-        if (cb := self.on_held_program_exit) is not None and (status := process_exit_status(raw_data)) is not None:
-            self.on_held_program_exit = None
-            cb(status)
+        if self.on_held_program_exit is not None and (report := process_exit_report(raw_data)) is not None:
+            from secrets import compare_digest
+
+            token, cb = self.on_held_program_exit
+            status, reported_token = report
+            if compare_digest(token, reported_token):
+                self.on_held_program_exit = None
+                cb(status)
         try:
             reply, changed = self.program_status.handle_escape_code(raw_data)
         except InvalidReport as e:
@@ -2887,7 +2899,7 @@ class Window:
             'last_reported_cmdline': self.last_cmd_cmdline,
             'last_cmd_exit_status': self.last_cmd_exit_status,
             'last_focused_at': self.last_focused_at,
-            'env': self.child.environ or self.child.final_env,
+            'env': self.child.environ or {k: v for k, v in self.child.final_env.items() if k != PROCESS_EXIT_TOKEN_ENV_VAR},
             'foreground_processes': self.child.foreground_processes,
             'is_self': is_self,
             'at_prompt': self.at_prompt,
@@ -3011,7 +3023,7 @@ class Window:
         if self.creation_spec:
             if self.creation_spec.env:
                 for k, v in self.creation_spec.env:
-                    if k not in ('KITTY_PIPE_DATA',):
+                    if k not in ('KITTY_PIPE_DATA', PROCESS_EXIT_TOKEN_ENV_VAR):
                         # Environment values are expanded again when launching the child.
                         ans.append(f'--env={k}={escape_session_value(v)}')
             for cs in self.creation_spec.colors:
