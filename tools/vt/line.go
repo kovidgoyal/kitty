@@ -99,6 +99,13 @@ func (self Line) append_cell_text(dest []rune, c *Cell) []rune {
 // The text of the cell at x. For the first cell of a multicell char this is
 // the text of the char, for its other cells it is empty.
 func (self Line) TextAt(x uint) []rune {
+	return self.TextAtIn(x, new([1]rune))
+}
+
+// The text of the cell at x as TextAt returns it, except that the text of a
+// cell that is a single codepoint is put in buf, so nothing is allocated. The
+// text is valid until the next call with the same buf.
+func (self Line) TextAtIn(x uint, buf *[1]rune) []rune {
 	c := &self.Cells[x]
 	if c.Ch.Is_idx() != 0 {
 		chars := self.text_cache.CharsAtIndex(c.Ch.Ch_or_idx())
@@ -110,7 +117,8 @@ func (self Line) TextAt(x uint) []rune {
 		}
 		return chars
 	}
-	return []rune{rune(c.Ch.Ch_or_idx())}
+	buf[0] = rune(c.Ch.Ch_or_idx())
+	return buf[:]
 }
 
 // The first codepoint of the cell at x, zero for cells that are not the first of a multicell char
