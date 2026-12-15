@@ -3109,7 +3109,8 @@ class Window:
     @ac('sc', 'Show scrollback in a pager like less')
     def show_scrollback(self) -> Optional['Window']:
         boss = get_boss()
-        with_images = boss.scrollback_pager_shows_images()
+        # the images of the main screen are in its text only, see as_text()
+        with_images = not self.screen.is_using_alternate_linebuf() and boss.scrollback_pager_shows_images()
         text = self.as_text(as_ansi=True, add_history=True, add_wrap_markers=True, add_placements=with_images)
         data = self.pipe_data(text, has_wrap_markers=True)
         cursor_on_screen = self.screen.scrolled_by < self.screen.lines - self.screen.cursor.y
@@ -3138,7 +3139,7 @@ class Window:
 
     def show_cmd_output(self, which: CommandOutput, title: str = 'Command output', as_ansi: bool = True, add_wrap_markers: bool = True) -> None:
         boss = get_boss()
-        with_images = as_ansi and boss.scrollback_pager_shows_images()
+        with_images = as_ansi and not self.screen.is_using_alternate_linebuf() and boss.scrollback_pager_shows_images()
         text = self.cmd_output(which, as_ansi=as_ansi, add_wrap_markers=add_wrap_markers, add_placements=with_images)
         text = text.replace('\r\n', '\n').replace('\r', '\n')
         boss.display_scrollback(self, text, title=title, report_cursor=False, with_images=with_images)

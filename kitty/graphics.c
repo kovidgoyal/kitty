@@ -387,8 +387,6 @@ pager_client_id(const PagerIds *ids, const Image *img) {
     return ans > UINT32_MAX ? 0 : (uint32_t)ans;
 }
 
-static void upload_frame_shown(GraphicsManager *self, Image *img);
-
 // Copies the images of self to dest, for the scrollback pager. With
 // only_placed, the images of a window that are placed, which are copied to a
 // graphics manager of their own when the text of the scrollback is written,
@@ -399,10 +397,9 @@ static void upload_frame_shown(GraphicsManager *self, Image *img);
 // pager_client_id(), which the copies keep. Neither the data of their frames
 // nor the GPU texture is copied: the frames are shared in the disk cache with
 // disk_cache_alias(), so the copies cost next to nothing and stay valid when
-// self deletes the images. The copies are not animated. The texture of an
-// animated image changes with its frames, so when dest has a window, the copy
-// gets a texture of its own with the frame it shows, as uploading it then
-// is possible, otherwise the texture is shared.
+// self deletes the images. The copies are not animated, and keep showing the
+// texture they share, as uploading to a shared texture replaces it, see
+// upload_to_gpu().
 void
 grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool only_placed) {
     PagerIds ids __attribute__((cleanup(free_pager_ids))) = pager_ids(self);
@@ -444,10 +441,7 @@ grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool o
             free_image(dest, clone);
             continue;
         }
-        if (img->extra_framecnt && dest->window_id) {
-            clone->texture = new_texture_ref();
-            upload_frame_shown(dest, clone);
-        } else clone->texture = incref_texture_ref(img->texture);
+        clone->texture = incref_texture_ref(img->texture);
         if (vt_is_end(vt_insert(&dest->images_by_internal_id, clone->internal_id, clone))) fatal("Out of memory");
         dest->used_storage += clone->used_storage;
     }
@@ -1143,6 +1137,14 @@ upload_to_gpu(GraphicsManager *self, Image *img, const bool is_opaque, const boo
         self->context_made_current_for_this_command = true;
     }
     if (!img->texture) return;
+    if (img->texture->refcnt > 1) {
+        // the texture is shared with copies of the image, for paused
+        // rendering or the scrollback pager, which keep showing what it has
+        clear_texture_ref(&img->texture);
+        img->texture = new_texture_ref();
+        // the layers have the id of the texture, which the copies can free
+        set_layers_dirty(self);
+    }
     if (img->indexed_px_sz) send_indexed_image_to_gpu(&img->texture->id, data, img->width, img->height, img->indexed_px_sz, is_4byte_aligned);
     else send_image_to_gpu(&img->texture->id, data, img->width, img->height, is_opaque, is_4byte_aligned, true, REPEAT_CLAMP);
 }
@@ -2318,14 +2320,6 @@ update_current_frame(GraphicsManager *self, Image *img, const CoalescedFrameData
     img->displayed_frame_id = current_frame(img)->id;
     if (needs_load) free(data->buf);
     img->current_frame_shown_at = monotonic();
-}
-
-// Uploads the current frame of the image to its texture, outside of a graphics command, see grman_copy_images_for_pager()
-static void
-upload_frame_shown(GraphicsManager *self, Image *img) {
-    self->context_made_current_for_this_command = false;
-    update_current_frame(self, img, NULL);
-    self->context_made_current_for_this_command = false;
 }
 
 static bool

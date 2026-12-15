@@ -824,7 +824,10 @@ continued_line_limit(const Line *self, ANSILineState *s, bool skip_multiline_non
     return self->xnum - xlimit < width ? xlimit : self->xnum;
 }
 
-// Writes the placements of images that start in the cells before column x, see ansi_placements_func
+// Writes the placements of images that start in the cells before column x, see ansi_placements_func. The pager places
+// an image at the cursor, so one that starts in a cell after the first of a char that takes up more than one is placed
+// after the char. One at the start of a row that continues the row above is written where the cursor waits to wrap,
+// which the pager places at the start of the text after it, see window_handler.HandleGraphicsCommand().
 static void
 write_placements_before(ANSILineState *s, index_type x) {
     while (s->num_placements && s->placements->column < x) {
