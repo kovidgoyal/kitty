@@ -124,30 +124,42 @@ class TestRemoteControl(BaseTest):
         from types import SimpleNamespace
 
         from kitty.boss import Boss as KittyBoss
-        from kitty.launch import watch_for_held_program_exit
+        from kitty.launch import process_exit_token_pipe, watch_for_held_program_exit
         from kitty.program_status import ProgramStatus
         from kitty.rc.base import RemoteControlErrorWithoutTraceback
         from kitty.window import Window as KittyWindow
 
+        # the token is in the pipe, the write end of which is closed
+        fd = process_exit_token_pipe('tok3n')
+        try:
+            self.assertTrue(os.get_inheritable(fd))
+            self.ae((os.read(fd, 64), os.read(fd, 64)), (b'tok3n', b''))
+        finally:
+            os.close(fd)
+
         command = command_for_name('launch')
 
         def launch(**payload: Any) -> tuple[Mock, Any, Any]:
+            "Returns the responder, the window and the callback for the death of the process of the window"
             responder = Mock()
+            boss = Mock(spec=KittyBoss)
             w = SimpleNamespace(
                 id=1,
+                child=SimpleNamespace(pid=123),
                 actions_on_close=[],
                 reporting_actions_on_close=[],
                 on_held_program_exit=None,
-                child_exit_status=0,
                 program_status=ProgramStatus(),
                 as_text=lambda as_ansi, add_history: f'output {as_ansi=} {add_history=}',
             )
-            launched: dict[str, Any] = {}
 
             def do_launch(boss: Any, opts: Any, args: Any, child_death_callback: Any = None, **kw: Any) -> Any:
-                launched['opts'], launched['cb'] = opts, child_death_callback
-                if opts.hold and child_death_callback is not None:
-                    watch_for_held_program_exit(cast(KittyWindow, w), 'tok3n', child_death_callback)
+                # as _launch() does
+                if child_death_callback is not None:
+                    if opts.hold:
+                        watch_for_held_program_exit(boss, cast(KittyWindow, w), 'tok3n', child_death_callback)
+                    else:
+                        boss.monitor_pid(w.child.pid, child_death_callback)
                 return w
 
             with (
@@ -155,41 +167,43 @@ class TestRemoteControl(BaseTest):
                 patch.object(command, 'create_async_responder', return_value=responder),
                 patch.object(command, 'tabs_for_match_payload', return_value=[]),
             ):
-                command.response_from_kitty(Mock(spec=KittyBoss), None, PayloadGetter(command, payload))
-            return responder, w, launched['cb']
+                command.response_from_kitty(boss, None, PayloadGetter(command, payload))
+            boss.monitor_pid.assert_called_once()
+            self.ae(boss.monitor_pid.call_args.args[0], 123)
+            return responder, w, boss.monitor_pid.call_args.args[1]
 
-        def close(w: Any, exit_status: int = 0) -> None:
-            w.child_exit_status = exit_status
+        def close(w: Any) -> None:
+            # the exit status is not known when the window is closed by the user
             for action in (*w.reporting_actions_on_close, *w.actions_on_close):
                 action(w)
 
         def held_program_exited(w: Any, exit_status: int, token: str = 'tok3n') -> None:
             KittyWindow.program_status_report(cast(KittyWindow, w), memoryview(f'process-exited:status={exit_status}:token={token}'.encode()))
 
-        responder, w, cb = launch(wait_for_child_to_exit=True)
-        cb(3 << 8, None)
+        responder, w, died = launch(wait_for_child_to_exit=True)
+        died(3 << 8, None)
         responder.send_data.assert_called_once_with('3')
         close(w)
         responder.send_data.assert_called_once()
-        responder, w, cb = launch(wait_for_child_to_exit=True)
-        cb(9, None)
+        responder, w, died = launch(wait_for_child_to_exit=True)
+        died(9, None)
         responder.send_data.assert_called_once_with('SIGKILL')
 
         # the output is captured when the window is closed, whether before or after the child exits
-        responder, w, cb = launch(wait_for_child_to_exit=True, capture_output='plain')
-        cb(0, None)
+        responder, w, died = launch(wait_for_child_to_exit=True, capture_output='plain')
+        died(0, None)
         responder.send_data.assert_not_called()
         close(w)
         responder.send_data.assert_called_once_with('0\noutput as_ansi=False add_history=True')
-        responder, w, cb = launch(wait_for_child_to_exit=True, capture_output='ansi')
+        responder, w, died = launch(wait_for_child_to_exit=True, capture_output='ansi')
         close(w)
         responder.send_data.assert_not_called()
-        cb(1 << 8, None)
+        died(1 << 8, None)
         responder.send_data.assert_called_once_with('1\noutput as_ansi=True add_history=True')
 
         # with --hold the exit of the program is reported by the run-shell kitten, not that of the shell
         for capture, expected in (('none', '2'), ('plain', '2\noutput as_ansi=False add_history=True')):
-            responder, w, cb = launch(wait_for_child_to_exit=True, hold=True, capture_output=capture)
+            responder, w, died = launch(wait_for_child_to_exit=True, hold=True, capture_output=capture)
             # the reporting does not prevent the window from being saved in a session
             self.ae(w.actions_on_close, [])
             # without the token the report can come from the output of the program
@@ -198,13 +212,25 @@ class TestRemoteControl(BaseTest):
             responder.send_data.assert_not_called()
             held_program_exited(w, 2 << 8)
             responder.send_data.assert_called_once_with(expected)
+            # neither a second report nor the exit of the shell are reported
             held_program_exited(w, 5 << 8)
-            close(w, 7 << 8)
+            close(w)
+            died(7 << 8, None)
             responder.send_data.assert_called_once()
-        # the window is closed before the program exits
-        responder, w, cb = launch(wait_for_child_to_exit=True, hold=True, capture_output='plain')
-        close(w, 9)
-        responder.send_data.assert_called_once_with('SIGKILL\noutput as_ansi=False add_history=True')
+        # the window is closed before the program exits, the exit of the
+        # process of the window is reported, as without --hold
+        responder, w, died = launch(wait_for_child_to_exit=True, hold=True, capture_output='plain')
+        close(w)
+        responder.send_data.assert_not_called()
+        died(1, None)
+        responder.send_data.assert_called_once_with('SIGHUP\noutput as_ansi=False add_history=True')
+        held_program_exited(w, 0)
+        responder.send_data.assert_called_once()
+        # the program never reports its exit, such as when a launch wrapper holds the window
+        responder, w, died = launch(wait_for_child_to_exit=True, hold=True)
+        died(4 << 8, None)
+        responder.send_data.assert_called_once_with('4')
+        self.assertIsNone(w.on_held_program_exit)
 
         for payload in (
             {'capture_output': 'plain'},

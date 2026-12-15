@@ -53,14 +53,16 @@ class Kind(Enum):
 # Sent by kittens that run a program before handing the terminal to something
 # else, such as a shell for launch --hold, as kitty cannot otherwise see the
 # program exit. It is not a valid report so other terminals ignore it. It can
-# be followed by :status=<the wait status of the program> and :token=<the value
-# of PROCESS_EXIT_TOKEN_ENV_VAR>, see process_exit_report()
+# be followed by :status=<the wait status of the program> and :token=<the token
+# read from PROCESS_EXIT_TOKEN_FD_ENV_VAR>, see process_exit_report()
 PROCESS_EXITED = b'process-exited'
-# Set by kitty for the run-shell kitten, which removes it from the environment
-# of the program it runs, so that text the program outputs cannot report the
-# exit status of the program. It does not stop the program itself, which can
-# read it from /proc, but the program can lie about its exit in any case
-PROCESS_EXIT_TOKEN_ENV_VAR = 'KITTY_PROCESS_EXIT_TOKEN'
+# Set by kitty for the run-shell kitten to the number of the file descriptor of
+# a pipe the token is read from. The kitten reads it, closes the pipe and
+# removes this from the environment before it runs the program, so that neither
+# text the program outputs nor the program can report the exit status of the
+# program. The token is not in the environment as the program can read the
+# environment of the kitten from /proc.
+PROCESS_EXIT_TOKEN_FD_ENV_VAR = 'KITTY_PROCESS_EXIT_TOKEN_FD'
 # Reply to the feature detection query, lists the states and kinds we accept
 QUERY_REPLY = '{};?:states={}:kinds={}'.format(OSC_CODE, ','.join(s.value for s in State), ','.join(k.value for k in Kind))
 # Records that are dropped when the process exits or a new shell prompt begins

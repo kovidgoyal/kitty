@@ -108,7 +108,7 @@ from .keys import keyboard_mode_name, mod_mask
 from .notifications import NotificationManager
 from .options.types import Options
 from .options.utils import mouse_wheel_buttons
-from .program_status import PROCESS_EXIT_TOKEN_ENV_VAR, ProgramStatus
+from .program_status import ProgramStatus
 from .progress import Progress
 from .rgb import to_color
 from .terminfo import get_capabilities
@@ -247,9 +247,7 @@ class CwdRequest:
                         'VISUAL',
                     ):
                         env.pop(k, None)
-                    # The token is for the local run-shell kitten, it must not
-                    # be on the command line or sent to the remote host
-                    set_env_in_cmdline({k: v for k, v in env.items() if k != PROCESS_EXIT_TOKEN_ENV_VAR}, argv, clone=False)
+                    set_env_in_cmdline(env, argv, clone=False)
                 return ''
             if not window.child_is_remote and (self.request_type is CwdRequestType.last_reported or window.at_prompt):
                 return reported_cwd
@@ -2099,7 +2097,12 @@ class Window:
             status, reported_token = report
             if compare_digest(token, reported_token):
                 self.on_held_program_exit = None
-                cb(status)
+                try:
+                    cb(status)
+                except Exception:
+                    import traceback
+
+                    traceback.print_exc()
         try:
             reply, changed = self.program_status.handle_escape_code(raw_data)
         except InvalidReport as e:
@@ -2899,7 +2902,7 @@ class Window:
             'last_reported_cmdline': self.last_cmd_cmdline,
             'last_cmd_exit_status': self.last_cmd_exit_status,
             'last_focused_at': self.last_focused_at,
-            'env': self.child.environ or {k: v for k, v in self.child.final_env.items() if k != PROCESS_EXIT_TOKEN_ENV_VAR},
+            'env': self.child.environ or self.child.final_env,
             'foreground_processes': self.child.foreground_processes,
             'is_self': is_self,
             'at_prompt': self.at_prompt,
@@ -3023,7 +3026,7 @@ class Window:
         if self.creation_spec:
             if self.creation_spec.env:
                 for k, v in self.creation_spec.env:
-                    if k not in ('KITTY_PIPE_DATA', PROCESS_EXIT_TOKEN_ENV_VAR):
+                    if k not in ('KITTY_PIPE_DATA',):
                         # Environment values are expanded again when launching the child.
                         ans.append(f'--env={k}={escape_session_value(v)}')
             for cs in self.creation_spec.colors:

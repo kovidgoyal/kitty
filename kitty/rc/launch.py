@@ -96,9 +96,9 @@ Wait until the launched program exits and print out its exit code. The exit code
 printed out instead of the window id. If the program exited normally its exit code is printed, which
 is always greater than or equal to zero. If the program was killed by a signal, the symbolic name
 of the SIGNAL is printed, if available, otherwise the signal number with a leading minus sign is printed.
-With :option:`--hold` it is the exit code of the program, not of the shell run after it, unless the
-program cannot report its exit, for example, if a launch wrapper runs it on a remote host, in which
-case it is the exit code of the shell, once the window is closed.
+With :option:`--hold` it is the exit code of the program, not of the shell run after it. If the exit
+of the program cannot be reported, such as when the window is closed before the program exits or a
+launch wrapper holds the window, it is that of the process of the window, as without :option:`--hold`.
 
 
 --capture-output
