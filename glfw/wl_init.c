@@ -702,6 +702,14 @@ _glfwWaylandDropKeyboardFocus(_GLFWwindow *window) {
 
 static void
 keyboardHandleLeave(void *data UNUSED, struct wl_keyboard *keyboard UNUSED, uint32_t serial, struct wl_surface *surface UNUSED) {
+    // As per the protocol, leave resets the active modifiers and group to
+    // zero. Since we receive no further modifiers events until we regain
+    // focus, not doing this means pointer events delivered while unfocused
+    // (hover scrolling, clicks) would use stale modifiers, for example a ctrl
+    // that was held while focus moved to another window and released there.
+    // The enter event is always followed by a modifiers event restoring the
+    // real state. See https://github.com/kovidgoyal/kitty/issues/11113
+    glfw_xkb_update_modifiers(&_glfw.wl.xkb, 0, 0, 0, 0, 0, 0);
     _GLFWwindow *window = _glfwWindowForId(_glfw.wl.keyboardFocusId);
 
     if (!window) return;

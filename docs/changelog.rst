@@ -335,6 +335,10 @@ Detailed list of changes
   with a wide character being dropped when shortening paths in the progress
   display (:pull:`11104`)
 
+- Wayland: Fix a modifier key released after focus moved to another window
+  still being applied to mouse events, such as scrolling, in the unfocused
+  kitty window (:iss:`11113`)
+
 - Wayland/X11: Fix programs dragging data into kitty not being told the
   correct result of the drop, and dropping files into programs such as the
   dnd kitten failing silently on X11 (:iss:`10944`)
