@@ -32,6 +32,11 @@ def decode_double_quoted_string(text: str, pos: int) -> tuple[str, int]:
 def parse_modern_bash_env(text: str) -> dict[str, str]:
     ans = {}
     for line in text.splitlines():
+        # Every variable is output as: declare -x NAME[=VALUE], with values
+        # containing newlines ANSI-C quoted, so any other line is not a
+        # variable definition and must not be parsed as one.
+        if not line.startswith('declare '):
+            continue
         idx = line.find('=')
         if idx < 0:
             # An exported variable without a value, such as OLDPWD before
