@@ -100,6 +100,13 @@ func (self *HistoryBuf) cells_at_untracked(pos uint) []Cell {
 	return s.cells[i*self.xnum : (i+1)*self.xnum]
 }
 
+// The cells of the line at buffer position pos that can be non-blank, the
+// others are blank. The caller can modify them as for cells_at_untracked().
+func (self *HistoryBuf) used_cells_at_untracked(pos uint) []Cell {
+	s, i := self.segment_for(pos)
+	return s.cells[i*self.xnum : i*self.xnum+uint(s.used[i])]
+}
+
 // The cells of the line at buffer position pos, which the caller must not modify
 func (self *HistoryBuf) cells_at_readonly(pos uint) []Cell { return self.cells_at_untracked(pos) }
 

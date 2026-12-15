@@ -20,9 +20,9 @@ func (self *Screen) for_each_cells(f func(cells []Cell, in_history bool)) {
 		f(self.smooth_scroll.regions[i].overflow.cells, false)
 	}
 	// the callers change only cells that are not blank, and zero values map to zero, so blank cells stay blank and
-	// the lines need not be marked as having all their cells used
+	// the lines need not be marked as having all their cells used, and the blank cells after the used ones are skipped
 	for y := self.historybuf.Count(); y > 0; y-- {
-		f(self.historybuf.cells_at_untracked(self.historybuf.index_of(y-1)), true)
+		f(self.historybuf.used_cells_at_untracked(self.historybuf.index_of(y-1)), true)
 	}
 }
 
@@ -107,7 +107,7 @@ func (self *Screen) garbage_collect_hyperlink_pool(preserve_hyperlinks_in_histor
 	if preserve_hyperlinks_in_history {
 		for y := self.historybuf.Count(); y > 0; y-- {
 			// only cells that have a hyperlink are changed, so blank cells stay blank
-			remap(self.historybuf.cells_at_untracked(self.historybuf.index_of(y - 1)))
+			remap(self.historybuf.used_cells_at_untracked(self.historybuf.index_of(y - 1)))
 		}
 	}
 	first, second := self.main_linebuf, self.alt_linebuf

@@ -127,3 +127,23 @@ func BenchmarkScreenResize(b *testing.B) {
 		})
 	}
 }
+
+// Collecting the garbage of the text cache and of the style table of a screen
+// with a full history of 100,000 lines, most of them shorter than the screen
+func BenchmarkScreenGarbageCollect(b *testing.B) {
+	s, err := NewScreen(120, 50, 100000)
+	if err != nil {
+		b.Fatal(err)
+	}
+	NewParser(s).Parse([]byte(strings.Repeat("The \x1b[31mquick\x1b[m brown fox jumps over the lazy dog. é\r\n", 100050)))
+	b.Run("text", func(b *testing.B) {
+		for b.Loop() {
+			s.GarbageCollectTextCache()
+		}
+	})
+	b.Run("styles", func(b *testing.B) {
+		for b.Loop() {
+			s.GarbageCollectStyleTable()
+		}
+	})
+}
