@@ -87,3 +87,28 @@ func BenchmarkScreenCSI(b *testing.B) {
 	data.WriteString("\x1b[m")
 	benchmark_screen_parse(b, data.String(), 80, 25)
 }
+
+// Resizing a screen with a full history of 100,000 lines, changing the
+// number of lines, then the number of columns, which rewraps the history
+func BenchmarkScreenResize(b *testing.B) {
+	s, err := NewScreen(120, 50, 100000)
+	if err != nil {
+		b.Fatal(err)
+	}
+	NewParser(s).Parse([]byte(strings.Repeat("The quick brown fox jumps over the lazy dog. 0123456789\r\n", 100050)))
+	for _, c := range []struct {
+		name  string
+		sizes [2][2]uint
+	}{{"lines", [2][2]uint{{51, 120}, {50, 120}}}, {"columns", [2][2]uint{{50, 80}, {50, 120}}}} {
+		b.Run(c.name, func(b *testing.B) {
+			i := 0
+			for b.Loop() {
+				sz := c.sizes[i%2]
+				i++
+				if err := s.Resize(sz[0], sz[1]); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

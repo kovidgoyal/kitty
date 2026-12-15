@@ -124,11 +124,12 @@ func (r *rewrap_state) first_dest_line() {
 }
 
 // Add a line to the destination history with the attributes of the src line.
-// The cells of the new line are blank.
+// The cells of the new line are blank, as pushing a line with no cells clears
+// them, and Line() marks them all as used, for the caller to write.
 func (r *rewrap_state) hb_next_dest_line(continued bool) Line {
 	hb := r.dest_hb
 	hb.SetLastCharAsContinuation(0, continued)
-	hb.push(Line{Cells: make([]Cell, hb.xnum), Attrs: r.src_line.Attrs, text_cache: hb.text_cache})
+	hb.push(Line{Attrs: r.src_line.Attrs, text_cache: hb.text_cache})
 	return hb.Line(0)
 }
 
