@@ -1295,9 +1295,7 @@ is_ascii_control_char(char x) {
         // Using the cocoa API for key handling is disabled, as there is no
         // reliable way to handle dead keys using it. Only use it if the
         // keyboard unicode data is not available.
-        if (process_text) {
-            [self interpretIMEKeyEvent:event hadAsyncPreedit:async_preedit];
-        }
+        if (process_text) { [self interpretIMEKeyEvent:event hadAsyncPreedit:async_preedit]; }
     } else {
         static UniChar text[256];
         UniCharCount char_count = 0;
