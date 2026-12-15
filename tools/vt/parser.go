@@ -385,19 +385,23 @@ func (self *Parser) dispatch_string(s vte_state, code []byte) {
 	}
 }
 
-func (self *Parser) commit_csi_param() bool {
-	c := &self.csi
+// Add the parameter whose digits were parsed, if any. Returns false if there
+// are too many, for the caller to report, so that this can be inlined.
+func (c *parsed_csi) commit_param() bool {
 	if c.num_digits == 0 {
 		return true
 	}
 	if c.num_params >= max_csi_params {
-		self.h.Error("CSI escape code has too many parameters, ignoring it")
 		return false
 	}
 	c.params[c.num_params] = int32(c.mult * int64(c.accumulator))
 	c.num_params++
 	c.num_digits, c.mult, c.accumulator = 0, 1, 0
 	return true
+}
+
+func (self *Parser) too_many_csi_params() {
+	self.h.Error("CSI escape code has too many parameters, ignoring it")
 }
 
 func (self *Parser) invalid_csi_char(ch byte) {
@@ -418,7 +422,8 @@ func (self *Parser) consume_csi_params(data []byte, i int) (int, bool) {
 			if c.num_digits == 0 {
 				c.num_digits++ // Empty means zero
 			}
-			if !self.commit_csi_param() {
+			if !c.commit_param() {
+				self.too_many_csi_params()
 				return i + 1, false
 			}
 			c.set_sub_param(c.num_params, false)
@@ -501,7 +506,8 @@ func (self *Parser) consume_csi(data []byte) []byte {
 					c.mult = -1
 					c.num_digits = 1
 				} else {
-					if !self.commit_csi_param() {
+					if !c.commit_param() {
+						self.too_many_csi_params()
 						return self.finish_csi(data[i:])
 					}
 					c.secondary = ch
@@ -512,13 +518,15 @@ func (self *Parser) consume_csi(data []byte) []byte {
 					c.num_digits = 0
 					c.secondary = '-'
 				}
-				if !self.commit_csi_param() {
+				if !c.commit_param() {
+					self.too_many_csi_params()
 					return self.finish_csi(data[i:])
 				}
 				c.is_valid, c.trailer = true, ch
 				return self.finish_csi(data[i:])
 			case ch == ':':
-				if !self.commit_csi_param() {
+				if !c.commit_param() {
+					self.too_many_csi_params()
 					return self.finish_csi(data[i:])
 				}
 				c.set_sub_param(c.num_params, true)
