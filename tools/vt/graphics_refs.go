@@ -704,6 +704,8 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		}
 		self.handle_compose_command(g, img)
 		ret = self.finish_command_response(g, true)
+	case 'r':
+		ret = self.handle_read_command(g, payload)
 	default:
 		self.report_error("Unknown graphics command action: %c", action)
 	}

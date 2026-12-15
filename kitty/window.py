@@ -2333,6 +2333,8 @@ class Window:
             self.pager_images_from = 0
             if src is not None:
                 self.screen.copy_images_for_pager(src.screen)
+                # with which the pager reads the data of the images, to save them
+                self.screen.grant_image_read_token(os.urandom(32))
         tab = self.tabref()
         if tab is not None:
             tab.move_window_to_top_of_group(self)

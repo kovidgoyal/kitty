@@ -11,6 +11,7 @@ import zlib
 from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
+from typing import cast
 
 from kitty.fast_data_types import base64_decode, base64_encode, load_png_data, shm_unlink, shm_write
 
@@ -1250,6 +1251,40 @@ class TestGraphics(BaseTest):
         self.ae(dc.total_size, 0)
         del s, d, e
         self.ae(dc.total_size, 0)
+
+    def test_scrollback_pager_is_given_a_read_token(self):
+        # When the pager is ready, kitty copies the images to its window and
+        # gives it a token with which it reads their data, see Window.handle_overlay_ready()
+        from types import SimpleNamespace
+
+        from kitty.fast_data_types import set_boss
+        from kitty.window import Window
+
+        s = self.create_screen()
+        self.ae(make_send_command(s)(a='T', i=1, payload='1' * 36).code, 'OK')
+        d = self.create_screen()
+        for bad in (b'', b'x' * 65):
+            self.assertRaises(ValueError, d.grant_image_read_token, bad)
+        self.ae(d.callbacks.wtcbuf, b'')
+        pager = SimpleNamespace(screen=d, pager_images_from=1, tabref=lambda: None, keys_redirected_till_ready_from=0)
+        set_boss(SimpleNamespace(window_id_map={1: SimpleNamespace(screen=s)}))
+        try:
+            Window.handle_overlay_ready(cast(Window, pager), memoryview(b''))
+            written = bytes(d.callbacks.wtcbuf)
+            self.assertTrue(written.startswith(b'\x1b_Ga=r;') and written.endswith(b'\x1b\\'), written)
+            token = base64_decode(written[len(b'\x1b_Ga=r;') : -2])
+            self.ae(len(token), 32)
+            d.callbacks.clear()
+            send_command(d, 'a=r,i=1', token)
+            self.assertTrue(bytes(d.callbacks.wtcbuf).startswith(b'\x1b_Gi=1,r=1,f=24,s=4,v=3,m=0;'), d.callbacks.wtcbuf)
+            # A program in the window that says the pager is ready again gets nothing
+            d.callbacks.clear()
+            Window.handle_overlay_ready(cast(Window, pager), memoryview(b''))
+            self.ae(d.callbacks.wtcbuf, b'')
+            send_command(d, 'a=r,i=1', token)
+            self.assertTrue(bytes(d.callbacks.wtcbuf).startswith(b'\x1b_Gi=1,r=1'), d.callbacks.wtcbuf)
+        finally:
+            set_boss(None)
 
     def test_images_in_command_output_for_scrollback_pager(self):
         # Only the images in the output of the command are written for the

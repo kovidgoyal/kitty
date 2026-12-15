@@ -13,6 +13,7 @@
 #include "iqsort.h"
 #include "safe-wrappers.h"
 #include "simd-string.h"
+#include "base64.h"
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -223,6 +224,7 @@ static void
 dealloc(GraphicsManager *self) {
     free_all_images(self);
     free(self->render_data.item);
+    free(self->read_reply.buf);
     Py_CLEAR(self->disk_cache);
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
@@ -1231,7 +1233,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
     size_t pos = 0;
     buf[0] = 0;
     const unsigned char action = g->report_supported;
-    if (!action || !strchr("tTqpdfac", action)) return buf;
+    if (!action || !strchr("tTqpdfacr", action)) return buf;
 #define print(fmt, ...) \
     if (sizeof(buf) - 1 > pos) pos += snprintf(buf + pos, sizeof(buf) - pos, fmt, __VA_ARGS__)
 #define ECHO_FLAG(key, attr) \
@@ -1311,6 +1313,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
             ECHO_UINT('Y', cell_y_offset);
             ECHO_ONE('C', compose_mode);
             break;
+        case 'r': ECHO_UINT('r', frame_number); break;
     }
 #undef ECHO_ONE
 #undef ECHO_INT
@@ -3356,6 +3359,116 @@ grman_rescale(GraphicsManager *self, CellPixelSize cell) {
     }
 }
 
+// Reading image data {{{
+
+// The raw data in each chunk of the reply to a read command, as in the chunks
+// clients transmit data in, whose base64 encoding is 4096 bytes
+#define READ_CHUNK_SIZE 3072u
+// The most data sent in the reply to a read command, its base64 encoding has
+// to fit in the buffer of the data written to the child
+#define MAX_READ_DATA_SIZE (64u * 1024u * 1024u)
+
+// Allows a=r commands that have token as their payload to read the data of
+// the images of self, refuses them all when sz is zero
+void
+grman_set_read_token(GraphicsManager *self, const uint8_t *token, size_t sz) {
+    self->read_token_sz = MIN(sz, sizeof(self->read_token));
+    memcpy(self->read_token, token, self->read_token_sz);
+}
+
+static bool
+is_read_token(const GraphicsManager *self, const uint8_t *payload, size_t sz) {
+    if (!self->read_token_sz || sz != self->read_token_sz) return false;
+    uint8_t diff = 0; // compared in constant time, the token is a secret
+    for (size_t i = 0; i < sz; i++) diff |= self->read_token[i] ^ payload[i];
+    return diff == 0;
+}
+
+// The reply to an a=r command is the data of a frame of the image, in the
+// same chunked escape codes clients transmit data with, which all have the id
+// of the image. It is too large for the response of the command, so it is
+// kept for the caller to write, see grman_read_reply(). Returns the response
+// for errors.
+static const char *
+handle_read_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload) {
+    if (!g->id && !g->image_number) {
+        REPORT_ERROR("Read graphics command without image id or number");
+        return NULL;
+    }
+    if (!is_read_token(self, payload, g->payload_sz)) {
+        set_command_failed_response("EPERM", "Reading image data needs the read token");
+        return finish_command_response(g, false);
+    }
+    Image *img = g->id ? img_by_client_id(self, g->id) : img_by_client_number(self, g->image_number);
+    if (!img) {
+        set_command_failed_response("ENOENT", "Read command refers to non-existent image with id: %u and number: %u", g->id, g->image_number);
+        return finish_command_response(g, false);
+    }
+    const uint32_t frame_number = g->frame_number ? g->frame_number : img->current_frame_index + 1;
+    Frame *f = img->root_frame_data_loaded ? frame_for_number(img, frame_number) : NULL;
+    if (!f) {
+        set_command_failed_response("ENOENT", "No frame with number: %u found", frame_number);
+        return finish_command_response(g, false);
+    }
+    CoalescedFrameData cfd = get_coalesced_frame_data(self, img, f);
+    if (!cfd.buf) {
+        if (PyErr_Occurred()) PyErr_Print();
+        set_command_failed_response("ENODATA", "Failed to read the data of frame: %u", frame_number);
+        return finish_command_response(g, false);
+    }
+    RAII_ALLOC(uint8_t, data, cfd.buf);
+    const uint32_t fmt = img->indexed_px_sz ? img->indexed_px_sz * 8u : (cfd.is_opaque ? RGB : RGBA);
+    const size_t sz = (size_t)img->width * img->height * (fmt / 8);
+    if (sz > MAX_READ_DATA_SIZE) {
+        set_command_failed_response("EFBIG", "The data of the frame is too large to send: %zu bytes", sz);
+        return finish_command_response(g, false);
+    }
+    char ids[64];
+    if (g->image_number) snprintf(ids, sizeof(ids), "i=%u,I=%u", img->client_id, g->image_number);
+    else snprintf(ids, sizeof(ids), "i=%u", img->client_id);
+    const size_t num_chunks = (sz + READ_CHUNK_SIZE - 1) / READ_CHUNK_SIZE;
+    const size_t header_sz = 128, chunk_b64_sz = 4 * READ_CHUNK_SIZE / 3;
+    free(self->read_reply.buf);
+    if (!(self->read_reply.buf = malloc(num_chunks * (header_sz + chunk_b64_sz)))) fatal("Out of memory");
+    char *p = self->read_reply.buf;
+    for (size_t i = 0, offset = 0; i < num_chunks; i++, offset += READ_CHUNK_SIZE) {
+        const size_t chunk = MIN(READ_CHUNK_SIZE, sz - offset);
+        if (i) p += snprintf(p, header_sz, "\x1b_G%s,m=%d;", ids, i + 1 < num_chunks);
+        else p += snprintf(p, header_sz, "\x1b_G%s,r=%u,f=%u,s=%u,v=%u,m=%d;", ids, frame_number, fmt, img->width, img->height, num_chunks > 1);
+        size_t b64_sz = chunk_b64_sz;
+        base64_encode8(data + offset, chunk, (unsigned char *)p, &b64_sz, true);
+        p += b64_sz;
+        *p++ = 0x1b;
+        *p++ = '\\';
+    }
+    self->read_reply.sz = p - self->read_reply.buf;
+    return NULL;
+}
+
+// The escape codes of the reply to the last command, when it read image data,
+// to be written to the child as they are, NULL otherwise
+const char *
+grman_read_reply(const GraphicsManager *self, size_t *sz) {
+    *sz = self->read_reply.sz;
+    return self->read_reply.buf;
+}
+
+// Frees the reply to the last read command once the caller tried to write it,
+// returning the response to write in its place when it was not written. The
+// client waits for the reply, so it is told when the reply did not fit in the
+// buffer of the data written to the child.
+const char *
+grman_finish_read_reply(GraphicsManager *self, const GraphicsCommand *g, bool written) {
+    free(self->read_reply.buf);
+    self->read_reply.buf = NULL;
+    self->read_reply.sz = 0;
+    if (written) return NULL;
+    set_command_failed_response("EFBIG", "The data of the frame is too large to send now");
+    return finish_command_response(g, false);
+}
+
+// }}}
+
 const char *
 grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, Cursor *c, bool *is_dirty, CellPixelSize cell) {
     const char *ret = NULL;
@@ -3467,6 +3580,7 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
                 ret = finish_command_response(g, true);
             }
             break;
+        case 'r': ret = handle_read_command(self, g, payload); break;
         default: REPORT_ERROR("Unknown graphics command action: %c", g->action); break;
     }
     return ret;

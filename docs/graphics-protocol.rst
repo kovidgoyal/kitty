@@ -468,6 +468,8 @@ This tells the terminal emulator to read ``80`` bytes starting from the offset `
 inside the specified shared memory buffer.
 
 
+.. _graphics_remote_client:
+
 Remote client
 ^^^^^^^^^^^^^^^^
 
@@ -1203,6 +1205,60 @@ the additional frame data is stored on disk and has a separate, larger quota of
 five times the base quota.
 
 
+.. _graphics_reading_image_data:
+
+Reading image data
+-----------------------
+
+.. versionadded:: 1.0.0
+   Reading image data with the read action
+
+Programs that show what other programs drew, such as a pager showing the
+scrollback of a window, may need the data of the images they show, for example,
+to save them. The data of images can be private, so terminal emulators must not
+send it to any program that asks for it. Instead, they give a *read token* to
+the programs they trust, by sending them::
+
+    <ESC>_Ga=r;<encoded token><ESC>\
+
+How a terminal emulator decides which programs to give a token to is up to it.
+kitty gives one to ``kitten pager``, when it is the :opt:`scrollback_pager`, as
+it copies the images of the scrollback to the window of the pager. The pager can
+then read the images of its window, and no others. Programs must keep the token to themselves, in particular
+they must not pass it on to the programs they run, as anything that has the token
+can read every image in the window. A terminal emulator can give a program a new
+token, which replaces the old one.
+
+To read the data of an image, send the *read action*, ``a=r``, with the image id
+or number and the token as the payload::
+
+    <ESC>_Ga=r,i=31;<encoded token><ESC>\
+
+The terminal emulator replies with the data of the frame of the image that is
+shown, or of the frame whose 1-based number is specified with the ``r`` key, in
+chunks, as a :ref:`remote client <graphics_remote_client>` transmits data. The
+first chunk has the number of the frame and the format, width and height of the
+data. Every chunk has the image id, as well as the image number when the image
+is read by its number, so that the chunks can be told apart from the replies to
+other commands. For example::
+
+    <ESC>_Gi=31,r=1,f=32,s=100,v=30,m=1;<encoded data first chunk><ESC>\
+    <ESC>_Gi=31,m=1;<encoded data second chunk><ESC>\
+    <ESC>_Gi=31,m=0;<encoded data last chunk><ESC>\
+
+The data is that of the whole frame, after composition, see
+:ref:`animation_protocol`, uncompressed, in the ``f=24`` or ``f=32`` format, or
+for :ref:`indexed color images <indexed_color_data>`, as the indexes of their
+colors in the ``f=8`` or ``f=16`` format. So the replies are the escape codes
+that transmit the frame, without the ``a`` key.
+
+When the request does not have the token, the terminal emulator replies with an
+``EPERM`` error, as it does for any other program. It replies with ``ENOENT``
+when there is no such image or frame, and may reply with ``EFBIG`` when the data
+is too large for it to send. Errors are suppressed with ``q=2``, but ``q=1`` does
+not suppress the data.
+
+
 Control data reference
 ---------------------------
 
@@ -1214,15 +1270,16 @@ Key      Value                 Default    Description
 =======  ====================  =========  =================
 ``a``    Single character.     ``t``      The overall action this graphics command is performing.
          ``(a, c, d, f,                   ``t`` - transmit data, ``T`` - transmit data and display image,
-         p, q, t, T)``                    ``q`` - query terminal, ``p`` - put (display) previous transmitted image,
+         p, q, r, t, T)``                 ``q`` - query terminal, ``p`` - put (display) previous transmitted image,
                                           ``d`` - delete image, ``f`` - transmit data for animation frames,
-                                          ``a`` - control animation, ``c`` - compose animation frames
+                                          ``a`` - control animation, ``c`` - compose animation frames,
+                                          ``r`` - read image data
 
 ``q``    ``0, 1, 2``           ``0``      Suppress responses from the terminal to this graphics command.
 
 ``e``    Single character.     ``null``   When set in a query, report the supported keys from the query, interpreted
          ``(a, c, d, f,                   as for the specified action, in the response, see
-         p, q, t, T)``                    :ref:`graphics_query_features`.
+         p, q, r, t, T)``                 :ref:`graphics_query_features`.
 
 **Keys for image transmission**
 -----------------------------------------------------------
@@ -1305,6 +1362,11 @@ Key      Value                 Default    Description
                                           ignored, ``1`` is play infinite and is the default and larger number
                                           means play that number ``-1`` loops
 
+
+**Keys for reading image data**
+-----------------------------------------------------------
+``r``    Positive integer      ``0``      The 1-based frame number of the frame to read. By default, the frame
+                                          that is shown is read
 
 **Keys for deleting images**
 -----------------------------------------------------------

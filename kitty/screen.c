@@ -40,6 +40,7 @@
 #include "modes.h"
 #include "char-props.h"
 #include "simd-string.h"
+#include "base64.h"
 #include "wcswidth.h"
 #include <stdalign.h>
 #include <stdio.h>
@@ -4437,6 +4438,12 @@ screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const u
     unsigned int x = self->cursor->x, y = self->cursor->y;
     const char *response = grman_handle_command(self->grman, cmd, payload, self->cursor, &self->is_dirty, self->cell_size);
     if (response != NULL) write_escape_code_to_child(self, ESC_APC, response);
+    size_t sz;
+    const char *data = grman_read_reply(self->grman, &sz);
+    if (data != NULL) {
+        response = grman_finish_read_reply(self->grman, cmd, write_to_child(self, data, sz) || !self->window_id);
+        if (response != NULL) write_escape_code_to_child(self, ESC_APC, response);
+    }
     if (x != self->cursor->x || y != self->cursor->y) {
         bool in_margins = cursor_within_margins(self);
         if (self->cursor->x >= self->columns) {
@@ -10862,6 +10869,28 @@ copy_images_for_pager(Screen *self, PyObject *src) {
     Py_RETURN_NONE;
 }
 
+// Allows the program in the window to read the data of the images of the
+// window, with a=r commands that have token as their payload, and sends it the
+// token. kitty gives the scrollback pager a token, see Window.handle_overlay_ready()
+static PyObject *
+grant_image_read_token(Screen *self, PyObject *args) {
+    const char *token;
+    Py_ssize_t sz;
+    if (!PyArg_ParseTuple(args, "s#", &token, &sz)) return NULL;
+    if (sz < 1 || (size_t)sz > MAX_IMAGE_READ_TOKEN_SIZE) {
+        PyErr_Format(PyExc_ValueError, "The image read token must have 1 to %u bytes", MAX_IMAGE_READ_TOKEN_SIZE);
+        return NULL;
+    }
+    grman_set_read_token(self->main_grman, (const uint8_t *)token, sz);
+    grman_set_read_token(self->alt_grman, (const uint8_t *)token, sz);
+    char buf[16 + 4 * MAX_IMAGE_READ_TOKEN_SIZE / 3 + 4] = "Ga=r;";
+    size_t b64_sz = sizeof(buf) - 6;
+    base64_encode8((const unsigned char *)token, sz, (unsigned char *)buf + 5, &b64_sz, true);
+    buf[5 + b64_sz] = 0;
+    write_escape_code_to_child(self, ESC_APC, buf);
+    Py_RETURN_NONE;
+}
+
 static PyObject *
 pause_rendering(Screen *self, PyObject *args) {
     int msec = 100;
@@ -11833,7 +11862,7 @@ static PyMethodDef methods[] = {
             MND(current_key_encoding_flags, METH_NOARGS) MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS)
                 MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS) MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O)
                     MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS) MND(send_escape_code_to_child, METH_VARARGS)
-                        MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS) MND(copy_images_for_pager, METH_O)
+                        MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS) MND(copy_images_for_pager, METH_O) MND(grant_image_read_token, METH_VARARGS)
                             MND(pager_virtual_placements, METH_NOARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
                                 MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS)
                                     MND(smooth_scroll_overflow, METH_VARARGS) MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS)
