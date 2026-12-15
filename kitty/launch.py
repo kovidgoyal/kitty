@@ -958,6 +958,13 @@ def tab_containing(window: Window) -> Tab | None:
     return tab if tab is not None and window in tab else None
 
 
+def report_held_program_exit_on_close(window: Window) -> None:
+    # the window is closed before the program run with --hold exits, see launch()
+    if (cb := window.on_held_program_exit) is not None:
+        window.on_held_program_exit = None
+        cb(window.child_exit_status)
+
+
 def _launch(
     boss: Boss,
     opts: LaunchCLIOptions,
@@ -1217,7 +1224,14 @@ def _launch(
             )
             new_window.created_in_session_name = add_to_session
             if child_death_callback is not None:
-                boss.monitor_pid(new_window.child.pid or 0, child_death_callback)
+                if opts.hold:
+                    # the program is run by the run-shell kitten, which then
+                    # runs the shell, so it tells kitty when the program exits
+                    cb = child_death_callback
+                    new_window.on_held_program_exit = lambda status: cb(status, None)
+                    new_window.actions_on_close.append(report_held_program_exit_on_close)
+                else:
+                    boss.monitor_pid(new_window.child.pid or 0, child_death_callback)
             if new_window.creation_spec:
                 if opts.watcher:
                     new_window.creation_spec = new_window.creation_spec._replace(watchers=tuple(opts.watcher))

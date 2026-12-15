@@ -379,6 +379,11 @@ Detailed list of changes
   deleting several space delimited words across a line break deleting the wrong
   text (:pull:`11106`)
 
+- :code:`kitten @ launch`: A new :option:`kitten @ launch --capture-output` option to get the output of
+  the program along with its exit code when using :option:`kitten @ launch --wait-for-child-to-exit`,
+  which now reports the exit code of the program, not of the shell run after it, with
+  :option:`kitten @ launch --hold` (:iss:`11108`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

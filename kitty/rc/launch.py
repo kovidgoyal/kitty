@@ -75,6 +75,7 @@ class Launch(RemoteCommand):
     watcher/list.str: list of paths to watcher files
     bias/float: The bias with which to create the new window in the current layout
     wait_for_child_to_exit/bool: Boolean indicating whether to wait and return child exit code
+    capture_output/choices.none.plain.ansi: Whether to return the output of the child after its exit code, as plain text or with formatting
     hold_after_ssh/bool: Boolean indicating whether to run a local shell after exiting the ssh session cloned via cwd=current or similar
     """
 
@@ -95,6 +96,16 @@ Wait until the launched program exits and print out its exit code. The exit code
 printed out instead of the window id. If the program exited normally its exit code is printed, which
 is always greater than or equal to zero. If the program was killed by a signal, the symbolic name
 of the SIGNAL is printed, if available, otherwise the signal number with a leading minus sign is printed.
+With :option:`--hold` it is the exit code of the program, not of the shell run after it.
+
+
+--capture-output
+choices=none,plain,ansi
+default=none
+With :option:`--wait-for-child-to-exit`, print out the output of the program after its exit code, which is on
+the first line. Either as :code:`plain` text or as :code:`ansi` text with the escape codes for formatting.
+This is the text in the window, including its scrollback, when the window is closed, so that all the output
+of the program is read, or with :option:`--hold`, when the program exits, before the shell is run.
 
 
 --response-timeout
@@ -166,19 +177,44 @@ instead of the active tab
         responder = None
         if payload_get('wait_for_child_to_exit') and not payload_get('no_response'):
             responder = self.create_async_responder(payload_get, window)
+        capture = payload_get('capture_output') or 'none'
+        if capture != 'none':
+            if not payload_get('wait_for_child_to_exit'):
+                raise RemoteControlErrorWithoutTraceback('--capture-output can only be used with --wait-for-child-to-exit')
+            if opts.type in ('background', 'clipboard', 'primary'):
+                raise RemoteControlErrorWithoutTraceback(f'--capture-output cannot be used with --type={opts.type}')
+        w: Window | None = None
+        exit_code: str | None = None
+        output: str | None = None
+
+        def respond() -> None:
+            nonlocal responder
+            if responder is not None and exit_code is not None and (capture == 'none' or output is not None):
+                responder.send_data(exit_code if capture == 'none' else f'{exit_code}\n{output}')
+                responder = None
+
+        def capture_output(w: Window) -> None:
+            nonlocal output
+            if output is None:
+                output = w.as_text(as_ansi=capture == 'ansi', add_history=True)
+                respond()
 
         def on_child_death(exit_status: int, exc: Exception | None) -> None:
+            nonlocal exit_code
             code = os.waitstatus_to_exitcode(exit_status)
-            ans = str(code)
+            exit_code = str(code)
             if code < 0:
                 try:
                     from signal import Signals
 
-                    ans = Signals(-code).name
+                    exit_code = Signals(-code).name
                 except ValueError:
                     pass
-            if responder is not None:
-                responder.send_data(ans)
+            # A held program reports its exit after all its output, otherwise
+            # the output is captured when the window is closed
+            if opts.hold and capture != 'none' and w is not None:
+                capture_output(w)
+            respond()
 
         w = do_launch(
             boss,
@@ -191,6 +227,8 @@ instead of the active tab
         )
         if payload_get('no_response'):
             return None
+        if capture != 'none' and w is not None:
+            w.actions_on_close.append(capture_output)
 
         if not payload_get('wait_for_child_to_exit'):
             return str(0 if w is None else w.id)

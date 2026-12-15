@@ -17,6 +17,13 @@ var _ = fmt.Print
 // the program status (OSC 7501) records that do not outlive the program
 const PROGRAM_STATUS_PROCESS_EXITED = "\x1b]7501;process-exited\x1b\\"
 
+// Like PROGRAM_STATUS_PROCESS_EXITED, with the wait status of the program, as
+// waitpid() gives it, for launch --hold --wait-for-child-to-exit, which
+// reports the exit of the program, not of the shell run after it
+func ProgramStatusProcessExited(wait_status int) string {
+	return fmt.Sprintf("\x1b]7501;process-exited:status=%d\x1b\\", wait_status)
+}
+
 func HoldTillEnter(start_with_newline bool) {
 	lp, err := loop.New(loop.NoAlternateScreen, loop.NoRestoreColors, loop.NoMouseTracking)
 	if err != nil {
