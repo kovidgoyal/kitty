@@ -1242,6 +1242,12 @@ is_ascii_control_char(char x) {
     return ignore_ime_until && ![self handlingIMEKey] && monotonic() < ignore_ime_until;
 }
 
+- (void)prepareIMEForKey:(unsigned int)keycode mods:(int)mods processText:(bool)process_text hadAsyncPreedit:(bool)async_preedit {
+    if (keycode == 0x33 /* backspace */ || keycode == 0x35 /* escape */ || (keycode == 0x04 /* h */ && mods == GLFW_MOD_CONTROL)) [self unmarkText];
+    // The IME will not see this Escape, so treat it as a cancellation now.
+    if (!process_text && async_preedit && keycode == 0x35) [self ignoreDelayedIMEResults];
+}
+
 - (void)interpretIMEKeyEvent:(NSEvent *)event hadAsyncPreedit:(bool)async_preedit {
     // An IME can restore the reading or commit a syllable on Escape. Let it
     // respond first. On layouts without Unicode data, insertText: still sends
@@ -1288,8 +1294,7 @@ is_ascii_control_char(char x) {
     const bool process_text =
         !_glfw.ignoreOSKeyboardProcessing && (!window->ns.textInputFilterCallback || window->ns.textInputFilterCallback(key, mods, keycode, flags) != 1);
     _glfw.ns.text[0] = 0;
-    if (keycode == 0x33 /* backspace */ || keycode == 0x35 /* escape */ || (keycode == 0x04 /* h */ && mods == GLFW_MOD_CONTROL)) [self unmarkText];
-    if (!process_text && async_preedit && keycode == 0x35) [self ignoreDelayedIMEResults];
+    [self prepareIMEForKey:keycode mods:mods processText:process_text hadAsyncPreedit:async_preedit];
     GLFWkeyevent glfw_keyevent = {.key = key, .native_key = keycode, .native_key_id = keycode, .action = GLFW_PRESS, .mods = mods};
     if (!_glfw.ns.unicodeData) {
         // Using the cocoa API for key handling is disabled, as there is no
@@ -2415,9 +2420,10 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
 - (void)doCommandBySelector:(SEL)selector {
     debug_input("\n\tdoCommandBySelector: (%s)\n", [NSStringFromSelector(selector) UTF8String]);
     if (selector == @selector(cancelOperation:)) {
-        // Do not re-enter the IME from a key binding (e.g. Cmd+.) or cancel
-        // the result being committed by discardMarkedText on focus loss.
-        if (![self handlingIMEKey] && !committing_marked_text && [self hasAsyncPreedit]) [self discardIMEComposition];
+        // Do not re-enter the IME from a key binding (e.g. Cmd+.). There is
+        // no pre-edit while commitMarkedText resets the IME, so its result
+        // is not cancelled.
+        if (![self handlingIMEKey] && [self hasAsyncPreedit]) [self discardIMEComposition];
     } else forward_dictation_selector(selector, self, self);
 }
 

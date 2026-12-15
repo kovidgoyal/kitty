@@ -60,6 +60,7 @@ class TestBuild(BaseTest):
 
             @interface NSView (IMEProbe)
             - (bool)hasAsyncPreedit;
+            - (void)prepareIMEForKey:(unsigned int)keycode mods:(int)mods processText:(bool)process_text hadAsyncPreedit:(bool)async_preedit;
             - (void)interpretIMEKeyEvent:(NSEvent *)event hadAsyncPreedit:(bool)async_preedit;
             @end
 
@@ -95,14 +96,16 @@ class TestBuild(BaseTest):
                 else insert(view, event.characters);
             }
 
-            // Exercise the immediate-commit path without a GLFW window or keyboard layout.
-            static void key(id view, unsigned short code, NSString *text) {
+            // Mirror the IME steps of keyDown: without a GLFW window or keyboard layout.
+            static void key_with(id view, unsigned short code, NSString *text, bool process_text) {
                 NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
                     timestamp:0 windowNumber:0 context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code];
                 bool async_preedit = [view hasAsyncPreedit];
-                if (code == 0x35) [view unmarkText];
-                [view interpretIMEKeyEvent:event hadAsyncPreedit:async_preedit];
+                [view prepareIMEForKey:code mods:0 processText:process_text hadAsyncPreedit:async_preedit];
+                if (process_text) [view interpretIMEKeyEvent:event hadAsyncPreedit:async_preedit];
             }
+
+            static void key(id view, unsigned short code, NSString *text) { key_with(view, code, text, true); }
 
             static int start_calls = 0;
             static int stop_calls = 0;
@@ -214,6 +217,15 @@ class TestBuild(BaseTest):
                     mark(view, @"late");
                     insert(view, @"late");
                     require_true(![view hasMarkedText] && [committed isEqualToString:@"j"], "typing after Escape let dictation through");
+
+                    // Escape consumed by kitty (e.g. a shortcut) never reaches the IME.
+                    [view setValue:@(-1) forKey:@"ignore_ime_until"];
+                    [committed setString:@""];
+                    mark(view, @"voice");
+                    key_with(view, 0x35, @"\\x1b", false);
+                    mark(view, @"late");
+                    insert(view, @"late");
+                    require_true(![view hasMarkedText] && committed.length == 0, "Escape handled by kitty let dictation through");
 
                     // A new keyboard composition can be updated asynchronously and commit on reset.
                     [committed setString:@""];
