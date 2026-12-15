@@ -51,7 +51,8 @@ class Kind(Enum):
 
 # Sent by kittens that run a program before handing the terminal to something
 # else, such as a shell for launch --hold, as kitty cannot otherwise see the
-# program exit. It is not a valid report so other terminals ignore it.
+# program exit. It is not a valid report so other terminals ignore it. It can
+# be followed by :status=<the wait status of the program>, see process_exit_status()
 PROCESS_EXITED = b'process-exited'
 # Reply to the feature detection query, lists the states and kinds we accept
 QUERY_REPLY = '{};?:states={}:kinds={}'.format(OSC_CODE, ','.join(s.value for s in State), ','.join(k.value for k in Kind))
@@ -179,6 +180,15 @@ def parse_report(raw: str | bytes | memoryview) -> Record | Clear:
     return Record(id=rid, state=state, kind=kind, progress=progress, app=app, title=title, msg=msg)
 
 
+def process_exit_status(raw: memoryview | bytes) -> int | None:
+    "The wait status in a process-exited code, None if it is not one with a status"
+    prefix = PROCESS_EXITED + b':status='
+    raw = bytes(raw)
+    if raw.startswith(prefix) and (status := raw[len(prefix) :]).isdigit():
+        return int(status)
+    return None
+
+
 def is_descendant_or_self(rid: str, ancestor: str) -> bool:
     return not ancestor or rid == ancestor or rid.startswith(ancestor + '/')
 
@@ -208,7 +218,7 @@ class ProgramStatus:
         """
         if raw == b'?':
             return QUERY_REPLY, False
-        if raw == PROCESS_EXITED:
+        if raw == PROCESS_EXITED or process_exit_status(raw) is not None:
             return '', self.on_process_exit_or_prompt()
         return '', self.apply(parse_report(raw))
 

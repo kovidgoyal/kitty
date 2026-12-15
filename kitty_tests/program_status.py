@@ -15,6 +15,7 @@ from kitty.program_status import (
     State,
     combined_status_symbol,
     parse_report,
+    process_exit_status,
     status_symbol,
 )
 
@@ -100,6 +101,11 @@ class TestProgramStatus(BaseTest):
         self.ae(ps.handle_escape_code(b'process-exited'), ('', True))
         self.ae([r.id for r in ps], ['d'])
         self.ae(ps.handle_escape_code(b'process-exited'), ('', False))
+        ps.apply(parse_report('state=working'))
+        self.ae(ps.handle_escape_code(b'process-exited:status=256'), ('', True))
+        self.ae(process_exit_status(b'process-exited:status=256'), 256)
+        for raw in (b'process-exited', b'process-exited:status=', b'process-exited:status=-1', b'process-exited:status=1:x=y', b'state=done:status=1'):
+            self.assertIsNone(process_exit_status(memoryview(raw)), raw)
         ps.clear()
 
         def apply(body: str) -> bool:

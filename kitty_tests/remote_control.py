@@ -120,6 +120,91 @@ class TestRemoteControl(BaseTest):
                     command.response_from_kitty(boss, None, PayloadGetter(command, payload))
                 boss.change_font_size.assert_not_called()
 
+    def test_launch_wait_for_child_to_exit(self):
+        from types import SimpleNamespace
+
+        from kitty.boss import Boss as KittyBoss
+        from kitty.launch import report_held_program_exit_on_close
+        from kitty.program_status import ProgramStatus
+        from kitty.rc.base import RemoteControlErrorWithoutTraceback
+        from kitty.window import Window as KittyWindow
+
+        command = command_for_name('launch')
+
+        def launch(**payload: Any) -> tuple[Mock, Any, Any]:
+            responder = Mock()
+            w = SimpleNamespace(
+                id=1,
+                actions_on_close=[],
+                on_held_program_exit=None,
+                child_exit_status=0,
+                program_status=ProgramStatus(),
+                as_text=lambda as_ansi, add_history: f'output {as_ansi=} {add_history=}',
+            )
+            launched: dict[str, Any] = {}
+
+            def do_launch(boss: Any, opts: Any, args: Any, child_death_callback: Any = None, **kw: Any) -> Any:
+                launched['opts'], launched['cb'] = opts, child_death_callback
+                if opts.hold and child_death_callback is not None:
+                    # as launch() does, see report_held_program_exit_on_close()
+                    w.on_held_program_exit = lambda status: child_death_callback(status, None)
+                    w.actions_on_close.append(report_held_program_exit_on_close)
+                return w
+
+            with (
+                patch('kitty.rc.launch.do_launch', do_launch),
+                patch.object(command, 'create_async_responder', return_value=responder),
+                patch.object(command, 'tabs_for_match_payload', return_value=[]),
+            ):
+                command.response_from_kitty(Mock(spec=KittyBoss), None, PayloadGetter(command, payload))
+            return responder, w, launched['cb']
+
+        def close(w: Any, exit_status: int = 0) -> None:
+            w.child_exit_status = exit_status
+            for action in w.actions_on_close:
+                action(w)
+
+        def held_program_exited(w: Any, exit_status: int) -> None:
+            KittyWindow.program_status_report(cast(KittyWindow, w), memoryview(f'process-exited:status={exit_status}'.encode()))
+
+        responder, w, cb = launch(wait_for_child_to_exit=True)
+        cb(3 << 8, None)
+        responder.send_data.assert_called_once_with('3')
+        close(w)
+        responder.send_data.assert_called_once()
+        responder, w, cb = launch(wait_for_child_to_exit=True)
+        cb(9, None)
+        responder.send_data.assert_called_once_with('SIGKILL')
+
+        # the output is captured when the window is closed, whether before or after the child exits
+        responder, w, cb = launch(wait_for_child_to_exit=True, capture_output='plain')
+        cb(0, None)
+        responder.send_data.assert_not_called()
+        close(w)
+        responder.send_data.assert_called_once_with('0\noutput as_ansi=False add_history=True')
+        responder, w, cb = launch(wait_for_child_to_exit=True, capture_output='ansi')
+        close(w)
+        responder.send_data.assert_not_called()
+        cb(1 << 8, None)
+        responder.send_data.assert_called_once_with('1\noutput as_ansi=True add_history=True')
+
+        # with --hold the exit of the program is reported by the run-shell kitten, not that of the shell
+        for capture, expected in (('none', '2'), ('plain', '2\noutput as_ansi=False add_history=True')):
+            responder, w, cb = launch(wait_for_child_to_exit=True, hold=True, capture_output=capture)
+            held_program_exited(w, 2 << 8)
+            responder.send_data.assert_called_once_with(expected)
+            held_program_exited(w, 5 << 8)
+            close(w, 7 << 8)
+            responder.send_data.assert_called_once()
+        # the window is closed before the program exits
+        responder, w, cb = launch(wait_for_child_to_exit=True, hold=True, capture_output='plain')
+        close(w, 9)
+        responder.send_data.assert_called_once_with('SIGKILL\noutput as_ansi=False add_history=True')
+
+        for payload in ({'capture_output': 'plain'}, {'wait_for_child_to_exit': True, 'capture_output': 'plain', 'type': 'background'}):
+            with self.subTest(payload=payload), self.assertRaises(RemoteControlErrorWithoutTraceback):
+                launch(**payload)
+
     def test_action_parse_errors(self):
         from kitty.boss import Boss as KittyBoss
         from kitty.rc.base import RemoteControlErrorWithoutTraceback

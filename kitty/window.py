@@ -995,6 +995,9 @@ class Window:
         self.last_cmd_cmdline = ''
         self.last_cmd_exit_status = 0
         self.actions_on_close: list[Callable[['Window'], None]] = []
+        # Called with the wait status of the program launched with --hold when
+        # it exits, see launch()
+        self.on_held_program_exit: Callable[[int], None] | None = None
         self.actions_on_focus_change: list[Callable[['Window', bool], None]] = []
         self.actions_on_removal: list[Callable[['Window'], None]] = []
         self.current_marker_spec: tuple[str, str | tuple[tuple[int, str], ...]] | None = None
@@ -2080,8 +2083,11 @@ class Window:
 
     def program_status_report(self, raw_data: memoryview) -> None:
         # OSC 7501 https://www.superlogical.com/rex/docs/build/program-status
-        from .program_status import InvalidReport
+        from .program_status import InvalidReport, process_exit_status
 
+        if (cb := self.on_held_program_exit) is not None and (status := process_exit_status(raw_data)) is not None:
+            self.on_held_program_exit = None
+            cb(status)
         try:
             reply, changed = self.program_status.handle_escape_code(raw_data)
         except InvalidReport as e:
