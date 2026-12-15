@@ -78,9 +78,11 @@ func (self *HistoryBuf) TextCache() *TextCache { return self.text_cache }
 func (self *HistoryBuf) segment_for(pos uint) (*history_segment, uint) {
 	seg_num := pos / history_segment_size
 	for seg_num >= uint(len(self.segments)) {
+		// the last segment has only the lines that are left, so that a small
+		// history, of which there can be many, takes up only what it needs
+		n := min(history_segment_size, self.ynum-uint(len(self.segments))*history_segment_size)
 		self.segments = append(self.segments, history_segment{
-			cells: make([]Cell, self.xnum*history_segment_size), attrs: make([]LineAttrs, history_segment_size),
-			used: make([]uint32, history_segment_size),
+			cells: make([]Cell, self.xnum*n), attrs: make([]LineAttrs, n), used: make([]uint32, n),
 		})
 	}
 	return &self.segments[seg_num], pos % history_segment_size
