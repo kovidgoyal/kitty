@@ -9,6 +9,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"image/png"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -219,5 +220,22 @@ func TestGraphicsCommandErrorsAreLogged(t *testing.T) {
 	}
 	if !slices.Equal(logged, expected) {
 		t.Fatalf("expected %q got %q", expected, logged)
+	}
+}
+
+// Decoding a large PNG with transparency, as from an image viewer
+func BenchmarkDecodePNG(b *testing.B) {
+	img := image.NewNRGBA(image.Rect(0, 0, 1024, 1024))
+	for i := range img.Pix {
+		img.Pix[i] = uint8(i * 7 / 3)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, _, _, code, msg := decode_png(buf.Bytes()); code != "" {
+			b.Fatal(code, msg)
+		}
 	}
 }
