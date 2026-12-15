@@ -40,7 +40,7 @@ type ImageFilePolicy struct {
 
 // Pass a reason for a failure to LogError, if it is set
 func (self *ImageFilePolicy) log_error(format string, args ...any) {
-	if self.LogError != nil {
+	if self != nil && self.LogError != nil {
 		self.LogError(fmt.Sprintf(format, args...))
 	}
 }
@@ -117,6 +117,10 @@ func is_ok_to_read_image_file(path string, f *os.File) bool {
 
 // Whether the file at path may be read, using OkToReadPath or the default
 func (self *ImageFilePolicy) ok_to_read_path(path string) bool {
+	if self == nil {
+		// no policy allows nothing
+		return false
+	}
 	if self.OkToReadPath != nil {
 		return self.OkToReadPath(path)
 	}
@@ -125,6 +129,9 @@ func (self *ImageFilePolicy) ok_to_read_path(path string) bool {
 
 // Whether the open file f may be read, using OkToReadFile or the default
 func (self *ImageFilePolicy) ok_to_read_file(path string, f *os.File) bool {
+	if self == nil {
+		return false
+	}
 	if self.OkToReadFile != nil {
 		return self.OkToReadFile(path, f)
 	}
@@ -133,6 +140,9 @@ func (self *ImageFilePolicy) ok_to_read_file(path string, f *os.File) bool {
 
 // Remove the temporary file at path using DeleteTempFile or by default if it is in a temporary directory
 func (self *ImageFilePolicy) delete_temp_file(path string) {
+	if self == nil {
+		return
+	}
 	if self.DeleteTempFile != nil {
 		self.DeleteTempFile(path)
 	} else if is_path_in_temp_dir(path) {

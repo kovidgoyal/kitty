@@ -97,15 +97,18 @@ func (h *window_handler) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload 
 	row, col := h.cursor_row(), int(h.screen.Cursor.X)
 	switch {
 	case h.band != nil:
-		col = h.band.width
+		col = h.band.cursor_x()
 	case col >= int(h.screen.Columns()):
 		// the cursor waits to wrap, the image is placed where the text after it starts
 		row, col = row+1, 0
 	}
-	h.placements = append(h.placements, placement{
-		n: h.graphics, row: row, col: col, image: p.Image, g: p.Cmd})
-	h.max_image_rows = max(h.max_image_rows, max_image_rows(&p.Cmd))
-	h.images_end = max(h.images_end, row+max_image_rows(&p.Cmd))
+	h.add_placement(placement{n: h.graphics, row: row, col: col, image: p.Image, g: p.Cmd})
+}
+
+func (h *window_handler) add_placement(p placement) {
+	h.placements = append(h.placements, p)
+	h.max_image_rows = max(h.max_image_rows, max_image_rows(&p.g))
+	h.images_end = max(h.images_end, p.row+max_image_rows(&p.g))
 }
 
 func (h *window_handler) draw(text []rune) {
@@ -209,6 +212,9 @@ type line_info struct {
 	// back or to another row, and no multiline chars are drawn, -1 if none
 	// does, see band.rewound
 	rewound_by int64
+	// The images placed in the line, with their rows counted from its
+	// first row, which are placed when parts of it are skipped
+	placements []placement
 }
 
 func (self *layout_cache) add(cp checkpoint) {
@@ -272,6 +278,8 @@ type window struct {
 	line_cps   []checkpoint
 	// Whether the current line is long, see try_column_checkpoint()
 	long_line bool
+	// The index in the placements of the first one in the current line
+	line_placements int
 }
 
 // Lay out the input from the checkpoint, keeping the last history rows that
@@ -299,6 +307,11 @@ func new_window(src *Source, generation uint64, start checkpoint, l layout, hist
 		if h.band, err = new_band(s, l.origin); err != nil {
 			return nil, err
 		}
+	}
+	if !start.clear_of_images {
+		// images placed before the start, which the window does not know
+		// of, can take up the rows after it, see try_checkpoint()
+		h.images_end = h.cursor_row() + max_image_rows_reach
 	}
 	h.parser = vt.NewParser(h)
 	ans := &window{src: src, generation: generation, layout: l, start: start, h: h, offset: start.offset, history: history, cache: cache, tried_at: -1, rewound_by: -1}
@@ -380,8 +393,14 @@ func (self *window) line_ended(idx, width int) {
 		self.rewound_by, b.rewound = self.data_end, false
 	}
 	if line := self.start.line + idx; self.long_line && !self.skipped && self.exact_for(line, 0) {
-		self.cache.lines[line] = &line_info{checkpoints: self.line_cps, width: width, rewound_by: self.rewound_by, multiline: b.drew_multiline}
+		placements := slices.Clone(self.h.placements[self.line_placements:])
+		for i := range placements {
+			placements[i].row -= self.line_start(line)
+		}
+		self.cache.lines[line] = &line_info{checkpoints: self.line_cps, width: width, rewound_by: self.rewound_by, multiline: b.drew_multiline,
+			placements: placements}
 	}
+	self.line_placements = len(self.h.placements)
 	b.drew_multiline = false
 	self.line_cps, self.skipped, self.rewound_by, self.long_line = nil, false, -1, false
 }
@@ -402,6 +421,7 @@ func (self *window) skip_outside_band() {
 		if _, next, ok := self.src.CheckpointForLine(self.generation, line+1); ok && next.line == line+1 && next.offset > self.offset {
 			self.skipped = true
 			b.width = info.width
+			self.place_skipped(info, line, next.graphics)
 			self.h.end_line()
 			self.restart_parser(next)
 			return
@@ -415,10 +435,22 @@ func (self *window) skip_outside_band() {
 			}
 			if int(cp.x) <= b.origin {
 				b.restart_at(int(cp.x))
+				self.place_skipped(info, line, cp.graphics)
 				self.restart_parser(cp)
 				self.skipped = true
 				return
 			}
+		}
+	}
+}
+
+// Place the images placed in the part of the line skipped, up to the
+// graphics command that is the last one skipped, as they can reach the band
+func (self *window) place_skipped(info *line_info, line, last int) {
+	for _, p := range info.placements {
+		if p.n > self.h.graphics && p.n <= last {
+			p.row += self.line_start(line)
+			self.h.add_placement(p)
 		}
 	}
 }

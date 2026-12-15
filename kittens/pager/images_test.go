@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"math/rand/v2"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -53,6 +55,7 @@ func TestImageShown(t *testing.T) {
 		{"x=0,y=0,w=40,h=40,r=2,Y=5", 0, 4, true, [2]int{0, 4}, "x=0,y=0,w=40,h=17,c=0,r=1,X=0,Y=5,z=0", "rows set, cut at the bottom"},
 		// 40 pixels wide and 60 high
 		{"x=4,y=0,w=20,h=30,c=4", -2, 0, true, [2]int{0, 0}, "x=14,y=0,w=10,h=30,c=2,r=0,X=0,Y=0,z=0", "columns set, cut at the left"},
+		{"w=30,h=50,X=25,Y=40", 0, 0, true, [2]int{0, 0}, "x=0,y=0,w=30,h=50,c=0,r=0,X=9,Y=19,z=0", "offsets kept within the first cell"},
 		{"x=0,y=0,w=200,h=400,c=5,r=9", 0, -4, true, [2]int{0, 0}, "x=0,y=178,w=200,h=222,c=5,r=5,X=0,Y=0,z=0", "box cut at the top"},
 	} {
 		p := test_placement(t, c.keys)
@@ -129,6 +132,16 @@ func TestImageReach(t *testing.T) {
 	}
 	if v := s.VirtualPlacements(0); len(v) != 1 || !strings.Contains(virtual_placement(&v[0].Cmd), "U=1,q=2,i=2,") {
 		t.Fatalf("virtual placements: %#v", v)
+	}
+	if ids := s.TerminalImages(); !slices.Equal(ids, []uint32{1, 2}) {
+		t.Fatalf("terminal images: %v", ids)
+	}
+	// images the input does not transmit are not placed, unless they are the terminal's
+	s.SetTerminalImages(false)
+	s.Clear()
+	s.Feed([]byte("a\n\x1b_Ga=p,i=1,w=10,h=10,r=3\x1b\\b\n"))
+	if ids := s.TerminalImages(); len(ids) != 0 || len(s.scanner.placed) != 0 {
+		t.Fatalf("terminal images: %v placed: %v", ids, s.scanner.placed)
 	}
 }
 
@@ -266,5 +279,120 @@ func TestImagesAboveWithLayoutCache(t *testing.T) {
 		case row == far && (cp.line != 1 || cp.row < image_row+1000):
 			t.Fatalf("row %d is not laid out from the layout cache: %#v", row, cp)
 		}
+	}
+}
+
+// A window laid out from a checkpoint that an image placed before it reaches
+// does not know of the image, so no checkpoint it adds to the layout cache in
+// the rows the image can reach is clear of images
+func TestImagesReachCheckpointsOfLaterWindows(t *testing.T) {
+	const columns = 20
+	at := row_checkpoint_interval - 200
+	text := "a\n" + strings.Repeat("x", at) + "\x1b_Ga=p,q=2,C=1,i=7,p=0,x=0,y=0,w=50,h=600,c=0,r=1000,X=0,Y=0,z=0\x1b\\" +
+		strings.Repeat("x", 4*row_checkpoint_interval) + "\nb\n"
+	s := NewSource()
+	s.Feed([]byte(text))
+	generation, _, _ := s.State()
+	_, start, ok := s.CheckpointForLine(generation, 1)
+	if !ok || !start.clear_of_images {
+		t.Fatalf("checkpoint of the line: %#v", start)
+	}
+	cache := new_layout_cache()
+	l := layout{wrap: true, columns: columns}
+	w, err := new_window(s, generation, start, l, 100, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image_row := at / columns
+	w.parse_to_row(image_row + 100)
+	if len(cache.checkpoints) != 1 || cache.checkpoints[0].clear_of_images {
+		t.Fatalf("checkpoints: %#v", cache.checkpoints)
+	}
+	// the rest of the line, laid out from the checkpoint after the image
+	if w, err = new_window(s, generation, cache.checkpoints[0], l, 100, cache); err != nil {
+		t.Fatal(err)
+	}
+	w.parse_to_end()
+	if len(cache.checkpoints) < 3 {
+		t.Fatalf("checkpoints: %d", len(cache.checkpoints))
+	}
+	for _, c := range cache.checkpoints {
+		if c.row < image_row+1000 && c.clear_of_images {
+			t.Fatalf("the checkpoint at row %d is clear of the image placed at row %d", c.row, image_row)
+		}
+	}
+}
+
+// When lines are not wrapped, an image placed in the part of a long line that
+// is skipped, as it is outside the band, is shown where it reaches the band
+func TestImagesInSkippedPartOfLine(t *testing.T) {
+	// a long line that takes up few columns, with an image wider than it
+	// after the first step of parsing in the line, see window.parse_more()
+	text := "a\nxx" + strings.Repeat("x\b", parse_step) + "\x1b_Ga=p,q=2,C=1,i=7,p=0,x=0,y=0,w=50,h=10,c=400,r=1,X=0,Y=0,z=0\x1b\\" +
+		strings.Repeat("x\b", row_checkpoint_interval) + "yy\n" + strings.Repeat("b", 400) + "\n"
+	s := new_source(rand.New(rand.NewPCG(41, 42)), 64, text)
+	v := NewView(s, false)
+	v.max_lag = 0
+	v.SetCellSize(10, 20)
+	if err := v.SetSize(20, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.SetWrap(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []int{0, 300, 0, 300} {
+		if err := v.ScrollSideways(x - v.X()); err != nil {
+			t.Fatal(err)
+		}
+		f, err := v.Render()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(f.Images) != 1 || f.Images[0].y != 1 {
+			t.Fatalf("at column %d images shown: %#v", v.X(), f.Images)
+		}
+	}
+	if info := v.cache().lines[1]; info == nil || len(info.placements) != 1 {
+		t.Fatalf("the line is not known: %#v", info)
+	}
+}
+
+// When the input starts again, as a followed file is truncated, its images are
+// those of the new input, even when they have the ids of the old ones
+func TestImagesOfInputStartedAgain(t *testing.T) {
+	s := NewSource()
+	transmit := func(rgb byte) string {
+		return "\x1b_Ga=T,q=2,i=5,f=24,s=1,v=1;" + base64.StdEncoding.EncodeToString([]byte{rgb, rgb, rgb}) + "\x1b\\"
+	}
+	virtual := "\x1b_Ga=p,U=1,q=2,i=5,p=1,c=1,r=1\x1b\\"
+	s.Feed([]byte("a" + transmit(1) + virtual + "b\n"))
+	a := new_test_app(t, s, false)
+	term := new_sim_terminal(t, 10, 3)
+	a.term = term
+	a.columns = 10
+	a.view.SetCellSize(10, 20)
+	if err := a.view.SetSize(10, 3); err != nil {
+		t.Fatal(err)
+	}
+	a.input_changed.Store(true)
+	if err := a.draw(); err != nil {
+		t.Fatal(err)
+	}
+	if len(term.images) != 1 || term.image(5) != "f=24,s=1,v=1 [1 1 1]" || len(term.virtual) != 1 {
+		t.Fatalf("images: %v %q virtual: %v", term.images, term.image(5), term.virtual)
+	}
+	for k := range term.images {
+		if pid, _ := strconv.Atoi(k[1]); pid <= first_placement_id {
+			t.Fatalf("the placement id %d can be that of a virtual placement of the input", pid)
+		}
+	}
+	s.Clear()
+	s.Feed([]byte("c" + transmit(2) + virtual + "d\n"))
+	a.input_changed.Store(true)
+	if err := a.draw(); err != nil {
+		t.Fatal(err)
+	}
+	if len(term.images) != 1 || term.image(5) != "f=24,s=1,v=1 [2 2 2]" || len(term.virtual) != 2 {
+		t.Fatalf("images: %v %q virtual: %v", term.images, term.image(5), term.virtual)
 	}
 }

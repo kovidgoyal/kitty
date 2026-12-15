@@ -273,6 +273,11 @@ func (self *app) draw_later(wait time.Duration) error {
 // changes to it scroll the view to the end, if it was there when drawn.
 func (self *app) apply_input_changes() error {
 	if self.input_changed.Swap(false) {
+		if generation, _, _ := self.src.State(); generation != self.view.generation {
+			// the images of the input replaced, see images.go
+			self.images.reset(self.term)
+			self.virtual_sent = 0
+		}
 		if self.start_line > -1 {
 			if err := self.view.SourceChanged(false); err != nil {
 				return err
@@ -581,6 +586,9 @@ func (self *app) draw() (err error) {
 	if self.clear_pending {
 		self.term.clear_screen()
 		self.clear_pending = false
+		// clearing the screen can delete the images on it, and after a
+		// resize where the terminal has them is not known
+		self.images.forget_positions()
 	}
 	sm := &self.smooth
 	if sm.defined && sm.offset != 0 && self.rows_changed(frame.Rows) {

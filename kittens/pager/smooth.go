@@ -209,11 +209,12 @@ func (self *app) scroll_smoothly(horizontal bool, pixels float64) (err error) {
 		self.move_painted_rows(moved)
 		self.paint(frame.Rows)
 	}
-	self.paint_images(frame)
 	self.paint_status(frame)
 	if sm.offset == 0 && max(sm.pos, -sm.pos) > max_region_position {
 		self.define_region(horizontal)
 	}
+	// after the region is defined again, as that places the images again
+	self.paint_images(frame)
 	return nil
 }
 

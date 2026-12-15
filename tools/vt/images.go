@@ -40,10 +40,11 @@ type PlacedImage struct {
 	Cmd   GraphicsCommand
 }
 
-// No images, files are read as policy allows, see Screen.ImageFilePolicy
-func NewImages(policy *ImageFilePolicy) *Images {
+// No images. Only the data in the commands is read, never files or shared
+// memory objects, see Handle()
+func NewImages() *Images {
 	ans := &Images{
-		gm: new_graphics_manager(policy), ids: map[uint64]uint32{}, next_id: math.MaxUint32,
+		gm: new_graphics_manager(nil), ids: map[uint64]uint32{}, next_id: math.MaxUint32,
 		loads: map[uint64]image_load{}, keys: map[image_load]uint64{}}
 	ans.gm.on_put = func(img *graphics_image, ref *image_ref, g *GraphicsCommand) {
 		c := *g
@@ -64,6 +65,11 @@ func NewImages(policy *ImageFilePolicy) *Images {
 // Handle the command, as the terminal would. Returns the image the command
 // placed, if any, either by putting it or by transmitting it with a=T.
 func (self *Images) Handle(cmd *GraphicsCommand, payload []byte) (ans PlacedImage, placed bool) {
+	if cmd.Transmission_type != 0 && cmd.Transmission_type != 'd' {
+		// the output can be from anywhere, so it must not read, or delete,
+		// files and shared memory objects, see load_image_data_from_file()
+		return
+	}
 	// where the images are placed does not matter
 	var c Cursor
 	self.placed = PlacedImage{}

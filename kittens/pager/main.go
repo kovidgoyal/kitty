@@ -57,6 +57,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		return 1, err
 	}
 	src := NewSource()
+	// only kitty gives the pager images, see images.go
+	src.SetTerminalImages(opts.Role == "scrollback")
 	app := new_app(lp, conf, src, name, opts.Follow)
 	app.open_link_with = opts.OpenLinkWith
 	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)

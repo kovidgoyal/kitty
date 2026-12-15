@@ -5,11 +5,13 @@ import (
 	"encoding/base64"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
 func TestImages(t *testing.T) {
-	s := NewImages(nil)
+	s := NewImages()
 	var placed []PlacedImage
 	send := func(cmd string, payload []byte) {
 		t.Helper()
@@ -86,5 +88,25 @@ type images_test_handler struct {
 func (h *images_test_handler) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) {
 	if p, ok := h.images.Handle(cmd, payload); ok {
 		*h.placed = append(*h.placed, p)
+	}
+}
+
+// Files and shared memory objects are never read, nor deleted, as the output can be from anywhere
+func TestImagesDoNotReadFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tty-graphics-protocol-image")
+	if err := os.WriteFile(path, []byte{1, 2, 3, 4, 5, 6}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewImages()
+	for _, tt := range "fts" {
+		var placed []PlacedImage
+		h := &images_test_handler{images: s, placed: &placed}
+		NewParser(h).Parse([]byte(fmt.Sprintf("\x1b_Ga=T,i=5,f=24,s=2,v=1,t=%c;%s\x1b\\", tt, base64.StdEncoding.EncodeToString([]byte(path)))))
+		if len(placed) != 0 {
+			t.Fatalf("t=%c: placed %v", tt, placed)
+		}
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the file was deleted: %v", err)
 	}
 }

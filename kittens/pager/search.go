@@ -182,7 +182,7 @@ type line_scanner struct {
 }
 
 func new_line_scanner(src *Source, generation uint64) (*line_scanner, error) {
-	w, err := new_window(src, generation, checkpoint{safe: true}, layout{wrap: true, columns: search_columns}, search_history, nil)
+	w, err := new_window(src, generation, checkpoint{safe: true, clear_of_images: true}, layout{wrap: true, columns: search_columns}, search_history, nil)
 	if err != nil {
 		return nil, err
 	}

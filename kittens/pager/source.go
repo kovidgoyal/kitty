@@ -50,9 +50,10 @@ type checkpoint struct {
 	image_lines int
 	// The number of graphics commands before the checkpoint, see placed_image
 	graphics int
-	// For a checkpoint of a layout cache, whether no image placed before it
-	// can take up its row or the rows below, so that the window laid out from
-	// it knows of all the images in them, see View.checkpoint_for()
+	// Whether no image placed before the checkpoint can take up its row or
+	// the rows below, so that a window laid out from it knows of all the
+	// images in them, see View.checkpoint_for(). For a checkpoint at the
+	// start of a line, whether image_lines is zero.
 	clear_of_images bool
 	style           vt.CellStyle
 	// The active hyperlink, if url is not empty
@@ -93,6 +94,8 @@ type scan_handler struct {
 	virtual []vt.PlacedImage
 	// The ids of the images placed that the terminal has, see TerminalImages()
 	in_terminal map[uint32]bool
+	// see Source.SetTerminalImages()
+	terminal_images bool
 }
 
 // An image the graphics command placed, counting the commands from 1
@@ -111,7 +114,7 @@ func (h *scan_handler) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload []
 	h.graphics++
 	p, ok := h.store.Handle(cmd, payload)
 	if !ok {
-		if cmd.Action != 'p' || cmd.Id == 0 {
+		if cmd.Action != 'p' || cmd.Id == 0 || !h.terminal_images {
 			return
 		}
 		// an image the terminal has, as kitty gives the pager the images of the scrollback
@@ -210,20 +213,33 @@ type Source struct {
 	scanner                   *scan_handler
 	// Changes when the input starts again, see Clear()
 	generation uint64
+	// Whether the terminal has the images that the input places without
+	// transmitting them, see SetTerminalImages()
+	terminal_images bool
 }
 
 // An empty source
+// Whether the images that the input places without transmitting them are
+// those of the terminal, as when kitty gives them to the pager showing the
+// scrollback, rather than images the input does not have, before the input is read
+func (self *Source) SetTerminalImages(yes bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.terminal_images = yes
+	self.scanner.terminal_images = yes
+}
+
 func NewSource() *Source {
-	ans := &Source{checkpoint_interval: default_checkpoint_interval, checkpoint_lines: default_checkpoint_lines}
+	ans := &Source{checkpoint_interval: default_checkpoint_interval, checkpoint_lines: default_checkpoint_lines, terminal_images: true}
 	ans.reset()
 	return ans
 }
 
 func (self *Source) reset() {
 	self.chunks, self.size = nil, 0
-	self.checkpoints = []checkpoint{{safe: true}}
+	self.checkpoints = []checkpoint{{safe: true, clear_of_images: true}}
 	self.next_checkpoint, self.newlines_since_checkpoint = self.checkpoint_interval, 0
-	self.scanner = &scan_handler{reach: -1, store: vt.NewImages(nil), in_terminal: map[uint32]bool{}}
+	self.scanner = &scan_handler{reach: -1, store: vt.NewImages(), in_terminal: map[uint32]bool{}, terminal_images: self.terminal_images}
 	self.scanner.parser = vt.NewParser(self.scanner)
 	self.generation++
 }
@@ -279,9 +295,10 @@ func (self *Source) scan(data []byte, offset int64) {
 		h.parser.Parse(data[idx : idx+1])
 		data, offset = data[idx+1:], offset+int64(idx+1)
 		if is_break {
+			image_lines := h.image_lines()
 			self.checkpoints = append(self.checkpoints, checkpoint{
-				offset: offset, line: h.line_breaks, style: h.style, safe: h.reach < h.line_breaks, image_lines: h.image_lines(),
-				graphics: h.graphics, hyperlink_id: h.hyperlink_id, hyperlink_url: h.hyperlink_url})
+				offset: offset, line: h.line_breaks, style: h.style, safe: h.reach < h.line_breaks, image_lines: image_lines,
+				clear_of_images: image_lines == 0, graphics: h.graphics, hyperlink_id: h.hyperlink_id, hyperlink_url: h.hyperlink_url})
 			self.next_checkpoint, self.newlines_since_checkpoint = offset+self.checkpoint_interval, 0
 		}
 	}

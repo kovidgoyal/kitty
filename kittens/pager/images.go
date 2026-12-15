@@ -37,6 +37,11 @@ const min_cell_height = 8
 // high. The rows of taller images far below their start are not shown.
 const max_image_rows_reach = 10000/min_cell_height + 2
 
+// The placement ids the pager gives the images it places start after this,
+// as programs usually use small ones, which the virtual placements of the
+// input keep, see virtual_placement()
+const first_placement_id = 1 << 30
+
 // The most virtual placements sent to the terminal, see Source.VirtualPlacements()
 const max_virtual_placements = 4096
 
@@ -89,10 +94,20 @@ func display_size(g *vt.GraphicsCommand, cw, ch int) (w, h float64) {
 
 // The number of rows and columns the image takes up
 func (p *placement) extent(cw, ch int) (rows, cols int) {
-	w, h := display_size(&p.g, cw, ch)
-	rows = int(math.Ceil((float64(p.g.Cell_y_offset) + h) / float64(ch)))
-	cols = int(math.Ceil((float64(p.g.Cell_x_offset) + w) / float64(cw)))
+	g := p.cmd(cw, ch)
+	w, h := display_size(&g, cw, ch)
+	rows = int(math.Ceil((float64(g.Cell_y_offset) + h) / float64(ch)))
+	cols = int(math.Ceil((float64(g.Cell_x_offset) + w) / float64(cw)))
 	return max(1, rows), max(1, cols)
+}
+
+// The command that placed the image, with its offsets in the first cell
+// within the cell, as the terminal makes them, see handle_put_command()
+func (p *placement) cmd(cw, ch int) vt.GraphicsCommand {
+	g := p.g
+	g.Cell_x_offset = min(g.Cell_x_offset, uint32(max(1, cw)-1))
+	g.Cell_y_offset = min(g.Cell_y_offset, uint32(max(1, ch)-1))
+	return g
 }
 
 // An image shown in the view, placed at the cell x, y of the view by the escape code cmd
@@ -158,7 +173,7 @@ func (a *clip_axis) cut(px float64, at_start bool) {
 // The image placed at the cell x, y of a view of width columns and height
 // rows, clipped to the view, or false if none of it is in it
 func (p *placement) shown(x, y, columns, height, cw, ch int) (ans shown_image, ok bool) {
-	g := p.g
+	g := p.cmd(cw, ch)
 	rows, cols := p.extent(cw, ch)
 	if y >= height || x >= columns || y+rows <= 0 || x+cols <= 0 {
 		return
@@ -247,7 +262,7 @@ func (self *images_state) update(shown []shown_image, term terminal, src *Source
 		pid, ok := self.ids[s.n]
 		if !ok {
 			self.next_id++
-			pid = self.next_id
+			pid = first_placement_id + self.next_id
 			self.ids[s.n] = pid
 		}
 		term.draw(s.x, s.y, fmt.Sprintf("\x1b_Ga=p,q=2,C=1,i=%d,p=%d,%s\x1b\\", s.id, pid, s.cmd))
@@ -262,6 +277,14 @@ func (self *images_state) update(shown []shown_image, term terminal, src *Source
 	if del.Len() > 0 {
 		term.write(del.String())
 	}
+}
+
+// Delete the images placed in the terminal and forget those transmitted to
+// it, as the input they are of was replaced. Placement ids are not used again.
+func (self *images_state) reset(term terminal) {
+	self.update(nil, term, nil)
+	clear(self.ids)
+	clear(self.sent)
 }
 
 // The images on the terminal moved with the rows, by n rows up, or columns

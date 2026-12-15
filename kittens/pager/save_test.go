@@ -57,7 +57,8 @@ func TestSaveWithImages(t *testing.T) {
 	if err = a.save(filepath.Join(dir, "plain")); err != nil {
 		t.Fatal(err)
 	}
-	if saved, _ := os.ReadFile(filepath.Join(dir, "plain")); string(saved) != text || a.message != "Saved to "+filepath.Join(dir, "plain") {
+	if saved, _ := os.ReadFile(filepath.Join(dir, "plain")); string(saved) != text ||
+		a.message != "Saved to "+filepath.Join(dir, "plain")+", without the data of 2 image(s) that could not be read" {
 		t.Fatalf("saved %q with message %q", saved, a.message)
 	}
 	if err = kitty.GrantImageReadToken(bytes.Repeat([]byte{0xfe}, 32)); err != nil {
@@ -108,7 +109,7 @@ func TestSaveWithImages(t *testing.T) {
 		t.Fatalf("the input is not at the end of the file")
 	}
 	// the file, written to a terminal, shows the image
-	images := vt.NewImages(nil)
+	images := vt.NewImages()
 	var placed []vt.PlacedImage
 	vt.NewParser(&graphics_catcher_with_payload{f: func(c *vt.GraphicsCommand, payload []byte) {
 		if p, ok := images.Handle(c, payload); ok {
@@ -161,6 +162,10 @@ func TestSaveWithoutReply(t *testing.T) {
 	// replies to other images and a timer of an earlier read change nothing
 	if err := a.on_escape_code(loop.APC, []byte("Gi=8,s=2,v=2,f=24,m=0;AAAAAAAAAAAAAAAA")); err != nil {
 		t.Fatal(err)
+	}
+	// as do chunks of the data of an earlier read that timed out
+	if err := a.on_escape_code(loop.APC, []byte("Gi=7,m=0;AAAA")); err != nil || a.saving != ps || ps.data != nil {
+		t.Fatalf("the save stopped: %v", err)
 	}
 	if err := a.image_read_timed_out(ps, 6); err != nil || a.saving != ps {
 		t.Fatalf("the save stopped: %v", err)

@@ -64,6 +64,9 @@ func (self *app) save(path string) error {
 	s := &pending_save{path: utils.Expanduser(path)}
 	if self.image_read_token != nil {
 		s.queue = self.src.TerminalImages()
+	} else {
+		// the input places them, but their data cannot be read
+		s.failed = len(self.src.TerminalImages())
 	}
 	self.saving = s
 	return self.read_next_image()
@@ -137,9 +140,13 @@ func (self *app) on_graphics_reply(gc *graphics.GraphicsCommand) error {
 	msg := gc.ResponseMessage()
 	// errors are CODE:message, base64 encoded data has no colons
 	data, err := base64.StdEncoding.DecodeString(msg)
-	if err != nil || strings.Contains(msg, ":") || (s.data == nil && (gc.DataWidth() == 0 || gc.DataHeight() == 0)) {
+	if err != nil || strings.Contains(msg, ":") {
 		s.failed++
 		return self.read_next_image()
+	}
+	if s.data == nil && (gc.DataWidth() == 0 || gc.DataHeight() == 0) {
+		// not the first chunk, but one of a read of the image that timed out
+		return nil
 	}
 	if s.data == nil {
 		// the first chunk, which has the format and size of the image

@@ -229,8 +229,9 @@ func (self *View) rows_of_line(line int) (int, bool, error) {
 		// band when lines are not wrapped
 	default:
 		// the rows of a long line are counted from a checkpoint in it, if
-		// there is one, as the rows above it in the line are known
-		if cp, ok := c.before(line+1, 0); ok && self.wrap && cp.line == line {
+		// there is one, as the rows above it in the line are known, unless
+		// images placed before it reach it, as the window can be shown
+		if cp, ok := c.before(line+1, 0); ok && self.wrap && cp.line == line && cp.clear_of_images {
 			w, err = self.window_from(cp, line, cp.row+1)
 		} else {
 			w, err = self.window_for(line, 0)
