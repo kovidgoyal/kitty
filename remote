@@ -6,10 +6,12 @@
 # update: Build the macOS dmg and install it on the remote machine.
 #
 # copy: Copy any new commits from the same branch in the kitty source tree on
-# the remote machine onto the current branch of this tree. The copied commits
-# are signed and have any Co-authored-by trailers removed from their messages.
-# Since this rewrites the commits, commits on the remote that have already been
-# copied are detected by their patch ids and skipped.
+# the remote machine onto the current branch of this tree, preserving merges.
+# If there are conflicts, a shell is started to resolve them in. The copied
+# commits are signed, have any Co-authored-by trailers removed from their
+# messages and authors with kovid@whatever emails replaced by the local git
+# identity. Since this rewrites the commits, commits on the remote that have
+# already been copied are detected by their patch ids and skipped.
 
 import argparse
 import os
@@ -80,22 +82,59 @@ def clean_message(msg: str) -> str:
     return '\n'.join(lines).rstrip() + '\n'
 
 
+def rebase_in_progress() -> bool:
+    return any(os.path.exists(output(f'git rev-parse --git-path {x}')) for x in ('rebase-merge', 'rebase-apply'))
+
+
+def replay(before: str, remote_head: str) -> str:
+    # Replay the new commits onto before on a detached HEAD, preserving merges.
+    # Commits whose changes are already present in before are dropped. The
+    # branch itself is not touched, so aborting leaves it unchanged.
+    cmd = ['git', 'rebase', '--quiet', '--rebase-merges', '--no-autosquash', '--no-update-refs', '--no-gpg-sign',
+           '--onto', before, before, remote_head]
+    if subprocess.run(cmd).returncode != 0:
+        while rebase_in_progress():
+            print('\nThe copy stopped because of conflicts. Resolve them and run "git rebase --continue".'
+                  ' Exit the shell when the rebase is done. To give up, exit the shell with the rebase still in progress.',
+                  file=sys.stderr)
+            subprocess.run([os.environ.get('SHELL', '/bin/sh')])
+            if rebase_in_progress():
+                q = input('A rebase is still in progress. Open the shell again [Y] or abort the copy [n]? ')
+                if q.strip().lower() in ('n', 'no'):
+                    raise CopyFailed('Copy aborted')
+    if output('git rev-parse --abbrev-ref HEAD') != 'HEAD':
+        raise CopyFailed('HEAD is not detached after the rebase')
+    head = output('git rev-parse HEAD')
+    if output(f'git merge-base {before} {head}') != before:
+        raise CopyFailed('The rebased commits are not descendants of the original branch head')
+    return head
+
+
+def sign_and_clean(before: str, head: str) -> str:
+    # Re-create the commits in before..head, preserving their trees, authors
+    # and topology, with signatures and without Co-authored-by trailers.
+    # Authors with an email address of the form kovid@whatever, such as the
+    # kovid@machine.local that git uses on hosts with no configured email, are
+    # replaced by the local git identity.
+    mapping: dict[str, str] = {}
+    my_name, my_email = output('git config user.name'), output('git config user.email')
+    fmt = '%T%x00%an%x00%ae%x00%ad%x00%B'
+    for line in output(f'git rev-list --topo-order --reverse --parents {before}..{head}').splitlines():
+        commit, *parents = line.split()
+        tree, name, email, date, msg = subprocess.check_output(
+            ['git', 'log', '-1', '--date=raw', f'--format={fmt}', commit]).decode('utf-8').split('\0', 4)
+        cmd = ['git', 'commit-tree', '-S', tree]
+        for p in parents:
+            cmd += ['-p', mapping.get(p, p)]
+        if email.lower().startswith('kovid@'):
+            name, email = my_name, my_email
+        env = dict(os.environ, GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=date)
+        mapping[commit] = subprocess.check_output(cmd, input=clean_message(msg).encode('utf-8'), env=env).decode().strip()
+    return mapping[head]
+
+
 class CopyFailed(Exception):
     pass
-
-
-def copy_commit(commit: str) -> None:
-    fmt = '%an%x00%ae%x00%ad%x00%B'
-    name, email, date, msg = subprocess.check_output(
-        ['git', 'log', '-1', '--date=raw', f'--format={fmt}', commit]).decode('utf-8').split('\0', 3)
-    if subprocess.run(['git', 'cherry-pick', '--no-commit', commit]).returncode != 0:
-        raise CopyFailed(f'Failed to cherry-pick {commit}')
-    env = dict(os.environ, GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_AUTHOR_DATE=date)
-    if subprocess.run(
-        ['git', 'commit', '--quiet', '--no-verify', '--allow-empty', '-S', '--cleanup=verbatim', '-F', '-'],
-        input=clean_message(msg).encode('utf-8'), env=env,
-    ).returncode != 0:
-        raise CopyFailed(f'Failed to commit {commit}')
 
 
 def copy(args: argparse.Namespace) -> None:
@@ -104,29 +143,38 @@ def copy(args: argparse.Namespace) -> None:
         raise SystemExit('Not on a branch and no branch specified')
     if output('git status --porcelain --untracked-files=no'):
         raise SystemExit('Working tree has uncommitted changes, aborting')
+    if rebase_in_progress():
+        raise SystemExit('A rebase is already in progress, aborting')
     if output('git branch --show-current') != branch:
         run(f'git checkout {branch}')
 
     before = output('git rev-parse HEAD')
     run(f'git fetch ssh://{args.host}/{args.remote_path} {branch}')
     remote_head = output('git rev-parse FETCH_HEAD')
-    # Commits reachable from FETCH_HEAD but not HEAD whose changes are not
-    # already present in HEAD, oldest first
-    new_commits = [x[2:] for x in output(f'git cherry HEAD {remote_head}').splitlines() if x.startswith('+ ')]
-    if not new_commits:
+    # Non-merge commits reachable from FETCH_HEAD but not HEAD whose changes
+    # are not already present in HEAD
+    if not any(x.startswith('+ ') for x in output(f'git cherry HEAD {remote_head}').splitlines()):
         print('No new commits to copy')
         return
 
-    for commit in new_commits:
-        try:
-            copy_commit(commit)
-        except (CopyFailed, subprocess.CalledProcessError) as err:
-            subprocess.run(['git', 'cherry-pick', '--quit'])
-            subprocess.run(['git', 'reset', '--quiet', '--hard', before])
-            raise SystemExit(f'{err}, branch reset to its original state')
+    try:
+        head = replay(before, remote_head)
+        new_head = sign_and_clean(before, head) if head != before else before
+    except BaseException as err:
+        if rebase_in_progress():
+            subprocess.run(['git', 'rebase', '--abort'])
+        subprocess.run(['git', 'checkout', '--quiet', '--force', branch])
+        if isinstance(err, (CopyFailed, subprocess.CalledProcessError, KeyboardInterrupt, EOFError)):
+            raise SystemExit(f'{err or "Interrupted"}, branch left in its original state')
+        raise
+    if new_head == before:
+        run(f'git checkout --quiet {branch}')
+        print('No new commits to copy')
+        return
 
-    after = output('git rev-parse HEAD')
-    run(f'git log --oneline {before}..{after}')
+    run(f'git update-ref refs/heads/{branch} {new_head} {before}')
+    run(f'git checkout --quiet {branch}')
+    run(f'git log --oneline --graph {before}..{new_head}')
 # }}}
 
 
