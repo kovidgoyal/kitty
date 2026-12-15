@@ -88,6 +88,42 @@ func TestSearchFindsAllMatches(t *testing.T) {
 	}
 }
 
+func TestSearchForgetsLines(t *testing.T) {
+	// a search of many lines finds the matches in all of them, while the
+	// window it lays them out in keeps where only a few of them start
+	var lines []string
+	for i := range 3*forget_batch + 10 {
+		if i%1000 == 7 || i == forget_batch {
+			lines = append(lines, "a xyz b xyz")
+		} else {
+			lines = append(lines, "line")
+		}
+	}
+	src := new_source(rand.New(rand.NewPCG(5, 6)), 4096, strings.Join(lines, "\n"))
+	s, err := NewSearch(src, "xyz", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run_search(t, s)
+	if diff := cmp.Diff(expected_matches(lines, "xyz"), s.matches); diff != "" {
+		t.Fatalf("matches:\n%s", diff)
+	}
+	generation, _, _ := src.State()
+	sc, err := new_line_scanner(src, generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sc.w.parse_more() {
+		sc.collect(false, false, func(int, []byte) bool { return true })
+		if n := len(sc.w.h.line_starts); n > 2*forget_batch {
+			t.Fatalf("the window has where %d lines start", n)
+		}
+	}
+	if sc.w.h.dropped == 0 {
+		t.Fatal("no lines were forgotten")
+	}
+}
+
 func TestSearchLimit(t *testing.T) {
 	// a search stops at the most matches that are kept, and tells there are
 	// more only if there are

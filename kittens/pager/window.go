@@ -61,10 +61,13 @@ type window_handler struct {
 	parser *vt.Parser
 	// Where the text is drawn when lines are not wrapped, nil if they are
 	band *band
-	// The row each line starts in, the first line is that of the start of the window
+	// The row each line starts in, the first line is that of the start of
+	// the window, after the first dropped ones, see window.forget_lines_before()
 	line_starts []int
-	// When lines are not wrapped, the number of columns each line that ended takes up
+	// When lines are not wrapped, the number of columns each line that ended
+	// takes up, after the first dropped ones
 	line_widths []int
+	dropped     int
 	// The row of the window that the first row of the screen is when no rows
 	// have scrolled off it
 	row_offset int
@@ -145,7 +148,7 @@ func (h *window_handler) end_line() {
 	if b := h.band; b != nil {
 		h.line_widths = append(h.line_widths, b.width)
 		if h.on_line_end != nil {
-			h.on_line_end(len(h.line_starts)-1, b.width)
+			h.on_line_end(h.dropped+len(h.line_starts)-1, b.width)
 		}
 		b.width = 0
 		b.draw_control('\n')
@@ -536,7 +539,7 @@ func (self *window) retains(line, row int) bool {
 
 // Parse the input until the line starts or the input ends. Returns false if the line did not start.
 func (self *window) parse_to_line(line int) bool {
-	for line-self.start.line >= len(self.h.line_starts) {
+	for line-self.start.line-self.h.dropped >= len(self.h.line_starts) {
 		if !self.parse_more() {
 			return false
 		}
@@ -560,7 +563,9 @@ func (self *window) parse_to_end() {
 }
 
 // The number of the last line that started, which can have no rows yet
-func (self *window) last_line() int { return self.start.line + len(self.h.line_starts) - 1 }
+func (self *window) last_line() int {
+	return self.start.line + self.h.dropped + len(self.h.line_starts) - 1
+}
 
 // The first row the window has, the rows above it scrolled off the history,
 // or are not laid out, being above the start of the window
@@ -628,13 +633,37 @@ func has_multicell_cells(cells []vt.Cell) bool {
 	return false
 }
 
-// The row the line starts in, which must have started
-func (self *window) line_start(line int) int { return self.h.line_starts[line-self.start.line] }
+// The row the line starts in, which must have started, and not be one of the
+// lines forgotten by forget_lines_before()
+func (self *window) line_start(line int) int {
+	return self.h.line_starts[line-self.start.line-self.h.dropped]
+}
+
+// The least number of lines forget_lines_before() forgets at once, as the
+// ones that are kept are moved
+const forget_batch = 4096
+
+// Forget where the lines before line start, so that the memory of a window
+// that reads its lines in order, as a search does, does not grow with the
+// number of lines. The rows of these lines cannot be looked up after, so
+// windows that show rows must not use it.
+func (self *window) forget_lines_before(line int) {
+	h := self.h
+	n := min(line-self.start.line-h.dropped, len(h.line_starts)-1)
+	if n < forget_batch || n < len(h.line_starts)/2 {
+		return
+	}
+	h.line_starts = h.line_starts[:copy(h.line_starts, h.line_starts[n:])]
+	if len(h.line_widths) > 0 {
+		h.line_widths = h.line_widths[:copy(h.line_widths, h.line_widths[min(n, len(h.line_widths)):])]
+	}
+	h.dropped += n
+}
 
 // The number of columns the line takes up when lines are not wrapped, as far
 // as it was parsed. The line must have started.
 func (self *window) line_width(line int) int {
-	if i := line - self.start.line; i < len(self.h.line_widths) {
+	if i := line - self.start.line - self.h.dropped; i < len(self.h.line_widths) {
 		return self.h.line_widths[i]
 	}
 	return self.h.band.width
@@ -648,7 +677,7 @@ func (self *window) line_of_row(row int) (line, skip int) {
 		idx--
 	}
 	idx = max(0, idx)
-	return self.start.line + idx, row - self.h.line_starts[idx]
+	return self.start.line + self.h.dropped + idx, row - self.h.line_starts[idx]
 }
 
 // The rows first up to but not including limit, as text with the escape codes

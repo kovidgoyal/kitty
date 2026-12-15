@@ -236,6 +236,7 @@ func (self *line_scanner) collect(ended, check_multiline bool, found func(line i
 		keep_going := found(self.line, self.text.text)
 		self.text.reset()
 		self.line++
+		w.forget_lines_before(self.line)
 		if !keep_going {
 			return
 		}
