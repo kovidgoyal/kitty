@@ -26,6 +26,21 @@ func BenchmarkScreenASCIIText(b *testing.B) {
 	benchmark_screen_parse(b, strings.Repeat("The quick brown fox jumps over the lazy dog. 0123456789\r\n", 2000), 120, 50)
 }
 
+// Lines that leave the history go to the pager history, as in kitty with scrollback_pager_history_size set
+func BenchmarkScreenASCIITextWithPagerHistory(b *testing.B) {
+	s, err := NewScreen(120, 50, 1000)
+	if err != nil {
+		b.Fatal(err)
+	}
+	s.SetScrollbackPagerHistorySize(1024 * 1024)
+	p := NewParser(s)
+	raw := []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. 0123456789\r\n", 2000))
+	b.SetBytes(int64(len(raw)))
+	for b.Loop() {
+		p.Parse(raw)
+	}
+}
+
 func BenchmarkScreenUnicodeText(b *testing.B) {
 	benchmark_screen_parse(b, strings.Repeat("Ünïcödé tëxt 日本語のテキスト and some emoji 😀 mixed in\r\n", 2000), 120, 50)
 }
@@ -86,4 +101,49 @@ func BenchmarkScreenCSI(b *testing.B) {
 	}
 	data.WriteString("\x1b[m")
 	benchmark_screen_parse(b, data.String(), 80, 25)
+}
+
+// Resizing a screen with a full history of 100,000 lines, changing the
+// number of lines, then the number of columns, which rewraps the history
+func BenchmarkScreenResize(b *testing.B) {
+	s, err := NewScreen(120, 50, 100000)
+	if err != nil {
+		b.Fatal(err)
+	}
+	NewParser(s).Parse([]byte(strings.Repeat("The quick brown fox jumps over the lazy dog. 0123456789\r\n", 100050)))
+	for _, c := range []struct {
+		name  string
+		sizes [2][2]uint
+	}{{"lines", [2][2]uint{{51, 120}, {50, 120}}}, {"columns", [2][2]uint{{50, 80}, {50, 120}}}} {
+		b.Run(c.name, func(b *testing.B) {
+			i := 0
+			for b.Loop() {
+				sz := c.sizes[i%2]
+				i++
+				if err := s.Resize(sz[0], sz[1]); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// Collecting the garbage of the text cache and of the style table of a screen
+// with a full history of 100,000 lines, most of them shorter than the screen
+func BenchmarkScreenGarbageCollect(b *testing.B) {
+	s, err := NewScreen(120, 50, 100000)
+	if err != nil {
+		b.Fatal(err)
+	}
+	NewParser(s).Parse([]byte(strings.Repeat("The \x1b[31mquick\x1b[m brown fox jumps over the lazy dog. é\r\n", 100050)))
+	b.Run("text", func(b *testing.B) {
+		for b.Loop() {
+			s.GarbageCollectTextCache()
+		}
+	})
+	b.Run("styles", func(b *testing.B) {
+		for b.Loop() {
+			s.GarbageCollectStyleTable()
+		}
+	})
 }

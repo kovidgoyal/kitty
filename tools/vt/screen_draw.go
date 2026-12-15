@@ -141,17 +141,21 @@ func (self *Screen) draw_ascii_run(s *draw_state, text []rune) int {
 		s.seg.Grapheme_break() > uint8(wcswidth.GBP_None) {
 		return 0
 	}
-	cells := self.cursor_line_cells_untracked()[:self.columns]
-	x := self.Cursor.X
+	// cells and text of the same length, so that the loop has no bounds checks
+	cells := self.cursor_line_cells_untracked()[self.Cursor.X:self.columns]
+	text = text[:min(len(text), len(cells))]
+	cells = cells[:len(text)]
+	c := s.template
 	n := 0
-	for n < len(text) && x < self.columns && is_printable_ascii(text[n]) && cells[x].W2.Is_multicell() == 0 {
-		c := &cells[x]
-		*c = s.template
+	for ; n < len(text); n++ {
+		if !is_printable_ascii(text[n]) || cells[n].W2.Is_multicell() != 0 {
+			break
+		}
 		c.SetChar(text[n])
-		x++
-		n++
+		cells[n] = c
 	}
 	if n > 0 {
+		x := self.Cursor.X + uint(n)
 		self.linebuf.note_written(self.Cursor.Y, x)
 		s.seg.Reset()
 		s.seg.Set_grapheme_break(uint8(wcswidth.GBP_None))

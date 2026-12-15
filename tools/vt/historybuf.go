@@ -47,6 +47,9 @@ type HistoryBuf struct {
 	pagerhist *pager_history
 	// The hyperlinks of the lines, which are written to the pager history. Set by the Screen.
 	Hyperlinks *HyperlinkPool
+	// neighbour_row_of_oldest_line() as a func value, which is allocated each
+	// time one is made
+	neighbour_row func(dy int) ([]Cell, bool)
 }
 
 // Create a history buffer for at most ynum lines of xnum cells. The text cache,
@@ -59,7 +62,9 @@ func NewHistoryBuf(xnum, ynum uint, tc *TextCache) (*HistoryBuf, error) {
 	if tc == nil {
 		tc = NewTextCache()
 	}
-	return &HistoryBuf{xnum: xnum, ynum: ynum, text_cache: tc}, nil
+	ans := &HistoryBuf{xnum: xnum, ynum: ynum, text_cache: tc}
+	ans.neighbour_row = ans.neighbour_row_of_oldest_line
+	return ans, nil
 }
 
 func (self *HistoryBuf) Xnum() uint        { return self.xnum }
@@ -73,9 +78,11 @@ func (self *HistoryBuf) TextCache() *TextCache { return self.text_cache }
 func (self *HistoryBuf) segment_for(pos uint) (*history_segment, uint) {
 	seg_num := pos / history_segment_size
 	for seg_num >= uint(len(self.segments)) {
+		// the last segment has only the lines that are left, so that a small
+		// history, of which there can be many, takes up only what it needs
+		n := min(history_segment_size, self.ynum-uint(len(self.segments))*history_segment_size)
 		self.segments = append(self.segments, history_segment{
-			cells: make([]Cell, self.xnum*history_segment_size), attrs: make([]LineAttrs, history_segment_size),
-			used: make([]uint32, history_segment_size),
+			cells: make([]Cell, self.xnum*n), attrs: make([]LineAttrs, n), used: make([]uint32, n),
 		})
 	}
 	return &self.segments[seg_num], pos % history_segment_size
@@ -93,6 +100,13 @@ func (self *HistoryBuf) cells_at(pos uint) []Cell {
 func (self *HistoryBuf) cells_at_untracked(pos uint) []Cell {
 	s, i := self.segment_for(pos)
 	return s.cells[i*self.xnum : (i+1)*self.xnum]
+}
+
+// The cells of the line at buffer position pos that can be non-blank, the
+// others are blank. The caller can modify them as for cells_at_untracked().
+func (self *HistoryBuf) used_cells_at_untracked(pos uint) []Cell {
+	s, i := self.segment_for(pos)
+	return s.cells[i*self.xnum : i*self.xnum+uint(s.used[i])]
 }
 
 // The cells of the line at buffer position pos, which the caller must not modify
@@ -191,7 +205,7 @@ func (self *HistoryBuf) push(line Line) {
 	self.num_pushed++
 	if self.count == self.ynum {
 		if self.pagerhist != nil {
-			self.pagerhist.push(self.line_at_readonly(self.start_of_data), self.Hyperlinks, self.neighbour_row_of_oldest_line)
+			self.pagerhist.push(self.line_at_readonly(self.start_of_data), self.Hyperlinks, self.neighbour_row)
 		}
 		self.start_of_data = (self.start_of_data + 1) % self.ynum
 	} else {

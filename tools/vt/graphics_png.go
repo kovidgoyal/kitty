@@ -232,7 +232,23 @@ func decode_png(data []byte) (pixels []byte, width, height uint32, code, msg str
 			img = converted
 		}
 	}
-	return png_image_to_rgba(img, gamma, gamma16), uint32(img.Bounds().Dx()), uint32(img.Bounds().Dy()), "", ""
+	width, height = uint32(img.Bounds().Dx()), uint32(img.Bounds().Dy())
+	if nrgba, ok := img.(*image.NRGBA); ok && nrgba.Rect.Min == (image.Point{}) && nrgba.Stride == 4*int(width) && len(nrgba.Pix) == 4*int(width*height) {
+		// the pixels were decoded for this call, and are in the format
+		// needed, so use them rather than a copy
+		apply_gamma_to_rgba(nrgba.Pix, gamma)
+		return nrgba.Pix, width, height, "", ""
+	}
+	return png_image_to_rgba(img, gamma, gamma16), width, height, "", ""
+}
+
+// Map the color channels of the RGBA pixels with gamma, if it is not nil
+func apply_gamma_to_rgba(pixels []byte, gamma *[256]uint8) {
+	if gamma != nil {
+		for i := 0; i+3 < len(pixels); i += 4 {
+			pixels[i], pixels[i+1], pixels[i+2] = gamma[pixels[i]], gamma[pixels[i+1]], gamma[pixels[i+2]]
+		}
+	}
 }
 
 // Map the color channels of c with gamma, if it is not nil
@@ -253,11 +269,7 @@ func png_image_to_rgba(img image.Image, gamma *[256]uint8, gamma16 *png_gamma_16
 		for y := range h {
 			copy(ans[4*w*y:4*w*(y+1)], img.Pix[y*img.Stride:])
 		}
-		if gamma != nil {
-			for i := 0; i < len(ans); i += 4 {
-				ans[i], ans[i+1], ans[i+2] = gamma[ans[i]], gamma[ans[i+1]], gamma[ans[i+2]]
-			}
-		}
+		apply_gamma_to_rgba(ans, gamma)
 	case *image.NRGBA64:
 		for y := range h {
 			row := img.Pix[y*img.Stride:]
