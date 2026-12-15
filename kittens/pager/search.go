@@ -3,6 +3,7 @@
 package pager
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"slices"
@@ -247,6 +248,9 @@ func (self *line_scanner) collect(ended, check_multiline bool, found func(line i
 // all of it was searched, or the search is cancelled. changed is called when
 // there are new matches or the search is done.
 func (self *Search) run(input_done func() bool, changed func()) {
+	if plain_search && input_done() && self.run_plain(changed) {
+		return
+	}
 	var sc *line_scanner
 	// the matches found since they were last added to self.matches, and
 	// the number of those, which only this goroutine changes
@@ -330,6 +334,84 @@ func (self *Search) run(input_done func() bool, changed func()) {
 			<-self.wakeup
 		}
 	}
+}
+
+// Whether input that is only printable ASCII chars and newlines is searched
+// without laying it out, which tests turn off to compare the results
+var plain_search = true
+
+// Search all of the input, if it has ended and has only printable ASCII chars
+// and newlines, so that the text of each line is its bytes, without laying
+// it out, which takes most of the time of a search. Returns false if the
+// input is not such, or changed, for run() to search it as other input.
+func (self *Search) run_plain(changed func()) bool {
+	generation, size, num_lines := self.src.State()
+	if !self.src.IsPlain(generation) {
+		return false
+	}
+	self.lock.Lock()
+	self.generation, self.matches, self.truncated, self.done, self.searched = generation, nil, false, false, 0
+	self.lock.Unlock()
+	var found []Match
+	var partial []byte // the start of a line, which continues in the next chunk
+	line, kept, truncated := 0, 0, false
+	search := func(text []byte) {
+		most := -1
+		if !self.Regex {
+			// see run()
+			most = self.limit + 1 - kept - len(found)
+		}
+		found = find_in_line(self.re, line, text, found, most)
+		line++
+	}
+	publish := func(at_end bool) {
+		if room := self.limit - kept; len(found) > room {
+			found, truncated, at_end = found[:room], true, true
+		}
+		self.lock.Lock()
+		self.matches = append(self.matches, found...)
+		kept = len(self.matches)
+		self.truncated, self.searched, self.done = truncated, min(line, num_lines), at_end
+		self.lock.Unlock()
+		if len(found) > 0 || at_end {
+			changed()
+		}
+		found = found[:0]
+	}
+	for offset := int64(0); offset < size; {
+		if self.cancelled.Load() {
+			return true
+		}
+		data := self.src.DataAt(generation, offset, chunk_size)
+		if data == nil {
+			return false
+		}
+		offset += int64(len(data))
+		for len(data) > 0 && kept+len(found) <= self.limit {
+			idx := bytes.IndexByte(data, '\n')
+			if idx < 0 {
+				partial = append(partial, data...)
+				break
+			}
+			if len(partial) > 0 {
+				partial = append(partial, data[:idx]...)
+				search(partial)
+				partial = partial[:0]
+			} else {
+				search(data[:idx])
+			}
+			data = data[idx+1:]
+		}
+		if publish(false); truncated {
+			return true
+		}
+	}
+	if len(partial) > 0 {
+		// the last line, which has no newline after it
+		search(partial)
+	}
+	publish(true)
+	return true
 }
 
 // The first match after the match, or before it if not forward, wrapping

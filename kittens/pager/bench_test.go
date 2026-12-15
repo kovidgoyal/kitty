@@ -27,6 +27,8 @@ func BenchmarkSearch(b *testing.B) {
 		src         *Source
 	}{
 		{"miss", "ABSENT", log},
+		// lines that are not plain text, which are laid out to be searched
+		{"miss_formatted", "ABSENT", bench_source("\x1b[31mLOGLINE\x1b[m "+string(bytes.Repeat([]byte("a"), 46))+"\n", 10<<20)},
 		{"miss_smart_case", "absent", log},
 		{"short_lines", "ABSENT", bench_source("\n", 1<<20)},
 		{"dense", "a", bench_source("a", 1<<20)},

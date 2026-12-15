@@ -124,6 +124,67 @@ func TestSearchForgetsLines(t *testing.T) {
 	}
 }
 
+func TestSearchPlainText(t *testing.T) {
+	// input that is only printable ASCII and newlines is searched without
+	// being laid out, with the same results
+	r := rand.New(rand.NewPCG(9, 10))
+	search := func(src *Source, query string, regex bool, limit int, plain bool) *Search {
+		t.Helper()
+		plain_search = plain
+		defer func() { plain_search = true }()
+		s, err := NewSearch(src, query, regex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.limit = limit
+		run_search(t, s)
+		return s
+	}
+	for i := range 60 {
+		var b strings.Builder
+		for range r.IntN(40) {
+			// empty lines, trailing spaces and lines longer than the
+			// columns lines are laid out at for searching
+			n := []int{0, 3, 30, 300, 3000}[r.IntN(5)]
+			for range r.IntN(n + 1) {
+				b.WriteByte("ab xyAB  "[r.IntN(9)])
+			}
+			if r.IntN(5) == 0 {
+				b.WriteString("x  ")
+			}
+			b.WriteByte('\n')
+		}
+		if i%2 == 0 {
+			b.WriteString("the last line xy ")
+		}
+		data := b.String()
+		src := new_source(r, 4096, data)
+		if !src.IsPlain(src.generation) {
+			t.Fatalf("%q is not plain", data)
+		}
+		for _, q := range []struct {
+			query string
+			regex bool
+		}{{"xy", false}, {"XY", false}, {"a b", false}, {"x  $", true}, {"^", true}, {"b*", true}} {
+			for _, limit := range []int{max_matches, 1 + r.IntN(20)} {
+				a, b := search(src, q.query, q.regex, limit, true), search(src, q.query, q.regex, limit, false)
+				if diff := cmp.Diff(b.matches, a.matches); diff != "" {
+					t.Fatalf("%q in %q with a limit of %d:\n%s", q.query, data, limit, diff)
+				}
+				if a.truncated != b.truncated || !a.truncated && a.searched != b.searched {
+					t.Fatalf("%q in %q with a limit of %d: truncated %v, %v, searched %d, %d", q.query, data, limit, a.truncated, b.truncated, a.searched, b.searched)
+				}
+			}
+		}
+	}
+	// other input is not plain
+	for _, data := range []string{"a\tb", "a\rb", "\x1b[m", "é", "a\x7f"} {
+		if src := new_source(r, 4096, data); src.IsPlain(src.generation) {
+			t.Fatalf("%q is plain", data)
+		}
+	}
+}
+
 func TestSearchLimit(t *testing.T) {
 	// a search stops at the most matches that are kept, and tells there are
 	// more only if there are
