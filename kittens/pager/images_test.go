@@ -222,3 +222,49 @@ func TestImagesTransmittedInInput(t *testing.T) {
 		}
 	}
 }
+
+// The rows of a long line, which the layout cache has checkpoints in, are laid
+// out from those checkpoints, unless an image placed before one reaches it
+func TestImagesAboveWithLayoutCache(t *testing.T) {
+	const x_per_row = 20
+	image := func(rows int) string {
+		return fmt.Sprintf("\x1b_Ga=p,q=2,C=1,i=7,p=0,x=0,y=0,w=50,h=600,c=0,r=%d,X=0,Y=0,z=0\x1b\\", rows)
+	}
+	// an image at the start of the long line, and one in it, before its first
+	// checkpoint, that reaches the rows of its second one
+	first := row_checkpoint_interval - 200
+	text := "a\n" + image(30) + strings.Repeat("x", first) + image(1000) + strings.Repeat("x", 4*row_checkpoint_interval) + "\nb\n"
+	s := NewSource()
+	s.Feed([]byte(text))
+	v := NewView(s, false)
+	v.max_lag = 0
+	v.SetCellSize(10, 20)
+	if err := v.SetSize(x_per_row, 10); err != nil {
+		t.Fatal(err)
+	}
+	// lays out all of the long line, as the images in it can reach the line after it
+	if err := v.ScrollToLine(2); err != nil {
+		t.Fatal(err)
+	}
+	cps := v.cache().checkpoints
+	if len(cps) < 3 {
+		t.Fatalf("checkpoints: %d", len(cps))
+	}
+	image_row := first / x_per_row
+	for _, c := range cps {
+		if want := c.row >= image_row+1000; c.clear_of_images != want {
+			t.Fatalf("checkpoint at row %d is clear of images: %v", c.row, c.clear_of_images)
+		}
+	}
+	// the rows after a checkpoint clear of the images
+	far := 4 * row_checkpoint_interval / x_per_row
+	for _, row := range []int{10, image_row + 900, image_row + 1100, far} {
+		cp := v.checkpoint_for(1, row)
+		switch {
+		case row < 30 && cp.graphics > 0, row < image_row+1000 && cp.graphics > 1, !cp.clear_of_images && cp.graphics > 0:
+			t.Fatalf("row %d is laid out from after an image that reaches it: %#v", row, cp)
+		case row == far && (cp.line != 1 || cp.row < image_row+1000):
+			t.Fatalf("row %d is not laid out from the layout cache: %#v", row, cp)
+		}
+	}
+}

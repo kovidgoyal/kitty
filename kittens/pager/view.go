@@ -167,8 +167,10 @@ func (self *View) checkpoint_for(line, row int) checkpoint {
 		// until then it shows an empty window
 		cp = checkpoint{}
 	}
-	if self.wrap && !images_above {
-		if c, ok := self.cache().before(line, row); ok && c.offset > cp.offset {
+	if self.wrap {
+		// a checkpoint that no image placed before it reaches, in the line
+		// or above, as a window laid out from it would not know of the image
+		if c, ok := self.cache().before(line, row); ok && c.offset > cp.offset && c.clear_of_images {
 			cp = c
 		}
 	}

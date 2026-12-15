@@ -50,7 +50,11 @@ type checkpoint struct {
 	image_lines int
 	// The number of graphics commands before the checkpoint, see placed_image
 	graphics int
-	style    vt.CellStyle
+	// For a checkpoint of a layout cache, whether no image placed before it
+	// can take up its row or the rows below, so that the window laid out from
+	// it knows of all the images in them, see View.checkpoint_for()
+	clear_of_images bool
+	style           vt.CellStyle
 	// The active hyperlink, if url is not empty
 	hyperlink_id, hyperlink_url string
 }

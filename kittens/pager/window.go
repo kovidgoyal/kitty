@@ -77,6 +77,8 @@ type window_handler struct {
 	// by row, and the most rows that one of them can take up, see max_image_rows()
 	placements     []placement
 	max_image_rows int
+	// The row after the last one that the images placed can take up, see max_image_rows()
+	images_end int
 	// The number of graphics commands parsed, from the start of the input,
 	// to look up the image a command placed, which the source knows, as it
 	// depends on the commands before it, see scan_handler
@@ -103,6 +105,7 @@ func (h *window_handler) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload 
 	h.placements = append(h.placements, placement{
 		n: h.graphics, row: row, col: col, image: p.Image, g: p.Cmd})
 	h.max_image_rows = max(h.max_image_rows, max_image_rows(&p.Cmd))
+	h.images_end = max(h.images_end, row+max_image_rows(&p.Cmd))
 }
 
 func (h *window_handler) draw(text []rune) {
@@ -466,7 +469,7 @@ func (self *window) try_checkpoint() {
 		}
 	}
 	self.cache.add(checkpoint{offset: self.offset, line: line, row: row, x: s.Cursor.X, style: s.Cursor.Style, graphics: self.h.graphics,
-		hyperlink_id: self.h.hyperlink_id, hyperlink_url: self.h.hyperlink_url})
+		clear_of_images: self.h.images_end <= self.h.cursor_row(), hyperlink_id: self.h.hyperlink_id, hyperlink_url: self.h.hyperlink_url})
 }
 
 // Whether the rows of the line from the row on are laid out as they would be
