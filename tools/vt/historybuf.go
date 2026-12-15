@@ -74,7 +74,8 @@ func (self *HistoryBuf) NumPushed() uint64 { return self.num_pushed }
 
 func (self *HistoryBuf) TextCache() *TextCache { return self.text_cache }
 
-// The segment holding the line at buffer position pos and the index of the line in it
+// The segment holding the line at buffer position pos and the index of the line in it. pos must be less than ynum, as
+// the segments only have room for ynum lines.
 func (self *HistoryBuf) segment_for(pos uint) (*history_segment, uint) {
 	seg_num := pos / history_segment_size
 	for seg_num >= uint(len(self.segments)) {
@@ -369,7 +370,8 @@ func (self *HistoryBuf) neighbour_row_of_oldest_line(dy int) ([]Cell, bool) {
 
 // The cells of the line with line number lnum, counting from the newest. The row above the oldest line is the last
 // line written to the pager history, if there is one. Otherwise there is no such line and nil is returned. The cells
-// must not be modified.
+// must not be modified. The cells of the pager history line are overwritten by the next line pushed to it, so they
+// are valid only until then.
 func (self *HistoryBuf) row_cells(lnum uint) []Cell {
 	if lnum < self.count {
 		return self.cells_at_readonly(self.index_of(lnum))

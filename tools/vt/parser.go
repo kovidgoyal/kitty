@@ -487,14 +487,8 @@ func (self *Parser) consume_csi(data []byte) []byte {
 			return self.finish_csi(data[i:])
 		case csi_body:
 			switch {
-			case '0' <= ch && ch <= '9':
-				c.add_digit(ch)
-				for i < len(data) && '0' <= data[i] && data[i] <= '9' {
-					c.add_digit(data[i])
-					i++
-				}
-			case ch == ';':
-				// codes with more than one parameter, the rest of which are consumed in one go
+			case '0' <= ch && ch <= '9', ch == ';':
+				// the digits and semicolons that follow are consumed in one go
 				var ok bool
 				if i, ok = self.consume_csi_params(data, i-1); !ok {
 					return self.finish_csi(data[i:])

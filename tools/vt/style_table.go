@@ -86,6 +86,12 @@ func recent_slot(s *CellStyle) uint32 {
 	return h >> (32 - recent_cache_bits)
 }
 
+// Whether the set must grow before another style is inserted, to keep it at
+// most half full, so that probing always finds an empty slot
+func (self *CellStyleTable) set_must_grow() bool {
+	return 2*(self.set_count+1) > uint32(len(self.set))
+}
+
 // The index of the style, if it is in the set. If not, empty is the slot of
 // the set it would be inserted in, if the set is not empty and does not have
 // to grow first, see set_insert(), -1 otherwise.
@@ -97,7 +103,7 @@ func (self *CellStyleTable) set_lookup(style *CellStyle) (idx uint32, found bool
 	for i := hash_style(style) & mask; ; i = (i + 1) & mask {
 		idx := self.set[i]
 		if idx == 0 {
-			if 2*(self.set_count+1) > uint32(len(self.set)) {
+			if self.set_must_grow() {
 				return 0, false, -1
 			}
 			return 0, false, int(i)
@@ -109,7 +115,7 @@ func (self *CellStyleTable) set_lookup(style *CellStyle) (idx uint32, found bool
 }
 
 func (self *CellStyleTable) set_insert(idx uint32) {
-	if 2*(self.set_count+1) > uint32(len(self.set)) {
+	if self.set_must_grow() {
 		old := self.set
 		self.set = make([]uint32, max(2*len(old), 64))
 		self.set_count = 0
