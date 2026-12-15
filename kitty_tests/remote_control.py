@@ -134,8 +134,13 @@ class TestRemoteControl(BaseTest):
         def launch(**payload: Any) -> tuple[Mock, Any, Any]:
             responder = Mock()
             w = SimpleNamespace(
-                id=1, actions_on_close=[], on_held_program_exit=None, child_exit_status=0, program_status=ProgramStatus(),
-                as_text=lambda as_ansi, add_history: f'output {as_ansi=} {add_history=}')
+                id=1,
+                actions_on_close=[],
+                on_held_program_exit=None,
+                child_exit_status=0,
+                program_status=ProgramStatus(),
+                as_text=lambda as_ansi, add_history: f'output {as_ansi=} {add_history=}',
+            )
             launched: dict[str, Any] = {}
 
             def do_launch(boss: Any, opts: Any, args: Any, child_death_callback: Any = None, **kw: Any) -> Any:
@@ -146,8 +151,11 @@ class TestRemoteControl(BaseTest):
                     w.actions_on_close.append(report_held_program_exit_on_close)
                 return w
 
-            with patch('kitty.rc.launch.do_launch', do_launch), patch.object(command, 'create_async_responder', return_value=responder), \
-                    patch.object(command, 'tabs_for_match_payload', return_value=[]):
+            with (
+                patch('kitty.rc.launch.do_launch', do_launch),
+                patch.object(command, 'create_async_responder', return_value=responder),
+                patch.object(command, 'tabs_for_match_payload', return_value=[]),
+            ):
                 command.response_from_kitty(Mock(spec=KittyBoss), None, PayloadGetter(command, payload))
             return responder, w, launched['cb']
 
