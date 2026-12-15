@@ -712,7 +712,9 @@ class Child:
         from .program_status import PROCESS_EXIT_TOKEN_FD_ENV_VAR
 
         # Any value of this in the environment is stale, copied from another process
-        env_items = [f'{k}={v}' for k, v in self.final_env.items() if k != PROCESS_EXIT_TOKEN_FD_ENV_VAR]
+        self.final_env.pop(PROCESS_EXIT_TOKEN_FD_ENV_VAR, None)
+        env_items = [f'{k}={v}' for k, v in self.final_env.items()]
+        env_with_pid: str | None = None
         if hold:
             hold_argv = cmdline_for_hold()
             argv = hold_argv + argv
@@ -724,11 +726,12 @@ class Child:
                 # the token before anything else runs. It is not given to a
                 # launch wrapper that holds the window, as it may not pass it
                 # to the run-shell it runs, but to the command. The identity of
-                # the pipe is included, so that run-shell does not use some
-                # other file that has the same number when the variable is stale.
+                # the pipe and the pid of the child, which run-shell is exec()ed
+                # as, are included, so that run-shell does not use some other
+                # file that has the same number when the variable is stale.
                 st = os.fstat(self.process_exit_token_fd)
                 pass_fds += (self.process_exit_token_fd,)
-                env_items.append(f'{PROCESS_EXIT_TOKEN_FD_ENV_VAR}={self.process_exit_token_fd}:{st.st_dev}:{st.st_ino}')
+                env_with_pid = f'{PROCESS_EXIT_TOKEN_FD_ENV_VAR}={self.process_exit_token_fd}:{st.st_dev}:{st.st_ino}:'
         self.kitty_wrappers = tuple(kitty_wrappers)
         env = tuple(env_items)
         pid = fast_data_types.spawn(
@@ -746,6 +749,7 @@ class Child:
             kitten_exe(),
             opts.forward_stdio,
             pass_fds,
+            env_with_pid,
         )
         os.close(slave)
         self.pid = pid

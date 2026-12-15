@@ -21,8 +21,9 @@ var _ = fmt.Print
 // the program status (OSC 7501) records that do not outlive the program
 const PROGRAM_STATUS_PROCESS_EXITED = "\x1b]7501;process-exited\x1b\\"
 
-// Set by kitty for launch --hold --wait-for-child-to-exit to fd:dev:inode of
-// the read end of a pipe with a token in it. kitty only accepts the exit
+// Set by kitty for launch --hold --wait-for-child-to-exit to fd:dev:inode:pid
+// of the read end of a pipe with a token in it and of this process, so that a
+// stale value, copied from the environment of another process, is not used. kitty only accepts the exit
 // status of the program if it comes with this token, so that it cannot come
 // from the program or its output. The token is not in the environment as the
 // program could read it from /proc/<pid of this process>/environ. Programs that
@@ -64,12 +65,17 @@ func TakeProcessExitToken() string {
 	return token
 }
 
-// Returns "" and no error if the pipe is not there, as the variable is stale
+// Returns "" and no error if the variable is not for this process or the pipe
+// is not there, as the variable is stale
 func read_process_exit_token(val string) (string, error) {
 	invalid := fmt.Errorf("invalid value for %s: %#v", PROCESS_EXIT_TOKEN_FD_ENV_VAR, val)
 	parts := strings.Split(val, ":")
-	if len(parts) != 3 {
+	if len(parts) != 4 {
 		return "", invalid
+	}
+	if parts[3] != strconv.Itoa(os.Getpid()) {
+		// for some other process, so do not touch the file descriptor
+		return "", nil
 	}
 	fd, err := strconv.Atoi(parts[0])
 	if err != nil || fd < 3 {

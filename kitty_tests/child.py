@@ -298,9 +298,10 @@ class LaunchWrapperTest(BaseTest):
         load_prefix_func.clear_override()
         super().tearDown()
 
-    def _fork(self, argv=('/bin/prog', 'arg'), launch_request=None, hold=False, user_func=None, cwd='/', env=None):
+    def _fork(self, argv=('/bin/prog', 'arg'), launch_request=None, hold=False, user_func=None, cwd='/', env=None, **kw):
         # Fork a Child with spawning faked, returning the Child and the
-        # exe and argv that would have been spawned
+        # exe and argv that would have been spawned, the other arguments to
+        # spawn() are in self.spawn_args
         from kitty import child as child_module
         from kitty.launch_wrapper import load_prefix_func
 
@@ -309,10 +310,11 @@ class LaunchWrapperTest(BaseTest):
 
         def spawn(exe, cwd, argv, *a):
             spawned['exe'], spawned['argv'] = exe, argv
+            self.spawn_args = a
             return 1234567
 
         boss = SimpleNamespace(encryption_public_key='key', listening_on='', window_id_map={})
-        c = Child(list(argv), cwd, env={'KITTY_WINDOW_ID': '7', **(env or {})}, hold=hold, launch_request=launch_request)
+        c = Child(list(argv), cwd, env={'KITTY_WINDOW_ID': '7', **(env or {})}, hold=hold, launch_request=launch_request, **kw)
         with (
             patch.object(child_module.fast_data_types, 'spawn', spawn),
             patch.object(child_module.fast_data_types, 'get_boss', return_value=boss),
@@ -388,6 +390,93 @@ class LaunchWrapperTest(BaseTest):
         ):
             self.assertFalse(w.runs_command(no), no)
         self.assertFalse(KittyWrapper(('wrapper', '-x'), True).runs_command(('prog', 'arg')))
+
+    def test_process_exit_token_fd(self):
+        from kitty.launch import process_exit_token_pipe
+        from kitty.launch_wrapper import LaunchPrefix, LaunchRequest, hold_prefix
+        from kitty.program_status import PROCESS_EXIT_TOKEN_FD_ENV_VAR as var
+
+        fd = process_exit_token_pipe('tok3n')
+        self.addCleanup(os.close, fd)
+        st = os.fstat(fd)
+
+        def spawned_with() -> tuple[tuple[str, ...], tuple[int, ...], str | None]:
+            # env, pass_fds and env_with_pid
+            env, pass_fds, env_with_pid = self.spawn_args[0], self.spawn_args[-2], self.spawn_args[-1]
+            return tuple(x for x in env if x.startswith(var + '=')), pass_fds, env_with_pid
+
+        # only given to the run-shell kitty runs to hold the window, a stale value is dropped
+        stale = {var: f'{fd}:{st.st_dev}:{st.st_ino}:1'}
+        c, exe, argv = self._fork(hold=True, process_exit_token_fd=fd, env=stale)
+        self.ae(argv[1], 'run-shell')
+        self.ae(spawned_with(), ((), (fd,), f'{var}={fd}:{st.st_dev}:{st.st_ino}:'))
+        self.assertNotIn(var, c.final_env)
+        for kw in ({'hold': False}, {'hold': True, 'launch_request': LaunchRequest('tab')}):
+            prefix = LaunchPrefix(argv=['/bin/wrapper', *hold_prefix()], handles_hold=True)
+            c, exe, argv = self._fork(process_exit_token_fd=fd, env=stale, user_func=self._recording(prefix), **kw)
+            self.ae(spawned_with(), ((), (), None), kw)
+
+    def test_process_exit_reported_by_run_shell(self):
+        # The pid of the child is added to the env var by spawn() in the
+        # child, and run-shell only uses the pipe if it matches its pid
+        from kitty.child import openpty
+        from kitty.fast_data_types import spawn
+        from kitty.launch import process_exit_token_pipe
+        from kitty.program_status import PROCESS_EXIT_TOKEN_FD_ENV_VAR as var
+
+        def run(token: str, env_with_pid: bool, stale_pid: bool = False) -> bytes:
+            fd = process_exit_token_pipe(token)
+            st = os.fstat(fd)
+            val = f'{var}={fd}:{st.st_dev}:{st.st_ino}:'
+            env = [f'{k}={v}' for k, v in os.environ.items() if k != var] + ['TERM=xterm-kitty']
+            if stale_pid:
+                env.append(val + '1')
+            master, slave = openpty()
+            ready_read_fd, ready_write_fd = os.pipe()
+            argv = (kitten_exe(), 'run-shell', '--shell=/bin/true', '--shell-integration=disabled', '--', 'sh', '-c', f'echo ${var}; exit 3')
+            try:
+                spawn(
+                    argv[0],
+                    '/',
+                    argv,
+                    tuple(env),
+                    master,
+                    slave,
+                    -1,
+                    -1,
+                    ready_read_fd,
+                    ready_write_fd,
+                    (),
+                    kitten_exe(),
+                    False,
+                    (fd,),
+                    val if env_with_pid else None,
+                )
+            finally:
+                for x in (fd, slave, ready_read_fd, ready_write_fd):
+                    os.close(x)
+            output = b''
+            try:
+                while select([master], [], [], 10)[0]:
+                    try:
+                        data = os.read(master, 4096)
+                    except OSError:
+                        break  # EIO when the child has exited
+                    if not data:
+                        break
+                    output += data
+            finally:
+                os.close(master)
+            return output
+
+        out = run('tok3n', True)
+        self.assertIn(b'\x1b]7501;process-exited:status=768:token=tok3n\x1b\\', out)
+        # the program does not see the variable
+        self.assertNotIn(var.encode(), out)
+        for env_with_pid, stale_pid in ((False, False), (False, True)):
+            out = run('tok3n', env_with_pid, stale_pid)
+            self.assertNotIn(b'tok3n', out)
+            self.assertIn(b'\x1b]7501;process-exited\x1b\\', out)
 
     def _read_line(self, p: subprocess.Popen) -> str:
         self.assertTrue(select([p.stdout], [], [], 5)[0], 'Timed out waiting for output')

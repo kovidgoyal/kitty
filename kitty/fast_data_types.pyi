@@ -1611,6 +1611,8 @@ def spawn(
     kitten_exe: str,
     forward_stdio: bool,
     pass_fds: tuple[int, ...],
+    # If not None, the env var to append the pid of the child to, in the child
+    env_with_pid: str | None = None,
 ) -> int:
     pass
 

@@ -16,7 +16,10 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 
-#define EXTRA_ENV_BUFFER_SIZE 64
+// The env vars that are set in the child after fork(), each with a buffer of
+// EXTRA_ENV_BUFFER_SIZE bytes after the array of pointers, see spawn()
+#define EXTRA_ENV_COUNT 2
+#define EXTRA_ENV_BUFFER_SIZE 128
 
 static char **
 serialize_string_tuple(PyObject *src, Py_ssize_t extra) {
@@ -108,11 +111,11 @@ static PyObject *
 spawn(PyObject *self UNUSED, PyObject *args) {
     PyObject *argv_p, *env_p, *handled_signals_p, *pass_fds;
     int master, slave, stdin_read_fd, stdin_write_fd, ready_read_fd, ready_write_fd, forward_stdio;
-    const char *kitten_exe;
+    const char *kitten_exe, *env_with_pid = NULL;
     char *cwd, *exe;
     if (!PyArg_ParseTuple(
             args,
-            "ssO!O!iiiiiiO!spO!",
+            "ssO!O!iiiiiiO!spO!|z",
             &exe,
             &cwd,
             &PyTuple_Type,
@@ -130,8 +133,14 @@ spawn(PyObject *self UNUSED, PyObject *args) {
             &kitten_exe,
             &forward_stdio,
             &PyTuple_Type,
-            &pass_fds))
+            &pass_fds,
+            &env_with_pid))
         return NULL;
+    // The pid of the child, at most 10 digits, is appended to it in the child
+    if (env_with_pid && (!*env_with_pid || strlen(env_with_pid) + 11 > EXTRA_ENV_BUFFER_SIZE)) {
+        PyErr_Format(PyExc_ValueError, "The env var to add the pid of the child to is empty or too long: %s", env_with_pid);
+        return NULL;
+    }
     char name[2048] = {0};
 #ifdef __APPLE__
     // ttyname_r() on macOS calls lstat() on every entry in /dev until it finds
@@ -164,7 +173,7 @@ spawn(PyObject *self UNUSED, PyObject *args) {
 #endif
     char **argv = serialize_string_tuple(argv_p, 0);
     if (!argv) return NULL;
-    char **env = serialize_string_tuple(env_p, 1);
+    char **env = serialize_string_tuple(env_p, EXTRA_ENV_COUNT);
     if (!env) {
         free(argv);
         return NULL;
@@ -200,6 +209,16 @@ spawn(PyObject *self UNUSED, PyObject *args) {
         }
     }
     const size_t env_size = PyTuple_GET_SIZE(env_p);
+    // The buffers for the extra env vars, after the pointers to all env vars
+    // and the terminating NULL, see serialize_string_tuple()
+    char *extra_env_buffers = (char *)(env + (env_size + EXTRA_ENV_COUNT + 1));
+    size_t num_extra_env = 0;
+#define add_extra_env(prefix, val)                                                                 \
+    {                                                                                              \
+        env[env_size + num_extra_env] = extra_env_buffers + num_extra_env * EXTRA_ENV_BUFFER_SIZE; \
+        format_env_int(env[env_size + num_extra_env], EXTRA_ENV_BUFFER_SIZE, prefix, val);         \
+        num_extra_env++;                                                                           \
+    }
 
     // PyOS_AfterFork_Child() is deliberately not called in the child. It runs
     // Python code (at fork handlers, thread state re-initialization) and
@@ -250,13 +269,16 @@ spawn(PyObject *self UNUSED, PyObject *args) {
                 int fd = safe_dup(STDOUT_FILENO);
                 if (fd < 0) exit_on_err("dup() failed for forwarded STDOUT");
                 FD_SET(fd, &passed_fds);
-                env[env_size] = (char *)(env + (env_size + 2));
-                format_env_int(env[env_size], EXTRA_ENV_BUFFER_SIZE, "KITTY_STDIO_FORWARDED=", fd);
+                add_extra_env("KITTY_STDIO_FORWARDED=", fd);
                 fd = safe_dup(STDERR_FILENO);
                 if (fd < 0) exit_on_err("dup() failed for forwarded STDERR");
                 FD_SET(fd, &passed_fds);
                 has_preserved_fds = true;
             }
+
+            // getpid() is async-signal-safe, the pid is the one the program
+            // exec()ed below has, see launch --hold --wait-for-child-to-exit
+            if (env_with_pid) add_extra_env(env_with_pid, getpid());
 
             // Redirect stdin/stdout/stderr to the pty
             if (safe_dup2(slave, STDOUT_FILENO) == -1) exit_on_err("dup2() failed for fd number 1");
@@ -311,6 +333,7 @@ spawn(PyObject *self UNUSED, PyObject *args) {
         default: PyOS_AfterFork_Parent(); break;
     }
 #undef exit_on_err
+#undef add_extra_env
     free(argv);
     free(env);
     if (PyErr_Occurred()) return NULL;
