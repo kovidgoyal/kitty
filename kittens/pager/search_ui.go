@@ -18,7 +18,7 @@ var _ = fmt.Print
 // What is being typed in the status line
 type prompt struct {
 	// The char shown before the text, / for a search forward, ? for
-	// backward and : for a line to go to
+	// backward and : for a line to go to, or s for the file to save to
 	kind rune
 	text []rune
 }
@@ -50,9 +50,12 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 				return err
 			}
 			var err error
-			if p.kind == ':' {
+			switch p.kind {
+			case ':':
 				err = self.goto_position(string(p.text))
-			} else {
+			case 's':
+				err = self.save(string(p.text))
+			default:
 				err = self.start_search(string(p.text), p.kind == '/')
 			}
 			if err != nil {
@@ -65,7 +68,7 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 		} else {
 			p.text = p.text[:len(p.text)-1]
 		}
-	case ev.MatchesPressOrRepeat("ctrl+r") && p.kind != ':':
+	case ev.MatchesPressOrRepeat("ctrl+r") && p.is_search():
 		self.regex = !self.regex
 	default:
 		ev.Handled = false
@@ -89,11 +92,17 @@ func (self *app) on_text(text string, from_key_event, in_bracketed_paste bool) e
 	return self.draw()
 }
 
+// Whether the text typed is a search
+func (p *prompt) is_search() bool { return p.kind == '/' || p.kind == '?' }
+
 // The text of the prompt, for the status line
 func (self *app) prompt_text() string {
 	p := self.prompt
 	ans := string(p.kind)
-	if self.regex && p.kind != ':' {
+	switch {
+	case p.kind == 's':
+		ans = "Save to: "
+	case self.regex && p.is_search():
 		ans = "[regex] " + ans
 	}
 	return ans + string(p.text) + "█"

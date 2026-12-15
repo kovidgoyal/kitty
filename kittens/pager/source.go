@@ -5,6 +5,7 @@ package pager
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -86,6 +87,8 @@ type scan_handler struct {
 	placed []placed_image
 	// The virtual placements of images, see images.go
 	virtual []vt.PlacedImage
+	// The ids of the images placed that the terminal has, see TerminalImages()
+	in_terminal map[uint32]bool
 }
 
 // An image the graphics command placed, counting the commands from 1
@@ -109,6 +112,7 @@ func (h *scan_handler) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload []
 		}
 		// an image the terminal has, as kitty gives the pager the images of the scrollback
 		p = vt.PlacedImage{Cmd: *cmd}
+		h.in_terminal[cmd.Id] = true
 	}
 	if p.Cmd.Unicode_placement != 0 {
 		if len(h.virtual) < max_virtual_placements {
@@ -215,7 +219,7 @@ func (self *Source) reset() {
 	self.chunks, self.size = nil, 0
 	self.checkpoints = []checkpoint{{safe: true}}
 	self.next_checkpoint, self.newlines_since_checkpoint = self.checkpoint_interval, 0
-	self.scanner = &scan_handler{reach: -1, store: vt.NewImages(nil)}
+	self.scanner = &scan_handler{reach: -1, store: vt.NewImages(nil), in_terminal: map[uint32]bool{}}
 	self.scanner.parser = vt.NewParser(self.scanner)
 	self.generation++
 }
@@ -341,6 +345,14 @@ func (self *Source) ImagePixels(image uint64) (data []byte, format, width, heigh
 	data, format, width, height, ok = self.scanner.store.Pixels(image)
 	// a command can change the frame after the lock is released
 	return slices.Clone(data), format, width, height, ok
+}
+
+// The ids of the images placed in the input that it did not transmit, which
+// the terminal has, as kitty gives the pager the images of the scrollback, sorted
+func (self *Source) TerminalImages() []uint32 {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return slices.Sorted(maps.Keys(self.scanner.in_terminal))
 }
 
 // The virtual placements of images read, after the first skip of them

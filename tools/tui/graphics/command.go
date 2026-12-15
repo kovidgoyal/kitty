@@ -31,6 +31,7 @@ const (
 	GRT_action_frame                             // f
 	GRT_action_animate                           // a
 	GRT_action_compose                           // c
+	GRT_action_read                              // r
 )
 
 type GRT_q int // enum
@@ -507,6 +508,10 @@ func (self *GraphicsCommand) Quiet() GRT_q {
 func (self *GraphicsCommand) SetQuiet(q GRT_q) *GraphicsCommand {
 	self.q = q
 	return self
+}
+
+func (self *GraphicsCommand) More() GRT_m {
+	return self.m
 }
 
 func (self *GraphicsCommand) CursorMovement() GRT_C {

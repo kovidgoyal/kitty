@@ -165,6 +165,9 @@ type sim_terminal struct {
 	// the ids of the images of the virtual placements made, which have to
 	// be transmitted before
 	virtual []string
+	// the commands that read the data of images, as a=r,i=<id>, and as written
+	reads         []string
+	read_commands string
 }
 
 // An image placed on a sim_terminal, at a cell, with the keys of the command
@@ -223,6 +226,11 @@ func (self *sim_terminal) write(text string) {
 					delete(self.images, k)
 				}
 			}
+			continue
+		}
+		if ok && g["a"] == "r" {
+			self.reads = append(self.reads, "a=r,i="+g["i"])
+			self.read_commands += code
 			continue
 		}
 		if ok && g["a"] == "p" && g["U"] == "1" {
