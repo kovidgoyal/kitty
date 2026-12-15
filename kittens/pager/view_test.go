@@ -424,6 +424,41 @@ func TestViewLongLines(t *testing.T) {
 	}
 }
 
+func TestViewScrollsInLongLastLine(t *testing.T) {
+	// scrolling a row at a time in a long line that has not ended, which is
+	// done without laying out all of it, as the rows are known to be in it
+	r := rand.New(rand.NewPCG(15, 16))
+	var b strings.Builder
+	b.WriteString("first\n")
+	write_long_lines(&b, r, 1, 3*row_checkpoint_interval, true)
+	data := strings.TrimSuffix(b.String(), "\n")
+	s := new_source(r, 512, data)
+	for _, columns := range []uint{7, 80} {
+		ref := full_layout(t, s, columns)
+		v := new_test_view(t, s, false, columns, 10)
+		last_top := max(0, ref.num_rows()-10)
+		for top := 0; top < last_top+3; {
+			step := 1
+			if top > 400 {
+				step = 1 + r.IntN(30)
+			}
+			scrolled, err := v.ScrollRows(step)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := min(top+step, last_top)
+			if scrolled != want-top {
+				t.Fatalf("scrolled by %d not %d from %d", scrolled, want-top, top)
+			}
+			top = want
+			check_rows(t, v, ref.rows(top, top+10), "scrolling by %d to %d at %d columns", step, top, columns)
+			if top == last_top {
+				break
+			}
+		}
+	}
+}
+
 // A layout of all of the input with lines that are not wrapped, as long as
 // they are narrower than the columns
 func nowrap_reference(t *testing.T, s *Source, columns uint) *window {

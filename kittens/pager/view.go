@@ -223,8 +223,7 @@ func (self *View) rows_of_line(line int) (int, bool, error) {
 	var err error
 	w := self.win
 	switch {
-	case w != nil && w.generation == self.generation && w.layout.wrap == self.wrap && (!self.wrap || w.layout.columns == self.columns) &&
-		w.counts_rows_of(line) && line <= w.last_line():
+	case self.win_counts_rows_of(line):
 		// the window has the line, the rows of which do not depend on its
 		// band when lines are not wrapped
 	default:
@@ -251,6 +250,29 @@ func (self *View) rows_of_line(line int) (int, bool, error) {
 	return n, false, nil
 }
 
+// Whether the window has the line and can count its rows
+func (self *View) win_counts_rows_of(line int) bool {
+	w := self.win
+	return w != nil && w.generation == self.generation && w.layout.wrap == self.wrap && (!self.wrap || w.layout.columns == self.columns) &&
+		w.counts_rows_of(line) && line <= w.last_line()
+}
+
+// Whether the line is known to have more than n rows, as the window laid out
+// the rows after them, which are complete, see window.parse_to_row(). Then the
+// rows of the line need not be counted, which means laying out all of it, a
+// long time for a long line, which is not cached if it is the last.
+func (self *View) has_more_rows_than(line, n int) bool {
+	if !self.win_counts_rows_of(line) {
+		return false
+	}
+	w := self.win
+	row := w.line_start(line) + n
+	if line < w.last_line() {
+		return row < w.line_start(line+1)
+	}
+	return row < w.h.cursor_row()-unsafe_lines
+}
+
 // Scroll down, without checking for the end of the input, returns the
 // number of rows scrolled
 func (self *View) scroll_down(rows int) (scrolled int, err error) {
@@ -258,11 +280,15 @@ func (self *View) scroll_down(rows int) (scrolled int, err error) {
 		if _, _, err := self.locate(); err != nil {
 			return scrolled, err
 		}
+		skip := self.skip()
+		if self.has_more_rows_than(self.line, skip+rows) {
+			self.set_skip(skip + rows)
+			return scrolled + rows, nil
+		}
 		n, is_last, err := self.rows_of_line(self.line)
 		if err != nil {
 			return scrolled, err
 		}
-		skip := self.skip()
 		if skip+rows < n || is_last {
 			to := min(skip+rows, max(skip, n))
 			self.set_skip(to)
