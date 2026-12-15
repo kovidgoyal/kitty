@@ -315,23 +315,36 @@ func (self *Parser) consume_string(data []byte) []byte {
 				self.finish_string(nil)
 				return data[1:]
 			}
+			// C checks the length at a backslash that does not end the code,
+			// as well as at the end of the input
+			if len(self.pending)+i+1 > max_escape_code_length {
+				self.pending = append(self.pending, data[:i+1]...)
+				self.string_too_long()
+				return data[i+1:]
+			}
 		}
 	}
 	self.pending = append(self.pending, data...)
-	if n := len(self.pending); n > max_escape_code_length {
-		if self.state == state_osc && is_osc_52(self.pending) {
-			// An OSC 52 that is too long is sent in parts, the rest is a new OSC 52 with an empty first field
-			last := self.pending[n-1]
-			self.dispatch_osc(self.pending[:n-1], true)
-			// a new slice so that the large buffer of the part is freed
-			self.pending = []byte{'5', '2', ';', ';', last}
-			return nil
-		}
-		self.errorf("%s escape code too long (%d bytes), ignoring it", self.state, n)
-		self.state = state_normal
-		self.pending = nil
+	if len(self.pending) > max_escape_code_length {
+		self.string_too_long()
 	}
 	return nil
+}
+
+// Handle the code in self.pending, which is too long and not complete
+func (self *Parser) string_too_long() {
+	n := len(self.pending)
+	if self.state == state_osc && is_osc_52(self.pending) {
+		// An OSC 52 that is too long is sent in parts, the rest is a new OSC 52 with an empty first field
+		last := self.pending[n-1]
+		self.dispatch_osc(self.pending[:n-1], true)
+		// a new slice so that the large buffer of the part is freed
+		self.pending = []byte{'5', '2', ';', ';', last}
+		return
+	}
+	self.errorf("%s escape code too long (%d bytes), ignoring it", self.state, n)
+	self.state = state_normal
+	self.pending = nil
 }
 
 // code is the end of the code, the start is in self.pending, if the code was
