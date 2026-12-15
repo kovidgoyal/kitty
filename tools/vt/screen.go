@@ -471,7 +471,8 @@ func (self *Screen) Reset() { self.reset_state(true) }
 func (self *Screen) SoftReset() {
 	x, y := self.Cursor.X, self.Cursor.Y
 	self.reset_state(false)
-	self.Cursor.X, self.Cursor.Y = x, y
+	// clamped like C does, which also ends a pending wrap
+	self.Cursor.X, self.Cursor.Y = min(x, self.columns-1), min(y, self.lines-1)
 }
 
 func (self *Screen) DesignateCharset(which uint8, charset byte) {
