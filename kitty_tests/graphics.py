@@ -447,6 +447,9 @@ class TestGraphics(BaseTest):
         # data, see grman_copy_images_for_pager()
         dc = self.create_screen().grman.disk_cache
         dc.small_hole_threshold = 0
+        # The write thread, woken by remove(), must not defrag the file and so
+        # remove its holes before they are checked
+        dc.defrag_factor = 1000
         self.assertRaises(KeyError, dc.alias, b'missing', b'a')
 
         dc.add(b'k1', b'a' * 100)
