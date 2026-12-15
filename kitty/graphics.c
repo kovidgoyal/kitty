@@ -3428,9 +3428,9 @@ handle_read_command(GraphicsManager *self, const GraphicsCommand *g, const uint8
     else snprintf(ids, sizeof(ids), "i=%u", img->client_id);
     const size_t num_chunks = (sz + READ_CHUNK_SIZE - 1) / READ_CHUNK_SIZE;
     const size_t header_sz = 128, chunk_b64_sz = 4 * READ_CHUNK_SIZE / 3;
-    free(self->read_reply.buf);
-    if (!(self->read_reply.buf = malloc(num_chunks * (header_sz + chunk_b64_sz)))) fatal("Out of memory");
-    char *p = self->read_reply.buf;
+    char *buf = malloc(num_chunks * (header_sz + chunk_b64_sz));
+    if (!buf) fatal("Out of memory");
+    char *p = buf;
     for (size_t i = 0, offset = 0; i < num_chunks; i++, offset += READ_CHUNK_SIZE) {
         const size_t chunk = MIN(READ_CHUNK_SIZE, sz - offset);
         if (i) p += snprintf(p, header_sz, "\x1b_G%s,m=%d;", ids, i + 1 < num_chunks);
@@ -3441,7 +3441,9 @@ handle_read_command(GraphicsManager *self, const GraphicsCommand *g, const uint8
         *p++ = 0x1b;
         *p++ = '\\';
     }
-    self->read_reply.sz = p - self->read_reply.buf;
+    free(self->read_reply.buf);
+    self->read_reply.buf = buf;
+    self->read_reply.sz = p - buf;
     return NULL;
 }
 
