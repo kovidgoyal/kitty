@@ -13,6 +13,7 @@ import (
 
 	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tui"
+	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
@@ -59,6 +60,13 @@ type app struct {
 	// Whether the screen is to be cleared before it is drawn
 	clear_pending bool
 	smooth        smooth_scroll
+	// The images placed in the terminal, and the number of virtual placements sent, see images.go
+	images       images_state
+	virtual_sent int
+	// The token to read the data of the images the terminal has with, if
+	// it gave one, and the save that waits for it, if any, see save.go
+	image_read_token []byte
+	saving           *pending_save
 	// What is being typed in the status line, if anything, and whether a
 	// search is for a regular expression
 	prompt *prompt
@@ -193,6 +201,7 @@ func (self *app) rows_changed_selection() {
 func (self *app) set_size(sz loop.ScreenSize) {
 	self.columns = max(1, sz.WidthCells)
 	self.cell_width, self.cell_height = int(sz.CellWidth), int(sz.CellHeight)
+	self.view.SetCellSize(self.cell_width, self.cell_height)
 	self.painted = make([]string, sz.HeightCells-min(sz.HeightCells, status_rows))
 	self.blank_row = strings.Repeat(" ", int(self.columns))
 	// the terminal removes smooth scroll regions when it is resized
@@ -202,6 +211,11 @@ func (self *app) set_size(sz loop.ScreenSize) {
 
 // Called when the terminal replies to a query
 func (self *app) on_escape_code(etype loop.EscapeCodeType, payload []byte) error {
+	if etype == loop.APC {
+		if gc := graphics.GraphicsCommandFromAPC(payload); gc != nil {
+			return self.on_graphics_reply(gc)
+		}
+	}
 	if etype != loop.OSC {
 		return nil
 	}
@@ -362,6 +376,8 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		}
 	case "goto_line":
 		return self.start_prompt(':')
+	case "save":
+		return self.start_prompt('s')
 	default:
 		return fmt.Errorf("Unknown action: %#v", name)
 	}
@@ -576,6 +592,7 @@ func (self *app) draw() (err error) {
 	if sm.supported && !sm.defined {
 		self.define_region(false)
 	}
+	self.paint_images(frame)
 	return nil
 }
 

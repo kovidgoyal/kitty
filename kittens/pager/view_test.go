@@ -692,6 +692,8 @@ func giant_lines_data(r *rand.Rand, scaled bool) string {
 func TestWindowSkipsOutsideBand(t *testing.T) {
 	r := rand.New(rand.NewPCG(19, 20))
 	pattern := strings.Repeat("0123456789", 5000)
+	// images transmitted every thousand columns, each another one
+	images := strings.Repeat(pattern[:1000]+"\x1b_Ga=T,f=24,s=1,v=1;AAAA\x1b\\", 60) + "\n"
 	for _, tc := range []struct {
 		name    string
 		data    string
@@ -705,6 +707,7 @@ func TestWindowSkipsOutsideBand(t *testing.T) {
 		// the lower parts of the scaled char move the cursor in the line
 		// below it, which ends with a move back, so it is laid out from its start
 		{"scaled text above a long line", "\x1b]66;s=2;W\x07" + pattern[:20000] + "\n" + pattern + "\rZ\n", []int{17000, 30000}, true, true},
+		{"images in long lines", strings.Repeat(images, 3), []int{0, 30000, 50000}, false, false},
 	} {
 		s := new_source(r, 512, tc.data)
 		generation, _, _ := s.State()
@@ -729,6 +732,18 @@ func TestWindowSkipsOutsideBand(t *testing.T) {
 			}
 			if diff := cmp.Diff(expected.h.line_widths, actual.h.line_widths); diff != "" {
 				t.Fatalf("%s: band at %d, line widths:\n%s", tc.name, origin, diff)
+			}
+			// the images placed in the band, which are those of the commands that placed them
+			in_band := func(w *window) (ans []string) {
+				for _, p := range w.h.placements {
+					if p.col >= origin && p.col < origin+256 {
+						ans = append(ans, fmt.Sprintf("%d %d %d", p.n, p.image, p.g.Id))
+					}
+				}
+				return
+			}
+			if diff := cmp.Diff(in_band(expected), in_band(actual)); diff != "" {
+				t.Fatalf("%s: band at %d, images:\n%s", tc.name, origin, diff)
 			}
 			// bands in the lines need the bytes before them that move the cursor
 			// back, those after the lines do not, unless multiline chars are

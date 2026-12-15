@@ -134,6 +134,12 @@ type graphics_manager struct {
 	is_dirty bool
 	// The policy for reading files, owned by the Screen
 	policy *ImageFilePolicy
+	// The token a=r commands must have to read the data of images, see set_read_token()
+	read_token []byte
+	// The escape codes of the reply to the last command, when it read image data, see handle_read_command()
+	read_reply string
+	// Called when a put command placed the image, see Images
+	on_put func(img *graphics_image, ref *image_ref, g *GraphicsCommand)
 }
 
 // A graphics manager that asks policy which files it may read
@@ -465,7 +471,7 @@ func (b *query_keys) put(g *GraphicsCommand) {
 // Matches supported_keys_for_query()
 func supported_keys_for_query(g *GraphicsCommand) string {
 	action := g.Report_supported
-	if action == 0 || !strings.ContainsRune("tTqpdfac", rune(action)) {
+	if action == 0 || !strings.ContainsRune("tTqpdfacr", rune(action)) {
 		return ""
 	}
 	var b query_keys
@@ -527,6 +533,8 @@ func supported_keys_for_query(g *GraphicsCommand) string {
 		b.uint('X', g.Cell_x_offset)
 		b.uint('Y', g.Cell_y_offset)
 		b.one('C', g.compose_mode())
+	case 'r':
+		b.uint('r', g.frame_number())
 	}
 	return b.String()
 }

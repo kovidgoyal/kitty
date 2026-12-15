@@ -13,6 +13,7 @@
 #include "iqsort.h"
 #include "safe-wrappers.h"
 #include "simd-string.h"
+#include "base64.h"
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -37,36 +38,50 @@ PyTypeObject GraphicsManager_Type;
 
 // caching {{{
 #define member_size(type, member) sizeof(((type *)0)->member)
-#define CACHE_KEY_BUFFER_SIZE (member_size(ImageAndFrame, image_id) + member_size(ImageAndFrame, frame_id))
+#define CACHE_KEY_BUFFER_SIZE (member_size(ImageAndFrame, image_id) + member_size(ImageAndFrame, frame_id) + member_size(GraphicsManager, cache_namespace))
 
-static size_t
-cache_key(const ImageAndFrame x, char *key) {
-    memcpy(key, &x.image_id, sizeof(x.image_id));
-    memcpy(key + sizeof(x.image_id), &x.frame_id, sizeof(x.frame_id));
-    return CACHE_KEY_BUFFER_SIZE;
+static PyObject *
+cache_of_image(const GraphicsManager *self, const Image *img) {
+    return img->frames_cache ? img->frames_cache : self->disk_cache;
 }
-#define CK(x) key, cache_key(x, key)
+
+// The key of a frame of img in cache_of_image(). The frames of an image in
+// the disk cache of another graphics manager have the namespace of self in
+// their key, so they never clash with the keys of the other graphics manager.
+static size_t
+cache_key(const GraphicsManager *self, const Image *img, uint32_t frame_id, char *key) {
+    size_t sz = 0;
+#define a(x)                         \
+    memcpy(key + sz, &x, sizeof(x)); \
+    sz += sizeof(x);
+    a(img->internal_id);
+    a(frame_id);
+    if (img->frames_cache) { a(self->cache_namespace); }
+#undef a
+    return sz;
+}
+#define CK(img, frame_id) key, cache_key(self, img, frame_id, key)
 
 // Transfers ownership of *data (a malloc() allocated pointer) to the cache,
 // setting it to NULL, on success. This avoids copying what are often many
 // megabytes of image data. Note that *data must not be used afterwards, the
 // cache write thread can free it at any time.
 static bool
-add_to_cache(GraphicsManager *self, const ImageAndFrame x, void **data, const size_t sz, bool memory_only) {
+add_to_cache(GraphicsManager *self, const Image *img, uint32_t frame_id, void **data, const size_t sz, bool memory_only) {
     char key[CACHE_KEY_BUFFER_SIZE];
-    return add_to_disk_cache_move(self->disk_cache, CK(x), data, sz, memory_only);
+    return add_to_disk_cache_move(cache_of_image(self, img), CK(img, frame_id), data, sz, memory_only);
 }
 
 static bool
-remove_from_cache(GraphicsManager *self, const ImageAndFrame x) {
+remove_from_cache(GraphicsManager *self, const Image *img, uint32_t frame_id) {
     char key[CACHE_KEY_BUFFER_SIZE];
-    return remove_from_disk_cache(self->disk_cache, CK(x));
+    return remove_from_disk_cache(cache_of_image(self, img), CK(img, frame_id));
 }
 
 static bool
-read_from_cache(const GraphicsManager *self, const ImageAndFrame x, void **data, size_t *sz) {
+read_from_cache(const GraphicsManager *self, const Image *img, uint32_t frame_id, void **data, size_t *sz) {
     char key[CACHE_KEY_BUFFER_SIZE];
-    return read_from_disk_cache_simple(self->disk_cache, CK(x), data, sz, false);
+    return read_from_disk_cache_simple(cache_of_image(self, img), CK(img, frame_id), data, sz, false);
 }
 
 static size_t
@@ -96,6 +111,8 @@ grman_alloc(bool for_paused_rendering) {
         Py_CLEAR(self);
         return NULL;
     }
+    static uint32_t cache_namespace_counter = 0;
+    self->cache_namespace = ++cache_namespace_counter;
     if (!for_paused_rendering) {
         self->disk_cache = create_disk_cache();
         if (!self->disk_cache) {
@@ -128,10 +145,10 @@ free_load_data(LoadData *ld) {
 // Moves the loaded image data into the cache. ld->data always aliases ld->buf,
 // so the load data is left empty on success.
 static bool
-add_load_data_to_cache(GraphicsManager *self, const ImageAndFrame x, bool memory_only) {
+add_load_data_to_cache(GraphicsManager *self, const Image *img, uint32_t frame_id, bool memory_only) {
     LoadData *ld = &self->currently_loading;
     void *data = ld->data;
-    if (!add_to_cache(self, x, &data, ld->data_sz, memory_only)) return false;
+    if (!add_to_cache(self, img, frame_id, &data, ld->data_sz, memory_only)) return false;
     ld->buf = NULL;
     ld->data = NULL;
     ld->buf_used = 0;
@@ -174,12 +191,12 @@ static void
 free_image_resources(GraphicsManager *self, Image *img) {
     clear_texture_ref(&img->texture);
     if (self->disk_cache) {
-        ImageAndFrame key = {.image_id = img->internal_id, .frame_id = img->root_frame.id};
-        if (!remove_from_cache(self, key) && PyErr_Occurred()) PyErr_Print();
+        if (!remove_from_cache(self, img, img->root_frame.id) && PyErr_Occurred()) PyErr_Print();
         for (unsigned i = 0; i < img->extra_framecnt; i++) {
-            key.frame_id = img->extra_frames[i].id;
-            if (!remove_from_cache(self, key) && PyErr_Occurred()) PyErr_Print();
+            if (!remove_from_cache(self, img, img->extra_frames[i].id) && PyErr_Occurred()) PyErr_Print();
         }
+        // new data for the image goes into the disk cache of self
+        Py_CLEAR(img->frames_cache);
     }
     if (img->extra_frames) {
         free(img->extra_frames);
@@ -207,6 +224,7 @@ static void
 dealloc(GraphicsManager *self) {
     free_all_images(self);
     free(self->render_data.item);
+    free(self->read_reply.buf);
     Py_CLEAR(self->disk_cache);
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
@@ -304,6 +322,7 @@ grman_pause_rendering(GraphicsManager *self, GraphicsManager *dest) {
         memset(&clone->refs_by_internal_id, 0, sizeof(clone->refs_by_internal_id));
         vt_init(&clone->refs_by_internal_id);
         clone->extra_frames = NULL;
+        clone->frames_cache = NULL; // the paused graphics manager uses no disk cache
         iter_refs(img) {
             ImageRef *cr = malloc(sizeof(ImageRef));
             if (cr) {
@@ -313,6 +332,108 @@ grman_pause_rendering(GraphicsManager *self, GraphicsManager *dest) {
         }
         clone->texture = incref_texture_ref(img->texture);
         vt_insert(&dest->images_by_internal_id, clone->internal_id, clone);
+    }
+}
+
+// The client ids with which the scrollback pager refers to the images of a
+// graphics manager, see pager_client_id()
+typedef struct PagerIds {
+    uint32_t max_client_id;
+    // The sorted internal ids of the images the client gave no id
+    id_type *anonymous;
+    size_t count;
+} PagerIds;
+
+static void
+free_pager_ids(PagerIds *ids) {
+    free(ids->anonymous);
+    ids->anonymous = NULL;
+}
+
+static PagerIds
+pager_ids(GraphicsManager *self) {
+    PagerIds ans = {0};
+    iter_images(self) {
+        const Image *img = i.data->val;
+        if (img->client_id) ans.max_client_id = MAX(ans.max_client_id, img->client_id);
+        else {
+            if (!ans.anonymous && !(ans.anonymous = malloc(vt_size(&self->images_by_internal_id) * sizeof(id_type)))) fatal("Out of memory");
+            ans.anonymous[ans.count++] = img->internal_id;
+        }
+    }
+#define id_lt(a, b) ((*a) < (*b))
+    if (ans.count > 1) QSORT(id_type, ans.anonymous, ans.count, id_lt)
+#undef id_lt
+    return ans;
+}
+
+// The client id with which the scrollback pager refers to an image, see
+// grman_copy_images_for_pager(). Images the client gave no id, which can only
+// have been placed when they were transmitted, get the ids after the largest
+// client id, in the order of their internal ids. Zero if there is no such id.
+static uint32_t
+pager_client_id(const PagerIds *ids, const Image *img) {
+    if (img->client_id) return img->client_id;
+    size_t lo = 0, hi = ids->count;
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (ids->anonymous[mid] < img->internal_id) lo = mid + 1;
+        else hi = mid;
+    }
+    const uint64_t ans = (uint64_t)ids->max_client_id + 1 + lo;
+    return ans > UINT32_MAX ? 0 : (uint32_t)ans;
+}
+
+// Copies the images of self that are placed to dest, the graphics manager of
+// the window of the scrollback pager. Their placements are not copied, the
+// pager places them as it scrolls, referring to them by pager_client_id().
+// Neither the data of their frames nor the GPU texture is copied: the frames
+// are shared in the disk cache with disk_cache_alias(), so the copies cost
+// next to nothing and stay valid when self deletes the images. As the texture
+// is shared, the copies are not animated.
+void
+grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest) {
+    PagerIds ids __attribute__((cleanup(free_pager_ids))) = pager_ids(self);
+    iter_images(self) {
+        Image *img = i.data->val;
+        const uint32_t client_id = pager_client_id(&ids, img);
+        if (!img->root_frame_data_loaded || !vt_size(&img->refs_by_internal_id) || !client_id) continue;
+        Image *clone = calloc(1, sizeof(Image));
+        if (!clone) fatal("Out of memory");
+        memcpy(clone, img, sizeof(*clone));
+        clone->internal_id = next_id(&dest->image_id_counter);
+        clone->client_id = client_id;
+        clone->client_number = 0;
+        clone->ref_id_counter = 0;
+        clone->is_drawn = false;
+        clone->animation_state = ANIMATION_STOPPED;
+        memset(&clone->refs_by_internal_id, 0, sizeof(clone->refs_by_internal_id));
+        vt_init(&clone->refs_by_internal_id);
+        clone->extra_frames = NULL;
+        clone->extra_framecnt = 0;
+        if (img->extra_framecnt) {
+            clone->extra_frames = malloc(img->extra_framecnt * sizeof(Frame));
+            if (!clone->extra_frames) fatal("Out of memory");
+            memcpy(clone->extra_frames, img->extra_frames, img->extra_framecnt * sizeof(Frame));
+            clone->extra_framecnt = img->extra_framecnt;
+        }
+        // The frames stay in the disk cache they are in, under keys of dest
+        PyObject *cache = cache_of_image(self, img);
+        clone->frames_cache = Py_NewRef(cache);
+        bool ok = true;
+        for (size_t f = 0; ok && f <= img->extra_framecnt; f++) {
+            const uint32_t frame_id = f ? img->extra_frames[f - 1].id : img->root_frame.id;
+            char key[CACHE_KEY_BUFFER_SIZE], alias[CACHE_KEY_BUFFER_SIZE];
+            ok = disk_cache_alias(cache, key, cache_key(self, img, frame_id, key), alias, cache_key(dest, clone, frame_id, alias));
+        }
+        clone->texture = incref_texture_ref(img->texture);
+        if (!ok) {
+            if (PyErr_Occurred()) PyErr_Print();
+            free_image(dest, clone);
+            continue;
+        }
+        if (vt_is_end(vt_insert(&dest->images_by_internal_id, clone->internal_id, clone))) fatal("Out of memory");
+        dest->used_storage += clone->used_storage;
     }
 }
 
@@ -1077,7 +1198,7 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
         img->width = self->currently_loading.width;
         img->height = self->currently_loading.height;
         img->indexed_px_sz = self->currently_loading.indexed_px_sz;
-        if (img->root_frame.id) remove_from_cache(self, (const ImageAndFrame){.image_id = img->internal_id, .frame_id = img->root_frame.id});
+        if (img->root_frame.id) remove_from_cache(self, img, img->root_frame.id);
         img->root_frame = (const Frame){
             .id = ++img->frame_id_counter,
             .is_opaque = self->currently_loading.is_opaque,
@@ -1089,7 +1210,7 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
         if (!is_query) {
             // Upload before caching, the cache takes ownership of the data
             upload_to_gpu(self, img, img->root_frame.is_opaque, img->root_frame.is_4byte_aligned, self->currently_loading.data);
-            if (!add_load_data_to_cache(self, (const ImageAndFrame){.image_id = img->internal_id, .frame_id = img->root_frame.id}, img->root_frame.transient)) {
+            if (!add_load_data_to_cache(self, img, img->root_frame.id, img->root_frame.transient)) {
                 if (PyErr_Occurred()) PyErr_Print();
                 ABRT("ENOSPC", "Failed to store image data in cache");
             }
@@ -1112,7 +1233,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
     size_t pos = 0;
     buf[0] = 0;
     const unsigned char action = g->report_supported;
-    if (!action || !strchr("tTqpdfac", action)) return buf;
+    if (!action || !strchr("tTqpdfacr", action)) return buf;
 #define print(fmt, ...) \
     if (sizeof(buf) - 1 > pos) pos += snprintf(buf + pos, sizeof(buf) - pos, fmt, __VA_ARGS__)
 #define ECHO_FLAG(key, attr) \
@@ -1192,6 +1313,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
             ECHO_UINT('Y', cell_y_offset);
             ECHO_ONE('C', compose_mode);
             break;
+        case 'r': ECHO_UINT('r', frame_number); break;
     }
 #undef ECHO_ONE
 #undef ECHO_INT
@@ -1678,6 +1800,80 @@ resolve_parent_offset(
     return true;
 }
 
+static int
+cmp_pager_placements(const void *a_, const void *b_) {
+    const PagerPlacement *a = a_, *b = b_;
+    if (a->row != b->row) return a->row < b->row ? -1 : 1;
+    return a->column < b->column ? -1 : (a->column > b->column ? 1 : 0);
+}
+
+// The placements of the images of self as the escape codes with which the
+// scrollback pager places them in the images copied by
+// grman_copy_images_for_pager(), sorted by row and column. With
+// virtual_placements, the virtual placements, which images shown with Unicode
+// placeholders use, otherwise those that start in rows [first_row, limit_row)
+// and in the columns of the screen, as those after them are not shown, and the
+// placement of an image that starts after a full row could not be told apart
+// from that of one that starts on the next row.
+// The placements of images with parents are written where they are, without
+// the parent, and the source rectangle is written in full, so that the pager
+// knows the size of an image without its data. Cell images, which come from
+// Unicode placeholders, are not written, the placeholders are. The caller
+// frees *ans.
+size_t
+grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t first_row, int32_t limit_row, index_type columns, PagerPlacement **ans) {
+    size_t count = 0, capacity = 0;
+    *ans = NULL;
+    PagerIds ids __attribute__((cleanup(free_pager_ids))) = pager_ids(self);
+    iter_images(self) {
+        Image *img = i.data->val;
+        const uint32_t client_id = pager_client_id(&ids, img);
+        if (!img->root_frame_data_loaded || !client_id) continue;
+        iter_refs(img) {
+            const ImageRef *ref = i.data->val;
+            if (is_cell_image(ref) || ref->is_virtual_ref != virtual_placements) continue;
+            int32_t row = 0, column = 0;
+            if (!virtual_placements) {
+                row = ref->start_row;
+                column = ref->start_column;
+                if (ref->parent.img) {
+                    bool has_virtual_ancestor;
+                    RootPlacement root;
+                    if (!resolve_parent_offset(self, ref, &row, &column, &has_virtual_ancestor, &root)) continue;
+                }
+                if (row < first_row || row >= limit_row || column >= (int32_t)columns) continue;
+                if (column < 0) column = 0;
+            }
+            if (count >= capacity) {
+                capacity = MAX(16u, 2 * capacity);
+                *ans = realloc(*ans, capacity * sizeof(**ans));
+                if (!*ans) fatal("Out of memory");
+            }
+            PagerPlacement *p = *ans + count++;
+            p->row = row;
+            p->column = column;
+            snprintf(
+                p->cmd,
+                sizeof(p->cmd),
+                "\x1b_Ga=p,q=2,C=1,%si=%u,p=%u,x=%u,y=%u,w=%u,h=%u,c=%u,r=%u,X=%u,Y=%u,z=%d\x1b\\",
+                virtual_placements ? "U=1," : "",
+                client_id,
+                ref->client_id,
+                (unsigned)ref->src_x,
+                (unsigned)ref->src_y,
+                (unsigned)ref->src_width,
+                (unsigned)ref->src_height,
+                ref->num_cols,
+                ref->num_rows,
+                ref->cell_x_offset,
+                ref->cell_y_offset,
+                ref->z_index);
+        }
+    }
+    if (count > 1) qsort(*ans, count, sizeof(**ans), cmp_pager_placements);
+    return count;
+}
+
 static bool
 image_in_smooth_scroll_region(
     int32_t start_row, int32_t start_column, int32_t num_rows, int32_t num_cols, bool horizontal, int32_t left, int32_t top, int32_t right, int32_t bottom) {
@@ -2055,8 +2251,7 @@ get_coalesced_frame_data_impl(GraphicsManager *self, Image *img, const Frame *f,
     if (count > 32) return ans; // prevent stack overflows, infinite recursion
     size_t frame_data_sz;
     void *frame_data;
-    ImageAndFrame key = {.image_id = img->internal_id, .frame_id = f->id};
-    if (!read_from_cache(self, key, &frame_data, &frame_data_sz)) return ans;
+    if (!read_from_cache(self, img, f->id, &frame_data, &frame_data_sz)) return ans;
     if (!f->base_frame_id) return get_coalesced_frame_data_standalone(img, f, frame_data, frame_data_sz);
     Frame *base = frame_for_id(img, f->base_frame_id);
     if (!base) {
@@ -2191,7 +2386,6 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
         img->extra_frames = frames;
         img->extra_framecnt++;
         frame = img->extra_frames + frame_number - 2;
-        const ImageAndFrame key = {.image_id = img->internal_id, .frame_id = transmitted_frame.id};
         if (g->other_frame_number) {
             Frame *other_frame = frame_for_number(img, g->other_frame_number);
             if (!other_frame) {
@@ -2236,7 +2430,7 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
             }
         }
         *frame = transmitted_frame;
-        if (!add_load_data_to_cache(self, key, frame->transient)) {
+        if (!add_load_data_to_cache(self, img, frame->id, frame->transient)) {
             img->extra_framecnt--;
             if (PyErr_Occurred()) PyErr_Print();
             ABRT("ENOSPC", "Failed to cache data for image frame");
@@ -2274,7 +2468,6 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
             .under_height = frame->height,
             .needs_blending = transmitted_frame.alpha_blend && !transmitted_frame.is_opaque};
         compose(d, cfd.buf, (size_t)frame->width * frame->height * d.under_px_sz, load_data->data, load_data->data_sz);
-        const ImageAndFrame key = {.image_id = img->internal_id, .frame_id = frame->id};
         // Upload before caching, the cache takes ownership of the data
         if (frame == current_frame(img)) {
             update_current_frame(self, img, &cfd);
@@ -2282,7 +2475,7 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
         }
         void *frame_data = cfd.buf;
         cfd.buf = NULL;
-        bool added = add_to_cache(self, key, &frame_data, (size_t)bytes_per_pixel * frame->width * frame->height, frame->transient);
+        bool added = add_to_cache(self, img, frame->id, &frame_data, (size_t)bytes_per_pixel * frame->width * frame->height, frame->transient);
         free(frame_data); // NULL if ownership was transferred to the cache
         if (!added) {
             if (PyErr_Occurred()) PyErr_Print();
@@ -2301,10 +2494,9 @@ promote_dependents_to_keyframes(GraphicsManager *self, Image *img, const uint32_
         if (f->base_frame_id != base_id) continue;
         CoalescedFrameData cfd = get_coalesced_frame_data(self, img, f);
         if (!cfd.buf) return false;
-        const ImageAndFrame key = {.image_id = img->internal_id, .frame_id = f->id};
         void *frame_data = cfd.buf;
         const bool transient = f->transient || cfd.transient;
-        bool added = add_to_cache(self, key, &frame_data, (size_t)(cfd.is_opaque ? 3 : 4) * img->width * img->height, transient);
+        bool added = add_to_cache(self, img, f->id, &frame_data, (size_t)(cfd.is_opaque ? 3 : 4) * img->width * img->height, transient);
         free(frame_data); // NULL if ownership was transferred to the cache
         if (!added) return false;
         f->transient = transient;
@@ -2354,7 +2546,6 @@ handle_delete_frame_command(GraphicsManager *self, const GraphicsCommand *g, boo
     if (!frame_number) frame_number = 1;
     if (!img->extra_framecnt) return g->delete_action == 'F' ? img : NULL;
     *is_dirty = true;
-    ImageAndFrame key = {.image_id = img->internal_id};
     bool remove_root = frame_number == 1;
     uint32_t removed_gap = 0;
     const uint32_t victim_id = remove_root ? img->root_frame.id : img->extra_frames[frame_number - 2].id;
@@ -2366,17 +2557,15 @@ handle_delete_frame_command(GraphicsManager *self, const GraphicsCommand *g, boo
         return NULL;
     }
     if (remove_root) {
-        key.frame_id = img->root_frame.id;
-        remove_from_cache(self, key);
+        remove_from_cache(self, img, img->root_frame.id);
         if (PyErr_Occurred()) PyErr_Print();
         removed_gap = img->root_frame.gap;
         img->root_frame = img->extra_frames[0];
     }
     unsigned removed_idx = remove_root ? 0 : frame_number - 2;
     if (!remove_root) {
-        key.frame_id = img->extra_frames[removed_idx].id;
         removed_gap = img->extra_frames[removed_idx].gap;
-        remove_from_cache(self, key);
+        remove_from_cache(self, img, img->extra_frames[removed_idx].id);
     }
     img->animation_duration = removed_gap < img->animation_duration ? img->animation_duration - removed_gap : 0;
     if (PyErr_Occurred()) PyErr_Print();
@@ -2549,7 +2738,6 @@ handle_compose_command(GraphicsManager *self, bool *is_dirty, const GraphicsComm
         .stride = img->width};
     compose_rectangles(d, dest_data.buf, (size_t)img->width * img->height * d.under_px_sz, src_data.buf, (size_t)img->width * img->height * d.over_px_sz);
     bool transient = src_data.transient || dest_data.transient;
-    const ImageAndFrame key = {.image_id = img->internal_id, .frame_id = dest_frame->id};
     // Upload before caching, the cache takes ownership of the data
     const bool is_current_frame = (g->other_frame_number - 1) == img->current_frame_index;
     *is_dirty = is_current_frame;
@@ -2557,7 +2745,7 @@ handle_compose_command(GraphicsManager *self, bool *is_dirty, const GraphicsComm
     const size_t dest_sz = ((size_t)(dest_data.is_opaque ? 3 : 4)) * img->width * img->height;
     void *dest_buf = dest_data.buf;
     dest_data.buf = NULL;
-    if (!add_to_cache(self, key, &dest_buf, dest_sz, transient)) {
+    if (!add_to_cache(self, img, dest_frame->id, &dest_buf, dest_sz, transient)) {
         free(dest_buf);
         if (PyErr_Occurred()) PyErr_Print();
         set_command_failed_response("ENOSPC", "Failed to store image data in cache");
@@ -3171,6 +3359,118 @@ grman_rescale(GraphicsManager *self, CellPixelSize cell) {
     }
 }
 
+// Reading image data {{{
+
+// The raw data in each chunk of the reply to a read command, as in the chunks
+// clients transmit data in, whose base64 encoding is 4096 bytes
+#define READ_CHUNK_SIZE 3072u
+// The most data sent in the reply to a read command, its base64 encoding has
+// to fit in the buffer of the data written to the child
+#define MAX_READ_DATA_SIZE (64u * 1024u * 1024u)
+
+// Allows a=r commands that have token as their payload to read the data of
+// the images of self, refuses them all when sz is zero
+void
+grman_set_read_token(GraphicsManager *self, const uint8_t *token, size_t sz) {
+    self->read_token_sz = MIN(sz, sizeof(self->read_token));
+    memcpy(self->read_token, token, self->read_token_sz);
+}
+
+static bool
+is_read_token(const GraphicsManager *self, const uint8_t *payload, size_t sz) {
+    if (!self->read_token_sz || sz != self->read_token_sz) return false;
+    uint8_t diff = 0; // compared in constant time, the token is a secret
+    for (size_t i = 0; i < sz; i++) diff |= self->read_token[i] ^ payload[i];
+    return diff == 0;
+}
+
+// The reply to an a=r command is the data of a frame of the image, in the
+// same chunked escape codes clients transmit data with, which all have the id
+// of the image. It is too large for the response of the command, so it is
+// kept for the caller to write, see grman_read_reply(). Returns the response
+// for errors.
+static const char *
+handle_read_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload) {
+    if (!g->id && !g->image_number) {
+        REPORT_ERROR("Read graphics command without image id or number");
+        return NULL;
+    }
+    if (!is_read_token(self, payload, g->payload_sz)) {
+        set_command_failed_response("EPERM", "Reading image data needs the read token");
+        return finish_command_response(g, false);
+    }
+    Image *img = g->id ? img_by_client_id(self, g->id) : img_by_client_number(self, g->image_number);
+    if (!img) {
+        set_command_failed_response("ENOENT", "Read command refers to non-existent image with id: %u and number: %u", g->id, g->image_number);
+        return finish_command_response(g, false);
+    }
+    const uint32_t frame_number = g->frame_number ? g->frame_number : img->current_frame_index + 1;
+    Frame *f = img->root_frame_data_loaded ? frame_for_number(img, frame_number) : NULL;
+    if (!f) {
+        set_command_failed_response("ENOENT", "No frame with number: %u found", frame_number);
+        return finish_command_response(g, false);
+    }
+    CoalescedFrameData cfd = get_coalesced_frame_data(self, img, f);
+    if (!cfd.buf) {
+        if (PyErr_Occurred()) PyErr_Print();
+        set_command_failed_response("ENODATA", "Failed to read the data of frame: %u", frame_number);
+        return finish_command_response(g, false);
+    }
+    RAII_ALLOC(uint8_t, data, cfd.buf);
+    const uint32_t fmt = img->indexed_px_sz ? img->indexed_px_sz * 8u : (cfd.is_opaque ? RGB : RGBA);
+    const size_t sz = (size_t)img->width * img->height * (fmt / 8);
+    if (sz > MAX_READ_DATA_SIZE) {
+        set_command_failed_response("EFBIG", "The data of the frame is too large to send: %zu bytes", sz);
+        return finish_command_response(g, false);
+    }
+    char ids[64];
+    if (g->image_number) snprintf(ids, sizeof(ids), "i=%u,I=%u", img->client_id, g->image_number);
+    else snprintf(ids, sizeof(ids), "i=%u", img->client_id);
+    const size_t num_chunks = (sz + READ_CHUNK_SIZE - 1) / READ_CHUNK_SIZE;
+    const size_t header_sz = 128, chunk_b64_sz = 4 * READ_CHUNK_SIZE / 3;
+    char *buf = malloc(num_chunks * (header_sz + chunk_b64_sz));
+    if (!buf) fatal("Out of memory");
+    char *p = buf;
+    for (size_t i = 0, offset = 0; i < num_chunks; i++, offset += READ_CHUNK_SIZE) {
+        const size_t chunk = MIN(READ_CHUNK_SIZE, sz - offset);
+        if (i) p += snprintf(p, header_sz, "\x1b_G%s,m=%d;", ids, i + 1 < num_chunks);
+        else p += snprintf(p, header_sz, "\x1b_G%s,r=%u,f=%u,s=%u,v=%u,m=%d;", ids, frame_number, fmt, img->width, img->height, num_chunks > 1);
+        size_t b64_sz = chunk_b64_sz;
+        base64_encode8(data + offset, chunk, (unsigned char *)p, &b64_sz, true);
+        p += b64_sz;
+        *p++ = 0x1b;
+        *p++ = '\\';
+    }
+    free(self->read_reply.buf);
+    self->read_reply.buf = buf;
+    self->read_reply.sz = p - buf;
+    return NULL;
+}
+
+// The escape codes of the reply to the last command, when it read image data,
+// to be written to the child as they are, NULL otherwise
+const char *
+grman_read_reply(const GraphicsManager *self, size_t *sz) {
+    *sz = self->read_reply.sz;
+    return self->read_reply.buf;
+}
+
+// Frees the reply to the last read command once the caller tried to write it,
+// returning the response to write in its place when it was not written. The
+// client waits for the reply, so it is told when the reply did not fit in the
+// buffer of the data written to the child.
+const char *
+grman_finish_read_reply(GraphicsManager *self, const GraphicsCommand *g, bool written) {
+    free(self->read_reply.buf);
+    self->read_reply.buf = NULL;
+    self->read_reply.sz = 0;
+    if (written) return NULL;
+    set_command_failed_response("EFBIG", "The data of the frame is too large to send now");
+    return finish_command_response(g, false);
+}
+
+// }}}
+
 const char *
 grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, Cursor *c, bool *is_dirty, CellPixelSize cell) {
     const char *ret = NULL;
@@ -3282,6 +3582,7 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
                 ret = finish_command_response(g, true);
             }
             break;
+        case 'r': ret = handle_read_command(self, g, payload); break;
         default: REPORT_ERROR("Unknown graphics command action: %c", g->action); break;
     }
     return ret;

@@ -11,6 +11,7 @@ import zlib
 from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
+from typing import cast
 
 from kitty.fast_data_types import base64_decode, base64_encode, load_png_data, shm_unlink, shm_write
 
@@ -440,6 +441,79 @@ class TestGraphics(BaseTest):
         self.assertEqual(sorted(dc.holes()), holes)
         for k, v in data.items():
             self.assertEqual(dc.get(k), v)
+
+    def test_disk_cache_alias(self):
+        # An entry can be stored under more than one key without copying its
+        # data, see grman_copy_images_for_pager()
+        dc = self.create_screen().grman.disk_cache
+        dc.small_hole_threshold = 0
+        self.assertRaises(KeyError, dc.alias, b'missing', b'a')
+
+        dc.add(b'k1', b'a' * 100)
+        dc.alias(b'k1', b'a1')
+        dc.alias(b'k1', b'a1')
+        self.assertTrue(dc.wait_for_write())
+        self.ae(dc.get(b'a1'), b'a' * 100)
+        self.ae(dc.total_size, 100)
+        self.ae(dc.end_of_data_offset(), 100)
+        # another entry, as the write thread clears the cache when it has no entries
+        dc.add(b'other', b'o' * 10)
+        self.assertTrue(dc.wait_for_write())
+        # The entry is kept until all its keys are removed
+        self.assertTrue(dc.remove(b'k1'))
+        self.assertRaises(KeyError, dc.get, b'k1')
+        self.ae(dc.get(b'a1'), b'a' * 100)
+        self.ae(dc.total_size, 110)
+        self.ae(dc.holes(), frozenset())
+        self.assertTrue(dc.remove(b'a1'))
+        self.ae(dc.total_size, 10)
+        self.ae(dc.holes(), {(0, 100)})
+        dc.remove(b'other')
+
+        # Replacing the data of a key does not change that of its aliases
+        dc.add(b'k2', b'b' * 100)
+        dc.alias(b'k2', b'a2')
+        dc.add(b'k2', b'c' * 50)
+        self.assertTrue(dc.wait_for_write())
+        self.ae(dc.get(b'k2'), b'c' * 50)
+        self.ae(dc.get(b'a2'), b'b' * 100)
+        self.ae(dc.total_size, 150)
+        # An alias over an existing key replaces its entry
+        dc.alias(b'a2', b'k2')
+        self.ae(dc.get(b'k2'), b'b' * 100)
+        self.ae(dc.total_size, 100)
+        dc.remove(b'k2'), dc.remove(b'a2')
+        self.ae(dc.total_size, 0)
+
+        # The original key is removed while the entry is being written
+        dc.pause_writes()
+        dc.add(b'k3', b'd' * 100)
+        self.assertTrue(dc.wait_until_writes_paused())
+        dc.alias(b'k3', b'a3')
+        self.assertTrue(dc.remove(b'k3'))
+        self.assertTrue(dc.resume_writes())
+        self.assertTrue(dc.wait_for_write())
+        self.ae(dc.num_cached_in_ram(), 0)
+        self.ae(dc.get(b'a3'), b'd' * 100)
+        self.assertTrue(dc.remove(b'a3'))
+        self.ae(dc.total_size, 0)
+
+        # Defrag copies an entry with more than one key only once
+        dc.clear()
+        dc.defrag_factor = 1000
+        for i in range(10):
+            dc.add(f'k{i}'.encode(), bytes([65 + i]) * 100)
+        dc.alias(b'k9', b'a9')
+        self.assertTrue(dc.wait_for_write())
+        for i in range(9):
+            dc.remove(f'k{i}'.encode())
+        dc.defrag_factor = 2
+        dc.add(b'trigger', b'T' * 10)
+        self.assertTrue(dc.wait_for_write())
+        self.ae(dc.end_of_data_offset(), 110)
+        self.ae(dc.holes(), frozenset())
+        self.ae(dc.get(b'k9'), b'J' * 100)
+        self.ae(dc.get(b'a9'), b'J' * 100)
 
     def test_disk_cache_empty_entry_replaced(self):
         dc = self.create_screen().grman.disk_cache
@@ -1069,3 +1143,169 @@ class TestGraphics(BaseTest):
                     irc.render_image(bad, os.path.join(cache_path, 'out'))
                 self.assertFalse(os.path.exists(os.path.join(cache_path, 'out')))
             self.ae(irc.num_of_renders, num)
+
+    def test_images_for_scrollback_pager(self):
+        # kitty copies the images to the window of the scrollback pager and
+        # writes their placements in the text of the scrollback, which the
+        # pager places in the copies, see kittens/pager/images.go. Placed
+        # where the text puts them, they are drawn as in the window.
+        from kitty.window import as_text
+
+        cw, ch = 10, 20
+        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, cols=10, lines=5, scrollback=10)
+
+        def draw_placeholder(screen, image_id):
+            parse_bytes(screen, f'\x1b[38;5;{image_id}m\U0010eeee\U0010eeee\x1b[39m'.encode())
+
+        s.draw('ab')
+        put_image(s, 30, 50, id=1, cursor_movement=1, placement_id=5)
+        s.draw('cd')
+        s.carriage_return(), s.linefeed()
+        s.cursor_forward(5)
+        put_image(s, 20, 40, no_id=True, cursor_movement=1, num_lines=2, cell_x_off=3, cell_y_off=5, z=-1)
+        s.carriage_return(), s.linefeed()
+        put_image(s, 20, 30, id=3, cursor_movement=1, num_cols=4, x_off=2, y_off=3, width=10, height=12)
+        put_ref(s, id=3, parent_id=1, parent_placement_id=5, offset_from_parent_x=1, offset_from_parent_y=2)
+        s.carriage_return(), s.linefeed()
+        put_image(s, 10, 20, id=4, unicode_placeholder=1, num_cols=2, num_lines=1)
+        draw_placeholder(s, 4)
+        put_image(s, 4, 4, id=9, a='t')  # transmitted, never placed
+
+        def drawn(screen):
+            def rect(x):
+                return tuple(round(x[side], 4) for side in ('left', 'top', 'right', 'bottom'))
+
+            # with the view scrolled to the top of the history, which has the images that scrolled into it
+            # the images of Unicode placeholders are made when the lines are rendered
+            screen.update_only_line_graphics_data()
+            return sorted((rect(r['src_rect']), rect(r['dest_rect']), r['z_index']) for r in layers(screen, screen.historybuf.count))
+
+        def check(scroll_into_history):
+            for i in range(scroll_into_history):
+                s.carriage_return(), s.linefeed()
+            text = as_text(s, as_ansi=True, add_history=True, add_placements=True)
+            self.assertNotIn('\x1b_Ga=p', as_text(s, as_ansi=True, add_history=True))
+            self.ae(text.count('\x1b_Ga=p'), 5, repr(text))
+            d = self.create_screen(10, 5, scrollback=10, cell_width=cw, cell_height=ch)
+            d.copy_images_for_pager(s)
+            self.ae(d.grman.image_count, 4)
+            self.assertIsNone(d.grman.image_for_client_id(9))
+            parse_bytes(d, text.replace('\n', '\r\n').encode())
+            self.ae(d.historybuf.count, s.historybuf.count)
+            self.ae(drawn(d), drawn(s))
+            self.ae(len(drawn(s)), 5)
+
+        check(0)
+        check(4)
+
+    def test_images_for_scrollback_pager_share_the_disk_cache(self):
+        # The frames of the images copied for the pager are not copied, they
+        # stay in the disk cache of the window, which keeps them while the
+        # pager has them, even when the window deletes the images
+        s = self.create_screen()
+        li = make_send_command(s)
+        self.ae(li(a='T', i=1, payload='1' * 36).code, 'OK')
+        for i in range(2):
+            self.ae(li(a='f', i=1, payload=str(i + 2) * 12, c=1, s=2, v=2).code, 'OK')
+        self.ae(li(a='T', i=2, payload='4' * 36).code, 'OK')
+        before = {i: s.grman.image_for_client_id(i) for i in (1, 2)}
+
+        def frames(img):
+            return [img['data']] + [f['data'] for f in img['extra_frames']]
+
+        size = s.grman.disk_cache.total_size
+        d = self.create_screen()
+        d.copy_images_for_pager(s)
+        self.assertTrue(d.grman.disk_cache.wait_for_write())
+        self.ae(d.grman.disk_cache.total_size, 0)
+        self.ae(s.grman.disk_cache.total_size, size)
+        for i in (1, 2):
+            self.ae(frames(d.grman.image_for_client_id(i)), frames(before[i]))
+
+        # Changing a frame in the window does not change the copy
+        self.ae(li(a='f', i=1, r=2, payload='9' * 12, c=1, s=2, v=2).code, 'OK')
+        self.assertNotEqual(frames(s.grman.image_for_client_id(1)), frames(before[1]))
+        self.ae(frames(d.grman.image_for_client_id(1)), frames(before[1]))
+
+        # Deleting the images in the window
+        s.reset()
+        self.ae(s.grman.image_count, 0)
+        self.assertTrue(s.grman.disk_cache.wait_for_write())
+        self.ae(s.grman.disk_cache.total_size, size)
+        for i in (1, 2):
+            self.ae(frames(d.grman.image_for_client_id(i)), frames(before[i]))
+
+        # A copy of a copy, as when the pager is used in the window of a
+        # pager, which has placed the images
+        for i in (1, 2):
+            self.ae(make_send_command(d)(a='p', i=i, s=0, v=0, f=0, payload='').code, 'OK')
+        e = self.create_screen()
+        e.copy_images_for_pager(d)
+        d.reset()
+        for i in (1, 2):
+            self.ae(frames(e.grman.image_for_client_id(i)), frames(before[i]))
+
+        # The frames are released when the last copy is deleted
+        dc = s.grman.disk_cache
+        e.reset()
+        self.ae(dc.total_size, 0)
+        del s, d, e
+        self.ae(dc.total_size, 0)
+
+    def test_scrollback_pager_is_given_a_read_token(self):
+        # When the pager is ready, kitty copies the images to its window and
+        # gives it a token with which it reads their data, see Window.handle_overlay_ready()
+        from types import SimpleNamespace
+
+        from kitty.fast_data_types import set_boss
+        from kitty.window import Window
+
+        s = self.create_screen()
+        self.ae(make_send_command(s)(a='T', i=1, payload='1' * 36).code, 'OK')
+        d = self.create_screen()
+        for bad in (b'', b'x' * 65):
+            self.assertRaises(ValueError, d.grant_image_read_token, bad)
+        self.ae(d.callbacks.wtcbuf, b'')
+        pager = SimpleNamespace(screen=d, pager_images_from=1, tabref=lambda: None, keys_redirected_till_ready_from=0)
+        set_boss(SimpleNamespace(window_id_map={1: SimpleNamespace(screen=s)}))
+        try:
+            Window.handle_overlay_ready(cast(Window, pager), memoryview(b''))
+            written = bytes(d.callbacks.wtcbuf)
+            self.assertTrue(written.startswith(b'\x1b_Ga=r;') and written.endswith(b'\x1b\\'), written)
+            token = base64_decode(written[len(b'\x1b_Ga=r;') : -2])
+            self.ae(len(token), 32)
+            d.callbacks.clear()
+            send_command(d, 'a=r,i=1', token)
+            self.assertTrue(bytes(d.callbacks.wtcbuf).startswith(b'\x1b_Gi=1,r=1,f=24,s=4,v=3,m=0;'), d.callbacks.wtcbuf)
+            # A program in the window that says the pager is ready again gets nothing
+            d.callbacks.clear()
+            Window.handle_overlay_ready(cast(Window, pager), memoryview(b''))
+            self.ae(d.callbacks.wtcbuf, b'')
+            send_command(d, 'a=r,i=1', token)
+            self.assertTrue(bytes(d.callbacks.wtcbuf).startswith(b'\x1b_Gi=1,r=1'), d.callbacks.wtcbuf)
+        finally:
+            set_boss(None)
+
+    def test_images_in_command_output_for_scrollback_pager(self):
+        # Only the images in the output of the command are written for the
+        # pager, where they are in the output, see test_images_for_scrollback_pager
+        from kitty.window import cmd_output
+
+        cw, ch = 10, 20
+        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, cols=10, lines=8, scrollback=10)
+        put_image(s, 10, 20, id=1, cursor_movement=1)
+        s.carriage_return(), s.linefeed()
+        parse_bytes(s, b'\x1b]133;A\x07$ cmd\r\n\x1b]133;C\x07out')
+        put_image(s, 20, 40, id=2, cursor_movement=1, num_lines=2)
+        s.carriage_return(), s.linefeed()
+        s.draw('more'), s.carriage_return(), s.linefeed()
+        parse_bytes(s, b'\x1b]133;A\x07$ ')
+        text = cmd_output(s, as_ansi=True, add_placements=True)
+        self.assertNotIn('\x1b_Ga=p', cmd_output(s, as_ansi=True))
+        self.ae(text.count('\x1b_Ga=p'), 1, repr(text))
+        self.assertIn('out\x1b_Ga=p,q=2,C=1,i=2,', text)
+        d = self.create_screen(10, 8, scrollback=10, cell_width=cw, cell_height=ch)
+        d.copy_images_for_pager(s)
+        parse_bytes(d, text.replace('\n', '\r\n').encode())
+        # the image is in the first row of the output, after its text
+        self.ae([(round(r['dest_rect']['left'], 4), round(r['dest_rect']['top'], 4)) for r in layers(d)], [(round(-1 + 3 * dx, 4), -1.0)])

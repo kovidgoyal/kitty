@@ -75,6 +75,10 @@ func (self *Screen) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) 
 	if response != "" {
 		self.write_escape_code("\x1b_" + response + "\x1b\\")
 	}
+	if data := self.grman.read_reply; data != "" {
+		self.grman.read_reply = ""
+		self.write_escape_code(data)
+	}
 	if x != self.Cursor.X || y != self.Cursor.Y {
 		in_margins := self.cursor_within_margins()
 		if self.Cursor.X >= self.columns {

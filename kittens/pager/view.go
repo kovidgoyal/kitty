@@ -5,6 +5,7 @@ package pager
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/kovidgoyal/kitty/tools/vt"
 )
@@ -64,6 +65,32 @@ type View struct {
 	// The columns of a row that are selected, see SetSelection()
 	selection_bounds func(line, row, max_x int) (start, end int)
 	selection_style  func(*vt.CellStyle)
+	// The size of a cell in pixels, zero if not known, in which case no images are shown
+	cell_width, cell_height int
+}
+
+// Set the size of a cell in pixels, for laying out images
+func (self *View) SetCellSize(width, height int) { self.cell_width, self.cell_height = width, height }
+
+// The images in the view, whose rows start at the row top of the window, see images.go
+func (self *View) images_shown(w *window, top int) (ans []shown_image) {
+	if self.cell_width <= 0 || self.cell_height <= 0 {
+		return
+	}
+	// placements are sorted by row, so only those starting in the rows an image can reach the view from are looked at
+	ps := w.h.placements
+	first, _ := slices.BinarySearchFunc(ps, top-w.h.max_image_rows, func(p placement, row int) int { return p.row - row })
+	for i := first; i < len(ps) && ps[i].row < top+int(self.height); i++ {
+		p := &ps[i]
+		x := p.col
+		if !self.wrap {
+			x -= self.x
+		}
+		if s, ok := p.shown(x, p.row-top, int(self.columns), int(self.height), self.cell_width, self.cell_height); ok {
+			ans = append(ans, s)
+		}
+	}
+	return
 }
 
 // A view of the input, which stays at the end of it as it grows if follow is set and it is at the end
@@ -126,15 +153,21 @@ func (self *View) layout() layout {
 // The last checkpoint from which the row of the line is laid out exactly, see window.exact_for()
 func (self *View) checkpoint_for(line, row int) checkpoint {
 	_, cp, ok := self.src.CheckpointForLine(self.generation, line)
+	// images placed in the lines above can reach the line
+	first, images_above := line, ok && cp.image_lines > 0
+	if images_above {
+		first = cp.line - cp.image_lines
+		_, cp, ok = self.src.CheckpointForLine(self.generation, first)
+	}
 	if ok && !cp.safe {
-		_, cp, ok = self.src.CheckpointForLine(self.generation, line-unsafe_lines)
+		_, cp, ok = self.src.CheckpointForLine(self.generation, first-unsafe_lines)
 	}
 	if !ok {
 		// the input started again, the view is reset by SourceChanged(),
 		// until then it shows an empty window
 		cp = checkpoint{}
 	}
-	if self.wrap {
+	if self.wrap && !images_above {
 		if c, ok := self.cache().before(line, row); ok && c.offset > cp.offset {
 			cp = c
 		}
@@ -499,6 +532,8 @@ type Frame struct {
 	AtEnd bool
 	// What is in the rows, one for each row that has text
 	Info []RowInfo
+	// The images shown, see images.go
+	Images []shown_image
 }
 
 // The columns from up to but not including limit of the rows shown, counted
@@ -531,6 +566,7 @@ func (self *View) Render() (ans Frame, err error) {
 		ans.Rows = w.rect_restyled(top, bottom, x, x+self.columns, restyle)
 	}
 	ans.AtEnd = w.num_rows() <= bottom
+	ans.Images = self.images_shown(w, top)
 	_, size, num_lines := self.src.State()
 	switch {
 	case size == 0:

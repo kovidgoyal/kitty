@@ -144,6 +144,10 @@ typedef bool(container_row_func)(void *container, int y, const CPUCell **cells);
 // The record of the lines above the first one as_text_generic() writes, see ansi_bidi_continue()
 typedef uint8_t(ansi_bidi_above_func)(void *);
 typedef hyperlink_id_type(ansi_hyperlink_above_func)(void *);
+// The placements of images in the lines of a container that as_text_generic() writes, for the scrollback pager, see
+// grman_pager_placements(). Sets *ans, which the caller frees, to those in its lines [0, lines), sorted by row and
+// column, and *first_row to the row of the placements that line 0 is in. Returns their number.
+typedef size_t(ansi_placements_func)(void *container, index_type lines, PagerPlacement **ans, int32_t *first_row);
 void line_clear_text(Line *self, unsigned int at, unsigned int num, char_type ch);
 void line_apply_cursor(Line *self, const Cursor *cursor, unsigned int at, unsigned int num, bool clear_char);
 char_type line_get_char(Line *self, index_type at);
@@ -229,5 +233,6 @@ PyObject *as_text_generic(
     bool add_trailing_newline,
     ansi_bidi_above_func *bidi_above,
     ansi_hyperlink_above_func *hyperlink_above,
+    ansi_placements_func *placements,
     bool continues_previous);
 bool colors_for_cell(Line *self, const ColorProfile *cp, index_type *x, color_type *fg, color_type *bg, bool *reversed);

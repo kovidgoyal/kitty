@@ -623,6 +623,10 @@ func (st *screen_test_state) run_op(op test_op) any {
 			return text
 		}
 		return nil
+	case "grant_image_read_token":
+		if err := s.GrantImageReadToken([]byte(op_arg[string](t, op, 0))); err != nil {
+			t.Fatalf("%s: %s", st.msg, err)
+		}
 	case "historybuf.pagerhist_as_text":
 		return s.historybuf.PagerHistoryAsText(false)
 	case "historybuf.pagerhist_write":

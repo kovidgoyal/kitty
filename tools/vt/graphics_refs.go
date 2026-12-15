@@ -219,6 +219,9 @@ func (self *graphics_manager) handle_put_command(g *GraphicsCommand, c *Cursor, 
 			c.Y += uint(ref.effective_num_rows) - 1
 		}
 	}
+	if self.on_put != nil {
+		self.on_put(img, ref, g)
+	}
 	return img.client_id
 }
 
@@ -704,6 +707,8 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		}
 		self.handle_compose_command(g, img)
 		ret = self.finish_command_response(g, true)
+	case 'r':
+		ret = self.handle_read_command(g, payload)
 	default:
 		self.report_error("Unknown graphics command action: %c", action)
 	}

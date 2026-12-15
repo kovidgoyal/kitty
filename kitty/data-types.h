@@ -270,6 +270,16 @@ typedef enum { UNKNOWN_PROMPT_KIND = 0, PROMPT_START = 1, SECONDARY_PROMPT = 2, 
 typedef struct {
     int x;
 } *HYPERLINK_POOL_HANDLE;
+// A placement of an image written by the ANSI export of the scrollback for the
+// scrollback pager, as the escape code that places it, at the cell where it
+// starts, see grman_pager_placements(). The escape code has at most eleven
+// numbers of at most eleven chars each, and fewer than sixty other chars.
+typedef struct PagerPlacement {
+    int32_t row;
+    uint32_t column;
+    char cmd[200];
+} PagerPlacement;
+
 typedef struct {
     Py_UCS4 *buf;
     size_t len, capacity;

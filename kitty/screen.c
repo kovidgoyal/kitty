@@ -40,6 +40,7 @@
 #include "modes.h"
 #include "char-props.h"
 #include "simd-string.h"
+#include "base64.h"
 #include "wcswidth.h"
 #include <stdalign.h>
 #include <stdio.h>
@@ -4437,6 +4438,12 @@ screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const u
     unsigned int x = self->cursor->x, y = self->cursor->y;
     const char *response = grman_handle_command(self->grman, cmd, payload, self->cursor, &self->is_dirty, self->cell_size);
     if (response != NULL) write_escape_code_to_child(self, ESC_APC, response);
+    size_t sz;
+    const char *data = grman_read_reply(self->grman, &sz);
+    if (data != NULL) {
+        response = grman_finish_read_reply(self->grman, cmd, write_to_child(self, data, sz) || !self->window_id);
+        if (response != NULL) write_escape_code_to_child(self, ESC_APC, response);
+    }
     if (x != self->cursor->x || y != self->cursor->y) {
         bool in_margins = cursor_within_margins(self);
         if (self->cursor->x >= self->columns) {
@@ -9127,12 +9134,48 @@ range_bidi_above(void *x) {
 
 static PyObject *
 as_text(Screen *self, PyObject *args) {
-    return as_text_generic(args, self, get_visual_line, visual_row_cells, self->lines, &self->as_ansi_buf, false, visual_bidi_above, NULL, false);
+    return as_text_generic(args, self, get_visual_line, visual_row_cells, self->lines, &self->as_ansi_buf, false, visual_bidi_above, NULL, NULL, false);
+}
+
+// The placements of the images of the main screen in the range lines [first_row, first_row + lines), see ansi_placements_func
+static size_t
+range_placements(Screen *self, int32_t first_row, index_type lines, PagerPlacement **ans) {
+    return grman_pager_placements(self->main_grman, false, first_row, first_row + (int32_t)lines, self->columns, ans);
+}
+
+static size_t
+screen_placements(void *x, index_type lines, PagerPlacement **ans, int32_t *first_row) {
+    *first_row = 0;
+    return range_placements(x, 0, lines, ans);
+}
+
+static size_t
+history_placements(void *x, index_type lines, PagerPlacement **ans, int32_t *first_row) {
+    Screen *self = x;
+    *first_row = -(int32_t)self->historybuf->count;
+    return range_placements(self, *first_row, lines, ans);
 }
 
 static PyObject *
 as_text_non_visual(Screen *self, PyObject *args) {
-    return as_text_generic(args, self, get_range_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, NULL, false);
+    return as_text_generic(
+        args, self, get_range_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, NULL, screen_placements, false);
+}
+
+// The escape codes that create the virtual placements of the images of the main screen in the window of the scrollback
+// pager, see grman_pager_placements()
+static PyObject *
+pager_virtual_placements(Screen *self, PyObject *args UNUSED) {
+    PagerPlacement *items = NULL;
+    const size_t count = grman_pager_placements(self->main_grman, true, 0, 0, self->columns, &items);
+    RAII_PyObject(ans, PyUnicode_FromString(""));
+    for (size_t i = 0; ans && i < count; i++) {
+        PyObject *t = PyUnicode_FromFormat("%U%s", ans, items[i].cmd);
+        Py_CLEAR(ans);
+        ans = t;
+    }
+    free(items);
+    return Py_XNewRef(ans);
 }
 
 static PyObject *
@@ -9147,12 +9190,13 @@ as_text_for_history_buf(Screen *self, PyObject *args) {
         true,
         pagerhist_bidi_above,
         pagerhist_hyperlink_above,
+        history_placements,
         false);
 }
 
 static PyObject *
 as_text_generic_wrapper(Screen *self, PyObject *args, get_line_func get_line) {
-    return as_text_generic(args, self, get_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, NULL, false);
+    return as_text_generic(args, self, get_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, NULL, NULL, false);
 }
 
 static PyObject *
@@ -9192,6 +9236,16 @@ offset_bidi_above(void *x) {
 static hyperlink_id_type
 offset_pagerhist_hyperlink_above(void *x) {
     return historybuf_pagerhist_hyperlink_open(((OutputOffset *)x)->screen->historybuf, true);
+}
+
+// The placements of the images of the main screen in the lines of the output, see ansi_placements_func. The images of
+// the alternate screen are not written, as there is no ANSI text of it for the scrollback pager.
+static size_t
+offset_placements(void *x, index_type lines, PagerPlacement **ans, int32_t *first_row) {
+    OutputOffset *r = x;
+    *first_row = r->start;
+    if (r->screen->linebuf != r->screen->main_linebuf) return 0;
+    return range_placements(r->screen, r->start, lines, ans);
 }
 
 static bool
@@ -9474,6 +9528,7 @@ cmd_output(Screen *self, PyObject *args) {
                 false,
                 offset_bidi_above,
                 offset_pagerhist_hyperlink_above,
+                offset_placements,
                 after_pagerhist));
         if (!ret) return NULL;
     }
@@ -10802,6 +10857,40 @@ smooth_scroll_overflow(Screen *self, PyObject *args) {
     return Py_NewRef(ans);
 }
 
+// Gives the screen of the window of the scrollback pager, the main or alternate one that it uses, a copy of the images
+// placed on the main screen of src, whose scrollback the pager shows, see grman_copy_images_for_pager()
+static PyObject *
+copy_images_for_pager(Screen *self, PyObject *src) {
+    if (Py_TYPE(src) != Py_TYPE(self)) {
+        PyErr_SetString(PyExc_TypeError, "Not a Screen");
+        return NULL;
+    }
+    grman_copy_images_for_pager(((Screen *)src)->main_grman, self->grman);
+    Py_RETURN_NONE;
+}
+
+// Allows the program in the window to read the data of the images of the
+// window, with a=r commands that have token as their payload, and sends it the
+// token. kitty gives the scrollback pager a token, see Window.handle_overlay_ready()
+static PyObject *
+grant_image_read_token(Screen *self, PyObject *args) {
+    const char *token;
+    Py_ssize_t sz;
+    if (!PyArg_ParseTuple(args, "s#", &token, &sz)) return NULL;
+    if (sz < 1 || (size_t)sz > MAX_IMAGE_READ_TOKEN_SIZE) {
+        PyErr_Format(PyExc_ValueError, "The image read token must have 1 to %u bytes", MAX_IMAGE_READ_TOKEN_SIZE);
+        return NULL;
+    }
+    grman_set_read_token(self->main_grman, (const uint8_t *)token, sz);
+    grman_set_read_token(self->alt_grman, (const uint8_t *)token, sz);
+    char buf[16 + 4 * MAX_IMAGE_READ_TOKEN_SIZE / 3 + 4] = "Ga=r;";
+    size_t b64_sz = sizeof(buf) - 6;
+    base64_encode8((const unsigned char *)token, sz, (unsigned char *)buf + 5, &b64_sz, true);
+    buf[5 + b64_sz] = 0;
+    write_escape_code_to_child(self, ESC_APC, buf);
+    Py_RETURN_NONE;
+}
+
 static PyObject *
 pause_rendering(Screen *self, PyObject *args) {
     int msec = 100;
@@ -11768,14 +11857,15 @@ static PyMethodDef methods[] = {
         MND(cmd_output, METH_VARARGS) MND(tab, METH_NOARGS) MND(backspace, METH_NOARGS) MND(linefeed, METH_NOARGS) MND(carriage_return, METH_NOARGS)
             MND(set_tab_stop, METH_NOARGS) MND(clear_tab_stop, METH_VARARGS) MND(reset_tab_stops, METH_NOARGS) MND(start_selection, METH_VARARGS)
                 MND(update_selection, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
-    MND(reverse_index, METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS)
-        MND(ignore_bells_for, METH_VARARGS) MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_NOARGS)
-            MND(current_key_encoding_flags, METH_NOARGS) MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS)
-                MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS) MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O)
-                    MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS) MND(send_escape_code_to_child, METH_VARARGS)
-                        MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS) MND(smooth_scroll_define, METH_VARARGS)
-                            MND(smooth_scroll, METH_VARARGS) MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS)
-                                MND(smooth_scroll_regions, METH_NOARGS) MND(smooth_scroll_overflow, METH_VARARGS)
+    MND(reverse_index,
+        METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS) MND(ignore_bells_for, METH_VARARGS)
+        MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_NOARGS) MND(current_key_encoding_flags, METH_NOARGS)
+            MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS) MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS)
+                MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O) MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS)
+                    MND(send_escape_code_to_child, METH_VARARGS) MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS)
+                        MND(copy_images_for_pager, METH_O) MND(grant_image_read_token, METH_VARARGS) MND(pager_virtual_placements, METH_NOARGS)
+                            MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS) MND(smooth_scroll_to, METH_VARARGS)
+                                MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(smooth_scroll_overflow, METH_VARARGS)
                                     MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS) MND(registered_glyph_at, METH_VARARGS)
                                         MND(glyph_usage, METH_NOARGS) MND(toggle_alt_screen, METH_NOARGS) MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O)
                                             MND(paste_bytes, METH_O) MND(focus_changed, METH_O) MND(has_focus, METH_NOARGS)

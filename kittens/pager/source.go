@@ -5,6 +5,7 @@ package pager
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -42,8 +43,14 @@ type checkpoint struct {
 	// For a checkpoint at the start of a line, whether no scaled text in the
 	// lines above it can reach the line, so that it is laid out from the
 	// checkpoint as from the start of the input, see window.exact_for()
-	safe  bool
-	style vt.CellStyle
+	safe bool
+	// The number of lines above the line of a checkpoint at the start of a
+	// line that images placed in them can reach, so that they are laid out
+	// to know of the images, see image_reach
+	image_lines int
+	// The number of graphics commands before the checkpoint, see placed_image
+	graphics int
+	style    vt.CellStyle
 	// The active hyperlink, if url is not empty
 	hyperlink_id, hyperlink_url string
 }
@@ -70,6 +77,61 @@ type scan_handler struct {
 	reach int
 	// Whether there is text after the last hard line break
 	text_after_break bool
+	// The images placed in the lines so far that can reach the current line
+	images []image_reach
+	// The images that graphics commands transmitted, see images.go
+	store *vt.Images
+	// The number of graphics commands
+	graphics int
+	// The images the graphics commands placed, sorted by the number of the command
+	placed []placed_image
+	// The virtual placements of images, see images.go
+	virtual []vt.PlacedImage
+	// The ids of the images placed that the terminal has, see TerminalImages()
+	in_terminal map[uint32]bool
+}
+
+// An image the graphics command placed, counting the commands from 1
+type placed_image struct {
+	n int
+	vt.PlacedImage
+}
+
+// The line an image is placed in, and the last line it can take up rows of,
+// assuming that every line takes up at least a row
+type image_reach struct{ start, reach int }
+
+// Keep the images transmitted, note the images placed, how far they can
+// reach, and the virtual placements, see images.go
+func (h *scan_handler) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload []byte) {
+	h.graphics++
+	p, ok := h.store.Handle(cmd, payload)
+	if !ok {
+		if cmd.Action != 'p' || cmd.Id == 0 {
+			return
+		}
+		// an image the terminal has, as kitty gives the pager the images of the scrollback
+		p = vt.PlacedImage{Cmd: *cmd}
+		h.in_terminal[cmd.Id] = true
+	}
+	if p.Cmd.Unicode_placement != 0 {
+		if len(h.virtual) < max_virtual_placements {
+			h.virtual = append(h.virtual, p)
+		}
+	} else {
+		h.placed = append(h.placed, placed_image{n: h.graphics, PlacedImage: p})
+		h.images = append(h.images, image_reach{start: h.line_breaks, reach: h.line_breaks + max_image_rows(&p.Cmd) - 1})
+	}
+}
+
+// The number of lines before the current one that images placed in them can reach, see checkpoint.image_lines
+func (h *scan_handler) image_lines() int {
+	h.images = slices.DeleteFunc(h.images, func(r image_reach) bool { return r.reach < h.line_breaks })
+	ans := 0
+	for _, r := range h.images {
+		ans = max(ans, h.line_breaks-r.start)
+	}
+	return ans
 }
 
 func (h *scan_handler) Draw(text []rune) {
@@ -157,7 +219,7 @@ func (self *Source) reset() {
 	self.chunks, self.size = nil, 0
 	self.checkpoints = []checkpoint{{safe: true}}
 	self.next_checkpoint, self.newlines_since_checkpoint = self.checkpoint_interval, 0
-	self.scanner = &scan_handler{reach: -1}
+	self.scanner = &scan_handler{reach: -1, store: vt.NewImages(nil), in_terminal: map[uint32]bool{}}
 	self.scanner.parser = vt.NewParser(self.scanner)
 	self.generation++
 }
@@ -214,8 +276,8 @@ func (self *Source) scan(data []byte, offset int64) {
 		data, offset = data[idx+1:], offset+int64(idx+1)
 		if is_break {
 			self.checkpoints = append(self.checkpoints, checkpoint{
-				offset: offset, line: h.line_breaks, style: h.style, safe: h.reach < h.line_breaks,
-				hyperlink_id: h.hyperlink_id, hyperlink_url: h.hyperlink_url})
+				offset: offset, line: h.line_breaks, style: h.style, safe: h.reach < h.line_breaks, image_lines: h.image_lines(),
+				graphics: h.graphics, hyperlink_id: h.hyperlink_id, hyperlink_url: h.hyperlink_url})
 			self.next_checkpoint, self.newlines_since_checkpoint = offset+self.checkpoint_interval, 0
 		}
 	}
@@ -259,6 +321,48 @@ func (self *Source) CheckpointForLine(generation uint64, line int) (idx int, cp 
 		idx = max(0, idx-1)
 	}
 	return idx, self.checkpoints[idx], true
+}
+
+// The image the nth graphics command placed, counting from 1, ok is false if
+// it placed none or the source is no longer of the generation
+func (self *Source) PlacedImage(generation uint64, n int) (ans vt.PlacedImage, ok bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if generation != self.generation {
+		return
+	}
+	p := self.scanner.placed
+	if idx, found := slices.BinarySearchFunc(p, n, func(p placed_image, n int) int { return p.n - n }); found {
+		return p[idx].PlacedImage, true
+	}
+	return
+}
+
+// The pixels of an image to transmit to the terminal, see vt.Images.Pixels()
+func (self *Source) ImagePixels(image uint64) (data []byte, format, width, height uint32, ok bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	data, format, width, height, ok = self.scanner.store.Pixels(image)
+	// a command can change the frame after the lock is released
+	return slices.Clone(data), format, width, height, ok
+}
+
+// The ids of the images placed in the input that it did not transmit, which
+// the terminal has, as kitty gives the pager the images of the scrollback, sorted
+func (self *Source) TerminalImages() []uint32 {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return slices.Sorted(maps.Keys(self.scanner.in_terminal))
+}
+
+// The virtual placements of images read, after the first skip of them
+func (self *Source) VirtualPlacements(skip int) []vt.PlacedImage {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if skip >= len(self.scanner.virtual) {
+		return nil
+	}
+	return slices.Clone(self.scanner.virtual[skip:])
 }
 
 // The data at offset, at most limit bytes of it, which can be fewer if they

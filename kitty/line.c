@@ -818,6 +818,35 @@ continued_line_limit(const Line *self, ANSILineState *s, bool skip_multiline_non
     return self->xnum - xlimit < width ? xlimit : self->xnum;
 }
 
+// Writes the placements of images that start in the cells before column x, see ansi_placements_func
+static void
+write_placements_before(ANSILineState *s, index_type x) {
+    while (s->num_placements && s->placements->column < x) {
+        close_multicell(s);
+        write_ascii_to_ansi_buf(s, s->placements->cmd);
+        s->placements++;
+        s->num_placements--;
+    }
+}
+
+// Writes the placements of images that start in the cells after the text of the line, at column x, with the default
+// style and no hyperlink, moving the cursor to them with spaces, as the scrollback pager places images at the cursor
+static void
+write_placements_after_text(ANSILineState *s, index_type x) {
+    if (!s->num_placements) return;
+    if (s->output_buf->active_hyperlink_id) write_hyperlink_to_ansi_buf(s, 0);
+    const CellStyle defaults = {0};
+    if (!style_eq(&s->prev_style, &defaults)) {
+        write_sgr_to_ansi_buf(s, "");
+        s->prev_style = defaults;
+    }
+    while (s->num_placements) {
+        for (; x < s->placements->column; x++) write_ch_to_ansi_buf(s, ' ');
+        s->wrote_text = true;
+        write_placements_before(s, x + 1);
+    }
+}
+
 static void
 finish_ansi_line(const Line *self, ANSILineState *s, bool continues_previous_line, bool continued) {
     if (continues_previous_line && !s->wrote_text) {
@@ -863,6 +892,7 @@ line_as_ansi(Line *self, ANSILineState *s, index_type start_at, index_type stop_
     if (UNLIKELY(s->bidi_prefix)) ansi_bidi_write_prefix(s);
     if (s->limit <= start_at) {
         if (s->output_buf->active_hyperlink_id && start_at == 0 && !self->cpu_cells[0].hyperlink_id) write_hyperlink_to_ansi_buf(s, 0);
+        write_placements_after_text(s, start_at);
         finish_ansi_line(self, s, continues_previous_line, continued && stop_before >= self->xnum);
         return s->escape_code_written;
     }
@@ -871,6 +901,7 @@ line_as_ansi(Line *self, ANSILineState *s, index_type start_at, index_type stop_
     uint32_t prev_style_idx = UINT32_MAX;
 
     for (s->pos = start_at; s->pos < s->limit; s->pos++) {
+        if (UNLIKELY(s->num_placements)) write_placements_before(s, s->pos + 1);
         if (s->output_buf->hyperlink_pool) {
             hyperlink_id_type hid = self->cpu_cells[s->pos].hyperlink_id;
             if (hid != s->output_buf->active_hyperlink_id) write_hyperlink_to_ansi_buf(s, hid);
@@ -895,6 +926,7 @@ line_as_ansi(Line *self, ANSILineState *s, index_type start_at, index_type stop_
             next++;
         }
     }
+    write_placements_after_text(s, s->limit);
     finish_ansi_line(self, s, continues_previous_line, continued && stop_before >= self->xnum);
     close_multicell(s);
     // A terminal writing the text of the next line moves the cursor past the cells not written at the end of this line
@@ -1382,6 +1414,7 @@ as_text_generic(
     bool add_trailing_newline,
     ansi_bidi_above_func *bidi_above,
     ansi_hyperlink_above_func *hyperlink_above,
+    ansi_placements_func *placements,
     bool continues_previous) {
 #define APPEND(x)                                                           \
     {                                                                       \
@@ -1404,9 +1437,14 @@ as_text_generic(
     // continues_previous: the output is appended to that of the lines above, so a bidi paragraph it opened stays open, see
     // ansi_bidi_continue(). hyperlink_above: the hyperlink left open by the output of the lines above, which the output then
     // continues or closes. continued_by_next: the output of the lines below is appended to it, so a paragraph they continue is
-    // left open.
-    int as_ansi = 0, insert_wrap_markers = 0, continues_previous_arg = 0, continued_by_next = 0;
-    if (!PyArg_ParseTuple(args, "O|pppp", &callback, &as_ansi, &insert_wrap_markers, &continues_previous_arg, &continued_by_next)) return NULL;
+    // left open. with_placements: the ANSI text places the images in the lines, for containers that have placements.
+    int as_ansi = 0, insert_wrap_markers = 0, continues_previous_arg = 0, continued_by_next = 0, with_placements = 0;
+    if (!PyArg_ParseTuple(args, "O|ppppp", &callback, &as_ansi, &insert_wrap_markers, &continues_previous_arg, &continued_by_next, &with_placements))
+        return NULL;
+    RAII_ALLOC(PagerPlacement, placement_items, NULL);
+    size_t num_placements = 0, next_placement = 0;
+    int32_t first_row = 0;
+    if (as_ansi && with_placements && placements) num_placements = placements(container, lines, &placement_items, &first_row);
     PyObject *t = NULL;
     RAII_PyObject(nl, PyUnicode_FromString("\n"));
     RAII_PyObject(cr, PyUnicode_FromString("\r"));
@@ -1435,6 +1473,13 @@ as_text_generic(
             zero_at_ptr(&s.prev_style);
             ansi_bidi_row_start(&s, line);
             neighbours.y = (int)y;
+            if (UNLIKELY(num_placements)) {
+                // the placements that start in the line
+                const int32_t row = first_row + (int32_t)y;
+                while (next_placement < num_placements && placement_items[next_placement].row < row) next_placement++;
+                s.placements = placement_items + next_placement;
+                for (s.num_placements = 0; next_placement < num_placements && placement_items[next_placement].row == row; next_placement++) s.num_placements++;
+            }
             if (!y && (continues_previous || continues_previous_arg)) {
                 // The output continues that of the line above, which can
                 // continue on this line, and end with cells not written, as

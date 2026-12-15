@@ -11,6 +11,8 @@
 // Bitmask values for GraphicsCommand.usage_hints
 #define GRAPHICS_USAGE_HINT_TRANSIENT 1u
 
+#define MAX_IMAGE_READ_TOKEN_SIZE 64u
+
 typedef struct {
     unsigned char action, transmission_type, compressed, delete_action, report_supported;
     uint32_t format, more, id, image_number, data_sz, data_offset, placement_id, quiet, parent_id, parent_placement_id, usage_hints;
@@ -153,6 +155,10 @@ typedef struct {
     uint32_t max_loops, current_loop;
     monotonic_t current_frame_shown_at;
     ref_map refs_by_internal_id;
+    // The disk cache that has the frames of an image copied from another
+    // graphics manager, see grman_copy_images_for_pager(). NULL when they are
+    // in the disk cache of the graphics manager of the image.
+    PyObject *frames_cache;
 } Image;
 
 typedef struct {
@@ -202,6 +208,18 @@ typedef struct {
     size_t num_of_smooth_scroll_refs;
     size_t used_storage;
     PyObject *disk_cache;
+    // Unique to each graphics manager, it is in the cache keys of the frames
+    // of its images that are in the disk cache of another graphics manager
+    uint32_t cache_namespace;
+    // The token a=r commands must have to read the data of images, see
+    // grman_set_read_token(). Reading is refused when read_token_sz is zero.
+    uint8_t read_token[MAX_IMAGE_READ_TOKEN_SIZE];
+    size_t read_token_sz;
+    // The reply to the last a=r command, see handle_read_command()
+    struct {
+        char *buf;
+        size_t sz;
+    } read_reply;
     bool has_images_needing_animation, context_made_current_for_this_command;
     id_type window_id;
     image_map images_by_internal_id;
@@ -321,6 +339,11 @@ png_from_data(void *png_data, size_t png_data_sz, const char *path_for_error_mes
 bool image_path_to_bitmap(const char *path, uint8_t **data, unsigned int *width, unsigned int *height, size_t *sz);
 bool scan_active_animations(GraphicsManager *self, const monotonic_t now, monotonic_t *minimum_gap, bool os_window_context_set);
 void grman_pause_rendering(GraphicsManager *self, GraphicsManager *dest);
+void grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest);
+void grman_set_read_token(GraphicsManager *self, const uint8_t *token, size_t sz);
+const char *grman_read_reply(const GraphicsManager *self, size_t *sz);
+const char *grman_finish_read_reply(GraphicsManager *self, const GraphicsCommand *g, bool written);
+size_t grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t first_row, int32_t limit_row, index_type columns, PagerPlacement **ans);
 PyObject *grman_render_data_as_python(GraphicsManager *self);
 void grman_mark_layers_dirty(GraphicsManager *self);
 void grman_set_window_id(GraphicsManager *self, id_type id);
