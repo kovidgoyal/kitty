@@ -47,6 +47,9 @@ type HistoryBuf struct {
 	pagerhist *pager_history
 	// The hyperlinks of the lines, which are written to the pager history. Set by the Screen.
 	Hyperlinks *HyperlinkPool
+	// neighbour_row_of_oldest_line() as a func value, which is allocated each
+	// time one is made
+	neighbour_row func(dy int) ([]Cell, bool)
 }
 
 // Create a history buffer for at most ynum lines of xnum cells. The text cache,
@@ -59,7 +62,9 @@ func NewHistoryBuf(xnum, ynum uint, tc *TextCache) (*HistoryBuf, error) {
 	if tc == nil {
 		tc = NewTextCache()
 	}
-	return &HistoryBuf{xnum: xnum, ynum: ynum, text_cache: tc}, nil
+	ans := &HistoryBuf{xnum: xnum, ynum: ynum, text_cache: tc}
+	ans.neighbour_row = ans.neighbour_row_of_oldest_line
+	return ans, nil
 }
 
 func (self *HistoryBuf) Xnum() uint        { return self.xnum }
@@ -191,7 +196,7 @@ func (self *HistoryBuf) push(line Line) {
 	self.num_pushed++
 	if self.count == self.ynum {
 		if self.pagerhist != nil {
-			self.pagerhist.push(self.line_at_readonly(self.start_of_data), self.Hyperlinks, self.neighbour_row_of_oldest_line)
+			self.pagerhist.push(self.line_at_readonly(self.start_of_data), self.Hyperlinks, self.neighbour_row)
 		}
 		self.start_of_data = (self.start_of_data + 1) % self.ynum
 	} else {

@@ -26,6 +26,21 @@ func BenchmarkScreenASCIIText(b *testing.B) {
 	benchmark_screen_parse(b, strings.Repeat("The quick brown fox jumps over the lazy dog. 0123456789\r\n", 2000), 120, 50)
 }
 
+// Lines that leave the history go to the pager history, as in kitty with scrollback_pager_history_size set
+func BenchmarkScreenASCIITextWithPagerHistory(b *testing.B) {
+	s, err := NewScreen(120, 50, 1000)
+	if err != nil {
+		b.Fatal(err)
+	}
+	s.SetScrollbackPagerHistorySize(1024 * 1024)
+	p := NewParser(s)
+	raw := []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. 0123456789\r\n", 2000))
+	b.SetBytes(int64(len(raw)))
+	for b.Loop() {
+		p.Parse(raw)
+	}
+}
+
 func BenchmarkScreenUnicodeText(b *testing.B) {
 	benchmark_screen_parse(b, strings.Repeat("Ünïcödé tëxt 日本語のテキスト and some emoji 😀 mixed in\r\n", 2000), 120, 50)
 }

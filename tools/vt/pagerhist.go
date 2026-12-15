@@ -5,7 +5,6 @@ package vt
 import (
 	"bytes"
 	"fmt"
-	"slices"
 	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
@@ -23,14 +22,19 @@ type pager_history struct {
 	maximum_size int
 	// Whether the screen was resized since the history was written
 	rewrap_needed bool
-	// The cells of the last line written, so that the lines of the history buffer know the line above them
+	// The cells of the last line written, so that the lines of the history
+	// buffer know the line above them, empty if it is not known
 	last_line []Cell
 	// The hyperlink that is open at the end of the text, which continues in the lines that follow.
 	// hyperlink_max_number, the id of no hyperlink, when it is no longer in the pool, see remap_pagerhist_hyperlink()
 	active_hyperlink_id uint16
+	// The text of the line push() writes, as code points then as UTF-8, kept
+	// so that they are not allocated for each line
+	output []rune
+	text   []byte
 }
 
-func (ph *pager_history) forget_last_line() { ph.last_line = nil }
+func (ph *pager_history) forget_last_line() { ph.last_line = ph.last_line[:0] }
 
 func (ph *pager_history) len() int { return len(ph.buf) - ph.start }
 
@@ -50,18 +54,22 @@ func (ph *pager_history) write(b []byte) bool {
 	return true
 }
 
-// Write text of any size, of which only the last maximum_size bytes are kept, as it is written character by
+// Write UTF-8 text of any size, of which only the last maximum_size bytes are kept, as it is written character by
 // character. Returns false if a character is too large to be stored.
-func (ph *pager_history) write_text(s string) bool {
-	for _, r := range s {
-		if utf8.RuneLen(r) > ph.maximum_size {
-			return false
+func (ph *pager_history) write_text(s []byte) bool {
+	if ph.maximum_size < utf8.UTFMax {
+		for rest := s; len(rest) > 0; {
+			r, n := utf8.DecodeRune(rest)
+			if utf8.RuneLen(r) > ph.maximum_size {
+				return false
+			}
+			rest = rest[n:]
 		}
 	}
 	if len(s) > ph.maximum_size {
 		s = s[len(s)-ph.maximum_size:]
 	}
-	ph.append([]byte(s))
+	ph.append(s)
 	return true
 }
 
@@ -81,13 +89,18 @@ func (ph *pager_history) write_string(s string) bool { return ph.write([]byte(s)
 
 // Add the line, which is leaving the history buffer
 func (ph *pager_history) push(line Line, hyperlinks *HyperlinkPool, neighbour_row func(dy int) ([]Cell, bool)) {
-	s := ANSIState{Hyperlinks: hyperlinks, NeighbourRow: neighbour_row, active_hyperlink_id: ph.active_hyperlink_id}
+	s := ANSIState{Output: ph.output[:0], Hyperlinks: hyperlinks, NeighbourRow: neighbour_row, active_hyperlink_id: ph.active_hyperlink_id}
 	s.WriteLine(line, 0, uint(len(line.Cells)), 0, true)
+	ph.output = s.Output
+	ph.text = ph.text[:0]
+	for _, r := range s.Output {
+		ph.text = utf8.AppendRune(ph.text, r)
+	}
 	continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
 	ph.write_string("\x1b[m")
-	if ph.write_text(string(s.Output)) {
+	if ph.write_text(ph.text) {
 		ph.active_hyperlink_id = s.active_hyperlink_id
-		ph.last_line = slices.Clone(line.Cells)
+		ph.last_line = append(ph.last_line[:0], line.Cells...)
 		if continued {
 			ph.write_string("\r")
 		} else {

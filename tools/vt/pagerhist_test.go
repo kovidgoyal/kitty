@@ -22,3 +22,23 @@ func TestPagerHistoryHyperlinksAfterResize(t *testing.T) {
 		t.Fatalf("the hyperlink is missing from the pager history: %q", got)
 	}
 }
+
+// Text is kept up to the size of the pager history, unless a char of it is larger
+func TestPagerHistoryWriteText(t *testing.T) {
+	for _, tc := range []struct {
+		size        int
+		text, kept  string
+		all_written bool
+	}{
+		{3, "ab", "ab", true},
+		{3, "abcd", "bcd", true},
+		{3, "a€", "€", true},
+		{3, "a😀", "", false},
+		{4, "a😀", "😀", true},
+	} {
+		ph := &pager_history{maximum_size: tc.size}
+		if ok := ph.write_text([]byte(tc.text)); ok != tc.all_written || string(ph.bytes()) != tc.kept {
+			t.Fatalf("%q with a size of %d: written: %v, kept: %q", tc.text, tc.size, ok, ph.bytes())
+		}
+	}
+}
