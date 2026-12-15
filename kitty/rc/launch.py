@@ -99,6 +99,8 @@ of the SIGNAL is printed, if available, otherwise the signal number with a leadi
 With :option:`--hold` it is the exit code of the program, not of the shell run after it. If the exit
 of the program cannot be reported, such as when the window is closed before the program exits or a
 launch wrapper holds the window, it is that of the process of the window, as without :option:`--hold`.
+Note that on macOS, when no program is specified, the default shell is run via :file:`/usr/bin/login`,
+which always exits with zero, so the exit code of the shell is not reported.
 
 
 --capture-output

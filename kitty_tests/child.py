@@ -433,7 +433,8 @@ class LaunchWrapperTest(BaseTest):
                 env.append(val + '1')
             master, slave = openpty()
             ready_read_fd, ready_write_fd = os.pipe()
-            argv = (kitten_exe(), 'run-shell', '--shell=/bin/true', '--shell-integration=disabled', '--', 'sh', '-c', f'echo ${var}; exit 3')
+            # true is not in /bin on macOS, run-shell would run an interactive /bin/sh instead
+            argv = (kitten_exe(), 'run-shell', f'--shell={shutil.which("true")}', '--shell-integration=disabled', '--', 'sh', '-c', f'echo ${var}; exit 3')
             try:
                 spawn(
                     argv[0],
