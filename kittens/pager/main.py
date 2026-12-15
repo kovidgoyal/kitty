@@ -186,7 +186,9 @@ OPTIONS = partial(
 --role
 default=pager
 choices=pager,scrollback
-The role the pager is used for. The default is a standard less like pager.
+The role the pager is used for. The default is a standard less like pager. With
+:code:`scrollback`, as the :opt:`scrollback_pager` of kitty, it also shows the
+images in the scrollback.
 
 
 --follow

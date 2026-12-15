@@ -2509,6 +2509,7 @@ dealloc(Screen *self) {
     self->text_cache = tc_decref(self->text_cache);
     Py_CLEAR(self->main_grman);
     Py_CLEAR(self->alt_grman);
+    Py_CLEAR(self->pager_images);
     Py_CLEAR(self->last_reported_cwd);
     PyMem_RawFree(self->write_buf);
     Py_CLEAR(self->callbacks);
@@ -10857,16 +10858,31 @@ smooth_scroll_overflow(Screen *self, PyObject *args) {
     return Py_NewRef(ans);
 }
 
-// Gives the screen of the window of the scrollback pager, the main or alternate one that it uses, a copy of the images
-// placed on the main screen of src, whose scrollback the pager shows, see grman_copy_images_for_pager()
+// Copies the images placed on the main screen of src, whose scrollback the scrollback pager in the window of self
+// shows, as they are when the text of the scrollback is written, until the pager is ready for them, see
+// receive_images_for_pager() and grman_copy_images_for_pager()
 static PyObject *
 copy_images_for_pager(Screen *self, PyObject *src) {
     if (Py_TYPE(src) != Py_TYPE(self)) {
         PyErr_SetString(PyExc_TypeError, "Not a Screen");
         return NULL;
     }
-    grman_copy_images_for_pager(((Screen *)src)->main_grman, self->grman);
+    // the copies have their frames in the disk cache of src, so they need none
+    GraphicsManager *images = grman_alloc(true);
+    if (!images) return NULL;
+    grman_copy_images_for_pager(((Screen *)src)->main_grman, images, true);
+    Py_XSETREF(self->pager_images, images);
     Py_RETURN_NONE;
+}
+
+// Gives the screen the scrollback pager uses, the main or alternate one, the images copied by copy_images_for_pager(),
+// once it is ready, as switching to the alternate screen clears it. Returns whether there were images copied.
+static PyObject *
+receive_images_for_pager(Screen *self, PyObject *args UNUSED) {
+    if (!self->pager_images) Py_RETURN_FALSE;
+    grman_copy_images_for_pager(self->pager_images, self->grman, false);
+    Py_CLEAR(self->pager_images);
+    Py_RETURN_TRUE;
 }
 
 // Allows the program in the window to read the data of the images of the
@@ -11863,14 +11879,14 @@ static PyMethodDef methods[] = {
             MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS) MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS)
                 MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O) MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS)
                     MND(send_escape_code_to_child, METH_VARARGS) MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS)
-                        MND(copy_images_for_pager, METH_O) MND(grant_image_read_token, METH_VARARGS) MND(pager_virtual_placements, METH_NOARGS)
-                            MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS) MND(smooth_scroll_to, METH_VARARGS)
-                                MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(smooth_scroll_overflow, METH_VARARGS)
-                                    MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS) MND(registered_glyph_at, METH_VARARGS)
-                                        MND(glyph_usage, METH_NOARGS) MND(toggle_alt_screen, METH_NOARGS) MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O)
-                                            MND(paste_bytes, METH_O) MND(focus_changed, METH_O) MND(has_focus, METH_NOARGS)
-                                                MND(has_activity_since_last_focus, METH_NOARGS) MND(copy_colors_from, METH_O) MND(set_marker, METH_VARARGS)
-                                                    MND(marked_cells, METH_NOARGS) MND(scroll_to_next_mark, METH_VARARGS)
+                        MND(copy_images_for_pager, METH_O) MND(receive_images_for_pager, METH_NOARGS) MND(grant_image_read_token, METH_VARARGS)
+                            MND(pager_virtual_placements, METH_NOARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
+                                MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS)
+                                    MND(smooth_scroll_overflow, METH_VARARGS) MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS)
+                                        MND(registered_glyph_at, METH_VARARGS) MND(glyph_usage, METH_NOARGS) MND(toggle_alt_screen, METH_NOARGS)
+                                            MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O) MND(paste_bytes, METH_O) MND(focus_changed, METH_O)
+                                                MND(has_focus, METH_NOARGS) MND(has_activity_since_last_focus, METH_NOARGS) MND(copy_colors_from, METH_O)
+                                                    MND(set_marker, METH_VARARGS) MND(marked_cells, METH_NOARGS) MND(scroll_to_next_mark, METH_VARARGS)
                                                         MND(update_only_line_graphics_data, METH_NOARGS) MND(bell, METH_NOARGS)
                                                             MND(current_selections, METH_VARARGS) MND(update_graphics_layers, METH_NOARGS)
                                                                 MND(rendered_scroll_state, METH_NOARGS) MND(scrollbar_geometry, METH_NOARGS)

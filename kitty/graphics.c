@@ -190,7 +190,10 @@ texture_id_for_img(Image *img) {
 static void
 free_image_resources(GraphicsManager *self, Image *img) {
     clear_texture_ref(&img->texture);
-    if (self->disk_cache) {
+    // the copies of images for the scrollback pager, see
+    // grman_copy_images_for_pager(), can be in a graphics manager without a
+    // disk cache, their frames are in the disk cache of another
+    if (self->disk_cache || img->frames_cache) {
         if (!remove_from_cache(self, img, img->root_frame.id) && PyErr_Occurred()) PyErr_Print();
         for (unsigned i = 0; i < img->extra_framecnt; i++) {
             if (!remove_from_cache(self, img, img->extra_frames[i].id) && PyErr_Occurred()) PyErr_Print();
@@ -384,20 +387,29 @@ pager_client_id(const PagerIds *ids, const Image *img) {
     return ans > UINT32_MAX ? 0 : (uint32_t)ans;
 }
 
-// Copies the images of self that are placed to dest, the graphics manager of
-// the window of the scrollback pager. Their placements are not copied, the
-// pager places them as it scrolls, referring to them by pager_client_id().
-// Neither the data of their frames nor the GPU texture is copied: the frames
-// are shared in the disk cache with disk_cache_alias(), so the copies cost
-// next to nothing and stay valid when self deletes the images. As the texture
-// is shared, the copies are not animated.
+static void upload_frame_shown(GraphicsManager *self, Image *img);
+
+// Copies the images of self to dest, for the scrollback pager. With
+// only_placed, the images of a window that are placed, which are copied to a
+// graphics manager of their own when the text of the scrollback is written,
+// so that the copies are those the text places, whatever the window does
+// before the pager is ready. Then all the images of that graphics manager are
+// copied to the one the pager uses, when it is ready. Their placements are not
+// copied, the pager places them as it scrolls, referring to them by
+// pager_client_id(), which the copies keep. Neither the data of their frames
+// nor the GPU texture is copied: the frames are shared in the disk cache with
+// disk_cache_alias(), so the copies cost next to nothing and stay valid when
+// self deletes the images. The copies are not animated. The texture of an
+// animated image changes with its frames, so when dest has a window, the copy
+// gets a texture of its own with the frame it shows, as uploading it then
+// is possible, otherwise the texture is shared.
 void
-grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest) {
+grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool only_placed) {
     PagerIds ids __attribute__((cleanup(free_pager_ids))) = pager_ids(self);
     iter_images(self) {
         Image *img = i.data->val;
         const uint32_t client_id = pager_client_id(&ids, img);
-        if (!img->root_frame_data_loaded || !vt_size(&img->refs_by_internal_id) || !client_id) continue;
+        if (!img->root_frame_data_loaded || (only_placed && !vt_size(&img->refs_by_internal_id)) || !client_id) continue;
         Image *clone = calloc(1, sizeof(Image));
         if (!clone) fatal("Out of memory");
         memcpy(clone, img, sizeof(*clone));
@@ -426,12 +438,16 @@ grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest) {
             char key[CACHE_KEY_BUFFER_SIZE], alias[CACHE_KEY_BUFFER_SIZE];
             ok = disk_cache_alias(cache, key, cache_key(self, img, frame_id, key), alias, cache_key(dest, clone, frame_id, alias));
         }
-        clone->texture = incref_texture_ref(img->texture);
         if (!ok) {
+            clone->texture = NULL;
             if (PyErr_Occurred()) PyErr_Print();
             free_image(dest, clone);
             continue;
         }
+        if (img->extra_framecnt && dest->window_id) {
+            clone->texture = new_texture_ref();
+            upload_frame_shown(dest, clone);
+        } else clone->texture = incref_texture_ref(img->texture);
         if (vt_is_end(vt_insert(&dest->images_by_internal_id, clone->internal_id, clone))) fatal("Out of memory");
         dest->used_storage += clone->used_storage;
     }
@@ -2302,6 +2318,14 @@ update_current_frame(GraphicsManager *self, Image *img, const CoalescedFrameData
     img->displayed_frame_id = current_frame(img)->id;
     if (needs_load) free(data->buf);
     img->current_frame_shown_at = monotonic();
+}
+
+// Uploads the current frame of the image to its texture, outside of a graphics command, see grman_copy_images_for_pager()
+static void
+upload_frame_shown(GraphicsManager *self, Image *img) {
+    self->context_made_current_for_this_command = false;
+    update_current_frame(self, img, NULL);
+    self->context_made_current_for_this_command = false;
 }
 
 static bool

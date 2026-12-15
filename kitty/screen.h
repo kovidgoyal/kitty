@@ -319,6 +319,10 @@ typedef struct {
     } style_texture;
     LineBuf *linebuf, *main_linebuf, *alt_linebuf;
     GraphicsManager *grman, *main_grman, *alt_grman;
+    // The images of the window whose scrollback the scrollback pager in this
+    // window shows, copied when its text was written, until the pager is
+    // ready for them, see copy_images_for_pager() in screen.c
+    GraphicsManager *pager_images;
     HistoryBuf *historybuf;
     bool *tabstops, *main_tabstops, *alt_tabstops;
     ScreenModes modes, saved_modes;

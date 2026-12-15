@@ -254,6 +254,12 @@ text_in_cell_ansi(ANSILineState *s, const Line *line, index_type x, bool skip_mu
                 if (n > 1) {
                     num_cells_to_skip_for_tab = s->output_buf->buf[s->output_buf->len - n + 1];
                     s->output_buf->len -= n - 1;
+                    // An image starts in the cells the tab moves the cursor over, so they are written as spaces, as
+                    // images are placed at the cursor, see write_placements_before()
+                    if (UNLIKELY(s->num_placements) && s->placements->column <= x + num_cells_to_skip_for_tab) {
+                        s->output_buf->buf[pos] = ' ';
+                        num_cells_to_skip_for_tab = 0;
+                    }
                 }
             } break;
         }

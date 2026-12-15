@@ -994,8 +994,6 @@ class Window:
         else:
             self.watchers = global_watchers().copy()
         self.keys_redirected_till_ready_from: int = 0
-        # The id of the window whose images are copied to this one when it is ready, see handle_overlay_ready()
-        self.pager_images_from: int = 0
         self.last_focused_at = 0.0
         self.is_focused: bool = False
         self.progress = Progress()
@@ -2347,15 +2345,11 @@ class Window:
         self.kitten_result_processors.append(callback)
 
     def handle_overlay_ready(self, msg: memoryview) -> None:
-        if self.pager_images_from:
-            # The scrollback pager is ready, on the screen it places the images
-            # of the scrollback on, see Boss.display_scrollback()
-            src = get_boss().window_id_map.get(self.pager_images_from)
-            self.pager_images_from = 0
-            if src is not None:
-                self.screen.copy_images_for_pager(src.screen)
-                # with which the pager reads the data of the images, to save them
-                self.screen.grant_image_read_token(os.urandom(32))
+        # The scrollback pager is ready, on the screen it places the images of
+        # the scrollback on, see Boss.display_scrollback()
+        if self.screen.receive_images_for_pager():
+            # with which the pager reads the data of the images, to save them
+            self.screen.grant_image_read_token(os.urandom(32))
         tab = self.tabref()
         if tab is not None:
             tab.move_window_to_top_of_group(self)

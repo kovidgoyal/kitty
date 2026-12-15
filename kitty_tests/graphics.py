@@ -1188,6 +1188,7 @@ class TestGraphics(BaseTest):
             self.ae(text.count('\x1b_Ga=p'), 5, repr(text))
             d = self.create_screen(10, 5, scrollback=10, cell_width=cw, cell_height=ch)
             d.copy_images_for_pager(s)
+            self.assertTrue(d.receive_images_for_pager())
             self.ae(d.grman.image_count, 4)
             self.assertIsNone(d.grman.image_for_client_id(9))
             parse_bytes(d, text.replace('\n', '\r\n').encode())
@@ -1197,6 +1198,69 @@ class TestGraphics(BaseTest):
 
         check(0)
         check(4)
+
+    def test_scrollback_pager_shows_images(self):
+        from kitty.boss import pager_cmd_shows_images
+
+        for cmd, expected in {
+            'less --RAW-CONTROL-CHARS': False,
+            'kitten pager': False,
+            'kitten pager --role=scrollback': True,
+            '/usr/bin/kitten pager --follow --role scrollback': True,
+            'kitty +kitten pager --role=scrollback': True,
+            'kitten pager --role=pager': False,
+            'kitten pager -- --role=scrollback': False,
+            'kitten pager --role': False,
+        }.items():
+            self.ae(pager_cmd_shows_images(cmd.split()), expected, cmd)
+
+    def test_images_for_scrollback_pager_are_those_of_the_text(self):
+        # The images are copied when the text is written, so that what the
+        # window does before the pager is ready does not change the images the
+        # text places, such as the id given to an image without one, which
+        # depends on the largest id of the images
+        from kitty.window import as_text
+
+        cw, ch = 10, 20
+        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, cols=10, lines=5, scrollback=10)
+        put_image(s, 10, 20, no_id=True, cursor_movement=1)
+        put_image(s, 30, 40, id=1, cursor_movement=1)
+        text = as_text(s, as_ansi=True, add_history=True, add_placements=True)
+        self.assertIn('i=2,', text)
+        d = self.create_screen(10, 5, scrollback=10, cell_width=cw, cell_height=ch)
+        d.copy_images_for_pager(s)
+        put_image(s, 50, 60, id=7, cursor_movement=1)
+        put_image(s, 70, 80, id=1, cursor_movement=1)
+        self.assertTrue(d.receive_images_for_pager())
+        self.assertFalse(d.receive_images_for_pager())
+        self.ae({i: d.grman.image_for_client_id(i)['width'] for i in (1, 2)}, {1: 30, 2: 10})
+        self.assertIsNone(d.grman.image_for_client_id(7))
+        parse_bytes(d, text.replace('\n', '\r\n').encode())
+        self.ae(len(layers(d)), 2)
+
+    def test_images_for_scrollback_pager_in_tabs(self):
+        # An image that starts in the cells a tab moves the cursor over is
+        # placed where it is, as the cells are then written as spaces
+        from kitty.window import as_text
+
+        cw, ch = 10, 20
+        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, cols=20, lines=5, scrollback=10)
+        parse_bytes(s, b'a\tb\x1b[4G')
+        put_image(s, 10, 20, id=1, cursor_movement=1)
+        parse_bytes(s, b'\r\nc\td')
+        text = as_text(s, as_ansi=True, add_history=True, add_placements=True)
+        self.assertIn('a  \x1b_Ga=p', text)
+        self.assertIn('c\td', text)
+        d = self.create_screen(20, 5, scrollback=10, cell_width=cw, cell_height=ch)
+        d.copy_images_for_pager(s)
+        self.assertTrue(d.receive_images_for_pager())
+        parse_bytes(d, text.replace('\n', '\r\n').encode())
+
+        def drawn(screen):
+            return [tuple(round(r['dest_rect'][k], 4) for k in ('left', 'top')) for r in layers(screen)]
+
+        self.ae(drawn(d), drawn(s))
+        self.ae(drawn(s), [(round(-1 + 3 * dx, 4), -1.0)])
 
     def test_images_for_scrollback_pager_share_the_disk_cache(self):
         # The frames of the images copied for the pager are not copied, they
@@ -1216,6 +1280,7 @@ class TestGraphics(BaseTest):
         size = s.grman.disk_cache.total_size
         d = self.create_screen()
         d.copy_images_for_pager(s)
+        self.assertTrue(d.receive_images_for_pager())
         self.assertTrue(d.grman.disk_cache.wait_for_write())
         self.ae(d.grman.disk_cache.total_size, 0)
         self.ae(s.grman.disk_cache.total_size, size)
@@ -1241,6 +1306,7 @@ class TestGraphics(BaseTest):
             self.ae(make_send_command(d)(a='p', i=i, s=0, v=0, f=0, payload='').code, 'OK')
         e = self.create_screen()
         e.copy_images_for_pager(d)
+        self.assertTrue(e.receive_images_for_pager())
         d.reset()
         for i in (1, 2):
             self.ae(frames(e.grman.image_for_client_id(i)), frames(before[i]))
@@ -1257,7 +1323,6 @@ class TestGraphics(BaseTest):
         # gives it a token with which it reads their data, see Window.handle_overlay_ready()
         from types import SimpleNamespace
 
-        from kitty.fast_data_types import set_boss
         from kitty.window import Window
 
         s = self.create_screen()
@@ -1266,25 +1331,25 @@ class TestGraphics(BaseTest):
         for bad in (b'', b'x' * 65):
             self.assertRaises(ValueError, d.grant_image_read_token, bad)
         self.ae(d.callbacks.wtcbuf, b'')
-        pager = SimpleNamespace(screen=d, pager_images_from=1, tabref=lambda: None, keys_redirected_till_ready_from=0)
-        set_boss(SimpleNamespace(window_id_map={1: SimpleNamespace(screen=s)}))
-        try:
-            Window.handle_overlay_ready(cast(Window, pager), memoryview(b''))
-            written = bytes(d.callbacks.wtcbuf)
-            self.assertTrue(written.startswith(b'\x1b_Ga=r;') and written.endswith(b'\x1b\\'), written)
-            token = base64_decode(written[len(b'\x1b_Ga=r;') : -2])
-            self.ae(len(token), 32)
-            d.callbacks.clear()
-            send_command(d, 'a=r,i=1', token)
-            self.assertTrue(bytes(d.callbacks.wtcbuf).startswith(b'\x1b_Gi=1,r=1,f=24,s=4,v=3,m=0;'), d.callbacks.wtcbuf)
-            # A program in the window that says the pager is ready again gets nothing
-            d.callbacks.clear()
-            Window.handle_overlay_ready(cast(Window, pager), memoryview(b''))
-            self.ae(d.callbacks.wtcbuf, b'')
-            send_command(d, 'a=r,i=1', token)
-            self.assertTrue(bytes(d.callbacks.wtcbuf).startswith(b'\x1b_Gi=1,r=1'), d.callbacks.wtcbuf)
-        finally:
-            set_boss(None)
+        pager = SimpleNamespace(screen=d, tabref=lambda: None, keys_redirected_till_ready_from=0)
+        # a window that is not a pager for the scrollback gets no token
+        Window.handle_overlay_ready(cast(Window, pager), memoryview(b''))
+        self.ae(d.callbacks.wtcbuf, b'')
+        d.copy_images_for_pager(s)
+        Window.handle_overlay_ready(cast(Window, pager), memoryview(b''))
+        written = bytes(d.callbacks.wtcbuf)
+        self.assertTrue(written.startswith(b'\x1b_Ga=r;') and written.endswith(b'\x1b\\'), written)
+        token = base64_decode(written[len(b'\x1b_Ga=r;') : -2])
+        self.ae(len(token), 32)
+        d.callbacks.clear()
+        send_command(d, 'a=r,i=1', token)
+        self.assertTrue(bytes(d.callbacks.wtcbuf).startswith(b'\x1b_Gi=1,r=1,f=24,s=4,v=3,m=0;'), d.callbacks.wtcbuf)
+        # A program in the window that says the pager is ready again gets nothing
+        d.callbacks.clear()
+        Window.handle_overlay_ready(cast(Window, pager), memoryview(b''))
+        self.ae(d.callbacks.wtcbuf, b'')
+        send_command(d, 'a=r,i=1', token)
+        self.assertTrue(bytes(d.callbacks.wtcbuf).startswith(b'\x1b_Gi=1,r=1'), d.callbacks.wtcbuf)
 
     def test_images_in_command_output_for_scrollback_pager(self):
         # Only the images in the output of the command are written for the
@@ -1306,6 +1371,7 @@ class TestGraphics(BaseTest):
         self.assertIn('out\x1b_Ga=p,q=2,C=1,i=2,', text)
         d = self.create_screen(10, 8, scrollback=10, cell_width=cw, cell_height=ch)
         d.copy_images_for_pager(s)
+        self.assertTrue(d.receive_images_for_pager())
         parse_bytes(d, text.replace('\n', '\r\n').encode())
         # the image is in the first row of the output, after its text
         self.ae([(round(r['dest_rect']['left'], 4), round(r['dest_rect']['top'], 4)) for r in layers(d)], [(round(-1 + 3 * dx, 4), -1.0)])

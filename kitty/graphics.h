@@ -339,7 +339,7 @@ png_from_data(void *png_data, size_t png_data_sz, const char *path_for_error_mes
 bool image_path_to_bitmap(const char *path, uint8_t **data, unsigned int *width, unsigned int *height, size_t *sz);
 bool scan_active_animations(GraphicsManager *self, const monotonic_t now, monotonic_t *minimum_gap, bool os_window_context_set);
 void grman_pause_rendering(GraphicsManager *self, GraphicsManager *dest);
-void grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest);
+void grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool only_placed);
 void grman_set_read_token(GraphicsManager *self, const uint8_t *token, size_t sz);
 const char *grman_read_reply(const GraphicsManager *self, size_t *sz);
 const char *grman_finish_read_reply(GraphicsManager *self, const GraphicsCommand *g, bool written);
