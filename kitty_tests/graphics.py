@@ -454,7 +454,7 @@ class TestGraphics(BaseTest):
         dc.alias(b'k1', b'a1')
         self.assertTrue(dc.wait_for_write())
         self.ae(dc.get(b'a1'), b'a' * 100)
-        self.ae(dc.total_size, 100)
+        self.ae((dc.total_size, dc.owned_size), (100, 100))
         self.ae(dc.end_of_data_offset(), 100)
         # another entry, as the write thread clears the cache when it has no entries
         dc.add(b'other', b'o' * 10)
@@ -463,10 +463,11 @@ class TestGraphics(BaseTest):
         self.assertTrue(dc.remove(b'k1'))
         self.assertRaises(KeyError, dc.get, b'k1')
         self.ae(dc.get(b'a1'), b'a' * 100)
-        self.ae(dc.total_size, 110)
+        # an entry that has only aliases is not owned, see cache_size() in graphics.c
+        self.ae((dc.total_size, dc.owned_size), (110, 10))
         self.ae(dc.holes(), frozenset())
         self.assertTrue(dc.remove(b'a1'))
-        self.ae(dc.total_size, 10)
+        self.ae((dc.total_size, dc.owned_size), (10, 10))
         self.ae(dc.holes(), {(0, 100)})
         dc.remove(b'other')
 
@@ -477,13 +478,17 @@ class TestGraphics(BaseTest):
         self.assertTrue(dc.wait_for_write())
         self.ae(dc.get(b'k2'), b'c' * 50)
         self.ae(dc.get(b'a2'), b'b' * 100)
-        self.ae(dc.total_size, 150)
+        self.ae((dc.total_size, dc.owned_size), (150, 50))
         # An alias over an existing key replaces its entry
         dc.alias(b'a2', b'k2')
         self.ae(dc.get(b'k2'), b'b' * 100)
-        self.ae(dc.total_size, 100)
+        self.ae((dc.total_size, dc.owned_size), (100, 0))
+        # Adding data under an alias makes it a key of its own
+        dc.add(b'a2', b'e' * 20)
+        self.ae((dc.get(b'k2'), dc.get(b'a2')), (b'b' * 100, b'e' * 20))
+        self.ae((dc.total_size, dc.owned_size), (120, 20))
         dc.remove(b'k2'), dc.remove(b'a2')
-        self.ae(dc.total_size, 0)
+        self.ae((dc.total_size, dc.owned_size), (0, 0))
 
         # The original key is removed while the entry is being written
         dc.pause_writes()
@@ -495,8 +500,9 @@ class TestGraphics(BaseTest):
         self.assertTrue(dc.wait_for_write())
         self.ae(dc.num_cached_in_ram(), 0)
         self.ae(dc.get(b'a3'), b'd' * 100)
+        self.ae((dc.total_size, dc.owned_size), (100, 0))
         self.assertTrue(dc.remove(b'a3'))
-        self.ae(dc.total_size, 0)
+        self.ae((dc.total_size, dc.owned_size), (0, 0))
 
         # Defrag copies an entry with more than one key only once
         dc.clear()
@@ -514,6 +520,9 @@ class TestGraphics(BaseTest):
         self.ae(dc.holes(), frozenset())
         self.ae(dc.get(b'k9'), b'J' * 100)
         self.ae(dc.get(b'a9'), b'J' * 100)
+        self.ae((dc.total_size, dc.owned_size), (110, 110))
+        dc.clear()
+        self.ae((dc.total_size, dc.owned_size), (0, 0))
 
     def test_disk_cache_empty_entry_replaced(self):
         dc = self.create_screen().grman.disk_cache
@@ -1292,11 +1301,12 @@ class TestGraphics(BaseTest):
         self.assertNotEqual(frames(s.grman.image_for_client_id(1)), frames(before[1]))
         self.ae(frames(d.grman.image_for_client_id(1)), frames(before[1]))
 
-        # Deleting the images in the window
+        # Deleting the images in the window, whose frames then no longer
+        # count against its storage limit
         s.reset()
         self.ae(s.grman.image_count, 0)
         self.assertTrue(s.grman.disk_cache.wait_for_write())
-        self.ae(s.grman.disk_cache.total_size, size)
+        self.ae((s.grman.disk_cache.total_size, s.grman.disk_cache.owned_size), (size, 0))
         for i in (1, 2):
             self.ae(frames(d.grman.image_for_client_id(i)), frames(before[i]))
 
@@ -1317,6 +1327,29 @@ class TestGraphics(BaseTest):
         self.ae(dc.total_size, 0)
         del s, d, e
         self.ae(dc.total_size, 0)
+
+    def test_images_for_scrollback_pager_do_not_count_against_the_window(self):
+        # Frames kept only for the pager do not stop the window adding frames
+        s = self.create_screen()
+        s.grman.storage_limit = 36 * 2
+        li = make_send_command(s)
+
+        def add_frames(i):
+            self.ae(li(a='T', i=i, payload='1' * 36).code, 'OK')
+            for n in range(100):
+                if li(a='f', i=i, payload=str(n % 10) * 12, c=1, s=2, v=2).code != 'OK':
+                    return n
+            return n
+
+        frames = add_frames(1)
+        self.assertLess(frames, 99)
+        d = self.create_screen()
+        d.copy_images_for_pager(s)
+        self.assertTrue(d.receive_images_for_pager())
+        li(a='d', d='I', i=1)
+        self.assertIsNone(s.grman.image_for_client_id(1))
+        self.ae(add_frames(2), frames)
+        self.assertEqual(len(d.grman.image_for_client_id(1)['extra_frames']), frames)
 
     def test_scrollback_pager_is_given_a_read_token(self):
         # When the pager is ready, kitty copies the images to its window and

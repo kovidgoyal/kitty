@@ -28,6 +28,8 @@
 typedef struct CacheKey {
     void *hash_key;
     unsigned short hash_keylen;
+    // Whether the key is that of a borrower of the entry, see disk_cache_alias()
+    bool borrowed;
 } CacheKey;
 
 typedef struct {
@@ -45,6 +47,8 @@ typedef struct {
     // that plus the references held by the write thread and defrag(), which
     // release the lock while they use it.
     unsigned num_keys, refcnt;
+    // The number of the keys that are borrowed, see disk_cache_alias()
+    unsigned num_borrowed_keys;
     bool in_defrag;
 } CacheValue;
 
@@ -148,7 +152,9 @@ typedef struct {
     } currently_writing;
     cache_map map;
     Holes holes;
-    unsigned long long total_size, generation_counter;
+    // owned_size is the size of the entries stored under a key that is not
+    // borrowed, total_size that of all of them, see disk_cache_alias()
+    unsigned long long total_size, owned_size, generation_counter;
     off_t end_of_data_offset;
     bool needs_encryption;
     struct {
@@ -572,6 +578,7 @@ clear_disk_cache_with_lock_held(DiskCache *self) {
     vt_cleanup(&self->map);
     cleanup_holes(&self->holes);
     self->total_size = 0;
+    self->owned_size = 0;
     self->end_of_data_offset = 0;
     if (self->cache_file_fd > -1) {
         if (ftruncate(self->cache_file_fd, 0) == -1) return errno;
@@ -726,11 +733,35 @@ create_cache_entry(void) {
     return s;
 }
 
+// Whether the entry is stored under a key that is not borrowed, see disk_cache_alias()
 static bool
-add_to_disk_cache_impl(DiskCache *self, const void *key, size_t key_sz, uint8_t *owned_data, size_t data_sz, bool memory_only) {
+is_owned(const CacheValue *s) {
+    return s->num_keys > s->num_borrowed_keys;
+}
+
+// The key k of the entry s is to be removed, by the map, which decrements num_keys, see remove_key_of_cache_value()
+static void
+release_key(DiskCache *self, CacheKey k, CacheValue *s) {
+    const bool was_owned = is_owned(s);
+    if (k.borrowed) s->num_borrowed_keys--;
+    if (was_owned && s->num_keys - 1 <= s->num_borrowed_keys) self->owned_size -= MIN(self->owned_size, s->data_sz);
+}
+
+// The entry s is stored under another key
+static void
+add_key(DiskCache *self, CacheValue *s, bool borrowed) {
+    const bool was_owned = is_owned(s);
+    s->num_keys++;
+    s->refcnt++;
+    if (borrowed) s->num_borrowed_keys++;
+    if (!was_owned && is_owned(s)) self->owned_size += s->data_sz;
+}
+
+static bool
+add_to_disk_cache_impl(DiskCache *self, const void *key, size_t key_sz, uint8_t *owned_data, size_t data_sz, bool memory_only, bool borrowed) {
     // On success ownership of owned_data passes to the cache, on failure the
     // caller retains ownership.
-    CacheKey k = {.hash_key = (void *)key, .hash_keylen = key_sz};
+    CacheKey k = {.hash_key = (void *)key, .hash_keylen = key_sz, .borrowed = borrowed};
     bool ok = false;
     CacheValue *s;
 
@@ -756,14 +787,19 @@ add_to_disk_cache_impl(DiskCache *self, const void *key, size_t key_sz, uint8_t 
     } else if (i.data->val->num_keys > 1) {
         // The entry is shared with other keys, which keep its current data
         if (!(s = create_cache_entry())) goto end;
+        release_key(self, i.data->key, i.data->val);
         remove_key_of_cache_value(i.data->val);
         i.data->val = s;
+        i.data->key.borrowed = borrowed;
     } else {
         s = i.data->val;
         remove_from_disk(self, s);
         self->total_size -= MIN(self->total_size, s->data_sz);
+        if (is_owned(s)) self->owned_size -= MIN(self->owned_size, s->data_sz);
         free(s->data);
+        i.data->key.borrowed = borrowed;
     }
+    s->num_borrowed_keys = borrowed ? 1 : 0;
     s->data = owned_data;
     s->data_sz = data_sz;
     s->generation = ++self->generation_counter;
@@ -771,6 +807,7 @@ add_to_disk_cache_impl(DiskCache *self, const void *key, size_t key_sz, uint8_t 
     s->written_to_disk = memory_only;
     if (memory_only) s->pos_in_cache_file = -1;
     self->total_size += s->data_sz;
+    if (is_owned(s)) self->owned_size += s->data_sz;
     ok = true;
 end:
     mutex(unlock);
@@ -799,16 +836,16 @@ add_to_disk_cache(PyObject *self_, const void *key, size_t key_sz, const void *d
         return false;
     }
     memcpy(copied_data, data, data_sz);
-    if (!add_to_disk_cache_impl(self, key, key_sz, copied_data, data_sz, memory_only)) return false;
+    if (!add_to_disk_cache_impl(self, key, key_sz, copied_data, data_sz, memory_only, false)) return false;
     copied_data = NULL; // ownership transferred to the cache
     return true;
 }
 
 bool
-add_to_disk_cache_move(PyObject *self_, const void *key, size_t key_sz, void **data, size_t data_sz, bool memory_only) {
+add_to_disk_cache_move(PyObject *self_, const void *key, size_t key_sz, void **data, size_t data_sz, bool memory_only, bool borrowed) {
     DiskCache *self = (DiskCache *)self_;
     if (!add_to_disk_cache_preflight(self, key_sz)) return false;
-    if (!add_to_disk_cache_impl(self, key, key_sz, *data, data_sz, memory_only)) return false;
+    if (!add_to_disk_cache_impl(self, key, key_sz, *data, data_sz, memory_only, borrowed)) return false;
     *data = NULL; // ownership transferred to the cache
     return true;
 }
@@ -834,6 +871,7 @@ remove_from_disk_cache(PyObject *self_, const void *key, size_t key_sz) {
             remove_from_disk(self, s);
             self->total_size = (self->total_size > s->data_sz) ? self->total_size - s->data_sz : 0;
         }
+        release_key(self, i.data->key, s);
         vt_erase_itr(&self->map, i);
     }
     mutex(unlock);
@@ -843,7 +881,10 @@ remove_from_disk_cache(PyObject *self_, const void *key, size_t key_sz) {
 
 // Stores the entry of key under alias as well, without copying its data. The
 // entry is kept until both keys are removed. Replacing the data of either key
-// later does not change that of the other.
+// later does not change that of the other. The alias is borrowed: the entry
+// counts in owned_size only while it has a key that is not, so that the
+// entries kept for those who borrowed them do not count against the limits
+// of the owner of the cache, see cache_size() in graphics.c.
 bool
 disk_cache_alias(PyObject *self_, const void *key, size_t key_sz, const void *alias, size_t alias_sz) {
     DiskCache *self = (DiskCache *)self_;
@@ -869,10 +910,11 @@ disk_cache_alias(PyObject *self_, const void *key, size_t key_sz, const void *al
                 remove_from_disk(self, old);
                 self->total_size -= MIN(self->total_size, old->data_sz);
             }
+            release_key(self, ai.data->key, old);
             remove_key_of_cache_value(old);
             ai.data->val = s;
-            s->num_keys++;
-            s->refcnt++;
+            ai.data->key.borrowed = true;
+            add_key(self, s, true);
         }
         ok = true;
         goto end;
@@ -883,13 +925,13 @@ disk_cache_alias(PyObject *self_, const void *key, size_t key_sz, const void *al
         goto end;
     }
     memcpy(a.hash_key, alias, alias_sz);
+    a.borrowed = true;
     if (vt_is_end(vt_insert(&self->map, a, s))) {
         free_cache_key(a);
         PyErr_NoMemory();
         goto end;
     }
-    s->num_keys++;
-    s->refcnt++;
+    add_key(self, s, true);
     ok = true;
 end:
     mutex(unlock);
@@ -1031,8 +1073,8 @@ disk_cache_wait_for_write(PyObject *self_, monotonic_t timeout) {
 }
 
 size_t
-disk_cache_total_size(PyObject *self) {
-    return ((DiskCache *)self)->total_size;
+disk_cache_owned_size(PyObject *self) {
+    return ((DiskCache *)self)->owned_size;
 }
 
 size_t
@@ -1285,6 +1327,7 @@ static PyMethodDef methods[] = {
 
 static PyMemberDef members[] = {
     {"total_size", T_ULONGLONG, offsetof(DiskCache, total_size), READONLY, "total_size"},
+    {"owned_size", T_ULONGLONG, offsetof(DiskCache, owned_size), READONLY, "owned_size"},
     {"small_hole_threshold", T_PYSSIZET, offsetof(DiskCache, small_hole_threshold), 0, "small_hole_threshold"},
     {"defrag_factor", T_UINT, offsetof(DiskCache, defrag_factor), 0, "defrag_factor"},
     {NULL},

@@ -14,14 +14,15 @@ bool add_to_disk_cache(PyObject *self, const void *key, size_t key_sz, const voi
 // pointer), setting it to NULL. Ownership is transferred only on success, on
 // failure the caller remains responsible for freeing it. Note that once
 // ownership has been transferred the data must not be read or written by the
-// caller, the cache write thread can modify it at any time.
-bool add_to_disk_cache_move(PyObject *self, const void *key, size_t key_sz, void **data, size_t data_sz, bool memory_only);
+// caller, the cache write thread can modify it at any time. With borrowed, the
+// key is that of a borrower of the cache, see disk_cache_alias().
+bool add_to_disk_cache_move(PyObject *self, const void *key, size_t key_sz, void **data, size_t data_sz, bool memory_only, bool borrowed);
 bool remove_from_disk_cache(PyObject *self_, const void *key, size_t key_sz);
 bool disk_cache_alias(PyObject *self_, const void *key, size_t key_sz, const void *alias, size_t alias_sz);
 void *read_from_disk_cache(PyObject *self_, const void *key, size_t key_sz, void *(allocator)(void *, size_t), void *, bool);
 PyObject *read_from_disk_cache_python(PyObject *self_, const void *key, size_t key_sz, bool);
 bool disk_cache_wait_for_write(PyObject *self, monotonic_t timeout);
-size_t disk_cache_total_size(PyObject *self);
+size_t disk_cache_owned_size(PyObject *self);
 size_t disk_cache_size_on_disk(PyObject *self);
 size_t disk_cache_num_cached_in_ram(PyObject *self_);
 

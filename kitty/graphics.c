@@ -69,7 +69,8 @@ cache_key(const GraphicsManager *self, const Image *img, uint32_t frame_id, char
 static bool
 add_to_cache(GraphicsManager *self, const Image *img, uint32_t frame_id, void **data, const size_t sz, bool memory_only) {
     char key[CACHE_KEY_BUFFER_SIZE];
-    return add_to_disk_cache_move(cache_of_image(self, img), CK(img, frame_id), data, sz, memory_only);
+    // the frames of a copy are borrowed from the cache of another graphics manager, see grman_copy_images_for_pager()
+    return add_to_disk_cache_move(cache_of_image(self, img), CK(img, frame_id), data, sz, memory_only, img->frames_cache != NULL);
 }
 
 static bool
@@ -84,9 +85,11 @@ read_from_cache(const GraphicsManager *self, const Image *img, uint32_t frame_id
     return read_from_disk_cache_simple(cache_of_image(self, img), CK(img, frame_id), data, sz, false);
 }
 
+// The size of the frames of the images of self in its disk cache, without
+// those kept only for the copies of its images, see grman_copy_images_for_pager()
 static size_t
 cache_size(const GraphicsManager *self) {
-    return disk_cache_total_size(self->disk_cache);
+    return disk_cache_owned_size(self->disk_cache);
 }
 #undef CK
 // }}}
@@ -397,7 +400,8 @@ pager_client_id(const PagerIds *ids, const Image *img) {
 // pager_client_id(), which the copies keep. Neither the data of their frames
 // nor the GPU texture is copied: the frames are shared in the disk cache with
 // disk_cache_alias(), so the copies cost next to nothing and stay valid when
-// self deletes the images. The copies are not animated, and keep showing the
+// self deletes the images, after which they no longer count in the size of
+// the cache of self, see cache_size(). The copies are not animated, and keep showing the
 // texture they share, as uploading to a shared texture replaces it, see
 // upload_to_gpu().
 void
