@@ -10,6 +10,7 @@ from typing import NamedTuple
 from kitty.constants import read_kitty_resource
 from kitty.fast_data_types import (
     VT_PARSER_BUFFER_SIZE,
+    VT_PARSER_MAX_ESCAPE_CODE_SIZE,
     base64_decode,
     base64_encode,
     has_avx2,
@@ -144,6 +145,13 @@ class TestParser(BaseTest):
         self.parse_written_data(s, 'a')
         self.assertFalse(self.write_bytes(s, b, '\\b'))
         self.parse_written_data(s, ('set_title', 'some title'), 'b')
+
+        # A code of the longest allowed length whose ST is split after the ESC
+        title = 'x' * (VT_PARSER_MAX_ESCAPE_CODE_SIZE - 2)
+        self.assertFalse(self.write_bytes(s, self.create_write_buffer(s), f'\x1b]2;{title}\x1b'))
+        self.parse_written_data(s)
+        self.assertFalse(self.write_bytes(s, self.create_write_buffer(s), '\\b'))
+        self.parse_written_data(s, ('set_title', title), 'b')
 
         self.assertFalse(self.write_bytes(s, self.create_write_buffer(s), '1\x1b'))
         self.parse_written_data(s, '1')

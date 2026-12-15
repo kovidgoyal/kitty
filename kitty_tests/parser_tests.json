@@ -248,6 +248,7 @@
       {"comment": "The length of an unfinished code is checked at each \\ that does not end it, a code of the longest allowed length", "input": {"repeat": ["\\x1b]2;", {"repeat": "\\\\x", "times": 131071}, "\\x07"], "times": 1}, "events": [["set_title", {"repeat": "\\x", "times": 131071}]]},
       {"comment": "A code that is too long at a \\ is ignored, what follows the \\ is not part of it", "input": {"repeat": ["\\x1b]2;", {"repeat": "\\\\x", "times": 131072}, "\\x07"], "times": 1}, "events": [["error", "VTE_OSC escape code too long (262145 bytes), ignoring it"], "x", ["screen_bell"]]},
       {"input": {"repeat": ["\\x1b]2;", {"repeat": "x", "times": 262142}, "\\\\\\x07"], "times": 1}, "events": [["error", "VTE_OSC escape code too long (262145 bytes), ignoring it"], ["screen_bell"]]},
+      {"comment": "A code of the longest allowed length that ends with ESC \\\\ is not ignored when the input is cut after the ESC", "input": {"repeat": ["\\x1b]2;", {"repeat": "x", "times": 262142}, "\\x1b\\\\"], "times": 1}, "events": [["set_title", {"repeat": "x", "times": 262142}]]},
       {"comment": "An OSC 52 is sent in parts, the part ends before the \\", "input": {"repeat": ["\\x1b]52;c;", {"repeat": "a\\\\", "times": 131071}, "\\x07"], "times": 1}, "events": [["clipboard_control", -52, {"repeat": ["c;", {"repeat": "a\\", "times": 131069}, "a"], "times": 1}], ["clipboard_control", 52, ";\\a\\"]]}
     ]},
     {"name": "osc_text_sizing", "steps": [

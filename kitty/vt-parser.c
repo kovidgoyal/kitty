@@ -476,7 +476,12 @@ accumulate_st_terminated_esc_code(PS *self, void(dispatch)(PS *, uint8_t *, size
         dispatch(self, buf, sz, false);
         return true;
     }
-    if (UNLIKELY((pos = self->read.pos - self->read.consumed) > MAX_ESCAPE_CODE_LENGTH)) {
+    pos = self->read.pos - self->read.consumed;
+    // An ESC at the end of the input can be the start of an ST that is not
+    // here yet, so it does not count, otherwise a code of the longest allowed
+    // length would be ignored depending on where the input is cut
+    const size_t len = (pos && self->buf[self->read.pos - 1] == ESC) ? pos - 1 : pos;
+    if (UNLIKELY(len > MAX_ESCAPE_CODE_LENGTH)) {
         if (self->vte_state == VTE_OSC && is_osc_52(self)) {
             // null terminate
             self->read.pos--;

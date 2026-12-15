@@ -325,7 +325,13 @@ func (self *Parser) consume_string(data []byte) []byte {
 		}
 	}
 	self.pending = append(self.pending, data...)
-	if len(self.pending) > max_escape_code_length {
+	// An ESC at the end of the input can be the start of an ST that is not
+	// here yet, so it does not count, as in C
+	n := len(self.pending)
+	if n > 0 && self.pending[n-1] == esc {
+		n--
+	}
+	if n > max_escape_code_length {
 		self.string_too_long()
 	}
 	return nil
