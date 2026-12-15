@@ -181,3 +181,18 @@ func TestStyleTableGC(t *testing.T) {
 		t.Fatalf("Unexpected result of quantizing GC: %d %d count: %d", na, nb, st.Count())
 	}
 }
+
+// Interning styles that are not in the table yet, as colored output with
+// many different colors does
+func BenchmarkStyleTableInternNew(b *testing.B) {
+	styles := make([]CellStyle, 4096)
+	for i := range styles {
+		styles[i] = CellStyle{Fg: RGBColor(uint8(i), uint8(i>>8), 1)}
+	}
+	for b.Loop() {
+		t := NewCellStyleTable()
+		for i := range styles {
+			t.Intern(&styles[i])
+		}
+	}
+}
