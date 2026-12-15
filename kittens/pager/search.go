@@ -109,6 +109,38 @@ func find_in_line(re *regexp.Regexp, line int, text []byte, ans []Match, most in
 	return ans
 }
 
+// The matches of query in the text of a line, which cannot overlap, at most
+// the first most of them if most is not negative
+func find_text_in_line(query []byte, line int, text []byte, ans []Match, most int) []Match {
+	for start := 0; most != 0; most-- {
+		idx := bytes.Index(text[start:], query)
+		if idx < 0 {
+			break
+		}
+		start += idx
+		ans = append(ans, Match{line, start, start + len(query)})
+		start += len(query)
+	}
+	return ans
+}
+
+func is_ascii(s string) bool {
+	for i := range len(s) {
+		if s[i] > 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func ascii_to_lower(b []byte) {
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+}
+
 // The most matches that are kept, a search with more stops there
 const max_matches = 1 << 18
 
@@ -355,13 +387,25 @@ func (self *Search) run_plain(changed func()) bool {
 	var found []Match
 	var partial []byte // the start of a line, which continues in the next chunk
 	line, kept, truncated := 0, 0, false
+	// A literal query with no upper case letters, which is not case
+	// sensitive, is faster to find as lower case text in the lower case text
+	// of the lines than with the regexp, which gives the same matches as the
+	// query and the input are ASCII
+	fold := !self.Regex && is_ascii(self.Query) && !has_upper_case_text(self.Query, false)
+	query, lower := []byte(strings.ToLower(self.Query)), []byte(nil)
 	search := func(text []byte) {
 		most := -1
 		if !self.Regex {
 			// see run()
 			most = self.limit + 1 - kept - len(found)
 		}
-		found = find_in_line(self.re, line, text, found, most)
+		if fold {
+			lower = append(lower[:0], text...)
+			ascii_to_lower(lower)
+			found = find_text_in_line(query, line, lower, found, most)
+		} else {
+			found = find_in_line(self.re, line, text, found, most)
+		}
 		line++
 	}
 	publish := func(at_end bool) {
