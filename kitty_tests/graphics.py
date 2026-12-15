@@ -441,6 +441,79 @@ class TestGraphics(BaseTest):
         for k, v in data.items():
             self.assertEqual(dc.get(k), v)
 
+    def test_disk_cache_alias(self):
+        # An entry can be stored under more than one key without copying its
+        # data, see grman_copy_images_for_pager()
+        dc = self.create_screen().grman.disk_cache
+        dc.small_hole_threshold = 0
+        self.assertRaises(KeyError, dc.alias, b'missing', b'a')
+
+        dc.add(b'k1', b'a' * 100)
+        dc.alias(b'k1', b'a1')
+        dc.alias(b'k1', b'a1')
+        self.assertTrue(dc.wait_for_write())
+        self.ae(dc.get(b'a1'), b'a' * 100)
+        self.ae(dc.total_size, 100)
+        self.ae(dc.end_of_data_offset(), 100)
+        # another entry, as the write thread clears the cache when it has no entries
+        dc.add(b'other', b'o' * 10)
+        self.assertTrue(dc.wait_for_write())
+        # The entry is kept until all its keys are removed
+        self.assertTrue(dc.remove(b'k1'))
+        self.assertRaises(KeyError, dc.get, b'k1')
+        self.ae(dc.get(b'a1'), b'a' * 100)
+        self.ae(dc.total_size, 110)
+        self.ae(dc.holes(), frozenset())
+        self.assertTrue(dc.remove(b'a1'))
+        self.ae(dc.total_size, 10)
+        self.ae(dc.holes(), {(0, 100)})
+        dc.remove(b'other')
+
+        # Replacing the data of a key does not change that of its aliases
+        dc.add(b'k2', b'b' * 100)
+        dc.alias(b'k2', b'a2')
+        dc.add(b'k2', b'c' * 50)
+        self.assertTrue(dc.wait_for_write())
+        self.ae(dc.get(b'k2'), b'c' * 50)
+        self.ae(dc.get(b'a2'), b'b' * 100)
+        self.ae(dc.total_size, 150)
+        # An alias over an existing key replaces its entry
+        dc.alias(b'a2', b'k2')
+        self.ae(dc.get(b'k2'), b'b' * 100)
+        self.ae(dc.total_size, 100)
+        dc.remove(b'k2'), dc.remove(b'a2')
+        self.ae(dc.total_size, 0)
+
+        # The original key is removed while the entry is being written
+        dc.pause_writes()
+        dc.add(b'k3', b'd' * 100)
+        self.assertTrue(dc.wait_until_writes_paused())
+        dc.alias(b'k3', b'a3')
+        self.assertTrue(dc.remove(b'k3'))
+        self.assertTrue(dc.resume_writes())
+        self.assertTrue(dc.wait_for_write())
+        self.ae(dc.num_cached_in_ram(), 0)
+        self.ae(dc.get(b'a3'), b'd' * 100)
+        self.assertTrue(dc.remove(b'a3'))
+        self.ae(dc.total_size, 0)
+
+        # Defrag copies an entry with more than one key only once
+        dc.clear()
+        dc.defrag_factor = 1000
+        for i in range(10):
+            dc.add(f'k{i}'.encode(), bytes([65 + i]) * 100)
+        dc.alias(b'k9', b'a9')
+        self.assertTrue(dc.wait_for_write())
+        for i in range(9):
+            dc.remove(f'k{i}'.encode())
+        dc.defrag_factor = 2
+        dc.add(b'trigger', b'T' * 10)
+        self.assertTrue(dc.wait_for_write())
+        self.ae(dc.end_of_data_offset(), 110)
+        self.ae(dc.holes(), frozenset())
+        self.ae(dc.get(b'k9'), b'J' * 100)
+        self.ae(dc.get(b'a9'), b'J' * 100)
+
     def test_disk_cache_empty_entry_replaced(self):
         dc = self.create_screen().grman.disk_cache
         dc.small_hole_threshold = 0
@@ -1123,6 +1196,60 @@ class TestGraphics(BaseTest):
 
         check(0)
         check(4)
+
+    def test_images_for_scrollback_pager_share_the_disk_cache(self):
+        # The frames of the images copied for the pager are not copied, they
+        # stay in the disk cache of the window, which keeps them while the
+        # pager has them, even when the window deletes the images
+        s = self.create_screen()
+        li = make_send_command(s)
+        self.ae(li(a='T', i=1, payload='1' * 36).code, 'OK')
+        for i in range(2):
+            self.ae(li(a='f', i=1, payload=str(i + 2) * 12, c=1, s=2, v=2).code, 'OK')
+        self.ae(li(a='T', i=2, payload='4' * 36).code, 'OK')
+        before = {i: s.grman.image_for_client_id(i) for i in (1, 2)}
+
+        def frames(img):
+            return [img['data']] + [f['data'] for f in img['extra_frames']]
+
+        size = s.grman.disk_cache.total_size
+        d = self.create_screen()
+        d.copy_images_for_pager(s)
+        self.assertTrue(d.grman.disk_cache.wait_for_write())
+        self.ae(d.grman.disk_cache.total_size, 0)
+        self.ae(s.grman.disk_cache.total_size, size)
+        for i in (1, 2):
+            self.ae(frames(d.grman.image_for_client_id(i)), frames(before[i]))
+
+        # Changing a frame in the window does not change the copy
+        self.ae(li(a='f', i=1, r=2, payload='9' * 12, c=1, s=2, v=2).code, 'OK')
+        self.assertNotEqual(frames(s.grman.image_for_client_id(1)), frames(before[1]))
+        self.ae(frames(d.grman.image_for_client_id(1)), frames(before[1]))
+
+        # Deleting the images in the window
+        s.reset()
+        self.ae(s.grman.image_count, 0)
+        self.assertTrue(s.grman.disk_cache.wait_for_write())
+        self.ae(s.grman.disk_cache.total_size, size)
+        for i in (1, 2):
+            self.ae(frames(d.grman.image_for_client_id(i)), frames(before[i]))
+
+        # A copy of a copy, as when the pager is used in the window of a
+        # pager, which has placed the images
+        for i in (1, 2):
+            self.ae(make_send_command(d)(a='p', i=i, s=0, v=0, f=0, payload='').code, 'OK')
+        e = self.create_screen()
+        e.copy_images_for_pager(d)
+        d.reset()
+        for i in (1, 2):
+            self.ae(frames(e.grman.image_for_client_id(i)), frames(before[i]))
+
+        # The frames are released when the last copy is deleted
+        dc = s.grman.disk_cache
+        e.reset()
+        self.ae(dc.total_size, 0)
+        del s, d, e
+        self.ae(dc.total_size, 0)
 
     def test_images_in_command_output_for_scrollback_pager(self):
         # Only the images in the output of the command are written for the

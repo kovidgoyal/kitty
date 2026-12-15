@@ -37,36 +37,50 @@ PyTypeObject GraphicsManager_Type;
 
 // caching {{{
 #define member_size(type, member) sizeof(((type *)0)->member)
-#define CACHE_KEY_BUFFER_SIZE (member_size(ImageAndFrame, image_id) + member_size(ImageAndFrame, frame_id))
+#define CACHE_KEY_BUFFER_SIZE (member_size(ImageAndFrame, image_id) + member_size(ImageAndFrame, frame_id) + member_size(GraphicsManager, cache_namespace))
 
-static size_t
-cache_key(const ImageAndFrame x, char *key) {
-    memcpy(key, &x.image_id, sizeof(x.image_id));
-    memcpy(key + sizeof(x.image_id), &x.frame_id, sizeof(x.frame_id));
-    return CACHE_KEY_BUFFER_SIZE;
+static PyObject *
+cache_of_image(const GraphicsManager *self, const Image *img) {
+    return img->frames_cache ? img->frames_cache : self->disk_cache;
 }
-#define CK(x) key, cache_key(x, key)
+
+// The key of a frame of img in cache_of_image(). The frames of an image in
+// the disk cache of another graphics manager have the namespace of self in
+// their key, so they never clash with the keys of the other graphics manager.
+static size_t
+cache_key(const GraphicsManager *self, const Image *img, uint32_t frame_id, char *key) {
+    size_t sz = 0;
+#define a(x)                         \
+    memcpy(key + sz, &x, sizeof(x)); \
+    sz += sizeof(x);
+    a(img->internal_id);
+    a(frame_id);
+    if (img->frames_cache) { a(self->cache_namespace); }
+#undef a
+    return sz;
+}
+#define CK(img, frame_id) key, cache_key(self, img, frame_id, key)
 
 // Transfers ownership of *data (a malloc() allocated pointer) to the cache,
 // setting it to NULL, on success. This avoids copying what are often many
 // megabytes of image data. Note that *data must not be used afterwards, the
 // cache write thread can free it at any time.
 static bool
-add_to_cache(GraphicsManager *self, const ImageAndFrame x, void **data, const size_t sz, bool memory_only) {
+add_to_cache(GraphicsManager *self, const Image *img, uint32_t frame_id, void **data, const size_t sz, bool memory_only) {
     char key[CACHE_KEY_BUFFER_SIZE];
-    return add_to_disk_cache_move(self->disk_cache, CK(x), data, sz, memory_only);
+    return add_to_disk_cache_move(cache_of_image(self, img), CK(img, frame_id), data, sz, memory_only);
 }
 
 static bool
-remove_from_cache(GraphicsManager *self, const ImageAndFrame x) {
+remove_from_cache(GraphicsManager *self, const Image *img, uint32_t frame_id) {
     char key[CACHE_KEY_BUFFER_SIZE];
-    return remove_from_disk_cache(self->disk_cache, CK(x));
+    return remove_from_disk_cache(cache_of_image(self, img), CK(img, frame_id));
 }
 
 static bool
-read_from_cache(const GraphicsManager *self, const ImageAndFrame x, void **data, size_t *sz) {
+read_from_cache(const GraphicsManager *self, const Image *img, uint32_t frame_id, void **data, size_t *sz) {
     char key[CACHE_KEY_BUFFER_SIZE];
-    return read_from_disk_cache_simple(self->disk_cache, CK(x), data, sz, false);
+    return read_from_disk_cache_simple(cache_of_image(self, img), CK(img, frame_id), data, sz, false);
 }
 
 static size_t
@@ -96,6 +110,8 @@ grman_alloc(bool for_paused_rendering) {
         Py_CLEAR(self);
         return NULL;
     }
+    static uint32_t cache_namespace_counter = 0;
+    self->cache_namespace = ++cache_namespace_counter;
     if (!for_paused_rendering) {
         self->disk_cache = create_disk_cache();
         if (!self->disk_cache) {
@@ -128,10 +144,10 @@ free_load_data(LoadData *ld) {
 // Moves the loaded image data into the cache. ld->data always aliases ld->buf,
 // so the load data is left empty on success.
 static bool
-add_load_data_to_cache(GraphicsManager *self, const ImageAndFrame x, bool memory_only) {
+add_load_data_to_cache(GraphicsManager *self, const Image *img, uint32_t frame_id, bool memory_only) {
     LoadData *ld = &self->currently_loading;
     void *data = ld->data;
-    if (!add_to_cache(self, x, &data, ld->data_sz, memory_only)) return false;
+    if (!add_to_cache(self, img, frame_id, &data, ld->data_sz, memory_only)) return false;
     ld->buf = NULL;
     ld->data = NULL;
     ld->buf_used = 0;
@@ -174,12 +190,12 @@ static void
 free_image_resources(GraphicsManager *self, Image *img) {
     clear_texture_ref(&img->texture);
     if (self->disk_cache) {
-        ImageAndFrame key = {.image_id = img->internal_id, .frame_id = img->root_frame.id};
-        if (!remove_from_cache(self, key) && PyErr_Occurred()) PyErr_Print();
+        if (!remove_from_cache(self, img, img->root_frame.id) && PyErr_Occurred()) PyErr_Print();
         for (unsigned i = 0; i < img->extra_framecnt; i++) {
-            key.frame_id = img->extra_frames[i].id;
-            if (!remove_from_cache(self, key) && PyErr_Occurred()) PyErr_Print();
+            if (!remove_from_cache(self, img, img->extra_frames[i].id) && PyErr_Occurred()) PyErr_Print();
         }
+        // new data for the image goes into the disk cache of self
+        Py_CLEAR(img->frames_cache);
     }
     if (img->extra_frames) {
         free(img->extra_frames);
@@ -304,6 +320,7 @@ grman_pause_rendering(GraphicsManager *self, GraphicsManager *dest) {
         memset(&clone->refs_by_internal_id, 0, sizeof(clone->refs_by_internal_id));
         vt_init(&clone->refs_by_internal_id);
         clone->extra_frames = NULL;
+        clone->frames_cache = NULL; // the paused graphics manager uses no disk cache
         iter_refs(img) {
             ImageRef *cr = malloc(sizeof(ImageRef));
             if (cr) {
@@ -365,11 +382,13 @@ pager_client_id(const PagerIds *ids, const Image *img) {
     return ans > UINT32_MAX ? 0 : (uint32_t)ans;
 }
 
-// Copies the images of self that are placed, with the frames of their data,
-// to dest, the graphics manager of the window of the scrollback pager. Their
-// placements are not copied, the pager places them as it scrolls, referring to
-// them by pager_client_id(). The GPU texture is shared, so nothing is uploaded
-// again. As the texture is shared, the copies are not animated.
+// Copies the images of self that are placed to dest, the graphics manager of
+// the window of the scrollback pager. Their placements are not copied, the
+// pager places them as it scrolls, referring to them by pager_client_id().
+// Neither the data of their frames nor the GPU texture is copied: the frames
+// are shared in the disk cache with disk_cache_alias(), so the copies cost
+// next to nothing and stay valid when self deletes the images. As the texture
+// is shared, the copies are not animated.
 void
 grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest) {
     PagerIds ids __attribute__((cleanup(free_pager_ids))) = pager_ids(self);
@@ -396,14 +415,14 @@ grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest) {
             memcpy(clone->extra_frames, img->extra_frames, img->extra_framecnt * sizeof(Frame));
             clone->extra_framecnt = img->extra_framecnt;
         }
+        // The frames stay in the disk cache they are in, under keys of dest
+        PyObject *cache = cache_of_image(self, img);
+        clone->frames_cache = Py_NewRef(cache);
         bool ok = true;
         for (size_t f = 0; ok && f <= img->extra_framecnt; f++) {
             const uint32_t frame_id = f ? img->extra_frames[f - 1].id : img->root_frame.id;
-            void *data = NULL;
-            size_t sz = 0;
-            ok = read_from_cache(self, (ImageAndFrame){.image_id = img->internal_id, .frame_id = frame_id}, &data, &sz) &&
-                 add_to_cache(dest, (ImageAndFrame){.image_id = clone->internal_id, .frame_id = frame_id}, &data, sz, false);
-            free(data);
+            char key[CACHE_KEY_BUFFER_SIZE], alias[CACHE_KEY_BUFFER_SIZE];
+            ok = disk_cache_alias(cache, key, cache_key(self, img, frame_id, key), alias, cache_key(dest, clone, frame_id, alias));
         }
         clone->texture = incref_texture_ref(img->texture);
         if (!ok) {
@@ -1177,7 +1196,7 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
         img->width = self->currently_loading.width;
         img->height = self->currently_loading.height;
         img->indexed_px_sz = self->currently_loading.indexed_px_sz;
-        if (img->root_frame.id) remove_from_cache(self, (const ImageAndFrame){.image_id = img->internal_id, .frame_id = img->root_frame.id});
+        if (img->root_frame.id) remove_from_cache(self, img, img->root_frame.id);
         img->root_frame = (const Frame){
             .id = ++img->frame_id_counter,
             .is_opaque = self->currently_loading.is_opaque,
@@ -1189,7 +1208,7 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
         if (!is_query) {
             // Upload before caching, the cache takes ownership of the data
             upload_to_gpu(self, img, img->root_frame.is_opaque, img->root_frame.is_4byte_aligned, self->currently_loading.data);
-            if (!add_load_data_to_cache(self, (const ImageAndFrame){.image_id = img->internal_id, .frame_id = img->root_frame.id}, img->root_frame.transient)) {
+            if (!add_load_data_to_cache(self, img, img->root_frame.id, img->root_frame.transient)) {
                 if (PyErr_Occurred()) PyErr_Print();
                 ABRT("ENOSPC", "Failed to store image data in cache");
             }
@@ -2229,8 +2248,7 @@ get_coalesced_frame_data_impl(GraphicsManager *self, Image *img, const Frame *f,
     if (count > 32) return ans; // prevent stack overflows, infinite recursion
     size_t frame_data_sz;
     void *frame_data;
-    ImageAndFrame key = {.image_id = img->internal_id, .frame_id = f->id};
-    if (!read_from_cache(self, key, &frame_data, &frame_data_sz)) return ans;
+    if (!read_from_cache(self, img, f->id, &frame_data, &frame_data_sz)) return ans;
     if (!f->base_frame_id) return get_coalesced_frame_data_standalone(img, f, frame_data, frame_data_sz);
     Frame *base = frame_for_id(img, f->base_frame_id);
     if (!base) {
@@ -2365,7 +2383,6 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
         img->extra_frames = frames;
         img->extra_framecnt++;
         frame = img->extra_frames + frame_number - 2;
-        const ImageAndFrame key = {.image_id = img->internal_id, .frame_id = transmitted_frame.id};
         if (g->other_frame_number) {
             Frame *other_frame = frame_for_number(img, g->other_frame_number);
             if (!other_frame) {
@@ -2410,7 +2427,7 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
             }
         }
         *frame = transmitted_frame;
-        if (!add_load_data_to_cache(self, key, frame->transient)) {
+        if (!add_load_data_to_cache(self, img, frame->id, frame->transient)) {
             img->extra_framecnt--;
             if (PyErr_Occurred()) PyErr_Print();
             ABRT("ENOSPC", "Failed to cache data for image frame");
@@ -2448,7 +2465,6 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
             .under_height = frame->height,
             .needs_blending = transmitted_frame.alpha_blend && !transmitted_frame.is_opaque};
         compose(d, cfd.buf, (size_t)frame->width * frame->height * d.under_px_sz, load_data->data, load_data->data_sz);
-        const ImageAndFrame key = {.image_id = img->internal_id, .frame_id = frame->id};
         // Upload before caching, the cache takes ownership of the data
         if (frame == current_frame(img)) {
             update_current_frame(self, img, &cfd);
@@ -2456,7 +2472,7 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
         }
         void *frame_data = cfd.buf;
         cfd.buf = NULL;
-        bool added = add_to_cache(self, key, &frame_data, (size_t)bytes_per_pixel * frame->width * frame->height, frame->transient);
+        bool added = add_to_cache(self, img, frame->id, &frame_data, (size_t)bytes_per_pixel * frame->width * frame->height, frame->transient);
         free(frame_data); // NULL if ownership was transferred to the cache
         if (!added) {
             if (PyErr_Occurred()) PyErr_Print();
@@ -2475,10 +2491,9 @@ promote_dependents_to_keyframes(GraphicsManager *self, Image *img, const uint32_
         if (f->base_frame_id != base_id) continue;
         CoalescedFrameData cfd = get_coalesced_frame_data(self, img, f);
         if (!cfd.buf) return false;
-        const ImageAndFrame key = {.image_id = img->internal_id, .frame_id = f->id};
         void *frame_data = cfd.buf;
         const bool transient = f->transient || cfd.transient;
-        bool added = add_to_cache(self, key, &frame_data, (size_t)(cfd.is_opaque ? 3 : 4) * img->width * img->height, transient);
+        bool added = add_to_cache(self, img, f->id, &frame_data, (size_t)(cfd.is_opaque ? 3 : 4) * img->width * img->height, transient);
         free(frame_data); // NULL if ownership was transferred to the cache
         if (!added) return false;
         f->transient = transient;
@@ -2528,7 +2543,6 @@ handle_delete_frame_command(GraphicsManager *self, const GraphicsCommand *g, boo
     if (!frame_number) frame_number = 1;
     if (!img->extra_framecnt) return g->delete_action == 'F' ? img : NULL;
     *is_dirty = true;
-    ImageAndFrame key = {.image_id = img->internal_id};
     bool remove_root = frame_number == 1;
     uint32_t removed_gap = 0;
     const uint32_t victim_id = remove_root ? img->root_frame.id : img->extra_frames[frame_number - 2].id;
@@ -2540,17 +2554,15 @@ handle_delete_frame_command(GraphicsManager *self, const GraphicsCommand *g, boo
         return NULL;
     }
     if (remove_root) {
-        key.frame_id = img->root_frame.id;
-        remove_from_cache(self, key);
+        remove_from_cache(self, img, img->root_frame.id);
         if (PyErr_Occurred()) PyErr_Print();
         removed_gap = img->root_frame.gap;
         img->root_frame = img->extra_frames[0];
     }
     unsigned removed_idx = remove_root ? 0 : frame_number - 2;
     if (!remove_root) {
-        key.frame_id = img->extra_frames[removed_idx].id;
         removed_gap = img->extra_frames[removed_idx].gap;
-        remove_from_cache(self, key);
+        remove_from_cache(self, img, img->extra_frames[removed_idx].id);
     }
     img->animation_duration = removed_gap < img->animation_duration ? img->animation_duration - removed_gap : 0;
     if (PyErr_Occurred()) PyErr_Print();
@@ -2723,7 +2735,6 @@ handle_compose_command(GraphicsManager *self, bool *is_dirty, const GraphicsComm
         .stride = img->width};
     compose_rectangles(d, dest_data.buf, (size_t)img->width * img->height * d.under_px_sz, src_data.buf, (size_t)img->width * img->height * d.over_px_sz);
     bool transient = src_data.transient || dest_data.transient;
-    const ImageAndFrame key = {.image_id = img->internal_id, .frame_id = dest_frame->id};
     // Upload before caching, the cache takes ownership of the data
     const bool is_current_frame = (g->other_frame_number - 1) == img->current_frame_index;
     *is_dirty = is_current_frame;
@@ -2731,7 +2742,7 @@ handle_compose_command(GraphicsManager *self, bool *is_dirty, const GraphicsComm
     const size_t dest_sz = ((size_t)(dest_data.is_opaque ? 3 : 4)) * img->width * img->height;
     void *dest_buf = dest_data.buf;
     dest_data.buf = NULL;
-    if (!add_to_cache(self, key, &dest_buf, dest_sz, transient)) {
+    if (!add_to_cache(self, img, dest_frame->id, &dest_buf, dest_sz, transient)) {
         free(dest_buf);
         if (PyErr_Occurred()) PyErr_Print();
         set_command_failed_response("ENOSPC", "Failed to store image data in cache");

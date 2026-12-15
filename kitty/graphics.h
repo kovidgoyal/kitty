@@ -153,6 +153,10 @@ typedef struct {
     uint32_t max_loops, current_loop;
     monotonic_t current_frame_shown_at;
     ref_map refs_by_internal_id;
+    // The disk cache that has the frames of an image copied from another
+    // graphics manager, see grman_copy_images_for_pager(). NULL when they are
+    // in the disk cache of the graphics manager of the image.
+    PyObject *frames_cache;
 } Image;
 
 typedef struct {
@@ -202,6 +206,9 @@ typedef struct {
     size_t num_of_smooth_scroll_refs;
     size_t used_storage;
     PyObject *disk_cache;
+    // Unique to each graphics manager, it is in the cache keys of the frames
+    // of its images that are in the disk cache of another graphics manager
+    uint32_t cache_namespace;
     bool has_images_needing_animation, context_made_current_for_this_command;
     id_type window_id;
     image_map images_by_internal_id;

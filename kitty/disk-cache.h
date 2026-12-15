@@ -17,6 +17,7 @@ bool add_to_disk_cache(PyObject *self, const void *key, size_t key_sz, const voi
 // caller, the cache write thread can modify it at any time.
 bool add_to_disk_cache_move(PyObject *self, const void *key, size_t key_sz, void **data, size_t data_sz, bool memory_only);
 bool remove_from_disk_cache(PyObject *self_, const void *key, size_t key_sz);
+bool disk_cache_alias(PyObject *self_, const void *key, size_t key_sz, const void *alias, size_t alias_sz);
 void *read_from_disk_cache(PyObject *self_, const void *key, size_t key_sz, void *(allocator)(void *, size_t), void *, bool);
 PyObject *read_from_disk_cache_python(PyObject *self_, const void *key, size_t key_sz, bool);
 bool disk_cache_wait_for_write(PyObject *self, monotonic_t timeout);

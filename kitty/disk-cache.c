@@ -40,6 +40,12 @@ typedef struct {
     // written to disk by the write thread, see retire_currently_writing().
     unsigned long long generation;
     uint8_t encryption_key[64];
+    // An entry can be stored under more than one key, see disk_cache_alias().
+    // num_keys is the number of keys of the map it is stored under, refcnt
+    // that plus the references held by the write thread and defrag(), which
+    // release the lock while they use it.
+    unsigned num_keys, refcnt;
+    bool in_defrag;
 } CacheValue;
 
 #define NAME cache_map
@@ -64,10 +70,20 @@ secure_zero(void *p, size_t sz) {
 }
 static void
 free_cache_value(CacheValue *cv) {
+    if (cv->refcnt > 1) {
+        cv->refcnt--;
+        return;
+    }
     secure_zero(cv->encryption_key, sizeof(cv->encryption_key));
     free(cv->data);
     cv->data = NULL;
     free(cv);
+}
+// The destructor of the values of the map, called when a key is removed
+static void
+remove_key_of_cache_value(CacheValue *cv) {
+    cv->num_keys--;
+    free_cache_value(cv);
 }
 static void
 free_cache_key(CacheKey cv) {
@@ -75,7 +91,7 @@ free_cache_key(CacheKey cv) {
     cv.hash_key = NULL;
 }
 #define KEY_DTOR_FN free_cache_key
-#define VAL_DTOR_FN free_cache_value
+#define VAL_DTOR_FN remove_key_of_cache_value
 #include "kitty-verstable.h"
 static uint64_t
 key_hash(CacheKey k) {
@@ -125,7 +141,8 @@ typedef struct {
     LoopData loop_data;
     struct {
         CacheValue val; // val.data is always plaintext
-        CacheKey key;
+        // The entry whose data is being written, a reference is held to it
+        CacheValue *entry;
         uint8_t enc_key[64];
         bool encrypted;
     } currently_writing;
@@ -191,7 +208,7 @@ open_cache_file(const char *cache_path, bool *opened_securely) {
 // Write loop {{{
 
 typedef struct {
-    CacheKey key;
+    CacheValue *cv; // a reference is held to it
     off_t old_offset, new_offset;
     size_t data_sz;
     unsigned long long generation;
@@ -199,13 +216,6 @@ typedef struct {
 
 static void wait_while_writes_paused(DiskCache *self);
 static void add_hole(DiskCache *self, const off_t pos, const off_t size);
-
-static CacheKey
-keydup(CacheKey k) {
-    CacheKey ans = {.hash_key = malloc(k.hash_keylen), .hash_keylen = k.hash_keylen};
-    if (ans.hash_key) memcpy(ans.hash_key, k.hash_key, k.hash_keylen);
-    return ans;
-}
 
 static void
 cleanup_holes(Holes *holes) {
@@ -239,17 +249,18 @@ defrag(DiskCache *self) {
     size_t total_data_size = 0;
     cache_map_for_loop(i) {
         CacheValue *s = i.data->val;
-        if (s->written_to_disk && s->pos_in_cache_file > -1 && s->data_sz) {
+        // An entry stored under more than one key is copied only once
+        if (s->written_to_disk && s->pos_in_cache_file > -1 && s->data_sz && !s->in_defrag) {
             total_data_size += s->data_sz;
             DefragEntry *e = defrag_entries + num_entries_to_defrag++;
             e->old_offset = s->pos_in_cache_file;
             e->data_sz = s->data_sz;
             e->generation = s->generation;
-            e->key = keydup(i.data->key); // have to dup the key as we release the mutex and another thread might free the underlying key.
-            if (!e->key.hash_key) {
-                fprintf(stderr, "Failed to allocate space for keydup in defrag\n");
-                goto cleanup;
-            }
+            // the mutex is released while copying, the entry stays valid as
+            // we hold a reference to it, even if it is removed from the map
+            e->cv = s;
+            s->refcnt++;
+            s->in_defrag = true;
         }
     }
     if (ftruncate(new_cache_file, total_data_size) != 0) {
@@ -282,18 +293,17 @@ cleanup:
         new_cache_file = -1;
         for (size_t i = 0; i < num_entries_to_defrag; i++) {
             DefragEntry *e = defrag_entries + i;
-            CacheValue *cv = NULL;
-            cache_map_itr itr = vt_get(&self->map, e->key);
-            if (!vt_is_end(itr)) cv = itr.data->val;
-            if (cv && cv->generation == e->generation && cv->written_to_disk && cv->pos_in_cache_file == e->old_offset) cv->pos_in_cache_file = e->new_offset;
+            CacheValue *cv = e->cv;
+            if (cv->num_keys && cv->generation == e->generation && cv->written_to_disk && cv->pos_in_cache_file == e->old_offset)
+                cv->pos_in_cache_file = e->new_offset;
             else add_hole(self, e->new_offset, e->data_sz);
         }
         self->end_of_data_offset = current_pos;
         self->needs_encryption = !opened_securely;
     }
     for (size_t i = 0; i < num_entries_to_defrag; i++) {
-        free(defrag_entries[i].key.hash_key);
-        defrag_entries[i].key.hash_key = NULL;
+        defrag_entries[i].cv->in_defrag = false;
+        free_cache_value(defrag_entries[i].cv);
     }
     if (new_cache_file > -1) safe_close(new_cache_file, __FILE__, __LINE__);
 }
@@ -447,8 +457,8 @@ find_cache_entry_to_write(DiskCache *self) {
                 self->currently_writing.val.data_sz = s->data_sz;
                 self->currently_writing.val.generation = s->generation;
                 self->currently_writing.val.pos_in_cache_file = -1;
-                self->currently_writing.key.hash_keylen = MIN(i.data->key.hash_keylen, MAX_KEY_SIZE);
-                memcpy(self->currently_writing.key.hash_key, i.data->key.hash_key, self->currently_writing.key.hash_keylen);
+                self->currently_writing.entry = s;
+                s->refcnt++;
                 find_hole_to_use(self, self->currently_writing.val.data_sz);
                 return true;
             }
@@ -525,9 +535,9 @@ retire_currently_writing(DiskCache *self) {
     // replaced in the meantime. In that case the entry must not be marked as
     // written to disk (its current data is still only in RAM) and the space
     // used by the now stale data we just wrote has to be reclaimed.
-    cache_map_itr i = vt_get(&self->map, self->currently_writing.key);
-    if (!vt_is_end(i) && i.data->val->generation == self->currently_writing.val.generation) {
-        CacheValue *s = i.data->val;
+    CacheValue *s = self->currently_writing.entry;
+    self->currently_writing.entry = NULL;
+    if (s && s->num_keys && s->generation == self->currently_writing.val.generation) {
         s->uses_encryption = self->currently_writing.encrypted;
         if (s->uses_encryption) memcpy(s->encryption_key, self->currently_writing.enc_key, sizeof(s->encryption_key));
         s->written_to_disk = true;
@@ -535,6 +545,7 @@ retire_currently_writing(DiskCache *self) {
     } else if (self->currently_writing.val.pos_in_cache_file > -1 && self->currently_writing.val.data_sz) {
         add_hole(self, self->currently_writing.val.pos_in_cache_file, self->currently_writing.val.data_sz);
     }
+    if (s) free_cache_value(s);
     clear_enc_key(self);
     free(self->currently_writing.val.data);
     self->currently_writing.val.data = NULL;
@@ -617,14 +628,6 @@ ensure_state(DiskCache *self) {
         }
         self->loop_data_inited = true;
     }
-    if (!self->currently_writing.key.hash_key) {
-        self->currently_writing.key.hash_key = malloc(MAX_KEY_SIZE);
-        if (!self->currently_writing.key.hash_key) {
-            PyErr_NoMemory();
-            return false;
-        }
-    }
-
     if (!self->lock_inited) {
         if ((ret = pthread_mutex_init(&self->lock, NULL)) != 0) {
             PyErr_Format(PyExc_OSError, "Failed to create disk cache lock mutex: %s", strerror(ret));
@@ -688,9 +691,9 @@ dealloc(DiskCache *self) {
         pthread_join(self->write_thread, NULL);
         self->thread_started = false;
     }
-    if (self->currently_writing.key.hash_key) {
-        free(self->currently_writing.key.hash_key);
-        self->currently_writing.key.hash_key = NULL;
+    if (self->currently_writing.entry) {
+        free_cache_value(self->currently_writing.entry);
+        self->currently_writing.entry = NULL;
     }
     if (self->lock_inited) {
         pthread_mutex_destroy(&self->lock);
@@ -718,6 +721,8 @@ create_cache_entry(void) {
     CacheValue *s = calloc(1, sizeof(CacheValue));
     if (!s) return (CacheValue *)PyErr_NoMemory();
     s->pos_in_cache_file = -2;
+    s->num_keys = 1;
+    s->refcnt = 1;
     return s;
 }
 
@@ -748,6 +753,11 @@ add_to_disk_cache_impl(DiskCache *self, const void *key, size_t key_sz, uint8_t 
             PyErr_NoMemory();
             goto end;
         }
+    } else if (i.data->val->num_keys > 1) {
+        // The entry is shared with other keys, which keep its current data
+        if (!(s = create_cache_entry())) goto end;
+        remove_key_of_cache_value(i.data->val);
+        i.data->val = s;
     } else {
         s = i.data->val;
         remove_from_disk(self, s);
@@ -820,13 +830,70 @@ remove_from_disk_cache(PyObject *self_, const void *key, size_t key_sz) {
     if (!vt_is_end(i)) {
         removed = true;
         s = i.data->val;
-        remove_from_disk(self, s);
-        self->total_size = (self->total_size > s->data_sz) ? self->total_size - s->data_sz : 0;
+        if (s->num_keys == 1) {
+            remove_from_disk(self, s);
+            self->total_size = (self->total_size > s->data_sz) ? self->total_size - s->data_sz : 0;
+        }
         vt_erase_itr(&self->map, i);
     }
     mutex(unlock);
     wakeup_write_loop(self);
     return removed;
+}
+
+// Stores the entry of key under alias as well, without copying its data. The
+// entry is kept until both keys are removed. Replacing the data of either key
+// later does not change that of the other.
+bool
+disk_cache_alias(PyObject *self_, const void *key, size_t key_sz, const void *alias, size_t alias_sz) {
+    DiskCache *self = (DiskCache *)self_;
+    if (!ensure_state(self)) return false;
+    if (key_sz > MAX_KEY_SIZE || alias_sz > MAX_KEY_SIZE) {
+        PyErr_SetString(PyExc_KeyError, "cache key is too long");
+        return false;
+    }
+    CacheKey k = {.hash_key = (void *)key, .hash_keylen = key_sz}, a = {.hash_key = (void *)alias, .hash_keylen = alias_sz};
+    bool ok = false;
+    mutex(lock);
+    cache_map_itr i = vt_get(&self->map, k);
+    if (vt_is_end(i)) {
+        PyErr_SetString(PyExc_KeyError, "No cached entry with specified key found");
+        goto end;
+    }
+    CacheValue *s = i.data->val;
+    cache_map_itr ai = vt_get(&self->map, a);
+    if (!vt_is_end(ai)) {
+        if (ai.data->val != s) {
+            CacheValue *old = ai.data->val;
+            if (old->num_keys == 1) {
+                remove_from_disk(self, old);
+                self->total_size -= MIN(self->total_size, old->data_sz);
+            }
+            remove_key_of_cache_value(old);
+            ai.data->val = s;
+            s->num_keys++;
+            s->refcnt++;
+        }
+        ok = true;
+        goto end;
+    }
+    a.hash_key = malloc(alias_sz);
+    if (!a.hash_key) {
+        PyErr_NoMemory();
+        goto end;
+    }
+    memcpy(a.hash_key, alias, alias_sz);
+    if (vt_is_end(vt_insert(&self->map, a, s))) {
+        free_cache_key(a);
+        PyErr_NoMemory();
+        goto end;
+    }
+    s->num_keys++;
+    s->refcnt++;
+    ok = true;
+end:
+    mutex(unlock);
+    return ok;
 }
 
 static int
@@ -904,9 +971,7 @@ read_from_disk_cache(PyObject *self_, const void *key, size_t key_sz, void *(all
 
     if (s->data) {
         memcpy(data, s->data, s->data_sz);
-    } else if (
-        self->currently_writing.val.data && self->currently_writing.key.hash_key && keys_are_equal(self->currently_writing.key, k) &&
-        s->generation == self->currently_writing.val.generation) {
+    } else if (self->currently_writing.val.data && self->currently_writing.entry == s && s->generation == self->currently_writing.val.generation) {
         memcpy(data, self->currently_writing.val.data, s->data_sz);
     } else {
         read_from_cache_entry(self, s, data);
@@ -1119,6 +1184,15 @@ add(PyObject *self, PyObject *args) {
 }
 
 static PyObject *
+pyalias(PyObject *self, PyObject *args) {
+    const char *key, *alias;
+    Py_ssize_t keylen, aliaslen;
+    PA("y#y#", &key, &keylen, &alias, &aliaslen);
+    if (!disk_cache_alias(self, key, keylen, alias, aliaslen)) return NULL;
+    Py_RETURN_NONE;
+}
+
+static PyObject *
 pyremove(PyObject *self, PyObject *args) {
     const char *key;
     Py_ssize_t keylen;
@@ -1193,6 +1267,7 @@ static PyMethodDef methods[] = {
     MW(ensure_state, METH_NOARGS),
     {"add", add, METH_VARARGS, NULL},
     {"remove", pyremove, METH_VARARGS, NULL},
+    {"alias", pyalias, METH_VARARGS, NULL},
     {"remove_from_ram", remove_from_ram, METH_O, NULL},
     {"num_cached_in_ram", num_cached_in_ram, METH_NOARGS, NULL},
     {"get", get, METH_VARARGS, NULL},
