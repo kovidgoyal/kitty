@@ -369,13 +369,13 @@ Detailed list of changes
 - XWayland: Fix touchpad scrolling being too slow or too fast when both a
   touchpad and a mouse wheel are used (:iss:`10938`)
 
+- macOS: Fix cancelled dictation text reappearing shortly after pressing
+  Escape (:pull:`10860`)
+
 - macOS: Fix the Paste menu not working with non-text clipboard data when
   the terminal application enables enhanced paste events, and the working
   directory of a different process sometimes being used for new windows
   (:pull:`11005`)
-
-- macOS: Fix cancelled dictation text reappearing shortly after pressing
-  Escape (:pull:`10860`)
 
 
 0.51.1 [2026-11-23]
