@@ -48,6 +48,7 @@ func TestSaveWithImages(t *testing.T) {
 		"c\x1b_Ga=p,q=2,C=1,i=8,p=0,x=0,y=0,w=10,h=10,c=0,r=0,X=0,Y=0,z=0\x1b\\\n"
 	s.Feed([]byte(text))
 	a := new_test_app(t, s, false)
+	a.timers = &idle_timers{}
 	term := new_sim_terminal(t, 10, 3)
 	a.term = term
 	dir := t.TempDir()
@@ -72,18 +73,26 @@ func TestSaveWithImages(t *testing.T) {
 	if err = a.save(path); err != nil {
 		t.Fatal(err)
 	}
-	// the data of the images is read, in the order of their ids
-	if d := cmp.Diff([]string{"a=r,i=7", "a=r,i=8"}, term.reads); d != "" {
+	// the data of the images is read one at a time, in the order of their ids
+	if d := cmp.Diff([]string{"a=r,i=7"}, term.reads); d != "" {
 		t.Fatal(d)
 	}
 	if a.saving == nil || a.message != "Saving to "+path {
 		t.Fatalf("not waiting for the data of the images: %q", a.message)
 	}
-	kp.Parse([]byte(term.read_commands))
-	for _, p := range apc_payloads(replies.String()) {
-		if err = a.on_escape_code(loop.APC, []byte(p)); err != nil {
-			t.Fatal(err)
+	for term.read_commands != "" {
+		cmds := term.read_commands
+		term.read_commands = ""
+		kp.Parse([]byte(cmds))
+		for _, p := range apc_payloads(replies.String()) {
+			if err = a.on_escape_code(loop.APC, []byte(p)); err != nil {
+				t.Fatal(err)
+			}
 		}
+		replies.Reset()
+	}
+	if d := cmp.Diff([]string{"a=r,i=7", "a=r,i=8"}, term.reads); d != "" {
+		t.Fatal(d)
 	}
 	if a.saving != nil || a.message != "Saved to "+path+", without the data of 1 image(s) that could not be read" {
 		t.Fatalf("message: %q", a.message)
@@ -91,6 +100,9 @@ func TestSaveWithImages(t *testing.T) {
 	saved, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("the file is readable by others: %v %v", st, err)
 	}
 	if !bytes.HasSuffix(saved, []byte(text)) {
 		t.Fatalf("the input is not at the end of the file")
@@ -126,4 +138,40 @@ type graphics_catcher_with_payload struct {
 
 func (h *graphics_catcher_with_payload) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload []byte) {
 	h.f(cmd, payload)
+}
+
+// A save does not wait forever for the data of an image the terminal does not send
+func TestSaveWithoutReply(t *testing.T) {
+	s := NewSource()
+	text := "a\x1b_Ga=p,q=2,C=1,i=7,p=0,x=0,y=0,w=2,h=2,c=0,r=0,X=0,Y=0,z=0\x1b\\\n"
+	s.Feed([]byte(text))
+	a := new_test_app(t, s, false)
+	a.timers = &idle_timers{}
+	term := new_sim_terminal(t, 10, 3)
+	a.term = term
+	a.image_read_token = []byte("token")
+	path := filepath.Join(t.TempDir(), "saved")
+	if err := a.save(path); err != nil {
+		t.Fatal(err)
+	}
+	ps := a.saving
+	if ps == nil || ps.reading != 7 {
+		t.Fatalf("not reading the image: %v", ps)
+	}
+	// replies to other images and a timer of an earlier read change nothing
+	if err := a.on_escape_code(loop.APC, []byte("Gi=8,s=2,v=2,f=24,m=0;AAAAAAAAAAAAAAAA")); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.image_read_timed_out(ps, 6); err != nil || a.saving != ps {
+		t.Fatalf("the save stopped: %v", err)
+	}
+	if err := a.image_read_timed_out(ps, 7); err != nil {
+		t.Fatal(err)
+	}
+	if saved, _ := os.ReadFile(path); a.saving != nil || string(saved) != text {
+		t.Fatalf("saved %q with message %q", saved, a.message)
+	}
+	if a.message != "Saved to "+path+", without the data of 1 image(s) that could not be read" {
+		t.Fatalf("message: %q", a.message)
+	}
 }

@@ -67,6 +67,8 @@ type app struct {
 	// it gave one, and the save that waits for it, if any, see save.go
 	image_read_token []byte
 	saving           *pending_save
+	// The timers of a save, the loop, except in tests
+	timers config.Timers
 	// What is being typed in the status line, if anything, and whether a
 	// search is for a regular expression
 	prompt *prompt
@@ -108,7 +110,7 @@ type app struct {
 
 // A pager showing the input, which is read by another goroutine
 func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool) *app {
-	ans := &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}, start_line: -1, cursor_line: -1}
+	ans := &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}, timers: lp, start_line: -1, cursor_line: -1}
 	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
 	ans.view.SetSelection(ans.selection_bounds, colors_style(conf.Select_fg, conf.Select_bg))
 	return ans
