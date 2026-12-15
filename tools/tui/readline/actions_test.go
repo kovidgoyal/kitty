@@ -241,6 +241,10 @@ func TestCursorMovement(t *testing.T) {
 	wf(5, 5, "òne  two three\nfour five")
 	rl.input_state.cursor = Position{X: 5}
 	wf(1, 1, "òne  two")
+	rl.input_state.cursor = Position{}
+	wf(2, 2, "òne  two")
+	rl.input_state.cursor = Position{}
+	wf(4, 4, "òne  two three\nfour")
 
 	wb := func(amt uint, expected_amt uint, text_before_cursor string) {
 		pos := rl.input_state.cursor
@@ -265,6 +269,12 @@ func TestCursorMovement(t *testing.T) {
 	wb(5, 5, "")
 	rl.input_state.cursor = Position{X: 5}
 	wb(1, 1, "")
+	rl.input_state.cursor = Position{X: len(rl.input_state.lines[0])}
+	wb(2, 2, "òne  ")
+	rl.input_state.cursor = Position{X: 8, Y: 1}
+	wb(2, 2, "òne  two three\n")
+	rl.input_state.cursor = Position{X: 8, Y: 1}
+	wb(3, 3, "òne  two ")
 
 }
 
@@ -437,24 +447,29 @@ func TestWordActionsWithNumberArgument(t *testing.T) {
 	rl := new_rl()
 	const text = "one two three four five"
 
-	test := func(cursor_x int, ac Action, before_cursor, after_cursor string) {
+	test_text := func(content string, cursor Position, ac Action, before_cursor, after_cursor string) {
 		rl.ResetText()
-		rl.add_text(text)
-		rl.input_state.cursor.X = cursor_x
+		rl.add_text(content)
+		rl.input_state.cursor = cursor
 		rl.dispatch_key_action(ActionNumericArgumentDigit3)
 		rl.dispatch_key_action(ac)
 		if diff := cmp.Diff(before_cursor, rl.text_upto_cursor_pos()); diff != "" {
-			t.Fatalf("The text before the cursor was not as expected for action: %#v\n%s", ac, diff)
+			t.Fatalf("The text before the cursor was not as expected for action: %s\n%s", ac, diff)
 		}
 		if diff := cmp.Diff(after_cursor, rl.text_after_cursor_pos()); diff != "" {
-			t.Fatalf("The text after the cursor was not as expected for action: %#v\n%s", ac, diff)
+			t.Fatalf("The text after the cursor was not as expected for action: %s\n%s", ac, diff)
 		}
+	}
+	test := func(cursor_x int, ac Action, before_cursor, after_cursor string) {
+		test_text(text, Position{X: cursor_x}, ac, before_cursor, after_cursor)
 	}
 	test(0, ActionMoveToEndOfWord, "one two three", " four five")
 	test(len(text), ActionMoveToStartOfWord, "one two ", "three four five")
 	test(0, ActionKillNextWord, "", " four five")
 	test(len(text), ActionKillPreviousWord, "one two ", "")
 	test(len(text), ActionKillPreviousSpaceDelimitedWord, "one two ", "")
+	// Crossing a line break must not change what counts as a word
+	test_text("a/b c/d e/f\ng/h i/j", Position{X: 3, Y: 1}, ActionKillPreviousSpaceDelimitedWord, "a/b ", " i/j")
 }
 
 func TestHistory(t *testing.T) {

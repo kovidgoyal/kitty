@@ -374,6 +374,11 @@ Detailed list of changes
   directory of a different process sometimes being used for new windows
   (:pull:`11005`)
 
+- Line editing in kittens such as the kitty shell and :doc:`ask <kittens/ask>`:
+  Fix moving or deleting several words at once with a numeric argument putting
+  the cursor in the wrong place or crashing, and deleting several space
+  delimited words across a line break deleting the wrong text (:pull:`11106`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -371,7 +371,7 @@ func (self *Readline) move_to_start_of_word(amt uint, traverse_line_breaks bool,
 		if traverse_line_breaks && self.input_state.cursor.Y > 0 {
 			self.input_state.cursor.Y--
 			self.input_state.cursor.X = len(self.input_state.lines[self.input_state.cursor.Y])
-			num_of_words_moved += self.move_to_start_of_word(amt, traverse_line_breaks, has_word_chars)
+			num_of_words_moved += self.move_to_start_of_word(amt, traverse_line_breaks, is_part_of_word)
 		}
 	}
 	return
