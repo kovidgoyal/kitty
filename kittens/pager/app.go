@@ -59,6 +59,9 @@ type app struct {
 	// Whether the screen is to be cleared before it is drawn
 	clear_pending bool
 	smooth        smooth_scroll
+	// The images placed in the terminal, and the number of virtual placements sent, see images.go
+	images       images_state
+	virtual_sent int
 	// What is being typed in the status line, if anything, and whether a
 	// search is for a regular expression
 	prompt *prompt
@@ -193,6 +196,7 @@ func (self *app) rows_changed_selection() {
 func (self *app) set_size(sz loop.ScreenSize) {
 	self.columns = max(1, sz.WidthCells)
 	self.cell_width, self.cell_height = int(sz.CellWidth), int(sz.CellHeight)
+	self.view.SetCellSize(self.cell_width, self.cell_height)
 	self.painted = make([]string, sz.HeightCells-min(sz.HeightCells, status_rows))
 	self.blank_row = strings.Repeat(" ", int(self.columns))
 	// the terminal removes smooth scroll regions when it is resized
@@ -576,6 +580,7 @@ func (self *app) draw() (err error) {
 	if sm.supported && !sm.defined {
 		self.define_region(false)
 	}
+	self.paint_images(frame)
 	return nil
 }
 

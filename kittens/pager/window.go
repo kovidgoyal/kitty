@@ -73,6 +73,32 @@ type window_handler struct {
 	// Called when a line ends, when lines are not wrapped, with the number of
 	// lines before it in the window and the number of columns it takes up
 	on_line_end func(idx, width int)
+	// The images placed in the window, at the cursor, see images.go, sorted
+	// by row, the number of them in the current line, and the most rows that
+	// one of them can take up, see max_image_rows()
+	placements      []placement
+	line_placements int
+	max_image_rows  int
+	start_line      int
+}
+
+// Place an image at the cursor, which is at the end of the text
+func (h *window_handler) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload []byte) {
+	if cmd.Action != 'p' || cmd.Unicode_placement != 0 {
+		return
+	}
+	row, col := h.cursor_row(), int(h.screen.Cursor.X)
+	switch {
+	case h.band != nil:
+		col = h.band.width
+	case col >= int(h.screen.Columns()):
+		// the cursor waits to wrap, the image is placed where the text after it starts
+		row, col = row+1, 0
+	}
+	h.placements = append(h.placements, placement{
+		key: placement_key{line: h.start_line + len(h.line_starts) - 1, n: h.line_placements}, row: row, col: col, g: *cmd})
+	h.line_placements++
+	h.max_image_rows = max(h.max_image_rows, max_image_rows(cmd))
 }
 
 func (h *window_handler) draw(text []rune) {
@@ -119,6 +145,7 @@ func (h *window_handler) end_line() {
 		h.screen.Draw([]rune{'\n'})
 	}
 	h.line_starts = append(h.line_starts, h.cursor_row())
+	h.line_placements = 0
 }
 
 // The row of the window the cursor is in
@@ -254,7 +281,7 @@ func new_window(src *Source, generation uint64, start checkpoint, l layout, hist
 	// start of the line, as in the output of programs to a terminal
 	s.SetMode(vt.LNM, false)
 	s.Cursor.Style = start.style
-	h := &window_handler{screen: s, line_starts: []int{0}, row_offset: start.row}
+	h := &window_handler{screen: s, line_starts: []int{0}, row_offset: start.row, start_line: start.line}
 	if start.hyperlink_url != "" {
 		h.SetActiveHyperlink([]byte(start.hyperlink_id), []byte(start.hyperlink_url))
 	}

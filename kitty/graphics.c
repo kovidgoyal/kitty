@@ -316,6 +316,106 @@ grman_pause_rendering(GraphicsManager *self, GraphicsManager *dest) {
     }
 }
 
+// The client ids with which the scrollback pager refers to the images of a
+// graphics manager, see pager_client_id()
+typedef struct PagerIds {
+    uint32_t max_client_id;
+    // The sorted internal ids of the images the client gave no id
+    id_type *anonymous;
+    size_t count;
+} PagerIds;
+
+static void
+free_pager_ids(PagerIds *ids) {
+    free(ids->anonymous);
+    ids->anonymous = NULL;
+}
+
+static PagerIds
+pager_ids(GraphicsManager *self) {
+    PagerIds ans = {0};
+    iter_images(self) {
+        const Image *img = i.data->val;
+        if (img->client_id) ans.max_client_id = MAX(ans.max_client_id, img->client_id);
+        else {
+            if (!ans.anonymous && !(ans.anonymous = malloc(vt_size(&self->images_by_internal_id) * sizeof(id_type)))) fatal("Out of memory");
+            ans.anonymous[ans.count++] = img->internal_id;
+        }
+    }
+#define id_lt(a, b) ((*a) < (*b))
+    if (ans.count > 1) QSORT(id_type, ans.anonymous, ans.count, id_lt)
+#undef id_lt
+    return ans;
+}
+
+// The client id with which the scrollback pager refers to an image, see
+// grman_copy_images_for_pager(). Images the client gave no id, which can only
+// have been placed when they were transmitted, get the ids after the largest
+// client id, in the order of their internal ids. Zero if there is no such id.
+static uint32_t
+pager_client_id(const PagerIds *ids, const Image *img) {
+    if (img->client_id) return img->client_id;
+    size_t lo = 0, hi = ids->count;
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (ids->anonymous[mid] < img->internal_id) lo = mid + 1;
+        else hi = mid;
+    }
+    const uint64_t ans = (uint64_t)ids->max_client_id + 1 + lo;
+    return ans > UINT32_MAX ? 0 : (uint32_t)ans;
+}
+
+// Copies the images of self that are placed, with the frames of their data,
+// to dest, the graphics manager of the window of the scrollback pager. Their
+// placements are not copied, the pager places them as it scrolls, referring to
+// them by pager_client_id(). The GPU texture is shared, so nothing is uploaded
+// again. As the texture is shared, the copies are not animated.
+void
+grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest) {
+    PagerIds ids __attribute__((cleanup(free_pager_ids))) = pager_ids(self);
+    iter_images(self) {
+        Image *img = i.data->val;
+        const uint32_t client_id = pager_client_id(&ids, img);
+        if (!img->root_frame_data_loaded || !vt_size(&img->refs_by_internal_id) || !client_id) continue;
+        Image *clone = calloc(1, sizeof(Image));
+        if (!clone) fatal("Out of memory");
+        memcpy(clone, img, sizeof(*clone));
+        clone->internal_id = next_id(&dest->image_id_counter);
+        clone->client_id = client_id;
+        clone->client_number = 0;
+        clone->ref_id_counter = 0;
+        clone->is_drawn = false;
+        clone->animation_state = ANIMATION_STOPPED;
+        memset(&clone->refs_by_internal_id, 0, sizeof(clone->refs_by_internal_id));
+        vt_init(&clone->refs_by_internal_id);
+        clone->extra_frames = NULL;
+        clone->extra_framecnt = 0;
+        if (img->extra_framecnt) {
+            clone->extra_frames = malloc(img->extra_framecnt * sizeof(Frame));
+            if (!clone->extra_frames) fatal("Out of memory");
+            memcpy(clone->extra_frames, img->extra_frames, img->extra_framecnt * sizeof(Frame));
+            clone->extra_framecnt = img->extra_framecnt;
+        }
+        bool ok = true;
+        for (size_t f = 0; ok && f <= img->extra_framecnt; f++) {
+            const uint32_t frame_id = f ? img->extra_frames[f - 1].id : img->root_frame.id;
+            void *data = NULL;
+            size_t sz = 0;
+            ok = read_from_cache(self, (ImageAndFrame){.image_id = img->internal_id, .frame_id = frame_id}, &data, &sz) &&
+                 add_to_cache(dest, (ImageAndFrame){.image_id = clone->internal_id, .frame_id = frame_id}, &data, sz, false);
+            free(data);
+        }
+        clone->texture = incref_texture_ref(img->texture);
+        if (!ok) {
+            if (PyErr_Occurred()) PyErr_Print();
+            free_image(dest, clone);
+            continue;
+        }
+        if (vt_is_end(vt_insert(&dest->images_by_internal_id, clone->internal_id, clone))) fatal("Out of memory");
+        dest->used_storage += clone->used_storage;
+    }
+}
+
 // Loading image data {{{
 
 static bool
@@ -1676,6 +1776,80 @@ resolve_parent_offset(
         .num_cols = MAX(1, (int32_t)ref->effective_num_cols),
         .smooth_scroll_region = ref->smooth_scroll_region};
     return true;
+}
+
+static int
+cmp_pager_placements(const void *a_, const void *b_) {
+    const PagerPlacement *a = a_, *b = b_;
+    if (a->row != b->row) return a->row < b->row ? -1 : 1;
+    return a->column < b->column ? -1 : (a->column > b->column ? 1 : 0);
+}
+
+// The placements of the images of self as the escape codes with which the
+// scrollback pager places them in the images copied by
+// grman_copy_images_for_pager(), sorted by row and column. With
+// virtual_placements, the virtual placements, which images shown with Unicode
+// placeholders use, otherwise those that start in rows [first_row, limit_row)
+// and in the columns of the screen, as those after them are not shown, and the
+// placement of an image that starts after a full row could not be told apart
+// from that of one that starts on the next row.
+// The placements of images with parents are written where they are, without
+// the parent, and the source rectangle is written in full, so that the pager
+// knows the size of an image without its data. Cell images, which come from
+// Unicode placeholders, are not written, the placeholders are. The caller
+// frees *ans.
+size_t
+grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t first_row, int32_t limit_row, index_type columns, PagerPlacement **ans) {
+    size_t count = 0, capacity = 0;
+    *ans = NULL;
+    PagerIds ids __attribute__((cleanup(free_pager_ids))) = pager_ids(self);
+    iter_images(self) {
+        Image *img = i.data->val;
+        const uint32_t client_id = pager_client_id(&ids, img);
+        if (!img->root_frame_data_loaded || !client_id) continue;
+        iter_refs(img) {
+            const ImageRef *ref = i.data->val;
+            if (is_cell_image(ref) || ref->is_virtual_ref != virtual_placements) continue;
+            int32_t row = 0, column = 0;
+            if (!virtual_placements) {
+                row = ref->start_row;
+                column = ref->start_column;
+                if (ref->parent.img) {
+                    bool has_virtual_ancestor;
+                    RootPlacement root;
+                    if (!resolve_parent_offset(self, ref, &row, &column, &has_virtual_ancestor, &root)) continue;
+                }
+                if (row < first_row || row >= limit_row || column >= (int32_t)columns) continue;
+                if (column < 0) column = 0;
+            }
+            if (count >= capacity) {
+                capacity = MAX(16u, 2 * capacity);
+                *ans = realloc(*ans, capacity * sizeof(**ans));
+                if (!*ans) fatal("Out of memory");
+            }
+            PagerPlacement *p = *ans + count++;
+            p->row = row;
+            p->column = column;
+            snprintf(
+                p->cmd,
+                sizeof(p->cmd),
+                "\x1b_Ga=p,q=2,C=1,%si=%u,p=%u,x=%u,y=%u,w=%u,h=%u,c=%u,r=%u,X=%u,Y=%u,z=%d\x1b\\",
+                virtual_placements ? "U=1," : "",
+                client_id,
+                ref->client_id,
+                (unsigned)ref->src_x,
+                (unsigned)ref->src_y,
+                (unsigned)ref->src_width,
+                (unsigned)ref->src_height,
+                ref->num_cols,
+                ref->num_rows,
+                ref->cell_x_offset,
+                ref->cell_y_offset,
+                ref->z_index);
+        }
+    }
+    if (count > 1) qsort(*ans, count, sizeof(**ans), cmp_pager_placements);
+    return count;
 }
 
 static bool

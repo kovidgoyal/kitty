@@ -158,6 +158,9 @@ typedef struct ANSILineOutput {
     index_type pos, limit;
     ANSIBuf *output_buf;
     bool escape_code_written;
+    // The placements of images that start in the cells of the line being written, see ansi_placements_func
+    const PagerPlacement *placements;
+    size_t num_placements;
     // The bidi record of the paragraph being written, see ansi_bidi_row_start(), 0 when none is open, and the record whose
     // controls line_as_ansi() is to write before the text of the next line it writes
     uint8_t bidi_open, bidi_prefix;

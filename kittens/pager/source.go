@@ -42,8 +42,12 @@ type checkpoint struct {
 	// For a checkpoint at the start of a line, whether no scaled text in the
 	// lines above it can reach the line, so that it is laid out from the
 	// checkpoint as from the start of the input, see window.exact_for()
-	safe  bool
-	style vt.CellStyle
+	safe bool
+	// The number of lines above the line of a checkpoint at the start of a
+	// line that images placed in them can reach, so that they are laid out
+	// to know of the images, see image_reach
+	image_lines int
+	style       vt.CellStyle
 	// The active hyperlink, if url is not empty
 	hyperlink_id, hyperlink_url string
 }
@@ -70,6 +74,38 @@ type scan_handler struct {
 	reach int
 	// Whether there is text after the last hard line break
 	text_after_break bool
+	// The images placed in the lines so far that can reach the current line
+	images []image_reach
+	// The escape codes of the virtual placements of images, see images.go
+	virtual []string
+}
+
+// The line an image is placed in, and the last line it can take up rows of,
+// assuming that every line takes up at least a row
+type image_reach struct{ start, reach int }
+
+// Note the images placed, how far they can reach, and the virtual placements, see images.go
+func (h *scan_handler) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload []byte) {
+	if cmd.Action != 'p' {
+		return
+	}
+	if cmd.Unicode_placement != 0 {
+		if len(h.virtual) < max_virtual_placements {
+			h.virtual = append(h.virtual, virtual_placement(cmd))
+		}
+	} else {
+		h.images = append(h.images, image_reach{start: h.line_breaks, reach: h.line_breaks + max_image_rows(cmd) - 1})
+	}
+}
+
+// The number of lines before the current one that images placed in them can reach, see checkpoint.image_lines
+func (h *scan_handler) image_lines() int {
+	h.images = slices.DeleteFunc(h.images, func(r image_reach) bool { return r.reach < h.line_breaks })
+	ans := 0
+	for _, r := range h.images {
+		ans = max(ans, h.line_breaks-r.start)
+	}
+	return ans
 }
 
 func (h *scan_handler) Draw(text []rune) {
@@ -214,7 +250,7 @@ func (self *Source) scan(data []byte, offset int64) {
 		data, offset = data[idx+1:], offset+int64(idx+1)
 		if is_break {
 			self.checkpoints = append(self.checkpoints, checkpoint{
-				offset: offset, line: h.line_breaks, style: h.style, safe: h.reach < h.line_breaks,
+				offset: offset, line: h.line_breaks, style: h.style, safe: h.reach < h.line_breaks, image_lines: h.image_lines(),
 				hyperlink_id: h.hyperlink_id, hyperlink_url: h.hyperlink_url})
 			self.next_checkpoint, self.newlines_since_checkpoint = offset+self.checkpoint_interval, 0
 		}
@@ -259,6 +295,16 @@ func (self *Source) CheckpointForLine(generation uint64, line int) (idx int, cp 
 		idx = max(0, idx-1)
 	}
 	return idx, self.checkpoints[idx], true
+}
+
+// The escape codes of the virtual placements of images read, after the first skip of them
+func (self *Source) VirtualPlacements(skip int) []string {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if skip >= len(self.scanner.virtual) {
+		return nil
+	}
+	return slices.Clone(self.scanner.virtual[skip:])
 }
 
 // The data at offset, at most limit bytes of it, which can be fewer if they

@@ -5,6 +5,7 @@ package pager
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +156,66 @@ type sim_terminal struct {
 	// the row, or the column of each row, kept before and after the
 	// region, nil if none
 	before, after []rune
+	// the images placed, by image and placement id
+	images map[[2]string]*sim_image
+}
+
+// An image placed on a sim_terminal, at a cell, with the keys of the command
+// that placed it other than the ids, and whether it moves with the region
+type sim_image struct {
+	x, y      int
+	cmd       string
+	in_region bool
+}
+
+// The keys of a graphics command, and whether the text is one
+func parse_graphics_command(text string) (map[string]string, bool) {
+	if !strings.HasPrefix(text, "\x1b_G") || !strings.HasSuffix(text, "\x1b\\") {
+		return nil, false
+	}
+	ans := map[string]string{}
+	for _, kv := range strings.Split(text[3:len(text)-2], ",") {
+		k, v, _ := strings.Cut(kv, "=")
+		ans[k] = v
+	}
+	return ans, true
+}
+
+// Place an image, the keys other than the ids are those of shown_image.cmd
+func (self *sim_terminal) place(x, y int, g map[string]string) {
+	if g["a"] != "p" || g["C"] != "1" {
+		self.t.Fatalf("not a placement that keeps the cursor where it is: %v", g)
+	}
+	var cmd []string
+	for _, k := range []string{"x", "y", "w", "h", "c", "r", "X", "Y", "z"} {
+		cmd = append(cmd, k+"="+g[k])
+	}
+	if self.images == nil {
+		self.images = map[[2]string]*sim_image{}
+	}
+	self.images[[2]string{g["i"], g["p"]}] = &sim_image{x: x, y: y, cmd: strings.Join(cmd, ","), in_region: self.defined}
+}
+
+func (self *sim_terminal) write(text string) {
+	for _, code := range strings.SplitAfter(text, "\x1b\\") {
+		if code == "" {
+			continue
+		}
+		g, ok := parse_graphics_command(code)
+		if !ok || g["a"] != "d" || g["d"] != "i" {
+			self.t.Fatalf("unexpected escape code written: %#v", code)
+		}
+		delete(self.images, [2]string{g["i"], g["p"]})
+	}
+}
+
+// The images placed, as sorted strings of the id, cell and command of each
+func (self *sim_terminal) images_placed() (ans []string) {
+	for k, im := range self.images {
+		ans = append(ans, fmt.Sprintf("%s %d,%d %s", k[0], im.x, im.y, im.cmd))
+	}
+	slices.Sort(ans)
+	return
 }
 
 func new_sim_terminal(t *testing.T, columns, rows int) *sim_terminal {
@@ -182,6 +243,10 @@ func (self *sim_terminal) clear_screen() {
 }
 
 func (self *sim_terminal) draw(x, y int, text string) {
+	if g, ok := parse_graphics_command(text); ok {
+		self.place(x, y, g)
+		return
+	}
 	if y >= len(self.rows) {
 		return
 	}
@@ -197,6 +262,10 @@ func (self *sim_terminal) define_region(horizontal bool, columns, rows int) {
 		self.t.Fatalf("the region is %dx%d not the window", columns, rows)
 	}
 	self.defined, self.horizontal, self.pos, self.first, self.offset, self.before, self.after = true, horizontal, 0, 0, 0, nil, nil
+	// assume the worst, that the images placed before do not move with the region
+	for _, im := range self.images {
+		im.in_region = false
+	}
 }
 
 func floor_div(a, b int) int {
@@ -221,6 +290,15 @@ func (self *sim_terminal) scroll_region_to(pos int) {
 	}
 	n := s - self.first
 	self.pos, self.first, self.offset = pos, s, s*h-pos
+	for _, im := range self.images {
+		if im.in_region {
+			if self.horizontal {
+				im.x -= n
+			} else {
+				im.y -= n
+			}
+		}
+	}
 	if self.horizontal {
 		// each row moves as a vertical region would, in a transposed window
 		before, after := make([]rune, len(self.rows)), make([]rune, len(self.rows))
@@ -299,10 +377,26 @@ func TestAppSmoothScrolling(t *testing.T) {
 	r := rand.New(rand.NewPCG(21, 22))
 	var b strings.Builder
 	letters := "abcdefghijklmnopqrstuvwxyz0123456789"
+	// images placed in some lines, as kitty writes them for the pager, see images.go
+	ri := rand.New(rand.NewPCG(23, 24))
+	images := []string{
+		"x=0,y=0,w=30,h=50,c=0,r=0,X=0,Y=0,z=0", "x=5,y=10,w=40,h=40,c=0,r=2,X=3,Y=5,z=-1",
+		"x=0,y=0,w=20,h=30,c=4,r=0,X=0,Y=0,z=1", "x=0,y=0,w=200,h=400,c=5,r=9,X=0,Y=0,z=0",
+	}
 	for i := range 300 {
 		fmt.Fprintf(&b, "%d:", i)
-		for range r.IntN(max(1, 300*(i%3))) {
-			b.WriteByte(letters[r.IntN(len(letters))])
+		n := r.IntN(max(1, 300*(i%3)))
+		at := -1
+		if ri.IntN(6) == 0 {
+			at = ri.IntN(n + 1)
+		}
+		for j := range n + 1 {
+			if j == at {
+				fmt.Fprintf(&b, "\x1b_Ga=p,q=2,C=1,i=%d,p=0,%s\x1b\\", 1+ri.IntN(9), images[ri.IntN(len(images))])
+			}
+			if j < n {
+				b.WriteByte(letters[r.IntN(len(letters))])
+			}
 		}
 		b.WriteString("\n")
 	}
@@ -345,6 +439,21 @@ func TestAppSmoothScrolling(t *testing.T) {
 				if e := expected_row(top+y, x); string(row) != e {
 					t.Fatalf("%s: row %d is %#v not %#v", msg, y, string(row), e)
 				}
+			}
+			var want []string
+			for i := range ref.h.placements {
+				p := &ref.h.placements[i]
+				px := p.col
+				if !wrap {
+					px -= x
+				}
+				if s, ok := p.shown(px, p.row-top, columns, height, 10, 20); ok {
+					want = append(want, fmt.Sprintf("%d %d,%d %s", s.id, s.x, s.y, s.cmd))
+				}
+			}
+			slices.Sort(want)
+			if d := cmp.Diff(want, term.images_placed()); d != "" {
+				t.Fatalf("%s: the images placed are not those shown:\n%s", msg, d)
 			}
 			// the rows (columns) partly shown at the edges
 			if term.horizontal {

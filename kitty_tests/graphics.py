@@ -1069,3 +1069,57 @@ class TestGraphics(BaseTest):
                     irc.render_image(bad, os.path.join(cache_path, 'out'))
                 self.assertFalse(os.path.exists(os.path.join(cache_path, 'out')))
             self.ae(irc.num_of_renders, num)
+
+    def test_images_for_scrollback_pager(self):
+        # kitty copies the images to the window of the scrollback pager and
+        # writes their placements in the text of the scrollback, which the
+        # pager places in the copies, see kittens/pager/images.go. Placed
+        # where the text puts them, they are drawn as in the window.
+        from kitty.window import as_text
+
+        cw, ch = 10, 20
+        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, cols=10, lines=5, scrollback=10)
+
+        def draw_placeholder(screen, image_id):
+            parse_bytes(screen, f'\x1b[38;5;{image_id}m\U0010eeee\U0010eeee\x1b[39m'.encode())
+
+        s.draw('ab')
+        put_image(s, 30, 50, id=1, cursor_movement=1, placement_id=5)
+        s.draw('cd')
+        s.carriage_return(), s.linefeed()
+        s.cursor_forward(5)
+        put_image(s, 20, 40, no_id=True, cursor_movement=1, num_lines=2, cell_x_off=3, cell_y_off=5, z=-1)
+        s.carriage_return(), s.linefeed()
+        put_image(s, 20, 30, id=3, cursor_movement=1, num_cols=4, x_off=2, y_off=3, width=10, height=12)
+        put_ref(s, id=3, parent_id=1, parent_placement_id=5, offset_from_parent_x=1, offset_from_parent_y=2)
+        s.carriage_return(), s.linefeed()
+        put_image(s, 10, 20, id=4, unicode_placeholder=1, num_cols=2, num_lines=1)
+        draw_placeholder(s, 4)
+        put_image(s, 4, 4, id=9, a='t')  # transmitted, never placed
+
+        def drawn(screen):
+            def rect(x):
+                return tuple(round(x[side], 4) for side in ('left', 'top', 'right', 'bottom'))
+
+            # with the view scrolled to the top of the history, which has the images that scrolled into it
+            # the images of Unicode placeholders are made when the lines are rendered
+            screen.update_only_line_graphics_data()
+            return sorted((rect(r['src_rect']), rect(r['dest_rect']), r['z_index']) for r in layers(screen, screen.historybuf.count))
+
+        def check(scroll_into_history):
+            for i in range(scroll_into_history):
+                s.carriage_return(), s.linefeed()
+            text = as_text(s, as_ansi=True, add_history=True, add_placements=True)
+            self.assertNotIn('\x1b_Ga=p', as_text(s, as_ansi=True, add_history=True))
+            self.ae(text.count('\x1b_Ga=p'), 5, repr(text))
+            d = self.create_screen(10, 5, scrollback=10, cell_width=cw, cell_height=ch)
+            d.copy_images_for_pager(s)
+            self.ae(d.grman.image_count, 4)
+            self.assertIsNone(d.grman.image_for_client_id(9))
+            parse_bytes(d, text.replace('\n', '\r\n').encode())
+            self.ae(d.historybuf.count, s.historybuf.count)
+            self.ae(drawn(d), drawn(s))
+            self.ae(len(drawn(s)), 5)
+
+        check(0)
+        check(4)

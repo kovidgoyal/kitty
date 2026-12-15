@@ -33,6 +33,8 @@ type terminal interface {
 	// Define the region the rows are shown in, replacing it if it is
 	// defined, it is not shifted and its position is zero
 	define_region(horizontal bool, columns, rows int)
+	// Write escape codes that do not depend on where the cursor is
+	write(text string)
 	// Scroll the region to the position, in pixels
 	scroll_region_to(pos int)
 	remove_region()
@@ -62,6 +64,8 @@ func (self loop_terminal) scroll_region_to(pos int) {
 }
 
 func (self loop_terminal) remove_region() { self.lp.RemoveSmoothScrollRegion(region_id) }
+
+func (self loop_terminal) write(text string) { self.lp.QueueWriteString(text) }
 
 // The smooth scroll region the rows are shown in, see
 // docs/smooth-scrolling-protocol.rst. Scrolling moves the cells of the rows on
@@ -94,8 +98,20 @@ func (self *app) define_region(horizontal bool) {
 		cell = self.cell_width
 	}
 	self.term.define_region(horizontal, int(self.columns), int(self.view.height))
+	// the images placed before can be outside the region, so they are placed in it again
+	self.images.forget_positions()
 	self.smooth = smooth_scroll{supported: true, horizontal_supported: self.smooth.horizontal_supported,
 		defined: true, horizontal: horizontal, cell: max(1, cell)}
+}
+
+// Place the images of the frame that are not where they are to be shown, and
+// delete those no longer shown, sending the virtual placements read first
+func (self *app) paint_images(frame Frame) {
+	if v := self.src.VirtualPlacements(self.virtual_sent); len(v) > 0 {
+		self.virtual_sent += len(v)
+		self.term.write(strings.Join(v, ""))
+	}
+	self.images.update(frame.Images, self.term)
 }
 
 // The row of the window, rows after the end of the input are blank
@@ -172,6 +188,7 @@ func (self *app) scroll_smoothly(horizontal bool, pixels float64) (err error) {
 	}
 	sm.first += moved
 	self.term.scroll_region_to(sm.pos)
+	self.images.moved(moved, horizontal)
 	frame, err := v.Render()
 	if err != nil {
 		return err
@@ -189,6 +206,7 @@ func (self *app) scroll_smoothly(horizontal bool, pixels float64) (err error) {
 		self.move_painted_rows(moved)
 		self.paint(frame.Rows)
 	}
+	self.paint_images(frame)
 	self.paint_status(frame)
 	if sm.offset == 0 && max(sm.pos, -sm.pos) > max_region_position {
 		self.define_region(horizontal)

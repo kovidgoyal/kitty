@@ -74,6 +74,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		lp.SetWindowTitle(name)
 		lp.QuerySmoothScrolling()
 		lp.QueryHorizontalSmoothScrolling()
+		// kitty then copies the images of the scrollback to the screen used, see images.go
+		lp.SendOverlayReady()
 		// also queries the capabilities, the colors of the terminal, to
 		// highlight with, so the input is read once they are known
 		if err := app.query_open_url_support(); err != nil {
