@@ -96,9 +96,11 @@ func has_upper_case_text(query string, regex bool) bool {
 	return false
 }
 
-// The non-empty matches of the regular expression in the text of a line
-func find_in_line(re *regexp.Regexp, line int, text []byte, ans []Match) []Match {
-	for _, m := range re.FindAllIndex(text, -1) {
+// The non-empty matches of the regular expression in the text of a line, at
+// most the first most of them if most is not negative. Empty matches count
+// towards most, so only use it with expressions that cannot match empty text.
+func find_in_line(re *regexp.Regexp, line int, text []byte, ans []Match, most int) []Match {
+	for _, m := range re.FindAllIndex(text, most) {
 		if m[1] > m[0] {
 			ans = append(ans, Match{line, m[0], m[1]})
 		}
@@ -252,7 +254,13 @@ func (self *Search) run(input_done func() bool, changed func()) {
 	// one match more than are kept is looked for, to know if there are more
 	too_many := func() bool { return kept+len(found) > self.limit }
 	add_matches := func(line int, text []byte) bool {
-		found = find_in_line(self.re, line, text, found)
+		most := -1
+		if !self.Regex {
+			// the query is not empty and is literal text, so it cannot
+			// match empty text, and only the matches needed are looked for
+			most = self.limit + 1 - kept - len(found)
+		}
+		found = find_in_line(self.re, line, text, found, most)
 		return !too_many()
 	}
 	for !self.cancelled.Load() {

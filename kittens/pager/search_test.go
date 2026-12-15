@@ -20,7 +20,7 @@ var _ = fmt.Print
 func expected_matches(lines []string, query string) (ans []Match) {
 	re := regexp.MustCompile("(?i)" + regexp.QuoteMeta(query))
 	for i, l := range lines {
-		ans = find_in_line(re, i, []byte(l), ans)
+		ans = find_in_line(re, i, []byte(l), ans, -1)
 	}
 	return
 }
@@ -101,6 +101,10 @@ func TestSearchLimit(t *testing.T) {
 		{"x\nx\nx\nx\n", 3, 3, true},
 		{"xx\nxx\n", 3, 3, true},
 		{"x\nx\n", 3, 2, false},
+		// in one line, in which only the matches needed are looked for
+		{"xxxx\n", 3, 3, true},
+		{"xxx\n", 3, 3, false},
+		{"x\nxxx\n", 3, 3, true},
 	} {
 		src := new_source(rand.New(rand.NewPCG(1, 2)), 4096, tc.data)
 		s, err := NewSearch(src, "x", false)
