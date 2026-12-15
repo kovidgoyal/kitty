@@ -54,6 +54,56 @@ class TestBuild(BaseTest):
             #import <objc/runtime.h>
             #import <objc/message.h>
 
+            static NSMutableString *committed;
+            static NSString *commit_on_discard;
+            static BOOL marked_on_discard;
+
+            @interface NSView (IMEProbe)
+            - (bool)hasAsyncPreedit;
+            - (void)interpretIMEKeyEvent:(NSEvent *)event hadAsyncPreedit:(bool)async_preedit;
+            @end
+
+            static void capture_commit(id self, SEL _cmd, const char *text) {
+                (void)self; (void)_cmd;
+                [committed appendString:@(text)];
+            }
+
+            static void mark(id view, NSString *text) {
+                [view setMarkedText:text selectedRange:NSMakeRange(text.length, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+            }
+
+            static NSString *preedit(id<NSTextInputClient> view) {
+                return [view attributedSubstringForProposedRange:view.markedRange actualRange:NULL].string;
+            }
+
+            static void insert(id view, NSString *text) {
+                [view insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
+            }
+
+            static void discard(id context, SEL _cmd) {
+                (void)_cmd;
+                id client = [context client];
+                marked_on_discard = [client hasMarkedText];
+                [context doCommandBySelector:@selector(cancelOperation:)];
+                if (commit_on_discard) insert(client, commit_on_discard);
+            }
+
+            static void interpret(id view, SEL _cmd, NSArray<NSEvent *> *events) {
+                (void)_cmd;
+                NSEvent *event = events.firstObject;
+                if (event.keyCode == 0) mark(view, event.characters);
+                else insert(view, event.characters);
+            }
+
+            // Exercise the immediate-commit path without a GLFW window or keyboard layout.
+            static void key(id view, unsigned short code, NSString *text) {
+                NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                    timestamp:0 windowNumber:0 context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code];
+                bool async_preedit = [view hasAsyncPreedit];
+                if (code == 0x35) [view unmarkText];
+                [view interpretIMEKeyEvent:event hadAsyncPreedit:async_preedit];
+            }
+
             static int start_calls = 0;
             static int stop_calls = 0;
             static id last_sender = nil;
@@ -121,7 +171,74 @@ class TestBuild(BaseTest):
                     require_true(stop_calls == 1, "GLFWTextInputContext did not forward stopDictation:");
                     require_true(last_sender == nil, "GLFWTextInputContext should forward nil sender");
 
-                    printf("dictation forwarding probe passed\\n");
+                    // Capture text at the point where it would be sent to GLFW, without creating a window.
+                    Method send = class_getInstanceMethod(view_cls, NSSelectorFromString(@"sendIMECommit:"));
+                    require_true(send != NULL, "missing sendIMECommit:");
+                    method_setImplementation(send, (IMP)capture_commit);
+                    require_true(class_addMethod(context_cls, @selector(discardMarkedText), (IMP)discard, "v@:"), "cannot simulate IME reset");
+                    require_true(class_addMethod(view_cls, @selector(interpretKeyEvents:), (IMP)interpret, "v@:@"), "cannot simulate IME keys");
+                    require_true(class_getInstanceVariable(view_cls, "ignore_ime_until") != NULL, "missing ignore_ime_until");
+                    committed = [NSMutableString string];
+                    SEL cancel = @selector(cancelOperation:);
+                    [context doCommandBySelector:cancel];
+                    key(view, 0x35, @"\\x1b");
+                    insert(view, @"🙂");
+                    require_true([committed isEqualToString:@"🙂"], "empty cancellation blocked Character Viewer");
+
+                    mark(view, @"voice");
+                    require_true([preedit(view) isEqualToString:@"voice"], "missing dictation pre-edit");
+                    commit_on_discard = @"cancelled";
+                    [context doCommandBySelector:cancel];
+                    mark(view, @"late");
+                    require_true(![view hasMarkedText], "cancelled dictation pre-edit reappeared");
+                    insert(view, @"late");
+                    require_true([committed isEqualToString:@"🙂"], "cancelled dictation was committed");
+                    [view setValue:@(-1) forKey:@"ignore_ime_until"];
+                    mark(view, @"new");
+                    require_true([preedit(view) isEqualToString:@"new"], "input did not resume after expiry");
+                    [context doCommandBySelector:cancel];
+                    [context doCommandBySelector:start];
+                    require_true(start_calls == 3 && last_sender == nil, "input context should start dictation with nil sender");
+                    mark(view, @"draft");
+                    require_true([preedit(view) isEqualToString:@"draft"], "dictation restart did not lift the filter");
+                    [committed setString:@""];
+                    commit_on_discard = @"final";
+                    [view performSelector:NSSelectorFromString(@"commitMarkedText")];
+                    require_true([committed isEqualToString:@"final"], "cancel during reset swallowed the focus-loss commit");
+
+                    [committed setString:@""];
+                    mark(view, @"voice");
+                    key(view, 0x35, @"\\x1b");
+                    key(view, 0x26, @"j");
+                    require_true([committed isEqualToString:@"j"], "typing during cancellation did not commit immediately");
+                    mark(view, @"late");
+                    insert(view, @"late");
+                    require_true(![view hasMarkedText] && [committed isEqualToString:@"j"], "typing after Escape let dictation through");
+
+                    // A new keyboard composition can be updated asynchronously and commit on reset.
+                    [committed setString:@""];
+                    key(view, 0, @"가");
+                    mark(view, @"간");
+                    commit_on_discard = @"간";
+                    [view performSelector:NSSelectorFromString(@"discardIMEComposition")];
+                    require_true(marked_on_discard && ![view hasMarkedText] && [committed isEqualToString:@"간"], "reset lost the keyboard IME commit");
+                    insert(view, @"🙂");
+                    require_true([committed isEqualToString:@"간🙂"], "keyboard reset blocked subsequent input");
+
+                    [committed setString:@""];
+                    key(view, 0, @"漢字");
+                    key(view, 0x35, @"\\x1b");
+                    mark(view, @"かんじ");
+                    require_true([preedit(view) isEqualToString:@"かんじ"], "keyboard Escape blocked an asynchronous reading");
+                    insert(view, preedit(view));
+                    require_true([committed isEqualToString:@"かんじ"], "keyboard Escape blocked the commit");
+
+                    // Even an entirely asynchronous pre-edit can commit during Escape.
+                    [committed setString:@""];
+                    mark(view, @"간");
+                    key(view, 0x35, @"간");
+                    insert(view, @"🙂");
+                    require_true([committed isEqualToString:@"간🙂"], "commit on Escape was mistaken for cancellation");
                 }
                 return 0;
             }
@@ -137,7 +254,6 @@ class TestBuild(BaseTest):
             self.assertEqual(cp.returncode, 0, cp.stdout)
             cp = subprocess.run([exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             self.assertEqual(cp.returncode, 0, cp.stdout)
-            self.assertIn('dictation forwarding probe passed', cp.stdout)
 
     def test_glfw_modules(self) -> None:
         from kitty.constants import glfw_path, is_macos
