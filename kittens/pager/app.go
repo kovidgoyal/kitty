@@ -426,7 +426,10 @@ func (self *app) apply_input_changes() error {
 			clear(self.marks)
 			self.last_position = nil
 		}
-		return self.view.SourceChanged(self.was_at_end)
+		// F shows the end, whatever was drawn last, as the input can grow
+		// after it is applied, before the rows are drawn, which are then
+		// not at the end
+		return self.view.SourceChanged(self.was_at_end || self.following)
 	}
 	return nil
 }
