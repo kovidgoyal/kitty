@@ -20,7 +20,7 @@ var _ = fmt.Print
 func expected_matches(lines []string, query string) (ans []Match) {
 	re := regexp.MustCompile("(?i)" + regexp.QuoteMeta(query))
 	for i, l := range lines {
-		ans = find_in_line(re, i, []byte(l), ans)
+		ans = find_in_line(re, i, []byte(l), ans, -1)
 	}
 	return
 }
@@ -88,6 +88,103 @@ func TestSearchFindsAllMatches(t *testing.T) {
 	}
 }
 
+func TestSearchForgetsLines(t *testing.T) {
+	// a search of many lines finds the matches in all of them, while the
+	// window it lays them out in keeps where only a few of them start
+	var lines []string
+	for i := range 3*forget_batch + 10 {
+		if i%1000 == 7 || i == forget_batch {
+			lines = append(lines, "a xyz b xyz")
+		} else {
+			lines = append(lines, "line")
+		}
+	}
+	src := new_source(rand.New(rand.NewPCG(5, 6)), 4096, strings.Join(lines, "\n"))
+	s, err := NewSearch(src, "xyz", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run_search(t, s)
+	if diff := cmp.Diff(expected_matches(lines, "xyz"), s.matches); diff != "" {
+		t.Fatalf("matches:\n%s", diff)
+	}
+	generation, _, _ := src.State()
+	sc, err := new_line_scanner(src, generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sc.w.parse_more() {
+		sc.collect(false, false, func(int, []byte) bool { return true })
+		if n := len(sc.w.h.line_starts); n > 2*forget_batch {
+			t.Fatalf("the window has where %d lines start", n)
+		}
+	}
+	if sc.w.h.dropped == 0 {
+		t.Fatal("no lines were forgotten")
+	}
+}
+
+func TestSearchPlainText(t *testing.T) {
+	// input that is only printable ASCII and newlines is searched without
+	// being laid out, with the same results
+	r := rand.New(rand.NewPCG(9, 10))
+	search := func(src *Source, query string, regex bool, limit int, plain bool) *Search {
+		t.Helper()
+		plain_search = plain
+		defer func() { plain_search = true }()
+		s, err := NewSearch(src, query, regex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.limit = limit
+		run_search(t, s)
+		return s
+	}
+	for i := range 60 {
+		var b strings.Builder
+		for range r.IntN(40) {
+			// empty lines, trailing spaces and lines longer than the
+			// columns lines are laid out at for searching
+			n := []int{0, 3, 30, 300, 3000}[r.IntN(5)]
+			for range r.IntN(n + 1) {
+				b.WriteByte("ab xyAB  "[r.IntN(9)])
+			}
+			if r.IntN(5) == 0 {
+				b.WriteString("x  ")
+			}
+			b.WriteByte('\n')
+		}
+		if i%2 == 0 {
+			b.WriteString("the last line xy ")
+		}
+		data := b.String()
+		src := new_source(r, 4096, data)
+		if !src.IsPlain(src.generation) {
+			t.Fatalf("%q is not plain", data)
+		}
+		for _, q := range []struct {
+			query string
+			regex bool
+		}{{"xy", false}, {"XY", false}, {"a b", false}, {"x  $", true}, {"^", true}, {"b*", true}} {
+			for _, limit := range []int{max_matches, 1 + r.IntN(20)} {
+				a, b := search(src, q.query, q.regex, limit, true), search(src, q.query, q.regex, limit, false)
+				if diff := cmp.Diff(b.matches, a.matches); diff != "" {
+					t.Fatalf("%q in %q with a limit of %d:\n%s", q.query, data, limit, diff)
+				}
+				if a.truncated != b.truncated || !a.truncated && a.searched != b.searched {
+					t.Fatalf("%q in %q with a limit of %d: truncated %v, %v, searched %d, %d", q.query, data, limit, a.truncated, b.truncated, a.searched, b.searched)
+				}
+			}
+		}
+	}
+	// other input is not plain
+	for _, data := range []string{"a\tb", "a\rb", "\x1b[m", "é", "a\x7f"} {
+		if src := new_source(r, 4096, data); src.IsPlain(src.generation) {
+			t.Fatalf("%q is plain", data)
+		}
+	}
+}
+
 func TestSearchLimit(t *testing.T) {
 	// a search stops at the most matches that are kept, and tells there are
 	// more only if there are
@@ -101,6 +198,10 @@ func TestSearchLimit(t *testing.T) {
 		{"x\nx\nx\nx\n", 3, 3, true},
 		{"xx\nxx\n", 3, 3, true},
 		{"x\nx\n", 3, 2, false},
+		// in one line, in which only the matches needed are looked for
+		{"xxxx\n", 3, 3, true},
+		{"xxx\n", 3, 3, false},
+		{"x\nxxx\n", 3, 3, true},
 	} {
 		src := new_source(rand.New(rand.NewPCG(1, 2)), 4096, tc.data)
 		s, err := NewSearch(src, "x", false)

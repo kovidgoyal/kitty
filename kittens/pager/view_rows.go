@@ -58,14 +58,16 @@ func (self *View) row_info(w *window, top, bottom int) (ans []RowInfo) {
 			}
 			var link *row_link
 			var text []rune
+			var one [1]rune
 			// the text of a cell, the other cells of a multicell char have none
 			cell_text := func(x uint) []rune {
-				chars := l.TextAt(x)
+				chars := l.TextAtIn(x, &one)
 				if chars == nil {
 					return nil
 				}
 				if len(chars) == 0 || chars[0] == 0 || chars[0] == '\t' {
-					return []rune{' '}
+					one[0] = ' '
+					return one[:]
 				}
 				return chars
 			}

@@ -51,6 +51,7 @@ func (self *line_text) reset() { self.text, self.chars = self.text[:0], self.cha
 // Add the text of the row of the window, whose cells are in l
 func (self *line_text) append_row(l vt.Line, row int) {
 	limit := l.Length()
+	var one [1]rune
 	for x := uint(0); x < limit; x++ {
 		c := &l.Cells[x]
 		if c.W2.Is_multicell() != 0 && (c.W2.X() != 0 || c.W2.Y() != 0) {
@@ -58,7 +59,7 @@ func (self *line_text) append_row(l vt.Line, row int) {
 			// first, have no text of their own
 			continue
 		}
-		chars := l.TextAt(x)
+		chars := l.TextAtIn(x, &one)
 		ch := text_char{offset: len(self.text), row: row, x: x, width: max(1, l.Width(x)), height: 1}
 		if c.W2.Is_multicell() != 0 {
 			// scaled text takes up the rows below too
