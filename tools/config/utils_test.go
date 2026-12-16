@@ -180,6 +180,21 @@ func TestNormalizeShortcuts(t *testing.T) {
 	}
 }
 
+func TestResolveShortcuts(t *testing.T) {
+	ac := func(name, spec string) *KeyAction {
+		return &KeyAction{Name: name, Normalized_keys: NormalizeShortcuts(spec)}
+	}
+	actions := []*KeyAction{ac("one", "a"), ac("two", "b"), ac("three", "c"), ac("four", "d"), ac("again", "a"), ac("no_op", "b"), ac("five", "e")}
+	var names []string
+	for _, a := range ResolveShortcuts(actions) {
+		names = append(names, a.Name)
+	}
+	// the order of the definitions, a key mapped again keeps its place
+	if diff := cmp.Diff([]string{"again", "three", "four", "five"}, names); diff != "" {
+		t.Fatal(diff)
+	}
+}
+
 func TestShortcutTrackerMatchPriority(t *testing.T) {
 	// Helper to create a KeyAction with a given spec and AllowFallback.
 	makeAction := func(name, spec, allowFallback string) *KeyAction {

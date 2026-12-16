@@ -390,15 +390,21 @@ func (self *ShortcutTracker) Match(ev *loop.KeyEvent, all_actions []*KeyAction) 
 	return nil
 }
 
+// The actions of the keys, without those mapped again later, in the order of
+// the definitions, a key mapped again keeps the place of its first
+// definition, so that the defaults stay in the order of the docs. Keys mapped
+// to no_op are removed.
 func ResolveShortcuts(actions []*KeyAction) []*KeyAction {
-	action_map := make(map[string]*KeyAction, len(actions))
+	seen := make(map[string]int, len(actions))
+	ans := make([]*KeyAction, 0, len(actions))
 	for _, ac := range actions {
 		key := strings.Join(ac.Normalized_keys, "\x00")
-		if ac.Name == "no_op" || ac.Name == "no-op" {
-			delete(action_map, key)
+		if idx, found := seen[key]; found {
+			ans[idx] = ac
 		} else {
-			action_map[key] = ac
+			seen[key] = len(ans)
+			ans = append(ans, ac)
 		}
 	}
-	return utils.Values(action_map)
+	return slices.DeleteFunc(ans, func(ac *KeyAction) bool { return ac.Name == "no_op" || ac.Name == "no-op" })
 }

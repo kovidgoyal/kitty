@@ -49,23 +49,25 @@ func help_text(conf *Config) string {
 	}
 	var b strings.Builder
 	b.WriteString(heading("Keyboard shortcuts"))
-	// the keys of each action, in the order of the shortcuts, which is that of the docs
-	var actions []string
+	// the keys of each title, in the order of the shortcuts, which is that
+	// of the docs, see config.ResolveShortcuts(), actions without a title,
+	// mapped in pager.conf, are their own title
+	var titles []string
 	keys := map[string][]string{}
 	for _, ac := range conf.KeyboardShortcuts {
 		action := strings.TrimSpace(ac.Name + " " + ac.Args)
-		if _, seen := keys[action]; !seen {
-			actions = append(actions, action)
-		}
-		keys[action] = append(keys[action], strings.Join(ac.Normalized_keys, ">"))
-	}
-	rows := make([][2]string, 0, len(actions))
-	for _, action := range actions {
 		title := KeyboardShortcutTitles[action]
 		if title == "" {
 			title = action
 		}
-		rows = append(rows, [2]string{strings.Join(keys[action], " "), title})
+		if _, seen := keys[title]; !seen {
+			titles = append(titles, title)
+		}
+		keys[title] = append(keys[title], strings.Join(ac.Normalized_keys, ">"))
+	}
+	rows := make([][2]string, 0, len(titles))
+	for _, title := range titles {
+		rows = append(rows, [2]string{strings.Join(keys[title], " "), title})
 	}
 	table(&b, rows)
 	b.WriteString("A number typed before a key that scrolls is the number of lines to\nscroll by, or, for g and G, the line to go to, as in less.\n\n")

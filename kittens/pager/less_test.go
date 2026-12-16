@@ -272,6 +272,34 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestHelpOrder(t *testing.T) {
+	conf, err := load_config(&Options{Config: []string{"NONE"}, Override: []string{"map x quit", "map ctrl+x scroll_by 3"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the keyboard shortcuts, before the keys of cursor mode
+	ht, _, _ := strings.Cut(help_text(conf), "Cursor mode")
+	// the order of the docs, with all the keys of a title in one row
+	last := -1
+	for _, title := range []string{"Quit", "Scroll down", "Scroll up", "Scroll to top", "Scroll to bottom", "Search forward"} {
+		idx := strings.Index(ht, " "+title+"\n")
+		if idx < last {
+			t.Fatalf("%q is not after the titles before it in the docs:\n%s", title, ht)
+		}
+		last = idx
+		if strings.Count(ht, " "+title+"\n") != 1 {
+			t.Fatalf("%q is not in one row:\n%s", title, ht)
+		}
+	}
+	if !strings.Contains(ht, "shift+z>shift+z x\x1b[m") {
+		t.Fatalf("the keys mapped in pager.conf are not shown:\n%s", ht)
+	}
+	// an action without a title is its own title, after the others
+	if idx := strings.Index(ht, "scroll_by 3\n"); idx < last {
+		t.Fatalf("an action without a title is not shown after the others:\n%s", ht)
+	}
+}
+
 func TestQuitIfOneScreen(t *testing.T) {
 	check := func(data string, columns, height uint, wrap bool, expected ...string) {
 		t.Helper()
