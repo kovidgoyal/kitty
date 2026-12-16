@@ -108,23 +108,18 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 	}
 	buf := make([]byte, read_size)
 	for {
-		n, rerr := f.Read(buf)
-		data := buf[:n]
-		if opts.wrap_markers {
-			data = bytes.ReplaceAll(data, []byte{'\r'}, nil)
-		}
+		data, eof, rerr := read_some(f, buf, opts.wrap_markers)
 		if len(data) > 0 {
 			src.Feed(data)
 			grew()
 		}
 		switch {
-		case rerr == nil, errors.Is(rerr, unix.EINTR):
-		case errors.Is(rerr, unix.EAGAIN):
-			wait_for_data(f)
-		case errors.Is(rerr, io.EOF):
-			if !follow {
-				return nil
-			}
+		case rerr != nil:
+			return rerr
+		case !eof:
+		case !follow:
+			return nil
+		default:
 			truncated, err := was_truncated(f)
 			if err != nil {
 				return err
@@ -138,8 +133,46 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 				continue
 			}
 			time.Sleep(poll_interval)
-		default:
-			return rerr
+		}
+	}
+}
+
+// Read some of f into buf, returning the data read, with the \r of wrap
+// markers removed, see input_options, and whether f is at its end. Waits for
+// f to be ready to read, if it was not, see wait_for_data().
+func read_some(f *os.File, buf []byte, wrap_markers bool) (data []byte, eof bool, err error) {
+	n, err := f.Read(buf)
+	data = buf[:max(0, n)]
+	if wrap_markers {
+		data = bytes.ReplaceAll(data, []byte{'\r'}, nil)
+	}
+	switch {
+	case err == nil, errors.Is(err, unix.EINTR):
+		return data, false, nil
+	case errors.Is(err, unix.EAGAIN):
+		wait_for_data(f)
+		return data, false, nil
+	case errors.Is(err, io.EOF):
+		return data, true, nil
+	}
+	return data, false, err
+}
+
+// Read f into the source until it ends, or has more than rows lines, returning
+// whether it ended, see --quit-if-one-screen. The rest of f is read by
+// read_input(), if it did not end.
+func read_start(f *os.File, src *Source, opts input_options, rows int) (ended bool, err error) {
+	buf := make([]byte, read_size)
+	for {
+		data, eof, err := read_some(f, buf, opts.wrap_markers)
+		if len(data) > 0 {
+			src.Feed(data)
+		}
+		if err != nil || eof {
+			return eof, err
+		}
+		if _, _, num_lines := src.State(); num_lines > rows {
+			return false, nil
 		}
 	}
 }

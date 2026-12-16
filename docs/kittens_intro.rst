@@ -9,6 +9,7 @@ Extend with kittens
 
    kittens/icat
    kittens/diff
+   kittens/pager
    kittens/unicode_input
    kittens/themes
    kittens/choose-fonts
@@ -38,6 +39,11 @@ Some prominent kittens:
 :doc:`diff <kittens/diff>`
     A fast, side-by-side diff for the terminal with syntax highlighting and
     images.
+
+
+:doc:`Pager <kittens/pager>`
+    A pager like :program:`less`, with the keys of :program:`less` and
+    :program:`vim`, mouse and keyboard selection, hyperlinks and images.
 
 
 :doc:`Unicode input <kittens/unicode_input>`

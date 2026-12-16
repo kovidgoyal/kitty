@@ -422,6 +422,9 @@ func (self *app) dispatch_mouse_action(ac *config.MouseAction, ev *loop.MouseEve
 // Select text and open hyperlinks with the mouse, by the actions of
 // mouse_map, and scroll with the wheel
 func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
+	if self.help != nil {
+		return self.help.on_mouse_event(ev)
+	}
 	if is_wheel(ev) {
 		return self.on_wheel(ev)
 	}

@@ -1,0 +1,168 @@
+Pager
+=========
+
+.. only:: man
+
+    Overview
+    --------------
+
+.. versionadded:: 1.0.0
+
+.. highlight:: sh
+
+A pager for text in the terminal, like :program:`less`, with the keys of
+:program:`less` and :program:`vim`. It shows text with its colors,
+hyperlinks and images, and supports smooth scrolling with the mouse in
+terminals that support it. It can be used anywhere :program:`less` is::
+
+    kitten pager some-file.txt
+    git log --color | kitten pager
+
+Some of its features:
+
+* Search forward and backward for text or regular expressions, ignoring case
+  unless the text has an upper case letter, with all matches highlighted, even
+  in huge files, as the search runs in the background
+
+* Select text with the mouse, as in kitty, or with the keyboard in
+  :ref:`cursor mode <pager_cursor_mode>`, and copy it to the clipboard
+
+* Click hyperlinks, or open them with the keyboard, by pressing :kbd:`o` and
+  then the label of a link
+
+* Show images, both those transmitted in the text and, as the
+  :opt:`scrollback_pager` of kitty, those of the scrollback
+
+* Highlight the syntax of source code files, with :program:`pygments` style
+  color schemes, for light and dark terminals
+
+* Follow text that grows, as :program:`tail -f` does, with :option:`--follow
+  <kitty +kitten pager --follow>`
+
+* Save the text, with its formatting and images, to a file
+
+* Lines are wrapped at the width of the window, or cut at it, with sideways
+  scrolling, pressing :kbd:`-` then :kbd:`S` to switch between the two
+
+
+Keyboard shortcuts
+--------------------
+
+The keys are those of :program:`less`, see the :ref:`list below
+<conf-kitten-pager-shortcuts>`. Press :kbd:`h` to see them in the pager.
+As in :program:`less`:
+
+* A number typed before a key that scrolls is the number of lines to
+  scroll by, so :kbd:`5j` scrolls five lines down. For :kbd:`g` and :kbd:`G`
+  it is the line to go to, and for :kbd:`p` the percentage of the text.
+
+* :kbd:`m` followed by a letter marks the position shown with it, :kbd:`'`
+  followed by the letter goes back to it. :kbd:`''` goes back to where the
+  view was before the last jump, such as to a match of a search, or a line.
+
+* :kbd:`=` shows where in the text the view is, and :kbd:`r` redraws the
+  screen.
+
+The keys can be changed in :file:`pager.conf`, see :ref:`below
+<pager_configuration>`.
+
+
+.. _pager_cursor_mode:
+
+Cursor mode
+--------------
+
+Press :kbd:`c` to move a cursor in the text with the keys of :program:`vim`,
+to select text with it. It starts where the cursor was in the window whose
+scrollback is shown, or at the match of the search that was gone to, if
+either is shown. :kbd:`v` starts selecting from the cursor directly.
+
+=========================================  =========================================
+Keys                                        Action
+=========================================  =========================================
+:kbd:`h` :kbd:`j` :kbd:`k` :kbd:`l`         Move the cursor, as the arrow keys do
+:kbd:`w` :kbd:`b` :kbd:`e`                  Move to the next word, the previous word, or the end of a word
+:kbd:`W` :kbd:`B` :kbd:`E`                  The same, for WORDs, which are separated by blanks
+:kbd:`0` :kbd:`^` :kbd:`$`                  Move to the start of the line, its first char that is not blank, or its end
+:kbd:`gg` :kbd:`G`                          Move to the first or last line, or the line of the number typed before
+:kbd:`H` :kbd:`M` :kbd:`L`                  Move to the top, middle or bottom of the window
+:kbd:`ctrl+e` :kbd:`ctrl+y`                 Scroll by a line, the cursor staying on its text
+:kbd:`ctrl+d` :kbd:`ctrl+u`                 Scroll by half a page, with the cursor
+:kbd:`ctrl+f` :kbd:`ctrl+b`                 Scroll by a page, with the cursor
+:kbd:`v` :kbd:`V`                           Select chars or lines from the cursor, or stop selecting
+:kbd:`o`                                    Move the cursor to the other end of the selection
+:kbd:`y`                                    Copy the selection to the clipboard
+:kbd:`yy` :kbd:`Y`                          Copy the line of the cursor to the clipboard
+:kbd:`Esc`                                  Stop selecting, or leave cursor mode
+:kbd:`q`                                    Leave cursor mode
+=========================================  =========================================
+
+A number typed before a key that moves the cursor repeats the move. Other
+keys are those of the pager, a search, for example, moves the cursor to the
+match it goes to. Start the pager in cursor mode with :option:`--start-in
+<kitty +kitten pager --start-in>`.
+
+
+.. _pager_commands:
+
+Commands
+-----------
+
+Press :kbd:`:` to type a command, as in :program:`vim`. A command can be
+shortened as in :program:`vim`, :kbd:`Tab` completes its name, and
+:kbd:`Up` and :kbd:`Down` go through the commands typed before.
+
+=====================================  =====================================
+Command                                What it does
+=====================================  =====================================
+:code:`:number`                        Go to the line, or the percentage of the text with :code:`%`, such as :code:`:50%`
+:code:`:h[elp]`                        Show the keyboard shortcuts and commands
+:code:`:q[uit]`                        Quit
+:code:`:w[rite] path`                  Save the text to the file, which must not exist, as :kbd:`s` does
+:code:`:sa[ve] path`                   The same as :code:`:write`
+:code:`:p[age] number`                 Go to the page, counting from one
+:code:`:sus[pend]`, :code:`:st[op]`    Suspend the pager, as :kbd:`ctrl+z` does
+:code:`:se[t] wrap`                    Wrap lines, or with :code:`nowrap` cut them at the edge of the window, :code:`wrap!` switches between the two
+:code:`:noh[lsearch]`                  Stop highlighting the matches of the search, until :kbd:`n` or :kbd:`N`
+=====================================  =====================================
+
+
+Using it instead of less
+---------------------------
+
+It has the options of :program:`less` that kitty uses:
+:option:`-F <kitty +kitten pager --quit-if-one-screen>` to write text that
+fits in the window to the terminal, rather than showing it, :option:`-X
+<kitty +kitten pager --dump-on-exit>` to leave the text shown on the terminal
+after quitting, and :option:`-S <kitty +kitten pager --chop-long-lines>` to
+cut long lines, so that::
+
+    kitten pager -FX
+
+can be used where :code:`less -FRX` is, such as for the output of git, with::
+
+    git config --global core.pager 'kitten pager -FX'
+
+
+.. _pager_configuration:
+
+Configuration
+------------------------
+
+You can configure the colors, keyboard shortcuts and mouse actions of the
+pager by creating a :file:`pager.conf` file in your :ref:`kitty config folder
+<confloc>`. See below for the supported configuration directives.
+
+
+.. include:: /generated/conf-kitten-pager.rst
+
+
+.. include:: /generated/cli-kitten-pager.rst
+
+
+Sample pager.conf
+-----------------
+
+You can download a sample :file:`pager.conf` file with all default settings and
+comments describing each setting by clicking: :download:`sample pager.conf
+</generated/conf/pager.conf>`.

@@ -722,3 +722,15 @@ func (self *window) rect_restyled(first, limit int, x_start, x_limit uint, resty
 	}
 	return self.h.screen.PaddedRowsAsANSIRestyled(first-offset, limit-offset, x_start, x_limit, rs)
 }
+
+// The columns of the rows, as for rect(), without the blank cells after the
+// text of each row, for writing them one below the other, see
+// vt.Screen.RectAsANSI()
+func (self *window) text_rect(first, limit int, x_start, x_limit uint) []string {
+	first, limit = max(0, first), min(limit, self.num_rows())
+	if first >= limit {
+		return nil
+	}
+	offset := int(self.h.screen.HistoryBuf().NumPushed()) + self.h.row_offset
+	return self.h.screen.RectAsANSI(first-offset, limit-offset, x_start, x_limit)
+}

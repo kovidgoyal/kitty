@@ -1,0 +1,519 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package pager
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/kovidgoyal/kitty/tools/tui/loop"
+)
+
+var _ = fmt.Print
+
+// Press the keys, each as a terminal reports it with the kitty keyboard
+// protocol: such as a, shift+g, ctrl+d, esc or '
+func press(t *testing.T, a *app, keys ...string) {
+	t.Helper()
+	for _, spec := range keys {
+		ev := &loop.KeyEvent{Type: loop.PRESS}
+		parts := strings.Split(spec, "+")
+		ev.Key = parts[len(parts)-1]
+		for _, m := range parts[:len(parts)-1] {
+			switch m {
+			case "shift":
+				ev.Mods |= loop.SHIFT
+			case "ctrl":
+				ev.Mods |= loop.CTRL
+			case "alt":
+				ev.Mods |= loop.ALT
+			}
+		}
+		switch ev.Key {
+		case "esc":
+			ev.Key = "ESCAPE"
+		case "enter", "tab", "up", "down", "backspace":
+			ev.Key = strings.ToUpper(ev.Key)
+		}
+		if len([]rune(ev.Key)) == 1 && ev.Mods&^loop.SHIFT == 0 {
+			ev.Text = ev.Key
+			if ev.Mods == loop.SHIFT {
+				ev.ShiftedKey = strings.ToUpper(ev.Key)
+				ev.Text = ev.ShiftedKey
+			}
+		}
+		if err := a.on_key_event(ev); err != nil {
+			t.Fatal(err)
+		}
+		if !ev.Handled && ev.Text != "" {
+			if err := a.on_text(ev.Text, true, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// An app showing lines numbered from 0, all of them read, in a window of the size
+func numbered_app(t *testing.T, num_lines, columns, height int) *app {
+	t.Helper()
+	var b strings.Builder
+	for i := range num_lines {
+		fmt.Fprintf(&b, "line %d\n", i)
+	}
+	return selection_app(t, b.String(), columns, height)
+}
+
+// The first line shown, counting from zero
+func top_line(a *app) int { return a.frame.Info[0].Line }
+
+func TestCounts(t *testing.T) {
+	a := numbered_app(t, 100, 20, 10)
+	check := func(line int, keys ...string) {
+		t.Helper()
+		press(t, a, keys...)
+		if top_line(a) != line {
+			t.Fatalf("%v: the first line shown is %d not %d", keys, top_line(a), line)
+		}
+		if a.count != 0 {
+			t.Fatalf("%v: the count %d was not used", keys, a.count)
+		}
+	}
+	check(5, "5", "j")
+	check(2, "3", "k")
+	check(41, "4", "2", "g")
+	check(0, "g")
+	check(90, "shift+g")
+	check(9, "1", "0", "shift+g")
+	check(50, "5", "0", "p")
+	check(0, "p")
+	// a count of lines for the keys that scroll by pages
+	check(4, "4", "f")
+	check(13, "f")
+	check(11, "2", "u")
+	// the count is shown and esc cancels it, rather than quitting
+	press(t, a, "7")
+	if s := a.status_line(""); !strings.Contains(s, " 7") {
+		t.Fatalf("the count is not shown: %q", s)
+	}
+	check(11, "esc")
+	check(12, "j")
+	// a key that is not a command drops it
+	check(13, "3", "x", "j")
+}
+
+func TestCommands(t *testing.T) {
+	a := numbered_app(t, 100, 20, 10)
+	command := func(text string) {
+		t.Helper()
+		press(t, a, ":")
+		if a.prompt == nil || a.prompt.kind != ':' {
+			t.Fatal("no command prompt")
+		}
+		if err := a.on_text(text, false, false); err != nil {
+			t.Fatal(err)
+		}
+		press(t, a, "enter")
+	}
+	check := func(line int, message string) {
+		t.Helper()
+		if top_line(a) != line {
+			t.Fatalf("the first line shown is %d not %d", top_line(a), line)
+		}
+		if a.message != message {
+			t.Fatalf("the message is %q not %q", a.message, message)
+		}
+	}
+	command("42")
+	check(41, "")
+	command("50%")
+	check(50, "")
+	// pages are those of f, which overlap by a row
+	command("page 3")
+	check(18, "")
+	command("pa x")
+	check(18, "Not a page number: x")
+	command("bogus")
+	check(18, "Not a command: bogus")
+	// commands are shortened as in vim
+	command("se nowrap")
+	if a.view.Wrap() {
+		t.Fatal(":set nowrap did not stop wrapping")
+	}
+	command("set wrap!")
+	if !a.view.Wrap() {
+		t.Fatal(":set wrap! did not toggle wrapping")
+	}
+	command("s nowrap")
+	check(18, "Not a command: s")
+	// the history of commands, with up and down
+	press(t, a, ":", "up")
+	if got := string(a.prompt.text); got != "s nowrap" {
+		t.Fatalf("up shows %q", got)
+	}
+	press(t, a, "up", "up")
+	if got := string(a.prompt.text); got != "se nowrap" {
+		t.Fatalf("up shows %q", got)
+	}
+	press(t, a, "down", "down", "down")
+	if got := string(a.prompt.text); got != "" {
+		t.Fatalf("down past the history shows %q, not what was typed", got)
+	}
+	// completion of the names of commands
+	if err := a.on_text("su", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "tab")
+	if got := string(a.prompt.text); got != "suspend" {
+		t.Fatalf("tab completed to %q", got)
+	}
+	a.prompt.text = []rune("s")
+	press(t, a, "tab")
+	if got := string(a.prompt.text); got != "s" {
+		t.Fatalf("tab completed an ambiguous name to %q", got)
+	}
+	press(t, a, "esc")
+	quit := false
+	a.on_quit = func() error { quit = true; return nil }
+	command("q!")
+	if !quit {
+		t.Fatal(":q! did not quit")
+	}
+	for name, cmd := range map[string]string{"write": "w", "save": "sa", "help": "h", "nohlsearch": "noh", "suspend": "sus", "stop": "st"} {
+		if c := find_command(cmd); c == nil || c.name != name {
+			t.Fatalf("%s is not %s", cmd, name)
+		}
+	}
+}
+
+func TestMarks(t *testing.T) {
+	a := numbered_app(t, 100, 20, 10)
+	check := func(line int, keys ...string) {
+		t.Helper()
+		press(t, a, keys...)
+		if top_line(a) != line {
+			t.Fatalf("%v: the first line shown is %d not %d", keys, top_line(a), line)
+		}
+	}
+	check(20, "2", "0", "j", "m")
+	if a.key_reader == nil || !strings.Contains(a.status_line(""), "mark: ") {
+		t.Fatal("not waiting for the letter of the mark")
+	}
+	check(20, "a")
+	check(20, "4", "0", "j", "'", "a")
+	// '' goes back to before the jump, and again
+	check(60, "'", "'")
+	check(20, "'", "'")
+	check(0, "'", "^")
+	check(90, "'", "$")
+	check(90, "'", "b")
+	if a.message != "Mark not set: b" {
+		t.Fatalf("the message is %q", a.message)
+	}
+	// keys that type no text cancel it
+	check(0, "m", "esc", "'", "'")
+	// the jumps of searches and commands are remembered
+	press(t, a, ":")
+	if err := a.on_text("5", false, false); err != nil {
+		t.Fatal(err)
+	}
+	check(4, "enter")
+	check(0, "'", "'")
+}
+
+func TestHelp(t *testing.T) {
+	a := numbered_app(t, 100, 40, 10)
+	press(t, a, "5", "j", "h")
+	if a.help == nil {
+		t.Fatal("no help")
+	}
+	h := a.help
+	if s := h.status_line(""); !strings.HasPrefix(s, "Help") {
+		t.Fatalf("the status of the help is %q", s)
+	}
+	text := strings.Join(h.frame.Rows, "\n")
+	if !strings.Contains(text, "Keyboard shortcuts") {
+		t.Fatalf("the help is not shown: %q", text)
+	}
+	// the keys move in the help, and h does not show it again
+	press(t, a, "j", "h")
+	if top_line(h) != 1 || h.help != nil || a.help != h {
+		t.Fatalf("keys were not those of the help: %d", top_line(h))
+	}
+	// searching in the help
+	press(t, a, "/")
+	if err := a.on_text("Cursor mode", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	for h.jump != nil {
+		if err := a.on_wakeup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(h.frame.Rows[0], "Cursor mode") {
+		t.Fatalf("the search in the help did not go to the match: %q", h.frame.Rows[0])
+	}
+	press(t, a, "esc", "q")
+	if a.help != nil {
+		t.Fatal("q did not close the help")
+	}
+	if top_line(a) != 5 || !strings.Contains(a.frame.Rows[0], "line 5") {
+		t.Fatalf("the pager was not shown again: %d", top_line(a))
+	}
+	// the help has the titles of the shortcuts of the docs, and the commands
+	ht := help_text(a.conf)
+	for _, x := range []string{"Scroll to a percentage of the text", "Go to a mark", ":q[uit]", ":w[rite] path", "Cursor mode"} {
+		if !strings.Contains(ht, x) {
+			t.Fatalf("the help does not have %q", x)
+		}
+	}
+}
+
+func TestQuitIfOneScreen(t *testing.T) {
+	check := func(data string, columns, height uint, wrap bool, expected ...string) {
+		t.Helper()
+		s := NewSource()
+		s.Feed([]byte(data))
+		rows, fits, err := rows_if_fits(s, columns, height, wrap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fits != (expected != nil) {
+			t.Fatalf("%q fits: %v", data, fits)
+		}
+		if diff := cmp.Diff(expected, rows); diff != "" {
+			t.Fatalf("%q:\n%s", data, diff)
+		}
+	}
+	check("one\ntwo\n", 10, 2, true, "one", "two")
+	check("one\ntwo\nthree\n", 10, 2, true)
+	// wrapped lines take up more rows, unless they are cut
+	check("one two three\n", 8, 1, true)
+	check("one two three\n", 8, 1, false, "one two ")
+	check("\x1b[31mred\x1b[m\n", 10, 2, true, "\x1b[31mred\x1b[m")
+	if rows, fits, err := rows_if_fits(NewSource(), 10, 2, true); err != nil || !fits || len(rows) != 0 {
+		t.Fatalf("empty input: %#v %v %v", rows, fits, err)
+	}
+
+	// the input is read until it has more lines than fit
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for i := range 100 {
+			fmt.Fprintf(w, "%d\n", i)
+		}
+	}()
+	s := NewSource()
+	ended, err := read_start(r, s, input_options{}, 10)
+	if err != nil || ended {
+		t.Fatalf("ended: %v err: %v", ended, err)
+	}
+	if _, _, n := s.State(); n <= 10 {
+		t.Fatalf("only %d lines read", n)
+	}
+	w.Close()
+	r.Close()
+	r, w, err = os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		fmt.Fprint(w, "a\rb\r\n")
+		w.Close()
+	}()
+	s = NewSource()
+	ended, err = read_start(r, s, input_options{wrap_markers: true}, 10)
+	r.Close()
+	if err != nil || !ended {
+		t.Fatalf("ended: %v err: %v", ended, err)
+	}
+	check_text := func() {
+		t.Helper()
+		rows, _, err := rows_if_fits(s, 10, 5, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"ab"}, rows); diff != "" {
+			t.Fatal(diff)
+		}
+	}
+	check_text()
+}
+
+func TestDumpOnExit(t *testing.T) {
+	a := numbered_app(t, 100, 20, 3)
+	press(t, a, "5", "j", "/")
+	if err := a.on_text("line 6", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	for a.jump != nil {
+		if err := a.on_wakeup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := a.view.RenderText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the rows shown, without the highlights of the search
+	if diff := cmp.Diff([]string{"line 6", "line 7", "line 8"}, rows); diff != "" {
+		t.Fatal(diff)
+	}
+}
+
+func TestCursorMode(t *testing.T) {
+	a := selection_app(t, "  alpha beta,gamma one\nsecond\n\n  third line\nfour\nfive\nsix\n", 12, 4)
+	term := a.term.(*sim_terminal)
+	cursor := func(x, y int, selected string) {
+		t.Helper()
+		if a.visual == nil {
+			t.Fatal("not in cursor mode")
+		}
+		if term.cursor == nil || *term.cursor != [2]int{x, y} {
+			t.Fatalf("the cursor is at %v not %v", term.cursor, [2]int{x, y})
+		}
+		if got := a.selection_text(); got != selected {
+			t.Fatalf("%#v selected not %#v", got, selected)
+		}
+	}
+	press(t, a, "c")
+	cursor(0, 0, "")
+	a.columns = 40
+	if s := a.status_line(""); !strings.Contains(s, "-- CURSOR --") {
+		t.Fatalf("the mode is not shown: %q", s)
+	}
+	a.columns = 12
+	// words, ends of words and WORDs, across the rows of a line, which
+	// are "  alpha beta" and ",gamma one"
+	press(t, a, "w")
+	cursor(2, 0, "")
+	press(t, a, "e")
+	cursor(6, 0, "")
+	press(t, a, "w")
+	cursor(8, 0, "")
+	press(t, a, "w")
+	cursor(0, 1, "")
+	press(t, a, "w")
+	cursor(1, 1, "")
+	press(t, a, "shift+b")
+	cursor(8, 0, "")
+	press(t, a, "shift+e")
+	cursor(5, 1, "")
+	press(t, a, "shift+w")
+	cursor(7, 1, "")
+	press(t, a, "2", "b")
+	cursor(0, 1, "")
+	press(t, a, "^")
+	cursor(2, 0, "")
+	press(t, a, "$")
+	cursor(9, 1, "")
+	press(t, a, "0")
+	cursor(0, 0, "")
+	// selecting chars and lines, and the other end
+	press(t, a, "v", "e")
+	cursor(6, 0, "  alpha")
+	press(t, a, "o")
+	cursor(0, 0, "  alpha")
+	press(t, a, "shift+v")
+	cursor(0, 0, "  alpha beta,gamma one")
+	press(t, a, "j", "j")
+	cursor(0, 2, "  alpha beta,gamma one\nsecond")
+	// v again stops selecting, leaving the cursor
+	press(t, a, "v", "v")
+	cursor(0, 2, "")
+	// counts move by lines, and are lines to go to
+	press(t, a, "2", "j")
+	cursor(0, 3, "")
+	if a.frame.Info[3].Line != 3 {
+		t.Fatalf("the cursor is on line %d", a.frame.Info[3].Line)
+	}
+	press(t, a, "6", "g", "g")
+	cursor(0, 3, "")
+	if l := a.frame.Info[3].Line; l != 5 {
+		t.Fatalf("6gg went to line %d", l)
+	}
+	press(t, a, "g", "g")
+	cursor(2, 0, "")
+	press(t, a, "shift+g")
+	cursor(0, 3, "")
+	press(t, a, "shift+h")
+	cursor(2, 0, "")
+	press(t, a, "shift+l")
+	cursor(0, 3, "")
+	// the cursor stays on its text as the view scrolls a row
+	press(t, a, "ctrl+y")
+	cursor(0, 3, "")
+	press(t, a, "k", "ctrl+y")
+	cursor(0, 3, "")
+	// copying the line
+	press(t, a, "y", "y")
+	if a.message != "Copied 4 characters" || a.selection_text() != "" {
+		t.Fatalf("yy: %q %q", a.message, a.selection_text())
+	}
+	press(t, a, "shift+y")
+	if a.message != "Copied 4 characters" {
+		t.Fatalf("Y: %q", a.message)
+	}
+	// y copies the selection and stops selecting
+	press(t, a, "v", "l", "y")
+	cursor(1, 3, "")
+	if a.message != "Copied 2 characters" {
+		t.Fatalf("y: %q", a.message)
+	}
+	// esc stops selecting, then leaves cursor mode
+	press(t, a, "v", "l", "esc")
+	cursor(2, 3, "")
+	press(t, a, "esc")
+	if a.visual != nil || term.cursor != nil {
+		t.Fatal("esc did not leave cursor mode")
+	}
+	// search moves the cursor to the match
+	press(t, a, "c", "/")
+	if err := a.on_text("four", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	for a.jump != nil {
+		if err := a.on_wakeup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, _ := a.text_pos_at(a.visual.x, a.visual.y); p.Line != 4 || p.X != 0 {
+		t.Fatalf("the cursor is at %+v, not the match", p)
+	}
+	press(t, a, "q")
+	if a.visual != nil {
+		t.Fatal("q did not leave cursor mode")
+	}
+}
+
+func TestStartIn(t *testing.T) {
+	a := selection_app(t, "one\ntwo\nthree two\nfour\nfive\n", 12, 2)
+	if err := a.start_in("cursor", "thre"); err != nil {
+		t.Fatal(err)
+	}
+	for a.jump != nil {
+		if err := a.on_wakeup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.visual == nil {
+		t.Fatal("not in cursor mode")
+	}
+	if p, _ := a.text_pos_at(a.visual.x, a.visual.y); p.Line != 2 || p.X != 0 {
+		t.Fatalf("the cursor is at %+v, not the match", p)
+	}
+	a = selection_app(t, "one\n", 12, 2)
+	if err := a.start_in("search", ""); err != nil {
+		t.Fatal(err)
+	}
+	if a.prompt == nil || a.prompt.kind != '/' {
+		t.Fatal("not typing a search")
+	}
+}

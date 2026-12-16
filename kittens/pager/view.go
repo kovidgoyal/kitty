@@ -579,6 +579,23 @@ func (self *View) RenderColumns(from, limit uint) ([]string, error) {
 	return w.rect_restyled(top, bottom, x+min(from, self.columns), x+min(limit, self.columns), restyle), nil
 }
 
+// The rows shown, as for Frame.Rows, without the highlights of the search
+// and the selection, and without the blank cells after their text, for
+// writing them to the terminal one below the other, as the text the pager
+// leaves on it
+func (self *View) RenderText() ([]string, error) {
+	w, top, err := self.parse_shown()
+	if err != nil {
+		return nil, err
+	}
+	bottom := top + int(self.height)
+	if self.wrap {
+		return w.text_rect(top, bottom, 0, w.layout.columns), nil
+	}
+	x := uint(self.x - w.layout.origin)
+	return w.text_rect(top, bottom, x, x+self.columns), nil
+}
+
 // What to show of the input
 func (self *View) Render() (ans Frame, err error) {
 	w, top, err := self.parse_shown()

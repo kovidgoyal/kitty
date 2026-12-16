@@ -4,7 +4,9 @@ package pager
 
 import (
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/config"
@@ -52,19 +54,38 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		}
 		name = args[0]
 	}
+	src := NewSource()
+	// only kitty gives the pager images, see images.go
+	src.SetTerminalImages(opts.Role == "scrollback")
+	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers}
+	// only regular files that are read once are highlighted, see read_input()
+	highlight := opts.Syntax == "auto" && len(args) == 1 && !opts.Follow && opts.Role != "scrollback"
+	if opts.QuitIfOneScreen && !opts.Follow {
+		if rows, fits, err := fits_in_window(input_file, src, in_opts, !opts.ChopLongLines); err != nil || fits {
+			if err == nil {
+				err = write_rows(rows)
+			}
+			return utils.IfElse(err == nil, 0, 1), err
+		}
+		if highlight {
+			// highlighting reads the file from its start
+			if _, err = input_file.Seek(0, io.SeekStart); err != nil {
+				return 1, err
+			}
+			src.Clear()
+		}
+	}
 	lp, err := loop.New()
 	if err != nil {
 		return 1, err
 	}
-	src := NewSource()
-	// only kitty gives the pager images, see images.go
-	src.SetTerminalImages(opts.Role == "scrollback")
 	app := new_app(lp, conf, src, name, opts.Follow)
 	app.open_link_with = opts.OpenLinkWith
 	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
-	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers}
-	// only regular files that are read once are highlighted, see read_input()
-	highlight := opts.Syntax == "auto" && len(args) == 1 && !opts.Follow && opts.Role != "scrollback"
+	if err = app.view.SetWrap(!opts.ChopLongLines); err != nil {
+		return 1, err
+	}
+	app.regex = opts.Regex
 	// The serials of the events are needed to ask the terminal to open hyperlinks
 	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents().ReportKeySerials()
 	lp.OnInitialize = func() (string, error) {
@@ -85,7 +106,10 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		if !highlight {
 			app.start_reading(input_file, in_opts)
 		}
-		return "", app.on_resize(loop.ScreenSize{}, loop.ScreenSize{})
+		if err := app.on_resize(loop.ScreenSize{}, loop.ScreenSize{}); err != nil {
+			return "", err
+		}
+		return "", app.start_in(opts.StartIn, opts.Pattern)
 	}
 	lp.OnCapabilitiesReceived = func(tc loop.TerminalCapabilities) error {
 		if err := app.on_capabilities(); err != nil {
@@ -108,6 +132,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		return ""
 	}
 	lp.OnResize = app.on_resize
+	lp.OnResumeFromStop = app.on_resume
 	lp.OnWakeup = app.on_wakeup
 	lp.OnKeyEvent = app.on_key_event
 	lp.OnText = app.on_text
@@ -126,7 +151,72 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	if e := app.input_error.Load(); e != nil {
 		return 1, *e
 	}
+	if opts.DumpOnExit {
+		rows, err := app.view.RenderText()
+		if err == nil {
+			err = write_rows(rows)
+		}
+		if err != nil {
+			return 1, err
+		}
+	}
 	return
+}
+
+// Write the rows to STDOUT, one below the other
+func write_rows(rows []string) error {
+	var b strings.Builder
+	for _, row := range rows {
+		b.WriteString(row)
+		b.WriteString("\n")
+	}
+	_, err := os.Stdout.WriteString(b.String())
+	return err
+}
+
+// Read the input until it ends or has more lines than fit in the window of
+// the terminal, returning the rows of all of it, if it fits, see
+// --quit-if-one-screen and rows_if_fits()
+func fits_in_window(f *os.File, src *Source, opts input_options, wrap bool) (rows []string, fits bool, err error) {
+	term, err := tty.OpenControllingTerm()
+	if err != nil {
+		// no terminal to show the text in, which the pager then fails to use
+		return nil, false, nil
+	}
+	sz, err := term.GetSize()
+	if cerr := term.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil || sz.Row <= status_rows {
+		return nil, false, nil
+	}
+	height := uint(sz.Row) - status_rows
+	ended, err := read_start(f, src, opts, int(height))
+	if err != nil || !ended {
+		return nil, false, err
+	}
+	return rows_if_fits(src, uint(sz.Col), height, wrap)
+}
+
+// The rows of all of the input, if they fit in a window of the size, which
+// are wrapped, if wrap is set, otherwise lines are cut at the edge of the
+// window, as less does. Files do not have the highlights of their syntax,
+// as the colors of the terminal, which they need, are not known before the
+// window is shown.
+func rows_if_fits(src *Source, columns, height uint, wrap bool) (rows []string, fits bool, err error) {
+	v := NewView(src, false)
+	if err = v.SetWrap(wrap); err != nil {
+		return
+	}
+	if err = v.SetSize(columns, height); err != nil {
+		return
+	}
+	frame, err := v.Render()
+	if err != nil || !frame.AtEnd {
+		return nil, false, err
+	}
+	rows, err = v.RenderText()
+	return rows, err == nil, err
 }
 
 func EntryPoint(parent *cli.Command) {
