@@ -660,3 +660,43 @@ func TestFollowKey(t *testing.T) {
 		t.Fatal(diff)
 	}
 }
+
+func TestRepeatSearch(t *testing.T) {
+	a := numbered_app(t, 100, 20, 5)
+	search := func(kind, text string) {
+		t.Helper()
+		press(t, a, kind)
+		if err := a.on_text(text, false, false); err != nil {
+			t.Fatal(err)
+		}
+		press(t, a, "enter")
+		wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
+	}
+	search("/", "")
+	if a.message != "No previous search" {
+		t.Fatalf("the message is %q", a.message)
+	}
+	search("/", "line 3")
+	if top_line(a) != 3 {
+		t.Fatalf("the first line shown is %d", top_line(a))
+	}
+	// an empty search repeats the last one, in its direction
+	search("/", "")
+	if top_line(a) != 30 {
+		t.Fatalf("the first line shown is %d", top_line(a))
+	}
+	search("?", "")
+	if top_line(a) != 3 || a.search_forward {
+		t.Fatalf("the first line shown is %d", top_line(a))
+	}
+	// also once the search was stopped, from the history
+	press(t, a, "esc")
+	if a.search.Load() != nil {
+		t.Fatal("esc did not stop the search")
+	}
+	// a new search, from the top of the rows shown, which has a match
+	search("/", "")
+	if a.search.Load() == nil || top_line(a) != 3 {
+		t.Fatalf("the first line shown is %d", top_line(a))
+	}
+}

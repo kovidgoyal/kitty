@@ -189,7 +189,8 @@ map(
 Type text to search for and press :kbd:`Enter`. A search is case sensitive only
 if the text has an upper case letter. Press :kbd:`ctrl+r` while typing to search
 for a regular expression instead, in which the letters of escapes, such as
-:code:`\\S`, do not count as upper case.
+:code:`\\S`, do not count as upper case. Press :kbd:`Enter` without typing text to
+search for the text of the last search again.
 """,
 )
 map('Search backward', 'search_backward --allow-fallback=shifted,ascii ? start_search backward')

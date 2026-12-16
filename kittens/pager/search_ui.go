@@ -118,6 +118,13 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 			if err != nil {
 				return err
 			}
+		} else if p.is_search() {
+			if err := self.apply_input_changes(); err != nil {
+				return err
+			}
+			if err := self.repeat_search(p.kind == '/'); err != nil {
+				return err
+			}
 		}
 	case ev.MatchesPressOrRepeat("backspace"):
 		if len(p.text) == 0 {
@@ -240,6 +247,21 @@ func (self *app) jump_from_view(forward bool) error {
 	}
 	self.jump = &pending_jump{from: from, forward: forward}
 	return self.do_jump()
+}
+
+// Search again for the text of the last search, in the direction, for a
+// search with no text, as in less. The search, if it was not stopped, is
+// kept, as is whether its matches are highlighted.
+func (self *app) repeat_search(forward bool) error {
+	if s := self.search.Load(); s != nil {
+		self.search_forward = forward
+		return self.next_match(false)
+	}
+	if h := self.history[history_kind('/')]; len(h) > 0 {
+		return self.start_search(h[len(h)-1], forward)
+	}
+	self.message = "No previous search"
+	return nil
 }
 
 // Go to the next match of the search, in its direction, or the other one if
