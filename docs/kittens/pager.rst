@@ -160,6 +160,23 @@ which is often short, use::
 
     git config --global core.pager 'kitten pager -FX'
 
+The major differences from :program:`less`:
+
+* :kbd:`h` and :kbd:`l` scroll sideways, the help is on :kbd:`F1`
+* :kbd:`y` copies the selection, rather than scrolling up, and :kbd:`v` starts
+  selecting with the keyboard, rather than opening an editor
+* :kbd:`Esc` clears the selection or the search, or quits
+* :kbd:`:` types a command as in :program:`vim`, the commands of
+  :program:`less` that start with :kbd:`:`, such as :code:`:n`, work, followed by
+  :kbd:`Enter`
+* The text of a search is found as it is, :kbd:`ctrl+r` makes it a regular
+  expression, the other way round from :program:`less`
+* A number typed before :kbd:`d`, :kbd:`u`, :kbd:`z` or :kbd:`w` is used
+  once, it is not remembered
+* The options are its own, :code:`LESS` in the environment is not read, and :option:`-X <kitty
+  +kitten pager --dump-on-exit>` writes the rows shown to the terminal after
+  quitting, rather than not using the alternate screen
+
 
 .. _pager_configuration:
 
