@@ -18,9 +18,60 @@ var _ = fmt.Print
 // What is being typed in the status line
 type prompt struct {
 	// The char shown before the text, / for a search forward, ? for
-	// backward and : for a line to go to, or s for the file to save to
+	// backward and : for a command, or s for the file to save to
 	kind rune
 	text []rune
+	// The entry of the history shown, as up and down move through it, the
+	// length of the history if none, and the text typed before moving
+	history_pos int
+	typed       []rune
+}
+
+// The texts typed in the status line before, the most recent last, kept
+// for each kind of prompt, a search in either direction is one kind, see prompt
+type prompt_history map[rune][]string
+
+// The most texts kept for each kind of prompt
+const max_history = 100
+
+func history_kind(kind rune) rune {
+	if kind == '?' {
+		return '/'
+	}
+	return kind
+}
+
+// Add the text typed, unless it is the same as the most recent one
+func (self prompt_history) add(kind rune, text string) {
+	kind = history_kind(kind)
+	h := self[kind]
+	if len(h) > 0 && h[len(h)-1] == text {
+		return
+	}
+	if len(h) >= max_history {
+		h = h[1:]
+	}
+	self[kind] = append(h, text)
+}
+
+// Show the entry of the history that is delta entries after the one shown,
+// before if negative, or what was typed, after the last one
+func (self *app) move_in_history(delta int) {
+	p := self.prompt
+	h := self.history[history_kind(p.kind)]
+	pos := max(0, min(p.history_pos+delta, len(h)))
+	if pos == p.history_pos {
+		return
+	}
+	if p.history_pos == len(h) {
+		p.typed = p.text
+	}
+	p.history_pos = pos
+	if pos == len(h) {
+		p.text = p.typed
+	} else {
+		p.text = []rune(h[pos])
+	}
 }
 
 // A jump to a match that waits for the search to find it
@@ -32,7 +83,10 @@ type pending_jump struct {
 
 // Start typing in the status line
 func (self *app) start_prompt(kind rune) error {
-	self.prompt = &prompt{kind: kind}
+	if self.history == nil {
+		self.history = prompt_history{}
+	}
+	self.prompt = &prompt{kind: kind, history_pos: len(self.history[history_kind(kind)])}
 	return self.draw()
 }
 
@@ -49,10 +103,13 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 			if err := self.apply_input_changes(); err != nil {
 				return err
 			}
+			self.history.add(p.kind, string(p.text))
 			var err error
 			switch p.kind {
 			case ':':
-				err = self.goto_position(string(p.text))
+				if err = self.run_command(string(p.text)); err != nil || self.help != nil {
+					return err
+				}
 			case 's':
 				err = self.save(string(p.text))
 			default:
@@ -70,6 +127,12 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 		}
 	case ev.MatchesPressOrRepeat("ctrl+r") && p.is_search():
 		self.regex = !self.regex
+	case ev.MatchesPressOrRepeat("up"):
+		self.move_in_history(-1)
+	case ev.MatchesPressOrRepeat("down"):
+		self.move_in_history(1)
+	case ev.MatchesPressOrRepeat("tab") && p.kind == ':':
+		p.text = []rune(complete_command(string(p.text)))
 	default:
 		ev.Handled = false
 		return nil
@@ -79,6 +142,9 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 
 // Text that was typed or pasted, which is added to the prompt, if any
 func (self *app) on_text(text string, from_key_event, in_bracketed_paste bool) error {
+	if self.help != nil {
+		return self.help.on_text(text, from_key_event, in_bracketed_paste)
+	}
 	if self.prompt == nil {
 		return nil
 	}
@@ -113,10 +179,12 @@ func (self *app) goto_position(text string) error {
 	text = strings.TrimSpace(text)
 	percent := strings.HasSuffix(text, "%")
 	n, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(text, "%")))
-	switch {
-	case err != nil || n < 0:
+	if err != nil || n < 0 {
 		self.message = "Not a line number: " + text
 		return nil
+	}
+	self.remember_position()
+	switch {
 	case percent:
 		return self.view.ScrollToLine(self.view.NumLines() * min(n, 100) / 100)
 	default:
@@ -150,16 +218,22 @@ func (self *app) start_search(query string, forward bool) error {
 	self.clear_search()
 	self.search_forward = forward
 	self.search.Store(s)
-	c := self.conf
-	self.view.SetSearch(s, colors_style(c.Search_fg, c.Search_bg), colors_style(c.Current_match_fg, c.Current_match_bg))
+	self.highlight_matches(s)
 	go s.run(self.input_done.Load, func() { self.lp.WakeupMainThread() })
 	return self.jump_from_view(forward)
+}
+
+// Highlight the matches of the search, see the clear_search action
+func (self *app) highlight_matches(s *Search) {
+	c := self.conf
+	self.view.SetSearch(s, colors_style(c.Search_fg, c.Search_bg), colors_style(c.Current_match_fg, c.Current_match_bg))
 }
 
 // Go to the first match after the top of the rows shown, or before their
 // bottom if not forward, or after or before the match that was gone to, if
 // it is still shown, see View.SearchFrom()
 func (self *app) jump_from_view(forward bool) error {
+	self.remember_position()
 	from, err := self.view.SearchFrom(forward)
 	if err != nil {
 		return err
@@ -176,6 +250,9 @@ func (self *app) next_match(reverse bool) error {
 	if s == nil {
 		self.message = "No previous search"
 		return nil
+	}
+	if self.view.search == nil {
+		self.highlight_matches(s)
 	}
 	return self.jump_from_view(self.search_forward != reverse)
 }
@@ -205,7 +282,18 @@ func (self *app) do_jump() error {
 	} else if !j.forward && c >= 0 {
 		self.message = "wrapped to the bottom"
 	}
-	return self.view.ShowMatch(m)
+	if err := self.view.ShowMatch(m); err != nil || self.visual == nil {
+		return err
+	}
+	// in cursor mode the cursor goes to the match, as in vim
+	pos, ok := self.view.CurrentMatchStart()
+	if !ok {
+		return nil
+	}
+	if err := self.draw(); err != nil {
+		return err
+	}
+	return self.do_visual(func() error { return self.move_cursor_to(pos) })
 }
 
 // A description of the search, for the status line

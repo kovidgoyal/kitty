@@ -199,6 +199,19 @@ func (self *View) ShowMatch(m Match) error {
 	return self.clamp()
 }
 
+// The first cell of the match that was gone to, see ShowMatch(), ok is false
+// if there is none, or its cell is not known in the layout of the view
+func (self *View) CurrentMatchStart() (pos TextPos, ok bool) {
+	ca := self.current_at
+	switch {
+	case !self.has_current || ca.wrap != self.wrap || ca.wrap && ca.columns != self.columns:
+		return pos, false
+	case ca.wrap:
+		return TextPos{self.current.Line, ca.row, ca.column}, true
+	}
+	return TextPos{self.current.Line, 0, ca.column}, true
+}
+
 // Whether the match that was gone to is still shown, in the rows top up to
 // but not including bottom of the window, see ShowMatch()
 func (self *View) current_shown(w *window, top, bottom int) bool {

@@ -15,6 +15,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tui"
 	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
@@ -71,8 +72,9 @@ type app struct {
 	timers config.Timers
 	// What is being typed in the status line, if anything, and whether a
 	// search is for a regular expression
-	prompt *prompt
-	regex  bool
+	prompt  *prompt
+	regex   bool
+	history prompt_history
 	// A message for the status line, until the next key is pressed
 	message string
 	// The current search, if any, which the goroutine reading the input tells of changes
@@ -99,13 +101,29 @@ type app struct {
 	released_links []released_link
 	// The labels of the hyperlinks shown, while choosing one to open, if any
 	hints *hint_state
-	// Selecting with the keyboard, if it is being done
-	visual *visual_state
+	// Cursor mode, if it is on, and whether the cursor of the terminal is shown for it
+	visual       *visual_state
+	cursor_shown bool
 	// The line to show first, counting from zero, until it is shown, -1 for none
 	start_line int
 	// The cell of the cursor of the screen the input came from, where
 	// selecting with the keyboard starts, the line counting from zero, -1 for none
 	cursor_line, cursor_column int
+	// Whether to start cursor mode once rows are shown, see --start-in
+	start_cursor bool
+	// The number typed before a key, such as the 5 of 5j, 0 for none, see take_count()
+	count int
+	// What the next key that is pressed is read by, for keys such as m
+	// that are followed by a letter, if any, see marks.go
+	key_reader *key_reader
+	// The positions marked with letters, and where the view was before the
+	// last jump, see marks.go
+	marks         map[string]view_position
+	last_position *view_position
+	// The pager that shows the help, while it is shown, see help.go
+	help *app
+	// Called instead of quitting, for the pager that shows the help
+	on_quit func() error
 }
 
 // A pager showing the input, which is read by another goroutine
@@ -188,6 +206,9 @@ func (self *app) resize(sz loop.ScreenSize) error {
 	if err := self.view.SetSize(self.columns, sz.HeightCells-min(sz.HeightCells, status_rows)); err != nil {
 		return err
 	}
+	if self.help != nil {
+		return self.help.resize(sz)
+	}
 	return self.draw()
 }
 
@@ -209,6 +230,29 @@ func (self *app) set_size(sz loop.ScreenSize) {
 	// the terminal removes smooth scroll regions when it is resized
 	self.smooth.defined = false
 	self.clear_pending = true
+}
+
+// Start in the mode, after searching for the pattern, if any, see --start-in
+func (self *app) start_in(mode, pattern string) error {
+	if pattern != "" {
+		if err := self.start_search(pattern, true); err != nil {
+			return err
+		}
+	}
+	switch mode {
+	case "search":
+		return self.start_prompt('/')
+	case "cursor":
+		// once rows are shown, at the match, if any, see draw()
+		self.start_cursor = true
+	}
+	return self.draw()
+}
+
+// Called when the pager resumes after it was suspended, the terminal then
+// shows the screen it showed before the pager
+func (self *app) on_resume() error {
+	return self.on_resize(loop.ScreenSize{}, loop.ScreenSize{})
 }
 
 // Called when the terminal replies to a query
@@ -236,6 +280,10 @@ func (self *app) on_escape_code(etype loop.EscapeCodeType, payload []byte) error
 
 // Called when the input has grown or ended, or failed, or the search found more
 func (self *app) on_wakeup() error {
+	if self.help != nil {
+		// the input is shown again when the help is closed
+		return self.help.on_wakeup()
+	}
 	if self.jump != nil {
 		if err := self.apply_input_changes(); err != nil {
 			return err
@@ -285,9 +333,11 @@ func (self *app) apply_input_changes() error {
 			return self.apply_start_line()
 		}
 		if generation, _, _ := self.src.State(); generation != self.view.generation {
-			// the lines of the selection and labels are of the input replaced
+			// the lines of the selection, labels and marks are of the input replaced
 			self.clear_selection()
 			self.visual, self.hints = nil, nil
+			clear(self.marks)
+			self.last_position = nil
 		}
 		return self.view.SourceChanged(self.was_at_end)
 	}
@@ -300,30 +350,41 @@ func (self *app) dispatch_action(name, args string) (err error) {
 	if err = self.apply_input_changes(); err != nil {
 		return err
 	}
+	// the count typed before the key, as in less, see app.count
+	count, has_count := self.take_count()
 	switch name {
 	case "quit":
-		self.lp.Quit(0)
-		return nil
+		return self.quit()
 	case "scroll_by":
 		n, cerr := strconv.Atoi(strings.TrimSpace(args))
 		if cerr != nil {
 			return fmt.Errorf("The number of lines to scroll_by is not a number: %#v", args)
 		}
-		err = v.ScrollBy(n)
+		err = v.ScrollBy(n * max(1, count))
 	case "scroll_to":
+		// a count is the line to go to, or the number of lines to scroll by
 		switch strings.TrimSpace(args) {
-		case "start":
-			err = v.ScrollToStart()
-		case "end":
-			err = v.ScrollToEnd()
+		case "start", "end":
+			self.remember_position()
+			switch {
+			case has_count:
+				err = v.ScrollToLine(count - 1)
+			case args == "start":
+				err = v.ScrollToStart()
+			default:
+				err = v.ScrollToEnd()
+			}
+		case "percent":
+			self.remember_position()
+			err = v.ScrollToLine(v.NumLines() * min(count, 100) / 100)
 		case "next-page":
-			err = v.ScrollPages(1)
+			err = scroll_by_count(v, count, v.ScrollPages, 1)
 		case "prev-page":
-			err = v.ScrollPages(-1)
+			err = scroll_by_count(v, count, v.ScrollPages, -1)
 		case "next-half-page":
-			err = v.ScrollHalfPages(1)
+			err = scroll_by_count(v, count, v.ScrollHalfPages, 1)
 		case "prev-half-page":
-			err = v.ScrollHalfPages(-1)
+			err = scroll_by_count(v, count, v.ScrollHalfPages, -1)
 		case "line-start":
 			err = v.ScrollToLineStart()
 		case "line-end":
@@ -332,11 +393,15 @@ func (self *app) dispatch_action(name, args string) (err error) {
 			return fmt.Errorf("Unknown place to scroll_to: %#v", args)
 		}
 	case "scroll_sideways":
+		half := max(1, int(self.columns)/2)
+		if has_count {
+			half = count
+		}
 		switch args = strings.TrimSpace(args); args {
 		case "half-page-right":
-			err = v.ScrollSideways(max(1, int(self.columns)/2))
+			err = v.ScrollSideways(half)
 		case "half-page-left":
-			err = v.ScrollSideways(-max(1, int(self.columns)/2))
+			err = v.ScrollSideways(-half)
 		default:
 			n, cerr := strconv.Atoi(args)
 			if cerr != nil {
@@ -349,8 +414,17 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		err = v.SetWrap(!v.Wrap())
 	case "copy_to_clipboard":
 		return self.copy_selection()
+	case "cursor_mode":
+		return self.start_visual(no_selection)
 	case "start_visual_selection":
-		return self.start_visual()
+		switch strings.TrimSpace(args) {
+		case "":
+			return self.start_visual(select_chars)
+		case "line":
+			return self.start_visual(select_lines)
+		default:
+			return fmt.Errorf("Unknown way to start_visual_selection: %#v", args)
+		}
 	case "hyperlink_hints":
 		return self.start_hints()
 	case "clear_selection_or_quit":
@@ -361,7 +435,7 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		case self.search.Load() != nil:
 			self.clear_search()
 		default:
-			self.lp.Quit(0)
+			return self.quit()
 		}
 	case "start_search":
 		switch strings.TrimSpace(args) {
@@ -381,10 +455,23 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		default:
 			return fmt.Errorf("Unknown match for next_match: %#v", args)
 		}
-	case "goto_line":
+	case "command_mode":
 		return self.start_prompt(':')
 	case "save":
 		return self.start_prompt('s')
+	case "help":
+		return self.show_help()
+	case "show_position":
+		self.message = self.position_text()
+	case "redraw":
+		self.redraw_all()
+	case "clear_search":
+		// the search is kept, for n and N, which show its matches again
+		self.view.SetSearch(nil, nil, nil)
+	case "set_mark":
+		return self.read_key("mark: ", self.set_mark)
+	case "goto_mark":
+		return self.read_key("goto mark: ", self.goto_mark)
 	default:
 		return fmt.Errorf("Unknown action: %#v", name)
 	}
@@ -396,30 +483,120 @@ func (self *app) dispatch_action(name, args string) (err error) {
 
 // Do the action of the shortcut the key is part of, if any
 func (self *app) on_key_event(ev *loop.KeyEvent) error {
-	if self.prompt != nil {
+	switch {
+	case self.help != nil:
+		return self.help.on_key_event(ev)
+	case self.prompt != nil:
 		return self.on_prompt_key_event(ev)
-	}
-	if self.hints != nil {
+	case self.hints != nil:
 		return self.on_hints_key_event(ev)
+	case self.key_reader != nil:
+		return self.on_read_key(ev)
 	}
+	if ev.Type == loop.RELEASE || is_modifier_key(ev) {
+		return nil
+	}
+	// a message is shown until the next key is pressed
+	had_message := self.message != ""
+	self.message = ""
+	if self.add_to_count(ev) {
+		return self.draw()
+	}
+	if ev.MatchesPressOrRepeat("esc") && self.count > 0 {
+		// esc cancels the count, as in vim
+		self.count = 0
+		ev.Handled = true
+		return self.draw()
+	}
+	// keys that are not commands drop the count, except the first key of
+	// the commands of two keys of cursor mode, such as gg
+	defer func() {
+		if self.visual == nil || self.visual.pending == "" {
+			self.count = 0
+		}
+	}()
 	if self.visual != nil {
 		if err := self.on_visual_key_event(ev); err != nil || ev.Handled {
 			return err
 		}
 	}
-	// a message is shown until the next key is pressed
-	had_message := self.message != "" && ev.Type != loop.RELEASE
-	if had_message {
-		self.message = ""
-	}
 	if ac := self.shortcut.Match(ev, self.conf.KeyboardShortcuts); ac != nil {
 		ev.Handled = true
-		return self.dispatch_action(ac.Name, ac.Args)
+		if err := self.dispatch_action(ac.Name, ac.Args); err != nil || self.visual == nil {
+			return err
+		}
+		// the cursor stays in the same cell of the window
+		return self.update_visual()
 	}
-	if had_message {
+	if had_message || self.count > 0 {
 		return self.draw()
 	}
 	return nil
+}
+
+// Whether the key is a modifier, which is pressed before the key it modifies,
+// when the terminal reports all keys
+func is_modifier_key(ev *loop.KeyEvent) bool {
+	switch strings.TrimPrefix(strings.TrimPrefix(ev.Key, "LEFT_"), "RIGHT_") {
+	case "SHIFT", "CONTROL", "ALT", "SUPER", "HYPER", "META", "ISO_LEVEL3_SHIFT", "ISO_LEVEL5_SHIFT", "CAPS_LOCK", "NUM_LOCK":
+		return true
+	}
+	return false
+}
+
+// Add the digit of the key to the count typed before a key, see app.count,
+// returns false if the key is not a digit. A 0 is a key, not a count, if it
+// is the first digit, as in vim, where it moves the cursor.
+func (self *app) add_to_count(ev *loop.KeyEvent) bool {
+	if ev.Mods.WithoutLocks() != 0 || len(ev.Key) != 1 || ev.Key[0] < '0' || ev.Key[0] > '9' || ev.Key == "0" && self.count == 0 {
+		return false
+	}
+	ev.Handled = true
+	// more digits than any count needs are ignored
+	if self.count < 1e8 {
+		self.count = 10*self.count + int(ev.Key[0]-'0')
+	}
+	return true
+}
+
+// The count typed before the key, see app.count, has is false if none was
+func (self *app) take_count() (n int, has bool) {
+	n, self.count = self.count, 0
+	return n, n > 0
+}
+
+// Scroll by the number of lines, if not zero, otherwise by the pages, as
+// less does for f, b, d and u
+func scroll_by_count(v *View, lines int, scroll_pages func(int) error, pages int) error {
+	if lines > 0 {
+		return v.ScrollBy(lines * pages)
+	}
+	return scroll_pages(pages)
+}
+
+// Quit, or close the help, if this is the pager that shows it
+func (self *app) quit() error {
+	if self.on_quit != nil {
+		return self.on_quit()
+	}
+	self.lp.Quit(0)
+	return nil
+}
+
+// Draw all of the screen again
+func (self *app) redraw_all() {
+	clear(self.painted)
+	self.clear_pending = true
+}
+
+// Where in the input the view is, for the status line, as = in less does
+func (self *app) position_text() string {
+	info := self.frame.Info
+	if len(info) == 0 {
+		return fmt.Sprintf("%d lines", self.view.NumLines())
+	}
+	_, size, _ := self.src.State()
+	return fmt.Sprintf("lines %d-%d/%d bytes %d", info[0].Line+1, info[len(info)-1].Line+1, self.view.NumLines(), size)
 }
 
 // The number of columns and rows to scroll for a wheel event, negative for
@@ -536,10 +713,16 @@ func (self *app) on_wheel(ev *loop.MouseEvent) error {
 
 // The text of the status line, padded to the width of the window
 func (self *app) status_line(pos string) string {
-	if self.prompt != nil {
+	switch {
+	case self.prompt != nil:
 		return self.padded_status(self.prompt_text())
+	case self.key_reader != nil:
+		return self.padded_status(self.key_reader.prompt)
 	}
 	status := self.name + "  " + pos
+	if self.visual != nil {
+		status += utils.IfElse(self.visual.selecting == no_selection, "  -- CURSOR --", "  -- VISUAL --")
+	}
 	if ss := self.search_status(); ss != "" {
 		status += "  " + ss
 	}
@@ -550,6 +733,9 @@ func (self *app) status_line(pos string) string {
 		status += "  " + (*e).Error()
 	} else if !self.input_done.Load() {
 		status += "  (loading)"
+	}
+	if self.count > 0 {
+		status += "  " + strconv.Itoa(self.count)
 	}
 	return self.padded_status(status)
 }
@@ -565,6 +751,9 @@ func (self *app) padded_status(status string) string {
 
 // Draw the rows of the view that changed, and the status line below them
 func (self *app) draw() (err error) {
+	if self.help != nil {
+		return self.help.draw()
+	}
 	if err = self.apply_input_changes(); err != nil {
 		return err
 	}
@@ -603,6 +792,18 @@ func (self *app) draw() (err error) {
 		self.define_region(false)
 	}
 	self.paint_images(frame)
+	// the cursor of cursor mode is that of the terminal
+	if self.visual != nil && self.prompt == nil {
+		self.term.show_cursor(self.visual.x, self.visual.y)
+		self.cursor_shown = true
+	} else if self.cursor_shown {
+		self.term.hide_cursor()
+		self.cursor_shown = false
+	}
+	if self.start_cursor && len(frame.Info) > 0 && self.start_line < 0 && self.jump == nil {
+		self.start_cursor = false
+		return self.start_visual(no_selection)
+	}
 	return nil
 }
 

@@ -111,15 +111,21 @@ func (self *View) LineAt(y int) (first, last TextPos, ok bool) {
 	if !ok {
 		return
 	}
+	first, last, err := self.LineBounds(line)
+	return first, last, err == nil
+}
+
+// The first and last cells of the line
+func (self *View) LineBounds(line int) (first, last TextPos, err error) {
 	last_row := 0
 	if self.wrap {
 		n, _, err := self.rows_of_line(line)
 		if err != nil {
-			return first, last, false
+			return first, last, err
 		}
 		last_row = max(0, n-1)
 	}
-	return TextPos{line, 0, 0}, TextPos{line, last_row, math.MaxInt32}, true
+	return TextPos{line, 0, 0}, TextPos{line, last_row, math.MaxInt32}, nil
 }
 
 // The text of the cells from the row of a to the row of b that are selected:

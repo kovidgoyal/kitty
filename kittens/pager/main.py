@@ -64,7 +64,7 @@ agr(
     'mouse',
     'Mouse actions',
     """
-Map mouse buttons to actions, as :opt:`mouse_map <kitty.mouse_map>` does in :file:`kitty.conf`,
+Map mouse buttons to actions, as :ref:`mouse_map <conf-kitty-mouse.mousemap>` does in :file:`kitty.conf`,
 without its modes. The text selected is copied to the primary selection, and
 also to the clipboard if :opt:`copy_on_select <kitty.copy_on_select>` is set to
 :code:`clipboard` in :file:`kitty.conf`, as kitty does.
@@ -84,34 +84,54 @@ agr('shortcuts', 'Keyboard shortcuts')
 map('Quit', 'quit --allow-fallback=shifted,ascii q quit')
 map('Quit', 'quit esc clear_selection_or_quit')
 map('Quit', 'quit --allow-fallback=shifted,ascii ctrl+c quit')
+map('Quit', 'quit --allow-fallback=shifted,ascii shift+q quit')
+map('Quit', 'quit --allow-fallback=shifted,ascii shift+z>shift+z quit')
 
 map('Scroll down', 'scroll_down --allow-fallback=shifted,ascii j scroll_by 1')
 map('Scroll down', 'scroll_down down scroll_by 1')
 map('Scroll down', 'scroll_down enter scroll_by 1')
 map('Scroll down', 'scroll_down --allow-fallback=shifted,ascii ctrl+n scroll_by 1')
 map('Scroll down', 'scroll_down --allow-fallback=shifted,ascii ctrl+e scroll_by 1')
+map('Scroll down', 'scroll_down --allow-fallback=shifted,ascii e scroll_by 1')
+map('Scroll down', 'scroll_down --allow-fallback=shifted,ascii ctrl+j scroll_by 1')
+map('Scroll down', 'scroll_down --allow-fallback=shifted,ascii shift+j scroll_by 1')
 
 map('Scroll up', 'scroll_up --allow-fallback=shifted,ascii k scroll_by -1')
 map('Scroll up', 'scroll_up up scroll_by -1')
 map('Scroll up', 'scroll_up --allow-fallback=shifted,ascii ctrl+p scroll_by -1')
 map('Scroll up', 'scroll_up --allow-fallback=shifted,ascii ctrl+y scroll_by -1')
+map('Scroll up', 'scroll_up --allow-fallback=shifted,ascii ctrl+k scroll_by -1')
+map('Scroll up', 'scroll_up --allow-fallback=shifted,ascii shift+k scroll_by -1')
 
 map('Scroll to top', 'scroll_top home scroll_to start')
 map('Scroll to top', 'scroll_top --allow-fallback=shifted,ascii g scroll_to start')
 map('Scroll to top', 'scroll_top < scroll_to start')
+map('Scroll to top', 'scroll_top alt+< scroll_to start')
 
 map('Scroll to bottom', 'scroll_bottom end scroll_to end')
 map('Scroll to bottom', 'scroll_bottom --allow-fallback=shifted,ascii shift+g scroll_to end')
 map('Scroll to bottom', 'scroll_bottom > scroll_to end')
+map('Scroll to bottom', 'scroll_bottom alt+> scroll_to end')
+
+map(
+    'Scroll to a percentage of the text',
+    'scroll_percent --allow-fallback=shifted,ascii p scroll_to percent',
+    long_text='Type the percentage first, for example :kbd:`50p`. Without one, scroll to the top.',
+)
+map('Scroll to a percentage of the text', 'scroll_percent % scroll_to percent')
 
 map('Scroll to next page', 'scroll_page_down page_down scroll_to next-page')
 map('Scroll to next page', 'scroll_page_down space scroll_to next-page')
 map('Scroll to next page', 'scroll_page_down --allow-fallback=shifted,ascii f scroll_to next-page')
 map('Scroll to next page', 'scroll_page_down --allow-fallback=shifted,ascii ctrl+f scroll_to next-page')
+map('Scroll to next page', 'scroll_page_down --allow-fallback=shifted,ascii ctrl+v scroll_to next-page')
+map('Scroll to next page', 'scroll_page_down --allow-fallback=shifted,ascii z scroll_to next-page')
 
 map('Scroll to previous page', 'scroll_page_up page_up scroll_to prev-page')
 map('Scroll to previous page', 'scroll_page_up --allow-fallback=shifted,ascii b scroll_to prev-page')
 map('Scroll to previous page', 'scroll_page_up --allow-fallback=shifted,ascii ctrl+b scroll_to prev-page')
+map('Scroll to previous page', 'scroll_page_up --allow-fallback=shifted,ascii alt+v scroll_to prev-page')
+map('Scroll to previous page', 'scroll_page_up --allow-fallback=shifted,ascii w scroll_to prev-page')
 
 map('Scroll down half page', 'scroll_half_page_down --allow-fallback=shifted,ascii d scroll_to next-half-page')
 map('Scroll down half page', 'scroll_half_page_down --allow-fallback=shifted,ascii ctrl+d scroll_to next-half-page')
@@ -162,12 +182,27 @@ map('Search backward', 'search_backward --allow-fallback=shifted,ascii ? start_s
 map('Scroll to next match', 'next_match --allow-fallback=shifted,ascii n next_match next')
 map('Scroll to previous match', 'prev_match --allow-fallback=shifted,ascii shift+n next_match previous')
 map('Copy the selection to the clipboard', 'copy_to_clipboard --allow-fallback=shifted,ascii y copy_to_clipboard')
-map('Select text with the keyboard', 'start_visual_selection --allow-fallback=shifted,ascii v start_visual_selection')
+map(
+    'Move a cursor in the text',
+    'cursor_mode --allow-fallback=shifted,ascii c cursor_mode',
+    long_text="""
+Move a cursor in the text with the keys of vim, to select text from it with
+:kbd:`v` or :kbd:`V`, see :ref:`pager_cursor_mode`. The cursor starts where
+the cursor of the screen the text came from is, if it is shown, see
+:option:`--cursor-line <kitty +kitten pager --cursor-line>`.
+""",
+)
+map(
+    'Select text with the keyboard',
+    'start_visual_selection --allow-fallback=shifted,ascii v start_visual_selection',
+    long_text='Move a cursor in the text, selecting from where it starts',
+)
+map('Select lines with the keyboard', 'start_line_selection --allow-fallback=shifted,ascii shift+v start_visual_selection line')
 map('Open a hyperlink with the keyboard', 'hyperlink_hints --allow-fallback=shifted,ascii o hyperlink_hints')
 map(
-    'Go to a line',
-    'goto_line --allow-fallback=shifted,ascii : goto_line',
-    long_text='Type a line number, or a percentage of the text such as 50%, to go to it.',
+    'Type a command',
+    'command_mode --allow-fallback=shifted,ascii : command_mode',
+    long_text='Type a command as in vim, such as :code:`:quit`, see :ref:`pager_commands`.',
 )
 map(
     'Save to a file',
@@ -177,6 +212,29 @@ Type the path of a file that does not exist, to save the text read to it, with
 its formatting. When showing the scrollback of a kitty window, the data of the
 images in it is saved too, so that the file shows them when written to the
 terminal, with :code:`cat` for instance.
+""",
+)
+map('Show help', 'help --allow-fallback=shifted,ascii h help', long_text='Show the keyboard shortcuts and commands')
+map('Show help', 'help --allow-fallback=shifted,ascii shift+h help')
+map('Show help', 'help f1 help')
+map('Show where in the text the view is', 'show_position --allow-fallback=shifted,ascii = show_position')
+map('Show where in the text the view is', 'show_position --allow-fallback=shifted,ascii ctrl+g show_position')
+map('Redraw the screen', 'redraw --allow-fallback=shifted,ascii r redraw')
+map('Redraw the screen', 'redraw --allow-fallback=shifted,ascii ctrl+r redraw')
+map('Redraw the screen', 'redraw --allow-fallback=shifted,ascii ctrl+l redraw')
+map('Stop highlighting the matches of the search', 'clear_search --allow-fallback=shifted,ascii alt+u clear_search')
+map(
+    'Set a mark',
+    'set_mark --allow-fallback=shifted,ascii m set_mark',
+    long_text='Press a letter to mark the top of the rows shown with it',
+)
+map(
+    'Go to a mark',
+    'goto_mark --allow-fallback=shifted,ascii apostrophe goto_mark',
+    long_text="""
+Press the letter of a mark to go to it, :kbd:`'` again to go back to where
+the view was before the last jump, such as to a match, the start or the end,
+:kbd:`^` for the start and :kbd:`$` for the end.
 """,
 )
 egr()  # }}}
@@ -196,6 +254,43 @@ type=bool-set
 Keep showing the end of the text as it grows, if the end is shown. A file is
 also read for more data forever, starting again from its beginning if it is
 truncated.
+
+
+--quit-if-one-screen -F
+type=bool-set
+Write the text to the terminal and quit, instead of showing it, if it fits in
+the window, as :code:`less -F` does. The input is read until it ends, or has
+more than fits in the window, before anything is shown.
+
+
+--dump-on-exit -X
+type=bool-set
+Write the rows shown to the terminal on quitting, so that they stay on it
+after the pager is gone, as with :code:`less -X`.
+
+
+--chop-long-lines -S
+type=bool-set
+Start with lines that are wider than the window cut at its right edge, rather
+than wrapped, as :code:`less -S` does.
+
+
+--pattern -p
+Search for this text first, going to its first match, as :code:`less -p` does.
+
+
+--regex
+type=bool-set
+The text of :option:`--pattern` is a regular expression.
+
+
+--start-in
+default=normal
+choices=normal,search,cursor
+The mode to start in. With :code:`search`, the text to search for is typed
+first. With :code:`cursor`, the cursor is moved in the text, see
+:ref:`pager_cursor_mode`, starting at the cursor of :option:`--cursor-line`, if
+it is shown, else at the first match of :option:`--pattern`, if any.
 
 
 --line

@@ -168,6 +168,8 @@ type sim_terminal struct {
 	// the commands that read the data of images, as a=r,i=<id>, and as written
 	reads         []string
 	read_commands string
+	// the cell of the cursor, if it is shown
+	cursor *[2]int
 }
 
 // An image placed on a sim_terminal, at a cell, with the keys of the command
@@ -278,8 +280,10 @@ func new_sim_terminal(t *testing.T, columns, rows int) *sim_terminal {
 	return ans
 }
 
-func (self *sim_terminal) start_update() {}
-func (self *sim_terminal) end_update()   {}
+func (self *sim_terminal) show_cursor(x, y int) { self.cursor = &[2]int{x, y} }
+func (self *sim_terminal) hide_cursor()         { self.cursor = nil }
+func (self *sim_terminal) start_update()        {}
+func (self *sim_terminal) end_update()          {}
 func (self *sim_terminal) remove_region() {
 	self.defined, self.offset, self.before, self.after = false, 0, nil, nil
 }
@@ -303,7 +307,7 @@ func (self *sim_terminal) draw(x, y int, text string) {
 		return
 	}
 	text = wcswidth.StripEscapeCodes(text)
-	if x+len(text) > len(self.rows[y]) {
+	if x+len([]rune(text)) > len(self.rows[y]) {
 		self.t.Fatalf("%#v drawn at %d is wider than the window", text, x)
 	}
 	copy(self.rows[y][x:], []rune(text))
@@ -642,7 +646,7 @@ func TestAppSearch(t *testing.T) {
 		case "?":
 			args = "backward"
 		case ":":
-			action, args = "goto_line", ""
+			action, args = "command_mode", ""
 		}
 		if err := a.dispatch_action(action, args); err != nil {
 			t.Fatal(err)
@@ -751,7 +755,7 @@ func TestAppSearch(t *testing.T) {
 	type_in(":", "50%")
 	check(25, "")
 	type_in(":", "x")
-	check(25, "Not a line number: x")
+	check(25, "Not a command: x")
 }
 
 // The images of virtual placements are transmitted before them, unless the
