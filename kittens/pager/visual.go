@@ -4,6 +4,8 @@ package pager
 
 import (
 	"fmt"
+	"math"
+	"sort"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
@@ -19,6 +21,19 @@ const (
 	select_lines
 )
 
+// How the last key moved the cursor, which is how its desired column, see
+// visual_state.want, changes
+type cursor_motion int
+
+const (
+	// the desired column is where the cursor moved to
+	motion_sideways cursor_motion = iota
+	// the cursor moves to the desired column of the row it moved to
+	motion_vertical
+	// the desired column is the end of rows, as after $ in vim
+	motion_to_end
+)
+
 // Cursor mode: a cursor in a cell of the window of the terminal, which moves
 // with the keys of vim, from which text is selected, see on_visual_key_event()
 type visual_state struct {
@@ -30,6 +45,11 @@ type visual_state struct {
 	started_selecting bool
 	// The first key of a command of two keys, such as gg, if it was pressed
 	pending string
+	// The column the cursor goes to in the rows it moves to, or the last
+	// char of a row, if the row ends before it, as the curswant of vim. The
+	// column is that of TextPos.
+	want   int
+	motion cursor_motion
 }
 
 // The cell of the input the cell of the window is, see TextPos
@@ -84,9 +104,31 @@ func (self *app) stop_selecting() {
 	self.clear_selection()
 }
 
-// Select from the anchor to the cursor, if selecting, scrolling to keep the cursor shown
+// Select from the anchor to the cursor, if selecting, scrolling to keep the
+// cursor shown, and keep the desired column of the cursor, see visual_state.want
 func (self *app) update_visual() error {
 	vs := self.visual
+	if vs.y < 0 || vs.y >= int(self.view.height) {
+		amt := vs.y
+		if vs.y > 0 {
+			amt = vs.y - int(self.view.height) + 1
+		}
+		if err := self.view.ScrollBy(amt); err != nil {
+			return err
+		}
+		if err := self.draw(); err != nil {
+			return err
+		}
+	}
+	vs.y = max(0, min(vs.y, len(self.frame.Info)-1))
+	motion := vs.motion
+	vs.motion = motion_sideways
+	if motion != motion_sideways && vs.y < len(self.frame.Info) {
+		if motion == motion_to_end {
+			vs.want = math.MaxInt32
+		}
+		vs.x = self.column_in_row(vs.y, vs.want) - self.frame.Info[vs.y].X
+	}
 	if !self.view.wrap && (vs.x < 0 || vs.x >= int(self.view.columns)) {
 		// scroll sideways to show the cursor, as far as the lines shown go
 		amt := vs.x
@@ -102,21 +144,11 @@ func (self *app) update_visual() error {
 			return err
 		}
 	}
-	if vs.y < 0 || vs.y >= int(self.view.height) {
-		amt := vs.y
-		if vs.y > 0 {
-			amt = vs.y - int(self.view.height) + 1
-		}
-		if err := self.view.ScrollBy(amt); err != nil {
-			return err
-		}
-		if err := self.draw(); err != nil {
-			return err
-		}
-	}
-	vs.y = max(0, min(vs.y, len(self.frame.Info)-1))
 	vs.x = max(0, min(vs.x, int(self.view.columns)-1))
 	cursor, ok := self.text_pos_at(vs.x, vs.y)
+	if ok && motion == motion_sideways {
+		vs.want = cursor.X
+	}
 	if !ok || vs.selecting == no_selection {
 		return self.draw()
 	}
@@ -176,6 +208,75 @@ func (self *app) move_cursor_to(pos TextPos) error {
 	if found {
 		// update_visual() scrolls sideways to show it
 		vs.x, vs.y = pos.X-self.frame.Info[y].X, y
+	}
+	return nil
+}
+
+// The column, as that of TextPos, of the row shown at y, that is the column,
+// or the first column of the last char of the row, if the row ends before it,
+// 0 if the row is empty
+func (self *app) column_in_row(y, column int) int {
+	w, lt, line, row, _, ok := self.view.line_text_at(y, 0)
+	if !ok {
+		return 0
+	}
+	// the chars after the row
+	i := sort.Search(len(lt.chars), func(i int) bool { return lt.chars[i].row > row })
+	if i == 0 || lt.chars[i-1].row != row {
+		return 0
+	}
+	return min(column, self.view.text_pos(w, line, row, lt.chars[i-1].x).X)
+}
+
+// The chars of the line of the cursor, as far as the window has them, and
+// the char the cursor is in, see cursor_text()
+type cursor_text struct {
+	w    *window
+	lt   line_text
+	line int
+	// the index of the char the cursor is in, or of the last char before
+	// it, -1 if there is none
+	i int
+	// whether the cursor is in the char i, not in blank cells after it
+	in bool
+}
+
+// The chars of the line of the cursor, ok is false if it is not on a line
+func (self *app) cursor_text() (ct cursor_text, ok bool) {
+	vs := self.visual
+	var row int
+	var wx uint
+	if ct.w, ct.lt, ct.line, row, wx, ok = self.view.line_text_at(vs.y, vs.x); !ok {
+		return
+	}
+	chars := ct.lt.chars
+	ct.i = sort.Search(len(chars), func(i int) bool { return chars[i].row > row || chars[i].row == row && chars[i].x > wx }) - 1
+	ct.in = ct.i > -1 && chars[ct.i].row == row && wx < chars[ct.i].x+chars[ct.i].width
+	return ct, true
+}
+
+// The first cell of the char i of the line of the cursor
+func (self *app) char_pos(ct *cursor_text, i int) TextPos {
+	c := ct.lt.chars[i]
+	return self.view.text_pos(ct.w, ct.line, c.row, c.x)
+}
+
+// Move the cursor to the next char of its line, or the previous one, if not
+// forward, if it has one, as l and h do in vim
+func (self *app) cursor_to_next_char(forward bool) error {
+	ct, ok := self.cursor_text()
+	if !ok || ct.i < 0 {
+		return nil
+	}
+	i := ct.i
+	switch {
+	case forward && ct.in:
+		i++
+	case !forward && ct.in:
+		i--
+	}
+	if !forward && !ct.in || i >= 0 && i < len(ct.lt.chars) && i != ct.i {
+		return self.move_cursor_to(self.char_pos(&ct, i))
 	}
 	return nil
 }
@@ -393,6 +494,18 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 		case pending == "g" && k("g"):
 			line, _ := self.take_count()
 			return self.do_visual(func() error { return self.cursor_to_line(max(1, line) - 1) })
+		case pending == "g" && k("_"):
+			// the last char that is not blank, of the line of the count
+			n, _ := self.take_count()
+			return self.do_visual(func() error {
+				if n > 1 {
+					vs.y += n - 1
+					if err := self.update_visual(); err != nil {
+						return err
+					}
+				}
+				return self.cursor_to_char(true, false)
+			})
 		case pending == "y" && k("y"):
 			self.take_count()
 			return self.copy_line()
@@ -411,6 +524,10 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 			}
 			return nil
 		})
+	}
+	vertical := func(f func() error) error {
+		vs.motion = motion_vertical
+		return repeat(f)
 	}
 	page, half := max(1, int(self.view.height)-1), max(1, int(self.view.height)/2)
 	switch {
@@ -462,13 +579,13 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 		self.take_count()
 		return self.copy_line()
 	case k("h", "left", "backspace"):
-		return repeat(func() error { vs.x--; return nil })
-	case k("l", "right"):
-		return repeat(func() error { vs.x++; return nil })
+		return repeat(func() error { return self.cursor_to_next_char(false) })
+	case k("l", "right", "space"):
+		return repeat(func() error { return self.cursor_to_next_char(true) })
 	case k("j", "down", "ctrl+n", "enter"):
-		return repeat(func() error { vs.y++; return nil })
+		return vertical(func() error { vs.y++; return nil })
 	case k("k", "up", "ctrl+p"):
-		return repeat(func() error { vs.y--; return nil })
+		return vertical(func() error { vs.y--; return nil })
 	case k("0", "home"):
 		return self.do_visual(func() error {
 			if y := vs.y; y < len(self.frame.Info) {
@@ -479,7 +596,19 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 	case k("^"):
 		return self.do_visual(func() error { return self.cursor_to_char(false, false) })
 	case k("$", "end"):
-		return self.do_visual(func() error { return self.cursor_to_char(true, false) })
+		// the end of the line, of the count of lines, as in vim
+		n, _ := self.take_count()
+		vs.y += max(1, n) - 1
+		if err := self.update_visual(); err != nil {
+			return err
+		}
+		if ct, ok := self.cursor_text(); ok && len(ct.lt.chars) > 0 {
+			if err := self.move_cursor_to(self.char_pos(&ct, len(ct.lt.chars)-1)); err != nil {
+				return err
+			}
+		}
+		vs.motion = motion_to_end
+		return self.update_visual()
 	case k("w"):
 		return repeat(func() error { return self.word_motion(true, false, false) })
 	case k("shift+w", "W"):
@@ -513,17 +642,17 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 		self.take_count()
 		return self.do_visual(func() error { vs.y = len(self.frame.Info) - 1; return self.cursor_to_char(false, true) })
 	case k("ctrl+e"):
-		return repeat(func() error { return self.scroll_keeping_cursor(1) })
+		return vertical(func() error { return self.scroll_keeping_cursor(1) })
 	case k("ctrl+y"):
-		return repeat(func() error { return self.scroll_keeping_cursor(-1) })
+		return vertical(func() error { return self.scroll_keeping_cursor(-1) })
 	case k("ctrl+d"):
-		return repeat(func() error { return self.scroll_with_cursor(half) })
+		return vertical(func() error { return self.scroll_with_cursor(half) })
 	case k("ctrl+u"):
-		return repeat(func() error { return self.scroll_with_cursor(-half) })
+		return vertical(func() error { return self.scroll_with_cursor(-half) })
 	case k("ctrl+f", "page_down"):
-		return repeat(func() error { return self.scroll_with_cursor(page) })
+		return vertical(func() error { return self.scroll_with_cursor(page) })
 	case k("ctrl+b", "page_up"):
-		return repeat(func() error { return self.scroll_with_cursor(-page) })
+		return vertical(func() error { return self.scroll_with_cursor(-page) })
 	}
 	ev.Handled = false
 	return nil

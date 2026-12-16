@@ -445,6 +445,52 @@ func TestDumpOnExit(t *testing.T) {
 	}
 }
 
+func TestCursorColumn(t *testing.T) {
+	a := selection_app(t, "long line here\nab\n\nanother long\nx y  \n", 20, 5)
+	term := a.term.(*sim_terminal)
+	cursor := func(x, y int) {
+		t.Helper()
+		if term.cursor == nil || *term.cursor != [2]int{x, y} {
+			t.Fatalf("the cursor is at %v not %v", term.cursor, [2]int{x, y})
+		}
+	}
+	// after $ the cursor goes to the end of the lines it moves to
+	press(t, a, "c", "$")
+	cursor(13, 0)
+	press(t, a, "j")
+	cursor(1, 1)
+	press(t, a, "j")
+	cursor(0, 2)
+	press(t, a, "j")
+	cursor(11, 3)
+	// the cursor stays on the text of short lines, and goes back to its
+	// column in longer ones, as in vim
+	press(t, a, "g", "g", "w")
+	cursor(5, 0)
+	press(t, a, "j")
+	cursor(1, 1)
+	// l stops at the end of the line, and h at its start
+	press(t, a, "l")
+	cursor(1, 1)
+	press(t, a, "h", "h", "h")
+	cursor(0, 1)
+	press(t, a, "k")
+	cursor(0, 0)
+	press(t, a, "w", "2", "j")
+	cursor(0, 2)
+	press(t, a, "j")
+	cursor(5, 3)
+	// g_ is the last char that is not blank, $ the last char
+	press(t, a, "j", "g", "_")
+	cursor(2, 4)
+	press(t, a, "0", "$")
+	if x := term.cursor[0]; x < 2 {
+		t.Fatalf("$ moved to %d", x)
+	}
+	press(t, a, "4", "k", "2", "$")
+	cursor(1, 1)
+}
+
 func TestCursorMode(t *testing.T) {
 	a := selection_app(t, "  alpha beta,gamma one\nsecond\n\n  third line\nfour\nfive\nsix\n", 12, 4)
 	term := a.term.(*sim_terminal)

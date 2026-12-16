@@ -21,6 +21,7 @@ var cursor_mode_keys = [][2]string{
 	{"h j k l, arrows", "Move the cursor"},
 	{"w b e, W B E", "Move to the next word, previous word, end of the word, or of WORDs, separated by blanks"},
 	{"0 ^ $", "Move to the start of the line, its first char that is not blank, its end"},
+	{"g_", "Move to the last char of the line that is not blank"},
 	{"gg G", "Move to the first line, or the last, or the line of the count typed before"},
 	{"H M L", "Move to the top, middle or bottom row of the window"},
 	{"ctrl+e ctrl+y", "Scroll a line, keeping the cursor on its text"},

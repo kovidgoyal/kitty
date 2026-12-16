@@ -97,6 +97,7 @@ Keys                                        Action
 :kbd:`w` :kbd:`b` :kbd:`e`                  Move to the next word, the previous word, or the end of a word
 :kbd:`W` :kbd:`B` :kbd:`E`                  The same, for WORDs, which are separated by blanks
 :kbd:`0` :kbd:`^` :kbd:`$`                  Move to the start of the line, its first char that is not blank, or its end
+:kbd:`g_`                                   Move to the last char of the line that is not blank
 :kbd:`gg` :kbd:`G`                          Move to the first or last line, or the line of the number typed before
 :kbd:`H` :kbd:`M` :kbd:`L`                  Move to the top, middle or bottom of the window
 :kbd:`ctrl+e` :kbd:`ctrl+y`                 Scroll by a line, the cursor staying on its text
@@ -110,7 +111,10 @@ Keys                                        Action
 :kbd:`q`                                    Leave cursor mode
 =========================================  =========================================
 
-A number typed before a key that moves the cursor repeats the move. Other
+The cursor stays on the text of lines, moving up and down it keeps its
+column, or goes to the end of shorter lines, or of all lines after
+:kbd:`$`, as in :program:`vim`. A number typed before a key that moves the
+cursor repeats the move. Other
 keys are those of the pager, a search, for example, moves the cursor to the
 match it goes to. Start the pager in cursor mode with :option:`--start-in
 <kitty +kitten pager --start-in>`.
