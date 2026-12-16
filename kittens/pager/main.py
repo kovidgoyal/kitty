@@ -249,6 +249,25 @@ map(
     long_text='Type a command as in vim, such as :code:`:quit`, see :ref:`pager_commands`.',
 )
 map(
+    'Run a shell command',
+    'shell_command --allow-fallback=shifted,ascii ! shell_command',
+    long_text="""
+Type a command and press :kbd:`Enter` to run it with the shell, in the
+terminal, as :kbd:`!` does in :program:`less`, a :code:`%` in it is the path of
+the file shown. Press :kbd:`Enter` without typing a command to run a shell.
+""",
+)
+map(
+    'Pipe the text to a shell command',
+    'pipe --allow-fallback=shifted,ascii | pipe',
+    long_text="""
+Press the letter of a mark, then type a command, to give the lines from the
+mark to the rows shown, including all of them, to the command, as :kbd:`|` does
+in :program:`less`. :kbd:`^` and :kbd:`$` are the start and end of the text,
+and :kbd:`.` gives only the rows shown.
+""",
+)
+map(
     'Save to a file',
     'save --allow-fallback=shifted,ascii s save',
     long_text="""

@@ -121,6 +121,10 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 				err = self.save(string(p.text))
 			case '&':
 				err = self.start_filter(string(p.text))
+			case '!':
+				err = self.run_shell_command(string(p.text), nil)
+			case '|':
+				err = self.pipe_to_command(self.pipe_mark, string(p.text))
 			default:
 				err = self.search_typed(string(p.text), p.kind == '/', p.keep)
 			}
@@ -129,6 +133,11 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 			}
 		} else if p.kind == '&' {
 			if err := self.stop_filter(); err != nil {
+				return err
+			}
+		} else if p.kind == '!' {
+			// a shell, as in less
+			if err := self.run_shell_command("", nil); err != nil {
 				return err
 			}
 		} else if p.is_search() {
@@ -190,6 +199,8 @@ func (self *app) prompt_text() string {
 	switch {
 	case p.kind == 's':
 		ans = "Save to: "
+	case p.kind == '|':
+		ans = "|" + self.pipe_mark + " "
 	case self.regex && (p.is_search() || p.kind == '&'):
 		ans = "[regex] " + ans
 	}

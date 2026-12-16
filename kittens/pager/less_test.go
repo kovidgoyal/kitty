@@ -4,6 +4,7 @@ package pager
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1041,5 +1042,64 @@ func TestFiles(t *testing.T) {
 	wait_until(t, a, "the match is found", func() bool { return a.jump == nil && a.input_done.Load() })
 	if a.name != p1 {
 		t.Fatalf("%q is shown", a.name)
+	}
+}
+
+// A terminal for the commands that are run, which presses Enter, forever,
+// as what the commands do not read of it is read by the pager, and has what
+// they wrote
+type command_terminal struct{ strings.Builder }
+
+func (self *command_terminal) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = '\n'
+	}
+	return len(p), nil
+}
+
+func (self *command_terminal) Close() error { return nil }
+
+func TestShellCommands(t *testing.T) {
+	a := numbered_app(t, 50, 20, 5)
+	a.input_path = "some file"
+	term := &command_terminal{}
+	a.run_suspended = func(run func() error) error { return run() }
+	a.terminal_for_commands = func() (io.ReadWriteCloser, error) {
+		term.Reset()
+		return term, nil
+	}
+	run := func(keys []string, command string) {
+		t.Helper()
+		press(t, a, keys...)
+		if err := a.on_text(command, false, false); err != nil {
+			t.Fatal(err)
+		}
+		press(t, a, "enter")
+	}
+	t.Setenv("SHELL", "/bin/sh")
+	if got := a.expand_command("echo % 100%%"); got != "echo 'some file' 100%" {
+		t.Fatalf("expanded to %q", got)
+	}
+	run([]string{"!"}, "echo hello")
+	if !strings.HasPrefix(term.String(), "hello\n") || !strings.Contains(term.String(), "Press Enter") {
+		t.Fatalf("the output is %q", term.String())
+	}
+	// the rows shown, from a mark to them, or from the start
+	press(t, a, "1", "0", "j")
+	run([]string{"|", "."}, "cat")
+	if !strings.HasPrefix(term.String(), "line 10\nline 11\nline 12\nline 13\nline 14\n\r\n") {
+		t.Fatalf("the output is %q", term.String())
+	}
+	press(t, a, "m", "a", "2", "0", "j")
+	run([]string{"|", "a"}, "wc -l")
+	if got := strings.TrimSpace(strings.Split(term.String(), "\n")[0]); got != "25" {
+		t.Fatalf("%q lines were piped", got)
+	}
+	run([]string{"|", "^"}, "head -n 1")
+	if !strings.HasPrefix(term.String(), "line 0\n") {
+		t.Fatalf("the output is %q", term.String())
+	}
+	if a.prompt != nil || a.message != "" {
+		t.Fatalf("the message is %q", a.message)
 	}
 }

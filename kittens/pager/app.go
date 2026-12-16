@@ -4,6 +4,7 @@ package pager
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strconv"
@@ -119,6 +120,11 @@ type app struct {
 	file_opts file_options
 	// Whether the search goes on to the next file, see files.go
 	search_spans bool
+	// The mark that | pipes the text from, and what suspends the pager to
+	// run commands, in tests, see shell.go
+	pipe_mark             string
+	run_suspended         func(func() error) error
+	terminal_for_commands func() (io.ReadWriteCloser, error)
 	// The number typed before a key, such as the 5 of 5j, 0 for none, see take_count()
 	count int
 	// What the next key that is pressed is read by, for keys such as m
@@ -545,6 +551,13 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		return self.start_prompt('s')
 	case "filter":
 		return self.start_prompt('&')
+	case "shell_command":
+		return self.start_prompt('!')
+	case "pipe":
+		return self.read_key("pipe from mark: ", func(mark string) error {
+			self.pipe_mark = mark
+			return self.start_prompt('|')
+		})
 	case "help":
 		return self.show_help()
 	case "follow":
