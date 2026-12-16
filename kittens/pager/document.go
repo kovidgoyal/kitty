@@ -4,6 +4,8 @@ package pager
 
 import (
 	"fmt"
+
+	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
 
 var _ = fmt.Print
@@ -29,6 +31,9 @@ func (self *app) show_document(d *document) error {
 	self.images.reset(self.term)
 	self.virtual_sent = 0
 	self.document = d
+	if d.name != old.name {
+		self.term.write(loop.EscapeCodeToSetWindowTitle(d.name))
+	}
 	d.view.SetCellSize(self.cell_width, self.cell_height)
 	if err := d.view.SetWrap(old.view.Wrap()); err != nil {
 		return err

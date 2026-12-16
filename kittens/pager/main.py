@@ -343,6 +343,13 @@ The role the pager is used for. The default is a standard less like pager. With
 images in the scrollback.
 
 
+--title
+The name of the input, shown in the status line, and as the title of the
+window, instead of the name of its file, or :code:`STDIN`. As the
+:opt:`scrollback_pager` of kitty, it is the title of the window of the
+scrollback, followed by :code:`(history)`, for instance.
+
+
 --follow
 type=bool-set
 Keep showing the end of the text as it grows, if the end is shown. A file is

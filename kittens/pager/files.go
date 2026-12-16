@@ -49,6 +49,12 @@ type file_options struct {
 
 // Show the file, counting from zero, reading it, if it was not shown before
 func (self *app) show_file(i int) error {
+	return self.show_file_named(i, "")
+}
+
+// Show the file, as show_file() does, with the name, if it is read, the path
+// of the file for an empty name
+func (self *app) show_file_named(i int, name string) error {
 	fl := &self.files
 	if i < 0 || i >= len(fl.paths) {
 		return nil
@@ -77,7 +83,7 @@ func (self *app) show_file(i int) error {
 	src := NewSource()
 	// only kitty gives the pager images, of the scrollback, which is STDIN
 	src.SetTerminalImages(false)
-	d := self.new_document(src, path)
+	d := self.new_document(src, utils.IfElse(name == "", path, name))
 	d.input_path = path
 	fl.docs[i], fl.current = d, i
 	if err = self.show_document(d); err != nil {
@@ -119,9 +125,11 @@ func (self *app) edit_file(path string) error {
 		if len(fl.paths) == 0 {
 			self.set_files([]string{self.input_path})
 		}
-		// the file is read again, from its start
+		// the file is read again, from its start, with the name it has,
+		// which is that of --title for the first one
+		name := fl.docs[fl.current].name
 		fl.docs[fl.current] = nil
-		return self.show_file(fl.current)
+		return self.show_file_named(fl.current, name)
 	}
 	if i := slices.Index(fl.paths, path); i > -1 {
 		return self.show_file(i)

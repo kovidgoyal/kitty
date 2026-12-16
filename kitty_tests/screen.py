@@ -1187,6 +1187,36 @@ class TestScreen(BaseTest):
             draw_output(30)
             self.ae(tuple(map(int, lco(which).split())), tuple(range(0, 30)))
 
+    def test_cmd_output_is_latest(self):
+        # Whether the output is that of the last command run, whose cmdline
+        # kitty knows, see Window.cmd_output_title()
+        s = self.create_screen(cols=10, lines=10, scrollback=20)
+
+        def command(name, lines):
+            parse_bytes(s, f'\x1b]133;A\x07$ {name}\r\n\x1b]133;C\x07'.encode())
+            for i in range(lines):
+                s.draw(f'{name}{i}'), s.carriage_return(), s.index()
+
+        def check(*expected):
+            # last run, first on screen, last visited, last non-empty
+            self.ae(tuple(s.cmd_output_is_latest(which) for which in (0, 1, 2, 3)), expected)
+
+        command('a', 2)
+        command('b', 2)
+        parse_bytes(s, b'\x1b]133;A\x07$ ')
+        check(True, False, False, True)
+        # a command with no output, the output shown is that of b, not of c
+        command('c', 0)
+        parse_bytes(s, b'\x1b]133;A\x07$ ')
+        check(False, False, False, False)
+        # a command that is running
+        command('d', 1)
+        check(True, False, False, True)
+        with self.assertRaises(KeyError):
+            s.cmd_output_is_latest(9)
+        parse_bytes(s, b'\x1b[?1049h')
+        check(False, False, False, False)
+
     def test_command_and_alternate_screen_state(self):
         # Used by custom shaders
         s = self.create_screen()

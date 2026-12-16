@@ -888,6 +888,17 @@ func (self *app) on_wheel(ev *loop.MouseEvent) error {
 	return self.draw()
 }
 
+// The name of the document, for the status line of the width, truncated to
+// half of it, so that a long name, such as the title of a window, leaves room
+// for the position and the rest of the status
+func status_name(name string, columns int) string {
+	limit := max(columns/2, 2)
+	if wcswidth.Stringwidth(name) <= limit {
+		return name
+	}
+	return wcswidth.TruncateToVisualLength(name, limit-1) + "…"
+}
+
 // The text of the status line, padded to the width of the window
 func (self *app) status_line(pos string) string {
 	switch {
@@ -896,7 +907,7 @@ func (self *app) status_line(pos string) string {
 	case self.key_reader != nil:
 		return self.padded_status(self.key_reader.prompt)
 	}
-	status := self.name + "  " + pos
+	status := status_name(self.name, int(self.columns)) + "  " + pos
 	if fs := self.file_status(); fs != "" {
 		status += "  " + fs
 	}

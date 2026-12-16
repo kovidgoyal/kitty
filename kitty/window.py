@@ -2650,7 +2650,7 @@ class Window:
     )
     def mouse_show_command_output(self) -> None:
         if click_mouse_cmd_output(self.os_window_id, self.tab_id, self.id, False):
-            self.show_cmd_output(CommandOutput.last_visited, 'Clicked command output')
+            self.show_cmd_output(CommandOutput.last_visited)
 
     # }}}
 
@@ -3163,7 +3163,16 @@ class Window:
     def search_scrollback(self) -> None:
         self.show_scrollback_in_pager(search_for=self.text_for_selection())
 
-    def show_cmd_output(self, which: CommandOutput, title: str = 'Command output', as_ansi: bool = True, add_wrap_markers: bool = True) -> None:
+    def cmd_output_title(self, which: CommandOutput) -> str:
+        # The command of the output followed by (output), if it is known,
+        # which it is for the output of the last command run only, as the
+        # shell integration tells, see cmd_output_marking()
+        cmdline = ''
+        if self.last_cmd_cmdline and self.screen.cmd_output_is_latest(which):
+            cmdline = sanitize_title(self.last_cmd_cmdline.replace('\\\n', ' ')).strip()
+        return _('{} (output)').format(cmdline or self.title)
+
+    def show_cmd_output(self, which: CommandOutput, as_ansi: bool = True, add_wrap_markers: bool = True) -> None:
         boss = get_boss()
         pager = boss.scrollback_pager()
         with_images = as_ansi and not self.screen.is_using_alternate_linebuf() and 'images' in pager.features
@@ -3171,6 +3180,7 @@ class Window:
         text = self.cmd_output(which, as_ansi=as_ansi, add_wrap_markers=add_wrap_markers, add_placements=with_images)
         if not with_wrap_markers:
             text = text.replace('\r\n', '\n').replace('\r', '\n')
+        title = self.cmd_output_title(which)
         boss.display_scrollback(self, text, title=title, report_cursor=False, with_images=with_images, with_wrap_markers=with_wrap_markers, pager=pager)
 
     @ac(
@@ -3182,7 +3192,7 @@ class Window:
         """,
     )
     def show_first_command_output_on_screen(self) -> None:
-        self.show_cmd_output(CommandOutput.first_on_screen, 'First command output on screen')
+        self.show_cmd_output(CommandOutput.first_on_screen)
 
     @ac(
         'sc',
@@ -3193,7 +3203,7 @@ class Window:
         """,
     )
     def show_last_command_output(self) -> None:
-        self.show_cmd_output(CommandOutput.last_run, 'Last command output')
+        self.show_cmd_output(CommandOutput.last_run)
 
     @ac(
         'sc',
@@ -3205,7 +3215,7 @@ class Window:
         """,
     )
     def show_last_visited_command_output(self) -> None:
-        self.show_cmd_output(CommandOutput.last_visited, 'Last visited command output')
+        self.show_cmd_output(CommandOutput.last_visited)
 
     @ac(
         'sc',
@@ -3216,7 +3226,7 @@ class Window:
         """,
     )
     def show_last_non_empty_command_output(self) -> None:
-        self.show_cmd_output(CommandOutput.last_non_empty, 'Last non-empty command output')
+        self.show_cmd_output(CommandOutput.last_non_empty)
 
     @ac(
         'cp',

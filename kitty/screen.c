@@ -9465,30 +9465,25 @@ erase_last_command(Screen *self, PyObject *args UNUSED) {
     Py_RETURN_TRUE;
 }
 
-static PyObject *
-cmd_output(Screen *self, PyObject *args) {
-    unsigned int which = 0;
-    RAII_PyObject(which_args, PyTuple_GetSlice(args, 0, 1));
-    RAII_PyObject(as_text_args, PyTuple_GetSlice(args, 1, PyTuple_GET_SIZE(args)));
-    if (!which_args || !as_text_args) return NULL;
-    if (!PyArg_ParseTuple(which_args, "I", &which)) return NULL;
-    if (self->linebuf != self->main_linebuf) Py_RETURN_NONE;
-    OutputOffset oo = {.screen = self};
+// Find the output of the command of the type, which is CommandOutput in
+// Python, 1 if it is found, 0 if not, -1 with a Python exception for an invalid type
+static int
+find_output_of_type(Screen *self, unsigned int which, OutputOffset *oo) {
     bool found = false;
 
     switch (which) {
         case 0: // last run cmd
             // When scrolled, the starting point of the search for the last command output
             // is actually out of the screen, so add the number of scrolled lines
-            found = find_cmd_output(self, &oo, self->cursor->y + self->scrolled_by, self->scrolled_by, -1, false);
+            found = find_cmd_output(self, oo, self->cursor->y + self->scrolled_by, self->scrolled_by, -1, false);
             break;
         case 1: // first on screen
-            found = find_cmd_output(self, &oo, 0, self->scrolled_by, 1, true);
+            found = find_cmd_output(self, oo, 0, self->scrolled_by, 1, true);
             break;
         case 2: { // last visited cmd
             index_type y;
             unsigned int scrolled_by;
-            if (last_visited_prompt_viewport(self, &y, &scrolled_by)) found = find_cmd_output(self, &oo, y, scrolled_by, 0, false);
+            if (last_visited_prompt_viewport(self, &y, &scrolled_by)) found = find_cmd_output(self, oo, y, scrolled_by, 0, false);
         } break;
         case 3: { // last non-empty output
             int y = self->cursor->y;
@@ -9509,17 +9504,32 @@ cmd_output(Screen *self, PyObject *args) {
                     }
                     if (found_content) {
                         found = true;
-                        oo.reached_upper_limit = reached_upper_limit;
-                        oo.start = start;
-                        oo.num_lines = num_lines;
+                        oo->reached_upper_limit = reached_upper_limit;
+                        oo->start = start;
+                        oo->num_lines = num_lines;
                         break;
                     }
                 }
                 y--;
             }
         } break;
-        default: PyErr_Format(PyExc_KeyError, "%u is not a valid type of command", which); return NULL;
+        default: PyErr_Format(PyExc_KeyError, "%u is not a valid type of command", which); return -1;
     }
+    return found ? 1 : 0;
+}
+
+static PyObject *
+cmd_output(Screen *self, PyObject *args) {
+    unsigned int which = 0;
+    RAII_PyObject(which_args, PyTuple_GetSlice(args, 0, 1));
+    RAII_PyObject(as_text_args, PyTuple_GetSlice(args, 1, PyTuple_GET_SIZE(args)));
+    if (!which_args || !as_text_args) return NULL;
+    if (!PyArg_ParseTuple(which_args, "I", &which)) return NULL;
+    if (self->linebuf != self->main_linebuf) Py_RETURN_NONE;
+    OutputOffset oo = {.screen = self};
+    int found_ret = find_output_of_type(self, which, &oo);
+    if (found_ret < 0) return NULL;
+    const bool found = found_ret == 1;
     // The caller then puts the scrollback pager history before the output
     const bool after_pagerhist = oo.reached_upper_limit && self->linebuf == self->main_linebuf && OPT(scrollback_pager_history_size) > 0;
     if (found || after_pagerhist) {
@@ -9543,6 +9553,37 @@ cmd_output(Screen *self, PyObject *args) {
     }
     if (after_pagerhist) Py_RETURN_TRUE;
     Py_RETURN_FALSE;
+}
+
+// Whether the output of the command of the type is that of the command run
+// last, which is that of the cmdline of the last OSC 133;C, see
+// Window.last_cmd_cmdline. It is followed by no output of another command,
+// and by the prompt it was run from, if it finished, only. A command with no
+// output has the start of its output on the line of the next prompt, whose
+// mark replaces it, so there is a prompt more after the output before it.
+static PyObject *
+cmd_output_is_latest(Screen *self, PyObject *args) {
+    unsigned int which = 0;
+    if (!PyArg_ParseTuple(args, "I", &which)) return NULL;
+    if (self->linebuf != self->main_linebuf) Py_RETURN_FALSE;
+    OutputOffset oo = {.screen = self};
+    int found = find_output_of_type(self, which, &oo);
+    if (found < 0) return NULL;
+    if (!found) Py_RETURN_FALSE;
+    unsigned num_prompts = 0;
+    for (int y = oo.start + 1; y < (int)self->lines; y++) {
+        Line *line = checked_range_line(self, y);
+        if (!line) continue;
+        switch (line->attrs.prompt_kind) {
+            case OUTPUT_START: Py_RETURN_FALSE;
+            case PROMPT_START:
+                // the lines of a prompt that was wrapped do not start a prompt
+                if (!range_line_is_continued(self, y) && ++num_prompts > 1) Py_RETURN_FALSE;
+                break;
+            default: break;
+        }
+    }
+    Py_RETURN_TRUE;
 }
 
 bool
@@ -11878,9 +11919,9 @@ static PyMethodDef methods[] = {
             MND(cursor_forward, METH_VARARGS){"index", (PyCFunction)xxx_index, METH_VARARGS, ""},
     {"has_selection", (PyCFunction)has_selection, METH_VARARGS, ""},
     MND(as_text, METH_VARARGS) MND(as_text_non_visual, METH_VARARGS) MND(as_text_for_history_buf, METH_VARARGS) MND(as_text_alternate, METH_VARARGS)
-        MND(cmd_output, METH_VARARGS) MND(tab, METH_NOARGS) MND(backspace, METH_NOARGS) MND(linefeed, METH_NOARGS) MND(carriage_return, METH_NOARGS)
-            MND(set_tab_stop, METH_NOARGS) MND(clear_tab_stop, METH_VARARGS) MND(reset_tab_stops, METH_NOARGS) MND(start_selection, METH_VARARGS)
-                MND(update_selection, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
+        MND(cmd_output, METH_VARARGS) MND(cmd_output_is_latest, METH_VARARGS) MND(tab, METH_NOARGS) MND(backspace, METH_NOARGS) MND(linefeed, METH_NOARGS)
+            MND(carriage_return, METH_NOARGS) MND(set_tab_stop, METH_NOARGS) MND(clear_tab_stop, METH_VARARGS) MND(reset_tab_stops, METH_NOARGS)
+                MND(start_selection, METH_VARARGS) MND(update_selection, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
     MND(reverse_index,
         METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS) MND(ignore_bells_for, METH_VARARGS)
         MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_NOARGS) MND(current_key_encoding_flags, METH_NOARGS)

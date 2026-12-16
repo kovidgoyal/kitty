@@ -107,9 +107,12 @@ def scrollback_pager_cmdline(
     cursor_column: int,
     provided: frozenset[str],
     kitten_args: Sequence[str] = (),
+    title: str = '',
 ) -> list[str]:
     # provided: the features kitty provides for the text given to the pager
     # kitten_args: arguments added for the pager kitten, as they are
+    # title: the title of the window of the pager, which the pager kitten
+    # shows in its status line, and sets the title of the window to
     def prepare_arg(x: str) -> str:
         x = x.replace('INPUT_LINE_NUMBER', str(input_line_number))
         x = x.replace('CURSOR_LINE', str(cursor_line))
@@ -125,6 +128,8 @@ def scrollback_pager_cmdline(
             auto.append('--role=scrollback')
         if 'wrap-markers' in provided:
             auto.append('--wrap-markers')
+        if title:
+            auto.append(f'--title={title}')
         auto += [f'--line={input_line_number}', f'--cursor-line={cursor_line}', f'--cursor-column={cursor_column}']
         given = options_given(cmd[k:])
         cmd[k:k] = [x for x in auto if x.partition('=')[0] not in given] + list(kitten_args)

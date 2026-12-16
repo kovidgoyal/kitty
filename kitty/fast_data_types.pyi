@@ -1434,6 +1434,11 @@ class Screen:
         # The args after which are those of as_text()
         pass
 
+    def cmd_output_is_latest(self, which: int) -> bool:
+        # Whether the output of the type is that of the last command run, with
+        # no output of another command after it
+        pass
+
     def scroll_until_cursor_prompt(self, add_to_scrollback: bool = True) -> None:
         pass
 

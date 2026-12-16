@@ -2898,18 +2898,27 @@ class Boss:
         # with_images: data places the images of window, see Window.as_text(), which are copied to the window of the pager
         # with_wrap_markers: data has the wrap markers of the rows of window, see Window.as_text()
         # kitten_args: arguments for the pager, if it is the pager kitten
+        # title: the title of the window of the pager, that of window followed by (history), if empty
         if pager is None:
             pager = self.scrollback_pager()
         provided = frozenset(name for name, present in (('images', with_images), ('wrap-markers', with_wrap_markers)) if present)
         cursor_line, cursor_column = (window.screen.cursor.y + 1, window.screen.cursor.x + 1) if report_cursor else (0, 0)
-        cmd = scrollback_pager_cmdline(pager, input_line_number, cursor_line, cursor_column, provided, kitten_args)
+        title = title or _('{} (history)').format(window.title)
+        cmd = scrollback_pager_cmdline(pager, input_line_number, cursor_line, cursor_column, provided, kitten_args, title)
         tab = self.active_tab
         if tab is not None:
             bdata = data.encode('utf-8') if isinstance(data, str) else data
+            # The pager kitten sets the title of its window, to that of the
+            # file it shows, so the title is not an override for it
+            override_title = None if pager.kitten_args_at else title
             w = tab.new_special_window(
-                SpecialWindow(cmd, bdata, title or _('History'), overlay_for=window.id, cwd=window.cwd_of_child, env=env_for_pager(provided)),
+                SpecialWindow(cmd, bdata, override_title, overlay_for=window.id, cwd=window.cwd_of_child, env=env_for_pager(provided)),
                 copy_colors_from=self.active_window,
             )
+            if w is not None and override_title is None:
+                # the title until the pager sets it, and if it resets it
+                w.default_title = w.child_title = title
+                w.title_updated()
             if w is not None and with_images:
                 # The images are copied now, so that they are those the text
                 # places, and given to the pager when it is ready, as it then

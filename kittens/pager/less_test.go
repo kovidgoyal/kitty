@@ -1397,6 +1397,63 @@ func TestFiles(t *testing.T) {
 	}
 }
 
+func TestFileTitles(t *testing.T) {
+	dir := t.TempDir()
+	p0, p1 := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	for _, p := range []string{p0, p1} {
+		if err := os.WriteFile(p, []byte(p+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the first file is named by --title
+	a := selection_app(t, p0+"\n", 40, 2)
+	a.input_path, a.name = p0, "a title"
+	a.set_files([]string{p0, p1})
+	term := a.term.(*sim_terminal)
+	command := func(text, name string) {
+		t.Helper()
+		press(t, a, ":")
+		if err := a.on_text(text, false, false); err != nil {
+			t.Fatal(err)
+		}
+		press(t, a, "enter")
+		wait_until(t, a, "the file is read", func() bool { return a.input_done.Load() })
+		if a.name != name || term.title != name || !strings.HasPrefix(a.status_line(""), status_name(name, 40)+"  ") {
+			t.Fatalf("the name is %q, the title %q, the status line %q, not %q", a.name, term.title, a.status_line(""), name)
+		}
+	}
+	command("n", p1)
+	command("N", "a title")
+	// the file read again keeps its name
+	command("e", "a title")
+	command("n", p1)
+	command("e", p1)
+}
+
+func TestStatusName(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		columns int
+		want    string
+	}{
+		{"short", 20, "short"},
+		{"0123456789", 20, "0123456789"},
+		{"0123456789a", 20, "012345678…"},
+		{"日本語の題名", 8, "日…"},
+		{"abc", 0, "a…"},
+	} {
+		if got := status_name(tc.name, tc.columns); got != tc.want {
+			t.Fatalf("status_name(%q, %d) = %q, not %q", tc.name, tc.columns, got, tc.want)
+		}
+	}
+	// the position stays visible with a long name
+	a := selection_app(t, "x\n", 20, 2)
+	a.name = strings.Repeat("long title ", 10)
+	if s := a.status_line("1/1"); !strings.Contains(s, "  1/1") {
+		t.Fatalf("the status line %q does not show the position", s)
+	}
+}
+
 // A terminal for the commands that are run, which presses Enter, forever,
 // as what the commands do not read of it is read by the pager, and has what
 // they wrote

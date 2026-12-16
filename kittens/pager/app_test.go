@@ -173,6 +173,8 @@ type sim_terminal struct {
 	read_commands string
 	// the cell of the cursor, if it is shown
 	cursor *[2]int
+	// the title of the window, as last set
+	title string
 }
 
 // An image placed on a sim_terminal, at a cell, with the keys of the command
@@ -215,6 +217,10 @@ func (self *sim_terminal) place(x, y int, g map[string]string) {
 func (self *sim_terminal) write(text string) {
 	for _, code := range strings.SplitAfter(text, "\x1b\\") {
 		if code == "" {
+			continue
+		}
+		if title, found := strings.CutPrefix(code, "\x1b]2;"); found {
+			self.title = strings.TrimSuffix(title, "\x1b\\")
 			continue
 		}
 		g, ok := parse_graphics_command(code)

@@ -1228,9 +1228,9 @@ class TestGraphics(BaseTest):
         }.items():
             self.ae(features(cmd), expected, cmd)
 
-        def cmdline(cmd: str, provided: tuple[str, ...] = (), kitten_args: tuple[str, ...] = ()) -> str:
+        def cmdline(cmd: str, provided: tuple[str, ...] = (), kitten_args: tuple[str, ...] = (), title: str = '') -> str:
             p = parse_scrollback_pager(cmd.split())
-            return ' '.join(scrollback_pager_cmdline(p, 10, 2, 3, frozenset(provided), kitten_args))
+            return ' '.join(scrollback_pager_cmdline(p, 10, 2, 3, frozenset(provided), kitten_args, title))
 
         self.ae(cmdline('mypager KITTY_PAGER_FEATURES=images +INPUT_LINE_NUMBER -c CURSOR_LINE:CURSOR_COLUMN'), 'mypager +10 -c 2:3')
         self.ae(cmdline('/usr/bin/less -R'), '/usr/bin/less -R -+F')
@@ -1244,6 +1244,13 @@ class TestGraphics(BaseTest):
             'kitty +kitten pager --cursor-line=2 --cursor-column=3 --role pager --line=10 -- --cursor-line=1',
         )
         self.ae(cmdline('kitten pager KITTY_PAGER_FEATURES=wrap-markers'), 'kitten pager --line=10 --cursor-line=2 --cursor-column=3')
+        # the title is given to the pager kitten only, unless its command line has one
+        self.ae(
+            cmdline('kitten pager KITTY_PAGER_FEATURES=', title='-x (history)'),
+            'kitten pager --title=-x (history) --line=10 --cursor-line=2 --cursor-column=3',
+        )
+        self.ae(cmdline('kitten pager KITTY_PAGER_FEATURES= --title=mine', title='t'), 'kitten pager --line=10 --cursor-line=2 --cursor-column=3 --title=mine')
+        self.ae(cmdline('less', title='t'), 'less -+F')
 
     def test_images_for_scrollback_pager_are_those_of_the_text(self):
         # The images are copied when the text is written, so that what the

@@ -52,6 +52,12 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		}
 		name = args[0]
 	}
+	switch {
+	case opts.Title != "":
+		name = opts.Title
+	case opts.Role == "scrollback" && len(args) == 0:
+		name = "scrollback"
+	}
 	src := NewSource()
 	// only kitty gives the pager images, see images.go
 	src.SetTerminalImages(opts.Role == "scrollback")
