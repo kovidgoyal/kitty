@@ -491,6 +491,47 @@ func TestCursorColumn(t *testing.T) {
 	cursor(1, 1)
 }
 
+func TestFindInLine(t *testing.T) {
+	a := selection_app(t, "a,b,c,d x\nnext\n", 20, 3)
+	term := a.term.(*sim_terminal)
+	cursor := func(x int) {
+		t.Helper()
+		if term.cursor == nil || *term.cursor != [2]int{x, 0} {
+			t.Fatalf("the cursor is at %v not %v", term.cursor, [2]int{x, 0})
+		}
+	}
+	press(t, a, "c", "f", ",")
+	cursor(1)
+	press(t, a, ";")
+	cursor(3)
+	// a count that is more than the chars found does not move
+	press(t, a, "2", ";")
+	cursor(3)
+	press(t, a, ",")
+	cursor(1)
+	// t and T move to the char before, and ; does not stay next to it
+	press(t, a, "t", ",")
+	cursor(2)
+	press(t, a, ";")
+	cursor(4)
+	press(t, a, "shift+t", ",")
+	cursor(4)
+	press(t, a, ",")
+	cursor(4)
+	press(t, a, "shift+f", "a")
+	cursor(0)
+	press(t, a, "2", "f", ",")
+	cursor(3)
+	// chars not in the line do not move, and the next line is not searched
+	press(t, a, "f", "n")
+	cursor(3)
+	press(t, a, "v", "f", "x")
+	cursor(8)
+	if s := a.selection_text(); s != ",c,d x" {
+		t.Fatalf("selected %q", s)
+	}
+}
+
 func TestCursorMode(t *testing.T) {
 	a := selection_app(t, "  alpha beta,gamma one\nsecond\n\n  third line\nfour\nfive\nsix\n", 12, 4)
 	term := a.term.(*sim_terminal)

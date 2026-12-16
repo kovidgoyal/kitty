@@ -98,6 +98,8 @@ Keys                                        Action
 :kbd:`W` :kbd:`B` :kbd:`E`                  The same, for WORDs, which are separated by blanks
 :kbd:`0` :kbd:`^` :kbd:`$`                  Move to the start of the line, its first char that is not blank, or its end
 :kbd:`g_`                                   Move to the last char of the line that is not blank
+:kbd:`f` :kbd:`F` :kbd:`t` :kbd:`T`         Move to the next char typed in the line, or the previous one, or next to it
+:kbd:`;` :kbd:`,`                           Repeat the last of those moves, or in the other direction
 :kbd:`gg` :kbd:`G`                          Move to the first or last line, or the line of the number typed before
 :kbd:`H` :kbd:`M` :kbd:`L`                  Move to the top, middle or bottom of the window
 :kbd:`ctrl+e` :kbd:`ctrl+y`                 Scroll by a line, the cursor staying on its text

@@ -7,6 +7,8 @@ import (
 	"math"
 	"sort"
 
+	"github.com/kovidgoyal/kitty/tools/utils"
+
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
 
@@ -50,6 +52,14 @@ type visual_state struct {
 	// column is that of TextPos.
 	want   int
 	motion cursor_motion
+	// The last find in the line, by f, F, t or T, which ; and , repeat
+	last_find line_find
+}
+
+// A find of a char in the line of the cursor, see find_in_line()
+type line_find struct {
+	text            string
+	forward, before bool
 }
 
 // The cell of the input the cell of the window is, see TextPos
@@ -277,6 +287,36 @@ func (self *app) cursor_to_next_char(forward bool) error {
 	}
 	if !forward && !ct.in || i >= 0 && i < len(ct.lt.chars) && i != ct.i {
 		return self.move_cursor_to(self.char_pos(&ct, i))
+	}
+	return nil
+}
+
+// Move the cursor to the nth char after it in its line that is the text, or
+// before it, if not forward, or to the char before that, coming from the
+// cursor, if before is set, as f, F, t and T do in vim. When repeating, as ;
+// and , do, a char next to the cursor is skipped, if before is set, so that
+// the cursor moves.
+func (self *app) find_in_line(f line_find, n int, repeating bool) error {
+	ct, ok := self.cursor_text()
+	if !ok {
+		return nil
+	}
+	step := utils.IfElse(f.forward, 1, -1)
+	// the char after the cursor, or before it, which is ct.i if the cursor
+	// is in blank cells after it
+	start := ct.i + 1
+	if !f.forward {
+		start = utils.IfElse(ct.in, ct.i-1, ct.i)
+	}
+	if f.before && repeating {
+		start += step
+	}
+	for j := start; j >= 0 && j < len(ct.lt.chars); j += step {
+		if string(ct.lt.char_text(j)) == f.text {
+			if n--; n < 1 {
+				return self.move_cursor_to(self.char_pos(&ct, utils.IfElse(f.before, j-step, j)))
+			}
+		}
 	}
 	return nil
 }
@@ -624,6 +664,22 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 	case k("g"):
 		vs.pending = "g"
 		return nil
+	case k("f", "shift+f", "F", "t", "shift+t", "T"):
+		n, _ := self.take_count()
+		f := line_find{forward: k("f", "t"), before: k("t", "shift+t", "T")}
+		return self.read_key(utils.IfElse(ev.Text != "", ev.Text, ev.Key), func(text string) error {
+			f.text = text
+			vs.last_find = f
+			return self.do_visual(func() error { return self.find_in_line(f, max(1, n), false) })
+		})
+	case k(";", ","):
+		n, _ := self.take_count()
+		f := vs.last_find
+		if f.text == "" {
+			return nil
+		}
+		f.forward = f.forward == k(";")
+		return self.do_visual(func() error { return self.find_in_line(f, max(1, n), true) })
 	case k("shift+g", "G"):
 		line, has := self.take_count()
 		return self.do_visual(func() error {
