@@ -235,7 +235,11 @@ map('Show where in the text the view is', 'show_position --allow-fallback=shifte
 map('Redraw the screen', 'redraw --allow-fallback=shifted,ascii r redraw')
 map('Redraw the screen', 'redraw --allow-fallback=shifted,ascii ctrl+r redraw')
 map('Redraw the screen', 'redraw --allow-fallback=shifted,ascii ctrl+l redraw')
-map('Stop highlighting the matches of the search', 'clear_search --allow-fallback=shifted,ascii alt+u clear_search')
+map(
+    'Switch highlighting the matches of the search on or off',
+    'toggle_search_highlight --allow-fallback=shifted,ascii alt+u toggle_search_highlight',
+    long_text='The search is kept, :kbd:`n` and :kbd:`N` highlight its matches again',
+)
 map(
     'Set a mark',
     'set_mark --allow-fallback=shifted,ascii m set_mark',

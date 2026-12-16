@@ -700,3 +700,22 @@ func TestRepeatSearch(t *testing.T) {
 		t.Fatalf("the first line shown is %d", top_line(a))
 	}
 }
+
+func TestToggleSearchHighlight(t *testing.T) {
+	a := numbered_app(t, 10, 20, 5)
+	press(t, a, "/")
+	if err := a.on_text("line", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
+	s := a.search.Load()
+	press(t, a, "alt+u")
+	if a.view.search != nil || a.search.Load() != s {
+		t.Fatal("alt+u did not stop highlighting, keeping the search")
+	}
+	press(t, a, "alt+u")
+	if a.view.search != s {
+		t.Fatal("alt+u did not highlight the matches again")
+	}
+}

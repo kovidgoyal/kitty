@@ -505,9 +505,13 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		self.message = self.position_text()
 	case "redraw":
 		self.redraw_all()
-	case "clear_search":
+	case "toggle_search_highlight":
 		// the search is kept, for n and N, which show its matches again
-		self.view.SetSearch(nil, nil, nil)
+		if s := self.search.Load(); s != nil && self.view.search == nil {
+			self.highlight_matches(s)
+		} else {
+			self.view.SetSearch(nil, nil, nil)
+		}
 	case "set_mark":
 		return self.read_key("mark: ", self.set_mark)
 	case "goto_mark":
