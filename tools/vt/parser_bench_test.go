@@ -62,6 +62,8 @@ func parser_benchmarks() []parser_benchmark {
 		{name: "graphics", data: benchmark_data(func(i int) string {
 			return fmt.Sprintf("\x1b_Ga=T,f=24,s=10,v=10,i=%d,m=0;%s\x1b\\", i, image)
 		})},
+		// copying a large selection to the clipboard, an OSC 52 longer than the limit, which is sent in parts
+		{name: "osc_52", data: []byte("\x1b]52;c;" + strings.Repeat(image, 1+max_escape_code_length/len(image)) + "\x07")},
 		// bytes that are mostly not valid escape codes, so the parser reports errors, allocates the error messages
 		{name: "binary", allocates: true, data: benchmark_data(func(i int) string { return string([]byte{byte(i * 167 % 251), byte(i * 31)}) })},
 	}

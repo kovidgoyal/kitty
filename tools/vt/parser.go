@@ -344,8 +344,9 @@ func (self *Parser) string_too_long() {
 		// An OSC 52 that is too long is sent in parts, the rest is a new OSC 52 with an empty first field
 		last := self.pending[n-1]
 		self.dispatch_osc(self.pending[:n-1], true)
-		// a new slice so that the large buffer of the part is freed
-		self.pending = []byte{'5', '2', ';', ';', last}
+		// The buffer is reused, as C does, so that the parts of a large
+		// paste do not each grow a new one
+		self.pending = append(self.pending[:0], '5', '2', ';', ';', last)
 		return
 	}
 	self.errorf("%s escape code too long (%d bytes), ignoring it", self.state, n)
