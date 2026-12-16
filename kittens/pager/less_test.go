@@ -301,30 +301,33 @@ func TestHelpOrder(t *testing.T) {
 }
 
 func TestQuitIfOneScreen(t *testing.T) {
-	check := func(data string, columns, height uint, wrap bool, expected ...string) {
+	check := func(data string, columns, height uint, expected bool) {
 		t.Helper()
 		s := NewSource()
 		s.Feed([]byte(data))
-		rows, fits, err := rows_if_fits(s, columns, height, wrap)
+		fits, err := fits_in_size(s, columns, height)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fits != (expected != nil) {
+		if fits != expected {
 			t.Fatalf("%q fits: %v", data, fits)
 		}
-		if diff := cmp.Diff(expected, rows); diff != "" {
-			t.Fatalf("%q:\n%s", data, diff)
+		// the input is written as it is
+		var b strings.Builder
+		if _, err = s.WriteTo(&b); err != nil {
+			t.Fatal(err)
+		}
+		if b.String() != data {
+			t.Fatalf("%q written as %q", data, b.String())
 		}
 	}
-	check("one\ntwo\n", 10, 2, true, "one", "two")
-	check("one\ntwo\nthree\n", 10, 2, true)
-	// wrapped lines take up more rows, unless they are cut
-	check("one two three\n", 8, 1, true)
-	check("one two three\n", 8, 1, false, "one two ")
-	check("\x1b[31mred\x1b[m\n", 10, 2, true, "\x1b[31mred\x1b[m")
-	if rows, fits, err := rows_if_fits(NewSource(), 10, 2, true); err != nil || !fits || len(rows) != 0 {
-		t.Fatalf("empty input: %#v %v %v", rows, fits, err)
-	}
+	check("one\ntwo\n", 10, 2, true)
+	check("one\ntwo\nthree\n", 10, 2, false)
+	// the lines are wrapped by the terminal
+	check("one two three\n", 8, 1, false)
+	check("one two\tthree\n", 16, 1, true)
+	check("\x1b[31mred\x1b[m\n", 10, 2, true)
+	check("", 10, 2, true)
 
 	// the input is read until it has more lines than fit
 	r, w, err := os.Pipe()
@@ -360,17 +363,14 @@ func TestQuitIfOneScreen(t *testing.T) {
 	if err != nil || !ended {
 		t.Fatalf("ended: %v err: %v", ended, err)
 	}
-	check_text := func() {
-		t.Helper()
-		rows, _, err := rows_if_fits(s, 10, 5, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff([]string{"ab"}, rows); diff != "" {
-			t.Fatal(diff)
-		}
+	// without the \r of the markers
+	var b strings.Builder
+	if _, err = s.WriteTo(&b); err != nil {
+		t.Fatal(err)
 	}
-	check_text()
+	if b.String() != "ab\n" {
+		t.Fatalf("written as %q", b.String())
+	}
 }
 
 func TestDumpOnExit(t *testing.T) {

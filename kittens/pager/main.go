@@ -61,9 +61,11 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	// only regular files that are read once are highlighted, see read_input()
 	highlight := opts.Syntax == "auto" && len(args) == 1 && !opts.Follow && opts.Role != "scrollback"
 	if opts.QuitIfOneScreen && !opts.Follow {
-		if rows, fits, err := fits_in_window(input_file, src, in_opts, !opts.ChopLongLines); err != nil || fits {
+		if fits, err := fits_in_window(input_file, src, in_opts); err != nil || fits {
 			if err == nil {
-				err = write_rows(rows)
+				// the input as it is, as less does, so that the terminal wraps
+				// its lines, and its tabs are kept
+				_, err = src.WriteTo(os.Stdout)
 			}
 			return utils.IfElse(err == nil, 0, 1), err
 		}
@@ -175,48 +177,38 @@ func write_rows(rows []string) error {
 }
 
 // Read the input until it ends or has more lines than fit in the window of
-// the terminal, returning the rows of all of it, if it fits, see
-// --quit-if-one-screen and rows_if_fits()
-func fits_in_window(f *os.File, src *Source, opts input_options, wrap bool) (rows []string, fits bool, err error) {
+// the terminal, returning whether all of it fits, see --quit-if-one-screen
+// and fits_in_size()
+func fits_in_window(f *os.File, src *Source, opts input_options) (fits bool, err error) {
 	term, err := tty.OpenControllingTerm()
 	if err != nil {
 		// no terminal to show the text in, which the pager then fails to use
-		return nil, false, nil
+		return false, nil
 	}
 	sz, err := term.GetSize()
 	if cerr := term.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil || sz.Row <= status_rows {
-		return nil, false, nil
+		return false, nil
 	}
 	height := uint(sz.Row) - status_rows
 	ended, err := read_start(f, src, opts, int(height))
 	if err != nil || !ended {
-		return nil, false, err
+		return false, err
 	}
-	return rows_if_fits(src, uint(sz.Col), height, wrap)
+	return fits_in_size(src, uint(sz.Col), height)
 }
 
-// The rows of all of the input, if they fit in a window of the size, which
-// are wrapped, if wrap is set, otherwise lines are cut at the edge of the
-// window, as less does. Files do not have the highlights of their syntax,
-// as the colors of the terminal, which they need, are not known before the
-// window is shown.
-func rows_if_fits(src *Source, columns, height uint, wrap bool) (rows []string, fits bool, err error) {
+// Whether all of the input fits in a window of the size, with its lines
+// wrapped, as the terminal wraps them when the input is written to it
+func fits_in_size(src *Source, columns, height uint) (bool, error) {
 	v := NewView(src, false)
-	if err = v.SetWrap(wrap); err != nil {
-		return
-	}
-	if err = v.SetSize(columns, height); err != nil {
-		return
+	if err := v.SetSize(columns, height); err != nil {
+		return false, err
 	}
 	frame, err := v.Render()
-	if err != nil || !frame.AtEnd {
-		return nil, false, err
-	}
-	rows, err = v.RenderText()
-	return rows, err == nil, err
+	return err == nil && frame.AtEnd, err
 }
 
 func EntryPoint(parent *cli.Command) {

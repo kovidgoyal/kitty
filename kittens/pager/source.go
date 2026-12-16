@@ -5,6 +5,7 @@ package pager
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"sync"
@@ -423,4 +424,17 @@ func (self *Source) DataAt(generation uint64, offset int64, limit int) []byte {
 		end = start + max(0, limit)
 	}
 	return c[start:end]
+}
+
+// Write all of the data to w
+func (self *Source) WriteTo(w io.Writer) (n int64, err error) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	for _, c := range self.chunks {
+		m, err := w.Write(c)
+		if n += int64(m); err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }

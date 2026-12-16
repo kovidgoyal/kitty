@@ -258,9 +258,10 @@ truncated.
 
 --quit-if-one-screen -F
 type=bool-set
-Write the text to the terminal and quit, instead of showing it, if it fits in
-the window, as :code:`less -F` does. The input is read until it ends, or has
-more than fits in the window, before anything is shown.
+Write the text to the terminal as it is and quit, instead of showing it, if it
+fits in the window with its lines wrapped, as :code:`less -F` does. The input
+is read until it ends, or has more than fits in the window, before anything is
+shown.
 
 
 --dump-on-exit -X
