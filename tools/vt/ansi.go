@@ -55,6 +55,9 @@ type ANSIState struct {
 	// for its text, and those of its controls not written yet, which are
 	// written before the next text, see bidi_row_start()
 	bidi_open, bidi_prefix LineAttrs
+	// The placements of images that start in the line being written, sorted
+	// by column, for the scrollback pager, see graphics_manager.pager_placements()
+	placements []pager_placement
 }
 
 func (self *ANSIState) write(s string) {
@@ -372,6 +375,12 @@ func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_l
 			} else if n := len(self.Output) - pos; n > 1 {
 				num_cells_to_skip_for_tab = uint(self.Output[pos+1])
 				self.Output = self.Output[:pos+1]
+				// An image starts in the cells the tab moves the cursor over, so they are written as spaces, as
+				// images are placed at the cursor, see write_placements_before()
+				if len(self.placements) > 0 && uint(self.placements[0].column) <= x+num_cells_to_skip_for_tab {
+					self.Output[pos] = ' '
+					num_cells_to_skip_for_tab = 0
+				}
 			}
 		}
 	}
@@ -380,6 +389,42 @@ func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_l
 		self.close_multicell()
 	}
 	return num_cells_to_skip_for_tab
+}
+
+// Write the placements of images that start in the cells before column x. The pager places an image at the cursor, so
+// one that starts in a cell after the first of a char that takes up more than one is placed after the char. One at the
+// start of a row that continues the row above is written where the cursor waits to wrap, which the pager places at the
+// start of the text after it.
+func (self *ANSIState) write_placements_before(x uint) {
+	for len(self.placements) > 0 && uint(self.placements[0].column) < x {
+		self.close_multicell()
+		self.escape_code_written = true
+		self.write(self.placements[0].cmd)
+		self.placements = self.placements[1:]
+	}
+}
+
+// Write the placements of images that start in the cells after the text of the line, at column x, with the default
+// style and no hyperlink, moving the cursor to them with spaces, as the scrollback pager places images at the cursor
+func (self *ANSIState) write_placements_after_text(x uint) {
+	if len(self.placements) == 0 {
+		return
+	}
+	if self.active_hyperlink_id != 0 {
+		self.write_hyperlink(0)
+	}
+	if self.prev_style != (CellStyle{}) {
+		self.write_sgr("")
+		self.prev_style = CellStyle{}
+	}
+	for len(self.placements) > 0 {
+		for ; x < uint(self.placements[0].column); x++ {
+			self.close_multicell()
+			self.Output = append(self.Output, ' ')
+		}
+		self.wrote_text = true
+		self.write_placements_before(x + 1)
+	}
 }
 
 // Whether all the columns of the multicell char are present
@@ -499,11 +544,15 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 		if self.Hyperlinks != nil && self.active_hyperlink_id != 0 && start_at == 0 && cells[0].W1.Hyperlink_id() == 0 {
 			self.write_hyperlink(0)
 		}
+		self.write_placements_after_text(start_at)
 		self.finish_line(line, continues_previous_line, continued && stop_before >= xnum)
 		return self.escape_code_written
 	}
 	prev_style_idx := ^uint32(0)
 	for pos := start_at; pos < limit; pos++ {
+		if len(self.placements) > 0 {
+			self.write_placements_before(pos + 1)
+		}
 		if self.Hyperlinks != nil {
 			if hid := cells[pos].W1.Hyperlink_id(); hid != self.active_hyperlink_id {
 				self.write_hyperlink(hid)
@@ -529,6 +578,7 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 			pos++
 		}
 	}
+	self.write_placements_after_text(limit)
 	self.finish_line(line, continues_previous_line, continued && stop_before >= xnum)
 	self.close_multicell()
 	// A terminal writing the text of the next line moves the cursor past the cells not written at the end of this line
