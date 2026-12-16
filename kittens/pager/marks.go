@@ -4,8 +4,10 @@ package pager
 
 import (
 	"fmt"
+	"unicode"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -63,8 +65,18 @@ func (self *app) on_read_key(ev *loop.KeyEvent) error {
 	return self.draw()
 }
 
+// Whether the text of a key is the letter of a mark, as in less
+func is_mark_letter(name string) bool {
+	r := []rune(name)
+	return len(r) == 1 && unicode.IsLetter(r[0])
+}
+
 // Mark the position of the view with the text of the key, see read_key()
 func (self *app) set_mark(name string) error {
+	if !is_mark_letter(name) {
+		self.message = "Marks are letters, not: " + name
+		return nil
+	}
 	if self.marks == nil {
 		self.marks = map[string]view_position{}
 	}
@@ -93,6 +105,6 @@ func (self *app) goto_mark(name string) error {
 		return self.view.SetPosition(p)
 	}
 	self.last_position = previous
-	self.message = "Mark not set: " + name
+	self.message = utils.IfElse(is_mark_letter(name), "Mark not set: ", "Marks are letters, not: ") + name
 	return nil
 }

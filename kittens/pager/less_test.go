@@ -238,6 +238,15 @@ func TestMarks(t *testing.T) {
 	}
 	// keys that type no text cancel it
 	check(0, "m", "esc", "'", "'")
+	// marks are letters, as in less
+	check(0, "m", "1")
+	if a.message != "Marks are letters, not: 1" || len(a.marks) != 1 {
+		t.Fatalf("the message is %q, the marks: %v", a.message, a.marks)
+	}
+	check(0, "'", "1")
+	if a.message != "Marks are letters, not: 1" {
+		t.Fatalf("the message is %q", a.message)
+	}
 	// the jumps of searches and commands are remembered
 	press(t, a, ":")
 	if err := a.on_text("5", false, false); err != nil {
