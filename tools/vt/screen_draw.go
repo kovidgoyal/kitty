@@ -26,6 +26,10 @@ type draw_state struct {
 	have_prev      bool
 	// The cells to write for the text, with the style of the cursor
 	template Cell
+	// Whether the text updates the bidi records of the lines it is written
+	// to, see Screen.bidi_records_writes(), and the record it writes
+	implicit bool
+	record   LineAttrs
 }
 
 // All the codepoints of the cell at x in the line y, including the first of a multicell char.
@@ -105,18 +109,30 @@ func (self *Screen) Draw(text []rune) {
 	self.prepare_for_draw_text(&s)
 	self.IsDirty = true
 	self.init_draw_state(&s)
+	if self.bidi_records_writes() {
+		// Text records each line it is written to, with the empty record when bidi mode is off or under ForceLTR, and
+		// drops a record its line kept while it held no text
+		s.implicit, s.record = true, self.current_bidi_record()
+		self.bidi_line_gets_text(self.Cursor.Y)
+	}
 	// Set after a run of non-ASCII chars, which stops at a char it cannot draw, so that draw_char() draws it without the run
 	// looking at it again. A run is only tried when at least two non-ASCII chars follow each other, as for one it costs more
 	// than it saves.
 	after_run := false
 	for i := 0; i < len(text); {
 		if n := self.draw_ascii_run(&s, text[i:]); n > 0 {
+			if s.implicit {
+				self.record_written_line(self.Cursor.Y, s.record)
+			}
 			i += n
 			after_run = false
 			continue
 		}
 		if !after_run && text[i] > 0x7f && i+1 < len(text) && text[i+1] > 0x7f && batched_non_ascii_draw && self.charset.current == nil && !self.Modes.IRM && self.Cursor.X < self.columns {
 			if n := self.draw_non_ascii_run(&s, text[i:]); n > 0 {
+				if s.implicit {
+					self.record_written_line(self.Cursor.Y, s.record)
+				}
 				i += n
 				after_run = true
 				continue
@@ -225,7 +241,13 @@ func (self *Screen) draw_control_char(s *draw_state, ch rune) {
 func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 	ch = self.map_char(ch)
 	if ch < ' ' {
+		// A control char that leaves the cursor on its row stores no text there, or a tab cell after the line's check;
+		// a line feed that scrolls leaves the cursor on a cleared line
+		y := self.Cursor.Y
 		self.draw_control_char(s, ch)
+		if s.implicit && self.Cursor.Y != y {
+			self.bidi_line_gets_text(self.Cursor.Y)
+		}
 		return 0
 	}
 	var width int
@@ -241,18 +263,27 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 		}
 		s.seg = s.seg.Step(props)
 		if s.seg.Add_to_current_cell() != 0 && s.have_prev && self.spacing_mark_combines_with_prev_cell(s, props) {
+			if s.implicit {
+				return self.draw_combining_char_run_implicit(s, ch, props, rest)
+			}
 			return self.draw_combining_char_run(s, ch, props, rest)
 		}
 		width = props.Width()
 		if width < 1 {
 			if width == 0 {
 				if s.have_prev && self.spacing_mark_combines_with_prev_cell(s, props) {
+					if s.implicit {
+						return self.draw_combining_char_run_implicit(s, ch, props, rest)
+					}
 					return self.draw_combining_char_run(s, ch, props, rest)
 				}
 				if sw := int(props.Spacing_width()); sw != 0 {
 					// a spacing mark with no previous cell is in a cell of its own
 					width = sw
 				} else {
+					if s.implicit && ch|1 == 0x200f { // LRM, RLM
+						self.set_record_at_leading_mark(ch, s.record)
+					}
 					return 0
 				}
 			} else {
@@ -264,8 +295,10 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 	if self.Cursor.X < self.columns && cells[self.Cursor.X].W2.Is_multicell() != 0 {
 		if cells[self.Cursor.X].W2.Y() != 0 {
 			self.move_cursor_past_multicell(1)
-
 			cells = self.cursor_line_cells()
+			if s.implicit {
+				self.bidi_line_gets_text(self.Cursor.Y)
+			}
 		} else {
 			self.nuke_multicell_char_at(self.Cursor.X, self.Cursor.Y, cells[self.Cursor.X].W2.X() != 0)
 		}
@@ -278,6 +311,9 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 		if self.Modes.DECAWM {
 			self.continue_to_next_line()
 			cells = self.cursor_line_cells()
+			if s.implicit {
+				self.bidi_line_gets_text(self.Cursor.Y)
+			}
 		} else {
 			self.Cursor.X = self.columns - uint(width)
 		}
@@ -286,6 +322,9 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 				// this also removes the multicell chars in the cells the char will occupy
 				self.move_cursor_past_multicell(uint(width))
 				cells = self.cursor_line_cells()
+				if s.implicit {
+					self.bidi_line_gets_text(self.Cursor.Y)
+				}
 			} else {
 				self.nuke_multicell_char_at(self.Cursor.X, self.Cursor.Y, c.W2.X() > 0)
 			}
@@ -304,6 +343,9 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 				self.Cursor.X++
 				self.move_cursor_past_multicell(2)
 				cells = self.cursor_line_cells()
+				if s.implicit {
+					self.bidi_line_gets_text(self.Cursor.Y)
+				}
 				fc = cells[self.Cursor.X:]
 			} else {
 				self.nuke_multicell_char_at(self.Cursor.X+1, self.Cursor.Y, true)
@@ -326,7 +368,19 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 		self.Cursor.X++
 	}
 	self.linebuf.note_written(self.Cursor.Y, self.Cursor.X)
+	if s.implicit {
+		self.record_written_line(s.prev_y, s.record)
+	}
 	return 0
+}
+
+// draw_combining_char_run(), which records the line of the cell the chars are added to when they change its text.
+// Not in draw_combining_char_run() as the extra call, which is not inlined, slows down text without records.
+func (self *Screen) draw_combining_char_run_implicit(s *draw_state, ch rune, props wcswidth.CharProps, rest []rune) int {
+	before := self.linebuf.cells_for_line_readonly(s.prev_y)[s.prev_x].Ch
+	n := self.draw_combining_char_run(s, ch, props, rest)
+	self.record_combining_write(s, before)
+	return n
 }
 
 // Draw the chars at the start of text that are not ASCII, each of which starts a cell of width one or two in the cursor
@@ -647,6 +701,9 @@ func (self *Screen) move_widened_char(s *draw_state, xpos, y, old_width uint, c 
 	self.Cursor.X, self.Cursor.Y = xpos, y
 	if self.move_cursor_past_multicell(new_width) {
 		dest := self.cursor_line_cells()
+		if self.bidi_records {
+			self.bidi_line_gets_text(self.Cursor.Y)
+		}
 		for x := uint(0); x < new_width; x++ {
 			dest[self.Cursor.X] = c
 			dest[self.Cursor.X].W2.Set_x(uint8(x))

@@ -66,7 +66,11 @@ type Screen struct {
 	// must end it when it times out.
 	RenderingPaused bool
 	bidi_rtl        bool
+	// The SCP direction saved by the bare XTSAVE, terminal-global like saved_modes
+	saved_bidi_rtl  bool
 	main_bidi_stash bidi_stash
+	// Whether a bidi record was written since the last hard reset, so that lines can have records, see screen_bidi.go
+	bidi_records bool
 	// The size of a cell in pixels, for reporting the size of the screen. If
 	// zero the reports give a size of zero.
 	CellWidth, CellHeight uint
@@ -87,7 +91,14 @@ type Screen struct {
 	ColorProfile ColorProfile
 	// The characters, other than letters and digits, that are part of words when selecting by word
 	SelectByWordCharacters, SelectByWordCharactersForward string
-	prompt_settings                                       prompt_settings
+	// The kitty options default_pointer_shape and pointer_shape_when_grabbed,
+	// for the replies to pointer shape queries
+	DefaultPointerShape, PointerShapeWhenGrabbed string
+	// The pointer shapes set by programs with OSC 22, see screen_pointer.go
+	main_pointer_shapes, alt_pointer_shapes pointer_shape_stack
+	// The working directory the program last reported, see ProcessCwdNotification()
+	last_reported_cwd []byte
+	prompt_settings   prompt_settings
 	// Replies to the child are written here. If nil they are discarded, errors
 	// writing to it are ignored.
 	Output io.Writer
@@ -113,7 +124,10 @@ func NewScreen(columns, lines, scrollback uint) (*Screen, error) {
 	if err != nil {
 		return nil, err
 	}
-	ans := &Screen{columns: columns, lines: lines, text_cache: tc, historybuf: hb, Hyperlinks: NewHyperlinkPool(), ColorProfile: NewColorProfile()}
+	ans := &Screen{
+		columns: columns, lines: lines, text_cache: tc, historybuf: hb, Hyperlinks: NewHyperlinkPool(), ColorProfile: NewColorProfile(),
+		DefaultPointerShape: "beam", PointerShapeWhenGrabbed: "arrow",
+	}
 	ans.Hyperlinks.Collect = ans.garbage_collect_hyperlink_pool
 	hb.Hyperlinks = ans.Hyperlinks
 	ans.main_linebuf = NewLineBuf(columns, lines, tc)
@@ -162,6 +176,8 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	}
 	self.main_key_encoding_flags, self.alt_key_encoding_flags = [8]uint8{}, [8]uint8{}
 	self.extra_cursors = extra_cursors_state{}
+	self.main_pointer_shapes, self.alt_pointer_shapes = pointer_shape_stack{}, pointer_shape_stack{}
+	self.last_reported_cwd = nil
 	self.ColorProfile.Reset()
 	self.last_graphic_char = 0
 	self.main_savepoint.valid, self.alt_savepoint.valid = false, false
@@ -170,6 +186,8 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 		self.main_linebuf.Clear()
 		self.alt_linebuf.Clear()
 		self.historybuf.Clear()
+		// no line is left with a record
+		self.bidi_records = false
 		self.main_grman.clear(false) // dont delete images in scrollback
 		self.alt_grman.clear(true)
 		self.Hyperlinks.Clear()
@@ -177,7 +195,7 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 	}
 	self.Modes = ScreenModes{DECAWM: true, DECTCEM: true, DECARM: true}
 	self.saved_modes = self.Modes
-	self.main_bidi_stash, self.bidi_rtl = bidi_stash{}, false
+	self.main_bidi_stash, self.bidi_rtl, self.saved_bidi_rtl = bidi_stash{}, false, false
 	self.active_hyperlink_id = 0
 	self.charset = charset_state{}
 	self.prompt_settings = prompt_settings{}
@@ -353,6 +371,11 @@ func (self *Screen) fill_tab_cells(x, diff uint) {
 }
 
 func (self *Screen) TabN(n uint) {
+	if self.bidi_records {
+		// The tab cells are written outside the draw loop, which checks the rows it writes. A tab does not take a
+		// leading mark's direction.
+		self.bidi_line_gets_text(self.Cursor.Y)
+	}
 	for range max(1, n) {
 		x := self.Cursor.X
 		self.Tab()

@@ -237,7 +237,10 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 	if how < 2 {
 		self.EraseInLine(how, private)
 		if how == 1 {
+			// the record outlives the clear of the other attrs while the row holds text
+			record := self.linebuf.attrs[self.Cursor.Y]
 			self.linebuf.clear_attrs_and_dirty(self.Cursor.Y)
+			line_attrs_set_bidi(&self.linebuf.attrs[self.Cursor.Y], record)
 		}
 	}
 	if how == 3 && self.IsMainLineBuf() {

@@ -54,9 +54,10 @@ func dynamic_color_for_code(code uint) (id dynamic_color_id, ok bool) {
 // OSC 10-12, 17 and 19 and their reset codes 110-112, 117 and 119. Each value,
 // separated by semicolons, is for the next code. A query value of ? is only
 // answered for the codes that set colors, the reset codes ignore their values.
+// OSC 22 sets the pointer shape, see set_pointer_shape().
 func (self *Screen) SetDynamicColor(code uint, data []byte) {
 	if code == 22 {
-		// pointer shapes are not handled by the Screen
+		self.set_pointer_shape(string(data))
 		return
 	}
 	cp := &self.ColorProfile

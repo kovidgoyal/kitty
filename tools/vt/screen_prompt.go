@@ -296,3 +296,26 @@ func remove_blank_output_line_reservation_marker(cursor *Cursor, lb *LineBuf) {
 	}
 	cursor.X = x
 }
+
+// OSC 7 and ConEmu's OSC 9;9, which give the working directory of the
+// program, as a URL or a path. OSC 6 is ignored.
+func (self *Screen) ProcessCwdNotification(code uint, data []byte) {
+	switch code {
+	case 7:
+		self.last_reported_cwd = append([]byte{}, data...)
+	case 9:
+		// a plain, possibly quoted path, only absolute paths are meaningful
+		if len(data) > 1 && data[0] == '"' && data[len(data)-1] == '"' {
+			data = data[1 : len(data)-1]
+		}
+		if len(data) > 0 && data[0] == '/' {
+			self.last_reported_cwd = append([]byte("kitty-shell-cwd://"), data...)
+		}
+	}
+}
+
+// The working directory the program last reported, as a URL, ok is false if
+// it reported none since the last reset
+func (self *Screen) LastReportedCwd() (url string, ok bool) {
+	return string(self.last_reported_cwd), self.last_reported_cwd != nil
+}

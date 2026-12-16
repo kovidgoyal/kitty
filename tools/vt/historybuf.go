@@ -245,6 +245,7 @@ func (self *HistoryBuf) Pop() (Line, bool) {
 	ans := self.line_at((self.start_of_data + self.count - 1) % self.ynum)
 	self.count--
 	self.num_pushed--
+	self.pager_history_close_bidi_if_empty()
 	return ans, true
 }
 
@@ -300,6 +301,7 @@ func (self *HistoryBuf) DeleteNewestLines(count uint) {
 			}
 		}
 	}
+	self.pager_history_close_bidi_if_empty()
 }
 
 // Delete count lines that have num_newer more recently added lines after
@@ -355,6 +357,7 @@ func (self *HistoryBuf) DeleteLines(num_newer, count uint) {
 	self.count -= count
 	// Lines older than the deleted ones keep their absolute line numbers
 	self.num_pushed -= uint64(count)
+	self.pager_history_close_bidi_if_empty()
 }
 
 // The cells of the row dy rows below, if dy is positive, otherwise above, the oldest line, as for ANSIState.NeighbourRow.
