@@ -376,6 +376,9 @@ Detailed list of changes
 - macOS: Fix cancelled dictation text reappearing shortly after pressing
   Escape (:pull:`10860`)
 
+- Sanitized paste: Fix the DEL control character being replaced by
+  ``⑿`` instead of the ``␡`` control picture (:iss:`11116`)
+
 - macOS: Fix the Paste menu not working with non-text clipboard data when
   the terminal application enables enhanced paste events, and the working
   directory of a different process sometimes being used for new windows

@@ -97,6 +97,7 @@ class TestDataTypes(BaseTest):
         t('a\0\x01b\x03\x04\t\rc', 'a\u2400\u2401b\u2403\u2404\t\u240dc')
         t('a\0\x01😸\x03\x04\t\rc', 'a\u2400\u2401😸\u2403\u2404\t\u240dc')
         t('a\nb\tc d', 'a\nb\tc d')
+        t('A\x7fB\x1f', 'A\u2421B\u241f')
 
     def test_png_from_32bit_rgba_data(self):
         rgba = bytes(range(16))
