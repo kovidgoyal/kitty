@@ -1139,3 +1139,31 @@ func TestMatchBrackets(t *testing.T) {
 		t.Fatalf("the bottom line is %d", l)
 	}
 }
+
+func TestToggleCase(t *testing.T) {
+	a := selection_app(t, "Line one\nline two\n", 40, 2)
+	search := func(text string) string {
+		t.Helper()
+		press(t, a, "/")
+		if err := a.on_text(text, false, false); err != nil {
+			t.Fatal(err)
+		}
+		press(t, a, "enter")
+		wait_until(t, a, "the search is done", func() bool { return a.jump == nil && a.search.Load().is_done() })
+		return a.search_status()
+	}
+	if s := search("line"); s != "[line: match 1 of 2]" {
+		t.Fatalf("the status is %q", s)
+	}
+	press(t, a, "-", "i")
+	if a.message != "Searches are case sensitive" {
+		t.Fatalf("the message is %q", a.message)
+	}
+	if s := search("line"); s != "[line: match 1 of 1]" {
+		t.Fatalf("the status is %q", s)
+	}
+	press(t, a, "-", "i")
+	if s := search("line"); s != "[line: match 1 of 2]" {
+		t.Fatalf("the status is %q", s)
+	}
+}

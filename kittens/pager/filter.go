@@ -37,12 +37,12 @@ type filter struct {
 
 // A filter of the document for the pattern, a ! before which shows the lines
 // that do not match, as in less, which is a regular expression if regex is set
-func new_filter(base *document, pattern string, regex bool) (*filter, error) {
+func new_filter(base *document, pattern string, regex, case_sensitive bool) (*filter, error) {
 	query, invert := strings.CutPrefix(pattern, "!")
 	if query == "" {
 		return nil, fmt.Errorf("No pattern to filter with")
 	}
-	re, err := compile_query(query, regex)
+	re, err := compile_query(query, regex, case_sensitive)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func (self *app) start_filter(pattern string) error {
 	if pattern == "" {
 		return self.stop_filter()
 	}
-	f, err := new_filter(base, pattern, self.regex)
+	f, err := new_filter(base, pattern, self.regex, self.case_sensitive)
 	if err != nil {
 		self.message = err.Error()
 		return nil

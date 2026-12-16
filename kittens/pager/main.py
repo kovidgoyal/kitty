@@ -189,6 +189,16 @@ map(
 )
 
 map(
+    'Toggle ignoring case in searches',
+    'toggle_case --allow-fallback=shifted,ascii ->i toggle_case',
+    long_text="""
+Searches ignore case, unless the text has an upper case letter, as with
+:code:`less -i`. Make them case sensitive, or ignore case again, as :code:`-i`
+does in :program:`less`.
+""",
+)
+
+map(
     'Go to the matching bracket',
     'match_bracket --allow-fallback=shifted,ascii { match_bracket {',
     long_text="""

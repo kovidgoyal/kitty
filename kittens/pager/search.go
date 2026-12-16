@@ -30,9 +30,9 @@ func compare_matches(a, b Match) int {
 }
 
 // The regular expression for a query. A query that has no upper case
-// letters is case insensitive. The query is a regular expression if regex
-// is set, otherwise it is the text to find.
-func compile_query(query string, regex bool) (*regexp.Regexp, error) {
+// letters is case insensitive, unless case_sensitive is set. The query is a
+// regular expression if regex is set, otherwise it is the text to find.
+func compile_query(query string, regex, case_sensitive bool) (*regexp.Regexp, error) {
 	if query == "" {
 		return nil, fmt.Errorf("Nothing to search for")
 	}
@@ -40,7 +40,7 @@ func compile_query(query string, regex bool) (*regexp.Regexp, error) {
 	if !regex {
 		pattern = regexp.QuoteMeta(query)
 	}
-	if !has_upper_case_text(query, regex) {
+	if !case_sensitive && !has_upper_case_text(query, regex) {
 		pattern = "(?i)" + pattern
 	}
 	return regexp.Compile(pattern)
@@ -163,6 +163,8 @@ type Search struct {
 	re    *regexp.Regexp
 	Query string
 	Regex bool
+	// Whether the search is case sensitive, whatever the query is
+	CaseSensitive bool
 	// Whether the matches are the lines that do not match, each a match of
 	// no text at the start of its line, as with ! in less, see invert()
 	Invert bool
@@ -192,13 +194,20 @@ type Search struct {
 	wakeup chan struct{}
 }
 
-// A search of the input for the query, which is started by run()
+// A search of the input for the query, which is started by run(), that
+// ignores case if the query has no upper case letters
 func NewSearch(src *Source, query string, regex bool) (*Search, error) {
-	re, err := compile_query(query, regex)
+	return new_search(src, query, regex, false)
+}
+
+// A search of the input for the query, as NewSearch(), which is case
+// sensitive, whatever the query is, if case_sensitive is set
+func new_search(src *Source, query string, regex, case_sensitive bool) (*Search, error) {
+	re, err := compile_query(query, regex, case_sensitive)
 	if err != nil {
 		return nil, err
 	}
-	return &Search{re: re, Query: query, Regex: regex, src: src, limit: max_matches, plain: true, wakeup: make(chan struct{}, 1)}, nil
+	return &Search{re: re, Query: query, Regex: regex, CaseSensitive: case_sensitive, src: src, limit: max_matches, plain: true, wakeup: make(chan struct{}, 1)}, nil
 }
 
 // Find the lines that do not match, before the search is run
@@ -209,7 +218,7 @@ func (self *Search) invert() {
 
 // A search of the source for what the search searches for, to be run
 func (self *Search) clone_for(src *Source) *Search {
-	ans, _ := NewSearch(src, self.Query, self.Regex)
+	ans, _ := new_search(src, self.Query, self.Regex, self.CaseSensitive)
 	if self.Invert {
 		ans.invert()
 	}
@@ -478,7 +487,7 @@ func (self *Search) run_plain(changed func()) bool {
 	// lines. That gives the same matches as the regexp as the query and the
 	// input are ASCII.
 	literal := !self.Regex && is_ascii(self.Query)
-	fold := literal && !has_upper_case_text(self.Query, false)
+	fold := literal && !self.CaseSensitive && !has_upper_case_text(self.Query, false)
 	query, lower := []byte(self.Query), []byte(nil)
 	if fold {
 		ascii_to_lower(query)

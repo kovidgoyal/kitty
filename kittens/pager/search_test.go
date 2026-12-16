@@ -263,7 +263,7 @@ func TestSmartCase(t *testing.T) {
 			t.Fatalf("%#v (regex: %v) has upper case text: %v", tc.query, tc.regex, got)
 		}
 	}
-	re, err := compile_query(`\S+x`, true)
+	re, err := compile_query(`\S+x`, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

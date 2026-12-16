@@ -300,7 +300,7 @@ func (self *app) start_search(query string, forward bool) error {
 // highlighting its matches, nil if the query is not valid, which the
 // message tells of
 func (self *app) new_search(query string, invert bool) (*Search, error) {
-	s, err := NewSearch(self.src, query, self.regex)
+	s, err := new_search(self.src, query, self.regex, self.case_sensitive)
 	if err != nil {
 		self.message = err.Error()
 		return nil, nil

@@ -76,6 +76,9 @@ type app struct {
 	prompt  *prompt
 	regex   bool
 	history prompt_history
+	// Whether searches are case sensitive, even if the text has no upper
+	// case letters, see the toggle_case action
+	case_sensitive bool
 	// A message for the status line, until the next key is pressed
 	message string
 	// The current search, if any, which the goroutine reading the input tells of changes
@@ -498,6 +501,9 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		err = v.SetWrap(!v.Wrap())
 	case "toggle_line_numbers":
 		err = self.set_line_numbers(!self.line_numbers)
+	case "toggle_case":
+		self.case_sensitive = !self.case_sensitive
+		self.message = utils.IfElse(self.case_sensitive, "Searches are case sensitive", "Searches ignore case, unless the text has an upper case letter")
 	case "copy_to_clipboard":
 		return self.copy_selection()
 	case "cursor_mode":
