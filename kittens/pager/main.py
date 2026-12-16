@@ -11,6 +11,8 @@ from kitty.simple_cli_definitions import CONFIG_HELP, CompletionSpec
 
 definition = Definition(
     '!kittens.pager',
+    # for the help, see help.go
+    has_shortcut_titles=True,
 )
 
 agr = definition.add_group

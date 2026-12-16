@@ -749,7 +749,7 @@ def gen_go_code(defn: Definition) -> str:
         a(f'default: return ans, fmt.Errorf("%#v is not a valid value for %s. Valid values are: %s", val, "{c}", "{vals}")')
         a('}}')
 
-    if keyboard_shortcuts:
+    if keyboard_shortcuts and defn.has_shortcut_titles:
         a('// The titles of the actions of the default keyboard shortcuts, by their name and arguments, as in the docs')
         a('var KeyboardShortcutTitles = map[string]string{')
         seen = set()

@@ -670,12 +670,14 @@ class Action:
 
 
 class Definition:
-    def __init__(self, package: str, *actions: Action, has_color_table: bool = False) -> None:
+    def __init__(self, package: str, *actions: Action, has_color_table: bool = False, has_shortcut_titles: bool = False) -> None:
         if package.startswith('!'):
             self.module_for_parsers = import_module(package[1:])
         else:
             self.module_for_parsers = import_module(f'{package}.options.utils')
         self.has_color_table = has_color_table
+        # Whether the Go code has the titles of the actions of the shortcuts, for help shown by the kitten
+        self.has_shortcut_titles = has_shortcut_titles
         self.coalesced_iterator_data = CoalescedIteratorData()
         self.root_group = Group('', '', self.coalesced_iterator_data)
         self.current_group = self.root_group
