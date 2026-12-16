@@ -133,16 +133,14 @@ Command                                What it does
 Using it instead of less
 ---------------------------
 
-It has the options of :program:`less` that kitty uses:
-:option:`-F <kitty +kitten pager --quit-if-one-screen>` to write text that
-fits in the window to the terminal, rather than showing it, :option:`-X
-<kitty +kitten pager --dump-on-exit>` to leave the text shown on the terminal
-after quitting, and :option:`-S <kitty +kitten pager --chop-long-lines>` to
-cut long lines, so that::
-
-    kitten pager -FX
-
-can be used where :code:`less -FRX` is, such as for the output of git, with::
+It has the functionality of :program:`less` that kitty needs, with options of
+its own, which are not those of :program:`less`, though some have the same
+letters. :option:`-F <kitty +kitten pager --quit-if-one-screen>` writes text
+that fits in the window to the terminal as it is, rather than showing it,
+:option:`-X <kitty +kitten pager --dump-on-exit>` leaves the text shown on the
+terminal after quitting, and :option:`-S <kitty +kitten pager
+--chop-long-lines>` cuts long lines. So, for the output of git, for instance,
+which is often short, use::
 
     git config --global core.pager 'kitten pager -FX'
 
