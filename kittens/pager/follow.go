@@ -20,6 +20,8 @@ func (self *app) start_following() error {
 		return err
 	}
 	self.following, self.view.follow = true, true
+	// a match that the search has not found yet is not gone to
+	self.jump = nil
 	self.remember_position()
 	return self.view.ScrollToEnd()
 }

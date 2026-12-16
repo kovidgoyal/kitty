@@ -580,7 +580,9 @@ func wait_until(t *testing.T, a *app, what string, cond func() bool) {
 	deadline := time.Now().Add(10 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for: %s", what)
+			_, size, lines := a.src.State()
+			t.Fatalf("timed out waiting for: %s\nsize: %d lines: %d info: %+v follow: %v at_end: %v done: %v following: %v reading: %v search: %q offset: %d",
+				what, size, lines, a.frame.Info, a.view.follow, a.was_at_end, a.input_done.Load(), a.following, a.follow_reading.Load(), a.search_status(), a.input_offset.Load())
 		}
 		time.Sleep(time.Millisecond)
 		if err := a.apply_input_changes(); err != nil {
@@ -616,7 +618,7 @@ func TestFollowKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	press(t, a, "enter")
-	wait_until(t, a, "the search is done", func() bool { return a.search.Load().is_done() })
+	wait_until(t, a, "the search is done", func() bool { return a.search.Load().is_done() && a.jump == nil })
 	press(t, a, "shift+f")
 	if !a.following || a.input_done.Load() || top_line(a) != 2 {
 		t.Fatalf("not following: %v %v %d", a.following, a.input_done.Load(), top_line(a))
@@ -635,7 +637,9 @@ func TestFollowKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the end is shown as the file grows, with the matches of the search in what is new
-	wait_until(t, a, "the end is shown", func() bool { return len(a.frame.Info) > 0 && top_line(a) == 4 })
+	wait_until(t, a, "the end is shown", func() bool {
+		return len(a.frame.Info) > 0 && top_line(a) == 4
+	})
 	wait_until(t, a, "the new match is found", func() bool { return strings.Contains(a.search_status(), "1+ matches") })
 	// ctrl+c stops following, but does not quit
 	quit := false
