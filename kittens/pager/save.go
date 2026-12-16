@@ -45,6 +45,8 @@ type pending_save struct {
 	images strings.Builder
 	// The number of images whose data could not be read
 	failed int
+	// Whether to quit when all is saved, as :wq does
+	quit bool
 }
 
 // The data of an image read from the terminal, and the command of the first
@@ -56,12 +58,15 @@ type image_data struct {
 
 // Save the input read to the file at path, which must not exist, with the
 // data of the images the terminal has, if it gave the pager a token to read them
-func (self *app) save(path string) error {
+func (self *app) save(path string) error { return self.save_then(path, false) }
+
+// Save, see save(), then quit, if quit is set and all is saved
+func (self *app) save_then(path string, quit bool) error {
 	if self.saving != nil {
 		self.message = "Already saving to " + self.saving.path
 		return nil
 	}
-	s := &pending_save{path: utils.Expanduser(path)}
+	s := &pending_save{path: utils.Expanduser(path), quit: quit}
 	if self.image_read_token != nil {
 		s.queue = self.src.TerminalImages()
 	} else {
@@ -174,6 +179,8 @@ func (self *app) finish_save() error {
 		self.message = "Failed to save: " + err.Error()
 	case s.failed > 0:
 		self.message = fmt.Sprintf("Saved to %s, without the data of %d image(s) that could not be read", s.path, s.failed)
+	case s.quit:
+		return self.quit()
 	default:
 		self.message = "Saved to " + s.path
 	}

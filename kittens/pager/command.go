@@ -37,6 +37,13 @@ func init() {
 			return self.save_command(arg)
 		}},
 		{"save", 2, "path", "The same as write", func(self *app, arg string) error { return self.save_command(arg) }},
+		{"wq", 2, "[path]", "Save to the file, if a path is given, then quit, as the text cannot be changed", func(self *app, arg string) error {
+			if arg == "" {
+				return self.quit()
+			}
+			return self.save_then(arg, true)
+		}},
+		{"xit", 1, "", "Quit, as the text cannot be changed, so there is nothing to save", func(self *app, _ string) error { return self.quit() }},
 		{"page", 1, "number", "Go to the page, counting from one, as the pages of the f key", func(self *app, arg string) error {
 			n, err := strconv.Atoi(arg)
 			if err != nil || n < 1 {
@@ -123,6 +130,11 @@ func (self *app) run_command(text string) error {
 	}
 	if text[0] >= '0' && text[0] <= '9' {
 		return self.goto_position(text)
+	}
+	if text == "$" {
+		// the last line, as in vim
+		self.remember_position()
+		return self.view.ScrollToLine(self.view.NumLines() - 1)
 	}
 	name, arg, _ := strings.Cut(text, " ")
 	name = strings.TrimSuffix(name, "!")

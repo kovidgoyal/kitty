@@ -754,8 +754,8 @@ func TestAppSearch(t *testing.T) {
 	check(40, "")
 	type_in(":", "50%")
 	check(25, "")
-	type_in(":", "x")
-	check(25, "Not a command: x")
+	type_in(":", "zz")
+	check(25, "Not a command: zz")
 }
 
 // The images of virtual placements are transmitted before them, unless the

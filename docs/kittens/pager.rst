@@ -141,10 +141,12 @@ shortened as in :program:`vim`, :kbd:`Tab` completes its name, and
 Command                                What it does
 =====================================  =====================================
 :code:`:number`                        Go to the line, or the percentage of the text with :code:`%`, such as :code:`:50%`
+:code:`:$`                             Go to the last line
 :code:`:h[elp]`                        Show the keyboard shortcuts and commands
 :code:`:q[uit]`                        Quit
 :code:`:w[rite] path`                  Save the text to the file, which must not exist, as :kbd:`s` does
 :code:`:sa[ve] path`                   The same as :code:`:write`
+:code:`:wq [path]`, :code:`:x[it]`     Quit, after saving to the file, if :code:`:wq` is given one, as the text cannot be changed
 :code:`:p[age] number`                 Go to the page, counting from one
 :code:`:sus[pend]`, :code:`:st[op]`    Suspend the pager, as :kbd:`ctrl+z` does
 :code:`:se[t] wrap`                    Wrap lines, or with :code:`nowrap` cut them at the edge of the window, :code:`wrap!` switches between the two

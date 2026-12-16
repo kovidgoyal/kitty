@@ -154,6 +154,7 @@ func help_text(conf *Config) string {
 		rows = append(rows, [2]string{":" + name, c.help})
 	}
 	rows = append(rows, [2]string{":number", "Go to the line, counting from one, or to the percentage of the text, with %"})
+	rows = append(rows, [2]string{":$", "Go to the last line"})
 	table(&b, rows)
 	return b.String()
 }

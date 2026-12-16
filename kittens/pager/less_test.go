@@ -206,7 +206,33 @@ func TestCommands(t *testing.T) {
 	if !quit {
 		t.Fatal(":q! did not quit")
 	}
-	for name, cmd := range map[string]string{"write": "w", "save": "sa", "help": "h", "nohlsearch": "noh", "suspend": "sus", "stop": "st"} {
+	// the last line
+	command("$")
+	check(90, "")
+	// the text cannot be changed, so :x and :wq quit, after :wq saves to
+	// the file, if given one
+	for _, cmd := range []string{"x", "wq"} {
+		quit = false
+		command(cmd)
+		if !quit {
+			t.Fatalf(":%s did not quit", cmd)
+		}
+	}
+	quit = false
+	path := filepath.Join(t.TempDir(), "saved")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command("wq " + path)
+	if quit || !strings.HasPrefix(a.message, "Not saved, the file exists") {
+		t.Fatalf(":wq quit, without saving: %q", a.message)
+	}
+	path += "2"
+	command("wq " + path)
+	if data, err := os.ReadFile(path); !quit || err != nil || !strings.HasPrefix(string(data), "line 0\n") {
+		t.Fatalf(":wq did not save, then quit: %v", err)
+	}
+	for name, cmd := range map[string]string{"write": "w", "save": "sa", "help": "h", "nohlsearch": "noh", "suspend": "sus", "stop": "st", "wq": "wq", "xit": "x"} {
 		if c := find_command(cmd); c == nil || c.name != name {
 			t.Fatalf("%s is not %s", cmd, name)
 		}
