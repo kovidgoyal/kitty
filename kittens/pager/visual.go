@@ -321,6 +321,55 @@ func (self *app) find_in_line(f line_find, n int, repeating bool) error {
 	return nil
 }
 
+// Move the cursor to the bracket that matches the first one in its line from
+// the cursor, as % does in vim
+func (self *app) cursor_to_matching_bracket() error {
+	ct, ok := self.cursor_text()
+	if !ok {
+		return nil
+	}
+	for j := utils.IfElse(ct.in, ct.i, ct.i+1); j < len(ct.lt.chars); j++ {
+		t := ct.lt.char_text(j)
+		if len(t) != 1 {
+			continue
+		}
+		if open, closing, forward, is_bracket := bracket_pair(t[0]); is_bracket {
+			line, offset, err := self.bracket_match(ct.line, string(ct.lt.text), ct.lt.chars[j].offset, open, closing, forward)
+			if err != nil || line < 0 {
+				return err
+			}
+			return self.cursor_to_offset(line, offset)
+		}
+	}
+	return nil
+}
+
+// Move the cursor to the char at the offset in the text of the line, see
+// line_text, scrolling to the line if the window does not have it from its
+// start, or to the start of the line, if it then does not
+func (self *app) cursor_to_offset(line, offset int) error {
+	for attempt := range 2 {
+		w, _, err := self.view.parse_shown()
+		if err != nil {
+			return err
+		}
+		var lt line_text
+		if w.line_text(line, &lt) {
+			if i := sort.Search(len(lt.chars), func(i int) bool { return lt.chars[i].offset >= offset }); i < len(lt.chars) {
+				c := lt.chars[i]
+				return self.move_cursor_to(self.view.text_pos(w, line, c.row, c.x))
+			}
+		}
+		if err := self.move_cursor_to(TextPos{Line: line}); err != nil || attempt > 0 {
+			return err
+		}
+		if err := self.draw(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // The kinds of words that motions move by: those of vim, made of letters,
 // digits and some punctuation, or of other punctuation, or WORDs, which are
 // made of any chars that are not blank
@@ -672,6 +721,12 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 			vs.last_find = f
 			return self.do_visual(func() error { return self.find_in_line(f, max(1, n), false) })
 		})
+	case k("%"):
+		// a count is the percentage of the lines to go to, as in vim
+		if n, has := self.take_count(); has {
+			return self.do_visual(func() error { return self.cursor_to_line((n*self.view.NumLines()+99)/100 - 1) })
+		}
+		return self.do_visual(self.cursor_to_matching_bracket)
 	case k(";", ","):
 		n, _ := self.take_count()
 		f := vs.last_find

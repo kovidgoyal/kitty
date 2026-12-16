@@ -532,6 +532,34 @@ func TestFindInLine(t *testing.T) {
 	}
 }
 
+func TestCursorMatchBracket(t *testing.T) {
+	a := selection_app(t, "f(a[1], {\n  b\n}) end\nlast\n", 20, 4)
+	term := a.term.(*sim_terminal)
+	cursor := func(x, y int) {
+		t.Helper()
+		if term.cursor == nil || *term.cursor != [2]int{x, y} {
+			t.Fatalf("the cursor is at %v not %v", term.cursor, [2]int{x, y})
+		}
+	}
+	// the first bracket from the cursor, and its match in another line
+	press(t, a, "c", "%")
+	cursor(1, 2)
+	press(t, a, "%")
+	cursor(1, 0)
+	press(t, a, "l", "l", "%")
+	cursor(5, 0)
+	press(t, a, "%")
+	cursor(3, 0)
+	press(t, a, "f", ",", "%")
+	cursor(0, 2)
+	// no bracket after the cursor
+	press(t, a, "$", "%")
+	cursor(5, 2)
+	// a count is the percentage of the lines
+	press(t, a, "1", "%")
+	cursor(0, 0)
+}
+
 func TestCursorMode(t *testing.T) {
 	a := selection_app(t, "  alpha beta,gamma one\nsecond\n\n  third line\nfour\nfive\nsix\n", 12, 4)
 	term := a.term.(*sim_terminal)

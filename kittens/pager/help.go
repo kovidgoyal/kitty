@@ -24,6 +24,7 @@ var cursor_mode_keys = [][2]string{
 	{"g_", "Move to the last char of the line that is not blank"},
 	{"f F t T", "Move to the next char typed in the line, or the previous one, or next to it"},
 	{"; ,", "Repeat the last of those moves, or in the other direction"},
+	{"%", "Move to the bracket that matches the next one in the line, or to the percentage of the lines typed before"},
 	{"gg G", "Move to the first line, or the last, or the line of the count typed before"},
 	{"H M L", "Move to the top, middle or bottom row of the window"},
 	{"ctrl+e ctrl+y", "Scroll a line, keeping the cursor on its text"},

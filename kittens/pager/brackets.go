@@ -22,6 +22,20 @@ const bracket_batch = 256
 // The pairs of brackets, by the open one
 var bracket_pairs = map[byte]byte{'{': '}', '(': ')', '[': ']'}
 
+// The pair of brackets the char is in, and whether it is the open one, ok is
+// false if it is not a bracket
+func bracket_pair(c byte) (open, closing byte, is_open, ok bool) {
+	if closing, is_open = bracket_pairs[c]; is_open {
+		return c, closing, true, true
+	}
+	for o, cl := range bracket_pairs {
+		if cl == c {
+			return o, c, false, true
+		}
+	}
+	return 0, 0, false, false
+}
+
 // The line of the bracket that matches the nth bracket of the line, counting
 // from one, an open bracket if forward, otherwise a closing one, -1 if there is none
 func (self *app) matching_bracket_line(line, n int, open, closing byte, forward bool) (int, error) {
@@ -40,10 +54,18 @@ func (self *app) matching_bracket_line(line, n int, open, closing byte, forward 
 		}
 		pos += idx + 1
 	}
+	m, _, err := self.bracket_match(line, text, pos, open, closing, forward)
+	return m, err
+}
+
+// The line and the offset in its text of the bracket that matches the one at
+// pos of the text of the line, an open one if forward, otherwise a closing
+// one, -1 if there is none. The texts of other lines are those of line_texts().
+func (self *app) bracket_match(line int, text string, pos int, open, closing byte, forward bool) (int, int, error) {
 	// how deep the text after the bracket is nested, and the step through
 	// the text, which is also the change of depth for an open bracket
 	depth, step := 0, utils.IfElse(forward, 1, -1)
-	// the line, if the bracket that matches is in the text of the line l
+	// the offset of the bracket that matches, if it is in the text of the line l
 	scan := func(text string, l int) int {
 		i := utils.IfElse(forward, 0, len(text)-1)
 		if l == line {
@@ -57,13 +79,13 @@ func (self *app) matching_bracket_line(line, n int, open, closing byte, forward 
 				depth -= step
 			}
 			if depth == 0 {
-				return l
+				return i
 			}
 		}
 		return -1
 	}
-	if m := scan(text, line); m > -1 {
-		return m, nil
+	if i := scan(text, line); i > -1 {
+		return line, i, nil
 	}
 	num_lines := self.view.NumLines()
 	for start := line; ; {
@@ -73,19 +95,19 @@ func (self *app) matching_bracket_line(line, n int, open, closing byte, forward 
 		}
 		first, last = max(0, first), min(last, num_lines-1)
 		if first > last {
-			return -1, nil
+			return -1, -1, nil
 		}
 		texts, err := line_texts(self.src, first, last)
 		if err != nil {
-			return -1, err
+			return -1, -1, err
 		}
 		for k := range texts {
 			i := k
 			if !forward {
 				i = len(texts) - 1 - k
 			}
-			if m := scan(texts[i], first+i); m > -1 {
-				return m, nil
+			if j := scan(texts[i], first+i); j > -1 {
+				return first + i, j, nil
 			}
 		}
 		start = utils.IfElse(forward, last, first)
@@ -99,16 +121,7 @@ func (self *app) match_bracket(bracket byte, n int) error {
 	if len(info) == 0 {
 		return nil
 	}
-	open, forward := bracket, true
-	closing, is_open := bracket_pairs[bracket]
-	if !is_open {
-		forward, closing = false, bracket
-		for o, c := range bracket_pairs {
-			if c == bracket {
-				open = o
-			}
-		}
-	}
+	open, closing, forward, _ := bracket_pair(bracket)
 	line := utils.IfElse(forward, info[0].Line, info[len(info)-1].Line)
 	m, err := self.matching_bracket_line(line, n, open, closing, forward)
 	if err != nil {
