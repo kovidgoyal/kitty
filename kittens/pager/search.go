@@ -163,7 +163,10 @@ type Search struct {
 	re    *regexp.Regexp
 	Query string
 	Regex bool
-	src   *Source
+	// Whether the matches are the lines that do not match, each a match of
+	// no text at the start of its line, as with ! in less, see invert()
+	Invert bool
+	src    *Source
 	// The most matches that are kept, see max_matches
 	limit int
 	// Whether input that is only printable ASCII chars and newlines is
@@ -196,6 +199,21 @@ func NewSearch(src *Source, query string, regex bool) (*Search, error) {
 		return nil, err
 	}
 	return &Search{re: re, Query: query, Regex: regex, src: src, limit: max_matches, plain: true, wakeup: make(chan struct{}, 1)}, nil
+}
+
+// Find the lines that do not match, before the search is run
+func (self *Search) invert() {
+	// lines are found by their text
+	self.Invert, self.plain = true, false
+}
+
+// A search of the source for what the search searches for, to be run
+func (self *Search) clone_for(src *Source) *Search {
+	ans, _ := NewSearch(src, self.Query, self.Regex)
+	if self.Invert {
+		ans.invert()
+	}
+	return ans
 }
 
 // Tell the search that the input changed or ended, so that it searches what is new
@@ -332,7 +350,16 @@ func (self *Search) run(input_done func() bool, changed func()) {
 	kept := 0
 	// one match more than are kept is looked for, to know if there are more
 	too_many := func() bool { return kept+len(found) > self.limit }
+	// whether the lines are the last ones, once the input ended
+	last := false
 	add_matches := func(line int, text []byte) bool {
+		if self.Invert {
+			// not a line, if there is nothing after the last newline
+			if !self.re.Match(text) && !(last && line == sc.w.last_line() && len(text) == 0) {
+				found = append(found, Match{line, 0, 0})
+			}
+			return !too_many()
+		}
 		most := -1
 		if !self.Regex {
 			// the query is not empty and is literal text, so it cannot
@@ -376,6 +403,7 @@ func (self *Search) run(input_done func() bool, changed func()) {
 		if !parsed {
 			// all of the input there is was parsed, so search the lines
 			// that ended, unless what is drawn next can change them
+			last = at_end
 			sc.collect(at_end, true, add_matches)
 		}
 		// the lines without text after the last newline do not count
@@ -557,8 +585,14 @@ func (self *Search) status(m *Match) string {
 	}
 	if m != nil {
 		if i, found := slices.BinarySearchFunc(self.matches, *m, compare_matches); found {
+			if self.Invert {
+				return fmt.Sprintf("line %d of %d%s", i+1, len(self.matches), more)
+			}
 			return fmt.Sprintf("match %d of %d%s", i+1, len(self.matches), more)
 		}
+	}
+	if self.Invert {
+		return fmt.Sprintf("%d%s lines", len(self.matches), more)
 	}
 	return fmt.Sprintf("%d%s matches", len(self.matches), more)
 }

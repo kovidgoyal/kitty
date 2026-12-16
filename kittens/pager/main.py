@@ -197,6 +197,11 @@ if the text has an upper case letter. Press :kbd:`ctrl+r` while typing to search
 for a regular expression instead, in which the letters of escapes, such as
 :code:`\\S`, do not count as upper case. Press :kbd:`Enter` without typing text to
 search for the text of the last search again.
+
+As in :program:`less`, a :code:`!` before the text searches for the lines that do
+not have it, and a :code:`@` searches from the start of the text, or its end for a
+search backward, rather than from the rows shown. Press :kbd:`ctrl+k` while
+typing to highlight the matches without going to the first one.
 """,
 )
 map('Search backward', 'search_backward --allow-fallback=shifted,ascii ? start_search backward')

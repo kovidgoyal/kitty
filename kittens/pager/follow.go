@@ -68,10 +68,7 @@ func (self *app) resume_reading() error {
 // done, or another document, highlighting its matches if highlight is set,
 // keeping the match that was gone to, if the document is the same
 func (self *app) restart_search(old *Search, highlight bool) error {
-	s, err := NewSearch(self.src, old.Query, old.Regex)
-	if err != nil {
-		return err
-	}
+	s := old.clone_for(self.src)
 	old.Cancel()
 	self.search.Store(s)
 	switch {

@@ -4,11 +4,13 @@ package pager
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/style"
 	"github.com/kovidgoyal/kitty/tools/vt"
 )
@@ -25,6 +27,8 @@ type prompt struct {
 	// length of the history if none, and the text typed before moving
 	history_pos int
 	typed       []rune
+	// Whether a search highlights its matches without going to one, see ctrl+k
+	keep bool
 }
 
 // The texts typed in the status line before, the most recent last, kept
@@ -115,7 +119,7 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 			case '&':
 				err = self.start_filter(string(p.text))
 			default:
-				err = self.start_search(string(p.text), p.kind == '/')
+				err = self.search_typed(string(p.text), p.kind == '/', p.keep)
 			}
 			if err != nil {
 				return err
@@ -140,6 +144,8 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 		}
 	case ev.MatchesPressOrRepeat("ctrl+r") && (p.is_search() || p.kind == '&'):
 		self.regex = !self.regex
+	case ev.MatchesPressOrRepeat("ctrl+k") && p.is_search():
+		p.keep = !p.keep
 	case ev.MatchesPressOrRepeat("up"):
 		self.move_in_history(-1)
 	case ev.MatchesPressOrRepeat("down"):
@@ -184,6 +190,9 @@ func (self *app) prompt_text() string {
 	case self.regex && (p.is_search() || p.kind == '&'):
 		ans = "[regex] " + ans
 	}
+	if p.keep {
+		ans = "[keep] " + ans
+	}
 	return ans + string(p.text) + "█"
 }
 
@@ -220,20 +229,70 @@ func (self *app) clear_search() {
 	self.jump = nil
 }
 
+// The text to search for, typed after the chars at its start that change
+// how it is searched for, as in less: ! for the lines that do not match, @
+// to search from the start of the text, or its end, if not forward
+func parse_search_modifiers(text string) (query string, invert, from_start bool) {
+	for len(text) > 0 {
+		switch text[0] {
+		case '!':
+			invert = true
+		case '@':
+			from_start = true
+		default:
+			return text, invert, from_start
+		}
+		text = text[1:]
+	}
+	return
+}
+
+// Search for the text typed, see parse_search_modifiers(), going to the
+// first match, unless keep is set, when its matches are only highlighted
+func (self *app) search_typed(text string, forward, keep bool) error {
+	query, invert, from_start := parse_search_modifiers(text)
+	if query == "" {
+		return self.repeat_search(forward)
+	}
+	self.search_forward = forward
+	if s, err := self.new_search(query, invert); err != nil || s == nil || keep {
+		return err
+	}
+	if from_start {
+		self.remember_position()
+		self.jump = &pending_jump{from: Match{Line: utils.IfElse(forward, 0, math.MaxInt32), Start: -1}, forward: forward}
+		return self.do_jump()
+	}
+	return self.jump_from_view(forward)
+}
+
 // Search for the query, and go to the first match after the top of the rows
 // shown, or before their bottom if not forward
 func (self *app) start_search(query string, forward bool) error {
+	self.search_forward = forward
+	if s, err := self.new_search(query, false); err != nil || s == nil {
+		return err
+	}
+	return self.jump_from_view(forward)
+}
+
+// Start a search for the query, or for the lines that do not match it,
+// highlighting its matches, nil if the query is not valid, which the
+// message tells of
+func (self *app) new_search(query string, invert bool) (*Search, error) {
 	s, err := NewSearch(self.src, query, self.regex)
 	if err != nil {
 		self.message = err.Error()
-		return nil
+		return nil, nil
+	}
+	if invert {
+		s.invert()
 	}
 	self.clear_search()
-	self.search_forward = forward
 	self.search.Store(s)
 	self.highlight_matches(s)
 	go s.run(self.input_done.Load, func() { self.lp.WakeupMainThread() })
-	return self.jump_from_view(forward)
+	return s, nil
 }
 
 // Highlight the matches of the search, see the clear_search action
@@ -334,5 +393,5 @@ func (self *app) search_status() string {
 	if self.view.has_current {
 		current = &self.view.current
 	}
-	return fmt.Sprintf("[%s: %s]", s.Query, s.status(current))
+	return fmt.Sprintf("[%s%s: %s]", utils.IfElse(s.Invert, "!", ""), s.Query, s.status(current))
 }

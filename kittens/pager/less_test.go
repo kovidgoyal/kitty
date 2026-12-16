@@ -880,3 +880,55 @@ func TestStartCommands(t *testing.T) {
 		t.Fatal("the commands were run before the input was read")
 	}
 }
+
+func TestSearchModifiers(t *testing.T) {
+	a := numbered_app(t, 30, 20, 5)
+	search := func(kind, text string, keys ...string) {
+		t.Helper()
+		press(t, a, kind)
+		press(t, a, keys...)
+		if err := a.on_text(text, false, false); err != nil {
+			t.Fatal(err)
+		}
+		press(t, a, "enter")
+		wait_until(t, a, "the search is done", func() bool { return a.jump == nil && a.search.Load().is_done() })
+	}
+	if q, inv, start := parse_search_modifiers("!@x"); q != "x" || !inv || !start {
+		t.Fatalf("%q %v %v", q, inv, start)
+	}
+	// ! finds the lines that do not match
+	search("/", "!line")
+	if s := a.search_status(); s != "[!line: no matches]" {
+		t.Fatalf("the status is %q", s)
+	}
+	search("/", "!1")
+	// lines 0, 2 to 9, 20 and 22 to 29 do not have a 1
+	if top_line(a) != 0 || !strings.Contains(a.search_status(), "line 1 of 18") {
+		t.Fatalf("the first line shown is %d, the status: %q", top_line(a), a.search_status())
+	}
+	press(t, a, "n")
+	if top_line(a) != 2 {
+		t.Fatalf("n went to line %d", top_line(a))
+	}
+	// @ searches from the start, rather than the rows shown
+	press(t, a, "2", "0", "g")
+	search("/", "@line 2")
+	if top_line(a) != 2 {
+		t.Fatalf("the first line shown is %d", top_line(a))
+	}
+	search("?", "@line 2")
+	if top_line(a) != 25 {
+		t.Fatalf("searching backward from the end went to line %d", top_line(a))
+	}
+	// ctrl+k highlights the matches without going to one
+	press(t, a, "g")
+	search("/", "line 9", "ctrl+k")
+	if top_line(a) != 0 || a.view.search == nil || a.search.Load().Query != "line 9" {
+		t.Fatalf("the first line shown is %d", top_line(a))
+	}
+	press(t, a, "/", "ctrl+k")
+	if !strings.HasPrefix(a.prompt_text(), "[keep] /") {
+		t.Fatalf("the prompt is %q", a.prompt_text())
+	}
+	press(t, a, "esc")
+}
