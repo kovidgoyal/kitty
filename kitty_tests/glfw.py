@@ -11,6 +11,18 @@ is_macos = 'darwin' in _plat
 
 
 class TestGLFW(BaseTest):
+    @unittest.skipIf(is_macos, 'wayland only')
+    def test_wayland_tablet(self):
+        import os
+        import subprocess
+
+        from kitty.constants import glfw_path
+
+        if not os.path.exists(glfw_path('wayland')):
+            self.skipTest('wayland backend was not built')
+        # isolate glfw initialization and the private display from the test worker
+        subprocess.run(self.cmd_to_run_python_code('from kitty_tests.wayland_tablet import run; run()'), check=True, timeout=10)
+
     def test_os_window_size_calculation(self):
         from kitty.utils import get_new_os_window_size
 
