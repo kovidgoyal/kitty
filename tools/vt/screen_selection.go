@@ -1109,9 +1109,12 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 	}}
 	ans := make([]string, 0, y_limit-min_y+1)
 	has_escape_codes, need_newline := false, false
+	s.bidi_continue(self.bidi_record_above(min_y), false)
 	for y = min_y; y < y_limit; y++ {
 		s.Output = s.Output[:0]
 		line := self.range_line(y)
+		s.bidi_row_start(line)
+		bidi_continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0 && y+1 < y_limit
 		x_limit, x_start := uint(len(line.Cells)), uint(0)
 		for x_limit > 0 && !sc.is_selected(y, x_limit-1) {
 			x_limit--
@@ -1132,9 +1135,32 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 			if insert_newlines {
 				need_newline = true
 			}
-			if need_newline {
+			if s.bidi_open != 0 {
+				// No text of the paragraph is written here, so its controls are
+				// not opened here. Those written are reset before the newline,
+				// which can be forced on a continued line, so that they are the
+				// defaults at every hard line break, and opened again before
+				// the next text of the paragraph.
+				record, written := s.bidi_open, s.bidi_prefix == 0
+				if written && (need_newline || !bidi_continued) {
+					s.bidi_close()
+					has_escape_codes = true
+				}
+				if need_newline {
+					s.Output = append(s.Output, '\n')
+				}
+				if bidi_continued {
+					s.bidi_continue(record, written && !need_newline)
+				} else {
+					s.bidi_open, s.bidi_prefix = 0, 0
+				}
+			}
+			switch {
+			case len(s.Output) > 0:
+				ans = append(ans, string(s.Output))
+			case need_newline:
 				ans = append(ans, "\n")
-			} else {
+			default:
 				ans = append(ans, "")
 			}
 		} else {
@@ -1154,10 +1180,20 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 				prefix_char = 0
 				x_start = max(x_start+1, end)
 			}
+			if s.bidi_open != 0 && !bidi_continued {
+				s.bidi_close()
+				has_escape_codes = true
+			}
 			ans = append(ans, string(s.Output))
 		}
 	}
 	var tail strings.Builder
+	// A paragraph cut by the end of the selection
+	s.Output = s.Output[:0]
+	if s.bidi_open != 0 && s.bidi_prefix == 0 {
+		s.bidi_close()
+	}
+	tail.WriteString(string(s.Output))
 	if has_escape_codes {
 		tail.WriteString("\x1b[m")
 	}

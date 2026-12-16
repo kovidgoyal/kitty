@@ -382,10 +382,16 @@ func (self *Screen) copy_specific_modes(src, dest *ScreenModes) {
 }
 
 // kitty extension to XTSAVE that saves a bunch of no side-effect modes
-func (self *Screen) SaveModes() { self.copy_specific_modes(&self.Modes, &self.saved_modes) }
+func (self *Screen) SaveModes() {
+	self.copy_specific_modes(&self.Modes, &self.saved_modes)
+	self.saved_bidi_rtl = self.bidi_rtl
+}
 
 // kitty extension to XTRESTORE that saves a bunch of no side-effect modes
-func (self *Screen) RestoreModes() { self.copy_specific_modes(&self.saved_modes, &self.Modes) }
+func (self *Screen) RestoreModes() {
+	self.copy_specific_modes(&self.saved_modes, &self.Modes)
+	self.bidi_rtl = self.saved_bidi_rtl
+}
 
 func (self *Screen) ReportDeviceStatus(which uint, private bool) {
 	switch which {

@@ -205,54 +205,14 @@ func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upp
 		oo.num_lines = 0
 	}
 	var sb strings.Builder
-	need_newline := false
-	var row int
-	ansi := ANSIState{Hyperlinks: self.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) { return self.range_row_cells(oo.start + row + dy) }}
-	if as_ansi && after_pagerhist {
-		ansi.active_hyperlink_id = self.historybuf.pager_history_hyperlink_open(true)
-	}
-	for y := range int(oo.num_lines) {
-		row = y
-		if need_newline {
-			sb.WriteByte('\n')
+	tl := text_lines{first: oo.start, count: int(oo.num_lines), row_cells: self.range_row_cells, continues_previous: after_pagerhist}
+	if as_ansi {
+		tl.bidi_above = self.bidi_record_above(oo.start)
+		if after_pagerhist {
+			tl.hyperlink_above = self.historybuf.pager_history_hyperlink_open(true)
 		}
-		line := self.range_line(oo.start + y)
-		if as_ansi {
-			// less has a bug where it resets colors when it sees a \r, so work
-			// around it by resetting SGR at the start of every line.
-			// see https://github.com/kovidgoyal/kitty/issues/2381
-			ansi.prev_style = CellStyle{}
-			ansi.Output = ansi.Output[:0]
-			if y == 0 && after_pagerhist {
-				// The output continues that of the line above, which can continue on this line, and end with cells
-				// not written, as they continue a multiline char written with the rows above it
-				if above, known := self.range_row_cells(oo.start - 1); known && above != nil && above[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0 {
-					ansi.previous_line_continued = true
-					last := &above[len(line.Cells)-1]
-					if last.W2.Is_multicell() != 0 && last.W2.Y() != 0 {
-						above2, known2 := self.range_row_cells(oo.start - 2)
-						ansi.skipped_to_end_of_continued_line = !known2 || (above2 != nil && above2[len(line.Cells)-1].continues_multicell_char(last, last.W2.Y()-1))
-					}
-				}
-			}
-			ansi.WriteLine(line, 0, uint(len(line.Cells)), 0, y > 0 || after_pagerhist)
-			if len(ansi.Output) > 0 {
-				sb.WriteString("\x1b[m")
-			}
-			sb.WriteString(string(ansi.Output))
-		} else {
-			var above []Cell
-			if y > 0 || after_pagerhist {
-				// the row above the oldest line is the last line of the pager history
-				above, _ = self.range_row_cells(oo.start + y - 1)
-			}
-			sb.WriteString(string(self.unicode_in_range_with_row_above(nil, line, above, 0, xlimit_for_line(line.Cells), false, y > 0 || after_pagerhist)))
-		}
-		need_newline = line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() == 0
 	}
-	if ansi.active_hyperlink_id != 0 {
-		sb.WriteString("\x1b]8;;\x1b\\")
-	}
+	self.write_lines_as_text(&sb, &tl, as_ansi, false)
 	return sb.String(), oo.reached_upper_limit, found
 }
 

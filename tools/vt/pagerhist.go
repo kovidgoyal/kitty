@@ -28,6 +28,8 @@ type pager_history struct {
 	// The hyperlink that is open at the end of the text, which continues in the lines that follow.
 	// hyperlink_max_number, the id of no hyperlink, when it is no longer in the pool, see remap_pagerhist_hyperlink()
 	active_hyperlink_id uint16
+	// The bidi record of the paragraph that is open at the end of the text, see ANSIState.bidi_row_start()
+	bidi_open LineAttrs
 	// The text of the line push() writes, as code points then as UTF-8, kept
 	// so that they are not allocated for each line
 	output []rune
@@ -41,7 +43,7 @@ func (ph *pager_history) len() int { return len(ph.buf) - ph.start }
 func (ph *pager_history) bytes() []byte { return ph.buf[ph.start:] }
 
 func (ph *pager_history) clear() {
-	ph.buf, ph.start, ph.rewrap_needed, ph.active_hyperlink_id = ph.buf[:0], 0, false, 0
+	ph.buf, ph.start, ph.rewrap_needed, ph.active_hyperlink_id, ph.bidi_open = ph.buf[:0], 0, false, 0, 0
 	ph.forget_last_line()
 }
 
@@ -89,17 +91,20 @@ func (ph *pager_history) write_string(s string) bool { return ph.write([]byte(s)
 
 // Add the line, which is leaving the history buffer
 func (ph *pager_history) push(line Line, hyperlinks *HyperlinkPool, neighbour_row func(dy int) ([]Cell, bool)) {
-	s := ANSIState{Output: ph.output[:0], Hyperlinks: hyperlinks, NeighbourRow: neighbour_row, active_hyperlink_id: ph.active_hyperlink_id}
+	s := ANSIState{Output: ph.output[:0], Hyperlinks: hyperlinks, NeighbourRow: neighbour_row, active_hyperlink_id: ph.active_hyperlink_id, bidi_open: ph.bidi_open}
+	continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
+	s.bidi_row_start(line)
 	s.WriteLine(line, 0, uint(len(line.Cells)), 0, true)
+	s.bidi_row_end(continued)
 	ph.output = s.Output
 	ph.text = ph.text[:0]
 	for _, r := range s.Output {
 		ph.text = utf8.AppendRune(ph.text, r)
 	}
-	continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
 	ph.write_string("\x1b[m")
 	if ph.write_text(ph.text) {
 		ph.active_hyperlink_id = s.active_hyperlink_id
+		ph.bidi_open = s.bidi_open
 		ph.last_line = append(ph.last_line[:0], line.Cells...)
 		if continued {
 			ph.write_string("\r")
@@ -165,6 +170,30 @@ func (ph *pager_history) rewrap(cells_in_line int) {
 	ph.buf, ph.start = out, 0
 	if ph.len() > ph.maximum_size {
 		ph.start = ph.len() - ph.maximum_size
+	}
+}
+
+// The bidi record of the paragraph the pager history ends in, which the oldest line of the history continues, 0 for none
+func (self *HistoryBuf) pager_history_bidi_open() LineAttrs {
+	if self.pagerhist != nil {
+		return self.pagerhist.bidi_open
+	}
+	return 0
+}
+
+// Called when the history becomes empty: no history line is left to continue
+// the paragraph the pager history ends in, and the serializers of the screen
+// do not look up its record, so its controls are reset where its text ends.
+// pagerhist_close_bidi_if_history_empty()
+func (self *HistoryBuf) pager_history_close_bidi_if_empty() {
+	ph := self.pagerhist
+	if self.count > 0 || ph == nil || ph.bidi_open == 0 {
+		return
+	}
+	s := ANSIState{bidi_open: ph.bidi_open}
+	s.bidi_close()
+	if ph.write_string(string(s.Output)) {
+		ph.bidi_open = 0
 	}
 }
 

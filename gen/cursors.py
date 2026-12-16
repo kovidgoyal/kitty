@@ -159,6 +159,28 @@ def main(args: list[str] = sys.argv) -> None:
         start_marker='// ',
         end_marker='',
     )
+    shape_number = {e: i + 1 for i, e in enumerate(enum_to_glfw_map)}
+    patch_file(
+        'tools/vt/screen_pointer.go',
+        'pointer shape css names',
+        '\n'.join(f'\t"{x}",' for x in enum_to_css_map.values()),
+        start_marker='// ',
+        end_marker='',
+    )
+    patch_file(
+        'tools/vt/screen_pointer.go',
+        'pointer shape names',
+        '\n'.join(f'\t"{c}": {shape_number[e]},' for c, e in css_to_enum.items()),
+        start_marker='// ',
+        end_marker='',
+    )
+    patch_file(
+        'tools/vt/screen_pointer.go',
+        'pointer shape option names',
+        '\n'.join(f'\t"{k}": {shape_number[e]},' for k, e in kitty_to_enum_map.items()),
+        start_marker='// ',
+        end_marker='',
+    )
     patch_file('tools/cmd/mouse_demo/main.go', 'all pointer shapes', '\n'.join(f'\tloop.{x},' for x in enum_to_glfw_map), start_marker='// ', end_marker='')
 
     subprocess.check_call(['glfw/glfw.py'])

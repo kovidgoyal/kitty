@@ -29,9 +29,9 @@ var _ = fmt.Print
 // right.
 //
 // A port of the "Smooth scroll regions" section of screen.c. Not ported: the
-// bidi records of rows, which the Go Screen does not keep (the places C updates
-// them are marked "bidi:"), and rendering, including the copies of the regions
-// kept while rendering is paused.
+// bidi levels and layout of rows, which the Go Screen does not reorder (the
+// places C updates them are marked "bidi:"), and rendering, including the
+// copies of the regions kept while rendering is paused.
 
 const (
 	max_smooth_scroll_regions = 4
@@ -174,9 +174,11 @@ func (self *Screen) ssr_copy_row_to_slot(r *smooth_scroll_region, y, slot uint) 
 	} else {
 		*dest = 0
 		dest.Set_has_image_placeholders(src.Has_image_placeholders())
+		// the kept row carries the line's settings
+		line_attrs_set_bidi(dest, src)
 	}
 	dest.Set_has_dirty_text(1)
-	// bidi: C keeps the levels of the row and its bidi settings in the slot here
+	// bidi: C keeps the levels of the row in the slot here
 }
 
 // Copy the slot of the overflow buffer to the cells of the rectangle in row y
@@ -188,7 +190,9 @@ func (self *Screen) ssr_copy_slot_to_row(r *smooth_scroll_region, slot, y uint) 
 		*dest = src
 	} else {
 		dest.Set_has_image_placeholders(dest.Has_image_placeholders() | src.Has_image_placeholders())
-		// bidi: C carries the bidi record of the row the cells came from here, ssr_carry_bidi_record()
+		if self.bidi_records {
+			self.ssr_carry_bidi_record(r, y, r.overflow.cells_for_line_readonly(slot), src)
+		}
 	}
 	self.ssr_mark_row_dirty(y)
 }
@@ -199,8 +203,43 @@ func (self *Screen) ssr_copy_row_to_row(r *smooth_scroll_region, src_y, dest_y u
 	copy(self.linebuf.cells_for_line(dest_y)[r.left:r.right], self.linebuf.cells_for_line_readonly(src_y)[r.left:r.right])
 	a := &self.linebuf.attrs[dest_y]
 	a.Set_has_image_placeholders(a.Has_image_placeholders() | self.linebuf.attrs[src_y].Has_image_placeholders())
-	// bidi: C carries the bidi record of row src_y here, ssr_carry_bidi_record()
+	if self.bidi_records {
+		self.ssr_carry_bidi_record(r, dest_y, self.linebuf.cells_for_line_readonly(src_y)[r.left:r.right], self.linebuf.attrs[src_y])
+	}
 	self.ssr_mark_row_dirty(dest_y)
+}
+
+// A row of a region narrower than the screen that holds no text outside it
+// takes the settings of the text moved onto it, the cells moved: the record of
+// the row it came from, none when that has none. Blank cells moved in drop its
+// record and keep the direction a leading mark set for the row's first text. A
+// row with text outside keeps its own, so that the text the scroll did not
+// move is laid out as before. ssr_carry_bidi_record()
+func (self *Screen) ssr_carry_bidi_record(r *smooth_scroll_region, y uint, moved []Cell, src LineAttrs) {
+	c := self.linebuf.cells_for_line_readonly(y)
+	for x := range r.left {
+		if c[x].HasText() {
+			return
+		}
+	}
+	for x := r.right; x < self.columns; x++ {
+		if c[x].HasText() {
+			return
+		}
+	}
+	has_text := false
+	for i := range moved {
+		if moved[i].HasText() {
+			has_text = true
+			break
+		}
+	}
+	a := &self.linebuf.attrs[y]
+	if has_text && src.Bidi_stamp() != 0 {
+		line_attrs_set_bidi(a, src)
+	} else if has_text || a.Bidi_stamp() != 0 {
+		line_attrs_set_bidi(a, 0)
+	}
 }
 
 func (self *Screen) ssr_blank_row(r *smooth_scroll_region, y uint) {
@@ -208,7 +247,9 @@ func (self *Screen) ssr_blank_row(r *smooth_scroll_region, y uint) {
 		self.linebuf.ClearLine(y, true)
 	} else {
 		clear(self.linebuf.cells_for_line_untracked(y)[r.left:r.right])
-		// bidi: C drops the bidi record of the row here, ssr_carry_bidi_record()
+		if self.bidi_records {
+			self.ssr_carry_bidi_record(r, y, nil, 0)
+		}
 	}
 	self.ssr_mark_row_dirty(y)
 }
@@ -585,6 +626,9 @@ func (self *Screen) ssr_shift_by_one_column(r *smooth_scroll_region, left bool) 
 			if entered_blank {
 				c[last] = Cell{}
 			} else {
+				if self.bidi_records && ca[0].HasText() {
+					self.bidi_line_gets_text(y)
+				}
 				c[last] = ca[0]
 				copy(ca, ca[1:k])
 				ca[k-1] = Cell{}
@@ -598,6 +642,9 @@ func (self *Screen) ssr_shift_by_one_column(r *smooth_scroll_region, left bool) 
 			if entered_blank {
 				c[first] = Cell{}
 			} else {
+				if self.bidi_records && cb[k-1].HasText() {
+					self.bidi_line_gets_text(y)
+				}
 				c[first] = cb[k-1]
 				copy(cb[1:k], cb)
 				cb[0] = Cell{}
