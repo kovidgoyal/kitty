@@ -47,6 +47,7 @@
     "which is 0 for the last run command, 1 the first on the screen, 2 the last visited and 3",
     "the last with non-empty output.",
     "cmd_output_ansi: the same with the output as ANSI.",
+    "cmd_output_ansi_placements: the same with the ANSI text placing the images in the output, for the scrollback pager.",
     "as_text: {options: text} of the screen, as given by kitty.window.as_text(), options are the names of its arguments that are",
     "true, separated by commas.",
     "linebuf, history: the text of all screen and scrollback lines.",

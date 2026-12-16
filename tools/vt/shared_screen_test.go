@@ -380,6 +380,8 @@ type screen_test_step struct {
 	Visual_lines    map[uint]string `json:"visual_lines"`
 	Cmd_output      map[int]string  `json:"cmd_output"`
 	Cmd_output_ansi map[int]string  `json:"cmd_output_ansi"`
+	// The ANSI text of the output, placing the images in it
+	Cmd_output_ansi_placements map[int]string `json:"cmd_output_ansi_placements"`
 	// The options of AsText(), as the names of the arguments of as_text() in kitty/window.py separated by commas
 	As_text         map[string]string `json:"as_text"`
 	Continued       map[uint]bool     `json:"continued"`
@@ -1021,6 +1023,11 @@ func (st *screen_test_state) check(step screen_test_step) {
 	for which, text := range step.Cmd_output_ansi {
 		if got, _, _ := s.CmdOutput(which, true, false); got != text {
 			t.Errorf("%s cmd_output_ansi %d: expected %q got %q", msg, which, text, got)
+		}
+	}
+	for which, text := range step.Cmd_output_ansi_placements {
+		if got, _, _ := s.CmdOutput(which, true, true); got != text {
+			t.Errorf("%s cmd_output_ansi_placements %d: expected %q got %q", msg, which, text, got)
 		}
 	}
 	for flags, text := range step.As_text {

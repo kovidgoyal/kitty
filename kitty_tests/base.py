@@ -403,6 +403,8 @@ class SharedTestStep(TypedDict, total=False):
     visual_lines: dict[str, str]
     cmd_output: dict[str, str]
     cmd_output_ansi: dict[str, str]
+    # the ANSI text of the output, placing the images in it
+    cmd_output_ansi_placements: dict[str, str]
     as_text: dict[str, str]
     continued: dict[str, bool]
     hyperlink_ids: dict[str, list[int]]
@@ -1031,10 +1033,14 @@ class BaseTest(TestCase):
                 if not 0 <= int(y) < s.lines:
                     raise IndexError(f'{msg} visual line out of bounds: {y}')
                 self.ae(text, str(s.visual_line(int(y))), f'{msg} visual line: {y}')
-            for key, as_ansi in (('cmd_output', False), ('cmd_output_ansi', True)):
+            for key, as_ansi, with_placements in (
+                ('cmd_output', False, False),
+                ('cmd_output_ansi', True, False),
+                ('cmd_output_ansi_placements', True, True),
+            ):
                 for which, text in step.get(key, {}).items():
                     output: list[str] = []
-                    s.cmd_output(int(which), output.append, as_ansi)
+                    s.cmd_output(int(which), output.append, as_ansi, False, False, False, with_placements)
                     self.ae(text, ''.join(output), f'{msg} {key}: {which}')
             if 'as_text' in step:
                 from kitty.window import as_text

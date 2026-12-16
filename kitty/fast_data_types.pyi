@@ -1414,7 +1414,8 @@ class Screen:
         # as_text_for_history_buf, the history for the others), so a bidi paragraph that opened stays open.
         # continued_by_next: the output of the lines below is appended to it, so a bidi paragraph they continue is left open.
         # with_placements: the ANSI text places the images of the main screen in the cells where they start, for the
-        # scrollback pager, in the images copy_images_for_pager() copies. Only for as_text_non_visual and as_text_for_history_buf.
+        # scrollback pager, in the images copy_images_for_pager() copies. Only for as_text_non_visual, as_text_for_history_buf
+        # and as_text_alternate when the alternate screen is in use, as then it writes the main screen.
         pass
     as_text_non_visual = as_text
     as_text_alternate = as_text

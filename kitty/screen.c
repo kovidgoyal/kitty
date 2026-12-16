@@ -9195,16 +9195,24 @@ as_text_for_history_buf(Screen *self, PyObject *args) {
         false);
 }
 
-static PyObject *
-as_text_generic_wrapper(Screen *self, PyObject *args, get_line_func get_line) {
-    return as_text_generic(args, self, get_line, range_row_cells_, self->lines, &self->as_ansi_buf, false, range_bidi_above, NULL, NULL, false);
-}
-
+// The text of the buffer not in use. When that is the main screen, its ANSI text can place its images, as that of
+// as_text_non_visual() does, the alternate screen has no images for the scrollback pager.
 static PyObject *
 as_text_alternate(Screen *self, PyObject *args) {
     LineBuf *original = self->linebuf;
     self->linebuf = original == self->main_linebuf ? self->alt_linebuf : self->main_linebuf;
-    PyObject *ans = as_text_generic_wrapper(self, args, get_range_line);
+    PyObject *ans = as_text_generic(
+        args,
+        self,
+        get_range_line,
+        range_row_cells_,
+        self->lines,
+        &self->as_ansi_buf,
+        false,
+        range_bidi_above,
+        NULL,
+        self->linebuf == self->main_linebuf ? screen_placements : NULL,
+        false);
     self->linebuf = original;
     return ans;
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -43,7 +42,8 @@ func (self *graphics_manager) pager_client_ids() func(img *graphics_image) uint3
 		if img.client_id != 0 {
 			return img.client_id
 		}
-		ans := uint64(max_client_id) + 1 + uint64(sort.Search(len(anonymous), func(i int) bool { return anonymous[i] >= img.internal_id }))
+		idx, _ := slices.BinarySearch(anonymous, img.internal_id)
+		ans := uint64(max_client_id) + 1 + uint64(idx)
 		if ans > math.MaxUint32 {
 			return 0
 		}
