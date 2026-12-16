@@ -370,6 +370,43 @@ func (self *app) cursor_to_offset(line, offset int) error {
 	return nil
 }
 
+// Move the cursor to the empty line after the paragraph of its line, or the
+// next paragraph, if its line is empty, or before it, if not forward, as }
+// and { do in vim, or to the end of the last line, or the start of the
+// first, if there is none
+func (self *app) paragraph_motion(forward bool) error {
+	ri, ok := self.text_pos_at(self.visual.x, self.visual.y)
+	if !ok {
+		return nil
+	}
+	n := self.view.NumLines()
+	empty := false
+	// the first line that is not empty, from the line of the cursor, then
+	// the first empty line from it
+	found := func(text string, _ int) bool { return (text == "") == empty }
+	line, err := scan_lines(self.src, n, ri.Line, forward, found)
+	if err != nil {
+		return err
+	}
+	if line > -1 {
+		empty = true
+		if line, err = scan_lines(self.src, n, line, forward, found); err != nil {
+			return err
+		}
+	}
+	switch {
+	case line > -1:
+		return self.move_cursor_to(TextPos{Line: line})
+	case forward:
+		if err = self.move_cursor_to(TextPos{Line: n - 1}); err != nil {
+			return err
+		}
+		self.visual.motion = motion_to_end
+		return nil
+	}
+	return self.move_cursor_to(TextPos{})
+}
+
 // The kinds of words that motions move by: those of vim, made of letters,
 // digits and some punctuation, or of other punctuation, or WORDs, which are
 // made of any chars that are not blank
@@ -721,6 +758,10 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 			vs.last_find = f
 			return self.do_visual(func() error { return self.find_in_line(f, max(1, n), false) })
 		})
+	case k("}"):
+		return repeat(func() error { return self.paragraph_motion(true) })
+	case k("{"):
+		return repeat(func() error { return self.paragraph_motion(false) })
 	case k("%"):
 		// a count is the percentage of the lines to go to, as in vim
 		if n, has := self.take_count(); has {

@@ -16,9 +16,6 @@ var _ = fmt.Print
 // goes to the { that matches the first } of the bottom line, showing it in
 // the top line. A count is the bracket of the line, counting from one.
 
-// The number of lines read at a time to find a matching bracket
-const bracket_batch = 256
-
 // The pairs of brackets, by the open one
 var bracket_pairs = map[byte]byte{'{': '}', '(': ')', '[': ']'}
 
@@ -87,31 +84,15 @@ func (self *app) bracket_match(line int, text string, pos int, open, closing byt
 	if i := scan(text, line); i > -1 {
 		return line, i, nil
 	}
-	num_lines := self.view.NumLines()
-	for start := line; ; {
-		first, last := start+1, start+bracket_batch
-		if !forward {
-			first, last = start-bracket_batch, start-1
-		}
-		first, last = max(0, first), min(last, num_lines-1)
-		if first > last {
-			return -1, -1, nil
-		}
-		texts, err := line_texts(self.src, first, last)
-		if err != nil {
-			return -1, -1, err
-		}
-		for k := range texts {
-			i := k
-			if !forward {
-				i = len(texts) - 1 - k
-			}
-			if j := scan(texts[i], first+i); j > -1 {
-				return first + i, j, nil
-			}
-		}
-		start = utils.IfElse(forward, last, first)
+	offset := -1
+	m, err := scan_lines(self.src, self.view.NumLines(), line+step, forward, func(text string, l int) bool {
+		offset = scan(text, l)
+		return offset > -1
+	})
+	if err != nil || m < 0 {
+		return -1, -1, err
 	}
+	return m, offset, nil
 }
 
 // Go to the bracket that matches the nth one of the top line shown, the open

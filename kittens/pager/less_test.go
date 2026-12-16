@@ -560,6 +560,33 @@ func TestCursorMatchBracket(t *testing.T) {
 	cursor(0, 0)
 }
 
+func TestParagraphMotions(t *testing.T) {
+	a := selection_app(t, "a\nb\n\n\nc\nd\n\ne end", 10, 10)
+	term := a.term.(*sim_terminal)
+	cursor := func(x, y int) {
+		t.Helper()
+		if term.cursor == nil || *term.cursor != [2]int{x, y} {
+			t.Fatalf("the cursor is at %v not %v", term.cursor, [2]int{x, y})
+		}
+	}
+	press(t, a, "c", "}")
+	cursor(0, 2)
+	// the empty lines between paragraphs are skipped
+	press(t, a, "}")
+	cursor(0, 6)
+	// the end of the last line, when there is no empty line after it
+	press(t, a, "}")
+	cursor(4, 7)
+	press(t, a, "{")
+	cursor(0, 6)
+	press(t, a, "2", "{")
+	cursor(0, 0)
+	press(t, a, "v", "}")
+	if s := a.selection_text(); s != "a\nb\n" {
+		t.Fatalf("selected %q", s)
+	}
+}
+
 func TestCursorMode(t *testing.T) {
 	a := selection_app(t, "  alpha beta,gamma one\nsecond\n\n  third line\nfour\nfive\nsix\n", 12, 4)
 	term := a.term.(*sim_terminal)

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"unicode"
+
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -296,6 +298,36 @@ func line_texts(src *Source, first, last int) ([]string, error) {
 		sc.collect(true, true, found)
 	}
 	return ans, nil
+}
+
+// The number of lines read at a time by scan_lines()
+const scan_batch = 256
+
+// The first line from the line, or the last one before it, if not forward,
+// for whose text, see line_texts(), found is true, -1 if there is none, of
+// the first num_lines lines
+func scan_lines(src *Source, num_lines, line int, forward bool, found func(text string, line int) bool) (int, error) {
+	for start := line; ; {
+		first, last := start, start+scan_batch-1
+		if !forward {
+			first, last = start-scan_batch+1, start
+		}
+		first, last = max(0, first), min(last, num_lines-1)
+		if first > last {
+			return -1, nil
+		}
+		texts, err := line_texts(src, first, last)
+		if err != nil || len(texts) == 0 {
+			return -1, err
+		}
+		for k := range texts {
+			i := utils.IfElse(forward, k, len(texts)-1-k)
+			if found(texts[i], first+i) {
+				return first + i, nil
+			}
+		}
+		start = utils.IfElse(forward, last+1, first-1)
+	}
 }
 
 // The row from which rows can still change, as text drawn later can only
