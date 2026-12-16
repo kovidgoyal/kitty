@@ -143,8 +143,10 @@ const (
 // in which case text is empty. That is also the case when the alternate screen
 // is in use, with reached_upper_limit false. reached_upper_limit is true when
 // the output starts at the oldest line of the history, in which case it may
-// continue in the pager history.
-func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upper_limit, ok bool) {
+// continue in the pager history. With with_placements, ANSI text places the
+// images of the output, which the pager creates after the virtual placements,
+// see PagerVirtualPlacements().
+func (self *Screen) CmdOutput(which int, as_ansi, with_placements bool) (text string, reached_upper_limit, ok bool) {
 	if !self.IsMainLineBuf() {
 		return "", false, false
 	}
@@ -211,6 +213,9 @@ func (self *Screen) CmdOutput(which int, as_ansi bool) (text string, reached_upp
 		if after_pagerhist {
 			tl.hyperlink_above = self.historybuf.pager_history_hyperlink_open(true)
 		}
+	}
+	if as_ansi && with_placements {
+		tl = self.with_placements(tl)
 	}
 	self.write_lines_as_text(&sb, &tl, as_ansi, false)
 	return sb.String(), oo.reached_upper_limit, found
