@@ -440,6 +440,48 @@ func (self *app) cursor_word() (word string, line, offset int, ok bool) {
 	return "", 0, 0, false
 }
 
+// The first and last chars of the word the cursor is in, or the blanks, or
+// WORD, if big is set, with the blanks after it, or before it, if there are
+// none after it, or the word after the blanks, if around is set, as the
+// text objects iw, aw, iW and aW of vim select, ok is false if the cursor
+// is not in a char
+func (self *app) word_object(around, big bool) (ct cursor_text, first, last int, ok bool) {
+	if ct, ok = self.cursor_text(); !ok || !ct.in {
+		return ct, 0, 0, false
+	}
+	n := len(ct.lt.chars)
+	class := func(j int) int { return word_class(ct.lt.char_text(j), big) }
+	// the chars from j of the class of the char j, after it, or before it, if not forward
+	extend := func(j int, forward bool) int {
+		c, step := class(j), utils.IfElse(forward, 1, -1)
+		for j+step >= 0 && j+step < n && class(j+step) == c {
+			j += step
+		}
+		return j
+	}
+	first, last = extend(ct.i, false), extend(ct.i, true)
+	if around {
+		switch {
+		case last+1 < n && (class(ct.i) == 0 || class(last+1) == 0):
+			last = extend(last+1, true)
+		case first > 0 && class(first-1) == 0:
+			first = extend(first-1, false)
+		}
+	}
+	return ct, first, last, true
+}
+
+// Select the text object of words, see word_object()
+func (self *app) select_word_object(around, big bool) error {
+	ct, first, last, ok := self.word_object(around, big)
+	if !ok {
+		return nil
+	}
+	vs := self.visual
+	vs.selecting, vs.anchor = select_chars, self.char_pos(&ct, first)
+	return self.move_cursor_to(self.char_pos(&ct, last))
+}
+
 // The kinds of words that motions move by: those of vim, made of letters,
 // digits and some punctuation, or of other punctuation, or WORDs, which are
 // made of any chars that are not blank
@@ -665,6 +707,9 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 				}
 				return self.cursor_to_char(true, false)
 			})
+		case (pending == "i" || pending == "a") && k("w", "shift+w", "W"):
+			self.take_count()
+			return self.do_visual(func() error { return self.select_word_object(pending == "a", !k("w")) })
 		case pending == "y" && k("y"):
 			self.take_count()
 			return self.copy_line()
@@ -782,6 +827,9 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 		return repeat(func() error { return self.word_motion(true, true, true) })
 	case k("g"):
 		vs.pending = "g"
+		return nil
+	case k("i", "a") && vs.selecting != no_selection:
+		vs.pending = ev.Key
 		return nil
 	case k("f", "shift+f", "F", "t", "shift+t", "T"):
 		n, _ := self.take_count()

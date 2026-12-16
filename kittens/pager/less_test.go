@@ -619,6 +619,37 @@ func TestSearchWord(t *testing.T) {
 	cursor(0, 4)
 }
 
+func TestWordObjects(t *testing.T) {
+	a := selection_app(t, "one two  three,x\nnext\n", 30, 3)
+	selects := func(x int, keys, expected string) {
+		t.Helper()
+		press(t, a, "0")
+		for range x {
+			press(t, a, "l")
+		}
+		press(t, a, "v")
+		press(t, a, strings.Split(keys, "")...)
+		if s := a.selection_text(); s != expected {
+			t.Fatalf("%s at %d selected %q not %q", keys, x, s, expected)
+		}
+		press(t, a, "esc")
+	}
+	press(t, a, "c")
+	selects(5, "iw", "two")
+	// the blanks after the word
+	selects(5, "aw", "two  ")
+	// or before it, when there are none after it
+	selects(10, "aw", "  three")
+	selects(10, "iW", "three,x")
+	selects(10, "aW", "  three,x")
+	// the blanks, and the word after them
+	selects(7, "iw", "  ")
+	selects(7, "aw", "  three")
+	if a.visual == nil || a.visual.selecting != no_selection {
+		t.Fatal("esc did not stop selecting")
+	}
+}
+
 func TestCursorMode(t *testing.T) {
 	a := selection_app(t, "  alpha beta,gamma one\nsecond\n\n  third line\nfour\nfive\nsix\n", 12, 4)
 	term := a.term.(*sim_terminal)
