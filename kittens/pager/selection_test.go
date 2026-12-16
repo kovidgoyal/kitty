@@ -5,6 +5,7 @@ package pager
 import (
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -261,6 +262,18 @@ func TestSelectionOfLongLines(t *testing.T) {
 	text = a.view.SelectedText(TextPos{1, 0, 0}, TextPos{1, 0, 0}, func(line, row, max_x int) (int, int) { return 50001, 50004 })
 	if text != "baba" {
 		t.Fatalf("%#v selected", text)
+	}
+}
+
+func TestHyperlinkOfWideChars(t *testing.T) {
+	// the text of a wide char is that of its first cell
+	src := new_source(rand.New(rand.NewPCG(1, 2)), 4096, "a \x1b]8;;file:///y\x1b\\中文x\x1b]8;;\x1b\\\n")
+	frame, err := new_test_view(t, src, false, 30, 3).Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]row_link{{2, 6, "file:///y", "中文x"}}, frame.Info[0].links, cmp.AllowUnexported(row_link{})); diff != "" {
+		t.Fatal(diff)
 	}
 }
 

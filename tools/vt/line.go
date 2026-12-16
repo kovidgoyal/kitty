@@ -99,18 +99,24 @@ func (self Line) append_cell_text(dest []rune, c *Cell) []rune {
 // The text of the cell at x. For the first cell of a multicell char this is
 // the text of the char, for its other cells it is empty.
 func (self Line) TextAt(x uint) []rune {
+	return self.AppendTextAt(nil, x)
+}
+
+// Append the text of the cell at x, as TextAt() returns it, to dest
+func (self Line) AppendTextAt(dest []rune, x uint) []rune {
 	c := &self.Cells[x]
-	if c.Ch.Is_idx() != 0 {
-		chars := self.text_cache.CharsAtIndex(c.Ch.Ch_or_idx())
-		if c.W2.Is_multicell() != 0 {
-			if c.W2.X() != 0 || c.W2.Y() != 0 || len(chars) == 0 {
-				return nil
-			}
-			return chars[1:]
-		}
-		return chars
+	if c.Ch.Is_idx() == 0 || c.W2.Is_multicell() == 0 {
+		return self.append_cell_text(dest, c)
 	}
-	return []rune{rune(c.Ch.Ch_or_idx())}
+	if c.W2.X() != 0 || c.W2.Y() != 0 {
+		return dest
+	}
+	start := len(dest)
+	if dest = self.text_cache.AppendCharsAtIndex(c.Ch.Ch_or_idx(), dest); len(dest) == start {
+		return dest
+	}
+	// the text of a multicell char is after its first codepoint
+	return append(dest[:start], dest[start+1:]...)
 }
 
 // The first codepoint of the cell at x, zero for cells that are not the first of a multicell char

@@ -614,7 +614,7 @@ c0_replace_bytes(const char *input_data, Py_ssize_t input_sz) {
         const char x = input_data[i];
         switch (x) {
             case C0_EXCEPT_NL_SPACE_TAB: {
-                const uint32_t ch = 0x2400 + x;
+                const uint32_t ch = x == 0x7f ? 0x2421 : 0x2400 + x;
                 const unsigned sz = encode_utf8(ch, buf);
                 for (unsigned c = 0; c < sz; c++, j++) output[j] = buf[c];
             } break;
@@ -639,7 +639,7 @@ c0_replace_unicode(PyObject *input) {
     for (Py_ssize_t i = 0; i < PyUnicode_GET_LENGTH(input); i++) {
         Py_UCS4 ch = PyUnicode_READ(input_kind, input_data, i);
         switch (ch) {
-            case C0_EXCEPT_NL_SPACE_TAB: ch += 0x2400; changed = true;
+            case C0_EXCEPT_NL_SPACE_TAB: ch = ch == 0x7f ? 0x2421 : ch + 0x2400; changed = true;
         }
         if (ch > maxchar) maxchar = ch;
         PyUnicode_WRITE(output_kind, output_data, i, ch);

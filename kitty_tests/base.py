@@ -944,14 +944,15 @@ class BaseTest(TestCase):
             fast_data_types.vg_set_window_limits()
 
     def run_shared_screen_test(self, test: SharedTest, screen_options: dict[str, object] | None) -> None:
+        screens: list[Screen] = []
         try:
-            self._run_shared_screen_test(test, screen_options)
+            self._run_shared_screen_test(test, screen_options, screens)
         finally:
-            for s in getattr(self, '_screens_to_verify_styles', ()):
+            for s in screens:
                 # break the reference cycle of the pointer shape handler, screens are not garbage collected
                 s.callbacks.set_pointer_shape = lambda data: None
 
-    def _run_shared_screen_test(self, test: SharedTest, screen_options: dict[str, object] | None) -> None:
+    def _run_shared_screen_test(self, test: SharedTest, screen_options: dict[str, object] | None, screens: list[Screen]) -> None:
         s: Screen | None = None
         for i, step in enumerate(test['steps']):
             msg = f'{test["name"]} step {i}'
@@ -971,6 +972,7 @@ class BaseTest(TestCase):
                 )
                 cell_size = sc.get('cell_width', 10), sc.get('cell_height', 20)
                 s.callbacks.set_pointer_shape = partial(reply_to_pointer_shape, s)
+                screens.append(s)
             c: Callbacks = s.callbacks
             result: object = None
             for name, *args in step.get('ops', ()):

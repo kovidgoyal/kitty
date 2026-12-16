@@ -118,7 +118,7 @@ func (self *View) match_marks(w *window, top, bottom int) map[int][]match_mark {
 		}
 		if !known {
 			// a line the search has not got to yet, or of which only some text is known
-			found = find_in_line(s.re, line, lt.text, found[:0])
+			found = find_in_line(s.re, line, lt.text, found[:0], -1)
 			matches = found
 		}
 		for _, m := range matches {
