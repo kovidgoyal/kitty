@@ -195,7 +195,7 @@ func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool)
 func status_hint(conf *Config, action, text string) string {
 	for _, ac := range conf.KeyboardShortcuts {
 		if ac.Name == action && ac.Args == "" {
-			return key_label(strings.Join(ac.Normalized_keys, ">")) + " " + text
+			return typed_keys(ac.Normalized_keys) + " " + text
 		}
 	}
 	return ""

@@ -760,6 +760,17 @@ def gen_go_code(defn: Definition) -> str:
                 seen.add(action)
                 a(f'"{serialize_as_go_string(action)}": "{serialize_as_go_string(sc.short_text)}",')
         a('}')
+    if mouse_shortcuts and defn.has_shortcut_titles:
+        a('// The titles of the actions of the default mouse shortcuts, by their name and arguments, as in the docs')
+        a('var MouseShortcutTitles = map[string]string{')
+        seen = set()
+        for mm in mouse_shortcuts:
+            if isinstance(mm, MouseMapping) and mm.add_to_default:
+                action = ' '.join(mm.action_def.split())
+                if action not in seen:
+                    seen.add(action)
+                    a(f'"{serialize_as_go_string(action)}": "{serialize_as_go_string(mm.short_text)}",')
+        a('}')
 
     has_parsers = bool(go_parsers or keyboard_shortcuts or mouse_shortcuts)
     a('func (c *Config) Parse(key, val string) (err error) {')

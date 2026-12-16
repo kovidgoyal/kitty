@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
@@ -30,6 +31,51 @@ var cursor_mode_keys = [][2]string{
 	{"yy Y", "Copy the line of the cursor to the clipboard"},
 	{"esc", "Stop selecting, or leave cursor mode"},
 	{"q ctrl+c", "Leave cursor mode"},
+}
+
+// The names of keys, which are typed as chars, see typed_key()
+var typed_key_names = map[string]string{
+	"apostrophe": "'", "plus": "+", "minus": "-", "equal": "=", "comma": ",", "period": ".",
+	"slash": "/", "backslash": "\\", "semicolon": ";", "grave": "`",
+}
+
+// A key of a shortcut, as typed, with shift and a letter as the uppercase
+// letter, as in the docs of less, and F-keys in uppercase
+func typed_key(key string) string {
+	mods, name := "", key
+	if i := strings.LastIndexByte(key[:len(key)-1], '+'); i > -1 {
+		mods, name = key[:i+1], key[i+1:]
+	}
+	if n := typed_key_names[name]; n != "" {
+		name = n
+	}
+	if len(name) == 1 && name[0] >= 'a' && name[0] <= 'z' && strings.Contains("+"+mods, "+shift+") {
+		mods, name = strings.Replace("+"+mods, "+shift+", "+", 1)[1:], strings.ToUpper(name)
+	}
+	return mods + key_label(name)
+}
+
+// The keys of a shortcut, as typed, without spaces when each is a single
+// char, as ZZ and -S
+func typed_keys(keys []string) string {
+	typed := make([]string, len(keys))
+	sep := ""
+	for i, k := range keys {
+		typed[i] = typed_key(k)
+		if wcswidth.Stringwidth(typed[i]) > 1 {
+			sep = " "
+		}
+	}
+	return strings.Join(typed, sep)
+}
+
+// A mouse shortcut, as in mouse_map, such as left doublepress
+func mouse_label(ac *config.MouseAction) string {
+	button := strings.ToLower(ac.Button.String())
+	if ac.Mods != 0 {
+		button = ac.Mods.String() + "+" + button
+	}
+	return button + " " + ac.Event.String()
 }
 
 // The text of the help: the keyboard shortcuts, with the titles of their
@@ -63,7 +109,7 @@ func help_text(conf *Config) string {
 		if _, seen := keys[title]; !seen {
 			titles = append(titles, title)
 		}
-		keys[title] = append(keys[title], strings.Join(ac.Normalized_keys, ">"))
+		keys[title] = append(keys[title], typed_keys(ac.Normalized_keys))
 	}
 	rows := make([][2]string, 0, len(titles))
 	for _, title := range titles {
@@ -71,6 +117,19 @@ func help_text(conf *Config) string {
 	}
 	table(&b, rows)
 	b.WriteString("A number typed before a key that scrolls is the number of lines to\nscroll by, or, for g and G, the line to go to, as in less.\n\n")
+	if len(conf.MouseShortcuts) > 0 {
+		b.WriteString(heading("Mouse"))
+		rows = rows[:0]
+		for _, ac := range conf.MouseShortcuts {
+			action := strings.TrimSpace(ac.Name + " " + ac.Args)
+			title := MouseShortcutTitles[action]
+			if title == "" {
+				title = action
+			}
+			rows = append(rows, [2]string{mouse_label(ac), title})
+		}
+		table(&b, rows)
+	}
 	b.WriteString(heading("Cursor mode"))
 	table(&b, cursor_mode_keys)
 	b.WriteString(heading("Commands, typed after :"))

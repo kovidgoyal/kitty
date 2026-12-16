@@ -333,8 +333,16 @@ func TestHelpOrder(t *testing.T) {
 			t.Fatalf("%q is not in one row:\n%s", title, ht)
 		}
 	}
-	if !strings.Contains(ht, "shift+z>shift+z x\x1b[m") {
-		t.Fatalf("the keys mapped in pager.conf are not shown:\n%s", ht)
+	// the keys as typed, as in the docs of less
+	for _, keys := range []string{"q esc ctrl+c Q ZZ x\x1b[m", " G ", "32m'\x1b", "32m-S\x1b", "32malt+N\x1b", "32mF1\x1b"} {
+		if !strings.Contains(ht, keys) {
+			t.Fatalf("the keys %q are not shown:\n%s", keys, ht)
+		}
+	}
+	// the mouse shortcuts, with their titles
+	full := help_text(conf)
+	if !strings.Contains(full, "left doublepress\x1b[m") || !strings.Contains(full, "Select a word") {
+		t.Fatalf("the mouse shortcuts are not shown:\n%s", full)
 	}
 	// an action without a title is its own title, after the others
 	if idx := strings.Index(ht, "scroll_by 3\n"); idx < last {
