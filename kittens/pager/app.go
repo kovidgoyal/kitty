@@ -30,37 +30,21 @@ const min_draw_interval = time.Second / 60
 
 // The pager, it handles the events of the terminal
 type app struct {
+	// The text shown
+	*document
 	lp       *loop.Loop
 	conf     *Config
-	view     *View
-	src      *Source
-	name     string
 	shortcut config.ShortcutTracker
 	// The width of the window
-	columns    uint
-	input_done atomic.Bool
-	// The error reading the input, if there is one
-	input_error atomic.Pointer[error]
-	// The path of the file the input is read from, empty for STDIN, how it
-	// is read, and the offset in it where reading stopped, -1 if it did not,
-	// or it is not a regular file, see follow.go
-	input_path   string
-	input_opts   input_options
-	input_offset atomic.Int64
-	// Following the input, as F does, and whether the file of the input,
-	// if it was read again for it, is still read at its end, see follow.go
-	following      bool
-	follow_reading atomic.Bool
+	columns uint
+	// Following the input, as F does, see follow.go
+	following bool
 	// Whether the view follows the input without F, see --follow
 	follow_opt bool
 	// Whether the numbers of the lines are shown, and the number of columns
 	// at the left of the window they take up, see line_numbers.go
 	line_numbers bool
 	gutter       int
-	// Whether the input changed since it was last drawn
-	input_changed atomic.Bool
-	// Whether the view was at the end of the input when it was last drawn
-	was_at_end bool
 	// When the last draw was, and whether a draw was put off until later
 	last_draw          time.Time
 	draw_later_pending bool
@@ -120,8 +104,6 @@ type app struct {
 	// Cursor mode, if it is on, and whether the cursor of the terminal is shown for it
 	visual       *visual_state
 	cursor_shown bool
-	// The line to show first, counting from zero, until it is shown, -1 for none
-	start_line int
 	// The cell of the cursor of the screen the input came from, where
 	// selecting with the keyboard starts, the line counting from zero, -1 for none
 	cursor_line, cursor_column int
@@ -132,10 +114,6 @@ type app struct {
 	// What the next key that is pressed is read by, for keys such as m
 	// that are followed by a letter, if any, see marks.go
 	key_reader *key_reader
-	// The positions marked with letters, and where the view was before the
-	// last jump, see marks.go
-	marks         map[string]view_position
-	last_position *view_position
 	// The pager that shows the help, while it is shown, see help.go
 	help *app
 	// Called instead of quitting, for the pager that shows the help
@@ -145,10 +123,46 @@ type app struct {
 	hint string
 }
 
+// The text shown, which is read by another goroutine, and the state of
+// reading it and of showing it, which the pager can switch between, see document.go
+type document struct {
+	name string
+	src  *Source
+	view *View
+	// Whether all of the input was read, and whether it changed since it
+	// was last drawn
+	input_done, input_changed atomic.Bool
+	// The error reading the input, if there is one
+	input_error atomic.Pointer[error]
+	// The path of the file the input is read from, empty for STDIN, how it
+	// is read, and the offset in it where reading stopped, -1 if it did not,
+	// or it is not a regular file, see follow.go
+	input_path   string
+	input_opts   input_options
+	input_offset atomic.Int64
+	// Whether the file of the input, if it was read again for F, is still
+	// read at its end, see follow.go
+	follow_reading atomic.Bool
+	// Whether the view was at the end of the input when it was last drawn
+	was_at_end bool
+	// The line to show first, counting from zero, until it is shown, -1 for none
+	start_line int
+	// The positions marked with letters, and where the view was before the
+	// last jump, see marks.go
+	marks         map[string]view_position
+	last_position *view_position
+}
+
+// A document showing the source, whose view follows it, if follow is set
+func new_document(src *Source, name string, follow bool) *document {
+	ans := &document{src: src, view: NewView(src, follow), name: name, was_at_end: true, start_line: -1}
+	ans.input_offset.Store(-1)
+	return ans
+}
+
 // A pager showing the input, which is read by another goroutine
 func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool) *app {
-	ans := &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}, timers: lp, start_line: -1, cursor_line: -1, follow_opt: follow}
-	ans.input_offset.Store(-1)
+	ans := &app{document: new_document(src, name, follow), lp: lp, conf: conf, term: loop_terminal{lp}, timers: lp, cursor_line: -1, follow_opt: follow}
 	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
 	ans.view.SetSelection(ans.selection_bounds, colors_style(conf.Select_fg, conf.Select_bg))
 	ans.hint = status_hint(conf, "help", "help")
@@ -174,11 +188,12 @@ func key_label(key string) string {
 	return key
 }
 
-// Start reading the input, see read_input()
+// Start reading the input of the document shown, see read_input()
 func (self *app) start_reading(f *os.File, opts input_options) {
-	self.input_opts = opts
-	opts.stopped = func(offset int64) { self.input_offset.Store(offset) }
-	go func() { self.input_finished(read_input(f, self.src, opts, self.on_input_changed)) }()
+	d := self.document
+	d.input_opts = opts
+	opts.stopped = func(offset int64) { d.input_offset.Store(offset) }
+	go func() { self.input_finished(d, read_input(f, d.src, opts, func() { self.on_input_changed(d) })) }()
 }
 
 // Show the line, counting from one, first, as soon as the input has the
@@ -208,21 +223,24 @@ func (self *app) apply_start_line() error {
 	return self.view.ScrollToLine(line)
 }
 
-// Called by the goroutine reading the input when the input changed
-func (self *app) on_input_changed() {
-	self.input_changed.Store(true)
+// Called by the goroutine reading the input of the document when the input
+// changed. The search, which can be of another document, is told too, which
+// does no harm.
+func (self *app) on_input_changed(d *document) {
+	d.input_changed.Store(true)
 	if s := self.search.Load(); s != nil {
 		s.InputChanged()
 	}
 	self.lp.WakeupMainThread()
 }
 
-// Called by the goroutine reading the input when it is done, err is the error that stopped it, if any
-func (self *app) input_finished(err error) {
+// Called by the goroutine reading the input of the document when it is
+// done, err is the error that stopped it, if any
+func (self *app) input_finished(d *document, err error) {
 	if err != nil {
-		self.input_error.Store(&err)
+		d.input_error.Store(&err)
 	}
-	self.input_done.Store(true)
+	d.input_done.Store(true)
 	if s := self.search.Load(); s != nil {
 		s.InputChanged()
 	}
