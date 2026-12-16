@@ -59,22 +59,28 @@ func (self *app) resume_reading() error {
 	opts.follow, opts.highlight, opts.keep_following = true, nil, self.follow_reading.Load
 	self.start_reading(f, opts)
 	if s := self.search.Load(); s != nil {
-		return self.restart_search(s)
+		return self.restart_search(s, self.view.search != nil)
 	}
 	return nil
 }
 
 // Start the search again, for input that is read again after the search was
-// done, keeping the match that was gone to, and whether its matches are highlighted
-func (self *app) restart_search(old *Search) error {
+// done, or another document, highlighting its matches if highlight is set,
+// keeping the match that was gone to, if the document is the same
+func (self *app) restart_search(old *Search, highlight bool) error {
 	s, err := NewSearch(self.src, old.Query, old.Regex)
 	if err != nil {
 		return err
 	}
 	old.Cancel()
 	self.search.Store(s)
-	if self.view.search != nil {
+	switch {
+	case !highlight:
+		self.view.SetSearch(nil, nil, nil)
+	case self.view.search != nil:
 		self.view.search = s
+	default:
+		self.highlight_matches(s)
 	}
 	go s.run(self.input_done.Load, func() { self.lp.WakeupMainThread() })
 	return nil

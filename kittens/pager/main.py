@@ -200,6 +200,16 @@ search for the text of the last search again.
 """,
 )
 map('Search backward', 'search_backward --allow-fallback=shifted,ascii ? start_search backward')
+map(
+    'Show only the lines that match',
+    'filter --allow-fallback=shifted,ascii & filter',
+    long_text="""
+Type text and press :kbd:`Enter` to show only the lines that have it, as
+:kbd:`&` does in :program:`less`, or those that do not, if it starts with
+:code:`!`. It is found as for a search, :kbd:`ctrl+r` switches to a regular
+expression. Press :kbd:`Enter` without typing text to show all the lines again.
+""",
+)
 map('Scroll to next match', 'next_match --allow-fallback=shifted,ascii n next_match next')
 map('Scroll to previous match', 'prev_match --allow-fallback=shifted,ascii shift+n next_match previous')
 map('Copy the selection to the clipboard', 'copy_to_clipboard --allow-fallback=shifted,ascii y copy_to_clipboard')

@@ -78,7 +78,10 @@ type app struct {
 	// A message for the status line, until the next key is pressed
 	message string
 	// The current search, if any, which the goroutine reading the input tells of changes
-	search         atomic.Pointer[Search]
+	search atomic.Pointer[Search]
+	// The filter of the text shown, if any, which the goroutine reading the
+	// text it filters tells of changes, see filter.go
+	filtering      atomic.Pointer[filter]
 	search_forward bool
 	// A jump to a match that waits for the search to find it, if any
 	jump *pending_jump
@@ -151,6 +154,8 @@ type document struct {
 	// last jump, see marks.go
 	marks         map[string]view_position
 	last_position *view_position
+	// What the text of the document is a filter of, if it is one, see filter.go
+	filter *filter
 }
 
 // A document showing the source, whose view follows it, if follow is set
@@ -228,8 +233,17 @@ func (self *app) apply_start_line() error {
 // does no harm.
 func (self *app) on_input_changed(d *document) {
 	d.input_changed.Store(true)
+	self.tell_of_input_change()
+}
+
+// Tell the search and the filter that the input of a document changed, they
+// can be of another document, which does no harm
+func (self *app) tell_of_input_change() {
 	if s := self.search.Load(); s != nil {
 		s.InputChanged()
+	}
+	if f := self.filtering.Load(); f != nil {
+		f.InputChanged()
 	}
 	self.lp.WakeupMainThread()
 }
@@ -241,10 +255,7 @@ func (self *app) input_finished(d *document, err error) {
 		d.input_error.Store(&err)
 	}
 	d.input_done.Store(true)
-	if s := self.search.Load(); s != nil {
-		s.InputChanged()
-	}
-	self.lp.WakeupMainThread()
+	self.tell_of_input_change()
 }
 
 // Show the input for the new size of the window
@@ -521,6 +532,8 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		return self.start_prompt(':')
 	case "save":
 		return self.start_prompt('s')
+	case "filter":
+		return self.start_prompt('&')
 	case "help":
 		return self.show_help()
 	case "follow":
@@ -805,6 +818,9 @@ func (self *app) status_line(pos string) string {
 	}
 	if ss := self.search_status(); ss != "" {
 		status += "  " + ss
+	}
+	if self.filter != nil {
+		status += "  &" + self.filter.pattern
 	}
 	if self.message != "" {
 		status += "  " + self.message

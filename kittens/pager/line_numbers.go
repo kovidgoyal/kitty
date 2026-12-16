@@ -38,7 +38,12 @@ func (self *app) gutter_needed() int {
 	if !self.line_numbers {
 		return 0
 	}
-	return line_number_width(self.view.NumLines()) + 1
+	n := self.view.NumLines()
+	if self.filter != nil {
+		// the numbers are those of the lines of the text filtered
+		_, _, n = self.filter.base.src.State()
+	}
+	return line_number_width(n) + 1
 }
 
 // Lay out the view at the width the gutter leaves, after it changed
@@ -68,7 +73,7 @@ func (self *app) render() (Frame, error) {
 		if y < len(frame.Info) {
 			ri := frame.Info[y]
 			if ri.Row == 0 && (y == 0 || frame.Info[y-1].Line != ri.Line) {
-				g = fmt.Sprintf("%*d ", self.gutter-1, ri.Line+1)
+				g = fmt.Sprintf("%*d ", self.gutter-1, self.line_number(ri.Line))
 			}
 		}
 		frame.Rows[y] = g + frame.Rows[y]

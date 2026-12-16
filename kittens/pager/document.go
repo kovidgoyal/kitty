@@ -1,0 +1,47 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package pager
+
+import (
+	"fmt"
+)
+
+var _ = fmt.Print
+
+// A document of the pager, with the colors of the selection, see new_document()
+func (self *app) new_document(src *Source, name string) *document {
+	d := new_document(src, name, self.follow_opt)
+	d.view.SetSelection(self.selection_bounds, colors_style(self.conf.Select_fg, self.conf.Select_bg))
+	return d
+}
+
+// Show the document, instead of the one shown, keeping the size of the
+// window, whether lines are wrapped, and the search, which then searches it
+func (self *app) show_document(d *document) error {
+	old := self.document
+	if d == old {
+		return nil
+	}
+	self.stop_following()
+	self.clear_selection()
+	self.visual, self.hints, self.jump = nil, nil, nil
+	// the images shown are those of the old source
+	self.images.reset(self.term)
+	self.virtual_sent = 0
+	self.document = d
+	d.view.SetCellSize(self.cell_width, self.cell_height)
+	if err := d.view.SetWrap(old.view.Wrap()); err != nil {
+		return err
+	}
+	self.gutter = self.gutter_needed()
+	if err := d.view.SetSize(self.text_columns(), old.view.height); err != nil {
+		return err
+	}
+	self.redraw_all()
+	if s := self.search.Load(); s != nil {
+		if err := self.restart_search(s, old.view.search != nil); err != nil {
+			return err
+		}
+	}
+	return self.draw()
+}

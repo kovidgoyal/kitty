@@ -218,6 +218,10 @@ type line_scanner struct {
 	// The line whose text is being collected, and the next of its rows to add to it
 	line, next_row int
 	text           line_text
+	// The rows of the line, with the escape codes of their formatting and
+	// hyperlinks, if with_ansi is set, see filter.go
+	with_ansi bool
+	ansi      []string
 }
 
 func new_line_scanner(src *Source, generation uint64) (*line_scanner, error) {
@@ -266,12 +270,16 @@ func (self *line_scanner) collect(ended, check_multiline bool, found func(line i
 		self.next_row = max(self.next_row, first, w.first_row())
 		for upto := min(limit, complete); self.next_row < upto; self.next_row++ {
 			self.text.append_row(w.row_line(self.next_row), self.next_row)
+			if self.with_ansi {
+				self.ansi = append(self.ansi, w.text_rect(self.next_row, self.next_row+1, 0, w.layout.columns)...)
+			}
 		}
 		if !line_ended || self.next_row < limit {
 			break
 		}
 		keep_going := found(self.line, self.text.text)
 		self.text.reset()
+		self.ansi = self.ansi[:0]
 		self.line++
 		w.forget_lines_before(self.line)
 		if !keep_going {

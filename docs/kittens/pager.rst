@@ -24,6 +24,9 @@ Some of its features:
   unless the text has an upper case letter, with all matches highlighted, even
   in huge files, as the search runs in the background
 
+* Show only the lines that match a pattern, or that do not, by pressing
+  :kbd:`&`, as in :program:`less`
+
 * Select text with the mouse, as in kitty, or with the keyboard in
   :ref:`cursor mode <pager_cursor_mode>`, and copy it to the clipboard
 

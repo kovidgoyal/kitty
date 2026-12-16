@@ -112,10 +112,16 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 				}
 			case 's':
 				err = self.save(string(p.text))
+			case '&':
+				err = self.start_filter(string(p.text))
 			default:
 				err = self.start_search(string(p.text), p.kind == '/')
 			}
 			if err != nil {
+				return err
+			}
+		} else if p.kind == '&' {
+			if err := self.stop_filter(); err != nil {
 				return err
 			}
 		} else if p.is_search() {
@@ -132,7 +138,7 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 		} else {
 			p.text = p.text[:len(p.text)-1]
 		}
-	case ev.MatchesPressOrRepeat("ctrl+r") && p.is_search():
+	case ev.MatchesPressOrRepeat("ctrl+r") && (p.is_search() || p.kind == '&'):
 		self.regex = !self.regex
 	case ev.MatchesPressOrRepeat("up"):
 		self.move_in_history(-1)
@@ -175,7 +181,7 @@ func (self *app) prompt_text() string {
 	switch {
 	case p.kind == 's':
 		ans = "Save to: "
-	case self.regex && p.is_search():
+	case self.regex && (p.is_search() || p.kind == '&'):
 		ans = "[regex] " + ans
 	}
 	return ans + string(p.text) + "█"

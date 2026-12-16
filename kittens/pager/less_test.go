@@ -782,3 +782,64 @@ func TestLineNumbers(t *testing.T) {
 		t.Fatalf("the width is %d", w)
 	}
 }
+
+func TestFilter(t *testing.T) {
+	long := strings.Repeat("x", 300) + " two"
+	a := selection_app(t, "one\n\x1b[31mtwo\x1b[m red\nthree\n"+long+"\nfour two\nfive\n", 40, 3)
+	filter := func(pattern string) {
+		t.Helper()
+		press(t, a, "&")
+		if err := a.on_text(pattern, false, false); err != nil {
+			t.Fatal(err)
+		}
+		press(t, a, "enter")
+		wait_until(t, a, "the filter is done", func() bool { return a.input_done.Load() })
+	}
+	filter("two")
+	if a.filter == nil || source_data(a.src) != "\x1b[31mtwo\x1b[39m red\n"+long+"\nfour two\n" {
+		t.Fatalf("the filtered text is %q", source_data(a.src))
+	}
+	a.columns = 80
+	if s := a.status_line(""); !strings.Contains(s, "&two") {
+		t.Fatalf("the filter is not shown: %q", s)
+	}
+	a.columns = 40
+	// the numbers of the lines are those of the text filtered
+	press(t, a, "-", "shift+n")
+	if !strings.HasPrefix(a.frame.Rows[0], "      2 ") {
+		t.Fatalf("the number of the line is not that of the text: %q", a.frame.Rows[0])
+	}
+	press(t, a, "-", "shift+n")
+	// searching in the filtered text
+	press(t, a, "/")
+	if err := a.on_text("four", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
+	if !strings.Contains(a.frame.Rows[len(a.frame.Rows)-1], "four") {
+		t.Fatalf("the match is not shown: %q", a.frame.Rows)
+	}
+	press(t, a, "esc")
+	// ! shows the lines that do not match, replacing the filter
+	filter("!two")
+	if source_data(a.src) != "one\nthree\nfive\n" {
+		t.Fatalf("the filtered text is %q", source_data(a.src))
+	}
+	// one, two red, three, five
+	filter("e")
+	press(t, a, "j")
+	// no text shows all the lines, from the line shown first
+	filter("")
+	if a.filter != nil || a.filtering.Load() != nil || top_line(a) != 1 {
+		t.Fatalf("not all the lines are shown, from line %d", top_line(a))
+	}
+	press(t, a, "&")
+	if err := a.on_text("!", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	if a.filter != nil || a.message != "No pattern to filter with" {
+		t.Fatalf("the message is %q", a.message)
+	}
+}
