@@ -21,6 +21,9 @@ const (
 	no_selection selection_kind = iota
 	select_chars
 	select_lines
+	// a block of the columns from the anchor to the cursor, of the rows
+	// from the anchor to the cursor, as ctrl+v selects in vim
+	select_block
 )
 
 // How the last key moved the cursor, which is how its desired column, see
@@ -178,6 +181,9 @@ func (self *app) update_visual() error {
 		}
 	}
 	self.select_cells(a, b)
+	if vs.selecting == select_block {
+		self.block = &block_selection{first: a, last: b, left: min(vs.anchor.X, cursor.X), right: max(vs.anchor.X, cursor.X)}
+	}
 	return self.draw()
 }
 
@@ -776,6 +782,8 @@ func (self *app) visual_key(ev *loop.KeyEvent) (err error) {
 		return self.toggle_selecting(select_chars)
 	case k("shift+v", "V"):
 		return self.toggle_selecting(select_lines)
+	case k("ctrl+v"):
+		return self.toggle_selecting(select_block)
 	case k("o"):
 		if vs.selecting == no_selection {
 			return nil

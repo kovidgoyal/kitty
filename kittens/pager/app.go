@@ -93,7 +93,9 @@ type app struct {
 	frame Frame
 	// The text selected
 	selection tui.MouseSelection
-	mouse     config.MouseShortcutTracker
+	// The block of the selection, if it is a block, see select_block
+	block *block_selection
+	mouse config.MouseShortcutTracker
 	// The command to open hyperlinks with, empty to ask the terminal to open them
 	open_link_with string
 	// Whether the terminal can open hyperlinks, the identifier of the query
@@ -856,7 +858,7 @@ func (self *app) status_line(pos string) string {
 		status += "  " + fs
 	}
 	if self.visual != nil {
-		status += utils.IfElse(self.visual.selecting == no_selection, "  -- CURSOR --", "  -- VISUAL --")
+		status += utils.IfElse(self.visual.selecting == no_selection, "  -- CURSOR --", utils.IfElse(self.visual.selecting == select_block, "  -- VISUAL BLOCK --", "  -- VISUAL --"))
 	}
 	if ss := self.search_status(); ss != "" {
 		status += "  " + ss

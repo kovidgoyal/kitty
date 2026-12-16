@@ -109,6 +109,7 @@ Keys                                        Action
 :kbd:`ctrl+d` :kbd:`ctrl+u`                 Scroll by half a page, with the cursor
 :kbd:`ctrl+f` :kbd:`ctrl+b`                 Scroll by a page, with the cursor
 :kbd:`v` :kbd:`V`                           Select chars or lines from the cursor, or stop selecting
+:kbd:`ctrl+v`                               Select a block, of the columns from the cursor, or stop selecting
 :kbd:`o`                                    Move the cursor to the other end of the selection
 :kbd:`iw` :kbd:`aw` :kbd:`iW` :kbd:`aW`     Select the word of the cursor, or with the blanks next to it, or the WORD
 :kbd:`y`                                    Copy the selection to the clipboard

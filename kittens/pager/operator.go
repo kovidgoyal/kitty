@@ -54,7 +54,7 @@ func motion_kind_of(ev *loop.KeyEvent) motion_kind {
 // Keys that are not motions cancel it.
 func (self *app) start_operator(ev *loop.KeyEvent) error {
 	vs := self.visual
-	if is_key(ev, "esc", "ctrl+c", "q", "v", "shift+v", "V", "o", "shift+y", "Y", "*", "#") {
+	if is_key(ev, "esc", "ctrl+c", "q", "v", "shift+v", "V", "o", "shift+y", "Y", "ctrl+v", "*", "#") {
 		return nil
 	}
 	anchor, ok := self.text_pos_at(vs.x, vs.y)

@@ -40,6 +40,9 @@ func (self sel_line) MaxX() int { return max(0, self.max_x) }
 
 // The columns of the row that are selected, -1 if none
 func (self *app) selection_bounds(line, row, max_x int) (start, end int) {
+	if self.block != nil {
+		return self.block.bounds(line, row, max_x)
+	}
 	return self.selection.LineBounds(sel_line{line, row, max_x})
 }
 
@@ -91,6 +94,7 @@ func (self *app) cell_size() (int, int) { return max(1, self.cell_width), max(1,
 
 // Select the cells from a to b, inclusive, which must be in order
 func (self *app) select_cells(a, b TextPos) {
+	self.block = nil
 	// a cell is selected if the selection starts in its first half and ends in its second half
 	cw, ch := self.cell_size()
 	var start, end loop.MouseEvent
@@ -111,6 +115,7 @@ func (self *app) mouse_selection(how string, ev *loop.MouseEvent) error {
 	}
 	var first, last TextPos
 	var ok bool
+	self.block = nil
 	switch how {
 	case "normal":
 		cw, ch := self.cell_size()
@@ -212,6 +217,23 @@ func (self *app) copy_selection() error {
 // Remove the selection
 func (self *app) clear_selection() {
 	self.selection.Clear()
+	self.block = nil
+}
+
+// A block selection, see select_block, which is in the rows from first to
+// last, of the columns from left to right, the columns as those of TextPos
+type block_selection struct {
+	first, last TextPos
+	left, right int
+}
+
+// The first and last columns of the row that are selected, -1 if none, see View.SetSelection()
+func (self *block_selection) bounds(line, row, max_x int) (start, end int) {
+	pos, first, last := TextPos{line, row, 0}, TextPos{self.first.Line, self.first.Row, 0}, TextPos{self.last.Line, self.last.Row, 0}
+	if pos.before(first) || last.before(pos) || self.left > max_x {
+		return -1, -1
+	}
+	return self.left, min(self.right, max_x)
 }
 
 // The hyperlink in the cell shown at x, y, if any, otherwise one with an empty URL

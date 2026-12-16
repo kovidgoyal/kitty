@@ -32,6 +32,7 @@ var cursor_mode_keys = [][2]string{
 	{"ctrl+e ctrl+y", "Scroll a line, keeping the cursor on its text"},
 	{"ctrl+d ctrl+u ctrl+f ctrl+b", "Scroll half a page or a page, with the cursor"},
 	{"v V", "Select chars or lines, from the cursor"},
+	{"ctrl+v", "Select a block, of the columns from the cursor"},
 	{"o", "Move the cursor to the other end of the selection"},
 	{"iw aw iW aW", "Select the word of the cursor, or with the blanks next to it, or the WORD"},
 	{"y", "Copy the selection to the clipboard"},

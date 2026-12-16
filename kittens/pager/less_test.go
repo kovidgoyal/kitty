@@ -696,6 +696,33 @@ func TestCopyMotions(t *testing.T) {
 	copies("y g _", 13, 0, 0)
 }
 
+func TestBlockSelection(t *testing.T) {
+	a := selection_app(t, "abcdef\nxy\nABCDEFG\n", 30, 4)
+	check := func(expected string) {
+		t.Helper()
+		if s := a.selection_text(); s != expected {
+			t.Fatalf("%q selected not %q", s, expected)
+		}
+	}
+	press(t, a, "c", "l", "ctrl+v", "j", "j", "l", "l")
+	check("bcd\ny\nBCD")
+	if s := a.status_line(""); !strings.Contains(s, "-- VISUAL BLOCK --") {
+		t.Fatalf("the mode is not shown: %q", s)
+	}
+	if diff := cmp.Diff([]string{" xxx", " x", " xxx"}, selected_cells(t, a)[:3]); diff != "" {
+		t.Fatal(diff)
+	}
+	// the other corner, and chars, then a block again
+	press(t, a, "o")
+	check("bcd\ny\nBCD")
+	press(t, a, "v")
+	check("bcdef\nxy\nABCD")
+	press(t, a, "ctrl+v", "y")
+	if a.message != "Copied 9 characters" || a.selection_text() != "" || a.block != nil {
+		t.Fatalf("y: %q %q", a.message, a.selection_text())
+	}
+}
+
 func TestCursorMode(t *testing.T) {
 	a := selection_app(t, "  alpha beta,gamma one\nsecond\n\n  third line\nfour\nfive\nsix\n", 12, 4)
 	term := a.term.(*sim_terminal)
