@@ -40,7 +40,8 @@ func key_event_for(ch rune) *loop.KeyEvent {
 // Press the keys of the commands, once all of the input was read, a command
 // that types in the status line, such as a search, ends with Enter
 func (self *app) run_start_commands() error {
-	if len(self.start_commands) == 0 || !self.input_done.Load() || self.start_line > -1 {
+	// they can run programs, see app.terminal_replied
+	if len(self.start_commands) == 0 || !self.input_done.Load() || self.start_line > -1 || !self.terminal_replied {
 		return nil
 	}
 	commands := self.start_commands

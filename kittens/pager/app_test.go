@@ -24,7 +24,10 @@ func new_test_app(t *testing.T, src *Source, follow bool) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return new_app(lp, NewConfig(), src, "test", follow)
+	a := new_app(lp, NewConfig(), src, "test", follow)
+	// as if the terminal replied to the queries sent at the start
+	a.terminal_replied = true
+	return a
 }
 
 func TestAppScrollWhileFollowing(t *testing.T) {

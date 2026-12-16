@@ -1193,11 +1193,24 @@ func TestStartCommands(t *testing.T) {
 		}
 		return a
 	}
+	// the commands, which can run programs, wait for the terminal to reply
+	a := numbered_app(t, 100, 20, 5)
+	a.terminal_replied, a.start_commands = false, []string{"G"}
+	if err := a.draw(); err != nil {
+		t.Fatal(err)
+	}
+	if a.start_commands == nil || top_line(a) != 0 {
+		t.Fatal("the commands did not wait for the terminal to reply")
+	}
+	a.terminal_replied = true
+	if err := a.run_start_commands(); err != nil || a.start_commands != nil || top_line(a) != 95 {
+		t.Fatalf("the commands were not run once the terminal replied: %v %d", err, top_line(a))
+	}
 	check(95, "G")
 	check(41, "42")
 	check(9, "10g")
 	check(50, "50%")
-	a := check(77, "/line 77")
+	a = check(77, "/line 77")
 	if a.prompt != nil || a.search.Load() == nil {
 		t.Fatal("the search was not run")
 	}
@@ -1408,6 +1421,14 @@ func TestShellCommands(t *testing.T) {
 		press(t, a, "enter")
 	}
 	t.Setenv("SHELL", "/bin/sh")
+	// no program is run until the terminal replied, as it could read the
+	// token to read the data of images with
+	a.terminal_replied = false
+	run([]string{"!"}, "echo hello")
+	if term.String() != "" || !strings.HasPrefix(a.message, "Waiting for the terminal") {
+		t.Fatalf("a program was run before the terminal replied: %q %q", term.String(), a.message)
+	}
+	a.terminal_replied = true
 	if got := a.expand_command("echo % 100%%"); got != "echo 'some file' 100%" {
 		t.Fatalf("expanded to %q", got)
 	}

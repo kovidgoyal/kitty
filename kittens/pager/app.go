@@ -69,6 +69,12 @@ type app struct {
 	// it gave one, and the save that waits for it, if any, see save.go
 	image_read_token []byte
 	saving           *pending_save
+	// Whether the terminal replied to the queries sent when the pager
+	// started, after which it has the token, if the terminal gave one, as
+	// the terminal sends it in reply to the escape code sent before them.
+	// Until then programs are not run, as they could read the token from
+	// the terminal, see shell.go.
+	terminal_replied bool
 	// The timers of a save, the loop, except in tests
 	timers config.Timers
 	// What is being typed in the status line, if anything, and whether a

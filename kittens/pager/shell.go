@@ -70,6 +70,12 @@ func (self *app) open_terminal() (io.ReadWriteCloser, error) {
 // input, if not nil, or a shell, if the command is empty, waiting for Enter
 // to be pressed after it, before the pager is shown again
 func (self *app) run_shell_command(command string, input io.Reader) error {
+	if !self.terminal_replied {
+		// the program could read the token to read the data of images
+		// with, see app.terminal_replied
+		self.message = "Waiting for the terminal to reply, try again"
+		return self.draw()
+	}
 	args := []string{user_shell()}
 	if command != "" {
 		args = append(args, "-c", self.expand_command(command))

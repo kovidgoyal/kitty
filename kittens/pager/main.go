@@ -119,6 +119,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		return "", app.start_in(opts.StartIn, opts.Pattern)
 	}
 	lp.OnCapabilitiesReceived = func(tc loop.TerminalCapabilities) error {
+		app.terminal_replied = true
 		if err := app.on_capabilities(); err != nil {
 			return err
 		}
@@ -130,7 +131,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 			in_opts.highlight = func(f *os.File) (string, error) { return highlighted_text(f, args[0], srd) }
 			app.start_reading(input_file, in_opts)
 		}
-		return nil
+		// which waited for the reply, if the input was read before it
+		return app.run_start_commands()
 	}
 	lp.OnFinalize = func() string {
 		if app.smooth.defined {
