@@ -108,31 +108,6 @@ func (self *app) run_shell_command(command string, input io.Reader) error {
 	return self.on_resume()
 }
 
-// The text of the lines, from first up to and including last, a line on
-// each line, without their formatting, see line_text
-func lines_text(src *Source, first, last int) (string, error) {
-	generation, _, _ := src.State()
-	sc, err := new_line_scanner(src, generation)
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	found := func(line int, text []byte) bool {
-		if line >= first && line <= last {
-			b.Write(text)
-			b.WriteByte('\n')
-		}
-		return line < last
-	}
-	for sc.line <= last && sc.w.parse_more() {
-		sc.collect(false, false, found)
-	}
-	if sc.line <= last {
-		sc.collect(true, true, found)
-	}
-	return b.String(), nil
-}
-
 // Pipe the lines from the mark to the rows shown, including all of them,
 // to the command, as | does in less. The mark can be ^ or $ for the start or
 // end of the text, or . for only the rows shown.
@@ -156,9 +131,14 @@ func (self *app) pipe_to_command(mark, command string) error {
 		}
 		first, last = min(first, p.line), max(last, p.line)
 	}
-	text, err := lines_text(self.src, first, last)
+	lines, err := line_texts(self.src, first, last)
 	if err != nil {
 		return err
 	}
-	return self.run_shell_command(command, strings.NewReader(text))
+	var text strings.Builder
+	for _, l := range lines {
+		text.WriteString(l)
+		text.WriteByte('\n')
+	}
+	return self.run_shell_command(command, strings.NewReader(text.String()))
 }

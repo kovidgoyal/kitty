@@ -1103,3 +1103,39 @@ func TestShellCommands(t *testing.T) {
 		t.Fatalf("the message is %q", a.message)
 	}
 }
+
+func TestMatchBrackets(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("a { b { c\n")
+	for i := range 600 {
+		fmt.Fprintf(&b, "%d (x)\n", i)
+	}
+	b.WriteString("} } [y]\nend\n")
+	a := selection_app(t, b.String(), 20, 4)
+	check := func(top int, keys ...string) {
+		t.Helper()
+		press(t, a, keys...)
+		if top_line(a) != top {
+			t.Fatalf("%v: the first line shown is %d, message: %q", keys, top_line(a), a.message)
+		}
+	}
+	// the first { matches the second }, shown in the bottom line, read in batches
+	check(598, "{")
+	if l := a.frame.Info[len(a.frame.Info)-1].Line; l != 601 {
+		t.Fatalf("the bottom line is %d", l)
+	}
+	// the bracket of the bottom line goes back to the one that matches
+	check(0, "}")
+	check(598, "2", "{")
+	check(0, "2", "}")
+	// a bracket of another kind
+	check(0, "(")
+	if a.message != "No matching bracket" {
+		t.Fatalf("the message is %q", a.message)
+	}
+	check(2, "5", "j", "(")
+	// the bracket in the top line matches in it, which is shown at the bottom
+	if l := a.frame.Info[len(a.frame.Info)-1].Line; l != 5 {
+		t.Fatalf("the bottom line is %d", l)
+	}
+}

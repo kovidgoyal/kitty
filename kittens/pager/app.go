@@ -549,6 +549,12 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		return self.start_prompt(':')
 	case "save":
 		return self.start_prompt('s')
+	case "match_bracket":
+		if b := strings.TrimSpace(args); len(b) == 1 && strings.Contains("{}()[]", b) {
+			err = self.match_bracket(b[0], count)
+		} else {
+			return fmt.Errorf("Not a bracket to match: %#v", args)
+		}
 	case "filter":
 		return self.start_prompt('&')
 	case "shell_command":

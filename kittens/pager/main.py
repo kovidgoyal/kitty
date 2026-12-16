@@ -189,6 +189,23 @@ map(
 )
 
 map(
+    'Go to the matching bracket',
+    'match_bracket --allow-fallback=shifted,ascii { match_bracket {',
+    long_text="""
+As in :program:`less`, an open bracket, :kbd:`{`, :kbd:`(` or :kbd:`[`, goes to
+the bracket that matches the first one of its kind in the top line, showing it in
+the bottom line, and a closing one, :kbd:`}`, :kbd:`)` or :kbd:`]`, goes to the
+bracket that matches the first one of its kind in the bottom line, showing it in
+the top line. A number typed before is the bracket of the line, counting from one.
+""",
+)
+map('Go to the matching bracket', 'match_bracket --allow-fallback=shifted,ascii } match_bracket }')
+map('Go to the matching bracket', 'match_bracket --allow-fallback=shifted,ascii ( match_bracket (')
+map('Go to the matching bracket', 'match_bracket --allow-fallback=shifted,ascii ) match_bracket )')
+map('Go to the matching bracket', 'match_bracket --allow-fallback=shifted,ascii [ match_bracket [')
+map('Go to the matching bracket', 'match_bracket --allow-fallback=shifted,ascii ] match_bracket ]')
+
+map(
     'Search forward',
     'search_forward --allow-fallback=shifted,ascii / start_search forward',
     long_text="""

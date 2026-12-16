@@ -250,6 +250,45 @@ func new_line_scanner(src *Source, generation uint64) (*line_scanner, error) {
 	return &line_scanner{w: w, text: line_text{text_only: true}}, nil
 }
 
+// A scanner that starts at the checkpoint of the source for the line, so
+// that the lines before it are not laid out
+func new_line_scanner_at(src *Source, generation uint64, line int) (*line_scanner, error) {
+	_, cp, ok := src.CheckpointForLine(generation, line)
+	if !ok {
+		return nil, fmt.Errorf("The text was replaced")
+	}
+	w, err := new_window(src, generation, cp, layout{wrap: true, columns: search_columns}, search_history, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &line_scanner{w: w, line: cp.line, text: line_text{text_only: true}}, nil
+}
+
+// The text of the lines, from first up to and including last, without their
+// formatting, see line_text, fewer at the end of the input
+func line_texts(src *Source, first, last int) ([]string, error) {
+	generation, _, _ := src.State()
+	first = max(0, first)
+	sc, err := new_line_scanner_at(src, generation, first)
+	if err != nil {
+		return nil, err
+	}
+	ans := make([]string, 0, max(0, last-first+1))
+	found := func(line int, text []byte) bool {
+		if line >= first && line <= last {
+			ans = append(ans, string(text))
+		}
+		return line < last
+	}
+	for sc.line <= last && sc.w.parse_more() {
+		sc.collect(false, false, found)
+	}
+	if sc.line <= last {
+		sc.collect(true, true, found)
+	}
+	return ans, nil
+}
+
 // The row from which rows can still change, as text drawn later can only
 // change the rows of the cursor and below it, and the rows above it that the
 // multiline chars that take up those rows are in, see window.parse_to_row().
