@@ -905,9 +905,13 @@ func TestStartIn(t *testing.T) {
 func wait_until(t *testing.T, a *app, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	// the changes are applied before the condition is checked, as it can
-	// be true before they are, when the input is read at once
+	// the condition must be true both before and after the changes are
+	// applied and drawn: it can be true before they are, when the input is
+	// read at once, and become true after they are, but before the check,
+	// such as input_done, set by the goroutine reading the input after the
+	// changes were applied and drawn, but before the condition is checked
 	for {
+		ready := cond()
 		if err := a.apply_input_changes(); err != nil {
 			t.Fatal(err)
 		}
@@ -917,7 +921,8 @@ func wait_until(t *testing.T, a *app, what string, cond func() bool) {
 		if err := a.draw(); err != nil {
 			t.Fatal(err)
 		}
-		if cond() {
+		now_ready := cond()
+		if ready && now_ready {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -925,7 +930,10 @@ func wait_until(t *testing.T, a *app, what string, cond func() bool) {
 			t.Fatalf("timed out waiting for: %s\nsize: %d lines: %d info: %+v follow: %v at_end: %v done: %v following: %v reading: %v search: %q offset: %d",
 				what, size, lines, a.frame.Info, a.view.follow, a.was_at_end, a.input_done.Load(), a.following, a.follow_reading.Load(), a.search_status(), a.input_offset.Load())
 		}
-		time.Sleep(time.Millisecond)
+		if !now_ready {
+			// when it became true, it is checked again at once
+			time.Sleep(time.Millisecond)
+		}
 	}
 }
 
