@@ -277,6 +277,9 @@ typedef struct {
 typedef struct PagerPlacement {
     int32_t row;
     uint32_t column;
+    // placements that start in the same cell are written in the order they are drawn in
+    int32_t z_index;
+    id_type image_id, ref_id;
     char cmd[200];
 } PagerPlacement;
 

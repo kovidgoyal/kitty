@@ -1014,12 +1014,12 @@ func (st *screen_test_state) check(step screen_test_step) {
 		t.Fatalf("%s: unknown multiline_chars check: %s", msg, step.Multiline_chars)
 	}
 	for which, text := range step.Cmd_output {
-		if got, _, _ := s.CmdOutput(which, false); got != text {
+		if got, _, _ := s.CmdOutput(which, false, false); got != text {
 			t.Errorf("%s cmd_output %d: expected %q got %q", msg, which, text, got)
 		}
 	}
 	for which, text := range step.Cmd_output_ansi {
-		if got, _, _ := s.CmdOutput(which, true); got != text {
+		if got, _, _ := s.CmdOutput(which, true, false); got != text {
 			t.Errorf("%s cmd_output_ansi %d: expected %q got %q", msg, which, text, got)
 		}
 	}
@@ -1038,6 +1038,8 @@ func (st *screen_test_state) check(step screen_test_step) {
 				opts.AlternateScreen = true
 			case "add_cursor":
 				opts.Cursor = true
+			case "add_placements":
+				opts.Placements = true
 			default:
 				t.Fatalf("%s: unknown as_text option: %s", msg, f)
 			}

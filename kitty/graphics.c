@@ -1826,12 +1826,16 @@ static int
 cmp_pager_placements(const void *a_, const void *b_) {
     const PagerPlacement *a = a_, *b = b_;
     if (a->row != b->row) return a->row < b->row ? -1 : 1;
-    return a->column < b->column ? -1 : (a->column > b->column ? 1 : 0);
+    if (a->column != b->column) return a->column < b->column ? -1 : 1;
+    // then in the order they are drawn in, see grman_update_layers()
+    if (a->z_index != b->z_index) return a->z_index < b->z_index ? -1 : 1;
+    if (a->image_id != b->image_id) return a->image_id < b->image_id ? -1 : 1;
+    return a->ref_id < b->ref_id ? -1 : (a->ref_id > b->ref_id ? 1 : 0);
 }
 
 // The placements of the images of self as the escape codes with which the
 // scrollback pager places them in the images copied by
-// grman_copy_images_for_pager(), sorted by row and column. With
+// grman_copy_images_for_pager(), sorted by row and column, then in draw order. With
 // virtual_placements, the virtual placements, which images shown with Unicode
 // placeholders use, otherwise those that start in rows [first_row, limit_row)
 // and in the columns of the screen, as those after them are not shown, and the
@@ -1874,6 +1878,9 @@ grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t f
             PagerPlacement *p = *ans + count++;
             p->row = row;
             p->column = column;
+            p->z_index = ref->z_index;
+            p->image_id = img->internal_id;
+            p->ref_id = ref->internal_id;
             snprintf(
                 p->cmd,
                 sizeof(p->cmd),

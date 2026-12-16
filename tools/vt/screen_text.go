@@ -25,6 +25,15 @@ type text_lines struct {
 	continued_by_next bool
 	// A newline follows the last line, unless it is continued
 	trailing_newline bool
+	// The placements of images in the lines, by the range line they start in,
+	// written in ANSI text for the scrollback pager, see with_placements()
+	placements []pager_placement
+}
+
+// The lines, with the placements of the images of the main screen in them
+func (self *Screen) with_placements(tl text_lines) text_lines {
+	tl.placements = self.main_grman.pager_placements(false, int32(tl.first), int32(tl.first+tl.count), self.columns)
+	return tl
 }
 
 // Write the lines as text, as ANSI text if as_ansi, with a \r after each line if wrap_markers. as_text_generic()
@@ -52,6 +61,16 @@ func (self *Screen) write_lines_as_text(sb *strings.Builder, tl *text_lines, as_
 			s.prev_style = CellStyle{}
 			s.Output = s.Output[:0]
 			s.bidi_row_start(line)
+			// the placements that start in the line
+			row := int32(tl.first + y)
+			for len(tl.placements) > 0 && tl.placements[0].row < row {
+				tl.placements = tl.placements[1:]
+			}
+			n := 0
+			for n < len(tl.placements) && tl.placements[n].row == row {
+				n++
+			}
+			s.placements, tl.placements = tl.placements[:n], tl.placements[n:]
 			if y == 0 && tl.continues_previous {
 				// The text continues that of the line above, which can continue on this line, and end with cells
 				// not written, as they continue a multiline char written with the rows above it
@@ -161,6 +180,10 @@ type AsTextOptions struct {
 	AlternateScreen bool
 	// End with the escape codes that set the position, visibility and shape of the cursor
 	Cursor bool
+	// The ANSI text of the main screen and its history places the images in
+	// it, for the scrollback pager, which is given copies of the images, see
+	// PagerVirtualPlacements()
+	Placements bool
 }
 
 // The text of the lines of the screen, as shown, or not scrolled when the
@@ -168,13 +191,21 @@ type AsTextOptions struct {
 func (self *Screen) AsText(opts AsTextOptions) string {
 	var sb strings.Builder
 	add_history := opts.History && self.IsMainLineBuf() != opts.AlternateScreen
+	add_placements := opts.Placements && opts.ANSI && add_history
 	// The history comes first, its text continues in that of the screen
 	if add_history {
+		if add_placements {
+			sb.WriteString(self.PagerVirtualPlacements())
+		}
 		pht := self.pager_history_text(opts.ANSI, opts.WrapMarkers)
 		sb.WriteString(pht)
 		tl := self.history_text_lines(pht != "")
+		if add_placements {
+			tl = self.with_placements(tl)
+		}
 		self.write_lines_as_text(&sb, &tl, opts.ANSI, opts.WrapMarkers)
-		if opts.ANSI && (pht != "" || tl.count > 0) {
+		// the virtual placements are text of the history, even when there are none
+		if opts.ANSI && (pht != "" || tl.count > 0 || add_placements) {
 			sb.WriteString("\x1b[m")
 		}
 	}
@@ -188,6 +219,9 @@ func (self *Screen) AsText(opts AsTextOptions) string {
 	var tl text_lines
 	if opts.AlternateScreen || add_history {
 		tl = self.screen_text_lines(add_history)
+		if add_placements {
+			tl = self.with_placements(tl)
+		}
 	} else {
 		tl = self.visual_text_lines()
 	}
