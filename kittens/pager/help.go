@@ -93,8 +93,8 @@ func help_text(conf *Config) string {
 // Show the help, in another pager, see help_text()
 func (self *app) show_help() error {
 	if self.on_quit != nil {
-		// this is the pager showing the help
-		return nil
+		// this is the pager showing the help, which the key closes
+		return self.on_quit()
 	}
 	src := NewSource()
 	src.Feed([]byte(help_text(self.conf)))

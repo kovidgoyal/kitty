@@ -274,8 +274,8 @@ func TestHelp(t *testing.T) {
 	if !strings.Contains(text, "Keyboard shortcuts") {
 		t.Fatalf("the help is not shown: %q", text)
 	}
-	// the keys move in the help, and F1 does not show it again
-	press(t, a, "j", "f1")
+	// the keys move in the help
+	press(t, a, "j")
 	if top_line(h) != 1 || h.help != nil || a.help != h {
 		t.Fatalf("keys were not those of the help: %d", top_line(h))
 	}
@@ -296,6 +296,11 @@ func TestHelp(t *testing.T) {
 	press(t, a, "esc", "q")
 	if a.help != nil {
 		t.Fatal("q did not close the help")
+	}
+	// F1 closes it too
+	press(t, a, "f1", "f1")
+	if a.help != nil {
+		t.Fatal("F1 did not close the help")
 	}
 	if top_line(a) != 5 || !strings.Contains(a.frame.Rows[0], "line 5") {
 		t.Fatalf("the pager was not shown again: %d", top_line(a))
