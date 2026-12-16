@@ -407,6 +407,39 @@ func (self *app) paragraph_motion(forward bool) error {
 	return self.move_cursor_to(TextPos{})
 }
 
+// The word the cursor is in, or the next one in its line, preferring words
+// of letters and digits, see char_class(), with its line and the offset of
+// its first char in the text of the line, as * and # find, ok is false if
+// there is none
+func (self *app) cursor_word() (word string, line, offset int, ok bool) {
+	ct, ok := self.cursor_text()
+	if !ok {
+		return
+	}
+	chars := ct.lt.chars
+	class := func(j int) int { return char_class(ct.lt.char_text(j)) }
+	for _, want := range []int{1, 2} {
+		for j := utils.IfElse(ct.in, ct.i, ct.i+1); j < len(chars); j++ {
+			if class(j) != want {
+				continue
+			}
+			first, last := j, j
+			for first > 0 && class(first-1) == want {
+				first--
+			}
+			for last+1 < len(chars) && class(last+1) == want {
+				last++
+			}
+			end := len(ct.lt.text)
+			if last+1 < len(chars) {
+				end = chars[last+1].offset
+			}
+			return string(ct.lt.text[chars[first].offset:end]), ct.line, chars[first].offset, true
+		}
+	}
+	return "", 0, 0, false
+}
+
 // The kinds of words that motions move by: those of vim, made of letters,
 // digits and some punctuation, or of other punctuation, or WORDs, which are
 // made of any chars that are not blank
@@ -758,6 +791,14 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 			vs.last_find = f
 			return self.do_visual(func() error { return self.find_in_line(f, max(1, n), false) })
 		})
+	case k("*", "#"):
+		self.take_count()
+		word, line, offset, found := self.cursor_word()
+		if !found {
+			self.message = "No word under the cursor"
+			return self.draw()
+		}
+		return self.search_word(word, line, offset, k("*"))
 	case k("}"):
 		return repeat(func() error { return self.paragraph_motion(true) })
 	case k("{"):

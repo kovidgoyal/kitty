@@ -100,6 +100,7 @@ Keys                                        Action
 :kbd:`g_`                                   Move to the last char of the line that is not blank
 :kbd:`f` :kbd:`F` :kbd:`t` :kbd:`T`         Move to the next char typed in the line, or the previous one, or next to it
 :kbd:`;` :kbd:`,`                           Repeat the last of those moves, or in the other direction
+:kbd:`*` :kbd:`#`                           Search for the word of the cursor, forward or backward
 :kbd:`{` :kbd:`}`                           Move to the empty line before or after the paragraph
 :kbd:`%`                                    Move to the bracket that matches the next one in the line, or to the percentage of the lines typed before
 :kbd:`gg` :kbd:`G`                          Move to the first or last line, or the line of the number typed before

@@ -587,6 +587,38 @@ func TestParagraphMotions(t *testing.T) {
 	}
 }
 
+func TestSearchWord(t *testing.T) {
+	a := selection_app(t, "foo food\n  foo, x.y\nbar foo\nx.y ==\n==\n", 20, 5)
+	term := a.term.(*sim_terminal)
+	cursor := func(x, y int) {
+		t.Helper()
+		wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
+		if term.cursor == nil || *term.cursor != [2]int{x, y} {
+			t.Fatalf("the cursor is at %v not %v", term.cursor, [2]int{x, y})
+		}
+	}
+	// the whole word, not food
+	press(t, a, "c", "*")
+	cursor(2, 1)
+	if q := a.search.Load().Query; q != `\bfoo\b` {
+		t.Fatalf("the query is %q", q)
+	}
+	press(t, a, "*")
+	cursor(4, 2)
+	press(t, a, "n")
+	cursor(0, 0)
+	press(t, a, "#")
+	cursor(4, 2)
+	// the next word in the line, from blanks
+	press(t, a, "k", "0", "*")
+	cursor(4, 2)
+	// words of letters after the cursor, before words of other chars
+	press(t, a, "g", "g", "j", "f", ",", "*")
+	cursor(0, 3)
+	press(t, a, "f", "=", "*")
+	cursor(0, 4)
+}
+
 func TestCursorMode(t *testing.T) {
 	a := selection_app(t, "  alpha beta,gamma one\nsecond\n\n  third line\nfour\nfive\nsix\n", 12, 4)
 	term := a.term.(*sim_terminal)

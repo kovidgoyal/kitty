@@ -5,9 +5,11 @@ package pager
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -308,12 +310,43 @@ func (self *app) new_search(query string, invert bool) (*Search, error) {
 	if invert {
 		s.invert()
 	}
+	self.run_search(s)
+	return s, nil
+}
+
+// Run the search, highlighting its matches, replacing the search, if any
+func (self *app) run_search(s *Search) {
 	self.clear_search()
 	self.search_spans = false
 	self.search.Store(s)
 	self.highlight_matches(s)
 	go s.run(self.input_done.Load, func() { self.lp.WakeupMainThread() })
-	return s, nil
+}
+
+// Search for the word, which starts at the offset in the text of the line,
+// going to the next match after it, or the one before it, if not forward,
+// as * and # do in vim. The whole word is found, if it starts and ends with
+// the chars of words of regular expressions.
+func (self *app) search_word(word string, line, offset int, forward bool) error {
+	query := regexp.QuoteMeta(word)
+	is_word_char := func(c byte) bool {
+		return c == '_' || c < utf8.RuneSelf && (unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c)))
+	}
+	if is_word_char(word[0]) {
+		query = `\b` + query
+	}
+	if is_word_char(word[len(word)-1]) {
+		query += `\b`
+	}
+	s, err := new_search(self.src, query, true, self.case_sensitive)
+	if err != nil {
+		return err
+	}
+	self.run_search(s)
+	self.search_forward = forward
+	self.remember_position()
+	self.jump = &pending_jump{from: Match{Line: line, Start: offset}, forward: forward}
+	return self.do_jump()
 }
 
 // Highlight the matches of the search, see the clear_search action
