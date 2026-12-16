@@ -49,12 +49,15 @@ Keyboard shortcuts
 --------------------
 
 The keys are those of :program:`less`, see the :ref:`list below
-<conf-kitten-pager-shortcuts>`. Press :kbd:`h` to see them in the pager.
+<conf-kitten-pager-shortcuts>`. Press :kbd:`F1` to see them in the pager, the
+key is shown at the right of the status line. :kbd:`h` :kbd:`j` :kbd:`k`
+:kbd:`l` scroll left, down, up and right, as in :program:`vim`.
 As in :program:`less`:
 
 * A number typed before a key that scrolls is the number of lines to
-  scroll by, so :kbd:`5j` scrolls five lines down. For :kbd:`g` and :kbd:`G`
-  it is the line to go to, and for :kbd:`p` the percentage of the text.
+  scroll by, so :kbd:`5j` scrolls five lines down, or the number of columns,
+  for :kbd:`h` and :kbd:`l`. For :kbd:`g` and :kbd:`G` it is the line to go
+  to, and for :kbd:`p` the percentage of the text.
 
 * :kbd:`m` followed by a letter marks the position shown with it, :kbd:`'`
   followed by the letter goes back to it. :kbd:`''` goes back to where the

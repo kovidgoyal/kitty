@@ -35,7 +35,7 @@ func press(t *testing.T, a *app, keys ...string) {
 		switch ev.Key {
 		case "esc":
 			ev.Key = "ESCAPE"
-		case "enter", "tab", "up", "down", "backspace":
+		case "enter", "tab", "up", "down", "left", "right", "backspace", "f1":
 			ev.Key = strings.ToUpper(ev.Key)
 		}
 		if len([]rune(ev.Key)) == 1 && ev.Mods&^loop.SHIFT == 0 {
@@ -102,6 +102,27 @@ func TestCounts(t *testing.T) {
 	check(12, "j")
 	// a key that is not a command drops it
 	check(13, "3", "x", "j")
+}
+
+func TestSidewaysKeys(t *testing.T) {
+	a := selection_app(t, strings.Repeat("0123456789", 10)+"\nshort\n", 20, 4)
+	check := func(x int, keys ...string) {
+		t.Helper()
+		press(t, a, keys...)
+		if a.view.X() != x {
+			t.Fatalf("%v: the first column shown is %d not %d", keys, a.view.X(), x)
+		}
+	}
+	// wrapped lines are not scrolled sideways
+	check(0, "l")
+	press(t, a, "-", "shift+s")
+	check(10, "l")
+	check(20, "l")
+	check(10, "h")
+	// a count is the number of columns
+	check(13, "3", "l")
+	check(9, "4", "h")
+	check(0, "h")
 }
 
 func TestCommands(t *testing.T) {
@@ -225,20 +246,24 @@ func TestMarks(t *testing.T) {
 
 func TestHelp(t *testing.T) {
 	a := numbered_app(t, 100, 40, 10)
-	press(t, a, "5", "j", "h")
+	// the key of the help is shown at the right of the status line
+	if s := a.status_line(""); !strings.HasSuffix(s, " F1 help ") {
+		t.Fatalf("the key of the help is not shown: %q", s)
+	}
+	press(t, a, "5", "j", "f1")
 	if a.help == nil {
 		t.Fatal("no help")
 	}
 	h := a.help
-	if s := h.status_line(""); !strings.HasPrefix(s, "Help") {
+	if s := h.status_line(""); !strings.HasPrefix(s, "Help") || !strings.HasSuffix(s, " q close help ") {
 		t.Fatalf("the status of the help is %q", s)
 	}
 	text := strings.Join(h.frame.Rows, "\n")
 	if !strings.Contains(text, "Keyboard shortcuts") {
 		t.Fatalf("the help is not shown: %q", text)
 	}
-	// the keys move in the help, and h does not show it again
-	press(t, a, "j", "h")
+	// the keys move in the help, and F1 does not show it again
+	press(t, a, "j", "f1")
 	if top_line(h) != 1 || h.help != nil || a.help != h {
 		t.Fatalf("keys were not those of the help: %d", top_line(h))
 	}

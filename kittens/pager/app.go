@@ -124,6 +124,9 @@ type app struct {
 	help *app
 	// Called instead of quitting, for the pager that shows the help
 	on_quit func() error
+	// The key that shows the help, or closes it, with what it does, shown at
+	// the right of the status line, empty if none, see status_hint()
+	hint string
 }
 
 // A pager showing the input, which is read by another goroutine
@@ -131,7 +134,27 @@ func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool)
 	ans := &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}, timers: lp, start_line: -1, cursor_line: -1}
 	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
 	ans.view.SetSelection(ans.selection_bounds, colors_style(conf.Select_fg, conf.Select_bg))
+	ans.hint = status_hint(conf, "help", "help")
 	return ans
+}
+
+// The first key mapped to the action, with the text, for the right of the
+// status line, so that the help can be found, empty if the action has no key
+func status_hint(conf *Config, action, text string) string {
+	for _, ac := range conf.KeyboardShortcuts {
+		if ac.Name == action && ac.Args == "" {
+			return key_label(strings.Join(ac.Normalized_keys, ">")) + " " + text
+		}
+	}
+	return ""
+}
+
+// The name of a key, as it is shown to the user, such as F1 for f1
+func key_label(key string) string {
+	if len(key) > 1 && key[0] == 'f' && strings.Trim(key[1:], "0123456789") == "" {
+		return strings.ToUpper(key)
+	}
+	return key
 }
 
 // Start reading the input, see read_input()
@@ -736,6 +759,12 @@ func (self *app) status_line(pos string) string {
 	}
 	if self.count > 0 {
 		status += "  " + strconv.Itoa(self.count)
+	}
+	// the hint, at the right, if there is room for it
+	if self.hint != "" {
+		if room := int(self.columns) - wcswidth.Stringwidth(status) - wcswidth.Stringwidth(self.hint) - 1; room >= 2 {
+			status += strings.Repeat(" ", room) + self.hint + " "
+		}
 	}
 	return self.padded_status(status)
 }

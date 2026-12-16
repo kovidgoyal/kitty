@@ -100,6 +100,7 @@ func (self *app) show_help() error {
 	src.Feed([]byte(help_text(self.conf)))
 	h := new_app(self.lp, self.conf, src, "Help", false)
 	h.input_done.Store(true)
+	h.hint = status_hint(self.conf, "quit", "close help")
 	h.term, h.timers, h.open_link_with = self.term, self.timers, self.open_link_with
 	h.smooth.supported, h.smooth.horizontal_supported = self.smooth.supported, self.smooth.horizontal_supported
 	h.on_quit = func() error {

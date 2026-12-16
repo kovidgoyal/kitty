@@ -143,13 +143,17 @@ map(
     'Scroll right half page',
     'scroll_right right scroll_sideways half-page-right',
     long_text="""
-Scroll sideways, when lines are not wrapped. Use, for example,
-:code:`scroll_sideways 4` to scroll by a number of columns, to the left if negative.
+Scroll sideways, when lines are not wrapped. A number typed before the key is
+the number of columns to scroll by, so :kbd:`4l` scrolls four columns right.
+Use, for example, :code:`scroll_sideways 4` to always scroll by a number of
+columns, to the left if negative.
 """,
 )
+map('Scroll right half page', 'scroll_right --allow-fallback=shifted,ascii l scroll_sideways half-page-right')
 map('Scroll right half page', 'scroll_right --allow-fallback=shifted,ascii alt+) scroll_sideways half-page-right')
 
 map('Scroll left half page', 'scroll_left left scroll_sideways half-page-left')
+map('Scroll left half page', 'scroll_left --allow-fallback=shifted,ascii h scroll_sideways half-page-left')
 map('Scroll left half page', 'scroll_left --allow-fallback=shifted,ascii alt+( scroll_sideways half-page-left')
 
 map('Scroll to the end of the longest line shown', 'scroll_line_end ctrl+right scroll_to line-end')
@@ -214,9 +218,7 @@ images in it is saved too, so that the file shows them when written to the
 terminal, with :code:`cat` for instance.
 """,
 )
-map('Show help', 'help --allow-fallback=shifted,ascii h help', long_text='Show the keyboard shortcuts and commands')
-map('Show help', 'help --allow-fallback=shifted,ascii shift+h help')
-map('Show help', 'help f1 help')
+map('Show help', 'help f1 help', long_text='Show the keyboard shortcuts and commands, the key is shown in the status line')
 map('Show where in the text the view is', 'show_position --allow-fallback=shifted,ascii = show_position')
 map('Show where in the text the view is', 'show_position --allow-fallback=shifted,ascii ctrl+g show_position')
 map('Redraw the screen', 'redraw --allow-fallback=shifted,ascii r redraw')
