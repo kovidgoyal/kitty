@@ -36,8 +36,8 @@ Some of its features:
 * Highlight the syntax of source code files, with :program:`pygments` style
   color schemes, for light and dark terminals
 
-* Follow text that grows, as :program:`tail -f` does, with :option:`--follow
-  <kitty +kitten pager --follow>`
+* Follow text that grows, as :program:`tail -f` does, by pressing :kbd:`F`, or
+  with :option:`--follow <kitty +kitten pager --follow>`
 
 * Save the text, with its formatting and images, to a file
 

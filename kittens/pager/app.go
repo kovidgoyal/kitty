@@ -41,6 +41,18 @@ type app struct {
 	input_done atomic.Bool
 	// The error reading the input, if there is one
 	input_error atomic.Pointer[error]
+	// The path of the file the input is read from, empty for STDIN, how it
+	// is read, and the offset in it where reading stopped, -1 if it did not,
+	// or it is not a regular file, see follow.go
+	input_path   string
+	input_opts   input_options
+	input_offset atomic.Int64
+	// Following the input, as F does, and whether the file of the input,
+	// if it was read again for it, is still read at its end, see follow.go
+	following      bool
+	follow_reading atomic.Bool
+	// Whether the view follows the input without F, see --follow
+	follow_opt bool
 	// Whether the input changed since it was last drawn
 	input_changed atomic.Bool
 	// Whether the view was at the end of the input when it was last drawn
@@ -131,7 +143,8 @@ type app struct {
 
 // A pager showing the input, which is read by another goroutine
 func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool) *app {
-	ans := &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}, timers: lp, start_line: -1, cursor_line: -1}
+	ans := &app{lp: lp, conf: conf, src: src, view: NewView(src, follow), name: name, was_at_end: true, term: loop_terminal{lp}, timers: lp, start_line: -1, cursor_line: -1, follow_opt: follow}
+	ans.input_offset.Store(-1)
 	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
 	ans.view.SetSelection(ans.selection_bounds, colors_style(conf.Select_fg, conf.Select_bg))
 	ans.hint = status_hint(conf, "help", "help")
@@ -159,6 +172,8 @@ func key_label(key string) string {
 
 // Start reading the input, see read_input()
 func (self *app) start_reading(f *os.File, opts input_options) {
+	self.input_opts = opts
+	opts.stopped = func(offset int64) { self.input_offset.Store(offset) }
 	go func() { self.input_finished(read_input(f, self.src, opts, self.on_input_changed)) }()
 }
 
@@ -484,6 +499,8 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		return self.start_prompt('s')
 	case "help":
 		return self.show_help()
+	case "follow":
+		err = self.start_following()
 	case "show_position":
 		self.message = self.position_text()
 	case "redraw":
@@ -522,6 +539,14 @@ func (self *app) on_key_event(ev *loop.KeyEvent) error {
 	// a message is shown until the next key is pressed
 	had_message := self.message != ""
 	self.message = ""
+	if self.following {
+		// any key stops following, ctrl+c and ctrl+x do only that, as in less
+		self.stop_following()
+		if ev.MatchesPressOrRepeat("ctrl+c") || ev.MatchesPressOrRepeat("ctrl+x") {
+			ev.Handled = true
+			return self.draw()
+		}
+	}
 	if self.add_to_count(ev) {
 		return self.draw()
 	}
@@ -698,6 +723,9 @@ func (self *app) wheel_pixels(ev *loop.MouseEvent) (dx, dy float64) {
 // Scroll with the wheel, smoothly, if the terminal supports it, in the
 // direction it scrolls in most
 func (self *app) on_wheel(ev *loop.MouseEvent) error {
+	if self.following {
+		self.stop_following()
+	}
 	if self.smooth.supported {
 		dx, dy := self.wheel_pixels(ev)
 		horizontal := math.Abs(dx) > math.Abs(dy)
@@ -754,6 +782,8 @@ func (self *app) status_line(pos string) string {
 	}
 	if e := self.input_error.Load(); e != nil {
 		status += "  " + (*e).Error()
+	} else if self.following {
+		status += "  Waiting for data, ctrl+c to stop"
 	} else if !self.input_done.Load() {
 		status += "  (loading)"
 	}

@@ -82,6 +82,9 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		return 1, err
 	}
 	app := new_app(lp, conf, src, name, opts.Follow)
+	if len(args) > 0 {
+		app.input_path = args[0]
+	}
 	app.open_link_with = opts.OpenLinkWith
 	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
 	if err = app.view.SetWrap(!opts.ChopLongLines); err != nil {

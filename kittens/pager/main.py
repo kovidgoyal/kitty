@@ -114,6 +114,16 @@ map('Scroll to bottom', 'scroll_bottom > scroll_to end')
 map('Scroll to bottom', 'scroll_bottom alt+> scroll_to end')
 
 map(
+    'Follow the end of the text',
+    'follow --allow-fallback=shifted,ascii shift+f follow',
+    long_text="""
+Show the end of the text, and keep showing it as it grows, as :program:`tail -f`
+does, until a key is pressed, :kbd:`ctrl+c` to only stop following. A file is
+read for more data, as with :option:`--follow <kitty +kitten pager --follow>`.
+""",
+)
+
+map(
     'Scroll to a percentage of the text',
     'scroll_percent --allow-fallback=shifted,ascii p scroll_to percent',
     long_text='Type the percentage first, for example :kbd:`50p`. Without one, scroll to the top.',

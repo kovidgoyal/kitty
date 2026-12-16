@@ -5,8 +5,10 @@ package pager
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
@@ -568,5 +570,93 @@ func TestStartIn(t *testing.T) {
 	}
 	if a.prompt == nil || a.prompt.kind != '/' {
 		t.Fatal("not typing a search")
+	}
+}
+
+// Wait until the condition is true, drawing as on_wakeup() does, without
+// its timers, which need the loop
+func wait_until(t *testing.T, a *app, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for: %s", what)
+		}
+		time.Sleep(time.Millisecond)
+		if err := a.apply_input_changes(); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.do_jump(); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.draw(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestFollowKey(t *testing.T) {
+	defer func(before time.Duration) { poll_interval = before }(poll_interval)
+	poll_interval = time.Millisecond
+	path := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(path, []byte("a\nb\nc\nd\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := selection_app(t, "", 20, 2)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.input_path = path
+	a.input_done.Store(false)
+	a.start_reading(f, input_options{})
+	wait_until(t, a, "the file is read", func() bool { return a.input_done.Load() && a.input_offset.Load() == 8 })
+	press(t, a, "g", "/")
+	if err := a.on_text("e", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	wait_until(t, a, "the search is done", func() bool { return a.search.Load().is_done() })
+	press(t, a, "shift+f")
+	if !a.following || a.input_done.Load() || top_line(a) != 2 {
+		t.Fatalf("not following: %v %v %d", a.following, a.input_done.Load(), top_line(a))
+	}
+	a.columns = 80
+	if s := a.status_line(""); !strings.Contains(s, "Waiting for data") {
+		t.Fatalf("the status line is: %q", s)
+	}
+	a.columns = 20
+	w, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if _, err = w.WriteString("e\nf\n"); err != nil {
+		t.Fatal(err)
+	}
+	// the end is shown as the file grows, with the matches of the search in what is new
+	wait_until(t, a, "the end is shown", func() bool { return len(a.frame.Info) > 0 && top_line(a) == 4 })
+	wait_until(t, a, "the new match is found", func() bool { return strings.Contains(a.search_status(), "1+ matches") })
+	// ctrl+c stops following, but does not quit
+	quit := false
+	a.on_quit = func() error { quit = true; return nil }
+	press(t, a, "ctrl+c")
+	if a.following || quit || a.view.follow {
+		t.Fatalf("ctrl+c did not only stop following: %v %v", a.following, quit)
+	}
+	// the file is read until its end, from where F reads it again
+	wait_until(t, a, "reading stops", func() bool { return a.input_done.Load() && a.input_offset.Load() == 12 })
+	if e := a.input_error.Load(); e != nil {
+		t.Fatalf("reading stopped with: %v", *e)
+	}
+	if _, err = w.WriteString("g\n"); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "shift+f")
+	wait_until(t, a, "the end is shown again", func() bool { return len(a.frame.Info) > 0 && top_line(a) == 5 })
+	press(t, a, "k")
+	wait_until(t, a, "reading stops again", func() bool { return a.input_done.Load() })
+	if diff := cmp.Diff("a\nb\nc\nd\ne\nf\ng\n", source_data(a.src)); diff != "" {
+		t.Fatal(diff)
 	}
 }

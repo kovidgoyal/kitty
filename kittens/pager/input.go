@@ -66,6 +66,11 @@ type input_options struct {
 	// is used instead of the input if there is no error, nil for none, see
 	// highlighted_text(). Only regular files are highlighted.
 	highlight func(f *os.File) (string, error)
+	// Called with the offset in f where reading it stopped, if f is a regular
+	// file, so that it can be read again from there, nil for none, see follow.go
+	stopped func(offset int64)
+	// Whether to go on following f, at its end, nil to follow it forever, if follow is set
+	keep_following func() bool
 }
 
 // Read the data of f into the source, calling grew after the source changed.
@@ -74,6 +79,13 @@ type input_options struct {
 // Closes f.
 func read_input(f *os.File, src *Source, opts input_options, grew func()) (err error) {
 	defer func() {
+		if opts.stopped != nil {
+			if st, serr := f.Stat(); serr == nil && st.Mode().IsRegular() {
+				if pos, serr := f.Seek(0, io.SeekCurrent); serr == nil {
+					opts.stopped(pos)
+				}
+			}
+		}
 		if cerr := f.Close(); cerr != nil && err == nil {
 			err = cerr
 		}
@@ -117,7 +129,7 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 		case rerr != nil:
 			return rerr
 		case !eof:
-		case !follow:
+		case !follow, opts.keep_following != nil && !opts.keep_following():
 			return nil
 		default:
 			truncated, err := was_truncated(f)
