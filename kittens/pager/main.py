@@ -200,7 +200,9 @@ search for the text of the last search again.
 
 As in :program:`less`, a :code:`!` before the text searches for the lines that do
 not have it, and a :code:`@` searches from the start of the text, or its end for a
-search backward, rather than from the rows shown. Press :kbd:`ctrl+k` while
+search backward, rather than from the rows shown, and a :code:`*` goes on to the
+next file, or the previous one, when there are no more matches in the file shown,
+as :kbd:`alt+n` does, when more than one file is shown. Press :kbd:`ctrl+k` while
 typing to highlight the matches without going to the first one.
 """,
 )
@@ -217,6 +219,12 @@ expression. Press :kbd:`Enter` without typing text to show all the lines again.
 )
 map('Scroll to next match', 'next_match --allow-fallback=shifted,ascii n next_match next')
 map('Scroll to previous match', 'prev_match --allow-fallback=shifted,ascii shift+n next_match previous')
+map(
+    'Scroll to next match in the files',
+    'next_match_in_files --allow-fallback=shifted,ascii alt+n next_match next-in-files',
+    long_text='Go to the next match, in the next file if there are no more in the one shown, when more than one file is shown',
+)
+map('Scroll to previous match in the files', 'prev_match_in_files --allow-fallback=shifted,ascii alt+shift+n next_match previous-in-files')
 map('Copy the selection to the clipboard', 'copy_to_clipboard --allow-fallback=shifted,ascii y copy_to_clipboard')
 map(
     'Move a cursor in the text',
@@ -406,15 +414,16 @@ Syntax: :italic:`name=value`. For example: :italic:`-o wheel_scroll_multiplier=3
 
 help_text = """\
 Display text in a pager with various features such as searching, copy/paste, etc.
-Text can come from the specified file or from STDIN. If no filename is specified
-and STDIN is not a TTY, it is used.
+Text can come from the specified files or from STDIN. If no filename is specified
+and STDIN is not a TTY, it is used. The files are shown one at a time, with
+commands such as :code:`:next` to go to the next one.
 
 As in :program:`less`, the keys of the commands of arguments that start with
 :code:`+` are pressed once all of the text was read, for instance :code:`+G` to
 show the end of the text, :code:`+50g` to show its 50th line, :code:`+F` to
 follow it, and :code:`+/text` to search for text.
 """
-usage = '[+command ...] [filename]'
+usage = '[+command ...] [filename ...]'
 
 
 def main(args: list[str]) -> None:

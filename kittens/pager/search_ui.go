@@ -83,6 +83,9 @@ type pending_jump struct {
 	// The match is the first one after from, before it if not forward
 	from    Match
 	forward bool
+	// Whether to go on to the next file, or the previous one if not
+	// forward, rather than wrap around, see files.go
+	in_files bool
 }
 
 // Start typing in the status line
@@ -231,16 +234,21 @@ func (self *app) clear_search() {
 
 // The text to search for, typed after the chars at its start that change
 // how it is searched for, as in less: ! for the lines that do not match, @
-// to search from the start of the text, or its end, if not forward
-func parse_search_modifiers(text string) (query string, invert, from_start bool) {
+// to search from the start of the text, or its end, if not forward, * to
+// go on to the next file, or the previous one, see files.go
+type search_modifiers struct{ invert, from_start, in_files bool }
+
+func parse_search_modifiers(text string) (query string, m search_modifiers) {
 	for len(text) > 0 {
 		switch text[0] {
 		case '!':
-			invert = true
+			m.invert = true
 		case '@':
-			from_start = true
+			m.from_start = true
+		case '*':
+			m.in_files = true
 		default:
-			return text, invert, from_start
+			return text, m
 		}
 		text = text[1:]
 	}
@@ -250,17 +258,18 @@ func parse_search_modifiers(text string) (query string, invert, from_start bool)
 // Search for the text typed, see parse_search_modifiers(), going to the
 // first match, unless keep is set, when its matches are only highlighted
 func (self *app) search_typed(text string, forward, keep bool) error {
-	query, invert, from_start := parse_search_modifiers(text)
+	query, m := parse_search_modifiers(text)
 	if query == "" {
 		return self.repeat_search(forward)
 	}
 	self.search_forward = forward
-	if s, err := self.new_search(query, invert); err != nil || s == nil || keep {
+	if s, err := self.new_search(query, m.invert); err != nil || s == nil || keep {
 		return err
 	}
-	if from_start {
+	self.search_spans = m.in_files && len(self.files.paths) > 1
+	if m.from_start {
 		self.remember_position()
-		self.jump = &pending_jump{from: Match{Line: utils.IfElse(forward, 0, math.MaxInt32), Start: -1}, forward: forward}
+		self.jump = &pending_jump{from: Match{Line: utils.IfElse(forward, 0, math.MaxInt32), Start: -1}, forward: forward, in_files: self.search_spans}
 		return self.do_jump()
 	}
 	return self.jump_from_view(forward)
@@ -289,6 +298,7 @@ func (self *app) new_search(query string, invert bool) (*Search, error) {
 		s.invert()
 	}
 	self.clear_search()
+	self.search_spans = false
 	self.search.Store(s)
 	self.highlight_matches(s)
 	go s.run(self.input_done.Load, func() { self.lp.WakeupMainThread() })
@@ -310,7 +320,7 @@ func (self *app) jump_from_view(forward bool) error {
 	if err != nil {
 		return err
 	}
-	self.jump = &pending_jump{from: from, forward: forward}
+	self.jump = &pending_jump{from: from, forward: forward, in_files: self.search_spans}
 	return self.do_jump()
 }
 
@@ -351,6 +361,11 @@ func (self *app) do_jump() error {
 		return nil
 	}
 	m, found := s.next(j.from, j.forward)
+	c := compare_matches(m, j.from)
+	if j.in_files && (found && (j.forward && c <= 0 || !j.forward && c >= 0) || !found && s.is_done() && s.failure() == nil) {
+		// the match is in the next file, if any, rather than this one again
+		return self.jump_to_next_file(j)
+	}
 	if !found {
 		if s.is_done() {
 			self.jump = nil
@@ -364,7 +379,7 @@ func (self *app) do_jump() error {
 	}
 	self.jump = nil
 	// tell that the search went on from the other end, as less and vim do
-	if c := compare_matches(m, j.from); j.forward && c <= 0 {
+	if j.forward && c <= 0 {
 		self.message = "wrapped to the top"
 	} else if !j.forward && c >= 0 {
 		self.message = "wrapped to the bottom"

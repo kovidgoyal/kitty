@@ -893,8 +893,8 @@ func TestSearchModifiers(t *testing.T) {
 		press(t, a, "enter")
 		wait_until(t, a, "the search is done", func() bool { return a.jump == nil && a.search.Load().is_done() })
 	}
-	if q, inv, start := parse_search_modifiers("!@x"); q != "x" || !inv || !start {
-		t.Fatalf("%q %v %v", q, inv, start)
+	if q, m := parse_search_modifiers("!@*x"); q != "x" || m != (search_modifiers{true, true, true}) {
+		t.Fatalf("%q %v", q, m)
 	}
 	// ! finds the lines that do not match
 	search("/", "!line")
@@ -931,4 +931,115 @@ func TestSearchModifiers(t *testing.T) {
 		t.Fatalf("the prompt is %q", a.prompt_text())
 	}
 	press(t, a, "esc")
+}
+
+func TestFiles(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	a0 := "zero\none\ntwo\nthree\n"
+	p0, p1, p2, p3 := write("a", a0), write("b", "bee\nmatch\n"), write("c", "sea\nmatch\n"), write("d", "dee\n")
+	a := selection_app(t, a0, 40, 2)
+	a.input_path, a.name = p0, p0
+	a.set_files([]string{p0, p1, p2})
+	command := func(text string) {
+		t.Helper()
+		press(t, a, ":")
+		if err := a.on_text(text, false, false); err != nil {
+			t.Fatal(err)
+		}
+		press(t, a, "enter")
+		wait_until(t, a, "the file is read", func() bool { return a.input_done.Load() && a.jump == nil })
+	}
+	check := func(path, data string, line int) {
+		t.Helper()
+		if a.name != path || source_data(a.src) != data || top_line(a) != line {
+			t.Fatalf("%q %q %d is shown", a.name, source_data(a.src), top_line(a))
+		}
+	}
+	press(t, a, "j", "j")
+	command("n")
+	check(p1, "bee\nmatch\n", 0)
+	if s := a.file_status(); s != "(file 2 of 3)" {
+		t.Fatalf("the status is %q", s)
+	}
+	// where a file was shown is kept
+	command("N")
+	check(p0, a0, 2)
+	command("la")
+	check(p2, "sea\nmatch\n", 0)
+	command("n")
+	if a.message != "No next file" {
+		t.Fatalf("the message is %q", a.message)
+	}
+	command("fir")
+	check(p0, a0, 2)
+	// a file is added after the one shown
+	command("e " + p3)
+	check(p3, "dee\n", 0)
+	command("args")
+	if a.message != strings.Join([]string{p0, "[" + p3 + "]", p1, p2}, " ") {
+		t.Fatalf("the message is %q", a.message)
+	}
+	command("e " + filepath.Join(dir, "missing"))
+	if !strings.Contains(a.message, "no such file") || a.name != p3 || len(a.files.paths) != 4 {
+		t.Fatalf("the message is %q, the files: %q", a.message, a.files.paths)
+	}
+	// the file shown is read again
+	if err := os.WriteFile(p3, []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command("e")
+	check(p3, "changed\n", 0)
+	// the search goes on to the next files with alt+n, or with *
+	command("fir")
+	press(t, a, "/")
+	if err := a.on_text("match", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
+	if a.name != p0 || a.message != "Pattern not found: match" {
+		t.Fatalf("%q %q", a.name, a.message)
+	}
+	press(t, a, "alt+n")
+	wait_until(t, a, "the match is found", func() bool { return a.jump == nil && a.input_done.Load() })
+	if a.name != p1 || !strings.Contains(a.frame.Rows[1], "match") {
+		t.Fatalf("%q %q", a.name, a.frame.Rows)
+	}
+	press(t, a, "alt+n")
+	wait_until(t, a, "the match is found", func() bool { return a.jump == nil && a.input_done.Load() })
+	if a.name != p2 {
+		t.Fatalf("%q is shown", a.name)
+	}
+	press(t, a, "alt+n")
+	wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
+	if a.name != p2 || a.message != "Pattern not found: match" {
+		t.Fatalf("%q %q", a.name, a.message)
+	}
+	command("fir")
+	press(t, a, "/")
+	if err := a.on_text("*match", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	wait_until(t, a, "the match is found", func() bool { return a.jump == nil && a.input_done.Load() })
+	if a.name != p1 {
+		t.Fatalf("%q is shown", a.name)
+	}
+	press(t, a, "n")
+	wait_until(t, a, "the match is found", func() bool { return a.jump == nil && a.input_done.Load() })
+	if a.name != p2 {
+		t.Fatalf("%q is shown", a.name)
+	}
+	press(t, a, "shift+n")
+	wait_until(t, a, "the match is found", func() bool { return a.jump == nil && a.input_done.Load() })
+	if a.name != p1 {
+		t.Fatalf("%q is shown", a.name)
+	}
 }

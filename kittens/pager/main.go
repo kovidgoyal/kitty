@@ -34,9 +34,6 @@ func load_config(opts *Options) (*Config, error) {
 // The entry point of the kitten
 func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	args, start_commands := split_start_commands(args)
-	if len(args) > 1 {
-		return 1, fmt.Errorf("Only a single file can be viewed at a time")
-	}
 	conf, err := load_config(opts)
 	if err != nil {
 		return 1, err
@@ -60,8 +57,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	src.SetTerminalImages(opts.Role == "scrollback")
 	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers}
 	// only regular files that are read once are highlighted, see read_input()
-	highlight := opts.Syntax == "auto" && len(args) == 1 && !opts.Follow && opts.Role != "scrollback"
-	if opts.QuitIfOneScreen && !opts.Follow {
+	highlight := opts.Syntax == "auto" && len(args) > 0 && !opts.Follow && opts.Role != "scrollback"
+	if opts.QuitIfOneScreen && !opts.Follow && len(args) < 2 {
 		if fits, err := fits_in_window(input_file, src, in_opts); err != nil || fits {
 			if err == nil {
 				// the input as it is, as less does, so that the terminal wraps
@@ -86,6 +83,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	if len(args) > 0 {
 		app.input_path = args[0]
 	}
+	app.set_files(args)
+	app.file_opts.input = in_opts
 	app.open_link_with = opts.OpenLinkWith
 	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
 	if err = app.view.SetWrap(!opts.ChopLongLines); err != nil {
@@ -127,6 +126,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 			highlight = false
 			light := tc.ColorPreference == loop.LIGHT_COLOR_PREFERENCE
 			srd := style_resolver{style: utils.IfElse(light, conf.Pygments_style, conf.Dark_pygments_style), light: light}
+			app.file_opts.highlight = func(f *os.File, path string) (string, error) { return highlighted_text(f, path, srd) }
 			in_opts.highlight = func(f *os.File) (string, error) { return highlighted_text(f, args[0], srd) }
 			app.start_reading(input_file, in_opts)
 		}

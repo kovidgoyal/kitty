@@ -114,6 +114,11 @@ type app struct {
 	start_cursor bool
 	// The keys of the commands to run once the input was read, see start.go
 	start_commands []string
+	// The files shown, and how they are read, see files.go
+	files     file_list
+	file_opts file_options
+	// Whether the search goes on to the next file, see files.go
+	search_spans bool
 	// The number typed before a key, such as the 5 of 5j, 0 for none, see take_count()
 	count int
 	// What the next key that is pressed is read by, for keys such as m
@@ -527,6 +532,10 @@ func (self *app) dispatch_action(name, args string) (err error) {
 			err = self.next_match(false)
 		case "previous":
 			err = self.next_match(true)
+		case "next-in-files":
+			err = self.next_match_in_files(false)
+		case "previous-in-files":
+			err = self.next_match_in_files(true)
 		default:
 			return fmt.Errorf("Unknown match for next_match: %#v", args)
 		}
@@ -815,6 +824,9 @@ func (self *app) status_line(pos string) string {
 		return self.padded_status(self.key_reader.prompt)
 	}
 	status := self.name + "  " + pos
+	if fs := self.file_status(); fs != "" {
+		status += "  " + fs
+	}
 	if self.visual != nil {
 		status += utils.IfElse(self.visual.selecting == no_selection, "  -- CURSOR --", "  -- VISUAL --")
 	}

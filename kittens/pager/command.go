@@ -67,6 +67,21 @@ func init() {
 			self.message = "Unknown option: " + arg
 			return nil
 		}},
+		{"next", 1, "", "Show the next file", func(self *app, _ string) error { return self.next_file(1) }},
+		{"Next", 1, "", "Show the previous file", func(self *app, _ string) error { return self.next_file(-1) }},
+		{"previous", 4, "", "The same as Next", func(self *app, _ string) error { return self.next_file(-1) }},
+		{"first", 3, "", "Show the first file", func(self *app, _ string) error { return self.show_file(0) }},
+		{"last", 2, "", "Show the last file", func(self *app, _ string) error { return self.show_file(len(self.files.paths) - 1) }},
+		{"edit", 1, "path", "Show the file, after the file shown, or read the file shown again, without a path", func(self *app, arg string) error {
+			return self.edit_file(arg)
+		}},
+		{"args", 2, "", "List the files, with the one shown in brackets", func(self *app, _ string) error {
+			self.message = self.files_text()
+			if self.message == "" {
+				self.message = self.name
+			}
+			return nil
+		}},
 		{"nohlsearch", 3, "", "Stop highlighting the matches of the search, until n or N", func(self *app, _ string) error {
 			self.view.SetSearch(nil, nil, nil)
 			return nil

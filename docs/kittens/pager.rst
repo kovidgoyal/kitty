@@ -47,6 +47,10 @@ Some of its features:
 * Lines are wrapped at the width of the window, or cut at it, with sideways
   scrolling, pressing :kbd:`-` then :kbd:`S` to switch between the two
 
+* Show more than one file, one at a time, going from one to the next with
+  :ref:`commands <pager_commands>` such as :code:`:next`, with searches that
+  go on to the next file with :kbd:`alt+n`
+
 * Show the numbers of lines, pressing :kbd:`-` then :kbd:`N`, or with
   :option:`--line-numbers <kitty +kitten pager --line-numbers>`
 
@@ -133,6 +137,11 @@ Command                                What it does
 :code:`:sus[pend]`, :code:`:st[op]`    Suspend the pager, as :kbd:`ctrl+z` does
 :code:`:se[t] wrap`                    Wrap lines, or with :code:`nowrap` cut them at the edge of the window, :code:`wrap!` switches between the two
 :code:`:se[t] number`                  Show the numbers of lines, :code:`nonumber` and :code:`number!` as for :code:`wrap`, :code:`nu` for short
+:code:`:n[ext]`                        Show the next file
+:code:`:N[ext]`, :code:`:prev[ious]`   Show the previous file
+:code:`:fir[st]`, :code:`:la[st]`      Show the first or last file
+:code:`:e[dit] path`                   Show the file, after the file shown, or read the file shown again, without a path
+:code:`:ar[gs]`                        List the files, with the one shown in brackets
 :code:`:noh[lsearch]`                  Stop highlighting the matches of the search, until :kbd:`n` or :kbd:`N`
 =====================================  =====================================
 
