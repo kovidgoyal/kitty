@@ -112,6 +112,8 @@ type app struct {
 	cursor_line, cursor_column int
 	// Whether to start cursor mode once rows are shown, see --start-in
 	start_cursor bool
+	// The keys of the commands to run once the input was read, see start.go
+	start_commands []string
 	// The number typed before a key, such as the 5 of 5j, 0 for none, see take_count()
 	count int
 	// What the next key that is pressed is read by, for keys such as m
@@ -916,7 +918,7 @@ func (self *app) draw() (err error) {
 		self.start_cursor = false
 		return self.start_visual(no_selection)
 	}
-	return nil
+	return self.run_start_commands()
 }
 
 // Draw the status line, below the rows

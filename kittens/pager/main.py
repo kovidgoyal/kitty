@@ -403,8 +403,13 @@ help_text = """\
 Display text in a pager with various features such as searching, copy/paste, etc.
 Text can come from the specified file or from STDIN. If no filename is specified
 and STDIN is not a TTY, it is used.
+
+As in :program:`less`, the keys of the commands of arguments that start with
+:code:`+` are pressed once all of the text was read, for instance :code:`+G` to
+show the end of the text, :code:`+50g` to show its 50th line, :code:`+F` to
+follow it, and :code:`+/text` to search for text.
 """
-usage = '[filename]'
+usage = '[+command ...] [filename]'
 
 
 def main(args: list[str]) -> None:

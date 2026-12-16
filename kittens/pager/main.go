@@ -33,6 +33,7 @@ func load_config(opts *Options) (*Config, error) {
 
 // The entry point of the kitten
 func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
+	args, start_commands := split_start_commands(args)
 	if len(args) > 1 {
 		return 1, fmt.Errorf("Only a single file can be viewed at a time")
 	}
@@ -92,6 +93,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	}
 	app.regex = opts.Regex
 	app.line_numbers = opts.LineNumbers
+	app.start_commands = start_commands
 	// The serials of the events are needed to ask the terminal to open hyperlinks
 	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents().ReportKeySerials()
 	lp.OnInitialize = func() (string, error) {

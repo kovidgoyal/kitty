@@ -843,3 +843,40 @@ func TestFilter(t *testing.T) {
 		t.Fatalf("the message is %q", a.message)
 	}
 }
+
+func TestStartCommands(t *testing.T) {
+	if rest, cmds := split_start_commands([]string{"+G", "f", "+", "+/x y"}); !cmp.Equal(rest, []string{"f", "+"}) || !cmp.Equal(cmds, []string{"G", "/x y"}) {
+		t.Fatalf("%#v %#v", rest, cmds)
+	}
+	check := func(line int, cmds ...string) *app {
+		t.Helper()
+		a := numbered_app(t, 100, 20, 5)
+		a.start_commands = cmds
+		if err := a.draw(); err != nil {
+			t.Fatal(err)
+		}
+		wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
+		if a.start_commands != nil || top_line(a) != line {
+			t.Fatalf("%v: the first line shown is %d", cmds, top_line(a))
+		}
+		return a
+	}
+	check(95, "G")
+	check(41, "42")
+	check(9, "10g")
+	check(50, "50%")
+	a := check(77, "/line 77")
+	if a.prompt != nil || a.search.Load() == nil {
+		t.Fatal("the search was not run")
+	}
+	// commands are run once all of the input was read
+	a = numbered_app(t, 100, 20, 5)
+	a.input_done.Store(false)
+	a.start_commands = []string{"G"}
+	if err := a.draw(); err != nil {
+		t.Fatal(err)
+	}
+	if a.start_commands == nil || top_line(a) != 0 {
+		t.Fatal("the commands were run before the input was read")
+	}
+}
