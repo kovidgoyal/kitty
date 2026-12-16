@@ -36,6 +36,7 @@ var cursor_mode_keys = [][2]string{
 	{"iw aw iW aW", "Select the word of the cursor, or with the blanks next to it, or the WORD"},
 	{"y", "Copy the selection to the clipboard"},
 	{"yy Y", "Copy the line of the cursor to the clipboard"},
+	{"y and a move", "Copy the text the move goes over, such as yw, y$ or yiw"},
 	{"esc", "Stop selecting, or leave cursor mode"},
 	{"q ctrl+c", "Leave cursor mode"},
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -648,6 +649,51 @@ func TestWordObjects(t *testing.T) {
 	if a.visual == nil || a.visual.selecting != no_selection {
 		t.Fatal("esc did not stop selecting")
 	}
+}
+
+func TestCopyMotions(t *testing.T) {
+	a := selection_app(t, "one two three\nfour five\nsix\n", 20, 4)
+	term := a.term.(*sim_terminal)
+	copies := func(keys string, copied, x, y int) {
+		t.Helper()
+		press(t, a, strings.Split(keys, " ")...)
+		expected := utils.IfElse(copied > 0, fmt.Sprintf("Copied %d characters", copied), "")
+		if a.message != expected {
+			t.Fatalf("%s: the message is %q not %q", keys, a.message, expected)
+		}
+		if term.cursor == nil || *term.cursor != [2]int{x, y} {
+			t.Fatalf("%s: the cursor is at %v not %v", keys, term.cursor, [2]int{x, y})
+		}
+		if a.visual == nil || a.visual.selecting != no_selection || a.selection_text() != "" {
+			t.Fatalf("%s: still selecting", keys)
+		}
+	}
+	press(t, a, "c")
+	// the cursor stays at the start of what is copied
+	copies("y w", 4, 0, 0)
+	copies("w y e", 3, 4, 0)
+	copies("y b", 4, 0, 0)
+	copies("w y $", 9, 4, 0)
+	copies("y 0", 4, 0, 0)
+	copies("w y i w", 3, 4, 0)
+	copies("y a w", 4, 4, 0)
+	copies("y f e", 8, 4, 0)
+	copies("y t e", 7, 4, 0)
+	copies("y F n", 3, 1, 0)
+	// a char that is not found, keys that are not motions
+	copies("w y f z", 0, 4, 0)
+	copies("y g x", 0, 4, 0)
+	copies("y esc", 0, 4, 0)
+	// lines
+	copies("y j", 23, 4, 0)
+	copies("j y k", 23, 4, 0)
+	copies("j y g g", 23, 0, 0)
+	// the newline at the end of the line is not copied, as in vim
+	copies("w w y w", 5, 8, 0)
+	// counts, before y or the motion
+	copies("0 2 y w", 8, 0, 0)
+	copies("y 2 w", 8, 0, 0)
+	copies("y g _", 13, 0, 0)
 }
 
 func TestCursorMode(t *testing.T) {

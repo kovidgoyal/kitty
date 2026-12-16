@@ -54,6 +54,8 @@ type visual_state struct {
 	motion cursor_motion
 	// The last find in the line, by f, F, t or T, which ; and , repeat
 	last_find line_find
+	// The kind of motion whose text is copied when it is done, see operator.go
+	operator *motion_kind
 }
 
 // A find of a char in the line of the cursor, see find_in_line()
@@ -679,6 +681,21 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 		return nil
 	}
 	vs := self.visual
+	if vs.operator != nil && vs.pending == "" {
+		// the motion to copy the text of was not done, as for f followed
+		// by a key that types no text
+		self.cancel_operator()
+	}
+	copying := vs.operator != nil
+	if err = self.visual_key(ev); err != nil || !copying {
+		return err
+	}
+	return self.after_operator_key(ev)
+}
+
+// A key in cursor mode, see on_visual_key_event()
+func (self *app) visual_key(ev *loop.KeyEvent) (err error) {
+	vs := self.visual
 	ev.Handled = true
 	k := func(keys ...string) bool {
 		for _, key := range keys {
@@ -698,6 +715,9 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 		case pending == "g" && k("_"):
 			// the last char that is not blank, of the line of the count
 			n, _ := self.take_count()
+			if vs.operator != nil {
+				*vs.operator, vs.selecting = motion_inclusive, select_chars
+			}
 			return self.do_visual(func() error {
 				if n > 1 {
 					vs.y += n - 1
@@ -713,9 +733,15 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 		case pending == "y" && k("y"):
 			self.take_count()
 			return self.copy_line()
+		case pending == "y":
+			return self.start_operator(ev)
 		}
 		// an unknown command, as vim does, the second key is not used
 		self.take_count()
+		if vs.operator != nil {
+			self.cancel_operator()
+			return self.draw()
+		}
 		return nil
 	}
 	repeat := func(f func() error) error {
@@ -837,7 +863,16 @@ func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
 		return self.read_key(utils.IfElse(ev.Text != "", ev.Text, ev.Key), func(text string) error {
 			f.text = text
 			vs.last_find = f
-			return self.do_visual(func() error { return self.find_in_line(f, max(1, n), false) })
+			before := [2]int{vs.x, vs.y}
+			if err := self.do_visual(func() error { return self.find_in_line(f, max(1, n), false) }); err != nil || vs.operator == nil {
+				return err
+			}
+			if before == [2]int{vs.x, vs.y} {
+				// the char was not found, so nothing is copied, as in vim
+				self.cancel_operator()
+				return self.draw()
+			}
+			return self.finish_operator()
 		})
 	case k("*", "#"):
 		self.take_count()

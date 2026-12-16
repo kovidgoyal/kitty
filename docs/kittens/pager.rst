@@ -113,6 +113,7 @@ Keys                                        Action
 :kbd:`iw` :kbd:`aw` :kbd:`iW` :kbd:`aW`     Select the word of the cursor, or with the blanks next to it, or the WORD
 :kbd:`y`                                    Copy the selection to the clipboard
 :kbd:`yy` :kbd:`Y`                          Copy the line of the cursor to the clipboard
+:kbd:`y` and a move                         Copy the text the move goes over, such as :kbd:`yw`, :kbd:`y$` or :kbd:`yiw`
 :kbd:`Esc`                                  Stop selecting, or leave cursor mode
 :kbd:`q`                                    Leave cursor mode
 =========================================  =========================================
