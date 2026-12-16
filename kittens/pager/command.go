@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"golang.org/x/sys/unix"
 )
 
@@ -50,29 +51,41 @@ func init() {
 		}},
 		{"suspend", 3, "", "Suspend the pager, as ctrl+z does, fg in the shell resumes it", func(self *app, _ string) error { return self.suspend() }},
 		{"stop", 2, "", "The same as suspend", func(self *app, _ string) error { return self.suspend() }},
-		{"set", 2, "wrap|nowrap|wrap!", "Wrap lines, cut them at the edge of the window, or switch between those", func(self *app, arg string) error {
-			v := self.view
-			var wrap bool
-			switch arg {
+		{"set", 2, "[no]wrap|[no]number", "Wrap lines or cut them at the edge of the window, show the numbers of lines or not, with ! after the name of the option to switch it", func(self *app, arg string) error {
+			name, on, toggle := parse_set_arg(arg)
+			switch name {
 			case "wrap":
-				wrap = true
-			case "nowrap":
-			case "wrap!", "invwrap":
-				wrap = !v.Wrap()
-			default:
-				self.message = "Unknown option: " + arg
-				return nil
+				v := self.view
+				wrap := utils.IfElse(toggle, !v.Wrap(), on)
+				if wrap != v.Wrap() {
+					self.rows_changed_selection()
+				}
+				return v.SetWrap(wrap)
+			case "number", "nu":
+				return self.set_line_numbers(utils.IfElse(toggle, !self.line_numbers, on))
 			}
-			if wrap != v.Wrap() {
-				self.rows_changed_selection()
-			}
-			return v.SetWrap(wrap)
+			self.message = "Unknown option: " + arg
+			return nil
 		}},
 		{"nohlsearch", 3, "", "Stop highlighting the matches of the search, until n or N", func(self *app, _ string) error {
 			self.view.SetSearch(nil, nil, nil)
 			return nil
 		}},
 	}
+}
+
+// The name of the option of :set, whether it is to be on, and whether it is
+// to be switched, as for vim: name, noname, name!, invname
+func parse_set_arg(arg string) (name string, on, toggle bool) {
+	switch {
+	case strings.HasSuffix(arg, "!"):
+		return strings.TrimSuffix(arg, "!"), false, true
+	case strings.HasPrefix(arg, "inv"):
+		return arg[3:], false, true
+	case strings.HasPrefix(arg, "no"):
+		return arg[2:], false, false
+	}
+	return arg, true, false
 }
 
 // The command that the name typed is, if any

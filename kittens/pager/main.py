@@ -183,6 +183,12 @@ sideways to show the rest of them.
 )
 
 map(
+    'Toggle the numbers of lines',
+    'toggle_line_numbers --allow-fallback=shifted,ascii ->shift+n toggle_line_numbers',
+    long_text='Show the number of each line at its left, or stop showing them, as :code:`-N` does in :program:`less`',
+)
+
+map(
     'Search forward',
     'search_forward --allow-fallback=shifted,ascii / start_search forward',
     long_text="""
@@ -291,6 +297,11 @@ after the pager is gone, as with :code:`less -X`.
 type=bool-set
 Start with lines that are wider than the window cut at its right edge, rather
 than wrapped, as :code:`less -S` does.
+
+
+--line-numbers -N
+type=bool-set
+Show the number of each line at its left, as :code:`less -N` does.
 
 
 --pattern -p

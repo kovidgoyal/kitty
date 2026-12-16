@@ -91,7 +91,7 @@ func (self *app) place_hints() {
 		var c cell
 		c, h.shown = first[h.url]
 		// the label is drawn in the window, even if the link is at its right edge
-		h.x, h.y = max(0, min(c.x, int(self.columns)-len(h.label))), c.y
+		h.x, h.y = max(0, min(c.x, int(self.text_columns())-len(h.label))), c.y
 	}
 }
 
@@ -153,7 +153,7 @@ func (self *app) paint_hints() {
 	self.place_hints()
 	for _, h := range self.hints.hints {
 		if h.shown && strings.HasPrefix(h.label, self.hints.typed) && h.y < len(self.painted) {
-			self.term.draw(h.x, h.y, "\x1b[1;30;43m"+h.label+"\x1b[m")
+			self.term.draw(self.gutter+h.x, h.y, "\x1b[1;30;43m"+h.label+"\x1b[m")
 			self.painted[h.y] = ""
 		}
 	}

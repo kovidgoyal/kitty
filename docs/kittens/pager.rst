@@ -44,6 +44,9 @@ Some of its features:
 * Lines are wrapped at the width of the window, or cut at it, with sideways
   scrolling, pressing :kbd:`-` then :kbd:`S` to switch between the two
 
+* Show the numbers of lines, pressing :kbd:`-` then :kbd:`N`, or with
+  :option:`--line-numbers <kitty +kitten pager --line-numbers>`
+
 
 Keyboard shortcuts
 --------------------
@@ -126,6 +129,7 @@ Command                                What it does
 :code:`:p[age] number`                 Go to the page, counting from one
 :code:`:sus[pend]`, :code:`:st[op]`    Suspend the pager, as :kbd:`ctrl+z` does
 :code:`:se[t] wrap`                    Wrap lines, or with :code:`nowrap` cut them at the edge of the window, :code:`wrap!` switches between the two
+:code:`:se[t] number`                  Show the numbers of lines, :code:`nonumber` and :code:`number!` as for :code:`wrap`, :code:`nu` for short
 :code:`:noh[lsearch]`                  Stop highlighting the matches of the search, until :kbd:`n` or :kbd:`N`
 =====================================  =====================================
 

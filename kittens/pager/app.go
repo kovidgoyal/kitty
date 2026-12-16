@@ -53,6 +53,10 @@ type app struct {
 	follow_reading atomic.Bool
 	// Whether the view follows the input without F, see --follow
 	follow_opt bool
+	// Whether the numbers of the lines are shown, and the number of columns
+	// at the left of the window they take up, see line_numbers.go
+	line_numbers bool
+	gutter       int
 	// Whether the input changed since it was last drawn
 	input_changed atomic.Bool
 	// Whether the view was at the end of the input when it was last drawn
@@ -236,12 +240,12 @@ func (self *app) on_resize(_, _ loop.ScreenSize) error {
 
 // Show the view in the window of the terminal of the size
 func (self *app) resize(sz loop.ScreenSize) error {
-	if self.view.Wrap() && max(1, sz.WidthCells) != self.view.columns {
+	if self.view.Wrap() && uint(max(1, int(sz.WidthCells)-self.gutter)) != self.view.columns {
 		// lines are wrapped at the new width, unlike when they are not wrapped
 		self.rows_changed_selection()
 	}
 	self.set_size(sz)
-	if err := self.view.SetSize(self.columns, sz.HeightCells-min(sz.HeightCells, status_rows)); err != nil {
+	if err := self.view.SetSize(self.text_columns(), sz.HeightCells-min(sz.HeightCells, status_rows)); err != nil {
 		return err
 	}
 	if self.help != nil {
@@ -431,7 +435,7 @@ func (self *app) dispatch_action(name, args string) (err error) {
 			return fmt.Errorf("Unknown place to scroll_to: %#v", args)
 		}
 	case "scroll_sideways":
-		half := max(1, int(self.columns)/2)
+		half := max(1, int(self.text_columns())/2)
 		if has_count {
 			half = count
 		}
@@ -450,6 +454,8 @@ func (self *app) dispatch_action(name, args string) (err error) {
 	case "toggle_wrap":
 		self.rows_changed_selection()
 		err = v.SetWrap(!v.Wrap())
+	case "toggle_line_numbers":
+		err = self.set_line_numbers(!self.line_numbers)
 	case "copy_to_clipboard":
 		return self.copy_selection()
 	case "cursor_mode":
@@ -736,7 +742,8 @@ func (self *app) on_wheel(ev *loop.MouseEvent) error {
 		if horizontal && self.view.Wrap() {
 			return nil
 		}
-		if dy != 0 || horizontal && self.smooth.horizontal_supported {
+		// a region that scrolls horizontally would move the numbers of the lines too
+		if dy != 0 || horizontal && self.smooth.horizontal_supported && self.gutter == 0 {
 			if err := self.apply_input_changes(); err != nil {
 				return err
 			}
@@ -829,8 +836,16 @@ func (self *app) draw() (err error) {
 		// first, rather than the start of the input, but the status line is,
 		// telling how far the input got
 		frame.Status = fmt.Sprintf("going to line %d, %d lines read", self.start_line+1, self.view.NumLines())
-	} else if frame, err = self.view.Render(); err != nil {
-		return err
+	} else {
+		if g := self.gutter_needed(); g != self.gutter {
+			// more lines than the numbers had room for
+			if err = self.layout_gutter(); err != nil {
+				return err
+			}
+		}
+		if frame, err = self.render(); err != nil {
+			return err
+		}
 	}
 	self.frame = frame
 	self.term.start_update()
@@ -857,7 +872,7 @@ func (self *app) draw() (err error) {
 	self.paint_images(frame)
 	// the cursor of cursor mode is that of the terminal
 	if self.visual != nil && self.prompt == nil {
-		self.term.show_cursor(self.visual.x, self.visual.y)
+		self.term.show_cursor(self.gutter+self.visual.x, self.visual.y)
 		self.cursor_shown = true
 	} else if self.cursor_shown {
 		self.term.hide_cursor()

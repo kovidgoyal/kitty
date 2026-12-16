@@ -719,3 +719,62 @@ func TestToggleSearchHighlight(t *testing.T) {
 		t.Fatal("alt+u did not highlight the matches again")
 	}
 }
+
+func TestLineNumbers(t *testing.T) {
+	a := selection_app(t, "zero\none two three four\ntwo\n", 20, 4)
+	term := a.term.(*sim_terminal)
+	press(t, a, "-", "shift+n")
+	// the rows of a wrapped line after its first have no number
+	expected := []string{"      1 zero        ", "      2 one two thre", "        e four      ", "      3 two         "}
+	if diff := cmp.Diff(expected, a.frame.Rows); diff != "" {
+		t.Fatal(diff)
+	}
+	if a.view.columns != 12 {
+		t.Fatalf("the view has %d columns", a.view.columns)
+	}
+	// the cursor and the mouse are in the columns after the numbers
+	press(t, a, "c", "j", "l")
+	if term.cursor == nil || *term.cursor != [2]int{9, 1} {
+		t.Fatalf("the cursor is at %v", term.cursor)
+	}
+	press(t, a, "q")
+	a.mouse.Timers = &idle_timers{}
+	if err := a.on_mouse_event(mouse(loop.MOUSE_PRESS, 3, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.on_mouse_event(mouse(loop.MOUSE_MOVE, 10, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.selection_text(); got != "ze" {
+		t.Fatalf("the mouse selected %q", got)
+	}
+	if err := a.on_mouse_event(mouse(loop.MOUSE_RELEASE, 10, 0)); err != nil {
+		t.Fatal(err)
+	}
+	// when lines are not wrapped, each row has the number of its line
+	press(t, a, "-", "shift+s")
+	expected = []string{"      1 zero        ", "      2 one two thre", "      3 two         "}
+	if diff := cmp.Diff(expected, a.frame.Rows); diff != "" {
+		t.Fatal(diff)
+	}
+	press(t, a, ":")
+	if err := a.on_text("set nonu", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	if a.line_numbers || a.gutter != 0 || a.view.columns != 20 || strings.TrimSpace(a.frame.Rows[0]) != "zero" {
+		t.Fatalf("the numbers are still shown: %#v", a.frame.Rows)
+	}
+	press(t, a, ":")
+	if err := a.on_text("set number!", false, false); err != nil {
+		t.Fatal(err)
+	}
+	press(t, a, "enter")
+	if !a.line_numbers {
+		t.Fatal(":set number! did not show the numbers")
+	}
+	// more lines than less has room for
+	if w := line_number_width(123456789); w != 9 {
+		t.Fatalf("the width is %d", w)
+	}
+}

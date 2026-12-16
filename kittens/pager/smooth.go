@@ -202,7 +202,7 @@ func (self *app) scroll_smoothly(horizontal bool, pixels float64) (err error) {
 	sm.first += moved
 	self.term.scroll_region_to(sm.pos)
 	self.images.moved(moved, horizontal)
-	frame, err := v.Render()
+	frame, err := self.render()
 	if err != nil {
 		return err
 	}

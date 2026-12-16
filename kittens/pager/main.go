@@ -91,6 +91,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		return 1, err
 	}
 	app.regex = opts.Regex
+	app.line_numbers = opts.LineNumbers
 	// The serials of the events are needed to ask the terminal to open hyperlinks
 	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents().ReportKeySerials()
 	lp.OnInitialize = func() (string, error) {
