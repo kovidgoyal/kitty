@@ -3154,6 +3154,30 @@ send_mock_mouse_events(PyObject *self UNUSED, PyObject *args) {
             break;
         }
         const monotonic_t timestamp = t < 0 ? 0 : screen->mouse_events.clock_origin + t * 1000;
+        if (strncmp(kind, "tablet_", 7) == 0) {
+            const bool release = strcmp(kind, "tablet_release") == 0;
+            const bool press = strcmp(kind, "tablet_press") == 0;
+            const GLFWTabletButtonEvent change = {.button = button, .action = press ? GLFW_PRESS : GLFW_RELEASE};
+            const GLFWTabletEvent event = {
+                .tool_id = 1,
+                .type = GLFW_TABLET_PEN,
+                .keyboard_modifiers = mods,
+                .timestamp = timestamp,
+                .has_position = true,
+                .moved = strcmp(kind, "tablet_move") == 0,
+                .x = x,
+                .y = y,
+                .left = strcmp(kind, "tablet_leave") == 0,
+                .canceled = strcmp(kind, "tablet_cancel") == 0,
+                .num_buttons = press || release,
+                .buttons = &change};
+            // as for mouse releases below, there is no event loop to dispatch delayed clicks
+            if (release || event.left || event.canceled)
+                for (size_t j = 0; j < arraysz(windows[0].click_queues); j++) windows[0].click_queues[j].length = 0;
+            osw.viewport_x_ratio = osw.viewport_y_ratio = 2;
+            on_tablet_input(&event);
+            continue;
+        }
         osw.mouse_x = x;
         osw.mouse_y = y;
         if (strcmp(kind, "press") == 0 || strcmp(kind, "release") == 0) {

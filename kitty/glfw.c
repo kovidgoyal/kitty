@@ -810,6 +810,98 @@ scroll_callback(GLFWwindow *w, const GLFWScrollEvent *ev) {
     global_state.callback_os_window = NULL;
 }
 
+static int
+tablet_mouse_button(GLFWTabletButton button) {
+    switch (button) {
+        case GLFW_TABLET_TIP: return GLFW_MOUSE_BUTTON_LEFT;
+        case GLFW_TABLET_STYLUS: return GLFW_MOUSE_BUTTON_MIDDLE;
+        case GLFW_TABLET_STYLUS2: return GLFW_MOUSE_BUTTON_RIGHT;
+        case GLFW_TABLET_STYLUS3: return GLFW_MOUSE_BUTTON_4;
+    }
+    return -1;
+}
+
+void
+on_tablet_input(const GLFWTabletEvent *ev) {
+    OSWindow *osw = global_state.callback_os_window;
+    const OSWindowRef ref = os_window_ref(osw);
+    const int mods = ev->keyboard_modifiers;
+    const bool leaving = ev->left || ev->canceled;
+    if (OPT(debug_keyboard)) {
+        timed_debug_print(
+            "Tablet tool=%u type=%d%s%s%s position=%.2f,%.2f pressure=%.4f tilt=%.2f,%.2f modifiers=%s\n",
+            ev->tool_id,
+            ev->type,
+            ev->entered ? " enter" : "",
+            ev->left ? " leave" : "",
+            ev->canceled ? " cancel" : "",
+            ev->x,
+            ev->y,
+            ev->pressure,
+            ev->tilt_x,
+            ev->tilt_y,
+            format_mods(mods));
+        for (size_t i = 0; i < ev->num_buttons; i++)
+            timed_debug_print("Tablet tool=%u button=%d %s\n", ev->tool_id, ev->buttons[i].button, ev->buttons[i].action == GLFW_PRESS ? "press" : "release");
+    }
+    if (ev->type != GLFW_TABLET_PEN && ev->type != GLFW_TABLET_ERASER) return;
+    if (osw->tablet.buttons && osw->tablet.tool_id != ev->tool_id) return;
+    if (!osw->tablet.buttons) {
+        for (int b = 0; b <= GLFW_MOUSE_BUTTON_LAST; b++)
+            if (osw->mouse_button_pressed[b]) return;
+    }
+    if (ev->has_position && !ev->canceled && (ev->moved || ev->num_buttons)) {
+        osw->tablet.tool_id = ev->tool_id;
+        global_state.mods_at_last_key_or_button_event = mods;
+        const double old_x = osw->mouse_x, old_y = osw->mouse_y;
+        set_os_window_mouse_position(osw, ev->x, ev->y);
+        // some compositors also send the same motion through wl_pointer
+        const bool moved = ev->entered || !osw->has_received_cursor_pos_event || osw->mouse_x != old_x || osw->mouse_y != old_y;
+        osw->has_received_cursor_pos_event = true;
+        osw->cursor_blink_zero_time = osw->last_mouse_activity_at = monotonic();
+        osw->user_is_idle = false;
+        osw->shader_anim_event_registry |= (1u << SHADER_ANIM_EVENT_USER_ACTIVITY);
+        if (moved && is_window_ready_for_callbacks()) mouse_event(-1, mods, -1, ev->timestamp);
+        for (size_t i = 0; i < ev->num_buttons; i++) {
+            // dispatch can run python and move or remove the window
+            global_state.callback_os_window = osw = os_window_deref(ref);
+            if (!osw) return;
+            const GLFWTabletButtonEvent *change = ev->buttons + i;
+            const int button = tablet_mouse_button(change->button);
+            if (button < 0) continue;
+            const unsigned bit = 1u << button;
+            if (change->action == GLFW_PRESS) {
+                if (osw->mouse_button_pressed[button]) continue;
+                osw->tablet.buttons |= bit;
+            } else {
+                if (!(osw->tablet.buttons & bit)) continue;
+                osw->tablet.buttons &= ~bit;
+            }
+            dispatch_mouse_button(osw, button, change->action, mods, ev->timestamp);
+        }
+    }
+    if (!leaving) return;
+    global_state.callback_os_window = osw = os_window_deref(ref);
+    if (!osw || osw->tablet.tool_id != ev->tool_id) return;
+    for (int button = 0; osw->tablet.buttons && button <= GLFW_MOUSE_BUTTON_LAST; button++) {
+        if (!(osw->tablet.buttons & (1u << button))) continue;
+        osw->tablet.buttons &= ~(1u << button);
+        dispatch_mouse_button(osw, button, GLFW_RELEASE, mods, ev->timestamp);
+        global_state.callback_os_window = osw = os_window_deref(ref);
+        if (!osw) return;
+    }
+    osw->tablet.tool_id = 0;
+    if (is_window_ready_for_callbacks()) leave_event(mods);
+}
+
+static void
+tablet_callback(GLFWwindow *w, const GLFWTabletEvent *ev) {
+    if (!set_callback_window(w)) return;
+    on_tablet_input(ev);
+    request_tick_callback();
+    global_state.callback_os_window = NULL;
+}
+
 // Touch {{{
 // A touchscreen is turned into mouse and scroll events. Only the first finger of a
 // sequence counts, the others are ignored. A finger that stays within
@@ -2815,6 +2907,7 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
     glfwSetCursorEnterCallback(glfw_window, cursor_enter_callback);
     glfwSetScrollCallback(glfw_window, scroll_callback);
     glfwSetTouchCallback(glfw_window, touch_callback);
+    glfwSetTabletCallback(glfw_window, tablet_callback);
     glfwSetKeyboardCallback(glfw_window, key_callback);
 
     glfwSetDragSourceCallback(glfw_window, drag_source_callback);
