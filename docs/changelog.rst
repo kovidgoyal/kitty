@@ -125,6 +125,13 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- The :doc:`pager kitten </kittens/pager>` replaces :program:`less` as the
+  default :opt:`scrollback_pager`, for showing the output of commands, searching
+  the scrollback and showing the :code:`--help` of kitty and the kittens. It
+  shows the images in the scrollback and re-wraps its lines when resized. Other
+  pagers can use these features with :code:`KITTY_PAGER_FEATURES`, see
+  :ref:`scrollback_pager_features`
+
 - New rendering engine: kitty now renders with **Metal** on macOS and
   **Vulkan** on Linux and BSD, falling back to OpenGL and, on systems with no
   usable GPU such as virtual machines, to CPU rendering. Use the new

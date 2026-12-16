@@ -14,7 +14,7 @@ previous prompts in the scrollback, viewing the output of the last command in
 Features
 -------------
 
-* Open the output of the last command in a pager such as :program:`less`
+* Open the output of the last command in a pager
   (:sc:`show_last_command_output`)
 
 * Jump to the previous/next prompt in the scrollback

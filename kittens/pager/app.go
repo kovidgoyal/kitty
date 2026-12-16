@@ -122,6 +122,10 @@ type app struct {
 	// The cell of the cursor of the screen the input came from, where
 	// selecting with the keyboard starts, the line counting from zero, -1 for none
 	cursor_line, cursor_column int
+	// When the input has wrap markers, the start line and the line of the
+	// cursor are rows of the input, found by this as it is read, nil once
+	// they are lines, see set_start_rows()
+	start_rows *row_locator
 	// Whether to start cursor mode once rows are shown, see --start-in
 	start_cursor bool
 	// The keys of the commands to run once the input was read, see start.go
@@ -238,18 +242,51 @@ func (self *app) set_start(line, cursor_line, cursor_column int) {
 	}
 }
 
+// The start line and the line of the cursor of set_start() are rows of the
+// input, which has wrap markers, counting from one, see row_locator. Returns
+// the locator of the rows, to give to read_input(), nil if there is no start
+// line.
+func (self *app) set_start_rows() *row_locator {
+	if self.start_line < 0 {
+		return nil
+	}
+	rows := []int{self.start_line}
+	if self.cursor_line > -1 {
+		rows = append(rows, self.cursor_line)
+	}
+	self.start_rows = new_row_locator(rows...)
+	return self.start_rows
+}
+
 // Go to the line to show first, if the input has it, see set_start()
 func (self *app) apply_start_line() error {
 	if self.start_line < 0 {
 		return nil
 	}
+	line, skip := self.start_line, 0
+	if self.start_rows != nil {
+		start, ok := self.start_rows.position(self.start_line)
+		cursor, cok := start, true
+		if self.cursor_line > -1 {
+			cursor, cok = self.start_rows.position(self.cursor_line)
+		}
+		if !ok || !cok {
+			return nil
+		}
+		line, skip = start.line, start.row
+		if self.cursor_line > -1 {
+			// the rows of the line before that of the cursor are as wide as
+			// the window, which is that of the screen the input came from
+			self.cursor_line, self.cursor_column = cursor.line, cursor.row*int(self.view.columns)+self.cursor_column
+		}
+		self.start_line, self.start_rows = line, nil
+	}
 	_, _, num_lines := self.src.State()
-	if num_lines <= self.start_line+int(self.view.height) && !self.input_done.Load() {
+	if num_lines <= line+int(self.view.height) && !self.input_done.Load() {
 		return nil
 	}
-	line := self.start_line
 	self.start_line = -1
-	return self.view.ScrollToLine(line)
+	return self.view.ScrollToRow(line, skip)
 }
 
 // Called by the goroutine reading the input of the document when the input

@@ -751,17 +751,29 @@ the builtin progress bar regardless of this setting.
 
 opt(
     'scrollback_pager',
-    'less --chop-long-lines --RAW-CONTROL-CHARS +INPUT_LINE_NUMBER',
+    'kitten pager',
     option_type='to_cmdline',
     long_text="""
 Program with which to view scrollback in a new window. The scrollback buffer is
 passed as STDIN to this program. If you change it, make sure the program you use
 can handle ANSI escape sequences for colors and text formatting.
-INPUT_LINE_NUMBER in the command line above will be replaced by an integer
+INPUT_LINE_NUMBER in the command line will be replaced by an integer
 representing which line should be at the top of the screen. Similarly
 CURSOR_LINE and CURSOR_COLUMN will be replaced by the current cursor position or
 set to 0 if there is no cursor, for example, when showing the last command
 output.
+
+The default is the :doc:`pager kitten </kittens/pager>`, which shows the images
+in the scrollback, and re-wraps its lines when its window is resized. kitty adds
+the options it needs to its command line, those that are not in it already,
+such as :option:`--line <kitty +kitten pager --line>` for INPUT_LINE_NUMBER, so it can be
+used without them. To use :program:`less`, the previous default, use::
+
+    scrollback_pager less --chop-long-lines --RAW-CONTROL-CHARS +INPUT_LINE_NUMBER
+
+Other pagers can tell kitty which of its features they support with an
+argument such as :code:`KITTY_PAGER_FEATURES=images,wrap-markers`, which is
+removed from the command line, see :ref:`scrollback_pager_features`.
 
 If you would rather use neovim to view the scrollback, use something like this::
 

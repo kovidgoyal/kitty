@@ -43,7 +43,7 @@ To run multiple commands in a shell, use::
 To pass the contents of the current screen and scrollback to the started
 process::
 
-    map f1 launch --stdin-source=@screen_scrollback less
+    map f1 launch --stdin-source=@screen_scrollback kitten pager
 
 There are many more powerful options, refer to the complete list below.
 

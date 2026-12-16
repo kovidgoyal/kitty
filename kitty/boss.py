@@ -160,6 +160,7 @@ from .options.types import Options, nullable_colors
 from .options.utils import KeyboardMode, KeyDefinition, MapType, clamp_font_size
 from .os_window_size import initial_window_size_func
 from .popups import pad_popup, popup_for_choices, popup_for_line
+from .scrollback_pager import ScrollbackPager, env_for_pager, resolve_scrollback_pager, scrollback_pager_cmdline
 from .session import (
     Session,
     close_session_with_confirm,
@@ -529,29 +530,6 @@ class VisualSelect:
                 tm.set_active_tab(t)
         if current_focused_os_window_id() != self.prev_os_window_id and self.prev_os_window_id is not None:
             focus_os_window(self.prev_os_window_id, True)
-
-
-def pager_cmd_shows_images(cmd: Sequence[str]) -> bool:
-    # The kitten pager shows the images of the scrollback, which is then
-    # written with the placements of its images, see Boss.display_scrollback(),
-    # when its role is scrollback, as it then tells kitty that it is ready for
-    # the images
-    cmd = list(cmd)
-    if not cmd:
-        return False
-    exe = os.path.basename(cmd[0])
-    if exe == 'kitten' and cmd[1:2] == ['pager']:
-        args = cmd[2:]
-    elif exe == 'kitty' and cmd[1:3] == ['+kitten', 'pager']:
-        args = cmd[3:]
-    else:
-        return False
-    for i, arg in enumerate(args):
-        if arg == '--':
-            break
-        if arg == '--role=scrollback' or (arg == '--role' and args[i + 1 : i + 2] == ['scrollback']):
-            return True
-    return False
 
 
 class Boss:
@@ -2901,35 +2879,36 @@ class Boss:
                 s.shutdown(socket.SHUT_RDWR)
             s.close()
 
-    def scrollback_pager_shows_images(self) -> bool:
-        return pager_cmd_shows_images(get_options().scrollback_pager)
+    def scrollback_pager(self) -> ScrollbackPager:
+        return resolve_scrollback_pager(get_options().scrollback_pager)
 
     def display_scrollback(
-        self, window: Window, data: bytes | str, input_line_number: int = 0, title: str = '', report_cursor: bool = True, with_images: bool = False
+        self,
+        window: Window,
+        data: bytes | str,
+        input_line_number: int = 0,
+        title: str = '',
+        report_cursor: bool = True,
+        with_images: bool = False,
+        with_wrap_markers: bool = False,
+        pager: ScrollbackPager | None = None,
+        kitten_args: Sequence[str] = (),
     ) -> Window | None:
+        # pager: the scrollback pager, as given by Boss.scrollback_pager(), which tells what data can have
         # with_images: data places the images of window, see Window.as_text(), which are copied to the window of the pager
-
-        def prepare_arg(x: str) -> str:
-            x = x.replace('INPUT_LINE_NUMBER', str(input_line_number))
-            x = x.replace('CURSOR_LINE', str(window.screen.cursor.y + 1) if report_cursor else '0')
-            x = x.replace('CURSOR_COLUMN', str(window.screen.cursor.x + 1) if report_cursor else '0')
-            return x
-
-        cmd = list(map(prepare_arg, get_options().scrollback_pager))
-        if not os.path.isabs(cmd[0]):
-            resolved_exe = which(cmd[0])
-            if not resolved_exe:
-                log_error(f'The scrollback_pager {cmd[0]} was not found in PATH, falling back to less')
-                resolved_exe = which('less') or 'less'
-            cmd[0] = resolved_exe
-
-        if os.path.basename(cmd[0]) == 'less':
-            cmd.append('-+F')  # reset --quit-if-one-screen
+        # with_wrap_markers: data has the wrap markers of the rows of window, see Window.as_text()
+        # kitten_args: arguments for the pager, if it is the pager kitten
+        if pager is None:
+            pager = self.scrollback_pager()
+        provided = frozenset(name for name, present in (('images', with_images), ('wrap-markers', with_wrap_markers)) if present)
+        cursor_line, cursor_column = (window.screen.cursor.y + 1, window.screen.cursor.x + 1) if report_cursor else (0, 0)
+        cmd = scrollback_pager_cmdline(pager, input_line_number, cursor_line, cursor_column, provided, kitten_args)
         tab = self.active_tab
         if tab is not None:
             bdata = data.encode('utf-8') if isinstance(data, str) else data
             w = tab.new_special_window(
-                SpecialWindow(cmd, bdata, title or _('History'), overlay_for=window.id, cwd=window.cwd_of_child), copy_colors_from=self.active_window
+                SpecialWindow(cmd, bdata, title or _('History'), overlay_for=window.id, cwd=window.cwd_of_child, env=env_for_pager(provided)),
+                copy_colors_from=self.active_window,
             )
             if w is not None and with_images:
                 # The images are copied now, so that they are those the text

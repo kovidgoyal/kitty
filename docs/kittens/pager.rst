@@ -192,6 +192,50 @@ The major differences from :program:`less`:
   quitting, rather than not using the alternate screen
 
 
+.. _scrollback_pager_features:
+
+As the scrollback pager of kitty
+-----------------------------------
+
+It is the default :opt:`scrollback_pager` of kitty, which shows the scrollback,
+and the output of commands, with it. kitty adds the options it needs to its
+command line, those that are not in it already: :option:`--role=scrollback
+<kitty +kitten pager --role>`, :option:`--wrap-markers <kitty +kitten pager
+--wrap-markers>` and the line and cursor to start at, so options of your own
+can be added to it, for instance::
+
+    scrollback_pager kitten pager --chop-long-lines
+
+Other pagers can tell kitty which of the features it gives the pager kitten
+they support, with an argument such as
+:code:`KITTY_PAGER_FEATURES=images,wrap-markers` in their command line, which
+kitty removes from it. The pager kitten has all of them, unless its command
+line lists them. The features are:
+
+``images``
+    The text places the images of the scrollback, with graphics commands that
+    place the images by their ids, without transmitting their data, with the
+    source rectangle of the image written in full. kitty copies the images to
+    the screen of the window of the pager when the pager tells kitty that it
+    is ready, by writing :code:`ESC P @kitty-overlay-ready| ESC \\` to the
+    terminal, on the screen it then uses, so the pager must use the alternate
+    screen from the start, if it uses it. kitty then also sends the pager a
+    graphics command :code:`a=r` with a token as its payload, that the
+    pager can use as the payload of :code:`a=r` commands, to read the data of
+    the images.
+
+``wrap-markers``
+    Every row of the screen ends with a :code:`\\r`, followed by a :code:`\\n`
+    if the row is not continued by the next one, as with :option:`launch
+    --stdin-add-line-wrap-markers`, so that the pager can wrap the lines at
+    the width of its window. INPUT_LINE_NUMBER and CURSOR_LINE then still count
+    the rows of the screen.
+
+kitty sets :envvar:`KITTY_PAGER_PROVIDED` in the environment of the pager to
+the features the text it is given has, separated by commas, as the images are
+not in the text of the alternate screen, for instance.
+
+
 .. _pager_configuration:
 
 Configuration

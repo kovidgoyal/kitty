@@ -62,6 +62,9 @@ type input_options struct {
 	// row ends with a \r, followed by a \n only if the row is not continued by
 	// the next one. Removing all \r leaves the rows that are continued joined.
 	wrap_markers bool
+	// Finds the lines of the rows of the input with wrap markers, as it is
+	// read, nil for none, see row_locator
+	rows *row_locator
 	// The text of the input with its syntax highlighted, read from f, which
 	// is used instead of the input if there is no error, nil for none, see
 	// highlighted_text(). Only regular files are highlighted.
@@ -88,6 +91,9 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 		}
 		if cerr := f.Close(); cerr != nil && err == nil {
 			err = cerr
+		}
+		if opts.rows != nil {
+			opts.rows.finish()
 		}
 	}()
 	follow := opts.follow
@@ -120,7 +126,7 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 	}
 	buf := make([]byte, read_size)
 	for {
-		data, eof, rerr := read_some(f, buf, opts.wrap_markers)
+		data, eof, rerr := read_some(f, buf, opts)
 		if len(data) > 0 {
 			src.Feed(data)
 			grew()
@@ -152,10 +158,13 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 // Read some of f into buf, returning the data read, with the \r of wrap
 // markers removed, see input_options, and whether f is at its end. Waits for
 // f to be ready to read, if it was not, see wait_for_data().
-func read_some(f *os.File, buf []byte, wrap_markers bool) (data []byte, eof bool, err error) {
+func read_some(f *os.File, buf []byte, opts input_options) (data []byte, eof bool, err error) {
 	n, err := f.Read(buf)
 	data = buf[:max(0, n)]
-	if wrap_markers {
+	if opts.rows != nil {
+		opts.rows.scan(data)
+	}
+	if opts.wrap_markers {
 		data = bytes.ReplaceAll(data, []byte{'\r'}, nil)
 	}
 	switch {
@@ -176,7 +185,7 @@ func read_some(f *os.File, buf []byte, wrap_markers bool) (data []byte, eof bool
 func read_start(f *os.File, src *Source, opts input_options, rows int) (ended bool, err error) {
 	buf := make([]byte, read_size)
 	for {
-		data, eof, err := read_some(f, buf, opts.wrap_markers)
+		data, eof, err := read_some(f, buf, opts)
 		if len(data) > 0 {
 			src.Feed(data)
 		}

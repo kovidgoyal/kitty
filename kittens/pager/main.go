@@ -56,8 +56,21 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	// only kitty gives the pager images, see images.go
 	src.SetTerminalImages(opts.Role == "scrollback")
 	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers}
-	// only regular files that are read once are highlighted, see read_input()
-	highlight := opts.Syntax == "auto" && len(args) > 0 && !opts.Follow && opts.Role != "scrollback"
+	lp, err := loop.New()
+	if err != nil {
+		return 1, err
+	}
+	app := new_app(lp, conf, src, name, opts.Follow)
+	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
+	// the other files are read without the locator of the rows of the start, see files.go
+	app.file_opts.input = in_opts
+	if opts.WrapMarkers {
+		// the start is in the rows of the input, of which the first are read by fits_in_window()
+		in_opts.rows = app.set_start_rows()
+	}
+	// only regular files that are read once are highlighted, see read_input(),
+	// and not the text of a screen, which has wrap markers
+	highlight := opts.Syntax == "auto" && len(args) > 0 && !opts.Follow && opts.Role != "scrollback" && !opts.WrapMarkers
 	if opts.QuitIfOneScreen && !opts.Follow && len(args) < 2 {
 		if fits, err := fits_in_window(input_file, src, in_opts); err != nil || fits {
 			if err == nil {
@@ -75,18 +88,11 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 			src.Clear()
 		}
 	}
-	lp, err := loop.New()
-	if err != nil {
-		return 1, err
-	}
-	app := new_app(lp, conf, src, name, opts.Follow)
 	if len(args) > 0 {
 		app.input_path = args[0]
 	}
 	app.set_files(args)
-	app.file_opts.input = in_opts
 	app.open_link_with = opts.OpenLinkWith
-	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
 	if err = app.view.SetWrap(!opts.ChopLongLines); err != nil {
 		return 1, err
 	}

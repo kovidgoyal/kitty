@@ -264,6 +264,12 @@ Variables that kitty sets when running child programs
    Set when enabling :ref:`shell_integration` with :program:`bash`, allowing
    :program:`bash` to automatically load the integration script.
 
+.. envvar:: KITTY_PAGER_PROVIDED
+
+   Set in the environment of the :opt:`scrollback_pager` to the features of
+   kitty the text it is given has, separated by commas, see
+   :ref:`scrollback_pager_features`.
+
 .. envvar:: KITTY_OS
 
    Set when using the include directive in kitty.conf. Can take values:

@@ -397,8 +397,10 @@ it is shown, else at the first match of :option:`--pattern`, if any.
 type=int
 default=0
 The line of the input to show at the top first, counting from one, as the
-INPUT_LINE_NUMBER of :opt:`scrollback_pager`. Nothing is shown until the input
-has the lines to fill the window from it, or ends.
+INPUT_LINE_NUMBER of :opt:`scrollback_pager`. With :option:`--wrap-markers`,
+it counts the rows of the screen the input came from, rather than its lines.
+Nothing is shown until the input has the lines to fill the window from it, or
+ends.
 
 
 --cursor-line
@@ -406,7 +408,7 @@ type=int
 default=0
 The line of the cursor of the screen the input came from, counting from one
 from the line of :option:`--line`, as the CURSOR_LINE of
-:opt:`scrollback_pager`. Selecting with the keyboard starts at the cursor,
+:opt:`scrollback_pager`, in rows of the screen, as :option:`--line`. Selecting with the keyboard starts at the cursor,
 while it is shown. Zero for no cursor.
 
 

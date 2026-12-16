@@ -126,8 +126,21 @@ func (self *Command) ShowHelp() {
 	self.ShowHelpWithCommandString(strings.TrimSpace(self.CommandStringForUsage()))
 }
 
+// The command of the pager for help text, kitten in kitty.DefaultPager is
+// the executable running, which is the kitten executable
+func help_pager_cmd() []string {
+	ans := slices.Clone(kitty.DefaultPager)
+	if ans[0] == "kitten" {
+		if exe, err := os.Executable(); err == nil {
+			ans[0] = exe
+		}
+	}
+	return ans
+}
+
 func ShowHelpInPager(text string) {
-	pager := exec.Command(kitty.DefaultPager[0], kitty.DefaultPager[1:]...)
+	cmd := help_pager_cmd()
+	pager := exec.Command(cmd[0], cmd[1:]...)
 	pager.Stdin = strings.NewReader(text)
 	pager.Stdout = os.Stdout
 	pager.Stderr = os.Stderr

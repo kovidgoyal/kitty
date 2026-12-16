@@ -663,7 +663,7 @@ class Options:
     restore_session_after_logout: bool = False
     scrollback_fill_enlarged_window: bool = False
     scrollback_lines: int = 2000
-    scrollback_pager: list[str] = ['less', '--chop-long-lines', '--RAW-CONTROL-CHARS', '+INPUT_LINE_NUMBER']
+    scrollback_pager: list[str] = ['kitten', 'pager']
     scrollback_pager_history_size: int = 0
     scrollbar: choices_for_scrollbar = 'scrolled'
     scrollbar_gap: float = 0.1

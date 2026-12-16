@@ -11,7 +11,7 @@ from typing import Any, NoReturn, TypeVar, cast
 
 from .cli_stub import CLIOptions
 from .conf.utils import resolve_config
-from .constants import appname, clear_handled_signals, config_dir, default_pager_for_help, defconf, is_macos, str_version, website_url
+from .constants import appname, clear_handled_signals, config_dir, default_pager_for_help, defconf, is_macos, kitten_exe, str_version, website_url
 from .fast_data_types import parse_cli_from_spec, wcswidth
 from .options.types import Options as KittyOpts
 from .simple_cli_definitions import (
@@ -476,7 +476,9 @@ class PrintHelpForSeq:
             import subprocess
 
             try:
-                p = subprocess.Popen(default_pager_for_help, stdin=subprocess.PIPE, preexec_fn=clear_handled_signals)
+                pager_cmd = list(default_pager_for_help)
+                pager_cmd[0] = kitten_exe()
+                p = subprocess.Popen(pager_cmd, stdin=subprocess.PIPE, preexec_fn=clear_handled_signals)
             except FileNotFoundError:
                 print(text)
             else:

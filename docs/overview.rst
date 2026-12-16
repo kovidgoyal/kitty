@@ -237,15 +237,15 @@ However, |kitty| has an extra, neat feature. Sometimes you need to explore the s
 buffer in more detail, maybe search for some text or refer to it side-by-side
 while typing in a follow-up command. |kitty| allows you to do this by pressing
 the :sc:`show_scrollback` shortcut, which will open the scrollback buffer in
-your favorite pager program (which is :program:`less` by default). Colors and
-text formatting are preserved. You can explore the scrollback buffer comfortably
+your favorite pager program (which is the :doc:`pager kitten </kittens/pager>` by default). Colors,
+text formatting and images are preserved. You can explore the scrollback buffer comfortably
 within the pager.
 
 Additionally, you can pipe the contents of the scrollback buffer to an
 arbitrary, command running in a new :term:`window`, :term:`tab` or
 :term:`overlay`. For example::
 
-   map f1 launch --stdin-source=@screen_scrollback --stdin-add-formatting less +G -R
+   map f1 launch --stdin-source=@screen_scrollback --stdin-add-formatting kitten pager +G
 
 Would open the scrollback buffer in a new :term:`window` when you press the
 :kbd:`F1` key. See :sc:`show_scrollback <show_scrollback>` for details.

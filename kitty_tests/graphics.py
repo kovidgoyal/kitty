@@ -1211,20 +1211,39 @@ class TestGraphics(BaseTest):
         check(0)
         check(4)
 
-    def test_scrollback_pager_shows_images(self):
-        from kitty.boss import pager_cmd_shows_images
+    def test_scrollback_pager_cmdline(self):
+        from kitty.scrollback_pager import KNOWN_FEATURES, parse_scrollback_pager, scrollback_pager_cmdline
+
+        def features(cmd: str) -> set[str]:
+            return set(parse_scrollback_pager(cmd.split()).features)
 
         for cmd, expected in {
-            'less --RAW-CONTROL-CHARS': False,
-            'kitten pager': False,
-            'kitten pager --role=scrollback': True,
-            '/usr/bin/kitten pager --follow --role scrollback': True,
-            'kitty +kitten pager --role=scrollback': True,
-            'kitten pager --role=pager': False,
-            'kitten pager -- --role=scrollback': False,
-            'kitten pager --role': False,
+            'less --RAW-CONTROL-CHARS': set(),
+            'kitten pager': set(KNOWN_FEATURES),
+            '/usr/bin/kitten pager --follow': set(KNOWN_FEATURES),
+            'kitty +kitten pager': set(KNOWN_FEATURES),
+            'kitten pager KITTY_PAGER_FEATURES=wrap-markers': {'wrap-markers'},
+            'kitten pager KITTY_PAGER_FEATURES=': set(),
+            'mypager KITTY_PAGER_FEATURES=images,unknown,wrap-markers -x': {'images', 'wrap-markers'},
         }.items():
-            self.ae(pager_cmd_shows_images(cmd.split()), expected, cmd)
+            self.ae(features(cmd), expected, cmd)
+
+        def cmdline(cmd: str, provided: tuple[str, ...] = (), kitten_args: tuple[str, ...] = ()) -> str:
+            p = parse_scrollback_pager(cmd.split())
+            return ' '.join(scrollback_pager_cmdline(p, 10, 2, 3, frozenset(provided), kitten_args))
+
+        self.ae(cmdline('mypager KITTY_PAGER_FEATURES=images +INPUT_LINE_NUMBER -c CURSOR_LINE:CURSOR_COLUMN'), 'mypager +10 -c 2:3')
+        self.ae(cmdline('/usr/bin/less -R'), '/usr/bin/less -R -+F')
+        self.ae(
+            cmdline('kitten pager -S +G', ('wrap-markers',), ('--pattern=a b',)),
+            'kitten pager --role=scrollback --wrap-markers --line=10 --cursor-line=2 --cursor-column=3 --pattern=a b -S +G',
+        )
+        # the options in the command line are not added
+        self.ae(
+            cmdline('kitty +kitten pager --role pager --line=INPUT_LINE_NUMBER -- --cursor-line=1', ('images',)),
+            'kitty +kitten pager --cursor-line=2 --cursor-column=3 --role pager --line=10 -- --cursor-line=1',
+        )
+        self.ae(cmdline('kitten pager KITTY_PAGER_FEATURES=wrap-markers'), 'kitten pager --line=10 --cursor-line=2 --cursor-column=3')
 
     def test_images_for_scrollback_pager_are_those_of_the_text(self):
         # The images are copied when the text is written, so that what the

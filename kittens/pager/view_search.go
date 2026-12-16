@@ -261,9 +261,18 @@ func (self *View) SearchFrom(forward bool) (Match, error) {
 
 // Scroll to show the line, counting from 0, at the top, or the last line if
 // there are fewer
-func (self *View) ScrollToLine(line int) error {
+func (self *View) ScrollToLine(line int) error { return self.ScrollToRow(line, 0) }
+
+// Show the row of the line first, both counting from zero, when lines are wrapped
+func (self *View) ScrollToRow(line, row int) error {
 	_, _, num_lines := self.src.State()
 	self.line, self.col = max(0, min(line, num_lines-1)), 0
+	if self.wrap && row > 0 {
+		self.set_skip(row)
+		if err := self.relayout(); err != nil {
+			return err
+		}
+	}
 	return self.clamp()
 }
 
