@@ -472,7 +472,8 @@ class PrintHelpForSeq:
                 a('')
 
         text = '\n'.join(blocks) + '\n\n' + version()
-        if print_help_for_seq.allow_pager and sys.stdout.isatty():
+        # not inside tmux, which does not support the kitty keyboard protocol, without which the pager gets no keys
+        if print_help_for_seq.allow_pager and sys.stdout.isatty() and not os.environ.get('TMUX'):
             import subprocess
 
             try:

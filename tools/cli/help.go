@@ -138,7 +138,16 @@ func help_pager_cmd() []string {
 	return ans
 }
 
+// Whether help text is shown in the pager, rather than written to the
+// terminal. Not inside tmux, which does not support the kitty keyboard
+// protocol, without which the pager gets no keys.
+func help_pager_allowed() bool { return os.Getenv("TMUX") == "" }
+
 func ShowHelpInPager(text string) {
+	if !help_pager_allowed() {
+		os.Stdout.WriteString(text)
+		return
+	}
 	cmd := help_pager_cmd()
 	pager := exec.Command(cmd[0], cmd[1:]...)
 	pager.Stdin = strings.NewReader(text)

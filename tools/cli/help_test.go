@@ -21,3 +21,14 @@ func TestHelpPagerCmd(t *testing.T) {
 		t.Fatalf("the help pager is %#v not %#v", cmd, expected)
 	}
 }
+
+func TestHelpPagerNotInTmux(t *testing.T) {
+	t.Setenv("TMUX", "")
+	if !help_pager_allowed() {
+		t.Fatal("help not paged outside tmux")
+	}
+	t.Setenv("TMUX", "/tmp/tmux-1000/default,1,0")
+	if help_pager_allowed() {
+		t.Fatal("help paged inside tmux")
+	}
+}
