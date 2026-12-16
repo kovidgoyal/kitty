@@ -130,13 +130,11 @@ func TestSearchPlainText(t *testing.T) {
 	r := rand.New(rand.NewPCG(9, 10))
 	search := func(src *Source, query string, regex bool, limit int, plain bool) *Search {
 		t.Helper()
-		plain_search = plain
-		defer func() { plain_search = true }()
 		s, err := NewSearch(src, query, regex)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.limit = limit
+		s.limit, s.plain = limit, plain
 		run_search(t, s)
 		return s
 	}

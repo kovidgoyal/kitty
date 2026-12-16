@@ -67,7 +67,9 @@ type window_handler struct {
 	// When lines are not wrapped, the number of columns each line that ended
 	// takes up, after the first dropped ones
 	line_widths []int
-	dropped     int
+	// The number of lines whose starts and widths were dropped, see
+	// window.forget_lines_before()
+	dropped int
 	// The row of the window that the first row of the screen is when no rows
 	// have scrolled off it
 	row_offset int
@@ -670,8 +672,12 @@ func (self *window) line_width(line int) int {
 }
 
 // The line the row is in, and the number of rows of the line above it. Rows
-// past the start of the last line are in it.
+// past the start of the last line are in it. The row must not be in a line
+// forgotten by forget_lines_before().
 func (self *window) line_of_row(row int) (line, skip int) {
+	if self.h.dropped > 0 && row < self.h.line_starts[0] {
+		panic(fmt.Sprintf("row %d is in a line that the window forgot", row))
+	}
 	idx, found := slices.BinarySearch(self.h.line_starts, row)
 	if !found {
 		idx--
