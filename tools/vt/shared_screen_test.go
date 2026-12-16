@@ -1151,16 +1151,14 @@ func (st *screen_test_state) check(step screen_test_step) {
 			t.Errorf("%s state cursor_key_mode: expected %v", msg, *want.Cursor_key_mode)
 		}
 		if want.Last_reported_cwd != nil {
-			var got any
-			if cwd, ok := s.LastReportedCwd(); ok {
-				got = cwd
-			}
-			var expected any
+			// a JSON null for none
+			var expected *string
 			if err := json.Unmarshal(want.Last_reported_cwd, &expected); err != nil {
 				t.Fatal(err)
 			}
-			if expected != got {
-				t.Errorf("%s state last_reported_cwd: expected %#v got %#v", msg, expected, got)
+			cwd, ok := s.LastReportedCwd()
+			if ok != (expected != nil) || (ok && cwd != *expected) {
+				t.Errorf("%s state last_reported_cwd: expected %s got %q (reported: %v)", msg, want.Last_reported_cwd, cwd, ok)
 			}
 		}
 	}

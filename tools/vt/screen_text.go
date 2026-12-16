@@ -163,6 +163,25 @@ type AsTextOptions struct {
 	Cursor bool
 }
 
+// The lines of the screen part of AsText(), after_history when they follow the history
+func (self *Screen) write_screen_lines_as_text(sb *strings.Builder, opts AsTextOptions, after_history bool) {
+	if opts.AlternateScreen {
+		// the lines of the other buffer are written as in C, with it as the buffer in use
+		original := self.linebuf
+		defer func() { self.linebuf = original }()
+		if self.linebuf = self.alt_linebuf; original == self.alt_linebuf {
+			self.linebuf = self.main_linebuf
+		}
+	}
+	var tl text_lines
+	if opts.AlternateScreen || after_history {
+		tl = self.screen_text_lines(after_history)
+	} else {
+		tl = self.visual_text_lines()
+	}
+	self.write_lines_as_text(sb, &tl, opts.ANSI, opts.WrapMarkers)
+}
+
 // The text of the lines of the screen, as shown, or not scrolled when the
 // scrollback is added. as_text() in kitty/window.py
 func (self *Screen) AsText(opts AsTextOptions) string {
@@ -178,21 +197,7 @@ func (self *Screen) AsText(opts AsTextOptions) string {
 			sb.WriteString("\x1b[m")
 		}
 	}
-	original := self.linebuf
-	if opts.AlternateScreen {
-		// the lines of the other buffer are written as in C, with it as the buffer in use
-		if self.linebuf = self.alt_linebuf; original == self.alt_linebuf {
-			self.linebuf = self.main_linebuf
-		}
-	}
-	var tl text_lines
-	if opts.AlternateScreen || add_history {
-		tl = self.screen_text_lines(add_history)
-	} else {
-		tl = self.visual_text_lines()
-	}
-	self.write_lines_as_text(&sb, &tl, opts.ANSI, opts.WrapMarkers)
-	self.linebuf = original
+	self.write_screen_lines_as_text(&sb, opts, add_history)
 	if opts.Cursor {
 		visible := "l"
 		if self.Modes.DECTCEM {
