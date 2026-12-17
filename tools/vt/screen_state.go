@@ -179,6 +179,7 @@ func (w *state_writer) lines(main bool) {
 		continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
 		a.prev_style = CellStyle{}
 		a.Output = a.Output[:0]
+		a.placements = w.row_placements(w.grman(), first+y)
 		a.bidi_row_start(line)
 		a.WriteLine(line, 0, uint(len(line.Cells)), 0, true)
 		a.bidi_row_end(continued && y+1 < count)
@@ -282,18 +283,6 @@ func (w *state_writer) blank_cells(first, start, end int) {
 			w.csi("%dG", x+1)
 			w.csi("%dX", n)
 			x += n
-		}
-		w.place(w.grman(), first+y)
-		if y > 0 && s.range_line_is_continued(first+y) {
-			// the mark of a line that continues the one above, see ANSIState.ExactCells
-			switch PromptKind(line.Attrs.Prompt_kind()) {
-			case PROMPT_START:
-				w.osc("133;A")
-			case SECONDARY_PROMPT:
-				w.osc("133;A;k=s")
-			case OUTPUT_START:
-				w.osc("133;C")
-			}
 		}
 		if up > 0 {
 			w.csi("%dB", up)
@@ -489,10 +478,12 @@ func (w *state_writer) key_flags(flags *[8]uint8) {
 	}
 }
 
+func (w *state_writer) graphics(keys string, data []byte) { graphics(&w.sb, keys, data) }
+
 // A graphics command with the data, compressed and in chunks
-func (w *state_writer) graphics(keys string, data []byte) {
+func graphics(sb *strings.Builder, keys string, data []byte) {
 	if data == nil {
-		fmt.Fprintf(&w.sb, "\x1b_G%s,q=2\x1b\\", keys)
+		fmt.Fprintf(sb, "\x1b_G%s,q=2\x1b\\", keys)
 		return
 	}
 	var z bytes.Buffer
@@ -508,9 +499,9 @@ func (w *state_writer) graphics(keys string, data []byte) {
 			more = 1
 		}
 		if first {
-			fmt.Fprintf(&w.sb, "\x1b_G%s,o=z,q=2,m=%d;%s\x1b\\", keys, more, chunk)
+			fmt.Fprintf(sb, "\x1b_G%s,o=z,q=2,m=%d;%s\x1b\\", keys, more, chunk)
 		} else {
-			fmt.Fprintf(&w.sb, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
+			fmt.Fprintf(sb, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
 		}
 	}
 }
@@ -607,28 +598,31 @@ func ref_keys(ref *image_ref) string {
 	return k
 }
 
-// Place the images that start in the row the cursor is in, range line y
-func (w *state_writer) place(gm *graphics_manager, y int) {
+// The placements of the images that start in range line y, which are
+// written with its text, see ANSIState.ExactCells
+func (w *state_writer) row_placements(gm *graphics_manager, y int) (ans []pager_placement) {
 	for _, img := range gm.images {
 		for _, ref := range img.refs {
 			if ref.is_virtual_ref || ref.virtual_ref_id != 0 || ref.parent.img != 0 || int(ref.start_row) != y {
 				continue
 			}
-			w.csi("%dG", ref.start_column+1)
-			w.put(gm, img, ref, "")
+			var sb strings.Builder
+			put(&sb, gm, img, ref, "")
+			ans = append(ans, pager_placement{column: uint32(ref.start_column), cmd: sb.String()})
 		}
 	}
+	return
 }
 
 // A placement of the image at the cursor, with the keys in extra
-func (w *state_writer) put(gm *graphics_manager, img *graphics_image, ref *image_ref, extra string) {
+func put(sb *strings.Builder, gm *graphics_manager, img *graphics_image, ref *image_ref, extra string) {
 	if img.client_id == 0 && img.client_number == 0 {
 		if data, format := gm.frame_pixels(img, &img.root_frame); data != nil {
-			w.graphics("a=T,"+image_keys(img, format)+","+ref_keys(ref)+extra, data)
+			graphics(sb, "a=T,"+image_keys(img, format)+","+ref_keys(ref)+extra, data)
 		}
 		return
 	}
-	w.graphics(fmt.Sprintf("a=p,i=%d,%s%s", img.client_id, ref_keys(ref), extra), nil)
+	graphics(sb, fmt.Sprintf("a=p,i=%d,%s%s", img.client_id, ref_keys(ref), extra), nil)
 }
 
 // The placements that are relative to another placement, after the lines of
@@ -664,7 +658,7 @@ func (w *state_writer) relative_placements(gm *graphics_manager) {
 		if parent_ref.client_id != 0 {
 			extra += fmt.Sprintf(",Q=%d", parent_ref.client_id)
 		}
-		w.put(gm, img, ref, extra)
+		put(&w.sb, gm, img, ref, extra)
 	}
 	for _, img := range gm.images {
 		for _, ref := range img.refs {

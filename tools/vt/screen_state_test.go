@@ -189,11 +189,34 @@ func TestWriteState(t *testing.T) {
 		{"relative placements", 20, 6, 10, "\x1b_Ga=t,f=24,s=1,v=1,i=3,q=2;" + px(3, 1) + "\x1b\\\x1b_Ga=t,f=24,s=1,v=1,i=2,q=2;" + px(3, 2) + "\x1b\\" +
 			"\x1b[2;4H\x1b_Ga=T,f=24,s=1,v=1,i=1,p=1,q=2;" + px(3, 3) + "\x1b\\\x1b_Ga=p,i=2,p=2,P=1,Q=1,H=2,V=1,q=2\x1b\\" +
 			"\x1b[5;1H\x1b_Ga=p,i=3,p=7,P=2,Q=2,H=-1,V=2,q=2\x1b\\\x1b_Ga=p,i=3,p=8,P=1,H=3,q=2\x1b\\"},
+		// the rows of the line that scroll into the history before it ends have an image and a mark
+		{"wrapped line taller than the screen", 5, 3, 10, "x\x1b_Ga=T,f=24,s=1,v=1,i=1,C=1,q=2;" + px(3, 1) + "\x1b\\abcdefghij\x1b]133;C\x1b\\klmnopqrstuvwxy" +
+			"\x1b_Ga=T,f=24,s=1,v=1,i=2,C=1,q=2;" + px(3, 2) + "\x1b\\z"},
 		{"images on the alternate screen", 20, 6, 50, "\x1b[?1049h\x1b_Ga=T,f=24,s=1,v=1,i=4,q=2;" + px(3, 7) + "\x1b\\"},
 	} {
 		if !check_state_round_trip(t, c.name, c.cols, c.lines, c.scrollback, c.input) {
 			t.Fatalf("%s: not checked", c.name)
 		}
+	}
+}
+
+// The oldest line of the history continues the pager history, and has a mark
+func TestWriteStatePagerHistory(t *testing.T) {
+	screen := func() *Screen {
+		s, err := NewScreen(5, 2, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.CellWidth, s.CellHeight = 10, 20
+		s.Output = &strings.Builder{}
+		s.SetScrollbackPagerHistorySize(4096)
+		return s
+	}
+	a, b := screen(), screen()
+	NewParser(a).Parse([]byte("abcdefghijk\x1b]133;C\x1b\\l\r\n1\r\n2\r\n3"))
+	parse_in_reads(NewParser(b), a.WriteState())
+	if want, got := state_dump(a), state_dump(b); want != got {
+		t.Fatalf("the state of the screen is not reproduced\nwant:\n%s\ngot:\n%s", want, got)
 	}
 }
 

@@ -25,7 +25,10 @@ type ANSIState struct {
 	previous_line_continued bool
 	// Whether the line being written continues the previous one, when it is written from its start
 	continues_previous_line bool
-	wrote_text              bool
+	// Whether the prompt mark and image placements of the line being written
+	// wait for its first text, see ExactCells
+	exact_pending bool
+	wrote_text    bool
 	// Whether anything other than text was written for the line
 	escape_code_written bool
 	// Returns the cells of the row dy rows below, if dy is positive, or above the line being
@@ -48,8 +51,11 @@ type ANSIState struct {
 	// multicell, as a terminal does not make cells of plain chars of width
 	// one multicell, tabs are written with the tab stop where they end, which
 	// changes the tab stops, and the cells they cover erased with their
-	// style, and the prompt marks of lines that continue the previous line
-	// are not written, as the cursor is not on them yet.
+	// style. The placements, whose cmd is placed at the cursor without moving
+	// it, are written with the cursor moved to their column and back, at the
+	// start of the line, or for a line that continues the previous one, once
+	// its first text is written, as the cursor is on the previous line until
+	// then, which is also when its prompt mark is written.
 	ExactCells bool
 	// When set, tabs are written as spaces, for text that is not written at
 	// the tab stops of the terminal, for example, when it is scrolled sideways
@@ -67,7 +73,8 @@ type ANSIState struct {
 	// written before the next text, see bidi_row_start()
 	bidi_open, bidi_prefix LineAttrs
 	// The placements of images that start in the line being written, sorted
-	// by column, for the scrollback pager, see graphics_manager.pager_placements()
+	// by column, for the scrollback pager, see graphics_manager.pager_placements(),
+	// or for ExactCells
 	placements []pager_placement
 }
 
@@ -440,6 +447,9 @@ func (self *ANSIState) write_exact_tab(line Line, x uint, pos int, num uint) uin
 // start of a row that continues the row above is written where the cursor waits to wrap, which the pager places at the
 // start of the text after it.
 func (self *ANSIState) write_placements_before(x uint) {
+	if self.ExactCells {
+		return
+	}
 	for len(self.placements) > 0 && uint(self.placements[0].column) < x {
 		self.close_multicell()
 		self.escape_code_written = true
@@ -451,7 +461,7 @@ func (self *ANSIState) write_placements_before(x uint) {
 // Write the placements of images that start in the cells after the text of the line, at column x, with the default
 // style and no hyperlink, moving the cursor to them with spaces, as the scrollback pager places images at the cursor
 func (self *ANSIState) write_placements_after_text(x uint) {
-	if len(self.placements) == 0 {
+	if len(self.placements) == 0 || self.ExactCells {
 		return
 	}
 	if self.active_hyperlink_id != 0 {
@@ -527,15 +537,82 @@ func (self *ANSIState) finish_line(line Line, continues_previous_line, continued
 		// So write a space in its first blank cell, the cells before it are
 		// not written, as they continue multiline chars written with the rows
 		// above, and a terminal moves text written over them past them.
-		for _, c := range line.Cells {
+		for i, c := range line.Cells {
 			if c.Ch == 0 && c.W2.Is_multicell() == 0 {
 				self.close_multicell()
 				self.Output = append(self.Output, ' ')
+				if self.exact_pending {
+					self.write_exact_pending(line, uint(i)+1)
+				}
 				break
 			}
 		}
 	}
+	if self.exact_pending {
+		// no text was written, so the cursor is not on the line
+		self.exact_pending = false
+		self.placements = nil
+	}
 	self.previous_line_continued = continued
+}
+
+// The prompt mark of the line, if any
+func prompt_mark(line Line) string {
+	switch PromptKind(line.Attrs.Prompt_kind()) {
+	case PROMPT_START:
+		return "\x1b]133;A\x1b\\"
+	case SECONDARY_PROMPT:
+		return "\x1b]133;A;k=s\x1b\\"
+	case OUTPUT_START:
+		return "\x1b]133;C\x1b\\"
+	}
+	return ""
+}
+
+// The column the cursor is in before the char in cell x is written, with the
+// chars before it written, see ExactCells
+func exact_cursor_before(cells []Cell, x uint) uint {
+	if x >= uint(len(cells)) {
+		return uint(len(cells))
+	}
+	if c := &cells[x]; c.W2.Is_multicell() != 0 && c.W2.X() != 0 && c.W2.Y() == 0 {
+		// in the char, which was written
+		return x - uint(c.W2.X()) + cells[x-uint(c.W2.X())].multicell_x_limit()
+	}
+	return x
+}
+
+// Write the placements with the cursor moved to their column, then back to
+// column x, see ExactCells
+func (self *ANSIState) write_exact_placements(x uint) {
+	if len(self.placements) == 0 {
+		return
+	}
+	self.close_multicell()
+	self.escape_code_written = true
+	for _, p := range self.placements {
+		self.write(fmt.Sprintf("\x1b[%dG", p.column+1))
+		self.write(p.cmd)
+	}
+	self.write(fmt.Sprintf("\x1b[%dG", x+1))
+	self.placements = nil
+}
+
+// The first text of a line that continues the previous one is written, which
+// put the cursor in column x of the line, see ExactCells
+func (self *ANSIState) write_exact_pending(line Line, x uint) {
+	self.exact_pending = false
+	if mark := prompt_mark(line); mark != "" {
+		self.close_multicell()
+		self.escape_code_written = true
+		self.write(mark)
+	}
+	if x < uint(len(line.Cells)) {
+		self.write_exact_placements(x)
+	} else {
+		// The text fills the line, so the cursor waits to wrap, which moving it would end
+		self.placements = nil
+	}
 }
 
 // Write the line to the output of s, from start_at to stop_before, preceded by
@@ -565,23 +642,17 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 		self.close_multicell()
 		self.Output = append(self.Output, prefix_char)
 	}
-	// With ExactCells the mark of a line that continues the previous one is
-	// for the caller to write, the cursor is on the previous line until the
-	// text of the line is written
-	if start_at == 0 && !(self.ExactCells && continues_previous_line) {
-		mark := ""
-		switch PromptKind(line.Attrs.Prompt_kind()) {
-		case PROMPT_START:
-			mark = "A"
-		case SECONDARY_PROMPT:
-			mark = "A;k=s"
-		case OUTPUT_START:
-			mark = "C"
+	if self.ExactCells && start_at == 0 {
+		if self.exact_pending = continues_previous_line; !continues_previous_line {
+			// the cursor is at the start of the line
+			self.write_exact_placements(0)
 		}
-		if mark != "" {
+	}
+	if start_at == 0 && !self.exact_pending {
+		if mark := prompt_mark(line); mark != "" {
 			self.close_multicell()
 			self.escape_code_written = true
-			self.write("\x1b]133;" + mark + "\x1b\\")
+			self.write(mark)
 		}
 	}
 	// after the mark, so that output cut at the mark keeps it
@@ -624,6 +695,9 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 		}
 		for n := self.text_in_cell(line, pos, skip_multiline_non_zero_lines); n > 0 && pos+1 < limit && cells[pos+1].IsChar(' '); n-- {
 			pos++
+		}
+		if self.exact_pending && self.wrote_text {
+			self.write_exact_pending(line, exact_cursor_before(cells, pos+1))
 		}
 	}
 	self.write_placements_after_text(limit)
