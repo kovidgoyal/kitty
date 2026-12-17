@@ -3,7 +3,6 @@
 package vt
 
 import (
-	"bytes"
 	"fmt"
 
 	"github.com/kovidgoyal/kitty/tools/simdstring"
@@ -183,34 +182,42 @@ func (self *Parser) Idle() bool { return self.state == state_normal && !self.dec
 // The bytes parsed since the parser was last Idle(), those of an escape code
 // or char that it has not finished, if KeepUnfinished is set. Giving them to a
 // new parser puts it in the same state, so that it can parse what comes next
-// as this one would. Valid until the next call to Parse(). Escape codes of
-// more than max_unfinished_length bytes are dropped, except an OSC 52, which
-// is cut, see cut_unfinished().
-func (self *Parser) Unfinished() []byte { return self.unfinished }
-
-const max_unfinished_length = 2 * max_escape_code_length
-
-// An escape code that is too long to keep, only an OSC 52 is kept, as its
-// start and the end of its base64 data, which a terminal then gets, the
-// other codes are dropped
-func cut_unfinished(b []byte) []byte {
-	if bytes.HasPrefix(b, []byte("\x1b]52;")) {
-		if j := bytes.IndexByte(b[5:min(len(b), 64)], ';'); j > -1 {
-			head := 5 + j + 1
-			tail := len(b) - max_escape_code_length
-			// whole groups of four base64 chars
-			tail += (4 - (tail-head)%4) % 4
-			return append(b[:head], b[tail:]...)
-		}
+// as this one would. Valid until the next call to Parse(). They are at most
+// max_escape_code_length bytes and a few more, as the parser drops longer
+// codes, after which it is Idle(), except an OSC 52, which it dispatches in
+// parts, then they are the part it has not dispatched, see string_too_long().
+func (self *Parser) Unfinished() []byte {
+	if intro := string_intro(self.state); intro != 0 && self.KeepUnfinished {
+		// the bytes of a string are those the parser keeps, see consume_string()
+		self.unfinished = append(append(self.unfinished[:0], esc, intro), self.pending...)
 	}
-	return b[:0]
+	return self.unfinished
+}
+
+// The byte after the ESC that starts a string in state s, or zero if s is not
+// the state of a string
+func string_intro(s vte_state) byte {
+	switch s {
+	case state_osc:
+		return ']'
+	case state_dcs:
+		return 'P'
+	case state_apc:
+		return '_'
+	case state_pm:
+		return '^'
+	case state_sos:
+		return 'X'
+	}
+	return 0
 }
 
 // Keep the bytes since the parser was last idle, data was parsed, starting
 // with the ESC at seq_start, or -1 if none started an escape code in it
 func (self *Parser) keep_unfinished(data []byte, seq_start int) {
 	switch {
-	case self.Idle():
+	case self.Idle() || string_intro(self.state) != 0:
+		// those of a string are made from the bytes the parser keeps, by Unfinished()
 		self.unfinished = self.unfinished[:0]
 	case self.state == state_normal:
 		// a char cut in the middle, of at most four bytes, which started in data or before it
@@ -226,10 +233,8 @@ func (self *Parser) keep_unfinished(data []byte, seq_start int) {
 	case seq_start > -1:
 		self.unfinished = append(self.unfinished[:0], data[seq_start:]...)
 	default:
+		// an ESC code or a CSI, which the parser drops when it is longer than max_escape_code_length
 		self.unfinished = append(self.unfinished, data...)
-		if n := len(self.unfinished); n > max_unfinished_length {
-			self.unfinished = cut_unfinished(self.unfinished)
-		}
 	}
 }
 

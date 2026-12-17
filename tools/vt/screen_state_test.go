@@ -281,30 +281,34 @@ func TestWriteStateMidStream(t *testing.T) {
 	}
 }
 
-// An OSC 52 too long to keep is cut to its start and the end of its data, other codes are dropped
+// An OSC 52 longer than an escape code can be is dispatched in parts, the
+// unfinished bytes are the part that is not, other codes that long are
+// dropped, and what comes after them is text for a new parser as well
 func TestUnfinishedTooLong(t *testing.T) {
-	s, _ := NewScreen(10, 4, 10)
+	s, err := NewScreen(10, 4, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := NewParser(s)
 	p.KeepUnfinished = true
 	p.Parse([]byte("\x1b]52;c;"))
 	chunk := []byte(strings.Repeat("QUJD", 4096))
-	for range 3 * max_unfinished_length / len(chunk) {
+	for range 3 * max_escape_code_length / len(chunk) {
 		p.Parse(chunk)
 	}
-	u := p.Unfinished()
-	if !bytes.HasPrefix(u, []byte("\x1b]52;c;QUJD")) || len(u) > max_unfinished_length || (len(u)-len("\x1b]52;c;"))%4 != 0 {
-		t.Fatalf("the OSC 52 was cut to %d bytes starting with %q", len(u), u[:min(len(u), 16)])
+	if u := p.Unfinished(); !bytes.HasPrefix(u, []byte("\x1b]52;;")) || len(u) > max_escape_code_length+2 {
+		t.Fatalf("the unfinished OSC 52 is %d bytes starting with %q", len(u), u[:min(len(u), 16)])
 	}
 	p.Parse([]byte("\x1b\\"))
-	if len(p.Unfinished()) != 0 {
-		t.Fatalf("finished OSC 52 left: %q", p.Unfinished()[:16])
+	if u := p.Unfinished(); len(u) != 0 {
+		t.Fatalf("finished OSC 52 left: %q", u[:min(len(u), 16)])
 	}
 	p.Parse([]byte("\x1b]2;"))
-	for range 3 * max_unfinished_length / len(chunk) {
+	for range 3 * max_escape_code_length / len(chunk) {
 		p.Parse(chunk)
 	}
-	if len(p.Unfinished()) > max_unfinished_length {
-		t.Fatalf("a long OSC 2 was kept: %d bytes", len(p.Unfinished()))
+	if u := p.Unfinished(); len(u) != 0 {
+		t.Fatalf("a dropped OSC 2 left %d bytes starting with %q", len(u), u[:min(len(u), 16)])
 	}
 }
 
