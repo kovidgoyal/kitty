@@ -176,6 +176,9 @@ func TestWriteState(t *testing.T) {
 			"\x1b_Ga=f,i=9,f=32,s=1,v=1,z=40,q=2;" + px(4, 120) + "\x1b\\" +
 			"\x1b_Ga=a,i=9,s=3,v=2,q=2\x1b\\" +
 			"\x1b_Ga=p,i=9,U=1,c=2,r=1,q=2\x1b\\" + strings.Repeat("line\r\n", 8)},
+		// the id of the image with number 5 is 2, which a new screen gives it while an image has id 1
+		{"images with numbers", 10, 4, 10, "\x1b_Ga=t,f=24,s=1,v=1,i=1,q=2;" + px(3, 1) + "\x1b\\\x1b_Ga=t,f=24,s=1,v=1,I=5,q=2;" + px(3, 2) + "\x1b\\" +
+			"\x1b_Ga=d,d=I,i=1,q=2\x1b\\\x1b_Ga=T,f=24,s=1,v=1,i=3,q=2;" + px(3, 3) + "\x1b\\"},
 		{"images on the alternate screen", 20, 6, 50, "\x1b[?1049h\x1b_Ga=T,f=24,s=1,v=1,i=4,q=2;" + px(3, 7) + "\x1b\\"},
 	} {
 		if !check_state_round_trip(t, c.name, c.cols, c.lines, c.scrollback, c.input) {
@@ -239,6 +242,8 @@ func TestWriteStateMidStream(t *testing.T) {
 			n := (len(enc) / 3) &^ 3
 			return "ab\x1b_Ga=T,f=32,s=4,v=3,i=9,o=z,m=1;" + enc[:n] + "\x1b\\\x1b_Gm=1;" + enc[n:2*n] + "\x1b\\\x1b_Gm=0;" + enc[2*n:] + "\x1b\\cd"
 		}(),
+		// an image with a number sent in chunks, whose reply has its id and number
+		"\x1b_Ga=T,f=24,s=2,v=1,I=7,m=1;" + base64.StdEncoding.EncodeToString([]byte{1, 2, 3}) + "\x1b\\x\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte{4, 5, 6}) + "\x1b\\y",
 		// an image sent in chunks, with a catch up between them
 		"\x1b_Ga=T,f=24,s=2,v=1,i=7,q=2,m=1;" + base64.StdEncoding.EncodeToString([]byte{1, 2, 3}) + "\x1b\\x\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte{4, 5, 6}) + "\x1b\\y",
 	} {

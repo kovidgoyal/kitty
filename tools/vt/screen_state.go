@@ -515,22 +515,50 @@ func (w *state_writer) graphics(keys string, data []byte) {
 	}
 }
 
-// The keys of a transmission of the image, with its id, or its number
+// The keys of a transmission of the image, with its id, or its number, as
+// both cannot be given. The id of an image with a number is the one the
+// terminal gave it, see free_ids_below().
 func image_keys(img *graphics_image, format uint32) string {
 	k := fmt.Sprintf("f=%d,s=%d,v=%d", format, img.width, img.height)
-	if img.client_id != 0 {
-		k += fmt.Sprintf(",i=%d", img.client_id)
-	}
 	if img.client_number != 0 {
 		k += fmt.Sprintf(",I=%d", img.client_number)
+	} else if img.client_id != 0 {
+		k += fmt.Sprintf(",i=%d", img.client_id)
 	}
 	return k
+}
+
+// The ids that the images transmitted so far have, and those of the
+// placeholder images that are transmitted to take ids, see free_ids_below()
+type image_ids struct {
+	used         map[uint32]bool
+	placeholders []uint32
+}
+
+// An image transmitted with a number gets the smallest id that is free, see
+// get_free_client_id(), so the free ids below its id are taken by placeholder
+// images, which are deleted once all images are transmitted
+func (w *state_writer) free_ids_below(ids *image_ids, id uint32) {
+	if i := slices.Index(ids.placeholders, id); i > -1 {
+		// taken for an image with a larger id, that was transmitted before
+		w.graphics(fmt.Sprintf("a=d,d=I,i=%d", id), nil)
+		ids.placeholders = slices.Delete(ids.placeholders, i, i+1)
+		delete(ids.used, id)
+	}
+	for x := uint32(1); x < id; x++ {
+		if !ids.used[x] {
+			fmt.Fprintf(&w.sb, "\x1b_Ga=t,f=24,s=1,v=1,i=%d,q=2;AAAA\x1b\\", x)
+			ids.used[x] = true
+			ids.placeholders = append(ids.placeholders, x)
+		}
+	}
 }
 
 // The images of the screen in use and their frames, and its placements that
 // are not at a position on the screen. An image without an id or number
 // cannot be referred to, it is transmitted with its placement, see place().
 func (w *state_writer) images(gm *graphics_manager) {
+	ids := image_ids{used: map[uint32]bool{}}
 	for _, img := range gm.images {
 		if !img.root_frame_data_loaded || (img.client_id == 0 && img.client_number == 0) {
 			continue
@@ -539,6 +567,13 @@ func (w *state_writer) images(gm *graphics_manager) {
 		if data == nil {
 			continue
 		}
+		if img.client_number != 0 {
+			w.free_ids_below(&ids, img.client_id)
+		} else if i := slices.Index(ids.placeholders, img.client_id); i > -1 {
+			// the image replaces the placeholder that has its id
+			ids.placeholders = slices.Delete(ids.placeholders, i, i+1)
+		}
+		ids.used[img.client_id] = true
 		w.graphics("a=t,"+image_keys(img, format), data)
 		for i := range img.extra_frames {
 			// each frame is sent whole, as it is drawn, rather than as the changes to another frame
@@ -557,6 +592,9 @@ func (w *state_writer) images(gm *graphics_manager) {
 				w.graphics(fmt.Sprintf("a=p,i=%d,U=1,%s", img.client_id, ref_keys(ref)), nil)
 			}
 		}
+	}
+	for _, id := range ids.placeholders {
+		w.graphics(fmt.Sprintf("a=d,d=I,i=%d", id), nil)
 	}
 }
 
@@ -838,6 +876,23 @@ func graphics_command_keys(g *GraphicsCommand) string {
 	return sb.String()
 }
 
+// The smallest id that no image transmitted by images() has, other than img
+func first_free_id_after_images(gm *graphics_manager, img *graphics_image) uint32 {
+	used := map[uint32]bool{}
+	for _, x := range gm.images {
+		if x != img && x.root_frame_data_loaded && x.client_id != 0 {
+			if data, _ := gm.frame_pixels(x, &x.root_frame); data != nil {
+				used[x.client_id] = true
+			}
+		}
+	}
+	id := uint32(1)
+	for used[id] {
+		id++
+	}
+	return id
+}
+
 // A transmission of image data in chunks that has not finished, as the
 // command that started it with the data received so far, so that the chunks
 // that come next finish it
@@ -848,6 +903,17 @@ func (w *state_writer) unfinished_transmission(gm *graphics_manager) {
 	}
 	g := ld.start_command
 	g.More = 1
+	if g.Image_number != 0 {
+		// Both cannot be given. The terminal gives the image the smallest
+		// id that is free, which is its id unless an image with a smaller
+		// one was deleted since, then it loses its number, as placeholder
+		// images that take the free ids could not be deleted after it.
+		if img := gm.img_by_internal_id(ld.loading_for.image_id); img != nil && first_free_id_after_images(gm, img) == g.Id {
+			g.Id = 0
+		} else {
+			g.Image_number = 0
+		}
+	}
 	// in chunks, as an escape code can be at most max_escape_code_length
 	enc := base64.StdEncoding.EncodeToString(ld.buf)
 	for first := true; first || enc != ""; first = false {
