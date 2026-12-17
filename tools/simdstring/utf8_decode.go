@@ -40,6 +40,9 @@ var utf8_decode_to_esc_impl = (*UTF8Decoder).decode_to_esc_scalar
 var copy_ascii16_simd func(dest *[16]rune, lo, hi uint64)
 
 // Discard any incomplete sequence from the previous call
+// Whether the bytes decoded so far end with an incomplete character
+func (d *UTF8Decoder) InCharacter() bool { return d.state != UTF8_ACCEPT }
+
 func (d *UTF8Decoder) Reset() {
 	d.state, d.codep = UTF8_ACCEPT, 0
 }

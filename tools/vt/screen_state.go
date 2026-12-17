@@ -1,0 +1,885 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package vt
+
+import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
+	"fmt"
+	"github.com/kovidgoyal/kitty/tools/wcswidth"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+var _ = fmt.Print
+
+// Writing the state of a screen as escape codes, so that a terminal with a new
+// screen of the same size that parses them ends up in the same state. This is
+// how the daemon catches up a client that attaches to a session. The
+// configured colors and options of the terminal are assumed to be those of the
+// screen.
+
+func charset_designator(t *[256]rune) byte {
+	for _, c := range []byte("0UVA") {
+		if translation_table(c) == t {
+			return c
+		}
+	}
+	return 'B'
+}
+
+type state_writer struct {
+	s  *Screen
+	sb strings.Builder
+	// Whether the lines of the alternate screen are being written
+	alt bool
+}
+
+func (w *state_writer) grman() *graphics_manager {
+	if w.alt {
+		return w.s.alt_grman
+	}
+	return w.s.main_grman
+}
+
+func (w *state_writer) csi(format string, args ...any) {
+	w.sb.WriteString("\x1b[")
+	fmt.Fprintf(&w.sb, format, args...)
+}
+
+func (w *state_writer) osc(format string, args ...any) {
+	w.sb.WriteString("\x1b]")
+	fmt.Fprintf(&w.sb, format, args...)
+	w.sb.WriteString("\x1b\\")
+}
+
+func (w *state_writer) private_mode(mode uint, on bool) {
+	if on {
+		w.csi("?%dh", mode)
+	} else {
+		w.csi("?%dl", mode)
+	}
+}
+
+func (w *state_writer) ansi_mode(mode uint, on bool) {
+	if on {
+		w.csi("%dh", mode)
+	} else {
+		w.csi("%dl", mode)
+	}
+}
+
+// The colors set by the program, from those of a new screen, as OSC 21
+func (w *state_writer) colors(dynamic DynamicColors, table *[256]uint32, mask *[4]uint64, transparent *[8]TransparentDynamicColor) {
+	var fields []string
+	for key, id := range osc21_dynamic_colors {
+		switch c := dynamic.get(id); c.Type {
+		case COLOR_IS_RGB:
+			fields = append(fields, key+"="+serialize_color(c.RGB, true))
+		case COLOR_IS_SPECIAL:
+			fields = append(fields, key+"=")
+		}
+	}
+	for i := range 256 {
+		if mask[i/64]&(1<<(i%64)) == 0 {
+			continue
+		}
+		if c := table[i]; c == NULL_COLOR_VALUE || is_generated_color(c) {
+			fields = append(fields, fmt.Sprintf("%d=", i))
+		} else {
+			fields = append(fields, fmt.Sprintf("%d=%s", i, serialize_color(c, true)))
+		}
+	}
+	for i, t := range transparent[:7] {
+		if t.IsSet {
+			v := serialize_color(t.Color, true)
+			if t.Opacity >= 0 {
+				v += fmt.Sprintf("@%g", t.Opacity)
+			}
+			fields = append(fields, fmt.Sprintf("%s%d=%s", transparent_background_color_prefix, i+1, v))
+		}
+	}
+	if len(fields) > 0 {
+		w.osc("21;%s", strings.Join(fields, ";"))
+	}
+}
+
+// The color stack, then the current colors
+func (w *state_writer) color_profile() {
+	cp := &w.s.ColorProfile
+	reset := func() {
+		w.osc("104")
+		w.osc("21;foreground;background;selection_background;selection_foreground;cursor;cursor_text;visual_bell")
+	}
+	for i := range cp.stack_idx {
+		e := &cp.stack[i]
+		reset()
+		w.colors(e.dynamic_colors, &e.color_table, &e.color_table_mask, &e.transparent_colors)
+		w.osc("30001")
+	}
+	if cp.stack_idx > 0 {
+		reset()
+	}
+	w.colors(cp.Overridden, &cp.ColorTable, &cp.ColorTableMask, &cp.TransparentColors)
+}
+
+// The lines of the buffer, from the oldest line of the history, if the main
+// screen, with the cursor left after the last cell of the last line. The
+// modes that affect drawing must be those of a new screen.
+func (w *state_writer) lines(main bool) {
+	s := w.s
+	// the lines are read with range_line(), of the buffer in use
+	original := s.linebuf
+	defer func() { s.linebuf = original }()
+	if s.linebuf = s.alt_linebuf; main {
+		s.linebuf = s.main_linebuf
+	}
+	first, count := 0, int(s.lines)
+	row_cells := s.range_row_cells
+	if main {
+		hb := s.historybuf
+		first = -int(hb.Count())
+		count += int(hb.Count())
+		row_cells = func(y int) ([]Cell, bool) {
+			switch {
+			case y < 0:
+				return hb.row_cells(uint(-y - 1)), true
+			case y < int(s.lines):
+				return s.main_linebuf.Line(uint(y)).Cells, true
+			}
+			return nil, true
+		}
+	}
+	var y int
+	a := ANSIState{ExactCells: true, Hyperlinks: s.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) { return row_cells(first + y + dy) }}
+	paragraph_start := 0
+	hb := s.historybuf
+	if ph := s.pager_history_text(true, false); main && ph != "" && hb.count == hb.ynum {
+		// The lines of the pager history are written first, they scroll off
+		// the full history into the pager history of the terminal. When the
+		// history is not full, as after the screen was made smaller, they
+		// would stay in it, so they are lost.
+		w.sb.WriteString(strings.ReplaceAll(ph, "\n", "\r\n"))
+		w.sb.WriteString("\x1b[m\x1b]8;;\x1b\\")
+		a.previous_line_continued = !strings.HasSuffix(ph, "\n")
+	} else if main && hb.count == hb.ynum && s.range_line_is_continued(first) {
+		// The oldest line continues a line that is gone. A line written before
+		// it, that it continues, is dropped as it scrolls off the full history.
+		w.sb.WriteString(strings.Repeat(" ", int(s.columns)))
+		a.previous_line_continued = true
+	}
+	for y = 0; y < count; y++ {
+		line := s.range_line(first + y)
+		continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
+		a.prev_style = CellStyle{}
+		a.Output = a.Output[:0]
+		a.bidi_row_start(line)
+		a.WriteLine(line, 0, uint(len(line.Cells)), 0, true)
+		a.bidi_row_end(continued && y+1 < count)
+		if len(a.Output) > 0 {
+			w.sb.WriteString("\x1b[m")
+		}
+		w.sb.WriteString(string(a.Output))
+		if continued && y+1 < count {
+			w.blank_wrapped_cell(line, s.range_line(first+y+1))
+		}
+		if !continued || y+1 == count {
+			if a.active_hyperlink_id != 0 {
+				// the blank cells are erased without the hyperlink, which is opened again for the next line
+				w.osc("8;;")
+				a.active_hyperlink_id = 0
+			}
+			w.blank_cells(first, paragraph_start, y)
+			paragraph_start = y + 1
+			if y+1 < count {
+				w.sb.WriteString("\r\n")
+			}
+		}
+	}
+	if a.bidi_open != 0 {
+		a.Output = a.Output[:0]
+		a.bidi_close()
+		w.sb.WriteString(string(a.Output))
+	}
+}
+
+// A line that continues on the next one and ends with a blank cell was
+// written with a space in it, as the text after it wraps there. Erasing it
+// would forget that the line continues, so it is erased before the line
+// wraps, which is then done by a wide char that does not fit in it. The text
+// of the next line is written over the wide char.
+func (w *state_writer) blank_wrapped_cell(line, next Line) {
+	x := uint(len(line.Cells)) - 1
+	c := &line.Cells[x]
+	if x == 0 || c.Ch != 0 || c.W2.Is_multicell() != 0 || (next.Cells[0].W2.Is_multicell() != 0 && next.Cells[0].W2.Y() != 0) {
+		return
+	}
+	// A flag drawn at the start of a line that continues a line ending in a
+	// blank cell is split into its regional indicators, in C as well
+	if text := w.s.text_of_cell(&next.Cells[0]); len(text) > 0 && 0x1f1e6 <= text[0] && text[0] <= 0x1f1ff {
+		return
+	}
+	w.csi("%dG", x+1)
+	if sgr := style_as_sgr(line.Style(x), &CellStyle{}); sgr != "" {
+		w.csi("0;%sm", sgr)
+	} else {
+		w.csi("0m")
+	}
+	w.sb.WriteString("\x1b[X\x1b[m\u4e16\r")
+}
+
+// The text written for lines has spaces for blank cells and leaves out blank
+// cells after the text, so erase the blank cells of the rows [start, end],
+// with their styles. The cursor is in row end, and is left at its start.
+func (w *state_writer) blank_cells(first, start, end int) {
+	s := w.s
+	start = max(start, end-int(s.lines)+1)
+	for y := start; y <= end; y++ {
+		cells := s.range_line(first + y).Cells
+		up := end - y
+		w.sb.WriteByte('\r')
+		if up > 0 {
+			w.csi("%dA", up)
+		}
+		limit := uint(len(cells))
+		if y < end {
+			// erasing the last cell would clear its mark that the line continues
+			limit--
+		}
+		line := s.range_line(first + y)
+		// The cells after the text of a line that is not continued are not
+		// written, so they are blank with the default style already
+		text_limit := limit
+		if y == end && !s.range_line_is_continued(first+y) {
+			// a line that continues the one above gets a space when it has no text
+			text_limit = xlimit_for_line(cells)
+		}
+		for x := uint(0); x < limit; {
+			c := &cells[x]
+			if c.Ch != 0 || c.W2.Is_multicell() != 0 {
+				x++
+				continue
+			}
+			n := uint(1)
+			for x+n < limit && cells[x+n].Ch == 0 && cells[x+n].W2.Is_multicell() == 0 && cells[x+n].W2.Style_idx() == c.W2.Style_idx() {
+				n++
+			}
+			if x >= text_limit && *line.Style(x) == (CellStyle{}) {
+				x += n
+				continue
+			}
+			if sgr := style_as_sgr(line.Style(x), &CellStyle{}); sgr != "" {
+				w.csi("0;%sm", sgr)
+			} else {
+				w.csi("0m")
+			}
+			w.csi("%dG", x+1)
+			w.csi("%dX", n)
+			x += n
+		}
+		w.place(w.grman(), first+y)
+		if y > 0 && s.range_line_is_continued(first+y) {
+			// the mark of a line that continues the one above, see ANSIState.ExactCells
+			switch PromptKind(line.Attrs.Prompt_kind()) {
+			case PROMPT_START:
+				w.osc("133;A")
+			case SECONDARY_PROMPT:
+				w.osc("133;A;k=s")
+			case OUTPUT_START:
+				w.osc("133;C")
+			}
+		}
+		if up > 0 {
+			w.csi("%dB", up)
+		}
+	}
+	w.sb.WriteString("\r\x1b[m")
+}
+
+// The style of the cell, then its text
+func (w *state_writer) cell_style(line Line, x uint) {
+	if sgr := style_as_sgr(line.Style(x), &CellStyle{}); sgr != "" {
+		w.csi("0;%sm", sgr)
+	} else {
+		w.csi("0m")
+	}
+}
+
+func (w *state_writer) cell(line Line, x uint) {
+	w.cell_style(line, x)
+	w.hyperlink(line.Cells[x].W1.Hyperlink_id())
+	w.sb.WriteString(string(w.s.text_of_cell(&line.Cells[x])))
+}
+
+func (w *state_writer) hyperlink(hid uint16) {
+	if hid == 0 {
+		w.osc("8;;")
+		return
+	}
+	key := w.s.Hyperlinks.Get(hid, false)
+	if id, url, found := strings.Cut(key, ":"); found {
+		if id != "" {
+			w.osc("8;id=%s;%s", id, url)
+		} else {
+			w.osc("8;;%s", url)
+		}
+	}
+}
+
+// Move the cursor to c, with its style and shape. top is the top margin, when
+// the cursor is positioned relative to it. A cursor after the last column,
+// waiting to wrap, is put there by drawing the last cell again, which needs
+// the modes that affect drawing to be those of a new screen.
+// Put the cursor at its position with its style, a cursor after the last cell,
+// waiting to wrap, is put there by drawing the last cell again. Returns true if
+// that cell is blank, then a space was drawn, which the caller is to erase if
+// it can, as erasing it would move the cursor.
+func (w *state_writer) cursor(c *Cursor, line Line, top uint) (drew_space bool) {
+	if c.X >= w.s.columns {
+		x := w.s.columns - 1
+		if cell := &line.Cells[x]; cell.W2.Is_multicell() != 0 && cell.W2.X() > 0 {
+			x -= uint(cell.W2.X())
+		}
+		w.csi("%d;%dH", c.Y-top+1, x+1)
+		if cell := &line.Cells[x]; !cell.HasText() && cell.W2.Is_multicell() == 0 {
+			w.cell_style(line, x)
+			w.sb.WriteByte(' ')
+			drew_space = true
+		} else {
+			w.cell(line, x)
+		}
+		w.osc("8;;")
+	} else {
+		w.csi("%d;%dH", c.Y-top+1, c.X+1)
+	}
+	if sgr := style_as_sgr(&c.Style, &CellStyle{}); sgr != "" {
+		w.csi("0;%sm", sgr)
+	} else {
+		w.csi("0m")
+	}
+	// the hollow shape cannot be set by a program
+	w.csi("%d q", []uint{0, 1, 5, 3, 1}[c.Shape])
+	w.private_mode(12, !c.NonBlinking)
+	return
+}
+
+func (w *state_writer) charsets(cs *charset_state) {
+	fmt.Fprintf(&w.sb, "\x1b(%c\x1b)%c", charset_designator(cs.zero), charset_designator(cs.one))
+	if cs.current_num == 1 {
+		w.sb.WriteByte(0x0e)
+	} else {
+		w.sb.WriteByte(0x0f)
+	}
+}
+
+// The savepoint of a screen, whose lines are lb
+func (w *state_writer) savepoint(sp *savepoint, lb *LineBuf) {
+	if !sp.valid {
+		return
+	}
+	w.private_mode(6, sp.DECOM)
+	w.private_mode(5, sp.DECSCNM)
+	// DECOM homes the cursor, the margins are those of a new screen
+	line := lb.Line(min(sp.cursor.Y, w.s.lines-1))
+	blank := w.cursor(&sp.cursor, line, 0)
+	w.private_mode(7, sp.DECAWM)
+	w.charsets(&sp.charset)
+	w.sb.WriteString("\x1b7")
+	w.private_mode(6, false)
+	w.private_mode(7, true)
+	w.private_mode(5, false)
+	w.charsets(&charset_state{})
+	if blank {
+		// the space that put the cursor after the last cell is erased, once it is saved
+		x := w.s.columns - 1
+		w.csi("%d;%dH", sp.cursor.Y+1, x+1)
+		w.cell_style(line, x)
+		w.csi("X")
+		w.csi("0m")
+	}
+}
+
+// The modes that are saved by XTSAVE, other than those that move the cursor
+// or erase the screen, written when they differ from those of a new screen,
+// or all of them if all.
+func (w *state_writer) modes(m *ScreenModes, all bool) {
+	for _, x := range []struct {
+		mode    uint
+		private bool
+		on, def bool
+	}{
+		{4, false, m.IRM, false}, {20, false, m.LNM, false}, {8, false, m.BDSM, false},
+		{1, true, m.DECCKM, false}, {5, true, m.DECSCNM, false}, {7, true, m.DECAWM, true}, {8, true, m.DECARM, true},
+		{25, true, m.DECTCEM, true}, {1004, true, m.FOCUS_TRACKING, false}, {2004, true, m.BRACKETED_PASTE, false},
+		{2031, true, m.COLOR_PREFERENCE_NOTIFICATION, false}, {2048, true, m.INBAND_RESIZE_NOTIFICATION, false},
+		{2501, true, m.BIDI_AUTODETECT, false}, {5522, true, m.PASTE_EVENTS, false}, {5523, true, m.DETAILED_MOUSE_EVENTS, false},
+		{19997, true, m.HANDLE_TERMIOS_SIGNALS, false},
+	} {
+		if all || x.on != x.def {
+			if x.private {
+				w.private_mode(x.mode, x.on)
+			} else {
+				w.ansi_mode(x.mode, x.on)
+			}
+		}
+	}
+	tracking := map[MouseTrackingMode]uint{BUTTON_MODE: 1000, MOTION_MODE: 1002, ANY_MODE: 1003}
+	if mode, ok := tracking[m.MouseTrackingMode]; ok {
+		w.private_mode(mode, true)
+	} else if all {
+		w.private_mode(1000, false)
+	}
+	protocols := map[MouseTrackingProtocol]uint{UTF8_PROTOCOL: 1005, SGR_PROTOCOL: 1006, URXVT_PROTOCOL: 1015, SGR_PIXEL_PROTOCOL: 1016}
+	if mode, ok := protocols[m.MouseTrackingProtocol]; ok {
+		w.private_mode(mode, true)
+	} else if all {
+		w.private_mode(1006, false)
+	}
+}
+
+func (w *state_writer) bidi_direction(rtl bool) {
+	if rtl {
+		w.csi("2 k")
+	} else {
+		w.csi("0 k")
+	}
+}
+
+func (w *state_writer) pointer_shapes(ps *pointer_shape_stack) {
+	for i, shape := range ps.shapes[:ps.count] {
+		name := ""
+		if shape > 0 {
+			name = pointer_shape_css_names[shape-1]
+		}
+		if i == 0 {
+			w.osc("22;=%s", name)
+		} else if name != "" {
+			// an empty name cannot be pushed
+			w.osc("22;>%s", name)
+		}
+	}
+}
+
+func (w *state_writer) tabstops(stops []bool) {
+	w.csi("3g")
+	for x, on := range stops {
+		if on {
+			w.csi("1;%dH\x1bH", x+1)
+		}
+	}
+}
+
+// The stack of keyboard flags, the slots in use have 0x80 set, from the bottom
+func (w *state_writer) key_flags(flags *[8]uint8) {
+	for i, f := range flags {
+		switch {
+		case f&0x80 == 0:
+			return
+		case i == 0:
+			w.csi("=%d;1u", f&0x7f)
+		default:
+			w.csi(">%du", f&0x7f)
+		}
+	}
+}
+
+// A graphics command with the data, compressed and in chunks
+func (w *state_writer) graphics(keys string, data []byte) {
+	if data == nil {
+		fmt.Fprintf(&w.sb, "\x1b_G%s,q=2\x1b\\", keys)
+		return
+	}
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	_, _ = zw.Write(data)
+	_ = zw.Close()
+	enc := base64.StdEncoding.EncodeToString(z.Bytes())
+	for first := true; first || enc != ""; first = false {
+		chunk := enc[:min(len(enc), 4096)]
+		enc = enc[len(chunk):]
+		more := 0
+		if enc != "" {
+			more = 1
+		}
+		if first {
+			fmt.Fprintf(&w.sb, "\x1b_G%s,o=z,q=2,m=%d;%s\x1b\\", keys, more, chunk)
+		} else {
+			fmt.Fprintf(&w.sb, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
+		}
+	}
+}
+
+// The keys of a transmission of the image, with its id, or its number
+func image_keys(img *graphics_image, format uint32) string {
+	k := fmt.Sprintf("f=%d,s=%d,v=%d", format, img.width, img.height)
+	if img.client_id != 0 {
+		k += fmt.Sprintf(",i=%d", img.client_id)
+	}
+	if img.client_number != 0 {
+		k += fmt.Sprintf(",I=%d", img.client_number)
+	}
+	return k
+}
+
+// The images of the screen in use and their frames, and its placements that
+// are not at a position on the screen. An image without an id or number
+// cannot be referred to, it is transmitted with its placement, see place().
+func (w *state_writer) images(gm *graphics_manager) {
+	for _, img := range gm.images {
+		if !img.root_frame_data_loaded || (img.client_id == 0 && img.client_number == 0) {
+			continue
+		}
+		data, format := gm.frame_pixels(img, &img.root_frame)
+		if data == nil {
+			continue
+		}
+		w.graphics("a=t,"+image_keys(img, format), data)
+		for i := range img.extra_frames {
+			// each frame is sent whole, as it is drawn, rather than as the changes to another frame
+			f := &img.extra_frames[i]
+			fd, ff := gm.frame_pixels(img, f)
+			if fd == nil {
+				continue
+			}
+			w.graphics(fmt.Sprintf("a=f,i=%d,f=%d,s=%d,v=%d,z=%d", img.client_id, ff, img.width, img.height, int32(f.gap)), fd)
+		}
+		if len(img.extra_frames) > 0 {
+			w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d,s=%d", img.client_id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]), nil)
+		}
+		for _, ref := range img.refs {
+			if ref.is_virtual_ref {
+				w.graphics(fmt.Sprintf("a=p,i=%d,U=1,%s", img.client_id, ref_keys(ref)), nil)
+			}
+		}
+	}
+}
+
+func ref_keys(ref *image_ref) string {
+	k := fmt.Sprintf("x=%d,y=%d,w=%d,h=%d,X=%d,Y=%d,c=%d,r=%d,z=%d,C=1", int(ref.src_x), int(ref.src_y), int(ref.src_width), int(ref.src_height),
+		ref.cell_x_offset, ref.cell_y_offset, ref.num_cols, ref.num_rows, ref.z_index)
+	if ref.client_id != 0 {
+		k += fmt.Sprintf(",p=%d", ref.client_id)
+	}
+	return k
+}
+
+// Place the images that start in the row the cursor is in, range line y
+func (w *state_writer) place(gm *graphics_manager, y int) {
+	for _, img := range gm.images {
+		for _, ref := range img.refs {
+			if ref.is_virtual_ref || ref.virtual_ref_id != 0 || ref.parent.img != 0 || int(ref.start_row) != y {
+				continue
+			}
+			w.csi("%dG", ref.start_column+1)
+			if img.client_id == 0 && img.client_number == 0 {
+				if data, format := gm.frame_pixels(img, &img.root_frame); data != nil {
+					w.graphics("a=T,"+image_keys(img, format)+","+ref_keys(ref), data)
+				}
+				continue
+			}
+			w.graphics(fmt.Sprintf("a=p,i=%d,%s", img.client_id, ref_keys(ref)), nil)
+		}
+	}
+}
+
+// The state of the alternate screen, which is in use
+func (w *state_writer) alt_screen() {
+	s := w.s
+	w.alt = true
+	// the lines are written from the top, the cursor is where the main screen left it
+	w.sb.WriteString("\x1b[H\x1b[m")
+	w.images(s.alt_grman)
+	w.lines(false)
+	w.tabstops(s.alt_tabstops)
+	w.key_flags(&s.alt_key_encoding_flags)
+	w.savepoint(&s.alt_savepoint, s.alt_linebuf)
+	w.pointer_shapes(&s.alt_pointer_shapes)
+}
+
+// Whether the alternate screen is as in a new screen, so that there is nothing to write for it when it is not in use
+func (s *Screen) alt_screen_is_new() bool {
+	n, err := NewScreen(s.columns, s.lines, 0)
+	if err != nil {
+		return false
+	}
+	for y := range s.lines {
+		for _, c := range s.alt_linebuf.Line(y).Cells {
+			if c != (Cell{}) {
+				return false
+			}
+		}
+		if s.alt_linebuf.attrs[y] != 0 {
+			return false
+		}
+	}
+	return len(s.alt_grman.images) == 0 && slices.Equal(s.alt_tabstops, n.alt_tabstops) && s.alt_key_encoding_flags == n.alt_key_encoding_flags &&
+		s.alt_savepoint == n.alt_savepoint && s.alt_pointer_shapes.count == 0
+}
+
+// The glyphs registered with the glyph protocol, before the cells that use
+// them are drawn. Cells that were drawn with a glyph that was replaced since
+// get the new one.
+func (w *state_writer) glyphs() {
+	r := w.s.glyph_registry()
+	for i, g := range r.glyphs {
+		if g == nil {
+			continue
+		}
+		p := &g.placement
+		f := func(v float32) string { return strconv.FormatFloat(float64(v), 'g', -1, 32) }
+		fmt.Fprintf(&w.sb, "\x1b_25a1;r;cp=%x;fmt=vg;reply=0;vb=%s,%s,%s,%s;fit=%s;align=%s,%s;%s\x1b\\",
+			glyph_block_first+rune(i), f(p.ViewBox[0]), f(p.ViewBox[1]), f(p.ViewBox[2]), f(p.ViewBox[3]), p.Fit, p.AlignH, p.AlignV, g.payload())
+	}
+}
+
+// Every prompt mark sets the prompt settings, so the newest one on the screen
+// is marked again with them, if they are not those of a mark with none. If
+// it is in the history there is no way to mark it again.
+func (w *state_writer) prompt_settings() {
+	if w.s.prompt_settings.redraws_prompts_at_all {
+		return
+	}
+	lb := w.s.main_linebuf
+	for y := int(w.s.lines) - 1; y >= 0; y-- {
+		switch PromptKind(lb.attrs[y].Prompt_kind()) {
+		case PROMPT_START:
+			w.csi("%dH", y+1)
+			w.osc("133;A;redraw=0")
+			return
+		case SECONDARY_PROMPT:
+			w.csi("%dH", y+1)
+			w.osc("133;A;k=s;redraw=0")
+			return
+		}
+	}
+}
+
+// WriteState writes the escape codes that bring a terminal with a new screen
+// of the same size into the state of this one.
+func (self *Screen) WriteState() string {
+	w := state_writer{s: self}
+	w.color_profile()
+	if self.saved_modes != (ScreenModes{DECAWM: true, DECTCEM: true, DECARM: true}) || self.saved_bidi_rtl {
+		// XTSAVE with no modes saves them all, then they are those of a new screen again
+		w.modes(&self.saved_modes, true)
+		w.bidi_direction(self.saved_bidi_rtl)
+		w.csi("?s")
+		w.modes(&ScreenModes{DECAWM: true, DECTCEM: true, DECARM: true}, true)
+		w.bidi_direction(false)
+		w.csi("H")
+	}
+	if len(self.last_reported_cwd) > 0 {
+		w.osc("7;%s", self.last_reported_cwd)
+	}
+	alt := !self.IsMainLineBuf()
+	// DECCOLM erases the screen
+	if self.Modes.DECCOLM {
+		w.private_mode(3, true)
+	}
+	w.glyphs()
+	if self.prompt_settings.redraws_prompts_at_all {
+		// A prompt mark was seen, the line it marked is deleted, the lines
+		// that are marked are marked when they are written
+		w.sb.WriteString("\x1b[H\x1b]133;A\x1b\\\x1b[M")
+	}
+	if !alt && !self.alt_screen_is_new() {
+		// What the alternate screen has when it is not in use is shown again
+		// by 47, which does not clear it, unlike 1049
+		w.private_mode(47, true)
+		w.alt_screen()
+		w.alt = false
+		w.private_mode(47, false)
+		w.sb.WriteString("\x1b[H\x1b[m")
+	}
+	w.images(self.main_grman)
+	w.lines(true)
+	w.prompt_settings()
+	w.tabstops(self.main_tabstops)
+	w.key_flags(&self.main_key_encoding_flags)
+	w.savepoint(&self.main_savepoint, self.main_linebuf)
+	w.pointer_shapes(&self.main_pointer_shapes)
+	if alt {
+		// the bidi modes of the main screen are kept while the alternate one is in use
+		st := &self.main_bidi_stash
+		w.modes(&ScreenModes{BDSM: st.bdsm, BIDI_AUTODETECT: st.autodetect, DECAWM: true, DECTCEM: true, DECARM: true}, false)
+		w.bidi_direction(st.rtl)
+		w.private_mode(47, true)
+		w.alt_screen()
+	}
+	w.last_graphic_char()
+	if self.bidi_rtl {
+		w.bidi_direction(true)
+	}
+	m := &self.Modes
+	w.csi("%d;%dr", self.margin_top+1, self.margin_bottom+1)
+	top := uint(0)
+	if m.DECOM {
+		w.private_mode(6, true)
+		top = self.margin_top
+	}
+	w.cursor(&self.Cursor, self.linebuf.Line(min(self.Cursor.Y, self.lines-1)), top)
+	if self.active_hyperlink_id != 0 {
+		w.hyperlink(self.active_hyperlink_id)
+	}
+	if m.DECSACE {
+		w.csi("2*x")
+	}
+	w.modes(m, false)
+	if m.VISIBILITY_REPORTS {
+		w.private_mode(2033, true)
+	}
+	w.charsets(&self.charset)
+	w.extra_cursors(&self.extra_cursors)
+	// last, as other graphics commands would end the transmission
+	w.unfinished_transmission(self.grman)
+	return w.sb.String()
+}
+
+// The cell to draw the char that REP repeats in, then erased with its style:
+// blank cells for the width of the char, not the last cell, after which the
+// cursor would wait to wrap and whose erasing would clear the mark that the
+// line continues, and with nothing before them that the char could combine with
+func (s *Screen) cell_for_last_graphic_char() (x, y uint, ok bool) {
+	width := last_graphic_char_width(s.last_graphic_char)
+	if width < 1 {
+		return
+	}
+	is_blank := func(c *Cell) bool {
+		return c.Ch == 0 && c.W2.Is_multicell() == 0 && c.W1.Hyperlink_id() == 0
+	}
+	for y = range s.lines {
+		cells := s.linebuf.Line(y).Cells
+		for x = 0; x+width < uint(len(cells)); x++ {
+			if !is_blank(&cells[x]) || (width == 2 && (!is_blank(&cells[x+1]) || cells[x+1].W2.Style_idx() != cells[x].W2.Style_idx())) {
+				continue
+			}
+			if x == 0 && !s.linebuf.IsContinued(y) || x > 0 && cells[x-1].Ch == 0 && cells[x-1].W2.Is_multicell() == 0 {
+				return x, y, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// The char that REP repeats is the last one drawn, which is drawn in blank
+// cells that are then erased with their style. A screen with no such cells
+// keeps the char drawn last by the state.
+func (w *state_writer) last_graphic_char() {
+	s := w.s
+	x, y, ok := s.cell_for_last_graphic_char()
+	if !ok {
+		return
+	}
+	w.csi("%d;%dH", y+1, x+1)
+	w.cell_style(s.linebuf.Line(y), x)
+	w.sb.WriteString("\x1b(B\x0f")
+	w.sb.WriteRune(s.last_graphic_char)
+	w.csi("%d;%dH", y+1, x+1)
+	w.csi("%dX", last_graphic_char_width(s.last_graphic_char))
+}
+
+// The width of the char when it is drawn in a cell of its own, see draw_char(),
+// zero for chars that combine with the previous one
+func last_graphic_char_width(ch rune) uint {
+	if ch == 0 {
+		return 0
+	}
+	switch w := wcswidth.Runewidth(ch); {
+	case w < 0:
+		return 1
+	default:
+		return uint(w)
+	}
+}
+
+// The keys of a graphics command, those that are not zero
+func graphics_command_keys(g *GraphicsCommand) string {
+	var sb strings.Builder
+	add := func(k byte, v int64) {
+		if v != 0 {
+			if sb.Len() > 0 {
+				sb.WriteByte(',')
+			}
+			fmt.Fprintf(&sb, "%c=%d", k, v)
+		}
+	}
+	for _, kv := range []struct {
+		k byte
+		v byte
+	}{{'a', g.Action}, {'d', g.Delete_action}, {'t', g.Transmission_type}, {'o', g.Compressed}, {'e', g.Report_supported}} {
+		if kv.v != 0 {
+			if sb.Len() > 0 {
+				sb.WriteByte(',')
+			}
+			fmt.Fprintf(&sb, "%c=%c", kv.k, kv.v)
+		}
+	}
+	for _, kv := range []struct {
+		k byte
+		v uint32
+	}{
+		{'f', g.Format}, {'m', g.More}, {'i', g.Id}, {'I', g.Image_number}, {'p', g.Placement_id}, {'q', g.Quiet},
+		{'w', g.Width}, {'h', g.Height}, {'x', g.X_offset}, {'y', g.Y_offset}, {'v', g.Data_height}, {'s', g.Data_width},
+		{'S', g.Data_sz}, {'O', g.Data_offset}, {'c', g.Num_cells}, {'r', g.Num_lines}, {'X', g.Cell_x_offset},
+		{'Y', g.Cell_y_offset}, {'C', g.Cursor_movement}, {'U', g.Unicode_placement}, {'P', g.Parent_id},
+		{'Q', g.Parent_placement_id}, {'N', g.Usage_hints},
+	} {
+		add(kv.k, int64(kv.v))
+	}
+	add('z', int64(g.Z_index))
+	add('H', int64(g.Offset_from_parent_x))
+	add('V', int64(g.Offset_from_parent_y))
+	return sb.String()
+}
+
+// A transmission of image data in chunks that has not finished, as the
+// command that started it with the data received so far, so that the chunks
+// that come next finish it
+func (w *state_writer) unfinished_transmission(gm *graphics_manager) {
+	ld := &gm.currently_loading
+	if ld.loading_for.image_id == 0 || ld.start_command.Transmission_type != 'd' && ld.start_command.Transmission_type != 0 {
+		return
+	}
+	g := ld.start_command
+	g.More = 1
+	// in chunks, as an escape code can be at most max_escape_code_length
+	enc := base64.StdEncoding.EncodeToString(ld.buf)
+	for first := true; first || enc != ""; first = false {
+		chunk := enc[:min(len(enc), 4096)]
+		enc = enc[len(chunk):]
+		if first {
+			fmt.Fprintf(&w.sb, "\x1b_G%s;%s\x1b\\", graphics_command_keys(&g), chunk)
+		} else {
+			fmt.Fprintf(&w.sb, "\x1b_Gm=1;%s\x1b\\", chunk)
+		}
+	}
+}
+
+// The cursors of the multiple cursors protocol, in their order, which the
+// query of their positions reports, as one cell rectangles that are added in
+// order, and their colors
+func (w *state_writer) extra_cursors(ec *extra_cursors_state) {
+	locs := ec.locations
+	for len(locs) > 0 {
+		n := 1
+		for n < len(locs) && locs[n].shape == locs[0].shape {
+			n++
+		}
+		var sb strings.Builder
+		for _, c := range locs[:n] {
+			y := c.cell / w.s.columns
+			x := c.cell - y*w.s.columns
+			fmt.Fprintf(&sb, ":%d:%d:%d:%d", y+1, x+1, y+1, x+1)
+		}
+		w.csi(">%d;4%s q", []int{0, 1, 2, 3, 29}[locs[0].shape], sb.String())
+		locs = locs[n:]
+	}
+	if ec.color.text.Type != COLOR_NOT_SET {
+		w.csi(">30;%s q", ec.color.text.as_multi_cursor_param())
+	}
+	if ec.color.cursor.Type != COLOR_NOT_SET {
+		w.csi(">40;%s q", ec.color.cursor.as_multi_cursor_param())
+	}
+}

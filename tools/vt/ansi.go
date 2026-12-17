@@ -23,6 +23,8 @@ type ANSIState struct {
 	prev_style          CellStyle
 	// Whether the line before the one being written continues on it
 	previous_line_continued bool
+	// Whether the line being written continues the previous one, when it is written from its start
+	continues_previous_line bool
 	wrote_text              bool
 	// Whether anything other than text was written for the line
 	escape_code_written bool
@@ -40,6 +42,15 @@ type ANSIState struct {
 	// or end of the range of cells written by WriteLine() are written as the
 	// parts of them in the range, rather than not at all or whole
 	ClipMulticellChars bool
+	// When set, the cells are written so that a new screen gets the same
+	// cells: chars of natural width in a single cell that were drawn with the
+	// text sizing protocol are written with it, so that their cells are
+	// multicell, as a terminal does not make cells of plain chars of width
+	// one multicell, tabs are written with the tab stop where they end, which
+	// changes the tab stops, and the cells they cover erased with their
+	// style, and the prompt marks of lines that continue the previous line
+	// are not written, as the cursor is not on them yet.
+	ExactCells bool
 	// When set, tabs are written as spaces, for text that is not written at
 	// the tab stops of the terminal, for example, when it is scrolled sideways
 	ExpandTabs bool
@@ -238,7 +249,7 @@ func (self *ANSIState) close_multicell() {
 }
 
 func (self *ANSIState) start_multicell_if_needed(c *Cell) {
-	if c.W2.Natural_width() == 0 || c.W1.Scale() > 1 || c.W1.Subscale_n() != 0 || c.W1.Subscale_d() != 0 || c.W1.Valign() != 0 || c.W1.Halign() != 0 {
+	if c.W2.Natural_width() == 0 || (self.ExactCells && c.W2.Width() == 1) || c.W1.Scale() > 1 || c.W1.Subscale_n() != 0 || c.W1.Subscale_d() != 0 || c.W1.Valign() != 0 || c.W1.Halign() != 0 {
 		self.write_multicell_prefix(c, nil)
 	}
 }
@@ -375,9 +386,11 @@ func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_l
 			} else if n := len(self.Output) - pos; n > 1 {
 				num_cells_to_skip_for_tab = uint(self.Output[pos+1])
 				self.Output = self.Output[:pos+1]
-				// An image starts in the cells the tab moves the cursor over, so they are written as spaces, as
-				// images are placed at the cursor, see write_placements_before()
-				if len(self.placements) > 0 && uint(self.placements[0].column) <= x+num_cells_to_skip_for_tab {
+				if self.ExactCells {
+					num_cells_to_skip_for_tab = self.write_exact_tab(line, x, pos, num_cells_to_skip_for_tab)
+				} else if len(self.placements) > 0 && uint(self.placements[0].column) <= x+num_cells_to_skip_for_tab {
+					// An image starts in the cells the tab moves the cursor over, so they are written as spaces, as
+					// images are placed at the cursor, see write_placements_before()
 					self.Output[pos] = ' '
 					num_cells_to_skip_for_tab = 0
 				}
@@ -389,6 +402,37 @@ func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_l
 		self.close_multicell()
 	}
 	return num_cells_to_skip_for_tab
+}
+
+// Write the tab at Output[pos], in cell x, that covers the num cells after it,
+// so that it covers the same cells in a new screen, see ExactCells. Returns
+// the number of cells to skip.
+func (self *ANSIState) write_exact_tab(line Line, x uint, pos int, num uint) uint {
+	if x+1 >= uint(len(line.Cells)) {
+		// A tab in the last cell, moved there by inserting chars, is a space, a tab does not move from it
+		self.Output[pos] = ' '
+		return 0
+	}
+	n := num + 1
+	// up to the next cell with text, which was drawn over the tab after it
+	for i := uint(1); i < n; i++ {
+		if x+i >= uint(len(line.Cells)) || (line.Cells[x+i].HasText() && !line.Cells[x+i].IsChar(' ')) {
+			n = i
+			break
+		}
+	}
+	prefix := ""
+	if x == 0 && self.continues_previous_line {
+		// A tab does not wrap, the cursor is moved to the line by a space, then back
+		prefix = " \b"
+	}
+	// The tab stop where the tab ends is the only one, the caller sets the
+	// tab stops again after the lines. A tab keeps the style the cells had,
+	// it is set by erasing them, the SGR for the cell was written.
+	prefix += fmt.Sprintf("\x1b[3g\x1b[%dG\x1bH\x1b[%dG\x1b[%dX", x+n+1, x+1, n)
+	self.Output = append(append(self.Output[:pos], []rune(prefix)...), '\t')
+	self.escape_code_written = true
+	return num
 }
 
 // Write the placements of images that start in the cells before column x. The pager places an image at the cursor, so
@@ -509,6 +553,7 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 	self.clip_start, self.clip_limit = start_at, stop_before
 	self.written_limit = max(start_at, limit)
 	continues_previous_line := self.previous_line_continued && start_at == 0
+	self.continues_previous_line = continues_previous_line
 	self.previous_line_continued = false
 	self.wrote_text = false
 	self.mc_open = false
@@ -520,7 +565,10 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 		self.close_multicell()
 		self.Output = append(self.Output, prefix_char)
 	}
-	if start_at == 0 {
+	// With ExactCells the mark of a line that continues the previous one is
+	// for the caller to write, the cursor is on the previous line until the
+	// text of the line is written
+	if start_at == 0 && !(self.ExactCells && continues_previous_line) {
 		mark := ""
 		switch PromptKind(line.Attrs.Prompt_kind()) {
 		case PROMPT_START:
