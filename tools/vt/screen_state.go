@@ -324,9 +324,7 @@ func (w *state_writer) hyperlink(hid uint16) {
 // Move the cursor to c, with its style and shape. top is the top margin, when
 // the cursor is positioned relative to it. A cursor after the last column,
 // waiting to wrap, is put there by drawing the last cell again, which needs
-// the modes that affect drawing to be those of a new screen.
-// Put the cursor at its position with its style, a cursor after the last cell,
-// waiting to wrap, is put there by drawing the last cell again. Returns true if
+// the modes that affect drawing to be those of a new screen. Returns true if
 // that cell is blank, then a space was drawn, which the caller is to erase if
 // it can, as erasing it would move the cursor.
 func (w *state_writer) cursor(c *Cursor, line Line, top uint) (drew_space bool) {
@@ -488,6 +486,7 @@ func graphics(sb *strings.Builder, keys string, data []byte) {
 	}
 	var z bytes.Buffer
 	zw := zlib.NewWriter(&z)
+	// the errors are those of writing to z, which cannot fail
 	_, _ = zw.Write(data)
 	_ = zw.Close()
 	enc := base64.StdEncoding.EncodeToString(z.Bytes())

@@ -13,8 +13,6 @@ import (
 	"testing"
 )
 
-// The state of a screen that WriteState() must reproduce, as text, so that
-// failures show what differs
 // Parse the state as it is read from a pty, in pieces
 func parse_in_reads(p *Parser, state string) {
 	for len(state) > 0 {
@@ -24,6 +22,8 @@ func parse_in_reads(p *Parser, state string) {
 	}
 }
 
+// The state of a screen that WriteState() must reproduce, as text, so that
+// failures show what differs
 func state_dump(s *Screen) string {
 	var b strings.Builder
 	text := func(alt bool) string {
@@ -373,10 +373,16 @@ func TestWriteStateLargeUnfinishedImage(t *testing.T) {
 		}
 	}
 	start, last := strings.Join(chunks[:len(chunks)-1], ""), chunks[len(chunks)-1]
-	a, _ := NewScreen(80, 24, 10)
+	a, err := NewScreen(80, 24, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
 	a.CellWidth, a.CellHeight = 10, 20
 	NewParser(a).Parse([]byte(start))
-	b, _ := NewScreen(80, 24, 10)
+	b, err := NewScreen(80, 24, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
 	b.CellWidth, b.CellHeight = 10, 20
 	bp := NewParser(b)
 	parse_in_reads(bp, a.WriteState())
