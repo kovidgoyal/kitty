@@ -1,0 +1,348 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package vt
+
+import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The state of a screen that WriteState() must reproduce, as text, so that
+// failures show what differs
+// Parse the state as it is read from a pty, in pieces
+func parse_in_reads(p *Parser, state string) {
+	for len(state) > 0 {
+		n := min(len(state), 4096)
+		p.Parse([]byte(state[:n]))
+		state = state[n:]
+	}
+}
+
+func state_dump(s *Screen) string {
+	var b strings.Builder
+	text := func(alt bool) string {
+		return s.AsText(AsTextOptions{ANSI: true, History: true, WrapMarkers: true, AlternateScreen: alt})
+	}
+	fmt.Fprintf(&b, "text: %q\nother text: %q\n", text(false), text(true))
+	fmt.Fprintf(&b, "main: %v history: %d\n", s.IsMainLineBuf(), s.historybuf.Count())
+	fmt.Fprintf(&b, "char that REP repeats: %q\n", s.last_graphic_char)
+	fmt.Fprintf(&b, "cursor: %+v\nmodes: %+v\nsaved modes: %+v\n", s.Cursor, s.Modes, s.saved_modes)
+	fmt.Fprintf(&b, "margins: %d %d charset: %+v\n", s.margin_top, s.margin_bottom, s.charset)
+	fmt.Fprintf(&b, "savepoints: %+v %+v\n", s.main_savepoint, s.alt_savepoint)
+	fmt.Fprintf(&b, "tabstops: %v %v\n", s.main_tabstops, s.alt_tabstops)
+	fmt.Fprintf(&b, "key flags: %v %v\n", s.main_key_encoding_flags, s.alt_key_encoding_flags)
+	fmt.Fprintf(&b, "pointer shapes: %v %v\n", s.main_pointer_shapes, s.alt_pointer_shapes)
+	fmt.Fprintf(&b, "bidi: %v %v %+v\n", s.bidi_rtl, s.saved_bidi_rtl, s.main_bidi_stash)
+	fmt.Fprintf(&b, "cwd: %q prompt settings: %+v\n", s.last_reported_cwd, s.prompt_settings)
+	cp := s.ColorProfile
+	fmt.Fprintf(&b, "colors: %+v %v %v %v %+v %+v\n", cp.Overridden, cp.ColorTable, cp.ColorTableMask, cp.TransparentColors, cp.MarkColors, cp.stack[:cp.stack_idx])
+	fmt.Fprintf(&b, "extra cursors: %+v\n", s.extra_cursors)
+	prompts := func(lb *LineBuf) (ans []uint8) {
+		for y := range s.lines {
+			ans = append(ans, lb.attrs[y].Prompt_kind())
+		}
+		return
+	}
+	fmt.Fprintf(&b, "prompts: %v %v\n", prompts(s.main_linebuf), prompts(s.alt_linebuf))
+	for i := range s.historybuf.Count() {
+		if pk := s.historybuf.Line(i).Attrs.Prompt_kind(); pk != 0 {
+			fmt.Fprintf(&b, "history prompt %d: %d\n", i, pk)
+		}
+	}
+	for i, g := range s.glyph_registry().glyphs {
+		if g != nil {
+			fmt.Fprintf(&b, "glyph %d: %q\n", i, g.key)
+		}
+	}
+	for y := range s.lines {
+		l := s.linebuf.Line(y)
+		for x := range s.columns {
+			if g := s.cell_registered_glyph(&l.Cells[x]); g != nil {
+				fmt.Fprintf(&b, "cell %d,%d glyph %q\n", x, y, g.key)
+			}
+		}
+	}
+	for _, gm := range []*graphics_manager{s.main_grman, s.alt_grman} {
+		imgs := slices.Clone(gm.images)
+		slices.SortFunc(imgs, func(a, b *graphics_image) int { return int(a.client_id) - int(b.client_id) })
+		for _, img := range imgs {
+			fmt.Fprintf(&b, "image %d %d %dx%d frames: %d %d %d %d\n", img.client_id, img.client_number, img.width, img.height,
+				len(img.extra_frames)+1, img.current_frame_index, img.animation_state, img.max_loops)
+			d, f := gm.frame_pixels(img, &img.root_frame)
+			fmt.Fprintf(&b, "  root %d %x\n", f, d)
+			for i := range img.extra_frames {
+				d, f := gm.frame_pixels(img, &img.extra_frames[i])
+				fmt.Fprintf(&b, "  frame %d %d %x\n", img.extra_frames[i].gap, f, d)
+			}
+			for _, r := range img.refs {
+				if r.virtual_ref_id == 0 {
+					fmt.Fprintf(&b, "  ref %d at %d,%d virtual: %v %dx%d z: %d src: %v,%v,%v,%v offset: %d,%d\n", r.client_id, r.start_row, r.start_column,
+						r.is_virtual_ref, r.num_cols, r.num_rows, r.z_index, r.src_x, r.src_y, r.src_width, r.src_height, r.cell_x_offset, r.cell_y_offset)
+				}
+			}
+		}
+	}
+	return b.String()
+}
+
+// The screen that parsed input and a new screen of the same size that parsed
+// its state are in the same state. Returns false without checking when the
+// cursor waits to wrap after a blank cell, which a new screen gets as a space,
+// as the cursor gets there by drawing the cell.
+func check_state_round_trip(t *testing.T, name string, cols, lines, scrollback uint, input string) bool {
+	t.Helper()
+	screen := func() *Screen {
+		s, err := NewScreen(cols, lines, scrollback)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.CellWidth, s.CellHeight = 10, 20
+		s.Output = &strings.Builder{}
+		return s
+	}
+	a := screen()
+	NewParser(a).Parse([]byte(input))
+	if a.Cursor.X >= a.columns && !a.linebuf.Line(min(a.Cursor.Y, a.lines-1)).Cells[a.columns-1].HasText() {
+		return false
+	}
+	state := a.WriteState()
+	b := screen()
+	parse_in_reads(NewParser(b), state)
+	if _, _, ok := a.cell_for_last_graphic_char(); !ok {
+		// it cannot be reproduced, see last_graphic_char()
+		b.last_graphic_char = a.last_graphic_char
+	}
+	if want, got := state_dump(a), state_dump(b); want != got {
+		wl, gl := strings.Split(want, "\n"), strings.Split(got, "\n")
+		for i := range min(len(wl), len(gl)) {
+			if wl[i] != gl[i] {
+				t.Fatalf("%s (%dx%d, scrollback %d): the state of the screen is not reproduced\ninput: %q\nstate: %q\nwant: %s\ngot:  %s", name, cols, lines, scrollback, input, state, wl[i], gl[i])
+			}
+		}
+		t.Fatalf("%s: the state of the screen is not reproduced\ninput: %q\nwant:\n%s\ngot:\n%s", name, input, want, got)
+	}
+	return true
+}
+
+func TestWriteState(t *testing.T) {
+	px := func(n int, seed byte) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = seed + byte(i)
+		}
+		return base64.StdEncoding.EncodeToString(b)
+	}
+	glyph := fmt.Sprintf("\x1b_25a1;r;cp=%x;fmt=vg;vb=0 0 24.5 24;fit=cover;align=start,end;fill=nonzero,fg:M0 0H12V12Z\x1b\\", glyph_block_first+5)
+	for _, c := range []struct {
+		name                    string
+		cols, lines, scrollback uint
+		input                   string
+	}{
+		{"empty", 10, 4, 10, ""},
+		{"text", 10, 4, 10, "hello\r\n\x1b[31;1mred\x1b[m \x1b[4:3;58:5:9mcurly\r\n日本語 🎉x"},
+		{"wrapped lines and history", 6, 3, 5, "abcdefghijklmnop\r\n1\r\n2\r\n3\r\nlast line that wraps"},
+		{"pending wrap", 5, 3, 5, "abcde"},
+		{"pending wrap after a wide char", 6, 3, 5, "abcd日"},
+		{"blank cells with style", 10, 3, 5, "a\x1b[44m\x1b[3X\x1b[5Cb\x1b[m\r\n\x1b[42m\x1b[K"},
+		{"blank last cell of a wrapped row", 5, 3, 5, "abcd\x1b[41m\x1b[X\x1b[5Gxyz"},
+		{"alternate screen", 10, 4, 10, "main\r\n\x1b[?1049h\x1b[2Jalt\x1b[2;3H\x1b[?25l"},
+		{"modes", 10, 4, 10, "\x1b[4h\x1b[20h\x1b[?1h\x1b[?5h\x1b[?7l\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h\x1b[?2031h\x1b[?2048h\x1b[?2033h\x1b[>5u"},
+		{"saved modes", 10, 4, 10, "\x1b[?1h\x1b[?7l\x1b[?s\x1b[?1l\x1b[?7h"},
+		{"margins and origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[2;3Hx"},
+		{"saved cursor in origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[3;3H\x1b7\x1b[?6l\x1b[r\x1b[H"},
+		{"saved cursor waiting to wrap after a blank cell", 5, 3, 5, "abcde\x1b7\x1b[1;5H\x1b[X\x1b[H"},
+		{"inserted chars", 10, 3, 5, "abc\tx\x1b[1G\x1b[44m\x1b[2@\x1b[m\r\n\x1b[5Gdef\x1b[3G\x1b[@"},
+		{"tabs", 12, 3, 5, "a\tb\r\n\x1b[44m\t\x1b[m\tc\x1b[3g\x1b[4G\x1bH\r\n\tx"},
+		{"tabstops", 20, 3, 5, "\x1b[3g\x1b[4GH\x1bH\x1b[11G\x1bH"},
+		{"savepoints and charsets", 10, 4, 10, "\x1b[3;4H\x1b[7m\x1b(0\x1b7\x1b[m\x1b(B\x1b[H\x1b)0\x0e"},
+		{"colors", 10, 4, 10, "\x1b]10;#123456\x1b\\\x1b]4;5;#abcdef\x1b\\\x1b[#P\x1b]11;#654321\x1b\\\x1b]21;cursor=#ff0000\x1b\\"},
+		{"pointer shapes and cwd", 10, 4, 10, "\x1b]22;>wait\x1b\\\x1b]22;>text\x1b\\\x1b]7;file://host/tmp\x1b\\"},
+		{"hyperlink", 10, 4, 10, "\x1b]8;;http://a.com\x1b\\link\x1b]8;;\x1b\\ \x1b]8;id=x;http://b.com\x1b\\open"},
+		{"bidi", 10, 4, 10, "\x1b[8h\x1b[?2501h\x1b[1 k"},
+		{"prompts", 10, 4, 10, "\x1b]133;A;redraw=0\x1b\\$ ls\r\n\x1b]133;C\x1b\\a\r\nb\r\n\x1b]133;A;redraw=0\x1b\\$ for x\r\n\x1b]133;A;k=s;redraw=0\x1b\\> do\r\n"},
+		{"extra cursors", 10, 5, 10, "\x1b[>1;2:2:3:4:5 q\x1b[>29;2:1:1 q\x1b[>3;4:3:3:4:4 q\x1b[>30;2:1:2:3 q\x1b[>40;5:7 q"},
+		{"registered glyphs", 10, 4, 10, glyph + "a" + string(rune(glyph_block_first+5)) + "b"},
+		{"images", 20, 6, 50, "hello\r\n" +
+			"\x1b_Ga=T,f=32,s=2,v=2,i=7,p=3,c=3,r=2,z=-1,q=2;" + px(16, 1) + "\x1b\\after\r\n" +
+			"\x1b[3C\x1b_Ga=T,f=24,s=1,v=1,q=2,C=1;" + px(3, 50) + "\x1b\\x\r\n" +
+			"\x1b_Ga=t,f=32,s=1,v=1,i=9,q=2;" + px(4, 90) + "\x1b\\" +
+			"\x1b_Ga=f,i=9,f=32,s=1,v=1,z=40,q=2;" + px(4, 120) + "\x1b\\" +
+			"\x1b_Ga=a,i=9,s=3,v=2,q=2\x1b\\" +
+			"\x1b_Ga=p,i=9,U=1,c=2,r=1,q=2\x1b\\" + strings.Repeat("line\r\n", 8)},
+		{"images on the alternate screen", 20, 6, 50, "\x1b[?1049h\x1b_Ga=T,f=24,s=1,v=1,i=4,q=2;" + px(3, 7) + "\x1b\\"},
+	} {
+		if !check_state_round_trip(t, c.name, c.cols, c.lines, c.scrollback, c.input) {
+			t.Fatalf("%s: not checked", c.name)
+		}
+	}
+}
+
+// Random input made of pieces that escape codes can reproduce, not, for
+// example, combining chars after a cursor movement, which would be segmented
+// differently when drawn again, or hyperlinks, which blank cells cannot have
+// when they are drawn, or origin mode, with which the cursor can be above the
+// scroll region, where it cannot be moved to with origin mode on, or
+// inserting chars, which can move a tab to the last cell, where a tab cannot
+// be drawn
+func TestWriteStateRandom(t *testing.T) {
+	pieces := []string{
+		"hello", "x", " ", "日本", "🎉", "\r\n", "\r", "\n", "\b", "\t", "\x1b[m", "\x1b[1;31m", "\x1b[44m", "\x1b[7m", "\x1b[4:3m",
+		"\x1b[H", "\x1b[3;4H", "\x1b[2A", "\x1b[3C", "\x1b[K", "\x1b[1K", "\x1b[2J", "\x1b[J", "\x1b[2X", "\x1b[P",
+		"\x1b[L", "\x1b[M", "\x1b[S", "\x1b[T", "\x1bM", "\x1bD", "\x1b[2;4r", "\x1b[r", "\x1b[?7l", "\x1b[?7h",
+		"\x1b[4h", "\x1b[4l", "\x1b7", "\x1b8", "\x1b[?1049h", "\x1b[?1049l", "\x1b[?25l", "\x1b[3 q", "\x1bH", "\x1b[g", "\x1b(0", "\x1b(B",
+		"\x1b]133;A\x1b\\", "\x1b]133;C\x1b\\", "\x1b]4;3;#102030\x1b\\", "\x1b[#P", "\x1b[#Q",
+	}
+	r := rand.New(rand.NewPCG(1, 2))
+	checked := 0
+	for i := range 300 {
+		var sb strings.Builder
+		for range 5 + r.IntN(60) {
+			sb.WriteString(pieces[r.IntN(len(pieces))])
+		}
+		if check_state_round_trip(t, fmt.Sprintf("random %d", i), uint(3+r.IntN(12)), uint(2+r.IntN(6)), uint(r.IntN(8)), sb.String()) {
+			checked++
+		}
+	}
+	if checked < 270 {
+		t.Fatalf("only %d of the random cases were checked", checked)
+	}
+}
+
+// Catching up in the middle of the input: a screen that parsed the start of
+// it, and a new screen that parsed its state and the bytes of the escape code
+// or char it had not finished, parse the rest of the input to the same state
+// with the same replies, for every point the input can be cut at
+func TestWriteStateMidStream(t *testing.T) {
+	img := base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4})
+	for _, input := range []string{
+		"a🎉b日本\x1b[31mred\x1b[m e\u0301x \U0001F1FA\U0001F1F8!\r\n",
+		"\x1b]8;id=1;http://a.com\x1b\\link\x1b]8;;\x1b\\ \x1b]2;title\x07\x1b]10;?\x1b\\\x1b[6n\x1b[c",
+		"\x1b[?1049h\x1b[2;3Hx\x1b7\x1b[?1049l\x1bP+q544e\x1b\\\x1b[>1u\x1b[?u",
+		"\x1b_Ga=T,f=32,s=1,v=1,i=3,q=2;" + img + "\x1b\\x\x1b]133;A\x1b\\$ \x1b]133;C\x1b\\\x1b(0lqk\x1b(B",
+		"\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("copied text")) + "\x1b\\\x1b]52;c;?\x07",
+		// REP repeats the char drawn last, before the catch up
+		"xy\x1b[2;5H\x1b[3b\x1b[3;1H日\x1b[H\x1b[2b",
+		// a compressed image sent in chunks and displayed, with replies
+		func() string {
+			var z bytes.Buffer
+			zw := zlib.NewWriter(&z)
+			_, _ = zw.Write(bytes.Repeat([]byte{9, 8, 7, 6}, 4*3))
+			_ = zw.Close()
+			enc := base64.StdEncoding.EncodeToString(z.Bytes())
+			n := (len(enc) / 3) &^ 3
+			return "ab\x1b_Ga=T,f=32,s=4,v=3,i=9,o=z,m=1;" + enc[:n] + "\x1b\\\x1b_Gm=1;" + enc[n:2*n] + "\x1b\\\x1b_Gm=0;" + enc[2*n:] + "\x1b\\cd"
+		}(),
+		// an image sent in chunks, with a catch up between them
+		"\x1b_Ga=T,f=24,s=2,v=1,i=7,q=2,m=1;" + base64.StdEncoding.EncodeToString([]byte{1, 2, 3}) + "\x1b\\x\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte{4, 5, 6}) + "\x1b\\y",
+	} {
+		for i := range 2 * (len(input) + 1) {
+			// the start is parsed at once, then a byte at a time, as it can arrive
+			bytewise := i > len(input)
+			i %= len(input) + 1
+			screen := func() (*Screen, *Parser, *strings.Builder) {
+				s, err := NewScreen(10, 4, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.CellWidth, s.CellHeight = 10, 20
+				out := &strings.Builder{}
+				s.Output = out
+				return s, NewParser(s), out
+			}
+			a, ap, aout := screen()
+			ap.KeepUnfinished = true
+			if bytewise {
+				for j := range i {
+					ap.Parse([]byte{input[j]})
+				}
+			} else {
+				ap.Parse([]byte(input[:i]))
+			}
+			b, bp, bout := screen()
+			parse_in_reads(bp, a.WriteState())
+			bp.Parse(ap.Unfinished())
+			aout.Reset()
+			bout.Reset()
+			ap.Parse([]byte(input[i:]))
+			bp.Parse([]byte(input[i:]))
+			if want, got := state_dump(a), state_dump(b); want != got {
+				t.Fatalf("cut at %d (bytewise: %v) of %q, unfinished: %q\nwant:\n%s\ngot:\n%s", i, bytewise, input, ap.Unfinished(), want, got)
+			}
+			if aout.String() != bout.String() {
+				t.Fatalf("cut at %d of %q, unfinished: %q, replies differ:\n%q\n%q", i, input, ap.Unfinished(), aout.String(), bout.String())
+			}
+		}
+	}
+}
+
+// An OSC 52 too long to keep is cut to its start and the end of its data, other codes are dropped
+func TestUnfinishedTooLong(t *testing.T) {
+	s, _ := NewScreen(10, 4, 10)
+	p := NewParser(s)
+	p.KeepUnfinished = true
+	p.Parse([]byte("\x1b]52;c;"))
+	chunk := []byte(strings.Repeat("QUJD", 4096))
+	for range 3 * max_unfinished_length / len(chunk) {
+		p.Parse(chunk)
+	}
+	u := p.Unfinished()
+	if !bytes.HasPrefix(u, []byte("\x1b]52;c;QUJD")) || len(u) > max_unfinished_length || (len(u)-len("\x1b]52;c;"))%4 != 0 {
+		t.Fatalf("the OSC 52 was cut to %d bytes starting with %q", len(u), u[:min(len(u), 16)])
+	}
+	p.Parse([]byte("\x1b\\"))
+	if len(p.Unfinished()) != 0 {
+		t.Fatalf("finished OSC 52 left: %q", p.Unfinished()[:16])
+	}
+	p.Parse([]byte("\x1b]2;"))
+	for range 3 * max_unfinished_length / len(chunk) {
+		p.Parse(chunk)
+	}
+	if len(p.Unfinished()) > max_unfinished_length {
+		t.Fatalf("a long OSC 2 was kept: %d bytes", len(p.Unfinished()))
+	}
+}
+
+// The data received so far of an image sent in chunks is more than fits in one escape code
+func TestWriteStateLargeUnfinishedImage(t *testing.T) {
+	data := make([]byte, 1024*67*3)
+	for i := range data {
+		data[i] = byte(i * 7)
+	}
+	enc := base64.StdEncoding.EncodeToString(data)
+	var chunks []string
+	for first := true; enc != ""; first = false {
+		c := enc[:min(len(enc), 4096)]
+		enc = enc[len(c):]
+		m := 1
+		if enc == "" {
+			m = 0
+		}
+		if first {
+			chunks = append(chunks, fmt.Sprintf("\x1b_Ga=T,f=24,s=1024,v=67,i=3,q=2,m=%d;%s\x1b\\", m, c))
+		} else {
+			chunks = append(chunks, fmt.Sprintf("\x1b_Gm=%d;%s\x1b\\", m, c))
+		}
+	}
+	start, last := strings.Join(chunks[:len(chunks)-1], ""), chunks[len(chunks)-1]
+	a, _ := NewScreen(80, 24, 10)
+	a.CellWidth, a.CellHeight = 10, 20
+	NewParser(a).Parse([]byte(start))
+	b, _ := NewScreen(80, 24, 10)
+	b.CellWidth, b.CellHeight = 10, 20
+	bp := NewParser(b)
+	parse_in_reads(bp, a.WriteState())
+	NewParser(a).Parse([]byte(last))
+	bp.Parse([]byte(last))
+	if want, got := state_dump(a), state_dump(b); want != got {
+		t.Fatalf("the image was not finished:\n%s", got[:min(len(got), 2000)])
+	}
+	if len(a.main_grman.images) != 1 {
+		t.Fatalf("the original has %d images", len(a.main_grman.images))
+	}
+}
