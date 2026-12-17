@@ -162,6 +162,7 @@ func TestWriteState(t *testing.T) {
 		{"tabstops", 20, 3, 5, "\x1b[3g\x1b[4GH\x1bH\x1b[11G\x1bH"},
 		{"savepoints and charsets", 10, 4, 10, "\x1b[3;4H\x1b[7m\x1b(0\x1b7\x1b[m\x1b(B\x1b[H\x1b)0\x0e"},
 		{"colors", 10, 4, 10, "\x1b]10;#123456\x1b\\\x1b]4;5;#abcdef\x1b\\\x1b[#P\x1b]11;#654321\x1b\\\x1b]21;cursor=#ff0000\x1b\\"},
+		{"transparent colors in the color stack", 10, 4, 10, "\x1b]21;transparent_background_color1=#ff0000\x1b\\\x1b]30001\x1b\\\x1b]21;transparent_background_color1\x1b\\"},
 		{"pointer shapes and cwd", 10, 4, 10, "\x1b]22;>wait\x1b\\\x1b]22;>text\x1b\\\x1b]7;file://host/tmp\x1b\\"},
 		{"hyperlink", 10, 4, 10, "\x1b]8;;http://a.com\x1b\\link\x1b]8;;\x1b\\ \x1b]8;id=x;http://b.com\x1b\\open"},
 		{"bidi", 10, 4, 10, "\x1b[8h\x1b[?2501h\x1b[1 k"},

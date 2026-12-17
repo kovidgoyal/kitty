@@ -109,9 +109,13 @@ func (w *state_writer) colors(dynamic DynamicColors, table *[256]uint32, mask *[
 // The color stack, then the current colors
 func (w *state_writer) color_profile() {
 	cp := &w.s.ColorProfile
+	reset_keys := "foreground;background;selection_background;selection_foreground;cursor;cursor_text;visual_bell"
+	for i := range 7 {
+		reset_keys += fmt.Sprintf(";%s%d", transparent_background_color_prefix, i+1)
+	}
 	reset := func() {
 		w.osc("104")
-		w.osc("21;foreground;background;selection_background;selection_foreground;cursor;cursor_text;visual_bell")
+		w.osc("21;%s", reset_keys)
 	}
 	for i := range cp.stack_idx {
 		e := &cp.stack[i]
