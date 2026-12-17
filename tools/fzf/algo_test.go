@@ -188,3 +188,27 @@ func TestFZFAlgo(t *testing.T) {
 	}
 	simple(strings.Join(items, "\n"), "2", expected...)
 }
+
+func TestFZFSlab(t *testing.T) {
+	fn := NewFuzzyMatcher(DEFAULT_SCHEME)
+	// The score matrix for this is larger than the initial size of the slab
+	query := strings.Repeat("ab", 12)
+	r, err := fn.Score([]string{strings.Repeat("ab/", 150)}, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r[0].Positions) != len(query) {
+		t.Fatalf("Got %d positions instead of %d for a large item", len(r[0].Positions), len(query))
+	}
+	// The result must not depend on what the slab was previously used for
+	s := slab{}
+	score := func(item string) Result {
+		c := CharsFromString(item)
+		return fn.score_one(&c, []rune("ab"), true, &s)
+	}
+	expected := score("aaa  b")
+	score("aaaabb")
+	if diff := gcmp.Diff(expected, score("aaa  b")); diff != "" {
+		t.Fatalf("Scoring with a reused slab gave a different result:\n%s", diff)
+	}
+}
