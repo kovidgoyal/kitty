@@ -395,14 +395,18 @@ func (self *app) do_jump() error {
 	if s == nil || j == nil {
 		return nil
 	}
+	// whether the search is done is read before the match is looked for, as
+	// it can end in between, after the match was not found, but before it
+	// was known to be done, which would then skip a match found meanwhile
+	done := s.is_done()
 	m, found := s.next(j.from, j.forward)
 	c := compare_matches(m, j.from)
-	if j.in_files && (found && (j.forward && c <= 0 || !j.forward && c >= 0) || !found && s.is_done() && s.failure() == nil) {
+	if j.in_files && (found && (j.forward && c <= 0 || !j.forward && c >= 0) || !found && done && s.failure() == nil) {
 		// the match is in the next file, if any, rather than this one again
 		return self.jump_to_next_file(j)
 	}
 	if !found {
-		if s.is_done() {
+		if done {
 			self.jump = nil
 			if err := s.failure(); err != nil {
 				self.message = err.Error()
