@@ -55,6 +55,10 @@ func (self *pager_colors) current_match_style(st *vt.CellStyle) {
 // replies to the query of its capabilities, and when they change, see
 // loop.ColorSchemeChangeNotifications
 func (self *app) on_color_scheme_change(cp loop.ColorPreference) error {
+	if self.scrollbar.opts != nil {
+		// the colors of the scrollbar can be those of the terminal, which changed
+		self.term.write(query_terminal_colors())
+	}
 	light := cp == loop.LIGHT_COLOR_PREFERENCE
 	if self.light.Swap(light) != light {
 		// the text is shown in the colors it has until it is highlighted again

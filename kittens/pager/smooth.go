@@ -41,6 +41,9 @@ type terminal interface {
 	// Show the cursor in the zero based cell, or hide it
 	show_cursor(x, y int)
 	hide_cursor()
+	// Show the pointer shape over the window, until it is popped
+	push_pointer_shape(shape loop.PointerShape)
+	pop_pointer_shape()
 }
 
 // The terminal of the loop
@@ -76,6 +79,11 @@ func (self loop_terminal) show_cursor(x, y int) {
 }
 
 func (self loop_terminal) hide_cursor() { self.lp.SetCursorVisible(false) }
+
+func (self loop_terminal) push_pointer_shape(shape loop.PointerShape) {
+	self.lp.PushPointerShape(shape)
+}
+func (self loop_terminal) pop_pointer_shape() { self.lp.PopPointerShape() }
 
 // The smooth scroll region the rows are shown in, see
 // docs/smooth-scrolling-protocol.rst. Scrolling moves the cells of the rows on
@@ -206,6 +214,7 @@ func (self *app) scroll_smoothly(horizontal bool, pixels float64) (err error) {
 	if err != nil {
 		return err
 	}
+	self.frame = frame
 	if horizontal {
 		if err = self.paint_columns(moved); err != nil {
 			return err
@@ -225,6 +234,7 @@ func (self *app) scroll_smoothly(horizontal bool, pixels float64) (err error) {
 	}
 	// after the region is defined again, as that places the images again
 	self.paint_images(frame)
+	self.paint_scrollbar(&frame)
 	return nil
 }
 

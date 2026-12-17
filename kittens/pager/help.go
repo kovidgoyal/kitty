@@ -174,8 +174,12 @@ func (self *app) show_help() error {
 	h.view.SetSelection(h.selection_bounds, h.colors.selection_style)
 	h.term, h.timers, h.open_link_with = self.term, self.timers, self.open_link_with
 	h.smooth.supported, h.smooth.horizontal_supported = self.smooth.supported, self.smooth.horizontal_supported
+	h.scrollbar.opts, h.scrollbar.colors = self.scrollbar.opts, self.scrollbar.colors
 	h.on_quit = func() error {
 		self.help = nil
+		// the scrollbar of the pager has the same images
+		h.scrollbar.hide(h.term)
+		h.scrollbar_pointer(0, false)
 		h.clear_search()
 		// the help replaced the smooth scroll region, as it has the same id
 		self.smooth.defined = false
@@ -185,6 +189,9 @@ func (self *app) show_help() error {
 	}
 	// the images of the pager are not shown over the help
 	self.images.update(nil, self.term, self.src)
+	self.scrollbar.hide(self.term)
+	self.scrollbar_pointer(0, false)
+	self.scrollbar.hovering, self.scrollbar.dragging = false, false
 	self.help = h
 	return h.resize(loop.ScreenSize{
 		WidthCells: self.columns, HeightCells: uint(len(self.painted) + status_rows),

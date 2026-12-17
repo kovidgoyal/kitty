@@ -450,6 +450,9 @@ func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
 	if is_wheel(ev) {
 		return self.on_wheel(ev)
 	}
+	if handled, err := self.scrollbar_mouse(ev); handled || err != nil {
+		return err
+	}
 	ev = self.in_view(ev)
 	if ev.Event_type == loop.MOUSE_RELEASE {
 		self.remember_released_link(ev)

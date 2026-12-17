@@ -106,9 +106,20 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	app.regex = opts.Regex
 	app.line_numbers = opts.LineNumbers
 	app.start_commands = start_commands
+	app.scrollbar.opts = scrollbar_options_for(conf.Scrollbar, func(handler func(key, val string) error) error {
+		return config.ReadKittyConfig(handler)
+	})
+	mouse_tracking := loop.BUTTONS_AND_DRAG_MOUSE_TRACKING
+	if app.scrollbar.opts != nil && app.scrollbar.opts.hover_matters() {
+		// the scrollbar changes when the mouse is over it
+		mouse_tracking = loop.FULL_MOUSE_TRACKING
+	}
 	// The serials of the events are needed to ask the terminal to open hyperlinks
-	lp.MouseTrackingMode(loop.BUTTONS_AND_DRAG_MOUSE_TRACKING).DetailedMouseEvents().ReportKeySerials()
+	lp.MouseTrackingMode(mouse_tracking).DetailedMouseEvents().ReportKeySerials()
 	lp.OnInitialize = func() (string, error) {
+		if app.scrollbar.opts != nil {
+			lp.QueueWriteString(query_terminal_colors())
+		}
 		lp.SetCursorVisible(false)
 		lp.AllowLineWrapping(false)
 		lp.SetWindowTitle(name)

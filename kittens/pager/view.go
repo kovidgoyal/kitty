@@ -563,6 +563,8 @@ type Frame struct {
 	Status string
 	// Whether the last row of the input is shown
 	AtEnd bool
+	// The number of lines of the input, as for the percentage of the status
+	NumLines int
 	// What is in the rows, one for each row that has text
 	Info []RowInfo
 	// The images shown, see images.go
@@ -618,6 +620,7 @@ func (self *View) Render() (ans Frame, err error) {
 	ans.AtEnd = w.num_rows() <= bottom
 	ans.Images = self.images_shown(w, top)
 	_, size, num_lines := self.src.State()
+	ans.NumLines = num_lines
 	switch {
 	case size == 0:
 		ans.Status = "(empty)"

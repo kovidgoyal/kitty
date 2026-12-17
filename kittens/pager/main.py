@@ -54,6 +54,22 @@ colors, the files are highlighted again in the other scheme.
 """,
 )
 
+opt(
+    'scrollbar',
+    'kitty',
+    choices=('kitty', 'yes', 'no'),
+    long_text="""
+Show a scrollbar at the right edge of the window, drawn with the
+:doc:`graphics protocol </graphics-protocol>`, that looks and behaves like the
+scrollbar of kitty windows. Its appearance and behavior are controlled by the
+:opt:`scrollbar <kitty.scrollbar>` options in :file:`kitty.conf`.
+A value of :code:`kitty` means show the scrollbar when :opt:`kitty.scrollbar`
+says to, with the view being scrolled meaning that it is not at the end of the
+text. A value of :code:`yes` means always show it when the text does not fit in
+the window and :code:`no` means never show it.
+""",
+)
+
 egr()  # }}}
 
 # colors {{{
