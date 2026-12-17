@@ -55,7 +55,12 @@ func (self *pager_colors) current_match_style(st *vt.CellStyle) {
 // replies to the query of its capabilities, and when they change, see
 // loop.ColorSchemeChangeNotifications
 func (self *app) on_color_scheme_change(cp loop.ColorPreference) error {
-	c := colors_for(self.conf, cp == loop.LIGHT_COLOR_PREFERENCE)
+	light := cp == loop.LIGHT_COLOR_PREFERENCE
+	if self.light.Swap(light) != light {
+		// the text is shown in the colors it has until it is highlighted again
+		self.rehighlight_all()
+	}
+	c := colors_for(self.conf, light)
 	if c == *self.colors {
 		return nil
 	}

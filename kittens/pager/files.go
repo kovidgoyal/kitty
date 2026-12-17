@@ -42,9 +42,8 @@ func (self *app) set_files(paths []string) {
 // are known, see read_file()
 type file_options struct {
 	input input_options
-	// Highlight the syntax of the file of the path, read from f, nil if
-	// files are not highlighted, see highlighted_text()
-	highlight func(f *os.File, path string) (string, error)
+	// Whether to highlight the syntax of the files, see app.highlighter()
+	highlight bool
 }
 
 // Show the file, counting from zero, reading it, if it was not shown before
@@ -91,8 +90,8 @@ func (self *app) show_file_named(i int, name string) error {
 		return err
 	}
 	opts := self.file_opts.input
-	if h := self.file_opts.highlight; h != nil && !opts.follow {
-		opts.highlight = func(f *os.File) (string, error) { return h(f, path) }
+	if self.file_opts.highlight && !opts.follow {
+		opts.highlight = self.highlighter(d, path)
 	}
 	self.start_reading(f, opts)
 	return nil

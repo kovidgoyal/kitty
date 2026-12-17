@@ -537,12 +537,16 @@ func (self *View) ScrollToLineStart() error {
 }
 
 // Called when the input has grown or started again, scrolls to the end if the
-// view was there and follows, or to the start if the input started again
+// view was there and follows, or to the start if the input started again,
+// with other lines, rather than restyled, see Source.Restyle()
 func (self *View) SourceChanged(was_at_end bool) error {
 	if generation, _, _ := self.src.State(); generation != self.generation {
+		same_lines := self.src.SameLines(self.generation)
 		self.generation, self.win = generation, nil
 		clear(self.caches)
-		self.line, self.col, self.x = 0, 0, 0
+		if !same_lines {
+			self.line, self.col, self.x = 0, 0, 0
+		}
 	}
 	if self.follow && was_at_end {
 		return self.ScrollToEnd()

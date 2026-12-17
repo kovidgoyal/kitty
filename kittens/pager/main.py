@@ -49,7 +49,8 @@ opt(
     'github-dark',
     long_text="""
 The pygments color scheme to highlight the syntax of files with when the colors
-of the terminal are dark.
+of the terminal are dark. When the terminal switches between light and dark
+colors, the files are highlighted again in the other scheme.
 """,
 )
 

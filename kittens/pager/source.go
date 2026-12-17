@@ -212,8 +212,11 @@ type Source struct {
 	// The number of newlines after the last checkpoint, before next_checkpoint
 	newlines_since_checkpoint int
 	scanner                   *scan_handler
-	// Changes when the input starts again, see Clear()
+	// Changes when the input starts again, see Clear() and Restyle()
 	generation uint64
+	// The first generation with the lines of the input as they are, which
+	// Restyle() does not change, see SameLines()
+	lines_since uint64
 	// Whether the terminal has the images that the input places without
 	// transmitting them, see SetTerminalImages()
 	terminal_images bool
@@ -246,6 +249,7 @@ func (self *Source) reset() {
 	self.scanner = &scan_handler{reach: -1, store: vt.NewImages(), in_terminal: map[uint32]bool{}, terminal_images: self.terminal_images}
 	self.scanner.parser = vt.NewParser(self.scanner)
 	self.generation++
+	self.lines_since = self.generation
 }
 
 // Remove all the data, for input that starts again, such as a file that was truncated
@@ -255,10 +259,35 @@ func (self *Source) Clear() {
 	self.reset()
 }
 
+// Replace the data with data that has the same lines, with the same text,
+// formatted differently, such as text highlighted in other colors, so that
+// the positions in the lines of the data replaced are those of the data, see
+// SameLines()
+func (self *Source) Restyle(data []byte) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	since := self.lines_since
+	self.reset()
+	self.lines_since = since
+	self.feed(data)
+}
+
+// Whether the lines of the input are those of the generation, with the same
+// text, as Restyle() keeps them
+func (self *Source) SameLines(generation uint64) bool {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return self.lines_since <= generation && generation <= self.generation
+}
+
 // Add more data, which continues the data added before
 func (self *Source) Feed(data []byte) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	self.feed(data)
+}
+
+func (self *Source) feed(data []byte) {
 	start := self.size
 	for rest := data; len(rest) > 0; {
 		if len(self.chunks) == 0 || len(self.chunks[len(self.chunks)-1]) == chunk_size {

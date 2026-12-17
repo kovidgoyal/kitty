@@ -3,11 +3,15 @@
 package pager
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils/style"
+	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
 func TestColorSchemeChange(t *testing.T) {
@@ -50,4 +54,115 @@ func TestColorSchemeChange(t *testing.T) {
 	scheme(loop.DARK_COLOR_PREFERENCE)
 	press(t, a, "q")
 	check(false)
+}
+
+func TestSourceRestyle(t *testing.T) {
+	s := NewSource()
+	s.Feed([]byte("a\nb\n"))
+	g0, _, _ := s.State()
+	s.Restyle([]byte("\x1b[1ma\x1b[m\nb\n"))
+	g1, _, _ := s.State()
+	if g1 == g0 || !s.SameLines(g0) || !s.SameLines(g1) || source_data(s) != "\x1b[1ma\x1b[m\nb\n" {
+		t.Fatalf("restyled: %d %d %q", g0, g1, source_data(s))
+	}
+	s.Feed([]byte("c\n"))
+	if !s.SameLines(g0) {
+		t.Fatal("more lines are the lines continued")
+	}
+	s.Clear()
+	if g2, _, _ := s.State(); s.SameLines(g0) || s.SameLines(g1) || !s.SameLines(g2) {
+		t.Fatal("the lines are the same after the input started again")
+	}
+}
+
+func TestRehighlight(t *testing.T) {
+	dir := t.TempDir()
+	var b strings.Builder
+	b.WriteString("package main\n\n")
+	for i := range 20 {
+		fmt.Fprintf(&b, "func f%d() int { return %d }\n", i, i)
+	}
+	text := b.String()
+	write := func(name string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	p0, p1 := write("a.go"), write("b.go")
+	a := selection_app(t, text, 40, 5)
+	a.input_path, a.name = p0, p0
+	a.set_files([]string{p0, p1})
+	a.file_opts.highlight = true
+	command := func(text string) {
+		t.Helper()
+		press(t, a, ":")
+		if err := a.on_text(text, false, false); err != nil {
+			t.Fatal(err)
+		}
+		press(t, a, "enter")
+		wait_until(t, a, "the file is read", func() bool { return a.input_done.Load() && a.jump == nil })
+	}
+	typed := func(key, text string) {
+		t.Helper()
+		press(t, a, key)
+		if err := a.on_text(text, false, false); err != nil {
+			t.Fatal(err)
+		}
+		press(t, a, "enter")
+	}
+	// highlighted in the dark colors, until the terminal tells otherwise
+	command("e")
+	dark := source_data(a.src)
+	if dark == text || wcswidth.StripEscapeCodes(dark) != text {
+		t.Fatalf("the file is not highlighted: %q", dark)
+	}
+	// the other file is highlighted again too, though it is not shown
+	command("n")
+	command("N")
+	other := a.files.docs[1]
+	// where the view is, a mark, the match of a search and the selection
+	press(t, a, "j", "j", "j", "m", "a", "j")
+	typed("/", "f5")
+	wait_until(t, a, "the search is done", func() bool { return a.view.has_current })
+	for _, e := range []*loop.MouseEvent{mouse(loop.MOUSE_PRESS, 0, 1), mouse(loop.MOUSE_RELEASE, 4, 1)} {
+		if err := a.on_mouse_event(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	top, match, selected := top_line(a), a.view.current, a.selection_text()
+	if selected == "" {
+		t.Fatal("nothing is selected")
+	}
+	restyled := func(d *document, from string) {
+		t.Helper()
+		wait_until(t, a, "the text is highlighted again", func() bool {
+			data := source_data(d.src)
+			return data != from && wcswidth.StripEscapeCodes(data) == wcswidth.StripEscapeCodes(from)
+		})
+	}
+	if err := a.on_color_scheme_change(loop.LIGHT_COLOR_PREFERENCE); err != nil {
+		t.Fatal(err)
+	}
+	restyled(a.document, dark)
+	restyled(other, dark)
+	if top_line(a) != top || a.view.current != match || !a.view.has_current || a.selection_text() != selected || len(a.marks) != 1 {
+		t.Fatalf("the view is at %d, the match is %v, the selection %q, the marks %v", top_line(a), a.view.current, a.selection_text(), a.marks)
+	}
+	// the filtered text is filtered again, keeping its lines
+	typed("&", "return 1")
+	wait_until(t, a, "the text is filtered", func() bool { return a.filter != nil && a.input_done.Load() })
+	filtered, lines := source_data(a.src), a.filter.lines
+	if len(lines) != 11 {
+		t.Fatalf("the lines filtered are %v", lines)
+	}
+	if err := a.on_color_scheme_change(loop.DARK_COLOR_PREFERENCE); err != nil {
+		t.Fatal(err)
+	}
+	restyled(a.filter.base, source_data(a.filter.base.src))
+	restyled(a.document, filtered)
+	if a.filter == nil || a.filter.lines == nil || len(a.filter.lines) != 11 || a.message != "" {
+		t.Fatalf("the filter is %v, the message %q", a.filter, a.message)
+	}
 }

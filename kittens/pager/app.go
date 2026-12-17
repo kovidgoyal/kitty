@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -154,6 +155,9 @@ type app struct {
 	// The colors, for the colors of the terminal, shared with the pager
 	// showing the help, see colors.go
 	colors *pager_colors
+	// Whether the colors of the terminal are light, which it tells of, see
+	// on_color_scheme_change(), read by the goroutines highlighting text
+	light atomic.Bool
 }
 
 // The text shown, which is read by another goroutine, and the state of
@@ -167,6 +171,13 @@ type document struct {
 	input_done, input_changed atomic.Bool
 	// The error reading the input, if there is one
 	input_error atomic.Pointer[error]
+	// The text of the input before it was highlighted, if it was, to
+	// highlight it again when the colors of the terminal change, the error
+	// doing so, if any, and what makes highlighting it again wait for that
+	// done before, see highlight.go
+	highlighted     atomic.Pointer[highlighted_input]
+	highlight_error atomic.Pointer[error]
+	highlight_lock  sync.Mutex
 	// The path of the file the input is read from, empty for STDIN, how it
 	// is read, and the offset in it where reading stopped, -1 if it did not,
 	// or it is not a regular file, see follow.go
@@ -321,6 +332,8 @@ func (self *app) input_finished(d *document, err error) {
 		d.input_error.Store(&err)
 	}
 	d.input_done.Store(true)
+	// the colors of the terminal could have changed while it was highlighted
+	self.rehighlight(d)
 	self.tell_of_input_change()
 }
 
@@ -457,7 +470,12 @@ func (self *app) draw_later(wait time.Duration) error {
 // before the view is changed by the user, as when the view follows the input,
 // changes to it scroll the view to the end, if it was there when drawn.
 func (self *app) apply_input_changes() error {
-	if self.input_changed.Swap(false) {
+	if e := self.highlight_error.Swap(nil); e != nil {
+		self.message = (*e).Error()
+	}
+	// the generation is checked as well, as the input can be restyled
+	// before it is told that it changed, see rehighlight()
+	if generation, _, _ := self.src.State(); self.input_changed.Swap(false) || generation != self.view.generation {
 		if generation, _, _ := self.src.State(); generation != self.view.generation {
 			// the images of the input replaced, see images.go
 			self.images.reset(self.term)
@@ -469,7 +487,7 @@ func (self *app) apply_input_changes() error {
 			}
 			return self.apply_start_line()
 		}
-		if generation, _, _ := self.src.State(); generation != self.view.generation {
+		if generation, _, _ := self.src.State(); generation != self.view.generation && !self.src.SameLines(self.view.generation) {
 			// the lines of the selection, labels and marks are of the input replaced
 			self.clear_selection()
 			self.visual, self.hints = nil, nil

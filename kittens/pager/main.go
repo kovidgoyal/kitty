@@ -138,10 +138,10 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		}
 		if highlight {
 			highlight = false
-			light := tc.ColorPreference == loop.LIGHT_COLOR_PREFERENCE
-			srd := style_resolver{style: utils.IfElse(light, conf.Pygments_style, conf.Dark_pygments_style), light: light}
-			app.file_opts.highlight = func(f *os.File, path string) (string, error) { return highlighted_text(f, path, srd) }
-			in_opts.highlight = func(f *os.File) (string, error) { return highlighted_text(f, args[0], srd) }
+			// in the colors of the terminal, which it told of before it
+			// replied, see on_color_scheme_change()
+			app.file_opts.highlight = true
+			in_opts.highlight = app.highlighter(app.document, args[0])
 			app.start_reading(input_file, in_opts)
 		}
 		// which waited for the reply, if the input was read before it
