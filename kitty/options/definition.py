@@ -1134,7 +1134,7 @@ A comma separated list of actions to take when pasting or dropping text into the
 The supported paste actions are:
 
 :code:`quote-urls-at-prompt`:
-    If the text being pasted is a URL and the cursor is at a shell prompt,
+    If the text being pasted is a URL that needs quoting and the cursor is at a shell prompt,
     automatically quote the URL (needs :opt:`shell_integration`).
 :code:`replace-dangerous-control-codes`
     Replace dangerous control codes from pasted text, without confirmation.
