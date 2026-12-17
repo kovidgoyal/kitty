@@ -39,3 +39,28 @@ func TestParseColorMatchesC(t *testing.T) {
 		}
 	}
 }
+
+func TestParseColorOrIndex(t *testing.T) {
+	for spec, expected := range map[string]*ColorOrIndex{
+		"0":       {IsIndex: true},
+		"255":     {IsIndex: true, Index: 255},
+		" 12 ":    {IsIndex: true, Index: 12},
+		"256":     nil,
+		"-1":      nil,
+		"#102030": {Color: RGBA{Red: 0x10, Green: 0x20, Blue: 0x30}},
+		"white":   {Color: RGBA{Red: 255, Green: 255, Blue: 255}},
+		"nope":    nil,
+	} {
+		got, err := ParseColorOrIndex(spec)
+		switch {
+		case expected == nil:
+			if err == nil {
+				t.Errorf("%q: unexpectedly parsed as %v", spec, got)
+			}
+		case err != nil:
+			t.Errorf("%q: failed to parse: %v", spec, err)
+		case got != *expected:
+			t.Errorf("%q: got %v, expected %v", spec, got, *expected)
+		}
+	}
+}

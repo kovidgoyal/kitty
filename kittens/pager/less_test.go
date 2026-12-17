@@ -99,7 +99,7 @@ func TestCounts(t *testing.T) {
 	check(11, "2", "u")
 	// the count is shown and esc cancels it, rather than quitting
 	press(t, a, "7")
-	if s := a.status_line(""); !strings.Contains(s, " 7") {
+	if s := a.status_text(""); !strings.Contains(s, " 7") {
 		t.Fatalf("the count is not shown: %q", s)
 	}
 	check(11, "esc")
@@ -249,7 +249,7 @@ func TestMarks(t *testing.T) {
 		}
 	}
 	check(20, "2", "0", "j", "m")
-	if a.key_reader == nil || !strings.Contains(a.status_line(""), "mark: ") {
+	if a.key_reader == nil || !strings.Contains(a.status_text(""), "mark: ") {
 		t.Fatal("not waiting for the letter of the mark")
 	}
 	check(20, "a")
@@ -286,7 +286,7 @@ func TestMarks(t *testing.T) {
 func TestHelp(t *testing.T) {
 	a := numbered_app(t, 100, 40, 10)
 	// the key of the help is shown at the right of the status line
-	if s := a.status_line(""); !strings.HasSuffix(s, " F1 help ") {
+	if s := a.status_text(""); !strings.HasSuffix(s, " F1 help ") {
 		t.Fatalf("the key of the help is not shown: %q", s)
 	}
 	press(t, a, "5", "j", "f1")
@@ -294,7 +294,7 @@ func TestHelp(t *testing.T) {
 		t.Fatal("no help")
 	}
 	h := a.help
-	if s := h.status_line(""); !strings.HasPrefix(s, "Help") || !strings.HasSuffix(s, " q close help ") {
+	if s := h.status_text(""); !strings.HasPrefix(s, " Help ") || !strings.HasSuffix(s, " q close help ") {
 		t.Fatalf("the status of the help is %q", s)
 	}
 	text := strings.Join(h.frame.Rows, "\n")
@@ -732,7 +732,7 @@ func TestBlockSelection(t *testing.T) {
 	}
 	press(t, a, "c", "l", "ctrl+v", "j", "j", "l", "l")
 	check("bcd\ny\nBCD")
-	if s := a.status_line(""); !strings.Contains(s, "-- VISUAL BLOCK --") {
+	if s := a.status_text(""); !strings.Contains(s, " VISUAL BLOCK ") {
 		t.Fatalf("the mode is not shown: %q", s)
 	}
 	if diff := cmp.Diff([]string{" xxx", " x", " xxx"}, selected_cells(t, a)[:3]); diff != "" {
@@ -767,7 +767,7 @@ func TestCursorMode(t *testing.T) {
 	press(t, a, "c")
 	cursor(0, 0, "")
 	a.columns = 40
-	if s := a.status_line(""); !strings.Contains(s, "-- CURSOR --") {
+	if s := a.status_text(""); !strings.Contains(s, " CURSOR ") {
 		t.Fatalf("the mode is not shown: %q", s)
 	}
 	a.columns = 12
@@ -964,7 +964,7 @@ func TestFollowKey(t *testing.T) {
 		t.Fatalf("not following: %v %v %d", a.following, a.input_done.Load(), top_line(a))
 	}
 	a.columns = 80
-	if s := a.status_line(""); !strings.Contains(s, "Waiting for data") {
+	if s := a.status_text(""); !strings.Contains(s, "Waiting for data") {
 		t.Fatalf("the status line is: %q", s)
 	}
 	a.columns = 20
@@ -1140,7 +1140,7 @@ func TestFilter(t *testing.T) {
 		t.Fatalf("the filtered text is %q", source_data(a.src))
 	}
 	a.columns = 80
-	if s := a.status_line(""); !strings.Contains(s, "&two") {
+	if s := a.status_text(""); !strings.Contains(s, "&two") {
 		t.Fatalf("the filter is not shown: %q", s)
 	}
 	a.columns = 40
@@ -1418,8 +1418,8 @@ func TestFileTitles(t *testing.T) {
 		}
 		press(t, a, "enter")
 		wait_until(t, a, "the file is read", func() bool { return a.input_done.Load() })
-		if a.name != name || term.title != name || !strings.HasPrefix(a.status_line(""), status_name(name, 40)+"  ") {
-			t.Fatalf("the name is %q, the title %q, the status line %q, not %q", a.name, term.title, a.status_line(""), name)
+		if a.name != name || term.title != name || !strings.HasPrefix(a.status_text(""), " "+status_name(name, 40)+" ") {
+			t.Fatalf("the name is %q, the title %q, the status line %q, not %q", a.name, term.title, a.status_text(""), name)
 		}
 	}
 	command("n", p1)
@@ -1449,7 +1449,7 @@ func TestStatusName(t *testing.T) {
 	// the position stays visible with a long name
 	a := selection_app(t, "x\n", 20, 2)
 	a.name = strings.Repeat("long title ", 10)
-	if s := a.status_line("1/1"); !strings.Contains(s, "  1/1") {
+	if s := a.status_text("1/1"); !strings.Contains(s, " 1/1 ") {
 		t.Fatalf("the status line %q does not show the position", s)
 	}
 }
@@ -1582,5 +1582,32 @@ func TestToggleCase(t *testing.T) {
 	press(t, a, "-", "i")
 	if s := search("line"); s != "[line: match 1 of 2]" {
 		t.Fatalf("the status is %q", s)
+	}
+}
+
+func TestStatusLineLayout(t *testing.T) {
+	a := selection_app(t, "x\n", 40, 2)
+	a.name = "name"
+	// the name, the position, and the hint at the right, filling the width
+	if s := a.status_text("50%"); s != " name "+status_arrow_right+" 50% "+status_arrow_right+strings.Repeat(" ", 17)+status_arrow_left+" F1 help " {
+		t.Fatalf("the status line is %q", s)
+	}
+	// the mode is before the name
+	a.visual = &visual_state{selecting: select_block}
+	if s := a.status_text(""); !strings.HasPrefix(s, " VISUAL BLOCK "+status_arrow_right+" name "+status_arrow_right+" ") {
+		t.Fatalf("the status line is %q", s)
+	}
+	a.visual = nil
+	// the hint is left out when there is no room for it, and the line is
+	// always as wide as the window
+	for columns := range 30 {
+		a.columns = uint(columns)
+		s := a.status_text("100%")
+		if w := len([]rune(s)); w != columns {
+			t.Fatalf("the status line %q is %d wide, not %d", s, w, columns)
+		}
+		if strings.Contains(s, "help") != (columns >= 25) {
+			t.Fatalf("the status line %q at %d columns", s, columns)
+		}
 	}
 }

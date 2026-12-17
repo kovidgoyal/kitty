@@ -62,7 +62,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	// only kitty gives the pager images, see images.go
 	src.SetTerminalImages(opts.Role == "scrollback")
 	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers}
-	lp, err := loop.New()
+	// the colors change with those of the terminal, see colors.go
+	lp, err := loop.New(loop.ColorSchemeChangeNotifications)
 	if err != nil {
 		return 1, err
 	}
@@ -153,6 +154,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		lp.SetCursorVisible(true)
 		return ""
 	}
+	lp.OnColorSchemeChange = app.on_color_scheme_change
 	lp.OnResize = app.on_resize
 	lp.OnResumeFromStop = app.on_resume
 	lp.OnWakeup = app.on_wakeup

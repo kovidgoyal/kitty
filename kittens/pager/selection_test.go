@@ -59,7 +59,7 @@ func selected_cells(t *testing.T, a *app) []string {
 	for y, row := range frame.Rows {
 		p.Parse(fmt.Appendf(nil, "\x1b[%dH%s", y+1, row))
 	}
-	sel := vt.RGBColor(a.conf.Select_bg.Red, a.conf.Select_bg.Green, a.conf.Select_bg.Blue)
+	sel := cell_color(a.colors.select_bg)
 	ans := make([]string, len(frame.Rows))
 	for y := range ans {
 		var b strings.Builder

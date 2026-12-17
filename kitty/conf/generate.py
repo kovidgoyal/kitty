@@ -512,6 +512,8 @@ def go_type_data(parser_func: ParserFuncType, ctype: str, is_multiple: bool = Fa
         return 'style.RGBA', 'style.ParseColor(val)'
     if p == 'to_color_or_none':
         return 'style.NullableColor', 'style.ParseColorOrNone(val)'
+    if p == 'to_color_or_index':
+        return 'style.ColorOrIndex', 'style.ParseColorOrIndex(val)'
     if p == 'positive_int':
         return 'uint64', 'strconv.ParseUint(val, 10, 64)'
     if p == 'positive_float':
@@ -692,6 +694,10 @@ def gen_go_code(defn: Definition) -> str:
             dval = f'style.RGBA{{Red:{d.red}, Green: {d.green}, Blue: {d.blue}}}'
             if 'NullableColor' in go_types[name]:
                 dval = f'style.NullableColor{{IsSet: true, Color:{dval}}}'
+            elif 'ColorOrIndex' in go_types[name]:
+                dval = f'style.ColorOrIndex{{Color:{dval}}}'
+        elif isinstance(d, int) and 'ColorOrIndex' in go_types[name]:
+            dval = f'style.ColorOrIndex{{IsIndex: true, Index: {d}}}'
         else:
             dval = repr(d)
         return dval

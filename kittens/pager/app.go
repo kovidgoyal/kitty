@@ -17,7 +17,6 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
-	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
 var _ = fmt.Print
@@ -152,6 +151,9 @@ type app struct {
 	// The key that shows the help, or closes it, with what it does, shown at
 	// the right of the status line, empty if none, see status_hint()
 	hint string
+	// The colors, for the colors of the terminal, shared with the pager
+	// showing the help, see colors.go
+	colors *pager_colors
 }
 
 // The text shown, which is read by another goroutine, and the state of
@@ -197,7 +199,10 @@ func new_document(src *Source, name string, follow bool) *document {
 func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool) *app {
 	ans := &app{document: new_document(src, name, follow), lp: lp, conf: conf, term: loop_terminal{lp}, timers: lp, cursor_line: -1, follow_opt: follow}
 	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
-	ans.view.SetSelection(ans.selection_bounds, colors_style(conf.Select_fg, conf.Select_bg))
+	// the colors of the terminal are taken to be dark until it tells
+	colors := colors_for(conf, false)
+	ans.colors = &colors
+	ans.view.SetSelection(ans.selection_bounds, ans.colors.selection_style)
 	ans.hint = status_hint(conf, "help", "help")
 	return ans
 }
@@ -888,69 +893,6 @@ func (self *app) on_wheel(ev *loop.MouseEvent) error {
 	return self.draw()
 }
 
-// The name of the document, for the status line of the width, truncated to
-// half of it, so that a long name, such as the title of a window, leaves room
-// for the position and the rest of the status
-func status_name(name string, columns int) string {
-	limit := max(columns/2, 2)
-	if wcswidth.Stringwidth(name) <= limit {
-		return name
-	}
-	return wcswidth.TruncateToVisualLength(name, limit-1) + "…"
-}
-
-// The text of the status line, padded to the width of the window
-func (self *app) status_line(pos string) string {
-	switch {
-	case self.prompt != nil:
-		return self.padded_status(self.prompt_text())
-	case self.key_reader != nil:
-		return self.padded_status(self.key_reader.prompt)
-	}
-	status := status_name(self.name, int(self.columns)) + "  " + pos
-	if fs := self.file_status(); fs != "" {
-		status += "  " + fs
-	}
-	if self.visual != nil {
-		status += utils.IfElse(self.visual.selecting == no_selection, "  -- CURSOR --", utils.IfElse(self.visual.selecting == select_block, "  -- VISUAL BLOCK --", "  -- VISUAL --"))
-	}
-	if ss := self.search_status(); ss != "" {
-		status += "  " + ss
-	}
-	if self.filter != nil {
-		status += "  &" + self.filter.pattern
-	}
-	if self.message != "" {
-		status += "  " + self.message
-	}
-	if e := self.input_error.Load(); e != nil {
-		status += "  " + (*e).Error()
-	} else if self.following {
-		status += "  Waiting for data, ctrl+c to stop"
-	} else if !self.input_done.Load() {
-		status += "  (loading)"
-	}
-	if self.count > 0 {
-		status += "  " + strconv.Itoa(self.count)
-	}
-	// the hint, at the right, if there is room for it
-	if self.hint != "" {
-		if room := int(self.columns) - wcswidth.Stringwidth(status) - wcswidth.Stringwidth(self.hint) - 1; room >= 2 {
-			status += strings.Repeat(" ", room) + self.hint + " "
-		}
-	}
-	return self.padded_status(status)
-}
-
-// The text padded, or truncated, to the width of the window
-func (self *app) padded_status(status string) string {
-	status = wcswidth.TruncateToVisualLength(status, int(self.columns))
-	if w := uint(wcswidth.Stringwidth(status)); w < self.columns {
-		status += strings.Repeat(" ", int(self.columns-w))
-	}
-	return status
-}
-
 // Draw the rows of the view that changed, and the status line below them
 func (self *app) draw() (err error) {
 	if self.help != nil {
@@ -1021,5 +963,5 @@ func (self *app) draw() (err error) {
 func (self *app) paint_status(frame Frame) {
 	self.was_at_end = frame.AtEnd
 	self.last_draw = time.Now()
-	self.term.draw(0, len(self.painted), "\x1b[7m"+self.status_line(frame.Status)+"\x1b[m")
+	self.term.draw(0, len(self.painted), self.status_line(frame.Status))
 }

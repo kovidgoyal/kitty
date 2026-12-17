@@ -62,6 +62,16 @@ def to_color_or_none(x: str) -> Color | None:
     return None if x.lower() == 'none' else to_color(x)
 
 
+def to_color_or_index(x: str) -> Color | int:
+    """A color, or the index of a color of the 256 color palette of the terminal"""
+    x = x.strip()
+    if x.isdigit():
+        if (ans := int(x)) > 255:
+            raise ValueError(f'The index of a color of the palette must be no more than 255, not: {x}')
+        return ans
+    return to_color(x)
+
+
 def unit_float(x: ConvertibleToNumbers) -> float:
     return max(0, min(float(x), 1))
 

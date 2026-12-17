@@ -259,6 +259,28 @@ type NullableColor struct {
 	IsSet bool
 }
 
+// A color, or the index of a color of the 256 color palette of the terminal,
+// which then has the color, so that it suits the colors of the terminal
+type ColorOrIndex struct {
+	Color   RGBA
+	Index   uint8
+	IsIndex bool
+}
+
+// A color, see ParseColor(), or the index of a color of the palette, from 0 to 255
+func ParseColorOrIndex(color string) (ColorOrIndex, error) {
+	raw := strings.TrimSpace(color)
+	if raw != "" && strings.Trim(raw, "0123456789") == "" {
+		n, err := strconv.ParseUint(raw, 10, 8)
+		if err != nil {
+			return ColorOrIndex{}, fmt.Errorf("the index of a color of the palette must be no more than 255, not: %s", raw)
+		}
+		return ColorOrIndex{Index: uint8(n), IsIndex: true}, nil
+	}
+	c, err := ParseColor(raw)
+	return ColorOrIndex{Color: c}, err
+}
+
 func ParseColorOrNone(color string) (NullableColor, error) {
 	raw := strings.TrimSpace(strings.ToLower(color))
 	if raw == "none" {

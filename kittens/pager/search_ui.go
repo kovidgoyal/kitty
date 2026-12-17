@@ -13,8 +13,6 @@ import (
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
-	"github.com/kovidgoyal/kitty/tools/utils/style"
-	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
 var _ = fmt.Print
@@ -230,12 +228,6 @@ func (self *app) goto_position(text string) error {
 	}
 }
 
-// Set the style of a cell to the colors
-func colors_style(fg, bg style.RGBA) func(*vt.CellStyle) {
-	f, b := vt.RGBColor(fg.Red, fg.Green, fg.Blue), vt.RGBColor(bg.Red, bg.Green, bg.Blue)
-	return func(st *vt.CellStyle) { st.Fg, st.Bg = f, b }
-}
-
 // Stop the current search, if any, and remove its highlights
 func (self *app) clear_search() {
 	if s := self.search.Swap(nil); s != nil {
@@ -351,8 +343,7 @@ func (self *app) search_word(word string, line, offset int, forward bool) error 
 
 // Highlight the matches of the search, see the clear_search action
 func (self *app) highlight_matches(s *Search) {
-	c := self.conf
-	self.view.SetSearch(s, colors_style(c.Search_fg, c.Search_bg), colors_style(c.Current_match_fg, c.Current_match_bg))
+	self.view.SetSearch(s, self.colors.match_style, self.colors.current_match_style)
 }
 
 // Go to the first match after the top of the rows shown, or before their

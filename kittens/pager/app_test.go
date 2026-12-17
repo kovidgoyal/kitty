@@ -687,7 +687,7 @@ func TestAppSearch(t *testing.T) {
 		if a.view.line != line {
 			t.Fatalf("the view is at line %d not %d", a.view.line, line)
 		}
-		if st := a.status_line(""); !strings.Contains(st, status) {
+		if st := a.status_text(""); !strings.Contains(st, status) {
 			t.Fatalf("the status line %#v does not have %#v", st, status)
 		}
 	}
@@ -731,7 +731,7 @@ func TestAppSearch(t *testing.T) {
 		}
 		wait_for_jump()
 		check(tc.expected, "[needle: match ")
-		if st := a.status_line(""); strings.Contains(st, "wrapped") != (tc.wrapped != "") || !strings.Contains(st, tc.wrapped) {
+		if st := a.status_text(""); strings.Contains(st, "wrapped") != (tc.wrapped != "") || !strings.Contains(st, tc.wrapped) {
 			t.Fatalf("the status line %#v does not tell it wrapped: %#v", st, tc.wrapped)
 		}
 	}
@@ -741,7 +741,7 @@ func TestAppSearch(t *testing.T) {
 	type_in("?", "NEEDLE")
 	check(25, "Pattern not found: NEEDLE")
 	// the message goes away with the next key
-	if err := a.on_key_event(key("x")); err != nil || strings.Contains(a.status_line(""), "Pattern") {
+	if err := a.on_key_event(key("x")); err != nil || strings.Contains(a.status_text(""), "Pattern") {
 		t.Fatalf("the message stayed: %v", err)
 	}
 	type_in("?", "need")
@@ -785,4 +785,9 @@ func TestAppTransmitsImagesOfVirtualPlacements(t *testing.T) {
 	if d := cmp.Diff([]string{"5"}, term.virtual); d != "" || term.image(5) != "f=24,s=1,v=1 [0 0 0]" {
 		t.Fatalf("virtual placements of images transmitted: %v, image: %s", term.virtual, term.image(5))
 	}
+}
+
+// The text of the status line, without its colors
+func (self *app) status_text(pos string) string {
+	return wcswidth.StripEscapeCodes(self.status_line(pos))
 }

@@ -13,7 +13,7 @@ var _ = fmt.Print
 // A document of the pager, with the colors of the selection, see new_document()
 func (self *app) new_document(src *Source, name string) *document {
 	d := new_document(src, name, self.follow_opt)
-	d.view.SetSelection(self.selection_bounds, colors_style(self.conf.Select_fg, self.conf.Select_bg))
+	d.view.SetSelection(self.selection_bounds, self.colors.selection_style)
 	return d
 }
 
