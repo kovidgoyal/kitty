@@ -827,10 +827,12 @@ func (self *Screen) WriteState() string {
 // The cell to draw the char that REP repeats in, then erased with its style:
 // blank cells for the width of the char, not the last cell, after which the
 // cursor would wait to wrap and whose erasing would clear the mark that the
-// line continues, and with nothing before them that the char could combine with
+// line continues, and with nothing before them that the char could combine
+// with. There is none when the cursor waits to wrap, as it is put there by
+// drawing the last cell, see cursor(), whose char is then the one REP repeats.
 func (s *Screen) cell_for_last_graphic_char() (x, y uint, ok bool) {
 	width := last_graphic_char_width(s.last_graphic_char)
-	if width < 1 {
+	if width < 1 || s.Cursor.X >= s.columns {
 		return
 	}
 	is_blank := func(c *Cell) bool {
