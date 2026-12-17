@@ -754,9 +754,15 @@ def tab_for_window(boss: Boss, opts: LaunchCLIOptions, target_tab: Tab | None, n
 
     def create_tab(tm: TabManager | None = None) -> Tab:
         if tm is None:
+            # Showing a focused OS window activates kitty on macOS, raising it
+            # above the application in use. When there is no active window,
+            # nothing is focused after the launch, so focus the new OS window.
+            focus_on_show = not opts.keep_focus or boss.active_window is None
             if opts.type == 'os-panel':
                 ps = os_panel_settings_from_panel_opts(opts.os_panel)
-                oswid = boss.add_os_panel(ps.layer_shell_config, ps.wclass or opts.os_window_class, ps.wname or opts.os_window_name)
+                oswid = boss.add_os_panel(
+                    ps.layer_shell_config, ps.wclass or opts.os_window_class, ps.wname or opts.os_window_name, focus_on_show=focus_on_show
+                )
             else:
                 x, y = (None, None) if is_wayland() else parse_os_window_position(opts.os_window_position)
                 oswid = boss.add_os_window(
@@ -766,6 +772,7 @@ def tab_for_window(boss: Boss, opts: LaunchCLIOptions, target_tab: Tab | None, n
                     override_title=opts.os_window_title or None,
                     x=x,
                     y=y,
+                    focus_on_show=focus_on_show,
                 )
             tm = boss.os_window_map[oswid]
             tm.created_in_session_name = add_to_session
@@ -1299,7 +1306,9 @@ def _launch(
                 # window, rather than only when it is not focused. When kitty
                 # did not have the focus, only restore the active window inside
                 # kitty, as focusing an OS window would raise kitty above the
-                # application the user is working in.
+                # application the user is working in, unless the window manager
+                # focused the new OS window anyway.
+                kitty_was_focused = kitty_was_focused or current_focused_os_window_id() > 0
                 boss.set_active_window(
                     active,
                     switch_os_window_if_needed=kitty_was_focused,

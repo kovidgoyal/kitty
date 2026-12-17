@@ -2499,7 +2499,7 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
         }
         startup_timing("GPU driver loaded");
     }
-    int x = INT_MIN, y = INT_MIN, window_state = WINDOW_NORMAL, disallow_override_title = 0;
+    int x = INT_MIN, y = INT_MIN, window_state = WINDOW_NORMAL, disallow_override_title = 0, focus_on_show = 1;
     char *wm_class_class, *wm_class_name;
     PyObject *title, *optional_window_state = NULL, *load_programs = NULL, *get_window_size, *pre_show_callback, *optional_x = NULL, *optional_y = NULL,
                      *layer_shell_config = NULL;
@@ -2515,11 +2515,12 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
         "y",
         "disallow_override_title",
         "layer_shell_config",
+        "focus_on_show",
         NULL};
     if (!PyArg_ParseTupleAndKeywords(
             args,
             kw,
-            "OOUss|OOOOpO",
+            "OOUss|OOOOpOp",
             (char **)kwlist,
             &get_window_size,
             &pre_show_callback,
@@ -2531,7 +2532,8 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
             &optional_x,
             &optional_y,
             &disallow_override_title,
-            &layer_shell_config))
+            &layer_shell_config,
+            &focus_on_show))
         return NULL;
     const char *title_utf8 = PyUnicode_AsUTF8(title);
     if (!title_utf8) return NULL;
@@ -2700,6 +2702,8 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
         initial_window_size_py_callback = get_window_size;
     }
     glfwGetError(NULL); // clear any stale error
+    // Window hints persist across window creation, so always set this one
+    glfwWindowHint(GLFW_FOCUS_ON_SHOW, focus_on_show != 0);
     GLFWwindow *glfw_window = glfwCreateWindow(width, height, title_utf8, NULL, lsc);
     initial_window_size_py_callback = NULL;
     if (glfw_window == NULL) {
@@ -2788,7 +2792,11 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
     update_os_window_references();
     w->fonts_data = fonts_data;
     w->shown_once = true;
-    w->last_focused_counter = ++focus_counter;
+    // A window shown without focus must not become the last focused window, as
+    // that is used to find the active window when kitty is not focused. It is
+    // added after all other windows so it loses ties for the lowest value, as
+    // all lookups of the last focused window prefer the earliest window on ties.
+    w->last_focused_counter = focus_on_show ? ++focus_counter : 1;
     os_window_update_size_increments(w);
 #ifdef __APPLE__
     if (OPT(macos_option_as_alt)) glfwSetCocoaTextInputFilter(glfw_window, filter_option);
@@ -2825,10 +2833,12 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
     // state, the compositor/window manager might not focus a new window at
     // all, for instance, due to focus stealing prevention. macOS does not send
     // the initial focus in event for newly created windows, so there, windows
-    // that are shown and can take keyboard focus are assumed to get it.
-    const bool initially_focused = global_state.is_apple ? window_state != WINDOW_HIDDEN && (!lsc || lsc->focus_policy == GLFW_FOCUS_EXCLUSIVE)
+    // that are shown with focus and can take keyboard focus are assumed to get it.
+    const bool initially_focused = global_state.is_apple ? focus_on_show && window_state != WINDOW_HIDDEN && (!lsc || lsc->focus_policy == GLFW_FOCUS_EXCLUSIVE)
                                                          : glfwGetWindowAttrib(glfw_window, GLFW_FOCUSED) != 0;
     if (initially_focused) {
+        // The window manager can focus a window shown without focus anyway
+        if (!focus_on_show) w->last_focused_counter = ++focus_counter;
         for (size_t i = 0; i < global_state.num_os_windows; i++) {
             OSWindow *q = global_state.os_windows + i;
             q->is_focused = q == w ? true : false;
@@ -2862,6 +2872,9 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
     // macOS: Show the window after it is ready
     if (window_state != WINDOW_HIDDEN) glfwShowWindow(glfw_window, false);
 #endif
+    // Not focusing on show applies only to the initial show of the window, later
+    // shows, for instance, of a hidden window, must focus it
+    if (!focus_on_show) glfwSetWindowAttrib(glfw_window, GLFW_FOCUS_ON_SHOW, true);
     w->redraw_count = 1;
     debug("OS Window created\n");
     return PyLong_FromUnsignedLongLong(w->id);
@@ -2896,7 +2909,7 @@ cocoa_focus_last_window(id_type source_window_id, size_t *source_workspaces, siz
     OSWindow *window_to_focus = NULL;
     for (size_t i = 0; i < global_state.num_os_windows; i++) {
         OSWindow *w = global_state.os_windows + i;
-        if (w->id != source_window_id && w->handle && w->shown_once && w->last_focused_counter >= highest_focus_number &&
+        if (w->id != source_window_id && w->handle && w->shown_once && (!window_to_focus || w->last_focused_counter > highest_focus_number) &&
             !glfwGetWindowAttrib(w->handle, GLFW_ICONIFIED) &&
             (!source_workspace_count || window_in_same_cocoa_workspace(glfwGetCocoaWindow(w->handle), source_workspaces, source_workspace_count))) {
             highest_focus_number = w->last_focused_counter;

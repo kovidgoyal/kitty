@@ -637,6 +637,7 @@ class Boss:
         override_title: str | None = None,
         x: int | None = None,
         y: int | None = None,
+        focus_on_show: bool = True,
     ) -> int:
         if os_window_id is None:
             size_data = get_os_window_sizing_data(opts_for_size or get_options(), startup_session)
@@ -658,6 +659,7 @@ class Boss:
                     disallow_override_title=bool(wtitle),
                     x=x,
                     y=y,
+                    focus_on_show=focus_on_show,
                 )
         else:
             wname = self.args.name or self.args.cls or appname
@@ -666,13 +668,15 @@ class Boss:
         self.os_window_map[os_window_id] = tm
         return os_window_id
 
-    def add_os_panel(self, cfg: LayerShellConfig, wclass: str | None = appname, wname: str | None = appname) -> int:
+    def add_os_panel(self, cfg: LayerShellConfig, wclass: str | None = appname, wname: str | None = appname, focus_on_show: bool = True) -> int:
         if not is_layer_shell_supported():
             raise RuntimeError('Creating desktop panels is not supported on this platform')
         wclass = wclass or appname
         wname = wname or appname
         size_data = get_os_window_sizing_data(get_options(), None)
-        os_window_id = create_os_window(initial_window_size_func(size_data, {}), lambda *a: None, appname, wname, wclass, None, layer_shell_config=cfg)
+        os_window_id = create_os_window(
+            initial_window_size_func(size_data, {}), lambda *a: None, appname, wname, wclass, None, layer_shell_config=cfg, focus_on_show=focus_on_show
+        )
         tm = TabManager(os_window_id, self.args, wclass, wname, None)
         self.os_window_map[os_window_id] = tm
         return os_window_id

@@ -402,8 +402,8 @@ Detailed list of changes
   :option:`kitten @ launch --hold` (:iss:`11108`)
 
 - :option:`launch --keep-focus`: Fix kitty being raised and taking the focus
-  from the application in use when a window is launched while kitty does not
-  have the focus (:iss:`11127`)
+  from the application in use when a window, OS window or panel is launched
+  while kitty does not have the focus (:iss:`11127`)
 
 
 0.51.1 [2026-11-23]
