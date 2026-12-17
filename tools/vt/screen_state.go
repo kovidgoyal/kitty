@@ -160,12 +160,12 @@ func (w *state_writer) lines(main bool) {
 	a := ANSIState{ExactCells: true, Hyperlinks: s.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) { return row_cells(first + y + dy) }}
 	paragraph_start := 0
 	hb := s.historybuf
-	if ph := s.pager_history_text(true, false); main && ph != "" && hb.count == hb.ynum {
+	if ph := s.pager_history_text(true, true); main && ph != "" && hb.count == hb.ynum {
 		// The lines of the pager history are written first, they scroll off
 		// the full history into the pager history of the terminal. When the
 		// history is not full, as after the screen was made smaller, they
 		// would stay in it, so they are lost.
-		w.sb.WriteString(strings.ReplaceAll(ph, "\n", "\r\n"))
+		w.sb.WriteString(pager_history_for_state(ph))
 		w.sb.WriteString("\x1b[m\x1b]8;;\x1b\\")
 		a.previous_line_continued = !strings.HasSuffix(ph, "\n")
 	} else if main && hb.count == hb.ynum && s.range_line_is_continued(first) {
@@ -208,6 +208,34 @@ func (w *state_writer) lines(main bool) {
 		a.bidi_close()
 		w.sb.WriteString(string(a.Output))
 	}
+}
+
+// The text of the pager history, with the \r at the end of every row, as
+// written for a new screen. The mark at the start of a row that continues the
+// one above is moved to its end, as the cursor is on the row above until the
+// text of the row is written.
+func pager_history_for_state(ph string) string {
+	var sb strings.Builder
+	sb.Grow(len(ph) + strings.Count(ph, "\n"))
+	for i, line := range strings.Split(ph, "\n") {
+		if i > 0 {
+			sb.WriteString("\r\n")
+		}
+		for j, row := range strings.Split(line, "\r") {
+			if j > 0 {
+				if rest, found := strings.CutPrefix(row, "\x1b[m"); found {
+					for _, mark := range []string{"\x1b]133;A\x1b\\", "\x1b]133;A;k=s\x1b\\", "\x1b]133;C\x1b\\"} {
+						if text, found := strings.CutPrefix(rest, mark); found {
+							row = "\x1b[m" + text + mark
+							break
+						}
+					}
+				}
+			}
+			sb.WriteString(row)
+		}
+	}
+	return sb.String()
 }
 
 // A line that continues on the next one and ends with a blank cell was

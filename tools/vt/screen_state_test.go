@@ -212,11 +212,17 @@ func TestWriteStatePagerHistory(t *testing.T) {
 		s.SetScrollbackPagerHistorySize(4096)
 		return s
 	}
-	a, b := screen(), screen()
-	NewParser(a).Parse([]byte("abcdefghijk\x1b]133;C\x1b\\l\r\n1\r\n2\r\n3"))
-	parse_in_reads(NewParser(b), a.WriteState())
-	if want, got := state_dump(a), state_dump(b); want != got {
-		t.Fatalf("the state of the screen is not reproduced\nwant:\n%s\ngot:\n%s", want, got)
+	for _, input := range []string{
+		"abcdefghijk\x1b]133;C\x1b\\l\r\n1\r\n2\r\n3",
+		// marks of rows of the pager history that continue the row above
+		"\x1b]133;A\x1b\\abcdefghij\x1b]133;C\x1b\\kl\r\n\x1b]133;A\x1b\\$ abcdefg\x1b]133;A;k=s\x1b\\h\r\n1\r\n2\r\n3\r\n4",
+	} {
+		a, b := screen(), screen()
+		NewParser(a).Parse([]byte(input))
+		parse_in_reads(NewParser(b), a.WriteState())
+		if want, got := state_dump(a), state_dump(b); want != got {
+			t.Fatalf("the state of the screen is not reproduced for %q\nwant:\n%s\ngot:\n%s", input, want, got)
+		}
 	}
 }
 
