@@ -615,13 +615,62 @@ func (w *state_writer) place(gm *graphics_manager, y int) {
 				continue
 			}
 			w.csi("%dG", ref.start_column+1)
-			if img.client_id == 0 && img.client_number == 0 {
-				if data, format := gm.frame_pixels(img, &img.root_frame); data != nil {
-					w.graphics("a=T,"+image_keys(img, format)+","+ref_keys(ref), data)
-				}
-				continue
+			w.put(gm, img, ref, "")
+		}
+	}
+}
+
+// A placement of the image at the cursor, with the keys in extra
+func (w *state_writer) put(gm *graphics_manager, img *graphics_image, ref *image_ref, extra string) {
+	if img.client_id == 0 && img.client_number == 0 {
+		if data, format := gm.frame_pixels(img, &img.root_frame); data != nil {
+			w.graphics("a=T,"+image_keys(img, format)+","+ref_keys(ref)+extra, data)
+		}
+		return
+	}
+	w.graphics(fmt.Sprintf("a=p,i=%d,%s%s", img.client_id, ref_keys(ref), extra), nil)
+}
+
+// The placements that are relative to another placement, after the lines of
+// the screen, see place(), each after the relative placements it is relative
+// to, so that those of an image are in the same order, unless their parents
+// are not. One whose parent image has no id cannot be referred to, so it is
+// not placed.
+func (w *state_writer) relative_placements(gm *graphics_manager) {
+	type key struct{ img, ref uint64 }
+	done := map[key]bool{}
+	var place func(img *graphics_image, ref *image_ref)
+	place = func(img *graphics_image, ref *image_ref) {
+		k := key{img.internal_id, ref.internal_id}
+		if done[k] {
+			return
+		}
+		// a placement cannot be its own ancestor, see has_good_ancestry()
+		done[k] = true
+		parent := gm.img_by_internal_id(ref.parent.img)
+		if parent == nil || parent.client_id == 0 {
+			return
+		}
+		parent_ref := parent.ref_by_internal_id(ref.parent.ref)
+		if parent_ref == nil {
+			return
+		}
+		if parent_ref.parent.img != 0 {
+			place(parent, parent_ref)
+		}
+		// the cursor is where it was when the placement was made, which does not move it
+		w.csi("%d;%dH", min(max(ref.start_row, 0), int32(w.s.lines)-1)+1, ref.start_column+1)
+		extra := fmt.Sprintf(",P=%d,H=%d,V=%d", parent.client_id, ref.parent.offset.x, ref.parent.offset.y)
+		if parent_ref.client_id != 0 {
+			extra += fmt.Sprintf(",Q=%d", parent_ref.client_id)
+		}
+		w.put(gm, img, ref, extra)
+	}
+	for _, img := range gm.images {
+		for _, ref := range img.refs {
+			if !ref.is_virtual_ref && ref.virtual_ref_id == 0 && ref.parent.img != 0 {
+				place(img, ref)
 			}
-			w.graphics(fmt.Sprintf("a=p,i=%d,%s", img.client_id, ref_keys(ref)), nil)
 		}
 	}
 }
@@ -634,6 +683,7 @@ func (w *state_writer) alt_screen() {
 	w.sb.WriteString("\x1b[H\x1b[m")
 	w.images(s.alt_grman)
 	w.lines(false)
+	w.relative_placements(s.alt_grman)
 	w.tabstops(s.alt_tabstops)
 	w.key_flags(&s.alt_key_encoding_flags)
 	w.savepoint(&s.alt_savepoint, s.alt_linebuf)
@@ -737,6 +787,7 @@ func (self *Screen) WriteState() string {
 	}
 	w.images(self.main_grman)
 	w.lines(true)
+	w.relative_placements(self.main_grman)
 	w.prompt_settings()
 	w.tabstops(self.main_tabstops)
 	w.key_flags(&self.main_key_encoding_flags)

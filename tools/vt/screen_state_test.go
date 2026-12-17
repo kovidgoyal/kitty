@@ -84,6 +84,13 @@ func state_dump(s *Screen) string {
 				if r.virtual_ref_id == 0 {
 					fmt.Fprintf(&b, "  ref %d at %d,%d virtual: %v %dx%d z: %d src: %v,%v,%v,%v offset: %d,%d\n", r.client_id, r.start_row, r.start_column,
 						r.is_virtual_ref, r.num_cols, r.num_rows, r.z_index, r.src_x, r.src_y, r.src_width, r.src_height, r.cell_x_offset, r.cell_y_offset)
+					if parent := gm.img_by_internal_id(r.parent.img); parent != nil {
+						var pid uint32
+						if pr := parent.ref_by_internal_id(r.parent.ref); pr != nil {
+							pid = pr.client_id
+						}
+						fmt.Fprintf(&b, "    relative to %d %d offset: %d,%d\n", parent.client_id, pid, r.parent.offset.x, r.parent.offset.y)
+					}
 				}
 			}
 		}
@@ -179,6 +186,9 @@ func TestWriteState(t *testing.T) {
 		// the id of the image with number 5 is 2, which a new screen gives it while an image has id 1
 		{"images with numbers", 10, 4, 10, "\x1b_Ga=t,f=24,s=1,v=1,i=1,q=2;" + px(3, 1) + "\x1b\\\x1b_Ga=t,f=24,s=1,v=1,I=5,q=2;" + px(3, 2) + "\x1b\\" +
 			"\x1b_Ga=d,d=I,i=1,q=2\x1b\\\x1b_Ga=T,f=24,s=1,v=1,i=3,q=2;" + px(3, 3) + "\x1b\\"},
+		{"relative placements", 20, 6, 10, "\x1b_Ga=t,f=24,s=1,v=1,i=3,q=2;" + px(3, 1) + "\x1b\\\x1b_Ga=t,f=24,s=1,v=1,i=2,q=2;" + px(3, 2) + "\x1b\\" +
+			"\x1b[2;4H\x1b_Ga=T,f=24,s=1,v=1,i=1,p=1,q=2;" + px(3, 3) + "\x1b\\\x1b_Ga=p,i=2,p=2,P=1,Q=1,H=2,V=1,q=2\x1b\\" +
+			"\x1b[5;1H\x1b_Ga=p,i=3,p=7,P=2,Q=2,H=-1,V=2,q=2\x1b\\\x1b_Ga=p,i=3,p=8,P=1,H=3,q=2\x1b\\"},
 		{"images on the alternate screen", 20, 6, 50, "\x1b[?1049h\x1b_Ga=T,f=24,s=1,v=1,i=4,q=2;" + px(3, 7) + "\x1b\\"},
 	} {
 		if !check_state_round_trip(t, c.name, c.cols, c.lines, c.scrollback, c.input) {
