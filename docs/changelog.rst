@@ -125,13 +125,6 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- The :doc:`pager kitten </kittens/pager>` replaces :program:`less` as the
-  default :opt:`scrollback_pager`, for showing the output of commands, searching
-  the scrollback and showing the :code:`--help` of kitty and the kittens, except
-  inside :program:`tmux`, where the help is printed. It shows the images in the
-  scrollback and re-wraps its lines when resized. Other pagers can use these
-  features with :code:`KITTY_PAGER_FEATURES`, see :ref:`scrollback_pager_features`
-
 - New rendering engine: kitty now renders with **Metal** on macOS and
   **Vulkan** on Linux and BSD, falling back to OpenGL and, on systems with no
   usable GPU such as virtual machines, to CPU rendering. Use the new
@@ -168,6 +161,13 @@ Detailed list of changes
 - Support for **bidirectional text** (Arabic, Hebrew, etc.), with correct
   shaping, cursor movement, IME and selection on right-to-left text, see
   :ref:`bidi_support`
+
+- The :doc:`pager kitten </kittens/pager>` replaces :program:`less` as the
+  default :opt:`scrollback_pager`, for showing the output of commands, searching
+  the scrollback and showing the :code:`--help` of kitty and the kittens, except
+  inside :program:`tmux`, where the help is printed. It shows the images in the
+  scrollback and re-wraps its lines when resized. Other pagers can use these
+  features with :code:`KITTY_PAGER_FEATURES`, see :ref:`scrollback_pager_features`
 
 - A new :doc:`choose-app kitten </kittens/choose-app>` to choose the
   application used to open files and URLs from a grid of icons, with a
