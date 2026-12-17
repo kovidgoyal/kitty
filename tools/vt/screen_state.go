@@ -160,11 +160,14 @@ func (w *state_writer) lines(main bool) {
 	a := ANSIState{ExactCells: true, Hyperlinks: s.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) { return row_cells(first + y + dy) }}
 	paragraph_start := 0
 	hb := s.historybuf
-	if ph := s.pager_history_text(true, true); main && ph != "" && hb.count == hb.ynum {
+	ph := ""
+	if main {
+		ph = s.pager_history_text(true, true)
+	}
+	if ph != "" {
 		// The lines of the pager history are written first, they scroll off
-		// the full history into the pager history of the terminal. When the
-		// history is not full, as after the screen was made smaller, they
-		// would stay in it, so they are lost.
+		// the full history into the pager history of the terminal, see
+		// push_pager_history() for when the history is not full.
 		w.sb.WriteString(pager_history_for_state(ph))
 		w.sb.WriteString("\x1b[m\x1b]8;;\x1b\\")
 		a.previous_line_continued = !strings.HasSuffix(ph, "\n")
@@ -208,13 +211,38 @@ func (w *state_writer) lines(main bool) {
 		a.bidi_close()
 		w.sb.WriteString(string(a.Output))
 	}
+	if ph != "" && hb.count < hb.ynum {
+		w.push_pager_history(hb.ynum - hb.count)
+	}
+}
+
+// The history is not full, as after the screen was made wider, which joins
+// wrapped lines, so the lines of the pager history that were written before
+// it are still in the history of the terminal. They are pushed into its pager
+// history by filling the history with n more lines, by scrolling the screen up
+// from its last row, the cursor being in it, then the n lines are taken back,
+// with CSI + T, see docs/unscroll.rst, which puts the newest lines of the
+// history back on the screen. The rows below them that are pushed off the
+// screen are blank, those that scrolled the lines of the screen into the
+// history.
+func (w *state_writer) push_pager_history(n uint) {
+	w.sb.WriteString("\r\x1b[m")
+	w.sb.WriteString(strings.Repeat("\n", int(n)))
+	w.csi("%d+T", n)
 }
 
 // The text of the pager history, with the \r at the end of every row, as
-// written for a new screen. The mark at the start of a row that continues the
-// one above is moved to its end, as the cursor is on the row above until the
-// text of the row is written.
+// written for a new screen, without the part of a row it starts with. The
+// mark at the start of a row that continues the one above is moved to its
+// end, as the cursor is on the row above until the text of the row is written.
 func pager_history_for_state(ph string) string {
+	if !strings.HasPrefix(ph, "\x1b[m") {
+		// Only its last bytes are kept, so it starts in the middle of a row,
+		// possibly of an escape code, which would be drawn as text. Every row
+		// starts with SGR reset, see pager_history.push().
+		_, ph, _ = strings.Cut(ph, "\r")
+		ph = strings.TrimPrefix(ph, "\n")
+	}
 	var sb strings.Builder
 	sb.Grow(len(ph) + strings.Count(ph, "\n"))
 	for i, line := range strings.Split(ph, "\n") {

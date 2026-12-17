@@ -200,29 +200,115 @@ func TestWriteState(t *testing.T) {
 	}
 }
 
-// The oldest line of the history continues the pager history, and has a mark
+// The pager history is reproduced, also when the history is not full: the
+// oldest line of the history continues the pager history, and has a mark
 func TestWriteStatePagerHistory(t *testing.T) {
-	screen := func() *Screen {
-		s, err := NewScreen(5, 2, 2)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.CellWidth, s.CellHeight = 10, 20
-		s.Output = &strings.Builder{}
-		s.SetScrollbackPagerHistorySize(4096)
-		return s
-	}
-	for _, input := range []string{
-		"abcdefghijk\x1b]133;C\x1b\\l\r\n1\r\n2\r\n3",
-		// marks of rows of the pager history that continue the row above
-		"\x1b]133;A\x1b\\abcdefghij\x1b]133;C\x1b\\kl\r\n\x1b]133;A\x1b\\$ abcdefg\x1b]133;A;k=s\x1b\\h\r\n1\r\n2\r\n3\r\n4",
+	img := "\x1b_Ga=T,f=24,s=1,v=1,i=1,C=1,q=2;" + base64.StdEncoding.EncodeToString([]byte{1, 2, 3}) + "\x1b\\"
+	for _, c := range []struct {
+		name        string
+		cols, lines uint
+		input       string
+		// when not zero, the screen is resized to this many columns after the input, and the input after it is parsed
+		resize_cols uint
+		after       string
+		// whether the history is not full, see push_pager_history()
+		not_full bool
+	}{
+		{name: "oldest line continues the pager history", cols: 5, lines: 2, input: "abcdefghijk\x1b]133;C\x1b\\l\r\n1\r\n2\r\n3"},
+		{name: "marks of rows of the pager history that continue the row above", cols: 5, lines: 2,
+			input: "\x1b]133;A\x1b\\abcdefghij\x1b]133;C\x1b\\kl\r\n\x1b]133;A\x1b\\$ abcdefg\x1b]133;A;k=s\x1b\\h\r\n1\r\n2\r\n3\r\n4"},
+		{name: "history not full after lines were taken back from it", cols: 5, lines: 2,
+			input: "p1\r\np2\r\np3\r\nh1\r\nh2\r\n\x1b[31mabcdefg\r\n\x1b]133;A\x1b\\$ x\x1b[2+T", not_full: true},
+		{name: "history not full after the screen was made wider", cols: 5, lines: 3,
+			input: "p1\r\np2\r\np3\r\nh1\r\nabcdefghij\r\nk\r\n" + img + "s1\r\ns2", resize_cols: 10, not_full: true},
+		{name: "image, wrapped line and scaled text at the bottom of the history", cols: 6, lines: 3,
+			input: "p1\r\np2\r\np3\r\nh1\r\n" + img + "abcdefghij\x1b]66;s=2;W\x1b\\x\r\n\r\nl1\r\nl2\x1b[2+T", not_full: true},
+		{name: "alternate screen in use", cols: 5, lines: 2,
+			input: "p1\r\np2\r\np3\r\nh1\r\nh2\r\ns1\r\ns2\x1b[2+T\x1b[?1049halt", not_full: true},
 	} {
-		a, b := screen(), screen()
-		NewParser(a).Parse([]byte(input))
-		parse_in_reads(NewParser(b), a.WriteState())
-		if want, got := state_dump(a), state_dump(b); want != got {
-			t.Fatalf("the state of the screen is not reproduced for %q\nwant:\n%s\ngot:\n%s", input, want, got)
+		screen := func() *Screen {
+			s, err := NewScreen(c.cols, c.lines, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.CellWidth, s.CellHeight = 10, 20
+			s.Output = &strings.Builder{}
+			s.SetScrollbackPagerHistorySize(4096)
+			return s
 		}
+		a := screen()
+		NewParser(a).Parse([]byte(c.input))
+		if c.resize_cols != 0 {
+			if err := a.Resize(c.lines, c.resize_cols); err != nil {
+				t.Fatal(err)
+			}
+			NewParser(a).Parse([]byte(c.after))
+		}
+		if a.historybuf.pagerhist.len() == 0 {
+			t.Fatalf("%s: there is no pager history", c.name)
+		}
+		if not_full := a.historybuf.count < a.historybuf.ynum; not_full != c.not_full {
+			t.Fatalf("%s: the history is not full: %v", c.name, not_full)
+		}
+		b := screen()
+		if c.resize_cols != 0 {
+			if err := b.Resize(c.lines, c.resize_cols); err != nil {
+				t.Fatal(err)
+			}
+		}
+		parse_in_reads(NewParser(b), a.WriteState())
+		if c.resize_cols != 0 {
+			// The pager history of a has the form it is rewrapped to, that
+			// of b has rows of the width of the screen, so only their text is
+			// the same
+			if want, got := a.pager_history_text(false, false), b.pager_history_text(false, false); want != got {
+				t.Fatalf("%s: the pager history is not reproduced\nwant: %q\ngot:  %q", c.name, want, got)
+			}
+			a.historybuf.pagerhist.clear()
+			b.historybuf.pagerhist.clear()
+		}
+		if want, got := state_dump(a), state_dump(b); want != got {
+			t.Fatalf("%s: the state of the screen is not reproduced\ninput: %q\nwant:\n%s\ngot:\n%s", c.name, c.input, want, got)
+		}
+	}
+}
+
+// The pager history keeps only its last bytes, so it starts in the middle of a
+// row, which is dropped, rather than drawn with the escape code it can start
+// in the middle of
+func TestWriteStatePagerHistoryCut(t *testing.T) {
+	cut_in_escape_code := false
+	for size := uint(40); size < 80; size++ {
+		screen := func() *Screen {
+			s, err := NewScreen(5, 2, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.CellWidth, s.CellHeight = 10, 20
+			s.Output = &strings.Builder{}
+			s.SetScrollbackPagerHistorySize(size)
+			return s
+		}
+		a, b := screen(), screen()
+		NewParser(a).Parse([]byte(strings.Repeat("\x1b[31mab\x1b[1mcd\r\n", 10) + "x"))
+		ph := string(a.ScrollbackPagerHistory(false))
+		if strings.HasPrefix(ph, "\x1b[m") {
+			continue
+		}
+		start, _, _ := strings.Cut(ph, "\r")
+		cut_in_escape_code = cut_in_escape_code || strings.Contains(start, "m") && !strings.Contains(start, "\x1b")
+		parse_in_reads(NewParser(b), a.WriteState())
+		if want, got := ph[strings.Index(ph, "\r\n")+2:], string(b.ScrollbackPagerHistory(false)); want != got {
+			t.Fatalf("size %d: the pager history is not reproduced\nwant: %q\ngot:  %q", size, want, got)
+		}
+		a.historybuf.pagerhist.clear()
+		b.historybuf.pagerhist.clear()
+		if want, got := state_dump(a), state_dump(b); want != got {
+			t.Fatalf("size %d: the state of the screen is not reproduced\nwant:\n%s\ngot:\n%s", size, want, got)
+		}
+	}
+	if !cut_in_escape_code {
+		t.Fatal("the pager history was never cut in an escape code")
 	}
 }
 
