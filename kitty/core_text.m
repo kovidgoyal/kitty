@@ -1304,6 +1304,7 @@ do_render(
     unsigned int num_cells,
     unsigned int baseline,
     bool *was_colored,
+    GlyphFill fill,
     GlyphRenderInfo *ri) {
     unsigned int canvas_width = cell_width * num_cells;
     ensure_render_space(canvas_width, cell_height, num_glyphs);
@@ -1311,6 +1312,18 @@ do_render(
     const bool debug_rendering = false;
     CGFloat x = 0, y = 0;
     CGFloat scale = CTFontGetSize(ct_font) / units_per_em;
+    // x_advance is wrong for colored glyphs that have been downsampled, so they are not spread out to fill
+    // The advances are not rounded, as the glyphs are placed at fractional positions below
+    CGFloat natural_width = 0;
+    unsigned natural_cells = 0;
+    if (fill.width && !*was_colored) {
+        for (unsigned i = 0; i < num_glyphs; i++) {
+            const CGFloat advance = hb_positions[i].x_advance * scale;
+            natural_width += advance;
+            natural_cells += glyph_fill_cells(fill, (float)advance);
+        }
+    }
+    const CGFloat fill_factor = *was_colored ? 1 : glyph_fill_factor(fill, (float)natural_width, natural_cells);
     for (unsigned i = 0; i < num_glyphs; i++) {
         buffers.positions[i].x = x + hb_positions[i].x_offset * scale;
         buffers.positions[i].y = y + hb_positions[i].y_offset * scale;
@@ -1325,7 +1338,7 @@ do_render(
                 hb_positions[i].x_offset * scale,
                 hb_positions[i].y_advance * scale,
                 hb_positions[i].y_offset * scale);
-        x += hb_positions[i].x_advance * scale;
+        x += hb_positions[i].x_advance * scale * fill_factor;
         y += hb_positions[i].y_advance * scale;
     }
     // Resize glyphs that would bleed into neighboring cells, by drawing them
@@ -1413,7 +1426,8 @@ do_render(
         }
     }
     ri->canvas_width = canvas_width;
-    ri->rendered_width = (unsigned)ceil(x);
+    // When filling, x is fill.width but for floating point error, which must not make the text wider than it
+    ri->rendered_width = fill_factor != 1 ? fill.width : (unsigned)ceil(x);
     ri->x = 0;
     // FiraCode ligatures result in negative origins
     if (br.origin.x + dx > 0) ri->x = (int)(br.origin.x + dx);
@@ -1435,6 +1449,7 @@ render_glyphs_in_cells(
     unsigned int baseline,
     bool *was_colored,
     FONTS_DATA_HANDLE fg UNUSED,
+    GlyphFill fill,
     GlyphRenderInfo *ri) {
     CTFace *self = (CTFace *)s;
     // Emoji presentation codepoints rendered with a monochrome font must use the foreground color
@@ -1442,7 +1457,21 @@ render_glyphs_in_cells(
     ensure_render_space(128, 128, num_glyphs);
     for (unsigned i = 0; i < num_glyphs; i++) buffers.glyphs[i] = info[i].codepoint;
     return do_render(
-        self->ct_font, self->units_per_em, bold, italic, info, hb_positions, num_glyphs, canvas, cell_width, cell_height, num_cells, baseline, was_colored, ri);
+        self->ct_font,
+        self->units_per_em,
+        bold,
+        italic,
+        info,
+        hb_positions,
+        num_glyphs,
+        canvas,
+        cell_width,
+        cell_height,
+        num_cells,
+        baseline,
+        was_colored,
+        fill,
+        ri);
 }
 
 // Font tables {{{

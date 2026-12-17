@@ -1809,6 +1809,14 @@ render_group(
         unsigned scw = (unsigned)(unscaled_metrics.cell_width * scale);
         num_scaled_cells = num_cells * unscaled_metrics.cell_width / scw;
     }
+    GlyphFill fill = {0};
+    if (rendering_in_smaller_area) {
+        // The width of a cell of the scaled font is fractional and the advances of its glyphs are rounded, so the
+        // glyphs are spread out to exactly fill the cells of the scaled font that fit in the group.
+        const float pitch = unscaled_metrics.cell_width * scale;
+        fill.num_cells = (unsigned)floorf(canvas_width / pitch + 0.01f);
+        fill.width = MIN(canvas_width, (unsigned)roundf(fill.num_cells * pitch));
+    }
     unsigned scaled_canvas_width = num_scaled_cells * scaled_metrics.cell_width;
 
 #define failed                                                                \
@@ -1885,6 +1893,7 @@ render_group(
             scaled_metrics.baseline,
             &was_colored,
             (FONTS_DATA_HANDLE)fg,
+            fill,
             &ri);
         ri.rendered_width = MIN(ri.rendered_width, ri.canvas_width);
     }

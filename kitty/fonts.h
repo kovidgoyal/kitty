@@ -36,6 +36,32 @@ typedef struct GlyphRenderInfo {
     int x;
 } GlyphRenderInfo;
 
+// Text rendered at a fractional scale into a box of cells, such as with the text sizing protocol, should fill the
+// box exactly, but the advances of the glyphs at the scaled font size are whole pixels and do not add up to the width
+// of the box. When width is non-zero, it is the width in pixels the text is to fill and num_cells the number of
+// cells of the scaled font that fit in it.
+typedef struct GlyphFill {
+    unsigned width, num_cells;
+} GlyphFill;
+
+// The number of cells of the scaled font a glyph with the specified advance occupies, zero for combining marks, two
+// for wide characters. Rounding each advance, rather than their sum, keeps the error from the advances being whole
+// pixels from adding up over long runs of text.
+static inline unsigned
+glyph_fill_cells(GlyphFill fill, float advance) {
+    if (!fill.width || !fill.num_cells || advance <= 0) return 0;
+    return (unsigned)lroundf(advance * fill.num_cells / fill.width);
+}
+
+// The factor to multiply the advances of glyphs whose advances add up to natural_width and which occupy num_cells
+// cells, as per glyph_fill_cells(), by, so that they fill the width of fill. It is 1 when they should not be
+// changed, because they are not meant to fill it, such as a single superscript letter in a cell.
+static inline float
+glyph_fill_factor(GlyphFill fill, float natural_width, unsigned num_cells) {
+    if (!fill.width || num_cells != fill.num_cells || natural_width <= 0) return 1.f;
+    return fill.width / natural_width;
+}
+
 ParsedFontFeature *parse_font_feature(const char *spec);
 
 // API that font backends need to implement
@@ -59,6 +85,7 @@ bool render_glyphs_in_cells(
     unsigned int baseline,
     bool *was_colored,
     FONTS_DATA_HANDLE,
+    GlyphFill fill,
     GlyphRenderInfo *);
 PyObject *create_fallback_face(PyObject *base_face, const ListOfChars *lc, bool bold, bool italic, bool emoji_presentation, FONTS_DATA_HANDLE fg);
 PyObject *specialize_font_descriptor(PyObject *base_descriptor, double, double, double);

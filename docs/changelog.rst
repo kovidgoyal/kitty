@@ -407,6 +407,10 @@ Detailed list of changes
   from the application in use when a window, OS window or panel is launched
   while kitty does not have the focus (:iss:`11127`)
 
+- Text sizing protocol: Fix text at a fractional scale not filling its cells
+  exactly, leaving gaps or clipping the last character, depending on the font
+  and its size (:iss:`11129`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

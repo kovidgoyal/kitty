@@ -9,7 +9,7 @@ import unittest
 from collections.abc import Iterable
 from functools import lru_cache, partial
 from itertools import repeat
-from math import ceil
+from math import ceil, floor
 
 from kitty.constants import is_macos, read_kitty_resource
 from kitty.fast_data_types import (
@@ -897,6 +897,41 @@ class Rendering(FontBaseTest):
         s.test_draw_overlay_line('\u3008a', 3, 0)
         for y in range(s.lines):
             test_render_line(s.line(y))
+
+    def test_subscaled_text_fills_its_cells(self):
+        # Text at a fractional scale is spread out to fill its cells exactly, though the scaled cell width is
+        # fractional and the advances of the glyphs at the scaled font size are whole pixels, so that chunks of
+        # text sized with the text sizing protocol abut. See https://github.com/kovidgoyal/kitty/issues/11129
+        # The second is a long run, in which the errors of the advances add up to more than half a cell.
+        for scale, n, d, w, text in ((2, 5, 6, 5, 'HHHHHH'), (2, 3, 8, 7, 'H' * 18)):
+            with self.subTest(scale=scale, n=n, d=d, w=w, text=text):
+                pitch = self.cell_width * scale * n / d
+                self.assertNotEqual(pitch, int(pitch), 'the scaled cell width must be fractional')
+                num_cells = scale * w
+                s = self.create_screen(cols=num_cells, lines=scale, scrollback=0)
+                parse_bytes(s, f'\x1b]66;s={scale}:n={n}:d={d}:w={w};{text}\x07'.encode())
+                inked = [False] * (num_cells * self.cell_width)
+                for y in range(scale):
+                    line = s.line(y)
+                    test_render_line(line)
+                    for x in range(num_cells):
+                        pixels = array.array('I', self.sprites[sprite_idx_to_pos(line.sprite_at(x), setup_for_testing.xnum, setup_for_testing.ynum)])
+                        for px in range(self.cell_width):
+                            if any(pixels[r * self.cell_width + px] & 0xFF > 0x80 for r in range(self.cell_height)):
+                                inked[x * self.cell_width + px] = True
+                # The ink of each H is contiguous, find the column ranges of the glyphs
+                glyphs: list[list[int]] = []
+                for x, ink in enumerate(inked):
+                    if ink:
+                        if x and inked[x - 1]:
+                            glyphs[-1][1] = x
+                        else:
+                            glyphs.append([x, x])
+                self.ae(len(glyphs), len(text))
+                offsets = [start - floor(i * pitch + 0.5) for i, (start, end) in enumerate(glyphs)]
+                self.assertLessEqual(max(offsets) - min(offsets), 1, f'glyphs not evenly spread: {glyphs}')
+                widths = [end - start for start, end in glyphs]
+                self.assertLessEqual(max(widths) - min(widths), 1, f'last glyph clipped: {glyphs}')
 
     def test_font_rendering(self):
         render_string('ab\u0347\u0305你好|\U0001f601|\U0001f64f|\U0001f63a|')

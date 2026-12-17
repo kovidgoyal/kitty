@@ -1335,11 +1335,24 @@ render_glyphs_in_cells(
     unsigned int baseline,
     bool *was_colored,
     FONTS_DATA_HANDLE fg,
+    GlyphFill fill,
     GlyphRenderInfo *ri) {
     Face *self = (Face *)f;
     bool is_emoji = *was_colored;
     *was_colored = is_emoji && self->has_color;
     float x = 0.f, y = 0.f, shift = 0.f;
+    // x_advance is wrong for colored bitmaps that have been downsampled, so they are not spread out to fill
+    // The advances are rounded as when placing the glyphs below
+    float natural_width = 0.f, natural_x = 0.f;
+    unsigned natural_cells = 0;
+    if (fill.width && !*was_colored) {
+        for (unsigned i = 0; i < num_glyphs; i++) {
+            const float advance = roundf((float)positions[i].x_advance / 64.0f);
+            natural_width += advance;
+            natural_cells += glyph_fill_cells(fill, advance);
+        }
+    }
+    const float fill_factor = *was_colored ? 1.f : glyph_fill_factor(fill, natural_width, natural_cells);
     ProcessedBitmap bm;
     unsigned int canvas_width = cell_width * num_cells;
     GlyphColorType colored;
@@ -1382,7 +1395,12 @@ render_glyphs_in_cells(
         // "echo '|---|--------|-------|-------------|-------------|HH'; read"
         // if this causes issues with non-infinite ligatures, we could choose this behavior
         // based on num_glyphs and/or num_cells
-        x += roundf((float)positions[i].x_advance / 64.0f);
+        if (fill_factor == 1.f) x += roundf((float)positions[i].x_advance / 64.0f);
+        else {
+            // Place each glyph at a whole pixel, so that the text fills exactly fill.width pixels
+            natural_x += roundf((float)positions[i].x_advance / 64.0f);
+            x = roundf(natural_x * fill_factor);
+        }
         free_processed_bitmap(&bm);
     }
 
