@@ -1,5 +1,6 @@
 initialize_command: make
 copy_resource: fonts
+copy_build_artifacts: build kitty/launcher shaders glad/out glfw/wayland-* *.so *_generated* *_stub.pyi :!bypy :!fonts :!dependencies :!docs
 copy_resource: bypy/b/linux/64/pkg/slang
 add_to_path: bypy/b/linux/64/pkg/slang/bin
 prepend_to_path: kitty/launcher
