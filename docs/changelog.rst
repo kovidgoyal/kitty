@@ -401,6 +401,10 @@ Detailed list of changes
   which now reports the exit code of the program, not of the shell run after it, with
   :option:`kitten @ launch --hold` (:iss:`11108`)
 
+- :option:`launch --keep-focus`: Fix kitty being raised and taking the focus
+  from the application in use when a window is launched while kitty does not
+  have the focus (:iss:`11127`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
