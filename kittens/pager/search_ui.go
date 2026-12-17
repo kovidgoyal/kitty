@@ -222,7 +222,7 @@ func (self *app) goto_position(text string) error {
 	self.remember_position()
 	switch {
 	case percent:
-		return self.view.ScrollToLine(self.view.NumLines() * min(n, 100) / 100)
+		return self.view.ScrollToPercent(n)
 	default:
 		return self.view.ScrollToLine(max(1, n) - 1)
 	}

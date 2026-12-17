@@ -3,7 +3,9 @@
 package pager
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"strconv"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/style"
 )
 
@@ -25,7 +28,8 @@ import (
 // the region, as the images placed relative to another move with the region
 // of the image at the root of their chain of parents, see
 // docs/smooth-scrolling-protocol.rst. The position of the handle is that of
-// the percentage shown in the status line, see View.Render().
+// the percentage shown in the status line, see View.Render(), by rows, once
+// they are counted, see rows.go, and by lines until then.
 
 // When the scrollbar is shown, as the scrollbar option of kitty.conf
 type scrollbar_visibility int
@@ -161,26 +165,31 @@ func (self *scrollbar_options) parse(key, val string) (err error) {
 }
 
 // The options of the scrollbar for the scrollbar option of pager.conf, with
-// the line handler of kitty.conf the options of kitty.conf are read with, nil
-// if the scrollbar is not shown
-func scrollbar_options_for(setting Scrollbar_Choice_Type, read_kitty_config func(func(key, val string) error) error) *scrollbar_options {
+// the function kitty.conf is read with, nil if the scrollbar is not shown.
+// Options that are not valid, or a kitty.conf that cannot be read, have the
+// defaults, as in kitty, and are returned as the error, a kitty.conf that
+// does not exist is not one.
+func scrollbar_options_for(setting Scrollbar_Choice_Type, read_kitty_config func(func(key, val string) error) error) (*scrollbar_options, error) {
 	if setting == Scrollbar_no {
-		return nil
+		return nil, nil
 	}
 	ans := default_scrollbar_options()
-	// a config that cannot be read, or values that are not valid, have the
-	// defaults, as in kitty, which reports them when it reads the config
-	_ = read_kitty_config(func(key, val string) error {
-		_ = ans.parse(key, val)
+	var errs []error
+	if err := read_kitty_config(func(key, val string) error {
+		if err := ans.parse(key, val); err != nil {
+			errs = append(errs, err)
+		}
 		return nil
-	})
+	}); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
 	if setting == Scrollbar_yes {
 		ans.visibility = scrollbar_always
 	}
 	if ans.visibility == scrollbar_never {
-		return nil
+		return nil, errors.Join(errs...)
 	}
-	return &ans
+	return &ans, errors.Join(errs...)
 }
 
 // Whether the scrollbar is shown, for a view that can be scrolled
@@ -213,39 +222,43 @@ func (self *scrollbar_options) hover_matters() bool {
 	return self.hover_width != self.width || self.track_hover_opacity != self.track_opacity
 }
 
-// Where the view is in the input, for the scrollbar, by lines, as for the
-// percentage of the status line
+// Where the view is in the input, for the scrollbar, as for the percentage of
+// the status line, by rows, if they are counted, or lines
 type scroll_position struct {
 	// The position of the handle, 0 at the start of the input and 1 at its end
 	fraction float64
-	// The part of the lines that is shown
+	// The part of the input that is shown
 	visible float64
-	// The number of lines of the input and of those shown
-	num_lines, lines_shown int
-	at_end                 bool
+	// The number of rows (lines) of the input, the first one shown and the
+	// number of those shown
+	total, first, shown int
+	rows, at_end        bool
 }
 
 // Where the frame is in the input, false if all of the input is shown, when
 // the view cannot be scrolled. The bottom of a handle of the height of the
-// lines shown is at the percentage of the status line, the lines to the last
-// shown, see View.Render().
+// rows (lines) shown is at the percentage of the status line, of the rows
+// (lines) down to the last one shown, see View.Render().
 func frame_position(f *Frame) (ans scroll_position, ok bool) {
 	if len(f.Info) == 0 {
 		return ans, false
 	}
-	first, last := f.Info[0].Line, f.Info[len(f.Info)-1].Line
-	if first == 0 && f.Info[0].Row == 0 && f.AtEnd {
+	if f.RowsCounted {
+		ans.rows, ans.first, ans.shown, ans.total = true, f.FirstRow, len(f.Rows), max(1, f.NumRows, f.FirstRow+len(f.Rows))
+	} else {
+		first, last := f.Info[0].Line, f.Info[len(f.Info)-1].Line
+		ans.first, ans.shown, ans.total = first, last+1-first, max(1, f.NumLines, last+1)
+	}
+	if ans.first == 0 && f.Info[0].Row == 0 && f.AtEnd {
 		return ans, false
 	}
-	ans.num_lines = max(1, f.NumLines, last+1)
-	ans.lines_shown = last + 1 - first
-	ans.visible = float64(ans.lines_shown) / float64(ans.num_lines)
+	ans.visible = float64(ans.shown) / float64(ans.total)
 	ans.at_end = f.AtEnd
-	switch hidden := ans.num_lines - ans.lines_shown; {
+	switch hidden := ans.total - ans.shown; {
 	case f.AtEnd:
 		ans.fraction = 1
 	case hidden > 0:
-		ans.fraction = min(1, float64(first)/float64(hidden))
+		ans.fraction = min(1, float64(ans.first)/float64(hidden))
 	}
 	return ans, true
 }
@@ -278,8 +291,9 @@ func (self *scrollbar_options) geometry(pos scroll_position, hovering bool, colu
 	if g.width <= 0 || g.track_height <= 0 {
 		return g, false
 	}
-	g.handle_height = int(math.Round(pos.visible * float64(g.track_height)))
-	g.handle_height = min(g.track_height, max(1, int(self.min_handle_height*float64(ch)), g.handle_height))
+	// as in kitty, the least height is a part of the window, of the track
+	least := self.min_handle_height * float64(ch) / float64(rows*ch)
+	g.handle_height = min(g.track_height, max(1, int(max(least, pos.visible)*float64(g.track_height))))
 	g.handle_top = g.track_top + int(math.Round(pos.fraction*float64(g.track_height-g.handle_height)))
 	g.radius = int(self.radius * float64(cw))
 	g.hitbox = int(self.hitbox_expansion * float64(cw))
@@ -308,17 +322,23 @@ func (self *scrollbar_geometry) hit(x, y int) scrollbar_hit {
 	return scrollbar_hit_track
 }
 
-// The ids of the images of the scrollbar, at the end of the range of ids, so
-// that they are not those of the images of the input
+// The images of the scrollbar, by their index in scrollbar_state.ids
 const (
-	scrollbar_anchor_id uint32 = math.MaxUint32 - iota
-	scrollbar_track_top_id
-	scrollbar_track_middle_id
-	scrollbar_track_bottom_id
-	scrollbar_handle_id
+	sb_anchor = iota
+	sb_track_top
+	sb_track_middle
+	sb_track_bottom
+	sb_handle
+	sb_num_images
 )
 
-var scrollbar_image_ids = [...]uint32{scrollbar_anchor_id, scrollbar_track_top_id, scrollbar_track_middle_id, scrollbar_track_bottom_id, scrollbar_handle_id}
+// The ids of the images of the scrollbar are the largest ones up to this that
+// the images of the input do not have, see scrollbar_state.ensure_ids(). The
+// pager gives the terminal the images of the input with the ids they have,
+// which are usually small, or count down from the largest id, for images
+// without one, see vt.Images, or follow the ids of the images of kitty, for
+// the scrollback.
+const scrollbar_max_id = math.MaxInt32
 
 // The z-index of the images of the scrollbar, above the text and the images of the input
 const scrollbar_z_index = math.MaxInt32 - 1
@@ -408,7 +428,12 @@ func (self *terminal_colors) on_reply(payload []byte) bool {
 	}
 	c, err := style.ParseColor(val)
 	if err != nil {
-		// not a reply, or a color the terminal does not have
+		// a color the terminal does not have, the default is used
+		if n == osc_foreground {
+			self.has_foreground = false
+		} else {
+			self.has_selection_background = false
+		}
 		return true
 	}
 	if n == osc_foreground {
@@ -441,6 +466,10 @@ type scrollbar_state struct {
 	// Whether the pointer shape of the scrollbar is shown, and which
 	pointer_pushed bool
 	pointer        loop.PointerShape
+	// The ids of the images, zero until they are chosen, and whether any of
+	// some ids are those of images of the input, see ensure_ids()
+	ids    [sb_num_images]uint32
+	in_use func(ids ...uint32) bool
 	// The images on the terminal, by id, the cell of the anchor, if placed,
 	// and the placements, with the commands that placed them
 	images map[uint32]scrollbar_image
@@ -453,23 +482,57 @@ func (self *scrollbar_state) reset() {
 	self.images, self.placed, self.anchor = nil, nil, nil
 }
 
+// Choose the ids of the images, if they are not chosen, or the input has
+// images with any of them, which replace those of the scrollbar, whose other
+// images are then deleted, as they are drawn again with other ids
+func (self *scrollbar_state) ensure_ids(term terminal) {
+	used := func(id uint32) bool { return self.in_use != nil && self.in_use(id) }
+	if self.ids[0] != 0 {
+		if self.in_use == nil || !self.in_use(self.ids[:]...) {
+			return
+		}
+		var b strings.Builder
+		for _, id := range self.ids {
+			if !used(id) {
+				fmt.Fprintf(&b, "\x1b_Ga=d,d=I,q=2,i=%d\x1b\\", id)
+			}
+		}
+		term.write(b.String())
+		self.reset()
+	}
+	id := uint32(scrollbar_max_id)
+	for i := range self.ids {
+		for ; used(id); id-- {
+		}
+		self.ids[i], id = id, id-1
+	}
+}
+
 // Where the images are on the terminal is not known, after the screen was
 // cleared or resized, so they are all placed again
 func (self *scrollbar_state) forget_positions() {
 	self.placed, self.anchor = nil, nil
 }
 
-// Delete the images of the scrollbar from the terminal
-func (self *scrollbar_state) hide(term terminal) {
+// Delete the placements of the images of the scrollbar from the terminal,
+// which keeps the images, to show them again, unless free is set, as the
+// pager showing the help draws its scrollbar with the same ids
+func (self *scrollbar_state) hide(term terminal, free bool) {
 	if self.images == nil && self.anchor == nil && self.placed == nil {
 		return
 	}
 	var b strings.Builder
-	for _, id := range scrollbar_image_ids {
-		fmt.Fprintf(&b, "\x1b_Ga=d,d=I,q=2,i=%d\x1b\\", id)
+	// the anchor last, so that the images placed relative to it are not
+	// deleted with it, which would delete their images too
+	for i := len(self.ids) - 1; i >= 0; i-- {
+		fmt.Fprintf(&b, "\x1b_Ga=d,d=%s,q=2,i=%d\x1b\\", utils.IfElse(free, "I", "i"), self.ids[i])
 	}
 	term.write(b.String())
-	self.reset()
+	if free {
+		self.reset()
+	} else {
+		self.forget_positions()
+	}
 }
 
 // Transmit the image with the id if the terminal does not have it, which
@@ -486,7 +549,7 @@ func (self *scrollbar_state) transmit(term terminal, id uint32, im scrollbar_ima
 		self.images = map[uint32]scrollbar_image{}
 	}
 	self.images[id] = im
-	if id == scrollbar_anchor_id {
+	if id == self.ids[sb_anchor] {
 		// which deletes the placements relative to it
 		self.anchor, self.placed = nil, nil
 		return
@@ -501,11 +564,13 @@ func (self *scrollbar_state) transmit(term terminal, id uint32, im scrollbar_ima
 // Draw the scrollbar of the geometry, in a window of the columns and rows,
 // above the status line, the anchor of the images is placed in
 func (self *scrollbar_state) draw(term terminal, g scrollbar_geometry, columns, rows, cw, ch int, handle_color, track_color style.RGBA) {
+	self.ensure_ids(term)
+	ids := &self.ids
 	// the anchor, an image of a transparent pixel, in the last cell of the status line
 	anchor := [2]int{columns - 1, rows}
-	self.transmit(term, scrollbar_anchor_id, scrollbar_image{width: 1, height: 1})
+	self.transmit(term, ids[sb_anchor], scrollbar_image{width: 1, height: 1})
 	if self.anchor == nil || *self.anchor != anchor {
-		term.draw(anchor[0], anchor[1], fmt.Sprintf("\x1b_Ga=p,q=2,C=1,i=%d,p=1,z=%d\x1b\\", scrollbar_anchor_id, -1))
+		term.draw(anchor[0], anchor[1], fmt.Sprintf("\x1b_Ga=p,q=2,C=1,i=%d,p=1,z=%d\x1b\\", ids[sb_anchor], -1))
 		self.anchor = &anchor
 		// the placements relative to it are kept, and are where they were relative to it
 	}
@@ -520,24 +585,24 @@ func (self *scrollbar_state) draw(term terminal, g scrollbar_geometry, columns, 
 		track := scrollbar_image{width: g.width, color: track_color, opacity: g.track_opacity}
 		if first == last {
 			track.height = bottom - top
-			place(scrollbar_track_top_id, track, scrollbar_placement{scrollbar_track_top_id, 1, g.left, top})
+			place(ids[sb_track_top], track, scrollbar_placement{ids[sb_track_top], 1, g.left, top})
 		} else {
 			track.height = (first+1)*ch - top
-			place(scrollbar_track_top_id, track, scrollbar_placement{scrollbar_track_top_id, 1, g.left, top})
+			place(ids[sb_track_top], track, scrollbar_placement{ids[sb_track_top], 1, g.left, top})
 			track.height = bottom - last*ch
-			place(scrollbar_track_bottom_id, track, scrollbar_placement{scrollbar_track_bottom_id, 1, g.left, last * ch})
+			place(ids[sb_track_bottom], track, scrollbar_placement{ids[sb_track_bottom], 1, g.left, last * ch})
 			if last-first > 1 {
 				track.height = ch
 				var middle []scrollbar_placement
 				for y := first + 1; y < last; y++ {
-					middle = append(middle, scrollbar_placement{scrollbar_track_middle_id, uint32(y - first), g.left, y * ch})
+					middle = append(middle, scrollbar_placement{ids[sb_track_middle], uint32(y - first), g.left, y * ch})
 				}
-				place(scrollbar_track_middle_id, track, middle...)
+				place(ids[sb_track_middle], track, middle...)
 			}
 		}
 	}
-	place(scrollbar_handle_id, scrollbar_image{width: g.width, height: g.handle_height, radius: g.radius, color: handle_color, opacity: self.opts.handle_opacity},
-		scrollbar_placement{scrollbar_handle_id, 1, g.left, g.handle_top})
+	place(ids[sb_handle], scrollbar_image{width: g.width, height: g.handle_height, radius: g.radius, color: handle_color, opacity: self.opts.handle_opacity},
+		scrollbar_placement{ids[sb_handle], 1, g.left, g.handle_top})
 
 	var b strings.Builder
 	seen := make(map[[2]uint32]bool, len(wanted))
@@ -549,11 +614,11 @@ func (self *scrollbar_state) draw(term terminal, g scrollbar_geometry, columns, 
 		seen[key] = true
 		col, row := p.x/cw, p.y/ch
 		z := scrollbar_z_index
-		if p.id == scrollbar_handle_id {
+		if p.id == ids[sb_handle] {
 			z++
 		}
 		cmd := fmt.Sprintf("\x1b_Ga=p,q=2,C=1,i=%d,p=%d,P=%d,Q=1,H=%d,V=%d,X=%d,Y=%d,z=%d\x1b\\",
-			p.id, p.placement, scrollbar_anchor_id, col-anchor[0], row-anchor[1], p.x-col*cw, p.y-row*ch, z)
+			p.id, p.placement, ids[sb_anchor], col-anchor[0], row-anchor[1], p.x-col*cw, p.y-row*ch, z)
 		if self.placed[key] != cmd {
 			b.WriteString(cmd)
 			self.placed[key] = cmd
@@ -595,7 +660,7 @@ func (self *app) paint_scrollbar(f *Frame) {
 	hovering := sb.hovering || sb.dragging
 	g, _, ok := self.scrollbar_geometry(f, hovering, hovering)
 	if !ok {
-		sb.hide(self.term)
+		sb.hide(self.term, false)
 		return
 	}
 	light := self.light.Load()
@@ -612,8 +677,16 @@ func (self *app) scroll_to_fraction(fraction float64, pos scroll_position) error
 	if fraction >= 1 {
 		return self.view.ScrollToEnd()
 	}
-	hidden := max(0, pos.num_lines-pos.lines_shown)
-	return self.view.ScrollToLine(int(math.Round(max(0, fraction) * float64(hidden))))
+	first := int(math.Round(max(0, fraction) * float64(max(0, pos.total-pos.shown))))
+	if pos.rows {
+		if ok, err := self.view.ScrollToCountedRow(first); ok || err != nil {
+			return err
+		}
+		// the rows are not counted, as the input grew a lot or was replaced
+		// since the frame was drawn, so the lines are scrolled to instead
+		first = int(math.Round(max(0, fraction) * float64(max(0, self.view.NumLines()-1))))
+	}
+	return self.view.ScrollToLine(first)
 }
 
 // Show the pointer shape, as kitty does over its scrollbar, or the default

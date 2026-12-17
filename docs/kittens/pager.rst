@@ -102,7 +102,7 @@ Keys                                        Action
 :kbd:`;` :kbd:`,`                           Repeat the last of those moves, or in the other direction
 :kbd:`*` :kbd:`#`                           Search for the word of the cursor, forward or backward
 :kbd:`{` :kbd:`}`                           Move to the empty line before or after the paragraph
-:kbd:`%`                                    Move to the bracket that matches the next one in the line, or to the percentage of the lines typed before
+:kbd:`%`                                    Move to the bracket that matches the next one in the line, or to the percentage of the text typed before
 :kbd:`gg` :kbd:`G`                          Move to the first or last line, or the line of the number typed before
 :kbd:`H` :kbd:`M` :kbd:`L`                  Move to the top, middle or bottom of the window
 :kbd:`ctrl+e` :kbd:`ctrl+y`                 Scroll by a line, the cursor staying on its text

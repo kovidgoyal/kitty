@@ -216,6 +216,11 @@ func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool)
 	colors := colors_for(conf, false)
 	ans.colors = &colors
 	ans.scrollbar.colors = &terminal_colors{}
+	// the images of the scrollbar do not have the ids of those of the input shown
+	ans.scrollbar.in_use = func(ids ...uint32) bool { return ans.src.ImageIdsUsed(ids...) }
+	// the rows of the input are counted by a goroutine, which wakes up the
+	// loop when it is done, so that they are drawn, see rows.go
+	ans.view.rows_counted = func() { lp.WakeupMainThread() }
 	ans.view.SetSelection(ans.selection_bounds, ans.colors.selection_style)
 	ans.hint = status_hint(conf, "help", "help")
 	return ans
@@ -402,14 +407,23 @@ func (self *app) start_in(mode, pattern string) error {
 	return self.draw()
 }
 
+// The terminal deleted the images of the screen of the pager, as it does when
+// it is shown again after the pager was suspended, and where the mouse is is
+// not known, so the scrollbars of the pager and of the help are drawn again
+func (self *app) scrollbars_lost() {
+	for _, a := range []*app{self, self.help} {
+		if a != nil {
+			a.scrollbar.reset()
+			a.scrollbar_pointer(0, false)
+			a.scrollbar.hovering, a.scrollbar.dragging = false, false
+		}
+	}
+}
+
 // Called when the pager resumes after it was suspended, the terminal then
 // shows the screen it showed before the pager
 func (self *app) on_resume() error {
-	// the terminal deletes the images of the screen of the pager when it is shown again
-	self.scrollbar.reset()
-	// where the mouse is is not known
-	self.scrollbar_pointer(0, false)
-	self.scrollbar.hovering, self.scrollbar.dragging = false, false
+	self.scrollbars_lost()
 	return self.on_resize(loop.ScreenSize{}, loop.ScreenSize{})
 }
 
@@ -548,7 +562,7 @@ func (self *app) dispatch_action(name, args string) (err error) {
 			}
 		case "percent":
 			self.remember_position()
-			err = v.ScrollToLine(v.NumLines() * min(count, 100) / 100)
+			err = v.ScrollToPercent(count)
 		case "next-page":
 			err = scroll_by_count(v, count, v.ScrollPages, 1)
 		case "prev-page":

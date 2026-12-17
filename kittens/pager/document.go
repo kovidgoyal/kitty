@@ -13,6 +13,7 @@ var _ = fmt.Print
 // A document of the pager, with the colors of the selection, see new_document()
 func (self *app) new_document(src *Source, name string) *document {
 	d := new_document(src, name, self.follow_opt)
+	d.view.rows_counted = self.view.rows_counted
 	d.view.SetSelection(self.selection_bounds, self.colors.selection_style)
 	return d
 }
@@ -31,6 +32,8 @@ func (self *app) show_document(d *document) error {
 	self.images.reset(self.term)
 	self.virtual_sent = 0
 	self.document = d
+	// the rows of the input not shown are counted when it is shown again
+	old.view.PauseCountingRows()
 	if d.name != old.name {
 		self.term.write(loop.EscapeCodeToSetWindowTitle(d.name))
 	}

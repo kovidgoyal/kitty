@@ -319,7 +319,12 @@ func (self *sim_terminal) write(text string) {
 		if !ok || g["a"] != "d" || g["d"] != "i" {
 			self.t.Fatalf("unexpected escape code written: %#v", code)
 		}
-		delete(self.images, [2]string{g["i"], g["p"]})
+		if g["p"] == "" {
+			// all the placements of the image, which is kept
+			self.delete_placements(g["i"])
+		} else {
+			delete(self.images, [2]string{g["i"], g["p"]})
+		}
 	}
 }
 

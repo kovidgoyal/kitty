@@ -3,7 +3,9 @@
 package pager
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -26,7 +28,7 @@ func TestScrollbarOptions(t *testing.T) {
 			return nil
 		}
 	}
-	o := scrollbar_options_for(Scrollbar_kitty, kitty_conf(
+	o, err := scrollbar_options_for(Scrollbar_kitty, kitty_conf(
 		"scrollbar hovered", "scrollbar_width 2", "scrollbar_gap x", "scrollbar_radius -1",
 		"scrollbar_handle_color selection_background", "scrollbar_track_color #ff0000",
 		"scrollbar_interactive no", "scrollbar_handle_color nonsense", "font_size 20"))
@@ -36,6 +38,10 @@ func TestScrollbarOptions(t *testing.T) {
 	expected.track_color = scrollbar_color{kind: scrollbar_color_rgb, rgb: style.RGBA{Red: 0xff}}
 	if o == nil || *o != expected {
 		t.Fatalf("options read from kitty.conf: %+v", o)
+	}
+	// the values that are not valid are reported
+	if err == nil || strings.Count(err.Error(), "\n") != 1 || !strings.Contains(err.Error(), "scrollbar_gap") || !strings.Contains(err.Error(), "nonsense") {
+		t.Fatalf("errors of kitty.conf: %v", err)
 	}
 	for _, tc := range []struct {
 		setting    Scrollbar_Choice_Type
@@ -49,15 +55,19 @@ func TestScrollbarOptions(t *testing.T) {
 		{Scrollbar_yes, "hovered", scrollbar_always, true},
 		{Scrollbar_no, "always", 0, false},
 	} {
-		o := scrollbar_options_for(tc.setting, kitty_conf("scrollbar "+tc.kitty))
-		if (o != nil) != tc.shown || o != nil && o.visibility != tc.visibility {
+		o, err := scrollbar_options_for(tc.setting, kitty_conf("scrollbar "+tc.kitty))
+		if err != nil || (o != nil) != tc.shown || o != nil && o.visibility != tc.visibility {
 			t.Fatalf("scrollbar %v with %s in kitty.conf: %+v", tc.setting, tc.kitty, o)
 		}
 	}
-	// a kitty.conf that cannot be read has the defaults
-	o = scrollbar_options_for(Scrollbar_kitty, func(func(key, val string) error) error { return fmt.Errorf("no such file") })
-	if o == nil || *o != default_scrollbar_options() {
-		t.Fatalf("options without kitty.conf: %+v", o)
+	// a kitty.conf that does not exist, or cannot be read, has the defaults
+	o, err = scrollbar_options_for(Scrollbar_kitty, func(func(key, val string) error) error { return fs.ErrNotExist })
+	if o == nil || *o != default_scrollbar_options() || err != nil {
+		t.Fatalf("options without kitty.conf: %+v %v", o, err)
+	}
+	o, err = scrollbar_options_for(Scrollbar_kitty, func(func(key, val string) error) error { return fs.ErrPermission })
+	if o == nil || *o != default_scrollbar_options() || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("options with kitty.conf that cannot be read: %+v %v", o, err)
 	}
 	if o.hover_matters() == false {
 		t.Fatal("the hover width of the defaults does not matter")
@@ -103,7 +113,8 @@ func TestScrollbarGeometry(t *testing.T) {
 		if g.left != 80-5-1 || g.width != 5 || g.track_top != 1 || g.track_height != 198 {
 			t.Fatalf("scrollbar of %v: %+v", tc, g)
 		}
-		if g.handle_height != 20 && tc.num_lines == 100 {
+		// a tenth of the track, as kitty truncates
+		if g.handle_height != 19 && tc.num_lines == 100 {
 			t.Fatalf("the handle of %v is %d pixels high", tc, g.handle_height)
 		}
 		if g.hit(g.left+1, g.handle_top+1) != scrollbar_hit_handle || g.hit(g.left-g.hitbox-1, g.handle_top) != scrollbar_hit_none {
@@ -115,7 +126,7 @@ func TestScrollbarGeometry(t *testing.T) {
 	o.min_handle_height = 1.5
 	pos, _ := frame_position(frame(500, 509, 1000, false))
 	g, _ := o.geometry(pos, true, 8, 10, 10, 20)
-	if g.handle_height != 30 || g.width != 10 || g.left != 69 || g.handle_top != 1+85 {
+	if g.handle_height != 29 || g.width != 10 || g.left != 69 || g.handle_top != 1+85 {
 		t.Fatalf("scrollbar with a minimum height: %+v", g)
 	}
 	if g.hit(g.left+1, 2) != scrollbar_hit_track || g.hit(79, 199) != scrollbar_hit_track || g.hit(79, 200) != scrollbar_hit_none {
@@ -164,8 +175,14 @@ func scrollbar_app(t *testing.T, num_lines int, opts scrollbar_options) (*app, *
 	for i := range num_lines {
 		fmt.Fprintf(&b, "line %d\n", i)
 	}
+	return scrollbar_app_of(t, b.String(), opts)
+}
+
+// A pager showing the data, with the scrollbar of the options
+func scrollbar_app_of(t *testing.T, data string, opts scrollbar_options) (*app, *sim_terminal) {
+	t.Helper()
 	s := NewSource()
-	s.Feed([]byte(b.String()))
+	s.Feed([]byte(data))
 	a := new_test_app(t, s, false)
 	a.input_done.Store(true)
 	a.scrollbar.opts = &opts
@@ -200,13 +217,13 @@ func check_scrollbar(t *testing.T, a *app, term *sim_terminal, what string) int 
 	sb := &a.scrollbar
 	hovering := sb.hovering || sb.dragging
 	g, _, shown := a.scrollbar_geometry(&a.frame, hovering, hovering)
-	x, y, placed := scrollbar_image_at(term, scrollbar_handle_id, 1)
+	x, y, placed := scrollbar_image_at(term, sb.ids[sb_handle], 1)
 	if placed != shown {
 		t.Fatalf("%s: the handle is placed: %v, shown: %v", what, placed, shown)
 	}
 	if !shown {
 		for k := range term.images {
-			if k[0] == fmt.Sprint(scrollbar_anchor_id) {
+			if k[0] == fmt.Sprint(sb.ids[sb_anchor]) {
 				t.Fatalf("%s: the anchor is placed without the scrollbar", what)
 			}
 		}
@@ -215,16 +232,16 @@ func check_scrollbar(t *testing.T, a *app, term *sim_terminal, what string) int 
 	if x != g.left || y != g.handle_top {
 		t.Fatalf("%s: the handle is at %d,%d not %d,%d", what, x, y, g.left, g.handle_top)
 	}
-	if ax, ay, _ := term.image_cell([2]string{fmt.Sprint(scrollbar_anchor_id), "1"}); ax != sb_columns-1 || ay != sb_rows {
+	if ax, ay, _ := term.image_cell([2]string{fmt.Sprint(sb.ids[sb_anchor]), "1"}); ax != sb_columns-1 || ay != sb_rows {
 		t.Fatalf("%s: the anchor is at %d,%d", what, ax, ay)
 	}
-	if im := sb.images[scrollbar_handle_id]; im.width != g.width || im.height != g.handle_height {
+	if im := sb.images[sb.ids[sb_handle]]; im.width != g.width || im.height != g.handle_height {
 		t.Fatalf("%s: the image of the handle is %dx%d", what, im.width, im.height)
 	}
 	if g.track_opacity > 0 {
 		// the track is its top, middle and bottom, which cover it
 		var covered []int
-		for _, id := range []uint32{scrollbar_track_top_id, scrollbar_track_middle_id, scrollbar_track_bottom_id} {
+		for _, id := range []uint32{sb.ids[sb_track_top], sb.ids[sb_track_middle], sb.ids[sb_track_bottom]} {
 			for p := uint32(1); ; p++ {
 				x, y, ok := scrollbar_image_at(term, id, p)
 				if !ok {
@@ -265,7 +282,7 @@ func TestAppScrollbar(t *testing.T) {
 	if err := a.draw(); err != nil {
 		t.Fatal(err)
 	}
-	// the track is 96 pixels high, with the gaps, the handle 5, at 50/95 of the rest
+	// the track is 96 pixels high, with the gaps, the handle 4, at 50/95 of the rest
 	if top := check_scrollbar(t, a, term, "scrolled"); top != 2+48 || term.transmissions != transmissions {
 		t.Fatalf("the handle after scrolling is at %d, with %d transmissions", top, term.transmissions-transmissions)
 	}
@@ -284,7 +301,7 @@ func TestAppScrollbar(t *testing.T) {
 	if err := a.on_escape_code(loop.OSC, []byte("10;rgb:ff/00/00")); err != nil {
 		t.Fatal(err)
 	}
-	if c := a.scrollbar.images[scrollbar_handle_id].color; c != (style.RGBA{Red: 0xff}) {
+	if c := a.scrollbar.images[a.scrollbar.ids[sb_handle]].color; c != (style.RGBA{Red: 0xff}) {
 		t.Fatalf("the color of the handle is %v", c)
 	}
 	check_scrollbar(t, a, term, "color changed")
@@ -313,7 +330,7 @@ func TestAppScrollbar(t *testing.T) {
 	if err := a.draw(); err != nil {
 		t.Fatal(err)
 	}
-	if top := check_scrollbar(t, a, term, "end"); top != 100-2-5 {
+	if top := check_scrollbar(t, a, term, "end"); top != 100-2-4 {
 		t.Fatalf("the handle at the end is at %d", top)
 	}
 	// it is hidden when it is shown only when not at the end
@@ -348,22 +365,22 @@ func TestAppScrollbarMouse(t *testing.T) {
 	check_scrollbar(t, a, term, "not hovered")
 	// hovering shows it, at the hover width
 	send(ev(loop.MOUSE_MOVE, 0, 98, 50))
-	if !a.scrollbar.hovering || check_scrollbar(t, a, term, "hovered") != 1 || a.scrollbar.images[scrollbar_handle_id].width != sb_cw {
+	if !a.scrollbar.hovering || check_scrollbar(t, a, term, "hovered") != 1 || a.scrollbar.images[a.scrollbar.ids[sb_handle]].width != sb_cw {
 		t.Fatal("hovering does not show the scrollbar")
 	}
 	if !cmp.Equal(term.pointers, []loop.PointerShape{loop.DEFAULT_POINTER}) {
 		t.Fatalf("pointers: %v", term.pointers)
 	}
-	// dragging the handle, of 20 pixels, in the track of 98, scrolls by 95
-	// lines for each 78 pixels
+	// dragging the handle, of 19 pixels, in the track of 98, scrolls by 95
+	// lines for each 79 pixels
 	send(ev(loop.MOUSE_PRESS, loop.LEFT_MOUSE_BUTTON, 98, 5))
 	send(ev(loop.MOUSE_MOVE, loop.LEFT_MOUSE_BUTTON, 98, 45))
-	if first_line() != 49 || !a.selection.IsEmpty() {
+	if first_line() != 48 || !a.selection.IsEmpty() {
 		t.Fatalf("dragging the handle down by half scrolled to %d", first_line())
 	}
 	// beyond the window, to the end
 	send(ev(loop.MOUSE_MOVE, loop.LEFT_MOUSE_BUTTON, 20, 500))
-	if !a.frame.AtEnd || check_scrollbar(t, a, term, "dragged to the end") != 1+78 {
+	if !a.frame.AtEnd || check_scrollbar(t, a, term, "dragged to the end") != 1+79 {
 		t.Fatalf("dragging to the end scrolled to %d", first_line())
 	}
 	if !cmp.Equal(term.pointers, []loop.PointerShape{loop.NS_RESIZE_POINTER}) {
@@ -402,4 +419,76 @@ func TestAppScrollbarMouse(t *testing.T) {
 	if a.selection.IsEmpty() || a.scrollbar.hovering {
 		t.Fatal("the scrollbar that is not interactive took the mouse")
 	}
+}
+
+// An image of a pixel with the id, transmitted and placed
+func image_with_id(id uint32) string {
+	return fmt.Sprintf("\x1b_Ga=T,q=2,i=%d,f=24,s=1,v=1;AAAA\x1b\\", id)
+}
+
+func TestAppScrollbarImageIds(t *testing.T) {
+	opts := default_scrollbar_options()
+	opts.visibility, opts.track_opacity = scrollbar_always, 0.5
+	// the input has an image with the first id the scrollbar would have, and
+	// one without an id, which vt.Images gives the largest id
+	data := image_with_id(scrollbar_max_id) + "\x1b_Ga=T,q=2,f=24,s=1,v=1;AAAA\x1b\\" + strings.Repeat("line\n", 50)
+	a, term := scrollbar_app_of(t, data, opts)
+	sb := &a.scrollbar
+	if a.src.ImageIdsUsed(sb.ids[:]...) || !a.src.ImageIdsUsed(scrollbar_max_id) {
+		t.Fatalf("the scrollbar has the ids of images of the input: %v", sb.ids)
+	}
+	check_scrollbar(t, a, term, "ids chosen")
+	// input with an image with the id of the handle, which is drawn with other ids
+	handle := sb.ids[sb_handle]
+	a.src.Feed([]byte(image_with_id(handle) + "end\n"))
+	a.input_changed.Store(true)
+	if err := a.dispatch_action("scroll_to", "end"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.draw(); err != nil {
+		t.Fatal(err)
+	}
+	if a.src.ImageIdsUsed(sb.ids[:]...) {
+		t.Fatalf("the scrollbar has the ids of images of the input: %v", sb.ids)
+	}
+	if _, ok := term.images[[2]string{fmt.Sprint(handle), fmt.Sprint(first_placement_id + a.images.next_id)}]; !ok {
+		t.Fatalf("the image of the input is not shown: %v", term.images_placed())
+	}
+	check_scrollbar(t, a, term, "ids changed")
+}
+
+func TestAppScrollbarKeepsImages(t *testing.T) {
+	opts := default_scrollbar_options()
+	opts.visibility = scrollbar_hovered
+	a, term := scrollbar_app(t, 100, opts)
+	hover := func(x int) {
+		t.Helper()
+		if err := a.on_mouse_event(&loop.MouseEvent{Event_type: loop.MOUSE_MOVE, Pixel: struct{ X, Y int }{x, 50}}); err != nil {
+			t.Fatal(err)
+		}
+		check_scrollbar(t, a, term, fmt.Sprintf("hovering at %d", x))
+	}
+	hover(98)
+	transmissions := term.transmissions
+	hover(10)
+	hover(98)
+	if term.transmissions != transmissions {
+		t.Fatalf("showing the scrollbar again transmitted %d images", term.transmissions-transmissions)
+	}
+	// the help, and after the terminal deleted the images, as it does when
+	// the pager resumes after it was suspended
+	if err := a.show_help(); err != nil {
+		t.Fatal(err)
+	}
+	a.help.scrollbar.opts.visibility = scrollbar_always
+	if err := a.help.draw(); err != nil {
+		t.Fatal(err)
+	}
+	check_scrollbar(t, a.help, term, "help")
+	term.transmitted, term.images = nil, nil
+	a.scrollbars_lost()
+	if err := a.help.draw(); err != nil {
+		t.Fatal(err)
+	}
+	check_scrollbar(t, a.help, term, "help after resuming")
 }

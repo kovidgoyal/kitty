@@ -67,6 +67,13 @@ type View struct {
 	selection_style  func(*vt.CellStyle)
 	// The size of a cell in pixels, zero if not known, in which case no images are shown
 	cell_width, cell_height int
+	// Counts the rows of the input, see rows.go, and is called by the
+	// goroutine counting them when it is done, nil for counting them
+	// when they are needed instead, as in tests
+	rows         *row_counter
+	rows_counted func()
+	// Whether the rows are not counted, for a view that is rendered once
+	no_row_count bool
 }
 
 // Set the size of a cell in pixels, for laying out images
@@ -563,8 +570,12 @@ type Frame struct {
 	Status string
 	// Whether the last row of the input is shown
 	AtEnd bool
-	// The number of lines of the input, as for the percentage of the status
+	// The number of lines of the input
 	NumLines int
+	// The first row shown, counting from the first row of the input, and the
+	// number of rows of the input, if they are counted, see rows.go
+	FirstRow, NumRows int
+	RowsCounted       bool
 	// What is in the rows, one for each row that has text
 	Info []RowInfo
 	// The images shown, see images.go
@@ -621,11 +632,17 @@ func (self *View) Render() (ans Frame, err error) {
 	ans.Images = self.images_shown(w, top)
 	_, size, num_lines := self.src.State()
 	ans.NumLines = num_lines
+	if ans.FirstRow, ans.NumRows, ans.RowsCounted, err = self.row_position(w, len(ans.Rows)); err != nil {
+		return ans, err
+	}
 	switch {
 	case size == 0:
 		ans.Status = "(empty)"
 	case ans.AtEnd:
 		ans.Status = "(END)"
+	case ans.RowsCounted:
+		// the percentage of the rows down to the last one shown
+		ans.Status = fmt.Sprintf("%d%%", 100*(ans.FirstRow+max(1, len(ans.Rows)))/max(1, ans.NumRows))
 	default:
 		last, _ := w.line_of_row(max(top, bottom-1))
 		ans.Status = fmt.Sprintf("%d%%", 100*(last+1)/max(1, num_lines, last+1))
