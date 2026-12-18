@@ -84,12 +84,6 @@ func (self *Screen) SetDynamicColor(code uint, data []byte) {
 	}
 }
 
-// A non-negative integer in an escape code, ASCII decimal digits that can have
-// spaces around them, false if it is not one or is larger than 999
-func parse_decimal(s string) (int, bool) {
-	return parse_small_int(strings.Trim(s, " "))
-}
-
 // A non-negative integer of ASCII decimal digits, false if it is not one or is
 // larger than 999, which no index in escape codes is, as in kitty
 func parse_small_int(s string) (int, bool) {
@@ -106,6 +100,19 @@ func parse_small_int(s string) (int, bool) {
 	return n, err == nil
 }
 
+// A color palette index, ASCII decimal digits, false if it is not one or is
+// larger than 255
+func parse_palette_index(s string) (uint8, bool) {
+	if !is_ascii_digits(s) {
+		return 0, false
+	}
+	if s = strings.TrimLeft(s, "0"); s == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseUint(s, 10, 8)
+	return uint8(n), err == nil
+}
+
 // OSC 4, setting and querying palette colors, and OSC 104, resetting them
 func (self *Screen) SetColorTableColor(code uint, data []byte) {
 	cp := &self.ColorProfile
@@ -118,15 +125,15 @@ func (self *Screen) SetColorTableColor(code uint, data []byte) {
 		}
 		changed := false
 		for i := 0; i < len(parts); i += 2 {
-			c, ok := parse_decimal(parts[i])
-			if !ok || c < 0 || c > 255 {
+			c, ok := parse_palette_index(strings.Trim(parts[i], " "))
+			if !ok {
 				continue
 			}
 			if spec := parts[i+1]; spec == "?" {
-				self.write_osc(color_report_payload("4;"+strconv.Itoa(c), cp.PaletteColor(uint8(c))))
+				self.write_osc(color_report_payload("4;"+strconv.Itoa(int(c)), cp.PaletteColor(c)))
 			} else if rgb, ok := parse_color_spec(spec); ok {
 				changed = true
-				cp.SetColor(uint8(c), rgb)
+				cp.SetColor(c, rgb)
 			}
 		}
 		if changed {
@@ -137,8 +144,8 @@ func (self *Screen) SetColorTableColor(code uint, data []byte) {
 			cp.ResetColorTable()
 		} else {
 			for x := range strings.SplitSeq(value, ";") {
-				if y, ok := parse_decimal(x); ok && 0 <= y && y <= 255 {
-					cp.ResetColor(uint8(y))
+				if y, ok := parse_palette_index(strings.Trim(x, " ")); ok {
+					cp.ResetColor(y)
 				}
 			}
 		}
@@ -232,11 +239,8 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 			continue
 		}
 		id, is_dynamic := osc21_dynamic_colors[key]
-		colnum := -1
-		if n, ok := parse_small_int(key); ok {
-			colnum = n
-		}
-		if !is_dynamic && !(0 <= colnum && colnum <= 255) {
+		colnum, is_palette := parse_palette_index(key)
+		if !is_dynamic && !is_palette {
 			mark_unknown(key)
 			continue
 		}
@@ -245,7 +249,7 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 			if is_dynamic {
 				responses = append(responses, key+"="+serialize_color(cp.resolve(id)))
 			} else {
-				responses = append(responses, key+"="+serialize_color(cp.PaletteColor(uint8(colnum)), true))
+				responses = append(responses, key+"="+serialize_color(cp.PaletteColor(colnum), true))
 			}
 		case has_val && is_dynamic:
 			if val != "" {
@@ -262,21 +266,21 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 			if val != "" {
 				spec, _, _ := strings.Cut(val, "@")
 				if rgb, ok := parse_color_spec(spec); ok {
-					cp.SetColor(uint8(colnum), rgb)
+					cp.SetColor(colnum, rgb)
 					changed = true
 				}
 			} else if colnum > 15 {
-				cp.SetColor(uint8(colnum), NULL_COLOR_VALUE)
+				cp.SetColor(colnum, NULL_COLOR_VALUE)
 				changed = true
 			} else {
-				cp.ResetColor(uint8(colnum))
+				cp.ResetColor(colnum)
 				changed = true
 			}
 		case is_dynamic:
 			cp.reset_dynamic_color(id)
 			changed = true
 		default:
-			cp.ResetColor(uint8(colnum))
+			cp.ResetColor(colnum)
 			changed = true
 		}
 	}
