@@ -4,6 +4,7 @@ package pager
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
@@ -210,11 +211,15 @@ func (self *app) scroll_smoothly(horizontal bool, pixels float64) (err error) {
 	sm.first += moved
 	self.term.scroll_region_to(sm.pos)
 	self.images.moved(moved, horizontal)
+	// the rows of the hyperlink underlined under the mouse before the cells moved
+	hovered := self.rows_with_link(&self.frame, self.hovered_link(&self.frame))
+	self.sync_hover()
 	frame, err := self.render()
 	if err != nil {
 		return err
 	}
 	self.frame = frame
+	self.frame_shown()
 	if horizontal {
 		if err = self.paint_columns(moved); err != nil {
 			return err
@@ -223,6 +228,16 @@ func (self *app) scroll_smoothly(horizontal bool, pixels float64) (err error) {
 		// that were on the screen before moved with them
 		for y := range self.painted {
 			self.painted[y] = self.row_at(frame.Rows, y)
+		}
+		// except for the underline of the hyperlink under the mouse, which
+		// does not move with the cells, so the rows with the hyperlink
+		// underlined before or now are drawn again
+		hovered = append(hovered, self.rows_with_link(&frame, self.hovered_link(&frame))...)
+		slices.Sort(hovered)
+		for _, y := range slices.Compact(hovered) {
+			if y < len(self.painted) {
+				self.term.draw(0, y, self.painted[y])
+			}
 		}
 	} else {
 		self.move_painted_rows(moved)

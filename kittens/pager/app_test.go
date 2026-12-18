@@ -179,6 +179,8 @@ type sim_terminal struct {
 	// the queries of colors written, and the stack of pointer shapes
 	color_queries int
 	pointers      []loop.PointerShape
+	// called with the text drawn, with its escape codes, if not nil
+	on_draw func(x, y int, text string)
 }
 
 // An image placed on a sim_terminal, at a cell, with the keys of the command
@@ -388,6 +390,9 @@ func (self *sim_terminal) clear_screen() {
 }
 
 func (self *sim_terminal) draw(x, y int, text string) {
+	if self.on_draw != nil {
+		self.on_draw(x, y, text)
+	}
 	if g, ok := parse_graphics_command(text); ok {
 		self.place(x, y, g)
 		return

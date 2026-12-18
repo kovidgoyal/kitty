@@ -272,14 +272,14 @@ func TestHyperlinkOfWideChars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := cmp.Diff([]row_link{{2, 6, "file:///y", "中文x"}}, frame.Info[0].links, cmp.AllowUnexported(row_link{})); diff != "" {
+	if diff := cmp.Diff([]row_link{{2, 6, "file:///y", "中文x", 1}}, frame.Info[0].links, cmp.AllowUnexported(row_link{})); diff != "" {
 		t.Fatal(diff)
 	}
 }
 
 func TestHyperlinks(t *testing.T) {
 	a := selection_app(t, "see \x1b]8;;https://example.com\x1b\\the link\x1b]8;;\x1b\\ and \x1b]8;;file:///x\x1b\\x\x1b]8;;\x1b\\\n", 30, 3)
-	if diff := cmp.Diff([]row_link{{4, 11, "https://example.com", "the link"}, {17, 17, "file:///x", "x"}}, a.frame.Info[0].links, cmp.AllowUnexported(row_link{})); diff != "" {
+	if diff := cmp.Diff([]row_link{{4, 11, "https://example.com", "the link", 1}, {17, 17, "file:///x", "x", 2}}, a.frame.Info[0].links, cmp.AllowUnexported(row_link{})); diff != "" {
 		t.Fatal(diff)
 	}
 	if u := a.link_at(5, 0).url; u != "https://example.com" {

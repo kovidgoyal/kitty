@@ -99,6 +99,9 @@ type app struct {
 	frame Frame
 	// The scrollbar, see scrollbar.go
 	scrollbar scrollbar_state
+	// The hyperlink the mouse is over and the pointer shape shown, see hover.go
+	hover   hover_state
+	pointer pointer_state
 	// The text selected
 	selection tui.MouseSelection
 	// The block of the selection, if it is a block, see select_block
@@ -212,6 +215,7 @@ func new_document(src *Source, name string, follow bool) *document {
 func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool) *app {
 	ans := &app{document: new_document(src, name, follow), lp: lp, conf: conf, term: loop_terminal{lp}, timers: lp, cursor_line: -1, follow_opt: follow}
 	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
+	ans.hover.x, ans.hover.y = -1, -1
 	// the colors of the terminal are taken to be dark until it tells
 	colors := colors_for(conf, false)
 	ans.colors = &colors
@@ -418,6 +422,7 @@ func (self *app) scrollbars_lost() {
 			a.scrollbar.reset()
 			a.scrollbar_pointer(0, false)
 			a.scrollbar.hovering, a.scrollbar.dragging = false, false
+			a.forget_hover()
 		}
 	}
 }
@@ -965,11 +970,13 @@ func (self *app) draw() (err error) {
 				return err
 			}
 		}
+		self.sync_hover()
 		if frame, err = self.render(); err != nil {
 			return err
 		}
 	}
 	self.frame = frame
+	self.frame_shown()
 	self.term.start_update()
 	defer self.term.end_update()
 	if self.clear_pending {

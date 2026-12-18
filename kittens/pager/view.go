@@ -65,6 +65,11 @@ type View struct {
 	// The columns of a row that are selected, see SetSelection()
 	selection_bounds func(line, row, max_x int) (start, end int)
 	selection_style  func(*vt.CellStyle)
+	// The cell the mouse is over, in the columns and rows of RowInfo, the
+	// cells of the hyperlink there, if any, having their style changed by
+	// hover_style, if not nil, see SetHover()
+	hover_x, hover_y int
+	hover_style      func(*vt.CellStyle)
 	// The size of a cell in pixels, zero if not known, in which case no images are shown
 	cell_width, cell_height int
 	// Counts the rows of the input, see rows.go, and is called by the

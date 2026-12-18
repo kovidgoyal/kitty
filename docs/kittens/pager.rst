@@ -31,7 +31,9 @@ Some of its features:
   :ref:`cursor mode <pager_cursor_mode>`, and copy it to the clipboard
 
 * Click hyperlinks, or open them with the keyboard, by pressing :kbd:`o` and
-  then the label of a link
+  then the label of a link. As in kitty, the hyperlink under the mouse is
+  underlined, following the :opt:`underline_hyperlinks` and :opt:`url_color`
+  options of :file:`kitty.conf`, and the mouse pointer changes shape over it
 
 * Show images, both those transmitted in the text and, as the
   :opt:`scrollback_pager` of kitty, those of the scrollback

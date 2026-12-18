@@ -16,6 +16,9 @@ type row_link struct {
 	url         string
 	// The text of the link in the row, as shown
 	text string
+	// The id of the hyperlink in the screen of the window, the cells of the
+	// same hyperlink, as kitty identifies them, by its id and URL, have it
+	id uint16
 }
 
 // What is in a row shown, see Frame
@@ -80,14 +83,13 @@ func (self *View) row_info(w *window, top, bottom int) (ans []RowInfo) {
 					end_link()
 					continue
 				}
-				url := s.Hyperlinks.Get(id, true)
-				if link != nil && link.url == url {
+				if link != nil && link.id == id {
 					link.last = x - x_shown
 					append_cell_text(x)
 					continue
 				}
 				end_link()
-				info.links = append(info.links, row_link{first: x - x_shown, last: x - x_shown, url: url})
+				info.links = append(info.links, row_link{first: x - x_shown, last: x - x_shown, url: s.Hyperlinks.Get(id, true), id: id})
 				link = &info.links[len(info.links)-1]
 				append_cell_text(x)
 			}

@@ -44,8 +44,48 @@ func (self *View) SetSelection(bounds func(line, row, max_x int) (start, end int
 	self.selection_bounds, self.selection_style = bounds, style
 }
 
-// The function changing the style of the cells of the selection and of the
-// matches of the search in the rows top up to but not including bottom of
+// Change the style of the cells of the hyperlink shown at the cell x, y, in
+// the columns and rows of RowInfo, with style, along with those of the same
+// hyperlink in the other rows shown. nil for no hyperlink to change.
+func (self *View) SetHover(x, y int, style func(*vt.CellStyle)) {
+	self.hover_x, self.hover_y, self.hover_style = x, y, style
+}
+
+// The cells of the rows shown, by the row of the window, in its columns, of
+// the hyperlink at the cell the mouse is over, see SetHover()
+func (self *View) hover_marks(w *window, top int, info []RowInfo) (ans map[int][]row_link) {
+	if self.hover_style == nil || self.hover_y < 0 || self.hover_y >= len(info) {
+		return nil
+	}
+	var id uint16
+	for _, l := range info[self.hover_y].links {
+		if int(l.first) <= self.hover_x && self.hover_x <= int(l.last) {
+			id = l.id
+			break
+		}
+	}
+	if id == 0 {
+		return nil
+	}
+	// the columns of the links are those of the view
+	x_shown := uint(0)
+	if !self.wrap {
+		x_shown = uint(self.x - w.layout.origin)
+	}
+	ans = map[int][]row_link{}
+	for i, ri := range info {
+		for _, l := range ri.links {
+			if l.id == id {
+				l.first, l.last = l.first+x_shown, l.last+x_shown
+				ans[top+i] = append(ans[top+i], l)
+			}
+		}
+	}
+	return
+}
+
+// The function changing the style of the cells of the selection, of the
+// hyperlink the mouse is over and of the matches of the search in the rows top up to but not including bottom of
 // the window, whose info is that, nil if there are none. The matches found
 // by the search are offsets in the text of a line, see line_text, so they are
 // used for the lines the window has from their start. For the other lines,
@@ -71,10 +111,11 @@ func (self *View) restyle(w *window, top, bottom int, info []RowInfo) func(row i
 			}
 		}
 	}
-	if len(marks) == 0 && len(selected) == 0 {
+	hovered := self.hover_marks(w, top, info)
+	if len(marks) == 0 && len(selected) == 0 && len(hovered) == 0 {
 		return nil
 	}
-	return func(row int, x uint, style *vt.CellStyle) {
+	colorize := func(row int, x uint, style *vt.CellStyle) {
 		if b, ok := selected[row]; ok && b.start <= int(x) && int(x) <= b.end {
 			self.selection_style(style)
 			return
@@ -86,6 +127,17 @@ func (self *View) restyle(w *window, top, bottom int, info []RowInfo) func(row i
 				} else {
 					self.match_style(style)
 				}
+				return
+			}
+		}
+	}
+	return func(row int, x uint, style *vt.CellStyle) {
+		colorize(row, x, style)
+		// the underline of a hyperlink is shown with the colors of the
+		// selection and of the matches, which it does not change
+		for _, l := range hovered[row] {
+			if l.first <= x && x <= l.last {
+				self.hover_style(style)
 				return
 			}
 		}

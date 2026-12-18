@@ -448,16 +448,29 @@ func (self *app) on_mouse_event(ev *loop.MouseEvent) error {
 		return self.help.on_mouse_event(ev)
 	}
 	if is_wheel(ev) {
+		// where the mouse is is known from its moves, the rows scrolled under
+		// it are drawn with the hyperlink it is over, see frame_shown()
 		return self.on_wheel(ev)
 	}
-	if handled, err := self.scrollbar_mouse(ev); handled || err != nil {
+	handled, err := self.scrollbar_mouse(ev)
+	switch {
+	case err != nil:
 		return err
+	case handled || ev.Event_type == loop.MOUSE_LEAVE:
+		// the mouse is over the scrollbar, not the hyperlink under it, if any
+		if err := self.set_hover(-1, -1); err != nil || handled {
+			return err
+		}
+	default:
+		if err := self.set_hover(ev.Cell.X, ev.Cell.Y); err != nil {
+			return err
+		}
 	}
 	ev = self.in_view(ev)
 	if ev.Event_type == loop.MOUSE_RELEASE {
 		self.remember_released_link(ev)
 	}
-	handled, err := self.mouse.HandleEvent(ev)
+	handled, err = self.mouse.HandleEvent(ev)
 	if err != nil || handled {
 		return err
 	}

@@ -3,10 +3,13 @@
 package pager
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/config"
@@ -109,17 +112,45 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	app.regex = opts.Regex
 	app.line_numbers = opts.LineNumbers
 	app.start_commands = start_commands
-	sb_opts, sb_err := scrollbar_options_for(conf.Scrollbar, func(handler func(key, val string) error) error {
-		return config.ReadKittyConfig(handler)
+	// kitty.conf is read once, if needed, for the options of the scrollbar
+	// and of hyperlinks, and as kitty does, the options that are not valid
+	// have the defaults
+	var conf_errors []string
+	read_kitty_conf := sync.OnceValue(func() (ans [][2]string) {
+		if err := config.ReadKittyConfig(func(key, val string) error {
+			ans = append(ans, [2]string{key, val})
+			return nil
+		}); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			conf_errors = append(conf_errors, "Failed to read kitty.conf: "+err.Error())
+		}
+		return
 	})
+	read_kitty_config := func(handler func(key, val string) error) error {
+		for _, kv := range read_kitty_conf() {
+			if err := handler(kv[0], kv[1]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	sb_opts, sb_err := scrollbar_options_for(conf.Scrollbar, read_kitty_config)
 	app.scrollbar.opts = sb_opts
 	if sb_err != nil {
-		// as kitty does, the options that are not valid have the defaults
-		app.message = "The scrollbar options of kitty.conf: " + strings.ReplaceAll(sb_err.Error(), "\n", "; ")
+		conf_errors = append(conf_errors, "The scrollbar options of kitty.conf: "+sb_err.Error())
+	}
+	if links_clickable(conf.MouseShortcuts) {
+		hover_opts, hover_err := hover_options_for(read_kitty_config)
+		app.hover.opts = &hover_opts
+		if hover_err != nil {
+			conf_errors = append(conf_errors, "The hyperlink options of kitty.conf: "+hover_err.Error())
+		}
+	}
+	if len(conf_errors) > 0 {
+		app.message = strings.ReplaceAll(strings.Join(conf_errors, "\n"), "\n", "; ")
 	}
 	mouse_tracking := loop.BUTTONS_AND_DRAG_MOUSE_TRACKING
-	if app.scrollbar.opts != nil && app.scrollbar.opts.hover_matters() {
-		// the scrollbar changes when the mouse is over it
+	if (app.scrollbar.opts != nil && app.scrollbar.opts.hover_matters()) || app.hover.opts != nil {
+		// the scrollbar or the hyperlinks change when the mouse is over them
 		mouse_tracking = loop.FULL_MOUSE_TRACKING
 	}
 	// The serials of the events are needed to ask the terminal to open hyperlinks

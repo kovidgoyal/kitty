@@ -534,9 +534,6 @@ type scrollbar_state struct {
 	hovering, dragging bool
 	drag_start_y       int
 	drag_start         float64
-	// Whether the pointer shape of the scrollbar is shown, and which
-	pointer_pushed bool
-	pointer        loop.PointerShape
 	// The ids of the images, zero until they are chosen, and whether any of
 	// some ids are those of images of the input, see ensure_ids()
 	ids    [sb_num_images]uint32
@@ -785,15 +782,8 @@ func (self *app) scroll_to_fraction(fraction float64, pos scroll_position) error
 // Show the pointer shape, as kitty does over its scrollbar, or the default
 // of the window, if set is false
 func (self *app) scrollbar_pointer(shape loop.PointerShape, set bool) {
-	sb := &self.scrollbar
-	if sb.pointer_pushed && (!set || sb.pointer != shape) {
-		self.term.pop_pointer_shape()
-		sb.pointer_pushed = false
-	}
-	if set && !sb.pointer_pushed {
-		self.term.push_pointer_shape(shape)
-		sb.pointer, sb.pointer_pushed = shape, true
-	}
+	self.pointer.scrollbar, self.pointer.over_scrollbar = shape, set
+	self.update_pointer()
 }
 
 // Set whether the mouse is over the scrollbar, drawing it again if that changed
