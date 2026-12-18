@@ -63,6 +63,8 @@ func new_test_image_preview(t *testing.T) *ImagePreview {
 // which can happen before the worker is done. Simulate the worst case where
 // this happens before the worker even starts: the worker must still deliver its
 // result and close the channel it was given, without panicking or blocking.
+//
+//kitty:race
 func TestImagePreviewWorkerDoesNotUseRenderChannelField(t *testing.T) {
 	p := new_test_image_preview(t)
 	output := p.render_channel
@@ -252,6 +254,7 @@ func TestImagePreviewRendersSymlinkTarget(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestCmdPreviewConcurrentRendering(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "preview.sh")

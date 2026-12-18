@@ -103,6 +103,7 @@ func TestRowCounter(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestRowCounterGoroutine(t *testing.T) {
 	// lines of two rows, more than are counted while rendering
 	const num_lines = sync_count_limit/100 + 100

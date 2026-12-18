@@ -124,6 +124,7 @@ func (n node) ReadDir(name string) ([]fs.DirEntry, error) {
 	return p.dir_entries(), nil
 }
 
+//kitty:race
 func TestChooseFilesIgnore(t *testing.T) {
 	root := node{name: string(os.PathSeparator), children: map[string]*node{
 		"a":          {name: "a"},
@@ -180,6 +181,7 @@ func TestChooseFilesIgnore(t *testing.T) {
 	r(false, `x y a b c.png x/s x/1 x/2 x/3 y/s y/3 y/4 y/5 x/s/m x/s/n y/s/3 y/s/4 y/s/5 y/s/6`)
 }
 
+//kitty:race
 func TestChooseFilesMaxDepth(t *testing.T) {
 	root := node{name: string(os.PathSeparator), children: map[string]*node{
 		"a": {name: "a"},
@@ -223,6 +225,7 @@ func TestChooseFilesMaxDepth(t *testing.T) {
 	r(0, all, all_dirs...)
 }
 
+//kitty:race
 func TestChooseFilesScoring(t *testing.T) {
 	root := node{name: string(os.PathSeparator), children: map[string]*node{
 		"b":     {name: "b"},
@@ -325,6 +328,7 @@ func TestChooseFilesFilterEquality(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestChooseFilesCombinedFilters(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"a.txt", "b.jpg", "c.png"} {
@@ -368,6 +372,7 @@ func TestChooseFilesCombinedFilters(t *testing.T) {
 	check("a.txt", "b.jpg")
 }
 
+//kitty:race
 func TestChooseFilesDirectorySymlinks(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "real-dir"), 0o700); err != nil {

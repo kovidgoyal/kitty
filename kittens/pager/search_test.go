@@ -300,6 +300,7 @@ func TestSearchText(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestSearchGrowingInput(t *testing.T) {
 	src := NewSource()
 	s, err := NewSearch(src, "x", false)

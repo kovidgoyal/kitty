@@ -39,6 +39,7 @@ func make_fifo(t *testing.T, path string) {
 	}
 }
 
+//kitty:race
 func TestTextPreviewFileTypes(t *testing.T) {
 	dir := t.TempDir()
 	fifo_path := filepath.Join(dir, "pipe.txt")
@@ -145,6 +146,7 @@ func TestReadRegularFile(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestScanIgnoreFileFIFO(t *testing.T) {
 	dir := t.TempDir()
 	fifo_path := filepath.Join(dir, ".ignore")

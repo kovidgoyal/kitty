@@ -28,6 +28,7 @@ func wait_for_source_data(t *testing.T, s *Source, expected string) {
 	}
 }
 
+//kitty:race
 func TestReadInput(t *testing.T) {
 	defer func(before time.Duration) { poll_interval = before }(poll_interval)
 	poll_interval = 5 * time.Millisecond
@@ -118,6 +119,7 @@ func TestReadInput(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestHighlight(t *testing.T) {
 	go_text := "package main\n\nfunc main() {}\n"
 	highlighted := func(a *app, text string) bool {

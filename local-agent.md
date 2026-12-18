@@ -65,6 +65,32 @@ To run a Go test named TestMyFunction, use:
 ./test.py MyFunction
 ```
 
+#### Go race detector
+
+When a Go test you write exercises concurrent code (the code under test
+starts goroutines, or the test itself does), mark it for the race detector
+by putting `//kitty:race` on the line immediately before the func
+declaration (after any doc comment):
+
+```go
+// TestMyFunction checks ...
+//kitty:race
+func TestMyFunction(t *testing.T) {
+```
+
+Do not mark tests that are purely single threaded, the race detector makes
+tests 10-20x slower and finds nothing in them. Marked tests are run under
+`go test -race` only when the `--race` flag is passed, which CI does. Locally,
+verify your marked tests with:
+
+```bash
+./test.py --race MyFunction
+```
+
+Failures from the race run are reported as `[race] package.TestName`. Do
+not run the full suite with `--race` by default, plain `./test.py` is
+the normal way to run tests.
+
 ## Remote control API for verification
 
 kitty has a comprehensive remote control API you can use for manual verification of

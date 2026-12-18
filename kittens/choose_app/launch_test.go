@@ -278,6 +278,7 @@ func TestCommandDesktopFiles(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestOpenTargetsWait(t *testing.T) {
 	tdir := t.TempDir()
 	w := func(path, text string) string {

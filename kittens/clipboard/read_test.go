@@ -423,6 +423,7 @@ func TestClipboardReadDuplicateOutputFilesSymlinkCwd(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestClipboardOutputCommitAtomic(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "output")
 	old_data := bytes.Repeat([]byte("old contents\n"), 1024)

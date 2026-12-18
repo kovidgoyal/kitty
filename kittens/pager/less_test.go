@@ -377,6 +377,7 @@ func TestHelpOrder(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestQuitIfOneScreen(t *testing.T) {
 	check := func(data string, columns, height uint, expected bool) {
 		t.Helper()
@@ -941,6 +942,7 @@ func wait_until(t *testing.T, a *app, what string, cond func() bool) {
 	}
 }
 
+//kitty:race
 func TestFollowKey(t *testing.T) {
 	defer func(before time.Duration) { poll_interval = before }(poll_interval)
 	poll_interval = time.Millisecond

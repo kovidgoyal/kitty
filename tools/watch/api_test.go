@@ -226,6 +226,8 @@ func wait_for_count(counter *atomic.Int32, target int32, timeout time.Duration) 
 // instead of a blind time.Sleep.  Include-watching scenarios (file changes, include
 // added/removed from main config, include added to an already-included file) run as
 // sequential subtests.
+//
+//kitty:race
 func TestWatchForConfigChanges(t *testing.T) {
 	tdir := resolve_path(t.TempDir())
 	subdir := filepath.Join(tdir, "sub")
@@ -376,6 +378,8 @@ func TestWatchForConfigChanges(t *testing.T) {
 // TestWatchForConfigChangesEmptyConfigDir verifies that the watcher starts
 // successfully when the config file does not yet exist (e.g. KITTY_CONFIG_DIRECTORY
 // points to a fresh empty directory) and fires the action once the file is created.
+//
+//kitty:race
 func TestWatchForConfigChangesEmptyConfigDir(t *testing.T) {
 	tdir := resolve_path(t.TempDir())
 	main_conf := filepath.Join(tdir, "kitty.conf")
@@ -418,6 +422,7 @@ func TestWatchForConfigChangesEmptyConfigDir(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestWatchForConfigChangesDebounce(t *testing.T) {
 	tdir := t.TempDir()
 	main_conf := filepath.Join(tdir, "kitty.conf")

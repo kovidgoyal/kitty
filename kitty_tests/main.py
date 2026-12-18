@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 import unittest
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from functools import lru_cache
 from tempfile import TemporaryDirectory, mkdtemp
@@ -119,23 +119,44 @@ def run_cli(suite: unittest.TestSuite, verbosity: int = 4) -> bool:
     return result.wasSuccessful()
 
 
-def find_testable_go_packages() -> tuple[set[str], dict[str, list[str]]]:
-    test_functions: dict[str, list[str]] = {}
-    ans = set()
+# Go tests that exercise concurrent code are marked with this directive on the
+# line immediately preceding their func declaration. When the test suite is run
+# with --race, the marked tests are additionally run under the Go race
+# detector, which is too slow to use for the full suite.
+GO_RACE_MARKER = '//kitty:race'
+
+
+class GoTests:
+    def __init__(self) -> None:
+        self.packages: set[str] = set()
+        # test name (without the Test prefix) -> packages it is defined in
+        self.functions: dict[str, list[str]] = {}
+        # package -> names (without the Test prefix) of tests marked for the race detector
+        self.race_tests: dict[str, set[str]] = {}
+
+
+def find_testable_go_packages() -> GoTests:
+    ans = GoTests()
     base = os.getcwd()
     pat = re.compile(r'^func Test([A-Z]\w+)', re.MULTILINE)
+    race_pat = re.compile(r'^' + re.escape(GO_RACE_MARKER) + r'[ \t]*\nfunc Test([A-Z]\w+)', re.MULTILINE)
     for dirpath, dirnames, filenames in os.walk(base):
         if 'b' in dirnames and os.path.basename(dirpath) == 'bypy':
             dirnames.remove('b')
         for f in filenames:
             if f.endswith('_test.go'):
                 q = os.path.relpath(dirpath, base)
-                ans.add(q)
+                ans.packages.add(q)
                 with open(os.path.join(dirpath, f)) as s:
                     raw = s.read()
                 for m in pat.finditer(raw):
-                    test_functions.setdefault(m.group(1), []).append(q)
-    return ans, test_functions
+                    ans.functions.setdefault(m.group(1), []).append(q)
+                if GO_RACE_MARKER in raw:
+                    marked = race_pat.findall(raw)
+                    if len(marked) != raw.count(GO_RACE_MARKER):
+                        raise SystemExit(f'{os.path.join(q, f)}: {GO_RACE_MARKER} must be on the line immediately before a func TestXXX declaration')
+                    ans.race_tests.setdefault(q, set()).update(marked)
+    return ans
 
 
 @lru_cache
@@ -144,8 +165,12 @@ def go_exe() -> str:
 
 
 class GoProc:
-    def __init__(self, cmd: list[str]):
+    def __init__(self, cmd: list[str], label: str = ''):
         from kitty.constants import kitty_exe
+
+        # prefixed to the names of tests in the output so that tests run by
+        # more than one go process can be told apart
+        self.label = label
 
         env = os.environ.copy()
         env['KITTY_PATH_TO_KITTY_EXE'] = kitty_exe()
@@ -194,28 +219,43 @@ class GoProc:
         shutil.rmtree(self.tdir, ignore_errors=True)
 
 
-def run_go(packages: set[str], names: Sequence[str]) -> GoProc:
+def go_run_pattern(names: Iterable[str]) -> str:
+    return '^Test(?:' + '|'.join(re.escape(name) for name in sorted(names)) + ')$'
+
+
+def run_go(packages: set[str], names: Iterable[str], race: bool = False) -> GoProc:
     go = go_exe()
-    go_pkg_args = [f'github.com/kovidgoyal/kitty/{x}' for x in packages]
+    go_pkg_args = [f'github.com/kovidgoyal/kitty/{x}' for x in sorted(packages)]
     cmd = [go, 'test', '--tags', 'testing', '-v', '-json']
+    if race:
+        cmd.append('-race')
     if names:
-        cmd.extend(('-run', '^Test(?:' + '|'.join(re.escape(name) for name in names) + ')$'))
+        cmd.extend(('-run', go_run_pattern(names)))
     cmd += go_pkg_args
-    return GoProc(cmd)
+    return GoProc(cmd, label='[race] ' if race else '')
 
 
-def reduce_go_pkgs(module: str, names: Sequence[str]) -> set[str]:
+def reduce_go_pkgs(module: str, names: Sequence[str]) -> tuple[set[str], dict[str, set[str]]]:
+    """Return the Go packages to test and the tests in them to also run under the race detector"""
     if not go_exe():
         raise SystemExit('go executable not found, current path: ' + repr(os.environ.get('PATH', '')))
-    go_packages, go_functions = find_testable_go_packages()
+    gt = find_testable_go_packages()
+    go_packages = gt.packages
     if module:
         go_packages &= {module}
     if names:
         pkgs = set()
         for name in names:
-            pkgs |= set(go_functions.get(name, []))
+            pkgs |= set(gt.functions.get(name, []))
         go_packages &= pkgs
-    return go_packages
+    race_tests: dict[str, set[str]] = {}
+    for pkg in go_packages:
+        marked = gt.race_tests.get(pkg, set())
+        if names:
+            marked = marked & set(names)
+        if marked:
+            race_tests[pkg] = marked
+    return go_packages, race_tests
 
 
 @contextmanager
@@ -557,7 +597,7 @@ def run_serial_tests(tests: list[unittest.TestCase], verbosity: int) -> bool:
         else:
             status = procs[0].wait()
     except BaseException:
-        terminate_workers(pids, procs, None)
+        terminate_workers(pids, procs, ())
         raise
     done = False
     worker_errors: list[str] = []
@@ -585,14 +625,26 @@ _BOLD = '\x1b[1m'
 _DIM = '\x1b[2m'
 
 
+class GoOutputState:
+    """Parsing state for the JSON output of a single go test process"""
+
+    def __init__(self, proc: GoProc) -> None:
+        self.proc = proc
+        self.active = True
+        self.buffer = b''
+        self.test_output: dict[str, list[str]] = {}
+        self.pkg_output: dict[str, list[str]] = {}
+        self.other_output: list[str] = []
+
+
 def collect_worker_results(
     pids: list[int],
     procs: list[subprocess.Popen[bytes]],
     read_fds: list[int],
     total_py_tests: int,
-    go_proc: Optional[GoProc] = None,
+    go_procs: Sequence[GoProc] = (),
 ) -> tuple[bool, bool]:
-    """Read JSON from worker pipes and go proc stdout, show live progress, print failures."""
+    """Read JSON from worker pipes and go procs stdout, show live progress, print failures."""
     use_tty = sys.stdout.isatty()
     py_buffers: dict[int, bytes] = {fd: b'' for fd in read_fds}
     # read_fds are in the same order as the pids or procs they belong to
@@ -600,8 +652,7 @@ def collect_worker_results(
     py_completed: set[int] = set()
     py_last_started: dict[int, str] = {}
     active_py = list(read_fds)
-    go_buffer = b''
-    go_active = go_proc is not None
+    go_state = {gp.stdout_fd: GoOutputState(gp) for gp in go_procs}
     start = time.monotonic()
 
     py_run = 0
@@ -613,9 +664,6 @@ def collect_worker_results(
 
     go_run = 0
     go_failures: list[tuple[str, str]] = []
-    go_test_output: dict[str, list[str]] = {}
-    go_pkg_output: dict[str, list[str]] = {}
-    go_other_output: list[str] = []
 
     # (elapsed_seconds, label) for every completed test in both suites
     all_timings: list[tuple[float, str]] = []
@@ -629,10 +677,10 @@ def collect_worker_results(
         if total_py_tests > 0 or active_py:
             py_mark = c(_GREEN, ' ✓') if not active_py else ''
             parts.append(c(_CYAN + _BOLD, 'Py') + f' {py_run}/{total_py_tests}' + py_mark)
-        if go_proc is not None:
+        if go_state:
             # Go total is omitted: t.Run() sub-tests inflate the count beyond
             # what static analysis of Test* functions can predict.
-            go_mark = c(_GREEN, ' ✓') if not go_active else ''
+            go_mark = c(_GREEN, ' ✓') if not any(gs.active for gs in go_state.values()) else ''
             parts.append(c(_YELLOW + _BOLD, 'Go') + f' {go_run}' + go_mark)
         fail_count = len(py_failures) + len(py_errors) + len(go_failures)
         if fail_count:
@@ -646,69 +694,70 @@ def collect_worker_results(
         elif force or (total_py_tests > 0 and py_run % max(1, total_py_tests // 10) == 0):
             print(line, flush=True)
 
-    while active_py or go_active:
+    while active_py or any(gs.active for gs in go_state.values()):
         watch = list(active_py)
-        if go_active and go_proc is not None:
-            watch.append(go_proc.stdout_fd)
+        watch.extend(fd for fd, gs in go_state.items() if gs.active)
         readable, _, _ = select.select(watch, [], [])
 
         for fd in readable:
-            if go_proc is not None and fd == go_proc.stdout_fd:
+            if (gs := go_state.get(fd)) is not None:
                 try:
                     chunk = os.read(fd, 65536)
                 except OSError:
                     chunk = b''
                 if not chunk:
-                    if go_buffer:
-                        go_other_output.append(go_buffer.decode('utf-8', errors='replace'))
-                    go_active = False
-                    go_proc.finish()
+                    if gs.buffer:
+                        gs.other_output.append(gs.buffer.decode('utf-8', errors='replace'))
+                    gs.active = False
+                    gs.proc.finish()
                     show_progress(force=True)
                     continue
-                go_buffer += chunk
-                while b'\n' in go_buffer:
-                    raw, go_buffer = go_buffer.split(b'\n', 1)
+                gs.buffer += chunk
+                while b'\n' in gs.buffer:
+                    raw, gs.buffer = gs.buffer.split(b'\n', 1)
                     if not raw:
                         continue
                     try:
                         evt: dict[str, Any] = json.loads(raw)
                     except json.JSONDecodeError:
-                        go_other_output.append(raw.decode('utf-8', errors='replace') + '\n')
+                        gs.other_output.append(raw.decode('utf-8', errors='replace') + '\n')
                         continue
                     action = evt.get('Action', '')
                     test_name = evt.get('Test', '')
                     pkg = evt.get('Package', '')
+                    if pkg:
+                        pkg = gs.proc.label + pkg
                     if test_name:
                         full = f'{pkg}.{test_name}' if pkg else test_name
                         if action == 'run':
-                            go_test_output[full] = []
+                            gs.test_output[full] = []
                         elif action == 'output':
-                            go_test_output.setdefault(full, []).append(evt.get('Output', ''))
+                            gs.test_output.setdefault(full, []).append(evt.get('Output', ''))
                         elif action in ('pass', 'fail', 'skip'):
                             go_run += 1
                             elapsed_test = float(evt.get('Elapsed') or 0.0)
                             if action == 'fail':
-                                output = ''.join(go_test_output.pop(full, []))
+                                output = ''.join(gs.test_output.pop(full, []))
                                 go_failures.append((full, output))
                             else:
-                                go_test_output.pop(full, None)
+                                gs.test_output.pop(full, None)
                             all_timings.append((elapsed_test, f'[Go] {full}'))
                             show_progress()
                     else:
                         if action == 'output':
-                            go_pkg_output.setdefault(pkg, []).append(evt.get('Output', ''))
+                            gs.pkg_output.setdefault(pkg, []).append(evt.get('Output', ''))
                         elif action == 'fail':
                             # Package-level failure (e.g. build error): show if no test-level failures from it
                             pkg_had_test_failure = any(f.startswith(pkg + '.') for f, _ in go_failures)
                             if not pkg_had_test_failure:
-                                output = ''.join(go_pkg_output.pop(pkg, []))
+                                output = ''.join(gs.pkg_output.pop(pkg, []))
                                 if output:
                                     go_failures.append((pkg, output))
                                     show_progress()
                             else:
-                                go_pkg_output.pop(pkg, None)
+                                gs.pkg_output.pop(pkg, None)
                         else:
-                            go_pkg_output.pop(pkg, None)
+                            gs.pkg_output.pop(pkg, None)
             else:
                 try:
                     chunk = os.read(fd, 65536)
@@ -801,12 +850,13 @@ def collect_worker_results(
         if go_output:
             print(go_output, end='' if go_output.endswith('\n') else '\n')
 
-    if go_proc is not None and go_proc.returncode != 0 and go_other_output:
-        print(sep1)
-        print(c(_RED + _BOLD, 'GO ERROR'))
-        print(sep2)
-        output = ''.join(go_other_output)
-        print(output, end='' if output.endswith('\n') else '\n')
+    for gs in go_state.values():
+        if gs.proc.returncode != 0 and gs.other_output:
+            print(sep1)
+            print(c(_RED + _BOLD, f'{gs.proc.label}GO ERROR'))
+            print(sep2)
+            output = ''.join(gs.other_output)
+            print(output, end='' if output.endswith('\n') else '\n')
 
     if py_unexpected_successes:
         print(sep1)
@@ -830,7 +880,7 @@ def collect_worker_results(
     print()
 
     python_ok = not (py_failures or py_errors or py_unexpected_successes or py_worker_errors)
-    go_ok = go_proc is None or (go_proc.returncode == 0 and not go_failures)
+    go_ok = not go_failures and all(gs.proc.returncode == 0 for gs in go_state.values())
 
     if not python_ok or not go_ok:
         fail_parts: list[str] = []
@@ -844,7 +894,7 @@ def collect_worker_results(
             fail_parts.append(f'worker errors={len(py_worker_errors)}')
         if go_failures:
             fail_parts.append(f'go failures={len(go_failures)}')
-        elif go_proc is not None and go_proc.returncode != 0:
+        elif not go_ok:
             fail_parts.append('go failed')
         result = f'FAILED ({", ".join(fail_parts)})'
         print(c(_RED + _BOLD, result))
@@ -857,7 +907,7 @@ def collect_worker_results(
     return True, True
 
 
-def terminate_workers(pids: list[int], procs: list['subprocess.Popen[bytes]'], go_proc: Optional[GoProc]) -> None:
+def terminate_workers(pids: list[int], procs: list['subprocess.Popen[bytes]'], go_procs: Sequence[GoProc]) -> None:
     """Kill any still running workers.
 
     Workers run in their own sessions, so they do not get the SIGINT/SIGQUIT
@@ -877,7 +927,7 @@ def terminate_workers(pids: list[int], procs: list['subprocess.Popen[bytes]'], g
     for proc in procs:
         proc.kill()
         proc.wait()
-    if go_proc is not None:
+    for go_proc in go_procs:
         go_proc.proc.kill()
         go_proc.proc.wait()
 
@@ -900,6 +950,13 @@ def run_tests(report_env: bool = False) -> None:
         default='',
         help='Name of a test module to restrict to. For example: ssh. For Go tests this is the name of a package, for example: tools/cli',
     )
+    parser.add_argument(
+        '--race',
+        action='store_true',
+        default=False,
+        help=f'Additionally run the Go tests marked with {GO_RACE_MARKER} under the Go race detector.'
+        ' This is slow so is off by default, it is used in CI. Requires cgo.',
+    )
     args = parser.parse_args()
     if args.name and args.name[0] in ('type-check', 'type_check', 'mypy'):
         type_check()
@@ -912,7 +969,7 @@ def run_tests(report_env: bool = False) -> None:
         all_tests = filter_tests_by_name(all_tests, *args.name)
     tests_list = list(itertests(all_tests))
 
-    go_pkgs = reduce_go_pkgs(args.module, args.name)
+    go_pkgs, race_tests = reduce_go_pkgs(args.module, args.name)
     has_go = bool(go_pkgs)
     os.environ['ASAN_OPTIONS'] = ASAN_OPTIONS
 
@@ -948,18 +1005,27 @@ def run_tests(report_env: bool = False) -> None:
         if report_env:
             print('Go executable:', go_exe())
             print('Go packages being tested:', ' '.join(go_pkgs))
-        go_proc: Optional[GoProc] = run_go(go_pkgs, args.name)
+        go_procs: list[GoProc] = [run_go(go_pkgs, args.name)]
+        if args.race and race_tests:
+            # The race detector instruments whole test binaries, so the marked
+            # tests are run a second time in a separate go process. Test names
+            # are not package qualified in -run, so a name marked in one
+            # package also runs under race in the other marked packages.
+            race_names: set[str] = set().union(*race_tests.values())
+            if report_env:
+                print('Go tests run under the race detector:', ' '.join(f'{pkg}.Test{n}' for pkg in sorted(race_tests) for n in sorted(race_tests[pkg])))
+            go_procs.insert(0, run_go(set(race_tests), race_names, race=True))
     else:
-        go_proc = None
+        go_procs = []
     sys.stdout.flush()
     try:
         # Module filter with no python tests but go tests present: run go only
         if args.module and not tests_list:
-            _, go_ok = collect_worker_results([], [], [], 0, go_proc=go_proc)
+            _, go_ok = collect_worker_results([], [], [], 0, go_procs=go_procs)
             raise SystemExit(0 if go_ok else 1)
 
         if use_parallel:
-            python_ok, go_ok = collect_worker_results(worker_pids, worker_procs, read_fds, len(tests_list), go_proc=go_proc)
+            python_ok, go_ok = collect_worker_results(worker_pids, worker_procs, read_fds, len(tests_list), go_procs=go_procs)
         elif tests_list:
             # we need fonts installed in the user home directory as well, so initialize
             # fontconfig before nuking $HOME and friends
@@ -970,18 +1036,18 @@ def run_tests(report_env: bool = False) -> None:
             # they must never run against the real $HOME, some of them delete
             # files/directories in it.
             python_ok = run_serial_tests(tests_list, args.verbosity)
-            if go_proc is not None:
-                _, go_ok = collect_worker_results([], [], [], 0, go_proc=go_proc)
+            if go_procs:
+                _, go_ok = collect_worker_results([], [], [], 0, go_procs=go_procs)
             else:
                 go_ok = True
         else:
             python_ok = True
-            if go_proc is not None:
-                _, go_ok = collect_worker_results([], [], [], 0, go_proc=go_proc)
+            if go_procs:
+                _, go_ok = collect_worker_results([], [], [], 0, go_procs=go_procs)
             else:
                 go_ok = True
     except BaseException:
-        terminate_workers(worker_pids, worker_procs, go_proc)
+        terminate_workers(worker_pids, worker_procs, go_procs)
         raise
 
     exit_code = 0 if (python_ok and go_ok) else 1

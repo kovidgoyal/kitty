@@ -84,6 +84,7 @@ func run_archive_preview_worker(t *testing.T, p *archive_preview, base *MessageP
 	return result
 }
 
+//kitty:race
 func TestArchivePreviewListsContents(t *testing.T) {
 	p, base := new_test_archive_preview(t)
 	result := run_archive_preview_worker(t, p, base)
@@ -96,6 +97,8 @@ func TestArchivePreviewListsContents(t *testing.T) {
 
 // A panic in the worker goroutine must be reported in the preview rather than
 // crashing the whole program. A nil base preview makes the worker panic.
+//
+//kitty:race
 func TestArchivePreviewWorkerPanic(t *testing.T) {
 	p, _ := new_test_archive_preview(t)
 	result := run_archive_preview_worker(t, p, nil)
@@ -106,6 +109,8 @@ func TestArchivePreviewWorkerPanic(t *testing.T) {
 
 // Names of archive members are untrusted and must not be able to inject
 // escape codes into the terminal.
+//
+//kitty:race
 func TestArchivePreviewSanitizesNames(t *testing.T) {
 	evil := "x\x1b]52;c;aGFja2Vk\x07\ny.txt"
 	p, base := new_test_archive_preview(t, evil)
@@ -120,6 +125,7 @@ func TestArchivePreviewSanitizesNames(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestArchivePreviewLimitsEntries(t *testing.T) {
 	names := make([]string, 2*max_archive_entries)
 	for i := range names {

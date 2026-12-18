@@ -12,6 +12,7 @@ import (
 	"time"
 )
 
+//kitty:race
 func TestCalibreResponseRouting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		requests, stdin := io.Pipe()

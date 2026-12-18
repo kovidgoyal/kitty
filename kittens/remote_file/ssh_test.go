@@ -326,6 +326,7 @@ func TestOpenFileTempDir(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestRemoteEditFinalUpload(t *testing.T) {
 	const ssh_script = `for arg in "$@"; do
     case "$arg" in
