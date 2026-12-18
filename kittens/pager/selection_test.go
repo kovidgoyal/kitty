@@ -151,9 +151,20 @@ func TestHyperlinkHintsMove(t *testing.T) {
 	// a label of two chars, as when there are many links, for the link in
 	// the last column, is drawn in the window
 	a.hints.hints[2].label = "dd"
+	var labels []string
+	a.term.(*sim_terminal).on_draw = func(x, y int, text string) {
+		if strings.HasSuffix(text, "dd\x1b[m") {
+			labels = append(labels, text)
+		}
+	}
 	if err := a.draw(); err != nil {
 		t.Fatal(err)
 	}
+	// in the colors of the hints
+	if want := "\x1b[1;" + a.colors.hint.sgr() + "mdd\x1b[m"; !slices.Equal(labels, []string{want}) {
+		t.Fatalf("the label drawn: %q not %q", labels, want)
+	}
+	a.term.(*sim_terminal).on_draw = nil
 	rows := func() []string {
 		ans := []string{}
 		for _, r := range a.term.(*sim_terminal).rows[:3] {

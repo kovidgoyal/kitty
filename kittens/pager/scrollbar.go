@@ -793,8 +793,15 @@ func (self *app) paint_scrollbar(f *Frame) {
 		return
 	}
 	light := self.light.Load()
+	// those of kitty.conf, unless set in pager.conf
+	color := func(c style.AutoColorOrIndex, kitty scrollbar_color) style.RGBA {
+		if c.IsAuto {
+			return sb.colors.resolve(kitty, light)
+		}
+		return sb.colors.rgb(c.ColorOrIndex)
+	}
 	sb.draw(self.term, g, int(self.columns), len(self.painted), self.cell_width, self.cell_height,
-		sb.colors.resolve(sb.opts.handle_color, light), sb.colors.resolve(sb.opts.track_color, light),
+		color(self.colors.scrollbar_handle, sb.opts.handle_color), color(self.colors.scrollbar_track, sb.opts.track_color),
 		self.scrollbar_search_marks(pos, g), self.colors.mark, self.colors.current_mark)
 }
 

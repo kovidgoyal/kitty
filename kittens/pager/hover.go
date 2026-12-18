@@ -143,9 +143,13 @@ func (self *app) hover_style() func(*vt.CellStyle) {
 	if opts == nil || !opts.underline {
 		return nil
 	}
+	color := opts.color
+	if c := self.colors.link; !c.IsAuto {
+		color = cell_color(c.ColorOrIndex)
+	}
 	return func(st *vt.CellStyle) {
 		st.Attrs.Set_decoration(opts.decoration)
-		st.Decoration_fg = opts.color
+		st.Decoration_fg = color
 	}
 }
 

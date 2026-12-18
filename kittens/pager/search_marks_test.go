@@ -140,6 +140,25 @@ func TestAppScrollbarSearchMarks(t *testing.T) {
 	if im := sb.images[sb.ids[sb_match]]; im.height != search_mark_height(sb_ch)-1 {
 		t.Fatalf("the image of the marks is %d pixels high", im.height)
 	}
+	// the handle in the color of kitty.conf, unless the pager has one, and the
+	// track, of a color of the palette, in that of the terminal
+	if im := sb.images[sb.ids[sb_handle]]; im.color != sb.colors.resolve(sb.opts.handle_color, false) {
+		t.Fatalf("the color of the handle of kitty.conf: %v", im.color)
+	}
+	a.colors.scrollbar_handle = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{Color: style.RGBA{Red: 0xff}}}
+	a.colors.scrollbar_track = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{IsIndex: true, Index: 2}}
+	track_opacity := sb.opts.track_opacity
+	sb.opts.track_opacity = 0.5
+	draw()
+	if im := sb.images[sb.ids[sb_handle]]; im.color != (style.RGBA{Red: 0xff}) {
+		t.Fatalf("the color of the handle of the pager: %v", im.color)
+	}
+	if im := sb.images[sb.ids[sb_track_top]]; im.color != sb.colors.palette_color(2) {
+		t.Fatalf("the color of the track of the pager: %v", im.color)
+	}
+	a.colors.scrollbar_handle.IsAuto, a.colors.scrollbar_track.IsAuto = true, true
+	sb.opts.track_opacity = track_opacity
+	draw()
 	// the colors of the palette of the terminal are drawn by it, except the special ones
 	g, _, _ := a.scrollbar_geometry(&a.frame, false, false)
 	mark_color := func(index uint8) {

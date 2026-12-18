@@ -197,7 +197,10 @@ func TestResolveColors(t *testing.T) {
 		return tc
 	}
 	auto := style.AutoColorOrIndex{IsAuto: true}
-	all_auto := color_options{search_fg: auto, search_bg: auto, current_match_fg: auto, current_match_bg: auto, select_fg: auto, select_bg: auto}
+	all_auto := color_options{
+		match: auto, search_fg: auto, search_bg: auto, current_match_fg: auto, current_match_bg: auto, select_fg: auto, select_bg: auto,
+		hint_fg: auto, hint_bg: auto, link: auto, mark: auto, current_mark: auto, scrollbar_handle: auto, scrollbar_track: auto,
+	}
 	yellow := style.ColorOrIndex{IsIndex: true, Index: found_index}
 
 	// a dark theme: the current match is in its yellow, with its background
@@ -212,6 +215,9 @@ func TestResolveColors(t *testing.T) {
 	}
 	if c.mark != yellow || c.current_mark != yellow {
 		t.Fatalf("the marks in a dark theme: %+v %+v", c.mark, c.current_mark)
+	}
+	if c.hint != c.current_match || c.hint.sgr() != "38;5;3;49;7" {
+		t.Fatalf("the hints in a dark theme: %+v %q", c.hint, c.hint.sgr())
 	}
 	// without the selection colors of the terminal, the fallback
 	if c.selection.bg != vt.RGBColor(selection_fallback.Red, selection_fallback.Green, selection_fallback.Blue) || c.selection.reverse {
@@ -255,6 +261,29 @@ func TestResolveColors(t *testing.T) {
 	}
 	if shown(c.search) != cell_color(red) || c.mark != red || c.current_match != (cell_colors{fg: cell_color(blue), bg: cell_color(yellow)}) || c.mode_fg != blue {
 		t.Fatalf("colors that are set: %+v", c)
+	}
+	// the color of matches that is set, which the other colors of matches
+	// follow, as it is, even if it does not stand out, unless they are set
+	o = all_auto
+	o.match = style.AutoColorOrIndex{ColorOrIndex: blue}
+	c = resolve_colors(o, false, theme("#dddddd", "#000000", "#cdcd00"))
+	if c.mark != blue || c.current_mark != blue || shown(c.current_match) != cell_color(blue) || shown(c.hint) != cell_color(blue) {
+		t.Fatalf("the color of matches that is set: %+v", c)
+	}
+	o.match = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{Color: rgb("#808080")}}
+	if c = resolve_colors(o, false, theme("#dddddd", "#000000", "#cdcd00")); c.mark.Color != rgb("#808080") {
+		t.Fatalf("the gray color of matches that is set: %+v", c.mark)
+	}
+	o = all_auto
+	o.mark, o.current_mark = style.AutoColorOrIndex{ColorOrIndex: red}, style.AutoColorOrIndex{ColorOrIndex: blue}
+	o.hint_fg, o.hint_bg = style.AutoColorOrIndex{ColorOrIndex: red}, style.AutoColorOrIndex{ColorOrIndex: blue}
+	o.link = style.AutoColorOrIndex{ColorOrIndex: blue}
+	c = resolve_colors(o, false, theme("#dddddd", "#000000", "#cdcd00"))
+	if c.mark != red || c.current_mark != blue || shown(c.current_match) != cell_color(yellow) || c.link != o.link {
+		t.Fatalf("the marks that are set: %+v", c)
+	}
+	if s := c.hint.sgr(); s != "38;2;255;0;0;48;5;4;27" {
+		t.Fatalf("the hints that are set: %q", s)
 	}
 }
 

@@ -75,9 +75,8 @@ opt(
     'yes',
     option_type='to_bool',
     long_text="""
-Show marks on the scrollbar where the matches of a search are, in the
-colors of matches, see :opt:`search_fg <kitten-pager.search_fg>` and
-:opt:`current_match_fg <kitten-pager.current_match_fg>`.
+Show marks on the scrollbar where the matches of a search are, see
+:opt:`scrollbar_mark_color <kitten-pager.scrollbar_mark_color>`.
 While a search has matches, the scrollbar is shown even when it would otherwise
 be shown only when the view is scrolled, see :opt:`scrollbar <kitten-pager.scrollbar>`.
 """,
@@ -118,18 +117,11 @@ options prefixed with :code:`dark_` are used when the colors of the terminal are
 dark, the others when they are light. When the terminal switches between light
 and dark colors, the colors change with it.
 
-The colors of matches and of the selection can also be :code:`auto`, the
-default, for colors derived from those of the terminal, which it is asked for,
-so that they follow its theme. Matches are in the yellow of the palette of the
-terminal, :code:`color3`, unless it is too close to the background or is
-not a color, as in a grayscale theme, when a fixed amber is used instead. The
-match that was gone to has the yellow as its background, the other matches a
-tint of it, mixed into the background. The selection is in the selection colors
-of the terminal, :opt:`selection_foreground and selection_background
-<kitty.selection_foreground>`, unless the background is too close to the colors
-of matches. A foreground of :code:`auto` is whichever of
-the foreground or background of the terminal, black or white is readable on
-the background, in that order.
+Most colors can also be :code:`auto`, the default, for colors that follow those
+of the terminal, which it is asked for, or the settings of :file:`kitty.conf`,
+as each option says. A foreground of :code:`auto` is whichever of the
+foreground or background of the terminal, black or white, is readable on its
+background, in that order.
 """,
 )
 
@@ -141,14 +133,25 @@ def color_opt(name: str, light: str, dark: str = '', long_text: str = '', auto: 
 
 
 color_opt(
+    'match_color',
+    'auto',
+    auto=True,
+    long_text="""
+The color the colors of matches of a search are derived from, when they are
+:code:`auto`. With :code:`auto`, it is the yellow of the palette of the
+terminal, :code:`color3`, unless that is too close to the background or is not
+a color, as in a grayscale theme, when a fixed amber is used instead. For
+example, use :code:`4` for the blue of the palette.
+""",
+)
+color_opt(
     'search_fg',
     'auto',
     auto=True,
     long_text="""
-The colors of the matches of a search. The marks of the matches on the
-scrollbar, see :opt:`scrollbar_search_marks <kitten-pager.scrollbar_search_marks>`,
-are in the background color, or in the yellow of matches, at full strength, if
-it is :code:`auto`.
+The colors of the matches of a search. A background of :code:`auto` is
+:opt:`match_color <kitten-pager.match_color>` mixed into the background of the
+terminal, as a tint.
 """,
 )
 color_opt('search_bg', 'auto', auto=True)
@@ -157,14 +160,76 @@ color_opt(
     'auto',
     auto=True,
     long_text="""
-The colors of the match of a search that was gone to. Its mark on the
-scrollbar is in the background color, and is taller than the marks of the other
-matches.
+The colors of the match of a search that was gone to. A background of
+:code:`auto` is :opt:`match_color <kitten-pager.match_color>`.
 """,
 )
 color_opt('current_match_bg', 'auto', auto=True)
-color_opt('select_fg', 'auto', auto=True, long_text='The colors of the text that is selected')
+color_opt(
+    'select_fg',
+    'auto',
+    auto=True,
+    long_text="""
+The colors of the text that is selected. With :code:`auto`, they are the
+selection colors of the terminal, :opt:`selection_foreground and
+selection_background <kitty.selection_foreground>`, unless the background is too
+close to the colors of matches, when it is a fixed blue.
+""",
+)
 color_opt('select_bg', 'auto', auto=True)
+color_opt(
+    'hint_fg',
+    'auto',
+    auto=True,
+    long_text="""
+The colors of the labels of the hyperlinks to choose from, after pressing
+:kbd:`o`. A background of :code:`auto` is
+:opt:`match_color <kitten-pager.match_color>`.
+""",
+)
+color_opt('hint_bg', 'auto', auto=True)
+color_opt(
+    'link_color',
+    'auto',
+    auto=True,
+    long_text="""
+The color of the underline of the hyperlink under the mouse. With :code:`auto`,
+it is :opt:`url_color <kitty.url_color>` of :file:`kitty.conf`.
+""",
+)
+color_opt(
+    'scrollbar_mark_color',
+    'auto',
+    auto=True,
+    long_text="""
+The color of the marks of the matches of a search on the scrollbar, see
+:opt:`scrollbar_search_marks <kitten-pager.scrollbar_search_marks>`. With
+:code:`auto`, it is :opt:`search_bg <kitten-pager.search_fg>`, if that is set to a color,
+otherwise :opt:`match_color <kitten-pager.match_color>`, at full strength.
+""",
+)
+color_opt(
+    'scrollbar_current_mark_color',
+    'auto',
+    auto=True,
+    long_text="""
+The color of the mark of the match that was gone to on the scrollbar, which is
+taller than the others. With :code:`auto`, it is the background of the match
+that was gone to, see :opt:`current_match_bg <kitten-pager.current_match_fg>`.
+""",
+)
+color_opt(
+    'scrollbar_handle_color',
+    'auto',
+    auto=True,
+    long_text="""
+The colors of the handle and the track of the scrollbar. With :code:`auto`, they
+are :opt:`scrollbar_handle_color <kitty.scrollbar_handle_color>` and
+:opt:`scrollbar_track_color <kitty.scrollbar_track_color>` of :file:`kitty.conf`.
+Their opacity is that of :file:`kitty.conf`.
+""",
+)
+color_opt('scrollbar_track_color', 'auto', auto=True)
 color_opt(
     'status_fg',
     'white',

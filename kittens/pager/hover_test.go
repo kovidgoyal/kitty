@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils/style"
 	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
@@ -74,12 +75,19 @@ func underlined_cells(t *testing.T, a *app) []string {
 	for y, row := range frame.Rows {
 		p.Parse(fmt.Appendf(nil, "\x1b[%dH%s", y+1, row))
 	}
+	// the style of underlined cells, none if hyperlinks are not underlined
+	var want vt.CellStyle
+	if style := a.hover_style(); style != nil {
+		style(&want)
+	} else {
+		want.Decoration_fg = a.hover.opts.color
+	}
 	ans := make([]string, len(frame.Rows))
 	for y := range ans {
 		var b strings.Builder
 		for x := range a.view.columns {
 			st := s.Line(uint(y)).Style(x)
-			if st.Attrs.Decoration() == a.hover.opts.decoration && st.Decoration_fg == a.hover.opts.color {
+			if st.Attrs.Decoration() == a.hover.opts.decoration && st.Decoration_fg == want.Decoration_fg {
 				b.WriteByte('u')
 			} else {
 				b.WriteByte(' ')
@@ -138,6 +146,16 @@ func TestHyperlinkHover(t *testing.T) {
 	check(false)
 	move(3, 1)
 	check(true, "    uuuuuuuu", "uuuuu")
+	// in the color of kitty.conf, unless the pager has one
+	var st vt.CellStyle
+	if a.hover_style()(&st); st.Decoration_fg != opts.color {
+		t.Fatalf("the color of the underline: %v", st.Decoration_fg)
+	}
+	a.colors.link = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{IsIndex: true, Index: 1}}
+	if a.hover_style()(&st); st.Decoration_fg != vt.IndexColor(1) {
+		t.Fatalf("the color of the underline of the pager: %v", st.Decoration_fg)
+	}
+	a.colors.link.IsAuto = true
 	// the colors of the selection do not hide the underline
 	a.select_cells(TextPos{0, 0, 0}, TextPos{1, 0, 4})
 	if err := a.draw(); err != nil {

@@ -153,7 +153,7 @@ func (self *app) paint_hints() {
 	self.place_hints()
 	for _, h := range self.hints.hints {
 		if h.shown && strings.HasPrefix(h.label, self.hints.typed) && h.y < len(self.painted) {
-			self.term.draw(self.gutter+h.x, h.y, "\x1b[1;30;43m"+h.label+"\x1b[m")
+			self.term.draw(self.gutter+h.x, h.y, "\x1b[1;"+self.colors.hint.sgr()+"m"+h.label+"\x1b[m")
 			self.painted[h.y] = ""
 		}
 	}
