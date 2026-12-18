@@ -28,6 +28,8 @@ func new_test_app(t *testing.T, src *Source, follow bool) *app {
 	a := new_app(lp, NewConfig(), src, "test", follow)
 	// as if the terminal replied to the queries sent at the start
 	a.terminal_replied = true
+	// the loop is not run, so it cannot have timers
+	a.timers = &idle_timers{}
 	return a
 }
 

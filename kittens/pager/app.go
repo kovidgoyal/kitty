@@ -49,6 +49,11 @@ type app struct {
 	// When the last draw was, and whether a draw was put off until later
 	last_draw          time.Time
 	draw_later_pending bool
+	// The spinner next to the name of the document in the status line while
+	// its input is still read, and whether a timer to animate it is
+	// waiting, see streaming.go
+	spinner         *tui.Spinner
+	spinner_pending bool
 	// The parts of a row and a column the wheel scrolled by, that are not
 	// scrolled yet, when the terminal does not support smooth scrolling
 	wheel_pending, wheel_pending_x float64
@@ -220,7 +225,7 @@ func new_document(src *Source, name string, follow bool) *document {
 
 // A pager showing the input, which is read by another goroutine
 func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool) *app {
-	ans := &app{document: new_document(src, name, follow), lp: lp, conf: conf, term: loop_terminal{lp}, timers: lp, cursor_line: -1, follow_opt: follow}
+	ans := &app{document: new_document(src, name, follow), lp: lp, conf: conf, term: loop_terminal{lp}, timers: lp, cursor_line: -1, follow_opt: follow, spinner: tui.NewSpinner("dots")}
 	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
 	ans.hover.x, ans.hover.y = -1, -1
 	// the colors of the terminal are taken to be dark until it tells
@@ -1018,7 +1023,9 @@ func (self *app) draw() (err error) {
 	}
 	self.paint(frame.Rows)
 	self.paint_hints()
-	self.paint_status(frame)
+	if err = self.paint_status(frame); err != nil {
+		return err
+	}
 	if sm.supported && !sm.defined {
 		self.define_region(false)
 	}
@@ -1040,8 +1047,9 @@ func (self *app) draw() (err error) {
 }
 
 // Draw the status line, below the rows
-func (self *app) paint_status(frame Frame) {
+func (self *app) paint_status(frame Frame) error {
 	self.was_at_end = frame.AtEnd
 	self.last_draw = time.Now()
 	self.term.draw(0, len(self.painted), self.status_line(frame.Status))
+	return self.animate_spinner()
 }

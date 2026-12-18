@@ -158,6 +158,9 @@ func (self *app) status_line(pos string) string {
 		left = append(left, status_run{text: m, fg: to_status_color(c.mode_fg), bg: to_status_color(c.mode_bg), bold: true})
 	}
 	prominent.text = status_name(self.name, int(self.columns))
+	if self.streaming() {
+		prominent.text = self.spinner.Tick() + " " + prominent.text
+	}
 	left = append(left, prominent)
 	position := pos
 	if fs := self.file_status(); fs != "" {
@@ -184,8 +187,6 @@ func (self *app) status_line(pos string) string {
 		add((*e).Error(), palette_status_color(1), true)
 	} else if self.following {
 		add("Waiting for data, ctrl+c to stop", "", false)
-	} else if !self.input_done.Load() {
-		add("(loading)", "", false)
 	}
 	if self.count > 0 {
 		add(strconv.Itoa(self.count), "", true)
