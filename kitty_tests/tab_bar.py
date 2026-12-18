@@ -8,7 +8,20 @@ from unittest.mock import Mock, patch
 from kitty.borders import BorderColor
 from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, GLFW_RELEASE, LEFT_EDGE, TOP_EDGE, Color, Region, Screen
 from kitty.options.utils import copy_on_select, tab_title_wrap
-from kitty.tab_bar import CellRange, DrawData, ExtraData, TabBar, TabBarData, TabExtent, WindowDropTarget, as_rgb, powerline_symbols, truncate_line, wrap_title
+from kitty.tab_bar import (
+    CellRange,
+    DrawData,
+    ExtraData,
+    TabBar,
+    TabBarData,
+    TabExtent,
+    WindowDropTarget,
+    as_rgb,
+    powerline_symbols,
+    template_has_field,
+    truncate_line,
+    wrap_title,
+)
 from kitty.tabs import MouseEvents, TabManager
 from kitty.utils import color_as_int
 
@@ -605,6 +618,19 @@ class TestTabBar(BaseTest):
         # even when they follow a grapheme break, as Myanmar AA does
         self.ae(wrap_title('ab\u1000\u1031\u102c', 4).split('\n'), ['ab', '\u1000\u1031\u102c'])
         self.ae(wrap_title('a\u0915\u093fb', 3).split('\n'), ['a\u0915\u093f', 'b'])
+
+    def test_template_has_field(self) -> None:
+        self.assertTrue(template_has_field('{bell_symbol}{title}', 'bell_symbol'))
+        self.assertTrue(template_has_field("{bell_symbol if num_windows > 1 else ''}{title}", 'bell_symbol'))
+        self.assertFalse(template_has_field('{title}', 'bell_symbol'))
+        self.assertFalse(template_has_field('{fmt.fg.red}{title}', 'red'))
+        # expressions containing braces must not raise
+        q = "{'{}-'.format(session_name) if session_name else ''}{title}{' :{}:'.format(num_windows) if num_windows > 1 else ''}"
+        self.assertFalse(template_has_field(q, 'bell_symbol'))
+        self.assertTrue(template_has_field(q + '{bell_symbol}', 'bell_symbol'))
+        self.assertTrue(template_has_field("{'{}'.format(bell_symbol)}", 'bell_symbol'))
+        # invalid templates do not raise
+        self.assertFalse(template_has_field('{title', 'bell_symbol'))
 
     def test_truncate_line(self) -> None:
         self.ae(truncate_line('abcdef', 4), 'abc…')
