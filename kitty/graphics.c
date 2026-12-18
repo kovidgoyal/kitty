@@ -1031,6 +1031,18 @@ load_image_data(
         ABRT("ENODATA", "Insufficient image data: %zu < %zu", (buf_used), (data_sz)); \
     }
 
+// Decoding errors for data read from a file tell the client things about the
+// contents of a file it may not be able to read itself, for example, that it
+// is empty, or has a valid zlib header at some offset, so replace them with the
+// generic image file error.
+static void
+mask_decode_error_for_file_transmission(const GraphicsCommand *g) {
+    if (is_file_transmission(g->transmission_type)) {
+        log_error("Failed to decode image file data with error: %s", command_response);
+        set_command_failed_response(IMAGE_FILE_ERROR_CODE, "%s", IMAGE_FILE_ERROR_MSG);
+    }
+}
+
 static Image *
 process_image_data(GraphicsManager *self, Image *img, const GraphicsCommand *g, const uint32_t data_fmt) {
     bool needs_processing = g->compressed || data_fmt == PNG;
@@ -1047,6 +1059,7 @@ process_image_data(GraphicsManager *self, Image *img, const GraphicsCommand *g, 
                 IB;
                 if (!inflate_zlib(&self->currently_loading, buf, bufsz)) {
                     self->currently_loading.loading_completed_successfully = false;
+                    mask_decode_error_for_file_transmission(g);
                     return NULL;
                 }
                 break;
@@ -1058,6 +1071,7 @@ process_image_data(GraphicsManager *self, Image *img, const GraphicsCommand *g, 
                 IB;
                 if (!inflate_png(&self->currently_loading, buf, bufsz)) {
                     self->currently_loading.loading_completed_successfully = false;
+                    mask_decode_error_for_file_transmission(g);
                     return NULL;
                 }
                 break;

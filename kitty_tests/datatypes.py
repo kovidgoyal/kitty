@@ -624,8 +624,26 @@ class TestDataTypes(BaseTest):
         # the file to be opened first, since opening it leaks its existence
         for path in ('', '/proc/self/cmdline', '/proc/does-not-exist', '/sys/kernel', '/dev/null', '/dev/does-not-exist'):
             self.assertFalse(is_ok_to_read_image_path(path), path)
-        for path in ('/tmp/a.png', '/dev/shm/a.png', os.path.join(tempfile.gettempdir(), 'a.png')):
+        for path in ('/run/user/does-not-exist', '/run/systemd/x.png'):
+            self.assertFalse(is_ok_to_read_image_path(path), path)
+        for path in ('/tmp/a.png', '/dev/shm/a.png', '/run/shm/a.png', os.path.join(tempfile.gettempdir(), 'a.png')):
             self.assertTrue(is_ok_to_read_image_path(path), path)
+        # Symlinks in /proc must not be usable to get at files elsewhere
+        # and neither must symlinks to /proc
+        with tempfile.TemporaryDirectory() as tdir:
+            target = os.path.join(tdir, 'a.png')
+            open(target, 'wb').close()
+            self.assertTrue(is_ok_to_read_image_path(target), target)
+            if os.path.isdir('/proc/self'):
+                self.assertFalse(is_ok_to_read_image_path(f'/proc/self/root{target}'))
+                self.assertFalse(is_ok_to_read_image_path(f'/proc/self/cwd/../../..{target}'))
+                os.symlink('/proc/self/root', os.path.join(tdir, 'link'))
+                self.assertFalse(is_ok_to_read_image_path(f'{tdir}/link{target}'))
+                # .. must be applied after symlinks are resolved, not before
+                os.symlink('/', os.path.join(tdir, 'root'))
+                self.assertFalse(is_ok_to_read_image_path(f'{tdir}/root/../proc/self/root{target}'))
+            os.symlink('a.png', os.path.join(tdir, 'rel'))
+            self.assertTrue(is_ok_to_read_image_path(os.path.join(tdir, 'rel')))
         fifo = os.path.join(tempfile.gettempdir(), 'test-kitty-fifo')
         os.mkfifo(fifo)
         fifo_fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)

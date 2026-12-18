@@ -641,6 +641,55 @@ def is_path_in_temp_dir(path: str) -> bool:
     return False
 
 
+def resolves_via_magic_dir(path: str) -> bool:
+    """Check if resolving path passes through /proc or /sys at any point.
+
+    Symlinks in /proc such as /proc/self/cwd or /proc/self/fd/N resolve to
+    paths outside /proc, so checking only the fully resolved path is not
+    enough. This follows the same steps as the kernel does when resolving a
+    path, checking every intermediate location.
+    """
+    import stat
+
+    if not os.path.isabs(path):
+        # Not os.path.abspath() as that would collapse .. before symlinks are resolved
+        path = os.path.join(os.getcwd(), path)
+    pending = list(reversed(path.split(os.sep)))
+    resolved: list[str] = []
+    num_links = 0
+    while pending:
+        component = pending.pop()
+        if component in ('', '.'):
+            continue
+        if component == '..':
+            if resolved:
+                resolved.pop()
+            continue
+        resolved.append(component)
+        if resolved[0] in ('proc', 'sys'):
+            return True
+        current = os.sep + os.sep.join(resolved)
+        try:
+            st = os.lstat(current)
+        except OSError:
+            # The path does not exist (any further) so it cannot be opened,
+            # the remaining components cannot lead anywhere else.
+            return False
+        if stat.S_ISLNK(st.st_mode):
+            num_links += 1
+            if num_links > 40:  # same limit as linux, the open would fail with ELOOP
+                return True
+            try:
+                target = os.readlink(current)
+            except OSError:
+                return True
+            resolved.pop()
+            if os.path.isabs(target):
+                resolved = []
+            pending.extend(reversed(target.split(os.sep)))
+    return False
+
+
 def is_ok_to_read_image_path(path: str) -> bool:
     """Check if path may be read, based only on the path itself.
 
@@ -648,16 +697,21 @@ def is_ok_to_read_image_path(path: str) -> bool:
     can have side effects and the success or failure of the open leaks the
     existence of the file to the, possibly remote or sandboxed, client.
     """
-    if not path:
+    if not path or resolves_via_magic_dir(path):
         return False
     path = os.path.abspath(os.path.realpath(path))
     parts = path.split(os.sep)[1:]
     if len(parts) < 1:
         return False
-    if parts[0] in ('sys', 'proc', 'dev'):
-        if parts[0] == 'dev':
+    match parts[0]:
+        case 'sys' | 'proc':
+            return False
+        case 'dev':
             return len(parts) > 2 and parts[1] == 'shm'
-        return False
+        case 'run':
+            # /run/shm is where /dev/shm points to on some systems and the
+            # temp dir can be in /run/user/UID via TMPDIR
+            return (len(parts) > 2 and parts[1] == 'shm') or is_path_in_temp_dir(path)
     return True
 
 

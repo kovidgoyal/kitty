@@ -660,6 +660,16 @@ class TestGraphics(BaseTest):
                 sf.write(random_data[:7])
             for path in (os.path.join(tdir, 'does-not-exist'), tdir, small):
                 self.ae(pl(path, s=1024, v=8, t='f'), generic_error, path)
+            # Ditto for errors from decoding the data read from a file, which
+            # would otherwise reveal that a file exists, even an empty one,
+            # or something about its contents
+            empty = os.path.join(tdir, 'empty')
+            open(empty, 'wb').close()
+            for path in (os.path.join(tdir, 'does-not-exist'), empty, small):
+                self.ae(pl(path, f=100, t='f'), generic_error, path)
+                self.ae(pl(path, s=1, v=1, t='f', o='z'), generic_error, path)
+            # Data not from a file still gets the detailed error
+            self.assertNotEqual(pl(random_data[:7], s=1, v=1, o='z'), generic_error)
 
             # Failing to read a file must not leak the file descriptor opened
             # for it, else a client can exhaust the process wide fd limit
@@ -769,6 +779,17 @@ class TestGraphics(BaseTest):
                 f.write(random_data), f.flush()
                 sl(f.name, s=1024, v=8, t='f', expecting_data=random_data)
                 self.ae(boss.fd_checks[-1], f.name)
+                # But not via symlinks in /proc that resolve to them, either
+                # directly or through another symlink
+                if os.path.isdir('/proc/self'):
+                    num_fd_checks = len(boss.fd_checks)
+                    via_proc = f'/proc/{os.getpid()}/root{f.name}'
+                    self.ae(pl(via_proc, s=1024, v=8, t='f'), generic_error, via_proc)
+                    with tempfile.TemporaryDirectory() as tdir:
+                        link = os.path.join(tdir, 'link')
+                        os.symlink(f'/proc/{os.getpid()}/root', link)
+                        self.ae(pl(link + f.name, s=1024, v=8, t='f'), generic_error, link)
+                    self.ae(num_fd_checks, len(boss.fd_checks), 'A file reached via /proc was opened')
         finally:
             set_boss(None)
         s.reset()
