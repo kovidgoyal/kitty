@@ -111,7 +111,20 @@ func TestRowCounterGoroutine(t *testing.T) {
 	v := new_test_view(t, s, false, 80, 5)
 	done := make(chan bool, 4)
 	v.rows_counted = func() { done <- true }
-	if f := render(t, v); f.RowsCounted || f.Status != "0%" {
+	// the goroutine counts once the view is rendered, as otherwise it can
+	// count the rows down to the view before it is
+	c, err := v.row_counter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := make(chan bool)
+	c.before_counting = func() { <-rendered }
+	f := render(t, v)
+	close(rendered)
+	if v.rows != c {
+		t.Fatal("the rows are counted again for the render")
+	}
+	if f.RowsCounted || f.Status != "0%" {
 		t.Fatalf("rows counted at once: %v %s", f.RowsCounted, f.Status)
 	}
 	select {

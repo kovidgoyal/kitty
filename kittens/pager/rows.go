@@ -88,6 +88,9 @@ type row_counter struct {
 
 	// The last line whose row was looked up, see line_row()
 	cached_line, cached_row int
+
+	// Called by the goroutine counting before it counts, in tests
+	before_counting func()
 }
 
 // A counter of the rows, nil if the source is no longer of the generation
@@ -195,6 +198,9 @@ func (self *row_counter) catch_up(size int64, done func()) bool {
 		self.running = true
 		self.lock.Unlock()
 		go func() {
+			if self.before_counting != nil {
+				self.before_counting()
+			}
 			self.count(size)
 			self.lock.Lock()
 			self.running = false

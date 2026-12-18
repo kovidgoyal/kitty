@@ -157,10 +157,12 @@ func TestRehighlight(t *testing.T) {
 	if len(lines) != 11 {
 		t.Fatalf("the lines filtered are %v", lines)
 	}
+	// before it is highlighted again, which a goroutine does at once
+	base := source_data(a.filter.base.src)
 	if err := a.on_color_scheme_change(loop.DARK_COLOR_PREFERENCE); err != nil {
 		t.Fatal(err)
 	}
-	restyled(a.filter.base, source_data(a.filter.base.src))
+	restyled(a.filter.base, base)
 	restyled(a.document, filtered)
 	if a.filter == nil || a.filter.lines == nil || len(a.filter.lines) != 11 || a.message != "" {
 		t.Fatalf("the filter is %v, the message %q", a.filter, a.message)
