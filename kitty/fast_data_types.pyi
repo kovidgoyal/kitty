@@ -617,6 +617,7 @@ def dbus_send_notification(
     category: str = '',
     muted: bool = False,
     desktop_entry: str = '',
+    image_path: str = '',
 ) -> int:
     pass
 

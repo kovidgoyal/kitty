@@ -9,6 +9,7 @@ from contextlib import suppress
 from enum import Enum
 from functools import partial
 from itertools import count
+from pathlib import Path
 from typing import Any, NamedTuple, Set
 from weakref import ReferenceType, ref
 
@@ -242,6 +243,7 @@ class NotificationCommand:
     urgency: Urgency | None = None
     icon_data_key: str = ''
     icon_names: tuple[str, ...] = ()
+    app_icon_names: tuple[str, ...] = ()
     application_name: str = ''
     notification_types: tuple[str, ...] = ()
     timeout: int = -2
@@ -336,6 +338,11 @@ class NotificationCommand:
                         self.icon_names += (base64_decode(v).decode('utf-8'),)
                     except Exception:
                         self.log(f'Ignoring invalid icon name in notification: {v!r}')
+                elif k == 'N':
+                    try:
+                        self.app_icon_names += (base64_decode(v).decode('utf-8'),)
+                    except Exception:
+                        self.log(f'Ignoring invalid application icon name in notification: {v!r}')
                 elif k == 'f':
                     try:
                         self.application_name = base64_decode(v).decode('utf-8')
@@ -374,6 +381,8 @@ class NotificationCommand:
             self.icon_data_key = prev.icon_data_key
         if prev.icon_names:
             self.icon_names = prev.icon_names + self.icon_names
+        if prev.app_icon_names:
+            self.app_icon_names = prev.app_icon_names + self.app_icon_names
         if not self.application_name:
             self.application_name = prev.application_name
         if prev.notification_types:
@@ -482,6 +491,7 @@ class DesktopIntegration:
     supports_sound: bool = True
     supports_sound_names: str = 'xdg-names'
     supports_timeout_natively: bool = True
+    supports_app_icon: bool = True
 
     def __init__(self, notification_manager: 'NotificationManager'):
         self.notification_manager = notification_manager
@@ -518,8 +528,9 @@ class DesktopIntegration:
         i = f'i={identifier or "0"}:'
         p = ','.join(x.value for x in PayloadType if x.value and self.payload_type_supported(x))
         c = ':c=1' if self.supports_close_events else ''
+        n = ':N=1' if self.supports_app_icon else ''
         s = 'system,silent,' + ','.join(sorted(standard_sound_names))
-        return f'99;{i}p=?;a={actions}:o={when}:u={urgency}:p={p}{c}:w=1:s={s}'
+        return f'99;{i}p=?;a={actions}:o={when}:u={urgency}:p={p}{c}:w=1:s={s}{n}'
 
 
 class MacOSNotificationCategory(NamedTuple):
@@ -532,6 +543,8 @@ class MacOSIntegration(DesktopIntegration):
     supports_close_events: bool = False
     supports_sound_names: str = ''
     supports_timeout_natively: bool = False
+    # macOS always uses the icon of the application posting the notification
+    supports_app_icon: bool = False
 
     def initialize(self) -> None:
         from .fast_data_types import cocoa_set_notification_activated_callback
@@ -822,26 +835,35 @@ class FreeDesktopIntegration(DesktopIntegration):
         from .fast_data_types import dbus_send_notification
         from .xdg import icon_exists, icon_for_appname, icon_theme_name, kitty_desktop_entry
 
-        app_icon = ''
-        if nc.icon_names:
-            theme = icon_theme_name()
-            for name in nc.icon_names:
+        theme = icon_theme_name() if nc.icon_names or nc.app_icon_names else ''
+
+        def resolve_icon_names(names: tuple[str, ...]) -> str:
+            for name in names:
                 if sn := standard_icon_names.get(name):
-                    app_icon = sn[0]
-                    break
+                    return sn[0]
                 if icon_exists(name, theme):
-                    app_icon = name
-                    break
-            if not app_icon:
-                # None of the names were found locally, let the notification
-                # server try to resolve one. Earlier names are typically more
-                # specific, such as application identifiers for other
-                # platforms, so the last name is the most likely to exist.
-                app_icon = nc.icon_path or nc.icon_names[-1]
+                    return name
+            return ''
+
+        # When none of the names are found locally, let the notification
+        # server try to resolve one. Earlier names are typically more
+        # specific, such as application identifiers for other platforms, so
+        # the last name is the most likely to exist.
+        icon = resolve_icon_names(nc.icon_names)
+        icon_is_path = not icon and bool(nc.icon_path)
+        if icon_is_path:
+            icon = nc.icon_path
+        elif not icon and nc.icon_names:
+            icon = nc.icon_names[-1]
+        image_path = ''
+        if nc.app_icon_names:
+            # The application specified its icon separately, so send that as
+            # app_icon and the notification specific icon, if any, in the
+            # image-path hint, which notification servers display separately.
+            app_icon = resolve_icon_names(nc.app_icon_names) or nc.app_icon_names[-1]
+            image_path = Path(os.path.abspath(icon)).as_uri() if icon_is_path else icon
         else:
-            app_icon = nc.icon_path or icon_for_appname(nc.application_name)
-        if not app_icon:
-            app_icon = get_custom_window_icon()[1] or logo_png_file
+            app_icon = icon or icon_for_appname(nc.application_name) or get_custom_window_icon()[1] or logo_png_file
 
         body = nc.body
         if self.supports_body_markup:
@@ -860,6 +882,7 @@ class FreeDesktopIntegration(DesktopIntegration):
         desktop_notification_id = dbus_send_notification(
             app_name=nc.application_name or 'kitty',
             app_icon=app_icon,
+            image_path=image_path,
             title=nc.title,
             body=body,
             actions=actions,
@@ -874,7 +897,7 @@ class FreeDesktopIntegration(DesktopIntegration):
             desktop_entry=kitty_desktop_entry() if nc.application_name in ('', 'kitty') else '',
         )
         if debug_desktop_integration:
-            log_error(f'Requested creation of notification with {desktop_notification_id=} {app_icon=}')
+            log_error(f'Requested creation of notification with {desktop_notification_id=} {app_icon=} {image_path=}')
         if existing_desktop_notification_id and replaces_dbus_id:
             self.dbus_to_desktop.pop(replaces_dbus_id, None)
             self.desktop_to_dbus.pop(existing_desktop_notification_id, None)

@@ -259,6 +259,25 @@ If no icon is specified, but the ``f`` key (application name) is specified, the
 terminal emulator should use the value of the ``f`` key to try to find a
 suitable icon.
 
+Specifying a separate application icon
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. versionadded:: 1.0.0
+   Separate application icons
+
+Some notification systems display an application icon alongside the
+application name, separately from the notification's own icon. Applications can
+specify this icon, by name, using the ``N`` key. It works exactly like the
+``n`` key: its value is :ref:`base64` encoded UTF-8 text, it can be specified
+multiple times and the first name that is found is used. When the ``N`` key is
+present, the icon specified with the ``n`` key or with transmitted icon data is
+displayed as the notification icon, separately from the application icon.
+When it is absent, the terminal emulator is free to use the notification
+icon as the application icon, as before. Terminal emulators running on
+platforms that do not support a separate application icon should ignore this
+key. For example, on macOS the application icon is always the icon of the
+terminal emulator. Support for this key can be :ref:`queried <notifications_query>`.
+
 Adding icons by transmitting icon data
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -331,8 +350,6 @@ The terminal *must not* send a response unless report is requested with
    when hovering the notification. Generally, using more than two or three
    buttons is not a good idea.
 
-.. _notifications_query:
-
 Playing a sound with notifications
 -----------------------------------------
 
@@ -364,6 +381,8 @@ probably support the `standard sound names
 Support for sound names can be queried as described below.
 
 
+.. _notifications_query:
+
 Querying for support
 -------------------------
 
@@ -394,6 +413,9 @@ Key      Value
 
 ``c``    ``c=1`` if the terminal supports close events, otherwise the ``c``
          must be omitted.
+
+``N``    ``N=1`` if the terminal supports a separate application icon via the
+         ``N`` key, otherwise the ``N`` key must be omitted.
 
 ``o``    Comma separated list of occasions from the ``o`` key that the
          terminal implements. If no occasions are supported, the value
@@ -460,7 +482,11 @@ Key      Value                 Default    Description
 
 ``n``    :ref:`base64`         ``unset``  Icon name. Can be specified multiple times.
          encoded UTF-8
-         application name
+         icon name
+
+``N``    :ref:`base64`         ``unset``  Application icon name. Can be specified multiple times.
+         encoded UTF-8
+         icon name
 
 ``o``    One of ``always``,    ``always`` When to honor the notification request. ``unfocused`` means when the window
          ``unfocused`` or                 the notification is sent on does not have keyboard focus. ``invisible``

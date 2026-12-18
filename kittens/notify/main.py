@@ -29,6 +29,16 @@ default=kitten-notify
 The application name for the notification.
 
 
+--app-icon
+type=list
+The name of the icon for the application sending the notification, displayed
+alongside the application name, separately from the notification icon. Uses the
+same lookup rules as :option:`--icon`. Can be specified multiple times, the first
+name that is found will be used. Currently only supported on Linux. Notification
+servers that display only a single icon will show the notification icon, if one
+is specified, otherwise the application icon.
+
+
 --button -b
 type=list
 Add a button with the specified text to the notification. Can be specified multiple times for multiple buttons.

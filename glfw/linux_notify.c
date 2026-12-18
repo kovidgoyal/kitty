@@ -192,6 +192,7 @@ glfw_dbus_send_user_notification(const GLFWDBUSNotificationData *n, GLFWDBusnoti
     if (n->category && n->category[0]) append_sv_dictionary_entry("category", DBUS_TYPE_STRING, n->category);
     if (n->muted) append_sv_dictionary_entry("suppress-sound", DBUS_TYPE_BOOLEAN, n->muted);
     if (n->desktop_entry && n->desktop_entry[0]) append_sv_dictionary_entry("desktop-entry", DBUS_TYPE_STRING, n->desktop_entry);
+    if (n->image_path && n->image_path[0]) append_sv_dictionary_entry("image-path", DBUS_TYPE_STRING, n->image_path);
 
     check_call(dbus_message_iter_close_container, &args, &array);
     APPEND(args, DBUS_TYPE_INT32, n->timeout)

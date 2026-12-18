@@ -409,6 +409,10 @@ Detailed list of changes
   exactly, leaving gaps or clipping the last character, depending on the font
   and its size (:iss:`11129`)
 
+- Desktop notifications protocol: Allow specifying the icon of the application
+  sending the notification separately from the notification icon, with the new
+  ``N`` key and the :option:`kitten notify --app-icon` option (:iss:`11132`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

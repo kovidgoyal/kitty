@@ -24,6 +24,7 @@ def n(
     notification_types=(),
     timeout=-1,
     sound='system',
+    app_icon_names=(),
 ):
     return {
         'title': title,
@@ -36,6 +37,7 @@ def n(
         'notification_types': notification_types,
         'timeout': timeout,
         'sound': sound,
+        'app_icon_names': app_icon_names,
     }
 
 
@@ -81,6 +83,7 @@ class DesktopIntegration(DesktopIntegration):
             cmd.notification_types,
             timeout=cmd.timeout,
             sound=cmd.sound_name,
+            app_icon_names=cmd.app_icon_names,
         )
         self.notifications.append(ans)
         return self.counter
@@ -274,12 +277,23 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     # Test querying
     h('i=xyz:p=?')
     self.assertFalse(di.notifications)
-    qr = 'a=focus,report:o=always,unfocused,invisible:u=0,1,2:p=title,body,?,close,icon,alive,buttons:c=1:w=1:s=system,silent,error,info,question,warn,warning'
+    qr = (
+        'a=focus,report:o=always,unfocused,invisible:u=0,1,2:p=title,body,?,close,icon,alive,buttons:c=1:w=1'
+        ':s=system,silent,error,info,question,warn,warning:N=1'
+    )
     self.ae(ch.responses, [f'99;i=xyz:p=?;{qr}'])
     reset()
     h('p=?')
     self.assertFalse(di.notifications)
     self.ae(ch.responses, [f'99;i=0:p=?;{qr}'])
+    reset()
+    di.supports_app_icon = False
+    h('p=?')
+    self.ae(ch.responses, [f'99;i=0:p=?;{qr.removesuffix(":N=1")}'])
+    di.supports_app_icon = True
+    from kitty.notifications import MacOSIntegration
+
+    self.assertFalse(MacOSIntegration.supports_app_icon)
 
     # Test MIME streaming
     for padding in (True, False):
@@ -331,11 +345,12 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     self.assertFalse(os.path.exists(cache_dir))
 
     # Test icons
-    def send_with_icon(data='', n='', g=''):
+    def send_with_icon(data='', n='', g='', N=''):
         m = ''
-        if n:
-            for x in n.split(','):
-                m += f'n={standard_b64encode(x.encode()).decode()}:'
+        for key, val in (('n', n), ('N', N)):
+            if val:
+                for x in val.split(','):
+                    m += f'{key}={standard_b64encode(x.encode()).decode()}:'
         if g:
             m += f'g=({g}:'
         h(f'i=9:d=0:{m};title')
@@ -356,6 +371,13 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     self.ae(di.notifications[-1], n(icon_path=dc.hash(b'2')))
     send_with_icon(data='3')
     self.ae(di.notifications[-1], n(icon_path=dc.hash(b'3')))
+    send_with_icon(n='mycon', N='app1,app2')
+    self.ae(di.notifications[-1], n(icon_names=('mycon',), app_icon_names=('app1', 'app2')))
+    reset()
+    # app icon names accumulate across chunks
+    h(f'i=10:d=0:N={standard_b64encode(b"app1").decode()};title')
+    h(f'i=10:N={standard_b64encode(b"app2").decode()}')
+    self.ae(di.notifications[-1], n(app_icon_names=('app1', 'app2')))
     reset()
 
 
@@ -509,9 +531,11 @@ class TestNotifications(BaseTest):
 
         portal_theme = ''
         app_icons: list[object] = []
+        image_paths: list[object] = []
 
         def send_notification(**kw: object) -> int:
             app_icons.append(kw['app_icon'])
+            image_paths.append(kw.get('image_path', ''))
             return len(app_icons)
 
         with (
@@ -592,6 +616,25 @@ class TestNotifications(BaseTest):
                     self.ae(notify('app-id', 'tools-wizard', 'missing'), 'tools-wizard')
                     self.ae(notify('app-id', 'warning', 'tools-wizard'), 'dialog-warning')
                     self.ae(notify('app-id', 'other-missing'), 'other-missing')
+                    self.ae(image_paths, ['', '', ''])
+
+                    def notify_with_app_icon(names: tuple[str, ...], app_names: tuple[str, ...], data: str = '') -> tuple[object, object]:
+                        m = ':'.join(f'{k}={standard_b64encode(x.encode()).decode()}' for k, v in (('n', names), ('N', app_names)) for x in v)
+                        i = f'a{len(app_icons)}'
+                        if data:
+                            nm.handle_notification_cmd(1, 99, f'i={i}:d=0:{m};title')
+                            nm.handle_notification_cmd(1, 99, f'i={i}:p=icon;{data}')
+                        else:
+                            nm.handle_notification_cmd(1, 99, f'i={i}:{m};title')
+                        return app_icons[-1], image_paths[-1]
+
+                    self.ae(notify_with_app_icon(('warning',), ('missing', 'tools-wizard')), ('tools-wizard', 'dialog-warning'))
+                    self.ae(notify_with_app_icon(('missing', 'other-missing'), ('app-missing',)), ('app-missing', 'other-missing'))
+                    self.ae(notify_with_app_icon((), ('hi-icon',)), ('hi-icon', ''))
+                    app_icon, image_path = notify_with_app_icon(('missing',), ('hi-icon',), data='1')
+                    self.ae(app_icon, 'hi-icon')
+                    self.assertTrue(str(image_path).startswith('file:///'), image_path)
+                    self.ae(str(image_path).rpartition('/')[2], nm.icon_data_cache.hash(b'1'))
                     portal_theme = ''  # falls back to gtk4-theme which does not exist, so default
                     self.ae(notify('tools-wizard', 'adw-icon'), 'adw-icon')
             finally:

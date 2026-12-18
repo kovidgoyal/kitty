@@ -1165,7 +1165,7 @@ typedef struct GLFWTitlebarFont {
 } GLFWTitlebarFont;
 
 typedef struct GLFWDBUSNotificationData {
-    const char *app_name, *icon, *summary, *body, *category, *desktop_entry, **actions;
+    const char *app_name, *icon, *image_path, *summary, *body, *category, *desktop_entry, **actions;
     size_t num_actions;
     int32_t timeout;
     uint8_t urgency;

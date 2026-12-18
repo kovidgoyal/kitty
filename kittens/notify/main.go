@@ -65,6 +65,9 @@ func (p *parsed_data) create_metadata() string {
 	for _, x := range p.opts.Icon {
 		ans = append(ans, "n="+b64encode(x))
 	}
+	for _, x := range p.opts.AppIcon {
+		ans = append(ans, "N="+b64encode(x))
+	}
 	if p.opts.IconCacheId != "" {
 		ans = append(ans, "g="+p.opts.IconCacheId)
 	}
