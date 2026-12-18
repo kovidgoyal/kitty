@@ -329,6 +329,8 @@ const (
 	sb_track_middle
 	sb_track_bottom
 	sb_handle
+	sb_match
+	sb_current_match
 	sb_num_images
 )
 
@@ -340,21 +342,39 @@ const (
 // the scrollback.
 const scrollbar_max_id = math.MaxInt32
 
-// The z-index of the images of the scrollbar, above the text and the images of the input
-const scrollbar_z_index = math.MaxInt32 - 1
+// The z-index of the track of the scrollbar, above the text and the images of
+// the input, the marks of the search, the mark of the current match and the
+// handle are above it, in that order
+const scrollbar_z_index = math.MaxInt32 - 3
 
 // An image of the scrollbar, a rectangle, with rounded corners of the radius,
-// filled with the color at the opacity, which is transmitted when it changes
+// filled with the color at the opacity, which is transmitted when it changes.
+// If indexed is set, the color is the color of the palette of the terminal
+// with the index instead, which the terminal draws the image in, see
+// indexed_color_data in docs/graphics-protocol.rst, so that it is the color
+// of the palette the terminal has, and changes with it.
 type scrollbar_image struct {
 	width, height, radius int
 	color                 style.RGBA
 	opacity               float64
+	indexed               bool
+	index                 uint8
+}
+
+// The format of the pixels of the image
+func (self scrollbar_image) format() graphics.GRT_f {
+	if self.indexed {
+		return graphics.GRT_format_indexed_alpha
+	}
+	return graphics.GRT_format_rgba
 }
 
 // The pixels of the image, RGBA, the color with the opacity and the
-// coverage of the rounded rectangle as alpha, anti-aliased
+// coverage of the rounded rectangle as alpha, anti-aliased, or the index of
+// the color and the alpha, if indexed
 func (self scrollbar_image) pixels() []byte {
-	ans := make([]byte, 4*self.width*self.height)
+	bpp := utils.IfElse(self.indexed, 2, 4)
+	ans := make([]byte, bpp*self.width*self.height)
 	r := min(float64(self.radius), float64(self.width)/2, float64(self.height)/2)
 	w, h := float64(self.width), float64(self.height)
 	opacity := min(1, max(0, self.opacity))
@@ -369,9 +389,13 @@ func (self scrollbar_image) pixels() []byte {
 				dy := max(r-py, py-(h-r), 0)
 				coverage = min(1, max(0, r-math.Hypot(dx, dy)+0.5))
 			}
-			ans[i], ans[i+1], ans[i+2] = self.color.Red, self.color.Green, self.color.Blue
-			ans[i+3] = uint8(math.Round(255 * opacity * coverage))
-			i += 4
+			alpha := uint8(math.Round(255 * opacity * coverage))
+			if self.indexed {
+				ans[i], ans[i+1] = self.index, alpha
+			} else {
+				ans[i], ans[i+1], ans[i+2], ans[i+3] = self.color.Red, self.color.Green, self.color.Blue, alpha
+			}
+			i += bpp
 		}
 	}
 	return ans
@@ -475,6 +499,10 @@ type scrollbar_state struct {
 	images map[uint32]scrollbar_image
 	anchor *[2]int
 	placed map[[2]uint32]string
+	// The marks of the matches of the search, and what they were computed
+	// for, see app.scrollbar_search_marks()
+	marks     search_marks
+	marks_key search_marks_key
 }
 
 // The images transmitted to the terminal are gone, as after the pager was suspended
@@ -543,7 +571,7 @@ func (self *scrollbar_state) transmit(term terminal, id uint32, im scrollbar_ima
 	}
 	gc := graphics.GraphicsCommand{}
 	gc.SetAction(graphics.GRT_action_transmit).SetQuiet(graphics.GRT_quiet_silent).SetImageId(id).SetFormat(
-		graphics.GRT_format_rgba).SetDataWidth(uint64(im.width)).SetDataHeight(uint64(im.height))
+		im.format()).SetDataWidth(uint64(im.width)).SetDataHeight(uint64(im.height))
 	term.write(gc.AsAPC(im.pixels()))
 	if self.images == nil {
 		self.images = map[uint32]scrollbar_image{}
@@ -563,7 +591,7 @@ func (self *scrollbar_state) transmit(term terminal, id uint32, im scrollbar_ima
 
 // Draw the scrollbar of the geometry, in a window of the columns and rows,
 // above the status line, the anchor of the images is placed in
-func (self *scrollbar_state) draw(term terminal, g scrollbar_geometry, columns, rows, cw, ch int, handle_color, track_color style.RGBA) {
+func (self *scrollbar_state) draw(term terminal, g scrollbar_geometry, columns, rows, cw, ch int, handle_color, track_color style.RGBA, marks search_marks, mark_color, current_mark_color style.ColorOrIndex) {
 	self.ensure_ids(term)
 	ids := &self.ids
 	// the anchor, an image of a transparent pixel, in the last cell of the status line
@@ -601,6 +629,17 @@ func (self *scrollbar_state) draw(term terminal, g scrollbar_geometry, columns, 
 			}
 		}
 	}
+	if len(marks.slots) > 0 || marks.current > -1 {
+		mh := search_mark_height(ch)
+		ps := search_mark_placements(marks, g, mh, ids[sb_match], ids[sb_current_match])
+		n := len(marks.slots)
+		if n > 0 {
+			place(ids[sb_match], search_mark_image(g.width, mh, mark_color), ps[:n]...)
+		}
+		if marks.current > -1 {
+			place(ids[sb_current_match], search_mark_image(g.width, mh, current_mark_color), ps[n:]...)
+		}
+	}
 	place(ids[sb_handle], scrollbar_image{width: g.width, height: g.handle_height, radius: g.radius, color: handle_color, opacity: self.opts.handle_opacity},
 		scrollbar_placement{ids[sb_handle], 1, g.left, g.handle_top})
 
@@ -614,8 +653,13 @@ func (self *scrollbar_state) draw(term terminal, g scrollbar_geometry, columns, 
 		seen[key] = true
 		col, row := p.x/cw, p.y/ch
 		z := scrollbar_z_index
-		if p.id == ids[sb_handle] {
+		switch p.id {
+		case ids[sb_match]:
 			z++
+		case ids[sb_current_match]:
+			z += 2
+		case ids[sb_handle]:
+			z += 3
 		}
 		cmd := fmt.Sprintf("\x1b_Ga=p,q=2,C=1,i=%d,p=%d,P=%d,Q=1,H=%d,V=%d,X=%d,Y=%d,z=%d\x1b\\",
 			p.id, p.placement, ids[sb_anchor], col-anchor[0], row-anchor[1], p.x-col*cw, p.y-row*ch, z)
@@ -644,7 +688,8 @@ func (self *app) scrollbar_geometry(f *Frame, hovering, wide bool) (scrollbar_ge
 		return scrollbar_geometry{}, scroll_position{}, false
 	}
 	pos, ok := frame_position(f)
-	if !ok || !sb.opts.shown(!pos.at_end, hovering) {
+	// the scrollbar is shown while it has the marks of a search, as when scrolled
+	if !ok || !sb.opts.shown(!pos.at_end || self.has_search_marks(), hovering) {
 		return scrollbar_geometry{}, pos, false
 	}
 	g, ok := sb.opts.geometry(pos, wide, int(self.columns), len(self.painted), self.cell_width, self.cell_height)
@@ -658,14 +703,15 @@ func (self *app) paint_scrollbar(f *Frame) {
 		return
 	}
 	hovering := sb.hovering || sb.dragging
-	g, _, ok := self.scrollbar_geometry(f, hovering, hovering)
+	g, pos, ok := self.scrollbar_geometry(f, hovering, hovering)
 	if !ok {
 		sb.hide(self.term, false)
 		return
 	}
 	light := self.light.Load()
 	sb.draw(self.term, g, int(self.columns), len(self.painted), self.cell_width, self.cell_height,
-		sb.colors.resolve(sb.opts.handle_color, light), sb.colors.resolve(sb.opts.track_color, light))
+		sb.colors.resolve(sb.opts.handle_color, light), sb.colors.resolve(sb.opts.track_color, light),
+		self.scrollbar_search_marks(pos, g), self.colors.search_bg, self.colors.current_match_bg)
 }
 
 // Scroll to where the handle is at the fraction of the track, as dragging

@@ -1,0 +1,168 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package pager
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/kovidgoyal/kitty/tools/utils/style"
+)
+
+func TestRowEstimator(t *testing.T) {
+	e := row_estimator{marks: []row_mark{{line: 2, row: 4}, {line: 10, row: 30}, {line: 20, row: 40}}, num_lines: 30, rows: 70}
+	for _, c := range []struct {
+		line int
+		row  float64
+	}{{0, 0}, {1, 2}, {2, 4}, {6, 17}, {10, 30}, {15, 35}, {20, 40}, {25, 55}, {30, 70}} {
+		if r := e.row(c.line); r != c.row {
+			t.Fatalf("the row of line %d is %v not %v", c.line, r, c.row)
+		}
+	}
+	e = row_estimator{num_lines: 10, rows: 20}
+	if r := e.row(5); r != 10 {
+		t.Fatalf("the row of line 5 with no marks is %v", r)
+	}
+}
+
+// The slots of the placements of the image of the scrollbar on the terminal,
+// sorted, checking that they are at their slot of the track
+func placed_marks(t *testing.T, a *app, term *sim_terminal, id uint32) (ans []int) {
+	t.Helper()
+	g, _, ok := a.scrollbar_geometry(&a.frame, false, false)
+	if !ok {
+		t.Fatal("the scrollbar is not shown")
+	}
+	mh := search_mark_height(sb_ch)
+	for k := range term.images {
+		if k[0] != fmt.Sprint(id) {
+			continue
+		}
+		var p uint32
+		fmt.Sscan(k[1], &p)
+		x, y, _ := scrollbar_image_at(term, id, p)
+		slot := (y - g.track_top) / mh
+		if x != g.left || y != g.track_top+slot*mh || (id == a.scrollbar.ids[sb_match] && p != uint32(slot+1)) {
+			t.Fatalf("the mark %d of %d is at %d,%d", p, id, x, y)
+		}
+		ans = append(ans, slot)
+	}
+	slices.Sort(ans)
+	return
+}
+
+func TestAppScrollbarSearchMarks(t *testing.T) {
+	opts := default_scrollbar_options()
+	opts.gap = 0
+	a, term := scrollbar_app(t, 100, opts)
+	sb := &a.scrollbar
+	draw := func() {
+		t.Helper()
+		if err := a.draw(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	search := func(query string) *Search {
+		t.Helper()
+		s, err := NewSearch(a.src, query, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run_search(t, s)
+		a.clear_search()
+		a.search.Store(s)
+		a.highlight_matches(s)
+		draw()
+		return s
+	}
+	// the slot of a line, at the end of the input, which the scrollbar is not shown at when not scrolled
+	if err := a.dispatch_action("scroll_to", "end"); err != nil {
+		t.Fatal(err)
+	}
+	draw()
+	if _, _, ok := a.scrollbar_geometry(&a.frame, false, false); ok {
+		t.Fatal("the scrollbar is shown at the end without a search")
+	}
+	pos, _ := frame_position(&a.frame)
+	if !pos.rows {
+		t.Fatal("the rows are not counted")
+	}
+	num_slots := sb_rows * sb_ch / search_mark_height(sb_ch)
+	slot := func(line int) int { return line * num_slots / pos.total }
+	search("line 1")
+	want := []int{}
+	for _, line := range []int{1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19} {
+		if n := slot(line); len(want) == 0 || want[len(want)-1] != n {
+			want = append(want, n)
+		}
+	}
+	if d := cmp.Diff(want, placed_marks(t, a, term, sb.ids[sb_match])); d != "" {
+		t.Fatalf("the marks of the matches, shown at the end:\n%s", d)
+	}
+	if m := placed_marks(t, a, term, sb.ids[sb_current_match]); len(m) != 0 {
+		t.Fatalf("the mark of the current match without one: %v", m)
+	}
+	transmissions := term.transmissions
+	// the current match
+	if err := a.view.ShowMatch(Match{Line: 15, Start: 0, End: 6}); err != nil {
+		t.Fatal(err)
+	}
+	draw()
+	if d := cmp.Diff([]int{slot(15)}, placed_marks(t, a, term, sb.ids[sb_current_match])); d != "" {
+		t.Fatalf("the mark of the current match:\n%s", d)
+	}
+	if term.transmissions != transmissions+1 {
+		t.Fatalf("the mark of the current match transmitted %d images", term.transmissions-transmissions)
+	}
+	// the colors of the palette of the terminal are drawn by it, except the special ones
+	g, _, _ := a.scrollbar_geometry(&a.frame, false, false)
+	a.colors.search_bg = style.ColorOrIndex{IsIndex: true, Index: 3}
+	draw()
+	if im, want := term.image(sb.ids[sb_match]), fmt.Sprintf("f=16,s=%d,v=2 %v", g.width, slices.Repeat([]byte{3, 255}, 2*g.width)); im != want {
+		t.Fatalf("the image of the marks of a color of the palette: %s", im)
+	}
+	a.colors.search_bg = style.ColorOrIndex{IsIndex: true, Index: 255}
+	draw()
+	if im := term.image(sb.ids[sb_match]); !strings.HasPrefix(im, fmt.Sprintf("f=,s=%d,v=2 [238 238 238 255 ", g.width)) {
+		t.Fatalf("the image of the marks of a special color of the palette: %s", im)
+	}
+	if len(placed_marks(t, a, term, sb.ids[sb_match])) != len(want) {
+		t.Fatal("the marks are not placed again after the image changed")
+	}
+	// another search, with many more matches, has no more marks than slots,
+	// and re-uses the images of the marks
+	transmissions = term.transmissions
+	search("line")
+	if m := placed_marks(t, a, term, sb.ids[sb_match]); len(m) != num_slots || m[0] != 0 || m[len(m)-1] != num_slots-1 {
+		t.Fatalf("the marks of the matches of every line: %v", m)
+	}
+	if term.transmissions != transmissions {
+		t.Fatalf("the other search transmitted %d images", term.transmissions-transmissions)
+	}
+	// no marks without the option, nor after the search is cleared
+	a.conf.Scrollbar_search_marks = false
+	if err := a.dispatch_action("scroll_to", "end"); err != nil {
+		t.Fatal(err)
+	}
+	draw()
+	if _, _, ok := a.scrollbar_geometry(&a.frame, false, false); ok {
+		t.Fatal("the scrollbar is shown at the end without the marks")
+	}
+	a.conf.Scrollbar_search_marks = true
+	if err := a.dispatch_action("scroll_by", "-50"); err != nil {
+		t.Fatal(err)
+	}
+	draw()
+	if len(placed_marks(t, a, term, sb.ids[sb_match])) != num_slots {
+		t.Fatal("the marks are not shown again")
+	}
+	a.clear_search()
+	draw()
+	if m := placed_marks(t, a, term, sb.ids[sb_match]); len(m) != 0 {
+		t.Fatalf("the marks after the search is cleared: %v", m)
+	}
+	check_scrollbar(t, a, term, "search cleared")
+}

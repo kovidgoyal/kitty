@@ -676,3 +676,27 @@ func (self *Search) status(m *Match) string {
 	}
 	return fmt.Sprintf("%d%s matches", len(self.matches), more)
 }
+
+// How far the search got: the generation of the input it searched, the
+// number of matches it kept and the number of lines it searched, which
+// change whenever its matches do
+func (self *Search) progress() (generation uint64, matches, searched int) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return self.generation, len(self.matches), self.searched
+}
+
+// Call found with each line that has matches, in order, until it returns false
+func (self *Search) matched_lines(found func(line int) bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	prev := -1
+	for _, m := range self.matches {
+		if m.Line != prev {
+			prev = m.Line
+			if !found(m.Line) {
+				return
+			}
+		}
+	}
+}

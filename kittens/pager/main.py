@@ -71,6 +71,19 @@ the window and :code:`no` means never show it.
 )
 
 opt(
+    'scrollbar_search_marks',
+    'yes',
+    option_type='to_bool',
+    long_text="""
+Show marks on the scrollbar where the matches of a search are, in the
+background colors of matches, :opt:`search_bg <kitten-pager.search_fg>`, and of
+the match that was gone to, :opt:`current_match_bg <kitten-pager.current_match_fg>`.
+While a search has matches, the scrollbar is shown even when it would otherwise
+be shown only when the view is scrolled, see :opt:`scrollbar <kitten-pager.scrollbar>`.
+""",
+)
+
+opt(
     'jump_target',
     '1',
     long_text="""
