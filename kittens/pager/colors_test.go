@@ -11,13 +11,14 @@ import (
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils/style"
+	"github.com/kovidgoyal/kitty/tools/vt"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
 func TestColorSchemeChange(t *testing.T) {
 	a := selection_app(t, "alpha beta\n", 20, 2)
 	// the light colors are a color of the palette
-	a.conf.Select_bg = style.ColorOrIndex{IsIndex: true, Index: 4}
+	a.conf.Select_bg = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{IsIndex: true, Index: 4}}
 	a.conf.Status_dim_bg = style.ColorOrIndex{IsIndex: true, Index: 7}
 	for _, e := range []*loop.MouseEvent{mouse(loop.MOUSE_PRESS, 0, 0), mouse(loop.MOUSE_RELEASE, 5, 0)} {
 		if err := a.on_mouse_event(e); err != nil {
@@ -38,7 +39,9 @@ func TestColorSchemeChange(t *testing.T) {
 		if c := selected_cells(t, a); c[0] != "xxxxx" {
 			t.Fatalf("the selected cells are %q", c)
 		}
-		if b := cell_color(a.colors.select_bg); (b == cell_color(a.conf.Select_bg)) != light {
+		var st vt.CellStyle
+		a.colors.selection_style(&st)
+		if b := shown_background(st); (b == cell_color(a.conf.Select_bg.ColorOrIndex)) != light {
 			t.Fatalf("the color of the selection is not light: %v", light)
 		}
 	}
@@ -176,5 +179,111 @@ func TestRehighlight(t *testing.T) {
 	restyled(a.document, filtered)
 	if a.filter == nil || a.filter.lines == nil || len(a.filter.lines) != 11 || a.message != "" {
 		t.Fatalf("the filter is %v, the message %q", a.filter, a.message)
+	}
+}
+
+func TestResolveColors(t *testing.T) {
+	rgb := func(s string) style.RGBA {
+		t.Helper()
+		c, err := style.ParseColor(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	theme := func(fg, bg, yellow string) *terminal_colors {
+		tc := &terminal_colors{foreground: rgb(fg), background: rgb(bg), has_foreground: true, has_background: true}
+		tc.palette[found_index], tc.has_palette[found_index] = rgb(yellow), true
+		return tc
+	}
+	auto := style.AutoColorOrIndex{IsAuto: true}
+	all_auto := color_options{search_fg: auto, search_bg: auto, current_match_fg: auto, current_match_bg: auto, select_fg: auto, select_bg: auto}
+	yellow := style.ColorOrIndex{IsIndex: true, Index: found_index}
+
+	// a dark theme: the current match is in its yellow, with its background
+	// as the text, by reverse video, the other matches in a tint, with its foreground
+	tc := theme("#dddddd", "#000000", "#cdcd00")
+	c := resolve_colors(all_auto, false, tc)
+	if c.current_match != (cell_colors{fg: cell_color(yellow), reverse: true}) || c.mode_bg != yellow || c.mode_fg.Color != rgb("#000000") {
+		t.Fatalf("the current match in a dark theme: %+v", c)
+	}
+	if tint := rgb("#cdcd00").Mix(rgb("#000000"), tint_dark); c.search != (cell_colors{bg: vt.RGBColor(tint.Red, tint.Green, tint.Blue)}) {
+		t.Fatalf("the matches in a dark theme: %+v", c.search)
+	}
+	if c.mark != yellow || c.current_mark != yellow {
+		t.Fatalf("the marks in a dark theme: %+v %+v", c.mark, c.current_mark)
+	}
+	// without the selection colors of the terminal, the fallback
+	if c.selection.bg != vt.RGBColor(selection_fallback.Red, selection_fallback.Green, selection_fallback.Blue) || c.selection.reverse {
+		t.Fatalf("the selection without the colors of the terminal: %+v", c.selection)
+	}
+	// with them, unless the background looks like matches
+	tc.selection_background, tc.has_selection_background = rgb("#44475a"), true
+	tc.selection_foreground, tc.has_selection_foreground = rgb("#f8f8f2"), true
+	if c = resolve_colors(all_auto, false, tc); c.selection != (cell_colors{fg: vt.RGBColor(0xf8, 0xf8, 0xf2), bg: vt.RGBColor(0x44, 0x47, 0x5a)}) {
+		t.Fatalf("the selection colors of the terminal: %+v", c.selection)
+	}
+	tc.selection_background = rgb("#cfcf05")
+	if c = resolve_colors(all_auto, false, tc); c.selection.bg != vt.RGBColor(selection_fallback.Red, selection_fallback.Green, selection_fallback.Blue) {
+		t.Fatalf("the selection like the current match: %+v", c.selection)
+	}
+
+	// a light theme, whose yellow needs black text
+	c = resolve_colors(all_auto, true, theme("#657b83", "#fdf6e3", "#b58900"))
+	if c.current_match != (cell_colors{fg: vt.RGBColor(0, 0, 0), bg: cell_color(yellow)}) {
+		t.Fatalf("the current match in a light theme: %+v", c.current_match)
+	}
+
+	// a grayscale theme, or one whose yellow is its background, has the fallback
+	for _, tc := range []*terminal_colors{theme("#b9b9b9", "#101010", "#a0a0a0"), theme("#b9b9b9", "#202000", "#202000")} {
+		c = resolve_colors(all_auto, false, tc)
+		f := style.ColorOrIndex{Color: found_fallback_dark}
+		if c.mark != f || c.current_mark != f || c.current_match.fg != cell_color(f) {
+			t.Fatalf("the fallback for matches: %+v", c)
+		}
+	}
+
+	// colors that are set are used as they are, for the marks too
+	o := all_auto
+	red, blue := style.ColorOrIndex{Color: rgb("red")}, style.ColorOrIndex{IsIndex: true, Index: 4}
+	o.search_bg, o.current_match_fg = style.AutoColorOrIndex{ColorOrIndex: red}, style.AutoColorOrIndex{ColorOrIndex: blue}
+	c = resolve_colors(o, false, theme("#dddddd", "#000000", "#cdcd00"))
+	shown := func(cc cell_colors) vt.CellColor {
+		var st vt.CellStyle
+		cc.apply(&st)
+		return shown_background(st)
+	}
+	if shown(c.search) != cell_color(red) || c.mark != red || c.current_match != (cell_colors{fg: cell_color(blue), bg: cell_color(yellow)}) || c.mode_fg != blue {
+		t.Fatalf("colors that are set: %+v", c)
+	}
+}
+
+func TestColorsFollowTheTerminal(t *testing.T) {
+	a := selection_app(t, "alpha beta\n", 20, 2)
+	term := a.term.(*sim_terminal)
+	reply := func(payload string) {
+		t.Helper()
+		if err := a.on_escape_code(loop.OSC, []byte(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := *a.colors
+	// the colors change once all of the replies are in
+	reply("4;3;rgb:00/00/ff")
+	if *a.colors != before {
+		t.Fatal("the colors changed before the last reply")
+	}
+	reply("4;255;rgb:ee/ee/ee")
+	// a blue that the foreground of the terminal is readable on
+	if blue := (style.ColorOrIndex{IsIndex: true, Index: found_index}); a.colors.mark != blue || a.colors.current_match != (cell_colors{bg: cell_color(blue)}) || *a.colors == before {
+		t.Fatalf("the colors after the replies: %+v", a.colors)
+	}
+	// they are asked for again when the window is focused
+	n := term.color_queries
+	if err := a.on_focus_change(false); err != nil || term.color_queries != n {
+		t.Fatal("the colors asked for when the window lost focus", err)
+	}
+	if err := a.on_focus_change(true); err != nil || term.color_queries == n {
+		t.Fatal("the colors not asked for when the window is focused", err)
 	}
 }

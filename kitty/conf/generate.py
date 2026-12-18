@@ -514,6 +514,8 @@ def go_type_data(parser_func: ParserFuncType, ctype: str, is_multiple: bool = Fa
         return 'style.NullableColor', 'style.ParseColorOrNone(val)'
     if p == 'to_color_or_index':
         return 'style.ColorOrIndex', 'style.ParseColorOrIndex(val)'
+    if p == 'to_color_or_index_or_auto':
+        return 'style.AutoColorOrIndex', 'style.ParseAutoColorOrIndex(val)'
     if p == 'positive_int':
         return 'uint64', 'strconv.ParseUint(val, 10, 64)'
     if p == 'positive_float':
@@ -676,6 +678,8 @@ def gen_go_code(defn: Definition) -> str:
     from kitty.fast_data_types import Color
 
     def basic_defval(d: Any) -> str:
+        if d == 'auto' and 'AutoColorOrIndex' in go_types[name]:
+            return 'style.AutoColorOrIndex{IsAuto: true}'
         if isinstance(d, str):
             dval = f'{name}_{cval(d)}' if name in choices else f'`{d}`'
         elif isinstance(d, bool):
@@ -700,6 +704,8 @@ def gen_go_code(defn: Definition) -> str:
             dval = f'style.ColorOrIndex{{IsIndex: true, Index: {d}}}'
         else:
             dval = repr(d)
+        if 'AutoColorOrIndex' in go_types[name]:
+            dval = f'style.AutoColorOrIndex{{ColorOrIndex: {dval}}}'
         return dval
 
     for name, pname in go_parsers.items():

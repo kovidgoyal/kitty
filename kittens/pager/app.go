@@ -221,9 +221,9 @@ func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool)
 	ans.mouse = config.MouseShortcutTracker{Actions: conf.MouseShortcuts, Dispatch: ans.dispatch_mouse_action, Timers: lp}
 	ans.hover.x, ans.hover.y = -1, -1
 	// the colors of the terminal are taken to be dark until it tells
-	colors := colors_for(conf, false)
-	ans.colors = &colors
 	ans.scrollbar.colors = &terminal_colors{}
+	colors := ans.colors_for(false)
+	ans.colors = &colors
 	// the images of the scrollbar do not have the ids of those of the input shown
 	ans.scrollbar.in_use = func(ids ...uint32) bool { return ans.src.ImageIdsUsed(ids...) }
 	// the rows of the input are counted by a goroutine, which wakes up the
@@ -463,8 +463,9 @@ func (self *app) on_escape_code(etype loop.EscapeCodeType, payload []byte) error
 	if etype != loop.OSC {
 		return nil
 	}
-	if self.scrollbar.colors.on_reply(payload) {
-		if self.scrollbar.opts == nil {
+	if handled, last := self.scrollbar.colors.on_reply(payload); handled {
+		// the colors derived from them are updated once they all are known
+		if !(last && self.update_colors()) && self.scrollbar.opts == nil {
 			return nil
 		}
 		return self.draw()

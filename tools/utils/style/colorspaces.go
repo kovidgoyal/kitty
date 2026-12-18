@@ -333,3 +333,39 @@ func parseFloatValue(s string, percentage_divider float64) (float64, error) {
 	f, err := strconv.ParseFloat(s, 64)
 	return f / divisor, err
 }
+
+// The color in OKLab, for perceptual comparisons, see DeltaE()
+func (self RGBA) OKLab() [3]float64 {
+	l, a, b := srgbToOklab(float64(self.Red)/255, float64(self.Green)/255, float64(self.Blue)/255)
+	return [3]float64{l, a, b}
+}
+
+// The perceptual difference of the colors, the distance in OKLab, from 0 for
+// the same color to about 1 for black and white
+func (self RGBA) DeltaE(other RGBA) float64 { return deltaEOk(self.OKLab(), other.OKLab()) }
+
+// The chroma of the color in OKLCH, 0 for grays, up to about 0.32 for the
+// most saturated colors of sRGB
+func (self RGBA) Chroma() float64 {
+	lab := self.OKLab()
+	return math.Hypot(lab[1], lab[2])
+}
+
+// The relative luminance of the color, as in WCAG 2, from 0 for black to 1 for white
+func (self RGBA) Luminance() float64 {
+	return 0.2126*srgbToLinear(float64(self.Red)/255) + 0.7152*srgbToLinear(float64(self.Green)/255) +
+		0.0722*srgbToLinear(float64(self.Blue)/255)
+}
+
+// The contrast ratio of the colors, as in WCAG 2, from 1 to 21
+func (self RGBA) Contrast(other RGBA) float64 {
+	a, b := self.Luminance(), other.Luminance()
+	return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+}
+
+// The color mixed with the other, t of it and 1-t of the other, in sRGB
+func (self RGBA) Mix(other RGBA, t float64) RGBA {
+	t = min(1, max(0, t))
+	m := func(a, b uint8) uint8 { return uint8(math.Round(float64(a)*t + float64(b)*(1-t))) }
+	return RGBA{Red: m(self.Red, other.Red), Green: m(self.Green, other.Green), Blue: m(self.Blue, other.Blue)}
+}

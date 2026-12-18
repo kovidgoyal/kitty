@@ -155,7 +155,7 @@ func (self *app) status_line(pos string) string {
 	dim := status_run{fg: to_status_color(c.status_dim_fg), bg: to_status_color(c.status_dim_bg)}
 	var left []status_run
 	if m := self.mode_name(); m != "" {
-		left = append(left, status_run{text: m, fg: to_status_color(c.current_match_fg), bg: to_status_color(c.current_match_bg), bold: true})
+		left = append(left, status_run{text: m, fg: to_status_color(c.mode_fg), bg: to_status_color(c.mode_bg), bold: true})
 	}
 	prominent.text = status_name(self.name, int(self.columns))
 	left = append(left, prominent)

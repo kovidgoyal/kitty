@@ -44,6 +44,14 @@ func mouse(etype loop.MouseEventType, x, y int) *loop.MouseEvent {
 	return &loop.MouseEvent{Event_type: etype, Buttons: loop.LEFT_MOUSE_BUTTON, Cell: struct{ X, Y int }{x, y}, Pixel: struct{ X, Y int }{x * 10, y*20 + 1}}
 }
 
+// The background a cell is shown with, its foreground if it is in reverse video
+func shown_background(st vt.CellStyle) vt.CellColor {
+	if st.Attrs.Reverse() != 0 {
+		return st.Fg
+	}
+	return st.Bg
+}
+
 // The cells of the rows shown that are selected, as x, others as spaces
 func selected_cells(t *testing.T, a *app) []string {
 	t.Helper()
@@ -59,12 +67,14 @@ func selected_cells(t *testing.T, a *app) []string {
 	for y, row := range frame.Rows {
 		p.Parse(fmt.Appendf(nil, "\x1b[%dH%s", y+1, row))
 	}
-	sel := cell_color(a.colors.select_bg)
+	var st vt.CellStyle
+	a.colors.selection_style(&st)
+	sel := shown_background(st)
 	ans := make([]string, len(frame.Rows))
 	for y := range ans {
 		var b strings.Builder
 		for x := range a.view.columns {
-			if s.Line(uint(y)).Style(x).Bg == sel {
+			if shown_background(*s.Line(uint(y)).Style(x)) == sel {
 				b.WriteByte('x')
 			} else {
 				b.WriteByte(' ')

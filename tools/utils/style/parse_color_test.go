@@ -64,3 +64,47 @@ func TestParseColorOrIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestParseAutoColorOrIndex(t *testing.T) {
+	for spec, expected := range map[string]*AutoColorOrIndex{
+		"auto":  {IsAuto: true},
+		" AUTO": {IsAuto: true},
+		"3":     {ColorOrIndex: ColorOrIndex{IsIndex: true, Index: 3}},
+		"red":   {ColorOrIndex: ColorOrIndex{Color: RGBA{Red: 255}}},
+		"autox": nil,
+	} {
+		got, err := ParseAutoColorOrIndex(spec)
+		switch {
+		case expected == nil:
+			if err == nil {
+				t.Errorf("%q: unexpectedly parsed as %v", spec, got)
+			}
+		case err != nil:
+			t.Errorf("%q: failed to parse: %v", spec, err)
+		case got != *expected:
+			t.Errorf("%q: got %v, expected %v", spec, got, *expected)
+		}
+	}
+}
+
+func TestColorMetrics(t *testing.T) {
+	black, white := RGBA{}, RGBA{Red: 255, Green: 255, Blue: 255}
+	if c := black.Contrast(white); c < 20.99 || c > 21.01 || white.Contrast(black) != c {
+		t.Fatalf("the contrast of black and white: %v", c)
+	}
+	if c := black.Contrast(black); c != 1 {
+		t.Fatalf("the contrast of black with itself: %v", c)
+	}
+	if d := black.DeltaE(white); d < 0.99 || d > 1.01 {
+		t.Fatalf("the difference of black and white: %v", d)
+	}
+	if c := (RGBA{Red: 128, Green: 128, Blue: 128}).Chroma(); c > 1e-3 {
+		t.Fatalf("the chroma of gray: %v", c)
+	}
+	if c := (RGBA{Red: 255, Green: 255}).Chroma(); c < 0.2 {
+		t.Fatalf("the chroma of yellow: %v", c)
+	}
+	if m := white.Mix(black, 0.25); m != (RGBA{Red: 64, Green: 64, Blue: 64}) {
+		t.Fatalf("a quarter of white: %v", m)
+	}
+}

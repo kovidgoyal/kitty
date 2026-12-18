@@ -45,8 +45,13 @@ func placed_marks(t *testing.T, a *app, term *sim_terminal, id uint32) (ans []in
 		var p uint32
 		fmt.Sscan(k[1], &p)
 		x, y, _ := scrollbar_image_at(term, id, p)
-		slot := (y - g.track_top) / mh
-		if x != g.left || y != g.track_top+slot*mh || (id == a.scrollbar.ids[sb_match] && p != uint32(slot+1)) {
+		slot, top := (y-g.track_top)/mh, g.track_top+(y-g.track_top)/mh*mh
+		if id == a.scrollbar.ids[sb_current_match] {
+			// centered on its slot, see current_mark_top()
+			slot = (y - g.track_top + mh/2) / mh
+			top = current_mark_top(g, slot, mh)
+		}
+		if x != g.left || y != top || (id == a.scrollbar.ids[sb_match] && p != uint32(slot+1)) {
 			t.Fatalf("the mark %d of %d is at %d,%d", p, id, x, y)
 		}
 		ans = append(ans, slot)
@@ -137,13 +142,16 @@ func TestAppScrollbarSearchMarks(t *testing.T) {
 	}
 	// the colors of the palette of the terminal are drawn by it, except the special ones
 	g, _, _ := a.scrollbar_geometry(&a.frame, false, false)
-	a.colors.search_bg = style.ColorOrIndex{IsIndex: true, Index: 3}
-	draw()
+	mark_color := func(index uint8) {
+		a.conf.Dark_search_bg = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{IsIndex: true, Index: index}}
+		a.update_colors()
+		draw()
+	}
+	mark_color(3)
 	if im, want := term.image(sb.ids[sb_match]), fmt.Sprintf("f=16,s=%d,v=2 %v", g.width, slices.Repeat([]byte{3, 255}, 2*g.width)); im != want {
 		t.Fatalf("the image of the marks of a color of the palette: %s", im)
 	}
-	a.colors.search_bg = style.ColorOrIndex{IsIndex: true, Index: 255}
-	draw()
+	mark_color(255)
 	if im := term.image(sb.ids[sb_match]); !strings.HasPrefix(im, fmt.Sprintf("f=,s=%d,v=2 [238 238 238 255 ", g.width)) {
 		t.Fatalf("the image of the marks of a special color of the palette: %s", im)
 	}

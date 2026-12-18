@@ -281,6 +281,22 @@ func ParseColorOrIndex(color string) (ColorOrIndex, error) {
 	return ColorOrIndex{Color: c}, err
 }
 
+// A ColorOrIndex, or automatic, a color the program chooses, such as one
+// derived from the colors of the terminal
+type AutoColorOrIndex struct {
+	ColorOrIndex
+	IsAuto bool
+}
+
+// The string auto, in any case, or a color, see ParseColorOrIndex()
+func ParseAutoColorOrIndex(color string) (AutoColorOrIndex, error) {
+	if strings.EqualFold(strings.TrimSpace(color), "auto") {
+		return AutoColorOrIndex{IsAuto: true}, nil
+	}
+	c, err := ParseColorOrIndex(color)
+	return AutoColorOrIndex{ColorOrIndex: c}, err
+}
+
 func ParseColorOrNone(color string) (NullableColor, error) {
 	raw := strings.TrimSpace(strings.ToLower(color))
 	if raw == "none" {

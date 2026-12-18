@@ -72,6 +72,13 @@ def to_color_or_index(x: str) -> Color | int:
     return to_color(x)
 
 
+def to_color_or_index_or_auto(x: str) -> Color | int | Literal['auto']:
+    """A color, or the index of a color of the palette, or auto, for a color the program chooses"""
+    if x.strip().lower() == 'auto':
+        return 'auto'
+    return to_color_or_index(x)
+
+
 def unit_float(x: ConvertibleToNumbers) -> float:
     return max(0, min(float(x), 1))
 

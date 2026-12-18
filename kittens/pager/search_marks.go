@@ -27,6 +27,19 @@ func search_mark_height(ch int) int { return max(3, ch/8) }
 // The height of the image of a mark, in pixels, in a slot of the height
 func search_mark_image_height(slot_height int) int { return max(1, slot_height-1) }
 
+// The height of the image of the mark of the match that was gone to, in
+// pixels, for slots of the height, twice that of the others, so that it
+// stands out by its shape, not only its color
+func current_mark_image_height(slot_height int) int { return 2*slot_height - 1 }
+
+// The top of the mark of the match that was gone to, in the slot of the
+// track of the geometry, for slots of the height, centered on the slot and
+// within the track
+func current_mark_top(g scrollbar_geometry, slot, slot_height int) int {
+	top := g.track_top + slot*slot_height - slot_height/2
+	return max(g.track_top, min(top, g.track_top+g.track_height-current_mark_image_height(slot_height)))
+}
+
 // The slots of the track with marks, in ascending order, and the slot of the
 // match that was gone to, -1 if none
 type search_marks struct {
@@ -135,7 +148,7 @@ func search_mark_placements(m search_marks, g scrollbar_geometry, mark_height in
 		ans = append(ans, scrollbar_placement{match_id, uint32(n + 1), g.left, g.track_top + n*mark_height})
 	}
 	if m.current > -1 {
-		ans = append(ans, scrollbar_placement{current_id, 1, g.left, g.track_top + m.current*mark_height})
+		ans = append(ans, scrollbar_placement{current_id, 1, g.left, current_mark_top(g, m.current, mark_height)})
 	}
 	return ans
 }

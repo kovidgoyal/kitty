@@ -162,9 +162,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	// The serials of the events are needed to ask the terminal to open hyperlinks
 	lp.MouseTrackingMode(mouse_tracking).DetailedMouseEvents().ReportKeySerials()
 	lp.OnInitialize = func() (string, error) {
-		if app.scrollbar.opts != nil {
-			lp.QueueWriteString(query_terminal_colors())
-		}
+		// the scrollbar and the automatic colors are derived from them
+		lp.QueueWriteString(query_terminal_colors())
 		lp.SetCursorVisible(false)
 		lp.AllowLineWrapping(false)
 		lp.SetWindowTitle(name)
@@ -191,7 +190,10 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 			return err
 		}
 		// in the colors of the terminal, which it told of before it
-		// replied, see on_color_scheme_change()
+		// replied, see on_color_scheme_change(), as did the replies to
+		// the query of its colors, which are used even if it did not
+		// reply to all of them, see on_escape_code()
+		app.update_colors()
 		app.on_colors_known()
 		// which waited for the reply, if the input was read before it
 		return app.run_start_commands()
@@ -204,6 +206,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		return ""
 	}
 	lp.OnColorSchemeChange = app.on_color_scheme_change
+	lp.OnFocusChange = app.on_focus_change
 	lp.OnResize = app.on_resize
 	lp.OnResumeFromStop = app.on_resume
 	lp.OnWakeup = app.on_wakeup
