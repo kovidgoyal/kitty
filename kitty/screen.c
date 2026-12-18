@@ -52,7 +52,7 @@
 
 static void init_reported_input_events(ReportedInputEvents *r);
 
-static const ScreenModes empty_modes = {0, .mDECAWM = true, .mDECTCEM = true, .mDECARM = true};
+static const ScreenModes empty_modes = {0, .mDECAWM = true, .mDECTCEM = true, .mDECARM = true, .mBDSM = true, .mBIDI_AUTODETECT = true};
 
 #define CSI_REP_MAX_REPETITIONS 65535u
 // Images at their natural size are at most 10000 pixels tall, so this is
@@ -197,6 +197,7 @@ new_screen_object(PyTypeObject *type, PyObject *args, PyObject UNUSED *kwds) {
             Py_CLEAR(self);
             return NULL;
         }
+        screen_bidi_records_writes_changed(self);
         grman_set_window_id(self->main_grman, self->window_id);
         grman_set_window_id(self->alt_grman, self->window_id);
         self->alt_tabstops = self->main_tabstops + self->columns;
@@ -288,6 +289,11 @@ do_screen_reset(Screen *self, bool is_hard_reset) {
     self->saved_modes = empty_modes;
     detailed_mouse_events_changed(self);
     zero_at_ptr(&self->bidi);
+    if (self->linebuf == self->alt_linebuf) {
+        self->modes.mBIDI_AUTODETECT = false;
+        self->bidi.main_stash.mBDSM = empty_modes.mBDSM;
+        self->bidi.main_stash.mBIDI_AUTODETECT = empty_modes.mBIDI_AUTODETECT;
+    }
     screen_bidi_records_writes_changed(self);
     self->active_hyperlink_id = 0;
     zero_at_ptr(&self->color_profile->overridden);
@@ -4628,7 +4634,9 @@ screen_toggle_screen_buffer(Screen *self, bool save_cursor, bool clear_alt_scree
         self->bidi.main_stash.mBDSM = self->modes.mBDSM;
         self->bidi.main_stash.mBIDI_AUTODETECT = self->modes.mBIDI_AUTODETECT;
         self->bidi.main_stash.rtl = self->bidi.rtl;
-        self->modes.mBDSM = self->modes.mBIDI_AUTODETECT = self->bidi.rtl = false;
+        self->modes.mBDSM = empty_modes.mBDSM;
+        self->modes.mBIDI_AUTODETECT = false;
+        self->bidi.rtl = false;
         self->linebuf = self->alt_linebuf;
         screen_bidi_records_writes_changed(self);
         self->tabstops = self->alt_tabstops;

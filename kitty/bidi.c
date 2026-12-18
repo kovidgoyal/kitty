@@ -152,6 +152,11 @@ feed_row(BidiScratch *s, const CPUCell *cells, index_type cols, const TextCache 
                 }
             }
             const char_type ch = cell_lead_char(c, tc);
+            if (ch >= 0x2500u && ch <= 0x259fu) {
+                *text++ = '\t';
+                *cell_of_char++ = col | BIDI_FIXED_CELL;
+                continue;
+            }
             *text++ = ch ? ch : ' ';
             *cell_of_char++ = col;
             if (!c->ch_is_idx) continue;
@@ -284,6 +289,122 @@ limit_bracket_pairs(BidiScratch *s, uint32_t n) {
 #undef unpair_open_down_to
 }
 
+static void
+insert_bidi_control(BidiScratch *s, uint32_t *n, unsigned num_rows, uint32_t pos, FriBidiChar ch, FriBidiCharType type, uint32_t cell_ref, bool attach_prev_row) {
+    memmove(s->text + pos + 1, s->text + pos, (*n - pos) * sizeof(s->text[0]));
+    memmove(s->cell_of_char + pos + 1, s->cell_of_char + pos, (*n - pos) * sizeof(s->cell_of_char[0]));
+    memmove(s->types + pos + 1, s->types + pos, (*n - pos) * sizeof(s->types[0]));
+    s->text[pos] = ch;
+    s->types[pos] = type;
+    s->cell_of_char[pos] = s->cell_of_char[cell_ref] | BIDI_EXTRA_CHAR;
+    (*n)++;
+    for (unsigned r = 1; r <= num_rows; r++) {
+        if (attach_prev_row ? s->row_start[r] >= pos : s->row_start[r] > pos) s->row_start[r]++;
+    }
+}
+
+// Handles two cases without disturbing explicit RTL controls or TUI borders:
+// 1. On alternate-screen fixed-LTR rows (e.g. opencode) and bordered/prompt-isolated segments,
+//    isolates Arabic-first or Arabic-majority segments in place with RLI..PDI so TUI boxes,
+//    borders (U+2500..U+259F), and side-by-side columns stay pinned.
+// 2. When LTR is dominant (or starts an English command like `git commit -m "..."`) but splits
+//    two RTL runs, wraps [first_rtl, last_rtl] in RLI..PDI so the embedded Arabic reads RTL.
+static uint32_t
+isolate_embedded_rtl_span(BidiScratch *s, uint32_t n, unsigned num_rows, FriBidiParType *dir) {
+    if ((*dir != FRIBIDI_PAR_WLTR && *dir != FRIBIDI_PAR_LTR) || !n) return n;
+    uint32_t fsi_pos = UINT32_MAX, start = 0;
+    unsigned isolate_count = 0;
+    bool has_fixed = false;
+    for (uint32_t i = 0; i < n; i++) {
+        if (s->cell_of_char[i] & BIDI_FIXED_CELL) has_fixed = true;
+        if (FRIBIDI_IS_ISOLATE(s->types[i])) {
+            isolate_count++;
+            if (s->types[i] == FRIBIDI_TYPE_FSI && isolate_count == 1) {
+                fsi_pos = i;
+                start = i + 1;
+            } else return n;
+        }
+    }
+    if (isolate_count >= BIDI_MAX_ISOLATES) return n;
+    const bool fixed_ltr = (*dir == FRIBIDI_PAR_LTR);
+    struct {
+        uint32_t start, end;
+    } spans[BIDI_MAX_ISOLATES];
+    unsigned num_spans = 0;
+    const unsigned max_spans = BIDI_MAX_ISOLATES - isolate_count;
+    for (uint32_t pos = start; pos < n && num_spans < max_spans;) {
+        while (pos < n && ((s->cell_of_char[pos] & BIDI_FIXED_CELL) || (fixed_ltr && s->text[pos] == ' '))) pos++;
+        if (pos >= n) break;
+        uint32_t seg_end = pos, next_pos = pos;
+        while (seg_end < n && !(s->cell_of_char[seg_end] & BIDI_FIXED_CELL)) {
+            if (fixed_ltr && s->text[seg_end] == ' ') {
+                uint32_t ws_end = seg_end + 1;
+                while (ws_end < n && !(s->cell_of_char[ws_end] & BIDI_FIXED_CELL) && s->text[ws_end] == ' ') ws_end++;
+                if (ws_end - seg_end >= 4) {
+                    next_pos = ws_end;
+                    break;
+                }
+                seg_end = ws_end;
+                continue;
+            }
+            seg_end++;
+        }
+        if (next_pos <= seg_end) next_pos = seg_end;
+        uint32_t first_non_ws = UINT32_MAX, last_non_ws = 0, first_rtl = UINT32_MAX, last_rtl = 0;
+        uint32_t rtl_count = 0, ltr_count = 0;
+        int first_strong = 0; // 1 = LTR, 2 = RTL
+        bool seen_ltr_after_rtl = false, has_ltr_between = false;
+        for (uint32_t i = pos; i < seg_end; i++) {
+            const FriBidiCharType t = s->types[i];
+            if (!(s->cell_of_char[i] & BIDI_EXTRA_CHAR) && s->text[i] != ' ' && t != FRIBIDI_TYPE_WS) {
+                if (first_non_ws == UINT32_MAX) first_non_ws = i;
+                last_non_ws = i;
+            }
+            if (t == FRIBIDI_TYPE_LTR) {
+                ltr_count++;
+                if (!first_strong) first_strong = 1;
+                if (first_rtl != UINT32_MAX) seen_ltr_after_rtl = true;
+            } else if (t == FRIBIDI_TYPE_RTL || t == FRIBIDI_TYPE_AL) {
+                rtl_count++;
+                if (!first_strong) first_strong = 2;
+                if (first_rtl == UINT32_MAX) first_rtl = i;
+                if (seen_ltr_after_rtl) has_ltr_between = true;
+                last_rtl = i;
+            }
+        }
+        if (rtl_count > 0 && first_non_ws <= last_non_ws) {
+            if (first_strong == 2 || rtl_count > ltr_count) {
+                if (fsi_pos != UINT32_MAX && pos == start && seg_end == n && !has_fixed) {
+                    s->types[fsi_pos] = FRIBIDI_TYPE_RLI;
+                } else if (!fixed_ltr && fsi_pos == UINT32_MAX && !has_fixed && pos == 0 && seg_end == n) {
+                    if (first_strong != 2) *dir = FRIBIDI_PAR_RTL;
+                } else {
+                    spans[num_spans].start = first_non_ws;
+                    spans[num_spans].end = last_non_ws;
+                    num_spans++;
+                }
+            } else if (has_ltr_between) {
+                spans[num_spans].start = first_rtl;
+                spans[num_spans].end = last_rtl;
+                num_spans++;
+            }
+        }
+        pos = next_pos;
+    }
+    if (!num_spans) return n;
+    const uint32_t new_n = n + 2 * num_spans;
+    ensure_space_for(s, text, FriBidiChar, new_n, text_cap, new_n, false);
+    ensure_space_for(s, cell_of_char, uint32_t, new_n, cell_of_char_cap, new_n, false);
+    ensure_space_for(s, types, FriBidiCharType, new_n, types_cap, new_n, false);
+    ensure_space_for(s, brackets, FriBidiBracketType, new_n, brackets_cap, new_n, false);
+    ensure_space_for(s, levels, FriBidiLevel, new_n, levels_cap, new_n, false);
+    for (unsigned k = num_spans; k-- > 0;) {
+        insert_bidi_control(s, &n, num_rows, spans[k].end + 1, 0x2069, FRIBIDI_TYPE_PDI, spans[k].end, true);
+        insert_bidi_control(s, &n, num_rows, spans[k].start, 0x2067, FRIBIDI_TYPE_RLI, spans[k].start + 1, false);
+    }
+    return n;
+}
+
 // Resolves the paragraph rows[0..num_rows) from base into levels[r * cols + x], after UAX #9 L1 per row. A scaled cell, and each
 // cell of fixed[r] when fixed is not NULL, is a segment separator at BIDI_LEVEL_FIXED. Returns false, leaving levels unwritten,
 // when every level is 0.
@@ -317,9 +438,11 @@ bidi_resolve_paragraph(
     // bracket pair at the start of an isolate takes its direction from a letter in an earlier isolate at the same depth.
     fribidi_get_bidi_types(s->text, (FriBidiStrIndex)n, s->types);
     retype_controls(s, n);
+    FriBidiParType dir = base;
+    n = isolate_embedded_rtl_span(s, n, num_rows, &dir);
+    s->peak = MAX(s->peak, (size_t)n);
     fribidi_get_bracket_types(s->text, (FriBidiStrIndex)n, s->types, s->brackets);
     limit_bracket_pairs(s, n);
-    FriBidiParType dir = base;
     // Returns the highest level plus one, 0 on failure; 1 means every level is 0, so nothing to reorder, though a scaled cell
     // still needs its level to be shaped at
     const FriBidiLevel max_level = fribidi_get_par_embedding_levels_ex(s->types, s->brackets, (FriBidiStrIndex)n, &dir, s->levels);

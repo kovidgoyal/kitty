@@ -316,6 +316,7 @@ _ksi_main() {
             _ksi_debug_print "ignoreboth or ignorespace present in bash HISTCONTROL setting, showing running command will not be robust"
         fi
     fi
+    _ksi_prompt[ps1_suffix]+=$'\\[\xe2\x81\xa8\\]'
 
     if [[ "${_ksi_prompt[mark]}" == "y" ]]; then
         # this can result in multiple D prompt marks or ones that dont
