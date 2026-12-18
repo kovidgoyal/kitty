@@ -421,8 +421,8 @@ func (self *View) ScrollToCountedRow(row int) (bool, error) {
 	return true, self.ScrollToRow(line, skip)
 }
 
-// Show the row at the percentage of the rows of the input first, or of its
-// lines, if the rows down to it are not counted yet
+// Show the row at the percentage of the rows of the input at the jump target,
+// see jump_target, or of its lines, if the rows down to it are not counted yet
 func (self *View) ScrollToPercent(percent int) error {
 	percent = max(0, min(percent, 100))
 	c, size, err := self.counted_rows()
@@ -430,9 +430,13 @@ func (self *View) ScrollToPercent(percent int) error {
 		return err
 	}
 	if c != nil {
-		if ok, err := self.ScrollToCountedRow(c.total(size) * percent / 100); ok || err != nil {
+		line, skip, ok, err := c.find(c.total(size) * percent / 100)
+		if err != nil {
 			return err
 		}
+		if ok {
+			return self.JumpToRow(line, skip)
+		}
 	}
-	return self.ScrollToLine(self.NumLines() * percent / 100)
+	return self.JumpToLine(self.NumLines() * percent / 100)
 }

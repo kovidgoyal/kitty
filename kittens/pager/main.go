@@ -28,6 +28,9 @@ func load_config(opts *Options) (*Config, error) {
 	}
 	ans.KeyboardShortcuts = config.ResolveShortcuts(ans.KeyboardShortcuts)
 	ans.MouseShortcuts = config.ResolveMouseShortcuts(ans.MouseShortcuts)
+	if _, err := parse_jump_target(ans.Jump_target); err != nil {
+		return nil, err
+	}
 	return ans, nil
 }
 

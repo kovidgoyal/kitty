@@ -5,6 +5,7 @@ package pager
 import (
 	"fmt"
 
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
@@ -176,8 +177,9 @@ func (self *View) position_in_line(line, offset int) (row, column int, ok bool) 
 }
 
 // Make the match the current one, highlighted differently from the others,
-// and scroll to show it, its row at the top, if it is still in the input,
-// and, when lines are not wrapped, sideways to show its start, if needed
+// and scroll to show it, its row at the jump target, see jump_target, if it
+// is still in the input, and, when lines are not wrapped, sideways to show
+// its start, if needed
 func (self *View) ShowMatch(m Match) error {
 	self.current, self.has_current = m, true
 	row, column, ok := self.position_in_line(m.Line, m.Start)
@@ -196,7 +198,7 @@ func (self *View) ShowMatch(m Match) error {
 		}
 		self.current_at = match_position{column: column}
 	}
-	return self.clamp()
+	return self.show_at_target()
 }
 
 // The first cell of the match that was gone to, see ShowMatch(), ok is false
@@ -237,9 +239,11 @@ func (self *View) current_shown(w *window, top, bottom int) bool {
 // Where to look for the next match from, as less and vim do: the match that
 // was gone to, if it is still shown, otherwise the top of the rows shown,
 // going forward, or their bottom, going backward, so that what is found
-// after scrolling is near what is shown. A match with Start -1 is before the
-// matches in its line, see Search.next().
-func (self *View) SearchFrom(forward bool) (Match, error) {
+// after scrolling is near what is shown. A search that is repeated, with a
+// jump target below the top row, see jump_target, looks after the line at the
+// target, going forward, or before it, going backward, as in less. A match
+// with Start -1 is before the matches in its line, see Search.next().
+func (self *View) SearchFrom(forward, repeated bool) (Match, error) {
 	w, top, err := self.parse_shown()
 	if err != nil {
 		return Match{}, err
@@ -250,6 +254,10 @@ func (self *View) SearchFrom(forward bool) (Match, error) {
 	}
 	if self.current_shown(w, top, bottom) {
 		return self.current, nil
+	}
+	if target := self.jump_target.row(int(self.height)); repeated && target > 0 {
+		line, _ := w.line_of_row(min(top+target, bottom-1))
+		return Match{Line: line + utils.IfElse(forward, 1, 0), Start: -1}, nil
 	}
 	if forward {
 		line, _ := w.line_of_row(top)
@@ -265,6 +273,14 @@ func (self *View) ScrollToLine(line int) error { return self.ScrollToRow(line, 0
 
 // Show the row of the line first, both counting from zero, when lines are wrapped
 func (self *View) ScrollToRow(line, row int) error {
+	if err := self.move_to_row(line, row); err != nil {
+		return err
+	}
+	return self.clamp()
+}
+
+// As ScrollToRow(), without keeping the last page full, see clamp()
+func (self *View) move_to_row(line, row int) error {
 	_, _, num_lines := self.src.State()
 	self.line, self.col = max(0, min(line, num_lines-1)), 0
 	if self.wrap && row > 0 {
@@ -273,7 +289,7 @@ func (self *View) ScrollToRow(line, row int) error {
 			return err
 		}
 	}
-	return self.clamp()
+	return nil
 }
 
 // The number of lines of the input so far

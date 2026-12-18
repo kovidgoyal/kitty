@@ -210,7 +210,8 @@ func (self *app) prompt_text() string {
 	return ans + string(p.text) + "█"
 }
 
-// Go to the line number, counting from one, or the percentage of the input, that was typed
+// Go to the line number, counting from one, or the percentage of the input,
+// that was typed, showing it at the jump target, see jump_target
 func (self *app) goto_position(text string) error {
 	text = strings.TrimSpace(text)
 	percent := strings.HasSuffix(text, "%")
@@ -224,7 +225,7 @@ func (self *app) goto_position(text string) error {
 	case percent:
 		return self.view.ScrollToPercent(n)
 	default:
-		return self.view.ScrollToLine(max(1, n) - 1)
+		return self.view.JumpToLine(max(1, n) - 1)
 	}
 }
 
@@ -277,7 +278,7 @@ func (self *app) search_typed(text string, forward, keep bool) error {
 		self.jump = &pending_jump{from: Match{Line: utils.IfElse(forward, 0, math.MaxInt32), Start: -1}, forward: forward, in_files: self.search_spans}
 		return self.do_jump()
 	}
-	return self.jump_from_view(forward)
+	return self.jump_from_view(forward, false)
 }
 
 // Search for the query, and go to the first match after the top of the rows
@@ -287,7 +288,7 @@ func (self *app) start_search(query string, forward bool) error {
 	if s, err := self.new_search(query, false); err != nil || s == nil {
 		return err
 	}
-	return self.jump_from_view(forward)
+	return self.jump_from_view(forward, false)
 }
 
 // Start a search for the query, or for the lines that do not match it,
@@ -348,10 +349,11 @@ func (self *app) highlight_matches(s *Search) {
 
 // Go to the first match after the top of the rows shown, or before their
 // bottom if not forward, or after or before the match that was gone to, if
-// it is still shown, see View.SearchFrom()
-func (self *app) jump_from_view(forward bool) error {
+// it is still shown, or from the jump target, for a repeated search, see
+// View.SearchFrom()
+func (self *app) jump_from_view(forward, repeated bool) error {
 	self.remember_position()
-	from, err := self.view.SearchFrom(forward)
+	from, err := self.view.SearchFrom(forward, repeated)
 	if err != nil {
 		return err
 	}
@@ -386,7 +388,7 @@ func (self *app) next_match(reverse bool) error {
 	if self.view.search == nil {
 		self.highlight_matches(s)
 	}
-	return self.jump_from_view(self.search_forward != reverse)
+	return self.jump_from_view(self.search_forward != reverse, true)
 }
 
 // Go to the match the jump waits for, if the search has found it

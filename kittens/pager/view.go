@@ -74,6 +74,8 @@ type View struct {
 	rows_counted func()
 	// Whether the rows are not counted, for a view that is rendered once
 	no_row_count bool
+	// The row at which the line gone to by a jump is shown
+	jump_target jump_target
 }
 
 // Set the size of a cell in pixels, for laying out images

@@ -70,6 +70,27 @@ the window and :code:`no` means never show it.
 """,
 )
 
+opt(
+    'jump_target',
+    '1',
+    long_text="""
+The row of the window at which the line gone to by a jump is shown, as with
+:code:`less --jump-target`. The jumps are those to a match of a search, to a
+line number, such as with :kbd:`g` after a count, and to a percentage of the
+text. The row can be a number, counting from :code:`1` for the top row, or a
+negative number, counting from :code:`-1` for the bottom row. It can also be a
+fraction of the height of the window, starting with a decimal point, such as
+:code:`.5` for its middle, or a percentage of it, such as :code:`50%`. Near the
+start and the end of the text, the line can be shown above or below the row.
+When the row is below the top, a repeated search, such as with :kbd:`n` or
+:kbd:`N`, that is not from the match that was gone to, as it is no longer shown,
+starts after the line at the row, going forward, or before it, going backward,
+as in :program:`less`. As for any option, it can be set on the command line
+with :option:`--override <kitty +kitten pager --override>`, such as with
+:code:`-o jump_target=.5`.
+""",
+)
+
 egr()  # }}}
 
 # colors {{{

@@ -14,6 +14,7 @@ var _ = fmt.Print
 func (self *app) new_document(src *Source, name string) *document {
 	d := new_document(src, name, self.follow_opt)
 	d.view.rows_counted = self.view.rows_counted
+	d.view.jump_target = self.view.jump_target
 	d.view.SetSelection(self.selection_bounds, self.colors.selection_style)
 	return d
 }

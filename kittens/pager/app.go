@@ -223,6 +223,8 @@ func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool)
 	ans.view.rows_counted = func() { lp.WakeupMainThread() }
 	ans.view.SetSelection(ans.selection_bounds, ans.colors.selection_style)
 	ans.hint = status_hint(conf, "help", "help")
+	// it is checked when the config is loaded, see load_config()
+	ans.view.jump_target, _ = parse_jump_target(conf.Jump_target)
 	return ans
 }
 
@@ -554,7 +556,7 @@ func (self *app) dispatch_action(name, args string) (err error) {
 			self.remember_position()
 			switch {
 			case has_count:
-				err = v.ScrollToLine(count - 1)
+				err = v.JumpToLine(count - 1)
 			case args == "start":
 				err = v.ScrollToStart()
 			default:
