@@ -30,6 +30,9 @@ func load_config(opts *Options) (*Config, error) {
 	if _, err := parse_jump_target(ans.Jump_target); err != nil {
 		return nil, err
 	}
+	if _, err := status_style_for(ans); err != nil {
+		return nil, err
+	}
 	return ans, nil
 }
 

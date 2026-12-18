@@ -1594,13 +1594,14 @@ func TestToggleCase(t *testing.T) {
 func TestStatusLineLayout(t *testing.T) {
 	a := selection_app(t, "x\n", 40, 2)
 	a.name = "name"
+	sym := powerline_symbols[Status_powerline_style_angled]
 	// the name, the position, and the hint at the right, filling the width
-	if s := a.status_text("50%"); s != " name "+status_arrow_right+" 50% "+status_arrow_right+strings.Repeat(" ", 17)+status_arrow_left+" F1 help " {
+	if s := a.status_text("50%"); s != " name "+sym.right+" 50% "+sym.right+strings.Repeat(" ", 17)+sym.left+" F1 help " {
 		t.Fatalf("the status line is %q", s)
 	}
 	// the mode is before the name
 	a.visual = &visual_state{selecting: select_block}
-	if s := a.status_text(""); !strings.HasPrefix(s, " VISUAL BLOCK "+status_arrow_right+" name "+status_arrow_right+" ") {
+	if s := a.status_text(""); !strings.HasPrefix(s, " VISUAL BLOCK "+sym.right+" name "+sym.right+" ") {
 		t.Fatalf("the status line is %q", s)
 	}
 	a.visual = nil

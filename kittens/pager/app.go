@@ -165,6 +165,8 @@ type app struct {
 	// The key that shows the help, or closes it, with what it does, shown at
 	// the right of the status line, empty if none, see status_hint()
 	hint string
+	// The style of the segments of the status line, see status_style
+	status_style status_style
 	// The colors, for the colors of the terminal, shared with the pager
 	// showing the help, see colors.go
 	colors *pager_colors
@@ -239,6 +241,8 @@ func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool)
 	ans.view.rows_counted = func() { lp.WakeupMainThread() }
 	ans.view.SetSelection(ans.selection_bounds, ans.colors.selection_style)
 	ans.hint = status_hint(conf, "help", "help")
+	// it is checked when the config is loaded, see load_config()
+	ans.status_style, _ = status_style_for(conf)
 	// it is checked when the config is loaded, see load_config()
 	ans.view.jump_target, _ = parse_jump_target(conf.Jump_target)
 	return ans

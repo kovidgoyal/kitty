@@ -11,13 +11,65 @@ import (
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
-// The powerline separators between the segments of the status line, which
-// kitty draws itself, so that no font is needed for them
-const (
-	status_arrow_right = ""
-	status_thin_right  = ""
-	status_arrow_left  = ""
-)
+// The separators of the segments of the status line, which kitty draws
+// itself, so that no font is needed for them, see status_style
+type status_symbols struct {
+	// pointing right, into the next segment, or into the same background, and
+	// pointing left, into the segment at the right
+	right, thin_right, left string
+}
+
+var powerline_symbols = map[Status_powerline_style_Choice_Type]status_symbols{
+	Status_powerline_style_angled:  {"\ue0b0", "\ue0b1", "\ue0b2"},
+	Status_powerline_style_round:   {"\ue0b4", "\ue0b5", "\ue0b6"},
+	Status_powerline_style_slanted: {"\ue0bc", "╱", "\ue0ba"},
+}
+
+// The edges of a segment in the slant style, triangles in its color that
+// make it narrower at the bottom, as the tabs of kitty at the bottom
+const status_slant_left, status_slant_right = "\ue0be", "\ue0bc"
+
+// The style of the segments of the status line, see the status options in main.py
+type status_style struct {
+	kind      Status_style_Choice_Type
+	symbols   status_symbols
+	fade      []float64
+	separator string
+}
+
+// The separator of the option, as tab_separator in kitty: without the quotes
+// around it, and with spaces only, that are not stripped, as non-breaking spaces
+func parse_status_separator(val string) string {
+	for _, q := range []string{"'", `"`} {
+		if len(val) >= 2 && strings.HasPrefix(val, q) && strings.HasSuffix(val, q) {
+			val = val[1 : len(val)-1]
+			if val == "" {
+				return ""
+			}
+			break
+		}
+	}
+	if strings.TrimSpace(val) == "" {
+		if val == "" {
+			return " ┇"
+		}
+		return strings.Repeat("\u00a0", len(val))
+	}
+	return val
+}
+
+// The style of the options, see load_config(), which checks them
+func status_style_for(conf *Config) (ans status_style, err error) {
+	ans.kind, ans.symbols, ans.separator = conf.Status_style, powerline_symbols[conf.Status_powerline_style], parse_status_separator(conf.Status_separator)
+	for _, x := range strings.Fields(conf.Status_fade) {
+		f, err := strconv.ParseFloat(x, 64)
+		if err != nil || f < 0 || f > 1 {
+			return ans, fmt.Errorf("the status_fade %q has %q, which is not a number from 0 to 1", conf.Status_fade, x)
+		}
+		ans.fade = append(ans.fade, f)
+	}
+	return
+}
 
 // A color of the status line, as the parameters of SGR after 38 or 48, empty
 // for the default color of the terminal
@@ -27,7 +79,11 @@ func to_status_color(c style.ColorOrIndex) status_color {
 	if c.IsIndex {
 		return palette_status_color(c.Index)
 	}
-	return status_color(fmt.Sprintf("2;%d;%d;%d", c.Color.Red, c.Color.Green, c.Color.Blue))
+	return rgb_status_color(c.Color)
+}
+
+func rgb_status_color(c style.RGBA) status_color {
+	return status_color(fmt.Sprintf("2;%d;%d;%d", c.Red, c.Green, c.Blue))
 }
 
 // The color of the terminal's palette with the index, so that it suits its colors
@@ -95,23 +151,81 @@ func status_runs_width(runs []status_run) (ans int) {
 	return
 }
 
-// The runs of segments, in powerline style, each with an arrow pointing to
-// the right into the next one, the last into the default background
-func powerline_left(segments []status_run) (ans []status_run) {
-	for i, s := range segments {
-		s.text = " " + s.text + " "
-		ans = append(ans, s)
-		var next status_color
-		if i+1 < len(segments) {
-			next = segments[i+1].bg
+// A segment of the status line, in the colors
+type status_segment struct {
+	text   string
+	colors status_colors
+	bold   bool
+}
+
+// The segment as a run with the text
+func (self status_segment) run(text string) status_run {
+	return status_run{text: text, fg: to_status_color(self.colors.fg), bg: to_status_color(self.colors.bg), bold: self.bold}
+}
+
+// The runs of the segment with an edge of the style at each side, for the
+// styles whose segments are each on their own, background is that of the
+// terminal, which they fade into
+func (self status_style) segment(s status_segment, background style.RGBA) (ans []status_run) {
+	switch self.kind {
+	case Status_style_fade:
+		edge := make([]status_run, len(self.fade))
+		for i, alpha := range self.fade {
+			edge[i] = status_run{text: " ", bg: rgb_status_color(s.colors.bg_rgb.Mix(background, alpha))}
 		}
-		if next == s.bg {
-			ans = append(ans, status_run{text: status_thin_right, fg: s.fg, bg: s.bg})
-		} else {
-			ans = append(ans, status_run{text: status_arrow_right, fg: s.bg, bg: next})
+		ans = append(ans, edge...)
+		ans = append(ans, s.run(s.text))
+		for i := range edge {
+			ans = append(ans, edge[len(edge)-1-i])
+		}
+	case Status_style_slant:
+		edge := status_run{fg: to_status_color(s.colors.bg)}
+		edge.text = status_slant_left
+		ans = append(ans, edge, s.run(" "+s.text+" "))
+		edge.text = status_slant_right
+		ans = append(ans, edge)
+	default:
+		ans = append(ans, s.run(" "+s.text+" "))
+	}
+	return
+}
+
+// The runs of the segments at the left of the status line
+func (self status_style) left(segments []status_segment, background style.RGBA) (ans []status_run) {
+	switch self.kind {
+	case Status_style_powerline:
+		// a continuous line, each with a separator pointing right into the
+		// next one, the last into the default background
+		for i, s := range segments {
+			ans = append(ans, s.run(" "+s.text+" "))
+			if i+1 < len(segments) && segments[i+1].colors.bg == s.colors.bg {
+				ans = append(ans, s.run(self.symbols.thin_right))
+				ans[len(ans)-1].bold = false
+			} else {
+				arrow := status_run{text: self.symbols.right, fg: to_status_color(s.colors.bg)}
+				if i+1 < len(segments) {
+					arrow.bg = to_status_color(segments[i+1].colors.bg)
+				}
+				ans = append(ans, arrow)
+			}
+		}
+	default:
+		for i, s := range segments {
+			if i > 0 && self.kind == Status_style_separator {
+				ans = append(ans, status_run{text: self.separator})
+			}
+			ans = append(ans, self.segment(s, background)...)
 		}
 	}
 	return
+}
+
+// The runs of the segment at the right of the status line
+func (self status_style) right(s status_segment, background style.RGBA) []status_run {
+	if self.kind == Status_style_powerline {
+		return []status_run{{text: self.symbols.left, fg: to_status_color(s.colors.bg)}, s.run(" " + s.text + " ")}
+	}
+	return self.segment(s, background)
 }
 
 // The name of the document, for the status line of the width, truncated to
@@ -151,26 +265,23 @@ func (self *app) status_line(pos string) string {
 		return render_status_runs([]status_run{{text: self.key_reader.prompt}}, int(self.columns))
 	}
 	c := self.colors
-	prominent := status_run{fg: to_status_color(c.status_fg), bg: to_status_color(c.status_bg), bold: true}
-	dim := status_run{fg: to_status_color(c.status_dim_fg), bg: to_status_color(c.status_dim_bg)}
-	var left []status_run
+	var left []status_segment
 	if m := self.mode_name(); m != "" {
-		left = append(left, status_run{text: m, fg: to_status_color(c.mode_fg), bg: to_status_color(c.mode_bg), bold: true})
+		left = append(left, status_segment{text: m, colors: c.status_mode, bold: true})
 	}
-	prominent.text = status_name(self.name, int(self.columns))
+	name := status_segment{text: status_name(self.name, int(self.columns)), colors: c.status_name, bold: true}
 	if self.streaming() {
-		prominent.text = self.spinner.Tick() + " " + prominent.text
+		name.text = self.spinner.Tick() + " " + name.text
 	}
-	left = append(left, prominent)
+	left = append(left, name)
 	position := pos
 	if fs := self.file_status(); fs != "" {
 		position = strings.TrimSpace(position + "  " + fs)
 	}
 	if position != "" {
-		dim.text = position
-		left = append(left, dim)
+		left = append(left, status_segment{text: position, colors: c.status_dim})
 	}
-	runs := powerline_left(left)
+	runs := self.status_style.left(left, c.status_background)
 
 	var middle []status_run
 	add := func(text string, fg status_color, bold bool) {
@@ -195,8 +306,7 @@ func (self *app) status_line(pos string) string {
 
 	// the hint, at the right, if there is room for it
 	if self.hint != "" {
-		dim.text = " " + self.hint + " "
-		right := []status_run{{text: status_arrow_left, fg: dim.bg}, dim}
+		right := self.status_style.right(status_segment{text: self.hint, colors: c.status_dim}, c.status_background)
 		if room := int(self.columns) - status_runs_width(runs) - status_runs_width(right); room >= 1 {
 			runs = append(runs, status_run{text: strings.Repeat(" ", room)})
 			runs = append(runs, right...)

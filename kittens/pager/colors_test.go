@@ -19,7 +19,7 @@ func TestColorSchemeChange(t *testing.T) {
 	a := selection_app(t, "alpha beta\n", 20, 2)
 	// the light colors are a color of the palette
 	a.conf.Select_bg = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{IsIndex: true, Index: 4}}
-	a.conf.Status_dim_bg = style.ColorOrIndex{IsIndex: true, Index: 7}
+	a.conf.Status_dim_bg = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{IsIndex: true, Index: 7}}
 	for _, e := range []*loop.MouseEvent{mouse(loop.MOUSE_PRESS, 0, 0), mouse(loop.MOUSE_RELEASE, 5, 0)} {
 		if err := a.on_mouse_event(e); err != nil {
 			t.Fatal(err)
@@ -200,6 +200,7 @@ func TestResolveColors(t *testing.T) {
 	all_auto := color_options{
 		match: auto, search_fg: auto, search_bg: auto, current_match_fg: auto, current_match_bg: auto, select_fg: auto, select_bg: auto,
 		hint_fg: auto, hint_bg: auto, link: auto, mark: auto, current_mark: auto, scrollbar_handle: auto, scrollbar_track: auto,
+		status_fg: auto, status_bg: auto, status_dim_fg: auto, status_dim_bg: auto, status_mode_fg: auto, status_mode_bg: auto,
 	}
 	yellow := style.ColorOrIndex{IsIndex: true, Index: found_index}
 
@@ -207,7 +208,7 @@ func TestResolveColors(t *testing.T) {
 	// as the text, by reverse video, the other matches in a tint, with its foreground
 	tc := theme("#dddddd", "#000000", "#cdcd00")
 	c := resolve_colors(all_auto, false, tc)
-	if c.current_match != (cell_colors{fg: cell_color(yellow), reverse: true}) || c.mode_bg != yellow || c.mode_fg.Color != rgb("#000000") {
+	if c.current_match != (cell_colors{fg: cell_color(yellow), reverse: true}) || c.status_mode.bg != yellow || c.status_mode.fg.Color != rgb("#000000") {
 		t.Fatalf("the current match in a dark theme: %+v", c)
 	}
 	if tint := rgb("#cdcd00").Mix(rgb("#000000"), tint_dark); c.search != (cell_colors{bg: vt.RGBColor(tint.Red, tint.Green, tint.Blue)}) {
@@ -259,7 +260,7 @@ func TestResolveColors(t *testing.T) {
 		cc.apply(&st)
 		return shown_background(st)
 	}
-	if shown(c.search) != cell_color(red) || c.mark != red || c.current_match != (cell_colors{fg: cell_color(blue), bg: cell_color(yellow)}) || c.mode_fg != blue {
+	if shown(c.search) != cell_color(red) || c.mark != red || c.current_match != (cell_colors{fg: cell_color(blue), bg: cell_color(yellow)}) || c.status_mode.fg != blue {
 		t.Fatalf("colors that are set: %+v", c)
 	}
 	// the color of matches that is set, which the other colors of matches

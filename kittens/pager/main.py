@@ -105,6 +105,70 @@ with :option:`--override <kitty +kitten pager --override>`, such as with
 
 egr()  # }}}
 
+# status {{{
+agr('status', 'Status line')
+
+opt(
+    'status_style',
+    'powerline',
+    choices=('powerline', 'fade', 'separator', 'slant'),
+    long_text="""
+The style of the segments of the status line, the name of the text, its
+position and the key of the help, as for the :opt:`tab_bar_style
+<kitty.tab_bar_style>` of kitty, can be one of:
+
+:code:`powerline`
+    The segments are a continuous line with "fancy" separators. (See also
+    :opt:`status_powerline_style <kitten-pager.status_powerline_style>`)
+:code:`fade`
+    The edges of each segment fade into the background. (See also
+    :opt:`status_fade <kitten-pager.status_fade>`)
+:code:`separator`
+    The segments are separated by a configurable separator. (See also
+    :opt:`status_separator <kitten-pager.status_separator>`)
+:code:`slant`
+    The segments look like the tabs in a physical file.
+
+The separators are drawn by kitty itself, they do not need a font that has them.
+""",
+)
+
+opt(
+    'status_powerline_style',
+    'angled',
+    choices=('angled', 'round', 'slanted'),
+    long_text="""
+The separators of the segments of the status line with :code:`powerline` as
+the :opt:`status_style <kitten-pager.status_style>`, as for the
+:opt:`tab_powerline_style <kitty.tab_powerline_style>` of kitty, can be one of:
+:code:`angled`, :code:`slanted`, :code:`round`.
+""",
+)
+
+opt(
+    'status_fade',
+    '0.25 0.5 0.75 1',
+    long_text="""
+How each segment of the status line fades into the background with
+:code:`fade` as the :opt:`status_style <kitten-pager.status_style>`, as for
+the :opt:`tab_fade <kitty.tab_fade>` of kitty. Each number, from zero to one,
+is how much of the color of the segment is in a cell at its edges, starting
+with the outermost. The number of numbers is the number of cells at each edge.
+""",
+)
+
+opt(
+    'status_separator',
+    '" ┇"',
+    long_text="""
+The separator between the segments of the status line with :code:`separator`
+as the :opt:`status_style <kitten-pager.status_style>`, as for the
+:opt:`tab_separator <kitty.tab_separator>` of kitty. Surround it with quotes
+to have spaces at its edges.
+""",
+)
+egr()  # }}}
+
 # colors {{{
 agr(
     'colors',
@@ -232,22 +296,40 @@ Their opacity is that of :file:`kitty.conf`.
 color_opt('scrollbar_track_color', 'auto', auto=True)
 color_opt(
     'status_fg',
-    'white',
+    'auto',
+    auto=True,
     long_text="""
-The colors of the name of the text, at the left of the status line. The mode of
-cursor mode, when it is on, is shown before it, in the colors of
+The colors of the name of the text, at the left of the status line. A
+background of :code:`auto` is the blue of the palette of the terminal,
+:code:`color4`, unless that is too close to the background or is not a color,
+as in a grayscale theme, when a fixed blue is used instead.
+""",
+)
+color_opt('status_bg', 'auto', auto=True)
+color_opt(
+    'status_dim_fg',
+    'auto',
+    auto=True,
+    long_text="""
+The colors of the position in the text, after its name, and of the key of the
+help, at the right of the status line. A background of :code:`auto` is the
+foreground of the terminal mixed into its background, a shade that is a little
+different from the background.
+""",
+)
+color_opt('status_dim_bg', 'auto', auto=True)
+color_opt(
+    'status_mode_fg',
+    'auto',
+    auto=True,
+    long_text="""
+The colors of the mode of cursor mode, when it is on, before the name of the
+text in the status line. With :code:`auto`, they are those of
 :opt:`current_match_fg <kitten-pager.current_match_fg>` and
 :opt:`current_match_bg <kitten-pager.current_match_bg>`.
 """,
 )
-color_opt('status_bg', '#3a6aad')
-color_opt(
-    'status_dim_fg',
-    '#333333',
-    '#d0d0d0',
-    long_text='The colors of the position in the text, after its name, and of the key of the help, at the right of the status line',
-)
-color_opt('status_dim_bg', '#d6d6d6', '#4a4a4a')
+color_opt('status_mode_bg', 'auto', auto=True)
 egr()  # }}}
 
 # mouse {{{

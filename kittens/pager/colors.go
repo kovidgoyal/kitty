@@ -55,10 +55,20 @@ type pager_colors struct {
 	// pager reads, of the underline of the hyperlink under the mouse, see
 	// hover_style(), and of the scrollbar, see paint_scrollbar()
 	link, scrollbar_handle, scrollbar_track style.AutoColorOrIndex
-	// The colors of the mode in the status line, those of the current match
-	mode_fg, mode_bg             style.ColorOrIndex
-	status_fg, status_bg         style.ColorOrIndex
-	status_dim_fg, status_dim_bg style.ColorOrIndex
+	// The colors of the segments of the status line, of the mode of cursor
+	// mode, of the name of the text and of the position in it and the key of
+	// the help, see status_line()
+	status_mode, status_name, status_dim status_colors
+	// The background of the terminal, which the segments fade into, with the
+	// fade of status_style
+	status_background style.RGBA
+}
+
+// The colors of a segment of the status line, with the color its background
+// is drawn in, which the fade of status_style is mixed from
+type status_colors struct {
+	fg, bg style.ColorOrIndex
+	bg_rgb style.RGBA
 }
 
 // The options of the colors, for the light or dark colors of the terminal
@@ -71,8 +81,9 @@ type color_options struct {
 	link                               style.AutoColorOrIndex
 	mark, current_mark                 style.AutoColorOrIndex
 	scrollbar_handle, scrollbar_track  style.AutoColorOrIndex
-	status_fg, status_bg               style.ColorOrIndex
-	status_dim_fg, status_dim_bg       style.ColorOrIndex
+	status_fg, status_bg               style.AutoColorOrIndex
+	status_dim_fg, status_dim_bg       style.AutoColorOrIndex
+	status_mode_fg, status_mode_bg     style.AutoColorOrIndex
 }
 
 func color_options_for(c *Config, light bool) color_options {
@@ -81,14 +92,14 @@ func color_options_for(c *Config, light bool) color_options {
 			c.Match_color, c.Search_fg, c.Search_bg, c.Current_match_fg, c.Current_match_bg, c.Select_fg, c.Select_bg,
 			c.Hint_fg, c.Hint_bg, c.Link_color, c.Scrollbar_mark_color, c.Scrollbar_current_mark_color,
 			c.Scrollbar_handle_color, c.Scrollbar_track_color,
-			c.Status_fg, c.Status_bg, c.Status_dim_fg, c.Status_dim_bg,
+			c.Status_fg, c.Status_bg, c.Status_dim_fg, c.Status_dim_bg, c.Status_mode_fg, c.Status_mode_bg,
 		}
 	}
 	return color_options{
 		c.Dark_match_color, c.Dark_search_fg, c.Dark_search_bg, c.Dark_current_match_fg, c.Dark_current_match_bg, c.Dark_select_fg, c.Dark_select_bg,
 		c.Dark_hint_fg, c.Dark_hint_bg, c.Dark_link_color, c.Dark_scrollbar_mark_color, c.Dark_scrollbar_current_mark_color,
 		c.Dark_scrollbar_handle_color, c.Dark_scrollbar_track_color,
-		c.Dark_status_fg, c.Dark_status_bg, c.Dark_status_dim_fg, c.Dark_status_dim_bg,
+		c.Dark_status_fg, c.Dark_status_bg, c.Dark_status_dim_fg, c.Dark_status_dim_bg, c.Dark_status_mode_fg, c.Dark_status_mode_bg,
 	}
 }
 
@@ -108,12 +119,19 @@ const (
 	// The contrast of text with its background, as in WCAG 2, an automatic
 	// foreground has, if any of those it can be does
 	min_text_contrast = 4.5
+	// The index of the color of the palette of the name in the status line,
+	// the blue of themes, which must stand out as much as the color of matches
+	status_index = 4
+	// How much of the foreground of the terminal is in the background of the
+	// dim segments of the status line, for dark and light colors of the terminal
+	status_dim_dark, status_dim_light = 0.3, 0.16
 )
 
 var (
 	found_fallback_dark  = style.RGBA{Red: 0xf9, Green: 0xd7, Blue: 0x1c}
 	found_fallback_light = style.RGBA{Red: 0xa8, Green: 0x74}
 	selection_fallback   = style.RGBA{Red: 0x2c, Green: 0x59, Blue: 0x9c}
+	status_fallback      = style.RGBA{Red: 0x3a, Green: 0x6a, Blue: 0xad}
 	black, white         = style.RGBA{}, style.RGBA{Red: 0xff, Green: 0xff, Blue: 0xff}
 )
 
@@ -187,9 +205,10 @@ func resolve_colors(o color_options, light bool, tc *terminal_colors) (ans pager
 	current_bg := background(o.current_match_bg, found)
 	text := []text_color{{text_foreground, fg}, {text_background, bg}, {text_rgb, black}, {text_rgb, white}}
 	ans.search, _ = tc.text_on(o.search_fg, search_bg, text)
-	ans.current_match, ans.mode_fg = tc.text_on(o.current_match_fg, current_bg, text)
+	var current_text style.ColorOrIndex
+	ans.current_match, current_text = tc.text_on(o.current_match_fg, current_bg, text)
 	ans.mark = background(o.mark, background(o.search_bg, found))
-	ans.current_mark, ans.mode_bg = background(o.current_mark, current_bg), current_bg
+	ans.current_mark = background(o.current_mark, current_bg)
 	ans.hint, _ = tc.text_on(o.hint_fg, background(o.hint_bg, found), text)
 	ans.link, ans.scrollbar_handle, ans.scrollbar_track = o.link, o.scrollbar_handle, o.scrollbar_track
 
@@ -204,7 +223,29 @@ func resolve_colors(o color_options, light bool, tc *terminal_colors) (ans pager
 	}
 	ans.selection, _ = tc.text_on(o.select_fg, background(o.select_bg, select_bg), select_text)
 
-	ans.status_fg, ans.status_bg, ans.status_dim_fg, ans.status_dim_bg = o.status_fg, o.status_bg, o.status_dim_fg, o.status_dim_bg
+	// the status line, which is not drawn in reverse video, so an automatic
+	// foreground that is the foreground or background of the terminal is
+	// drawn as its color
+	status_text := []text_color{{text_rgb, fg}, {text_rgb, bg}, {text_rgb, black}, {text_rgb, white}}
+	status := func(fg, bg style.AutoColorOrIndex, auto_bg style.ColorOrIndex) status_colors {
+		b := background(bg, auto_bg)
+		_, f := tc.text_on(fg, b, status_text)
+		return status_colors{fg: f, bg: b, bg_rgb: tc.rgb(b)}
+	}
+	mode_fg := o.status_mode_fg
+	if mode_fg.IsAuto && o.status_mode_bg.IsAuto {
+		// the colors of the current match, as they are
+		mode_fg = style.AutoColorOrIndex{ColorOrIndex: current_text}
+	}
+	ans.status_mode = status(mode_fg, o.status_mode_bg, current_bg)
+	// the blue of the palette, unless it does not stand out
+	name_bg := style.ColorOrIndex{IsIndex: true, Index: status_index}
+	if n := tc.rgb(name_bg); n.DeltaE(bg) < min_found_difference || n.Chroma() < min_found_chroma {
+		name_bg = style.ColorOrIndex{Color: status_fallback}
+	}
+	ans.status_name = status(o.status_fg, o.status_bg, name_bg)
+	ans.status_dim = status(o.status_dim_fg, o.status_dim_bg, style.ColorOrIndex{Color: fg.Mix(bg, utils.IfElse(light, status_dim_light, status_dim_dark))})
+	ans.status_background = bg
 	return
 }
 
