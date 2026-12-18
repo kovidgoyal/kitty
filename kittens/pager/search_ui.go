@@ -29,6 +29,9 @@ type prompt struct {
 	typed       []rune
 	// Whether a search highlights its matches without going to one, see ctrl+k
 	keep bool
+	// The state before the prompt, when the text is searched for, or
+	// filtered with, as it is typed, nil if it is not, see incremental.go
+	incremental *incremental_state
 }
 
 // The texts typed in the status line before, the most recent last, kept
@@ -86,6 +89,9 @@ type pending_jump struct {
 	// Whether to go on to the next file, or the previous one if not
 	// forward, rather than wrap around, see files.go
 	in_files bool
+	// Whether it is for a search as it is typed, which does not tell of a
+	// wrap, or no match, and does not move the cursor of cursor mode
+	incremental bool
 }
 
 // Start typing in the status line
@@ -94,6 +100,9 @@ func (self *app) start_prompt(kind rune) error {
 		self.history = prompt_history{}
 	}
 	self.prompt = &prompt{kind: kind, history_pos: len(self.history[history_kind(kind)])}
+	if self.is_incremental(kind) {
+		self.prompt.incremental = &incremental_state{}
+	}
 	return self.draw()
 }
 
@@ -104,9 +113,16 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 	switch {
 	case ev.MatchesPressOrRepeat("esc") || ev.MatchesPressOrRepeat("ctrl+c"):
 		self.prompt = nil
+		if err := self.restore_incremental(p, true); err != nil {
+			return err
+		}
 	case ev.MatchesPressOrRepeat("enter"):
 		self.prompt = nil
-		if len(p.text) > 0 {
+		if done, err := self.commit_incremental(p); err != nil {
+			return err
+		} else if done {
+			self.history.add(p.kind, string(p.text))
+		} else if len(p.text) > 0 {
 			if err := self.apply_input_changes(); err != nil {
 				return err
 			}
@@ -151,6 +167,9 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 	case ev.MatchesPressOrRepeat("backspace"):
 		if len(p.text) == 0 {
 			self.prompt = nil
+			if err := self.restore_incremental(p, true); err != nil {
+				return err
+			}
 		} else {
 			p.text = p.text[:len(p.text)-1]
 		}
@@ -167,6 +186,11 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 	default:
 		ev.Handled = false
 		return nil
+	}
+	if self.prompt != nil {
+		if err := self.incremental_update(); err != nil {
+			return err
+		}
 	}
 	return self.draw()
 }
@@ -186,6 +210,9 @@ func (self *app) on_text(text string, from_key_event, in_bracketed_paste bool) e
 		}
 		return r
 	}, text))...)
+	if err := self.incremental_update(); err != nil {
+		return err
+	}
 	return self.draw()
 }
 
@@ -272,6 +299,11 @@ func (self *app) search_typed(text string, forward, keep bool) error {
 	if s, err := self.new_search(query, m.invert); err != nil || s == nil || keep {
 		return err
 	}
+	return self.jump_to_first_match(m, forward)
+}
+
+// Go to the first match of the search, see search_typed()
+func (self *app) jump_to_first_match(m search_modifiers, forward bool) error {
 	self.search_spans = m.in_files && len(self.files.paths) > 1
 	if m.from_start {
 		self.remember_position()
@@ -410,6 +442,10 @@ func (self *app) do_jump() error {
 	if !found {
 		if done {
 			self.jump = nil
+			if j.incremental {
+				// the text shown is that before the search, see incremental.go
+				return nil
+			}
 			if err := s.failure(); err != nil {
 				self.message = err.Error()
 			} else {
@@ -419,6 +455,9 @@ func (self *app) do_jump() error {
 		return nil
 	}
 	self.jump = nil
+	if j.incremental {
+		return self.view.ShowMatch(m)
+	}
 	// tell that the search went on from the other end, as less and vim do
 	if j.forward && c <= 0 {
 		self.message = "wrapped to the top"

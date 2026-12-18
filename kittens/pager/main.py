@@ -83,6 +83,36 @@ be shown only when the view is scrolled, see :opt:`scrollbar <kitten-pager.scrol
 )
 
 opt(
+    'incremental_search',
+    'yes',
+    option_type='to_bool',
+    long_text="""
+Search as the text to search for is typed, as with :code:`less --incsearch`.
+Every change to the text goes to its first match from the rows shown before the
+search was started, and highlights its matches. Pressing :kbd:`Esc` goes back
+to what was shown before, along with the previous search, if any, and pressing
+:kbd:`Enter` keeps the search. While typing, a search with a :code:`*` before
+the text, that goes on to the next file, only searches the current file, the
+search goes on to the other files when :kbd:`Enter` is pressed. Text that is
+not a valid search yet, such as a regular expression that is not typed in
+full, shows what was shown before the search.
+""",
+)
+
+opt(
+    'incremental_filter',
+    'yes',
+    option_type='to_bool',
+    long_text="""
+Show only the lines that match the pattern to filter with, typed after
+pressing :kbd:`&`, as it is typed. Pressing :kbd:`Esc` goes back to the lines shown before, and
+pressing :kbd:`Enter` keeps the filter. A pattern that is not valid yet, such
+as a regular expression that is not typed in full, shows the lines shown
+before.
+""",
+)
+
+opt(
     'jump_target',
     '1',
     long_text="""
@@ -511,6 +541,9 @@ search backward, rather than from the rows shown, and a :code:`*` goes on to the
 next file, or the previous one, when there are no more matches in the file shown,
 as :kbd:`alt+n` does, when more than one file is shown. Press :kbd:`ctrl+k` while
 typing to highlight the matches without going to the first one.
+
+The text is searched for as it is typed, unless :opt:`incremental_search
+<kitten-pager.incremental_search>` is off.
 """,
 )
 map('Search backward', 'search_backward --allow-fallback=shifted,ascii ? start_search backward')
@@ -522,6 +555,8 @@ Type text and press :kbd:`Enter` to show only the lines that have it, as
 :kbd:`&` does in :program:`less`, or those that do not, if it starts with
 :code:`!`. It is found as for a search, :kbd:`ctrl+r` switches to a regular
 expression. Press :kbd:`Enter` without typing text to show all the lines again.
+The lines are filtered as the text is typed, unless :opt:`incremental_filter
+<kitten-pager.incremental_filter>` is off.
 """,
 )
 map('Scroll to next match', 'next_match --allow-fallback=shifted,ascii n next_match next')
