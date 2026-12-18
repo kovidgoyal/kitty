@@ -1,13 +1,13 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2018, Kovid Goyal <kovid at kovidgoyal.net>
 
+import ast
 import math
 import os
 import re
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from functools import lru_cache, partial, wraps
-from string import Formatter as StringFormatter
 from typing import (
     Any,
     Literal,
@@ -230,11 +230,14 @@ def draw_attributed_string(title: str, screen: Screen) -> None:
 
 @lru_cache(maxsize=16)
 def template_has_field(template: str, field: str) -> bool:
-    q = StringFormatter()
-    for literal_text, field_name, format_spec, conversion in q.parse(template):
-        if field_name and field in field_name.split():
-            return True
-    return False
+    # Templates are evaluated as f-strings, so parse them the same way.
+    # string.Formatter cannot handle expressions containing braces, such as
+    # {'{}'.format(title)}
+    try:
+        tree = ast.parse('f"""' + template + '"""', mode='eval')
+    except Exception:
+        return False
+    return any(isinstance(node, ast.Name) and node.id == field for node in ast.walk(tree))
 
 
 class TabAccessor:
