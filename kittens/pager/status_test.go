@@ -142,4 +142,30 @@ func TestStatusColors(t *testing.T) {
 	if c.status_mode.bg != yellow.ColorOrIndex || c.status_mode.fg.Color != dark_bg {
 		t.Fatalf("the mode with a background that is set: %+v", c.status_mode)
 	}
+
+	// the colors of the tabs of kitty, when it reports them, for colors that
+	// are both auto, the others as before
+	tc := theme(dark_fg, dark_bg, style.RGBA{Blue: 0xff})
+	tab_colors := map[kitty_color]style.RGBA{
+		kitty_active_tab_foreground: {Red: 1}, kitty_active_tab_background: {Red: 2},
+		kitty_inactive_tab_foreground: {Red: 3}, kitty_inactive_tab_background: {Red: 4},
+	}
+	for k, v := range tab_colors {
+		tc.kitty_colors[k], tc.has_kitty_colors[k] = v, true
+	}
+	tab := func(fg, bg kitty_color) status_colors {
+		return status_colors{fg: style.ColorOrIndex{Color: tab_colors[fg]}, bg: style.ColorOrIndex{Color: tab_colors[bg]}, bg_rgb: tab_colors[bg]}
+	}
+	c = resolve_colors(o, false, tc)
+	if c.status_name != tab(kitty_active_tab_foreground, kitty_active_tab_background) || c.status_dim != tab(kitty_inactive_tab_foreground, kitty_inactive_tab_background) {
+		t.Fatalf("the colors of the tabs: %+v %+v", c.status_name, c.status_dim)
+	}
+	if c = resolve_colors(set, false, tc); c.status_name.fg != red.ColorOrIndex || c.status_name.bg != blue_index || c.status_dim.bg != yellow.ColorOrIndex {
+		t.Fatalf("the colors that are set, with the colors of the tabs: %+v %+v", c.status_name, c.status_dim)
+	}
+	// kitty reports a color as empty if it does not have it
+	tc.has_kitty_colors[kitty_active_tab_background] = false
+	if c = resolve_colors(o, false, tc); c.status_name.bg != blue_index {
+		t.Fatalf("the name without the background of the active tab: %+v", c.status_name)
+	}
 }

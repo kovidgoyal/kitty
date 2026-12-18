@@ -429,10 +429,17 @@ const (
 	kitty_url_color kitty_color = iota
 	kitty_scrollbar_handle_color
 	kitty_scrollbar_track_color
+	kitty_active_tab_foreground
+	kitty_active_tab_background
+	kitty_inactive_tab_foreground
+	kitty_inactive_tab_background
 	num_kitty_colors
 )
 
-var kitty_color_keys = [num_kitty_colors]string{"url_color", "scrollbar_handle_color", "scrollbar_track_color"}
+var kitty_color_keys = [num_kitty_colors]string{
+	"url_color", "scrollbar_handle_color", "scrollbar_track_color",
+	"active_tab_foreground", "active_tab_background", "inactive_tab_foreground", "inactive_tab_background",
+}
 
 // The kitty specific color, as kitty reported it, if it did
 func (self *terminal_colors) kitty_color(which kitty_color) (style.RGBA, bool) {

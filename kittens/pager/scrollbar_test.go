@@ -180,7 +180,7 @@ func TestScrollbarColors(t *testing.T) {
 		t.Fatalf("palette color before the terminal replied: %v", c.palette_color(255))
 	}
 	// the kitty specific colors, queried before the palette, whose last reply ends the replies
-	if q := query_terminal_colors(); !strings.Contains(q, "\x1b]21;url_color=?;scrollbar_handle_color=?;scrollbar_track_color=?\x1b\\\x1b]4;") {
+	if q := query_terminal_colors(); !strings.Contains(q, "\x1b]21;url_color=?;scrollbar_handle_color=?;scrollbar_track_color=?;active_tab_foreground=?;active_tab_background=?;inactive_tab_foreground=?;inactive_tab_background=?\x1b\\\x1b]4;") {
 		t.Fatalf("query of the kitty specific colors: %q", q)
 	}
 	if h, last := reply("21;url_color=rgb:12/34/56;scrollbar_handle_color=;unknown=eHg;scrollbar_track_color=nonsense"); !h || last {

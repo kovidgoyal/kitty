@@ -232,19 +232,36 @@ func resolve_colors(o color_options, light bool, tc *terminal_colors) (ans pager
 		_, f := tc.text_on(fg, b, status_text)
 		return status_colors{fg: f, bg: b, bg_rgb: tc.rgb(b)}
 	}
+	// the colors of a tab of the tab bar of kitty, if it reported them, for
+	// the colors that are both auto, so that they are those of the tab
+	tab := func(fg, bg style.AutoColorOrIndex, which_fg, which_bg kitty_color) (status_colors, bool) {
+		tfg, has_fg := tc.kitty_color(which_fg)
+		tbg, has_bg := tc.kitty_color(which_bg)
+		if !fg.IsAuto || !bg.IsAuto || !has_fg || !has_bg {
+			return status_colors{}, false
+		}
+		return status_colors{fg: style.ColorOrIndex{Color: tfg}, bg: style.ColorOrIndex{Color: tbg}, bg_rgb: tbg}, true
+	}
 	mode_fg := o.status_mode_fg
 	if mode_fg.IsAuto && o.status_mode_bg.IsAuto {
 		// the colors of the current match, as they are
 		mode_fg = style.AutoColorOrIndex{ColorOrIndex: current_text}
 	}
 	ans.status_mode = status(mode_fg, o.status_mode_bg, current_bg)
-	// the blue of the palette, unless it does not stand out
-	name_bg := style.ColorOrIndex{IsIndex: true, Index: status_index}
-	if n := tc.rgb(name_bg); n.DeltaE(bg) < min_found_difference || n.Chroma() < min_found_chroma {
-		name_bg = style.ColorOrIndex{Color: status_fallback}
+	// the colors of the active tab of kitty, or the blue of the palette,
+	// unless it does not stand out
+	var ok bool
+	if ans.status_name, ok = tab(o.status_fg, o.status_bg, kitty_active_tab_foreground, kitty_active_tab_background); !ok {
+		name_bg := style.ColorOrIndex{IsIndex: true, Index: status_index}
+		if n := tc.rgb(name_bg); n.DeltaE(bg) < min_found_difference || n.Chroma() < min_found_chroma {
+			name_bg = style.ColorOrIndex{Color: status_fallback}
+		}
+		ans.status_name = status(o.status_fg, o.status_bg, name_bg)
 	}
-	ans.status_name = status(o.status_fg, o.status_bg, name_bg)
-	ans.status_dim = status(o.status_dim_fg, o.status_dim_bg, style.ColorOrIndex{Color: fg.Mix(bg, utils.IfElse(light, status_dim_light, status_dim_dark))})
+	// the colors of the inactive tabs of kitty, or a shade of the background
+	if ans.status_dim, ok = tab(o.status_dim_fg, o.status_dim_bg, kitty_inactive_tab_foreground, kitty_inactive_tab_background); !ok {
+		ans.status_dim = status(o.status_dim_fg, o.status_dim_bg, style.ColorOrIndex{Color: fg.Mix(bg, utils.IfElse(light, status_dim_light, status_dim_dark))})
+	}
 	ans.status_background = bg
 	return
 }

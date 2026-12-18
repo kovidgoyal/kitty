@@ -299,10 +299,14 @@ color_opt(
     'auto',
     auto=True,
     long_text="""
-The colors of the name of the text, at the left of the status line. A
-background of :code:`auto` is the blue of the palette of the terminal,
-:code:`color4`, unless that is too close to the background or is not a color,
-as in a grayscale theme, when a fixed blue is used instead.
+The colors of the name of the text, at the left of the status line. When both
+are :code:`auto`, they are the colors of the active tab of the tab bar of kitty,
+:opt:`active_tab_foreground and active_tab_background
+<kitty.active_tab_foreground>`, so that the status line looks like the tab bar.
+In terminals that do not report those colors, a background of :code:`auto` is
+the blue of the palette of the terminal, :code:`color4`, unless that is too
+close to the background or is not a color, as in a grayscale theme, when a fixed
+blue is used instead.
 """,
 )
 color_opt('status_bg', 'auto', auto=True)
@@ -312,9 +316,12 @@ color_opt(
     auto=True,
     long_text="""
 The colors of the position in the text, after its name, and of the key of the
-help, at the right of the status line. A background of :code:`auto` is the
-foreground of the terminal mixed into its background, a shade that is a little
-different from the background.
+help, at the right of the status line. When both are :code:`auto`, they are
+the colors of the inactive tabs of the tab bar of kitty,
+:opt:`inactive_tab_foreground and inactive_tab_background
+<kitty.active_tab_foreground>`. In terminals that do not report those
+colors, a background of :code:`auto` is the foreground of the terminal mixed
+into its background, a shade that is a little different from the background.
 """,
 )
 color_opt('status_dim_bg', 'auto', auto=True)

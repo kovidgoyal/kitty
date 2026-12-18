@@ -1515,6 +1515,23 @@ class TestScreen(BaseTest):
         # as changed by set-colors, even without --configured
         patch_global_colors({'scrollbar_handle_color': scrollbar_color('#0000ff')}, False)
         q({'scrollbar_handle_color': '?'}, {'scrollbar_handle_color': Color(0, 0, 255)})
+        # the colors of the tab bar, those of the options without a tab bar,
+        # otherwise those it draws, which set-colors changes
+        tab_keys = {'active_tab_foreground': '?', 'active_tab_background': '?', 'inactive_tab_foreground': '?', 'inactive_tab_background': '?'}
+        opts = self.set_options({'active_tab_background': Color(1, 2, 3), 'inactive_tab_foreground': Color(4, 5, 6)})
+        q(
+            tab_keys,
+            {
+                'active_tab_foreground': opts.active_tab_foreground,
+                'active_tab_background': Color(1, 2, 3),
+                'inactive_tab_foreground': Color(4, 5, 6),
+                'inactive_tab_background': opts.inactive_tab_background,
+            },
+        )
+        q({'active_tab_background': 'red', 'inactive_tab_foreground': ''})
+        drawn = {k: Color(i, i, i) for i, k in enumerate(tab_keys)}
+        response, changed = color_control(s.color_profile, 21, 'active_tab_background=?;inactive_tab_foreground=?', lambda: drawn)
+        self.ae((response, changed), ('21;active_tab_background=rgb:01/01/01;inactive_tab_foreground=rgb:02/02/02', False))
 
     def test_color_layers(self):
         from kitty.fast_data_types import COLOR_LAYER_GLOBAL, COLOR_LAYER_OVERRIDE, COLOR_LAYER_WINDOW, patch_color_profiles
