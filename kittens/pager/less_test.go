@@ -411,11 +411,15 @@ func TestQuitIfOneScreen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() {
+	// w is passed, not captured, as the variable is reused for the next pipe,
+	// while this goroutine may still be writing
+	go func(w *os.File) {
 		for i := range 100 {
-			fmt.Fprintf(w, "%d\n", i)
+			if _, err := fmt.Fprintf(w, "%d\n", i); err != nil {
+				return
+			}
 		}
-	}()
+	}(w)
 	s := NewSource()
 	ended, err := read_start(r, s, input_options{}, 10)
 	if err != nil || ended {
