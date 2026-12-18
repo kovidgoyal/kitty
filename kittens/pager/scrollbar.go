@@ -406,6 +406,24 @@ func (self scrollbar_image) pixels() []byte {
 type terminal_colors struct {
 	foreground, selection_background         style.RGBA
 	has_foreground, has_selection_background bool
+	// The colors of the palette from first_special_index on, which are
+	// special colors in indexed images, see search_mark_image()
+	palette     [256 - first_special_index]style.RGBA
+	has_palette [256 - first_special_index]bool
+}
+
+// The first index of the palette that is a special color in indexed images,
+// see indexed_color_data in docs/graphics-protocol.rst
+const first_special_index = 248
+
+// The color of the palette of the terminal with the index, from
+// first_special_index on, that of the standard palette until the terminal replies
+func (self *terminal_colors) palette_color(index uint8) style.RGBA {
+	if i := int(index) - first_special_index; i >= 0 && self.has_palette[i] {
+		return self.palette[i]
+	}
+	v := style.FixedColorTable[index]
+	return style.RGBA{Red: uint8(v >> 16), Green: uint8(v >> 8), Blue: uint8(v)}
 }
 
 // The color, for a terminal whose colors are light if light is set
@@ -430,13 +448,39 @@ func (self *terminal_colors) resolve(c scrollbar_color, light bool) style.RGBA {
 
 // The OSC numbers of the colors of the terminal that are queried
 const (
+	osc_palette              = 4
 	osc_foreground           = 10
 	osc_selection_background = 17
 )
 
-// The escape codes that query the colors of the terminal of the scrollbar
+// The escape codes that query the colors of the terminal of the scrollbar,
+// and those of its palette from first_special_index on
 func query_terminal_colors() string {
-	return fmt.Sprintf("\x1b]%d;?\x1b\\\x1b]%d;?\x1b\\", osc_foreground, osc_selection_background)
+	var b strings.Builder
+	fmt.Fprintf(&b, "\x1b]%d;?\x1b\\\x1b]%d;?\x1b\\\x1b]%d", osc_foreground, osc_selection_background, osc_palette)
+	for i := first_special_index; i < 256; i++ {
+		fmt.Fprintf(&b, ";%d;?", i)
+	}
+	b.WriteString("\x1b\\")
+	return b.String()
+}
+
+// Set the color of the palette of a reply to an OSC 4 query, of the payload
+// after the code, returning whether it is a reply for a queried color
+func (self *terminal_colors) on_palette_reply(payload string) bool {
+	idx, val, found := strings.Cut(payload, ";")
+	if !found {
+		return false
+	}
+	n, err := strconv.Atoi(idx)
+	if err != nil || n < first_special_index || n > 255 {
+		return false
+	}
+	i := n - first_special_index
+	c, err := style.ParseColor(val)
+	// a color the terminal does not have, that of the standard palette is used
+	self.palette[i], self.has_palette[i] = c, err == nil
+	return true
 }
 
 // Set the color of a reply to query_terminal_colors(), returning whether the
@@ -445,6 +489,9 @@ func (self *terminal_colors) on_reply(payload []byte) bool {
 	code, val, found := strings.Cut(string(payload), ";")
 	if !found {
 		return false
+	}
+	if code == strconv.Itoa(osc_palette) {
+		return self.on_palette_reply(val)
 	}
 	n, err := strconv.Atoi(code)
 	if err != nil || n != osc_foreground && n != osc_selection_background {
@@ -634,10 +681,10 @@ func (self *scrollbar_state) draw(term terminal, g scrollbar_geometry, columns, 
 		ps := search_mark_placements(marks, g, mh, ids[sb_match], ids[sb_current_match])
 		n := len(marks.slots)
 		if n > 0 {
-			place(ids[sb_match], search_mark_image(g.width, mh, mark_color), ps[:n]...)
+			place(ids[sb_match], search_mark_image(g.width, mh, mark_color, self.colors), ps[:n]...)
 		}
 		if marks.current > -1 {
-			place(ids[sb_current_match], search_mark_image(g.width, mh, current_mark_color), ps[n:]...)
+			place(ids[sb_current_match], search_mark_image(g.width, mh, current_mark_color, self.colors), ps[n:]...)
 		}
 	}
 	place(ids[sb_handle], scrollbar_image{width: g.width, height: g.handle_height, radius: g.radius, color: handle_color, opacity: self.opts.handle_opacity},

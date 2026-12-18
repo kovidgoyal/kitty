@@ -106,18 +106,18 @@ func (self *app) scrollbar_search_marks(pos scroll_position, g scrollbar_geometr
 
 // The image of a mark, of the size in pixels, in the color, which, if it is
 // a color of the palette of the terminal, is drawn by the terminal in the
-// color its palette has. The indices of the palette from 248 on are special
-// colors in images, see indexed_color_data in docs/graphics-protocol.rst, so
-// those colors are those of the standard palette instead.
-func search_mark_image(width, height int, c style.ColorOrIndex) scrollbar_image {
+// color its palette has. The indices of the palette from first_special_index
+// on are special colors in images, see indexed_color_data in
+// docs/graphics-protocol.rst, so for those the color the terminal replied it
+// has in its palette is used instead, see query_terminal_colors().
+func search_mark_image(width, height int, c style.ColorOrIndex, colors *terminal_colors) scrollbar_image {
 	ans := scrollbar_image{width: width, height: height, opacity: 1, color: c.Color}
 	switch {
 	case !c.IsIndex:
-	case c.Index < 248:
+	case c.Index < first_special_index:
 		ans.indexed, ans.index = true, c.Index
 	default:
-		v := style.FixedColorTable[c.Index]
-		ans.color = style.RGBA{Red: uint8(v >> 16), Green: uint8(v >> 8), Blue: uint8(v)}
+		ans.color = colors.palette_color(c.Index)
 	}
 	return ans
 }

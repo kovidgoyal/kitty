@@ -278,7 +278,7 @@ func (self *sim_terminal) write(text string) {
 			self.title = strings.TrimSuffix(title, "\x1b\\")
 			continue
 		}
-		if code == "\x1b]10;?\x1b\\" || code == "\x1b]17;?\x1b\\" {
+		if code == "\x1b]10;?\x1b\\" || code == "\x1b]17;?\x1b\\" || strings.HasPrefix(code, "\x1b]4;") {
 			self.color_queries++
 			continue
 		}

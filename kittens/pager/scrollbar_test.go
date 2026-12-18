@@ -164,6 +164,22 @@ func TestScrollbarColors(t *testing.T) {
 	if c.resolve(sel, true) != (style.RGBA{Green: 0x80}) {
 		t.Fatalf("selection background: %v", c.resolve(sel, true))
 	}
+	// the colors of the palette that are special in indexed images
+	if q := query_terminal_colors(); !strings.HasSuffix(q, "\x1b]4;248;?;249;?;250;?;251;?;252;?;253;?;254;?;255;?\x1b\\") {
+		t.Fatalf("query of the palette: %q", q)
+	}
+	if c.palette_color(255) != (style.RGBA{Red: 0xee, Green: 0xee, Blue: 0xee}) {
+		t.Fatalf("palette color before the terminal replied: %v", c.palette_color(255))
+	}
+	if c.on_reply([]byte("4;247;rgb:ff/00/00")) || !c.on_reply([]byte("4;255;rgb:12/34/56")) {
+		t.Fatal("palette replies not recognized")
+	}
+	if c.palette_color(255) != (style.RGBA{Red: 0x12, Green: 0x34, Blue: 0x56}) {
+		t.Fatalf("palette color from the reply: %v", c.palette_color(255))
+	}
+	if !c.on_reply([]byte("4;255;?")) || c.palette_color(255) != (style.RGBA{Red: 0xee, Green: 0xee, Blue: 0xee}) {
+		t.Fatalf("palette color the terminal does not have: %v", c.palette_color(255))
+	}
 }
 
 const sb_columns, sb_rows, sb_cw, sb_ch = 10, 5, 10, 20

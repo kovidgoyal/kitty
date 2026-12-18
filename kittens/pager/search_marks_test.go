@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils/style"
 )
 
@@ -128,6 +129,13 @@ func TestAppScrollbarSearchMarks(t *testing.T) {
 	draw()
 	if im := term.image(sb.ids[sb_match]); !strings.HasPrefix(im, fmt.Sprintf("f=,s=%d,v=2 [238 238 238 255 ", g.width)) {
 		t.Fatalf("the image of the marks of a special color of the palette: %s", im)
+	}
+	// in the color the terminal replied its palette has
+	if err := a.on_escape_code(loop.OSC, []byte("4;255;rgb:12/34/56")); err != nil {
+		t.Fatal(err)
+	}
+	if im := term.image(sb.ids[sb_match]); !strings.HasPrefix(im, fmt.Sprintf("f=,s=%d,v=2 [18 52 86 255 ", g.width)) {
+		t.Fatalf("the image of the marks of a special color of the palette of the terminal: %s", im)
 	}
 	if len(placed_marks(t, a, term, sb.ids[sb_match])) != len(want) {
 		t.Fatal("the marks are not placed again after the image changed")
