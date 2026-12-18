@@ -1,9 +1,9 @@
 [
     {
-        "name": "zlib 1.3.2",
+        "name": "zlib 1.4",
         "unix": {
             "file_extension": "tar.xz",
-            "hash": "sha256:d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3",
+            "hash": "sha256:4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c",
             "urls": ["https://zlib.net/{filename}"]
         }
     },
