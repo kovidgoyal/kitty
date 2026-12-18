@@ -44,6 +44,8 @@ type file_options struct {
 	input input_options
 	// Whether to highlight the syntax of the files, see app.highlighter()
 	highlight bool
+	// The language of the files, empty to detect it, see --syntax
+	syntax string
 }
 
 // Show the file, counting from zero, reading it, if it was not shown before
@@ -91,7 +93,7 @@ func (self *app) show_file_named(i int, name string) error {
 	}
 	opts := self.file_opts.input
 	if self.file_opts.highlight && !opts.follow {
-		opts.highlight = self.highlighter(d, path)
+		opts.highlight = &highlight_spec{path: path, syntax: self.file_opts.syntax}
 	}
 	self.start_reading(f, opts)
 	return nil

@@ -119,72 +119,100 @@ func TestReadInput(t *testing.T) {
 }
 
 func TestHighlight(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, text string) string {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	go_text := "package main\n\nfunc main() {}\n"
+	highlighted := func(a *app, text string) bool {
+		data := source_data(a.src)
+		return data != text && strings.Contains(data, "\x1b[") && wcswidth.StripEscapeCodes(data) == text
+	}
+	message := func(a *app) string {
+		t.Helper()
+		if err := a.apply_input_changes(); err != nil {
 			t.Fatal(err)
 		}
-		return path
+		return a.message
 	}
-	read := func(path string) string {
-		f, err := os.Open(path)
+	// the text read is highlighted, once the colors of the terminal are
+	// known, keeping its text, the language detected from the path
+	a := selection_app(t, go_text, 40, 5)
+	a.highlight_input(a.document, highlight_spec{path: "a.go"})
+	if source_data(a.src) != go_text {
+		t.Fatal("the text was highlighted before the colors of the terminal were known")
+	}
+	a.on_colors_known()
+	wait_until(t, a, "the text is highlighted", func() bool { return highlighted(a, go_text) })
+	// or given, whatever the path
+	py_text := "def f():\n    return 1\n"
+	a = selection_app(t, py_text, 40, 5)
+	a.colors_known.Store(true)
+	a.highlight_input(a.document, highlight_spec{path: "STDIN", syntax: "py"})
+	if !highlighted(a, py_text) || message(a) != "" {
+		t.Fatalf("the text is not highlighted: %q %q", source_data(a.src), a.message)
+	}
+	// text with escape codes of its own is not highlighted, the error is
+	// shown only when the language is given
+	esc_text := "package \x1b[31mmain\x1b[m\n"
+	for _, syntax := range []string{"", "go"} {
+		a = selection_app(t, esc_text, 40, 5)
+		a.colors_known.Store(true)
+		a.highlight_input(a.document, highlight_spec{path: "b.go", syntax: syntax})
+		if source_data(a.src) != esc_text || a.highlighted.Load() != nil {
+			t.Fatalf("text with escape codes was highlighted: %q", source_data(a.src))
+		}
+		if m := message(a); (syntax == "") != (m == "") || (m != "" && !strings.Contains(m, "escape codes")) {
+			t.Fatalf("the message for the language %q is %q", syntax, m)
+		}
+	}
+	// text that is not of a language that is detected is not highlighted
+	a = selection_app(t, "just some words\n", 40, 5)
+	a.colors_known.Store(true)
+	a.highlight_input(a.document, highlight_spec{path: "c"})
+	if source_data(a.src) != "just some words\n" || a.highlighted.Load() != nil || message(a) != "" {
+		t.Fatalf("plain text was highlighted: %q %q", source_data(a.src), a.message)
+	}
+	// text read after the text highlighted, by following it, is not replaced
+	a = selection_app(t, go_text, 40, 5)
+	a.highlight_input(a.document, highlight_spec{path: "a.go"})
+	a.src.Feed([]byte("// more\n"))
+	a.on_colors_known()
+	wait_until(t, a, "the text is not highlighted", func() bool { return a.highlighted.Load() == nil })
+	if source_data(a.src) != go_text+"// more\n" {
+		t.Fatalf("the text is %q", source_data(a.src))
+	}
+	// a pipe is shown as it is read, and highlighted at its end, only if its
+	// language is given
+	pipe := func(text, syntax string) *app {
+		t.Helper()
+		a := selection_app(t, "", 40, 5)
+		a.colors_known.Store(true)
+		a.input_done.Store(false)
+		r, w, err := os.Pipe()
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := NewSource()
-		opts := input_options{highlight: func(f *os.File) (string, error) {
-			text, err := highlightable_text(f, path)
-			if err != nil {
-				return "", err
-			}
-			return highlighted_text(NewConfig(), path, text, false)
-		}}
-		if err = read_input(f, s, opts, func() {}); err != nil {
+		a.start_reading(r, input_options{highlight: &highlight_spec{path: "STDIN", syntax: syntax}})
+		if _, err = w.WriteString(text); err != nil {
 			t.Fatal(err)
 		}
-		return source_data(s)
-	}
-	// the highlighted text has the formatting of the highlighting, and the same text
-	text := "package main\n\nfunc main() {}\n"
-	data := read(write("a.go", text))
-	if !strings.Contains(data, "\x1b[") {
-		t.Fatalf("the text is not highlighted: %q", data)
-	}
-	if plain := wcswidth.StripEscapeCodes(data); plain != text {
-		t.Fatalf("the text highlighted is %q", plain)
-	}
-	// text with escape codes of its own is not highlighted
-	text = "package \x1b[31mmain\x1b[m\n"
-	if data = read(write("b.go", text)); data != text {
-		t.Fatalf("%q", data)
-	}
-	f, err := os.Open(filepath.Join(dir, "b.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if _, err := highlightable_text(f, "b.go"); err == nil {
-		t.Fatal("text with escape codes was highlighted")
-	}
-	// a pipe is not highlighted, and its data is not lost by trying
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		_, _ = w.WriteString(text)
+		wait_until(t, a, "the start of the pipe is shown", func() bool { return source_data(a.src) == text })
+		if !a.input_done.Load() && a.highlighted.Load() != nil {
+			t.Fatal("the pipe was highlighted before its end")
+		}
 		w.Close()
-	}()
-	s := NewSource()
-	opts := input_options{highlight: func(f *os.File) (string, error) {
-		t.Error("a pipe was highlighted")
-		return "", fmt.Errorf("pipe")
-	}}
-	if err = read_input(r, s, opts, func() {}); err != nil {
-		t.Fatal(err)
+		return a
 	}
-	if data = source_data(s); data != text {
-		t.Fatalf("the data of the pipe is %q", data)
+	a = pipe(py_text, "python")
+	wait_until(t, a, "the pipe is highlighted", func() bool { return highlighted(a, py_text) })
+	if a = pipe(py_text, ""); a.input_opts.highlight != nil {
+		t.Fatal("the language of a pipe is detected")
+	}
+	wait_until(t, a, "the pipe is read", func() bool { return a.input_done.Load() })
+	if source_data(a.src) != py_text {
+		t.Fatalf("the data of the pipe is %q", source_data(a.src))
+	}
+	if syntax, err := syntax_from_option("py"); err != nil || syntax != "py" {
+		t.Fatalf("%q %v", syntax, err)
+	}
+	if _, err := syntax_from_option("no-such-language"); err == nil {
+		t.Fatal("an unknown language was accepted")
 	}
 }

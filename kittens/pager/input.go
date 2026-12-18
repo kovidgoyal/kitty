@@ -65,10 +65,9 @@ type input_options struct {
 	// Finds the lines of the rows of the input with wrap markers, as it is
 	// read, nil for none, see row_locator
 	rows *row_locator
-	// The text of the input with its syntax highlighted, read from f, which
-	// is used instead of the input if there is no error, nil for none, see
-	// highlighted_text(). Only regular files are highlighted.
-	highlight func(f *os.File) (string, error)
+	// How to highlight the syntax of the input, once all of it is read,
+	// nil to not, see app.highlight_input(). Unused by read_input().
+	highlight *highlight_spec
 	// Called with the offset in f where reading it stopped, if f is a regular
 	// file, so that it can be read again from there, nil for none, see follow.go
 	stopped func(offset int64)
@@ -104,25 +103,6 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 		}
 		// a pipe or other stream has no more data after its end
 		follow = st.Mode().IsRegular()
-	}
-	if opts.highlight != nil {
-		st, err := f.Stat()
-		if err != nil {
-			return err
-		}
-		// a pipe or other stream cannot be read again, if it is not highlighted
-		if st.Mode().IsRegular() {
-			// an error means the file is not highlighted, as it is not
-			// source code, too large, or has escape codes, so it is shown as is
-			if text, herr := opts.highlight(f); herr == nil {
-				src.Feed([]byte(text))
-				grew()
-				return nil
-			}
-			if _, err = f.Seek(0, io.SeekStart); err != nil {
-				return err
-			}
-		}
 	}
 	buf := make([]byte, read_size)
 	for {

@@ -95,6 +95,7 @@ func TestRehighlight(t *testing.T) {
 	a.input_path, a.name = p0, p0
 	a.set_files([]string{p0, p1})
 	a.file_opts.highlight = true
+	a.colors_known.Store(true)
 	command := func(text string) {
 		t.Helper()
 		press(t, a, ":")
@@ -114,14 +115,23 @@ func TestRehighlight(t *testing.T) {
 	}
 	// highlighted in the dark colors, until the terminal tells otherwise
 	command("e")
+	// it is shown as it is, until it is highlighted
+	wait_until(t, a, "the file is highlighted", func() bool {
+		h := a.highlighted.Load()
+		return h != nil && h.styled
+	})
 	dark := source_data(a.src)
 	if dark == text || wcswidth.StripEscapeCodes(dark) != text {
 		t.Fatalf("the file is not highlighted: %q", dark)
 	}
 	// the other file is highlighted again too, though it is not shown
 	command("n")
-	command("N")
 	other := a.files.docs[1]
+	wait_until(t, a, "the other file is highlighted", func() bool {
+		h := other.highlighted.Load()
+		return h != nil && h.styled
+	})
+	command("N")
 	// where the view is, a mark, the match of a search and the selection
 	press(t, a, "j", "j", "j", "m", "a", "j")
 	typed("/", "f5")

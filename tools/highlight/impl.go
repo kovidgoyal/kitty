@@ -206,9 +206,14 @@ func (h *highlighter) HighlightFile(path string, srd StyleResolveData) (highligh
 	tokens := h.tokens_map[path]
 	h.lock.Unlock()
 	if tokens == nil {
-		lexer := lexers.Match(filename_for_detection)
-		if lexer == nil {
-			lexer = lexers.Analyse(text)
+		var lexer chroma.Lexer
+		if sn, ok := srd.(SyntaxNamer); ok && sn.SyntaxName() != "" {
+			lexer = lexers.Get(sn.SyntaxName())
+		} else {
+			lexer = lexers.Match(filename_for_detection)
+			if lexer == nil {
+				lexer = lexers.Analyse(text)
+			}
 		}
 		if lexer == nil {
 			return "", fmt.Errorf("Cannot highlight %#v: %w", path, ErrNoLexer)

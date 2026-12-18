@@ -527,10 +527,16 @@ window.
 
 --syntax
 default=auto
-choices=auto,never
 Whether to highlight the syntax of a file, when it is source code that is not
-too large and has no escape codes of its own. Text that is read from STDIN or
-followed is never highlighted. The colors are set by :opt:`pygments_style
+too large and has no escape codes of its own. With :code:`auto`, the language
+of a file is detected from its name and contents, and text that is read from
+STDIN is not highlighted. With :code:`never`, nothing is highlighted. Otherwise,
+it is the language to highlight all of the text in, which is then highlighted
+even when read from STDIN, as the name of the language, such as
+:code:`python`, or the extension of the names of its files, such as
+:code:`py`, and if the text cannot be highlighted, the reason is shown in
+the status line. The text is shown as it is read, and highlighted once all of
+it has been read. Text that is followed is never highlighted. The colors are set by :opt:`pygments_style
 <kitten-pager.pygments_style>` and :opt:`dark_pygments_style
 <kitten-pager.dark_pygments_style>`.
 

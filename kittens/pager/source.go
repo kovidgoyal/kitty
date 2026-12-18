@@ -271,10 +271,27 @@ func (self *Source) Clear() {
 func (self *Source) Restyle(data []byte) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	self.restyle(data)
+}
+
+func (self *Source) restyle(data []byte) {
 	since := self.lines_since
 	self.reset()
 	self.lines_since = since
 	self.feed(data)
+}
+
+// Restyle(), only if the size of the data is still size, so that data read
+// after the data that was restyled, such as when following it, is not lost.
+// Returns whether it was restyled.
+func (self *Source) RestyleIfSize(size int64, data []byte) bool {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if self.size != size {
+		return false
+	}
+	self.restyle(data)
+	return true
 }
 
 // Whether the lines of the input are those of the generation, with the same
