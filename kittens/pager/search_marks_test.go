@@ -118,6 +118,23 @@ func TestAppScrollbarSearchMarks(t *testing.T) {
 	if term.transmissions != transmissions+1 {
 		t.Fatalf("the mark of the current match transmitted %d images", term.transmissions-transmissions)
 	}
+	// the marks are above the handle, the current one above the others, and
+	// a pixel less high than a slot, so that those of adjacent slots are apart
+	z := func(id uint32, p int) (ans int) {
+		t.Helper()
+		k := [2]string{fmt.Sprint(id), fmt.Sprint(p)}
+		if _, ok := term.images[k]; !ok {
+			t.Fatalf("image %v is not placed", k)
+		}
+		fmt.Sscanf(term.images[k].cmd[strings.Index(term.images[k].cmd, "z="):], "z=%d", &ans)
+		return
+	}
+	if h, m, c := z(sb.ids[sb_handle], 1), z(sb.ids[sb_match], want[0]+1), z(sb.ids[sb_current_match], 1); !(h < m && m < c) {
+		t.Fatalf("the z-index of the handle: %d, of the marks: %d, of the current mark: %d", h, m, c)
+	}
+	if im := sb.images[sb.ids[sb_match]]; im.height != search_mark_height(sb_ch)-1 {
+		t.Fatalf("the image of the marks is %d pixels high", im.height)
+	}
 	// the colors of the palette of the terminal are drawn by it, except the special ones
 	g, _, _ := a.scrollbar_geometry(&a.frame, false, false)
 	a.colors.search_bg = style.ColorOrIndex{IsIndex: true, Index: 3}

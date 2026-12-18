@@ -18,8 +18,14 @@ import (
 // another image, above them. The rows of the lines are estimated from the
 // rows counted, see row_estimator, as a slot has many rows.
 
-// The height of a mark, in pixels, for cells of the height
-func search_mark_height(ch int) int { return max(2, ch/8) }
+// The height of a slot of the track, in pixels, for cells of the height. The
+// mark in a slot is a pixel less high, see search_mark_image_height(), so
+// that the marks of adjacent slots, as for a run of lines with matches, are
+// separate and do not look like the handle.
+func search_mark_height(ch int) int { return max(3, ch/8) }
+
+// The height of the image of a mark, in pixels, in a slot of the height
+func search_mark_image_height(slot_height int) int { return max(1, slot_height-1) }
 
 // The slots of the track with marks, in ascending order, and the slot of the
 // match that was gone to, -1 if none

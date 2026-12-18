@@ -343,8 +343,9 @@ const (
 const scrollbar_max_id = math.MaxInt32
 
 // The z-index of the track of the scrollbar, above the text and the images of
-// the input, the marks of the search, the mark of the current match and the
-// handle are above it, in that order
+// the input, the handle, the marks of the search and the mark of the current
+// match are above it, in that order, so that the marks are not hidden by the
+// handle, as the mark of the match that was gone to would be, it being in view
 const scrollbar_z_index = math.MaxInt32 - 3
 
 // An image of the scrollbar, a rectangle, with rounded corners of the radius,
@@ -676,12 +677,12 @@ func (self *scrollbar_state) draw(term terminal, g scrollbar_geometry, columns, 
 	if len(marks.slots) > 0 || marks.current > -1 {
 		mh := search_mark_height(ch)
 		ps := search_mark_placements(marks, g, mh, ids[sb_match], ids[sb_current_match])
-		n := len(marks.slots)
+		n, ih := len(marks.slots), search_mark_image_height(mh)
 		if n > 0 {
-			place(ids[sb_match], search_mark_image(g.width, mh, mark_color, self.colors), ps[:n]...)
+			place(ids[sb_match], search_mark_image(g.width, ih, mark_color, self.colors), ps[:n]...)
 		}
 		if marks.current > -1 {
-			place(ids[sb_current_match], search_mark_image(g.width, mh, current_mark_color, self.colors), ps[n:]...)
+			place(ids[sb_current_match], search_mark_image(g.width, ih, current_mark_color, self.colors), ps[n:]...)
 		}
 	}
 	place(ids[sb_handle], scrollbar_image{width: g.width, height: g.handle_height, radius: g.radius, color: handle_color, opacity: self.opts.handle_opacity},
@@ -698,11 +699,11 @@ func (self *scrollbar_state) draw(term terminal, g scrollbar_geometry, columns, 
 		col, row := p.x/cw, p.y/ch
 		z := scrollbar_z_index
 		switch p.id {
-		case ids[sb_match]:
-			z++
-		case ids[sb_current_match]:
-			z += 2
 		case ids[sb_handle]:
+			z++
+		case ids[sb_match]:
+			z += 2
+		case ids[sb_current_match]:
 			z += 3
 		}
 		cmd := fmt.Sprintf("\x1b_Ga=p,q=2,C=1,i=%d,p=%d,P=%d,Q=1,H=%d,V=%d,X=%d,Y=%d,z=%d\x1b\\",
