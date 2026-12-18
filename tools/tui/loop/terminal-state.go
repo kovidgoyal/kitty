@@ -170,6 +170,12 @@ func (self *TerminalStateOptions) SetStateEscapeCodes() string {
 	default:
 		fmt.Fprintf(&sb, "\033[>%du", keyboard_mode)
 	}
+	self.write_mouse_tracking(&sb)
+	return sb.String()
+}
+
+// The escape codes that set the mouse tracking of the options
+func (self *TerminalStateOptions) write_mouse_tracking(sb *strings.Builder) {
 	if self.mouse_tracking != NO_MOUSE_TRACKING {
 		sb.WriteString(MOUSE_SGR_PIXEL_MODE.EscapeCodeToSet())
 		switch self.mouse_tracking {
@@ -184,7 +190,6 @@ func (self *TerminalStateOptions) SetStateEscapeCodes() string {
 			sb.WriteString(DETAILED_MOUSE_EVENTS.EscapeCodeToSet())
 		}
 	}
-	return sb.String()
 }
 
 func (self *TerminalStateOptions) ResetStateEscapeCodes() string {

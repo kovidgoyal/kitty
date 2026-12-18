@@ -251,12 +251,14 @@ func (self *app) on_color_scheme_change(cp loop.ColorPreference) error {
 	return self.draw()
 }
 
-// The colors of the terminal can have changed while the window was not
-// focused, as by changing the theme, which, unlike switching between light
-// and dark colors, the terminal does not tell of, so they are asked for again
+// The colors of the terminal, and the options of kitty.conf, can have changed
+// while the window was not focused, as by changing the theme, which, unlike
+// switching between light and dark colors, the terminal does not tell of, so
+// they are asked for, and read, again
 func (self *app) on_focus_change(focused bool) error {
-	if focused {
-		self.term.write(query_terminal_colors())
+	if !focused {
+		return nil
 	}
-	return nil
+	self.term.write(query_terminal_colors())
+	return self.reload_kitty_options()
 }

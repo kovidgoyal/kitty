@@ -3,12 +3,9 @@
 package pager
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"strings"
-	"sync"
 
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/config"
@@ -118,47 +115,13 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	app.regex = opts.Regex
 	app.line_numbers = opts.LineNumbers
 	app.start_commands = start_commands
-	// kitty.conf is read once, if needed, for the options of the scrollbar
-	// and of hyperlinks, and as kitty does, the options that are not valid
-	// have the defaults
-	var conf_errors []string
-	read_kitty_conf := sync.OnceValue(func() (ans [][2]string) {
-		if err := config.ReadKittyConfig(func(key, val string) error {
-			ans = append(ans, [2]string{key, val})
-			return nil
-		}); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			conf_errors = append(conf_errors, "Failed to read kitty.conf: "+err.Error())
-		}
-		return
-	})
-	read_kitty_config := func(handler func(key, val string) error) error {
-		for _, kv := range read_kitty_conf() {
-			if err := handler(kv[0], kv[1]); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	sb_opts, sb_err := scrollbar_options_for(conf.Scrollbar, read_kitty_config)
-	app.scrollbar.opts = sb_opts
-	if sb_err != nil {
-		conf_errors = append(conf_errors, "The scrollbar options of kitty.conf: "+sb_err.Error())
-	}
-	if links_clickable(conf.MouseShortcuts) {
-		hover_opts, hover_err := hover_options_for(read_kitty_config)
-		app.hover.opts = &hover_opts
-		if hover_err != nil {
-			conf_errors = append(conf_errors, "The hyperlink options of kitty.conf: "+hover_err.Error())
-		}
-	}
-	if len(conf_errors) > 0 {
-		app.message = strings.ReplaceAll(strings.Join(conf_errors, "\n"), "\n", "; ")
-	}
-	mouse_tracking := loop.BUTTONS_AND_DRAG_MOUSE_TRACKING
-	if (app.scrollbar.opts != nil && app.scrollbar.opts.hover_matters()) || app.hover.opts != nil {
-		// the scrollbar or the hyperlinks change when the mouse is over them
-		mouse_tracking = loop.FULL_MOUSE_TRACKING
-	}
+	// the options of kitty.conf for the scrollbar and hyperlinks, read
+	// again when the window is focused, see kitty_conf.go
+	app.read_kitty_options = func() kitty_options { return read_kitty_options(conf, read_kitty_config) }
+	kitty_opts := app.read_kitty_options()
+	app.use_kitty_options(kitty_opts)
+	app.message = kitty_opts.message()
+	mouse_tracking := kitty_opts.mouse_tracking()
 	// The serials of the events are needed to ask the terminal to open hyperlinks
 	lp.MouseTrackingMode(mouse_tracking).DetailedMouseEvents().ReportKeySerials()
 	lp.OnInitialize = func() (string, error) {

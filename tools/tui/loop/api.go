@@ -240,6 +240,20 @@ func MouseTrackingMode(self *Loop, mt MouseTracking) {
 	self.terminal_options.mouse_tracking = mt
 }
 
+// Change the mouse tracking of the running loop, which it also has when it
+// resumes after being suspended. Like the other modes, it is restored to what
+// it was before the loop ran when the loop finishes.
+func (self *Loop) ChangeMouseTrackingMode(mt MouseTracking) {
+	if self.terminal_options.mouse_tracking == mt {
+		return
+	}
+	var sb strings.Builder
+	reset_modes(&sb, MOUSE_BUTTON_TRACKING, MOUSE_MOTION_TRACKING, MOUSE_MOVE_TRACKING)
+	self.terminal_options.mouse_tracking = mt
+	self.terminal_options.write_mouse_tracking(&sb)
+	self.QueueWriteString(sb.String())
+}
+
 // Have mouse events reported in full detail: the cell and pixel position, the
 // buttons held, click counts, the time of the event and scroll events as
 // MOUSE_WHEEL events with high resolution and pixel deltas, gesture phases and

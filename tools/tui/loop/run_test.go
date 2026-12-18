@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -60,5 +61,29 @@ func TestDnDQueryDuringChunkedTransfer(t *testing.T) {
 	}
 	if c := received[2]; c.Type != 'r' || c.X != 2 || c.Xp != 1 || c.SymlinkTargetType != 2 || c.Has_more || string(c.Payload) != "def" {
 		t.Fatalf("unexpected final chunk: %#v", c)
+	}
+}
+
+func TestChangeMouseTrackingMode(t *testing.T) {
+	lp := Loop{}
+	lp.MouseTrackingMode(BUTTONS_AND_DRAG_MOUSE_TRACKING)
+	written := func() (ans string) {
+		for _, w := range lp.pending_writes {
+			ans += w.str + string(w.bytes)
+		}
+		lp.pending_writes = nil
+		return
+	}
+	lp.ChangeMouseTrackingMode(BUTTONS_AND_DRAG_MOUSE_TRACKING)
+	if w := written(); w != "" {
+		t.Fatalf("the same mode written: %q", w)
+	}
+	// the other modes are reset, and the new one is used when the loop resumes
+	lp.ChangeMouseTrackingMode(FULL_MOUSE_TRACKING)
+	if w, want := written(), "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1016h\x1b[?1003h"; w != want {
+		t.Fatalf("written: %q not %q", w, want)
+	}
+	if s := lp.terminal_options.SetStateEscapeCodes(); !strings.Contains(s, "\x1b[?1003h") || strings.Contains(s, "\x1b[?1002h") {
+		t.Fatalf("the state of the loop: %q", s)
 	}
 }
