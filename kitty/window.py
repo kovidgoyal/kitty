@@ -79,6 +79,7 @@ from .fast_data_types import (
     get_window_logo_settings_if_not_default,
     glfw_get_keyboard_repeat_interval,
     glfw_get_system_color_theme,
+    global_queryable_colors,
     is_css_pointer_name_valid,
     is_modifier_key,
     is_os_window_focused,
@@ -110,7 +111,7 @@ from .options.types import Options
 from .options.utils import mouse_wheel_buttons
 from .program_status import ProgramStatus
 from .progress import Progress
-from .rgb import to_color
+from .rgb import color_from_int, to_color
 from .terminfo import get_capabilities
 from .types import CloseEvent, MouseEvent, NeighborsMap, OverlayType, WindowGeometry, ac, run_once
 from .typing_compat import BossType, ChildType, EdgeLiteral, TabType, TypedDict
@@ -705,6 +706,26 @@ def transparent_background_color_control(cp: ColorProfile, responses: list[tuple
     return False
 
 
+# The kitty specific keys of OSC 21, see docs/color-stack.rst
+kitty_queryable_colors = frozenset(('url_color', 'scrollbar_handle_color', 'scrollbar_track_color'))
+
+
+def queryable_color(cp: ColorProfile, key: str) -> Color | None:
+    # The color of one of kitty_queryable_colors as kitty draws it for the
+    # window of the color profile. The scrollbar colors can be the foreground or
+    # the selection background of the window, see scrollbar_color() in
+    # shaders.c, the latter is None when selections are in reverse video.
+    val = global_queryable_colors()[key]
+    if key == 'url_color':
+        return color_from_int(val)
+    match val & 0xFF:
+        case 0:
+            return cp.default_fg
+        case 1:
+            return cp.highlight_bg
+    return color_from_int(val >> 8)
+
+
 def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview = '') -> tuple[str, bool]:
     # OSC 21, returns the payload of the reply, if any, and whether any colors
     # were changed
@@ -719,6 +740,9 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
         # The field name is base64 encoded rather than echoed verbatim, otherwise
         # this escape code could be abused to make the terminal emit arbitrary text
         responses.append(('unknown', base64_encode(key).decode('ascii')))
+
+    def serialize_color(c: Color | None) -> str:
+        return '' if c is None else f'rgb:{c.red:02x}/{c.green:02x}/{c.blue:02x}'
 
     for rec in value.split(';'):
         key, sep, val = rec.partition('=')
@@ -735,6 +759,12 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
             else:
                 mark_unknown(key)
             continue
+        if key in kitty_queryable_colors:
+            # kitty specific colors, of global options, which programs can only
+            # query, setting or resetting them is ignored
+            if sep == '=' and val == '?':
+                responses.append((key, serialize_color(queryable_color(cp, key))))
+            continue
         attr = {
             'foreground': 'default_fg',
             'background': 'default_bg',
@@ -748,9 +778,6 @@ def color_control(cp: ColorProfile, code: int, value: str | bytes | memoryview =
         if not attr and not 0 <= colnum <= 255:
             mark_unknown(key)
             continue
-
-        def serialize_color(c: Color | None) -> str:
-            return '' if c is None else f'rgb:{c.red:02x}/{c.green:02x}/{c.blue:02x}'
 
         if sep == '=':
             if val == '?':

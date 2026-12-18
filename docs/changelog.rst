@@ -210,6 +210,11 @@ Detailed list of changes
     whether the target of a dropped symlink is a file or a directory using a
     new ``T`` key (:iss:`11025`)
 
+  - :ref:`Color control <color_control>`: :ref:`kitty specific keys
+    <color_control_kitty_keys>` to query the colors kitty uses for the
+    underline of hyperlinks and for the scrollbar, as it draws them, also when
+    they were changed with :ref:`kitten @ set-colors <at-set-colors>`
+
 - Unicode: Add support for Unicode 18. Spacing combining marks, such as Indic
   and Myanmar vowel signs, now widen the cell they combine into, matching the
   widths computed by shells, readline and tmux, see :ref:`spacing_marks`

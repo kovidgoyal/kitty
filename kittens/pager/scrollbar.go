@@ -414,6 +414,29 @@ type terminal_colors struct {
 	// The colors of the palette that were queried, see queried_palette
 	palette     [256]style.RGBA
 	has_palette [256]bool
+	// The kitty specific colors of OSC 21, see docs/color-stack.rst, which
+	// are those kitty draws, also when they were changed since kitty.conf
+	// was read, and are used instead of those of kitty.conf when kitty
+	// reports them, see kitty_color()
+	kitty_colors     [num_kitty_colors]style.RGBA
+	has_kitty_colors [num_kitty_colors]bool
+}
+
+// The kitty specific colors of OSC 21 that are queried
+type kitty_color int
+
+const (
+	kitty_url_color kitty_color = iota
+	kitty_scrollbar_handle_color
+	kitty_scrollbar_track_color
+	num_kitty_colors
+)
+
+var kitty_color_keys = [num_kitty_colors]string{"url_color", "scrollbar_handle_color", "scrollbar_track_color"}
+
+// The kitty specific color, as kitty reported it, if it did
+func (self *terminal_colors) kitty_color(which kitty_color) (style.RGBA, bool) {
+	return self.kitty_colors[which], self.has_kitty_colors[which]
 }
 
 // The first index of the palette that is a special color in indexed images,
@@ -481,6 +504,7 @@ func (self *terminal_colors) resolve(c scrollbar_color, light bool) style.RGBA {
 // The OSC numbers of the colors of the terminal that are queried
 const (
 	osc_palette              = 4
+	osc_color_control        = 21
 	osc_foreground           = 10
 	osc_background           = 11
 	osc_selection_background = 17
@@ -494,6 +518,11 @@ func query_terminal_colors() string {
 	for _, code := range []int{osc_foreground, osc_background, osc_selection_background, osc_selection_foreground} {
 		fmt.Fprintf(&b, "\x1b]%d;?\x1b\\", code)
 	}
+	fmt.Fprintf(&b, "\x1b]%d", osc_color_control)
+	for _, key := range kitty_color_keys {
+		fmt.Fprintf(&b, ";%s=?", key)
+	}
+	b.WriteString("\x1b\\")
 	fmt.Fprintf(&b, "\x1b]%d", osc_palette)
 	for _, i := range queried_palette {
 		fmt.Fprintf(&b, ";%d;?", i)
@@ -520,6 +549,21 @@ func (self *terminal_colors) on_palette_reply(payload string) (handled, last boo
 	return true, n == queried_palette[len(queried_palette)-1]
 }
 
+// Set the kitty specific colors of a reply to an OSC 21 query, of the payload
+// after the code. A color that is empty, as it is not defined, or that the
+// terminal does not know, is not used.
+func (self *terminal_colors) on_color_control_reply(payload string) {
+	for field := range strings.SplitSeq(payload, ";") {
+		key, val, _ := strings.Cut(field, "=")
+		for i, k := range kitty_color_keys {
+			if k == key {
+				c, err := style.ParseColor(val)
+				self.kitty_colors[i], self.has_kitty_colors[i] = c, err == nil && val != ""
+			}
+		}
+	}
+}
+
 // Set the color of a reply to query_terminal_colors(), returning whether the
 // payload of the OSC is one, and whether it is the last of the replies to the
 // query, after which the colors derived from them are updated
@@ -528,8 +572,12 @@ func (self *terminal_colors) on_reply(payload []byte) (handled, last bool) {
 	if !found {
 		return false, false
 	}
-	if code == strconv.Itoa(osc_palette) {
+	switch code {
+	case strconv.Itoa(osc_palette):
 		return self.on_palette_reply(val)
+	case strconv.Itoa(osc_color_control):
+		self.on_color_control_reply(val)
+		return true, false
 	}
 	n, err := strconv.Atoi(code)
 	if err != nil {
@@ -794,14 +842,19 @@ func (self *app) paint_scrollbar(f *Frame) {
 	}
 	light := self.light.Load()
 	// those of kitty.conf, unless set in pager.conf
-	color := func(c style.AutoColorOrIndex, kitty scrollbar_color) style.RGBA {
-		if c.IsAuto {
-			return sb.colors.resolve(kitty, light)
+	// those kitty reported, or of kitty.conf, unless set in pager.conf
+	color := func(c style.AutoColorOrIndex, which kitty_color, kitty scrollbar_color) style.RGBA {
+		if !c.IsAuto {
+			return sb.colors.rgb(c.ColorOrIndex)
 		}
-		return sb.colors.rgb(c.ColorOrIndex)
+		if ans, ok := sb.colors.kitty_color(which); ok {
+			return ans
+		}
+		return sb.colors.resolve(kitty, light)
 	}
 	sb.draw(self.term, g, int(self.columns), len(self.painted), self.cell_width, self.cell_height,
-		color(self.colors.scrollbar_handle, sb.opts.handle_color), color(self.colors.scrollbar_track, sb.opts.track_color),
+		color(self.colors.scrollbar_handle, kitty_scrollbar_handle_color, sb.opts.handle_color),
+		color(self.colors.scrollbar_track, kitty_scrollbar_track_color, sb.opts.track_color),
 		self.scrollbar_search_marks(pos, g), self.colors.mark, self.colors.current_mark)
 }
 

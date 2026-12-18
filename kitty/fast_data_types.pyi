@@ -742,6 +742,9 @@ def safe_pipe(nonblock: bool = True) -> Tuple[int, int]:
 def patch_global_colors(spec: Dict[str, Optional[int]], configured: bool) -> None:
     pass
 
+def global_queryable_colors() -> Dict[str, int]:
+    pass
+
 class Color:
     @classmethod
     def parse_color(cls, spec: str) -> Color | None: ...

@@ -151,11 +151,20 @@ func TestHyperlinkHover(t *testing.T) {
 	if a.hover_style()(&st); st.Decoration_fg != opts.color {
 		t.Fatalf("the color of the underline: %v", st.Decoration_fg)
 	}
+	// that kitty reported, which can be other than that of kitty.conf
+	style_before_reply := a.hover_style()
+	if err := a.on_escape_code(loop.OSC, []byte("21;url_color=rgb:00/ff/00")); err != nil {
+		t.Fatal(err)
+	}
+	if style_before_reply(&st); st.Decoration_fg != vt.RGBColor(0, 0xff, 0) {
+		t.Fatalf("the color of the underline kitty reported: %v", st.Decoration_fg)
+	}
 	a.colors.link = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{IsIndex: true, Index: 1}}
 	if a.hover_style()(&st); st.Decoration_fg != vt.IndexColor(1) {
 		t.Fatalf("the color of the underline of the pager: %v", st.Decoration_fg)
 	}
 	a.colors.link.IsAuto = true
+	a.scrollbar.colors.has_kitty_colors[kitty_url_color] = false
 	// the colors of the selection do not hide the underline
 	a.select_cells(TextPos{0, 0, 0}, TextPos{1, 0, 4})
 	if err := a.draw(); err != nil {

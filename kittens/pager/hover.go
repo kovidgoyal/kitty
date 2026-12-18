@@ -138,18 +138,27 @@ func (self *app) update_pointer() {
 
 // The style of the cells of the hyperlink the mouse is over, nil if they are
 // not changed by the pager
+// The color of the underline of hyperlinks, that of pager.conf, or that kitty
+// reported, which can have changed since kitty.conf was read, or that of
+// kitty.conf, looked up when the cells are drawn, so it is the current one
+func (self *app) link_color(opts *hover_options) vt.CellColor {
+	if c := self.colors.link; !c.IsAuto {
+		return cell_color(c.ColorOrIndex)
+	}
+	if c, ok := self.scrollbar.colors.kitty_color(kitty_url_color); ok {
+		return vt.RGBColor(c.Red, c.Green, c.Blue)
+	}
+	return opts.color
+}
+
 func (self *app) hover_style() func(*vt.CellStyle) {
 	opts := self.hover.opts
 	if opts == nil || !opts.underline {
 		return nil
 	}
-	color := opts.color
-	if c := self.colors.link; !c.IsAuto {
-		color = cell_color(c.ColorOrIndex)
-	}
 	return func(st *vt.CellStyle) {
 		st.Attrs.Set_decoration(opts.decoration)
-		st.Decoration_fg = color
+		st.Decoration_fg = self.link_color(opts)
 	}
 }
 

@@ -2053,6 +2053,20 @@ PYWRAP1(patch_global_colors) {
     Py_RETURN_NONE;
 }
 
+// The values of the global color options that can be queried with OSC 21, as
+// kitty uses them, which patch_global_colors() changes, even when they are not
+// the configured colors, so that the options of Python are not changed
+PYWRAP0(global_queryable_colors) {
+    return Py_BuildValue(
+        "{sk sk sk}",
+        "url_color",
+        (unsigned long)OPT(url_color),
+        "scrollbar_handle_color",
+        (unsigned long)OPT(scrollbar_handle_color),
+        "scrollbar_track_color",
+        (unsigned long)OPT(scrollbar_track_color));
+}
+
 PYWRAP1(update_tab_bar_edge_colors) {
     id_type os_window_id;
     int is_vertical = 0;
@@ -2531,6 +2545,7 @@ static PyMethodDef module_methods[] = {
     MW(get_boss, METH_NOARGS),
     MW(apply_options_update, METH_NOARGS),
     MW(patch_global_colors, METH_VARARGS),
+    MW(global_queryable_colors, METH_NOARGS),
     MW(create_mock_window, METH_VARARGS),
     MW(destroy_global_data, METH_NOARGS),
     MW(wakeup_main_loop, METH_NOARGS),

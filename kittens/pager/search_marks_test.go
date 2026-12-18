@@ -145,6 +145,13 @@ func TestAppScrollbarSearchMarks(t *testing.T) {
 	if im := sb.images[sb.ids[sb_handle]]; im.color != sb.colors.resolve(sb.opts.handle_color, false) {
 		t.Fatalf("the color of the handle of kitty.conf: %v", im.color)
 	}
+	// that kitty reported, which can be other than that of kitty.conf
+	if err := a.on_escape_code(loop.OSC, []byte("21;scrollbar_handle_color=rgb:00/00/ff")); err != nil {
+		t.Fatal(err)
+	}
+	if im := sb.images[sb.ids[sb_handle]]; im.color != (style.RGBA{Blue: 0xff}) {
+		t.Fatalf("the color of the handle kitty reported: %v", im.color)
+	}
 	a.colors.scrollbar_handle = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{Color: style.RGBA{Red: 0xff}}}
 	a.colors.scrollbar_track = style.AutoColorOrIndex{ColorOrIndex: style.ColorOrIndex{IsIndex: true, Index: 2}}
 	track_opacity := sb.opts.track_opacity
@@ -157,6 +164,7 @@ func TestAppScrollbarSearchMarks(t *testing.T) {
 		t.Fatalf("the color of the track of the pager: %v", im.color)
 	}
 	a.colors.scrollbar_handle.IsAuto, a.colors.scrollbar_track.IsAuto = true, true
+	sb.colors.has_kitty_colors[kitty_scrollbar_handle_color] = false
 	sb.opts.track_opacity = track_opacity
 	draw()
 	// the colors of the palette of the terminal are drawn by it, except the special ones

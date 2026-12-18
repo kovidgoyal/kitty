@@ -179,6 +179,22 @@ func TestScrollbarColors(t *testing.T) {
 	if c.palette_color(255) != (style.RGBA{Red: 0xee, Green: 0xee, Blue: 0xee}) {
 		t.Fatalf("palette color before the terminal replied: %v", c.palette_color(255))
 	}
+	// the kitty specific colors, queried before the palette, whose last reply ends the replies
+	if q := query_terminal_colors(); !strings.Contains(q, "\x1b]21;url_color=?;scrollbar_handle_color=?;scrollbar_track_color=?\x1b\\\x1b]4;") {
+		t.Fatalf("query of the kitty specific colors: %q", q)
+	}
+	if h, last := reply("21;url_color=rgb:12/34/56;scrollbar_handle_color=;unknown=eHg;scrollbar_track_color=nonsense"); !h || last {
+		t.Fatal("the reply of the kitty specific colors not recognized")
+	}
+	if u, ok := c.kitty_color(kitty_url_color); !ok || u != (style.RGBA{Red: 0x12, Green: 0x34, Blue: 0x56}) {
+		t.Fatalf("url_color: %v %v", u, ok)
+	}
+	if _, ok := c.kitty_color(kitty_scrollbar_handle_color); ok {
+		t.Fatal("an undefined scrollbar_handle_color is used")
+	}
+	if _, ok := c.kitty_color(kitty_scrollbar_track_color); ok {
+		t.Fatal("an invalid scrollbar_track_color is used")
+	}
 	// the reply for the last color queried is the last
 	if h, last := reply("4;3;rgb:ff/00/00"); !h || last || c.palette_color(3) != (style.RGBA{Red: 0xff}) {
 		t.Fatal("palette reply not recognized")
