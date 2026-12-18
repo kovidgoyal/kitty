@@ -328,6 +328,16 @@ func TestHyperlinks(t *testing.T) {
 	if got := string(a.term.(*sim_terminal).rows[0][4]); got != "t" {
 		t.Fatalf("the label is not removed: %#v", got)
 	}
+	// the state of the lock keys does not stop labels being typed
+	if err := a.dispatch_action("hyperlink_hints", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.on_key_event(&loop.KeyEvent{Type: loop.PRESS, Key: "a", Mods: loop.CAPS_LOCK | loop.NUM_LOCK}); err != nil {
+		t.Fatal(err)
+	}
+	if a.hints != nil || a.message != "Opened https://example.com" {
+		t.Fatalf("with lock modifiers, hints: %v message: %#v", a.hints, a.message)
+	}
 	if diff := cmp.Diff([]string{"a", "s", "aa", "am", "mm"}, []string{hint_labels(2)[0], hint_labels(2)[1], hint_labels(27)[0], hint_labels(27)[25], hint_labels(26 * 26)[675]}); diff != "" {
 		t.Fatal(diff)
 	}

@@ -138,7 +138,7 @@ func (self *app) on_hints_key_event(ev *loop.KeyEvent) error {
 			self.hints.typed = self.hints.typed[:len(self.hints.typed)-1]
 		}
 		return self.draw()
-	case ev.Mods == 0 && len(ev.Key) == 1 && strings.Contains(hint_alphabet, ev.Key):
+	case ev.Mods.WithoutLocks() == 0 && len(ev.Key) == 1 && strings.Contains(hint_alphabet, ev.Key):
 		return self.type_hint_char(ev.Key, ev.Serial)
 	}
 	return nil
