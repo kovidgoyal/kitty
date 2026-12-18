@@ -1737,6 +1737,8 @@ class TestScreen(BaseTest):
         boss.args = SimpleNamespace(debug_rendering=False)
         boss.os_window_map = {}
         boss.window_id_map = {w.id: w for w in boss.all_windows}
+        boss.stored_background_image = ''
+        boss.stored_background_image_registered = False
         set_boss(boss)
         self.addCleanup(set_boss, None)
 

@@ -160,6 +160,52 @@ class TestConfParsing(BaseTest):
         keys = round_trip(opts._replace(background_image=(image, image + '2')))
         self.assertNotIn('background_image', keys)
 
+    def test_configured_background_image_change(self) -> None:
+        # the options and the stored image follow the configured background
+        # image as set_background_image() changes it, see Boss.set_background_image()
+        import stat
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from kitty.boss import Boss
+        from kitty.fast_data_types import get_options
+
+        stores, unlinked = [], []
+        boss = SimpleNamespace(stored_background_image='', stored_background_image_registered=False, atexit=SimpleNamespace(unlink=unlinked.append))
+        stored = os.path.join(self.tdir, 'sub', 'stored.png')
+        self.set_options({'background_image': ('/a.png', '/b.png'), 'background_image_layout': 'tiled'})
+        try:
+            with patch('kitty.boss.store_effective_config', lambda: stores.append(1)):
+
+                def change(path, stored_image='', data=b'', layout=None, **kw):
+                    Boss.on_configured_background_image_change(boss, path, stored_image, data, layout, kw.get('linear'), kw.get('tint'), kw.get('tint_gaps'))
+
+                # the image of remote control replaces the first of the configured images
+                change(stored, stored, b'png1', 'scaled', tint=0.5)
+                opts = get_options()
+                self.ae((opts.background_image, opts.background_image_layout, opts.background_tint), ((stored, '/b.png'), 'scaled', 0.5))
+                with open(stored, 'rb') as f:
+                    self.ae(f.read(), b'png1')
+                self.ae(stat.S_IMODE(os.stat(stored).st_mode), 0o600)
+                change(stored, stored, b'png2')
+                with open(stored, 'rb') as f:
+                    self.ae(f.read(), b'png2')
+                # it is deleted at exit, registered once, and when no longer used
+                self.ae(unlinked, [stored])
+                change('/c.png')
+                self.assertFalse(os.path.exists(stored))
+                self.ae(get_options().background_image, ('/c.png', '/b.png'))
+                change(stored, stored, b'png3')
+                self.ae(unlinked, [stored])
+                change(None)
+                self.assertFalse(os.path.exists(stored))
+                self.ae(get_options().background_image, ())
+                self.ae(get_options().background_image_layout, 'scaled')
+                self.ae(len(stores), 5)
+                self.ae([x for x in os.listdir(os.path.dirname(stored))], [])
+        finally:
+            self.set_options()
+
     def test_session_launch_option_expansion(self) -> None:
         from kitty.launch import LaunchSpec
         from kitty.options.types import defaults

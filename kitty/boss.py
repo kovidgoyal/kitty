@@ -29,6 +29,7 @@ from typing import (
     Optional,
     Union,
     cast,
+    get_args,
 )
 from weakref import WeakValueDictionary
 
@@ -47,7 +48,13 @@ from .clipboard import (
 )
 from .colors import ColorSchemes, theme_colors
 from .conf.utils import BadLine, KeyAction, to_cmdline
-from .config import common_opts_as_dict, prepare_config_file_for_editing, store_effective_config
+from .config import (
+    common_opts_as_dict,
+    configured_background_image_path,
+    prepare_config_file_for_editing,
+    store_effective_config,
+    write_private_file_atomically,
+)
 from .constants import (
     RC_ENCRYPTION_PROTOCOL_VERSION,
     appname,
@@ -156,7 +163,7 @@ from .keys import Mappings
 from .launch_wrapper import user_launch_request
 from .layout.base import set_layout_options
 from .notifications import NotificationManager
-from .options.types import Options, nullable_colors
+from .options.types import Options, choices_for_background_image_layout, nullable_colors
 from .options.utils import KeyboardMode, KeyDefinition, MapType, clamp_font_size
 from .os_window_size import initial_window_size_func
 from .popups import pad_popup, popup_for_choices, popup_for_line
@@ -543,6 +550,10 @@ class Boss:
     ):
         self.drag_resize_of_window = WindowResizeDrag()
         self.atexit = Atexit()
+        # The configured background image set by remote control, if stored,
+        # see set_background_image()
+        self.stored_background_image = ''
+        self.stored_background_image_registered = False
         set_layout_options(opts)
         self.clipboard = Clipboard()
         self.window_for_dispatch: Window | None = None
@@ -4609,7 +4620,58 @@ class Boss:
         global_index: int = -1,
         is_increment: bool = False,
     ) -> None:
+        stored_image = ''
+        if configured and path and png_data:
+            # The data of an image sent by remote control, which has no path
+            # kitty can use, it is stored once it is loaded, so that the
+            # configured background image is a file, named in the effective config
+            path = stored_image = configured_background_image_path()
         set_background_image(path, os_windows, configured, layout, png_data, linear_interpolation, tint, tint_gaps, global_index, is_increment)
+        if configured:
+            self.on_configured_background_image_change(path, stored_image, png_data, layout, linear_interpolation, tint, tint_gaps)
+
+    def on_configured_background_image_change(
+        self,
+        path: str | None,
+        stored_image: str,
+        png_data: bytes,
+        layout: str | None,
+        linear_interpolation: bool | None,
+        tint: float | None,
+        tint_gaps: float | None,
+    ) -> None:
+        # Change the options as set_background_image() changed those of C,
+        # which replaces only the first of the configured images, or removes
+        # them all, and store them in the effective config, for kittens
+        if stored_image:
+            try:
+                write_private_file_atomically(stored_image, png_data)
+            except OSError as err:
+                log_error(f'Failed to store the configured background image with error: {err}')
+            else:
+                if not self.stored_background_image_registered:
+                    # the path is the same for all images, which replace each other
+                    self.atexit.unlink(stored_image)
+                    self.stored_background_image_registered = True
+                self.stored_background_image = stored_image
+        elif self.stored_background_image and path != self.stored_background_image:
+            # it is no longer used
+            with suppress(FileNotFoundError):
+                os.unlink(self.stored_background_image)
+            self.stored_background_image = ''
+        opts = get_options()
+        opts.background_image = () if path is None else (path,) + tuple(opts.background_image[1:])
+        if layout:
+            for choice in get_args(choices_for_background_image_layout):
+                if choice == layout:
+                    opts.background_image_layout = choice
+        if linear_interpolation is not None:
+            opts.background_image_linear = linear_interpolation
+        if tint is not None:
+            opts.background_tint = tint
+        if tint_gaps is not None:
+            opts.background_tint_gaps = tint_gaps
+        store_effective_config()
 
     # Can be called with kitty -o "map f1 send_test_notification"
     def send_test_notification(self) -> None:

@@ -274,6 +274,36 @@ def serialize_color_options(opts: Options) -> list[str]:
     return ans
 
 
+def effective_config_dir() -> str:
+    return os.path.join(cache_dir(), 'effective-config')
+
+
+def configured_background_image_path() -> str:
+    # Where the configured background image set by remote control is stored,
+    # as kitty gets only its data, so that the effective config can name it,
+    # see Boss.set_background_image()
+    return os.path.join(effective_config_dir(), f'{os.getpid()}-background.png')
+
+
+def write_private_file_atomically(dest: str, data: bytes) -> None:
+    # Raises OSError if it cannot be written
+    import stat
+    import tempfile
+
+    dirname = os.path.dirname(dest)
+    os.makedirs(dirname, exist_ok=True)
+    with tempfile.NamedTemporaryFile('wb', dir=dirname, delete=False) as tf:
+        try:
+            os.chmod(tf.name, stat.S_IRUSR | stat.S_IWUSR)
+            tf.write(data)
+            tf.flush()
+            os.replace(tf.name, dest)
+        except BaseException:
+            with suppress(FileNotFoundError):
+                os.unlink(tf.name)
+            raise
+
+
 def store_effective_config() -> tuple[str, str]:
     # Store the lines of the config that was loaded, followed by those of the
     # colors as they are now, which override them, so that kittens reading it
@@ -287,7 +317,7 @@ def store_effective_config() -> tuple[str, str]:
 
     path = ''
     try:
-        dest = os.path.join(cache_dir(), 'effective-config')
+        dest = effective_config_dir()
         os.makedirs(dest, exist_ok=True)
         lines = effective_config_lines + ['', '# The colors as they are now, which can differ from those above, see store_effective_config()']
         raw = '\n'.join(lines + serialize_color_options(get_options()))
