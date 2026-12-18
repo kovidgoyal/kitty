@@ -226,16 +226,71 @@ def load_config(*paths: str, overrides: Iterable[str] | None = None, accumulate_
     return opts
 
 
+def serialize_color_options(opts: Options) -> list[str]:
+    # The lines of kitty.conf for the colors of the options, as they are now,
+    # with the transparent background colors and the background image options,
+    # all of which can be changed without reloading the config, by set-colors
+    # --configured or by an automatic color theme. The background image is
+    # left out if it is several images, from a glob, which one value cannot be.
+    from .colors import BackgroundImageOptions
+    from .options.types import all_colors, special_colors
+    from .options.utils import (
+        background_images_as_conf,
+        macos_titlebar_color_as_conf,
+        scrollbar_color_as_conf,
+        titlebar_color_as_conf,
+        transparent_background_colors_as_conf,
+    )
+    from .rgb import color_as_sharp
+    from .utils import natsort_ints
+
+    special = {
+        'scrollbar_handle_color': scrollbar_color_as_conf,
+        'scrollbar_track_color': scrollbar_color_as_conf,
+        'wayland_titlebar_color': titlebar_color_as_conf,
+        'macos_titlebar_color': macos_titlebar_color_as_conf,
+    }
+    assert set(special) == special_colors, 'a special color has no serializer'
+    ans: list[str] = []
+    for key in natsort_ints(all_colors):
+        val = getattr(opts, key)
+        if key in special:
+            ans.append(f'{key} {special[key](val)}')
+        else:
+            ans.append(f'{key} {"none" if val is None else color_as_sharp(val)}')
+    ans.append(f'transparent_background_colors {transparent_background_colors_as_conf(opts.transparent_background_colors)}')
+    for key in BackgroundImageOptions.__optional_keys__:
+        val = getattr(opts, key)
+        match key:
+            case 'background_image':
+                if (images := background_images_as_conf(val)) is not None:
+                    ans.append(f'{key} {images}')
+            case 'background_image_linear':
+                ans.append(f'{key} {"yes" if val else "no"}')
+            case 'background_tint' | 'background_tint_gaps':
+                ans.append(f'{key} {val!r}')
+            case _:
+                ans.append(f'{key} {val}')
+    return ans
+
+
 def store_effective_config() -> tuple[str, str]:
+    # Store the lines of the config that was loaded, followed by those of the
+    # colors as they are now, which override them, so that kittens reading it
+    # get the colors kitty uses. Called when the config is loaded and when the
+    # configured colors change, see patch_colors().
     import os
     import stat
     import tempfile
+
+    from .fast_data_types import get_options
 
     path = ''
     try:
         dest = os.path.join(cache_dir(), 'effective-config')
         os.makedirs(dest, exist_ok=True)
-        raw = '\n'.join(effective_config_lines)
+        lines = effective_config_lines + ['', '# The colors as they are now, which can differ from those above, see store_effective_config()']
+        raw = '\n'.join(lines + serialize_color_options(get_options()))
         with suppress(FileNotFoundError), tempfile.NamedTemporaryFile('w', dir=dest) as tf:
             os.chmod(tf.name, stat.S_IRUSR | stat.S_IWUSR)
             print(raw, file=tf)

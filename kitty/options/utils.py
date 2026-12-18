@@ -1136,6 +1136,57 @@ def macos_titlebar_color(x: str) -> int:
     return titlebar_color(x)
 
 
+# The values of options as they are in kitty.conf, which the parsers above parse
+# back to the same values, see serialize_color_options() in kitty/config.py
+
+
+def color_with_special_values_as_conf(val: int, special_values: dict[str, int]) -> str:
+    # the inverse of color_with_special_values(), whose colors have the number
+    # of special values as their low byte
+    for name, v in special_values.items():
+        if v == val & 0xFF:
+            return name
+    return f'#{(val >> 8) & 0xFFFFFF:06x}'
+
+
+def titlebar_color_as_conf(val: int) -> str:
+    return color_with_special_values_as_conf(val, {'system': 0, 'background': 1})
+
+
+def scrollbar_color_as_conf(val: int) -> str:
+    return color_with_special_values_as_conf(val, {'foreground': 0, 'selection_background': 1})
+
+
+def macos_titlebar_color_as_conf(val: int) -> str:
+    match val:
+        case -1:
+            return 'light'
+        case -2:
+            return 'dark'
+    return titlebar_color_as_conf(val)
+
+
+def transparent_background_colors_as_conf(val: Sequence[tuple[Color, float]]) -> str:
+    # an opacity of -1 is that of background_opacity, which is the default
+    def one(c: Color, opacity: float) -> str:
+        return f'#{c.red:02x}{c.green:02x}{c.blue:02x}' + ('' if opacity == -1 else f'@{opacity!r}')
+
+    return ' '.join(one(c, o) for c, o in val) or 'none'
+
+
+def background_images_as_conf(val: Sequence[str]) -> str | None:
+    # None if the images cannot be one value, as there are several, from a
+    # glob that is not known any more
+    if not val:
+        return 'none'
+    if len(val) > 1:
+        return None
+    from glob import escape
+
+    # escaped so that it is not taken to be a glob, which it matches, as the image exists
+    return escape(val[0])
+
+
 def macos_option_as_alt(x: str) -> int:
     x = x.lower()
     if x == 'both':
@@ -2060,7 +2111,7 @@ def pointer_shape_when_dragging(spec: str) -> tuple[str, str]:
 
 
 def transparent_background_colors(spec: str) -> tuple[tuple[Color, float], ...]:
-    if not spec:
+    if not spec or spec.strip().lower() == 'none':
         return ()
     ans: list[tuple[Color, float]] = []
     seen: dict[Color, int] = {}

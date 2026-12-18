@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Literal, Optional, TypedDict, cast
 
-from .config import parse_config
+from .config import parse_config, store_effective_config
 from .constants import config_dir, config_dir_files_ignored
 from .fast_data_types import (
     COLOR_LAYER_GLOBAL,
@@ -369,6 +369,8 @@ def patch_colors(
     patch_color_profiles(spec, transparent_background_colors, profiles, COLOR_LAYER_GLOBAL if configured else COLOR_LAYER_OVERRIDE, replace_window_colors)
     if configured:
         patch_options_with_color_spec(opts, spec, transparent_background_colors, background_image_options)
+        # for kittens, which read the configured colors from it
+        store_effective_config()
     os_window_ids = set()
     for tm in get_boss().all_tab_managers:
         tm.tab_bar.patch_colors(spec)

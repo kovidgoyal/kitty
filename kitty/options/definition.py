@@ -2788,6 +2788,8 @@ part is optional. When unspecified, the value of :opt:`background_opacity` is us
 
     transparent_background_colors red@0.5 #00ff00@0.3
 
+A value of :code:`none` means no colors, the default.
+
 Note that you must also set :opt:`background_opacity` to something less than 1 for this setting to work properly.
 """,
 )

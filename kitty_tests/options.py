@@ -112,6 +112,54 @@ class TestConfParsing(BaseTest):
         finally:
             self.set_options()
 
+    def test_serialize_color_options(self) -> None:
+        # the colors, as written to the effective config, are parsed back to the same values
+        from kitty.config import load_config, serialize_color_options
+        from kitty.options.types import all_colors, defaults
+        from kitty.options.utils import macos_titlebar_color, scrollbar_color, titlebar_color
+
+        def round_trip(opts):
+            path = os.path.join(self.tdir, 'colors.conf')
+            lines = serialize_color_options(opts)
+            with open(path, 'w') as f:
+                f.write('\n'.join(lines))
+            parsed = load_config(path)
+            keys = [line.partition(' ')[0] for line in lines]
+            for key in keys:
+                self.ae(getattr(parsed, key), getattr(opts, key), key)
+            self.ae(self.error_messages, [])
+            return keys
+
+        keys = round_trip(defaults)
+        self.assertTrue(all_colors.issubset(keys))
+        for key in ('transparent_background_colors', 'background_image', 'background_image_layout', 'background_tint'):
+            self.assertIn(key, keys)
+        # a file name that is a glob, which, not escaped, would match another file
+        image = os.path.join(self.tdir, 'a[1]*.png')
+        for name in (image, os.path.join(self.tdir, 'a1x.png')):
+            open(name, 'wb').close()
+        opts = defaults._replace(
+            color20=None,
+            color3=Color(1, 2, 3),
+            cursor=None,
+            url_color=Color(0xAB, 0xCD, 0xEF),
+            scrollbar_handle_color=scrollbar_color('selection_background'),
+            scrollbar_track_color=scrollbar_color('#123456'),
+            wayland_titlebar_color=titlebar_color('background'),
+            macos_titlebar_color=macos_titlebar_color('dark'),
+            transparent_background_colors=((Color(255, 0, 0), 0.5), (Color(0, 0, 255), -1.0), (Color(0, 255, 0), -0.25)),
+            background_image=(image,),
+            background_image_layout='scaled',
+            background_image_linear=True,
+            background_tint=0.125,
+        )
+        round_trip(opts)
+        for val in (macos_titlebar_color('light'), titlebar_color('system'), titlebar_color('#fedcba')):
+            round_trip(opts._replace(macos_titlebar_color=val))
+        # several images, from a glob, cannot be one value
+        keys = round_trip(opts._replace(background_image=(image, image + '2')))
+        self.assertNotIn('background_image', keys)
+
     def test_session_launch_option_expansion(self) -> None:
         from kitty.launch import LaunchSpec
         from kitty.options.types import defaults
