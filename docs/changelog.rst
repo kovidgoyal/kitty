@@ -222,6 +222,10 @@ Detailed list of changes
   (:iss:`10923`). Shaders are also compiled much faster, using the
   shader-slang compiler library via a :file:`kitty-slangc` helper program
 
+- Wayland: Support drawing tablets for pointing, clicking and dragging.
+  Pen and eraser tips act as the left mouse button. The three stylus buttons
+  act as middle, right and back. See :iss:`5183`.
+
 - Mouse :code:`release` mappings now also work for buttons whose press starts
   a selection, running after the selection ends. This can be used to open
   links and move the cursor at the shell prompt without the delay of

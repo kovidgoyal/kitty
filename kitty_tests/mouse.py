@@ -883,6 +883,43 @@ class TestMouse(BaseTest):
         parse_bytes(s, b'\x1b[?5523h\x1b[?5523$p')
         self.ae(s.callbacks.wtcbuf, b'\x1b[?5523;1$y')
 
+    def test_tablet_mouse_events(self):
+        from kitty.fast_data_types import GLFW_MOUSE_BUTTON_4
+
+        def reports(events, mode=b'\x1b[?5523h'):
+            s = self.create_screen(cols=10, lines=5)
+            w = create_mock_window(s)
+            parse_bytes(s, mode + b'\x1b[?1003h')
+            s.callbacks.wtcbuf = b''
+            send_mock_mouse_events(w, events, True)
+            return strip_serials(s.callbacks.wtcbuf.decode())
+
+        # tablet coordinates are surface local on a 2x output
+        def pen(kind, button=0, x=33, y=25, t=1000):
+            return ('tablet_' + kind, button, x, y, t, 0)
+
+        def mouse(kind, button=0, x=66, y=50, t=1000):
+            return (kind, button, x, y, t, 0)
+
+        for side, button in enumerate((GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_MOUSE_BUTTON_RIGHT, GLFW_MOUSE_BUTTON_4)):
+            with self.subTest(button=button):
+                expected = reports([mouse('move'), mouse('press', button), mouse('release', button)])
+                self.assertIn('1:S;5;2;46;30;', expected)
+                self.ae(reports([pen('press', side), pen('release', side)]), expected)
+
+        drag = [pen('move'), pen('press'), pen('move', x=40, t=2000)]
+        expected = reports([mouse('move'), mouse('press'), mouse('move', x=80, t=2000), mouse('release', x=80, t=3000)])
+        self.ae(reports([*drag, pen('release', x=40, t=3000)]), expected)
+        for end in ('leave', 'cancel'):
+            # the compositor can withdraw a tool without sending a final up
+            actual = reports([*drag, pen(end, t=3000)])
+            self.ae(actual.partition('\x1b[>6:')[0], expected)
+        self.ae(reports([mouse('press'), pen('release'), pen('cancel'), mouse('release')]), reports([mouse('press'), mouse('release')]))
+
+        # a grab can end above the surface with negative pixel coordinates
+        events = [pen('press'), pen('move', x=261.12, y=-0.84), pen('release', x=261.12, y=-0.84)]
+        self.assertIn('\x1b[<0;502;-22m', reports(events, b'\x1b[?1016h'))
+
     def test_detailed_mouse_events(self):
         L, M, R = GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_MOUSE_BUTTON_RIGHT
         s = self.create_screen(cols=10, lines=5, options={'wheel_scroll_multiplier': 5.0, 'click_interval': 0.5})

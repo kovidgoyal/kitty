@@ -359,6 +359,7 @@ struct _GLFWwindow {
         GLFWcursorenterfun cursorEnter;
         GLFWscrollfun scroll;
         GLFWtouchfun touch;
+        GLFWtabletfun tablet;
         GLFWkeyboardfun keyboard;
         GLFWliveresizefun liveResize;
 
@@ -683,6 +684,7 @@ void _glfwInputKeyboard(_GLFWwindow *window, GLFWkeyevent *ev);
 void _glfwInputClipboardLost(GLFWClipboardType which);
 void _glfwInputScroll(_GLFWwindow *window, const GLFWScrollEvent *ev);
 void _glfwInputTouch(_GLFWwindow *window, const GLFWTouchEvent *ev);
+void _glfwInputTablet(_GLFWwindow *window, const GLFWTabletEvent *ev);
 // timestamp is when the system generated the event, on the clock of
 // monotonic(), zero for events that do not come from the system, which then
 // have the time they are delivered

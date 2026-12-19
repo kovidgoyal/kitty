@@ -462,6 +462,7 @@ void leave_event(int modifiers);
 void mouse_event(const int button, int modifiers, int action, monotonic_t timestamp);
 void focus_in_event(void);
 void scroll_event(const GLFWScrollEvent *ev);
+void on_tablet_input(const GLFWTabletEvent *ev);
 void on_key_input(const GLFWkeyevent *ev);
 void request_window_attention(id_type, bool);
 void free_drag_source(void);
