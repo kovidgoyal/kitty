@@ -907,12 +907,15 @@ typedef enum {
     GLFW_IME_WAYLAND_DONE_EVENT,
 } GLFWIMEState;
 
-typedef enum { GLFW_IME_UPDATE_FOCUS = 1, GLFW_IME_UPDATE_CURSOR_POSITION = 2 } GLFWIMEUpdateType;
+typedef enum { GLFW_IME_UPDATE_FOCUS = 1, GLFW_IME_UPDATE_CURSOR_POSITION = 2, GLFW_IME_UPDATE_ENABLED = 3 } GLFWIMEUpdateType;
 
 typedef struct GLFWIMEUpdateEvent {
     GLFWIMEUpdateType type;
     const char *before_text, *at_text, *after_text;
     bool focused;
+    // For GLFW_IME_UPDATE_ENABLED: false while the application asks to bypass
+    // the IME, so that key events go directly to the window
+    bool enabled;
     struct {
         int left, top, width, height;
     } cursor;

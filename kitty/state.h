@@ -1014,6 +1014,8 @@ bool draw_window_title(double, double, const char *text, color_type fg, color_ty
 uint8_t *draw_single_ascii_char(const char ch, size_t *result_width, size_t *result_height);
 bool is_os_window_fullscreen(OSWindow *);
 void update_ime_focus(OSWindow *osw, bool focused);
+void update_ime_input(OSWindow *osw, bool enabled);
+void update_ime_input_for_window(id_type window_id);
 void update_ime_position(Window *w, Screen *screen);
 bool update_ime_position_for_window(id_type window_id, bool force, int update_focus);
 void update_ime_state_in_os_window(OSWindow *osw, Window *window, int update_focus);

@@ -109,5 +109,8 @@
 // Detailed reporting of mouse events, see the misc-protocol docs
 #define DETAILED_MOUSE_EVENTS (5523 << 5)
 
+// Enable/disable the input method (IME), compatible with the foot terminal
+#define IME_INPUT (737769 << 5)
+
 // Handle Ctrl-C/Ctrl-Z mode
 #define HANDLE_TERMIOS_SIGNALS (19997 << 5)
