@@ -139,24 +139,14 @@ Detailed list of changes
   <performance>` has new benchmarks and can save results as JSON
 
 - Allow kitty windows to float over another window, the tab or the OS window,
-  with :code:`launch --type=float-window`, :code:`--type=float-tab` and
-  :code:`--type=float-os-window`. Floating windows can be moved and resized
-  with the mouse, the keyboard and :ref:`kitten @ set-float-spec
-  <at-set-float-spec>`, shown and hidden as scratch pads, cascaded so that they
-  do not hide each other, cycled through with :ac:`next_float` and
-  :ac:`previous_float`, and have their own borders and drop shadows, see
-  :ref:`floats`. Docked windows are now placed with :option:`launch
+  with :code:`launch --type=float-window|tab|os-window`.
+  Docked windows are now placed with :option:`launch
   --dock-spec`, the :code:`--dock-edge`, :code:`--dock-size` and
   :code:`--dock-skip-focus` options are deprecated
 
 - The confirmations and questions kitty asks, such as when closing a tab or OS
   window or when a program wants to read the clipboard, are now shown in
-  translucent popups floating over the window, sized to fit, rather than in
-  overlay windows that cover it. Floating windows created with
-  :code:`modal=yes` in :option:`launch --float-spec` are modal in the same
-  way. The :ac:`command_palette` is now shown in a popup floating over the tab
-  and the :ac:`kitten` action can show kittens in popups with
-  :code:`--float-spec`
+  translucent popups floating over the window, sized to fit.
 
 - Support for **bidirectional text** (Arabic, Hebrew, etc.), with correct
   shaping, cursor movement, IME and selection on right-to-left text, see
@@ -164,16 +154,16 @@ Detailed list of changes
 
 - The :doc:`pager kitten </kittens/pager>` replaces :program:`less` as the
   default :opt:`scrollback_pager`, for showing the output of commands, searching
-  the scrollback and showing the :code:`--help` of kitty and the kittens, except
-  inside :program:`tmux`, where the help is printed. It shows the images in the
-  scrollback and re-wraps its lines when resized and has a scrollbar, with
-  search marks.
+  the scrollback and showing the :code:`--help` of kitty and the kittens.
+  It shows the images in the scrollback and re-wraps its lines when resized
+  and has a scrollbar, with search marks, incremental searching, hyperlinks and various
+  other advanced features.
 
 - A new :doc:`choose-app kitten </kittens/choose-app>` to choose the
   application used to open files and URLs from a grid of icons, with a
-  keyboard first interface. It remembers choices, can replace
-  :program:`xdg-open` and is used by the :doc:`desktop-ui kitten
-  </kittens/desktop-ui>` to implement the AppChooser portal for Flatpaks and
+  keyboard first interface. It can replace :program:`xdg-open`
+  and is used by the :doc:`desktop-ui kitten </kittens/desktop-ui>`
+  to implement the AppChooser portal for Flatpaks and
   other programs. The desktop-ui kitten also now provides the icon theme to
   programs, from the new ``icon_theme`` option or the KDE and GTK settings
 
