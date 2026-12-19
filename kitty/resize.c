@@ -98,8 +98,9 @@ init_src_line(Rewrap *r) {
     return newline_needed;
 }
 
-#define set_dest_line_attrs(dest_y)                     \
-    r->dest.lb->line_attrs[dest_y] = r->src.line.attrs; \
+#define set_dest_line_attrs(dest_y)                              \
+    r->dest.lb->line_attrs[dest_y] = r->src.line.attrs;          \
+    linebuf_set_line_time(r->dest.lb, dest_y, r->src.line.time); \
     r->src.line.attrs.prompt_kind = UNKNOWN_PROMPT_KIND;
 
 static LineAttrs *
@@ -354,6 +355,8 @@ rewrap(Rewrap *r) {
     if (r->dest.lb->xnum == r->src.lb->xnum && r->dest.lb->ynum == r->src.lb->ynum) {
         memcpy(r->dest.lb->line_map, r->src.lb->line_map, sizeof(index_type) * r->src.lb->ynum);
         memcpy(r->dest.lb->line_attrs, r->src.lb->line_attrs, sizeof(LineAttrs) * r->src.lb->ynum);
+        if (r->dest.lb->line_times && r->src.lb->line_times)
+            memcpy(r->dest.lb->line_times, r->src.lb->line_times, sizeof(r->src.lb->line_times[0]) * r->src.lb->ynum);
         memcpy(r->dest.lb->cpu_cell_buf, r->src.lb->cpu_cell_buf, (size_t)r->src.lb->xnum * r->src.lb->ynum * sizeof(CPUCell));
         memcpy(r->dest.lb->render_cell_buf, r->src.lb->render_cell_buf, (size_t)r->src.lb->xnum * r->src.lb->ynum * sizeof(RenderCell));
         r->num_content_lines_before = r->src.lb->ynum;
@@ -426,6 +429,7 @@ resize_screen_buffers(
     ans.lb->bidi_stamped = lb->bidi_stamped;
     RAII_PyObject(raii_nlb, (PyObject *)ans.lb);
     (void)raii_nlb;
+    if (lb->line_times && !linebuf_record_line_times(ans.lb)) return ans;
     // sb holds the rows below the first row of multiline chars
     static_assert((SCALE_BITS << 1) >= (1u << SCALE_BITS) - 2u, "sb is too small for the tallest multiline char");
     LineBuf *sb = alloc_linebuf(SCALE_BITS << 1, columns, lb->text_cache);
@@ -443,6 +447,7 @@ resize_screen_buffers(
             src_hb = alloc_historybuf(hb->count - reused, columns, 0, hb->text_cache);
             if (!src_hb) return ans;
             raii_tail = (PyObject *)src_hb;
+            if (hb->record_line_times && !historybuf_record_line_times(src_hb)) return ans;
             Line l = {.xnum = columns, .text_cache = hb->text_cache};
             for (index_type y = reused; y < hb->count; y++) {
                 historybuf_init_line(hb, hb->count - y - 1, &l);
@@ -527,6 +532,10 @@ resize_screen_buffer_without_rewrap(LineBuf *lb, index_type lines, index_type co
     ans.lb = alloc_linebuf(lines, columns, lb->text_cache);
     if (!ans.lb) return ans;
     ans.lb->bidi_stamped = lb->bidi_stamped;
+    if (lb->line_times && !linebuf_record_line_times(ans.lb)) {
+        Py_CLEAR(ans.lb);
+        return ans;
+    }
     Rewrap r = {
         .src = {.lb = lb},
     };
@@ -540,6 +549,7 @@ resize_screen_buffer_without_rewrap(LineBuf *lb, index_type lines, index_type co
         linebuf_init_line(ans.lb, y);
         ans.lb->line_attrs[y] = lb->line_attrs[y];
         ans.lb->line_attrs[y].has_dirty_text = true;
+        linebuf_set_line_time(ans.lb, y, linebuf_line_time(lb, y));
         memcpy(ans.lb->line->cpu_cells, lb->line->cpu_cells, xcommon * sizeof(lb->line->cpu_cells[0]));
         memcpy(ans.lb->line->render_cells, lb->line->render_cells, xcommon * sizeof(lb->line->render_cells[0]));
         if (xcommon > lb->line->xnum) {

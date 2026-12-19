@@ -90,6 +90,13 @@ monotonic_clock_now(void) {
     return ((monotonic_t)ts.tv_sec * MONOTONIC_T_1e9) + (monotonic_t)ts.tv_nsec;
 }
 
+static inline int64_t
+wall_clock_milliseconds(void) {
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)ts.tv_nsec / 1000000;
+}
+
 #ifdef MONOTONIC_IMPLEMENTATION
 #include <time.h>
 #include <stdarg.h>

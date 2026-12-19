@@ -34,6 +34,7 @@ linebuf_clear(LineBuf *self, char_type ch) {
     zero_at_ptr_count(self->cpu_cell_buf, self->xnum * self->ynum);
     zero_at_ptr_count(self->render_cell_buf, self->xnum * self->ynum);
     zero_at_ptr_count(self->line_attrs, self->ynum);
+    if (self->line_times) zero_at_ptr_count(self->line_times, self->ynum);
     for (index_type i = 0; i < self->ynum; i++) self->line_map[i] = i;
     if (ch != 0) {
         for (index_type i = 0; i < self->ynum; i++) {
@@ -63,6 +64,13 @@ void
 linebuf_clear_attrs_and_dirty(LineBuf *self, index_type y) {
     self->line_attrs[y].val = 0;
     self->line_attrs[y].has_dirty_text = true;
+    linebuf_set_line_time(self, y, 0);
+}
+
+bool
+linebuf_record_line_times(LineBuf *self) {
+    if (!self->line_times) self->line_times = PyMem_Calloc(self->ynum, sizeof(self->line_times[0]));
+    return self->line_times != NULL;
 }
 
 static PyObject *
@@ -126,6 +134,7 @@ static void
 dealloc(LineBuf *self) {
     self->text_cache = tc_decref(self->text_cache);
     PyMem_Free(self->cpu_cell_buf);
+    PyMem_Free(self->line_times);
     Py_CLEAR(self->line);
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
@@ -154,6 +163,7 @@ linebuf_init_line_at(LineBuf *self, index_type idx, Line *line) {
     line->ynum = idx;
     line->xnum = self->xnum;
     line->attrs = self->line_attrs[idx];
+    line->time = linebuf_line_time(self, idx);
     init_line(self, line, self->line_map[idx]);
 }
 
@@ -287,6 +297,7 @@ create_line_copy_inner(LineBuf *self, index_type y) {
     }
     line->ynum = y;
     line->attrs = self->line_attrs[y];
+    line->time = linebuf_line_time(self, y);
     init_line(self, &src, self->line_map[y]);
     copy_line(&src, line);
     line->style_generation = tc_style_table(self->text_cache)->generation;
@@ -320,6 +331,7 @@ copy_line_to(LineBuf *self, PyObject *args) {
     dest->xnum = self->xnum;
     dest->ynum = y;
     dest->attrs = self->line_attrs[y];
+    dest->time = linebuf_line_time(self, y);
     init_line(self, &src, self->line_map[y]);
     copy_line(&src, dest);
     if (self->text_cache != dest->text_cache)
@@ -348,7 +360,10 @@ linebuf_clear_line(LineBuf *self, index_type y, bool clear_attrs) {
     CPUCell *c = cpu_lineptr(self, ym);
     zero_at_ptr_count(c, self->xnum);
     zero_at_ptr_count(render_lineptr(self, ym), self->xnum);
-    if (clear_attrs) self->line_attrs[y].val = 0;
+    if (clear_attrs) {
+        self->line_attrs[y].val = 0;
+        linebuf_set_line_time(self, y, 0);
+    }
 }
 
 void
@@ -366,6 +381,7 @@ linebuf_clear_line_text(LineBuf *self, index_type y) {
     zero_at_ptr_count(cpu_lineptr(self, self->line_map[y]), self->xnum);
     self->line_attrs[y].val = 0;
     self->line_attrs[y].has_dirty_text = true;
+    linebuf_set_line_time(self, y, 0);
 }
 
 static PyObject *
@@ -454,6 +470,7 @@ linebuf_insert_lines(LineBuf *self, unsigned int num, unsigned int y, unsigned i
         init_line(self, &l, self->line_map[i]);
         clear_line_(&l, self->xnum);
         self->line_attrs[i].val = 0;
+        linebuf_set_line_time(self, i, 0);
     }
 }
 
@@ -484,6 +501,7 @@ linebuf_delete_lines(LineBuf *self, index_type num, index_type y, index_type bot
         init_line(self, &l, self->line_map[i]);
         clear_line_(&l, self->xnum);
         self->line_attrs[i].val = 0;
+        linebuf_set_line_time(self, i, 0);
     }
 }
 
@@ -502,6 +520,7 @@ linebuf_copy_line_to(LineBuf *self, Line *line, index_type where) {
     copy_line(line, self->line);
     self->line_attrs[where] = line->attrs;
     self->line_attrs[where].has_dirty_text = true;
+    linebuf_set_line_time(self, where, line->time);
 }
 
 // The rows around a line being written as ANSI, see ANSILineState
@@ -660,6 +679,7 @@ copy_old(LineBuf *self, PyObject *y) {
     for (index_type i = 0; i < MIN(self->ynum, other->ynum); i++) {
         index_type s = self->ynum - 1 - i, o = other->ynum - 1 - i;
         self->line_attrs[s] = other->line_attrs[o];
+        linebuf_set_line_time(self, s, linebuf_line_time(other, o));
         s = self->line_map[s];
         o = other->line_map[o];
         init_line(self, &sl, s);

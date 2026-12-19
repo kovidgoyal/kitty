@@ -1854,6 +1854,131 @@ draw_window_number(const UIRenderData *ui) {
 #undef lr
 }
 
+static bool
+has_line_timestamps(const Screen *screen) {
+    return screen->show_line_timestamps && screen_records_line_times(screen) && rendered_on_main_screen(screen);
+}
+
+#define LINE_TIMESTAMP_MAX_LENGTH 32
+
+static const char *
+line_timestamp_format(void) {
+    const char *format = OPT(line_timestamp_format);
+    return format && format[0] ? format : "%H:%M:%S";
+}
+
+static void
+format_line_time(int64_t line_time, char *text, size_t text_size) {
+    text[0] = 0;
+    const time_t seconds = (time_t)(line_time / 1000);
+    struct tm local_time;
+    if (!localtime_r(&seconds, &local_time)) return;
+    if (!strftime(text, text_size, line_timestamp_format(), &local_time)) text[0] = 0;
+    for (char *p = text; *p; p++)
+        if (*p < ' ' || *p > '~') *p = '?';
+}
+
+static void
+render_line_timestamps(const UIRenderData *ui, unsigned num_rows) {
+#define overlay ui->screen->line_timestamps_overlay
+    free(overlay.canvas);
+    overlay.canvas = NULL;
+    overlay.row_has_time = NULL;
+    overlay.width = 0;
+    overlay.cell_width = ui->cell_width;
+    overlay.cell_height = ui->cell_height;
+    overlay.num_rows = num_rows;
+    overlay.stale = false;
+    free(overlay.format);
+    overlay.format = strdup(line_timestamp_format());
+    free(overlay.row_times);
+    overlay.row_times = calloc(num_rows, sizeof(overlay.row_times[0]));
+    StringCanvas *rendered = calloc(num_rows, sizeof(rendered[0]));
+    if (!rendered) return;
+    char text[LINE_TIMESTAMP_MAX_LENGTH + 1], previous_text[LINE_TIMESTAMP_MAX_LENGTH + 1] = {0};
+    size_t text_width = 0;
+    for (unsigned row = 0; row < num_rows; row++) {
+        const int64_t line_time = screen_line_time_for_render_row(ui->screen, row);
+        if (overlay.row_times) overlay.row_times[row] = line_time;
+        if (!line_time) continue;
+        format_line_time(line_time, text, sizeof(text));
+        if (!text[0]) continue;
+        if (row && rendered[row - 1].canvas && strcmp(text, previous_text) == 0) rendered[row] = rendered[row - 1];
+        else rendered[row] = render_simple_text(ui->os_window->fonts_data, text);
+        memcpy(previous_text, text, sizeof(text));
+        if (rendered[row].canvas) text_width = MAX(text_width, rendered[row].width);
+    }
+    const size_t padding = ui->cell_width / 2, row_height = ui->cell_height, canvas_size = (text_width + 2 * padding) * row_height * num_rows;
+    if (text_width && (overlay.canvas = calloc(canvas_size + num_rows, 1))) {
+        overlay.width = text_width + 2 * padding;
+        overlay.row_has_time = overlay.canvas + canvas_size;
+        for (unsigned row = 0; row < num_rows; row++) {
+            const StringCanvas *source = rendered + row;
+            if (!source->canvas) continue;
+            overlay.row_has_time[row] = 1;
+            uint8_t *dest = overlay.canvas + overlay.width * row_height * row + overlay.width - padding - source->width;
+            for (size_t y = 0; y < MIN(row_height, source->height); y++) memcpy(dest + y * overlay.width, source->canvas + y * source->width, source->width);
+        }
+    }
+    for (unsigned row = 0; row < num_rows; row++)
+        if (rendered[row].canvas && (!row || rendered[row].canvas != rendered[row - 1].canvas)) free(rendered[row].canvas);
+    free(rendered);
+#undef overlay
+}
+
+static bool
+line_timestamps_changed(const UIRenderData *ui, unsigned num_rows) {
+#define overlay ui->screen->line_timestamps_overlay
+    if (overlay.num_rows != num_rows || overlay.cell_width != ui->cell_width || overlay.cell_height != ui->cell_height) return true;
+    if (!overlay.stale) return false;
+    if (!overlay.row_times || !overlay.format || strcmp(overlay.format, line_timestamp_format()) != 0) return true;
+    for (unsigned row = 0; row < num_rows; row++)
+        if (overlay.row_times[row] != screen_line_time_for_render_row(ui->screen, row)) return true;
+    overlay.stale = false;
+    return false;
+#undef overlay
+}
+
+static void
+draw_line_timestamps(const UIRenderData *ui) {
+    Screen *screen = ui->screen;
+    if (!ui->window || !has_line_timestamps(screen)) return;
+#define overlay screen->line_timestamps_overlay
+    const unsigned num_rows = render_lines_for_screen(screen);
+    if (line_timestamps_changed(ui, num_rows)) render_line_timestamps(ui, num_rows);
+    if (!overlay.canvas) return;
+    int32_t right = (int32_t)(ui->screen_left + ui->screen_width);
+    if (screen_has_scrollbar(screen, true)) {
+        const int32_t window_right_edge = right + (int32_t)ui->window->render_data.geometry.spaces.right;
+        const int32_t scrollbar_space = (int32_t)((2 * OPT(scrollbar_gap) + MAX(OPT(scrollbar_width), OPT(scrollbar_hover_width))) * ui->cell_width);
+        right = MIN(right, window_right_edge - scrollbar_space);
+    }
+    const int32_t left = right - (int32_t)overlay.width;
+    if (left < (int32_t)ui->screen_left) return;
+    int32_t top = (int32_t)ui->screen_top;
+    if (pixel_scroll_enabled(screen)) top += (int32_t)rendered_pixel_scroll_offset_y(screen) - (int32_t)ui->cell_height;
+    color_type fg, bg;
+    bar_colors(ui, &fg, &bg);
+    bind_program(GRAPHICS_ALPHA_MASK_PROGRAM);
+    ImageRenderData *image = load_alpha_mask_texture(overlay.width, (size_t)num_rows * ui->cell_height, overlay.canvas);
+    color_vec3(program_param(GRAPHICS_ALPHA_MASK_PROGRAM, "amask_fg"), fg);
+    color_vec4_premult(program_param(GRAPHICS_ALPHA_MASK_PROGRAM, "amask_bg_premult"), bg, 1.f);
+    enable_scissor((Viewport){.left = ui->screen_left, .top = ui->screen_top, .width = ui->screen_width, .height = ui->screen_height});
+    for (unsigned start = 0, end; start < num_rows; start = end) {
+        end = start + 1;
+        if (!overlay.row_has_time[start]) continue;
+        while (end < num_rows && overlay.row_has_time[end]) end++;
+        gpu_data_for_image(image, -1, -1, 1, 1);
+        image->src_rect.top = (float)start / (float)num_rows;
+        image->src_rect.bottom = (float)end / (float)num_rows;
+        save_viewport(left, top + (int32_t)(start * ui->cell_height), (uint32_t)overlay.width, (end - start) * ui->cell_height);
+        draw_graphics(GRAPHICS_ALPHA_MASK_PROGRAM, image, 0, 1, 1.f);
+        restore_viewport();
+    }
+    disable_scissor();
+#undef overlay
+}
+
 // Helper function to extract and apply opacity to color components
 static void
 set_color_uniform_with_opacity(color_type color, float opacity) {
@@ -2206,7 +2331,7 @@ draw_window_logo(const UIRenderData *ui) {
 bool
 screen_needs_rendering_in_layers(OSWindow *os_window, Window *w, Screen *screen) {
     const bool has_ui = w && ((screen->start_visual_bell_at | screen->start_drag_overlay_at) || has_scrollbar(w, screen) || has_progress_bar(screen) ||
-                              has_hyperlink_target(os_window, w, screen) || has_window_number(w, screen) || w->window_logo.id);
+                              has_hyperlink_target(os_window, w, screen) || has_window_number(w, screen) || has_line_timestamps(screen) || w->window_logo.id);
     GraphicsManager *grman = screen->paused_rendering.expires_at && screen->paused_rendering.grman ? screen->paused_rendering.grman : screen->grman;
     return has_ui || grman_has_images(grman);
 }
@@ -2536,6 +2661,7 @@ draw_cells_with_layers(const UIRenderData *ui, ssize_t vao_idx) {
 
     if (ui->grd.num_of_positive_refs > 0) draw_image_layer(ui, vao_idx, ui->grd.num_of_below_refs + ui->grd.num_of_negative_refs, ui->grd.num_of_positive_refs);
 
+    draw_line_timestamps(ui);
     draw_visual_bell(ui);
     draw_drag_preview_overlay(ui);
     draw_progress_bar(ui);
