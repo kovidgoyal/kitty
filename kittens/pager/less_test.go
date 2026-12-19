@@ -456,6 +456,21 @@ func TestQuitIfOneScreen(t *testing.T) {
 }
 
 func TestDumpOnExit(t *testing.T) {
+	dump := func(a *app, full bool) string {
+		t.Helper()
+		var b strings.Builder
+		if err := a.dump(full, &b); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	lines := func(from, limit int) string {
+		var b strings.Builder
+		for i := from; i < limit; i++ {
+			fmt.Fprintf(&b, "line %d\n", i)
+		}
+		return b.String()
+	}
 	a := numbered_app(t, 100, 20, 3)
 	press(t, a, "5", "j", "/")
 	if err := a.on_text("line 6", false, false); err != nil {
@@ -467,13 +482,55 @@ func TestDumpOnExit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, err := a.view.RenderText()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// the rows shown, without the highlights of the search
-	if diff := cmp.Diff([]string{"line 6", "line 7", "line 8"}, rows); diff != "" {
+	// the lines from the start to the last one shown, without the highlights of the search
+	if diff := cmp.Diff(lines(0, 9), dump(a, false)); diff != "" {
 		t.Fatal(diff)
+	}
+	if diff := cmp.Diff(lines(0, 100), dump(a, true)); diff != "" {
+		t.Fatal(diff)
+	}
+	// the whole of a wrapped line only partly shown, a newline added at the
+	// end, and the formatting turned off after it
+	a = selection_app(t, "a\n\x1b[31m"+strings.Repeat("x", 50)+"\nb\nc", 10, 3)
+	if diff := cmp.Diff("a\n\x1b[31m"+strings.Repeat("x", 50)+"\n\x1b[m\x1b]8;;\x1b\\", dump(a, false)); diff != "" {
+		t.Fatal(diff)
+	}
+	a = selection_app(t, "a\nb", 10, 3)
+	if diff := cmp.Diff("a\nb\n", dump(a, false)); diff != "" {
+		t.Fatal(diff)
+	}
+	if diff := cmp.Diff("", dump(selection_app(t, "", 10, 3), false)); diff != "" {
+		t.Fatal(diff)
+	}
+}
+
+func TestWriteLinesTo(t *testing.T) {
+	// a newline in an escape code does not end a line, and checkpoints are
+	// close together, so that lines are found both at and after them
+	data := "one\n\x1b]2;a\nb\x1b\\two\nthree\n" + strings.Repeat("abc\n", 20) + "end"
+	s := &Source{checkpoint_interval: 8, checkpoint_lines: 2, terminal_images: true}
+	s.reset()
+	for i := 0; i < len(data); i += 5 {
+		s.Feed([]byte(data[i:min(i+5, len(data))]))
+	}
+	starts := []int{0, 4}
+	for i := 4; i < len(data); i++ {
+		if data[i] == '\n' && !strings.HasPrefix(data[i+1:], "b\x1b") {
+			starts = append(starts, i+1)
+		}
+	}
+	for line := range len(starts) + 2 {
+		var b strings.Builder
+		if _, err := s.WriteLinesTo(&b, line); err != nil {
+			t.Fatal(err)
+		}
+		expected := data
+		if line < len(starts) {
+			expected = data[:starts[line]]
+		}
+		if b.String() != expected {
+			t.Fatalf("line %d: %q != %q", line, b.String(), expected)
+		}
 	}
 }
 

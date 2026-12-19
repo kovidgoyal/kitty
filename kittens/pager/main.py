@@ -679,9 +679,15 @@ shown.
 
 
 --dump-on-exit -X
-type=bool-set
-Write the rows shown to the terminal on quitting, so that they stay on it
-after the pager is gone, as with :code:`less -X`.
+default=none
+choices=none,full,to-current
+What to write to the terminal on quitting, so that it stays on it after the
+pager is gone. With :code:`full`, all of the text, as much of it as was read,
+for instance, for help text, with :code:`to-current`, the text from its start
+to the end of the last line shown, as with :code:`less -X`, that is, the lines
+that were paged through, for the output of :program:`git`, for instance. The
+text is written as it is, with its lines wrapped by the terminal, and with the
+filter applied, if any.
 
 
 --chop-long-lines -S

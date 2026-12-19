@@ -3,9 +3,10 @@
 package pager
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
-	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/config"
@@ -193,26 +194,40 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	if e := app.input_error.Load(); e != nil {
 		return 1, *e
 	}
-	if opts.DumpOnExit {
-		rows, err := app.view.RenderText()
-		if err == nil {
-			err = write_rows(rows)
-		}
-		if err != nil {
+	if opts.DumpOnExit != "none" {
+		if err = app.dump(opts.DumpOnExit == "full", os.Stdout); err != nil {
 			return 1, err
 		}
 	}
 	return
 }
 
-// Write the rows to STDOUT, one below the other
-func write_rows(rows []string) error {
-	var b strings.Builder
-	for _, row := range rows {
-		b.WriteString(row)
-		b.WriteString("\n")
+// Write the text of the document shown to w on quitting, as it is, so that
+// the terminal wraps its lines, all of it if full is set, else from its start
+// to the end of the last line shown, see --dump-on-exit
+func (self *app) dump(full bool, w io.Writer) error {
+	var b bytes.Buffer
+	if full {
+		if _, err := self.src.WriteTo(&b); err != nil {
+			return err
+		}
+	} else {
+		lines, err := self.view.LinesToEndOfShown()
+		if err != nil {
+			return err
+		}
+		if _, err = self.src.WriteLinesTo(&b, lines); err != nil {
+			return err
+		}
 	}
-	_, err := os.Stdout.WriteString(b.String())
+	if b.Len() > 0 && !bytes.HasSuffix(b.Bytes(), []byte{'\n'}) {
+		b.WriteByte('\n')
+	}
+	if bytes.IndexByte(b.Bytes(), 0x1b) > -1 {
+		// formatting or a hyperlink left on would apply to what comes after
+		b.WriteString("\x1b[m\x1b]8;;\x1b\\")
+	}
+	_, err := w.Write(b.Bytes())
 	return err
 }
 

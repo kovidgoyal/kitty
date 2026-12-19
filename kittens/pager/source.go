@@ -525,11 +525,64 @@ func (self *Source) DataAt(generation uint64, offset int64, limit int) []byte {
 func (self *Source) WriteTo(w io.Writer) (n int64, err error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	return self.write_to(w, self.size)
+}
+
+// Write the data up to the end, an offset, to w
+func (self *Source) write_to(w io.Writer, end int64) (n int64, err error) {
 	for _, c := range self.chunks {
-		m, err := w.Write(c)
+		if n >= end {
+			break
+		}
+		m, err := w.Write(c[:min(int64(len(c)), end-n)])
 		if n += int64(m); err != nil {
 			return n, err
 		}
 	}
 	return n, nil
+}
+
+// Write the data of the lines before the line, counting from 0, to w, all of
+// it if it has fewer lines
+func (self *Source) WriteLinesTo(w io.Writer, line int) (n int64, err error) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return self.write_to(w, self.offset_of_line(line))
+}
+
+// The offset of the start of the line, counting from 0, the size of the data
+// if it has fewer lines. The checkpoints are at the start of lines, where the
+// parser is in ground state, so the hard line breaks after the last one
+// before the line are counted by parsing from it with a new parser.
+func (self *Source) offset_of_line(line int) int64 {
+	if line <= 0 {
+		return 0
+	}
+	idx, found := slices.BinarySearchFunc(self.checkpoints, line, func(c checkpoint, line int) int { return c.line - line })
+	if found {
+		return self.checkpoints[idx].offset
+	}
+	cp := self.checkpoints[max(0, idx-1)]
+	breaks := line - cp.line
+	p := vt.NewParser(vt.NoopHandler{})
+	for offset := cp.offset; offset < self.size; {
+		c := self.chunks[offset/chunk_size]
+		data := c[offset%chunk_size:]
+		idx := bytes.IndexByte(data, '\n')
+		if idx < 0 {
+			p.Parse(data)
+			offset += int64(len(data))
+			continue
+		}
+		p.Parse(data[:idx])
+		is_break := is_hard_line_break(p)
+		p.Parse(data[idx : idx+1])
+		offset += int64(idx + 1)
+		if is_break {
+			if breaks--; breaks == 0 {
+				return offset
+			}
+		}
+	}
+	return self.size
 }

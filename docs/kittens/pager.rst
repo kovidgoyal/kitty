@@ -169,12 +169,12 @@ It has the functionality of :program:`less` that kitty needs, with options of
 its own, which are not those of :program:`less`, though some have the same
 letters. :option:`-F <kitty +kitten pager --quit-if-one-screen>` writes text
 that fits in the window to the terminal as it is, rather than showing it,
-:option:`-X <kitty +kitten pager --dump-on-exit>` leaves the text shown on the
-terminal after quitting, and :option:`-S <kitty +kitten pager
+:option:`--dump-on-exit=to-current <kitty +kitten pager --dump-on-exit>`
+leaves the text paged through on the terminal after quitting, and :option:`-S <kitty +kitten pager
 --chop-long-lines>` cuts long lines. So, for the output of git, for instance,
 which is often short, use::
 
-    git config --global core.pager 'kitten pager -FX'
+    git config --global core.pager 'kitten pager -F --dump-on-exit=to-current'
 
 The major differences from :program:`less`:
 
@@ -189,8 +189,8 @@ The major differences from :program:`less`:
   expression, the other way round from :program:`less`
 * A number typed before :kbd:`d`, :kbd:`u`, :kbd:`z` or :kbd:`w` is used
   once, it is not remembered
-* The options are its own, :code:`LESS` in the environment is not read, and :option:`-X <kitty
-  +kitten pager --dump-on-exit>` writes the rows shown to the terminal after
+* The options are its own, :code:`LESS` in the environment is not read, and :option:`--dump-on-exit
+  <kitty +kitten pager --dump-on-exit>` writes the text to the terminal after
   quitting, rather than not using the alternate screen
 
 

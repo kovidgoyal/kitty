@@ -17,7 +17,7 @@ func TestHelpPagerCmd(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := help_pager_cmd()
-	if expected := []string{exe, "pager", "--quit-if-one-screen", "--dump-on-exit"}; !slices.Equal(cmd, expected) {
+	if expected := []string{exe, "pager", "--quit-if-one-screen", "--dump-on-exit=full"}; !slices.Equal(cmd, expected) {
 		t.Fatalf("the help pager is %#v not %#v", cmd, expected)
 	}
 }

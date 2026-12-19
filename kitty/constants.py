@@ -31,7 +31,7 @@ is_running_from_develop: bool = False
 RC_ENCRYPTION_PROTOCOL_VERSION = '1'
 website_base_url = 'https://sw.kovidgoyal.net/kitty/'
 # kitten is the kitten executable of this kitty, see kitten_exe(), as in Go
-default_pager_for_help = ('kitten', 'pager', '--quit-if-one-screen', '--dump-on-exit')
+default_pager_for_help = ('kitten', 'pager', '--quit-if-one-screen', '--dump-on-exit=full')
 kitty_run_data: dict[str, Any] = getattr(sys, 'kitty_run_data', {})
 launched_by_launch_services = kitty_run_data.get('launched_by_launch_services', False)
 is_quick_access_terminal_app = kitty_run_data.get('is_quick_access_terminal_app', False)
