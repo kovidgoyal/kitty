@@ -311,6 +311,9 @@ Detailed list of changes
 - Fix hyperlinks being applied to the wrong text when viewing the scrollback
   in a pager or exporting it as ANSI text
 
+- icat kitten: Fix hanging forever when downloading an image from a server
+  that stops sending data
+
 - Clipboard: Fix writes being lost when permission is granted before all the
   data has been received, and prevent programs from spoofing the program name
   shown in the OSC 5522 permission dialog

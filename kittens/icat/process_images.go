@@ -4,6 +4,7 @@ package icat
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kovidgoyal/imaging"
 	"github.com/kovidgoyal/kitty/tools/tty"
@@ -233,27 +235,64 @@ func add_frame(imgd *image_data, img image.Image, left, top int) *image_frame {
 	return &f
 }
 
+// How long a download can go without receiving any data before it is aborted.
+// Slow downloads are fine as long as they keep making progress.
+const http_stall_timeout = 30 * time.Second
+
+// download_url fetches url, aborting if the server stops sending data for
+// longer than stall_timeout. On failure, it returns a description of the
+// action that failed along with the error.
+func download_url(url string, stall_timeout time.Duration) (data []byte, failed_action string, err error) {
+	stalled := fmt.Errorf("no data received for %v", stall_timeout)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	timer := time.AfterFunc(stall_timeout, func() { cancel(stalled) })
+	defer timer.Stop()
+	with_cause := func(err error) error {
+		if context.Cause(ctx) == stalled {
+			return stalled
+		}
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, "Could not get", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, "Could not get", with_cause(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "Could not get", fmt.Errorf("bad status: %v", resp.Status)
+	}
+	dest := bytes.Buffer{}
+	dest.Grow(64 * 1024)
+	buf := make([]byte, 64*1024)
+	for {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			timer.Reset(stall_timeout)
+			dest.Write(buf[:n])
+		}
+		if err == io.EOF {
+			return dest.Bytes(), "", nil
+		}
+		if err != nil {
+			return nil, "Could not download", with_cause(err)
+		}
+	}
+}
+
 func process_arg(arg input_arg) {
 	var f opened_input
 	if arg.is_http_url {
-		resp, err := http.Get(arg.value)
+		data, failed_action, err := download_url(arg.value, http_stall_timeout)
 		if err != nil {
-			report_error(arg, arg.value, "Could not get", err)
+			report_error(arg, arg.value, failed_action, err)
 			return
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			report_error(arg, arg.value, "Could not get", fmt.Errorf("bad status: %v", resp.Status))
-			return
-		}
-		dest := bytes.Buffer{}
-		dest.Grow(64 * 1024)
-		_, err = io.Copy(&dest, resp.Body)
-		if err != nil {
-			report_error(arg, arg.value, "Could not download", err)
-			return
-		}
-		f.bytes = dest.Bytes()
+		f.bytes = data
 		f.file = bytes.NewReader(f.bytes)
 	} else if arg.value == "" {
 		stdin, err := io.ReadAll(os.Stdin)
