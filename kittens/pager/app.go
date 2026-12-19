@@ -102,6 +102,9 @@ type app struct {
 	jump *pending_jump
 	// The last frame drawn
 	frame Frame
+	// The rows of the last frame, kept on the screen while the search, or
+	// the filter, of the text typed has nothing to show yet, see incremental.go
+	held *held_rows
 	// The scrollbar, see scrollbar.go
 	scrollbar scrollbar_state
 	// Read the options of kitty.conf for the scrollbar and hyperlinks, nil
@@ -398,6 +401,8 @@ func (self *app) resize(sz loop.ScreenSize) error {
 		self.rows_changed_selection()
 	}
 	self.set_size(sz)
+	// the rows on the screen are not those of the new size
+	self.held = nil
 	if err := self.view.SetSize(self.text_columns(), sz.HeightCells-min(sz.HeightCells, status_rows)); err != nil {
 		return err
 	}
@@ -988,6 +993,10 @@ func (self *app) draw() (err error) {
 	}
 	if err = self.apply_start_line(); err != nil {
 		return err
+	}
+	if self.rows_held() {
+		self.draw_status_only()
+		return nil
 	}
 	var frame Frame
 	if self.start_line > -1 {

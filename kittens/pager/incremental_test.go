@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 var _ = fmt.Print
@@ -267,4 +268,63 @@ func TestIncrementalSearchFollowing(t *testing.T) {
 	if top_line(a) != 98 {
 		t.Fatalf("escape did not go back to the end: %d", top_line(a))
 	}
+}
+
+// The rows on the screen are kept while the search, or the filter, of the
+// text typed has nothing to show yet, rather than flickering back to the
+// rows before the prompt, or no rows, see held_rows
+//
+//kitty:race
+func TestIncrementalHold(t *testing.T) {
+	a := incremental_app(t)
+	// so that a search, or a filter, for text not in it is never done
+	a.input_done.Store(false)
+	term := a.term.(*sim_terminal)
+	shown := func(y int) string { return strings.TrimRight(string(term.rows[y]), " ") }
+	check := func(what, top, status string) {
+		t.Helper()
+		if shown(0) != top || shown(len(a.painted)) != status {
+			t.Fatalf("%s: the first row is %q not %q and the status line %q not %q", what, shown(0), top, shown(len(a.painted)), status)
+		}
+	}
+	expire := func() {
+		t.Helper()
+		a.held.until = time.Now()
+		if err := a.draw(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	press(t, a, "/")
+	type_text(t, a, "apple")
+	wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
+	check("apple", "apple 20", "/apple█")
+	press(t, a, "x")
+	check("no match yet", "apple 20", "/applex█")
+	// drawn once the match is found
+	a.src.Feed([]byte("applex 100\nline 101\nline 102\nline 103\nline 104\n"))
+	a.on_input_changed(a.document)
+	wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
+	check("found", "applex 100", "/applex█")
+	// and after a while, if it is not found
+	press(t, a, "y")
+	check("no match yet", "applex 100", "/applexy█")
+	expire()
+	check("not found in time", "line 0", "/applexy█")
+	press(t, a, "esc")
+	if a.held != nil {
+		t.Fatal("the rows are still held after escape")
+	}
+
+	// a filter shows no rows until it has lines for them, or after a while
+	press(t, a, "&")
+	type_text(t, a, "zzz")
+	check("filter", "line 0", "&zzz█")
+	expire()
+	if strings.Trim(shown(0), "?") != "" {
+		t.Fatalf("filter not done in time: the first row is %q", shown(0))
+	}
+	press(t, a, "esc")
+	wait_until(t, a, "the lines are shown", func() bool { return a.filter == nil })
+	check("filter escape", "line 0", shown(len(a.painted)))
 }

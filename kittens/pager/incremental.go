@@ -5,8 +5,10 @@ package pager
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/kovidgoyal/kitty/tools/tui"
+	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
@@ -53,6 +55,58 @@ type incremental_state struct {
 	visual          *visual_state
 	selection       tui.MouseSelection
 	block           *block_selection
+}
+
+// The longest time the rows shown are kept on the screen after the text
+// typed changed, while the search, or the filter, for it has nothing to show
+// yet, see held_rows
+const incremental_hold_time = 150 * time.Millisecond
+
+// The rows shown when the text typed changed, kept on the screen, with only
+// the status line drawn, until the search for the text has gone to its
+// match, or the filter with it has enough lines to fill the rows, or ended.
+// Otherwise every change to the text would first show the rows before the
+// prompt, or no rows, for a filter, until the search or the filter, which
+// run in the background, catch up, making the rows flicker as it is typed.
+// They are kept at most incremental_hold_time after the first change that
+// held them, so that a search, or a filter, that takes long is seen.
+type held_rows struct {
+	until time.Time
+	// Whether what the text typed shows is ready to be drawn
+	ready func() bool
+}
+
+// Keep the rows on the screen until ready, see held_rows. A change to the
+// text while they are kept does not keep them for longer.
+func (self *app) hold_rows(ready func() bool) error {
+	if self.held != nil {
+		self.held.ready = ready
+		return nil
+	}
+	self.held = &held_rows{until: time.Now().Add(incremental_hold_time), ready: ready}
+	// the rows are drawn then, even if nothing else happens until then
+	_, err := self.timers.AddTimer(incremental_hold_time, false, func(loop.IdType) error { return self.draw() })
+	return err
+}
+
+// Whether the rows on the screen are kept, rather than drawn again, see held_rows
+func (self *app) rows_held() bool {
+	h := self.held
+	if h == nil {
+		return false
+	}
+	if self.prompt == nil || self.prompt.incremental == nil || h.ready() || !time.Now().Before(h.until) {
+		self.held = nil
+		return false
+	}
+	return true
+}
+
+// Draw the status line, with the text typed, leaving the rows as they are
+func (self *app) draw_status_only() {
+	self.term.start_update()
+	defer self.term.end_update()
+	self.term.draw(0, len(self.painted), self.status_line(self.frame.Status))
 }
 
 // Whether the text typed in a prompt of the kind is searched for, or
@@ -150,7 +204,11 @@ func (self *app) incremental_search(p *prompt) error {
 		}
 	}
 	self.jump = &pending_jump{from: from, forward: forward, incremental: true}
-	return self.do_jump()
+	if err := self.do_jump(); err != nil {
+		return err
+	}
+	// until the search finds the match the rows before the prompt are not shown
+	return self.hold_rows(func() bool { return self.jump == nil })
 }
 
 // Filter with the text of the prompt the text shown before the prompt, or
@@ -170,6 +228,13 @@ func (self *app) incremental_filter(p *prompt) error {
 		st.active = true
 	}
 	st.applied, st.regex, st.keep, st.sensitive = pattern, self.regex, p.keep, self.case_sensitive
+	// until the filter has the lines to fill the rows, an empty document is
+	// not shown, the filter runs in the background
+	if err := self.hold_rows(func() bool {
+		return !self.streaming() || self.view.NumLines() >= int(self.view.height)
+	}); err != nil {
+		return err
+	}
 	return self.start_filter(pattern)
 }
 
@@ -181,6 +246,8 @@ func (self *app) restore_incremental(p *prompt, closed bool) error {
 	if st == nil || !st.saved {
 		return nil
 	}
+	// what was shown before the prompt is shown at once, there is nothing to wait for
+	self.held = nil
 	if st.active {
 		st.active = false
 		// as the view is changed, see apply_input_changes()
