@@ -848,6 +848,30 @@ class TestScreen(BaseTest):
         self.assertTrue(s.is_selection_dirty())
         check('updated selection above visible area')
 
+    def test_ime_input_mode(self):
+        s = self.create_screen()
+
+        def mode() -> bytes:
+            s.callbacks.wtcbuf = b''
+            parse_bytes(s, b'\x1b[?737769$p')
+            return s.callbacks.wtcbuf
+
+        enabled, disabled = b'\x1b[?737769;1$y', b'\x1b[?737769;2$y'
+        self.ae(mode(), enabled)
+        parse_bytes(s, b'\x1b[?737769l')
+        self.ae(mode(), disabled)
+        parse_bytes(s, b'\x1b[?737769h')
+        self.ae(mode(), enabled)
+        # XTSAVE and XTRESTORE
+        parse_bytes(s, b'\x1b[?737769s\x1b[?737769l')
+        self.ae(mode(), disabled)
+        parse_bytes(s, b'\x1b[?737769r')
+        self.ae(mode(), enabled)
+        # Reset enables the IME
+        parse_bytes(s, b'\x1b[?737769l')
+        s.reset()
+        self.ae(mode(), enabled)
+
     def test_large_numbers_of_combining_chars(self):
         # The rest of test_variation_selectors is in screen_tests.json
         s = self.create_screen()

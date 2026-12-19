@@ -406,6 +406,10 @@ Detailed list of changes
   sending the notification separately from the notification icon, with the new
   ``N`` key and the :option:`kitty +kitten notify --app-icon` option (:iss:`11132`)
 
+- Linux: Allow programs running in the terminal to disable the input method
+  (IME) with the private mode ``737769`` from the foot terminal, for example,
+  to disable the IME in the normal mode of vim (:iss:`10142`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
