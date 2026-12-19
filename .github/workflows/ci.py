@@ -323,6 +323,7 @@ IGNORED_DEPENDENCY_CVES = [
     'CVE-2026-115791',  # fixed only in unreleased python
     'CVE-2026-19552',  # fixed only in unreleased python
     'CVE-2026-107784',  # fixed only in unreleased python
+    'CVE-2026-147483',  # http.client response splitting fixed only in unreleased python and unused by us anyway
     # github.com/nwaples/rardecode/v2
     'CVE-2025-11579',  # rardecode is version 2.2.1, not vulnerable
 ]
