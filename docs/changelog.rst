@@ -406,6 +406,10 @@ Detailed list of changes
   sending the notification separately from the notification icon, with the new
   ``N`` key and the :option:`kitty +kitten notify --app-icon` option (:iss:`11132`)
 
+- Line editing in kittens: Fix command history from other running instances,
+  such as other :code:`kitten @` shells, being lost when saving history
+  (:pull:`11142`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -4,14 +4,18 @@ package readline
 
 import (
 	"container/list"
+	"encoding/json"
 	"fmt"
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -571,6 +575,67 @@ func TestHistoryWriteMergesWithFile(t *testing.T) {
 			t.Fatalf("History item %#v written by another instance was lost, have: %#v", cmd, c.cmd_map)
 		}
 	}
+}
+
+func TestHistoryWriteTrimsAndDedupes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	base := time.Now()
+	items := []HistoryItem{}
+	for i := range 10 {
+		items = append(items, HistoryItem{Cmd: strconv.Itoa(i % 5), Timestamp: base.Add(time.Duration(i) * time.Second)})
+	}
+	data, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an instance with no history of its own writing to the file
+	h := &History{items: []HistoryItem{}, cmd_map: map[string]int{}, max_items: 3}
+	if h.file, err = os.OpenFile(path, os.O_RDWR, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.Write(); err != nil {
+		t.Fatal(err)
+	}
+	h.Shutdown()
+	if data, err = os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	items = nil
+	if err = json.Unmarshal(data, &items); err != nil {
+		t.Fatal(err)
+	}
+	actual := utils.Map(func(x HistoryItem) string { return x.Cmd }, items)
+	if diff := cmp.Diff([]string{"2", "3", "4"}, actual); diff != "" {
+		t.Fatalf("History not trimmed and deduplicated:\n%s", diff)
+	}
+}
+
+func TestHistoryWriteBacksUpCorruptFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	corrupt := []byte("[{\"cmd\": \"trunc")
+	if err := os.WriteFile(path, corrupt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := NewHistory(path, 100)
+	h.AddItem("new", 0)
+	if err := h.Write(); err != nil {
+		t.Fatal(err)
+	}
+	h.Shutdown()
+	backup, err := os.ReadFile(path + ".corrupt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(corrupt, backup); diff != "" {
+		t.Fatalf("Corrupt history file not backed up:\n%s", diff)
+	}
+	if h = NewHistory(path, 100); len(h.items) != 1 || h.items[0].Cmd != "new" {
+		t.Fatalf("History not written after backing up corrupt file: %#v", h.items)
+	}
+	h.Shutdown()
 }
 
 func TestReadlineCompletion(t *testing.T) {

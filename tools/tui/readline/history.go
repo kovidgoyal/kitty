@@ -3,6 +3,7 @@
 package readline
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -73,11 +74,6 @@ func (self *History) add_item(x HistoryItem) bool {
 }
 
 func (self *History) merge_items(items ...HistoryItem) {
-	if len(self.items) == 0 {
-		self.items = items
-		self.cmd_map = map_from_items(self.items)
-		return
-	}
 	if len(items) == 0 {
 		return
 	}
@@ -99,29 +95,53 @@ func (self *History) merge_items(items ...HistoryItem) {
 	self.cmd_map = map_from_items(self.items)
 }
 
-func (self *History) Write() {
+// Write merges the history items in the file with the in-memory items and
+// writes the result back to the file. If the file contains data that cannot
+// be parsed, it is first backed up to a file with a .corrupt suffix.
+func (self *History) Write() (err error) {
 	if self.file == nil {
-		return
+		return nil
 	}
-	self.file.Seek(0, 0)
-	utils.LockFileExclusive(self.file)
-	defer utils.UnlockFile(self.file)
+	if err = utils.LockFileExclusive(self.file); err != nil {
+		return fmt.Errorf("failed to lock history file, not saving history: %w", err)
+	}
+	defer func() {
+		if uerr := utils.UnlockFile(self.file); uerr != nil && err == nil {
+			err = uerr
+		}
+	}()
+	if _, err = self.file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
 	data, err := io.ReadAll(self.file)
 	if err != nil {
-		return
+		return fmt.Errorf("failed to read history file: %w", err)
 	}
-	var items []HistoryItem
-	err = json.Unmarshal(data, &items)
-	if err == nil {
-		self.merge_items(items...)
+	if len(bytes.TrimSpace(data)) > 0 {
+		var items []HistoryItem
+		if perr := json.Unmarshal(data, &items); perr == nil {
+			self.merge_items(items...)
+		} else {
+			backup := self.file.Name() + ".corrupt"
+			if werr := os.WriteFile(backup, data, 0o600); werr != nil {
+				return fmt.Errorf("history file is corrupted (%w) and backing it up to %s failed, not overwriting it: %w", perr, backup, werr)
+			}
+			fmt.Fprintln(os.Stderr, "History file", self.file.Name(), "is corrupted, backed it up to:", backup, "error:", perr)
+		}
 	}
 	ndata, err := json.MarshalIndent(self.items, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
-	self.file.Truncate(int64(len(ndata)))
-	self.file.Seek(0, 0)
-	self.file.Write(ndata)
+	// Write before truncating so that a failed write is less likely to leave
+	// behind an empty file.
+	if _, err = self.file.WriteAt(ndata, 0); err != nil {
+		return fmt.Errorf("failed to write history file: %w", err)
+	}
+	if err = self.file.Truncate(int64(len(ndata))); err != nil {
+		return fmt.Errorf("failed to truncate history file: %w", err)
+	}
+	return nil
 }
 
 func (self *History) Read() {
@@ -148,7 +168,9 @@ func (self *History) AddItem(cmd string, duration time.Duration) {
 
 func (self *History) Shutdown() {
 	if self.file != nil {
-		self.Write()
+		if err := self.Write(); err != nil {
+			fmt.Fprintln(os.Stderr, "Failed to save history to:", self.file_path, "with error:", err)
+		}
 		self.file.Close()
 		self.file = nil
 	}
