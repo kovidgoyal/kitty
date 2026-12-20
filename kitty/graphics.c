@@ -393,12 +393,6 @@ pager_client_id(const Image *img) {
     return img->client_id ? img->client_id : img->pager_id;
 }
 
-static int
-cmp_uintptr(const void *a, const void *b) {
-    const uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
-    return x < y ? -1 : (x > y ? 1 : 0);
-}
-
 // Copies the images of self to dest, for the scrollback pager. With
 // only_placed, the images of a window that are placed, which are copied to a
 // graphics manager of their own when the text of the scrollback is written,
@@ -415,28 +409,22 @@ cmp_uintptr(const void *a, const void *b) {
 // upload_to_gpu(). With only_new, the images that dest has copies of
 // already are not copied again, as the text of a live pager places more
 // images, an image that replaced one with the same client id replaces its
-// copy. A copy shares the texture, which an image transmitted again gets a
-// new one of, so the texture tells which data it is a copy of.
+// copy. A copy keeps the data_id of the image, which an image transmitted
+// again gets a new one of, so it tells which data it is a copy of. The
+// texture does not, as an animated image gets a new one when its frame
+// changes while it is shared with a copy, see upload_to_gpu().
 void
 grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool only_placed, bool only_new) {
     assign_pager_ids(self);
-    // the textures of the images that dest has copies of
-    size_t num_copied = 0;
-    RAII_ALLOC(uintptr_t, copied, NULL);
-    if (only_new && vt_size(&dest->images_by_internal_id)) {
-        if (!(copied = malloc(vt_size(&dest->images_by_internal_id) * sizeof(uintptr_t)))) fatal("Out of memory");
-        iter_images(dest) copied[num_copied++] = (uintptr_t)i.data->val->texture;
-        if (num_copied > 1) qsort(copied, num_copied, sizeof(copied[0]), cmp_uintptr);
-    }
     iter_images(self) {
         Image *img = i.data->val;
         const uint32_t client_id = pager_client_id(img);
         if (!img->root_frame_data_loaded || (only_placed && !vt_size(&img->refs_by_internal_id)) || !client_id) continue;
         if (only_new) {
-            const uintptr_t texture = (uintptr_t)img->texture;
-            if (num_copied && bsearch(&texture, copied, num_copied, sizeof(copied[0]), cmp_uintptr)) continue;
-            Image *replaced = img_by_client_id(dest, client_id);
-            if (replaced) remove_image(dest, replaced);
+            // dest has a copy of it with the id the text refers to it with
+            Image *existing = img_by_client_id(dest, client_id);
+            if (existing && existing->data_id == img->data_id) continue;
+            if (existing) remove_image(dest, existing);
         }
         Image *clone = calloc(1, sizeof(Image));
         if (!clone) fatal("Out of memory");
@@ -1208,6 +1196,9 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
             ABRT("EINVAL", "Image too large, width or height greater than %u", MAX_IMAGE_DIMENSION);
         remove_images(self, add_trim_predicate, 0);
         img = find_or_create_image(self, iid, &existing);
+        // the data transmitted now, which replaces that of an existing image, see grman_copy_images_for_pager()
+        static uint64_t data_id_counter = 0;
+        img->data_id = ++data_id_counter;
         if (existing) {
             free_image_resources(self, img);
             img->texture = new_texture_ref();

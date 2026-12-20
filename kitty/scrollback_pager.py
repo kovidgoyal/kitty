@@ -166,6 +166,7 @@ class StdinStream:
     def __init__(self, data: bytes, max_pending: int = 64 * 1024 * 1024):
         self.data: bytes | None = data
         self.max_pending = max_pending
+        self.initial_size = len(data)
         self.handle: 'StdinStreamHandle | None' = None
         self.closed = False
 
@@ -174,7 +175,11 @@ class StdinStream:
         # is closed when writing stops
         data, self.data = self.data or b'', None
         if self.closed:
-            os.close(fd)
+            if data:
+                # the data given before it was closed is still written
+                stdin_stream_close(stdin_stream_start(fd, data, len(data)))
+            else:
+                os.close(fd)
             return
         self.handle = stdin_stream_start(fd, data, self.max_pending)
 
@@ -183,7 +188,14 @@ class StdinStream:
         if self.closed:
             return False
         if self.handle is None:
-            self.data = (self.data or b'') + data
+            # the child is not started yet, the data waits for it, as much as once it is started
+            pending = (self.data or b'') + data
+            # the data it was created with can be more, as when it is started, see stdin_stream_start()
+            if len(pending) > max(self.max_pending, self.initial_size):
+                log_error('No longer writing to the STDIN of the child, as there is too much pending')
+                self.close()
+                return False
+            self.data = pending
             return True
         if failure := stdin_stream_write(self.handle, data):
             if failure != 'closed':

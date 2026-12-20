@@ -150,8 +150,34 @@ func (self *Screen) CmdOutput(which int, as_ansi, with_placements bool) (text st
 	if !self.IsMainLineBuf() {
 		return "", false, false
 	}
-	var oo output_offset
-	found := false
+	oo, found := self.find_output_of_type(which)
+	// The caller then puts the scrollback pager history before the output
+	after_pagerhist := oo.reached_upper_limit && self.historybuf.pagerhist != nil
+	if !found {
+		if !after_pagerhist {
+			return "", oo.reached_upper_limit, false
+		}
+		// With no output found below the pager history, no line is written, only the close of the hyperlink left
+		// open at its end, as the output is then all in the pager history
+		oo.num_lines = 0
+	}
+	var sb strings.Builder
+	tl := text_lines{first: oo.start, count: int(oo.num_lines), row_cells: self.range_row_cells, continues_previous: after_pagerhist}
+	if as_ansi {
+		tl.bidi_above = self.bidi_record_above(oo.start)
+		if after_pagerhist {
+			tl.hyperlink_above = self.historybuf.pager_history_hyperlink_open(true)
+		}
+	}
+	if as_ansi && with_placements {
+		tl = self.with_placements(tl)
+	}
+	self.write_lines_as_text(&sb, &tl, as_ansi, false)
+	return sb.String(), oo.reached_upper_limit, found
+}
+
+// The output of the command of the type, see CmdOutput(), found is false if there is none
+func (self *Screen) find_output_of_type(which int) (oo output_offset, found bool) {
 	switch which {
 	case CMD_OUTPUT_LAST_RUN:
 		// When scrolled, the starting point of the search for the last command output
@@ -196,29 +222,22 @@ func (self *Screen) CmdOutput(which int, as_ansi, with_placements bool) (text st
 			y--
 		}
 	}
-	// The caller then puts the scrollback pager history before the output
-	after_pagerhist := oo.reached_upper_limit && self.historybuf.pagerhist != nil
+	return
+}
+
+// The rows of the output of the command of the type, the first, relative to
+// the top of the screen, negative in the history, and their number, ok is
+// false if there is no such output or the alternate screen is in use.
+// Matches cmd_output_range() in kitty/screen.c
+func (self *Screen) CmdOutputRange(which int) (start int, num_lines uint, ok bool) {
+	if !self.IsMainLineBuf() {
+		return 0, 0, false
+	}
+	oo, found := self.find_output_of_type(which)
 	if !found {
-		if !after_pagerhist {
-			return "", oo.reached_upper_limit, false
-		}
-		// With no output found below the pager history, no line is written, only the close of the hyperlink left
-		// open at its end, as the output is then all in the pager history
-		oo.num_lines = 0
+		return 0, 0, false
 	}
-	var sb strings.Builder
-	tl := text_lines{first: oo.start, count: int(oo.num_lines), row_cells: self.range_row_cells, continues_previous: after_pagerhist}
-	if as_ansi {
-		tl.bidi_above = self.bidi_record_above(oo.start)
-		if after_pagerhist {
-			tl.hyperlink_above = self.historybuf.pager_history_hyperlink_open(true)
-		}
-	}
-	if as_ansi && with_placements {
-		tl = self.with_placements(tl)
-	}
-	self.write_lines_as_text(&sb, &tl, as_ansi, false)
-	return sb.String(), oo.reached_upper_limit, found
+	return oo.start, oo.num_lines, true
 }
 
 func (self *Screen) delete_lines_impl(start, count, top, bottom uint) {

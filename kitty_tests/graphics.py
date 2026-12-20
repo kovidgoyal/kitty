@@ -1338,6 +1338,17 @@ class TestGraphics(BaseTest):
         self.assertTrue(d.receive_images_for_pager())
         self.ae(d.grman.image_count, 5)
         self.ae(d.grman.image_for_client_id(9)['width'], 110)
+        # an image given the id of the copy of an image without an id replaces
+        # that copy, the image without an id is copied with the id it then has
+        put_image(s, 130, 140, no_id=True)
+        d.copy_images_for_pager(s, True)
+        self.ae(d.grman.image_for_client_id(10)['width'], 130)
+        put_image(s, 150, 160, id=10)
+        d.copy_images_for_pager(s, True)
+        self.ae({i: d.grman.image_for_client_id(i)['width'] for i in (10, 11)}, {10: 150, 11: 130})
+        before = d.grman.image_count
+        d.copy_images_for_pager(s, True)
+        self.ae(d.grman.image_count, before)
 
     def test_images_for_scrollback_pager_in_tabs(self):
         # An image that starts in the cells a tab moves the cursor over is

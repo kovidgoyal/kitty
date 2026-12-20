@@ -2957,10 +2957,16 @@ class Boss:
             # The pager kitten sets the title of its window, to that of the
             # file it shows, so the title is not an override for it
             override_title = None if pager.kitten_args_at else title
-            w = tab.new_special_window(
-                SpecialWindow(cmd, stdin, override_title, overlay_for=window.id, cwd=window.cwd_of_child, env=env_for_pager(provided)),
-                copy_colors_from=self.active_window,
-            )
+            try:
+                w = tab.new_special_window(
+                    SpecialWindow(cmd, stdin, override_title, overlay_for=window.id, cwd=window.cwd_of_child, env=env_for_pager(provided)),
+                    copy_colors_from=self.active_window,
+                )
+            except BaseException:
+                # the reader of the history is not left reading, with no pager to read its lines
+                if feed is not None:
+                    feed.close()
+                raise
             if feed is not None:
                 if w is None:
                     feed.close()

@@ -162,6 +162,9 @@ typedef struct {
     // The id with which the scrollback pager refers to an image the client
     // gave no id, see assign_pager_ids(), zero until it is given one
     uint32_t pager_id;
+    // Identifies the data the image was last transmitted with, unique among
+    // all graphics managers, which its copies keep, see grman_copy_images_for_pager()
+    uint64_t data_id;
 } Image;
 
 typedef struct {

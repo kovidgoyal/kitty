@@ -14,6 +14,10 @@ typedef struct TrackCursor {
     index_type dest_x, dest_y;
     // dest_x, dest_y have been set by the rewrap, so dest_y moves with the rows above it
     bool placed;
+    // The number of times the row of dest_y, placed at the top of the screen,
+    // moved up again, into the history, and those above it then, so that
+    // dest num_pushed + dest_y - scrolled_off is its absolute line number
+    index_type scrolled_off;
     // the cursor was one cell past the end of the content of its row and is
     // still there in dest, that is, it is waiting to wrap
     bool pending_wrap;

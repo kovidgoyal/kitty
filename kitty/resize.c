@@ -137,7 +137,9 @@ static void
 move_placed_cursors_up(Rewrap *r) {
     // the rows written so far moved up by one, the cursors placed on them must follow
     for (TrackCursor *t = r->cursors; !t->is_sentinel; t++) {
-        if (t->placed && t->dest_y) t->dest_y--;
+        if (!t->placed) continue;
+        if (t->dest_y) t->dest_y--;
+        else t->scrolled_off++;
     }
 }
 
@@ -492,6 +494,7 @@ resize_screen_buffers(
         t->dest_x = t->x;
         t->dest_y = t->y;
         t->placed = false;
+        t->scrolled_off = 0;
         t->pending_wrap = t->x >= lb->xnum;
     }
     rewrap(&r);

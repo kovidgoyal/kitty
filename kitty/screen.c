@@ -447,13 +447,33 @@ rewrap(
         cursor->pending_wrap = cursors[1].pending_wrap;
     }
 
-    cursors[0] = (TrackCursor){.x = main_saved_cursor->before.x, .y = main_saved_cursor->before.y};
-    if (main_is_active) cursors[1] = (TrackCursor){.x = cursor->before.x, .y = cursor->before.y};
-    else cursors[1].is_sentinel = true;
     // The live readers of the history get its lines before they are rewrapped, and then continue after them, see
-    // historybuf_live_renumber()
+    // historybuf_live_renumber(). The rows of the screen that a reader skips, which can become more or fewer, end
+    // where the start of the row after them is moved to, so it is tracked as a cursor.
     historybuf_live_flush(screen->historybuf, &screen->as_ansi_buf);
     const uint64_t num_pushed_before = screen->historybuf->num_pushed;
+    HistoryLive *live = screen->historybuf->live;
+    const size_t num_readers = live ? live->count : 0;
+    TrackCursor main_cursors_stack[3];
+    RAII_ALLOC(TrackCursor, main_cursors_heap, num_readers ? calloc(num_readers + 3, sizeof(TrackCursor)) : NULL);
+    if (num_readers && !main_cursors_heap) {
+        Py_DecRef((PyObject *)ar.lb);
+        PyErr_NoMemory();
+        return false;
+    }
+    TrackCursor *main_cursors = num_readers ? main_cursors_heap : main_cursors_stack;
+    main_cursors[0] = (TrackCursor){.x = main_saved_cursor->before.x, .y = main_saved_cursor->before.y};
+    size_t num_main_cursors = 1;
+    if (main_is_active) main_cursors[num_main_cursors++] = (TrackCursor){.x = cursor->before.x, .y = cursor->before.y};
+    const size_t first_reader_cursor = num_main_cursors;
+    for (size_t i = 0; i < num_readers; i++) {
+        const HistoryLiveReader *r = live->items + i;
+        // only the readers that skip rows of the screen, but not all of them
+        const uint64_t skip = r->next > num_pushed_before ? r->next - num_pushed_before : 0;
+        // a row that does not exist for the others, so that they are not placed
+        main_cursors[num_main_cursors++] = (TrackCursor){.y = skip && skip < screen->lines ? (index_type)skip : (index_type)-1};
+    }
+    main_cursors[num_main_cursors] = (TrackCursor){.is_sentinel = true};
     ResizeResult mr = resize_screen_buffers(
         screen->main_linebuf,
         screen->historybuf,
@@ -461,19 +481,19 @@ rewrap(
         lines,
         columns,
         &screen->as_ansi_buf,
-        cursors);
+        main_cursors);
     if (!mr.ok) {
         Py_DecRef((PyObject *)ar.lb);
         PyErr_NoMemory();
         return false;
     }
-    main_saved_cursor->temp.x = cursors[0].dest_x;
-    main_saved_cursor->temp.y = cursors[0].dest_y;
-    main_saved_cursor->pending_wrap = cursors[0].pending_wrap;
+    main_saved_cursor->temp.x = main_cursors[0].dest_x;
+    main_saved_cursor->temp.y = main_cursors[0].dest_y;
+    main_saved_cursor->pending_wrap = main_cursors[0].pending_wrap;
     if (main_is_active) {
-        cursor->temp.x = cursors[1].dest_x;
-        cursor->temp.y = cursors[1].dest_y;
-        cursor->pending_wrap = cursors[1].pending_wrap;
+        cursor->temp.x = main_cursors[1].dest_x;
+        cursor->temp.y = main_cursors[1].dest_y;
+        cursor->pending_wrap = main_cursors[1].pending_wrap;
     }
     Py_CLEAR(screen->main_linebuf);
     Py_CLEAR(screen->alt_linebuf);
@@ -481,6 +501,16 @@ rewrap(
     screen->main_linebuf = mr.lb;
     screen->historybuf = mr.hb;
     historybuf_live_renumber(screen->historybuf, num_pushed_before, mr.hb_num_pushed_from_history, mr.hb_history_x);
+    for (size_t i = 0; i < num_readers; i++) {
+        const TrackCursor *t = main_cursors + first_reader_cursor + i;
+        if (!t->placed) continue;
+        HistoryLiveReader *r = screen->historybuf->live->items + i;
+        const uint64_t num_pushed = screen->historybuf->num_pushed;
+        // the start of the first row not skipped, its cells before it are those of the last row skipped
+        if (num_pushed + t->dest_y < t->scrolled_off) continue;
+        r->next = num_pushed + t->dest_y - t->scrolled_off;
+        r->next_x = t->dest_x;
+    }
     screen->alt_linebuf = ar.lb;
     screen->linebuf = main_is_active ? screen->main_linebuf : screen->alt_linebuf;
     screen_bidi_records_writes_changed(screen);
@@ -10940,9 +10970,6 @@ smooth_scroll_overflow(Screen *self, PyObject *args) {
     return Py_NewRef(ans);
 }
 
-// Copies the images placed on the main screen of src, whose scrollback the scrollback pager in the window of self
-// shows, as they are when the text of the scrollback is written, until the pager is ready for them, see
-// receive_images_for_pager() and grman_copy_images_for_pager()
 // Live readers of the lines added to the history, such as a live scrollback pager, see HistoryLiveReader {{{
 static PyObject *
 live_history_subscribe(Screen *self, PyObject *args) {
@@ -10999,6 +11026,9 @@ live_history_unsubscribe(Screen *self, PyObject *id) {
 }
 // }}}
 
+// Copies the images placed on the main screen of src, whose scrollback the scrollback pager in the window of self
+// shows, as they are when the text of the scrollback is written, until the pager is ready for them, see
+// receive_images_for_pager() and grman_copy_images_for_pager()
 static PyObject *
 copy_images_for_pager(Screen *self, PyObject *args) {
     PyObject *src;

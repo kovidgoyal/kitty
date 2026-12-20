@@ -27,7 +27,7 @@ var test_keys = []string{"name", "screen", "line", "historybuf", "steps", "combi
 
 var step_keys = []string{
 	"comment", "screen", "line", "historybuf", "ops", "raises", "result", "input", "events", "lines", "chars",
-	"url_start_at", "ansi", "visual_lines", "cmd_output", "cmd_output_ansi", "cmd_output_ansi_placements", "as_text", "continued", "hyperlink_ids",
+	"url_start_at", "ansi", "visual_lines", "cmd_output", "cmd_output_ansi", "cmd_output_ansi_placements", "cmd_output_range", "as_text", "continued", "hyperlink_ids",
 	"selections", "widths", "state", "linebuf", "history", "cursor", "cells", "style_table", "cpu_cells", "wcswidth", "written",
 	"written_params", "current_colors", "callbacks", "clear_callbacks", "multiline_chars", "graphics", "payload", "response_code",
 	"images", "numbered_images", "layer_count", "layers", "layers_scrolled_by", "drawn_layers", "smooth_scroll_regions",

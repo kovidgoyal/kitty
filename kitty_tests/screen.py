@@ -1168,6 +1168,27 @@ class TestScreen(BaseTest):
         data, tail = live_update(s, r, tail, False, True)
         self.ae(plain(data), '<drop>o2\r\no3\r\no4\r\no5\r\n')
 
+    def test_live_history_skip_rewrapped(self):
+        # The rows of the screen a live reader skips, such as the prompt above
+        # the output of a command, see Window.show_cmd_output(), stay skipped
+        # when they are rewrapped into more or fewer rows
+        def lines(data: bytes) -> list[str]:
+            text = re.sub(r'\x1b\[[0-9;]*m', '', data.decode())
+            return [x for x in text.replace('\r', '').split('\n') if x]
+
+        for cols, new_cols, skip, new_skip in ((10, 5, 2, 4), (5, 10, 2, 1)):
+            s = self.create_screen(cols=cols, lines=6, scrollback=20)
+            parse_bytes(s, b'0123456789')
+            if cols == 10:
+                parse_bytes(s, b'abcdefghij')
+            parse_bytes(s, b'\r\nout1\r\nout2')
+            r = s.live_history_subscribe(skip)
+            s.resize(6, new_cols)
+            self.ae(s.live_history_read(r), (b'', new_skip))
+            parse_bytes(s, b'\r\n' * 6)
+            data, given = s.live_history_read(r)
+            self.ae((lines(data), given), (['out1', 'out2'], 0), f'{cols} -> {new_cols}')
+
     def test_live_history_wakeups(self):
         # The live readers are told of the input once per read, see LiveHistoryFeed
         s = self.create_screen()
@@ -1220,6 +1241,16 @@ class TestScreen(BaseTest):
             self.assertFalse(st.write(b'123456789'))
         log_error.assert_called_once()
         os.close(r)
+        # the limit applies before the child is started too, the data given before is still written
+        r, w = os.pipe()
+        st = StdinStream(b'abc', max_pending=8)
+        self.assertTrue(st.write(b'def'))
+        with patch('kitty.scrollback_pager.log_error') as log_error:
+            self.assertFalse(st.write(b'ghi'))
+        log_error.assert_called_once()
+        st.start(w)
+        with open(r, 'rb') as f:
+            self.ae(f.read(), b'abcdef')
 
     def test_wrapping_serialization(self):
         from kitty.window import as_text
