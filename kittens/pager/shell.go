@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 )
 
@@ -70,6 +71,9 @@ func (self *app) open_terminal() (io.ReadWriteCloser, error) {
 // input, if not nil, or a shell, if the command is empty, waiting for Enter
 // to be pressed after it, before the pager is shown again
 func (self *app) run_shell_command(command string, input io.Reader) error {
+	if self.is_disabled(utils.IfElse(input == nil, feature_shell, feature_pipe)) {
+		return self.draw()
+	}
 	if !self.terminal_replied {
 		// the program could read the token to read the data of images
 		// with, see app.terminal_replied

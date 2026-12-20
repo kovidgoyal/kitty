@@ -88,8 +88,9 @@ func mouse_label(ac *config.MouseAction) string {
 }
 
 // The text of the help: the keyboard shortcuts, with the titles of their
-// actions, the keys of cursor mode, and the commands
-func help_text(conf *Config) string {
+// actions, the keys of cursor mode, and the commands, except those of the
+// features that are disabled, see secure.go
+func help_text(conf *Config, disabled secure_feature) string {
 	sgr := func(text string, sgr string) string { return "\x1b[" + sgr + "m" + text + "\x1b[m" }
 	heading := func(text string) string { return sgr(text, "1") + "\n\n" }
 	table := func(b *strings.Builder, rows [][2]string) {
@@ -110,6 +111,9 @@ func help_text(conf *Config) string {
 	var titles []string
 	keys := map[string][]string{}
 	for _, ac := range conf.KeyboardShortcuts {
+		if disabled&feature_of_action(ac.Name) != 0 {
+			continue
+		}
 		action := strings.TrimSpace(ac.Name + " " + ac.Args)
 		title := KeyboardShortcutTitles[action]
 		if title == "" {
@@ -144,14 +148,21 @@ func help_text(conf *Config) string {
 	b.WriteString(heading("Commands, typed after :"))
 	rows = rows[:0]
 	for _, c := range commands {
+		if disabled&command_features[c.name] != 0 {
+			continue
+		}
 		name := c.name
 		if c.min_len < len(name) {
 			name = c.name[:c.min_len] + "[" + c.name[c.min_len:] + "]"
 		}
-		if c.arg != "" {
+		help := c.help
+		if c.name == "wq" && disabled&feature_logfile != 0 {
+			// it cannot save, see command_features
+			help = "Quit"
+		} else if c.arg != "" {
 			name += " " + c.arg
 		}
-		rows = append(rows, [2]string{":" + name, c.help})
+		rows = append(rows, [2]string{":" + name, help})
 	}
 	rows = append(rows, [2]string{":number", "Go to the line, counting from one, or to the percentage of the text, with %"})
 	rows = append(rows, [2]string{":$", "Go to the last line"})
@@ -166,13 +177,13 @@ func (self *app) show_help() error {
 		return self.on_quit()
 	}
 	src := NewSource()
-	src.Feed([]byte(help_text(self.conf)))
+	src.Feed([]byte(help_text(self.conf, self.disabled)))
 	h := new_app(self.lp, self.conf, src, "Help", false)
 	h.input_done.Store(true)
 	h.hint = status_hint(self.conf, "quit", "close help")
 	h.colors = self.colors
 	h.view.SetSelection(h.selection_bounds, h.colors.selection_style)
-	h.term, h.timers, h.open_link_with = self.term, self.timers, self.open_link_with
+	h.term, h.timers, h.open_link_with, h.disabled = self.term, self.timers, self.open_link_with, self.disabled
 	h.smooth.supported, h.smooth.horizontal_supported = self.smooth.supported, self.smooth.horizontal_supported
 	h.scrollbar.opts, h.scrollbar.colors = self.scrollbar.opts, self.scrollbar.colors
 	h.hover.opts = self.hover.opts

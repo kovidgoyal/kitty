@@ -120,6 +120,8 @@ type app struct {
 	mouse config.MouseShortcutTracker
 	// The command to open hyperlinks with, empty to ask the terminal to open them
 	open_link_with string
+	// The features disabled by LESSSECURE, see secure.go
+	disabled secure_feature
 	// Whether the terminal can open hyperlinks, the identifier of the query
 	// for it, and the hyperlinks it was asked to open and did not reply about
 	// yet, by the identifiers of the requests
@@ -697,6 +699,9 @@ func (self *app) dispatch_action(name, args string) (err error) {
 	case "command_mode":
 		return self.start_prompt(':')
 	case "save":
+		if self.is_disabled(feature_logfile) {
+			break
+		}
 		return self.start_prompt('s')
 	case "match_bracket":
 		if b := strings.TrimSpace(args); len(b) == 1 && strings.Contains("{}()[]", b) {
@@ -707,8 +712,14 @@ func (self *app) dispatch_action(name, args string) (err error) {
 	case "filter":
 		return self.start_prompt('&')
 	case "shell_command":
+		if self.is_disabled(feature_shell) {
+			break
+		}
 		return self.start_prompt('!')
 	case "pipe":
+		if self.is_disabled(feature_pipe) {
+			break
+		}
 		return self.read_key("pipe from mark: ", func(mark string) error {
 			self.pipe_mark = mark
 			return self.start_prompt('|')

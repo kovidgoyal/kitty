@@ -599,6 +599,11 @@ func (self *Loop) run() (err error) {
 	}
 
 	self.on_SIGTSTP = func() error {
+		if self.OnSIGTSTP != nil {
+			if handled, err := self.OnSIGTSTP(); handled {
+				return err
+			}
+		}
 		ps := self.ClearPointerShapes()
 		write_id := self.QueueWriteString(self.terminal_options.ResetStateEscapeCodes())
 		needs_reset_escape_codes = false

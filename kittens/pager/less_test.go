@@ -333,7 +333,7 @@ func TestHelp(t *testing.T) {
 		t.Fatalf("the pager was not shown again: %d", top_line(a))
 	}
 	// the help has the titles of the shortcuts of the docs, and the commands
-	ht := help_text(a.conf)
+	ht := help_text(a.conf, 0)
 	for _, x := range []string{"Scroll to a percentage of the text", "Go to a mark", ":q[uit]", ":w[rite] path", "Cursor mode"} {
 		if !strings.Contains(ht, x) {
 			t.Fatalf("the help does not have %q", x)
@@ -347,7 +347,7 @@ func TestHelpOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the keyboard shortcuts, before the keys of cursor mode
-	ht, _, _ := strings.Cut(help_text(conf), "Cursor mode")
+	ht, _, _ := strings.Cut(help_text(conf, 0), "Cursor mode")
 	// the order of the docs, with all the keys of a title in one row
 	last := -1
 	for _, title := range []string{"Quit", "Scroll down", "Scroll up", "Scroll to top", "Scroll to bottom", "Search forward"} {
@@ -367,7 +367,7 @@ func TestHelpOrder(t *testing.T) {
 		}
 	}
 	// the mouse shortcuts, with their titles
-	full := help_text(conf)
+	full := help_text(conf, 0)
 	if !strings.Contains(full, "left doublepress\x1b[m") || !strings.Contains(full, "Select a word") {
 		t.Fatalf("the mouse shortcuts are not shown:\n%s", full)
 	}

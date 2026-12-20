@@ -194,6 +194,53 @@ The major differences from :program:`less`:
   quitting, rather than not using the alternate screen
 
 
+.. _pager_secure_mode:
+
+Secure mode
+--------------
+
+As in :program:`less`, when :code:`LESSSECURE` is set in the environment, to
+any value, such as :code:`LESSSECURE=1` as :program:`systemd` sets when it runs
+the pager as root, the features that could be used to escape from the pager are
+disabled. Their keys and commands show a message instead, and are not listed in
+the help. The features, with the names :program:`less` gives them, are:
+
+``shell``
+    Running shell commands with :kbd:`!`
+
+``pipe``
+    Piping the text to a shell command with :kbd:`|`
+
+``examine``
+    Showing other files, or reading the file shown again, with :code:`:edit`.
+    The files given on the command line can still be shown with :code:`:next`
+    and the other commands that go through them.
+
+``logfile``
+    Saving the text to a file, with :kbd:`s`, :code:`:write`, :code:`:save` and
+    :code:`:wq path`
+
+``stop``
+    Suspending the pager to the shell, with :kbd:`ctrl+z`, :code:`:suspend` and
+    the :code:`SIGTSTP` signal
+
+``osc8``
+    Opening hyperlinks with the program of :option:`--open-link-with <kitty
+    +kitten pager --open-link-with>`, they are opened by asking the terminal to
+    open them instead
+
+``lesskey``
+    Running programs with :code:`geninclude` in :file:`pager.conf`,
+    :file:`kitty.conf` and :option:`--override <kitty +kitten pager
+    --override>`, the rest of their options are still used
+
+:code:`LESSSECURE_ALLOW` can be set to a comma separated list of the names of
+features, or abbreviations of them, that are not disabled, as in
+:program:`less`. Names of features of :program:`less` that the pager does not
+have are accepted, and names that are not known, or are the abbreviations of
+more than one, are told of in the status line.
+
+
 .. _scrollback_pager_features:
 
 As the scrollback pager of kitty

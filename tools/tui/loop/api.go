@@ -142,6 +142,10 @@ type Loop struct {
 	// Called on SIGTERM return true if you wish to handle it yourself
 	OnSIGTERM func() (bool, error)
 
+	// Called on SIGTSTP or Ctrl-z return true if you wish to handle it
+	// yourself, in which case the program is not suspended
+	OnSIGTSTP func() (bool, error)
+
 	// Called when capabilities response is received
 	OnCapabilitiesReceived func(TerminalCapabilities) error
 

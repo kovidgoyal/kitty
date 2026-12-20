@@ -79,4 +79,28 @@ geninclude g.py
 	if diff != "" {
 		t.Fatalf("Unexpected bad lines:\n%s", diff)
 	}
+
+	// geninclude runs no program when not allowed, the other includes are read
+	defer SetGenincludeAllowed(SetGenincludeAllowed(false))
+	parsed_lines = nil
+	p = ConfigParser{LineHandler: pl, override_env: []string{"ENVINCLUDE=env cool\ninclude c.conf"}}
+	if err = p.ParseFiles(conf_file); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.ParseOverrides("over one", "geninclude g.py"); err != nil {
+		t.Fatal(err)
+	}
+	diff = cmp.Diff([]string{"a one", "incb cool", "b x", "inc1 cool", "inc2 cool", "env cool", "inc notcool", "over one"}, parsed_lines)
+	if diff != "" {
+		t.Fatalf("Unexpected parsed config values without geninclude:\n%s", diff)
+	}
+	geninclude_lines := 0
+	for _, bl := range p.BadLines() {
+		if bl.Line == "geninclude g.py" {
+			geninclude_lines++
+		}
+	}
+	if geninclude_lines != 2 {
+		t.Fatalf("geninclude was not a bad line, in the file and the overrides: %v", p.BadLines())
+	}
 }

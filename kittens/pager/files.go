@@ -117,6 +117,9 @@ func (self *app) next_file(n int) error {
 // Show the file of the path, adding it after the file shown, if it is not
 // one of the files, or read the file shown again, if the path is empty
 func (self *app) edit_file(path string) error {
+	if self.is_disabled(feature_examine) {
+		return nil
+	}
 	fl := &self.files
 	if path == "" {
 		if self.input_path == "" {

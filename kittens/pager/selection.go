@@ -252,9 +252,10 @@ func (self *app) link_at(x, y int) row_link {
 // program and its arguments, or else ask the terminal to open it as if the
 // user clicked on a hyperlink in it, in response to the key or mouse event
 // with the serial. Returns a message to show the user, if any, as the
-// terminal replies later, see on_open_url_response().
+// terminal replies later, see on_open_url_response(). The terminal opens it
+// when LESSSECURE disables running programs to open links with, see secure.go.
 func (self *app) open_url(raw, text string, serial uint32) (string, error) {
-	if self.open_link_with == "" {
+	if self.open_link_with == "" || self.disabled&feature_osc8 != 0 {
 		return "", self.request_open_url(raw, text, serial)
 	}
 	argv, err := shlex.Split(self.open_link_with)
@@ -284,6 +285,15 @@ const (
 
 const open_url_unsupported_message = "The terminal cannot open links, use --open-link-with to open them"
 
+// The message for a terminal that cannot open links, which does not suggest
+// --open-link-with when LESSSECURE disables it, see secure.go
+func (self *app) open_url_unsupported() string {
+	if self.disabled&feature_osc8 != 0 {
+		return "The terminal cannot open links"
+	}
+	return open_url_unsupported_message
+}
+
 // Ask the terminal whether it can open URLs, followed by a query all terminals
 // reply to, see on_capabilities()
 func (self *app) query_open_url_support() error {
@@ -304,7 +314,7 @@ func (self *app) on_capabilities() error {
 	self.open_url_support = open_url_unsupported
 	if len(self.pending_urls) > 0 {
 		clear(self.pending_urls)
-		self.message = open_url_unsupported_message
+		self.message = self.open_url_unsupported()
 		return self.draw()
 	}
 	return nil
@@ -324,7 +334,7 @@ func (self *app) request_open_url(raw, text string, serial uint32) error {
 		return fmt.Errorf("Not opening a link with the scheme: %s", u.Scheme)
 	}
 	if self.open_url_support == open_url_unsupported {
-		return fmt.Errorf("%s", open_url_unsupported_message)
+		return fmt.Errorf("%s", self.open_url_unsupported())
 	}
 	if serial == 0 {
 		return fmt.Errorf("The terminal did not identify the click or key press, which it needs to open links")

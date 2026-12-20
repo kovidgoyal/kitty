@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -74,6 +75,19 @@ var kitty_os = sync.OnceValue(func() string {
 	}
 	return "unknown"
 })
+
+var geninclude_allowed = func() *atomic.Bool {
+	ans := &atomic.Bool{}
+	ans.Store(true)
+	return ans
+}()
+
+// Set whether geninclude directives run programs, in all config files read
+// by the process, returning whether they did, for programs that must not run
+// other programs, such as the pager when LESSSECURE is set
+func SetGenincludeAllowed(allowed bool) (previous bool) {
+	return geninclude_allowed.Swap(allowed)
+}
 
 func geninclude(path string) (string, error) {
 	cmd := exec.Command(path)
@@ -209,6 +223,10 @@ func (self *ConfigParser) parse(scanner Scanner, name, base_path_for_includes st
 				add_bad_line(err)
 			}
 		case "include", "globinclude", "envinclude", "geninclude":
+			if key == "geninclude" && !geninclude_allowed.Load() {
+				add_bad_line(fmt.Errorf("The geninclude directive is not allowed"))
+				continue
+			}
 			var includes []string
 			val = ExpandVars(utils.Expanduser(val))
 			switch key {

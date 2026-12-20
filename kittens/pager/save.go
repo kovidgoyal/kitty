@@ -62,6 +62,9 @@ func (self *app) save(path string) error { return self.save_then(path, false) }
 
 // Save, see save(), then quit, if quit is set and all is saved
 func (self *app) save_then(path string, quit bool) error {
+	if self.is_disabled(feature_logfile) {
+		return nil
+	}
 	if self.saving != nil {
 		self.message = "Already saving to " + self.saving.path
 		return nil

@@ -26,6 +26,12 @@ type command struct {
 	run  func(self *app, arg string) error
 }
 
+// The features the commands use, which LESSSECURE can disable, see secure.go
+var command_features = map[string]secure_feature{
+	"write": feature_logfile, "save": feature_logfile, "edit": feature_examine,
+	"suspend": feature_stop, "stop": feature_stop,
+}
+
 // The commands, set by init(), as some of them show the help, which lists them
 var commands []command
 
@@ -143,6 +149,9 @@ func (self *app) run_command(text string) error {
 		self.message = "Not a command: " + name
 		return nil
 	}
+	if self.is_disabled(command_features[c.name]) {
+		return nil
+	}
 	return c.run(self, strings.TrimSpace(arg))
 }
 
@@ -186,5 +195,18 @@ func (self *app) save_command(path string) error {
 // Suspend the pager, as ctrl+z does, see the SIGTSTP handler of the loop,
 // which redraws it when it resumes
 func (self *app) suspend() error {
+	if self.is_disabled(feature_stop) {
+		return nil
+	}
 	return unix.Kill(os.Getpid(), unix.SIGTSTP)
+}
+
+// Called on ctrl+z or SIGTSTP, returns whether the loop is not to suspend the
+// pager, as LESSSECURE disables suspending it to the shell, see secure.go
+func (self *app) on_stop() (bool, error) {
+	shown := utils.IfElse(self.help != nil, self.help, self)
+	if !shown.is_disabled(feature_stop) {
+		return false, nil
+	}
+	return true, shown.draw()
 }
