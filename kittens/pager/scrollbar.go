@@ -15,6 +15,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/style"
+	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
 // The scrollbar, which looks and behaves like the scrollbar of kitty windows,
@@ -422,24 +423,21 @@ type terminal_colors struct {
 	has_kitty_colors [num_kitty_colors]bool
 }
 
-// The kitty specific colors of OSC 21 that are queried
-type kitty_color int
+// The kitty specific colors of OSC 21 that are queried, see vt.KittyColorKeys
+type kitty_color = vt.KittyColorKey
 
 const (
-	kitty_url_color kitty_color = iota
-	kitty_scrollbar_handle_color
-	kitty_scrollbar_track_color
-	kitty_active_tab_foreground
-	kitty_active_tab_background
-	kitty_inactive_tab_foreground
-	kitty_inactive_tab_background
-	num_kitty_colors
+	kitty_url_color               = vt.KittyColorUrlColor
+	kitty_scrollbar_handle_color  = vt.KittyColorScrollbarHandleColor
+	kitty_scrollbar_track_color   = vt.KittyColorScrollbarTrackColor
+	kitty_active_tab_foreground   = vt.KittyColorActiveTabForeground
+	kitty_active_tab_background   = vt.KittyColorActiveTabBackground
+	kitty_inactive_tab_foreground = vt.KittyColorInactiveTabForeground
+	kitty_inactive_tab_background = vt.KittyColorInactiveTabBackground
+	num_kitty_colors              = vt.NumKittyColorKeys
 )
 
-var kitty_color_keys = [num_kitty_colors]string{
-	"url_color", "scrollbar_handle_color", "scrollbar_track_color",
-	"active_tab_foreground", "active_tab_background", "inactive_tab_foreground", "inactive_tab_background",
-}
+var kitty_color_keys = vt.KittyColorKeys
 
 // The kitty specific color, as kitty reported it, if it did
 func (self *terminal_colors) kitty_color(which kitty_color) (style.RGBA, bool) {

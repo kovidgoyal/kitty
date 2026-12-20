@@ -706,9 +706,11 @@ def transparent_background_color_control(cp: ColorProfile, responses: list[tuple
     return False
 
 
-# The kitty specific keys of OSC 21, see docs/color-stack.rst
+# The kitty specific keys of OSC 21, see docs/color-stack.rst. The Go code
+# uses kitty_queryable_color_keys, see gen/go_code.py
 kitty_tab_bar_colors = ('active_tab_foreground', 'active_tab_background', 'inactive_tab_foreground', 'inactive_tab_background')
-kitty_queryable_colors = frozenset(('url_color', 'scrollbar_handle_color', 'scrollbar_track_color') + kitty_tab_bar_colors)
+kitty_queryable_color_keys = ('url_color', 'scrollbar_handle_color', 'scrollbar_track_color') + kitty_tab_bar_colors
+kitty_queryable_colors = frozenset(kitty_queryable_color_keys)
 # The colors of the tab bar of the OS window of a window, as it draws them
 TabBarColors = Callable[[], dict[str, Color]]
 

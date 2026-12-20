@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -180,14 +181,6 @@ var osc21_dynamic_colors = map[string]dynamic_color_id{
 
 const transparent_background_color_prefix = "transparent_background_color"
 
-// The keys of the kitty specific colors of OSC 21, which programs can only
-// query, as they are colors of kitty as a whole, see docs/color-stack.rst and
-// kitty_queryable_colors in kitty/window.py
-var kitty_color_keys = map[string]bool{
-	"url_color": true, "scrollbar_handle_color": true, "scrollbar_track_color": true,
-	"active_tab_foreground": true, "active_tab_background": true, "inactive_tab_foreground": true, "inactive_tab_background": true,
-}
-
 type KittyColorKind uint8
 
 const (
@@ -279,7 +272,7 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 			}
 			continue
 		}
-		if kitty_color_keys[key] {
+		if slices.Contains(KittyColorKeys[:], key) {
 			// setting or resetting them is ignored
 			if has_val && val == "?" {
 				if rgb, defined, ok := self.kitty_color(key); ok {

@@ -289,6 +289,32 @@ def make_vt_commands() -> None:
         buf.write(go_source(parsers(go_only=True)))
 
 
+def make_vt_kitty_colors() -> None:
+    from kitty.window import kitty_queryable_color_keys
+
+    def const_name(key: str) -> str:
+        return 'KittyColor' + ''.join(x.capitalize() for x in key.split('_'))
+
+    consts = '\n'.join(f'\t{const_name(k)}{" KittyColorKey = iota" if i == 0 else ""}' for i, k in enumerate(kitty_queryable_color_keys))
+    keys = ', '.join(f'"{k}"' for k in kitty_queryable_color_keys)
+    with replace_if_needed('tools/vt/kitty_colors_generated.go') as buf:
+        buf.write(f"""package vt
+
+// The kitty specific colors of OSC 21, which programs can only query, as they
+// are colors of kitty as a whole, see docs/color-stack.rst and
+// kitty_queryable_color_keys in kitty/window.py
+type KittyColorKey uint8
+
+const (
+{consts}
+\tNumKittyColorKeys
+)
+
+// The keys of the colors in OSC 21, indexed by KittyColorKey
+var KittyColorKeys = [NumKittyColorKeys]string{{{keys}}}
+""")
+
+
 def generate_kittens_completion() -> None:
     from kittens.runner import all_kitten_names, get_kitten_wrapper_of
 
@@ -1064,6 +1090,7 @@ def main(args: list[str] = sys.argv) -> None:
     make_bitfields()
     make_simdstring()
     make_vt_commands()
+    make_vt_kitty_colors()
     print(json.dumps(changed, indent=2))
 
 
