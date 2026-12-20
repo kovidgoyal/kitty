@@ -186,7 +186,7 @@ func (self *app) show_help() error {
 	h.term, h.timers, h.open_link_with, h.disabled = self.term, self.timers, self.open_link_with, self.disabled
 	h.smooth.supported, h.smooth.horizontal_supported = self.smooth.supported, self.smooth.horizontal_supported
 	h.scrollbar.opts, h.scrollbar.colors = self.scrollbar.opts, self.scrollbar.colors
-	h.hover.opts = self.hover.opts
+	h.hover.opts, h.copy_on_select_to_clipboard = self.hover.opts, self.copy_on_select_to_clipboard
 	// the images of the pager stay on the terminal, but not their placements
 	h.scrollbar.in_use = func(ids ...uint32) bool { return self.src.ImageIdsUsed(ids...) }
 	h.on_quit = func() error {

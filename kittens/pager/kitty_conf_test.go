@@ -45,6 +45,16 @@ func TestReadKittyOptions(t *testing.T) {
 	if o = read_kitty_options(conf, kitty_conf_of("scrollbar never")); o.scrollbar != nil || o.mouse_tracking() != loop.BUTTONS_AND_DRAG_MOUSE_TRACKING {
 		t.Fatal("the scrollbar options when it is never shown")
 	}
+	// copy_on_select, the last of which is used, as in kitty
+	if o.copy_on_select_to_clipboard {
+		t.Fatal("copied to the clipboard without copy_on_select")
+	}
+	if o = read_kitty_options(conf, kitty_conf_of("copy_on_select clipboard")); !o.copy_on_select_to_clipboard {
+		t.Fatal("not copied to the clipboard with copy_on_select clipboard")
+	}
+	if o = read_kitty_options(conf, kitty_conf_of("copy_on_select clipboard", "copy_on_select a1")); o.copy_on_select_to_clipboard {
+		t.Fatal("copied to the clipboard with copy_on_select set to a buffer of kitty")
+	}
 }
 
 func TestReloadKittyOptions(t *testing.T) {
@@ -74,6 +84,12 @@ func TestReloadKittyOptions(t *testing.T) {
 	}
 	if err := a.on_focus_change(false); err != nil || reads != 1 {
 		t.Fatal("the options read when the window lost focus", err)
+	}
+	// copy_on_select changes without drawing anything again
+	lines = append(lines, "copy_on_select clipboard")
+	focus()
+	if !a.copy_on_select_to_clipboard || sb.opts != before || term.transmissions != transmissions {
+		t.Fatal("copy_on_select did not change, or the scrollbar was drawn again")
 	}
 	// changed options are used, for the help too, and the scrollbar is drawn again
 	press(t, a, "f1")

@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tui"
@@ -46,7 +45,9 @@ func (self *app) selection_bounds(line, row, max_x int) (start, end int) {
 	return self.selection.LineBounds(sel_line{line, row, max_x})
 }
 
-// Whether copy_on_select in kitty.conf is set to copy text that is selected to the clipboard
+// Whether copy_on_select in kitty.conf is set to copy text that is selected
+// to the clipboard, as kitty does, see kitty_options. The private buffers of
+// kitty, that copy_on_select can be set to, cannot be copied to by a kitten.
 func is_copy_on_select_to_clipboard(val string) bool {
 	switch strings.ToLower(strings.TrimSpace(val)) {
 	// the boolean values are for backwards compatibility, as in kitty
@@ -55,22 +56,6 @@ func is_copy_on_select_to_clipboard(val string) bool {
 	}
 	return false
 }
-
-// Whether text that is selected is also copied to the clipboard, as kitty
-// does, see is_copy_on_select_to_clipboard(). The private buffers of kitty,
-// that copy_on_select can be set to, cannot be copied to by a kitten.
-var copy_on_select_to_clipboard = sync.OnceValue(func() (ans bool) {
-	// a config that cannot be read has the defaults
-	if err := config.ReadKittyConfig(func(key, val string) error {
-		if key == "copy_on_select" {
-			ans = is_copy_on_select_to_clipboard(val)
-		}
-		return nil
-	}); err != nil {
-		return false
-	}
-	return
-})
 
 // The row shown at y as a line of a selection, y is kept within the rows shown
 func (self *app) sel_line_at(y int) (sel_line, RowInfo) {
@@ -191,11 +176,11 @@ func (self *app) selection_text() string {
 
 // Copy the text that was just selected with the mouse, as kitty does: to
 // the primary selection, and also to the clipboard if copy_on_select in
-// kitty.conf is set to, see copy_on_select_to_clipboard
+// kitty.conf is set to, see kitty_options
 func (self *app) copy_on_select() error {
 	if text := self.selection_text(); text != "" {
 		self.lp.CopyTextToPrimarySelection(text)
-		if copy_on_select_to_clipboard() {
+		if self.copy_on_select_to_clipboard {
 			self.lp.CopyTextToClipboard(text)
 		}
 	}

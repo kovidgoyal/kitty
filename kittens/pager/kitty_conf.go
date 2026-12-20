@@ -11,8 +11,8 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
 
-// The options of kitty.conf the pager uses, for the scrollbar and for
-// hyperlinks. They are read from the effective config of the kitty the pager
+// The options of kitty.conf the pager uses, for the scrollbar, for
+// hyperlinks and for copying the selection. They are read from the effective config of the kitty the pager
 // runs in, see config.ReadKittyConfig(), which kitty writes again when its
 // config is reloaded, so they are read when the pager starts and again when
 // its window is focused, see reload_kitty_options(). The colors kitty reports
@@ -22,6 +22,9 @@ type kitty_options struct {
 	// mouse is over them
 	scrollbar *scrollbar_options
 	hover     *hover_options
+	// Whether text selected with the mouse is copied to the clipboard too,
+	// see is_copy_on_select_to_clipboard()
+	copy_on_select_to_clipboard bool
 	// The options that are not valid, which have the defaults, as in kitty
 	errors []string
 }
@@ -36,9 +39,12 @@ func read_kitty_config(line_handler func(key, val string) error) error {
 
 // The options, for the options of pager.conf, read with the reader
 func read_kitty_options(conf *Config, read kitty_config_reader) (ans kitty_options) {
-	// it is read once, for both
+	// it is read once, for all of them
 	var lines [][2]string
 	if err := read(func(key, val string) error {
+		if key == "copy_on_select" {
+			ans.copy_on_select_to_clipboard = is_copy_on_select_to_clipboard(val)
+		}
 		lines = append(lines, [2]string{key, val})
 		return nil
 	}); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -86,6 +92,7 @@ func (self *app) use_kitty_options(o kitty_options) {
 	for _, a := range []*app{self, self.help} {
 		if a != nil {
 			a.scrollbar.opts, a.hover.opts = o.scrollbar, o.hover
+			a.copy_on_select_to_clipboard = o.copy_on_select_to_clipboard
 		}
 	}
 }
@@ -107,6 +114,12 @@ func (self *app) reload_kitty_options() error {
 	}
 	o := self.read_kitty_options()
 	if same_options(o.scrollbar, self.scrollbar.opts) && same_options(o.hover, self.hover.opts) {
+		// nothing is drawn differently
+		for _, a := range []*app{self, self.help} {
+			if a != nil {
+				a.copy_on_select_to_clipboard = o.copy_on_select_to_clipboard
+			}
+		}
 		return nil
 	}
 	for _, a := range []*app{self, self.help} {

@@ -110,6 +110,8 @@ type app struct {
 	// Read the options of kitty.conf for the scrollbar and hyperlinks, nil
 	// if they are not read again when the window is focused, see kitty_conf.go
 	read_kitty_options func() kitty_options
+	// Whether text selected with the mouse is copied to the clipboard too, see kitty_options
+	copy_on_select_to_clipboard bool
 	// The hyperlink the mouse is over and the pointer shape shown, see hover.go
 	hover   hover_state
 	pointer pointer_state
