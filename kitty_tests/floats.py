@@ -2370,7 +2370,7 @@ class TestFloats(BaseTest):
         self.ae(windows.popup_target_for(of, over_tab=True), (None, True))
 
     def test_popup_sizes(self):
-        from kitty.popups import MAX_WIDTH, MIN_WIDTH, popup_for_choices, popup_for_line, rows_for_line
+        from kitty.popups import MAX_WIDTH, MIN_WIDTH, POPUP_STYLE, popup_for_choices, popup_for_line, rows_for_line
 
         self.ae(rows_for_line('', 10), 1)
         self.ae(rows_for_line('aaaa bbbb', 6), 2)
@@ -2384,7 +2384,7 @@ class TestFloats(BaseTest):
         def check(spec, width, height, title_bar=False):
             self.ae((spec.width, spec.width_is_percent, spec.height, spec.height_is_percent), (width, False, height, False))
             self.ae(spec.title_bar, title_bar)
-            self.ae(spec.opacity, 0.85)
+            self.ae(spec.opacity, POPUP_STYLE.opacity)
             self.assertIsNotNone(spec.shadow)
             self.ae(spec.border_color, spec.border_active_color)
 
