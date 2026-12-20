@@ -12,6 +12,11 @@ pydep: sphinx-design
 ## Project Architecture & Stack
 This is a multi-language repository. Adhere strictly to the idiomatic styling, patterns, and type safety of each respective language ecosystem present in the codebase. Do not mix patterns across language boundaries.
 
+When making changes to the Screen struct and related functions in C remember to
+make changes to the corresponding Go Screen as well and to add tests in common
+JSON test data. Similarly when changing the Go side the C side should be
+updated to match.
+
 ## Rules for Code Generation
 - **Type Safety**: Enforce strict typing. Never use `any` or loose types.
 - **Error Handling**: Implement explicit error handling. Avoid silent failures or empty catch blocks.
