@@ -97,6 +97,9 @@ type graphics_image struct {
 	max_loops, current_loop                                   uint32
 	// The placements of the image, in the order they were made
 	refs []*image_ref
+	// The id with which the scrollback pager refers to an image the client
+	// gave no id, see assign_pager_ids(), zero until it is given one
+	pager_id uint32
 }
 
 // The data being loaded by a command, perhaps in several chunks, matches LoadData in graphics.h
@@ -121,8 +124,10 @@ type graphics_manager struct {
 	storage_limit     uint64
 	currently_loading graphics_load_data
 	image_id_counter  uint64
-	used_storage      uint64
-	images            []*graphics_image
+	// The last id given to an image for the scrollback pager, see assign_pager_ids()
+	pager_id_counter uint64
+	used_storage     uint64
+	images           []*graphics_image
 	// The data of the frames of the images, in place of the disk cache of kitty
 	cache      map[image_and_frame][]byte
 	cache_size uint64

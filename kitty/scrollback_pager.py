@@ -199,20 +199,25 @@ class StdinStream:
                 self.handle = None
 
 
-def live_update(screen: 'Screen', reader_id: int, tail: str | None, with_images: bool, final: bool = False) -> tuple[bytes, str | None] | None:
+def live_update(
+    screen: 'Screen', reader_id: int, tail: str | None, with_images: bool, final: bool = False, virtual_placements: bytes = b''
+) -> tuple[bytes, str | None] | None:
     # The data to append to the input of a live scrollback pager, the lines
     # added to the history of the screen since the last update, and, if tail
     # is not None, the new tail, which replaces tail, with the markers of
     # live-tail, see LIVE_TAIL_START, and the new tail. Empty data when
     # nothing changed. None when the reader is gone. When final, the text is
     # the output of a command that finished, see Window.show_cmd_output(),
-    # the end of which, up to the prompt after it, replaces the tail.
+    # the end of which, up to the prompt after it, replaces the tail. With
+    # with_images, the text places the images of the screen, and the
+    # virtual_placements of the images placed since are put before the lines.
     from .window import live_tail_text
 
-    ans = screen.live_history_read(reader_id)
+    ans = screen.live_history_read(reader_id, with_images)
     if ans is None:
         return None
     data, rows_given = ans
+    data = virtual_placements + data
     if tail is None:
         return data, None
     new_tail = live_tail_text(screen, rows_given, with_images)
@@ -252,10 +257,15 @@ class LiveHistoryFeed:
     ):
         self.window_id, self.reader_id, self.stream = window_id, reader_id, stream
         self.tail, self.with_images = tail, with_images
+        # the virtual placements of the images the pager was given, see Screen.pager_virtual_placements()
+        self.virtual_placements_sent: set[bytes] = set()
         # the start of the command the output of which is the input
         self.until_cmd_finished, self.cmd_started_at = until_cmd_finished, 0
-        if until_cmd_finished and (w := get_boss().window_id_map.get(window_id)) is not None:
-            self.cmd_started_at = w.screen.command_started_at
+        if (w := get_boss().window_id_map.get(window_id)) is not None:
+            if until_cmd_finished:
+                self.cmd_started_at = w.screen.command_started_at
+            if with_images:
+                self.new_virtual_placements(w.screen)
         self.pager_window_id = 0
         self.timer_id = add_timer(self.tick, self.interval, True)
 
@@ -267,13 +277,26 @@ class LiveHistoryFeed:
             return
         # the command finished, or another one started since the last update
         final = self.until_cmd_finished and (not w.screen.command_running or w.screen.command_started_at != self.cmd_started_at)
-        ans = live_update(w.screen, self.reader_id, self.tail, self.with_images, final)
+        virtual_placements = self.new_virtual_placements(w.screen) if self.with_images else b''
+        ans = live_update(w.screen, self.reader_id, self.tail, self.with_images, final, virtual_placements)
         if ans is None:
             self.close()
             return
         data, self.tail = ans
+        if self.with_images and b'\x1b_G' in data and (pw := boss.window_id_map.get(self.pager_window_id)) is not None:
+            # the images the data places that the pager does not have, before it reads the data
+            pw.screen.copy_images_for_pager(w.screen, True)
         if (data and not self.stream.write(data)) or final:
             self.close()
+
+    def new_virtual_placements(self, screen: 'Screen') -> bytes:
+        # The virtual placements of the images that were not given to the pager
+        ans = []
+        for cmd in screen.pager_virtual_placements().encode().split(b'\x1b\\'):
+            if cmd and cmd not in self.virtual_placements_sent:
+                self.virtual_placements_sent.add(cmd)
+                ans.append(cmd + b'\x1b\\')
+        return b''.join(ans)
 
     def close(self) -> None:
         if self.timer_id:

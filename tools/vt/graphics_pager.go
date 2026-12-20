@@ -22,33 +22,50 @@ type pager_placement struct {
 	cmd              string
 }
 
-// The client id with which the scrollback pager refers to each image, see
-// grman_copy_images_for_pager(). Images the client gave no id, which can only
-// have been placed when they were transmitted, get the ids after the largest
-// client id, in the order of their internal ids. Zero if there is no such id.
-// Matches pager_ids() and pager_client_id()
-func (self *graphics_manager) pager_client_ids() func(img *graphics_image) uint32 {
+// Gives the images the client gave no id, which can only have been placed
+// when they were transmitted, the ids with which the scrollback pager refers
+// to them, see pager_client_id(). They are after the largest client id, in
+// the order of their internal ids. An image keeps its id, so that a live
+// pager, given more of the text later, refers to it with the same id, unless a
+// client id given since is the same. Matches assign_pager_ids()
+func (self *graphics_manager) assign_pager_ids() {
 	var max_client_id uint32
-	var anonymous []uint64
+	var client_ids []uint32
+	var anonymous []*graphics_image
 	for _, img := range self.images {
 		if img.client_id != 0 {
 			max_client_id = max(max_client_id, img.client_id)
+			client_ids = append(client_ids, img.client_id)
 		} else {
-			anonymous = append(anonymous, img.internal_id)
+			anonymous = append(anonymous, img)
 		}
 	}
-	slices.Sort(anonymous)
-	return func(img *graphics_image) uint32 {
-		if img.client_id != 0 {
-			return img.client_id
-		}
-		idx, _ := slices.BinarySearch(anonymous, img.internal_id)
-		ans := uint64(max_client_id) + 1 + uint64(idx)
-		if ans > math.MaxUint32 {
-			return 0
-		}
-		return uint32(ans)
+	if len(anonymous) == 0 {
+		return
 	}
+	slices.Sort(client_ids)
+	slices.SortFunc(anonymous, func(a, b *graphics_image) int { return cmp.Compare(a.internal_id, b.internal_id) })
+	self.pager_id_counter = max(self.pager_id_counter, uint64(max_client_id))
+	for _, img := range anonymous {
+		if _, taken := slices.BinarySearch(client_ids, img.pager_id); img.pager_id != 0 && !taken {
+			continue
+		}
+		img.pager_id = 0
+		if self.pager_id_counter < math.MaxUint32 {
+			self.pager_id_counter++
+			img.pager_id = uint32(self.pager_id_counter)
+		}
+	}
+}
+
+// The client id with which the scrollback pager refers to an image, see
+// grman_copy_images_for_pager(), after assign_pager_ids(). Zero if there is
+// no such id. Matches pager_client_id()
+func pager_client_id(img *graphics_image) uint32 {
+	if img.client_id != 0 {
+		return img.client_id
+	}
+	return img.pager_id
 }
 
 // The placements of the images as the escape codes with which the scrollback
@@ -64,9 +81,9 @@ func (self *graphics_manager) pager_client_ids() func(img *graphics_image) uint3
 // without its data. Cell images, which come from Unicode placeholders, are not
 // written, the placeholders are. Matches grman_pager_placements()
 func (self *graphics_manager) pager_placements(virtual_placements bool, first_row, limit_row int32, columns uint) (ans []pager_placement) {
-	client_id := self.pager_client_ids()
+	self.assign_pager_ids()
 	for _, img := range self.images {
-		id := client_id(img)
+		id := pager_client_id(img)
 		if !img.root_frame_data_loaded || id == 0 {
 			continue
 		}

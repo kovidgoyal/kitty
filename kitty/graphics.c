@@ -341,53 +341,62 @@ grman_pause_rendering(GraphicsManager *self, GraphicsManager *dest) {
     }
 }
 
-// The client ids with which the scrollback pager refers to the images of a
-// graphics manager, see pager_client_id()
-typedef struct PagerIds {
-    uint32_t max_client_id;
-    // The sorted internal ids of the images the client gave no id
-    id_type *anonymous;
-    size_t count;
-} PagerIds;
-
-static void
-free_pager_ids(PagerIds *ids) {
-    free(ids->anonymous);
-    ids->anonymous = NULL;
+static int
+cmp_uint32(const void *a, const void *b) {
+    const uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return x < y ? -1 : (x > y ? 1 : 0);
 }
 
-static PagerIds
-pager_ids(GraphicsManager *self) {
-    PagerIds ans = {0};
+// Gives the images the client gave no id, which can only have been placed
+// when they were transmitted, the ids with which the scrollback pager refers
+// to them, see pager_client_id(). They are after the largest client id, in
+// the order of their internal ids. An image keeps its id, so that a live
+// pager, given more of the text later, refers to it with the same id, unless a
+// client id given since is the same.
+static void
+assign_pager_ids(GraphicsManager *self) {
+    size_t num_anonymous = 0, num_client_ids = 0;
+    uint32_t max_client_id = 0;
     iter_images(self) {
         const Image *img = i.data->val;
-        if (img->client_id) ans.max_client_id = MAX(ans.max_client_id, img->client_id);
-        else {
-            if (!ans.anonymous && !(ans.anonymous = malloc(vt_size(&self->images_by_internal_id) * sizeof(id_type)))) fatal("Out of memory");
-            ans.anonymous[ans.count++] = img->internal_id;
-        }
+        if (img->client_id) {
+            num_client_ids++;
+            max_client_id = MAX(max_client_id, img->client_id);
+        } else num_anonymous++;
     }
-#define id_lt(a, b) ((*a) < (*b))
-    if (ans.count > 1) QSORT(id_type, ans.anonymous, ans.count, id_lt)
+    if (!num_anonymous) return;
+    RAII_ALLOC(uint32_t, client_ids, malloc(MAX(num_client_ids, 1u) * sizeof(uint32_t)));
+    RAII_ALLOC(Image *, anonymous, malloc(num_anonymous * sizeof(Image *)));
+    if (!client_ids || !anonymous) fatal("Out of memory");
+    size_t c = 0, a = 0;
+    iter_images(self) {
+        Image *img = i.data->val;
+        if (img->client_id) client_ids[c++] = img->client_id;
+        else anonymous[a++] = img;
+    }
+    if (c > 1) qsort(client_ids, c, sizeof(client_ids[0]), cmp_uint32);
+#define id_lt(a, b) ((*a)->internal_id < (*b)->internal_id)
+    if (a > 1) QSORT(Image *, anonymous, a, id_lt)
 #undef id_lt
-    return ans;
+    self->pager_id_counter = MAX(self->pager_id_counter, (uint64_t)max_client_id);
+    for (size_t k = 0; k < a; k++) {
+        Image *img = anonymous[k];
+        if (img->pager_id && !bsearch(&img->pager_id, client_ids, c, sizeof(client_ids[0]), cmp_uint32)) continue;
+        img->pager_id = self->pager_id_counter < UINT32_MAX ? (uint32_t)++self->pager_id_counter : 0;
+    }
 }
 
 // The client id with which the scrollback pager refers to an image, see
-// grman_copy_images_for_pager(). Images the client gave no id, which can only
-// have been placed when they were transmitted, get the ids after the largest
-// client id, in the order of their internal ids. Zero if there is no such id.
+// grman_copy_images_for_pager(), after assign_pager_ids(). Zero if there is no such id.
 static uint32_t
-pager_client_id(const PagerIds *ids, const Image *img) {
-    if (img->client_id) return img->client_id;
-    size_t lo = 0, hi = ids->count;
-    while (lo < hi) {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (ids->anonymous[mid] < img->internal_id) lo = mid + 1;
-        else hi = mid;
-    }
-    const uint64_t ans = (uint64_t)ids->max_client_id + 1 + lo;
-    return ans > UINT32_MAX ? 0 : (uint32_t)ans;
+pager_client_id(const Image *img) {
+    return img->client_id ? img->client_id : img->pager_id;
+}
+
+static int
+cmp_uintptr(const void *a, const void *b) {
+    const uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
+    return x < y ? -1 : (x > y ? 1 : 0);
 }
 
 // Copies the images of self to dest, for the scrollback pager. With
@@ -403,19 +412,38 @@ pager_client_id(const PagerIds *ids, const Image *img) {
 // self deletes the images, after which they no longer count in the size of
 // the cache of self, see cache_size(). The copies are not animated, and keep showing the
 // texture they share, as uploading to a shared texture replaces it, see
-// upload_to_gpu().
+// upload_to_gpu(). With only_new, the images that dest has copies of
+// already are not copied again, as the text of a live pager places more
+// images, an image that replaced one with the same client id replaces its
+// copy. A copy shares the texture, which an image transmitted again gets a
+// new one of, so the texture tells which data it is a copy of.
 void
-grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool only_placed) {
-    PagerIds ids __attribute__((cleanup(free_pager_ids))) = pager_ids(self);
+grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool only_placed, bool only_new) {
+    assign_pager_ids(self);
+    // the textures of the images that dest has copies of
+    size_t num_copied = 0;
+    RAII_ALLOC(uintptr_t, copied, NULL);
+    if (only_new && vt_size(&dest->images_by_internal_id)) {
+        if (!(copied = malloc(vt_size(&dest->images_by_internal_id) * sizeof(uintptr_t)))) fatal("Out of memory");
+        iter_images(dest) copied[num_copied++] = (uintptr_t)i.data->val->texture;
+        if (num_copied > 1) qsort(copied, num_copied, sizeof(copied[0]), cmp_uintptr);
+    }
     iter_images(self) {
         Image *img = i.data->val;
-        const uint32_t client_id = pager_client_id(&ids, img);
+        const uint32_t client_id = pager_client_id(img);
         if (!img->root_frame_data_loaded || (only_placed && !vt_size(&img->refs_by_internal_id)) || !client_id) continue;
+        if (only_new) {
+            const uintptr_t texture = (uintptr_t)img->texture;
+            if (num_copied && bsearch(&texture, copied, num_copied, sizeof(copied[0]), cmp_uintptr)) continue;
+            Image *replaced = img_by_client_id(dest, client_id);
+            if (replaced) remove_image(dest, replaced);
+        }
         Image *clone = calloc(1, sizeof(Image));
         if (!clone) fatal("Out of memory");
         memcpy(clone, img, sizeof(*clone));
         clone->internal_id = next_id(&dest->image_id_counter);
         clone->client_id = client_id;
+        clone->pager_id = 0;
         clone->client_number = 0;
         clone->ref_id_counter = 0;
         clone->is_drawn = false;
@@ -1864,10 +1892,10 @@ size_t
 grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t first_row, int32_t limit_row, index_type columns, PagerPlacement **ans) {
     size_t count = 0, capacity = 0;
     *ans = NULL;
-    PagerIds ids __attribute__((cleanup(free_pager_ids))) = pager_ids(self);
+    assign_pager_ids(self);
     iter_images(self) {
         Image *img = i.data->val;
-        const uint32_t client_id = pager_client_id(&ids, img);
+        const uint32_t client_id = pager_client_id(img);
         if (!img->root_frame_data_loaded || !client_id) continue;
         iter_refs(img) {
             const ImageRef *ref = i.data->val;

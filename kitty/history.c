@@ -403,12 +403,31 @@ history_neighbour_row(void *ctx, int dy, const CPUCell **cells) {
 // as_ansi_buf->active_hyperlink_id to those open at its end. Returns whether the line continues on the next one.
 static bool
 history_line_as_ansi(
-    HistoryBuf *self, index_type lnum, index_type start_x, ANSIBuf *as_ansi_buf, uint8_t *bidi_open, hyperlink_id_type active_hyperlink_id, Line *l) {
+    HistoryBuf *self,
+    index_type lnum,
+    index_type start_x,
+    ANSIBuf *as_ansi_buf,
+    uint8_t *bidi_open,
+    hyperlink_id_type active_hyperlink_id,
+    Line *l,
+    const PagerPlacement *placements,
+    size_t num_placements) {
     l->xnum = self->xnum;
     l->text_cache = self->text_cache;
     init_line(self, index_of(self, lnum), l);
     HistoryNeighbourRows neighbours = {.historybuf = self, .lnum = lnum};
-    ANSILineState s = {.output_buf = as_ansi_buf, .bidi_open = *bidi_open, .neighbour_row = history_neighbour_row, .neighbour_row_ctx = &neighbours};
+    ANSILineState s = {
+        .output_buf = as_ansi_buf,
+        .bidi_open = *bidi_open,
+        .neighbour_row = history_neighbour_row,
+        .neighbour_row_ctx = &neighbours,
+        .placements = placements,
+        .num_placements = num_placements};
+    // the placements in the cells written before are not written again
+    while (s.num_placements && s.placements->column < start_x) {
+        s.placements++;
+        s.num_placements--;
+    }
     as_ansi_buf->len = 0;
     as_ansi_buf->active_hyperlink_id = active_hyperlink_id;
     const bool continued = l->cpu_cells[l->xnum - 1].next_char_was_wrapped;
@@ -426,7 +445,7 @@ pagerhist_push(HistoryBuf *self, ANSIBuf *as_ansi_buf) {
     Line l = {0};
     uint8_t bidi_open = ph->bidi_open;
     // the oldest line
-    const bool continued = history_line_as_ansi(self, self->count - 1, 0, as_ansi_buf, &bidi_open, ph->active_hyperlink_id, &l);
+    const bool continued = history_line_as_ansi(self, self->count - 1, 0, as_ansi_buf, &bidi_open, ph->active_hyperlink_id, &l, NULL, 0);
     pagerhist_write_bytes(ph, (const uint8_t *)"\x1b[m", 3);
     if (pagerhist_write_ucs4(ph, as_ansi_buf->buf, as_ansi_buf->len)) {
         ph->active_hyperlink_id = as_ansi_buf->active_hyperlink_id;
@@ -468,13 +487,13 @@ live_reader_ensure_space(HistoryLiveReader *r, size_t extra) {
 }
 
 // Writes the line with line number lnum to the reader, as pagerhist_push()
-// writes the lines to the pager history. The line is skipped if there is no
-// memory for it.
+// writes the lines to the pager history, with the placements of the images
+// that start in it. The line is skipped if there is no memory for it.
 static void
-live_reader_write_line(HistoryBuf *self, HistoryLiveReader *r, index_type lnum, ANSIBuf *as_ansi_buf) {
+live_reader_write_line(HistoryBuf *self, HistoryLiveReader *r, index_type lnum, ANSIBuf *as_ansi_buf, const PagerPlacement *placements, size_t num_placements) {
     Line l = {0};
     uint8_t bidi_open = r->bidi_open;
-    const bool continued = history_line_as_ansi(self, lnum, r->next_x, as_ansi_buf, &bidi_open, r->active_hyperlink_id, &l);
+    const bool continued = history_line_as_ansi(self, lnum, r->next_x, as_ansi_buf, &bidi_open, r->active_hyperlink_id, &l, placements, num_placements);
     r->next_x = 0;
     // a code point is at most 4 bytes of UTF-8
     if (!live_reader_ensure_space(r, 3 + (size_t)as_ansi_buf->len * 4 + 2)) return;
@@ -488,15 +507,29 @@ live_reader_write_line(HistoryBuf *self, HistoryLiveReader *r, index_type lnum, 
 }
 
 // Writes the lines not yet written to the reader, the lines no longer in the
-// history are skipped, which only happens when there was no memory for them
+// history are skipped, which only happens when there was no memory for them.
+// placements are those of the images in the history, sorted by row, the
+// newest line being row -1, see grman_pager_placements().
 static void
-live_reader_flush(HistoryBuf *self, HistoryLiveReader *r, ANSIBuf *as_ansi_buf) {
+live_reader_flush(HistoryBuf *self, HistoryLiveReader *r, ANSIBuf *as_ansi_buf, const PagerPlacement *placements, size_t num_placements) {
     const uint64_t oldest = self->num_pushed - self->count;
     if (r->next < oldest) {
         r->next = oldest;
         r->next_x = 0;
     }
-    for (; r->next < self->num_pushed; r->next++) live_reader_write_line(self, r, (index_type)(self->num_pushed - 1 - r->next), as_ansi_buf);
+    size_t next_placement = 0;
+    for (; r->next < self->num_pushed; r->next++) {
+        const index_type lnum = (index_type)(self->num_pushed - 1 - r->next);
+        const PagerPlacement *p = NULL;
+        size_t num = 0;
+        if (UNLIKELY(num_placements)) {
+            const int32_t row = -(int32_t)lnum - 1;
+            while (next_placement < num_placements && placements[next_placement].row < row) next_placement++;
+            p = placements + next_placement;
+            for (; next_placement < num_placements && placements[next_placement].row == row; next_placement++) num++;
+        }
+        live_reader_write_line(self, r, lnum, as_ansi_buf, p, num);
+    }
 }
 
 // Called before the oldest line, with absolute line number oldest, is removed
@@ -507,7 +540,7 @@ live_oldest_line_evicted(HistoryBuf *self, ANSIBuf *as_ansi_buf) {
     for (size_t i = 0; i < self->live->count; i++) {
         HistoryLiveReader *r = self->live->items + i;
         if (r->next == oldest) {
-            live_reader_write_line(self, r, self->count - 1, as_ansi_buf);
+            live_reader_write_line(self, r, self->count - 1, as_ansi_buf, NULL, 0);
             r->next++;
         }
     }
@@ -557,12 +590,20 @@ historybuf_live_unsubscribe(HistoryBuf *self, id_type id) {
 }
 
 bool
-historybuf_live_read(HistoryBuf *self, id_type id, ANSIBuf *as_ansi_buf, const uint8_t **data, size_t *sz, index_type *screen_rows_given) {
+historybuf_live_read(
+    HistoryBuf *self,
+    id_type id,
+    ANSIBuf *as_ansi_buf,
+    const PagerPlacement *placements,
+    size_t num_placements,
+    const uint8_t **data,
+    size_t *sz,
+    index_type *screen_rows_given) {
     if (!self->live) return false;
     for (size_t i = 0; i < self->live->count; i++) {
         HistoryLiveReader *r = self->live->items + i;
         if (r->id == id) {
-            live_reader_flush(self, r, as_ansi_buf);
+            live_reader_flush(self, r, as_ansi_buf, placements, num_placements);
             // The text read ends with no hyperlink open, as the text written
             // after it, such as the rows of the screen, does not continue it,
             // the next line opens it again
@@ -586,7 +627,7 @@ historybuf_live_read(HistoryBuf *self, id_type id, ANSIBuf *as_ansi_buf, const u
 void
 historybuf_live_flush(HistoryBuf *self, ANSIBuf *as_ansi_buf) {
     if (!self->live) return;
-    for (size_t i = 0; i < self->live->count; i++) live_reader_flush(self, self->live->items + i, as_ansi_buf);
+    for (size_t i = 0; i < self->live->count; i++) live_reader_flush(self, self->live->items + i, as_ansi_buf, NULL, 0);
 }
 
 void

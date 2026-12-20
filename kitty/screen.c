@@ -10954,17 +10954,20 @@ live_history_subscribe(Screen *self, PyObject *args) {
 }
 
 static PyObject *
-live_history_read(Screen *self, PyObject *id) {
-    if (!PyLong_Check(id)) {
-        PyErr_SetString(PyExc_TypeError, "The id of the reader must be an int");
-        return NULL;
-    }
-    const id_type rid = PyLong_AsUnsignedLongLong(id);
-    if (PyErr_Occurred()) return NULL;
+live_history_read(Screen *self, PyObject *args) {
+    unsigned long long rid;
+    int with_placements = 0;
+    if (!PyArg_ParseTuple(args, "K|p", &rid, &with_placements)) return NULL;
     const uint8_t *data;
     size_t sz;
     index_type screen_rows_given;
-    if (!historybuf_live_read(self->historybuf, rid, &self->as_ansi_buf, &data, &sz, &screen_rows_given)) Py_RETURN_NONE;
+    // the lines read place the images that start in them, see copy_images_for_pager()
+    PagerPlacement *placements = NULL;
+    size_t num_placements = 0;
+    if (with_placements && self->historybuf->count) num_placements = history_placements(self, self->historybuf->count, &placements, &(int32_t){0});
+    const bool found = historybuf_live_read(self->historybuf, rid, &self->as_ansi_buf, placements, num_placements, &data, &sz, &screen_rows_given);
+    free(placements);
+    if (!found) Py_RETURN_NONE;
     // y# makes None of NULL, which the buffer of a reader given nothing yet is
     return Py_BuildValue("y#I", data ? (const char *)data : "", (Py_ssize_t)sz, screen_rows_given);
 }
@@ -10983,15 +10986,22 @@ live_history_unsubscribe(Screen *self, PyObject *id) {
 // }}}
 
 static PyObject *
-copy_images_for_pager(Screen *self, PyObject *src) {
-    if (Py_TYPE(src) != Py_TYPE(self)) {
-        PyErr_SetString(PyExc_TypeError, "Not a Screen");
-        return NULL;
+copy_images_for_pager(Screen *self, PyObject *args) {
+    PyObject *src;
+    int only_new = 0;
+    if (!PyArg_ParseTuple(args, "O!|p", Py_TYPE(self), &src, &only_new)) return NULL;
+    GraphicsManager *src_images = ((Screen *)src)->main_grman;
+    if (only_new) {
+        // the images placed since, which the text of a live pager places as
+        // well, are added to the copies, see LiveHistoryFeed, those the pager
+        // uses, once it is ready
+        grman_copy_images_for_pager(src_images, self->pager_images ? self->pager_images : self->grman, true, true);
+        Py_RETURN_NONE;
     }
     // the copies have their frames in the disk cache of src, so they need none
     GraphicsManager *images = grman_alloc(true);
     if (!images) return NULL;
-    grman_copy_images_for_pager(((Screen *)src)->main_grman, images, true);
+    grman_copy_images_for_pager(src_images, images, true, false);
     Py_XSETREF(self->pager_images, images);
     Py_RETURN_NONE;
 }
@@ -11001,7 +11011,7 @@ copy_images_for_pager(Screen *self, PyObject *src) {
 static PyObject *
 receive_images_for_pager(Screen *self, PyObject *args UNUSED) {
     if (!self->pager_images) Py_RETURN_FALSE;
-    grman_copy_images_for_pager(self->pager_images, self->grman, false);
+    grman_copy_images_for_pager(self->pager_images, self->grman, false, false);
     Py_CLEAR(self->pager_images);
     Py_RETURN_TRUE;
 }
@@ -12001,7 +12011,7 @@ static PyMethodDef methods[] = {
             MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS) MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS)
                 MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O) MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS)
                     MND(send_escape_code_to_child, METH_VARARGS) MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS)
-                        MND(copy_images_for_pager, METH_O) MND(live_history_subscribe, METH_VARARGS) MND(live_history_read, METH_O)
+                        MND(copy_images_for_pager, METH_VARARGS) MND(live_history_subscribe, METH_VARARGS) MND(live_history_read, METH_VARARGS)
                             MND(live_history_unsubscribe, METH_O) MND(receive_images_for_pager, METH_NOARGS) MND(grant_image_read_token, METH_VARARGS)
                                 MND(pager_virtual_placements, METH_NOARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
                                     MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(

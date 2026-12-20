@@ -144,8 +144,18 @@ void historybuf_live_unsubscribe(HistoryBuf *self, id_type id);
 // The text written to the reader since the last call, with the lines added
 // since, false if there is no such reader. screen_rows_given is set to the
 // number of the rows at the top of the screen that the reader will not be
-// given, as it was given them or is to skip them.
-bool historybuf_live_read(HistoryBuf *self, id_type id, ANSIBuf *as_ansi_buf, const uint8_t **data, size_t *sz, index_type *screen_rows_given);
+// given, as it was given them or is to skip them. placements are those of the
+// images in the history, written in the lines they start in, see
+// grman_pager_placements().
+bool historybuf_live_read(
+    HistoryBuf *self,
+    id_type id,
+    ANSIBuf *as_ansi_buf,
+    const PagerPlacement *placements,
+    size_t num_placements,
+    const uint8_t **data,
+    size_t *sz,
+    index_type *screen_rows_given);
 // Writes the lines not yet written to the readers, so that the lines can be
 // removed or renumbered without being lost
 void historybuf_live_flush(HistoryBuf *self, ANSIBuf *as_ansi_buf);

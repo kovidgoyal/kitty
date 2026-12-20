@@ -290,7 +290,9 @@ line lists them. The features are:
     scrollback, so INPUT_LINE_NUMBER can be the last line of the text, and
     there is no cursor. The text of the alternate screen is not live. kitty
     stops writing to a pager that does not read STDIN, once a lot is waiting to
-    be written.
+    be written. With ``images``, the lines appended place their images too,
+    which kitty copies to the screen of the pager before it writes them, and
+    an image keeps the id the pager refers to it by.
 
 ``live-tail``
     As ``live``, but the text also has the rows of the screen, up to the
