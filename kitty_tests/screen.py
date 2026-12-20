@@ -970,31 +970,35 @@ class TestScreen(BaseTest):
     def test_live_history(self):
         # The lines added to the history are given to its live readers, see HistoryLiveReader
 
-        def rows(data: bytes | None) -> list[str]:
-            self.assertIsNotNone(data)
+        def read(r: int) -> bytes:
+            ans = s.live_history_read(r)
+            self.assertIsNotNone(ans)
+            return ans[0]
+
+        def rows(data: bytes) -> list[str]:
             return data.decode().replace('\x1b[m', '').replace('\r\n', '\n|').replace('\r', '\r|').split('|')[:-1]
 
         s = self.create_screen(cols=3, lines=2, scrollback=2)
         r = s.live_history_subscribe()
-        self.ae(s.live_history_read(r), b'')
+        self.ae(read(r), b'')
         parse_bytes(s, b'a\r\nb\r\nc\r\nd')
-        self.ae(rows(s.live_history_read(r)), ['a\n', 'b\n'])
-        self.ae(s.live_history_read(r), b'')
+        self.ae(rows(read(r)), ['a\n', 'b\n'])
+        self.ae(read(r), b'')
         # lines removed from the full history before they are read, rows that
         # are continued end with \r only
         parse_bytes(s, b'\r\ne\r\nf\r\nghijk\r\nl')
-        self.ae(rows(s.live_history_read(r)), ['c\n', 'd\n', 'e\n', 'f\n', 'ghi\r'])
+        self.ae(rows(read(r)), ['c\n', 'd\n', 'e\n', 'f\n', 'ghi\r'])
         # readers are independent, the skipped lines are not given
         r2 = s.live_history_subscribe(1)
         parse_bytes(s, b'\r\nm\r\nn')
-        self.ae(rows(s.live_history_read(r)), ['jk\n', 'l\n'])
-        self.ae(rows(s.live_history_read(r2)), ['l\n'])
+        self.ae(rows(read(r)), ['jk\n', 'l\n'])
+        self.ae(rows(read(r2)), ['l\n'])
         s.live_history_unsubscribe(r2)
         self.assertIsNone(s.live_history_read(r2))
         # clearing the history gives its lines first, the screen, erased too,
         # then has a blank line
         parse_bytes(s, b'\r\no\x1b[3J\r\np')
-        self.ae(rows(s.live_history_read(r)), ['m\n', '\n'])
+        self.ae(rows(read(r)), ['m\n', '\n'])
         s.live_history_unsubscribe(r)
         self.assertIsNone(s.live_history_read(r))
 
@@ -1003,25 +1007,25 @@ class TestScreen(BaseTest):
         s = self.create_screen(cols=4, lines=2, scrollback=10)
         parse_bytes(s, b'a1\r\na2\r\na3\r\nbbbb')
         r = s.live_history_subscribe()
-        self.ae(rows(s.live_history_read(r)), [])
+        self.ae(rows(read(r)), [])
         parse_bytes(s, b'\r\nc')
-        self.ae(rows(s.live_history_read(r)), ['a3\n'])
+        self.ae(rows(read(r)), ['a3\n'])
         s.resize(2, 2)
-        self.ae(rows(s.live_history_read(r)), ['bb\r'])
+        self.ae(rows(read(r)), ['bb\r'])
         # the rest of the line, joined with the part given before, is given
         s.resize(2, 4)
-        self.ae(rows(s.live_history_read(r)), ['bb\n'])
+        self.ae(rows(read(r)), ['bb\n'])
         parse_bytes(s, b'\r\nd\r\ne')
-        self.ae(rows(s.live_history_read(r)), ['c\n'])
+        self.ae(rows(read(r)), ['c\n'])
         # the lines a reader skips, of the screen, stay skipped
         r2 = s.live_history_subscribe(2)
         s.resize(2, 1)
         parse_bytes(s, b'\r\nf')
-        self.ae(rows(s.live_history_read(r)), ['d\n'])
-        self.ae(rows(s.live_history_read(r2)), [])
+        self.ae(rows(read(r)), ['d\n'])
+        self.ae(rows(read(r2)), [])
         parse_bytes(s, b'\r\ng\r\nh')
-        self.ae(rows(s.live_history_read(r)), ['e\n', 'f\n'])
-        self.ae(rows(s.live_history_read(r2)), ['f\n'])
+        self.ae(rows(read(r)), ['e\n', 'f\n'])
+        self.ae(rows(read(r2)), ['f\n'])
 
         # The text of a live scrollback pager, the history with the rows of the
         # screen up to the cursor, followed by the lines added after them, is
@@ -1040,7 +1044,7 @@ class TestScreen(BaseTest):
         snapshot = text(3)
         r = s.live_history_subscribe(3)
         parse_bytes(s, b'k\x1b]8;;\x1b\\\r\nl\r\nmnopq\r\n\r\n\r\n\r\n\r\n')
-        self.ae(plain(snapshot + s.live_history_read(r).decode()), plain(text(0)))
+        self.ae(plain(snapshot + read(r).decode()), plain(text(0)))
         # the rows after those of the snapshot, written before the reader was added, are given
         self.assertNotIn('jk', plain(snapshot))
         self.assertIn('jk', plain(text(0)))
@@ -1049,11 +1053,63 @@ class TestScreen(BaseTest):
         s = self.create_screen(cols=3, lines=2, scrollback=10, options={'scrollback_fill_enlarged_window': True})
         r = s.live_history_subscribe()
         parse_bytes(s, b'a\r\nb\r\nc\r\nd')
-        self.ae(rows(s.live_history_read(r)), ['a\n', 'b\n'])
+        self.ae(rows(read(r)), ['a\n', 'b\n'])
         s.resize(4, 3)
         self.ae(str(s.line(0)), 'a')
         parse_bytes(s, b'\r\ne\r\nf\r\ng')
-        self.ae(rows(s.live_history_read(r)), ['c\n'])
+        self.ae(rows(read(r)), ['c\n'])
+
+    def test_live_tail(self):
+        # The updates of a live scrollback pager with the rows of the screen
+        # as the tail of its input, see LiveHistoryFeed
+        from kitty.scrollback_pager import LIVE_TAIL_DROP, LIVE_TAIL_START, live_update
+        from kitty.window import live_tail_text
+
+        def plain(x: str | bytes) -> str:
+            if isinstance(x, bytes):
+                x = x.decode()
+            x = x.replace(LIVE_TAIL_DROP.decode(), '<drop>').replace(LIVE_TAIL_START.decode(), '<start>')
+            return re.sub(r'\x1b\]8;;[^\x1b]*\x1b\\', '', x.replace('\x1b[m', ''))
+
+        def update(expected: str) -> None:
+            nonlocal tail
+            ans = live_update(s, r, tail, False)
+            self.assertIsNotNone(ans)
+            data, tail = ans
+            self.ae(plain(data), expected)
+
+        s = self.create_screen(cols=4, lines=3, scrollback=10, options={'scrollback_fill_enlarged_window': True})
+        parse_bytes(s, b'a\r\nb')
+        # the rows up to the cursor, as the rows after it are blank
+        tail = live_tail_text(s, 0, False)
+        self.ae(plain(tail), 'a\r\nb\r\n')
+        r = s.live_history_subscribe()
+        update('')
+        parse_bytes(s, b'c')
+        update('<drop><start>a\r\nbc\r\n')
+        parse_bytes(s, b'\r\nd\r\nefghi')
+        update('<drop>a\r\nbc\r\n<start>d\r\nefgh\ri\r')
+        update('')
+        parse_bytes(s, b'\x1b]8;;http://x\x1b\\j\r\nk\x1b]8;;\x1b\\\r\nl\r\nm')
+        update('<drop>d\r\nefgh\rij\r\n<start>k\r\nl\r\nm\r')
+        # the tail is kept while the alternate screen is used
+        parse_bytes(s, b'\x1b[?1049hX')
+        update('')
+        parse_bytes(s, b'\x1b[?1049l')
+        update('')
+        # the rows taken back from the history, which it was given, are not in the tail
+        s.resize(5, 4)
+        self.ae(str(s.line(1)), 'ij')
+        update('<drop><start>k\r\nl\r\nm\r')
+        s.live_history_unsubscribe(r)
+        self.assertIsNone(live_update(s, r, tail, False))
+        # a hyperlink open at the end of the lines, continued by the tail, is closed before the tail
+        s = self.create_screen(cols=4, lines=2, scrollback=10)
+        r = s.live_history_subscribe()
+        parse_bytes(s, b'\x1b]8;;http://x\x1b\\abcdef\x1b]8;;\x1b\\\r\ng')
+        ans = live_update(s, r, '', False)
+        self.assertIsNotNone(ans)
+        self.assertIn(b'abcd\r\x1b]8;;\x1b\\' + LIVE_TAIL_START, ans[0])
 
     def test_stdin_stream(self):
         import os

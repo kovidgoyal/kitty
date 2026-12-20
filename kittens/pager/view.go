@@ -555,7 +555,10 @@ func (self *View) ScrollToLineStart() error {
 // with other lines, rather than restyled, see Source.Restyle()
 func (self *View) SourceChanged(was_at_end bool) error {
 	if generation, _, _ := self.src.State(); generation != self.generation {
-		same_lines := self.src.SameLines(self.generation)
+		// the position is kept in the lines that are the same, or that
+		// continue them after the tail of live input was replaced
+		_, unchanged := self.src.Unchanged(self.generation)
+		same_lines := unchanged || self.src.SameLines(self.generation)
 		self.generation, self.win = generation, nil
 		clear(self.caches)
 		if !same_lines {

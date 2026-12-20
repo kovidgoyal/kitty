@@ -557,12 +557,22 @@ historybuf_live_unsubscribe(HistoryBuf *self, id_type id) {
 }
 
 bool
-historybuf_live_read(HistoryBuf *self, id_type id, ANSIBuf *as_ansi_buf, const uint8_t **data, size_t *sz) {
+historybuf_live_read(HistoryBuf *self, id_type id, ANSIBuf *as_ansi_buf, const uint8_t **data, size_t *sz, index_type *screen_rows_given) {
     if (!self->live) return false;
     for (size_t i = 0; i < self->live->count; i++) {
         HistoryLiveReader *r = self->live->items + i;
         if (r->id == id) {
             live_reader_flush(self, r, as_ansi_buf);
+            // The text read ends with no hyperlink open, as the text written
+            // after it, such as the rows of the screen, does not continue it,
+            // the next line opens it again
+            static const char close_hyperlink[] = "\x1b]8;;\x1b\\";
+            if (r->active_hyperlink_id && live_reader_ensure_space(r, sizeof(close_hyperlink) - 1)) {
+                memcpy(r->buf + r->len, close_hyperlink, sizeof(close_hyperlink) - 1);
+                r->len += sizeof(close_hyperlink) - 1;
+                r->active_hyperlink_id = 0;
+            }
+            *screen_rows_given = (index_type)(r->next > self->num_pushed ? MIN(r->next - self->num_pushed, (uint64_t)UINT32_MAX) : 0);
             *data = r->buf;
             *sz = r->len;
             // the caller copies the data before the history changes

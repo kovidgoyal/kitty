@@ -794,3 +794,41 @@ func TestWindowSkipsOutsideBand(t *testing.T) {
 		}
 	}
 }
+
+// The view of live input, the tail of which is replaced, stays where it is,
+// or at the end when following
+func TestViewOfTruncatedInput(t *testing.T) {
+	lines := func(from, to int) string {
+		var b strings.Builder
+		for i := from; i < to; i++ {
+			fmt.Fprintf(&b, "%d\n", i)
+		}
+		return b.String()
+	}
+	for _, follow := range []bool{false, true} {
+		s := NewSource()
+		s.Feed([]byte(lines(0, 30)))
+		v := new_test_view(t, s, follow, 10, 5)
+		if err := v.ScrollBy(10); err != nil {
+			t.Fatal(err)
+		}
+		if follow {
+			if err := v.ScrollToEnd(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.TruncateToLine(25)
+		s.Feed([]byte(lines(25, 40)))
+		if err := v.SourceChanged(follow); err != nil {
+			t.Fatal(err)
+		}
+		f := render(t, v)
+		expected := "10"
+		if follow {
+			expected = "35"
+		}
+		if strings.TrimSpace(f.Rows[0]) != expected {
+			t.Fatalf("follow: %v the first row is %q, not %q", follow, f.Rows[0], expected)
+		}
+	}
+}

@@ -101,6 +101,24 @@ func TestRowCounter(t *testing.T) {
 	if v.rows == old || !old.stopped.Load() {
 		t.Fatal("the rows were not counted again for another width")
 	}
+	// input truncated and appended to counts only the rows after the
+	// truncation again
+	_, _, num_lines := s.State()
+	for _, line := range []int{num_lines - 3, num_lines / 2, 0} {
+		old = v.rows
+		s.TruncateToLine(line)
+		s.Feed([]byte(data[half:]))
+		if err := v.SourceChanged(false); err != nil {
+			t.Fatal(err)
+		}
+		check_counted_rows(t, v, s, fmt.Sprintf("truncated to line %d", line))
+		if v.rows == old {
+			t.Fatalf("the rows were not counted after truncating to line %d", line)
+		}
+		if line > 100 && v.rows.first_row == 0 {
+			t.Fatalf("the rows before line %d were counted again", line)
+		}
+	}
 }
 
 //kitty:race

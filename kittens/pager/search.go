@@ -396,6 +396,19 @@ func (self *Search) restart(generation uint64) (restarted bool) {
 	return
 }
 
+// Go on with the search in the generation of the input, keeping the matches
+// in the lines before line, which are those of the generation searched, see
+// Source.Unchanged(). Returns whether matches were dropped, and the number kept.
+func (self *Search) resume(generation uint64, line int) (dropped bool, kept int) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	n := sort_index(self.matches, func(m Match) bool { return m.Line >= line })
+	dropped = n < len(self.matches)
+	self.generation, self.matches = generation, self.matches[:n]
+	self.searched, self.truncated, self.done = min(self.searched, line), false, false
+	return dropped, n
+}
+
 // Keep the matches found, and the number of lines from the first that were
 // searched. The search is done if at_end, or if there are more matches than
 // are kept, which are dropped. changed is called if there are new matches or
@@ -455,16 +468,40 @@ func (self *Search) run(input_done func() bool, changed func()) {
 		generation, _, num_lines := self.src.State()
 		if sc == nil || generation != sc.w.generation {
 			var err error
-			if sc, err = new_line_scanner(self.src, generation); err != nil {
+			lines, unchanged := 0, false
+			if sc != nil {
+				lines, unchanged = self.src.Unchanged(sc.w.generation)
+			}
+			if unchanged {
+				// only the lines from the checkpoint before the first that
+				// changed are searched again, as when the tail of live input
+				// is replaced, see Source.Truncate()
+				var cp checkpoint
+				if _, cp, unchanged = self.src.CheckpointForLine(generation, lines); unchanged {
+					if sc, err = new_line_scanner_at(self.src, generation, cp.line); err == nil {
+						found = found[:0]
+						var dropped bool
+						if dropped, kept = self.resume(generation, cp.line); dropped {
+							changed()
+						}
+					}
+				}
+			}
+			if !unchanged {
+				sc, err = new_line_scanner(self.src, generation)
+				if err == nil {
+					found, kept = found[:0], 0
+					if self.restart(generation) {
+						changed()
+					}
+				}
+			}
+			if err != nil {
 				self.lock.Lock()
 				self.err, self.done = fmt.Errorf("Searching failed: %w", err), true
 				self.lock.Unlock()
 				changed()
 				return
-			}
-			found, kept = found[:0], 0
-			if self.restart(generation) {
-				changed()
 			}
 		}
 		parsed := false

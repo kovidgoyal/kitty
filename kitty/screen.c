@@ -10949,8 +10949,10 @@ live_history_read(Screen *self, PyObject *id) {
     if (PyErr_Occurred()) return NULL;
     const uint8_t *data;
     size_t sz;
-    if (!historybuf_live_read(self->historybuf, rid, &self->as_ansi_buf, &data, &sz)) Py_RETURN_NONE;
-    return PyBytes_FromStringAndSize((const char *)data, sz);
+    index_type screen_rows_given;
+    if (!historybuf_live_read(self->historybuf, rid, &self->as_ansi_buf, &data, &sz, &screen_rows_given)) Py_RETURN_NONE;
+    // y# makes None of NULL, which the buffer of a reader given nothing yet is
+    return Py_BuildValue("y#I", data ? (const char *)data : "", (Py_ssize_t)sz, screen_rows_given);
 }
 
 static PyObject *

@@ -554,10 +554,16 @@ func (self *app) apply_input_changes() error {
 	// the generation is checked as well, as the input can be restyled
 	// before it is told that it changed, see rehighlight()
 	if generation, _, _ := self.src.State(); self.input_changed.Swap(false) || generation != self.view.generation {
-		if generation, _, _ := self.src.State(); generation != self.view.generation {
+		// the lines that are the same as those drawn, as when the tail of live
+		// input was replaced, see Source.Truncate()
+		unchanged_lines, unchanged := self.src.Unchanged(self.view.generation)
+		if generation, _, _ := self.src.State(); generation != self.view.generation && !unchanged {
 			// the images of the input replaced, see images.go
 			self.images.reset(self.term)
 			self.virtual_sent = 0
+		}
+		if unchanged && generation != self.view.generation {
+			self.input_truncated(unchanged_lines)
 		}
 		if self.start_line > -1 {
 			if err := self.view.SourceChanged(false); err != nil {
@@ -565,7 +571,7 @@ func (self *app) apply_input_changes() error {
 			}
 			return self.apply_start_line()
 		}
-		if generation, _, _ := self.src.State(); generation != self.view.generation && !self.src.SameLines(self.view.generation) {
+		if generation, _, _ := self.src.State(); generation != self.view.generation && !unchanged && !self.src.SameLines(self.view.generation) {
 			// the lines of the selection, labels and marks are of the input replaced
 			self.clear_selection()
 			self.visual, self.hints = nil, nil
@@ -578,6 +584,22 @@ func (self *app) apply_input_changes() error {
 		return self.view.SourceChanged(self.was_at_end || self.following)
 	}
 	return nil
+}
+
+// The lines of the input from the line on were replaced, see
+// Source.Truncate(). The selection in them is no longer of their text.
+func (self *app) input_truncated(line int) {
+	in_lines := func(pos tui.LinePos) bool { p, ok := pos.(sel_line); return ok && p.line >= line }
+	selected := !self.selection.IsEmpty() && (in_lines(self.selection.StartLine()) || in_lines(self.selection.EndLine()))
+	if selected || (self.block != nil && (self.block.first.Line >= line || self.block.last.Line >= line)) {
+		if self.visual != nil && self.visual.selecting != no_selection {
+			self.stop_selecting()
+		} else {
+			self.clear_selection()
+		}
+	}
+	// the virtual placements removed are sent again, see images.go
+	self.virtual_sent = min(self.virtual_sent, self.src.NumVirtualPlacements())
 }
 
 // Do the action of a shortcut

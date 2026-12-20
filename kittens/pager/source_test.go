@@ -147,6 +147,89 @@ func TestSourceCheckpoints(t *testing.T) {
 	}
 }
 
+// Truncating a source leaves it as a source fed the data up to the offset,
+// in a new generation, that more data continues, see Source.Truncate()
+func TestSourceTruncate(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	var b strings.Builder
+	for i := range 120 {
+		switch r.IntN(8) {
+		case 0:
+			fmt.Fprintf(&b, "\x1b_Ga=p,i=%d,r=%d\x1b\\", 1+r.IntN(5), 1+r.IntN(4))
+		case 1:
+			fmt.Fprintf(&b, "\x1b_Ga=p,U=1,i=%d,c=2,r=1\x1b\\", 1+r.IntN(5))
+		case 2:
+			fmt.Fprintf(&b, "\x1b]66;s=2;ab\x07")
+		case 3:
+			fmt.Fprintf(&b, "\x1b[3%dm\x1b]8;;http://%d\x1b\\", r.IntN(8), i)
+		}
+		fmt.Fprintf(&b, "line %d", i)
+		if r.IntN(4) > 0 {
+			b.WriteString("\n")
+		}
+	}
+	data := b.String()
+	// the offsets the parser is in ground state at, after a line or text
+	var offsets []int
+	for i := range len(data) {
+		if data[i] == '\n' || data[i] == ' ' {
+			offsets = append(offsets, i+1)
+		}
+	}
+	state := func(s *Source) string {
+		g, size, lines := s.State()
+		_ = g
+		h := s.scanner
+		return fmt.Sprintf("size: %d lines: %d checkpoints: %#v placed: %#v virtual: %d images: %#v reach: %d style: %#v link: %s graphics: %d after: %v",
+			size, lines, s.checkpoints, h.placed, len(h.virtual), h.image_lines(), h.reach, h.style, h.hyperlink_url, h.graphics, h.text_after_break)
+	}
+	for range 20 {
+		at, more := offsets[r.IntN(len(offsets))], offsets[r.IntN(len(offsets))]
+		s := new_source(r, int64(1+r.IntN(300)), data)
+		generation, _, _ := s.State()
+		s.Truncate(int64(at))
+		expected := new_source(r, s.checkpoint_interval, data[:at])
+		if diff := cmp.Diff(state(expected), state(s)); diff != "" {
+			t.Fatalf("truncated at %d:\n%s", at, diff)
+		}
+		lines, ok := s.Unchanged(generation)
+		if _, _, n := expected.State(); !ok || lines != n-1 && lines != n {
+			t.Fatalf("unchanged lines after truncating at %d: %d %v of %d", at, lines, ok, n)
+		}
+		if g, _, _ := s.State(); g == generation || s.DataAt(generation, 0, 1) != nil {
+			t.Fatal("not a new generation")
+		}
+		s.Feed([]byte(data[at:max(at, more)]))
+		s.Feed([]byte(data[max(at, more):]))
+		expected = new_source(r, s.checkpoint_interval, data)
+		if diff := cmp.Diff(state(expected), state(s)); diff != "" {
+			t.Fatalf("fed after truncating at %d:\n%s", at, diff)
+		}
+		if source_data(s) != source_data(expected) {
+			t.Fatal("the data differs")
+		}
+	}
+	// the generations before the truncations it no longer remembers
+	s := NewSource()
+	s.Feed([]byte("a\nb"))
+	first, _, _ := s.State()
+	for range max_truncations + 1 {
+		s.Feed([]byte("c"))
+		s.Truncate(3)
+	}
+	if _, ok := s.Unchanged(first); ok {
+		t.Fatal("a generation too old is unchanged")
+	}
+	g, _, _ := s.State()
+	if lines, ok := s.Unchanged(g); !ok || lines != math.MaxInt {
+		t.Fatalf("the current generation: %d %v", lines, ok)
+	}
+	s.Clear()
+	if _, ok := s.Unchanged(g); ok {
+		t.Fatal("unchanged after clearing")
+	}
+}
+
 func TestSourceClear(t *testing.T) {
 	s := NewSource()
 	s.Feed([]byte("abc\ndef\n"))

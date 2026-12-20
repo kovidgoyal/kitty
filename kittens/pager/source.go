@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 
@@ -15,8 +16,8 @@ import (
 
 var _ = fmt.Print
 
-// The input is kept in chunks of this size, which are never reallocated, so
-// that slices of them stay valid while more data is added
+// The input is kept in chunks of this size, the data in which is never
+// changed, so that slices of them stay valid while more data is added
 const chunk_size = 1 << 20
 
 // The default number of bytes of input between checkpoints, see Source
@@ -56,7 +57,11 @@ type checkpoint struct {
 	// images in them, see View.checkpoint_for(). For a checkpoint at the
 	// start of a line, whether image_lines is zero.
 	clear_of_images bool
-	style           vt.CellStyle
+	// The last line that scaled text can reach and the number of virtual
+	// placements before the checkpoint, so that the data after it can be
+	// removed, see Source.Truncate()
+	reach, virtual int
+	style          vt.CellStyle
 	// The active hyperlink, if url is not empty
 	hyperlink_id, hyperlink_url string
 }
@@ -102,9 +107,9 @@ type scan_handler struct {
 	terminal_images bool
 }
 
-// An image the graphics command placed, counting the commands from 1
+// An image the graphics command placed, counting the commands from 1, in the line
 type placed_image struct {
-	n int
+	n, line int
 	vt.PlacedImage
 }
 
@@ -131,7 +136,7 @@ func (h *scan_handler) HandleGraphicsCommand(cmd *vt.GraphicsCommand, payload []
 			h.virtual = append(h.virtual, p)
 		}
 	} else {
-		h.placed = append(h.placed, placed_image{n: h.graphics, PlacedImage: p})
+		h.placed = append(h.placed, placed_image{n: h.graphics, line: h.line_breaks, PlacedImage: p})
 		h.images = append(h.images, image_reach{start: h.line_breaks, reach: h.line_breaks + max_image_rows(&p.Cmd) - 1})
 	}
 }
@@ -216,11 +221,16 @@ type Source struct {
 	// The number of newlines after the last checkpoint, before next_checkpoint
 	newlines_since_checkpoint int
 	scanner                   *scan_handler
-	// Changes when the input starts again, see Clear() and Restyle()
+	// Changes when the input starts again, see Clear() and Restyle(), or
+	// some of it is removed, see Truncate()
 	generation uint64
 	// The first generation with the lines of the input as they are, which
 	// Restyle() does not change, see SameLines()
 	lines_since uint64
+	// The generations that Truncate() made since the input last started
+	// again, before which the input is that of truncated_since, see Unchanged()
+	truncations     []truncation
+	truncated_since uint64
 	// Whether the terminal has the images that the input places without
 	// transmitting them, see SetTerminalImages()
 	terminal_images bool
@@ -248,13 +258,123 @@ func NewSource() *Source {
 
 func (self *Source) reset() {
 	self.chunks, self.size, self.plain = nil, 0, true
-	self.checkpoints = []checkpoint{{safe: true, clear_of_images: true}}
+	self.checkpoints = []checkpoint{{safe: true, clear_of_images: true, reach: -1}}
 	self.next_checkpoint, self.newlines_since_checkpoint = self.checkpoint_interval, 0
 	self.scanner = &scan_handler{
 		reach: -1, store: vt.NewImages(), in_terminal: map[uint32]bool{}, used_ids: map[uint32]bool{}, terminal_images: self.terminal_images}
 	self.scanner.parser = vt.NewParser(self.scanner)
 	self.generation++
 	self.lines_since = self.generation
+	self.truncations, self.truncated_since = self.truncations[:0], self.generation
+}
+
+// A generation that Truncate() made, the lines before line, counting from 0,
+// are those of the generation before it
+type truncation struct {
+	generation uint64
+	line       int
+}
+
+// The most truncations remembered, see Unchanged()
+const max_truncations = 1024
+
+// Remove the data from the offset on, which must be where the data added
+// after it started, as Feed() can be called with the data before it, in a
+// new generation. The lines before the line the offset is in stay the same,
+// see Unchanged(). Used for the tail of live input, which is replaced by
+// newer data, see live_input.
+func (self *Source) Truncate(offset int64) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.truncate(offset)
+}
+
+// Truncate() at the start of the line, counting from 0
+func (self *Source) TruncateToLine(line int) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.truncate(self.offset_of_line(line))
+}
+
+func (self *Source) truncate(offset int64) {
+	offset = max(0, offset)
+	if offset >= self.size {
+		return
+	}
+	// the chunk the offset is in is copied rather than changed, as the slices
+	// DataAt() gave do not change. Appending to the copy, which has room for
+	// the data it keeps only, moves it rather than changing it, see feed().
+	ci := int(offset / chunk_size)
+	chunks := slices.Clone(self.chunks[:ci])
+	if keep := int(offset % chunk_size); keep > 0 {
+		chunks = append(chunks, slices.Clone(self.chunks[ci][:keep]))
+	}
+	// the state of the scanner at the last checkpoint before the offset, from
+	// which the data up to the offset is scanned again
+	idx, found := slices.BinarySearchFunc(self.checkpoints, offset, func(c checkpoint, o int64) int { return int(c.offset - o) })
+	if !found {
+		idx--
+	}
+	cp := self.checkpoints[idx]
+	self.checkpoints = slices.Clone(self.checkpoints[:idx+1])
+	h := self.scanner
+	h.parser = vt.NewParser(h)
+	h.style, h.hyperlink_id, h.hyperlink_url = cp.style, cp.hyperlink_id, cp.hyperlink_url
+	h.line_breaks, h.reach, h.text_after_break, h.graphics = cp.line, cp.reach, false, cp.graphics
+	h.placed = slices.Clone(h.placed[:sort_index(h.placed, func(p placed_image) bool { return p.n > cp.graphics })])
+	h.virtual = slices.Clone(h.virtual[:min(len(h.virtual), cp.virtual)])
+	h.images = h.images[:0]
+	for _, p := range h.placed {
+		if r := (image_reach{start: p.line, reach: p.line + max_image_rows(&p.Cmd) - 1}); r.reach >= cp.line {
+			h.images = append(h.images, r)
+		}
+	}
+	self.chunks, self.size = chunks, offset
+	self.next_checkpoint, self.newlines_since_checkpoint = cp.offset+self.checkpoint_interval, 0
+	for o := cp.offset; o < offset; {
+		c := self.chunks[o/chunk_size]
+		data := c[o%chunk_size:]
+		self.scan(data, o)
+		o += int64(len(data))
+	}
+	self.generation++
+	self.lines_since = self.generation
+	if len(self.truncations) >= max_truncations {
+		// the generations before the oldest kept are no longer known to continue
+		self.truncated_since = self.truncations[max_truncations/2-1].generation
+		self.truncations = slices.Delete(self.truncations, 0, max_truncations/2)
+	}
+	self.truncations = append(self.truncations, truncation{generation: self.generation, line: h.line_breaks})
+}
+
+// The index of the first item for which after is true, after all the items
+// for which it is false, len(items) if there is none
+func sort_index[T any](items []T, after func(T) bool) int {
+	i, _ := slices.BinarySearchFunc(items, true, func(x T, _ bool) int {
+		if after(x) {
+			return 1
+		}
+		return -1
+	})
+	return i
+}
+
+// The number of lines from the first that the input of the generation has
+// as they are now, with the same data, when only Truncate() changed the input
+// since, and whether it did. math.MaxInt for the current generation.
+func (self *Source) Unchanged(generation uint64) (lines int, ok bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if generation < self.truncated_since || generation > self.generation {
+		return 0, false
+	}
+	lines = math.MaxInt
+	for _, t := range self.truncations {
+		if t.generation > generation {
+			lines = min(lines, t.line)
+		}
+	}
+	return lines, true
 }
 
 // Remove all the data, for input that starts again, such as a file that was truncated
@@ -371,6 +491,7 @@ func (self *Source) scan(data []byte, offset int64) {
 			image_lines := h.image_lines()
 			self.checkpoints = append(self.checkpoints, checkpoint{
 				offset: offset, line: h.line_breaks, style: h.style, safe: h.reach < h.line_breaks, image_lines: image_lines,
+				reach: h.reach, virtual: len(h.virtual),
 				clear_of_images: image_lines == 0, graphics: h.graphics, hyperlink_id: h.hyperlink_id, hyperlink_url: h.hyperlink_url})
 			self.next_checkpoint, self.newlines_since_checkpoint = offset+self.checkpoint_interval, 0
 		}
@@ -491,6 +612,13 @@ func (self *Source) ImageIdsUsed(ids ...uint32) bool {
 		}
 	}
 	return false
+}
+
+// The number of virtual placements of images read
+func (self *Source) NumVirtualPlacements() int {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return len(self.scanner.virtual)
 }
 
 // The virtual placements of images read, after the first skip of them

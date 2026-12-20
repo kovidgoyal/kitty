@@ -2916,6 +2916,7 @@ class Boss:
         pager: ScrollbackPager | None = None,
         kitten_args: Sequence[str] = (),
         live_skip: int = -1,
+        live_tail: str | None = None,
     ) -> Window | None:
         # pager: the scrollback pager, as given by Boss.scrollback_pager(), which tells what data can have
         # with_images: data places the images of window, see Window.as_text(), which are copied to the window of the pager
@@ -2924,9 +2925,20 @@ class Boss:
         # title: the title of the window of the pager, that of window followed by (history), if empty
         # live_skip: when not negative, the lines added to the history of window are appended to data, after the
         # first live_skip of them, which are the rows of the screen data ends with, see LiveHistoryFeed
+        # live_tail: when not None, the lines added to the history of window are appended to data, which ends with
+        # this tail, the rows of the screen, replaced as they change, see LiveHistoryFeed
         if pager is None:
             pager = self.scrollback_pager()
-        provided = frozenset(name for name, present in (('images', with_images), ('wrap-markers', with_wrap_markers), ('live', live_skip > -1)) if present)
+        provided = frozenset(
+            name
+            for name, present in (
+                ('images', with_images),
+                ('wrap-markers', with_wrap_markers),
+                ('live', live_skip > -1),
+                ('live-tail', live_tail is not None),
+            )
+            if present
+        )
         cursor_line, cursor_column = (window.screen.cursor.y + 1, window.screen.cursor.x + 1) if report_cursor else (0, 0)
         title = title or _('{} (history)').format(window.title)
         cmd = scrollback_pager_cmdline(pager, input_line_number, cursor_line, cursor_column, provided, kitten_args, title)
@@ -2935,10 +2947,11 @@ class Boss:
             bdata = data.encode('utf-8') if isinstance(data, str) else data
             stdin: bytes | StdinStream = bdata
             feed: LiveHistoryFeed | None = None
-            if live_skip > -1:
+            if live_skip > -1 or live_tail is not None:
                 # the reader is added with data, before any more lines are added to the history
                 stdin = StdinStream(bdata)
-                feed = LiveHistoryFeed(window.id, window.screen.live_history_subscribe(live_skip), stdin)
+                reader_id = window.screen.live_history_subscribe(max(0, live_skip))
+                feed = LiveHistoryFeed(window.id, reader_id, stdin, live_tail, with_images)
             # The pager kitten sets the title of its window, to that of the
             # file it shows, so the title is not an override for it
             override_title = None if pager.kitten_args_at else title

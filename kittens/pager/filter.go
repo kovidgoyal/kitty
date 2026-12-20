@@ -121,12 +121,38 @@ func (self *filter) run(base_done func() bool, out *Source, changed func(), fini
 		if sc == nil || generation != sc.w.generation {
 			restarted := sc != nil
 			var err error
-			if sc, err = new_line_scanner(src, generation); err != nil {
+			lines, unchanged := 0, false
+			if sc != nil {
+				lines, unchanged = src.Unchanged(sc.w.generation)
+			}
+			var cp checkpoint
+			if unchanged {
+				_, cp, unchanged = src.CheckpointForLine(generation, lines)
+			}
+			if unchanged {
+				// only the lines from the checkpoint before the first that
+				// changed are filtered again, as when the tail of live input
+				// is replaced, see Source.Truncate()
+				sc, err = new_line_scanner_at(src, generation, cp.line)
+			} else {
+				sc, err = new_line_scanner(src, generation)
+			}
+			if err != nil {
 				finished(fmt.Errorf("Filtering failed: %w", err))
 				return
 			}
 			sc.with_ansi = true
-			if restarted {
+			if unchanged {
+				self.lock.Lock()
+				n := sort_index(self.lines, func(l int) bool { return l >= cp.line })
+				dropped := n < len(self.lines)
+				self.lines = self.lines[:n]
+				self.lock.Unlock()
+				if dropped {
+					out.TruncateToLine(n)
+					changed()
+				}
+			} else if restarted {
 				// the text started again, such as a file that was truncated
 				self.lock.Lock()
 				self.lines = nil

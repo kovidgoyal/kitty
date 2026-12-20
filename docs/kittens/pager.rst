@@ -292,6 +292,17 @@ line lists them. The features are:
     stops writing to a pager that does not read STDIN, once a lot is waiting to
     be written.
 
+``live-tail``
+    As ``live``, but the text also has the rows of the screen, up to the
+    cursor or the last row that is not blank, which change as the window gets
+    output, and there is a cursor. They follow :code:`ESC P
+    @kitty-pager-tail|start ESC \\`, which starts the tail of the text, that
+    the pager is to remove when it reads :code:`ESC P @kitty-pager-tail|drop
+    ESC \\`. kitty writes the drop, the lines that scrolled into the scrollback,
+    the start and the rows of the screen, whenever they change. A row that the
+    window pulls back from the scrollback to the screen, as when it gets
+    taller, stays in the text as it was, and is not in the tail.
+
 kitty sets :envvar:`KITTY_PAGER_PROVIDED` in the environment of the pager to
 the features the text it is given has, separated by commas, as the images are
 not in the text of the alternate screen, for instance.

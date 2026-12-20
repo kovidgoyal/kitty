@@ -758,7 +758,10 @@ type=bool-set
 The input is the history of a window that kitty keeps appending the lines
 the window gets to, while the pager runs. The line of :option:`--line` is
 then shown as soon as it is read, as the input does not have the lines to fill
-the window from it until the window gets them.
+the window from it until the window gets them. The tail of the input, from the
+:code:`ESC P @kitty-pager-tail|start ESC \\\\` marker, is removed when a
+:code:`ESC P @kitty-pager-tail|drop ESC \\\\` marker is read, as kitty replaces
+the rows of the screen of the window with the text they then have.
 
 
 --syntax

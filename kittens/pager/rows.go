@@ -5,6 +5,7 @@ package pager
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -75,11 +76,13 @@ type row_counter struct {
 	// Whether the goroutine is counting, which then has the window
 	running bool
 
-	// The window that lays out the input, the next line whose row can be
-	// kept, the last checkpoint at or before it, and the checkpoints after
-	// it, from the index next, used by whatever counts, the goroutine while
-	// running, and the last line the checkpoints were looked up at
+	// The window that lays out the input, the row it starts in, the next
+	// line whose row can be kept, the last checkpoint at or before it, and
+	// the checkpoints after it, from the index next, used by whatever
+	// counts, the goroutine while running, and the last line the
+	// checkpoints were looked up at
 	w                 *window
+	first_row         int
 	next_line         int
 	checkpoint        checkpoint_line
 	pending           []checkpoint_line
@@ -108,6 +111,38 @@ func new_row_counter(src *Source, generation uint64, l layout) (*row_counter, er
 		checkpoint: checkpoint_line{start.line, start.safe}}, nil
 }
 
+// A counter of the rows of the generation of the source, which has the
+// lines before line of the generation counted, see Source.Unchanged(), that
+// keeps the rows counted of the lines before the last safe checkpoint before
+// line, and counts the rest. nil if it has no such checkpoint, or the source
+// is no longer of the generation.
+func (self *row_counter) resumed(generation uint64, line int) (*row_counter, error) {
+	self.lock.Lock()
+	marks := self.marks[:sort.Search(len(self.marks), func(i int) bool { return self.marks[i].line > line })]
+	for i := len(marks) - 1; i >= 0; i-- {
+		m := marks[i]
+		idx, cp, ok := self.src.CheckpointForLine(generation, m.line)
+		if !ok {
+			break
+		}
+		if cp.line != m.line || !cp.safe {
+			continue
+		}
+		marks = slices.Clone(marks[:i])
+		self.lock.Unlock()
+		w, err := new_window(self.src, generation, cp, self.layout, count_history, nil)
+		if err != nil {
+			return nil, err
+		}
+		return &row_counter{
+			src: self.src, generation: generation, layout: self.layout, w: w, first_row: m.row, marks: marks, rows: m.row,
+			offset: cp.offset, next_line: m.line, cached_line: -1, next: idx + 1, looked_up_through: m.line - 1,
+			checkpoint: checkpoint_line{cp.line, cp.safe}}, nil
+	}
+	self.lock.Unlock()
+	return nil, nil
+}
+
 // The layout that the rows of the view are counted in
 func (self *View) count_layout() layout {
 	if self.wrap {
@@ -126,7 +161,7 @@ func (self *row_counter) count(limit int64) {
 		self.lock.Lock()
 		defer self.lock.Unlock()
 		self.marks = append(self.marks, marks...)
-		self.rows, self.offset = self.w.num_rows(), self.w.offset
+		self.rows, self.offset = self.first_row+self.w.num_rows(), self.w.offset
 		marks = marks[:0]
 	}
 	for steps := 1; self.w.offset < limit && !self.stopped.Load(); steps++ {
@@ -170,9 +205,9 @@ func (self *row_counter) record(marks []row_mark) []row_mark {
 		}
 		switch n := line - self.checkpoint.line; {
 		case n == 0 && self.checkpoint.safe:
-			marks = append(marks, row_mark{line, w.line_start(line), true})
+			marks = append(marks, row_mark{line, self.first_row + w.line_start(line), true})
 		case n <= unsafe_lines && !self.checkpoint.safe:
-			marks = append(marks, row_mark{line, w.line_start(line), n == unsafe_lines})
+			marks = append(marks, row_mark{line, self.first_row + w.line_start(line), n == unsafe_lines})
 		}
 	}
 	w.forget_lines_before(last)
@@ -360,10 +395,19 @@ func (self *View) row_counter() (*row_counter, error) {
 	if c := self.rows; c != nil && c.generation == self.generation && c.layout == l {
 		return c, nil
 	}
+	var c *row_counter
+	var err error
 	if self.rows != nil {
 		self.rows.stop()
+		// the rows of the lines that are the same are kept, as when the
+		// tail of live input is replaced, see Source.Truncate()
+		if lines, unchanged := self.src.Unchanged(self.rows.generation); unchanged && self.rows.layout == l {
+			c, err = self.rows.resumed(self.generation, lines)
+		}
 	}
-	c, err := new_row_counter(self.src, self.generation, l)
+	if c == nil && err == nil {
+		c, err = new_row_counter(self.src, self.generation, l)
+	}
 	self.rows = c
 	return c, err
 }

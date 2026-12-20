@@ -73,6 +73,8 @@ type input_options struct {
 	stopped func(offset int64)
 	// Whether to go on following f, at its end, nil to follow it forever, if follow is set
 	keep_following func() bool
+	// The input has the markers of --live-input, see live_input
+	live bool
 }
 
 // Read the data of f into the source, calling grew after the source changed.
@@ -105,10 +107,35 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 		follow = st.Mode().IsRegular()
 	}
 	buf := make([]byte, read_size)
+	var live *live_input
+	if opts.live {
+		live = new_live_input()
+	}
 	for {
-		data, eof, rerr := read_some(f, buf, opts)
+		var data []byte
+		var eof bool
+		var rerr error
+		if live == nil {
+			data, eof, rerr = read_some(f, buf, opts)
+			if len(data) > 0 {
+				src.Feed(data)
+			}
+		} else {
+			data, eof, rerr = read_raw(f, buf)
+			live.feed(data, src, func(data []byte) {
+				if live.dropped {
+					// the rows of the input as it was first given are found
+					if opts.rows != nil {
+						opts.rows.finish()
+					}
+					opts.rows = nil
+				}
+				if data = prepare_input(data, opts); len(data) > 0 {
+					src.Feed(data)
+				}
+			})
+		}
 		if len(data) > 0 {
-			src.Feed(data)
 			grew()
 		}
 		switch {
@@ -139,14 +166,26 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 // markers removed, see input_options, and whether f is at its end. Waits for
 // f to be ready to read, if it was not, see wait_for_data().
 func read_some(f *os.File, buf []byte, opts input_options) (data []byte, eof bool, err error) {
-	n, err := f.Read(buf)
-	data = buf[:max(0, n)]
+	data, eof, err = read_raw(f, buf)
+	return prepare_input(data, opts), eof, err
+}
+
+// The data read with the rows looked for, and the \r of wrap markers removed, see input_options
+func prepare_input(data []byte, opts input_options) []byte {
 	if opts.rows != nil {
 		opts.rows.scan(data)
 	}
 	if opts.wrap_markers {
 		data = bytes.ReplaceAll(data, []byte{'\r'}, nil)
 	}
+	return data
+}
+
+// Read some of f into buf, returning the data read and whether f is at its
+// end. Waits for f to be ready to read, if it was not, see wait_for_data().
+func read_raw(f *os.File, buf []byte) (data []byte, eof bool, err error) {
+	n, err := f.Read(buf)
+	data = buf[:max(0, n)]
 	switch {
 	case err == nil, errors.Is(err, unix.EINTR):
 		return data, false, nil

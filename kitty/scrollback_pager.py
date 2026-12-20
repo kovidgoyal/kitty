@@ -13,7 +13,7 @@ from .fast_data_types import add_timer, get_boss, remove_timer, stdin_stream_clo
 from .utils import log_error, which
 
 if TYPE_CHECKING:
-    from .fast_data_types import StdinStreamHandle
+    from .fast_data_types import Screen, StdinStreamHandle
 
 # An argument of the command line, removed from it, that lists the features
 # of kitty the pager supports, separated by commas, such as
@@ -28,7 +28,13 @@ PROVIDED_ENV_VAR = 'KITTY_PAGER_PROVIDED'
 # the row is not continued by the next one, as with launch --stdin-add-line-wrap-markers
 # live: the input stays open while the pager runs, the lines added to the
 # history of the window after it is opened are appended to it, see LiveHistoryFeed
-KNOWN_FEATURES = frozenset({'images', 'wrap-markers', 'live'})
+# live-tail: as live, with the rows of the screen as the tail of the input,
+# which is replaced, see LIVE_TAIL_START
+KNOWN_FEATURES = frozenset({'images', 'wrap-markers', 'live', 'live-tail'})
+# The markers of live-tail, the data after the first is the tail, which the
+# second removes
+LIVE_TAIL_START = b'\x1bP@kitty-pager-tail|start\x1b\\'
+LIVE_TAIL_DROP = b'\x1bP@kitty-pager-tail|drop\x1b\\'
 
 
 class ScrollbackPager(NamedTuple):
@@ -134,7 +140,7 @@ def scrollback_pager_cmdline(
             auto.append('--role=scrollback')
         if 'wrap-markers' in provided:
             auto.append('--wrap-markers')
-        if 'live' in provided:
+        if 'live' in provided or 'live-tail' in provided:
             auto.append('--live-input')
         if title:
             auto.append(f'--title={title}')
@@ -191,17 +197,42 @@ class StdinStream:
                 self.handle = None
 
 
+def live_update(screen: 'Screen', reader_id: int, tail: str | None, with_images: bool) -> tuple[bytes, str | None] | None:
+    # The data to append to the input of a live scrollback pager, the lines
+    # added to the history of the screen since the last update, and, if tail
+    # is not None, the new tail, which replaces tail, with the markers of
+    # live-tail, see LIVE_TAIL_START, and the new tail. Empty data when
+    # nothing changed. None when the reader is gone.
+    from .window import live_tail_text
+
+    ans = screen.live_history_read(reader_id)
+    if ans is None:
+        return None
+    data, rows_given = ans
+    if tail is None:
+        return data, None
+    new_tail = live_tail_text(screen, rows_given, with_images)
+    if new_tail is None:
+        # the tail stays as it is while the alternate screen is used
+        new_tail = tail
+    if not data and new_tail == tail:
+        return b'', tail
+    return LIVE_TAIL_DROP + data + LIVE_TAIL_START + new_tail.encode(), new_tail
+
+
 class LiveHistoryFeed:
     # Appends the lines added to the history of a window to the input of its
-    # scrollback pager, until either window is closed. The lines are read from
-    # the history periodically, so that there is no cost for the lines added,
-    # see HistoryLiveReader. Reading them stops the moment the pager stops
-    # reading its input.
+    # scrollback pager, with the rows of its screen as the tail of the input,
+    # if tail is not None, until either window is closed. The lines are read
+    # from the history periodically, so that there is no cost for the lines
+    # added, see HistoryLiveReader. Reading them stops the moment the pager
+    # stops reading its input.
 
     interval = 0.1
 
-    def __init__(self, window_id: int, reader_id: int, stream: StdinStream):
+    def __init__(self, window_id: int, reader_id: int, stream: StdinStream, tail: str | None = None, with_images: bool = False):
         self.window_id, self.reader_id, self.stream = window_id, reader_id, stream
+        self.tail, self.with_images = tail, with_images
         self.pager_window_id = 0
         self.timer_id = add_timer(self.tick, self.interval, True)
 
@@ -211,8 +242,12 @@ class LiveHistoryFeed:
         if w is None or w.destroyed or (self.pager_window_id and self.pager_window_id not in boss.window_id_map):
             self.close()
             return
-        data = w.screen.live_history_read(self.reader_id)
-        if data is None or (data and not self.stream.write(data)):
+        ans = live_update(w.screen, self.reader_id, self.tail, self.with_images)
+        if ans is None:
+            self.close()
+            return
+        data, self.tail = ans
+        if data and not self.stream.write(data):
             self.close()
 
     def close(self) -> None:

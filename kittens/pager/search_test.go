@@ -343,6 +343,22 @@ func TestSearchGrowingInput(t *testing.T) {
 	if m, _ := s.in_line(1); m[0] != (Match{1, 1, 2}) {
 		t.Fatalf("the match in the second line is %v", m[0])
 	}
+	// the tail of live input replaced keeps the matches before it
+	src.Feed([]byte("cx\n"))
+	s.InputChanged()
+	wait_for(func() bool { m, _ := s.in_line(2); return len(m) == 1 }, "the third line")
+	src.TruncateToLine(2)
+	src.Feed([]byte("dxx\n"))
+	s.InputChanged()
+	wait_for(func() bool { m, _ := s.in_line(2); return len(m) == 2 }, "the replaced tail")
+	var found []Match
+	for line := range 3 {
+		m, _ := s.in_line(line)
+		found = append(found, m...)
+	}
+	if diff := cmp.Diff([]Match{{0, 1, 2}, {1, 1, 2}, {2, 1, 2}, {2, 2, 3}}, found); diff != "" {
+		t.Fatalf("matches after the tail was replaced:\n%s", diff)
+	}
 	// the input starting again, as a followed file that was truncated does, starts the search again
 	src.Clear()
 	src.Feed([]byte("yyx\n"))
@@ -406,5 +422,77 @@ func TestSearchNext(t *testing.T) {
 	}
 	if st := s.status(&Match{2, 2, 3}); st != "match 3 of 4" {
 		t.Fatalf("status: %#v", st)
+	}
+}
+
+// The filtered text of live input, the tail of which is replaced, keeps the
+// lines before the tail
+//
+//kitty:race
+func TestFilterTruncatedInput(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 6))
+	lines_of := func(from, to int, tag string) string {
+		var b strings.Builder
+		for i := from; i < to; i++ {
+			if i%3 == 0 {
+				fmt.Fprintf(&b, "%d x%s\n", i, tag)
+			} else {
+				fmt.Fprintf(&b, "%d %s\n", i, tag)
+			}
+		}
+		return b.String()
+	}
+	expected := func(text string) (ans string, lines []int) {
+		for i, line := range strings.SplitAfter(text, "\n") {
+			if strings.Contains(line, "x") {
+				ans += line
+				lines = append(lines, i)
+			}
+		}
+		return
+	}
+	src := new_source(r, 64, lines_of(0, 100, "a"))
+	f, err := new_filter(new_document(src, "", false), "x", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := NewSource()
+	var ended atomic.Bool
+	finished := make(chan error, 1)
+	go f.run(ended.Load, out, func() {}, func(err error) { finished <- err })
+	num_lines := func() int {
+		f.lock.Lock()
+		defer f.lock.Unlock()
+		return len(f.lines)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for num_lines() < 34 {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the input to be filtered")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	before, _, _ := out.State()
+	src.TruncateToLine(50)
+	src.Feed([]byte(lines_of(50, 80, "b")))
+	ended.Store(true)
+	f.InputChanged()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the filter did not finish")
+	}
+	if kept, ok := out.Unchanged(before); !ok || kept < 10 {
+		t.Fatalf("the filtered text was not kept: %d lines (%v)", kept, ok)
+	}
+	text, lines := expected(lines_of(0, 50, "a") + lines_of(50, 80, "b"))
+	if diff := cmp.Diff(text, source_data(out)); diff != "" {
+		t.Fatalf("the filtered text:\n%s", diff)
+	}
+	if diff := cmp.Diff(lines, f.lines); diff != "" {
+		t.Fatalf("the lines filtered:\n%s", diff)
 	}
 }
