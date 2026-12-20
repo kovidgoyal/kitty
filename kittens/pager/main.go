@@ -41,7 +41,7 @@ func load_config(opts *Options) (*Config, error) {
 // The entry point of the kitten
 func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	args, start_commands := split_start_commands(args)
-	disabled, bad_allowed := disabled_features(os.Getenv("LESSSECURE"), os.Getenv("LESSSECURE_ALLOW"))
+	disabled, bad_allowed := disabled_features(os.Getenv("LESSSECURE"), os.Getenv("PAGERSECURE"), os.Getenv("LESSSECURE_ALLOW"))
 	if disabled&feature_lesskey != 0 {
 		// the config files, pager.conf and kitty.conf, which is read in
 		// several places, run no programs, see secure.go

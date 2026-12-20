@@ -778,7 +778,8 @@ hyperlinks, respecting :opt:`allow_hyperlinks` and its :doc:`open actions
 </open_actions>`, on the computer it runs on, even when the pager runs on
 another one over SSH. Links are not opened in terminals that do not support
 this protocol, unless this option is used. It is not used in secure mode,
-when :code:`LESSSECURE` is set, see :ref:`pager_secure_mode`.
+when :code:`LESSSECURE` or :code:`PAGERSECURE` is set, see
+:ref:`pager_secure_mode`.
 
 
 --config

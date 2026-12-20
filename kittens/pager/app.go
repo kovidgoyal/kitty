@@ -122,7 +122,7 @@ type app struct {
 	mouse config.MouseShortcutTracker
 	// The command to open hyperlinks with, empty to ask the terminal to open them
 	open_link_with string
-	// The features disabled by LESSSECURE, see secure.go
+	// The features disabled by secure mode, see secure.go
 	disabled secure_feature
 	// Whether the terminal can open hyperlinks, the identifier of the query
 	// for it, and the hyperlinks it was asked to open and did not reply about

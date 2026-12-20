@@ -84,7 +84,7 @@ var geninclude_allowed = func() *atomic.Bool {
 
 // Set whether geninclude directives run programs, in all config files read
 // by the process, returning whether they did, for programs that must not run
-// other programs, such as the pager when LESSSECURE is set
+// other programs, such as the pager in secure mode
 func SetGenincludeAllowed(allowed bool) (previous bool) {
 	return geninclude_allowed.Swap(allowed)
 }

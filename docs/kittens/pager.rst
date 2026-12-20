@@ -202,8 +202,9 @@ Secure mode
 As in :program:`less`, when :code:`LESSSECURE` is set in the environment, to
 any value, such as :code:`LESSSECURE=1` as :program:`systemd` sets when it runs
 the pager as root, the features that could be used to escape from the pager are
-disabled. Their keys and commands show a message instead, and are not listed in
-the help. The features, with the names :program:`less` gives them, are:
+disabled. :code:`PAGERSECURE`, which is not specific to :program:`less`, can be
+set instead, or as well, to the same effect. Their keys and commands show a
+message instead, and are not listed in the help. The features, with the names :program:`less` gives them, are:
 
 ``shell``
     Running shell commands with :kbd:`!`

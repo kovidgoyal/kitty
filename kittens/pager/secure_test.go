@@ -16,31 +16,35 @@ var _ = fmt.Print
 func TestDisabledFeatures(t *testing.T) {
 	all := ^secure_feature(0)
 	for _, tc := range []struct {
-		lesssecure, allow string
-		expected          secure_feature
-		message           string
+		lesssecure, pagersecure, allow string
+		expected                       secure_feature
+		message                        string
 	}{
-		{"", "shell", 0, ""},
+		{"", "", "shell", 0, ""},
+		// PAGERSECURE, alone or with LESSSECURE, is the same as LESSSECURE
+		{"", "1", "", all, ""},
+		{"", "0", "shell", all &^ feature_shell, ""},
+		{"1", "1", "pipe", all &^ feature_pipe, ""},
 		// any value is secure, as for less
-		{"1", "", all, ""},
-		{"0", "", all, ""},
-		{"yes", "shell", all &^ feature_shell, ""},
-		{"1", " shell , pipe,", all &^ (feature_shell | feature_pipe), ""},
+		{"1", "", "", all, ""},
+		{"0", "", "", all, ""},
+		{"yes", "", "shell", all &^ feature_shell, ""},
+		{"1", "", " shell , pipe,", all &^ (feature_shell | feature_pipe), ""},
 		// abbreviations, which must not be those of more than one feature
-		{"1", "sh,exa,logf,o", all &^ (feature_shell | feature_examine | feature_logfile | feature_osc8), ""},
-		{"1", "e,less,stop", all &^ feature_stop, `LESSSECURE_ALLOW: ambiguous name "e", ambiguous name "less"`},
-		{"1", "SHELL,lesskey", all &^ feature_lesskey, `LESSSECURE_ALLOW: invalid name "SHELL"`},
+		{"1", "", "sh,exa,logf,o", all &^ (feature_shell | feature_examine | feature_logfile | feature_osc8), ""},
+		{"1", "", "e,less,stop", all &^ feature_stop, `LESSSECURE_ALLOW: ambiguous name "e", ambiguous name "less"`},
+		{"1", "", "SHELL,lesskey", all &^ feature_lesskey, `LESSSECURE_ALLOW: invalid name "SHELL"`},
 	} {
-		got, message := disabled_features(tc.lesssecure, tc.allow)
+		got, message := disabled_features(tc.lesssecure, tc.pagersecure, tc.allow)
 		if got != tc.expected || message != tc.message {
-			t.Fatalf("LESSSECURE=%q LESSSECURE_ALLOW=%q disabled %b instead of %b, with the message: %q", tc.lesssecure, tc.allow, got, tc.expected, message)
+			t.Fatalf("LESSSECURE=%q PAGERSECURE=%q LESSSECURE_ALLOW=%q disabled %b instead of %b, with the message: %q", tc.lesssecure, tc.pagersecure, tc.allow, got, tc.expected, message)
 		}
 	}
 }
 
 func TestSecureMode(t *testing.T) {
 	a := numbered_app(t, 50, 20, 5)
-	a.disabled, _ = disabled_features("1", "")
+	a.disabled, _ = disabled_features("1", "", "")
 	a.input_path = "some file"
 	a.set_files([]string{"some file", "other file"})
 	a.run_suspended = func(func() error) error {
@@ -128,12 +132,12 @@ func TestSecureMode(t *testing.T) {
 		t.Fatalf("the link was not opened by the terminal: %v", err)
 	}
 	// unless allowed
-	a.disabled, _ = disabled_features("1", "osc8")
+	a.disabled, _ = disabled_features("1", "", "osc8")
 	a.open_link_with = "true"
 	if msg, err := a.open_url("https://example.com", "x", 1); err != nil || msg != "Opened https://example.com" {
 		t.Fatalf("the link was not opened with the program: %q %v", msg, err)
 	}
-	a.disabled, _ = disabled_features("1", "shell,stop")
+	a.disabled, _ = disabled_features("1", "", "shell,stop")
 	press(t, a, "!")
 	if a.prompt == nil || a.prompt.kind != '!' {
 		t.Fatalf("! is disabled when allowed, the message is: %q", a.message)

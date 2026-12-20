@@ -238,7 +238,7 @@ func (self *app) link_at(x, y int) row_link {
 // user clicked on a hyperlink in it, in response to the key or mouse event
 // with the serial. Returns a message to show the user, if any, as the
 // terminal replies later, see on_open_url_response(). The terminal opens it
-// when LESSSECURE disables running programs to open links with, see secure.go.
+// when secure mode disables running programs to open links with, see secure.go.
 func (self *app) open_url(raw, text string, serial uint32) (string, error) {
 	if self.open_link_with == "" || self.disabled&feature_osc8 != 0 {
 		return "", self.request_open_url(raw, text, serial)
@@ -271,7 +271,7 @@ const (
 const open_url_unsupported_message = "The terminal cannot open links, use --open-link-with to open them"
 
 // The message for a terminal that cannot open links, which does not suggest
-// --open-link-with when LESSSECURE disables it, see secure.go
+// --open-link-with when secure mode disables it, see secure.go
 func (self *app) open_url_unsupported() string {
 	if self.disabled&feature_osc8 != 0 {
 		return "The terminal cannot open links"

@@ -26,7 +26,7 @@ type command struct {
 	run  func(self *app, arg string) error
 }
 
-// The features the commands use, which LESSSECURE can disable, see secure.go
+// The features the commands use, which secure mode can disable, see secure.go
 var command_features = map[string]secure_feature{
 	"write": feature_logfile, "save": feature_logfile, "edit": feature_examine,
 	"suspend": feature_stop, "stop": feature_stop,
@@ -202,7 +202,7 @@ func (self *app) suspend() error {
 }
 
 // Called on ctrl+z or SIGTSTP, returns whether the loop is not to suspend the
-// pager, as LESSSECURE disables suspending it to the shell, see secure.go
+// pager, as secure mode disables suspending it to the shell, see secure.go
 func (self *app) on_stop() (bool, error) {
 	shown := utils.IfElse(self.help != nil, self.help, self)
 	if !shown.is_disabled(feature_stop) {

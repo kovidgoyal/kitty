@@ -9,8 +9,9 @@ import (
 
 var _ = fmt.Print
 
-// Secure mode, as in less: when LESSSECURE is set, to any value, such as 1,
-// as systemd does for the pager it runs as root, the features that run
+// Secure mode, as in less: when LESSSECURE, or PAGERSECURE, which is not
+// specific to less, is set, to any value, such as 1, as systemd does for the
+// pager it runs as root, the features that run
 // programs, write files, read files other than the ones given, or suspend the
 // pager to the shell are disabled, except for the ones named in LESSSECURE_ALLOW.
 
@@ -77,13 +78,14 @@ func secure_feature_named(name string) (found secure_feature, ambiguous bool) {
 	return found, false
 }
 
-// The features that are disabled, for the values of LESSSECURE and
-// LESSSECURE_ALLOW: none if LESSSECURE is empty, as for less, else all but
+// The features that are disabled, for the values of LESSSECURE, PAGERSECURE
+// and LESSSECURE_ALLOW: none if both LESSSECURE and PAGERSECURE are empty, as
+// for less, else all but
 // those named in the comma separated list of LESSSECURE_ALLOW. The names in it
 // that are unknown or ambiguous are ignored, as by less, and are told of in
 // the message, empty if there are none.
-func disabled_features(lesssecure, allow string) (disabled secure_feature, message string) {
-	if lesssecure == "" {
+func disabled_features(lesssecure, pagersecure, allow string) (disabled secure_feature, message string) {
+	if lesssecure == "" && pagersecure == "" {
 		return 0, ""
 	}
 	disabled = ^secure_feature(0)
@@ -106,7 +108,7 @@ func disabled_features(lesssecure, allow string) (disabled secure_feature, messa
 	return disabled, message
 }
 
-const disabled_message = "Disabled by LESSSECURE"
+const disabled_message = "Disabled by secure mode"
 
 // Whether the feature is disabled, telling the user so if it is
 func (self *app) is_disabled(f secure_feature) bool {
