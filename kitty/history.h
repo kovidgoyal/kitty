@@ -51,6 +51,8 @@ typedef struct {
     // The UTF-8 text not yet read, see historybuf_live_read()
     uint8_t *buf;
     size_t len, capacity;
+    // Whether it was told of input since it was last read, see historybuf_live_wake()
+    bool woken;
 } HistoryLiveReader;
 
 typedef struct {
@@ -159,6 +161,9 @@ bool historybuf_live_read(
 // Writes the lines not yet written to the readers, so that the lines can be
 // removed or renumbered without being lost
 void historybuf_live_flush(HistoryBuf *self, ANSIBuf *as_ansi_buf);
+// Marks the readers as told of the input the screen got, returns whether one
+// was not told since it was last read, so that it is told once per read.
+bool historybuf_live_wake(HistoryBuf *self);
 // After the lines were renumbered, the line that was numbered old_num_pushed
 // is numbered new_num_pushed, the readers continue from there. When
 // written_x is not zero the line before it, new_num_pushed - 1, has its cells

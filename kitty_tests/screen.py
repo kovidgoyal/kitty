@@ -1168,6 +1168,25 @@ class TestScreen(BaseTest):
         data, tail = live_update(s, r, tail, False, True)
         self.ae(plain(data), '<drop>o2\r\no3\r\no4\r\no5\r\n')
 
+    def test_live_history_wakeups(self):
+        # The live readers are told of the input once per read, see LiveHistoryFeed
+        s = self.create_screen()
+        cb = s.callbacks
+        s.wake_live_readers()
+        self.ae(cb.num_of_live_history_wakeups, 0)
+        r1, r2 = s.live_history_subscribe(), s.live_history_subscribe()
+        s.wake_live_readers()
+        s.wake_live_readers()
+        self.ae(cb.num_of_live_history_wakeups, 1)
+        s.live_history_read(r1)
+        s.wake_live_readers()
+        s.wake_live_readers()
+        self.ae(cb.num_of_live_history_wakeups, 2)
+        s.live_history_unsubscribe(r1)
+        s.live_history_unsubscribe(r2)
+        s.wake_live_readers()
+        self.ae(cb.num_of_live_history_wakeups, 2)
+
     def test_stdin_stream(self):
         import os
         from unittest.mock import patch

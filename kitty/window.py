@@ -112,7 +112,7 @@ from .options.utils import mouse_wheel_buttons
 from .program_status import ProgramStatus
 from .progress import Progress
 from .rgb import color_from_int, to_color
-from .scrollback_pager import LIVE_TAIL_START
+from .scrollback_pager import LIVE_TAIL_START, close_live_feeds_of, wake_live_feeds
 from .terminfo import get_capabilities
 from .types import CloseEvent, MouseEvent, NeighborsMap, OverlayType, WindowGeometry, ac, run_once
 from .typing_compat import BossType, ChildType, EdgeLiteral, TabType, TypedDict
@@ -1504,6 +1504,8 @@ class Window:
         if self.needs_layout or new_geometry.xnum != self.screen.columns or render_ynum != self.screen.lines:
             self.screen.resize(max(0, render_ynum), max(0, new_geometry.xnum))
             self.needs_layout = False
+            # the rows of the screen given to a live scrollback pager changed
+            wake_live_feeds(self.id)
             call_watchers(weakref.ref(self), 'on_resize', {'old_geometry': self.geometry, 'new_geometry': new_geometry})
         current_pty_size = (self.screen.lines, self.screen.columns, max(0, new_geometry.right - new_geometry.left), max(0, render_bottom - render_top))
         update_ime_position = False
@@ -2248,6 +2250,10 @@ class Window:
     def has_activity_since_last_focus(self) -> bool:
         return self.screen.has_activity_since_last_focus()
 
+    def on_live_history_input(self) -> None:
+        # The screen got input, a live scrollback pager is to be updated, see LiveHistoryFeed
+        wake_live_feeds(self.id)
+
     def on_activity_since_last_focus(self) -> bool:
         if get_options().tab_activity_symbol and (monotonic() - self.last_resized_at) > 0.5:
             # Ignore activity soon after a resize as the child program is probably redrawing the screen
@@ -2788,6 +2794,7 @@ class Window:
         self.call_watchers(self.watchers.on_close, dict(close_event))
         self.destroyed = True
         abort_active_streams_from(window_id=self.id)
+        close_live_feeds_of(self.id)
         if self.clear_progress_timer:
             remove_timer(self.clear_progress_timer)
             self.clear_progress_timer = 0

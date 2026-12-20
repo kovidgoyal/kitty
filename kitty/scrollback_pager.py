@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from .constants import kitten_exe, kitty_exe
-from .fast_data_types import add_timer, get_boss, remove_timer, stdin_stream_close, stdin_stream_start, stdin_stream_write
+from .fast_data_types import add_timer, get_boss, monotonic, remove_timer, stdin_stream_close, stdin_stream_start, stdin_stream_write
 from .utils import log_error, which
 
 if TYPE_CHECKING:
@@ -234,17 +234,35 @@ def live_update(
     return LIVE_TAIL_DROP + data + LIVE_TAIL_START + new_tail.encode(), new_tail
 
 
+# The feeds of live scrollback pagers, by the id of the window they show
+live_feeds: dict[int, list['LiveHistoryFeed']] = {}
+
+
+def wake_live_feeds(window_id: int) -> None:
+    # The window got input, or was resized, see Screen.on_live_history_input()
+    for feed in live_feeds.get(window_id, ()):
+        feed.wakeup()
+
+
+def close_live_feeds_of(window_id: int) -> None:
+    # The window was closed, the feeds of the pagers of it, or that it is the pager of, stop
+    for feeds in tuple(live_feeds.values()):
+        for feed in tuple(feeds):
+            if window_id in (feed.window_id, feed.pager_window_id):
+                feed.close()
+
+
 class LiveHistoryFeed:
     # Appends the lines added to the history of a window to the input of its
     # scrollback pager, with the rows of its screen as the tail of the input,
     # if tail is not None, until either window is closed, or, if
     # until_cmd_finished, the command running in the window finishes, as the
-    # input is its output then. The lines are read
-    # from the history periodically, so that there is no cost for the lines
-    # added, see HistoryLiveReader. Reading them stops the moment the pager
-    # stops reading its input.
+    # input is its output then. The lines are read from the history when the
+    # window gets input, at most once per interval, so that there is no cost
+    # for the lines added, see HistoryLiveReader, and none at all when there is
+    # no input. Reading them stops the moment the pager stops reading its input.
 
-    interval = 0.1
+    interval = 1 / 30
 
     def __init__(
         self,
@@ -267,9 +285,20 @@ class LiveHistoryFeed:
             if with_images:
                 self.new_virtual_placements(w.screen)
         self.pager_window_id = 0
-        self.timer_id = add_timer(self.tick, self.interval, True)
+        self.timer_id = 0
+        self.last_update_at = 0.0
+        self.closed = False
+        live_feeds.setdefault(window_id, []).append(self)
+
+    def wakeup(self) -> None:
+        # Update the pager soon, unless an update is pending
+        if not self.timer_id and not self.closed:
+            delay = max(0.0, self.last_update_at + self.interval - monotonic())
+            self.timer_id = add_timer(self.tick, delay, False)
 
     def tick(self, timer_id: int | None = None) -> None:
+        self.timer_id = 0
+        self.last_update_at = monotonic()
         boss = get_boss()
         w = boss.window_id_map.get(self.window_id)
         if w is None or w.destroyed or (self.pager_window_id and self.pager_window_id not in boss.window_id_map):
@@ -299,10 +328,17 @@ class LiveHistoryFeed:
         return b''.join(ans)
 
     def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
         if self.timer_id:
             remove_timer(self.timer_id)
             self.timer_id = 0
-            w = get_boss().window_id_map.get(self.window_id)
-            if w is not None and not w.destroyed:
-                w.screen.live_history_unsubscribe(self.reader_id)
+        if (feeds := live_feeds.get(self.window_id)) is not None:
+            feeds.remove(self)
+            if not feeds:
+                del live_feeds[self.window_id]
+        w = get_boss().window_id_map.get(self.window_id)
+        if w is not None and not w.destroyed:
+            w.screen.live_history_unsubscribe(self.reader_id)
         self.stream.close()

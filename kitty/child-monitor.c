@@ -747,6 +747,8 @@ do_parse(ChildMonitor *self, Screen *screen, monotonic_t now, bool flush) {
     // screen, which has its own pointer shape stack.
     if (screen_pointer_shape(screen) != pointer_shape_before) update_pointer_shape_for_kitty_window(screen->window_id);
     if (had_url_highlight && !screen->url_ranges.count) link_hover_cleared_by_output(screen);
+    // the history has live readers only while a live scrollback pager runs
+    if (UNLIKELY(screen->historybuf->live) && pd.input_read) screen_wake_live_readers(screen);
     if (pd.input_read && screen->paused_rendering.expires_at) set_maximum_wait(MAX(0, screen->paused_rendering.expires_at - now));
     // A pass parses a bounded amount of input, so that rendering and event handling
     // happen during a continuous stream. Parse the rest on the next loop iteration.

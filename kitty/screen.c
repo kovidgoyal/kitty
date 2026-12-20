@@ -10972,6 +10972,20 @@ live_history_read(Screen *self, PyObject *args) {
     return Py_BuildValue("y#I", data ? (const char *)data : "", (Py_ssize_t)sz, screen_rows_given);
 }
 
+// Tells the live readers of the history of the input the screen got, which
+// can have added lines to it or changed the screen, once per read, see
+// LiveHistoryFeed. Only called when there are readers.
+void
+screen_wake_live_readers(Screen *self) {
+    if (historybuf_live_wake(self->historybuf)) CALLBACK("on_live_history_input", NULL);
+}
+
+static PyObject *
+wake_live_readers(Screen *self, PyObject *args UNUSED) {
+    screen_wake_live_readers(self);
+    Py_RETURN_NONE;
+}
+
 static PyObject *
 live_history_unsubscribe(Screen *self, PyObject *id) {
     if (!PyLong_Check(id)) {
@@ -12005,15 +12019,15 @@ static PyMethodDef methods[] = {
             MND(backspace, METH_NOARGS) MND(linefeed, METH_NOARGS) MND(carriage_return, METH_NOARGS) MND(set_tab_stop, METH_NOARGS)
                 MND(clear_tab_stop, METH_VARARGS) MND(reset_tab_stops, METH_NOARGS) MND(start_selection, METH_VARARGS)
                     MND(update_selection, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
-    MND(reverse_index,
-        METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS) MND(ignore_bells_for, METH_VARARGS)
-        MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_NOARGS) MND(current_key_encoding_flags, METH_NOARGS)
-            MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS) MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS)
-                MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O) MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS)
-                    MND(send_escape_code_to_child, METH_VARARGS) MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS)
-                        MND(copy_images_for_pager, METH_VARARGS) MND(live_history_subscribe, METH_VARARGS) MND(live_history_read, METH_VARARGS)
-                            MND(live_history_unsubscribe, METH_O) MND(receive_images_for_pager, METH_NOARGS) MND(grant_image_read_token, METH_VARARGS)
-                                MND(pager_virtual_placements, METH_NOARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
+    MND(reverse_index, METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS)
+        MND(ignore_bells_for, METH_VARARGS) MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_NOARGS)
+            MND(current_key_encoding_flags, METH_NOARGS) MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS)
+                MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS) MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O)
+                    MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS) MND(send_escape_code_to_child, METH_VARARGS)
+                        MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS) MND(copy_images_for_pager, METH_VARARGS)
+                            MND(live_history_subscribe, METH_VARARGS) MND(live_history_read, METH_VARARGS) MND(wake_live_readers, METH_NOARGS)
+                                MND(live_history_unsubscribe, METH_O) MND(receive_images_for_pager, METH_NOARGS) MND(grant_image_read_token, METH_VARARGS) MND(
+                                    pager_virtual_placements, METH_NOARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
                                     MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(
                                         smooth_scroll_overflow, METH_VARARGS) MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS)
                                         MND(registered_glyph_at, METH_VARARGS) MND(glyph_usage, METH_NOARGS) MND(toggle_alt_screen, METH_NOARGS)

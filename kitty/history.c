@@ -618,10 +618,22 @@ historybuf_live_read(
             *sz = r->len;
             // the caller copies the data before the history changes
             r->len = 0;
+            r->woken = false;
             return true;
         }
     }
     return false;
+}
+
+bool
+historybuf_live_wake(HistoryBuf *self) {
+    bool ans = false;
+    if (!self->live) return ans;
+    for (size_t i = 0; i < self->live->count; i++) {
+        HistoryLiveReader *r = self->live->items + i;
+        if (!r->woken) ans = r->woken = true;
+    }
+    return ans;
 }
 
 void
