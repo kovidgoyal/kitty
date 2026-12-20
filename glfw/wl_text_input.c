@@ -31,17 +31,14 @@ commit(void) {
     }
 }
 
+static void apply_ime_focus(const _GLFWwindow *w);
+
 static void
 text_input_enter(void *data UNUSED, struct zwp_text_input_v3 *txt_input, struct wl_surface *surface UNUSED) {
     debug("text-input: enter event\n");
     if (txt_input) {
         ime_focused = true;
-        zwp_text_input_v3_enable(txt_input);
-        zwp_text_input_v3_set_content_type(txt_input, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE, ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_TERMINAL);
-        if (last_cursor_width > 0) {
-            zwp_text_input_v3_set_cursor_rectangle(txt_input, last_cursor_left, last_cursor_top, last_cursor_width, last_cursor_height);
-        }
-        commit();
+        apply_ime_focus(_glfwFocusedWindow());
     }
 }
 
@@ -167,31 +164,46 @@ _glfwWaylandDestroyTextInput(void) {
     pending_commit = NULL;
 }
 
+// Enables text input while the surface has text input focus, unless the
+// application disabled the IME for the window (GLFW_IME_UPDATE_ENABLED)
+static void
+apply_ime_focus(const _GLFWwindow *w) {
+    if (ime_focused && !(w && w->imeDisabled)) {
+        zwp_text_input_v3_enable(text_input);
+        zwp_text_input_v3_set_content_type(text_input, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE, ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_TERMINAL);
+        if (last_cursor_width > 0) {
+            zwp_text_input_v3_set_cursor_rectangle(text_input, last_cursor_left, last_cursor_top, last_cursor_width, last_cursor_height);
+        }
+    } else {
+        free(pending_pre_edit);
+        pending_pre_edit = NULL;
+        if (current_pre_edit) {
+            // Clear pre-edit text
+            send_text(NULL, GLFW_IME_PREEDIT_CHANGED);
+            free(current_pre_edit);
+            current_pre_edit = NULL;
+        }
+        if (pending_commit) {
+            free(pending_commit);
+            pending_commit = NULL;
+        }
+        zwp_text_input_v3_disable(text_input);
+    }
+    commit();
+}
+
 void
 _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
     if (!text_input) return;
     switch (ev->type) {
         case GLFW_IME_UPDATE_FOCUS:
             debug("\ntext-input: updating IME focus state, ime_focused: %d ev->focused: %d\n", ime_focused, ev->focused);
-            if (ime_focused) {
-                zwp_text_input_v3_enable(text_input);
-                zwp_text_input_v3_set_content_type(text_input, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE, ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_TERMINAL);
-            } else {
-                free(pending_pre_edit);
-                pending_pre_edit = NULL;
-                if (current_pre_edit) {
-                    // Clear pre-edit text
-                    send_text(NULL, GLFW_IME_PREEDIT_CHANGED);
-                    free(current_pre_edit);
-                    current_pre_edit = NULL;
-                }
-                if (pending_commit) {
-                    free(pending_commit);
-                    pending_commit = NULL;
-                }
-                zwp_text_input_v3_disable(text_input);
-            }
-            commit();
+            apply_ime_focus(_glfwFocusedWindow());
+            break;
+        case GLFW_IME_UPDATE_ENABLED:
+            debug("\ntext-input: updating IME enabled state, ime_focused: %d ime_disabled: %d\n", ime_focused, w->imeDisabled);
+            // The text input object is shared by all windows
+            if (_glfwFocusedWindow() == w) apply_ime_focus(w);
             break;
         case GLFW_IME_UPDATE_CURSOR_POSITION: {
             const double scale = _glfwWaylandWindowScale(w);

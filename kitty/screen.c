@@ -52,7 +52,7 @@
 
 static void init_reported_input_events(ReportedInputEvents *r);
 
-static const ScreenModes empty_modes = {0, .mDECAWM = true, .mDECTCEM = true, .mDECARM = true};
+static const ScreenModes empty_modes = {0, .mDECAWM = true, .mDECTCEM = true, .mDECARM = true, .mIME_INPUT = true};
 
 #define CSI_REP_MAX_REPETITIONS 65535u
 // Images at their natural size are at most 10000 pixels tall, so this is
@@ -284,9 +284,11 @@ do_screen_reset(Screen *self, bool is_hard_reset) {
         grman_clear(self->main_grman, false, self->cell_size); // dont delete images in scrollback
         grman_clear(self->alt_grman, true, self->cell_size);
     }
+    const bool ime_input_changed = self->modes.mIME_INPUT != empty_modes.mIME_INPUT;
     self->modes = empty_modes;
     self->saved_modes = empty_modes;
     detailed_mouse_events_changed(self);
+    if (ime_input_changed) update_ime_input_for_window(self->window_id);
     zero_at_ptr(&self->bidi);
     screen_bidi_records_writes_changed(self);
     self->active_hyperlink_id = 0;
@@ -4760,6 +4762,12 @@ set_mode_from_const(Screen *self, unsigned int mode, bool val) {
             self->modes.mVISIBILITY_REPORTS = val;
             if (val) send_visibility_report(self);
             break;
+        case IME_INPUT:
+            if (self->modes.mIME_INPUT != val) {
+                self->modes.mIME_INPUT = val;
+                update_ime_input_for_window(self->window_id);
+            }
+            break;
         default:
             private = mode >= 1 << 5;
             if (private) mode >>= 5;
@@ -5517,6 +5525,7 @@ copy_specific_mode(Screen *self, unsigned int mode, const ScreenModes *src, Scre
             SIDE_EFFECTS(DECCOLM)
             SIDE_EFFECTS(BDSM) // kitty extension
             SIDE_EFFECTS(BIDI_AUTODETECT)
+            SIDE_EFFECTS(IME_INPUT)
     }
 #undef SIMPLE_MODE
 #undef SIDE_EFFECTS
@@ -6221,6 +6230,7 @@ report_mode_status(Screen *self, unsigned int which, bool private) {
         KNOWN_MODE(INBAND_RESIZE_NOTIFICATION);
         KNOWN_MODE(PASTE_EVENTS);
         KNOWN_MODE(DETAILED_MOUSE_EVENTS);
+        KNOWN_MODE(IME_INPUT);
 #undef KNOWN_MODE
         case ALTERNATE_SCREEN: ans = self->linebuf == self->alt_linebuf ? 1 : 2; break;
         case MOUSE_BUTTON_TRACKING: ans = self->modes.mouse_tracking_mode == BUTTON_MODE ? 1 : 2; break;

@@ -311,6 +311,8 @@ struct _GLFWwindow {
     bool focusOnShow;
     bool mousePassthrough;
     bool shouldClose;
+    // Set by GLFW_IME_UPDATE_ENABLED, zero initialized so that the IME is enabled by default
+    bool imeDisabled;
     void *userPointer;
     GLFWid id;
     GLFWvidmode videoMode;

@@ -410,6 +410,10 @@ Detailed list of changes
   such as other :code:`kitten @` shells, being lost when saving history
   (:pull:`11142`)
 
+- Linux: Allow programs running in the terminal to disable the input method
+  (IME) with the private mode ``737769`` from the foot terminal, for example,
+  to disable the IME in the normal mode of vim (:iss:`10142`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

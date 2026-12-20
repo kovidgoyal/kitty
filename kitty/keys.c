@@ -148,6 +148,13 @@ update_ime_focus(OSWindow *osw, bool focused) {
 }
 
 void
+update_ime_input(OSWindow *osw, bool enabled) {
+    if (!osw || !osw->handle) return;
+    GLFWIMEUpdateEvent ev = {.enabled = enabled, .type = GLFW_IME_UPDATE_ENABLED};
+    glfwUpdateIMEState(osw->handle, &ev);
+}
+
+void
 prepare_ime_position_update_event(OSWindow *osw, Window *w, Screen *screen, GLFWIMEUpdateEvent *ev) {
     unsigned int cell_width = osw->fonts_data->fcm.cell_width, cell_height = osw->fonts_data->fcm.cell_height;
     unsigned int left = w->render_data.geometry.left, top = w->render_data.geometry.top;

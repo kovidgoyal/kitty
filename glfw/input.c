@@ -1074,6 +1074,10 @@ glfwUpdateIMEState(GLFWwindow *handle, const GLFWIMEUpdateEvent *ev) {
     assert(window != NULL);
 
     _GLFW_REQUIRE_INIT();
+    if (ev->type == GLFW_IME_UPDATE_ENABLED) {
+        if (window->imeDisabled == !ev->enabled) return;
+        window->imeDisabled = !ev->enabled;
+    }
 #if defined(_GLFW_X11) || defined(_GLFW_WAYLAND) || defined(_GLFW_COCOA)
     _glfwPlatformUpdateIMEState(window, ev);
 #else
