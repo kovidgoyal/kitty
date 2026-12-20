@@ -565,6 +565,8 @@ void _glfwWaylandDropKeyboardFocus(_GLFWwindow *window);
 void _glfwSetupWaylandDataDevice(void);
 void _glfwSetupWaylandPrimarySelectionDevice(void);
 double _glfwWaylandWindowScale(_GLFWwindow *);
+// The window of a surface, NULL if it is not a live window
+_GLFWwindow *_glfwWaylandWindowFromSurface(struct wl_surface *surface);
 int _glfwWaylandIntegerWindowScale(_GLFWwindow *);
 void animateCursorImage(id_type timer_id, void *data);
 struct wl_cursor *_glfwLoadCursor(GLFWCursorShape, struct wl_cursor_theme *);

@@ -288,7 +288,7 @@ do_screen_reset(Screen *self, bool is_hard_reset) {
     self->modes = empty_modes;
     self->saved_modes = empty_modes;
     detailed_mouse_events_changed(self);
-    if (ime_input_changed) update_ime_input_for_window(self->window_id);
+    if (ime_input_changed) update_ime_input_for_window(self->window_id, self->modes.mIME_INPUT);
     zero_at_ptr(&self->bidi);
     screen_bidi_records_writes_changed(self);
     self->active_hyperlink_id = 0;
@@ -4763,9 +4763,10 @@ set_mode_from_const(Screen *self, unsigned int mode, bool val) {
             if (val) send_visibility_report(self);
             break;
         case IME_INPUT:
+        case IME_OPEN_CLOSE:
             if (self->modes.mIME_INPUT != val) {
                 self->modes.mIME_INPUT = val;
-                update_ime_input_for_window(self->window_id);
+                update_ime_input_for_window(self->window_id, self->modes.mIME_INPUT);
             }
             break;
         default:
@@ -5489,6 +5490,7 @@ copy_specific_mode(Screen *self, unsigned int mode, const ScreenModes *src, Scre
         break;
 
     const bool do_side_effects = dest == &self->modes;
+    if (mode == IME_OPEN_CLOSE) mode = IME_INPUT; // both are the same mode
 
     switch (mode) {
         SIMPLE_MODE(LNM) // kitty extension
@@ -5561,6 +5563,7 @@ copy_specific_modes(Screen *self, const ScreenModes *src, ScreenModes *dest) {
     copy_specific_mode(self, DECSCNM, src, dest);
     copy_specific_mode(self, BDSM, src, dest);
     copy_specific_mode(self, BIDI_AUTODETECT, src, dest);
+    copy_specific_mode(self, IME_INPUT, src, dest);
 }
 
 void
@@ -6232,6 +6235,7 @@ report_mode_status(Screen *self, unsigned int which, bool private) {
         KNOWN_MODE(DETAILED_MOUSE_EVENTS);
         KNOWN_MODE(IME_INPUT);
 #undef KNOWN_MODE
+        case IME_OPEN_CLOSE: ans = self->modes.mIME_INPUT ? 1 : 2; break;
         case ALTERNATE_SCREEN: ans = self->linebuf == self->alt_linebuf ? 1 : 2; break;
         case MOUSE_BUTTON_TRACKING: ans = self->modes.mouse_tracking_mode == BUTTON_MODE ? 1 : 2; break;
         case MOUSE_MOTION_TRACKING: ans = self->modes.mouse_tracking_mode == MOTION_MODE ? 1 : 2; break;

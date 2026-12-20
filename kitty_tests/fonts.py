@@ -111,9 +111,16 @@ class Selection(BaseTest):
         t('iosevka term', 'Iosevka-Term', 'Semibold', reg='', bi='Semibold-Italic', allow_missing_in_ci=True)
         t('fantasque sans mono', 'FantasqueSansMono')
         # the variable fonts are picked when installed alongside the static ones, as by the homebrew cask
-        t('jetbrains mono', 'JetBrainsMono', 'SemiBold', alternate=(
-            ('JetBrainsMono-Regular', 'JetBrainsMono-Regular_SemiBold', 'JetBrainsMono-Italic', 'JetBrainsMono-Italic_SemiBold-Italic') if is_macos else
-            ('JetBrainsMono-Regular', 'JetBrainsMono-SemiBold', 'JetBrainsMonoItalic-Italic', 'JetBrainsMonoItalic-SemiBoldItalic')))
+        t(
+            'jetbrains mono',
+            'JetBrainsMono',
+            'SemiBold',
+            alternate=(
+                ('JetBrainsMono-Regular', 'JetBrainsMono-Regular_SemiBold', 'JetBrainsMono-Italic', 'JetBrainsMono-Italic_SemiBold-Italic')
+                if is_macos
+                else ('JetBrainsMono-Regular', 'JetBrainsMono-SemiBold', 'JetBrainsMonoItalic-Italic', 'JetBrainsMonoItalic-SemiBoldItalic')
+            ),
+        )
         t('consolas', 'Consolas', reg='', allow_missing_in_ci=True)
         if has('cascadia code'):
             if is_macos:

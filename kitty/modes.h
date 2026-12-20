@@ -111,6 +111,9 @@
 
 // Enable/disable the input method (IME), compatible with the foot terminal
 #define IME_INPUT (737769 << 5)
+// The same mode as IME_INPUT, the IME open/close mode of RLogin, used by
+// terminals whose parameters cannot hold 737769, such as Ghostty
+#define IME_OPEN_CLOSE (8441 << 5)
 
 // Handle Ctrl-C/Ctrl-Z mode
 #define HANDLE_TERMIOS_SIGNALS (19997 << 5)

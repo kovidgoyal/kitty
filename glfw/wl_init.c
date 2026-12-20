@@ -65,8 +65,8 @@
 #define x window->wl.allCursorPosX
 #define y window->wl.allCursorPosY
 
-static _GLFWwindow *
-get_window_from_surface(struct wl_surface *surface) {
+_GLFWwindow *
+_glfwWaylandWindowFromSurface(struct wl_surface *surface) {
     if (!surface) return NULL;
     _GLFWwindow *ans = wl_surface_get_user_data(surface);
     if (ans) {
@@ -81,7 +81,7 @@ get_window_from_surface(struct wl_surface *surface) {
 
 static void
 pointerHandleEnter(void *data UNUSED, struct wl_pointer *pointer UNUSED, uint32_t serial, struct wl_surface *surface, wl_fixed_t sx, wl_fixed_t sy) {
-    _GLFWwindow *window = get_window_from_surface(surface);
+    _GLFWwindow *window = _glfwWaylandWindowFromSurface(surface);
     if (!window) return;
     _glfw.wl.serial = serial;
     _glfw.wl.input_serial = serial;
@@ -465,7 +465,7 @@ touchHandleDown(
     // A finger landing stops any scroll that is coasting, as on every touch system
     glfw_cancel_momentum_scroll();
     csd_drop_stale_touch(id);
-    _GLFWwindow *window = get_window_from_surface(surface);
+    _GLFWwindow *window = _glfwWaylandWindowFromSurface(surface);
     if (!window) return;
     if (surface != window->wl.surface) {
         if (csd_handle_touch_down(window, surface, id, serial, wl_fixed_to_double(sx), wl_fixed_to_double(sy))) {
@@ -667,7 +667,7 @@ send_key_repeat_timer_event(id_type timer_id UNUSED, void *data UNUSED) {
 
 static void
 keyboardHandleEnter(void *data UNUSED, struct wl_keyboard *keyboard UNUSED, uint32_t serial, struct wl_surface *surface, struct wl_array *keys) {
-    _GLFWwindow *window = get_window_from_surface(surface);
+    _GLFWwindow *window = _glfwWaylandWindowFromSurface(surface);
     if (!window) return;
 
     _glfw.wl.serial = serial;

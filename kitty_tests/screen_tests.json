@@ -740,6 +740,20 @@
       {"input": "\\x1b[?2033h", "written": "\\x1b[?999;1n", "clear_callbacks": true},
       {"input": "\\x1b[?2033l\\x1b[?2033$p", "written": "\\x1b[?2033;2$y"}
     ]},
+    {"name": "ime_input_mode", "steps": [
+      {"comment": "The IME is enabled by default, 8441 is the same mode as 737769", "input": "\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;1$y\\x1b[?8441;1$y", "clear_callbacks": true},
+      {"input": "\\x1b[?737769l\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;2$y\\x1b[?8441;2$y", "clear_callbacks": true},
+      {"input": "\\x1b[?8441h\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;1$y\\x1b[?8441;1$y", "clear_callbacks": true},
+      {"input": "\\x1b[?8441l\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;2$y\\x1b[?8441;2$y", "clear_callbacks": true},
+      {"input": "\\x1b[?737769h\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;1$y\\x1b[?8441;1$y", "clear_callbacks": true},
+      {"comment": "XTSAVE and XTRESTORE with either mode", "input": "\\x1b[?737769s\\x1b[?8441l\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;2$y\\x1b[?8441;2$y", "clear_callbacks": true},
+      {"input": "\\x1b[?8441r\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;1$y\\x1b[?8441;1$y", "clear_callbacks": true},
+      {"input": "\\x1b[?8441s\\x1b[?737769l\\x1b[?737769r\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;1$y\\x1b[?8441;1$y", "clear_callbacks": true},
+      {"comment": "Saved and restored with all modes", "input": "\\x1b[?s\\x1b[?737769l\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;2$y\\x1b[?8441;2$y", "clear_callbacks": true},
+      {"input": "\\x1b[?r\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;1$y\\x1b[?8441;1$y", "clear_callbacks": true},
+      {"comment": "Soft and hard resets enable the IME", "input": "\\x1b[?737769l\\x1b[!p\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;1$y\\x1b[?8441;1$y", "clear_callbacks": true},
+      {"input": "\\x1b[?737769l\\x1bc\\x1b[?737769$p\\x1b[?8441$p", "written": "\\x1b[?737769;1$y\\x1b[?8441;1$y", "clear_callbacks": true}
+    ]},
     {"name": "da1", "steps": [
       {"input": "\\x1b[c\\x1b[0c", "callbacks": {"da1": ["?62;52;c", "?62;52;c"]}},
       {"screen": {"options": {"clipboard_control": "read-clipboard"}}, "input": "\\x1b[c", "callbacks": {"da1": ["?62;c"]}}

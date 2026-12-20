@@ -20,6 +20,9 @@ static char *current_pre_edit = NULL;
 static int32_t pending_pre_edit_cursor = -1, current_pre_edit_cursor = -1;
 static char *pending_commit = NULL;
 static bool ime_focused = false;
+// The window whose surface has text input focus, from the enter event, as the
+// order of the text input and keyboard enter events is not defined
+static GLFWid ime_focused_window_id = 0;
 static int last_cursor_left = 0, last_cursor_top = 0, last_cursor_width = 0, last_cursor_height = 0;
 uint32_t commit_serial = 0;
 
@@ -34,11 +37,13 @@ commit(void) {
 static void apply_ime_focus(const _GLFWwindow *w);
 
 static void
-text_input_enter(void *data UNUSED, struct zwp_text_input_v3 *txt_input, struct wl_surface *surface UNUSED) {
+text_input_enter(void *data UNUSED, struct zwp_text_input_v3 *txt_input, struct wl_surface *surface) {
     debug("text-input: enter event\n");
     if (txt_input) {
+        _GLFWwindow *w = _glfwWaylandWindowFromSurface(surface);
         ime_focused = true;
-        apply_ime_focus(_glfwFocusedWindow());
+        ime_focused_window_id = w ? w->id : 0;
+        apply_ime_focus(w);
     }
 }
 
@@ -47,6 +52,7 @@ text_input_leave(void *data UNUSED, struct zwp_text_input_v3 *txt_input, struct 
     debug("text-input: leave event\n");
     if (txt_input) {
         ime_focused = false;
+        ime_focused_window_id = 0;
         zwp_text_input_v3_disable(txt_input);
         commit();
     }
@@ -198,12 +204,13 @@ _glfwPlatformUpdateIMEState(_GLFWwindow *w, const GLFWIMEUpdateEvent *ev) {
     switch (ev->type) {
         case GLFW_IME_UPDATE_FOCUS:
             debug("\ntext-input: updating IME focus state, ime_focused: %d ev->focused: %d\n", ime_focused, ev->focused);
-            apply_ime_focus(_glfwFocusedWindow());
+            apply_ime_focus(ime_focused_window_id ? _glfwWindowForId(ime_focused_window_id) : NULL);
             break;
         case GLFW_IME_UPDATE_ENABLED:
             debug("\ntext-input: updating IME enabled state, ime_focused: %d ime_disabled: %d\n", ime_focused, w->imeDisabled);
-            // The text input object is shared by all windows
-            if (_glfwFocusedWindow() == w) apply_ime_focus(w);
+            // The text input object is shared by all windows, and is already
+            // disabled when no surface has text input focus
+            if (ime_focused && w->id == ime_focused_window_id) apply_ime_focus(w);
             break;
         case GLFW_IME_UPDATE_CURSOR_POSITION: {
             const double scale = _glfwWaylandWindowScale(w);

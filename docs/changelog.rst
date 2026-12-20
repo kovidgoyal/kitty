@@ -411,8 +411,9 @@ Detailed list of changes
   (:pull:`11142`)
 
 - Linux: Allow programs running in the terminal to disable the input method
-  (IME) with the private mode ``737769`` from the foot terminal, for example,
-  to disable the IME in the normal mode of vim (:iss:`10142`)
+  (IME) with the private mode ``737769`` from the foot terminal or its alias
+  ``8441`` from RLogin, for example, to disable the IME in the normal mode of
+  vim. On macOS the mode is reported but has no effect yet (:iss:`10142`)
 
 
 0.51.1 [2026-11-23]

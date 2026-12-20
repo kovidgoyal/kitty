@@ -196,7 +196,7 @@ func (self *Screen) reset_state(is_hard_reset bool) {
 		self.Hyperlinks.Clear()
 		self.glyph_registry().clear_all()
 	}
-	self.Modes = ScreenModes{DECAWM: true, DECTCEM: true, DECARM: true}
+	self.Modes = default_screen_modes()
 	self.saved_modes = self.Modes
 	self.main_bidi_stash, self.bidi_rtl, self.saved_bidi_rtl = bidi_stash{}, false, false
 	self.active_hyperlink_id = 0

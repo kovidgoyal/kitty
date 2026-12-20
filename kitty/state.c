@@ -1207,14 +1207,16 @@ void
 update_ime_state_in_os_window(OSWindow *osw, Window *window, int update_focus) {
     OSWindow *orig = global_state.callback_os_window;
     global_state.callback_os_window = osw;
-    if (update_focus > 0 && window->render_data.screen) update_ime_input(osw, window->render_data.screen->modes.mIME_INPUT);
+    // A new window is focused before it has a screen, and the IME is enabled
+    // for a new screen
+    if (update_focus > 0) update_ime_input(osw, !window->render_data.screen || window->render_data.screen->modes.mIME_INPUT);
     if (update_focus) update_ime_focus(osw, update_focus > 0);
     if (update_focus >= 0 && window->render_data.screen) { update_ime_position(window, window->render_data.screen); }
     global_state.callback_os_window = orig;
 }
 
 void
-update_ime_input_for_window(id_type window_id) {
+update_ime_input_for_window(id_type window_id, bool enabled) {
     // Only the active window of an OS window receives keys, so only its mode
     // decides whether the OS window uses the IME
     for (size_t o = 0; o < global_state.num_os_windows; o++) {
@@ -1223,8 +1225,9 @@ update_ime_input_for_window(id_type window_id) {
         Tab *tab = osw->tabs + osw->active_tab;
         if (!tab->num_windows) continue;
         Window *window = tab->windows + tab->active_window;
-        if (window->id == window_id && window->render_data.screen) {
-            update_ime_input(osw, window->render_data.screen->modes.mIME_INPUT);
+        if (window->id == window_id) {
+            // The window may not have a screen in its render data yet
+            update_ime_input(osw, enabled);
             return;
         }
     }

@@ -45,6 +45,11 @@ const (
 	PASTE_EVENTS                  = 5522 << 5
 	DETAILED_MOUSE_EVENTS         = 5523 << 5
 	HANDLE_TERMIOS_SIGNALS        = 19997 << 5
+	// Enable/disable the input method (IME), compatible with the foot terminal
+	IME_INPUT = 737769 << 5
+	// The same mode as IME_INPUT, the IME open/close mode of RLogin, used by
+	// terminals whose parameters cannot hold 737769, such as Ghostty
+	IME_OPEN_CLOSE = 8441 << 5
 )
 
 type MouseTrackingMode uint8
@@ -69,9 +74,14 @@ const (
 type ScreenModes struct {
 	LNM, IRM, DECTCEM, DECSCNM, DECOM, DECAWM, DECCOLM, DECARM, DECCKM, COLOR_PREFERENCE_NOTIFICATION, BRACKETED_PASTE, FOCUS_TRACKING bool
 	DECSACE, HANDLE_TERMIOS_SIGNALS, INBAND_RESIZE_NOTIFICATION, PASTE_EVENTS, VISIBILITY_REPORTS, DETAILED_MOUSE_EVENTS, BDSM         bool
-	BIDI_AUTODETECT                                                                                                                    bool
+	BIDI_AUTODETECT, IME_INPUT                                                                                                         bool
 	MouseTrackingMode                                                                                                                  MouseTrackingMode
 	MouseTrackingProtocol                                                                                                              MouseTrackingProtocol
+}
+
+// The modes of a new screen
+func default_screen_modes() ScreenModes {
+	return ScreenModes{DECAWM: true, DECTCEM: true, DECARM: true, IME_INPUT: true}
 }
 
 func mode_const(mode uint, private bool) uint {
@@ -153,6 +163,8 @@ func (self *Screen) set_mode_from_const(mode uint, val bool) {
 		m.BDSM = val
 	case BIDI_AUTODETECT:
 		m.BIDI_AUTODETECT = val
+	case IME_INPUT, IME_OPEN_CLOSE:
+		m.IME_INPUT = val
 	case DECCKM:
 		m.DECCKM = val
 	case DECTCEM:
@@ -268,6 +280,8 @@ func (self *Screen) ReportModeStatus(which uint, private bool) {
 		known(m.PASTE_EVENTS)
 	case DETAILED_MOUSE_EVENTS:
 		known(m.DETAILED_MOUSE_EVENTS)
+	case IME_INPUT, IME_OPEN_CLOSE:
+		known(m.IME_INPUT)
 	case ALTERNATE_SCREEN:
 		known(!self.IsMainLineBuf())
 	case MOUSE_BUTTON_TRACKING:
@@ -331,6 +345,8 @@ func (self *Screen) copy_specific_mode(mode uint, src, dest *ScreenModes) {
 		dest.PASTE_EVENTS = src.PASTE_EVENTS
 	case DETAILED_MOUSE_EVENTS:
 		side_effects(src.DETAILED_MOUSE_EVENTS, &dest.DETAILED_MOUSE_EVENTS)
+	case IME_INPUT, IME_OPEN_CLOSE: // both are the same mode
+		dest.IME_INPUT = src.IME_INPUT
 	case INBAND_RESIZE_NOTIFICATION:
 		dest.INBAND_RESIZE_NOTIFICATION = src.INBAND_RESIZE_NOTIFICATION
 	case VISIBILITY_REPORTS:
@@ -376,6 +392,7 @@ func (self *Screen) copy_specific_modes(src, dest *ScreenModes) {
 	for _, mode := range []uint{
 		LNM, IRM, DECARM, BRACKETED_PASTE, FOCUS_TRACKING, COLOR_PREFERENCE_NOTIFICATION, INBAND_RESIZE_NOTIFICATION, VISIBILITY_REPORTS,
 		PASTE_EVENTS, DETAILED_MOUSE_EVENTS, DECCKM, DECTCEM, DECAWM, MOUSE_BUTTON_TRACKING, MOUSE_UTF8_MODE, DECSCNM, BDSM, BIDI_AUTODETECT,
+		IME_INPUT,
 	} {
 		self.copy_specific_mode(mode, src, dest)
 	}

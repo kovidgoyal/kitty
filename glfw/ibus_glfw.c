@@ -408,7 +408,8 @@ input_context_created(DBusMessage *msg, const DBusError *err, void *data) {
             ibus->conn, IBUS_SERVICE, ibus->input_ctx_path, IBUS_INPUT_INTERFACE, "SetCapabilities", DBUS_TYPE_UINT32, &caps, DBUS_TYPE_INVALID))
         return;
     ibus->ok = true;
-    glfw_ibus_set_focused(ibus, _glfwFocusedWindow() != NULL);
+    const _GLFWwindow *focused = _glfwFocusedWindow();
+    glfw_ibus_set_focused(ibus, focused != NULL && !focused->imeDisabled);
     glfw_ibus_set_cursor_geometry(ibus, 0, 0, 0, 0);
     debug("Connected to IBUS daemon for IME input management\n");
 }
