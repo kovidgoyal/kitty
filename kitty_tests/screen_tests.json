@@ -441,6 +441,26 @@
       {"comment": "Resizing the alt screen also preserves its tab stops", "screen": {}, "input": "\\x1b[?1049h"},
       {"ops": [["clear_tab_stop", 3], ["cursor_position", 1, 5], ["set_tab_stop"], ["resize", 2, 30], ["cursor_position", 1, 1], ["tab"]], "cursor": {"x": 4}}
     ]},
+    {"name": "detect_url_brackets", "steps": [
+      {"screen": {"cols": 60, "lines": 4, "scrollback": 0}, "comment": "A URL in brackets keeps the brackets it contains, wherever the mouse is on it", "input": "(https://en.wikipedia.org/wiki/Foo_(bar)) and more"},
+      {"ops": [["detect_url", 1, 0], ["current_url_text"]], "result": "https://en.wikipedia.org/wiki/Foo_(bar)"},
+      {"ops": [["detect_url", 31, 0], ["current_url_text"]], "result": "https://en.wikipedia.org/wiki/Foo_(bar)"},
+      {"ops": [["detect_url", 35, 0], ["current_url_text"]], "result": "https://en.wikipedia.org/wiki/Foo_(bar)"},
+      {"ops": [["detect_url", 36, 0], ["current_url_text"]], "result": "https://en.wikipedia.org/wiki/Foo_(bar)"},
+      {"ops": [["detect_url", 39, 0], ["current_url_text"]], "result": "https://en.wikipedia.org/wiki/Foo_(bar)"},
+      {"ops": [["detect_url", 40, 0], ["current_url_text"]], "result": null, "comment": "The closing bracket that balances the one before the URL is not part of it"},
+      {"screen": {"cols": 60, "lines": 4, "scrollback": 0}, "comment": "Nested and repeated brackets", "input": "(https://a.com/f(x(1))(2)/y) z"},
+      {"ops": [["detect_url", 1, 0], ["current_url_text"]], "result": "https://a.com/f(x(1))(2)/y"},
+      {"ops": [["detect_url", 23, 0], ["current_url_text"]], "result": "https://a.com/f(x(1))(2)/y"},
+      {"screen": {"cols": 60, "lines": 4, "scrollback": 0}, "comment": "Text after a balanced bracket is still part of the URL", "input": "(https://ex.com/a_(b)c) d"},
+      {"ops": [["detect_url", 21, 0], ["current_url_text"]], "result": "https://ex.com/a_(b)c"},
+      {"screen": {"cols": 20, "lines": 4, "scrollback": 0}, "comment": "A bracket opened on one line is closed by the first char of the next", "input": "(https://ex.com/a_(b))"},
+      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "https://ex.com/a_(b)"},
+      {"screen": {"cols": 18, "lines": 4, "scrollback": 0}, "comment": "The closing bracket at the start of the next line still ends the URL", "input": "(https://ex.com/ab) x"},
+      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "https://ex.com/ab"},
+      {"screen": {"cols": 60, "lines": 4, "scrollback": 0}, "comment": "Quotes still end a quoted URL", "input": "\\x22https://a.com/x\\x22y"},
+      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "https://a.com/x"}
+    ]},
     {"name": "detect_url_regex", "steps": [
       {"screen": {"cols": 30, "lines": 5, "scrollback": 5, "options": {"detect_url_regex": ["[[:alnum:]_./-]+\\.[[:alnum:]]+:[0-9]+"]}}, "comment": "The expressions match text that is not a URL, under the mouse", "input": "see src/foo.py:42 here"},
       {"ops": [["detect_url", 4, 0], ["current_url_text"]], "result": "src/foo.py:42"},

@@ -73,6 +73,15 @@ func TestHintMarking(t *testing.T) {
 	r("http://example.com?", "http://example.com")
 	r("“"+u+"”", u)
 	r("‘"+u+"’", u)
+	cols = 60
+	wiki := `https://en.wikipedia.org/wiki/Foo_(bar)`
+	r("("+wiki+")", wiki)
+	r("see ("+wiki+") and", wiki)
+	r("(https://a.com/f(x(1))(2)/y) z", "https://a.com/f(x(1))(2)/y")
+	r("(https://a.com/a_(b)c) d", "https://a.com/a_(b)c")
+	r("[https://a.com/x]", "https://a.com/x")
+	r(`"`+u+`" (x)`, u)
+	cols = 20
 
 	opts.Type = "linenum"
 	m := func(text, path string, line int) {

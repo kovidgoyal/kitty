@@ -404,7 +404,7 @@ func run_line_op(t *testing.T, msg string, line Line, op test_op) (result any, e
 	case "url_end_at":
 		sentinel := rune(op_arg(t, op, 1, uint(0)))
 		next_line := op_arg(t, op, 2, false)
-		return float64(line.URLEndAt(op_arg[uint](t, op, 0), true, sentinel, next_line, false, uint(len(line.Cells)), DefaultURLConfig)), nil
+		return float64(line.URLEndAt(op_arg[uint](t, op, 0), true, sentinel, nil, next_line, false, uint(len(line.Cells)), DefaultURLConfig)), nil
 	case "set_text":
 		text := []rune(op_arg[string](t, op, 0))
 		return nil, line.SetText(text, op_arg[uint](t, op, 1), op_arg[uint](t, op, 2), op_cursor_arg(t, op, 3))

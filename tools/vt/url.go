@@ -293,12 +293,74 @@ func (self Line) is_pos_ok_for_url(x uint, in_hostname bool, last_hostname_char_
 	return cfg.all_chars(text, cfg.is_url_char)
 }
 
-// The end cell of the URL that contains x, or zero if there is none. If
-// sentinel is not zero the URL ends before a cell containing it.
-func (self Line) URLEndAt(x uint, check_short bool, sentinel rune, next_line_starts_with_url_chars, in_hostname bool, last_hostname_char_pos uint, cfg *URLConfig) uint {
+func url_sentinel_opener(sentinel rune) rune {
+	switch sentinel {
+	case ')':
+		return '('
+	case ']':
+		return '['
+	case '}':
+		return '{'
+	case '>':
+		return '<'
+	}
+	return 0
+}
+
+// Whether the cell at n ends a URL that is enclosed in brackets. A closing
+// bracket ends it only when it balances the bracket before the URL, so that
+// URLs that contain brackets themselves, such as
+// (https://en.wikipedia.org/wiki/Foo_(bar)), are not cut short. bracket_depth
+// counts the brackets opened inside the URL.
+func (self Line) is_url_sentinel(n uint, sentinel rune, bracket_depth *uint) bool {
+	if sentinel == 0 {
+		return false
+	}
+	opener := url_sentinel_opener(sentinel)
+	if opener != 0 && self.Cells[n].IsChar(opener) {
+		*bracket_depth++
+		return false
+	}
+	if !self.Cells[n].IsChar(sentinel) {
+		return false
+	}
+	if opener != 0 && *bracket_depth > 0 {
+		*bracket_depth--
+		return false
+	}
+	return true
+}
+
+// The number of brackets opened and not yet closed in the cells [start, end) of a URL
+func (self Line) url_bracket_depth(start, end uint, sentinel rune) (depth uint) {
+	opener := url_sentinel_opener(sentinel)
+	if opener == 0 {
+		return 0
+	}
 	xnum := uint(len(self.Cells))
+	for n := start; n < end && n < xnum; n = self.next_char_pos(n, 1) {
+		if self.Cells[n].IsChar(opener) {
+			depth++
+		} else if depth > 0 && self.Cells[n].IsChar(sentinel) {
+			depth--
+		}
+	}
+	return
+}
+
+// The end cell of the URL that contains x, or zero if there is none. If
+// sentinel is not zero the URL ends before a cell containing it, unless it
+// closes a bracket opened inside the URL. bracket_depth, if not nil, is the
+// number of such brackets open before x and is updated to the number open
+// after the URL.
+func (self Line) URLEndAt(x uint, check_short bool, sentinel rune, bracket_depth *uint, next_line_starts_with_url_chars, in_hostname bool, last_hostname_char_pos uint, cfg *URLConfig) uint {
+	xnum := uint(len(self.Cells))
+	var depth uint
+	if bracket_depth != nil {
+		depth = *bracket_depth
+	}
 	is_not_ok := func(n uint) bool {
-		return (sentinel != 0 && self.Cells[n].IsChar(sentinel)) || !self.is_pos_ok_for_url(n, in_hostname, last_hostname_char_pos, cfg)
+		return self.is_url_sentinel(n, sentinel, &depth) || !self.is_pos_ok_for_url(n, in_hostname, last_hostname_char_pos, cfg)
 	}
 	if x >= xnum || (check_short && xnum <= MIN_URL_LEN+3) || is_not_ok(x) {
 		return 0
@@ -319,6 +381,9 @@ func (self Line) URLEndAt(x uint, check_short bool, sentinel rune, next_line_sta
 			}
 			ans = n
 		}
+	}
+	if bracket_depth != nil {
+		*bracket_depth = depth
 	}
 	return ans
 }
@@ -521,8 +586,9 @@ func (self Line) last_hostname_char_pos(url_start uint) uint {
 }
 
 // A URL that does not end on the line continues on the lines below it, if they start with URL chars
-func (self *Screen) extend_url(cfg *URLConfig, line Line, x, y *uint, sentinel rune, newlines_allowed bool, last_hostname_char_pos, scale uint) {
+func (self *Screen) extend_url(cfg *URLConfig, line Line, x, y *uint, sentinel rune, bracket_depth *uint, newlines_allowed bool, last_hostname_char_pos, scale uint) {
 	orig_y := *y
+	depth_at_line_start := *bracket_depth
 	for count := 0; count < 20; count++ {
 		xnum := uint(len(line.Cells))
 		in_hostname := last_hostname_char_pos >= xnum
@@ -538,7 +604,7 @@ func (self *Screen) extend_url(cfg *URLConfig, line Line, x, y *uint, sentinel r
 			if next_line_starts_with_url_chars && has_newline && !newlines_allowed {
 				next_line_starts_with_url_chars = false
 			}
-			if sentinel != 0 && next_line_starts_with_url_chars && next.Cells[0].IsChar(sentinel) {
+			if sentinel != 0 && *bracket_depth == 0 && next_line_starts_with_url_chars && next.Cells[0].IsChar(sentinel) {
 				next_line_starts_with_url_chars = false
 			}
 		}
@@ -554,14 +620,15 @@ func (self *Screen) extend_url(cfg *URLConfig, line Line, x, y *uint, sentinel r
 				}
 			}
 		}
-		new_x := line.URLEndAt(0, false, sentinel, next_line_starts_with_url_chars, in_hostname, last_hostname_char_pos, cfg)
+		depth_at_line_start = *bracket_depth
+		new_x := line.URLEndAt(0, false, sentinel, bracket_depth, next_line_starts_with_url_chars, in_hostname, last_hostname_char_pos, cfg)
 		if new_x == 0 && !line.StartsWithURLChars(in_hostname, cfg) {
 			break
 		}
 		*y += scale
 		*x = new_x
 	}
-	if sentinel != 0 && *x == 0 && *y > orig_y {
+	if sentinel != 0 && depth_at_line_start == 0 && *x == 0 && *y > orig_y {
 		line = self.VisualLine(*y)
 		if line.Cells[0].IsChar(sentinel) {
 			*y -= scale
@@ -604,6 +671,7 @@ func (self *Screen) DetectURL(cfg *URLConfig, x, y uint, mark bool) int {
 	}
 	xnum := uint(len(line.Cells))
 	var sentinel rune
+	var bracket_depth uint
 	newlines_allowed := !strings.ContainsRune(cfg.ExcludedChars, '\n')
 	last_hostname_char_pos := self.columns
 	var url_end uint
@@ -621,12 +689,13 @@ func (self *Screen) DetectURL(cfg *URLConfig, x, y uint, mark bool) int {
 		}
 		sentinel = line.URLSentinel(url_start)
 		last_hostname_char_pos = line.last_hostname_char_pos(url_start)
-		url_end = line.URLEndAt(x, true, sentinel, next_line_starts_with_url_chars, x <= last_hostname_char_pos, last_hostname_char_pos, cfg)
+		bracket_depth = line.url_bracket_depth(url_start, x, sentinel)
+		url_end = line.URLEndAt(x, true, sentinel, &bracket_depth, next_line_starts_with_url_chars, x <= last_hostname_char_pos, last_hostname_char_pos, cfg)
 	}
 	has_url := url_end > url_start
 	if has_url {
 		y_extended := y
-		self.extend_url(cfg, line, &url_end, &y_extended, sentinel, newlines_allowed, last_hostname_char_pos, scale)
+		self.extend_url(cfg, line, &url_end, &y_extended, sentinel, &bracket_depth, newlines_allowed, last_hostname_char_pos, scale)
 		self.mark_url(url_start, y, url_end, y_extended)
 	} else if len(cfg.Regexes) > 0 && self.detect_url_with_regex(cfg.Regexes, x, y) {
 		has_url = true

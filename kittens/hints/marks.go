@@ -130,6 +130,31 @@ func closing_bracket_for(ch string) string {
 	return ""
 }
 
+// The index in text of the closing bracket that matches an opening bracket
+// before it. Brackets opened and closed in text, such as in
+// https://en.wikipedia.org/wiki/Foo_(bar), are skipped. Quotes have no
+// nesting, so for them it is the first closing quote.
+func index_of_closing_bracket(text, opener, closer string) int {
+	switch opener {
+	case "(", "[", "{", "<":
+	default:
+		return strings.Index(text, closer)
+	}
+	depth := 0
+	for i, ch := range text {
+		switch string(ch) {
+		case opener:
+			depth++
+		case closer:
+			if depth == 0 {
+				return i
+			}
+			depth--
+		}
+	}
+	return -1
+}
+
 func char_at(s string, i int) string {
 	ans, _ := utf8.DecodeRuneInString(s[i:])
 	if ans == utf8.RuneError {
@@ -188,8 +213,9 @@ var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 			}
 			// truncate url at closing bracket/quote
 			if s > 0 && e <= len(text) {
-				if q := closing_bracket_for(char_before(text, s)); q != "" {
-					idx := strings.Index(text[s:], q)
+				before := char_before(text, s)
+				if q := closing_bracket_for(before); q != "" {
+					idx := index_of_closing_bracket(text[s:], before, q)
 					if idx > 0 {
 						e = s + idx
 					}
