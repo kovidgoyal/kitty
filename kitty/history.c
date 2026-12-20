@@ -788,6 +788,10 @@ pagerhist_rewrap_to(HistoryBuf *self, index_type cells_in_line) {
             WRITE_CHAR();
         }
     }
+    // The text is only rewrapped, its last line still adjoins the oldest line of the history
+    nph->last_line = ph->last_line;
+    nph->last_line_xnum = ph->last_line_xnum;
+    ph->last_line = NULL;
     free_pagerhist(self);
     self->pagerhist = nph;
 #undef WRITE_CHAR
