@@ -180,6 +180,47 @@ var osc21_dynamic_colors = map[string]dynamic_color_id{
 
 const transparent_background_color_prefix = "transparent_background_color"
 
+// The keys of the kitty specific colors of OSC 21, which programs can only
+// query, as they are colors of kitty as a whole, see docs/color-stack.rst and
+// kitty_queryable_colors in kitty/window.py
+var kitty_color_keys = map[string]bool{
+	"url_color": true, "scrollbar_handle_color": true, "scrollbar_track_color": true,
+	"active_tab_foreground": true, "active_tab_background": true, "inactive_tab_foreground": true, "inactive_tab_background": true,
+}
+
+type KittyColorKind uint8
+
+const (
+	KittyColorRGB KittyColorKind = iota
+	// The current foreground of the window, as for the scrollbar_*_color options
+	KittyColorForeground
+	// The current selection background of the window, which is not defined
+	// when selections are in reverse video
+	KittyColorSelectionBackground
+)
+
+// A kitty specific color of OSC 21, reported as kitty draws it for the window
+type KittyColor struct {
+	Kind KittyColorKind
+	RGB  uint32
+}
+
+func (self *Screen) kitty_color(key string) (rgb uint32, defined, ok bool) {
+	c, ok := self.KittyColors[key]
+	if !ok {
+		return
+	}
+	switch c.Kind {
+	case KittyColorForeground:
+		rgb, defined = self.ColorProfile.resolve(dc_default_fg)
+	case KittyColorSelectionBackground:
+		rgb, defined = self.ColorProfile.resolve(dc_highlight_bg)
+	default:
+		rgb, defined = c.RGB, true
+	}
+	return rgb, defined, true
+}
+
 func is_ascii_digits(s string) bool {
 	for _, c := range []byte(s) {
 		if c < '0' || c > '9' {
@@ -235,6 +276,17 @@ func (self *Screen) ColorControl(code uint, data []byte) {
 				changed = changed || tbc_changed
 			} else {
 				mark_unknown(key)
+			}
+			continue
+		}
+		if kitty_color_keys[key] {
+			// setting or resetting them is ignored
+			if has_val && val == "?" {
+				if rgb, defined, ok := self.kitty_color(key); ok {
+					responses = append(responses, key+"="+serialize_color(rgb, defined))
+				} else {
+					mark_unknown(key)
+				}
 			}
 			continue
 		}
