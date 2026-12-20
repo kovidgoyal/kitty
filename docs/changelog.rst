@@ -158,7 +158,8 @@ Detailed list of changes
   It shows the images in the scrollback and re-wraps its lines when resized
   and has a scrollbar, with search marks, incremental searching, hyperlinks and various
   other advanced features. The scrollback it shows is live, it follows the output of the
-  window, including the changes to its screen, while it is open.
+  window, including the changes to its screen, while it is open, as does the output
+  of a command that is running, until it finishes.
 
 - A new :doc:`choose-app kitten </kittens/choose-app>` to choose the
   application used to open files and URLs from a grid of icons, with a

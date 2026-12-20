@@ -1452,6 +1452,11 @@ class Screen:
         # The args after which are those of as_text()
         pass
 
+    def cmd_output_range(self, which: int) -> tuple[int, int] | None:
+        # The first row of the output of the type, negative in the history, and
+        # the number of its rows
+        pass
+
     def cmd_output_is_latest(self, which: int) -> bool:
         # Whether the output of the type is that of the last command run, with
         # no output of another command after it

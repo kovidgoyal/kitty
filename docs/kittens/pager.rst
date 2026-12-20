@@ -301,7 +301,10 @@ line lists them. The features are:
     ESC \\`. kitty writes the drop, the lines that scrolled into the scrollback,
     the start and the rows of the screen, whenever they change. A row that the
     window pulls back from the scrollback to the screen, as when it gets
-    taller, stays in the text as it was, and is not in the tail.
+    taller, stays in the text as it was, and is not in the tail. The output of
+    a command that is running, shown with :ac:`show_last_command_output` and
+    the like, is live in the same way, until the command finishes, when kitty
+    writes the drop and the rest of the output, and closes STDIN.
 
 kitty sets :envvar:`KITTY_PAGER_PROVIDED` in the environment of the pager to
 the features the text it is given has, separated by commas, as the images are

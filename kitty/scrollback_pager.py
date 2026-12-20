@@ -35,6 +35,8 @@ KNOWN_FEATURES = frozenset({'images', 'wrap-markers', 'live', 'live-tail'})
 # second removes
 LIVE_TAIL_START = b'\x1bP@kitty-pager-tail|start\x1b\\'
 LIVE_TAIL_DROP = b'\x1bP@kitty-pager-tail|drop\x1b\\'
+# The mark of the start of a shell prompt in the ANSI text of a line, see Line.as_ansi()
+PROMPT_START_MARK = b'\x1b]133;A'
 
 
 class ScrollbackPager(NamedTuple):
@@ -197,12 +199,14 @@ class StdinStream:
                 self.handle = None
 
 
-def live_update(screen: 'Screen', reader_id: int, tail: str | None, with_images: bool) -> tuple[bytes, str | None] | None:
+def live_update(screen: 'Screen', reader_id: int, tail: str | None, with_images: bool, final: bool = False) -> tuple[bytes, str | None] | None:
     # The data to append to the input of a live scrollback pager, the lines
     # added to the history of the screen since the last update, and, if tail
     # is not None, the new tail, which replaces tail, with the markers of
     # live-tail, see LIVE_TAIL_START, and the new tail. Empty data when
-    # nothing changed. None when the reader is gone.
+    # nothing changed. None when the reader is gone. When final, the text is
+    # the output of a command that finished, see Window.show_cmd_output(),
+    # the end of which, up to the prompt after it, replaces the tail.
     from .window import live_tail_text
 
     ans = screen.live_history_read(reader_id)
@@ -215,6 +219,11 @@ def live_update(screen: 'Screen', reader_id: int, tail: str | None, with_images:
     if new_tail is None:
         # the tail stays as it is while the alternate screen is used
         new_tail = tail
+    if final:
+        data += new_tail.encode()
+        if (end := data.find(PROMPT_START_MARK)) > -1:
+            data = data[:end]
+        return LIVE_TAIL_DROP + data, None
     if not data and new_tail == tail:
         return b'', tail
     return LIVE_TAIL_DROP + data + LIVE_TAIL_START + new_tail.encode(), new_tail
@@ -223,16 +232,30 @@ def live_update(screen: 'Screen', reader_id: int, tail: str | None, with_images:
 class LiveHistoryFeed:
     # Appends the lines added to the history of a window to the input of its
     # scrollback pager, with the rows of its screen as the tail of the input,
-    # if tail is not None, until either window is closed. The lines are read
+    # if tail is not None, until either window is closed, or, if
+    # until_cmd_finished, the command running in the window finishes, as the
+    # input is its output then. The lines are read
     # from the history periodically, so that there is no cost for the lines
     # added, see HistoryLiveReader. Reading them stops the moment the pager
     # stops reading its input.
 
     interval = 0.1
 
-    def __init__(self, window_id: int, reader_id: int, stream: StdinStream, tail: str | None = None, with_images: bool = False):
+    def __init__(
+        self,
+        window_id: int,
+        reader_id: int,
+        stream: StdinStream,
+        tail: str | None = None,
+        with_images: bool = False,
+        until_cmd_finished: bool = False,
+    ):
         self.window_id, self.reader_id, self.stream = window_id, reader_id, stream
         self.tail, self.with_images = tail, with_images
+        # the start of the command the output of which is the input
+        self.until_cmd_finished, self.cmd_started_at = until_cmd_finished, 0
+        if until_cmd_finished and (w := get_boss().window_id_map.get(window_id)) is not None:
+            self.cmd_started_at = w.screen.command_started_at
         self.pager_window_id = 0
         self.timer_id = add_timer(self.tick, self.interval, True)
 
@@ -242,12 +265,14 @@ class LiveHistoryFeed:
         if w is None or w.destroyed or (self.pager_window_id and self.pager_window_id not in boss.window_id_map):
             self.close()
             return
-        ans = live_update(w.screen, self.reader_id, self.tail, self.with_images)
+        # the command finished, or another one started since the last update
+        final = self.until_cmd_finished and (not w.screen.command_running or w.screen.command_started_at != self.cmd_started_at)
+        ans = live_update(w.screen, self.reader_id, self.tail, self.with_images, final)
         if ans is None:
             self.close()
             return
         data, self.tail = ans
-        if data and not self.stream.write(data):
+        if (data and not self.stream.write(data)) or final:
             self.close()
 
     def close(self) -> None:

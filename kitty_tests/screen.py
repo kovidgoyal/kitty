@@ -1111,6 +1111,63 @@ class TestScreen(BaseTest):
         self.assertIsNotNone(ans)
         self.assertIn(b'abcd\r\x1b]8;;\x1b\\' + LIVE_TAIL_START, ans[0])
 
+    def test_live_cmd_output(self):
+        # The output of the command that is running shown live, until it
+        # finishes, see Window.show_cmd_output()
+        from kitty.scrollback_pager import LIVE_TAIL_DROP, LIVE_TAIL_START, live_update
+        from kitty.window import cmd_output, live_tail_text
+
+        def plain(x: str | bytes) -> str:
+            if isinstance(x, bytes):
+                x = x.decode()
+            x = x.replace(LIVE_TAIL_DROP.decode(), '<drop>').replace(LIVE_TAIL_START.decode(), '<start>')
+            return re.sub(r'\x1b\](?:8;;|133;)[^\x1b]*\x1b\\', '', x.replace('\x1b[m', ''))
+
+        def initial(s):
+            start, num_rows = s.cmd_output_range(0)
+            screen_start = max(0, start)
+            without_rows = start + num_rows - screen_start
+            text = cmd_output(s, 0, True, True, False, without_rows)
+            tail = live_tail_text(s, screen_start, False)
+            # the text and the tail are all of the output, the tail ends its
+            # last row that is not continued with a newline, as a row follows
+            self.ae(plain(text + tail).rstrip('\n'), plain(cmd_output(s, 0, True, True)).rstrip('\n'))
+            return screen_start, text, tail
+
+        s = self.create_screen(cols=5, lines=4, scrollback=20)
+        parse_bytes(s, b'\x1b]133;A\x07$ x\r\n\x1b]133;C\x07o1\r\no2\r\no3\r\no4\r\no5')
+        self.assertTrue(s.command_running)
+        self.ae(s.cmd_output_range(0), (-1, 5))
+        screen_start, text, tail = initial(s)
+        self.ae((screen_start, plain(text), plain(tail)), (0, 'o1\r\n', 'o2\r\no3\r\no4\r\no5\r'))
+        r = s.live_history_subscribe(screen_start)
+        parse_bytes(s, b'\r\no6\r\n')
+        data, tail = live_update(s, r, tail, False)
+        self.ae(plain(data), '<drop>o2\r\no3\r\n<start>o4\r\no5\r\no6\r\n\r')
+        # the output ends at the prompt after it, which is left out
+        parse_bytes(s, b'\x1b]133;D\x07\x1b]133;A\x07$ \r\n')
+        self.assertFalse(s.command_running)
+        data, tail = live_update(s, r, tail, False, True)
+        self.ae(plain(data), '<drop>o4\r\no5\r\no6\r\n')
+        self.assertIsNone(tail)
+
+        # output that starts on the screen, the rows above it are left out
+        s = self.create_screen(cols=5, lines=4, scrollback=20)
+        parse_bytes(s, b'\x1b]133;A\x07$ x\r\n\x1b]133;C\x07o1')
+        self.ae(s.cmd_output_range(0), (1, 1))
+        screen_start, text, tail = initial(s)
+        self.ae((screen_start, plain(text), plain(tail)), (1, '', 'o1\r\n'))
+        r = s.live_history_subscribe(screen_start)
+        parse_bytes(s, b'\r\no2\r\no3\r\no4\r\no5')
+        data, tail = live_update(s, r, tail, False)
+        self.ae(plain(data), '<drop>o1\r\n<start>o2\r\no3\r\no4\r\no5\r')
+        # a command that finished, followed by the prompt and the output of
+        # another, all scrolled into the history
+        parse_bytes(s, b'\r\n\x1b]133;A\x07$ y\r\n\x1b]133;C\x07p1\r\np2\r\np3\r\np4')
+        self.assertTrue(s.command_running)
+        data, tail = live_update(s, r, tail, False, True)
+        self.ae(plain(data), '<drop>o2\r\no3\r\no4\r\no5\r\n')
+
     def test_stdin_stream(self):
         import os
         from unittest.mock import patch

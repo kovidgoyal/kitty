@@ -2917,6 +2917,7 @@ class Boss:
         kitten_args: Sequence[str] = (),
         live_skip: int = -1,
         live_tail: str | None = None,
+        live_until_cmd_finished: bool = False,
     ) -> Window | None:
         # pager: the scrollback pager, as given by Boss.scrollback_pager(), which tells what data can have
         # with_images: data places the images of window, see Window.as_text(), which are copied to the window of the pager
@@ -2927,6 +2928,7 @@ class Boss:
         # first live_skip of them, which are the rows of the screen data ends with, see LiveHistoryFeed
         # live_tail: when not None, the lines added to the history of window are appended to data, which ends with
         # this tail, the rows of the screen, replaced as they change, see LiveHistoryFeed
+        # live_until_cmd_finished: data is the output of the command running in window, which is live until it finishes
         if pager is None:
             pager = self.scrollback_pager()
         provided = frozenset(
@@ -2934,7 +2936,7 @@ class Boss:
             for name, present in (
                 ('images', with_images),
                 ('wrap-markers', with_wrap_markers),
-                ('live', live_skip > -1),
+                ('live', live_skip > -1 and live_tail is None),
                 ('live-tail', live_tail is not None),
             )
             if present
@@ -2951,7 +2953,7 @@ class Boss:
                 # the reader is added with data, before any more lines are added to the history
                 stdin = StdinStream(bdata)
                 reader_id = window.screen.live_history_subscribe(max(0, live_skip))
-                feed = LiveHistoryFeed(window.id, reader_id, stdin, live_tail, with_images)
+                feed = LiveHistoryFeed(window.id, reader_id, stdin, live_tail, with_images, live_until_cmd_finished)
             # The pager kitten sets the title of its window, to that of the
             # file it shows, so the title is not an override for it
             override_title = None if pager.kitten_args_at else title

@@ -9605,6 +9605,20 @@ cmd_output_is_latest(Screen *self, PyObject *args) {
     Py_RETURN_TRUE;
 }
 
+// The rows of the output of the command of the type, the first, as a range
+// line, negative in the history, and their number, None if it is not found
+static PyObject *
+cmd_output_range(Screen *self, PyObject *args) {
+    unsigned int which = 0;
+    if (!PyArg_ParseTuple(args, "I", &which)) return NULL;
+    if (self->linebuf != self->main_linebuf) Py_RETURN_NONE;
+    OutputOffset oo = {.screen = self};
+    int found = find_output_of_type(self, which, &oo);
+    if (found < 0) return NULL;
+    if (!found) Py_RETURN_NONE;
+    return Py_BuildValue("iI", oo.start, oo.num_lines);
+}
+
 bool
 screen_set_last_visited_prompt(Screen *self, index_type y) {
     if (y >= self->lines) return false;
@@ -11977,9 +11991,10 @@ static PyMethodDef methods[] = {
             MND(cursor_forward, METH_VARARGS){"index", (PyCFunction)xxx_index, METH_VARARGS, ""},
     {"has_selection", (PyCFunction)has_selection, METH_VARARGS, ""},
     MND(as_text, METH_VARARGS) MND(as_text_non_visual, METH_VARARGS) MND(as_text_for_history_buf, METH_VARARGS) MND(as_text_alternate, METH_VARARGS)
-        MND(cmd_output, METH_VARARGS) MND(cmd_output_is_latest, METH_VARARGS) MND(tab, METH_NOARGS) MND(backspace, METH_NOARGS) MND(linefeed, METH_NOARGS)
-            MND(carriage_return, METH_NOARGS) MND(set_tab_stop, METH_NOARGS) MND(clear_tab_stop, METH_VARARGS) MND(reset_tab_stops, METH_NOARGS)
-                MND(start_selection, METH_VARARGS) MND(update_selection, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
+        MND(cmd_output, METH_VARARGS) MND(cmd_output_is_latest, METH_VARARGS) MND(cmd_output_range, METH_VARARGS) MND(tab, METH_NOARGS)
+            MND(backspace, METH_NOARGS) MND(linefeed, METH_NOARGS) MND(carriage_return, METH_NOARGS) MND(set_tab_stop, METH_NOARGS)
+                MND(clear_tab_stop, METH_VARARGS) MND(reset_tab_stops, METH_NOARGS) MND(start_selection, METH_VARARGS)
+                    MND(update_selection, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
     MND(reverse_index,
         METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS) MND(ignore_bells_for, METH_VARARGS)
         MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_NOARGS) MND(current_key_encoding_flags, METH_NOARGS)

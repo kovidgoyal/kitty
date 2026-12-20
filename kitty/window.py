@@ -681,11 +681,21 @@ def text_sanitizer(as_ansi: bool, add_wrap_markers: bool) -> Callable[[str], str
 
 
 def cmd_output(
-    screen: Screen, which: CommandOutput = CommandOutput.last_run, as_ansi: bool = False, add_wrap_markers: bool = False, add_placements: bool = False
+    screen: Screen,
+    which: CommandOutput = CommandOutput.last_run,
+    as_ansi: bool = False,
+    add_wrap_markers: bool = False,
+    add_placements: bool = False,
+    without_rows: int = 0,
 ) -> str:
     # add_placements: the ANSI text places the images of the output, for the scrollback pager, see as_text()
+    # without_rows: the number of the last rows of the output left out of the text, which then ends where the text
+    # of the next row is to be appended, see rows_of_text(). Requires add_wrap_markers.
     lines: list[str] = []
     search_in_pager_hist = screen.cmd_output(which, lines.append, as_ansi, add_wrap_markers, False, False, add_placements)
+    if without_rows > 0:
+        text = ''.join(lines)
+        lines = [rows_of_text(text, 0, text.count('\r') - without_rows, as_ansi)]
     if search_in_pager_hist:
         pht = pagerhist(screen, as_ansi, add_wrap_markers, True)
         if pht:
@@ -2806,9 +2816,14 @@ class Window:
         return as_text(self.screen, as_ansi, add_history, add_wrap_markers, alternate_screen, add_cursor, add_placements, screen_rows)
 
     def cmd_output(
-        self, which: CommandOutput = CommandOutput.last_run, as_ansi: bool = False, add_wrap_markers: bool = False, add_placements: bool = False
+        self,
+        which: CommandOutput = CommandOutput.last_run,
+        as_ansi: bool = False,
+        add_wrap_markers: bool = False,
+        add_placements: bool = False,
+        without_rows: int = 0,
     ) -> str:
-        return cmd_output(self.screen, which, as_ansi, add_wrap_markers, add_placements)
+        return cmd_output(self.screen, which, as_ansi, add_wrap_markers, add_placements, without_rows)
 
     def get_cwd_of_child(self, oldest: bool = False) -> str | None:
         return self.child.get_foreground_cwd(oldest) or self.child.current_cwd
@@ -3298,11 +3313,37 @@ class Window:
         pager = boss.scrollback_pager()
         with_images = as_ansi and not self.screen.is_using_alternate_linebuf() and 'images' in pager.features
         with_wrap_markers = add_wrap_markers and 'wrap-markers' in pager.features
-        text = self.cmd_output(which, as_ansi=as_ansi, add_wrap_markers=add_wrap_markers, add_placements=with_images)
+        # The output of the command that is running is live, as the scrollback
+        # is, see show_scrollback_in_pager(), until the command finishes. Its
+        # rows on the screen are the tail of the text.
+        tail: str | None = None
+        screen_start = without_rows = 0
+        if as_ansi and with_wrap_markers and 'live-tail' in pager.features and self.screen.command_running and self.screen.cmd_output_is_latest(which):
+            if (r := self.screen.cmd_output_range(which)) is not None:
+                start, num_rows = r
+                screen_start = max(0, start)
+                without_rows = max(0, start + num_rows - screen_start)
+                tail = live_tail_text(self.screen, screen_start, with_images)
+        if tail is None:
+            without_rows = 0
+        text = self.cmd_output(which, as_ansi=as_ansi, add_wrap_markers=add_wrap_markers, add_placements=with_images, without_rows=without_rows)
+        if tail is not None:
+            text += LIVE_TAIL_START.decode() + tail
         if not with_wrap_markers:
             text = text.replace('\r\n', '\n').replace('\r', '\n')
         title = self.cmd_output_title(which)
-        boss.display_scrollback(self, text, title=title, report_cursor=False, with_images=with_images, with_wrap_markers=with_wrap_markers, pager=pager)
+        boss.display_scrollback(
+            self,
+            text,
+            title=title,
+            report_cursor=False,
+            with_images=with_images,
+            with_wrap_markers=with_wrap_markers,
+            pager=pager,
+            live_skip=screen_start if tail is not None else -1,
+            live_tail=tail,
+            live_until_cmd_finished=tail is not None,
+        )
 
     @ac(
         'sc',
