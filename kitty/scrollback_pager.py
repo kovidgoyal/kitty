@@ -6,10 +6,14 @@
 
 import os
 from collections.abc import Sequence
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from .constants import kitten_exe, kitty_exe
+from .fast_data_types import add_timer, get_boss, remove_timer, stdin_stream_close, stdin_stream_start, stdin_stream_write
 from .utils import log_error, which
+
+if TYPE_CHECKING:
+    from .fast_data_types import StdinStreamHandle
 
 # An argument of the command line, removed from it, that lists the features
 # of kitty the pager supports, separated by commas, such as
@@ -22,7 +26,9 @@ PROVIDED_ENV_VAR = 'KITTY_PAGER_PROVIDED'
 # pager once it is ready, see Screen.copy_images_for_pager()
 # wrap-markers: the rows of the screen end with a \r, followed by a \n only if
 # the row is not continued by the next one, as with launch --stdin-add-line-wrap-markers
-KNOWN_FEATURES = frozenset({'images', 'wrap-markers'})
+# live: the input stays open while the pager runs, the lines added to the
+# history of the window after it is opened are appended to it, see LiveHistoryFeed
+KNOWN_FEATURES = frozenset({'images', 'wrap-markers', 'live'})
 
 
 class ScrollbackPager(NamedTuple):
@@ -128,6 +134,8 @@ def scrollback_pager_cmdline(
             auto.append('--role=scrollback')
         if 'wrap-markers' in provided:
             auto.append('--wrap-markers')
+        if 'live' in provided:
+            auto.append('--live-input')
         if title:
             auto.append(f'--title={title}')
         auto += [f'--line={input_line_number}', f'--cursor-line={cursor_line}', f'--cursor-column={cursor_column}']
@@ -140,3 +148,78 @@ def scrollback_pager_cmdline(
 
 def env_for_pager(provided: frozenset[str]) -> dict[str, str]:
     return {PROVIDED_ENV_VAR: ','.join(sorted(provided))}
+
+
+class StdinStream:
+    # The STDIN of a child written to while it runs, see stdin_stream_start().
+    # Writing stops, closing it, when the child stops reading it or more than
+    # max_pending bytes are waiting to be written.
+
+    def __init__(self, data: bytes, max_pending: int = 64 * 1024 * 1024):
+        self.data: bytes | None = data
+        self.max_pending = max_pending
+        self.handle: 'StdinStreamHandle | None' = None
+        self.closed = False
+
+    def start(self, fd: int) -> None:
+        # fd: the write end of the pipe that is the STDIN of the child, which
+        # is closed when writing stops
+        data, self.data = self.data or b'', None
+        if self.closed:
+            os.close(fd)
+            return
+        self.handle = stdin_stream_start(fd, data, self.max_pending)
+
+    def write(self, data: bytes) -> bool:
+        # Returns False once writing has stopped
+        if self.closed:
+            return False
+        if self.handle is None:
+            self.data = (self.data or b'') + data
+            return True
+        if failure := stdin_stream_write(self.handle, data):
+            if failure != 'closed':
+                log_error(f'No longer writing to the STDIN of the child, as there is {failure}')
+            self.close()
+        return not self.closed
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            if self.handle is not None:
+                stdin_stream_close(self.handle)
+                self.handle = None
+
+
+class LiveHistoryFeed:
+    # Appends the lines added to the history of a window to the input of its
+    # scrollback pager, until either window is closed. The lines are read from
+    # the history periodically, so that there is no cost for the lines added,
+    # see HistoryLiveReader. Reading them stops the moment the pager stops
+    # reading its input.
+
+    interval = 0.1
+
+    def __init__(self, window_id: int, reader_id: int, stream: StdinStream):
+        self.window_id, self.reader_id, self.stream = window_id, reader_id, stream
+        self.pager_window_id = 0
+        self.timer_id = add_timer(self.tick, self.interval, True)
+
+    def tick(self, timer_id: int | None = None) -> None:
+        boss = get_boss()
+        w = boss.window_id_map.get(self.window_id)
+        if w is None or w.destroyed or (self.pager_window_id and self.pager_window_id not in boss.window_id_map):
+            self.close()
+            return
+        data = w.screen.live_history_read(self.reader_id)
+        if data is None or (data and not self.stream.write(data)):
+            self.close()
+
+    def close(self) -> None:
+        if self.timer_id:
+            remove_timer(self.timer_id)
+            self.timer_id = 0
+            w = get_boss().window_id_map.get(self.window_id)
+            if w is not None and not w.destroyed:
+                w.screen.live_history_unsubscribe(self.reader_id)
+        self.stream.close()

@@ -450,6 +450,10 @@ rewrap(
     cursors[0] = (TrackCursor){.x = main_saved_cursor->before.x, .y = main_saved_cursor->before.y};
     if (main_is_active) cursors[1] = (TrackCursor){.x = cursor->before.x, .y = cursor->before.y};
     else cursors[1].is_sentinel = true;
+    // The live readers of the history get its lines before they are rewrapped, and then continue after them, see
+    // historybuf_live_renumber()
+    historybuf_live_flush(screen->historybuf, &screen->as_ansi_buf);
+    const uint64_t num_pushed_before = screen->historybuf->num_pushed;
     ResizeResult mr = resize_screen_buffers(
         screen->main_linebuf,
         screen->historybuf,
@@ -476,6 +480,7 @@ rewrap(
     Py_CLEAR(screen->historybuf);
     screen->main_linebuf = mr.lb;
     screen->historybuf = mr.hb;
+    historybuf_live_renumber(screen->historybuf, num_pushed_before, mr.hb_num_pushed_from_history, mr.hb_history_x);
     screen->alt_linebuf = ar.lb;
     screen->linebuf = main_is_active ? screen->main_linebuf : screen->alt_linebuf;
     screen_bidi_records_writes_changed(screen);
@@ -10924,6 +10929,43 @@ smooth_scroll_overflow(Screen *self, PyObject *args) {
 // Copies the images placed on the main screen of src, whose scrollback the scrollback pager in the window of self
 // shows, as they are when the text of the scrollback is written, until the pager is ready for them, see
 // receive_images_for_pager() and grman_copy_images_for_pager()
+// Live readers of the lines added to the history, such as a live scrollback pager, see HistoryLiveReader {{{
+static PyObject *
+live_history_subscribe(Screen *self, PyObject *args) {
+    unsigned long long skip = 0;
+    if (!PyArg_ParseTuple(args, "|K", &skip)) return NULL;
+    const id_type id = historybuf_live_subscribe(self->historybuf, skip);
+    if (!id) return PyErr_NoMemory();
+    return PyLong_FromUnsignedLongLong(id);
+}
+
+static PyObject *
+live_history_read(Screen *self, PyObject *id) {
+    if (!PyLong_Check(id)) {
+        PyErr_SetString(PyExc_TypeError, "The id of the reader must be an int");
+        return NULL;
+    }
+    const id_type rid = PyLong_AsUnsignedLongLong(id);
+    if (PyErr_Occurred()) return NULL;
+    const uint8_t *data;
+    size_t sz;
+    if (!historybuf_live_read(self->historybuf, rid, &self->as_ansi_buf, &data, &sz)) Py_RETURN_NONE;
+    return PyBytes_FromStringAndSize((const char *)data, sz);
+}
+
+static PyObject *
+live_history_unsubscribe(Screen *self, PyObject *id) {
+    if (!PyLong_Check(id)) {
+        PyErr_SetString(PyExc_TypeError, "The id of the reader must be an int");
+        return NULL;
+    }
+    const id_type rid = PyLong_AsUnsignedLongLong(id);
+    if (PyErr_Occurred()) return NULL;
+    historybuf_live_unsubscribe(self->historybuf, rid);
+    Py_RETURN_NONE;
+}
+// }}}
+
 static PyObject *
 copy_images_for_pager(Screen *self, PyObject *src) {
     if (Py_TYPE(src) != Py_TYPE(self)) {
@@ -11942,10 +11984,11 @@ static PyMethodDef methods[] = {
             MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS) MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS)
                 MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O) MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS)
                     MND(send_escape_code_to_child, METH_VARARGS) MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS)
-                        MND(copy_images_for_pager, METH_O) MND(receive_images_for_pager, METH_NOARGS) MND(grant_image_read_token, METH_VARARGS)
-                            MND(pager_virtual_placements, METH_NOARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
-                                MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS)
-                                    MND(smooth_scroll_overflow, METH_VARARGS) MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS)
+                        MND(copy_images_for_pager, METH_O) MND(live_history_subscribe, METH_VARARGS) MND(live_history_read, METH_O)
+                            MND(live_history_unsubscribe, METH_O) MND(receive_images_for_pager, METH_NOARGS) MND(grant_image_read_token, METH_VARARGS)
+                                MND(pager_virtual_placements, METH_NOARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
+                                    MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(
+                                        smooth_scroll_overflow, METH_VARARGS) MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS)
                                         MND(registered_glyph_at, METH_VARARGS) MND(glyph_usage, METH_NOARGS) MND(toggle_alt_screen, METH_NOARGS)
                                             MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O) MND(paste_bytes, METH_O) MND(focus_changed, METH_O)
                                                 MND(has_focus, METH_NOARGS) MND(has_activity_since_last_focus, METH_NOARGS) MND(copy_colors_from, METH_O)

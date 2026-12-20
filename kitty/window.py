@@ -548,9 +548,13 @@ def as_text(
     alternate_screen: bool = False,
     add_cursor: bool = False,
     add_placements: bool = False,
+    screen_rows: int = -1,
 ) -> str:
     # add_placements: the ANSI text of the main screen and its history places its images, for the scrollback pager, see
     # Screen.copy_images_for_pager()
+    # screen_rows: the number of rows of the screen in the text, after its history, all of them when negative. The text
+    # then ends where the text of the next row, added to the history later, is to be appended, see LiveHistoryFeed.
+    # Requires add_wrap_markers.
     lines: list[str] = []
     add_history = add_history and not (screen.is_using_alternate_linebuf() ^ alternate_screen)
     add_placements = add_placements and as_ansi and add_history
@@ -560,6 +564,8 @@ def as_text(
         f = screen.as_text_non_visual if add_history else screen.as_text
     # The history is put before the screen, see below, which continues its last bidi paragraph
     f(lines.append, as_ansi, add_wrap_markers, add_history, False, add_placements)
+    if screen_rows > -1:
+        lines = [first_rows_of_text(''.join(lines), screen_rows, as_ansi)]
     ctext = ''
     if add_cursor:
         ctext += '\x1b[?25' + ('h' if screen.cursor_visible else 'l')
@@ -589,6 +595,24 @@ def as_text(
     ans = ''.join(lines)
     if ctext:
         ans += ctext
+    return ans
+
+
+def first_rows_of_text(text: str, num: int, as_ansi: bool) -> str:
+    # The first num rows of text with wrap markers, as written by
+    # Screen.as_text(), each row ends with \r and the \n that ends a row not
+    # continued is written before the next row, the \n is added after the last
+    # row, as the history lines added after it start a new line then, see
+    # HistoryLiveReader
+    rows = text.split('\r')
+    if num >= len(rows) - 1:
+        return text
+    ans = '\r'.join(rows[:num]) + '\r' if num else ''
+    if rows[num].startswith('\n'):
+        ans += '\n'
+    if as_ansi:
+        # a hyperlink left open by the rows is closed, as it is at the end of the text of all the rows
+        ans += '\x1b]8;;\x1b\\'
     return ans
 
 
@@ -2752,8 +2776,9 @@ class Window:
         alternate_screen: bool = False,
         add_cursor: bool = False,
         add_placements: bool = False,
+        screen_rows: int = -1,
     ) -> str:
-        return as_text(self.screen, as_ansi, add_history, add_wrap_markers, alternate_screen, add_cursor, add_placements)
+        return as_text(self.screen, as_ansi, add_history, add_wrap_markers, alternate_screen, add_cursor, add_placements, screen_rows)
 
     def cmd_output(
         self, which: CommandOutput = CommandOutput.last_run, as_ansi: bool = False, add_wrap_markers: bool = False, add_placements: bool = False
@@ -3170,9 +3195,20 @@ class Window:
         # the images of the main screen are in its text only, see as_text()
         with_images = not self.screen.is_using_alternate_linebuf() and 'images' in pager.features
         with_wrap_markers = 'wrap-markers' in pager.features
-        text = self.as_text(as_ansi=True, add_history=True, add_wrap_markers=True, add_placements=with_images)
+        # A live pager gets the rows of the screen above the cursor, the rows
+        # from that of the cursor, which can still change, are appended once
+        # they are added to the history, see LiveHistoryFeed
+        live = 'live' in pager.features and not self.screen.is_using_alternate_linebuf()
+        screen_rows = self.screen.cursor.y if live else -1
+        text = self.as_text(as_ansi=True, add_history=True, add_wrap_markers=True, add_placements=with_images, screen_rows=screen_rows)
         data = self.pipe_data(text, has_wrap_markers=True, keep_wrap_markers=with_wrap_markers)
-        cursor_on_screen = self.screen.scrolled_by < self.screen.lines - self.screen.cursor.y
+        if live:
+            # the row at the top of the window, as if the text had all the rows of the screen, or its last row, so that
+            # the pager does not wait for the rows of the screen to be added to the history to show it
+            num_rows = text.count('\r')
+            data['input_line_number'] = min(data['input_line_number'] + self.screen.lines - screen_rows, num_rows)
+        # the cursor is not in the text of a live pager
+        cursor_on_screen = not live and self.screen.scrolled_by < self.screen.lines - self.screen.cursor.y
         kitten_args: list[str] = []
         if search_for is not None and pager.kitten_args_at:
             # the searches of the pager kitten are of a line, see --pattern
@@ -3187,6 +3223,7 @@ class Window:
             with_wrap_markers=with_wrap_markers,
             pager=pager,
             kitten_args=kitten_args,
+            live_skip=screen_rows if live else -1,
         )
         if w is not None and search_for is not None and not pager.kitten_args_at:
             # other pagers are assumed to search with the / key, as less does

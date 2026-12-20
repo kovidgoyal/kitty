@@ -42,6 +42,8 @@ type app struct {
 	following bool
 	// Whether the view follows the input without F, see --follow
 	follow_opt bool
+	// The input is that of a window that keeps growing, see --live-input
+	live_input bool
 	// Whether the numbers of the lines are shown, and the number of columns
 	// at the left of the window they take up, see line_numbers.go
 	line_numbers bool
@@ -349,7 +351,7 @@ func (self *app) apply_start_line() error {
 		self.start_line, self.start_rows = line, nil
 	}
 	_, _, num_lines := self.src.State()
-	if num_lines <= line+int(self.view.height) && !self.input_done.Load() {
+	if num_lines <= line+int(self.view.height) && !self.input_done.Load() && !(self.live_input && num_lines > line) {
 		return nil
 	}
 	self.start_line = -1

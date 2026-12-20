@@ -251,8 +251,9 @@ It is the default :opt:`scrollback_pager` of kitty, which shows the scrollback,
 and the output of commands, with it. kitty adds the options it needs to its
 command line, those that are not in it already: :option:`--role=scrollback
 <kitty +kitten pager --role>`, :option:`--wrap-markers <kitty +kitten pager
---wrap-markers>` and the line and cursor to start at, so options of your own
-can be added to it, for instance::
+--wrap-markers>`, :option:`--live-input <kitty +kitten pager --live-input>` and
+the line and cursor to start at, so options of your own can be added to it, for
+instance::
 
     scrollback_pager kitten pager --chop-long-lines
 
@@ -280,6 +281,16 @@ line lists them. The features are:
     --stdin-add-line-wrap-markers`, so that the pager can wrap the lines at
     the width of its window. INPUT_LINE_NUMBER and CURSOR_LINE then still count
     the rows of the screen.
+
+``live``
+    STDIN stays open while the pager runs, and kitty appends the lines the
+    window gets to it, as they scroll into the scrollback, until either window
+    is closed. The text then has the rows of the screen above the cursor only,
+    the rows from that of the cursor are appended when they scroll into the
+    scrollback, so INPUT_LINE_NUMBER can be the last line of the text, and
+    there is no cursor. The text of the alternate screen is not live. kitty
+    stops writing to a pager that does not read STDIN, once a lot is waiting to
+    be written.
 
 kitty sets :envvar:`KITTY_PAGER_PROVIDED` in the environment of the pager to
 the features the text it is given has, separated by commas, as the images are

@@ -187,6 +187,8 @@ new_history_object(PyTypeObject *type, PyObject *args, PyObject UNUSED *kwds) {
     return (PyObject *)ans;
 }
 
+static void free_live(HistoryBuf *self);
+
 static void
 dealloc(HistoryBuf *self) {
     Py_CLEAR(self->line);
@@ -195,6 +197,7 @@ dealloc(HistoryBuf *self) {
     free(self->render_cache.cells);
     free(self->render_cache.keys);
     free_pagerhist(self);
+    free_live(self);
     tc_decref(self->text_cache);
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
@@ -301,8 +304,17 @@ historybuf_set_line_has_image_placeholders(HistoryBuf *self, index_type y, bool 
     attrptr(self, index_of(self, y))->has_image_placeholders = val;
 }
 
+// The lines about to be removed or renumbered are written to the live readers first, so that they get them
+static void
+live_flush_before_change(HistoryBuf *self) {
+    if (LIKELY(!self->live)) return;
+    RAII_ANSIBuf(buf);
+    historybuf_live_flush(self, &buf);
+}
+
 void
 historybuf_clear(HistoryBuf *self) {
+    live_flush_before_change(self);
     pagerhist_clear(self);
     self->count = 0;
     self->start_of_data = 0;
@@ -386,26 +398,40 @@ history_neighbour_row(void *ctx, int dy, const CPUCell **cells) {
     return historybuf_row_cells(r->historybuf, (int64_t)r->lnum - dy, cells);
 }
 
+// Writes the line with line number lnum to as_ansi_buf as ANSI text, continuing the text written before it, at the end
+// of which the bidi record *bidi_open and the hyperlink active_hyperlink_id are open. Sets *bidi_open and
+// as_ansi_buf->active_hyperlink_id to those open at its end. Returns whether the line continues on the next one.
+static bool
+history_line_as_ansi(
+    HistoryBuf *self, index_type lnum, index_type start_x, ANSIBuf *as_ansi_buf, uint8_t *bidi_open, hyperlink_id_type active_hyperlink_id, Line *l) {
+    l->xnum = self->xnum;
+    l->text_cache = self->text_cache;
+    init_line(self, index_of(self, lnum), l);
+    HistoryNeighbourRows neighbours = {.historybuf = self, .lnum = lnum};
+    ANSILineState s = {.output_buf = as_ansi_buf, .bidi_open = *bidi_open, .neighbour_row = history_neighbour_row, .neighbour_row_ctx = &neighbours};
+    as_ansi_buf->len = 0;
+    as_ansi_buf->active_hyperlink_id = active_hyperlink_id;
+    const bool continued = l->cpu_cells[l->xnum - 1].next_char_was_wrapped;
+    ansi_bidi_row_start(&s, l);
+    line_as_ansi(l, &s, MIN(start_x, l->xnum), l->xnum, 0, true);
+    ansi_bidi_row_end(&s, continued);
+    *bidi_open = s.bidi_open;
+    return continued;
+}
+
 static void
 pagerhist_push(HistoryBuf *self, ANSIBuf *as_ansi_buf) {
     PagerHistoryBuf *ph = self->pagerhist;
     if (!ph) return;
-    Line l = {.xnum = self->xnum, .text_cache = self->text_cache};
-    init_line(self, self->start_of_data, &l);
+    Line l = {0};
+    uint8_t bidi_open = ph->bidi_open;
     // the oldest line
-    HistoryNeighbourRows neighbours = {.historybuf = self, .lnum = self->count - 1};
-    ANSILineState s = {.output_buf = as_ansi_buf, .bidi_open = ph->bidi_open, .neighbour_row = history_neighbour_row, .neighbour_row_ctx = &neighbours};
-    as_ansi_buf->len = 0;
-    as_ansi_buf->active_hyperlink_id = ph->active_hyperlink_id;
-    const bool continued = l.cpu_cells[l.xnum - 1].next_char_was_wrapped;
-    ansi_bidi_row_start(&s, &l);
-    line_as_ansi(&l, &s, 0, l.xnum, 0, true);
-    ansi_bidi_row_end(&s, continued);
+    const bool continued = history_line_as_ansi(self, self->count - 1, 0, as_ansi_buf, &bidi_open, ph->active_hyperlink_id, &l);
     pagerhist_write_bytes(ph, (const uint8_t *)"\x1b[m", 3);
     if (pagerhist_write_ucs4(ph, as_ansi_buf->buf, as_ansi_buf->len)) {
         ph->active_hyperlink_id = as_ansi_buf->active_hyperlink_id;
         pagerhist_remember_last_line(ph, l.cpu_cells, l.xnum);
-        ph->bidi_open = s.bidi_open;
+        ph->bidi_open = bidi_open;
         char line_end[2];
         size_t num = 0;
         line_end[num++] = '\r';
@@ -427,15 +453,159 @@ pagerhist_close_bidi_if_history_empty(HistoryBuf *self) {
     free(buf.buf);
 }
 
+// Live readers {{{
+
+static bool
+live_reader_ensure_space(HistoryLiveReader *r, size_t extra) {
+    if (r->len + extra <= r->capacity) return true;
+    size_t cap = MAX(r->capacity * 2, r->len + extra);
+    cap = MAX(cap, (size_t)4096);
+    uint8_t *buf = realloc(r->buf, cap);
+    if (!buf) return false;
+    r->buf = buf;
+    r->capacity = cap;
+    return true;
+}
+
+// Writes the line with line number lnum to the reader, as pagerhist_push()
+// writes the lines to the pager history. The line is skipped if there is no
+// memory for it.
+static void
+live_reader_write_line(HistoryBuf *self, HistoryLiveReader *r, index_type lnum, ANSIBuf *as_ansi_buf) {
+    Line l = {0};
+    uint8_t bidi_open = r->bidi_open;
+    const bool continued = history_line_as_ansi(self, lnum, r->next_x, as_ansi_buf, &bidi_open, r->active_hyperlink_id, &l);
+    r->next_x = 0;
+    // a code point is at most 4 bytes of UTF-8
+    if (!live_reader_ensure_space(r, 3 + (size_t)as_ansi_buf->len * 4 + 2)) return;
+    memcpy(r->buf + r->len, "\x1b[m", 3);
+    r->len += 3;
+    for (size_t i = 0; i < as_ansi_buf->len; i++) r->len += encode_utf8(as_ansi_buf->buf[i], (char *)r->buf + r->len);
+    r->buf[r->len++] = '\r';
+    if (!continued) r->buf[r->len++] = '\n';
+    r->bidi_open = bidi_open;
+    r->active_hyperlink_id = as_ansi_buf->active_hyperlink_id;
+}
+
+// Writes the lines not yet written to the reader, the lines no longer in the
+// history are skipped, which only happens when there was no memory for them
+static void
+live_reader_flush(HistoryBuf *self, HistoryLiveReader *r, ANSIBuf *as_ansi_buf) {
+    const uint64_t oldest = self->num_pushed - self->count;
+    if (r->next < oldest) {
+        r->next = oldest;
+        r->next_x = 0;
+    }
+    for (; r->next < self->num_pushed; r->next++) live_reader_write_line(self, r, (index_type)(self->num_pushed - 1 - r->next), as_ansi_buf);
+}
+
+// Called before the oldest line, with absolute line number oldest, is removed
+// to make room for a new one
+static void
+live_oldest_line_evicted(HistoryBuf *self, ANSIBuf *as_ansi_buf) {
+    const uint64_t oldest = self->num_pushed - self->count;
+    for (size_t i = 0; i < self->live->count; i++) {
+        HistoryLiveReader *r = self->live->items + i;
+        if (r->next == oldest) {
+            live_reader_write_line(self, r, self->count - 1, as_ansi_buf);
+            r->next++;
+        }
+    }
+}
+
+id_type
+historybuf_live_subscribe(HistoryBuf *self, uint64_t skip) {
+    static id_type id_counter = 0;
+    if (!self->live && !(self->live = calloc(1, sizeof(HistoryLive)))) return 0;
+    HistoryLive *live = self->live;
+    if (live->count >= live->capacity) {
+        size_t cap = MAX(4u, live->capacity * 2);
+        HistoryLiveReader *items = realloc(live->items, cap * sizeof(items[0]));
+        if (!items) return 0;
+        live->items = items;
+        live->capacity = cap;
+    }
+    HistoryLiveReader *r = live->items + live->count++;
+    zero_at_ptr(r);
+    r->id = ++id_counter;
+    r->next = self->num_pushed + skip;
+    return r->id;
+}
+
+static void
+free_live(HistoryBuf *self) {
+    if (!self->live) return;
+    for (size_t i = 0; i < self->live->count; i++) free(self->live->items[i].buf);
+    free(self->live->items);
+    free(self->live);
+    self->live = NULL;
+}
+
+void
+historybuf_live_unsubscribe(HistoryBuf *self, id_type id) {
+    HistoryLive *live = self->live;
+    if (!live) return;
+    for (size_t i = 0; i < live->count; i++) {
+        if (live->items[i].id == id) {
+            free(live->items[i].buf);
+            remove_i_from_array(live->items, i, live->count);
+            break;
+        }
+    }
+    // with no readers left no cost is paid for adding lines
+    if (!live->count) free_live(self);
+}
+
+bool
+historybuf_live_read(HistoryBuf *self, id_type id, ANSIBuf *as_ansi_buf, const uint8_t **data, size_t *sz) {
+    if (!self->live) return false;
+    for (size_t i = 0; i < self->live->count; i++) {
+        HistoryLiveReader *r = self->live->items + i;
+        if (r->id == id) {
+            live_reader_flush(self, r, as_ansi_buf);
+            *data = r->buf;
+            *sz = r->len;
+            // the caller copies the data before the history changes
+            r->len = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+void
+historybuf_live_flush(HistoryBuf *self, ANSIBuf *as_ansi_buf) {
+    if (!self->live) return;
+    for (size_t i = 0; i < self->live->count; i++) live_reader_flush(self, self->live->items + i, as_ansi_buf);
+}
+
+void
+historybuf_live_renumber(HistoryBuf *self, uint64_t old_num_pushed, uint64_t new_num_pushed, index_type written_x) {
+    if (!self->live) return;
+    for (size_t i = 0; i < self->live->count; i++) {
+        HistoryLiveReader *r = self->live->items + i;
+        r->next_x = 0;
+        // the lines of the screen it skips, below the history, stay skipped
+        if (r->next > old_num_pushed) r->next = new_num_pushed + (r->next - old_num_pushed);
+        else if (written_x && new_num_pushed) {
+            r->next = new_num_pushed - 1;
+            r->next_x = written_x;
+        } else r->next = new_num_pushed;
+    }
+}
+// }}}
+
 static index_type
 historybuf_push(HistoryBuf *self, ANSIBuf *as_ansi_buf, bool *needs_clear) {
     index_type idx = (self->start_of_data + self->count) % self->ynum;
-    self->num_pushed++;
     if (self->count == self->ynum) {
+        if (UNLIKELY(self->live)) live_oldest_line_evicted(self, as_ansi_buf);
+        self->num_pushed++;
         pagerhist_push(self, as_ansi_buf);
         self->start_of_data = (self->start_of_data + 1) % self->ynum;
         *needs_clear = true;
     } else {
+        self->num_pushed++;
         self->count++;
         *needs_clear = false;
     }
@@ -540,6 +710,8 @@ void
 historybuf_delete_newest_lines(HistoryBuf *self, index_type count) {
     if (!count) return;
     count = MIN(self->count, count);
+    live_flush_before_change(self);
+    historybuf_live_renumber(self, self->num_pushed, self->num_pushed - count, 0);
     // With no lines left, the last line of the pager history no longer adjoins the lines added after
     if (count >= self->count && self->pagerhist) pagerhist_forget_last_line(self->pagerhist);
     self->num_pushed -= count;
@@ -571,6 +743,8 @@ historybuf_delete_lines(HistoryBuf *self, index_type num_newer, index_type count
     // moving the num_newer lines up to take their place.
     if (!count || num_newer >= self->count) return;
     count = MIN(count, self->count - num_newer);
+    live_flush_before_change(self);
+    historybuf_live_renumber(self, self->num_pushed, self->num_pushed - count, 0);
     const index_type oldest_deleted = num_newer + count - 1;
     // The last line of the pager history no longer adjoins the oldest line when it is deleted
     if (oldest_deleted + 1 >= self->count && self->pagerhist) pagerhist_forget_last_line(self->pagerhist);
@@ -1026,6 +1200,9 @@ historybuf_finish_rewrap(HistoryBuf *dest, HistoryBuf *src) {
     for (index_type i = 0; i < dest->count; i++) attrptr(dest, (dest->start_of_data + i) % dest->ynum)->has_dirty_text = true;
     dest->pagerhist = src->pagerhist;
     src->pagerhist = NULL;
+    // its readers are renumbered by the caller, see historybuf_live_renumber()
+    dest->live = src->live;
+    src->live = NULL;
     if (dest->pagerhist) {
         // Its last line no longer adjoins the oldest line of the history when
         // its lines are rewrapped or when lines that did not fit in the

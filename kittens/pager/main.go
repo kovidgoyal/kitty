@@ -88,6 +88,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	app := new_app(lp, conf, src, name, opts.Follow)
 	app.disabled = disabled
 	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
+	app.live_input = opts.LiveInput
 	// the other files are read without the locator of the rows of the start, see files.go
 	app.file_opts.input = in_opts
 	if opts.WrapMarkers {
@@ -106,7 +107,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		}
 		in_opts.highlight = &highlight_spec{path: path, syntax: syntax}
 	}
-	if opts.QuitIfOneScreen && !opts.Follow && len(args) < 2 {
+	// live input does not end, so whether it fits is not known
+	if opts.QuitIfOneScreen && !opts.Follow && !opts.LiveInput && len(args) < 2 {
 		if fits, err := fits_in_window(input_file, src, in_opts); err != nil || fits {
 			if err == nil {
 				// the input as it is, as less does, so that the terminal wraps

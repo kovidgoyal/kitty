@@ -19,6 +19,7 @@ from .utils import cmdline_for_hold, is_same_executable, log_error, resolved_she
 
 if TYPE_CHECKING:
     from .launch_wrapper import LaunchRequest
+    from .scrollback_pager import StdinStream
     from .window import CwdRequest
 
 
@@ -460,7 +461,7 @@ class Child:
         self,
         argv: Sequence[str],
         cwd: str,
-        stdin: bytes | None = None,
+        stdin: 'bytes | StdinStream | None' = None,
         env: dict[str, str] | None = None,
         cwd_from: Optional['CwdRequest'] = None,
         is_clone_launch: str = '',
@@ -756,7 +757,10 @@ class Child:
         self.child_fd = master
         if stdin is not None:
             os.close(stdin_read_fd)
-            fast_data_types.thread_write(stdin_write_fd, stdin)
+            if isinstance(stdin, bytes):
+                fast_data_types.thread_write(stdin_write_fd, stdin)
+            else:
+                stdin.start(stdin_write_fd)
         os.close(ready_read_fd)
         self.terminal_ready_fd = ready_write_fd
         if self.child_fd is not None:

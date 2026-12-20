@@ -33,6 +33,10 @@ typedef struct Rewrap {
     // the src line continues the dest row and has a bidi record, which the row takes when it has none once a cell of the
     // continuation is copied onto it
     bool join_bidi_record;
+    // see ResizeResult
+    uint64_t dest_hb_num_pushed_from_history;
+    index_type dest_hb_history_x;
+    bool dest_hb_boundary_known;
 
 } Rewrap;
 
@@ -71,7 +75,17 @@ init_src_line_basic(Rewrap *r, index_type y, Line *dest, bool update_state) {
     if (r->src_is_in_linebuf) {
         linebuf_init_line_at(r->src.lb, y - r->src.hb_count, dest);
     } else if (y >= r->src.hb_count) {
-        if (update_state) r->src_is_in_linebuf = true;
+        if (update_state) {
+            r->src_is_in_linebuf = true;
+            // the lines of dest.hb written so far are from the history, the
+            // last of them is continued with the text of the screen when the
+            // newest line of the history continues on the screen
+            if (r->dest.hb) {
+                r->dest_hb_num_pushed_from_history = r->dest.hb->num_pushed;
+                if (r->prev_src_line_ended_with_wrap && !r->dest_line_from_linebuf) r->dest_hb_history_x = r->dest.x;
+            }
+            r->dest_hb_boundary_known = true;
+        }
         linebuf_init_line_at(r->src.lb, y - r->src.hb_count, dest);
     } else {
         // historybuf_init_line uses reverse indexing
@@ -358,6 +372,8 @@ rewrap(Rewrap *r) {
         memcpy(r->dest.lb->render_cell_buf, r->src.lb->render_cell_buf, (size_t)r->src.lb->xnum * r->src.lb->ynum * sizeof(RenderCell));
         r->num_content_lines_before = r->src.lb->ynum;
         if (r->dest.hb && r->src.hb) historybuf_fast_rewrap(r->dest.hb, r->src.hb, r->src.hb->count, r->consume_src_hb);
+        if (r->dest.hb) r->dest_hb_num_pushed_from_history = r->dest.hb->num_pushed;
+        r->dest_hb_boundary_known = true;
         r->dest.y = r->src.lb->ynum - 1;
         return;
     }
@@ -382,6 +398,8 @@ rewrap(Rewrap *r) {
     // because the lines after a multiline char were continuations that fit on
     // its first row, write out the remaining rows.
     for (index_type i = 0; i < r->sb->ynum && r->sb->line_attrs[0].has_dirty_text; i++) next_dest_line(r, false);
+    // the screen had no content
+    if (!r->dest_hb_boundary_known && r->dest.hb) r->dest_hb_num_pushed_from_history = r->dest.hb->num_pushed;
 }
 
 static index_type
@@ -479,6 +497,8 @@ resize_screen_buffers(
     rewrap(&r);
     ans.num_content_lines_before = r.num_content_lines_before;
     ans.num_content_lines_after = MIN(r.dest.y + 1, ans.lb->ynum);
+    ans.hb_num_pushed_from_history = r.dest_hb_num_pushed_from_history;
+    ans.hb_history_x = r.dest_hb_history_x;
     if (hb) historybuf_finish_rewrap(ans.hb, hb);
     for (unsigned i = 0; i < ans.num_content_lines_after; i++) linebuf_mark_line_dirty(ans.lb, i);
     for (TrackCursor *t = cursors; !t->is_sentinel; t++) {

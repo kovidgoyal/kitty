@@ -476,6 +476,31 @@ func TestCopyOnSelect(t *testing.T) {
 	}
 }
 
+// Live input, of a window that keeps growing, is shown from the line as soon
+// as the line is read, see --live-input
+func TestStartLineOfLiveInput(t *testing.T) {
+	a := selection_app(t, "line 1\nline 2\nline 3\n", 10, 5)
+	a.input_done.Store(false)
+	a.set_start(4, 0, 0)
+	a.live_input = true
+	draw := func() {
+		t.Helper()
+		a.input_changed.Store(true)
+		if err := a.draw(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	draw()
+	if a.start_line != 3 || len(a.frame.Rows) != 0 {
+		t.Fatalf("rows shown before the line: %#v", a.frame.Rows)
+	}
+	a.src.Feed([]byte("line 4\n"))
+	draw()
+	if a.start_line != -1 || len(a.frame.Rows) == 0 {
+		t.Fatalf("not shown once the line is read: start: %d rows: %#v", a.start_line, a.frame.Rows)
+	}
+}
+
 func TestStartLine(t *testing.T) {
 	var b strings.Builder
 	for i := range 100 {

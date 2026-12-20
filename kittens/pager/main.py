@@ -753,6 +753,14 @@ that the screen wrapped are joined and wrapped again at the width of the
 window.
 
 
+--live-input
+type=bool-set
+The input is the history of a window that kitty keeps appending the lines
+the window gets to, while the pager runs. The line of :option:`--line` is
+then shown as soon as it is read, as the input does not have the lines to fill
+the window from it until the window gets them.
+
+
 --syntax
 default=auto
 Whether to highlight the syntax of a file, when it is source code that is not

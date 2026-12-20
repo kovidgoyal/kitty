@@ -25,6 +25,13 @@ typedef struct ResizeResult {
     HistoryBuf *hb;
     bool ok;
     index_type num_content_lines_before, num_content_lines_after;
+    // The lines of hb, with absolute line numbers before this, are the lines
+    // of the history that was resized, the newer ones are from the screen,
+    // see historybuf_live_renumber()
+    uint64_t hb_num_pushed_from_history;
+    // The cells before this of the newest of those lines are from the history,
+    // the rest from the screen, zero when all of it is from the history
+    index_type hb_history_x;
 } ResizeResult;
 
 typedef enum HistoryResizeMode {

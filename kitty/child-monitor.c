@@ -1637,6 +1637,192 @@ thread_write(void *x) {
     return 0;
 }
 
+// A pipe to the STDIN of a child that is written to while the child runs, by
+// a thread that does not hold the GIL, as the main thread holds it while it
+// waits for events. Writing stops, closing the pipe, once it is closed and
+// all its data is written, or when the child stops reading it or more than
+// max_pending bytes are waiting to be written. {{{
+typedef struct {
+    int fd;
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    // the data waiting to be written
+    uint8_t *buf;
+    size_t len, capacity, max_pending;
+    // closed: no more data is to be written, broken: writing failed
+    bool closed, broken;
+    // the capsule and the thread
+    unsigned refcount;
+} StdinStream;
+
+#define STDIN_STREAM_CAPSULE "kitty.StdinStream"
+
+static void
+stdin_stream_decref(StdinStream *s) {
+    pthread_mutex_lock(&s->lock);
+    const bool done = --s->refcount == 0;
+    pthread_mutex_unlock(&s->lock);
+    if (!done) return;
+    pthread_mutex_destroy(&s->lock);
+    pthread_cond_destroy(&s->cond);
+    free(s->buf);
+    free(s);
+}
+
+static void *
+stdin_stream_thread(void *x) {
+    StdinStream *s = x;
+    set_thread_name("KittyStdinStrm");
+    int flags = fcntl(s->fd, F_GETFL, 0);
+    if (flags != -1) fcntl(s->fd, F_SETFL, flags & ~O_NONBLOCK);
+    while (true) {
+        pthread_mutex_lock(&s->lock);
+        while (!s->len && !s->closed) pthread_cond_wait(&s->cond, &s->lock);
+        uint8_t *buf = s->buf;
+        const size_t sz = s->len;
+        s->buf = NULL;
+        s->len = 0;
+        s->capacity = 0;
+        pthread_mutex_unlock(&s->lock);
+        if (!sz) break; // closed with all the data written
+        size_t pos = 0;
+        while (pos < sz) {
+            ssize_t n = write(s->fd, buf + pos, sz - pos);
+            if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+            if (n <= 0) break;
+            pos += n;
+        }
+        free(buf);
+        if (pos < sz) {
+            // the child closed its STDIN or exited
+            pthread_mutex_lock(&s->lock);
+            s->broken = true;
+            s->closed = true;
+            pthread_mutex_unlock(&s->lock);
+            break;
+        }
+    }
+    safe_close(s->fd, __FILE__, __LINE__);
+    stdin_stream_decref(s);
+    return NULL;
+}
+
+static void
+stdin_stream_close(StdinStream *s) {
+    pthread_mutex_lock(&s->lock);
+    s->closed = true;
+    pthread_cond_signal(&s->cond);
+    pthread_mutex_unlock(&s->lock);
+}
+
+static void
+stdin_stream_capsule_destructor(PyObject *capsule) {
+    StdinStream *s = PyCapsule_GetPointer(capsule, STDIN_STREAM_CAPSULE);
+    if (!s) return;
+    stdin_stream_close(s);
+    stdin_stream_decref(s);
+}
+
+typedef enum { STDIN_STREAM_OK, STDIN_STREAM_CLOSED, STDIN_STREAM_TOO_MUCH_PENDING, STDIN_STREAM_NO_MEMORY } StdinStreamWriteResult;
+
+// Writing has stopped unless STDIN_STREAM_OK is returned
+static StdinStreamWriteResult
+stdin_stream_write(StdinStream *s, const uint8_t *data, size_t sz) {
+    StdinStreamWriteResult ok = STDIN_STREAM_CLOSED;
+    pthread_mutex_lock(&s->lock);
+    if (s->closed) goto end;
+    if (s->len + sz > s->max_pending) ok = STDIN_STREAM_TOO_MUCH_PENDING;
+    else if (s->len + sz > s->capacity) {
+        const size_t cap = MAX(s->len + sz, MAX(s->capacity * 2, (size_t)4096));
+        uint8_t *buf = realloc(s->buf, cap);
+        if (buf) {
+            s->buf = buf;
+            s->capacity = cap;
+        } else ok = STDIN_STREAM_NO_MEMORY;
+    }
+    if (ok != STDIN_STREAM_CLOSED) {
+        // the data written so far is still written
+        s->closed = true;
+        pthread_cond_signal(&s->cond);
+        goto end;
+    }
+    memcpy(s->buf + s->len, data, sz);
+    s->len += sz;
+    if (sz) pthread_cond_signal(&s->cond);
+    ok = STDIN_STREAM_OK;
+end:
+    pthread_mutex_unlock(&s->lock);
+    return ok;
+}
+
+PyObject *
+cm_stdin_stream_start(PyObject UNUSED *self, PyObject *args) {
+    int fd;
+    Py_ssize_t sz, max_pending;
+    const char *data;
+    if (!PyArg_ParseTuple(args, "iy#n", &fd, &data, &sz, &max_pending)) return NULL;
+    StdinStream *s = calloc(1, sizeof(StdinStream));
+    if (!s) {
+        safe_close(fd, __FILE__, __LINE__);
+        return PyErr_NoMemory();
+    }
+    s->fd = fd;
+    s->max_pending = MAX(max_pending, sz);
+    s->refcount = 2;
+    pthread_mutex_init(&s->lock, NULL);
+    pthread_cond_init(&s->cond, NULL);
+    if (stdin_stream_write(s, (const uint8_t *)data, sz) == STDIN_STREAM_NO_MEMORY) {
+        safe_close(fd, __FILE__, __LINE__);
+        s->refcount = 1;
+        stdin_stream_decref(s);
+        return PyErr_NoMemory();
+    }
+    PyObject *ans = PyCapsule_New(s, STDIN_STREAM_CAPSULE, stdin_stream_capsule_destructor);
+    if (!ans) {
+        safe_close(fd, __FILE__, __LINE__);
+        s->refcount = 1;
+        stdin_stream_decref(s);
+        return NULL;
+    }
+    pthread_t thread;
+    int ret = pthread_create(&thread, NULL, stdin_stream_thread, s);
+    if (ret != 0) {
+        safe_close(fd, __FILE__, __LINE__);
+        s->refcount = 1; // freed by the capsule
+        s->closed = true;
+        Py_DECREF(ans);
+        return PyErr_Format(PyExc_OSError, "Failed to start the thread writing to STDIN with error: %s", strerror(ret));
+    }
+    pthread_detach(thread);
+    return ans;
+}
+
+PyObject *
+cm_stdin_stream_write(PyObject UNUSED *self, PyObject *args) {
+    PyObject *capsule;
+    Py_ssize_t sz;
+    const char *data;
+    if (!PyArg_ParseTuple(args, "Oy#", &capsule, &data, &sz)) return NULL;
+    StdinStream *s = PyCapsule_GetPointer(capsule, STDIN_STREAM_CAPSULE);
+    if (!s) return NULL;
+    switch (stdin_stream_write(s, (const uint8_t *)data, sz)) {
+        case STDIN_STREAM_OK: Py_RETURN_NONE;
+        case STDIN_STREAM_CLOSED: return PyUnicode_FromString("closed");
+        case STDIN_STREAM_TOO_MUCH_PENDING: return PyUnicode_FromString("too much pending");
+        case STDIN_STREAM_NO_MEMORY: return PyUnicode_FromString("out of memory");
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject *
+cm_stdin_stream_close(PyObject UNUSED *self, PyObject *capsule) {
+    StdinStream *s = PyCapsule_GetPointer(capsule, STDIN_STREAM_CAPSULE);
+    if (!s) return NULL;
+    stdin_stream_close(s);
+    Py_RETURN_NONE;
+}
+// }}}
+
 PyObject *
 cm_thread_write(PyObject UNUSED *self, PyObject *args) {
     static pthread_t thread;

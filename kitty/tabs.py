@@ -80,6 +80,7 @@ from .window_list import WindowGroup, WindowList
 
 if TYPE_CHECKING:
     from .fast_data_types import OSWindowGeometry
+    from .scrollback_pager import StdinStream
 
 P = ParamSpec('P')
 T = TypeVar('T')
@@ -164,7 +165,7 @@ class TabDict(TypedDict):
 
 class SpecialWindowInstance(NamedTuple):
     cmd: list[str] | None
-    stdin: bytes | None
+    stdin: 'bytes | StdinStream | None'
     override_title: str | None
     cwd_from: CwdRequest | None
     cwd: str | None
@@ -179,7 +180,7 @@ class SpecialWindowInstance(NamedTuple):
 
 def SpecialWindow(
     cmd: list[str] | None,
-    stdin: bytes | None = None,
+    stdin: 'bytes | StdinStream | None' = None,
     override_title: str | None = None,
     cwd_from: CwdRequest | None = None,
     cwd: str | None = None,
@@ -1237,7 +1238,7 @@ class Tab:  # {{{
         self,
         use_shell: bool = False,
         cmd: list[str] | None = None,
-        stdin: bytes | None = None,
+        stdin: 'bytes | StdinStream | None' = None,
         cwd_from: CwdRequest | None = None,
         cwd: str | None = None,
         env: dict[str, str] | None = None,
@@ -1359,7 +1360,7 @@ class Tab:  # {{{
         self,
         use_shell: bool = True,
         cmd: list[str] | None = None,
-        stdin: bytes | None = None,
+        stdin: 'bytes | StdinStream | None' = None,
         override_title: str | None = None,
         cwd_from: CwdRequest | None = None,
         cwd: str | None = None,

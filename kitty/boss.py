@@ -167,7 +167,14 @@ from .options.types import Options, choices_for_background_image_layout, nullabl
 from .options.utils import KeyboardMode, KeyDefinition, MapType, clamp_font_size
 from .os_window_size import initial_window_size_func
 from .popups import pad_popup, popup_for_choices, popup_for_line
-from .scrollback_pager import ScrollbackPager, env_for_pager, resolve_scrollback_pager, scrollback_pager_cmdline
+from .scrollback_pager import (
+    LiveHistoryFeed,
+    ScrollbackPager,
+    StdinStream,
+    env_for_pager,
+    resolve_scrollback_pager,
+    scrollback_pager_cmdline,
+)
 from .session import (
     Session,
     close_session_with_confirm,
@@ -2908,28 +2915,42 @@ class Boss:
         with_wrap_markers: bool = False,
         pager: ScrollbackPager | None = None,
         kitten_args: Sequence[str] = (),
+        live_skip: int = -1,
     ) -> Window | None:
         # pager: the scrollback pager, as given by Boss.scrollback_pager(), which tells what data can have
         # with_images: data places the images of window, see Window.as_text(), which are copied to the window of the pager
         # with_wrap_markers: data has the wrap markers of the rows of window, see Window.as_text()
         # kitten_args: arguments for the pager, if it is the pager kitten
         # title: the title of the window of the pager, that of window followed by (history), if empty
+        # live_skip: when not negative, the lines added to the history of window are appended to data, after the
+        # first live_skip of them, which are the rows of the screen data ends with, see LiveHistoryFeed
         if pager is None:
             pager = self.scrollback_pager()
-        provided = frozenset(name for name, present in (('images', with_images), ('wrap-markers', with_wrap_markers)) if present)
+        provided = frozenset(name for name, present in (('images', with_images), ('wrap-markers', with_wrap_markers), ('live', live_skip > -1)) if present)
         cursor_line, cursor_column = (window.screen.cursor.y + 1, window.screen.cursor.x + 1) if report_cursor else (0, 0)
         title = title or _('{} (history)').format(window.title)
         cmd = scrollback_pager_cmdline(pager, input_line_number, cursor_line, cursor_column, provided, kitten_args, title)
         tab = self.active_tab
         if tab is not None:
             bdata = data.encode('utf-8') if isinstance(data, str) else data
+            stdin: bytes | StdinStream = bdata
+            feed: LiveHistoryFeed | None = None
+            if live_skip > -1:
+                # the reader is added with data, before any more lines are added to the history
+                stdin = StdinStream(bdata)
+                feed = LiveHistoryFeed(window.id, window.screen.live_history_subscribe(live_skip), stdin)
             # The pager kitten sets the title of its window, to that of the
             # file it shows, so the title is not an override for it
             override_title = None if pager.kitten_args_at else title
             w = tab.new_special_window(
-                SpecialWindow(cmd, bdata, override_title, overlay_for=window.id, cwd=window.cwd_of_child, env=env_for_pager(provided)),
+                SpecialWindow(cmd, stdin, override_title, overlay_for=window.id, cwd=window.cwd_of_child, env=env_for_pager(provided)),
                 copy_colors_from=self.active_window,
             )
+            if feed is not None:
+                if w is None:
+                    feed.close()
+                else:
+                    feed.pager_window_id = w.id
             if w is not None and override_title is None:
                 # the title until the pager sets it, and if it resets it
                 w.default_title = w.child_title = title

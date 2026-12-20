@@ -34,6 +34,30 @@ typedef struct {
 } PagerHistoryBuf;
 
 
+// A reader of the lines added to the history, such as a live scrollback
+// pager, see historybuf_live_subscribe(). It is given each line once, in the
+// order of their absolute line numbers, see num_pushed, as ANSI text with wrap
+// markers, as the scrollback pager history has them.
+typedef struct {
+    id_type id;
+    // The absolute line number of the next line to write for it. Can be beyond
+    // the newest line, the lines before it are then not written to it.
+    uint64_t next;
+    // The cells of the next line before this were written already, see historybuf_live_renumber()
+    index_type next_x;
+    // The state at the end of the text written so far, see PagerHistoryBuf
+    uint8_t bidi_open;
+    hyperlink_id_type active_hyperlink_id;
+    // The UTF-8 text not yet read, see historybuf_live_read()
+    uint8_t *buf;
+    size_t len, capacity;
+} HistoryLiveReader;
+
+typedef struct {
+    HistoryLiveReader *items;
+    size_t count, capacity;
+} HistoryLive;
+
 typedef struct {
     PyObject_HEAD
 
@@ -41,6 +65,9 @@ typedef struct {
         ynum, num_segments;
     HistoryBufSegment *segments;
     PagerHistoryBuf *pagerhist;
+    // NULL unless some reader of the lines added is present, so that there is
+    // no cost when there is none, see HistoryLiveReader
+    HistoryLive *live;
     Line *line;
     TextCache *text_cache;
     index_type start_of_data, count;
@@ -109,4 +136,21 @@ index_type historybuf_next_dest_line(HistoryBuf *self, ANSIBuf *as_ansi_buf, Lin
 bool historybuf_is_line_continued(HistoryBuf *self, index_type lnum);
 void historybuf_delete_newest_lines(HistoryBuf *self, index_type count);
 void historybuf_delete_lines(HistoryBuf *self, index_type num_newer, index_type count);
+// Live readers of the lines added, see HistoryLiveReader. The lines with
+// absolute line numbers before num_pushed + skip are not written to the new
+// reader. Returns 0 on failure to allocate.
+id_type historybuf_live_subscribe(HistoryBuf *self, uint64_t skip);
+void historybuf_live_unsubscribe(HistoryBuf *self, id_type id);
+// The text written to the reader since the last call, with the lines added
+// since, false if there is no such reader
+bool historybuf_live_read(HistoryBuf *self, id_type id, ANSIBuf *as_ansi_buf, const uint8_t **data, size_t *sz);
+// Writes the lines not yet written to the readers, so that the lines can be
+// removed or renumbered without being lost
+void historybuf_live_flush(HistoryBuf *self, ANSIBuf *as_ansi_buf);
+// After the lines were renumbered, the line that was numbered old_num_pushed
+// is numbered new_num_pushed, the readers continue from there. When
+// written_x is not zero the line before it, new_num_pushed - 1, has its cells
+// before written_x from the lines the readers were given, the rest of it is
+// still to be written to them.
+void historybuf_live_renumber(HistoryBuf *self, uint64_t old_num_pushed, uint64_t new_num_pushed, index_type written_x);
 void historybuf_remap_pagerhist_hyperlink(HistoryBuf *self, const hyperlink_id_type *map, size_t map_sz);
