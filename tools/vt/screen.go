@@ -89,6 +89,9 @@ type Screen struct {
 	url_ranges selections_state
 	// The configured colors and the colors changed by the program, see ColorProfile
 	ColorProfile ColorProfile
+	// The kitty specific colors programs can query with OSC 21, by their keys,
+	// set by the host. Those it does not set are reported as unknown fields.
+	KittyColors map[string]KittyColor
 	// The characters, other than letters and digits, that are part of words when selecting by word
 	SelectByWordCharacters, SelectByWordCharactersForward string
 	// The kitty options default_pointer_shape and pointer_shape_when_grabbed,

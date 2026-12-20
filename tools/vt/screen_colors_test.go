@@ -188,6 +188,49 @@ func TestColorControlDirtiesScreen(t *testing.T) {
 	}
 }
 
+// The kitty specific colors, as kitty draws them for the window, which
+// programs cannot set, see kitty_queryable_colors in kitty/window.py
+func TestColorControlKittyColors(t *testing.T) {
+	var out strings.Builder
+	cp := NewColorProfile()
+	cp.Configured.DefaultFG = DynamicColor{Type: COLOR_IS_RGB, RGB: 0xaabbcc}
+	cp.Configured.HighlightBG = DynamicColor{Type: COLOR_IS_SPECIAL}
+	s := &Screen{ColorProfile: cp, Output: &out}
+	q := func(payload, expected string) {
+		t.Helper()
+		out.Reset()
+		s.IsDirty = false
+		s.ColorControl(21, []byte(payload))
+		if expected != "" {
+			expected = "\x1b]21;" + expected + "\x1b\\"
+		}
+		if got := out.String(); got != expected {
+			t.Errorf("%q: %q != %q", payload, got, expected)
+		}
+		if s.IsDirty {
+			t.Errorf("%q: changed the colors", payload)
+		}
+	}
+	// the host has none of them, as other terminals
+	unknown := "unknown=" + base64.RawStdEncoding.EncodeToString([]byte("url_color"))
+	q("url_color=?", unknown)
+	s.KittyColors = map[string]KittyColor{
+		"url_color": {RGB: 0x123456}, "scrollbar_handle_color": {Kind: KittyColorForeground},
+		"scrollbar_track_color": {Kind: KittyColorSelectionBackground}, "active_tab_foreground": {RGB: 0xff},
+	}
+	q("url_color=?;scrollbar_handle_color=?;scrollbar_track_color=?;active_tab_foreground=?",
+		"url_color=rgb:12/34/56;scrollbar_handle_color=rgb:aa/bb/cc;scrollbar_track_color=;active_tab_foreground=rgb:00/00/ff")
+	// those of the window, also when the program changed them
+	s.ColorControl(21, []byte("foreground=red;selection_background=#010203"))
+	q("scrollbar_handle_color=?;scrollbar_track_color=?", "scrollbar_handle_color=rgb:ff/00/00;scrollbar_track_color=rgb:01/02/03")
+	// setting or resetting them is ignored
+	q("url_color=red", "")
+	q("url_color", "")
+	q("scrollbar_track_color=", "")
+	q("url_color=?", "url_color=rgb:12/34/56")
+	q("inactive_tab_background=?", "unknown="+base64.RawStdEncoding.EncodeToString([]byte("inactive_tab_background")))
+}
+
 // Numbers of any length are handled, the ones too large ignored, as in kitty
 func TestColorEscapeCodesWithLongNumbers(t *testing.T) {
 	huge, padded := strings.Repeat("1", 5000), strings.Repeat("0", 5000)+"5"
