@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -18,7 +19,6 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 	"github.com/dlclark/regexp2/v2/syntax"
-	"github.com/seancfoley/ipaddress-go/ipaddr"
 
 	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/tools/config"
@@ -234,8 +234,7 @@ var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 		"brackets": matching_remover("(", "{", "[", "<"),
 		"quotes":   matching_remover("'", `"`, "“", "‘"),
 		"ip": func(text string, s, e int) (int, int) {
-			addr := ipaddr.NewHostName(text[s:e])
-			if !addr.IsAddress() {
+			if _, err := netip.ParseAddr(text[s:e]); err != nil {
 				return -1, -1
 			}
 			return s, e

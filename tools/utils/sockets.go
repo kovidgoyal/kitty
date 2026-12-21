@@ -4,12 +4,30 @@ package utils
 
 import (
 	"fmt"
+	"net/netip"
 	"runtime"
 	"strconv"
 	"strings"
-
-	"github.com/seancfoley/ipaddress-go/ipaddr"
 )
+
+// Return true if addr is an IPv4 or IPv6 address, with an optional port.
+// IPv6 addresses with a port must be enclosed in brackets, as in [::1]:80
+func is_ip_address(addr string) bool {
+	if _, err := netip.ParseAddr(addr); err == nil {
+		return true
+	}
+	if _, err := netip.ParseAddrPort(addr); err == nil {
+		return true
+	}
+	if inner, found := strings.CutPrefix(addr, "["); found {
+		if inner, found = strings.CutSuffix(inner, "]"); found {
+			if a, err := netip.ParseAddr(inner); err == nil && a.Is6() {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func ParseSocketAddress(spec string) (network string, addr string, err error) {
 	network, addr, found := strings.Cut(spec, ":")
@@ -25,15 +43,13 @@ func ParseSocketAddress(spec string) (network string, addr string, err error) {
 	}
 
 	if network == "tcp" || network == "tcp6" || network == "tcp4" {
-		host := ipaddr.NewHostName(addr)
-		if host.IsAddress() {
+		if is_ip_address(addr) {
 			network = "ip"
 		}
 		return
 	}
 	if network == "ip" || network == "ip6" || network == "ip4" {
-		host := ipaddr.NewHostName(addr)
-		if !host.IsAddress() {
+		if !is_ip_address(addr) {
 			err = fmt.Errorf("Not a valid IP address: %#v. Cannot use: %s", addr, spec)
 		}
 		return

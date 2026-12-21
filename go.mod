@@ -20,7 +20,6 @@ require (
 	github.com/kovidgoyal/go-shm/v3 v3.0.0
 	github.com/kovidgoyal/imaging v1.10.0
 	github.com/nwaples/rardecode/v2 v2.4.6
-	github.com/seancfoley/ipaddress-go v1.8.5
 	github.com/sgtdi/fswatcher v1.3.0
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/ulikunitz/xz v0.5.18
@@ -45,7 +44,6 @@ require (
 	github.com/lufia/plan9stats v0.0.0-20230326075908-cb1d2100619a // indirect
 	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
 	github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd // indirect
-	github.com/seancfoley/bintree v1.4.0 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect

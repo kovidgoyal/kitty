@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/google/go-cmp/cmp"
 
 	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/tools/tty"
@@ -162,7 +161,9 @@ func show_results(tests []*test_struct, screen_width int) (err error) {
 			for i, cp := range t.actual_cursor_positions {
 				ac[i] = cp.x
 			}
-			diff = cmp.Diff(t.expected_cursor_positions, ac)
+			if !slices.Equal(t.expected_cursor_positions, ac) {
+				diff = fmt.Sprintf("Cursor x positions differ:\n  expected: %v\n  actual:   %v", t.expected_cursor_positions, ac)
+			}
 		} else {
 			diff = t.tester(t.actual_cursor_positions, screen_width)
 		}
