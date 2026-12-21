@@ -260,6 +260,11 @@ Detailed list of changes
   automatically by the :doc:`ssh kitten </kittens/ssh>` to install kitten on
   remote machines that have :program:`xz`
 
+- kitten @: Fix connecting to kitty via ``ip4:``, ``ip6:`` and IPv6 addresses
+  not enclosed in brackets, such as ``tcp6:::1:1234``, which is the form in
+  :envvar:`KITTY_LISTEN_ON` when kitty listens on such an address. Also
+  ``tcp4:`` and ``tcp6:`` with IP addresses now use the specified address family
+
 - macOS: kitty now requires macOS 14 or newer
 
 - Building kitty now requires libfribidi, libbrotlidec (except on macOS), the

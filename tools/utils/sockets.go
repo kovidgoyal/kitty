@@ -4,29 +4,33 @@ package utils
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"runtime"
 	"strconv"
 	"strings"
 )
 
-// Return true if addr is an IPv4 or IPv6 address, with an optional port.
-// IPv6 addresses with a port must be enclosed in brackets, as in [::1]:80
-func is_ip_address(addr string) bool {
-	if _, err := netip.ParseAddr(addr); err == nil {
-		return true
-	}
-	if _, err := netip.ParseAddrPort(addr); err == nil {
-		return true
-	}
-	if inner, found := strings.CutPrefix(addr, "["); found {
-		if inner, found = strings.CutSuffix(inner, "]"); found {
-			if a, err := netip.ParseAddr(inner); err == nil && a.Is6() {
-				return true
-			}
+// Convert a TCP address of the form host:port to the form accepted by
+// net.Dial. kitty also accepts IPv6 addresses not enclosed in brackets, such
+// as ::1:1234, with the port being the part after the last colon, which
+// net.Dial does not. Returns the host and the converted address.
+func normalize_tcp_address(addr string) (host string, ans string, err error) {
+	host, port, serr := net.SplitHostPort(addr)
+	if serr != nil {
+		idx := strings.LastIndexByte(addr, ':')
+		if idx < 0 {
+			return "", "", serr
+		}
+		host, port = addr[:idx], addr[idx+1:]
+		if a, perr := netip.ParseAddr(host); perr != nil || !a.Is6() {
+			return "", "", serr
 		}
 	}
-	return false
+	if _, perr := strconv.ParseUint(port, 10, 16); perr != nil {
+		return "", "", fmt.Errorf("%#v is not a valid port number", port)
+	}
+	return host, net.JoinHostPort(host, port), nil
 }
 
 func ParseSocketAddress(spec string) (network string, addr string, err error) {
@@ -42,15 +46,21 @@ func ParseSocketAddress(spec string) (network string, addr string, err error) {
 		return
 	}
 
-	if network == "tcp" || network == "tcp6" || network == "tcp4" {
-		if is_ip_address(addr) {
-			network = "ip"
+	switch network {
+	case "tcp", "tcp4", "tcp6", "ip", "ip4", "ip6":
+		host, naddr, nerr := normalize_tcp_address(addr)
+		if nerr != nil {
+			err = fmt.Errorf("Not a valid TCP address: %#v, it must be of the form host:port. Cannot use: %s. Error: %w", addr, spec, nerr)
+			return
 		}
-		return
-	}
-	if network == "ip" || network == "ip6" || network == "ip4" {
-		if !is_ip_address(addr) {
-			err = fmt.Errorf("Not a valid IP address: %#v. Cannot use: %s", addr, spec)
+		addr = naddr
+		if strings.HasPrefix(network, "ip") {
+			// ip networks are TCP connections to an IP address rather than a hostname
+			if _, perr := netip.ParseAddr(host); perr != nil {
+				err = fmt.Errorf("Not a valid IP address: %#v. Cannot use: %s", host, spec)
+				return
+			}
+			network = "tcp" + network[2:]
 		}
 		return
 	}
