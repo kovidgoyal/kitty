@@ -465,6 +465,7 @@ class NotificationCommand:
             for x in self.notification_types:
                 if pat.search(x) is not None:
                     return True
+            return False
         val = {'title': self.title, 'body': self.body, 'app': self.application_name}[location]
         return pat.search(val) is not None
 
