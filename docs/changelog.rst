@@ -159,7 +159,8 @@ Detailed list of changes
   and has a scrollbar, with search marks, incremental searching, hyperlinks and various
   other advanced features. The scrollback it shows is live, it follows the output of the
   window, including the changes to its screen, while it is open, as does the output
-  of a command that is running, until it finishes.
+  of a command that is running, until it finishes. It can also be used to
+  :ref:`read man pages <pager_man>`.
 
 - A new :doc:`choose-app kitten </kittens/choose-app>` to choose the
   application used to open files and URLs from a grid of icons, with a

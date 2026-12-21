@@ -57,6 +57,8 @@ func (self *app) resume_reading() error {
 	opts := self.input_opts
 	// what is read after the text that was highlighted is not
 	opts.follow, opts.highlight, opts.keep_following = true, nil, self.follow_reading.Load
+	// reading starts again where the last read ended, with nothing pending
+	opts.overstrike = nil
 	self.start_reading(f, opts)
 	if s := self.search.Load(); s != nil {
 		return self.restart_search(s, self.view.search != nil)

@@ -286,6 +286,9 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 			opts.highlight = nil
 		}
 	}
+	if opts.overstrike == nil {
+		opts.overstrike = overstrike_decoder_for(opts)
+	}
 	d.input_opts = opts
 	opts.stopped = func(offset int64) { d.input_offset.Store(offset) }
 	go func() {

@@ -194,6 +194,24 @@ The major differences from :program:`less`:
   quitting, rather than not using the alternate screen
 
 
+.. _pager_man:
+
+Reading man pages
+--------------------
+
+To read man pages with the pager, set :code:`MANPAGER` in your shell's
+startup file::
+
+    export MANPAGER='kitten pager --role=man'
+
+The pager shows the bold and underlined text of man pages, both when
+:program:`man` formats it with escape codes and, as on many systems, with the
+backspaces of the printers of old, where a char typed over itself is bold and
+over an underscore is underlined. The name of the page, such as
+:code:`ls(1)`, is shown in the status line when :program:`man` gives it, as
+:program:`man-db` does.
+
+
 .. _pager_secure_mode:
 
 Secure mode

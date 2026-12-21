@@ -650,10 +650,13 @@ OPTIONS = partial(
     """\
 --role
 default=pager
-choices=pager,scrollback
+choices=pager,scrollback,man
 The role the pager is used for. The default is a standard less like pager. With
 :code:`scrollback`, as the :opt:`scrollback_pager` of kitty, it also shows the
-images in the scrollback.
+images in the scrollback. With :code:`man`, as the :code:`MANPAGER` of
+:program:`man`, see :ref:`pager_man`, the name of the man page, from
+:code:`MAN_PN`, is shown in the status line, and the text is not
+highlighted as source code.
 
 
 --title

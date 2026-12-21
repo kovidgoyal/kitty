@@ -75,6 +75,17 @@ type input_options struct {
 	keep_following func() bool
 	// The input has the markers of --live-input, see live_input
 	live bool
+	// Decodes chars overstruck with backspaces, nil to not, see overstrike_decoder
+	overstrike *overstrike_decoder
+}
+
+// A decoder of overstruck chars for input read with the options, nil for the
+// rows of the screen of a window of kitty, which have none, see overstrike_decoder
+func overstrike_decoder_for(opts input_options) *overstrike_decoder {
+	if opts.wrap_markers || opts.live {
+		return nil
+	}
+	return new_overstrike_decoder()
 }
 
 // Read the data of f into the source, calling grew after the source changed.
@@ -130,7 +141,7 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 					}
 					opts.rows = nil
 				}
-				if data = prepare_input(data, opts); len(data) > 0 {
+				if data = prepare_input(data, eof, opts); len(data) > 0 {
 					src.Feed(data)
 				}
 			})
@@ -163,20 +174,26 @@ func read_input(f *os.File, src *Source, opts input_options, grew func()) (err e
 }
 
 // Read some of f into buf, returning the data read, with the \r of wrap
-// markers removed, see input_options, and whether f is at its end. Waits for
-// f to be ready to read, if it was not, see wait_for_data().
+// markers removed and overstruck chars decoded, see input_options, and
+// whether f is at its end. Waits for f to be ready to read, if it was not,
+// see wait_for_data().
 func read_some(f *os.File, buf []byte, opts input_options) (data []byte, eof bool, err error) {
 	data, eof, err = read_raw(f, buf)
-	return prepare_input(data, opts), eof, err
+	return prepare_input(data, eof || err != nil, opts), eof, err
 }
 
-// The data read with the rows looked for, and the \r of wrap markers removed, see input_options
-func prepare_input(data []byte, opts input_options) []byte {
+// The data read with the rows looked for, the \r of wrap markers removed and
+// overstruck chars decoded, see input_options. eof is set for the last data of
+// the input, or the last before more is waited for, when following it.
+func prepare_input(data []byte, eof bool, opts input_options) []byte {
 	if opts.rows != nil {
 		opts.rows.scan(data)
 	}
 	if opts.wrap_markers {
 		data = bytes.ReplaceAll(data, []byte{'\r'}, nil)
+	}
+	if opts.overstrike != nil {
+		data = opts.overstrike.decode(data, eof)
 	}
 	return data
 }
