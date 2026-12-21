@@ -22,8 +22,12 @@ func TestDiffWithCarriageReturns(t *testing.T) {
 	tdir := t.TempDir()
 	// a \r in the middle of a context line and of a changed line, plus a \r\n line ending
 	left, right := filepath.Join(tdir, "left"), filepath.Join(tdir, "right")
-	_ = os.WriteFile(left, []byte("one\r\n10%\r20%\nfoo\rbar\n"), 0o600)
-	_ = os.WriteFile(right, []byte("one\r\n10%\r20%\nfoo\rbaz\n"), 0o600)
+	if err := os.WriteFile(left, []byte("one\r\n10%\r20%\nfoo\rbar\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(right, []byte("one\r\n10%\r20%\nfoo\rbaz\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	patch, err := do_diff(left, right, 3)
 	if err != nil {
 		t.Fatal(err)

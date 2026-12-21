@@ -441,6 +441,9 @@ Detailed list of changes
   :opt:`window_logo_path`, the choose files kitten previews and so on, without
   needing ImageMagick
 
+- diff kitten: Fix a "line mismatch" error when diffing files that contain a
+  carriage return in the middle of a line (:pull:`11150`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
