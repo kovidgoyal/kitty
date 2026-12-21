@@ -255,10 +255,14 @@ Detailed list of changes
 - Linux: Add translations of the names and descriptions in the desktop files
   for many languages
 
-- The kitten binary is now ~8MB smaller. xz compressed versions of the
-  standalone kitten binaries are also provided, ~70% smaller, and are used
-  automatically by the :doc:`ssh kitten </kittens/ssh>` to install kitten on
-  remote machines that have :program:`xz`
+- xz compressed versions of the standalone kitten binaries are now provided,
+  ~70% smaller, and are used automatically by the :doc:`ssh kitten
+  </kittens/ssh>` to install kitten on remote machines that have :program:`xz`
+
+- Syntax highlighting in the :doc:`diff </kittens/diff>`, :doc:`pager
+  </kittens/pager>` and :doc:`choose-files </kittens/choose-files>` kittens now
+  uses tree-sitter grammars, making it several times faster and more accurate,
+  and kitten starts up faster
 
 - kitten @: Fix connecting to kitty via ``ip4:``, ``ip6:`` and IPv6 addresses
   not enclosed in brackets, such as ``tcp6:::1:1234``, which is the form in

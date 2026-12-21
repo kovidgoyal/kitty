@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
@@ -29,7 +27,7 @@ type SyntaxNamer interface {
 
 // Whether there is a lexer for the language of the name, alias or file
 // extension, see SyntaxNamer
-func HasLexer(name string) bool { return lexers.Get(name) != nil }
+func HasLexer(name string) bool { return language_for_name(name) != nil }
 
 type Highlighter interface {
 	HighlightFile(path string, srd StyleResolveData) (highlighted_string string, err error)
@@ -40,5 +38,5 @@ func NewHighlighter(sanitize func(string) string) Highlighter {
 	if sanitize == nil {
 		sanitize = func(text string) string { return utils.ReplaceControlCodes(text, "    ", "\n") }
 	}
-	return &highlighter{sanitize: sanitize, tokens_map: make(map[string][]chroma.Token)}
+	return &highlighter{sanitize: sanitize, tokens_map: make(map[string][]token)}
 }

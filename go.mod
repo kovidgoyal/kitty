@@ -6,7 +6,6 @@ toolchain go1.27.5
 
 require (
 	github.com/ALTree/bigfloat v0.3.0
-	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/dlclark/regexp2/v2 v2.14.0
 	github.com/ebitengine/purego v0.11.3
@@ -20,6 +19,7 @@ require (
 	github.com/kovidgoyal/go-shm/v3 v3.0.0
 	github.com/kovidgoyal/imaging v1.10.1
 	github.com/nwaples/rardecode/v2 v2.4.6
+	github.com/odvcencio/gotreesitter v1.0.0-rc.3
 	github.com/sgtdi/fswatcher v1.3.0
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/ulikunitz/xz v0.5.18
