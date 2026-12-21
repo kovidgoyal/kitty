@@ -364,17 +364,10 @@ func splitlines_like_git(raw string, strip_trailing_lines bool, process_line fun
 	}
 	start := 0
 	for i := 0; i < sz; i++ {
-		switch raw[i] {
-		case '\n':
+		// git and diff only end lines at \n, a \r is part of the line
+		if raw[i] == '\n' {
 			process_line(raw[start:i])
 			start = i + 1
-		case '\r':
-			process_line(raw[start:i])
-			start = i + 1
-			if start < sz && raw[start] == '\n' {
-				i++
-				start++
-			}
 		}
 	}
 	if start < sz {
