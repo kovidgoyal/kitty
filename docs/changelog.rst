@@ -406,6 +406,12 @@ Detailed list of changes
   deleting several space delimited words across a line break deleting the wrong
   text (:pull:`11106`)
 
+- ssh kitten: Fix a working directory reported by a program via OSC 7 being able
+  to run commands on the remote host when opening a new window with the current
+  working directory on hosts where :file:`/bin/sh` is bash. Now only simple
+  ``$VAR`` and ``${VAR}`` references are expanded in the :opt:`cwd <kitten-ssh.cwd>`
+  and :opt:`env <kitten-ssh.env>` options, matching the documentation
+
 - :code:`kitten @ launch`: A new :option:`kitten @ launch --capture-output` option to get the output of
   the program along with its exit code when using :option:`kitten @ launch --wait-for-child-to-exit`,
   which now reports the exit code of the program, not of the shell run after it, with

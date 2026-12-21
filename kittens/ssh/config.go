@@ -67,20 +67,53 @@ func quote_for_sh(val string, literal_quote bool) string {
 		return utils.QuoteStringForSH(val)
 	}
 	// See https://www.gnu.org/software/bash/manual/html_node/Double-Quotes.html
+	// Only plain $NAME and ${NAME} references are left unescaped so they are
+	// expanded by the remote shell, matching os.path.expandvars() used by the
+	// python bootstrap script. Every other $ is escaped, as forms such as
+	// $(cmd), $((expr)), ${x:=...} and ${x:offset} can execute arbitrary
+	// commands when the value comes from an untrusted source such as OSC 7.
 	b := strings.Builder{}
 	b.Grow(len(val) + 16)
 	b.WriteRune('"')
 	runes := []rune(val)
 	for i, ch := range runes {
-		if ch == '\\' || ch == '`' || ch == '"' || (ch == '$' && i+1 < len(runes) && runes[i+1] == '(') {
-			// special chars are escaped
-			// $( is escaped to prevent execution
+		if ch == '\\' || ch == '`' || ch == '"' || (ch == '$' && !is_simple_sh_var_ref(runes[i+1:])) {
 			b.WriteRune('\\')
 		}
 		b.WriteRune(ch)
 	}
 	b.WriteRune('"')
 	return b.String()
+}
+
+func is_sh_name_start(ch rune) bool {
+	return ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+}
+
+func is_sh_name_char(ch rune) bool {
+	return is_sh_name_start(ch) || (ch >= '0' && ch <= '9')
+}
+
+// is_simple_sh_var_ref returns true if the text following a $ is NAME or {NAME}
+func is_simple_sh_var_ref(after []rune) bool {
+	if len(after) == 0 {
+		return false
+	}
+	if is_sh_name_start(after[0]) {
+		return true
+	}
+	if after[0] != '{' || len(after) < 3 || !is_sh_name_start(after[1]) {
+		return false
+	}
+	for _, ch := range after[2:] {
+		if ch == '}' {
+			return true
+		}
+		if !is_sh_name_char(ch) {
+			return false
+		}
+	}
+	return false
 }
 
 func (self *EnvInstruction) Serialize(for_python bool, get_local_env func(string) (string, bool)) string {

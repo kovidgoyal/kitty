@@ -8,6 +8,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/paths"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
@@ -277,5 +278,45 @@ func TestSSHCopyDirectoryMetadata(t *testing.T) {
 	}
 	if h := headers["home/tree/link"]; h.Typeflag != tar.TypeSymlink || h.Linkname != "private" {
 		t.Errorf("Symlink to directory not copied as symlink: %#v", h)
+	}
+}
+
+func TestSSHQuoteForSH(t *testing.T) {
+	for val, expected := range map[string]string{
+		`a$HOME/b`:                `"a$HOME/b"`,
+		`${HOME}/x`:               `"${HOME}/x"`,
+		`$`:                       `"\$"`,
+		`a$`:                      `"a\$"`,
+		`$1$-$$`:                  `"\$1\$-\$\$"`,
+		`${HOME`:                  `"\${HOME"`,
+		`${}`:                     `"\${}"`,
+		`$(id)`:                   `"\$(id)"`,
+		`$((1+1))`:                `"\$((1+1))"`,
+		`${x:=a[$(id)]}${HOME:x}`: `"\${x:=a[\$(id)]}\${HOME:x}"`,
+		"`id`\\\"":                "\"\\`id\\`\\\\\\\"\"",
+	} {
+		if actual := quote_for_sh(val, false); actual != expected {
+			t.Fatalf("quote_for_sh(%#v) = %#v, expected %#v", val, actual, expected)
+		}
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		return
+	}
+	tdir := t.TempDir()
+	marker := filepath.Join(tdir, "pwned")
+	val := `${x:=a[$(touch ` + marker + `)]}${HOME:x}$((1))$(touch ` + marker + `)${HOME}`
+	cmd := exec.Command(bash, "-c", "export X="+quote_for_sh(val, false)+`; printf '%s' "$X"`)
+	cmd.Env = []string{"HOME=/h"}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("Running bash failed with error: %s", err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("Command was executed via quoted value: %#v", val)
+	}
+	expected := strings.ReplaceAll(val, "${HOME}", "/h")
+	if string(out) != expected {
+		t.Fatalf("Unexpected value after shell evaluation: %#v != %#v", string(out), expected)
 	}
 }
