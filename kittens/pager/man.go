@@ -177,3 +177,38 @@ func (self *app) man_back() error {
 	self.man.back = self.man.back[:n-1]
 	return self.show_document(d)
 }
+
+// Open the hyperlink at the cursor of cursor mode, as ctrl+] and K do in vim,
+// the man page of a reference opening in the pager, see open_url(), or,
+// while showing man pages, the man page of the word at the cursor, if it is
+// not in a hyperlink, in response to the key event with the serial
+func (self *app) open_at_cursor(serial uint32) error {
+	vs := self.visual
+	if l := self.link_at(vs.x, vs.y); l.url != "" {
+		msg, err := self.open_url(l.url, l.text, serial)
+		if err != nil {
+			return err
+		}
+		self.message = msg
+		return self.draw()
+	}
+	if !self.man.enabled {
+		self.message = "No link at the cursor"
+		return self.draw()
+	}
+	word, _, _, found := self.cursor_word()
+	if word = strings.TrimRight(word, ".,:;?&=%#~"); !found || word == "" {
+		self.message = "No word under the cursor"
+		return self.draw()
+	}
+	name, section := word, ""
+	if m := man_reference_pat.FindStringSubmatch(word); m != nil && m[0] == word {
+		name, section = m[1], m[2]
+	}
+	msg, err := self.open_man_page(name, section)
+	if err != nil {
+		return err
+	}
+	self.message = msg
+	return self.draw()
+}

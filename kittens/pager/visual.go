@@ -882,6 +882,9 @@ func (self *app) visual_key(ev *loop.KeyEvent) (err error) {
 			}
 			return self.finish_operator()
 		})
+	case k("shift+k", "K", "ctrl+]"):
+		self.take_count()
+		return self.open_at_cursor(ev.Serial)
 	case k("*", "#"):
 		self.take_count()
 		word, line, offset, found := self.cursor_word()

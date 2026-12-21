@@ -64,20 +64,76 @@ func TestParseManURL(t *testing.T) {
 	}
 }
 
-// TestOpenManPage checks opening the pages of links in another goroutine
-//
-//kitty:race
-func TestOpenManPage(t *testing.T) {
+// A program that formats pages as man does, for the tests
+func fake_man(t *testing.T) string {
+	t.Helper()
 	program := filepath.Join(t.TempDir(), "man")
 	script := `#!/bin/sh
+if [ "$#" = 1 ]; then set -- "" "$1"; fi
 if [ "$2" = nosuch ]; then echo "No manual entry for nosuch" >&2; exit 16; fi
 printf 'N\bNA\bAM\bME\bE %s %s %s\nsee other(1)\n' "$1" "$2" "$MANWIDTH"
 `
 	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	return program
+}
+
+// Wait for man to format the page being opened, and show it
+func wait_for_man_page(t *testing.T, a *app) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for a.man.formatted.Load() == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the page was not formatted")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := a.on_man_page(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestOpenAtCursor checks K and ctrl+] in cursor mode
+//
+//kitty:race
+func TestOpenAtCursor(t *testing.T) {
+	text := string(new_man_linker().decode([]byte("see foo(3) now\n"), true))
+	a := selection_app(t, text, 30, 3)
+	a.man.enabled, a.man.program = true, fake_man(t)
+	a.document.name = "start(1)"
+	start := a.document
+	// the reference the cursor is in
+	press(t, a, "c", "w", "ctrl+]")
+	wait_for_man_page(t, a)
+	if a.document.name != "foo(3)" {
+		t.Fatalf("ctrl+] opened %q", a.document.name)
+	}
+	press(t, a, "ctrl+t")
+	if a.document != start {
+		t.Fatal("ctrl+t did not go back")
+	}
+	// the page of the word the cursor is in, which is not a link
+	press(t, a, "c", "shift+k")
+	wait_for_man_page(t, a)
+	if a.document.name != "see" {
+		t.Fatalf("K opened %q", a.document.name)
+	}
+	press(t, a, "ctrl+t")
+	// only links are opened when not showing man pages
+	a.man.enabled = false
+	press(t, a, "c", "shift+k")
+	if a.document != start || a.message != "No link at the cursor" {
+		t.Fatalf("K without a link: %q", a.message)
+	}
+}
+
+// TestOpenManPage checks opening the pages of links in another goroutine
+//
+//kitty:race
+func TestOpenManPage(t *testing.T) {
 	a := new_test_app(t, NewSource(), false)
-	a.man.enabled, a.man.program = true, program
+	a.man.enabled, a.man.program = true, fake_man(t)
 	a.document.name = "start(1)"
 	start := a.document
 	a.columns = 40
@@ -91,18 +147,8 @@ printf 'N\bNA\bAM\bME\bE %s %s %s\nsee other(1)\n' "$1" "$2" "$MANWIDTH"
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(msg, "Formatting ") {
-			return
-		}
-		deadline := time.Now().Add(10 * time.Second)
-		for a.man.formatted.Load() == nil {
-			if time.Now().After(deadline) {
-				t.Fatalf("%s was not formatted", url)
-			}
-			time.Sleep(time.Millisecond)
-		}
-		if err := a.on_man_page(); err != nil {
-			t.Fatal(err)
+		if strings.HasPrefix(msg, "Formatting ") {
+			wait_for_man_page(t, a)
 		}
 	}
 	open("man:foo(3)")

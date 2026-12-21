@@ -103,6 +103,7 @@ Keys                                        Action
 :kbd:`f` :kbd:`F` :kbd:`t` :kbd:`T`         Move to the next char typed in the line, or the previous one, or next to it
 :kbd:`;` :kbd:`,`                           Repeat the last of those moves, or in the other direction
 :kbd:`*` :kbd:`#`                           Search for the word of the cursor, forward or backward
+:kbd:`K` :kbd:`ctrl+]`                      Open the link at the cursor, or the man page of the word at the cursor, see :ref:`pager_man`
 :kbd:`{` :kbd:`}`                           Move to the empty line before or after the paragraph
 :kbd:`%`                                    Move to the bracket that matches the next one in the line, or to the percentage of the text typed before
 :kbd:`gg` :kbd:`G`                          Move to the first or last line, or the line of the number typed before
@@ -212,7 +213,9 @@ over an underscore is underlined. The name of the page, such as
 :program:`man-db` does.
 
 The references to other man pages, such as :code:`ls(1)`, are links, that are
-opened in the pager, by clicking them or with :kbd:`o`, as other links are.
+opened in the pager, by clicking them or with :kbd:`o`, as other links are,
+or with :kbd:`K` or :kbd:`ctrl+]` in :ref:`cursor mode <pager_cursor_mode>`,
+which also open the page of the word at the cursor, when it is not a link.
 The page is formatted by :program:`man` for the width of the window, and
 :kbd:`ctrl+t` goes back to the page shown before, as in :program:`vim`.
 Opening pages runs :program:`man`, so it is disabled in :ref:`secure mode
