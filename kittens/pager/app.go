@@ -414,6 +414,10 @@ func (self *app) resize(sz loop.ScreenSize) error {
 	self.set_size(sz)
 	// the rows on the screen are not those of the new size
 	self.held = nil
+	// a man page is formatted again for the new width
+	if err := self.reflow_man_page(); err != nil {
+		return err
+	}
 	if err := self.view.SetSize(self.text_columns(), sz.HeightCells-min(sz.HeightCells, status_rows)); err != nil {
 		return err
 	}

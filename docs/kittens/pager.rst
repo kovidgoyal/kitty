@@ -221,6 +221,12 @@ The page is formatted by :program:`man` for the width of the window, and
 Opening pages runs :program:`man`, so it is disabled in :ref:`secure mode
 <pager_secure_mode>`, unless :code:`examine` is allowed.
 
+When the window is resized, the pages are formatted again for the new width,
+keeping the text at the top of the window in view. The page read from
+:program:`man` is formatted again only when :program:`man` gives its name,
+as :program:`man-db` does. Pages are not formatted again when :code:`MANWIDTH`
+is set, as then :program:`man` uses that width.
+
 
 .. _pager_secure_mode:
 

@@ -90,7 +90,10 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	}
 	app := new_app(lp, conf, src, name, opts.Follow)
 	app.disabled = disabled
-	app.man.enabled = opts.Role == "man"
+	if opts.Role == "man" {
+		// the name of the page, to format it again when the window is resized, see man.go
+		app.show_man_pages(utils.IfElse(len(args) == 0, os.Getenv("MAN_PN"), ""))
+	}
 	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
 	app.live_input = opts.LiveInput
 	// the other files are read without the locator of the rows of the start, see files.go
