@@ -204,7 +204,7 @@ Reading man pages
 To read man pages with the pager, set :code:`MANPAGER` in your shell's
 startup file::
 
-    export MANPAGER='kitten pager --role=man'
+    export MANPAGER='kitten pager --role=man -o dark_man_bold_color=2 -o man_bold_color=2 -o dark_man_underline_color=3 -o man_underline_color=3'
 
 The pager shows the bold and underlined text of man pages, both when
 :program:`man` formats it with escape codes and, as on many systems, with the
@@ -237,8 +237,7 @@ mode, :kbd:`[` and :kbd:`]` start those keys, rather than going to the
 matching bracket, when showing man pages.
 
 To show the bold and underlined text, such as the headings and the arguments of
-commands, in colors, as the :code:`LESS_TERMCAP_md` and :code:`LESS_TERMCAP_us`
-variables do for :program:`less`, use the :opt:`man_bold_color
+commands, in colors, use the :opt:`man_bold_color
 <kitten-pager.man_bold_color>` and :opt:`man_underline_color
 <kitten-pager.man_bold_color>` options.
 
