@@ -630,8 +630,9 @@ desktop environment/window manager. It never works on Wayland.
 
 
 --logo
-completion=type:file ext:png group:"PNG images" relative:conf
-Path to a PNG image to use as the logo for the newly created window. See
+completion=type:file ext:png,jpg,jpeg,webp,gif,bmp,tiff,jxl group:"Images" relative:conf
+Path to an image to use as the logo for the newly created window. Must be in
+PNG/JPEG/WEBP/GIF/TIFF/BMP/JXL format. See
 :opt:`window_logo_path`. Relative paths are resolved from the kitty configuration directory.
 
 
