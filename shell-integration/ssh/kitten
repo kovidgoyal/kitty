@@ -87,12 +87,27 @@ url="https://github.com/kovidgoyal/kitty/releases/latest/download/kitten-$OS-$ar
 
 printf "\033[33mkitten needs to be installed\033[m\n\n"
 command mkdir -p "$install_dir"
-printf "Downloading kitten from: \033[32m%s\033[m\n\n" "$url"
 download_dest="$(command mktemp "$kitty_exe.XXXXXXXXXX")"
-fetch "$url" > "$download_dest" || {
-    command rm -f "$download_dest"
-    die "Failed to download kitten"
-}
+downloaded="n"
+# Download the xz compressed kitten if xz is available, it is much smaller.
+# The download is streamed into xz, so there is no added latency. If the
+# compressed file is not available, curl/wget fails, xz gets truncated input
+# and fails, and we fall back to the uncompressed file.
+if command -v xz 2> /dev/null > /dev/null; then
+    printf "Downloading kitten from: \033[32m%s\033[m\n\n" "$url.xz"
+    if fetch "$url.xz" | command xz -dc > "$download_dest"; then
+        downloaded="y"
+    else
+        printf "\033[33m%s\033[m\n\n" "Failed to download compressed kitten, trying uncompressed version"
+    fi
+fi
+if [ "$downloaded" = "n" ]; then
+    printf "Downloading kitten from: \033[32m%s\033[m\n\n" "$url"
+    fetch "$url" > "$download_dest" || {
+        command rm -f "$download_dest"
+        die "Failed to download kitten"
+    }
+fi
 command chmod 755 "$download_dest"
 command mv "$download_dest" "$kitty_exe"
 command "$kitty_exe" --version | cut -d" " -f2 > "$local_kitty_version_file"

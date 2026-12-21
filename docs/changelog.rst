@@ -255,6 +255,11 @@ Detailed list of changes
 - Linux: Add translations of the names and descriptions in the desktop files
   for many languages
 
+- The kitten binary is now ~8MB smaller. xz compressed versions of the
+  standalone kitten binaries are also provided, ~70% smaller, and are used
+  automatically by the :doc:`ssh kitten </kittens/ssh>` to install kitten on
+  remote machines that have :program:`xz`
+
 - macOS: kitty now requires macOS 14 or newer
 
 - Building kitty now requires libfribidi, libbrotlidec (except on macOS), the
