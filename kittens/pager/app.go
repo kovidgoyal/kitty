@@ -660,6 +660,10 @@ func (self *app) dispatch_action(name, args string) (err error) {
 			err = v.ScrollToLineStart()
 		case "line-end":
 			err = v.ScrollToLineEnd()
+		case "next-section":
+			err = self.scroll_to_section(true, count)
+		case "prev-section":
+			err = self.scroll_to_section(false, count)
 		default:
 			return fmt.Errorf("Unknown place to scroll_to: %#v", args)
 		}

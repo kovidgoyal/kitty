@@ -736,6 +736,9 @@ func (self *app) visual_key(ev *loop.KeyEvent) (err error) {
 		case (pending == "i" || pending == "a") && k("w", "shift+w", "W"):
 			self.take_count()
 			return self.do_visual(func() error { return self.select_word_object(pending == "a", !k("w")) })
+		case pending == "]" && k("]"), pending == "[" && k("["):
+			n, _ := self.take_count()
+			return self.do_visual(func() error { return self.section_motion(pending == "]", n) })
 		case pending == "y" && k("y"):
 			self.take_count()
 			return self.copy_line()
@@ -893,6 +896,11 @@ func (self *app) visual_key(ev *loop.KeyEvent) (err error) {
 			return self.draw()
 		}
 		return self.search_word(word, line, offset, k("*"))
+	case k("]", "[") && self.man.enabled:
+		// ]] and [[ go to the sections of man pages, see man_sections.go,
+		// otherwise ] and [ go to the matching bracket, as in normal mode
+		vs.pending = utils.IfElse(k("]"), "]", "[")
+		return nil
 	case k("}"):
 		return repeat(func() error { return self.paragraph_motion(true) })
 	case k("{"):

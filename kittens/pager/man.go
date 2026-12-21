@@ -101,6 +101,8 @@ func man_page_name(name, section string) string {
 func (self *app) show_man_pages(name string) {
 	self.man.enabled = true
 	self.man.fixed_width = os.Getenv("MANWIDTH") != ""
+	// the colors of the options for the bold and underlined text
+	self.view.SetTextStyle(self.colors.man_text_style)
 	if m := man_reference_pat.FindStringSubmatch(name); m != nil && m[0] == name {
 		self.add_man_page(self.document, man_page{name: m[1], section: m[2]})
 	}

@@ -51,6 +51,10 @@ func (self *View) SetHover(x, y int, style func(*vt.CellStyle)) {
 	self.hover_x, self.hover_y, self.hover_style = x, y, style
 }
 
+// Change the style of all the cells of the text with style, nil for none,
+// as for the colors of man pages, see pager_colors.man_text_style()
+func (self *View) SetTextStyle(style func(*vt.CellStyle)) { self.text_style = style }
+
 // The cells of the rows shown, by the row of the window, in its columns, of
 // the hyperlink at the cell the mouse is over, see SetHover()
 func (self *View) hover_marks(w *window, top int, info []RowInfo) (ans map[int][]row_link) {
@@ -84,8 +88,9 @@ func (self *View) hover_marks(w *window, top int, info []RowInfo) (ans map[int][
 	return
 }
 
-// The function changing the style of the cells of the selection, of the
-// hyperlink the mouse is over and of the matches of the search in the rows top up to but not including bottom of
+// The function changing the style of the cells of the text, see
+// SetTextStyle(), of the selection, of the hyperlink the mouse is over and of
+// the matches of the search in the rows top up to but not including bottom of
 // the window, whose info is that, nil if there are none. The matches found
 // by the search are offsets in the text of a line, see line_text, so they are
 // used for the lines the window has from their start. For the other lines,
@@ -112,10 +117,17 @@ func (self *View) restyle(w *window, top, bottom int, info []RowInfo) func(row i
 		}
 	}
 	hovered := self.hover_marks(w, top, info)
+	text_style := self.text_style
 	if len(marks) == 0 && len(selected) == 0 && len(hovered) == 0 {
-		return nil
+		if text_style == nil {
+			return nil
+		}
+		return func(_ int, _ uint, style *vt.CellStyle) { text_style(style) }
 	}
 	colorize := func(row int, x uint, style *vt.CellStyle) {
+		if text_style != nil {
+			text_style(style)
+		}
 		if b, ok := selected[row]; ok && b.start <= int(x) && int(x) <= b.end {
 			self.selection_style(style)
 			return

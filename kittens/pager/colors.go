@@ -62,6 +62,9 @@ type pager_colors struct {
 	// The background of the terminal, which the segments fade into, with the
 	// fade of status_style
 	status_background style.RGBA
+	// The colors of the bold and underlined text of man pages, the default
+	// color if they are auto, see man_text_style()
+	man_bold, man_underline vt.CellColor
 }
 
 // The colors of a segment of the status line, with the color its background
@@ -84,6 +87,7 @@ type color_options struct {
 	status_fg, status_bg               style.AutoColorOrIndex
 	status_dim_fg, status_dim_bg       style.AutoColorOrIndex
 	status_mode_fg, status_mode_bg     style.AutoColorOrIndex
+	man_bold, man_underline            style.AutoColorOrIndex
 }
 
 func color_options_for(c *Config, light bool) color_options {
@@ -93,6 +97,7 @@ func color_options_for(c *Config, light bool) color_options {
 			c.Hint_fg, c.Hint_bg, c.Link_color, c.Scrollbar_mark_color, c.Scrollbar_current_mark_color,
 			c.Scrollbar_handle_color, c.Scrollbar_track_color,
 			c.Status_fg, c.Status_bg, c.Status_dim_fg, c.Status_dim_bg, c.Status_mode_fg, c.Status_mode_bg,
+			c.Man_bold_color, c.Man_underline_color,
 		}
 	}
 	return color_options{
@@ -100,6 +105,7 @@ func color_options_for(c *Config, light bool) color_options {
 		c.Dark_hint_fg, c.Dark_hint_bg, c.Dark_link_color, c.Dark_scrollbar_mark_color, c.Dark_scrollbar_current_mark_color,
 		c.Dark_scrollbar_handle_color, c.Dark_scrollbar_track_color,
 		c.Dark_status_fg, c.Dark_status_bg, c.Dark_status_dim_fg, c.Dark_status_dim_bg, c.Dark_status_mode_fg, c.Dark_status_mode_bg,
+		c.Dark_man_bold_color, c.Dark_man_underline_color,
 	}
 }
 
@@ -263,12 +269,39 @@ func resolve_colors(o color_options, light bool, tc *terminal_colors) (ans pager
 		ans.status_dim = status(o.status_dim_fg, o.status_dim_bg, style.ColorOrIndex{Color: fg.Mix(bg, utils.IfElse(light, status_dim_light, status_dim_dark))})
 	}
 	ans.status_background = bg
+	if !o.man_bold.IsAuto {
+		ans.man_bold = cell_color(o.man_bold.ColorOrIndex)
+	}
+	if !o.man_underline.IsAuto {
+		ans.man_underline = cell_color(o.man_underline.ColorOrIndex)
+	}
 	return
 }
 
 func (self *pager_colors) selection_style(st *vt.CellStyle)     { self.selection.apply(st) }
 func (self *pager_colors) match_style(st *vt.CellStyle)         { self.search.apply(st) }
 func (self *pager_colors) current_match_style(st *vt.CellStyle) { self.current_match.apply(st) }
+
+// Whether man pages have colors, see man_text_style()
+func (self *pager_colors) has_man_colors() bool {
+	return self.man_bold.Kind() != vt.COLOR_DEFAULT || self.man_underline.Kind() != vt.COLOR_DEFAULT
+}
+
+// The style of the cells of man pages, the bold and underlined text that has
+// no color of its own being in the colors of man_bold_color and
+// man_underline_color, the latter for text that is both, as with the
+// LESS_TERMCAP_md and LESS_TERMCAP_us of less
+func (self *pager_colors) man_text_style(st *vt.CellStyle) {
+	if st.Fg.Kind() != vt.COLOR_DEFAULT {
+		return
+	}
+	switch {
+	case st.Attrs.Decoration() != 0 && self.man_underline.Kind() != vt.COLOR_DEFAULT:
+		st.Fg = self.man_underline
+	case st.Attrs.Bold() != 0 && self.man_bold.Kind() != vt.COLOR_DEFAULT:
+		st.Fg = self.man_bold
+	}
+}
 
 // The colors of the pager for the colors of the terminal, light if light is set
 func (self *app) colors_for(light bool) pager_colors {

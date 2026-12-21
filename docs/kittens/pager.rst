@@ -105,6 +105,7 @@ Keys                                        Action
 :kbd:`*` :kbd:`#`                           Search for the word of the cursor, forward or backward
 :kbd:`K` :kbd:`ctrl+]`                      Open the link at the cursor, or the man page of the word at the cursor, see :ref:`pager_man`
 :kbd:`{` :kbd:`}`                           Move to the empty line before or after the paragraph
+:kbd:`[[` :kbd:`]]`                         Move to the heading of the section before or after, in man pages, see :ref:`pager_man`
 :kbd:`%`                                    Move to the bracket that matches the next one in the line, or to the percentage of the text typed before
 :kbd:`gg` :kbd:`G`                          Move to the first or last line, or the line of the number typed before
 :kbd:`H` :kbd:`M` :kbd:`L`                  Move to the top, middle or bottom of the window
@@ -226,6 +227,20 @@ keeping the text at the top of the window in view. The page read from
 :program:`man` is formatted again only when :program:`man` gives its name,
 as :program:`man-db` does. Pages are not formatted again when :code:`MANWIDTH`
 is set, as then :program:`man` uses that width.
+
+:kbd:`alt+down` and :kbd:`alt+up` scroll to the next or previous section of
+the page, showing its heading at the top of the window, and :kbd:`]]` and
+:kbd:`[[` move to them in :ref:`cursor mode <pager_cursor_mode>`, as in
+:program:`vim`. The headings of sections are the lines that start in the first
+column, and those of subsections the lines indented by three spaces. In cursor
+mode, :kbd:`[` and :kbd:`]` start those keys, rather than going to the
+matching bracket, when showing man pages.
+
+To show the bold and underlined text, such as the headings and the arguments of
+commands, in colors, as the :code:`LESS_TERMCAP_md` and :code:`LESS_TERMCAP_us`
+variables do for :program:`less`, use the :opt:`man_bold_color
+<kitten-pager.man_bold_color>` and :opt:`man_underline_color
+<kitten-pager.man_bold_color>` options.
 
 
 .. _pager_secure_mode:

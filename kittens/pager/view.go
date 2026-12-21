@@ -70,6 +70,10 @@ type View struct {
 	// hover_style, if not nil, see SetHover()
 	hover_x, hover_y int
 	hover_style      func(*vt.CellStyle)
+	// Changes the style of all the cells of the text, before those of the
+	// selection, the matches and the hyperlink under the mouse, nil for none,
+	// see SetTextStyle()
+	text_style func(*vt.CellStyle)
 	// The size of a cell in pixels, zero if not known, in which case no images are shown
 	cell_width, cell_height int
 	// Counts the rows of the input, see rows.go, and is called by the

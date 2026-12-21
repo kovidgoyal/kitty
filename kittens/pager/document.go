@@ -10,12 +10,16 @@ import (
 
 var _ = fmt.Print
 
-// A document of the pager, with the colors of the selection, see new_document()
+// A document of the pager, with the colors of the selection, and of man
+// pages, if it shows them, see new_document()
 func (self *app) new_document(src *Source, name string) *document {
 	d := new_document(src, name, self.follow_opt)
 	d.view.rows_counted = self.view.rows_counted
 	d.view.jump_target = self.view.jump_target
 	d.view.SetSelection(self.selection_bounds, self.colors.selection_style)
+	if self.man.enabled {
+		d.view.SetTextStyle(self.colors.man_text_style)
+	}
 	return d
 }
 
