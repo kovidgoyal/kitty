@@ -311,7 +311,8 @@ func url_sentinel_opener(sentinel rune) rune {
 // bracket ends it only when it balances the bracket before the URL, so that
 // URLs that contain brackets themselves, such as
 // (https://en.wikipedia.org/wiki/Foo_(bar)), are not cut short. bracket_depth
-// counts the brackets opened inside the URL.
+// counts the brackets opened inside the URL and is updated for the cell, so
+// this must be called exactly once per cell, in order.
 func (self Line) is_url_sentinel(n uint, sentinel rune, bracket_depth *uint) bool {
 	if sentinel == 0 {
 		return false
@@ -331,21 +332,20 @@ func (self Line) is_url_sentinel(n uint, sentinel rune, bracket_depth *uint) boo
 	return true
 }
 
-// The number of brackets opened and not yet closed in the cells [start, end) of a URL
-func (self Line) url_bracket_depth(start, end uint, sentinel rune) (depth uint) {
-	opener := url_sentinel_opener(sentinel)
-	if opener == 0 {
-		return 0
+// The number of brackets opened and not yet closed in the cells [start, end)
+// of a URL. ok is false if the URL ends before end, at a sentinel that is not
+// part of it.
+func (self Line) url_bracket_depth(start, end uint, sentinel rune) (depth uint, ok bool) {
+	if sentinel == 0 {
+		return 0, true
 	}
 	xnum := uint(len(self.Cells))
 	for n := start; n < end && n < xnum; n = self.next_char_pos(n, 1) {
-		if self.Cells[n].IsChar(opener) {
-			depth++
-		} else if depth > 0 && self.Cells[n].IsChar(sentinel) {
-			depth--
+		if self.is_url_sentinel(n, sentinel, &depth) {
+			return depth, false
 		}
 	}
-	return
+	return depth, true
 }
 
 // The end cell of the URL that contains x, or zero if there is none. If
@@ -620,11 +620,13 @@ func (self *Screen) extend_url(cfg *URLConfig, line Line, x, y *uint, sentinel r
 				}
 			}
 		}
-		depth_at_line_start = *bracket_depth
+		depth_before := *bracket_depth
 		new_x := line.URLEndAt(0, false, sentinel, bracket_depth, next_line_starts_with_url_chars, in_hostname, last_hostname_char_pos, cfg)
 		if new_x == 0 && !line.StartsWithURLChars(in_hostname, cfg) {
+			*bracket_depth = depth_before
 			break
 		}
+		depth_at_line_start = depth_before
 		*y += scale
 		*x = new_x
 	}
@@ -689,8 +691,11 @@ func (self *Screen) DetectURL(cfg *URLConfig, x, y uint, mark bool) int {
 		}
 		sentinel = line.URLSentinel(url_start)
 		last_hostname_char_pos = line.last_hostname_char_pos(url_start)
-		bracket_depth = line.url_bracket_depth(url_start, x, sentinel)
-		url_end = line.URLEndAt(x, true, sentinel, &bracket_depth, next_line_starts_with_url_chars, x <= last_hostname_char_pos, last_hostname_char_pos, cfg)
+		// The mouse is after the end of the URL if a sentinel that is not part of it is before x
+		var ok bool
+		if bracket_depth, ok = line.url_bracket_depth(url_start, x, sentinel); ok {
+			url_end = line.URLEndAt(x, true, sentinel, &bracket_depth, next_line_starts_with_url_chars, x <= last_hostname_char_pos, last_hostname_char_pos, cfg)
+		}
 	}
 	has_url := url_end > url_start
 	if has_url {

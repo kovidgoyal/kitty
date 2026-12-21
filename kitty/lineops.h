@@ -153,7 +153,7 @@ void line_apply_cursor(Line *self, const Cursor *cursor, unsigned int at, unsign
 char_type line_get_char(Line *self, index_type at);
 index_type line_url_start_at(Line *self, index_type x, ListOfChars *lc);
 index_type line_url_end_at(Line *self, index_type x, bool, char_type, unsigned *, bool, bool, index_type, ListOfChars *);
-unsigned url_bracket_depth(Line *self, index_type start, index_type end, char_type sentinel);
+bool url_bracket_depth(Line *self, index_type start, index_type end, char_type sentinel, unsigned *bracket_depth);
 bool line_startswith_url_chars(Line *, bool, ListOfChars *);
 char_type get_url_sentinel(Line *line, index_type url_start);
 index_type find_char(Line *self, index_type start, char_type ch);

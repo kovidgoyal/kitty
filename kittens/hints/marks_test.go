@@ -81,6 +81,8 @@ func TestHintMarking(t *testing.T) {
 	r("(https://a.com/a_(b)c) d", "https://a.com/a_(b)c")
 	r("[https://a.com/x]", "https://a.com/x")
 	r(`"`+u+`" (x)`, u)
+	r("(https://a.com/f(x) and later)", "https://a.com/f(x)")
+	r("(https://a.com/x and more)", "https://a.com/x")
 	cols = 20
 
 	opts.Type = "linenum"

@@ -464,28 +464,35 @@ url_sentinel_opener(char_type sentinel) {
 // Whether the cell at n ends a URL that is enclosed in brackets. A closing bracket
 // ends it only when it balances the bracket before the URL, so that URLs that
 // contain brackets themselves, such as (https://en.wikipedia.org/wiki/Foo_(bar)),
-// are not cut short. bracket_depth counts the brackets opened inside the URL.
+// are not cut short. bracket_depth counts the brackets opened inside the URL and
+// is updated for the cell, so this must be called exactly once per cell, in order.
 static bool
 is_url_sentinel(Line *self, index_type n, char_type sentinel, unsigned *bracket_depth) {
     if (!sentinel) return false;
     const char_type opener = url_sentinel_opener(sentinel);
-    if (opener && cell_is_char(self->cpu_cells + n, opener)) { (*bracket_depth)++; return false; }
+    if (opener && cell_is_char(self->cpu_cells + n, opener)) {
+        (*bracket_depth)++;
+        return false;
+    }
     if (!cell_is_char(self->cpu_cells + n, sentinel)) return false;
-    if (opener && *bracket_depth) { (*bracket_depth)--; return false; }
+    if (opener && *bracket_depth) {
+        (*bracket_depth)--;
+        return false;
+    }
     return true;
 }
 
-unsigned
-url_bracket_depth(Line *self, index_type start, index_type end, char_type sentinel) {
-    // The number of brackets opened and not yet closed in the cells [start, end) of a URL
-    unsigned depth = 0;
-    const char_type opener = url_sentinel_opener(sentinel);
-    if (!opener) return 0;
+bool
+url_bracket_depth(Line *self, index_type start, index_type end, char_type sentinel, unsigned *bracket_depth) {
+    // Set bracket_depth to the number of brackets opened and not yet closed in
+    // the cells [start, end) of a URL. Returns false if the URL ends before end,
+    // at a sentinel that is not part of it.
+    *bracket_depth = 0;
+    if (!sentinel) return true;
     for (index_type n = start; n < end && n < self->xnum; n = next_char_pos(self, n, 1)) {
-        if (cell_is_char(self->cpu_cells + n, opener)) depth++;
-        else if (depth && cell_is_char(self->cpu_cells + n, sentinel)) depth--;
+        if (is_url_sentinel(self, n, sentinel, bracket_depth)) return false;
     }
-    return depth;
+    return true;
 }
 
 index_type

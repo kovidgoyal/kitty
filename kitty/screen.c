@@ -8483,7 +8483,15 @@ get_last_hostname_char_pos(Line *line, index_type url_start) {
 
 static void
 extend_url(
-    Screen *screen, Line *line, index_type *x, index_type *y, char_type sentinel, unsigned *bracket_depth, bool newlines_allowed, index_type last_hostname_char_pos, index_type scale) {
+    Screen *screen,
+    Line *line,
+    index_type *x,
+    index_type *y,
+    char_type sentinel,
+    unsigned *bracket_depth,
+    bool newlines_allowed,
+    index_type last_hostname_char_pos,
+    index_type scale) {
     unsigned int count = 0;
     bool has_newline = false;
     index_type orig_y = *y;
@@ -8498,7 +8506,8 @@ extend_url(
             next_line_starts_with_url_chars = line_startswith_url_chars(line, in_hostname, screen->lc);
             has_newline = !visual_line_is_continued(screen, *y + 2 * scale);
             if (next_line_starts_with_url_chars && has_newline && !newlines_allowed) next_line_starts_with_url_chars = false;
-            if (sentinel && !*bracket_depth && next_line_starts_with_url_chars && cell_is_char(line->cpu_cells, sentinel)) next_line_starts_with_url_chars = false;
+            if (sentinel && !*bracket_depth && next_line_starts_with_url_chars && cell_is_char(line->cpu_cells, sentinel))
+                next_line_starts_with_url_chars = false;
         }
         line = screen_visual_line(screen, *y + scale);
         if (!line) break;
@@ -8509,9 +8518,14 @@ extend_url(
                 if (last_hostname_char_pos >= line->xnum) in_hostname = false;
             }
         }
-        depth_at_line_start = *bracket_depth;
-        index_type new_x = line_url_end_at(line, 0, false, sentinel, bracket_depth, next_line_starts_with_url_chars, in_hostname, last_hostname_char_pos, screen->lc);
-        if (!new_x && !line_startswith_url_chars(line, in_hostname, screen->lc)) break;
+        const unsigned depth_before = *bracket_depth;
+        index_type new_x =
+            line_url_end_at(line, 0, false, sentinel, bracket_depth, next_line_starts_with_url_chars, in_hostname, last_hostname_char_pos, screen->lc);
+        if (!new_x && !line_startswith_url_chars(line, in_hostname, screen->lc)) {
+            *bracket_depth = depth_before;
+            break;
+        }
+        depth_at_line_start = depth_before;
         *y += scale;
         *x = new_x;
     }
@@ -8681,8 +8695,10 @@ screen_detect_url(Screen *screen, unsigned int x, unsigned int y, bool mark) {
         }
         sentinel = get_url_sentinel(line, url_start);
         last_hostname_char_pos = get_last_hostname_char_pos(line, url_start);
-        bracket_depth = url_bracket_depth(line, url_start, x, sentinel);
-        url_end = line_url_end_at(line, x, true, sentinel, &bracket_depth, next_line_starts_with_url_chars, x <= last_hostname_char_pos, last_hostname_char_pos, screen->lc);
+        // The mouse is after the end of the URL if a sentinel that is not part of it is before x
+        if (url_bracket_depth(line, url_start, x, sentinel, &bracket_depth))
+            url_end = line_url_end_at(
+                line, x, true, sentinel, &bracket_depth, next_line_starts_with_url_chars, x <= last_hostname_char_pos, last_hostname_char_pos, screen->lc);
     }
     has_url = url_end > url_start;
     if (has_url) {

@@ -417,6 +417,10 @@ Detailed list of changes
   ``8441`` from RLogin, for example, to disable the IME in the normal mode of
   vim. On macOS the mode is reported but has no effect yet (:iss:`10142`)
 
+- URL detection: Fix URLs in brackets that themselves contain brackets, such as
+  ``(https://en.wikipedia.org/wiki/Mercury_(planet))``, being cut short when
+  hovering or using the hints kitten (:pull:`11145`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

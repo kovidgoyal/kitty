@@ -459,7 +459,13 @@
       {"screen": {"cols": 18, "lines": 4, "scrollback": 0}, "comment": "The closing bracket at the start of the next line still ends the URL", "input": "(https://ex.com/ab) x"},
       {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "https://ex.com/ab"},
       {"screen": {"cols": 60, "lines": 4, "scrollback": 0}, "comment": "Quotes still end a quoted URL", "input": "\\x22https://a.com/x\\x22y"},
-      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "https://a.com/x"}
+      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "https://a.com/x"},
+      {"ops": [["detect_url", 17, 0], ["current_url_text"]], "result": null, "comment": "The mouse is after the closing quote"},
+      {"screen": {"cols": 20, "lines": 4, "scrollback": 0}, "comment": "A bracket opened on one line is closed in the middle of the next", "input": "(https://ex.com/a_(bcd)) z"},
+      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "https://ex.com/a_(bcd)"},
+      {"screen": {"cols": 40, "lines": 4, "scrollback": 0}, "comment": "The mouse is after the closing bracket, on text joined to it", "input": "(https://ex.com/ab)cd z"},
+      {"ops": [["detect_url", 20, 0], ["current_url_text"]], "result": null},
+      {"ops": [["detect_url", 17, 0], ["current_url_text"]], "result": "https://ex.com/ab"}
     ]},
     {"name": "detect_url_regex", "steps": [
       {"screen": {"cols": 30, "lines": 5, "scrollback": 5, "options": {"detect_url_regex": ["[[:alnum:]_./-]+\\.[[:alnum:]]+:[0-9]+"]}}, "comment": "The expressions match text that is not a URL, under the mouse", "input": "see src/foo.py:42 here"},
