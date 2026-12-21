@@ -42,8 +42,8 @@ Some prominent kittens:
 
 
 :doc:`Pager <kittens/pager>`
-    A pager like :program:`less`, with the keys of :program:`less` and
-    :program:`vim`, mouse and keyboard selection, hyperlinks and images.
+    A pager, like :program:`less`, with mouse and keyboard selection, hyperlinks,
+    images, smooth scrolling and more.
 
 
 :doc:`Unicode input <kittens/unicode_input>`
