@@ -477,9 +477,21 @@ class GitHub:  # {{{
         if 'assets' in release:
             d: List[Dict[str, Any]] = release['assets']
         else:
-            d = self.make_request_with_retries(
-                release['assets_url'], params={'per_page': '64'}, failure_msg='Failed to get assets for release', return_data=True
-            )
+            # Paginate as a release has more assets than fit in a single page
+            d = []
+            per_page = 100  # the maximum allowed by GitHub
+            page = 1
+            while True:
+                q: List[Dict[str, Any]] = self.make_request_with_retries(
+                    release['assets_url'],
+                    params={'per_page': str(per_page), 'page': str(page)},
+                    failure_msg='Failed to get assets for release',
+                    return_data=True,
+                )
+                d.extend(q)
+                if len(q) < per_page:
+                    break
+                page += 1
         return d
 
     def create_release(self) -> Dict[str, Any]:
@@ -539,6 +551,8 @@ def files_for_upload() -> Dict[str, str]:
         files[path] = f'Static {exe_name} executable'
         signatures[path] = f'GPG signature for static {exe_name} executable'
         xz_path = f'{path}.xz'
+        # xz copies the mtime of the input file to the output file, so a
+        # fresh .xz has the same mtime as its binary, hence the use of < here
         if not os.path.exists(xz_path) or os.path.getmtime(xz_path) < os.path.getmtime(path):
             raise SystemExit(f'The xz compressed static binary {xz_path} is missing or out of date')
         files[xz_path] = f'xz compressed static {exe_name} executable'

@@ -95,7 +95,7 @@ downloaded="n"
 # and fails, and we fall back to the uncompressed file.
 if command -v xz 2> /dev/null > /dev/null; then
     printf "Downloading kitten from: \033[32m%s\033[m\n\n" "$url.xz"
-    if fetch "$url.xz" | command xz -dc > "$download_dest"; then
+    if fetch "$url.xz" | command xz -dc > "$download_dest" 2> /dev/null; then
         downloaded="y"
     else
         printf "\033[33m%s\033[m\n\n" "Failed to download compressed kitten, trying uncompressed version"
