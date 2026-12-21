@@ -211,6 +211,13 @@ over an underscore is underlined. The name of the page, such as
 :code:`ls(1)`, is shown in the status line when :program:`man` gives it, as
 :program:`man-db` does.
 
+The references to other man pages, such as :code:`ls(1)`, are links, that are
+opened in the pager, by clicking them or with :kbd:`o`, as other links are.
+The page is formatted by :program:`man` for the width of the window, and
+:kbd:`ctrl+t` goes back to the page shown before, as in :program:`vim`.
+Opening pages runs :program:`man`, so it is disabled in :ref:`secure mode
+<pager_secure_mode>`, unless :code:`examine` is allowed.
+
 
 .. _pager_secure_mode:
 
@@ -231,7 +238,8 @@ message instead, and are not listed in the help. The features, with the names :p
     Piping the text to a shell command with :kbd:`|`
 
 ``examine``
-    Showing other files, or reading the file shown again, with :code:`:edit`.
+    Showing other files, or reading the file shown again, with :code:`:edit`,
+    and opening the man pages of links to them, see :ref:`pager_man`.
     The files given on the command line can still be shown with :code:`:next`
     and the other commands that go through them.
 

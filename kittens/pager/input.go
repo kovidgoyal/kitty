@@ -75,17 +75,31 @@ type input_options struct {
 	keep_following func() bool
 	// The input has the markers of --live-input, see live_input
 	live bool
-	// Decodes chars overstruck with backspaces, nil to not, see overstrike_decoder
-	overstrike *overstrike_decoder
+	// Make the references to man pages in the text links to them, see man_linker
+	man_links bool
+	// The decoders of the input as it is read, which keep what they need
+	// of one piece of it for the next, nil until it is read, see input_decoders
+	decoders *input_decoders
 }
 
-// A decoder of overstruck chars for input read with the options, nil for the
-// rows of the screen of a window of kitty, which have none, see overstrike_decoder
-func overstrike_decoder_for(opts input_options) *overstrike_decoder {
-	if opts.wrap_markers || opts.live {
-		return nil
+// The decoders of the input of one document, see prepare_input()
+type input_decoders struct {
+	// nil for the rows of the screen of a window of kitty, which have none
+	overstrike *overstrike_decoder
+	// nil unless input_options.man_links
+	man_links *man_linker
+}
+
+// The decoders for input read with the options
+func new_input_decoders(opts input_options) *input_decoders {
+	ans := &input_decoders{}
+	if !opts.wrap_markers && !opts.live {
+		ans.overstrike = new_overstrike_decoder()
 	}
-	return new_overstrike_decoder()
+	if opts.man_links {
+		ans.man_links = new_man_linker()
+	}
+	return ans
 }
 
 // Read the data of f into the source, calling grew after the source changed.
@@ -182,8 +196,9 @@ func read_some(f *os.File, buf []byte, opts input_options) (data []byte, eof boo
 	return prepare_input(data, eof || err != nil, opts), eof, err
 }
 
-// The data read with the rows looked for, the \r of wrap markers removed and
-// overstruck chars decoded, see input_options. eof is set for the last data of
+// The data read with the rows looked for, the \r of wrap markers removed,
+// overstruck chars decoded and references to man pages made links, see
+// input_options. eof is set for the last data of
 // the input, or the last before more is waited for, when following it.
 func prepare_input(data []byte, eof bool, opts input_options) []byte {
 	if opts.rows != nil {
@@ -192,8 +207,13 @@ func prepare_input(data []byte, eof bool, opts input_options) []byte {
 	if opts.wrap_markers {
 		data = bytes.ReplaceAll(data, []byte{'\r'}, nil)
 	}
-	if opts.overstrike != nil {
-		data = opts.overstrike.decode(data, eof)
+	if d := opts.decoders; d != nil {
+		if d.overstrike != nil {
+			data = d.overstrike.decode(data, eof)
+		}
+		if d.man_links != nil {
+			data = d.man_links.decode(data, eof)
+		}
 	}
 	return data
 }

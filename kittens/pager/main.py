@@ -586,6 +586,14 @@ map(
 map('Select lines with the keyboard', 'start_line_selection --allow-fallback=shifted,ascii shift+v start_visual_selection line')
 map('Open a hyperlink with the keyboard', 'hyperlink_hints --allow-fallback=shifted,ascii o hyperlink_hints')
 map(
+    'Go back to the previous man page',
+    'man_back --allow-fallback=shifted,ascii ctrl+t man_back',
+    long_text="""
+Go back to the man page shown before the one opened last, from a reference to
+it, see :ref:`pager_man`.
+""",
+)
+map(
     'Type a command',
     'command_mode --allow-fallback=shifted,ascii : command_mode',
     long_text='Type a command as in vim, such as :code:`:quit`, see :ref:`pager_commands`.',
@@ -655,8 +663,9 @@ The role the pager is used for. The default is a standard less like pager. With
 :code:`scrollback`, as the :opt:`scrollback_pager` of kitty, it also shows the
 images in the scrollback. With :code:`man`, as the :code:`MANPAGER` of
 :program:`man`, see :ref:`pager_man`, the name of the man page, from
-:code:`MAN_PN`, is shown in the status line, and the text is not
-highlighted as source code.
+:code:`MAN_PN`, is shown in the status line, the text is not highlighted as
+source code, and the references to other man pages in it are links that open
+them in the pager.
 
 
 --title

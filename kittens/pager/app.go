@@ -152,6 +152,8 @@ type app struct {
 	start_cursor bool
 	// The keys of the commands to run once the input was read, see start.go
 	start_commands []string
+	// The man pages opened from the references in the text, see man.go
+	man man_pages
 	// The files shown, and how they are read, see files.go
 	files     file_list
 	file_opts file_options
@@ -286,8 +288,8 @@ func (self *app) start_reading(f *os.File, opts input_options) {
 			opts.highlight = nil
 		}
 	}
-	if opts.overstrike == nil {
-		opts.overstrike = overstrike_decoder_for(opts)
+	if opts.decoders == nil {
+		opts.decoders = new_input_decoders(opts)
 	}
 	d.input_opts = opts
 	opts.stopped = func(offset int64) { d.input_offset.Store(offset) }
@@ -511,6 +513,10 @@ func (self *app) on_escape_code(etype loop.EscapeCodeType, payload []byte) error
 
 // Called when the input has grown or ended, or failed, or the search found more
 func (self *app) on_wakeup() error {
+	// a man page formatted by man, see man.go
+	if err := self.on_man_page(); err != nil {
+		return err
+	}
 	if self.help != nil {
 		// the input is shown again when the help is closed
 		return self.help.on_wakeup()
@@ -693,6 +699,8 @@ func (self *app) dispatch_action(name, args string) (err error) {
 		}
 	case "hyperlink_hints":
 		return self.start_hints()
+	case "man_back":
+		err = self.man_back()
 	case "clear_selection_or_quit":
 		// the selection, else the matches of the search, else quit
 		switch {

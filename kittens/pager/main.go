@@ -82,7 +82,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	if err != nil {
 		return 1, err
 	}
-	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers, live: opts.LiveInput}
+	in_opts := input_options{follow: opts.Follow, wrap_markers: opts.WrapMarkers, live: opts.LiveInput, man_links: opts.Role == "man"}
 	// the colors change with those of the terminal, see colors.go
 	lp, err := loop.New(loop.ColorSchemeChangeNotifications)
 	if err != nil {
@@ -90,6 +90,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	}
 	app := new_app(lp, conf, src, name, opts.Follow)
 	app.disabled = disabled
+	app.man.enabled = opts.Role == "man"
 	app.set_start(opts.Line, opts.CursorLine, opts.CursorColumn)
 	app.live_input = opts.LiveInput
 	// the other files are read without the locator of the rows of the start, see files.go
@@ -111,7 +112,7 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		in_opts.highlight = &highlight_spec{path: path, syntax: syntax}
 	}
 	// shared by fits_in_window() and the reading of the rest of the input
-	in_opts.overstrike = overstrike_decoder_for(in_opts)
+	in_opts.decoders = new_input_decoders(in_opts)
 	// live input does not end, so whether it fits is not known
 	if opts.QuitIfOneScreen && !opts.Follow && !opts.LiveInput && len(args) < 2 {
 		if fits, err := fits_in_window(input_file, src, in_opts); err != nil || fits {

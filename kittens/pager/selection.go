@@ -240,6 +240,9 @@ func (self *app) link_at(x, y int) row_link {
 // terminal replies later, see on_open_url_response(). The terminal opens it
 // when secure mode disables running programs to open links with, see secure.go.
 func (self *app) open_url(raw, text string, serial uint32) (string, error) {
+	if opened, msg, err := self.open_man_url(raw); opened {
+		return msg, err
+	}
 	if self.open_link_with == "" || self.disabled&feature_osc8 != 0 {
 		return "", self.request_open_url(raw, text, serial)
 	}
