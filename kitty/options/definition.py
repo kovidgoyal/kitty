@@ -2084,7 +2084,7 @@ opt(
     option_type='config_or_absolute_path',
     ctype='!window_logo_path',
     long_text="""
-Path to a logo image. Must be in PNG/JPEG/WEBP/GIF/TIFF/BMP format. Relative paths are interpreted
+Path to a logo image. Must be in PNG/JPEG/WEBP/GIF/TIFF/BMP/JXL format. Relative paths are interpreted
 relative to the kitty config directory. The logo is displayed in a corner of
 every kitty window. The position is controlled by :opt:`window_logo_position`.
 Individual windows can be configured to have different logos either using the
@@ -2813,7 +2813,7 @@ opt(
     'none',
     option_type='background_images',
     ctype='!background_images',
-    long_text='Glob pattern matching one or more background images. Must be in PNG/JPEG/WEBP/TIFF/GIF/BMP format.'
+    long_text='Glob pattern matching one or more background images. Must be in PNG/JPEG/WEBP/TIFF/GIF/BMP/JXL format.'
     ' The first one is used as the default image.'
     ' Multiple images are stored in GPU VRAM (on demand) so that transitioning between them is instant.'
     ' In order to move between images in the list of background images, use the remote control command'

@@ -160,6 +160,15 @@ class TestConfParsing(BaseTest):
         keys = round_trip(opts._replace(background_image=(image, image + '2')))
         self.assertNotIn('background_image', keys)
 
+    def test_background_images_glob(self) -> None:
+        from kitty.guess_mime_type import guess_type
+        from kitty.options.utils import background_images
+
+        for name in ('a.png', 'b.JXL', 'c.webp', 'd.txt'):
+            open(os.path.join(self.tdir, name), 'w').close()
+        self.ae(background_images(os.path.join(self.tdir, '*')), tuple(os.path.join(self.tdir, x) for x in ('a.png', 'b.JXL', 'c.webp')))
+        self.ae(guess_type('/a/b.jxl'), 'image/jxl')
+
     def test_configured_background_image_change(self) -> None:
         # the options and the stored image follow the configured background
         # image as set_background_image() changes it, see Boss.set_background_image()

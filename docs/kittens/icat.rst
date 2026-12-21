@@ -27,7 +27,7 @@ Then you can simply use ``icat image.png`` to view images.
 .. note::
 
     `ImageMagick <https://www.imagemagick.org>`__ must be installed for the
-    full range of image types. Without it only PNG/JPG/GIF/BMP/TIFF/WEBP are
+    full range of image types. Without it only PNG/JPG/GIF/BMP/TIFF/WEBP/JXL are
     supported.
 
 .. note::

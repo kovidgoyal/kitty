@@ -18,7 +18,7 @@ require (
 	github.com/kovidgoyal/dbus v0.0.0-20250519011319-e811c41c0bc1
 	github.com/kovidgoyal/go-parallel v1.1.1
 	github.com/kovidgoyal/go-shm/v3 v3.0.0
-	github.com/kovidgoyal/imaging v1.9.0
+	github.com/kovidgoyal/imaging v1.10.0
 	github.com/nwaples/rardecode/v2 v2.4.6
 	github.com/seancfoley/ipaddress-go v1.8.5
 	github.com/sgtdi/fswatcher v1.3.0
@@ -39,6 +39,7 @@ require (
 // replace github.com/kovidgoyal/imaging => ../imaging
 
 require (
+	github.com/gen2brain/jxl v0.2.3 // indirect
 	github.com/go-ole/go-ole v1.2.6 // indirect
 	github.com/kovidgoyal/go-shm v1.0.0 // indirect
 	github.com/lufia/plan9stats v0.0.0-20230326075908-cb1d2100619a // indirect

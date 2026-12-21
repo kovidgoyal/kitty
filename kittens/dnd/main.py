@@ -51,7 +51,7 @@ the specified action.
 
 
 --drag-thumbnail
-Path to an image to use as the drag icon when starting a drag. Must be in PNG/JPEG/GIF/WEBP formats.
+Path to an image to use as the drag icon when starting a drag. Must be in PNG/JPEG/GIF/WEBP/JXL formats.
 Other formats will require the presence of ImageMagick on the system to load the image.
 If not specified, an image is derived based on the data being dragged.
 
