@@ -465,6 +465,10 @@ RPS1="{rps1}"
             pty.wait_till(lambda: pty.screen.last_reported_cwd.decode().endswith(q))
             if not is_macos:  # Fails on older macOS like the one used to build kitty binary because of unicode encoding issues
                 self.assert_command(pty)
+            q = os.path.join(self.home_dir, r'cwd-back\aslash-\x41')
+            os.mkdir(q)
+            pty.send_cmd_to_child(f"cd '{q}'")
+            pty.wait_till(lambda: pty.screen.last_reported_cwd.decode().endswith(q))
         with self.run_shell(rc=f'''PS1="{ps1}"\nexport ES="a\n b c\nd"''') as pty:
             pty.callbacks.clear()
             pty.send_cmd_to_child('clone-in-kitty')
@@ -521,6 +525,12 @@ function _set_status_prompt; function fish_prompt; echo -n "$pipestatus $status 
             os.mkdir(q)
             pty.send_cmd_to_child(f'cd {q}')
             # self.assert_command(pty)
+            pty.wait_till(lambda: pty.screen.last_reported_cwd.decode().endswith(q))
+            pty.send_cmd_to_child('cd -')
+            pty.wait_till(lambda: pty.screen.last_reported_cwd.decode().endswith(self.home_dir))
+            q = os.path.join(self.home_dir, r'cwd-back\aslash-\x41')
+            os.mkdir(q)
+            pty.send_cmd_to_child(f"cd '{q}'")
             pty.wait_till(lambda: pty.screen.last_reported_cwd.decode().endswith(q))
             pty.send_cmd_to_child('cd -')
             pty.wait_till(lambda: pty.screen.last_reported_cwd.decode().endswith(self.home_dir))
@@ -652,6 +662,10 @@ PS1="{ps1}"
             q = os.path.join(self.home_dir, 'testing-cwd-notification-🐱')
             os.mkdir(q)
             pty.send_cmd_to_child(f'cd {q}')
+            pty.wait_till(lambda: pty.screen.last_reported_cwd.decode().endswith(q))
+            q = os.path.join(self.home_dir, r'cwd-back\aslash-\x41')
+            os.mkdir(q)
+            pty.send_cmd_to_child(f"cd '{q}'")
             pty.wait_till(lambda: pty.screen.last_reported_cwd.decode().endswith(q))
 
         for ps1 in (
