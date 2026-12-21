@@ -221,6 +221,13 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     self.ae(di.notifications, [n()])
     reset()
 
+    cmd = nm.create_notification_cmd()
+    cmd.title = 'Ready'
+    self.assertTrue(cmd.matches_rule('type:chat or title:Ready'))
+    cmd.notification_types = ('build', 'deploy')
+    self.assertTrue(cmd.matches_rule('not type:chat'))
+    self.assertTrue(cmd.matches_rule('type:deploy'))
+
     # test closing interactions with reporting and activation
     h('i=c;title')
     self.ae(di.notifications, [n()])

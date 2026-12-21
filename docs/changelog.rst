@@ -423,6 +423,9 @@ Detailed list of changes
   sending the notification separately from the notification icon, with the new
   ``N`` key and the :option:`kitty +kitten notify --app-icon` option (:iss:`11132`)
 
+- :opt:`filter_notification`: Fix rules such as ``type:chat or title:Ready``
+  being ignored when a notification has no type or none of its types match
+
 - Line editing in kittens: Fix command history from other running instances,
   such as other :code:`kitten @` shells, being lost when saving history
   (:pull:`11142`)
