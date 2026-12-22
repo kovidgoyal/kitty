@@ -247,7 +247,7 @@ class Domain:
                 systemd_move_pid_into_new_scope(r['pid'], f'kitty-domain-{r["pid"]}.scope', f'kitty daemon for the domain: {self.address}')
         self.last_request_id += 1
         self.waiting[self.last_request_id] = self.on_hello
-        hello = {'id': self.last_request_id, 'cmd': 'hello', 'args': {'version': PROTOCOL_VERSION, 'pid': os.getpid()}}
+        hello = {'id': self.last_request_id, 'cmd': 'hello', 'args': {'version': PROTOCOL_VERSION, 'pid': os.getpid(), 'listen_on': get_boss().listening_on}}
         send_message_to_domain(self.peer_id, json.dumps(hello).encode())
 
     def on_hello(self, result: Result, err: DomainError | None) -> None:
@@ -339,6 +339,9 @@ class Domains:
         if ans is None:
             ans = self.by_address[address] = Domain(address)
         return ans
+
+    def window_id_for_uid(self, uid: str) -> int:
+        return next((c.window_id for d in self.by_address.values() for c in d.children if uid and c.uid == uid), 0)
 
     def for_peer(self, peer_id: int) -> Domain | None:
         for d in self.by_address.values():
@@ -612,6 +615,10 @@ class DomainChild(BaseChild):
     @property
     def domain_address(self) -> str:
         return self.domain.address
+
+    @property
+    def ssh_request_id(self) -> str:
+        return self.uid
 
     @property
     def has_ended(self) -> bool:

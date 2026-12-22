@@ -189,7 +189,7 @@ def get_ssh_data(msgb: memoryview, request_id: str) -> Iterator[bytes | memoryvi
             if pw != env_data['pw']:
                 raise ValueError('Incorrect password')
             if rq_id != request_id:
-                raise ValueError(f'Incorrect request id: {rq_id!r} expecting the KITTY_PID-KITTY_WINDOW_ID for the current kitty window')
+                raise ValueError(f'Incorrect request id: {rq_id!r} expecting the KITTY_PID-KITTY_WINDOW_ID or KITTY_DOMAIN_WINDOW for the current kitty window')
         except Exception as e:
             traceback.print_exc()
             import re

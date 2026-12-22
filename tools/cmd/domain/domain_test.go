@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -108,9 +109,13 @@ type test_client struct {
 	processes process_info_event
 }
 
-func (d *test_daemon) connect() *test_client {
+func (d *test_daemon) connect(modify ...func(*HelloArgs)) *test_client {
 	d.t.Helper()
-	c, err := Connect(d.address)
+	hello := HelloArgs{Version: protocol_version, Pid: os.Getpid()}
+	for _, f := range modify {
+		f(&hello)
+	}
+	c, err := connect_with(d.address, hello)
 	if err != nil {
 		d.t.Fatal(err)
 	}
@@ -577,6 +582,91 @@ func TestDomainPrograms(t *testing.T) {
 	c.next_event()
 	if time.Since(start) > 4*time.Second {
 		t.Fatal("close_on_child_death did not close the window")
+	}
+}
+
+// Remote control connections go to whichever client controls the session
+//
+//kitty:race
+func TestDomainRemoteControl(t *testing.T) {
+	d := run_daemon(t)
+	fake_kitty := func(name string) (address string) {
+		s, err := net.Listen("unix", filepath.Join(filepath.Dir(d.address.Path), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		go func() {
+			for {
+				c, err := s.Accept()
+				if err != nil {
+					return
+				}
+				data, _ := io.ReadAll(c)
+				_, _ = fmt.Fprintf(c, "%s got %s", name, data)
+				_ = c.Close()
+			}
+		}()
+		return "unix:" + s.Addr().String()
+	}
+	path := ""
+	send := func(msg string) string {
+		t.Helper()
+		c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		_ = c.SetDeadline(time.Now().Add(test_timeout))
+		// fails if there is nothing to forward to
+		_, _ = io.WriteString(c, msg)
+		_ = c.CloseWrite()
+		ans, _ := io.ReadAll(c)
+		return string(ans)
+	}
+	a := d.connect(func(h *HelloArgs) { h.ListenOn = fake_kitty("a") })
+	script := `echo "<$KITTY_LISTEN_ON|$KITTY_WINDOW_ID>"; exec sleep 100`
+	uid, conn := a.run(script, func(n *NewWindowArgs) {
+		n.Env, n.Size.Columns = append(n.Env, "KITTY_LISTEN_ON=unix:/not/used", "KITTY_WINDOW_ID=3"), 1000
+	})
+	out := read_until(t, conn, "|>")
+	path, _, _ = strings.Cut(strings.TrimPrefix(out, "<unix:"), "|")
+	if got := send("one"); got != "a got one" {
+		t.Fatalf("Unexpected response: %#v", got)
+	}
+	// not used unless asked for
+	_, conn = a.run(script, func(n *NewWindowArgs) {
+		n.Env = slices.DeleteFunc(n.Env, func(x string) bool { return strings.HasPrefix(x, listen_on_env_var+"=") })
+	})
+	read_until(t, conn, "<|")
+
+	b := d.connect(func(h *HelloArgs) { h.ListenOn = fake_kitty("b") })
+	b.attach(uid, func(x *AttachArgs) { x.TakeControl = true })
+	if got := send("two"); got != "b got two" {
+		t.Fatalf("Unexpected response: %#v", got)
+	}
+	_ = b.Close()
+	eventually(t, "control to be released", func() bool { return a.list()[0].ControlledBy == 0 })
+	if got := send("three"); got != "" {
+		t.Fatalf("Unexpected response: %#v", got)
+	}
+	// the socket is created again if it is removed and is removed when no longer needed
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	d.daemon.mu.Lock()
+	r := d.daemon.relays["s"]
+	d.daemon.mu.Unlock()
+	r.restore_socket()
+	a.attach(uid)
+	if got := send("four"); got != "a got four" {
+		t.Fatalf("Unexpected response: %#v", got)
+	}
+	if err := kill_windows(d.address, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("The socket was not removed")
 	}
 }
 

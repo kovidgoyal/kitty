@@ -16,6 +16,7 @@ Where ``<ESC>`` is the byte ``0x1b``. The JSON object has the form:
         "version": "<kitty version>",
         "no_response": "<Optional Boolean>",
         "kitty_window_id": "<Optional value of the KITTY_WINDOW_ID env var>",
+        "kitty_domain_window": "<Optional value of the KITTY_DOMAIN_WINDOW env var, used when there is no kitty_window_id>",
         "payload": "<Optional JSON object>"
     }
 

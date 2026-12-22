@@ -748,6 +748,11 @@ class BaseChild:
         return ''
 
     @property
+    def ssh_request_id(self) -> str:
+        """Identifies this window to the ssh kitten running in it, if it cannot be identified by its window id"""
+        return ''
+
+    @property
     def has_ended(self) -> bool:
         """Whether the window is only showing the output of a program that has ended"""
         return False

@@ -103,5 +103,10 @@ Things to know
 
 * The environment variables :envvar:`KITTY_PID` and :envvar:`KITTY_WINDOW_ID` are not set
   for programs run in a domain, since they can outlive the kitty instance that started them. Instead,
-  :envvar:`KITTY_DOMAIN` is set to the address of the domain and :envvar:`KITTY_DOMAIN_WINDOW` to the
-  id of the window in it.
+  :envvar:`KITTY_DOMAIN` is set to the address of the domain, :envvar:`KITTY_DOMAIN_WINDOW` to the
+  id of the window in it and :envvar:`KITTY_DOMAIN_PID` to the process id of its daemon.
+
+* :doc:`Remote control <remote-control>` and the :doc:`ssh kitten </kittens/ssh>` work in domains. When kitty
+  is listening on a socket, :envvar:`KITTY_LISTEN_ON` is set to a socket of the domain, that connects to
+  whichever kitty is using the domain at the time. Remote control passwords work only with the kitty instance that
+  started the program.

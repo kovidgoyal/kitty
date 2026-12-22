@@ -2443,7 +2443,7 @@ class Window:
     def handle_remote_ssh(self, msg: memoryview) -> None:
         from kittens.ssh.utils import get_ssh_data
 
-        for line in get_ssh_data(msg, f'{os.getpid()}-{self.id}'):
+        for line in get_ssh_data(msg, self.child.ssh_request_id or f'{os.getpid()}-{self.id}'):
             self.write_to_child(line)
 
     def handle_remote_color_scheme(self, msg: memoryview) -> None:

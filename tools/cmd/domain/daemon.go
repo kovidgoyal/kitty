@@ -42,7 +42,9 @@ type daemon struct {
 	mu       sync.Mutex
 	clients  map[*client]bool
 	sessions map[string]*session
-	is_idle  bool
+	// By the name of the session, for the sessions in which it is used
+	relays  map[string]*relay
+	is_idle bool
 	// Runs when there have been no clients and windows for a while
 	idle_timer *time.Timer
 	// Runs when there have only been windows whose programs have ended for a while
@@ -64,13 +66,14 @@ type client struct {
 	reader *fd_reader
 	out    *output
 	// Set by the hello command
-	pid int
+	pid       int
+	listen_on string
 	// Whether the hello command was used
 	greeted bool
 }
 
 func new_daemon(address Address, logger *log.Logger) *daemon {
-	ans := &daemon{address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, sessions: map[string]*session{}}
+	ans := &daemon{address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, sessions: map[string]*session{}, relays: map[string]*relay{}}
 	ans.idle_timer = time.AfterFunc(first_client_timeout, ans.exit_if_idle)
 	return ans
 }
@@ -81,7 +84,7 @@ func (d *daemon) log(format string, args ...any) {
 	}
 }
 
-// The methods from here on until client_gone() must be called with the mutex held
+// The methods from here on until listen_address_for() must be called with the mutex held
 
 func (d *daemon) all_windows(yield func(*window) bool) {
 	for _, s := range d.sessions {
@@ -123,6 +126,7 @@ func (d *daemon) remove_window(w *window) {
 	s.windows = slices.DeleteFunc(s.windows, func(x *window) bool { return x == w })
 	if len(s.windows) == 0 {
 		delete(d.sessions, s.name)
+		d.close_unused_relay(s.name)
 	}
 	d.release_control(s)
 	w.mu.Lock()
@@ -130,6 +134,27 @@ func (d *daemon) remove_window(w *window) {
 	w.screen.Close()
 	w.mu.Unlock()
 	d.check_idle()
+}
+
+// The value of KITTY_LISTEN_ON for the programs in the session
+func (d *daemon) relay_address(session string) string {
+	r := d.relays[session]
+	if r == nil {
+		var err error
+		if r, err = new_relay(d.address, session, func() string { return d.listen_address_for(session) }, d.log); err != nil {
+			d.log("Remote control over a socket is not available: %s", err)
+			return ""
+		}
+		d.relays[session] = r
+	}
+	return r.address()
+}
+
+func (d *daemon) close_unused_relay(session string) {
+	if r := d.relays[session]; r != nil && d.sessions[session] == nil {
+		r.close()
+		delete(d.relays, session)
+	}
 }
 
 // Make c the client that controls the session
@@ -160,6 +185,15 @@ func (d *daemon) release_control(s *session) {
 		}
 	}
 	s.controller = nil
+}
+
+func (d *daemon) listen_address_for(session string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if s := d.sessions[session]; s != nil && s.controller != nil {
+		return s.controller.listen_on
+	}
+	return ""
 }
 
 func (d *daemon) client_gone(c *client) {
@@ -393,7 +427,7 @@ func (c *client) hello(args *HelloArgs) (any, error) {
 	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
-	c.pid, c.greeted = args.Pid, true
+	c.pid, c.listen_on, c.greeted = args.Pid, args.ListenOn, true
 	return HelloResult{Version: protocol_version, Features: features, Address: c.d.address.String(), Pid: os.Getpid()}, nil
 }
 
@@ -466,6 +500,7 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 		if s != nil {
 			d.release_control(s)
 		}
+		d.close_unused_relay(args.Session)
 		return nil, err
 	}
 	if s == nil {

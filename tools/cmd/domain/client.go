@@ -31,6 +31,10 @@ type Client struct {
 
 // Connect to the daemon of the domain, which must be running
 func Connect(address Address) (*Client, error) {
+	return connect_with(address, HelloArgs{Version: protocol_version, Pid: os.Getpid()})
+}
+
+func connect_with(address Address, hello HelloArgs) (*Client, error) {
 	path, err := address.socket_path()
 	if err != nil {
 		return nil, err
@@ -44,7 +48,7 @@ func Connect(address Address) (*Client, error) {
 		return nil, err
 	}
 	ans := &Client{conn: conn}
-	if err = ans.Request("hello", HelloArgs{Version: protocol_version, Pid: os.Getpid()}, &ans.Daemon); err != nil {
+	if err = ans.Request("hello", hello, &ans.Daemon); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}

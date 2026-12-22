@@ -118,6 +118,8 @@ type HelloArgs struct {
 	Version int `json:"version"`
 	// The pid of the client, to tell the user what controls a session
 	Pid int `json:"pid"`
+	// The address on which the client listens for remote control, if any
+	ListenOn string `json:"listen_on,omitempty"`
 }
 
 type HelloResult struct {
@@ -154,7 +156,9 @@ type TerminalInfo struct {
 type NewWindowArgs struct {
 	Session string   `json:"session"`
 	Argv    []string `json:"argv"`
-	// The full environment of the program, as KEY=VALUE
+	// The full environment of the program, as KEY=VALUE. If KITTY_LISTEN_ON is
+	// present, it is replaced by a socket that forwards to the client that
+	// controls the session at the time.
 	Env               []string     `json:"env"`
 	Cwd               string       `json:"cwd"`
 	Size              WindowSize   `json:"size"`

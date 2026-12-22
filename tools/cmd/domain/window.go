@@ -103,7 +103,9 @@ func (r reply_writer) Write(p []byte) (int, error) {
 }
 
 // These refer to the kitty that ran the program, which it can outlive
-var kitty_env_vars = []string{"KITTY_PID", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON", "KITTY_PUBLIC_KEY"}
+var kitty_env_vars = []string{"KITTY_PID", "KITTY_WINDOW_ID", listen_on_env_var}
+
+const listen_on_env_var = "KITTY_LISTEN_ON"
 
 func (d *daemon) new_window(args *NewWindowArgs, conn *net.UnixConn, c *client) (w *window, err error) {
 	if len(args.Argv) == 0 {
@@ -153,11 +155,18 @@ func (d *daemon) new_window(args *NewWindowArgs, conn *net.UnixConn, c *client) 
 
 func (w *window) start_program() (err error) {
 	args := &w.args
+	use_relay := false
 	env := slices.DeleteFunc(slices.Clone(args.Env), func(x string) bool {
-		k, _, _ := strings.Cut(x, "=")
+		k, v, _ := strings.Cut(x, "=")
+		use_relay = use_relay || (k == listen_on_env_var && v != "")
 		return slices.Contains(kitty_env_vars, k)
 	})
-	env = append(env, "KITTY_DOMAIN="+w.d.address.String(), "KITTY_DOMAIN_WINDOW="+w.uid)
+	env = append(env, "KITTY_DOMAIN="+w.d.address.String(), "KITTY_DOMAIN_WINDOW="+w.uid, fmt.Sprintf("KITTY_DOMAIN_PID=%d", os.Getpid()))
+	if use_relay {
+		if address := w.d.relay_address(args.Session); address != "" {
+			env = append(env, listen_on_env_var+"="+address)
+		}
+	}
 	exe, err := look_path(args.Argv[0], env, args.Cwd)
 	if err != nil {
 		return err

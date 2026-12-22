@@ -998,6 +998,8 @@ class Boss:
             else:
                 if swid > 0:
                     self_window = self.window_id_map.get(swid)
+                elif isinstance(uid := pcmd.get('kitty_domain_window'), str):
+                    self_window = self.window_id_map.get(self.domains.window_id_for_uid(uid))
 
         # self_window is the window the command will act on as "self", for
         # commands received over sockets it is specified by the client

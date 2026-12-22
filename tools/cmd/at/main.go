@@ -272,6 +272,8 @@ func send_rc_command(io_data *rc_io_data) (err error) {
 	wid, err := strconv.Atoi(os.Getenv("KITTY_WINDOW_ID"))
 	if err == nil && wid > 0 {
 		io_data.rc.KittyWindowId = uint(wid)
+	} else {
+		io_data.rc.KittyDomainWindow = os.Getenv("KITTY_DOMAIN_WINDOW")
 	}
 	err = create_serializer(global_options.password, "", io_data)
 	if err != nil {

@@ -186,6 +186,10 @@ Variables that kitty sets when running child programs
    The id of the window the program is running in, in its :doc:`domain <domains>`. Unlike
    :envvar:`KITTY_WINDOW_ID` it remains the same when kitty is restarted.
 
+.. envvar:: KITTY_DOMAIN_PID
+
+   The process id of the daemon of the :doc:`domain <domains>` the program is run in.
+
 .. envvar:: KITTY_PUBLIC_KEY
 
    A public key that programs can use to communicate securely with kitty using

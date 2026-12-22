@@ -13,7 +13,9 @@ type RemoteControlCmd struct {
 	Stream        bool   `json:"stream,omitempty"`
 	StreamId      string `json:"stream_id,omitempty"`
 	KittyWindowId uint   `json:"kitty_window_id,omitempty"`
-	Payload       any    `json:"payload,omitempty"`
+	// The value of KITTY_DOMAIN_WINDOW, used in windows that have no KITTY_WINDOW_ID
+	KittyDomainWindow string `json:"kitty_domain_window,omitempty"`
+	Payload           any    `json:"payload,omitempty"`
 }
 
 type EncryptedRemoteControlCmd struct {

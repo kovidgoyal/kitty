@@ -3,19 +3,26 @@
 package domain
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/tools/cli"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -31,6 +38,7 @@ func serve(address Address, logger *log.Logger, started func(*daemon)) error {
 		return err
 	}
 	defer l.close()
+	defer close_shared_ssh_connections()
 	d := new_daemon(address, logger)
 	go func() {
 		for {
@@ -72,6 +80,26 @@ func open_log(address Address) (*os.File, error) {
 		return nil, err
 	}
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|unix.O_NOFOLLOW, 0o600)
+}
+
+// Shut down the connections the ssh kitten shared between windows, as kitty
+// does on exit, see cleanup_ssh_control_masters() in utils.py
+func close_shared_ssh_connections() {
+	pattern := strings.NewReplacer("{kitty_pid}", strconv.Itoa(os.Getpid()), "{ssh_placeholder}", "*").Replace(kitty.SSHControlMasterTemplate)
+	paths, err := filepath.Glob(filepath.Join(utils.RuntimeDir(), pattern))
+	if err != nil {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, path := range paths {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = exec.CommandContext(ctx, "ssh", "-o", "ControlPath="+path, "-O", "exit", "kitty-unused-host-name").Run()
+			_ = os.Remove(path)
+		})
+	}
+	wg.Wait()
 }
 
 func serve_as_background_child(address Address) error {
