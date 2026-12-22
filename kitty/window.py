@@ -10,7 +10,7 @@ from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from enum import Enum, IntEnum, auto
-from functools import lru_cache, partial
+from functools import lru_cache, partial, wraps
 from gettext import gettext as _
 from itertools import chain
 from re import Pattern
@@ -18,6 +18,7 @@ from time import time_ns
 from typing import (
     TYPE_CHECKING,
     Any,
+    Concatenate,
     Deque,
     Literal,
     NamedTuple,
@@ -544,6 +545,17 @@ class WindowCreationSpec(NamedTuple):
     spacing: tuple[str, ...] = ()
     user_vars: tuple[tuple[str, str], ...] = ()
     domain: str = ''
+
+
+def ignored_when_read_only[**P](func: Callable[Concatenate['Window', P], None]) -> Callable[Concatenate['Window', P], None]:
+    """For requests from programs that must only be acted on by the kitty that controls the window"""
+
+    @wraps(func)
+    def wrapper(self: 'Window', /, *args: P.args, **kwargs: P.kwargs) -> None:
+        if not self.child.is_read_only:
+            func(self, *args, **kwargs)
+
+    return wrapper
 
 
 def pagerhist(screen: Screen, as_ansi: bool = False, add_wrap_markers: bool = True, upto_output_start: bool = False) -> str:
@@ -1152,6 +1164,7 @@ class Window:
         self.open_url_invalid_request_logged = False
         self.activation_token_invalid_request_logged = False
         self.ignore_focus_changes = self.initial_ignore_focus_changes
+        self.child = child
         self.override_title = override_title
         self.default_title = os.path.basename(child.argv[0] or appname)
         self.child_title = self.default_title
@@ -1169,12 +1182,12 @@ class Window:
         self.tabref: Callable[[], TabType | None] = weakref.ref(tab)
         self.destroyed = False
         self.geometry: WindowGeometry = WindowGeometry(0, 0, 0, 0, 0, 0)
+        self.fixed_screen_size: tuple[int, int] | None = None
         # The part of geometry in which the screen is drawn, without the title bar, if any
         self.render_geometry: WindowGeometry = self.geometry
         self._title_bar_screen: Any = None
         self.needs_layout = True
         self.is_visible_in_layout: bool = True
-        self.child = child
         cell_width, cell_height = cell_size_for_window(self.os_window_id)
         opts = get_options()
         self.screen: Screen = Screen(self, 24, 80, opts.scrollback_lines, cell_width, cell_height, self.id)
@@ -1292,7 +1305,8 @@ class Window:
 
     @property
     def title(self) -> str:
-        return self.override_title or self.child_title
+        ans = self.override_title or self.child_title
+        return _('[read-only] {}').format(ans) if self.child.is_read_only else ans
 
     def __repr__(self) -> str:
         return f'Window(title={self.title}, id={self.id})'
@@ -1342,7 +1356,7 @@ class Window:
         if field == 'pid':
             return pat.pattern == str(self.child.root_pid)
         if field == 'title':
-            return pat.search(self.override_title or self.title) is not None
+            return pat.search(self.override_title or self.child_title) is not None
         if field in 'cwd':
             return pat.search(self.child.current_cwd or self.child.cwd) is not None
         if field == 'cmdline':
@@ -1493,6 +1507,13 @@ class Window:
             print(f'[{monotonic():.3f}] SIGWINCH sent to child in window: {self.id} with size: {current_pty_size}', file=sys.stderr)
         return update_ime_position
 
+    def set_fixed_screen_size(self, size: tuple[int, int] | None) -> None:
+        """Make the screen have the specified number of lines and columns, no matter the
+        size of the window. If it does not fit, only the part with the cursor is shown."""
+        if size != self.fixed_screen_size:
+            self.fixed_screen_size = size
+            self.set_geometry(self.geometry)
+
     def set_geometry(self, new_geometry: WindowGeometry) -> None:
         if self.destroyed:
             return
@@ -1519,13 +1540,15 @@ class Window:
             render_top = new_geometry.top
             render_bottom = new_geometry.bottom
 
-        if self.needs_layout or new_geometry.xnum != self.screen.columns or render_ynum != self.screen.lines:
-            self.screen.resize(max(0, render_ynum), max(0, new_geometry.xnum))
+        lines, columns = self.fixed_screen_size or (render_ynum, new_geometry.xnum)
+        if self.needs_layout or columns != self.screen.columns or lines != self.screen.lines:
+            self.screen.resize(max(0, lines), max(0, columns))
             self.needs_layout = False
             # the rows of the screen given to a live scrollback pager changed
             wake_live_feeds(self.id)
             call_watchers(weakref.ref(self), 'on_resize', {'old_geometry': self.geometry, 'new_geometry': new_geometry})
-        current_pty_size = (self.screen.lines, self.screen.columns, max(0, new_geometry.right - new_geometry.left), max(0, render_bottom - render_top))
+        lines, columns = (self.screen.lines, self.screen.columns) if self.fixed_screen_size is None else (max(1, render_ynum), max(1, new_geometry.xnum))
+        current_pty_size = (lines, columns, max(0, new_geometry.right - new_geometry.left), max(0, render_bottom - render_top))
         update_ime_position = False
         if current_pty_size != self.last_reported_pty_size:
             if self._pause_resize_notifications_to_child is None:
@@ -1538,6 +1561,12 @@ class Window:
         # Store original geometry for borders/padding calculations
         self.geometry = g = new_geometry
         self.render_geometry = g._replace(top=render_top, bottom=render_bottom)
+        content_right, content_bottom = g.right, render_bottom
+        if self.fixed_screen_size is not None:
+            # the rest of the window is blank
+            cell_width, cell_height = cell_size_for_window(self.os_window_id)
+            content_right = min(content_right, g.left + self.screen.columns * cell_width)
+            content_bottom = min(content_bottom, render_top + self.screen.lines * cell_height)
         # Set C-side render data with adjusted top/bottom for content area
         set_window_render_data(
             self.os_window_id,
@@ -1546,16 +1575,17 @@ class Window:
             self.screen,
             g.left,
             render_top,
-            g.right,
-            render_bottom,
+            content_right,
+            content_bottom,
             g.spaces.left,
             g.spaces.top,
-            g.spaces.right,
-            g.spaces.bottom,
+            g.spaces.right + g.right - content_right,
+            g.spaces.bottom + render_bottom - content_bottom,
             g.compensatory.left,
             g.compensatory.top,
-            g.compensatory.right,
-            g.compensatory.bottom,
+            g.compensatory.right + g.right - content_right,
+            g.compensatory.bottom + render_bottom - content_bottom,
+            self.fixed_screen_size is not None,
         )
         self.update_effective_padding()
 
@@ -1729,7 +1759,7 @@ class Window:
         get_boss().display_scrollback(self, text, title='Dump of lines', report_cursor=False)
 
     def write_to_child(self, data: str | bytes | memoryview) -> None:
-        if data:
+        if data and not self.child.is_read_only:
             if isinstance(data, str):
                 data = data.encode('utf-8')
             if get_boss().child_monitor.needs_write(self.id, data) is not True and not self.child.is_disconnected:
@@ -1772,7 +1802,7 @@ class Window:
                 title = ''
             self.set_title(title)
             return
-        prefilled = self.title
+        prefilled = self.override_title or self.child_title
         if title in ('" "', "' '"):
             prefilled = ''
         get_boss().get_line(
@@ -1837,6 +1867,8 @@ class Window:
             # Other ConEmu OSC 9 sub-commands (9;9 cwd reporting is handled in the parser)
             log_error(f'Ignoring unsupported ConEmu OSC 9 command: {raw_data[:64]!r}')
             return
+        if self.child.is_read_only:
+            return  # the kitty that controls the window notifies the user
         get_boss().notification_manager.handle_notification_cmd(self.id, osc_code, raw_data)
 
     def clear_progress_if_needed(self, timer_id: int | None = None) -> None:
@@ -2095,6 +2127,7 @@ class Window:
     def osc_context(self, ctx_data: memoryview) -> None:
         pass  # this is systemd's useless OSC 3008 context protocol https://systemd.io/OSC_CONTEXT/
 
+    @ignored_when_read_only
     def activation_token_request(self, raw_data: memoryview) -> None:
         # OSC 5524, see docs/misc-protocol.rst
         from .activation_token import (
@@ -2183,6 +2216,7 @@ class Window:
             return 'ENOINPUT'
         return ''
 
+    @ignored_when_read_only
     def open_url_request(self, raw_data: memoryview) -> None:
         # OSC 5525, see docs/open-url-protocol.rst
         from .open_url_request import InvalidRequest, error_reply, is_remote_url, ok_reply, parse_request, query_reply
@@ -2432,6 +2466,7 @@ class Window:
         for result in get_capabilities(q, get_options(), self.id, self.os_window_id):
             self.screen.send_escape_code_to_child(ESC_DCS, result)
 
+    @ignored_when_read_only
     def handle_remote_cmd(self, cmd: memoryview) -> None:
         get_boss().handle_remote_cmd(cmd, self)
 
@@ -2443,6 +2478,7 @@ class Window:
         else:
             log_error(f'Invalid echo message received from client: {data!r}')
 
+    @ignored_when_read_only
     def handle_remote_ssh(self, msg: memoryview) -> None:
         from kittens.ssh.utils import get_ssh_data
 
@@ -2507,6 +2543,7 @@ class Window:
         self.current_remote_data.append(rest)
         return ''
 
+    @ignored_when_read_only
     def handle_remote_edit(self, msg: memoryview) -> None:
         cdata = self.append_remote_data(msg)
         if cdata:
@@ -2514,6 +2551,7 @@ class Window:
 
             remote_edit(cdata, self)
 
+    @ignored_when_read_only
     def handle_remote_clone(self, msg: memoryview) -> None:
         cdata = self.append_remote_data(msg)
         if cdata:
@@ -2538,6 +2576,7 @@ class Window:
 
             clone_and_launch(cdata, self)
 
+    @ignored_when_read_only
     def handle_remote_askpass(self, msgb: memoryview) -> None:
         from .shm import SharedMemory
 
@@ -2600,6 +2639,7 @@ class Window:
             shm.close()
             log_error(f'Ignoring ask request with unknown type: {q}')
 
+    @ignored_when_read_only
     def handle_remote_print(self, msg: memoryview) -> None:
         text = process_remote_print(msg)
         print(text, end='', flush=True)
@@ -2614,9 +2654,11 @@ class Window:
     def send_cmd_response(self, response: Any) -> None:
         self.screen.send_escape_code_to_child(ESC_DCS, '@kitty-cmd' + json.dumps(response))
 
+    @ignored_when_read_only
     def file_transmission(self, data: memoryview) -> None:
         self.file_transmission_control.handle_serialized_command(data)
 
+    @ignored_when_read_only
     def clipboard_control(self, data: memoryview, is_partial: bool | None = False) -> None:
         if is_partial is None:
             self.clipboard_request_manager.parse_osc_5522(data)
@@ -2649,6 +2691,8 @@ class Window:
             self.watchers.on_cmd_startstop, {'is_start': False, 'time': end_time, 'cmdline': self.last_cmd_cmdline, 'exit_status': self.last_cmd_exit_status}
         )
 
+        if self.child.is_read_only:
+            return  # the kitty that controls the window notifies the user
         opts = get_options()
         when, duration, action, notify_cmdline, _ = opts.notify_on_cmd_finish
 

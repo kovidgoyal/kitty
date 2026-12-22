@@ -76,7 +76,7 @@ func TestDomainThroughMux(t *testing.T) {
 		"attach": TestDomainAttach, "exit": TestDomainExitWhileDetached, "run_again": TestDomainRunAgain,
 		"queries": TestDomainQueries, "control": TestDomainControl, "resize": TestDomainResize,
 		"slow_client": TestDomainSlowClient, "output": TestDomainOutputIsUnchanged, "stdin": TestDomainStdinAndCwd,
-		"layouts": TestDomainLayouts,
+		"layouts": TestDomainLayouts, "read_only": TestDomainReadOnly, "ended_read_only": TestDomainReadOnlyWithoutController, "slow_viewer": TestDomainSlowViewer,
 	} {
 		t.Run(name, f)
 	}

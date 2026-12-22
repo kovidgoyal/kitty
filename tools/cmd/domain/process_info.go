@@ -33,10 +33,12 @@ func (w *window) processes_changed() {
 	w.schedule_process_info()
 }
 
-// Look up the processes in the window soon, telling the client if they
+func (w *window) has_clients() bool { return w.attached != nil || len(w.viewers) > 0 }
+
+// Look up the processes in the window soon, telling the clients if they
 // changed. Must be called with the mutex held.
 func (w *window) schedule_process_info() {
-	if w.attached == nil || w.process_info_scheduled {
+	if !w.has_clients() || w.process_info_scheduled {
 		return
 	}
 	w.process_info_scheduled = true
@@ -49,12 +51,17 @@ func (w *window) update_process_info() {
 	defer w.mu.Unlock()
 	w.process_info_scheduled = false
 	w.last_process_info_at = time.Now()
-	if w.attached == nil || w.ended {
+	if !w.has_clients() || w.ended {
 		return
 	}
 	if changed := w.sent_process_info == nil || !reflect.DeepEqual(*w.sent_process_info, info); changed {
 		w.sent_process_info = &info
-		w.attached.client.send_event(event_process_info, info)
+		if w.attached != nil {
+			w.attached.client.send_event(event_process_info, info)
+		}
+		for _, v := range w.viewers {
+			v.client.send_event(event_process_info, info)
+		}
 		w.process_info_settled = false
 	}
 	if !w.process_info_settled {

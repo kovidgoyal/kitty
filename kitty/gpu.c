@@ -294,14 +294,35 @@ restore_viewport(void) {
     gpu_set_viewport(saved_viewport[0], saved_viewport[1], (uint32_t)saved_viewport[2], (uint32_t)saved_viewport[3]);
 }
 
+static struct {
+    bool enabled;
+    Viewport rect;
+} clip;
+
 void
 enable_scissor(Viewport vp) {
+    if (clip.enabled) {
+        // left and top can be to the left of and above the render target
+        const Viewport c = clip.rect;
+        const int32_t left = MAX((int32_t)vp.left, (int32_t)c.left), top = MAX((int32_t)vp.top, (int32_t)c.top);
+        const int32_t right = MIN((int32_t)(vp.left + vp.width), (int32_t)(c.left + c.width));
+        const int32_t bottom = MIN((int32_t)(vp.top + vp.height), (int32_t)(c.top + c.height));
+        vp = (Viewport){.left = left, .top = top, .width = MAX(0, right - left), .height = MAX(0, bottom - top)};
+    }
     gpu_set_scissor(true, vp.left, vp.top, vp.width, vp.height);
 }
 
 void
 disable_scissor(void) {
-    gpu_set_scissor(false, 0, 0, 0, 0);
+    if (clip.enabled) gpu_set_scissor(true, clip.rect.left, clip.rect.top, clip.rect.width, clip.rect.height);
+    else gpu_set_scissor(false, 0, 0, 0, 0);
+}
+
+void
+set_clip_rect(const Viewport *vp) {
+    clip.enabled = vp != NULL;
+    if (vp) clip.rect = *vp;
+    disable_scissor();
 }
 
 static void flush_params(void);

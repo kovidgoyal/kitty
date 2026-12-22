@@ -242,7 +242,18 @@ typedef struct WindowRenderData {
     ssize_t vao_idx;
     WindowGeometry geometry;
     Screen *screen;
+    // When enabled, the screen can be larger than the geometry, in which case
+    // only a part of it, that has the cursor, is shown. x and y are the pixels
+    // of the screen to the left of and above that part, see update_crop().
+    struct {
+        bool enabled;
+        unsigned x, y;
+        // The first shown cell, when not scrolled back
+        unsigned column, line;
+    } crop;
 } WindowRenderData;
+
+bool update_crop(WindowRenderData *d, unsigned cell_width, unsigned cell_height);
 
 typedef struct Click {
     monotonic_t at;

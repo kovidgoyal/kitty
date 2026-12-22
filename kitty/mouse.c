@@ -367,14 +367,21 @@ cell_for_pos(Window *w, unsigned int *x, unsigned int *y, bool *in_left_half_of_
     double mouse_x = global_state.callback_os_window->mouse_x;
     double mouse_y = global_state.callback_os_window->mouse_y;
     double left = g->left, top = g->top, right = g->right, bottom = g->bottom;
-    w->mouse_pos.global_x = mouse_x - left;
-    w->mouse_pos.global_y = mouse_y - top;
+    w->mouse_pos.global_x = mouse_x - left + w->render_data.crop.x;
+    w->mouse_pos.global_y = mouse_y - top + w->render_data.crop.y;
     if (clamp_to_window) {
         mouse_x = MIN(MAX(mouse_x, left), right);
         mouse_y = MIN(MAX(mouse_y, top), bottom);
     }
     if (mouse_x < left || mouse_y < top || mouse_x > right || mouse_y > bottom) return false;
-    if (mouse_x >= g->right) {
+    if (w->render_data.crop.enabled) {
+        // Convert to a position on the full screen, of which only a part is shown
+        mouse_x = MIN(mouse_x, right - 1) + w->render_data.crop.x;
+        mouse_y = MIN(mouse_y, bottom - 1) + w->render_data.crop.y;
+        right = left + (double)screen->columns * os_window->fonts_data->fcm.cell_width;
+        bottom = top + (double)screen->lines * os_window->fonts_data->fcm.cell_height;
+    }
+    if (mouse_x >= right) {
         qx = screen->columns - 1;
         in_left_half = false;
     } else if (mouse_x >= g->left) {
@@ -383,9 +390,9 @@ cell_for_pos(Window *w, unsigned int *x, unsigned int *y, bool *in_left_half_of_
         qx = (unsigned int)fxval;
         in_left_half = (xval - fxval <= 0.5) ? true : false;
     }
-    if (mouse_y >= g->bottom) qy = screen->lines - 1;
+    if (mouse_y >= bottom) qy = screen->lines - 1;
     else if (mouse_y >= g->top) { qy = (unsigned int)((double)(mouse_y - g->top - screen->pixel_scroll_offset_y) / os_window->fonts_data->fcm.cell_height); }
-    if (UNLIKELY(screen->smooth_scroll_render.num_strip_cells) && mouse_y >= g->top && mouse_y < g->bottom) {
+    if (UNLIKELY(screen->smooth_scroll_render.num_strip_cells) && mouse_y >= g->top && mouse_y < bottom) {
         // The cells of a shifted smooth scroll region are drawn shifted by its
         // offset, so map the pointer to the cell drawn under it. The partially
         // visible rows above and below the rectangle map to its edge rows.

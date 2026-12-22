@@ -51,7 +51,7 @@ class TestClipboard(BaseTest):
                     s = self.create_screen(options={'clipboard_control': ('read-clipboard-ask',)})
                     c = s.callbacks
                     crm = ClipboardRequestManager(1)
-                    w = SimpleNamespace(id=1, screen=s, clipboard_request_manager=crm)
+                    w = SimpleNamespace(id=1, screen=s, clipboard_request_manager=crm, child=SimpleNamespace(is_read_only=False))
                     c.clipboard_control = MethodType(Window.clipboard_control, w)
                     boss = SimpleNamespace(clipboard=Clipboard(), window_id_map={w.id: w}, choose=Mock())
                     set_boss(boss)
@@ -95,7 +95,7 @@ class TestClipboard(BaseTest):
         s = self.create_screen(options={'clipboard_control': ('read-clipboard',)})
         c = s.callbacks
         crm = ClipboardRequestManager(1)
-        w = SimpleNamespace(id=1, screen=s, clipboard_request_manager=crm)
+        w = SimpleNamespace(id=1, screen=s, clipboard_request_manager=crm, child=SimpleNamespace(is_read_only=False))
         c.clipboard_control = MethodType(Window.clipboard_control, w)
         dialogs = iter(SimpleNamespace(id=i) for i in range(101, 106))
         boss = SimpleNamespace(

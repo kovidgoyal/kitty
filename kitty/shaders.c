@@ -2535,7 +2535,10 @@ draw_cells_with_layers(const UIRenderData *ui, ssize_t vao_idx) {
     } else call_cell_program(CELL_PROGRAM, ui, vao_idx, false, ui->has_background_image ? DRAW_NON_DEFAULT_BG : DRAW_BOTH_BG);
 
     if (ui->grd.num_of_positive_refs > 0) draw_image_layer(ui, vao_idx, ui->grd.num_of_below_refs + ui->grd.num_of_negative_refs, ui->grd.num_of_positive_refs);
+}
 
+static void
+draw_window_ui(const UIRenderData *ui) {
     draw_visual_bell(ui);
     draw_drag_preview_overlay(ui);
     draw_progress_bar(ui);
@@ -2556,6 +2559,22 @@ blank_canvas(float background_opacity, color_type color_in_srgb, bool for_final_
 #define C(shift) srgb_color((color_in_srgb >> shift) & 0xFF) * background_opacity
         gpu_clear(C(16), C(8), C(0), background_opacity);
 #undef C
+    }
+}
+
+static void
+blank_unused_area(const UIRenderData *ui, const Window *w, bool for_final_output) {
+    // The area to the right of and below a screen that is smaller than its window
+    const unsigned right = w->size_mismatch_padding.right, bottom = w->size_mismatch_padding.bottom;
+    const Viewport areas[] = {
+        {.left = ui->screen_left + ui->screen_width, .top = ui->screen_top, .width = right, .height = ui->screen_height + bottom},
+        {.left = ui->screen_left, .top = ui->screen_top + ui->screen_height, .width = ui->screen_width, .height = bottom},
+    };
+    for (unsigned i = 0; i < arraysz(areas); i++) {
+        if (!areas[i].width || !areas[i].height) continue;
+        enable_scissor(areas[i]);
+        blank_canvas(ui->bg_alpha, ui->background_color, for_final_output);
+        disable_scissor();
     }
 }
 
@@ -2626,13 +2645,35 @@ draw_cells(
         .now = now,
     };
     screen->reload_all_gpu_data = false;
+    const Viewport visible = {.left = ui.screen_left, .top = ui.screen_top, .width = ui.screen_width, .height = ui.screen_height};
+    if (srd->crop.enabled) {
+        // Draw the full screen, positioned so that the part to be shown is in the visible rectangle
+        ui.screen_left -= srd->crop.x;
+        ui.screen_top -= srd->crop.y;
+        ui.screen_width = screen->columns * ui.cell_width;
+        ui.screen_height = screen->lines * ui.cell_height;
+        set_clip_rect(&visible);
+    }
     save_viewport(ui.screen_left, ui.screen_top, ui.screen_width, ui.screen_height);
     if (ui.os_window->needs_layers) draw_cells_with_layers(&ui, srd->vao_idx);
     else draw_cells_without_layers(&ui, srd->vao_idx);
     restore_viewport();
+    if (srd->crop.enabled) set_clip_rect(NULL);
+    ui.screen_left = visible.left;
+    ui.screen_top = visible.top;
+    ui.screen_width = visible.width;
+    ui.screen_height = visible.height;
+    if (ui.os_window->needs_layers) {
+        save_viewport(ui.screen_left, ui.screen_top, ui.screen_width, ui.screen_height);
+        draw_window_ui(&ui);
+        restore_viewport();
+    }
     // The compensatory padding lies outside the per-window cell viewport, so it
-    // is drawn after restoring the full framebuffer viewport.
-    if (window) {
+    // is drawn after restoring the full framebuffer viewport. When the screen does
+    // not have the size of the window, the space around it is left blank.
+    if (window && srd->crop.enabled) {
+        if (!ui.has_background_image) blank_unused_area(&ui, window, !ui.os_window->needs_layers);
+    } else if (window) {
         draw_window_padding(
             &ui,
             window->size_mismatch_padding.left,

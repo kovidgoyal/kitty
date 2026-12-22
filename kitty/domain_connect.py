@@ -17,6 +17,7 @@ from .domain_layout import GroupLayout, OSWindowLayout, TabLayout, WindowLayout,
 from .domains import (
     DEFAULT_SESSION,
     FEATURE_LAYOUTS,
+    FEATURE_READ_ONLY,
     NEEDS_USER,
     Domain,
     DomainChild,
@@ -179,7 +180,7 @@ class Listing:
         boss.monitor_pid(self.process.pid, finished)
 
 
-def choose_domain(boss: BossType, take_control: bool) -> None:
+def choose_domain(boss: BossType, take_control: bool, read_only: bool) -> None:
     """Show all domains on this computer that have windows, the remembered ones and those from kitty.conf"""
 
     def listed(domains: list[DomainInfo], error: str) -> None:
@@ -187,7 +188,7 @@ def choose_domain(boss: BossType, take_control: bool) -> None:
             boss.show_error(_('Failed to list domains'), error)
             return
         others = tuple(dict.fromkeys((*get_options().domain.values(), address_of_domain(''))))
-        choose_target(boss, domains, lambda t: Connector(boss, t, take_control).start(), others)
+        choose_target(boss, domains, lambda t: Connector(boss, t, take_control, read_only).start(), others)
 
     try:
         Listing().when_finished(boss, listed)
@@ -216,10 +217,12 @@ def session_for_document(doc: OSWindowLayout) -> Session:
 
 
 class Connector:
-    def __init__(self, boss: BossType, target: Target, take_control: bool = False) -> None:
+    def __init__(self, boss: BossType, target: Target, take_control: bool = False, read_only: bool = False) -> None:
         self.boss = boss
         self.address, self.session_name = target
+        # When neither is set, the user is asked if the session is used by another kitty
         self.take_control = take_control
+        self.read_only = read_only
         # The window over which questions are asked, the active one if None
         self.window: Window | None = None
         self.add_os_window: Callable[[Session], int] = boss.add_os_window
@@ -253,8 +256,15 @@ class Connector:
                 return
             self.session_name = sessions[0]['name'] if sessions else DEFAULT_SESSION
         session = next((s for s in sessions if s['name'] == self.session_name), None)
-        if session is None:
-            self.start_shell(self.session_name)
+        if self.read_only and FEATURE_READ_ONLY not in self.domain.features:
+            self.failed(DomainError('failed', _('The daemon of the domain is from an older version of kitty that does not support read-only windows')))
+        elif session is None:
+            if self.read_only:
+                self.failed(DomainError('failed', _('Nothing is running there')))
+            else:
+                self.start_shell(self.session_name)
+        elif self.read_only:
+            self.get_layouts(session)
         # When it is our pid the windows were detached so recently that the daemon does not know it yet
         elif is_available(self.address, session) or self.take_control:
             self.take_control = self.take_control or session['controlled_by'] != 0
@@ -271,16 +281,26 @@ class Connector:
         msg = _('{0} is being used by another kitty, with pid: {1}.').format(name, session['controlled_by'])
         if is_remote_domain(self.address):
             msg = _('{} is being used by another kitty.').format(name)
-        msg += '\n' + _('Its windows there can no longer be used if you take control.')
+        can_view = FEATURE_READ_ONLY in self.domain.features
+        if can_view:
+            msg += '\n' + _('Its windows there become read-only if you take control.')
+        else:
+            msg += '\n' + _('Its windows there can no longer be used if you take control.')
 
         def on_choice(choice: str) -> None:
             if choice == 't':
                 self.take_control = True
                 self.start()
+            elif choice == 'v':
+                self.read_only = True
+                self.start()
             else:
                 self.cancelled()
 
-        self.boss.choose(msg, on_choice, 't:Take control', 'c;red:Cancel', default='t', window=self.window, title=_('Take control?'))
+        choices = ['t:Take control', 'c;red:Cancel']
+        if can_view:
+            choices.insert(1, 'v;green:View read-only')
+        self.boss.choose(msg, on_choice, *choices, default='t', window=self.window, title=_('Take control?'))
 
     def get_layouts(self, session: SessionInfo) -> None:
         if FEATURE_LAYOUTS in self.domain.features:
@@ -311,7 +331,7 @@ class Connector:
         # Windows can have been opened since the list of windows was requested
         already_open = {c.uid: c for c in self.domain.children if c.uid}
         infos = {w['uid']: w for w in session['windows'] if w['uid'] not in already_open}
-        if self.take_control:
+        if not self.read_only and (self.take_control or is_available(self.address, session)):
             self.domain.take_control(session['name'])
         if not infos:
             windows = [w for x in session['windows'] if (c := already_open.get(x['uid'])) and (w := self.boss.window_id_map.get(c.window_id))]
@@ -328,7 +348,7 @@ class Connector:
         def child_for(uid: str) -> DomainChild:
             info = infos[uid]
             return DomainChild.for_running_program(
-                self.domain, session['name'], uid, info['argv'], info['cwd'], info['pid'], self.take_control, info.get('unmodified_argv') or ()
+                self.domain, session['name'], uid, info['argv'], info['cwd'], info['pid'], self.take_control, info.get('unmodified_argv') or (), self.read_only
             )
 
         def restore(func: Callable[[], object]) -> None:
@@ -437,17 +457,20 @@ def restore_os_window(tm: TabManager, doc: OSWindowLayout, child_for: ChildFor) 
 
 
 def connect_domain(boss: BossType, args: Sequence[str]) -> None:
-    take_control = '--take-control' in args
-    args = [a for a in args if a != '--take-control']
+    take_control, read_only = '--take-control' in args, '--read-only' in args
+    args = [a for a in args if a not in ('--take-control', '--read-only')]
+    if take_control and read_only:
+        boss.show_error(_('Invalid connect_domain action'), _('--take-control and --read-only cannot be used together'))
+        return
     if len(args) > 2 or (args and args[0].startswith('-')):
         boss.show_error(_('Invalid connect_domain action'), _('Expected at most a domain and a session, not: {}').format(' '.join(args)))
         return
     if not args:
-        choose_domain(boss, take_control)
+        choose_domain(boss, take_control, read_only)
         return
     try:
         address = address_of_domain(args[0])
     except ValueError as err:
         boss.show_error(_('Invalid connect_domain action'), str(err))
         return
-    Connector(boss, Target(address, args[1] if len(args) > 1 else None), take_control).start()
+    Connector(boss, Target(address, args[1] if len(args) > 1 else None), take_control, read_only).start()

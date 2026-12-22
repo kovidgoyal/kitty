@@ -247,6 +247,7 @@ func (d *daemon) pause() (resume func()) {
 	for _, w := range windows {
 		w.mu.Lock()
 		w.detach()
+		w.detach_viewers()
 		w.mu.Unlock()
 	}
 	for _, s := range d.sessions {

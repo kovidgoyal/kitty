@@ -36,10 +36,13 @@ var _ = fmt.Print
 const protocol_version = 1
 
 // The optional parts of the protocol this daemon has
-var features = []string{feature_layouts}
+var features = []string{feature_layouts, feature_read_only}
 
 // The set-layout and get-layouts commands
 const feature_layouts = "layouts"
+
+// See AttachArgs.ReadOnly
+const feature_read_only = "read-only"
 
 const max_message_size = 64 * 1024 * 1024
 
@@ -244,6 +247,11 @@ type AttachArgs struct {
 	// Attach even if another client controls the session of the window, which
 	// is then detached from all the windows in the session
 	TakeControl bool `json:"take_control"`
+	// See the output of the program without being able to change anything, no
+	// matter which client controls the session. The other arguments that
+	// describe the client are ignored, the window keeps the size it has. When that changes the
+	// daemon closes the socket, the client then has to attach again.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 type AttachResult struct {
@@ -258,6 +266,8 @@ type AttachResult struct {
 	CanRunAgain bool `json:"can_run_again,omitempty"`
 	// The number of bytes the state of the window needs, to estimate how long it takes to receive
 	StateSize int `json:"state_size"`
+	// The size the state is for, only when attaching with ReadOnly
+	Size *WindowSize `json:"size,omitempty"`
 }
 
 type ResizeArgs struct {
@@ -286,7 +296,7 @@ type SignalArgs struct {
 	Signals []string `json:"signals"`
 }
 
-// For detach, reset-termios and kill. Killing the window hangs up its program, or forgets the
+// For detach, reset-termios and kill. Detaching also works for windows attached to with ReadOnly. Killing the window hangs up its program, or forgets the
 // window if the program ended already.
 type WindowArgs struct {
 	Uid string `json:"uid"`
@@ -336,15 +346,17 @@ type SessionInfo struct {
 }
 
 type WindowInfo struct {
-	Uid            string     `json:"uid"`
-	Argv           []string   `json:"argv"`
-	UnmodifiedArgv []string   `json:"unmodified_argv,omitempty"`
-	Cwd            string     `json:"cwd"`
-	Pid            int        `json:"pid"`
-	Title          string     `json:"title"`
-	Attached       bool       `json:"attached"`
-	Size           WindowSize `json:"size"`
-	ExitStatus     *int       `json:"exit_status,omitempty"`
+	Uid            string   `json:"uid"`
+	Argv           []string `json:"argv"`
+	UnmodifiedArgv []string `json:"unmodified_argv,omitempty"`
+	Cwd            string   `json:"cwd"`
+	Pid            int      `json:"pid"`
+	Title          string   `json:"title"`
+	Attached       bool     `json:"attached"`
+	// How many clients are attached with ReadOnly
+	Viewers    int        `json:"viewers,omitempty"`
+	Size       WindowSize `json:"size"`
+	ExitStatus *int       `json:"exit_status,omitempty"`
 }
 
 func encode_message(v any) ([]byte, error) {

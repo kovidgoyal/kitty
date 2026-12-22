@@ -1503,6 +1503,35 @@ init_window_render_data(WindowRenderData *d, const WindowGeometry g, Screen *scr
     d->screen = (Screen *)Py_NewRef(screen);
 }
 
+static unsigned
+first_shown_cell(unsigned first, unsigned num_shown, unsigned total, unsigned cursor) {
+    // Move as little as possible to have the cursor in the shown cells
+    if (num_shown >= total) return 0;
+    if (cursor < first) first = cursor;
+    else if (cursor >= first + num_shown) first = cursor - num_shown + 1;
+    return MIN(first, total - num_shown);
+}
+
+bool
+update_crop(WindowRenderData *d, unsigned cell_width, unsigned cell_height) {
+    // Choose which part of a screen larger than its window to show. Returns true if it changed.
+    if (!d->crop.enabled || !d->screen || !cell_width || !cell_height) return false;
+    const Screen *s = d->screen;
+    const unsigned columns = MAX(1u, (d->geometry.right - d->geometry.left) / cell_width);
+    const unsigned lines = MAX(1u, (d->geometry.bottom - d->geometry.top) / cell_height);
+    // Programs that hide the cursor can leave it anywhere. While rendering is
+    // paused the contents being shown are not those the cursor is for.
+    const bool follow_cursor = s->modes.mDECTCEM && !s->paused_rendering.expires_at;
+    d->crop.column = first_shown_cell(d->crop.column, columns, s->columns, follow_cursor ? MIN(s->cursor->x, s->columns - 1) : d->crop.column);
+    d->crop.line = first_shown_cell(d->crop.line, lines, s->lines, follow_cursor ? MIN(s->cursor->y, s->lines - 1) : d->crop.line);
+    // Scrolling back first shows the lines above
+    const unsigned x = d->crop.column * cell_width, y = (d->crop.line - MIN(d->crop.line, s->scrolled_by)) * cell_height;
+    if (x == d->crop.x && y == d->crop.y) return false;
+    d->crop.x = x;
+    d->crop.y = y;
+    return true;
+}
+
 PYWRAP1(set_tab_bar_render_data) {
     WindowGeometry g;
     id_type os_window_id;
@@ -1760,6 +1789,27 @@ PYWRAP1(set_window_padding) {
     Py_RETURN_NONE;
 }
 
+PYWRAP1(test_update_crop) {
+    // Returns the first shown column and line after every change of the cursor, visibility of the cursor and scroll position
+    Screen *screen;
+    unsigned columns, lines;
+    PyObject *steps;
+    PA("OIIO!", &screen, &columns, &lines, &PyTuple_Type, &steps);
+    WindowRenderData d = {.geometry = {.left = 5, .top = 7, .right = 5 + columns * 10, .bottom = 7 + lines * 20}, .screen = screen, .crop.enabled = true};
+    RAII_PyObject(ans, PyTuple_New(PyTuple_GET_SIZE(steps)));
+    if (!ans) return NULL;
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(steps); i++) {
+        int visible;
+        if (!PyArg_ParseTuple(PyTuple_GET_ITEM(steps, i), "IIpI", &screen->cursor->x, &screen->cursor->y, &visible, &screen->scrolled_by)) return NULL;
+        screen->modes.mDECTCEM = visible;
+        update_crop(&d, 10, 20);
+        PyObject *t = Py_BuildValue("II", d.crop.x / 10, d.crop.y / 20);
+        if (!t) return NULL;
+        PyTuple_SET_ITEM(ans, i, t);
+    }
+    return Py_NewRef(ans);
+}
+
 PYWRAP1(set_window_render_data) {
 #define B(name) &(g.name)
 #define S(name) &(g.spaces.name)
@@ -1767,7 +1817,8 @@ PYWRAP1(set_window_render_data) {
     WindowGeometry g = {0};
     Screen *screen;
     unsigned int cl, ct, cr, cb;
-    PA("KKKOIIIIIIIIIIII",
+    int allow_crop = 0;
+    PA("KKKOIIIIIIIIIIII|p",
        &os_window_id,
        &tab_id,
        &window_id,
@@ -1783,10 +1834,13 @@ PYWRAP1(set_window_render_data) {
        &cl,
        &ct,
        &cr,
-       &cb);
+       &cb,
+       &allow_crop);
 
     WITH_WINDOW(os_window_id, tab_id, window_id);
     init_window_render_data(&window->render_data, g, screen);
+    window->render_data.crop.enabled = allow_crop;
+    if (!allow_crop) zero_at_ptr(&window->render_data.crop);
     osw->needs_mouse_hover_update = true;
     window->size_mismatch_padding.left = cl;
     window->size_mismatch_padding.top = ct;
@@ -2532,6 +2586,7 @@ static PyMethodDef module_methods[] = {
     MW(set_tab_bar_render_data, METH_VARARGS),
     MW(set_window_title_bar_render_data, METH_VARARGS),
     MW(set_window_render_data, METH_VARARGS),
+    MW(test_update_crop, METH_VARARGS),
     MW(set_window_drag_overlay, METH_VARARGS),
     MW(set_window_padding, METH_VARARGS),
     MW(viewport_for_window, METH_VARARGS),

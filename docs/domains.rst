@@ -128,9 +128,24 @@ or :ac:`detach_session`. These close the windows, leaving the programs in them r
 
 The windows of a session can only be used by a single kitty instance at a
 time. When you connect to a session that is being used by another instance, you are asked if you
-want to take control of it. The windows in the other instance then no longer show what is
-happening in the programs, until you press :kbd:`Enter` in any of them, or use :ac:`take_control`, to take
-back control. Use ``connect_domain --take-control`` to not be asked.
+want to take control of it or only view it. Use ``connect_domain --take-control`` or
+``connect_domain --read-only`` to not be asked.
+
+
+.. _domain_read_only:
+
+Read-only windows
+-------------------
+
+Any number of kitty instances can view a session, while one of them uses it. When an instance takes
+control, the windows in the one that had it become read-only. Read-only windows show everything that
+happens in the programs, but what you type is not sent to them. When you press a key in such a window, you are asked if you want
+to take control. You can also use :ac:`take_control`. Closing a read-only window does not end its program.
+
+The size of the screen is that of the window being used. If the read-only window is larger, the rest of it is blank. If it is
+smaller, it shows only a part of the screen, following the cursor. Scrolling, selecting text, etc. work as usual, except that requests of the
+programs, such as to change the clipboard or to show notifications, only have an effect in the kitty that has control.
+A slow connection to a read-only window does not slow down the programs, some of the output is skipped instead.
 
 
 .. _domain_resume:
@@ -153,6 +168,9 @@ Without a name, if there is a single session to resume, its windows are opened. 
 are programs left running on :ref:`other computers <domain_ssh>`, you choose from a list. If there are none, kitty starts normally, so you can always start kitty this way. When you name
 a domain that has nothing running in it, you can choose to retry or to start kitty normally. If
 the only session it has is being used by another kitty instance, you are asked if you want to take control of it.
+To not be asked, use :option:`kitty --take-control` or :option:`kitty --read-only`::
+
+    kitty --resume --read-only work
 
 Unlike :ac:`connect_domain`, this never starts programs in a domain. The :opt:`startup_session` and
 :option:`kitty --directory` are used only when kitty starts normally. If :opt:`restore_session_after_logout` restores windows, that is done
@@ -192,7 +210,7 @@ When you load it, for example with :ac:`goto_session` or :option:`kitty --sessio
 * otherwise, runs the program in the domain, for example, because the computer was restarted or because the
   original window is already open in this kitty.
 
-If the windows are being used by another kitty, you can press :kbd:`Enter` in them to use them here.
+If the windows are being used by another kitty, they are :ref:`read-only <domain_read_only>` here, until you take control.
 
 In session files you write yourself, use the ``domain`` keyword to run the programs in a tab in a domain::
 

@@ -41,6 +41,23 @@ def on_daemon_start(pid, *a):
         f.write(str(pid))
 domains.systemd_move_pid_into_new_scope = on_daemon_start
 
+class Window(SimpleNamespace):
+    fixed = None
+    num_title_updates = 0
+
+    def __init__(self, child, lines=10, columns=80, scrollback=0, **kw):
+        new_window.counter += 1
+        screen = Screen(None, lines, columns, scrollback)
+        super().__init__(id=new_window.counter, child=child, screen=screen, full_size=(lines, columns), exits=[], os_window_id=0, **kw)
+
+    def refresh(self): pass
+    def title_updated(self): self.num_title_updates += 1
+
+    def set_fixed_screen_size(self, size):
+        if size != self.fixed:
+            self.fixed = size
+            self.screen.resize(*(size or self.full_size))
+
 class Boss:
     encryption_public_key = listening_on = ''
     all_tab_managers = ()
@@ -90,8 +107,7 @@ class Kitty:
         child.runs_default_shell = runs_default_shell
         child.domain, child.domain_session = self.domain, session
         child.fork()
-        new_window.counter += 1
-        w = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, exits=[])
+        w = Window(child)
         child.notify_on_exit(lambda status, err: w.exits.append((status, err and err.code)))
         boss.window_id_map[w.id] = w
         child.add_to_monitor(boss.child_monitor, w.id, w.screen)
@@ -194,8 +210,7 @@ wait_for(lambda: w.id in boss.closed and piped.id in boss.closed, 'windows to cl
 bad = DomainChild(['/does/not/exist'], '/')
 bad.domain = kitty.domain
 bad.fork()
-new_window.counter += 1
-bw = SimpleNamespace(id=new_window.counter, child=bad, screen=Screen(None, 10, 80), refresh=lambda: None)
+bw = Window(bad)
 boss.window_id_map[bw.id] = bw
 bad.add_to_monitor(boss.child_monitor, bw.id, bw.screen)
 bad.resize(boss.child_monitor, bw.id, (10, 80, 800, 200))
@@ -252,8 +267,7 @@ class Tab:
     def add_domain_window(self, child, title, overlay_for):
         global login
         assert isinstance(child, LoginChild)
-        new_window.counter += 1
-        login = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, title=title)
+        login = Window(child, title=title)
         boss.window_id_map[login.id] = login
         child.add_to_monitor(boss.child_monitor, login.id, login.screen)
 
@@ -356,7 +370,8 @@ os._exit(0)
 CONTROL = """
 marker = sys.argv[1] + '-marker'
 a = new_window(f'echo one; read x; echo x=$x; until [ -e "{marker}" ]; do sleep 0.01; done; exit 5')
-b = new_window('echo two; exec sleep 100')
+# leaves an escape code unfinished
+b = new_window("echo two; printf '\\\\033]2;title'; exec sleep 100")
 wait_for_start(a, 'one')
 wait_for_start(b, 'two')
 pid = a.child.root_pid, b.child.root_pid
@@ -384,41 +399,69 @@ assert not boss.domains.layout_timer and boss.domains.layout_timer not in timers
 # another kitty takes control by attaching
 other = domains.Domain(address)
 boss.domains.by_address['other'] = other
-def attach(src, take_control=True, domain=other):
-    child = DomainChild.for_running_program(domain, domains.DEFAULT_SESSION, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, take_control)
-    new_window.counter += 1
-    ans = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, os_window_id=0)
+def attach(src, take_control=True, domain=other, read_only=False, lines=10, columns=80):
+    child = DomainChild.for_running_program(
+        domain, domains.DEFAULT_SESSION, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, take_control, read_only=read_only)
+    ans = Window(child, lines, columns)
     child.fork()
     child.add_to_monitor(boss.child_monitor, ans.id, ans.screen)
     assert child.is_disconnected
     boss.window_id_map[ans.id] = ans
-    child.resize(boss.child_monitor, ans.id, (10, 80, 800, 200))
+    child.resize(boss.child_monitor, ans.id, (lines, columns, columns * 10, lines * 20))
     child.mark_terminal_ready()
     return ans
 a2 = attach(a)
 wait_for(lambda: 'one' in text(a2) and a2.child.state is State.attached, 'the other kitty to attach')
-wait_for(lambda: all(w.child.state is State.controlled_elsewhere and w.child.is_disconnected for w in (a, b)), 'control to be lost')
-assert 'used by another kitty' in text(a)
+def is_viewing(*windows): return all(w.child.state is State.viewing and w.child.is_read_only and not w.child.is_disconnected for w in windows)
+wait_for(lambda: is_viewing(a, b), 'the windows to become read-only')
+assert a.num_title_updates == 1
 assert not kitty.domain.sent_layouts
 send('1', 'refused', a)
 assert layouts()[0][2] == 'second' and not kitty.domain.sent_layouts
 write(a2, b'typed\\n')
-wait_for(lambda: 'x=typed' in text(a2), 'input from the other kitty')
+wait_for(lambda: 'x=typed' in text(a2) and 'x=typed' in text(a), 'input from the other kitty')
 
 # not without asking
 third = boss.domains.by_address['third'] = domains.Domain(address)
 refused = attach(b, take_control=False, domain=third)
-wait_for(lambda: refused.child.state is State.controlled_elsewhere, 'attaching to be refused')
-assert a2.child.state is State.attached and 'used by another kitty' in text(refused)
-del boss.window_id_map[refused.id]
-refused.child.on_window_destroyed()
+wait_for(lambda: is_viewing(refused) and 'two' in text(refused), 'it to be read-only')
+assert a2.child.state is State.attached
+# closing a read-only window does not end the program
+boss.mark_window_for_close(refused.id)
+wait_for(lambda: refused.id in boss.closed, 'the read-only window to close')
+
+# the screen of a read-only window has the size of the window that is being used
+small = attach(a, take_control=False, domain=third, read_only=True, lines=4, columns=20)
+wait_for(lambda: 'x=typed' in text(small), 'the small window')
+assert small.fixed == (10, 80) and small.child.size[:2] == (4, 20), (small.fixed, small.child.size)
+a2.child.resize(boss.child_monitor, a2.id, (7, 60, 600, 140))
+wait_for(lambda: all(w.fixed == (7, 60) and is_viewing(w) and 'x=typed' in text(w) for w in (a, small)), 'the new size to be used')
+assert small.screen.lines == 7 and small.screen.columns == 60
+del boss.window_id_map[small.id]
+small.child.on_window_destroyed()
+boss.child_monitor.mark_for_close(small.id)
 assert a2.child.environ.get('PATH'), a2.child.environ
 
+# keys do not go to the program, instead taking control is offered
+questions = []
+boss.choose = lambda msg, callback, *a, **kw: questions.append(callback)
+KEY = KeyEvent(ord('a'))
+b.child.on_key_while_read_only(KEY)
+b.child.on_key_while_read_only(KEY)
+assert len(questions) == 1
+questions.pop()('k')
+assert is_viewing(b)
+b.child.on_key_while_read_only(KEY)
+
 # take back control, of all windows
-press_enter(b)
+b.screen.draw('stale')
+questions.pop()('t')
+assert not b.child.is_read_only
 wait_for(lambda: all(w.child.state is State.attached and not w.child.is_disconnected for w in (a, b)), 'control to be regained')
 wait_for(lambda: 'x=typed' in text(a) and 'another kitty' not in text(a) + text(b), 'the screen to be updated')
-wait_for(lambda: a2.child.state is State.controlled_elsewhere, 'the other kitty to lose control')
+wait_for(lambda: is_viewing(a2) and a2.fixed, 'the other kitty to lose control')
+wait_for(lambda: 'stale' not in text(b) and 'two' in text(b), 'the screen of the other window to be updated')
+assert a.fixed is None and a.screen.lines == 10 and a2.fixed == (10, 80), (a.fixed, a2.fixed)
 assert (a.child.root_pid, b.child.root_pid) == pid
 
 # closing an OS window detaches
@@ -491,8 +534,7 @@ def windows_in_domain():
 
 def attach(src):
     child = DomainChild.for_running_program(kitty.domain, domains.DEFAULT_SESSION, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, True)
-    new_window.counter += 1
-    ans = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80, 100), refresh=lambda: None, os_window_id=0)
+    ans = Window(child, scrollback=100)
     child.fork()
     child.add_to_monitor(boss.child_monitor, ans.id, ans.screen)
     boss.window_id_map[ans.id] = ans
@@ -582,8 +624,7 @@ assert alive(pid_a) and alive(pid_b)
 assert other_domain_window.id in boss.window_id_map
 # the size changes before the state of the screen is received
 child = DomainChild.for_running_program(kitty.domain, 'default', a.child.uid, ['/bin/sh'], '/', pid_a, True)
-new_window.counter += 1
-r = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, os_window_id=1)
+r = Window(child)
 child.add_to_monitor(boss.child_monitor, r.id, r.screen)
 boss.window_id_map[r.id] = r
 child.resize(boss.child_monitor, r.id, (10, 80, 800, 200))
@@ -597,8 +638,7 @@ boss.child_monitor.mark_for_close(r.id)
 # closing after attaching again ends the programs
 for src, session in ((a, 'default'), (b, 'mail')):
     child = DomainChild.for_running_program(kitty.domain, session, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, True)
-    new_window.counter += 1
-    w = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None)
+    w = Window(child)
     child.add_to_monitor(boss.child_monitor, w.id, w.screen)
     boss.window_id_map[w.id] = w
     child.resize(boss.child_monitor, w.id, (10, 80, 800, 200))
@@ -620,8 +660,7 @@ def load(uid, script='echo loaded; exec sleep 100', domain=None, session=domains
     child.domain, child.domain_session = domain or kitty.domain, session
     child.attach_if_running(uid)
     child.fork()
-    new_window.counter += 1
-    w = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, os_window_id=0)
+    w = Window(child)
     boss.window_id_map[w.id] = w
     child.add_to_monitor(boss.child_monitor, w.id, w.screen)
     child.resize(boss.child_monitor, w.id, (10, 80, 800, 200))
@@ -656,13 +695,14 @@ write(c, b'')
 # used by another kitty
 other = boss.domains.by_address['other'] = domains.Domain(address)
 d, e = load(uid, domain=other), load('GONE', 'cat; echo new; exec sleep 100', domain=other, stdin=b'the input')
-wait_for(lambda: all(w.child.state is State.controlled_elsewhere and w.child.is_disconnected for w in (d, e)), 'loading to be refused')
+wait_for(lambda: all(w.child.is_viewer or w.child.state is State.controlled_elsewhere for w in (d, e)), 'loading to be refused')
+assert 'used by another kitty' in text(e)
 assert c.child.state is State.attached
 press_enter(e)
 wait_for_start(d, 'loaded')
 wait_for_start(e, 'new')
 assert d.child.root_pid == pid and 'the input' in text(e)
-wait_for(lambda: c.child.state is State.controlled_elsewhere and c.child.is_disconnected, 'control to be lost')
+wait_for(lambda: c.child.state is State.viewing, 'control to be lost')
 for w in (c, d, e):
     boss.mark_window_for_close(w.id)
 wait_for(lambda: all(w.id in boss.closed for w in (c, d, e)) and not alive(pid), 'the windows to close')
@@ -705,8 +745,7 @@ os.mkdir(cwd)
 h = DomainChild(['/bin/sh', '-c', 'echo ready; read x'], cwd)
 h.domain = kitty.domain
 h.fork()
-new_window.counter += 1
-hw = SimpleNamespace(id=new_window.counter, child=h, screen=Screen(None, 10, 80), refresh=lambda: None)
+hw = Window(h)
 boss.window_id_map[hw.id] = hw
 h.add_to_monitor(boss.child_monitor, hw.id, hw.screen)
 h.resize(boss.child_monitor, hw.id, (10, 80, 800, 200))
@@ -733,7 +772,8 @@ os._exit(0)
 
 class TestDomains(BaseTest):
     def run_script(self, script):
-        with tempfile.TemporaryDirectory(prefix='kd') as tdir:
+        # The daemon can still be removing its files when the script ends
+        with tempfile.TemporaryDirectory(prefix='kd', ignore_cleanup_errors=True) as tdir:
             # see TestTalkThread.run_script()
             code = f'exec(compile({PRELUDE + script!r}, "domains-test", "exec", optimize=0), {{}})'
             env = dict(os.environ, KITTY_CACHE_DIRECTORY=os.path.join(tdir, 'cache'))

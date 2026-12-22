@@ -462,6 +462,18 @@ this option. No programs are started in the domain. Cannot be used with :option:
 :option:`{appname} --hold` or :option:`{appname} --exit-code-from-first-window`.
 
 
+--take-control
+type=bool-set
+Used with :option:`{appname} --resume` to not be asked before taking control of a session that is being used by another
+{appname}. Also makes it consider such sessions when no domain is specified.
+
+
+--read-only
+type=bool-set
+Used with :option:`{appname} --resume` to only look at the windows, without being able to use them. They can be in use by another
+{appname}, which is not affected in any way. See :ref:`domain_read_only`.
+
+
 --hold
 type=bool-set
 Remain open, at a shell prompt, after child process exits. Note that this only

@@ -98,6 +98,7 @@ class TestOpenUrlRequest(BaseTest):
         opened = []
         win = SimpleNamespace(
             screen=s,
+            child=SimpleNamespace(is_read_only=False),
             # so that invalid requests are not logged during the test
             open_url_invalid_request_logged=True,
             focused=True,
@@ -122,6 +123,10 @@ class TestOpenUrlRequest(BaseTest):
         def reply(x):
             return f'\x1b]5525;{x}\x1b\\'
 
+        # Requests are left to the kitty that controls the window
+        win.child.is_read_only = True
+        self.ae(request('i=q:p=?'), '')
+        win.child.is_read_only = False
         self.ae(request('i=q:p=?'), reply('i=q:p=?;k=m,s,t'))
         # Opened as if the user clicked on a hyperlink, unsupported operations
         # do not use up the serial

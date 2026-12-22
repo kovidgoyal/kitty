@@ -13,6 +13,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext, suppress
 from enum import Enum, auto
 from functools import partial
+from gettext import gettext as _
 from hashlib import sha256
 from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
 from uuid import uuid4
@@ -35,6 +36,7 @@ from .fast_data_types import (
     close_connection_to_domain,
     get_boss,
     get_options,
+    is_modifier_key,
     monotonic,
     peer_uid,
     remove_timer,
@@ -59,6 +61,7 @@ LAYOUT_SAVE_DELAY = 0.25  # seconds
 STATE_PARSE_TIME = 1.0  # seconds, an upper bound on how long parsing the state of the screen takes after attaching
 MAX_STATE_TRANSFER_TIME = 30.0  # seconds, how much longer it is assumed to take at most from another computer
 FEATURE_LAYOUTS = 'layouts'
+FEATURE_READ_ONLY = 'read-only'
 # The code of errors because another kitty took control, which is also told to us with an event
 CONTROLLED_ELSEWHERE = 'controlled-elsewhere'
 NO_SUCH_WINDOW = 'no-such-window'
@@ -461,10 +464,13 @@ class Domain:
             callback({}, DomainError(code, reason))
 
     def take_control(self, session: str) -> None:
-        """Use the windows here again after another kitty took control of the session"""
+        """Use the windows here that are used by another kitty"""
         for c in tuple(self.children):
-            if c.domain_session == session and c.state is State.controlled_elsewhere:
-                c.connect(take_control=True)
+            if c.domain_session == session:
+                if c.state is State.controlled_elsewhere:
+                    c.connect(take_control=True)
+                elif c.is_viewer:
+                    c.stop_viewing()
 
     def retry_when_asked(self, callback: Callable[[], None]) -> None:
         self.retry_callbacks.append(callback)
@@ -651,6 +657,8 @@ class State(Enum):
     not_started = auto()
     starting = auto()
     attached = auto()
+    # As above, but another kitty controls the window
+    viewing = auto()
     # Trying to attach to the window again
     attaching = auto()
     # The states below are explained to the user in the window, which has no
@@ -694,6 +702,10 @@ class DomainChild(BaseChild):
     # The window is being closed, but its program is to be left running
     is_detaching: bool = False
     take_control_on_attach: bool = False
+    # Only show what the program does, without being able to use it
+    is_viewer: bool = False
+    # Whether the user is being asked about taking control
+    is_asking: bool = False
     # Run the program if the daemon does not have the window with our uid
     run_if_gone: bool = False
     # Whether the daemon can run the program again after it ended while disconnected
@@ -705,7 +717,16 @@ class DomainChild(BaseChild):
 
     @classmethod
     def for_running_program(
-        cls, domain: Domain, session: str, uid: str, argv: list[str], cwd: str, pid: int, take_control: bool, unmodified_argv: Sequence[str] = ()
+        cls,
+        domain: Domain,
+        session: str,
+        uid: str,
+        argv: list[str],
+        cwd: str,
+        pid: int,
+        take_control: bool,
+        unmodified_argv: Sequence[str] = (),
+        read_only: bool = False,
     ) -> 'DomainChild':
         """The daemon already runs the program, it is attached to once the size of the window is known"""
         ans = cls(argv, cwd or '/', expand_cwd=False)
@@ -713,7 +734,7 @@ class DomainChild(BaseChild):
         ans.command = PreparedCommand(exe='', argv=tuple(argv), env=(), cwd=ans.cwd, pass_fds=(), env_with_pid=None)
         ans.unmodified_argv = list(unmodified_argv or argv)
         ans.exit_callbacks = []
-        ans.is_in_daemon, ans.take_control_on_attach = True, take_control
+        ans.is_in_daemon, ans.take_control_on_attach, ans.is_viewer = True, take_control, read_only
         domain.children.append(ans)
         return ans
 
@@ -815,7 +836,7 @@ class DomainChild(BaseChild):
             return
         if self.domain.is_remote and (self.domain.connecting or not self.domain.peer_id):
             self.show_message(f'Connecting to {display_name_of_domain(self.domain.address)}…')
-        self.connect(self.take_control_on_attach or not self.uid)
+        self.connect(not self.uid)
 
     def on_connected(self) -> None:
         # The program uses the screen from here on. On attaching the daemon resets the screen.
@@ -925,25 +946,62 @@ class DomainChild(BaseChild):
             return True
         if self.wait_status is not None:
             return False
-        if self.state is State.attached:
+        if self.state in (State.attached, State.viewing):
             with self.domain.without_user():
                 self.attach()
         return True
 
     def on_control_lost(self) -> None:
-        if self.state in (State.attached, State.attaching):
-            self.set_controlled_elsewhere()
+        if FEATURE_READ_ONLY not in self.domain.features:
+            if self.state in (State.attached, State.attaching):
+                self.set_controlled_elsewhere()
+        elif self.state is State.attached:
+            self.set_is_viewer(True)
+            self.state = State.viewing  # attaches again in on_io_ended()
+            if not self.is_monitored:
+                self.on_io_ended()
+        # When attaching, the daemon has yet to answer, refusing it if it is not to take control
+
+    def set_is_viewer(self, val: bool) -> None:
+        if self.is_viewer is not val:
+            self.is_viewer = val
+            if (window := get_boss().window_id_map.get(self.window_id)) is not None:
+                window.title_updated()
+
+    def stop_viewing(self) -> None:
+        """Attach again, taking control"""
+        self.set_is_viewer(False)
+        self.take_control_on_attach = True
+        if self.state is State.viewing and self.is_monitored:
+            # the socket has to be closed first, after which on_io_ended() attaches
+            self.domain.request('detach', {'uid': self.uid})
+        elif self.state is State.reconnecting:
+            self.domain.retry_now()
 
     def attach(self, take_control: bool = False) -> None:
         if self.window_closed:
             return
         self.state = State.attaching
+        take_control, self.take_control_on_attach = take_control or self.take_control_on_attach, False
+        read_only = self.is_viewer
         ours = self.create_socket()
-        args = {'uid': self.uid, 'size': self.window_size, 'terminal': terminal_info(), 'reset': True, 'take_control': take_control}
+        args = {
+            'uid': self.uid,
+            'size': self.window_size,
+            'terminal': terminal_info(),
+            'reset': True,
+            'take_control': take_control and not read_only,
+            'read_only': read_only,
+        }
         self.attach_requested_at = monotonic()
-        self.domain.request('attach', args, partial(self.on_attach_result, ours, self.size), self.take_socket_fd())
+        self.domain.request('attach', args, partial(self.on_attach_result, ours, self.size, read_only=read_only), self.take_socket_fd())
 
-    def on_attach_result(self, ours: socket.socket, size: tuple[int, int, int, int], result: Result, err: DomainError | None) -> None:
+    def on_attach_result(self, ours: socket.socket, size: tuple[int, int, int, int], result: Result, err: DomainError | None, read_only: bool = False) -> None:
+        if err is None and read_only and not self.is_viewer:
+            # the user wants to take control since this was requested
+            ours.close()
+            self.attach()
+            return
         window = get_boss().window_id_map.get(self.window_id)
         if err is not None or window is None:
             ours.close()
@@ -957,7 +1015,11 @@ class DomainChild(BaseChild):
                 self.is_in_daemon = False
                 self.finish('The program that was running in this window is gone.')
             elif err.code == CONTROLLED_ELSEWHERE:
-                self.set_controlled_elsewhere()
+                if FEATURE_READ_ONLY in self.domain.features:
+                    self.set_is_viewer(True)
+                    self.attach()
+                else:
+                    self.set_controlled_elsewhere()
             elif err.code == NEEDS_USER:
                 self.state = State.reconnecting
                 self.show_message(f'Not connected to the domain {self.domain.address}: {err}\nPress Enter to connect.')
@@ -978,20 +1040,32 @@ class DomainChild(BaseChild):
             self.state_parse_time += min(transfer_time, MAX_STATE_TRANSFER_TIME)
         if env := cast(list[str], result.get('env') or ()):
             self.final_env = dict(x.partition('=')[::2] for x in env)
+        # before the state of the screen, which is for this size, is parsed
+        window.set_fixed_screen_size(self.fixed_screen_size(result) if read_only else None)
         get_boss().child_monitor.add_child(self.window_id, 0, ours.detach(), window.screen)
         self.is_monitored = True
         if (exit_code := result.get('exit_status')) is None:
-            self.on_attached(size)
+            if read_only:
+                self.state = State.viewing
+                if not self.is_monitored:
+                    self.on_io_ended()
+            else:
+                self.on_attached(size)
         else:
             self.ended_while_disconnected = True
             self.can_run_again = bool(result.get('can_run_again'))
             self.wait_status = max(0, cast(int, exit_code)) << 8
             self.call_exit_callbacks(self.wait_status)
 
+    def fixed_screen_size(self, result: Result) -> tuple[int, int] | None:
+        size = cast(WindowSize | None, result.get('size'))
+        return None if size is None else (size['lines'], size['columns'])
+
     def run_again(self) -> None:
         if self.window_closed or not self.can_run_again:
             return
         self.can_run_again = self.ended_while_disconnected = False
+        self.set_is_viewer(False)
         self.wait_status = self.process_info = None
         self.state = State.attaching
         ours = self.create_socket()
@@ -1020,6 +1094,8 @@ class DomainChild(BaseChild):
         self.call_exit_callbacks(1 << 8, DomainError('failed', reason))
         what = 'Press R to run it again or Enter to close this window.' if self.can_run_again else 'Press Enter to close this window.'
         self.show_message(f'{reason}\n{what}')
+        if self.is_viewer and (window := get_boss().window_id_map.get(self.window_id)) is not None:
+            window.title_updated()  # it is no longer read-only
         if self.window_closed:
             self.domain.remove_child(self)
 
@@ -1060,6 +1136,29 @@ class DomainChild(BaseChild):
         return self.state is State.finished
 
     @property
+    def is_read_only(self) -> bool:
+        return self.is_viewer and self.state is not State.finished
+
+    def on_key_while_read_only(self, ev: KeyEvent) -> None:
+        # Not taking control immediately, as someone could be typing without
+        # having noticed that the window is read-only
+        if ev.action != GLFW_PRESS or is_modifier_key(ev.key) or self.is_asking:
+            return
+        boss = get_boss()
+        if (window := boss.window_id_map.get(self.window_id)) is None:
+            return
+        self.is_asking = True
+
+        def on_choice(choice: str) -> None:
+            self.is_asking = False
+            if choice == 't':
+                self.domain.take_control(self.domain_session)
+
+        msg = _('This window is read-only, as it is being used by another kitty.')
+        msg += '\n' + _('If you take control, the windows there become read-only instead.')
+        boss.choose(msg, on_choice, 't:Take control', 'k;green:Keep viewing', default='k', window=window, title=_('Take control?'))
+
+    @property
     def is_disconnected(self) -> bool:
         return not self.is_monitored
 
@@ -1079,8 +1178,8 @@ class DomainChild(BaseChild):
             self.domain.retry_now()
 
     def on_close_requested(self) -> None:
-        if self.is_detaching:
-            return
+        if self.is_detaching or self.is_read_only or self.state is State.controlled_elsewhere:
+            return  # the program continues to be used by another kitty
         self.close_requested = True
         self.close_program()
 

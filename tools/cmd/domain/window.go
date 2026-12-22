@@ -44,6 +44,15 @@ type attachment struct {
 	out    *output
 	// nil if the client can read the files of programs
 	inliner *image_inliner
+	// Set for clients that attached with AttachArgs.ReadOnly
+	is_viewer bool
+	// The size of the last state sent to a viewer
+	state_size int
+	// Set when a viewer does not read the output fast enough. It is sent nothing
+	// until it has read everything, and then the current state.
+	is_behind bool
+	// Whether the last thing sent before that was the start of an escape code
+	in_escape_code bool
 }
 
 // A program running in a pty with a Screen that parses all its output, so that
@@ -89,6 +98,8 @@ type window struct {
 	broken bool
 	// nil when no client is attached
 	attached *attachment
+	// The clients that only see the output. The program never waits for them.
+	viewers []*attachment
 	// Set when a client asked for the window to be closed
 	killed bool
 	// The last information about processes that was sent to the attached client
@@ -185,6 +196,12 @@ func (w *window) new_attachment(c *client, conn *net.UnixConn) *attachment {
 		ans.inliner = w.new_inliner()
 	}
 	return ans
+}
+
+// Viewers always get the data of images, as the files are removed by the
+// client that controls the window, or when there is none, by the daemon.
+func (w *window) new_viewer(c *client, conn *net.UnixConn) *attachment {
+	return &attachment{client: c, out: new_output(conn), inliner: w.new_inliner(), is_viewer: true}
 }
 
 func (w *window) new_inliner() *image_inliner {
@@ -489,6 +506,14 @@ func (w *window) parse_first(data []byte) bool {
 func (w *window) handle_output(data []byte) (a *attachment) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	for _, v := range w.viewers {
+		// first, as whatever comes next can remove the files of images
+		v.send_to_viewer(data)
+	}
+	if len(w.viewers) > 0 {
+		w.processes_changed()
+		defer w.check_if_viewers_are_behind()
+	}
 	a = w.attached
 	if a != nil && a.inliner != nil {
 		// before parsing, which removes the files
@@ -509,6 +534,46 @@ func (w *window) handle_output(data []byte) (a *attachment) {
 		w.parse(data)
 	}
 	return
+}
+
+// Must be called with the mutex held
+func (v *attachment) send_to_viewer(data []byte) {
+	if !v.is_behind {
+		v.out.write(v.inliner.process(data))
+	}
+}
+
+// Must be called with the mutex held, after parsing what was sent to the viewers
+func (w *window) check_if_viewers_are_behind() {
+	for _, v := range w.viewers {
+		if !v.is_behind && v.out.num_pending() > v.state_size+max_pending_output {
+			v.is_behind = true
+			v.in_escape_code = !w.broken && !w.parser.InGroundState() && len(v.inliner.pending) == 0
+			go w.catch_up(v)
+		}
+	}
+}
+
+// Skip the output a viewer did not get by sending it the current state
+func (w *window) catch_up(v *attachment) {
+	v.out.wait_until_written()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if slices.Contains(w.viewers, v) {
+		v.is_behind = false
+		if v.in_escape_code {
+			v.out.write([]byte(string_terminator)) // the state has all of it
+		}
+		w.send_state_to_viewer(v)
+	}
+}
+
+// Must be called with the mutex held
+func (w *window) send_state_to_viewer(v *attachment) {
+	v.inliner = w.new_inliner() // the state has what is pending in the old one
+	state := w.state(v, true)
+	v.state_size = len(state)
+	v.out.write(state)
 }
 
 func (w *window) parse(data []byte) {
@@ -567,7 +632,7 @@ func (w *window) read_input(a *attachment) {
 	buf := make([]byte, 64*1024)
 	for {
 		n, err := a.out.conn.Read(buf)
-		if n > 0 {
+		if n > 0 && !a.is_viewer {
 			w.write_input(buf[:n])
 		}
 		if err != nil || n == 0 {
@@ -597,6 +662,10 @@ func (w *window) resize(size WindowSize) {
 	}
 	grid_changed := size.Columns != w.size.Columns || size.Lines != w.size.Lines
 	w.size = size
+	if grid_changed {
+		// they attach again, which makes their screens have the new size before getting its state
+		w.detach_viewers()
+	}
 	if !w.broken {
 		w.use_screen(w.set_cell_size)
 		// As in kitty, where the screen is not resized when only the cell size
@@ -638,7 +707,7 @@ func (w *window) state(a *attachment, reset bool) []byte {
 func (w *window) send_state_again() {
 	if !w.broken && !w.parser.InGroundState() {
 		// end the escape code whose start was already sent, state() has all of it
-		w.attached.out.write([]byte("\x1b\\"))
+		w.attached.out.write([]byte(string_terminator))
 	}
 	if w.attached.inliner != nil {
 		w.attached.inliner = w.new_inliner() // state() has what is pending in the old one
@@ -661,6 +730,39 @@ func (w *window) attach(a *attachment, args *AttachArgs) int {
 	w.processes_changed()
 	go w.read_input(a)
 	return len(state)
+}
+
+// Must be called with the mutex held. Returns the size of the state that was sent.
+func (w *window) attach_viewer(v *attachment) int {
+	w.send_state_to_viewer(v)
+	if w.ended {
+		v.out.finish()
+		return v.state_size
+	}
+	w.viewers = append(w.viewers, v)
+	w.sent_process_info = nil
+	w.processes_changed()
+	go w.read_input(v)
+	return v.state_size
+}
+
+// Must be called with the mutex held
+func (w *window) detach_viewers() {
+	for _, v := range w.viewers {
+		v.out.close()
+	}
+	w.viewers = nil
+}
+
+// Must be called with the mutex held. Returns false if the client was not viewing the window.
+func (w *window) detach_viewer(is_match func(*attachment) bool) bool {
+	i := slices.IndexFunc(w.viewers, is_match)
+	if i < 0 {
+		return false
+	}
+	w.viewers[i].out.close()
+	w.viewers = slices.Delete(w.viewers, i, i+1)
+	return true
 }
 
 // Must be called with the mutex held
@@ -688,7 +790,7 @@ func (w *window) info() (ans WindowInfo) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ans = WindowInfo{
-		Uid: w.uid, Argv: w.args.Argv, UnmodifiedArgv: w.args.UnmodifiedArgv, Cwd: w.args.Cwd, Pid: w.pid, Title: w.host.title, Attached: w.attached != nil, Size: w.size,
+		Uid: w.uid, Argv: w.args.Argv, UnmodifiedArgv: w.args.UnmodifiedArgv, Cwd: w.args.Cwd, Pid: w.pid, Title: w.host.title, Attached: w.attached != nil, Viewers: len(w.viewers), Size: w.size,
 	}
 	if w.ended {
 		s := w.current_exit_status()

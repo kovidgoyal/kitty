@@ -791,6 +791,14 @@ class BaseChild:
         raise NotImplementedError('Sub-classes must implement this')
 
     @property
+    def is_read_only(self) -> bool:
+        """Whether the window only shows what a program does in another kitty"""
+        return False
+
+    def on_key_while_read_only(self, ev: fast_data_types.KeyEvent) -> None:
+        """Keys are not sent to the program when is_read_only is set"""
+
+    @property
     def is_disconnected(self) -> bool:
         """Whether the window currently has no connection to a program that is not run by this process"""
         return False

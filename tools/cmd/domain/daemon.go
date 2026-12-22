@@ -144,6 +144,7 @@ func (d *daemon) remove_window(w *window) {
 	d.release_control(s)
 	w.mu.Lock()
 	w.detach()
+	w.detach_viewers()
 	w.screen.Close()
 	w.mu.Unlock()
 	d.check_idle()
@@ -232,6 +233,11 @@ func (d *daemon) client_gone(c *client) {
 
 // Must be called with the mutex held
 func (d *daemon) release_control_of_client(c *client) {
+	for w := range d.all_windows {
+		w.mu.Lock()
+		w.detach_viewer(func(v *attachment) bool { return v.client == c })
+		w.mu.Unlock()
+	}
 	for _, s := range d.sessions {
 		if s.controller == c {
 			for _, w := range s.windows {
@@ -277,6 +283,7 @@ func (d *daemon) input_ended(w *window, a *attachment) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	w.mu.Lock()
+	w.detach_viewer(func(v *attachment) bool { return v == a })
 	is_current := w.attached == a
 	if is_current {
 		w.detach()
@@ -301,6 +308,14 @@ func (d *daemon) window_ended(w *window) {
 		}
 		a.out.finish()
 	}
+	for _, v := range w.viewers {
+		// Otherwise the window is kept and they can attach to it again
+		if a != nil || killed {
+			v.client.send_event(event_exited, exited_event{w.uid, w.current_exit_status()})
+		}
+		v.out.finish()
+	}
+	w.viewers = nil
 	w.mu.Unlock()
 	if a != nil || killed {
 		d.remove_window(w)
@@ -598,15 +613,26 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = c.d.take_control(w.session, c, args.TakeControl); err != nil {
-		return nil, err
+	if !args.ReadOnly {
+		if err = c.d.take_control(w.session, c, args.TakeControl); err != nil {
+			return nil, err
+		}
 	}
 	defer c.d.release_control(w.session)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.detach()
-	state_size := w.attach(w.new_attachment(c, conn), args)
-	r := AttachResult{Pid: w.pid, Env: w.args.Env, StateSize: state_size}
+	w.detach_viewer(func(v *attachment) bool { return v.client == c })
+	r := AttachResult{Pid: w.pid, Env: w.args.Env}
+	if args.ReadOnly {
+		if w.attached != nil && w.attached.client == c {
+			w.detach()
+		}
+		size := w.size
+		r.Size, r.StateSize = &size, w.attach_viewer(w.new_viewer(c, conn))
+	} else {
+		w.detach()
+		r.StateSize = w.attach(w.new_attachment(c, conn), args)
+	}
 	if w.ended {
 		s := w.current_exit_status()
 		r.ExitStatus, r.CanRunAgain = &s, !w.had_stdin
@@ -697,6 +723,9 @@ func (c *client) set_terminal(args *SetTerminalArgs) (any, error) {
 }
 
 func (c *client) detach(args *WindowArgs) (any, error) {
+	if c.stop_viewing(args.Uid) {
+		return nil, nil
+	}
 	var s *session
 	ans, err := c.with_attached_window(args.Uid, func(w *window) error {
 		w.detach()
@@ -709,6 +738,18 @@ func (c *client) detach(args *WindowArgs) (any, error) {
 		c.d.release_control(s)
 	}
 	return ans, err
+}
+
+func (c *client) stop_viewing(uid string) bool {
+	c.d.mu.Lock()
+	defer c.d.mu.Unlock()
+	w, err := c.d.find_window(uid)
+	if err != nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.detach_viewer(func(v *attachment) bool { return v.client == c })
 }
 
 func (c *client) set_layout(args *SetLayoutArgs) (any, error) {

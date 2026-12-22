@@ -1563,7 +1563,11 @@ def set_window_render_data(
     cp_top: int,
     cp_right: int,
     cp_bottom: int,
+    allow_crop: bool = False,
 ) -> None:
+    pass
+
+def test_update_crop(screen: Screen, columns: int, lines: int, steps: tuple[tuple[int, int, bool, int], ...]) -> tuple[tuple[int, int], ...]:
     pass
 
 def truncate_point_for_length(text: str, num_cells: int, start_pos: int = 0) -> int:

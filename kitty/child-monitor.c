@@ -551,8 +551,10 @@ add_child(ChildMonitor *self, PyObject *args) {
 #undef A
     INCREF_CHILD(add_queue[add_queue_count]);
     if (add_queue[add_queue_count].pid <= 0) {
-        // When connecting to a program again, do not send it what was typed before
+        // When connecting to a program again, do not send it what was typed before. Also, the
+        // previous connection can have ended in the middle of an escape code.
         Screen *screen = add_queue[add_queue_count].screen;
+        reset_vt_parser(screen->vt_parser);
         screen_mutex(lock, write);
         screen->write_buf_start = screen->write_buf_used = 0;
         screen_mutex(unlock, write);
@@ -1230,6 +1232,7 @@ prepare_to_render_os_window(
                 }
             }
             if (send_cell_data_to_gpu(WD.vao_idx, WD.screen, os_window)) needs_render = true;
+            if (update_crop(&WD, os_window->fonts_data->fcm.cell_width, os_window->fonts_data->fcm.cell_height)) needs_render = true;
             if (is_active_window) {
                 // After the upload: the drawn cursor column depends on its bidi maps
                 if (global_state.ime_used && os_window->is_focused) sync_ime_position_with_cursor(os_window, w);

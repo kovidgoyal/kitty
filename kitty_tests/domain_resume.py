@@ -32,7 +32,9 @@ class TestDomainResume(BaseTest):
     def test_domain_resume_args(self):
         def args(*names, **kw):
             ans = CLIOptions()
-            ans.__dict__.update({'resume': True, 'session': '', 'hold': False, 'exit_code_from_first_window': False, 'args': list(names)} | kw)
+            ans.__dict__.update({'resume': True, 'session': '', 'args': list(names)} | kw)
+            for name in ('hold', 'exit_code_from_first_window', 'take_control', 'read_only'):
+                ans.__dict__.setdefault(name, False)
             return ans
 
         for good in (args(), args('a'), args('a', 'b'), args(session='none')):
@@ -42,6 +44,7 @@ class TestDomainResume(BaseTest):
             (args(hold=True), '--hold'),
             (args(exit_code_from_first_window=True), '--exit-code-from-first-window'),
             (args('a', 'b', 'c'), 'a b c'),
+            (args(take_control=True, read_only=True), '--read-only'),
         ):
             self.assertIn(q, invalid_resume_args(bad))
         self.assertIsNone(take_request(args('prog', resume=False)))
@@ -50,6 +53,7 @@ class TestDomainResume(BaseTest):
         self.ae(a.args, [])
         self.ae(take_request(args('a')), Request('a', None))
         self.ae(take_request(args()), Request(None, None))
+        self.ae(take_request(args(read_only=True)), Request(None, None, False, True))
 
     @patch('kitty.domain_resume.os.getpid', lambda: OURS)
     def test_domain_resume_decision(self):
@@ -91,6 +95,10 @@ class TestDomainResume(BaseTest):
         self.ae(d(domain('w', a, b), name='work', session='b'), ('open', 'w', 'b'))
         self.ae(d(domain('w', a, used), name='work', session='used'), ('confirm', 'w', 'used'))
         self.ae(d(domain('w', a), name='work', session='b'), 'nothing')
+        # when the user does not have to be asked
+        for r in (Request(None, None, take_control=True), Request('work', None, read_only=True)):
+            self.ae(decide(r, (domain('w', used),)).what, What.open)
+            self.ae(decide(r, (domain('w', a, used),)).what, What.choose)
         # on other computers
         remembered: DomainInfo = {'address': 'ssh://h', 'sessions': [], 'is_remembered': True}
         for others in ((), (domain('w', a),), (domain('w', used),)):

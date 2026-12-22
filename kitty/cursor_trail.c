@@ -204,8 +204,8 @@ update_cursor_trail(CursorTrail *ct, Window *w, monotonic_t now, OSWindow *os_wi
     memcpy(ct->previous_corner_y, ct->corner_y, sizeof(ct->previous_corner_y));
     ct->target_updated = false;
     ndc_coords g = {
-        .xstart = gl_pos_x(w->render_data.geometry.left, os_window->viewport_width),
-        .ystart = gl_pos_y(w->render_data.geometry.top, os_window->viewport_height),
+        .xstart = gl_pos_x((int)w->render_data.geometry.left - (int)w->render_data.crop.x, os_window->viewport_width),
+        .ystart = gl_pos_y((int)w->render_data.geometry.top - (int)w->render_data.crop.y, os_window->viewport_height),
         .dx = gl_size(w->render_data.screen->cell_size.width, os_window->viewport_width),
         .dy = gl_size(w->render_data.screen->cell_size.height, os_window->viewport_height),
     };

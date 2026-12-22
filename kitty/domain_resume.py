@@ -46,16 +46,24 @@ def invalid_resume_args(args: CLIOptions) -> str:
     ):
         if used:
             return _('--resume cannot be used with {}').format(name)
+    if args.take_control and args.read_only:
+        return _('--take-control and --read-only cannot be used together')
     if len(args.args) > 2:
         return _('--resume can be followed by at most the name of a domain and of a session in it, not: {}').format(' '.join(args.args))
     return ''
 
 
 class Request(NamedTuple):
-    """What the user asked for, both are None if not specified"""
+    """What the user asked for, the domain and session are None if not specified"""
 
     domain: str | None
     session: str | None
+    take_control: bool = False
+    read_only: bool = False
+
+    @property
+    def needs_no_confirmation(self) -> bool:
+        return self.take_control or self.read_only
 
 
 def take_request(args: CLIOptions) -> Request | None:
@@ -64,7 +72,7 @@ def take_request(args: CLIOptions) -> Request | None:
     names = list(args.args)
     # so that they are not used as a program to run
     args.args = []
-    return Request(names[0] if names else None, names[1] if len(names) > 1 else None)
+    return Request(names[0] if names else None, names[1] if len(names) > 1 else None, args.take_control, args.read_only)
 
 
 class What(Enum):
@@ -98,15 +106,18 @@ def decide(request: Request, domains: Sequence[DomainInfo], uids_open_here: Uids
         uids = uids_open_here(address)
         return all(w['uid'] in uids for w in s['windows'])
 
+    def can_open(address: str, s: SessionInfo) -> bool:
+        return request.needs_no_confirmation or is_available(address, s)
+
     found = [(d, s) for d in domains if address in (None, d['address']) for s in d['sessions'] if s['windows'] and request.session in (None, s['name'])]
     if address is not None and len(found) == 1:
         d, s = found[0]
-        return Decision(What.open if is_available(address, s) or is_open_here(d['address'], s) else What.confirm, d['address'], s)
+        return Decision(What.open if can_open(address, s) or is_open_here(d['address'], s) else What.confirm, d['address'], s)
     if address is not None and found and all(is_open_here(d['address'], s) for d, s in found):
         d, s = found[0]
         return Decision(What.open, d['address'], s)
     found = [(d, s) for d, s in found if not is_open_here(d['address'], s)]
-    detached = [(d, s) for d, s in found if is_available(d['address'], s)]
+    detached = [(d, s) for d, s in found if can_open(d['address'], s)]
     remembered = [d for d in domains if address is None and d.get('is_remembered') and not uids_open_here(d['address'])]
     if len(detached) == 1 and not remembered:
         d, s = detached[0]
@@ -126,7 +137,7 @@ def documents_of(s: SessionInfo) -> list[str]:
 
 class ResumeConnector(Connector):
     def __init__(self, resume: 'Resume', target: Target) -> None:
-        super().__init__(resume.boss, target)
+        super().__init__(resume.boss, target, resume.request.take_control, resume.request.read_only)
         self.resume = resume
         self.add_os_window = resume.add_os_window
         self.activation_token = resume.activation_token
@@ -195,7 +206,7 @@ class Resume:
                 if self.request.domain is None:
                     self.start_normally_instead()
                 else:
-                    name = ' '.join(filter(None, self.request))
+                    name = ' '.join(filter(None, (self.request.domain, self.request.session)))
                     self.ask_what_to_do(nothing_running(name))
             case What.open if d.session is not None:
                 self.open(d.address, d.session)
@@ -217,7 +228,7 @@ class Resume:
     def open(self, address: str, session: SessionInfo) -> None:
         c = ResumeConnector(self, Target(address, session['name']))
         # when it is our pid, the windows were detached very recently
-        c.take_control = is_controlled_here(address, session)
+        c.take_control = c.take_control or is_controlled_here(address, session)
         c.open(session, documents_of(session))
 
     def connect(self, target: Target) -> None:

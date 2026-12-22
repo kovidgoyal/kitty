@@ -363,6 +363,8 @@ typedef struct Viewport {
     unsigned left, top, width, height;
 } Viewport;
 
+// Clip everything that is drawn to the rectangle, until it is set to NULL. enable_scissor() clips further.
+void set_clip_rect(const Viewport *vp);
 void set_gpu_viewport(unsigned w, unsigned h);
 // Co-ordinates are relative to the top left corner of the render target, see gpu/api.h
 // Set the viewport, saving the current one, which is restored by restore_viewport()

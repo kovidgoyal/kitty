@@ -150,6 +150,15 @@ func (o *output) wait(limit int) {
 	}
 }
 
+// Wait until the socket accepted everything or is closed
+func (o *output) wait_until_written() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for (o.writing || len(o.pending) > 0) && !o.closed {
+		o.changed.Wait()
+	}
+}
+
 func (o *output) wait_for_close() {
 	o.mu.Lock()
 	defer o.mu.Unlock()

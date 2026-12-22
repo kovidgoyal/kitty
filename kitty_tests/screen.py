@@ -2525,3 +2525,27 @@ def detect_url(self, scale=1):
     t('http://[::1]:8080/x]y34', expected='http://[::1]:8080/x')
     t('https://wraps-by-one-char.com[]/x', after='[')  # ]
     t('https://t.me/#1_*_*_*_*')
+
+    def test_crop_of_larger_screen(self):
+        from kitty.fast_data_types import test_update_crop
+
+        s = self.create_screen(cols=20, lines=10, scrollback=20)
+
+        def t(*steps, columns=8, lines=4):
+            return test_update_crop(s, columns, lines, steps)
+
+        # follows the cursor, moving as little as possible
+        self.ae(
+            t((0, 0, True, 0), (7, 3, True, 0), (8, 4, True, 0), (19, 9, True, 0), (13, 7, True, 0), (11, 5, True, 0)),
+            ((0, 0), (0, 0), (1, 1), (12, 6), (12, 6), (11, 5)),
+        )
+        # the cursor can be just after the last column
+        self.ae(t((20, 0, True, 0)), ((12, 0),))
+        # not when it is hidden
+        self.ae(t((10, 9, True, 0), (0, 0, False, 0), (0, 0, True, 0)), ((3, 6), (3, 6), (0, 0)))
+        # scrolling back shows the lines above
+        self.ae(t((0, 9, True, 0), (0, 9, True, 2), (0, 9, True, 7), (0, 9, True, 0)), ((0, 6), (0, 4), (0, 0), (0, 6)))
+        # when it fits in one or both directions
+        self.ae(t((19, 9, True, 0), columns=20), ((0, 6),))
+        self.ae(t((19, 9, True, 0), columns=30, lines=10), ((0, 0),))
+        self.ae(t((19, 9, True, 0), columns=0, lines=0), ((19, 9),))

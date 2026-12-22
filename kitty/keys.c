@@ -157,7 +157,7 @@ update_ime_input(OSWindow *osw, bool enabled) {
 void
 prepare_ime_position_update_event(OSWindow *osw, Window *w, Screen *screen, GLFWIMEUpdateEvent *ev) {
     unsigned int cell_width = osw->fonts_data->fcm.cell_width, cell_height = osw->fonts_data->fcm.cell_height;
-    unsigned int left = w->render_data.geometry.left, top = w->render_data.geometry.top;
+    unsigned int left = w->render_data.geometry.left - w->render_data.crop.x, top = w->render_data.geometry.top - w->render_data.crop.y;
     if (screen_is_overlay_active(screen)) {
         // Anchor to the start of the pre-edit text rather than its end, so the
         // IME candidate window does not jump horizontally as the pre-edit grows.

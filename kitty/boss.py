@@ -2167,6 +2167,9 @@ class Boss:
         if (w := self.active_window) is not None and w.child.is_disconnected:
             w.child.on_key_while_disconnected(ev)
             return True
+        if w is not None and w.child.is_read_only:
+            w.child.on_key_while_read_only(ev)
+            return True
         return False
 
     def on_shortcut_key_release(self, ev: KeyEvent) -> bool:
@@ -4582,6 +4585,8 @@ class Boss:
             map f3 connect_domain work mail
             # Do not ask before taking control from another kitty
             map f4 connect_domain --take-control work
+            # Only look at what is happening in it, without disturbing another kitty using it
+            map f5 connect_domain --read-only work
 
         See :doc:`domains </domains>` for details.
         """,
@@ -4634,10 +4639,10 @@ class Boss:
     @ac(
         'domain',
         """
-        Take back the windows of the domain session of the active window from another kitty
+        Take control of the windows of the domain session of the active window
 
-        Only needed when another kitty took control of them. The same as pressing
-        :kbd:`Enter` in one of the windows.
+        Only needed when the windows are read-only, because another kitty is using them. The
+        windows in the other kitty then become read-only.
         """,
     )
     def take_control(self) -> None:

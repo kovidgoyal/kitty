@@ -150,8 +150,9 @@ Detailed list of changes
   starting kitty, and :code:`kitten domain` to list the domains and the programs
   in them. Domains can also be on :ref:`other computers <domain_ssh>`, using
   ssh. Session files can use domains as well, with the new ``domain`` keyword.
-  The programs in domains keep running when kitty is updated
-  (:iss:`11109`)
+  The programs in domains keep running when kitty is updated. Other kitty
+  instances can :ref:`view the windows <domain_read_only>` of a domain while
+  they are being used (:iss:`11109`)
 
 - The confirmations and questions kitty asks, such as when closing a tab or OS
   window or when a program wants to read the clipboard, are now shown in
