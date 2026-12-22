@@ -82,6 +82,8 @@ func TestTextCacheBoundEntries(t *testing.T) {
 	}
 	defer g.decref()
 	tc := NewTextCache()
+	// release the bound glyph now, not at garbage collection, as other tests check the global glyph memory
+	defer tc.ReleaseGlyphs()
 	text := []rune("\U00100000́")
 	bound := tc.GetOrInsertCharsWithGlyph(text, g)
 	if tc.GetOrInsertCharsWithGlyph(text, g) != bound || tc.GlyphAtIndex(bound) != g {
