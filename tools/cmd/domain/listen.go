@@ -67,6 +67,9 @@ func listen(address Address) (l *listener, err error) {
 		}
 	}
 	if err = l.listen(); err != nil {
+		if l.lock != nil {
+			remove_empty_log(address)
+		}
 		l.release_lock()
 		return nil, err
 	}
@@ -270,6 +273,10 @@ func (l *listener) close() {
 	}
 	l.closed = true
 	close(l.stop_checking)
+	// before another daemon can start, as the log is then in use by that
+	if l.address.is_abstract() || (l.lock != nil && same_file(l.lock_path(), l.lock_file_info)) {
+		remove_empty_log(l.address)
+	}
 	_ = l.socket.Close()
 	if l.registration_path != "" {
 		_ = os.Remove(l.registration_path)

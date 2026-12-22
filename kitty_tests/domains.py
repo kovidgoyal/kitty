@@ -903,6 +903,30 @@ class TestDomains(BaseTest):
         s = Window.serialized_child(window, save_options)
         self.ae(list(s.cmd_at_shell_startup), ['vim', 'x'])
 
+    def test_domain_log_file(self):
+        # the log is opened before the previous daemon exits, which removes it
+        from kitty.constants import kitten_exe
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tdir:
+            log = os.path.join(tdir, 'log')
+            r, w = os.pipe()
+            with open(r, 'rb') as ready, open(log, 'wb') as stderr:
+                os.unlink(log)
+                p = subprocess.Popen(
+                    # the shell makes the pipe have the file descriptor the daemon expects
+                    ['sh', '-c', f'exec "$0" "$@" 3>&{w}', kitten_exe(), 'domain', 'serve', '--background-child', '--', 'local:log'],
+                    env=dict(os.environ, KITTY_CACHE_DIRECTORY=tdir), stderr=stderr, pass_fds=(w,),
+                )  # fmt: skip
+                os.close(w)
+                try:
+                    self.ae(ready.read(5), b'ready')
+                    pattern = os.path.join(tdir, 'domains', '*.log')
+                    self.ae(len(glob(pattern)), 1)
+                finally:
+                    p.terminate()
+                    p.wait(10)
+            self.ae(glob(pattern), [])
+
     def test_domain_terminal_info(self):
         from kitty.domains import terminal_info
         from kitty.terminfo import get_capabilities, queryable_capability_values

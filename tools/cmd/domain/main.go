@@ -37,6 +37,10 @@ func serve(address Address, logger *log.Logger, started func(*daemon)) error {
 	if err != nil {
 		return err
 	}
+	return serve_on(l, address, logger, started)
+}
+
+func serve_on(l *listener, address Address, logger *log.Logger, started func(*daemon)) error {
 	d := new_daemon(address, logger)
 	d.listener = l
 	return d.run(started)
@@ -94,6 +98,25 @@ func open_log(address Address) (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|unix.O_NOFOLLOW, 0o600)
 }
 
+// The log was opened before this process became the daemon of the domain, so
+// the previous daemon can have removed it while exiting. From now on, nothing else does.
+func open_log_again_if_removed(address Address) error {
+	path, err := address.log_path()
+	if err != nil {
+		return err
+	}
+	if st, err := os.Stderr.Stat(); err == nil && same_file(path, st) {
+		return nil
+	}
+	f, err := open_log(address)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	// also for the trace of a crash
+	return os.NewSyscallError("dup2", unix.Dup2(int(f.Fd()), unix.Stderr))
+}
+
 // Shut down the connections the ssh kitten shared between windows, as kitty
 // does on exit, see cleanup_ssh_control_masters() in utils.py
 func close_shared_ssh_connections() {
@@ -117,23 +140,28 @@ func close_shared_ssh_connections() {
 func serve_as_background_child(address Address) error {
 	unix.CloseOnExec(ready_fd)
 	ready := os.NewFile(ready_fd, "ready")
-	err := serve(address, log.New(os.Stderr, "", log.LstdFlags), func(*daemon) {
-		_, _ = ready.WriteString(ready_message)
-		_ = ready.Close()
-		ready = nil
-	})
+	l, err := listen(address)
+	if err == nil {
+		logger := log.New(os.Stderr, "", log.LstdFlags)
+		if lerr := open_log_again_if_removed(address); lerr != nil {
+			logger.Printf("Failed to open the log again with error: %s", lerr)
+		}
+		err = serve_on(l, address, logger, func(*daemon) {
+			_, _ = ready.WriteString(ready_message)
+			_ = ready.Close()
+			ready = nil
+		})
+	}
 	if ready != nil {
 		if err != nil {
 			_, _ = ready.WriteString(err.Error())
 		}
 		_ = ready.Close()
 	}
-	if !errors.Is(err, err_already_running) { // otherwise it is the log of that daemon
-		remove_empty_log(address)
-	}
 	return err
 }
 
+// Must be called only while this process is the daemon of the domain
 func remove_empty_log(address Address) {
 	if path, err := address.log_path(); err == nil {
 		if st, err := os.Lstat(path); err == nil && st.Size() == 0 {

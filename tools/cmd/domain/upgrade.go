@@ -573,11 +573,9 @@ func run_restored(address Address, fd int, only_check bool) error {
 		return err
 	}
 	state = nil // free memory
-	err = d.run(func(*daemon) {
+	return d.run(func(*daemon) {
 		d.log("Replaced the previous daemon, the version of kitty is now: %s", kitty.VersionString)
 	})
-	remove_empty_log(address)
-	return err
 }
 
 // }}}
