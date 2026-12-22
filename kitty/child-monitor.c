@@ -2016,12 +2016,16 @@ process_pending_resizes(monotonic_t now) {
 static void
 close_os_window(ChildMonitor *self, OSWindow *os_window) {
     int w = os_window->window_width, h = os_window->window_height;
+    int x = 0, y = 0;
+    if (os_window->handle && !global_state.is_wayland) glfwGetWindowPos(os_window->handle, &x, &y);
     if (os_window->before_fullscreen.is_set && is_os_window_fullscreen(os_window)) {
         w = os_window->before_fullscreen.w;
         h = os_window->before_fullscreen.h;
+        if (!global_state.is_wayland) {
+            x = os_window->before_fullscreen.x;
+            y = os_window->before_fullscreen.y;
+        }
     }
-    int x = 0, y = 0;
-    if (os_window->handle && !global_state.is_wayland) glfwGetWindowPos(os_window->handle, &x, &y);
     bool is_layer_shell = os_window->is_layer_shell;
     bool was_maximized = false;
     if (os_window->handle && !is_layer_shell) {
