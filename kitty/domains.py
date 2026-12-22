@@ -9,7 +9,7 @@ import os
 import signal
 import socket
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from enum import Enum, auto
 from functools import partial
@@ -21,6 +21,7 @@ from .constants import clear_handled_signals, kitten_exe
 from .fast_data_types import (
     GLFW_FKEY_ENTER,
     GLFW_FKEY_KP_ENTER,
+    GLFW_MOD_SHIFT,
     GLFW_PRESS,
     ChildMonitor,
     Color,
@@ -57,6 +58,7 @@ STATE_PARSE_TIME = 1.0  # seconds, an upper bound on how long parsing the state 
 FEATURE_LAYOUTS = 'layouts'
 # The code of errors because another kitty took control, which is also told to us with an event
 CONTROLLED_ELSEWHERE = 'controlled-elsewhere'
+NO_SUCH_WINDOW = 'no-such-window'
 # The error code used for all requests that were not answered
 DISCONNECTED = 'disconnected'
 
@@ -126,9 +128,21 @@ class QueuedRequest(NamedTuple):
     fd: int
 
 
+class DomainWindow(NamedTuple):
+    """Which window of a domain to use, from a session file"""
+
+    session: str = ''
+    uid: str = ''
+
+
 def ignore_result(result: Result, err: DomainError | None) -> None:
     if err is not None and err.code not in (DISCONNECTED, CONTROLLED_ELSEWHERE):
         log_error(f'A request to the daemon of a domain failed with error: {err}')
+
+
+def ignore_result_of_kill(result: Result, err: DomainError | None) -> None:
+    if err is None or err.code != NO_SUCH_WINDOW:  # it can have ended just now
+        ignore_result(result, err)
 
 
 def terminal_info() -> TerminalInfo:
@@ -327,7 +341,7 @@ class Domain:
         """Use the windows here again after another kitty took control of the session"""
         for c in tuple(self.children):
             if c.domain_session == session and c.state is State.controlled_elsewhere:
-                c.attach(take_control=True)
+                c.connect(take_control=True)
 
     def retry_later(self, callback: Callable[[], None]) -> None:
         self.retry_callbacks.append(callback)
@@ -513,21 +527,34 @@ class DomainChild(BaseChild):
     # The window is being closed, but its program is to be left running
     is_detaching: bool = False
     take_control_on_attach: bool = False
+    # Run the program if the daemon does not have the window with our uid
+    run_if_gone: bool = False
+    # Whether the daemon can run the program again after it ended while disconnected
+    can_run_again: bool = False
     # Whether the window shows why it is disconnected
     has_message: bool = False
     # For the daemon, until it is sent
     socket_fd: int = -1
 
     @classmethod
-    def for_running_program(cls, domain: Domain, session: str, uid: str, argv: list[str], cwd: str, pid: int, take_control: bool) -> 'DomainChild':
+    def for_running_program(
+        cls, domain: Domain, session: str, uid: str, argv: list[str], cwd: str, pid: int, take_control: bool, unmodified_argv: Sequence[str] = ()
+    ) -> 'DomainChild':
         """The daemon already runs the program, it is attached to once the size of the window is known"""
         ans = cls(argv, cwd or '/', expand_cwd=False)
         ans.domain, ans.domain_session, ans.uid, ans.remote_pid = domain, session, uid, pid
         ans.command = PreparedCommand(exe='', argv=tuple(argv), env=(), cwd=ans.cwd, pass_fds=(), env_with_pid=None)
+        ans.unmodified_argv = list(unmodified_argv or argv)
         ans.exit_callbacks = []
         ans.is_in_daemon, ans.take_control_on_attach = True, take_control
         domain.children.append(ans)
         return ans
+
+    def attach_if_running(self, uid: str) -> None:
+        """Attach to the window with uid, running the program only if the daemon no longer has that window. Must be called before fork()."""
+        if not any(c.uid == uid and not c.is_detaching for c in self.domain.children):  # not used by another window here
+            self.uid = uid
+            self.is_in_daemon = self.run_if_gone = True
 
     def fork(self) -> int | None:
         if self.command is not None:
@@ -589,14 +616,29 @@ class DomainChild(BaseChild):
     def mark_terminal_ready(self) -> None:
         if self.command is None or self.state is not State.not_started:
             return
+        self.connect(self.take_control_on_attach or not self.uid)
+
+    def connect(self, take_control: bool) -> None:
         if self.uid:
-            self.attach(self.take_control_on_attach)
+            self.attach(take_control)
+        else:
+            self.run_program(take_control)
+
+    def run_program(self, take_control: bool) -> None:
+        if self.command is None or self.window_closed:
             return
+        if not self.is_monitored:
+            window = get_boss().window_id_map.get(self.window_id)
+            if window is None:
+                return
+            get_boss().child_monitor.add_child(self.window_id, 0, self.create_socket().detach(), window.screen)
+            self.is_monitored = True
         self.state = State.starting
         opts = get_options()
         args = {
             'session': self.domain_session,
             'argv': self.command.argv,
+            'unmodified_argv': self.unmodified_argv,
             'env': self.command.env,
             'cwd': self.command.cwd,
             'cwd_from': self.process_for_cwd(),
@@ -605,9 +647,8 @@ class DomainChild(BaseChild):
             'scrollback': opts.scrollback_lines,
             'close_on_child_death': opts.close_on_child_death,
             'terminal': terminal_info(),
-            'take_control': True,
+            'take_control': take_control,
         }
-        self.stdin = None  # free memory
         self.domain.request('new-window', args, partial(self.on_started, self.size), self.take_socket_fd())
 
     def process_for_cwd(self) -> ProcessForCwd | None:
@@ -621,6 +662,10 @@ class DomainChild(BaseChild):
         return {'uid': w.child.uid, 'process': self.cwd_from.request_type.name}
 
     def on_started(self, size: tuple[int, int, int, int], result: Result, err: DomainError | None) -> None:
+        if err is not None and err.code == CONTROLLED_ELSEWHERE:
+            self.set_controlled_elsewhere()
+            return
+        self.stdin = None  # free memory
         if err is not None:
             self.finish(f'Failed to run the program in the domain {self.domain.address}: {err}')
             return
@@ -693,7 +738,11 @@ class DomainChild(BaseChild):
             ours.close()
             if err is None or window is None:
                 return
-            if err.code == 'no-such-window':
+            if err.code == NO_SUCH_WINDOW and self.run_if_gone:
+                self.run_if_gone = self.is_in_daemon = self.has_message = False
+                self.uid = ''
+                self.run_program(take_control=False)
+            elif err.code == NO_SUCH_WINDOW:
                 self.is_in_daemon = False
                 self.finish('The program that was running in this window is gone.')
             elif err.code == CONTROLLED_ELSEWHERE:
@@ -704,7 +753,8 @@ class DomainChild(BaseChild):
                     self.show_message(f'Disconnected from the domain {self.domain.address}: {err}\nReconnecting, press Enter to try now.')
                 self.domain.retry_later(self.reconnect)
             return
-        self.has_message = False
+        self.has_message = self.run_if_gone = False
+        self.remote_pid = cast(int, result['pid'])
         self.state_sent_at = monotonic()
         if env := cast(list[str], result.get('env') or ()):
             self.final_env = dict(x.partition('=')[::2] for x in env)
@@ -714,8 +764,27 @@ class DomainChild(BaseChild):
             self.on_attached(size)
         else:
             self.ended_while_disconnected = True
+            self.can_run_again = bool(result.get('can_run_again'))
             self.wait_status = max(0, cast(int, exit_code)) << 8
             self.call_exit_callbacks(self.wait_status)
+
+    def run_again(self) -> None:
+        if self.window_closed or not self.can_run_again:
+            return
+        self.can_run_again = self.ended_while_disconnected = False
+        self.wait_status = self.process_info = None
+        self.state = State.attaching
+        ours = self.create_socket()
+        args = {'uid': self.uid, 'size': self.window_size, 'terminal': terminal_info(), 'reset': True, 'take_control': False}
+        self.domain.request('run-again', args, partial(self.on_run_again_result, ours, self.size), self.take_socket_fd())
+
+    def on_run_again_result(self, ours: socket.socket, size: tuple[int, int, int, int], result: Result, err: DomainError | None) -> None:
+        if err is None or err.code in (NO_SUCH_WINDOW, DISCONNECTED, CONTROLLED_ELSEWHERE):
+            self.on_attach_result(ours, size, result, err)
+        else:
+            ours.close()
+            self.can_run_again = True
+            self.finish(f'Failed to run the program again: {err}')
 
     def reconnect(self) -> None:
         if self.state is State.reconnecting:
@@ -729,7 +798,8 @@ class DomainChild(BaseChild):
     def finish(self, reason: str) -> None:
         self.state = State.finished
         self.call_exit_callbacks(1 << 8, DomainError('failed', reason))
-        self.show_message(f'{reason}\nPress Enter to close this window.')
+        what = 'Press R to run it again or Enter to close this window.' if self.can_run_again else 'Press Enter to close this window.'
+        self.show_message(f'{reason}\n{what}')
         if self.window_closed:
             self.domain.remove_child(self)
 
@@ -754,6 +824,10 @@ class DomainChild(BaseChild):
         return self.domain.address
 
     @property
+    def uid_in_domain(self) -> str:
+        return self.uid if self.is_in_daemon else ''
+
+    @property
     def ssh_request_id(self) -> str:
         return self.uid
 
@@ -766,7 +840,12 @@ class DomainChild(BaseChild):
         return not self.is_monitored
 
     def on_key_while_disconnected(self, ev: KeyEvent) -> None:
-        if ev.action != GLFW_PRESS or ev.key not in (GLFW_FKEY_ENTER, GLFW_FKEY_KP_ENTER):
+        if ev.action != GLFW_PRESS:
+            return
+        if self.state is State.finished and self.can_run_again and ord('r') in (ev.key, ev.alternate_key) and ev.mods in (0, GLFW_MOD_SHIFT):
+            self.run_again()
+            return
+        if ev.key not in (GLFW_FKEY_ENTER, GLFW_FKEY_KP_ENTER):
             return
         if self.state is State.finished:
             get_boss().mark_window_for_close(self.window_id)
@@ -785,7 +864,7 @@ class DomainChild(BaseChild):
         if self.is_in_daemon:
             self.is_in_daemon = False
             self.state = State.finished
-            self.domain.request('kill', {'uid': self.uid})
+            self.domain.request('kill', {'uid': self.uid}, ignore_result_of_kill)
             self.call_exit_callbacks(signal.SIGHUP)
 
     def on_window_destroyed(self) -> None:

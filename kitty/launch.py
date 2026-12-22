@@ -15,6 +15,7 @@ from .cli import parse_args
 from .cli_stub import LaunchCLIOptions
 from .clipboard import set_clipboard_string, set_primary_selection
 from .constants import is_wayland
+from .domains import DomainWindow, address_of_domain
 from .fast_data_types import (
     COLOR_LAYER_WINDOW,
     add_timer,
@@ -1035,6 +1036,7 @@ def _launch(
     expand_cwd: bool = True,
     *,
     overlay_target: Window | None = None,
+    domain_window: DomainWindow | None = None,
 ) -> Window | None:
     source_window = boss.active_window_for_cwd
     if opts.source_window:
@@ -1247,23 +1249,17 @@ def _launch(
             case '':
                 if kw['cwd_from'] is not None and source_window:
                     add_to_session = source_window.effective_session_name
-        domain_session = ''
         match opts.domain or '':
-            case '':
+            case '' | '.' as q:
                 # anything using the working directory of a window has to run on the same computer
-                if source_child and kw['cwd_from'] is not None:
-                    domain, domain_session = source_child.domain_address, source_child.domain_session
+                if source_child and (q == '.' or kw['cwd_from'] is not None):
+                    domain, domain_window = source_child.domain_address, DomainWindow(source_child.domain_session)
                 else:
-                    domain = ''
-            case '.':
-                domain = source_child.domain_address if source_child else ''
-                domain_session = source_child.domain_session if source_child else ''
+                    domain, domain_window = '', DomainWindow()
             case '!':
-                domain = ''
+                domain, domain_window = '', DomainWindow()
             case _:
-                from .domains import address_of_domain
-
-                domain = address_of_domain(opts.domain or '')
+                domain, domain_window = address_of_domain(opts.domain or ''), domain_window or DomainWindow()
         kw['hold'] = opts.hold
         dock_owner: WindowGroup | None = None
         if opts.type in dock_launch_types:
@@ -1303,7 +1299,7 @@ def _launch(
                     launch_request=launch_request,
                     process_exit_token_fd=token_fd,
                     domain=domain,
-                    domain_session=domain_session,
+                    domain_window=domain_window,
                     **kw,
                 )
             finally:
@@ -1387,6 +1383,7 @@ def launch(
     expand_cwd: bool = True,
     *,
     overlay_target: Window | None = None,
+    domain_window: DomainWindow | None = None,
 ) -> Window | None:
     if opts.keep_focus and is_modal_launch(opts):
         # A modal window always takes the focus, it keeps it until it is closed
@@ -1411,6 +1408,7 @@ def launch(
             use_launch_wrapper,
             expand_cwd,
             overlay_target=overlay_target,
+            domain_window=domain_window,
         )
     finally:
         if opts.keep_focus and active:

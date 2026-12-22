@@ -14,11 +14,12 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 
 from .cli_stub import CLIOptions, GotoSessionOptions, SaveAsSessionOptions
 from .constants import config_dir, unserialize_launch_flag
+from .domains import DomainWindow
 from .fast_data_types import get_options
 from .launch_wrapper import LaunchRequest, user_launch_request
 from .layout.interface import all_layouts
 from .options.types import Options
-from .options.utils import MapType, resize_window, to_layout_names, window_size
+from .options.utils import MapType, parse_domain_address, resize_window, to_layout_names, window_size
 from .os_window_size import WindowSize, WindowSizeData, WindowSizes
 from .typing_compat import BossType, SpecialWindowInstance, WindowType
 from .utils import expandvars, log_error, resolve_custom_file, resolved_shell, shlex_split
@@ -64,6 +65,7 @@ class WindowSpec:
         self.is_background_process = False
         self.serialized_id = serialized_id
         self.run_command_at_shell_startup = run_command_at_shell_startup
+        self.domain_window = DomainWindow()
         self.restored_scrollback = b''
         if hasattr(launch_spec, 'opts'):  # LaunchSpec
             from .launch import LaunchSpec
@@ -85,6 +87,8 @@ class Tab:
         # Always absolute with variables expanded, see set_cwd()
         self.cwd: str | None = None
         self.next_title: str | None = None
+        # The address of the domain windows are created in and the session in it
+        self.domain = self.domain_session = ''
 
     @property
     def has_non_background_processes(self) -> bool:
@@ -169,6 +173,11 @@ class Session:
         if serialize_data['id'] and spec.opts.hold_after_ssh and spec.opts.cwd not in hold_after_ssh_cwd_values:
             spec.opts.hold_after_ssh = False
         t.windows.append(WindowSpec(spec, serialized_id=serialize_data['id'], run_command_at_shell_startup=serialize_data.get('cmd_at_shell_startup', ())))
+        w = t.windows[-1]
+        if spec.opts.domain:
+            w.domain_window = DomainWindow(serialize_data.get('domain_session', ''), serialize_data.get('domain_window', ''))
+        elif t.domain:
+            spec.opts.domain, w.domain_window = t.domain, DomainWindow(t.domain_session)
         t.next_title = None
         if t.pending_resize_spec is not None:
             t.windows[-1].resize_spec = t.pending_resize_spec
@@ -211,6 +220,33 @@ class Session:
     def set_cwd(self, val: str, session_base_dir: str) -> None:
         if val or session_base_dir:
             self.tabs[-1].cwd = resolve_session_cwd(val, session_base_dir)
+
+    def set_domain(self, val: str, opts: Options) -> None:
+        t = self.tabs[-1]
+        t.domain = t.domain_session = ''
+        args = tuple(shlex_split(val))
+        if not args or args == ('!',):
+            return
+        if len(args) > 2:
+            raise ValueError(f'Invalid domain: {val!r}, must be a domain optionally followed by the name of a session in it, quoted if they contain spaces')
+        t.domain = opts.domain.get(args[0]) or parse_domain_address(args[0])
+        t.domain_session = args[1] if len(args) > 1 else ''
+
+    def add_default_windows(self, opts: Options) -> None:
+        from .launch import parse_launch_args
+        from .tabs import SpecialWindow
+
+        for t in self.tabs:
+            if t.windows:
+                continue
+            if t.domain:
+                spec = parse_launch_args()
+                spec.opts.domain, spec.opts.cwd = t.domain, t.cwd
+                w = WindowSpec(spec)
+                w.domain_window = DomainWindow(t.domain_session)
+            else:
+                w = WindowSpec(SpecialWindow(cmd=resolved_shell(opts), launch_request=LaunchRequest('tab')))
+            t.windows.append(w)
 
 
 SESSION_FILE_EXTENSIONS = {'session', 'kitty-session', 'kitty_session'}
@@ -286,11 +322,7 @@ def parse_session(
     def finalize_session(ans: Session) -> Session:
         ans.session_name = session_name
         ans.num_of_windows_in_definition = sum(len(t.windows) for t in ans.tabs)
-        from .tabs import SpecialWindow
-
-        for t in ans.tabs:
-            if not t.windows:
-                t.windows.append(WindowSpec(SpecialWindow(cmd=resolved_shell(opts), launch_request=LaunchRequest('tab'))))
+        ans.add_default_windows(opts)
         return ans
 
     if environ is None:
@@ -329,6 +361,8 @@ def parse_session(
                 ans.set_enabled_layouts(rest)
             elif cmd == 'cd':
                 ans.set_cwd(rest, session_base_dir)
+            elif cmd == 'domain':
+                ans.set_domain(rest, opts)
             elif cmd == 'title':
                 ans.set_next_title(rest)
             elif cmd == 'os_window_size':

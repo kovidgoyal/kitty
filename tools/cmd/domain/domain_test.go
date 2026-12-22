@@ -351,6 +351,112 @@ func TestDomainStateAfterResize(t *testing.T) {
 	read_until(t, conn, "tle\a")
 }
 
+//kitty:race
+func TestDomainRunAgain(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	marker := filepath.Join(t.TempDir(), "marker")
+	run_again := func(c *test_client, uid string) (*net.UnixConn, AttachResult, error) {
+		var r AttachResult
+		conn, err := c.request_with_socket("run-again", AttachArgs{Uid: uid, Size: test_size, Reset: true}, &r)
+		return conn, r, err
+	}
+	detach := func(conn *net.UnixConn) { _ = conn.Close() }
+	wait_for_end := func(uid string) {
+		t.Helper()
+		eventually(t, "the program to end", func() bool {
+			for _, s := range c.list() {
+				for _, w := range s.Windows {
+					if w.Uid == uid {
+						return w.ExitStatus != nil
+					}
+				}
+			}
+			return false
+		})
+	}
+	other_uid, _ := c.run("exec sleep 100")
+	uid, conn := c.run(fmt.Sprintf(`echo "run $TEST_VAR $KITTY_DOMAIN_WINDOW"; until [ -e '%s' ]; do sleep 0.01; done; exit 3`, marker), func(a *NewWindowArgs) {
+		a.Env = append(a.Env, "TEST_VAR=first")
+		a.UnmodifiedArgv = []string{"original"}
+	})
+	expected := "run first " + uid
+	read_until(t, conn, expected)
+	if err := c.Request("set-layout", SetLayoutArgs{Session: "s", Layout: Layout{Id: "1", Uids: []string{uid}, Layout: "x"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := run_again(c, uid)
+	expect_code(t, err, err_bad_request) // still running
+	detach(conn)
+	eventually(t, "detaching", func() bool { return !c.list()[0].Windows[1].Attached })
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wait_for_end(uid)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	conn, r := c.attach(uid)
+	if !r.CanRunAgain || r.ExitStatus == nil {
+		t.Fatalf("Unexpected result: %+v", r)
+	}
+	detach(conn)
+	other := d.connect()
+	_, _, err = run_again(other, uid)
+	expect_code(t, err, err_controlled_elsewhere)
+	conn, r, err = run_again(c, uid)
+	if err != nil || r.Pid == 0 || r.ExitStatus != nil {
+		t.Fatalf("Unexpected result: %+v error: %v", r, err)
+	}
+	if got := read_until(t, conn, expected); !strings.HasPrefix(got, reset_screen) {
+		t.Fatalf("The screen was not reset: %#v", got)
+	}
+	// it replaces the old window
+	w := c.list()[0].Windows
+	if len(w) != 2 || w[0].Uid != other_uid || w[1].Uid != uid || w[1].ExitStatus != nil || w[1].Pid != r.Pid || !slices.Equal(w[1].UnmodifiedArgv, []string{"original"}) {
+		t.Fatalf("Unexpected windows: %+v", w)
+	}
+	var l GetLayoutsResult
+	if err := c.Request("get-layouts", GetLayoutsArgs{"s"}, &l); err != nil || len(l.Layouts) != 1 || l.Layouts[0].Uids[0] != uid {
+		t.Fatalf("Unexpected layouts: %+v error: %v", l, err)
+	}
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// it ended while attached
+	eventually(t, "the window to be removed", func() bool { return len(c.list()[0].Windows) == 1 })
+	_, _, err = run_again(c, uid)
+	expect_code(t, err, err_no_such_window)
+
+	// input is not available a second time
+	uid, conn = c.run("read x; read y </dev/tty; exit 2", func(a *NewWindowArgs) { a.Stdin = []byte("input\n") })
+	write(t, conn, "\n")
+	detach(conn)
+	wait_for_end(uid)
+	if _, r = c.attach(uid); r.CanRunAgain || r.ExitStatus == nil {
+		t.Fatalf("Unexpected result: %+v", r)
+	}
+	_, _, err = run_again(c, uid)
+	expect_code(t, err, err_bad_request)
+
+	// failing to run it leaves the ended window as it is
+	cwd := t.TempDir()
+	uid, conn = c.run("echo ready; read x; exit 4", func(a *NewWindowArgs) { a.Cwd = cwd })
+	read_until(t, conn, "ready")
+	write(t, conn, "\n")
+	detach(conn)
+	wait_for_end(uid)
+	if err := os.Remove(cwd); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = run_again(c, uid)
+	expect_code(t, err, err_failed)
+	conn, r = c.attach(uid)
+	if data, err := io.ReadAll(conn); err != nil || *r.ExitStatus != 4 || !strings.Contains(string(data), "ready") {
+		t.Fatalf("Unexpected final state: %#v error: %v result: %+v", string(data), err, r)
+	}
+}
+
 // Attaching in the middle of an escape code
 //
 //kitty:race

@@ -162,6 +162,9 @@ type TerminalInfo struct {
 type NewWindowArgs struct {
 	Session string   `json:"session"`
 	Argv    []string `json:"argv"`
+	// Before the client changed it to integrate with shells and the like. The
+	// daemon does not use it, it is for clients that attach later.
+	UnmodifiedArgv []string `json:"unmodified_argv,omitempty"`
 	// The full environment of the program, as KEY=VALUE. If KITTY_LISTEN_ON is
 	// present, it is replaced by a socket that forwards to the client that
 	// controls the session at the time.
@@ -210,6 +213,9 @@ type AttachResult struct {
 	// Set when the program ended while the window was not attached. Its final
 	// state is sent, after which the daemon closes the socket.
 	ExitStatus *int `json:"exit_status,omitempty"`
+	// Whether the run-again command can be used, it takes AttachArgs and returns
+	// AttachResult. The window keeps its uid.
+	CanRunAgain bool `json:"can_run_again,omitempty"`
 }
 
 type ResizeArgs struct {
@@ -286,14 +292,15 @@ type SessionInfo struct {
 }
 
 type WindowInfo struct {
-	Uid        string     `json:"uid"`
-	Argv       []string   `json:"argv"`
-	Cwd        string     `json:"cwd"`
-	Pid        int        `json:"pid"`
-	Title      string     `json:"title"`
-	Attached   bool       `json:"attached"`
-	Size       WindowSize `json:"size"`
-	ExitStatus *int       `json:"exit_status,omitempty"`
+	Uid            string     `json:"uid"`
+	Argv           []string   `json:"argv"`
+	UnmodifiedArgv []string   `json:"unmodified_argv,omitempty"`
+	Cwd            string     `json:"cwd"`
+	Pid            int        `json:"pid"`
+	Title          string     `json:"title"`
+	Attached       bool       `json:"attached"`
+	Size           WindowSize `json:"size"`
+	ExitStatus     *int       `json:"exit_status,omitempty"`
 }
 
 func encode_message(v any) ([]byte, error) {

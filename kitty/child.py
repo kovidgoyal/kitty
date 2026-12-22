@@ -750,6 +750,11 @@ class BaseChild:
         return ''
 
     @property
+    def uid_in_domain(self) -> str:
+        """The uid of the window in the domain, if the domain has it"""
+        return ''
+
+    @property
     def ssh_request_id(self) -> str:
         """Identifies this window to the ssh kitten running in it, if it cannot be identified by its window id"""
         return ''

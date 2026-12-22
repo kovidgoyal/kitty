@@ -381,7 +381,8 @@ class TestSessions(BaseTest):
             (session,) = parse_session('cd /tmp\n' + session_launch_line(args), opts)
             spec = cast(LaunchSpec, session.tabs[0].windows[0].launch_spec)
             tab.new_window.reset_mock()
-            self.assertIs(launch(boss, spec.opts, spec.args, target_tab=tab, force_target_tab=True), child_window)
+            q = session.tabs[0].windows[0].domain_window
+            self.assertIs(launch(boss, spec.opts, spec.args, target_tab=tab, force_target_tab=True, domain_window=q), child_window)
 
         for cwd in ('', '/var/tmp'):
             with self.subTest(cwd=cwd):
@@ -401,22 +402,49 @@ class TestSessions(BaseTest):
             load(['launch', *args])
             return cast(str, tab.new_window.call_args.kwargs['domain'])
 
+        def domain_window() -> tuple[str, str]:
+            return tuple(tab.new_window.call_args.kwargs['domain_window'])
+
         window.creation_spec = WindowCreationSpec(domain='local:a')
-        self.ae(domain_for(*Window.as_launch_command(cast(Window, window), default_save_as_session_opts(), '', serialized=SerializedChild())[1:]), 'local:a')
+        window.child = SimpleNamespace(domain_address='local:a', domain_session='mail', uid_in_domain='ABC')
+        saved = Window.as_launch_command(cast(Window, window), default_save_as_session_opts(), '', serialized=SerializedChild())[1:]
+        self.ae(domain_for(*saved), 'local:a')
+        self.ae(domain_window(), ('mail', 'ABC'))
         opts.domain = {'name': 'local:b'}
         self.ae(domain_for('--domain=name'), 'local:b')
         self.ae(domain_for('--domain=.'), '')
         source = SimpleNamespace(id=1, effective_session_name='', child=SimpleNamespace(domain_address='local:src', domain_session='mail'))
         boss.active_window_for_cwd = source
         self.ae(domain_for('--domain=.'), 'local:src')
-        self.ae(tab.new_window.call_args.kwargs['domain_session'], 'mail')
+        self.ae(domain_window(), ('mail', ''))
         self.ae(domain_for('--domain=name'), 'local:b')
-        self.ae(tab.new_window.call_args.kwargs['domain_session'], '')
+        self.ae(domain_window(), ('', ''))
         self.ae(domain_for('--cwd=current'), 'local:src')
         self.ae(domain_for('--cwd=current', '--domain=!'), '')
         self.ae(domain_for('--cwd=/'), '')
         with self.assertRaises(ValueError):
             load(['launch', '--domain=unknown'])
+
+        def domains_in(text: str) -> list[tuple[str, str]]:
+            return [
+                (getattr(w.launch_spec, 'opts', SimpleNamespace(domain='')).domain or '', w.domain_window.session)
+                for s in parse_session(text, opts)
+                for t in s.tabs
+                for w in t.windows
+            ]
+
+        self.ae(
+            domains_in('launch\ndomain name\nlaunch\nlaunch --domain=!\ndomain "local:a b" "my mail"\nlaunch\ndomain !\nlaunch\nnew_tab\nlaunch'),
+            [('', ''), ('local:b', ''), ('!', ''), ('local:a b', 'my mail'), ('', ''), ('', '')],
+        )
+        # the window that is created when there are none
+        self.ae(domains_in('new_tab x\ndomain local: mail'), [('local:', 'mail')])
+        self.ae(domains_in('domain local: mail\nnew_os_window\nlayout tall'), [('local:', 'mail'), ('', '')])
+        (session,) = parse_session('cd /tmp\ndomain local:', opts)
+        self.ae(cast(LaunchSpec, session.tabs[0].windows[0].launch_spec).opts.cwd, '/tmp')
+        for bad in ('unknown', '.', 'local: a b', 'ssh:'):
+            with self.assertRaises(ValueError, msg=bad):
+                domains_in(f'domain {bad}\nlaunch')
 
     def test_session_cwd_resolution(self) -> None:
         from kitty.child import Child

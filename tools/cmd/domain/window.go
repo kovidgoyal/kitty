@@ -4,7 +4,6 @@ package domain
 
 import (
 	"bytes"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -58,6 +57,8 @@ type window struct {
 	exit_status  int
 	// Replies to queries, for the program
 	replies chan []byte
+	// The program was given input that has since been freed, so it cannot be run again
+	had_stdin bool
 	// Closed when the window has ended
 	done chan struct{}
 	// The settings of the terminal before the program was run
@@ -110,7 +111,7 @@ const listen_on_env_var = "KITTY_LISTEN_ON"
 // Also clears the scrollback
 const reset_screen = "\x1bc\x1b[3J"
 
-func (d *daemon) new_window(args *NewWindowArgs, conn *net.UnixConn, c *client) (w *window, err error) {
+func (d *daemon) new_window(uid string, args *NewWindowArgs, conn *net.UnixConn, c *client) (w *window, err error) {
 	if len(args.Argv) == 0 {
 		return nil, protocol_error(err_bad_request, "No program to run was specified")
 	}
@@ -118,7 +119,7 @@ func (d *daemon) new_window(args *NewWindowArgs, conn *net.UnixConn, c *client) 
 		return nil, protocol_error(err_bad_request, "The size of the window was not specified")
 	}
 	w = &window{
-		uid: rand.Text(), d: d, args: *args, child_exited: make(chan struct{}), done: make(chan struct{}),
+		uid: uid, d: d, args: *args, had_stdin: args.Stdin != nil, child_exited: make(chan struct{}), done: make(chan struct{}),
 		replies: make(chan []byte, 256), exit_status: unknown_status, size: args.Size,
 	}
 	if w.screen, err = vt.NewScreen(uint(args.Size.Columns), uint(args.Size.Lines), args.Scrollback); err != nil {
@@ -506,7 +507,7 @@ func (w *window) info() (ans WindowInfo) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ans = WindowInfo{
-		Uid: w.uid, Argv: w.args.Argv, Cwd: w.args.Cwd, Pid: w.cmd.Process.Pid, Title: w.host.title, Attached: w.attached != nil, Size: w.size,
+		Uid: w.uid, Argv: w.args.Argv, UnmodifiedArgv: w.args.UnmodifiedArgv, Cwd: w.args.Cwd, Pid: w.cmd.Process.Pid, Title: w.host.title, Attached: w.attached != nil, Size: w.size,
 	}
 	if w.ended {
 		s := w.current_exit_status()

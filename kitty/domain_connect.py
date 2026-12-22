@@ -14,7 +14,7 @@ from typing import NamedTuple, NotRequired, TypedDict, cast
 
 from .constants import appname, clear_handled_signals, is_wayland, kitten_exe
 from .domain_layout import GroupLayout, OSWindowLayout, TabLayout, WindowLayout, arrange_windows
-from .domains import DEFAULT_SESSION, FEATURE_LAYOUTS, Domain, DomainChild, DomainError, Result, address_of_domain, display_name_of_domain
+from .domains import DEFAULT_SESSION, FEATURE_LAYOUTS, Domain, DomainChild, DomainError, DomainWindow, Result, address_of_domain, display_name_of_domain
 from .fast_data_types import focus_os_window, get_options
 from .os_window_size import WindowSize, WindowSizes
 from .session import Session
@@ -28,6 +28,7 @@ from .window import Window
 class WindowInfo(TypedDict):
     uid: str
     argv: list[str]
+    unmodified_argv: NotRequired[list[str]]
     cwd: str
     pid: int
     title: str
@@ -270,7 +271,7 @@ class Connector:
 
     def start_shell(self, session_name: str) -> None:
         tab = self.new_os_window().new_tab(empty_tab=True)
-        tab.new_window(domain=self.address, domain_session=session_name)
+        tab.new_window(domain=self.address, domain_window=DomainWindow(session_name))
 
     def open(self, session: SessionInfo, documents: Sequence[str]) -> list[int]:
         """Returns the ids of the OS windows that were created, or of the one that was focused"""
@@ -293,7 +294,9 @@ class Connector:
 
         def child_for(uid: str) -> DomainChild:
             info = infos[uid]
-            return DomainChild.for_running_program(self.domain, session['name'], uid, info['argv'], info['cwd'], info['pid'], self.take_control)
+            return DomainChild.for_running_program(
+                self.domain, session['name'], uid, info['argv'], info['cwd'], info['pid'], self.take_control, info.get('unmodified_argv') or ()
+            )
 
         def restore(func: Callable[[], object]) -> None:
             # A problem with one of the windows must not prevent access to the rest

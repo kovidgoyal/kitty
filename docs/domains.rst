@@ -128,7 +128,34 @@ If the connection to the daemon is lost, the window says so and is
 connected again automatically.
 
 If a program ends while kitty is not connected, its window is kept. The next time you connect,
-it shows the final output of the program and its exit code, until you close it.
+it shows the final output of the program and its exit code. Press :kbd:`R` to run the program again, in the same
+window with the same environment and working directory it originally had, or :kbd:`Enter` to close the window.
+Programs that were given input by kitty, for example with :option:`launch --stdin-source`, cannot be run again.
+
+
+.. _domain_session_files:
+
+Domains in session files
+--------------------------
+
+When you save a :doc:`session file </sessions>` with :ac:`save_as_session`, it records which windows are in domains.
+When you load it, for example with :ac:`goto_session` or :option:`kitty --session`, every such window
+
+* is connected to its program, if that is still running,
+* shows how the program ended, if it ended while kitty was not connected,
+* otherwise, runs the program in the domain, for example, because the computer was restarted or because the
+  original window is already open in this kitty.
+
+If the windows are being used by another kitty, you can press :kbd:`Enter` in them to use them here.
+
+In session files you write yourself, use the ``domain`` keyword to run the programs in a tab in a domain::
+
+    new_tab mail
+    domain local:work mail
+    launch mutt
+    launch
+
+This always runs new programs. To get back the windows of a domain, use :ac:`connect_domain` or :ref:`kitty --resume <domain_resume>`.
 
 
 Managing domains

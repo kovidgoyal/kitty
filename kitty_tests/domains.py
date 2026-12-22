@@ -368,6 +368,125 @@ os._exit(0)
 """
 
 
+SESSION_FILE = """
+marker = sys.argv[1] + '-marker'
+runs = 0
+def load(uid, script='echo loaded; exec sleep 100', domain=None, session=domains.DEFAULT_SESSION, stdin=None):
+    child = DomainChild(['/bin/sh', '-c', script], '/', stdin=stdin)
+    child.domain, child.domain_session = domain or kitty.domain, session
+    child.attach_if_running(uid)
+    child.fork()
+    new_window.counter += 1
+    w = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, os_window_id=0)
+    boss.window_id_map[w.id] = w
+    child.add_to_monitor(boss.child_monitor, w.id, w.screen)
+    child.resize(boss.child_monitor, w.id, (10, 80, 800, 200))
+    child.mark_terminal_ready()
+    return w
+def press(w, key, **kw): w.child.on_key_while_disconnected(KeyEvent(key, **kw))
+def detach(*windows):
+    for w in windows:
+        del boss.window_id_map[w.id]
+        w.child.on_window_destroyed()
+        boss.child_monitor.mark_for_close(w.id)
+
+# nothing is running
+a = load('GONE')
+assert a.child.uid_in_domain == 'GONE'
+wait_for_start(a, 'loaded')
+uid, pid = a.child.uid, a.child.root_pid
+assert uid != 'GONE' and a.child.uid_in_domain == uid
+# it is in use by another window here
+b = load(uid, 'cat; echo second; exec sleep 100', stdin=b'the input')
+wait_for_start(b, 'second')
+assert b.child.uid != uid and 'the input' in text(b)
+boss.mark_window_for_close(b.id)
+wait_for(lambda: b.id in boss.closed, 'the second window to close')
+# still running
+detach(a)
+c = load(uid, 'echo wrong')
+wait_for_start(c, 'loaded')
+assert (c.child.uid, c.child.root_pid) == (uid, pid) and 'wrong' not in text(c)
+write(c, b'')
+
+# used by another kitty
+other = boss.domains.by_address['other'] = domains.Domain(address)
+d, e = load(uid, domain=other), load('GONE', 'cat; echo new; exec sleep 100', domain=other, stdin=b'the input')
+wait_for(lambda: all(w.child.state is State.controlled_elsewhere and w.child.is_disconnected for w in (d, e)), 'loading to be refused')
+assert c.child.state is State.attached
+press_enter(e)
+wait_for_start(d, 'loaded')
+wait_for_start(e, 'new')
+assert d.child.root_pid == pid and 'the input' in text(e)
+wait_for(lambda: c.child.state is State.controlled_elsewhere and c.child.is_disconnected, 'control to be lost')
+for w in (c, d, e):
+    boss.mark_window_for_close(w.id)
+wait_for(lambda: all(w.id in boss.closed for w in (c, d, e)) and not alive(pid), 'the windows to close')
+
+# closed before it is known that it is gone
+f = load('GONE', f'echo > {marker}')
+boss.mark_window_for_close(f.id)
+wait_for(lambda: f.id in boss.closed and not kitty.domain.peer_id, 'the window to close')
+assert not os.path.exists(marker) and not kitty.domain.children
+
+# running again
+script = f'echo run; until [ -e "{marker}" ]; do sleep 0.01; done; exit 6'
+g = load('GONE', script)
+wait_for_start(g, 'run')
+uid, pid = g.child.uid, g.child.root_pid
+keep = new_window('echo keep; exec sleep 100')
+wait_for_start(keep, 'keep')
+detach(g)
+open(marker, 'w').close()
+wait_for(lambda: not alive(pid), 'the program to end')
+g = load(uid, script)
+wait_for(lambda: g.child.state is State.finished and g.child.is_disconnected, 'the ended window')
+t = text(g)
+assert 'exit code: 6' in t and 'Press R' in t, t
+os.remove(marker)
+press(g, ord('r'), mods=4)
+assert g.child.state is State.finished
+press(g, 0x43a, alternate_key=ord('r'))
+assert g.child.state is State.attaching
+wait_for_start(g, 'run')
+wait_for(lambda: 'exit code' not in text(g) and 'run' in text(g), 'the screen to be reset')
+assert g.child.uid == uid and g.child.root_pid != pid and g.child.uid_in_domain == uid
+open(marker, 'w').close()
+wait_for(lambda: g.id in boss.closed, 'the program to end again')
+assert boss.closed[g.id] == 6 << 8, boss.closed
+
+# failing to run it again
+cwd = sys.argv[1] + '-cwd'
+os.mkdir(cwd)
+h = DomainChild(['/bin/sh', '-c', 'echo ready; read x'], cwd)
+h.domain = kitty.domain
+h.fork()
+new_window.counter += 1
+hw = SimpleNamespace(id=new_window.counter, child=h, screen=Screen(None, 10, 80), refresh=lambda: None)
+boss.window_id_map[hw.id] = hw
+h.add_to_monitor(boss.child_monitor, hw.id, hw.screen)
+h.resize(boss.child_monitor, hw.id, (10, 80, 800, 200))
+h.mark_terminal_ready()
+wait_for_start(hw, 'ready')
+pid = h.root_pid
+detach(hw)
+os.kill(pid, 9)
+wait_for(lambda: not alive(pid), 'the program to be killed')
+os.rmdir(cwd)
+i = load(h.uid)
+wait_for(lambda: i.child.state is State.finished and i.child.is_disconnected, 'the killed window')
+assert 'exit code: 137' in text(i), text(i)
+for attempt in range(2):
+    press(i, ord('r'))
+    wait_for(lambda: i.child.state is State.finished and text(i).count('Failed to run the program again') == attempt + 1, 'running again to fail')
+press_enter(i)
+boss.mark_window_for_close(keep.id)
+wait_for(lambda: i.id in boss.closed and not kitty.domain.peer_id, 'the windows to close')
+print('ok', flush=True)
+os._exit(0)
+"""
+
+
 class TestDomains(BaseTest):
     def run_script(self, script):
         with tempfile.TemporaryDirectory(prefix='kd') as tdir:
@@ -391,6 +510,9 @@ class TestDomains(BaseTest):
 
     def test_domain_detach(self):
         self.run_script(DETACH)
+
+    def test_domain_session_file(self):
+        self.run_script(SESSION_FILE)
 
     def test_domain_control(self):
         self.run_script(CONTROL)

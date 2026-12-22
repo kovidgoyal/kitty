@@ -3,6 +3,7 @@
 package domain
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -399,6 +400,8 @@ func (c *client) handle(r *request) (result any, err error) {
 		return with_args(r, c.new_window)
 	case "attach":
 		return with_args(r, c.attach)
+	case "run-again":
+		return with_args(r, c.run_again)
 	case "detach":
 		return with_args(r, c.detach)
 	case "kill":
@@ -509,7 +512,7 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 			return nil, err
 		}
 	}
-	w, err := d.new_window(args, conn, c)
+	w, err := d.new_window(rand.Text(), args, conn, c)
 	if err != nil {
 		if s != nil {
 			d.release_control(s)
@@ -554,9 +557,58 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 	r := AttachResult{Pid: w.cmd.Process.Pid, Env: w.args.Env}
 	if w.ended {
 		s := w.current_exit_status()
-		r.ExitStatus = &s
+		r.ExitStatus, r.CanRunAgain = &s, !w.had_stdin
 	}
 	return r, nil
+}
+
+// Run the program of a window that has ended again, exactly as it was run the
+// first time. The new window replaces the old one, so that layouts and saved
+// sessions, which refer to it by its uid, remain valid.
+func (c *client) run_again(args *AttachArgs) (ans any, err error) {
+	conn, err := c.reader.take_socket()
+	if err != nil {
+		return nil, protocol_error(err_bad_request, "%s", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = conn.Close()
+		}
+	}()
+	d := c.d
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	old, err := d.find_window(args.Uid)
+	if err != nil {
+		return nil, err
+	}
+	if !old.has_ended() {
+		return nil, protocol_error(err_bad_request, "The program is still running")
+	}
+	if old.had_stdin {
+		return nil, protocol_error(err_bad_request, "The program cannot be run again as its input is no longer available")
+	}
+	s := old.session
+	if err = d.take_control(s, c, args.TakeControl); err != nil {
+		return nil, err
+	}
+	defer d.release_control(s)
+	new_args := old.args
+	new_args.Size, new_args.Terminal = args.Size, args.Terminal
+	w, err := d.new_window(old.uid, &new_args, conn, c)
+	if err != nil {
+		return nil, err
+	}
+	w.session = s
+	s.windows[slices.Index(s.windows, old)] = w
+	old.mu.Lock()
+	old.screen.Close()
+	old.mu.Unlock()
+	if args.Reset {
+		w.attached.out.write([]byte(reset_screen))
+	}
+	w.start()
+	return AttachResult{Pid: w.cmd.Process.Pid, Env: w.args.Env}, nil
 }
 
 // Run f with the window locked if this client is attached to it

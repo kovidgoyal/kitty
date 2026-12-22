@@ -154,6 +154,9 @@ all the major keywords you can use in kitty session files:
     # Set the working directory for windows in the current tab. Relative paths
     # are resolved with respect to the location of this session file.
     cd ~
+    # Run the programs in this tab in a domain, so that they keep running when
+    # kitty quits. Leave this out to run them normally.
+    domain local:work
     # Create a window and run the specified command in it
     launch zsh
     # Create a window with some environment variables set and run vim in it
@@ -311,7 +314,8 @@ The scrollback of every window is restored before the shell starts, followed by
 a line showing when it was saved. Only text and its formatting and hyperlinks
 are restored. Programs that were running in windows, other than the shell, are
 not started again, since they could have been run for their effects, like
-:file:`rm`. To save OS Window geometry in your own session files, use the
+:file:`rm`. Windows in :doc:`domains </domains>` are connected to their programs, if those are
+still running. To save OS Window geometry in your own session files, use the
 ``--os-window-geometry`` option of :ac:`save_as_session`.
 
 On macOS, the saved state, which includes the scrollback and the environment
@@ -375,6 +379,16 @@ documentation for them.
     Change the working directory for all windows in the current tab to
     ``path``. Relative paths are resolved with respect to the directory
     containing the session file.
+
+``domain [domain] [session]``
+    Run the programs in all subsequent windows in the current tab in the
+    specified :doc:`domain </domains>`, so that they keep running when kitty
+    quits. This is either the name of a domain defined with :opt:`domain` or an
+    address, optionally followed by the name of a session in the domain. Use
+    quotes if these contain spaces. Without arguments, or with ``!``, programs are run normally. Use
+    :option:`launch --domain` to change the domain of a single window. To
+    connect to the windows again, use a session file saved with
+    :ac:`save_as_session`, see :ref:`domain_session_files`.
 
 ``focus``
     Give keyboard focus to the window created by the previous launch command

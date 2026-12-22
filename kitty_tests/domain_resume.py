@@ -20,7 +20,7 @@ def session(name: str, controlled_by: int = 0, uids: str = 'u') -> SessionInfo:
     return {
         'name': name,
         'controlled_by': controlled_by,
-        'windows': [{'uid': f'{name}-{x}', 'title': x, 'cmdline': [], 'cwd': '', 'pid': 1, 'exited': False} for x in uids],
+        'windows': [{'uid': f'{name}-{x}', 'title': x, 'argv': [], 'cwd': '', 'pid': 1} for x in uids],
     }
 
 

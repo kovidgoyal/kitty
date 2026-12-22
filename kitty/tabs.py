@@ -19,7 +19,7 @@ from .borders import Border, Borders
 from .child import BaseChild, Child, process_data_cache
 from .cli_stub import CLIOptions, SaveAsSessionOptions
 from .constants import appname, is_wayland
-from .domains import DEFAULT_SESSION, DomainChild, display_name_of_domain
+from .domains import DEFAULT_SESSION, DomainChild, DomainWindow, display_name_of_domain
 from .fast_data_types import (
     BOTTOM_EDGE,
     GLFW_MOUSE_BUTTON_LEFT,
@@ -494,6 +494,7 @@ class Tab:  # {{{
                         force_target_tab=True,
                         startup_command_via_shell_integration=window.run_command_at_shell_startup,
                         restored_scrollback=window.restored_scrollback,
+                        domain_window=window.domain_window,
                         # The session parser has already expanded and resolved --cwd
                         expand_cwd=False,
                         overlay_target=saved_overlay_target if is_saved_overlay else None,
@@ -1229,7 +1230,7 @@ class Tab:  # {{{
         launch_request: LaunchRequest | None = None,
         expand_cwd: bool = True,
         domain: str | None = None,
-        domain_session: str = '',
+        domain_window: DomainWindow = DomainWindow(),
     ) -> BaseChild:
         check_for_suitability = True
         if cmd is None:
@@ -1299,7 +1300,9 @@ class Tab:  # {{{
         )
         if domain and isinstance(ans, DomainChild):
             ans.domain = get_boss().domains.get(domain)
-            ans.domain_session = domain_session or DEFAULT_SESSION
+            ans.domain_session = domain_window.session or DEFAULT_SESSION
+            if domain_window.uid:
+                ans.attach_if_running(domain_window.uid)
         ans.fork()
         return ans
 
@@ -1372,7 +1375,7 @@ class Tab:  # {{{
         expand_cwd: bool = True,
         floating: FloatSpec | None = None,
         domain: str | None = None,
-        domain_session: str = '',
+        domain_window: DomainWindow = DomainWindow(),
     ) -> Window:
         """
         Create a new window. When dock is specified, the window is docked to
@@ -1388,10 +1391,11 @@ class Tab:  # {{{
         domain is the address of the domain whose daemon runs the program, or
         empty for none. When it is None, windows the user asked for are created
         in the domain of the window their working directory is taken from.
-        domain_session is the session in the domain, the default one if empty.
+        domain_window is the session in the domain, the default one if empty, and
+        optionally a window in it to use instead of running the program, if it still exists.
         """
         if domain is None and launch_request is not None and cwd_from and (sw := cwd_from.window) is not None:
-            domain, domain_session = sw.child.domain_address, sw.child.domain_session
+            domain, domain_window = sw.child.domain_address, DomainWindow(sw.child.domain_session)
         cs = WindowCreationSpec(
             use_shell=use_shell,
             cmd=cmd,
@@ -1431,7 +1435,7 @@ class Tab:  # {{{
             launch_request=launch_request,
             expand_cwd=expand_cwd,
             domain=domain,
-            domain_session=domain_session,
+            domain_window=domain_window,
         )
         window = Window(
             self,
@@ -1482,7 +1486,7 @@ class Tab:  # {{{
     ) -> Window:
         "Create a window for a program that is already running in a domain, see new_window() for the arguments"
         window = Window(self, child, self.args, override_title=override_title)
-        window.creation_spec = WindowCreationSpec(use_shell=False, cmd=list(child.argv), override_title=override_title, domain=child.domain_address)
+        window.creation_spec = WindowCreationSpec(use_shell=False, cmd=list(child.unmodified_argv), override_title=override_title, domain=child.domain_address)
         self.init_modal_state(window, floating, overlay_for)
         get_boss().add_child(window)
         self._add_window(window, overlay_for=overlay_for, dock=dock, dock_owner=dock_owner, os_window_dock=os_window_dock, floating=floating)
