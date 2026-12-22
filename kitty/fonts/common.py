@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
     def all_fonts_map(monospaced: bool) -> FontMap: ...
     def face_from_descriptor(descriptor: Descriptor, font_sz_in_pts: float | None = None, dpi_x: float | None = None, dpi_y: float | None = None) -> Face: ...
-    def is_monospace(descriptor: Descriptor) -> bool: ...
     def is_variable(descriptor: Descriptor) -> bool: ...
 else:
     FontCollectionMapType = FontMap = None
@@ -27,9 +26,11 @@ else:
     if is_macos:
         from kitty.fast_data_types import CTFace as Face
         from kitty.fonts.core_text import all_fonts_map
+        from kitty.fonts.core_text import is_variable as is_variable
     else:
         from kitty.fast_data_types import Face
         from kitty.fonts.fontconfig import all_fonts_map
+        from kitty.fonts.fontconfig import is_variable as is_variable
 
     def face_from_descriptor(descriptor: Descriptor, font_sz_in_pts: float | None = None, dpi_x: float | None = None, dpi_y: float | None = None) -> Face:
         if font_sz_in_pts is not None:

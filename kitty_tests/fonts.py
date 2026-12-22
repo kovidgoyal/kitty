@@ -465,6 +465,16 @@ print(json.dumps({
         self.ae(result['bold'], ['KittyTestCollectionB', 700 if is_macos else 1])
         self.ae(result['named_styles'], [['Regular', 'Bold'], ['Regular', 'Heavy']])
 
+    def test_choose_fonts_backend(self):
+        # Importing the backend and rendering a sample is what the choose-fonts kitten does on startup
+        from kittens.choose_fonts.backend import render_face_sample
+
+        opts = Options()
+        opts.font_family = parse_font_spec('monospace')
+        desc = get_font_files(opts)['medium']
+        bitmap, metadata = render_face_sample(desc, opts, 96.0, 96.0, 64, 32)
+        self.ae(len(bitmap), 4 * 64 * metadata['canvas_height'])
+
     def test_invalid_font_feature(self):
         with self.assertRaises(ValueError) as cm:
             ParsedFontFeature('!!bad!!')
