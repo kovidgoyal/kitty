@@ -2819,8 +2819,12 @@ draw_rounded_borders(
     // must be painted every frame: when not rendering in layers the
     // framebuffer is never cleared, kitty relies on full pixel coverage.
     // Fill them with the default background at the same opacity draw_borders()
-    // uses for non-border rects, so corners match the surrounding gaps.
-    float corner_bg_alpha = has_bgimage(w) ? OPT(background_tint) * OPT(background_tint_gaps) : effective_os_window_alpha(w);
+    // uses for non-border rects, so corners match the surrounding gaps. A
+    // translucent window's margin is transparent, however, so leave the
+    // corners transparent instead of painting the window background there.
+    const bool with_bgimage = has_bgimage(w);
+    float corner_bg_alpha = with_bgimage ? OPT(background_tint) * OPT(background_tint_gaps) : effective_os_window_alpha(w);
+    if (!with_bgimage && corner_bg_alpha < 1.f) corner_bg_alpha = 0.f;
     bind_vertex_array(br->vao_idx);
     if (!w->needs_layers) gpu_set_srgb_output(true);
     for (unsigned i = start; i < start + count; i++) {
