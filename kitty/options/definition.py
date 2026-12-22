@@ -2581,7 +2581,7 @@ use :code:`{sup.index}`. All data available is:
 :code:`active_session_name`
     The name of the kitty session file from which the active window in this tab was created, if any.
 :code:`domain`
-    The :doc:`domain </domains>` the active window in this tab belongs to, if any. Either its name, from
+    The :doc:`domain </kittens/daemon>` the active window in this tab belongs to, if any. Either its name, from
     the :opt:`domain` option or its address.
 :code:`num_windows`
     The number of windows in the tab.
@@ -3181,7 +3181,7 @@ opt(
     option_type='domain',
     add_to_default=False,
     long_text="""
-Give a name to a :doc:`domain </domains>`, whose windows keep running when kitty
+Give a name to a :doc:`domain </kittens/daemon>`, whose windows keep running when kitty
 quits. The name can be used anywhere the address of a domain can, such as
 :option:`launch --domain`. Can be specified multiple times to name multiple
 domains. For example::

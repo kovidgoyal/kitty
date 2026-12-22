@@ -24,6 +24,7 @@ Extend with kittens
    kittens/hyperlinked_grep
    kittens/transfer
    kittens/ssh
+   kittens/daemon
    kittens/custom
    kittens/*
 
@@ -117,6 +118,11 @@ Some prominent kittens:
     SSH with automatic :ref:`shell integration <shell_integration>`, connection
     re-use for low latency and easy cloning of local shell and editor
     configuration to the remote host.
+
+
+:doc:`Persistent windows <kittens/daemon>`
+    Keep programs running when you quit kitty or lose your SSH connection and
+    get their windows back with a keypress. Replaces terminal multiplexers.
 
 
 :doc:`Clipboard <kittens/clipboard>`

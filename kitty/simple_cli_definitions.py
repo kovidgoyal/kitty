@@ -453,7 +453,7 @@ a program to run are ignored.
 
 --resume
 type=bool-set
-Open the windows of programs that are running in a :doc:`domain </domains>`, arranged as they were,
+Open the windows of programs that are running in a :doc:`domain </kittens/daemon>`, arranged as they were,
 instead of a new window. Can be followed by the name or address of a domain and, optionally, the name of a group in it,
 for example: :code:`{appname} --resume work`. Without these, all domains on this computer are considered,
 as are those on other computers in which kitty left programs running.

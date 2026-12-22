@@ -224,7 +224,7 @@ func EntryPoint(root *cli.Command) {
 		Name:                 "domain",
 		Usage:                "command ...",
 		ShortDescription:     "Manage the domains in which programs keep running when kitty quits",
-		HelpText:             "Manage domains, which are used to run programs that keep running when kitty quits. See :doc:`/domains` for details.",
+		HelpText:             "Manage domains, which are used to run programs that keep running when kitty quits. See :doc:`the documentation </kittens/daemon>` for details.",
 		SubCommandIsOptional: false,
 		Run: func(cmd *cli.Command, args []string) (int, error) {
 			cmd.ShowHelp()

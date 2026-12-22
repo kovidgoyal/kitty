@@ -424,7 +424,7 @@ session belonging to that file.
 
 
 --domain
-Run the program in the specified :doc:`domain </domains>`, so that it keeps running when kitty
+Run the program in the specified :doc:`domain </kittens/daemon>`, so that it keeps running when kitty
 quits. Either the name of a domain defined with :opt:`domain` or an address, such as :code:`local:`.
 Use :code:`.` for the domain of the :option:`source window <launch --source-window>`, if any.
 By default, the program is run in the domain of the :option:`source window <launch --source-window>`

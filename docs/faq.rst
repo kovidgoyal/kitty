@@ -448,10 +448,35 @@ sorts of places where they may or may not work.
 I am using tmux/zellij and have a problem
 ----------------------------------------------
 
-First, terminal multiplexers are :iss:`a bad idea <391#issuecomment-638320745>`,
-do not use them, if at all possible. kitty contains features that do all of what
-tmux does, but better, with the exception of remote persistence (:iss:`391`).
-If you still want to use tmux, read on.
+.. admonition:: You do not need a multiplexer, use domains instead
+   :class: tip
+
+   kitty can keep your programs running when you quit it or lose your SSH connection, on
+   its own. Add this to :file:`kitty.conf`::
+
+       # Persistent windows on this computer
+       map f1 connect_domain local:work
+       # Persistent windows on a server, over SSH
+       map f2 connect_domain ssh://me@example.com
+       # Make new windows persistent too, when the current one is
+       map kitty_mod+enter new_window_with_cwd
+
+   Press the key to open the windows, quit kitty whenever you like and press it again to
+   get everything back, arranged as you left it. The programs run in native kitty windows, with
+   nothing in between that has to be told about images, keyboard shortcuts, the clipboard or
+   anything else, so none of the problems below exist. See :doc:`/kittens/daemon`.
+
+Terminal multiplexers are :iss:`a bad idea <391#issuecomment-638320745>`. They
+put a second terminal between your programs and kitty, which breaks or limits
+every feature it does not know of and makes everything slower. kitty has everything they are used for:
+
+* Persistence, both local and remote: :doc:`domains </kittens/daemon>`
+* Splits, tabs and arranging windows: :doc:`layouts </layouts>`
+* Quickly switching between projects: :doc:`sessions </sessions>`
+* Scripting: :doc:`remote control </remote-control>`
+
+If you still want to use a multiplexer, for example, because you also need to connect
+from other terminals, read on.
 
 Using ancient versions of tmux such as 1.8 will cause gibberish on screen when
 pressing keys (:iss:`3541`).

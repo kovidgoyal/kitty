@@ -144,7 +144,7 @@ Detailed list of changes
   --dock-spec`, the :code:`--dock-edge`, :code:`--dock-size` and
   :code:`--dock-skip-focus` options are deprecated
 
-- Run programs in :doc:`domains <domains>` so that they keep running when kitty
+- Run programs in :doc:`domains </kittens/daemon>` so that they keep running when kitty
   quits, using :option:`launch --domain`. Use :ac:`connect_domain` to get their
   windows back, arranged as they were, or :option:`kitty --resume` to do so when
   starting kitty, and :code:`kitten domain` to list the domains and the programs

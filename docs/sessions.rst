@@ -314,7 +314,7 @@ The scrollback of every window is restored before the shell starts, followed by
 a line showing when it was saved. Only text and its formatting and hyperlinks
 are restored. Programs that were running in windows, other than the shell, are
 not started again, since they could have been run for their effects, like
-:file:`rm`. Windows in :doc:`domains </domains>` are connected to their programs, if those are
+:file:`rm`. Windows in :doc:`domains </kittens/daemon>` are connected to their programs, if those are
 still running. To save OS Window geometry in your own session files, use the
 ``--os-window-geometry`` option of :ac:`save_as_session`.
 
@@ -382,7 +382,7 @@ documentation for them.
 
 ``domain [domain] [group]``
     Run the programs in all subsequent windows in the current tab in the
-    specified :doc:`domain </domains>`, so that they keep running when kitty
+    specified :doc:`domain </kittens/daemon>`, so that they keep running when kitty
     quits. This is either the name of a domain defined with :opt:`domain` or an
     address, optionally followed by the name of a group in the domain. Use
     quotes if these contain spaces. Without arguments, or with ``!``, programs are run normally. Use

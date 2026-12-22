@@ -1,0 +1,538 @@
+Persistent windows, no multiplexer needed
+============================================
+
+| Quit kitty or lose your SSH connection and your programs keep running, a keypress brings them back.
+| Unlike with :program:`tmux`, they are in native kitty windows, so every kitty feature just works.
+
+.. versionadded:: 1.0.0
+
+
+.. _domain_quickstart:
+
+Quick start
+--------------
+
+On this computer
+^^^^^^^^^^^^^^^^^^^
+
+Add this to :file:`kitty.conf` and reload it by pressing
+:sc:`reload_config_file`::
+
+    # Give a name to a domain on this computer
+    domain work local:work
+    # Open the windows in it, or a shell if there are none
+    map f1 connect_domain work
+    # Open new windows and tabs in the same domain and directory as the current window
+    map kitty_mod+enter new_window_with_cwd
+    map kitty_mod+t new_tab_with_cwd
+
+#. Press :kbd:`F1`. A new OS window opens, with a shell running in the domain.
+#. Open some more windows and tabs in it, using the shortcuts above, and run
+   something in them.
+#. Quit kitty.
+#. Start kitty again and press :kbd:`F1`. Everything is back and still running.
+
+To get the windows back right when starting kitty, instead of pressing
+:kbd:`F1`, run::
+
+    kitty --resume
+
+The programs are run in a *domain*, here one named ``work``. There is nothing to
+install or start. A small background process, the *daemon* of the domain, is
+started when it is needed and exits once all the programs in it have ended.
+
+
+On another computer, over SSH
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+It is just the same, only the address of the domain is different::
+
+    domain server ssh://me@example.com
+    map f2 connect_domain server
+
+#. Press :kbd:`F2` and log in, if needed. A new OS window opens, with a shell
+   running on the server.
+#. Open some more windows and tabs in it. They are all on the server and you do
+   not have to log in again.
+#. Close your laptop, change networks, or quit kitty. The programs on the server
+   keep running.
+#. If kitty is still running, it connects again on its own, or asks you to press
+   :kbd:`Enter` if you have to log in. Otherwise, start it and press :kbd:`F2`.
+
+You do not have to install anything on the server, see :ref:`domain_ssh` for how
+it works.
+
+
+Why not use a terminal multiplexer?
+--------------------------------------
+
+A terminal multiplexer is a terminal running inside your terminal. Everything
+your programs output is interpreted by it and then drawn again for the real
+terminal, so whatever it does not understand is lost or broken. With domains,
+kitty gets the output of your programs unmodified. The daemon only keeps track
+of what is on the screen, so that it can be restored later.
+
+* **Everything works**: :doc:`images </graphics-protocol>`, :doc:`all keyboard
+  shortcuts </keyboard-protocol>`, :doc:`text in different sizes
+  </text-sizing-protocol>`, :doc:`notifications </desktop-notifications>`, the
+  clipboard, :doc:`shell integration </shell-integration>` and whatever is added
+  to kitty next.
+* **Nothing new to learn**: the windows are normal kitty windows. The shortcuts,
+  :doc:`layouts </layouts>`, tabs, mouse, scrollback and search you already use
+  work in them. There is no prefix key and no second status bar or configuration
+  file.
+* **Mix and match**: windows from this computer, from several servers and from
+  no domain at all can be next to each other in the same tab.
+* **One connection per server**: all the windows in a domain share it, you log
+  in once and it is restored automatically.
+* **Updates without restarts**: programs keep running when kitty, including the
+  daemon, :ref:`is updated <domain_managing>`.
+
+What a multiplexer can do that domains cannot is work in other terminals.
+Domains need kitty, on the computer you are sitting at, and computers running
+Linux or macOS for the programs. As with a multiplexer, programs do not survive
+a restart of the computer they are running on, but :ref:`session files
+<domain_session_files>` can run them again.
+
+
+Running programs in a domain
+--------------------------------
+
+kitty never uses domains unless you ask it to. There are several ways to do
+that:
+
+:ac:`connect_domain`
+    Opens the windows in a domain, or a shell if nothing is running in it.
+
+:option:`launch --domain`
+    Runs any program in a domain. The window can be anywhere, including next to
+    windows that are not in the domain::
+
+        # Open a new window running the shell in the domain named work
+        map f3 launch --domain=work
+        # Run an editor in the default domain of this computer, in a new tab
+        map f4 launch --domain=local: --type=tab vim
+
+New windows that use the directory of the current window
+    These are created in the same domain as the current window. The actions
+    :ac:`new_window_with_cwd`, :ac:`new_tab_with_cwd` and
+    :ac:`new_os_window_with_cwd` do this, as does :option:`launch --cwd` with
+    :code:`current` and similar. For a window that is not in a domain, they work
+    as they always have. Use ``launch --cwd=current --domain=!`` to create a
+    window that does not belong to the domain, instead. The default shortcuts,
+    such as :sc:`new_window`, never use a domain.
+
+Session files
+    See :ref:`domain_session_files`.
+
+
+.. _domain_addresses:
+
+Addresses
+^^^^^^^^^^^^^
+
+A domain is identified by its address, which is one of:
+
+:code:`local:name`
+    A domain on this computer. The name can be anything you like and can be left
+    out, as in :code:`local:`.
+
+:code:`ssh://[user@]host[:port][/name] [ssh options]`
+    A domain on another computer, see :ref:`domain_ssh`.
+
+:code:`unix:/path/to/socket`
+    A domain on this computer that uses a UNIX socket at the specified path.
+    Useful if you want to control where the socket is.
+
+:code:`unix:@name`
+    The same, using an abstract UNIX socket, which has no path. Only available
+    on Linux.
+
+Use the :opt:`domain` option in :file:`kitty.conf` to give an address a short
+name, that you can then use instead of it everywhere, including on the command
+line::
+
+    domain work local:my-work-projects
+
+Domains with different addresses are entirely separate, each with its own
+daemon. Only programs run by your own user account can connect to your domains.
+
+
+.. _domain_connecting:
+
+Getting the windows back
+----------------------------
+
+From a running kitty
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+The :ac:`connect_domain` action opens a window for every program in the domain
+that is not already open in this kitty. The windows are created in new OS
+windows and have the same tabs, layouts, sizes and titles they had when last
+used. Without arguments, you choose from a list of what is running::
+
+    map f5 connect_domain
+
+
+.. _domain_resume:
+
+When starting kitty
+^^^^^^^^^^^^^^^^^^^^^^
+
+Use :option:`kitty --resume`, to start kitty with the windows from your domains
+instead of a new window:
+
+.. code-block:: sh
+
+    # Whatever is running and not being used by another kitty
+    kitty --resume
+    # Only the domain named work
+    kitty --resume work
+    # Only the group named mail in it
+    kitty --resume work mail
+
+Any other options must come before the name of the domain.
+
+Without a name:
+
+* If there is a single :ref:`group <domain_groups>` to resume, its windows are
+  opened.
+* If there are more, or there are programs left running on :ref:`other computers
+  <domain_ssh>`, you choose from a list.
+* If there are none, kitty starts normally. So you can always start kitty this
+  way, for example, from your desktop.
+
+When you name a domain that has nothing running in it, you can choose to retry
+or to start kitty normally. Unlike :ac:`connect_domain`, resuming never starts
+programs in a domain. The :opt:`startup_session` and :option:`kitty --directory`
+are used only when kitty starts normally.
+
+If the only group in the domain is being used by another kitty, you are asked if
+you want to take control of it. To not be asked, use :option:`kitty
+--take-control` or :option:`kitty --read-only`, see :ref:`domain_read_only`.
+
+If :opt:`restore_session_after_logout` restores windows, that is done first, and
+then whatever is still not open is resumed. With :option:`kitty
+--single-instance`, the windows are opened in the already running kitty. Groups
+that are already open in it are not considered, unless you name their domain, in
+which case the open windows are focused.
+
+
+.. _domain_closing:
+
+What happens to a program when...
+------------------------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - When
+     - The program
+   * - You quit kitty, close an OS window, or kitty crashes
+     - keeps running
+   * - You use :ac:`detach_domain` or :ac:`detach_group`
+     - keeps running, only the windows are closed
+   * - The connection to another computer is lost
+     - keeps running, kitty connects again
+   * - kitty is updated
+     - keeps running
+   * - You close its window or tab
+     - ends, just as for windows that are not in a domain
+   * - You close a :ref:`read-only <domain_read_only>` window
+     - keeps running
+   * - You use ``kitten domain kill``
+     - ends
+   * - The computer it is running on is restarted
+     - ends, use :ref:`session files <domain_session_files>` to run it again
+   * - You log out of the computer it is running on
+     - depends on the system, see :ref:`below <domain_logout>`
+
+Since they keep running, programs in domains are not counted when kitty asks for
+confirmation before quitting, see :opt:`confirm_os_window_close`.
+
+**If a program ends while kitty is not connected**, its window is kept. The next
+time you connect, it shows the final output of the program and its exit code.
+Press :kbd:`R` to run the program again in the same window, with the environment
+and working directory it originally had, or :kbd:`Enter` to close the window.
+Programs that were given input by kitty, for example with :option:`launch
+--stdin-source`, cannot be run again.
+
+**If you close a window while there is no connection**, its program is ended
+when kitty connects again. If kitty does not, for example, because it was the
+last window in the domain, the program keeps running. Use :ac:`connect_domain`
+to get it back.
+
+
+.. _domain_ssh:
+
+Domains on other computers
+----------------------------
+
+Programs can be run in domains on any Linux or macOS computer you can connect to
+with :program:`ssh`. Everything after the first space in the address is passed
+to :program:`ssh`, for example::
+
+    domain server ssh://me@example.com
+    domain project ssh://example.com:2222/project -J jumphost -o Compression=yes
+
+The host can also be an alias from :file:`~/.ssh/config`. All the settings there
+are used, as are those in :file:`ssh.conf`, see :doc:`the ssh kitten
+</kittens/ssh>`, except for ``forward_remote_control``, ``delegate``,
+``share_connections`` and those that change how the window looks.
+
+The name after the host is that of the domain on the other computer, where it is
+:code:`local:name`. So when you are sitting at that computer, you can use the
+same domain without :program:`ssh`. Characters with a special meaning in URLs
+have to be percent-encoded.
+
+Logging in
+    If :program:`ssh` needs a password, or wants to ask you something else, it
+    does so over the window that is connecting, only once for all the windows in
+    the domain.
+
+Losing the connection
+    kitty connects again automatically, as long as nothing has to be asked. If
+    you do have to log in, the windows say so and you press :kbd:`Enter` in one
+    of them. Whatever you type while there is no connection is discarded. A
+    connection over which nothing arrives for 45 seconds is considered to be
+    lost, there is no need to setup keep alive messages for :program:`ssh`.
+
+What is needed on the other computer
+    Only :program:`kitten`, version 1.0.0 or newer. If there is none, it is
+    installed the same way as by the ssh kitten. If the ssh kitten already
+    installed an older one, that is updated. A :program:`kitten` you installed
+    yourself is not changed.
+
+Environment and working directory
+    Programs are run with the environment of the other computer, as when logging
+    in to it. Only the variables set with :option:`launch --env` or ``env`` in
+    :file:`ssh.conf` are added to it. The directory to run them in,
+    :option:`launch --cwd`, is also one on the other computer.
+
+kitty remembers the domains in which it left programs running. They are in the
+lists shown by :ac:`connect_domain` and :ref:`kitty --resume <domain_resume>`,
+but are only connected to when you choose them. If one of them no longer exists,
+use ``kitten domain forget``.
+
+.. note::
+   Until version 1.0.0 is released, the :ref:`nightly build <nightly>` of
+   :program:`kitten` is installed for domains. To get a newer nightly build
+   later, run ``~/.local/share/kitty-ssh-kitten/kitty/bin/kitten update-self
+   --fetch-version nightly`` on the other computer, followed by ``kitten domain
+   upgrade`` with the same :program:`kitten`.
+
+
+.. _domain_read_only:
+
+Using several kitty instances
+--------------------------------
+
+The windows in a domain can be open in any number of kitty instances, for
+example, on your desktop and your laptop. One of them has control, the others
+can watch. When you connect to windows that are being used by another kitty, you
+are asked if you want to take control or only view them. To not be asked, use::
+
+    map f6 connect_domain --take-control work
+    map f7 connect_domain --read-only work
+
+When another kitty takes control, your windows become read-only. To take it
+back, use :ac:`take_control` or press any key in one of them, and you will be
+asked.
+
+Read-only windows show everything that happens in the programs, but what you
+type is not sent to them.
+
+* The size of the screen is that of the window being used. If the read-only
+  window is larger, the rest of it is blank. If it is smaller, it shows only a
+  part of the screen, following the cursor.
+* Scrolling, selecting text, etc. work as usual. Requests of the programs, such
+  as to change the clipboard or to show notifications, only have an effect in
+  the kitty that has control.
+* A slow connection to a read-only window does not slow down the programs, some
+  of the output is skipped instead.
+* Closing a read-only window does not end its program.
+
+
+.. _domain_groups:
+
+Groups
+---------
+
+The windows in a domain can be divided into groups. You can connect to, detach
+from and take control of every group separately, for example, to use one for
+mail and another for a project. Compared to using several domains, they share
+the same daemon and, for other computers, the same connection.
+
+To create a group, connect to it::
+
+    map f8 connect_domain work mail
+    map f9 connect_domain work project
+
+New windows are created in the group of the window their working directory is
+taken from, otherwise in the default group. When you connect to a domain that
+has several groups, without specifying one, you choose from a list.
+
+Groups are unrelated to :doc:`sessions </sessions>`, which are files describing
+windows to create. A group consists of windows that are running at present and
+exists for as long as there are any.
+
+
+.. _domain_session_files:
+
+Domains in session files
+--------------------------
+
+:doc:`Session files </sessions>` and domains complement each other. The session
+file describes what to run and the domain keeps it running. Together, they get
+everything back, even after the computer is restarted.
+
+When you save a session file with :ac:`save_as_session`, it records which
+windows are in domains. When you load it, for example with :ac:`goto_session` or
+:option:`kitty --session`, every such window
+
+* is connected to its program, if that is still running,
+* shows how the program ended, if it ended while kitty was not connected,
+* otherwise, runs the program in the domain, for example, because the computer
+  was restarted or because the original window is already open in this kitty.
+
+If the windows are being used by another kitty, they are :ref:`read-only
+<domain_read_only>` here, until you take control.
+
+In session files you write yourself, use the ``domain`` keyword to run the
+programs in a tab in a domain, optionally followed by the name of a :ref:`group
+<domain_groups>`::
+
+    new_tab mail
+    domain work mail
+    launch mutt
+    launch
+
+This always runs new programs. To get back the windows of a domain, use
+:ac:`connect_domain` or :ref:`kitty --resume <domain_resume>`.
+
+
+.. _domain_recipes:
+
+Recipes
+----------
+
+Always use a domain
+^^^^^^^^^^^^^^^^^^^^^^
+
+To never lose anything when kitty quits, start kitty with ``kitty --resume`` and
+have it create its first window in a domain, when there is nothing to resume. In
+:file:`kitty.conf`::
+
+    startup_session domain.kitty-session
+    map kitty_mod+enter new_window_with_cwd
+    map kitty_mod+t new_tab_with_cwd
+    map kitty_mod+n new_os_window_with_cwd
+
+and in :file:`domain.kitty-session`, in the same directory::
+
+    domain local:
+    launch
+
+
+Run something long, then go home
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+This runs a command on the server and, because of :option:`launch --hold`, keeps
+the window open with a shell in it once the command is done, so that you can see
+its output::
+
+    map f10 launch --domain=server --cwd=~/project --hold make release
+
+Quit kitty whenever you like. Connect to the domain later, to see how it went.
+
+
+Tell which windows are in a domain
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Show the domain of the active window in the tab bar, using
+:opt:`tab_title_template`::
+
+    tab_title_template "{title}{' @' + domain if domain else ''}"
+
+To :ref:`match <search_syntax>` the windows belonging to a domain, use
+:code:`domain:`, for example:
+
+.. code-block:: sh
+
+    kitten @ focus-window --match domain:work
+
+
+.. _domain_managing:
+
+Managing domains
+-------------------
+
+To see what is running in your domains, along with the id of every window, use:
+
+.. code-block:: sh
+
+    # Everything on this computer
+    kitten domain ls
+    # The domain named server, connecting to the computer it is on
+    kitten domain ls server
+
+To end programs, use:
+
+.. code-block:: sh
+
+    # End everything running in the domain
+    kitten domain kill work
+    # End only the program in a single window
+    kitten domain kill --window=4J7QXK2M work
+
+When you update kitty, domains are updated as well. The first time a newer
+version of kitty connects to a domain that nothing else is connected to, the
+daemon is replaced with the one from the new version. The programs in it keep
+running and are not affected in any way. This also works for :ref:`domains on
+other computers <domain_ssh>`, when the :program:`kitten` there is updated. If
+the new version cannot be used for some reason, the domain continues to use the
+old one. To do it yourself, for example, when the domain is always in use, run:
+
+.. code-block:: sh
+
+    # All domains running on this computer
+    kitten domain upgrade
+    # Only the domain named work
+    kitten domain upgrade work
+
+The windows in kitty are then briefly disconnected and connect again on their
+own.
+
+
+Things to know
+-----------------
+
+.. _domain_logout:
+
+Logging out
+    On Linux systems using systemd, all the processes of a user can be killed
+    when the user logs out, including the daemons of domains. To prevent that
+    run ``loginctl enable-linger``, once. For domains on other computers, run it
+    there.
+
+Environment variables
+    :envvar:`KITTY_PID` and :envvar:`KITTY_WINDOW_ID` are not set for programs
+    run in a domain, since they can outlive the kitty instance that started
+    them. Instead, :envvar:`KITTY_DOMAIN` is set to the address of the domain,
+    :envvar:`KITTY_DOMAIN_WINDOW` to the id of the window in it and
+    :envvar:`KITTY_DOMAIN_PID` to the process id of its daemon.
+
+Remote control
+    :doc:`Remote control </remote-control>` and :doc:`the ssh kitten
+    </kittens/ssh>` work in domains. When kitty is listening on a socket,
+    :envvar:`KITTY_LISTEN_ON` is set to a socket of the domain, that connects to
+    whichever kitty is using the domain at the time. This is not available in
+    domains on other computers. Remote control passwords work only with the
+    kitty instance that started the program.
+
+Problems
+    Errors are logged in files whose names end with :file:`.log`, in the
+    :file:`domains` sub-directory of the kitty cache directory, usually
+    :file:`~/.cache/kitty` on Linux and :file:`~/Library/Caches/kitty` on macOS,
+    of the computer the domain is on.

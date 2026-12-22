@@ -4588,7 +4588,7 @@ class Boss:
             # Only look at what is happening in it, without disturbing another kitty using it
             map f5 connect_domain --read-only work
 
-        See :doc:`domains </domains>` for details.
+        See :doc:`domains </kittens/daemon>` for details.
         """,
     )
     def connect_domain(self, *args: str) -> None:

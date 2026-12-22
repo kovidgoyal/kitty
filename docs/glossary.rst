@@ -178,17 +178,17 @@ Variables that kitty sets when running child programs
 
 .. envvar:: KITTY_DOMAIN
 
-   The address of the :doc:`domain <domains>` the program is run in. Not set
+   The address of the :doc:`domain </kittens/daemon>` the program is run in. Not set
    for programs that are not run in a domain.
 
 .. envvar:: KITTY_DOMAIN_WINDOW
 
-   The id of the window the program is running in, in its :doc:`domain <domains>`. Unlike
+   The id of the window the program is running in, in its :doc:`domain </kittens/daemon>`. Unlike
    :envvar:`KITTY_WINDOW_ID` it remains the same when kitty is restarted.
 
 .. envvar:: KITTY_DOMAIN_PID
 
-   The process id of the daemon of the :doc:`domain <domains>` the program is run in.
+   The process id of the daemon of the :doc:`domain </kittens/daemon>` the program is run in.
 
 .. envvar:: KITTY_PUBLIC_KEY
 
