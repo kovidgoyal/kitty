@@ -2323,6 +2323,9 @@ class Window:
 
         if is_hard_reset and self.program_status.clear():
             self.program_status_changed()
+        # A reset also resets the escape code parser, discarding the rest of
+        # any OSC 52 being received in parts
+        self.clipboard_request_manager.abandon_incomplete_osc52_write()
         # A reset clears the color stack, so the session color schemes, which
         # are associated with color stack entries, are cleared as well
         if self.session_color_schemes.clear():

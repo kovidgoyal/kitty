@@ -520,13 +520,17 @@ class ClipboardRequestManager:
             requests = {d: WriteRequest(d is ClipboardType.primary_selection) for d in destinations}
         # else this is the rest of a write that was too long to be sent in one
         # piece, it has an empty where field, see continue_osc_52() in vt-parser.c
+        error = ''
         for wr in requests.values():
             try:
                 wr.add_base64_data(data)
             except ValueError as e:
                 # OSC 52 has no way to report errors to the client so just
                 # discard the entire request
-                log_error(f'Ignoring OSC 52 clipboard write request as it is not valid base64. Error: {e}')
+                error = str(e)
+        if error:
+            # once for all destinations, they all received the same data
+            log_error(f'Ignoring OSC 52 clipboard write request as it is not valid base64. Error: {error}')
         if is_partial:
             self.osc52_in_flight_write_requests = requests
             return
@@ -534,6 +538,12 @@ class ClipboardRequestManager:
         for wr in requests.values():
             if not wr.aborted:
                 self.handle_write_request(wr)
+
+    def abandon_incomplete_osc52_write(self) -> None:
+        # Called when the parser is reset, so the rest of an OSC 52 write that
+        # was being received in parts will never arrive. Without this a later
+        # OSC 52 with an empty where field would be taken as its continuation.
+        self.osc52_in_flight_write_requests = None
 
     def handle_write_request(self, wr: WriteRequest) -> None:
         wr.flush_base64_data()
@@ -753,4 +763,4 @@ class ClipboardRequestManager:
         if self.in_flight_write_request is not None:
             self.close_permission_dialog(self.in_flight_write_request)
             self.in_flight_write_request = None
-        self.osc52_in_flight_write_requests = None
+        self.abandon_incomplete_osc52_write()
