@@ -259,6 +259,8 @@ class Domain:
         self.login_window_id = 0
         # What is running in it, as far as is known, used only if it is on another computer
         self.program_uids: set[str] = set()
+        # The programs of windows that were closed, to be ended once connected again
+        self.uids_to_kill: set[str] = set()
         self.children: list[DomainChild] = []
         # What else needs the connection, even while it has no requests, such as when asking the user what to open
         self.users: set[object] = set()
@@ -429,6 +431,9 @@ class Domain:
         queue, self.queue = self.queue, []
         for q in queue:
             send_message_to_domain(self.peer_id, q.data, q.fd)
+        uids, self.uids_to_kill = self.uids_to_kill, set()
+        for uid in uids.difference(c.uid for c in self.children):  # unless it was opened again
+            self.kill(uid)
         self.retry_now()  # windows waiting to connect again
 
     # }}}
@@ -544,6 +549,10 @@ class Domain:
                 if not is_connected:
                     self.program_ended(uid)
             elif err.code in (*CONNECTION_ERRORS, NEEDS_USER):
+                self.program_started(uid)  # it is not known to have ended
+                if self.children:
+                    self.uids_to_kill.add(uid)  # connected again for the other windows
+                    return
                 log_error(f'Not connected to the domain {self.address}, so the program of the closed window keeps running in it: {err}')
             else:
                 ignore_result(result, err)

@@ -3030,7 +3030,9 @@ write_to_peer(Peer *peer) {
         on_write_failure(peer);
     } else if (n < 0) {
         if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
-            log_error("write() to peer socket failed with error: %s", strerror(errno));
+            // Losing the connection to a domain is not an error, it is connected to again
+            if (peer->type != DOMAIN_PEER || (errno != EPIPE && errno != ECONNRESET))
+                log_error("write() to peer socket failed with error: %s", strerror(errno));
             on_write_failure(peer);
         }
     } else {

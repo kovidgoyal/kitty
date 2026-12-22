@@ -200,8 +200,8 @@ asks for confirmation, see :opt:`confirm_os_window_close`.
 
 If the connection to the daemon is lost, the window says so and is
 connected again automatically, unless you have to log in for that. If you close
-a window while there is no connection and the domain cannot be reached, its program keeps running, use
-:ac:`connect_domain` to get it back.
+a window while there is no connection, its program is ended when kitty connects again. If kitty does not, for example because it
+was the last window in the domain, the program keeps running, use :ac:`connect_domain` to get it back.
 
 If a program ends while kitty is not connected, its window is kept. The next time you connect,
 it shows the final output of the program and its exit code. Press :kbd:`R` to run the program again, in the same

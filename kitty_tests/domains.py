@@ -484,6 +484,18 @@ boss.child_monitor.mark_for_close(gone.id)
 assert alive(pid[1])
 
 # the connection is kept while something uses it
+# the connection is lost before the daemon gets the request to end a program
+doomed = new_window('echo doomed; exec sleep 100')
+wait_for_start(doomed, 'doomed')
+real_send = domains.send_message_to_domain
+domains.send_message_to_domain = lambda *a: None
+boss.mark_window_for_close(doomed.id)
+wait_for(lambda: doomed.id in boss.closed, 'the window to close')
+kitty.domain.disconnect('test')
+domains.send_message_to_domain = real_send
+assert kitty.domain.uids_to_kill == {doomed.child.uid} and alive(doomed.child.root_pid)
+wait_for(lambda: not alive(doomed.child.root_pid), 'the program to end')
+wait_for(lambda: a.child.state is State.attached and not kitty.domain.uids_to_kill, 'reconnection')
 stale.users.add('test')
 stale.request('list', {})
 wait_for(lambda: stale.peer_id and not stale.waiting, 'the list')

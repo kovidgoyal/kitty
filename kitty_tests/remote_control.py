@@ -984,6 +984,14 @@ wait_for(lambda: events, 'close notification after a write failure')
 assert events == [(pid, None)]
 assert s.recv(1) == b''
 
+# the daemon is gone while messages are being sent to it, which is not logged as an error
+del events[:]
+pid, s = domain()
+assert send_message_to_domain(pid, big)
+s.close()
+wait_for(lambda: events, 'close notification after losing the connection')
+assert events == [(pid, None)]
+
 # messages from a daemon that goes away are received, before the notification
 del events[:]
 pid, s = domain()
