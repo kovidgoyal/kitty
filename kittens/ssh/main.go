@@ -443,7 +443,7 @@ func prepare_exec_cmd(cd *connection_data) string {
 	// line 1129 of ssh.c and on the remote side sshd.c runs the
 	// concatenated command as shell -c cmd
 	if cd.script_type == "py" {
-		return base64.RawStdEncoding.EncodeToString(utils.UnsafeStringToBytes(strings.Join(cd.remote_args, " ")))
+		return base64.StdEncoding.EncodeToString(utils.UnsafeStringToBytes(strings.Join(cd.remote_args, " ")))
 	}
 	args := make([]string, len(cd.remote_args))
 	for i, arg := range cd.remote_args {

@@ -375,6 +375,9 @@ Detailed list of changes
   when ``PATH`` contains a space (:pull:`11004`) or dropping environment
   variables on bash >= 5.2
 
+- ssh kitten: Fix running a command on the remote host failing for most commands
+  when :opt:`kitten-ssh.interpreter` is set to python
+
 - ssh kitten: Split the destination into user and host at the last ``@``, like
   ssh does, so that :file:`ssh.conf` settings apply to user names containing
   an ``@`` (:pull:`11018`)
