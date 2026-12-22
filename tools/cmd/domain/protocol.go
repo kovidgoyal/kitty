@@ -277,6 +277,8 @@ type SessionInfo struct {
 	// The pid of the client that controls the session, zero if there is none
 	ControlledBy int          `json:"controlled_by"`
 	Windows      []WindowInfo `json:"windows"`
+	// Only present in the output of kitten domain ls
+	Layouts []Layout `json:"layouts,omitempty"`
 }
 
 type WindowInfo struct {

@@ -146,8 +146,9 @@ Detailed list of changes
 
 - Run programs in :doc:`domains <domains>` so that they keep running when kitty
   quits, using :option:`launch --domain`. Use :ac:`connect_domain` to get their
-  windows back, arranged as they were, and :code:`kitten domain` to list the
-  domains and the programs in them (:iss:`11109`)
+  windows back, arranged as they were, or :option:`kitty --resume` to do so when
+  starting kitty, and :code:`kitten domain` to list the domains and the programs
+  in them (:iss:`11109`)
 
 - The confirmations and questions kitty asks, such as when closing a tab or OS
   window or when a program wants to read the clipboard, are now shown in

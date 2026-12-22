@@ -216,6 +216,7 @@ from .utils import (
 from .window import CommandOutput, CwdRequest, Window, global_watchers
 
 if TYPE_CHECKING:
+    from .domain_resume import Request as ResumeRequest
     from .fast_data_types import OSWindowSize
     from .rc.base import ResponseType
 # }}}
@@ -1241,6 +1242,17 @@ class Boss:
                 self.launch_urls(*cmdline_args_for_open, no_replace_window=True)
                 return None
             args.args = rest
+            resume_request: ResumeRequest | None = None
+            if args.resume:
+                from .domain_resume import invalid_resume_args, take_request
+
+                args.session = data['session_arg']
+                if err := invalid_resume_args(args):
+                    self.show_error(_('Invalid single instance command received'), err)
+                    if n := data.get('notify_on_os_window_death'):
+                        self.notify_on_os_window_death(n)
+                    return None
+                resume_request = take_request(args)
             opts = create_opts(args)
             if data['session_data']:
                 if data['session_data'] == 'none':
@@ -1259,19 +1271,11 @@ class Boss:
             from .child import process_env
 
             clean_env = process_env(data['environ'])
-            focused_os_window = os_window_id = 0
-            for session in create_sessions(opts, args, respect_cwd=True, env_when_no_session=clean_env):
-                if not session.has_non_background_processes:
-                    # background only do not create an OS Window
-                    from .launch import LaunchSpec, launch
+            wstate = args.start_as if args.start_as and args.start_as != 'normal' else None  # ty: ignore[redundant-condition]
+            notify_address = data.get('notify_on_os_window_death')
+            created: set[int] = set()
 
-                    for tab in session.tabs:
-                        for window in tab.windows:
-                            if window.is_background_process:
-                                assert isinstance(window.launch_spec, LaunchSpec)
-                                launch(get_boss(), window.launch_spec.opts, window.launch_spec.args)
-                    continue
-                wstate = args.start_as if args.start_as and args.start_as != 'normal' else None  # ty: ignore[redundant-condition]
+            def add_os_window(session: Session) -> int:
                 os_window_id = self.add_os_window(
                     session,
                     wclass=args.cls,
@@ -1283,8 +1287,6 @@ class Boss:
                     x=pos_x,
                     y=pos_y,
                 )
-                if session.focus_os_window:
-                    focused_os_window = os_window_id
                 global_opts = get_options()
                 if opts.background_opacity != global_opts.background_opacity:
                     self._set_os_window_background_opacity(os_window_id, opts.background_opacity)
@@ -1298,12 +1300,52 @@ class Boss:
                         tint=opts.background_tint,
                         tint_gaps=opts.background_tint_gaps,
                     )
-                if n := data.get('notify_on_os_window_death'):
-                    self.os_window_death_actions[os_window_id] = partial(self.notify_on_os_window_death, n)
-            if focused_os_window > 0:
-                focus_os_window(focused_os_window, True, activation_token)
-            elif activation_token and is_wayland() and os_window_id:
-                focus_os_window(os_window_id, True, activation_token)
+                if notify_address:
+                    self.os_window_death_actions[os_window_id] = partial(self.notify_on_os_window_death, notify_address)
+                created.add(os_window_id)
+                return os_window_id
+
+            def start_normally() -> None:
+                focused_os_window = os_window_id = 0
+                default_session = opts.startup_session if resume_request is not None else None
+                for session in create_sessions(opts, args, respect_cwd=True, env_when_no_session=clean_env, default_session=default_session):
+                    if not session.has_non_background_processes:
+                        # background only do not create an OS Window
+                        from .launch import LaunchSpec, launch
+
+                        for tab in session.tabs:
+                            for window in tab.windows:
+                                if window.is_background_process:
+                                    assert isinstance(window.launch_spec, LaunchSpec)
+                                    launch(get_boss(), window.launch_spec.opts, window.launch_spec.args)
+                        continue
+                    os_window_id = add_os_window(session)
+                    if session.focus_os_window:
+                        focused_os_window = os_window_id
+                if focused_os_window > 0:
+                    focus_os_window(focused_os_window, True, activation_token)
+                elif activation_token and is_wayland() and os_window_id:
+                    focus_os_window(os_window_id, True, activation_token)
+
+            if resume_request is None:
+                start_normally()
+            else:
+                from .domain_resume import Resume
+
+                def on_resumed(os_window_ids: list[int]) -> None:
+                    def notify(address: str, existing_action: Callable[[], None] | None) -> None:
+                        self.notify_on_os_window_death(address)
+                        if existing_action is not None:
+                            existing_action()
+
+                    if notify_address and not os_window_ids:
+                        self.notify_on_os_window_death(notify_address)
+                    for os_window_id in os_window_ids:
+                        if notify_address and os_window_id not in created:
+                            # it was already open and something else can also be waiting for it to close
+                            self.os_window_death_actions[os_window_id] = partial(notify, notify_address, self.os_window_death_actions.get(os_window_id))
+
+                Resume(self, resume_request, add_os_window, start_normally, on_resumed, activation_token).start()
         else:
             log_error('Unknown message received over single instance socket, ignoring')
         return None
@@ -1781,7 +1823,7 @@ class Boss:
         if osw_id is not None:
             cocoa_minimize_os_window(osw_id)
 
-    def start(self, first_os_window_id: int, startup_sessions: Iterable[Session]) -> None:
+    def start(self, first_os_window_id: int, startup_sessions: Iterable[Session], create_windows: Callable[[int], None] | None = None) -> None:
         if not getattr(self, 'io_thread_started', False):
             self.child_monitor.start()
             self.io_thread_started = True
@@ -1793,6 +1835,8 @@ class Boss:
                 sess = create_sessions(get_options(), self.args, special_window=SpecialWindow([kitty_exe(), '+runpy', 'input()']))
                 self.startup_first_child(first_os_window_id, startup_sessions=tuple(sess))
                 self.launch_urls(*urls)
+            elif create_windows is not None:
+                create_windows(first_os_window_id)
             else:
                 self.startup_first_child(first_os_window_id, startup_sessions=startup_sessions)
 
@@ -4486,6 +4530,7 @@ class Boss:
         callback: Callable[[_T | str | None], None],
         subtitle: str = '',
         hints_args: tuple[str, ...] | None = None,
+        window: Window | None = None,  # the window over which the list is shown, defaults to the active window
     ) -> Window | None:
         lines = [title, subtitle, ' '] if subtitle else [title, ' ']
         idx_map: list[_T | str | None] = []
@@ -4510,6 +4555,7 @@ class Boss:
             'hints',
             args=('--ascending', '--customize-processing=::import::kitty.choose_entry', '--window-title', title, *(hints_args or ())),
             input_data='\r\n'.join(lines).encode('utf-8'),
+            window=window,
             custom_callback=done,
             action_on_removal=done2,
         )

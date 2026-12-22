@@ -273,6 +273,7 @@ class TestDomainLayout(BaseTest):
         class TestConnector(Connector):
             def open(self, session, documents):
                 opened.append((session['name'], self.take_control))
+                return []
 
             def start_shell(self, session_name):
                 opened.append((f'new:{session_name}', self.take_control))
@@ -282,7 +283,8 @@ class TestDomainLayout(BaseTest):
         boss = SimpleNamespace(
             domains=SimpleNamespace(get=lambda address: domain),
             choose=lambda msg, callback, *a, **kw: prompts.append((msg, callback)),
-            choose_entry=lambda title, entries, callback: choices.append((list(entries), callback)),
+            add_os_window=lambda session: 1,
+            choose_entry=lambda title, entries, callback, window=None: choices.append((list(entries), callback)),
             show_error=lambda *a: errors.append(a),
         )
 

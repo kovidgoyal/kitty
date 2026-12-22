@@ -204,6 +204,11 @@ func EntryPoint(root *cli.Command) {
 		Default: "text",
 		Help:    "The format of the output, either text for humans or JSON.",
 	})
+	ls.Add(cli.OptionSpec{
+		Name: "--with-layouts",
+		Type: "bool-set",
+		Help: "!",
+	})
 	kill := parent.AddSubCommand(&cli.Command{
 		Name:             "kill",
 		Usage:            "[options] domain",

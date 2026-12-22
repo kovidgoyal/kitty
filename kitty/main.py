@@ -86,6 +86,7 @@ from .utils import (
 
 if TYPE_CHECKING:
     from .boss import FirstWindowExitCode
+    from .domain_resume import ResumeAtStartup
 
 
 def set_custom_ibeam_cursor() -> None:
@@ -349,6 +350,12 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
 
     global _is_panel_kitten
     _is_panel_kitten = run_app.cached_values_name == 'panel'
+    resume: ResumeAtStartup | None = None
+    if getattr(args, 'resume', False):
+        from . import domain_resume
+
+        if (request := domain_resume.take_request(args)) is not None:
+            resume = domain_resume.ResumeAtStartup(request)
     if _is_panel_kitten and run_app.layer_shell_config and run_app.layer_shell_config.output_name in ('list', 'listjson'):
         list_monitors(run_app.layer_shell_config.output_name == 'listjson')
         return None
@@ -370,7 +377,10 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
         restored = None if _is_panel_kitten else logout_snapshot_to_restore(opts, args)
         if restored is not None and restored.sessions:
             startup_sessions = restored.sessions
+        elif resume is not None and (sessions := resume.wait_for_decision()):
+            startup_sessions = sessions
         else:
+            resume = None
             try:
                 startup_sessions = tuple(create_sessions(opts, args, default_session=opts.startup_session))
             except Exception as e:
@@ -417,7 +427,12 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
             )
         startup_timing('First OS Window created')
         boss = Boss(opts, args, cached_values, global_shortcuts, talk_fd)
-        boss.start(window_id, startup_sessions)
+        if resume is None or (restored is not None and restored.sessions):
+            boss.start(window_id, startup_sessions)
+            if resume is not None:
+                resume.run_after_restore(boss)
+        else:
+            boss.start(window_id, (), lambda first_os_window_id: resume.run(boss, first_os_window_id))
         startup_timing('Boss created and started')
         if restored is not None:
             try:
@@ -691,6 +706,11 @@ def kitty_main(called_from_panel: bool = False) -> int:
         cli_opts.args = []
     else:
         cli_opts.args = rest
+    if not called_from_panel and cli_opts.resume:
+        from .domain_resume import invalid_resume_args
+
+        if err := invalid_resume_args(cli_opts):
+            raise SystemExit(err)
     if cli_opts.debug_startup:
         krd = getattr(sys, 'kitty_run_data', {})
         set_startup_timing(krd.get('launch_time', 0), krd.get('python_initialized_time', 0))

@@ -107,7 +107,7 @@ type DomainInfo struct {
 	Sessions []SessionInfo `json:"sessions"`
 }
 
-func domain_info(address Address) (ans DomainInfo, err error) {
+func domain_info(address Address, with_layouts bool) (ans DomainInfo, err error) {
 	c, err := Connect(address)
 	if err != nil {
 		return
@@ -117,11 +117,20 @@ func domain_info(address Address) (ans DomainInfo, err error) {
 	if err = c.Request("list", nil, &l); err != nil {
 		return
 	}
+	if with_layouts && slices.Contains(c.Daemon.Features, feature_layouts) {
+		for i := range l.Sessions {
+			var r GetLayoutsResult
+			if err = c.Request("get-layouts", GetLayoutsArgs{l.Sessions[i].Name}, &r); err != nil {
+				return
+			}
+			l.Sessions[i].Layouts = r.Layouts
+		}
+	}
 	return DomainInfo{Address: address.String(), Names: []string{}, Pid: c.Daemon.Pid, Sessions: l.Sessions}, nil
 }
 
 // The domains that are running, with problems communicating with any of them in errs
-func running_domains() (ans []DomainInfo, errs []error) {
+func running_domains(with_layouts bool) (ans []DomainInfo, errs []error) {
 	ans = []DomainInfo{}
 	names, err := configured_domains()
 	if err != nil {
@@ -136,7 +145,7 @@ func running_domains() (ans []DomainInfo, errs []error) {
 	}
 	slices.SortFunc(addresses, func(a, b Address) int { return strings.Compare(a.String(), b.String()) })
 	for _, a := range slices.Compact(addresses) {
-		info, err := domain_info(a)
+		info, err := domain_info(a, with_layouts)
 		if err != nil {
 			// what is left behind by a daemon that crashed or by one on another
 			// computer that shares the home directory is not removed, as it can be either
@@ -204,13 +213,14 @@ func format_domains(w io.Writer, domains []DomainInfo, ctx *markup.Context) {
 
 type ls_options struct {
 	OutputFormat string
+	WithLayouts  bool
 }
 
 func run_ls(args []string, opts *ls_options) (rc int, err error) {
 	if len(args) > 0 {
 		return 1, fmt.Errorf("Unexpected arguments: %s", strings.Join(args, " "))
 	}
-	domains, errs := running_domains()
+	domains, errs := running_domains(opts.WithLayouts)
 	if opts.OutputFormat == "json" {
 		e := json.NewEncoder(os.Stdout)
 		e.SetIndent("", "  ")

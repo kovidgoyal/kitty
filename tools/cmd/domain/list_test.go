@@ -27,7 +27,7 @@ func TestDomainList(t *testing.T) {
 	find := func() *DomainInfo {
 		t.Helper()
 		// tests running in parallel can have domains as well
-		domains, _ := running_domains()
+		domains, _ := running_domains(true)
 		if i := slices.IndexFunc(domains, func(x DomainInfo) bool { return x.Address == d.address.String() }); i > -1 {
 			return &domains[i]
 		}
@@ -40,6 +40,15 @@ func TestDomainList(t *testing.T) {
 	info := find()
 	if info == nil || info.Pid != os.Getpid() || len(info.Sessions) != 1 || info.Sessions[0].Windows[0].Title != "the title" {
 		t.Fatalf("Unexpected listing: %#v", info)
+	}
+	if err := c.Request("set-layout", SetLayoutArgs{Session: "s", Layout: Layout{Id: "1", Uids: []string{a}, Layout: "x"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if l := find().Sessions[0].Layouts; len(l) != 1 || l[0].Layout != "x" {
+		t.Fatalf("Unexpected layouts: %#v", l)
+	}
+	if di, err := domain_info(d.address, false); err != nil || di.Sessions[0].Layouts != nil {
+		t.Fatalf("Unexpected listing without layouts: %#v with error: %v", di, err)
 	}
 	var out bytes.Buffer
 	format_domains(&out, []DomainInfo{*info}, markup.New(false))

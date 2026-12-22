@@ -10,12 +10,12 @@ import tempfile
 from collections.abc import Callable, Sequence
 from functools import partial
 from gettext import gettext as _
-from typing import IO, NamedTuple, NotRequired, TypedDict, cast
+from typing import NamedTuple, NotRequired, TypedDict, cast
 
-from .constants import clear_handled_signals, is_wayland, kitten_exe
+from .constants import appname, clear_handled_signals, is_wayland, kitten_exe
 from .domain_layout import GroupLayout, OSWindowLayout, TabLayout, WindowLayout, arrange_windows
 from .domains import DEFAULT_SESSION, FEATURE_LAYOUTS, Domain, DomainChild, DomainError, Result, address_of_domain, display_name_of_domain
-from .fast_data_types import get_options
+from .fast_data_types import focus_os_window, get_options
 from .os_window_size import WindowSize, WindowSizes
 from .session import Session
 from .tabs import Tab, TabManager
@@ -34,19 +34,20 @@ class WindowInfo(TypedDict):
     exit_status: NotRequired[int]
 
 
+class SavedLayout(TypedDict):
+    layout: str
+
+
 class SessionInfo(TypedDict):
     name: str
     controlled_by: int
     windows: list[WindowInfo]
+    layouts: NotRequired[list[SavedLayout]]  # present only when asked for
 
 
 class DomainInfo(TypedDict):
     address: str
     sessions: list[SessionInfo]
-
-
-class SavedLayout(TypedDict):
-    layout: str
 
 
 class Target(NamedTuple):
@@ -83,7 +84,14 @@ def describe_session(address: str, s: SessionInfo, uids_open_here: frozenset[str
     return f'{printable(display_name_of_session(address, s["name"]))} — {count}: {summary}' + (f' [{status}]' if status else '')
 
 
-def choose_target(boss: BossType, domains: Sequence[DomainInfo], callback: Callable[[Target], None], other_addresses: Sequence[str] = ()) -> None:
+def choose_target(
+    boss: BossType,
+    domains: Sequence[DomainInfo],
+    callback: Callable[[Target], None],
+    other_addresses: Sequence[str] = (),
+    window: Window | None = None,
+    on_cancel: Callable[[], None] = lambda: None,
+) -> None:
     entries: list[tuple[Target | str | None, str]] = []
     for d in domains:
         uids = open_uids(boss, d['address'])
@@ -94,37 +102,88 @@ def choose_target(boss: BossType, domains: Sequence[DomainInfo], callback: Calla
     def chosen(ans: Target | str | None) -> None:
         if isinstance(ans, Target):
             callback(ans)
+        else:
+            on_cancel()
 
-    boss.choose_entry(_('Select the domain to connect to'), entries, chosen)
+    boss.choose_entry(_('Select the domain to connect to'), entries, chosen, window=window)
+
+
+class Listing:
+    """Get the domains that are running on this computer"""
+
+    def __init__(self, with_layouts: bool = False) -> None:
+        self.output = tempfile.TemporaryFile()
+        cmd = [kitten_exe(), 'domain', 'ls', '--output-format=json']
+        if with_layouts:
+            cmd.append('--with-layouts')
+        try:
+            self.process = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=self.output, preexec_fn=clear_handled_signals)
+        except OSError:
+            self.output.close()
+            raise
+
+    def read(self) -> tuple[list[DomainInfo], str]:
+        """The domains and an error message, if any"""
+        with self.output:
+            self.output.seek(0)
+            try:
+                # present even when some domains could not be listed
+                return cast(list[DomainInfo], json.loads(self.output.read())), ''
+            except ValueError:
+                return [], f'Listing the running domains failed with exit code: {self.process.returncode}'
+
+    def wait(self, timeout: float) -> tuple[list[DomainInfo], str]:
+        try:
+            self.process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+            self.output.close()
+            return [], f'The running domains could not be listed in {timeout} seconds'
+        return self.read()
+
+    def when_finished(self, boss: BossType, callback: Callable[[list[DomainInfo], str], None]) -> None:
+        def finished(wait_status: int, err: Exception | None) -> None:
+            self.process.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
+            callback(*self.read())
+
+        boss.monitor_pid(self.process.pid, finished)
 
 
 def choose_domain(boss: BossType, take_control: bool) -> None:
     """Show all domains on this computer that have windows and those from kitty.conf"""
-    output = tempfile.TemporaryFile()
-    try:
-        p = subprocess.Popen([kitten_exe(), 'domain', 'ls', '--output-format=json'], stdin=subprocess.DEVNULL, stdout=output, preexec_fn=clear_handled_signals)
-    except OSError as err:
-        output.close()
-        boss.show_error(_('Failed to list domains'), str(err))
-        return
-    boss.monitor_pid(p.pid, partial(on_domains_listed, boss, p, output, take_control))
 
-
-def on_domains_listed(boss: BossType, p: 'subprocess.Popen[bytes]', output: IO[bytes], take_control: bool, wait_status: int, err: Exception | None) -> None:
-    p.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
-    with output:
-        output.seek(0)
-        try:
-            # present even when some domains could not be listed
-            domains = cast(list[DomainInfo], json.loads(output.read()))
-        except ValueError:
-            boss.show_error(_('Failed to list domains'), _('Listing domains failed with exit code: {}').format(p.returncode))
+    def listed(domains: list[DomainInfo], error: str) -> None:
+        if error:
+            boss.show_error(_('Failed to list domains'), error)
             return
-    others = tuple(dict.fromkeys((*get_options().domain.values(), address_of_domain(''))))
-    choose_target(boss, domains, lambda t: Connector(boss, t, take_control).start(), others)
+        others = tuple(dict.fromkeys((*get_options().domain.values(), address_of_domain(''))))
+        choose_target(boss, domains, lambda t: Connector(boss, t, take_control).start(), others)
+
+    try:
+        Listing().when_finished(boss, listed)
+    except OSError as err:
+        boss.show_error(_('Failed to list domains'), str(err))
 
 
 # }}}
+
+
+def session_for_document(doc: OSWindowLayout) -> Session:
+    """The properties of the OS window, without any tabs"""
+    s = Session()
+    # as in session files, the defaults are left out so that they can be changed with command line options
+    if doc['wm_class'] != appname:
+        s.os_window_class = doc['wm_class'] or None
+    if doc['wm_name'] != appname:
+        s.os_window_name = doc['wm_name'] or None
+    if (g := doc.get('geometry')) is not None:
+        s.os_window_size = WindowSizes(WindowSize(g['width'], 'px'), WindowSize(g['height'], 'px'))
+        if 'x' in g and 'y' in g and not is_wayland():
+            s.os_window_position = g['x'], g['y']
+        if g['state'] != 'minimized':
+            s.os_window_state = g['state']
+    return s
 
 
 class Connector:
@@ -132,6 +191,10 @@ class Connector:
         self.boss = boss
         self.address, self.session_name = target
         self.take_control = take_control
+        # The window over which questions are asked, the active one if None
+        self.window: Window | None = None
+        self.add_os_window: Callable[[Session], int] = boss.add_os_window
+        self.activation_token = ''
 
     @property
     def domain(self) -> Domain:
@@ -139,6 +202,9 @@ class Connector:
 
     def failed(self, err: DomainError) -> None:
         self.boss.show_error(_('Failed to connect to the domain: {}').format(display_name_of_domain(self.address)), str(err))
+
+    def cancelled(self) -> None:
+        """The user does not want to connect after all"""
 
     def start(self) -> None:
         self.domain.request('list', {}, self.on_list)
@@ -150,7 +216,8 @@ class Connector:
         sessions = cast(list[SessionInfo], result.get('sessions') or [])
         if self.session_name is None:
             if len(sessions) > 1:
-                choose_target(self.boss, [{'address': self.address, 'sessions': sessions}], self.on_session_chosen)
+                d: DomainInfo = {'address': self.address, 'sessions': sessions}
+                choose_target(self.boss, [d], self.on_session_chosen, window=self.window, on_cancel=self.cancelled)
                 return
             self.session_name = sessions[0]['name'] if sessions else DEFAULT_SESSION
         session = next((s for s in sessions if s['name'] == self.session_name), None)
@@ -176,8 +243,10 @@ class Connector:
             if choice == 't':
                 self.take_control = True
                 self.start()
+            else:
+                self.cancelled()
 
-        self.boss.choose(msg, on_choice, 't:Take control', 'c;red:Cancel', default='t', title=_('Take control?'))
+        self.boss.choose(msg, on_choice, 't:Take control', 'c;red:Cancel', default='t', window=self.window, title=_('Take control?'))
 
     def get_layouts(self, session: SessionInfo) -> None:
         if FEATURE_LAYOUTS in self.domain.features:
@@ -193,22 +262,18 @@ class Connector:
 
     # Creating windows {{{
     def new_os_window(self, doc: OSWindowLayout | None = None) -> TabManager:
-        s = Session()
-        if doc is not None:
-            s.os_window_class, s.os_window_name = doc['wm_class'] or None, doc['wm_name'] or None
-            if (g := doc.get('geometry')) is not None:
-                s.os_window_size = WindowSizes(WindowSize(g['width'], 'px'), WindowSize(g['height'], 'px'))
-                if 'x' in g and 'y' in g and not is_wayland():
-                    s.os_window_position = g['x'], g['y']
-                if g['state'] != 'minimized':
-                    s.os_window_state = g['state']
-        return self.boss.os_window_map[self.boss.add_os_window(s)]
+        s = Session() if doc is None else session_for_document(doc)
+        tm = self.boss.os_window_map[self.add_os_window(s)]
+        # not set from the session for the first OS window when kitty starts
+        tm.wm_class, tm.wm_name = s.os_window_class or tm.wm_class, s.os_window_name or tm.wm_name
+        return tm
 
     def start_shell(self, session_name: str) -> None:
         tab = self.new_os_window().new_tab(empty_tab=True)
         tab.new_window(domain=self.address, domain_session=session_name)
 
-    def open(self, session: SessionInfo, documents: Sequence[str]) -> None:
+    def open(self, session: SessionInfo, documents: Sequence[str]) -> list[int]:
+        """Returns the ids of the OS windows that were created, or of the one that was focused"""
         # Windows can have been opened since the list of windows was requested
         already_open = {c.uid: c for c in self.domain.children if c.uid}
         infos = {w['uid']: w for w in session['windows'] if w['uid'] not in already_open}
@@ -221,8 +286,10 @@ class Connector:
                 def key(w: Window) -> tuple[float, bool]:
                     return w.last_focused_at, (tab := w.tabref()) is not None and tab.active_window is w
 
-                self.boss.set_active_window(max(windows, key=key), switch_os_window_if_needed=True)
-            return
+                w = max(windows, key=key)
+                self.boss.set_active_window(w, switch_os_window_if_needed=True, activation_token=self.activation_token)
+                return [w.os_window_id]
+            return []
 
         def child_for(uid: str) -> DomainChild:
             info = infos[uid]
@@ -258,6 +325,9 @@ class Connector:
                     tm.remove(tab)
             if tm.any_window is None:
                 self.boss.mark_os_window_for_close(tm.os_window_id)
+        if self.activation_token and is_wayland():
+            focus_os_window(created[-1].os_window_id, True, self.activation_token)
+        return [tm.os_window_id for tm in created]
 
     # }}}
 

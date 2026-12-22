@@ -87,6 +87,35 @@ happening in the programs, until you press :kbd:`Enter` in any of them, or use :
 back control. Use ``connect_domain --take-control`` to not be asked.
 
 
+.. _domain_resume:
+
+Resuming when starting kitty
+------------------------------
+
+To start kitty with the windows from your domains instead of a new window, use :option:`kitty --resume`::
+
+    # Whatever is running and not being used by another kitty
+    kitty --resume
+    # Only the domain named work
+    kitty --resume work
+    # Only the session named mail in it
+    kitty --resume work mail
+
+Any other options must come before the name of the domain.
+
+Without a name, if there is a single session to resume, its windows are opened. If there are more, you choose from a
+list. If there are none, kitty starts normally, so you can always start kitty this way. When you name
+a domain that has nothing running in it, you can choose to retry or to start kitty normally. If
+the only session it has is being used by another kitty instance, you are asked if you want to take control of it.
+
+Unlike :ac:`connect_domain`, this never starts programs in a domain. The :opt:`startup_session` and
+:option:`kitty --directory` are used only when kitty starts normally. If :opt:`restore_session_after_logout` restores windows, that is done
+first, and then whatever is still not open is resumed.
+
+With :option:`kitty --single-instance`, the windows are opened in the already running kitty instance. Sessions that
+are already open in it are not considered, unless you name their domain, in which case the open windows are focused.
+
+
 Closing windows
 ------------------
 
