@@ -183,9 +183,19 @@ class CwdRequest:
         if not window:
             return ''
         reported_cwd = self.usable_reported_cwd(window)
-        if reported_cwd and not window.child_is_remote and (self.request_type is CwdRequestType.last_reported or window.at_prompt):
+        if reported_cwd and self.is_reported_cwd_current(window):
             return reported_cwd
         return self.cwd_of_process(window)
+
+    def is_reported_cwd_current(self, window: 'Window') -> bool:
+        return not window.child_is_remote and (self.request_type is CwdRequestType.last_reported or window.at_prompt)
+
+    @property
+    def is_from_process(self) -> bool:
+        "Whether modify_argv_for_launch_with_cwd() uses the directory of a process, rather than one the shell reported"
+        if (window := self.window) is None:
+            return False
+        return not self.usable_reported_cwd(window) or not (window.ssh_kitten_cmdline() or self.is_reported_cwd_current(window))
 
     def usable_reported_cwd(self, window: 'Window') -> str:
         reported_cwd = path_from_osc7_url(window.screen.last_reported_cwd) if window.screen.last_reported_cwd else ''
@@ -251,7 +261,7 @@ class CwdRequest:
                         env.pop(k, None)
                     set_env_in_cmdline(env, argv, clone=False)
                 return ''
-            if not window.child_is_remote and (self.request_type is CwdRequestType.last_reported or window.at_prompt):
+            if self.is_reported_cwd_current(window):
                 return reported_cwd
         return self.cwd_of_process(window)
 
@@ -320,6 +330,7 @@ class WindowDict(TypedDict):
     in_alternate_screen: bool
     neighbors: NeighborsMap
     session_name: str
+    domain: str
     needs_attention: bool
     has_activity_since_last_focus: bool
     program_status: list[dict[str, Any]]
@@ -531,6 +542,7 @@ class WindowCreationSpec(NamedTuple):
     hold_after_ssh: bool = False
     spacing: tuple[str, ...] = ()
     user_vars: tuple[tuple[str, str], ...] = ()
+    domain: str = ''
 
 
 def pagerhist(screen: Screen, as_ansi: bool = False, add_wrap_markers: bool = True, upto_output_start: bool = False) -> str:
@@ -1314,7 +1326,7 @@ class Window:
 
     @property
     def has_running_program(self) -> bool:
-        return not self.at_prompt
+        return not self.at_prompt and not self.child.has_ended
 
     def matches(self, field: str, pat: MatchPatternType, active_session: str, most_recent_session: str) -> bool:
         if isinstance(pat, tuple):
@@ -1337,6 +1349,11 @@ class Window:
                 if pat.search(x) is not None:
                     return True
             return False
+        if field == 'domain':
+            from .domains import names_of_domain
+
+            address = self.child.domain_address
+            return any(pat.search(x) is not None for x in (address, *names_of_domain(address)))
         if field == 'session':
             # Windows created in no session can belong to the session of their tab
             session_name = self.effective_session_name
@@ -3071,6 +3088,7 @@ class Window:
             'in_alternate_screen': self.screen.is_using_alternate_linebuf(),
             'neighbors': neighbors_map,
             'session_name': self.created_in_session_name,
+            'domain': self.child.domain_address,
             'needs_attention': self.needs_attention,
             'has_activity_since_last_focus': self.has_activity_since_last_focus,
             'program_status': self.program_status.as_list(),
@@ -3195,6 +3213,8 @@ class Window:
                 ans.append(f'--watcher={wr}')
             if self.creation_spec.hold:
                 ans.append('--hold')
+            if self.creation_spec.domain:
+                ans.append(f'--domain={self.creation_spec.domain}')
         ans.extend(f'--var={k}={v}' for k, v in self.user_vars.items())
         ans.extend(self.padding.as_launch_args())
         ans.extend(self.margin.as_launch_args('margin'))

@@ -580,6 +580,38 @@ func TestDomainPrograms(t *testing.T) {
 	}
 }
 
+// Programs can be given input and run in the directory of a process in another window
+func TestDomainStdinAndCwd(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	big := strings.Repeat("x", 256*1024)
+	_, conn := c.run(`wc -c; test -t 0 || echo not tty; read x </dev/tty; echo got=$x`, func(a *NewWindowArgs) { a.Stdin = []byte(big) })
+	if out := read_until(t, conn, "not tty"); !strings.Contains(out, fmt.Sprint(len(big))) {
+		t.Fatalf("The program did not get all of its input: %#v", out)
+	}
+	write(t, conn, "typed\n")
+	read_until(t, conn, "got=typed")
+	c.next_event()
+	// the data is not read
+	uid, _ := c.run("exit 7", func(a *NewWindowArgs) { a.Stdin = []byte(big) })
+	if e := c.next_event(); !strings.Contains(e, uid) || !strings.Contains(e, `"exit_status":7`) {
+		t.Fatalf("Unexpected event: %s", e)
+	}
+
+	uid, conn = c.run(`cd /usr; (cd /; echo ready; exec sleep 100)`)
+	read_until(t, conn, "ready")
+	eventually(t, "sleep to run", func() bool { return d.find_window(uid).cwd_of_process("current") == "/" })
+	for _, x := range []struct{ uid, process, want string }{
+		{uid, "root", "/usr"}, {uid, "current", "/"}, {uid, "oldest", "/usr"}, {"none", "root", "/dev"},
+	} {
+		_, conn = c.run(`echo "cwd=$(pwd -P)=$PWD="`, func(a *NewWindowArgs) {
+			a.Cwd, a.Env, a.CwdFrom = "/dev", append(a.Env, "PWD=/dev"), &CwdFrom{x.uid, x.process}
+		})
+		read_until(t, conn, "cwd="+x.want+"="+x.want+"=")
+		c.next_event()
+	}
+}
+
 // The client reads the files used to transmit images after the screen, the screen must not remove them
 func TestDomainImageFiles(t *testing.T) {
 	d := run_daemon(t)
@@ -688,10 +720,11 @@ func TestDomainProtocol(t *testing.T) {
 }
 
 func TestDomainAddress(t *testing.T) {
+	// must match test_domain_address
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	for spec, want := range map[string]string{
-		"": "local:", "local:": "local:", "local:a b": "local:a b", "unix:/a/../b": "unix:/b", "unix:~/x": "unix:" + home + "/x",
+		"": "local:", "local:": "local:", "local:a b": "local:a b", "unix:/a/../b": "unix:/b", "unix://a": "unix:/a", "unix:~/x": "unix:" + home + "/x",
 	} {
 		if a, err := ParseAddress(spec); err != nil || a.String() != want {
 			t.Errorf("%#v was parsed as %v with error: %v", spec, a, err)

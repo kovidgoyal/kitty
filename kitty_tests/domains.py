@@ -19,6 +19,7 @@ import kitty.domains as domains
 from kitty.child import BaseChild
 from kitty.domains import DomainChild, Domains, State
 from kitty.fast_data_types import GLFW_FKEY_ENTER, ChildMonitor, KeyEvent, Screen, close_connection_to_domain, monitor_pid, report_reaped_pids, set_boss
+from kitty.window import CwdRequest
 from kitty_tests.base import BaseTest
 
 BaseTest().set_options({'shell_integration': frozenset({'disabled'})})
@@ -81,8 +82,8 @@ class Kitty:
     def __init__(self):
         self.domain = boss.domains.by_address[address] = domains.Domain(address)
 
-    def new_window(self, script):
-        child = DomainChild(['/bin/sh', '-c', script], '/')
+    def new_window(self, script, **kw):
+        child = DomainChild(['/bin/sh', '-c', script], '/', **kw)
         child.domain = self.domain
         child.fork()
         new_window.counter += 1
@@ -173,6 +174,17 @@ w = new_window('exec sleep 101')
 child = w.child
 boss.mark_window_for_close(w.id)
 wait_for(lambda: w.id in boss.closed and child.root_pid and not alive(child.root_pid), 'program closed while starting to end')
+
+# input, and the working directory of a process in another window
+w = new_window('cd /usr; echo ready; exec sleep 100')
+wait_for_start(w, 'ready')
+cwd_from = CwdRequest(w)
+w.get_cwd_of_child = lambda oldest=False: '/'  # out of date
+piped = kitty.new_window('echo "$PWD-$(cat)-"; read x </dev/tty', stdin=b'some input', cwd_from=cwd_from)
+wait_for_start(piped, '/usr-some input-')
+for x in (w, piped):
+    boss.mark_window_for_close(x.id)
+wait_for(lambda: w.id in boss.closed and piped.id in boss.closed, 'windows to close')
 
 # running something that does not exist
 bad = DomainChild(['/does/not/exist'], '/')
@@ -303,3 +315,30 @@ class TestDomains(BaseTest):
             q = name.encode().hex()
             expected = f'1+r{q}' + (f'={val.encode().hex()}' if val else '')
             self.ae(tuple(get_capabilities(q, opts)), (expected,), name)
+
+    def test_domain_address(self):
+        from kitty.domains import address_of_domain, names_of_domain
+        from kitty.options.utils import domain, parse_domain_address
+
+        # must match TestDomainAddress
+        home = os.path.expanduser('~')
+        for spec, expected in {
+            '': 'local:',
+            'local:': 'local:',
+            'local:a b': 'local:a b',
+            'unix:/a/../b': 'unix:/b',
+            'unix://a': 'unix:/a',
+            'unix:~/x': f'unix:{home}/x',
+        }.items():
+            self.ae(parse_domain_address(spec), expected)
+        for spec in ('local', 'x:y', 'unix:', 'unix:rel', 'local:a\nb', 'unix:@', 'ssh://host'):
+            self.assertRaises(ValueError, parse_domain_address, spec)
+        self.ae(tuple(domain('work  local:my work', ())), (('work', 'local:my work'),))
+        for spec in ('work', 'a:b local:', '. local:', 'work rel'):
+            self.assertRaises(ValueError, lambda: tuple(domain(spec, ())))
+        self.set_options({'domain': {'work': 'local:w'}})
+        self.ae(address_of_domain('work'), 'local:w')
+        self.ae(address_of_domain('local:x'), 'local:x')
+        self.ae(names_of_domain('local:w'), ('work',))
+        self.ae(names_of_domain(''), ())
+        self.assertRaises(ValueError, address_of_domain, 'unknown')

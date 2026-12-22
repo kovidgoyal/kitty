@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/kovidgoyal/kitty/tools/tty"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -109,6 +110,17 @@ func (w *window) process_info() (ans process_info_event) {
 		}
 	}
 	return
+}
+
+// The working directory of the root, oldest foreground or newest foreground process
+func (w *window) cwd_of_process(which string) string {
+	info := w.process_info()
+	if n := len(info.Foreground); n > 0 && which != "root" {
+		if cwd := info.Foreground[utils.IfElse(which == "oldest", 0, n-1)].Cwd; cwd != "" {
+			return cwd
+		}
+	}
+	return info.Root.Cwd
 }
 
 // Run f with the file descriptor of the pty. Not using Fd(), which can make it blocking.

@@ -65,6 +65,7 @@ class TabBarData(NamedTuple):
     last_focused_window_with_progress_id: int = 0
     session_name: str = ''
     active_session_name: str = ''
+    domain: str = ''
 
 
 class DrawData(NamedTuple):
@@ -393,6 +394,7 @@ def evaluate_title_template(draw_data: DrawData, tab: TabBarData, index: int, ma
         'layout_name': tab.layout_name,
         'session_name': tab.session_name,
         'active_session_name': tab.active_session_name,
+        'domain': tab.domain,
         'num_windows': tab.num_windows,
         'num_window_groups': tab.num_window_groups,
         'title': tab.title,

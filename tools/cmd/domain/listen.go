@@ -3,6 +3,7 @@
 package domain
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -41,10 +44,12 @@ type listener struct {
 	socket_info, lock_file_info fs.FileInfo
 	lock                        *os.File
 	closed                      bool
-	stop_checking               chan struct{}
+	// Set when there is a file to be removed on exit
+	registration_path string
+	stop_checking     chan struct{}
 }
 
-func (l *listener) lock_path() string { return l.path + ".lock" }
+func (l *listener) lock_path() string { return l.path + lock_suffix }
 
 func listen(address Address) (l *listener, err error) {
 	l = &listener{address: address, stop_checking: make(chan struct{})}
@@ -60,6 +65,7 @@ func listen(address Address) (l *listener, err error) {
 		l.release_lock()
 		return nil, err
 	}
+	l.register()
 	if !address.is_abstract() {
 		go l.keep_socket()
 	}
@@ -111,6 +117,19 @@ func (l *listener) acquire_lock() error {
 			return err
 		}
 		return nil
+	}
+}
+
+// Allow the domain to be found by registered_domains(). Not being able to do so
+// does not prevent it from being used.
+func (l *listener) register() {
+	if l.address.Scheme != "unix" {
+		return
+	}
+	if path, err := l.address.registration_path(); err == nil {
+		if data, err := json.Marshal(lock_info{l.address.String(), os.Getpid()}); err == nil && utils.AtomicWriteFile(path, bytes.NewReader(data), 0o600) == nil {
+			l.registration_path = path
+		}
 	}
 }
 
@@ -224,6 +243,9 @@ func (l *listener) close() {
 	l.closed = true
 	close(l.stop_checking)
 	_ = l.socket.Close()
+	if l.registration_path != "" {
+		_ = os.Remove(l.registration_path)
+	}
 	if !l.address.is_abstract() && same_file(l.path, l.socket_info) {
 		_ = os.Remove(l.path)
 	}

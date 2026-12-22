@@ -140,6 +140,8 @@ the :option:`kitty --session` command line flag or the :opt:`startup_session`
 option in :file:`kitty.conf`. You can also easily switch between sessions with
 a keypress. See :doc:`sessions` for details.
 
+To have programs keep running when kitty quits, run them in a :doc:`domain <domains>`.
+
 
 Creating tabs/windows
 -------------------------------

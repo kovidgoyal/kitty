@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
 
@@ -119,10 +120,7 @@ func run_serve(args []string, opts *serve_options) (rc int, err error) {
 	if len(args) > 1 {
 		return 1, fmt.Errorf("Only a single address can be specified")
 	}
-	address, err := ParseAddress("")
-	if len(args) == 1 {
-		address, err = ParseAddress(args[0])
-	}
+	address, err := resolve_address(strings.Join(args, ""))
 	if err != nil {
 		return 1, err
 	}
@@ -151,19 +149,56 @@ func EntryPoint(root *cli.Command) {
 	parent := root.AddSubCommand(&cli.Command{
 		Name:                 "domain",
 		Usage:                "command ...",
-		Hidden:               true,
-		ShortDescription:     "Run programs that keep running when kitty quits",
+		ShortDescription:     "Manage the domains in which programs keep running when kitty quits",
+		HelpText:             "Manage domains, which are used to run programs that keep running when kitty quits. See :doc:`/domains` for details.",
 		SubCommandIsOptional: false,
 		Run: func(cmd *cli.Command, args []string) (int, error) {
 			cmd.ShowHelp()
 			return 1, nil
 		},
 	})
+	ls := parent.AddSubCommand(&cli.Command{
+		Name:             "ls",
+		ShortDescription: "List the running domains and their windows",
+		HelpText:         "List the domains that are running and the windows in them. Domains with names in :file:`kitty.conf` are shown with the names.",
+		Run: func(cmd *cli.Command, args []string) (int, error) {
+			opts := &ls_options{}
+			if err := cmd.GetOptionValues(opts); err != nil {
+				return 1, err
+			}
+			return run_ls(args, opts)
+		},
+	})
+	ls.Add(cli.OptionSpec{
+		Name:    "--output-format",
+		Type:    "choices",
+		Choices: "text, json",
+		Default: "text",
+		Help:    "The format of the output, either text for humans or JSON.",
+	})
+	kill := parent.AddSubCommand(&cli.Command{
+		Name:             "kill",
+		Usage:            "[options] domain",
+		ShortDescription: "End the programs in a domain",
+		HelpText:         "End all the programs in the specified domain and close their windows, even if they are being used by kitty. The domain is either a name from :file:`kitty.conf` or an address. The daemon of the domain exits when it has no windows left and kitty is not connected to it.",
+		Run: func(cmd *cli.Command, args []string) (int, error) {
+			opts := &kill_options{}
+			if err := cmd.GetOptionValues(opts); err != nil {
+				return 1, err
+			}
+			return run_kill(args, opts)
+		},
+	})
+	kill.Add(cli.OptionSpec{
+		Name: "--window",
+		Type: "list",
+		Help: "End only the program in the window with this id, as shown by :code:`kitten domain ls`. The start of the id is enough, if no other window has the same start. Can be specified multiple times.",
+	})
 	sc := parent.AddSubCommand(&cli.Command{
 		Name:             "serve",
 		Usage:            "[address]",
 		ShortDescription: "Run the daemon of a domain",
-		HelpText:         "Run the daemon of the domain with the specified address, which defaults to :code:`local:`. The daemon exits when it has no windows and nothing is connected to it.",
+		HelpText:         "Run the daemon of the domain with the specified name or address, which defaults to :code:`local:`. This is not normally needed, as kitty runs it when it is needed. The daemon exits when it has no windows and nothing is connected to it.",
 		Run: func(cmd *cli.Command, args []string) (int, error) {
 			opts := &serve_options{}
 			if err := cmd.GetOptionValues(opts); err != nil {

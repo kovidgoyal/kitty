@@ -503,6 +503,7 @@ class BaseChild:
         self.remote_control_fd = remote_control_fd
         # The pipe with the token for launch --hold --wait-for-child-to-exit, see launch()
         self.process_exit_token_fd = process_exit_token_fd
+        self.cwd_from = cwd_from
         if cwd_from:
             try:
                 cwd = cwd_from.modify_argv_for_launch_with_cwd(self.argv, env, hold_after_ssh=hold_after_ssh) or cwd
@@ -582,6 +583,9 @@ class BaseChild:
         else:
             env.pop('KITTY_LISTEN_ON', None)
         env.pop('KITTY_STDIO_FORWARDED', None)
+        # Set when kitty itself is run in a window belonging to a domain
+        for k in ('KITTY_DOMAIN', 'KITTY_DOMAIN_WINDOW', 'KITTY_DOMAIN_PID'):
+            env.pop(k, None)
         if self.cwd:
             # needed in case cwd is a symlink, in which case shells
             # can use it to display the current directory name rather
@@ -737,6 +741,16 @@ class BaseChild:
                 env_with_pid = f'{PROCESS_EXIT_TOKEN_FD_ENV_VAR}={self.process_exit_token_fd}:{st.st_dev}:{st.st_ino}:'
         self.kitty_wrappers = tuple(kitty_wrappers)
         return PreparedCommand(final_exe, tuple(argv), tuple(env_items), cwd, pass_fds, env_with_pid)
+
+    @property
+    def domain_address(self) -> str:
+        """The domain whose daemon runs the program, so that it keeps running when the OS window is closed or kitty quits"""
+        return ''
+
+    @property
+    def has_ended(self) -> bool:
+        """Whether the window is only showing the output of a program that has ended"""
+        return False
 
     # The methods below are implemented by sub-classes
 

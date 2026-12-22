@@ -394,6 +394,25 @@ class TestSessions(BaseTest):
         with self.assertRaisesRegex(ValueError, '--hold-after-ssh can only be supplied'):
             load(['launch', '--cwd=/tmp', '--hold-after-ssh', '/bin/true'])
 
+        # domains
+        def domain_for(*args: str) -> str:
+            load(['launch', *args])
+            return cast(str, tab.new_window.call_args.kwargs['domain'])
+
+        window.creation_spec = WindowCreationSpec(domain='local:a')
+        self.ae(domain_for(*Window.as_launch_command(cast(Window, window), default_save_as_session_opts(), '', serialized=SerializedChild())[1:]), 'local:a')
+        opts.domain = {'name': 'local:b'}
+        self.ae(domain_for('--domain=name'), 'local:b')
+        self.ae(domain_for('--domain=.'), '')
+        source = SimpleNamespace(id=1, effective_session_name='', child=SimpleNamespace(domain_address='local:src'))
+        boss.active_window_for_cwd = source
+        self.ae(domain_for('--domain=.'), 'local:src')
+        self.ae(domain_for('--cwd=current'), 'local:src')
+        self.ae(domain_for('--cwd=current', '--domain=!'), '')
+        self.ae(domain_for('--cwd=/'), '')
+        with self.assertRaises(ValueError):
+            load(['launch', '--domain=unknown'])
+
     def test_session_cwd_resolution(self) -> None:
         from kitty.child import Child
         from kitty.launch import LaunchSpec

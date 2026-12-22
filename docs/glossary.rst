@@ -176,6 +176,16 @@ Variables that kitty sets when running child programs
    is running. Allows programs to tell kitty to reload its config by sending it
    the SIGUSR1 signal.
 
+.. envvar:: KITTY_DOMAIN
+
+   The address of the :doc:`domain <domains>` the program is run in. Not set
+   for programs that are not run in a domain.
+
+.. envvar:: KITTY_DOMAIN_WINDOW
+
+   The id of the window the program is running in, in its :doc:`domain <domains>`. Unlike
+   :envvar:`KITTY_WINDOW_ID` it remains the same when kitty is restarted.
+
 .. envvar:: KITTY_PUBLIC_KEY
 
    A public key that programs can use to communicate securely with kitty using

@@ -180,13 +180,40 @@ func (w *window) start_program() (err error) {
 		w.cmd.Args[0] = args.Argv[0]
 		w.cmd.Env, w.cmd.Dir = env, args.Cwd
 		w.cmd.Stdin, w.cmd.Stdout, w.cmd.Stderr = slave, slave, slave
-		w.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-		err = w.cmd.Start()
+		// the terminal is the STDOUT of the program, as its STDIN can be something else
+		w.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 1}
+		if args.Stdin == nil {
+			err = w.cmd.Start()
+		} else {
+			err = w.start_with_stdin(args.Stdin)
+			args.Stdin = nil // free memory
+		}
 	}
 	if err != nil {
 		_ = w.master.Close()
 	}
 	return err
+}
+
+// Not using exec.Cmd to write the data, as waiting for the program to exit would
+// then also wait for the data to be read, by any process that has the pipe
+func (w *window) start_with_stdin(data []byte) error {
+	r, wr, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	w.cmd.Stdin = r
+	if err = w.cmd.Start(); err != nil {
+		_ = wr.Close()
+		return err
+	}
+	go func() {
+		// fails when the program does not read all of it
+		_, _ = wr.Write(data)
+		_ = wr.Close()
+	}()
+	return nil
 }
 
 func set_pty_size(fd int, s WindowSize) error {

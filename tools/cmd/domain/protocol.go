@@ -162,6 +162,16 @@ type NewWindowArgs struct {
 	CloseOnChildDeath bool         `json:"close_on_child_death"`
 	Terminal          TerminalInfo `json:"terminal"`
 	TakeControl       bool         `json:"take_control"`
+	// Run the program in the working directory of a process in another window, instead of in Cwd
+	CwdFrom *CwdFrom `json:"cwd_from,omitempty"`
+	// When not null, the program reads this instead of the input from the client
+	Stdin []byte `json:"stdin,omitempty"`
+}
+
+type CwdFrom struct {
+	Uid string `json:"uid"`
+	// One of: root, oldest or anything else for the newest foreground process
+	Process string `json:"process"`
 }
 
 type NewWindowResult struct {

@@ -19,7 +19,7 @@ from .borders import Border, Borders
 from .child import BaseChild, Child, process_data_cache
 from .cli_stub import CLIOptions, SaveAsSessionOptions
 from .constants import appname, is_wayland
-from .domains import DomainChild
+from .domains import DomainChild, display_name_of_domain
 from .fast_data_types import (
     BOTTOM_EDGE,
     GLFW_MOUSE_BUTTON_LEFT,
@@ -757,6 +757,7 @@ class Tab:  # {{{
             t.last_focused_window_with_progress_id,
             t.created_in_session_name,
             t.active_session_name,
+            '' if (w := t.active_window) is None else display_name_of_domain(w.child.domain_address),
         )
 
     def sync_active_window(self) -> None:
@@ -1303,7 +1304,7 @@ class Tab:  # {{{
             fenv['WINDOWID'] = str(pwid)
         if not cwd:
             cwd, expand_cwd = self.cwd, not self.cwd_is_expanded
-        child_class: type[BaseChild] = Child if domain is None else DomainChild
+        child_class: type[BaseChild] = DomainChild if domain else Child
         ans = child_class(
             cmd,
             cwd,
@@ -1321,7 +1322,7 @@ class Tab:  # {{{
             launch_request=launch_request,
             expand_cwd=expand_cwd,
         )
-        if domain is not None and isinstance(ans, DomainChild):
+        if domain and isinstance(ans, DomainChild):
             ans.domain = get_boss().domains.get(domain)
         ans.fork()
         return ans
@@ -1407,9 +1408,12 @@ class Tab:  # {{{
         Window.is_modal_popup. While a session is being loaded into this tab, it
         is made modal only once all the windows of the session are created, see
         startup().
-        When domain is specified, it is the address of the domain whose daemon
-        runs the program.
+        domain is the address of the domain whose daemon runs the program, or
+        empty for none. When it is None, windows the user asked for are created
+        in the domain of the window their working directory is taken from.
         """
+        if domain is None and launch_request is not None and cwd_from and (sw := cwd_from.window) is not None:
+            domain = sw.child.domain_address
         cs = WindowCreationSpec(
             use_shell=use_shell,
             cmd=cmd,
@@ -1429,6 +1433,7 @@ class Tab:  # {{{
             hold=hold,
             bias=bias,
             hold_after_ssh=hold_after_ssh,
+            domain=domain or '',
         )
         child = self.launch_child(
             use_shell=use_shell,
@@ -2024,7 +2029,7 @@ class Tab:  # {{{
                     if w.matches_query(field, query):
                         return True
                 return False
-            case 'var' | 'env':
+            case 'var' | 'env' | 'domain':
                 for w in self:
                     if w.matches_query(field, query):
                         return True

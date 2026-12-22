@@ -415,6 +415,28 @@ func (d *daemon) list() (ans ListResult) {
 	return
 }
 
+func (d *daemon) use_cwd_of_process(args *NewWindowArgs) {
+	if args.CwdFrom == nil {
+		return
+	}
+	d.mu.Lock()
+	w, err := d.find_window(args.CwdFrom.Uid)
+	d.mu.Unlock()
+	if err != nil {
+		return // Cwd is the last directory the client knows of
+	}
+	cwd := w.cwd_of_process(args.CwdFrom.Process)
+	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
+		return
+	}
+	if args.Cwd != cwd {
+		if i := slices.Index(args.Env, "PWD="+args.Cwd); i > -1 {
+			args.Env[i] = "PWD=" + cwd
+		}
+		args.Cwd = cwd
+	}
+}
+
 func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 	// taken even if the request is refused, so that it is not used by the next one
 	conn, err := c.reader.take_socket()
@@ -430,6 +452,7 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 		return nil, protocol_error(err_bad_request, "%s", err)
 	}
 	d := c.d
+	d.use_cwd_of_process(args)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	s := d.sessions[args.Session]

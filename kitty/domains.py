@@ -27,6 +27,7 @@ from .fast_data_types import (
     KeyEvent,
     Screen,
     add_timer,
+    base64_encode,
     close_connection_to_domain,
     get_boss,
     get_options,
@@ -35,6 +36,7 @@ from .fast_data_types import (
     send_message_to_domain,
     systemd_move_pid_into_new_scope,
 )
+from .options.utils import parse_domain_address
 from .utils import color_as_int, log_error
 
 PROTOCOL_VERSION = 1  # must be the same as protocol_version in protocol.go
@@ -42,6 +44,7 @@ DEFAULT_SESSION = 'default'
 START_TIMEOUT = 20.0  # seconds, longer than that of the kitten that starts the daemon
 MIN_RETRY_DELAY = 0.5
 MAX_RETRY_DELAY = 30.0
+MAX_STDIN_SIZE = 32 * 1024 * 1024  # must fit in a message, see max_message_size in protocol.go
 # The error code used for all requests that were not answered
 DISCONNECTED = 'disconnected'
 
@@ -79,6 +82,11 @@ class ProcessInfo(TypedDict):
     root: RemoteProcess
     foreground: list[RemoteProcess] | None
     background: list[RemoteProcess] | None
+
+
+class ProcessForCwd(TypedDict):
+    uid: str
+    process: str
 
 
 class StartResult(TypedDict):
@@ -139,6 +147,19 @@ def terminal_info() -> TerminalInfo:
         'color_scheme': f'?997;{1 if cp.configured_default_bg.is_dark else 2}n',
         'capabilities': {'TN': names[0], 'name': names[0]} | queryable_capability_values(),
     }
+
+
+def address_of_domain(name_or_address: str) -> str:
+    return get_options().domain.get(name_or_address) or parse_domain_address(name_or_address)
+
+
+def names_of_domain(address: str) -> tuple[str, ...]:
+    return tuple(name for name, a in get_options().domain.items() if a == address)
+
+
+def display_name_of_domain(address: str) -> str:
+    names = names_of_domain(address)
+    return names[0] if names else address
 
 
 class Domain:
@@ -389,8 +410,13 @@ class DomainChild(BaseChild):
         # run-shell cannot be given the token, so the exit of the program is
         # reported when the window is closed, as when using a launch wrapper
         self.process_exit_token_fd = -1
-        if self.stdin is not None or self.pass_fds or self.remote_control_fd > -1:
-            raise ValueError('Programs run in a domain cannot be given input or file descriptors by kitty')
+        if self.pass_fds or self.remote_control_fd > -1:
+            raise ValueError('Programs run in a domain cannot be given file descriptors by kitty')
+        if self.stdin is not None:
+            if not isinstance(self.stdin, bytes):
+                raise ValueError('Programs run in a domain can only be given input that is complete')
+            if len(self.stdin) > MAX_STDIN_SIZE:
+                raise ValueError(f'Programs run in a domain cannot be given more than {MAX_STDIN_SIZE} bytes of input')
         self.exit_callbacks: list[Callable[[int, Exception | None], None]] = []
         self.command = self.prepare_command()
         self.domain.children.append(self)
@@ -437,13 +463,26 @@ class DomainChild(BaseChild):
             'argv': self.command.argv,
             'env': self.command.env,
             'cwd': self.command.cwd,
+            'cwd_from': self.process_for_cwd(),
+            'stdin': base64_encode(self.stdin, True).decode('ascii') if isinstance(self.stdin, bytes) else None,
             'size': self.window_size,
             'scrollback': opts.scrollback_lines,
             'close_on_child_death': opts.close_on_child_death,
             'terminal': terminal_info(),
             'take_control': True,
         }
+        self.stdin = None  # free memory
         self.domain.request('new-window', args, partial(self.on_started, self.size), self.take_socket_fd())
+
+    def process_for_cwd(self) -> ProcessForCwd | None:
+        """The process whose working directory to use, as the daemon knows it exactly,
+        while kitty is told about it only some time after it changes"""
+        if self.command is None or self.command.cwd != self.cwd or not self.cwd_from or not self.cwd_from.is_from_process:
+            return None
+        w = self.cwd_from.window
+        if w is None or not isinstance(w.child, DomainChild) or w.child.domain is not self.domain or not w.child.uid:
+            return None
+        return {'uid': w.child.uid, 'process': self.cwd_from.request_type.name}
 
     def on_started(self, size: tuple[int, int, int, int], result: Result, err: DomainError | None) -> None:
         if err is not None:
@@ -569,6 +608,14 @@ class DomainChild(BaseChild):
             s.carriage_return()
             s.draw(''.join(x for x in line if x.isprintable()))
         window.refresh()
+
+    @property
+    def domain_address(self) -> str:
+        return self.domain.address
+
+    @property
+    def has_ended(self) -> bool:
+        return self.state is State.finished
 
     @property
     def is_disconnected(self) -> bool:

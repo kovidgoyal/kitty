@@ -1,0 +1,87 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package domain
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kovidgoyal/kitty/tools/cli/markup"
+)
+
+var _ = fmt.Print
+
+func TestDomainList(t *testing.T) {
+	d := run_daemon(t)
+	conf := t.TempDir()
+	t.Setenv("KITTY_PID", "")
+	t.Setenv("KITTY_CONFIG_DIRECTORY", conf)
+	if err := os.WriteFile(filepath.Join(conf, "kitty.conf"), fmt.Appendf(nil, "domain mine %s\ndomain bad ssh://x\ndomain\n", d.address), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	find := func() *DomainInfo {
+		t.Helper()
+		// tests running in parallel can have domains as well
+		domains, _ := running_domains()
+		if i := slices.IndexFunc(domains, func(x DomainInfo) bool { return x.Address == d.address.String() }); i > -1 {
+			return &domains[i]
+		}
+		return nil
+	}
+	c := d.connect()
+	a, conn := c.run(`printf '\033]2;the title\a'; echo ready; exec sleep 100`)
+	read_until(t, conn, "ready")
+	b, _ := c.run("exec sleep 100")
+	info := find()
+	if info == nil || info.Pid != os.Getpid() || len(info.Sessions) != 1 || info.Sessions[0].Windows[0].Title != "the title" {
+		t.Fatalf("Unexpected listing: %#v", info)
+	}
+	var out bytes.Buffer
+	format_domains(&out, []DomainInfo{*info}, markup.New(false))
+	for _, q := range []string{d.address.String(), short_uid(a) + "  the title\n", short_uid(b) + "  sh -c exec sleep 100\n", "Session: s"} {
+		if !strings.Contains(out.String(), q) {
+			t.Errorf("%#v not in:\n%s", q, out.String())
+		}
+	}
+
+	if err := kill_windows(d.address, []string{"nope"}); err == nil {
+		t.Error("Killing an unknown window did not fail")
+	}
+	if err := kill_windows(d.address, []string{strings.ToLower(a[:12])}); err != nil {
+		t.Fatal(err)
+	}
+	if s := c.list(); len(s) != 1 || len(s[0].Windows) != 1 || s[0].Windows[0].Uid != b {
+		t.Fatalf("Unexpected windows: %v", s)
+	}
+	if err := kill_windows(d.address, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s := c.list(); len(s) != 0 {
+		t.Fatalf("Unexpected windows: %v", s)
+	}
+
+	if q, err := resolve_address("mine"); err != nil || q != d.address {
+		t.Errorf("The name of a domain was resolved to %v with error: %v", q, err)
+	}
+	if q, err := resolve_address("bad"); err == nil {
+		t.Errorf("An unusable domain was resolved to %v", q)
+	}
+	_ = c.Close()
+	d.expect_exit()
+	if info = find(); info != nil {
+		t.Fatalf("A domain that is not running is listed: %#v", info)
+	}
+	if path, err := d.address.registration_path(); err != nil {
+		t.Error(err)
+	} else if _, err = os.Stat(path); err == nil {
+		t.Error("The registration of the domain was not removed")
+	}
+	if err := kill_windows(d.address, nil); err == nil {
+		t.Error("Killing a domain that is not running did not fail")
+	}
+}

@@ -1806,7 +1806,7 @@ class TestWindowHelpers(BaseTest):
             is_quitting = Boss.is_quitting
 
             def __init__(self):
-                self.os_window_map = {1: [['w1', 'w2']]}
+                self.os_window_map = {1: [[SimpleNamespace(child=SimpleNamespace(domain_address=x)) for x in window_domains]]}
                 self.active_window = None
                 self.quit_confirmation_window_id = 0
                 self.quit_confirmed = False
@@ -1837,6 +1837,8 @@ class TestWindowHelpers(BaseTest):
             elif cause >= 0:
                 state['cause'] = cause
 
+        window_domains = ['', '']
+
         # quit() is called while the request is CONFIRMABLE_CLOSE_REQUESTED, which, like
         # NO_CLOSE_REQUESTED, is not a confirmation being shown
         def run(cause, confirm_quit_on_logout):
@@ -1865,6 +1867,10 @@ class TestWindowHelpers(BaseTest):
         boss, request = run(f.QUIT_CAUSE_OS_REQUEST, False)
         self.ae((boss.confirmations, request), (1, f.IMPERATIVE_CLOSE_REQUESTED))
         self.ae(state['cause'], f.QUIT_CAUSE_LOGOUT)
+        # programs in domains keep running
+        window_domains = ['local:', 'local:']
+        boss, request = run(f.QUIT_CAUSE_OS_REQUEST, False)
+        self.ae((boss.confirmations, request), (0, f.IMPERATIVE_CLOSE_REQUESTED))
 
     def test_deferred_watcher_calls(self):
         timers = []

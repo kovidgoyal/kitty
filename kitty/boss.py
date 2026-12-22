@@ -803,6 +803,7 @@ class Boss:
                 'state',
                 'neighbor',
                 'session',
+                'domain',
             ),
             wids,
             get_matches,
@@ -853,6 +854,7 @@ class Boss:
                 'recent',
                 'state',
                 'session',
+                'domain',
             ),
             set(tim),
             get_matches,
@@ -2694,9 +2696,8 @@ class Boss:
         if self.current_visual_select is not None and self.current_visual_select.os_window_id == os_window_id:
             self.cancel_current_visual_select()
         active_window = tm.active_window
-        windows = []
-        for tab in tm:
-            windows += list(tab)
+        # programs run in domains keep running
+        windows = [w for tab in tm for w in tab if not w.child.domain_address]
         msg, num_active_windows = self.close_windows_with_confirmation_msg(windows, active_window)
         q = get_options().confirm_os_window_close[0]
         num = num_active_windows if q < 0 else len(windows)
@@ -2811,10 +2812,8 @@ class Boss:
     def quit(self, *args: Any) -> None:
         # A quit not requested by the OS or a signal is the result of the quit action
         cause = QUIT_CAUSE_ACTION if current_application_quit_cause() == QUIT_CAUSE_NONE else -1
-        windows = []
-        for q in self.os_window_map.values():
-            for qt in q:
-                windows += list(qt)
+        # programs run in domains keep running
+        windows = [w for q in self.os_window_map.values() for qt in q for w in qt if not w.child.domain_address]
         active_window = self.active_window
         msg, num_active_windows = self.close_windows_with_confirmation_msg(windows, active_window)
         x = get_options().confirm_os_window_close[0]

@@ -3,6 +3,7 @@
 
 
 import enum
+import os
 import re
 import sys
 from collections import defaultdict
@@ -1302,6 +1303,46 @@ def env(val: str, current_val: dict[str, str]) -> Iterable[tuple[str, str]]:
                 yield key, v
         else:
             yield val, DELETE_ENV_VAR
+
+
+def parse_domain_address(spec: str) -> str:
+    """The canonical form of the address of a domain, so that there is only one connection to it. Must match ParseAddress() in address.go"""
+    spec = spec or 'local:'
+    scheme, sep, rest = spec.partition(':')
+    if not sep:
+        raise ValueError(f'{spec} is neither the name of a domain nor an address for one, addresses start with local: or unix:')
+    match scheme:
+        case 'local':
+            if any(ch < ' ' or '\x7f' <= ch < '\xa0' or '\ud800' <= ch <= '\udfff' or ch == '\ufffd' for ch in rest):
+                raise ValueError(f'The name of a domain must not contain control characters or invalid UTF-8: {rest!r}')
+            return spec
+        case 'unix':
+            if rest.startswith('@'):
+                if sys.platform != 'linux':
+                    raise ValueError(f'Abstract UNIX sockets are only supported on Linux. Cannot use: {spec}')
+                if rest == '@':
+                    raise ValueError(f'The abstract UNIX socket has no name: {spec}')
+                return spec
+            path = os.path.expanduser(rest)
+            if not os.path.isabs(path):
+                raise ValueError(f'The path to the socket of a domain must be absolute, not: {spec}')
+            return f'{scheme}:/' + os.path.normpath(path).lstrip('/')
+        case 'ssh' | 'tcp':
+            raise ValueError(f'Domains using {scheme} are not supported yet: {spec}')
+    raise ValueError(f'Unknown type of domain: {scheme} in the address: {spec}')
+
+
+def domain(val: str, current_val: Container[str]) -> Iterable[tuple[str, str]]:
+    val = val.strip()
+    if not val:
+        return
+    name, _, address = val.partition(' ')
+    address = address.strip()
+    if not address:
+        raise ValueError(f'The domain {name} has no address')
+    if ':' in name or name in ('.', '!'):
+        raise ValueError(f'{name} cannot be used as the name of a domain')
+    yield name, parse_domain_address(address)
 
 
 def store_multiple(val: str, current_val: Container[str]) -> Iterable[tuple[str, str]]:

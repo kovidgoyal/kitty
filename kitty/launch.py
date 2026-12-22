@@ -422,6 +422,16 @@ command within a session file has no effect as the window is always added to the
 session belonging to that file.
 
 
+--domain
+Run the program in the specified :doc:`domain </domains>`, so that it keeps running when kitty
+quits. Either the name of a domain defined with :opt:`domain` or an address, such as :code:`local:`.
+Use :code:`.` for the domain of the :option:`source window <launch --source-window>`, if any.
+By default, the program is run in the domain of the :option:`source window <launch --source-window>`
+when :option:`launch --cwd` is set to use the working directory from that window, otherwise it is
+run by kitty itself. To force it to be run by kitty itself, use the value :code:`!`. Has no effect for the
+:code:`background`, :code:`clipboard` and :code:`primary` types.
+
+
 --env
 {env_docs}
 
@@ -1237,6 +1247,18 @@ def _launch(
             case '':
                 if kw['cwd_from'] is not None and source_window:
                     add_to_session = source_window.effective_session_name
+        match opts.domain or '':
+            case '':
+                # anything using the working directory of a window has to run on the same computer
+                domain = source_child.domain_address if source_child and kw['cwd_from'] is not None else ''
+            case '.':
+                domain = source_child.domain_address if source_child else ''
+            case '!':
+                domain = ''
+            case _:
+                from .domains import address_of_domain
+
+                domain = address_of_domain(opts.domain or '')
         kw['hold'] = opts.hold
         dock_owner: WindowGroup | None = None
         if opts.type in dock_launch_types:
@@ -1275,6 +1297,7 @@ def _launch(
                     dock_owner=dock_owner,
                     launch_request=launch_request,
                     process_exit_token_fd=token_fd,
+                    domain=domain,
                     **kw,
                 )
             finally:
@@ -1819,6 +1842,7 @@ def clone_and_launch(msg: str, window: Window) -> None:
         c.opts.cwd = c.cwd
     c.opts.copy_colors = True
     c.opts.copy_env = False
+    c.opts.domain = c.opts.domain or '.'
     if c.opts.type in non_window_launch_types:
         c.opts.type = 'window'
     env_to_serialize = c.env or {}

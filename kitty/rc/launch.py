@@ -37,6 +37,7 @@ class Launch(RemoteCommand):
     window_title/str: Title for the new window
     cwd/str: Working directory for the new window
     add_to_session/str: Session name to add created window/tab to
+    domain/str: Name or address of the domain to run the program in
     env/list.str: List of environment variables of the form NAME=VALUE
     var/list.str: List of user variables of the form NAME=VALUE
     os_panel/list.str: List of panel settings
@@ -171,6 +172,13 @@ instead of the active tab
                 parse_float_spec(*opts.float_spec)
             except ValueError as e:
                 # Report invalid settings without a traceback, as for set-float-spec
+                raise RemoteControlErrorWithoutTraceback(str(e)) from e
+        if opts.domain not in ('', '.', '!', None):
+            from kitty.domains import address_of_domain
+
+            try:
+                address_of_domain(opts.domain)
+            except ValueError as e:
                 raise RemoteControlErrorWithoutTraceback(str(e)) from e
         target_tab = None
         tabs = self.tabs_for_match_payload(boss, window, payload_get)

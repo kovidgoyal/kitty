@@ -1611,6 +1611,8 @@ class TestFloats(BaseTest):
         q.add_window(windows, popup, floating=parse_float_spec('size=10x5'))
         tab.relayout()
         self.assertIs(windows.modal_window, popup)
+        for w in tab:
+            w.child = SimpleNamespace(domain_address='')
 
         class TM(SimpleNamespace):
             def __iter__(self):

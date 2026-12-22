@@ -15,7 +15,7 @@ from kitty.options.utils import (
     custom_shaders, deprecated_adjust_line_height, deprecated_hide_window_decorations_aliases,
     deprecated_input_delay, deprecated_macos_show_window_title_in_menubar_alias,
     deprecated_render_options, deprecated_scrollback_indicator_opacity, deprecated_send_text,
-    disable_ligatures, edge_width, env, filter_notification, font_features, gpu_driver,
+    disable_ligatures, domain, edge_width, env, filter_notification, font_features, gpu_driver,
     hide_window_decorations, ime_preedit_style, macos_option_as_alt, macos_titlebar_color, menu_map,
     modify_font, mouse_hide_wait, narrow_symbols, notify_on_cmd_finish, optional_edge_width,
     parse_font_spec, parse_map, parse_mouse_map, paste_actions, pointer_shape_when_dragging,
@@ -990,6 +990,10 @@ class Parser:
     def disable_ligatures(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['disable_ligatures'] = disable_ligatures(val)
 
+    def domain(self, val: str, ans: dict[str, typing.Any]) -> None:
+        for k, v in domain(val, ans["domain"]):
+            ans["domain"][k] = v
+
     def drag_threshold(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['drag_threshold'] = positive_int(val)
 
@@ -1670,6 +1674,7 @@ def create_result_dict() -> dict[str, typing.Any]:
     return {
         'action_alias': {},
         'detect_url_regex': {},
+        'domain': {},
         'env': {},
         'exe_search_path': {},
         'filter_notification': {},

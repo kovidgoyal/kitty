@@ -85,7 +85,7 @@ MATCH_WINDOW_OPTION = """\
 --match -m
 The window to match. Match specifications are of the form: :italic:`field:query`.
 Where :italic:`field` can be one of: :code:`id`, :code:`title`, :code:`pid`, :code:`cwd`, :code:`cmdline`, :code:`num`,
-:code:`env`, :code:`var`, :code:`state`, :code:`neighbor`, :code:`session` and :code:`recent`.
+:code:`env`, :code:`var`, :code:`state`, :code:`neighbor`, :code:`session`, :code:`domain` and :code:`recent`.
 :italic:`query` is the expression to match. Expressions can be either a number or a regular expression, and can be
 :ref:`combined using Boolean operators <search_syntax>`.
 
@@ -113,6 +113,10 @@ session of their tab.
 Use the expression :code:`^$` to match windows that do not belong to a session and
 :code:`.` to match the currently active session and :code:`~` to match either the currently
 active session or the last active session when no session is active.
+
+The field :code:`domain` matches windows whose programs are run in the specified :doc:`domain </domains>`, using
+either the address of the domain or its name from :opt:`domain`. Use the expression :code:`^$` to match windows
+that do not belong to a domain.
 
 When using the :code:`env` field to match on environment variables, you can specify only the environment variable name
 or a name and value, for example, :code:`env:MY_ENV_VAR=2`.
@@ -148,7 +152,7 @@ MATCH_TAB_OPTION = """\
 --match -m
 The tab to match. Match specifications are of the form: :italic:`field:query`.
 Where :italic:`field` can be one of: :code:`id`, :code:`index`, :code:`title`, :code:`window_id`, :code:`window_title`,
-:code:`pid`, :code:`cwd`, :code:`cmdline` :code:`env`, :code:`var`, :code:`state`, :code:`session` and :code:`recent`.
+:code:`pid`, :code:`cwd`, :code:`cmdline` :code:`env`, :code:`var`, :code:`state`, :code:`session`, :code:`domain` and :code:`recent`.
 :italic:`query` is the expression to match. Expressions can be either a number or a regular expression, and can be
 :ref:`combined using Boolean operators <search_syntax>`.
 
@@ -172,6 +176,9 @@ The field :code:`session` matches tabs that were created in the specified sessio
 Use the expression :code:`^$` to match tabs that were not created in a session and
 :code:`.` to match the currently active session and :code:`~` to match either the currently
 active session or the last active session when no session is active.
+
+The field :code:`domain` matches tabs containing any window whose program is run in the specified
+:doc:`domain </domains>`, using either the address of the domain or its name from :opt:`domain`.
 
 When using the :code:`env` field to match on environment variables, you can specify only the environment variable name
 or a name and value, for example, :code:`env:MY_ENV_VAR=2`. Tabs containing any window with the specified environment
