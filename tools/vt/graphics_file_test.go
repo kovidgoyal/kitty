@@ -390,6 +390,18 @@ func TestImageFilePolicy(t *testing.T) {
 	if r := st.load('s', name, nil); r != ok_response {
 		t.Fatalf("got the response %q", r)
 	}
+	// it is unlinked by the policy if that wants to
+	var unlinked []string
+	st.s.ImageFilePolicy.UnlinkSharedMemory = func(name string) { unlinked = append(unlinked, name) }
+	name = create_shm(t, data)
+	for range 2 {
+		if r := st.load('s', name, nil); r != ok_response {
+			t.Fatalf("got the response %q", r)
+		}
+	}
+	if len(unlinked) != 2 || unlinked[0] != name || unlinked[1] != name {
+		t.Fatalf("The shared memory objects that were unlinked by the policy: %v", unlinked)
+	}
 }
 
 func TestPathInTempDir(t *testing.T) {

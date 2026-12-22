@@ -120,7 +120,7 @@ func run_host(benchmarks []string) (err error) {
 	if err != nil {
 		return err
 	}
-	master, slave, err := open_pty()
+	master, slave, err := tty.OpenPty()
 	if err != nil {
 		return err
 	}
