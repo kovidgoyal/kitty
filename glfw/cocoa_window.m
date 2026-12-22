@@ -625,6 +625,10 @@ static void _glfwUpdateNotchCover(_GLFWwindow *);
 
 static void flush_focus_loss_text(_GLFWwindow *window);
 
+static void update_titlebar_button_visibility_after_fullscreen_transition(_GLFWwindow *w, bool traditional, bool made_fullscreen);
+
+static void make_window_fullscreen_after_show(unsigned long long timer_id, void *data);
+
 @implementation GLFWWindowDelegate
 
 - (instancetype)initWithGlfwWindow:(_GLFWwindow *)initWindow {
@@ -797,8 +801,24 @@ static void flush_focus_loss_text(_GLFWwindow *window);
 
 - (void)windowDidEnterFullScreen:(NSNotification *)notification {
     (void)notification;
-    if (window) window->ns.in_fullscreen_transition = false;
+    if (window) {
+        window->ns.in_fullscreen_transition = false;
+        window->ns.fullscreen_after_show_retries = 0;
+    }
     [self performSelector:@selector(request_delayed_cursor_update:) withObject:nil afterDelay:0.3];
+}
+
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)nswindow {
+    (void)nswindow;
+    if (!window) return;
+    window->ns.in_fullscreen_transition = false;
+    update_titlebar_button_visibility_after_fullscreen_transition(window, false, false);
+    // macOS refuses to make a window fullscreen while it is switching spaces,
+    // for example, when kitty is activated by clicking its dock icon, so try again.
+    if (window->ns.fullscreen_after_show_retries) {
+        window->ns.fullscreen_after_show_retries--;
+        _glfwPlatformAddTimer(ms_to_monotonic_t(250ll), false, make_window_fullscreen_after_show, (void *)(uintptr_t)(window->id), NULL);
+    }
 }
 
 - (void)windowWillExitFullScreen:(NSNotification *)notification {
@@ -3903,7 +3923,9 @@ make_window_fullscreen_after_show(unsigned long long timer_id, void *data) {
     for (_GLFWwindow *w = _glfw.windowListHead; w; w = w->next) {
         if (w->id == window_id) {
             NSWindow *window = w->ns.object;
-            [window toggleFullScreen:nil];
+            // When another window is already fullscreen macOS can make the new
+            // window fullscreen by itself, dont toggle it back out of fullscreen.
+            if (!([window styleMask] & NSWindowStyleMaskFullScreen)) [window toggleFullScreen:nil];
             update_titlebar_button_visibility_after_fullscreen_transition(w, false, true);
             break;
         }
@@ -4003,6 +4025,7 @@ _glfwPlatformToggleFullscreen(_GLFWwindow *w, unsigned int flags) {
             // Bug in Apple's fullscreen implementation causes fullscreen to
             // not work before window is shown (at creation) if another window
             // is already fullscreen. Le sigh. https://github.com/kovidgoyal/kitty/issues/7448
+            w->ns.fullscreen_after_show_retries = 8;
             _glfwPlatformAddTimer(0, false, make_window_fullscreen_after_show, (void *)(uintptr_t)(w->id), NULL);
             return made_fullscreen;
         }

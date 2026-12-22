@@ -142,6 +142,7 @@ typedef struct _GLFWwindowNS {
     bool retina;
     bool in_traditional_fullscreen;
     bool in_fullscreen_transition;
+    unsigned fullscreen_after_show_retries;
     bool suppress_frame_constraints;
     id notch_cover_window;
     unsigned int notch_cover_color;
