@@ -21,7 +21,9 @@ type output struct {
 	writing bool
 	// Close the socket after writing what is pending
 	finishing bool
-	closed    bool
+	// Nothing more can be written
+	closed         bool
+	is_conn_closed bool
 	// If not nil, called with the number of bytes the socket accepted. Set before
 	// anything is written. Must not block or use the output.
 	on_written func(int)
@@ -97,6 +99,13 @@ func (o *output) write_pending() {
 		}
 		o.mu.Lock()
 		o.writing = false
+		if err != nil && !o.finishing && !o.closed {
+			// The other end closed the socket, there can still be data from
+			// it to read. The reader closes the socket after that.
+			o.closed, o.pending = true, nil
+			o.changed.Broadcast()
+			return
+		}
 		if err != nil {
 			break
 		}
@@ -106,8 +115,9 @@ func (o *output) write_pending() {
 }
 
 func (o *output) close_locked() {
-	if !o.closed {
-		o.closed, o.pending = true, nil
+	o.closed, o.pending = true, nil
+	if !o.is_conn_closed {
+		o.is_conn_closed = true
 		_ = o.conn.Close()
 	}
 	o.changed.Broadcast()
@@ -125,6 +135,9 @@ func (o *output) finish() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.finishing = true
+	if o.closed {
+		o.close_locked()
+	}
 	o.changed.Broadcast()
 }
 
@@ -143,6 +156,12 @@ func (o *output) wait_for_close() {
 	for !o.closed {
 		o.changed.Wait()
 	}
+}
+
+func (o *output) is_closed() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.closed
 }
 
 func (o *output) num_pending() int {

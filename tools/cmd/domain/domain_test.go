@@ -277,6 +277,7 @@ func TestDomainAttach(t *testing.T) {
 	if len(s) != 1 || s[0].Name != "s" || len(s[0].Windows) != 1 || s[0].Windows[0].Uid != uid {
 		t.Fatalf("Unexpected sessions: %+v", s)
 	}
+	eventually(t, "control to be released", func() bool { return c.list()[0].ControlledBy == 0 })
 	conn, _ = c.attach(uid)
 	if state := read_until(t, conn, "hello"); !strings.Contains(state, "\x1b[31mhello") {
 		t.Fatalf("The color was not restored: %#v", state)
@@ -368,9 +369,23 @@ func TestDomainRunAgain(t *testing.T) {
 		conn, err := c.request_with_socket("run-again", AttachArgs{Uid: uid, Size: test_size, Reset: true}, &r)
 		return conn, r, err
 	}
-	detach := func(conn *net.UnixConn) { _ = conn.Close() }
-	wait_for_end := func(uid string) {
+	const wait_for_marker = `; until [ -e "$MARKER" ]; do sleep 0.01; done; `
+	t.Setenv("MARKER", marker)
+	detach := func(uid string, conn *net.UnixConn) {
 		t.Helper()
+		_ = conn.Close()
+		eventually(t, "detaching", func() bool {
+			w := d.find_window(uid)
+			return w != nil && !w.is_attached()
+		})
+	}
+	// the window is kept only if the program ends after the daemon knows that it is detached
+	end_detached := func(uid string, conn *net.UnixConn) {
+		t.Helper()
+		detach(uid, conn)
+		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 		eventually(t, "the program to end", func() bool {
 			for _, s := range c.list() {
 				for _, w := range s.Windows {
@@ -381,9 +396,12 @@ func TestDomainRunAgain(t *testing.T) {
 			}
 			return false
 		})
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
 	}
 	other_uid, _ := c.run("exec sleep 100")
-	uid, conn := c.run(fmt.Sprintf(`echo "run $TEST_VAR $KITTY_DOMAIN_WINDOW"; until [ -e '%s' ]; do sleep 0.01; done; exit 3`, marker), func(a *NewWindowArgs) {
+	uid, conn := c.run(`echo "run $TEST_VAR $KITTY_DOMAIN_WINDOW"`+wait_for_marker+`exit 3`, func(a *NewWindowArgs) {
 		a.Env = append(a.Env, "TEST_VAR=first")
 		a.UnmodifiedArgv = []string{"original"}
 	})
@@ -394,20 +412,12 @@ func TestDomainRunAgain(t *testing.T) {
 	}
 	_, _, err := run_again(c, uid)
 	expect_code(t, err, err_bad_request) // still running
-	detach(conn)
-	eventually(t, "detaching", func() bool { return !c.list()[0].Windows[1].Attached })
-	if err := os.WriteFile(marker, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	wait_for_end(uid)
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
-	}
+	end_detached(uid, conn)
 	conn, r := c.attach(uid)
 	if !r.CanRunAgain || r.ExitStatus == nil {
 		t.Fatalf("Unexpected result: %+v", r)
 	}
-	detach(conn)
+	_ = conn.Close()
 	other := d.connect()
 	_, _, err = run_again(other, uid)
 	expect_code(t, err, err_controlled_elsewhere)
@@ -436,10 +446,9 @@ func TestDomainRunAgain(t *testing.T) {
 	expect_code(t, err, err_no_such_window)
 
 	// input is not available a second time
-	uid, conn = c.run("read x; read y </dev/tty; exit 2", func(a *NewWindowArgs) { a.Stdin = []byte("input\n") })
+	uid, conn = c.run("read x; read y </dev/tty"+wait_for_marker+"exit 2", func(a *NewWindowArgs) { a.Stdin = []byte("input\n") })
 	write(t, conn, "\n")
-	detach(conn)
-	wait_for_end(uid)
+	end_detached(uid, conn)
 	if _, r = c.attach(uid); r.CanRunAgain || r.ExitStatus == nil {
 		t.Fatalf("Unexpected result: %+v", r)
 	}
@@ -448,11 +457,10 @@ func TestDomainRunAgain(t *testing.T) {
 
 	// failing to run it leaves the ended window as it is
 	cwd := t.TempDir()
-	uid, conn = c.run("echo ready; read x; exit 4", func(a *NewWindowArgs) { a.Cwd = cwd })
+	uid, conn = c.run("echo ready; read x"+wait_for_marker+"exit 4", func(a *NewWindowArgs) { a.Cwd = cwd })
 	read_until(t, conn, "ready")
 	write(t, conn, "\n")
-	detach(conn)
-	wait_for_end(uid)
+	end_detached(uid, conn)
 	if err := os.Remove(cwd); err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +501,7 @@ func TestDomainQueries(t *testing.T) {
 		Capabilities: map[string]string{"Tc": "", "colors": "256"}}
 	// 5463=Tc 636f6c6f7273=colors 78=x
 	script := `stty raw -echo; echo ready; q() { printf "$1"; dd bs=1 count=$2 2>/dev/null | tr '\033' E; printf ":$3\r\n"; }; ` +
-		`q '\033[c' 1 attached; dd bs=1 count=1 2>/dev/null; while ! [ -e "$FLAG" ]; do sleep 0.01; done; ` +
+		`q '\033[c' 1 attached; dd bs=1 count=1 2>/dev/null; echo got; while ! [ -e "$FLAG" ]; do sleep 0.01; done; ` +
 		`q '\033[c' 10 da1; q '\033[?996n' 9 scheme; q '\033]11;?\033\\' 25 bg; q '\033]4;7;?\033\\' 26 table; ` +
 		`q '\033P+q5463;636f6c6f7273;78\033\\' 46 caps; printf '\033]2;finished\033\\'; read x`
 	flag := filepath.Join(t.TempDir(), "flag")
@@ -504,6 +512,7 @@ func TestDomainQueries(t *testing.T) {
 	write(t, conn, "R")
 	read_until(t, conn, "R:attached")
 	write(t, conn, "x")
+	read_until(t, conn, "got")
 	if err := c.Request("detach", WindowArgs{uid}, nil); err != nil {
 		t.Fatal(err)
 	}
