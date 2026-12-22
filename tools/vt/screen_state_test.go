@@ -111,6 +111,9 @@ func check_state_round_trip(t *testing.T, name string, cols, lines, scrollback u
 		}
 		s.CellWidth, s.CellHeight = 10, 20
 		s.Output = &strings.Builder{}
+		// release the glyphs of the screen now, rather than when it is garbage collected at some unspecified time,
+		// which changes the global glyph memory under tests that check it, such as TestScreenCloseReleasesGlyphs
+		t.Cleanup(s.Close)
 		return s
 	}
 	a := screen()
