@@ -69,6 +69,7 @@ from .constants import (
     supports_primary_selection,
     website_url,
 )
+from .domains import Domains
 from .fast_data_types import (
     BOTTOM_EDGE,
     CLOSE_BEING_CONFIRMED,
@@ -578,6 +579,7 @@ class Boss:
         # Set when the user confirmed quitting
         self.quit_confirmed = False
         self.peer_data_map: dict[int, dict[str, Sequence[str]] | None] = {}
+        self.domains = Domains()
         self.background_process_death_notify_map: dict[int, Callable[[int, Exception | None], None]] = {}
         self.encryption_key = EllipticCurveKey()
         self.encryption_public_key = f'{RC_ENCRYPTION_PROTOCOL_VERSION}:{base64.b85encode(self.encryption_key.public).decode("ascii")}'
@@ -1181,6 +1183,12 @@ class Boss:
                 return None
             raise
 
+    def domain_message_received(self, peer_id: int, data: bytes) -> None:
+        self.domains.on_message(peer_id, data)
+
+    def domain_connection_closed(self, peer_id: int) -> None:
+        self.domains.on_connection_closed(peer_id)
+
     def peer_message_received(self, msg_bytes: bytes, peer_id: int, is_remote_control: bool) -> bytes | bool | None:
         if peer_id > 0 and msg_bytes == b'peer_death':
             self.peer_data_map.pop(peer_id, None)
@@ -1341,9 +1349,16 @@ class Boss:
 
     def on_child_death(self, window_id: int, child_died: bool, exit_status: int, close_requested: bool = False) -> None:
         prev_active_window = self.active_window
-        window = self.window_id_map.pop(window_id, None)
+        window = self.window_id_map.get(window_id)
         if window is None:
             return
+        if close_requested:
+            window.child.on_close_requested()
+        elif window.child.on_io_ended():
+            return
+        if window.child.wait_status is not None:
+            child_died, exit_status = True, window.child.wait_status
+        del self.window_id_map[window_id]
         window.child_died, window.child_exit_status = child_died, exit_status
         window.child_exit_code = os.waitstatus_to_exitcode(exit_status)
         with self.suppress_focus_change_events():
@@ -1396,7 +1411,10 @@ class Boss:
         else:
             window = q or self.active_window
         if window:
-            self.child_monitor.mark_for_close(window.id)
+            if not self.child_monitor.mark_for_close(window.id) and window.child.is_disconnected:
+                # as the child monitor would do, that is, later
+                window_id = window.id
+                add_timer(lambda timer_id: self.on_child_death(window_id, False, 0, True), 0, False)
 
     @ac('win', 'Close the currently active window')
     def close_window(self) -> None:
@@ -2096,7 +2114,12 @@ class Boss:
         if (w := self.active_window) is not None and w.program_status and not is_modifier_key(ev.key):
             # the user pressing a key in the window means they have seen its finished or failed programs
             w.program_status_seen_by_user()
-        return self.mappings.dispatch_possible_special_key(ev)
+        if self.mappings.dispatch_possible_special_key(ev):
+            return True
+        if (w := self.active_window) is not None and w.child.is_disconnected:
+            w.child.on_key_while_disconnected(ev)
+            return True
+        return False
 
     def on_shortcut_key_release(self, ev: KeyEvent) -> bool:
         window = self.active_window
@@ -4131,6 +4154,7 @@ class Boss:
             if (before := bg_before.get(w.id)) is not None:
                 w.on_background_maybe_changed(before)
             w.refresh(reload_all_gpu_data=True)
+        self.domains.on_config_reload()
         load_shader_programs.recompile_if_needed()
         self.monitor_desktop_session_if_needed()
 

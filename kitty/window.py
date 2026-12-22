@@ -1714,7 +1714,7 @@ class Window:
         if data:
             if isinstance(data, str):
                 data = data.encode('utf-8')
-            if get_boss().child_monitor.needs_write(self.id, data) is not True:
+            if get_boss().child_monitor.needs_write(self.id, data) is not True and not self.child.is_disconnected:
                 log_error(f'Failed to write to child {self.id} as it does not exist')
 
     def title_updated(self) -> None:
@@ -2796,6 +2796,7 @@ class Window:
             close_event = {'reason': 'window', 'cause': 'closed', 'confirmed': self.close_confirmed}
         self.call_watchers(self.watchers.on_close, dict(close_event))
         self.destroyed = True
+        self.child.on_window_destroyed()
         abort_active_streams_from(window_id=self.id)
         close_live_feeds_of(self.id)
         if self.clear_progress_timer:

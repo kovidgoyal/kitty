@@ -16,9 +16,10 @@ from itertools import chain
 from typing import TYPE_CHECKING, Any, Concatenate, Deque, Literal, NamedTuple, Optional, ParamSpec, TypeVar, cast
 
 from .borders import Border, Borders
-from .child import Child, process_data_cache
+from .child import BaseChild, Child, process_data_cache
 from .cli_stub import CLIOptions, SaveAsSessionOptions
 from .constants import appname, is_wayland
+from .domains import DomainChild
 from .fast_data_types import (
     BOTTOM_EDGE,
     GLFW_MOUSE_BUTTON_LEFT,
@@ -1252,7 +1253,8 @@ class Tab:  # {{{
         startup_command_via_shell_integration: Sequence[str] | str = (),
         launch_request: LaunchRequest | None = None,
         expand_cwd: bool = True,
-    ) -> Child:
+        domain: str | None = None,
+    ) -> BaseChild:
         check_for_suitability = True
         if cmd is None:
             if use_shell:
@@ -1301,7 +1303,8 @@ class Tab:  # {{{
             fenv['WINDOWID'] = str(pwid)
         if not cwd:
             cwd, expand_cwd = self.cwd, not self.cwd_is_expanded
-        ans = Child(
+        child_class: type[BaseChild] = Child if domain is None else DomainChild
+        ans = child_class(
             cmd,
             cwd,
             stdin,
@@ -1318,6 +1321,8 @@ class Tab:  # {{{
             launch_request=launch_request,
             expand_cwd=expand_cwd,
         )
+        if domain is not None and isinstance(ans, DomainChild):
+            ans.domain = get_boss().domains.get(domain)
         ans.fork()
         return ans
 
@@ -1389,6 +1394,7 @@ class Tab:  # {{{
         launch_request: LaunchRequest | None = None,
         expand_cwd: bool = True,
         floating: FloatSpec | None = None,
+        domain: str | None = None,
     ) -> Window:
         """
         Create a new window. When dock is specified, the window is docked to
@@ -1401,6 +1407,8 @@ class Tab:  # {{{
         Window.is_modal_popup. While a session is being loaded into this tab, it
         is made modal only once all the windows of the session are created, see
         startup().
+        When domain is specified, it is the address of the domain whose daemon
+        runs the program.
         """
         cs = WindowCreationSpec(
             use_shell=use_shell,
@@ -1439,6 +1447,7 @@ class Tab:  # {{{
             startup_command_via_shell_integration=startup_command_via_shell_integration,
             launch_request=launch_request,
             expand_cwd=expand_cwd,
+            domain=domain,
         )
         window = Window(
             self,

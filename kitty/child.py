@@ -468,6 +468,8 @@ class BaseChild:
     # waited for. The other pids below are for information, they can be from
     # another computer, so do not send signals to them or read their data.
     pid: int | None = None
+    # Set if the program is known to have ended before its window is closed
+    wait_status: int | None = None
     # Wrapper processes kitty itself inserted around the command, outermost first
     kitty_wrappers: tuple[KittyWrapper, ...] = ()
 
@@ -754,6 +756,24 @@ class BaseChild:
     def notify_on_exit(self, callback: Callable[[int, Exception | None], None]) -> None:
         """Call callback with the wait status when the program exits. Must be called after fork()."""
         raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def is_disconnected(self) -> bool:
+        """Whether the window currently has no connection to a program that is not run by this process"""
+        return False
+
+    def on_io_ended(self) -> bool:
+        """Called when nothing more can be read from the program. Return True to keep the window."""
+        return False
+
+    def on_key_while_disconnected(self, ev: fast_data_types.KeyEvent) -> None:
+        pass
+
+    def on_close_requested(self) -> None:
+        """Called when the window was closed, but not when its OS window was closed or kitty is quitting"""
+
+    def on_window_destroyed(self) -> None:
+        pass
 
     def signal_foreground_process(self, *signals: int) -> None:
         raise NotImplementedError('Sub-classes must implement this')

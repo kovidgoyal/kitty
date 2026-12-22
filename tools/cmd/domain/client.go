@@ -25,6 +25,8 @@ type Client struct {
 	// Called with the events received while waiting for responses
 	on_event func(name string, data json.RawMessage)
 	Daemon   HelloResult
+	// Whether ConnectOrStart() started the daemon
+	Started bool
 }
 
 // Connect to the daemon of the domain, which must be running
@@ -109,8 +111,12 @@ func is_not_running(err error) bool {
 // Connect to the daemon of the domain, starting it if it is not running
 func ConnectOrStart(address Address) (*Client, error) {
 	deadline := time.Now().Add(10 * time.Second)
+	started := false
 	for {
 		c, err := Connect(address)
+		if err == nil {
+			c.Started = started
+		}
 		if err == nil || !is_not_running(err) || time.Now().After(deadline) {
 			return c, err
 		}
@@ -119,6 +125,8 @@ func ConnectOrStart(address Address) (*Client, error) {
 			time.Sleep(10 * time.Millisecond)
 		} else if err != nil {
 			return nil, err
+		} else {
+			started = true
 		}
 	}
 }

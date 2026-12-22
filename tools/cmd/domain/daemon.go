@@ -363,6 +363,18 @@ func (c *client) handle(r *request) (result any, err error) {
 		return with_args(r, c.resize)
 	case "set-terminal":
 		return with_args(r, c.set_terminal)
+	case "reset-termios":
+		return with_args(r, func(args *WindowArgs) (any, error) {
+			return c.with_attached_window(args.Uid, func(w *window) error { return w.reset_termios() })
+		})
+	case "signal-key":
+		return with_args(r, func(args *SignalKeyArgs) (any, error) {
+			return c.with_attached_window(args.Uid, func(w *window) error { return w.signal_key(args.Key) })
+		})
+	case "signal":
+		return with_args(r, func(args *SignalArgs) (any, error) {
+			return c.with_attached_window(args.Uid, func(w *window) error { return w.signal_foreground_process(args.Signals) })
+		})
 	}
 	return nil, protocol_error(err_unknown_command, "Unknown command: %s", r.Cmd)
 }
@@ -476,7 +488,7 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 }
 
 // Run f with the window locked if this client is attached to it
-func (c *client) with_attached_window(uid string, f func(w *window)) (any, error) {
+func (c *client) with_attached_window(uid string, f func(w *window) error) (any, error) {
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
 	w, err := c.d.find_window(uid)
@@ -488,23 +500,29 @@ func (c *client) with_attached_window(uid string, f func(w *window)) (any, error
 	if w.attached == nil || w.attached.client != c {
 		return nil, protocol_error(err_controlled_elsewhere, "Not attached to the window with the uid: %#v", uid)
 	}
-	f(w)
-	return nil, nil
+	return nil, f(w)
 }
 
 func (c *client) resize(args *ResizeArgs) (any, error) {
-	return c.with_attached_window(args.Uid, func(w *window) { w.resize(args.Size) })
+	return c.with_attached_window(args.Uid, func(w *window) error {
+		w.resize(args.Size)
+		return nil
+	})
 }
 
 func (c *client) set_terminal(args *SetTerminalArgs) (any, error) {
-	return c.with_attached_window(args.Uid, func(w *window) { w.host.set_terminal(&args.Terminal) })
+	return c.with_attached_window(args.Uid, func(w *window) error {
+		w.host.set_terminal(&args.Terminal)
+		return nil
+	})
 }
 
 func (c *client) detach(args *WindowArgs) (any, error) {
 	var s *session
-	ans, err := c.with_attached_window(args.Uid, func(w *window) {
+	ans, err := c.with_attached_window(args.Uid, func(w *window) error {
 		w.detach()
 		s = w.session
+		return nil
 	})
 	if err == nil {
 		c.d.mu.Lock()

@@ -1,0 +1,305 @@
+#!/usr/bin/env python
+# License: GPLv3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
+
+import os
+import signal
+import subprocess
+import tempfile
+from contextlib import suppress
+
+from kitty.constants import kitty_exe
+
+from .base import BaseTest
+
+# Uses a real daemon and ChildMonitor but no GUI, so timers and windows are faked
+PRELUDE = """
+import os, sys, time
+from types import SimpleNamespace
+import kitty.domains as domains
+from kitty.child import BaseChild
+from kitty.domains import DomainChild, Domains, State
+from kitty.fast_data_types import GLFW_FKEY_ENTER, ChildMonitor, KeyEvent, Screen, close_connection_to_domain, monitor_pid, report_reaped_pids, set_boss
+from kitty_tests.base import BaseTest
+
+BaseTest().set_options({'shell_integration': frozenset({'disabled'})})
+timers = {}
+
+def add_timer(callback, delay, repeats=True):
+    add_timer.counter += 1
+    timers[add_timer.counter] = time.monotonic() + min(delay, 5), callback
+    return add_timer.counter
+add_timer.counter = 0
+domains.add_timer = add_timer
+domains.remove_timer = lambda t: timers.pop(t, None)
+domains.MIN_RETRY_DELAY = 0.01
+
+def on_daemon_start(pid, *a):
+    with open(sys.argv[1] + '-pid', 'w') as f:
+        f.write(str(pid))
+domains.systemd_move_pid_into_new_scope = on_daemon_start
+
+class Boss:
+    encryption_public_key = listening_on = ''
+
+    def __init__(self):
+        self.domains = Domains()
+        self.window_id_map = {}
+        self.closed = {}
+        self.callbacks = {}
+        self.child_monitor = ChildMonitor(self.on_child_death, None)
+
+    def monitor_pid(self, pid, callback):
+        self.callbacks[pid] = callback
+        monitor_pid(pid)
+
+    def on_monitored_pid_death(self, pid, status):
+        self.callbacks.pop(pid)(status, None)
+
+    def domain_message_received(self, peer_id, data): self.domains.on_message(peer_id, data)
+    def domain_connection_closed(self, peer_id): self.domains.on_connection_closed(peer_id)
+
+    # as in the real boss
+    def on_child_death(self, window_id, child_died, exit_status, close_requested=False):
+        w = self.window_id_map.get(window_id)
+        if w is None:
+            return
+        if close_requested:
+            w.child.on_close_requested()
+        elif w.child.on_io_ended():
+            return
+        del self.window_id_map[window_id]
+        self.closed[window_id] = w.child.wait_status
+        w.child.on_window_destroyed()
+
+    def mark_window_for_close(self, window_id):
+        if not self.child_monitor.mark_for_close(window_id):
+            assert self.window_id_map[window_id].child.is_disconnected
+            self.on_child_death(window_id, False, 0, True)
+
+class Kitty:
+    # An instance of kitty, all of them share the talk thread
+    def __init__(self):
+        self.domain = boss.domains.by_address[address] = domains.Domain(address)
+
+    def new_window(self, script):
+        child = DomainChild(['/bin/sh', '-c', script], '/')
+        child.domain = self.domain
+        child.fork()
+        new_window.counter += 1
+        w = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, exits=[])
+        child.notify_on_exit(lambda status, err: w.exits.append((status, err and err.code)))
+        boss.window_id_map[w.id] = w
+        child.add_to_monitor(boss.child_monitor, w.id, w.screen)
+        child.resize(boss.child_monitor, w.id, (10, 80, 800, 200))
+        child.mark_terminal_ready()
+        return w
+
+def new_window(script): return kitty.new_window(script)
+new_window.counter = 0
+
+def text(w): return '\\n'.join(str(w.screen.line(i)) for i in range(w.screen.lines)).rstrip()
+
+def wait_for(cond, what):
+    deadline = time.monotonic() + 10
+    while not cond():
+        boss.child_monitor.parse_input_once()
+        report_reaped_pids()
+        for t, (at, callback) in tuple(timers.items()):
+            if time.monotonic() >= at and timers.pop(t, None):
+                callback(t)
+        if time.monotonic() > deadline:
+            state = [(w.child.state, text(w)) for w in boss.window_id_map.values()]
+            raise AssertionError(f'timed out waiting for {what}: {state} {boss.closed}')
+        time.sleep(0.002)
+
+def wait_for_start(w, output):
+    # the output can arrive before the pid
+    wait_for(lambda: w.child.state is State.attached and output in text(w), f'output: {output}')
+
+def write(w, data): assert boss.child_monitor.needs_write(w.id, data)
+def press_enter(w): w.child.on_key_while_disconnected(KeyEvent(GLFW_FKEY_ENTER))
+def alive(pid):
+    try: os.kill(pid, 0)
+    except ProcessLookupError: return False
+    return True
+
+boss = Boss()
+set_boss(boss)
+r, w = os.pipe()
+os.set_blocking(w, False)
+boss.child_monitor.set_wakeup_fd(w)
+boss.child_monitor.start()
+address = 'unix:' + sys.argv[1]
+kitty = Kitty()
+"""
+
+LIFE_CYCLE = """
+w = new_window('echo $KITTY_DOMAIN; read x; echo got $x; read y; exit 3')
+quick = new_window('exit 4')
+assert w.child.pid is None
+wait_for_start(w, address)
+wait_for(lambda: quick.id in boss.closed, 'a program that exits immediately')
+assert boss.closed[quick.id] == 4 << 8 and quick.exits == [(4 << 8, None)], (boss.closed, quick.exits)
+write(w, b'input\\n')
+wait_for(lambda: 'got input' in text(w), 'input')
+w.child.resize(boss.child_monitor, w.id, (12, 70, 700, 240))
+wait_for(lambda: w.child.process_info, 'process info')
+assert w.child.current_cwd == '/' and w.child.get_foreground_exe() == '/bin/sh', w.child.process_info
+pid = w.child.root_pid
+
+# losing the connection
+def lose_connection():
+    peer_id = kitty.domain.peer_id
+    assert close_connection_to_domain(peer_id)
+    wait_for(lambda: kitty.domain.peer_id != peer_id, 'connection to be closed')
+lose_connection()
+wait_for(lambda: w.child.state is State.attached and not w.child.is_disconnected and w.child.domain.peer_id, 'reconnection')
+wait_for(lambda: 'got input' in text(w) and 'Disconnected' not in text(w), 'the screen to be restored')
+assert w.child.root_pid == pid
+write(w, b'\\n')
+wait_for(lambda: w.id in boss.closed, 'exit after reconnecting')
+assert w.exits == [(3 << 8, None)], w.exits
+
+# closing a window ends its program
+w = new_window('echo started; exec sleep 100')
+wait_for_start(w, 'started')
+pid = w.child.root_pid
+boss.mark_window_for_close(w.id)
+wait_for(lambda: w.id in boss.closed and not alive(pid), 'program to end')
+assert w.exits == [(1, None)], w.exits
+
+# also when it is closed before it has started
+w = new_window('exec sleep 101')
+child = w.child
+boss.mark_window_for_close(w.id)
+wait_for(lambda: w.id in boss.closed and child.root_pid and not alive(child.root_pid), 'program closed while starting to end')
+
+# running something that does not exist
+bad = DomainChild(['/does/not/exist'], '/')
+bad.domain = kitty.domain
+bad.fork()
+new_window.counter += 1
+bw = SimpleNamespace(id=new_window.counter, child=bad, screen=Screen(None, 10, 80), refresh=lambda: None)
+boss.window_id_map[bw.id] = bw
+bad.add_to_monitor(boss.child_monitor, bw.id, bw.screen)
+bad.resize(boss.child_monitor, bw.id, (10, 80, 800, 200))
+bad.mark_terminal_ready()
+wait_for(lambda: bad.state is State.finished and bad.is_disconnected, 'failure')
+assert 'Failed to run' in text(bw), text(bw)
+press_enter(bw)
+wait_for(lambda: bw.id in boss.closed, 'failed window to close')
+
+# the daemon is no longer needed
+wait_for(lambda: not kitty.domain.peer_id and not kitty.domain.children, 'disconnection')
+print('ok', flush=True)
+os._exit(0)
+"""
+
+CONTROL = """
+marker = sys.argv[1] + '-marker'
+a = new_window(f'echo one; read x; echo x=$x; until [ -e "{marker}" ]; do sleep 0.01; done; exit 5')
+b = new_window('echo two; exec sleep 100')
+wait_for_start(a, 'one')
+wait_for_start(b, 'two')
+pid = a.child.root_pid, b.child.root_pid
+
+# another kitty takes control by attaching
+other = domains.Domain(address)
+boss.domains.by_address['other'] = other
+def attach(src):
+    child = DomainChild(['/bin/sh'], '/')
+    child.domain = other
+    child.command, child.exit_callbacks = src.child.command, []
+    child.uid, child.remote_pid, child.is_in_daemon = src.child.uid, src.child.remote_pid, True
+    child.size = 10, 80, 800, 200
+    other.children.append(child)
+    new_window.counter += 1
+    child.window_id = new_window.counter
+    ans = boss.window_id_map[child.window_id] = SimpleNamespace(id=child.window_id, child=child, screen=Screen(None, 10, 80), refresh=lambda: None)
+    child.attach(take_control=True)
+    return ans
+a2 = attach(a)
+wait_for(lambda: 'one' in text(a2) and a2.child.state is State.attached, 'the other kitty to attach')
+wait_for(lambda: all(w.child.state is State.controlled_elsewhere and w.child.is_disconnected for w in (a, b)), 'control to be lost')
+assert 'used by another kitty' in text(a)
+write(a2, b'typed\\n')
+wait_for(lambda: 'x=typed' in text(a2), 'input from the other kitty')
+
+# take back control, of all windows
+press_enter(b)
+wait_for(lambda: all(w.child.state is State.attached and not w.child.is_disconnected for w in (a, b)), 'control to be regained')
+wait_for(lambda: 'x=typed' in text(a) and 'another kitty' not in text(a) + text(b), 'the screen to be updated')
+wait_for(lambda: a2.child.state is State.controlled_elsewhere, 'the other kitty to lose control')
+assert (a.child.root_pid, b.child.root_pid) == pid
+
+# closing an OS window detaches
+for w in (a, b, a2):
+    del boss.window_id_map[w.id]
+    w.child.on_window_destroyed()
+    boss.child_monitor.mark_for_close(w.id)
+assert a.exits == [(1 << 8, 'detached')], a.exits
+wait_for(lambda: not kitty.domain.peer_id and not other.peer_id, 'disconnection')
+assert all(map(alive, pid))
+
+# a program that ended while detached
+b3 = attach(b)
+wait_for(lambda: b3.child.state is State.attached, 'attaching to the other window')
+def is_detached(uid):
+    results = []
+    other.request('list', {}, lambda result, err: results.append(result))
+    wait_for(lambda: results, 'list of windows')
+    return [w['attached'] for s in results[0]['sessions'] for w in s['windows'] if w['uid'] == uid] == [False]
+wait_for(lambda: is_detached(a.child.uid), 'detaching')
+open(marker, 'w').close()
+wait_for(lambda: not alive(pid[0]), 'the program to end')
+boss.mark_window_for_close(b3.id)
+wait_for(lambda: not alive(pid[1]), 'the other program to end')
+a4 = attach(a)
+wait_for(lambda: a4.child.state is State.finished, 'the ended window')
+t = text(a4)
+assert 'x=typed' in t and 'exit code: 5' in t, t
+press_enter(a4)
+wait_for(lambda: a4.id in boss.closed and not other.peer_id, 'the ended window to close')
+print('ok', flush=True)
+os._exit(0)
+"""
+
+
+class TestDomains(BaseTest):
+    def run_script(self, script):
+        with tempfile.TemporaryDirectory(prefix='kd') as tdir:
+            # see TestTalkThread.run_script()
+            code = f'exec(compile({PRELUDE + script!r}, "domains-test", "exec", optimize=0), {{}})'
+            env = dict(os.environ, KITTY_CACHE_DIRECTORY=tdir)
+            try:
+                p = subprocess.run(
+                    [kitty_exe(), '+runpy', code, os.path.join(tdir, 's')], capture_output=True, text=True, timeout=40, env=env, start_new_session=True
+                )
+            finally:
+                # The daemon exits by itself, unless the test failed
+                with suppress(FileNotFoundError, ProcessLookupError), open(os.path.join(tdir, 's-pid')) as f:
+                    os.kill(int(f.read()), signal.SIGTERM)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn('ok', p.stdout, p.stderr)
+            self.assertEqual('', p.stderr)
+
+    def test_domain_life_cycle(self):
+        self.run_script(LIFE_CYCLE)
+
+    def test_domain_control(self):
+        self.run_script(CONTROL)
+
+    def test_domain_terminal_info(self):
+        from kitty.domains import terminal_info
+        from kitty.terminfo import get_capabilities, queryable_capability_values
+
+        opts = self.set_options()
+        t = terminal_info()
+        self.ae(t['colors']['foreground'], int(opts.foreground))
+        self.ae(t['colors']['1'], int(opts.color1))
+        self.ae(len(t['colors']), 256 + 7)
+        # the same answers as when attached
+        for name, val in queryable_capability_values().items():
+            q = name.encode().hex()
+            expected = f'1+r{q}' + (f'={val.encode().hex()}' if val else '')
+            self.ae(tuple(get_capabilities(q, opts)), (expected,), name)

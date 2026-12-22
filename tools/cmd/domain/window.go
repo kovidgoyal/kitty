@@ -60,6 +60,8 @@ type window struct {
 	replies chan []byte
 	// Closed when the window has ended
 	done chan struct{}
+	// The settings of the terminal before the program was run
+	initial_termios unix.Termios
 	// Held while writing to the program
 	input_mutex sync.Mutex
 
@@ -75,6 +77,11 @@ type window struct {
 	attached *attachment
 	// Set when a client asked for the window to be closed
 	killed bool
+	// The last information about processes that was sent to the attached client
+	sent_process_info      *process_info_event
+	process_info_scheduled bool
+	process_info_settled   bool
+	last_process_info_at   time.Time
 	// Set when the program has ended, the window is then kept to show its final state
 	ended bool
 }
@@ -166,6 +173,9 @@ func (w *window) start_program() (err error) {
 	// Being non-blocking it uses the poller, so that closing it interrupts reads and writes
 	w.master = os.NewFile(uintptr(master_fd), "pty-master")
 	if err == nil {
+		err = w.save_termios()
+	}
+	if err == nil {
 		w.cmd = exec.Command(exe, args.Argv[1:]...)
 		w.cmd.Args[0] = args.Argv[0]
 		w.cmd.Env, w.cmd.Dir = env, args.Cwd
@@ -225,8 +235,12 @@ func (w *window) start() {
 		}
 	}()
 	go w.write_replies()
+	// nothing else uses the window yet
 	go w.read_input(w.attached)
 	go w.read_output()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.processes_changed() // in case it outputs nothing
 }
 
 func (w *window) read_output() {
@@ -289,6 +303,7 @@ func (w *window) handle_output(data []byte) (a *attachment) {
 	}
 	if a != nil {
 		a.out.write(data)
+		w.processes_changed()
 	}
 	if !parse_first {
 		w.parse(data)
@@ -378,10 +393,7 @@ func (w *window) resize(size WindowSize) {
 			})
 		}
 	}
-	if rc, err := w.master.SyscallConn(); err == nil {
-		// not Fd(), which can make it blocking
-		_ = rc.Control(func(fd uintptr) { err = set_pty_size(int(fd), size) })
-	}
+	_ = w.with_pty(func(fd int) error { return set_pty_size(fd, size) })
 }
 
 // What a client that attaches has to parse to have the same state as the
@@ -416,6 +428,8 @@ func (w *window) attach(a *attachment, args *AttachArgs) {
 		return
 	}
 	w.attached = a
+	w.sent_process_info = nil
+	w.processes_changed()
 	go w.read_input(a)
 }
 

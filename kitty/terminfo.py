@@ -509,6 +509,17 @@ if extra - no_termcap_for:
 del extra
 
 
+def queryable_capability_values() -> dict[str, str]:
+    """The values with which queries for capabilities are answered, except for those that depend on the window. Empty for booleans."""
+    ans = dict.fromkeys(bool_capabilities, '')
+    for name, val in queryable_capabilities.items():
+        ans[name] = key_as_bytes(name).decode('ascii') if name in string_capabilities and '%' not in val else str(val)
+    for alias, name in termcap_aliases.items():
+        if name in queryable_capabilities:  # booleans are not looked up by alias
+            ans.setdefault(alias, ans[name])
+    return ans
+
+
 def generate_terminfo() -> str:
     # Use ./build-terminfo to update definition files
     ans = ['|'.join(names)]

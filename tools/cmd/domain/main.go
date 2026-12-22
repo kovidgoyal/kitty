@@ -135,7 +135,7 @@ func run_serve(args []string, opts *serve_options) (rc int, err error) {
 			defer func() { _ = c.Close() }()
 			var path string
 			if path, err = address.socket_path(); err == nil {
-				err = json.NewEncoder(os.Stdout).Encode(map[string]any{"address": address.String(), "pid": c.Daemon.Pid, "socket": path})
+				err = json.NewEncoder(os.Stdout).Encode(map[string]any{"address": address.String(), "pid": c.Daemon.Pid, "socket": path, "started": c.Started})
 			}
 		}
 	default:

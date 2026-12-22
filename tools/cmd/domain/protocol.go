@@ -85,6 +85,8 @@ const (
 	event_exited = "exited"
 	// Another client took control of a session, the data is a control_lost_event
 	event_control_lost = "control-lost"
+	// The processes in an attached window changed, the data is a process_info_event
+	event_process_info = "process-info"
 )
 
 type exited_event struct {
@@ -94,6 +96,21 @@ type exited_event struct {
 
 type control_lost_event struct {
 	Session string `json:"session"`
+}
+
+type ProcessInfo struct {
+	Pid     int      `json:"pid"`
+	Cmdline []string `json:"cmdline"`
+	Cwd     string   `json:"cwd"`
+}
+
+type process_info_event struct {
+	Uid string `json:"uid"`
+	// The process that was started in the window
+	Root ProcessInfo `json:"root"`
+	// The other process groups using the terminal are in the background. Sorted by pid.
+	Foreground []ProcessInfo `json:"foreground"`
+	Background []ProcessInfo `json:"background"`
 }
 
 // The first request on a connection
@@ -183,7 +200,19 @@ type SetTerminalArgs struct {
 	Terminal TerminalInfo `json:"terminal"`
 }
 
-// For detach and kill. Killing the window hangs up its program, or forgets the
+// A key that can cause the terminal to send a signal, such as Ctrl+C
+type SignalKeyArgs struct {
+	Uid string `json:"uid"`
+	Key byte   `json:"key"`
+}
+
+// Send signals, such as SIGTERM, to the foreground process
+type SignalArgs struct {
+	Uid     string   `json:"uid"`
+	Signals []string `json:"signals"`
+}
+
+// For detach, reset-termios and kill. Killing the window hangs up its program, or forgets the
 // window if the program ended already.
 type WindowArgs struct {
 	Uid string `json:"uid"`

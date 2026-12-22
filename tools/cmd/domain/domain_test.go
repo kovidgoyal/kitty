@@ -26,7 +26,11 @@ var _ = fmt.Print
 
 const test_timeout = 10 * time.Second
 
-func init() { idle_timeout = 10 * time.Millisecond }
+func init() {
+	idle_timeout = 10 * time.Millisecond
+	process_info_delay = 5 * time.Millisecond
+	process_info_interval = 10 * time.Millisecond
+}
 
 type test_daemon struct {
 	t       *testing.T
@@ -100,6 +104,8 @@ type test_client struct {
 	*Client
 	t      *testing.T
 	events []string
+	// The last process-info event
+	processes process_info_event
 }
 
 func (d *test_daemon) connect() *test_client {
@@ -110,7 +116,16 @@ func (d *test_daemon) connect() *test_client {
 	}
 	_ = c.conn.SetDeadline(time.Now().Add(test_timeout))
 	ans := &test_client{Client: c, t: d.t}
-	c.on_event = func(name string, data json.RawMessage) { ans.events = append(ans.events, name+string(data)) }
+	c.on_event = func(name string, data json.RawMessage) {
+		if name == event_process_info {
+			ans.processes = process_info_event{}
+			if err := json.Unmarshal(data, &ans.processes); err != nil {
+				d.t.Error(err)
+			}
+		} else {
+			ans.events = append(ans.events, name+string(data))
+		}
+	}
 	d.t.Cleanup(func() { _ = c.Close() })
 	return ans
 }
@@ -422,6 +437,66 @@ func TestDomainResize(t *testing.T) {
 	read_until(t, conn, "11 33")
 }
 
+//kitty:race
+func TestDomainProcessInfo(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	wait_for := func(what string, cond func(p *process_info_event) bool) {
+		t.Helper()
+		eventually(t, what, func() bool {
+			c.list() // reads the events
+			return cond(&c.processes)
+		})
+	}
+	is_sleep := func(p []ProcessInfo, arg string) bool {
+		return len(p) > 0 && strings.Join(p[len(p)-1].Cmdline, " ") == "sleep "+arg
+	}
+	uid, conn := c.run(`set -m; cd /usr; sleep 101 & sleep 102; echo status=$?; cd /; exec sleep 103`)
+	wait_for("the background and foreground processes", func(p *process_info_event) bool {
+		return p.Uid == uid && is_sleep(p.Foreground, "102") && is_sleep(p.Background, "101") && p.Foreground[0].Cwd == "/usr" && p.Root.Cwd == "/usr"
+	})
+	// signals go to the foreground process only
+	expect_code(t, c.Request("signal", SignalArgs{uid, []string{"SIGNONE"}}, nil), err_bad_request)
+	if err := c.Request("signal", SignalArgs{uid, []string{"SIGTERM"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	read_until(t, conn, "status=143")
+	wait_for("the next program", func(p *process_info_event) bool { return is_sleep(p.Foreground, "103") && p.Root.Cwd == "/" })
+	// all of it is sent again on attaching
+	_ = conn.Close()
+	eventually(t, "the window to be detached", func() bool { return !c.list()[0].Windows[0].Attached })
+	c.processes = process_info_event{}
+	c.attach(uid)
+	wait_for("the information after attaching", func(p *process_info_event) bool { return is_sleep(p.Foreground, "103") })
+}
+
+//kitty:race
+func TestDomainSignalKey(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	uid, conn := c.run(`trap 'echo interrupted; got=1' INT; echo ready; while [ -z "$got" ]; do sleep 0.01; done; stty raw -echo; echo raw; head -c 1 | od -An -tx1; stty -a | grep -o '.icanon'; read y; stty -a | grep -o '.icanon' ; echo end; read z`)
+	read_until(t, conn, "ready")
+	key := func() {
+		t.Helper()
+		if err := c.Request("signal-key", SignalKeyArgs{uid, 3}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key()
+	read_until(t, conn, "interrupted")
+	read_until(t, conn, "raw")
+	key() // is not a signal in raw mode
+	read_until(t, conn, "03")
+	read_until(t, conn, "-icanon")
+	if err := c.Request("reset-termios", WindowArgs{uid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	write(t, conn, "\n")
+	if got := read_until(t, conn, "end"); !strings.Contains(got, " icanon") {
+		t.Fatalf("The terminal was not reset: %#v", got)
+	}
+}
+
 // A client that does not read makes the program wait, but does not prevent
 // anything else, including other clients attaching
 //
@@ -493,10 +568,10 @@ func TestDomainPrograms(t *testing.T) {
 		t.Fatalf("Unexpected event: %s", e)
 	}
 	// programs run in the background keep the window open, unless close_on_child_death is set
-	_, conn = c.run("(trap '' HUP; sleep 0.1; echo background) & echo foreground")
+	_, conn = c.run("trap '' HUP; (sleep 0.1; echo background) & echo foreground")
 	read_until(t, conn, "background")
 	c.next_event()
-	_, conn = c.run("(trap '' HUP; exec sleep 5) & sleep 0.01; echo foreground", func(a *NewWindowArgs) { a.CloseOnChildDeath = true })
+	_, conn = c.run("trap '' HUP; (exec sleep 5) & echo foreground", func(a *NewWindowArgs) { a.CloseOnChildDeath = true })
 	start := time.Now()
 	read_until(t, conn, "foreground")
 	c.next_event()
