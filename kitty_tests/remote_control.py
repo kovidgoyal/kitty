@@ -1090,14 +1090,50 @@ big = os.urandom(1024 * 1024)
 assert send_message_to_domain(pid, big)
 # read in another process as shutdown_monitor() does not release the GIL. The
 # child only reads, so it is safe to fork, even though the I/O thread is running.
+# It reports over a pipe as the I/O thread can reap it.
+result_r, result_w = os.pipe()
 import warnings
 with warnings.catch_warnings():
     warnings.simplefilter('ignore', DeprecationWarning)
     child = os.fork()
 if child == 0:
-    os._exit(0 if recv_frame(s) == (big, []) else 1)
+    os.write(result_w, b'y' if recv_frame(s) == (big, []) else b'n')
+    os._exit(0)
+os.close(result_w)
 cm.shutdown_monitor()
-assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+assert os.read(result_r, 1) == b'y'
+print('ok', flush=True)
+os._exit(0)
+"""
+
+
+MONITOR_EXITED_PROCESS = """
+import os, subprocess, time
+from kitty.fast_data_types import ChildMonitor, monitor_pid, report_reaped_pids, set_boss
+
+deaths = []
+class Boss:
+    def on_monitored_pid_death(self, pid, status): deaths.append((pid, os.waitstatus_to_exitcode(status)))
+set_boss(Boss())
+cm = ChildMonitor(lambda *a: None, None)
+r, w = os.pipe()
+cm.set_wakeup_fd(w)
+cm.start()
+p = subprocess.Popen(['/bin/sh', '-c', 'exit 3'])
+deadline = time.monotonic() + 10
+while True:
+    try:
+        os.kill(p.pid, 0)
+    except ProcessLookupError:
+        break  # reaped by the I/O thread
+    assert time.monotonic() < deadline, 'not reaped'
+    time.sleep(0.001)
+monitor_pid(p.pid)
+while not deaths:
+    report_reaped_pids()
+    assert time.monotonic() < deadline, 'death not reported'
+    time.sleep(0.001)
+assert deaths == [(p.pid, 3)], deaths
 print('ok', flush=True)
 os._exit(0)
 """
@@ -1115,6 +1151,9 @@ class TestTalkThread(BaseTest):
 
     def test_domain_connection(self):
         self.assertIn('Invalid message size', self.run_script(DOMAIN_CONNECTION_PRELUDE + DOMAIN_CONNECTION_MESSAGES))
+
+    def test_monitor_pid_of_exited_process(self):
+        self.run_script(MONITOR_EXITED_PROCESS)
 
     def test_domain_windows(self):
         self.assertEqual('', self.run_script(DOMAIN_CONNECTION_PRELUDE + DOMAIN_WINDOWS))

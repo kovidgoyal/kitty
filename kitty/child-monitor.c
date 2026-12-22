@@ -124,6 +124,10 @@ static pid_t monitored_pids[256] = {0};
 static size_t monitored_pids_count = 0;
 static ReapedPID reaped_pids[arraysz(monitored_pids)] = {{0}};
 static size_t reaped_pids_count = 0;
+// Processes can exit and be reaped before monitor_pid() is called for them, so
+// remember the last few that were not being monitored
+static ReapedPID unmonitored_pids[64] = {{0}};
+static size_t unmonitored_pids_pos = 0;
 
 
 // Main thread functions {{{
@@ -1624,13 +1628,38 @@ sig_queue(PyObject *self UNUSED, PyObject *args) {
     Py_RETURN_NONE;
 }
 
+static void
+add_reaped_pid(pid_t pid, int status) {
+    if (reaped_pids_count < arraysz(reaped_pids)) {
+        reaped_pids[reaped_pids_count].status = status;
+        reaped_pids[reaped_pids_count++].pid = pid;
+    }
+}
+
+static bool
+report_if_already_reaped(pid_t pid) {
+    // a running process can have the pid of one that was reaped earlier
+    if (kill(pid, 0) == 0 || errno != ESRCH) return false;
+    for (size_t n = 1; n <= arraysz(unmonitored_pids); n++) { // newest first
+        ReapedPID *q = unmonitored_pids + (unmonitored_pids_pos + arraysz(unmonitored_pids) - n) % arraysz(unmonitored_pids);
+        if (q->pid == pid) {
+            add_reaped_pid(pid, q->status);
+            q->pid = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
 static PyObject *
 monitor_pid(PyObject *self UNUSED, PyObject *args) {
     int pid;
-    bool ok = true;
+    bool ok = true, already_reaped = false;
     if (!PyArg_ParseTuple(args, "i", &pid)) return NULL;
     children_mutex(lock);
-    if (monitored_pids_count >= arraysz(monitored_pids)) {
+    if (report_if_already_reaped(pid)) {
+        already_reaped = true;
+    } else if (monitored_pids_count >= arraysz(monitored_pids)) {
         PyErr_SetString(PyExc_RuntimeError, "Too many monitored pids");
         ok = false;
     } else {
@@ -1638,6 +1667,8 @@ monitor_pid(PyObject *self UNUSED, PyObject *args) {
     }
     children_mutex(unlock);
     if (!ok) return NULL;
+    // the I/O thread then wakes the main loop, which reports it
+    if (already_reaped) kill(getpid(), SIGCHLD);
     Py_RETURN_NONE;
 }
 
@@ -2420,15 +2451,19 @@ mark_child_for_removal(ChildMonitor *self, pid_t pid, int exit_status) {
 
 static void
 mark_monitored_pids(pid_t pid, int status) {
+    bool is_monitored = false;
     children_mutex(lock);
     for (ssize_t i = monitored_pids_count - 1; i >= 0; i--) {
         if (pid == monitored_pids[i]) {
-            if (reaped_pids_count < arraysz(reaped_pids)) {
-                reaped_pids[reaped_pids_count].status = status;
-                reaped_pids[reaped_pids_count++].pid = pid;
-            }
+            is_monitored = true;
+            add_reaped_pid(pid, status);
             remove_i_from_array(monitored_pids, (size_t)i, monitored_pids_count);
         }
+    }
+    if (!is_monitored) {
+        unmonitored_pids[unmonitored_pids_pos].status = status;
+        unmonitored_pids[unmonitored_pids_pos].pid = pid;
+        unmonitored_pids_pos = (unmonitored_pids_pos + 1) % arraysz(unmonitored_pids);
     }
     children_mutex(unlock);
 }

@@ -492,6 +492,9 @@ Detailed list of changes
 - Fix the area outside rounded window borders not matching the window margin when
   using :opt:`background_opacity` or a :opt:`background_image` (:pull:`11156`)
 
+- Fix a rare failure to notice that a background process has exited, when it
+  exits immediately after being started
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

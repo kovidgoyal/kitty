@@ -931,8 +931,9 @@ class TestDomains(BaseTest):
                 os.unlink(log)
                 p = subprocess.Popen(
                     # the shell makes the pipe have the file descriptor the daemon expects
-                    ['sh', '-c', f'exec "$0" "$@" 3>&{w}', kitten_exe(), 'domain', 'serve', '--background-child', '--', 'local:log'],
-                    env=dict(os.environ, KITTY_CACHE_DIRECTORY=tdir), stderr=stderr, pass_fds=(w,),
+                    # via STDIN as some shells cannot redirect from file descriptors larger than 9
+                    ['sh', '-c', 'exec "$0" "$@" 3>&0 0</dev/null', kitten_exe(), 'domain', 'serve', '--background-child', '--', 'local:log'],
+                    env=dict(os.environ, KITTY_CACHE_DIRECTORY=tdir), stdin=w, stderr=stderr,
                 )  # fmt: skip
                 os.close(w)
                 try:
