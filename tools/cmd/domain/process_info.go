@@ -27,6 +27,12 @@ var (
 	process_info_interval = time.Second
 )
 
+const (
+	// Longer than most systems allow for a single argument
+	max_cmdline_size      = 256 * 1024
+	max_process_info_size = 1024 * 1024
+)
+
 // Called when the processes in the window might have changed, with the mutex held
 func (w *window) processes_changed() {
 	w.process_info_settled = false
@@ -54,6 +60,12 @@ func (w *window) update_process_info() {
 	if !w.has_clients() || w.ended {
 		return
 	}
+	if w.has_slow_client() {
+		// it is told of the processes there are once it has caught up
+		w.process_info_settled = false
+		w.schedule_process_info()
+		return
+	}
 	if changed := w.sent_process_info == nil || !reflect.DeepEqual(*w.sent_process_info, info); changed {
 		w.sent_process_info = &info
 		if w.attached != nil {
@@ -70,6 +82,41 @@ func (w *window) update_process_info() {
 		w.process_info_settled = true
 		w.schedule_process_info()
 	}
+}
+
+func (w *window) has_slow_client() bool {
+	is_slow := func(a *attachment) bool { return a.client.out.num_pending() > max_process_info_size }
+	return (w.attached != nil && is_slow(w.attached)) || slices.ContainsFunc(w.viewers, is_slow)
+}
+
+// Command lines can be megabytes long and there can be any number of
+// processes. The most relevant ones are kept.
+func (p *process_info_event) limit_size() {
+	available := max_process_info_size
+	limit := func(x *ProcessInfo) bool {
+		available -= len(x.Cwd) + 64
+		size := 0
+		for _, arg := range x.Cmdline {
+			size += len(arg) + 8
+		}
+		if size > min(available, max_cmdline_size) {
+			x.Cmdline = nil // as for processes of other users. A part of it would be misleading.
+		} else {
+			available -= size
+		}
+		return available > 0
+	}
+	limit(&p.Root)
+	newest := func(x []ProcessInfo) []ProcessInfo {
+		for i := len(x) - 1; i >= 0; i-- {
+			if !limit(&x[i]) {
+				return x[i+1:]
+			}
+		}
+		return x
+	}
+	p.Foreground = newest(p.Foreground)
+	p.Background = newest(p.Background)
 }
 
 func describe_process(pid int) (ans ProcessInfo) {
@@ -116,6 +163,7 @@ func (w *window) process_info() (ans process_info_event) {
 			ans.Background = append(ans.Background, describe_process(pid))
 		}
 	}
+	ans.limit_size()
 	return
 }
 
@@ -197,6 +245,8 @@ func (w *window) signal_foreground_process(names []string) error {
 	pid := w.pid
 	if f := w.process_info().Foreground; len(f) > 0 {
 		pid = f[len(f)-1].Pid
+	} else if w.has_exited() {
+		return protocol_error(err_failed, "There is no program running in the window") // the pid can have been re-used
 	}
 	for _, s := range signals {
 		if err := unix.Kill(pid, s); err != nil {

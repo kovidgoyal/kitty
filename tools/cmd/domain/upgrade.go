@@ -492,8 +492,12 @@ func (d *daemon) adopt(state *daemon_state) (err error) {
 			_ = socket.Close()
 			continue
 		}
-		if d.relays[r.Session], err = d.relay_for(r.Session, socket, r.Exists); err != nil {
-			return err
+		if relay, err := d.relay_for(r.Session, socket, r.Exists); err == nil {
+			d.relays[r.Session] = relay
+		} else {
+			// not worth ending all the programs for
+			d.log("Remote control over a socket is no longer available: %s", err)
+			_ = socket.Close()
 		}
 	}
 	for _, s := range state.Sessions {

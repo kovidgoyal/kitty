@@ -32,7 +32,7 @@ func TestSSHCommandForDomain(t *testing.T) {
 	}
 	i := slices.Index(c.Argv, "--")
 	// for ssh the first value of an option is the one that is used
-	expected := "-o RemoteCommand=none -o A=b -4 -o ControlPath=none -o ConnectTimeout=20 -T -l me -p 23"
+	expected := "-o RemoteCommand=none -o A=b -4 -o ControlPath=none -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -T -l me -p 23"
 	if q := strings.Join(c.Argv[1:i], " "); q != expected || c.Argv[i+1] != "host.test" {
 		t.Errorf("Unexpected ssh command: %s", c.Argv)
 	}
@@ -107,7 +107,7 @@ func TestSSHCommandForDomain(t *testing.T) {
 		}
 		return greeting + string(rest), stderr.String(), err
 	}
-	expected = "domain:bridge:local:a b:sh:x y\n\x00for the\ndaemon"
+	expected = "domain:bridge:local:a%20b:sh:x y\n\x00for the\ndaemon"
 	for _, interpreter := range []string{"sh", "python3"} {
 		if _, err := exec.LookPath(interpreter); err != nil {
 			continue

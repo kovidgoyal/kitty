@@ -89,6 +89,30 @@ func (self *image_inliner) process(data []byte) []byte {
 	}
 }
 
+// The size of the start of data that has at most one image to be inlined. As a
+// short command can refer to a very large file, only one is to be processed at a time.
+func size_with_single_image(data []byte) int {
+	for pos := 0; ; {
+		start := bytes.Index(data[pos:], []byte(graphics_command_start))
+		if start < 0 {
+			return len(data)
+		}
+		pos += start + len(graphics_command_start)
+		size := bytes.IndexAny(data[pos:], ";\x1b")
+		if size < 0 {
+			return len(data)
+		}
+		if uses_file(string(data[pos : pos+size])) {
+			end := bytes.Index(data[pos+size:], []byte(string_terminator))
+			if end < 0 {
+				return len(data)
+			}
+			return pos + size + end + len(string_terminator)
+		}
+		pos += size
+	}
+}
+
 func uses_file(keys string) bool {
 	for key := range strings.SplitSeq(keys, ",") {
 		if key == "t=f" || key == "t=t" || key == "t=s" {

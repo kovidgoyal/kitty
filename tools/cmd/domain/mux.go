@@ -127,6 +127,9 @@ type mux struct {
 	// Unbuffered, senders are served in the order they arrive, so that all channels are treated equally
 	frames chan outgoing_frame
 
+	// Used only by the client, to wait for the input of all windows to be sent
+	window_senders sync.WaitGroup
+
 	mu       sync.Mutex
 	channels map[uint32]*mux_channel
 	last_id  uint32
@@ -263,7 +266,9 @@ func (m *mux) close_channels() {
 			c.out.finish()
 		}
 	}
-	m.control_out.finish()
+	if m.is_client {
+		m.control_out.finish()
+	}
 	timeout := time.AfterFunc(mux_flush_timeout, func() {
 		m.control_out.close()
 		for _, c := range channels {
@@ -278,6 +283,8 @@ func (m *mux) close_channels() {
 			c.out.wait_for_close()
 		}
 	}
+	// The daemon must get the last input before it finds out that the client is gone
+	m.control_out.finish()
 	m.control_out.wait_for_close()
 }
 
@@ -418,12 +425,37 @@ func (c *mux_channel) send_all(r io.Reader) {
 		}
 	}
 	if c.id == 0 {
+		c.m.send_last_input()
 		c.m.finish(nil)
 		return
 	}
 	c.out.finish() // closes the socket at this end
 	c.send(frame_close, c.id, buf[:frame_header_size])
 	c.m.forget(c)
+}
+
+// The client is gone. Send what it wrote to its windows before that.
+func (m *mux) send_last_input() {
+	if !m.is_client {
+		return
+	}
+	m.mu.Lock()
+	for _, c := range m.channels {
+		if c.out != nil { // the client does not have to close them
+			_ = c.conn.SetReadDeadline(time.Now().Add(read_last_input_for))
+		}
+	}
+	m.mu.Unlock()
+	sent := make(chan struct{})
+	go func() {
+		m.window_senders.Wait()
+		close(sent)
+	}()
+	select {
+	case <-sent:
+	case <-m.done:
+	case <-time.After(mux_flush_timeout):
+	}
 }
 
 // Open channels for the file descriptors received on the control connection
@@ -448,7 +480,7 @@ func (c *mux_channel) open_windows() bool {
 			w.out.close()
 			return false
 		}
-		go w.send_all(conn)
+		c.m.window_senders.Go(func() { w.send_all(conn) })
 	}
 	return true
 }

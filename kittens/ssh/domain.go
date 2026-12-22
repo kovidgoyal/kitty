@@ -5,6 +5,7 @@ package ssh
 import (
 	"errors"
 	"fmt"
+	net_url "net/url"
 	"os"
 	"strings"
 
@@ -92,8 +93,9 @@ func CommandForDomain(host, user, port string, options []string, name string, us
 	if host_opts.Shell_integration != "inherited" {
 		literal_env[DomainShellIntegrationEnvVar] = host_opts.Shell_integration
 	}
+	// Shells differ in what is special inside quotes, so there must be no quotes, backslashes or exclamation marks in the name
 	cd := connection_data{
-		remote_args: []string{"exec", "sh", "-c", "'" + domain_bridge_script + "'", utils.QuoteStringForSH(name)},
+		remote_args: []string{"exec", "sh", "-c", "'" + domain_bridge_script + "'", utils.QuoteStringForSH(net_url.PathEscape(name))},
 		host_opts:   host_opts, hostname_for_match: hostname, username: uname, literal_env: literal_env,
 		request_id: "domain", dont_create_shm: true, read_from_stdin: true,
 	}
@@ -103,7 +105,9 @@ func CommandForDomain(host, user, port string, options []string, name string, us
 	// In ssh CLI parsing the first value wins
 	argv := append([]string{SSHExe(), "-o", "RemoteCommand=none"}, ssh_args...)
 	// The connection is not shared, as then it could not be known whether it still works, or be closed
-	argv = append(argv, "-o", "ControlPath=none", "-o", "ConnectTimeout=20", "-T")
+	argv = append(argv, "-o", "ControlPath=none", "-o", "ConnectTimeout=20")
+	// The domain has a keepalive of its own, but only once there is a connection to its daemon
+	argv = append(argv, "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-T")
 	if user != "" {
 		argv = append(argv, "-l", user)
 	}

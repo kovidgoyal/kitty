@@ -11,7 +11,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -52,6 +54,9 @@ type listener struct {
 func (l *listener) lock_path() string { return l.path + lock_suffix }
 
 func listen(address Address) (l *listener, err error) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" { // see peer_uid() and OpenPty()
+		return nil, fmt.Errorf("Domains are only supported on Linux and macOS, not on %s", runtime.GOOS)
+	}
 	l = &listener{address: address, stop_checking: make(chan struct{})}
 	if l.path, err = address.socket_path(); err != nil {
 		return nil, err
@@ -75,6 +80,25 @@ func listen(address Address) (l *listener, err error) {
 func same_file(path string, st fs.FileInfo) bool {
 	q, err := os.Lstat(path)
 	return err == nil && os.SameFile(q, st)
+}
+
+// For unix: addresses the file can be something unrelated, such as Cargo.lock
+func check_lock_file(f *os.File, st fs.FileInfo) error {
+	var info lock_info
+	is_ours := false
+	if s, ok := st.Sys().(*syscall.Stat_t); ok && st.Mode().IsRegular() && owned_by_us(st) && s.Nlink == 1 {
+		if is_ours = st.Size() == 0; !is_ours && st.Size() < 64*1024 {
+			data := make([]byte, st.Size())
+			if _, err := f.ReadAt(data, 0); err != nil {
+				return err
+			}
+			is_ours = json.Unmarshal(data, &info) == nil && info.Address != "" && info.Pid > 0
+		}
+	}
+	if !is_ours {
+		return fmt.Errorf("%s exists and is not the lock file of a domain, refusing to replace it", f.Name())
+	}
+	return nil
 }
 
 func (l *listener) acquire_lock() error {
@@ -104,6 +128,10 @@ func (l *listener) acquire_lock() error {
 			// it was removed by the previous daemon, which was exiting
 			_ = f.Close()
 			continue
+		}
+		if err = check_lock_file(f, st); err != nil {
+			_ = f.Close()
+			return err
 		}
 		l.lock, l.lock_file_info = f, st
 		data, err := json.Marshal(lock_info{l.address.String(), os.Getpid()})

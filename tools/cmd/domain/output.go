@@ -5,9 +5,12 @@ package domain
 import (
 	"net"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+const read_last_input_for = 100 * time.Millisecond
 
 // Writes to a socket without ever blocking the caller. What the socket does not
 // accept at once is kept and written by a goroutine.
@@ -24,6 +27,8 @@ type output struct {
 	// Nothing more can be written
 	closed         bool
 	is_conn_closed bool
+	// The socket is still being read from, the reader closes it
+	is_read_only bool
 	// If not nil, called with the number of bytes the socket accepted. Set before
 	// anything is written. Must not block or use the output.
 	on_written func(int)
@@ -111,7 +116,9 @@ func (o *output) write_pending() {
 		}
 		o.changed.Broadcast()
 	}
-	o.close_locked()
+	if !o.is_read_only {
+		o.close_locked()
+	}
 }
 
 func (o *output) close_locked() {
@@ -128,6 +135,20 @@ func (o *output) close() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.close_locked()
+}
+
+// Stop writing and drop what is pending. What the other end has already sent
+// can still be read, for a short time, after which the reader must close the socket.
+func (o *output) close_after_reading() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.is_conn_closed {
+		return
+	}
+	o.closed, o.pending, o.is_read_only = true, nil, true
+	_ = o.conn.CloseWrite() // the other end notices that it is closed
+	_ = o.conn.SetReadDeadline(time.Now().Add(read_last_input_for))
+	o.changed.Broadcast()
 }
 
 // Close the socket once everything that is pending is written

@@ -138,6 +138,9 @@ type HelloArgs struct {
 	// replaces an older one of the same client, as it can take a long time to
 	// notice that a connection to another computer no longer works.
 	ClientId string `json:"client_id,omitempty"`
+	// The client uses the acknowledge-exit command when it gets the event for
+	// the end of a program. Until then the window is kept, as it is not known if the event arrived.
+	AcknowledgesExits bool `json:"acknowledges_exits,omitempty"`
 }
 
 type HelloResult struct {
@@ -300,6 +303,12 @@ type SignalArgs struct {
 // window if the program ended already.
 type WindowArgs struct {
 	Uid string `json:"uid"`
+}
+
+type KillArgs struct {
+	Uid string `json:"uid"`
+	// Fail if another client controls the session, which the client might not know
+	UnlessControlledElsewhere bool `json:"unless_controlled_elsewhere,omitempty"`
 }
 
 // How some of the windows of a session are arranged. Clients store one of these

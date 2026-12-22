@@ -128,7 +128,9 @@ func serve_as_background_child(address Address) error {
 		}
 		_ = ready.Close()
 	}
-	remove_empty_log(address)
+	if !errors.Is(err, err_already_running) { // otherwise it is the log of that daemon
+		remove_empty_log(address)
+	}
 	return err
 }
 

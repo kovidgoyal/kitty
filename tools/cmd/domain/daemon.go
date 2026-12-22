@@ -82,6 +82,8 @@ type client struct {
 	inline_images bool
 	// Whether the hello command was used
 	greeted bool
+	// See HelloArgs
+	acknowledges_exits bool
 }
 
 func new_daemon(address Address, logger *log.Logger) *daemon {
@@ -242,7 +244,7 @@ func (d *daemon) release_control_of_client(c *client) {
 		if s.controller == c {
 			for _, w := range s.windows {
 				w.mu.Lock()
-				w.detach()
+				w.detach_after_input()
 				w.mu.Unlock()
 			}
 			s.controller = nil
@@ -317,7 +319,12 @@ func (d *daemon) window_ended(w *window) {
 	}
 	w.viewers = nil
 	w.mu.Unlock()
-	if a != nil || killed {
+	if a != nil && !killed && a.client.acknowledges_exits {
+		// The connection to the client can be gone without that having been
+		// noticed yet, in which case the window is kept
+		w.awaiting_acknowledgement = a.client
+		d.release_control(w.session)
+	} else if a != nil || killed {
 		d.remove_window(w)
 	} else {
 		// keep it for a client to show how the program ended
@@ -457,6 +464,8 @@ func (c *client) handle(r *request) (result any, err error) {
 		return with_args(r, c.run_again)
 	case "detach":
 		return with_args(r, c.detach)
+	case "acknowledge-exit":
+		return with_args(r, c.acknowledge_exit)
 	case "kill":
 		return with_args(r, c.kill)
 	case "resize":
@@ -506,6 +515,7 @@ func (c *client) hello(args *HelloArgs) (any, error) {
 		}
 	}
 	c.pid, c.id, c.listen_on, c.inline_images, c.greeted = args.Pid, args.ClientId, args.ListenOn, args.InlineImages, true
+	c.acknowledges_exits = args.AcknowledgesExits
 	return HelloResult{Version: protocol_version, Features: features, Address: c.d.address.String(), Pid: os.Getpid(), KittyVersion: own_version, Upgrades: c.d.upgrades}, nil
 }
 
@@ -794,13 +804,26 @@ func (c *client) get_layouts(args *GetLayoutsArgs) (any, error) {
 	return ans, nil
 }
 
+// The client knows that the program of the window ended, so there is no need to keep the window
+func (c *client) acknowledge_exit(args *WindowArgs) (any, error) {
+	c.d.mu.Lock()
+	defer c.d.mu.Unlock()
+	if w, err := c.d.find_window(args.Uid); err == nil && w.awaiting_acknowledgement == c {
+		c.d.remove_window(w)
+	}
+	return nil, nil
+}
+
 // Any client can kill any window, all clients are run by the same user
-func (c *client) kill(args *WindowArgs) (any, error) {
+func (c *client) kill(args *KillArgs) (any, error) {
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
 	w, err := c.d.find_window(args.Uid)
 	if err != nil {
 		return nil, err
+	}
+	if o := w.session.controller; args.UnlessControlledElsewhere && o != nil && o != c && (c.id == "" || o.id != c.id) {
+		return nil, protocol_error(err_controlled_elsewhere, "The window is used by the process with pid: %d", o.pid)
 	}
 	if w.has_ended() {
 		c.d.remove_window(w)

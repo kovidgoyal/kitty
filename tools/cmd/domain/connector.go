@@ -3,11 +3,13 @@
 package domain
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	net_url "net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -182,6 +184,48 @@ type kitty_connector struct {
 	is_connected bool
 	is_prompting bool
 	needs_user   string
+	// The end of the errors ssh output before any prompt
+	early_errors []byte
+}
+
+const (
+	max_early_errors = 4096
+	// kitty reads the prompts immediately, so there is more only if the other end is misbehaving
+	max_pending_prompt = 1024 * 1024
+)
+
+// Must be called with the mutex held
+func (k *kitty_connector) write_prompt(data []byte) {
+	if k.prompt.num_pending() < max_pending_prompt {
+		k.prompt.write(data)
+	}
+}
+
+// These are shown only if there are prompts, which they can be about
+func (k *kitty_connector) on_errors(data []byte) {
+	data = bytes.ReplaceAll(data, []byte{'\n'}, []byte("\r\n"))
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.is_connected {
+		return
+	}
+	if k.is_prompting {
+		k.write_prompt(data)
+		return
+	}
+	k.early_errors = append(k.early_errors, data...)
+	k.early_errors = k.early_errors[max(0, len(k.early_errors)-max_early_errors):]
+}
+
+// Whether ssh failed as it could not log in, so trying again without the user
+// is pointless and can cause the account to be locked
+func is_login_failure(message string) bool {
+	for _, q := range []string{"Permission denied", "Too many authentication failures", "Host key verification failed"} {
+		if strings.Contains(message, q) {
+			return true
+		}
+	}
+	return false
 }
 
 func (k *kitty_connector) send_event(name string, data any) error {
@@ -222,8 +266,10 @@ func (k *kitty_connector) on_terminal_output(data []byte) {
 		if err := k.send_event(event_prompt, struct{}{}); err != nil {
 			return // kitty is gone
 		}
+		k.write_prompt(k.early_errors)
+		k.early_errors = nil
 	}
-	k.prompt.write(data)
+	k.write_prompt(data)
 }
 
 func (k *kitty_connector) connected() {
@@ -255,10 +301,7 @@ func (k *kitty_connector) run(address Address, prompt *net.UnixConn) error {
 	}
 	cmd.ExtraFiles = []*os.File{slave}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 3}
-	errs := &error_tail{forward: func(p []byte) {
-		// shown only if there are prompts, which it can be about
-		k.prompt.write([]byte(strings.ReplaceAll(string(p), "\n", "\r\n")))
-	}}
+	errs := &error_tail{forward: k.on_errors}
 	cmd.Stderr = errs
 	started := make(chan struct{}) // there is no process for stop() before that
 	copy_all := func(r io.Reader, f func([]byte)) {
@@ -305,7 +348,7 @@ func run_connector_for_kitty(address Address, control_fd, prompt_fd int, is_inte
 		return nil // kitty connects again, if needed
 	}
 	// after a prompt, connecting again would only lead to the same prompt
-	e := connect_failed_event{Message: err.Error(), NeedsUser: k.is_prompting}
+	e := connect_failed_event{Message: err.Error(), NeedsUser: k.is_prompting || is_login_failure(err.Error())}
 	if k.needs_user != "" {
 		e = connect_failed_event{Message: k.needs_user, NeedsUser: true}
 	}
@@ -380,7 +423,12 @@ func run_bridge_command(args []string) (int, error) {
 	if len(args) > 1 {
 		return 1, errors.New("Only a single address can be specified")
 	}
-	address, err := resolve_address(strings.Join(args, ""))
+	// percent encoded, as it passes through the login shell on this computer
+	spec, err := net_url.PathUnescape(strings.Join(args, ""))
+	if err != nil {
+		return 1, err
+	}
+	address, err := resolve_address(spec)
 	if err == nil {
 		err = run_bridge(address)
 	}

@@ -61,9 +61,12 @@ type window struct {
 	uid     string
 	d       *daemon
 	session *session // guarded by the mutex of the daemon
-	args    NewWindowArgs
-	pid     int
-	master  *os.File
+	// The client that was told that the program ended, until it acknowledges
+	// that. Guarded by the mutex of the daemon.
+	awaiting_acknowledgement *client
+	args                     NewWindowArgs
+	pid                      int
+	master                   *os.File
 	// Closed when exit_status is set
 	child_exited chan struct{}
 	exit_status  int
@@ -102,6 +105,8 @@ type window struct {
 	viewers []*attachment
 	// Set when a client asked for the window to be closed
 	killed bool
+	// When to stop reading output after the program exited, see CloseOnChildDeath
+	drain_until time.Time
 	// The last information about processes that was sent to the attached client
 	sent_process_info      *process_info_event
 	process_info_scheduled bool
@@ -109,6 +114,8 @@ type window struct {
 	last_process_info_at   time.Time
 	// Set when the program has ended, the window is then kept to show its final state
 	ended bool
+	// Failures to load images that were logged
+	num_image_errors int
 }
 
 // The replies of the screen to queries go to the program only while no client
@@ -129,6 +136,8 @@ func (r reply_writer) Write(p []byte) (int, error) {
 
 // These refer to the kitty that ran the program, which it can outlive
 var kitty_env_vars = []string{"KITTY_PID", "KITTY_WINDOW_ID", listen_on_env_var}
+
+const max_logged_image_errors = 20
 
 const listen_on_env_var = "KITTY_LISTEN_ON"
 
@@ -170,7 +179,14 @@ func (d *daemon) new_window_with_screen(uid string, args *NewWindowArgs, termina
 	// The client also reads the files and shared memory objects used to
 	// transmit images and removes them, after the screen has read them, see parse_first()
 	p := &w.screen.ImageFilePolicy
-	p.LogError = func(msg string) { d.log("Window %s: %s", w.uid, msg) }
+	p.LogError = func(msg string) {
+		// programs must not be able to fill up the disk
+		if w.num_image_errors++; w.num_image_errors < max_logged_image_errors {
+			d.log("Window %s: %s", w.uid, msg)
+		} else if w.num_image_errors == max_logged_image_errors {
+			d.log("Window %s: %s. Further such errors are not logged.", w.uid, msg)
+		}
+	}
 	p.DeleteTempFile = func(path string) {
 		if w.removes_image_files() && vt.IsPathInTempDir(path) {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -418,6 +434,7 @@ func (w *window) set_read_deadline() {
 		t = time.Now()
 	} else if w.args.CloseOnChildDeath && w.has_exited() {
 		t = time.Now().Add(drain_output_for)
+		w.drain_until = t
 	}
 	_ = w.master.SetReadDeadline(t)
 }
@@ -457,9 +474,7 @@ func (w *window) read_output() {
 	for {
 		n, err := w.master.Read(buf)
 		if n > 0 {
-			if a := w.handle_output(buf[:n]); a != nil {
-				a.out.wait(max_pending_output)
-			}
+			w.process_output(buf[:n])
 		}
 		if w.is_paused.Load() && errors.Is(err, os.ErrDeadlineExceeded) {
 			w.io.Done()
@@ -480,6 +495,40 @@ func (w *window) read_output() {
 	case <-time.After(exit_status_timeout):
 	}
 	w.d.window_ended(w)
+}
+
+func (w *window) process_output(data []byte) {
+	for len(data) > 0 {
+		size := len(data)
+		if w.is_inlining_images() {
+			size = size_with_single_image(data)
+		}
+		if a := w.handle_output(data[:size]); a != nil {
+			start := time.Now()
+			a.out.wait(max_pending_output)
+			w.extend_read_deadline(time.Since(start))
+		}
+		data = data[size:]
+	}
+}
+
+func (w *window) is_inlining_images() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.viewers) > 0 || (w.attached != nil && w.attached.inliner != nil)
+}
+
+// The time spent waiting for a client does not count as time for reading the last output
+func (w *window) extend_read_deadline(waited time.Duration) {
+	if waited < time.Millisecond || !w.args.CloseOnChildDeath || !w.has_exited() {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.killed && !w.is_paused.Load() {
+		w.drain_until = w.drain_until.Add(waited)
+		_ = w.master.SetReadDeadline(w.drain_until)
+	}
 }
 
 func (w *window) current_exit_status() int {
@@ -640,6 +689,7 @@ func (w *window) read_input(a *attachment) {
 		}
 	}
 	w.d.input_ended(w, a)
+	a.out.close()
 }
 
 // Change the cell size of the screen to that of the client, which rescales the
@@ -770,6 +820,16 @@ func (w *window) detach() {
 	if a := w.attached; a != nil {
 		w.attached = nil
 		a.out.close()
+	}
+}
+
+// As above, for a client that is gone. Its connections are closed in no
+// particular order, so the last input can still be there.
+// Must be called with the mutex held.
+func (w *window) detach_after_input() {
+	if a := w.attached; a != nil {
+		w.attached = nil
+		a.out.close_after_reading()
 	}
 }
 
