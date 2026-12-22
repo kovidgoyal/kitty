@@ -19,7 +19,7 @@ from .borders import Border, Borders
 from .child import BaseChild, Child, process_data_cache
 from .cli_stub import CLIOptions, SaveAsSessionOptions
 from .constants import appname, is_wayland
-from .domains import DEFAULT_SESSION, DomainChild, DomainWindow, display_name_of_domain, is_remote_domain
+from .domains import DEFAULT_GROUP, DomainChild, DomainWindow, display_name_of_domain, is_remote_domain
 from .fast_data_types import (
     BOTTOM_EDGE,
     GLFW_MOUSE_BUTTON_LEFT,
@@ -1313,7 +1313,7 @@ class Tab:  # {{{
         )
         if domain and isinstance(ans, DomainChild):
             ans.domain = get_boss().domains.get(domain)
-            ans.domain_session = domain_window.session or DEFAULT_SESSION
+            ans.domain_group = domain_window.group or DEFAULT_GROUP
             if runs_on_other_computer:
                 if not cwd_from:
                     ans.cwd = requested_cwd  # when empty, the daemon chooses it
@@ -1409,11 +1409,11 @@ class Tab:  # {{{
         domain is the address of the domain whose daemon runs the program, or
         empty for none. When it is None, windows the user asked for are created
         in the domain of the window their working directory is taken from.
-        domain_window is the session in the domain, the default one if empty, and
+        domain_window is the group in the domain, the default one if empty, and
         optionally a window in it to use instead of running the program, if it still exists.
         """
         if domain is None and launch_request is not None and cwd_from and (sw := cwd_from.window) is not None:
-            domain, domain_window = sw.child.domain_address, DomainWindow(sw.child.domain_session)
+            domain, domain_window = sw.child.domain_address, DomainWindow(sw.child.domain_group)
         cs = WindowCreationSpec(
             use_shell=use_shell,
             cmd=cmd,

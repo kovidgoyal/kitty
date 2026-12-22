@@ -41,7 +41,7 @@ var _ = fmt.Print
 
 // Changed only when the state cannot be used by daemons of older versions.
 // Fields can be added to it without doing so.
-const daemon_state_format = 1
+const daemon_state_format = 2
 
 const (
 	// How long the check can take, in addition to time that depends on the size of the state
@@ -64,21 +64,21 @@ type daemon_state struct {
 	// Whether the socket has not been removed by something else
 	SocketExists bool `json:"socket_exists"`
 	// -1 when there is none
-	LockFd       int             `json:"lock_fd"`
-	IsRegistered bool            `json:"is_registered"`
-	Relays       []relay_state   `json:"relays"`
-	Sessions     []session_state `json:"sessions"`
+	LockFd       int           `json:"lock_fd"`
+	IsRegistered bool          `json:"is_registered"`
+	Relays       []relay_state `json:"relays"`
+	Groups       []group_state `json:"groups"`
 	// The pids of programs that are ending, whose windows are gone
 	Orphans []int `json:"orphans"`
 }
 
 type relay_state struct {
-	Session string `json:"session"`
-	Fd      int    `json:"fd"`
-	Exists  bool   `json:"exists"`
+	Group  string `json:"group"`
+	Fd     int    `json:"fd"`
+	Exists bool   `json:"exists"`
 }
 
-type session_state struct {
+type group_state struct {
 	Name    string         `json:"name"`
 	Layouts []Layout       `json:"layouts"`
 	Windows []window_state `json:"windows"`
@@ -254,7 +254,7 @@ func (d *daemon) pause() (resume func()) {
 		w.detach_viewers()
 		w.mu.Unlock()
 	}
-	for _, s := range d.sessions {
+	for _, s := range d.groups {
 		s.controller = nil
 	}
 	for _, w := range windows {
@@ -308,11 +308,11 @@ func (d *daemon) state() (ans *daemon_state, fds []int, err error) {
 		ans.LockFd = inherit(l.lock)
 	}
 	for name, r := range d.relays {
-		ans.Relays = append(ans.Relays, relay_state{Session: name, Fd: inherit(r.socket), Exists: same_file(r.path, r.info)})
+		ans.Relays = append(ans.Relays, relay_state{Group: name, Fd: inherit(r.socket), Exists: same_file(r.path, r.info)})
 	}
 	saved := map[int]bool{}
-	for _, s := range d.sessions {
-		ss := session_state{Name: s.name, Layouts: s.layouts}
+	for _, s := range d.groups {
+		ss := group_state{Name: s.name, Layouts: s.layouts}
 		for _, w := range s.windows {
 			w.mu.Lock()
 			if !w.killed || !w.is_done() {
@@ -322,7 +322,7 @@ func (d *daemon) state() (ans *daemon_state, fds []int, err error) {
 			w.mu.Unlock()
 		}
 		if len(ss.Windows) > 0 {
-			ans.Sessions = append(ans.Sessions, ss)
+			ans.Groups = append(ans.Groups, ss)
 		}
 	}
 	for pid := range d.children {
@@ -387,15 +387,15 @@ func read_daemon_state(address Address, f *os.File) (*daemon_state, error) {
 // Everything except for what needs the inherited file descriptors
 func (d *daemon) restore(state *daemon_state) error {
 	d.upgrades = state.Upgrades
-	for _, ss := range state.Sessions {
-		s := &session{name: ss.Name}
+	for _, ss := range state.Groups {
+		s := &group{name: ss.Name}
 		uids := map[string]bool{}
 		for i := range ss.Windows {
 			w, err := d.restore_window(&ss.Windows[i])
 			if err != nil {
 				return fmt.Errorf("Failed to restore the window %s with error: %w", ss.Windows[i].Uid, err)
 			}
-			w.session = s
+			w.group = s
 			s.windows = append(s.windows, w)
 			uids[w.uid] = true
 		}
@@ -406,7 +406,7 @@ func (d *daemon) restore(state *daemon_state) error {
 			}
 		}
 		if len(s.windows) > 0 {
-			d.sessions[s.name] = s
+			d.groups[s.name] = s
 		}
 	}
 	for _, pid := range state.Orphans {
@@ -473,7 +473,7 @@ func listener_from_fd(fd int, name string) (*net.UnixListener, error) {
 func (d *daemon) adopt(state *daemon_state) (err error) {
 	// nothing must inherit them, so do this for all of them before any program can be run
 	files := map[int]*os.File{}
-	for _, s := range state.Sessions {
+	for _, s := range state.Groups {
 		for _, w := range s.Windows {
 			for name, fd := range map[string]int{"pty-master": w.MasterFd, "stdin": w.StdinFd} {
 				if fd > -1 {
@@ -492,19 +492,19 @@ func (d *daemon) adopt(state *daemon_state) (err error) {
 		if err != nil {
 			return err
 		}
-		if d.sessions[r.Session] == nil {
+		if d.groups[r.Group] == nil {
 			_ = socket.Close()
 			continue
 		}
-		if relay, err := d.relay_for(r.Session, socket, r.Exists); err == nil {
-			d.relays[r.Session] = relay
+		if relay, err := d.relay_for(r.Group, socket, r.Exists); err == nil {
+			d.relays[r.Group] = relay
 		} else {
 			// not worth ending all the programs for
 			d.log("Remote control over a socket is no longer available: %s", err)
 			_ = socket.Close()
 		}
 	}
-	for _, s := range state.Sessions {
+	for _, s := range state.Groups {
 		for _, ws := range s.Windows {
 			w, err := d.find_window(ws.Uid)
 			if err != nil {

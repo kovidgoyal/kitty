@@ -52,8 +52,8 @@ if TYPE_CHECKING:
     from .tabs import TabManager
     from .window import Window
 
-PROTOCOL_VERSION = 1  # must be the same as protocol_version in protocol.go
-DEFAULT_SESSION = 'default'
+PROTOCOL_VERSION = 2  # must be the same as protocol_version in protocol.go
+DEFAULT_GROUP = 'default'
 START_TIMEOUT = 20.0  # seconds, longer than that of the kitten that starts the daemon
 MIN_RETRY_DELAY = 0.5
 MAX_RETRY_DELAY = 30.0
@@ -142,7 +142,7 @@ class QueuedRequest(NamedTuple):
 class DomainWindow(NamedTuple):
     """Which window of a domain to use, from a session file"""
 
-    session: str = ''
+    group: str = ''
     uid: str = ''
 
 
@@ -274,7 +274,7 @@ class Domain:
         # The exit codes of programs that ended before the response with their uid was received
         self.early_exits: dict[str, int] = {}
         self.features: frozenset[str] = frozenset()
-        # The layouts the daemon has from this kitty, by session and id
+        # The layouts the daemon has from this kitty, by group and id
         self.sent_layouts: dict[tuple[str, str], str] = {}
 
     def request(self, cmd: str, args: Mapping[str, JSONValue], callback: Callback = ignore_result, fd: int = -1) -> None:
@@ -453,7 +453,7 @@ class Domain:
         if event == 'control-lost':
             self.sent_layouts.clear()
             for c in tuple(self.children):
-                if c.domain_session == data.get('session'):
+                if c.domain_group == data.get('group'):
                     c.on_control_lost()
             return
         uid = cast(str, data.get('uid', ''))
@@ -486,10 +486,10 @@ class Domain:
         for callback in waiting.values():
             callback({}, DomainError(code, reason))
 
-    def take_control(self, session: str) -> None:
+    def take_control(self, group: str) -> None:
         """Use the windows here that are used by another kitty"""
         for c in tuple(self.children):
-            if c.domain_session == session:
+            if c.domain_group == group:
                 if c.state is State.controlled_elsewhere:
                     c.connect(take_control=True)
                 elif c.is_viewer:
@@ -555,8 +555,8 @@ class Domain:
     # Remembering the domain as long as there are programs in it {{{
     def on_list_of_programs(self, result: Result, err: DomainError | None) -> None:
         if err is None:
-            sessions = cast(list[dict[str, list[dict[str, str]]]], result.get('sessions') or [])
-            self.program_uids = {w['uid'] for s in sessions for w in s['windows']}
+            groups = cast(list[dict[str, list[dict[str, str]]]], result.get('groups') or [])
+            self.program_uids = {w['uid'] for s in groups for w in s['windows']}
             self.update_remembered()
 
     def program_started(self, uid: str) -> None:
@@ -579,8 +579,8 @@ class Domain:
 
     # }}}
 
-    def send_layout(self, session: str, layout_id: str, layout: str, uids: list[str]) -> None:
-        key = session, layout_id
+    def send_layout(self, group: str, layout_id: str, layout: str, uids: list[str]) -> None:
+        key = group, layout_id
         if not self.peer_id or self.connecting or FEATURE_LAYOUTS not in self.features or self.sent_layouts.get(key) == layout:
             return
         self.sent_layouts[key] = layout
@@ -590,7 +590,7 @@ class Domain:
                 self.sent_layouts.pop(key, None)
             ignore_result(result, err)
 
-        self.request('set-layout', {'session': session, 'id': layout_id, 'layout': layout, 'uids': uids}, on_response)
+        self.request('set-layout', {'group': group, 'id': layout_id, 'layout': layout, 'uids': uids}, on_response)
 
 
 class Domains:
@@ -646,12 +646,12 @@ class Domains:
                 g['x'], g['y'] = x, y
         self.save_layout_of(tm, g)
 
-    def detach(self, domain: Domain, session: str | None = None) -> None:
-        """Close the windows of a session, or of all sessions, leaving their programs running"""
+    def detach(self, domain: Domain, group: str | None = None) -> None:
+        """Close the windows of a group, or of all groups, leaving their programs running"""
         boss = get_boss()
         self.save_layouts()
         for c in tuple(domain.children):
-            if session is None or c.domain_session == session:
+            if group is None or c.domain_group == group:
                 c.is_detaching = True
                 w = boss.window_id_map.get(c.window_id)
                 if w is not None and (tm := boss.os_window_map.get(w.os_window_id)) is not None:
@@ -663,17 +663,17 @@ class Domains:
         from .domain_layout import MAX_LAYOUT_SIZE, os_window_layout, uids_in
 
         children = [w.child for tab in tm for w in tab if isinstance(w.child, DomainChild) and not w.child.is_detaching]
-        # When another kitty controls a session, the arrangement of its windows there is what matters
-        attached = {(c.domain, c.domain_session): None for c in children if c.state is State.attached}
+        # When another kitty controls a group, the arrangement of its windows there is what matters
+        attached = {(c.domain, c.domain_group): None for c in children if c.state is State.attached}
         if not attached:
             return
         tm.domain_layout_id = tm.domain_layout_id or uuid4().hex
         tm.domain_layout_geometry = geometry or tm.domain_layout_geometry
-        for domain, session in attached:
+        for domain, group in attached:
 
-            def uid_of(w: 'Window', domain: Domain = domain, session: str = session) -> str:
+            def uid_of(w: 'Window', domain: Domain = domain, group: str = group) -> str:
                 c = w.child
-                if not isinstance(c, DomainChild) or c.domain is not domain or c.domain_session != session:
+                if not isinstance(c, DomainChild) or c.domain is not domain or c.domain_group != group:
                     return ''
                 return c.uid if c.is_in_daemon and not c.is_detaching else ''
 
@@ -682,7 +682,7 @@ class Domains:
                 if len(data) > MAX_LAYOUT_SIZE:
                     log_error(f'Not saving how the windows in the domain {domain.address} are arranged as it needs too much space: {len(data)} bytes')
                 else:
-                    domain.send_layout(session, tm.domain_layout_id, data, uids_in(doc))
+                    domain.send_layout(group, tm.domain_layout_id, data, uids_in(doc))
 
     # }}}
 
@@ -719,7 +719,7 @@ class DomainChild(BaseChild):
 
     # Must be set before fork() is called
     domain: Domain
-    domain_session: str = DEFAULT_SESSION
+    domain_group: str = DEFAULT_GROUP
     command: PreparedCommand | None = None
     uid: str = ''
     window_id: int = 0
@@ -760,7 +760,7 @@ class DomainChild(BaseChild):
     def for_running_program(
         cls,
         domain: Domain,
-        session: str,
+        group: str,
         uid: str,
         argv: list[str],
         cwd: str,
@@ -771,7 +771,7 @@ class DomainChild(BaseChild):
     ) -> 'DomainChild':
         """The daemon already runs the program, it is attached to once the size of the window is known"""
         ans = cls(argv, cwd or '/', expand_cwd=False)
-        ans.domain, ans.domain_session, ans.uid, ans.remote_pid = domain, session, uid, pid
+        ans.domain, ans.domain_group, ans.uid, ans.remote_pid = domain, group, uid, pid
         ans.command = PreparedCommand(exe='', argv=tuple(argv), env=(), cwd=ans.cwd, pass_fds=(), env_with_pid=None)
         ans.unmodified_argv = list(unmodified_argv or argv)
         ans.exit_callbacks = []
@@ -904,7 +904,7 @@ class DomainChild(BaseChild):
         self.state = State.starting
         opts = get_options()
         args = {
-            'session': self.domain_session,
+            'group': self.domain_group,
             'argv': self.command.argv,
             'unmodified_argv': self.unmodified_argv,
             'env': self.command.env,
@@ -1197,7 +1197,7 @@ class DomainChild(BaseChild):
         def on_choice(choice: str) -> None:
             self.is_asking = False
             if choice == 't':
-                self.domain.take_control(self.domain_session)
+                self.domain.take_control(self.domain_group)
 
         msg = _('This window is read-only, as it is being used by another kitty.')
         msg += '\n' + _('If you take control, the windows there become read-only instead.')
@@ -1218,7 +1218,7 @@ class DomainChild(BaseChild):
         if self.state is State.finished:
             get_boss().mark_window_for_close(self.window_id)
         elif self.state is State.controlled_elsewhere:
-            self.domain.take_control(self.domain_session)
+            self.domain.take_control(self.domain_group)
         elif self.state is State.reconnecting:
             self.domain.retry_now()
 

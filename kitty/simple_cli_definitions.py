@@ -454,18 +454,18 @@ a program to run are ignored.
 --resume
 type=bool-set
 Open the windows of programs that are running in a :doc:`domain </domains>`, arranged as they were,
-instead of a new window. Can be followed by the name or address of a domain and, optionally, the name of a session in it,
+instead of a new window. Can be followed by the name or address of a domain and, optionally, the name of a group in it,
 for example: :code:`{appname} --resume work`. Without these, all domains on this computer are considered,
 as are those on other computers in which kitty left programs running.
-If more than one session could be resumed, you choose from a list. When there is nothing to resume, {appname} starts as it does without
+If more than one group could be resumed, you choose from a list. When there is nothing to resume, {appname} starts as it does without
 this option. No programs are started in the domain. Cannot be used with :option:`{appname} --session`,
 :option:`{appname} --hold` or :option:`{appname} --exit-code-from-first-window`.
 
 
 --take-control
 type=bool-set
-Used with :option:`{appname} --resume` to not be asked before taking control of a session that is being used by another
-{appname}. Also makes it consider such sessions when no domain is specified.
+Used with :option:`{appname} --resume` to not be asked before taking control of a group that is being used by another
+{appname}. Also makes it consider such groups when no domain is specified.
 
 
 --read-only

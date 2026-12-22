@@ -1267,7 +1267,7 @@ def _launch(
             case '' | '.' as q:
                 # anything using the working directory of a window has to run on the same computer
                 if source_child and (q == '.' or kw['cwd_from'] is not None):
-                    domain, domain_window = source_child.domain_address, DomainWindow(source_child.domain_session)
+                    domain, domain_window = source_child.domain_address, DomainWindow(source_child.domain_group)
                 else:
                     domain, domain_window = '', DomainWindow()
             case '!':

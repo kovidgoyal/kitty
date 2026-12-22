@@ -123,17 +123,21 @@ titles, etc. are the same as they were when the windows were last used.
 The windows are always created in new OS windows. If nothing is
 running in the domain, a shell is started in it.
 
-The windows in a domain can be divided into sessions, which can be connected to
-separately. New windows are created in the session of the window their working
-directory is taken from, otherwise in the default session. To create a session, connect to it::
+The windows in a domain can be divided into groups, which can be connected to
+separately. New windows are created in the group of the window their working
+directory is taken from, otherwise in the default group. To create a group, connect to it::
 
     map f5 connect_domain work mail
 
-To stop using a domain without quitting kitty, use :ac:`detach_domain`
-or :ac:`detach_session`. These close the windows, leaving the programs in them running.
+Groups are unrelated to :doc:`sessions </sessions>`, which are files describing windows to
+create. A group consists of windows that are running at present and exists for as long as there are any. See
+:ref:`domain_session_files` for how to use domains and groups in session files.
 
-The windows of a session can only be used by a single kitty instance at a
-time. When you connect to a session that is being used by another instance, you are asked if you
+To stop using a domain without quitting kitty, use :ac:`detach_domain`
+or :ac:`detach_group`. These close the windows, leaving the programs in them running.
+
+The windows of a group can only be used by a single kitty instance at a
+time. When you connect to a group that is being used by another instance, you are asked if you
 want to take control of it or only view it. Use ``connect_domain --take-control`` or
 ``connect_domain --read-only`` to not be asked.
 
@@ -143,7 +147,7 @@ want to take control of it or only view it. Use ``connect_domain --take-control`
 Read-only windows
 -------------------
 
-Any number of kitty instances can view a session, while one of them uses it. When an instance takes
+Any number of kitty instances can view a group, while one of them uses it. When an instance takes
 control, the windows in the one that had it become read-only. Read-only windows show everything that
 happens in the programs, but what you type is not sent to them. When you press a key in such a window, you are asked if you want
 to take control. You can also use :ac:`take_control`. Closing a read-only window does not end its program.
@@ -165,15 +169,15 @@ To start kitty with the windows from your domains instead of a new window, use :
     kitty --resume
     # Only the domain named work
     kitty --resume work
-    # Only the session named mail in it
+    # Only the group named mail in it
     kitty --resume work mail
 
 Any other options must come before the name of the domain.
 
-Without a name, if there is a single session to resume, its windows are opened. If there are more, or there
+Without a name, if there is a single group to resume, its windows are opened. If there are more, or there
 are programs left running on :ref:`other computers <domain_ssh>`, you choose from a list. If there are none, kitty starts normally, so you can always start kitty this way. When you name
 a domain that has nothing running in it, you can choose to retry or to start kitty normally. If
-the only session it has is being used by another kitty instance, you are asked if you want to take control of it.
+the only group it has is being used by another kitty instance, you are asked if you want to take control of it.
 To not be asked, use :option:`kitty --take-control` or :option:`kitty --read-only`::
 
     kitty --resume --read-only work
@@ -182,7 +186,7 @@ Unlike :ac:`connect_domain`, this never starts programs in a domain. The :opt:`s
 :option:`kitty --directory` are used only when kitty starts normally. If :opt:`restore_session_after_logout` restores windows, that is done
 first, and then whatever is still not open is resumed.
 
-With :option:`kitty --single-instance`, the windows are opened in the already running kitty instance. Sessions that
+With :option:`kitty --single-instance`, the windows are opened in the already running kitty instance. Groups that
 are already open in it are not considered, unless you name their domain, in which case the open windows are focused.
 
 

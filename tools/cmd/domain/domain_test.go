@@ -76,7 +76,7 @@ func run_daemon(t *testing.T) *test_daemon {
 		if c, err := Connect(d.address); err == nil {
 			var l ListResult
 			_ = c.Request("list", nil, &l)
-			for _, s := range l.Sessions {
+			for _, s := range l.Groups {
 				for _, w := range s.Windows {
 					_ = c.Request("kill", WindowArgs{w.Uid}, nil)
 				}
@@ -186,7 +186,7 @@ func (c *test_client) request_with_socket(cmd string, args, result any) (*net.Un
 
 func (c *test_client) run(script string, modify ...func(*NewWindowArgs)) (string, *net.UnixConn) {
 	c.t.Helper()
-	args := NewWindowArgs{Session: "s", Argv: []string{"sh", "-c", script}, Env: os.Environ(), Cwd: "/", Size: test_size, Scrollback: 100}
+	args := NewWindowArgs{Group: "s", Argv: []string{"sh", "-c", script}, Env: os.Environ(), Cwd: "/", Size: test_size, Scrollback: 100}
 	for _, f := range modify {
 		f(&args)
 	}
@@ -212,13 +212,13 @@ func (c *test_client) attach(uid string, modify ...func(*AttachArgs)) (*net.Unix
 	return conn, r
 }
 
-func (c *test_client) list() []SessionInfo {
+func (c *test_client) list() []GroupInfo {
 	c.t.Helper()
 	var r ListResult
 	if err := c.Request("list", nil, &r); err != nil {
 		c.t.Fatal(err)
 	}
-	return r.Sessions
+	return r.Groups
 }
 
 // Wait until cond is true
@@ -275,7 +275,7 @@ func TestDomainAttach(t *testing.T) {
 	c = d.connect()
 	s := c.list()
 	if len(s) != 1 || s[0].Name != "s" || len(s[0].Windows) != 1 || s[0].Windows[0].Uid != uid {
-		t.Fatalf("Unexpected sessions: %+v", s)
+		t.Fatalf("Unexpected groups: %+v", s)
 	}
 	eventually(t, "control to be released", func() bool { return c.list()[0].ControlledBy == 0 })
 	conn, _ = c.attach(uid)
@@ -285,7 +285,7 @@ func TestDomainAttach(t *testing.T) {
 	write(t, conn, "typed\r")
 	read_until(t, conn, "got:typed")
 	if s = c.list(); s[0].ControlledBy != os.Getpid() || !s[0].Windows[0].Attached {
-		t.Fatalf("Unexpected sessions: %+v", s)
+		t.Fatalf("Unexpected groups: %+v", s)
 	}
 	write(t, conn, "\r")
 	if e := c.next_event(); e != fmt.Sprintf(`exited{"uid":"%s","exit_status":3}`, uid) {
@@ -296,7 +296,7 @@ func TestDomainAttach(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s = c.list(); len(s) != 0 {
-		t.Fatalf("Unexpected sessions: %+v", s)
+		t.Fatalf("Unexpected groups: %+v", s)
 	}
 	// no windows and clients are left
 	_ = c.Close()
@@ -328,7 +328,7 @@ func TestDomainExitWhileDetached(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s := c.list(); len(s) != 0 {
-		t.Fatalf("Unexpected sessions: %+v", s)
+		t.Fatalf("Unexpected groups: %+v", s)
 	}
 	err := c.Request("kill", WindowArgs{uid}, nil)
 	expect_code(t, err, err_no_such_window)
@@ -407,7 +407,7 @@ func TestDomainRunAgain(t *testing.T) {
 	})
 	expected := "run first " + uid
 	read_until(t, conn, expected)
-	if err := c.Request("set-layout", SetLayoutArgs{Session: "s", Layout: Layout{Id: "1", Uids: []string{uid}, Layout: "x"}}, nil); err != nil {
+	if err := c.Request("set-layout", SetLayoutArgs{Group: "s", Layout: Layout{Id: "1", Uids: []string{uid}, Layout: "x"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err := run_again(c, uid)
@@ -542,19 +542,19 @@ func TestDomainControl(t *testing.T) {
 	a, b := d.connect(), d.connect()
 	uid1, conn1 := a.run("echo one; read x")
 	uid2, conn2 := a.run("echo two; read x")
-	other, oconn := a.run("echo three; read x", func(a *NewWindowArgs) { a.Session = "other" })
+	other, oconn := a.run("echo three; read x", func(a *NewWindowArgs) { a.Group = "other" })
 	read_until(t, conn1, "one")
 	read_until(t, conn2, "two")
 	_, err := b.request_with_socket("attach", AttachArgs{Uid: uid1, Size: test_size}, nil)
 	expect_code(t, err, err_controlled_elsewhere)
-	_, err = b.request_with_socket("new-window", NewWindowArgs{Session: "s", Argv: []string{"true"}, Size: test_size}, nil)
+	_, err = b.request_with_socket("new-window", NewWindowArgs{Group: "s", Argv: []string{"true"}, Size: test_size}, nil)
 	expect_code(t, err, err_controlled_elsewhere)
 	expect_code(t, b.Request("resize", ResizeArgs{Uid: uid1, Size: test_size}, nil), err_controlled_elsewhere)
 
-	// control is of the whole session, and only that session
+	// control is of the whole group, and only that group
 	conn3, _ := b.attach(uid1, func(a *AttachArgs) { a.TakeControl = true })
 	read_until(t, conn3, "one")
-	if e := a.next_event(); e != `control-lost{"session":"s"}` {
+	if e := a.next_event(); e != `control-lost{"group":"s"}` {
 		t.Fatalf("Unexpected event: %s", e)
 	}
 	for _, conn := range []*net.UnixConn{conn1, conn2} {
@@ -586,12 +586,12 @@ func TestDomainClientReplacesItself(t *testing.T) {
 	uid, conn := a.run("echo one; read x")
 	read_until(t, conn, "one")
 	if !a.list()[0].IsOurs || other.list()[0].IsOurs {
-		t.Fatal("Whose session it is was reported incorrectly")
+		t.Fatal("Whose group it is was reported incorrectly")
 	}
 	// the daemon does not know that the first connection is gone
 	a2 := d.connect(set_id("a"))
 	if s := a2.list()[0]; s.ControlledBy != 0 || s.IsOurs {
-		t.Fatalf("The session is still controlled: %#v", s)
+		t.Fatalf("The group is still controlled: %#v", s)
 	}
 	conn2, r := a2.attach(uid)
 	read_until(t, conn2, "one")
@@ -703,7 +703,7 @@ func TestDomainSlowClient(t *testing.T) {
 	read_until(t, conn, "finished")
 	runtime.KeepAlive(sconn)
 	// killing a window that is blocked
-	uid, sconn = slow.run(`exec yes`, func(a *NewWindowArgs) { a.Session = "2" })
+	uid, sconn = slow.run(`exec yes`, func(a *NewWindowArgs) { a.Group = "2" })
 	eventually(t, "the program to be blocked", func() bool { return d.find_window(uid).pending() > max_pending_output })
 	if err := c.Request("kill", WindowArgs{uid}, nil); err != nil {
 		t.Fatal(err)
@@ -770,7 +770,7 @@ func TestDomainPrograms(t *testing.T) {
 	}
 }
 
-// Remote control connections go to whichever client controls the session
+// Remote control connections go to whichever client controls the group
 //
 //kitty:race
 func TestDomainRemoteControl(t *testing.T) {
@@ -1175,7 +1175,7 @@ func TestDomainLayouts(t *testing.T) {
 	a, _ := c.run("read x")
 	b, conn := c.run("read x; read x")
 	set := func(c *test_client, id, layout string, uids ...string) error {
-		return c.Request("set-layout", SetLayoutArgs{Session: "s", Layout: Layout{Id: id, Uids: uids, Layout: layout}}, nil)
+		return c.Request("set-layout", SetLayoutArgs{Group: "s", Layout: Layout{Id: id, Uids: uids, Layout: layout}}, nil)
 	}
 	expect := func(c *test_client, expected ...Layout) {
 		t.Helper()
@@ -1209,11 +1209,11 @@ func TestDomainLayouts(t *testing.T) {
 	expect(c, Layout{"1", []string{a}, "second"}, Layout{"3", []string{b}, "moved"})
 	expect_code(t, set(c, "", "x", a), err_bad_request)
 	expect_code(t, set(c, "5", strings.Repeat("x", max_layout_size+1), a), err_bad_request)
-	if err := c.Request("set-layout", SetLayoutArgs{Session: "none", Layout: Layout{Id: "1"}}, nil); err != nil {
+	if err := c.Request("set-layout", SetLayoutArgs{Group: "none", Layout: Layout{Id: "1"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	// only the client that controls the session can change them
+	// only the client that controls the group can change them
 	other := d.connect()
 	expect_code(t, set(other, "1", "third", a), err_controlled_elsewhere)
 	if err := c.Request("kill", WindowArgs{a}, nil); err != nil {

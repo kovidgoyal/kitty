@@ -103,10 +103,10 @@ class Kitty:
     def __init__(self):
         self.domain = boss.domains.by_address[address] = domains.Domain(address)
 
-    def new_window(self, script, session=domains.DEFAULT_SESSION, runs_default_shell=False, **kw):
+    def new_window(self, script, group=domains.DEFAULT_GROUP, runs_default_shell=False, **kw):
         child = DomainChild(['/bin/sh', '-c', script], '/', **kw)
         child.runs_default_shell = runs_default_shell
-        child.domain, child.domain_session = self.domain, session
+        child.domain, child.domain_group = self.domain, group
         child.fork()
         w = Window(child)
         child.notify_on_exit(lambda status, err: w.exits.append((status, err and err.code)))
@@ -380,11 +380,11 @@ pid = a.child.root_pid, b.child.root_pid
 # storing how the windows are arranged
 def layouts():
     results = []
-    kitty.domain.request('get-layouts', {'session': domains.DEFAULT_SESSION}, lambda result, err: results.append(result['layouts']))
+    kitty.domain.request('get-layouts', {'group': domains.DEFAULT_GROUP}, lambda result, err: results.append(result['layouts']))
     wait_for(lambda: results, 'the layouts')
     return [(x['id'], x['uids'], x['layout']) for x in results[0]]
 def send(layout_id, layout, *windows):
-    kitty.domain.send_layout(domains.DEFAULT_SESSION, layout_id, layout, [w.child.uid for w in windows])
+    kitty.domain.send_layout(domains.DEFAULT_GROUP, layout_id, layout, [w.child.uid for w in windows])
 send('1', 'first', a, b)
 send('1', 'second', a, b)
 assert layouts() == [('1', [a.child.uid, b.child.uid], 'second')]
@@ -402,7 +402,7 @@ other = domains.Domain(address)
 boss.domains.by_address['other'] = other
 def attach(src, take_control=True, domain=other, read_only=False, lines=10, columns=80):
     child = DomainChild.for_running_program(
-        domain, domains.DEFAULT_SESSION, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, take_control, read_only=read_only)
+        domain, domains.DEFAULT_GROUP, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, take_control, read_only=read_only)
     ans = Window(child, lines, columns)
     child.fork()
     child.add_to_monitor(boss.child_monitor, ans.id, ans.screen)
@@ -508,7 +508,7 @@ def is_detached(uid):
     results = []
     other.request('list', {}, lambda result, err: results.append(result))
     wait_for(lambda: results, 'list of windows')
-    return [w['attached'] for s in results[0]['sessions'] for w in s['windows'] if w['uid'] == uid] == [False]
+    return [w['attached'] for s in results[0]['groups'] for w in s['windows'] if w['uid'] == uid] == [False]
 wait_for(lambda: is_detached(a.child.uid), 'detaching')
 open(marker, 'w').close()
 wait_for(lambda: not alive(pid[0]), 'the program to end')
@@ -558,10 +558,10 @@ def windows_in_domain():
     results = []
     kitty.domain.request('list', {}, lambda result, err: results.append(result))
     wait_for(lambda: results, 'list of windows')
-    return {w['uid']: w for s in results[0].get('sessions', ()) for w in s['windows']}
+    return {w['uid']: w for s in results[0].get('groups', ()) for w in s['windows']}
 
 def attach(src):
-    child = DomainChild.for_running_program(kitty.domain, domains.DEFAULT_SESSION, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, True)
+    child = DomainChild.for_running_program(kitty.domain, domains.DEFAULT_GROUP, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, True)
     ans = Window(child, scrollback=100)
     child.fork()
     child.add_to_monitor(boss.child_monitor, ans.id, ans.screen)
@@ -626,24 +626,24 @@ os._exit(0)
 DETACH = """
 boss.os_window_map = {}
 a = new_window('echo one; exec sleep 100')
-b = kitty.new_window('echo two; exec sleep 100', session='mail')
+b = kitty.new_window('echo two; exec sleep 100', group='mail')
 third = boss.domains.by_address['third'] = domains.Domain(address)
-other_domain_window = Kitty.new_window(SimpleNamespace(domain=third), 'echo three; exec sleep 100', session='third')
+other_domain_window = Kitty.new_window(SimpleNamespace(domain=third), 'echo three; exec sleep 100', group='third')
 for w, t in ((a, 'one'), (b, 'two')):
     w.os_window_id = 1
     wait_for_start(w, t)
 pid_a, pid_b = a.child.root_pid, b.child.root_pid
-def list_sessions():
+def list_groups():
     results = []
-    kitty.domain.request('list', {}, lambda result, err: results.append(result['sessions']))
+    kitty.domain.request('list', {}, lambda result, err: results.append(result['groups']))
     wait_for(lambda: results, 'list of windows')
     return {s['name']: [w['attached'] for w in s['windows']] for s in results[0]}
 wait_for_start(other_domain_window, 'three')
-assert set(list_sessions()) == {'default', 'mail', 'third'}
-# only the session is detached
+assert set(list_groups()) == {'default', 'mail', 'third'}
+# only the group is detached
 boss.domains.detach(kitty.domain, 'mail')
 wait_for(lambda: b.id in boss.closed, 'the window to be detached')
-wait_for(lambda: list_sessions()['mail'] == [False], 'the daemon to know of it')
+wait_for(lambda: list_groups()['mail'] == [False], 'the daemon to know of it')
 assert a.child.state is State.attached and alive(pid_b)
 # the whole domain
 boss.domains.detach(kitty.domain)
@@ -664,8 +664,8 @@ child.on_window_destroyed()
 del boss.window_id_map[r.id]
 boss.child_monitor.mark_for_close(r.id)
 # closing after attaching again ends the programs
-for src, session in ((a, 'default'), (b, 'mail')):
-    child = DomainChild.for_running_program(kitty.domain, session, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, True)
+for src, group in ((a, 'default'), (b, 'mail')):
+    child = DomainChild.for_running_program(kitty.domain, group, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, True)
     w = Window(child)
     child.add_to_monitor(boss.child_monitor, w.id, w.screen)
     boss.window_id_map[w.id] = w
@@ -683,9 +683,9 @@ os._exit(0)
 SESSION_FILE = """
 marker = sys.argv[1] + '-marker'
 runs = 0
-def load(uid, script='echo loaded; exec sleep 100', domain=None, session=domains.DEFAULT_SESSION, stdin=None):
+def load(uid, script='echo loaded; exec sleep 100', domain=None, group=domains.DEFAULT_GROUP, stdin=None):
     child = DomainChild(['/bin/sh', '-c', script], '/', stdin=stdin)
-    child.domain, child.domain_session = domain or kitty.domain, session
+    child.domain, child.domain_group = domain or kitty.domain, group
     child.attach_if_running(uid)
     child.fork()
     w = Window(child)

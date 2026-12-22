@@ -38,21 +38,21 @@ func TestDomainList(t *testing.T) {
 	read_until(t, conn, "ready")
 	b, _ := c.run("exec sleep 100")
 	info := find()
-	if info == nil || info.Pid != os.Getpid() || len(info.Sessions) != 1 || info.Sessions[0].Windows[0].Title != "the title" {
+	if info == nil || info.Pid != os.Getpid() || len(info.Groups) != 1 || info.Groups[0].Windows[0].Title != "the title" {
 		t.Fatalf("Unexpected listing: %#v", info)
 	}
-	if err := c.Request("set-layout", SetLayoutArgs{Session: "s", Layout: Layout{Id: "1", Uids: []string{a}, Layout: "x"}}, nil); err != nil {
+	if err := c.Request("set-layout", SetLayoutArgs{Group: "s", Layout: Layout{Id: "1", Uids: []string{a}, Layout: "x"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if l := find().Sessions[0].Layouts; len(l) != 1 || l[0].Layout != "x" {
+	if l := find().Groups[0].Layouts; len(l) != 1 || l[0].Layout != "x" {
 		t.Fatalf("Unexpected layouts: %#v", l)
 	}
-	if di, err := domain_info(d.address, false); err != nil || di.Sessions[0].Layouts != nil {
+	if di, err := domain_info(d.address, false); err != nil || di.Groups[0].Layouts != nil {
 		t.Fatalf("Unexpected listing without layouts: %#v with error: %v", di, err)
 	}
 	var out bytes.Buffer
 	format_domains(&out, []DomainInfo{*info}, markup.New(false))
-	for _, q := range []string{d.address.String(), short_uid(a) + "  the title\n", short_uid(b) + "  sh -c exec sleep 100\n", "Session: s"} {
+	for _, q := range []string{d.address.String(), short_uid(a) + "  the title\n", short_uid(b) + "  sh -c exec sleep 100\n", "Group: s"} {
 		if !strings.Contains(out.String(), q) {
 			t.Errorf("%#v not in:\n%s", q, out.String())
 		}
@@ -117,7 +117,7 @@ func TestDomainRemembered(t *testing.T) {
 	}
 	// it is listed without connecting to it
 	found := find()
-	if len(found) != 1 || !found[0].IsRemembered || len(found[0].Sessions) != 0 {
+	if len(found) != 1 || !found[0].IsRemembered || len(found[0].Groups) != 0 {
 		t.Fatalf("Unexpected listing: %#v", found)
 	}
 	var out bytes.Buffer

@@ -23,8 +23,8 @@ import (
 
 var _ = fmt.Print
 
-// The session used by kitty, see DEFAULT_SESSION in domains.py
-const default_session = "default"
+// The group used by kitty, see DEFAULT_GROUP in domains.py
+const default_group = "default"
 
 const (
 	lock_suffix = ".lock"
@@ -139,9 +139,9 @@ func forget_domain(address Address) error {
 type DomainInfo struct {
 	Address string `json:"address"`
 	// The names it has in kitty.conf
-	Names    []string      `json:"names"`
-	Pid      int           `json:"pid"`
-	Sessions []SessionInfo `json:"sessions"`
+	Names  []string    `json:"names"`
+	Pid    int         `json:"pid"`
+	Groups []GroupInfo `json:"groups"`
 	// It is on another computer and kitty left programs running in it, which
 	// can have ended since. It was not connected to, as that can need a password.
 	IsRemembered bool `json:"is_remembered,omitempty"`
@@ -158,15 +158,15 @@ func domain_info(address Address, with_layouts bool) (ans DomainInfo, err error)
 		return
 	}
 	if with_layouts && slices.Contains(c.Daemon.Features, feature_layouts) {
-		for i := range l.Sessions {
+		for i := range l.Groups {
 			var r GetLayoutsResult
-			if err = c.Request("get-layouts", GetLayoutsArgs{l.Sessions[i].Name}, &r); err != nil {
+			if err = c.Request("get-layouts", GetLayoutsArgs{l.Groups[i].Name}, &r); err != nil {
 				return
 			}
-			l.Sessions[i].Layouts = r.Layouts
+			l.Groups[i].Layouts = r.Layouts
 		}
 	}
-	return DomainInfo{Address: address.String(), Names: []string{}, Pid: c.Daemon.Pid, Sessions: l.Sessions}, nil
+	return DomainInfo{Address: address.String(), Names: []string{}, Pid: c.Daemon.Pid, Groups: l.Groups}, nil
 }
 
 // The domains that are running, with problems communicating with any of them in errs
@@ -191,7 +191,7 @@ func running_domains(with_layouts bool) (ans []DomainInfo, errs []error) {
 	}
 	infos, info_errs := list_domains(append(addresses, remembered...), names, func(a Address) (DomainInfo, error) {
 		if a.is_remote() {
-			return DomainInfo{Address: a.String(), Names: []string{}, Sessions: []SessionInfo{}, IsRemembered: true}, nil
+			return DomainInfo{Address: a.String(), Names: []string{}, Groups: []GroupInfo{}, IsRemembered: true}, nil
 		}
 		return domain_info(a, with_layouts)
 	})
@@ -241,9 +241,9 @@ func format_domains(w io.Writer, domains []DomainInfo, ctx *markup.Context) {
 			fmt.Fprintf(w, "  %s\n", ctx.Dim("not connected, to see what is running in it use: kitten domain ls "+shlex.Quote(d.Address)))
 			continue
 		}
-		for _, s := range d.Sessions {
-			if s.Name != default_session {
-				fmt.Fprintf(w, "  Session: %s\n", s.Name)
+		for _, s := range d.Groups {
+			if s.Name != default_group {
+				fmt.Fprintf(w, "  Group: %s\n", s.Name)
 			}
 			if s.ControlledBy > 0 {
 				fmt.Fprintf(w, "  %s\n", ctx.Dim(fmt.Sprintf("used by the kitty with pid: %d", s.ControlledBy)))
@@ -265,7 +265,7 @@ func format_domains(w io.Writer, domains []DomainInfo, ctx *markup.Context) {
 				fmt.Fprintln(w)
 			}
 		}
-		if len(d.Sessions) == 0 {
+		if len(d.Groups) == 0 {
 			fmt.Fprintln(w, "  "+ctx.Dim("no windows"))
 		}
 	}
@@ -340,7 +340,7 @@ func kill_windows(address Address, prefixes []string) error {
 	list := func() (ans []string, err error) {
 		var l ListResult
 		err = c.Request("list", nil, &l)
-		for _, s := range l.Sessions {
+		for _, s := range l.Groups {
 			for _, w := range s.Windows {
 				ans = append(ans, w.Uid)
 			}

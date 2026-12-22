@@ -259,7 +259,7 @@ class TestDomainLayout(BaseTest):
         opened: list[tuple[str, bool]] = []
         windows = [{'uid': 'u1', 'argv': ['sh'], 'cwd': '/', 'pid': 1, 'title': 'a\x1btitle'}]
         ours, other = os.getpid(), os.getpid() + 1
-        sessions: list[dict[str, object]] = []
+        groups: list[dict[str, object]] = []
         fail = ''
 
         def assert_released(users):
@@ -277,15 +277,15 @@ class TestDomainLayout(BaseTest):
 
             def request(self, cmd, args, callback):
                 requests.append(cmd)
-                callback({'sessions': sessions, 'layouts': []}, DomainError('failed', fail) if fail else None)
+                callback({'groups': groups, 'layouts': []}, DomainError('failed', fail) if fail else None)
 
         class TestConnector(Connector):
-            def open(self, session, documents):
-                opened.append((session['name'], self.take_control))
+            def open(self, group, documents):
+                opened.append((group['name'], self.take_control))
                 return []
 
-            def start_shell(self, session_name):
-                opened.append((f'new:{session_name}', self.take_control))
+            def start_shell(self, group_name):
+                opened.append((f'new:{group_name}', self.take_control))
 
         errors = []
         domain = FakeDomain()
@@ -297,16 +297,16 @@ class TestDomainLayout(BaseTest):
             show_error=lambda *a: errors.append(a),
         )
 
-        def connect(*s, session=None, take_control=False):
-            sessions[:] = [{'name': name, 'controlled_by': by, 'windows': windows} for name, by in s]
+        def connect(*s, group=None, take_control=False):
+            groups[:] = [{'name': name, 'controlled_by': by, 'windows': windows} for name, by in s]
             del requests[:], prompts[:], choices[:], opened[:], errors[:]
-            TestConnector(boss, Target('local:x', session), take_control).start()
+            TestConnector(boss, Target('local:x', group), take_control).start()
             return opened
 
         self.ae(connect(), [('new:default', False)])
         self.ae(connect(('a', 0)), [('a', False)])
         self.ae(requests, ['list', 'get-layouts'])
-        self.ae(connect(('a', 0), session='b'), [('new:b', False)])
+        self.ae(connect(('a', 0), group='b'), [('new:b', False)])
         self.ae(connect(('a', ours)), [('a', True)])
         # controlled by another kitty
         self.ae(connect(('a', other), take_control=True), [('a', True)])
@@ -315,7 +315,7 @@ class TestDomainLayout(BaseTest):
         self.ae(opened, [])
         prompts[0][1]('t')
         self.ae(opened, [('a', True)])
-        # several sessions
+        # several groups
         self.ae(connect(('a', 0), ('b', other)), [])
         entries, chosen = choices[0]
         self.ae([text for _, text in entries], ['local:x a — one window: atitle', 'local:x b — one window: atitle [used by another kitty]'])

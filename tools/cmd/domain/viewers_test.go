@@ -38,7 +38,7 @@ func TestDomainReadOnly(t *testing.T) {
 	read_until(t, conn, "got:good")
 	expect_code(t, b.Request("resize", ResizeArgs{Uid: uid, Size: test_size}, nil), err_controlled_elsewhere)
 	if s := a.list()[0]; s.ControlledBy == 0 || !s.Windows[0].Attached || s.Windows[0].Viewers != 1 {
-		t.Fatalf("Unexpected session: %#v", s)
+		t.Fatalf("Unexpected group: %#v", s)
 	}
 	eventually(t, "the processes to be sent to the viewer", func() bool {
 		_ = b.list()
@@ -73,7 +73,7 @@ func TestDomainReadOnly(t *testing.T) {
 	conn2, _ := b.attach(uid, func(a *AttachArgs) { a.TakeControl, a.Size = true, new_size })
 	expect_eof(t, viewer)
 	expect_eof(t, conn)
-	if e := a.next_event(); e != `control-lost{"session":"s"}` {
+	if e := a.next_event(); e != `control-lost{"group":"s"}` {
 		t.Fatalf("Unexpected event: %s", e)
 	}
 	viewer, _ = a.attach(uid, read_only)

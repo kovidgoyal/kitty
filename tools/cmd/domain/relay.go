@@ -19,9 +19,9 @@ import (
 
 var _ = fmt.Print
 
-// The socket programs in a session use for remote control, that is, the value
+// The socket programs in a group use for remote control, that is, the value
 // of KITTY_LISTEN_ON. It forwards connections to whichever kitty controls the
-// session at the time, as programs outlive the kitty that ran them.
+// group at the time, as programs outlive the kitty that ran them.
 type relay struct {
 	path string
 	// The address on which the kitty to forward to listens, empty if there is none
@@ -34,12 +34,12 @@ type relay struct {
 	closed chan struct{}
 }
 
-func new_relay(domain Address, session string, socket *net.UnixListener, exists bool, target func() string, log func(string, ...any)) (*relay, error) {
+func new_relay(domain Address, group string, socket *net.UnixListener, exists bool, target func() string, log func(string, ...any)) (*relay, error) {
 	dir, err := sockets_dir()
 	if err != nil {
 		return nil, err
 	}
-	h := sha256.Sum256([]byte(session))
+	h := sha256.Sum256([]byte(group))
 	ans := &relay{path: dir + "/" + domain.hash() + "-" + hex.EncodeToString(h[:4]), target: target, log: log, closed: make(chan struct{})}
 	if err = check_socket_path(ans.path); err != nil {
 		return nil, err

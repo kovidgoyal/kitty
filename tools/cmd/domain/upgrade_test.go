@@ -41,7 +41,7 @@ func TestDomainUpgradeFailure(t *testing.T) {
 	const amount = 1024 * 1024
 	busy, bconn := c.run(fmt.Sprintf(`stty raw -echo </dev/tty; echo ready; until [ -e "%s" ]; do sleep 0.01; done; echo a$(wc -c)b; echo c$(head -c %d </dev/tty | wc -c)d; read x </dev/tty`, marker, amount), func(a *NewWindowArgs) {
 		a.Stdin = make([]byte, amount)
-		a.Session = "busy"
+		a.Group = "busy"
 	})
 	read_until(t, bconn, "ready")
 	written := make(chan error, 1)
@@ -136,7 +136,7 @@ func TestDomainRestore(t *testing.T) {
 	}
 	d.find_window(ended).write_input([]byte("\n"))
 	eventually(t, "the program to end", d.find_window(ended).has_ended)
-	if err := c.Request("set-layout", SetLayoutArgs{Session: "s", Layout: Layout{Id: "1", Uids: []string{running, ended}, Layout: "x"}}, nil); err != nil {
+	if err := c.Request("set-layout", SetLayoutArgs{Group: "s", Layout: Layout{Id: "1", Uids: []string{running, ended}, Layout: "x"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -168,9 +168,9 @@ func TestDomainRestore(t *testing.T) {
 	if err = restored.restore(state); err != nil {
 		t.Fatal(err)
 	}
-	s := restored.sessions["s"]
-	if !reflect.DeepEqual(s.layouts, x.sessions["s"].layouts) || len(s.windows) != 2 {
-		t.Errorf("Unexpected session: %+v", s)
+	s := restored.groups["s"]
+	if !reflect.DeepEqual(s.layouts, x.groups["s"].layouts) || len(s.windows) != 2 {
+		t.Errorf("Unexpected group: %+v", s)
 	}
 	if q := slices.Collect(maps.Keys(restored.children)); len(q) != 1 || q[0] != d.find_window(running).pid {
 		t.Errorf("Unexpected children: %v", q)

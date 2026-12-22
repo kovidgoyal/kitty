@@ -15,7 +15,7 @@ from typing import NamedTuple, NotRequired, TypedDict, cast
 from .constants import appname, clear_handled_signals, is_wayland, kitten_exe
 from .domain_layout import GroupLayout, OSWindowLayout, TabLayout, WindowLayout, arrange_windows
 from .domains import (
-    DEFAULT_SESSION,
+    DEFAULT_GROUP,
     FEATURE_LAYOUTS,
     FEATURE_READ_ONLY,
     NEEDS_USER,
@@ -52,7 +52,7 @@ class SavedLayout(TypedDict):
     layout: str
 
 
-class SessionInfo(TypedDict):
+class GroupInfo(TypedDict):
     name: str
     controlled_by: int
     is_ours: NotRequired[bool]  # whether this kitty controls it
@@ -62,30 +62,30 @@ class SessionInfo(TypedDict):
 
 class DomainInfo(TypedDict):
     address: str
-    sessions: list[SessionInfo]
-    is_remembered: NotRequired[bool]  # on another computer and not connected to, so there are no sessions
+    groups: list[GroupInfo]
+    is_remembered: NotRequired[bool]  # on another computer and not connected to, so there are no groups
 
 
 class Target(NamedTuple):
     address: str
-    session: str | None = None  # None means whichever there is
+    group: str | None = None  # None means whichever there is
 
 
 def printable(x: str) -> str:
     return ''.join(c for c in x if c.isprintable())
 
 
-def display_name_of_session(address: str, session: str) -> str:
+def display_name_of_group(address: str, group: str) -> str:
     ans = display_name_of_domain(address)
-    return ans if session == DEFAULT_SESSION else f'{ans} {session}'
+    return ans if group == DEFAULT_GROUP else f'{ans} {group}'
 
 
-def is_controlled_here(address: str, s: SessionInfo) -> bool:
+def is_controlled_here(address: str, s: GroupInfo) -> bool:
     # the pids of other computers have no meaning here
     return s.get('is_ours', False) or (not is_remote_domain(address) and s['controlled_by'] == os.getpid())
 
 
-def is_available(address: str, s: SessionInfo) -> bool:
+def is_available(address: str, s: GroupInfo) -> bool:
     return s['controlled_by'] == 0 or is_controlled_here(address, s)
 
 
@@ -94,7 +94,7 @@ def open_uids(boss: BossType, address: str) -> frozenset[str]:
 
 
 # Choosing what to connect to {{{
-def describe_session(address: str, s: SessionInfo, uids_open_here: frozenset[str]) -> str:
+def describe_group(address: str, s: GroupInfo, uids_open_here: frozenset[str]) -> str:
     titles = [printable(w['title'] or ' '.join(w['argv'])) for w in s['windows']]
     summary = ', '.join(t if len(t) <= 30 else f'{t[:29]}…' for t in titles[:3])
     if len(titles) > 3:
@@ -106,7 +106,7 @@ def describe_session(address: str, s: SessionInfo, uids_open_here: frozenset[str
     elif not is_available(address, s):
         status = _('used by another kitty')
     count = _('one window') if len(titles) == 1 else _('{} windows').format(len(titles))
-    return f'{printable(display_name_of_session(address, s["name"]))} — {count}: {summary}' + (f' [{status}]' if status else '')
+    return f'{printable(display_name_of_group(address, s["name"]))} — {count}: {summary}' + (f' [{status}]' if status else '')
 
 
 def choose_target(
@@ -120,10 +120,10 @@ def choose_target(
     entries: list[tuple[Target | str | None, str]] = []
     for d in domains:
         uids = open_uids(boss, d['address'])
-        entries.extend((Target(d['address'], s['name']), describe_session(d['address'], s, uids)) for s in d['sessions'])
+        entries.extend((Target(d['address'], s['name']), describe_group(d['address'], s, uids)) for s in d['groups'])
         if d.get('is_remembered'):
             entries.append((Target(d['address']), f'{printable(display_name_of_domain(d["address"]))} — ' + _('connect to see what is running')))
-    in_use = {d['address'] for d in domains if d['sessions'] or d.get('is_remembered')}
+    in_use = {d['address'] for d in domains if d['groups'] or d.get('is_remembered')}
     for a in other_addresses:
         if a not in in_use:
             what = _('connect using ssh') if is_remote_domain(a) else _('nothing running, start a shell')
@@ -219,8 +219,8 @@ def session_for_document(doc: OSWindowLayout) -> Session:
 class Connector:
     def __init__(self, boss: BossType, target: Target, take_control: bool = False, read_only: bool = False) -> None:
         self.boss = boss
-        self.address, self.session_name = target
-        # When neither is set, the user is asked if the session is used by another kitty
+        self.address, self.group_name = target
+        # When neither is set, the user is asked if the group is used by another kitty
         self.take_control = take_control
         self.read_only = read_only
         # The window over which questions are asked, the active one if None
@@ -257,38 +257,38 @@ class Connector:
         if err is not None:
             self.end(partial(self.failed, err))
             return
-        sessions = cast(list[SessionInfo], result.get('sessions') or [])
-        if self.session_name is None:
-            if len(sessions) > 1:
-                d: DomainInfo = {'address': self.address, 'sessions': sessions}
-                choose_target(self.boss, [d], self.on_session_chosen, window=self.window, on_cancel=partial(self.end, self.cancelled))
+        groups = cast(list[GroupInfo], result.get('groups') or [])
+        if self.group_name is None:
+            if len(groups) > 1:
+                d: DomainInfo = {'address': self.address, 'groups': groups}
+                choose_target(self.boss, [d], self.on_group_chosen, window=self.window, on_cancel=partial(self.end, self.cancelled))
                 return
-            self.session_name = sessions[0]['name'] if sessions else DEFAULT_SESSION
-        session = next((s for s in sessions if s['name'] == self.session_name), None)
+            self.group_name = groups[0]['name'] if groups else DEFAULT_GROUP
+        group = next((s for s in groups if s['name'] == self.group_name), None)
         if self.read_only and FEATURE_READ_ONLY not in self.domain.features:
             reason = _('The daemon of the domain is from an older version of kitty that does not support read-only windows')
             self.end(partial(self.failed, DomainError('failed', reason)))
-        elif session is None:
+        elif group is None:
             if self.read_only:
                 self.end(partial(self.failed, DomainError('failed', _('Nothing is running there'))))
             else:
-                self.end(partial(self.start_shell, self.session_name))
+                self.end(partial(self.start_shell, self.group_name))
         elif self.read_only:
-            self.get_layouts(session)
+            self.get_layouts(group)
         # When it is our pid the windows were detached so recently that the daemon does not know it yet
-        elif is_available(self.address, session) or self.take_control:
-            self.take_control = self.take_control or session['controlled_by'] != 0
-            self.get_layouts(session)
+        elif is_available(self.address, group) or self.take_control:
+            self.take_control = self.take_control or group['controlled_by'] != 0
+            self.get_layouts(group)
         else:
-            self.confirm_taking_control(session)
+            self.confirm_taking_control(group)
 
-    def on_session_chosen(self, target: Target) -> None:
-        self.session_name = target.session
+    def on_group_chosen(self, target: Target) -> None:
+        self.group_name = target.group
         self.start()  # things can have changed in the meantime
 
-    def confirm_taking_control(self, session: SessionInfo) -> None:
-        name = printable(display_name_of_session(self.address, session['name']))
-        msg = _('{0} is being used by another kitty, with pid: {1}.').format(name, session['controlled_by'])
+    def confirm_taking_control(self, group: GroupInfo) -> None:
+        name = printable(display_name_of_group(self.address, group['name']))
+        msg = _('{0} is being used by another kitty, with pid: {1}.').format(name, group['controlled_by'])
         if is_remote_domain(self.address):
             msg = _('{} is being used by another kitty.').format(name)
         can_view = FEATURE_READ_ONLY in self.domain.features
@@ -312,17 +312,17 @@ class Connector:
             choices.insert(1, 'v;green:View read-only')
         self.boss.choose(msg, on_choice, *choices, default='t', window=self.window, title=_('Take control?'))
 
-    def get_layouts(self, session: SessionInfo) -> None:
+    def get_layouts(self, group: GroupInfo) -> None:
         if FEATURE_LAYOUTS in self.domain.features:
-            self.domain.request('get-layouts', {'session': session['name']}, partial(self.on_layouts, session))
+            self.domain.request('get-layouts', {'group': group['name']}, partial(self.on_layouts, group))
         else:
-            self.end(partial(self.open, session, ()))
+            self.end(partial(self.open, group, ()))
 
-    def on_layouts(self, session: SessionInfo, result: Result, err: DomainError | None) -> None:
+    def on_layouts(self, group: GroupInfo, result: Result, err: DomainError | None) -> None:
         if err is not None:
             self.end(partial(self.failed, err))
             return
-        self.end(partial(self.open, session, [x['layout'] for x in cast(list[SavedLayout], result.get('layouts') or [])]))
+        self.end(partial(self.open, group, [x['layout'] for x in cast(list[SavedLayout], result.get('layouts') or [])]))
 
     # Creating windows {{{
     def new_os_window(self, doc: OSWindowLayout | None = None) -> TabManager:
@@ -332,19 +332,19 @@ class Connector:
         tm.wm_class, tm.wm_name = s.os_window_class or tm.wm_class, s.os_window_name or tm.wm_name
         return tm
 
-    def start_shell(self, session_name: str) -> None:
+    def start_shell(self, group_name: str) -> None:
         tab = self.new_os_window().new_tab(empty_tab=True)
-        tab.new_window(domain=self.address, domain_window=DomainWindow(session_name))
+        tab.new_window(domain=self.address, domain_window=DomainWindow(group_name))
 
-    def open(self, session: SessionInfo, documents: Sequence[str]) -> list[int]:
+    def open(self, group: GroupInfo, documents: Sequence[str]) -> list[int]:
         """Returns the ids of the OS windows that were created, or of the one that was focused"""
         # Windows can have been opened since the list of windows was requested
         already_open = {c.uid: c for c in self.domain.children if c.uid}
-        infos = {w['uid']: w for w in session['windows'] if w['uid'] not in already_open}
-        if not self.read_only and (self.take_control or is_available(self.address, session)):
-            self.domain.take_control(session['name'])
+        infos = {w['uid']: w for w in group['windows'] if w['uid'] not in already_open}
+        if not self.read_only and (self.take_control or is_available(self.address, group)):
+            self.domain.take_control(group['name'])
         if not infos:
-            windows = [w for x in session['windows'] if (c := already_open.get(x['uid'])) and (w := self.boss.window_id_map.get(c.window_id))]
+            windows = [w for x in group['windows'] if (c := already_open.get(x['uid'])) and (w := self.boss.window_id_map.get(c.window_id))]
             if windows:
 
                 def key(w: Window) -> tuple[float, bool]:
@@ -358,7 +358,7 @@ class Connector:
         def child_for(uid: str) -> DomainChild:
             info = infos[uid]
             return DomainChild.for_running_program(
-                self.domain, session['name'], uid, info['argv'], info['cwd'], info['pid'], self.take_control, info.get('unmodified_argv') or (), self.read_only
+                self.domain, group['name'], uid, info['argv'], info['cwd'], info['pid'], self.take_control, info.get('unmodified_argv') or (), self.read_only
             )
 
         def restore(func: Callable[[], object]) -> None:
@@ -383,8 +383,8 @@ class Connector:
             if uid not in restored:
                 if not created:
                     created.append(self.new_os_window())
-                group: GroupLayout = {'windows': [{'id': 1, 'uid': uid}]}
-                restore(partial(restore_group, created[-1].new_tab(empty_tab=True), group, child_for))
+                window_group: GroupLayout = {'windows': [{'id': 1, 'uid': uid}]}
+                restore(partial(restore_group, created[-1].new_tab(empty_tab=True), window_group, child_for))
         for tm in created:
             for tab in tuple(tm):
                 if not tab.windows.has_tab_windows and len(tm) > 1:
@@ -473,7 +473,7 @@ def connect_domain(boss: BossType, args: Sequence[str]) -> None:
         boss.show_error(_('Invalid connect_domain action'), _('--take-control and --read-only cannot be used together'))
         return
     if len(args) > 2 or (args and args[0].startswith('-')):
-        boss.show_error(_('Invalid connect_domain action'), _('Expected at most a domain and a session, not: {}').format(' '.join(args)))
+        boss.show_error(_('Invalid connect_domain action'), _('Expected at most a domain and a group, not: {}').format(' '.join(args)))
         return
     if not args:
         choose_domain(boss, take_control, read_only)

@@ -33,7 +33,7 @@ var _ = fmt.Print
 // Changed only when a client cannot talk to the daemon at all, everything
 // else is negotiated with features. The hello, list, kill and upgrade commands must keep
 // working for all versions, as a daemon keeps running when kitty is updated.
-const protocol_version = 1
+const protocol_version = 2
 
 // The optional parts of the protocol this daemon has
 var features = []string{feature_layouts, feature_read_only}
@@ -59,7 +59,7 @@ const (
 	err_unknown_command error_code = "unknown-command"
 	err_bad_request     error_code = "bad-request"
 	err_no_such_window  error_code = "no-such-window"
-	// Another client controls the session, see AttachArgs.TakeControl
+	// Another client controls the group, see AttachArgs.TakeControl
 	err_controlled_elsewhere error_code = "controlled-elsewhere"
 	err_bad_version          error_code = "bad-version"
 	// See UpgradeArgs.OnlyIfConvenient
@@ -94,7 +94,7 @@ type message struct {
 const (
 	// The program of a window ended, the data is an exited_event
 	event_exited = "exited"
-	// Another client took control of a session, the data is a control_lost_event
+	// Another client took control of a group, the data is a control_lost_event
 	event_control_lost = "control-lost"
 	// The processes in an attached window changed, the data is a process_info_event
 	event_process_info = "process-info"
@@ -106,7 +106,7 @@ type exited_event struct {
 }
 
 type control_lost_event struct {
-	Session string `json:"session"`
+	Group string `json:"group"`
 }
 
 type ProcessInfo struct {
@@ -127,7 +127,7 @@ type process_info_event struct {
 // The first request on a connection
 type HelloArgs struct {
 	Version int `json:"version"`
-	// The pid of the client, to tell the user what controls a session
+	// The pid of the client, to tell the user what controls a group
 	Pid int `json:"pid"`
 	// The address on which the client listens for remote control, if any
 	ListenOn string `json:"listen_on,omitempty"`
@@ -192,14 +192,14 @@ type TerminalInfo struct {
 
 // Needs the socket for the window as ancillary data
 type NewWindowArgs struct {
-	Session string   `json:"session"`
-	Argv    []string `json:"argv"`
+	Group string   `json:"group"`
+	Argv  []string `json:"argv"`
 	// Before the client changed it to integrate with shells and the like. The
 	// daemon does not use it, it is for clients that attach later.
 	UnmodifiedArgv []string `json:"unmodified_argv,omitempty"`
 	// The full environment of the program, as KEY=VALUE. If KITTY_LISTEN_ON is
 	// present, it is replaced by a socket that forwards to the client that
-	// controls the session at the time.
+	// controls the group at the time.
 	Env               []string     `json:"env"`
 	Cwd               string       `json:"cwd"`
 	Size              WindowSize   `json:"size"`
@@ -247,11 +247,11 @@ type AttachArgs struct {
 	// Whether the client had been attached to the window before, so that its
 	// screen has to be reset first
 	Reset bool `json:"reset"`
-	// Attach even if another client controls the session of the window, which
-	// is then detached from all the windows in the session
+	// Attach even if another client controls the group of the window, which
+	// is then detached from all the windows in the group
 	TakeControl bool `json:"take_control"`
 	// See the output of the program without being able to change anything, no
-	// matter which client controls the session. The other arguments that
+	// matter which client controls the group. The other arguments that
 	// describe the client are ignored, the window keeps the size it has. When that changes the
 	// daemon closes the socket, the client then has to attach again.
 	ReadOnly bool `json:"read_only,omitempty"`
@@ -307,11 +307,11 @@ type WindowArgs struct {
 
 type KillArgs struct {
 	Uid string `json:"uid"`
-	// Fail if another client controls the session, which the client might not know
+	// Fail if another client controls the group, which the client might not know
 	UnlessControlledElsewhere bool `json:"unless_controlled_elsewhere,omitempty"`
 }
 
-// How some of the windows of a session are arranged. Clients store one of these
+// How some of the windows of a group are arranged. Clients store one of these
 // for each of their OS windows, so that the windows can be arranged like that
 // again after detaching from them.
 type Layout struct {
@@ -324,14 +324,14 @@ type Layout struct {
 	Layout string `json:"layout"`
 }
 
-// Refused when another client controls the session
+// Refused when another client controls the group
 type SetLayoutArgs struct {
-	Session string `json:"session"`
+	Group string `json:"group"`
 	Layout
 }
 
 type GetLayoutsArgs struct {
-	Session string `json:"session"`
+	Group string `json:"group"`
 }
 
 type GetLayoutsResult struct {
@@ -340,12 +340,12 @@ type GetLayoutsResult struct {
 }
 
 type ListResult struct {
-	Sessions []SessionInfo `json:"sessions"`
+	Groups []GroupInfo `json:"groups"`
 }
 
-type SessionInfo struct {
+type GroupInfo struct {
 	Name string `json:"name"`
-	// The pid of the client that controls the session, zero if there is none
+	// The pid of the client that controls the group, zero if there is none
 	ControlledBy int `json:"controlled_by"`
 	// Whether that is the client that asked, based on the id of the client
 	IsOurs  bool         `json:"is_ours,omitempty"`

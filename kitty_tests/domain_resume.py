@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from kitty import domain_resume
 from kitty.cli_stub import CLIOptions
-from kitty.domain_connect import DomainInfo, SessionInfo, session_for_document
+from kitty.domain_connect import DomainInfo, GroupInfo, session_for_document
 from kitty.domain_layout import OSWindowLayout
 from kitty.domain_resume import Decision, Request, Resume, What, decide, invalid_resume_args, take_request
 from kitty.domains import DomainError
@@ -16,7 +16,7 @@ from .base import BaseTest
 OURS, OTHER = 11, 12  # pids
 
 
-def session(name: str, controlled_by: int = 0, uids: str = 'u') -> SessionInfo:
+def group(name: str, controlled_by: int = 0, uids: str = 'u') -> GroupInfo:
     return {
         'name': name,
         'controlled_by': controlled_by,
@@ -24,8 +24,8 @@ def session(name: str, controlled_by: int = 0, uids: str = 'u') -> SessionInfo:
     }
 
 
-def domain(name: str, *sessions: SessionInfo) -> DomainInfo:
-    return {'address': f'local:{name}', 'sessions': list(sessions)}
+def domain(name: str, *groups: GroupInfo) -> DomainInfo:
+    return {'address': f'local:{name}', 'groups': list(groups)}
 
 
 class TestDomainResume(BaseTest):
@@ -59,19 +59,19 @@ class TestDomainResume(BaseTest):
     def test_domain_resume_decision(self):
         self.set_options({'domain': {'work': 'local:w'}})
 
-        def d(*domains, name=None, session=None, here=()):
-            ans = decide(Request(name, session), domains, lambda address: frozenset(here))
+        def d(*domains, name=None, group=None, here=()):
+            ans = decide(Request(name, group), domains, lambda address: frozenset(here))
             if ans.what is What.choose:
-                return ans.what.name, [(x['address'][len('local:') :], [s['name'] for s in x['sessions']]) for x in ans.choices]
-            return (ans.what.name, ans.address[len('local:') :], ans.session['name']) if ans.session else ans.what.name
+                return ans.what.name, [(x['address'][len('local:') :], [s['name'] for s in x['groups']]) for x in ans.choices]
+            return (ans.what.name, ans.address[len('local:') :], ans.group['name']) if ans.group else ans.what.name
 
-        a, b, used = session('a'), session('b'), session('used', OTHER)
+        a, b, used = group('a'), group('b'), group('used', OTHER)
         # any domain
         self.ae(d(), 'nothing')
         self.ae(d(domain('w')), 'nothing')
-        self.ae(d(domain('w', session('a', uids=''))), 'nothing')
+        self.ae(d(domain('w', group('a', uids=''))), 'nothing')
         self.ae(d(domain('w', a)), ('open', 'w', 'a'))
-        self.ae(d(domain('w', session('a', OURS))), ('open', 'w', 'a'))
+        self.ae(d(domain('w', group('a', OURS))), ('open', 'w', 'a'))
         self.ae(d(domain('w', used)), 'nothing')
         self.ae(d(domain('w', used), domain('x', a)), ('open', 'x', 'a'))
         self.ae(d(domain('w', a, b)), ('choose', [('w', ['a', 'b'])]))
@@ -79,28 +79,28 @@ class TestDomainResume(BaseTest):
         # those that are open here are not considered
         self.ae(d(domain('w', a), here=('a-u',)), 'nothing')
         self.ae(d(domain('w', a, b), here=('a-u',)), ('open', 'w', 'b'))
-        self.ae(d(domain('w', session('a', OURS, 'uv')), here=('a-u',)), ('open', 'w', 'a'))
+        self.ae(d(domain('w', group('a', OURS, 'uv')), here=('a-u',)), ('open', 'w', 'a'))
         # a particular domain
         for name in ('work', 'local:w'):
             self.ae(d(domain('w', a), domain('x', b), name=name), ('open', 'w', 'a'))
         self.ae(d(domain('x', b), name='work'), 'nothing')
         self.ae(d(domain('w', used), name='work'), ('confirm', 'w', 'used'))
-        self.ae(d(domain('w', used, session('used2', OTHER)), name='work'), ('choose', [('w', ['used', 'used2'])]))
+        self.ae(d(domain('w', used, group('used2', OTHER)), name='work'), ('choose', [('w', ['used', 'used2'])]))
         self.ae(d(domain('w', a, b), name='work'), ('choose', [('w', ['a', 'b'])]))
         self.ae(d(domain('w', a, used), name='work'), ('open', 'w', 'a'))
         self.ae(d(domain('w', a), name='work', here=('a-u',)), ('open', 'w', 'a'))
         self.ae(d(domain('w', used), name='work', here=('used-u',)), ('open', 'w', 'used'))
         self.ae(d(domain('w', a, b), name='work', here=('a-u', 'b-u')), ('open', 'w', 'a'))
-        # a particular session
-        self.ae(d(domain('w', a, b), name='work', session='b'), ('open', 'w', 'b'))
-        self.ae(d(domain('w', a, used), name='work', session='used'), ('confirm', 'w', 'used'))
-        self.ae(d(domain('w', a), name='work', session='b'), 'nothing')
+        # a particular group
+        self.ae(d(domain('w', a, b), name='work', group='b'), ('open', 'w', 'b'))
+        self.ae(d(domain('w', a, used), name='work', group='used'), ('confirm', 'w', 'used'))
+        self.ae(d(domain('w', a), name='work', group='b'), 'nothing')
         # when the user does not have to be asked
         for r in (Request(None, None, take_control=True), Request('work', None, read_only=True)):
             self.ae(decide(r, (domain('w', used),)).what, What.open)
             self.ae(decide(r, (domain('w', a, used),)).what, What.choose)
         # on other computers
-        remembered: DomainInfo = {'address': 'ssh://h', 'sessions': [], 'is_remembered': True}
+        remembered: DomainInfo = {'address': 'ssh://h', 'groups': [], 'is_remembered': True}
         for others in ((), (domain('w', a),), (domain('w', used),)):
             ans = decide(Request(None, None), (*others, remembered))
             self.ae((ans.what, ans.choices[-1]), (What.choose, remembered))
@@ -174,7 +174,7 @@ class TestDomainResume(BaseTest):
         self.ae(act(nothing, 'r', close=True), ['placeholder'])
         self.ae(act(Decision(What.problem, problem='some\x1b problem'), 's'), ['placeholder', 'normal', 'closed'])
         self.ae(questions[0][0], 'some problem')
-        choose = Decision(What.choose, choices=(domain('w', session('a'), session('b')),))
+        choose = Decision(What.choose, choices=(domain('w', group('a'), group('b')),))
         self.ae(act(choose, None), ['placeholder', 'normal', 'closed'])
         broken = True
         self.ae(act(choose, None), ['placeholder', 'normal', 'plain', 'bad', 'closed'])

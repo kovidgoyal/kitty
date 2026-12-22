@@ -42,10 +42,10 @@ type daemon struct {
 	// Closed when there are no more clients and windows
 	idle chan struct{}
 
-	mu       sync.Mutex
-	clients  map[*client]bool
-	sessions map[string]*session
-	// By the name of the session, for the sessions in which it is used
+	mu      sync.Mutex
+	clients map[*client]bool
+	groups  map[string]*group
+	// By the name of the group, for the groups in which it is used
 	relays  map[string]*relay
 	is_idle bool
 	// Runs when there have been no clients and windows for a while
@@ -62,7 +62,7 @@ type daemon struct {
 }
 
 // Some windows that are controlled by one client at a time
-type session struct {
+type group struct {
 	name    string
 	windows []*window
 	// The only client that can be attached to the windows, if any
@@ -89,7 +89,7 @@ type client struct {
 }
 
 func new_daemon(address Address, logger *log.Logger) *daemon {
-	ans := &daemon{address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, sessions: map[string]*session{}, relays: map[string]*relay{}, children: map[int]*window{}, signals: make(chan os.Signal, 4)}
+	ans := &daemon{address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, groups: map[string]*group{}, relays: map[string]*relay{}, children: map[int]*window{}, signals: make(chan os.Signal, 4)}
 	ans.idle_timer = time.AfterFunc(first_client_timeout, ans.exit_if_idle)
 	return ans
 }
@@ -103,7 +103,7 @@ func (d *daemon) log(format string, args ...any) {
 // The methods from here on until listen_address_for() must be called with the mutex held
 
 func (d *daemon) all_windows(yield func(*window) bool) {
-	for _, s := range d.sessions {
+	for _, s := range d.groups {
 		for _, w := range s.windows {
 			if !yield(w) {
 				return
@@ -121,7 +121,7 @@ func (d *daemon) check_idle() {
 			return
 		}
 	}
-	if len(d.sessions) == 0 {
+	if len(d.groups) == 0 {
 		d.idle_timer.Reset(idle_timeout)
 	} else if d.forget_timer == nil {
 		d.forget_timer = time.AfterFunc(keep_ended_windows_for, d.forget_ended_windows)
@@ -138,11 +138,11 @@ func (d *daemon) find_window(uid string) (*window, error) {
 }
 
 func (d *daemon) remove_window(w *window) {
-	s := w.session
+	s := w.group
 	s.windows = slices.DeleteFunc(s.windows, func(x *window) bool { return x == w })
 	s.forget_layouts_of([]string{w.uid})
 	if len(s.windows) == 0 {
-		delete(d.sessions, s.name)
+		delete(d.groups, s.name)
 		d.close_unused_relay(s.name)
 	}
 	d.release_control(s)
@@ -154,7 +154,7 @@ func (d *daemon) remove_window(w *window) {
 	d.check_idle()
 }
 
-func (s *session) forget_layouts_of(uids []string) {
+func (s *group) forget_layouts_of(uids []string) {
 	for i := range s.layouts {
 		l := &s.layouts[i]
 		l.Uids = slices.DeleteFunc(l.Uids, func(uid string) bool { return slices.Contains(uids, uid) })
@@ -162,40 +162,40 @@ func (s *session) forget_layouts_of(uids []string) {
 	s.layouts = slices.DeleteFunc(s.layouts, func(l Layout) bool { return len(l.Uids) == 0 })
 }
 
-// The value of KITTY_LISTEN_ON for the programs in the session
-func (d *daemon) relay_address(session string) string {
-	r := d.relays[session]
+// The value of KITTY_LISTEN_ON for the programs in the group
+func (d *daemon) relay_address(group string) string {
+	r := d.relays[group]
 	if r == nil {
 		var err error
-		if r, err = d.relay_for(session, nil, false); err != nil {
+		if r, err = d.relay_for(group, nil, false); err != nil {
 			d.log("Remote control over a socket is not available: %s", err)
 			return ""
 		}
-		d.relays[session] = r
+		d.relays[group] = r
 	}
 	return r.address()
 }
 
 // Uses an existing socket if there is one
-func (d *daemon) relay_for(session string, socket *net.UnixListener, exists bool) (*relay, error) {
-	return new_relay(d.address, session, socket, exists, func() string { return d.listen_address_for(session) }, d.log)
+func (d *daemon) relay_for(group string, socket *net.UnixListener, exists bool) (*relay, error) {
+	return new_relay(d.address, group, socket, exists, func() string { return d.listen_address_for(group) }, d.log)
 }
 
-func (d *daemon) close_unused_relay(session string) {
-	if r := d.relays[session]; r != nil && d.sessions[session] == nil {
+func (d *daemon) close_unused_relay(group string) {
+	if r := d.relays[group]; r != nil && d.groups[group] == nil {
 		r.close()
-		delete(d.relays, session)
+		delete(d.relays, group)
 	}
 }
 
-// Make c the client that controls the session
-func (d *daemon) take_control(s *session, c *client, by_force bool) error {
+// Make c the client that controls the group
+func (d *daemon) take_control(s *group, c *client, by_force bool) error {
 	if s.controller == c {
 		return nil
 	}
 	if old := s.controller; old != nil {
 		if !by_force {
-			return protocol_error(err_controlled_elsewhere, "The session %#v is controlled by the process with pid: %d", s.name, old.pid)
+			return protocol_error(err_controlled_elsewhere, "The group %#v is controlled by the process with pid: %d", s.name, old.pid)
 		}
 		old.send_event(event_control_lost, control_lost_event{s.name})
 		for _, w := range s.windows {
@@ -208,8 +208,8 @@ func (d *daemon) take_control(s *session, c *client, by_force bool) error {
 	return nil
 }
 
-// Nobody controls a session when none of its windows are attached
-func (d *daemon) release_control(s *session) {
+// Nobody controls a group when none of its windows are attached
+func (d *daemon) release_control(s *group) {
 	for _, w := range s.windows {
 		if w.is_attached() {
 			return
@@ -218,10 +218,10 @@ func (d *daemon) release_control(s *session) {
 	s.controller = nil
 }
 
-func (d *daemon) listen_address_for(session string) string {
+func (d *daemon) listen_address_for(group string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if s := d.sessions[session]; s != nil && s.controller != nil {
+	if s := d.groups[group]; s != nil && s.controller != nil {
 		return s.controller.listen_on
 	}
 	return ""
@@ -242,7 +242,7 @@ func (d *daemon) release_control_of_client(c *client) {
 		w.detach_viewer(func(v *attachment) bool { return v.client == c })
 		w.mu.Unlock()
 	}
-	for _, s := range d.sessions {
+	for _, s := range d.groups {
 		if s.controller == c {
 			for _, w := range s.windows {
 				w.mu.Lock()
@@ -257,7 +257,7 @@ func (d *daemon) release_control_of_client(c *client) {
 func (d *daemon) exit_if_idle() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.is_idle && len(d.clients) == 0 && len(d.sessions) == 0 {
+	if !d.is_idle && len(d.clients) == 0 && len(d.groups) == 0 {
 		d.is_idle = true
 		close(d.idle)
 	}
@@ -294,7 +294,7 @@ func (d *daemon) input_ended(w *window, a *attachment) {
 	}
 	w.mu.Unlock()
 	if is_current {
-		d.release_control(w.session)
+		d.release_control(w.group)
 	}
 }
 
@@ -325,7 +325,7 @@ func (d *daemon) window_ended(w *window) {
 		// The connection to the client can be gone without that having been
 		// noticed yet, in which case the window is kept
 		w.awaiting_acknowledgement = a.client
-		d.release_control(w.session)
+		d.release_control(w.group)
 	} else if a != nil || killed {
 		d.remove_window(w)
 	} else {
@@ -524,9 +524,9 @@ func (c *client) hello(args *HelloArgs) (any, error) {
 func (d *daemon) list(c *client) (ans ListResult) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	ans.Sessions = make([]SessionInfo, 0, len(d.sessions))
-	for _, s := range d.sessions {
-		si := SessionInfo{Name: s.name, Windows: make([]WindowInfo, 0, len(s.windows))}
+	ans.Groups = make([]GroupInfo, 0, len(d.groups))
+	for _, s := range d.groups {
+		si := GroupInfo{Name: s.name, Windows: make([]WindowInfo, 0, len(s.windows))}
 		if s.controller != nil {
 			si.ControlledBy = s.controller.pid
 			si.IsOurs = c.id != "" && s.controller.id == c.id
@@ -534,9 +534,9 @@ func (d *daemon) list(c *client) (ans ListResult) {
 		for _, w := range s.windows {
 			si.Windows = append(si.Windows, w.info())
 		}
-		ans.Sessions = append(ans.Sessions, si)
+		ans.Groups = append(ans.Groups, si)
 	}
-	slices.SortFunc(ans.Sessions, func(a, b SessionInfo) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(ans.Groups, func(a, b GroupInfo) int { return strings.Compare(a.Name, b.Name) })
 	return
 }
 
@@ -573,7 +573,7 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 			_ = conn.Close()
 		}
 	}()
-	if err = check_name("session", args.Session); err != nil {
+	if err = check_name("group", args.Group); err != nil {
 		return nil, protocol_error(err_bad_request, "%s", err)
 	}
 	d := c.d
@@ -587,7 +587,7 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	s := d.sessions[args.Session]
+	s := d.groups[args.Group]
 	if s != nil {
 		if err = d.take_control(s, c, args.TakeControl); err != nil {
 			return nil, err
@@ -598,14 +598,14 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 		if s != nil {
 			d.release_control(s)
 		}
-		d.close_unused_relay(args.Session)
+		d.close_unused_relay(args.Group)
 		return nil, err
 	}
 	if s == nil {
-		s = &session{name: args.Session, controller: c}
-		d.sessions[s.name] = s
+		s = &group{name: args.Group, controller: c}
+		d.groups[s.name] = s
 	}
-	w.session = s
+	w.group = s
 	s.windows = append(s.windows, w)
 	w.start()
 	return NewWindowResult{Uid: w.uid, Pid: w.pid}, nil
@@ -628,11 +628,11 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 		return nil, err
 	}
 	if !args.ReadOnly {
-		if err = c.d.take_control(w.session, c, args.TakeControl); err != nil {
+		if err = c.d.take_control(w.group, c, args.TakeControl); err != nil {
 			return nil, err
 		}
 	}
-	defer c.d.release_control(w.session)
+	defer c.d.release_control(w.group)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.detach_viewer(func(v *attachment) bool { return v.client == c })
@@ -689,7 +689,7 @@ func (c *client) run_again(args *AttachArgs) (ans any, err error) {
 	if old.had_stdin {
 		return nil, protocol_error(err_bad_request, "The program cannot be run again as its input is no longer available")
 	}
-	s := old.session
+	s := old.group
 	if err = d.take_control(s, c, args.TakeControl); err != nil {
 		return nil, err
 	}
@@ -700,7 +700,7 @@ func (c *client) run_again(args *AttachArgs) (ans any, err error) {
 	if err != nil {
 		return nil, err
 	}
-	w.session = s
+	w.group = s
 	s.windows[slices.Index(s.windows, old)] = w
 	old.mu.Lock()
 	old.screen.Close()
@@ -749,10 +749,10 @@ func (c *client) detach(args *WindowArgs) (any, error) {
 	if c.stop_viewing(args.Uid) {
 		return nil, nil
 	}
-	var s *session
+	var s *group
 	ans, err := c.with_attached_window(args.Uid, func(w *window) error {
 		w.detach()
-		s = w.session
+		s = w.group
 		return nil
 	})
 	if err == nil {
@@ -781,13 +781,13 @@ func (c *client) set_layout(args *SetLayoutArgs) (any, error) {
 	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
-	s := c.d.sessions[args.Session]
+	s := c.d.groups[args.Group]
 	if s == nil {
 		return nil, nil // its windows have just ended
 	}
 	// There is no controller when the client has just detached, saving the final layout
 	if s.controller != nil && s.controller != c {
-		return nil, protocol_error(err_controlled_elsewhere, "The session %#v is controlled by the process with pid: %d", s.name, s.controller.pid)
+		return nil, protocol_error(err_controlled_elsewhere, "The group %#v is controlled by the process with pid: %d", s.name, s.controller.pid)
 	}
 	l := args.Layout
 	l.Uids = nil
@@ -808,7 +808,7 @@ func (c *client) get_layouts(args *GetLayoutsArgs) (any, error) {
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
 	ans := GetLayoutsResult{Layouts: []Layout{}}
-	if s := c.d.sessions[args.Session]; s != nil {
+	if s := c.d.groups[args.Group]; s != nil {
 		for _, l := range s.layouts {
 			l.Uids = slices.Clone(l.Uids) // used after the mutex is unlocked
 			ans.Layouts = append(ans.Layouts, l)
@@ -835,7 +835,7 @@ func (c *client) kill(args *KillArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if o := w.session.controller; args.UnlessControlledElsewhere && o != nil && o != c && (c.id == "" || o.id != c.id) {
+	if o := w.group.controller; args.UnlessControlledElsewhere && o != nil && o != c && (c.id == "" || o.id != c.id) {
 		return nil, protocol_error(err_controlled_elsewhere, "The window is used by the process with pid: %d", o.pid)
 	}
 	if w.has_ended() {

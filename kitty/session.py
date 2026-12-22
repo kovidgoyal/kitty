@@ -87,8 +87,8 @@ class Tab:
         # Always absolute with variables expanded, see set_cwd()
         self.cwd: str | None = None
         self.next_title: str | None = None
-        # The address of the domain windows are created in and the session in it
-        self.domain = self.domain_session = ''
+        # The address of the domain windows are created in and the group in it
+        self.domain = self.domain_group = ''
 
     @property
     def has_non_background_processes(self) -> bool:
@@ -178,9 +178,9 @@ class Session:
         t.windows.append(WindowSpec(spec, serialized_id=serialize_data['id'], run_command_at_shell_startup=serialize_data.get('cmd_at_shell_startup', ())))
         w = t.windows[-1]
         if spec.opts.domain:
-            w.domain_window = DomainWindow(serialize_data.get('domain_session', ''), serialize_data.get('domain_window', ''))
+            w.domain_window = DomainWindow(serialize_data.get('domain_group', ''), serialize_data.get('domain_window', ''))
         elif t.domain:
-            spec.opts.domain, w.domain_window = t.domain, DomainWindow(t.domain_session)
+            spec.opts.domain, w.domain_window = t.domain, DomainWindow(t.domain_group)
         t.next_title = None
         if t.pending_resize_spec is not None:
             t.windows[-1].resize_spec = t.pending_resize_spec
@@ -226,14 +226,14 @@ class Session:
 
     def set_domain(self, val: str, opts: Options) -> None:
         t = self.tabs[-1]
-        t.domain = t.domain_session = ''
+        t.domain = t.domain_group = ''
         args = tuple(shlex_split(val))
         if not args or args == ('!',):
             return
         if len(args) > 2:
-            raise ValueError(f'Invalid domain: {val!r}, must be a domain optionally followed by the name of a session in it, quoted if they contain spaces')
+            raise ValueError(f'Invalid domain: {val!r}, must be a domain optionally followed by the name of a group in it, quoted if they contain spaces')
         t.domain = opts.domain.get(args[0]) or parse_domain_address(args[0])
-        t.domain_session = args[1] if len(args) > 1 else ''
+        t.domain_group = args[1] if len(args) > 1 else ''
 
     def add_default_windows(self, opts: Options) -> None:
         from .launch import parse_launch_args
@@ -246,7 +246,7 @@ class Session:
                 spec = parse_launch_args()
                 spec.opts.domain, spec.opts.cwd = t.domain, None if is_remote_domain(t.domain) else t.cwd
                 w = WindowSpec(spec)
-                w.domain_window = DomainWindow(t.domain_session)
+                w.domain_window = DomainWindow(t.domain_group)
             else:
                 w = WindowSpec(SpecialWindow(cmd=resolved_shell(opts), launch_request=LaunchRequest('tab')))
             t.windows.append(w)

@@ -102,11 +102,11 @@ func TestDomainHungDrive(t *testing.T) {
 	read_until(t, conn, "ready")
 	<-started
 	// everything else works, including this window
-	_, other := b.run("read x; echo got $x", func(a *NewWindowArgs) { a.Session = "other" })
+	_, other := b.run("read x; echo got $x", func(a *NewWindowArgs) { a.Group = "other" })
 	write(t, other, "input\n")
 	read_until(t, other, "got input")
 	b.list()
-	args := NewWindowArgs{Session: "other", Argv: []string{"sh"}, Env: os.Environ(), Cwd: "/hung", Size: test_size}
+	args := NewWindowArgs{Group: "other", Argv: []string{"sh"}, Env: os.Environ(), Cwd: "/hung", Size: test_size}
 	_, err := b.request_with_socket("new-window", args, nil)
 	expect_code(t, err, err_failed)
 	if !strings.Contains(err.Error(), "does not respond") {

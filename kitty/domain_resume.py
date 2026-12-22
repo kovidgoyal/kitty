@@ -14,11 +14,11 @@ from .cli_stub import CLIOptions
 from .domain_connect import (
     Connector,
     DomainInfo,
+    GroupInfo,
     Listing,
-    SessionInfo,
     Target,
     choose_target,
-    display_name_of_session,
+    display_name_of_group,
     is_available,
     is_controlled_here,
     printable,
@@ -49,15 +49,15 @@ def invalid_resume_args(args: CLIOptions) -> str:
     if args.take_control and args.read_only:
         return _('--take-control and --read-only cannot be used together')
     if len(args.args) > 2:
-        return _('--resume can be followed by at most the name of a domain and of a session in it, not: {}').format(' '.join(args.args))
+        return _('--resume can be followed by at most the name of a domain and of a group in it, not: {}').format(' '.join(args.args))
     return ''
 
 
 class Request(NamedTuple):
-    """What the user asked for, the domain and session are None if not specified"""
+    """What the user asked for, the domain and group are None if not specified"""
 
     domain: str | None
-    session: str | None
+    group: str | None
     take_control: bool = False
     read_only: bool = False
 
@@ -77,17 +77,17 @@ def take_request(args: CLIOptions) -> Request | None:
 
 class What(Enum):
     nothing = auto()  # there is nothing to resume
-    open = auto()  # open the windows of the session, or focus them if they are open already
+    open = auto()  # open the windows of the group, or focus them if they are open already
     choose = auto()  # let the user choose from the listed domains
     connect = auto()  # connect to a domain on another computer, as what is running there is not known
-    confirm = auto()  # ask whether to take control of the session
+    confirm = auto()  # ask whether to take control of the group
     problem = auto()
 
 
 class Decision(NamedTuple):
     what: What
     address: str = ''
-    session: SessionInfo | None = None
+    group: GroupInfo | None = None
     choices: tuple[DomainInfo, ...] = ()
     problem: str = ''
 
@@ -102,14 +102,14 @@ def decide(request: Request, domains: Sequence[DomainInfo], uids_open_here: Uids
         if is_remote_domain(address):
             return Decision(What.connect, address)
 
-    def is_open_here(address: str, s: SessionInfo) -> bool:
+    def is_open_here(address: str, s: GroupInfo) -> bool:
         uids = uids_open_here(address)
         return all(w['uid'] in uids for w in s['windows'])
 
-    def can_open(address: str, s: SessionInfo) -> bool:
+    def can_open(address: str, s: GroupInfo) -> bool:
         return request.needs_no_confirmation or is_available(address, s)
 
-    found = [(d, s) for d in domains if address in (None, d['address']) for s in d['sessions'] if s['windows'] and request.session in (None, s['name'])]
+    found = [(d, s) for d in domains if address in (None, d['address']) for s in d['groups'] if s['windows'] and request.group in (None, s['name'])]
     if address is not None and len(found) == 1:
         d, s = found[0]
         return Decision(What.open if can_open(address, s) or is_open_here(d['address'], s) else What.confirm, d['address'], s)
@@ -126,12 +126,12 @@ def decide(request: Request, domains: Sequence[DomainInfo], uids_open_here: Uids
         return Decision(What.nothing)
     choices: dict[str, DomainInfo] = {}
     for d, s in found:
-        choices.setdefault(d['address'], {'address': d['address'], 'sessions': []})['sessions'].append(s)
+        choices.setdefault(d['address'], {'address': d['address'], 'groups': []})['groups'].append(s)
     choices.update((d['address'], d) for d in remembered)
     return Decision(What.choose, choices=tuple(choices.values())) if choices else Decision(What.nothing)
 
 
-def documents_of(s: SessionInfo) -> list[str]:
+def documents_of(s: GroupInfo) -> list[str]:
     return [x['layout'] for x in s.get('layouts') or ()]
 
 
@@ -149,12 +149,12 @@ class ResumeConnector(Connector):
     def cancelled(self) -> None:
         self.resume.start_normally_instead()
 
-    def start_shell(self, session_name: str) -> None:
+    def start_shell(self, group_name: str) -> None:
         # programs are never started when resuming
-        self.resume.ask_what_to_do(nothing_running(display_name_of_session(self.address, session_name)))
+        self.resume.ask_what_to_do(nothing_running(display_name_of_group(self.address, group_name)))
 
-    def open(self, session: SessionInfo, documents: Sequence[str]) -> list[int]:
-        ans = super().open(session, documents)
+    def open(self, group: GroupInfo, documents: Sequence[str]) -> list[int]:
+        ans = super().open(group, documents)
         self.resume.finished(ans)
         return ans
 
@@ -206,16 +206,16 @@ class Resume:
                 if self.request.domain is None:
                     self.start_normally_instead()
                 else:
-                    name = ' '.join(filter(None, (self.request.domain, self.request.session)))
+                    name = ' '.join(filter(None, (self.request.domain, self.request.group)))
                     self.ask_what_to_do(nothing_running(name))
-            case What.open if d.session is not None:
-                self.open(d.address, d.session)
+            case What.open if d.group is not None:
+                self.open(d.address, d.group)
             case What.connect:
                 self.ensure_placeholder()
-                self.connect(Target(d.address, self.request.session))
-            case What.confirm if d.session is not None:
+                self.connect(Target(d.address, self.request.group))
+            case What.confirm if d.group is not None:
                 self.ensure_placeholder()
-                ResumeConnector(self, Target(d.address, d.session['name'])).start()
+                ResumeConnector(self, Target(d.address, d.group['name'])).start()
             case What.choose:
                 choose_target(
                     self.boss,
@@ -225,11 +225,11 @@ class Resume:
                     on_cancel=self.start_normally_instead,
                 )
 
-    def open(self, address: str, session: SessionInfo) -> None:
-        c = ResumeConnector(self, Target(address, session['name']))
+    def open(self, address: str, group: GroupInfo) -> None:
+        c = ResumeConnector(self, Target(address, group['name']))
         # when it is our pid, the windows were detached very recently
-        c.take_control = c.take_control or is_controlled_here(address, session)
-        c.open(session, documents_of(session))
+        c.take_control = c.take_control or is_controlled_here(address, group)
+        c.open(group, documents_of(group))
 
     def connect(self, target: Target) -> None:
         ResumeConnector(self, target).start()
@@ -306,8 +306,8 @@ class ResumeAtStartup:
         self.decision = d = decide(self.request, self.list_domains())
         if d.what is What.nothing and self.request.domain is None:
             return ()
-        if d.what is What.open and d.session is not None:
-            if docs := arrange_windows(documents_of(d.session), [w['uid'] for w in d.session['windows']]).os_windows:
+        if d.what is What.open and d.group is not None:
+            if docs := arrange_windows(documents_of(d.group), [w['uid'] for w in d.group['windows']]).os_windows:
                 return (session_for_document(docs[0]),)
         return (Session(),)
 

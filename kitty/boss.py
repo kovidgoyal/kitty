@@ -4581,7 +4581,7 @@ class Boss:
             map f1 connect_domain
             # Connect to the domain named work
             map f2 connect_domain work
-            # Connect to a session in it, which is created if it does not exist
+            # Connect to a group in it, which is created if it does not exist
             map f3 connect_domain work mail
             # Do not ask before taking control from another kitty
             map f4 connect_domain --take-control work
@@ -4606,14 +4606,14 @@ class Boss:
     @ac(
         'domain',
         """
-        Close all windows of the domain session of the active window, leaving the programs in them running
+        Close all windows of the domain group of the active window, leaving the programs in them running
 
         Use :ac:`connect_domain` to get the windows back.
         """,
     )
-    def detach_session(self) -> None:
+    def detach_group(self) -> None:
         if (c := self._active_domain_child()) is not None:
-            self.domains.detach(c.domain, c.domain_session)
+            self.domains.detach(c.domain, c.domain_group)
 
     @ac(
         'domain',
@@ -4639,7 +4639,7 @@ class Boss:
     @ac(
         'domain',
         """
-        Take control of the windows of the domain session of the active window
+        Take control of the windows of the domain group of the active window
 
         Only needed when the windows are read-only, because another kitty is using them. The
         windows in the other kitty then become read-only.
@@ -4647,7 +4647,7 @@ class Boss:
     )
     def take_control(self) -> None:
         if (c := self._active_domain_child()) is not None:
-            c.domain.take_control(c.domain_session)
+            c.domain.take_control(c.domain_group)
 
     @ac('session', 'Save the current kitty state as a session file. See :ref:`save_as_session`.')
     def save_as_session(self, *cmdline: str) -> None:

@@ -59,9 +59,9 @@ type attachment struct {
 // A program running in a pty with a Screen that parses all its output, so that
 // a client that attaches later can be given the state of the screen.
 type window struct {
-	uid     string
-	d       *daemon
-	session *session // guarded by the mutex of the daemon
+	uid   string
+	d     *daemon
+	group *group // guarded by the mutex of the daemon
 	// The client that was told that the program ended, until it acknowledges
 	// that. Guarded by the mutex of the daemon.
 	awaiting_acknowledgement *client
@@ -251,7 +251,7 @@ func (w *window) start_program() (err error) {
 	})
 	env = append(env, "KITTY_DOMAIN="+w.d.address.String(), "KITTY_DOMAIN_WINDOW="+w.uid, fmt.Sprintf("KITTY_DOMAIN_PID=%d", os.Getpid()))
 	if use_relay {
-		if address := w.d.relay_address(args.Session); address != "" {
+		if address := w.d.relay_address(args.Group); address != "" {
 			env = append(env, listen_on_env_var+"="+address)
 		}
 	}

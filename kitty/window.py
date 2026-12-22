@@ -3306,7 +3306,7 @@ class Window:
         if sc.cmd_at_shell_startup:
             unserialize_data['cmd_at_shell_startup'] = sc.cmd_at_shell_startup
         if self.creation_spec and self.creation_spec.domain:
-            unserialize_data['domain_session'], unserialize_data['domain_window'] = self.child.domain_session, self.child.uid_in_domain
+            unserialize_data['domain_group'], unserialize_data['domain_window'] = self.child.domain_group, self.child.uid_in_domain
         # Session parsing expands variables in options once, so every option
         # is escaped once here. Options whose already expanded values are
         # expanded again when the window is created, such as --env, must be

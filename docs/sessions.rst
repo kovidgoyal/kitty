@@ -380,11 +380,11 @@ documentation for them.
     ``path``. Relative paths are resolved with respect to the directory
     containing the session file.
 
-``domain [domain] [session]``
+``domain [domain] [group]``
     Run the programs in all subsequent windows in the current tab in the
     specified :doc:`domain </domains>`, so that they keep running when kitty
     quits. This is either the name of a domain defined with :opt:`domain` or an
-    address, optionally followed by the name of a session in the domain. Use
+    address, optionally followed by the name of a group in the domain. Use
     quotes if these contain spaces. Without arguments, or with ``!``, programs are run normally. Use
     :option:`launch --domain` to change the domain of a single window. To
     connect to the windows again, use a session file saved with

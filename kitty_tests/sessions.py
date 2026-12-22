@@ -409,14 +409,14 @@ class TestSessions(BaseTest):
             return tuple(tab.new_window.call_args.kwargs['domain_window'])
 
         window.creation_spec = WindowCreationSpec(domain='local:a')
-        window.child = SimpleNamespace(remote_domain='', is_temporary=False, domain_address='local:a', domain_session='mail', uid_in_domain='ABC')
+        window.child = SimpleNamespace(remote_domain='', is_temporary=False, domain_address='local:a', domain_group='mail', uid_in_domain='ABC')
         saved = Window.as_launch_command(cast(Window, window), default_save_as_session_opts(), '', serialized=SerializedChild())[1:]
         self.ae(domain_for(*saved), 'local:a')
         self.ae(domain_window(), ('mail', 'ABC'))
         opts.domain = {'name': 'local:b'}
         self.ae(domain_for('--domain=name'), 'local:b')
         self.ae(domain_for('--domain=.'), '')
-        source = SimpleNamespace(id=1, effective_session_name='', child=SimpleNamespace(remote_domain='', domain_address='local:src', domain_session='mail'))
+        source = SimpleNamespace(id=1, effective_session_name='', child=SimpleNamespace(remote_domain='', domain_address='local:src', domain_group='mail'))
         boss.active_window_for_cwd = source
         self.ae(domain_for('--domain=.'), 'local:src')
         self.ae(domain_window(), ('mail', ''))
@@ -430,7 +430,7 @@ class TestSessions(BaseTest):
 
         def domains_in(text: str) -> list[tuple[str, str]]:
             return [
-                (getattr(w.launch_spec, 'opts', SimpleNamespace(domain='')).domain or '', w.domain_window.session)
+                (getattr(w.launch_spec, 'opts', SimpleNamespace(domain='')).domain or '', w.domain_window.group)
                 for s in parse_session(text, opts)
                 for t in s.tabs
                 for w in t.windows
