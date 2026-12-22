@@ -399,7 +399,8 @@ func functions_for(opts *Options) (pattern string, post_processors []PostProcess
 				return
 			}
 		}
-		pattern = fmt.Sprintf(`(?:%s)://[^%s]{3,}`, strings.Join(url_prefixes.AsSlice(), "|"), url_excluded_characters_as_ranges_for_regex(url_excluded_characters))
+		prefixes := strings.Join(utils.Map(regexp.QuoteMeta, url_prefixes.AsSlice()), "|")
+		pattern = fmt.Sprintf(`(?:%s)://[^%s]{3,}`, prefixes, url_excluded_characters_as_ranges_for_regex(url_excluded_characters))
 		post_processors = append(post_processors, PostProcessorMap()["url"])
 	case "path":
 		pattern = path_regex()

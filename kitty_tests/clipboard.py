@@ -10,6 +10,20 @@ from .base import BaseTest
 
 
 class TestClipboard(BaseTest):
+    def test_paste_url_prefixes(self):
+        from types import SimpleNamespace
+
+        from kitty.window import Window
+
+        s = self.create_screen(options={'url_prefixes': ('git+ssh', 'web.demo')})
+        w = SimpleNamespace(destroyed=False, at_prompt=True, screen=s, paste_text=s.paste)
+        for scheme, quoted in (('git+ssh', True), ('gitssh', False), ('web.demo', True), ('webxdemo', False)):
+            with self.subTest(scheme=scheme):
+                url = f'{scheme}://example.org/repo?ref=main'
+                s.callbacks.clear()
+                Window.paste_with_actions(w, url)
+                self.ae(s.callbacks.wtcbuf, (f"'{url}'" if quoted else url).encode())
+
     def test_clipboard_write_request(self):
         def t(data, expected):
             wr = WriteRequest(max_size=64)
