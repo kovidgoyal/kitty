@@ -39,9 +39,29 @@ var _ = fmt.Print
 // Once exec() is done there is no way back, so before that the new kitten is
 // run with --check-restore to verify that it can use the state.
 
-// Changed only when the state cannot be used by daemons of older versions.
-// Fields can be added to it without doing so.
-const daemon_state_format = 2
+// The state can be read by a daemon that is newer or, when asked for by the
+// user, older than the one that wrote it. To keep that working when changing it:
+//
+//   - Fields can be added. Daemons that do not know a field ignore it. When it is
+//     absent, its zero value must mean what older daemons do. For file descriptors
+//     that is a problem as zero is valid, so use a pointer.
+//   - If programs would be harmed by a daemon that ignores a field, add a name for that
+//     to daemon_state.Requires, but only when the field is actually used, and
+//     to supported_state_requirements. Daemons that do not know the name refuse to
+//     use the state, the old daemon then continues to run.
+//   - The type and meaning of a field must never change, add a new one instead.
+//   - File descriptors must be passed using the inherit() function in state(), so that
+//     daemons that do not know what they are for close them.
+//   - The arguments used to run the new daemon cannot change, put everything in the state.
+//
+// The format is increased only if there is no way to follow these rules. New daemons
+// must then still read the older formats, see oldest_daemon_state_format.
+const (
+	daemon_state_format        = 2
+	oldest_daemon_state_format = 2
+)
+
+var supported_state_requirements = []string{}
 
 const (
 	// How long the check can take, in addition to time that depends on the size of the state
@@ -57,7 +77,11 @@ var own_version = [3]int{kitty.Version.Major, kitty.Version.Minor, kitty.Version
 
 // All the file descriptors are inherited
 type daemon_state struct {
-	Format   int    `json:"format"`
+	Format int `json:"format"`
+	// What a daemon must support to be able to use the state, see daemon_state_format
+	Requires []string `json:"requires,omitempty"`
+	// All the file descriptors, including those of fields a daemon does not know
+	Fds      []int  `json:"fds"`
 	Address  string `json:"address"`
 	Upgrades int    `json:"upgrades"`
 	SocketFd int    `json:"socket_fd"`
@@ -330,6 +354,7 @@ func (d *daemon) state() (ans *daemon_state, fds []int, err error) {
 			ans.Orphans = append(ans.Orphans, pid)
 		}
 	}
+	ans.Fds = fds
 	return
 }
 
@@ -372,11 +397,21 @@ func (w *window) save(inherit func(syscall.Conn) int) window_state {
 func read_daemon_state(address Address, f *os.File) (*daemon_state, error) {
 	var ans daemon_state
 	// the offset of the file is shared with the process that wrote it
-	if err := json.NewDecoder(io.NewSectionReader(f, 0, math.MaxInt64)).Decode(&ans); err != nil {
+	err := json.NewDecoder(io.NewSectionReader(f, 0, math.MaxInt64)).Decode(&ans)
+	// checked first, as it is the likely reason for an error, which does not prevent other fields from being read
+	if ans.Format != 0 && (ans.Format < oldest_daemon_state_format || ans.Format > daemon_state_format) {
+		return nil, fmt.Errorf("The state of the daemon has the format %d which is not supported by this version of kitty", ans.Format)
+	}
+	for _, x := range ans.Requires {
+		if !slices.Contains(supported_state_requirements, x) {
+			return nil, fmt.Errorf("The daemon uses a feature that is not supported by this version of kitty: %s", x)
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
-	if ans.Format != daemon_state_format {
-		return nil, fmt.Errorf("The state of the daemon has the format %d which is not supported by this version of kitty", ans.Format)
+	if ans.Format == 0 {
+		return nil, errors.New("The state of the daemon has no format")
 	}
 	if ans.Address != address.String() {
 		return nil, fmt.Errorf("The state is that of the daemon for the domain: %s", ans.Address)
@@ -469,8 +504,28 @@ func listener_from_fd(fd int, name string) (*net.UnixListener, error) {
 	return ans, nil
 }
 
+// Close the file descriptors that only the daemon that wrote the state knows the
+// use of, as otherwise all programs run from now on would inherit them
+func (state *daemon_state) close_unknown_fds() {
+	known := map[int]bool{state.SocketFd: true, state.LockFd: true}
+	for _, r := range state.Relays {
+		known[r.Fd] = true
+	}
+	for _, s := range state.Groups {
+		for _, w := range s.Windows {
+			known[w.MasterFd], known[w.StdinFd] = true, true
+		}
+	}
+	for _, fd := range state.Fds {
+		if fd > 2 && !known[fd] {
+			_ = unix.Close(fd)
+		}
+	}
+}
+
 // Start using the inherited file descriptors
 func (d *daemon) adopt(state *daemon_state) (err error) {
+	state.close_unknown_fds()
 	// nothing must inherit them, so do this for all of them before any program can be run
 	files := map[int]*os.File{}
 	for _, s := range state.Groups {

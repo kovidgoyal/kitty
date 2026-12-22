@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var _ = fmt.Print
@@ -199,6 +202,9 @@ func TestDomainRestore(t *testing.T) {
 	if w := d.find_window(running); w.host.title != "two" || string(w.parser.Unfinished()) != "\x1b[4" || *w.host.terminal.Colors["2"] != blue || *w.host.terminal.Colors["1"] != red {
 		t.Errorf("Unexpected window: %+v", w.host)
 	}
+	if len(state.Fds) != 3 { // socket, lock and pty
+		t.Errorf("Unexpected file descriptors: %v", state.Fds)
+	}
 	state.Format++
 	if err = f.Truncate(0); err == nil {
 		if _, err = f.Seek(0, 0); err == nil {
@@ -211,6 +217,94 @@ func TestDomainRestore(t *testing.T) {
 	if _, err = read_daemon_state(d.address, f); err == nil {
 		t.Error("A state with an unknown format was used")
 	}
+}
+
+// States written by other versions of kitty. The first one must never be changed, as daemons that write it can be running.
+func TestDomainStateCompatibility(t *testing.T) {
+	read := func(text string) (*daemon_state, error) {
+		t.Helper()
+		f, err := os.Create(filepath.Join(t.TempDir(), "state"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if _, err = f.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+		return read_daemon_state(Address{Scheme: "local", Name: "x"}, f)
+	}
+	const oldest = `{"format":2,"fds":[7,8,9],"address":"local:x","upgrades":1,"socket_fd":7,"socket_exists":true,"lock_fd":8,"is_registered":false,` +
+		`"relays":null,"groups":[{"name":"default","layouts":[{"id":"1","uids":["A"],"layout":"{}"}],"windows":[{"uid":"A","pid":12345,"exit_status":null,` +
+		`"args":{"group":"default","argv":["sh"],"env":["A=B"],"cwd":"/","size":{"lines":5,"columns":40,"width":400,"height":100},"scrollback":100,` +
+		`"close_on_child_death":false,"terminal":{"da1":"?62;c"},"take_control":false},"had_stdin":false,"terminal":{"da1":"?62;c","colors":{"1":255}},` +
+		`"size":{"lines":5,"columns":40,"width":400,"height":100},"master_fd":9,"termios":{},"unwritten":"eA==","stdin_fd":-1,"stdin":null,` +
+		`"screen":"aGVsbG8=","broken":false,"killed":false}]}],"orphans":null}`
+	// a newer daemon that has additional features
+	newer := strings.NewReplacer(`{"format":2,"fds":[7,8,9]`, `{"future":{"a":[1]},"format":2,"fds":[7,8,9,10]`, `"uid":"A",`, `"uid":"A","future_fd":10,`,
+		`"da1":`, `"future":true,"da1":`, `"id":"1"`, `"id":"1","future":1`).Replace(oldest)
+	if strings.Count(newer, "future") != 5 {
+		t.Fatal(newer)
+	}
+	for _, text := range []string{oldest, newer} {
+		state, err := read(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := new_daemon(Address{Scheme: "local", Name: "x"}, nil)
+		if err = d.restore(state); err != nil {
+			t.Fatal(err)
+		}
+		w, err := d.find_window("A")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.pid != 12345 || !strings.Contains(w.screen.WriteState(), "hello") || string(w.unwritten) != "x" || w.group.name != "default" || len(w.group.layouts) != 1 ||
+			*w.host.terminal.Colors["1"] != 255 || w.args.Argv[0] != "sh" || w.has_ended() {
+			t.Fatalf("Unexpected window: %+v", w)
+		}
+		w.screen.Close()
+	}
+	for text, want := range map[string]string{
+		`{"format":2,"address":"local:x","requires":["the-future"]}`: "the-future",
+		`{"format":999,"address":"local:x","groups":"changed"}`:      "format 999",
+		`{"format":1,"address":"local:x"}`:                           "format 1",
+		`{"address":"local:x"}`:                                      "no format",
+		`{"format":2,"address":"local:x","groups":1}`:                "groups",
+	} {
+		if _, err := read(text); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Unexpected error for %s: %v", text, err)
+		}
+	}
+
+	// unknown file descriptors are not kept
+	known, unknown := unix_pair(t)
+	fds := []int{}
+	for _, x := range []*net.UnixConn{known, unknown} {
+		f, err := x.File()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fd, err := unix.Dup(int(f.Fd()))
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fds = append(fds, fd)
+	}
+	// its number can be used again by something else once it is closed
+	var before, after unix.Stat_t
+	if err := unix.Fstat(fds[1], &before); err != nil {
+		t.Fatal(err)
+	}
+	state := daemon_state{Fds: fds, SocketFd: fds[0], LockFd: -1}
+	state.close_unknown_fds()
+	if _, err := unix.FcntlInt(uintptr(fds[0]), unix.F_GETFD, 0); err != nil {
+		t.Errorf("A known file descriptor was closed: %v", err)
+	}
+	if err := unix.Fstat(fds[1], &after); err == nil && after.Ino == before.Ino {
+		t.Error("An unknown file descriptor was not closed")
+	}
+	_ = unix.Close(fds[0])
 }
 
 // Input is not lost when clients detach right after sending it

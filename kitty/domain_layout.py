@@ -28,6 +28,9 @@ if TYPE_CHECKING:
     from .tabs import Tab, TabManager
     from .window import EdgeWidths, Window
 
+# Different versions of kitty can use the same domain. So fields can be added, those that are not known
+# are ignored and those that are absent must mean what kitty did before, but their meaning must not change.
+# Change this only if that is not possible, as other versions of kitty then do not use the layout at all.
 LAYOUT_VERSION = 1
 MAX_LAYOUT_SIZE = 1024 * 1024  # must be the same as max_layout_size in protocol.go
 MAX_TEXT_LENGTH = 4096
