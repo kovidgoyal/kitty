@@ -35,7 +35,7 @@ from weakref import WeakValueDictionary
 
 from kitty.types import WindowResizeDrag
 
-from .child import cached_process_data, default_env, set_default_env
+from .child import BaseChild, cached_process_data, default_env, set_default_env
 from .cli import create_opts, green, parse_args
 from .cli_stub import CLIOptions, SaveAsSessionOptions
 from .clipboard import (
@@ -421,14 +421,17 @@ class FirstWindowExitCode:
     """
 
     def __init__(self) -> None:
+        # Zero if the program is not run by this process
         self.pid = 0
+        self.is_monitoring = False
         self.exit_code: int | None = None
 
-    def monitor(self, pid: int, boss: 'Boss') -> None:
+    def monitor(self, child: BaseChild) -> None:
         # Must be called before the child is marked as ready, as it cannot
         # exit before that, so it cannot be reaped before it is monitored
-        self.pid = pid
-        boss.monitor_pid(pid, self.on_child_death)
+        self.is_monitoring = True
+        self.pid = child.pid or 0
+        child.notify_on_exit(self.on_child_death)
 
     def on_child_death(self, wait_status: int, err: Exception | None) -> None:
         if err is None:
@@ -445,6 +448,9 @@ class FirstWindowExitCode:
         if self.exit_code is not None:
             return self.exit_code
         if not self.pid:
+            if self.is_monitoring:
+                log_error('The program in the first window has not exited, cannot report its exit code')
+                return 1
             log_error('No program was started in the first window, cannot report its exit code')
             return 1
         hangup_sent = False
@@ -954,8 +960,8 @@ class Boss:
     def add_child(self, window: Window) -> None:
         window.child.add_to_monitor(self.child_monitor, window.id, window.screen)
         self.window_id_map[window.id] = window
-        if (fw := self.first_window_exit_code) is not None and not fw.pid and window.child.pid:
-            fw.monitor(window.child.pid, self)
+        if (fw := self.first_window_exit_code) is not None and not fw.is_monitoring:
+            fw.monitor(window.child)
 
     def _handle_remote_command(self, cmd: memoryview, window: Window | None = None, peer_id: int = 0) -> RCResponse:
         from .remote_control import is_cmd_allowed, parse_cmd, remote_control_allowed
@@ -3076,7 +3082,7 @@ class Boss:
             copts = common_opts_as_dict(get_options())
             env = {
                 'KITTY_COMMON_OPTS': json.dumps(copts),
-                'KITTY_CHILD_PID': str(w.child.pid),
+                'KITTY_CHILD_PID': str(w.child.pid or ''),
                 'OVERLAID_WINDOW_LINES': str(w.screen.lines),
                 'OVERLAID_WINDOW_COLS': str(w.screen.columns),
             }

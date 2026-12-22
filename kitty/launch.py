@@ -991,7 +991,7 @@ def process_exit_token_pipe(token: str) -> int:
     return r
 
 
-def watch_for_held_program_exit(boss: Boss, window: Window, token: str, child_death_callback: Callable[[int, Exception | None], None]) -> None:
+def watch_for_held_program_exit(window: Window, token: str, child_death_callback: Callable[[int, Exception | None], None]) -> None:
     # The program run with --hold is run by the run-shell kitten, which then
     # runs the shell, so it tells kitty when the program exits, with the token.
     # If it does not, because the window is closed before the program exits or
@@ -1006,7 +1006,7 @@ def watch_for_held_program_exit(boss: Boss, window: Window, token: str, child_de
 
     reported = False
     window.on_held_program_exit = token.encode(), report
-    boss.monitor_pid(window.child.pid or 0, report)
+    window.child.notify_on_exit(report)
 
 
 def _launch(
@@ -1284,9 +1284,9 @@ def _launch(
             new_window.created_in_session_name = add_to_session
             if child_death_callback is not None:
                 if process_exit_token:
-                    watch_for_held_program_exit(boss, new_window, process_exit_token, child_death_callback)
+                    watch_for_held_program_exit(new_window, process_exit_token, child_death_callback)
                 else:
-                    boss.monitor_pid(new_window.child.pid or 0, child_death_callback)
+                    new_window.child.notify_on_exit(child_death_callback)
             if new_window.creation_spec:
                 if opts.watcher:
                     new_window.creation_spec = new_window.creation_spec._replace(watchers=tuple(opts.watcher))
@@ -1797,21 +1797,17 @@ def remote_edit(msg: str, window: Window) -> None:
             q.abort_signaled = 'replaced'
         edits_in_flight[window.id] = c
         w.actions_on_close.append(c.on_edit_window_close)
-        editor_pid = w.child.pid
-        if editor_pid:
 
-            def on_editor_pid_death(wait_status: int, err: Exception | None) -> None:
-                c.editor_exit_code = os.waitstatus_to_exitcode(wait_status) if err is None else 1
-                c.check_status()
+        def on_editor_death(wait_status: int, err: Exception | None) -> None:
+            c.editor_exit_code = os.waitstatus_to_exitcode(wait_status) if err is None else 1
+            c.check_status()
 
-            try:
-                get_boss().monitor_pid(editor_pid, on_editor_pid_death)
-            except RuntimeError:
-                # PID monitoring table is full. The fallback timer in
-                # on_edit_window_close will set editor_exit_code to 0.
-                log_error('edit-in-kitty: PID monitoring table full, editor exit code will not be tracked')
-        else:
-            c.editor_exit_code = 0
+        try:
+            w.child.notify_on_exit(on_editor_death)
+        except RuntimeError as err:
+            # For example, because the PID monitoring table is full. The fallback
+            # timer in on_edit_window_close will set editor_exit_code to 0.
+            log_error(f'edit-in-kitty: the exit code of the editor will not be tracked: {err}')
         c.schedule_check()
 
 

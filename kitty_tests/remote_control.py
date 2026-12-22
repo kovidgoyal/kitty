@@ -145,7 +145,7 @@ class TestRemoteControl(BaseTest):
             boss = Mock(spec=KittyBoss)
             w = SimpleNamespace(
                 id=1,
-                child=SimpleNamespace(pid=123),
+                child=SimpleNamespace(notify_on_exit=lambda callback: boss.monitor_pid(123, callback)),
                 actions_on_close=[],
                 reporting_actions_on_close=[],
                 on_held_program_exit=None,
@@ -157,9 +157,9 @@ class TestRemoteControl(BaseTest):
                 # as _launch() does
                 if child_death_callback is not None:
                     if opts.hold:
-                        watch_for_held_program_exit(boss, cast(KittyWindow, w), 'tok3n', child_death_callback)
+                        watch_for_held_program_exit(cast(KittyWindow, w), 'tok3n', child_death_callback)
                     else:
-                        boss.monitor_pid(w.child.pid, child_death_callback)
+                        w.child.notify_on_exit(child_death_callback)
                 return w
 
             with (

@@ -7,7 +7,6 @@ import termios
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager, suppress
-from functools import cached_property
 from itertools import count
 from time import monotonic
 from typing import TYPE_CHECKING, Any, DefaultDict, NamedTuple, Optional, TypedDict
@@ -465,6 +464,9 @@ class BaseChild:
     """The program running in a window. This class works out what to run,
     sub-classes run it and provide information about the running program."""
 
+    # Only ever the pid of a child process of this kitty process, as it is
+    # waited for. The other pids below are for information, they can be from
+    # another computer, so do not send signals to them or read their data.
     pid: int | None = None
     # Wrapper processes kitty itself inserted around the command, outermost first
     kitty_wrappers: tuple[KittyWrapper, ...] = ()
@@ -490,6 +492,9 @@ class BaseChild:
         self.is_clone_launch = is_clone_launch
         self.launch_request = launch_request
         self.id = next(child_counter)
+        # Used to cache the root pid, see Child.root_pid
+        self.wrapper_children: dict[int, int] = {}
+        self.wrappers_seen: set[int] = set()
         self.add_listen_on_env_var = add_listen_on_env_var
         self.argv = list(argv)
         self.pass_fds = pass_fds
@@ -622,6 +627,7 @@ class BaseChild:
         return env, must_run_startup_command_via_kitten
 
     def prepare_command(self) -> PreparedCommand:
+        """Must be called only once, as it modifies this object and runs the launch wrapper of the user"""
         opts = fast_data_types.get_options()
         self.final_env, must_run_startup_command_via_kitten = self.get_final_env()
         argv = list(self.argv)
@@ -745,6 +751,13 @@ class BaseChild:
     def mark_terminal_ready(self) -> None:
         raise NotImplementedError('Sub-classes must implement this')
 
+    def notify_on_exit(self, callback: Callable[[int, Exception | None], None]) -> None:
+        """Call callback with the wait status when the program exits. Must be called after fork()."""
+        raise NotImplementedError('Sub-classes must implement this')
+
+    def signal_foreground_process(self, *signals: int) -> None:
+        raise NotImplementedError('Sub-classes must implement this')
+
     def cmdline_of_pid(self, pid: int) -> list[str]:
         raise NotImplementedError('Sub-classes must implement this')
 
@@ -814,50 +827,50 @@ class Child(BaseChild):
     resolved_root_pid: int | None = None
     terminal_ready_fd: int = -1
 
-    # Used to cache the root pid, see root_pid
-    @cached_property
-    def wrapper_children(self) -> dict[int, int]:
-        return {}
-
-    @cached_property
-    def wrappers_seen(self) -> set[int]:
-        return set()
-
     def fork(self) -> int | None:
         if self.forked:
             return None
         opts = fast_data_types.get_options()
         self.forked = True
-        master, slave = openpty()
-        stdin, self.stdin = self.stdin, None
-        ready_read_fd, ready_write_fd = os.pipe()
-        os.set_inheritable(ready_write_fd, False)
-        os.set_inheritable(ready_read_fd, True)
-        if stdin is not None:
-            stdin_read_fd, stdin_write_fd = os.pipe()
-            os.set_inheritable(stdin_write_fd, False)
-            os.set_inheritable(stdin_read_fd, True)
-        else:
-            stdin_read_fd = stdin_write_fd = -1
         cmd = self.prepare_command()
-        self.initial_termios_state = termios.tcgetattr(master)
-        pid = fast_data_types.spawn(
-            cmd.exe,
-            cmd.cwd,
-            cmd.argv,
-            cmd.env,
-            master,
-            slave,
-            stdin_read_fd,
-            stdin_write_fd,
-            ready_read_fd,
-            ready_write_fd,
-            tuple(handled_signals),
-            kitten_exe(),
-            opts.forward_stdio,
-            cmd.pass_fds,
-            cmd.env_with_pid,
-        )
+        stdin, self.stdin = self.stdin, None
+        fds: list[int] = []
+        try:
+            fds.extend(openpty())
+            fds.extend(os.pipe())
+            if stdin is not None:
+                fds.extend(os.pipe())
+            master, slave, ready_read_fd, ready_write_fd = fds[:4]
+            os.set_inheritable(ready_write_fd, False)
+            os.set_inheritable(ready_read_fd, True)
+            if stdin is not None:
+                stdin_read_fd, stdin_write_fd = fds[4:]
+                os.set_inheritable(stdin_write_fd, False)
+                os.set_inheritable(stdin_read_fd, True)
+            else:
+                stdin_read_fd = stdin_write_fd = -1
+            self.initial_termios_state = termios.tcgetattr(master)
+            pid = fast_data_types.spawn(
+                cmd.exe,
+                cmd.cwd,
+                cmd.argv,
+                cmd.env,
+                master,
+                slave,
+                stdin_read_fd,
+                stdin_write_fd,
+                ready_read_fd,
+                ready_write_fd,
+                tuple(handled_signals),
+                kitten_exe(),
+                opts.forward_stdio,
+                cmd.pass_fds,
+                cmd.env_with_pid,
+            )
+        except BaseException:
+            for fd in fds:
+                os.close(fd)
+            raise
         os.close(slave)
         self.pid = pid
         self.child_fd = master
@@ -885,6 +898,17 @@ class Child(BaseChild):
         if self.terminal_ready_fd > -1:
             os.close(self.terminal_ready_fd)
         self.terminal_ready_fd = -1
+
+    def notify_on_exit(self, callback: Callable[[int, Exception | None], None]) -> None:
+        if self.pid is None:
+            raise RuntimeError('Cannot wait for a program that has not been started')
+        fast_data_types.get_boss().monitor_pid(self.pid, callback)
+
+    def signal_foreground_process(self, *signals: int) -> None:
+        pid = self.pid_for_cwd
+        if pid is not None:
+            for sig in signals:
+                os.kill(pid, sig)
 
     def add_to_monitor(self, monitor: fast_data_types.ChildMonitor, window_id: int, screen: fast_data_types.Screen) -> None:
         assert self.pid is not None and self.child_fd is not None

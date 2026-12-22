@@ -136,7 +136,8 @@ def source_pid_for(window_id: int | None) -> int | None:
     if w is None:
         return None
     try:
-        return w.child.pid_for_cwd
+        # When the program is not run by this process its pid may not be from this computer
+        return None if w.child.pid is None else w.child.pid_for_cwd
     except Exception as e:
         log_error(f'Failed to get the foreground process of window {window_id} with error: {e}')
         return None
