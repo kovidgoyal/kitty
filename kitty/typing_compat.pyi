@@ -21,7 +21,7 @@ from kittens.tui.loop import MouseEvent as MouseEvent
 from kittens.tui.loop import TermManager as TermManagerType
 
 from .boss import Boss as BossType
-from .child import Child as ChildType
+from .child import BaseChild as ChildType
 from .conf.utils import BadLine as BadLineType
 from .conf.utils import KeyAction as KeyActionType
 from .config import KittyCommonOpts

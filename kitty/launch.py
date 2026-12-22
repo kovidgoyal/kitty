@@ -10,7 +10,7 @@ from copy import copy
 from typing import Any, Literal, NamedTuple, TypedDict
 
 from .boss import Boss
-from .child import Child
+from .child import BaseChild
 from .cli import parse_args
 from .cli_stub import LaunchCLIOptions
 from .clipboard import set_clipboard_string, set_primary_selection
@@ -709,7 +709,7 @@ def parse_launch_args(args: Sequence[str] | None = None) -> LaunchSpec:
     return LaunchSpec(opts, args)
 
 
-def get_env(opts: LaunchCLIOptions, active_child: Child | None = None, base_env: dict[str, str] | None = None) -> dict[str, str]:
+def get_env(opts: LaunchCLIOptions, active_child: BaseChild | None = None, base_env: dict[str, str] | None = None) -> dict[str, str]:
     env: dict[str, str] = {}
     if opts.copy_env and active_child:
         env.update(active_child.foreground_environ)

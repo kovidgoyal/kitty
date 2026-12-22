@@ -7,6 +7,7 @@ import termios
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager, suppress
+from functools import cached_property
 from itertools import count
 from time import monotonic
 from typing import TYPE_CHECKING, Any, DefaultDict, NamedTuple, Optional, TypedDict
@@ -448,14 +449,25 @@ class KittyWrapper(NamedTuple):
 child_counter = count()
 
 
-class Child:
-    child_fd: int | None = None
+class PreparedCommand(NamedTuple):
+    """What to actually run for the command of a window"""
+
+    exe: str
+    argv: tuple[str, ...]
+    env: tuple[str, ...]
+    cwd: str
+    pass_fds: tuple[int, ...]
+    # An environment variable to which the pid of the process must be appended
+    env_with_pid: str | None
+
+
+class BaseChild:
+    """The program running in a window. This class works out what to run,
+    sub-classes run it and provide information about the running program."""
+
     pid: int | None = None
-    initial_termios_state: list[Any] | None = None
-    forked = False
     # Wrapper processes kitty itself inserted around the command, outermost first
     kitty_wrappers: tuple[KittyWrapper, ...] = ()
-    resolved_root_pid: int | None = None
 
     def __init__(
         self,
@@ -478,9 +490,6 @@ class Child:
         self.is_clone_launch = is_clone_launch
         self.launch_request = launch_request
         self.id = next(child_counter)
-        # Used to cache the root pid, see root_pid
-        self.wrapper_children: dict[int, int] = {}
-        self.wrappers_seen: set[int] = set()
         self.add_listen_on_env_var = add_listen_on_env_var
         self.argv = list(argv)
         self.pass_fds = pass_fds
@@ -612,24 +621,9 @@ class Child:
                     must_run_startup_command_via_kitten = True  # unknown shell
         return env, must_run_startup_command_via_kitten
 
-    def fork(self) -> int | None:
-        if self.forked:
-            return None
+    def prepare_command(self) -> PreparedCommand:
         opts = fast_data_types.get_options()
-        self.forked = True
-        master, slave = openpty()
-        stdin, self.stdin = self.stdin, None
-        ready_read_fd, ready_write_fd = os.pipe()
-        os.set_inheritable(ready_write_fd, False)
-        os.set_inheritable(ready_read_fd, True)
-        if stdin is not None:
-            stdin_read_fd, stdin_write_fd = os.pipe()
-            os.set_inheritable(stdin_write_fd, False)
-            os.set_inheritable(stdin_read_fd, True)
-        else:
-            stdin_read_fd = stdin_write_fd = -1
         self.final_env, must_run_startup_command_via_kitten = self.get_final_env()
-        self.initial_termios_state = termios.tcgetattr(master)
         argv = list(self.argv)
         kitty_wrappers: list[KittyWrapper] = []
         login_argv: list[str] = []
@@ -734,12 +728,124 @@ class Child:
                 pass_fds += (self.process_exit_token_fd,)
                 env_with_pid = f'{PROCESS_EXIT_TOKEN_FD_ENV_VAR}={self.process_exit_token_fd}:{st.st_dev}:{st.st_ino}:'
         self.kitty_wrappers = tuple(kitty_wrappers)
-        env = tuple(env_items)
+        return PreparedCommand(final_exe, tuple(argv), tuple(env_items), cwd, pass_fds, env_with_pid)
+
+    # The methods below are implemented by sub-classes
+
+    def fork(self) -> int | None:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    def add_to_monitor(self, monitor: fast_data_types.ChildMonitor, window_id: int, screen: fast_data_types.Screen) -> None:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    def resize(self, monitor: fast_data_types.ChildMonitor, window_id: int, size: tuple[int, int, int, int]) -> None:
+        """size is: lines, columns, width in pixels, height in pixels"""
+        raise NotImplementedError('Sub-classes must implement this')
+
+    def mark_terminal_ready(self) -> None:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    def cmdline_of_pid(self, pid: int) -> list[str]:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def root_pid(self) -> int | None:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def pid_for_cwd(self) -> int | None:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def cmdline(self) -> list[str]:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def current_cwd(self) -> str | None:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def environ(self) -> dict[str, str]:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def foreground_processes(self) -> list[ProcessDesc]:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def background_processes(self) -> list[ProcessDesc]:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def foreground_cmdline(self) -> list[str]:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def foreground_environ(self) -> dict[str, str]:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    def get_foreground_cwd(self, oldest: bool = False) -> str | None:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    def get_foreground_exe(self, oldest: bool = False) -> str | None:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    @property
+    def foreground_cwd(self) -> str | None:
+        return self.get_foreground_cwd()
+
+    def send_signal_for_key(self, key_num: bytes) -> bool:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    def reset_termios_state(self) -> None:
+        raise NotImplementedError('Sub-classes must implement this')
+
+    def get_memory_used_by_child(self) -> int:
+        """In bytes, negative if unknown"""
+        raise NotImplementedError('Sub-classes must implement this')
+
+
+class Child(BaseChild):
+    """A program run by this kitty process in a pty"""
+
+    child_fd: int | None = None
+    initial_termios_state: list[Any] | None = None
+    forked = False
+    resolved_root_pid: int | None = None
+    terminal_ready_fd: int = -1
+
+    # Used to cache the root pid, see root_pid
+    @cached_property
+    def wrapper_children(self) -> dict[int, int]:
+        return {}
+
+    @cached_property
+    def wrappers_seen(self) -> set[int]:
+        return set()
+
+    def fork(self) -> int | None:
+        if self.forked:
+            return None
+        opts = fast_data_types.get_options()
+        self.forked = True
+        master, slave = openpty()
+        stdin, self.stdin = self.stdin, None
+        ready_read_fd, ready_write_fd = os.pipe()
+        os.set_inheritable(ready_write_fd, False)
+        os.set_inheritable(ready_read_fd, True)
+        if stdin is not None:
+            stdin_read_fd, stdin_write_fd = os.pipe()
+            os.set_inheritable(stdin_write_fd, False)
+            os.set_inheritable(stdin_read_fd, True)
+        else:
+            stdin_read_fd = stdin_write_fd = -1
+        cmd = self.prepare_command()
+        self.initial_termios_state = termios.tcgetattr(master)
         pid = fast_data_types.spawn(
-            final_exe,
-            cwd,
-            tuple(argv),
-            env,
+            cmd.exe,
+            cmd.cwd,
+            cmd.argv,
+            cmd.env,
             master,
             slave,
             stdin_read_fd,
@@ -749,8 +855,8 @@ class Child:
             tuple(handled_signals),
             kitten_exe(),
             opts.forward_stdio,
-            pass_fds,
-            env_with_pid,
+            cmd.pass_fds,
+            cmd.env_with_pid,
         )
         os.close(slave)
         self.pid = pid
@@ -776,10 +882,16 @@ class Child:
         return pid
 
     def __del__(self) -> None:
-        fd = getattr(self, 'terminal_ready_fd', -1)
-        if fd > -1:
-            os.close(fd)
+        if self.terminal_ready_fd > -1:
+            os.close(self.terminal_ready_fd)
         self.terminal_ready_fd = -1
+
+    def add_to_monitor(self, monitor: fast_data_types.ChildMonitor, window_id: int, screen: fast_data_types.Screen) -> None:
+        assert self.pid is not None and self.child_fd is not None
+        monitor.add_child(window_id, self.pid, self.child_fd, screen)
+
+    def resize(self, monitor: fast_data_types.ChildMonitor, window_id: int, size: tuple[int, int, int, int]) -> None:
+        monitor.resize_pty(window_id, *size)
 
     def mark_terminal_ready(self) -> None:
         os.close(self.terminal_ready_fd)
@@ -988,10 +1100,6 @@ class Child:
                 if c:
                     return c[0]
         return None
-
-    @property
-    def foreground_cwd(self) -> str | None:
-        return self.get_foreground_cwd()
 
     @property
     def foreground_environ(self) -> dict[str, str]:

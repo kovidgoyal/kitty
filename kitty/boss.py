@@ -952,10 +952,9 @@ class Boss:
             self._new_os_window(special_window)
 
     def add_child(self, window: Window) -> None:
-        assert window.child.pid is not None and window.child.child_fd is not None
-        self.child_monitor.add_child(window.id, window.child.pid, window.child.child_fd, window.screen)
+        window.child.add_to_monitor(self.child_monitor, window.id, window.screen)
         self.window_id_map[window.id] = window
-        if (fw := self.first_window_exit_code) is not None and not fw.pid:
+        if (fw := self.first_window_exit_code) is not None and not fw.pid and window.child.pid:
             fw.monitor(window.child.pid, self)
 
     def _handle_remote_command(self, cmd: memoryview, window: Window | None = None, peer_id: int = 0) -> RCResponse:

@@ -1449,7 +1449,7 @@ class Window:
 
     def resize_child(self, current_pty_size: tuple[int, int, int, int]) -> bool:
         boss = get_boss()
-        boss.child_monitor.resize_pty(self.id, *current_pty_size)
+        self.child.resize(boss.child_monitor, self.id, current_pty_size)
         self.last_resized_at = monotonic()
         self.last_reported_pty_size = current_pty_size
         self.notify_child_of_resize()
