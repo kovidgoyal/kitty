@@ -347,8 +347,7 @@ draw_rounded_rect(
     color_type srgb_background,
     float bg_alpha,
     color_type srgb_outer,
-    float outer_alpha,
-    bool replace_outside) {
+    float outer_alpha) {
     bind_program(ROUNDED_RECT_PROGRAM);
     color_vec4(program_param(ROUNDED_RECT_PROGRAM, "color"), srgb_color, 1.f);
     color_vec4(program_param(ROUNDED_RECT_PROGRAM, "background_color"), srgb_background, bg_alpha);
@@ -356,19 +355,38 @@ draw_rounded_rect(
     param_2f(program_param(ROUNDED_RECT_PROGRAM, "size"), rect.width, rect.height);
     param_2f(program_param(ROUNDED_RECT_PROGRAM, "params"), thickness, corner_radius_px);
     save_viewport(rect.left, rect.top, rect.width, rect.height);
-    const int32_t part = program_param(ROUNDED_RECT_PROGRAM, "part");
-    if (replace_outside) {
-        // Outside the outline becomes exactly the outer color, whatever its opacity
-        param_1f(part, 1.f);
-        draw_quad(false, 0);
-        param_1f(part, -1.f);
-        draw_quad(true, 0);
-        param_1f(part, 0.f);
-    } else {
-        param_1f(part, 0.f);
-        draw_quad(true, 0);
-    }
+    draw_quad(true, 0);
     restore_viewport();
+}
+
+// Replace everything outside the outline of a rounded rectangle, but inside its
+// bounding rect, with the specified color, unlike draw_rounded_rect() which
+// blends with what is already there.
+static void
+replace_corners_of_rounded_rect(Viewport rect, unsigned corner_radius_px, color_type srgb_color, float alpha) {
+    bind_program(ROUNDED_RECT_PROGRAM);
+    color_vec4(program_param(ROUNDED_RECT_PROGRAM, "outer_color"), srgb_color, alpha);
+    param_2f(program_param(ROUNDED_RECT_PROGRAM, "size"), rect.width, rect.height);
+    param_2f(program_param(ROUNDED_RECT_PROGRAM, "params"), 0.f, corner_radius_px);
+    const int32_t only_corners = program_param(ROUNDED_RECT_PROGRAM, "only_corners");
+    param_1f(only_corners, 1.f);
+    save_viewport(rect.left, rect.top, rect.width, rect.height);
+    // Avoid running the shader for the whole rectangle, which can be as large as the OS window
+    const unsigned r = corner_radius_px, right = rect.left + rect.width - r, bottom = rect.top + rect.height - r;
+    const Viewport corners[] = {
+        {.left = rect.left, .top = rect.top, .width = r, .height = r},
+        {.left = right, .top = rect.top, .width = r, .height = r},
+        {.left = rect.left, .top = bottom, .width = r, .height = r},
+        {.left = right, .top = bottom, .width = r, .height = r},
+    };
+    for (unsigned i = 0; i < arraysz(corners); i++) {
+        enable_scissor(corners[i]);
+        draw_quad(false, 0);
+    }
+    disable_scissor();
+    restore_viewport();
+    // The other users of this program do not set this
+    param_1f(only_corners, 0.f);
 }
 // }}}
 
@@ -1724,7 +1742,7 @@ draw_bar(const UIRenderData *ui, const WindowBarData *bar, Viewport border_rect,
     restore_viewport();
     free_texture(&data.texture_id);
     // finally draw border with transparent bg
-    draw_rounded_rect(border_rect, drawn_thickness, ui->cell_width, fg, bg, 0.f, 0, 0.f, false);
+    draw_rounded_rect(border_rect, drawn_thickness, ui->cell_width, fg, bg, 0.f, 0, 0.f);
 }
 
 static unsigned
@@ -2893,11 +2911,14 @@ draw_rounded_borders(
     // The corner regions between the rounded outline and its bounding rect
     // must look like the margin around the window, that is, the default
     // background at the same opacity draw_borders() uses for non-border rects.
-    // draw_borders() and draw_cells() have already drawn there, so replace what
-    // they drew, blending over it would change its opacity. With a background
-    // image leave the corners as they are, as replacing would remove the image.
-    const bool replace_corners = !has_bgimage(w);
-    const float corner_bg_alpha = replace_corners ? effective_os_window_alpha(w) : 0.f;
+    // draw_borders() and draw_cells() have already drawn there. When the margin
+    // is opaque simply draw over that along with the border. Otherwise, that
+    // would change the opacity, so replace what is there before drawing the
+    // border. With a background image that is not hidden by its tint, leave the
+    // corners as they are, as replacing them would remove the image.
+    const bool with_bgimage = has_bgimage(w);
+    const float margin_alpha = with_bgimage ? OPT(background_tint) * OPT(background_tint_gaps) : effective_os_window_alpha(w);
+    const bool margin_is_opaque = margin_alpha >= 1.f, replace_corners = !margin_is_opaque && !with_bgimage;
     bind_vertex_array(br->vao_idx);
     if (!w->needs_layers) gpu_set_srgb_output(true);
     for (unsigned i = start; i < start + count; i++) {
@@ -2907,7 +2928,8 @@ draw_rounded_borders(
         unsigned radius = MIN(r->radius, MIN(rect.width, rect.height) / 2);
         unsigned color_index = r->color & 0xff;
         color_type color = color_index == 3 ? r->color >> 8 : colors[MIN(color_index, 8u)];
-        draw_rounded_rect(rect, (float)r->thickness, radius, color, 0, 0.f, colors[0], corner_bg_alpha, replace_corners);
+        if (replace_corners) replace_corners_of_rounded_rect(rect, radius, colors[0], margin_alpha);
+        draw_rounded_rect(rect, (float)r->thickness, radius, color, 0, 0.f, colors[0], margin_is_opaque ? 1.f : 0.f);
     }
     if (!w->needs_layers) gpu_set_srgb_output(false);
     unbind_program();

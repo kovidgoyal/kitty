@@ -3,6 +3,7 @@
 // Distributed under terms of the GPLv3 license.
 
 import alpha_blend;
+import utils;
 
 // The four corners of the full viewport quad in NDC, in triangle fan order:
 // top-right, bottom-right, bottom-left, top-left.
@@ -24,10 +25,9 @@ struct Params {
     float4 color;
     float4 background_color;
     float4 outer_color;
-    // Which pixels to draw: 0 all of them, negative only those fully inside the
-    // rounded outline, positive only the others, which must then be drawn
-    // without blending as they replace what is already there
-    float part;
+    // When non-zero draw only outer_color, in the pixels outside the rounded
+    // outline. Used without blending, to replace what is already there.
+    float only_corners;
 };
 [[vk::push_constant]]
 ConstantBuffer<Params> uniforms;
@@ -74,6 +74,13 @@ fragment_main(float2 uv: TEXCOORD)
     float outer_edge = -dist;
     float inner_edge = outer_edge - thickness;
 
+    if (uniforms.only_corners > 0) {
+        // Pixels whose centers are inside the outline are left alone, so that
+        // the edge of the border is anti-aliased against the window contents
+        if (outer_edge >= 0) discard;
+        return vec4_premul(uniforms.outer_color);
+    }
+
     // Smooth borders (anti-alias)
     static const float step_size = 1.0;
     float outer_coverage = smoothstep(-step_size, step_size, outer_edge);
@@ -81,13 +88,6 @@ fragment_main(float2 uv: TEXCOORD)
 
     float4 ans = uniforms.color;
     ans.a *= alpha;
-
-    if (uniforms.part > 0) {
-        if (outer_coverage >= 1.0) discard;
-        // pre-multiplied output: the border over outer_color
-        return alpha_blend(ans, uniforms.outer_color);
-    }
-    if (uniforms.part < 0 && outer_coverage < 1.0) discard;
 
     // background_color shows under and inside the border, outer_color fills
     // the corner regions between the rounded outline and the bounding rect
