@@ -69,7 +69,7 @@ from .constants import (
     supports_primary_selection,
     website_url,
 )
-from .domains import Domains
+from .domains import DomainChild, Domains, address_of_domain
 from .fast_data_types import (
     BOTTOM_EDGE,
     CLOSE_BEING_CONFIRMED,
@@ -4518,6 +4518,85 @@ class Boss:
     @ac('session', 'Switch to the specified session, creating it if not already present. See :ref:`goto_session`.')
     def goto_session(self, *cmdline: str) -> None:
         goto_session(self, cmdline)
+
+    @ac(
+        'domain',
+        """
+        Connect to the programs running in a domain
+
+        Opens windows for the programs, arranged as they were when they were last used in
+        kitty. If nothing is running in the domain, a shell is started in it. Without
+        arguments, the domain is chosen from a list. For example::
+
+            # Choose from a list
+            map f1 connect_domain
+            # Connect to the domain named work
+            map f2 connect_domain work
+            # Connect to a session in it, which is created if it does not exist
+            map f3 connect_domain work mail
+            # Do not ask before taking control from another kitty
+            map f4 connect_domain --take-control work
+
+        See :doc:`domains </domains>` for details.
+        """,
+    )
+    def connect_domain(self, *args: str) -> None:
+        from .domain_connect import connect_domain
+
+        connect_domain(self, args)
+
+    def _active_domain_child(self) -> DomainChild | None:
+        w = self.window_for_dispatch or self.active_window
+        if w is not None and isinstance(w.child, DomainChild):
+            return w.child
+        self.ring_bell_if_allowed()
+        return None
+
+    @ac(
+        'domain',
+        """
+        Close all windows of the domain session of the active window, leaving the programs in them running
+
+        Use :ac:`connect_domain` to get the windows back.
+        """,
+    )
+    def detach_session(self) -> None:
+        if (c := self._active_domain_child()) is not None:
+            self.domains.detach(c.domain, c.domain_session)
+
+    @ac(
+        'domain',
+        """
+        Close all windows of a domain, leaving the programs in them running
+
+        Uses the domain of the active window, unless the name or address of another domain
+        is specified. Use :ac:`connect_domain` to get the windows back. For example::
+
+            map f1 detach_domain
+            map f2 detach_domain work
+        """,
+    )
+    def detach_domain(self, domain: str = '') -> None:
+        if domain:
+            try:
+                self.domains.detach(self.domains.get(address_of_domain(domain)))
+            except ValueError as err:
+                self.show_error(_('Invalid detach_domain action'), str(err))
+        elif (c := self._active_domain_child()) is not None:
+            self.domains.detach(c.domain)
+
+    @ac(
+        'domain',
+        """
+        Take back the windows of the domain session of the active window from another kitty
+
+        Only needed when another kitty took control of them. The same as pressing
+        :kbd:`Enter` in one of the windows.
+        """,
+    )
+    def take_control(self) -> None:
+        if (c := self._active_domain_child()) is not None:
+            c.domain.take_control(c.domain_session)
 
     @ac('session', 'Save the current kitty state as a session file. See :ref:`save_as_session`.')
     def save_as_session(self, *cmdline: str) -> None:

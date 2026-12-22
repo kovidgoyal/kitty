@@ -53,6 +53,8 @@ MAX_RETRY_DELAY = 30.0
 MAX_STDIN_SIZE = 32 * 1024 * 1024  # must fit in a message, see max_message_size in protocol.go
 LAYOUT_SAVE_DELAY = 0.25  # seconds
 FEATURE_LAYOUTS = 'layouts'
+# The code of errors because another kitty took control, which is also told to us with an event
+CONTROLLED_ELSEWHERE = 'controlled-elsewhere'
 # The error code used for all requests that were not answered
 DISCONNECTED = 'disconnected'
 
@@ -123,7 +125,7 @@ class QueuedRequest(NamedTuple):
 
 
 def ignore_result(result: Result, err: DomainError | None) -> None:
-    if err is not None and err.code != DISCONNECTED:
+    if err is not None and err.code not in (DISCONNECTED, CONTROLLED_ELSEWHERE):
         log_error(f'A request to the daemon of a domain failed with error: {err}')
 
 
@@ -289,7 +291,8 @@ class Domain:
         if event == 'control-lost':
             self.sent_layouts.clear()
             for c in tuple(self.children):
-                c.on_control_lost()
+                if c.domain_session == data.get('session'):
+                    c.on_control_lost()
             return
         uid = cast(str, data.get('uid', ''))
         child = next((c for c in self.children if c.uid == uid), None) if uid else None
@@ -317,6 +320,12 @@ class Domain:
         waiting, self.waiting = self.waiting, {}
         for callback in waiting.values():
             callback({}, DomainError(DISCONNECTED, reason))
+
+    def take_control(self, session: str) -> None:
+        """Use the windows here again after another kitty took control of the session"""
+        for c in tuple(self.children):
+            if c.domain_session == session and c.state is State.controlled_elsewhere:
+                c.attach(take_control=True)
 
     def retry_later(self, callback: Callable[[], None]) -> None:
         self.retry_callbacks.append(callback)
@@ -353,8 +362,7 @@ class Domain:
         def on_response(result: Result, err: DomainError | None) -> None:
             if err is not None:
                 self.sent_layouts.pop(key, None)
-                if err.code != 'controlled-elsewhere':
-                    ignore_result(result, err)
+            ignore_result(result, err)
 
         self.request('set-layout', {'session': session, 'id': layout_id, 'layout': layout, 'uids': uids}, on_response)
 
@@ -412,12 +420,25 @@ class Domains:
                 g['x'], g['y'] = x, y
         self.save_layout_of(tm, g)
 
+    def detach(self, domain: Domain, session: str | None = None) -> None:
+        """Close the windows of a session, or of all sessions, leaving their programs running"""
+        boss = get_boss()
+        self.save_layouts()
+        for c in tuple(domain.children):
+            if session is None or c.domain_session == session:
+                c.is_detaching = True
+                w = boss.window_id_map.get(c.window_id)
+                if w is not None and (tm := boss.os_window_map.get(w.os_window_id)) is not None:
+                    # so that the saved layout is not replaced if the OS window is used for the domain again
+                    tm.domain_layout_id = ''
+                boss.mark_window_for_close(c.window_id)
+
     def save_layout_of(self, tm: 'TabManager', geometry: 'Geometry | None') -> None:
         from .domain_layout import MAX_LAYOUT_SIZE, os_window_layout, uids_in
 
-        children = [w.child for tab in tm for w in tab if isinstance(w.child, DomainChild)]
+        children = [w.child for tab in tm for w in tab if isinstance(w.child, DomainChild) and not w.child.is_detaching]
         # When another kitty controls a session, the arrangement of its windows there is what matters
-        attached = {(c.domain, c.session): None for c in children if c.state is State.attached}
+        attached = {(c.domain, c.domain_session): None for c in children if c.state is State.attached}
         if not attached:
             return
         tm.domain_layout_id = tm.domain_layout_id or uuid4().hex
@@ -426,7 +447,9 @@ class Domains:
 
             def uid_of(w: 'Window', domain: Domain = domain, session: str = session) -> str:
                 c = w.child
-                return c.uid if isinstance(c, DomainChild) and c.is_in_daemon and c.domain is domain and c.session == session else ''
+                if not isinstance(c, DomainChild) or c.domain is not domain or c.domain_session != session:
+                    return ''
+                return c.uid if c.is_in_daemon and not c.is_detaching else ''
 
             if (doc := os_window_layout(tm, uid_of, tm.domain_layout_geometry)) is not None:
                 data = json.dumps(doc)
@@ -468,7 +491,7 @@ class DomainChild(BaseChild):
 
     # Must be set before fork() is called
     domain: Domain
-    session: str = DEFAULT_SESSION
+    domain_session: str = DEFAULT_SESSION
     command: PreparedCommand | None = None
     uid: str = ''
     window_id: int = 0
@@ -483,10 +506,24 @@ class DomainChild(BaseChild):
     ended_while_disconnected: bool = False
     window_closed: bool = False
     close_requested: bool = False
+    # The window is being closed, but its program is to be left running
+    is_detaching: bool = False
+    take_control_on_attach: bool = False
     # Whether the window shows why it is disconnected
     has_message: bool = False
     # For the daemon, until it is sent
     socket_fd: int = -1
+
+    @classmethod
+    def for_running_program(cls, domain: Domain, session: str, uid: str, argv: list[str], cwd: str, pid: int, take_control: bool) -> 'DomainChild':
+        """The daemon already runs the program, it is attached to once the size of the window is known"""
+        ans = cls(argv, cwd or '/', expand_cwd=False)
+        ans.domain, ans.domain_session, ans.uid, ans.remote_pid = domain, session, uid, pid
+        ans.command = PreparedCommand(exe='', argv=tuple(argv), env=(), cwd=ans.cwd, pass_fds=(), env_with_pid=None)
+        ans.exit_callbacks = []
+        ans.is_in_daemon, ans.take_control_on_attach = True, take_control
+        domain.children.append(ans)
+        return ans
 
     def fork(self) -> int | None:
         if self.command is not None:
@@ -524,6 +561,8 @@ class DomainChild(BaseChild):
 
     def add_to_monitor(self, monitor: ChildMonitor, window_id: int, screen: Screen) -> None:
         self.window_id = window_id
+        if self.uid:
+            return  # there is a socket for it only after attaching
         monitor.add_child(window_id, 0, self.create_socket().detach(), screen)
         self.is_monitored = True
 
@@ -534,16 +573,19 @@ class DomainChild(BaseChild):
 
     def resize(self, monitor: ChildMonitor, window_id: int, size: tuple[int, int, int, int]) -> None:
         self.size = size
-        if self.state is State.attached:
+        if self.state is State.attached and not self.is_detaching:
             self.domain.request('resize', {'uid': self.uid, 'size': self.window_size})
 
     def mark_terminal_ready(self) -> None:
         if self.command is None or self.state is not State.not_started:
             return
+        if self.uid:
+            self.attach(self.take_control_on_attach)
+            return
         self.state = State.starting
         opts = get_options()
         args = {
-            'session': self.session,
+            'session': self.domain_session,
             'argv': self.command.argv,
             'env': self.command.env,
             'cwd': self.command.cwd,
@@ -644,7 +686,7 @@ class DomainChild(BaseChild):
             if err.code == 'no-such-window':
                 self.is_in_daemon = False
                 self.finish('The program that was running in this window is gone.')
-            elif err.code == 'controlled-elsewhere':
+            elif err.code == CONTROLLED_ELSEWHERE:
                 self.set_controlled_elsewhere()
             else:
                 self.state = State.reconnecting
@@ -653,6 +695,8 @@ class DomainChild(BaseChild):
                 self.domain.retry_later(self.reconnect)
             return
         self.has_message = False
+        if env := cast(list[str], result.get('env') or ()):
+            self.final_env = dict(x.partition('=')[::2] for x in env)
         get_boss().child_monitor.add_child(self.window_id, 0, ours.detach(), window.screen)
         self.is_monitored = True
         if (exit_code := result.get('exit_status')) is None:
@@ -716,14 +760,13 @@ class DomainChild(BaseChild):
         if self.state is State.finished:
             get_boss().mark_window_for_close(self.window_id)
         elif self.state is State.controlled_elsewhere:
-            # control is of all the windows
-            for c in tuple(self.domain.children):
-                if c.state is State.controlled_elsewhere:
-                    c.attach(take_control=True)
+            self.domain.take_control(self.domain_session)
         elif self.state is State.reconnecting:
             self.domain.retry_now()
 
     def on_close_requested(self) -> None:
+        if self.is_detaching:
+            return
         self.close_requested = True
         self.close_program()
 

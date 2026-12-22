@@ -5,11 +5,6 @@ Domains
 
 .. versionadded:: 1.0.0
 
-.. note::
-
-   This feature is under development. Currently, programs keep running when
-   kitty quits, but kitty cannot yet re-connect to them afterwards.
-
 Normally, when kitty quits, all the programs running in it end. Programs run in
 a *domain* are instead run by a small background process, the daemon of the
 domain, so they keep running when kitty quits or crashes. The windows of these
@@ -24,6 +19,13 @@ To run a program in a domain, use :option:`launch --domain`, for example, in
     map f1 launch --domain=local:
     # Run an editor in the domain named work, in a new tab
     map f2 launch --domain=local:work --type=tab vim
+
+Later, use :ac:`connect_domain` to get the windows back, arranged as you left them::
+
+    # Choose what to connect to from a list
+    map f3 connect_domain
+    # Connect to the domain named work
+    map f4 connect_domain local:work
 
 There is nothing to setup, the domain is started when it is first used and
 goes away once all the programs in it have ended.
@@ -58,6 +60,33 @@ Domains can be given names in :file:`kitty.conf` with the :opt:`domain` option::
 Only programs run by your own user account can connect to your domains.
 
 
+.. _domain_connecting:
+
+Connecting to domains
+-----------------------
+
+The :ac:`connect_domain` action opens a window for every program running in the
+domain, that is not already open in this kitty. The OS windows, tabs, layouts,
+titles, etc. are the same as they were when the windows were last used.
+The windows are always created in new OS windows. If nothing is
+running in the domain, a shell is started in it.
+
+The windows in a domain can be divided into sessions, which can be connected to
+separately. New windows are created in the session of the window their working
+directory is taken from, otherwise in the default session. To create a session, connect to it::
+
+    map f5 connect_domain work mail
+
+To stop using a domain without quitting kitty, use :ac:`detach_domain`
+or :ac:`detach_session`. These close the windows, leaving the programs in them running.
+
+The windows of a session can only be used by a single kitty instance at a
+time. When you connect to a session that is being used by another instance, you are asked if you
+want to take control of it. The windows in the other instance then no longer show what is
+happening in the programs, until you press :kbd:`Enter` in any of them, or use :ac:`take_control`, to take
+back control. Use ``connect_domain --take-control`` to not be asked.
+
+
 Closing windows
 ------------------
 
@@ -67,8 +96,10 @@ leaves the programs in domains running. Therefore, these are not counted when ki
 asks for confirmation, see :opt:`confirm_os_window_close`.
 
 If the connection to the daemon is lost, the window says so and is
-connected again automatically. If another kitty starts using the windows of
-the domain, press :kbd:`Enter` in any of them to take them back.
+connected again automatically.
+
+If a program ends while kitty is not connected, its window is kept. The next time you connect,
+it shows the final output of the program and its exit code, until you close it.
 
 
 Managing domains

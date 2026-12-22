@@ -551,7 +551,7 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 	defer w.mu.Unlock()
 	w.detach()
 	w.attach(&attachment{c, new_output(conn)}, args)
-	r := AttachResult{Pid: w.cmd.Process.Pid}
+	r := AttachResult{Pid: w.cmd.Process.Pid, Env: w.args.Env}
 	if w.ended {
 		s := w.current_exit_status()
 		r.ExitStatus = &s

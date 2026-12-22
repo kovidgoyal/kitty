@@ -1247,12 +1247,17 @@ def _launch(
             case '':
                 if kw['cwd_from'] is not None and source_window:
                     add_to_session = source_window.effective_session_name
+        domain_session = ''
         match opts.domain or '':
             case '':
                 # anything using the working directory of a window has to run on the same computer
-                domain = source_child.domain_address if source_child and kw['cwd_from'] is not None else ''
+                if source_child and kw['cwd_from'] is not None:
+                    domain, domain_session = source_child.domain_address, source_child.domain_session
+                else:
+                    domain = ''
             case '.':
                 domain = source_child.domain_address if source_child else ''
+                domain_session = source_child.domain_session if source_child else ''
             case '!':
                 domain = ''
             case _:
@@ -1298,6 +1303,7 @@ def _launch(
                     launch_request=launch_request,
                     process_exit_token_fd=token_fd,
                     domain=domain,
+                    domain_session=domain_session,
                     **kw,
                 )
             finally:

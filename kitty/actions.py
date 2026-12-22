@@ -29,6 +29,7 @@ groups: dict[ActionGroup, str] = {
     'misc': 'Miscellaneous',
     'debug': 'Debugging',
     'session': 'Sessions',
+    'domain': 'Domains',
 }
 group_title = groups.__getitem__
 

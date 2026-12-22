@@ -468,6 +468,8 @@ class BaseChild:
     # waited for. The other pids below are for information, they can be from
     # another computer, so do not send signals to them or read their data.
     pid: int | None = None
+    # The session of the domain the program is in, if any
+    domain_session: str = ''
     # Set if the program is known to have ended before its window is closed
     wait_status: int | None = None
     # Wrapper processes kitty itself inserted around the command, outermost first

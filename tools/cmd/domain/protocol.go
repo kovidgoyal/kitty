@@ -205,6 +205,8 @@ type AttachArgs struct {
 
 type AttachResult struct {
 	Pid int `json:"pid"`
+	// The environment as in NewWindowArgs
+	Env []string `json:"env"`
 	// Set when the program ended while the window was not attached. Its final
 	// state is sent, after which the daemon closes the socket.
 	ExitStatus *int `json:"exit_status,omitempty"`

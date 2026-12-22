@@ -406,9 +406,12 @@ class TestSessions(BaseTest):
         opts.domain = {'name': 'local:b'}
         self.ae(domain_for('--domain=name'), 'local:b')
         self.ae(domain_for('--domain=.'), '')
-        source = SimpleNamespace(id=1, effective_session_name='', child=SimpleNamespace(domain_address='local:src'))
+        source = SimpleNamespace(id=1, effective_session_name='', child=SimpleNamespace(domain_address='local:src', domain_session='mail'))
         boss.active_window_for_cwd = source
         self.ae(domain_for('--domain=.'), 'local:src')
+        self.ae(tab.new_window.call_args.kwargs['domain_session'], 'mail')
+        self.ae(domain_for('--domain=name'), 'local:b')
+        self.ae(tab.new_window.call_args.kwargs['domain_session'], '')
         self.ae(domain_for('--cwd=current'), 'local:src')
         self.ae(domain_for('--cwd=current', '--domain=!'), '')
         self.ae(domain_for('--cwd=/'), '')

@@ -9,7 +9,7 @@ import stat
 import weakref
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from functools import wraps
 from gettext import gettext as _
 from itertools import chain
@@ -19,7 +19,7 @@ from .borders import Border, Borders
 from .child import BaseChild, Child, process_data_cache
 from .cli_stub import CLIOptions, SaveAsSessionOptions
 from .constants import appname, is_wayland
-from .domains import DomainChild, display_name_of_domain
+from .domains import DEFAULT_SESSION, DomainChild, display_name_of_domain
 from .fast_data_types import (
     BOTTOM_EDGE,
     GLFW_MOUSE_BUTTON_LEFT,
@@ -1229,6 +1229,7 @@ class Tab:  # {{{
         launch_request: LaunchRequest | None = None,
         expand_cwd: bool = True,
         domain: str | None = None,
+        domain_session: str = '',
     ) -> BaseChild:
         check_for_suitability = True
         if cmd is None:
@@ -1298,6 +1299,7 @@ class Tab:  # {{{
         )
         if domain and isinstance(ans, DomainChild):
             ans.domain = get_boss().domains.get(domain)
+            ans.domain_session = domain_session or DEFAULT_SESSION
         ans.fork()
         return ans
 
@@ -1370,6 +1372,7 @@ class Tab:  # {{{
         expand_cwd: bool = True,
         floating: FloatSpec | None = None,
         domain: str | None = None,
+        domain_session: str = '',
     ) -> Window:
         """
         Create a new window. When dock is specified, the window is docked to
@@ -1385,9 +1388,10 @@ class Tab:  # {{{
         domain is the address of the domain whose daemon runs the program, or
         empty for none. When it is None, windows the user asked for are created
         in the domain of the window their working directory is taken from.
+        domain_session is the session in the domain, the default one if empty.
         """
         if domain is None and launch_request is not None and cwd_from and (sw := cwd_from.window) is not None:
-            domain = sw.child.domain_address
+            domain, domain_session = sw.child.domain_address, sw.child.domain_session
         cs = WindowCreationSpec(
             use_shell=use_shell,
             cmd=cmd,
@@ -1427,6 +1431,7 @@ class Tab:  # {{{
             launch_request=launch_request,
             expand_cwd=expand_cwd,
             domain=domain,
+            domain_session=domain_session,
         )
         window = Window(
             self,
@@ -1464,6 +1469,39 @@ class Tab:  # {{{
 
                 traceback.print_exc()
         return window
+
+    def add_domain_window(
+        self,
+        child: DomainChild,
+        override_title: str | None = None,
+        overlay_for: int | None = None,
+        dock: DockSpec | None = None,
+        dock_owner: WindowGroup | None = None,
+        os_window_dock: bool = False,
+        floating: FloatSpec | None = None,
+    ) -> Window:
+        "Create a window for a program that is already running in a domain, see new_window() for the arguments"
+        window = Window(self, child, self.args, override_title=override_title)
+        window.creation_spec = WindowCreationSpec(use_shell=False, cmd=list(child.argv), override_title=override_title, domain=child.domain_address)
+        self.init_modal_state(window, floating, overlay_for)
+        get_boss().add_child(window)
+        self._add_window(window, overlay_for=overlay_for, dock=dock, dock_owner=dock_owner, os_window_dock=os_window_dock, floating=floating)
+        return window
+
+    @contextmanager
+    def restoring_layout(self, layout: str, enabled_layouts: Sequence[str], layout_state: dict[str, Any]) -> Generator[None, None, None]:
+        "Set the layout of this tab, restoring its state once the windows have been created in the context"
+        self.allow_relayouts = False
+        try:
+            self.enabled_layouts = list(enabled_layouts)
+            self._set_current_layout(layout)
+            self._last_used_layout = None
+            yield
+            if layout_state:
+                self.unserialize_layout_state_from_session(layout_state)
+        finally:
+            self.allow_relayouts = True
+            self.relayout()
 
     def new_special_window(
         self,

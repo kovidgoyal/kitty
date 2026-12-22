@@ -692,7 +692,7 @@ def modmap() -> dict[str, int]:
     }
 
 
-ActionGroup = Literal['cp', 'sc', 'win', 'tab', 'fs', 'mouse', 'mk', 'lay', 'misc', 'debug', 'session']
+ActionGroup = Literal['cp', 'sc', 'win', 'tab', 'fs', 'mouse', 'mk', 'lay', 'misc', 'debug', 'session', 'domain']
 
 
 class ActionSpec(NamedTuple):

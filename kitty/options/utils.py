@@ -120,6 +120,8 @@ class InvalidMods(ValueError):
     'goto_session',
     'save_as_session',
     'close_session',
+    'connect_domain',
+    'detach_domain',
     'set_session',
     'command_palette',
 )

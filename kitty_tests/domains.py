@@ -83,9 +83,9 @@ class Kitty:
     def __init__(self):
         self.domain = boss.domains.by_address[address] = domains.Domain(address)
 
-    def new_window(self, script, **kw):
+    def new_window(self, script, session=domains.DEFAULT_SESSION, **kw):
         child = DomainChild(['/bin/sh', '-c', script], '/', **kw)
-        child.domain = self.domain
+        child.domain, child.domain_session = self.domain, session
         child.fork()
         new_window.counter += 1
         w = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, exits=[])
@@ -239,17 +239,16 @@ assert not boss.domains.layout_timer and boss.domains.layout_timer not in timers
 # another kitty takes control by attaching
 other = domains.Domain(address)
 boss.domains.by_address['other'] = other
-def attach(src):
-    child = DomainChild(['/bin/sh'], '/')
-    child.domain = other
-    child.command, child.exit_callbacks = src.child.command, []
-    child.uid, child.remote_pid, child.is_in_daemon = src.child.uid, src.child.remote_pid, True
-    child.size = 10, 80, 800, 200
-    other.children.append(child)
+def attach(src, take_control=True, domain=other):
+    child = DomainChild.for_running_program(domain, domains.DEFAULT_SESSION, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, take_control)
     new_window.counter += 1
-    child.window_id = new_window.counter
-    ans = boss.window_id_map[child.window_id] = SimpleNamespace(id=child.window_id, child=child, screen=Screen(None, 10, 80), refresh=lambda: None)
-    child.attach(take_control=True)
+    ans = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, os_window_id=0)
+    child.fork()
+    child.add_to_monitor(boss.child_monitor, ans.id, ans.screen)
+    assert child.is_disconnected
+    boss.window_id_map[ans.id] = ans
+    child.resize(boss.child_monitor, ans.id, (10, 80, 800, 200))
+    child.mark_terminal_ready()
     return ans
 a2 = attach(a)
 wait_for(lambda: 'one' in text(a2) and a2.child.state is State.attached, 'the other kitty to attach')
@@ -260,6 +259,15 @@ send('1', 'refused', a)
 assert layouts()[0][2] == 'second' and not kitty.domain.sent_layouts
 write(a2, b'typed\\n')
 wait_for(lambda: 'x=typed' in text(a2), 'input from the other kitty')
+
+# not without asking
+third = boss.domains.by_address['third'] = domains.Domain(address)
+refused = attach(b, take_control=False, domain=third)
+wait_for(lambda: refused.child.state is State.controlled_elsewhere, 'attaching to be refused')
+assert a2.child.state is State.attached and 'used by another kitty' in text(refused)
+del boss.window_id_map[refused.id]
+refused.child.on_window_destroyed()
+assert a2.child.environ.get('PATH'), a2.child.environ
 
 # take back control, of all windows
 press_enter(b)
@@ -301,6 +309,51 @@ os._exit(0)
 """
 
 
+DETACH = """
+boss.os_window_map = {}
+a = new_window('echo one; exec sleep 100')
+b = kitty.new_window('echo two; exec sleep 100', session='mail')
+third = boss.domains.by_address['third'] = domains.Domain(address)
+other_domain_window = Kitty.new_window(SimpleNamespace(domain=third), 'echo three; exec sleep 100', session='third')
+for w, t in ((a, 'one'), (b, 'two')):
+    w.os_window_id = 1
+    wait_for_start(w, t)
+pid_a, pid_b = a.child.root_pid, b.child.root_pid
+def list_sessions():
+    results = []
+    kitty.domain.request('list', {}, lambda result, err: results.append(result['sessions']))
+    wait_for(lambda: results, 'list of windows')
+    return {s['name']: [w['attached'] for w in s['windows']] for s in results[0]}
+wait_for_start(other_domain_window, 'three')
+assert set(list_sessions()) == {'default', 'mail', 'third'}
+# only the session is detached
+boss.domains.detach(kitty.domain, 'mail')
+wait_for(lambda: b.id in boss.closed, 'the window to be detached')
+wait_for(lambda: list_sessions()['mail'] == [False], 'the daemon to know of it')
+assert a.child.state is State.attached and alive(pid_b)
+# the whole domain
+boss.domains.detach(kitty.domain)
+wait_for(lambda: a.id in boss.closed and not kitty.domain.children, 'the other window to be detached')
+assert alive(pid_a) and alive(pid_b)
+assert other_domain_window.id in boss.window_id_map
+# closing after attaching again ends the programs
+for src, session in ((a, 'default'), (b, 'mail')):
+    child = DomainChild.for_running_program(kitty.domain, session, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, True)
+    new_window.counter += 1
+    w = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None)
+    child.add_to_monitor(boss.child_monitor, w.id, w.screen)
+    boss.window_id_map[w.id] = w
+    child.resize(boss.child_monitor, w.id, (10, 80, 800, 200))
+    child.mark_terminal_ready()
+    wait_for(lambda: child.state is State.attached, 'attaching')
+    boss.mark_window_for_close(w.id)
+boss.mark_window_for_close(other_domain_window.id)
+wait_for(lambda: not any(map(alive, (pid_a, pid_b))), 'the programs to end')
+print('ok', flush=True)
+os._exit(0)
+"""
+
+
 class TestDomains(BaseTest):
     def run_script(self, script):
         with tempfile.TemporaryDirectory(prefix='kd') as tdir:
@@ -321,6 +374,9 @@ class TestDomains(BaseTest):
 
     def test_domain_life_cycle(self):
         self.run_script(LIFE_CYCLE)
+
+    def test_domain_detach(self):
+        self.run_script(DETACH)
 
     def test_domain_control(self):
         self.run_script(CONTROL)

@@ -2,20 +2,26 @@
 # License: GPLv3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
 import json
+import os
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
+from kitty.domain_connect import Connector, Target, restore_tab
 from kitty.domain_layout import (
     MAX_LAYOUT_SIZE,
     MAX_SPLITS_DEPTH,
     OSWindowLayout,
+    TabLayout,
+    WindowLayout,
+    all_groups,
     arrange_windows,
     os_window_layout,
     read_os_window_layout,
     uids_in,
 )
+from kitty.domains import DomainChild, DomainError
 from kitty.layout.interface import all_layouts, create_layout_object_for, evict_cached_layouts
 from kitty.tabs import Tab as RealTab
 from kitty.tabs import TabManager
@@ -35,6 +41,12 @@ class DomainWindow(CountingWindow):
         super().__init__(win_id)
         self.uid = uid
         self.user_vars: dict[str, str] = {}
+
+    def update_effective_padding(self) -> None:
+        pass
+
+    def set_user_var(self, k: str, v: str) -> None:
+        self.user_vars[k] = v
 
 
 class LayoutTab:
@@ -76,11 +88,26 @@ class LayoutTab:
         self.relayout()
         return w
 
+    restoring_layout = RealTab.restoring_layout
+    allow_relayouts = True
+
+    def _set_current_layout(self, layout: str) -> None:
+        self.use(layout)
+
+    def add_domain_window(self, child, title=None, overlay_for=None, dock=None, dock_owner=None, os_window_dock=False, floating=None) -> DomainWindow:
+        LayoutTab.last_id += 1
+        w = self.add(LayoutTab.last_id, child, dock, floating, dock_owner, overlay_for or 0)
+        w.override_title = title or ''
+        return w
+
+    last_id = 1000
+
     def active_window_changed(self) -> None:
         pass
 
     def relayout(self) -> None:
-        self.current_layout(self.windows)
+        if self.allow_relayouts:
+            self.current_layout(self.windows)
 
     def geometries(self) -> dict[str, tuple[int, int, int, int]]:
         return {w.uid: tuple(w.geometry)[:4] for w in self.windows}
@@ -97,6 +124,10 @@ def layout_of(*tabs: LayoutTab, active: int = 0, docks: tuple[WindowGroup, ...] 
 
     tm = TM(active_tab=tabs[active], os_window_docks=docks, os_window_floats=floats, wm_class='c', wm_name='n')
     return os_window_layout(cast(TabManager, tm), uid_of, {'width': 800, 'height': 600, 'state': 'maximized', 'x': -5, 'y': 7})
+
+
+def windows_in(doc: OSWindowLayout) -> list[WindowLayout]:
+    return [w for g in all_groups(doc) for w in g['windows']]
 
 
 def simple(num: int = 2) -> OSWindowLayout:
@@ -206,6 +237,84 @@ class TestDomainLayout(BaseTest):
         self.ae(tab.windows.active_window.id, 9)
         self.ae(t['active_window'], 4)
         self.assertIsNone(layout_of(only_local))
+        # create the windows again
+        new = LayoutTab(3, '', 'grid')
+        restore_tab(cast(RealTab, new), t, cast(Callable[[str], DomainChild], lambda uid: uid))
+        doc2 = layout_of(new)
+        assert doc2 is not None
+        ids = {w['uid']: w['id'] for w in windows_in(doc)}
+
+        def comparable(t: TabLayout) -> list[object]:
+            groups = [{**g, 'windows': [w | {'id': ids[w['uid']]} for w in g['windows']]} for g in t['groups']]
+            groups.sort(key=lambda g: g['windows'][0]['id'])  # docks are before floats
+            return [t['layout'], t['enabled_layouts'], groups]
+
+        self.ae(comparable(doc2['tabs'][0]), comparable(t))
+        self.ae(new.windows.active_window.uid, 'u4')
+
+    def test_domain_connecting(self):
+        requests: list[str] = []
+        prompts: list[tuple[str, Callable[[str], None]]] = []
+        choices: list[Callable[[object], None]] = []
+        opened: list[tuple[str, bool]] = []
+        windows = [{'uid': 'u1', 'argv': ['sh'], 'cwd': '/', 'pid': 1, 'title': 'a\x1btitle'}]
+        ours, other = os.getpid(), os.getpid() + 1
+        sessions: list[dict[str, object]] = []
+        fail = ''
+
+        class FakeDomain:
+            features = frozenset({'layouts'})
+            children = ()
+
+            def request(self, cmd, args, callback):
+                requests.append(cmd)
+                callback({'sessions': sessions, 'layouts': []}, DomainError('failed', fail) if fail else None)
+
+        class TestConnector(Connector):
+            def open(self, session, documents):
+                opened.append((session['name'], self.take_control))
+
+            def start_shell(self, session_name):
+                opened.append((f'new:{session_name}', self.take_control))
+
+        errors = []
+        domain = FakeDomain()
+        boss = SimpleNamespace(
+            domains=SimpleNamespace(get=lambda address: domain),
+            choose=lambda msg, callback, *a, **kw: prompts.append((msg, callback)),
+            choose_entry=lambda title, entries, callback: choices.append((list(entries), callback)),
+            show_error=lambda *a: errors.append(a),
+        )
+
+        def connect(*s, session=None, take_control=False):
+            sessions[:] = [{'name': name, 'controlled_by': by, 'windows': windows} for name, by in s]
+            del requests[:], prompts[:], choices[:], opened[:], errors[:]
+            TestConnector(boss, Target('local:x', session), take_control).start()
+            return opened
+
+        self.ae(connect(), [('new:default', False)])
+        self.ae(connect(('a', 0)), [('a', False)])
+        self.ae(requests, ['list', 'get-layouts'])
+        self.ae(connect(('a', 0), session='b'), [('new:b', False)])
+        self.ae(connect(('a', ours)), [('a', True)])
+        # controlled by another kitty
+        self.ae(connect(('a', other), take_control=True), [('a', True)])
+        self.ae(connect(('a', other)), [])
+        prompts[0][1]('c')
+        self.ae(opened, [])
+        prompts[0][1]('t')
+        self.ae(opened, [('a', True)])
+        # several sessions
+        self.ae(connect(('a', 0), ('b', other)), [])
+        entries, chosen = choices[0]
+        self.ae([text for _, text in entries], ['local:x a — one window: atitle', 'local:x b — one window: atitle [used by another kitty]'])
+        chosen(None)
+        self.ae(opened, [])
+        chosen(entries[0][0])
+        self.ae(opened, [('a', False)])
+        fail = 'some problem'
+        self.ae(connect(('a', 0)), [])
+        self.ae(errors, [('Failed to connect to the domain: local:x', fail)])
 
     def test_domain_layout_arrange_windows(self):
         def arrange(*docs, uids):
