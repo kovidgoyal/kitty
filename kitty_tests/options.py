@@ -495,6 +495,15 @@ version
     t('-1 -v0', fails=True, version_called=True)
     t('-1 --version', fails=True, version_called=True)
     t('-f=3.142 --int 17', float=3.142, int=17)
+    # only the last flag in a group can take a value
+    for flag in 'slcif':
+        t(f'-{flag}1 x', fails=f'-{flag} flag must be followed by a value not another flag')
+        t(f'-{flag}0=x', fails=f'-{flag} flag must be followed by a value not another flag')
+    t('-s1', fails='-s flag must be followed by a value not another flag')
+    t('-1l', fails='-l flag must be followed by an argument')
+    t('-1s x y', leftover=['y'], bool_set=True, simple_string='x')
+    t('-10l=a -s b -1', bool_set=True, bool_reset=False, list=['a'], simple_string='b')
+    t('-01c b -l x', bool_set=True, bool_reset=False, choice='b', list=['x'])
 
 
 def font_size_clamping(self: 'BaseTest') -> None:
@@ -594,6 +603,10 @@ def launcher(self):
         test(cmdline, assertions)
 
     t('', original_argv=[kexe], argv=[])
+    for cmdline in ('-o1 font_size=12', '-ofont_size=12', '-1c1', '-T1 x'):
+        cp = subprocess.run([kexe, '+testing-launcher-code'] + cmdline.split(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.assertEqual(cp.returncode, 1, cmdline)
+        self.assertIn('must be followed by a value not another flag', cp.stderr.decode(), cmdline)
     t(
         '--title=xxx --start-as maximized -c=a -c b cat',
         title='xxx',

@@ -439,7 +439,12 @@ parse_cli_loop(CLISpec *spec, bool save_original_argv, int argc, char **argv) {
                         for (const char *letter = arg + 1; *letter; letter++) {
                             flag[1] = *letter;
                             if (letter[1]) {
-                                if (!process_cli_arg(spec, flag, NULL, NULL)) return false;
+                                // only the last flag in a group can have a value
+                                if (!is_alias_bool(spec, flag, &dest_for_current_arg)) {
+                                    if (!spec->errmsg) set_err("The %s flag must be followed by a value not another flag.", yellow_text(flag));
+                                    return false;
+                                }
+                                if (!process_cli_arg(spec, flag, NULL, dest_for_current_arg)) return false;
                             } else {
                                 if (is_alias_bool(spec, flag, &dest_for_current_arg) || payload) {
                                     if (!process_cli_arg(spec, flag, payload, dest_for_current_arg)) return false;

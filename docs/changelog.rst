@@ -495,6 +495,11 @@ Detailed list of changes
 - Fix a rare failure to notice that a background process has exited, when it
   exits immediately after being started
 
+- Fix a crash when a single letter flag that takes a value is not the last
+  flag in a group, such as ``kitty -o1 font_size=12``, and the value of such a
+  flag, as in ``kitty -T1 x``, being silently dropped. Now an error is
+  reported, as is done by kittens (:pull:`11164`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
