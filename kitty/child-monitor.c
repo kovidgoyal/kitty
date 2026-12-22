@@ -964,6 +964,7 @@ resize_pty(ChildMonitor *self, PyObject *args) {
     unsigned long window_id;
     struct winsize dim;
     int fd = -1;
+    pid_t pid = 0;
     if (!PyArg_ParseTuple(args, "kHHHH", &window_id, &dim.ws_row, &dim.ws_col, &dim.ws_xpixel, &dim.ws_ypixel)) return NULL;
     children_mutex(lock);
 #define FIND(queue, count)                   \
@@ -971,6 +972,7 @@ resize_pty(ChildMonitor *self, PyObject *args) {
         for (size_t i = 0; i < count; i++) { \
             if (queue[i].id == window_id) {  \
                 fd = queue[i].fd;            \
+                pid = queue[i].pid;          \
                 break;                       \
             }                                \
         }                                    \
@@ -978,7 +980,10 @@ resize_pty(ChildMonitor *self, PyObject *args) {
     FIND(children, self->count);
     if (fd == -1) FIND(add_queue, add_queue_count);
     if (fd != -1) {
-        if (!pty_resize(fd, &dim)) PyErr_SetFromErrno(PyExc_OSError);
+        // The fd of a program run by the daemon of a domain is a socket, not a
+        // pty, its size is sent to the daemon instead. Linux fails the ioctl()
+        // with ENOTTY but macOS with EOPNOTSUPP.
+        if (pid != 0 && !pty_resize(fd, &dim)) PyErr_SetFromErrno(PyExc_OSError);
     } else log_error("Failed to send resize signal to child with id: %lu (children count: %u) (add queue: %zu)", window_id, self->count, add_queue_count);
     children_mutex(unlock);
     if (PyErr_Occurred()) return NULL;

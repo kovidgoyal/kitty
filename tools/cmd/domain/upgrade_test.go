@@ -42,7 +42,7 @@ func TestDomainUpgradeFailure(t *testing.T) {
 	// more input than the terminal and the pipe have space for
 	marker := filepath.Join(t.TempDir(), "marker")
 	const amount = 1024 * 1024
-	busy, bconn := c.run(fmt.Sprintf(`stty raw -echo </dev/tty; echo ready; until [ -e "%s" ]; do sleep 0.01; done; echo a$(wc -c)b; echo c$(head -c %d </dev/tty | wc -c)d; read x </dev/tty`, marker, amount), func(a *NewWindowArgs) {
+	busy, bconn := c.run(fmt.Sprintf(`stty raw -echo </dev/tty; echo ready; until [ -e "%s" ]; do sleep 0.01; done; echo a$(wc -c | tr -d ' ')b; echo c$(head -c %d </dev/tty | wc -c | tr -d ' ')d; read x </dev/tty`, marker, amount), func(a *NewWindowArgs) {
 		a.Stdin = make([]byte, amount)
 		a.Group = "busy"
 	})

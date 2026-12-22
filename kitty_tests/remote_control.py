@@ -1088,8 +1088,12 @@ for i in range(200):
 pid, s = domain()
 big = os.urandom(1024 * 1024)
 assert send_message_to_domain(pid, big)
-# read in another process as shutdown_monitor() does not release the GIL
-child = os.fork()
+# read in another process as shutdown_monitor() does not release the GIL. The
+# child only reads, so it is safe to fork, even though the I/O thread is running.
+import warnings
+with warnings.catch_warnings():
+    warnings.simplefilter('ignore', DeprecationWarning)
+    child = os.fork()
 if child == 0:
     os._exit(0 if recv_frame(s) == (big, []) else 1)
 cm.shutdown_monitor()

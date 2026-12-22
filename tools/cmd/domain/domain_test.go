@@ -33,6 +33,23 @@ func init() {
 	process_info_interval = 10 * time.Millisecond
 }
 
+func TestMain(m *testing.M) {
+	// The sockets for remote control are in the cache directory, whose path can
+	// be too long for a socket, for example, when HOME is a temporary directory on macOS
+	dir := ""
+	if os.Getenv("KITTY_CACHE_DIRECTORY") == "" {
+		if d, err := os.MkdirTemp("", "kdc"); err == nil {
+			dir = d
+			_ = os.Setenv("KITTY_CACHE_DIRECTORY", dir)
+		}
+	}
+	code := m.Run()
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
+	os.Exit(code)
+}
+
 type test_daemon struct {
 	t       *testing.T
 	address Address
@@ -757,10 +774,14 @@ func TestDomainPrograms(t *testing.T) {
 	if e := c.next_event(); !strings.Contains(e, `"exit_status":143`) {
 		t.Fatalf("Unexpected event: %s", e)
 	}
-	// programs run in the background keep the window open, unless close_on_child_death is set
-	_, conn = c.run("trap '' HUP; (sleep 0.1; echo background) & echo foreground")
-	read_until(t, conn, "background")
-	c.next_event()
+	// programs run in the background keep the window open, unless
+	// close_on_child_death is set. Not on macOS, where the terminal is revoked
+	// when the program that leads its session ends.
+	if runtime.GOOS != "darwin" {
+		_, conn = c.run("trap '' HUP; (sleep 0.1; echo background) & echo foreground")
+		read_until(t, conn, "background")
+		c.next_event()
+	}
 	_, conn = c.run("trap '' HUP; (exec sleep 5) & echo foreground", func(a *NewWindowArgs) { a.CloseOnChildDeath = true })
 	start := time.Now()
 	read_until(t, conn, "foreground")

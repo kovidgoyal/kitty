@@ -301,7 +301,7 @@ write(login, b'secret\\n')
 wait_for(lambda: login.id in boss.closed, 'the login window to close')
 wait_for_start(flood, 'y')
 wait_for(lambda: w.child.state is State.attached and w.screen.grman.image_count == 1, 'image')
-assert text(w).startswith(os.path.join(tdir, 'home') + ':local:a b::xterm-kitty'), text(w)
+assert message(w).startswith(os.path.join(tdir, 'home') + ':local:a b::xterm-kitty'), text(w)
 with open(os.path.join(tdir, 'ssh-args')) as f:
     args = f.read()
 assert '-o Compression=yes' in args and args.endswith(' -T -l me -p 23 host.test\\n'), args
@@ -551,7 +551,7 @@ def wait_for_marker(name): return f'until [ -e "{marker(name)}" ]; do sleep 0.01
 
 STDIN = b'x' * (512 * 1024)
 a = new_window('i=0; while [ $i -lt 30 ]; do i=$((i+1)); echo "line $i"; done; while read x; do echo "got $x"; done')
-busy = kitty.new_window(wait_for_marker('read') + 'echo "size $(wc -c)"; exec sleep 100', stdin=STDIN)
+busy = kitty.new_window(wait_for_marker('read') + 'echo size $(wc -c); exec sleep 100', stdin=STDIN)
 ends = new_window('echo ends; ' + wait_for_marker('end') + 'exit 7')
 gone = new_window('echo gone; ' + wait_for_marker('gone') + 'exit 8')
 wait_for_start(a, 'line 30')
@@ -621,7 +621,7 @@ assert 'gone' in text(g) and 'exit code: 8' in text(g), text(g)
 press_enter(g)
 # all the input arrives
 touch('read')
-wait_for(lambda: f'size {len(STDIN)}' in text(busy).replace('  ', ' '), 'all the input')
+wait_for(lambda: f'size {len(STDIN)}' in text(busy), 'all the input')
 # the scrollback is kept
 detach(a)
 a2 = attach(a)
