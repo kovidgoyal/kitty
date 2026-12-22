@@ -94,8 +94,13 @@ there is no connection is discarded. A connection over which nothing arrives for
 considered to be lost, there is no need to setup keep alive messages for :program:`ssh`.
 
 The other computer needs :program:`kitten` with support for domains, that
-is, version 1.0.0 or newer. If there is no :program:`kitten` in the :envvar:`PATH` there, it is
-installed the same way as by the ssh kitten.
+is, version 1.0.0 or newer. If there is none, it is installed the same way as by the ssh kitten, or if the
+ssh kitten already installed an older one, that is updated. A :program:`kitten` you installed yourself is not changed.
+
+.. note::
+   Until version 1.0.0 is released, the :ref:`nightly build <nightly>` of :program:`kitten` is installed for domains.
+   To get a newer nightly build later, run ``~/.local/share/kitty-ssh-kitten/kitty/bin/kitten update-self
+   --fetch-version nightly`` on the other computer, followed by ``kitten domain upgrade`` with the same :program:`kitten`.
 
 Programs are run with the environment of the other computer, as when logging in to it. Only the
 variables set with :option:`launch --env` or ``env`` in :file:`ssh.conf` are added to it. The directory

@@ -83,7 +83,9 @@ case "$(command uname -m)" in
     *) die "Unknown CPU architecture $(command uname -m)";;
 esac
 
-url="https://github.com/kovidgoyal/kitty/releases/latest/download/kitten-$OS-$arch"
+release="latest/download"
+[ "$KITTEN_DOWNLOAD_VERSION" = "nightly" ] && release="download/nightly"
+url="https://github.com/kovidgoyal/kitty/releases/$release/kitten-$OS-$arch"
 
 printf "\033[33mkitten needs to be installed\033[m\n\n"
 command mkdir -p "$install_dir"

@@ -26,13 +26,19 @@ const (
 	DomainShellIntegrationEnvVar = "KITTY_DOMAIN_SHELL_INTEGRATION"
 )
 
-// Runs the first kitten that has support for domains, the name of the domain is $0. There
+// The version of kitten to install for domains when there is none that supports them on the
+// other computer: latest or nightly. TODO: Change to latest once there is a release that has domains.
+const domain_kitten_version = "nightly"
+
+// Runs the first kitten that has support for domains, the name of the domain is $0. If there is none, the
+// kitten installed by the ssh kitten is updated. Running that kitten installs it, if needed. There
 // must not be any single quotes, exclamation marks, backslashes or newlines in it, for the sake of login shells.
-const domain_bridge_script = `for k in kitten "$SSH_KITTEN_KITTY_DIR/kitten"; do ` +
-	`command -v "$k" >/dev/null 2>&1 || continue; ` +
-	`e=$("$k" domain bridge --help 2>&1 >/dev/null) && exec "$k" domain bridge "local:$0"; ` +
-	`done; ` +
-	`[ -n "$e" ] && printf "%s" "$e" >&2; echo >&2; ` +
+const domain_bridge_script = `n="$0"; k="$SSH_KITTEN_KITTY_DIR/kitten"; ` +
+	`try() { command -v "$1" >/dev/null 2>&1 || return 1; ` +
+	`e=$(KITTEN_DOWNLOAD_VERSION=` + domain_kitten_version + ` "$1" domain bridge --help 2>&1 >/dev/null) && exec "$1" domain bridge "local:$n"; return 1; }; ` +
+	`try kitten; try "$k"; ` +
+	`u=$("$k" update-self --fetch-version ` + domain_kitten_version + ` 2>&1 >/dev/null) && try "$k"; ` +
+	`printf "%s" "$e" "$u" >&2; echo >&2; ` +
 	`echo "There is no kitten that supports domains on the remote computer, install a recent version of kitty or kitten on it" >&2; exit 1`
 
 // The ssh command to connect to the domain with the specified name. The settings

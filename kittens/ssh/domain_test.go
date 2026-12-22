@@ -48,8 +48,11 @@ func TestSSHCommandForDomain(t *testing.T) {
 
 	// run what ssh would run on the other computer
 	const old_kitten = "#!/bin/sh\necho Unknown command: domain >&2; exit 1\n"
-	const new_kitten = "#!/bin/sh\n[ \"$3\" = \"--help\" ] && exit 0\necho \"$1:$2:$3:$" + DomainShellEnvVar + ":$MY_VAR\"; exec cat\n"
-	run := func(interpreter, in_path, installed string) (string, string, error) {
+	const new_kitten = "#!/bin/sh\n[ \"$1\" = \"--version\" ] && exit 0\n[ \"$3\" = \"--help\" ] && exit 0\necho \"$1:$2:$3:$" + DomainShellEnvVar + ":$MY_VAR\"; exec cat\n"
+	const updatable_kitten = "#!/bin/sh\n[ \"$*\" = \"update-self --fetch-version nightly\" ] || exit 1\ncp \"$HOME/new-kitten\" \"$0.new\" && mv \"$0.new\" \"$0\"\n"
+	// nothing is actually downloaded
+	const curl = "#!/bin/sh\ncase \"$2\" in\n*/releases/download/nightly/kitten-*.xz) exit 1;;\n*/releases/download/nightly/kitten-*) cat \"$HOME/new-kitten\";;\n*) exit 1;;\nesac\n"
+	run := func(interpreter, in_path, installed, nightly string) (string, string, error) {
 		t.Helper()
 		set_conf("interpreter " + interpreter + "\nlogin_shell sh\nenv MY_VAR=x y\nremote_kitty no\n")
 		c, err := CommandForDomain("host.test", "", "", nil, "a b", false)
@@ -57,7 +60,9 @@ func TestSSHCommandForDomain(t *testing.T) {
 			t.Fatal(err)
 		}
 		home := t.TempDir()
-		for path, text := range map[string]string{"bin/kitten": in_path, "installed/kitten": installed} {
+		for path, text := range map[string]string{
+			"bin/kitten": in_path, "bin/curl": curl, "new-kitten": nightly, ".local/share/kitty-ssh-kitten/kitty/install-tool/kitten": installed,
+		} {
 			path = filepath.Join(home, path)
 			if text == "" {
 				continue
@@ -102,16 +107,24 @@ func TestSSHCommandForDomain(t *testing.T) {
 		}
 		return greeting + string(rest), stderr.String(), err
 	}
+	expected = "domain:bridge:local:a b:sh:x y\n\x00for the\ndaemon"
 	for _, interpreter := range []string{"sh", "python3"} {
 		if _, err := exec.LookPath(interpreter); err != nil {
 			continue
 		}
-		out, errs, err := run(interpreter, new_kitten, "")
-		if err != nil || out != "domain:bridge:local:a b:sh:x y\n\x00for the\ndaemon" {
+		out, errs, err := run(interpreter, new_kitten, "", "")
+		if err != nil || out != expected {
 			t.Fatalf("Unexpected output with %s: %#v with error: %v and STDERR: %s", interpreter, out, err, errs)
 		}
 	}
-	if out, errs, err := run("sh", old_kitten, ""); err == nil || !strings.Contains(errs, "no kitten that supports domains") {
+	for name, x := range map[string][2]string{
+		"none": {}, "old in PATH": {old_kitten, ""}, "old installed": {"", updatable_kitten}, "both old": {old_kitten, updatable_kitten}, "installed": {old_kitten, new_kitten},
+	} {
+		if out, errs, err := run("sh", x[0], x[1], new_kitten); err != nil || out != expected {
+			t.Fatalf("Unexpected output when the kitten on the other computer is: %s: %#v with error: %v and STDERR: %s", name, out, err, errs)
+		}
+	}
+	if out, errs, err := run("sh", old_kitten, "", old_kitten); err == nil || !strings.Contains(errs, "no kitten that supports domains") {
 		t.Fatalf("Unexpected output with an old kitten: %#v and STDERR: %s", out, errs)
 	}
 }
