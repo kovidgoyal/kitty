@@ -13,7 +13,8 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from enum import Enum, auto
 from functools import partial
-from typing import NamedTuple, TypedDict, cast
+from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
+from uuid import uuid4
 
 from .child import BaseChild, PreparedCommand, ProcessDesc
 from .constants import clear_handled_signals, kitten_exe
@@ -39,12 +40,19 @@ from .fast_data_types import (
 from .options.utils import parse_domain_address
 from .utils import color_as_int, log_error
 
+if TYPE_CHECKING:
+    from .domain_layout import Geometry
+    from .tabs import TabManager
+    from .window import Window
+
 PROTOCOL_VERSION = 1  # must be the same as protocol_version in protocol.go
 DEFAULT_SESSION = 'default'
 START_TIMEOUT = 20.0  # seconds, longer than that of the kitten that starts the daemon
 MIN_RETRY_DELAY = 0.5
 MAX_RETRY_DELAY = 30.0
 MAX_STDIN_SIZE = 32 * 1024 * 1024  # must fit in a message, see max_message_size in protocol.go
+LAYOUT_SAVE_DELAY = 0.25  # seconds
+FEATURE_LAYOUTS = 'layouts'
 # The error code used for all requests that were not answered
 DISCONNECTED = 'disconnected'
 
@@ -179,6 +187,9 @@ class Domain:
         self.start_timer = 0
         # The exit codes of programs that ended before the response with their uid was received
         self.early_exits: dict[str, int] = {}
+        self.features: frozenset[str] = frozenset()
+        # The layouts the daemon has from this kitty, by session and id
+        self.sent_layouts: dict[tuple[str, str], str] = {}
 
     def request(self, cmd: str, args: Mapping[str, JSONValue], callback: Callback = ignore_result, fd: int = -1) -> None:
         """Takes ownership of fd, which is sent with the request. The callback is always called, later."""
@@ -256,6 +267,7 @@ class Domain:
                 self.disconnect(str(err))
             return
         self.connecting = False
+        self.features = frozenset(cast(list[str], result.get('features') or ()))
         self.retry_delay = MIN_RETRY_DELAY
         queue, self.queue = self.queue, []
         for q in queue:
@@ -275,6 +287,7 @@ class Domain:
 
     def on_event(self, event: str, data: Result) -> None:
         if event == 'control-lost':
+            self.sent_layouts.clear()
             for c in tuple(self.children):
                 c.on_control_lost()
             return
@@ -296,6 +309,7 @@ class Domain:
 
     def on_connection_closed(self, reason: str = 'The connection to the daemon was lost') -> None:
         self.peer_id, self.connecting = 0, False
+        self.sent_layouts.clear()
         queue, self.queue = self.queue, []
         for q in queue:
             if q.fd > -1:
@@ -327,12 +341,28 @@ class Domain:
         # the daemon keeps running as long as it has clients
         if self.peer_id and not self.children and not self.waiting:
             peer_id, self.peer_id = self.peer_id, 0
+            self.sent_layouts.clear()
             close_connection_to_domain(peer_id)
+
+    def send_layout(self, session: str, layout_id: str, layout: str, uids: list[str]) -> None:
+        key = session, layout_id
+        if not self.peer_id or self.connecting or FEATURE_LAYOUTS not in self.features or self.sent_layouts.get(key) == layout:
+            return
+        self.sent_layouts[key] = layout
+
+        def on_response(result: Result, err: DomainError | None) -> None:
+            if err is not None:
+                self.sent_layouts.pop(key, None)
+                if err.code != 'controlled-elsewhere':
+                    ignore_result(result, err)
+
+        self.request('set-layout', {'session': session, 'id': layout_id, 'layout': layout, 'uids': uids}, on_response)
 
 
 class Domains:
     def __init__(self) -> None:
         self.by_address: dict[str, Domain] = {}
+        self.layout_timer = 0
 
     def get(self, address: str) -> Domain:
         ans = self.by_address.get(address)
@@ -356,6 +386,56 @@ class Domains:
     def on_connection_closed(self, peer_id: int) -> None:
         if (d := self.for_peer(peer_id)) is not None:
             d.on_connection_closed()
+
+    # Saving how the windows are arranged {{{
+    def on_layout_change(self) -> None:
+        """Called often, whenever something that is saved might have changed in any tab"""
+        if not self.layout_timer and any(d.children for d in self.by_address.values()):
+            self.layout_timer = add_timer(self.save_layouts, LAYOUT_SAVE_DELAY, False)
+
+    def save_layouts(self, timer_id: int | None = None) -> None:
+        if timer_id is None and self.layout_timer:
+            remove_timer(self.layout_timer)
+        self.layout_timer = 0
+        if any(d.children for d in self.by_address.values()):
+            from .domain_layout import current_geometry
+
+            for tm in get_boss().all_tab_managers:
+                self.save_layout_of(tm, current_geometry(tm.os_window_id))
+
+    def on_os_window_closed(self, tm: 'TabManager', x: int, y: int, width: int, height: int) -> None:
+        """Called before the windows in tm are destroyed, but after the OS window is"""
+        if (g := tm.domain_layout_geometry) is not None:
+            g = g.copy()
+            g['width'], g['height'] = width, height
+            if 'x' in g:
+                g['x'], g['y'] = x, y
+        self.save_layout_of(tm, g)
+
+    def save_layout_of(self, tm: 'TabManager', geometry: 'Geometry | None') -> None:
+        from .domain_layout import MAX_LAYOUT_SIZE, os_window_layout, uids_in
+
+        children = [w.child for tab in tm for w in tab if isinstance(w.child, DomainChild)]
+        # When another kitty controls a session, the arrangement of its windows there is what matters
+        attached = {(c.domain, c.session): None for c in children if c.state is State.attached}
+        if not attached:
+            return
+        tm.domain_layout_id = tm.domain_layout_id or uuid4().hex
+        tm.domain_layout_geometry = geometry or tm.domain_layout_geometry
+        for domain, session in attached:
+
+            def uid_of(w: 'Window', domain: Domain = domain, session: str = session) -> str:
+                c = w.child
+                return c.uid if isinstance(c, DomainChild) and c.is_in_daemon and c.domain is domain and c.session == session else ''
+
+            if (doc := os_window_layout(tm, uid_of, tm.domain_layout_geometry)) is not None:
+                data = json.dumps(doc)
+                if len(data) > MAX_LAYOUT_SIZE:
+                    log_error(f'Not saving how the windows in the domain {domain.address} are arranged as it needs too much space: {len(data)} bytes')
+                else:
+                    domain.send_layout(session, tm.domain_layout_id, data, uids_in(doc))
+
+    # }}}
 
     def on_config_reload(self) -> None:
         children = [c for d in self.by_address.values() for c in d.children if c.state is State.attached]
@@ -388,6 +468,7 @@ class DomainChild(BaseChild):
 
     # Must be set before fork() is called
     domain: Domain
+    session: str = DEFAULT_SESSION
     command: PreparedCommand | None = None
     uid: str = ''
     window_id: int = 0
@@ -462,7 +543,7 @@ class DomainChild(BaseChild):
         self.state = State.starting
         opts = get_options()
         args = {
-            'session': DEFAULT_SESSION,
+            'session': self.session,
             'argv': self.command.argv,
             'env': self.command.env,
             'cwd': self.command.cwd,
@@ -506,6 +587,7 @@ class DomainChild(BaseChild):
 
     def on_attached(self, size: tuple[int, int, int, int]) -> None:
         self.state = State.attached
+        get_boss().domains.on_layout_change()
         if self.size != size:
             self.domain.request('resize', {'uid': self.uid, 'size': self.window_size})
         if not self.is_monitored:

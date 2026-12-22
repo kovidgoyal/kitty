@@ -80,6 +80,7 @@ from .window import CwdRequest, Watchers, Window, WindowCreationSpec, WindowDict
 from .window_list import WindowGroup, WindowList
 
 if TYPE_CHECKING:
+    from .domain_layout import Geometry
     from .fast_data_types import OSWindowGeometry
     from .scrollback_pager import StdinStream
 
@@ -593,43 +594,15 @@ class Tab:  # {{{
 
         launch_cmds = []
         active_group = self.windows.active_group
-        # Docks and floats are launched immediately after the group they are
-        # attached to, so that it is the active group when they are created. Tab
-        # docks and floats come next, followed by the OS window docks and floats.
-        # Modal floats, along with any overlays in their groups, are not saved:
-        # they are transient dialogs, restoring one would block its tab as soon
-        # as the session is loaded.
         groups: list[WindowGroup] = []
         dock_args: dict[int, list[str]] = {}
-        for g in self.windows.groups:
-            groups.append(g)
-            for d in g.docks:
-                if d.dock is not None:
-                    groups.append(d)
-                    dock_args[d.id] = d.dock.as_launch_args('window')
-            for d in g.floats:
-                if d.floating is not None and not d.floating.modal:
-                    groups.append(d)
-                    dock_args[d.id] = d.floating.as_launch_args('window')
-        for d in self.windows.tab_docks:
-            if d.dock is not None:
-                groups.append(d)
-                dock_args[d.id] = d.dock.as_launch_args('tab')
-        for d in self.windows.tab_floats:
-            if d.floating is not None and not d.floating.modal:
-                groups.append(d)
-                dock_args[d.id] = d.floating.as_launch_args('tab')
         os_window_dock_ids: set[int] = set()
-        for d in os_window_docks:
-            if d.dock is not None:
-                groups.append(d)
-                dock_args[d.id] = d.dock.as_launch_args('os-window')
-                os_window_dock_ids.add(d.id)
-        for d in os_window_floats:
-            if d.floating is not None and not d.floating.modal:
-                groups.append(d)
-                dock_args[d.id] = d.floating.as_launch_args('os-window')
-                os_window_dock_ids.add(d.id)
+        for g, scope in self.windows.groups_to_save(os_window_docks, os_window_floats):
+            groups.append(g)
+            if scope is not None and (attachment := g.dock or g.floating) is not None:
+                dock_args[g.id] = attachment.as_launch_args(scope)
+                if scope == 'os-window':
+                    os_window_dock_ids.add(g.id)
         session_base_dir = os.path.dirname(session_path) if session_path else ''
 
         def make_relative(cwd: str) -> str:
@@ -879,6 +852,7 @@ class Tab:  # {{{
                 self.windows.force_show_title_bars = False
             self.update_floating_windows()
             self.relayout_borders()
+            get_boss().domains.on_layout_change()
 
     def update_floating_windows(self) -> None:
         "Tell the rendering code which windows are floating, in stacking order, bottommost first, and which is a modal popup"
@@ -2156,6 +2130,9 @@ class TabManager:  # {{{
     has_indeterminate_progress: bool = False
     tab_being_dropped: TabBeingDropped | None = None
     window_being_dropped: WindowBeingDropped | None = None
+    # See Domains.save_layout_of()
+    domain_layout_id: str = ''
+    domain_layout_geometry: 'Geometry | None' = None
     window_drag_target_tab_id: int = 0
     window_drag_over_me: bool = False
     drag_hover: DragHover | None = None
@@ -2403,6 +2380,7 @@ class TabManager:  # {{{
     def mark_tab_bar_dirty(self) -> None:
         should_be_shown = not self.tab_bar_hidden and self.tab_bar_should_be_visible
         mark_tab_bar_dirty(self.os_window_id, should_be_shown)
+        get_boss().domains.on_layout_change()
         w = self.active_window or self.any_window
         if w is not None:
             data = {'tab_manager': self}

@@ -41,6 +41,7 @@ domains.systemd_move_pid_into_new_scope = on_daemon_start
 
 class Boss:
     encryption_public_key = listening_on = ''
+    all_tab_managers = ()
 
     def __init__(self):
         self.domains = Domains()
@@ -215,6 +216,26 @@ wait_for_start(a, 'one')
 wait_for_start(b, 'two')
 pid = a.child.root_pid, b.child.root_pid
 
+# storing how the windows are arranged
+def layouts():
+    results = []
+    kitty.domain.request('get-layouts', {'session': domains.DEFAULT_SESSION}, lambda result, err: results.append(result['layouts']))
+    wait_for(lambda: results, 'the layouts')
+    return [(x['id'], x['uids'], x['layout']) for x in results[0]]
+def send(layout_id, layout, *windows):
+    kitty.domain.send_layout(domains.DEFAULT_SESSION, layout_id, layout, [w.child.uid for w in windows])
+send('1', 'first', a, b)
+send('1', 'second', a, b)
+assert layouts() == [('1', [a.child.uid, b.child.uid], 'second')]
+num_requests = kitty.domain.last_request_id
+send('1', 'second', a, b)
+assert kitty.domain.last_request_id == num_requests, 'an unchanged layout was sent'
+send('2', 'other', b)
+assert layouts() == [('1', [a.child.uid], 'second'), ('2', [b.child.uid], 'other')]
+assert boss.domains.layout_timer  # started when a window was attached
+boss.domains.save_layouts()
+assert not boss.domains.layout_timer and boss.domains.layout_timer not in timers
+
 # another kitty takes control by attaching
 other = domains.Domain(address)
 boss.domains.by_address['other'] = other
@@ -234,6 +255,9 @@ a2 = attach(a)
 wait_for(lambda: 'one' in text(a2) and a2.child.state is State.attached, 'the other kitty to attach')
 wait_for(lambda: all(w.child.state is State.controlled_elsewhere and w.child.is_disconnected for w in (a, b)), 'control to be lost')
 assert 'used by another kitty' in text(a)
+assert not kitty.domain.sent_layouts
+send('1', 'refused', a)
+assert layouts()[0][2] == 'second' and not kitty.domain.sent_layouts
 write(a2, b'typed\\n')
 wait_for(lambda: 'x=typed' in text(a2), 'input from the other kitty')
 

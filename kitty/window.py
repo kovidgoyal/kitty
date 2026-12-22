@@ -1795,6 +1795,8 @@ class Window:
             self.call_watchers(self.watchers.on_set_user_var, {'key': key, 'value': val})
         else:
             self.call_watchers(self.watchers.on_set_user_var, {'key': key, 'value': None})
+        if self.child.domain_address:
+            get_boss().domains.on_layout_change()
 
     # screen callbacks {{{
 

@@ -774,6 +774,28 @@ class WindowList:
                     return g
         return None
 
+    def groups_to_save(
+        self, os_window_docks: Iterable[WindowGroup] = (), os_window_floats: Iterable[WindowGroup] = ()
+    ) -> Iterator[tuple[WindowGroup, DockScope | None]]:
+        """
+        The groups with what they are docked to or float over, in the order in
+        which they have to be created again. The docks and floats of a normal
+        group follow it, so that it is the active group when they are created. Tab
+        docks and floats come next, followed by the OS window docks and floats,
+        if specified. Modal floats, along with any overlays in their groups, are
+        left out: they are transient dialogs, restoring one would block its tab.
+        """
+
+        def attached(docks: Iterable[WindowGroup], floats: Iterable[WindowGroup], scope: DockScope) -> Iterator[tuple[WindowGroup, DockScope]]:
+            yield from ((d, scope) for d in docks if d.dock is not None)
+            yield from ((f, scope) for f in floats if f.floating is not None and not f.floating.modal)
+
+        for g in self.groups:
+            yield g, None
+            yield from attached(g.docks, g.floats, 'window')
+        yield from attached(self.tab_docks, self.tab_floats, 'tab')
+        yield from attached(os_window_docks, os_window_floats, 'os-window')
+
     def main_window_for(self, window: WindowType) -> WindowType | None:
         "The window itself if it is a normal window, otherwise the active window of the normal group nearest to the dock or float"
         g = self.group_for_window(window)

@@ -5,7 +5,7 @@ import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
@@ -14,6 +14,15 @@ from kitty.os_window_size import WindowSize, WindowSizes, initial_window_size_fu
 from kitty.session import get_os_window_sizing_data, parse_session, save_as_session
 
 from .base import BaseTest, parse_bytes
+
+
+def fake_window_list(groups, **kw):
+    from kitty.window_list import WindowList
+
+    ans = SimpleNamespace(active_group=groups[0], groups=groups, tab_docks=(), tab_floats=(), dock_owner=lambda g: None)
+    ans.__dict__.update(kw)
+    ans.groups_to_save = MethodType(WindowList.groups_to_save, ans)
+    return ans
 
 
 class TestSessions(BaseTest):
@@ -203,14 +212,7 @@ class TestSessions(BaseTest):
             ]
             os_window_dock = windows[3]
             groups = [Group(w) for w in windows[:3]]
-            tab.windows = SimpleNamespace(
-                active_group=groups[1],
-                groups=groups,
-                tab_docks=(),
-                tab_floats=(),
-                dock_owner=lambda g: None,
-                is_in_os_window_scope=lambda w: w is os_window_dock,
-            )
+            tab.windows = fake_window_list(groups, active_group=groups[1], is_in_os_window_scope=lambda w: w is os_window_dock)
             tab.active_window = windows[1]
             tab.serialize_state_as_session = partial(Tab.serialize_state_as_session, cast(Tab, tab))
             tm = SimpleNamespace(tabs=[tab], active_tab=tab, wm_class='', wm_name='', os_window_docks=(), os_window_floats=())
@@ -311,7 +313,7 @@ class TestSessions(BaseTest):
                 (original / name).mkdir(parents=True)
             groups = [make_group(i, original / name) for i, name in enumerate(names, 1)]
             tab = SimpleNamespace(
-                windows=SimpleNamespace(active_group=groups[0], groups=groups, tab_docks=(), tab_floats=(), dock_owner=lambda g: None),
+                windows=fake_window_list(groups),
                 enabled_layouts=['tall'],
                 _current_layout_name='tall',
                 name=literal,
@@ -587,7 +589,7 @@ class TestSessions(BaseTest):
 
         groups = [Group(1, evil_cwd, evil_cwd), Group(2, '/home')]
         tab = SimpleNamespace(
-            windows=SimpleNamespace(active_group=groups[0], groups=groups, tab_docks=(), tab_floats=(), dock_owner=lambda g: None),
+            windows=fake_window_list(groups),
             enabled_layouts=['tall'],
             _current_layout_name='tall',
             name='name' + injected,

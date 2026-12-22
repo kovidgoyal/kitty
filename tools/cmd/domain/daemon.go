@@ -57,6 +57,7 @@ type session struct {
 	windows []*window
 	// The only client that can be attached to the windows, if any
 	controller *client
+	layouts    []Layout
 }
 
 // A control connection
@@ -124,6 +125,7 @@ func (d *daemon) find_window(uid string) (*window, error) {
 func (d *daemon) remove_window(w *window) {
 	s := w.session
 	s.windows = slices.DeleteFunc(s.windows, func(x *window) bool { return x == w })
+	s.forget_layouts_of([]string{w.uid})
 	if len(s.windows) == 0 {
 		delete(d.sessions, s.name)
 		d.close_unused_relay(s.name)
@@ -134,6 +136,14 @@ func (d *daemon) remove_window(w *window) {
 	w.screen.Close()
 	w.mu.Unlock()
 	d.check_idle()
+}
+
+func (s *session) forget_layouts_of(uids []string) {
+	for i := range s.layouts {
+		l := &s.layouts[i]
+		l.Uids = slices.DeleteFunc(l.Uids, func(uid string) bool { return slices.Contains(uids, uid) })
+	}
+	s.layouts = slices.DeleteFunc(s.layouts, func(l Layout) bool { return len(l.Uids) == 0 })
 }
 
 // The value of KITTY_LISTEN_ON for the programs in the session
@@ -397,6 +407,10 @@ func (c *client) handle(r *request) (result any, err error) {
 		return with_args(r, c.resize)
 	case "set-terminal":
 		return with_args(r, c.set_terminal)
+	case "set-layout":
+		return with_args(r, c.set_layout)
+	case "get-layouts":
+		return with_args(r, c.get_layouts)
 	case "reset-termios":
 		return with_args(r, func(args *WindowArgs) (any, error) {
 			return c.with_attached_window(args.Uid, func(w *window) error { return w.reset_termios() })
@@ -588,6 +602,48 @@ func (c *client) detach(args *WindowArgs) (any, error) {
 		c.d.release_control(s)
 	}
 	return ans, err
+}
+
+func (c *client) set_layout(args *SetLayoutArgs) (any, error) {
+	if args.Id == "" || len(args.Id) > 256 || len(args.Layout.Layout) > max_layout_size {
+		return nil, protocol_error(err_bad_request, "The layout has no id or is too large: %d bytes", len(args.Layout.Layout))
+	}
+	c.d.mu.Lock()
+	defer c.d.mu.Unlock()
+	s := c.d.sessions[args.Session]
+	if s == nil {
+		return nil, nil // its windows have just ended
+	}
+	// There is no controller when the client has just detached, saving the final layout
+	if s.controller != nil && s.controller != c {
+		return nil, protocol_error(err_controlled_elsewhere, "The session %#v is controlled by the process with pid: %d", s.name, s.controller.pid)
+	}
+	l := args.Layout
+	l.Uids = nil
+	for _, w := range s.windows {
+		if slices.Contains(args.Uids, w.uid) {
+			l.Uids = append(l.Uids, w.uid)
+		}
+	}
+	s.layouts = slices.DeleteFunc(s.layouts, func(x Layout) bool { return x.Id == l.Id })
+	if len(l.Uids) > 0 {
+		s.forget_layouts_of(l.Uids)
+		s.layouts = append(s.layouts, l)
+	}
+	return nil, nil
+}
+
+func (c *client) get_layouts(args *GetLayoutsArgs) (any, error) {
+	c.d.mu.Lock()
+	defer c.d.mu.Unlock()
+	ans := GetLayoutsResult{Layouts: []Layout{}}
+	if s := c.d.sessions[args.Session]; s != nil {
+		for _, l := range s.layouts {
+			l.Uids = slices.Clone(l.Uids) // used after the mutex is unlocked
+			ans.Layouts = append(ans.Layouts, l)
+		}
+	}
+	return ans, nil
 }
 
 // Any client can kill any window, all clients are run by the same user

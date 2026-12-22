@@ -2762,6 +2762,7 @@ class Boss:
             self.cached_values['window-size'] = viewport_width, viewport_height
             self.cached_values['window-state'] = 'maximized' if was_maximized else 'normal'
         if tm is not None:
+            self.domains.on_os_window_closed(tm, x, y, viewport_width, viewport_height)
             tm.destroy(self.quit_close_event() if self.is_quitting else None)
         for window_id in tuple(w.id for w in self.window_id_map.values() if getattr(w, 'os_window_id', None) == os_window_id):
             self.window_id_map.pop(window_id, None)
@@ -3611,6 +3612,7 @@ class Boss:
 
     def destroy(self) -> None:
         self.shutting_down = True
+        self.domains.save_layouts()
         self.child_monitor.shutdown_monitor()
         if self.first_window_exit_code is not None:
             # Report the pids reaped by the I/O thread after the last tick of

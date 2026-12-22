@@ -977,3 +977,64 @@ func TestDomainIdleTimeout(t *testing.T) {
 	_ = d.connect().Close()
 	d.expect_exit()
 }
+
+//kitty:race
+func TestDomainLayouts(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	a, _ := c.run("read x")
+	b, conn := c.run("read x; read x")
+	set := func(c *test_client, id, layout string, uids ...string) error {
+		return c.Request("set-layout", SetLayoutArgs{Session: "s", Layout: Layout{Id: id, Uids: uids, Layout: layout}}, nil)
+	}
+	expect := func(c *test_client, expected ...Layout) {
+		t.Helper()
+		var r GetLayoutsResult
+		if err := c.Request("get-layouts", GetLayoutsArgs{"s"}, &r); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.EqualFunc(r.Layouts, expected, func(a, b Layout) bool {
+			return a.Id == b.Id && a.Layout == b.Layout && slices.Equal(a.Uids, b.Uids)
+		}) {
+			t.Fatalf("Unexpected layouts: %+v", r.Layouts)
+		}
+	}
+	must_set := func(c *test_client, id, layout string, uids ...string) {
+		t.Helper()
+		if err := set(c, id, layout, uids...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect(c)
+	must_set(c, "1", "first", a, b, "unknown")
+	expect(c, Layout{"1", []string{a, b}, "first"})
+	must_set(c, "1", "second", a, b)
+	expect(c, Layout{"1", []string{a, b}, "second"})
+	// a window is in only one layout
+	must_set(c, "2", "other", b)
+	expect(c, Layout{"1", []string{a}, "second"}, Layout{"2", []string{b}, "other"})
+	must_set(c, "3", "moved", b)
+	expect(c, Layout{"1", []string{a}, "second"}, Layout{"3", []string{b}, "moved"})
+	must_set(c, "4", "nothing", "unknown")
+	expect(c, Layout{"1", []string{a}, "second"}, Layout{"3", []string{b}, "moved"})
+	expect_code(t, set(c, "", "x", a), err_bad_request)
+	expect_code(t, set(c, "5", strings.Repeat("x", max_layout_size+1), a), err_bad_request)
+	if err := c.Request("set-layout", SetLayoutArgs{Session: "none", Layout: Layout{Id: "1"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// only the client that controls the session can change them
+	other := d.connect()
+	expect_code(t, set(other, "1", "third", a), err_controlled_elsewhere)
+	if err := c.Request("kill", WindowArgs{a}, nil); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the window to be removed", func() bool { return len(c.list()[0].Windows) == 1 })
+	expect(c, Layout{"3", []string{b}, "moved"})
+	// they are kept after detaching, also when the last one is sent after that
+	_ = conn.Close()
+	eventually(t, "control to be released", func() bool { return c.list()[0].ControlledBy == 0 })
+	must_set(c, "3", "final", b)
+	_ = c.Close()
+	expect(other, Layout{"3", []string{b}, "final"})
+}

@@ -36,9 +36,15 @@ var _ = fmt.Print
 const protocol_version = 1
 
 // The optional parts of the protocol this daemon has
-var features = []string{}
+var features = []string{feature_layouts}
+
+// The set-layout and get-layouts commands
+const feature_layouts = "layouts"
 
 const max_message_size = 64 * 1024 * 1024
+
+// The largest value of SetLayoutArgs.Layout
+const max_layout_size = 1024 * 1024
 
 // The most file descriptors received and not yet used by a request
 const max_pending_fds = 16
@@ -230,6 +236,34 @@ type SignalArgs struct {
 // window if the program ended already.
 type WindowArgs struct {
 	Uid string `json:"uid"`
+}
+
+// How some of the windows of a session are arranged. Clients store one of these
+// for each of their OS windows, so that the windows can be arranged like that
+// again after detaching from them.
+type Layout struct {
+	// Chosen by the client, a new layout replaces the one with the same id
+	Id string `json:"id"`
+	// The windows it is for. A window has only one layout, the last that was
+	// set for it. A layout is removed when there are no windows left that it is for.
+	Uids []string `json:"uids"`
+	// Defined by the client, the daemon does not look at it
+	Layout string `json:"layout"`
+}
+
+// Refused when another client controls the session
+type SetLayoutArgs struct {
+	Session string `json:"session"`
+	Layout
+}
+
+type GetLayoutsArgs struct {
+	Session string `json:"session"`
+}
+
+type GetLayoutsResult struct {
+	// The one that was changed last is last
+	Layouts []Layout `json:"layouts"`
 }
 
 type ListResult struct {
