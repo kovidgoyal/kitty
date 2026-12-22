@@ -550,6 +550,13 @@ add_child(ChildMonitor *self, PyObject *args) {
     }
 #undef A
     INCREF_CHILD(add_queue[add_queue_count]);
+    if (add_queue[add_queue_count].pid <= 0) {
+        // When connecting to a program again, do not send it what was typed before
+        Screen *screen = add_queue[add_queue_count].screen;
+        screen_mutex(lock, write);
+        screen->write_buf_start = screen->write_buf_used = 0;
+        screen_mutex(unlock, write);
+    }
     add_queue_count++;
     children_mutex(unlock);
     wakeup_io_loop(self, false);
@@ -576,6 +583,19 @@ ensure_write_buf_space(Screen *screen, size_t sz, size_t limit) {
     return true;
 }
 
+// Must be called with the children mutex held
+static Screen *
+screen_of_child(ChildMonitor *self, id_type id) {
+    for (size_t i = 0; i < self->count; i++) {
+        if (children[i].id == id) return children[i].screen;
+    }
+    // the I/O thread might not have noticed newly added children yet
+    for (size_t i = 0; i < add_queue_count; i++) {
+        if (add_queue[i].id == id) return add_queue[i].screen;
+    }
+    return NULL;
+}
+
 #define schedule_write_to_child_generic(id, num, va_start, get_next_arg, va_end, found, too_much_data) \
     ChildMonitor *self = the_monitor;                                                                  \
     const char *data;                                                                                  \
@@ -587,32 +607,28 @@ ensure_write_buf_space(Screen *screen, size_t sz, size_t limit) {
     }                                                                                                  \
     va_end(ap);                                                                                        \
     children_mutex(lock);                                                                              \
-    for (size_t i = 0; i < self->count; i++) {                                                         \
-        if (children[i].id == id) {                                                                    \
-            Screen *screen = children[i].screen;                                                       \
-            screen_mutex(lock, write);                                                                 \
-            if (!ensure_write_buf_space(screen, sz, write_buf_limit)) {                                \
-                too_much_data = true;                                                                  \
-                screen_mutex(unlock, write);                                                           \
-                break;                                                                                 \
-            }                                                                                          \
-            found = true;                                                                              \
-            va_start(ap, num);                                                                         \
-            for (unsigned int i = 0; i < num; i++) {                                                   \
-                get_next_arg(ap);                                                                      \
-                memcpy(screen->write_buf + screen->write_buf_used, data, szval);                       \
-                screen->write_buf_used += szval;                                                       \
-            }                                                                                          \
-            va_end(ap);                                                                                \
-            if (screen->write_buf_sz > BUFSIZ && screen->write_buf_used < BUFSIZ) {                    \
-                screen->write_buf_sz = BUFSIZ;                                                         \
-                screen->write_buf = PyMem_RawRealloc(screen->write_buf, screen->write_buf_sz);         \
-                if (screen->write_buf == NULL) { fatal("Out of memory."); }                            \
-            }                                                                                          \
-            if (screen->write_buf_used) wakeup_io_loop(self, false);                                   \
+    for (Screen *screen = screen_of_child(self, id); screen; screen = NULL) {                          \
+        screen_mutex(lock, write);                                                                     \
+        if (!ensure_write_buf_space(screen, sz, write_buf_limit)) {                                    \
+            too_much_data = true;                                                                      \
             screen_mutex(unlock, write);                                                               \
             break;                                                                                     \
         }                                                                                              \
+        found = true;                                                                                  \
+        va_start(ap, num);                                                                             \
+        for (unsigned int i = 0; i < num; i++) {                                                       \
+            get_next_arg(ap);                                                                          \
+            memcpy(screen->write_buf + screen->write_buf_used, data, szval);                           \
+            screen->write_buf_used += szval;                                                           \
+        }                                                                                              \
+        va_end(ap);                                                                                    \
+        if (screen->write_buf_sz > BUFSIZ && screen->write_buf_used < BUFSIZ) {                        \
+            screen->write_buf_sz = BUFSIZ;                                                             \
+            screen->write_buf = PyMem_RawRealloc(screen->write_buf, screen->write_buf_sz);             \
+            if (screen->write_buf == NULL) { fatal("Out of memory."); }                                \
+        }                                                                                              \
+        if (screen->write_buf_used) wakeup_io_loop(self, false);                                       \
+        screen_mutex(unlock, write);                                                                   \
     }                                                                                                  \
     children_mutex(unlock);
 
@@ -623,27 +639,23 @@ schedule_write_to_child_if_possible(id_type id, const char *data, size_t sz, boo
     *found = false;
     *too_much_data = false;
     size_t limit = write_buf_limit > keep_space ? write_buf_limit - keep_space : 0;
-    for (size_t i = 0; i < self->count; i++) {
-        if (children[i].id == id) {
-            Screen *screen = children[i].screen;
-            screen_mutex(lock, write);
-            if (!ensure_write_buf_space(screen, sz, limit)) {
-                *too_much_data = true;
-                screen_mutex(unlock, write);
-                break;
-            }
-            *found = true;
-            memcpy(screen->write_buf + screen->write_buf_used, data, sz);
-            screen->write_buf_used += sz;
-            if (screen->write_buf_sz > BUFSIZ && screen->write_buf_used < BUFSIZ) {
-                screen->write_buf_sz = BUFSIZ;
-                screen->write_buf = PyMem_RawRealloc(screen->write_buf, screen->write_buf_sz);
-                if (screen->write_buf == NULL) { fatal("Out of memory."); }
-            }
-            if (screen->write_buf_used) wakeup_io_loop(self, false);
+    for (Screen *screen = screen_of_child(self, id); screen; screen = NULL) {
+        screen_mutex(lock, write);
+        if (!ensure_write_buf_space(screen, sz, limit)) {
+            *too_much_data = true;
             screen_mutex(unlock, write);
             break;
         }
+        *found = true;
+        memcpy(screen->write_buf + screen->write_buf_used, data, sz);
+        screen->write_buf_used += sz;
+        if (screen->write_buf_sz > BUFSIZ && screen->write_buf_used < BUFSIZ) {
+            screen->write_buf_sz = BUFSIZ;
+            screen->write_buf = PyMem_RawRealloc(screen->write_buf, screen->write_buf_sz);
+            if (screen->write_buf == NULL) { fatal("Out of memory."); }
+        }
+        if (screen->write_buf_used) wakeup_io_loop(self, false);
+        screen_mutex(unlock, write);
     }
     children_mutex(unlock);
 }
@@ -2560,9 +2572,10 @@ io_loop(void *data) {
 
     while (LIKELY(!self->shutting_down)) {
         children_mutex(lock);
+        // Add first, as a child can be closed while it is still in the add queue
+        add_children(self);
         // The main thread flush-parses the remove queue
         wake_needed = remove_children(self) > 0;
-        add_children(self);
         children_mutex(unlock);
         child_data_received = false;
         for (i = 0; i < self->count + EXTRA_FDS; i++) children_fds[i].revents = 0;
@@ -3329,6 +3342,17 @@ pysend_message_to_domain(PyObject *self UNUSED, PyObject *args) {
 }
 
 static PyObject *
+peer_uid(PyObject *self UNUSED, PyObject *args) {
+#define peer_uid_doc "peer_uid(fd) -> The effective uid of the process at the other end of a UNIX socket"
+    int fd;
+    if (!PyArg_ParseTuple(args, "i", &fd)) return NULL;
+    uid_t uid;
+    gid_t gid;
+    if (!get_peer_credentials(fd, &uid, &gid)) return PyErr_SetFromErrno(PyExc_OSError);
+    return PyLong_FromUnsignedLong(uid);
+}
+
+static PyObject *
 pyclose_connection_to_domain(PyObject *self UNUSED, PyObject *args) {
     unsigned long long peer_id;
     if (!PyArg_ParseTuple(args, "K", &peer_id)) return NULL;
@@ -3380,6 +3404,7 @@ static PyMethodDef module_methods[] = {
     {"report_reaped_pids", (PyCFunction)py_report_reaped_pids, METH_NOARGS, ""},
     METHODB(send_data_to_peer, METH_VARARGS),
     {"send_message_to_domain", pysend_message_to_domain, METH_VARARGS, ""},
+    METHODB(peer_uid, METH_VARARGS),
     {"close_connection_to_domain", pyclose_connection_to_domain, METH_VARARGS, ""},
     METHODB(cocoa_set_menubar_title, METH_VARARGS),
     METHODB(mask_kitty_signals_process_wide, METH_NOARGS),

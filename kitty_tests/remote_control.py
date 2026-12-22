@@ -997,17 +997,20 @@ os._exit(0)
 DOMAIN_WINDOWS = """
 # our process group must not be sent a signal when a window without a process is closed
 signal.signal(signal.SIGHUP, lambda *a: os._exit(11))
-cm.start()
 
-def window(wid):
+def window(wid, screen=None):
     a, b = socket.socketpair()
     a.setblocking(False)
     b.settimeout(10)
-    screen = Screen(None, 5, 20)
+    screen = screen or Screen(None, 5, 20)
     cm.add_child(wid, 0, a.detach(), screen)
     return screen, b
 
 screen, s = window(1)
+# the I/O thread does not know about the window yet
+assert cm.needs_write(1, b'early')
+cm.start()
+assert recv_exactly(s, 5)[0] == b'early'
 s.sendall(b'hello')
 wait_for(lambda: str(screen.line(0)) == 'hello', 'output')
 assert cm.needs_write(1, b'typed')
@@ -1019,6 +1022,20 @@ s.close()
 wait_for(lambda: deaths, 'disconnect')
 assert deaths == [(1, False, 0, False)], deaths
 assert str(screen.line(0)) == 'hello world'
+
+# input that could not be sent before disconnecting is not sent after reconnecting
+del deaths[:]
+s = window(1, screen)[1]
+assert cm.needs_write(1, b'x' * (4 * 1024 * 1024))
+assert recv_exactly(s, 1)[0] == b'x'
+s.close()
+wait_for(lambda: deaths, 'second disconnect')
+s = window(1, screen)[1]
+assert cm.needs_write(1, b'new')
+assert recv_exactly(s, 3)[0] == b'new'
+del deaths[:]
+s.close()
+wait_for(lambda: deaths, 'third disconnect')
 
 # the same window can be connected again, closing it must wake the main loop
 del deaths[:]
@@ -1041,6 +1058,15 @@ wait_for(lambda: deaths, 'close')
 assert deaths == [(1, False, 0, True)], deaths
 assert s.recv(1) == b''
 s.close()
+
+# windows closed immediately, which can be before the I/O thread knows about them
+for i in range(200):
+    del deaths[:]
+    s = window(2)[1]
+    assert cm.mark_for_close(2)
+    wait_for(lambda: deaths, 'window to be closed immediately')
+    assert deaths == [(2, False, 0, True)], deaths
+    s.close()
 
 # requests made just before quitting are sent
 pid, s = domain()
