@@ -884,7 +884,195 @@ os._exit(0)
 """
 
 
+# Common to the tests below, which run in their own process as they need a ChildMonitor
+DOMAIN_CONNECTION_PRELUDE = """
+import array, os, signal, socket, sys, time
+from kitty.fast_data_types import ChildMonitor, Screen, close_connection_to_domain, send_message_to_domain, set_boss
+
+events = []
+class Boss:
+    def domain_message_received(self, peer_id, data): events.append((peer_id, data))
+    def domain_connection_closed(self, peer_id): events.append((peer_id, None))
+    def peer_message_received(self, *a): raise AssertionError('domain message sent to the wrong handler')
+set_boss(Boss())
+deaths = []
+cm = ChildMonitor(lambda *a: deaths.append(a), None)
+r, w = os.pipe()
+cm.set_wakeup_fd(w)
+
+def frame(data):
+    return len(data).to_bytes(4, 'big') + data
+
+def wait_for(cond, what):
+    deadline = time.monotonic() + 10
+    while not cond():
+        cm.parse_input_once()
+        assert time.monotonic() < deadline, f'timed out waiting for {what}: {len(events)=} {deaths=}'
+        time.sleep(0.001)
+
+def recv_exactly(s, n):
+    data, fds = b'', []
+    while len(data) < n:
+        chunk, anc, _, _ = s.recvmsg(min(n - len(data), 1024 * 1024), socket.CMSG_SPACE(64))
+        assert chunk, 'unexpected end of stream'
+        for level, kind, cdata in anc:
+            assert (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS)
+            fds.extend(array.array('i', cdata))
+        data += chunk
+    return data, fds
+
+def recv_frame(s):
+    header, fds = recv_exactly(s, 4)
+    data, more = recv_exactly(s, int.from_bytes(header, 'big'))
+    assert not more, 'fds must arrive with the first byte of a message'
+    return data, fds
+
+def domain():
+    a, b = socket.socketpair()
+    b.settimeout(10)
+    return cm.inject_peer(a.detach(), True), b
+"""
+
+DOMAIN_CONNECTION_MESSAGES = """
+pid, s = domain()
+# several messages at once, one in pieces and one larger than allowed for remote control
+s.sendall(frame(b'one') + frame(b'two') + frame(b'three')[:5])
+wait_for(lambda: len(events) == 2, 'first messages')
+big = os.urandom(512 * 1024)
+s.sendall(frame(b'three')[5:] + frame(big))
+wait_for(lambda: len(events) == 4, 'remaining messages')
+assert events == [(pid, b'one'), (pid, b'two'), (pid, b'three'), (pid, big)]
+
+# fds are sent along with the right message, even when a lot of data is queued
+del events[:]
+pipes = [os.pipe() for i in range(3)]
+assert send_message_to_domain(pid, big)
+assert send_message_to_domain(pid, b'with-0', pipes[0][1])
+assert send_message_to_domain(pid, b'with-1', pipes[1][1])
+assert send_message_to_domain(pid, b'none')
+assert send_message_to_domain(pid, b'with-2', pipes[2][1])
+assert recv_frame(s) == (big, [])
+for i, msg in enumerate((b'with-0', b'with-1', b'none', b'with-2')):
+    data, received = recv_frame(s)
+    assert data == msg, data
+    assert len(received) == (0 if msg == b'none' else 1), (msg, received)
+    if received:
+        os.write(received[0], msg)
+        os.close(received[0])
+        pr = pipes[int(msg[-1:])][0]
+        assert os.read(pr, 100) == msg
+        # there is an end of file only if the fd that was sent has been closed on our side
+        signal.alarm(10)
+        assert os.read(pr, 100) == b''
+        signal.alarm(0)
+
+# everything sent before the connection is closed must be received
+assert send_message_to_domain(pid, big)
+assert close_connection_to_domain(pid)
+assert not send_message_to_domain(pid, b'too late', os.dup(r))
+assert recv_frame(s) == (big, [])
+assert s.recv(1) == b''
+wait_for(lambda: events, 'close notification')
+assert events == [(pid, None)]
+assert not close_connection_to_domain(pid)
+
+# messages from a daemon that goes away are received, before the notification
+del events[:]
+pid, s = domain()
+s.sendall(frame(b'bye'))
+s.close()
+wait_for(lambda: len(events) == 2, 'closed connection')
+assert events == [(pid, b'bye'), (pid, None)]
+
+# nonsense closes the connection
+del events[:]
+pid, s = domain()
+s.sendall(b'\\xff' * 16)
+wait_for(lambda: events, 'invalid message')
+assert events == [(pid, None)]
+print('ok', flush=True)
+os._exit(0)
+"""
+
+DOMAIN_WINDOWS = """
+# our process group must not be sent a signal when a window without a process is closed
+signal.signal(signal.SIGHUP, lambda *a: os._exit(11))
+cm.start()
+
+def window(wid):
+    a, b = socket.socketpair()
+    a.setblocking(False)
+    b.settimeout(10)
+    screen = Screen(None, 5, 20)
+    cm.add_child(wid, 0, a.detach(), screen)
+    return screen, b
+
+screen, s = window(1)
+s.sendall(b'hello')
+wait_for(lambda: str(screen.line(0)) == 'hello', 'output')
+assert cm.needs_write(1, b'typed')
+assert recv_exactly(s, 5)[0] == b'typed'
+cm.resize_pty(1, 10, 10, 100, 100)
+# output sent before the daemon goes away is not lost
+s.sendall(b' world')
+s.close()
+wait_for(lambda: deaths, 'disconnect')
+assert deaths == [(1, False, 0, False)], deaths
+assert str(screen.line(0)) == 'hello world'
+
+# the same window can be connected again, closing it must wake the main loop
+del deaths[:]
+screen, s = window(1)
+s.sendall(b'again')
+wait_for(lambda: str(screen.line(0)) == 'again', 'output after reconnecting')
+time.sleep(0.05)
+cm.parse_input_once()
+os.set_blocking(r, False)
+try:
+    while os.read(r, 4096): pass
+except BlockingIOError:
+    pass
+os.set_blocking(r, True)
+assert cm.mark_for_close(1)
+signal.alarm(10)
+os.read(r, 1)
+signal.alarm(0)
+wait_for(lambda: deaths, 'close')
+assert deaths == [(1, False, 0, True)], deaths
+assert s.recv(1) == b''
+s.close()
+
+# requests made just before quitting are sent
+pid, s = domain()
+big = os.urandom(1024 * 1024)
+assert send_message_to_domain(pid, big)
+# read in another process as shutdown_monitor() does not release the GIL
+child = os.fork()
+if child == 0:
+    os._exit(0 if recv_frame(s) == (big, []) else 1)
+cm.shutdown_monitor()
+assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+print('ok', flush=True)
+os._exit(0)
+"""
+
+
 class TestTalkThread(BaseTest):
+    def run_domain_script(self, script):
+        # runpy executes code inside a function, so functions in it cannot see its
+        # globals, and kitty disables assert statements by default
+        code = f'exec(compile({DOMAIN_CONNECTION_PRELUDE + script!r}, "domain-test", "exec", optimize=0), {{}})'
+        p = subprocess.run([kitty_exe(), '+runpy', code], capture_output=True, text=True, timeout=30, start_new_session=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('ok', p.stdout, p.stderr)
+        return p.stderr
+
+    def test_domain_connection(self):
+        self.assertIn('Invalid message size', self.run_domain_script(DOMAIN_CONNECTION_MESSAGES))
+
+    def test_domain_windows(self):
+        self.assertEqual('', self.run_domain_script(DOMAIN_WINDOWS))
+
     def test_talk_thread_not_blocked_by_stalled_peer(self):
         p = subprocess.run([kitty_exe(), '+runpy', TALK_THREAD_STALLED_PEER], capture_output=True, text=True, timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)

@@ -46,11 +46,22 @@ extern PyTypeObject Screen_Type;
 // the render_interval option
 #define USE_RENDER_FRAMES (global_state.has_render_frames && OPT(render_interval.sync_to_monitor))
 
+typedef enum {
+    SINGLE_INSTANCE_PEER,
+    REMOTE_CONTROL_PEER,
+    // The daemon of a domain, at the other end of a control connection. Every
+    // message in either direction is preceded by its size as a 32 bit big
+    // endian integer, and unlike for the other types, messages have no
+    // responses as far as the talk thread is concerned.
+    DOMAIN_PEER,
+} PeerType;
+
 typedef struct {
     char *data;
     size_t sz;
     id_type peer_id;
-    bool is_remote_control_peer;
+    PeerType peer_type;
+    bool connection_closed;
 } Message;
 
 typedef struct {
@@ -79,6 +90,8 @@ typedef struct {
     bool needs_removal, child_died, close_requested;
     int fd;
     unsigned long id;
+    // Zero when the program is not run by this process, but by the daemon of a
+    // domain, fd is then a socket connected to the daemon.
     pid_t pid;
     int exit_status;
 } Child;
@@ -437,11 +450,19 @@ wakeup_io_loop(ChildMonitor *self, bool in_signal_handler) {
     wakeup_loop(&self->io_loop_data, in_signal_handler, "io_loop");
 }
 
+static void
+wakeup_main_thread(ChildMonitor *self) {
+    if (self->benchmark_wakeup_fd >= 0) {
+        static const char byte = 1;
+        ssize_t ret UNUSED = write(self->benchmark_wakeup_fd, &byte, 1);
+    } else wakeup_main_loop();
+}
+
 static void *io_loop(void *data);
 static void *talk_loop(void *data);
 static void send_response_to_peer(id_type peer_id, const char *msg, size_t msg_sz, bool is_async_response);
 static void wakeup_talk_loop(bool);
-static bool add_peer_to_injection_queue(int peer_fd, int pipe_fd);
+static bool add_peer_to_injection_queue(int peer_fd, int pipe_fd, PeerType type);
 static int start_talk_thread(ChildMonitor *);
 static bool talk_thread_started = false;
 
@@ -458,15 +479,13 @@ simple_read_from_pipe(int fd, void *data, size_t sz) {
 
 static PyObject *
 inject_peer(PyObject *s, PyObject *a) {
-#define inject_peer_doc "inject_peer(fd) -> Start communication with a peer over the specified file descriptor"
+#define inject_peer_doc \
+    "inject_peer(fd, is_domain=False) -> Start communication with a peer over the specified file descriptor. Takes ownership of the file descriptor."
     ChildMonitor *self = (ChildMonitor *)s;
-    if (!PyLong_Check(a)) {
-        PyErr_SetString(PyExc_TypeError, "peer fd must be an int");
-        return NULL;
-    }
-    long fd = PyLong_AsLong(a);
+    int fd, is_domain = 0;
+    if (!PyArg_ParseTuple(a, "i|p", &fd, &is_domain)) return NULL;
     if (fd < 0) {
-        PyErr_Format(PyExc_ValueError, "Invalid peer fd: %ld", fd);
+        PyErr_Format(PyExc_ValueError, "Invalid peer fd: %d", fd);
         return NULL;
     }
     if ((errno = start_talk_thread(self)) != 0) return PyErr_SetFromErrno(PyExc_OSError);
@@ -475,7 +494,7 @@ inject_peer(PyObject *s, PyObject *a) {
         safe_close(fd, __FILE__, __LINE__);
         return PyErr_SetFromErrno(PyExc_OSError);
     }
-    if (!add_peer_to_injection_queue(fd, fds[1])) {
+    if (!add_peer_to_injection_queue(fd, fds[1], is_domain ? DOMAIN_PEER : REMOTE_CONTROL_PEER)) {
         safe_close(fd, __FILE__, __LINE__);
         safe_close(fds[0], __FILE__, __LINE__);
         safe_close(fds[1], __FILE__, __LINE__);
@@ -516,7 +535,7 @@ wakeup(ChildMonitor *self, PyObject *args UNUSED) {
 
 static PyObject *
 add_child(ChildMonitor *self, PyObject *args) {
-#define add_child_doc "add_child(id, pid, fd, screen) -> Add a child."
+#define add_child_doc "add_child(id, pid, fd, screen) -> Add a child. pid must be zero if the program is run by the daemon of a domain."
     children_mutex(lock);
     if (self->count + add_queue_count >= MAX_CHILDREN) {
         PyErr_SetString(PyExc_ValueError, "Too many children");
@@ -713,7 +732,7 @@ shutdown_monitor(ChildMonitor *self, PyObject *a UNUSED) {
 
 static PyObject *
 set_wakeup_fd(ChildMonitor *self, PyObject *args) {
-#define set_wakeup_fd_doc "set_wakeup_fd(fd) -> Set a fd to write to instead of waking the main loop (for benchmarking)."
+#define set_wakeup_fd_doc "set_wakeup_fd(fd) -> Set a fd to write to instead of waking the main loop (for benchmarking and testing)."
     int fd;
     if (!PyArg_ParseTuple(args, "i", &fd)) return NULL;
     self->benchmark_wakeup_fd = fd;
@@ -812,6 +831,14 @@ parse_input(ChildMonitor *self) {
         for (size_t i = 0; i < msgs_count; i++) {
             Message *msg = msgs + i;
             PyObject *resp = NULL;
+            if (msg->peer_type == DOMAIN_PEER) {
+                if (msg->connection_closed) resp = PyObject_CallMethod(global_state.boss, "domain_connection_closed", "K", msg->peer_id);
+                else resp = PyObject_CallMethod(global_state.boss, "domain_message_received", "Ky#", msg->peer_id, msg->data, (Py_ssize_t)msg->sz);
+                free(msg->data);
+                if (resp) Py_DECREF(resp);
+                else PyErr_Print();
+                continue;
+            }
             if (msg->data) {
                 resp = PyObject_CallMethod(
                     global_state.boss,
@@ -820,7 +847,7 @@ parse_input(ChildMonitor *self) {
                     msg->data,
                     (int)msg->sz,
                     msg->peer_id,
-                    msg->is_remote_control_peer ? Py_True : Py_False);
+                    msg->peer_type == REMOTE_CONTROL_PEER ? Py_True : Py_False);
                 free(msg->data);
                 if (!resp) PyErr_Print();
             }
@@ -2247,20 +2274,21 @@ hangup(pid_t pid) {
 static void
 cleanup_child(ssize_t i) {
     safe_close(children[i].fd, __FILE__, __LINE__);
-    hangup(children[i].pid);
+    if (children[i].pid > 0) hangup(children[i].pid);
 }
 
 
 static size_t
 remove_children(ChildMonitor *self) {
-    // Returns the number of removed children whose close the main thread did not request
-    size_t unrequested = 0;
+    // Returns the number of removed children that the main thread must be woken for, which is
+    // all but those it closed itself, for which the SIGCHLD from the hangup wakes it.
+    size_t needs_wake = 0;
     if (self->count > 0) {
         size_t count = 0;
         for (ssize_t i = self->count - 1; i >= 0; i--) {
             if (children[i].needs_removal) {
                 count++;
-                if (!children[i].close_requested) unrequested++;
+                if (!children[i].close_requested || children[i].pid <= 0) needs_wake++;
                 cleanup_child(i);
                 remove_queue[remove_queue_count] = children[i];
                 remove_queue_count++;
@@ -2275,7 +2303,7 @@ remove_children(ChildMonitor *self) {
         }
         self->count -= count;
     }
-    return unrequested;
+    return needs_wake;
 }
 
 
@@ -2311,7 +2339,8 @@ read_bytes(int fd, Screen *screen, size_t *bytes_read) {
             if (errno == EINTR) continue;
             // poll() told us data was ready, so wait for it, but only before anything has been read
             if (errno == EAGAIN && !total) continue;
-            if (errno != EAGAIN && errno != EIO) perror("Call to read() from child fd failed");
+            // ECONNRESET is the daemon of a domain having gone away without reading everything we sent it
+            if (errno != EAGAIN && errno != EIO && errno != ECONNRESET) perror("Call to read() from child fd failed");
             if (errno != EAGAIN) child_alive = false;
             break;
         }
@@ -2429,7 +2458,8 @@ write_to_child(int fd, Screen *screen) {
         } else {
             if (errno == EINTR) continue;
             if (errno == EWOULDBLOCK || errno == EAGAIN) break;
-            perror("Call to write() to child fd failed, discarding data.");
+            // EPIPE is the daemon of a domain having closed its end, which is noticed when reading
+            if (errno != EPIPE) perror("Call to write() to child fd failed, discarding data.");
             screen->write_buf_start = screen->write_buf_used;
         }
 #ifdef KITTY_PRINT_BYTES_SENT_TO_CHILD
@@ -2527,18 +2557,10 @@ io_loop(void *data) {
     Screen *screen;
     ChildMonitor *self = (ChildMonitor *)data;
     set_thread_name("KittyChildMon");
-#define WAKEUP                                                                               \
-    {                                                                                        \
-        if (self->benchmark_wakeup_fd >= 0) {                                                \
-            static const char _wakeup_byte = 1;                                              \
-            ssize_t _wakeup_ret UNUSED = write(self->benchmark_wakeup_fd, &_wakeup_byte, 1); \
-        } else wakeup_main_loop();                                                           \
-    }
 
     while (LIKELY(!self->shutting_down)) {
         children_mutex(lock);
-        // The main thread flush-parses the remove queue. It does not need a wake for a
-        // child it closed itself, the SIGCHLD from the hangup wakes it.
+        // The main thread flush-parses the remove queue
         wake_needed = remove_children(self) > 0;
         add_children(self);
         children_mutex(unlock);
@@ -2627,9 +2649,8 @@ io_loop(void *data) {
                 } else input_wakeup_deferred = true;
             }
         }
-        if (wake_needed) WAKEUP;
+        if (wake_needed) wakeup_main_thread(self);
     }
-#undef WAKEUP
     children_mutex(lock);
     for (i = 0; i < self->count; i++) children[i].needs_removal = true;
     remove_children(self);
@@ -2640,6 +2661,11 @@ io_loop(void *data) {
 // }}}
 
 // {{{ Talk thread functions
+
+typedef struct {
+    int fd;
+    size_t offset; // in the data waiting to be written
+} FdToSend;
 
 typedef struct {
     id_type id;
@@ -2656,7 +2682,12 @@ typedef struct {
         size_t capacity, used;
         bool failed;
     } write;
-    bool is_remote_control_peer;
+    struct {
+        FdToSend *items;
+        size_t capacity, count;
+    } fds_to_send;
+    PeerType type;
+    bool close_requested; // only for domain peers
 } Peer;
 static id_type peer_id_counter = 0;
 
@@ -2685,7 +2716,7 @@ typedef struct pollfd PollFD;
     }
 
 static id_type
-add_peer(int peer, bool is_remote_control_peer) {
+add_peer(int peer, PeerType type) {
     id_type ans = 0;
     if (talk_data.num_peers < PEER_LIMIT) {
         ensure_space_for(&talk_data, peers, Peer, talk_data.num_peers + 8, peers_capacity, 8, false);
@@ -2698,7 +2729,7 @@ add_peer(int peer, bool is_remote_control_peer) {
         p->id = ++peer_id_counter;
         if (!p->id) p->id = ++peer_id_counter;
         ans = p->id;
-        p->is_remote_control_peer = is_remote_control_peer;
+        p->type = type;
     } else {
         log_error("Too many peers want to talk, ignoring one.");
         nuke_socket(peer);
@@ -2759,13 +2790,23 @@ accept_peer(int listen_fd, bool shutting_down, bool is_remote_control_peer, bool
         }
     }
     talk_mutex(lock);
-    add_peer(peer, is_remote_control_peer);
+    add_peer(peer, is_remote_control_peer ? REMOTE_CONTROL_PEER : SINGLE_INSTANCE_PEER);
     talk_mutex(unlock);
     return true;
 }
 
 static void
+discard_pending_writes(Peer *peer) {
+    peer->write.used = 0;
+    for (size_t i = 0; i < peer->fds_to_send.count; i++) safe_close(peer->fds_to_send.items[i].fd, __FILE__, __LINE__);
+    peer->fds_to_send.count = 0;
+}
+
+static void
 free_peer(Peer *peer) {
+    discard_pending_writes(peer);
+    free(peer->fds_to_send.items);
+    peer->fds_to_send.items = NULL;
     free(peer->read.data);
     peer->read.data = NULL;
     free(peer->write.data);
@@ -2792,10 +2833,10 @@ queue_peer_message(ChildMonitor *self, Peer *peer) {
         }
     }
     m->peer_id = peer->id;
-    m->is_remote_control_peer = peer->is_remote_control_peer;
+    m->peer_type = peer->type;
     peer->num_of_unresponded_messages_sent_to_main_thread++;
     talk_mutex(unlock);
-    wakeup_main_loop();
+    wakeup_main_thread(self);
 }
 
 static void
@@ -2803,10 +2844,14 @@ notify_on_peer_removal(ChildMonitor *self, const Peer *p) {
     ensure_space_for(self, messages, Message, self->messages_count + 16, messages_capacity, 16, true);
     Message *m = self->messages + self->messages_count++;
     memset(m, 0, sizeof(Message));
-    m->data = strdup("peer_death");
-    if (m->data) m->sz = strlen("peer_death");
     m->peer_id = p->id;
-    m->is_remote_control_peer = p->id;
+    m->connection_closed = true;
+    if (p->type == DOMAIN_PEER) m->peer_type = DOMAIN_PEER;
+    else {
+        m->peer_type = REMOTE_CONTROL_PEER;
+        m->data = strdup("peer_death");
+        if (m->data) m->sz = strlen("peer_death");
+    }
 }
 
 static bool
@@ -2839,6 +2884,44 @@ dispatch_peer_command(ChildMonitor *self, Peer *peer) {
     }
 }
 
+#define MAX_DOMAIN_MESSAGE_SIZE (64u * 1024u * 1024u)
+#define DOMAIN_MESSAGE_HEADER_SIZE 4u
+
+static bool
+dispatch_domain_messages(ChildMonitor *self, Peer *peer) {
+    size_t pos = 0;
+    bool ok = true, queued = false;
+    talk_mutex(lock);
+    while (peer->read.used - pos >= DOMAIN_MESSAGE_HEADER_SIZE) {
+        const uint8_t *h = (const uint8_t *)peer->read.data + pos;
+        const size_t sz = ((size_t)h[0] << 24) | ((size_t)h[1] << 16) | ((size_t)h[2] << 8) | (size_t)h[3];
+        if (!sz || sz > MAX_DOMAIN_MESSAGE_SIZE) {
+            ok = false;
+            break;
+        }
+        if (peer->read.used - pos - DOMAIN_MESSAGE_HEADER_SIZE < sz) break;
+        if (!peer->close_requested) {
+            ensure_space_for(self, messages, Message, self->messages_count + 16, messages_capacity, 16, true);
+            Message *m = self->messages + self->messages_count++;
+            *m = (Message){.peer_id = peer->id, .peer_type = peer->type, .sz = sz, .data = malloc(sz)};
+            if (!m->data) fatal("Out of memory");
+            memcpy(m->data, h + DOMAIN_MESSAGE_HEADER_SIZE, sz);
+            queued = true;
+        }
+        pos += DOMAIN_MESSAGE_HEADER_SIZE + sz;
+    }
+    talk_mutex(unlock);
+    peer->read.used -= pos;
+    if (pos && peer->read.used) memmove(peer->read.data, peer->read.data + pos, peer->read.used);
+    if (!peer->read.used && peer->read.capacity > 1024u * 1024u) {
+        free(peer->read.data);
+        peer->read.data = NULL;
+        peer->read.capacity = 0;
+    }
+    if (queued) wakeup_main_thread(self);
+    return ok;
+}
+
 static void
 read_from_peer(ChildMonitor *self, Peer *peer) {
 #define failed(msg)                                     \
@@ -2849,7 +2932,8 @@ read_from_peer(ChildMonitor *self, Peer *peer) {
         return;                                         \
     }
     if (peer->read.used >= peer->read.capacity) {
-        if (peer->read.capacity >= 64 * 1024) failed("Ignoring too large message from peer");
+        // The size of the messages of domains is checked when dispatching them
+        if (peer->type != DOMAIN_PEER && peer->read.capacity >= 64 * 1024) failed("Ignoring too large message from peer");
         peer->read.capacity = MAX(8192u, peer->read.capacity * 2);
         peer->read.data = realloc(peer->read.data, peer->read.capacity);
         if (!peer->read.data) failed("Out of memory");
@@ -2858,8 +2942,10 @@ read_from_peer(ChildMonitor *self, Peer *peer) {
     if (n == 0) {
         peer->read.finished = true;
         shutdown(peer->fd, SHUT_RD);
-        while (has_complete_peer_command(peer)) dispatch_peer_command(self, peer);
-        queue_peer_message(self, peer);
+        if (peer->type != DOMAIN_PEER) {
+            while (has_complete_peer_command(peer)) dispatch_peer_command(self, peer);
+            queue_peer_message(self, peer);
+        }
         free(peer->read.data);
         peer->read.data = NULL;
         peer->read.used = 0;
@@ -2868,28 +2954,60 @@ read_from_peer(ChildMonitor *self, Peer *peer) {
         if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) failed(strerror(errno));
     } else {
         peer->read.used += n;
-        while (has_complete_peer_command(peer)) dispatch_peer_command(self, peer);
+        if (peer->type == DOMAIN_PEER) {
+            if (!dispatch_domain_messages(self, peer)) failed("Invalid message size from the daemon of a domain");
+        } else
+            while (has_complete_peer_command(peer)) dispatch_peer_command(self, peer);
     }
 #undef failed
+}
+
+static ssize_t
+send_to_peer(Peer *peer) {
+    if (!peer->fds_to_send.count) return send(peer->fd, peer->write.data, peer->write.used, MSG_NOSIGNAL);
+    // An fd is sent with the first byte of the message it belongs to. Send at most one per call.
+    const FdToSend *f = peer->fds_to_send.items;
+    if (f->offset) return send(peer->fd, peer->write.data, f->offset, MSG_NOSIGNAL);
+    const size_t sz = peer->fds_to_send.count > 1 ? f[1].offset : peer->write.used;
+    struct iovec iov = {.iov_base = peer->write.data, .iov_len = sz};
+    union {
+        char buf[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr align;
+    } control = {{0}};
+    struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control.buf, .msg_controllen = sizeof(control.buf)};
+    struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(c), &f->fd, sizeof(int));
+    ssize_t n = sendmsg(peer->fd, &msg, MSG_NOSIGNAL);
+    if (n > 0) {
+        int saved_errno = errno;
+        safe_close(f->fd, __FILE__, __LINE__);
+        remove_i_from_array(peer->fds_to_send.items, 0, peer->fds_to_send.count);
+        errno = saved_errno;
+    }
+    return n;
 }
 
 static void
 write_to_peer(Peer *peer) {
     talk_mutex(lock);
-    ssize_t n = send(peer->fd, peer->write.data, peer->write.used, MSG_NOSIGNAL);
+    ssize_t n = send_to_peer(peer);
     if (n == 0) {
         log_error("send() to peer failed to send any data");
-        peer->write.used = 0;
+        discard_pending_writes(peer);
         peer->write.failed = true;
     } else if (n < 0) {
         if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
             log_error("write() to peer socket failed with error: %s", strerror(errno));
-            peer->write.used = 0;
+            discard_pending_writes(peer);
             peer->write.failed = true;
         }
     } else {
         if ((size_t)n < peer->write.used) memmove(peer->write.data, peer->write.data + n, peer->write.used - n);
         peer->write.used -= n;
+        for (size_t i = 0; i < peer->fds_to_send.count; i++) peer->fds_to_send.items[i].offset -= n;
     }
     talk_mutex(unlock);
 }
@@ -2901,11 +3019,19 @@ wakeup_talk_loop(bool in_signal_handler) {
 
 
 static bool
+peer_is_finished(const Peer *p) {
+    // There is no point in writing to a daemon that is no longer there, but if writing
+    // failed there can still be messages from it to read.
+    if (p->type == DOMAIN_PEER) return p->read.finished || (p->close_requested && !p->write.used);
+    return p->read.finished && !p->num_of_unresponded_messages_sent_to_main_thread && !p->write.used && !p->waiting_for_async_response;
+}
+
+static bool
 prune_peers(ChildMonitor *self) {
     bool pruned = false;
     for (size_t idx = talk_data.num_peers; idx-- > 0;) {
         Peer *p = talk_data.peers + idx;
-        if (p->read.finished && !p->num_of_unresponded_messages_sent_to_main_thread && !p->write.used && !p->waiting_for_async_response) {
+        if (peer_is_finished(p)) {
             notify_on_peer_removal(self, p);
             free_peer(p);
             remove_i_from_array(talk_data.peers, idx, talk_data.num_peers);
@@ -2919,16 +3045,18 @@ static struct {
     size_t num;
     struct {
         int peer_fd, pipe_fd;
+        PeerType type;
     } fds[16];
 } peers_to_inject = {0};
 
 static bool
-add_peer_to_injection_queue(int peer_fd, int pipe_fd) {
+add_peer_to_injection_queue(int peer_fd, int pipe_fd, PeerType type) {
     bool added = false;
     talk_mutex(lock);
     if (peers_to_inject.num < arraysz(peers_to_inject.fds)) {
         peers_to_inject.fds[peers_to_inject.num].peer_fd = peer_fd;
         peers_to_inject.fds[peers_to_inject.num].pipe_fd = pipe_fd;
+        peers_to_inject.fds[peers_to_inject.num].type = type;
         peers_to_inject.num++;
         added = true;
     }
@@ -2946,6 +3074,24 @@ simple_write_to_pipe(int fd, void *data, size_t sz) {
     }
 }
 
+static void
+flush_domain_peers(void) {
+    // Requests to end programs are often followed by kitty quitting, so give
+    // the daemons a chance to receive them.
+    const monotonic_t deadline = monotonic() + ms_to_monotonic_t(500ll);
+    for (size_t i = 0; i < talk_data.num_peers; i++) {
+        Peer *p = talk_data.peers + i;
+        if (p->type != DOMAIN_PEER || p->read.finished) continue;
+        while (p->write.used) {
+            const monotonic_t remaining = deadline - monotonic();
+            if (remaining <= 0) return;
+            PollFD pfd = {.fd = p->fd, .events = POLLOUT};
+            int ret = poll(&pfd, 1, monotonic_t_to_ms(remaining) + 1);
+            if (ret < 0 && errno != EINTR && errno != EAGAIN) break;
+            if (ret > 0) write_to_peer(p);
+        }
+    }
+}
 
 static void *
 talk_loop(void *data) {
@@ -2972,7 +3118,7 @@ talk_loop(void *data) {
         talk_mutex(lock);
         if (peers_to_inject.num) {
             for (size_t i = 0; i < peers_to_inject.num; i++) {
-                id_type added_peer_id = add_peer(peers_to_inject.fds[i].peer_fd, true);
+                id_type added_peer_id = add_peer(peers_to_inject.fds[i].peer_fd, peers_to_inject.fds[i].type);
                 simple_write_to_pipe(peers_to_inject.fds[i].pipe_fd, &added_peer_id, sizeof(id_type));
                 safe_close(peers_to_inject.fds[i].pipe_fd, __FILE__, __LINE__);
             }
@@ -2994,7 +3140,7 @@ talk_loop(void *data) {
             }
         }
         talk_mutex(unlock);
-        if (need_to_wakup_main_loop) wakeup_main_loop();
+        if (need_to_wakup_main_loop) wakeup_main_thread(self);
         for (size_t i = 0; i < num_listen_fds; i++) fds[i].revents = 0;
         int ret = poll(fds, num_listen_fds + num_peer_fds, -1);
         if (ret > 0) {
@@ -3020,8 +3166,10 @@ talk_loop(void *data) {
                     }
                     if (fds[p->fd_array_idx].revents & POLLNVAL) {
                         p->read.finished = true;
+                        talk_mutex(lock);
                         p->write.failed = true;
-                        p->write.used = 0;
+                        discard_pending_writes(p);
+                        talk_mutex(unlock);
                     }
                 }
             }
@@ -3030,6 +3178,7 @@ talk_loop(void *data) {
         }
     }
 end:
+    flush_domain_peers();
     free_loop_data(&talk_data.loop_data);
     talk_mutex(lock);
     for (size_t i = 0; i < talk_data.num_peers; i++) free_peer(talk_data.peers + i);
@@ -3041,6 +3190,59 @@ end:
 }
 
 static void
+queue_data_for_peer(Peer *peer, const char *msg, size_t msg_sz) {
+    if (peer->write.capacity - peer->write.used < msg_sz) {
+        void *data = realloc(peer->write.data, peer->write.capacity + msg_sz);
+        if (data) {
+            peer->write.data = data;
+            peer->write.capacity += msg_sz;
+        } else fatal("Out of memory");
+    }
+    if (msg_sz && msg) {
+        memcpy(peer->write.data + peer->write.used, msg, msg_sz);
+        peer->write.used += msg_sz;
+    }
+}
+
+static Peer *
+domain_peer_for_id(id_type peer_id) {
+    for (size_t i = 0; i < talk_data.num_peers; i++) {
+        Peer *p = talk_data.peers + i;
+        if (p->id == peer_id) return p->type == DOMAIN_PEER && !p->close_requested && !p->write.failed && !p->read.finished ? p : NULL;
+    }
+    return NULL;
+}
+
+static bool
+send_message_to_domain(id_type peer_id, const char *msg, size_t sz, int fd) {
+    const uint8_t header[DOMAIN_MESSAGE_HEADER_SIZE] = {(sz >> 24) & 0xff, (sz >> 16) & 0xff, (sz >> 8) & 0xff, sz & 0xff};
+    talk_mutex(lock);
+    Peer *peer = domain_peer_for_id(peer_id);
+    if (peer) {
+        if (fd > -1) {
+            ensure_space_for(&peer->fds_to_send, items, FdToSend, peer->fds_to_send.count + 1, capacity, 4, false);
+            peer->fds_to_send.items[peer->fds_to_send.count++] = (FdToSend){.fd = fd, .offset = peer->write.used};
+        }
+        queue_data_for_peer(peer, (const char *)header, sizeof(header));
+        queue_data_for_peer(peer, msg, sz);
+    }
+    talk_mutex(unlock);
+    if (peer) wakeup_talk_loop(false);
+    else if (fd > -1) safe_close(fd, __FILE__, __LINE__);
+    return peer != NULL;
+}
+
+static bool
+close_connection_to_domain(id_type peer_id) {
+    talk_mutex(lock);
+    Peer *peer = domain_peer_for_id(peer_id);
+    if (peer) peer->close_requested = true;
+    talk_mutex(unlock);
+    if (peer) wakeup_talk_loop(false);
+    return peer != NULL;
+}
+
+static void
 send_response_to_peer(id_type peer_id, const char *msg, size_t msg_sz, bool is_async_response) {
     bool wakeup = false;
     talk_mutex(lock);
@@ -3049,19 +3251,7 @@ send_response_to_peer(id_type peer_id, const char *msg, size_t msg_sz, bool is_a
         if (peer->id == peer_id) {
             peer->waiting_for_async_response = is_async_response;
             if (peer->num_of_unresponded_messages_sent_to_main_thread) peer->num_of_unresponded_messages_sent_to_main_thread--;
-            if (!peer->write.failed) {
-                if (peer->write.capacity - peer->write.used < msg_sz) {
-                    void *data = realloc(peer->write.data, peer->write.capacity + msg_sz);
-                    if (data) {
-                        peer->write.data = data;
-                        peer->write.capacity += msg_sz;
-                    } else fatal("Out of memory");
-                }
-                if (msg_sz && msg) {
-                    memcpy(peer->write.data + peer->write.used, msg, msg_sz);
-                    peer->write.used += msg_sz;
-                }
-            }
+            if (!peer->write.failed) queue_data_for_peer(peer, msg, msg_sz);
             wakeup = true;
             break;
         }
@@ -3074,9 +3264,9 @@ send_response_to_peer(id_type peer_id, const char *msg, size_t msg_sz, bool is_a
 
 // Boilerplate {{{
 static PyMethodDef methods[] = {
-    METHOD(add_child, METH_VARARGS) METHOD(inject_peer, METH_O) METHOD(fail_next_accepts, METH_O) METHOD(needs_write, METH_VARARGS) METHOD(start, METH_NOARGS)
-        METHOD(wakeup, METH_NOARGS) METHOD(shutdown_monitor, METH_NOARGS) METHOD(main_loop, METH_NOARGS) METHOD(mark_for_close, METH_VARARGS)
-            METHOD(resize_pty, METH_VARARGS) METHODB(handled_signals, METH_NOARGS),
+    METHOD(add_child, METH_VARARGS) METHOD(inject_peer, METH_VARARGS) METHOD(fail_next_accepts, METH_O) METHOD(needs_write, METH_VARARGS)
+        METHOD(start, METH_NOARGS) METHOD(wakeup, METH_NOARGS) METHOD(shutdown_monitor, METH_NOARGS) METHOD(main_loop, METH_NOARGS)
+            METHOD(mark_for_close, METH_VARARGS) METHOD(resize_pty, METH_VARARGS) METHODB(handled_signals, METH_NOARGS),
     METHOD(set_wakeup_fd, METH_VARARGS) METHOD(parse_input_once, METH_NOARGS){"set_iutf8_winid", (PyCFunction)pyset_iutf8, METH_VARARGS, ""},
     {NULL} /* Sentinel */
 };
@@ -3124,6 +3314,28 @@ send_data_to_peer(PyObject *self UNUSED, PyObject *args) {
 }
 
 static PyObject *
+pysend_message_to_domain(PyObject *self UNUSED, PyObject *args) {
+    Py_buffer msg;
+    unsigned long long peer_id;
+    int fd = -1;
+    if (!PyArg_ParseTuple(args, "Ky*|i", &peer_id, &msg, &fd)) return NULL;
+    PyObject *ans = NULL;
+    if (msg.len < 1 || (size_t)msg.len > MAX_DOMAIN_MESSAGE_SIZE) {
+        if (fd > -1) safe_close(fd, __FILE__, __LINE__);
+        PyErr_Format(PyExc_ValueError, "Invalid size for a message to a domain: %zd", msg.len);
+    } else ans = Py_NewRef(send_message_to_domain(peer_id, msg.buf, msg.len, fd) ? Py_True : Py_False);
+    PyBuffer_Release(&msg);
+    return ans;
+}
+
+static PyObject *
+pyclose_connection_to_domain(PyObject *self UNUSED, PyObject *args) {
+    unsigned long long peer_id;
+    if (!PyArg_ParseTuple(args, "K", &peer_id)) return NULL;
+    return Py_NewRef(close_connection_to_domain(peer_id) ? Py_True : Py_False);
+}
+
+static PyObject *
 is_render_in_progress(PyObject *self UNUSED, PyObject *args UNUSED) {
     if (atomic_load(&render_in_progress)) Py_RETURN_TRUE;
     Py_RETURN_FALSE;
@@ -3167,6 +3379,8 @@ static PyMethodDef module_methods[] = {
     METHODB(monitor_pid, METH_VARARGS),
     {"report_reaped_pids", (PyCFunction)py_report_reaped_pids, METH_NOARGS, ""},
     METHODB(send_data_to_peer, METH_VARARGS),
+    {"send_message_to_domain", pysend_message_to_domain, METH_VARARGS, ""},
+    {"close_connection_to_domain", pyclose_connection_to_domain, METH_VARARGS, ""},
     METHODB(cocoa_set_menubar_title, METH_VARARGS),
     METHODB(mask_kitty_signals_process_wide, METH_NOARGS),
     {"sigqueue", (PyCFunction)sig_queue, METH_VARARGS, ""},
