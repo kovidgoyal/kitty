@@ -379,7 +379,8 @@ class ClipboardRequestManager:
         self.window_id = window_id
         self.currently_asking_permission_for: ReadRequest | None = None
         self.in_flight_write_request: WriteRequest | None = None
-        self.osc52_in_flight_write_requests: dict[ClipboardType, WriteRequest] = {}
+        # the requests of an OSC 52 write that is being received in parts
+        self.osc52_in_flight_write_requests: dict[ClipboardType, WriteRequest] | None = None
         self.granted_passwords: dict[str, GrantedPermission] = {}
 
     def parse_osc_5522(self, data: memoryview) -> None:
@@ -505,28 +506,34 @@ class ClipboardRequestManager:
         else:
             where = str(data, 'utf-8', 'replace')
             data = data[len(data) :]
-        destinations = {ClipboardType.from_osc52_where_field(where) for where in where or 's0'}
-        destinations.discard(ClipboardType.unknown)
-        if len(data) == 1 and data.tobytes() == b'?':
-            for d in destinations:
-                rr = ReadRequest(is_primary_selection=d is ClipboardType.primary_selection)
-                self.handle_read_request(rr)
-        else:
-            for d in destinations:
-                wr = self.osc52_in_flight_write_requests.get(d)
-                if wr is None:
-                    wr = self.osc52_in_flight_write_requests[d] = WriteRequest(d is ClipboardType.primary_selection)
-                try:
-                    wr.add_base64_data(data)
-                except ValueError as e:
-                    # OSC 52 has no way to report errors to the client so just
-                    # discard the entire request
-                    log_error(f'Ignoring OSC 52 clipboard write request as it is not valid base64. Error: {e}')
-                if is_partial:
-                    return
-                self.osc52_in_flight_write_requests.pop(d, None)
-                if not wr.aborted:
-                    self.handle_write_request(wr)
+        requests = self.osc52_in_flight_write_requests
+        if requests is None or where:
+            # a new request, any incomplete write is abandoned
+            destinations = {ClipboardType.from_osc52_where_field(where) for where in where or 's0'}
+            destinations.discard(ClipboardType.unknown)
+            if len(data) == 1 and data.tobytes() == b'?':
+                self.osc52_in_flight_write_requests = None
+                for d in destinations:
+                    rr = ReadRequest(is_primary_selection=d is ClipboardType.primary_selection)
+                    self.handle_read_request(rr)
+                return
+            requests = {d: WriteRequest(d is ClipboardType.primary_selection) for d in destinations}
+        # else this is the rest of a write that was too long to be sent in one
+        # piece, it has an empty where field, see continue_osc_52() in vt-parser.c
+        for wr in requests.values():
+            try:
+                wr.add_base64_data(data)
+            except ValueError as e:
+                # OSC 52 has no way to report errors to the client so just
+                # discard the entire request
+                log_error(f'Ignoring OSC 52 clipboard write request as it is not valid base64. Error: {e}')
+        if is_partial:
+            self.osc52_in_flight_write_requests = requests
+            return
+        self.osc52_in_flight_write_requests = None
+        for wr in requests.values():
+            if not wr.aborted:
+                self.handle_write_request(wr)
 
     def handle_write_request(self, wr: WriteRequest) -> None:
         wr.flush_base64_data()
@@ -746,4 +753,4 @@ class ClipboardRequestManager:
         if self.in_flight_write_request is not None:
             self.close_permission_dialog(self.in_flight_write_request)
             self.in_flight_write_request = None
-        self.osc52_in_flight_write_requests.clear()
+        self.osc52_in_flight_write_requests = None

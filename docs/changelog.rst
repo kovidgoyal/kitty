@@ -453,6 +453,10 @@ Detailed list of changes
 - diff kitten: Fix a "line mismatch" error when diffing files that contain a
   carriage return in the middle of a line (:pull:`11150`)
 
+- OSC 52: Fix large copies to the primary selection being cut short and written
+  to the clipboard instead, and large copies to both the clipboard and the
+  primary selection not being written to the primary selection (:pull:`11154`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
