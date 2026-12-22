@@ -45,21 +45,15 @@ func update_self(version string) (err error) {
 		url_base = "https://github.com/kovidgoyal/kitty/releases/latest/download"
 	}
 	url := fmt.Sprintf("%s/kitten-%s-%s", url_base, runtime.GOOS, runtime.GOARCH)
-	dest, err := os.CreateTemp(filepath.Dir(exe), "kitten.")
-	if err != nil {
-		return err
-	}
-	defer func() { os.Remove(dest.Name()) }()
-
 	if !tty.IsTerminal(os.Stdout.Fd()) {
 		fmt.Println("Downloading:", url)
-		err = utils.DownloadToFile(exe, url, nil, nil)
+		err = utils.DownloadToFile(exe, url, true, nil, nil)
 		if err != nil {
 			return err
 		}
 		fmt.Println("Downloaded to:", exe)
 	} else {
-		err = tui.DownloadFileWithProgress(exe, url, true)
+		err = tui.DownloadFileWithProgress(exe, url, true, true)
 		if err != nil {
 			return err
 		}

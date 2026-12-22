@@ -269,6 +269,7 @@ Detailed list of changes
 - xz compressed versions of the standalone kitten binaries are now provided,
   ~70% smaller, and are used automatically by the :doc:`ssh kitten
   </kittens/ssh>` to install kitten on remote machines that have :program:`xz`
+  and by :code:`kitten update-self`
 
 - Syntax highlighting in the :doc:`diff </kittens/diff>`, :doc:`pager
   </kittens/pager>` and :doc:`choose-files </kittens/choose-files>` kittens now

@@ -73,7 +73,8 @@ func render_progress(rd *render_data) string {
 	return before + progress_bar + after
 }
 
-func DownloadFileWithProgress(destpath, url string, kill_if_signaled bool) (err error) {
+// See utils.DownloadToFile() for try_xz
+func DownloadFileWithProgress(destpath, url string, try_xz, kill_if_signaled bool) (err error) {
 	lp, err := loop.New(loop.NoAlternateScreen, loop.NoRestoreColors, loop.NoMouseTracking)
 	if err != nil {
 		return
@@ -105,7 +106,7 @@ func DownloadFileWithProgress(destpath, url string, kill_if_signaled bool) (err 
 		dl_data.mutex.Lock()
 		dl_data.download_started = true
 		dl_data.mutex.Unlock()
-		err := utils.DownloadToFile(destpath, url, report_progress, register_temp_file_path)
+		err := utils.DownloadToFile(destpath, url, try_xz, report_progress, register_temp_file_path)
 		dl_data.mutex.Lock()
 		dl_data.download_finished = true
 		if err != Canceled && err != nil {
