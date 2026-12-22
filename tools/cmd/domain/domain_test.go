@@ -1,0 +1,781 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package domain
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/kovidgoyal/go-shm/v3"
+)
+
+var _ = fmt.Print
+
+const test_timeout = 10 * time.Second
+
+func init() { idle_timeout = 10 * time.Millisecond }
+
+type test_daemon struct {
+	t       *testing.T
+	address Address
+	served  chan error
+	daemon  *daemon
+}
+
+func (d *test_daemon) find_window(uid string) *window {
+	d.daemon.mu.Lock()
+	defer d.daemon.mu.Unlock()
+	w, _ := d.daemon.find_window(uid)
+	return w
+}
+
+// Run a daemon in this process, which must exit when the test is done with it
+func run_daemon(t *testing.T) *test_daemon {
+	t.Helper()
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("ptys are not supported")
+	}
+	// not t.TempDir(), its path can be too long for a socket
+	dir, err := os.MkdirTemp("", "kd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	d := &test_daemon{t: t, address: Address{Scheme: "unix", Path: filepath.Join(dir, "s")}, served: make(chan error, 1)}
+	started := make(chan bool)
+	go func() {
+		d.served <- serve(d.address, nil, func(x *daemon) {
+			d.daemon = x
+			close(started)
+		})
+	}()
+	select {
+	case <-started:
+	case err := <-d.served:
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if c, err := Connect(d.address); err == nil {
+			var l ListResult
+			_ = c.Request("list", nil, &l)
+			for _, s := range l.Sessions {
+				for _, w := range s.Windows {
+					_ = c.Request("kill", WindowArgs{w.Uid}, nil)
+				}
+			}
+			_ = c.Close()
+		}
+		d.expect_exit()
+	})
+	return d
+}
+
+func (d *test_daemon) expect_exit() {
+	d.t.Helper()
+	select {
+	case err := <-d.served:
+		if err != nil {
+			d.t.Error(err)
+		}
+		d.served <- nil
+	case <-time.After(test_timeout):
+		d.t.Error("The daemon did not exit")
+	}
+}
+
+type test_client struct {
+	*Client
+	t      *testing.T
+	events []string
+}
+
+func (d *test_daemon) connect() *test_client {
+	d.t.Helper()
+	c, err := Connect(d.address)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	_ = c.conn.SetDeadline(time.Now().Add(test_timeout))
+	ans := &test_client{Client: c, t: d.t}
+	c.on_event = func(name string, data json.RawMessage) { ans.events = append(ans.events, name+string(data)) }
+	d.t.Cleanup(func() { _ = c.Close() })
+	return ans
+}
+
+func (c *test_client) next_event() string {
+	c.t.Helper()
+	for len(c.events) == 0 {
+		if _, err := c.read(); err != nil {
+			c.t.Fatalf("Failed to get an event with error: %s", err)
+		}
+	}
+	ans := c.events[0]
+	c.events = c.events[1:]
+	return ans
+}
+
+func socket_pair(t *testing.T) (ours *net.UnixConn, theirs int) {
+	t.Helper()
+	// the programs run by the daemon in this process must not inherit them
+	syscall.ForkLock.RLock()
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err == nil {
+		unix.CloseOnExec(fds[0])
+		unix.CloseOnExec(fds[1])
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ours, err = socket_from_fd(fds[0]); err != nil {
+		t.Fatal(err)
+	}
+	_ = ours.SetDeadline(time.Now().Add(test_timeout))
+	t.Cleanup(func() { _ = ours.Close() })
+	return ours, fds[1]
+}
+
+var test_size = WindowSize{Columns: 40, Lines: 5, Width: 400, Height: 100}
+
+func (c *test_client) request_with_socket(cmd string, args, result any) (*net.UnixConn, error) {
+	c.t.Helper()
+	ours, theirs := socket_pair(c.t)
+	defer func() { _ = unix.Close(theirs) }()
+	return ours, c.Request(cmd, args, result, theirs)
+}
+
+func (c *test_client) run(script string, modify ...func(*NewWindowArgs)) (string, *net.UnixConn) {
+	c.t.Helper()
+	args := NewWindowArgs{Session: "s", Argv: []string{"sh", "-c", script}, Env: os.Environ(), Cwd: "/", Size: test_size, Scrollback: 100}
+	for _, f := range modify {
+		f(&args)
+	}
+	var r NewWindowResult
+	conn, err := c.request_with_socket("new-window", args, &r)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return r.Uid, conn
+}
+
+func (c *test_client) attach(uid string, modify ...func(*AttachArgs)) (*net.UnixConn, AttachResult) {
+	c.t.Helper()
+	args := AttachArgs{Uid: uid, Size: test_size}
+	for _, f := range modify {
+		f(&args)
+	}
+	var r AttachResult
+	conn, err := c.request_with_socket("attach", args, &r)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return conn, r
+}
+
+func (c *test_client) list() []SessionInfo {
+	c.t.Helper()
+	var r ListResult
+	if err := c.Request("list", nil, &r); err != nil {
+		c.t.Fatal(err)
+	}
+	return r.Sessions
+}
+
+// Wait until cond is true
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(test_timeout); !cond(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("Timed out waiting for: %s", what)
+		}
+	}
+}
+
+func read_until(t *testing.T, conn io.Reader, want string) string {
+	t.Helper()
+	var got []byte
+	buf := make([]byte, 64*1024)
+	for {
+		n, err := conn.Read(buf)
+		start := max(0, len(got)-len(want))
+		got = append(got, buf[:n]...)
+		if bytes.Contains(got[start:], []byte(want)) {
+			return string(got)
+		}
+		if err != nil {
+			t.Fatalf("Did not get %#v, got: %#v with error: %s", want, string(got[max(0, len(got)-512):]), err)
+		}
+	}
+}
+
+func write(t *testing.T, conn io.Writer, data string) {
+	t.Helper()
+	if _, err := io.WriteString(conn, data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func expect_code(t *testing.T, err error, code error_code) {
+	t.Helper()
+	if pe, ok := errors.AsType[*ProtocolError](err); !ok || pe.Code != code {
+		t.Fatalf("Expected the error %s got: %v", code, err)
+	}
+}
+
+//kitty:race
+func TestDomainAttach(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	uid, conn := c.run(`printf '\033[31mhello\033[m\n'; read x; echo "got:$x"; read x; exit 3`)
+	read_until(t, conn, "hello")
+	// kitty dies
+	_ = conn.Close()
+	_ = c.Close()
+
+	c = d.connect()
+	s := c.list()
+	if len(s) != 1 || s[0].Name != "s" || len(s[0].Windows) != 1 || s[0].Windows[0].Uid != uid {
+		t.Fatalf("Unexpected sessions: %+v", s)
+	}
+	conn, _ = c.attach(uid)
+	if state := read_until(t, conn, "hello"); !strings.Contains(state, "\x1b[31mhello") {
+		t.Fatalf("The color was not restored: %#v", state)
+	}
+	write(t, conn, "typed\r")
+	read_until(t, conn, "got:typed")
+	if s = c.list(); s[0].ControlledBy != os.Getpid() || !s[0].Windows[0].Attached {
+		t.Fatalf("Unexpected sessions: %+v", s)
+	}
+	write(t, conn, "\r")
+	if e := c.next_event(); e != fmt.Sprintf(`exited{"uid":"%s","exit_status":3}`, uid) {
+		t.Fatalf("Unexpected event: %s", e)
+	}
+	// the socket is closed after all output has been sent
+	if _, err := io.ReadAll(conn); err != nil {
+		t.Fatal(err)
+	}
+	if s = c.list(); len(s) != 0 {
+		t.Fatalf("Unexpected sessions: %+v", s)
+	}
+	// no windows and clients are left
+	_ = c.Close()
+	d.expect_exit()
+}
+
+//kitty:race
+func TestDomainExitWhileDetached(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	uid, conn := c.run(`read x; echo last words; exit 7`)
+	write(t, conn, "\r")
+	_ = conn.CloseWrite()
+	_ = conn.Close()
+	eventually(t, "the program to end", func() bool {
+		s := c.list()
+		return len(s) == 1 && s[0].Windows[0].ExitStatus != nil
+	})
+	for range 2 {
+		conn, r := c.attach(uid)
+		if r.ExitStatus == nil || *r.ExitStatus != 7 {
+			t.Fatalf("Unexpected result: %+v", r)
+		}
+		if data, err := io.ReadAll(conn); err != nil || !strings.Contains(string(data), "last words") {
+			t.Fatalf("Unexpected final state: %#v error: %v", string(data), err)
+		}
+	}
+	if err := c.Request("kill", WindowArgs{uid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s := c.list(); len(s) != 0 {
+		t.Fatalf("Unexpected sessions: %+v", s)
+	}
+	err := c.Request("kill", WindowArgs{uid}, nil)
+	expect_code(t, err, err_no_such_window)
+}
+
+// Attaching in the middle of an escape code
+//
+//kitty:race
+func TestDomainAttachMidEscapeCode(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	uid, conn := c.run(`stty -echo; printf 'one\033[3'; read x; printf '1mtwo'; read x`)
+	read_until(t, conn, "one\x1b[3")
+	conn, _ = c.attach(uid)
+	if state := read_until(t, conn, "\x1b[3"); !strings.HasSuffix(state, "\x1b[3") || !strings.Contains(state, "one") {
+		t.Fatalf("Unexpected state: %#v", state)
+	}
+	write(t, conn, "\r")
+	if got := read_until(t, conn, "two"); !strings.HasSuffix(got, "1mtwo") {
+		t.Fatalf("Unexpected output: %#v", got)
+	}
+}
+
+// Queries are answered by the client when there is one, otherwise by the daemon as the client would have
+//
+//kitty:race
+func TestDomainQueries(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	red := uint32(0xff0102)
+	term := TerminalInfo{DA1: "?62;52;c", ColorScheme: "?997;1n", Colors: map[string]*uint32{"background": &red, "7": &red},
+		Capabilities: map[string]string{"Tc": "", "colors": "256"}}
+	// 5463=Tc 636f6c6f7273=colors 78=x
+	script := `stty raw -echo; echo ready; q() { printf "$1"; dd bs=1 count=$2 2>/dev/null | tr '\033' E; printf ":$3\r\n"; }; ` +
+		`q '\033[c' 1 attached; dd bs=1 count=1 2>/dev/null; while ! [ -e "$FLAG" ]; do sleep 0.01; done; ` +
+		`q '\033[c' 10 da1; q '\033[?996n' 9 scheme; q '\033]11;?\033\\' 25 bg; q '\033]4;7;?\033\\' 26 table; ` +
+		`q '\033P+q5463;636f6c6f7273;78\033\\' 46 caps; printf '\033]2;finished\033\\'; read x`
+	flag := filepath.Join(t.TempDir(), "flag")
+	uid, conn := c.run(script, func(a *NewWindowArgs) {
+		a.Terminal, a.Env, a.Size = term, append(a.Env, "FLAG="+flag), WindowSize{Columns: 100, Lines: 20}
+	})
+	read_until(t, conn, "\x1b[c")
+	write(t, conn, "R")
+	read_until(t, conn, "R:attached")
+	write(t, conn, "x")
+	if err := c.Request("detach", WindowArgs{uid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(flag, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// not by attaching, as then the client would have to answer
+	eventually(t, "the program to get the replies", func() bool { return c.list()[0].Windows[0].Title == "finished" })
+	conn, _ = c.attach(uid, func(a *AttachArgs) { a.Size = WindowSize{} })
+	state := read_until(t, conn, ":caps")
+	for _, want := range []string{
+		"E[?62;52;c:da1", "E[?997;1n:scheme", "E]11;rgb:ffff/0101/0202E\\:bg", "E]4;7;rgb:ffff/0101/0202E\\:table",
+		"EP1+r5463E\\EP1+r636f6c6f7273=323536E\\EP0+r78E\\:caps",
+	} {
+		if !strings.Contains(state, want) {
+			t.Errorf("Did not find %#v in: %#v", want, state)
+		}
+	}
+}
+
+//kitty:race
+func TestDomainControl(t *testing.T) {
+	d := run_daemon(t)
+	a, b := d.connect(), d.connect()
+	uid1, conn1 := a.run("echo one; read x")
+	uid2, conn2 := a.run("echo two; read x")
+	other, oconn := a.run("echo three; read x", func(a *NewWindowArgs) { a.Session = "other" })
+	read_until(t, conn1, "one")
+	read_until(t, conn2, "two")
+	_, err := b.request_with_socket("attach", AttachArgs{Uid: uid1, Size: test_size}, nil)
+	expect_code(t, err, err_controlled_elsewhere)
+	_, err = b.request_with_socket("new-window", NewWindowArgs{Session: "s", Argv: []string{"true"}, Size: test_size}, nil)
+	expect_code(t, err, err_controlled_elsewhere)
+	expect_code(t, b.Request("resize", ResizeArgs{uid1, test_size}, nil), err_controlled_elsewhere)
+
+	// control is of the whole session, and only that session
+	conn3, _ := b.attach(uid1, func(a *AttachArgs) { a.TakeControl = true })
+	read_until(t, conn3, "one")
+	if e := a.next_event(); e != `control-lost{"session":"s"}` {
+		t.Fatalf("Unexpected event: %s", e)
+	}
+	for _, conn := range []*net.UnixConn{conn1, conn2} {
+		if _, err := io.ReadAll(conn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read_until(t, oconn, "three")
+	conn4, _ := b.attach(uid2)
+	read_until(t, conn4, "two")
+	expect_code(t, a.Request("resize", ResizeArgs{uid1, test_size}, nil), err_controlled_elsewhere)
+	if err := a.Request("resize", ResizeArgs{other, test_size}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// control ends when the last window is detached
+	_ = conn3.Close()
+	_ = conn4.Close()
+	eventually(t, "control to be released", func() bool { return a.list()[1].ControlledBy == 0 })
+	conn1, _ = a.attach(uid1)
+	read_until(t, conn1, "one")
+}
+
+//kitty:race
+func TestDomainResize(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	uid, conn := c.run(`stty size; trap 'stty size; exit 0' WINCH; echo ready; while :; do sleep 0.01; done`)
+	if got := read_until(t, conn, "ready"); !strings.Contains(got, "5 40") {
+		t.Fatalf("Incorrect initial size: %#v", got)
+	}
+	_ = conn.Close()
+	eventually(t, "the window to be detached", func() bool { return !c.list()[0].Windows[0].Attached })
+	conn, _ = c.attach(uid, func(a *AttachArgs) { a.Size = WindowSize{Columns: 33, Lines: 11} })
+	read_until(t, conn, "11 33")
+}
+
+// A client that does not read makes the program wait, but does not prevent
+// anything else, including other clients attaching
+//
+//kitty:race
+func TestDomainSlowClient(t *testing.T) {
+	d := run_daemon(t)
+	slow, c := d.connect(), d.connect()
+	uid, sconn := slow.run(`yes 1234567890123456789012345678901 | head -n 100000; echo finished; read x`)
+	// it is blocked when the amount of output does not change
+	eventually(t, "the program to be blocked", func() bool {
+		return d.find_window(uid).pending() > max_pending_output
+	})
+	conn, _ := c.attach(uid, func(a *AttachArgs) { a.TakeControl = true })
+	read_until(t, conn, "finished")
+	runtime.KeepAlive(sconn)
+	// killing a window that is blocked
+	uid, sconn = slow.run(`exec yes`, func(a *NewWindowArgs) { a.Session = "2" })
+	eventually(t, "the program to be blocked", func() bool { return d.find_window(uid).pending() > max_pending_output })
+	if err := c.Request("kill", WindowArgs{uid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the window to be killed", func() bool { return len(c.list()) == 1 })
+	runtime.KeepAlive(sconn)
+}
+
+// A lot of output arrives complete and in order
+//
+//kitty:race
+func TestDomainOutputIsUnchanged(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	_, conn := c.run(`stty raw; i=0; seq 1 200000`)
+	got, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want bytes.Buffer
+	for i := 1; i <= 200000; i++ {
+		fmt.Fprintf(&want, "%d\n", i)
+	}
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Fatalf("The output was changed, got %d bytes, expected %d", len(got), want.Len())
+	}
+}
+
+func TestDomainPrograms(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "prog"), []byte("#!/bin/sh\necho ran:$0:$PWD:$KITTY_DOMAIN:$KITTY_PID:\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// the PATH, directory and environment are those of the client
+	uid, conn := c.run("", func(a *NewWindowArgs) {
+		a.Argv, a.Cwd, a.Size.Columns = []string{"prog"}, dir, 1000
+		a.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "KITTY_PID=1"}
+	})
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		read_until(t, conn, "ran:"+filepath.Join(dir, "prog")+":"+real+":"+d.address.String()+"::")
+	}
+	if e := c.next_event(); !strings.Contains(e, uid) || !strings.Contains(e, `"exit_status":0`) {
+		t.Fatalf("Unexpected event: %s", e)
+	}
+	_, err := c.request_with_socket("new-window", NewWindowArgs{Argv: []string{"no-such-program"}, Size: test_size, Cwd: "/"}, nil)
+	expect_code(t, err, err_failed)
+	// died from a signal
+	c.run("kill -TERM $$")
+	if e := c.next_event(); !strings.Contains(e, `"exit_status":143`) {
+		t.Fatalf("Unexpected event: %s", e)
+	}
+	// programs run in the background keep the window open, unless close_on_child_death is set
+	_, conn = c.run("(trap '' HUP; sleep 0.1; echo background) & echo foreground")
+	read_until(t, conn, "background")
+	c.next_event()
+	_, conn = c.run("(trap '' HUP; exec sleep 5) & sleep 0.01; echo foreground", func(a *NewWindowArgs) { a.CloseOnChildDeath = true })
+	start := time.Now()
+	read_until(t, conn, "foreground")
+	c.next_event()
+	if time.Since(start) > 4*time.Second {
+		t.Fatal("close_on_child_death did not close the window")
+	}
+}
+
+// The client reads the files used to transmit images after the screen, the screen must not remove them
+func TestDomainImageFiles(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	m, err := shm.CreateTemp("kitty-domain-test-", 48)
+	if err != nil {
+		t.Skipf("cannot create shared memory: %s", err)
+	}
+	name := m.Name()
+	_ = m.Close()
+	defer func() { _ = shm.ShmUnlink(name) }()
+	exists := func() bool {
+		m, err := shm.Open(name, 0)
+		if err == nil {
+			_ = m.Close()
+		}
+		return err == nil
+	}
+	flag := filepath.Join(t.TempDir(), "flag")
+	send := `printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=s;%s\033\\' ` + `$(printf %s "$NAME" | base64 | tr -d '\n')`
+	uid, conn := c.run(send+`; echo one; while ! [ -e "$FLAG" ]; do sleep 0.01; done; `+send+`; echo two; read x`,
+		func(a *NewWindowArgs) { a.Env = append(a.Env, "NAME="+name, "FLAG="+flag) })
+	read_until(t, conn, "one")
+	// answered after the output was parsed
+	c.list()
+	if !exists() {
+		t.Fatal("The shared memory was removed while a client is attached")
+	}
+	if err = c.Request("detach", WindowArgs{uid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(flag, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the shared memory to be removed", func() bool { return !exists() })
+	conn, _ = c.attach(uid)
+	if state := read_until(t, conn, "two"); !strings.Contains(state, "\x1b_G") {
+		t.Fatalf("The image is not in the state: %#v", state)
+	}
+}
+
+func TestDomainProtocol(t *testing.T) {
+	d := run_daemon(t)
+	// keeps the daemon running
+	c := d.connect()
+	raw := func(messages ...any) (ans []message) {
+		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: d.address.Path, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(test_timeout))
+		for _, m := range messages {
+			data, ok := m.([]byte)
+			if !ok {
+				if data, err = encode_message(m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err = conn.Write(data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = conn.CloseWrite()
+		for {
+			var m message
+			if err := read_message(conn, &m); err != nil {
+				return
+			}
+			ans = append(ans, m)
+		}
+	}
+	hello := request{1, "hello", json.RawMessage(fmt.Sprintf(`{"version":%d,"from_the_future":1}`, protocol_version))}
+	expect := func(got []message, codes ...error_code) {
+		t.Helper()
+		if len(got) != len(codes) {
+			t.Fatalf("Expected %d responses, got: %+v", len(codes), got)
+		}
+		for i, m := range got {
+			if code := codes[i]; (code == "") != (m.Error == nil) || (m.Error != nil && m.Error.Code != code) {
+				t.Fatalf("Expected the error %#v, got: %+v", code, m)
+			}
+		}
+	}
+	expect(raw(request{Id: 1, Cmd: "list"}), err_bad_request)
+	expect(raw(request{1, "hello", json.RawMessage(`{"version":1000}`)}), err_bad_version)
+	// the connection is still usable after a request that fails
+	expect(raw(hello, request{Id: 2, Cmd: "future"}, request{Id: 3, Cmd: "attach", Args: json.RawMessage(`{}`)}, request{Id: 4, Cmd: "list"}),
+		"", err_unknown_command, err_bad_request, "")
+	// too large
+	expect(raw(hello, []byte{0xff, 0xff, 0xff, 0xff}), "")
+	expect(raw(hello, []byte("\x00\x00\x00\x01{")), "")
+	// something other than a socket for the window
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = r.Close(), w.Close() }()
+	expect_code(t, c.Request("attach", AttachArgs{Uid: "x"}, nil, int(w.Fd())), err_bad_request)
+	// the sockets of failed requests are closed
+	conn, err := c.request_with_socket("attach", AttachArgs{Uid: "x"}, nil)
+	expect_code(t, err, err_no_such_window)
+	if n, err := conn.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Fatalf("The socket was not closed: %d %v", n, err)
+	}
+}
+
+func TestDomainAddress(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for spec, want := range map[string]string{
+		"": "local:", "local:": "local:", "local:a b": "local:a b", "unix:/a/../b": "unix:/b", "unix:~/x": "unix:" + home + "/x",
+	} {
+		if a, err := ParseAddress(spec); err != nil || a.String() != want {
+			t.Errorf("%#v was parsed as %v with error: %v", spec, a, err)
+		}
+	}
+	for _, spec := range []string{
+		"local", "x:y", "unix:", "unix:rel", "local:a\nb", "local:\xff", "unix:/" + strings.Repeat("a", 200), "local:" + strings.Repeat("a", 200),
+	} {
+		if a, err := ParseAddress(spec); err == nil {
+			t.Errorf("%#v was not refused: %v", spec, a)
+		}
+	}
+	if a, err := ParseAddress("unix:@x"); (err == nil) != (runtime.GOOS == "linux") || (err == nil && a.String() != "unix:@x") {
+		t.Errorf("Abstract socket parsed as %v with error: %v", a, err)
+	}
+	a, b := Address{Scheme: "local"}, Address{Scheme: "local", Name: "b"}
+	if a.hash() == b.hash() || a.hash() != a.hash() {
+		t.Error("The hashes of addresses are incorrect")
+	}
+}
+
+func test_address(t *testing.T) Address {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "kd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return Address{Scheme: "unix", Path: filepath.Join(dir, "s")}
+}
+
+func TestDomainListen(t *testing.T) {
+	a := test_address(t)
+	expect_files := func(want ...string) {
+		t.Helper()
+		entries, err := os.ReadDir(filepath.Dir(a.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		if fmt.Sprint(names) != fmt.Sprint(want) {
+			t.Fatalf("Unexpected files: %v", names)
+		}
+	}
+	l, err := listen(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = listen(a); err != err_already_running {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if st, err := os.Stat(a.Path); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("Unexpected permissions: %v %v", st.Mode(), err)
+	}
+	accepts := func() {
+		t.Helper()
+		conn, err := net.Dial("unix", a.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
+		if conn, err = l.accept(); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
+	}
+	accepts()
+	// restored after something removes the files
+	for _, paths := range [][]string{{a.Path}, {a.Path + ".lock"}, {a.Path, a.Path + ".lock"}} {
+		for _, p := range paths {
+			if err = os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		l.restore_socket()
+		expect_files("s", "s.lock")
+		accepts()
+		if _, err = listen(a); err != err_already_running {
+			t.Fatalf("Unexpected error: %v", err)
+		}
+	}
+	// but not when another daemon has taken over the path
+	_ = os.Remove(a.Path)
+	_ = os.Remove(a.Path + ".lock")
+	l2, err := listen(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.restore_socket()
+	l.close()
+	l = l2
+	accepts()
+	l.close()
+	expect_files()
+	if _, err = l.accept(); err == nil {
+		t.Fatal("accept() works after close()")
+	}
+	// a socket left behind by a crash is replaced
+	s, err := net.ListenUnix("unix", &net.UnixAddr{Name: a.Path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetUnlinkOnClose(false)
+	_ = s.Close()
+	expect_files("s")
+	if l, err = listen(a); err != nil {
+		t.Fatal(err)
+	}
+	accepts()
+	l.close()
+	// but nothing else is
+	if err = os.WriteFile(a.Path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = listen(a); err == nil {
+		t.Fatal("A file was replaced")
+	}
+	expect_files("s")
+}
+
+func TestDomainAbstractSocket(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Only Linux has abstract sockets")
+	}
+	a := Address{Scheme: "unix", Path: fmt.Sprintf("@kitty-domain-test-%d", os.Getpid())}
+	l, err := listen(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	if _, err = listen(a); err != err_already_running {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+}
+
+// Windows whose programs have ended do not keep the daemon running forever
+func TestDomainForgetsEndedWindows(t *testing.T) {
+	orig := keep_ended_windows_for
+	keep_ended_windows_for = 10 * time.Millisecond
+	t.Cleanup(func() { keep_ended_windows_for = orig })
+	d := run_daemon(t)
+	c := d.connect()
+	_, conn := c.run("sleep 0.05; exit 1")
+	_ = conn.Close()
+	_ = c.Close()
+	d.expect_exit()
+}
+
+// The daemon does not exit as soon as the process that started it disconnects
+func TestDomainIdleTimeout(t *testing.T) {
+	orig := idle_timeout
+	idle_timeout = 200 * time.Millisecond
+	t.Cleanup(func() { idle_timeout = orig })
+	d := run_daemon(t)
+	_ = d.connect().Close()
+	time.Sleep(20 * time.Millisecond)
+	_ = d.connect().Close()
+	d.expect_exit()
+}

@@ -1,0 +1,531 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package domain
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kovidgoyal/go-parallel"
+)
+
+var _ = fmt.Print
+
+// Variables so that tests can change them
+var (
+	// How long the daemon waits for its first client
+	first_client_timeout = 10 * time.Second
+	// How long the daemon keeps running with no clients and windows, so that
+	// kitty can connect after something else started it
+	idle_timeout = 5 * time.Second
+	// How long windows whose programs have ended are kept, when there is nothing else
+	keep_ended_windows_for = 7 * 24 * time.Hour
+	// A client that does not read messages of this many bytes is dropped
+	max_pending_messages = max_message_size
+)
+
+// Runs programs in windows for clients, which can go away and come back
+type daemon struct {
+	address Address
+	logger  *log.Logger
+	// Closed when there are no more clients and windows
+	idle chan struct{}
+
+	mu       sync.Mutex
+	clients  map[*client]bool
+	sessions map[string]*session
+	is_idle  bool
+	// Runs when there have been no clients and windows for a while
+	idle_timer *time.Timer
+	// Runs when there have only been windows whose programs have ended for a while
+	forget_timer *time.Timer
+}
+
+// Some windows that are controlled by one client at a time
+type session struct {
+	name    string
+	windows []*window
+	// The only client that can be attached to the windows, if any
+	controller *client
+}
+
+// A control connection
+type client struct {
+	d      *daemon
+	conn   *net.UnixConn
+	reader *fd_reader
+	out    *output
+	// Set by the hello command
+	pid int
+	// Whether the hello command was used
+	greeted bool
+}
+
+func new_daemon(address Address, logger *log.Logger) *daemon {
+	ans := &daemon{address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, sessions: map[string]*session{}}
+	ans.idle_timer = time.AfterFunc(first_client_timeout, ans.exit_if_idle)
+	return ans
+}
+
+func (d *daemon) log(format string, args ...any) {
+	if d.logger != nil {
+		d.logger.Printf(format, args...)
+	}
+}
+
+// The methods from here on until client_gone() must be called with the mutex held
+
+func (d *daemon) all_windows(yield func(*window) bool) {
+	for _, s := range d.sessions {
+		for _, w := range s.windows {
+			if !yield(w) {
+				return
+			}
+		}
+	}
+}
+
+func (d *daemon) check_idle() {
+	if d.is_idle || len(d.clients) > 0 {
+		return
+	}
+	for w := range d.all_windows {
+		if !w.has_ended() {
+			return
+		}
+	}
+	if len(d.sessions) == 0 {
+		d.idle_timer.Reset(idle_timeout)
+	} else if d.forget_timer == nil {
+		d.forget_timer = time.AfterFunc(keep_ended_windows_for, d.forget_ended_windows)
+	}
+}
+
+func (d *daemon) find_window(uid string) (*window, error) {
+	for w := range d.all_windows {
+		if w.uid == uid {
+			return w, nil
+		}
+	}
+	return nil, protocol_error(err_no_such_window, "There is no window with the uid: %#v", uid)
+}
+
+func (d *daemon) remove_window(w *window) {
+	s := w.session
+	s.windows = slices.DeleteFunc(s.windows, func(x *window) bool { return x == w })
+	if len(s.windows) == 0 {
+		delete(d.sessions, s.name)
+	}
+	d.release_control(s)
+	w.mu.Lock()
+	w.detach()
+	w.screen.Close()
+	w.mu.Unlock()
+	d.check_idle()
+}
+
+// Make c the client that controls the session
+func (d *daemon) take_control(s *session, c *client, by_force bool) error {
+	if s.controller == c {
+		return nil
+	}
+	if old := s.controller; old != nil {
+		if !by_force {
+			return protocol_error(err_controlled_elsewhere, "The session %#v is controlled by the process with pid: %d", s.name, old.pid)
+		}
+		old.send_event(event_control_lost, control_lost_event{s.name})
+		for _, w := range s.windows {
+			w.mu.Lock()
+			w.detach()
+			w.mu.Unlock()
+		}
+	}
+	s.controller = c
+	return nil
+}
+
+// Nobody controls a session when none of its windows are attached
+func (d *daemon) release_control(s *session) {
+	for _, w := range s.windows {
+		if w.is_attached() {
+			return
+		}
+	}
+	s.controller = nil
+}
+
+func (d *daemon) client_gone(c *client) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.clients, c)
+	for _, s := range d.sessions {
+		if s.controller == c {
+			for _, w := range s.windows {
+				w.mu.Lock()
+				w.detach()
+				w.mu.Unlock()
+			}
+			s.controller = nil
+		}
+	}
+	d.check_idle()
+}
+
+func (d *daemon) exit_if_idle() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.is_idle && len(d.clients) == 0 && len(d.sessions) == 0 {
+		d.is_idle = true
+		close(d.idle)
+	}
+}
+
+func (d *daemon) forget_ended_windows() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.forget_timer = nil
+	if len(d.clients) > 0 {
+		return
+	}
+	var ended []*window
+	for w := range d.all_windows {
+		if !w.has_ended() {
+			return
+		}
+		ended = append(ended, w)
+	}
+	for _, w := range ended {
+		d.remove_window(w)
+	}
+}
+
+// The client closed the socket of the window, or it was closed by detaching
+func (d *daemon) input_ended(w *window, a *attachment) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	w.mu.Lock()
+	is_current := w.attached == a
+	if is_current {
+		w.detach()
+	}
+	w.mu.Unlock()
+	if is_current {
+		d.release_control(w.session)
+	}
+}
+
+// The pty of the window was closed
+func (d *daemon) window_ended(w *window) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	w.mu.Lock()
+	w.ended = true
+	a, killed := w.attached, w.killed
+	if a != nil {
+		w.attached = nil
+		if !killed {
+			a.client.send_event(event_exited, exited_event{w.uid, w.current_exit_status()})
+		}
+		a.out.finish()
+	}
+	w.mu.Unlock()
+	if a != nil || killed {
+		d.remove_window(w)
+	} else {
+		// keep it for a client to show how the program ended
+		d.check_idle()
+	}
+}
+
+func (w *window) has_ended() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.ended
+}
+
+func (w *window) is_attached() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.attached != nil
+}
+
+// End all the programs, as when a terminal is killed
+func (d *daemon) hangup_all() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for w := range d.all_windows {
+		w.hangup()
+	}
+}
+
+// Returns false if the daemon is exiting
+func (d *daemon) add_client(conn *net.UnixConn) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.is_idle {
+		return false
+	}
+	if d.forget_timer != nil {
+		d.forget_timer.Stop()
+		d.forget_timer = nil
+	}
+	c := &client{d: d, conn: conn, reader: &fd_reader{conn: conn}, out: new_output(conn)}
+	d.clients[c] = true
+	go c.serve()
+	return true
+}
+
+func (c *client) send(m message) {
+	data, err := encode_message(m)
+	if err != nil {
+		c.d.log("Failed to encode a message with error: %s", err)
+		c.out.close()
+		return
+	}
+	c.out.write(data)
+	if c.out.num_pending() > max_pending_messages {
+		c.d.log("The client with pid %d does not read its messages, disconnecting it", c.pid)
+		c.out.close()
+	}
+}
+
+func (c *client) send_event(name string, data any) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		c.d.log("Failed to encode the event: %s with error: %s", name, err)
+		return
+	}
+	c.send(message{Event: name, Result: raw})
+}
+
+func (c *client) serve() {
+	defer func() {
+		c.out.finish()
+		c.reader.close_fds()
+		c.d.client_gone(c)
+	}()
+	for {
+		var r request
+		if err := read_message(c.reader, &r); err != nil {
+			return
+		}
+		result, err := c.handle(&r)
+		m := message{Id: r.Id}
+		if err == nil && result != nil {
+			m.Result, err = json.Marshal(result)
+		}
+		if err != nil {
+			if pe, ok := errors.AsType[*ProtocolError](err); ok {
+				m.Error = pe
+			} else {
+				m.Error = protocol_error(err_failed, "%s", err)
+			}
+		}
+		c.send(m)
+		if !c.greeted {
+			return
+		}
+	}
+}
+
+func (c *client) handle(r *request) (result any, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			c.d.log("Panic while handling the command: %s: %s", r.Cmd, parallel.Format_stacktrace_on_panic(p, 1))
+			result, err = nil, protocol_error(err_failed, "The daemon had an internal error handling the command: %s, see its log", r.Cmd)
+		}
+	}()
+	if !c.greeted && r.Cmd != "hello" {
+		return nil, protocol_error(err_bad_request, "The first command must be hello, not: %s", r.Cmd)
+	}
+	switch r.Cmd {
+	case "hello":
+		return with_args(r, c.hello)
+	case "list":
+		return c.d.list(), nil
+	case "new-window":
+		return with_args(r, c.new_window)
+	case "attach":
+		return with_args(r, c.attach)
+	case "detach":
+		return with_args(r, c.detach)
+	case "kill":
+		return with_args(r, c.kill)
+	case "resize":
+		return with_args(r, c.resize)
+	case "set-terminal":
+		return with_args(r, c.set_terminal)
+	}
+	return nil, protocol_error(err_unknown_command, "Unknown command: %s", r.Cmd)
+}
+
+func with_args[A any](r *request, f func(*A) (any, error)) (any, error) {
+	var args A
+	if err := json.Unmarshal(r.Args, &args); err != nil {
+		return nil, protocol_error(err_bad_request, "Invalid arguments for the command: %s with error: %s", r.Cmd, err)
+	}
+	return f(&args)
+}
+
+func (c *client) hello(args *HelloArgs) (any, error) {
+	if args.Version != protocol_version {
+		return nil, protocol_error(err_bad_version, "The daemon uses version %d of the protocol, not %d", protocol_version, args.Version)
+	}
+	c.d.mu.Lock()
+	defer c.d.mu.Unlock()
+	c.pid, c.greeted = args.Pid, true
+	return HelloResult{Version: protocol_version, Features: features, Address: c.d.address.String(), Pid: os.Getpid()}, nil
+}
+
+func (d *daemon) list() (ans ListResult) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ans.Sessions = make([]SessionInfo, 0, len(d.sessions))
+	for _, s := range d.sessions {
+		si := SessionInfo{Name: s.name, Windows: make([]WindowInfo, 0, len(s.windows))}
+		if s.controller != nil {
+			si.ControlledBy = s.controller.pid
+		}
+		for _, w := range s.windows {
+			si.Windows = append(si.Windows, w.info())
+		}
+		ans.Sessions = append(ans.Sessions, si)
+	}
+	slices.SortFunc(ans.Sessions, func(a, b SessionInfo) int { return strings.Compare(a.Name, b.Name) })
+	return
+}
+
+func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
+	// taken even if the request is refused, so that it is not used by the next one
+	conn, err := c.reader.take_socket()
+	if err != nil {
+		return nil, protocol_error(err_bad_request, "%s", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = conn.Close()
+		}
+	}()
+	if err = check_name("session", args.Session); err != nil {
+		return nil, protocol_error(err_bad_request, "%s", err)
+	}
+	d := c.d
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s := d.sessions[args.Session]
+	if s != nil {
+		if err = d.take_control(s, c, args.TakeControl); err != nil {
+			return nil, err
+		}
+	}
+	w, err := d.new_window(args, conn, c)
+	if err != nil {
+		if s != nil {
+			d.release_control(s)
+		}
+		return nil, err
+	}
+	if s == nil {
+		s = &session{name: args.Session, controller: c}
+		d.sessions[s.name] = s
+	}
+	w.session = s
+	s.windows = append(s.windows, w)
+	w.start()
+	return NewWindowResult{Uid: w.uid, Pid: w.cmd.Process.Pid}, nil
+}
+
+func (c *client) attach(args *AttachArgs) (ans any, err error) {
+	conn, err := c.reader.take_socket()
+	if err != nil {
+		return nil, protocol_error(err_bad_request, "%s", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = conn.Close()
+		}
+	}()
+	c.d.mu.Lock()
+	defer c.d.mu.Unlock()
+	w, err := c.d.find_window(args.Uid)
+	if err != nil {
+		return nil, err
+	}
+	if err = c.d.take_control(w.session, c, args.TakeControl); err != nil {
+		return nil, err
+	}
+	defer c.d.release_control(w.session)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.detach()
+	w.attach(&attachment{c, new_output(conn)}, args)
+	r := AttachResult{Pid: w.cmd.Process.Pid}
+	if w.ended {
+		s := w.current_exit_status()
+		r.ExitStatus = &s
+	}
+	return r, nil
+}
+
+// Run f with the window locked if this client is attached to it
+func (c *client) with_attached_window(uid string, f func(w *window)) (any, error) {
+	c.d.mu.Lock()
+	defer c.d.mu.Unlock()
+	w, err := c.d.find_window(uid)
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.attached == nil || w.attached.client != c {
+		return nil, protocol_error(err_controlled_elsewhere, "Not attached to the window with the uid: %#v", uid)
+	}
+	f(w)
+	return nil, nil
+}
+
+func (c *client) resize(args *ResizeArgs) (any, error) {
+	return c.with_attached_window(args.Uid, func(w *window) { w.resize(args.Size) })
+}
+
+func (c *client) set_terminal(args *SetTerminalArgs) (any, error) {
+	return c.with_attached_window(args.Uid, func(w *window) { w.host.set_terminal(&args.Terminal) })
+}
+
+func (c *client) detach(args *WindowArgs) (any, error) {
+	var s *session
+	ans, err := c.with_attached_window(args.Uid, func(w *window) {
+		w.detach()
+		s = w.session
+	})
+	if err == nil {
+		c.d.mu.Lock()
+		defer c.d.mu.Unlock()
+		c.d.release_control(s)
+	}
+	return ans, err
+}
+
+// Any client can kill any window, all clients are run by the same user
+func (c *client) kill(args *WindowArgs) (any, error) {
+	c.d.mu.Lock()
+	defer c.d.mu.Unlock()
+	w, err := c.d.find_window(args.Uid)
+	if err != nil {
+		return nil, err
+	}
+	if w.has_ended() {
+		c.d.remove_window(w)
+		return nil, nil
+	}
+	w.kill()
+	return nil, nil
+}

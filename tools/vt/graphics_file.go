@@ -81,6 +81,9 @@ func is_path_in_temp_dir(path string) bool {
 	return false
 }
 
+// Whether path is in a directory for temporary files, the files that are removed by default, see ImageFilePolicy.DeleteTempFile
+func IsPathInTempDir(path string) bool { return is_path_in_temp_dir(path) }
+
 // The default for ImageFilePolicy.OkToReadPath, refuses the files of the kernel and devices, other than shared memory.
 // Matches is_ok_to_read_image_path() in kitty/utils.py
 func is_ok_to_read_image_path(path string) bool {

@@ -1,0 +1,345 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package domain
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"sync"
+
+	"golang.org/x/sys/unix"
+)
+
+var _ = fmt.Print
+
+// kitty has one connection to the daemon of a domain, the control connection.
+// The messages on it are JSON objects, each preceded by its length as a 32 bit
+// big endian integer. kitty sends requests and the daemon answers each with a
+// response that has the id of the request. The daemon also sends events, which
+// have no id.
+//
+// The input and output of every window use a socket of their own, on which
+// there are only the raw bytes. kitty creates a pair of connected sockets and
+// sends one of them with the request to create or attach to the window, as
+// ancillary data. The daemon closes it when the window is no longer attached,
+// having first sent an event on the control connection if the reason is
+// anything other than kitty having asked for it.
+
+// Changed only when a client cannot talk to the daemon at all, everything
+// else is negotiated with features. The hello, list and kill commands must keep
+// working for all versions, as a daemon keeps running when kitty is updated.
+const protocol_version = 1
+
+// The optional parts of the protocol this daemon has
+var features = []string{}
+
+const max_message_size = 64 * 1024 * 1024
+
+// The most file descriptors received and not yet used by a request
+const max_pending_fds = 16
+
+type error_code string
+
+const (
+	err_failed          error_code = "failed"
+	err_unknown_command error_code = "unknown-command"
+	err_bad_request     error_code = "bad-request"
+	err_no_such_window  error_code = "no-such-window"
+	// Another client controls the session, see AttachArgs.TakeControl
+	err_controlled_elsewhere error_code = "controlled-elsewhere"
+	err_bad_version          error_code = "bad-version"
+)
+
+type ProtocolError struct {
+	Code    error_code `json:"code"`
+	Message string     `json:"message"`
+}
+
+func (e *ProtocolError) Error() string { return e.Message }
+
+func protocol_error(code error_code, format string, args ...any) *ProtocolError {
+	return &ProtocolError{code, fmt.Sprintf(format, args...)}
+}
+
+type request struct {
+	Id   uint64          `json:"id"`
+	Cmd  string          `json:"cmd"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+
+// A response, or an event if it has the name of one
+type message struct {
+	Id     uint64          `json:"id,omitempty"`
+	Event  string          `json:"event,omitempty"`
+	Error  *ProtocolError  `json:"error,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+}
+
+const (
+	// The program of a window ended, the data is an exited_event
+	event_exited = "exited"
+	// Another client took control of a session, the data is a control_lost_event
+	event_control_lost = "control-lost"
+)
+
+type exited_event struct {
+	Uid        string `json:"uid"`
+	ExitStatus int    `json:"exit_status"`
+}
+
+type control_lost_event struct {
+	Session string `json:"session"`
+}
+
+// The first request on a connection
+type HelloArgs struct {
+	Version int `json:"version"`
+	// The pid of the client, to tell the user what controls a session
+	Pid int `json:"pid"`
+}
+
+type HelloResult struct {
+	Version  int      `json:"version"`
+	Features []string `json:"features"`
+	Address  string   `json:"address"`
+	Pid      int      `json:"pid"`
+}
+
+type WindowSize struct {
+	Columns uint16 `json:"columns"`
+	Lines   uint16 `json:"lines"`
+	// In pixels, zero if unknown
+	Width  uint16 `json:"width"`
+	Height uint16 `json:"height"`
+}
+
+// What is needed to answer the queries of programs like the terminal of the
+// last client did, while there is none
+type TerminalInfo struct {
+	// The configured colors as 0xRRGGBB. The keys are the names used by OSC 21
+	// and the numbers from 0 to 255. A color that is null is not set.
+	Colors map[string]*uint32 `json:"colors,omitempty"`
+	// The reply to CSI c, without the CSI
+	DA1 string `json:"da1,omitempty"`
+	// The reply to CSI ? 996 n, without the CSI
+	ColorScheme string `json:"color_scheme,omitempty"`
+	// The values of the terminfo capabilities for XTGETTCAP, those that are
+	// boolean and true have an empty value
+	Capabilities map[string]string `json:"capabilities,omitempty"`
+}
+
+// Needs the socket for the window as ancillary data
+type NewWindowArgs struct {
+	Session string   `json:"session"`
+	Argv    []string `json:"argv"`
+	// The full environment of the program, as KEY=VALUE
+	Env               []string     `json:"env"`
+	Cwd               string       `json:"cwd"`
+	Size              WindowSize   `json:"size"`
+	Scrollback        uint         `json:"scrollback"`
+	CloseOnChildDeath bool         `json:"close_on_child_death"`
+	Terminal          TerminalInfo `json:"terminal"`
+	TakeControl       bool         `json:"take_control"`
+}
+
+type NewWindowResult struct {
+	Uid string `json:"uid"`
+	Pid int    `json:"pid"`
+}
+
+// Needs the socket for the window as ancillary data. The first thing sent on it
+// is the state of the window.
+type AttachArgs struct {
+	Uid      string       `json:"uid"`
+	Size     WindowSize   `json:"size"`
+	Terminal TerminalInfo `json:"terminal"`
+	// Whether the client had been attached to the window before, so that its
+	// screen has to be reset first
+	Reset bool `json:"reset"`
+	// Attach even if another client controls the session of the window, which
+	// is then detached from all the windows in the session
+	TakeControl bool `json:"take_control"`
+}
+
+type AttachResult struct {
+	Pid int `json:"pid"`
+	// Set when the program ended while the window was not attached. Its final
+	// state is sent, after which the daemon closes the socket.
+	ExitStatus *int `json:"exit_status,omitempty"`
+}
+
+type ResizeArgs struct {
+	Uid  string     `json:"uid"`
+	Size WindowSize `json:"size"`
+}
+
+type SetTerminalArgs struct {
+	Uid      string       `json:"uid"`
+	Terminal TerminalInfo `json:"terminal"`
+}
+
+// For detach and kill. Killing the window hangs up its program, or forgets the
+// window if the program ended already.
+type WindowArgs struct {
+	Uid string `json:"uid"`
+}
+
+type ListResult struct {
+	Sessions []SessionInfo `json:"sessions"`
+}
+
+type SessionInfo struct {
+	Name string `json:"name"`
+	// The pid of the client that controls the session, zero if there is none
+	ControlledBy int          `json:"controlled_by"`
+	Windows      []WindowInfo `json:"windows"`
+}
+
+type WindowInfo struct {
+	Uid        string     `json:"uid"`
+	Argv       []string   `json:"argv"`
+	Cwd        string     `json:"cwd"`
+	Pid        int        `json:"pid"`
+	Title      string     `json:"title"`
+	Attached   bool       `json:"attached"`
+	Size       WindowSize `json:"size"`
+	ExitStatus *int       `json:"exit_status,omitempty"`
+}
+
+func encode_message(v any) ([]byte, error) {
+	payload, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	if len(payload) > max_message_size {
+		return nil, fmt.Errorf("The message is too large: %d bytes", len(payload))
+	}
+	return append(binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(payload)), uint32(len(payload))), payload...), nil
+}
+
+// Reads from a UNIX socket, keeping the file descriptors that are received,
+// which arrive no later than the first byte of the message they were sent with
+type fd_reader struct {
+	conn *net.UnixConn
+	oob  []byte
+	mu   sync.Mutex
+	fds  []int
+}
+
+func (r *fd_reader) Read(p []byte) (int, error) {
+	if r.oob == nil {
+		r.oob = make([]byte, unix.CmsgSpace(max_pending_fds*4))
+	}
+	// Go sets the close on exec flag on the received file descriptors
+	n, oobn, flags, _, err := r.conn.ReadMsgUnix(p, r.oob)
+	if oobn > 0 {
+		if perr := r.add_fds(r.oob[:oobn]); perr != nil && err == nil {
+			err = perr
+		}
+	}
+	if err == nil && flags&unix.MSG_CTRUNC != 0 {
+		err = errors.New("Too many file descriptors were received at once")
+	}
+	if n == 0 && err == nil && len(p) > 0 {
+		err = io.EOF
+	}
+	return n, err
+}
+
+func (r *fd_reader) add_fds(oob []byte) error {
+	msgs, err := unix.ParseSocketControlMessage(oob)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, m := range msgs {
+		if fds, err := unix.ParseUnixRights(&m); err == nil {
+			r.fds = append(r.fds, fds...)
+		}
+	}
+	if len(r.fds) > max_pending_fds {
+		return errors.New("Too many file descriptors were received")
+	}
+	return nil
+}
+
+// The oldest file descriptor that was received, as a socket
+func (r *fd_reader) take_socket() (*net.UnixConn, error) {
+	r.mu.Lock()
+	if len(r.fds) == 0 {
+		r.mu.Unlock()
+		return nil, errors.New("No socket for the window was sent with the request")
+	}
+	fd := r.fds[0]
+	r.fds = r.fds[1:]
+	r.mu.Unlock()
+	return socket_from_fd(fd)
+}
+
+// Takes ownership of fd
+func socket_from_fd(fd int) (*net.UnixConn, error) {
+	f := os.NewFile(uintptr(fd), "window-socket")
+	defer func() { _ = f.Close() }()
+	c, err := net.FileConn(f)
+	if err != nil {
+		return nil, fmt.Errorf("The file descriptor for the window is not a socket: %w", err)
+	}
+	if ans, ok := c.(*net.UnixConn); ok {
+		return ans, nil
+	}
+	_ = c.Close()
+	return nil, errors.New("The file descriptor for the window is not a UNIX socket")
+}
+
+func (r *fd_reader) close_fds() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, fd := range r.fds {
+		_ = unix.Close(fd)
+	}
+	r.fds = nil
+}
+
+// Whether the process at the other end of the socket is run by this user. Both
+// the daemon and its clients check, as anyone can listen on an abstract socket.
+func check_peer(conn *net.UnixConn) error {
+	rc, err := conn.SyscallConn()
+	if err != nil {
+		return err
+	}
+	uid := -1
+	var uerr error
+	// not File(), which would make the socket blocking
+	if err = rc.Control(func(fd uintptr) { uid, uerr = peer_uid(int(fd)) }); err != nil {
+		return err
+	}
+	if uerr != nil {
+		return uerr
+	}
+	if uid != os.Geteuid() {
+		return fmt.Errorf("The process at the other end of the socket is run by another user, with the uid: %d", uid)
+	}
+	return nil
+}
+
+func read_message(r io.Reader, v any) error {
+	var hdr [4]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return err
+	}
+	sz := binary.BigEndian.Uint32(hdr[:])
+	if sz > max_message_size {
+		return fmt.Errorf("The message is too large: %d bytes", sz)
+	}
+	payload := make([]byte, sz)
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return err
+	}
+	return json.Unmarshal(payload, v)
+}

@@ -1,0 +1,185 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package domain
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/kovidgoyal/kitty/tools/cli"
+)
+
+var _ = fmt.Print
+
+const ready_message = "ready"
+
+func is_eof(err error) bool { return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) }
+
+// Run a daemon until it is idle. started is called once clients can connect.
+func serve(address Address, logger *log.Logger, started func(*daemon)) error {
+	l, err := listen(address)
+	if err != nil {
+		return err
+	}
+	defer l.close()
+	d := new_daemon(address, logger)
+	go func() {
+		for {
+			conn, err := l.accept()
+			if err != nil {
+				return
+			}
+			if err = check_peer(conn); err != nil {
+				d.log("Refused a connection: %s", err)
+				_ = conn.Close()
+			} else if !d.add_client(conn) {
+				// the client starts a new daemon
+				_ = conn.Close()
+			}
+		}
+	}()
+	// Not signal.Ignore(), as programs would inherit it
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, unix.SIGTERM, unix.SIGINT, unix.SIGHUP)
+	defer signal.Stop(sigs)
+	started(d)
+	for {
+		select {
+		case <-d.idle:
+			return nil
+		case s := <-sigs:
+			if s != unix.SIGHUP {
+				d.hangup_all()
+				return nil
+			}
+		}
+	}
+}
+
+// Where the daemon logs errors, including a crash
+func open_log(address Address) (*os.File, error) {
+	path, err := address.log_path()
+	if err != nil {
+		return nil, err
+	}
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|unix.O_NOFOLLOW, 0o600)
+}
+
+func serve_as_background_child(address Address) error {
+	unix.CloseOnExec(ready_fd)
+	ready := os.NewFile(ready_fd, "ready")
+	err := serve(address, log.New(os.Stderr, "", log.LstdFlags), func(*daemon) {
+		_, _ = ready.WriteString(ready_message)
+		_ = ready.Close()
+		ready = nil
+	})
+	if ready != nil {
+		if err != nil {
+			_, _ = ready.WriteString(err.Error())
+		}
+		_ = ready.Close()
+	}
+	remove_empty_log(address)
+	return err
+}
+
+func remove_empty_log(address Address) {
+	if path, err := address.log_path(); err == nil {
+		if st, err := os.Lstat(path); err == nil && st.Size() == 0 {
+			_ = os.Remove(path)
+		}
+	}
+}
+
+func (a Address) log_path() (string, error) {
+	dir, err := sockets_dir()
+	if err != nil {
+		return "", err
+	}
+	if a.Scheme == "local" {
+		path, err := a.socket_path()
+		return path + ".log", err
+	}
+	return filepath.Join(dir, a.hash()+".log"), nil
+}
+
+type serve_options struct {
+	Background, BackgroundChild bool
+}
+
+func run_serve(args []string, opts *serve_options) (rc int, err error) {
+	if len(args) > 1 {
+		return 1, fmt.Errorf("Only a single address can be specified")
+	}
+	address, err := ParseAddress("")
+	if len(args) == 1 {
+		address, err = ParseAddress(args[0])
+	}
+	if err != nil {
+		return 1, err
+	}
+	switch {
+	case opts.BackgroundChild:
+		err = serve_as_background_child(address)
+	case opts.Background:
+		var c *Client
+		if c, err = ConnectOrStart(address); err == nil {
+			defer func() { _ = c.Close() }()
+			var path string
+			if path, err = address.socket_path(); err == nil {
+				err = json.NewEncoder(os.Stdout).Encode(map[string]any{"address": address.String(), "pid": c.Daemon.Pid, "socket": path})
+			}
+		}
+	default:
+		err = serve(address, log.New(os.Stderr, "", log.LstdFlags), func(*daemon) {})
+	}
+	if err != nil {
+		return 1, err
+	}
+	return 0, nil
+}
+
+func EntryPoint(root *cli.Command) {
+	parent := root.AddSubCommand(&cli.Command{
+		Name:                 "domain",
+		Usage:                "command ...",
+		Hidden:               true,
+		ShortDescription:     "Run programs that keep running when kitty quits",
+		SubCommandIsOptional: false,
+		Run: func(cmd *cli.Command, args []string) (int, error) {
+			cmd.ShowHelp()
+			return 1, nil
+		},
+	})
+	sc := parent.AddSubCommand(&cli.Command{
+		Name:             "serve",
+		Usage:            "[address]",
+		ShortDescription: "Run the daemon of a domain",
+		HelpText:         "Run the daemon of the domain with the specified address, which defaults to :code:`local:`. The daemon exits when it has no windows and nothing is connected to it.",
+		Run: func(cmd *cli.Command, args []string) (int, error) {
+			opts := &serve_options{}
+			if err := cmd.GetOptionValues(opts); err != nil {
+				return 1, err
+			}
+			return run_serve(args, opts)
+		},
+	})
+	sc.Add(cli.OptionSpec{
+		Name: "--background",
+		Type: "bool-set",
+		Help: "Run the daemon in the background, unless it is already running. Prints out its socket and pid as JSON.",
+	})
+	sc.Add(cli.OptionSpec{
+		Name: "--background-child",
+		Type: "bool-set",
+		Help: "!",
+	})
+}

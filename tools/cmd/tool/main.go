@@ -34,6 +34,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/cmd/at"
 	"github.com/kovidgoyal/kitty/tools/cmd/atexit"
 	"github.com/kovidgoyal/kitty/tools/cmd/benchmark"
+	"github.com/kovidgoyal/kitty/tools/cmd/domain"
 	"github.com/kovidgoyal/kitty/tools/cmd/edit_in_kitty"
 	"github.com/kovidgoyal/kitty/tools/cmd/mouse_demo"
 	"github.com/kovidgoyal/kitty/tools/cmd/pytest"
@@ -110,6 +111,8 @@ func KittyToolEntryPoints(root *cli.Command) {
 	themes.ParseEntryPoint(root)
 	// run-shell
 	run_shell.EntryPoint(root)
+	// domain
+	domain.EntryPoint(root)
 	// show_error
 	show_error.EntryPoint(root)
 	// choose-fonts

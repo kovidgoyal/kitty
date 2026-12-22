@@ -1,0 +1,231 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package domain
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+var _ = fmt.Print
+
+// How often to check that the socket has not been removed. A variable so that tests can change it.
+var check_socket_every = 30 * time.Second
+
+var err_already_running = errors.New("A daemon for this domain is already running")
+
+// Written to the lock file, to find the domains that are running
+type lock_info struct {
+	Address string `json:"address"`
+	Pid     int    `json:"pid"`
+}
+
+// Listens on the socket of a domain. A lock file next to the socket ensures
+// that there is only one daemon and tells if the socket was left behind by one
+// that crashed. Abstract sockets need none of that.
+type listener struct {
+	address Address
+	path    string
+	mu      sync.Mutex
+	socket  *net.UnixListener
+	// To check that the files at the paths are the ones that were created
+	socket_info, lock_file_info fs.FileInfo
+	lock                        *os.File
+	closed                      bool
+	stop_checking               chan struct{}
+}
+
+func (l *listener) lock_path() string { return l.path + ".lock" }
+
+func listen(address Address) (l *listener, err error) {
+	l = &listener{address: address, stop_checking: make(chan struct{})}
+	if l.path, err = address.socket_path(); err != nil {
+		return nil, err
+	}
+	if !address.is_abstract() {
+		if err = l.acquire_lock(); err != nil {
+			return nil, err
+		}
+	}
+	if err = l.listen(); err != nil {
+		l.release_lock()
+		return nil, err
+	}
+	if !address.is_abstract() {
+		go l.keep_socket()
+	}
+	return l, nil
+}
+
+func same_file(path string, st fs.FileInfo) bool {
+	q, err := os.Lstat(path)
+	return err == nil && os.SameFile(q, st)
+}
+
+func (l *listener) acquire_lock() error {
+	for {
+		f, err := os.OpenFile(l.lock_path(), os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
+		if err != nil {
+			return err
+		}
+		for {
+			if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); !errors.Is(err, unix.EINTR) {
+				break
+			}
+		}
+		if err != nil {
+			_ = f.Close()
+			if errors.Is(err, unix.EWOULDBLOCK) {
+				return err_already_running
+			}
+			return fmt.Errorf("Failed to lock %s with error: %w", l.lock_path(), err)
+		}
+		st, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return err
+		}
+		if !same_file(l.lock_path(), st) {
+			// it was removed by the previous daemon, which was exiting
+			_ = f.Close()
+			continue
+		}
+		l.lock, l.lock_file_info = f, st
+		data, err := json.Marshal(lock_info{l.address.String(), os.Getpid()})
+		if err == nil {
+			if err = f.Truncate(0); err == nil {
+				_, err = f.WriteAt(data, 0)
+			}
+		}
+		if err != nil {
+			l.release_lock()
+			return err
+		}
+		return nil
+	}
+}
+
+func (l *listener) release_lock() {
+	if l.lock != nil {
+		if same_file(l.lock_path(), l.lock_file_info) {
+			_ = os.Remove(l.lock_path())
+		}
+		_ = l.lock.Close()
+		l.lock = nil
+	}
+}
+
+func (l *listener) listen() (err error) {
+	if !l.address.is_abstract() {
+		if err = remove_socket(l.path); err != nil {
+			return err
+		}
+	}
+	s, err := net.ListenUnix("unix", &net.UnixAddr{Name: l.path, Net: "unix"})
+	if err != nil {
+		if errors.Is(err, unix.EADDRINUSE) {
+			return err_already_running
+		}
+		return err
+	}
+	// the path can be that of the socket of another daemon by then
+	s.SetUnlinkOnClose(false)
+	if !l.address.is_abstract() {
+		if err = os.Chmod(l.path, 0o600); err == nil {
+			l.socket_info, err = os.Lstat(l.path)
+		}
+		if err != nil {
+			_ = s.Close()
+			return err
+		}
+	}
+	l.socket = s
+	return nil
+}
+
+// Listen again if the socket is removed, for example by something that cleans
+// up files, as otherwise the windows could never be attached to again
+func (l *listener) keep_socket() {
+	t := time.NewTicker(check_socket_every)
+	defer t.Stop()
+	for {
+		select {
+		case <-l.stop_checking:
+			return
+		case <-t.C:
+			l.restore_socket()
+		}
+	}
+}
+
+func (l *listener) restore_socket() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || (same_file(l.path, l.socket_info) && same_file(l.lock_path(), l.lock_file_info)) {
+		return
+	}
+	if l.address.Scheme == "local" {
+		if _, err := sockets_dir(); err != nil {
+			return
+		}
+	} else if _, err := os.Stat(filepath.Dir(l.path)); err != nil {
+		return
+	}
+	if !same_file(l.lock_path(), l.lock_file_info) {
+		// Fails if another daemon was started since, which then owns the path
+		old := l.lock
+		if err := l.acquire_lock(); err != nil {
+			l.lock = old
+			return
+		}
+		_ = old.Close()
+	}
+	old := l.socket
+	if !same_file(l.path, l.socket_info) && l.listen() == nil {
+		_ = old.Close()
+	}
+}
+
+// Returns an error only after close()
+func (l *listener) accept() (*net.UnixConn, error) {
+	for {
+		l.mu.Lock()
+		s, closed := l.socket, l.closed
+		l.mu.Unlock()
+		if closed {
+			return nil, net.ErrClosed
+		}
+		conn, err := s.AcceptUnix()
+		if err == nil {
+			return conn, nil
+		}
+		if !errors.Is(err, net.ErrClosed) {
+			// such as too many open files
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+}
+
+func (l *listener) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return
+	}
+	l.closed = true
+	close(l.stop_checking)
+	_ = l.socket.Close()
+	if !l.address.is_abstract() && same_file(l.path, l.socket_info) {
+		_ = os.Remove(l.path)
+	}
+	l.release_lock()
+}

@@ -1,0 +1,134 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package domain
+
+import (
+	"net"
+	"sync"
+
+	"golang.org/x/sys/unix"
+)
+
+// Writes to a socket without ever blocking the caller. What the socket does not
+// accept at once is kept and written by a goroutine.
+type output struct {
+	conn *net.UnixConn
+	mu   sync.Mutex
+	// Signalled when any of the fields below change
+	changed *sync.Cond
+	pending []byte
+	// Whether the goroutine is writing, so that nothing can be written directly
+	writing bool
+	// Close the socket after writing what is pending
+	finishing bool
+	closed    bool
+}
+
+func new_output(conn *net.UnixConn) *output {
+	ans := &output{conn: conn}
+	ans.changed = sync.NewCond(&ans.mu)
+	go ans.write_pending()
+	return ans
+}
+
+// The data can be re-used after this returns
+func (o *output) write(data []byte) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed || o.finishing {
+		return
+	}
+	if !o.writing && len(o.pending) == 0 {
+		// avoids the latency of waking up the goroutine
+		data = data[o.write_now(data):]
+	}
+	if len(data) > 0 {
+		o.pending = append(o.pending, data...)
+		o.changed.Broadcast()
+	}
+}
+
+// Write as much as the socket accepts without blocking. Errors are left for
+// the goroutine to deal with.
+func (o *output) write_now(data []byte) (written int) {
+	rc, err := o.conn.SyscallConn()
+	if err != nil {
+		return 0
+	}
+	_ = rc.Write(func(fd uintptr) bool {
+		for written < len(data) {
+			n, err := unix.Write(int(fd), data[written:])
+			if err == unix.EINTR {
+				continue
+			}
+			if err != nil || n <= 0 {
+				break
+			}
+			written += n
+		}
+		return true
+	})
+	return
+}
+
+func (o *output) write_pending() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for {
+		for len(o.pending) == 0 && !o.finishing && !o.closed {
+			o.changed.Wait()
+		}
+		if o.closed || len(o.pending) == 0 {
+			break
+		}
+		data := o.pending
+		o.pending, o.writing = nil, true
+		o.mu.Unlock()
+		_, err := o.conn.Write(data)
+		o.mu.Lock()
+		o.writing = false
+		if err != nil {
+			break
+		}
+		o.changed.Broadcast()
+	}
+	o.close_locked()
+}
+
+func (o *output) close_locked() {
+	if !o.closed {
+		o.closed, o.pending = true, nil
+		_ = o.conn.Close()
+	}
+	o.changed.Broadcast()
+}
+
+// Close the socket now, dropping what is pending
+func (o *output) close() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.close_locked()
+}
+
+// Close the socket once everything that is pending is written
+func (o *output) finish() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.finishing = true
+	o.changed.Broadcast()
+}
+
+// Wait until at most limit bytes are pending or the socket is closed
+func (o *output) wait(limit int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for len(o.pending) > limit && !o.closed {
+		o.changed.Wait()
+	}
+}
+
+func (o *output) num_pending() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.pending)
+}

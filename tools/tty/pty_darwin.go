@@ -16,7 +16,7 @@ import (
 // the same time by several threads
 var open_mu sync.Mutex
 
-// OpenPty opens a pty, returning the file descriptor of the master and the slave
+// OpenPty opens a pty, returning the file descriptor of the master and the slave. As kitty does, input is set to be UTF-8.
 func OpenPty() (master int, slave *os.File, err error) {
 	open_mu.Lock()
 	defer open_mu.Unlock()
@@ -32,6 +32,16 @@ func OpenPty() (master int, slave *os.File, err error) {
 			} else {
 				slave, err = os.OpenFile(string(name[:bytes.IndexByte(name[:], 0)]), os.O_RDWR|unix.O_NOCTTY, 0)
 			}
+		}
+	}
+	if err == nil {
+		var t unix.Termios
+		if err = Tcgetattr(int(slave.Fd()), &t); err == nil {
+			t.Iflag |= unix.IUTF8
+			err = Tcsetattr(int(slave.Fd()), TCSANOW, &t)
+		}
+		if err != nil {
+			_ = slave.Close()
 		}
 	}
 	if err != nil {
