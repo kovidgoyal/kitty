@@ -156,6 +156,14 @@ func TestHintMarking(t *testing.T) {
 	// captures inside lookarounds can overlap subsequent matches
 	opts.Regex = `([αβγ])(?=([αβγ]+))`
 	r(`αβγ`, `α`, `β`)
+	// groups that did not participate in the match
+	opts.Regex = `(foo)?bar`
+	r(`a bar foobar`, `bar`, `foo`)
+	opts.Regex = `(?P<x>foo)?bar`
+	marks := r(`a bar foobar`, `bar`, `foobar`)
+	if diff := cmp.Diff([]map[string]any{{}, {"x": "foo"}}, []map[string]any{marks[0].Groupdict, marks[1].Groupdict}); diff != "" {
+		t.Fatalf("Did not get expected groupdicts for an optional named group:\n%s", diff)
+	}
 
 	reset()
 	opts.Type = "word"
@@ -178,7 +186,7 @@ def mark(text, args, Mark, extra_cli_args, *a):
 `), 0o600)
 	opts.Type = "regex"
 	opts.CustomizeProcessing = simple
-	marks := r("漢字 b", `漢字`, `b`)
+	marks = r("漢字 b", `漢字`, `b`)
 	if diff := cmp.Diff(marks[0].Groupdict, map[string]any{"idx": float64(0), "args": []any{"extra1"}}); diff != "" {
 		t.Fatalf("Did not get expected groupdict from custom processor:\n%s", diff)
 	}
