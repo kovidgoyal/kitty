@@ -2924,7 +2924,7 @@ class Window:
                 urls = text.splitlines(keepends=False)
                 text = ' '.join(map(shlex.quote, urls))
             else:
-                prefixes = '|'.join(opts.url_prefixes)
+                prefixes = '|'.join(map(re.escape, opts.url_prefixes))
                 m = re.match(f'({prefixes}):(.+)', text)
                 if m is not None:
                     scheme, rest = m.group(1), m.group(2)

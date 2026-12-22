@@ -445,6 +445,9 @@ Detailed list of changes
   ``(https://en.wikipedia.org/wiki/Mercury_(planet))``, being cut short when
   hovering or using the hints kitten (:pull:`11145`)
 
+- Match :opt:`url_prefixes` such as ``git+ssh`` and ``web.demo`` literally in the
+  hints kitten and when quoting URLs pasted at a shell prompt
+
 - Add support for JPEG XL images, including animated ones, to the builtin image
   engine. They can now be used with the icat kitten, :opt:`background_image`,
   :opt:`window_logo_path`, the choose files kitten previews and so on, without
