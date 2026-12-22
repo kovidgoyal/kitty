@@ -16,6 +16,7 @@ from functools import partial
 from gettext import gettext as _
 from hashlib import sha256
 from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
+from urllib.parse import unquote
 from uuid import uuid4
 
 from .child import BaseChild, PreparedCommand, ProcessDesc
@@ -44,7 +45,7 @@ from .fast_data_types import (
     systemd_move_pid_into_new_scope,
 )
 from .options.utils import parse_domain_address
-from .utils import color_as_int, log_error
+from .utils import color_as_int, log_error, shlex_split
 
 if TYPE_CHECKING:
     from .domain_layout import Geometry
@@ -60,6 +61,7 @@ MAX_STDIN_SIZE = 32 * 1024 * 1024  # must fit in a message, see max_message_size
 LAYOUT_SAVE_DELAY = 0.25  # seconds
 STATE_PARSE_TIME = 1.0  # seconds, an upper bound on how long parsing the state of the screen takes after attaching
 MAX_STATE_TRANSFER_TIME = 30.0  # seconds, how much longer it is assumed to take at most from another computer
+MAX_SCREEN_SIZE = 4096  # lines and columns, for read-only windows
 FEATURE_LAYOUTS = 'layouts'
 FEATURE_READ_ONLY = 'read-only'
 # The code of errors because another kitty took control, which is also told to us with an event
@@ -149,9 +151,9 @@ def ignore_result(result: Result, err: DomainError | None) -> None:
         log_error(f'A request to the daemon of a domain failed with error: {err}')
 
 
-def ignore_result_of_kill(result: Result, err: DomainError | None) -> None:
-    if err is None or err.code != NO_SUCH_WINDOW:  # it can have ended just now
-        ignore_result(result, err)
+def wait_status_from(exit_code: JSONValue) -> int:
+    # Negative if unknown, as when a program closes the terminal but keeps running
+    return (min(max(0, exit_code), 255) if isinstance(exit_code, int) else 0) << 8
 
 
 def terminal_info() -> TerminalInfo:
@@ -216,6 +218,22 @@ def forget_domain(address: str) -> None:
         os.unlink(path_for_remembering(address))
 
 
+def ssh_cmdline_for_domain(address: str) -> list[str]:
+    """How to run ssh for the computer the domain is on"""
+    url, _, options = address.partition(' ')
+    user, sep, host = url.removeprefix('ssh://').partition('/')[0].rpartition('@')
+    port = ''
+    if host.startswith('['):
+        host, _, port = host[1:].partition(']')
+        port = port.removeprefix(':')
+    else:
+        host, _, port = host.partition(':')
+    ans = ['ssh', *(shlex_split(options) if options else ())]
+    if port:
+        ans += ['-p', port]
+    return ans + ['--', f'{unquote(user)}{sep}{host}']
+
+
 def names_of_domain(address: str) -> tuple[str, ...]:
     return tuple(name for name, a in get_options().domain.items() if a == address)
 
@@ -242,6 +260,8 @@ class Domain:
         # What is running in it, as far as is known, used only if it is on another computer
         self.program_uids: set[str] = set()
         self.children: list[DomainChild] = []
+        # What else needs the connection, even while it has no requests, such as when asking the user what to open
+        self.users: set[object] = set()
         self.peer_id = 0
         self.connecting = False
         self.last_request_id = 0
@@ -389,6 +409,7 @@ class Domain:
             'listen_on': '' if self.is_remote else get_boss().listening_on,
             'inline_images': self.is_remote,
             'client_id': self.client_id,
+            'acknowledges_exits': True,
         }
         send_message_to_domain(self.peer_id, json.dumps({'id': self.last_request_id, 'cmd': 'hello', 'args': args}).encode())
 
@@ -439,6 +460,8 @@ class Domain:
         child = next((c for c in self.children if c.uid == uid), None) if uid else None
         if event == 'exited':
             exit_code = cast(int, data['exit_status'])
+            # only now does the daemon forget how the program ended
+            self.request('acknowledge-exit', {'uid': uid})
             if child is not None:
                 child.on_exit(exit_code)
             elif any(c.state is State.starting for c in self.children):
@@ -506,10 +529,28 @@ class Domain:
 
     def disconnect_if_unused(self) -> None:
         # the daemon keeps running as long as it has clients
-        if self.peer_id and not self.children and not self.waiting:
+        if self.peer_id and not self.children and not self.waiting and not self.users:
             peer_id, self.peer_id = self.peer_id, 0
             self.sent_layouts.clear()
             close_connection_to_domain(peer_id)
+
+    def kill(self, uid: str) -> None:
+        """End the program, unless it is being used by another kitty that took control while this one was disconnected"""
+        if is_connected := bool(self.peer_id and not self.connecting):
+            self.program_ended(uid)
+
+        def on_result(result: Result, err: DomainError | None) -> None:
+            if err is None or err.code == NO_SUCH_WINDOW:  # it can have ended just now
+                if not is_connected:
+                    self.program_ended(uid)
+            elif err.code in (*CONNECTION_ERRORS, NEEDS_USER):
+                log_error(f'Not connected to the domain {self.address}, so the program of the closed window keeps running in it: {err}')
+            else:
+                ignore_result(result, err)
+
+        # the user is not to be asked for a password because of closing a window
+        with self.without_user():
+            self.request('kill', {'uid': uid, 'unless_controlled_elsewhere': True}, on_result)
 
     # Remembering the domain as long as there are programs in it {{{
     def on_list_of_programs(self, result: Result, err: DomainError | None) -> None:
@@ -920,10 +961,9 @@ class DomainChild(BaseChild):
             self.on_io_ended()  # the daemon closed the socket already
 
     def on_exit(self, exit_code: int) -> None:
-        # Negative if unknown, as when a program closes the terminal but keeps running
         self.is_in_daemon = False
         self.domain.program_ended(self.uid)
-        self.wait_status = max(0, exit_code) << 8
+        self.wait_status = wait_status_from(exit_code)
         self.call_exit_callbacks(self.wait_status)
         if not self.is_monitored:
             get_boss().on_child_death(self.window_id, True, self.wait_status)
@@ -1008,6 +1048,8 @@ class DomainChild(BaseChild):
             if err is None or window is None:
                 return
             if err.code == NO_SUCH_WINDOW and self.run_if_gone:
+                if self.has_message:
+                    window.screen.reset()
                 self.run_if_gone = self.is_in_daemon = self.has_message = False
                 self.uid = ''
                 self.run_program(take_control=False)
@@ -1054,12 +1096,15 @@ class DomainChild(BaseChild):
         else:
             self.ended_while_disconnected = True
             self.can_run_again = bool(result.get('can_run_again'))
-            self.wait_status = max(0, cast(int, exit_code)) << 8
+            self.wait_status = wait_status_from(exit_code)
             self.call_exit_callbacks(self.wait_status)
 
     def fixed_screen_size(self, result: Result) -> tuple[int, int] | None:
         size = cast(WindowSize | None, result.get('size'))
-        return None if size is None else (size['lines'], size['columns'])
+        if size is None:
+            return None
+        # A daemon on another computer must not be able to cause all memory to be used
+        return min(max(1, size['lines']), MAX_SCREEN_SIZE), min(max(1, size['columns']), MAX_SCREEN_SIZE)
 
     def run_again(self) -> None:
         if self.window_closed or not self.can_run_again:
@@ -1187,8 +1232,7 @@ class DomainChild(BaseChild):
         if self.is_in_daemon:
             self.is_in_daemon = False
             self.state = State.finished
-            self.domain.program_ended(self.uid)
-            self.domain.request('kill', {'uid': self.uid}, ignore_result_of_kill)
+            self.domain.kill(self.uid)
             self.call_exit_callbacks(signal.SIGHUP)
 
     def on_window_destroyed(self) -> None:

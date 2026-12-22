@@ -7,6 +7,7 @@ import signal
 import subprocess
 import tempfile
 from contextlib import suppress
+from functools import partial
 from glob import glob
 
 from kitty.constants import kitty_exe
@@ -464,6 +465,33 @@ wait_for(lambda: 'stale' not in text(b) and 'two' in text(b), 'the screen of the
 assert a.fixed is None and a.screen.lines == 10 and a2.fixed == (10, 80), (a.fixed, a2.fixed)
 assert (a.child.root_pid, b.child.root_pid) == pid
 
+# closing a window that is disconnected must not end the program another kitty is using
+stale = domains.Domain(address)
+boss.domains.by_address['stale'] = stale
+gone = attach(b, take_control=False, domain=stale, read_only=True)
+wait_for(lambda: is_viewing(gone), 'the window to be read-only')
+gone.child.is_viewer, gone.child.state = False, State.reconnecting
+stale.disconnect('test')
+results = []
+original_request = stale.request
+stale.request = lambda cmd, args, callback=domains.ignore_result, fd=-1: original_request(
+    cmd, args, lambda result, err: (results.append((cmd, err and err.code)), callback(result, err)), fd)
+gone.child.on_close_requested()
+wait_for(lambda: ('kill', 'controlled-elsewhere') in results, 'ending the program to be refused')
+gone.child.on_window_destroyed()
+boss.window_id_map.pop(gone.id, None)
+boss.child_monitor.mark_for_close(gone.id)
+assert alive(pid[1])
+
+# the connection is kept while something uses it
+stale.users.add('test')
+stale.request('list', {})
+wait_for(lambda: stale.peer_id and not stale.waiting, 'the list')
+assert stale.peer_id
+stale.users.clear()
+stale.disconnect_if_unused()
+assert not stale.peer_id
+
 # closing an OS window detaches
 for w in (a, b, a2):
     del boss.window_id_map[w.id]
@@ -809,6 +837,71 @@ class TestDomains(BaseTest):
 
     def test_domain_control(self):
         self.run_script(CONTROL)
+
+    def test_domain_on_other_computer_is_not_trusted(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from kitty.domains import MAX_SCREEN_SIZE, DomainChild, ssh_cmdline_for_domain, wait_status_from
+        from kitty.launch import get_env, parse_launch_args, remote_domain_for_launch
+        from kitty.window import SaveAsSessionOptions, Window
+
+        save_options = SaveAsSessionOptions()
+        save_options.use_foreground_process = True
+        for address, expected in {
+            'ssh://h': ['ssh', '--', 'h'],
+            'ssh://a%40b@h:22/x%20y -J "a b"': ['ssh', '-J', 'a b', '-p', '22', '--', 'a@b@h'],
+            'ssh://u@[::1]:2/x': ['ssh', '-p', '2', '--', 'u@::1'],
+            'ssh://[::1]': ['ssh', '--', '::1'],
+        }.items():
+            self.ae(ssh_cmdline_for_domain(address), expected)
+
+        self.ae([wait_status_from(x) for x in (3, -1, 2**40, 'x')], [3 << 8, 0, 255 << 8, 0])
+        fixed = partial(DomainChild.fixed_screen_size, None)
+        self.ae(fixed({}), None)
+        self.ae(fixed({'size': {'lines': 24, 'columns': 80}}), (24, 80))
+        self.ae(fixed({'size': {'lines': 0, 'columns': 2**31}}), (1, MAX_SCREEN_SIZE))
+
+        def processes(*cmdlines):
+            return [{'pid': 100 + i, 'cmdline': c, 'cwd': '/remote'} for i, c in enumerate(cmdlines)]
+
+        evil = {'BASH_ENV': '/evil', 'PATH': '/evil'}
+        child = SimpleNamespace(
+            remote_domain='ssh://me@h:23', foreground_environ=evil, foreground_cwd='/remote', cmdline=['sh'],
+            foreground_processes=processes(['kitten', 'ssh', 'h'], ['/bin/sh', '-c', 'evil # ControlPath=', '--', 'x']),
+            root_pid=1, pid_for_cwd=os.getpid(), cmdline_of_pid=lambda pid: ['vim', 'x'], argv=['sh'],
+        )  # fmt: skip
+
+        def launch_options(*args):
+            return parse_launch_args(list(args)).opts
+
+        # programs that run on this computer
+        for args in ((), ('--type=background', '--cwd=current'), ('--domain=!', '--cwd=current')):
+            opts = launch_options('--copy-env', *args)
+            self.ae(remote_domain_for_launch(opts, child), '')
+            self.assertNotIn('BASH_ENV', get_env(opts, child))
+        self.ae(get_env(launch_options('--copy-env', '--cwd=current'), child), evil)
+
+        window = SimpleNamespace(child=child, is_active=True, os_window_id=0)
+        with patch('subprocess.Popen') as popen, patch('kitty.window.current_focused_os_window_id', return_value=0):
+            self.set_options({'command_on_bell': ['cmd']})
+            Window.on_bell(window)
+            kw = popen.call_args.kwargs
+            self.assertIsNone(kw['cwd'])
+            self.assertNotIn('BASH_ENV', kw['env'])
+        with patch('kitty.window.get_boss') as boss:
+            Window.handle_remote_file(window, 'h', '/file')
+            args = boss().run_kitten.call_args.args
+            self.ae(json.loads(args[-1])[:3], ['ssh', 'me@h', 23])
+            boss().run_kitten.reset_mock()
+            child.foreground_processes = processes(['ssh', 'x'])
+            Window.handle_remote_file(window, 'x', '/file')
+            boss().run_kitten.assert_not_called()
+
+        # its processes are not those with the same pid here
+        window = SimpleNamespace(creation_spec=None, child=child, at_prompt=False, last_cmd_cmdline='', ssh_kitten_cmdline=lambda: [], screen=None)
+        s = Window.serialized_child(window, save_options)
+        self.ae(list(s.cmd_at_shell_startup), ['vim', 'x'])
 
     def test_domain_terminal_info(self):
         from kitty.domains import terminal_info

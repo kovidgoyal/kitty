@@ -241,28 +241,38 @@ class Connector:
         """The user does not want to connect after all"""
 
     def start(self) -> None:
+        self.domain.users.add(self)  # so that the user logs in only once, even when being asked something
         self.domain.login_window_id = 0 if self.window is None else self.window.id
         self.domain.request('list', {}, self.on_list)
 
+    def end(self, action: Callable[[], object]) -> None:
+        """Run action, after which the connection is needed only by the windows that are open"""
+        try:
+            action()
+        finally:
+            self.domain.users.discard(self)
+            self.domain.disconnect_if_unused()
+
     def on_list(self, result: Result, err: DomainError | None) -> None:
         if err is not None:
-            self.failed(err)
+            self.end(partial(self.failed, err))
             return
         sessions = cast(list[SessionInfo], result.get('sessions') or [])
         if self.session_name is None:
             if len(sessions) > 1:
                 d: DomainInfo = {'address': self.address, 'sessions': sessions}
-                choose_target(self.boss, [d], self.on_session_chosen, window=self.window, on_cancel=self.cancelled)
+                choose_target(self.boss, [d], self.on_session_chosen, window=self.window, on_cancel=partial(self.end, self.cancelled))
                 return
             self.session_name = sessions[0]['name'] if sessions else DEFAULT_SESSION
         session = next((s for s in sessions if s['name'] == self.session_name), None)
         if self.read_only and FEATURE_READ_ONLY not in self.domain.features:
-            self.failed(DomainError('failed', _('The daemon of the domain is from an older version of kitty that does not support read-only windows')))
+            reason = _('The daemon of the domain is from an older version of kitty that does not support read-only windows')
+            self.end(partial(self.failed, DomainError('failed', reason)))
         elif session is None:
             if self.read_only:
-                self.failed(DomainError('failed', _('Nothing is running there')))
+                self.end(partial(self.failed, DomainError('failed', _('Nothing is running there'))))
             else:
-                self.start_shell(self.session_name)
+                self.end(partial(self.start_shell, self.session_name))
         elif self.read_only:
             self.get_layouts(session)
         # When it is our pid the windows were detached so recently that the daemon does not know it yet
@@ -295,7 +305,7 @@ class Connector:
                 self.read_only = True
                 self.start()
             else:
-                self.cancelled()
+                self.end(self.cancelled)
 
         choices = ['t:Take control', 'c;red:Cancel']
         if can_view:
@@ -306,13 +316,13 @@ class Connector:
         if FEATURE_LAYOUTS in self.domain.features:
             self.domain.request('get-layouts', {'session': session['name']}, partial(self.on_layouts, session))
         else:
-            self.open(session, ())
+            self.end(partial(self.open, session, ()))
 
     def on_layouts(self, session: SessionInfo, result: Result, err: DomainError | None) -> None:
         if err is not None:
-            self.failed(err)
+            self.end(partial(self.failed, err))
             return
-        self.open(session, [x['layout'] for x in cast(list[SavedLayout], result.get('layouts') or [])])
+        self.end(partial(self.open, session, [x['layout'] for x in cast(list[SavedLayout], result.get('layouts') or [])]))
 
     # Creating windows {{{
     def new_os_window(self, doc: OSWindowLayout | None = None) -> TabManager:

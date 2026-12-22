@@ -26,7 +26,7 @@ from typing import (
     Union,
 )
 
-from .child import ProcessDesc
+from .child import ProcessDesc, default_env
 from .cli_stub import CLIOptions, SaveAsSessionOptions
 from .clipboard import ClipboardRequestManager, set_clipboard_string
 from .colors import ColorSchemes, SessionColorSchemes, parse_color_scheme_variants
@@ -41,6 +41,7 @@ from .constants import (
     unserialize_launch_flag,
     wakeup_io_loop,
 )
+from .domains import ssh_cmdline_for_domain
 from .fast_data_types import (
     CURSOR_BEAM,
     CURSOR_BLOCK,
@@ -2019,9 +2020,14 @@ class Window:
 
         from .utils import SSHConnectionData
 
-        args = self.ssh_kitten_cmdline()
         conn_data: None | list[str] | SSHConnectionData = None
-        if args:
+        if self.child.remote_domain:
+            # The command lines are those reported by the other computer, so must not be run on this one
+            if any(os.path.basename((p['cmdline'] or [''])[0]) == 'ssh' for p in self.child.foreground_processes):
+                get_boss().show_error('Could not handle remote file', 'Files on a computer connected to from inside a domain cannot be opened')
+                return
+            conn_data = get_connection_data(ssh_cmdline_for_domain(self.child.remote_domain), extra_args=('kitten',))
+        elif self.ssh_kitten_cmdline():
             ssh_cmdline = sorted(self.child.foreground_processes, key=lambda p: p['pid'])[-1]['cmdline'] or ['']
             if 'ControlPath=' in ' '.join(ssh_cmdline):
                 idx = ssh_cmdline.index('--')
@@ -2324,9 +2330,15 @@ class Window:
             import shlex
             import subprocess
 
-            env = self.child.foreground_environ
+            env, cwd = self.child.foreground_environ, self.child.foreground_cwd
+            if self.child.remote_domain:
+                # those are of the other computer, which must not affect programs run on this one
+                env, cwd = default_env().copy(), None
             env['KITTY_CHILD_CMDLINE'] = ' '.join(map(shlex.quote, self.child.cmdline))
-            subprocess.Popen(cb, env=env, cwd=self.child.foreground_cwd, preexec_fn=clear_handled_signals)
+            try:
+                subprocess.Popen(cb, env=env, cwd=cwd, preexec_fn=clear_handled_signals)
+            except OSError as err:
+                log_error(f'Failed to run command_on_bell with error: {err}')
         # Mark as needing attention unless the user is looking at this window,
         # which requires both that it be the active window and that its OS
         # window have keyboard focus. Attention is cleared when the window gains focus.
@@ -3198,7 +3210,7 @@ class Window:
         if self.child.root_pid != (pid := self.child.pid_for_cwd) and pid is not None:
             # we have a shell running some command
             if fcmd := self.child.cmdline_of_pid(pid):
-                if not os.path.isabs(fcmd[0]):
+                if not os.path.isabs(fcmd[0]) and not self.child.remote_domain:
                     from .child import abspath_of_exe
 
                     try:

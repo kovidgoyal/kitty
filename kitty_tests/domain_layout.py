@@ -262,9 +262,18 @@ class TestDomainLayout(BaseTest):
         sessions: list[dict[str, object]] = []
         fail = ''
 
+        def assert_released(users):
+            self.ae(users, set())
+
         class FakeDomain:
             features = frozenset({'layouts'})
             children = ()
+
+            def __init__(self):
+                self.users = set()
+
+            def disconnect_if_unused(self):
+                assert_released(self.users)
 
             def request(self, cmd, args, callback):
                 requests.append(cmd)

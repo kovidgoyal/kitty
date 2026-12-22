@@ -722,6 +722,8 @@ def parse_launch_args(args: Sequence[str] | None = None) -> LaunchSpec:
 
 def remote_domain_for_launch(opts: LaunchCLIOptions, source_child: BaseChild) -> str:
     """The domain on another computer in which the program will be run, if any. Only its own environment is meaningful there."""
+    if opts.type in non_window_launch_types:
+        return ''  # always run on this computer
     if opts.domain == '.' or (not opts.domain and opts.cwd in CwdRequestType.__members__):
         return source_child.remote_domain
     if opts.domain in (None, '', '!'):
@@ -1170,7 +1172,9 @@ def _launch(
 
     cmd = args or None
     if opts.copy_cmdline and source_child:
-        cmd = source_child.foreground_cmdline
+        # what another computer says is running there must not be run on this one
+        if not source_child.remote_domain or source_child.remote_domain == remote_domain_for_launch(opts, source_child):
+            cmd = source_child.foreground_cmdline
     active = boss.active_window
     # Checked before creating the new window, as a new OS window can take the focus
     kitty_was_focused = current_focused_os_window_id() > 0
@@ -1823,6 +1827,8 @@ def remote_edit(msg: str, window: Window) -> None:
         return
     cmdline = get_editor(path_to_edit=c.file_localpath, line_number=c.line_number)
     c.opts.source_window = c.opts.next_to = f'id:{window.id}'
+    if remote_domain_for_launch(c.opts, window.child):
+        c.opts.domain = '!'
     # The editor edits a temporary file kitty creates locally, so it must not
     # be run via the user's launch wrapper, which might run it in a container
     w = launch(get_boss(), c.opts, cmdline, use_launch_wrapper=False)

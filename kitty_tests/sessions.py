@@ -449,6 +449,9 @@ class TestSessions(BaseTest):
         (session,) = parse_session('cd /tmp\ndomain "ssh://h/x -p 1"\nlaunch\nlaunch --cwd=dir', opts)
         specs = [cast(LaunchSpec, w.launch_spec).opts for w in session.tabs[0].windows]
         self.ae([(s.domain, s.cwd) for s in specs], [('ssh://h/x -p 1', None), ('ssh://h/x -p 1', 'dir')])
+        # these are run on this computer
+        (session,) = parse_session('cd /tmp\ndomain ssh://h\nlaunch --type=background', opts)
+        self.ae(session.tabs[0].windows[0].launch_spec.opts.cwd, '/tmp')
         for bad in ('unknown', '.', 'local: a b', 'ssh:'):
             with self.assertRaises(ValueError, msg=bad):
                 domains_in(f'domain {bad}\nlaunch')

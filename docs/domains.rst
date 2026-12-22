@@ -28,7 +28,8 @@ Later, use :ac:`connect_domain` to get the windows back, arranged as you left th
     map f4 connect_domain local:work
 
 There is nothing to setup, the domain is started when it is first used and
-goes away once all the programs in it have ended.
+goes away once all the programs in it have ended. Domains can be on computers running
+Linux or macOS.
 
 New windows that use the working directory of a window in a domain are created in
 the same domain. This is the case for :ac:`new_window_with_cwd`,
@@ -194,7 +195,9 @@ leaves the programs in domains running. Therefore, these are not counted when ki
 asks for confirmation, see :opt:`confirm_os_window_close`.
 
 If the connection to the daemon is lost, the window says so and is
-connected again automatically, unless you have to log in for that.
+connected again automatically, unless you have to log in for that. If you close
+a window while there is no connection and the domain cannot be reached, its program keeps running, use
+:ac:`connect_domain` to get it back.
 
 If a program ends while kitty is not connected, its window is kept. The next time you connect,
 it shows the final output of the program and its exit code. Press :kbd:`R` to run the program again, in the same

@@ -139,7 +139,7 @@ class Session:
         self.tabs[-1].layout_state = json.loads(val)
 
     def add_window(self, cmd: None | str | list[str], expand: Callable[[str], str] = lambda x: x, session_base_dir: str = '') -> None:
-        from .launch import hold_after_ssh_cwd_values, parse_launch_args
+        from .launch import hold_after_ssh_cwd_values, non_window_launch_types, parse_launch_args
 
         needs_expandvars = False
         if isinstance(cmd, str):
@@ -162,7 +162,7 @@ class Session:
         if t.next_title and not spec.opts.window_title:
             spec.opts.window_title = t.next_title
         # paths there are not those of this computer
-        runs_on_other_computer = is_remote_domain_name(spec.opts.domain or t.domain)
+        runs_on_other_computer = spec.opts.type not in non_window_launch_types and is_remote_domain_name(spec.opts.domain or t.domain)
         if spec.opts.cwd and not runs_on_other_computer:
             from .window import CwdRequestType
 
