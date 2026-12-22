@@ -19,7 +19,7 @@ require (
 	github.com/kovidgoyal/go-shm/v3 v3.0.0
 	github.com/kovidgoyal/imaging v1.10.1
 	github.com/nwaples/rardecode/v2 v2.4.6
-	github.com/odvcencio/gotreesitter v1.0.0-rc.3
+	github.com/odvcencio/gotreesitter v1.0.0-rc.4
 	github.com/sgtdi/fswatcher v1.3.0
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/ulikunitz/xz v0.5.18
