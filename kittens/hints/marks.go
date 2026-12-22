@@ -248,14 +248,15 @@ type KittyOpts struct {
 	Select_by_word_characters string
 }
 
-func read_relevant_kitty_opts() KittyOpts {
+func read_relevant_kitty_opts(override_conf_path ...string) KittyOpts {
 	ans := KittyOpts{
 		Select_by_word_characters: kitty.KittyConfigDefaults.Select_by_word_characters,
 		Url_excluded_characters:   kitty.KittyConfigDefaults.Url_excluded_characters}
 	handle_line := func(key, val string) error {
 		switch key {
 		case "url_prefixes":
-			ans.Url_prefixes = utils.NewSetWithItems(strings.Split(val, " ")...)
+			// Must match the parsing of the url_prefixes option by kitty itself
+			ans.Url_prefixes = utils.NewSetWithItems(strings.Fields(strings.ToLower(strings.ReplaceAll(val, ",", " ")))...)
 		case "select_by_word_characters":
 			ans.Select_by_word_characters = strings.TrimSpace(val)
 		case "url_excluded_characters":
@@ -265,7 +266,7 @@ func read_relevant_kitty_opts() KittyOpts {
 		}
 		return nil
 	}
-	config.ReadKittyConfig(handle_line)
+	config.ReadKittyConfig(handle_line, override_conf_path...)
 	if ans.Url_prefixes == nil {
 		ans.Url_prefixes = utils.NewSetWithItems(kitty.KittyConfigDefaults.Url_prefixes...)
 	}
@@ -390,7 +391,17 @@ func functions_for(opts *Options) (pattern string, post_processors []PostProcess
 		if opts.UrlPrefixes == "default" {
 			url_prefixes = RelevantKittyOpts().Url_prefixes
 		} else {
-			url_prefixes = utils.NewSetWithItems(strings.Split(opts.UrlPrefixes, ",")...)
+			url_prefixes = utils.NewSet[string]()
+			for x := range strings.SplitSeq(opts.UrlPrefixes, ",") {
+				if x = strings.TrimSpace(x); x != "" {
+					url_prefixes.Add(x)
+				}
+			}
+		}
+		// an empty list of prefixes would match any text starting with ://
+		if url_prefixes.Len() == 0 {
+			err = fmt.Errorf("No URL prefixes to search for, check the url_prefixes option and --url-prefixes")
+			return
 		}
 		url_excluded_characters := RelevantKittyOpts().Url_excluded_characters
 		if opts.UrlExcludedCharacters != "default" {

@@ -462,6 +462,11 @@ Detailed list of changes
 - Match :opt:`url_prefixes` such as ``git+ssh`` and ``web.demo`` literally in the
   hints kitten and when quoting URLs pasted at a shell prompt
 
+- Hints kitten: Fix :opt:`url_prefixes` containing commas, repeated spaces or
+  upper case letters being read differently than by kitty itself, and empty
+  entries in it or in ``--url-prefixes`` causing text such as ``://example``
+  to be matched
+
 - Add support for JPEG XL images, including animated ones, to the builtin image
   engine. They can now be used with the icat kitten, :opt:`background_image`,
   :opt:`window_logo_path`, the choose files kitten previews and so on, without
