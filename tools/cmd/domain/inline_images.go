@@ -1,0 +1,187 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package domain
+
+import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+var _ = fmt.Print
+
+// Programs can transmit images as the names of files and shared memory objects.
+// A client on another computer cannot read these, so the graphics commands that
+// use them are replaced by ones that have the data of the image.
+type image_inliner struct {
+	// Returns false if the file cannot or must not be read. A size of zero means all of it.
+	read func(transmission_type byte, name string, offset, size uint32, max_to_read uint64) ([]byte, bool)
+	// The start of a graphics command, whose rest is yet to come
+	pending []byte
+}
+
+const (
+	graphics_command_start = "\x1b_G"
+	string_terminator      = "\x1b\\"
+	// Longer commands do not have the name of a file and so are not changed
+	max_file_graphics_command_size = 8 * 1024
+	// The most data that is allowed in an escape code by the graphics protocol
+	graphics_chunk_size = 4096
+	max_image_size      = 400 * 1000 * 1000
+	// Data smaller than this is not worth compressing
+	min_size_to_compress = 1024
+)
+
+// Returns what to send to the client. A nil inliner changes nothing.
+func (self *image_inliner) process(data []byte) []byte {
+	if self == nil || (len(self.pending) == 0 && bytes.IndexByte(data, 0x1b) < 0) {
+		return data
+	}
+	if len(self.pending) > 0 {
+		data = append(self.pending, data...)
+		self.pending = nil
+	}
+	var ans []byte
+	hold := func(from int) []byte {
+		self.pending = bytes.Clone(data[from:])
+		return append(ans, data[:from]...)
+	}
+	for {
+		start := bytes.Index(data, []byte(graphics_command_start))
+		if start < 0 {
+			for n := len(graphics_command_start) - 1; n > 0; n-- {
+				if bytes.HasSuffix(data, []byte(graphics_command_start[:n])) {
+					return hold(len(data) - n)
+				}
+			}
+			if ans == nil {
+				return data
+			}
+			return append(ans, data...)
+		}
+		keys_at := start + len(graphics_command_start)
+		size := bytes.IndexAny(data[keys_at:], ";\x1b")
+		end := keys_at
+		if size < 0 {
+			if len(data)-start < max_file_graphics_command_size {
+				return hold(start)
+			}
+		} else if keys := string(data[keys_at : keys_at+size]); uses_file(keys) {
+			terminator := bytes.Index(data[keys_at+size:], []byte(string_terminator))
+			if terminator >= 0 {
+				payload := bytes.TrimPrefix(data[keys_at+size:keys_at+size+terminator], []byte{';'})
+				ans = append(ans, data[:start]...)
+				ans = self.inline(ans, keys, payload)
+				data = data[keys_at+size+terminator+len(string_terminator):]
+				continue
+			}
+			if len(data)-start < max_file_graphics_command_size {
+				return hold(start)
+			}
+		} else {
+			end += size
+		}
+		ans = append(ans, data[:end]...)
+		data = data[end:]
+	}
+}
+
+func uses_file(keys string) bool {
+	for key := range strings.SplitSeq(keys, ",") {
+		if key == "t=f" || key == "t=t" || key == "t=s" {
+			return true
+		}
+	}
+	return false
+}
+
+// Append the command with the data of the image to ans. When there is no data
+// the client reports an error to the program, just as when it cannot read a file.
+func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byte {
+	var transmission_type byte
+	var kept, for_all_chunks []string
+	values := map[string]uint64{"f": 32}
+	is_compressed := false
+	for key := range strings.SplitSeq(keys, ",") {
+		k, v, _ := strings.Cut(key, "=")
+		switch k {
+		case "t":
+			if v != "" {
+				transmission_type = v[0]
+			}
+			continue
+		case "S", "O", "s", "v", "f":
+			if n, err := strconv.ParseUint(v, 10, 32); err == nil {
+				values[k] = n
+			}
+			if k == "S" || k == "O" {
+				continue
+			}
+		case "o":
+			is_compressed = true
+		case "m":
+			continue
+		case "a", "q":
+			for_all_chunks = append(for_all_chunks, key)
+		}
+		kept = append(kept, key)
+	}
+	max_to_read, is_raw := uint64(max_image_size), !is_compressed && (values["f"] == 24 || values["f"] == 32)
+	expected := values["s"] * values["v"] * values["f"] / 8
+	if is_raw && expected > 0 {
+		max_to_read = min(max_to_read, expected)
+	}
+	name := make([]byte, base64.RawStdEncoding.DecodedLen(len(payload)))
+	n, err := base64.RawStdEncoding.Decode(name, bytes.TrimRight(payload, "="))
+	var data []byte
+	if err == nil {
+		data, _ = self.read(transmission_type, string(name[:n]), uint32(values["O"]), uint32(values["S"]), max_to_read)
+	}
+	if is_raw {
+		if uint64(len(data)) < expected {
+			data = nil // the program must not find out how large the file is
+		} else if len(data) >= min_size_to_compress {
+			if c := compress(data); len(c) < len(data) {
+				data = c
+				kept = append(kept, "o=z")
+			}
+		}
+	}
+	const raw_chunk_size = graphics_chunk_size / 4 * 3
+	for is_first := true; is_first || len(data) > 0; is_first = false {
+		chunk := data[:min(len(data), raw_chunk_size)]
+		data = data[len(chunk):]
+		more := "m=0"
+		if len(data) > 0 {
+			more = "m=1"
+		}
+		if !is_first {
+			kept = for_all_chunks
+		}
+		ans = append(ans, graphics_command_start...)
+		for _, key := range kept {
+			ans = append(append(ans, key...), ',')
+		}
+		ans = append(append(ans, more...), ';')
+		ans = base64.StdEncoding.AppendEncode(ans, chunk)
+		ans = append(ans, string_terminator...)
+	}
+	return ans
+}
+
+func compress(data []byte) []byte {
+	var b bytes.Buffer
+	w, err := zlib.NewWriterLevel(&b, zlib.BestSpeed)
+	if err == nil {
+		if _, err = w.Write(data); err == nil {
+			err = w.Close()
+		}
+	}
+	if err != nil {
+		return data
+	}
+	return b.Bytes()
+}

@@ -41,6 +41,8 @@ const (
 type attachment struct {
 	client *client
 	out    *output
+	// nil if the client can read the files of programs
+	inliner *image_inliner
 }
 
 // A program running in a pty with a Screen that parses all its output, so that
@@ -134,14 +136,14 @@ func (d *daemon) new_window(uid string, args *NewWindowArgs, conn *net.UnixConn,
 	p := &w.screen.ImageFilePolicy
 	p.LogError = func(msg string) { d.log("Window %s: %s", w.uid, msg) }
 	p.DeleteTempFile = func(path string) {
-		if w.attached == nil && vt.IsPathInTempDir(path) {
+		if w.removes_image_files() && vt.IsPathInTempDir(path) {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				p.LogError(err.Error())
 			}
 		}
 	}
 	p.UnlinkSharedMemory = func(name string) {
-		if w.attached == nil {
+		if w.removes_image_files() {
 			if err := shm.ShmUnlink(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 				p.LogError(err.Error())
 			}
@@ -153,9 +155,24 @@ func (d *daemon) new_window(uid string, args *NewWindowArgs, conn *net.UnixConn,
 		w.screen.Close()
 		return nil, err
 	}
-	w.attached = &attachment{c, new_output(conn)}
+	w.attached = w.new_attachment(c, conn)
 	return w, nil
 }
+
+func (w *window) new_attachment(c *client, conn *net.UnixConn) *attachment {
+	ans := &attachment{client: c, out: new_output(conn)}
+	if c.inline_images {
+		ans.inliner = w.new_inliner()
+	}
+	return ans
+}
+
+func (w *window) new_inliner() *image_inliner {
+	return &image_inliner{read: w.screen.ImageFilePolicy.ReadImageData}
+}
+
+// Whether there is no client that does it after reading the files
+func (w *window) removes_image_files() bool { return w.attached == nil || w.attached.inliner != nil }
 
 func (w *window) start_program() (err error) {
 	args := &w.args
@@ -337,6 +354,13 @@ func (w *window) handle_output(data []byte) (a *attachment) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	a = w.attached
+	if a != nil && a.inliner != nil {
+		// before parsing, which removes the files
+		a.out.write(a.inliner.process(data))
+		w.processes_changed()
+		w.parse(data)
+		return
+	}
 	parse_first := !w.broken && w.parse_first(data)
 	if parse_first {
 		w.parse(data)
@@ -438,7 +462,7 @@ func (w *window) resize(size WindowSize) {
 
 // What a client that attaches has to parse to have the same state as the
 // screen. Must be called with the mutex held.
-func (w *window) state(reset bool) []byte {
+func (w *window) state(a *attachment, reset bool) []byte {
 	var b bytes.Buffer
 	if reset {
 		b.WriteString(reset_screen)
@@ -454,7 +478,7 @@ func (w *window) state(reset bool) []byte {
 	b.WriteString(screen_state)
 	w.host.write_titles(&b)
 	// the start of a character or escape code whose end is yet to come
-	b.Write(w.parser.Unfinished())
+	b.Write(a.inliner.process(w.parser.Unfinished()))
 	return b.Bytes()
 }
 
@@ -464,14 +488,17 @@ func (w *window) send_state_again() {
 		// end the escape code whose start was already sent, state() has all of it
 		w.attached.out.write([]byte("\x1b\\"))
 	}
-	w.attached.out.write(w.state(true))
+	if w.attached.inliner != nil {
+		w.attached.inliner = w.new_inliner() // state() has what is pending in the old one
+	}
+	w.attached.out.write(w.state(w.attached, true))
 }
 
 // Must be called with the mutex held
 func (w *window) attach(a *attachment, args *AttachArgs) {
 	w.host.set_terminal(&args.Terminal)
 	w.resize(args.Size)
-	a.out.write(w.state(args.Reset))
+	a.out.write(w.state(a, args.Reset))
 	if w.ended {
 		a.out.finish()
 		return

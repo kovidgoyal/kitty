@@ -16,6 +16,7 @@ import (
 const (
 	max_image_dimension           = 10000
 	default_storage_limit         = 320 * 1024 * 1024
+	max_image_filename_size       = 2048
 	max_graphics_data_size        = 4 * 100000000
 	default_frame_gap             = 40
 	parent_depth_limit            = 8

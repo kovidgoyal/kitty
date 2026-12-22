@@ -191,6 +191,9 @@ def display_name_of_domain(address: str) -> str:
 class Domain:
     """The connection to the daemon of a domain, made when first needed"""
 
+    # Whether the daemon runs on another computer
+    is_remote: bool = False
+
     def __init__(self, address: str) -> None:
         self.address = address
         self.children: list[DomainChild] = []
@@ -267,17 +270,27 @@ class Domain:
             s.connect(path)
             if (uid := peer_uid(s.fileno())) != os.geteuid():
                 raise OSError(f'the daemon is run by another user, with uid: {uid}')
-            self.peer_id = get_boss().child_monitor.inject_peer(s.detach(), True)
-        if not self.peer_id:
-            raise OSError('too many connections')
+            self.start_talking(s.detach())
         if r['started']:
             # so that it is not killed along with kitty
             with suppress(NotImplementedError, OSError):
                 systemd_move_pid_into_new_scope(r['pid'], f'kitty-domain-{r["pid"]}.scope', f'kitty daemon for the domain: {self.address}')
+
+    def start_talking(self, control_fd: int) -> None:
+        """Takes ownership of control_fd, which is a socket connected to the daemon"""
+        self.peer_id = get_boss().child_monitor.inject_peer(control_fd, True)
+        if not self.peer_id:
+            raise OSError('too many connections')
         self.last_request_id += 1
         self.waiting[self.last_request_id] = self.on_hello
-        hello = {'id': self.last_request_id, 'cmd': 'hello', 'args': {'version': PROTOCOL_VERSION, 'pid': os.getpid(), 'listen_on': get_boss().listening_on}}
-        send_message_to_domain(self.peer_id, json.dumps(hello).encode())
+        args = {
+            'version': PROTOCOL_VERSION,
+            'pid': os.getpid(),
+            # the daemon cannot connect to the sockets of this computer
+            'listen_on': '' if self.is_remote else get_boss().listening_on,
+            'inline_images': self.is_remote,
+        }
+        send_message_to_domain(self.peer_id, json.dumps({'id': self.last_request_id, 'cmd': 'hello', 'args': args}).encode())
 
     def on_hello(self, result: Result, err: DomainError | None) -> None:
         if err is not None:

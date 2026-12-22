@@ -115,7 +115,14 @@ func (d *test_daemon) connect(modify ...func(*HelloArgs)) *test_client {
 	for _, f := range modify {
 		f(&hello)
 	}
-	c, err := connect_with(d.address, hello)
+	conn, err := dial(d.address)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	if connect_through_mux {
+		conn = through_mux(d.t, conn)
+	}
+	c, err := client_for(conn, hello)
 	if err != nil {
 		d.t.Fatal(err)
 	}

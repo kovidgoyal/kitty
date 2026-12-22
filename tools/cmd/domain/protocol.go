@@ -126,6 +126,9 @@ type HelloArgs struct {
 	Pid int `json:"pid"`
 	// The address on which the client listens for remote control, if any
 	ListenOn string `json:"listen_on,omitempty"`
+	// The client is on another computer, so send it the data of images that
+	// programs transmit using files and shared memory
+	InlineImages bool `json:"inline_images,omitempty"`
 }
 
 type HelloResult struct {
@@ -372,6 +375,12 @@ func (r *fd_reader) take_socket() (*net.UnixConn, error) {
 	r.fds = r.fds[1:]
 	r.mu.Unlock()
 	return socket_from_fd(fd)
+}
+
+func (r *fd_reader) has_fds() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.fds) > 0
 }
 
 // Takes ownership of fd

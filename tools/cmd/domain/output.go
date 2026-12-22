@@ -22,6 +22,9 @@ type output struct {
 	// Close the socket after writing what is pending
 	finishing bool
 	closed    bool
+	// If not nil, called with the number of bytes the socket accepted. Set before
+	// anything is written. Must not block or use the output.
+	on_written func(int)
 }
 
 func new_output(conn *net.UnixConn) *output {
@@ -40,7 +43,11 @@ func (o *output) write(data []byte) {
 	}
 	if !o.writing && len(o.pending) == 0 {
 		// avoids the latency of waking up the goroutine
-		data = data[o.write_now(data):]
+		n := o.write_now(data)
+		data = data[n:]
+		if n > 0 && o.on_written != nil {
+			o.on_written(n)
+		}
 	}
 	if len(data) > 0 {
 		o.pending = append(o.pending, data...)
@@ -84,7 +91,10 @@ func (o *output) write_pending() {
 		data := o.pending
 		o.pending, o.writing = nil, true
 		o.mu.Unlock()
-		_, err := o.conn.Write(data)
+		n, err := o.conn.Write(data)
+		if n > 0 && o.on_written != nil {
+			o.on_written(n)
+		}
 		o.mu.Lock()
 		o.writing = false
 		if err != nil {
@@ -123,6 +133,14 @@ func (o *output) wait(limit int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for len(o.pending) > limit && !o.closed {
+		o.changed.Wait()
+	}
+}
+
+func (o *output) wait_for_close() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for !o.closed {
 		o.changed.Wait()
 	}
 }

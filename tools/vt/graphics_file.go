@@ -278,3 +278,19 @@ func (self *graphics_manager) load_image_data_from_file_payload(g *GraphicsComma
 	ld.loading_completed_successfully = ok
 	return ok
 }
+
+// Read the data of an image from the file or shared memory object the same way as when it is transmitted to a screen
+// with this policy, for forwarding it to a terminal that cannot access the file. Nothing is removed. A size of zero
+// means everything up to max_to_read.
+func (self *ImageFilePolicy) ReadImageData(transmission_type byte, fname string, offset, size uint32, max_to_read uint64) (data []byte, ok bool) {
+	if len(fname) > max_image_filename_size {
+		return nil, false
+	}
+	gm := graphics_manager{policy: self}
+	g := GraphicsCommand{Data_sz: size, Data_offset: offset}
+	_, ok = gm.load_image_data_from_file(&g, transmission_type, fname, max_to_read)
+	if !ok {
+		return nil, false
+	}
+	return gm.currently_loading.buf, true
+}

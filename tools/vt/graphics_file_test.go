@@ -416,3 +416,34 @@ func TestPathInTempDir(t *testing.T) {
 		t.Fatal("a path in the home directory is in a temporary directory")
 	}
 }
+
+func TestReadImageData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "image")
+	if err := os.WriteFile(path, []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var policy ImageFilePolicy
+	for _, x := range []struct {
+		path         string
+		offset, size uint32
+		max          uint64
+		want         string
+		ok           bool
+	}{
+		{path, 0, 0, 100, "0123456789", true},
+		{path, 0, 0, 4, "0123", true},
+		{path, 3, 2, 100, "34", true},
+		{path + "x", 0, 0, 100, "", false},
+		{filepath.Dir(path), 0, 0, 100, "", false},
+		{strings.Repeat("x", max_image_filename_size+1), 0, 0, 100, "", false},
+	} {
+		data, ok := policy.ReadImageData('f', x.path, x.offset, x.size, x.max)
+		if string(data) != x.want || ok != x.ok {
+			t.Fatalf("Unexpected result for %+v: %#v %v", x, string(data), ok)
+		}
+	}
+	policy.OkToReadPath = func(string) bool { return false }
+	if _, ok := policy.ReadImageData('f', path, 0, 0, 100); ok {
+		t.Fatal("Read a file that is not allowed")
+	}
+}

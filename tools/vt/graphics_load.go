@@ -156,7 +156,7 @@ func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCo
 			ld.loading_for = image_and_frame{}
 		}
 	case 'f', 't', 's': // file, temporary file and POSIX shared memory
-		if len(payload) > 2048 {
+		if len(payload) > max_image_filename_size {
 			return self.abort_load("EINVAL", "Filename too long")
 		}
 		if !self.load_image_data_from_file_payload(g, transmission_type, data_fmt, payload) {

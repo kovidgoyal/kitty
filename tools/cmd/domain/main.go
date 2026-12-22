@@ -250,4 +250,33 @@ func EntryPoint(root *cli.Command) {
 		Type: "bool-set",
 		Help: "!",
 	})
+	cc := parent.AddSubCommand(&cli.Command{
+		Name:             "connector",
+		Usage:            "--control-fd=fd command ...",
+		ShortDescription: "Used by kitty to connect to domains on other computers",
+		HelpText:         "Connect kitty to the :code:`kitten domain bridge` run by the specified command.",
+		Hidden:           true,
+		OnlyArgsAllowed:  false,
+		Run: func(cmd *cli.Command, args []string) (int, error) {
+			opts := &connector_options{}
+			if err := cmd.GetOptionValues(opts); err != nil {
+				return 1, err
+			}
+			return run_connector_command(args, opts)
+		},
+	})
+	cc.Add(cli.OptionSpec{
+		Name:    "--control-fd",
+		Type:    "int",
+		Default: "-1",
+		Help:    "The file descriptor of a socket connected to kitty.",
+	})
+	parent.AddSubCommand(&cli.Command{
+		Name:             "bridge",
+		Usage:            "[address]",
+		ShortDescription: "Used by kitty to connect to domains on this computer from other computers",
+		HelpText:         "Connect the :code:`kitten domain connector` at the other end of STDIN and STDOUT to a domain on this computer.",
+		Hidden:           true,
+		Run:              func(cmd *cli.Command, args []string) (int, error) { return run_bridge_command(args) },
+	})
 }

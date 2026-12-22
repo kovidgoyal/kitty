@@ -70,6 +70,8 @@ type client struct {
 	// Set by the hello command
 	pid       int
 	listen_on string
+	// Whether the client cannot read files on this computer
+	inline_images bool
 	// Whether the hello command was used
 	greeted bool
 }
@@ -444,7 +446,7 @@ func (c *client) hello(args *HelloArgs) (any, error) {
 	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
-	c.pid, c.listen_on, c.greeted = args.Pid, args.ListenOn, true
+	c.pid, c.listen_on, c.inline_images, c.greeted = args.Pid, args.ListenOn, args.InlineImages, true
 	return HelloResult{Version: protocol_version, Features: features, Address: c.d.address.String(), Pid: os.Getpid()}, nil
 }
 
@@ -553,7 +555,7 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.detach()
-	w.attach(&attachment{c, new_output(conn)}, args)
+	w.attach(w.new_attachment(c, conn), args)
 	r := AttachResult{Pid: w.cmd.Process.Pid, Env: w.args.Env}
 	if w.ended {
 		s := w.current_exit_status()

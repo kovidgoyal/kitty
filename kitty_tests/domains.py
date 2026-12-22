@@ -208,6 +208,52 @@ print('ok', flush=True)
 os._exit(0)
 """
 
+# As when the daemon is on another computer, without ssh in between
+CONNECTOR = """
+import socket, subprocess
+from base64 import standard_b64encode
+from kitty.constants import kitten_exe
+connectors = []
+
+def connect(self, *a):
+    ours, theirs = socket.socketpair()
+    with theirs:
+        connectors.append(subprocess.Popen([
+            kitten_exe(), 'domain', 'connector', f'--control-fd={theirs.fileno()}', '--', kitten_exe(), 'domain', 'bridge', address,
+        ], pass_fds=(theirs.fileno(),)))
+    self.start_talking(ours.detach())
+domains.Domain.connect_to_socket = connect
+kitty.domain.is_remote = True
+
+image = sys.argv[1] + '-image'
+with open(image, 'wb') as f:
+    f.write(b'abc' * 16)
+name = standard_b64encode(image.encode()).decode()
+w = new_window(f"printf '\\033_Ga=T,f=24,s=4,v=4,t=f,i=7;{name}\\033\\\\'; read x; echo got; read y; exit 3")
+flood = new_window('exec yes')
+wait_for_start(flood, 'y')
+wait_for(lambda: w.child.state is State.attached and w.screen.grman.image_count == 1, 'image')
+assert w.screen.grman.image_for_client_id(7)['data'] == b'abc' * 16
+write(w, b'\\n')
+wait_for(lambda: 'got' in text(w), 'input')
+pid = w.child.root_pid
+
+# losing the connection
+connectors[-1].kill()
+wait_for(lambda: len(connectors) > 1 and w.child.state is State.attached and not w.child.is_disconnected and w.child.domain.peer_id, 'reconnection')
+wait_for(lambda: 'got' in text(w) and 'Disconnected' not in text(w), 'the screen to be restored')
+assert w.child.root_pid == pid and w.screen.grman.image_count == 1
+boss.mark_window_for_close(flood.id)
+wait_for(lambda: flood.id in boss.closed, 'flooding window to close')
+write(w, b'\\n')
+wait_for(lambda: w.id in boss.closed, 'exit')
+assert w.exits == [(3 << 8, None)], w.exits
+wait_for(lambda: not kitty.domain.peer_id, 'disconnection')
+assert connectors[-1].wait(10) == 0
+print('ok', flush=True)
+os._exit(0)
+"""
+
 CONTROL = """
 marker = sys.argv[1] + '-marker'
 a = new_window(f'echo one; read x; echo x=$x; until [ -e "{marker}" ]; do sleep 0.01; done; exit 5')
@@ -507,6 +553,9 @@ class TestDomains(BaseTest):
 
     def test_domain_life_cycle(self):
         self.run_script(LIFE_CYCLE)
+
+    def test_domain_connector(self):
+        self.run_script(CONNECTOR)
 
     def test_domain_detach(self):
         self.run_script(DETACH)

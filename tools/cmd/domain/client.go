@@ -35,20 +35,16 @@ func Connect(address Address) (*Client, error) {
 }
 
 func connect_with(address Address, hello HelloArgs) (*Client, error) {
-	path, err := address.socket_path()
+	conn, err := dial(address)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		return nil, err
-	}
-	if err = check_peer(conn); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
+	return client_for(conn, hello)
+}
+
+func client_for(conn *net.UnixConn, hello HelloArgs) (*Client, error) {
 	ans := &Client{conn: conn}
-	if err = ans.Request("hello", hello, &ans.Daemon); err != nil {
+	if err := ans.Request("hello", hello, &ans.Daemon); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
