@@ -1824,6 +1824,9 @@ opt(
     long_text="""
 If enabled, the :term:`OS Window <os_window>` position will be remembered so that
 new instances of kitty will have the same position as the previous instance.
+It is also used when a new OS Window is created in a running kitty instance
+that has no other OS Windows, for example, by clicking the kitty dock icon on
+macOS. When there are other OS Windows, new ones are placed as usual.
 If disabled, the :term:`OS Window <os_window>` will be placed by the window manager.
 Note that remembering of position only works if the underlying desktop environment/window
 manager supports it. It never works on Wayland. See also :option:`kitty --position` to

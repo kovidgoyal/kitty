@@ -166,7 +166,7 @@ from .layout.base import set_layout_options
 from .notifications import NotificationManager
 from .options.types import Options, choices_for_background_image_layout, nullable_colors
 from .options.utils import KeyboardMode, KeyDefinition, MapType, clamp_font_size
-from .os_window_size import initial_window_size_func
+from .os_window_size import initial_window_size_func, remembered_window_position
 from .popups import pad_popup, popup_for_choices, popup_for_line
 from .scrollback_pager import (
     LiveHistoryFeed,
@@ -675,6 +675,8 @@ class Boss:
             wstate = parse_os_window_state(window_state) if window_state is not None else None
             if x is None and y is None and startup_session is not None and startup_session.os_window_position is not None and not is_wayland():
                 x, y = startup_session.os_window_position
+            if x is None and y is None and not self.os_window_map:
+                x, y = remembered_window_position(get_options(), self.cached_values)
             with startup_notification_handler(do_notify=startup_id is not None, startup_id=startup_id) as pre_show_callback:
                 os_window_id = create_os_window(
                     initial_window_size_func(size_data, self.cached_values),

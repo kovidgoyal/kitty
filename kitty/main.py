@@ -44,7 +44,6 @@ from .fast_data_types import (
     SingleKey,
     create_os_window,
     free_font_data,
-    glfw_get_monitor_geometry,
     glfw_get_monitor_names,
     glfw_init,
     glfw_terminate,
@@ -71,7 +70,7 @@ from .logout_session import (
 )
 from .options.types import Options, defaults
 from .options.utils import DELETE_ENV_VAR
-from .os_window_size import edge_spacing, initial_window_size_func
+from .os_window_size import edge_spacing, initial_window_size_func, remembered_window_position
 from .types import LayerShellConfig
 from .utils import (
     cleanup_ssh_control_masters,
@@ -390,10 +389,7 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
                 startup_sessions = tuple(create_sessions(opts, args))
         startup_timing('Startup sessions created')
         if not _is_panel_kitten and not is_wayland():
-            if opts.remember_window_position:
-                cached_geometry = tuple(tuple(x) for x in cached_values.get('monitor-geometry', ()))
-                if cached_geometry and glfw_get_monitor_geometry() == tuple(cached_geometry):
-                    pos_x, pos_y = cached_values.get('window-pos', (None, None))
+            pos_x, pos_y = remembered_window_position(opts, cached_values)
             if startup_sessions and startup_sessions[0].os_window_position is not None:
                 pos_x, pos_y = startup_sessions[0].os_window_position
             if args.position:
