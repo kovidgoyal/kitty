@@ -44,8 +44,8 @@ from .fast_data_types import (
     SingleKey,
     create_os_window,
     free_font_data,
+    glfw_get_monitor_geometry,
     glfw_get_monitor_names,
-    glfw_get_monitor_workarea,
     glfw_init,
     glfw_terminate,
     grab_keyboard,
@@ -391,8 +391,8 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
         startup_timing('Startup sessions created')
         if not _is_panel_kitten and not is_wayland():
             if opts.remember_window_position:
-                cached_workarea = tuple(tuple(x) for x in cached_values.get('monitor-workarea', ()))
-                if cached_workarea and glfw_get_monitor_workarea() == tuple(cached_workarea):
+                cached_geometry = tuple(tuple(x) for x in cached_values.get('monitor-geometry', ()))
+                if cached_geometry and glfw_get_monitor_geometry() == tuple(cached_geometry):
                     pos_x, pos_y = cached_values.get('window-pos', (None, None))
             if startup_sessions and startup_sessions[0].os_window_position is not None:
                 pos_x, pos_y = startup_sessions[0].os_window_position

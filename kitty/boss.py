@@ -121,7 +121,7 @@ from .fast_data_types import (
     get_os_window_title,
     get_tab_being_dragged,
     get_window_being_dragged,
-    glfw_get_monitor_workarea,
+    glfw_get_monitor_geometry,
     global_font_size,
     grab_keyboard,
     is_layer_shell_supported,
@@ -2805,7 +2805,7 @@ class Boss:
         if not is_layer_shell:
             if opts.remember_window_position and not is_wayland() and not self.os_window_map:
                 self.cached_values['window-pos'] = x, y
-                self.cached_values['monitor-workarea'] = glfw_get_monitor_workarea()
+                self.cached_values['monitor-geometry'] = glfw_get_monitor_geometry()
             self.cached_values['window-size'] = viewport_width, viewport_height
             self.cached_values['window-state'] = 'maximized' if was_maximized else 'normal'
         if tm is not None:
