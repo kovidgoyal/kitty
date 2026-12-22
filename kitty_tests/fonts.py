@@ -1446,10 +1446,14 @@ class Rendering(FontBaseTest):
                 face = get_fallback_font(text, False, False)
             except ValueError:
                 continue
-            # one reference held by the FontGroup, one by face, one by the
-            # argument to getrefcount()
-            self.assertGreaterEqual(sys.getrefcount(face), 3, f'get_fallback_font() returned a borrowed reference for {text!r}')
-            del face
+            # Each call must add a reference. Compare counts rather than use an
+            # absolute value, as since Python 3.14 the argument to getrefcount()
+            # can be a borrowed reference that is not counted.
+            before = sys.getrefcount(face)
+            again = get_fallback_font(text, False, False)
+            self.assertIs(again, face)
+            self.assertEqual(sys.getrefcount(face), before + 1, f'get_fallback_font() returned a borrowed reference for {text!r}')
+            del face, again
             # the Face must still be usable via the FontGroup
             self.assertIsInstance(get_fallback_font(text, False, False).postscript_name(), str)
             break
