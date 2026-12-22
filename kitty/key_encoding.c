@@ -150,6 +150,7 @@ convert_kp_key_to_normal_key(uint32_t key_number) {
 #define S(x) \
     case GLFW_FKEY_KP_##x: key_number = GLFW_FKEY_##x; break
 
+    START_ALLOW_CASE_RANGE
     switch (key_number) {
         S(ENTER);
         S(HOME);
@@ -163,8 +164,7 @@ convert_kp_key_to_normal_key(uint32_t key_number) {
         S(LEFT);
         S(RIGHT);
 #undef S
-        case GLFW_FKEY_KP_0:
-        case GLFW_FKEY_KP_9: key_number = '0' + (key_number - GLFW_FKEY_KP_0); break;
+        case GLFW_FKEY_KP_0 ... GLFW_FKEY_KP_9: key_number = '0' + (key_number - GLFW_FKEY_KP_0); break;
         case GLFW_FKEY_KP_DECIMAL: key_number = '.'; break;
         case GLFW_FKEY_KP_DIVIDE: key_number = '/'; break;
         case GLFW_FKEY_KP_MULTIPLY: key_number = '*'; break;
@@ -172,6 +172,7 @@ convert_kp_key_to_normal_key(uint32_t key_number) {
         case GLFW_FKEY_KP_ADD: key_number = '+'; break;
         case GLFW_FKEY_KP_EQUAL: key_number = '='; break;
     }
+    END_ALLOW_CASE_RANGE
     return key_number;
 }
 

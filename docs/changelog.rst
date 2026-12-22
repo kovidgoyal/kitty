@@ -453,6 +453,10 @@ Detailed list of changes
 - diff kitten: Fix a "line mismatch" error when diffing files that contain a
   carriage return in the middle of a line (:pull:`11150`)
 
+- Fix the keypad digits 1 to 8 pressed with modifiers, such as
+  :kbd:`alt+KP_5`, not being sent as the plain digits in the legacy keyboard
+  mode, as is done for the keypad digits 0 and 9 (:pull:`11155`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
