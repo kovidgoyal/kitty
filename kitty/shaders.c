@@ -347,7 +347,8 @@ draw_rounded_rect(
     color_type srgb_background,
     float bg_alpha,
     color_type srgb_outer,
-    float outer_alpha) {
+    float outer_alpha,
+    bool replace_outside) {
     bind_program(ROUNDED_RECT_PROGRAM);
     color_vec4(program_param(ROUNDED_RECT_PROGRAM, "color"), srgb_color, 1.f);
     color_vec4(program_param(ROUNDED_RECT_PROGRAM, "background_color"), srgb_background, bg_alpha);
@@ -355,7 +356,18 @@ draw_rounded_rect(
     param_2f(program_param(ROUNDED_RECT_PROGRAM, "size"), rect.width, rect.height);
     param_2f(program_param(ROUNDED_RECT_PROGRAM, "params"), thickness, corner_radius_px);
     save_viewport(rect.left, rect.top, rect.width, rect.height);
-    draw_quad(true, 0);
+    const int32_t part = program_param(ROUNDED_RECT_PROGRAM, "part");
+    if (replace_outside) {
+        // Outside the outline becomes exactly the outer color, whatever its opacity
+        param_1f(part, 1.f);
+        draw_quad(false, 0);
+        param_1f(part, -1.f);
+        draw_quad(true, 0);
+        param_1f(part, 0.f);
+    } else {
+        param_1f(part, 0.f);
+        draw_quad(true, 0);
+    }
     restore_viewport();
 }
 // }}}
@@ -1712,7 +1724,7 @@ draw_bar(const UIRenderData *ui, const WindowBarData *bar, Viewport border_rect,
     restore_viewport();
     free_texture(&data.texture_id);
     // finally draw border with transparent bg
-    draw_rounded_rect(border_rect, drawn_thickness, ui->cell_width, fg, bg, 0.f, 0, 0.f);
+    draw_rounded_rect(border_rect, drawn_thickness, ui->cell_width, fg, bg, 0.f, 0, 0.f, false);
 }
 
 static unsigned
@@ -2879,11 +2891,13 @@ draw_rounded_borders(
         return;
     }
     // The corner regions between the rounded outline and its bounding rect
-    // must be painted every frame: when not rendering in layers the
-    // framebuffer is never cleared, kitty relies on full pixel coverage.
-    // Fill them with the default background at the same opacity draw_borders()
-    // uses for non-border rects, so corners match the surrounding gaps.
-    float corner_bg_alpha = has_bgimage(w) ? OPT(background_tint) * OPT(background_tint_gaps) : effective_os_window_alpha(w);
+    // must look like the margin around the window, that is, the default
+    // background at the same opacity draw_borders() uses for non-border rects.
+    // draw_borders() and draw_cells() have already drawn there, so replace what
+    // they drew, blending over it would change its opacity. With a background
+    // image leave the corners as they are, as replacing would remove the image.
+    const bool replace_corners = !has_bgimage(w);
+    const float corner_bg_alpha = replace_corners ? effective_os_window_alpha(w) : 0.f;
     bind_vertex_array(br->vao_idx);
     if (!w->needs_layers) gpu_set_srgb_output(true);
     for (unsigned i = start; i < start + count; i++) {
@@ -2893,7 +2907,7 @@ draw_rounded_borders(
         unsigned radius = MIN(r->radius, MIN(rect.width, rect.height) / 2);
         unsigned color_index = r->color & 0xff;
         color_type color = color_index == 3 ? r->color >> 8 : colors[MIN(color_index, 8u)];
-        draw_rounded_rect(rect, (float)r->thickness, radius, color, 0, 0.f, colors[0], corner_bg_alpha);
+        draw_rounded_rect(rect, (float)r->thickness, radius, color, 0, 0.f, colors[0], corner_bg_alpha, replace_corners);
     }
     if (!w->needs_layers) gpu_set_srgb_output(false);
     unbind_program();

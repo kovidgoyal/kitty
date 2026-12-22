@@ -24,6 +24,10 @@ struct Params {
     float4 color;
     float4 background_color;
     float4 outer_color;
+    // Which pixels to draw: 0 all of them, negative only those fully inside the
+    // rounded outline, positive only the others, which must then be drawn
+    // without blending as they replace what is already there
+    float part;
 };
 [[vk::push_constant]]
 ConstantBuffer<Params> uniforms;
@@ -77,6 +81,13 @@ fragment_main(float2 uv: TEXCOORD)
 
     float4 ans = uniforms.color;
     ans.a *= alpha;
+
+    if (uniforms.part > 0) {
+        if (outer_coverage >= 1.0) discard;
+        // pre-multiplied output: the border over outer_color
+        return alpha_blend(ans, uniforms.outer_color);
+    }
+    if (uniforms.part < 0 && outer_coverage < 1.0) discard;
 
     // background_color shows under and inside the border, outer_color fills
     // the corner regions between the rounded outline and the bounding rect

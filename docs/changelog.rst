@@ -489,6 +489,9 @@ Detailed list of changes
   not participate in a match, such as an optional group or one side of an
   alternation (:pull:`11152`)
 
+- Fix the area outside rounded window borders not matching the window margin when
+  using :opt:`background_opacity` or a :opt:`background_image` (:pull:`11156`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
