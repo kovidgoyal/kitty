@@ -474,6 +474,8 @@ class BaseChild:
     wait_status: int | None = None
     # Wrapper processes kitty itself inserted around the command, outermost first
     kitty_wrappers: tuple[KittyWrapper, ...] = ()
+    # Whether the window is of no use once kitty quits, so that it is not saved in session files
+    is_temporary: bool = False
 
     def __init__(
         self,
@@ -747,6 +749,11 @@ class BaseChild:
     @property
     def domain_address(self) -> str:
         """The domain whose daemon runs the program, so that it keeps running when the OS window is closed or kitty quits"""
+        return ''
+
+    @property
+    def remote_domain(self) -> str:
+        """The domain, if it is on another computer. Paths, pids, etc. are then those of that computer."""
         return ''
 
     @property

@@ -11,9 +11,21 @@ from gettext import gettext as _
 from typing import NamedTuple
 
 from .cli_stub import CLIOptions
-from .domain_connect import Connector, DomainInfo, Listing, SessionInfo, Target, choose_target, display_name_of_session, printable, session_for_document
+from .domain_connect import (
+    Connector,
+    DomainInfo,
+    Listing,
+    SessionInfo,
+    Target,
+    choose_target,
+    display_name_of_session,
+    is_available,
+    is_controlled_here,
+    printable,
+    session_for_document,
+)
 from .domain_layout import arrange_windows
-from .domains import DomainError, address_of_domain, display_name_of_domain
+from .domains import DomainError, address_of_domain, display_name_of_domain, is_remote_domain
 from .fast_data_types import get_options
 from .session import Session, create_sessions
 from .tabs import SpecialWindow, TabManager
@@ -59,6 +71,7 @@ class What(Enum):
     nothing = auto()  # there is nothing to resume
     open = auto()  # open the windows of the session, or focus them if they are open already
     choose = auto()  # let the user choose from the listed domains
+    connect = auto()  # connect to a domain on another computer, as what is running there is not known
     confirm = auto()  # ask whether to take control of the session
     problem = auto()
 
@@ -78,9 +91,8 @@ def decide(request: Request, domains: Sequence[DomainInfo], uids_open_here: Uids
             address = address_of_domain(request.domain)
         except ValueError as err:
             return Decision(What.problem, problem=str(err))
-
-    def is_available(s: SessionInfo) -> bool:
-        return s['controlled_by'] in (0, os.getpid())
+        if is_remote_domain(address):
+            return Decision(What.connect, address)
 
     def is_open_here(address: str, s: SessionInfo) -> bool:
         uids = uids_open_here(address)
@@ -89,20 +101,22 @@ def decide(request: Request, domains: Sequence[DomainInfo], uids_open_here: Uids
     found = [(d, s) for d in domains if address in (None, d['address']) for s in d['sessions'] if s['windows'] and request.session in (None, s['name'])]
     if address is not None and len(found) == 1:
         d, s = found[0]
-        return Decision(What.open if is_available(s) or is_open_here(d['address'], s) else What.confirm, d['address'], s)
+        return Decision(What.open if is_available(address, s) or is_open_here(d['address'], s) else What.confirm, d['address'], s)
     if address is not None and found and all(is_open_here(d['address'], s) for d, s in found):
         d, s = found[0]
         return Decision(What.open, d['address'], s)
     found = [(d, s) for d, s in found if not is_open_here(d['address'], s)]
-    detached = [(d, s) for d, s in found if is_available(s)]
-    if len(detached) == 1:
+    detached = [(d, s) for d, s in found if is_available(d['address'], s)]
+    remembered = [d for d in domains if address is None and d.get('is_remembered') and not uids_open_here(d['address'])]
+    if len(detached) == 1 and not remembered:
         d, s = detached[0]
         return Decision(What.open, d['address'], s)
-    if not detached and address is None:
+    if not detached and not remembered and address is None:
         return Decision(What.nothing)
     choices: dict[str, DomainInfo] = {}
     for d, s in found:
         choices.setdefault(d['address'], {'address': d['address'], 'sessions': []})['sessions'].append(s)
+    choices.update((d['address'], d) for d in remembered)
     return Decision(What.choose, choices=tuple(choices.values())) if choices else Decision(What.nothing)
 
 
@@ -185,6 +199,9 @@ class Resume:
                     self.ask_what_to_do(nothing_running(name))
             case What.open if d.session is not None:
                 self.open(d.address, d.session)
+            case What.connect:
+                self.ensure_placeholder()
+                self.connect(Target(d.address, self.request.session))
             case What.confirm if d.session is not None:
                 self.ensure_placeholder()
                 ResumeConnector(self, Target(d.address, d.session['name'])).start()
@@ -200,7 +217,7 @@ class Resume:
     def open(self, address: str, session: SessionInfo) -> None:
         c = ResumeConnector(self, Target(address, session['name']))
         # when it is our pid, the windows were detached very recently
-        c.take_control = session['controlled_by'] == os.getpid()
+        c.take_control = is_controlled_here(address, session)
         c.open(session, documents_of(session))
 
     def connect(self, target: Target) -> None:

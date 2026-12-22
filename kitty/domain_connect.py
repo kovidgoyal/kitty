@@ -14,7 +14,19 @@ from typing import NamedTuple, NotRequired, TypedDict, cast
 
 from .constants import appname, clear_handled_signals, is_wayland, kitten_exe
 from .domain_layout import GroupLayout, OSWindowLayout, TabLayout, WindowLayout, arrange_windows
-from .domains import DEFAULT_SESSION, FEATURE_LAYOUTS, Domain, DomainChild, DomainError, DomainWindow, Result, address_of_domain, display_name_of_domain
+from .domains import (
+    DEFAULT_SESSION,
+    FEATURE_LAYOUTS,
+    NEEDS_USER,
+    Domain,
+    DomainChild,
+    DomainError,
+    DomainWindow,
+    Result,
+    address_of_domain,
+    display_name_of_domain,
+    is_remote_domain,
+)
 from .fast_data_types import focus_os_window, get_options
 from .os_window_size import WindowSize, WindowSizes
 from .session import Session
@@ -42,6 +54,7 @@ class SavedLayout(TypedDict):
 class SessionInfo(TypedDict):
     name: str
     controlled_by: int
+    is_ours: NotRequired[bool]  # whether this kitty controls it
     windows: list[WindowInfo]
     layouts: NotRequired[list[SavedLayout]]  # present only when asked for
 
@@ -49,6 +62,7 @@ class SessionInfo(TypedDict):
 class DomainInfo(TypedDict):
     address: str
     sessions: list[SessionInfo]
+    is_remembered: NotRequired[bool]  # on another computer and not connected to, so there are no sessions
 
 
 class Target(NamedTuple):
@@ -65,6 +79,15 @@ def display_name_of_session(address: str, session: str) -> str:
     return ans if session == DEFAULT_SESSION else f'{ans} {session}'
 
 
+def is_controlled_here(address: str, s: SessionInfo) -> bool:
+    # the pids of other computers have no meaning here
+    return s.get('is_ours', False) or (not is_remote_domain(address) and s['controlled_by'] == os.getpid())
+
+
+def is_available(address: str, s: SessionInfo) -> bool:
+    return s['controlled_by'] == 0 or is_controlled_here(address, s)
+
+
 def open_uids(boss: BossType, address: str) -> frozenset[str]:
     return frozenset(c.uid for c in boss.domains.get(address).children if c.uid)
 
@@ -79,7 +102,7 @@ def describe_session(address: str, s: SessionInfo, uids_open_here: frozenset[str
     status = ''
     if num_open == len(titles):
         status = _('open in this kitty')
-    elif s['controlled_by'] not in (0, os.getpid()):
+    elif not is_available(address, s):
         status = _('used by another kitty')
     count = _('one window') if len(titles) == 1 else _('{} windows').format(len(titles))
     return f'{printable(display_name_of_session(address, s["name"]))} — {count}: {summary}' + (f' [{status}]' if status else '')
@@ -97,8 +120,13 @@ def choose_target(
     for d in domains:
         uids = open_uids(boss, d['address'])
         entries.extend((Target(d['address'], s['name']), describe_session(d['address'], s, uids)) for s in d['sessions'])
-    in_use = {d['address'] for d in domains if d['sessions']}
-    entries.extend((Target(a), f'{printable(display_name_of_domain(a))} — ' + _('nothing running, start a shell')) for a in other_addresses if a not in in_use)
+        if d.get('is_remembered'):
+            entries.append((Target(d['address']), f'{printable(display_name_of_domain(d["address"]))} — ' + _('connect to see what is running')))
+    in_use = {d['address'] for d in domains if d['sessions'] or d.get('is_remembered')}
+    for a in other_addresses:
+        if a not in in_use:
+            what = _('connect using ssh') if is_remote_domain(a) else _('nothing running, start a shell')
+            entries.append((Target(a), f'{printable(display_name_of_domain(a))} — {what}'))
 
     def chosen(ans: Target | str | None) -> None:
         if isinstance(ans, Target):
@@ -110,7 +138,7 @@ def choose_target(
 
 
 class Listing:
-    """Get the domains that are running on this computer"""
+    """Get the domains that are running on this computer and the remembered ones on other computers"""
 
     def __init__(self, with_layouts: bool = False) -> None:
         self.output = tempfile.TemporaryFile()
@@ -152,7 +180,7 @@ class Listing:
 
 
 def choose_domain(boss: BossType, take_control: bool) -> None:
-    """Show all domains on this computer that have windows and those from kitty.conf"""
+    """Show all domains on this computer that have windows, the remembered ones and those from kitty.conf"""
 
     def listed(domains: list[DomainInfo], error: str) -> None:
         if error:
@@ -202,12 +230,15 @@ class Connector:
         return self.boss.domains.get(self.address)
 
     def failed(self, err: DomainError) -> None:
+        if err.code == NEEDS_USER:
+            return  # the user chose not to log in
         self.boss.show_error(_('Failed to connect to the domain: {}').format(display_name_of_domain(self.address)), str(err))
 
     def cancelled(self) -> None:
         """The user does not want to connect after all"""
 
     def start(self) -> None:
+        self.domain.login_window_id = 0 if self.window is None else self.window.id
         self.domain.request('list', {}, self.on_list)
 
     def on_list(self, result: Result, err: DomainError | None) -> None:
@@ -225,7 +256,7 @@ class Connector:
         if session is None:
             self.start_shell(self.session_name)
         # When it is our pid the windows were detached so recently that the daemon does not know it yet
-        elif session['controlled_by'] in (0, os.getpid()) or self.take_control:
+        elif is_available(self.address, session) or self.take_control:
             self.take_control = self.take_control or session['controlled_by'] != 0
             self.get_layouts(session)
         else:
@@ -236,9 +267,11 @@ class Connector:
         self.start()  # things can have changed in the meantime
 
     def confirm_taking_control(self, session: SessionInfo) -> None:
-        msg = _('{0} is being used by another kitty, with pid: {1}.\nIts windows there can no longer be used if you take control.').format(
-            printable(display_name_of_session(self.address, session['name'])), session['controlled_by']
-        )
+        name = printable(display_name_of_session(self.address, session['name']))
+        msg = _('{0} is being used by another kitty, with pid: {1}.').format(name, session['controlled_by'])
+        if is_remote_domain(self.address):
+            msg = _('{} is being used by another kitty.').format(name)
+        msg += '\n' + _('Its windows there can no longer be used if you take control.')
 
         def on_choice(choice: str) -> None:
             if choice == 't':

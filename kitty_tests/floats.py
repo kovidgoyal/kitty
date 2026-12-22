@@ -37,6 +37,7 @@ def region_of(w):
 
 class SessionWindow(CountingWindow):
     last_focused_at = 1.0
+    child = SimpleNamespace(remote_domain='')
 
     def serialized_child(self, ser_opts: SaveAsSessionOptions) -> SerializedChild:
         return SerializedChild()

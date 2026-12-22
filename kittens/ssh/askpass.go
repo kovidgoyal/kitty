@@ -81,9 +81,29 @@ func generateTOTP(secret string, digits, period int64, t time.Time) (string, err
 	return fmt.Sprintf(fmtstr, val), nil
 }
 
+// There is nothing to answer, for example, when a hardware key has to be
+// touched. ssh kills this process once that is done.
+func show_until_killed(msg string) int {
+	term, err := tty.OpenControllingTerm()
+	if err != nil {
+		return fatal(err)
+	}
+	defer term.Close()
+	if _, err = term.WriteString(msg + "\r\n"); err != nil {
+		return fatal(err)
+	}
+	for parent := os.Getppid(); os.Getppid() == parent; {
+		time.Sleep(time.Second)
+	}
+	return 0
+}
+
 func RunSSHAskpass() int {
 	msg := os.Args[len(os.Args)-1]
 	prompt := os.Getenv("SSH_ASKPASS_PROMPT")
+	if prompt == "none" {
+		return show_until_killed(msg)
+	}
 	is_confirm := prompt == "confirm"
 	q_type := "get_line"
 	if is_confirm {

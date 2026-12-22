@@ -91,6 +91,15 @@ class TestDomainResume(BaseTest):
         self.ae(d(domain('w', a, b), name='work', session='b'), ('open', 'w', 'b'))
         self.ae(d(domain('w', a, used), name='work', session='used'), ('confirm', 'w', 'used'))
         self.ae(d(domain('w', a), name='work', session='b'), 'nothing')
+        # on other computers
+        remembered: DomainInfo = {'address': 'ssh://h', 'sessions': [], 'is_remembered': True}
+        for others in ((), (domain('w', a),), (domain('w', used),)):
+            ans = decide(Request(None, None), (*others, remembered))
+            self.ae((ans.what, ans.choices[-1]), (What.choose, remembered))
+        self.ae(decide(Request(None, None), (remembered,), lambda address: frozenset({'open'})).what, What.nothing)
+        self.ae(decide(Request('ssh://h/', 'x'), (remembered,)), Decision(What.connect, 'ssh://h'))
+        self.ae(decide(Request('local:w', None), (remembered,)).what, What.nothing)
+        # a particular domain
         self.ae(d(domain('w', a), name='nope'), 'problem')
         self.ae(d(domain('w', a), name='nope:x'), 'problem')
 

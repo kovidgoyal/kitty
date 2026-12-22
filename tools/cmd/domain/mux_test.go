@@ -39,8 +39,8 @@ func through_mux(t *testing.T, conn *net.UnixConn) *net.UnixConn {
 	ours, control := unix_pair(t)
 	a, b := net.Pipe()
 	results := make(chan error, 2)
-	go func() { results <- run_mux(control, a, true, default_keepalive) }()
-	go func() { results <- run_mux(conn, b, false, default_keepalive) }()
+	go func() { results <- run_mux(control, a, true, default_keepalive, func() {}) }()
+	go func() { results <- run_mux(conn, b, false, default_keepalive, func() {}) }()
 	t.Cleanup(func() {
 		_ = ours.Close()
 		for range 2 {
@@ -98,8 +98,8 @@ func new_mux_pair(t *testing.T, k keepalive_settings) *mux_pair {
 	ans.daemon, daemon_control = unix_pair(t)
 	ans.daemon_reader = &fd_reader{conn: ans.daemon}
 	a, b := net.Pipe()
-	go func() { ans.results <- run_mux(client_control, a, true, k) }()
-	go func() { ans.results <- run_mux(daemon_control, b, false, k) }()
+	go func() { ans.results <- run_mux(client_control, a, true, k, func() {}) }()
+	go func() { ans.results <- run_mux(daemon_control, b, false, k, func() {}) }()
 	return ans
 }
 
@@ -239,7 +239,7 @@ func new_raw_mux(t *testing.T, is_client bool, k keepalive_settings) *raw_mux {
 	ours, theirs := net.Pipe()
 	_ = ours.SetDeadline(time.Now().Add(test_timeout))
 	ans := &raw_mux{t: t, stream: ours, result: make(chan error, 1)}
-	go func() { ans.result <- run_mux(control, theirs, is_client, k) }()
+	go func() { ans.result <- run_mux(control, theirs, is_client, k, func() {}) }()
 	t.Cleanup(func() { _ = ours.Close() })
 	return ans
 }

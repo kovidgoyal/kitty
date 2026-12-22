@@ -8,14 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	net_url "net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/machine_id"
+	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 )
 
 var _ = fmt.Print
@@ -24,17 +27,25 @@ var _ = fmt.Print
 //
 //	local:name             a daemon on this computer, the name can be empty
 //	unix:/path or unix:@x  a daemon on this computer using exactly this socket
+//	ssh://user@host:port/name options
+//	                       the daemon local:name on another computer. Only the host is required,
+//	                       the options are those of the ssh program.
 type Address struct {
 	Scheme string
-	// For local
+	// For local and ssh
 	Name string
 	// For unix, the path of the socket, starts with @ for an abstract socket
 	Path string
+	// For ssh, all but the host can be empty. The options are as typed, to be split like a shell does.
+	User, Host, Port, Options string
 }
 
 func (a Address) String() string {
-	if a.Scheme == "unix" {
+	switch a.Scheme {
+	case "unix":
 		return "unix:" + a.Path
+	case "ssh":
+		return a.ssh_url()
 	}
 	return a.Scheme + ":" + a.Name
 }
@@ -60,7 +71,7 @@ func ParseAddress(spec string) (ans Address, err error) {
 	}
 	scheme, rest, found := strings.Cut(spec, ":")
 	if !found {
-		return ans, fmt.Errorf("%#v is not a valid address for a domain, it must start with local: or unix:", spec)
+		return ans, fmt.Errorf("%#v is not a valid address for a domain, it must start with local:, unix: or ssh:", spec)
 	}
 	ans.Scheme = scheme
 	switch scheme {
@@ -84,10 +95,114 @@ func ParseAddress(spec string) (ans Address, err error) {
 		}
 		ans.Path = filepath.Clean(ans.Path)
 		return ans, check_socket_path(ans.Path)
-	case "ssh", "tcp":
+	case "ssh":
+		return parse_ssh_address(spec)
+	case "tcp":
 		return ans, fmt.Errorf("Domains using %s are not supported yet: %s", scheme, spec)
 	}
 	return ans, fmt.Errorf("Unknown type of domain: %#v in the address: %s", scheme, spec)
+}
+
+func (a Address) is_remote() bool { return a.Scheme == "ssh" }
+
+// Encodes everything that can be encoded, must match parse_ssh_domain_address() in options/utils.py
+func percent_encode(x string) string {
+	b := strings.Builder{}
+	for _, ch := range []byte(x) {
+		if ('a' <= ch && ch <= 'z') || ('A' <= ch && ch <= 'Z') || ('0' <= ch && ch <= '9') || strings.IndexByte("-._~", ch) > -1 {
+			b.WriteByte(ch)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", ch)
+		}
+	}
+	return b.String()
+}
+
+func (a Address) ssh_url() string {
+	b := strings.Builder{}
+	b.WriteString("ssh://")
+	if a.User != "" {
+		b.WriteString(percent_encode(a.User) + "@")
+	}
+	if strings.Contains(a.Host, ":") {
+		b.WriteString("[" + a.Host + "]")
+	} else {
+		b.WriteString(a.Host)
+	}
+	if a.Port != "" {
+		b.WriteString(":" + a.Port)
+	}
+	if a.Name != "" {
+		b.WriteString("/" + percent_encode(a.Name))
+	}
+	if a.Options != "" {
+		b.WriteString(" " + a.Options)
+	}
+	return b.String()
+}
+
+// Everything that OpenSSH accepts, and in addition IPv6 addresses in brackets, the name of the domain and options
+func parse_ssh_address(spec string) (ans Address, err error) {
+	fail := func(reason string) (Address, error) {
+		return Address{}, fmt.Errorf("%#v is not a valid address for a domain, %s", spec, reason)
+	}
+	if strings.ContainsFunc(spec, func(r rune) bool { return r < ' ' || (r >= 0x7f && r < 0xa0) || r == utf8_error }) {
+		return fail("it has control characters or invalid UTF-8")
+	}
+	url, options, _ := strings.Cut(spec, " ")
+	ans.Scheme, ans.Options = "ssh", strings.Trim(options, " ")
+	if _, err := shlex.Split(ans.Options); err != nil {
+		return fail("its options are invalid: " + err.Error())
+	}
+	rest, found := strings.CutPrefix(url, "ssh://")
+	if !found {
+		return fail("it must start with ssh://")
+	}
+	authority, name, _ := strings.Cut(rest, "/")
+	if ans.Name, err = net_url.PathUnescape(strings.TrimSuffix(name, "/")); err != nil {
+		return fail(err.Error())
+	}
+	host := authority
+	if i := strings.LastIndexByte(authority, '@'); i > -1 {
+		user, _, _ := strings.Cut(authority[:i], ";") // connection parameters, which OpenSSH ignores
+		if ans.User, err = net_url.PathUnescape(user); err != nil {
+			return fail(err.Error())
+		}
+		if ans.User == "" {
+			return fail("the name of the user is empty")
+		}
+		host = authority[i+1:]
+	}
+	port, has_port := "", false
+	if strings.HasPrefix(host, "[") {
+		var after string
+		if ans.Host, after, found = strings.Cut(host[1:], "]"); !found || (after != "" && after[0] != ':') {
+			return fail("the IPv6 address is invalid")
+		}
+		if after != "" {
+			port, has_port = after[1:], true
+		}
+	} else if strings.Count(host, ":") > 1 {
+		return fail("IPv6 addresses must be enclosed in brackets")
+	} else {
+		ans.Host, port, has_port = strings.Cut(host, ":")
+	}
+	if ans.Host == "" || ans.Host[0] == '-' || strings.ContainsAny(ans.Host, "[]") {
+		return fail("the name of the host is missing or invalid")
+	}
+	if has_port {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return fail("the port is invalid")
+		}
+		ans.Port = strconv.FormatUint(n, 10)
+	}
+	for _, x := range []string{ans.User, ans.Name} {
+		if err = check_name("user or domain", x); err != nil {
+			return Address{}, err
+		}
+	}
+	return ans, nil
 }
 
 func (a Address) is_abstract() bool { return strings.HasPrefix(a.Path, "@") }
@@ -145,8 +260,11 @@ func (a Address) hash() string {
 
 // The path of the socket of the domain
 func (a Address) socket_path() (string, error) {
-	if a.Scheme == "unix" {
+	switch a.Scheme {
+	case "unix":
 		return a.Path, nil
+	case "ssh":
+		return "", fmt.Errorf("The domain %s is on another computer", a)
 	}
 	dir, err := sockets_dir()
 	if err != nil {

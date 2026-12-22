@@ -180,8 +180,8 @@ class CwdRequest:
     @property
     def cwd_of_child(self) -> str:
         window = self.window
-        if not window:
-            return ''
+        if not window or window.child.remote_domain:
+            return ''  # there is no such directory on this computer
         reported_cwd = self.usable_reported_cwd(window)
         if reported_cwd and self.is_reported_cwd_current(window):
             return reported_cwd
@@ -222,13 +222,14 @@ class CwdRequest:
                 server_args = [] if run_shell else list(argv)
                 from kittens.ssh.utils import set_cwd_in_cmdline, set_env_in_cmdline, set_server_args_in_cmdline
 
+                kitten = 'kitten' if window.child.remote_domain else kitten_exe()
                 if ssh_kitten_cmdline and ssh_kitten_cmdline[0] == 'kitten':
-                    ssh_kitten_cmdline[0] = kitten_exe()
+                    ssh_kitten_cmdline[0] = kitten
                 argv[:] = ssh_kitten_cmdline
                 set_cwd_in_cmdline(reported_cwd, argv)
                 set_server_args_in_cmdline(server_args, argv, allocate_tty=not run_shell)
                 if hold_after_ssh:
-                    argv[:0] = [kitten_exe(), 'run-shell']
+                    argv[:0] = [kitten, 'run-shell']
                 if env is not None:
                     # Assume env is coming from a local process so drop env
                     # vars that can cause issues when set on the remote host
@@ -2878,6 +2879,8 @@ class Window:
 
     @property
     def child_is_remote(self) -> bool:
+        if self.child.remote_domain:
+            return True
         for p in self.child.foreground_processes:
             q = list(p['cmdline'] or ())
             if q and os.path.basename(q[0]).lower() == 'ssh':
@@ -3185,7 +3188,7 @@ class Window:
         serialized: SerializedChild | None = None,
     ) -> list[str]:
         "Return a launch command that can be used to serialize this window. Empty list indicates not serializable."
-        if self.actions_on_close or self.actions_on_focus_change or self.actions_on_removal:
+        if self.actions_on_close or self.actions_on_focus_change or self.actions_on_removal or self.child.is_temporary:
             # such windows are typically UI kittens. The actions are not
             # serializable anyway, so skip.
             return []

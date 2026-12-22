@@ -1,0 +1,106 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package domain
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/kovidgoyal/kitty/kittens/ssh"
+	"github.com/kovidgoyal/kitty/tools/utils"
+)
+
+var _ = fmt.Print
+
+func TestDomainRemoteEnvironment(t *testing.T) {
+	cwd := t.TempDir()
+	home := utils.Expanduser("~")
+	t.Setenv(domain_cwd_env_var, cwd)
+	t.Setenv(ssh.DomainShellEnvVar, "/the/shell")
+	t.Setenv(ssh.DomainShellIntegrationEnvVar, "")
+	t.Setenv("SSH_CONNECTION", "x")
+	t.Setenv("KEPT", "1")
+	t.Setenv("REMOVED", "1")
+	t.Setenv("CHANGED", "1")
+	run := func(args NewWindowArgs) NewWindowArgs {
+		t.Helper()
+		args.Env = []string{"CHANGED=2", "REMOVED", "NEW=a=b"}
+		if args.Remote == nil {
+			args.Remote = &RemoteArgs{ShellIntegration: "no-cursor"}
+		}
+		if err := args.use_environment_of_daemon(); err != nil {
+			t.Fatal(err)
+		}
+		if args.Remote != nil {
+			t.Fatal("The arguments would be used again when running the program again")
+		}
+		return args
+	}
+	a := run(NewWindowArgs{Argv: []string{"ls", "-l"}})
+	for _, x := range []string{"KEPT=1", "CHANGED=2", "NEW=a=b", "PWD=" + cwd} {
+		if !slices.Contains(a.Env, x) {
+			t.Errorf("%s not in the environment", x)
+		}
+	}
+	for _, x := range []string{"REMOVED=1", "REMOVED", "CHANGED=1", "SSH_CONNECTION=x", domain_cwd_env_var + "=" + cwd} {
+		if slices.Contains(a.Env, x) {
+			t.Errorf("%s in the environment", x)
+		}
+	}
+	if !slices.Equal(a.Argv, []string{"ls", "-l"}) || a.Cwd != cwd {
+		t.Errorf("Unexpected command: %q in %s", a.Argv, a.Cwd)
+	}
+	for q, expected := range map[string]string{"~": home, "~/x": filepath.Join(home, "x"), "x": filepath.Join(home, "x"), "/x": "/x"} {
+		if a = run(NewWindowArgs{Argv: []string{"ls"}, Cwd: q}); a.Cwd != expected {
+			t.Errorf("The directory %s became %s", q, a.Cwd)
+		}
+	}
+	t.Setenv(domain_cwd_env_var, filepath.Join(cwd, "missing"))
+	if a = run(NewWindowArgs{Argv: []string{"ls"}}); a.Cwd != home {
+		t.Errorf("The directory is %s", a.Cwd)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := []string{exe, "run-shell", "--shell=/the/shell -l", "--shell-integration=no-cursor"}
+	for _, x := range []struct {
+		args     NewWindowArgs
+		expected []string
+	}{
+		{NewWindowArgs{}, shell},
+		{NewWindowArgs{Argv: []string{"/the/shell"}}, shell},
+		{NewWindowArgs{Remote: &RemoteArgs{ShellIntegration: "no-cursor", StartupCommand: []string{"a", "b"}}}, append(slices.Clone(shell), "a", "b")},
+		{NewWindowArgs{Argv: []string{"ls"}, Remote: &RemoteArgs{ShellIntegration: "no-cursor", Hold: true}}, append(slices.Clone(shell), "--env=KITTY_HOLD=1", "ls")},
+	} {
+		if a = run(x.args); !slices.Equal(a.Argv, x.expected) {
+			t.Errorf("Unexpected command: %q instead of %q", a.Argv, x.expected)
+		}
+	}
+}
+
+func TestDomainAgentPath(t *testing.T) {
+	address := Address{Scheme: "local", Name: fmt.Sprintf("agent-test-%d", os.Getpid())}
+	dir, err := sockets_dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, address.hash()+".agent")
+	t.Cleanup(func() { _ = os.Remove(path) })
+	// the second is a later connection and the third one is from a program in the domain
+	for _, x := range [][2]string{{"/first", "/first"}, {"/second", "/second"}, {path, "/second"}} {
+		t.Setenv("SSH_AUTH_SOCK", x[0])
+		if err := use_stable_agent_path(address); err != nil {
+			t.Fatal(err)
+		}
+		if q := os.Getenv("SSH_AUTH_SOCK"); q != path {
+			t.Fatalf("The path of the agent is: %s", q)
+		}
+		if q, err := os.Readlink(path); err != nil || q != x[1] {
+			t.Fatalf("The agent is: %s with error: %v", q, err)
+		}
+	}
+}

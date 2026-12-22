@@ -567,6 +567,36 @@ func TestDomainControl(t *testing.T) {
 }
 
 //kitty:race
+func TestDomainClientReplacesItself(t *testing.T) {
+	d := run_daemon(t)
+	set_id := func(id string) func(*HelloArgs) { return func(h *HelloArgs) { h.ClientId = id } }
+	a, other := d.connect(set_id("a")), d.connect(set_id("b"))
+	uid, conn := a.run("echo one; read x")
+	read_until(t, conn, "one")
+	if !a.list()[0].IsOurs || other.list()[0].IsOurs {
+		t.Fatal("Whose session it is was reported incorrectly")
+	}
+	// the daemon does not know that the first connection is gone
+	a2 := d.connect(set_id("a"))
+	if s := a2.list()[0]; s.ControlledBy != 0 || s.IsOurs {
+		t.Fatalf("The session is still controlled: %#v", s)
+	}
+	conn2, r := a2.attach(uid)
+	read_until(t, conn2, "one")
+	if r.StateSize < len("one") {
+		t.Fatalf("Unexpected size of the state: %d", r.StateSize)
+	}
+	if _, err := io.ReadAll(conn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.read(); err == nil {
+		t.Fatal("The old connection was not closed")
+	}
+	_, err := other.request_with_socket("attach", AttachArgs{Uid: uid, Size: test_size}, nil)
+	expect_code(t, err, err_controlled_elsewhere)
+}
+
+//kitty:race
 func TestDomainResize(t *testing.T) {
 	d := run_daemon(t)
 	c := d.connect()
@@ -958,6 +988,9 @@ func TestDomainAddress(t *testing.T) {
 	t.Setenv("HOME", home)
 	for spec, want := range map[string]string{
 		"": "local:", "local:": "local:", "local:a b": "local:a b", "unix:/a/../b": "unix:/b", "unix://a": "unix:/a", "unix:~/x": "unix:" + home + "/x",
+		"ssh://h": "ssh://h", "ssh://h/": "ssh://h", "ssh://u@h:022/a%20b": "ssh://u@h:22/a%20b", "ssh://a%40b;fingerprint=x@h/w/": "ssh://a%40b@h/w",
+		"ssh://u:p@h": "ssh://u%3Ap@h", "ssh://u@d@h": "ssh://u%40d@h", "ssh://[::1]:22/x": "ssh://[::1]:22/x",
+		`ssh://h/~é   -J "a b"  `: `ssh://h/~%C3%A9 -J "a b"`,
 	} {
 		if a, err := ParseAddress(spec); err != nil || a.String() != want {
 			t.Errorf("%#v was parsed as %v with error: %v", spec, a, err)
@@ -965,6 +998,8 @@ func TestDomainAddress(t *testing.T) {
 	}
 	for _, spec := range []string{
 		"local", "x:y", "unix:", "unix:rel", "local:a\nb", "local:\xff", "unix:/" + strings.Repeat("a", 200), "local:" + strings.Repeat("a", 200),
+		"tcp://h:1", "ssh:h", "ssh://", "ssh:///x", "ssh://@h", "ssh://u@", "ssh://-h", "ssh://h:", "ssh://h:0", "ssh://h:65536", "ssh://h:x", "ssh://::1",
+		"ssh://[::1", "ssh://[::1]x", "ssh://h/%zz", "ssh://h/%0a", "ssh://h/%ff", `ssh://h -J "a`,
 	} {
 		if a, err := ParseAddress(spec); err == nil {
 			t.Errorf("%#v was not refused: %v", spec, a)

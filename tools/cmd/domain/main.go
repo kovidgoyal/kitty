@@ -187,8 +187,9 @@ func EntryPoint(root *cli.Command) {
 	})
 	ls := parent.AddSubCommand(&cli.Command{
 		Name:             "ls",
+		Usage:            "[options] [domain ...]",
 		ShortDescription: "List the running domains and their windows",
-		HelpText:         "List the domains that are running and the windows in them. Domains with names in :file:`kitty.conf` are shown with the names.",
+		HelpText:         "List the specified domains and the windows in them. Domains are either names from :file:`kitty.conf` or addresses. By default, all the domains running on this computer are listed, along with those on other computers in which kitty left programs running. The latter are not connected to, unless specified.",
 		Run: func(cmd *cli.Command, args []string) (int, error) {
 			opts := &ls_options{}
 			if err := cmd.GetOptionValues(opts); err != nil {
@@ -227,6 +228,13 @@ func EntryPoint(root *cli.Command) {
 		Type: "list",
 		Help: "End only the program in the window with this id, as shown by :code:`kitten domain ls`. The start of the id is enough, if no other window has the same start. Can be specified multiple times.",
 	})
+	parent.AddSubCommand(&cli.Command{
+		Name:             "forget",
+		Usage:            "domain",
+		ShortDescription: "Forget a domain on another computer",
+		HelpText:         "Domains on other computers in which kitty left programs running are remembered, so that they can be offered when connecting to domains. This makes kitty forget such a domain, for example, because the computer no longer exists. The programs in the domain are not affected. The domain is either a name from :file:`kitty.conf` or an address.",
+		Run:              func(cmd *cli.Command, args []string) (int, error) { return run_forget(args) },
+	})
 	sc := parent.AddSubCommand(&cli.Command{
 		Name:             "serve",
 		Usage:            "[address]",
@@ -252,11 +260,10 @@ func EntryPoint(root *cli.Command) {
 	})
 	cc := parent.AddSubCommand(&cli.Command{
 		Name:             "connector",
-		Usage:            "--control-fd=fd command ...",
+		Usage:            "address",
 		ShortDescription: "Used by kitty to connect to domains on other computers",
-		HelpText:         "Connect kitty to the :code:`kitten domain bridge` run by the specified command.",
+		HelpText:         "Connect kitty to the :code:`kitten domain bridge` that is run on the other computer using ssh.",
 		Hidden:           true,
-		OnlyArgsAllowed:  false,
 		Run: func(cmd *cli.Command, args []string) (int, error) {
 			opts := &connector_options{}
 			if err := cmd.GetOptionValues(opts); err != nil {
@@ -269,7 +276,18 @@ func EntryPoint(root *cli.Command) {
 		Name:    "--control-fd",
 		Type:    "int",
 		Default: "-1",
-		Help:    "The file descriptor of a socket connected to kitty.",
+		Help:    "The file descriptor of a socket on which kitty talks to the daemon.",
+	})
+	cc.Add(cli.OptionSpec{
+		Name:    "--prompt-fd",
+		Type:    "int",
+		Default: "-1",
+		Help:    "The file descriptor of a socket for a window that is the terminal of ssh.",
+	})
+	cc.Add(cli.OptionSpec{
+		Name: "--interactive",
+		Type: "bool-set",
+		Help: "Whether the user can be asked for passwords and the like. If not, and ssh asks for them, the connection fails.",
 	})
 	parent.AddSubCommand(&cli.Command{
 		Name:             "bridge",

@@ -146,8 +146,9 @@ type mux struct {
 }
 
 // Forward between control and stream until either is closed. Takes ownership of
-// both. The error is nil when control was closed, or the other end closed the stream.
-func run_mux(control *net.UnixConn, stream io.ReadWriteCloser, is_client bool, keepalive keepalive_settings) error {
+// stream and, once there is a connection, of control. The error is nil when control was closed, or the other end closed the stream.
+// on_greeted is called once there is a connection, before anything is written to control.
+func run_mux(control *net.UnixConn, stream io.ReadWriteCloser, is_client bool, keepalive keepalive_settings, on_greeted func()) error {
 	m := &mux{
 		stream: stream, reader: bufio.NewReaderSize(stream, 4*max_frame_payload), is_client: is_client, keepalive: keepalive,
 		frames: make(chan outgoing_frame), channels: make(map[uint32]*mux_channel), credits: make(map[uint32]uint32),
@@ -155,7 +156,6 @@ func run_mux(control *net.UnixConn, stream io.ReadWriteCloser, is_client bool, k
 		control_reader: &fd_reader{conn: control},
 	}
 	defer m.control_reader.close_fds()
-	defer func() { _ = control.Close() }()
 	defer func() { _ = stream.Close() }()
 	greeted := make(chan error, 1)
 	go func() { greeted <- m.greet() }()
@@ -171,6 +171,8 @@ func run_mux(control *net.UnixConn, stream io.ReadWriteCloser, is_client bool, k
 	case <-timeout:
 		return err_peer_is_silent
 	}
+	defer func() { _ = control.Close() }()
+	on_greeted()
 	m.control = m.new_channel(0, control)
 	m.control_out = new_control_output(control, m.control.on_written)
 	m.received()

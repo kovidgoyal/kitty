@@ -494,19 +494,21 @@ func (w *window) send_state_again() {
 	w.attached.out.write(w.state(w.attached, true))
 }
 
-// Must be called with the mutex held
-func (w *window) attach(a *attachment, args *AttachArgs) {
+// Must be called with the mutex held. Returns the size of the state that was sent.
+func (w *window) attach(a *attachment, args *AttachArgs) int {
 	w.host.set_terminal(&args.Terminal)
 	w.resize(args.Size)
-	a.out.write(w.state(a, args.Reset))
+	state := w.state(a, args.Reset)
+	a.out.write(state)
 	if w.ended {
 		a.out.finish()
-		return
+		return len(state)
 	}
 	w.attached = a
 	w.sent_process_info = nil
 	w.processes_changed()
 	go w.read_input(a)
+	return len(state)
 }
 
 // Must be called with the mutex held

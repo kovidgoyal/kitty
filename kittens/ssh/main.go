@@ -225,6 +225,8 @@ type connection_data struct {
 	listen_on          string
 	test_script        string
 	dont_create_shm    bool
+	// There is no tty on the remote host, the data is sent to the STDIN of the bootstrap script
+	read_from_stdin bool
 
 	shm_name         string
 	script_type      string
@@ -232,6 +234,7 @@ type connection_data struct {
 	replacements     map[string]string
 	request_id       string
 	bootstrap_script string
+	tarfile          string
 }
 
 func get_effective_ksi_env_var(x string) string {
@@ -504,8 +507,9 @@ func bootstrap_script(cd *connection_data) (err error) {
 	if err != nil {
 		return err
 	}
+	cd.tarfile = base64.StdEncoding.EncodeToString(tfd)
 	data := map[string]string{
-		"tarfile":  base64.StdEncoding.EncodeToString(tfd),
+		"tarfile":  cd.tarfile,
 		"pw":       pw,
 		"hostname": cd.hostname_for_match, "username": cd.username,
 	}
@@ -541,6 +545,7 @@ func bootstrap_script(cd *connection_data) (err error) {
 	}
 	add_bool(cd.request_data, "REQUEST_DATA")
 	add_bool(cd.echo_on, "ECHO_ON")
+	add_bool(cd.read_from_stdin, "READ_FROM_STDIN")
 	sd := maps.Clone(replacements)
 	if cd.request_data {
 		maps.Copy(sd, sensitive_data)

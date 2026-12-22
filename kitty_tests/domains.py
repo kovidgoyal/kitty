@@ -1,11 +1,13 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
+import json
 import os
 import signal
 import subprocess
 import tempfile
 from contextlib import suppress
+from glob import glob
 
 from kitty.constants import kitty_exe
 
@@ -83,8 +85,9 @@ class Kitty:
     def __init__(self):
         self.domain = boss.domains.by_address[address] = domains.Domain(address)
 
-    def new_window(self, script, session=domains.DEFAULT_SESSION, **kw):
+    def new_window(self, script, session=domains.DEFAULT_SESSION, runs_default_shell=False, **kw):
         child = DomainChild(['/bin/sh', '-c', script], '/', **kw)
+        child.runs_default_shell = runs_default_shell
         child.domain, child.domain_session = self.domain, session
         child.fork()
         new_window.counter += 1
@@ -110,7 +113,7 @@ def wait_for(cond, what):
             if time.monotonic() >= at and timers.pop(t, None):
                 callback(t)
         if time.monotonic() > deadline:
-            state = [(w.child.state, text(w)) for w in boss.window_id_map.values()]
+            state = [(getattr(w.child, 'state', None), text(w)) for w in boss.window_id_map.values()]
             raise AssertionError(f'timed out waiting for {what}: {state} {boss.closed}')
         time.sleep(0.002)
 
@@ -208,48 +211,144 @@ print('ok', flush=True)
 os._exit(0)
 """
 
-# As when the daemon is on another computer, without ssh in between
+# Uses a stand-in for ssh that runs the command on this computer
 CONNECTOR = """
-import socket, subprocess
 from base64 import standard_b64encode
-from kitty.constants import kitten_exe
-connectors = []
+from glob import glob
+from kitty.domains import LoginChild
+tdir = os.path.dirname(sys.argv[1])
 
-def connect(self, *a):
-    ours, theirs = socket.socketpair()
-    with theirs:
-        connectors.append(subprocess.Popen([
-            kitten_exe(), 'domain', 'connector', f'--control-fd={theirs.fileno()}', '--', kitten_exe(), 'domain', 'bridge', address,
-        ], pass_fds=(theirs.fileno(),)))
-    self.start_talking(ours.detach())
-domains.Domain.connect_to_socket = connect
-kitty.domain.is_remote = True
+def script(name, text):
+    path = os.path.join(tdir, 'bin', name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write('#!/bin/sh\\n' + text)
+    os.chmod(path, 0o700)
 
+script('ssh', '''
+if [ "$1" = "-V" ]; then echo OpenSSH_9.9 >&2; exit; fi
+if [ "$#" = "0" ]; then echo "usage: ssh [-46AaCfGgKkMNnqsTtVvXxYyZ] [-J destination] [-l login_name] [-o option] [-p port]" >&2; exit 255; fi
+echo "$$" >> "$TDIR/ssh-pids"
+while [ "$1" != "--" ]; do args="$args $1"; shift; done
+echo "$args $2" > "$TDIR/ssh-args"
+shift 2
+if [ -e "$TDIR/login" ]; then
+    printf "Password: " > /dev/tty
+    read -r pw < /dev/tty
+    if [ "$pw" != "secret" ]; then echo "Permission denied" >&2; exit 255; fi
+fi
+echo "Welcome to the other computer"
+# ssh does not pass on the environment
+unset KITTY_KITTEN_RUN_MODULE SSH_ASKPASS SSH_ASKPASS_REQUIRE LOCAL_VAR
+export HOME="$TDIR/home"
+mkdir -p "$HOME"
+cd
+exec sh -c "$*"
+''')
+os.environ['TDIR'] = tdir
+os.environ['PATH'] = os.path.join(tdir, 'bin') + os.pathsep + os.path.dirname(domains.kitten_exe()) + os.pathsep + os.environ['PATH']
+
+class Tab:
+    def add_domain_window(self, child, title, overlay_for):
+        global login
+        assert isinstance(child, LoginChild)
+        new_window.counter += 1
+        login = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, title=title)
+        boss.window_id_map[login.id] = login
+        child.add_to_monitor(boss.child_monitor, login.id, login.screen)
+
+login, boss.active_window = None, None
+address = 'ssh://me@host.test:23/a%20b -o Compression=yes'
+kitty = Kitty()
+
+def new_window(script, **kw):
+    w = kitty.new_window(script, **kw)
+    w.tabref = Tab
+    return w
+new_window.counter = 100
+
+def message(w): return text(w).replace('\\n', '')  # without line wrapping
+def remembered(): return bool(glob(os.path.join(tdir, 'cache/domains/*.ssh')))
+
+# the password is asked for the first time
+flag = os.path.join(tdir, 'login')
+open(flag, 'w').close()
 image = sys.argv[1] + '-image'
 with open(image, 'wb') as f:
     f.write(b'abc' * 16)
 name = standard_b64encode(image.encode()).decode()
-w = new_window(f"printf '\\033_Ga=T,f=24,s=4,v=4,t=f,i=7;{name}\\033\\\\'; read x; echo got; read y; exit 3")
+os.environ['LOCAL_VAR'] = 'x'
+w = new_window(f"echo $HOME:$KITTY_DOMAIN:$LOCAL_VAR:$TERM; printf '\\033_Ga=T,f=24,s=4,v=4,t=f,i=7;{name}\\033\\\\'; read x; echo got; read y; exit 3")
 flood = new_window('exec yes')
+wait_for(lambda: login is not None and 'Password:' in text(login), 'the password prompt')
+assert 'Connecting to' in text(w) and login.title.startswith('Log in to'), text(w)
+write(login, b'secret\\n')
+wait_for(lambda: login.id in boss.closed, 'the login window to close')
 wait_for_start(flood, 'y')
 wait_for(lambda: w.child.state is State.attached and w.screen.grman.image_count == 1, 'image')
+assert text(w).startswith(os.path.join(tdir, 'home') + ':local:a b::xterm-kitty'), text(w)
+with open(os.path.join(tdir, 'ssh-args')) as f:
+    args = f.read()
+assert '-o Compression=yes' in args and args.endswith(' -T -l me -p 23 host.test\\n'), args
+assert remembered()
 assert w.screen.grman.image_for_client_id(7)['data'] == b'abc' * 16
 write(w, b'\\n')
 wait_for(lambda: 'got' in text(w), 'input')
 pid = w.child.root_pid
 
 # losing the connection
-connectors[-1].kill()
-wait_for(lambda: len(connectors) > 1 and w.child.state is State.attached and not w.child.is_disconnected and w.child.domain.peer_id, 'reconnection')
-wait_for(lambda: 'got' in text(w) and 'Disconnected' not in text(w), 'the screen to be restored')
-assert w.child.root_pid == pid and w.screen.grman.image_count == 1
+def lose_connection():
+    with open(os.path.join(tdir, 'ssh-pids')) as f:
+        os.kill(int(f.read().split()[-1]), 9)
+def is_connected(): return w.child.state is State.attached and not w.child.is_disconnected and w.child.domain.peer_id
+def wait_for_reconnect():
+    wait_for(is_connected, 'reconnection')
+    wait_for(lambda: 'got' in text(w) and 'onnected' not in text(w), 'the screen to be restored')
+    assert w.child.root_pid == pid and w.screen.grman.image_count == 1
+
+# the user is not interrupted
+lose_connection()
+wait_for(lambda: 'Press Enter to connect' in message(w), 'the need to login')
+login = None
+wait_for(lambda: not timers, 'no more attempts')
+assert login is None
+# the wrong password
+press_enter(w)
+wait_for(lambda: login is not None and 'Password:' in text(login), 'the password prompt')
+write(login, b'wrong\\n')
+wait_for(lambda: login.id in boss.closed and 'Permission denied' in message(w), 'failure')
+# cancelling
+assert not timers, timers
+login = None
+press_enter(w)
+wait_for(lambda: login is not None and 'Password:' in text(login), 'the password prompt')
+boss.mark_window_for_close(login.id)
+wait_for(lambda: 'Cancelled' in message(w), 'cancellation')
+os.unlink(flag)
+# a new window connects the others too
+boss.mark_window_for_close(new_window('exec sleep 100').id)
+wait_for_reconnect()
+# no login needed
+lose_connection()
+wait_for(lambda: not is_connected(), 'disconnection')
+wait_for_reconnect()
+
+# the login shell of the user, in the directory of another window
+shell = new_window('', runs_default_shell=True)
+wait_for(lambda: shell.child.process_info, 'the shell')
+assert '-l' in shell.child.cmdline, shell.child.cmdline
+boss.mark_window_for_close(shell.id)
 boss.mark_window_for_close(flood.id)
 wait_for(lambda: flood.id in boss.closed, 'flooding window to close')
 write(w, b'\\n')
 wait_for(lambda: w.id in boss.closed, 'exit')
 assert w.exits == [(3 << 8, None)], w.exits
 wait_for(lambda: not kitty.domain.peer_id, 'disconnection')
-assert connectors[-1].wait(10) == 0
+assert not remembered()
+with open(os.path.join(tdir, 'ssh-pids')) as f:
+    ssh_pids = tuple(map(int, f.read().split()))
+wait_for(lambda: not any(map(alive, ssh_pids)) and not boss.callbacks, 'ssh to exit')
+wait_for(lambda: not glob(os.path.join(tdir, 'cache/domains/*.lock')), 'the daemon to exit')
 print('ok', flush=True)
 os._exit(0)
 """
@@ -538,7 +637,7 @@ class TestDomains(BaseTest):
         with tempfile.TemporaryDirectory(prefix='kd') as tdir:
             # see TestTalkThread.run_script()
             code = f'exec(compile({PRELUDE + script!r}, "domains-test", "exec", optimize=0), {{}})'
-            env = dict(os.environ, KITTY_CACHE_DIRECTORY=tdir)
+            env = dict(os.environ, KITTY_CACHE_DIRECTORY=os.path.join(tdir, 'cache'))
             try:
                 p = subprocess.run(
                     [kitty_exe(), '+runpy', code, os.path.join(tdir, 's')], capture_output=True, text=True, timeout=40, env=env, start_new_session=True
@@ -547,6 +646,9 @@ class TestDomains(BaseTest):
                 # The daemon exits by itself, unless the test failed
                 with suppress(FileNotFoundError, ProcessLookupError), open(os.path.join(tdir, 's-pid')) as f:
                     os.kill(int(f.read()), signal.SIGTERM)
+                for path in glob(os.path.join(tdir, 'cache/domains/*.lock')):
+                    with suppress(OSError, ValueError, KeyError), open(path) as f:
+                        os.kill(json.load(f)['pid'], signal.SIGTERM)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn('ok', p.stdout, p.stderr)
             self.assertEqual('', p.stderr)
@@ -594,9 +696,21 @@ class TestDomains(BaseTest):
             'unix:/a/../b': 'unix:/b',
             'unix://a': 'unix:/a',
             'unix:~/x': f'unix:{home}/x',
+            'ssh://h': 'ssh://h',
+            'ssh://h/': 'ssh://h',
+            'ssh://u@h:022/a%20b': 'ssh://u@h:22/a%20b',
+            'ssh://a%40b;fingerprint=x@h/w/': 'ssh://a%40b@h/w',
+            'ssh://u:p@h': 'ssh://u%3Ap@h',
+            'ssh://u@d@h': 'ssh://u%40d@h',
+            'ssh://[::1]:22/x': 'ssh://[::1]:22/x',
+            'ssh://h/~é   -J "a b"  ': 'ssh://h/~%C3%A9 -J "a b"',
         }.items():
             self.ae(parse_domain_address(spec), expected)
-        for spec in ('local', 'x:y', 'unix:', 'unix:rel', 'local:a\nb', 'unix:@', 'ssh://host'):
+        bad_ssh = (
+            'ssh:h', 'ssh://', 'ssh:///x', 'ssh://@h', 'ssh://u@', 'ssh://-h', 'ssh://h:', 'ssh://h:0', 'ssh://h:65536', 'ssh://h:x', 'ssh://::1',
+            'ssh://[::1', 'ssh://[::1]x', 'ssh://h/%zz', 'ssh://h/%0a', 'ssh://h/%ff', 'ssh://h -J "a',
+        )  # fmt: skip
+        for spec in ('local', 'x:y', 'unix:', 'unix:rel', 'local:a\nb', 'unix:@', 'tcp://h:1', *bad_ssh):
             self.assertRaises(ValueError, parse_domain_address, spec)
         self.ae(tuple(domain('work  local:my work', ())), (('work', 'local:my work'),))
         for spec in ('work', 'a:b local:', '. local:', 'work rel'):

@@ -18,6 +18,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tty"
 	"github.com/kovidgoyal/kitty/tools/utils"
+	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 )
 
 var _ = fmt.Print
@@ -29,6 +30,8 @@ const (
 	lock_suffix = ".lock"
 	// Files with the addresses of the unix: domains that are running, whose lock files can be anywhere
 	registration_suffix = ".unix"
+	// Files with the addresses of domains on other computers, created by kitty, see remember() in domains.py
+	remembered_suffix = ".ssh"
 	// How much of the uids of windows is shown
 	short_uid_length = 8
 )
@@ -70,13 +73,13 @@ func resolve_address(name_or_address string) (Address, error) {
 		if a, found := names[name_or_address]; found {
 			return a, nil
 		}
-		return Address{}, fmt.Errorf("%#v is neither the name of a domain from kitty.conf nor an address, which starts with local: or unix:", name_or_address)
+		return Address{}, fmt.Errorf("%#v is neither the name of a domain from kitty.conf nor an address, which starts with local:, unix: or ssh:", name_or_address)
 	}
 	return ParseAddress(name_or_address)
 }
 
-// The addresses of the domains that could be running on this computer
-func registered_domains() (ans []Address, err error) {
+// The addresses in the files with one of the suffixes, in the directory with the sockets, by path
+func addresses_in_files(suffixes ...string) (ans map[string]Address, err error) {
 	dir, err := sockets_dir()
 	if err != nil {
 		return nil, err
@@ -85,18 +88,52 @@ func registered_domains() (ans []Address, err error) {
 	if err != nil {
 		return nil, err
 	}
+	ans = make(map[string]Address)
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), lock_suffix) || strings.HasSuffix(e.Name(), registration_suffix) {
+		if slices.ContainsFunc(suffixes, func(s string) bool { return strings.HasSuffix(e.Name(), s) }) {
+			path := filepath.Join(dir, e.Name())
 			var info lock_info
 			// a file can be removed or still be empty when a daemon is exiting or starting
-			if data, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil && json.Unmarshal(data, &info) == nil && info.Address != "" {
+			if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &info) == nil && info.Address != "" {
 				if a, err := ParseAddress(info.Address); err == nil {
-					ans = append(ans, a)
+					ans[path] = a
 				}
 			}
 		}
 	}
 	return
+}
+
+// The addresses of the domains that could be running on this computer
+func registered_domains() ([]Address, error) {
+	ans, err := addresses_in_files(lock_suffix, registration_suffix)
+	return utils.Values(ans), err
+}
+
+// The domains on other computers in which kitty left programs running
+func remembered_domains() ([]Address, error) {
+	ans, err := addresses_in_files(remembered_suffix)
+	return utils.Values(ans), err
+}
+
+func forget_domain(address Address) error {
+	paths, err := addresses_in_files(remembered_suffix)
+	if err != nil {
+		return err
+	}
+	found := false
+	for path, a := range paths {
+		if a == address {
+			found = true
+			if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	if !found {
+		return fmt.Errorf("The domain %s is not remembered, only domains on other computers in which programs were left running are", address)
+	}
+	return nil
 }
 
 type DomainInfo struct {
@@ -105,6 +142,9 @@ type DomainInfo struct {
 	Names    []string      `json:"names"`
 	Pid      int           `json:"pid"`
 	Sessions []SessionInfo `json:"sessions"`
+	// It is on another computer and kitty left programs running in it, which
+	// can have ended since. It was not connected to, as that can need a password.
+	IsRemembered bool `json:"is_remembered,omitempty"`
 }
 
 func domain_info(address Address, with_layouts bool) (ans DomainInfo, err error) {
@@ -141,11 +181,27 @@ func running_domains(with_layouts bool) (ans []DomainInfo, errs []error) {
 		errs = append(errs, err)
 	}
 	for _, a := range names {
-		addresses = append(addresses, a)
+		if !a.is_remote() {
+			addresses = append(addresses, a)
+		}
 	}
+	remembered, err := remembered_domains()
+	if err != nil {
+		errs = append(errs, err)
+	}
+	infos, info_errs := list_domains(append(addresses, remembered...), names, func(a Address) (DomainInfo, error) {
+		if a.is_remote() {
+			return DomainInfo{Address: a.String(), Names: []string{}, Sessions: []SessionInfo{}, IsRemembered: true}, nil
+		}
+		return domain_info(a, with_layouts)
+	})
+	return append(ans, infos...), append(errs, info_errs...)
+}
+
+func list_domains(addresses []Address, names map[string]Address, get_info func(Address) (DomainInfo, error)) (ans []DomainInfo, errs []error) {
 	slices.SortFunc(addresses, func(a, b Address) int { return strings.Compare(a.String(), b.String()) })
 	for _, a := range slices.Compact(addresses) {
-		info, err := domain_info(a, with_layouts)
+		info, err := get_info(a)
 		if err != nil {
 			// what is left behind by a daemon that crashed or by one on another
 			// computer that shares the home directory is not removed, as it can be either
@@ -181,6 +237,10 @@ func format_domains(w io.Writer, domains []DomainInfo, ctx *markup.Context) {
 			fmt.Fprintf(w, " (%s)", strings.Join(d.Names, ", "))
 		}
 		fmt.Fprintln(w)
+		if d.IsRemembered {
+			fmt.Fprintf(w, "  %s\n", ctx.Dim("not connected, to see what is running in it use: kitten domain ls "+shlex.Quote(d.Address)))
+			continue
+		}
 		for _, s := range d.Sessions {
 			if s.Name != default_session {
 				fmt.Fprintf(w, "  Session: %s\n", s.Name)
@@ -217,10 +277,15 @@ type ls_options struct {
 }
 
 func run_ls(args []string, opts *ls_options) (rc int, err error) {
-	if len(args) > 0 {
-		return 1, fmt.Errorf("Unexpected arguments: %s", strings.Join(args, " "))
+	var domains []DomainInfo
+	var errs []error
+	if len(args) == 0 {
+		domains, errs = running_domains(opts.WithLayouts)
+	} else {
+		if domains, errs, err = specified_domains(args, opts.WithLayouts); err != nil {
+			return 1, err
+		}
 	}
-	domains, errs := running_domains(opts.WithLayouts)
 	if opts.OutputFormat == "json" {
 		e := json.NewEncoder(os.Stdout)
 		e.SetIndent("", "  ")
@@ -229,6 +294,33 @@ func run_ls(args []string, opts *ls_options) (rc int, err error) {
 		format_domains(os.Stdout, domains, markup.New(tty.IsTerminal(os.Stdout.Fd())))
 	}
 	return utils.IfElse(err != nil || len(errs) > 0, 1, 0), errors.Join(append(errs, err)...)
+}
+
+// These are connected to even if they are on other computers
+func specified_domains(args []string, with_layouts bool) (ans []DomainInfo, errs []error, err error) {
+	names, err := configured_domains()
+	if err != nil {
+		return nil, nil, err
+	}
+	addresses := make([]Address, len(args))
+	for i, x := range args {
+		if addresses[i], err = resolve_address(x); err != nil {
+			return nil, nil, err
+		}
+	}
+	ans, errs = list_domains(addresses, names, func(a Address) (DomainInfo, error) { return domain_info(a, with_layouts) })
+	return append([]DomainInfo{}, ans...), errs, nil
+}
+
+func run_forget(args []string) (rc int, err error) {
+	if len(args) != 1 {
+		return 1, fmt.Errorf("Exactly one domain must be specified")
+	}
+	address, err := resolve_address(args[0])
+	if err == nil {
+		err = forget_domain(address)
+	}
+	return utils.IfElse(err == nil, 0, 1), err
 }
 
 // How long to wait for programs to end

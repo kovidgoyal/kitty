@@ -9,15 +9,17 @@ import os
 import signal
 import socket
 import subprocess
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext, suppress
 from enum import Enum, auto
 from functools import partial
+from hashlib import sha256
 from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
 from uuid import uuid4
 
 from .child import BaseChild, PreparedCommand, ProcessDesc
-from .constants import clear_handled_signals, kitten_exe
+from .config import atomic_save
+from .constants import cache_dir, clear_handled_signals, kitten_exe
 from .fast_data_types import (
     GLFW_FKEY_ENTER,
     GLFW_FKEY_KP_ENTER,
@@ -55,12 +57,16 @@ MAX_RETRY_DELAY = 30.0
 MAX_STDIN_SIZE = 32 * 1024 * 1024  # must fit in a message, see max_message_size in protocol.go
 LAYOUT_SAVE_DELAY = 0.25  # seconds
 STATE_PARSE_TIME = 1.0  # seconds, an upper bound on how long parsing the state of the screen takes after attaching
+MAX_STATE_TRANSFER_TIME = 30.0  # seconds, how much longer it is assumed to take at most from another computer
 FEATURE_LAYOUTS = 'layouts'
 # The code of errors because another kitty took control, which is also told to us with an event
 CONTROLLED_ELSEWHERE = 'controlled-elsewhere'
 NO_SUCH_WINDOW = 'no-such-window'
 # The error code used for all requests that were not answered
 DISCONNECTED = 'disconnected'
+# The same, when connecting again has to wait for the user, for example, to enter a password
+NEEDS_USER = 'needs-user'
+CONNECTION_ERRORS = DISCONNECTED, NEEDS_USER
 
 
 class DomainError(Exception):
@@ -136,7 +142,7 @@ class DomainWindow(NamedTuple):
 
 
 def ignore_result(result: Result, err: DomainError | None) -> None:
-    if err is not None and err.code not in (DISCONNECTED, CONTROLLED_ELSEWHERE):
+    if err is not None and err.code not in (*CONNECTION_ERRORS, CONTROLLED_ELSEWHERE):
         log_error(f'A request to the daemon of a domain failed with error: {err}')
 
 
@@ -179,6 +185,34 @@ def address_of_domain(name_or_address: str) -> str:
     return get_options().domain.get(name_or_address) or parse_domain_address(name_or_address)
 
 
+def is_remote_domain(address: str) -> bool:
+    """Whether the domain is on another computer"""
+    return address.startswith('ssh:')
+
+
+def is_remote_domain_name(name_or_address: str) -> bool:
+    return bool(name_or_address) and is_remote_domain(get_options().domain.get(name_or_address, name_or_address))
+
+
+# The domains on other computers in which programs were left running are
+# remembered, as that cannot be found out without connecting to them. There is a file
+# for each, so that several kitty instances can do this. They are used by remembered_domains() in list.go
+def path_for_remembering(address: str) -> str:
+    return os.path.join(cache_dir(), 'domains', sha256(address.encode()).hexdigest()[:16] + '.ssh')
+
+
+def remember_domain(address: str) -> None:
+    path = path_for_remembering(address)
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        atomic_save(json.dumps({'address': address}).encode(), path)
+
+
+def forget_domain(address: str) -> None:
+    with suppress(FileNotFoundError):
+        os.unlink(path_for_remembering(address))
+
+
 def names_of_domain(address: str) -> tuple[str, ...]:
     return tuple(name for name, a in get_options().domain.items() if a == address)
 
@@ -191,11 +225,19 @@ def display_name_of_domain(address: str) -> str:
 class Domain:
     """The connection to the daemon of a domain, made when first needed"""
 
-    # Whether the daemon runs on another computer
-    is_remote: bool = False
-
     def __init__(self, address: str) -> None:
         self.address = address
+        # Whether the daemon runs on another computer
+        self.is_remote = is_remote_domain(address)
+        # Whether the user did not ask for the current attempt to connect
+        self.is_automatic = False
+        # Identifies this kitty even if the daemon does not know yet that a previous connection is gone
+        self.client_id = uuid4().hex
+        # For the window in which the user logs in
+        self.prompt_fd = -1
+        self.login_window_id = 0
+        # What is running in it, as far as is known, used only if it is on another computer
+        self.program_uids: set[str] = set()
         self.children: list[DomainChild] = []
         self.peer_id = 0
         self.connecting = False
@@ -229,6 +271,9 @@ class Domain:
         if self.connecting:
             return
         self.connecting = True
+        if self.is_remote:
+            self.connect_to_other_computer()
+            return
         cmd = [kitten_exe(), 'domain', 'serve', '--background', '--', self.address]
         try:
             p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=clear_handled_signals)
@@ -237,6 +282,57 @@ class Domain:
             return
         self.start_timer = add_timer(partial(self.starting_failed, 'Timed out waiting for the daemon to start'), START_TIMEOUT, False)
         get_boss().monitor_pid(p.pid, partial(self.on_started, p, self.start_timer))
+
+    def connect_to_other_computer(self) -> None:
+        ours, theirs = socket.socketpair()
+        prompt, theirs_for_prompt = socket.socketpair()
+        with ours, theirs, prompt, theirs_for_prompt:
+            cmd = [kitten_exe(), 'domain', 'connector', f'--control-fd={theirs.fileno()}', f'--prompt-fd={theirs_for_prompt.fileno()}']
+            if not self.is_automatic:
+                cmd.append('--interactive')
+            cmd += ['--', self.address]
+            try:
+                p = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    pass_fds=(theirs.fileno(), theirs_for_prompt.fileno()),
+                    preexec_fn=clear_handled_signals,
+                    start_new_session=True,  # so that it can send what is pending when kitty quits
+                )
+                get_boss().monitor_pid(p.pid, partial(self.on_connector_exit, p))
+                ours.setblocking(False)
+                prompt.setblocking(False)
+                self.close_prompt()
+                self.prompt_fd = prompt.detach()
+                self.start_talking(ours.detach())
+            except OSError as err:
+                add_timer(partial(self.starting_failed, f'Failed to run {cmd[0]} with error: {err}'), 0, False)
+
+    def on_connector_exit(self, p: 'subprocess.Popen[bytes]', wait_status: int, err: Exception | None) -> None:
+        # the end of the connection is noticed on its socket
+        p.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
+
+    def close_prompt(self) -> None:
+        if self.prompt_fd > -1:
+            os.close(self.prompt_fd)
+            self.prompt_fd = -1
+
+    def show_prompt(self) -> None:
+        """Let the user log in"""
+        fd, self.prompt_fd = self.prompt_fd, -1
+        if fd < 0:
+            return
+        boss = get_boss()
+        candidates = [w for c in self.children if (w := boss.window_id_map.get(c.window_id)) is not None]
+        window = boss.active_window
+        if window not in candidates:
+            window = (candidates or [boss.window_id_map.get(self.login_window_id) or window])[0]
+        tab = None if window is None else window.tabref()
+        if window is None or tab is None:
+            os.close(fd)  # the connector then gives up
+            return
+        tab.add_domain_window(LoginChild(fd), f'Log in to {display_name_of_domain(self.address)}', overlay_for=window.id)
 
     def starting_failed(self, reason: str, timer_id: int | None = None) -> None:
         self.start_timer = 0
@@ -289,20 +385,27 @@ class Domain:
             # the daemon cannot connect to the sockets of this computer
             'listen_on': '' if self.is_remote else get_boss().listening_on,
             'inline_images': self.is_remote,
+            'client_id': self.client_id,
         }
         send_message_to_domain(self.peer_id, json.dumps({'id': self.last_request_id, 'cmd': 'hello', 'args': args}).encode())
 
     def on_hello(self, result: Result, err: DomainError | None) -> None:
         if err is not None:
-            if err.code != DISCONNECTED:
+            if err.code not in CONNECTION_ERRORS:
                 self.disconnect(str(err))
             return
         self.connecting = False
         self.features = frozenset(cast(list[str], result.get('features') or ()))
         self.retry_delay = MIN_RETRY_DELAY
+        self.close_prompt()
+        if self.is_remote:
+            self.request('list', {}, self.on_list_of_programs)
+            for c in self.children:
+                c.on_connected()
         queue, self.queue = self.queue, []
         for q in queue:
             send_message_to_domain(self.peer_id, q.data, q.fd)
+        self.retry_now()  # windows waiting to connect again
 
     # }}}
 
@@ -317,6 +420,12 @@ class Domain:
         self.disconnect_if_unused()
 
     def on_event(self, event: str, data: Result) -> None:
+        if event == 'prompt':
+            self.show_prompt()
+            return
+        if event == 'connect-failed':
+            self.disconnect(cast(str, data['message']), NEEDS_USER if data.get('needs_user') else DISCONNECTED)
+            return
         if event == 'control-lost':
             self.sent_layouts.clear()
             for c in tuple(self.children):
@@ -334,13 +443,14 @@ class Domain:
         elif event == 'process-info' and child is not None:
             child.process_info = cast(ProcessInfo, data)
 
-    def disconnect(self, reason: str) -> None:
+    def disconnect(self, reason: str, code: str = DISCONNECTED) -> None:
         if self.peer_id:
             close_connection_to_domain(self.peer_id)
-        self.on_connection_closed(reason)
+        self.on_connection_closed(reason, code)
 
-    def on_connection_closed(self, reason: str = 'The connection to the daemon was lost') -> None:
+    def on_connection_closed(self, reason: str = 'The connection to the daemon was lost', code: str = DISCONNECTED) -> None:
         self.peer_id, self.connecting = 0, False
+        self.close_prompt()
         self.sent_layouts.clear()
         queue, self.queue = self.queue, []
         for q in queue:
@@ -348,13 +458,16 @@ class Domain:
                 os.close(q.fd)
         waiting, self.waiting = self.waiting, {}
         for callback in waiting.values():
-            callback({}, DomainError(DISCONNECTED, reason))
+            callback({}, DomainError(code, reason))
 
     def take_control(self, session: str) -> None:
         """Use the windows here again after another kitty took control of the session"""
         for c in tuple(self.children):
             if c.domain_session == session and c.state is State.controlled_elsewhere:
                 c.connect(take_control=True)
+
+    def retry_when_asked(self, callback: Callable[[], None]) -> None:
+        self.retry_callbacks.append(callback)
 
     def retry_later(self, callback: Callable[[], None]) -> None:
         self.retry_callbacks.append(callback)
@@ -367,8 +480,18 @@ class Domain:
             remove_timer(self.retry_timer)
         self.retry_timer = 0
         callbacks, self.retry_callbacks = self.retry_callbacks, []
-        for c in callbacks:
-            c()
+        with nullcontext() if timer_id is None else self.without_user():
+            for c in callbacks:
+                c()
+
+    @contextmanager
+    def without_user(self) -> Generator[None, None, None]:
+        """Connecting in this context does not interrupt the user with prompts"""
+        self.is_automatic = True
+        try:
+            yield
+        finally:
+            self.is_automatic = False
 
     def remove_child(self, child: 'DomainChild') -> None:
         with suppress(ValueError):
@@ -381,6 +504,33 @@ class Domain:
             peer_id, self.peer_id = self.peer_id, 0
             self.sent_layouts.clear()
             close_connection_to_domain(peer_id)
+
+    # Remembering the domain as long as there are programs in it {{{
+    def on_list_of_programs(self, result: Result, err: DomainError | None) -> None:
+        if err is None:
+            sessions = cast(list[dict[str, list[dict[str, str]]]], result.get('sessions') or [])
+            self.program_uids = {w['uid'] for s in sessions for w in s['windows']}
+            self.update_remembered()
+
+    def program_started(self, uid: str) -> None:
+        self.program_uids.add(uid)
+        self.update_remembered()
+
+    def program_ended(self, uid: str) -> None:
+        self.program_uids.discard(uid)
+        self.update_remembered()
+
+    def update_remembered(self) -> None:
+        if self.is_remote:
+            try:
+                if self.program_uids:
+                    remember_domain(self.address)
+                else:
+                    forget_domain(self.address)
+            except OSError as err:
+                log_error(f'Failed to remember the domain {self.address} with error: {err}')
+
+    # }}}
 
     def send_layout(self, session: str, layout_id: str, layout: str, uids: list[str]) -> None:
         key = session, layout_id
@@ -528,8 +678,12 @@ class DomainChild(BaseChild):
     remote_pid: int | None = None
     process_info: ProcessInfo | None = None
     size: tuple[int, int, int, int] = 0, 0, 0, 0
+    attach_requested_at: float = 0
     # When the daemon sent the state of the screen, on attaching
     state_sent_at: float = -STATE_PARSE_TIME
+    state_parse_time: float = STATE_PARSE_TIME
+    # On another computer, the arguments that depend on it cannot be worked out here
+    runs_default_shell: bool = False
     # Whether there is a socket for the window in the child monitor
     is_monitored: bool = False
     # Whether the daemon has the window, even if its program has ended
@@ -583,9 +737,39 @@ class DomainChild(BaseChild):
             if len(self.stdin) > MAX_STDIN_SIZE:
                 raise ValueError(f'Programs run in a domain cannot be given more than {MAX_STDIN_SIZE} bytes of input')
         self.exit_callbacks: list[Callable[[int, Exception | None], None]] = []
-        self.command = self.prepare_command()
+        self.command = self.prepare_command_for_other_computer() if self.domain.is_remote else self.prepare_command()
         self.domain.children.append(self)
         return None
+
+    def prepare_command_for_other_computer(self) -> PreparedCommand:
+        """See RemoteArgs in protocol.go. The environment has only the changes to that of the daemon."""
+        from .options.utils import DELETE_ENV_VAR
+
+        env = self.env.copy()
+        env['TERM'] = get_options().term
+        env['COLORTERM'] = 'truecolor'
+        env['KITTY_PUBLIC_KEY'] = get_boss().encryption_public_key
+        if self.is_clone_launch:
+            env['KITTY_IS_CLONE_LAUNCH'] = self.is_clone_launch
+            self.is_clone_launch = '1'  # free memory
+        if isinstance(self.startup_command_via_shell_integration, str) and self.startup_command_via_shell_integration:
+            env['KITTY_SI_RUN_COMMAND_AT_STARTUP'] = self.startup_command_via_shell_integration
+        self.final_env = {k: v for k, v in env.items() if v is not DELETE_ENV_VAR}
+        argv = () if self.runs_default_shell else tuple(self.argv)
+        self.unmodified_argv = list(argv)
+        items = tuple(k if v is DELETE_ENV_VAR else f'{k}={v}' for k, v in env.items())
+        return PreparedCommand(exe='', argv=argv, env=items, cwd=self.cwd, pass_fds=(), env_with_pid=None)
+
+    @property
+    def remote_args(self) -> dict[str, JSONValue] | None:
+        if not self.domain.is_remote:
+            return None
+        startup = self.startup_command_via_shell_integration
+        return {
+            'shell_integration': ' '.join(get_options().shell_integration),
+            'hold': self.hold,
+            'startup_command': [] if isinstance(startup, str) else list(startup),
+        }
 
     def __del__(self) -> None:
         if self.socket_fd > -1:
@@ -623,13 +807,22 @@ class DomainChild(BaseChild):
     def send_size(self) -> None:
         # The state of the screen that is received after attaching is for a
         # screen of the size at that time. It might not have been parsed yet.
-        send_state = monotonic() < self.state_sent_at + STATE_PARSE_TIME
+        send_state = monotonic() < self.state_sent_at + self.state_parse_time
         self.domain.request('resize', {'uid': self.uid, 'size': self.window_size, 'send_state': send_state})
 
     def mark_terminal_ready(self) -> None:
         if self.command is None or self.state is not State.not_started:
             return
+        if self.domain.is_remote and (self.domain.connecting or not self.domain.peer_id):
+            self.show_message(f'Connecting to {display_name_of_domain(self.domain.address)}…')
         self.connect(self.take_control_on_attach or not self.uid)
+
+    def on_connected(self) -> None:
+        # The program uses the screen from here on. On attaching the daemon resets the screen.
+        if self.state is State.starting and self.has_message:
+            self.has_message = False
+            if (window := get_boss().window_id_map.get(self.window_id)) is not None:
+                window.screen.reset()
 
     def connect(self, take_control: bool) -> None:
         if self.uid:
@@ -661,6 +854,7 @@ class DomainChild(BaseChild):
             'close_on_child_death': opts.close_on_child_death,
             'terminal': terminal_info(),
             'take_control': take_control,
+            'remote': self.remote_args,
         }
         self.domain.request('new-window', args, partial(self.on_started, self.size), self.take_socket_fd())
 
@@ -684,6 +878,7 @@ class DomainChild(BaseChild):
             return
         self.uid, self.remote_pid = cast(str, result['uid']), cast(int, result['pid'])
         self.is_in_daemon = True
+        self.domain.program_started(self.uid)
         exit_code = self.domain.early_exits.pop(self.uid, None)
         self.domain.early_exits.clear()
         if self.close_requested:
@@ -706,6 +901,7 @@ class DomainChild(BaseChild):
     def on_exit(self, exit_code: int) -> None:
         # Negative if unknown, as when a program closes the terminal but keeps running
         self.is_in_daemon = False
+        self.domain.program_ended(self.uid)
         self.wait_status = max(0, exit_code) << 8
         self.call_exit_callbacks(self.wait_status)
         if not self.is_monitored:
@@ -730,7 +926,8 @@ class DomainChild(BaseChild):
         if self.wait_status is not None:
             return False
         if self.state is State.attached:
-            self.attach()
+            with self.domain.without_user():
+                self.attach()
         return True
 
     def on_control_lost(self) -> None:
@@ -743,6 +940,7 @@ class DomainChild(BaseChild):
         self.state = State.attaching
         ours = self.create_socket()
         args = {'uid': self.uid, 'size': self.window_size, 'terminal': terminal_info(), 'reset': True, 'take_control': take_control}
+        self.attach_requested_at = monotonic()
         self.domain.request('attach', args, partial(self.on_attach_result, ours, self.size), self.take_socket_fd())
 
     def on_attach_result(self, ours: socket.socket, size: tuple[int, int, int, int], result: Result, err: DomainError | None) -> None:
@@ -760,6 +958,10 @@ class DomainChild(BaseChild):
                 self.finish('The program that was running in this window is gone.')
             elif err.code == CONTROLLED_ELSEWHERE:
                 self.set_controlled_elsewhere()
+            elif err.code == NEEDS_USER:
+                self.state = State.reconnecting
+                self.show_message(f'Not connected to the domain {self.domain.address}: {err}\nPress Enter to connect.')
+                self.domain.retry_when_asked(self.reconnect)
             else:
                 self.state = State.reconnecting
                 if not self.has_message:
@@ -768,7 +970,12 @@ class DomainChild(BaseChild):
             return
         self.has_message = self.run_if_gone = False
         self.remote_pid = cast(int, result['pid'])
-        self.state_sent_at = monotonic()
+        self.state_sent_at = now = monotonic()
+        self.state_parse_time = STATE_PARSE_TIME
+        if self.domain.is_remote:
+            # assumes at least 100 KB/s
+            transfer_time = 4 * (now - self.attach_requested_at) + cast(int, result.get('state_size') or 0) / 1e5
+            self.state_parse_time += min(transfer_time, MAX_STATE_TRANSFER_TIME)
         if env := cast(list[str], result.get('env') or ()):
             self.final_env = dict(x.partition('=')[::2] for x in env)
         get_boss().child_monitor.add_child(self.window_id, 0, ours.detach(), window.screen)
@@ -792,7 +999,7 @@ class DomainChild(BaseChild):
         self.domain.request('run-again', args, partial(self.on_run_again_result, ours, self.size), self.take_socket_fd())
 
     def on_run_again_result(self, ours: socket.socket, size: tuple[int, int, int, int], result: Result, err: DomainError | None) -> None:
-        if err is None or err.code in (NO_SUCH_WINDOW, DISCONNECTED, CONTROLLED_ELSEWHERE):
+        if err is None or err.code in (NO_SUCH_WINDOW, *CONNECTION_ERRORS, CONTROLLED_ELSEWHERE):
             self.on_attach_result(ours, size, result, err)
         else:
             ours.close()
@@ -837,6 +1044,10 @@ class DomainChild(BaseChild):
         return self.domain.address
 
     @property
+    def remote_domain(self) -> str:
+        return self.domain.address if self.domain.is_remote else ''
+
+    @property
     def uid_in_domain(self) -> str:
         return self.uid if self.is_in_daemon else ''
 
@@ -877,6 +1088,7 @@ class DomainChild(BaseChild):
         if self.is_in_daemon:
             self.is_in_daemon = False
             self.state = State.finished
+            self.domain.program_ended(self.uid)
             self.domain.request('kill', {'uid': self.uid}, ignore_result_of_kill)
             self.call_exit_callbacks(signal.SIGHUP)
 
@@ -976,3 +1188,92 @@ class DomainChild(BaseChild):
     def reset_termios_state(self) -> None:
         if self.state is State.attached:
             self.domain.request('reset-termios', {'uid': self.uid})
+
+
+class LoginChild(BaseChild):
+    """The terminal of ssh, in which it asks for passwords and the like while connecting to a domain on another computer"""
+
+    is_temporary = True
+
+    def __init__(self, fd: int) -> None:
+        super().__init__(['ssh'], '/', expand_cwd=False)
+        self.fd = fd
+        self.unmodified_argv = ['ssh']
+
+    def __del__(self) -> None:
+        if self.fd > -1:
+            os.close(self.fd)
+            self.fd = -1
+
+    def fork(self) -> int | None:
+        return None
+
+    def add_to_monitor(self, monitor: ChildMonitor, window_id: int, screen: Screen) -> None:
+        fd, self.fd = self.fd, -1
+        monitor.add_child(window_id, 0, fd, screen)
+
+    def resize(self, monitor: ChildMonitor, window_id: int, size: tuple[int, int, int, int]) -> None:
+        pass
+
+    def mark_terminal_ready(self) -> None:
+        pass
+
+    def notify_on_exit(self, callback: Callable[[int, Exception | None], None]) -> None:
+        pass
+
+    def signal_foreground_process(self, *signals: int) -> None:
+        pass
+
+    def cmdline_of_pid(self, pid: int) -> list[str]:
+        return []
+
+    @property
+    def root_pid(self) -> int | None:
+        return None
+
+    @property
+    def pid_for_cwd(self) -> int | None:
+        return None
+
+    @property
+    def cmdline(self) -> list[str]:
+        return list(self.argv)
+
+    @property
+    def current_cwd(self) -> str | None:
+        return None
+
+    @property
+    def environ(self) -> dict[str, str]:
+        return {}
+
+    @property
+    def foreground_processes(self) -> list[ProcessDesc]:
+        return []
+
+    @property
+    def background_processes(self) -> list[ProcessDesc]:
+        return []
+
+    @property
+    def foreground_cmdline(self) -> list[str]:
+        return list(self.argv)
+
+    @property
+    def foreground_environ(self) -> dict[str, str]:
+        return {}
+
+    def get_foreground_cwd(self, oldest: bool = False) -> str | None:
+        return None
+
+    def get_foreground_exe(self, oldest: bool = False) -> str | None:
+        return None
+
+    def send_signal_for_key(self, key_num: bytes) -> bool:
+        return False  # the key is sent to the terminal of ssh, which generates the signal
+
+    def reset_termios_state(self) -> None:
+        pass
+
+    def get_memory_used_by_child(self) -> int:
+        return -1

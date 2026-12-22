@@ -19,7 +19,7 @@ from .borders import Border, Borders
 from .child import BaseChild, Child, process_data_cache
 from .cli_stub import CLIOptions, SaveAsSessionOptions
 from .constants import appname, is_wayland
-from .domains import DEFAULT_SESSION, DomainChild, DomainWindow, display_name_of_domain
+from .domains import DEFAULT_SESSION, DomainChild, DomainWindow, display_name_of_domain, is_remote_domain
 from .fast_data_types import (
     BOTTOM_EDGE,
     GLFW_MOUSE_BUTTON_LEFT,
@@ -617,12 +617,17 @@ class Tab:  # {{{
         most_common_cwd = ''
         # Computed once per window, as it inspects running processes, which can change between calls
         serialized = {w.id: w.serialized_child(ser_opts) for g in groups for w in g}
-        cwds = {w.id: make_relative(w.cwd_for_serialization(serialized[w.id])) for g in groups for w in g}
+        cwds: dict[int, str] = {}
+        for g in groups:
+            for w in g:
+                cwd = w.cwd_for_serialization(serialized[w.id])
+                cwds[w.id] = cwd if w.child.remote_domain else make_relative(cwd)
         # The OS window docks and floats do not belong to this tab, so they do not influence its cwd
         # The tab cwd is written as is in a cd line, so only cwds that are safe
         # for that are eligible. Windows with other cwds get an explicit,
         # quoted --cwd in their launch command.
-        if tab_cwds := [cwds[w.id] for g in groups if g.id not in os_window_dock_ids for w in g if is_safe_for_session_line(cwds[w.id])]:
+        candidates = (w for g in groups if g.id not in os_window_dock_ids for w in g if not w.child.remote_domain)
+        if tab_cwds := [cwds[w.id] for w in candidates if is_safe_for_session_line(cwds[w.id])]:
             from collections import Counter
 
             most_common_cwd, _ = Counter(tab_cwds).most_common(1)[0]
@@ -641,7 +646,7 @@ class Tab:  # {{{
                 cwd = cwds[window.id]
                 lc = window.as_launch_command(
                     ser_opts,
-                    '' if cwd == most_common_cwd else cwd,
+                    '' if cwd == most_common_cwd and not window.child.remote_domain else cwd,
                     is_overlay=bool(gw),
                     extra_launch_args=() if gw else dock_args.get(g.id, ()),
                     serialized=serialized[window.id],
@@ -1233,6 +1238,10 @@ class Tab:  # {{{
         domain_window: DomainWindow = DomainWindow(),
     ) -> BaseChild:
         check_for_suitability = True
+        runs_on_other_computer = bool(domain) and is_remote_domain(domain or '')
+        requested_cwd = cwd or ''
+        if cwd_from and (sw := cwd_from.window) is not None and sw.child.remote_domain != (domain if runs_on_other_computer else ''):
+            cwd_from = None  # the directory is on a different computer
         if cmd is None:
             if use_shell:
                 cmd = resolved_shell(get_options())
@@ -1243,7 +1252,8 @@ class Tab:  # {{{
                 else:
                     cmd = resolved_shell(get_options())
                     check_for_suitability = False
-        if check_for_suitability:
+        runs_default_shell = not check_for_suitability
+        if check_for_suitability and not runs_on_other_computer:
             old_exe = cmd[0]
             if not os.path.isabs(old_exe):
                 actual_exe = which(old_exe)
@@ -1280,6 +1290,9 @@ class Tab:  # {{{
             fenv['WINDOWID'] = str(pwid)
         if not cwd:
             cwd, expand_cwd = self.cwd, not self.cwd_is_expanded
+        if runs_on_other_computer:
+            cwd, expand_cwd = requested_cwd or '/', False
+        shell_cmd = list(cmd)
         child_class: type[BaseChild] = DomainChild if domain else Child
         ans = child_class(
             cmd,
@@ -1301,6 +1314,11 @@ class Tab:  # {{{
         if domain and isinstance(ans, DomainChild):
             ans.domain = get_boss().domains.get(domain)
             ans.domain_session = domain_window.session or DEFAULT_SESSION
+            if runs_on_other_computer:
+                if not cwd_from:
+                    ans.cwd = requested_cwd  # when empty, the daemon chooses it
+                # using the cwd of a window can change the command to run the ssh kitten
+                ans.runs_default_shell = runs_default_shell and ans.argv == shell_cmd
             if domain_window.uid:
                 ans.attach_if_running(domain_window.uid)
         ans.fork()
@@ -1476,7 +1494,7 @@ class Tab:  # {{{
 
     def add_domain_window(
         self,
-        child: DomainChild,
+        child: BaseChild,
         override_title: str | None = None,
         overlay_for: int | None = None,
         dock: DockSpec | None = None,

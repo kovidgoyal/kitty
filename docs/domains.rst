@@ -52,12 +52,58 @@ A domain is identified by its address, which is one of:
 :code:`unix:@name`
     The same, using an abstract UNIX socket, which has no path. Only available on Linux.
 
+:code:`ssh://[user@]host[:port][/name] [ssh options]`
+    A domain on another computer, see :ref:`domain_ssh`.
+
 Domains can be given names in :file:`kitty.conf` with the :opt:`domain` option::
 
     domain work local:my-work-projects
     map f2 launch --domain=work
 
 Only programs run by your own user account can connect to your domains.
+
+
+.. _domain_ssh:
+
+Domains on other computers
+----------------------------
+
+Programs can be run in domains on any computer you can connect to with
+:program:`ssh`. They keep running when the connection is lost or your own
+computer is turned off. All the windows in a domain share a single connection.
+For example, in :file:`kitty.conf`::
+
+    domain server ssh://me@example.com
+    # Everything after the first space is passed to ssh
+    domain project ssh://example.com:2222/project -J jumphost -o Compression=yes
+    map f6 launch --domain=server
+    map f7 connect_domain project
+
+The name after the host is that of the domain on the other computer, where it is
+:code:`local:name`. Characters with a special meaning in URLs have to be
+percent-encoded. The host can also be an alias from :file:`~/.ssh/config`, all the
+settings there are used, as are those in :file:`ssh.conf`, see :doc:`/kittens/ssh`,
+except for ``forward_remote_control``, ``delegate``, ``share_connections`` and those that
+change how the window looks.
+
+If :program:`ssh` needs a password, or wants to ask you something else, it does so
+over the window that is connecting, only once for all the windows in the domain. When the connection
+is lost, kitty connects again automatically, as long as nothing has to be asked. Otherwise, the
+windows say so and you press :kbd:`Enter` in one of them to log in. Whatever you type while
+there is no connection is discarded. A connection over which nothing arrives for 45 seconds is
+considered to be lost, there is no need to setup keep alive messages for :program:`ssh`.
+
+The other computer needs :program:`kitten` with support for domains, that
+is, version 1.0.0 or newer. If there is no :program:`kitten` in the :envvar:`PATH` there, it is
+installed the same way as by the ssh kitten.
+
+Programs are run with the environment of the other computer, as when logging in to it. Only the
+variables set with :option:`launch --env` or ``env`` in :file:`ssh.conf` are added to it. The directory
+to run them in, :option:`launch --cwd`, is also one on the other computer.
+
+kitty remembers the domains in which it left programs running. They are in the list shown by
+:ac:`connect_domain` and :ref:`kitty --resume <domain_resume>`, but are only connected to when you choose
+them. If one of them no longer exists, use ``kitten domain forget``.
 
 
 .. _domain_connecting:
@@ -103,8 +149,8 @@ To start kitty with the windows from your domains instead of a new window, use :
 
 Any other options must come before the name of the domain.
 
-Without a name, if there is a single session to resume, its windows are opened. If there are more, you choose from a
-list. If there are none, kitty starts normally, so you can always start kitty this way. When you name
+Without a name, if there is a single session to resume, its windows are opened. If there are more, or there
+are programs left running on :ref:`other computers <domain_ssh>`, you choose from a list. If there are none, kitty starts normally, so you can always start kitty this way. When you name
 a domain that has nothing running in it, you can choose to retry or to start kitty normally. If
 the only session it has is being used by another kitty instance, you are asked if you want to take control of it.
 
@@ -125,7 +171,7 @@ leaves the programs in domains running. Therefore, these are not counted when ki
 asks for confirmation, see :opt:`confirm_os_window_close`.
 
 If the connection to the daemon is lost, the window says so and is
-connected again automatically.
+connected again automatically, unless you have to log in for that.
 
 If a program ends while kitty is not connected, its window is kept. The next time you connect,
 it shows the final output of the program and its exit code. Press :kbd:`R` to run the program again, in the same
@@ -165,7 +211,8 @@ To see what is running in your domains, use::
 
     kitten domain ls
 
-This shows the domains and the windows in them, along with the id of
+For :ref:`domains on other computers <domain_ssh>`, specify the domain, as in ``kitten domain
+ls server``, as otherwise they are not connected to. This shows the domains and the windows in them, along with the id of
 every window. To end programs, use::
 
     # End everything running in the domain
@@ -186,7 +233,8 @@ Things to know
 -----------------
 
 * On Linux systems using systemd, all the processes of a user can be killed when the user
-  logs out, including the daemons of domains. To prevent that run: ``loginctl enable-linger``.
+  logs out, including the daemons of domains. To prevent that run: ``loginctl enable-linger``. For domains on other
+  computers, run it there.
 
 * The environment variables :envvar:`KITTY_PID` and :envvar:`KITTY_WINDOW_ID` are not set
   for programs run in a domain, since they can outlive the kitty instance that started them. Instead,
@@ -195,5 +243,5 @@ Things to know
 
 * :doc:`Remote control <remote-control>` and the :doc:`ssh kitten </kittens/ssh>` work in domains. When kitty
   is listening on a socket, :envvar:`KITTY_LISTEN_ON` is set to a socket of the domain, that connects to
-  whichever kitty is using the domain at the time. Remote control passwords work only with the kitty instance that
+  whichever kitty is using the domain at the time. This is not available in domains on other computers. Remote control passwords work only with the kitty instance that
   started the program.

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 
 from .cli_stub import CLIOptions, GotoSessionOptions, SaveAsSessionOptions
 from .constants import config_dir, unserialize_launch_flag
-from .domains import DomainWindow
+from .domains import DomainWindow, is_remote_domain, is_remote_domain_name
 from .fast_data_types import get_options
 from .launch_wrapper import LaunchRequest, user_launch_request
 from .layout.interface import all_layouts
@@ -161,14 +161,17 @@ class Session:
         t = self.tabs[-1]
         if t.next_title and not spec.opts.window_title:
             spec.opts.window_title = t.next_title
-        if spec.opts.cwd:
+        # paths there are not those of this computer
+        runs_on_other_computer = is_remote_domain_name(spec.opts.domain or t.domain)
+        if spec.opts.cwd and not runs_on_other_computer:
             from .window import CwdRequestType
 
             # Relative paths are resolved with respect to the session file, as
             # for cd. The result is not expanded again, see Tab._startup().
             if spec.opts.cwd not in CwdRequestType.__members__:
                 spec.opts.cwd = resolve_session_cwd(spec.opts.cwd, session_base_dir)
-        spec.opts.cwd = spec.opts.cwd or t.cwd
+        if not runs_on_other_computer:
+            spec.opts.cwd = spec.opts.cwd or t.cwd
         # Older saved sessions wrote this source-window option alongside a concrete working directory.
         if serialize_data['id'] and spec.opts.hold_after_ssh and spec.opts.cwd not in hold_after_ssh_cwd_values:
             spec.opts.hold_after_ssh = False
@@ -241,7 +244,7 @@ class Session:
                 continue
             if t.domain:
                 spec = parse_launch_args()
-                spec.opts.domain, spec.opts.cwd = t.domain, t.cwd
+                spec.opts.domain, spec.opts.cwd = t.domain, None if is_remote_domain(t.domain) else t.cwd
                 w = WindowSpec(spec)
                 w.domain_window = DomainWindow(t.domain_session)
             else:

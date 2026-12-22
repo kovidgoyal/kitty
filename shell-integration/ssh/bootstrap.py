@@ -20,6 +20,7 @@ tty_file_obj = None
 echo_on = int('ECHO_ON')
 data_dir = shell_integration_dir = ''
 request_data = int('REQUEST_DATA')
+read_from_stdin = int('READ_FROM_STDIN')
 leading_data = b''
 login_shell = os.environ.get('SHELL') or '/bin/sh'
 try:
@@ -231,7 +232,7 @@ def get_data():
     global data_dir, shell_integration_dir, leading_data
     data = []
     data = b''.join(iter_base64_data(tty_file_obj))
-    if leading_data:
+    if leading_data and not read_from_stdin:
         # clear current line as it might have things echoed on it from leading_data
         # because we only turn off echo in this script whereas the leading bytes could
         # have been sent before the script had a chance to run
@@ -327,7 +328,10 @@ def main():
     global tty_file_obj, login_shell
     # the value of O_CLOEXEC below is on macOS which is most likely to not have
     # os.O_CLOEXEC being still stuck with python2
-    tty_file_obj = os.fdopen(os.open(os.ctermid(), os.O_RDWR | getattr(os, 'O_CLOEXEC', 16777216)), 'rb')
+    if read_from_stdin:  # there is no tty
+        tty_file_obj = os.fdopen(os.dup(0), 'rb')
+    else:
+        tty_file_obj = os.fdopen(os.open(os.ctermid(), os.O_RDWR | getattr(os, 'O_CLOEXEC', 16777216)), 'rb')
     try:
         if request_data:
             set_echo(tty_file_obj.fileno(), on=False)

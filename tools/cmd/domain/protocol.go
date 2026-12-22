@@ -129,6 +129,10 @@ type HelloArgs struct {
 	// The client is on another computer, so send it the data of images that
 	// programs transmit using files and shared memory
 	InlineImages bool `json:"inline_images,omitempty"`
+	// Random, the same for all connections of a client. A new connection
+	// replaces an older one of the same client, as it can take a long time to
+	// notice that a connection to another computer no longer works.
+	ClientId string `json:"client_id,omitempty"`
 }
 
 type HelloResult struct {
@@ -182,6 +186,20 @@ type NewWindowArgs struct {
 	CwdFrom *CwdFrom `json:"cwd_from,omitempty"`
 	// When not null, the program reads this instead of the input from the client
 	Stdin []byte `json:"stdin,omitempty"`
+	// Set when the client is on another computer and so does not know what can be run here
+	Remote *RemoteArgs `json:"remote,omitempty"`
+}
+
+// Makes the other arguments relative to the environment of the daemon. Env has
+// only the changes to it, those without an = remove the variable. When Argv is
+// empty the login shell of the user is run. An empty Cwd is the home directory.
+type RemoteArgs struct {
+	// The value of the shell_integration option of the client, for shells
+	ShellIntegration string `json:"shell_integration"`
+	// Run a shell in the window once the program ends
+	Hold bool `json:"hold"`
+	// A command for the login shell to run when it starts
+	StartupCommand []string `json:"startup_command,omitempty"`
 }
 
 type CwdFrom struct {
@@ -219,6 +237,8 @@ type AttachResult struct {
 	// Whether the run-again command can be used, it takes AttachArgs and returns
 	// AttachResult. The window keeps its uid.
 	CanRunAgain bool `json:"can_run_again,omitempty"`
+	// The number of bytes the state of the window needs, to estimate how long it takes to receive
+	StateSize int `json:"state_size"`
 }
 
 type ResizeArgs struct {
@@ -288,8 +308,10 @@ type ListResult struct {
 type SessionInfo struct {
 	Name string `json:"name"`
 	// The pid of the client that controls the session, zero if there is none
-	ControlledBy int          `json:"controlled_by"`
-	Windows      []WindowInfo `json:"windows"`
+	ControlledBy int `json:"controlled_by"`
+	// Whether that is the client that asked, based on the id of the client
+	IsOurs  bool         `json:"is_ours,omitempty"`
+	Windows []WindowInfo `json:"windows"`
 	// Only present in the output of kitten domain ls
 	Layouts []Layout `json:"layouts,omitempty"`
 }

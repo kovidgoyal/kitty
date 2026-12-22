@@ -205,6 +205,7 @@ class TestSessions(BaseTest):
                     tabref=lambda: tab,
                     serialized_child=lambda ser_opts: SerializedChild(),
                     cwd_for_serialization=lambda serialized: tmp,
+                    child=SimpleNamespace(remote_domain='', is_temporary=False),
                     last_focused_at=wid,
                     as_launch_command=Mock(return_value=['launch', '/bin/true', label]),
                 )
@@ -289,6 +290,7 @@ class TestSessions(BaseTest):
                 os_window_id=0,
                 tab_id=0,
                 cwd_for_serialization=lambda serialized: str(path),
+                child=SimpleNamespace(remote_domain='', is_temporary=False),
                 last_focused_at=0,
                 creation_spec=creation_spec,
                 actions_on_close=(),
@@ -363,6 +365,7 @@ class TestSessions(BaseTest):
             os_window_id=0,
             tab_id=0,
             creation_spec=WindowCreationSpec(hold=True, hold_after_ssh=True),
+            child=SimpleNamespace(remote_domain='', is_temporary=False),
             actions_on_close=(),
             actions_on_focus_change=(),
             actions_on_removal=(),
@@ -406,14 +409,14 @@ class TestSessions(BaseTest):
             return tuple(tab.new_window.call_args.kwargs['domain_window'])
 
         window.creation_spec = WindowCreationSpec(domain='local:a')
-        window.child = SimpleNamespace(domain_address='local:a', domain_session='mail', uid_in_domain='ABC')
+        window.child = SimpleNamespace(remote_domain='', is_temporary=False, domain_address='local:a', domain_session='mail', uid_in_domain='ABC')
         saved = Window.as_launch_command(cast(Window, window), default_save_as_session_opts(), '', serialized=SerializedChild())[1:]
         self.ae(domain_for(*saved), 'local:a')
         self.ae(domain_window(), ('mail', 'ABC'))
         opts.domain = {'name': 'local:b'}
         self.ae(domain_for('--domain=name'), 'local:b')
         self.ae(domain_for('--domain=.'), '')
-        source = SimpleNamespace(id=1, effective_session_name='', child=SimpleNamespace(domain_address='local:src', domain_session='mail'))
+        source = SimpleNamespace(id=1, effective_session_name='', child=SimpleNamespace(remote_domain='', domain_address='local:src', domain_session='mail'))
         boss.active_window_for_cwd = source
         self.ae(domain_for('--domain=.'), 'local:src')
         self.ae(domain_window(), ('mail', ''))
@@ -442,6 +445,10 @@ class TestSessions(BaseTest):
         self.ae(domains_in('domain local: mail\nnew_os_window\nlayout tall'), [('local:', 'mail'), ('', '')])
         (session,) = parse_session('cd /tmp\ndomain local:', opts)
         self.ae(cast(LaunchSpec, session.tabs[0].windows[0].launch_spec).opts.cwd, '/tmp')
+        # paths are not those of the other computer
+        (session,) = parse_session('cd /tmp\ndomain "ssh://h/x -p 1"\nlaunch\nlaunch --cwd=dir', opts)
+        specs = [cast(LaunchSpec, w.launch_spec).opts for w in session.tabs[0].windows]
+        self.ae([(s.domain, s.cwd) for s in specs], [('ssh://h/x -p 1', None), ('ssh://h/x -p 1', 'dir')])
         for bad in ('unknown', '.', 'local: a b', 'ssh:'):
             with self.assertRaises(ValueError, msg=bad):
                 domains_in(f'domain {bad}\nlaunch')
@@ -612,6 +619,7 @@ class TestSessions(BaseTest):
                         id=gid * 10 + i,
                         serialized_child=lambda ser_opts: SerializedChild(),
                         cwd_for_serialization=lambda serialized, cwd=cwd: cwd,
+                        child=SimpleNamespace(remote_domain='', is_temporary=False),
                         as_launch_command=lambda ser_opts, cwd, **kw: ['launch'] + ([f'--cwd={cwd}'] if cwd else []) + [f'--var={evil_var}'],
                     )
                     for i, cwd in enumerate(cwds)
@@ -636,6 +644,14 @@ class TestSessions(BaseTest):
         self.ae([w.launch_spec.opts.cwd for w in t.windows], [evil_cwd, evil_cwd, '/home'])
         self.ae({tuple(w.launch_spec.opts.var) for w in t.windows}, {(evil_var,)})
         self.ae({w.launch_spec.opts.type for w in t.windows}, {'window'})
+        # directories on other computers are never those of the tab
+        remote = Group(3, '/r', '/r', '/home')
+        for w in remote:
+            w.child.remote_domain = 'ssh://h'
+        groups.append(remote)
+        lines = Tab.serialize_state_as_session(cast(Tab, tab), '/', None, default_save_as_session_opts())
+        self.assertIn('cd /home', lines)
+        self.ae([x.split()[1] for x in lines if x.startswith('launch')][-3:], ['--cwd=/r', '--cwd=/r', '--cwd=/home'])
 
     def test_scrollback_for_restore(self) -> None:
         from kitty.logout_session import sanitize_restored_output, scrollback_for_restore

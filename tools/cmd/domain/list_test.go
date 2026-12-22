@@ -21,7 +21,7 @@ func TestDomainList(t *testing.T) {
 	conf := t.TempDir()
 	t.Setenv("KITTY_PID", "")
 	t.Setenv("KITTY_CONFIG_DIRECTORY", conf)
-	if err := os.WriteFile(filepath.Join(conf, "kitty.conf"), fmt.Appendf(nil, "domain mine %s\ndomain bad ssh://x\ndomain\n", d.address), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(conf, "kitty.conf"), fmt.Appendf(nil, "domain mine %s\ndomain bad tcp://x\ndomain\n", d.address), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	find := func() *DomainInfo {
@@ -92,5 +92,46 @@ func TestDomainList(t *testing.T) {
 	}
 	if err := kill_windows(d.address, nil); err == nil {
 		t.Error("Killing a domain that is not running did not fail")
+	}
+}
+
+func TestDomainRemembered(t *testing.T) {
+	t.Setenv("KITTY_PID", "")
+	t.Setenv("KITTY_CONFIG_DIRECTORY", t.TempDir())
+	dir, err := sockets_dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	address, err := ParseAddress(fmt.Sprintf("ssh://me@remembered.test/%d -o A=b", os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, address.hash()+"-test"+remembered_suffix)
+	t.Cleanup(func() { _ = os.Remove(path) })
+	if err = os.WriteFile(path, fmt.Appendf(nil, `{"address": %#v}`, address.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	find := func() (ans []DomainInfo) {
+		domains, _ := running_domains(false)
+		return slices.DeleteFunc(domains, func(x DomainInfo) bool { return x.Address != address.String() })
+	}
+	// it is listed without connecting to it
+	found := find()
+	if len(found) != 1 || !found[0].IsRemembered || len(found[0].Sessions) != 0 {
+		t.Fatalf("Unexpected listing: %#v", found)
+	}
+	var out bytes.Buffer
+	format_domains(&out, found, markup.New(false))
+	if q := "kitten domain ls '" + address.String() + "'"; !strings.Contains(out.String(), q) {
+		t.Errorf("%#v not in:\n%s", q, out.String())
+	}
+	if err = forget_domain(address); err != nil {
+		t.Fatal(err)
+	}
+	if found = find(); len(found) != 0 {
+		t.Fatalf("Unexpected listing: %#v", found)
+	}
+	if err = forget_domain(address); err == nil {
+		t.Error("Forgetting a domain that is not remembered did not fail")
 	}
 }

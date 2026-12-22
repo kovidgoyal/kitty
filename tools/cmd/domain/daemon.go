@@ -69,6 +69,7 @@ type client struct {
 	out    *output
 	// Set by the hello command
 	pid       int
+	id        string
 	listen_on string
 	// Whether the client cannot read files on this computer
 	inline_images bool
@@ -213,6 +214,12 @@ func (d *daemon) client_gone(c *client) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.clients, c)
+	d.release_control_of_client(c)
+	d.check_idle()
+}
+
+// Must be called with the mutex held
+func (d *daemon) release_control_of_client(c *client) {
 	for _, s := range d.sessions {
 		if s.controller == c {
 			for _, w := range s.windows {
@@ -223,7 +230,6 @@ func (d *daemon) client_gone(c *client) {
 			s.controller = nil
 		}
 	}
-	d.check_idle()
 }
 
 func (d *daemon) exit_if_idle() {
@@ -397,7 +403,7 @@ func (c *client) handle(r *request) (result any, err error) {
 	case "hello":
 		return with_args(r, c.hello)
 	case "list":
-		return c.d.list(), nil
+		return c.d.list(c), nil
 	case "new-window":
 		return with_args(r, c.new_window)
 	case "attach":
@@ -446,11 +452,19 @@ func (c *client) hello(args *HelloArgs) (any, error) {
 	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
-	c.pid, c.listen_on, c.inline_images, c.greeted = args.Pid, args.ListenOn, args.InlineImages, true
+	if args.ClientId != "" {
+		for old := range c.d.clients {
+			if old != c && old.id == args.ClientId {
+				old.out.close()
+				c.d.release_control_of_client(old)
+			}
+		}
+	}
+	c.pid, c.id, c.listen_on, c.inline_images, c.greeted = args.Pid, args.ClientId, args.ListenOn, args.InlineImages, true
 	return HelloResult{Version: protocol_version, Features: features, Address: c.d.address.String(), Pid: os.Getpid()}, nil
 }
 
-func (d *daemon) list() (ans ListResult) {
+func (d *daemon) list(c *client) (ans ListResult) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	ans.Sessions = make([]SessionInfo, 0, len(d.sessions))
@@ -458,6 +472,7 @@ func (d *daemon) list() (ans ListResult) {
 		si := SessionInfo{Name: s.name, Windows: make([]WindowInfo, 0, len(s.windows))}
 		if s.controller != nil {
 			si.ControlledBy = s.controller.pid
+			si.IsOurs = c.id != "" && s.controller.id == c.id
 		}
 		for _, w := range s.windows {
 			si.Windows = append(si.Windows, w.info())
@@ -505,6 +520,11 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 		return nil, protocol_error(err_bad_request, "%s", err)
 	}
 	d := c.d
+	if args.Remote != nil {
+		if err = args.use_environment_of_daemon(); err != nil {
+			return nil, err
+		}
+	}
 	d.use_cwd_of_process(args)
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -555,8 +575,8 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.detach()
-	w.attach(w.new_attachment(c, conn), args)
-	r := AttachResult{Pid: w.cmd.Process.Pid, Env: w.args.Env}
+	state_size := w.attach(w.new_attachment(c, conn), args)
+	r := AttachResult{Pid: w.cmd.Process.Pid, Env: w.args.Env, StateSize: state_size}
 	if w.ended {
 		s := w.current_exit_status()
 		r.ExitStatus, r.CanRunAgain = &s, !w.had_stdin

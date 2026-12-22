@@ -15,7 +15,7 @@ from .cli import parse_args
 from .cli_stub import LaunchCLIOptions
 from .clipboard import set_clipboard_string, set_primary_selection
 from .constants import is_wayland
-from .domains import DomainWindow, address_of_domain
+from .domains import DomainWindow, address_of_domain, is_remote_domain
 from .fast_data_types import (
     COLOR_LAYER_WINDOW,
     add_timer,
@@ -720,9 +720,19 @@ def parse_launch_args(args: Sequence[str] | None = None) -> LaunchSpec:
     return LaunchSpec(opts, args)
 
 
+def remote_domain_for_launch(opts: LaunchCLIOptions, source_child: BaseChild) -> str:
+    """The domain on another computer in which the program will be run, if any. Only its own environment is meaningful there."""
+    if opts.domain == '.' or (not opts.domain and opts.cwd in CwdRequestType.__members__):
+        return source_child.remote_domain
+    if opts.domain in (None, '', '!'):
+        return ''
+    ans = address_of_domain(opts.domain or '')
+    return ans if is_remote_domain(ans) else ''
+
+
 def get_env(opts: LaunchCLIOptions, active_child: BaseChild | None = None, base_env: dict[str, str] | None = None) -> dict[str, str]:
     env: dict[str, str] = {}
-    if opts.copy_env and active_child:
+    if opts.copy_env and active_child and active_child.remote_domain == remote_domain_for_launch(opts, active_child):
         env.update(active_child.foreground_environ)
     if base_env is not None:
         env.update(base_env)

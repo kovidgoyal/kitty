@@ -2952,7 +2952,8 @@ read_from_peer(ChildMonitor *self, Peer *peer) {
         if (!peer->read.data) failed("Out of memory");
     }
     ssize_t n = recv(peer->fd, peer->read.data + peer->read.used, peer->read.capacity - peer->read.used, 0);
-    if (n == 0) {
+    // ECONNRESET is the daemon of a domain having gone away without reading everything we sent it
+    if (n == 0 || (n < 0 && errno == ECONNRESET && peer->type == DOMAIN_PEER)) {
         peer->read.finished = true;
         shutdown(peer->fd, SHUT_RD);
         if (peer->type != DOMAIN_PEER) {
