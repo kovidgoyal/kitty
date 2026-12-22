@@ -794,7 +794,7 @@ process_answer:
 	largest_index := ans[len(ans)-1].Index
 	offset := max(0, opts.HintsOffset)
 	if opts.PrefixFree {
-		alphabetLength := len(opts.Alphabet)
+		alphabetLength := utf8.RuneCountInString(opts.Alphabet)
 		if alphabetLength == 0 {
 			alphabetLength = len(DEFAULT_HINT_ALPHABET)
 		}

@@ -46,11 +46,12 @@ func hints_to_skip(n int, alphabetSize int) int {
 // Indices are 0-based on non-empty hints; index=0 the hint of length 1 with
 // the first character of the alphabet.
 func encode_hint(num int, alphabet string) (res string) {
-	l := len(alphabet)
+	runes := []rune(alphabet)
+	l := len(runes)
 
 	for num >= 0 {
 		mod := num % l
-		res = string(alphabet[mod]) + res
+		res = string(runes[mod]) + res
 		num /= l
 		num -= 1
 	}
@@ -60,7 +61,7 @@ func encode_hint(num int, alphabet string) (res string) {
 
 func rune_to_index_map(alphabet string) *map[rune]int {
 	runeToIndexMap := make(map[rune]int)
-	for index, char := range alphabet {
+	for index, char := range []rune(alphabet) {
 		runeToIndexMap[char] = index
 	}
 	return &runeToIndexMap

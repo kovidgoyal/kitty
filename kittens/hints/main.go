@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/tty"
@@ -178,7 +179,7 @@ func main(_ *cli.Command, o *Options, args []string) (rc int, err error) {
 		if hint == "" {
 			hint = " "
 		}
-		hint_runes := len(hint)
+		hint_runes := utf8.RuneCountInString(hint)
 		runes := []rune(mark_text)
 		if len(runes) <= hint_runes {
 			mark_text = ""
@@ -188,19 +189,20 @@ func main(_ *cli.Command, o *Options, args []string) (rc int, err error) {
 			if strings.Contains(replaced_text, "\n") {
 				buf := strings.Builder{}
 				buf.Grow(2 * len(hint))
-				h := hint
+				h := []rune(hint)
 				parts := strings.Split(replaced_text, "\n")
 				for i, x := range parts {
 					if x != "" {
-						buf.WriteString(h[:len(x)])
-						h = h[len(x):]
+						n := utf8.RuneCountInString(x)
+						buf.WriteString(string(h[:n]))
+						h = h[n:]
 					}
 					if i != len(parts)-1 {
 						buf.WriteString("\n")
 					}
 				}
-				if h != "" {
-					buf.WriteString(h)
+				if len(h) > 0 {
+					buf.WriteString(string(h))
 				}
 				hint = buf.String()
 			}
