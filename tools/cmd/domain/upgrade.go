@@ -159,6 +159,10 @@ func (c *client) upgrade(args *UpgradeArgs) (any, error) {
 // Returns only if it fails. Must be called with the mutex held.
 func (d *daemon) replace(exe string) error {
 	defer d.pause()()
+	if d.stuck.num.Load() > 0 {
+		// running another executable waits for all threads
+		return errors.New("A file is being used that is on a drive that does not respond")
+	}
 	state, fds, err := d.state()
 	if err != nil {
 		return err

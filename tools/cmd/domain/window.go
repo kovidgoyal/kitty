@@ -40,10 +40,11 @@ const (
 
 // The socket of the client that a window is attached to
 type attachment struct {
-	client *client
-	out    *output
-	// nil if the client can read the files of programs
+	client  *client
+	out     *output
 	inliner *image_inliner
+	// Set if the client cannot read the files of programs
+	needs_image_data bool
 	// Set for clients that attached with AttachArgs.ReadOnly
 	is_viewer bool
 	// The size of the last state sent to a viewer
@@ -88,6 +89,10 @@ type window struct {
 	stop_replies chan struct{}
 	// Held while writing to the program
 	input_mutex sync.Mutex
+	// Reads of images that did not finish
+	stuck stuck_calls
+	// Used only by the goroutine that reads the output
+	image_files_in_output image_file_finder
 	// The input the program has not accepted yet, guarded by input_mutex
 	unwritten []byte
 
@@ -103,6 +108,8 @@ type window struct {
 	attached *attachment
 	// The clients that only see the output. The program never waits for them.
 	viewers []*attachment
+	// The files of the images in the output being processed
+	image_files []*image_file
 	// Set when a client asked for the window to be closed
 	killed bool
 	// When to stop reading output after the program exited, see CloseOnChildDeath
@@ -172,6 +179,7 @@ func (d *daemon) new_window_with_screen(uid string, args *NewWindowArgs, termina
 	if w.screen, err = vt.NewScreen(uint(size.Columns), uint(size.Lines), args.Scrollback); err != nil {
 		return nil, err
 	}
+	w.stuck.parent = &d.stuck
 	w.host = &screen_host{Screen: w.screen, terminal: TerminalInfo{DA1: "?62;c"}}
 	w.host.set_terminal(terminal)
 	w.set_cell_size()
@@ -187,6 +195,7 @@ func (d *daemon) new_window_with_screen(uid string, args *NewWindowArgs, termina
 			d.log("Window %s: %s. Further such errors are not logged.", w.uid, msg)
 		}
 	}
+	p.ReadData = w.image_data_for_screen
 	p.DeleteTempFile = func(path string) {
 		if w.removes_image_files() && vt.IsPathInTempDir(path) {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -207,25 +216,30 @@ func (d *daemon) new_window_with_screen(uid string, args *NewWindowArgs, termina
 }
 
 func (w *window) new_attachment(c *client, conn *net.UnixConn) *attachment {
-	ans := &attachment{client: c, out: new_output(conn)}
-	if c.inline_images {
-		ans.inliner = w.new_inliner()
-	}
-	return ans
+	return &attachment{client: c, out: new_output(conn), inliner: w.new_inliner(c.inline_images), needs_image_data: c.inline_images}
 }
 
 // Viewers always get the data of images, as the files are removed by the
 // client that controls the window, or when there is none, by the daemon.
 func (w *window) new_viewer(c *client, conn *net.UnixConn) *attachment {
-	return &attachment{client: c, out: new_output(conn), inliner: w.new_inliner(), is_viewer: true}
+	return &attachment{client: c, out: new_output(conn), inliner: w.new_inliner(true), needs_image_data: true, is_viewer: true}
 }
 
-func (w *window) new_inliner() *image_inliner {
-	return &image_inliner{read: w.screen.ImageFilePolicy.ReadImageData}
+func (w *window) new_inliner(needs_image_data bool) *image_inliner {
+	if needs_image_data {
+		return &image_inliner{read: w.image_data_for_client}
+	}
+	// The client must not try to read a file that is on a drive that does not
+	// respond, as all its windows would have to wait for that
+	return &image_inliner{keep: func(transmission_type byte, name string) bool {
+		return !slices.ContainsFunc(w.image_files, func(f *image_file) bool {
+			return f.is_stuck && f.transmission_type == transmission_type && f.name == name
+		})
+	}}
 }
 
 // Whether there is no client that does it after reading the files
-func (w *window) removes_image_files() bool { return w.attached == nil || w.attached.inliner != nil }
+func (w *window) removes_image_files() bool { return w.attached == nil || w.attached.needs_image_data }
 
 func (w *window) start_program() (err error) {
 	args := &w.args
@@ -499,26 +513,18 @@ func (w *window) read_output() {
 
 func (w *window) process_output(data []byte) {
 	for len(data) > 0 {
-		size := len(data)
-		if w.is_inlining_images() {
-			size = size_with_single_image(data)
-		}
-		if a := w.handle_output(data[:size]); a != nil {
-			start := time.Now()
+		size := size_with_single_image(data)
+		start := time.Now()
+		image_files := w.read_image_files(data[:size])
+		if a := w.handle_output(data[:size], image_files); a != nil {
 			a.out.wait(max_pending_output)
-			w.extend_read_deadline(time.Since(start))
 		}
+		w.extend_read_deadline(time.Since(start))
 		data = data[size:]
 	}
 }
 
-func (w *window) is_inlining_images() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return len(w.viewers) > 0 || (w.attached != nil && w.attached.inliner != nil)
-}
-
-// The time spent waiting for a client does not count as time for reading the last output
+// The time spent waiting for a client or a file does not count as time for reading the last output
 func (w *window) extend_read_deadline(waited time.Duration) {
 	if waited < time.Millisecond || !w.args.CloseOnChildDeath || !w.has_exited() {
 		return
@@ -552,9 +558,14 @@ func (w *window) parse_first(data []byte) bool {
 }
 
 // Returns the attachment the output was sent to, if any
-func (w *window) handle_output(data []byte) (a *attachment) {
+func (w *window) handle_output(data []byte, image_files []*image_file) (a *attachment) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.image_files = image_files
+	defer func() { w.image_files = nil }()
+	for _, f := range image_files {
+		w.log_image_errors(f)
+	}
 	for _, v := range w.viewers {
 		// first, as whatever comes next can remove the files of images
 		v.send_to_viewer(data)
@@ -564,7 +575,7 @@ func (w *window) handle_output(data []byte) (a *attachment) {
 		defer w.check_if_viewers_are_behind()
 	}
 	a = w.attached
-	if a != nil && a.inliner != nil {
+	if a != nil && a.needs_image_data {
 		// before parsing, which removes the files
 		a.out.write(a.inliner.process(data))
 		w.processes_changed()
@@ -576,7 +587,7 @@ func (w *window) handle_output(data []byte) (a *attachment) {
 		w.parse(data)
 	}
 	if a != nil {
-		a.out.write(data)
+		a.out.write(a.inliner.process(data))
 		w.processes_changed()
 	}
 	if !parse_first {
@@ -619,7 +630,7 @@ func (w *window) catch_up(v *attachment) {
 
 // Must be called with the mutex held
 func (w *window) send_state_to_viewer(v *attachment) {
-	v.inliner = w.new_inliner() // the state has what is pending in the old one
+	v.inliner = w.new_inliner(true) // the state has what is pending in the old one
 	state := w.state(v, true)
 	v.state_size = len(state)
 	v.out.write(state)
@@ -759,9 +770,7 @@ func (w *window) send_state_again() {
 		// end the escape code whose start was already sent, state() has all of it
 		w.attached.out.write([]byte(string_terminator))
 	}
-	if w.attached.inliner != nil {
-		w.attached.inliner = w.new_inliner() // state() has what is pending in the old one
-	}
+	w.attached.inliner = w.new_inliner(w.attached.needs_image_data) // state() has what is pending in the old one
 	w.attached.out.write(w.state(w.attached, true))
 }
 

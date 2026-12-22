@@ -19,6 +19,10 @@ var _ = fmt.Print
 type image_inliner struct {
 	// Returns false if the file cannot or must not be read. A size of zero means all of it.
 	read func(transmission_type byte, name string, offset, size uint32, max_to_read uint64) ([]byte, bool)
+	// Set when a command is not to be changed, for a client that can read the file itself
+	keep func(transmission_type byte, name string) bool
+	// Whether the last command was kept
+	keep_command bool
 	// The start of a graphics command, whose rest is yet to come
 	pending []byte
 }
@@ -35,9 +39,9 @@ const (
 	min_size_to_compress = 1024
 )
 
-// Returns what to send to the client. A nil inliner changes nothing.
+// Returns what to send to the client.
 func (self *image_inliner) process(data []byte) []byte {
-	if self == nil || (len(self.pending) == 0 && bytes.IndexByte(data, 0x1b) < 0) {
+	if len(self.pending) == 0 && bytes.IndexByte(data, 0x1b) < 0 {
 		return data
 	}
 	if len(self.pending) > 0 {
@@ -74,7 +78,11 @@ func (self *image_inliner) process(data []byte) []byte {
 			if terminator >= 0 {
 				payload := bytes.TrimPrefix(data[keys_at+size:keys_at+size+terminator], []byte{';'})
 				ans = append(ans, data[:start]...)
+				command_size := len(ans)
 				ans = self.inline(ans, keys, payload)
+				if self.keep_command {
+					ans = append(ans[:command_size], data[start:keys_at+size+terminator+len(string_terminator)]...)
+				}
 				data = data[keys_at+size+terminator+len(string_terminator):]
 				continue
 			}
@@ -89,8 +97,9 @@ func (self *image_inliner) process(data []byte) []byte {
 	}
 }
 
-// The size of the start of data that has at most one image to be inlined. As a
-// short command can refer to a very large file, only one is to be processed at a time.
+// The size of the start of data that has at most one command that uses a file,
+// without anything before it. As a short command can refer to a very large file, only
+// one is to be processed at a time and what precedes it does not wait for the file.
 func size_with_single_image(data []byte) int {
 	for pos := 0; ; {
 		start := bytes.Index(data[pos:], []byte(graphics_command_start))
@@ -103,6 +112,9 @@ func size_with_single_image(data []byte) int {
 			return len(data)
 		}
 		if uses_file(string(data[pos : pos+size])) {
+			if start = pos - len(graphics_command_start); start > 0 {
+				return start
+			}
 			end := bytes.Index(data[pos+size:], []byte(string_terminator))
 			if end < 0 {
 				return len(data)
@@ -161,7 +173,11 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 	name := make([]byte, base64.RawStdEncoding.DecodedLen(len(payload)))
 	n, err := base64.RawStdEncoding.Decode(name, bytes.TrimRight(payload, "="))
 	var data []byte
-	if err == nil {
+	self.keep_command = err == nil && self.keep != nil && self.keep(transmission_type, string(name[:n]))
+	if self.keep_command {
+		return ans
+	}
+	if err == nil && self.read != nil {
 		data, _ = self.read(transmission_type, string(name[:n]), uint32(values["O"]), uint32(values["S"]), max_to_read)
 	}
 	if is_raw {

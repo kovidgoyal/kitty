@@ -142,7 +142,7 @@ func TestDomainSingleImage(t *testing.T) {
 	file, other := image_command("a=T,t=f,f=100", "/some/file"), image_command("a=T,f=100", "data")
 	for data, want := range map[string]int{
 		"text": 4, "": 0, other + other: 2 * len(other),
-		file + file + "text": len(file), "text" + other + file + file: 4 + len(other) + len(file),
+		file + file + "text": len(file), "text" + other + file + file: 4 + len(other),
 		file[:len(file)-1]: len(file) - 1, "\x1b_Gt=f": 6,
 	} {
 		if got := size_with_single_image([]byte(data)); got != want {
@@ -168,9 +168,13 @@ func TestDomainSingleImage(t *testing.T) {
 	uid, _ := c.run("cat " + commands + "; read x")
 	w := d.find_window(uid)
 	out := w.attached.out
-	eventually(t, "the first image", func() bool { return out.num_pending() > len(noise) })
+	eventually(t, "the first image to be sent", func() bool {
+		out.mu.Lock()
+		defer out.mu.Unlock()
+		return out.writing // in addition to this, one more can be pending
+	})
 	time.Sleep(20 * time.Millisecond)
-	if n := out.num_pending(); n > 3*len(noise) {
+	if n := out.num_pending(); n > 2*len(noise) {
 		t.Fatalf("Too much data is pending: %d", n)
 	}
 }

@@ -34,6 +34,11 @@ type ImageFilePolicy struct {
 	DeleteTempFile func(path string)
 	// Unlink a shared memory object after its image was loaded. If it is nil it is unlinked.
 	UnlinkSharedMemory func(name string)
+	// Read the data of an image from a file or shared memory object, instead of doing so directly, for applications that
+	// must not block when that is slow. It is called with the arguments of ReadImageData(), usually returns what that did
+	// and has to log errors itself. The data must not be used by the application afterwards. The fields that decide what
+	// is ok to read are then not used.
+	ReadData func(transmission_type byte, name string, offset, size uint32, max_to_read uint64) (data []byte, was_opened, ok bool)
 	// Called with the reasons for failing to read files, where the program is told only a generic error, to not reveal
 	// anything about the file system, and with the errors in commands that are not reported to the program at all, so
 	// this is where the user can find out why commands failed.
@@ -231,6 +236,20 @@ func (self *graphics_manager) read_image_file(g *GraphicsCommand, fname string, 
 // the temporary files and shared memory objects of programs are to be removed, and whether the data was read. Matches
 // load_image_data_from_file()
 func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, transmission_type byte, fname string, max_to_read uint64) (was_opened, ok bool) {
+	if self.policy != nil && self.policy.ReadData != nil {
+		var data []byte
+		if data, was_opened, ok = self.policy.ReadData(transmission_type, fname, g.Data_offset, g.Data_sz, max_to_read); ok {
+			sz := uint64(g.Data_sz)
+			if sz == 0 {
+				sz = uint64(len(data))
+			}
+			ld := &self.currently_loading
+			ld.buf, ld.buf_capacity = data, min(sz, max_to_read)
+		} else {
+			self.fail(image_file_error_code, "%s", image_file_error_msg)
+		}
+		return
+	}
 	if transmission_type == 's' {
 		// go-shm validates the name, so that it cannot refer to files outside the shared memory directory, refuses
 		// symlinks and objects that are not regular files, does not block on FIFOs and reads without mapping the object,
@@ -281,16 +300,16 @@ func (self *graphics_manager) load_image_data_from_file_payload(g *GraphicsComma
 
 // Read the data of an image from the file or shared memory object the same way as when it is transmitted to a screen
 // with this policy, for forwarding it to a terminal that cannot access the file. Nothing is removed. A size of zero
-// means everything up to max_to_read.
-func (self *ImageFilePolicy) ReadImageData(transmission_type byte, fname string, offset, size uint32, max_to_read uint64) (data []byte, ok bool) {
+// means everything up to max_to_read. was_opened is for use with ReadData.
+func (self *ImageFilePolicy) ReadImageData(transmission_type byte, fname string, offset, size uint32, max_to_read uint64) (data []byte, was_opened, ok bool) {
 	if len(fname) > max_image_filename_size {
-		return nil, false
+		return nil, false, false
 	}
 	gm := graphics_manager{policy: self}
 	g := GraphicsCommand{Data_sz: size, Data_offset: offset}
-	_, ok = gm.load_image_data_from_file(&g, transmission_type, fname, max_to_read)
+	was_opened, ok = gm.load_image_data_from_file(&g, transmission_type, fname, max_to_read)
 	if !ok {
-		return nil, false
+		return nil, was_opened, false
 	}
-	return gm.currently_loading.buf, true
+	return gm.currently_loading.buf, true, true
 }

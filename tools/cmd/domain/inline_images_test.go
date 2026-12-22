@@ -77,8 +77,6 @@ func TestInlineImages(t *testing.T) {
 		expect(run(x), x)
 		expect(run(strings.Split(x, "")...), x)
 	}
-	// a client that can read the files
-	expect(string((*image_inliner)(nil).process([]byte(image_command("t=f", "small")))), image_command("t=f", "small"))
 
 	// chunks and compression
 	decode := func(output string) (first_keys string, data []byte) {

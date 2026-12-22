@@ -37,6 +37,8 @@ var (
 type daemon struct {
 	address Address
 	logger  *log.Logger
+	// Uses of files that did not finish
+	stuck stuck_calls
 	// Closed when there are no more clients and windows
 	idle chan struct{}
 
@@ -580,7 +582,9 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 			return nil, err
 		}
 	}
-	d.use_cwd_of_process(args)
+	if args, err = d.check_program(args, d.use_cwd_of_process); err != nil {
+		return nil, err
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	s := d.sessions[args.Session]
@@ -665,8 +669,17 @@ func (c *client) run_again(args *AttachArgs) (ans any, err error) {
 	}()
 	d := c.d
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	old, err := d.find_window(args.Uid)
+	d.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if _, err = d.check_program(&old.args, func(*NewWindowArgs) {}); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	old, err = d.find_window(args.Uid)
 	if err != nil {
 		return nil, err
 	}
