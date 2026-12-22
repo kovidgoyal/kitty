@@ -1058,29 +1058,25 @@ os._exit(0)
 
 
 class TestTalkThread(BaseTest):
-    def run_domain_script(self, script):
+    def run_script(self, script, *args):
         # runpy executes code inside a function, so functions in it cannot see its
         # globals, and kitty disables assert statements by default
-        code = f'exec(compile({DOMAIN_CONNECTION_PRELUDE + script!r}, "domain-test", "exec", optimize=0), {{}})'
-        p = subprocess.run([kitty_exe(), '+runpy', code], capture_output=True, text=True, timeout=30, start_new_session=True)
+        code = f'exec(compile({script!r}, "talk-thread-test", "exec", optimize=0), {{}})'
+        p = subprocess.run([kitty_exe(), '+runpy', code, *args], capture_output=True, text=True, timeout=30, start_new_session=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('ok', p.stdout, p.stderr)
         return p.stderr
 
     def test_domain_connection(self):
-        self.assertIn('Invalid message size', self.run_domain_script(DOMAIN_CONNECTION_MESSAGES))
+        self.assertIn('Invalid message size', self.run_script(DOMAIN_CONNECTION_PRELUDE + DOMAIN_CONNECTION_MESSAGES))
 
     def test_domain_windows(self):
-        self.assertEqual('', self.run_domain_script(DOMAIN_WINDOWS))
+        self.assertEqual('', self.run_script(DOMAIN_CONNECTION_PRELUDE + DOMAIN_WINDOWS))
 
     def test_talk_thread_not_blocked_by_stalled_peer(self):
-        p = subprocess.run([kitty_exe(), '+runpy', TALK_THREAD_STALLED_PEER], capture_output=True, text=True, timeout=30)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn('ok', p.stdout, p.stderr)
+        self.run_script(TALK_THREAD_STALLED_PEER)
 
     def test_talk_thread_survives_accept_errors(self):
         with tempfile.TemporaryDirectory() as tdir:
-            p = subprocess.run([kitty_exe(), '+runpy', TALK_THREAD_SURVIVES_ACCEPT_ERROR, os.path.join(tdir, 's')], capture_output=True, text=True, timeout=30)
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn('ok', p.stdout, p.stderr)
-        self.assertEqual(p.stderr.count('accept() on talk socket failed'), 1, p.stderr)
+            stderr = self.run_script(TALK_THREAD_SURVIVES_ACCEPT_ERROR, os.path.join(tdir, 's'))
+        self.assertEqual(stderr.count('accept() on talk socket failed'), 1, stderr)
