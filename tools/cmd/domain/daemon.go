@@ -578,6 +578,9 @@ func (c *client) with_attached_window(uid string, f func(w *window) error) (any,
 func (c *client) resize(args *ResizeArgs) (any, error) {
 	return c.with_attached_window(args.Uid, func(w *window) error {
 		w.resize(args.Size)
+		if args.SendState {
+			w.send_state_again()
+		}
 		return nil
 	})
 }

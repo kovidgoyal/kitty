@@ -107,6 +107,9 @@ var kitty_env_vars = []string{"KITTY_PID", "KITTY_WINDOW_ID", listen_on_env_var}
 
 const listen_on_env_var = "KITTY_LISTEN_ON"
 
+// Also clears the scrollback
+const reset_screen = "\x1bc\x1b[3J"
+
 func (d *daemon) new_window(args *NewWindowArgs, conn *net.UnixConn, c *client) (w *window, err error) {
 	if len(args.Argv) == 0 {
 		return nil, protocol_error(err_bad_request, "No program to run was specified")
@@ -437,7 +440,7 @@ func (w *window) resize(size WindowSize) {
 func (w *window) state(reset bool) []byte {
 	var b bytes.Buffer
 	if reset {
-		b.WriteString("\x1bc\x1b[3J")
+		b.WriteString(reset_screen)
 	}
 	screen_state := ""
 	if !w.broken {
@@ -452,6 +455,15 @@ func (w *window) state(reset bool) []byte {
 	// the start of a character or escape code whose end is yet to come
 	b.Write(w.parser.Unfinished())
 	return b.Bytes()
+}
+
+// Must be called with the mutex held and a client attached
+func (w *window) send_state_again() {
+	if !w.broken && !w.parser.InGroundState() {
+		// end the escape code whose start was already sent, state() has all of it
+		w.attached.out.write([]byte("\x1b\\"))
+	}
+	w.attached.out.write(w.state(true))
 }
 
 // Must be called with the mutex held

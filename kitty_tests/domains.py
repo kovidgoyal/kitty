@@ -336,6 +336,20 @@ boss.domains.detach(kitty.domain)
 wait_for(lambda: a.id in boss.closed and not kitty.domain.children, 'the other window to be detached')
 assert alive(pid_a) and alive(pid_b)
 assert other_domain_window.id in boss.window_id_map
+# the size changes before the state of the screen is received
+child = DomainChild.for_running_program(kitty.domain, 'default', a.child.uid, ['/bin/sh'], '/', pid_a, True)
+new_window.counter += 1
+r = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80), refresh=lambda: None, os_window_id=1)
+child.add_to_monitor(boss.child_monitor, r.id, r.screen)
+boss.window_id_map[r.id] = r
+child.resize(boss.child_monitor, r.id, (10, 80, 800, 200))
+child.mark_terminal_ready()
+r.screen.resize(8, 80)
+child.resize(boss.child_monitor, r.id, (8, 80, 800, 160))
+wait_for(lambda: child.state is State.attached and text(r) == 'one' and r.screen.cursor.y == 1, 'the state for the new size')
+child.on_window_destroyed()
+del boss.window_id_map[r.id]
+boss.child_monitor.mark_for_close(r.id)
 # closing after attaching again ends the programs
 for src, session in ((a, 'default'), (b, 'mail')):
     child = DomainChild.for_running_program(kitty.domain, session, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, True)

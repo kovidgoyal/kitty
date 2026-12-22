@@ -32,6 +32,7 @@ from .fast_data_types import (
     close_connection_to_domain,
     get_boss,
     get_options,
+    monotonic,
     peer_uid,
     remove_timer,
     send_message_to_domain,
@@ -52,6 +53,7 @@ MIN_RETRY_DELAY = 0.5
 MAX_RETRY_DELAY = 30.0
 MAX_STDIN_SIZE = 32 * 1024 * 1024  # must fit in a message, see max_message_size in protocol.go
 LAYOUT_SAVE_DELAY = 0.25  # seconds
+STATE_PARSE_TIME = 1.0  # seconds, an upper bound on how long parsing the state of the screen takes after attaching
 FEATURE_LAYOUTS = 'layouts'
 # The code of errors because another kitty took control, which is also told to us with an event
 CONTROLLED_ELSEWHERE = 'controlled-elsewhere'
@@ -499,6 +501,8 @@ class DomainChild(BaseChild):
     remote_pid: int | None = None
     process_info: ProcessInfo | None = None
     size: tuple[int, int, int, int] = 0, 0, 0, 0
+    # When the daemon sent the state of the screen, on attaching
+    state_sent_at: float = -STATE_PARSE_TIME
     # Whether there is a socket for the window in the child monitor
     is_monitored: bool = False
     # Whether the daemon has the window, even if its program has ended
@@ -574,7 +578,13 @@ class DomainChild(BaseChild):
     def resize(self, monitor: ChildMonitor, window_id: int, size: tuple[int, int, int, int]) -> None:
         self.size = size
         if self.state is State.attached and not self.is_detaching:
-            self.domain.request('resize', {'uid': self.uid, 'size': self.window_size})
+            self.send_size()
+
+    def send_size(self) -> None:
+        # The state of the screen that is received after attaching is for a
+        # screen of the size at that time. It might not have been parsed yet.
+        send_state = monotonic() < self.state_sent_at + STATE_PARSE_TIME
+        self.domain.request('resize', {'uid': self.uid, 'size': self.window_size, 'send_state': send_state})
 
     def mark_terminal_ready(self) -> None:
         if self.command is None or self.state is not State.not_started:
@@ -631,7 +641,7 @@ class DomainChild(BaseChild):
         self.state = State.attached
         get_boss().domains.on_layout_change()
         if self.size != size:
-            self.domain.request('resize', {'uid': self.uid, 'size': self.window_size})
+            self.send_size()
         if not self.is_monitored:
             self.on_io_ended()  # the daemon closed the socket already
 
@@ -695,6 +705,7 @@ class DomainChild(BaseChild):
                 self.domain.retry_later(self.reconnect)
             return
         self.has_message = False
+        self.state_sent_at = monotonic()
         if env := cast(list[str], result.get('env') or ()):
             self.final_env = dict(x.partition('=')[::2] for x in env)
         get_boss().child_monitor.add_child(self.window_id, 0, ours.detach(), window.screen)

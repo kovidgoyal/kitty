@@ -326,6 +326,31 @@ func TestDomainExitWhileDetached(t *testing.T) {
 	expect_code(t, err, err_no_such_window)
 }
 
+//kitty:race
+func TestDomainStateAfterResize(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	uid, conn := c.run(`stty -echo; printf 'one\033]2;ti'; read x; printf 'tle\a'; read x`)
+	read_until(t, conn, "ti")
+	size := test_size
+	size.Lines--
+	resize := func(send_state bool) {
+		t.Helper()
+		if err := c.Request("resize", ResizeArgs{uid, size, send_state}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resize(false)
+	size.Lines--
+	resize(true)
+	got := read_until(t, conn, "\x1b]2;ti")
+	if !strings.HasPrefix(got, "\x1b\\"+reset_screen) || strings.Count(got, "one") != 1 || strings.Count(got, "\n") != int(size.Lines)-1 {
+		t.Fatalf("Unexpected state: %#v", got)
+	}
+	write(t, conn, "\n")
+	read_until(t, conn, "tle\a")
+}
+
 // Attaching in the middle of an escape code
 //
 //kitty:race
@@ -399,7 +424,7 @@ func TestDomainControl(t *testing.T) {
 	expect_code(t, err, err_controlled_elsewhere)
 	_, err = b.request_with_socket("new-window", NewWindowArgs{Session: "s", Argv: []string{"true"}, Size: test_size}, nil)
 	expect_code(t, err, err_controlled_elsewhere)
-	expect_code(t, b.Request("resize", ResizeArgs{uid1, test_size}, nil), err_controlled_elsewhere)
+	expect_code(t, b.Request("resize", ResizeArgs{Uid: uid1, Size: test_size}, nil), err_controlled_elsewhere)
 
 	// control is of the whole session, and only that session
 	conn3, _ := b.attach(uid1, func(a *AttachArgs) { a.TakeControl = true })
@@ -415,8 +440,8 @@ func TestDomainControl(t *testing.T) {
 	read_until(t, oconn, "three")
 	conn4, _ := b.attach(uid2)
 	read_until(t, conn4, "two")
-	expect_code(t, a.Request("resize", ResizeArgs{uid1, test_size}, nil), err_controlled_elsewhere)
-	if err := a.Request("resize", ResizeArgs{other, test_size}, nil); err != nil {
+	expect_code(t, a.Request("resize", ResizeArgs{Uid: uid1, Size: test_size}, nil), err_controlled_elsewhere)
+	if err := a.Request("resize", ResizeArgs{Uid: other, Size: test_size}, nil); err != nil {
 		t.Fatal(err)
 	}
 

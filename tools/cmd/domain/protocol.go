@@ -215,6 +215,10 @@ type AttachResult struct {
 type ResizeArgs struct {
 	Uid  string     `json:"uid"`
 	Size WindowSize `json:"size"`
+	// Send the state of the window again, as after attaching with Reset. Needed when
+	// the screen of the client can have been resized before it parsed the state it
+	// was sent on attaching, which is correct only for a screen of the size it was sent for.
+	SendState bool `json:"send_state,omitempty"`
 }
 
 type SetTerminalArgs struct {
