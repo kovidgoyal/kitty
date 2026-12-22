@@ -495,6 +495,11 @@ Detailed list of changes
 - Fix a rare failure to notice that a background process has exited, when it
   exits immediately after being started
 
+- themes kitten: Fix the colors of themes from the collection that separate
+  the setting name from its value with tabs, such as PaperColor Light, being
+  missing from the preview and when used as the :opt:`kitten-ssh.color_scheme`
+  of the ssh kitten (:pull:`11163`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
