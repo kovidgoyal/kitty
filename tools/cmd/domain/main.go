@@ -188,6 +188,9 @@ type serve_options struct {
 	CheckRestore                bool
 }
 
+// Used by tests, so that they do not have to wait for the daemon to exit
+const idle_timeout_env_var = "KITTY_DOMAIN_IDLE_TIMEOUT"
+
 func run_serve(args []string, opts *serve_options) (rc int, err error) {
 	if len(args) > 1 {
 		return 1, fmt.Errorf("Only a single address can be specified")
@@ -195,6 +198,11 @@ func run_serve(args []string, opts *serve_options) (rc int, err error) {
 	address, err := resolve_address(strings.Join(args, ""))
 	if err != nil {
 		return 1, err
+	}
+	if x := os.Getenv(idle_timeout_env_var); x != "" {
+		if idle_timeout, err = time.ParseDuration(x); err != nil {
+			return 1, fmt.Errorf("Invalid value for %s: %w", idle_timeout_env_var, err)
+		}
 	}
 	switch {
 	case opts.RestoreFrom > 2:

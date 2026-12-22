@@ -816,12 +816,12 @@ os._exit(0)
 
 
 class TestDomains(BaseTest):
-    def run_script(self, script):
+    def run_script(self, script, **extra_env):
         # The daemon can still be removing its files when the script ends
         with tempfile.TemporaryDirectory(prefix='kd', ignore_cleanup_errors=True) as tdir:
             # see TestTalkThread.run_script()
             code = f'exec(compile({PRELUDE + script!r}, "domains-test", "exec", optimize=0), {{}})'
-            env = dict(os.environ, KITTY_CACHE_DIRECTORY=os.path.join(tdir, 'cache'))
+            env = dict(os.environ, KITTY_CACHE_DIRECTORY=os.path.join(tdir, 'cache'), **extra_env)
             try:
                 p = subprocess.run(
                     [kitty_exe(), '+runpy', code, os.path.join(tdir, 's')], capture_output=True, text=True, timeout=40, env=env, start_new_session=True
@@ -841,10 +841,10 @@ class TestDomains(BaseTest):
         self.run_script(LIFE_CYCLE)
 
     def test_domain_connector(self):
-        self.run_script(CONNECTOR)
+        self.run_script(CONNECTOR, KITTY_DOMAIN_IDLE_TIMEOUT='100ms')
 
     def test_domain_upgrade(self):
-        self.run_script(UPGRADE)
+        self.run_script(UPGRADE, KITTY_DOMAIN_IDLE_TIMEOUT='100ms')
 
     def test_domain_detach(self):
         self.run_script(DETACH)
