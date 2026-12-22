@@ -647,6 +647,9 @@ direction, for example::
    map ctrl+alt+up resize_window towards_top
    map ctrl+alt+down resize_window towards_bottom
 
+These actions move the right or bottom internal border when available.
+At the far edge they move the left or top internal border on that axis.
+
 To reset all windows in the tab to default sizes, use::
 
    map ctrl+home resize_window reset

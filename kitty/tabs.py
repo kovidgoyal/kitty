@@ -991,12 +991,8 @@ class Tab:  # {{{
         else:
             self.goto_layout(layout_name)
 
-    def resize_window_by(
-        self, window_id: int, increment: float, is_horizontal: bool, fraction: float = 0, *, is_towards_edge: bool = False
-    ) -> str | None:
+    def resize_window_by(self, window_id: int, increment: float, is_horizontal: bool, fraction: float = 0) -> str | None:
         if (f := self.windows.float_for_window_id(window_id)) is not None:
-            if is_towards_edge:
-                return 'Could not resize'
             if fraction and (box := self.float_box(f)) is not None:
                 # Resize by a fraction of the current size, as for the steps of the resize_window kitten
                 increment *= max(1, box[2] if is_horizontal else box[3]) * fraction
@@ -1004,19 +1000,15 @@ class Tab:  # {{{
             cells = math.copysign(max(1, round(abs(increment))), increment) if increment else 0
             return self.resize_float(f, int(cells), is_horizontal)
         if (dock := self.windows.dock_for_window_id(window_id)) is not None and dock.dock is not None:
-            if is_towards_edge:
-                return 'Could not resize'
             if is_horizontal == dock.dock.is_horizontal:
                 which = 'taller or shorter' if dock.dock.is_horizontal else 'wider or narrower'
                 return f'A dock at the {dock.dock.edge} edge can only be made {which}'
             return None if self.resize_dock(dock, increment, fraction) else 'Could not resize'
         increment_as_percent = self.current_layout.bias_increment_for_cell(self.windows, is_horizontal) * increment
-        if fraction and not is_towards_edge:
+        if fraction:
             changed = self.current_layout.modify_size_of_window_by_fraction(self.windows, window_id, increment_as_percent, is_horizontal, fraction)
         else:
-            changed = self.current_layout.modify_size_of_window(
-                self.windows, window_id, increment_as_percent, is_horizontal, is_towards_edge=is_towards_edge
-            )
+            changed = self.current_layout.modify_size_of_window(self.windows, window_id, increment_as_percent, is_horizontal)
         if changed:
             self.relayout()
             return None
@@ -1220,13 +1212,28 @@ class Tab:  # {{{
             return
         if increment < 1:
             raise ValueError(increment)
-        is_towards_edge = quality.startswith('towards_')
-        is_horizontal = quality in ('wider', 'narrower', 'towards_right', 'towards_left')
-        increment *= 1 if quality in ('wider', 'taller', 'towards_right', 'towards_bottom') else -1
         w = self.active_window
-        if w is not None and self.resize_window_by(w.id, increment, is_horizontal, is_towards_edge=is_towards_edge) is not None:
-            if get_options().enable_audio_bell:
-                ring_bell(self.os_window_id)
+        if w is None:
+            return
+        if quality.startswith('towards_'):
+            horizontal = quality in ('towards_left', 'towards_right')
+            trailing: EdgeLiteral = 'right' if horizontal else 'bottom'
+            leading: EdgeLiteral = 'left' if horizontal else 'top'
+            layout = self.current_layout
+            edge = trailing if layout.has_resizable_window_edge(self.windows, w.id, trailing) else leading
+            if quality in ('towards_left', 'towards_top'):
+                increment = -increment
+            if layout.modify_size_of_window_edge(self.windows, w.id, edge, increment):
+                self.relayout()
+                return
+        else:
+            horizontal = quality in ('wider', 'narrower')
+            if quality not in ('wider', 'taller'):
+                increment = -increment
+            if self.resize_window_by(w.id, increment, horizontal) is None:
+                return
+        if get_options().enable_audio_bell:
+            ring_bell(self.os_window_id)
 
     @ac('win', 'Reset window sizes undoing any dynamic resizing of windows')
     def reset_window_sizes(self) -> None:
