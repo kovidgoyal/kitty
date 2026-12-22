@@ -488,7 +488,12 @@ inject_peer(PyObject *s, PyObject *a) {
         PyErr_Format(PyExc_ValueError, "Invalid peer fd: %d", fd);
         return NULL;
     }
-    if ((errno = start_talk_thread(self)) != 0) return PyErr_SetFromErrno(PyExc_OSError);
+    const int err = start_talk_thread(self);
+    if (err != 0) {
+        safe_close(fd, __FILE__, __LINE__);
+        errno = err;
+        return PyErr_SetFromErrno(PyExc_OSError);
+    }
     int fds[2] = {0};
     if (!self_pipe(fds, false)) {
         safe_close(fd, __FILE__, __LINE__);
@@ -3008,18 +3013,25 @@ send_to_peer(Peer *peer) {
 }
 
 static void
+on_write_failure(Peer *peer) {
+    discard_pending_writes(peer);
+    peer->write.failed = true;
+    // The daemon would never get the discarded messages, so the connection is of
+    // no more use. Reading from it now ends, which causes it to be closed.
+    if (peer->type == DOMAIN_PEER) shutdown(peer->fd, SHUT_RDWR);
+}
+
+static void
 write_to_peer(Peer *peer) {
     talk_mutex(lock);
     ssize_t n = send_to_peer(peer);
     if (n == 0) {
         log_error("send() to peer failed to send any data");
-        discard_pending_writes(peer);
-        peer->write.failed = true;
+        on_write_failure(peer);
     } else if (n < 0) {
         if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
             log_error("write() to peer socket failed with error: %s", strerror(errno));
-            discard_pending_writes(peer);
-            peer->write.failed = true;
+            on_write_failure(peer);
         }
     } else {
         if ((size_t)n < peer->write.used) memmove(peer->write.data, peer->write.data + n, peer->write.used - n);

@@ -1749,7 +1749,9 @@ has_hyperlink_target(OSWindow *os_window, Window *w, Screen *screen) {
 static unsigned
 hyperlink_target_bar_top(const UIRenderData *ui, unsigned bar_height) {
     const double max_top = ui->screen_height - bar_height;
-    const double row_top = (double)ui->screen->current_hyperlink_under_mouse.y * ui->cell_height + ui->screen->pixel_scroll_offset_y;
+    // crop.y is zero unless only a part of the screen is shown
+    const double row_top =
+        (double)ui->screen->current_hyperlink_under_mouse.y * ui->cell_height + ui->screen->pixel_scroll_offset_y - ui->window->render_data.crop.y;
     const double row_bottom = row_top + ui->cell_height;
     double top = 0;
     switch (OPT(hyperlink_target_position)) {
@@ -1772,7 +1774,8 @@ draw_hyperlink_target_tooltip(const UIRenderData *ui, Viewport rect, PyObject *u
     bar_colors(ui, &fg, &bg);
     if (!render_bar_text(ui, bar, url, rect.width - 2 * border_width, rect.height - 2 * border_width, true, fg, bg)) return;
     const unsigned width = bar->width + 2 * border_width;
-    const unsigned left = ui->screen->current_hyperlink_under_mouse.x * ui->cell_width;
+    const unsigned x = ui->screen->current_hyperlink_under_mouse.x * ui->cell_width, crop_x = ui->window->render_data.crop.x;
+    const unsigned left = x > crop_x ? x - crop_x : 0;
     rect.left += MIN(left, rect.width - width);
     rect.width = width;
     draw_bar(ui, bar, rect, fg, bg);
@@ -2156,7 +2159,7 @@ draw_progress_bar(const UIRenderData *ui) {
 
 
 static void
-draw_window_logo(const UIRenderData *ui) {
+draw_window_logo_in_viewport(const UIRenderData *ui) {
     struct {
         unsigned width, height;
         int left, top;
@@ -2201,6 +2204,24 @@ draw_window_logo(const UIRenderData *ui) {
     ImageRenderData d = {.texture_id = wl->instance->texture_id};
     gpu_data_for_image(&d, left, top, left + gl_size(w.width, ui->screen_width), top + gl_size(w.height, ui->screen_height));
     draw_graphics(GRAPHICS_PROGRAM, &d, 0, 1, ui->inactive_text_alpha * OPT(window_logo_alpha));
+}
+
+static void
+draw_window_logo(const UIRenderData *ui) {
+    const WindowRenderData *rd = &ui->window->render_data;
+    if (!rd->crop.enabled) {
+        draw_window_logo_in_viewport(ui);
+        return;
+    }
+    // The logo belongs to the window, not to the screen of which only a part is shown
+    UIRenderData visible = *ui;
+    visible.screen_left = rd->geometry.left;
+    visible.screen_top = rd->geometry.top;
+    visible.screen_width = rd->geometry.right - rd->geometry.left;
+    visible.screen_height = rd->geometry.bottom - rd->geometry.top;
+    save_viewport(visible.screen_left, visible.screen_top, visible.screen_width, visible.screen_height);
+    draw_window_logo_in_viewport(&visible);
+    restore_viewport();
 }
 
 bool
@@ -2663,25 +2684,26 @@ draw_cells(
     ui.screen_top = visible.top;
     ui.screen_width = visible.width;
     ui.screen_height = visible.height;
+    // When the screen does not have the size of the window, the space around it is left
+    // blank. The scrollbar and the like are drawn over it.
+    if (window && srd->crop.enabled && !ui.has_background_image) blank_unused_area(&ui, window, !ui.os_window->needs_layers);
     if (ui.os_window->needs_layers) {
         save_viewport(ui.screen_left, ui.screen_top, ui.screen_width, ui.screen_height);
         draw_window_ui(&ui);
         restore_viewport();
     }
     // The compensatory padding lies outside the per-window cell viewport, so it
-    // is drawn after restoring the full framebuffer viewport. When the screen does
-    // not have the size of the window, the space around it is left blank.
-    if (window && srd->crop.enabled) {
-        if (!ui.has_background_image) blank_unused_area(&ui, window, !ui.os_window->needs_layers);
-    } else if (window) {
-        draw_window_padding(
-            &ui,
-            window->size_mismatch_padding.left,
-            window->size_mismatch_padding.top,
-            window->size_mismatch_padding.right,
-            window->size_mismatch_padding.bottom,
-            srd->vao_idx,
-            !ui.os_window->needs_layers);
+    // is drawn after restoring the full framebuffer viewport.
+    if (window) {
+        if (!srd->crop.enabled)
+            draw_window_padding(
+                &ui,
+                window->size_mismatch_padding.left,
+                window->size_mismatch_padding.top,
+                window->size_mismatch_padding.right,
+                window->size_mismatch_padding.bottom,
+                srd->vao_idx,
+                !ui.os_window->needs_layers);
     } else if (title_bar_of) {
         // The left and right compensatory padding of a window extends alongside
         // its title bar. The layout ensures there is no compensatory padding
