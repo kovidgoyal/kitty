@@ -6,6 +6,7 @@ add_to_path: bypy/b/linux/64/pkg/slang/bin
 prepend_to_path: kitty/launcher
 pre_commit: ./autoformat
 pydep: sphinx-design
+post_commit: make
 
 # System Instructions & Project Context
 
