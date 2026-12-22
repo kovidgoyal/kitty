@@ -457,9 +457,11 @@ Detailed list of changes
   to the clipboard instead, and large copies to both the clipboard and the
   primary selection not being written to the primary selection (:pull:`11154`)
 
-- Fix the keypad digits 1 to 8 pressed with modifiers, such as
-  :kbd:`alt+KP_5`, not being sent as the plain digits in the legacy keyboard
-  mode, as is done for the keypad digits 0 and 9 (:pull:`11155`)
+- Legacy keyboard mode: Fix the keypad digits 1 to 8 pressed with modifiers
+  not being encoded the same as the corresponding main keyboard digits, as is
+  done for the keypad digits 0 and 9. So now, for example, :kbd:`alt+KP_5` sends
+  the same bytes as :kbd:`alt+5` and :kbd:`ctrl+KP_3` the same as :kbd:`ctrl+3`
+  (:pull:`11155`)
 
 
 0.51.1 [2026-11-23]
