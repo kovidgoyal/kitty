@@ -136,7 +136,7 @@ class TerminalInfo(TypedDict):
 
 class QueuedRequest(NamedTuple):
     data: bytes
-    fd: int
+    request_id: int
 
 
 class DomainWindow(NamedTuple):
@@ -269,6 +269,8 @@ class Domain:
         self.last_request_id = 0
         self.waiting: dict[int, Callback] = {}
         self.queue: list[QueuedRequest] = []
+        # The file descriptors sent with requests, by the id of the request, see send()
+        self.request_fds: dict[int, int] = {}
         self.retry_delay = MIN_RETRY_DELAY
         self.retry_timer = 0
         self.retry_callbacks: list[Callable[[], None]] = []
@@ -283,13 +285,33 @@ class Domain:
         """Takes ownership of fd, which is sent with the request. The callback is always called, later."""
         self.last_request_id += 1
         self.waiting[self.last_request_id] = callback
-        q = QueuedRequest(json.dumps({'id': self.last_request_id, 'cmd': cmd, 'args': args}).encode(), fd)
+        if fd > -1:
+            self.request_fds[self.last_request_id] = fd
+        q = QueuedRequest(json.dumps({'id': self.last_request_id, 'cmd': cmd, 'args': args}).encode(), self.last_request_id)
         if self.peer_id and not self.connecting:
-            # if this fails domain_connection_closed() will be called or has been queued
-            send_message_to_domain(self.peer_id, q.data, q.fd)
+            self.send(q)
         else:
             self.queue.append(q)
             self.connect()
+
+    def send(self, q: QueuedRequest) -> None:
+        # A socket that is sent with SCM_RIGHTS and that only exists in the
+        # message carrying it can be emptied by macOS when other UNIX sockets
+        # are closed at the same time, so that the daemon reads EOF from it. So
+        # a copy is kept until the request is answered, by when the daemon, or
+        # the connector to it, has received it.
+        fd = self.request_fds.get(q.request_id, -1)
+        if fd > -1:
+            try:
+                fd = os.dup(fd)
+            except OSError:
+                del self.request_fds[q.request_id]
+        # if this fails domain_connection_closed() will be called or has been queued
+        send_message_to_domain(self.peer_id, q.data, fd)
+
+    def close_request_fd(self, request_id: int) -> None:
+        if (fd := self.request_fds.pop(request_id, -1)) > -1:
+            os.close(fd)
 
     # Connecting {{{
     def connect(self) -> None:
@@ -430,7 +452,7 @@ class Domain:
                 c.on_connected()
         queue, self.queue = self.queue, []
         for q in queue:
-            send_message_to_domain(self.peer_id, q.data, q.fd)
+            self.send(q)
         uids, self.uids_to_kill = self.uids_to_kill, set()
         for uid in uids.difference(c.uid for c in self.children):  # unless it was opened again
             self.kill(uid)
@@ -443,7 +465,9 @@ class Domain:
         if event := msg.get('event'):
             self.on_event(event, msg.get('result') or {})
             return
-        if (callback := self.waiting.pop(msg.get('id', 0), None)) is not None:
+        request_id = msg.get('id', 0)
+        self.close_request_fd(request_id)
+        if (callback := self.waiting.pop(request_id, None)) is not None:
             e = msg.get('error')
             callback(msg.get('result') or {}, None if e is None else DomainError(e['code'], e['message']))
         self.disconnect_if_unused()
@@ -483,10 +507,10 @@ class Domain:
         self.peer_id, self.connecting = 0, False
         self.close_prompt()
         self.sent_layouts.clear()
-        queue, self.queue = self.queue, []
-        for q in queue:
-            if q.fd > -1:
-                os.close(q.fd)
+        self.queue = []
+        request_fds, self.request_fds = self.request_fds, {}
+        for fd in request_fds.values():
+            os.close(fd)
         waiting, self.waiting = self.waiting, {}
         for callback in waiting.values():
             callback({}, DomainError(code, reason))

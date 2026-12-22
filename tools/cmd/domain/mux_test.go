@@ -88,6 +88,7 @@ type mux_pair struct {
 	client, daemon *net.UnixConn
 	daemon_reader  *fd_reader
 	results        chan error
+	last_id        uint64
 }
 
 func new_mux_pair(t *testing.T, k keepalive_settings) *mux_pair {
@@ -108,16 +109,31 @@ func (m *mux_pair) open() (client, daemon *net.UnixConn) {
 	m.t.Helper()
 	client, theirs := socket_pair(m.t)
 	defer func() { _ = unix.Close(theirs) }()
-	if _, _, err := m.client.WriteMsgUnix([]byte("window"), unix.UnixRights(theirs), nil); err != nil {
-		m.t.Fatal(err)
-	}
-	buf := make([]byte, len("window"))
-	if _, err := io.ReadFull(m.daemon_reader, buf); err != nil || string(buf) != "window" {
-		m.t.Fatalf("Unexpected data: %#v with error: %v", string(buf), err)
-	}
-	daemon, err := m.daemon_reader.take_socket()
+	m.last_id++
+	req, err := encode_message(request{Id: m.last_id, Cmd: "attach"})
 	if err != nil {
 		m.t.Fatal(err)
+	}
+	if _, _, err := m.client.WriteMsgUnix(req, unix.UnixRights(theirs), nil); err != nil {
+		m.t.Fatal(err)
+	}
+	buf := make([]byte, len(req))
+	if _, err := io.ReadFull(m.daemon_reader, buf); err != nil || !bytes.Equal(buf, req) {
+		m.t.Fatalf("Unexpected data: %#v with error: %v", string(buf), err)
+	}
+	daemon, err = m.daemon_reader.take_socket()
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	// the bridge keeps the socket it sent until the request is answered
+	resp, err := encode_message(message{Id: m.last_id})
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	write(m.t, m.daemon, string(resp))
+	buf = make([]byte, len(resp))
+	if _, err := io.ReadFull(m.client, buf); err != nil || !bytes.Equal(buf, resp) {
+		m.t.Fatalf("Unexpected response: %#v with error: %v", string(buf), err)
 	}
 	_ = daemon.SetDeadline(time.Now().Add(test_timeout))
 	m.t.Cleanup(func() { _ = daemon.Close() })

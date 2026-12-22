@@ -177,7 +177,8 @@ func run_mux(control *net.UnixConn, stream io.ReadWriteCloser, is_client bool, k
 	defer func() { _ = control.Close() }()
 	on_greeted()
 	m.control = m.new_channel(0, control)
-	m.control_out = new_control_output(control, m.control.on_written)
+	// only the bridge sends file descriptors, to the daemon
+	m.control_out = new_control_output(control, m.control.on_written, !is_client)
 	m.received()
 	go m.read_frames()
 	go m.write_frames()
@@ -409,8 +410,13 @@ func (c *mux_channel) send_all(r io.Reader) {
 			break
 		}
 		n, err := r.Read(buf[frame_header_size:min(len(buf), frame_header_size+available)])
-		if c.id == 0 && !c.open_windows() {
-			return
+		if c.id == 0 {
+			if !c.open_windows() {
+				return
+			}
+			if n > 0 {
+				c.m.control_out.received(buf[frame_header_size : frame_header_size+n])
+			}
 		}
 		if n > 0 {
 			c.mu.Lock()
@@ -665,6 +671,10 @@ type control_output struct {
 	// Not yet followed by any data
 	fds               []int
 	finishing, closed bool
+	// For the end that sends file descriptors to the daemon, see sent_fds
+	keeps_sent_fds    bool
+	requests, answers message_counter
+	sent              []sent_fds
 }
 
 type control_data struct {
@@ -672,8 +682,8 @@ type control_data struct {
 	fds  []int
 }
 
-func new_control_output(conn *net.UnixConn, on_written func(int)) *control_output {
-	ans := &control_output{conn: conn, on_written: on_written}
+func new_control_output(conn *net.UnixConn, on_written func(int), keeps_sent_fds bool) *control_output {
+	ans := &control_output{conn: conn, on_written: on_written, keeps_sent_fds: keeps_sent_fds}
 	ans.changed = sync.NewCond(&ans.mu)
 	go ans.write_pending()
 	return ans
@@ -733,23 +743,55 @@ func (o *control_output) write_pending() {
 		o.pending = o.pending[1:]
 		o.mu.Unlock()
 		err := o.write_now(d)
-		d.close_fds()
 		if err == nil {
 			o.on_written(len(d.data))
 		}
 		o.mu.Lock()
 		if err != nil {
+			d.close_fds()
 			break
 		}
+		if o.keeps_sent_fds {
+			o.requests.feed(d.data)
+			if len(d.fds) > 0 {
+				// The file descriptors were sent with the first byte of their request, which
+				// is at most the last one that was started
+				o.sent = append(o.sent, sent_fds{d.fds, o.requests.started})
+				d.fds = nil
+			}
+		}
+		d.close_fds()
 	}
 	o.close_locked()
+}
+
+// Data that was received from the daemon, the answers in which tell which
+// file descriptors that were sent to it it has received
+func (o *control_output) received(data []byte) {
+	if !o.keeps_sent_fds {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.answers.feed(data)
+	for len(o.sent) > 0 && o.sent[0].until <= o.answers.answers {
+		for _, fd := range o.sent[0].fds {
+			_ = unix.Close(fd)
+		}
+		o.sent = o.sent[1:]
+	}
 }
 
 func (o *control_output) close_locked() {
 	for _, d := range append(o.pending, control_data{fds: o.fds}) {
 		d.close_fds()
 	}
-	o.pending, o.fds = nil, nil
+	for _, s := range o.sent {
+		for _, fd := range s.fds {
+			_ = unix.Close(fd)
+		}
+	}
+	o.pending, o.fds, o.sent = nil, nil, nil
 	if !o.closed {
 		o.closed = true
 		_ = o.conn.Close()

@@ -139,7 +139,10 @@ def wait_for_start(w, output):
     wait_for(lambda: w.child.state is State.attached and output in text(w), f'output: {output}')
 
 def write(w, data): assert boss.child_monitor.needs_write(w.id, data)
-def press_enter(w): w.child.on_key_while_disconnected(KeyEvent(GLFW_FKEY_ENTER))
+def press_enter(w):
+    # keys are handled so only once the socket for the window is closed
+    wait_for(lambda: w.child.is_disconnected, 'the window to be disconnected')
+    w.child.on_key_while_disconnected(KeyEvent(GLFW_FKEY_ENTER))
 def alive(pid):
     try: os.kill(pid, 0)
     except ProcessLookupError: return False
@@ -313,8 +316,11 @@ pid = w.child.root_pid
 
 # losing the connection
 def lose_connection():
+    # Not is_connected(), which can also be false while a window attaches again
+    peer = kitty.domain.peer_id
     with open(os.path.join(tdir, 'ssh-pids')) as f:
         os.kill(int(f.read().split()[-1]), 9)
+    wait_for(lambda: kitty.domain.peer_id != peer, 'disconnection')
 def is_connected(): return w.child.state is State.attached and not w.child.is_disconnected and w.child.domain.peer_id
 def wait_for_reconnect():
     wait_for(is_connected, 'reconnection')
@@ -345,7 +351,6 @@ boss.mark_window_for_close(new_window('exec sleep 100').id)
 wait_for_reconnect()
 # no login needed
 lose_connection()
-wait_for(lambda: not is_connected(), 'disconnection')
 wait_for_reconnect()
 
 # the login shell of the user, in the directory of another window
