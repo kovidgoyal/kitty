@@ -287,7 +287,7 @@ def main(args: list[str]) -> dict[str, Any] | None:
 
 def linenum_process_result(data: dict[str, Any]) -> tuple[str, int]:
     for match, g in zip(data['match'], data['groupdicts']):
-        path, line = g['path'], g['line']
+        path, line = g.get('path'), g.get('line')
         if path and line:
             return path, int(line)
     return '', -1

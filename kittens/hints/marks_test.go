@@ -158,11 +158,23 @@ func TestHintMarking(t *testing.T) {
 	r(`αβγ`, `α`, `β`)
 	// groups that did not participate in the match
 	opts.Regex = `(foo)?bar`
-	r(`a bar foobar`, `bar`, `foo`)
+	r(`a bar foobar`, `foo`)
 	opts.Regex = `(?P<x>foo)?bar`
 	marks := r(`a bar foobar`, `bar`, `foobar`)
-	if diff := cmp.Diff([]map[string]any{{}, {"x": "foo"}}, []map[string]any{marks[0].Groupdict, marks[1].Groupdict}); diff != "" {
-		t.Fatalf("Did not get expected groupdicts for an optional named group:\n%s", diff)
+	if diff := cmp.Diff(marks[0].Groupdict, map[string]any{"x": ""}); diff != "" {
+		t.Fatalf("Did not get expected groupdict for a non-participating named group:\n%s", diff)
+	}
+	if diff := cmp.Diff(marks[1].Groupdict, map[string]any{"x": "foo"}); diff != "" {
+		t.Fatalf("Did not get expected groupdict for a participating named group:\n%s", diff)
+	}
+	opts.Type = "linenum"
+	opts.Regex = `(?P<path>\S+\.c)(?::(?P<line>\d+))?`
+	marks = r(`see a.c and b.c:3`, `a.c`, `b.c:3`)
+	if diff := cmp.Diff(marks[0].Groupdict, map[string]any{"path": "a.c", "line": ""}); diff != "" {
+		t.Fatalf("Did not get expected groupdict for linenum with no line number:\n%s", diff)
+	}
+	if diff := cmp.Diff(marks[1].Groupdict, map[string]any{"path": "b.c", "line": "3"}); diff != "" {
+		t.Fatalf("Did not get expected groupdict for linenum with a line number:\n%s", diff)
 	}
 
 	reset()

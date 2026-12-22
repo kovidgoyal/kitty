@@ -463,6 +463,10 @@ Detailed list of changes
   the same bytes as :kbd:`alt+5` and :kbd:`ctrl+KP_3` the same as :kbd:`ctrl+3`
   (:pull:`11155`)
 
+- hints kitten: Fix a crash when the regular expression has a group that does
+  not participate in a match, such as an optional group or one side of an
+  alternation (:pull:`11152`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
