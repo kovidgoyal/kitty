@@ -220,6 +220,20 @@ every window. To end programs, use::
     # End only the program in a single window
     kitten domain kill --window=4J7QXK2M local:work
 
+Domains keep running when you update kitty. The first time a newer version of kitty connects to a domain
+that nothing else is connected to, the daemon of the domain is replaced with the one from the new version. The programs
+in it keep running and are not affected in any way. This also works for :ref:`domains on other computers <domain_ssh>`,
+when the :program:`kitten` there is updated. To do it yourself, for example, when the domain is always
+in use, run::
+
+    # All domains running on this computer
+    kitten domain upgrade
+    # Only the domain named work
+    kitten domain upgrade local:work
+
+The windows in kitty are then briefly disconnected and connect again on their own. If the new version cannot
+be used for some reason, the domain continues to use the old one.
+
 From within kitty, use :code:`domain:` to :ref:`match <search_syntax>` the
 windows belonging to a domain, for example::
 

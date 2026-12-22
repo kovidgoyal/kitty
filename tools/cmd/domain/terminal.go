@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
 	"strconv"
 
 	"github.com/kovidgoyal/kitty/tools/vt"
@@ -22,23 +23,30 @@ const max_title_stack = 256
 // reply_writer. Its fields are guarded by the mutex of the window.
 type screen_host struct {
 	*vt.Screen
-	title, icon  string
-	title_stack  []string
-	da1          string
-	color_scheme string
-	capabilities map[string]string
+	title, icon string
+	title_stack []string
+	// Of the last client
+	terminal TerminalInfo
 }
 
 func (h *screen_host) set_terminal(t *TerminalInfo) {
 	apply_colors(&h.ColorProfile, t.Colors)
+	q := &h.terminal
+	if len(t.Colors) > 0 {
+		// colors that are not specified do not change
+		colors := make(map[string]*uint32, max(len(t.Colors), len(q.Colors)))
+		maps.Copy(colors, q.Colors)
+		maps.Copy(colors, t.Colors)
+		q.Colors = colors
+	}
 	if t.DA1 != "" {
-		h.da1 = t.DA1
+		q.DA1 = t.DA1
 	}
 	if t.ColorScheme != "" {
-		h.color_scheme = t.ColorScheme
+		q.ColorScheme = t.ColorScheme
 	}
 	if t.Capabilities != nil {
-		h.capabilities = t.Capabilities
+		q.Capabilities = t.Capabilities
 	}
 }
 
@@ -49,7 +57,7 @@ func (h *screen_host) reply(prefix, payload, suffix string) {
 // kitty answers DA1 in Python
 func (h *screen_host) ReportDeviceAttributes(which uint, start_modifier byte) {
 	if which == 0 && start_modifier == 0 {
-		h.reply("\x1b[", h.da1, "")
+		h.reply("\x1b[", h.terminal.DA1, "")
 	} else {
 		h.Screen.ReportDeviceAttributes(which, start_modifier)
 	}
@@ -58,8 +66,8 @@ func (h *screen_host) ReportDeviceAttributes(which uint, start_modifier byte) {
 // kitty answers the query for the color scheme preference in Python
 func (h *screen_host) ReportDeviceStatus(which uint, private bool) {
 	if which == 996 && private {
-		if h.color_scheme != "" {
-			h.reply("\x1b[", h.color_scheme, "")
+		if h.terminal.ColorScheme != "" {
+			h.reply("\x1b[", h.terminal.ColorScheme, "")
 		}
 	} else {
 		h.Screen.ReportDeviceStatus(which, private)
@@ -76,7 +84,7 @@ func (h *screen_host) RequestCapabilities(kind byte, query []byte) {
 	for encoded_name := range bytes.SplitSeq(query, []byte{';'}) {
 		ans := "0+r" + string(encoded_name)
 		if name, err := hex.DecodeString(string(encoded_name)); err == nil {
-			if val, found := h.capabilities[string(name)]; found {
+			if val, found := h.terminal.Capabilities[string(name)]; found {
 				ans = "1+r" + string(encoded_name)
 				if val != "" {
 					ans += "=" + hex.EncodeToString([]byte(val))

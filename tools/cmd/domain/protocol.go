@@ -31,7 +31,7 @@ var _ = fmt.Print
 // anything other than kitty having asked for it.
 
 // Changed only when a client cannot talk to the daemon at all, everything
-// else is negotiated with features. The hello, list and kill commands must keep
+// else is negotiated with features. The hello, list, kill and upgrade commands must keep
 // working for all versions, as a daemon keeps running when kitty is updated.
 const protocol_version = 1
 
@@ -59,6 +59,8 @@ const (
 	// Another client controls the session, see AttachArgs.TakeControl
 	err_controlled_elsewhere error_code = "controlled-elsewhere"
 	err_bad_version          error_code = "bad-version"
+	// See UpgradeArgs.OnlyIfConvenient
+	err_not_convenient error_code = "not-convenient"
 )
 
 type ProtocolError struct {
@@ -140,6 +142,23 @@ type HelloResult struct {
 	Features []string `json:"features"`
 	Address  string   `json:"address"`
 	Pid      int      `json:"pid"`
+	// The version of kitty the daemon is from
+	KittyVersion [3]int `json:"kitty_version"`
+	// How many times the upgrade command has succeeded
+	Upgrades int `json:"upgrades"`
+}
+
+// Replace the daemon with that of another version of kitty, keeping all the
+// programs running. Can be used without the hello command. There is a response
+// only if this fails, in which case the daemon continues as before, otherwise the connections of all
+// clients are closed and they can connect again.
+type UpgradeArgs struct {
+	// The path to the kitten to use
+	Exe string `json:"exe"`
+	// The version of kitty it is from
+	KittyVersion [3]int `json:"kitty_version"`
+	// Refuse if it is not newer or there are other clients
+	OnlyIfConvenient bool `json:"only_if_convenient"`
 }
 
 type WindowSize struct {

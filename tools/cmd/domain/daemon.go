@@ -50,6 +50,13 @@ type daemon struct {
 	idle_timer *time.Timer
 	// Runs when there have only been windows whose programs have ended for a while
 	forget_timer *time.Timer
+	// The programs that have not been reaped yet by pid, including those of windows that are gone
+	children map[int]*window
+	listener *listener
+	// Those the daemon handles, other than SIGCHLD
+	signals chan os.Signal
+	// How many times it was replaced by another version of itself
+	upgrades int
 }
 
 // Some windows that are controlled by one client at a time
@@ -78,7 +85,7 @@ type client struct {
 }
 
 func new_daemon(address Address, logger *log.Logger) *daemon {
-	ans := &daemon{address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, sessions: map[string]*session{}, relays: map[string]*relay{}}
+	ans := &daemon{address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, sessions: map[string]*session{}, relays: map[string]*relay{}, children: map[int]*window{}, signals: make(chan os.Signal, 4)}
 	ans.idle_timer = time.AfterFunc(first_client_timeout, ans.exit_if_idle)
 	return ans
 }
@@ -155,13 +162,18 @@ func (d *daemon) relay_address(session string) string {
 	r := d.relays[session]
 	if r == nil {
 		var err error
-		if r, err = new_relay(d.address, session, func() string { return d.listen_address_for(session) }, d.log); err != nil {
+		if r, err = d.relay_for(session, nil, false); err != nil {
 			d.log("Remote control over a socket is not available: %s", err)
 			return ""
 		}
 		d.relays[session] = r
 	}
 	return r.address()
+}
+
+// Uses an existing socket if there is one
+func (d *daemon) relay_for(session string, socket *net.UnixListener, exists bool) (*relay, error) {
+	return new_relay(d.address, session, socket, exists, func() string { return d.listen_address_for(session) }, d.log)
 }
 
 func (d *daemon) close_unused_relay(session string) {
@@ -310,6 +322,21 @@ func (w *window) is_attached() bool {
 	return w.attached != nil
 }
 
+// Get the exit statuses of the programs that have exited. This is not done by
+// waiting for each of them, as then an exit status could be lost when the daemon is replaced.
+func (d *daemon) reap_children() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for pid, w := range d.children {
+		if w.reap() {
+			delete(d.children, pid)
+			if w.args.CloseOnChildDeath {
+				w.set_read_deadline()
+			}
+		}
+	}
+}
+
 // End all the programs, as when a terminal is killed
 func (d *daemon) hangup_all() {
 	d.mu.Lock()
@@ -396,12 +423,15 @@ func (c *client) handle(r *request) (result any, err error) {
 			result, err = nil, protocol_error(err_failed, "The daemon had an internal error handling the command: %s, see its log", r.Cmd)
 		}
 	}()
-	if !c.greeted && r.Cmd != "hello" {
+	// A client that uses another version of the protocol can still replace the daemon
+	if !c.greeted && r.Cmd != "hello" && r.Cmd != "upgrade" {
 		return nil, protocol_error(err_bad_request, "The first command must be hello, not: %s", r.Cmd)
 	}
 	switch r.Cmd {
 	case "hello":
 		return with_args(r, c.hello)
+	case "upgrade":
+		return with_args(r, c.upgrade)
 	case "list":
 		return c.d.list(c), nil
 	case "new-window":
@@ -461,7 +491,7 @@ func (c *client) hello(args *HelloArgs) (any, error) {
 		}
 	}
 	c.pid, c.id, c.listen_on, c.inline_images, c.greeted = args.Pid, args.ClientId, args.ListenOn, args.InlineImages, true
-	return HelloResult{Version: protocol_version, Features: features, Address: c.d.address.String(), Pid: os.Getpid()}, nil
+	return HelloResult{Version: protocol_version, Features: features, Address: c.d.address.String(), Pid: os.Getpid(), KittyVersion: own_version, Upgrades: c.d.upgrades}, nil
 }
 
 func (d *daemon) list(c *client) (ans ListResult) {
@@ -549,7 +579,7 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 	w.session = s
 	s.windows = append(s.windows, w)
 	w.start()
-	return NewWindowResult{Uid: w.uid, Pid: w.cmd.Process.Pid}, nil
+	return NewWindowResult{Uid: w.uid, Pid: w.pid}, nil
 }
 
 func (c *client) attach(args *AttachArgs) (ans any, err error) {
@@ -576,7 +606,7 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 	defer w.mu.Unlock()
 	w.detach()
 	state_size := w.attach(w.new_attachment(c, conn), args)
-	r := AttachResult{Pid: w.cmd.Process.Pid, Env: w.args.Env, StateSize: state_size}
+	r := AttachResult{Pid: w.pid, Env: w.args.Env, StateSize: state_size}
 	if w.ended {
 		s := w.current_exit_status()
 		r.ExitStatus, r.CanRunAgain = &s, !w.had_stdin
@@ -630,7 +660,7 @@ func (c *client) run_again(args *AttachArgs) (ans any, err error) {
 		w.attached.out.write([]byte(reset_screen))
 	}
 	w.start()
-	return AttachResult{Pid: w.cmd.Process.Pid, Env: w.args.Env}, nil
+	return AttachResult{Pid: w.pid, Env: w.args.Env}, nil
 }
 
 // Run f with the window locked if this client is attached to it

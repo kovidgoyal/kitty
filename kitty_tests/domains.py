@@ -454,6 +454,105 @@ os._exit(0)
 """
 
 
+UPGRADE = """
+import json, shutil, subprocess
+tdir = os.path.dirname(sys.argv[1])
+new_kitten = os.path.join(tdir, 'new-kitten')
+try:
+    os.link(domains.kitten_exe(), new_kitten)
+except OSError:  # on another filesystem
+    shutil.copy2(domains.kitten_exe(), new_kitten)
+def marker(name): return os.path.join(tdir, name)
+def touch(name): open(marker(name), 'w').close()
+def wait_for_marker(name): return f'until [ -e "{marker(name)}" ]; do sleep 0.01; done; '
+
+STDIN = b'x' * (512 * 1024)
+a = new_window('i=0; while [ $i -lt 30 ]; do i=$((i+1)); echo "line $i"; done; while read x; do echo "got $x"; done')
+busy = kitty.new_window(wait_for_marker('read') + 'echo "size $(wc -c)"; exec sleep 100', stdin=STDIN)
+ends = new_window('echo ends; ' + wait_for_marker('end') + 'exit 7')
+gone = new_window('echo gone; ' + wait_for_marker('gone') + 'exit 8')
+wait_for_start(a, 'line 30')
+wait_for_start(ends, 'ends')
+wait_for_start(gone, 'gone')
+wait_for(lambda: busy.child.state is State.attached, 'busy')
+windows = a, busy, ends, gone
+pids = [w.child.root_pid for w in windows]
+
+def detach(w):
+    del boss.window_id_map[w.id]
+    w.child.on_window_destroyed()
+    boss.child_monitor.mark_for_close(w.id)
+
+def windows_in_domain():
+    results = []
+    kitty.domain.request('list', {}, lambda result, err: results.append(result))
+    wait_for(lambda: results, 'list of windows')
+    return {w['uid']: w for s in results[0].get('sessions', ()) for w in s['windows']}
+
+def attach(src):
+    child = DomainChild.for_running_program(kitty.domain, domains.DEFAULT_SESSION, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, True)
+    new_window.counter += 1
+    ans = SimpleNamespace(id=new_window.counter, child=child, screen=Screen(None, 10, 80, 100), refresh=lambda: None, os_window_id=0)
+    child.fork()
+    child.add_to_monitor(boss.child_monitor, ans.id, ans.screen)
+    boss.window_id_map[ans.id] = ans
+    child.resize(boss.child_monitor, ans.id, (10, 80, 800, 200))
+    child.mark_terminal_ready()
+    return ans
+
+# one that ended before the daemon is replaced
+detach(gone)
+wait_for(lambda: not windows_in_domain()[gone.child.uid]['attached'], 'detaching')
+touch('gone')
+wait_for(lambda: windows_in_domain()[gone.child.uid].get('exit_status') == 8, 'the program to end')
+
+def daemon_pid():
+    with open(sys.argv[1] + '.lock') as f:
+        return json.load(f)['pid']
+pid = daemon_pid()
+
+def upgrade(exe):
+    p = subprocess.run([exe, 'domain', 'upgrade', address], capture_output=True, text=True, timeout=20)
+    assert p.returncode == 0 and 'now uses' in p.stdout, p.stderr
+    assert daemon_pid() == pid
+
+for i, exe in enumerate((new_kitten, domains.kitten_exe())):
+    old_peer_id = kitty.domain.peer_id
+    upgrade(exe)
+    if os.path.isdir('/proc/self'):
+        assert os.path.samefile(os.readlink(f'/proc/{pid}/exe'), exe)
+    # the windows are connected again without doing anything
+    wait_for(lambda: kitty.domain.peer_id not in (0, old_peer_id), 'a new connection')
+    wait_for(lambda: all(w.child.state is State.attached and not w.child.is_disconnected for w in (a, busy, ends)), 'reconnection')
+    wait_for(lambda: 'line 30' in text(a) and 'onnected' not in text(a), 'the screen')
+    write(a, f'typed {i}\\n'.encode())
+    wait_for(lambda: f'got typed {i}' in text(a), 'input to work')
+    assert [w.child.root_pid for w in windows] == pids
+
+# exit statuses are still known
+touch('end')
+wait_for(lambda: ends.id in boss.closed, 'the program to end')
+assert ends.exits == [(7 << 8, None)], ends.exits
+g = attach(gone)
+wait_for(lambda: g.child.state is State.finished, 'the ended window')
+assert 'gone' in text(g) and 'exit code: 8' in text(g), text(g)
+press_enter(g)
+# all the input arrives
+touch('read')
+wait_for(lambda: f'size {len(STDIN)}' in text(busy).replace('  ', ' '), 'all the input')
+# the scrollback is kept
+detach(a)
+a2 = attach(a)
+wait_for(lambda: a2.child.state is State.attached and 'got typed 1' in text(a2), 'attaching')
+assert 'line 1\\n' in ''.join(str(a2.screen.historybuf.line(i)) + '\\n' for i in range(a2.screen.historybuf.count))
+for w in (a2, busy):
+    boss.mark_window_for_close(w.id)
+wait_for(lambda: not any(map(alive, pids)), 'the programs to end')
+wait_for(lambda: not os.path.exists(sys.argv[1] + '.lock'), 'the daemon to exit')
+print('ok', flush=True)
+os._exit(0)
+"""
+
 DETACH = """
 boss.os_window_map = {}
 a = new_window('echo one; exec sleep 100')
@@ -658,6 +757,9 @@ class TestDomains(BaseTest):
 
     def test_domain_connector(self):
         self.run_script(CONNECTOR)
+
+    def test_domain_upgrade(self):
+        self.run_script(UPGRADE)
 
     def test_domain_detach(self):
         self.run_script(DETACH)

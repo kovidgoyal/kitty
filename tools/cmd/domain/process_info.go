@@ -84,7 +84,7 @@ func (w *window) foreground_process_group() (ans int, err error) {
 }
 
 func (w *window) process_info() (ans process_info_event) {
-	root := w.cmd.Process.Pid
+	root := w.pid
 	ans = process_info_event{Uid: w.uid, Root: describe_process(root)}
 	foreground, err := w.foreground_process_group()
 	if err != nil || foreground <= 0 {
@@ -187,7 +187,7 @@ func (w *window) signal_foreground_process(names []string) error {
 			return protocol_error(err_bad_request, "Unknown signal: %#v", name)
 		}
 	}
-	pid := w.cmd.Process.Pid
+	pid := w.pid
 	if f := w.process_info().Foreground; len(f) > 0 {
 		pid = f[len(f)-1].Pid
 	}

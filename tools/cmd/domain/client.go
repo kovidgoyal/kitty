@@ -113,7 +113,7 @@ func ConnectOrStart(address Address) (*Client, error) {
 	deadline := time.Now().Add(10 * time.Second)
 	started := false
 	for {
-		c, err := Connect(address)
+		c, err := connect_and_upgrade(address)
 		if err == nil {
 			c.Started = started
 		}

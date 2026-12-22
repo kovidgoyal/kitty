@@ -34,7 +34,7 @@ type relay struct {
 	closed chan struct{}
 }
 
-func new_relay(domain Address, session string, target func() string, log func(string, ...any)) (*relay, error) {
+func new_relay(domain Address, session string, socket *net.UnixListener, exists bool, target func() string, log func(string, ...any)) (*relay, error) {
 	dir, err := sockets_dir()
 	if err != nil {
 		return nil, err
@@ -44,7 +44,18 @@ func new_relay(domain Address, session string, target func() string, log func(st
 	if err = check_socket_path(ans.path); err != nil {
 		return nil, err
 	}
-	if err = ans.listen(); err != nil {
+	if socket == nil {
+		err = ans.listen()
+	} else {
+		ans.socket = socket
+		if exists {
+			if st, serr := os.Lstat(ans.path); serr == nil {
+				ans.info = st
+			}
+		}
+		go ans.accept(socket)
+	}
+	if err != nil {
 		return nil, err
 	}
 	go ans.keep_socket()

@@ -37,9 +37,15 @@ func serve(address Address, logger *log.Logger, started func(*daemon)) error {
 	if err != nil {
 		return err
 	}
+	d := new_daemon(address, logger)
+	d.listener = l
+	return d.run(started)
+}
+
+func (d *daemon) run(started func(*daemon)) error {
+	l := d.listener
 	defer l.close()
 	defer close_shared_ssh_connections()
-	d := new_daemon(address, logger)
 	go func() {
 		for {
 			conn, err := l.accept()
@@ -56,12 +62,18 @@ func serve(address Address, logger *log.Logger, started func(*daemon)) error {
 		}
 	}()
 	// Not signal.Ignore(), as programs would inherit it
-	sigs := make(chan os.Signal, 4)
+	sigs := d.signals
 	signal.Notify(sigs, unix.SIGTERM, unix.SIGINT, unix.SIGHUP)
 	defer signal.Stop(sigs)
+	child_exited := make(chan os.Signal, 1)
+	signal.Notify(child_exited, unix.SIGCHLD)
+	defer signal.Stop(child_exited)
+	d.reap_children() // when it replaced another daemon
 	started(d)
 	for {
 		select {
+		case <-child_exited:
+			d.reap_children()
 		case <-d.idle:
 			return nil
 		case s := <-sigs:
@@ -142,6 +154,8 @@ func (a Address) log_path() (string, error) {
 
 type serve_options struct {
 	Background, BackgroundChild bool
+	RestoreFrom                 int
+	CheckRestore                bool
 }
 
 func run_serve(args []string, opts *serve_options) (rc int, err error) {
@@ -153,6 +167,8 @@ func run_serve(args []string, opts *serve_options) (rc int, err error) {
 		return 1, err
 	}
 	switch {
+	case opts.RestoreFrom > 2:
+		err = run_restored(address, opts.RestoreFrom, opts.CheckRestore)
 	case opts.BackgroundChild:
 		err = serve_as_background_child(address)
 	case opts.Background:
@@ -229,6 +245,13 @@ func EntryPoint(root *cli.Command) {
 		Help: "End only the program in the window with this id, as shown by :code:`kitten domain ls`. The start of the id is enough, if no other window has the same start. Can be specified multiple times.",
 	})
 	parent.AddSubCommand(&cli.Command{
+		Name:             "upgrade",
+		Usage:            "[domain ...]",
+		ShortDescription: "Make running domains use this version of kitty",
+		HelpText:         "Replace the daemons of the specified domains, by default all that are running on this computer, with the one from this version of kitty. The programs in them keep running and kitty connects to them again automatically. This is normally not needed, as it is done when a newer version of kitty connects to a domain that nothing else is connected to.",
+		Run:              func(cmd *cli.Command, args []string) (int, error) { return run_upgrade(args) },
+	})
+	parent.AddSubCommand(&cli.Command{
 		Name:             "forget",
 		Usage:            "domain",
 		ShortDescription: "Forget a domain on another computer",
@@ -255,6 +278,18 @@ func EntryPoint(root *cli.Command) {
 	})
 	sc.Add(cli.OptionSpec{
 		Name: "--background-child",
+		Type: "bool-set",
+		Help: "!",
+	})
+	// These are used by daemons of other versions, see upgrade.go, so they cannot be changed
+	sc.Add(cli.OptionSpec{
+		Name:    "--restore-from",
+		Type:    "int",
+		Default: "-1",
+		Help:    "!",
+	})
+	sc.Add(cli.OptionSpec{
+		Name: "--check-restore",
 		Type: "bool-set",
 		Help: "!",
 	})

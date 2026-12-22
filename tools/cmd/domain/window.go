@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -52,7 +53,7 @@ type window struct {
 	d       *daemon
 	session *session // guarded by the mutex of the daemon
 	args    NewWindowArgs
-	cmd     *exec.Cmd
+	pid     int
 	master  *os.File
 	// Closed when exit_status is set
 	child_exited chan struct{}
@@ -65,8 +66,18 @@ type window struct {
 	done chan struct{}
 	// The settings of the terminal before the program was run
 	initial_termios unix.Termios
+	// What is left of the data the program reads instead of its terminal, if any
+	stdin *stdin_writer
+	// Set while the daemon is being replaced, see pause_io()
+	is_paused atomic.Bool
+	// The goroutines that end when paused
+	io sync.WaitGroup
+	// Sending on it ends the goroutine that writes replies
+	stop_replies chan struct{}
 	// Held while writing to the program
 	input_mutex sync.Mutex
+	// The input the program has not accepted yet, guarded by input_mutex
+	unwritten []byte
 
 	// Guards the fields below. When also locking the mutex of the daemon, that has to be locked first.
 	mu     sync.Mutex
@@ -120,15 +131,29 @@ func (d *daemon) new_window(uid string, args *NewWindowArgs, conn *net.UnixConn,
 	if args.Size.Columns == 0 || args.Size.Lines == 0 {
 		return nil, protocol_error(err_bad_request, "The size of the window was not specified")
 	}
-	w = &window{
-		uid: uid, d: d, args: *args, had_stdin: args.Stdin != nil, child_exited: make(chan struct{}), done: make(chan struct{}),
-		replies: make(chan []byte, 256), exit_status: unknown_status, size: args.Size,
-	}
-	if w.screen, err = vt.NewScreen(uint(args.Size.Columns), uint(args.Size.Lines), args.Scrollback); err != nil {
+	if w, err = d.new_window_with_screen(uid, args, &args.Terminal, args.Size); err != nil {
 		return nil, err
 	}
-	w.host = &screen_host{Screen: w.screen, da1: "?62;c"}
-	w.host.set_terminal(&args.Terminal)
+	w.had_stdin = args.Stdin != nil
+	if err = w.start_program(); err != nil {
+		w.screen.Close()
+		return nil, err
+	}
+	w.attached = w.new_attachment(c, conn)
+	return w, nil
+}
+
+// A window with a new screen and no program
+func (d *daemon) new_window_with_screen(uid string, args *NewWindowArgs, terminal *TerminalInfo, size WindowSize) (w *window, err error) {
+	w = &window{
+		uid: uid, d: d, args: *args, child_exited: make(chan struct{}), done: make(chan struct{}),
+		replies: make(chan []byte, 256), stop_replies: make(chan struct{}), exit_status: unknown_status, size: size,
+	}
+	if w.screen, err = vt.NewScreen(uint(size.Columns), uint(size.Lines), args.Scrollback); err != nil {
+		return nil, err
+	}
+	w.host = &screen_host{Screen: w.screen, terminal: TerminalInfo{DA1: "?62;c"}}
+	w.host.set_terminal(terminal)
 	w.set_cell_size()
 	w.screen.Output = reply_writer{w}
 	// The client also reads the files and shared memory objects used to
@@ -151,11 +176,6 @@ func (d *daemon) new_window(uid string, args *NewWindowArgs, conn *net.UnixConn,
 	}
 	w.parser = vt.NewParser(w.host)
 	w.parser.KeepUnfinished = true
-	if err = w.start_program(); err != nil {
-		w.screen.Close()
-		return nil, err
-	}
-	w.attached = w.new_attachment(c, conn)
 	return w, nil
 }
 
@@ -206,17 +226,22 @@ func (w *window) start_program() (err error) {
 		err = w.save_termios()
 	}
 	if err == nil {
-		w.cmd = exec.Command(exe, args.Argv[1:]...)
-		w.cmd.Args[0] = args.Argv[0]
-		w.cmd.Env, w.cmd.Dir = env, args.Cwd
-		w.cmd.Stdin, w.cmd.Stdout, w.cmd.Stderr = slave, slave, slave
+		cmd := exec.Command(exe, args.Argv[1:]...)
+		cmd.Args[0] = args.Argv[0]
+		cmd.Env, cmd.Dir = env, args.Cwd
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 		// the terminal is the STDOUT of the program, as its STDIN can be something else
-		w.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 1}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 1}
 		if args.Stdin == nil {
-			err = w.cmd.Start()
+			err = cmd.Start()
 		} else {
-			err = w.start_with_stdin(args.Stdin)
+			err = w.start_with_stdin(cmd, args.Stdin)
 			args.Stdin = nil // free memory
+		}
+		if err == nil {
+			w.pid = cmd.Process.Pid
+			w.d.children[w.pid] = w
+			_ = cmd.Process.Release() // see reap_children()
 		}
 	}
 	if err != nil {
@@ -225,25 +250,40 @@ func (w *window) start_program() (err error) {
 	return err
 }
 
-// Not using exec.Cmd to write the data, as waiting for the program to exit would
-// then also wait for the data to be read, by any process that has the pipe
-func (w *window) start_with_stdin(data []byte) error {
+// Not using exec.Cmd to write the data, as it has to be possible to stop doing that and continue later
+func (w *window) start_with_stdin(cmd *exec.Cmd, data []byte) error {
 	r, wr, err := os.Pipe()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = r.Close() }()
-	w.cmd.Stdin = r
-	if err = w.cmd.Start(); err != nil {
+	cmd.Stdin = r
+	if err = cmd.Start(); err != nil {
 		_ = wr.Close()
 		return err
 	}
-	go func() {
-		// fails when the program does not read all of it
-		_, _ = wr.Write(data)
-		_ = wr.Close()
-	}()
+	w.stdin = &stdin_writer{pipe: wr, data: data}
 	return nil
+}
+
+// Writes the input a program was given to a pipe
+type stdin_writer struct {
+	pipe *os.File // nil when done
+	data []byte
+}
+
+func (s *stdin_writer) run(is_paused *atomic.Bool) {
+	if s.pipe == nil {
+		return
+	}
+	n, err := s.pipe.Write(s.data)
+	if errors.Is(err, os.ErrDeadlineExceeded) && is_paused.Load() {
+		s.data = s.data[n:]
+		return
+	}
+	// other errors are when the program does not read all of it
+	_ = s.pipe.Close()
+	s.pipe, s.data = nil, nil
 }
 
 func set_pty_size(fd int, s WindowSize) error {
@@ -279,25 +319,120 @@ func look_path(name string, env []string, cwd string) (string, error) {
 
 // Start reading the output of the program and the input from the client
 func (w *window) start() {
-	go func() {
-		defer close(w.child_exited)
-		_ = w.cmd.Wait()
-		if ws, ok := w.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			w.exit_status = 128 + int(ws.Signal())
-		} else {
-			w.exit_status = w.cmd.ProcessState.ExitCode()
-		}
-		if w.args.CloseOnChildDeath {
-			_ = w.master.SetReadDeadline(time.Now().Add(drain_output_for))
-		}
-	}()
-	go w.write_replies()
 	// nothing else uses the window yet
 	go w.read_input(w.attached)
-	go w.read_output()
+	if w.stdin != nil {
+		w.io.Go(func() { w.stdin.run(&w.is_paused) })
+	}
+	w.start_io()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.processes_changed() // in case it outputs nothing
+}
+
+func (w *window) start_io() {
+	w.io.Go(w.write_replies)
+	w.io.Add(1)
+	go w.read_output()
+}
+
+// Stop using the pty, without losing any input or output. Returns once nothing
+// uses it. No client must be attached. If the program is just ending, the
+// mutex of the daemon, which must be held, prevents that from being noticed until after resume_io().
+func (w *window) pause_io() {
+	w.is_paused.Store(true)
+	now := time.Now()
+	_ = w.master.SetDeadline(now) // fails if the window has ended
+	if w.stdin != nil && w.stdin.pipe != nil {
+		_ = w.stdin.pipe.SetWriteDeadline(now)
+	}
+	select {
+	case w.stop_replies <- struct{}{}:
+	case <-w.done:
+	}
+	w.io.Wait()
+	w.input_mutex.Lock()
+	defer w.input_mutex.Unlock()
+	for {
+		select {
+		case data := <-w.replies:
+			w.unwritten = append(w.unwritten, data...)
+		default:
+			return
+		}
+	}
+}
+
+func (w *window) is_done() bool {
+	select {
+	case <-w.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// Also used to start using the pty after replacing the daemon
+func (w *window) resume_io() {
+	w.is_paused.Store(false)
+	if w.stdin != nil && w.stdin.pipe != nil {
+		_ = w.stdin.pipe.SetWriteDeadline(time.Time{})
+		w.io.Go(func() { w.stdin.run(&w.is_paused) })
+	}
+	if w.is_done() {
+		return
+	}
+	_ = w.master.SetWriteDeadline(time.Time{})
+	w.set_read_deadline()
+	w.input_mutex.Lock() // so that it is written before any new input
+	go func() {
+		defer w.input_mutex.Unlock()
+		w.write_unwritten()
+	}()
+	w.start_io()
+}
+
+// How long to read output for
+func (w *window) set_read_deadline() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	t := time.Time{}
+	if w.killed {
+		t = time.Now()
+	} else if w.args.CloseOnChildDeath && w.has_exited() {
+		t = time.Now().Add(drain_output_for)
+	}
+	_ = w.master.SetReadDeadline(t)
+}
+
+func (w *window) has_exited() bool {
+	select {
+	case <-w.child_exited:
+		return true
+	default:
+		return false
+	}
+}
+
+// Get the exit status of the program if it has exited. The mutex of the daemon must be held.
+func (w *window) reap() bool {
+	var ws unix.WaitStatus
+	pid, err := unix.Wait4(w.pid, &ws, unix.WNOHANG, nil)
+	if errors.Is(err, unix.EINTR) {
+		return w.reap()
+	}
+	if err == nil && pid != w.pid {
+		return false
+	}
+	switch {
+	case err != nil: // not our child
+	case ws.Signaled():
+		w.exit_status = 128 + int(ws.Signal())
+	default:
+		w.exit_status = ws.ExitStatus()
+	}
+	close(w.child_exited)
+	return true
 }
 
 func (w *window) read_output() {
@@ -309,6 +444,10 @@ func (w *window) read_output() {
 				a.out.wait(max_pending_output)
 			}
 		}
+		if w.is_paused.Load() && errors.Is(err, os.ErrDeadlineExceeded) {
+			w.io.Done()
+			return
+		}
 		// EIO when all the processes using the pty have closed it
 		if err != nil && !errors.Is(err, unix.EINTR) && !errors.Is(err, unix.EAGAIN) {
 			break
@@ -318,6 +457,7 @@ func (w *window) read_output() {
 	w.hangup()
 	_ = w.master.Close()
 	close(w.done)
+	w.io.Done()
 	select {
 	case <-w.child_exited:
 	case <-time.After(exit_status_timeout):
@@ -326,20 +466,16 @@ func (w *window) read_output() {
 }
 
 func (w *window) current_exit_status() int {
-	select {
-	case <-w.child_exited:
+	if w.has_exited() {
 		return w.exit_status
-	default:
-		return unknown_status
 	}
+	return unknown_status
 }
 
 func (w *window) hangup() {
-	select {
-	case <-w.child_exited:
-		// the pid can have been re-used
-	default:
-		_ = unix.Kill(-w.cmd.Process.Pid, unix.SIGHUP)
+	// otherwise the pid can have been re-used
+	if !w.has_exited() {
+		_ = unix.Kill(-w.pid, unix.SIGHUP)
 	}
 }
 
@@ -396,7 +532,21 @@ func (w *window) use_screen(f func()) {
 func (w *window) write_input(data []byte) {
 	w.input_mutex.Lock()
 	defer w.input_mutex.Unlock()
-	_, _ = w.master.Write(data)
+	w.unwritten = append(w.unwritten, data...)
+	w.write_unwritten()
+}
+
+// Must be called with input_mutex held
+func (w *window) write_unwritten() {
+	if w.is_paused.Load() || len(w.unwritten) == 0 {
+		return
+	}
+	n, err := w.master.Write(w.unwritten)
+	if errors.Is(err, os.ErrDeadlineExceeded) && w.is_paused.Load() {
+		w.unwritten = w.unwritten[n:]
+	} else {
+		w.unwritten = w.unwritten[:0]
+	}
 }
 
 func (w *window) write_replies() {
@@ -404,6 +554,8 @@ func (w *window) write_replies() {
 		select {
 		case data := <-w.replies:
 			w.write_input(data)
+		case <-w.stop_replies:
+			return
 		case <-w.done:
 			return
 		}
@@ -536,7 +688,7 @@ func (w *window) info() (ans WindowInfo) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ans = WindowInfo{
-		Uid: w.uid, Argv: w.args.Argv, UnmodifiedArgv: w.args.UnmodifiedArgv, Cwd: w.args.Cwd, Pid: w.cmd.Process.Pid, Title: w.host.title, Attached: w.attached != nil, Size: w.size,
+		Uid: w.uid, Argv: w.args.Argv, UnmodifiedArgv: w.args.UnmodifiedArgv, Cwd: w.args.Cwd, Pid: w.pid, Title: w.host.title, Attached: w.attached != nil, Size: w.size,
 	}
 	if w.ended {
 		s := w.current_exit_status()
