@@ -444,6 +444,9 @@ func TestDomainRunAgain(t *testing.T) {
 	eventually(t, "the window to be removed", func() bool { return len(c.list()[0].Windows) == 1 })
 	_, _, err = run_again(c, uid)
 	expect_code(t, err, err_no_such_window)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
 
 	// input is not available a second time
 	uid, conn = c.run("read x; read y </dev/tty"+wait_for_marker+"exit 2", func(a *NewWindowArgs) { a.Stdin = []byte("input\n") })
