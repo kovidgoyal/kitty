@@ -487,12 +487,17 @@ func TestDomainSignalKey(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// output that arrives together is read together, so wait only for the last part of it
+	expect := func(last, before string) {
+		t.Helper()
+		if got := read_until(t, conn, last); !strings.Contains(got, before) {
+			t.Fatalf("%#v not in: %#v", before, got)
+		}
+	}
 	key()
-	read_until(t, conn, "interrupted")
-	read_until(t, conn, "raw")
+	expect("raw", "interrupted")
 	key() // is not a signal in raw mode
-	read_until(t, conn, "03")
-	read_until(t, conn, "-icanon")
+	expect("-icanon", "03")
 	if err := c.Request("reset-termios", WindowArgs{uid}, nil); err != nil {
 		t.Fatal(err)
 	}
