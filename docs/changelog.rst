@@ -416,6 +416,10 @@ Detailed list of changes
   still being applied to mouse events, such as scrolling, in the unfocused
   kitty window (:iss:`11113`)
 
+- IBus: Fix a key release forwarded by the input method being treated as a
+  second key press, which, for example, caused one forwarded :kbd:`Backspace` to
+  erase two characters (:iss:`11180`)
+
 - Wayland/X11: Fix programs dragging data into kitty not being told the
   correct result of the drop, and dropping files into programs such as the
   dnd kitten failing silently on X11 (:iss:`10944`)
