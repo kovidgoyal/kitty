@@ -727,6 +727,10 @@ Detailed list of changes
   for example, ``send_text all \033`` sent ``3`` instead of :kbd:`Esc`
   (:pull:`11197`)
 
+- :ac:`send_text`, :ac:`paste`: Replace escapes for surrogate code points, such
+  as ``\ud800``, with U+FFFD, as :code:`kitten @` does, instead of creating
+  text that cannot be encoded
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

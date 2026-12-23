@@ -504,7 +504,11 @@ expand_ansi_c_escapes(PyObject *self UNUSED, PyObject *src) {
         hex_digits[hex_digit_idx] = 0;                 \
         if (hex_digit_idx > 0) {                       \
             long val = strtol(hex_digits, NULL, base); \
-            if (val <= 0x10ffff) w(val);               \
+            if (0xd800 <= val && val <= 0xdfff) {      \
+                w(0xfffd);                             \
+            } else if (val <= 0x10ffff) {              \
+                w(val);                                \
+            }                                          \
         }                                              \
         hex_digit_idx = 0;                             \
         state = NORMAL;                                \
@@ -526,16 +530,17 @@ expand_ansi_c_escapes(PyObject *self UNUSED, PyObject *src) {
                 state = NORMAL;
                 break;
             case HEX_DIGIT: {
-                if (hex_digit_idx < max_num_hex_digits && (('0' <= ch && ch <= '9') || ('a' <= ch && ch <= 'f') || ('A' <= ch && ch <= 'F')))
+                if (hex_digit_idx < max_num_hex_digits && (('0' <= ch && ch <= '9') || ('a' <= ch && ch <= 'f') || ('A' <= ch && ch <= 'F'))) {
                     hex_digits[hex_digit_idx++] = ch;
-                else {
+                } else {
                     write_digits(16);
                     idx--;
                 }
             }; break;
             case OCT_DIGIT: {
-                if ('0' <= ch && ch <= '7' && hex_digit_idx < max_num_hex_digits) hex_digits[hex_digit_idx++] = ch;
-                else {
+                if ('0' <= ch && ch <= '7' && hex_digit_idx < max_num_hex_digits) {
+                    hex_digits[hex_digit_idx++] = ch;
+                } else {
                     write_digits(8);
                     idx--;
                 }

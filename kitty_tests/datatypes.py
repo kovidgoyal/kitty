@@ -915,6 +915,8 @@ class TestDataTypes(BaseTest):
             r'a\u1234e': 'a\u1234e',
             r'a\U1f1eez': 'a\U0001f1eez',
             r'a\U110000z': 'az',
+            r'a\ud800z': 'a\ufffdz',
+            r'a\udfff': 'a\ufffd',
             r'a\x1\\': 'a\x01\\',
         }.items():
             actual = expand_ansi_c_escapes(src)
