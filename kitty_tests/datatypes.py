@@ -907,8 +907,16 @@ class TestDataTypes(BaseTest):
             r'a\z\"': 'a\\z"',
             r'a\123b': 'a\123b',
             r'a\128b': 'a\0128b',
+            r'a\101': 'aA',
+            r'\033': '\x1b',
+            r'a\12': 'a\n',
+            r'a\7': 'a\a',
+            r'a\0': 'a\0',
             r'a\u1234e': 'a\u1234e',
             r'a\U1f1eez': 'a\U0001f1eez',
+            r'a\U110000z': 'az',
+            r'a\ud800z': 'a\ufffdz',
+            r'a\udfff': 'a\ufffd',
             r'a\x1\\': 'a\x01\\',
         }.items():
             actual = expand_ansi_c_escapes(src)

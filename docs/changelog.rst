@@ -731,6 +731,15 @@ Detailed list of changes
   :option:`launch --type` that creates no window, and when kitty failed to start
   the editor, which it now reports
 
+- :ac:`send_text`, :ac:`paste`: Fix an octal escape at the end of the text
+  being decoded as hexadecimal, or dropped when it has a single digit, so that,
+  for example, ``send_text all \033`` sent ``3`` instead of :kbd:`Esc`
+  (:pull:`11197`)
+
+- :ac:`send_text`, :ac:`paste`: Replace escapes for surrogate code points, such
+  as ``\ud800``, with U+FFFD, as :code:`kitten @` does, instead of creating
+  text that cannot be encoded
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
