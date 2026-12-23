@@ -612,6 +612,10 @@ Detailed list of changes
   --place` rectangle sometimes being drawn at the current cursor position, or
   followed by an extra newline, when aligned to the right or center
 
+- Custom shaders: The ``bloom``, ``crt``, ``crt-blue``, ``tft`` and ``negative``
+  shaders no longer redraw the screen every 50 ms while kitty is idle, as they
+  are static effects
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
