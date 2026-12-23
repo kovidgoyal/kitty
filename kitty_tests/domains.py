@@ -878,6 +878,55 @@ class TestDomains(BaseTest):
         self.ae(d.program_uids, set())
         forget.assert_called_with(d.address)
 
+    def test_domain_stale_exit_is_not_acknowledged(self):
+        from unittest.mock import MagicMock, patch
+
+        from kitty.domains import Domain, DomainChild, State
+
+        sent = []
+
+        def request(self, cmd, args, callback=None, fd=-1):
+            sent.append(cmd)
+
+        d = Domain('unix:/does-not-exist')
+
+        def exited():
+            d.on_event('exited', {'uid': 'a', 'exit_status': 3})
+
+        def child(state=State.attaching, **kw):
+            ans = DomainChild.for_running_program(d, 'default', 'a', ['sh'], '/', 1, False)
+            ans.state = state
+            for k, v in kw.items():
+                setattr(ans, k, v)
+            d.children[:] = [ans]
+            return ans
+
+        def attach_result(c, **result):
+            c.on_attach_result(MagicMock(), c.size, {'pid': 1, **result}, None)
+
+        with patch.object(Domain, 'request', request), patch.object(Domain, 'program_ended'), patch('kitty.domains.get_boss'):
+            # the window was detached, or is being detached
+            exited()
+            child(State.attached, is_detaching=True)
+            exited()
+            self.ae(sent, [])
+            # the event is for an earlier attachment, as the program had ended before this one
+            c = child()
+            exited()
+            attach_result(c, exit_status=3)
+            self.ae((sent, c.ended_while_disconnected), ([], True))
+            # the program ended after being attached to
+            c = child()
+            exited()
+            self.ae(sent, [])
+            attach_result(c)
+            self.ae((sent, c.wait_status), (['acknowledge-exit'], 3 << 8))
+            # attaching again, as the socket of the window was closed first
+            sent.clear()
+            c = child(has_attached=True)
+            exited()
+            self.ae((sent, c.wait_status), (['acknowledge-exit'], 3 << 8))
+
     def test_domain_on_other_computer_is_not_trusted(self):
         from types import SimpleNamespace
         from unittest.mock import patch

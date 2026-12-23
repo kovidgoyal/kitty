@@ -505,10 +505,12 @@ class Domain:
         child = next((c for c in self.children if c.uid == uid), None) if uid else None
         if event == 'exited':
             exit_code = cast(int, data['exit_status'])
-            # only now does the daemon forget how the program ended
-            self.request('acknowledge-exit', {'uid': uid})
+            # The program can end before the daemon notices that a window was
+            # detached, in which case the exit must not be acknowledged, so
+            # that the daemon remembers it for the next time it is attached to
             if child is not None:
-                child.on_exit(exit_code)
+                if not child.is_detaching:
+                    child.on_exited_event(exit_code)
             elif any(c.state is State.starting for c in self.children):
                 self.early_exits[uid] = exit_code
         elif event == 'process-info' and child is not None:
@@ -794,6 +796,9 @@ class DomainChild(BaseChild):
     # The window is being closed, but its program is to be left running
     is_detaching: bool = False
     take_control_on_attach: bool = False
+    has_attached: bool = False
+    # Received before the first attach was answered
+    exit_while_attaching: int | None = None
     # Only show what the program does, without being able to use it
     is_viewer: bool = False
     # Whether the user is being asked about taking control
@@ -1001,17 +1006,30 @@ class DomainChild(BaseChild):
             self.domain.remove_child(self)
         elif exit_code is not None:
             self.state = State.attached
-            self.on_exit(exit_code)
+            self.acknowledge_exit(exit_code)
         elif not self.window_closed:
             self.on_attached(size)
 
     def on_attached(self, size: tuple[int, int, int, int]) -> None:
         self.state = State.attached
+        self.has_attached = True
         get_boss().domains.on_layout_change()
         if self.size != size:
             self.send_size()
         if not self.is_monitored:
             self.on_io_ended()  # the daemon closed the socket already
+
+    def on_exited_event(self, exit_code: int) -> None:
+        if self.state is State.attaching and not self.has_attached:
+            # this can be about an earlier attachment, the response to attaching tells
+            self.exit_while_attaching = exit_code
+        else:
+            self.acknowledge_exit(exit_code)
+
+    def acknowledge_exit(self, exit_code: int) -> None:
+        # only now does the daemon forget how the program ended
+        self.domain.request('acknowledge-exit', {'uid': self.uid})
+        self.on_exit(exit_code)
 
     def on_exit(self, exit_code: int) -> None:
         self.is_in_daemon = False
@@ -1095,6 +1113,7 @@ class DomainChild(BaseChild):
             ours.close()
             self.attach()
             return
+        exit_while_attaching, self.exit_while_attaching = self.exit_while_attaching, None
         window = get_boss().window_id_map.get(self.window_id)
         if err is not None or window is None:
             ours.close()
@@ -1138,9 +1157,13 @@ class DomainChild(BaseChild):
         # before the state of the screen, which is for this size, is parsed
         window.set_fixed_screen_size(self.fixed_screen_size(result) if read_only else None)
         get_boss().child_monitor.add_child(self.window_id, 0, ours.detach(), window.screen)
-        self.is_monitored = True
+        self.is_monitored = self.has_attached = True
         if (exit_code := result.get('exit_status')) is None:
-            if read_only:
+            if exit_while_attaching is not None:
+                # it ended after being attached to
+                self.state = State.attached
+                self.acknowledge_exit(exit_while_attaching)
+            elif read_only:
                 self.state = State.viewing
                 if not self.is_monitored:
                     self.on_io_ended()
