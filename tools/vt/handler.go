@@ -60,6 +60,7 @@ type Handler interface {
 	CursorUp(n uint)
 	// CSI B and CSI e
 	CursorDown(n uint)
+	VerticalPositionRelative(n uint)
 	// CSI C and CSI a
 	CursorForward(n uint)
 	// CSI D
@@ -272,6 +273,7 @@ func (NoopHandler) InsertCharacters(n uint)                                     
 func (NoopHandler) RepeatCharacter(n uint)                                       {}
 func (NoopHandler) CursorUp(n uint)                                              {}
 func (NoopHandler) CursorDown(n uint)                                            {}
+func (NoopHandler) VerticalPositionRelative(n uint)                              {}
 func (NoopHandler) CursorForward(n uint)                                         {}
 func (NoopHandler) CursorBack(n uint)                                            {}
 func (NoopHandler) CursorNextLine(n uint)                                        {}

@@ -549,6 +549,7 @@ void screen_set_bidi_direction(Screen *self, unsigned int direction, unsigned in
 void screen_cursor_to_column(Screen *self, unsigned int column);
 void screen_cursor_down(Screen *self, unsigned int count /*=1*/);
 void screen_cursor_forward(Screen *self, unsigned int count /*=1*/);
+void screen_vertical_position_relative(Screen *self, unsigned int count /*=1*/);
 void screen_cursor_down1(Screen *self, unsigned int count /*=1*/);
 void screen_cursor_up1(Screen *self, unsigned int count /*=1*/);
 void screen_cursor_to_line(Screen *screen, unsigned int line);

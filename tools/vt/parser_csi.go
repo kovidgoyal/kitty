@@ -353,9 +353,13 @@ func (self *Parser) dispatch_csi() {
 				self.h.CursorUp(n)
 			}
 		}
-	case 'B', 'e': // CUD, VPR
+	case 'B': // CUD
 		if n, ok := self.one_param(1); ok {
 			self.h.CursorDown(n)
+		}
+	case 'e': // VPR
+		if n, ok := self.one_param(1); ok {
+			self.h.VerticalPositionRelative(n)
 		}
 	case 'C', 'a': // CUF, HPR
 		if n, ok := self.one_param(1); ok {

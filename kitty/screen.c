@@ -5332,6 +5332,14 @@ screen_cursor_down(Screen *self, unsigned int count /*=1*/) {
 }
 
 void
+screen_vertical_position_relative(Screen *self, unsigned int count /*=1*/) {
+    // VPR, unlike CUD, is only limited by the bottom margin in origin mode
+    if (count == 0) count = 1;
+    self->cursor->y += MIN(count, self->lines);
+    screen_ensure_bounds(self, false, true);
+}
+
+void
 screen_cursor_down1(Screen *self, unsigned int count /*=1*/) {
     screen_cursor_up(self, count, true, 1);
 }

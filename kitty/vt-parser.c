@@ -1383,8 +1383,8 @@ dispatch_csi(PS *self) {
         case ICH: NO_MODIFIERS(self->csi.secondary, ' ', "Shift left escape code not implemented"); CALL_CSI_HANDLER1(screen_insert_characters, 1);
         case REP: CALL_CSI_HANDLER1(screen_repeat_character, 1);
         case CUU: NO_MODIFIERS(end_modifier, ' ', "Shift right escape code not implemented"); CALL_CSI_HANDLER1(screen_cursor_up2, 1);
-        case CUD:
-        case VPR: CALL_CSI_HANDLER1(screen_cursor_down, 1);
+        case CUD: CALL_CSI_HANDLER1(screen_cursor_down, 1);
+        case VPR: CALL_CSI_HANDLER1(screen_vertical_position_relative, 1);
         case CUF:
         case HPR: CALL_CSI_HANDLER1(screen_cursor_forward, 1);
         case CUB: CALL_CSI_HANDLER1(screen_cursor_back1, 1);

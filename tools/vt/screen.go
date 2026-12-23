@@ -309,6 +309,12 @@ func (self *Screen) cursor_up(count uint, do_carriage_return bool, down bool) {
 	self.ensure_bounds(false, false)
 }
 
+// VPR, unlike CUD, is only limited by the bottom margin in origin mode
+func (self *Screen) VerticalPositionRelative(count uint) {
+	self.Cursor.Y += min(max(count, 1), self.lines)
+	self.ensure_bounds(false, true)
+}
+
 func (self *Screen) Backspace()            { self.cursor_move(1, false, true) }
 func (self *Screen) CursorBack(n uint)     { self.cursor_move(n, false, false) }
 func (self *Screen) CursorForward(n uint)  { self.cursor_move(n, true, false) }

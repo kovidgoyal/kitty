@@ -310,6 +310,13 @@
       {"input": "\\x1b[6;3H\\x1b[A", "cursor": {"x": 2, "y": 4}},
       {"input": "\\x1b[1;3H\\x1b[B", "cursor": {"x": 2, "y": 1}}
     ]},
+    {"name": "vertical_position_relative", "screen": {"cols": 5, "lines": 6}, "steps": [
+      {"input": "\\x1b[2;3H\\x1b[e", "cursor": {"x": 2, "y": 2}},
+      {"input": "\\x1b[2;3H\\x1b[3e", "cursor": {"x": 2, "y": 4}},
+      {"comment": "Unlike CUD, VPR ignores the margins, whether the cursor starts above or inside the region", "input": "\\x1b[3;4r\\x1b[1;3H\\x1b[9e", "cursor": {"x": 2, "y": 5}},
+      {"input": "\\x1b[3;3H\\x1b[9e", "cursor": {"x": 2, "y": 5}},
+      {"comment": "In origin mode VPR stops at the bottom margin", "input": "\\x1b[?6h\\x1b[1;3H\\x1b[9e", "cursor": {"x": 2, "y": 3}}
+    ]},
     {"name": "insert_and_delete_lines", "steps": [
       {"comment": "Lines are inserted at the cursor, pushing lines off the bottom of the screen", "screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;1H\\x1b[2L", "lines": {"0": "00000", "1": "", "2": "", "3": "11111", "4": "22222"}},
       {"comment": "Within the margins, lines below the bottom margin are kept", "screen": {}, "input": "00000\\r\\n11111\\r\\n22222\\r\\n33333\\r\\n44444\\x1b[2;4r\\x1b[2;1H\\x1b[L", "lines": {"0": "00000", "1": "", "2": "11111", "3": "22222", "4": "44444"}},

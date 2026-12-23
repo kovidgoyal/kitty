@@ -681,6 +681,9 @@ Detailed list of changes
   stopping at the bottom margin when it starts above it, as xterm does
   (:pull:`11191`)
 
+- Fix the VPR escape code stopping at the bottom margin of the scroll region
+  when not in origin mode, unlike in xterm
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
