@@ -1145,6 +1145,10 @@ class NotificationManager:
                         self.purge_notification(to_close)
             return None
 
+        if cmd.identifier != prev_cmd.identifier:
+            # prev_cmd is an unfinished, different notification, dont use its payload
+            prev_cmd = self.create_notification_cmd()
+
         if payload_type is PayloadType.unknown:
             self.log(f'OSC 99: unknown payload type: {payload_type}, ignoring payload')
             payload = ''

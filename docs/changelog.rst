@@ -722,6 +722,9 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- Desktop notifications: Fix the text of an unfinished notification being added
+  to the next notification, even when it has a different identifier
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
