@@ -772,62 +772,90 @@ class TestRemoteControl(BaseTest):
         from types import SimpleNamespace
 
         from kitty.boss import Boss as KittyBoss
+        from kitty.search_query_parser import ParseException
         from kitty.tabs import Tab
         from kitty.window import Window as KittyWindow
 
-        class W(SimpleNamespace):
-            __hash__ = object.__hash__
-            __eq__ = object.__eq__
+        # Stand-ins that run the real matching code without a running kitty
+        class W:
             matches = KittyWindow.matches
             matches_query = KittyWindow.matches_query
 
-        class T(SimpleNamespace):
-            __hash__ = object.__hash__
-            __eq__ = object.__eq__
+            def __init__(self, tab: 'T', id: int, cwd: str, cmdline: list[str]) -> None:
+                self.id = id
+                self.child = SimpleNamespace(current_cwd=cwd, cwd=cwd, root_pid=100 + id, cmdline=cmdline, environ={})
+                self.child_title, self.override_title = cmdline[0], None
+                self.user_vars: dict[str, str] = {}
+                self.tabref = lambda: tab
+
+        class T:
             matches_query = Tab.matches_query
+
+            def __init__(self, id: int, title: str) -> None:
+                self.id, self.effective_title = id, title
+                self.windows: list[W] = []
 
             def __iter__(self):
                 return iter(self.windows)
 
-        class B(SimpleNamespace):
+        class B:
             match_tabs = KittyBoss.match_tabs
             match_windows = KittyBoss.match_windows
+            active_session = ''
 
-        tabs, windows = [], []
-        for i, (title, cwd, cmdline) in enumerate((('code', '/home/u/code', ['vim', 'a.py']), ('tmp', '/tmp', ['bash']), ('logs', '/var/log', ['htop']))):
-            child = SimpleNamespace(current_cwd=cwd, cwd=cwd, root_pid=101 + i, cmdline=cmdline, environ={})
-            w = W(id=i + 1, child=child, child_title=title, override_title=None, user_vars={}, effective_session_name='')
-            t = T(id=i + 1, effective_title=title, windows=[w], os_window_id=1, created_in_session_name='')
-            w.tabref = lambda t=t: t
-            tabs.append(t)
-            windows.append(w)
-        tm = SimpleNamespace(tabs=tabs, active_tab=tabs[0], nth_active_tab=lambda n: tabs[n])
-        boss = B(
-            all_tabs=tabs,
-            all_windows=windows,
-            window_id_map={w.id: w for w in windows},
-            active_tab_manager=tm,
-            os_window_map={1: tm},
-            active_tab=tabs[0],
-            active_session='',
-        )
+        tabs: list[T] = []
+        windows: list[W] = []
+        for title, specs in (
+            ('split', (('/tmp', ['bash']), ('/home/u', ['vim', 'notes']))),
+            ('code', (('/src', ['vim', 'a.py']),)),
+            ('logs', (('/var/log', ['htop']),)),
+        ):
+            tab = T(len(tabs) + 1, title)
+            for cwd, cmdline in specs:
+                tab.windows.append(W(tab, len(windows) + 1, cwd, cmdline))
+                windows.append(tab.windows[-1])
+            tabs.append(tab)
+
+        boss = B()
+        boss.all_tabs, boss.all_windows = tabs, windows
+        boss.window_id_map = {w.id: w for w in windows}
+        boss.active_tab = tabs[0]
+        boss.active_tab_manager = SimpleNamespace(tabs=tabs, active_tab=tabs[0], nth_active_tab=lambda n: tabs[n])
+        boss.os_window_map = {1: boss.active_tab_manager}
+
+        def matched(query: str) -> list[str]:
+            return sorted(t.effective_title for t in boss.match_tabs(query))
 
         with patch('kitty.boss.current_focused_os_window_id', return_value=1), patch('kitty.boss.most_recent_session', return_value=''):
             for query, expected in (
-                ('cwd:/tmp', ['tmp']),
-                ('pid:103', ['logs']),
-                ('cmdline:vim', ['code']),
-                ('title:code or cwd:/tmp', ['code', 'tmp']),
-                ('cwd:/tmp or title:code', ['code', 'tmp']),
+                # any window of a tab can match, not only the first one
+                ('cwd:/tmp', ['split']),
+                ('pid:102', ['split']),
+                ('cmdline:notes', ['split']),
+                ('cmdline:vim', ['code', 'split']),
+                # inside boolean expressions
+                ('title:code or cwd:/tmp', ['code', 'split']),
+                ('cwd:/tmp or title:code', ['code', 'split']),
+                ('pid:101 or pid:104', ['logs', 'split']),
                 ('not cwd:/tmp', ['code', 'logs']),
-                ('pid:101 or pid:103', ['code', 'logs']),
-                ('index:0 and cmdline:vim', ['code']),
-                ('recent:1 or cmdline:htop', ['logs', 'tmp']),
-                ('index:x or title:tmp', ['tmp']),
-                ('recent:x or title:tmp', ['tmp']),
+                ('index:1 and cmdline:vim', ['code']),
+                ('recent:2 or cwd:/tmp', ['logs', 'split']),
+                # each term can be matched by a different window of the tab
+                ('cwd:/tmp and cmdline:vim', ['split']),
+                ('(cwd:/home or cwd:/src) and not cmdline:bash', ['code']),
+                # non-numeric index and recent match nothing
+                ('index:x or title:logs', ['logs']),
+                ('recent:x or title:logs', ['logs']),
+                ('recent:x', []),
+                # when no tab matches, fall back to matching windows
+                ('title:htop', ['logs']),
+                ('cwd:/home and not cmdline:bash', ['split']),
             ):
                 with self.subTest(query=query):
-                    self.ae(sorted(t.effective_title for t in boss.match_tabs(query)), expected)
+                    self.ae(matched(query), expected)
+            # index is not a window field, so the fallback rejects it
+            with self.assertRaises(ParseException):
+                matched('index:x')
 
     def test_send_key_excludes_active_window(self):
         windows = [Window(1, 11), Window(2, 11)]

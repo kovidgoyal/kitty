@@ -155,6 +155,8 @@ Where :italic:`field` can be one of: :code:`id`, :code:`index`, :code:`title`, :
 :code:`pid`, :code:`cwd`, :code:`cmdline` :code:`env`, :code:`var`, :code:`state`, :code:`session`, :code:`domain` and :code:`recent`.
 :italic:`query` is the expression to match. Expressions can be either a number or a regular expression, and can be
 :ref:`combined using Boolean operators <search_syntax>`.
+A tab matches :code:`pid`, :code:`cwd`, :code:`cmdline`, :code:`env` or :code:`var` if any of its windows does,
+so terms joined by :code:`and` can be matched by different windows.
 
 The special value :code:`all` matches all tabs.
 
