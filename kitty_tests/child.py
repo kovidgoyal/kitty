@@ -1031,3 +1031,16 @@ class FirstWindowExitCodeTest(BaseTest):
         # No program was started
         with patch('kitty.boss.log_error', errors.append):
             self.ae(FirstWindowExitCode().wait_for_exit(), 1)
+
+
+class BackgroundLaunchTest(BaseTest):
+    def test_background_launch_cwd(self):
+        from kitty.launch import launch, parse_launch_args
+
+        boss = SimpleNamespace(active_window_for_cwd=None, active_window=None, run_background_process=Mock())
+        with patch.dict(os.environ, {'HOME': '/home/someone', 'PROJ': 'proj'}):
+            # expanded as for windows, see Child
+            for cwd, expected in (('~/proj', '/home/someone/proj'), ('$HOME/$PROJ', '/home/someone/proj'), ('/abs/dir', '/abs/dir')):
+                spec = parse_launch_args(['--type=background', f'--cwd={cwd}', 'prog'])
+                launch(boss, spec.opts, spec.args)
+                self.ae(boss.run_background_process.call_args.kwargs['cwd'], expected)

@@ -722,6 +722,10 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- Fix ``~`` and environment variables in :option:`launch --cwd` not being
+  expanded for :code:`launch --type=background` as they are for windows
+  (:pull:`11208`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
