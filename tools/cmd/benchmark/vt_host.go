@@ -31,6 +31,7 @@ type HostOptions struct {
 	Lines       int
 	ReadSize    int
 	CpuProfile  string
+	InMemory    bool
 }
 
 var host_opts HostOptions
@@ -230,6 +231,66 @@ func run_host(benchmarks []string) (err error) {
 	return nil
 }
 
+// Run the benchmarks without a pty, giving the data to the parser from memory, so that only the time taken by the parser
+// and the handler is measured, not that of reading from the pty. benchmark.py --in-memory does the same for C.
+func run_in_memory(benchmarks []string) (err error) {
+	if host_opts.CpuProfile != "" {
+		f, err := os.Create(host_opts.CpuProfile)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		if err = pprof.StartCPUProfile(f); err != nil {
+			return err
+		}
+		defer pprof.StopCPUProfile()
+	}
+	read_buf := make([]byte, host_opts.ReadSize)
+	defer func() { payload_consumer = nil }()
+	payload_consumer = func(p payload, _ run_settings) (duration time.Duration, reps int, err error) {
+		handler, err := new_engine(host_opts.Engine, &reply_writer{fd: -1})
+		if err != nil {
+			return 0, 0, err
+		}
+		parser := vt.NewParser(handler)
+		parser.Parse([]byte(p.setup))
+		data := []byte(p.data + p.end_of_loop)
+		// the first repetition is only to warm up
+		for reps = -1; reps < host_opts.Repetitions; reps++ {
+			for pos := 0; pos < len(data); {
+				// as when reading from a pty, the copy is not part of the measurement
+				n := copy(read_buf, data[pos:])
+				pos += n
+				start := time.Now()
+				parser.Parse(read_buf[:n])
+				if reps > -1 {
+					duration += time.Since(start)
+				}
+			}
+		}
+		return
+	}
+	var results []result
+	for _, b := range all_benchmarks() {
+		if slices.Contains(benchmarks, b.name) {
+			r, err := b.run()
+			if err != nil {
+				return err
+			}
+			results = append(results, r)
+		}
+	}
+	fmt.Printf("Engine: Go parser with %s, %dx%d, scrollback %d, from memory in chunks of %d bytes\n", host_opts.Engine, host_opts.Columns, host_opts.Lines, host_opts.Scrollback, host_opts.ReadSize)
+	mlen := 10
+	for _, r := range results {
+		mlen = max(mlen, len(r.desc))
+	}
+	for _, r := range results {
+		present_result(r, mlen)
+	}
+	return nil
+}
+
 func host_entry_point(root *cli.Command) {
 	sc := root.AddSubCommand(&cli.Command{
 		Name:             "__benchmark_vt__",
@@ -271,7 +332,11 @@ func host_entry_point(root *cli.Command) {
 				}
 				host_opts.resolve_screen_size(size)
 			}
-			if err = run_host(args); err != nil {
+			run := run_host
+			if host_opts.InMemory {
+				run = run_in_memory
+			}
+			if err = run(args); err != nil {
 				ret = 1
 			}
 			return
@@ -283,5 +348,6 @@ func host_entry_point(root *cli.Command) {
 	sc.Add(cli.OptionSpec{Name: "--columns", Default: "0", Type: "int", Help: "The width of the screen in cells, the width of the terminal this is run in, or 80, if zero"})
 	sc.Add(cli.OptionSpec{Name: "--lines", Default: "0", Type: "int", Help: "The height of the screen in cells, the height of the terminal this is run in, or 25, if zero"})
 	sc.Add(cli.OptionSpec{Name: "--cpu-profile", Help: "Write a CPU profile of the parser and the handler, which can be viewed with go tool pprof, to this file"})
+	sc.Add(cli.OptionSpec{Name: "--in-memory", Type: "bool-set", Help: "Give the data to the parser from memory, without using a pty, measuring only the time the parser and the Screen take"})
 	sc.Add(cli.OptionSpec{Name: "--read-size", Default: "1048576", Type: "int", Help: "The size of the buffer reads from the pty are made into, in bytes"})
 }

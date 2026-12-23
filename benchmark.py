@@ -171,6 +171,41 @@ def run_parsing_benchmark(
         sys.stdout.write(str(screen.linebuf))
 
 
+def run_in_memory_benchmark(
+    benchmarks: tuple[str, ...] = PARSING_BENCHMARKS,
+    columns: int = 80,
+    rows: int = 25,
+    cell_width: int = 10,
+    cell_height: int = 20,
+    scrollback: int = 20000,
+    repetitions: int = 500,
+) -> None:
+    "Give the data to the C parser from memory, as kitten __benchmark_vt__ --in-memory does for the Go parser"
+    print(f'Engine: C parser and Screen, {columns}x{rows}, scrollback {scrollback}, from memory')
+    with tempfile.TemporaryDirectory() as tdir:
+        subprocess.check_call([kitten_exe(), '__benchmark__', '--write-data-to', tdir, *benchmarks])
+        for name in benchmarks:
+            screen = Screen(None, rows, columns, scrollback, cell_width, cell_height, BENCHMARK_WINDOW_ID)
+
+            def parse(data: memoryview) -> float:
+                elapsed = 0.0
+                while data:
+                    # as when reading from a pty, the copy is not part of the measurement
+                    data = data[screen.test_commit_write_buffer(data, screen.test_create_write_buffer()) :]
+                    start = time.perf_counter()
+                    screen.test_parse_written_data()
+                    elapsed += time.perf_counter() - start
+                return elapsed
+
+            with open(os.path.join(tdir, f'{name}.setup'), 'rb') as f:
+                parse(memoryview(f.read()))
+            with open(os.path.join(tdir, f'{name}.data'), 'rb') as f:
+                data = memoryview(f.read())
+            parse(data)  # warm up
+            duration = sum(parse(data) for _ in range(repetitions))
+            print(f'  {name:20} : {duration * 1000:8.2f}ms @ {len(data) * repetitions / duration / (1024 * 1024):7.1f} MB/s')
+
+
 def tab_bar_module_at(rev: str) -> ModuleType:
     "Load kitty/tab_bar.py as it is at the specified git revision"
     src = subprocess.check_output(['git', 'show', f'{rev}:kitty/tab_bar.py'], text=True, cwd=os.path.dirname(os.path.abspath(__file__)))
@@ -324,6 +359,12 @@ def main() -> None:
         metavar='GIT_REVISION',
         help='For the tab_bar benchmark, also time kitty/tab_bar.py as it is at the specified git revision, for comparison',
     )
+    p.add_argument(
+        '--in-memory',
+        action='store_true',
+        default=False,
+        help='Give the data to the parser from memory, without using a pty, measuring only the time the parser and Screen take',
+    )
     args = p.parse_args()
 
     if args.perf and not os.environ.get(_UNDER_PERF_ENV):
@@ -343,10 +384,15 @@ def main() -> None:
         argv = [kitten_exe(), '__benchmark_vt__', '--engine', args.engine.partition('-')[2]]
         if args.repetitions is not None:
             argv.extend(['--repetitions', str(args.repetitions)])
+        if args.in_memory:
+            argv.append('--in-memory')
         os.execv(argv[0], argv + args.benchmarks)
     benchmarks = tuple(args.benchmarks) if args.benchmarks else ALL_BENCHMARKS
     if parsing_benchmarks := tuple(b for b in benchmarks if b in PARSING_BENCHMARKS):
-        run_parsing_benchmark(benchmarks=parsing_benchmarks, repetitions=args.repetitions)
+        if args.in_memory:
+            run_in_memory_benchmark(benchmarks=parsing_benchmarks, repetitions=args.repetitions or 500)
+        else:
+            run_parsing_benchmark(benchmarks=parsing_benchmarks, repetitions=args.repetitions)
     if 'tab_bar' in benchmarks:
         run_tab_bar_benchmark(compare_with=args.compare_with, repetitions=args.repetitions)
 

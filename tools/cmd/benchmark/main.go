@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ var _ = fmt.Print
 type Options struct {
 	Repetitions int
 	Output      string
+	WriteDataTo string
 }
 
 // How a benchmark is run
@@ -63,7 +65,44 @@ const misc_unicode = "‘’“”‹›«»‚„ 😀😛😇😈😉😍😎�
 
 var opts Options
 
+const clear_screen = "\x1b[m\x1b[H\x1b[2J"
+const pause_rendering = "\x1b[?2026h"
+const resume_rendering = "\x1b[?2026l"
+
+// What is sent to the terminal by a benchmark
+type payload struct {
+	// Sent once, before the data
+	setup string
+	// Sent repeatedly, data is what is counted, end_of_loop resets the terminal after it
+	data, end_of_loop string
+}
+
+func new_payload(description string, data string, settings run_settings) (ans payload) {
+	state := loop.TerminalStateOptions{Alternate_screen: !settings.main_screen}
+	desc := clear_screen + "Running: " + description + "\r\n"
+	ans.setup = state.SetStateEscapeCodes() + loop.DECTCEM.EscapeCodeToReset()
+	ans.data, ans.end_of_loop = data, desc
+	if settings.bidi {
+		ans.data = "\x1b[8h" + data
+		ans.end_of_loop += "\x1b[8l"
+	}
+	if !settings.render {
+		ans.setup += desc + pause_rendering
+		ans.end_of_loop += resume_rendering + pause_rendering
+	}
+	return
+}
+
+// When set, payloads are given to this function instead of being sent to the
+// terminal, it returns how long they took and the number of repetitions
+var payload_consumer func(p payload, settings run_settings) (duration time.Duration, reps int, err error)
+
 func benchmark_data(description string, data string, settings run_settings) (duration time.Duration, sent_data_size int, reps int, err error) {
+	p := new_payload(description, data, settings)
+	if payload_consumer != nil {
+		duration, reps, err = payload_consumer(p, settings)
+		return duration, reps * len(p.data), reps, err
+	}
 	term, err := tty.OpenControllingTerm(tty.SetRaw)
 	if err != nil {
 		return 0, 0, 0, err
@@ -73,38 +112,20 @@ func benchmark_data(description string, data string, settings run_settings) (dur
 		return term.WriteAllString(data)
 	}
 	state := loop.TerminalStateOptions{Alternate_screen: !settings.main_screen}
-	if err = write_with_retry(state.SetStateEscapeCodes() + loop.DECTCEM.EscapeCodeToReset()); err != nil {
+	if err = write_with_retry(p.setup); err != nil {
 		return
 	}
 	defer func() { _ = write_with_retry(state.ResetStateEscapeCodes() + loop.DECTCEM.EscapeCodeToSet() + reset) }()
 	const count = 3
 
-	const clear_screen = "\x1b[m\x1b[H\x1b[2J"
-	desc := clear_screen + "Running: " + description + "\r\n"
-	const pause_rendering = "\x1b[?2026h"
-	const resume_rendering = "\x1b[?2026l"
-	if !settings.render {
-		if err = write_with_retry(desc + pause_rendering); err != nil {
-			return
-		}
-	}
-
-	end_of_loop_reset := desc
-	if settings.bidi {
-		data = "\x1b[8h" + data
-		end_of_loop_reset += "\x1b[8l"
-	}
 	start := time.Now()
-	if !settings.render {
-		end_of_loop_reset += resume_rendering + pause_rendering
-	}
 	for reps < settings.repetitions {
-		if err = write_with_retry(data); err != nil {
+		if err = write_with_retry(p.data); err != nil {
 			return
 		}
-		sent_data_size += len(data)
+		sent_data_size += len(p.data)
 		reps += 1
-		if err = write_with_retry(end_of_loop_reset); err != nil {
+		if err = write_with_retry(p.end_of_loop); err != nil {
 			return
 		}
 	}
@@ -131,6 +152,29 @@ func benchmark_data(description string, data string, settings run_settings) (dur
 	}
 	duration = time.Since(start)
 	return
+}
+
+// Write what the benchmarks send to the terminal to files in dir, instead of
+// running them: name.setup is sent once followed by name.data repeatedly.
+func write_payloads(dir string, args []string) error {
+	defer func() { payload_consumer = nil }()
+	for _, b := range all_benchmarks() {
+		if !slices.Contains(args, b.name) {
+			continue
+		}
+		payload_consumer = func(p payload, _ run_settings) (time.Duration, int, error) {
+			for ext, data := range map[string]string{"setup": p.setup, "data": p.data + p.end_of_loop} {
+				if err := os.WriteFile(filepath.Join(dir, b.name+"."+ext), []byte(data), 0o600); err != nil {
+					return 0, 0, err
+				}
+			}
+			return time.Second, 1, nil
+		}
+		if _, err := b.run(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func random_string_of_bytes(n int, alphabet string) string {
@@ -549,6 +593,9 @@ func main(args []string) (err error) {
 			return fmt.Errorf("Unknown benchmark: %s, choose from: %s", a, strings.Join(benchmark_names(), ", "))
 		}
 	}
+	if opts.WriteDataTo != "" {
+		return write_payloads(opts.WriteDataTo, args)
+	}
 	var results []result
 	// First warm up the terminal by getting it to render all chars so that font rendering
 	// time is not polluting the benchmarks.
@@ -659,5 +706,9 @@ func EntryPoint(root *cli.Command) {
 	sc.Add(cli.OptionSpec{
 		Name: "--output -o",
 		Help: "Also write the results to the specified file, as JSON. For every benchmark, the file has its name, description, duration, the amount of data sent, the number of repetitions, the throughput in MB per second and, for the text benchmarks, the number of cells drawn per second.",
+	})
+	sc.Add(cli.OptionSpec{
+		Name: "--write-data-to",
+		Help: "Instead of running the benchmarks, write what they send to the terminal to files in the specified directory. For every benchmark, NAME.setup is sent once followed by NAME.data for each repetition.",
 	})
 }

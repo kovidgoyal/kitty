@@ -3,6 +3,8 @@
 package benchmark
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -72,5 +74,30 @@ func TestIndicPayloadIsFixed(t *testing.T) {
 	}
 	if !strings.Contains(a, "কোং") {
 		t.Fatalf("The indic payload is missing a cluster with a two part vowel and an anusvara")
+	}
+}
+
+func TestBenchmarkWritePayloads(t *testing.T) {
+	dir := t.TempDir()
+	if err := write_payloads(dir, []string{"ascii"}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("Unexpected files: %v", entries)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "ascii.data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the text is random, but its size and the reset after it are not
+	if _, cells := ascii_text(); len(data) < cells || !strings.HasSuffix(string(data), resume_rendering+pause_rendering) {
+		t.Fatalf("Unexpected data of %d bytes", len(data))
+	}
+	if payload_consumer != nil {
+		t.Fatal("Benchmarks no longer use the terminal after writing the payloads")
 	}
 }
