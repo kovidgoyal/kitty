@@ -637,6 +637,10 @@ Detailed list of changes
 - choose-fonts kitten: Fix clicking on a family name in the list not selecting
   it
 
+- diff kitten: Fix two removed files with the same contents both being shown
+  as renamed to the same added file, instead of one of them being shown as
+  removed (:pull:`11186`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

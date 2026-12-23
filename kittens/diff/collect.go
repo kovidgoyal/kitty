@@ -341,10 +341,11 @@ func (self *Collection) collect_files(left, right string) error {
 			return err
 		}
 	}
-	for name, rh := range rhash {
+	added_names := utils.Sort(added.AsSlice(), strings.Compare)
+	for _, name := range utils.Sort(removed.AsSlice(), strings.Compare) {
 		found := false
-		for n, ah := range ahash {
-			if ah == rh {
+		for _, n := range added_names {
+			if added.Has(n) && ahash[n] == rhash[name] {
 				ld, _ := data_for_path(left_path_map[name])
 				rd, _ := data_for_path(right_path_map[n])
 				if ld == rd {
