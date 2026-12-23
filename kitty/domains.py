@@ -259,6 +259,8 @@ class Domain:
         self.login_window_id = 0
         # What is running in it, as far as is known, used only if it is on another computer
         self.program_uids: set[str] = set()
+        # Those that ended since the list of programs was requested, which can still include them
+        self.ended_uids: set[str] = set()
         # The programs of windows that were closed, to be ended once connected again
         self.uids_to_kill: set[str] = set()
         self.children: list[DomainChild] = []
@@ -447,6 +449,7 @@ class Domain:
         self.retry_delay = MIN_RETRY_DELAY
         self.close_prompt()
         if self.is_remote:
+            self.ended_uids.clear()
             self.request('list', {}, self.on_list_of_programs)
             for c in self.children:
                 c.on_connected()
@@ -589,14 +592,16 @@ class Domain:
     def on_list_of_programs(self, result: Result, err: DomainError | None) -> None:
         if err is None:
             groups = cast(list[dict[str, list[dict[str, str]]]], result.get('groups') or [])
-            self.program_uids = {w['uid'] for s in groups for w in s['windows']}
+            self.program_uids = {w['uid'] for s in groups for w in s['windows']} - self.ended_uids
             self.update_remembered()
 
     def program_started(self, uid: str) -> None:
+        self.ended_uids.discard(uid)
         self.program_uids.add(uid)
         self.update_remembered()
 
     def program_ended(self, uid: str) -> None:
+        self.ended_uids.add(uid)
         self.program_uids.discard(uid)
         self.update_remembered()
 
