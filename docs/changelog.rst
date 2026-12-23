@@ -671,6 +671,10 @@ Detailed list of changes
 - diff kitten: Fix a character not being highlighted when :opt:`kitten-diff.word_regex`
   matches pieces of a line that touch each other
 
+- diff kitten: Fix nothing being highlighted in a changed line when only the
+  text between words, such as the whitespace, is changed and
+  :opt:`kitten-diff.word_diff_mode` is ``words``
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

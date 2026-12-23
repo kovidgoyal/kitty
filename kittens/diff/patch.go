@@ -275,6 +275,11 @@ func word_diff_center(left, right string, re *regexp.Regexp) Center {
 			ans.right_regions = append(ans.right_regions, Region{offset: rword.offset + cpfx, size: rsize})
 		}
 	}
+	// No words changed, so the change is in the text between them, for
+	// example in the whitespace.
+	if len(ans.left_regions) == 0 && len(ans.right_regions) == 0 {
+		return changed_center(left, right)
+	}
 	return ans
 }
 

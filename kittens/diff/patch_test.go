@@ -84,6 +84,12 @@ func TestWordDiffCenter(t *testing.T) {
 			right_regions: nil,
 		},
 		{
+			// only the whitespace between words changed → fall back to changed_center
+			left: "a b", right: "a  b",
+			left_regions:  nil,
+			right_regions: []Region{{2, 1}},
+		},
+		{
 			// word appended that repeats the last word → fall back to changed_center
 			// changed_center: prefix="x = 1"(5), suffix can't overlap the prefix
 			left: "x = 1", right: "x = 1 1",
