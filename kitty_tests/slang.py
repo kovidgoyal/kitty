@@ -259,6 +259,13 @@ struct vertex_main_Result_0
         self.ae(step(16), 16_000_000)
         self.assertRaises(ValueError, step, -1)
 
+        # Shipped static effects must not redraw every 50 ms while idle, which
+        # is what the default pipeline built for a bare shader would do
+        for name in ('bloom', 'crt', 'crt-blue', 'tft', 'negative'):
+            lines, pipeline_dir = pipeline_definition(name)
+            groups = parse_pipeline_definition(lines, name, pipeline_dir)['groups']
+            self.ae([g['animation_step'] for g in groups], [0], name)
+
     def test_custom_shader_redraw_logic(self):
         from kitty.fast_data_types import custom_shader_needs_render, simulate_custom_shader_render_ticks
 

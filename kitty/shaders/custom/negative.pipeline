@@ -1,0 +1,5 @@
+startgroup
+    # a static effect: redraw only when the content changes, not every 50 ms
+    animation_step 0
+    shaders negative
+endgroup
