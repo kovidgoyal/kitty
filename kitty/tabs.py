@@ -357,8 +357,15 @@ class Tab:  # {{{
 
     def set_enabled_layouts(self, val: Iterable[str]) -> None:
         self.enabled_layouts = [x.lower() for x in val] or ['tall']
-        if self.current_layout.name not in self.enabled_layouts:
-            self._set_current_layout(self.enabled_layouts[0])
+        name = self.current_layout.name
+        # Entries can have options, such as tall:bias=70. The current layout is
+        # kept if it is enabled exactly, or if its bare name is.
+        if self._current_layout_name not in self.enabled_layouts and name not in self.enabled_layouts:
+            variant = next((x for x in self.enabled_layouts if x.partition(':')[0] == name), '')
+            last_used = self._last_used_layout
+            self._set_current_layout(variant or self.enabled_layouts[0])
+            if variant:  # only the options changed, this is not a switch of layout
+                self._last_used_layout = last_used
         self.relayout()
 
     def apply_options(self, is_active: bool) -> None:

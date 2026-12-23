@@ -646,6 +646,10 @@ Detailed list of changes
   letters being rejected, even though they work in :opt:`enabled_layouts` and
   :ac:`remote_control` mappings (:pull:`11187`)
 
+- Fix changing the enabled layouts, via :code:`kitten @ set-enabled-layouts` or
+  reloading the config, switching away from the current layout when it is only
+  enabled with options, such as ``tall:bias=70``
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -677,6 +677,40 @@ class TestLayout(BaseTest):
         q(all_windows)
         self.ae(sorted(q.pairs_root.all_window_ids()), [2, 3, 4])
 
+    def test_set_enabled_layouts_current_layout(self):
+        from kitty.layout.interface import create_layout_object_for
+        from kitty.tabs import Tab as RealTab
+
+        tab = SimpleNamespace(
+            _current_layout_name=None,
+            _used_layouts={},
+            create_layout_object=lambda name: create_layout_object_for(name, 1, 1),
+            mark_tab_bar_dirty=lambda: None,
+            relayout=lambda: None,
+        )
+        tab._set_current_layout = lambda name: RealTab._set_current_layout(tab, name)
+
+        for current, enabled, expected in (
+            # the current layout is enabled with options, it must not switch away from it
+            ('tall', ['stack', 'tall:bias=70'], 'tall:bias=70'),
+            ('tall:bias=30', ['stack', 'tall:bias=70'], 'tall:bias=70'),
+            # enabled exactly, or by its bare name, so it is left alone
+            ('tall:bias=70', ['tall:bias=30', 'tall:bias=70'], 'tall:bias=70'),
+            ('tall:bias=30', ['stack', 'tall'], 'tall:bias=30'),
+            # not enabled at all
+            ('tall', ['stack', 'grid'], 'stack'),
+        ):
+            with self.subTest(current=current, enabled=enabled):
+                tab.current_layout, tab._current_layout_name = create_layout_object_for(current, 1, 1), current
+                tab._last_used_layout = 'grid'
+                before = tab.current_layout
+                RealTab.set_enabled_layouts(tab, enabled)
+                self.ae(tab._current_layout_name, expected)
+                self.ae(tab.current_layout.full_name, expected)
+                self.assertIs(tab.current_layout is before, current == expected)
+                # changing only the options is not a switch to another layout
+                self.ae(tab._last_used_layout, current if expected == 'stack' else 'grid')
+
     def test_layout_opts_serialization(self):
         opts = SplitsLayoutOpts({})
         s = opts.serialized()
