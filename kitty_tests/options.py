@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from unittest.mock import patch
 
 from kitty.constants import SOFTWARE_GPU_DRIVERS, available_gpu_drivers, gpu_driver_path, kitty_exe
 from kitty.fast_data_types import Color, test_cursor_blink_easing_function
@@ -932,6 +933,15 @@ def conf_parsing(self):
     opts = p(f'include {a.name}', num_err=0, bad_line_num=1)
     self.ae(opts.foreground, to_color('red'))
     self.ae(opts.background, to_color('red'))
+    # globinclude with absolute and ~ paths
+    os.makedirs(os.path.join(self.tdir, 'aglob', 'sub'))
+    with open(os.path.join(self.tdir, 'aglob', 'sub', 'x.conf'), 'w') as f:
+        print('selection_foreground blue', file=f)
+    opts = p(f'globinclude {self.tdir}/aglob/**/*.conf', num_err=0)
+    self.ae(opts.selection_foreground, to_color('blue'))
+    with patch.dict(os.environ, {'HOME': self.tdir}):
+        opts = p('globinclude ~/aglob/*/x.conf', num_err=0)
+    self.ae(opts.selection_foreground, to_color('blue'))
 
     # remap_modifier. NOTE: parsing only. Whether the permutation is applied
     # simultaneously rather than sequentially is a property of
