@@ -703,6 +703,10 @@ Detailed list of changes
 - diff kitten: Fix highlighted whitespace not being shown as highlighted when it
   follows other whitespace
 
+- ``edit-in-kitty``: Fix ``--max-file-size`` making the kitten wait forever
+  without opening the editor, as the option was sent to kitty along with the
+  launch options, which kitty refused (:pull:`11196`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
