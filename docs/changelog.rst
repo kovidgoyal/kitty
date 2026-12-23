@@ -562,6 +562,11 @@ Detailed list of changes
   :option:`kitty +kitten hints --prefix-free` is used with a single character
   alphabet
 
+- hyperlinked_grep kitten: Fix ``--kitten hyperlink`` having no effect unless
+  ``none`` was used, so that, for example, ``--kitten hyperlink=matching_lines``
+  still added hyperlinks to the file headers and context lines. A regression
+  from the port to Go in 0.28.0 (:pull:`11170`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

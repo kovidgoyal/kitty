@@ -111,6 +111,7 @@ func parse_args(args ...string) (delegate_to_rg bool, sanitized_args []string, k
 	context_separator := "--"
 	field_context_separator := "-"
 	field_match_separator := "-"
+	hyperlink_option_seen := false
 
 	handle_option_arg := func(key, val string, with_equals bool) error {
 		if key != "kitten" {
@@ -135,6 +136,13 @@ func parse_args(args ...string) (delegate_to_rg bool, sanitized_args []string, k
 			k, v, found := strings.Cut(val, "=")
 			if !found || k != "hyperlink" {
 				return fmt.Errorf("Unknown --kitten option: %s", val)
+			}
+			if !hyperlink_option_seen {
+				// link only the items that are specified, not everything
+				hyperlink_option_seen = true
+				kitten_opts.context_lines = false
+				kitten_opts.file_headers = false
+				kitten_opts.matching_lines = false
 			}
 			for x := range strings.SplitSeq(v, ",") {
 				switch x {
