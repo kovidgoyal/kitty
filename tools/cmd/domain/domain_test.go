@@ -618,8 +618,11 @@ func TestDomainClientReplacesItself(t *testing.T) {
 	if _, err := io.ReadAll(conn); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.read(); err == nil {
-		t.Fatal("The old connection was not closed")
+	// events queued before the connection was closed can still arrive first
+	for {
+		if _, err := a.read(); err != nil {
+			break
+		}
 	}
 	_, err := other.request_with_socket("attach", AttachArgs{Uid: uid, Size: test_size}, nil)
 	expect_code(t, err, err_controlled_elsewhere)
