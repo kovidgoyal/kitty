@@ -58,6 +58,23 @@ action two
         single('some thing.txt', 'ignored')
         self.ae(actions('x:///a.txt'), (KeyAction('one', ()), KeyAction('two', ())))
 
+        def matches(criterion, url):
+            acts = tuple(actions_for_url(url, f'{criterion}\naction launch $FRAGMENT\n'))
+            return acts[0].args if acts else None
+
+        # regular expressions are case sensitive
+        for frag, expected in (('L12', ('L12',)), ('L', None), ('l12', None), ('xL12', None), ('L12x', None)):
+            self.ae(matches('fragment_matches ^L[0-9]+$', f'file:///tmp/a.py#{frag}'), expected, frag)
+            self.ae(matches('url #L[0-9]+$', f'https://x.org/a.py#{frag}'), expected, frag)
+        self.ae(matches(r'fragment_matches ^\D+$', 'file:///tmp/a.py#intro'), ('intro',))
+        self.ae(matches(r'fragment_matches ^\D+$', 'file:///tmp/a.py#12'), None)
+        self.ae(matches(r'fragment_matches \Sb', 'file:///tmp/a.py#a%20b'), None)
+        self.ae(matches(r'fragment_matches \sb', 'file:///tmp/a.py#a%20b'), ('a b',))
+        # the other criteria ignore case
+        for criterion in ('protocol FILE', 'ext PY', 'file A.Py', 'path /TMP/*.py', 'mime TEXT/X-PYTHON'):
+            self.ae(matches(criterion, 'file:///tmp/a.py#X'), ('X',), criterion)
+            self.ae(matches(criterion, 'FILE:///TMP/A.PY#X'), ('X',), criterion)
+
     def test_config_dir_files_ignored(self):
         import tempfile
         from unittest.mock import patch

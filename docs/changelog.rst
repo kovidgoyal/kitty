@@ -509,6 +509,11 @@ Detailed list of changes
   flag, as in ``kitty -T1 x``, being silently dropped. Now an error is
   reported, as is done by kittens (:pull:`11164`)
 
+- :doc:`Open actions <open_actions>`: Fix the regular expression of
+  ``fragment_matches`` being lowercased, so that, for example,
+  ``fragment_matches ^L[0-9]+$`` did not match ``#L12`` and ``\D`` became
+  ``\d`` (:pull:`11165`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

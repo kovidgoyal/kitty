@@ -54,7 +54,9 @@ def parse(lines: Iterable[str]) -> Iterator[OpenAction]:
         if key == 'action':
             raw_actions.append(rest)
         elif key in ('mime', 'ext', 'protocol', 'file', 'path', 'url', 'fragment_matches'):
-            if key != 'url':
+            if key not in ('url', 'fragment_matches'):
+                # url and fragment_matches are regular expressions, matched
+                # against the unchanged URL and fragment
                 rest = rest.lower()
             match_criteria.append(MatchCriteria(key, rest))
         elif key == 'action_alias':
