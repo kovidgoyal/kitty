@@ -351,6 +351,22 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     del dc
     self.assertFalse(os.path.exists(cache_dir))
 
+    # the same data used with multiple keys
+    dc = IconDataCache(base_cache_dir=tdir, max_cache_size=2)
+    dc.add_icon('a', b'1')
+    dc.add_icon('b', b'1')
+    self.ae(dc.get_icon('a'), dc.get_icon('b'))
+    dc.remove_icon('a')
+    self.ae(dc.get_icon('b'), '')
+    # adding already cached data marks it as recently used
+    dc.add_icon('a', b'1')
+    dc.add_icon('b', b'2')
+    dc.add_icon('a', b'1')
+    dc.add_icon('c', b'3')
+    self.ae(set(dc.keys()), {'a', 'c'})
+    self.assertTrue(os.path.exists(dc.get_icon('a')))
+    del dc
+
     # Test icons
     def send_with_icon(data='', n='', g='', N=''):
         m = ''

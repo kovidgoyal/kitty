@@ -722,6 +722,10 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- Desktop notifications: Fix re-sending an icon that is already cached not marking
+  it as recently used, and a cached icon used with more than one ``g`` key
+  resolving to a deleted file after being evicted from the cache
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

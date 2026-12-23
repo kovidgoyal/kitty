@@ -96,7 +96,7 @@ class IconDataCache:
             with open(path, 'wb') as f:
                 f.write(data)
             self.total_size += len(data)
-            self.hash_map[data_hash] = self.hash_map.pop(data_hash, set()) | {key}  # mark this data as being used recently
+        self.hash_map[data_hash] = self.hash_map.pop(data_hash, set()) | {key}  # mark this data as being used recently
         if key:
             self.key_map[key] = data_hash
         self.prune()
