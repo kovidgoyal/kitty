@@ -594,6 +594,10 @@ Detailed list of changes
   text as multiple pastes, which some programs, such as vim, turn into
   corrupted text
 
+- icat kitten: Fix images placed in the first column with
+  :option:`kitty +kitten icat --place` being drawn one column to the right when
+  using Unicode placeholders, which is always the case in tmux (:pull:`11175`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
