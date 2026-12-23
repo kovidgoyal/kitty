@@ -368,6 +368,18 @@ func TestYanking(t *testing.T) {
 	assert_text("aa ")
 	assert_items("bb cc dd")
 
+	// Typing a numeric argument does not break a chain of kills
+	rl.ResetText()
+	rl.kill_ring.clear()
+	rl.add_text("aa bb cc dd")
+	for _, ac := range []Action{ActionKillPreviousSpaceDelimitedWord, ActionNumericArgumentDigit2, ActionKillPreviousSpaceDelimitedWord} {
+		if err := rl.dispatch_key_action(ac); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assert_text("aa ")
+	assert_items("bb cc dd")
+
 	// A kill that finds no word does not move the cursor to another line
 	for _, c := range []struct {
 		text   string

@@ -577,6 +577,10 @@ Detailed list of changes
   no word to delete, which caused text pasted afterwards to go in the wrong
   place
 
+- Line editing in kittens: Fix typing a numeric argument, such as with
+  :kbd:`alt+2`, between two deletions causing :kbd:`ctrl+y` to paste back only
+  the text of the second one
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

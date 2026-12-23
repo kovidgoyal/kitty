@@ -174,8 +174,10 @@ func (self *Readline) handle_numeric_arg(ac Action) {
 		self.keyboard_state.current_numeric_argument = ""
 		self.last_action = ActionAddText
 	} else {
+		// last_action is left unchanged so that the argument does not come
+		// between the previous action and the one it applies to, as in GNU
+		// readline
 		self.keyboard_state.current_numeric_argument += t
-		self.last_action = ac
 	}
 }
 
