@@ -749,10 +749,13 @@ class Boss:
                         'background_opacity': bo,
                     }
 
-    def serialize_state_as_session(self, session_path: str = '', ser_opts: SaveAsSessionOptions | None = None) -> Iterator[str]:
+    def serialize_state_as_session(
+        self, session_path: str = '', ser_opts: SaveAsSessionOptions | None = None, matched_windows: frozenset[Window] | None = None
+    ) -> Iterator[str]:
         if ser_opts is None:
             ser_opts = default_save_as_session_opts()
-        matched_windows = frozenset(self.match_windows(ser_opts.match)) if ser_opts.match else None
+        if matched_windows is None and ser_opts.match:
+            matched_windows = frozenset(self.match_windows(ser_opts.match))
         s = {current_focused_os_window_id(): 2, last_focused_os_window_id(): 1}
         is_first = True
         for os_window_id in sorted(self.os_window_map, key=lambda wid: s.get(wid, 0)):

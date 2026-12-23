@@ -7,7 +7,20 @@ from typing import TYPE_CHECKING
 
 from kitty.constants import appname
 
-from .base import MATCH_TAB_OPTION, MATCH_WINDOW_OPTION, ArgsType, Boss, PayloadGetType, PayloadType, RCOptions, RemoteCommand, ResponseType, Tab, Window
+from .base import (
+    MATCH_TAB_OPTION,
+    MATCH_WINDOW_OPTION,
+    ArgsType,
+    Boss,
+    PayloadGetType,
+    PayloadType,
+    RCOptions,
+    RemoteCommand,
+    RemoteControlErrorWithoutTraceback,
+    ResponseType,
+    Tab,
+    Window,
+)
 
 if TYPE_CHECKING:
     from kitty.cli_stub import LSRCOptions as CLIOptions
@@ -83,8 +96,16 @@ Output in JSON or kitty session format
                 return w.id in window_ids
 
             window_filter = wf
-        elif payload_get('output_format') == 'session':
-            return '\n'.join(boss.serialize_state_as_session())
+        if payload_get('output_format') == 'session':
+            matched_windows = None if window_filter is None else frozenset(filter(window_filter, boss.all_windows))
+            session = '\n'.join(boss.serialize_state_as_session(matched_windows=matched_windows))
+            if not session and matched_windows is not None:
+                # Docks and floats are only saved along with other windows
+                raise RemoteControlErrorWithoutTraceback(
+                    'None of the matching windows can be saved in a session, for example, because they are running UI kittens,'
+                    ' or are docked or floating windows that can only be saved along with other windows'
+                )
+            return session
 
         data = list(boss.list_os_windows(window, tab_filter, window_filter))
         if not payload_get('all_env_vars'):

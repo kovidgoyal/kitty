@@ -387,6 +387,11 @@ class TestSessions(BaseTest):
                         (saved,) = parse_session(path.read_text(), opts, session_path=str(path))
                         self.ae([cast(LaunchSpec, w.launch_spec).args[-1] for w in saved.tabs[0].windows], expected_labels)
 
+            # Windows that are already matched, as by kitten @ ls, are the only ones saved
+            lines = boss.serialize_state_as_session(matched_windows=frozenset({windows[1]}))
+            (saved,) = parse_session('\n'.join(lines), opts)
+            self.ae([cast(LaunchSpec, w.launch_spec).args[-1] for w in saved.tabs[0].windows], ['inherited'])
+
     def test_save_as_session_preserves_literal_dollars(self) -> None:
         from functools import partial
 
