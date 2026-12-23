@@ -495,6 +495,10 @@ Detailed list of changes
 - Fix a rare failure to notice that a background process has exited, when it
   exits immediately after being started
 
+- hints kitten: Fix a :option:`kitty +kitten hints --alphabet` with non-ASCII
+  characters, such as ``фывапролдж``, giving garbled hints that cannot be
+  selected by typing them (:pull:`11162`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
