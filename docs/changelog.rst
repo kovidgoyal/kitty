@@ -627,6 +627,16 @@ Detailed list of changes
   kittens, such as the :doc:`diff </kittens/diff>` kitten, not accepting tabs
   between their parts (:pull:`11178`)
 
+- themes and choose-fonts kittens: Fix non-ASCII characters, such as the
+  ``é`` in Rosé Pine, being garbled when they are highlighted as part of a
+  search match (:pull:`11179`)
+
+- themes and choose-fonts kittens: Fix the highlight color of a search match
+  sometimes spilling over past the end of a long name that is truncated
+
+- choose-fonts kitten: Fix clicking on a family name in the list not selecting
+  it
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

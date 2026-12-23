@@ -2,6 +2,9 @@ package choose_fonts
 
 import (
 	"fmt"
+	"strings"
+	"unicode/utf8"
+
 	"github.com/kovidgoyal/kitty/tools/tui"
 	"github.com/kovidgoyal/kitty/tools/tui/subseq"
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -53,7 +56,8 @@ func limit_lengths(text string) string {
 	if len(t) >= len(text) {
 		return text
 	}
-	return t + "…"
+	// Truncation can leave the highlighting of a removed search match open
+	return strings.TrimSuffix(t, MARK_BEFORE) + "…"
 }
 
 func match(expression string, items []string) []*subseq.Match {
@@ -88,7 +92,8 @@ func apply_search(families []string, expression string, marks ...string) (matche
 		positions := m.Positions
 		for i := len(positions) - 1; i >= 0; i-- {
 			p := positions[i]
-			text = text[:p] + mark_before + text[p:p+1] + mark_after + text[p+1:]
+			_, n := utf8.DecodeRuneInString(text[p:])
+			text = text[:p] + mark_before + text[p:p+n] + mark_after + text[p+n:]
 		}
 		display_strings = append(display_strings, text)
 		matched_families = append(matched_families, m.Text)
@@ -96,9 +101,9 @@ func apply_search(families []string, expression string, marks ...string) (matche
 	return
 }
 
-func make_family_names_clickable(family string) string {
-	id := wcswidth.StripEscapeCodes(family)
-	return tui.InternalHyperlink(family, "family-chosen:"+id)
+// The click id must be the full family name as display_string may be truncated
+func make_family_name_clickable(family, display_string string) string {
+	return tui.InternalHyperlink(display_string, "family-chosen:"+family)
 }
 
 func (self *FamilyList) UpdateFamilies(families []string) {
@@ -109,7 +114,9 @@ func (self *FamilyList) UpdateFamilies(families []string) {
 	} else {
 		self.display_strings = utils.Map(limit_lengths, families)
 	}
-	self.display_strings = utils.Map(make_family_names_clickable, self.display_strings)
+	for i, family := range self.families {
+		self.display_strings[i] = make_family_name_clickable(family, self.display_strings[i])
+	}
 	self.widths = utils.Map(wcswidth.Stringwidth, self.display_strings)
 	self.max_width = utils.Max(0, self.widths...)
 	self.current_idx = 0
