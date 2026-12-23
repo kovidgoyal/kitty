@@ -3583,7 +3583,8 @@ change_os_window_state(PyObject *self UNUSED, PyObject *args) {
 
 static PyObject *
 get_os_window_geometry(PyObject *self UNUSED, PyObject *args) {
-    // The geometry needed to re-create the OS Window, for fullscreen windows this is the geometry from before they were made fullscreen
+    // The geometry needed to re-create the OS Window, for fullscreen windows this is the geometry from before they were made fullscreen,
+    // on the monitor they are currently on
     id_type wid;
     if (!PyArg_ParseTuple(args, "K", &wid)) return NULL;
     OSWindow *w = os_window_for_id(wid);
@@ -3598,6 +3599,7 @@ get_os_window_geometry(PyObject *self UNUSED, PyObject *args) {
             height = w->before_fullscreen.h;
             x = w->before_fullscreen.x;
             y = w->before_fullscreen.y;
+            if (!global_state.is_wayland) move_to_monitor_of_fullscreen_window(w, &x, &y);
         }
     } else if (glfwGetWindowAttrib(w->handle, GLFW_ICONIFIED)) state = WINDOW_MINIMIZED;
     else if (glfwGetWindowAttrib(w->handle, GLFW_MAXIMIZED)) state = WINDOW_MAXIMIZED;

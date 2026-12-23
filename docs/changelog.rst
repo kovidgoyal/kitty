@@ -290,7 +290,8 @@ Detailed list of changes
 - :opt:`remember_window_position` now also applies to an OS window created when
   there are no others, such as by clicking the dock icon on macOS. Also fix the
   wrong position being remembered for fullscreen OS windows, and the position
-  being ignored after closing one on macOS (:pull:`11161`)
+  being ignored after closing one on macOS. Session files now also record the
+  monitor a fullscreen OS window is currently on (:pull:`11161`)
 
 - Fix several crashes: when pressing a key immediately after clicking a
   hyperlink that opens an overlay window (:iss:`10953`), when a watcher
