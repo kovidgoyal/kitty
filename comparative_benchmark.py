@@ -120,6 +120,25 @@ def kitty_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
     return [kitty_exe(), '--config', conf] + cmd
 
 
+def kitty_domain_address() -> str:
+    return f'local:comparative-benchmark-{os.getpid()}'
+
+
+def kitty_domain_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
+    session = write_file(os.path.join(d, 'domain.session'), f'launch --domain={kitty_domain_address()} {shlex.join(cmd)}\n')
+    return kitty_cmd(d, ['--session', session], s)
+
+
+def kitty_domain_cleanup(d: str) -> None:
+    # The daemon of the domain keeps running after kitty exits
+    subprocess.run(
+        [kitten_exe(), 'domain', 'kill', kitty_domain_address()],
+        env=clean_env(os.path.join(d, 'xdg')),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 def ghostty_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
     conf = write_file(
         os.path.join(d, 'ghostty.conf'),
@@ -246,6 +265,7 @@ def all_terminals() -> list[Terminal]:
         Terminal('xterm', 'xterm', xterm_cmd, ['xterm', '-version'], needs_x11=True),
         Terminal('foot', 'foot', foot_cmd, ['foot', '--version']),
         Terminal('kitty', kitty_exe(), kitty_cmd, [kitty_exe(), '--version']),
+        Terminal('kitty+domain', kitty_exe(), kitty_domain_cmd, [kitty_exe(), '--version'], kitty_domain_cleanup),
         Terminal('ghostty', 'ghostty', ghostty_cmd, ['ghostty', '--version']),
         Terminal('alacritty', 'alacritty', alacritty_cmd, ['alacritty', '--version']),
         Terminal('wezterm', 'wezterm', wezterm_cmd, ['wezterm', '--version']),

@@ -99,6 +99,7 @@ Terminal                     ASCII  Unicode  CSI    Colors  Images  Average
 ===========================  =====  =======  =====  ======  ======  =======
 kitty 1.0.0                  570.1  198.4    207.1  282.9   836.9   419.1
 ghostty 1.4.0                524.8  150.5    164.7  192.8   843.1   375.2
+kitty 1.0.0 + domain         280.3  142.6    127.0  167.4   600.5   263.6
 foot 1.28.0                  306.6  101.9    64.4   328.5   496.7   259.6
 alacritty 0.17.0             161.9  119.6    79.4   239.7   421.8   204.5
 ptyxis 50.1                  280.1  97.8     40.0   148.7   263.2   165.9
@@ -210,7 +211,9 @@ four fastest terminals are below.
    uses the same VTE terminal widget as GNOME Terminal. Alacritty+tmux is
    included to show the effect of putting a terminal multiplexer into the mix
    and because alacritty isn't remotely comparable to any of the other
-   terminals feature wise without tmux.
+   terminals feature wise without tmux. kitty + domain is kitty running the
+   benchmark in a :doc:`domain </kittens/daemon>` on the same computer, which
+   keeps programs running when kitty quits, as tmux does, at a much lower cost.
 
 .. note::
 

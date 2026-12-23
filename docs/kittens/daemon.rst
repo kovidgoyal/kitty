@@ -64,9 +64,9 @@ of what is on the screen, so that it can be restored later.
   which is costly. For example, :ref:`running tmux makes alacritty more than
   five times slower <throughput_table>`. The daemon of a domain also has to
   process the output, so domains are not free, but they cost much less. In the
-  same benchmarks, with a domain on the local computer, kitty in a domain is
-  a little over two times slower than without one, and about five times faster
-  than kitty running tmux.
+  :ref:`same benchmarks <throughput_table>`, with a domain on the local computer,
+  kitty in a domain is a little over one and a half times slower than without
+  one, and about seven times faster than kitty running tmux.
 * **Nothing new to learn**: the windows are normal kitty windows. The shortcuts,
   :doc:`layouts </layouts>`, tabs, mouse, scrollback and search you already use
   work in them. There is no prefix key and no second status bar or configuration
