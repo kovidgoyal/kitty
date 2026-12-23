@@ -104,7 +104,8 @@ The name or path to the config file to edit. Relative paths are interpreted
 with respect to the kitty config directory. By default the kitty config file,
 kitty.conf is edited. This is most useful if you add :code:`include themes.conf`
 to your kitty.conf and then have the kitten operate only on :file:`themes.conf`,
-allowing :code:`kitty.conf` to remain unchanged.
+allowing :code:`kitty.conf` to remain unchanged. The theme itself is written to
+:file:`current-theme.conf` in the same directory as this file.
 """.format
 
 

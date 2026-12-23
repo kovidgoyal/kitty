@@ -262,3 +262,33 @@ func TestApplySearch(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveInConf(t *testing.T) {
+	config_dir := t.TempDir()
+	other_dir := t.TempDir()
+	theme := &Theme{metadata: &ThemeMetadata{Name: "Red"}, code: "background red"}
+	// kitty resolves includes relative to the directory of the including file
+	// so current-theme.conf must be next to the file that includes it
+	for config_file_name, theme_dir := range map[string]string{
+		"kitty.conf":         config_dir,
+		"conf.d/themes.conf": filepath.Join(config_dir, "conf.d"),
+		filepath.Join(other_dir, "x", "themes.conf"): filepath.Join(other_dir, "x"),
+	} {
+		if err := os.MkdirAll(theme_dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := theme.SaveInConf(config_dir, "none", config_file_name); err != nil {
+			t.Fatal(err)
+		}
+		confpath := config_file_name
+		if !filepath.IsAbs(confpath) {
+			confpath = filepath.Join(config_dir, confpath)
+		}
+		if raw, err := os.ReadFile(confpath); err != nil || !strings.Contains(string(raw), "\ninclude current-theme.conf\n") {
+			t.Fatalf("%s does not include current-theme.conf: %v", confpath, err)
+		}
+		if raw, err := os.ReadFile(filepath.Join(theme_dir, "current-theme.conf")); err != nil || string(raw) != "background red" {
+			t.Fatalf("current-theme.conf not written next to %s: %v", config_file_name, err)
+		}
+	}
+}
