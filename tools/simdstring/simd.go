@@ -38,7 +38,7 @@ func portable_impl() *impl_set {
 		"portable",
 		index_byte_simd, index_byte_string_simd, index_byte2_simd, index_byte2_string_simd,
 		index_c0_simd, index_c0_string_simd, not_index_byte_simd, not_index_byte_string_simd,
-		not_index_byte2_simd, not_index_byte2_string_simd,
+		not_index_byte2_simd, not_index_byte2_string_simd, index_byte_pair_simd,
 	}
 }
 

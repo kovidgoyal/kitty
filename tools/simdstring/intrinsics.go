@@ -60,6 +60,7 @@ type impl_set struct {
 	not_index_byte_string  func(text string, b byte) int
 	not_index_byte2        func(data []byte, a, b byte) int
 	not_index_byte2_string func(text string, a, b byte) int
+	index_byte_pair        func(data []byte, a, b byte) int
 }
 
 func scalar_impl() *impl_set {
@@ -67,7 +68,7 @@ func scalar_impl() *impl_set {
 		"scalar",
 		index_byte_scalar, index_byte_string_scalar, index_byte2_scalar, index_byte2_string_scalar,
 		index_c0_scalar, index_c0_string_scalar, not_index_byte_scalar, not_index_byte_string_scalar,
-		not_index_byte2_scalar, not_index_byte2_string_scalar,
+		not_index_byte2_scalar, not_index_byte2_string_scalar, index_byte_pair_scalar,
 	}
 }
 
@@ -83,7 +84,6 @@ func init() {
 		IndexC0, IndexC0String = i.index_c0, i.index_c0_string
 		NotIndexByte, NotIndexByteString = i.not_index_byte, i.not_index_byte_string
 		NotIndexByte2, NotIndexByte2String = i.not_index_byte2, i.not_index_byte2_string
-		// there are no architecture specific implementations of this
-		IndexBytePair = index_byte_pair_simd
+		IndexBytePair = i.index_byte_pair
 	}
 }

@@ -5,7 +5,6 @@
 package simdstring
 
 import (
-	"encoding/binary"
 	"math/bits"
 	"simd"
 	"simd/archsimd"
@@ -45,6 +44,7 @@ func simd_impls() []*impl_set {
 			index_c0_16, func(t string) int { return index_c0_16(bytes_of_string(t)) },
 			not_index_byte_16, func(t string, b byte) int { return not_index_byte_16(bytes_of_string(t), b) },
 			not_index_byte2_16, func(t string, a, b byte) int { return not_index_byte2_16(bytes_of_string(t), a, b) },
+			index_byte_pair_16,
 		}
 	case 32:
 		ans = &impl_set{
@@ -54,6 +54,7 @@ func simd_impls() []*impl_set {
 			index_c0_32, func(t string) int { return index_c0_32(bytes_of_string(t)) },
 			not_index_byte_32, func(t string, b byte) int { return not_index_byte_32(bytes_of_string(t), b) },
 			not_index_byte2_32, func(t string, a, b byte) int { return not_index_byte2_32(bytes_of_string(t), a, b) },
+			index_byte_pair_32,
 		}
 	default:
 		ans = &impl_set{
@@ -63,6 +64,7 @@ func simd_impls() []*impl_set {
 			index_c0_64, func(t string) int { return index_c0_64(bytes_of_string(t)) },
 			not_index_byte_64, func(t string, b byte) int { return not_index_byte_64(bytes_of_string(t), b) },
 			not_index_byte2_64, func(t string, a, b byte) int { return not_index_byte2_64(bytes_of_string(t), a, b) },
+			index_byte_pair_64,
 		}
 	}
 	return []*impl_set{ans, portable_impl()}
@@ -135,25 +137,6 @@ func found_at64(off int, m uint64) int {
 // compiled to a full 64 byte load followed by masking, instead of a masked
 // load, and so can fault when the data is just before an unmapped page.
 
-// Load 1 to 15 bytes into a vector without reading outside data. Returns
-// the vector and k, the largest power of two <= len(data). The first k lanes
-// are data[:k] and the next k lanes are data[len(data)-k:], overlapping.
-func load_short16(data []byte) (archsimd.Uint8x16, int) {
-	var lo, hi uint64
-	l, k := len(data), 8
-	switch {
-	case l >= 8:
-		lo, hi = binary.LittleEndian.Uint64(data), binary.LittleEndian.Uint64(data[l-8:])
-	case l >= 4:
-		lo, k = uint64(binary.LittleEndian.Uint32(data))|uint64(binary.LittleEndian.Uint32(data[l-4:]))<<32, 4
-	case l >= 2:
-		lo, k = uint64(binary.LittleEndian.Uint16(data))|uint64(binary.LittleEndian.Uint16(data[l-2:]))<<16, 2
-	default:
-		lo, k = uint64(data[0])*0x101, 1
-	}
-	return archsimd.Uint64x2{}.SetElem(0, lo).SetElem(1, hi).AsUint8x16(), k
-}
-
 // Convert the bitmask for a vector returned by load_short16() for l bytes
 // to the index of the first matching byte or -1. The bits for the second k
 // lanes are moved to the positions in data they were loaded from.
@@ -189,3 +172,5 @@ func c0_mask64(v, space, del archsimd.Uint8x64) archsimd.Mask8x64 {
 // in simd.go, which on amd64 are only used for emulation.
 func first_true(m simd.Mask8s) int  { return first_true_portable(m) }
 func first_false(m simd.Mask8s) int { return first_false_portable(m) }
+
+func reinterpret_as_bytes(v archsimd.Uint64x2) archsimd.Uint8x16 { return v.AsUint8x16() }

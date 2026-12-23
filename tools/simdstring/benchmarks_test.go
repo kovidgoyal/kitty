@@ -166,3 +166,17 @@ func BenchmarkUTF8DecodeToEsc(b *testing.B) {
 		t(name, "scalar")
 	}
 }
+
+func BenchmarkIndexBytePair(b *testing.B) {
+	for _, pos := range sizes {
+		// lone first bytes of the pair must not slow it down
+		data := haystack('q', 'x', pos+1)
+		for which, f := range map[string]func([]byte, byte, byte) int{"simdstring": IndexBytePair, "scalar": index_byte_pair_scalar} {
+			b.Run(fmt.Sprintf("%s_sz=%d", which, pos), func(b *testing.B) {
+				for b.Loop() {
+					f(data, 'q', 'x')
+				}
+			})
+		}
+	}
+}

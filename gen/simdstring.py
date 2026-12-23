@@ -114,6 +114,66 @@ def generate_function(name: str, op: Op, w: int) -> list[str]:
     return lines
 
 
+# Find the byte a immediately followed by b. The vector at every position is
+# compared with a and the one at the next position with b.
+def generate_pair_function(w: int) -> list[str]:
+    lines: list[str] = []
+
+    def a(indent: int, line: str) -> None:
+        lines.append('\t' * indent + line)
+
+    def needles(indent: int, width: int) -> None:
+        a(indent, f'na, nb := archsimd.BroadcastUint8x{width}(a), archsimd.BroadcastUint8x{width}(b)')
+
+    def mask(width: int, off: str) -> str:
+        return f'load{width}(p, {off}).Equal(na).And(load{width}(q, {off}).Equal(nb))'
+
+    a(0, f'func index_byte_pair_{w}(data []byte, a, b byte) int {{')
+    a(1, '// the number of positions at which the pair can start')
+    a(1, 'l := len(data) - 1')
+    a(1, 'if l < 16 {')
+    a(2, 'if l < 1 {')
+    a(3, 'return -1')
+    a(2, '}')
+    a(2, 'v, k := load_short16(data[:l])')
+    a(2, 'u, _ := load_short16(data[1:])')
+    needles(2, 16)
+    a(2, 'return short_index16(v.Equal(na).And(u.Equal(nb)).ToBits(), k, l)')
+    a(1, '}')
+    a(1, 'p := unsafe.Pointer(unsafe.SliceData(data))')
+    a(1, 'q := unsafe.Add(p, 1)')
+    for h in (16, 32) if w == 64 else (16,):
+        a(1, f'if l < {2 * h} {{')
+        needles(2, h)
+        a(2, f'lo := {mask(h, "0")}.ToBits()')
+        a(2, f'hi := {mask(h, f"l-{h}")}.ToBits()')
+        a(2, f'return pair_index(uint64(lo), uint64(hi), {h}, l)')
+        a(1, '}')
+    needles(1, w)
+    a(1, f'if m := {mask(w, "0")}.ToBits(); m != 0 {{')
+    a(2, f'return bits.TrailingZeros{w}(m)')
+    a(1, '}')
+    a(1, f'last := l - {w}')
+    a(1, f'i := aligned_start(data, {w})')
+    n = UNROLL[w]
+    a(1, f'for ; i+{(n - 1) * w} < last; i += {n * w} {{')
+    for j in range(n):
+        a(2, f'c{j} := {mask(w, f"i+{j * w}" if j else "i")}')
+    combined = 'c0' + ''.join(f'.Or(c{j})' for j in range(1, n))
+    a(2, f'if {combined}.ToBits() != 0 {{')
+    a(3, 'break')
+    a(2, '}')
+    a(1, '}')
+    a(1, f'for ; i < last; i += {w} {{')
+    a(2, f'if m := {mask(w, "i")}.ToBits(); m != 0 {{')
+    a(3, f'return i + bits.TrailingZeros{w}(m)')
+    a(2, '}')
+    a(1, '}')
+    a(1, f'return found_at{w}(last, {mask(w, "last")}.ToBits())')
+    a(0, '}')
+    return lines
+
+
 def generate_simdstring_amd64() -> str:
     lines = [
         '//go:build goexperiment.simd && amd64',
@@ -130,4 +190,6 @@ def generate_simdstring_amd64() -> str:
         for name, op in ops.items():
             lines.append('')
             lines.extend(generate_function(name, op, w))
+        lines.append('')
+        lines.extend(generate_pair_function(w))
     return '\n'.join(lines)

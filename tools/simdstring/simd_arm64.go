@@ -30,6 +30,7 @@ func simd_impls() []*impl_set {
 		index_c0_neon, func(t string) int { return index_c0_neon(bytes_of_string(t)) },
 		not_index_byte_neon, func(t string, b byte) int { return not_index_byte_neon(bytes_of_string(t), b) },
 		not_index_byte2_neon, func(t string, a, b byte) int { return not_index_byte2_neon(bytes_of_string(t), a, b) },
+		index_byte_pair_neon,
 	}, portable_impl()}
 }
 
@@ -46,6 +47,12 @@ func nibble_mask(m archsimd.Mask8x16, shr4 archsimd.Int16x8) uint64 {
 
 // Return a nibble mask with the nibbles for the first n bytes set
 func valid_nibbles(n int) uint64 { return ^uint64(0) >> (64 - 4*uint(n)) }
+
+// The equivalent of short_index16() for a nibble mask
+func short_nibble_index(m uint64, k, l int) int {
+	low := valid_nibbles(k)
+	return found_at_nibble(0, m&low|(m>>uint(4*k)&low)<<uint(4*(l-k)))
+}
 
 // Return off + index of the lowest set nibble in m or -1 if m is zero
 func found_at_nibble(off int, m uint64) int {
@@ -176,3 +183,36 @@ func not_index_byte2_neon(data []byte, a, b byte) int {
 // in simd.go, which on arm64 are only used for emulation.
 func first_true(m simd.Mask8s) int  { return first_true_portable(m) }
 func first_false(m simd.Mask8s) int { return first_false_portable(m) }
+
+// Find a immediately followed by b, comparing the vector at every position
+// with a and the one at the next position with b
+func index_byte_pair_neon(data []byte, a, b byte) int {
+	// the number of positions at which the pair can start
+	l := len(data) - 1
+	if l < 1 {
+		return -1
+	}
+	na, nb := archsimd.BroadcastUint8x16(a), archsimd.BroadcastUint8x16(b)
+	shr4 := archsimd.BroadcastInt16x8(-4)
+	if l < 16 {
+		// not LoadUint8x16Part(), which is not inlined
+		v, k := load_short16(data[:l])
+		u, _ := load_short16(data[1:])
+		return short_nibble_index(nibble_mask(v.Equal(na).And(u.Equal(nb)), shr4), k, l)
+	}
+	v, u := archsimd.LoadUint8x16(data), archsimd.LoadUint8x16(data[1:])
+	if m := nibble_mask(v.Equal(na).And(u.Equal(nb)), shr4); m != 0 {
+		return bits.TrailingZeros64(m) >> 2
+	}
+	last := l - 16
+	for i := aligned_start(data, 16); i < last; i += 16 {
+		v, u := archsimd.LoadUint8x16(data[i:]), archsimd.LoadUint8x16(data[i+1:])
+		if m := nibble_mask(v.Equal(na).And(u.Equal(nb)), shr4); m != 0 {
+			return i + bits.TrailingZeros64(m)>>2
+		}
+	}
+	v, u = archsimd.LoadUint8x16(data[last:]), archsimd.LoadUint8x16(data[last+1:])
+	return found_at_nibble(last, nibble_mask(v.Equal(na).And(u.Equal(nb)), shr4))
+}
+
+func reinterpret_as_bytes(v archsimd.Uint64x2) archsimd.Uint8x16 { return v.ReshapeToUint8s() }

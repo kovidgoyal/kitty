@@ -15,5 +15,3 @@ func simd_vector_size() int { return 0 }
 func simd_impls() []*impl_set { return nil }
 
 func portable_impl() *impl_set { return nil }
-
-func index_byte_pair_simd(data []byte, a, b byte) int { return index_byte_pair_scalar(data, a, b) }

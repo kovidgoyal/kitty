@@ -69,6 +69,7 @@ func check_all(t *testing.T, haystack []byte, a, b byte) {
 			{"NotIndexByteString", s.not_index_byte_string(text, a), i.not_index_byte_string(text, a)},
 			{"NotIndexByte2", s.not_index_byte2(haystack, a, b), i.not_index_byte2(haystack, a, b)},
 			{"NotIndexByte2String", s.not_index_byte2_string(text, a, b), i.not_index_byte2_string(text, a, b)},
+			{"IndexBytePair", s.index_byte_pair(haystack, a, b), i.index_byte_pair(haystack, a, b)},
 		} {
 			if r.actual != r.expected {
 				t.Helper()
@@ -179,7 +180,7 @@ func TestSIMDStringOpsAllVectorSizes(t *testing.T) {
 	for _, sz := range sizes {
 		t.Run(fmt.Sprintf("vector_size=%d", sz), func(t *testing.T) {
 			t.Parallel()
-			cmd := exec.Command(os.Args[0], "-test.run=^TestSIMDStringOps$", "-test.count=1")
+			cmd := exec.Command(os.Args[0], "-test.run=^(TestSIMDStringOps|TestIndexBytePair)$", "-test.count=1")
 			// The leading + allows using a size even if the CPU does not
 			// support every operation in the simd package at that size
 			cmd.Env = append(os.Environ(), fmt.Sprintf("GODEBUG=simd=+%d", sz*8), fmt.Sprintf("%s=%d", vector_size_env_var, sz))
@@ -219,24 +220,29 @@ func TestSIMDDispatch(t *testing.T) {
 
 func TestIndexBytePair(t *testing.T) {
 	t.Parallel()
+	impls := append([]*impl_set{scalar_impl()}, get_impls_to_test()...)
 	check := func(data []byte) {
 		expected := bytes.Index(data, []byte("ab"))
-		for name, f := range map[string]func([]byte, byte, byte) int{"scalar": index_byte_pair_scalar, "active": IndexBytePair} {
-			if actual := f(data, 'a', 'b'); actual != expected {
-				t.Fatalf("%s failed in %q: expected: %d != actual: %d", name, data, expected, actual)
+		for _, i := range impls {
+			if actual := i.index_byte_pair(data, 'a', 'b'); actual != expected {
+				t.Fatalf("%s failed in %q: expected: %d != actual: %d at vector size: %d", i.name, data, expected, actual, simd_vector_size())
 			}
 		}
 	}
 	// Sizes around multiples of the vector size, with the pair at every
 	// position, including straddling two vectors, amid lone a and b bytes
+	buf, _ := aligned_slice(512, 64)
 	for size := range 200 {
-		for _, filler := range []byte{'.', 'a', 'b'} {
-			data := bytes.Repeat([]byte{filler}, size)
-			check(data)
-			for pos := range max(0, size-1) {
-				copy(data[pos:], "ab")
+		for _, offset := range []int{0, 1, 63} {
+			data := buf[offset : offset+size]
+			for _, filler := range []byte{'.', 'a', 'b'} {
+				memset(data, filler)
 				check(data)
-				data[pos], data[pos+1] = filler, filler
+				for pos := range max(0, size-1) {
+					copy(data[pos:], "ab")
+					check(data)
+					data[pos], data[pos+1] = filler, filler
+				}
 			}
 		}
 	}
