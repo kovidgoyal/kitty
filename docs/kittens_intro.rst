@@ -5,7 +5,6 @@ Extend with kittens
 
 .. toctree::
    :hidden:
-   :glob:
 
    kittens/icat
    kittens/diff
@@ -24,9 +23,13 @@ Extend with kittens
    kittens/hyperlinked_grep
    kittens/transfer
    kittens/ssh
-   kittens/daemon
    kittens/custom
-   kittens/*
+   kittens/broadcast
+   kittens/clipboard
+   kittens/desktop-ui
+   kittens/developing-builtin-kittens
+   kittens/notify
+   kittens/query_terminal
 
 |kitty| has a framework for easily creating terminal programs that make use of
 its advanced features. These programs are called kittens. They are used both to
