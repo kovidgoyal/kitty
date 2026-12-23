@@ -202,13 +202,19 @@ func (self *HistoryBuf) Push(line Line) error {
 
 // Push a line whose styles are known to be valid, such as a view of a buffer
 func (self *HistoryBuf) push(line Line) {
-	pos := (self.start_of_data + self.count) % self.ynum
+	// both are at most ynum, avoid the division as this is done for every line that is scrolled
+	pos := self.start_of_data + self.count
+	if pos >= self.ynum {
+		pos -= self.ynum
+	}
 	self.num_pushed++
 	if self.count == self.ynum {
 		if self.pagerhist != nil {
 			self.pagerhist.push(self.line_at_readonly(self.start_of_data), self.Hyperlinks, self.neighbour_row)
 		}
-		self.start_of_data = (self.start_of_data + 1) % self.ynum
+		if self.start_of_data++; self.start_of_data >= self.ynum {
+			self.start_of_data = 0
+		}
 	} else {
 		self.count++
 	}

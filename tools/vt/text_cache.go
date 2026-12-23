@@ -38,10 +38,23 @@ type TextCache struct {
 	adds_between_gcs   uint32
 	// The style table of the screen this cache belongs to
 	Styles *CellStyleTable
+	// The buffers that were in use before the last garbage collection, for the next one to use, so that a program that
+	// outputs many different texts does not cause large allocations at every collection. The new entries are then also
+	// written to memory that is likely in the CPU cache.
+	spare text_cache_buffers
 	// The glyphs registered with the glyph protocol by the screen and those bound to entries. Separate from the
 	// cache so that they can be released when the cache is no longer used, see NewTextCache().
 	glyphs *text_cache_glyphs
 }
+
+type text_cache_buffers struct {
+	chars        []rune
+	meta         []text_cache_meta
+	table, remap []uint32
+}
+
+// Buffers for more entries than this are not kept for the next garbage collection, to not hold on to a lot of memory
+const max_spare_text_cache_entries = 64 * 1024
 
 type bound_chars struct {
 	text  string
@@ -154,9 +167,22 @@ func (self *TextCache) GetOrInsertCharsWithGlyph(chars []rune, glyph *vg_glyph) 
 
 // Empty the cache, with room for the number of entries expected so that the buffers need no growing
 func (self *TextCache) reset(expected_entries uint32) {
-	self.chars = make([]rune, 0, 4*expected_entries)
-	self.meta = append(make([]text_cache_meta, 0, expected_entries+1), text_cache_meta{})
-	self.table = make([]uint32, max(initial_text_cache_table_size, 2<<bits.Len32(expected_entries)))
+	b := self.spare
+	self.spare = text_cache_buffers{}
+	if uint32(cap(b.chars)) < 4*expected_entries {
+		b.chars = make([]rune, 0, 4*expected_entries)
+	}
+	if uint32(cap(b.meta)) < expected_entries+1 {
+		b.meta = make([]text_cache_meta, 0, expected_entries+1)
+	}
+	// a power of two
+	if table_size := max(initial_text_cache_table_size, 2<<bits.Len32(expected_entries)); len(b.table) < table_size {
+		b.table = make([]uint32, table_size)
+	} else {
+		b.table = b.table[:table_size]
+		clear(b.table)
+	}
+	self.chars, self.meta, self.table = b.chars[:0], append(b.meta[:0], text_cache_meta{}), b.table
 }
 
 func hash_chars(chars []rune) uint32 {
@@ -295,6 +321,7 @@ type TextCacheGC struct {
 	old_chars  []rune
 	old_meta   []text_cache_meta
 	old_glyphs []*vg_glyph
+	old_table  []uint32
 	// old index -> new index + 1, 0 means not yet remapped
 	remap []uint32
 }
@@ -303,7 +330,13 @@ type TextCacheGC struct {
 const max_reserved_text_cache_entries = 1 << 20
 
 func (self *TextCache) GCBegin() *TextCacheGC {
-	gc := &TextCacheGC{old_chars: self.chars, old_meta: self.meta, old_glyphs: self.glyphs.items, remap: make([]uint32, max(1, len(self.meta)))}
+	gc := &TextCacheGC{old_chars: self.chars, old_meta: self.meta, old_glyphs: self.glyphs.items, old_table: self.table}
+	if n := max(1, len(self.meta)); cap(self.spare.remap) >= n {
+		gc.remap = self.spare.remap[:n]
+		clear(gc.remap)
+	} else {
+		gc.remap = make([]uint32, n)
+	}
 	// Recomputed as the live entries are re-inserted
 	g := self.glyphs
 	g.items, g.bound, g.bound_count, g.bound_memory = nil, nil, 0, 0
@@ -340,4 +373,8 @@ func (self *TextCache) GCEnd(gc *TextCacheGC) {
 	// The entries that are still referenced hold their own reference to their glyph
 	release_glyphs(gc.old_glyphs)
 	gc.old_glyphs = nil
+	if len(gc.old_meta) <= max_spare_text_cache_entries && len(gc.old_table) <= 4*max_spare_text_cache_entries {
+		self.spare = text_cache_buffers{chars: gc.old_chars, meta: gc.old_meta, table: gc.old_table, remap: gc.remap}
+	}
+	gc.old_chars, gc.old_meta, gc.old_table, gc.remap = nil, nil, nil, nil
 }

@@ -20,6 +20,9 @@ const (
 	recent_cache_bits      = 6
 	fine_bits              = 4
 	coarse_bits            = 2
+
+	// The bits of the entries of CellStyleTable.set that are not the index
+	set_tag_mask uint32 = ^uint32(MAX_NUM_OF_STYLES - 1)
 )
 
 type CellStyleTable struct {
@@ -29,7 +32,9 @@ type CellStyleTable struct {
 	max_count  uint32
 	// An open addressing hash set of indices into styles, hashing and
 	// comparing the styles they refer to. Zero means an empty slot, which is
-	// fine as the default style is never stored in it.
+	// fine as the default style is never stored in it. The bits above the index
+	// are bits of the hash of the style, so that probing does not have to load
+	// styles that do not match, which are usually not in the CPU cache.
 	set       []uint32
 	set_count uint32
 	// Indices of recently interned styles, indexed by a cheap hash of the
@@ -94,26 +99,31 @@ func (self *CellStyleTable) set_must_grow() bool {
 
 // The index of the style, if it is in the set. If not, empty is the slot of
 // the set it would be inserted in, if the set is not empty and does not have
-// to grow first, see set_insert(), -1 otherwise.
-func (self *CellStyleTable) set_lookup(style *CellStyle) (idx uint32, found bool, empty int) {
+// to grow first, see set_insert(), -1 otherwise, and tag the bits of the hash
+// to store in it along with the index.
+func (self *CellStyleTable) set_lookup(style *CellStyle) (idx uint32, found bool, empty int, tag uint32) {
 	if len(self.set) == 0 {
-		return 0, false, -1
+		return 0, false, -1, 0
 	}
-	mask := uint32(len(self.set) - 1)
-	for i := hash_style(style) & mask; ; i = (i + 1) & mask {
-		idx := self.set[i]
-		if idx == 0 {
+	h := hash_style(style)
+	mask, tag := uint32(len(self.set)-1), h&set_tag_mask
+	for i := h & mask; ; i = (i + 1) & mask {
+		entry := self.set[i]
+		if entry == 0 {
 			if self.set_must_grow() {
-				return 0, false, -1
+				return 0, false, -1, 0
 			}
-			return 0, false, int(i)
+			return 0, false, int(i), tag
 		}
-		if self.styles[idx] == *style {
-			return idx, true, -1
+		if entry&set_tag_mask == tag {
+			if idx := entry &^ set_tag_mask; self.styles[idx] == *style {
+				return idx, true, -1, 0
+			}
 		}
 	}
 }
 
+// Add the entry in the set for the style with index idx, growing the set if needed
 func (self *CellStyleTable) set_insert(idx uint32) {
 	if self.set_must_grow() {
 		old := self.set
@@ -121,16 +131,17 @@ func (self *CellStyleTable) set_insert(idx uint32) {
 		self.set_count = 0
 		for _, i := range old {
 			if i != 0 {
-				self.set_insert(i)
+				self.set_insert(i &^ set_tag_mask)
 			}
 		}
 	}
 	mask := uint32(len(self.set) - 1)
-	i := hash_style(&self.styles[idx]) & mask
+	h := hash_style(&self.styles[idx])
+	i := h & mask
 	for self.set[i] != 0 {
 		i = (i + 1) & mask
 	}
-	self.set[i] = idx
+	self.set[i] = idx | h&set_tag_mask
 	self.set_count++
 }
 
@@ -227,7 +238,7 @@ func (self *CellStyleTable) Intern(style *CellStyle) uint32 {
 	if recent := self.recent[slot]; recent < uint32(len(self.styles)) && self.styles[recent] == *style {
 		return recent
 	}
-	idx, found, empty := self.set_lookup(style)
+	idx, found, empty, tag := self.set_lookup(style)
 	if found {
 		self.recent[slot] = idx
 		return idx
@@ -242,7 +253,7 @@ func (self *CellStyleTable) Intern(style *CellStyle) uint32 {
 		self.set_insert(idx)
 	} else {
 		// the slot that was found empty, without hashing and probing again
-		self.set[empty] = idx
+		self.set[empty] = idx | tag
 		self.set_count++
 	}
 	self.recent[slot] = idx

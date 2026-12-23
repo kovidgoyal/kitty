@@ -36,3 +36,35 @@ func TestSplitIntoGraphemes(t *testing.T) {
 		}
 	}
 }
+
+func TestCharDrawInfo(t *testing.T) {
+	check := func(ch rune) {
+		expected := CharPropsFor(ch)
+		props, property := CharPropsAndSegmentationPropertyFor(ch)
+		if props != expected || property != expected.GraphemeSegmentationProperty() {
+			t.Fatalf("Wrong properties for 0x%x: %v %d", ch, props, property)
+		}
+		width := expected.Width()
+		if width < 0 {
+			width = 1
+		}
+		if expected.Is_invalid() != 0 || width > 2 {
+			width = 0
+		}
+		if info := CharDrawInfoFor(ch); int(info.Cells) != width || info.GraphemeSegmentationProperty != property {
+			t.Fatalf("Wrong draw info for 0x%x: %+v", ch, info)
+		}
+	}
+	for ch := rune(0); ch <= 0x110000; ch++ {
+		check(ch)
+	}
+	check(-1)
+	check(0x7fffffff)
+	var a, b GraphemeSegmentationResult
+	for _, ch := range "a\u0301🇮🇳🇮क\u094dष\u093f👨\u200d👩\r\n각x" {
+		p := CharPropsFor(ch)
+		if a, b = a.Step(p), b.StepForProperty(p.GraphemeSegmentationProperty()); a != b {
+			t.Fatalf("Different segmentation at %q: %v != %v", ch, a, b)
+		}
+	}
+}

@@ -138,6 +138,8 @@ func (self *graphics_manager) initialize_load_data(g *GraphicsCommand, img *grap
 	return img
 }
 
+const max_preallocated_image_size = 64 * 1024 * 1024
+
 // Add the payload of the command to the data that is being loaded. Matches load_image_data()
 func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCommand, transmission_type byte, data_fmt uint32, payload []byte) *graphics_image {
 	ld := &self.currently_loading
@@ -149,6 +151,13 @@ func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCo
 				return self.abort_load("EFBIG", "Too much data")
 			}
 			ld.buf_capacity = max(min(2*ld.buf_capacity, max_graphics_data_size), uint64(len(ld.buf))+uint64(len(payload)))
+		}
+		if need := len(ld.buf) + len(payload); need > cap(ld.buf) {
+			// The size is usually known up front, so allocate all of it, as C does, instead of copying the data every
+			// time the buffer grows. Not for very large sizes, as they need not be followed by that much data.
+			buf := make([]byte, len(ld.buf), max(need, 2*cap(ld.buf), int(min(ld.buf_capacity, max_preallocated_image_size))))
+			copy(buf, ld.buf)
+			ld.buf = buf
 		}
 		ld.buf = append(ld.buf, payload...)
 		if g.More == 0 {

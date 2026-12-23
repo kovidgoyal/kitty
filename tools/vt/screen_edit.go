@@ -151,7 +151,9 @@ func (self *Screen) nuke_multicell_char_in(lb *LineBuf, x, y uint, replace_with_
 func (self *Screen) nuke_multicell_chars_intersecting_with(x_start, x_limit, y uint, replace_with_spaces bool) {
 	// nuke_multicell_char_at() changes the cells through the buffer, so they are only read here
 	cells := self.linebuf.cells_for_line_readonly(y)
-	for x := x_start; x < min(x_limit, uint(len(cells))); x++ {
+	// the cells after the used ones are blank
+	x_limit = min(x_limit, self.linebuf.used_cells(y))
+	for x := x_start; x < x_limit; x++ {
 		if cells[x].W2.Is_multicell() != 0 {
 			self.nuke_multicell_char_at(x, y, replace_with_spaces)
 		}
@@ -171,11 +173,10 @@ func (self *Screen) EraseInLine(how uint, private bool) {
 	if n > 0 {
 		self.nuke_multicell_chars_intersecting_with(s, s+n, self.Cursor.Y, false)
 		self.dirty_line_graphics(self.Cursor.Y, self.Cursor.Y, self.IsMainLineBuf())
-		line := self.linebuf.Line(self.Cursor.Y)
 		if private {
-			line.ClearText(s, n, 0)
+			self.linebuf.Line(self.Cursor.Y).ClearText(s, n, 0)
 		} else {
-			line.apply_cursor(&self.Cursor, s, n, true)
+			self.linebuf.clear_cells(&self.Cursor, self.Cursor.Y, s, n)
 		}
 		self.IsDirty = true
 		self.clear_intersecting_selections(self.Cursor.Y)
@@ -399,7 +400,7 @@ func (self *Screen) EraseCharacters(count uint) {
 	x := self.Cursor.X
 	num := min(self.columns-x, count)
 	self.nuke_multicell_chars_intersecting_with(x, x+num, self.Cursor.Y, false)
-	self.linebuf.Line(self.Cursor.Y).apply_cursor(&self.Cursor, x, num, true)
+	self.linebuf.clear_cells(&self.Cursor, self.Cursor.Y, x, num)
 	self.linebuf.MarkLineDirty(self.Cursor.Y)
 	self.clear_intersecting_selections(self.Cursor.Y)
 	self.IsDirty = true
@@ -417,10 +418,13 @@ func (self *Screen) RepeatCharacter(count uint) {
 	if self.repeat_buf == nil {
 		self.repeat_buf = new([64]rune)
 	}
-	buf := self.repeat_buf[:min(count, uint(len(self.repeat_buf)))]
-	for i := range buf {
-		buf[i] = self.last_graphic_char
+	if self.repeat_buf[0] != self.last_graphic_char {
+		// all of it always has the same char
+		for i := range self.repeat_buf {
+			self.repeat_buf[i] = self.last_graphic_char
+		}
 	}
+	buf := self.repeat_buf[:min(count, uint(len(self.repeat_buf)))]
 	for i := uint(0); i < count; i += uint(len(buf)) {
 		self.Draw(buf[:min(count-i, uint(len(buf)))])
 	}

@@ -5,6 +5,8 @@ package vt
 import (
 	"errors"
 	"fmt"
+	"math"
+	"unsafe"
 )
 
 var _ = fmt.Print
@@ -62,9 +64,14 @@ func (self *LineBuf) cells_for_line(y uint) []Cell {
 // The cells of the line y, without marking them all as used, unlike cells_for_line(). The caller can modify cells that
 // are not blank, leaving them not blank, any others that it makes not blank it must report with note_written().
 func (self *LineBuf) cells_for_line_untracked(y uint) []Cell {
+	// This is called for nearly every run of text and escape code, so there is only the bounds check of y. All the values
+	// in line_map are less than ynum and there are xnum * ynum cells.
 	idx := self.line_map[y]
-	return self.cells[idx*self.xnum : (idx+1)*self.xnum]
+	return (*max_line_cells)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(self.cells)), idx*self.xnum*uint(unsafe.Sizeof(Cell{}))))[:self.xnum:self.xnum]
 }
+
+// Only for converting pointers to slices without the checks of unsafe.Slice()
+type max_line_cells [math.MaxInt32 / unsafe.Sizeof(Cell{})]Cell
 
 // The cells of the line y, which the caller must not modify.
 func (self *LineBuf) cells_for_line_readonly(y uint) []Cell { return self.cells_for_line_untracked(y) }
@@ -179,6 +186,30 @@ func (self *LineBuf) ClearLines(cursor *Cursor, start, end uint) {
 		copy(self.cells_for_line(i), first)
 		self.clear_attrs_and_dirty(i)
 	}
+}
+
+// Clear num cells of the line y from at, setting their style to that of the cursor. Cells out of bounds are ignored. Unlike
+// Line.apply_cursor() cells that are already blank are not touched.
+func (self *LineBuf) clear_cells(cursor *Cursor, y, at, num uint) {
+	var blank Cell
+	blank.W2.Set_style_idx(cursor.style_idx_in(self.text_cache.Styles))
+	at = min(at, self.xnum)
+	limit := at + min(num, self.xnum-at)
+	if blank == (Cell{}) {
+		used := self.used_cells(y)
+		if at < used {
+			clear(self.cells_for_line_untracked(y)[at:min(limit, used)])
+			if limit >= used {
+				self.used[self.line_map[y]] = uint32(at)
+			}
+		}
+		return
+	}
+	cells := self.cells_for_line_untracked(y)[at:limit]
+	for i := range cells {
+		cells[i] = blank
+	}
+	self.note_written(y, limit)
 }
 
 // Clear the line y, and its attributes if clear_attrs is true

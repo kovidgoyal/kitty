@@ -115,6 +115,70 @@ func (c *parsed_csi) add_digit(ch byte) {
 	c.accumulator = c.accumulator*10 + uint64(ch-'0')
 }
 
+// The most parameters of the codes parse_simple() handles, one word of is_sub_param
+const max_simple_csi_params = 64
+
+// Parse a complete CSI code at the start of data that is an optional start modifier, parameters made of only digits,
+// separated by ; or :, and a trailer, which is nearly all of them, without going through the states of consume_csi().
+// Returns the number of bytes in the code, having set all of c that dispatching it needs. Returns zero for anything
+// else, after which c must be reset and the code parsed with consume_csi(), which also reports the errors. Matches
+// csi_parse_simple() in kitty/vt-parser.c
+func (c *parsed_csi) parse_simple(data []byte) int {
+	var primary byte
+	pos := 0
+	if len(data) == 0 {
+		return 0
+	}
+	if ch := data[0]; '<' <= ch && ch <= '?' {
+		primary, pos = ch, 1
+	}
+	num_params, sub_params := uint(0), uint64(0)
+	for pos < len(data) {
+		ch := data[pos]
+		if digit := ch - '0'; digit <= 9 {
+			accumulator, start := uint64(digit), pos
+			for {
+				if pos++; pos >= len(data) {
+					return 0
+				}
+				ch = data[pos]
+				if digit = ch - '0'; digit > 9 {
+					break
+				}
+				accumulator = accumulator*10 + uint64(digit)
+			}
+			if pos-start > max_csi_digits || num_params >= max_simple_csi_params {
+				return 0
+			}
+			c.params[num_params] = int32(accumulator)
+			num_params++
+			if ch == ';' || ch == ':' {
+				// an empty parameter is not of this form
+				if pos++; pos >= len(data) || data[pos]-'0' > 9 {
+					return 0
+				}
+				if ch == ':' {
+					sub_params |= 1 << (num_params % 64)
+				}
+				if num_params >= max_simple_csi_params {
+					return 0
+				}
+				continue
+			}
+		} else if num_params > 0 {
+			return 0
+		}
+		if !is_csi_trailer(ch) {
+			return 0
+		}
+		c.primary, c.secondary, c.trailer = primary, 0, ch
+		c.num_params, c.is_valid = num_params, true
+		c.is_sub_param = [max_csi_params / 64]uint64{sub_params}
+		return pos + 1
+	}
+	return 0
+}
+
 func is_csi_trailer(ch byte) bool {
 	// @, A-Z, a-z, `, {, |, }, ~
 	return ch >= '@' && ch <= '~' && (ch < '[' || ch > '_')
@@ -249,6 +313,13 @@ func (self *Parser) Parse(data []byte) {
 	for len(data) > 0 {
 		switch self.state {
 		case state_normal:
+			// Escape codes often follow each other directly, avoid decoding no text. This is what the decoder does on
+			// seeing an ESC.
+			if data[0] == esc && !self.decoder.InCharacter() {
+				seq_start = len(all) - len(data)
+				data = self.start_escape_code(data[1:])
+				continue
+			}
 			found_esc := self.decoder.DecodeToEsc(data[:min(len(data), max_decode_size)])
 			if len(self.decoder.Output) > 0 {
 				self.h.Draw(self.decoder.Output)
@@ -256,13 +327,7 @@ func (self *Parser) Parse(data []byte) {
 			data = data[self.decoder.NumConsumed:]
 			if found_esc {
 				seq_start = len(all) - len(data) - 1
-				self.state, self.esc_intermediate = state_esc, 0
-				// CSI is the most common code, skip the trip through consume_esc()
-				if len(data) > 0 && data[0] == '[' {
-					self.state = state_csi
-					self.csi.reset()
-					data = data[1:]
-				}
+				data = self.start_escape_code(data)
 			}
 		case state_esc:
 			self.consume_esc(data[0])
@@ -276,6 +341,24 @@ func (self *Parser) Parse(data []byte) {
 	if self.KeepUnfinished {
 		self.keep_unfinished(all, seq_start)
 	}
+}
+
+// Called with the data after an ESC, returns the data after what it consumed
+func (self *Parser) start_escape_code(data []byte) []byte {
+	// CSI is the most common code, skip the trip through consume_esc()
+	if len(data) > 0 && data[0] == '[' {
+		data = data[1:]
+		if n := self.csi.parse_simple(data); n > 0 {
+			self.state = state_normal
+			self.dispatch_csi()
+			return data[n:]
+		}
+		self.state = state_csi
+		self.csi.reset()
+		return data
+	}
+	self.state, self.esc_intermediate = state_esc, 0
+	return data
 }
 
 func (self *Parser) draw_control(ch byte) {
@@ -370,29 +453,33 @@ func (self *Parser) consume_esc(ch byte) {
 // Consume the bytes of an OSC, DCS, APC, PM or SOS code up to its ST, which is
 // ESC \ or BEL. A \ that does not follow an ESC is part of the code.
 func (self *Parser) consume_string(data []byte) []byte {
-	for i, b := range data {
-		switch b {
-		case bel:
+	for pos := 0; pos < len(data); {
+		n := simdstring.IndexByte2(data[pos:], bel, '\\')
+		if n < 0 {
+			break
+		}
+		i := pos + n
+		pos = i + 1
+		if data[i] == bel {
 			self.finish_string(data[:i])
 			return data[i+1:]
-		case '\\':
-			if i > 0 {
-				if data[i-1] == esc {
-					self.finish_string(data[:i-1])
-					return data[i+1:]
-				}
-			} else if n := len(self.pending); n > 0 && self.pending[n-1] == esc {
-				self.pending = self.pending[:n-1]
-				self.finish_string(nil)
-				return data[1:]
-			}
-			// C checks the length at a backslash that does not end the code,
-			// as well as at the end of the input
-			if len(self.pending)+i+1 > max_escape_code_length {
-				self.pending = append(self.pending, data[:i+1]...)
-				self.string_too_long()
+		}
+		if i > 0 {
+			if data[i-1] == esc {
+				self.finish_string(data[:i-1])
 				return data[i+1:]
 			}
+		} else if n := len(self.pending); n > 0 && self.pending[n-1] == esc {
+			self.pending = self.pending[:n-1]
+			self.finish_string(nil)
+			return data[1:]
+		}
+		// C checks the length at a backslash that does not end the code,
+		// as well as at the end of the input
+		if len(self.pending)+i+1 > max_escape_code_length {
+			self.pending = append(self.pending, data[:i+1]...)
+			self.string_too_long()
+			return data[i+1:]
 		}
 	}
 	self.pending = append(self.pending, data...)

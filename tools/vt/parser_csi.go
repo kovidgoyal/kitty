@@ -92,6 +92,37 @@ func (c *parsed_csi) parse_region(r *Region) int {
 	return int(n)
 }
 
+// parse_sgr() for SGR codes without sub-parameters, by far the most common, makes the same calls
+func (self *Parser) parse_simple_sgr(params []int32) {
+	first := 0 // the start of the attributes that have not been sent
+	for i := 0; i < len(params); {
+		if p := params[i]; p != 38 && p != 48 && p != decoration_fg_code {
+			i++
+			continue
+		}
+		if i > first {
+			self.h.SelectGraphicRendition(params[first:i], false)
+		}
+		end := i + 1
+		if end < len(params) {
+			switch params[end] {
+			case 2:
+				end = min(i+5, len(params))
+			case 5:
+				end = min(i+3, len(params))
+			default:
+				self.errorf("SGR escape code has unknown color type: %d ignoring the full code", params[end])
+				return
+			}
+		}
+		self.h.SelectGraphicRendition(params[i:end], true)
+		i, first = end, end
+	}
+	if first < len(params) {
+		self.h.SelectGraphicRendition(params[first:], false)
+	}
+}
+
 type sgr_state uint8
 
 const (
@@ -101,6 +132,15 @@ const (
 	sgr_color1
 	sgr_color3
 )
+
+func (self *Parser) send_sgr(region *Region, first_param, num_params int, is_group bool) {
+	params := self.csi.params[first_param : first_param+num_params]
+	if self.csi.trailer == 'r' {
+		self.h.DECCARA(*region, params, is_group)
+	} else {
+		self.h.SelectGraphicRendition(params, is_group)
+	}
+}
 
 // SGR and DECCARA, the handler is called once for each SGR code, a color or an
 // attribute with sub-parameters being one code
@@ -119,21 +159,12 @@ func (self *Parser) parse_sgr() {
 		c.params[0] = 0
 		c.num_params++
 	}
+	if c.trailer == 'm' && c.is_sub_param == ([max_csi_params / 64]uint64{}) {
+		self.parse_simple_sgr(c.params[:c.num_params])
+		return
+	}
 	state := sgr_normal
 	first_param, num_params, total := pos, 0, int(c.num_params)
-	send := func() {
-		if num_params > 0 {
-			params, is_group := c.params[first_param:first_param+num_params], state != sgr_normal
-			if c.trailer == 'r' {
-				self.h.DECCARA(region, params, is_group)
-			} else {
-				self.h.SelectGraphicRendition(params, is_group)
-			}
-			state = sgr_normal
-			first_param += num_params
-			num_params = 0
-		}
-	}
 	for ; pos < total; pos++ {
 		switch state {
 		case sgr_normal:
@@ -142,15 +173,18 @@ func (self *Parser) parse_sgr() {
 					self.h.Error("SGR escape code has an unexpected sub-parameter ignoring the full code")
 					return
 				}
-				num_params--
-				send()
+				if num_params--; num_params > 0 {
+					self.send_sgr(&region, first_param, num_params, false)
+				}
 				state = sgr_sub_params
 				first_param = pos - 1
 				num_params = 1
 			}
 			switch c.params[pos] {
 			case 38, 48, decoration_fg_code:
-				send()
+				if num_params > 0 {
+					self.send_sgr(&region, first_param, num_params, state != sgr_normal)
+				}
 				state = sgr_color
 				first_param = pos
 				num_params = 1
@@ -161,7 +195,8 @@ func (self *Parser) parse_sgr() {
 			if c.is_sub(pos) {
 				num_params++
 			} else {
-				send()
+				self.send_sgr(&region, first_param, num_params, true)
+				state, first_param, num_params = sgr_normal, pos, 0
 				pos--
 			}
 		case sgr_color:
@@ -184,15 +219,19 @@ func (self *Parser) parse_sgr() {
 			}
 		case sgr_color1:
 			num_params++
-			send()
+			self.send_sgr(&region, first_param, num_params, true)
+			state, first_param, num_params = sgr_normal, pos+1, 0
 		case sgr_color3:
 			num_params++
 			if num_params >= 5 {
-				send()
+				self.send_sgr(&region, first_param, num_params, true)
+				state, first_param, num_params = sgr_normal, pos+1, 0
 			}
 		}
 	}
-	send()
+	if num_params > 0 {
+		self.send_sgr(&region, first_param, num_params, state != sgr_normal)
+	}
 }
 
 // SM, RM and the saving and restoring of modes, once for each mode
