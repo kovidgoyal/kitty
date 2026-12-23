@@ -417,7 +417,9 @@ If the windows are being used by another kitty, they are :ref:`read-only
 
 In session files you write yourself, use the ``domain`` keyword to run the
 programs in a tab in a domain, optionally followed by the name of a :ref:`group
-<domain_groups>`::
+<domain_groups>`:
+
+.. code-block:: session
 
     new_tab mail
     domain work mail
@@ -447,7 +449,9 @@ have it create its first window in a domain, when there is nothing to resume. In
     map kitty_mod+t new_tab_with_cwd
     map kitty_mod+n new_os_window_with_cwd
 
-and in :file:`domain.kitty-session`, in the same directory::
+and in :file:`domain.kitty-session`, in the same directory:
+
+.. code-block:: session
 
     domain local:
     launch
