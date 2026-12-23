@@ -368,6 +368,28 @@ func TestYanking(t *testing.T) {
 	assert_text("aa ")
 	assert_items("bb cc dd")
 
+	// A kill that finds no word does not move the cursor to another line
+	for _, c := range []struct {
+		text   string
+		cursor Position
+		action Action
+	}{
+		{"one\n", Position{X: 3}, ActionKillNextWord},
+		{"\none", Position{Y: 1}, ActionKillPreviousWord},
+		{"\none", Position{Y: 1}, ActionKillPreviousSpaceDelimitedWord},
+	} {
+		rl.ResetText()
+		rl.add_text(c.text)
+		rl.input_state.cursor = c.cursor
+		if err := rl.perform_action(c.action, 1); err != ErrCouldNotPerformAction {
+			t.Fatalf("%s on %#v did not fail: %v", c.action, c.text, err)
+		}
+		if diff := cmp.Diff(c.cursor, rl.input_state.cursor); diff != "" {
+			t.Fatalf("%s on %#v moved the cursor:\n%s", c.action, c.text, diff)
+		}
+		assert_text(c.text)
+	}
+
 	// A kill joined to an item that is no longer in the kill ring
 	kill("one two", []Action{ActionKillPreviousWord}, "one ", "two")
 	rl.kill_ring.clear()

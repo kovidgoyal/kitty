@@ -573,6 +573,10 @@ Detailed list of changes
   order by :kbd:`ctrl+y`, and line breaks being lost from text deleted across
   lines (:pull:`11171`)
 
+- Line editing in kittens: Fix the cursor moving to another line when there is
+  no word to delete, which caused text pasted afterwards to go in the wrong
+  place
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

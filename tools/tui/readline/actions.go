@@ -410,22 +410,25 @@ func (self *Readline) kill_to_start_of_line() bool {
 	return true
 }
 
-func (self *Readline) kill_next_word(amt uint, traverse_line_breaks bool) (num_killed uint) {
+// kill_words kills the text between the cursor and the position that move()
+// takes it to. When there is nothing to kill, the cursor is left where it was.
+func (self *Readline) kill_words(move func(uint, bool, func(string) bool) uint, amt uint, traverse_line_breaks bool, is_part_of_word func(string) bool, backwards bool) (num_killed uint) {
 	before := self.input_state.cursor
-	num_killed = self.move_to_end_of_word(amt, traverse_line_breaks, has_word_chars)
-	if num_killed > 0 {
-		self.kill_text(self.erase_between(before, self.input_state.cursor), false)
+	if num_killed = move(amt, traverse_line_breaks, is_part_of_word); num_killed > 0 {
+		self.kill_text(self.erase_between(before, self.input_state.cursor), backwards)
+	} else {
+		// move() can cross a line break without finding a word
+		self.input_state.cursor = before
 	}
 	return num_killed
 }
 
+func (self *Readline) kill_next_word(amt uint, traverse_line_breaks bool) (num_killed uint) {
+	return self.kill_words(self.move_to_end_of_word, amt, traverse_line_breaks, has_word_chars, false)
+}
+
 func (self *Readline) kill_previous_word(amt uint, traverse_line_breaks bool) (num_killed uint) {
-	before := self.input_state.cursor
-	num_killed = self.move_to_start_of_word(amt, traverse_line_breaks, has_word_chars)
-	if num_killed > 0 {
-		self.kill_text(self.erase_between(self.input_state.cursor, before), true)
-	}
-	return num_killed
+	return self.kill_words(self.move_to_start_of_word, amt, traverse_line_breaks, has_word_chars, true)
 }
 
 func has_no_space_chars(text string) bool {
@@ -438,12 +441,7 @@ func has_no_space_chars(text string) bool {
 }
 
 func (self *Readline) kill_previous_space_delimited_word(amt uint, traverse_line_breaks bool) (num_killed uint) {
-	before := self.input_state.cursor
-	num_killed = self.move_to_start_of_word(amt, traverse_line_breaks, has_no_space_chars)
-	if num_killed > 0 {
-		self.kill_text(self.erase_between(self.input_state.cursor, before), true)
-	}
-	return num_killed
+	return self.kill_words(self.move_to_start_of_word, amt, traverse_line_breaks, has_no_space_chars, true)
 }
 
 func (self *Readline) ensure_position_in_bounds(pos *Position) *Position {
