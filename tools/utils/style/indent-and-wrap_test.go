@@ -28,6 +28,8 @@ func TestFormatWithIndent(t *testing.T) {
 	screen_width = 4
 	tx("one two", "one \ntwo")
 	tx("a  b", "a  b")
+	// formatting stays before the whitespace that it applies to
+	tx("a \x1b[41m \x1b[49mb", "a \x1b[41m \x1b[49mb")
 	screen_width = 3
 	tx("one tw", "one\n tw")
 

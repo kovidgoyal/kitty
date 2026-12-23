@@ -679,6 +679,9 @@ Detailed list of changes
   a character made of multiple code points, such as the skin tone of an emoji or
   a combining accent
 
+- diff kitten: Fix highlighted whitespace not being shown as highlighted when it
+  follows other whitespace
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
