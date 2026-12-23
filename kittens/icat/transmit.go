@@ -202,6 +202,8 @@ func place_cursor(imgd *image_data) {
 		case "right":
 			imgd.move_to.x += (place.width - imgd.width_cells)
 		}
+		// the image can be wider than place, but zero or less means no --place
+		imgd.move_to.x = max(1, imgd.move_to.x)
 	}
 }
 

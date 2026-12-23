@@ -603,6 +603,10 @@ Detailed list of changes
   :option:`kitty +kitten icat --place` being drawn one column to the right when
   using Unicode placeholders, which is always the case in tmux (:pull:`11175`)
 
+- icat kitten: Fix an image slightly wider than its :option:`kitty +kitten icat
+  --place` rectangle sometimes being drawn at the current cursor position, or
+  followed by an extra newline, when aligned to the right or center
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kovidgoyal/kitty"
+	"golang.org/x/sys/unix"
 )
 
 func TestUnicodePlaceholderPlace(t *testing.T) {
@@ -48,6 +49,33 @@ func TestUnicodePlaceholderPlace(t *testing.T) {
 			if !strings.HasPrefix(row, move+placeholder) {
 				t.Fatalf("left=%d: row %d does not start at column %d: %q", left, i, left, row)
 			}
+		}
+	}
+}
+
+// An image can be more cells wide than --place, as the pixel size of the box is
+// not necessarily a whole number of cells. Alignment must not then move it to
+// column zero or less, which means no --place.
+func TestPlaceCursorWithOversizedImage(t *testing.T) {
+	orig_opts, orig_place, orig_screen_size := opts, place, screen_size
+	defer func() { opts, place, screen_size = orig_opts, orig_place, orig_screen_size }()
+	screen_size = &unix.Winsize{Col: 80, Row: 24, Xpixel: 805, Ypixel: 480}
+	for _, c := range []struct {
+		align                              string
+		left, place_width, width, expected int
+	}{
+		{"right", 0, 40, 41, 1},
+		{"right", 0, 200, 202, 1},
+		{"center", 0, 200, 202, 1},
+		{"right", 3, 40, 41, 3},
+		{"left", 0, 40, 41, 1},
+	} {
+		opts = &Options{Align: c.align}
+		place = &Place{width: c.place_width, height: 2, left: c.left}
+		imgd := &image_data{canvas_width: c.width * 10, canvas_height: 20}
+		place_cursor(imgd)
+		if imgd.move_to.x != c.expected {
+			t.Fatalf("%#v: move_to.x is %d", c, imgd.move_to.x)
 		}
 	}
 }
