@@ -277,22 +277,36 @@ func (self *Screen) cursor_move(count uint, forward, allow_move_to_previous_line
 	}
 }
 
+// The cursor stops at the margin it moves towards, or at the edge of the
+// screen if it is already beyond that margin
 func (self *Screen) cursor_up(count uint, do_carriage_return bool, down bool) {
-	in_margins := self.cursor_within_margins()
+	y := self.Cursor.Y
 	if count == 0 {
 		count = 1
 	}
 	if down {
-		self.Cursor.Y += count
-	} else if count > self.Cursor.Y {
-		self.Cursor.Y = 0
+		bottom := self.lines - 1
+		if y <= self.margin_bottom {
+			bottom = self.margin_bottom
+		}
+		self.Cursor.Y = bottom
+		if count < bottom-y {
+			self.Cursor.Y = y + count
+		}
 	} else {
-		self.Cursor.Y -= count
+		top := uint(0)
+		if y >= self.margin_top {
+			top = self.margin_top
+		}
+		self.Cursor.Y = top
+		if count < y-top {
+			self.Cursor.Y = y - count
+		}
 	}
 	if do_carriage_return {
 		self.Cursor.X = 0
 	}
-	self.ensure_bounds(true, in_margins)
+	self.ensure_bounds(false, false)
 }
 
 func (self *Screen) Backspace()            { self.cursor_move(1, false, true) }
