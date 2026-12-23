@@ -722,6 +722,11 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- Fix background processes run via :code:`launch --type=background` or
+  ``kitten @ run`` getting variables removed via :opt:`env` or ``--env NAME``
+  set to ``_delete_this_env_var_`` and not getting the :opt:`env` settings from
+  :file:`kitty.conf` when no ``--env`` is specified (:pull:`11206`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
