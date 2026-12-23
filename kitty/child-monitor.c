@@ -2021,9 +2021,11 @@ close_os_window(ChildMonitor *self, OSWindow *os_window) {
     // on macOS it can take a while for a new window to become fullscreen
     const bool was_fullscreen = is_fullscreen || is_os_window_fullscreen_pending(os_window);
     if (os_window->handle && !global_state.is_wayland) glfwGetWindowPos(os_window->handle, &x, &y);
+    if (is_fullscreen && os_window->windowed_size.w > 0) {
+        w = os_window->windowed_size.w;
+        h = os_window->windowed_size.h;
+    }
     if (os_window->before_fullscreen.is_set && is_fullscreen) {
-        w = os_window->before_fullscreen.w;
-        h = os_window->before_fullscreen.h;
         if (!global_state.is_wayland) {
             x = os_window->before_fullscreen.x;
             y = os_window->before_fullscreen.y;

@@ -290,6 +290,10 @@ update_os_window_viewport(OSWindow *window, bool notify_boss) {
     window->viewport_height = MAX(window->viewport_height, min_height);
     window->window_width = MAX(w, min_width);
     window->window_height = MAX(h, min_height);
+    if (!is_os_window_fullscreen(window)) {
+        window->windowed_size.w = window->window_width;
+        window->windowed_size.h = window->window_height;
+    }
     if (notify_boss) { call_boss(on_window_resize, "KiiO", window->id, window->viewport_width, window->viewport_height, dpi_changed ? Py_True : Py_False); }
     if (dpi_changed && window->is_layer_shell && window->handle) set_layer_shell_config_for(window, NULL);
 }
@@ -1993,6 +1997,9 @@ do_toggle_fullscreen(OSWindow *w, unsigned int flags, bool restore_sizes) {
         w->before_fullscreen.x = x;
         w->before_fullscreen.y = y;
         w->before_fullscreen.was_maximized = was_maximized;
+        // a resize might not have been processed yet
+        w->windowed_size.w = width;
+        w->windowed_size.h = height;
         return;
     }
     if (w->before_fullscreen.is_set && restore_sizes) {
@@ -2140,6 +2147,8 @@ intercept_cocoa_fullscreen(GLFWwindow *w) {
             glfwGetWindowPos(w, &osw->before_fullscreen.x, &osw->before_fullscreen.y);
             osw->before_fullscreen.was_maximized = glfwGetWindowAttrib(w, GLFW_MAXIMIZED);
             osw->before_fullscreen.is_set = true;
+            osw->windowed_size.w = osw->before_fullscreen.w;
+            osw->windowed_size.h = osw->before_fullscreen.h;
         }
         // In non traditional fullscreen macOS forces the window to opaque
         osw->background_opacity.os_forces_opaque = !is_fullscreen;

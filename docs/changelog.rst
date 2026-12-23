@@ -304,6 +304,9 @@ Detailed list of changes
 - macOS: Fix an OS window closed before it could become fullscreen being
   remembered as not fullscreen
 
+- Fix the size of the screen being remembered as the OS window size when the
+  window manager, rather than kitty, made the closed OS window fullscreen
+
 - :opt:`remember_window_position` now also applies to an OS window created when
   there are no others, such as by clicking the dock icon on macOS. Also fix the
   wrong position being remembered for fullscreen OS windows, and the position

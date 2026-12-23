@@ -656,6 +656,11 @@ typedef struct OSWindow {
         int x, y, w, h;
         bool is_set, was_maximized;
     } before_fullscreen;
+    // The last size the OS Window had while not fullscreen. Unlike before_fullscreen
+    // this is also up to date when something other than kitty made it fullscreen.
+    struct {
+        int w, h;
+    } windowed_size;
     // The message shown when software rendering is used, see draw_software_rendering_banner()
     struct {
         monotonic_t shown_at;
