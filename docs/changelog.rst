@@ -321,6 +321,10 @@ Detailed list of changes
 - X11: Fix the OS window position drifting by the size of the window
   decorations every time it is restored, with window managers such as i3
 
+- X11: Fix the wrong OS window position being remembered, or saved in a session
+  file, when the window manager, rather than kitty, made the OS window
+  fullscreen
+
 - :opt:`remember_window_position` now also applies to an OS window created when
   there are no others, such as by clicking the dock icon on macOS. Also fix the
   wrong position being remembered for fullscreen OS windows, and the position

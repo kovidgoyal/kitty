@@ -362,9 +362,38 @@ cursor_active_callback(monotonic_t now) {
     }
 }
 
+// A window manager moves a window to make it fullscreen, possibly before marking
+// it as fullscreen, so record the position only once it has stopped changing
+#define WINDOWED_POSITION_SETTLE_TIME ms_to_monotonic_t(500ll)
+
+static void
+record_windowed_position(id_type timer_id UNUSED, void *d) {
+    OSWindow *w = os_window_for_id((uintptr_t)d);
+    if (!w || !w->handle) return;
+    const monotonic_t wait = w->windowed_position.moved_at + WINDOWED_POSITION_SETTLE_TIME - monotonic();
+    if (wait > 0) {
+        add_main_loop_timer(wait, false, record_windowed_position, d, NULL);
+        return;
+    }
+    w->windowed_position.check_scheduled = false;
+    if (is_os_window_fullscreen(w)) return;
+    glfwGetWindowPos(w->handle, &w->windowed_position.x, &w->windowed_position.y);
+    w->windowed_position.is_set = true;
+}
+
+static void
+schedule_windowed_position_check(OSWindow *w) {
+    if (global_state.is_wayland || global_state.is_apple || w->is_layer_shell) return;
+    w->windowed_position.moved_at = monotonic();
+    if (w->windowed_position.check_scheduled) return;
+    w->windowed_position.check_scheduled = true;
+    add_main_loop_timer(WINDOWED_POSITION_SETTLE_TIME, false, record_windowed_position, (void *)(uintptr_t)w->id, NULL);
+}
+
 static void
 window_pos_callback(GLFWwindow *window, int x UNUSED, int y UNUSED) {
     if (!set_callback_window(window)) return;
+    schedule_windowed_position_check(global_state.callback_os_window);
 #ifdef __APPLE__
     // Apple needs IME position to be accurate before the next key event
     OSWindow *osw = global_state.callback_os_window;
@@ -2000,6 +2029,11 @@ do_toggle_fullscreen(OSWindow *w, unsigned int flags, bool restore_sizes) {
         // a resize might not have been processed yet
         w->windowed_size.w = width;
         w->windowed_size.h = height;
+        if (!global_state.is_wayland && !global_state.is_apple) {
+            w->windowed_position.x = x;
+            w->windowed_position.y = y;
+            w->windowed_position.is_set = true;
+        }
         return;
     }
     if (w->before_fullscreen.is_set && restore_sizes) {
@@ -2850,6 +2884,7 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
     set_glfw_mouse_pointer_shape_in_window(glfw_window, OPT(default_pointer_shape));
     update_os_window_viewport(w, false);
     glfwSetWindowPosCallback(glfw_window, window_pos_callback);
+    schedule_windowed_position_check(w);
     // missing size callback
     glfwSetWindowCloseCallback(glfw_window, window_close_callback);
     glfwSetWindowRefreshCallback(glfw_window, refresh_callback);
@@ -3623,6 +3658,67 @@ change_os_window_state(PyObject *self UNUSED, PyObject *args) {
     Py_RETURN_NONE;
 }
 
+static void
+monitor_geometry(GLFWmonitor *monitor, int *x, int *y, int *width, int *height) {
+    *x = 0;
+    *y = 0;
+    glfwGetMonitorPos(monitor, x, y);
+    // mode can be NULL if the monitor has been disconnected
+    const GLFWvidmode *mode = glfwGetVideoMode(monitor);
+    *width = mode ? mode->width : 0;
+    *height = mode ? mode->height : 0;
+}
+
+static bool
+monitor_containing(int px, int py, int *x, int *y, int *width, int *height) {
+    int count = 0;
+    GLFWmonitor **monitors = glfwGetMonitors(&count);
+    for (int i = 0; monitors && i < count; i++) {
+        monitor_geometry(monitors[i], x, y, width, height);
+        if (*x <= px && px < *x + *width && *y <= py && py < *y + *height) return true;
+    }
+    return false;
+}
+
+// A fullscreen OS window can be moved to another monitor, in which case move the
+// position it had before being made fullscreen to the same place on that monitor
+static void
+move_to_monitor_of_fullscreen_window(OSWindow *w, int *x, int *y) {
+    int cx = 0, cy = 0, cw = 0, ch = 0;
+    glfwGetWindowPos(w->handle, &cx, &cy);
+    glfwGetWindowSize(w->handle, &cw, &ch);
+    const int bw = w->windowed_size.w, bh = w->windowed_size.h;
+    int fx, fy, fwidth, fheight, tx, ty, twidth, theight;
+    if (!monitor_containing(*x + bw / 2, *y + bh / 2, &fx, &fy, &fwidth, &fheight)) return;
+    if (!monitor_containing(cx + cw / 2, cy + ch / 2, &tx, &ty, &twidth, &theight)) return;
+    if (fx == tx && fy == ty) return;
+    int dx = *x - fx, dy = *y - fy;
+    // the new monitor can be smaller
+    if (dx >= twidth) dx = 0;
+    if (dy >= theight) dy = 0;
+    *x = tx + dx;
+    *y = ty + dy;
+}
+
+// Change the geometry of a fullscreen OS window to the one it had before being
+// made fullscreen, leaving values for which nothing is known unchanged
+void
+get_geometry_before_fullscreen(OSWindow *w, int *x, int *y, int *width, int *height) {
+    if (w->windowed_size.w > 0) {
+        *width = w->windowed_size.w;
+        *height = w->windowed_size.h;
+    }
+    if (global_state.is_wayland) return;
+    if (w->windowed_position.is_set) {
+        *x = w->windowed_position.x;
+        *y = w->windowed_position.y;
+    } else if (w->before_fullscreen.is_set) {
+        *x = w->before_fullscreen.x;
+        *y = w->before_fullscreen.y;
+    } else return;
+    move_to_monitor_of_fullscreen_window(w, x, y);
+}
+
 static PyObject *
 get_os_window_geometry(PyObject *self UNUSED, PyObject *args) {
     // The geometry needed to re-create the OS Window, for fullscreen windows this is the geometry from before they were made fullscreen,
@@ -3636,15 +3732,7 @@ get_os_window_geometry(PyObject *self UNUSED, PyObject *args) {
     if (!global_state.is_wayland) glfwGetWindowPos(w->handle, &x, &y);
     if (is_os_window_fullscreen(w)) {
         state = WINDOW_FULLSCREEN;
-        if (w->windowed_size.w > 0) {
-            width = w->windowed_size.w;
-            height = w->windowed_size.h;
-        }
-        if (w->before_fullscreen.is_set) {
-            x = w->before_fullscreen.x;
-            y = w->before_fullscreen.y;
-            if (!global_state.is_wayland) move_to_monitor_of_fullscreen_window(w, &x, &y);
-        }
+        get_geometry_before_fullscreen(w, &x, &y, &width, &height);
     } else if (glfwGetWindowAttrib(w->handle, GLFW_ICONIFIED)) state = WINDOW_MINIMIZED;
     else if (glfwGetWindowAttrib(w->handle, GLFW_MAXIMIZED)) state = WINDOW_MAXIMIZED;
     return Py_BuildValue("{si si si si si}", "x", x, "y", y, "width", width, "height", height, "state", state);
@@ -3728,48 +3816,6 @@ primary_monitor_size(PYNOARG) {
         return NULL;
     }
     return Py_BuildValue("ii", mode->width, mode->height);
-}
-
-static void
-monitor_geometry(GLFWmonitor *monitor, int *x, int *y, int *width, int *height) {
-    *x = 0;
-    *y = 0;
-    glfwGetMonitorPos(monitor, x, y);
-    // mode can be NULL if the monitor has been disconnected
-    const GLFWvidmode *mode = glfwGetVideoMode(monitor);
-    *width = mode ? mode->width : 0;
-    *height = mode ? mode->height : 0;
-}
-
-static bool
-monitor_containing(int px, int py, int *x, int *y, int *width, int *height) {
-    int count = 0;
-    GLFWmonitor **monitors = glfwGetMonitors(&count);
-    for (int i = 0; monitors && i < count; i++) {
-        monitor_geometry(monitors[i], x, y, width, height);
-        if (*x <= px && px < *x + *width && *y <= py && py < *y + *height) return true;
-    }
-    return false;
-}
-
-// A fullscreen OS window can be moved to another monitor, in which case move the
-// position it had before being made fullscreen to the same place on that monitor
-void
-move_to_monitor_of_fullscreen_window(OSWindow *w, int *x, int *y) {
-    int cx = 0, cy = 0, cw = 0, ch = 0;
-    glfwGetWindowPos(w->handle, &cx, &cy);
-    glfwGetWindowSize(w->handle, &cw, &ch);
-    const int bw = w->before_fullscreen.w, bh = w->before_fullscreen.h;
-    int fx, fy, fwidth, fheight, tx, ty, twidth, theight;
-    if (!monitor_containing(*x + bw / 2, *y + bh / 2, &fx, &fy, &fwidth, &fheight)) return;
-    if (!monitor_containing(cx + cw / 2, cy + ch / 2, &tx, &ty, &twidth, &theight)) return;
-    if (fx == tx && fy == ty) return;
-    int dx = *x - fx, dy = *y - fy;
-    // the new monitor can be smaller
-    if (dx >= twidth) dx = 0;
-    if (dy >= theight) dy = 0;
-    *x = tx + dx;
-    *y = ty + dy;
 }
 
 static PyObject *

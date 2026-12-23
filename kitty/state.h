@@ -661,6 +661,12 @@ typedef struct OSWindow {
     struct {
         int w, h;
     } windowed_size;
+    // The same for the position, only tracked on X11
+    struct {
+        int x, y;
+        bool is_set, check_scheduled;
+        monotonic_t moved_at;
+    } windowed_position;
     // The message shown when software rendering is used, see draw_software_rendering_banner()
     struct {
         monotonic_t shown_at;
@@ -1030,7 +1036,7 @@ bool draw_window_title(double, double, const char *text, color_type fg, color_ty
 uint8_t *draw_single_ascii_char(const char ch, size_t *result_width, size_t *result_height);
 bool is_os_window_fullscreen(OSWindow *);
 bool is_os_window_fullscreen_pending(OSWindow *);
-void move_to_monitor_of_fullscreen_window(OSWindow *, int *x, int *y);
+void get_geometry_before_fullscreen(OSWindow *, int *x, int *y, int *width, int *height);
 void update_ime_focus(OSWindow *osw, bool focused);
 void update_ime_input(OSWindow *osw, bool enabled);
 void update_ime_input_for_window(id_type window_id, bool enabled);

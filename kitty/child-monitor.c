@@ -2021,17 +2021,7 @@ close_os_window(ChildMonitor *self, OSWindow *os_window) {
     // on macOS it can take a while for a new window to become fullscreen
     const bool was_fullscreen = is_fullscreen || is_os_window_fullscreen_pending(os_window);
     if (os_window->handle && !global_state.is_wayland) glfwGetWindowPos(os_window->handle, &x, &y);
-    if (is_fullscreen && os_window->windowed_size.w > 0) {
-        w = os_window->windowed_size.w;
-        h = os_window->windowed_size.h;
-    }
-    if (os_window->before_fullscreen.is_set && is_fullscreen) {
-        if (!global_state.is_wayland) {
-            x = os_window->before_fullscreen.x;
-            y = os_window->before_fullscreen.y;
-            move_to_monitor_of_fullscreen_window(os_window, &x, &y);
-        }
-    }
+    if (is_fullscreen) get_geometry_before_fullscreen(os_window, &x, &y, &w, &h);
     bool is_layer_shell = os_window->is_layer_shell;
     bool was_maximized = false;
     if (os_window->handle && !is_layer_shell) {
