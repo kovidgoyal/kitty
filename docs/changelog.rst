@@ -663,6 +663,11 @@ Detailed list of changes
 - Fix using an absolute path with :code:`globinclude` in :file:`kitty.conf`
   causing an error
 
+- diff kitten: Fix the changed part of a line not being highlighted when the
+  added or removed text is the same as the text next to it, as when ``x = 1``
+  is changed to ``x = 1 1``, or when a non-ASCII character is changed into
+  another one, as when ``café`` is changed to ``cafè`` (:pull:`11189`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

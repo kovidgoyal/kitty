@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	parallel "github.com/kovidgoyal/go-parallel"
 	"github.com/kovidgoyal/kitty/tools/simdstring"
@@ -94,17 +95,32 @@ func (self *Chunk) context_line() {
 	self.right_count++
 }
 
+// common_affixes returns the number of bytes at the start and at the end that
+// are the same in a and b. They do not overlap and do not end in the middle of
+// a UTF-8 character.
+func common_affixes(a, b string) (prefix, suffix int) {
+	la, lb := len(a), len(b)
+	ml := min(la, lb)
+	for prefix < ml && a[prefix] == b[prefix] {
+		prefix++
+	}
+	for prefix > 0 && ((prefix < la && !utf8.RuneStart(a[prefix])) || (prefix < lb && !utf8.RuneStart(b[prefix]))) {
+		prefix--
+	}
+	for suffix < ml-prefix && a[la-1-suffix] == b[lb-1-suffix] {
+		suffix++
+	}
+	for suffix > 0 && !utf8.RuneStart(a[la-suffix]) {
+		suffix--
+	}
+	return
+}
+
 // changed_center computes the central changed region of left/right at the byte level.
 func changed_center(left, right string) (ans Center) {
 	if len(left) > 0 && len(right) > 0 {
 		ll, rl := len(left), len(right)
-		ml := utils.Min(ll, rl)
-		offset := 0
-		for ; offset < ml && left[offset] == right[offset]; offset++ {
-		}
-		suffix_count := 0
-		for ; suffix_count < ml && left[ll-1-suffix_count] == right[rl-1-suffix_count]; suffix_count++ {
-		}
+		offset, suffix_count := common_affixes(left, right)
 		left_size := ll - suffix_count - offset
 		right_size := rl - suffix_count - offset
 		if left_size > 0 {
@@ -249,15 +265,7 @@ func word_diff_center(left, right string, re *regexp.Regexp) Center {
 		lt := left[lword.offset : lword.offset+lword.size]
 		rt := right[rword.offset : rword.offset+rword.size]
 		ll, rl := len(lt), len(rt)
-		ml := min(ll, rl)
-		cpfx := 0
-		for cpfx < ml && lt[cpfx] == rt[cpfx] {
-			cpfx++
-		}
-		csfx := 0
-		for csfx < ml-cpfx && lt[ll-1-csfx] == rt[rl-1-csfx] {
-			csfx++
-		}
+		cpfx, csfx := common_affixes(lt, rt)
 		lsize := ll - cpfx - csfx
 		rsize := rl - cpfx - csfx
 		if lsize > 0 {
