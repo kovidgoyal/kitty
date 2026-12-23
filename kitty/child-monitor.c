@@ -2017,8 +2017,9 @@ static void
 close_os_window(ChildMonitor *self, OSWindow *os_window) {
     int w = os_window->window_width, h = os_window->window_height;
     int x = 0, y = 0;
+    const bool was_fullscreen = is_os_window_fullscreen(os_window);
     if (os_window->handle && !global_state.is_wayland) glfwGetWindowPos(os_window->handle, &x, &y);
-    if (os_window->before_fullscreen.is_set && is_os_window_fullscreen(os_window)) {
+    if (os_window->before_fullscreen.is_set && was_fullscreen) {
         w = os_window->before_fullscreen.w;
         h = os_window->before_fullscreen.h;
         if (!global_state.is_wayland) {
@@ -2030,7 +2031,7 @@ close_os_window(ChildMonitor *self, OSWindow *os_window) {
     bool is_layer_shell = os_window->is_layer_shell;
     bool was_maximized = false;
     if (os_window->handle && !is_layer_shell) {
-        if (os_window->before_fullscreen.is_set && is_os_window_fullscreen(os_window)) {
+        if (os_window->before_fullscreen.is_set && was_fullscreen) {
             was_maximized = os_window->before_fullscreen.was_maximized;
         } else {
             was_maximized = glfwGetWindowAttrib(os_window->handle, GLFW_MAXIMIZED) != 0;
@@ -2038,7 +2039,9 @@ close_os_window(ChildMonitor *self, OSWindow *os_window) {
     }
     destroy_os_window(os_window);
     const id_type os_window_id = os_window->id;
-    call_boss(on_os_window_closed, "KiiiiOO", os_window_id, x, y, w, h, was_maximized ? Py_True : Py_False, is_layer_shell ? Py_True : Py_False);
+#define B(x) ((x) ? Py_True : Py_False)
+    call_boss(on_os_window_closed, "KiiiiOOO", os_window_id, x, y, w, h, B(was_maximized), B(was_fullscreen), B(is_layer_shell));
+#undef B
     // Python code, such as watchers run when windows are closed, can create OS
     // windows, re-allocating the array of OS windows
     if (!(os_window = os_window_for_id(os_window_id))) return;

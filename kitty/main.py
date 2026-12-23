@@ -402,7 +402,7 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
         window_state = (args.start_as if args.start_as and args.start_as != 'normal' else None) or (  # ty: ignore[redundant-condition]
             getattr(startup_sessions[0], 'os_window_state', None) if startup_sessions else None
         )
-        # Remember the maximized state from the previous session, if enabled and no size is specified in the session.
+        # Remember the maximized or fullscreen state from the previous session, if enabled and no size is specified in the session.
         if window_state is None:
             window_state = remembered_window_state(opts, cached_values, bool(startup_sessions and startup_sessions[0].os_window_size))
         wstate = parse_os_window_state(window_state) if window_state is not None else None
