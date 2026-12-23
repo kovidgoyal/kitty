@@ -177,7 +177,9 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 }
 
 // kitty parses the forwarded arguments as launch options, so leave out the
-// options that only this kitten understands
+// options that only this kitten understands. Option names are sent in full, as
+// kitty does not accept underscores in them and has more options than this
+// kitten, so that an abbreviation can be ambiguous for it.
 func launch_args(cmd *cli.Command, args []string) []string {
 	ans := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
@@ -185,12 +187,13 @@ func launch_args(cmd *cli.Command, args []string) []string {
 		if arg == "--" || !strings.HasPrefix(arg, "--") {
 			return append(ans, args[i:]...)
 		}
-		name, _, has_val := strings.Cut(arg, "=")
+		name, val, has_val := strings.Cut(arg, "=")
 		opt := cmd.FindOption(name)
-		if opt == nil {
-			if q := cmd.FindOptions(name); len(q) == 1 {
-				opt = q[0]
-			}
+		if opt != nil {
+			name = "--" + cli.NormalizeOptionName(name)
+		} else if q := cmd.FindOptions(name); len(q) == 1 {
+			opt = q[0]
+			name = opt.MatchingAlias(cli.NormalizeOptionName(name), false)
 		}
 		takes_val := !has_val && opt != nil && opt.OptionType != cli.BoolOption && opt.OptionType != cli.CountOption
 		if opt != nil && opt.Name == "MaxFileSize" {
@@ -199,7 +202,10 @@ func launch_args(cmd *cli.Command, args []string) []string {
 			}
 			continue
 		}
-		ans = append(ans, arg)
+		if has_val {
+			name += "=" + val
+		}
+		ans = append(ans, name)
 		if takes_val && i+1 < len(args) {
 			i++
 			ans = append(ans, args[i])

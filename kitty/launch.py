@@ -1690,16 +1690,20 @@ class EditCmd:
                 'edit-in-kitty', f'Failed to sync file due to the SSH connection dropping. Your local changes can still be found at {self.file_localpath}'
             )
             return
-        window.write_to_child(f'KITTY_DATA_START\n{data_type}\n')
-        if data:
-            import base64
+        write_edit_data(window, data_type, data)
 
-            mv = memoryview(base64.standard_b64encode(data))
-            while mv:
-                window.write_to_child(bytes(mv[:512]))
-                window.write_to_child('\n')
-                mv = mv[512:]
-        window.write_to_child('KITTY_DATA_END\n')
+
+def write_edit_data(window: Window, data_type: str, data: bytes = b'') -> None:
+    window.write_to_child(f'KITTY_DATA_START\n{data_type}\n')
+    if data:
+        import base64
+
+        mv = memoryview(base64.standard_b64encode(data))
+        while mv:
+            window.write_to_child(bytes(mv[:512]))
+            window.write_to_child('\n')
+            mv = mv[512:]
+    window.write_to_child('KITTY_DATA_END\n')
 
 
 @run_once
@@ -1819,6 +1823,18 @@ edits_in_flight: dict[int, EditCmd] = {}
 
 
 def remote_edit(msg: str, window: Window) -> None:
+    try:
+        start_remote_edit(msg, window)
+    except Exception as e:
+        log_error(f'edit-in-kitty: failed to start the editor: {e}')
+        # The program that asked for the edit waits until it gets a reply. This
+        # has to be DONE, as older versions of the edit-in-kitty kitten treat the
+        # data of any other reply as the new contents of the file.
+        write_edit_data(window, 'DONE', b'1')
+        get_boss().show_error('edit-in-kitty', f'Failed to start the editor: {e}', window=window)
+
+
+def start_remote_edit(msg: str, window: Window) -> None:
     c = EditCmd(msg, window.child_is_remote)
     if c.abort_signaled:
         q = edits_in_flight.pop(window.id, None)
@@ -1827,6 +1843,8 @@ def remote_edit(msg: str, window: Window) -> None:
         return
     cmdline = get_editor(path_to_edit=c.file_localpath, line_number=c.line_number)
     c.opts.source_window = c.opts.next_to = f'id:{window.id}'
+    if c.opts.type in non_window_launch_types:
+        c.opts.type = 'overlay'  # the editor needs a window
     if remote_domain_for_launch(c.opts, window.child):
         c.opts.domain = '!'
     # The editor edits a temporary file kitty creates locally, so it must not

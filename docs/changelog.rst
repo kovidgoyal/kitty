@@ -726,6 +726,11 @@ Detailed list of changes
   without opening the editor, as the option was sent to kitty along with the
   launch options, which kitty refused (:pull:`11196`)
 
+- ``edit-in-kitty``: Fix other cases of the kitten waiting forever: when an
+  option name was abbreviated or written with underscores, when using a
+  :option:`launch --type` that creates no window, and when kitty failed to start
+  the editor, which it now reports
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

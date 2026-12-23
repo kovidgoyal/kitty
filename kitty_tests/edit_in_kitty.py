@@ -5,8 +5,9 @@ import gc
 import os
 import tempfile
 from base64 import standard_b64encode
+from unittest.mock import patch
 
-from kitty.launch import EditCmd, parse_edit_message
+from kitty.launch import EditCmd, parse_edit_message, remote_edit
 
 from .base import BaseTest
 
@@ -108,3 +109,28 @@ class TestEditInKitty(BaseTest):
             self.ae(req.file_inode, (-1, -1))
             self.ae(req.file_size, -1)
         self.assertRaises(ValueError, EditCmd, encode_msg(('version', '1'), ('a', 'x.txt')), False)
+
+    def test_failure_to_start_editor_is_reported(self):
+        written = []
+
+        class Window:
+            id = 1
+            child_is_remote = False
+            child = None
+
+            def write_to_child(self, data):
+                written.append(data if isinstance(data, str) else data.decode('ascii'))
+
+        msg = encode_msg(('cwd', self.tdir), ('a', '--no-such-option'), ('a', 'x.txt'), ('file_inode', '1:2:3'))
+        with patch('kitty.launch.get_boss') as get_boss, patch('kitty.launch.log_error'):
+            remote_edit(msg, Window())
+        # an exit code of 1
+        self.ae(''.join(written), 'KITTY_DATA_START\nDONE\nMQ==\nKITTY_DATA_END\n')
+        self.assertIn('--no-such-option', get_boss().show_error.call_args.args[1])
+
+        # types that create no window are replaced, as the editor needs one
+        for launch_type in ('background', 'clipboard', 'primary'):
+            msg = encode_msg(('cwd', self.tdir), ('a', f'--type={launch_type}'), ('a', 'x.txt'), ('file_inode', '1:2:3'))
+            with patch('kitty.launch.get_boss'), patch('kitty.launch.get_editor'), patch('kitty.launch.launch', return_value=None) as launch:
+                remote_edit(msg, Window())
+            self.ae(launch.call_args.args[1].type, 'overlay')

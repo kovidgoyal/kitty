@@ -23,6 +23,7 @@ func TestEditInKittyLaunchArgs(t *testing.T) {
 		{{"--type=tab", "--max-file-size", "20", "--hold=yes", "f.txt"}, {"--type=tab", "--hold=yes", "f.txt"}},
 		{{"--title", "--max-file-size", "f.txt"}, {"--title", "--max-file-size", "f.txt"}},
 		{{"--", "--max-file-size"}, {"--", "--max-file-size"}},
+		{{"--window_title", "a_b", "--s=padding=1", "--dont_take", "f.txt"}, {"--window-title", "a_b", "--spacing=padding=1", "--dont-take-focus", "f.txt"}},
 	} {
 		if diff := cmp.Diff(x[1], launch_args(cmd, x[0])); diff != "" {
 			t.Fatalf("Wrong launch args for %#v:\n%s", x[0], diff)
