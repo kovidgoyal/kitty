@@ -722,6 +722,9 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- :ac:`save_as_session`: Fix paths starting with ``~`` being saved in a directory
+  named ``~`` inside the base directory when using ``--base-dir``
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

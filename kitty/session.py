@@ -839,10 +839,11 @@ def save_as_session_part2(boss: BossType, opts: SaveAsSessionOptions, path: str,
         return
     from .config import atomic_save
 
+    path = os.path.expanduser(path)
     if opts.base_dir and not os.path.isabs(path):
         base_dir = os.path.abspath(os.path.expanduser(opts.base_dir))
         path = os.path.join(base_dir, path)
-    path = os.path.abspath(os.path.expanduser(path))
+    path = os.path.abspath(path)
     if os.path.isdir(path):
         boss.show_error(_('Invalid session path'), _('{} is a directory, specify a file name for the session').format(path))
         return

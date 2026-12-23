@@ -289,6 +289,22 @@ class TestSessions(BaseTest):
                     assert_error('None of the matching windows')
         boss.edit_file.assert_not_called()
 
+    def test_save_as_session_base_dir(self) -> None:
+        boss = Mock()
+        boss.serialize_state_as_session.side_effect = lambda *a: iter(('launch',))
+        with TemporaryDirectory() as tmp:
+            home, base = Path(tmp, 'home'), Path(tmp, 'base')
+            with patch.dict(os.environ, HOME=str(home)):
+                for path, expected in {
+                    'a.kitty-session': base / 'a.kitty-session',
+                    '~/b.kitty-session': home / 'b.kitty-session',
+                    str(home / 'c.kitty-session'): home / 'c.kitty-session',
+                }.items():
+                    with self.subTest(path=path):
+                        save_as_session(boss, ('--save-only', f'--base-dir={base}', path))
+                        self.assertTrue(expected.is_file())
+        boss.show_error.assert_not_called()
+
     def test_session_matching_includes_inherited_windows(self) -> None:
         # Windows created in no session belong to the session of their tab, except
         # for OS window docks, both when matching session: queries and when
