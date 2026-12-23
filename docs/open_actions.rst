@@ -100,11 +100,12 @@ lines. The various available criteria are:
     absent, there is no constraint on protocol.
 
 ``url``
-    A regular expression that must match against the entire (unquoted) URL
+    A regular expression that must match against the entire (unquoted) URL. Matching
+    is case sensitive.
 
 ``fragment_matches``
     A regular expression that must match against the fragment (part after #) in
-    the URL
+    the URL. Matching is case sensitive.
 
 ``mime``
     A comma separated list of MIME types, for example: ``text/*, image/*,

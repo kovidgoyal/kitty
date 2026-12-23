@@ -504,15 +504,19 @@ Detailed list of changes
   missing from the preview and when used as the :opt:`kitten-ssh.color_scheme`
   of the ssh kitten (:pull:`11163`)
 
-- Fix a crash when a single letter flag that takes a value is not the last
-  flag in a group, such as ``kitty -o1 font_size=12``, and the value of such a
-  flag, as in ``kitty -T1 x``, being silently dropped. Now an error is
-  reported, as is done by kittens (:pull:`11164`)
+- Command line: Report an error when a single letter flag that takes a value is
+  not the last flag in a group, as kittens do, instead of crashing, as with
+  ``kitty -o1 font_size=12``, or silently ignoring the value, as with
+  ``kitty -T1 x`` (:pull:`11164`)
 
-- :doc:`Open actions <open_actions>`: Fix the regular expression of
-  ``fragment_matches`` being lowercased, so that, for example,
-  ``fragment_matches ^L[0-9]+$`` did not match ``#L12`` and ``\D`` became
-  ``\d`` (:pull:`11165`)
+- :doc:`Open actions <open_actions>`: Fix the regular expression in
+  ``fragment_matches`` being converted to lowercase, which meant that, for
+  example, ``^L[0-9]+$`` did not match ``#L12`` and ``\D`` was treated as
+  ``\d``. It is now case sensitive, like ``url`` (:pull:`11165`)
+
+- hints kitten: Report an error instead of crashing when
+  :option:`kitty +kitten hints --prefix-free` is used with a single character
+  alphabet
 
 
 0.51.1 [2026-11-23]

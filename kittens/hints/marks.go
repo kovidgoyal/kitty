@@ -798,6 +798,9 @@ process_answer:
 		if alphabetLength == 0 {
 			alphabetLength = len(DEFAULT_HINT_ALPHABET)
 		}
+		if alphabetLength < 2 {
+			return "", nil, nil, fmt.Errorf("--prefix-free needs an --alphabet with at least two characters")
+		}
 		offset = max(offset, hints_to_skip(len(ans), alphabetLength))
 	}
 	index_map = make(map[int]*Mark, len(ans))

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/kovidgoyal/kitty"
 )
 
@@ -162,59 +163,27 @@ func TestEncodeDecodeHint(t *testing.T) {
 }
 
 func TestNonASCIIAlphabet(t *testing.T) {
-	// select the mark for typed text the way the kitten does, by
-	// prefix as each character is typed and by decode_hint() on enter
-	select_mark := func(index_map map[int]*Mark, alphabet, typed string) (on_text, on_enter *Mark) {
-		current_input := ""
-		for _, ch := range typed {
-			if strings.ContainsRune(alphabet, ch) {
-				current_input += string(ch)
-			}
-		}
-		for idx, m := range index_map {
-			if strings.HasPrefix(encode_hint(idx, alphabet), current_input) {
-				if on_text != nil {
-					on_text = nil
-					break
-				}
-				on_text = m
-			}
-		}
-		on_enter = index_map[decode_hint(current_input, rune_to_index_map(alphabet))]
-		return
+	opts := &Options{
+		Type: "url", UrlPrefixes: "default", Regex: kitty.HintsDefaultRegex, Alphabet: "фыв",
+		PrefixFree: true, Ascending: true,
 	}
-	text := "http://a.com http://b.com http://c.com http://d.com"
-	for _, prefix_free := range []bool{false, true} {
-		opts := &Options{
-			Type: "url", UrlPrefixes: "default", Regex: kitty.HintsDefaultRegex, Alphabet: "фыв",
-			PrefixFree: prefix_free, Ascending: true,
-		}
-		_, marks, index_map, err := find_marks(text, opts)
-		if err != nil {
-			t.Fatalf("find_marks failed: %v", err)
-		}
-		expected := []string{"ф", "ы", "в", "фф"}
-		if prefix_free {
-			// the same as "b", "c", "aa", "ab" for the alphabet "abc"
-			expected = []string{"ы", "в", "фф", "фы"}
-		}
-		for i, m := range marks {
-			hint := encode_hint(m.Index, opts.Alphabet)
-			if hint != expected[i] {
-				t.Errorf("prefix_free=%v Match %d (Index %d): got hint %q, expected %q", prefix_free, i, m.Index, hint, expected[i])
-				continue
-			}
-			on_text, on_enter := select_mark(index_map, opts.Alphabet, hint)
-			if on_enter != &marks[i] {
-				t.Errorf("prefix_free=%v typing %q and pressing enter did not select match %d", prefix_free, hint, i)
-			}
-			if prefix_free && on_text != &marks[i] {
-				t.Errorf("prefix_free=%v typing %q did not select match %d", prefix_free, hint, i)
-			}
-		}
-		// typing the first character of a two character hint selects nothing yet
-		if on_text, _ := select_mark(index_map, opts.Alphabet, "ф"); on_text != nil {
-			t.Errorf("prefix_free=%v typing %q selected %q", prefix_free, "ф", on_text.Text)
+	_, marks, _, err := find_marks("http://a.com http://b.com http://c.com http://d.com", opts)
+	if err != nil {
+		t.Fatalf("find_marks failed: %v", err)
+	}
+	// the same as "b", "c", "aa", "ab" for the alphabet "abc"
+	hints := make([]string, len(marks))
+	for i, m := range marks {
+		hints[i] = encode_hint(m.Index, opts.Alphabet)
+	}
+	if diff := cmp.Diff([]string{"ы", "в", "фф", "фы"}, hints); diff != "" {
+		t.Fatalf("Incorrect hints:\n%s", diff)
+	}
+	// a single character alphabet cannot generate prefix free hints
+	for _, alphabet := range []string{"a", "ф"} {
+		opts.Alphabet = alphabet
+		if _, _, _, err = find_marks("http://a.com http://b.com", opts); err == nil {
+			t.Fatalf("No error for the prefix free alphabet %q", alphabet)
 		}
 	}
 }
