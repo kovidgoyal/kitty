@@ -2787,8 +2787,14 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
     if (pret == NULL) return NULL;
     Py_DECREF(pret);
     // Ignore positions that are not on any monitor, for example, because the monitor was disconnected
-    if (x != INT_MIN && y != INT_MIN && is_visible_on_a_monitor(x, y, width, height)) glfwSetWindowPos(glfw_window, x, y);
-    if (!global_state.is_apple && !global_state.is_wayland && window_state != WINDOW_HIDDEN) glfwShowWindow(glfw_window, false);
+    const bool use_position = x != INT_MIN && y != INT_MIN && is_visible_on_a_monitor(x, y, width, height);
+    if (use_position) glfwSetWindowPos(glfw_window, x, y);
+    if (!global_state.is_apple && !global_state.is_wayland && window_state != WINDOW_HIDDEN) {
+        glfwShowWindow(glfw_window, false);
+        // Some window managers, such as i3, ignore the StaticGravity of a window that is not yet mapped
+        // and place their frame at the position, so ask again now that the window is mapped.
+        if (use_position) glfwSetWindowPos(glfw_window, x, y);
+    }
     if (global_state.is_wayland || global_state.is_apple) {
         float n_xscale, n_yscale;
         double n_xdpi, n_ydpi;

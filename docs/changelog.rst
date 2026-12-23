@@ -318,6 +318,9 @@ Detailed list of changes
 - macOS: Fix OS windows created fullscreen sometimes not becoming fullscreen
   (:pull:`11167`)
 
+- X11: Fix the OS window position drifting by the size of the window
+  decorations every time it is restored, with window managers such as i3
+
 - :opt:`remember_window_position` now also applies to an OS window created when
   there are no others, such as by clicking the dock icon on macOS. Also fix the
   wrong position being remembered for fullscreen OS windows, and the position
