@@ -3685,18 +3685,22 @@ primary_monitor_size(PYNOARG) {
 }
 
 static PyObject *
-get_monitor_workarea(PYNOARG) {
+get_monitor_geometry(PYNOARG) {
+    // The full area of every monitor, unlike the work area this does not change
+    // when the dock or panels are hidden, for example, by a fullscreen window
     int count = 0;
     GLFWmonitor **monitors = glfwGetMonitors(&count);
     if (count <= 0 || !monitors) return PyTuple_New(0);
     RAII_PyObject(result, PyTuple_New(count));
     if (!result) return NULL;
     for (int i = 0; i < count; i++) {
-        int xpos, ypos, width, height;
-        glfwGetMonitorWorkarea(monitors[i], &xpos, &ypos, &width, &height);
-        PyObject *monitor_workarea = Py_BuildValue("iiii", xpos, ypos, width, height);
-        if (!monitor_workarea) return NULL;
-        PyTuple_SET_ITEM(result, i, monitor_workarea);
+        int xpos = 0, ypos = 0;
+        glfwGetMonitorPos(monitors[i], &xpos, &ypos);
+        // mode can be NULL if the monitor has been disconnected
+        const GLFWvidmode *mode = glfwGetVideoMode(monitors[i]);
+        PyObject *geometry = Py_BuildValue("iiii", xpos, ypos, mode ? mode->width : 0, mode ? mode->height : 0);
+        if (!geometry) return NULL;
+        PyTuple_SET_ITEM(result, i, geometry);
     }
     return Py_NewRef(result);
 }
@@ -4570,7 +4574,7 @@ static PyMethodDef module_methods[] = {
     {"glfw_get_key_name", (PyCFunction)glfw_get_key_name, METH_VARARGS, ""},
     {"glfw_get_system_color_theme", (PyCFunction)glfw_get_system_color_theme, METH_VARARGS, ""},
     {"glfw_primary_monitor_size", (PyCFunction)primary_monitor_size, METH_NOARGS, ""},
-    {"glfw_get_monitor_workarea", (PyCFunction)get_monitor_workarea, METH_NOARGS, ""},
+    {"glfw_get_monitor_geometry", (PyCFunction)get_monitor_geometry, METH_NOARGS, ""},
     {"glfw_get_monitor_names", (PyCFunction)get_monitor_names, METH_NOARGS, ""},
     {"glfw_primary_monitor_content_scale", (PyCFunction)primary_monitor_content_scale, METH_NOARGS, ""},
     {NULL, NULL, 0, NULL} /* Sentinel */

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any, NamedTuple
 
 from .constants import is_macos, is_wayland
-from .fast_data_types import get_options
+from .fast_data_types import get_options, glfw_get_monitor_geometry
 from .options.types import Options
 from .types import FloatEdges
 from .typing_compat import EdgeLiteral
@@ -49,6 +49,19 @@ def edge_spacing(which: EdgeLiteral, opts: WindowSizeData | Options | None = Non
     if padding < 0:
         padding = getattr(opts.window_padding_width, which)
     return float(padding + margin)
+
+
+def remembered_window_position(opts: Options, cached_values: dict[str, Any]) -> tuple[int, int] | tuple[None, None]:
+    "The position of the last closed OS window, if it is to be used and the monitors have not changed since it was closed"
+    if opts.remember_window_position and not is_wayland():
+        try:
+            geometry = tuple(tuple(x) for x in cached_values.get('monitor-geometry', ()))
+            if geometry and geometry == glfw_get_monitor_geometry():
+                x, y = map(int, cached_values['window-pos'])
+                return x, y
+        except Exception:
+            log_error('Invalid cached window position, ignoring')
+    return None, None
 
 
 def initial_window_size_func(opts: WindowSizeData, cached_values: dict[str, Any]) -> Callable[[int, int, float, float, float, float], tuple[int, int]]:

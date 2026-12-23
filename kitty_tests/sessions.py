@@ -37,6 +37,64 @@ class TestSessions(BaseTest):
             self.assertTrue(sd.remember_window_size)
             self.ae(initial_window_size_func(sd, remembered)(10, 20, 72, 72, 1, 1), (900, 600))
 
+    def test_remembered_window_position(self) -> None:
+        from kitty.boss import Boss
+
+        geometry = ((0, 0, 1920, 1080),)
+        # lists, as the cached values are loaded from JSON
+        cached = {'window-pos': [120, 340], 'monitor-geometry': [list(x) for x in geometry]}
+        with_pos, without_pos = parse_session('os_window_position 5x6\nlaunch\nnew_os_window\nlaunch', self.set_options())
+
+        def position(
+            session: Any = None, enabled: bool = True, others: bool = False, wayland: bool = False, current: Any = geometry, cached: Any = cached, **kw: int
+        ) -> tuple[int | None, int | None]:
+            self.set_options({'remember_window_position': enabled})
+            with (
+                patch('kitty.boss.create_os_window', return_value=2) as create,
+                patch('kitty.boss.TabManager'),
+                patch('kitty.boss.is_wayland', return_value=wayland),
+                patch('kitty.os_window_size.is_wayland', return_value=wayland),
+                patch('kitty.os_window_size.glfw_get_monitor_geometry', return_value=current),
+            ):
+                boss = SimpleNamespace(args=SimpleNamespace(cls='', name='', title=''), cached_values=cached, os_window_map={1: None} if others else {})
+                Boss.add_os_window(cast(Any, boss), session, **kw)
+                return create.call_args.kwargs['x'], create.call_args.kwargs['y']
+
+        self.ae(position(), (120, 340))
+        self.ae(position(without_pos), (120, 340))
+        # explicit positions win
+        self.ae(position(with_pos), (5, 6))
+        self.ae(position(x=7, y=8), (7, 8))
+        # otherwise the OS window is placed as usual
+        self.ae(position(others=True), (None, None))
+        self.ae(position(enabled=False), (None, None))
+        self.ae(position(wayland=True), (None, None))
+        self.ae(position(current=((0, 0, 800, 600),)), (None, None))
+        self.ae(position(cached={}), (None, None))
+
+    def test_remembering_window_position(self) -> None:
+        from kitty.boss import Boss
+
+        geometry = ((0, 0, 1920, 1080),)
+
+        def remembered(enabled: bool = True, others: bool = False, wayland: bool = False, is_layer_shell: bool = False) -> tuple[Any, Any]:
+            self.set_options({'remember_window_position': enabled})
+            boss = SimpleNamespace(cached_values={}, os_window_map={1: None, 2: None} if others else {1: None}, window_id_map={}, os_window_death_actions={})
+            with (
+                patch('kitty.boss.is_wayland', return_value=wayland),
+                patch('kitty.boss.glfw_get_monitor_geometry', return_value=geometry),
+                patch('kitty.boss.cocoa_set_menubar_title'),
+            ):
+                Boss.on_os_window_closed(cast(Any, boss), 1, 120, 340, 640, 400, False, is_layer_shell)
+            return boss.cached_values.get('window-pos'), boss.cached_values.get('monitor-geometry')
+
+        self.ae(remembered(), ((120, 340), geometry))
+        # only the position of the last OS window to be closed is remembered
+        self.ae(remembered(others=True), (None, None))
+        self.ae(remembered(enabled=False), (None, None))
+        self.ae(remembered(wayland=True), (None, None))
+        self.ae(remembered(is_layer_shell=True), (None, None))
+
     def test_session_os_window_geometry(self) -> None:
         from kitty.fast_data_types import WINDOW_FULLSCREEN, WINDOW_MAXIMIZED, WINDOW_NORMAL
         from kitty.tabs import os_window_geometry_as_session
