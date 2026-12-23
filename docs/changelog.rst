@@ -568,6 +568,11 @@ Detailed list of changes
   ``--kitten hyperlink=none`` not passing the command line directly to ``rg``.
   Regressions from the port to Go in 0.28.0 (:pull:`11170`)
 
+- Line editing in kittens: Fix text deleted by several backward deletions in a
+  row, such as pressing :kbd:`ctrl+w` twice, being pasted back in the wrong
+  order by :kbd:`ctrl+y`, and line breaks being lost from text deleted across
+  lines (:pull:`11171`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

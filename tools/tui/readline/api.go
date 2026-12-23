@@ -45,12 +45,17 @@ type kill_ring struct {
 	items *list.List
 }
 
-func (self *kill_ring) append_to_existing_item(text string) {
+func (self *kill_ring) add_to_existing_item(text string, prepend bool) {
 	e := self.items.Front()
 	if e == nil {
 		self.add_new_item(text)
+		return
 	}
-	e.Value = e.Value.(string) + text
+	if prepend {
+		e.Value = text + e.Value.(string)
+	} else {
+		e.Value = e.Value.(string) + text
+	}
 }
 
 func (self *kill_ring) add_new_item(text string) {
