@@ -91,7 +91,7 @@ func (self *Screen) RequestCapabilities(kind byte, query []byte) {
 		shape, nb := 1, self.Cursor.NonBlinking
 		switch self.Cursor.Shape {
 		case CURSOR_BLOCK:
-			shape = 0
+			shape = 1
 		case CURSOR_UNDERLINE:
 			shape = 3
 		case CURSOR_BEAM:
@@ -100,7 +100,7 @@ func (self *Screen) RequestCapabilities(kind byte, query []byte) {
 			nb = false
 		}
 		if nb {
-			shape += 2 - min(shape, 1) // 0 -> 2, 3 -> 4, 5 -> 6
+			shape++
 		}
 		ans = fmt.Sprintf("1$r%d q", shape)
 	case "m": // SGR
@@ -114,7 +114,7 @@ func (self *Screen) RequestCapabilities(kind byte, query []byte) {
 	case "*x": // DECSACE
 		n := 0
 		if self.Modes.DECSACE {
-			n = 1
+			n = 2
 		}
 		ans = fmt.Sprintf("1$r%d*x", n)
 	default:

@@ -6781,7 +6781,7 @@ screen_request_capabilities(Screen *self, char c, const char *query) {
                     case NO_CURSOR_SHAPE:
                     case CURSOR_HOLLOW:
                     case NUM_OF_CURSOR_SHAPES: shape = 1; break;
-                    case CURSOR_BLOCK: shape = self->cursor->non_blinking ? 2 : 0; break;
+                    case CURSOR_BLOCK: shape = self->cursor->non_blinking ? 2 : 1; break;
                     case CURSOR_UNDERLINE: shape = self->cursor->non_blinking ? 4 : 3; break;
                     case CURSOR_BEAM: shape = self->cursor->non_blinking ? 6 : 5; break;
                 }
@@ -6794,7 +6794,7 @@ screen_request_capabilities(Screen *self, char c, const char *query) {
             } else if (strcmp("r", query) == 0) { // DECSTBM
                 shape = snprintf(buf, sizeof(buf), "1$r%u;%ur", self->margin_top + 1, self->margin_bottom + 1);
             } else if (strcmp("*x", query) == 0) { // DECSACE
-                shape = snprintf(buf, sizeof(buf), "1$r%d*x", self->modes.mDECSACE ? 1 : 0);
+                shape = snprintf(buf, sizeof(buf), "1$r%d*x", self->modes.mDECSACE ? 2 : 0);
             } else {
                 shape = snprintf(buf, sizeof(buf), "0$r");
             }
