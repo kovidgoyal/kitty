@@ -153,7 +153,7 @@ class TestDataTypes(BaseTest):
         c('oklcH(0.7 0.15 140) # comment', 0x68, 0xB4, 0x57)
         c('oklch(0.9 0.05 265)', 0xCE, 0xDE, 0xFF)
         c('lAb(70 50 -30)', 0xEA, 0x88, 0xE2)
-        c('lab(50,0,0)', 199, 199, 199)
+        c('lab(50,0,0)', 0x77, 0x77, 0x77)
         c('lab(100,0,0)', 255, 255, 255)
         c('lab(0,0,0)', 0, 0, 0)
 
@@ -198,8 +198,9 @@ class TestDataTypes(BaseTest):
         c('oklch(1 0 0)', 0xFF, 0xFF, 0xFF)  # Pure white
 
         # Achromatic colors (zero chroma)
-        c('oklch(0.5 0 180)', 0xBC, 0xBC, 0xBC)  # Mid gray, hue irrelevant
-        c('oklch(0.25 0 90)', 0x89, 0x89, 0x89)  # Dark gray
+        c('oklch(0.5 0 180)', 0x63, 0x63, 0x63)  # Mid gray, hue irrelevant
+        c('oklch(0.25 0 90)', 0x22, 0x22, 0x22)  # Dark gray
+        c('oklch(0.5 0.00002 0)', 0x63, 0x63, 0x63)  # Tiny chroma, same gray
 
         # Test various hues with moderate chroma
         in_range('oklch(0.6 0.15 0)')  # Red hue
@@ -264,7 +265,9 @@ class TestDataTypes(BaseTest):
         # LAB basic colors
         c('lab(0 0 0)', 0x00, 0x00, 0x00)  # LAB black
         c('lab(100 0 0)', 0xFF, 0xFF, 0xFF)  # LAB white
-        c('lab(50 0 0)', 0xC7, 0xC7, 0xC7)  # LAB mid-gray
+        c('lab(50 0 0)', 0x77, 0x77, 0x77)  # LAB mid-gray
+        c('lab(10 0 0)', 0x1B, 0x1B, 0x1B)  # LAB very dark gray
+        c('lab(90 0 0)', 0xE2, 0xE2, 0xE2)  # LAB very light gray
 
         # LAB with color components
         c('lab(70 50 -30)', 0xEA, 0x88, 0xE2)  # Purple-ish
