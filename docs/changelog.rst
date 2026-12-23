@@ -567,6 +567,10 @@ Detailed list of changes
   example, ``^L[0-9]+$`` did not match ``#L12`` and ``\D`` was treated as
   ``\d``. It is now case sensitive, like ``url`` (:pull:`11165`)
 
+- Preserve semicolons in URL paths for :doc:`open actions <open_actions>` so
+  that, for example, a link to ``plan;final.pdf`` matches an ``ext pdf``
+  rule and the action receives the full filename.
+
 - hints kitten: Report an error instead of crashing when
   :option:`kitty +kitten hints --prefix-free` is used with a single character
   alphabet
