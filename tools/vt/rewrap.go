@@ -133,7 +133,7 @@ func (r *rewrap_state) first_dest_line() {
 func (r *rewrap_state) hb_next_dest_line(continued bool) Line {
 	hb := r.dest_hb
 	hb.SetLastCharAsContinuation(0, continued)
-	hb.push(Line{Attrs: r.src_line.Attrs, text_cache: hb.text_cache})
+	hb.push(Line{Attrs: r.src_line.Attrs, text_cache: hb.text_cache}, 0)
 	return hb.Line(0)
 }
 
@@ -168,7 +168,8 @@ func (r *rewrap_state) linebuf_next_dest_line(continued bool) uint {
 	if r.dest_y >= dest.ynum-1 {
 		dest.Index(0, dest.ynum-1)
 		if r.dest_hb != nil {
-			r.dest_hb.push(dest.Line(dest.ynum - 1))
+			used := dest.used_cells(dest.ynum - 1) // before Line(), which marks all of them as used
+			r.dest_hb.push(dest.Line(dest.ynum-1), used)
 		}
 		dest.ClearLine(dest.ynum-1, true)
 		r.move_placed_cursors_up()
@@ -436,6 +437,7 @@ func resize_screen_buffers(lb *LineBuf, hb *HistoryBuf, lines, columns uint, cur
 		t.pending_wrap = t.x >= lb.xnum
 	}
 	r.rewrap()
+	finish_history_writes()
 	if hb != nil && hb.pagerhist != nil {
 		ans.hb.pagerhist = hb.pagerhist
 		hb.pagerhist = nil

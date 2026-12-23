@@ -196,12 +196,13 @@ func (self *HistoryBuf) Push(line Line) error {
 	if !line.styles_are_valid() {
 		return ErrStaleStyles
 	}
-	self.push(line)
+	self.push(line, uint(len(line.Cells)))
+	finish_history_writes()
 	return nil
 }
 
-// Push a line whose styles are known to be valid, such as a view of a buffer
-func (self *HistoryBuf) push(line Line) {
+// Push a line whose styles are known to be valid, such as a view of a buffer. All its cells from used on must be blank.
+func (self *HistoryBuf) push(line Line, used uint) {
 	// both are at most ynum, avoid the division as this is done for every line that is scrolled
 	pos := self.start_of_data + self.count
 	if pos >= self.ynum {
@@ -220,16 +221,23 @@ func (self *HistoryBuf) push(line Line) {
 	}
 	seg, i := self.segment_for(pos)
 	dest := seg.cells[i*self.xnum : (i+1)*self.xnum]
-	n := copy(dest, line.Cells)
-	// the cells that the line replaces after the ones it has, which are blank, are cleared if they were not already
-	clear(dest[n:max(uint(n), uint(seg.used[i]))])
-	seg.used[i] = uint32(n)
+	used = min(used, self.xnum)
+	// The cells of the line that is replaced that are not blank must be as well
+	num := max(used, uint(seg.used[i]))
+	if len(line.Cells) >= len(dest) {
+		copy_cells_to_history(dest, line.Cells, num)
+	} else {
+		n := copy(dest, line.Cells)
+		clear(dest[n:max(uint(n), num)])
+		used = min(used, uint(n))
+	}
+	seg.used[i] = uint32(used)
 	attrs := &seg.attrs[i]
 	*attrs = line.Attrs
 	// the render data of the line is not stored, so it must be rendered if displayed
 	attrs.Set_has_dirty_text(1)
 	if line.text_cache != self.text_cache {
-		Line{Cells: dest, text_cache: self.text_cache}.remap_style_idx_range(line.text_cache.Styles, 0, uint(n))
+		Line{Cells: dest, text_cache: self.text_cache}.remap_style_idx_range(line.text_cache.Styles, 0, used)
 	}
 }
 

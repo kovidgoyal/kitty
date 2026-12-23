@@ -18,9 +18,9 @@ func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 	self.linebuf.Index(top, bottom)
 	self.index_graphics(-1, add_to_history, top, bottom)
 	if add_to_history {
-		// the line that was at top is now at bottom, only the cells that are not blank are copied
+		// the line that was at top is now at bottom
 		lb := self.linebuf
-		self.historybuf.push(Line{Attrs: lb.attrs[bottom], Cells: lb.cells_for_line_readonly(bottom)[:lb.used_cells(bottom)], text_cache: lb.text_cache})
+		self.historybuf.push(Line{Attrs: lb.attrs[bottom], Cells: lb.cells_for_line_readonly(bottom), text_cache: lb.text_cache}, lb.used_cells(bottom))
 		// Keep a scrolled back viewport anchored on the same content
 		if self.scrolled_by > 0 && self.scrolled_by < self.historybuf.Count() {
 			self.scrolled_by++

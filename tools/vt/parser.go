@@ -341,6 +341,7 @@ func (self *Parser) Parse(data []byte) {
 	if self.KeepUnfinished {
 		self.keep_unfinished(all, seq_start)
 	}
+	finish_history_writes()
 }
 
 // Called with the data after an ESC, returns the data after what it consumed

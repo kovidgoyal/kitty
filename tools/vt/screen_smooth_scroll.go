@@ -545,7 +545,7 @@ func (self *Screen) ssr_shift_by_one_row(r *smooth_scroll_region, up bool) {
 			// The row that left is now at the bottom
 			if via_history {
 				lb := self.linebuf
-				self.historybuf.push(Line{Attrs: lb.attrs[last], Cells: lb.cells_for_line_readonly(last)[:lb.used_cells(last)], text_cache: lb.text_cache})
+				self.historybuf.push(Line{Attrs: lb.attrs[last], Cells: lb.cells_for_line_readonly(last), text_cache: lb.text_cache}, lb.used_cells(last))
 				// The scrollback drops its oldest line when full
 				r.pushed_to_history = min(r.pushed_to_history+1, self.historybuf.Ynum())
 				// Keep a scrolled back viewport anchored on the same content
