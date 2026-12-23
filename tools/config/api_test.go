@@ -104,3 +104,38 @@ geninclude g.py
 		t.Fatalf("geninclude was not a bad line, in the file and the overrides: %v", p.BadLines())
 	}
 }
+
+func TestGlobinclude(t *testing.T) {
+	tdir := t.TempDir()
+	w := func(path, data string) {
+		path = filepath.Join(tdir, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w("a.conf", "globinclude kitty.d/**/*.conf")
+	w("kitty.d/zero.conf", "zero 0")
+	w("kitty.d/x/one.conf", "one 1")
+	w("kitty.d/x/y/two.conf", "two 2")
+	w("kitty.d/x-y/three.conf", "three 3")
+	w("kitty.d/x/other.txt", "other 4")
+	var parsed_lines []string
+	p := ConfigParser{LineHandler: func(key, val string) error {
+		parsed_lines = append(parsed_lines, key+" "+val)
+		return nil
+	}}
+	if err := p.ParseFiles(filepath.Join(tdir, "a.conf")); err != nil {
+		t.Fatal(err)
+	}
+	// ** matches any number of directories, including none, and the files
+	// are read in the same order as kitty.conf, which sorts them by path components
+	if diff := cmp.Diff([]string{"one 1", "two 2", "three 3", "zero 0"}, parsed_lines); diff != "" {
+		t.Fatalf("Unexpected parsed config values:\n%s", diff)
+	}
+	if len(p.BadLines()) > 0 {
+		t.Fatalf("Unexpected bad lines: %v", p.BadLines())
+	}
+}

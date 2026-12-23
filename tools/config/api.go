@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/tools/utils"
 
+	"github.com/bmatcuk/doublestar/v4"
 	"github.com/shirou/gopsutil/v4/process"
 	"golang.org/x/sys/unix"
 )
@@ -239,8 +241,12 @@ func (self *ConfigParser) parse(scanner Scanner, name, base_path_for_includes st
 			case "globinclude":
 				aval, err := make_absolute(val)
 				if err == nil {
-					matches, err := filepath.Glob(aval)
+					matches, err := doublestar.FilepathGlob(aval)
 					if err == nil {
+						// sort by path components like the Python parser does
+						slices.SortFunc(matches, func(a, b string) int {
+							return slices.Compare(strings.Split(a, string(os.PathSeparator)), strings.Split(b, string(os.PathSeparator)))
+						})
 						includes = matches
 					} else {
 						add_bad_line(err)
