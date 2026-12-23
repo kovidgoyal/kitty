@@ -25,6 +25,17 @@ type KittyOpts struct {
 	Copy_on_select          bool
 }
 
+// Whether copy_on_select in kitty.conf is set to copy text that is selected
+// to the clipboard, as kitty does, see kitty_options
+func is_copy_on_select_to_clipboard(val string) bool {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	// the boolean values are for backwards compatibility, as in kitty
+	case "clipboard", "y", "yes", "true":
+		return true
+	}
+	return false
+}
+
 func read_relevant_kitty_opts() KittyOpts {
 	ans := KittyOpts{Wheel_scroll_multiplier: kitty.KittyConfigDefaults.Wheel_scroll_multiplier}
 	handle_line := func(key, val string) error {
@@ -35,7 +46,7 @@ func read_relevant_kitty_opts() KittyOpts {
 				ans.Wheel_scroll_multiplier = v
 			}
 		case "copy_on_select":
-			ans.Copy_on_select = strings.ToLower(val) == "clipboard"
+			ans.Copy_on_select = is_copy_on_select_to_clipboard(val)
 		}
 		return nil
 	}

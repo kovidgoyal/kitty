@@ -676,6 +676,10 @@ Detailed list of changes
   which means the stream extent, and a blinking block cursor as ``0 q``, which
   resets the cursor to the configured shape (:pull:`11190`)
 
+- diff kitten: Fix :opt:`copy_on_select` set to ``yes`` copying to the primary
+  selection instead of the clipboard, as kitty and the pager kitten do
+  (:pull:`11193`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
