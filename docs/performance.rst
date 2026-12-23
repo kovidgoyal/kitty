@@ -92,6 +92,8 @@ are megabytes per second of data that the terminal processes, higher is better,
 and are the median of several runs.
 Entries are in order of decreasing average performance.
 
+.. _throughput_table:
+
 ===========================  =====  =======  =====  ======  ======  =======
 Terminal                     ASCII  Unicode  CSI    Colors  Images  Average
 ===========================  =====  =======  =====  ======  ======  =======
