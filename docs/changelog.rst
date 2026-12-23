@@ -612,6 +612,10 @@ Detailed list of changes
   --place` rectangle sometimes being drawn at the current cursor position, or
   followed by an extra newline, when aligned to the right or center
 
+- Fix ``map`` and :opt:`kitten-diff.syntax_aliases` in the config files of
+  kittens, such as the :doc:`diff </kittens/diff>` kitten, not accepting tabs
+  between their parts (:pull:`11178`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

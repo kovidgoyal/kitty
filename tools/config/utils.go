@@ -18,7 +18,11 @@ var _ = fmt.Print
 
 func ParseStrDict(val, record_sep, field_sep string) (map[string]string, error) {
 	ans := make(map[string]string)
-	for record := range strings.SplitSeq(val, record_sep) {
+	records := strings.SplitSeq(val, record_sep)
+	if record_sep == " " {
+		records = strings.FieldsSeq(val)
+	}
+	for record := range records {
 		key, val, found := strings.Cut(record, field_sep)
 		if found {
 			ans[key] = val
@@ -272,11 +276,10 @@ func validateAllowFallback(value string) error {
 func ParseMap(val string) (*KeyAction, error) {
 	allow_fallback := "shifted"
 	for strings.HasPrefix(val, "--") {
-		flag, rest, found := strings.Cut(val, " ")
-		if !found {
+		flag, rest := cut_word(val)
+		if rest == "" {
 			return nil, fmt.Errorf("No key specified after flag %s", flag)
 		}
-		rest = strings.TrimSpace(rest)
 		if name, value, ok := strings.Cut(flag, "="); ok {
 			// --flag=value form
 			name = strings.ReplaceAll(name[2:], "-", "_")
@@ -298,8 +301,8 @@ func ParseMap(val string) (*KeyAction, error) {
 			name := strings.ReplaceAll(flag[2:], "-", "_")
 			switch name {
 			case "allow_fallback":
-				value, after, has_more := strings.Cut(rest, " ")
-				if !has_more {
+				value, after := cut_word(rest)
+				if after == "" {
 					return nil, fmt.Errorf("No key specified after %s %s", flag, value)
 				}
 				if err := validateAllowFallback(value); err != nil {
@@ -310,20 +313,18 @@ func ParseMap(val string) (*KeyAction, error) {
 				} else {
 					allow_fallback = value
 				}
-				rest = strings.TrimSpace(after)
+				rest = after
 			default:
 				return nil, fmt.Errorf("Unknown map option: %s", flag)
 			}
 		}
 		val = rest
 	}
-	spec, action, found := strings.Cut(val, " ")
-	if !found {
+	spec, action := cut_word(val)
+	if action == "" {
 		return nil, fmt.Errorf("No action specified for shortcut %s", val)
 	}
-	action = strings.TrimSpace(action)
-	action_name, action_args, _ := strings.Cut(action, " ")
-	action_args = strings.TrimSpace(action_args)
+	action_name, action_args := cut_word(action)
 	return &KeyAction{Name: action_name, Args: action_args, Normalized_keys: NormalizeShortcuts(spec), AllowFallback: allow_fallback}, nil
 }
 
