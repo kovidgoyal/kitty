@@ -43,7 +43,7 @@ func TestDecodeBase64Payload(t *testing.T) {
 			src[i] = base64_alphabet[rng.IntN(len(base64_alphabet))]
 		}
 		check(src)
-		for _, invalid := range []byte{'=', '\r', '\n', ' ', 0, 0xff, '-'} {
+		for _, invalid := range []byte{'=', '\r', '\n', ' ', 0, 0x80, 0xc1, 0xff, '-'} {
 			if size > 0 {
 				pos := rng.IntN(size)
 				orig := src[pos]

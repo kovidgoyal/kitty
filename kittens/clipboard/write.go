@@ -11,8 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/emmansun/base64"
-
+	"github.com/kovidgoyal/kitty/3rdparty/go/base64"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )

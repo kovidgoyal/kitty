@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/emmansun/base64"
 	"golang.org/x/sys/unix"
 
+	"github.com/kovidgoyal/kitty/3rdparty/go/base64"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
 

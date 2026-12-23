@@ -27,11 +27,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/emmansun/base64"
 	"golang.org/x/sys/unix"
 
 	shm "github.com/kovidgoyal/go-shm/v3"
 	"github.com/kovidgoyal/kitty"
+	"github.com/kovidgoyal/kitty/3rdparty/go/base64"
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/themes"
 	"github.com/kovidgoyal/kitty/tools/tty"

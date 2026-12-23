@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/emmansun/base64"
+	"github.com/kovidgoyal/kitty/3rdparty/go/base64"
 
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/exp/rand"

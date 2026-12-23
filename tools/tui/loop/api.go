@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/emmansun/base64"
 	"golang.org/x/sys/unix"
 
 	"github.com/kovidgoyal/go-parallel"
 	"github.com/kovidgoyal/kitty"
+	"github.com/kovidgoyal/kitty/3rdparty/go/base64"
 	"github.com/kovidgoyal/kitty/tools/tty"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/machine_id"

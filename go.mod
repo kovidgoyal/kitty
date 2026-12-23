@@ -9,7 +9,6 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/dlclark/regexp2/v2 v2.14.0
 	github.com/ebitengine/purego v0.11.3
-	github.com/emmansun/base64 v0.11.0
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
 	github.com/hako/durafmt v0.0.0-20210608085754-5c1018a4e16b

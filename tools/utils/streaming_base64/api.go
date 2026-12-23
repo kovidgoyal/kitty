@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"iter"
 
-	"github.com/emmansun/base64"
+	"github.com/kovidgoyal/kitty/3rdparty/go/base64"
 )
 
 var _ = fmt.Print
