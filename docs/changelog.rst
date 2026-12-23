@@ -146,13 +146,13 @@ Detailed list of changes
 
 - Run programs in :doc:`domains </kittens/daemon>` so that they keep running when kitty
   quits, using :option:`launch --domain`. Use :ac:`connect_domain` to get their
-  windows back, arranged as they were, or :option:`kitty --resume` to do so when
-  starting kitty, and :code:`kitten domain` to list the domains and the programs
-  in them. Domains can also be on :ref:`other computers <domain_ssh>`, using
-  ssh. Session files can use domains as well, with the new ``domain`` keyword.
-  The programs in domains keep running when kitty is updated. Other kitty
-  instances can :ref:`view the windows <domain_read_only>` of a domain while
-  they are being used (:iss:`11109`)
+  windows back, arranged as they were, or :option:`kitty --connect` to start kitty
+  connected to a domain, without needing to configure anything. Use :code:`kitten
+  domain` to list the domains and the programs in them. Domains can also be on
+  :ref:`other computers <domain_ssh>`, using ssh. Session files can use domains
+  as well, with the new ``domain`` keyword. The programs in domains keep running
+  when kitty is updated. Other kitty instances can :ref:`view the windows
+  <domain_read_only>` of a domain while they are being used (:iss:`11109`)
 
 - The confirmations and questions kitty asks, such as when closing a tab or OS
   window or when a program wants to read the clipboard, are now shown in

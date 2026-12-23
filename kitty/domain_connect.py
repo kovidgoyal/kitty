@@ -141,6 +141,9 @@ def choose_target(
 class Listing:
     """Get the domains that are running on this computer and the remembered ones on other computers"""
 
+    # Whether some of the domains could be missing from the result of read()
+    incomplete = False
+
     def __init__(self, with_layouts: bool = False) -> None:
         self.output = tempfile.TemporaryFile()
         cmd = [kitten_exe(), 'domain', 'ls', '--output-format=json']
@@ -154,6 +157,7 @@ class Listing:
 
     def read(self) -> tuple[list[DomainInfo], str]:
         """The domains and an error message, if any"""
+        self.incomplete = self.process.returncode != 0
         with self.output:
             self.output.seek(0)
             try:
@@ -169,6 +173,7 @@ class Listing:
             self.process.kill()
             self.process.wait()
             self.output.close()
+            self.incomplete = True
             return [], f'The running domains could not be listed in {timeout} seconds'
         return self.read()
 
@@ -217,10 +222,15 @@ def session_for_document(doc: OSWindowLayout) -> Session:
 
 
 class Connector:
+    # Whether to start a new shell, leaving the windows that are running alone
+    start_only = False
+    # The directory for a shell started in a domain on this computer
+    cwd = ''
+
     def __init__(self, boss: BossType, target: Target, take_control: bool = False, read_only: bool = False) -> None:
         self.boss = boss
         self.address, self.group_name = target
-        # When neither is set, the user is asked if the group is used by another kitty
+        # When neither is set, a group that is used by another kitty is only viewed
         self.take_control = take_control
         self.read_only = read_only
         # The window over which questions are asked, the active one if None
@@ -258,27 +268,36 @@ class Connector:
             self.end(partial(self.failed, err))
             return
         groups = cast(list[GroupInfo], result.get('groups') or [])
-        if self.group_name is None:
+        if self.start_only:
+            self.group_name = self.group_name or DEFAULT_GROUP
+        elif self.group_name is None:
             if len(groups) > 1:
                 d: DomainInfo = {'address': self.address, 'groups': groups}
                 choose_target(self.boss, [d], self.on_group_chosen, window=self.window, on_cancel=partial(self.end, self.cancelled))
                 return
             self.group_name = groups[0]['name'] if groups else DEFAULT_GROUP
         group = next((s for s in groups if s['name'] == self.group_name), None)
-        if self.read_only and FEATURE_READ_ONLY not in self.domain.features:
-            reason = _('The daemon of the domain is from an older version of kitty that does not support read-only windows')
-            self.end(partial(self.failed, DomainError('failed', reason)))
+        if self.start_only:
+            # a new program takes control of its group
+            if group is None or self.take_control or is_available(self.address, group):
+                self.end(partial(self.start_shell, self.group_name))
+            else:
+                self.confirm_taking_control(group)
         elif group is None:
             if self.read_only:
                 self.end(partial(self.failed, DomainError('failed', _('Nothing is running there'))))
             else:
                 self.end(partial(self.start_shell, self.group_name))
-        elif self.read_only:
-            self.get_layouts(group)
         # When it is our pid the windows were detached so recently that the daemon does not know it yet
-        elif is_available(self.address, group) or self.take_control:
+        elif not self.read_only and (self.take_control or is_available(self.address, group)):
             self.take_control = self.take_control or group['controlled_by'] != 0
             self.get_layouts(group)
+        elif FEATURE_READ_ONLY in self.domain.features:
+            self.read_only = True
+            self.get_layouts(group)
+        elif self.read_only:
+            reason = _('The daemon of the domain is from an older version of kitty that does not support read-only windows')
+            self.end(partial(self.failed, DomainError('failed', reason)))
         else:
             self.confirm_taking_control(group)
 
@@ -291,8 +310,7 @@ class Connector:
         msg = _('{0} is being used by another kitty, with pid: {1}.').format(name, group['controlled_by'])
         if is_remote_domain(self.address):
             msg = _('{} is being used by another kitty.').format(name)
-        can_view = FEATURE_READ_ONLY in self.domain.features
-        if can_view:
+        if FEATURE_READ_ONLY in self.domain.features:
             msg += '\n' + _('Its windows there become read-only if you take control.')
         else:
             msg += '\n' + _('Its windows there can no longer be used if you take control.')
@@ -301,16 +319,10 @@ class Connector:
             if choice == 't':
                 self.take_control = True
                 self.start()
-            elif choice == 'v':
-                self.read_only = True
-                self.start()
             else:
                 self.end(self.cancelled)
 
-        choices = ['t:Take control', 'c;red:Cancel']
-        if can_view:
-            choices.insert(1, 'v;green:View read-only')
-        self.boss.choose(msg, on_choice, *choices, default='t', window=self.window, title=_('Take control?'))
+        self.boss.choose(msg, on_choice, 't:Take control', 'c;red:Cancel', default='t', window=self.window, title=_('Take control?'))
 
     def get_layouts(self, group: GroupInfo) -> None:
         if FEATURE_LAYOUTS in self.domain.features:
@@ -332,9 +344,12 @@ class Connector:
         tm.wm_class, tm.wm_name = s.os_window_class or tm.wm_class, s.os_window_name or tm.wm_name
         return tm
 
-    def start_shell(self, group_name: str) -> None:
-        tab = self.new_os_window().new_tab(empty_tab=True)
-        tab.new_window(domain=self.address, domain_window=DomainWindow(group_name))
+    def start_shell(self, group_name: str) -> int:
+        """Returns the id of the OS window that was created"""
+        tm = self.new_os_window()
+        cwd = None if is_remote_domain(self.address) else self.cwd or None
+        tm.new_tab(empty_tab=True).new_window(domain=self.address, domain_window=DomainWindow(group_name), cwd=cwd)
+        return tm.os_window_id
 
     def open(self, group: GroupInfo, documents: Sequence[str]) -> list[int]:
         """Returns the ids of the OS windows that were created, or of the one that was focused"""

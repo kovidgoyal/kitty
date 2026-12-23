@@ -47,7 +47,7 @@ class TestSessions(BaseTest):
         with_pos, without_pos = parse_session('os_window_position 5x6\nlaunch\nnew_os_window\nlaunch', self.set_options())
 
         def os_window(*is_placeholder: bool) -> list[list[Any]]:
-            return [[SimpleNamespace(is_resume_placeholder=x) for x in is_placeholder]]
+            return [[SimpleNamespace(is_connect_placeholder=x) for x in is_placeholder]]
 
         def create_args(
             session: Any = None,

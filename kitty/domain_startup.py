@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
-# kitty --resume, both when kitty is starting and when it is already running, with --single-instance
+# kitty --connect, both when kitty is starting and when it is already running, with --single-instance
 
 import os
 from collections.abc import Callable, Sequence
@@ -25,7 +25,7 @@ from .domain_connect import (
     session_for_document,
 )
 from .domain_layout import arrange_windows
-from .domains import DomainError, address_of_domain, display_name_of_domain, is_remote_domain
+from .domains import DEFAULT_GROUP, DomainError, address_of_domain, display_name_of_domain, is_remote_domain
 from .fast_data_types import get_options
 from .session import Session, create_sessions
 from .tabs import SpecialWindow, TabManager
@@ -35,21 +35,31 @@ from .window import Window
 
 LIST_TIMEOUT = 5.0  # seconds, for all domains on this computer to answer when kitty is starting
 UidsOpenHere = Callable[[str], frozenset[str]]
+# The values of --connect-type
+AUTO, RESUME_ONLY, START_ONLY = 'auto', 'resume-only', 'start-only'
 
 
-def invalid_resume_args(args: CLIOptions) -> str:
-    """Why the command line cannot be used with --resume, empty if it can"""
+def invalid_connect_args(args: CLIOptions) -> str:
+    """Why the command line cannot be used, as far as connecting to domains is concerned, empty if it can"""
+    connect_type = getattr(args, 'connect_type', AUTO)  # these options are not present for panels
+    if not getattr(args, 'connect', False):
+        return '' if connect_type == AUTO else _('--connect-type can only be used with --connect')
     for name, used in (
         ('--session', args.session and args.session != 'none'),
         ('--hold', args.hold),
         ('--exit-code-from-first-window', args.exit_code_from_first_window),
     ):
         if used:
-            return _('--resume cannot be used with {}').format(name)
+            return _('--connect cannot be used with {}').format(name)
     if args.take_control and args.read_only:
         return _('--take-control and --read-only cannot be used together')
     if len(args.args) > 2:
-        return _('--resume can be followed by at most the name of a domain and of a group in it, not: {}').format(' '.join(args.args))
+        return _('--connect can be followed by at most the name of a domain and of a group in it, not: {}').format(' '.join(args.args))
+    if connect_type == START_ONLY:
+        if not args.args:
+            return _('--connect-type=start-only needs the name of a domain')
+        if args.read_only:
+            return _('--connect-type=start-only cannot be used with --read-only')
     return ''
 
 
@@ -60,27 +70,33 @@ class Request(NamedTuple):
     group: str | None
     take_control: bool = False
     read_only: bool = False
+    connect_type: str = AUTO
 
     @property
-    def needs_no_confirmation(self) -> bool:
+    def considers_used_groups(self) -> bool:
+        """Whether groups used by other kitty instances are wanted even when no domain is specified"""
         return self.take_control or self.read_only
+
+    @property
+    def may_start_programs(self) -> bool:
+        return self.connect_type != RESUME_ONLY and not self.read_only
 
 
 def take_request(args: CLIOptions) -> Request | None:
-    if not getattr(args, 'resume', False):  # it is not present for panels
+    if not getattr(args, 'connect', False):
         return None
     names = list(args.args)
     # so that they are not used as a program to run
     args.args = []
-    return Request(names[0] if names else None, names[1] if len(names) > 1 else None, args.take_control, args.read_only)
+    return Request(names[0] if names else None, names[1] if len(names) > 1 else None, args.take_control, args.read_only, args.connect_type)
 
 
 class What(Enum):
-    nothing = auto()  # there is nothing to resume
+    nothing = auto()  # there is nothing to connect to
+    start = auto()  # start a shell in the group
     open = auto()  # open the windows of the group, or focus them if they are open already
     choose = auto()  # let the user choose from the listed domains
-    connect = auto()  # connect to a domain on another computer, as what is running there is not known
-    confirm = auto()  # ask whether to take control of the group
+    connect = auto()  # connect to the domain to find out what to do
     problem = auto()
 
 
@@ -90,9 +106,16 @@ class Decision(NamedTuple):
     group: GroupInfo | None = None
     choices: tuple[DomainInfo, ...] = ()
     problem: str = ''
+    group_name: str | None = None  # for start and connect
 
 
-def decide(request: Request, domains: Sequence[DomainInfo], uids_open_here: UidsOpenHere = lambda address: frozenset()) -> Decision:
+def decide(
+    request: Request,
+    domains: Sequence[DomainInfo],
+    uids_open_here: UidsOpenHere = lambda address: frozenset(),
+    incomplete: bool = False,
+) -> Decision:
+    """incomplete means that domains could be missing from the list"""
     address: str | None = None
     if request.domain is not None:
         try:
@@ -100,19 +123,35 @@ def decide(request: Request, domains: Sequence[DomainInfo], uids_open_here: Uids
         except ValueError as err:
             return Decision(What.problem, problem=str(err))
         if is_remote_domain(address):
-            return Decision(What.connect, address)
+            return Decision(What.connect, address, group_name=request.group)
 
     def is_open_here(address: str, s: GroupInfo) -> bool:
         uids = uids_open_here(address)
         return all(w['uid'] in uids for w in s['windows'])
 
     def can_open(address: str, s: GroupInfo) -> bool:
-        return request.needs_no_confirmation or is_available(address, s)
+        return request.considers_used_groups or is_available(address, s)
+
+    def start_in(address: str, group_name: str) -> Decision:
+        # the domain has to be asked if it is not known what is running in it
+        return Decision(What.connect if incomplete else What.start, address, group_name=group_name)
+
+    if request.connect_type == START_ONLY:
+        assert address is not None  # see invalid_connect_args()
+        name = request.group or DEFAULT_GROUP
+        used = any(s['name'] == name and s['windows'] and not is_available(address, s) for d in domains if d['address'] == address for s in d['groups'])
+        if used and not request.take_control:
+            return Decision(What.connect, address, group_name=name)  # ask before taking control
+        return start_in(address, name)
 
     found = [(d, s) for d in domains if address in (None, d['address']) for s in d['groups'] if s['windows'] and request.group in (None, s['name'])]
+    if address is not None and not found and request.may_start_programs:
+        return start_in(address, request.group or DEFAULT_GROUP)
     if address is not None and len(found) == 1:
         d, s = found[0]
-        return Decision(What.open if can_open(address, s) or is_open_here(d['address'], s) else What.confirm, d['address'], s)
+        if can_open(address, s) or is_open_here(d['address'], s):
+            return Decision(What.open, d['address'], s)
+        return Decision(What.connect, d['address'], group_name=s['name'])  # to view it
     if address is not None and found and all(is_open_here(d['address'], s) for d, s in found):
         d, s = found[0]
         return Decision(What.open, d['address'], s)
@@ -135,46 +174,54 @@ def documents_of(s: GroupInfo) -> list[str]:
     return [x['layout'] for x in s.get('layouts') or ()]
 
 
-class ResumeConnector(Connector):
-    def __init__(self, resume: 'Resume', target: Target) -> None:
-        super().__init__(resume.boss, target, resume.request.take_control, resume.request.read_only)
-        self.resume = resume
-        self.add_os_window = resume.add_os_window
-        self.activation_token = resume.activation_token
-        self.window = resume.placeholder
+class StartupConnector(Connector):
+    def __init__(self, startup: 'StartupConnect', target: Target) -> None:
+        super().__init__(startup.boss, target, startup.request.take_control, startup.request.read_only)
+        self.startup = startup
+        self.start_only = startup.request.connect_type == START_ONLY
+        self.cwd = startup.directory
+        self.add_os_window = startup.add_os_window
+        self.activation_token = startup.activation_token
+        self.window = startup.placeholder
 
     def failed(self, err: DomainError) -> None:
-        self.resume.ask_what_to_do(_('Failed to connect to the domain: {0}\n{1}').format(printable(display_name_of_domain(self.address)), printable(str(err))))
+        self.startup.ask_what_to_do(_('Failed to connect to the domain: {0}\n{1}').format(printable(display_name_of_domain(self.address)), printable(str(err))))
 
     def cancelled(self) -> None:
-        self.resume.start_normally_instead()
+        self.startup.start_normally_instead()
 
-    def start_shell(self, group_name: str) -> None:
-        # programs are never started when resuming
-        self.resume.ask_what_to_do(nothing_running(display_name_of_group(self.address, group_name)))
+    def start_shell(self, group_name: str) -> int:
+        if not self.startup.request.may_start_programs:
+            self.startup.ask_what_to_do(nothing_running(display_name_of_group(self.address, group_name)))
+            return 0
+        ans = super().start_shell(group_name)
+        self.startup.finished([ans])
+        return ans
 
     def open(self, group: GroupInfo, documents: Sequence[str]) -> list[int]:
         ans = super().open(group, documents)
-        self.resume.finished(ans)
+        self.startup.finished(ans)
         return ans
 
 
 def nothing_running(name: str) -> str:
-    return _('Nothing is running in {}, so there is nothing to resume.').format(printable(name))
+    return _('Nothing is running in {}, so there is nothing to connect to.').format(printable(name))
 
 
-class Resume:
+class StartupConnect:
     def __init__(
         self,
         boss: BossType,
         request: Request,
         add_os_window: Callable[[Session], int],
         start_normally: Callable[[], None],
-        on_resumed: Callable[[list[int]], None] = lambda os_window_ids: None,
+        on_connected: Callable[[list[int]], None] = lambda os_window_ids: None,
         activation_token: str = '',
+        directory: str = '',
     ) -> None:
         self.boss, self.request = boss, request
-        self.add_os_window, self.start_normally, self.on_resumed = add_os_window, start_normally, on_resumed
+        self.directory = directory
+        self.add_os_window, self.start_normally, self.on_connected = add_os_window, start_normally, on_connected
         self.activation_token = activation_token
         # The window over which questions are asked, when there are no other windows to use
         self.placeholder: Window | None = None
@@ -186,12 +233,12 @@ class Resume:
         except OSError as err:
             self.listed([], f'Failed to list the running domains with error: {err}')
             return
-        listing.when_finished(self.boss, self.listed)
+        listing.when_finished(self.boss, partial(self.listed, incomplete=lambda: listing.incomplete))
 
-    def listed(self, domains: list[DomainInfo], error: str) -> None:
+    def listed(self, domains: list[DomainInfo], error: str, incomplete: Callable[[], bool] = lambda: True) -> None:
         if error:
             log_error(error)
-        self.act(decide(self.request, domains, self.uids_open_here))
+        self.act(decide(self.request, domains, self.uids_open_here, incomplete()))
 
     def uids_open_here(self, address: str) -> frozenset[str]:
         return frozenset(c.uid for c in self.boss.domains.get(address).children if c.uid)
@@ -210,12 +257,12 @@ class Resume:
                     self.ask_what_to_do(nothing_running(name))
             case What.open if d.group is not None:
                 self.open(d.address, d.group)
+            case What.start if d.group_name is not None:
+                # no questions are needed, so the window is created immediately
+                StartupConnector(self, Target(d.address, d.group_name)).start_shell(d.group_name)
             case What.connect:
                 self.ensure_placeholder()
-                self.connect(Target(d.address, self.request.group))
-            case What.confirm if d.group is not None:
-                self.ensure_placeholder()
-                ResumeConnector(self, Target(d.address, d.group['name'])).start()
+                self.connect(Target(d.address, d.group_name))
             case What.choose:
                 choose_target(
                     self.boss,
@@ -226,22 +273,22 @@ class Resume:
                 )
 
     def open(self, address: str, group: GroupInfo) -> None:
-        c = ResumeConnector(self, Target(address, group['name']))
+        c = StartupConnector(self, Target(address, group['name']))
         # when it is our pid, the windows were detached very recently
         c.take_control = c.take_control or is_controlled_here(address, group)
         c.open(group, documents_of(group))
 
     def connect(self, target: Target) -> None:
-        ResumeConnector(self, target).start()
+        StartupConnector(self, target).start()
 
     # Asking the user {{{
     def ensure_placeholder(self) -> Window:
         if self.placeholder is None or self.placeholder.id not in self.boss.window_id_map:
-            (session,) = create_sessions(get_options(), special_window=SpecialWindow(['cat'], override_title=_('Resume')))
+            (session,) = create_sessions(get_options(), special_window=SpecialWindow(['cat'], override_title=_('Connect')))
             tm: TabManager = self.boss.os_window_map[self.add_os_window(session)]
             self.placeholder = tm.active_window
             assert self.placeholder is not None
-            self.placeholder.is_resume_placeholder = True
+            self.placeholder.is_connect_placeholder = True
         return self.placeholder
 
     def if_still_wanted(self, action: Callable[[], None]) -> None:
@@ -253,7 +300,7 @@ class Resume:
         def on_choice(choice: str) -> None:
             self.if_still_wanted(self.start if choice == 'r' else self.start_normally_instead)
 
-        self.boss.choose(problem, on_choice, 'r:Retry', 's:Start kitty normally', default='r', window=self.ensure_placeholder(), title=_('Cannot resume'))
+        self.boss.choose(problem, on_choice, 'r:Retry', 's:Start kitty normally', default='r', window=self.ensure_placeholder(), title=_('Cannot connect'))
 
     def start_normally_instead(self) -> None:
         if self.placeholder is not None and self.placeholder.id not in self.boss.window_id_map:
@@ -277,11 +324,11 @@ class Resume:
     # }}}
 
     def finished(self, os_window_ids: list[int]) -> None:
-        self.on_resumed(os_window_ids)
+        self.on_connected(os_window_ids)
         self.close_placeholder()
 
 
-class ResumeAtStartup:
+class ConnectAtStartup:
     """Used before there are any windows, so that the first one can be created with the right size"""
 
     def __init__(self, request: Request) -> None:
@@ -302,9 +349,14 @@ class ResumeAtStartup:
             log_error(self.error)
         return domains
 
+    @property
+    def incomplete(self) -> bool:
+        return self.listing is None or self.listing.incomplete
+
     def wait_for_decision(self) -> tuple[Session, ...]:
         """Returns the session with the properties of the first OS window, or nothing if kitty should start normally"""
-        self.decision = d = decide(self.request, self.list_domains())
+        domains = self.list_domains()
+        self.decision = d = decide(self.request, domains, incomplete=self.incomplete)
         if d.what is What.nothing and self.request.domain is None:
             return ()
         if d.what is What.open and d.group is not None:
@@ -322,13 +374,18 @@ class ResumeAtStartup:
             return boss.add_os_window(session, window_state=start_as, os_window_id=os_window_id)
 
         token = os.environ.pop('XDG_ACTIVATION_TOKEN', '')
-        r = Resume(boss, self.request, add_os_window, partial(boss.startup_first_child, None), activation_token=token)
+        r = StartupConnect(boss, self.request, add_os_window, partial(boss.startup_first_child, None), activation_token=token)
         with Window.set_ignore_focus_changes_for_new_windows():
             r.act(self.decision)
         for w in boss.all_windows:
             w.ignore_focus_changes = False
 
     def run_after_restore(self, boss: BossType) -> None:
-        """Resume what is still detached after the windows from before a logout were restored"""
-        r = Resume(boss, self.request, boss.add_os_window, lambda: None)
-        r.act(decide(self.request, self.list_domains(), r.uids_open_here))
+        """Connect to what is still detached after the windows from before a logout were restored"""
+        r = StartupConnect(boss, self.request, boss.add_os_window, lambda: None)
+        domains = self.list_domains()
+        d = decide(self.request, domains, r.uids_open_here, self.incomplete)
+        # the restored windows can be about to run their programs in the domain
+        if d.what is What.start and self.request.connect_type != START_ONLY and boss.domains.get(d.address).children:
+            return
+        r.act(d)

@@ -297,10 +297,12 @@ class TestDomainLayout(BaseTest):
             show_error=lambda *a: errors.append(a),
         )
 
-        def connect(*s, group=None, take_control=False):
+        def connect(*s, group=None, take_control=False, start_only=False, read_only=False):
             groups[:] = [{'name': name, 'controlled_by': by, 'windows': windows} for name, by in s]
             del requests[:], prompts[:], choices[:], opened[:], errors[:]
-            TestConnector(boss, Target('local:x', group), take_control).start()
+            c = TestConnector(boss, Target('local:x', group), take_control, read_only)
+            c.start_only = start_only
+            c.start()
             return opened
 
         self.ae(connect(), [('new:default', False)])
@@ -310,11 +312,24 @@ class TestDomainLayout(BaseTest):
         self.ae(connect(('a', ours)), [('a', True)])
         # controlled by another kitty
         self.ae(connect(('a', other), take_control=True), [('a', True)])
+        # daemons that cannot show read-only windows
         self.ae(connect(('a', other)), [])
         prompts[0][1]('c')
         self.ae(opened, [])
         prompts[0][1]('t')
         self.ae(opened, [('a', True)])
+        # a new shell, asking before it takes control of a group
+        self.ae(connect(('a', 0), ('b', 0), start_only=True), [('new:default', False)])
+        self.ae(connect(('a', 0), group='a', start_only=True), [('new:a', False)])
+        self.ae(connect(('a', other), group='a', start_only=True), [])
+        prompts[0][1]('t')
+        self.ae(opened, [('new:a', True)])
+        # otherwise the windows are only viewed
+        FakeDomain.features = frozenset({'layouts', 'read-only'})
+        self.ae(connect(('a', other)), [('a', False)])
+        self.ae(prompts, [])
+        self.ae(connect(('a', 0), read_only=True), [('a', False)])
+        self.ae(connect(read_only=True), [])
         # several groups
         self.ae(connect(('a', 0), ('b', other)), [])
         entries, chosen = choices[0]

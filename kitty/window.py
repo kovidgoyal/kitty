@@ -1082,7 +1082,7 @@ class Window:
     show_title_bar: bool = False  # must be set before calling set_geometry
     is_drag_target: bool = False  # highlight this window's title bar as a drop target
     child_died: bool = False
-    is_resume_placeholder: bool = False  # see Resume.ensure_placeholder()
+    is_connect_placeholder: bool = False  # see StartupConnect.ensure_placeholder()
     # Set when the user confirmed closing this window or its tab
     close_confirmed: bool = False
     child_exit_status: int = 0

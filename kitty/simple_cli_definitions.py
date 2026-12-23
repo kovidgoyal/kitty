@@ -451,27 +451,37 @@ Note that using this option means the command line arguments to kitty specifying
 a program to run are ignored.
 
 
---resume
+--connect
 type=bool-set
-Open the windows of programs that are running in a :doc:`domain </kittens/daemon>`, arranged as they were,
+Connect to the programs running in a :doc:`domain </kittens/daemon>`, opening their windows, arranged as they were,
 instead of a new window. Can be followed by the name or address of a domain and, optionally, the name of a group in it,
-for example: :code:`{appname} --resume work`. Without these, all domains on this computer are considered,
-as are those on other computers in which kitty left programs running.
-If more than one group could be resumed, you choose from a list. When there is nothing to resume, {appname} starts as it does without
-this option. No programs are started in the domain. Cannot be used with :option:`{appname} --session`,
-:option:`{appname} --hold` or :option:`{appname} --exit-code-from-first-window`.
+for example: :code:`{appname} --connect work`. If nothing is running there, a shell is started in it. If another
+{appname} is using the windows, they are opened :ref:`read-only <domain_read_only>`. Without a name, the programs
+running in all domains on this computer, and in those on other computers in which {appname} left programs running,
+are considered, except those used by another {appname}. If there is more than one group to connect to, you choose from
+a list. If there is none, {appname} starts as it does without this option. See also :option:`{appname} --connect-type`.
+Cannot be used with :option:`{appname} --session`, :option:`{appname} --hold` or :option:`{appname} --exit-code-from-first-window`.
+
+
+--connect-type
+type=choices
+default=auto
+choices=auto,resume-only,start-only
+What :option:`{appname} --connect` does. :code:`auto` connects to the running programs, starting a shell only
+if there are none. :code:`resume-only` never starts programs. :code:`start-only` starts a new shell in the
+specified domain, without opening the windows of the programs already running in it.
 
 
 --take-control
 type=bool-set
-Used with :option:`{appname} --resume` to not be asked before taking control of a group that is being used by another
-{appname}. Also makes it consider such groups when no domain is specified.
+Used with :option:`{appname} --connect` to take control of windows that are being used by another
+{appname}, instead of opening them read-only. Also makes it consider such windows when no domain is specified.
 
 
 --read-only
 type=bool-set
-Used with :option:`{appname} --resume` to only look at the windows, without being able to use them. They can be in use by another
-{appname}, which is not affected in any way. See :ref:`domain_read_only`.
+Used with :option:`{appname} --connect` to only look at the windows, without being able to use them, even if no other
+{appname} is using them. No programs are started. See :ref:`domain_read_only`.
 
 
 --hold

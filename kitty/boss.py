@@ -217,7 +217,7 @@ from .utils import (
 from .window import CommandOutput, CwdRequest, Window, global_watchers
 
 if TYPE_CHECKING:
-    from .domain_resume import Request as ResumeRequest
+    from .domain_startup import Request as ConnectRequest
     from .fast_data_types import OSWindowSize
     from .rc.base import ResponseType
 # }}}
@@ -558,7 +558,7 @@ class VisualSelect:
 def shows_only_placeholders(tm: TabManager) -> bool:
     "Such OS windows are closed once the real windows have been created"
     windows = tuple(w for tab in tm for w in tab)
-    return bool(windows) and all(w.is_resume_placeholder for w in windows)
+    return bool(windows) and all(w.is_connect_placeholder for w in windows)
 
 
 class Boss:
@@ -1256,17 +1256,17 @@ class Boss:
                 self.launch_urls(*cmdline_args_for_open, no_replace_window=True)
                 return None
             args.args = rest
-            resume_request: ResumeRequest | None = None
-            if args.resume:
-                from .domain_resume import invalid_resume_args, take_request
+            connect_request: ConnectRequest | None = None
+            if args.connect:
+                from .domain_startup import invalid_connect_args, take_request
 
                 args.session = data['session_arg']
-                if err := invalid_resume_args(args):
+                if err := invalid_connect_args(args):
                     self.show_error(_('Invalid single instance command received'), err)
                     if n := data.get('notify_on_os_window_death'):
                         self.notify_on_os_window_death(n)
                     return None
-                resume_request = take_request(args)
+                connect_request = take_request(args)
             opts = create_opts(args)
             if data['session_data']:
                 if data['session_data'] == 'none':
@@ -1321,7 +1321,7 @@ class Boss:
 
             def start_normally() -> None:
                 focused_os_window = os_window_id = 0
-                default_session = opts.startup_session if resume_request is not None else None
+                default_session = opts.startup_session if connect_request is not None else None
                 for session in create_sessions(opts, args, respect_cwd=True, env_when_no_session=clean_env, default_session=default_session):
                     if not session.has_non_background_processes:
                         # background only do not create an OS Window
@@ -1341,12 +1341,12 @@ class Boss:
                 elif activation_token and is_wayland() and os_window_id:
                     focus_os_window(os_window_id, True, activation_token)
 
-            if resume_request is None:
+            if connect_request is None:
                 start_normally()
             else:
-                from .domain_resume import Resume
+                from .domain_startup import StartupConnect
 
-                def on_resumed(os_window_ids: list[int]) -> None:
+                def on_connected(os_window_ids: list[int]) -> None:
                     def notify(address: str, existing_action: Callable[[], None] | None) -> None:
                         self.notify_on_os_window_death(address)
                         if existing_action is not None:
@@ -1359,7 +1359,7 @@ class Boss:
                             # it was already open and something else can also be waiting for it to close
                             self.os_window_death_actions[os_window_id] = partial(notify, notify_address, self.os_window_death_actions.get(os_window_id))
 
-                Resume(self, resume_request, add_os_window, start_normally, on_resumed, activation_token).start()
+                StartupConnect(self, connect_request, add_os_window, start_normally, on_connected, activation_token, args.directory).start()
         else:
             log_error('Unknown message received over single instance socket, ignoring')
         return None
@@ -4589,7 +4589,8 @@ class Boss:
         Connect to the programs running in a domain
 
         Opens windows for the programs, arranged as they were when they were last used in
-        kitty. If nothing is running in the domain, a shell is started in it. Without
+        kitty. If nothing is running in the domain, a shell is started in it. If another
+        kitty is using them, the windows are read-only here, see :ref:`domain_read_only`. Without
         arguments, the domain is chosen from a list. For example::
 
             # Choose from a list
@@ -4598,7 +4599,7 @@ class Boss:
             map f2 connect_domain work
             # Connect to a group in it, which is created if it does not exist
             map f3 connect_domain work mail
-            # Do not ask before taking control from another kitty
+            # Take control, even if another kitty is using the windows
             map f4 connect_domain --take-control work
             # Only look at what is happening in it, without disturbing another kitty using it
             map f5 connect_domain --read-only work

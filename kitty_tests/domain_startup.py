@@ -4,11 +4,11 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from kitty import domain_resume
+from kitty import domain_startup
 from kitty.cli_stub import CLIOptions
 from kitty.domain_connect import DomainInfo, GroupInfo, session_for_document
 from kitty.domain_layout import OSWindowLayout
-from kitty.domain_resume import Decision, Request, Resume, What, decide, invalid_resume_args, take_request
+from kitty.domain_startup import Decision, Request, StartupConnect, What, decide, invalid_connect_args, take_request
 from kitty.domains import DomainError
 
 from .base import BaseTest
@@ -28,39 +28,44 @@ def domain(name: str, *groups: GroupInfo) -> DomainInfo:
     return {'address': f'local:{name}', 'groups': list(groups)}
 
 
-class TestDomainResume(BaseTest):
-    def test_domain_resume_args(self):
+class TestDomainStartup(BaseTest):
+    def test_domain_startup_args(self):
         def args(*names, **kw):
             ans = CLIOptions()
-            ans.__dict__.update({'resume': True, 'session': '', 'args': list(names)} | kw)
+            ans.__dict__.update({'connect': True, 'connect_type': 'auto', 'session': '', 'args': list(names)} | kw)
             for name in ('hold', 'exit_code_from_first_window', 'take_control', 'read_only'):
                 ans.__dict__.setdefault(name, False)
             return ans
 
-        for good in (args(), args('a'), args('a', 'b'), args(session='none')):
-            self.ae(invalid_resume_args(good), '')
+        for good in (args(), args('a'), args('a', 'b'), args(session='none'), args('a', connect_type='start-only'), args(connect=False)):
+            self.ae(invalid_connect_args(good), '')
         for bad, q in (
             (args(session='x'), '--session'),
             (args(hold=True), '--hold'),
             (args(exit_code_from_first_window=True), '--exit-code-from-first-window'),
             (args('a', 'b', 'c'), 'a b c'),
             (args(take_control=True, read_only=True), '--read-only'),
+            (args(connect_type='start-only'), 'name of a domain'),
+            (args('a', connect_type='start-only', read_only=True), '--read-only'),
+            (args(connect=False, connect_type='resume-only'), 'with --connect'),
         ):
-            self.assertIn(q, invalid_resume_args(bad))
-        self.assertIsNone(take_request(args('prog', resume=False)))
+            self.assertIn(q, invalid_connect_args(bad))
+        self.assertIsNone(take_request(args('prog', connect=False)))
         a = args('a', 'b')
         self.ae(take_request(a), Request('a', 'b'))
         self.ae(a.args, [])
         self.ae(take_request(args('a')), Request('a', None))
         self.ae(take_request(args()), Request(None, None))
-        self.ae(take_request(args(read_only=True)), Request(None, None, False, True))
+        self.ae(take_request(args(read_only=True, connect_type='resume-only')), Request(None, None, False, True, 'resume-only'))
 
-    @patch('kitty.domain_resume.os.getpid', lambda: OURS)
-    def test_domain_resume_decision(self):
+    @patch('kitty.domain_startup.os.getpid', lambda: OURS)
+    def test_domain_startup_decision(self):
         self.set_options({'domain': {'work': 'local:w'}})
 
-        def d(*domains, name=None, group=None, here=()):
-            ans = decide(Request(name, group), domains, lambda address: frozenset(here))
+        def d(*domains, name=None, group=None, here=(), connect_type='auto', incomplete=False, **kw):
+            ans = decide(Request(name, group, connect_type=connect_type, **kw), domains, lambda address: frozenset(here), incomplete)
+            if ans.group_name is not None:
+                return ans.what.name, ans.address[len('local:') :], ans.group_name
             if ans.what is What.choose:
                 return ans.what.name, [(x['address'][len('local:') :], [s['name'] for s in x['groups']]) for x in ans.choices]
             return (ans.what.name, ans.address[len('local:') :], ans.group['name']) if ans.group else ans.what.name
@@ -83,8 +88,14 @@ class TestDomainResume(BaseTest):
         # a particular domain
         for name in ('work', 'local:w'):
             self.ae(d(domain('w', a), domain('x', b), name=name), ('open', 'w', 'a'))
-        self.ae(d(domain('x', b), name='work'), 'nothing')
-        self.ae(d(domain('w', used), name='work'), ('confirm', 'w', 'used'))
+        self.ae(d(domain('x', b), name='work'), ('start', 'w', 'default'))
+        self.ae(d(domain('x', b), name='work', group='g'), ('start', 'w', 'g'))
+        self.ae(d(name='work', incomplete=True), ('connect', 'w', 'default'))
+        self.ae(d(name='work', connect_type='resume-only'), 'nothing')
+        self.ae(d(name='work', read_only=True), 'nothing')
+        # used by another kitty, so it is viewed, which needs the features of the daemon
+        self.ae(d(domain('w', used), name='work'), ('connect', 'w', 'used'))
+        self.ae(d(domain('w', used), name='work', take_control=True), ('open', 'w', 'used'))
         self.ae(d(domain('w', used, group('used2', OTHER)), name='work'), ('choose', [('w', ['used', 'used2'])]))
         self.ae(d(domain('w', a, b), name='work'), ('choose', [('w', ['a', 'b'])]))
         self.ae(d(domain('w', a, used), name='work'), ('open', 'w', 'a'))
@@ -93,8 +104,14 @@ class TestDomainResume(BaseTest):
         self.ae(d(domain('w', a, b), name='work', here=('a-u', 'b-u')), ('open', 'w', 'a'))
         # a particular group
         self.ae(d(domain('w', a, b), name='work', group='b'), ('open', 'w', 'b'))
-        self.ae(d(domain('w', a, used), name='work', group='used'), ('confirm', 'w', 'used'))
-        self.ae(d(domain('w', a), name='work', group='b'), 'nothing')
+        self.ae(d(domain('w', a, used), name='work', group='used'), ('connect', 'w', 'used'))
+        self.ae(d(domain('w', a), name='work', group='b'), ('start', 'w', 'b'))
+        self.ae(d(domain('w', a), name='work', group='b', connect_type='resume-only'), 'nothing')
+        # always starting a new shell
+        self.ae(d(domain('w', a), name='work', connect_type='start-only'), ('start', 'w', 'default'))
+        self.ae(d(domain('w', a, used), name='work', group='a', connect_type='start-only'), ('start', 'w', 'a'))
+        self.ae(d(domain('w', used), name='work', group='used', connect_type='start-only'), ('connect', 'w', 'used'))
+        self.ae(d(domain('w', used), name='work', group='used', connect_type='start-only', take_control=True), ('start', 'w', 'used'))
         # when the user does not have to be asked
         for r in (Request(None, None, take_control=True), Request('work', None, read_only=True)):
             self.ae(decide(r, (domain('w', used),)).what, What.open)
@@ -105,20 +122,21 @@ class TestDomainResume(BaseTest):
             ans = decide(Request(None, None), (*others, remembered))
             self.ae((ans.what, ans.choices[-1]), (What.choose, remembered))
         self.ae(decide(Request(None, None), (remembered,), lambda address: frozenset({'open'})).what, What.nothing)
-        self.ae(decide(Request('ssh://h/', 'x'), (remembered,)), Decision(What.connect, 'ssh://h'))
-        self.ae(decide(Request('local:w', None), (remembered,)).what, What.nothing)
+        for connect_type in ('auto', 'resume-only', 'start-only'):
+            self.ae(decide(Request('ssh://h/', 'x', connect_type=connect_type), (remembered,)), Decision(What.connect, 'ssh://h', group_name='x'))
+        self.ae(decide(Request('local:w', None), (remembered,)).what, What.start)
         # a particular domain
         self.ae(d(domain('w', a), name='nope'), 'problem')
         self.ae(d(domain('w', a), name='nope:x'), 'problem')
 
-    def test_domain_resume_questions(self):
+    def test_domain_startup_questions(self):
         self.set_options()
         events: list[object] = []
         questions = []
         window_id_map = {}
         broken = False
 
-        class TestResume(Resume):
+        class TestStartupConnect(StartupConnect):
             def ensure_placeholder(self):
                 if self.placeholder is None:
                     events.append('placeholder')
@@ -152,11 +170,11 @@ class TestDomainResume(BaseTest):
             events.append('plain')
             return 1
 
-        def act(decision, answer=None, name='w', close=False):
+        def act(decision, answer=None, name='w', close=False, connect_type='resume-only'):
             del events[:], questions[:]
             window_id_map.clear()
             boss.os_window_death_actions[7] = lambda: None
-            TestResume(boss, Request(name, None), add_os_window, start_normally).act(decision)
+            TestStartupConnect(boss, Request(name, None, connect_type=connect_type), add_os_window, start_normally).act(decision)
             if close:
                 window_id_map.clear()
             if questions:
@@ -179,17 +197,27 @@ class TestDomainResume(BaseTest):
         broken = True
         self.ae(act(choose, None), ['placeholder', 'normal', 'plain', 'bad', 'closed'])
         self.ae(act(nothing, name=None), ['normal', 'plain', 'bad'])
-        # the connector reports to the user in the same way and never starts a program
-        r = TestResume(boss, Request('w', None), add_os_window, start_normally)
+        # the connector reports to the user in the same way and does not start a program when only resuming
+        r = TestStartupConnect(boss, Request('w', None, connect_type='resume-only'), add_os_window, start_normally)
         r.ensure_placeholder()
-        c = domain_resume.ResumeConnector(r, domain_resume.Target('local:w', 'a'))
+        c = domain_startup.StartupConnector(r, domain_startup.Target('local:w', 'a'))
         del questions[:]
         c.failed(DomainError('failed', 'gone'))
         c.start_shell('a')
         self.assertIn('gone', questions[0][0])
         self.assertIn('Nothing is running in local:w a,', questions[1][0])
+        # otherwise a shell is started, in the directory of the command line for domains on this computer
+        started = []
+        tab = SimpleNamespace(new_window=lambda **kw: started.append((kw['domain'], kw['domain_window'].group, kw['cwd'])))
+        boss.os_window_map = {1: SimpleNamespace(os_window_id=1, wm_class='', wm_name='', new_tab=lambda **kw: tab)}
+        opened = []
+        for address in ('local:w', 'ssh://h'):
+            r = TestStartupConnect(boss, Request(address, None), add_os_window, start_normally, opened.extend, directory='/d')
+            r.act(Decision(What.start, address, group_name='g'))
+        self.ae(started, [('local:w', 'g', '/d'), ('ssh://h', 'g', None)])
+        self.ae(opened, [1, 1])
 
-    def test_domain_resume_os_window(self):
+    def test_domain_startup_os_window(self):
         doc: OSWindowLayout = {
             'version': 1, 'wm_class': 'kitty', 'wm_name': 'x', 'active_tab': 0, 'tabs': [], 'groups': [],
             'geometry': {'width': 30, 'height': 20, 'state': 'maximized', 'x': 1, 'y': 2},
