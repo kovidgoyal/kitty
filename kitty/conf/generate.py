@@ -620,6 +620,7 @@ def gen_go_code(defn: Definition) -> str:
     lines = [
         'import "fmt"',
         'import "strconv"',
+        'import "strings"',
         'import "github.com/kovidgoyal/kitty/tools/config"',
         'import "github.com/kovidgoyal/kitty/tools/utils/style"',
     ]
@@ -629,6 +630,7 @@ def gen_go_code(defn: Definition) -> str:
         'var _ = fmt.Println',
         'var _ = config.StringToBool',
         'var _ = strconv.Atoi',
+        'var _ = strings.ToLower',
         'var _ = style.ParseColor',
     ]
     a = lines.append
@@ -754,11 +756,11 @@ def gen_go_code(defn: Definition) -> str:
             a(f'case {oname}_{cval(c)}: return "{c}"')
         a('}}')
         a(f'func {go_parsers[oname].split("(")[0]}(val string) (ans {go_types[oname]}, err error) {{')
-        a('switch val {')
+        a('switch strings.ToLower(val) {')
         for c in choice_vals:
             a(f'case "{c}": return {oname}_{cval(c)}, nil')
         vals = ', '.join(choice_vals)
-        a(f'default: return ans, fmt.Errorf("%#v is not a valid value for %s. Valid values are: %s", val, "{c}", "{vals}")')
+        a(f'default: return ans, fmt.Errorf("%#v is not a valid value for %s. Valid values are: %s", val, "{oname.lower()}", "{vals}")')
         a('}}')
 
     if keyboard_shortcuts and defn.has_shortcut_titles:
