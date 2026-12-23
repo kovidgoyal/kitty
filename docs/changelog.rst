@@ -627,6 +627,9 @@ Detailed list of changes
 - themes and choose-fonts kittens: Fix the highlight color of a search match
   sometimes spilling over past the end of a long name that is truncated
 
+- choose-fonts kitten: Fix clicking on a family name in the list not selecting
+  it
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -27,3 +27,14 @@ func TestLimitLengthsOfSearchMatches(t *testing.T) {
 		t.Fatalf("Unexpected truncation:\n%s", diff)
 	}
 }
+
+func TestClickingTruncatedFamilyName(t *testing.T) {
+	name := strings.Repeat("a", 40)
+	for _, query := range []string{"", "aaa"} {
+		f := FamilyList{current_search: query}
+		f.UpdateFamilies([]string{name})
+		if expected := "family-chosen:" + name + "\x1b\\"; !strings.Contains(f.display_strings[0], expected) {
+			t.Fatalf("Click id is not the full family name with search: %#v\n%#v", query, f.display_strings[0])
+		}
+	}
+}

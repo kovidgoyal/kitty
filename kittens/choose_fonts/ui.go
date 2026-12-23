@@ -14,14 +14,6 @@ import (
 
 var _ = fmt.Print
 
-type State int
-
-const (
-	SCANNING_FAMILIES State = iota
-	LISTING_FAMILIES
-	CHOOSING_FACES
-)
-
 type TextStyle struct {
 	Font_sz    float64 `json:"font_size"`
 	Dpi_x      float64 `json:"dpi_x"`
@@ -42,7 +34,6 @@ type pane interface {
 type handler struct {
 	opts                 *Options
 	lp                   *loop.Loop
-	state                State
 	err_mutex            sync.Mutex
 	err_in_worker_thread error
 	mouse_state          tui.MouseState

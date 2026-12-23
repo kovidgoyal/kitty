@@ -222,13 +222,10 @@ func (self *FontList) on_click(id string) error {
 	}
 	switch which {
 	case "family-chosen":
-		if self.handler.state == LISTING_FAMILIES {
-			if self.family_list.Select(data) {
-				self.handler.draw_screen()
-			} else {
-				self.handler.lp.Beep()
-			}
-
+		if self.family_list.Select(data) {
+			self.handler.draw_screen()
+		} else {
+			self.handler.lp.Beep()
 		}
 	}
 	return nil

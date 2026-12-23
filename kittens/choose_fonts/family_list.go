@@ -101,9 +101,9 @@ func apply_search(families []string, expression string, marks ...string) (matche
 	return
 }
 
-func make_family_names_clickable(family string) string {
-	id := wcswidth.StripEscapeCodes(family)
-	return tui.InternalHyperlink(family, "family-chosen:"+id)
+// The click id must be the full family name as display_string may be truncated
+func make_family_name_clickable(family, display_string string) string {
+	return tui.InternalHyperlink(display_string, "family-chosen:"+family)
 }
 
 func (self *FamilyList) UpdateFamilies(families []string) {
@@ -114,7 +114,9 @@ func (self *FamilyList) UpdateFamilies(families []string) {
 	} else {
 		self.display_strings = utils.Map(limit_lengths, families)
 	}
-	self.display_strings = utils.Map(make_family_names_clickable, self.display_strings)
+	for i, family := range self.families {
+		self.display_strings[i] = make_family_name_clickable(family, self.display_strings[i])
+	}
 	self.widths = utils.Map(wcswidth.Stringwidth, self.display_strings)
 	self.max_width = utils.Max(0, self.widths...)
 	self.current_idx = 0
