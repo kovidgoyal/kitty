@@ -577,6 +577,10 @@ Detailed list of changes
   ``--kitten hyperlink=none`` not passing the command line directly to ``rg``.
   Regressions from the port to Go in 0.28.0 (:pull:`11170`)
 
+- Fix the hyperlinked_grep kitten linking to the wrong file with ``--count``
+  and ``--count-matches`` when the filename contains a colon followed by
+  digits, such as ``app-12:34:56.log``.
+
 - Line editing in kittens: Fix text deleted by several backward deletions in a
   row, such as pressing :kbd:`ctrl+w` twice, being pasted back in the wrong
   order by :kbd:`ctrl+y`, and line breaks being lost from text deleted across

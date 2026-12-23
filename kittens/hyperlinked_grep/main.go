@@ -334,7 +334,7 @@ func main(_ *cli.Command, _ *Options, args []string) (rc int, err error) {
 	sgr_pat := regexp.MustCompile("\x1b\\[.*?m")
 	osc_pat := regexp.MustCompile("\x1b\\].*?\x1b\\\\")
 	num_pat := regexp.MustCompile(`^(\d+)([:-])`)
-	path_with_count_pat := regexp.MustCompile(`^(.*?)(:\d+)`)
+	path_with_count_pat := regexp.MustCompile(`^(.+):\d+$`)
 	path_with_linenum_pat := regexp.MustCompile(`^(.*?):(\d+):`)
 	stats_pat := regexp.MustCompile(`^\d+ matches$`)
 	vimgrep_pat := regexp.MustCompile(`^(.*?):(\d+):(\d+):`)
