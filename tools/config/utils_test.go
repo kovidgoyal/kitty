@@ -31,6 +31,26 @@ func TestStringLiteralParsing(t *testing.T) {
 	}
 }
 
+func TestParseStrDict(t *testing.T) {
+	for q, expected := range map[string]map[string]string{
+		"pyj:py pyi:py":        {"pyj": "py", "pyi": "py"},
+		"pyj:py\tpyi:py":       {"pyj": "py", "pyi": "py"},
+		" pyj:py \t\tpyi:py  ": {"pyj": "py", "pyi": "py"},
+	} {
+		actual, err := ParseStrDict(q, " ", ":")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(expected, actual); diff != "" {
+			t.Fatalf("Unexpected result for %#v:\n%s", q, diff)
+		}
+	}
+	actual, _ := ParseStrDict("a:1;b:2", ";", ":")
+	if diff := cmp.Diff(map[string]string{"a": "1", "b": "2"}, actual); diff != "" {
+		t.Fatalf("Unexpected result with another separator:\n%s", diff)
+	}
+}
+
 func TestParseMap(t *testing.T) {
 	// Test without --allow-fallback (default "shifted")
 	ka, err := ParseMap("ctrl+c copy_to_clipboard")
@@ -162,6 +182,27 @@ func TestParseMap(t *testing.T) {
 	_, err = ParseMap("--allow-fallback typo ctrl+c copy")
 	if err == nil {
 		t.Fatal("Expected error for invalid allow-fallback value 'typo' in space form")
+	}
+
+	// Any whitespace separates the parts, as in kitty.conf
+	for q, expected := range map[string]KeyAction{
+		"ctrl+a\tquit":                           {Normalized_keys: []string{"ctrl+a"}, Name: "quit", AllowFallback: "shifted"},
+		"j\t\tscroll_by 1":                       {Normalized_keys: []string{"j"}, Name: "scroll_by", Args: "1", AllowFallback: "shifted"},
+		"k  scroll_by\t-1":                       {Normalized_keys: []string{"k"}, Name: "scroll_by", Args: "-1", AllowFallback: "shifted"},
+		"ctrl+x>ctrl+y \t launch\t--type=tab  x": {Normalized_keys: []string{"ctrl+x", "ctrl+y"}, Name: "launch", Args: "--type=tab  x", AllowFallback: "shifted"},
+		"--allow-fallback=ascii\tctrl+c\tcopy":   {Normalized_keys: []string{"ctrl+c"}, Name: "copy", AllowFallback: "ascii"},
+		"--allow-fallback\tnone\tctrl+c copy":    {Normalized_keys: []string{"ctrl+c"}, Name: "copy"},
+	} {
+		ka, err := ParseMap(q)
+		if err != nil {
+			t.Fatalf("Failed to parse %#v: %s", q, err)
+		}
+		if diff := cmp.Diff(&expected, ka); diff != "" {
+			t.Fatalf("Unexpected result for %#v:\n%s", q, diff)
+		}
+	}
+	if _, err = ParseMap("--allow-fallback=ascii\tctrl+c"); err == nil {
+		t.Fatal("Expected error for a map with no action")
 	}
 }
 
