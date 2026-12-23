@@ -722,6 +722,9 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- Remote control: Fix ``kitten @ env NAME`` not removing variables that kitty
+  was started with from the environment of new windows (:pull:`11207`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

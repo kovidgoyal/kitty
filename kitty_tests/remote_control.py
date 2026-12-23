@@ -731,6 +731,37 @@ class TestRemoteControl(BaseTest):
                 self.ae(call.args[0], ['cat'])
                 self.ae(call.kwargs['stdin'], b'')
 
+    def test_env_removes_variables(self):
+        from types import SimpleNamespace
+
+        from kitty import child as child_module
+
+        command = command_for_name('env')
+        boss = SimpleNamespace(encryption_public_key='key', listening_on='')
+        self.set_options({'shell_integration': frozenset({'disabled'})})
+
+        def kitten_env(*args: str) -> None:
+            command.response_from_kitty(cast(Any, None), None, PayloadGetter(command, command.message_to_kitty(cast(Any, None), None, list(args))))
+
+        def window_env() -> dict[str, str]:
+            with patch.object(child_module.fast_data_types, 'get_boss', return_value=boss):
+                return child_module.Child(['/bin/sh'], '/').get_final_env()[0]
+
+        names = 'FROM_KITTY_ENV', 'FROM_CONF', 'NEW'
+        with (
+            patch.dict(os.environ, {'FROM_KITTY_ENV': 'inherited'}),
+            patch.object(child_module.default_env, 'env', None, create=True),
+            patch.object(child_module.default_env, 'lc_ctype_set_by_user', False, create=True),
+        ):
+            child_module.set_default_env({'FROM_CONF': 'conf'})  # env FROM_CONF=conf in kitty.conf
+            kitten_env('NEW=1')
+            self.ae(tuple(window_env().get(k) for k in names), ('inherited', 'conf', '1'))
+            for k in names:
+                kitten_env(k)
+                self.assertIsNone(window_env().get(k), k)
+            kitten_env('FROM_KITTY_ENV=again')
+            self.ae(window_env().get('FROM_KITTY_ENV'), 'again')
+
     def test_set_enabled_layouts_configured(self):
         from kitty.boss import Boss as KittyBoss
 
