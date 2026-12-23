@@ -16,6 +16,9 @@ import (
 
 var _ = fmt.Print
 
+// Parse records of the form key<field_sep>value, separated by record_sep. A
+// record_sep of a single space means any run of whitespace, like str.split() in
+// the python parsers of the same options.
 func ParseStrDict(val, record_sep, field_sep string) (map[string]string, error) {
 	ans := make(map[string]string)
 	records := strings.SplitSeq(val, record_sep)
