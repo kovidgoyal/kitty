@@ -212,7 +212,29 @@ Use :option:`kitty --connect-type` to change this behavior:
     already running in it. A name is required. If the group is being used by
     another kitty, you are asked before taking control of it.
 
-The :opt:`startup_session` is used only when kitty starts normally.
+.. _domain_connect_session:
+
+To set up a project the first time and get it back afterwards, combine a domain
+with a :doc:`session file </sessions>`:
+
+.. code-block:: sh
+
+    kitty --session project.session --connect server
+
+If nothing is running in the domain, or in the group you name, the windows of the
+session are created in it, instead of a single shell. Otherwise, the session is
+ignored, even if it was changed or some of its windows have been closed since.
+With ``start-only`` it is always used.
+
+All the windows are in the domain, except those for which the file says
+otherwise, with the ``domain`` keyword or :option:`launch --domain`. Use
+``launch --domain=!`` for a window on this computer. For domains on other
+computers, the programs and :option:`launch --cwd` are those of that computer
+and ``cd`` has no effect.
+
+Without the name of a domain, the session is used only when kitty starts
+normally, and is not run in a domain. The :opt:`startup_session` is likewise
+used only when kitty starts normally.
 
 If :opt:`restore_session_after_logout` restores windows, that is done first, and
 then whatever is still not open is connected to. With :option:`kitty

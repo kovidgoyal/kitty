@@ -26,8 +26,9 @@ from .domain_connect import (
 )
 from .domain_layout import arrange_windows
 from .domains import DEFAULT_GROUP, DomainError, address_of_domain, display_name_of_domain, is_remote_domain
-from .fast_data_types import get_options
-from .session import Session, create_sessions
+from .fast_data_types import focus_os_window, get_options
+from .options.types import Options
+from .session import Session, create_sessions, launch_background_processes
 from .tabs import SpecialWindow, TabManager
 from .typing_compat import BossType
 from .utils import log_error
@@ -39,13 +40,16 @@ UidsOpenHere = Callable[[str], frozenset[str]]
 AUTO, RESUME_ONLY, START_ONLY = 'auto', 'resume-only', 'start-only'
 
 
+def has_session(args: CLIOptions) -> bool:
+    return bool(args.session) and args.session != 'none'
+
+
 def invalid_connect_args(args: CLIOptions) -> str:
     """Why the command line cannot be used, as far as connecting to domains is concerned, empty if it can"""
     connect_type = getattr(args, 'connect_type', AUTO)  # these options are not present for panels
     if not getattr(args, 'connect', False):
         return '' if connect_type == AUTO else _('--connect-type can only be used with --connect')
     for name, used in (
-        ('--session', args.session and args.session != 'none'),
         ('--hold', args.hold),
         ('--exit-code-from-first-window', args.exit_code_from_first_window),
     ):
@@ -53,8 +57,12 @@ def invalid_connect_args(args: CLIOptions) -> str:
             return _('--connect cannot be used with {}').format(name)
     if args.take_control and args.read_only:
         return _('--take-control and --read-only cannot be used together')
+    if option := next((x for x in args.args if x.startswith('-')), ''):
+        return _('Options must come before the name of the domain, move {} there').format(option)
     if len(args.args) > 2:
         return _('--connect can be followed by at most the name of a domain and of a group in it, not: {}').format(' '.join(args.args))
+    if args.args and has_session(args) and (connect_type == RESUME_ONLY or args.read_only):
+        return _('--session is used only to start programs in the domain, so it cannot be used with --read-only or --connect-type=resume-only')
     if connect_type == START_ONLY:
         if not args.args:
             return _('--connect-type=start-only needs the name of a domain')
@@ -191,12 +199,23 @@ class StartupConnector(Connector):
         self.startup.start_normally_instead()
 
     def start_shell(self, group_name: str) -> int:
+        """Runs the session from the command line, if any, instead of just a shell"""
         if not self.startup.request.may_start_programs:
             self.startup.ask_what_to_do(nothing_running(display_name_of_group(self.address, group_name)))
             return 0
-        ans = super().start_shell(group_name)
-        self.startup.finished([ans])
-        return ans
+        if not self.startup.session_for_domain:
+            ans = [super().start_shell(group_name)]
+        else:
+            try:
+                sessions = self.startup.load_session(self.address, group_name)
+            except Exception as err:
+                # not starting a shell, as the session would then never be used
+                self.startup.ask_what_to_do(_('Failed to load the session: {}').format(printable(str(err))))
+                return 0
+            # a session can be only background processes, which are not in the domain
+            ans = self.startup.open_session(sessions) or [super().start_shell(group_name)]
+        self.startup.finished(ans)
+        return ans[0] if ans else 0
 
     def open(self, group: GroupInfo, documents: Sequence[str]) -> list[int]:
         ans = super().open(group, documents)
@@ -218,13 +237,43 @@ class StartupConnect:
         on_connected: Callable[[list[int]], None] = lambda os_window_ids: None,
         activation_token: str = '',
         directory: str = '',
+        args: CLIOptions | None = None,
+        opts: Options | None = None,
     ) -> None:
         self.boss, self.request = boss, request
-        self.directory = directory
+        self.directory, self.args, self.opts = directory, args, opts
         self.add_os_window, self.start_normally, self.on_connected = add_os_window, start_normally, on_connected
         self.activation_token = activation_token
         # The window over which questions are asked, when there are no other windows to use
         self.placeholder: Window | None = None
+
+    # Starting programs {{{
+    @property
+    def session_for_domain(self) -> bool:
+        """Whether --session is for the domain. Without one, it is for starting normally."""
+        return self.request.domain is not None and self.args is not None and has_session(self.args)
+
+    def load_session(self, address: str, group_name: str) -> tuple[Session, ...]:
+        return tuple(create_sessions(self.opts or get_options(), self.args, default_domain=(address, group_name)))
+
+    def open_session(self, sessions: Sequence[Session]) -> list[int]:
+        ans: list[int] = []
+        focused = 0
+        for session in sessions:
+            if not session.has_non_background_processes:
+                launch_background_processes(self.boss, session)
+                continue
+            ans.append(os_window_id := self.add_os_window(session))
+            tm: TabManager = self.boss.os_window_map[os_window_id]
+            # not set from the session for the first OS window when kitty starts
+            tm.wm_class, tm.wm_name = session.os_window_class or tm.wm_class, session.os_window_name or tm.wm_name
+            if session.focus_os_window:
+                focused = os_window_id
+        if focused:
+            focus_os_window(focused, True, self.activation_token)
+        return ans
+
+    # }}}
 
     # Finding out what to do {{{
     def start(self) -> None:
@@ -305,6 +354,10 @@ class StartupConnect:
     def start_normally_instead(self) -> None:
         if self.placeholder is not None and self.placeholder.id not in self.boss.window_id_map:
             return  # closed by the user
+        if self.session_for_domain:
+            # it was not written to be run outside the domain
+            assert self.args is not None
+            self.args.session = ''
         try:
             self.start_normally()
         except Exception as err:
@@ -331,8 +384,8 @@ class StartupConnect:
 class ConnectAtStartup:
     """Used before there are any windows, so that the first one can be created with the right size"""
 
-    def __init__(self, request: Request) -> None:
-        self.request = request
+    def __init__(self, request: Request, args: CLIOptions | None = None) -> None:
+        self.request, self.args = request, args
         self.listing: Listing | None = None
         self.error = ''
         try:
@@ -362,6 +415,15 @@ class ConnectAtStartup:
         if d.what is What.open and d.group is not None:
             if docs := arrange_windows(documents_of(d.group), [w['uid'] for w in d.group['windows']]).os_windows:
                 return (session_for_document(docs[0]),)
+        if d.what is What.start and d.group_name is not None and self.args is not None and self.request.domain is not None and has_session(self.args):
+            # the first OS window has the size, etc. that the session asks for
+            try:
+                sessions = tuple(create_sessions(get_options(), self.args, default_domain=(d.address, d.group_name)))
+            except Exception:
+                pass  # reported in run()
+            else:
+                if sessions and sessions[0].has_non_background_processes:
+                    return sessions[:1]
         return (Session(),)
 
     def run(self, boss: BossType, first_os_window_id: int) -> None:
@@ -374,7 +436,7 @@ class ConnectAtStartup:
             return boss.add_os_window(session, window_state=start_as, os_window_id=os_window_id)
 
         token = os.environ.pop('XDG_ACTIVATION_TOKEN', '')
-        r = StartupConnect(boss, self.request, add_os_window, partial(boss.startup_first_child, None), activation_token=token)
+        r = StartupConnect(boss, self.request, add_os_window, partial(boss.startup_first_child, None), activation_token=token, args=self.args)
         with Window.set_ignore_focus_changes_for_new_windows():
             r.act(self.decision)
         for w in boss.all_windows:
@@ -382,7 +444,7 @@ class ConnectAtStartup:
 
     def run_after_restore(self, boss: BossType) -> None:
         """Connect to what is still detached after the windows from before a logout were restored"""
-        r = StartupConnect(boss, self.request, boss.add_os_window, lambda: None)
+        r = StartupConnect(boss, self.request, boss.add_os_window, lambda: None, args=self.args)
         domains = self.list_domains()
         d = decide(self.request, domains, r.uids_open_here, self.incomplete)
         # the restored windows can be about to run their programs in the domain

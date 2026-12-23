@@ -184,6 +184,7 @@ from .session import (
     default_save_as_session_opts,
     get_os_window_sizing_data,
     goto_session,
+    launch_background_processes,
     most_recent_session,
     save_as_session,
 )
@@ -1325,13 +1326,7 @@ class Boss:
                 for session in create_sessions(opts, args, respect_cwd=True, env_when_no_session=clean_env, default_session=default_session):
                     if not session.has_non_background_processes:
                         # background only do not create an OS Window
-                        from .launch import LaunchSpec, launch
-
-                        for tab in session.tabs:
-                            for window in tab.windows:
-                                if window.is_background_process:
-                                    assert isinstance(window.launch_spec, LaunchSpec)
-                                    launch(get_boss(), window.launch_spec.opts, window.launch_spec.args)
+                        launch_background_processes(self, session)
                         continue
                     os_window_id = add_os_window(session)
                     if session.focus_os_window:
@@ -1359,7 +1354,7 @@ class Boss:
                             # it was already open and something else can also be waiting for it to close
                             self.os_window_death_actions[os_window_id] = partial(notify, notify_address, self.os_window_death_actions.get(os_window_id))
 
-                StartupConnect(self, connect_request, add_os_window, start_normally, on_connected, activation_token, args.directory).start()
+                StartupConnect(self, connect_request, add_os_window, start_normally, on_connected, activation_token, args.directory, args, opts).start()
         else:
             log_error('Unknown message received over single instance socket, ignoring')
         return None

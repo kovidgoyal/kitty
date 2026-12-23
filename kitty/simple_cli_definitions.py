@@ -460,7 +460,9 @@ for example: :code:`{appname} --connect work`. If nothing is running there, a sh
 running in all domains on this computer, and in those on other computers in which {appname} left programs running,
 are considered, except those used by another {appname}. If there is more than one group to connect to, you choose from
 a list. If there is none, {appname} starts as it does without this option. See also :option:`{appname} --connect-type`.
-Cannot be used with :option:`{appname} --session`, :option:`{appname} --hold` or :option:`{appname} --exit-code-from-first-window`.
+With :option:`{appname} --session`, the session is run in the domain, instead of a shell, if nothing is running
+there. Without a name, the session is used only when {appname} starts as it does without this option.
+Cannot be used with :option:`{appname} --hold` or :option:`{appname} --exit-code-from-first-window`.
 
 
 --connect-type

@@ -354,7 +354,7 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
         from . import domain_startup
 
         if (request := domain_startup.take_request(args)) is not None:
-            connect = domain_startup.ConnectAtStartup(request)
+            connect = domain_startup.ConnectAtStartup(request, args)
     if _is_panel_kitten and run_app.layer_shell_config and run_app.layer_shell_config.output_name in ('list', 'listjson'):
         list_monitors(run_app.layer_shell_config.output_name == 'listjson')
         return None
@@ -717,7 +717,8 @@ def kitty_main(called_from_panel: bool = False) -> int:
         if si_data:
             talk_fd = int(si_data)
 
-    if cli_opts.detach:
+    # with --connect the session can be needed more than once
+    if cli_opts.detach or cli_opts.connect:
         if cli_opts.session == '-':
             from .session import PreReadSession
 

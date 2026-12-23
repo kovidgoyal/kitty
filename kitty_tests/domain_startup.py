@@ -10,6 +10,7 @@ from kitty.domain_connect import DomainInfo, GroupInfo, session_for_document
 from kitty.domain_layout import OSWindowLayout
 from kitty.domain_startup import Decision, Request, StartupConnect, What, decide, invalid_connect_args, take_request
 from kitty.domains import DomainError
+from kitty.session import PreReadSession
 
 from .base import BaseTest
 
@@ -37,13 +38,18 @@ class TestDomainStartup(BaseTest):
                 ans.__dict__.setdefault(name, False)
             return ans
 
-        for good in (args(), args('a'), args('a', 'b'), args(session='none'), args('a', connect_type='start-only'), args(connect=False)):
+        for good in (
+            args(), args('a'), args('a', 'b'), args(session='none'), args('a', connect_type='start-only'), args(connect=False),
+            args(session='x'), args('a', session='x'), args(session='x', connect_type='resume-only'),
+        ):  # fmt: skip
             self.ae(invalid_connect_args(good), '')
         for bad, q in (
-            (args(session='x'), '--session'),
+            (args('a', session='x', connect_type='resume-only'), '--session'),
+            (args('a', session='x', read_only=True), '--session'),
             (args(hold=True), '--hold'),
             (args(exit_code_from_first_window=True), '--exit-code-from-first-window'),
             (args('a', 'b', 'c'), 'a b c'),
+            (args('a', '--session', 'x'), 'must come before'),
             (args(take_control=True, read_only=True), '--read-only'),
             (args(connect_type='start-only'), 'name of a domain'),
             (args('a', connect_type='start-only', read_only=True), '--read-only'),
@@ -216,6 +222,49 @@ class TestDomainStartup(BaseTest):
             r.act(Decision(What.start, address, group_name='g'))
         self.ae(started, [('local:w', 'g', '/d'), ('ssh://h', 'g', None)])
         self.ae(opened, [1, 1])
+
+    def test_domain_startup_session(self):
+        self.set_options()
+        events: list[object] = []
+        args = CLIOptions()
+        tm = SimpleNamespace(os_window_id=1, wm_class='', wm_name='', new_tab=lambda **kw: SimpleNamespace(new_window=lambda **kw: events.append('shell')))
+        boss = SimpleNamespace(window_id_map={}, os_window_map={1: tm}, add_os_window=None, choose=lambda msg, *a, **kw: events.append(msg))
+
+        def add_os_window(session):
+            events.append([w.launch_spec.opts.domain for t in session.tabs for w in t.windows] if session.tabs else 'plain')
+            return 1
+
+        class TestStartupConnect(StartupConnect):
+            def ensure_placeholder(self):
+                self.placeholder = boss.window_id_map[1] = SimpleNamespace(id=1)
+                return self.placeholder
+
+            def close_placeholder(self):
+                pass
+
+        def connector(name='local:w', session='launch\nnew_os_window\nlaunch', **kw):
+            del events[:]
+            args.session = PreReadSession(session, {}, 's', '')
+            startup = TestStartupConnect(boss, Request(name, None, **kw), add_os_window, lambda: events.append(args.session), args=args)
+            return domain_startup.StartupConnector(startup, domain_startup.Target('local:w', 'g'))
+
+        connector().start_shell('g')
+        self.ae(events, [['local:w'], ['local:w']])
+        # without the name of a domain the session is for starting normally
+        connector(None).start_shell('g')
+        self.ae(events, ['plain', 'shell'])
+        c = connector(None)
+        c.startup.start_normally_instead()
+        self.ae(events, [args.session])
+        self.assertTrue(args.session)
+        # and otherwise it is not run outside the domain
+        c = connector()
+        c.startup.start_normally_instead()
+        self.ae(events, [''])
+        # no shell is started when the session is broken, as it would then never be used
+        connector(session='bad').start_shell('g')
+        self.ae(len(events), 1)
+        self.assertIn('bad', events[0])
 
     def test_domain_startup_os_window(self):
         doc: OSWindowLayout = {

@@ -541,6 +541,13 @@ class TestSessions(BaseTest):
         )
         # the window that is created when there are none
         self.ae(domains_in('new_tab x\ndomain local: mail'), [('local:', 'mail')])
+        # the domain given to --connect applies to everything for which the file does not say otherwise
+        text = 'launch\nlaunch --domain=!\ndomain !\nlaunch\nnew_tab\nlaunch\nnew_os_window\nlaunch\nnew_tab empty'
+        found = [
+            [(getattr(w.launch_spec, 'opts', SimpleNamespace(domain='')).domain or '', w.domain_window.group) for t in s.tabs for w in t.windows]
+            for s in parse_session(text, opts, default_domain=('local:d', 'g'))
+        ]
+        self.ae(found, [[('local:d', 'g'), ('!', ''), ('', ''), ('local:d', 'g')], [('local:d', 'g'), ('local:d', 'g')]])
         self.ae(domains_in('domain local: mail\nnew_os_window\nlayout tall'), [('local:', 'mail'), ('', '')])
         (session,) = parse_session('cd /tmp\ndomain local:', opts)
         self.ae(cast(LaunchSpec, session.tabs[0].windows[0].launch_spec).opts.cwd, '/tmp')

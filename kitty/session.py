@@ -102,7 +102,9 @@ class Session:
     session_name: str = ''
     num_of_windows_in_definition: int = 0
 
-    def __init__(self, default_title: str | None = None):
+    def __init__(self, default_title: str | None = None, default_domain: tuple[str, str] = ('', '')):
+        # The address of the domain and the group in it that tabs are in, unless the session file says otherwise
+        self.default_domain = default_domain
         self.tabs: list[Tab] = []
         self.active_tab_idx = 0
         self.focus_tab_spec: str | None = None
@@ -125,7 +127,8 @@ class Session:
     def add_tab(self, opts: Options, name: str = '') -> None:
         if self.tabs and not self.tabs[-1].windows:
             del self.tabs[-1]
-        self.tabs.append(Tab(opts, name))
+        self.tabs.append(t := Tab(opts, name))
+        t.domain, t.domain_group = self.default_domain
 
     def set_next_title(self, title: str) -> None:
         self.tabs[-1].next_title = title.strip()
@@ -311,7 +314,12 @@ def resolve_session_arg_path(path: str) -> str:
 
 
 def parse_session(
-    raw: str, opts: Options, environ: Mapping[str, str] | None = None, session_arg: str = '', session_path: str = ''
+    raw: str,
+    opts: Options,
+    environ: Mapping[str, str] | None = None,
+    session_arg: str = '',
+    session_path: str = '',
+    default_domain: tuple[str, str] = ('', ''),
 ) -> Generator[Session, None, None]:
     session_name = session_arg_to_name(session_arg)
     if session_path:
@@ -331,7 +339,7 @@ def parse_session(
     if environ is None:
         environ = os.environ
     expand = partial(expandvars, env=environ, fallback_to_os_env=False)
-    ans = Session()
+    ans = Session(default_domain=default_domain)
     ans.add_tab(opts)
     for line in raw.splitlines():
         line = line.strip()
@@ -348,7 +356,7 @@ def parse_session(
                 ans.add_tab(opts, rest)
             elif cmd == 'new_os_window':
                 yield finalize_session(ans)
-                ans = Session()
+                ans = Session(default_domain=default_domain)
                 ans.add_tab(opts, rest)
             elif cmd == 'layout':
                 ans.set_layout(rest)
@@ -408,6 +416,16 @@ class PreReadSession(str):
         return ans
 
 
+def launch_background_processes(boss: BossType, session: Session) -> None:
+    from .launch import LaunchSpec, launch
+
+    for tab in session.tabs:
+        for window in tab.windows:
+            if window.is_background_process:
+                assert isinstance(window.launch_spec, LaunchSpec)
+                launch(boss, window.launch_spec.opts, window.launch_spec.args)
+
+
 def create_sessions(
     opts: Options,
     args: CLIOptions | None = None,
@@ -416,7 +434,9 @@ def create_sessions(
     respect_cwd: bool = False,
     default_session: str | None = None,
     env_when_no_session: dict[str, str] | None = None,
+    default_domain: tuple[str, str] = ('', ''),
 ) -> Iterator[Session]:
+    """default_domain applies only to sessions read from files, see Session"""
     if args and args.session:
         if args.session == 'none':
             default_session = 'none'
@@ -437,7 +457,7 @@ def create_sessions(
                 with f:
                     session_data = f.read()
                     session_path = f.name
-            yield from parse_session(session_data, opts, environ=environ, session_arg=session_arg, session_path=session_path)
+            yield from parse_session(session_data, opts, environ=environ, session_arg=session_arg, session_path=session_path, default_domain=default_domain)
             return
     if default_session and default_session != 'none' and not getattr(args, 'args', None):
         session_arg = session_arg_to_name(default_session)
