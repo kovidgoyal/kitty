@@ -93,3 +93,12 @@ func not_index_byte2_string_scalar(data string, a, b byte) int {
 	}
 	return -1
 }
+
+func index_byte_pair_scalar(data []byte, a, b byte) int {
+	for i := 1; i < len(data); i++ {
+		if data[i-1] == a && data[i] == b {
+			return i - 1
+		}
+	}
+	return -1
+}

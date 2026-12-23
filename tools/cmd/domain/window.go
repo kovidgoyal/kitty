@@ -21,6 +21,7 @@ import (
 
 	"github.com/kovidgoyal/go-parallel"
 	"github.com/kovidgoyal/go-shm/v3"
+	"github.com/kovidgoyal/kitty/tools/simdstring"
 	"github.com/kovidgoyal/kitty/tools/tty"
 	"github.com/kovidgoyal/kitty/tools/vt"
 )
@@ -567,7 +568,7 @@ func (w *window) hangup() {
 // Whether the screen must parse the output before the client gets it. The
 // client removes the files and shared memory of images after reading them.
 func (w *window) parse_first(data []byte) bool {
-	return !w.parser.InGroundState() || bytes.Contains(data, []byte("\x1b_"))
+	return !w.parser.InGroundState() || simdstring.IndexBytePair(data, 0x1b, '_') >= 0
 }
 
 // Returns the attachment the output was sent to, if any

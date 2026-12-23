@@ -219,3 +219,25 @@ func not_index_byte2_simd(data []byte, a, b byte) int {
 func not_index_byte2_string_simd(text string, a, b byte) int {
 	return not_index_byte2_simd(bytes_of_string(text), a, b)
 }
+
+// Return the index of the first a immediately followed by b in data or -1
+func index_byte_pair_simd(data []byte, a, b byte) int {
+	na, nb := simd.BroadcastUint8s(a), simd.BroadcastUint8s(b)
+	vl := na.Len()
+	// Every position is compared against a and the one after it against b
+	if len(data) <= vl {
+		return index_byte_pair_scalar(data, a, b)
+	}
+	last := len(data) - vl - 1
+	for i := 0; i < last; i += vl {
+		m := simd.LoadUint8s(data[i:]).Equal(na).And(simd.LoadUint8s(data[i+1:]).Equal(nb))
+		if idx := first_true(m); idx > -1 {
+			return i + idx
+		}
+	}
+	m := simd.LoadUint8s(data[last:]).Equal(na).And(simd.LoadUint8s(data[last+1:]).Equal(nb))
+	if idx := first_true(m); idx > -1 {
+		return last + idx
+	}
+	return -1
+}

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/kovidgoyal/kitty/tools/simdstring"
 )
 
 var _ = fmt.Print
@@ -39,6 +41,23 @@ const (
 	min_size_to_compress = 1024
 )
 
+// The index of the first graphics command in data or -1. All output is searched
+// for them, several times, and escape is too common in it for bytes.Index to be
+// fast.
+func index_graphics_command(data []byte) int {
+	for pos := 0; ; {
+		i := simdstring.IndexBytePair(data[pos:], 0x1b, '_')
+		if i < 0 {
+			return -1
+		}
+		pos += i
+		if pos+2 < len(data) && data[pos+2] == 'G' {
+			return pos
+		}
+		pos += 2
+	}
+}
+
 // Returns what to send to the client.
 func (self *image_inliner) process(data []byte) []byte {
 	if len(self.pending) == 0 && bytes.IndexByte(data, 0x1b) < 0 {
@@ -54,7 +73,7 @@ func (self *image_inliner) process(data []byte) []byte {
 		return append(ans, data[:from]...)
 	}
 	for {
-		start := bytes.Index(data, []byte(graphics_command_start))
+		start := index_graphics_command(data)
 		if start < 0 {
 			for n := len(graphics_command_start) - 1; n > 0; n-- {
 				if bytes.HasSuffix(data, []byte(graphics_command_start[:n])) {
@@ -102,7 +121,7 @@ func (self *image_inliner) process(data []byte) []byte {
 // one is to be processed at a time and what precedes it does not wait for the file.
 func size_with_single_image(data []byte) int {
 	for pos := 0; ; {
-		start := bytes.Index(data[pos:], []byte(graphics_command_start))
+		start := index_graphics_command(data[pos:])
 		if start < 0 {
 			return len(data)
 		}

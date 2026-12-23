@@ -173,3 +173,14 @@ read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
 		t.Fatal(err)
 	}
 }
+
+func TestIndexGraphicsCommand(t *testing.T) {
+	for _, data := range []string{
+		"", "\x1b", "\x1b_", "\x1b_G", "a\x1b_Ga=T", "\x1b_x\x1b_G", "\x1b_\x1b_G", "\x1b\x1b_G",
+		"snake_case\x1b[m_G", strings.Repeat("\x1b[31m_", 40) + "\x1b_G",
+	} {
+		if expected, actual := strings.Index(data, graphics_command_start), index_graphics_command([]byte(data)); expected != actual {
+			t.Errorf("Failed for %q: expected: %d != actual: %d", data, expected, actual)
+		}
+	}
+}

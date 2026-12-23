@@ -216,3 +216,28 @@ func TestSIMDDispatch(t *testing.T) {
 		t.Fatalf("VectorSize: %d != %d", VectorSize, simd_vector_size())
 	}
 }
+
+func TestIndexBytePair(t *testing.T) {
+	t.Parallel()
+	check := func(data []byte) {
+		expected := bytes.Index(data, []byte("ab"))
+		for name, f := range map[string]func([]byte, byte, byte) int{"scalar": index_byte_pair_scalar, "active": IndexBytePair} {
+			if actual := f(data, 'a', 'b'); actual != expected {
+				t.Fatalf("%s failed in %q: expected: %d != actual: %d", name, data, expected, actual)
+			}
+		}
+	}
+	// Sizes around multiples of the vector size, with the pair at every
+	// position, including straddling two vectors, amid lone a and b bytes
+	for size := range 200 {
+		for _, filler := range []byte{'.', 'a', 'b'} {
+			data := bytes.Repeat([]byte{filler}, size)
+			check(data)
+			for pos := range max(0, size-1) {
+				copy(data[pos:], "ab")
+				check(data)
+				data[pos], data[pos+1] = filler, filler
+			}
+		}
+	}
+}
