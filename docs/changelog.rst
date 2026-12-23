@@ -676,6 +676,10 @@ Detailed list of changes
   which means the stream extent, and a blinking block cursor as ``0 q``, which
   resets the cursor to the configured shape (:pull:`11190`)
 
+- ssh kitten and kittens that run a shell: Fix :opt:`shell_integration` values
+  separated by tabs or more than one space being ignored, which could turn
+  shell integration on when it was set to ``disabled`` (:pull:`11194`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
