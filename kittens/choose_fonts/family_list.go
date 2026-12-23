@@ -2,11 +2,12 @@ package choose_fonts
 
 import (
 	"fmt"
+	"unicode/utf8"
+
 	"github.com/kovidgoyal/kitty/tools/tui"
 	"github.com/kovidgoyal/kitty/tools/tui/subseq"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
-	"unicode/utf8"
 )
 
 var _ = fmt.Print
