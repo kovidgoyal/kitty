@@ -581,6 +581,11 @@ Detailed list of changes
   :kbd:`alt+2`, between two deletions causing :kbd:`ctrl+y` to paste back only
   the text of the second one
 
+- Fix :option:`kitten @ send-text --bracketed-paste` wrapping the text again
+  for every additional window when sending to multiple windows, and with
+  ``auto``, wrapping it for windows that have not turned on bracketed paste mode
+  (:pull:`11172`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

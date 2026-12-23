@@ -797,6 +797,41 @@ class TestRemoteControl(BaseTest):
                         else:
                             mock.assert_not_called()
 
+    def test_send_text_bracketed_paste(self):
+        import base64
+
+        cmd = command_for_name('send-text')
+
+        class PasteWindow(Window):
+            def __init__(self, id: int, in_bracketed_paste_mode: bool):
+                super().__init__(id, 11)
+                self.screen = Mock(in_bracketed_paste_mode=in_bracketed_paste_mode)
+                self.encoded_key = Mock(return_value=b'key')
+                self.written: list[bytes] = []
+
+            def write_to_child(self, data: bytes) -> None:
+                self.written.append(data)
+
+        def send(bracketed_paste: str, *modes: bool, data: str = 'text:hi') -> list[list[bytes]]:
+            windows = [PasteWindow(i + 1, mode) for i, mode in enumerate(modes)]
+            payload = {'match': 'all', 'data': data, 'bracketed_paste': bracketed_paste}
+            cmd.response_from_kitty(Boss(cast(list[Window], windows)), None, PayloadGetter(cmd, payload))
+            return [w.written for w in windows]
+
+        pasted = b'\x1b[200~hi\x1b[201~'
+        # every window gets the text wrapped exactly once
+        self.ae(send('enable', True, True, True), [[pasted]] * 3)
+        self.ae(send('enable', False, False), [[pasted]] * 2)
+        # auto only wraps for windows that have turned on bracketed paste mode
+        self.ae(send('auto', True, False, True), [[pasted], [b'hi'], [pasted]])
+        self.ae(send('auto', False, True, False), [[b'hi'], [pasted], [b'hi']])
+        self.ae(send('disable', True, False), [[b'hi'], [b'hi']])
+        # the bracketed paste end sequence is removed from the pasted text
+        self.ae(send('enable', True, True, data='text:a\x1b[201~b'), [[b'\x1b[200~ab\x1b[201~']] * 2)
+        # key events are never wrapped
+        key = 'kitty-key:' + base64.standard_b64encode(b'\x1b[97u').decode()
+        self.ae(send('enable', True, True, data=key), [[b'key']] * 2)
+
     def test_set_colors_transparent_background_colors(self):
         from kitty.fast_data_types import Color
         from kitty.rc.base import RemoteControlErrorWithoutTraceback, parse_subcommand_cli
