@@ -3630,9 +3630,11 @@ get_os_window_geometry(PyObject *self UNUSED, PyObject *args) {
     if (!global_state.is_wayland) glfwGetWindowPos(w->handle, &x, &y);
     if (is_os_window_fullscreen(w)) {
         state = WINDOW_FULLSCREEN;
+        if (w->windowed_size.w > 0) {
+            width = w->windowed_size.w;
+            height = w->windowed_size.h;
+        }
         if (w->before_fullscreen.is_set) {
-            width = w->before_fullscreen.w;
-            height = w->before_fullscreen.h;
             x = w->before_fullscreen.x;
             y = w->before_fullscreen.y;
             if (!global_state.is_wayland) move_to_monitor_of_fullscreen_window(w, &x, &y);

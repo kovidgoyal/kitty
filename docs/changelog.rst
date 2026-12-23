@@ -304,8 +304,9 @@ Detailed list of changes
 - macOS: Fix an OS window closed before it could become fullscreen being
   remembered as not fullscreen
 
-- Fix the size of the screen being remembered as the OS window size when the
-  window manager, rather than kitty, made the closed OS window fullscreen
+- Fix the size of the screen being remembered as the OS window size, or saved in
+  a session file, when the window manager, rather than kitty, made the OS window
+  fullscreen
 
 - :opt:`remember_window_size` now also remembers whether the last OS window was
   fullscreen, so closing a fullscreen OS window makes the next one start
