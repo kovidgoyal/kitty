@@ -1008,6 +1008,36 @@ class TestRemoteControl(BaseTest):
         self.ae(chunked, [(sid, b'x' * 1024), (sid, b'x' * 476), (sid, b'')])
         self.ae(payloads('x' * 1500), [('', b'x' * 1024), ('', b'x' * 476)])
 
+    def test_new_window_options(self):
+        from kitty.rc.base import parse_subcommand_cli
+        from kitty.remote_control import parse_rc_args
+
+        cmd = command_for_name('new-window')
+
+        def launched(payload: dict[str, Any]) -> tuple[Any, ...]:
+            calls = []
+            with patch('kitty.rc.launch.do_launch', lambda boss, opts, args, **kw: calls.append((opts, args))):
+                cmd.response_from_kitty(Mock(active_tab=None), None, PayloadGetter(cmd, payload))
+            opts, args = calls[0]
+            return opts.type, opts.window_title, opts.tab_title, opts.cwd, args
+
+        def from_mapping(*args: str) -> dict[str, Any]:
+            opts, items = parse_subcommand_cli(cmd, ['new-window'] + list(args))
+            return cast(dict[str, Any], cmd.message_to_kitty(parse_rc_args([])[0], opts, items))
+
+        # what kitten @ new-window sends
+        self.ae(launched({'args': ['mutt'], 'title': 'Email', 'window_type': 'kitty'}), ('window', 'Email', None, None, ['mutt']))
+        self.ae(
+            launched({'args': [], 'title': 'W', 'cwd': '/tmp', 'window_type': 'kitty', 'new_tab': True, 'tab_title': 'T'}),
+            ('tab', 'W', 'T', '/tmp', []),
+        )
+        self.ae(launched({'window_type': 'os'}), ('os-window', None, None, None, []))
+        self.ae(launched({'window_type': 'os', 'new_tab': True}), ('tab', None, None, None, []))
+        # remote_control mappings
+        self.ae(launched(from_mapping('--title', 'Email', 'mutt')), ('window', 'Email', None, None, ['mutt']))
+        self.ae(launched(from_mapping('--new-tab', '--tab-title', 'T', '--title', 'W')), ('tab', 'W', 'T', None, []))
+        self.ae(launched(from_mapping('--window-type', 'os')), ('os-window', None, None, None, []))
+
     def test_set_colors_transparent_background_colors(self):
         from kitty.fast_data_types import Color
         from kitty.rc.base import RemoteControlErrorWithoutTraceback, parse_subcommand_cli

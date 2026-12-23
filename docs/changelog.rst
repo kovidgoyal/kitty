@@ -637,6 +637,10 @@ Detailed list of changes
 - choose-fonts kitten: Fix clicking on a family name in the list not selecting
   it
 
+- :code:`kitten @ new-window`: Fix the :option:`kitten @ new-window --new-tab`,
+  :option:`kitten @ new-window --window-type` and
+  :option:`kitten @ new-window --title` options being ignored (:pull:`11185`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
