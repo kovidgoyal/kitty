@@ -229,3 +229,21 @@ func TestHintURLPrefixesFromConfig(t *testing.T) {
 		t.Fatalf("Incorrect URL prefixes:\n%s", diff)
 	}
 }
+
+func TestHintNoMatchesMessage(t *testing.T) {
+	for _, x := range []struct{ typ, regex, expected string }{
+		{"url", "", "No URLs found"},
+		{"hyperlink", "", "No hyperlinks found"},
+		{"regex", "xyz", "No matches found with pattern: xyz"},
+	} {
+		opts := &Options{Type: x.typ, UrlPrefixes: "default", Regex: x.regex}
+		_, _, _, err := find_marks("some text", opts)
+		var e *ErrNoMatches
+		if !errors.As(err, &e) {
+			t.Fatalf("Did not get a no matches error for --type %s: %v", x.typ, err)
+		}
+		if diff := cmp.Diff(x.expected, err.Error()); diff != "" {
+			t.Fatalf("Incorrect error for --type %s:\n%s", x.typ, diff)
+		}
+	}
+}

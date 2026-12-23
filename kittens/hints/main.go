@@ -370,7 +370,11 @@ func main(_ *cli.Command, o *Options, args []string) (rc int, err error) {
 		result.Match[i] = m.Text + match_suffix
 		result.Groupdicts[i] = m.Groupdict
 	}
-	fmt.Println(output(result))
+	s, err := output(result)
+	if err != nil {
+		return 1, err
+	}
+	fmt.Println(s)
 	return
 }
 
