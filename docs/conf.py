@@ -541,6 +541,11 @@ class ConfLexer(RegexLexer):
                 'action',
             ),
             (r'(symbol_map)(\s+)(\S+)(\s+)(.+?)$', bygroups(Keyword.Declaration, Whitespace, String, Whitespace, Literal)),
+            (
+                # name, address of the domain and, for SSH domains, options for ssh
+                r'(domain)([ \t]+)(\S+)([ \t]+)(\S+)([ \t]*)(.*?)$',
+                bygroups(Keyword.Declaration, Whitespace, Name.Label, Whitespace, Name.Namespace, Whitespace, String),
+            ),
             (r'([a-zA-Z_0-9]+)(\s+)', bygroups(Name.Variable, Whitespace), 'args'),
         ],
         'action': [
