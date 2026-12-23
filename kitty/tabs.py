@@ -2063,19 +2063,21 @@ class Tab:  # {{{
                     if w.matches_query(field, query):
                         return True
                 return False
-            case 'var' | 'env' | 'domain':
+            case 'pid' | 'cwd' | 'cmdline' | 'var' | 'env' | 'domain':
                 for w in self:
                     if w.matches_query(field, query):
                         return True
                 return False
-            case 'index':
+            case 'index' | 'recent':
                 if active_tab_manager and len(active_tab_manager.tabs):
-                    idx = (int(query) + len(active_tab_manager.tabs)) % len(active_tab_manager.tabs)
+                    try:
+                        q = int(query)
+                    except Exception:
+                        return False
+                    if field == 'recent':
+                        return self is active_tab_manager.nth_active_tab(q)
+                    idx = (q + len(active_tab_manager.tabs)) % len(active_tab_manager.tabs)
                     return active_tab_manager.tabs[idx] is self
-                return False
-            case 'recent':
-                if active_tab_manager and len(active_tab_manager.tabs):
-                    return self is active_tab_manager.nth_active_tab(int(query))
                 return False
             case 'state':
                 match query:

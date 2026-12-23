@@ -594,6 +594,11 @@ Detailed list of changes
   text as multiple pastes, which some programs, such as vim, turn into
   corrupted text
 
+- Fix matching tabs by ``pid``, ``cwd`` and ``cmdline`` not working when
+  combined with other fields, as in ``title:code or cwd:/tmp`` or ``not
+  cwd:/tmp``, and a non-numeric ``index`` or ``recent`` giving a traceback
+  (:pull:`11174`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
