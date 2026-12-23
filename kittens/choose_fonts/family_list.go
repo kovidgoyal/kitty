@@ -2,6 +2,7 @@ package choose_fonts
 
 import (
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/tui"
@@ -55,7 +56,8 @@ func limit_lengths(text string) string {
 	if len(t) >= len(text) {
 		return text
 	}
-	return t + "…"
+	// Truncation can leave the highlighting of a removed search match open
+	return strings.TrimSuffix(t, MARK_BEFORE) + "…"
 }
 
 func match(expression string, items []string) []*subseq.Match {

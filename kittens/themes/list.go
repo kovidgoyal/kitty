@@ -4,6 +4,7 @@ package themes
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/themes"
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -47,7 +48,8 @@ func limit_lengths(text string) string {
 	if len(t) >= len(text) {
 		return text
 	}
-	return t + "…"
+	// Truncation can leave the highlighting of a removed search match open
+	return strings.TrimSuffix(t, themes.MARK_BEFORE) + "…"
 }
 
 func (self *ThemesList) UpdateThemes(themes *themes.Themes) {
