@@ -3,7 +3,7 @@
 
 from typing import TYPE_CHECKING
 
-from .base import MATCH_TAB_OPTION, ArgsType, Boss, PayloadGetType, PayloadType, RCOptions, RemoteCommand, ResponseType, Window
+from .base import MATCH_TAB_OPTION, ArgsType, Boss, PayloadGetter, PayloadGetType, PayloadType, RCOptions, RemoteCommand, ResponseType, Window
 
 if TYPE_CHECKING:
     from kitty.cli_stub import NewWindowRCOptions as CLIOptions
@@ -91,7 +91,16 @@ the id of the new window will not be printed out.
     def response_from_kitty(self, boss: Boss, window: Window | None, payload_get: PayloadGetType) -> ResponseType:
         from .launch import launch
 
-        return launch.response_from_kitty(boss, window, payload_get)
+        # kitten @ sends the options of this command, translate them into those of launch
+        payload = dict(payload_get.payload)
+        if payload.get('type') is None:
+            if payload.get('new_tab'):
+                payload['type'] = 'tab'
+            elif payload.get('window_type') == 'os':
+                payload['type'] = 'os-window'
+        if payload.get('window_title') is None:
+            payload['window_title'] = payload.get('title')
+        return launch.response_from_kitty(boss, window, PayloadGetter(self, payload))
 
 
 new_window = NewWindow()
