@@ -324,10 +324,16 @@ func TestDomainAttach(t *testing.T) {
 func TestDomainExitWhileDetached(t *testing.T) {
 	d := run_daemon(t)
 	c := d.connect()
-	uid, conn := c.run(`read x; echo last words; exit 7`)
-	write(t, conn, "\r")
-	_ = conn.CloseWrite()
+	marker := filepath.Join(t.TempDir(), "marker")
+	uid, conn := c.run(`until [ -e "$MARKER" ]; do sleep 0.01; done; echo last words; exit 7`, func(a *NewWindowArgs) {
+		a.Env = append(a.Env, "MARKER="+marker)
+	})
 	_ = conn.Close()
+	// the window is kept only if the program ends after the daemon knows that it is detached
+	eventually(t, "detaching", func() bool { return !d.find_window(uid).is_attached() })
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	eventually(t, "the program to end", func() bool {
 		s := c.list()
 		return len(s) == 1 && s[0].Windows[0].ExitStatus != nil
