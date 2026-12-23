@@ -291,6 +291,9 @@ Detailed list of changes
   shader-slang development files and a C++ compiler and, for the Vulkan
   driver, the Vulkan headers
 
+- Fix :code:`kitten @ resize-os-window --action=toggle-fullscreen` reporting an
+  error when leaving fullscreen
+
 - :opt:`remember_window_position` now also applies to an OS window created when
   there are no others, such as by clicking the dock icon on macOS. Also fix the
   wrong position being remembered for fullscreen OS windows, and the position

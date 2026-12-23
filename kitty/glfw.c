@@ -1980,7 +1980,7 @@ get_os_window_content_scale(OSWindow *os_window, double *xdpi, double *ydpi, flo
     get_window_content_scale(os_window->handle, xscale, yscale, xdpi, ydpi);
 }
 
-static bool
+static void
 do_toggle_fullscreen(OSWindow *w, unsigned int flags, bool restore_sizes) {
     int width, height, x, y;
     glfwGetWindowSize(w->handle, &width, &height);
@@ -1993,26 +1993,27 @@ do_toggle_fullscreen(OSWindow *w, unsigned int flags, bool restore_sizes) {
         w->before_fullscreen.x = x;
         w->before_fullscreen.y = y;
         w->before_fullscreen.was_maximized = was_maximized;
-        return true;
+        return;
     }
     if (w->before_fullscreen.is_set && restore_sizes) {
         glfwSetWindowSize(w->handle, w->before_fullscreen.w, w->before_fullscreen.h);
         if (!global_state.is_wayland) glfwSetWindowPos(w->handle, w->before_fullscreen.x, w->before_fullscreen.y);
         if (w->before_fullscreen.was_maximized) glfwMaximizeWindow(w->handle);
     }
-    return false;
 }
 
+// Returns false if the OS Window cannot be made fullscreen
 static bool
 toggle_fullscreen_for_os_window(OSWindow *w) {
     if (!w || !w->handle) return false;
     if (!w->is_layer_shell) {
 #ifdef __APPLE__
-        if (!OPT(macos_traditional_fullscreen)) return do_toggle_fullscreen(w, 1, false);
-        unsigned int flags = OPT(macos_fullscreen_ignore_safe_area_insets) ? 2u : 0u;
-        return do_toggle_fullscreen(w, flags, true);
+        if (!OPT(macos_traditional_fullscreen)) do_toggle_fullscreen(w, 1, false);
+        else do_toggle_fullscreen(w, OPT(macos_fullscreen_ignore_safe_area_insets) ? 2u : 0u, true);
+#else
+        do_toggle_fullscreen(w, 0, true);
 #endif
-        return do_toggle_fullscreen(w, 0, true);
+        return true;
     }
     const GLFWLayerShellConfig *prev = glfwGetLayerShellConfig(w->handle);
     if (!prev) return false;
