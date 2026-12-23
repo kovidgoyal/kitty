@@ -170,7 +170,8 @@ write(w, b'input\\n')
 wait_for(lambda: 'got input' in text(w), 'input')
 w.child.resize(boss.child_monitor, w.id, (12, 70, 700, 240))
 wait_for(lambda: w.child.process_info, 'process info')
-assert w.child.current_cwd == '/' and w.child.get_foreground_exe() == '/bin/sh', w.child.process_info
+# under emulation, such as with qemu-user, the cmdline starts with that of the emulator
+assert w.child.current_cwd == '/' and '/bin/sh' in w.child.foreground_process(False)['cmdline'], w.child.process_info
 pid = w.child.root_pid
 
 # losing the connection
@@ -611,7 +612,13 @@ for i, exe in enumerate((new_kitten, domains.kitten_exe())):
     old_peer_id = kitty.domain.peer_id
     upgrade(exe)
     if os.path.isdir('/proc/self'):
-        assert os.path.samefile(os.readlink(f'/proc/{pid}/exe'), exe)
+        running = os.readlink(f'/proc/{pid}/exe')
+        # under emulation this is the emulator, which need not be visible in a chroot
+        if not os.path.basename(running).startswith('qemu-'):
+            assert os.path.samefile(running, exe)
+        else:
+            with open(f'/proc/{pid}/cmdline', 'rb') as f:
+                assert os.fsencode(exe) in f.read().split(b'\\0')
     # the windows are connected again without doing anything
     wait_for(lambda: kitty.domain.peer_id not in (0, old_peer_id), 'a new connection')
     wait_for(lambda: all(w.child.state is State.attached and not w.child.is_disconnected for w in (a, busy, ends)), 'reconnection')
