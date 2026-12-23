@@ -641,6 +641,11 @@ Detailed list of changes
   :option:`kitten @ new-window --window-type` and
   :option:`kitten @ new-window --title` options being ignored (:pull:`11185`)
 
+- :code:`kitten @ set-enabled-layouts`: Fix layouts with options, such as
+  ``tall:bias=70``, ``all``, comma separated lists and names with upper case
+  letters being rejected, even though they work in :opt:`enabled_layouts` and
+  :ac:`remote_control` mappings (:pull:`11187`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

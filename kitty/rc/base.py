@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2020, Kovid Goyal <kovid at kovidgoyal.net>
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -228,7 +228,6 @@ class ArgsHandling:
     minimum_count: int = -1
     first_rest: tuple[str, str] | None = None
     special_parse: str = ''
-    args_choices: Callable[[], Iterable[str]] | None = None
 
     @property
     def args_count(self) -> int | None:
@@ -260,12 +259,6 @@ class ArgsHandling:
                 yield f'if len(args) < {self.minimum_count} {{ return fmt.Errorf("%s", "Must specify at least one argument to {cmd_name}") }}'
             else:
                 yield f'if len(args) < {self.minimum_count} {{ return fmt.Errorf("%s", "Must specify at least {self.minimum_count} arguments to {cmd_name}") }}'
-        if self.args_choices:
-            achoices = tuple(self.args_choices())
-            yield 'achoices := map[string]bool{' + ' '.join(f'"{x}":true,' for x in achoices) + '}'
-            yield 'for _, a := range args {'
-            yield 'if !achoices[a] { return fmt.Errorf("Not a valid choice: %s. Allowed values are: %s", a, "' + ', '.join(achoices) + '") }'
-            yield '}'
         if self.json_field:
             jf = self.json_field
             dest = f'payload.{jf.capitalize()}'

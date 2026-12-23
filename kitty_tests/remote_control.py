@@ -745,6 +745,44 @@ class TestRemoteControl(BaseTest):
                 boss.active_tab.set_enabled_layouts.assert_called_once_with(['stack'])
                 self.ae(options.enabled_layouts, ['stack'] if configured else ['tall'])
 
+    def test_set_enabled_layouts_parsing(self):
+        from kitty.boss import Boss as KittyBoss
+        from kitty.layout.interface import all_layouts
+        from kitty.rc.base import UnknownLayout
+
+        cmd = command_for_name('set-enabled-layouts')
+        all_names = sorted(all_layouts)
+
+        def from_kitten(*layouts: str) -> list[str]:
+            # kitten @ sends the layouts as they were typed
+            boss = Mock(active_tab=Mock())
+            cmd.response_from_kitty(boss, None, PayloadGetter(cmd, {'layouts': list(layouts)}))
+            return boss.active_tab.set_enabled_layouts.call_args.args[0]
+
+        def from_mapping(*layouts: str) -> list[str]:
+            boss = Mock(active_tab=Mock())
+            KittyBoss.call_remote_control(boss, None, ('set-enabled-layouts',) + layouts)
+            return boss.active_tab.set_enabled_layouts.call_args.args[0]
+
+        for layouts, expected in {
+            ('tall:bias=70', 'stack'): ['tall:bias=70', 'stack'],
+            ('splits:split_axis=horizontal',): ['splits:split_axis=horizontal'],
+            ('tall,stack', 'grid'): ['tall', 'stack', 'grid'],
+            ('Tall', 'STACK'): ['tall', 'stack'],
+            ('tall', 'tall'): ['tall'],
+            ('*',): all_names,
+            ('all',): all_names,
+        }.items():
+            with self.subTest(layouts=layouts):
+                self.ae(from_kitten(*layouts), expected)
+                self.ae(from_mapping(*layouts), expected)
+
+        boss = Mock(active_tab=Mock())
+        for layouts in (['tall', 'nope'], ['tall,nope'], ['nope:bias=70']):
+            with self.subTest(layouts=layouts), self.assertRaisesRegex(UnknownLayout, 'The window layout nope'):
+                cmd.response_from_kitty(boss, None, PayloadGetter(cmd, {'layouts': layouts}))
+        boss.active_tab.set_enabled_layouts.assert_not_called()
+
     def test_ls_self_and_output_format(self):
         from kitty.boss import Boss as KittyBoss
 
