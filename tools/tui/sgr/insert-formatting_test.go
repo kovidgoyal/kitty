@@ -39,6 +39,12 @@ func TestInsertFormatting(t *testing.T) {
 		"a\x1b[4:3;31mb\x1b[39mc",
 		NewSpan(1, 1).SetUnderlineStyle(Curly_underline).SetForeground(1).SetClosingForeground(nil),
 	)
+	// the closing underline style does not change the opening one
+	test(
+		"abc",
+		"a\x1b[4:3mb\x1b[4:1mc",
+		NewSpan(1, 1).SetUnderlineStyle(Curly_underline).SetClosingUnderlineStyle(Straight_underline),
+	)
 	// a span that starts where the previous one ends
 	test(
 		"abcd",

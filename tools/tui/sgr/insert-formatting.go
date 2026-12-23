@@ -436,7 +436,7 @@ func (self *Span) SetClosingStrikethrough(val bool) *Span {
 }
 func (self *Span) SetClosingUnderlineStyle(val UnderlineStyle) *Span {
 	self.closing_sgr.Underline_style.Is_set = true
-	self.opening_sgr.Underline_style.Val = val
+	self.closing_sgr.Underline_style.Val = val
 	return self
 }
 
