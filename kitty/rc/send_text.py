@@ -257,7 +257,8 @@ on bracketed paste mode.
                     kdata = w.encoded_key(data)
                     if kdata:
                         w.write_to_child(kdata)
-                elif bp == 'enable' or (bp == 'auto' and w.screen.in_bracketed_paste_mode):
+                # an empty paste is not a no-op, some programs react to it
+                elif data and (bp == 'enable' or (bp == 'auto' and w.screen.in_bracketed_paste_mode)):
                     w.write_to_child(b'\x1b[200~' + sanitize_for_bracketed_paste(data) + b'\x1b[201~')
                 else:
                     w.write_to_child(data)

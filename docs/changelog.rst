@@ -586,6 +586,10 @@ Detailed list of changes
   ``auto``, wrapping it for windows that have not turned on bracketed paste mode
   (:pull:`11172`)
 
+- Fix :option:`kitten @ send-text --bracketed-paste` sending an extra empty
+  paste after text read from a file or STDIN, which some programs, such as the
+  Python REPL, report as an error
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -826,6 +826,8 @@ class TestRemoteControl(BaseTest):
         self.ae(send('auto', True, False, True), [[pasted], [b'hi'], [pasted]])
         self.ae(send('auto', False, True, False), [[b'hi'], [pasted], [b'hi']])
         self.ae(send('disable', True, False), [[b'hi'], [b'hi']])
+        # empty data is not turned into an empty paste
+        self.ae(send('enable', True, False, data='base64:'), [[b'']] * 2)
         # the bracketed paste end sequence is removed from the pasted text
         self.ae(send('enable', True, True, data='text:a\x1b[201~b'), [[b'\x1b[200~ab\x1b[201~']] * 2)
         # key events are never wrapped
