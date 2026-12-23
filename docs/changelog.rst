@@ -285,6 +285,11 @@ Detailed list of changes
   :envvar:`KITTY_LISTEN_ON` when kitty listens on such an address. Also
   ``tcp4:`` and ``tcp6:`` with IP addresses now use the specified address family
 
+- Fix an IPv6 address in the :opt:`listen_on` setting being discarded when
+  picking a random port, causing kitty to listen for remote control connections
+  on all network interfaces instead of the specified one, for example,
+  ``tcp6:[::1]:0``
+
 - macOS: kitty now requires macOS 14 or newer
 
 - Building kitty now requires libfribidi, libbrotlidec (except on macOS), the

@@ -87,6 +87,21 @@ class TestRemoteControl(BaseTest):
                 for close in closers:
                     close()
 
+    def test_listen_on_random_port_from_config(self):
+        from kitty.main import expand_listen_on
+        from kitty.utils import parse_address_spec
+
+        for spec, host in (
+            ('tcp:localhost:1234', 'localhost'),
+            ('tcp:localhost', 'localhost'),
+            ('tcp:127.0.0.1:0', '127.0.0.1'),
+            ('tcp6:[::1]:0', '::1'),
+            ('tcp6:[::1]', '::1'),
+            ('tcp:[::1]:1234', '::1'),
+            ('tcp6:::1:0', '::1'),
+        ):
+            self.ae(parse_address_spec(expand_listen_on(spec, True, {}))[1], (host, 0), spec)
+
     def test_set_font_size_mapping(self):
         from kitty.boss import Boss as KittyBoss
         from kitty.rc.base import RemoteControlErrorWithoutTraceback

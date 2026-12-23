@@ -5,6 +5,7 @@ import gc
 import json
 import locale
 import os
+import re
 import shutil
 import sys
 from collections.abc import Generator, Sequence
@@ -562,7 +563,9 @@ def expand_listen_on(listen_on: str, from_config_file: bool, env: dict[str, str]
                 listen_on = f'unix:{os.path.join(tempfile.gettempdir(), path)}'
     elif listen_on.startswith('tcp:') or listen_on.startswith('tcp6:'):
         if from_config_file:  # use a random port
-            listen_on = ':'.join(listen_on.split(':', 2)[:2]) + ':0'
+            # Strip only the trailing port, IPv6 hosts contain colons themselves
+            protocol, address = listen_on.split(':', 1)
+            listen_on = f'{protocol}:{re.sub(r":[^]:]*$", "", address)}:0'
     return listen_on
 
 
