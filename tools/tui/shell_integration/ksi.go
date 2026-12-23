@@ -11,15 +11,15 @@ import (
 
 // EffectiveKSIEnvVar returns the value of KITTY_SHELL_INTEGRATION for the
 // shell_integration setting x. An empty return value means shell integration
-// is disabled. fallback, which returns the value from kitty.conf, is called
-// only when x is empty or has unknown words. Its value is treated as kitty
-// treats it: unknown words are dropped and the default is used if none remain.
+// is disabled. Unknown words are dropped, as kitty does. fallback, which returns
+// the value from kitty.conf, is called only when x has no known words. If that
+// value has only unknown words, the default is used.
 func EffectiveKSIEnvVar(x string, fallback func() string) string {
-	words, unknown := ksi_words(x)
-	if !slices.Contains(words, "disabled") && (len(words) == 0 || len(unknown) > 0) {
-		var ignored []string
-		words, ignored = ksi_words(fallback())
-		if len(words) == 0 && len(ignored) > 0 {
+	words, _ := ksi_words(x)
+	if len(words) == 0 {
+		var unknown []string
+		words, unknown = ksi_words(fallback())
+		if len(words) == 0 && len(unknown) > 0 {
 			return kitty.KittyConfigDefaults.Shell_integration
 		}
 	}

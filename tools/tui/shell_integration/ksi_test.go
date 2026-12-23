@@ -23,6 +23,8 @@ func TestEffectiveKSIEnvVar(t *testing.T) {
 		"disabled":              "",
 		"no-rc\tdisabled":       "",
 		"unknown disabled":      "",
+		"No-RC\tunknown":        "no-rc",
+		"unknown":               "no-title",
 	} {
 		check(x, "no-title", expected)
 	}
@@ -34,7 +36,7 @@ func TestEffectiveKSIEnvVar(t *testing.T) {
 		"unknown":           kitty.KittyConfigDefaults.Shell_integration,
 		"":                  "",
 	} {
-		for _, x := range []string{"", " \t ", "no-title unknown"} {
+		for _, x := range []string{"", " \t ", "unknown  other"} {
 			check(x, fallback, expected)
 		}
 	}
