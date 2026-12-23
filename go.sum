@@ -28,8 +28,8 @@ github.com/kovidgoyal/go-shm v1.0.0 h1:HJEel9D1F9YhULvClEHJLawoRSj/1u/EDV7MJbBPg
 github.com/kovidgoyal/go-shm v1.0.0/go.mod h1:Yzb80Xf9L3kaoB2RGok9hHwMIt7Oif61kT6t3+VnZds=
 github.com/kovidgoyal/go-shm/v3 v3.0.0 h1:pgOxH0/tnQxBrnEdHbc/C9Y470MIN1NP1JvxCLO9kWA=
 github.com/kovidgoyal/go-shm/v3 v3.0.0/go.mod h1:mbecS/dcM/KA2HVzUVXEOwAcMs7XuYqFrUPiIXLYhfQ=
-github.com/kovidgoyal/imaging v1.10.1 h1:6mAQ4kz5UxhTr1RlmdmiaKW+vvuavCbHzwvdQNTfzgM=
-github.com/kovidgoyal/imaging v1.10.1/go.mod h1:PGQT90UkZNAVqtzC5eILqi+Sw9UL4988yWMzFkHj8AE=
+github.com/kovidgoyal/imaging v1.11.0 h1:vbANx94cB7iSivFZC8QD7VFgZj+8NPg/UvWTBZSPItU=
+github.com/kovidgoyal/imaging v1.11.0/go.mod h1:dRZ9OgdMdtyUujbKd9jmasfflAcpNU6dBT51NA0Xr8I=
 github.com/kovidgoyal/jxl v0.0.0-20261221082836-493582abae12 h1:gLqM87x/1VCIfFHrdPXSM5i92ErBHsmN55FilniYIw8=
 github.com/kovidgoyal/jxl v0.0.0-20261221082836-493582abae12/go.mod h1:Ctq/hIYnvXatN5WOPTm6Br7nvbZc5AHilZL3Zo/MGEI=
 github.com/lufia/plan9stats v0.0.0-20230326075908-cb1d2100619a h1:N9zuLhTvBSRt0gWSiJswwQ2HqDmtX/ZCDJURnKUt1Ik=
@@ -40,8 +40,6 @@ github.com/odvcencio/gotreesitter v1.0.0-rc.4 h1:tmA6OYC4d/eI71JywZ+osBzmmEN2fHu
 github.com/odvcencio/gotreesitter v1.0.0-rc.4/go.mod h1:hBVkghd0paaYAVwd2087vfwdeU984bQbMo9LvpE0moo=
 github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 h1:XA01Vk/wv9YikCi1V51yRzIHPMT5of9+cMpZoZvDn/M=
 github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0/go.mod h1:OmDBASR4679mdNQnz2pUhc2G8CO2JrUAVFDRBDP/hJE=
-github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd h1:CmH9+J6ZSsIjUK3dcGsnCnO41eRBOnY12zwkn5qVwgc=
-github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd/go.mod h1:hPqNNc0+uJM6H+SuU8sEs5K5IQeKccPqeSjfgcKGgPk=
 github.com/sgtdi/fswatcher v1.3.0 h1:2tFEnBml5EipRF4TvUP0x+T4ty2OSYlmvcnQ6dSTp04=
 github.com/sgtdi/fswatcher v1.3.0/go.mod h1:I4FUeG0e27WFw+ogs5OjZSgPKobnGrUa17EwjRjZQaY=
 github.com/shirou/gopsutil/v4 v4.26.11 h1:o1ZqIGUDTc3L0t245IEnQI3Yso8EVFunN/Kb2DpqTsc=

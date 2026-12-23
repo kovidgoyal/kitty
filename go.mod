@@ -17,7 +17,7 @@ require (
 	github.com/kovidgoyal/dbus v0.0.0-20250519011319-e811c41c0bc1
 	github.com/kovidgoyal/go-parallel v1.1.1
 	github.com/kovidgoyal/go-shm/v3 v3.0.0
-	github.com/kovidgoyal/imaging v1.10.1
+	github.com/kovidgoyal/imaging v1.11.0
 	github.com/nwaples/rardecode/v2 v2.4.6
 	github.com/odvcencio/gotreesitter v1.0.0-rc.4
 	github.com/sgtdi/fswatcher v1.3.0
@@ -43,7 +43,6 @@ require (
 	github.com/kovidgoyal/jxl v0.0.0-20261221082836-493582abae12 // indirect
 	github.com/lufia/plan9stats v0.0.0-20230326075908-cb1d2100619a // indirect
 	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
-	github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
