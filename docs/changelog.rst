@@ -671,6 +671,11 @@ Detailed list of changes
 - kitten @: Fix passwords read from a file or STDIN with Windows line endings
   not working, because the trailing carriage return was not removed
 
+- Fix the responses to DECRQSS queries for DECSACE and DECSCUSR not restoring
+  the setting when sent back. The rectangle extent was reported as ``1*x``,
+  which means the stream extent, and a blinking block cursor as ``0 q``, which
+  resets the cursor to the configured shape (:pull:`11190`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
