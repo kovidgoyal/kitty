@@ -227,6 +227,27 @@ func TestChangedCenter(t *testing.T) {
 			left_regions:  []Region{{0, 2}},
 			right_regions: []Region{{0, 2}},
 		},
+		// nor inside a grapheme made of several characters
+		{
+			left: "👍🏻", right: "👍🏽",
+			left_regions:  []Region{{0, 8}},
+			right_regions: []Region{{0, 8}},
+		},
+		{
+			left: "🇮🇳", right: "🇮🇩",
+			left_regions:  []Region{{0, 8}},
+			right_regions: []Region{{0, 8}},
+		},
+		{
+			left: "cafe", right: "cafe\u0301",
+			left_regions:  []Region{{3, 1}},
+			right_regions: []Region{{3, 3}},
+		},
+		{
+			left: "e\u0301x", right: "a\u0301x",
+			left_regions:  []Region{{0, 3}},
+			right_regions: []Region{{0, 3}},
+		},
 	}
 	for _, tc := range tests {
 		c := changed_center(tc.left, tc.right)

@@ -12,13 +12,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	parallel "github.com/kovidgoyal/go-parallel"
 	"github.com/kovidgoyal/kitty/tools/simdstring"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/images"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
+	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
 var _ = fmt.Print
@@ -95,22 +95,36 @@ func (self *Chunk) context_line() {
 	self.right_count++
 }
 
+// grapheme_boundaries reports for every byte offset in text, including
+// len(text), whether a grapheme starts or ends there.
+func grapheme_boundaries(text string) []bool {
+	ans := make([]bool, len(text)+1)
+	ans[0] = true
+	pos := 0
+	for g := range wcswidth.IteratorOverGraphemes(text) {
+		pos += len(g)
+		ans[pos] = true
+	}
+	return ans
+}
+
 // common_affixes returns the number of bytes at the start and at the end that
 // are the same in a and b. They do not overlap and do not end in the middle of
-// a UTF-8 character.
+// a grapheme, as only whole screen cells can be highlighted.
 func common_affixes(a, b string) (prefix, suffix int) {
 	la, lb := len(a), len(b)
 	ml := min(la, lb)
+	ga, gb := grapheme_boundaries(a), grapheme_boundaries(b)
 	for prefix < ml && a[prefix] == b[prefix] {
 		prefix++
 	}
-	for prefix > 0 && ((prefix < la && !utf8.RuneStart(a[prefix])) || (prefix < lb && !utf8.RuneStart(b[prefix]))) {
+	for prefix > 0 && !(ga[prefix] && gb[prefix]) {
 		prefix--
 	}
 	for suffix < ml-prefix && a[la-1-suffix] == b[lb-1-suffix] {
 		suffix++
 	}
-	for suffix > 0 && !utf8.RuneStart(a[la-suffix]) {
+	for suffix > 0 && !(ga[la-suffix] && gb[lb-suffix]) {
 		suffix--
 	}
 	return

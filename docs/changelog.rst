@@ -675,6 +675,10 @@ Detailed list of changes
   text between words, such as the whitespace, is changed and
   :opt:`kitten-diff.word_diff_mode` is ``words``
 
+- diff kitten: Fix nothing being highlighted when the change is to only part of
+  a character made of multiple code points, such as the skin tone of an emoji or
+  a combining accent
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
