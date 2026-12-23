@@ -342,6 +342,9 @@ wait_for(lambda: login.id in boss.closed and 'Permission denied' in message(w), 
 # cancelling
 assert not timers, timers
 login = None
+# asking to connect while an attempt that cannot ask for the password is being made
+with kitty.domain.without_user():
+    kitty.domain.connect()
 press_enter(w)
 wait_for(lambda: login is not None and 'Password:' in text(login), 'the password prompt')
 boss.mark_window_for_close(login.id)

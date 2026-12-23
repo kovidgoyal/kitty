@@ -4,6 +4,7 @@ package domain
 
 import (
 	"bytes"
+	"io"
 	"net"
 	"os"
 	"testing"
@@ -39,6 +40,30 @@ func TestMessageCounter(t *testing.T) {
 func is_open(fd int) bool {
 	_, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
 	return err == nil
+}
+
+// The answer to a request can be processed before the writer is done with the
+// socket that was sent with it
+//
+//kitty:race
+func TestSentFdsAnsweredEarly(t *testing.T) {
+	ours, daemon := unix_pair(t)
+	o := new_control_output(ours, func(int) {}, true)
+	defer o.close()
+	_, theirs := socket_pair(t)
+	answer, _ := encode_message(message{Id: 1})
+	o.received(answer)
+	req, _ := encode_message(request{Id: 1, Cmd: "attach"})
+	o.add_fd(theirs)
+	o.write(req)
+	if _, err := io.ReadFull(&fd_reader{conn: daemon}, make([]byte, len(req))); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the socket to be closed", func() bool {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return o.requests.started == 1 && len(o.sent) == 0
+	})
 }
 
 // The bridge keeps the sockets it sends to the daemon until it has received them
@@ -95,7 +120,9 @@ func TestSentFdsAreKeptUntilAnswered(t *testing.T) {
 		defer o.mu.Unlock()
 		return len(o.sent) > 0
 	}
-	if !is_kept() || !is_open(sent) {
+	// it can be received before the writer is done with it
+	eventually(t, "the socket to be kept", is_kept)
+	if !is_open(sent) {
 		t.Fatal("The socket was not kept after it was sent")
 	}
 	if err = unix.Fstat(sent, &st); err != nil || uint64(st.Ino) != ino {

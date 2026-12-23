@@ -352,7 +352,10 @@ func run_connector_for_kitty(address Address, control_fd, prompt_fd int, is_inte
 	if k.needs_user != "" {
 		e = connect_failed_event{Message: k.needs_user, NeedsUser: true}
 	}
-	return k.send_event(event_connect_failed, e)
+	if err = k.send_event(event_connect_failed, e); errors.Is(err, unix.EPIPE) {
+		return nil // kitty gave up on this attempt
+	}
+	return err
 }
 
 // Connect the connector at the other end of STDIN and STDOUT to the daemon of the domain, which is started if needed

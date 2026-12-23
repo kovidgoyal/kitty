@@ -758,6 +758,8 @@ func (o *control_output) write_pending() {
 				// is at most the last one that was started
 				o.sent = append(o.sent, sent_fds{d.fds, o.requests.started})
 				d.fds = nil
+				// the answer can have been received while the lock was not held
+				o.close_answered_fds()
 			}
 		}
 		d.close_fds()
@@ -774,6 +776,11 @@ func (o *control_output) received(data []byte) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.answers.feed(data)
+	o.close_answered_fds()
+}
+
+// Must be called with the lock held
+func (o *control_output) close_answered_fds() {
 	for len(o.sent) > 0 && o.sent[0].until <= o.answers.answers {
 		for _, fd := range o.sent[0].fds {
 			_ = unix.Close(fd)

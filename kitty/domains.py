@@ -268,6 +268,8 @@ class Domain:
         self.users: set[object] = set()
         self.peer_id = 0
         self.connecting = False
+        # Whether the current attempt to connect cannot ask the user anything
+        self.is_attempt_automatic = False
         self.last_request_id = 0
         self.waiting: dict[int, Callback] = {}
         self.queue: list[QueuedRequest] = []
@@ -318,7 +320,10 @@ class Domain:
     # Connecting {{{
     def connect(self) -> None:
         if self.connecting:
-            return
+            if self.is_automatic or not self.is_attempt_automatic:
+                return
+            # It fails if the user is needed, so it is replaced now that they want to connect
+            self.abandon_attempt()
         self.connecting = True
         if self.is_remote:
             self.connect_to_other_computer()
@@ -332,7 +337,15 @@ class Domain:
         self.start_timer = add_timer(partial(self.starting_failed, 'Timed out waiting for the daemon to start'), START_TIMEOUT, False)
         get_boss().monitor_pid(p.pid, partial(self.on_started, p, self.start_timer))
 
+    def abandon_attempt(self) -> None:
+        # The connector then exits, as closing the connection and its prompt tells it to
+        if self.peer_id:
+            close_connection_to_domain(self.peer_id)
+            self.peer_id = 0
+        self.waiting = {k: v for k, v in self.waiting.items() if v != self.on_hello}
+
     def connect_to_other_computer(self) -> None:
+        self.is_attempt_automatic = self.is_automatic
         ours, theirs = socket.socketpair()
         prompt, theirs_for_prompt = socket.socketpair()
         with ours, theirs, prompt, theirs_for_prompt:
@@ -908,7 +921,9 @@ class DomainChild(BaseChild):
         # The state of the screen that is received after attaching is for a
         # screen of the size at that time. It might not have been parsed yet.
         send_state = monotonic() < self.state_sent_at + self.state_parse_time
-        self.domain.request('resize', {'uid': self.uid, 'size': self.window_size, 'send_state': send_state})
+        # resizing a window is not a reason to ask the user for a password
+        with self.domain.without_user():
+            self.domain.request('resize', {'uid': self.uid, 'size': self.window_size, 'send_state': send_state})
 
     def mark_terminal_ready(self) -> None:
         if self.command is None or self.state is not State.not_started:
