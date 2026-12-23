@@ -159,6 +159,10 @@ func TestHintMarking(t *testing.T) {
 	r(`:1`)
 
 	reset()
+	opts.Type = "line"
+	r("first line\n    indented line\n\tтаб line", "first line", "indented line", "таб line")
+
+	reset()
 	opts.Type = "regex"
 	opts.Regex = `(?ms)^[*]?\s(\S+)`
 	r(`* 2b687c2 - test1`, `2b687c2`)
