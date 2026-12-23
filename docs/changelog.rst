@@ -637,6 +637,11 @@ Detailed list of changes
 - choose-fonts kitten: Fix clicking on a family name in the list not selecting
   it
 
+- kitten @: Ignore trailing whitespace in passwords read from a file descriptor
+  with :option:`kitten @ --password-file`, as is done for files and STDIN, so
+  that, for example, ``--password-file fd:3 3<<<"$password"`` works
+  (:pull:`11173`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
