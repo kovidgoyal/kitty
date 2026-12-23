@@ -144,6 +144,8 @@ typedef struct _GLFWwindowNS {
     bool in_traditional_fullscreen;
     bool in_fullscreen_transition;
     unsigned fullscreen_after_show_retries;
+    // A window created fullscreen that has not yet become fullscreen
+    bool fullscreen_after_show_pending;
     bool suppress_frame_constraints;
     id notch_cover_window;
     unsigned int notch_cover_color;

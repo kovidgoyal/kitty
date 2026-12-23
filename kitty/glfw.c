@@ -2061,6 +2061,17 @@ is_os_window_fullscreen(OSWindow *w) {
     return glfwIsFullscreen(w->handle, flags);
 }
 
+// True for an OS Window that was created fullscreen but is not yet fullscreen
+bool
+is_os_window_fullscreen_pending(OSWindow *w) {
+#ifdef __APPLE__
+    return w && w->handle && !w->is_layer_shell && glfwCocoaIsFullscreenPending(w->handle);
+#else
+    (void)w;
+    return false;
+#endif
+}
+
 static bool
 toggle_maximized_for_os_window(OSWindow *w) {
     bool maximized = false;

@@ -2017,9 +2017,11 @@ static void
 close_os_window(ChildMonitor *self, OSWindow *os_window) {
     int w = os_window->window_width, h = os_window->window_height;
     int x = 0, y = 0;
-    const bool was_fullscreen = is_os_window_fullscreen(os_window);
+    const bool is_fullscreen = is_os_window_fullscreen(os_window);
+    // on macOS it can take a while for a new window to become fullscreen
+    const bool was_fullscreen = is_fullscreen || is_os_window_fullscreen_pending(os_window);
     if (os_window->handle && !global_state.is_wayland) glfwGetWindowPos(os_window->handle, &x, &y);
-    if (os_window->before_fullscreen.is_set && was_fullscreen) {
+    if (os_window->before_fullscreen.is_set && is_fullscreen) {
         w = os_window->before_fullscreen.w;
         h = os_window->before_fullscreen.h;
         if (!global_state.is_wayland) {
@@ -2031,7 +2033,7 @@ close_os_window(ChildMonitor *self, OSWindow *os_window) {
     bool is_layer_shell = os_window->is_layer_shell;
     bool was_maximized = false;
     if (os_window->handle && !is_layer_shell) {
-        if (os_window->before_fullscreen.is_set && was_fullscreen) {
+        if (os_window->before_fullscreen.is_set && is_fullscreen) {
             was_maximized = os_window->before_fullscreen.was_maximized;
         } else {
             was_maximized = glfwGetWindowAttrib(os_window->handle, GLFW_MAXIMIZED) != 0;

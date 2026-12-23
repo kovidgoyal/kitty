@@ -84,6 +84,7 @@ def generate_wrappers(glfw_header: str) -> None:
     GLFWhandleurlopen glfwSetCocoaURLOpenCallback(GLFWhandleurlopen callback)
     GLFWcocoatogglefullscreenfun glfwSetCocoaToggleFullscreenIntercept(GLFWwindow *window, GLFWcocoatogglefullscreenfun callback)
     GLFWcocoafullscreenchangedfun glfwSetCocoaFullscreenChangedCallback(GLFWwindow *window, GLFWcocoafullscreenchangedfun callback)
+    bool glfwCocoaIsFullscreenPending(GLFWwindow *window)
     GLFWapplicationshouldhandlereopenfun glfwSetApplicationShouldHandleReopen(GLFWapplicationshouldhandlereopenfun callback)
     GLFWapplicationwillfinishlaunchingfun glfwSetApplicationWillFinishLaunching(GLFWapplicationwillfinishlaunchingfun callback)
     uint32_t glfwGetCocoaKeyEquivalent(uint32_t glfw_key, int glfw_mods, int* cocoa_mods)

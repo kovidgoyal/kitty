@@ -301,6 +301,9 @@ Detailed list of changes
 - macOS: Fix an OS window losing its transparency or being unable to toggle
   fullscreen when macOS fails to make it enter or leave fullscreen
 
+- macOS: Fix an OS window closed before it could become fullscreen being
+  remembered as not fullscreen
+
 - :opt:`remember_window_position` now also applies to an OS window created when
   there are no others, such as by clicking the dock icon on macOS. Also fix the
   wrong position being remembered for fullscreen OS windows, and the position
