@@ -54,6 +54,16 @@ def open_urls(args: list[str]) -> None:
     kitty_main()
 
 
+def connect(args: list[str]) -> None:
+    import gc
+
+    gc.disable()  # see main() below
+    sys.argv = ['kitty'] + args[1:]
+    from kitty.main import main as kitty_main
+
+    kitty_main(for_connect=True)
+
+
 def launch(args: list[str]) -> None:
     import runpy
 
@@ -124,6 +134,7 @@ namespaced_entry_points['complete'] = complete
 namespaced_entry_points['runpy'] = runpy
 namespaced_entry_points['launch'] = launch
 namespaced_entry_points['open'] = open_urls
+namespaced_entry_points['connect'] = connect
 namespaced_entry_points['kitten'] = run_kitten
 namespaced_entry_points['shebang'] = shebang
 

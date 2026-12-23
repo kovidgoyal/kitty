@@ -644,8 +644,9 @@ def parse_cmdline_inner(
     values_map: dict[str, OptionDefinition],
     ans: Any,
     track_seen_options: dict[str, Any] | None = None,
+    interspersed_args: bool = False,
 ) -> list[str]:
-    preparsed = parse_cli_from_spec(args, names_map, values_map)
+    preparsed = parse_cli_from_spec(args, names_map, values_map, interspersed_args)
     leftover_args = apply_preparsed_cli_flags(preparsed, ans, lambda: oc, track_seen_options)
     for opt in disabled:
         if not isinstance(opt, str):
@@ -653,7 +654,14 @@ def parse_cmdline_inner(
     return leftover_args
 
 
-def parse_cmdline(oc: Options, disabled: OptionSpecSeq, ans: Any, args: list[str] | None = None, track_seen_options: dict[str, Any] | None = None) -> list[str]:
+def parse_cmdline(
+    oc: Options,
+    disabled: OptionSpecSeq,
+    ans: Any,
+    args: list[str] | None = None,
+    track_seen_options: dict[str, Any] | None = None,
+    interspersed_args: bool = False,
+) -> list[str]:
     names_map = oc.names_map.copy()
     values_map = oc.values_map.copy()
     if 'help' not in names_map:
@@ -663,7 +671,8 @@ def parse_cmdline(oc: Options, disabled: OptionSpecSeq, ans: Any, args: list[str
         names_map['version'] = OptionDefinition(type='bool-set', aliases=('--version', '-v'))
         values_map['version'] = False
     try:
-        return parse_cmdline_inner(sys.argv[1:] if args is None else args, oc, disabled, names_map, values_map, ans, track_seen_options)
+        argv = sys.argv[1:] if args is None else args
+        return parse_cmdline_inner(argv, oc, disabled, names_map, values_map, ans, track_seen_options, interspersed_args)
     except Exception as e:
         raise SystemExit(str(e))
 
@@ -707,6 +716,7 @@ def parse_args(
     result_class: type[T] | None = None,
     preparsed_from_c: PreparsedCLIFlags | None = None,
     track_seen_options: dict[str, Any] | None = None,
+    interspersed_args: bool = False,
 ) -> tuple[T, list[str]]:
     if result_class is not None:
         ans = result_class()
@@ -724,7 +734,7 @@ def parse_args(
     options = parse_option_spec(ospec())
     seq, disabled = options
     oc = Options(seq, usage, message, appname)
-    return ans, parse_cmdline(oc, disabled, ans, args=args, track_seen_options=track_seen_options)
+    return ans, parse_cmdline(oc, disabled, ans, args=args, track_seen_options=track_seen_options, interspersed_args=interspersed_args)
 
 
 SYSTEM_CONF = f'/etc/xdg/{appname}/{appname}.conf'

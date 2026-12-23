@@ -146,7 +146,7 @@ Detailed list of changes
 
 - Run programs in :doc:`domains </kittens/daemon>` so that they keep running when kitty
   quits, using :option:`launch --domain`. Use :ac:`connect_domain` to get their
-  windows back, arranged as they were, or :option:`kitty --connect` to start kitty
+  windows back, arranged as they were, or :ref:`kitty +connect <domain_connect_cli>` to start kitty
   connected to a domain, without needing to configure anything. Use :code:`kitten
   domain` to list the domains and the programs in them. Domains can also be on
   :ref:`other computers <domain_ssh>`, using ssh. Session files can use domains

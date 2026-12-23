@@ -1247,8 +1247,15 @@ class Boss:
 
             startup_id = data['environ'].get('DESKTOP_STARTUP_ID', '')
             activation_token = data['environ'].get('XDG_ACTIVATION_TOKEN', '')
+            from .domain_startup import connect_args_in_cmdline, parse_connect_cmdline
+
+            connect_request: ConnectRequest | None = None
             try:
-                args, rest = parse_args(list(data['args'][1:]), result_class=CLIOptions)
+                if (connect_args := connect_args_in_cmdline(data['args'][1:])) is None:
+                    args, rest = parse_args(list(data['args'][1:]), result_class=CLIOptions)
+                else:
+                    args, connect_request = parse_connect_cmdline(connect_args)
+                    rest = []
             except BaseException as e:
                 self.show_error(_('Invalid single instance command received'), _('The command: {0} is invalid with error: {1}').format(data['args'], e))
                 return None
@@ -1257,17 +1264,6 @@ class Boss:
                 self.launch_urls(*cmdline_args_for_open, no_replace_window=True)
                 return None
             args.args = rest
-            connect_request: ConnectRequest | None = None
-            if args.connect:
-                from .domain_startup import invalid_connect_args, take_request
-
-                args.session = data['session_arg']
-                if err := invalid_connect_args(args):
-                    self.show_error(_('Invalid single instance command received'), err)
-                    if n := data.get('notify_on_os_window_death'):
-                        self.notify_on_os_window_death(n)
-                    return None
-                connect_request = take_request(args)
             opts = create_opts(args)
             if data['session_data']:
                 if data['session_data'] == 'none':

@@ -295,6 +295,10 @@ if you specify a program-to-run you can use the special placeholder
 """,
             )
         )
+    from kitty.simple_cli_definitions import connect_message, connect_option_definitions, connect_usage
+
+    with open('generated/cli-kitty-connect.rst', 'w') as f:
+        f.write(option_spec_as_rst(appname='kitty +connect', ospec=connect_option_definitions, usage=connect_usage, message=connect_message, heading_char='^'))
     with open('generated/cli-kitty.rst', 'w') as f:
         f.write(option_spec_as_rst(appname='kitty').replace('kitty --to', 'kitty @ --to'))
     as_rst = partial(option_spec_as_rst, heading_char='_')

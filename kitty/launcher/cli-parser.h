@@ -77,6 +77,7 @@ typedef struct CLISpec {
     char **original_argv;
     int original_argc; // original args
     const char *errmsg;
+    bool interspersed_args; // options can come after non-option arguments
     struct {
         struct {
             char *buf;
@@ -403,6 +404,12 @@ parse_cli_loop(CLISpec *spec, bool save_original_argv, int argc, char **argv) {
         spec->original_argv = argv;
         argv = copy;
     }
+    char **positional = NULL;
+    if (spec->interspersed_args) {
+        positional = alloc_for_cli(spec, sizeof(char *) * (argc + 1));
+        if (!positional) OOM;
+        spec->argv = positional;
+    }
     char flag[3] = {'-', 0, 0};
     const char *current_option = NULL;
     const char *dest_for_current_arg = NULL;
@@ -413,8 +420,12 @@ parse_cli_loop(CLISpec *spec, bool save_original_argv, int argc, char **argv) {
                 if (arg[0] == '-') {
                     const bool is_long_opt = arg[1] == '-';
                     if (is_long_opt && arg[2] == 0) {
-                        spec->argc = argc - i - 1;
-                        if (spec->argc > 0) spec->argv = argv + i + 1;
+                        if (positional) {
+                            while (++i < argc) positional[spec->argc++] = argv[i];
+                        } else {
+                            spec->argc = argc - i - 1;
+                            if (spec->argc > 0) spec->argv = argv + i + 1;
+                        }
                         return true;
                     }
                     char *has_equal = strchr(arg, '=');
@@ -457,6 +468,8 @@ parse_cli_loop(CLISpec *spec, bool save_original_argv, int argc, char **argv) {
                             }
                         }
                     }
+                } else if (positional) {
+                    positional[spec->argc++] = arg;
                 } else {
                     spec->argc = argc - i;
                     if (spec->argc > 0) spec->argv = argv + i;
@@ -597,7 +610,8 @@ static PyObject *
 parse_cli_from_python_spec(PyObject *self, PyObject *args) {
     (void)self;
     PyObject *pyargs, *names_map, *defval_map;
-    if (!PyArg_ParseTuple(args, "O!O!O!", &PyList_Type, &pyargs, &PyDict_Type, &names_map, &PyDict_Type, &defval_map)) return NULL;
+    int interspersed_args = 0;
+    if (!PyArg_ParseTuple(args, "O!O!O!|p", &PyList_Type, &pyargs, &PyDict_Type, &names_map, &PyDict_Type, &defval_map, &interspersed_args)) return NULL;
     int argc = PyList_GET_SIZE(pyargs);
     RAII_CLISpec(spec);
     char **argv = alloc_for_cli(&spec, sizeof(char *) * (argc + 2));
@@ -660,6 +674,7 @@ parse_cli_from_python_spec(PyObject *self, PyObject *args) {
         if (vt_is_end(vt_insert(&spec.flag_map, flag.dest, flag))) return PyErr_NoMemory();
     }
     if (PyErr_Occurred()) return NULL;
+    spec.interspersed_args = interspersed_args;
     parse_cli_loop(&spec, false, argc, argv);
     PyObject *ans = cli_parse_result_as_python(&spec);
     return ans;

@@ -572,7 +572,7 @@ class TestSessions(BaseTest):
         )
         # the window that is created when there are none
         self.ae(domains_in('new_tab x\ndomain local: mail'), [('local:', 'mail')])
-        # the domain given to --connect applies to everything for which the file does not say otherwise
+        # the domain given to +connect applies to everything for which the file does not say otherwise
         text = 'launch\nlaunch --domain=!\ndomain !\nlaunch\nnew_tab\nlaunch\nnew_os_window\nlaunch\nnew_tab empty'
         found = [
             [(getattr(w.launch_spec, 'opts', SimpleNamespace(domain='')).domain or '', w.domain_window.group) for t in s.tabs for w in t.windows]

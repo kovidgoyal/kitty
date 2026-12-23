@@ -8,7 +8,7 @@ from kitty import domain_startup
 from kitty.cli_stub import CLIOptions
 from kitty.domain_connect import DomainInfo, GroupInfo, session_for_document
 from kitty.domain_layout import OSWindowLayout
-from kitty.domain_startup import Decision, Request, StartupConnect, What, decide, invalid_connect_args, take_request
+from kitty.domain_startup import Decision, Request, StartupConnect, What, connect_args_in_cmdline, decide, parse_connect_cmdline
 from kitty.domains import DomainError
 from kitty.session import PreReadSession
 
@@ -31,38 +31,34 @@ def domain(name: str, *groups: GroupInfo) -> DomainInfo:
 
 class TestDomainStartup(BaseTest):
     def test_domain_startup_args(self):
-        def args(*names, **kw):
-            ans = CLIOptions()
-            ans.__dict__.update({'connect': True, 'connect_type': 'auto', 'session': '', 'args': list(names)} | kw)
-            for name in ('hold', 'exit_code_from_first_window', 'take_control', 'read_only'):
-                ans.__dict__.setdefault(name, False)
-            return ans
+        def parse(cmdline):
+            return parse_connect_cmdline(cmdline.split())
 
-        for good in (
-            args(), args('a'), args('a', 'b'), args(session='none'), args('a', connect_type='start-only'), args(connect=False),
-            args(session='x'), args('a', session='x'), args(session='x', connect_type='resume-only'),
-        ):  # fmt: skip
-            self.ae(invalid_connect_args(good), '')
+        for good in ('', 'a', 'a b', '--session=none', 'a --connect-type=start-only', '--session x', 'a --session x', '--session x --connect-type resume-only'):
+            parse(good)
         for bad, q in (
-            (args('a', session='x', connect_type='resume-only'), '--session'),
-            (args('a', session='x', read_only=True), '--session'),
-            (args(hold=True), '--hold'),
-            (args(exit_code_from_first_window=True), '--exit-code-from-first-window'),
-            (args('a', 'b', 'c'), 'a b c'),
-            (args('a', '--session', 'x'), 'must come before'),
-            (args(take_control=True, read_only=True), '--read-only'),
-            (args(connect_type='start-only'), 'name of a domain'),
-            (args('a', connect_type='start-only', read_only=True), '--read-only'),
-            (args(connect=False, connect_type='resume-only'), 'with --connect'),
+            ('a --session x --connect-type=resume-only', '--session'),
+            ('--read-only a --session x', '--session'),
+            ('--hold', '--hold'),
+            ('a --exit-code-from-first-window', '--exit-code-from-first-window'),
+            ('a b c', 'a b c'),
+            ('--take-control --read-only', '--read-only'),
+            ('--connect-type=start-only', 'name of a domain'),
+            ('a --connect-type=start-only --read-only', '--read-only'),
         ):
-            self.assertIn(q, invalid_connect_args(bad))
-        self.assertIsNone(take_request(args('prog', connect=False)))
-        a = args('a', 'b')
-        self.ae(take_request(a), Request('a', 'b'))
-        self.ae(a.args, [])
-        self.ae(take_request(args('a')), Request('a', None))
-        self.ae(take_request(args()), Request(None, None))
-        self.ae(take_request(args(read_only=True, connect_type='resume-only')), Request(None, None, False, True, 'resume-only'))
+            with self.assertRaises(SystemExit, msg=bad) as cm:
+                parse(bad)
+            self.assertIn(q, str(cm.exception))
+        # options can be anywhere, those of kitty included, and the names are not used as a program to run
+        args, request = parse('a --title t b --read-only')
+        self.ae((args.title, args.args, request), ('t', [], Request('a', 'b', False, True)))
+        self.ae(parse('-- a')[1], Request('a', None))
+        self.ae(parse('')[1], Request(None, None))
+        self.ae(parse('--connect-type resume-only --take-control')[1], Request(None, None, True, False, 'resume-only'))
+        self.ae(connect_args_in_cmdline(['+connect', 'a']), ['a'])
+        self.ae(connect_args_in_cmdline(['+', 'connect']), [])
+        self.assertIsNone(connect_args_in_cmdline(['+open', 'a']))
+        self.assertIsNone(connect_args_in_cmdline(['connect']))
 
     @patch('kitty.domain_startup.os.getpid', lambda: OURS)
     def test_domain_startup_decision(self):

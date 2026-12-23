@@ -1042,8 +1042,8 @@ def is_kitty_gui_cmdline(*cmd: str) -> bool:
         return False
     if s == '+':
         if cmd[1] == '+':
-            return len(cmd) > 2 and cmd[2] == 'open'
-        return cmd[1] == '+open'
+            return len(cmd) > 2 and cmd[2] in ('open', 'connect')
+        return cmd[1] in ('+open', '+connect')
     return True
 
 

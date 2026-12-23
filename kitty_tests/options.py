@@ -623,6 +623,10 @@ def launcher(self):
     t('+open -1 --help', argv=['+open', '-1', '--help'])
     si('+open -1 moose', argv=[kexe, '+open', '-1', 'moose'], open_urls=['moose'])
     si('+open -1 --instance-group=g x y', instance_group='g', open_urls=['x', 'y'])
+    # options of +connect can come after the name of the domain
+    si('+connect work -1 --instance-group=g', instance_group='g', argv=[kexe, '+connect', 'work', '-1', '--instance-group=g'])
+    si('+ connect work --session=moose -1', session='moose')
+    dt('+connect work --detach', detach_exec_argv=[kexe, '+connect', 'work', '--detach'])
     dt(
         '--detach --session=moose --detached-log=xyz',
         detached_log='xyz',

@@ -394,6 +394,19 @@ parse_and_check_panel_kitten_cli(CLISpec *cli_spec, int argc, char **argv) {
     return true;
 }
 
+static bool
+parse_and_check_connect_cli(CLISpec *cli_spec, int argc, char **argv) {
+    parse_cli_for_connect(cli_spec, argc, argv);
+    if (cli_spec->errmsg) {
+        fprintf(stderr, "%s\n", cli_spec->errmsg);
+#ifdef __APPLE__
+        os_log_error(OS_LOG_DEFAULT, "%{public}s", cli_spec->errmsg);
+#endif
+        return false;
+    }
+    return true;
+}
+
 static int
 offset_for_plus_subcommand(int argc, char **argv, const char *name) {
     int offset = 0;
@@ -419,13 +432,17 @@ handle_fast_commandline(CLISpec *cli_spec, const char *instance_group_prefix, in
     subcommand_cli_spec.original_argv = cli_spec->original_argv; \
     cli_spec = &subcommand_cli_spec;
     if (instance_group_prefix == NULL) {
-        // Look for +open
+        // Look for +open and +connect
         int offset = offset_for_plus_subcommand(cli_spec->original_argc, cli_spec->original_argv, "open");
         if (offset) {
             if (!parse_and_check_kitty_cli(&subcommand_cli_spec, cli_spec->original_argc - offset, cli_spec->original_argv + offset)) exit(1);
             swap_cli_spec;
             opts.open_url_count = cli_spec->argc;
             opts.open_urls = cli_spec->argv;
+        } else if ((offset = offset_for_plus_subcommand(cli_spec->original_argc, cli_spec->original_argv, "connect"))) {
+            // for --single-instance, --detach, --version, etc.
+            if (!parse_and_check_connect_cli(&subcommand_cli_spec, cli_spec->original_argc - offset, cli_spec->original_argv + offset)) exit(1);
+            swap_cli_spec;
         }
     } else {
         parse_and_check_panel_kitten_cli(&subcommand_cli_spec, cli_spec->original_argc, cli_spec->original_argv);

@@ -386,9 +386,9 @@ func is_kitty_gui_cmdline(exe string, cmd ...string) bool {
 		return false
 	case `+`:
 		if cmd[1] == `+` {
-			return len(cmd) > 2 && cmd[2] == `open`
+			return len(cmd) > 2 && (cmd[2] == `open` || cmd[2] == `connect`)
 		}
-		return cmd[1] == `+open`
+		return cmd[1] == `+open` || cmd[1] == `+connect`
 	}
 	return true
 }

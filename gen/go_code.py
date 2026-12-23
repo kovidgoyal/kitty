@@ -43,7 +43,7 @@ from kitty.options.types import Options
 from kitty.rc.base import RemoteCommand, all_command_names, command_for_name
 from kitty.rc.set_spacing import spacing_edge_map
 from kitty.remote_control import global_options_spec
-from kitty.simple_cli_definitions import CompletionSpec, parse_option_spec, serialize_as_go_string
+from kitty.simple_cli_definitions import CompletionSpec, connect_options_spec, parse_option_spec, serialize_as_go_string
 
 if __name__ == '__main__' and not __package__:
     import __main__
@@ -402,6 +402,12 @@ def generate_completions_for_kitty() -> None:
     )
     print('for _, og := range k.OptionGroups { plus_open.OptionGroups = append(plus_open.OptionGroups, og.Clone(plus_open)) }')
     print('k.AddClone("", plus_open).Name = "+open"')
+
+    # kitty +connect
+    print('plus_connect := plus.AddSubCommand(&cli.Command{Name:"connect", Group:"Entry points", ShortDescription: "Connect to a domain"})')
+    for opt in go_options_for_seq(parse_option_spec(connect_options_spec())[0]):
+        print(opt.as_option('plus_connect'))
+    print('k.AddClone("", plus_connect).Name = "+connect"')
 
     # kitty +kitten
     print('plus_kitten := plus.AddSubCommand(&cli.Command{Name:"kitten", Group:"Kittens", SubCommandMustBeFirst: true})')
