@@ -6,6 +6,8 @@ import (
 	"compress/zlib"
 	"errors"
 	"io"
+	"sync"
+	"unsafe"
 )
 
 // Loading the data of images and frames, matches the code of graphics.c in the sections
@@ -20,7 +22,7 @@ const (
 // Matches free_load_data()
 func (self *graphics_manager) free_load_data() {
 	ld := &self.currently_loading
-	ld.buf = nil
+	ld.buf, ld.own_buf = nil, nil
 	ld.buf_capacity = 0
 	ld.data = nil
 	ld.loading_for = image_and_frame{}
@@ -138,7 +140,33 @@ func (self *graphics_manager) initialize_load_data(g *GraphicsCommand, img *grap
 	return img
 }
 
-const max_preallocated_image_size = 64 * 1024 * 1024
+const (
+	max_preallocated_image_size = 64 * 1024 * 1024
+	min_reusable_image_buffer   = 64 * 1024
+)
+
+// The buffers of images that were removed, for the images that replace them, as when a program displays an animation by
+// transmitting every frame. Memory that was just used is still in the caches of the CPU, so filling it is much faster than
+// filling memory that is new, and there is less garbage to collect. The garbage collector empties it.
+var image_buffers sync.Pool
+
+// An empty buffer with at least the specified capacity
+func new_image_buffer(capacity int) []byte {
+	if capacity >= min_reusable_image_buffer {
+		// one that is much too large would waste memory for as long as the image exists
+		if b, ok := image_buffers.Get().(*[]byte); ok && capacity <= cap(*b) && cap(*b)/2 <= capacity {
+			return (*b)[:0]
+		}
+	}
+	return make([]byte, 0, capacity)
+}
+
+// Nothing must use b after this
+func release_image_buffer(b []byte) {
+	if cap(b) >= min_reusable_image_buffer {
+		image_buffers.Put(&b)
+	}
+}
 
 // Add the payload of the command to the data that is being loaded. Matches load_image_data()
 func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCommand, transmission_type byte, data_fmt uint32, payload []byte) *graphics_image {
@@ -155,9 +183,8 @@ func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCo
 		if need := len(ld.buf) + len(payload); need > cap(ld.buf) {
 			// The size is usually known up front, so allocate all of it, as C does, instead of copying the data every
 			// time the buffer grows. Not for very large sizes, as they need not be followed by that much data.
-			buf := make([]byte, len(ld.buf), max(need, 2*cap(ld.buf), int(min(ld.buf_capacity, max_preallocated_image_size))))
-			copy(buf, ld.buf)
-			ld.buf = buf
+			ld.buf = append(new_image_buffer(max(need, 2*cap(ld.buf), int(min(ld.buf_capacity, max_preallocated_image_size)))), ld.buf...)
+			ld.own_buf = ld.buf[:0]
 		}
 		ld.buf = append(ld.buf, payload...)
 		if g.More == 0 {
@@ -336,8 +363,11 @@ func (self *graphics_manager) handle_add_command(g *GraphicsCommand, payload []b
 // Move the loaded data into the cache, matches add_load_data_to_cache()
 func (self *graphics_manager) add_load_data_to_cache(x image_and_frame) {
 	ld := &self.currently_loading
-	self.add_to_cache(x, ld.data[:ld.data_sz:ld.data_sz])
+	// processing the data, for example, decompressing it, can have replaced the buffer
+	is_own := unsafe.SliceData(ld.data) == unsafe.SliceData(ld.own_buf)
+	self.add_to_cache(x, cached_image_data{ld.data[:ld.data_sz], is_own})
 	ld.buf = nil
+	ld.own_buf = nil
 	ld.data = nil
 	ld.buf_capacity = 0
 }

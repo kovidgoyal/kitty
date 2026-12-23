@@ -443,7 +443,7 @@ func (self *graphics_manager) handle_animation_frame_load_command(g *GraphicsCom
 			self.update_current_frame(img, &cfd)
 			self.is_dirty = true
 		}
-		self.add_to_cache(image_and_frame{img.internal_id, frame.id}, cfd.buf[:uint64(bytes_per_pixel)*uint64(frame.width)*uint64(frame.height)])
+		self.add_to_cache(image_and_frame{img.internal_id, frame.id}, cached_image_data{data: cfd.buf[:uint64(bytes_per_pixel)*uint64(frame.width)*uint64(frame.height)]})
 	}
 	return img
 }
@@ -460,7 +460,7 @@ func (self *graphics_manager) promote_dependents_to_keyframes(img *graphics_imag
 			return false
 		}
 		transient := f.transient || cfd.transient
-		self.add_to_cache(image_and_frame{img.internal_id, f.id}, cfd.buf[:uint64(px_size(cfd.is_opaque))*uint64(img.width)*uint64(img.height)])
+		self.add_to_cache(image_and_frame{img.internal_id, f.id}, cached_image_data{data: cfd.buf[:uint64(px_size(cfd.is_opaque))*uint64(img.width)*uint64(img.height)]})
 		f.transient = transient
 		f.alpha_blend = false
 		f.base_frame_id = 0
@@ -679,7 +679,7 @@ func (self *graphics_manager) handle_compose_command(g *GraphicsCommand, img *gr
 		self.update_current_frame(img, &dest_data)
 	}
 	dest_sz := uint64(px_size(dest_data.is_opaque)) * uint64(img.width) * uint64(img.height)
-	self.add_to_cache(image_and_frame{img.internal_id, dest_frame.id}, dest_data.buf[:dest_sz])
+	self.add_to_cache(image_and_frame{img.internal_id, dest_frame.id}, cached_image_data{data: dest_data.buf[:dest_sz]})
 	// The frame is now a fully coalesced frame
 	dest_frame.x, dest_frame.y = 0, 0
 	dest_frame.width, dest_frame.height = img.width, img.height

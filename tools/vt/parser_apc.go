@@ -3,11 +3,12 @@
 package vt
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 
 	"github.com/emmansun/base64"
+
+	"github.com/kovidgoyal/kitty/tools/simdstring"
 )
 
 var _ = fmt.Print
@@ -16,12 +17,6 @@ var _ = fmt.Print
 // that is not in the base64 alphabet, which includes padding, so invalid data
 // is truncated and not an error. The result is valid until the next call.
 func (self *Parser) decode_base64_payload(src []byte) []byte {
-	// The decoder skips these, but they end the data here
-	for _, newline := range []byte{'\r', '\n'} {
-		if i := bytes.IndexByte(src, newline); i > -1 {
-			src = src[:i]
-		}
-	}
 	if n := base64.RawStdEncoding.DecodedLen(len(src)); cap(self.base64_buf) < n {
 		self.base64_buf = make([]byte, n)
 	}
@@ -31,6 +26,13 @@ func (self *Parser) decode_base64_payload(src []byte) []byte {
 			src = src[:len(src)-1] // a single char does not make a byte
 		}
 		n, err := base64.RawStdEncoding.Decode(dst, src)
+		if n < base64.RawStdEncoding.DecodedLen(len(src)) {
+			// The decoder skips newlines, but they end the data here
+			if i := simdstring.IndexByte2(src, '\r', '\n'); i > -1 {
+				src = src[:i]
+				continue
+			}
+		}
 		if err == nil {
 			return dst[:n]
 		}

@@ -54,4 +54,16 @@ func TestDecodeBase64Payload(t *testing.T) {
 			check(append(bytes.Clone(src), invalid, invalid))
 		}
 	}
+	// all positions of up to two invalid chars in short data
+	for size := range 14 {
+		for first := range size {
+			for second := range size {
+				for _, invalid := range []string{"\n\n", "\r=", "=\n", "\n!"} {
+					src := []byte(base64_alphabet[size : 2*size])
+					src[first], src[second] = invalid[0], invalid[1]
+					check(src)
+				}
+			}
+		}
+	}
 }
