@@ -724,7 +724,9 @@ Detailed list of changes
 
 - kitten @ ls: Fix ``--output-format=session`` being ignored and JSON being
   output when used with ``--match``, ``--match-tab`` or ``--self``. The session
-  now has only the matching windows (:pull:`11198`)
+  now has only the matching windows. Docked and floating windows are saved only
+  along with the windows they are attached to, and an error is reported if none
+  of the matching windows can be saved (:pull:`11198`)
 
 
 0.51.1 [2026-11-23]

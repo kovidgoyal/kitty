@@ -821,6 +821,13 @@ class TestRemoteControl(BaseTest):
         self.ae(matched('--match', 'id:2'), frozenset({w2}))
         self.ae(matched('--match-tab', 'id:1'), frozenset({w2, w3}))
 
+        # An empty session is an error only when the windows are filtered
+        boss.serialize_state_as_session.return_value = []
+        self.ae(KittyBoss.call_remote_control(boss, None, ('ls', '--output-format', 'session')), '')
+        for args in (('--self',), ('--match', 'id:2'), ('--match-tab', 'id:1')):
+            with self.subTest(args=args), self.assertRaisesRegex(Exception, 'None of the matching windows'):
+                KittyBoss.call_remote_control(boss, w2, ('ls', '--output-format', 'session') + args)
+
     def test_set_os_window_title_command_is_registered(self):
         self.assertIn('set_os_window_title', all_command_names())
         self.ae(command_for_name('set-os-window-title').name, 'set-os-window-title')
