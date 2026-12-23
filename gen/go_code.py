@@ -741,6 +741,14 @@ def load_ref_map() -> dict[str, dict[str, str]]:
     return data
 
 
+def launch_options_taking_values() -> str:
+    from kitty.launch import options_spec
+
+    # the value is whether the option is followed by a value
+    ans = {flag: o.type not in ('bool-set', 'bool-reset') for o in go_options_for_seq(parse_option_spec(options_spec())[0]) for flag in o.flags}
+    return ', '.join(f'"{k}": {str(v).lower()}' for k, v in ans.items())
+
+
 def generate_constants() -> str:
     from kittens.hints.main import DEFAULT_REGEX
     from kittens.query_terminal.main import all_queries
@@ -805,6 +813,7 @@ Select_by_word_characters: `{Options.select_by_word_characters}`, Wheel_scroll_m
 Shell: "{Options.shell}", Url_excluded_characters: "{Options.url_excluded_characters}",
 }}
 const OptionNames = {option_names}
+var LaunchOptionTakesValue = map[string]bool{{ {launch_options_taking_values()} }}
 const DarkThemeFileName = "{ThemeFile.dark.value}"
 const LightThemeFileName = "{ThemeFile.light.value}"
 const NoPreferenceThemeFileName = "{ThemeFile.no_preference.value}"
