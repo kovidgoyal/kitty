@@ -52,3 +52,37 @@ func TestDiffCollectWalk(t *testing.T) {
 		t.Fatal(diff)
 	}
 }
+
+func TestDiffCollectRenames(t *testing.T) {
+	init_caches()
+	conf = NewConfig()
+	defer func() { conf = nil }()
+	tdir := t.TempDir()
+	left, right := filepath.Join(tdir, "left"), filepath.Join(tdir, "right")
+	w := func(path, data string) {
+		_ = os.MkdirAll(filepath.Dir(path), 0o700)
+		_ = os.WriteFile(path, []byte(data), 0o600)
+	}
+	// two removed files with the same contents and only one added file
+	w(filepath.Join(left, "a"), "same\n")
+	w(filepath.Join(left, "b"), "same\n")
+	w(filepath.Join(right, "c"), "same\n")
+	w(filepath.Join(left, "d"), "other\n")
+	w(filepath.Join(right, "e"), "other\n")
+	c, err := create_collection(left, right)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual := []string{}
+	_ = c.Apply(func(path, typ, changed_path string) error {
+		ans := typ + " " + path_name_map[path]
+		if changed_path != "" {
+			ans += " " + path_name_map[changed_path]
+		}
+		actual = append(actual, ans)
+		return nil
+	})
+	if diff := cmp.Diff([]string{"rename a c", "removal b", "rename d e"}, actual); diff != "" {
+		t.Fatal(diff)
+	}
+}
