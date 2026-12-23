@@ -1795,8 +1795,11 @@ opt(
     'yes',
     option_type='to_bool',
     long_text="""
-If enabled, the :term:`OS Window <os_window>` size and maximize state will be remembered so that
-new instances of kitty will have the same size as the previous instance.
+If enabled, the :term:`OS Window <os_window>` size and whether it was maximized or
+fullscreen will be remembered so that new instances of kitty will have the same
+size as the previous instance. Being maximized or fullscreen is also restored when
+a new OS Window is created in a running kitty instance that has no other OS
+Windows, for example, by clicking the kitty dock icon on macOS.
 If disabled, the :term:`OS Window <os_window>` will initially have size
 configured by initial_window_width/height, in pixels. You can use a suffix of
 "c" on the width/height values to have them interpreted as number of cells
