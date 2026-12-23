@@ -722,6 +722,9 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- ssh kitten: Fix ``copy`` in :file:`ssh.conf` failing for paths starting with
+  ``~/``, such as ``copy ~/.vimrc`` (:pull:`11203`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
