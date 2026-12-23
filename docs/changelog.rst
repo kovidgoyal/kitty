@@ -663,6 +663,14 @@ Detailed list of changes
 - Fix using an absolute path with :code:`globinclude` in :file:`kitty.conf`
   causing an error
 
+- kitten @: Ignore trailing whitespace in passwords read from a file descriptor
+  with :option:`kitten @ --password-file`, as is done for files and STDIN, so
+  that, for example, ``--password-file fd:3 3<<<"$password"`` works
+  (:pull:`11173`)
+
+- kitten @: Fix passwords read from a file or STDIN with Windows line endings
+  not working, because the trailing carriage return was not removed
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

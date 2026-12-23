@@ -302,6 +302,12 @@ func send_rc_command(io_data *rc_io_data) (err error) {
 	return
 }
 
+// Remove the trailing whitespace from a password read from a file or stream,
+// including the carriage return of Windows line endings
+func trim_password(raw []byte) string {
+	return strings.TrimRight(string(raw), " \r\n\t")
+}
+
 func get_password(password string, password_file string, password_env string, use_password string) (ans password, err error) {
 	if use_password == "never" {
 		return
@@ -321,7 +327,7 @@ func get_password(password string, password_file string, password_env string, us
 				var q []byte
 				q, err = io.ReadAll(os.Stdin)
 				if err == nil {
-					ans.is_set, ans.val = true, strings.TrimRight(string(q), " \n\t")
+					ans.is_set, ans.val = true, trim_password(q)
 				}
 				ttyf, err := os.Open(tty.Ctermid())
 				if err == nil {
@@ -336,7 +342,7 @@ func get_password(password string, password_file string, password_env string, us
 				var q []byte
 				if q, err = io.ReadAll(f); err == nil {
 					ans.is_set = true
-					ans.val = string(q)
+					ans.val = trim_password(q)
 				}
 				f.Close()
 			}
@@ -347,7 +353,7 @@ func get_password(password string, password_file string, password_env string, us
 			}
 			q, err = os.ReadFile(password_file)
 			if err == nil {
-				ans.is_set, ans.val = true, strings.TrimRight(string(q), " \n\t")
+				ans.is_set, ans.val = true, trim_password(q)
 			} else {
 				if errors.Is(err, os.ErrNotExist) {
 					err = nil

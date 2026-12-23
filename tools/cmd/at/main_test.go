@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"github.com/kovidgoyal/kitty/tools/crypto"
 	"github.com/kovidgoyal/kitty/tools/utils"
+	"golang.org/x/sys/unix"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -100,5 +103,67 @@ func TestRCSerialization(t *testing.T) {
 	}
 	if ec.Version != ver {
 		t.Fatal("Incorrect version in encrypted command: ", ec.Version)
+	}
+}
+
+func TestGetPasswordTrimming(t *testing.T) {
+	tdir := t.TempDir()
+	from_fd := func(data string) string {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		if _, err = w.WriteString(data); err != nil {
+			t.Fatal(err)
+		}
+		w.Close()
+		// get_password() closes the fd so give it a copy
+		fd, err := unix.Dup(int(r.Fd()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("fd:%d", fd)
+	}
+	from_file := func(data string) string {
+		path := filepath.Join(tdir, "rc-pass")
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// returns "-" after arranging for data to be read from STDIN
+	from_stdin := func(data string) string {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		orig := os.Stdin
+		os.Stdin = r
+		t.Cleanup(func() { os.Stdin = orig; r.Close() })
+		if _, err = w.WriteString(data); err != nil {
+			t.Fatal(err)
+		}
+		w.Close()
+		return "-"
+	}
+	sources := map[string]func(string) string{"file": from_file, "fd": from_fd, "stdin": from_stdin}
+	for _, tc := range []struct{ data, expected string }{
+		{"secret", "secret"},
+		{"secret\n", "secret"},
+		{"secret \t\n\n", "secret"},
+		{"secret\r\n", "secret"},
+		{" sec ret\n", " sec ret"},
+		{" \t\r\n", ""},
+	} {
+		for name, password_file := range sources {
+			p, err := get_password("", password_file(tc.data), "", "if-available")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !p.is_set || p.val != tc.expected {
+				t.Fatalf("Password from %s with %#v: %#v (is_set: %v) != %#v", name, tc.data, p.val, p.is_set, tc.expected)
+			}
+		}
 	}
 }
