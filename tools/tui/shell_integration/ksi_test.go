@@ -1,10 +1,13 @@
-package tui
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package shell_integration
 
 import (
 	"testing"
 )
 
-func TestTUIEffectiveKSIEnvVar(t *testing.T) {
+func TestEffectiveKSIEnvVar(t *testing.T) {
+	const fallback = "no-title"
 	for x, expected := range map[string]string{
 		"enabled":               "enabled",
 		"enabled\tno-cursor":    "enabled no-cursor",
@@ -12,8 +15,11 @@ func TestTUIEffectiveKSIEnvVar(t *testing.T) {
 		" no-title\t\tno-sudo ": "no-title no-sudo",
 		"disabled":              "",
 		"no-rc\tdisabled":       "",
+		"":                      fallback,
+		" \t ":                  fallback,
+		"no-rc unknown":         fallback,
 	} {
-		if got := get_effective_ksi_env_var(x); got != expected {
+		if got := EffectiveKSIEnvVar(x, func() string { return fallback }); got != expected {
 			t.Errorf("shell_integration %#v: got %#v, expected %#v", x, got, expected)
 		}
 	}

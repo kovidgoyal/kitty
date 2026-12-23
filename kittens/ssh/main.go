@@ -237,26 +237,13 @@ type connection_data struct {
 	tarfile          string
 }
 
-func get_effective_ksi_env_var(x string) string {
-	parts := strings.Fields(strings.ToLower(x))
-	current := utils.NewSetWithItems(parts...)
-	if current.Has("disabled") {
-		return ""
-	}
-	allowed := utils.NewSetWithItems(kitty.AllowedShellIntegrationValues...)
-	if len(parts) == 0 || !current.IsSubsetOf(allowed) {
-		return RelevantKittyOpts().Shell_integration
-	}
-	return strings.Join(parts, " ")
-}
-
 func serialize_env(cd *connection_data, get_local_env func(string) (string, bool)) (string, string) {
-	ksi := ""
-	if cd.host_opts.Shell_integration == "inherited" {
-		ksi = get_effective_ksi_env_var(RelevantKittyOpts().Shell_integration)
-	} else {
-		ksi = get_effective_ksi_env_var(cd.host_opts.Shell_integration)
+	conf_ksi := func() string { return RelevantKittyOpts().Shell_integration }
+	ksi_setting := cd.host_opts.Shell_integration
+	if ksi_setting == "inherited" {
+		ksi_setting = conf_ksi()
 	}
+	ksi := shell_integration.EffectiveKSIEnvVar(ksi_setting, conf_ksi)
 	env := make([]*EnvInstruction, 0, 8)
 	add_env := func(key, val string, fallback ...string) *EnvInstruction {
 		if val == "" && len(fallback) > 0 {
