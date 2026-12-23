@@ -336,7 +336,7 @@ func get_password(password string, password_file string, password_env string, us
 				var q []byte
 				if q, err = io.ReadAll(f); err == nil {
 					ans.is_set = true
-					ans.val = string(q)
+					ans.val = strings.TrimRight(string(q), " \n\t")
 				}
 				f.Close()
 			}
