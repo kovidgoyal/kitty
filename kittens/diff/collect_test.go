@@ -60,8 +60,13 @@ func TestDiffCollectRenames(t *testing.T) {
 	tdir := t.TempDir()
 	left, right := filepath.Join(tdir, "left"), filepath.Join(tdir, "right")
 	w := func(path, data string) {
-		_ = os.MkdirAll(filepath.Dir(path), 0o700)
-		_ = os.WriteFile(path, []byte(data), 0o600)
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// two removed files with the same contents and only one added file
 	w(filepath.Join(left, "a"), "same\n")
@@ -69,20 +74,27 @@ func TestDiffCollectRenames(t *testing.T) {
 	w(filepath.Join(right, "c"), "same\n")
 	w(filepath.Join(left, "d"), "other\n")
 	w(filepath.Join(right, "e"), "other\n")
+	// a file with the same name is preferred over one that sorts earlier
+	w(filepath.Join(left, "f", "LICENSE"), "license\n")
+	w(filepath.Join(left, "g", "COPYING"), "license\n")
+	w(filepath.Join(right, "h", "COPYING"), "license\n")
 	c, err := create_collection(left, right)
 	if err != nil {
 		t.Fatal(err)
 	}
 	actual := []string{}
-	_ = c.Apply(func(path, typ, changed_path string) error {
+	if err = c.Apply(func(path, typ, changed_path string) error {
 		ans := typ + " " + path_name_map[path]
 		if changed_path != "" {
 			ans += " " + path_name_map[changed_path]
 		}
 		actual = append(actual, ans)
 		return nil
-	})
-	if diff := cmp.Diff([]string{"rename a c", "removal b", "rename d e"}, actual); diff != "" {
+	}); err != nil {
+		t.Fatal(err)
+	}
+	expected := []string{"rename a c", "removal b", "rename d e", "removal f/LICENSE", "rename g/COPYING h/COPYING"}
+	if diff := cmp.Diff(expected, actual); diff != "" {
 		t.Fatal(diff)
 	}
 }
