@@ -13,6 +13,7 @@ The fast, feature-rich, GPU based terminal emulator.
     faq
     support
     sessions
+    Persistent windows <kittens/daemon>
     performance
     changelog
     integrations
