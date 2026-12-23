@@ -123,7 +123,7 @@ func (self *UnderlineStyleVal) AsCSI() string {
 	if !self.Is_set {
 		return ""
 	}
-	return fmt.Sprintf("4:%d;", self.Val)
+	return fmt.Sprintf("4:%d", self.Val)
 }
 
 func (self *ColorVal) AsCSI(base int) string {
