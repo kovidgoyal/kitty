@@ -211,7 +211,7 @@ Without a name:
 * If there are none, kitty starts normally. So you can always start kitty this
   way, for example, from your desktop.
 
-Use :option:`kitty +connect --connect-type` to change this behavior:
+Use :option:`kitty +connect --type` to change this behavior:
 
 ``auto``
     The default, described above.

@@ -131,7 +131,7 @@ def completion(self: TestCompletion, tdir: str):
     add('kitty @ set-window-logo e e', all_words())
     add('kitty +ope', has_words('+open'))
     add('kitty +open -', has_words('-1', '-T'))
-    add('kitty +connect --', has_words('--connect-type', '--read-only', '--session'))
+    add('kitty +connect --', has_words('--type', '--read-only', '--session'))
 
     add('kitty -', has_words('-c', '-1', '--'), does_not_have_words('--config', '--single-instance'))
     add('kitty -c', all_words('-c'))

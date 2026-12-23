@@ -39,7 +39,7 @@ from .window import Window
 
 LIST_TIMEOUT = 5.0  # seconds, for all domains on this computer to answer when kitty is starting
 UidsOpenHere = Callable[[str], frozenset[str]]
-# The values of --connect-type
+# The values of --type
 AUTO, RESUME_ONLY, START_ONLY = 'auto', 'resume-only', 'start-only'
 
 
@@ -55,12 +55,12 @@ def invalid_connect_args(args: CLIOptions) -> str:
     if len(args.args) > 2:
         return _('+connect can be followed by at most the name of a domain and of a group in it, not: {}').format(' '.join(args.args))
     if args.args and has_session(args) and (connect_type == RESUME_ONLY or args.read_only):
-        return _('--session is used only to start programs in the domain, so it cannot be used with --read-only or --connect-type=resume-only')
+        return _('--session is used only to start programs in the domain, so it cannot be used with --read-only or --type=resume-only')
     if connect_type == START_ONLY:
         if not args.args:
-            return _('--connect-type=start-only needs the name of a domain')
+            return _('--type=start-only needs the name of a domain')
         if args.read_only:
-            return _('--connect-type=start-only cannot be used with --read-only')
+            return _('--type=start-only cannot be used with --read-only')
     return ''
 
 

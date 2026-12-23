@@ -394,7 +394,8 @@ system-wide defaults for all users. You can use either :code:`-` or
 
 # Options only for kitty +connect. They are part of the kitty options, disabled, so that all command lines have them
 CONNECT_OPTIONS = """
---connect-type
+--type
+dest=connect_type
 type=choices
 default=auto
 choices=auto,resume-only,start-only

@@ -34,17 +34,17 @@ class TestDomainStartup(BaseTest):
         def parse(cmdline):
             return parse_connect_cmdline(cmdline.split())
 
-        for good in ('', 'a', 'a b', '--session=none', 'a --connect-type=start-only', '--session x', 'a --session x', '--session x --connect-type resume-only'):
+        for good in ('', 'a', 'a b', '--session=none', 'a --type=start-only', '--session x', 'a --session x', '--session x --type resume-only'):
             parse(good)
         for bad, q in (
-            ('a --session x --connect-type=resume-only', '--session'),
+            ('a --session x --type=resume-only', '--session'),
             ('--read-only a --session x', '--session'),
             ('--hold', '--hold'),
             ('a --exit-code-from-first-window', '--exit-code-from-first-window'),
             ('a b c', 'a b c'),
             ('--take-control --read-only', '--read-only'),
-            ('--connect-type=start-only', 'name of a domain'),
-            ('a --connect-type=start-only --read-only', '--read-only'),
+            ('--type=start-only', 'name of a domain'),
+            ('a --type=start-only --read-only', '--read-only'),
         ):
             with self.assertRaises(SystemExit, msg=bad) as cm:
                 parse(bad)
@@ -54,7 +54,7 @@ class TestDomainStartup(BaseTest):
         self.ae((args.title, args.args, request), ('t', [], Request('a', 'b', False, True)))
         self.ae(parse('-- a')[1], Request('a', None))
         self.ae(parse('')[1], Request(None, None))
-        self.ae(parse('--connect-type resume-only --take-control')[1], Request(None, None, True, False, 'resume-only'))
+        self.ae(parse('--type resume-only --take-control')[1], Request(None, None, True, False, 'resume-only'))
         self.ae(connect_args_in_cmdline(['+connect', 'a']), ['a'])
         self.ae(connect_args_in_cmdline(['+', 'connect']), [])
         self.assertIsNone(connect_args_in_cmdline(['+open', 'a']))
