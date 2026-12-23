@@ -49,19 +49,6 @@ func read_relevant_kitty_opts() KittyOpts {
 	return ans
 }
 
-func get_effective_ksi_env_var(x string) string {
-	parts := strings.Split(strings.TrimSpace(strings.ToLower(x)), " ")
-	current := utils.NewSetWithItems(parts...)
-	if current.Has("disabled") {
-		return ""
-	}
-	allowed := utils.NewSetWithItems(kitty.AllowedShellIntegrationValues...)
-	if !current.IsSubsetOf(allowed) {
-		return relevant_kitty_opts().Shell_integration
-	}
-	return x
-}
-
 var relevant_kitty_opts = sync.OnceValue(func() KittyOpts {
 	return read_relevant_kitty_opts()
 })
@@ -120,11 +107,12 @@ func ResolveShell(shell string) []string {
 	return shell_cmd
 }
 
-func ResolveShellIntegration(shell_integration string) string {
-	if shell_integration == "" {
-		shell_integration = relevant_kitty_opts().Shell_integration
+func ResolveShellIntegration(ksi string) string {
+	conf_ksi := func() string { return relevant_kitty_opts().Shell_integration }
+	if ksi == "" {
+		ksi = conf_ksi()
 	}
-	return get_effective_ksi_env_var(shell_integration)
+	return shell_integration.EffectiveKSIEnvVar(ksi, conf_ksi)
 }
 
 func get_shell_name(argv0 string) (ans string) {
