@@ -612,6 +612,10 @@ Detailed list of changes
   --place` rectangle sometimes being drawn at the current cursor position, or
   followed by an extra newline, when aligned to the right or center
 
+- themes and choose-fonts kittens: Fix non-ASCII characters, such as the
+  ``é`` in Rosé Pine, being garbled when they are highlighted as part of a
+  search match (:pull:`11179`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

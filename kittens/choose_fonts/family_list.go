@@ -6,6 +6,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tui/subseq"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
+	"unicode/utf8"
 )
 
 var _ = fmt.Print
@@ -88,7 +89,8 @@ func apply_search(families []string, expression string, marks ...string) (matche
 		positions := m.Positions
 		for i := len(positions) - 1; i >= 0; i-- {
 			p := positions[i]
-			text = text[:p] + mark_before + text[p:p+1] + mark_after + text[p+1:]
+			_, n := utf8.DecodeRuneInString(text[p:])
+			text = text[:p] + mark_before + text[p:p+n] + mark_after + text[p+n:]
 		}
 		display_strings = append(display_strings, text)
 		matched_families = append(matched_families, m.Text)
