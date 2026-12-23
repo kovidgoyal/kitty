@@ -711,6 +711,36 @@ class TestLayout(BaseTest):
                 # changing only the options is not a switch to another layout
                 self.ae(tab._last_used_layout, current if expected == 'stack' else 'grid')
 
+    def test_toggle_layout(self):
+        from kitty.tabs import Tab as RealTab
+
+        for enabled, current, name in (
+            (['tall', 'stack'], 'stack', 'stack'),
+            (['tall', 'stack'], 'stack', 'Stack'),
+            # enabled with options
+            (['tall', 'splits:split_axis=horizontal'], 'splits:split_axis=horizontal', 'splits'),
+            (['tall', 'tall:bias=30', 'tall:bias=70'], 'tall:bias=70', 'tall:bias=7'),
+            # the current layout is not itself one of the enabled layouts
+            (['tall', 'stack'], 'tall:bias=30', 'tall:bias=30'),
+            (['tall', 'grid'], 'stack', 'stack'),
+            (['tall:bias=30', 'tall:bias=70'], 'tall', 'tall'),
+        ):
+            with self.subTest(enabled=enabled, current=current, name=name):
+                tab = SimpleNamespace(enabled_layouts=enabled, _current_layout_name=current, _last_used_layout='fat', relayout=lambda: None)
+
+                def set_current_layout(x, tab=tab):
+                    tab._last_used_layout, tab._current_layout_name = tab._current_layout_name, x
+
+                tab._set_current_layout = set_current_layout
+                for method in ('match_layout_name', 'goto_layout', 'last_used_layout', 'toggle_layout'):
+                    setattr(tab, method, getattr(RealTab, method).__get__(tab))
+                tab.toggle_layout(name)
+                self.ae(tab._current_layout_name, 'fat')
+                # and it toggles back again
+                if current in enabled:
+                    tab.toggle_layout(name)
+                    self.ae(tab._current_layout_name, current)
+
     def test_layout_opts_serialization(self):
         opts = SplitsLayoutOpts({})
         s = opts.serialized()

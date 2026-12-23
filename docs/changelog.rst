@@ -663,6 +663,10 @@ Detailed list of changes
 - Fix using an absolute path with :code:`globinclude` in :file:`kitty.conf`
   causing an error
 
+- Fix :ac:`toggle_layout` not switching back to the previous layout when the
+  name used differs in case from the enabled layout or omits some or all of its
+  options (:pull:`11192`)
+
 - kitten @: Ignore trailing whitespace in passwords read from a file descriptor
   with :option:`kitten @ --password-file`, as is done for files and STDIN, so
   that, for example, ``--password-file fd:3 3<<<"$password"`` works
