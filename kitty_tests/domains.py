@@ -149,6 +149,17 @@ def alive(pid):
     except ProcessLookupError: return False
     return True
 
+def windows_in_domain(domain=None):
+    results = []
+    (domain or kitty.domain).request('list', {}, lambda result, err: results.append(result))
+    wait_for(lambda: results, 'list of windows')
+    return {w['uid']: w for s in results[0].get('groups', ()) for w in s['windows']}
+
+def wait_for_end(uid, exit_status, domain=None):
+    # The process being gone is not enough, the daemon learns of it slightly later, and
+    # until then attaching to the window says that the program is still running
+    wait_for(lambda: windows_in_domain(domain)[uid].get('exit_status') == exit_status, 'the daemon to see the program end')
+
 boss = Boss()
 set_boss(boss)
 r, w = os.pipe()
@@ -526,14 +537,9 @@ assert all(map(alive, pid))
 # a program that ended while detached
 b3 = attach(b)
 wait_for(lambda: b3.child.state is State.attached, 'attaching to the other window')
-def is_detached(uid):
-    results = []
-    other.request('list', {}, lambda result, err: results.append(result))
-    wait_for(lambda: results, 'list of windows')
-    return [w['attached'] for s in results[0]['groups'] for w in s['windows'] if w['uid'] == uid] == [False]
-wait_for(lambda: is_detached(a.child.uid), 'detaching')
+wait_for(lambda: not windows_in_domain(other)[a.child.uid]['attached'], 'detaching')
 open(marker, 'w').close()
-wait_for(lambda: not alive(pid[0]), 'the program to end')
+wait_for_end(a.child.uid, 5, other)
 boss.mark_window_for_close(b3.id)
 wait_for(lambda: not alive(pid[1]), 'the other program to end')
 a4 = attach(a)
@@ -576,12 +582,6 @@ def detach(w):
     w.child.on_window_destroyed()
     boss.child_monitor.mark_for_close(w.id)
 
-def windows_in_domain():
-    results = []
-    kitty.domain.request('list', {}, lambda result, err: results.append(result))
-    wait_for(lambda: results, 'list of windows')
-    return {w['uid']: w for s in results[0].get('groups', ()) for w in s['windows']}
-
 def attach(src):
     child = DomainChild.for_running_program(kitty.domain, domains.DEFAULT_GROUP, src.child.uid, ['/bin/sh'], '/', src.child.remote_pid, True)
     ans = Window(child, scrollback=100)
@@ -596,7 +596,7 @@ def attach(src):
 detach(gone)
 wait_for(lambda: not windows_in_domain()[gone.child.uid]['attached'], 'detaching')
 touch('gone')
-wait_for(lambda: windows_in_domain()[gone.child.uid].get('exit_status') == 8, 'the program to end')
+wait_for_end(gone.child.uid, 8)
 
 def daemon_pid():
     with open(sys.argv[1] + '.lock') as f:
@@ -778,7 +778,7 @@ keep = new_window('echo keep; exec sleep 100')
 wait_for_start(keep, 'keep')
 detach(g)
 open(marker, 'w').close()
-wait_for(lambda: not alive(pid), 'the program to end')
+wait_for_end(uid, 6)
 g = load(uid, script)
 wait_for(lambda: g.child.state is State.finished and g.child.is_disconnected, 'the ended window')
 t = text(g)
@@ -810,7 +810,7 @@ wait_for_start(hw, 'ready')
 pid = h.root_pid
 detach(hw)
 os.kill(pid, 9)
-wait_for(lambda: not alive(pid), 'the program to be killed')
+wait_for_end(h.uid, 128 + 9)
 os.rmdir(cwd)
 i = load(h.uid)
 wait_for(lambda: i.child.state is State.finished and i.child.is_disconnected, 'the killed window')
