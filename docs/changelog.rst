@@ -722,6 +722,10 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- Fix ``linear()`` easing functions, used by :opt:`cursor_blink_interval`,
+  :opt:`visual_bell_duration` and custom shaders, placing points without a
+  position in the wrong place when other points have positions (:pull:`11204`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

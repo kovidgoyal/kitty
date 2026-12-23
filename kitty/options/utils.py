@@ -1949,46 +1949,38 @@ class EasingFunction(NamedTuple):
         parts = params.split(',')
         if len(parts) < 2:
             raise ValueError('Must specify at least two points for the linear easing function')
-        xaxis: list[float] = []
+        positions: list[float | None] = []
         yaxis: list[float] = []
-
-        def balance(end: float) -> None:
-            extra = len(yaxis) - len(xaxis)
-            if extra <= 0:
-                return
-            start = xaxis[-1] if xaxis else 0.0
-            delta = (end - start) / max(1, extra - 1)
-            if delta <= 0.0:
-                raise ValueError(f'Linear easing curve must have strictly increasing points: {params} does not')
-            if xaxis:
-                for i in range(extra):
-                    xaxis.append(start + (i + 1) * delta)
-            else:
-                for i in range(extra):
-                    xaxis.append(i * delta)
-
-        def add_point(y: float, x: float | None = None) -> None:
-            if x is None:
-                yaxis.append(y)
-            else:
-                x = unit_float(x)
-                balance(x)
-                xaxis.append(x)
-                yaxis.append(y)
-
         for r in parts:
             points = r.strip().split()
+            if len(points) > 3:
+                raise ValueError(f'{r} has too many points for a linear easing curve parameter')
             y = unit_float(points[0])
             if len(points) == 1:
-                add_point(y)
-            elif len(points) == 2:
-                add_point(y, percent(points[1]))
-            elif len(points) == 3:
-                add_point(y, percent(points[1]))
-                add_point(y, percent(points[2]))
-            else:
-                raise ValueError(f'{r} has too many points for a linear easing curve parameter')
-        balance(1)
+                positions.append(None)
+                yaxis.append(y)
+            for x in points[1:]:
+                positions.append(unit_float(percent(x)))
+                yaxis.append(y)
+        # https://www.w3.org/TR/css-easing-2/#linear-easing-function-parsing
+        # the first point defaults to 0 and the last to 1, a position is never
+        # less than an earlier one and runs of points without a position are
+        # spaced evenly between their neighbors
+        if positions[0] is None:
+            positions[0] = 0.0
+        if positions[-1] is None:
+            positions[-1] = 1.0
+        xaxis: list[float] = []
+        run_start = 0
+        for i, x in enumerate(positions):
+            if x is None:
+                continue
+            if xaxis:
+                x = max(x, xaxis[-1])
+                prev, n = xaxis[-1], i - run_start + 1
+                xaxis.extend(prev + (x - prev) * k / n for k in range(1, n))
+            xaxis.append(x)
+            run_start = i + 1
         return cls(type='linear', linear_x=tuple(xaxis), linear_y=tuple(yaxis))
 
     @classmethod

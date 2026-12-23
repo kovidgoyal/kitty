@@ -865,6 +865,19 @@ def conf_parsing(self):
     cb('linear(0, 0.25 75%, 1)', first=EasingFunction('linear', linear_x=(0.0, 0.75, 1.0), linear_y=(0, 0.25, 1.0)))
     cb('linear(0, 0.25 25% 75%, 1)', first=EasingFunction('linear', linear_x=(0.0, 0.25, 0.75, 1.0), linear_y=(0, 0.25, 0.25, 1.0)))
 
+    def lx(src, *xaxis):
+        opts = p('cursor_blink_interval ' + src)
+        self.ae(xaxis, opts.cursor_blink_interval[1].linear_x, src)
+
+    lx('linear(0, 0.3, 0.6 50%, 1)', 0, 0.25, 0.5, 1)
+    lx('linear(0 0%, 0.5, 1)', 0, 0.5, 1)
+    lx('linear(0, 0.2 25%, 0.4, 0.6, 1)', 0, 0.25, 0.5, 0.75, 1)
+    lx('linear(0, 0.5 50%, 0.7, 0.8 100%)', 0, 0.5, 0.75, 1)
+    lx('linear(0, 0.5 50%, 0.7, 0.8 75%, 1)', 0, 0.5, 0.625, 0.75, 1)
+    lx('linear(0, 0.5 50%, 0.7 25%, 1)', 0, 0.5, 0.5, 1)
+    lx('linear(0, 0.5 50%, 0.6, 0.8 25%, 1)', 0, 0.5, 0.5, 0.5, 1)
+    lx('linear(0, 0.5 75% 25%, 1)', 0, 0.75, 0.75, 1)
+
     # test that easing functions give expected values
     def ef(spec, tests, only_single=True, duration=0.5, accuracy=0):
         cfv = p('cursor_blink_interval ' + spec).cursor_blink_interval
@@ -877,6 +890,8 @@ def conf_parsing(self):
     ef('linear', {0: 1, 0.25: 0.5, 0.5: 0, 0.75: 0.5, 1: 1}, only_single=False)
 
     ef('linear(0, 0.25 25% 75%, 1)', {0: 0, 0.25: 0.25, 0.3: 0.25, 0.75: 0.25, 1: 1})
+    ef('linear(0 0%, 0.5, 1)', {0: 0, 0.25: 0.25, 0.5: 0.5, 1: 1})
+    ef('linear(0, 0.25, 0.5 50%, 1)', {0.25: 0.25, 0.5: 0.5, 0.75: 0.75})
     linear_vals = {0: 0, 1: 1, 0.1234: 0.1234, 0.6453: 0.6453}
     for spec in ('linear', 'linear(0, 1)', 'cubic-bezier(0, 0, 1, 1)', 'cubic-bezier(0.2, 0.2, 0.7, 0.7)'):
         ef(spec, linear_vals)
