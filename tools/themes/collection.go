@@ -647,9 +647,10 @@ func (self *Theme) Settings() (map[string]string, error) {
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if line != "" && line[0] != '#' {
-				key, val, found := strings.Cut(line, " ")
-				if found {
-					self.settings[key] = val
+				// the key and value can be separated by any whitespace, as
+				// in ConfigParser
+				if idx := strings.IndexAny(line, " \t"); idx > -1 {
+					self.settings[line[:idx]] = strings.TrimSpace(line[idx+1:])
 				}
 			}
 		}

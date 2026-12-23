@@ -70,12 +70,23 @@ func TestThemeCollections(t *testing.T) {
     },
 	{
 		"name": "Empty", "file": "empty.conf"
+	},
+	{
+		"name": "Tabs", "file": "tabs.conf"
 	}
 	]`)); err != nil {
 		t.Fatal(err)
 	}
 	fw, _ = zw.Create("x/empty.conf")
 	if _, err := fw.Write([]byte("empty")); err != nil {
+		t.Fatal(err)
+	}
+	// key and value separated by tabs and runs of whitespace, as some themes
+	// in the collection do
+	tabs_conf := "## name: Tabs\nbackground\t\t#eeeeee\nforeground \t #444444\n\tcursor\t#ff0000 \n" +
+		"color1 red\nselection_background    #aaaaaa\n# color2\tblue\nurl_color\n"
+	fw, _ = zw.Create("x/tabs.conf")
+	if _, err := fw.Write([]byte(tabs_conf)); err != nil {
 		t.Fatal(err)
 	}
 	fw, _ = zw.Create("x/themes/Alabaster_Dark.conf")
@@ -161,6 +172,35 @@ func TestThemeCollections(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Fatal("failed to load code for alabaster theme")
+	}
+	settings, err := coll.ThemeByName("Tabs").Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]string{
+		"background": "#eeeeee", "foreground": "#444444", "cursor": "#ff0000", "color1": "red", "selection_background": "#aaaaaa"}
+	if diff := cmp.Diff(expected, settings); diff != "" {
+		t.Fatalf("Incorrect settings for theme from zip file:\n%s", diff)
+	}
+	// the same as when the file is a user defined theme
+	if err := os.WriteFile(filepath.Join(tdir, "tabs.conf"), []byte(tabs_conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ut, err := (&Themes{name_map: map[string]*Theme{}}).AddFromFile(filepath.Join(tdir, "tabs.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(ut.settings, settings); diff != "" {
+		t.Fatalf("Theme from zip file parsed differently from user defined theme:\n%s", diff)
+	}
+	raw, err := coll.ThemeByName("Tabs").AsEscapeCodes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"\x1b]10;#444444\x1b\\", "\x1b]11;#eeeeee\x1b\\"} {
+		if !strings.Contains(raw, q) {
+			t.Fatalf("%#v not found in %#v", q, raw)
+		}
 	}
 }
 
