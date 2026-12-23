@@ -38,7 +38,8 @@ Some of its features:
 * Show images, both those transmitted in the text and, as the
   :opt:`scrollback_pager` of kitty, those of the scrollback
 
-* Highlight the syntax of source code files, with :program:`pygments` style
+* Highlight the syntax of source code files and of :file:`kitty.conf` and the
+  other config files of kitty, with :program:`pygments` style
   color schemes, for light and dark terminals
 
 * Follow text that grows, as :program:`tail -f` does, by pressing :kbd:`F`, or

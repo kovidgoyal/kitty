@@ -118,8 +118,11 @@ func resolved_style(srd StyleResolveData) (style *Style, err error) {
 // The language of the name, alias or file extension, nil if there is no
 // grammar for it that can be highlighted
 func language_for_name(name string) *grammars.LangEntry {
-	if name == "" {
+	switch strings.ToLower(name) {
+	case "":
 		return nil
+	case "kitty", "kitty.conf":
+		return kitty_conf_language
 	}
 	e := grammars.DetectLanguageByName(name)
 	if e == nil {
@@ -189,6 +192,9 @@ func language_for_path(path, text string, aliases map[string]string) *grammars.L
 	if is_systemd_file(path, lbase) {
 		return highlightable_language(grammars.DetectLanguageByName("desktop"))
 	}
+	if is_kitty_conf(path) {
+		return kitty_conf_language
+	}
 	e := grammars.DetectLanguage(base)
 	if e == nil && lbase != base {
 		e = grammars.DetectLanguage(lbase)
@@ -234,8 +240,43 @@ func put_ts_highlighter(e *grammars.LangEntry, h *gotreesitter.Highlighter) {
 	ts_highlighters.free[e.Name] = append(ts_highlighters.free[e.Name], h)
 }
 
+// Tokens in the order of the text, without gaps between them
+type token_list struct{ tokens []token }
+
+// The end of the text covered by the tokens
+func (self *token_list) end() uint32 {
+	if l := len(self.tokens); l > 0 {
+		return self.tokens[l-1].end
+	}
+	return 0
+}
+
+// Add a token, which must not start before end(), the text before it that is
+// not covered being plain text
+func (self *token_list) add(start, end uint32, tt TokenType) {
+	if start >= end {
+		return
+	}
+	self.fill(start)
+	if l := len(self.tokens); l > 0 && self.tokens[l-1].tt == tt {
+		self.tokens[l-1].end = end
+	} else {
+		self.tokens = append(self.tokens, token{start, end, tt})
+	}
+}
+
+// Cover the text up to pos, as plain text
+func (self *token_list) fill(pos uint32) {
+	if start := self.end(); start < pos {
+		self.add(start, pos, Text)
+	}
+}
+
 // The tokens covering all of text, in the language
 func tokenize(e *grammars.LangEntry, text string) ([]token, error) {
+	if e == kitty_conf_language {
+		return tokenize_kitty_conf(text), nil
+	}
 	h, err := get_ts_highlighter(e)
 	if err != nil {
 		return nil, err
@@ -243,21 +284,10 @@ func tokenize(e *grammars.LangEntry, text string) ([]token, error) {
 	ranges := h.Highlight(utils.UnsafeStringToBytes(text))
 	put_ts_highlighter(e, h)
 	n := uint32(len(text))
-	tokens := make([]token, 0, 2*len(ranges)+1)
-	add := func(start, end uint32, tt TokenType) {
-		if start >= end {
-			return
-		}
-		if l := len(tokens); l > 0 && tokens[l-1].tt == tt && tokens[l-1].end == start {
-			tokens[l-1].end = end
-		} else {
-			tokens = append(tokens, token{start, end, tt})
-		}
-	}
+	tokens := token_list{tokens: make([]token, 0, 2*len(ranges)+1)}
 	types := make(map[string]TokenType, 64)
-	pos := uint32(0)
 	for _, r := range ranges {
-		start, end := max(r.StartByte, pos), min(r.EndByte, n)
+		start, end := max(r.StartByte, tokens.end()), min(r.EndByte, n)
 		if start >= end {
 			continue
 		}
@@ -266,12 +296,10 @@ func tokenize(e *grammars.LangEntry, text string) ([]token, error) {
 			tt = TokenTypeForCapture(r.Capture)
 			types[r.Capture] = tt
 		}
-		add(pos, start, Text)
-		add(start, end, tt)
-		pos = end
+		tokens.add(start, end, tt)
 	}
-	add(pos, n, Text)
-	return tokens, nil
+	tokens.fill(n)
+	return tokens.tokens, nil
 }
 
 type highlighter struct {

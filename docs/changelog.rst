@@ -276,6 +276,10 @@ Detailed list of changes
   uses tree-sitter grammars, making it several times faster and more accurate,
   and kitten starts up faster
 
+- The :doc:`diff </kittens/diff>`, :doc:`pager </kittens/pager>` and
+  :doc:`choose-files </kittens/choose-files>` kittens now highlight the syntax
+  of :file:`kitty.conf` and the other config files of kitty
+
 - kitten @: Fix connecting to kitty via ``ip4:``, ``ip6:`` and IPv6 addresses
   not enclosed in brackets, such as ``tcp6:::1:1234``, which is the form in
   :envvar:`KITTY_LISTEN_ON` when kitty listens on such an address. Also

@@ -810,7 +810,9 @@ default=auto
 Whether to highlight the syntax of a file, when it is source code that is not
 too large and has no escape codes of its own. With :code:`auto`, the language
 of a file is detected from its name and contents, and text that is read from
-STDIN is not highlighted. With :code:`never`, nothing is highlighted. Otherwise,
+STDIN is not highlighted. The config files of kitty and its kittens, such as
+:file:`kitty.conf` and :file:`.conf` files in a :file:`kitty` config directory,
+are highlighted as such, the name of their language being :code:`kitty`. With :code:`never`, nothing is highlighted. Otherwise,
 it is the language to highlight all of the text in, which is then highlighted
 even when read from STDIN, as the name of the language, such as
 :code:`python`, or the extension of the names of its files, such as
