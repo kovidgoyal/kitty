@@ -620,6 +620,10 @@ Detailed list of changes
   shaders no longer redraw the screen every 50 ms while kitty is idle, as they
   are static effects (:pull:`11177`)
 
+- themes and choose-fonts kittens: Fix non-ASCII characters, such as the
+  ``é`` in Rosé Pine, being garbled when they are highlighted as part of a
+  search match (:pull:`11179`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

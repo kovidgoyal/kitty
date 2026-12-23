@@ -247,3 +247,18 @@ func TestColorSettingsAsSpec(t *testing.T) {
 		t.Fatalf("Escape codes not consistent with spec: %#v", codes)
 	}
 }
+
+func TestApplySearch(t *testing.T) {
+	for q, expected := range map[string][]string{
+		"ros":  {"[R][o][s]é Pine"},
+		"rosé": {"[R][o][s][é] Pine"},
+		"é":    {"Ros[é] Pine"},
+		"日本":   {"[日][本] Theme"},
+	} {
+		themes := Themes{name_map: map[string]*Theme{"Rosé Pine": {}, "Dracula": {}, "日本 Theme": {}}}
+		themes.create_index_map()
+		if diff := cmp.Diff(expected, themes.ApplySearch(q, "[", "]")); diff != "" {
+			t.Fatalf("Unexpected result for search: %#v\n%s", q, diff)
+		}
+	}
+}
