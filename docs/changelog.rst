@@ -642,6 +642,9 @@ Detailed list of changes
   notably, ``**`` only matched a single directory instead of any number of them
   (:pull:`11184`)
 
+- Fix using an absolute path with :code:`globinclude` in :file:`kitty.conf`
+  causing an error
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
