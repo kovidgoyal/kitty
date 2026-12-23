@@ -646,6 +646,24 @@ def check_release_branch(will_tag: bool) -> str:
     return branch
 
 
+def check_domain_changes_for_1_0_0() -> None:
+    "Ensure the manual changes needed for releasing domain support have been made"
+    current = parse_version(version)
+    if current is None:
+        raise SystemExit(f'Invalid version: {version}')
+    if current < (1, 0, 0):
+        return
+    errors = []
+    with open('kittens/ssh/domain.go') as f:
+        if re.search(r'^const domain_kitten_version = "latest"$', f.read(), flags=re.MULTILINE) is None:
+            errors.append('Change domain_kitten_version in kittens/ssh/domain.go to "latest"')
+    with open('docs/kittens/daemon.rst') as f:
+        if re.search(r'Until\s+version\s+1\.0\.0\s+is\s+released', f.read()) is not None:
+            errors.append('Remove the note about installing the nightly build of kitten from docs/kittens/daemon.rst')
+    if errors:
+        raise SystemExit('\n'.join([f'Cannot release {version} until the following changes are made:'] + errors))
+
+
 def safe_read(path: str) -> str:
     with suppress(FileNotFoundError):
         with open(path) as f:
@@ -728,6 +746,7 @@ def main() -> None:
         require_git_master()
     else:
         release_branch = check_release_branch('tag' in actions)
+        check_domain_changes_for_1_0_0()
     if not args.only:
         from_branch = '' if release_branch == 'master' else f' from branch \033[91m{release_branch}\033[m'
         try:
