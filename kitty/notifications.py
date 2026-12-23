@@ -294,6 +294,7 @@ class NotificationCommand:
     def parse_metadata(self, metadata: str, prev: 'NotificationCommand') -> tuple[PayloadType, bool]:
         payload_type = PayloadType.title
         payload_is_encoded = False
+        action_changes: list[tuple[Action, bool]] = []
         if metadata:
             for part in metadata.split(':'):
                 if not part:
@@ -319,10 +320,7 @@ class NotificationCommand:
                         except ValueError:
                             pass
                         else:
-                            if remove:
-                                self.actions -= {ac}
-                            else:
-                                self.actions = self.actions.union({ac})
+                            action_changes.append((ac, remove))
                 elif k == 'o':
                     with suppress(ValueError):
                         self.only_when = OnlyWhen(v)
@@ -365,10 +363,16 @@ class NotificationCommand:
                         self.log(f'Ignoring invalid sound name in notification: {v!r}')
         if not prev.done and prev.identifier == self.identifier:
             self.merge_metadata(prev)
+        # applied after merging, so that they change the actions from the previous chunks
+        for ac, remove in action_changes:
+            if remove:
+                self.actions -= {ac}
+            else:
+                self.actions |= {ac}
         return payload_type, payload_is_encoded
 
     def merge_metadata(self, prev: 'NotificationCommand') -> None:
-        self.actions = prev.actions.union(self.actions)
+        self.actions = prev.actions
         self.title = prev.title
         self.body = prev.body
         if self.only_when is OnlyWhen.unset:

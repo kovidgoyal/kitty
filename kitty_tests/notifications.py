@@ -204,6 +204,20 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     assert_events(report='x')
     reset()
 
+    # actions turned off in one chunk must stay off
+    h('d=0:i=x:a=-focus;title')
+    h('d=1:i=x:p=body;body')
+    self.ae(di.notifications, [n(body='body')])
+    activate()
+    assert_events(focus=False)
+    reset()
+
+    h('d=0:i=x:a=report;title')
+    h('d=1:a=-focus,-report:i=x:p=body;body')
+    activate()
+    assert_events(focus=False)
+    reset()
+
     h('a=report;title')
     self.ae(di.notifications, [n()])
     activate()
