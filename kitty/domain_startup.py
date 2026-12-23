@@ -28,6 +28,7 @@ from .domain_layout import arrange_windows
 from .domains import DEFAULT_GROUP, DomainError, address_of_domain, display_name_of_domain, is_remote_domain
 from .fast_data_types import focus_os_window, get_options
 from .options.types import Options
+from .os_window_size import window_state_from_cli
 from .session import Session, create_sessions, launch_background_processes
 from .tabs import SpecialWindow, TabManager
 from .typing_compat import BossType
@@ -428,7 +429,7 @@ class ConnectAtStartup:
 
     def run(self, boss: BossType, first_os_window_id: int) -> None:
         first: int | None = first_os_window_id
-        start_as = boss.args.start_as if boss.args.start_as and boss.args.start_as != 'normal' else None  # ty: ignore[redundant-condition]
+        start_as = window_state_from_cli(boss.args.start_as)
 
         def add_os_window(session: Session) -> int:
             nonlocal first

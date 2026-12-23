@@ -70,7 +70,7 @@ from .logout_session import (
 )
 from .options.types import Options, defaults
 from .options.utils import DELETE_ENV_VAR
-from .os_window_size import edge_spacing, initial_window_size_func, remembered_window_position, remembered_window_state
+from .os_window_size import edge_spacing, initial_window_size_func, remembered_window_position, remembered_window_state, window_state_from_cli
 from .types import LayerShellConfig
 from .utils import (
     cleanup_ssh_control_masters,
@@ -399,9 +399,7 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
         wincls = (startup_sessions[0].os_window_class if startup_sessions else '') or args.cls or appname
         winname = (startup_sessions[0].os_window_name if startup_sessions else '') or args.name or wincls or appname
         wintitle = (startup_sessions[0].os_window_title if startup_sessions else '') or args.title
-        window_state = (args.start_as if args.start_as and args.start_as != 'normal' else None) or (  # ty: ignore[redundant-condition]
-            getattr(startup_sessions[0], 'os_window_state', None) if startup_sessions else None
-        )
+        window_state = window_state_from_cli(args.start_as) or (getattr(startup_sessions[0], 'os_window_state', None) if startup_sessions else None)
         # Remember the maximized or fullscreen state from the previous session, if enabled and no size is specified in the session.
         if window_state is None:
             window_state = remembered_window_state(opts, cached_values, bool(startup_sessions and startup_sessions[0].os_window_size))

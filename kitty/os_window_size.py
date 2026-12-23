@@ -76,6 +76,11 @@ def remembered_window_position(opts: Options, cached_values: dict[str, Any]) -> 
     return None, None
 
 
+def window_state_from_cli(start_as: str) -> str | None:
+    "The OS window state asked for with --start-as, None if no particular state was asked for"
+    return None if start_as == 'auto' else start_as
+
+
 def remembered_window_state(opts: Options, cached_values: dict[str, Any], session_has_size: bool) -> str | None:
     "The state, such as maximized or fullscreen, of the last closed OS window, if it is to be used"
     if opts.remember_window_size and not session_has_size:

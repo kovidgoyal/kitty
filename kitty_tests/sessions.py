@@ -154,6 +154,19 @@ class TestSessions(BaseTest):
         self.ae(remembered(was_maximized=True, was_fullscreen=True), 'fullscreen')
         self.assertIsNone(remembered(was_fullscreen=True, is_layer_shell=True))
 
+    def test_start_as_window_state(self) -> None:
+        from kitty.cli import parse_args
+        from kitty.cli_stub import CLIOptions
+        from kitty.os_window_size import window_state_from_cli
+
+        def state(*args: str) -> str | None:
+            return window_state_from_cli(parse_args(args=list(args), result_class=CLIOptions)[0].start_as)
+
+        self.assertIsNone(state())
+        # an explicit normal must override the remembered and session states
+        self.ae(state('--start-as=normal'), 'normal')
+        self.ae(state('--start-as=fullscreen'), 'fullscreen')
+
     def test_session_os_window_geometry(self) -> None:
         from kitty.fast_data_types import WINDOW_FULLSCREEN, WINDOW_MAXIMIZED, WINDOW_NORMAL
         from kitty.tabs import os_window_geometry_as_session

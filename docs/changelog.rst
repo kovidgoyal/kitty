@@ -294,6 +294,10 @@ Detailed list of changes
 - Fix :code:`kitten @ resize-os-window --action=toggle-fullscreen` reporting an
   error when leaving fullscreen
 
+- :option:`kitty --start-as`:code:`=normal` now overrides the window state from
+  the session file and the one remembered because of :opt:`remember_window_size`.
+  Its default is now :code:`auto`
+
 - :opt:`remember_window_position` now also applies to an OS window created when
   there are no others, such as by clicking the dock icon on macOS. Also fix the
   wrong position being remembered for fullscreen OS windows, and the position

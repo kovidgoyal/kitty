@@ -167,7 +167,7 @@ from .layout.base import set_layout_options
 from .notifications import NotificationManager
 from .options.types import Options, choices_for_background_image_layout, nullable_colors
 from .options.utils import KeyboardMode, KeyDefinition, MapType, clamp_font_size
-from .os_window_size import initial_window_size_func, remembered_window_position, remembered_window_state
+from .os_window_size import initial_window_size_func, remembered_window_position, remembered_window_state, window_state_from_cli
 from .popups import pad_popup, popup_for_choices, popup_for_line
 from .scrollback_pager import (
     LiveHistoryFeed,
@@ -648,7 +648,7 @@ class Boss:
         with Window.set_ignore_focus_changes_for_new_windows():
             for startup_session in si:
                 # The window state from the CLI options will override and apply to every single OS window in startup session
-                wstate = self.args.start_as if self.args.start_as and self.args.start_as != 'normal' else None  # ty: ignore[redundant-condition]
+                wstate = window_state_from_cli(self.args.start_as)
                 wid = self.add_os_window(startup_session, window_state=wstate, os_window_id=os_window_id)
                 if startup_session.focus_os_window:
                     focused_os_window = wid
@@ -1286,7 +1286,7 @@ class Boss:
             from .child import process_env
 
             clean_env = process_env(data['environ'])
-            wstate = args.start_as if args.start_as and args.start_as != 'normal' else None  # ty: ignore[redundant-condition]
+            wstate = window_state_from_cli(args.start_as)
             notify_address = data.get('notify_on_os_window_death')
             created: set[int] = set()
 

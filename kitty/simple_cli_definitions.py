@@ -535,9 +535,11 @@ without an actual window, use :option:`{appname} --start-as`=hidden.
 
 --start-as
 type=choices
-default=normal
-choices=normal,fullscreen,maximized,minimized,hidden
-Control how the initial kitty OS window is created. Note that
+default=auto
+choices=auto,normal,fullscreen,maximized,minimized,hidden
+Control how the initial kitty OS window is created. The default,
+:code:`auto`, uses the state from the session file, if any, and otherwise
+the state remembered because of :opt:`remember_window_size`. Note that
 this is applies to all OS Windows if you use the :option:`{appname} --session`
 option to create multiple OS Windows. Any OS Windows state
 specified in the session file gets overridden.
