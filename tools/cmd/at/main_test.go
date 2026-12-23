@@ -106,7 +106,7 @@ func TestRCSerialization(t *testing.T) {
 	}
 }
 
-func TestGetPasswordFromFile(t *testing.T) {
+func TestGetPasswordTrimming(t *testing.T) {
 	tdir := t.TempDir()
 	from_fd := func(data string) string {
 		r, w, err := os.Pipe()
@@ -132,13 +132,31 @@ func TestGetPasswordFromFile(t *testing.T) {
 		}
 		return path
 	}
+	// returns "-" after arranging for data to be read from STDIN
+	from_stdin := func(data string) string {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		orig := os.Stdin
+		os.Stdin = r
+		t.Cleanup(func() { os.Stdin = orig; r.Close() })
+		if _, err = w.WriteString(data); err != nil {
+			t.Fatal(err)
+		}
+		w.Close()
+		return "-"
+	}
+	sources := map[string]func(string) string{"file": from_file, "fd": from_fd, "stdin": from_stdin}
 	for _, tc := range []struct{ data, expected string }{
 		{"secret", "secret"},
 		{"secret\n", "secret"},
 		{"secret \t\n\n", "secret"},
+		{"secret\r\n", "secret"},
 		{" sec ret\n", " sec ret"},
+		{" \t\r\n", ""},
 	} {
-		for name, password_file := range map[string]func(string) string{"file": from_file, "fd": from_fd} {
+		for name, password_file := range sources {
 			p, err := get_password("", password_file(tc.data), "", "if-available")
 			if err != nil {
 				t.Fatal(err)

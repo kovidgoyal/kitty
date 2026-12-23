@@ -668,6 +668,9 @@ Detailed list of changes
   that, for example, ``--password-file fd:3 3<<<"$password"`` works
   (:pull:`11173`)
 
+- kitten @: Fix passwords read from a file or STDIN with Windows line endings
+  not working, because the trailing carriage return was not removed
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
