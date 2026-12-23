@@ -504,6 +504,11 @@ Detailed list of changes
   missing from the preview and when used as the :opt:`kitten-ssh.color_scheme`
   of the ssh kitten (:pull:`11163`)
 
+- Fix a crash when a single letter flag that takes a value is not the last
+  flag in a group, such as ``kitty -o1 font_size=12``, and the value of such a
+  flag, as in ``kitty -T1 x``, being silently dropped. Now an error is
+  reported, as is done by kittens (:pull:`11164`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
