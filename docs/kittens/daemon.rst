@@ -15,8 +15,7 @@ Quick start
 On this computer
 ^^^^^^^^^^^^^^^^^^^
 
-Add this to :file:`kitty.conf` and reload it by pressing
-:sc:`reload_config_file`:
+Add this to :file:`kitty.conf`:
 
 .. code-block:: conf
 
@@ -92,9 +91,7 @@ of what is on the screen, so that it can be restored later.
 * **Updates without restarts**: programs keep running when kitty, including the
   daemon, :ref:`is updated <domain_managing>`.
 
-What a multiplexer can do that domains cannot is work in other terminals.
-Domains need kitty, on the computer you are sitting at, and computers running
-Linux or macOS for the programs. As with a multiplexer, programs do not survive
+As with a multiplexer, programs do not survive
 a restart of the computer they are running on, but :ref:`session files
 <domain_session_files>` can run them again.
 
