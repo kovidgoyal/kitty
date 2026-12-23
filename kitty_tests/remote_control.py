@@ -768,6 +768,67 @@ class TestRemoteControl(BaseTest):
 
         setter.assert_called_once_with(11, '')
 
+    def test_match_tabs_by_window_fields(self):
+        from types import SimpleNamespace
+
+        from kitty.boss import Boss as KittyBoss
+        from kitty.tabs import Tab
+        from kitty.window import Window as KittyWindow
+
+        class W(SimpleNamespace):
+            __hash__ = object.__hash__
+            __eq__ = object.__eq__
+            matches = KittyWindow.matches
+            matches_query = KittyWindow.matches_query
+
+        class T(SimpleNamespace):
+            __hash__ = object.__hash__
+            __eq__ = object.__eq__
+            matches_query = Tab.matches_query
+
+            def __iter__(self):
+                return iter(self.windows)
+
+        class B(SimpleNamespace):
+            match_tabs = KittyBoss.match_tabs
+            match_windows = KittyBoss.match_windows
+
+        tabs, windows = [], []
+        for i, (title, cwd, cmdline) in enumerate((('code', '/home/u/code', ['vim', 'a.py']), ('tmp', '/tmp', ['bash']), ('logs', '/var/log', ['htop']))):
+            child = SimpleNamespace(current_cwd=cwd, cwd=cwd, root_pid=101 + i, cmdline=cmdline, environ={})
+            w = W(id=i + 1, child=child, child_title=title, override_title=None, user_vars={}, effective_session_name='')
+            t = T(id=i + 1, effective_title=title, windows=[w], os_window_id=1, created_in_session_name='')
+            w.tabref = lambda t=t: t
+            tabs.append(t)
+            windows.append(w)
+        tm = SimpleNamespace(tabs=tabs, active_tab=tabs[0], nth_active_tab=lambda n: tabs[n])
+        boss = B(
+            all_tabs=tabs,
+            all_windows=windows,
+            window_id_map={w.id: w for w in windows},
+            active_tab_manager=tm,
+            os_window_map={1: tm},
+            active_tab=tabs[0],
+            active_session='',
+        )
+
+        with patch('kitty.boss.current_focused_os_window_id', return_value=1), patch('kitty.boss.most_recent_session', return_value=''):
+            for query, expected in (
+                ('cwd:/tmp', ['tmp']),
+                ('pid:103', ['logs']),
+                ('cmdline:vim', ['code']),
+                ('title:code or cwd:/tmp', ['code', 'tmp']),
+                ('cwd:/tmp or title:code', ['code', 'tmp']),
+                ('not cwd:/tmp', ['code', 'logs']),
+                ('pid:101 or pid:103', ['code', 'logs']),
+                ('index:0 and cmdline:vim', ['code']),
+                ('recent:1 or cmdline:htop', ['logs', 'tmp']),
+                ('index:x or title:tmp', ['tmp']),
+                ('recent:x or title:tmp', ['tmp']),
+            ):
+                with self.subTest(query=query):
+                    self.ae(sorted(t.effective_title for t in boss.match_tabs(query)), expected)
+
     def test_send_key_excludes_active_window(self):
         windows = [Window(1, 11), Window(2, 11)]
         boss = Boss(windows)
