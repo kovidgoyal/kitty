@@ -25,7 +25,17 @@ import (
 
 var _ = fmt.Print
 
-const test_timeout = 10 * time.Second
+// The longest any single operation can take. Large, as the tests are also run
+// emulated on loaded machines and it only matters when something is broken.
+const test_timeout = time.Minute
+
+// The deadline of a connection is absolute, so it has to be moved forward before
+// every operation, otherwise it limits the duration of the whole test
+func extend_deadline(conn any) {
+	if c, ok := conn.(interface{ SetDeadline(time.Time) error }); ok {
+		_ = c.SetDeadline(time.Now().Add(test_timeout))
+	}
+}
 
 func init() {
 	idle_timeout = 10 * time.Millisecond
@@ -139,11 +149,11 @@ func (d *test_daemon) connect(modify ...func(*HelloArgs)) *test_client {
 	if connect_through_mux {
 		conn = through_mux(d.t, conn)
 	}
+	extend_deadline(conn)
 	c, err := client_for(conn, hello)
 	if err != nil {
 		d.t.Fatal(err)
 	}
-	_ = c.conn.SetDeadline(time.Now().Add(test_timeout))
 	ans := &test_client{Client: c, t: d.t}
 	c.on_event = func(name string, data json.RawMessage) {
 		if name == event_process_info {
@@ -157,6 +167,16 @@ func (d *test_daemon) connect(modify ...func(*HelloArgs)) *test_client {
 	}
 	d.t.Cleanup(func() { _ = c.Close() })
 	return ans
+}
+
+func (c *test_client) Request(cmd string, args, result any, fds ...int) error {
+	extend_deadline(c.conn)
+	return c.Client.Request(cmd, args, result, fds...)
+}
+
+func (c *test_client) read() (message, error) {
+	extend_deadline(c.conn)
+	return c.Client.read()
 }
 
 func (c *test_client) next_event() string {
@@ -187,7 +207,7 @@ func socket_pair(t *testing.T) (ours *net.UnixConn, theirs int) {
 	if ours, err = socket_from_fd(fds[0]); err != nil {
 		t.Fatal(err)
 	}
-	_ = ours.SetDeadline(time.Now().Add(test_timeout))
+	extend_deadline(ours)
 	t.Cleanup(func() { _ = ours.Close() })
 	return ours, fds[1]
 }
@@ -252,6 +272,7 @@ func read_until(t *testing.T, conn io.Reader, want string) string {
 	t.Helper()
 	var got []byte
 	buf := make([]byte, 64*1024)
+	extend_deadline(conn)
 	for {
 		n, err := conn.Read(buf)
 		start := max(0, len(got)-len(want))
@@ -267,6 +288,7 @@ func read_until(t *testing.T, conn io.Reader, want string) string {
 
 func write(t *testing.T, conn io.Writer, data string) {
 	t.Helper()
+	extend_deadline(conn)
 	if _, err := io.WriteString(conn, data); err != nil {
 		t.Fatal(err)
 	}
