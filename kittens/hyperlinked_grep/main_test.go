@@ -59,6 +59,20 @@ func TestRgArgParsing(t *testing.T) {
 	check_failure("--kitten", "hyperlink=")
 	check_failure("--kitten", "hyperlink=matching_lines,xyz")
 
+	check_delegation := func(expected bool, args ...string) {
+		delegate_to_rg, _, _, err := parse_args(args...)
+		if err != nil {
+			t.Fatalf("error when parsing: %#v: %s", args, err)
+		}
+		if expected != delegate_to_rg {
+			t.Fatalf("delegate_to_rg not correct for: %#v", args)
+		}
+	}
+	check_delegation(false)
+	check_delegation(true, "--kitten", "hyperlink=none")
+	check_delegation(false, "--kitten", "hyperlink=none,file_headers")
+	check_delegation(false, "--kitten", "hyperlink=none", "--kitten", "hyperlink=matching_lines")
+
 	check_kitten_opts = func(with_filename, heading, line_number bool, args ...string) {
 		_, _, kitten_opts, err := parse_args(args...)
 		if err != nil {
