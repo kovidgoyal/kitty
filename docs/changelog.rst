@@ -676,6 +676,11 @@ Detailed list of changes
   which means the stream extent, and a blinking block cursor as ``0 q``, which
   resets the cursor to the configured shape (:pull:`11190`)
 
+- Fix the CUU and CPL escape codes not stopping at the top margin of the
+  scroll region when the cursor starts below the region, and CUD and CNL not
+  stopping at the bottom margin when it starts above it, as xterm does
+  (:pull:`11191`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -5306,12 +5306,19 @@ screen_cursor_forward(Screen *self, unsigned int count /*=1*/) {
 
 void
 screen_cursor_up(Screen *self, unsigned int count /*=1*/, bool do_carriage_return /*=false*/, int move_direction /*=-1*/) {
-    bool in_margins = cursor_within_margins(self);
+    // The cursor stops at the margin it moves towards, or at the edge of the
+    // screen if it is already beyond that margin
+    unsigned int y = self->cursor->y;
     if (count == 0) count = 1;
-    if (move_direction < 0 && count > self->cursor->y) self->cursor->y = 0;
-    else self->cursor->y += move_direction * count;
+    if (move_direction < 0) {
+        unsigned int top = y >= self->margin_top ? self->margin_top : 0;
+        self->cursor->y = count < y - top ? y - count : top;
+    } else {
+        unsigned int bottom = y <= self->margin_bottom ? self->margin_bottom : self->lines - 1;
+        self->cursor->y = count < bottom - y ? y + count : bottom;
+    }
     if (do_carriage_return) self->cursor->x = 0;
-    screen_ensure_bounds(self, true, in_margins);
+    screen_ensure_bounds(self, false, false);
 }
 
 void
