@@ -3718,9 +3718,12 @@ class Window:
 
         For example::
 
-            map ctrl+p scroll_to_prompt -1 3  # jump to previous, showing 3 lines prior
-            map ctrl+n scroll_to_prompt 1     # jump to next
-            map ctrl+o scroll_to_prompt 0     # jump to last visited
+            # jump to previous, showing 3 lines prior
+            map ctrl+p scroll_to_prompt -1 3
+            # jump to next
+            map ctrl+n scroll_to_prompt 1
+            # jump to last visited
+            map ctrl+o scroll_to_prompt 0
         """,
     )
     def scroll_to_prompt(self, num_of_prompts: int = -1, scroll_offset: int = 0) -> bool | None:
