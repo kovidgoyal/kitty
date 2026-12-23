@@ -50,16 +50,16 @@ func read_relevant_kitty_opts() KittyOpts {
 }
 
 func get_effective_ksi_env_var(x string) string {
-	parts := strings.Split(strings.TrimSpace(strings.ToLower(x)), " ")
+	parts := strings.Fields(strings.ToLower(x))
 	current := utils.NewSetWithItems(parts...)
 	if current.Has("disabled") {
 		return ""
 	}
 	allowed := utils.NewSetWithItems(kitty.AllowedShellIntegrationValues...)
-	if !current.IsSubsetOf(allowed) {
+	if len(parts) == 0 || !current.IsSubsetOf(allowed) {
 		return relevant_kitty_opts().Shell_integration
 	}
-	return x
+	return strings.Join(parts, " ")
 }
 
 var relevant_kitty_opts = sync.OnceValue(func() KittyOpts {

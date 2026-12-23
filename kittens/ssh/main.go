@@ -238,16 +238,16 @@ type connection_data struct {
 }
 
 func get_effective_ksi_env_var(x string) string {
-	parts := strings.Split(strings.TrimSpace(strings.ToLower(x)), " ")
+	parts := strings.Fields(strings.ToLower(x))
 	current := utils.NewSetWithItems(parts...)
 	if current.Has("disabled") {
 		return ""
 	}
 	allowed := utils.NewSetWithItems(kitty.AllowedShellIntegrationValues...)
-	if !current.IsSubsetOf(allowed) {
+	if len(parts) == 0 || !current.IsSubsetOf(allowed) {
 		return RelevantKittyOpts().Shell_integration
 	}
-	return x
+	return strings.Join(parts, " ")
 }
 
 func serialize_env(cd *connection_data, get_local_env func(string) (string, bool)) (string, string) {
