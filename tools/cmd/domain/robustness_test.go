@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -224,5 +225,22 @@ func TestDomainConnectorErrors(t *testing.T) {
 		if is_login_failure(msg) != want {
 			t.Errorf("Wrong result for: %s", msg)
 		}
+	}
+}
+
+// The exit status is collected even if no SIGCHLD is received
+func TestDomainExitStatusWithoutSignal(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "exit 3")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	d := new_daemon(Address{}, nil)
+	defer d.idle_timer.Stop()
+	w := &window{d: d, pid: cmd.Process.Pid, child_exited: make(chan struct{}), exit_status: unknown_status}
+	d.children[w.pid] = w
+	_ = cmd.Process.Release()
+	w.wait_for_exit_status()
+	if s := w.current_exit_status(); s != 3 {
+		t.Fatalf("Unexpected exit status: %d", s)
 	}
 }

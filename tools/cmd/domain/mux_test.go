@@ -5,6 +5,7 @@ package domain
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -149,7 +150,9 @@ func (m *mux_pair) close() {
 
 func expect_eof(t *testing.T, conn io.Reader) {
 	t.Helper()
-	if data, err := io.ReadAll(conn); err != nil || len(data) > 0 {
+	// Linux reports a reset instead if the other end closed the socket without
+	// reading everything that was sent to it
+	if data, err := io.ReadAll(conn); (err != nil && !errors.Is(err, unix.ECONNRESET)) || len(data) > 0 {
 		t.Fatalf("Expected the end of the data got: %d bytes with error: %v", len(data), err)
 	}
 }

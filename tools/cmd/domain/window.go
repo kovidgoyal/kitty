@@ -504,11 +504,24 @@ func (w *window) read_output() {
 	_ = w.master.Close()
 	close(w.done)
 	w.io.Done()
-	select {
-	case <-w.child_exited:
-	case <-time.After(exit_status_timeout):
-	}
+	w.wait_for_exit_status()
 	w.d.window_ended(w)
+}
+
+// Wait for the exit status of a program that closed its terminal. SIGCHLD is
+// not relied upon, as on macOS CI the status was not collected in time with it.
+func (w *window) wait_for_exit_status() {
+	timeout := time.After(exit_status_timeout)
+	for delay := time.Millisecond; ; delay = min(2*delay, 50*time.Millisecond) {
+		select {
+		case <-w.child_exited:
+			return
+		case <-timeout:
+			return
+		case <-time.After(delay):
+			w.d.reap_children()
+		}
+	}
 }
 
 func (w *window) process_output(data []byte) {
