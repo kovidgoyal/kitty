@@ -208,7 +208,7 @@ func (self *Screen) draw_ascii_run(s *draw_state, text []rune) int {
 	cells = cells[:len(text)]
 	var n int
 	var done bool
-	if len(text) < 8 { // the smallest number drawn as a block
+	if len(text) < 8 || !draw_ascii_in_blocks { // too few to be worth drawing in blocks
 	} else if self.Cursor.X >= self.linebuf.used_cells(self.Cursor.Y) {
 		n, done = draw_ascii_blocks_on_blank(cells, text, &s.template)
 	} else {

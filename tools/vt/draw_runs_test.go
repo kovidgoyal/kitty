@@ -7,8 +7,6 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
-
-	"github.com/kovidgoyal/kitty/tools/simdstring"
 )
 
 var _ = fmt.Print
@@ -47,8 +45,8 @@ func first_difference(expected, got string) string {
 // Text that is drawn in runs, using SIMD, must give the same result as drawing its chars one at a time, whatever is
 // already in the cells
 func TestDrawTextInRuns(t *testing.T) {
-	have_256bit := simdstring.Have256bit
-	defer func() { simdstring.Have256bit, batched_non_ascii_draw = have_256bit, true }()
+	in_blocks := draw_ascii_in_blocks
+	defer func() { draw_ascii_in_blocks, batched_non_ascii_draw = in_blocks, true }()
 	r := rand.New(rand.NewPCG(1, 2))
 	pick := func(items ...string) string { return items[r.IntN(len(items))] }
 	ascii := func(n int) string {
@@ -106,7 +104,7 @@ func TestDrawTextInRuns(t *testing.T) {
 	}
 	for round := range 15 {
 		variants := []*variant{
-			{name: "runs", simd: have_256bit, batched: true},
+			{name: "runs", simd: in_blocks, batched: true},
 			{name: "runs without SIMD", batched: true},
 			{name: "unbatched"},
 			{name: "one at a time", one_at_a_time: true},
@@ -125,7 +123,7 @@ func TestDrawTextInRuns(t *testing.T) {
 			expected := ""
 			for i := len(variants) - 1; i >= 0; i-- {
 				v := variants[i]
-				simdstring.Have256bit, batched_non_ascii_draw = v.simd, v.batched
+				draw_ascii_in_blocks, batched_non_ascii_draw = v.simd, v.batched
 				v.p.Parse([]byte(esc_code))
 				if v.one_at_a_time {
 					for _, ch := range chars {
@@ -177,5 +175,56 @@ func TestParseSimpleCSI(t *testing.T) {
 	}
 	if num_simple < 100 {
 		t.Fatalf("Only %d codes were parsed by the fast path", num_simple)
+	}
+}
+
+// The functions that draw blocks must draw all the text that they can, and nothing else
+func TestDrawASCIIBlocks(t *testing.T) {
+	if !draw_ascii_in_blocks {
+		t.Skip("No SIMD")
+	}
+	const size = 40
+	template := Cell{W1: 0x1234, W2: 0x560000}
+	multicell := Cell{Ch: 'm'}
+	multicell.W2.Set_is_multicell(1)
+	for stop := range size + 1 { // the position of the char or cell that cannot be drawn, if any
+		for _, in_the_way := range []rune{0, 0x1f, 0x7f, 0xe9, 0x10ffff, -1} { // zero for a multicell char
+			var cells, blank, before [size]Cell
+			text := make([]rune, size)
+			for i := range text {
+				text[i] = ' ' + rune(i*7%95)
+				cells[i] = Cell{Ch: 0x80000000 | Ch(i), W1: ^CellWord1(0)}
+			}
+			if stop < size {
+				if in_the_way == 0 {
+					cells[stop] = multicell
+				} else {
+					text[stop] = in_the_way
+				}
+			}
+			before = cells
+			check := func(which string, got, before []Cell, n int, done bool) {
+				t.Helper()
+				if n > stop || (n < stop && done) || n+8 <= stop {
+					t.Fatalf("%s drew %d cells (done: %v) when the cell in the way is %d (0x%x)", which, n, done, stop, in_the_way)
+				}
+				for i, c := range got {
+					expected := before[i]
+					if i < n {
+						expected = template
+						expected.SetChar(text[i])
+					}
+					if c != expected {
+						t.Fatalf("%s: wrong cell %d: %v != %v when the cell in the way is %d (0x%x)", which, i, c, expected, stop, in_the_way)
+					}
+				}
+			}
+			n, done := draw_ascii_blocks(cells[:], text, &template)
+			check("draw_ascii_blocks", cells[:], before[:], n, done)
+			if in_the_way != 0 {
+				n, done = draw_ascii_blocks_on_blank(blank[:], text, &template)
+				check("draw_ascii_blocks_on_blank", blank[:], make([]Cell, size), n, done)
+			}
+		}
 	}
 }

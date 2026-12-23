@@ -12,6 +12,9 @@ import (
 	"github.com/kovidgoyal/kitty/tools/simdstring"
 )
 
+// Whether the CPU has the instructions used here. Tests turn this off to check that it makes no difference.
+var draw_ascii_in_blocks = simdstring.Have256bit
+
 const (
 	cells_per_block = 8
 	// Eight cells of three 32 bit words each are three vectors
@@ -77,7 +80,7 @@ func (self *cell_block_words) load() (a, b, c archsimd.Uint32x8) {
 // left or there is a multicell char in the next eight cells. Returns the number of chars written, the caller must continue
 // from there one at a time, unless done is true.
 func draw_ascii_blocks(cells []Cell, text []rune, template *Cell) (n int, done bool) {
-	if len(text) < cells_per_block || len(cells) < len(text) || !simdstring.Have256bit {
+	if len(text) < cells_per_block || len(cells) < len(text) {
 		return 0, false
 	}
 	idx0, idx1, idx2 := cell_block_char_indices.load()
@@ -125,7 +128,7 @@ func draw_ascii_blocks(cells []Cell, text []rune, template *Cell) (n int, done b
 // As draw_ascii_blocks(), for cells that are blank, which is the usual case of text on a line that has been scrolled into
 // view, so there is no need to look at them.
 func draw_ascii_blocks_on_blank(cells []Cell, text []rune, template *Cell) (n int, done bool) {
-	if len(text) < cells_per_block || len(cells) < len(text) || !simdstring.Have256bit {
+	if len(text) < cells_per_block || len(cells) < len(text) {
 		return 0, false
 	}
 	idx0, idx1, idx2 := cell_block_char_indices.load()
