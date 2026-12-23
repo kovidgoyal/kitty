@@ -83,8 +83,9 @@ Output in JSON or kitty session format
                 return w.id in window_ids
 
             window_filter = wf
-        elif payload_get('output_format') == 'session':
-            return '\n'.join(boss.serialize_state_as_session())
+        if payload_get('output_format') == 'session':
+            matched_windows = None if window_filter is None else frozenset(filter(window_filter, boss.all_windows))
+            return '\n'.join(boss.serialize_state_as_session(matched_windows=matched_windows))
 
         data = list(boss.list_os_windows(window, tab_filter, window_filter))
         if not payload_get('all_env_vars'):
