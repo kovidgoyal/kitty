@@ -502,14 +502,12 @@ expand_ansi_c_escapes(PyObject *self UNUSED, PyObject *src) {
 #define write_digits(base)                                        \
     {                                                             \
         hex_digits[hex_digit_idx] = 0;                            \
-        if (hex_digit_idx > 0) w(strtol(hex_digits, NULL, base)); \
+        if (hex_digit_idx > 0) {                                  \
+            long val = strtol(hex_digits, NULL, base);            \
+            if (val <= 0x10ffff) w(val);                          \
+        }                                                         \
         hex_digit_idx = 0;                                        \
         state = NORMAL;                                           \
-    }
-#define add_digit(base)                                           \
-    {                                                             \
-        hex_digits[hex_digit_idx++] = ch;                         \
-        if (idx >= PyUnicode_GET_LENGTH(src)) write_digits(base); \
     }
     START_ALLOW_CASE_RANGE
     while (idx < PyUnicode_GET_LENGTH(src)) {
@@ -529,13 +527,15 @@ expand_ansi_c_escapes(PyObject *self UNUSED, PyObject *src) {
                 break;
             case HEX_DIGIT: {
                 if (hex_digit_idx < max_num_hex_digits && (('0' <= ch && ch <= '9') || ('a' <= ch && ch <= 'f') || ('A' <= ch && ch <= 'F')))
-                    add_digit(16) else {
+                    hex_digits[hex_digit_idx++] = ch;
+                else {
                         write_digits(16);
                         idx--;
                     }
             }; break;
             case OCT_DIGIT: {
-                if ('0' <= ch && ch <= '7' && hex_digit_idx < max_num_hex_digits) add_digit(16) else {
+                if ('0' <= ch && ch <= '7' && hex_digit_idx < max_num_hex_digits) hex_digits[hex_digit_idx++] = ch;
+                else {
                         write_digits(8);
                         idx--;
                     }
@@ -593,7 +593,11 @@ expand_ansi_c_escapes(PyObject *self UNUSED, PyObject *src) {
             } break;
         }
     }
-#undef add_digit
+    switch (state) {  // digits pending at the end of the string
+        case HEX_DIGIT: write_digits(16); break;
+        case OCT_DIGIT: write_digits(8); break;
+        default: break;
+    }
 #undef write_digits
 #undef w
     END_ALLOW_CASE_RANGE

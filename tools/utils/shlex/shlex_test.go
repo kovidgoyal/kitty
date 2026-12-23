@@ -132,6 +132,11 @@ func TestExpandANSICEscapes(t *testing.T) {
 		`a\z\"`:     "a\\z\"",
 		`a\123b`:    "a\123b",
 		`a\128b`:    "a\0128b",
+		`a\101`:     "aA",
+		`\033`:      "\x1b",
+		`a\12`:      "a\n",
+		`a\7`:       "a\a",
+		`a\0`:       "a\000",
 		`a\u1234e`:  "a\u1234e",
 		`a\U1f1eez`: "a\U0001f1eez",
 	}
