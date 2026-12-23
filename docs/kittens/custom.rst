@@ -336,3 +336,7 @@ Kittens created by kitty users
 `kitty-action-menu <https://github.com/olispeedy/kitty-action-menu>`__
     A pop-up action menu (copy selection, copy link/path, paste, new tab, split,
     close) opened by right-click or any mapping.
+
+`whatis <https://github.com/Cole-Godfrey/whatis.nvim#in-kitty>`__
+    Marks values on the screen that mean something, like unix times, cron
+    schedules and magic numbers, and explains the one you go to or click on.
