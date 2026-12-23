@@ -711,6 +711,28 @@ class TestLayout(BaseTest):
                 # changing only the options is not a switch to another layout
                 self.ae(tab._last_used_layout, current if expected == 'stack' else 'grid')
 
+    def test_toggle_layout_name(self):
+        from kitty.tabs import Tab as RealTab
+
+        calls = []
+        for enabled, current, name, expected in (
+            (['tall', 'stack'], 'stack', 'stack', 'last'),
+            (['tall', 'stack'], 'stack', 'Stack', 'last'),
+            (['tall', 'splits:split_axis=horizontal'], 'splits:split_axis=horizontal', 'splits', 'last'),
+            (['tall:bias=30', 'tall:bias=70'], 'tall:bias=70', 'tall:bias=7', 'last'),
+            (['tall', 'stack'], 'tall', 'stack', 'goto'),
+            (['tall:bias=30', 'tall:bias=70'], 'tall:bias=70', 'tall', 'goto'),
+            (['tall', 'stack'], 'stack', 'grid', 'goto'),
+        ):
+            with self.subTest(enabled=enabled, current=current, name=name):
+                tab = SimpleNamespace(enabled_layouts=enabled, _current_layout_name=current)
+                tab.match_layout_name = lambda name, tab=tab: RealTab.match_layout_name(tab, name)
+                tab.last_used_layout = lambda: calls.append('last')
+                tab.goto_layout = lambda name: calls.append('goto')
+                calls.clear()
+                RealTab.toggle_layout(tab, name)
+                self.ae(calls, [expected])
+
     def test_layout_opts_serialization(self):
         opts = SplitsLayoutOpts({})
         s = opts.serialized()

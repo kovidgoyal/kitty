@@ -913,20 +913,8 @@ class Tab:  # {{{
             self._set_current_layout(self._last_used_layout)
             self.relayout()
 
-    @ac(
-        'lay',
-        """
-        Switch to the named layout
-        In case there are multiple layouts with the same name and different options,
-        specify the full layout definition or a unique prefix of the full definition.
-
-        For example::
-
-            map f1 goto_layout tall
-            map f2 goto_layout fat:bias=20
-        """,
-    )
-    def goto_layout(self, layout_name: str, raise_exception: bool = False) -> None:
+    def match_layout_name(self, layout_name: str) -> tuple[str, int]:
+        ''' Return the enabled layout that layout_name refers to, if any, and the number of enabled layouts with that name '''
         layout_name = layout_name.lower()
         q, has_colon, rest = layout_name.partition(':')
         matches = []
@@ -947,15 +935,33 @@ class Tab:  # {{{
                 matched_layout = prefix_matches[0]
             elif len(matches) == 1:
                 matched_layout = matches[0]
+        return matched_layout, len(matches)
+
+    @ac(
+        'lay',
+        """
+        Switch to the named layout
+        In case there are multiple layouts with the same name and different options,
+        specify the full layout definition or a unique prefix of the full definition.
+
+        For example::
+
+            map f1 goto_layout tall
+            map f2 goto_layout fat:bias=20
+        """,
+    )
+    def goto_layout(self, layout_name: str, raise_exception: bool = False) -> None:
+        layout_name = layout_name.lower()
+        matched_layout, num_matches = self.match_layout_name(layout_name)
         if matched_layout:
             self._set_current_layout(matched_layout)
             self.relayout()
         else:
-            if len(matches) == 0:
+            if num_matches == 0:
                 if raise_exception:
                     raise ValueError(layout_name)
                 log_error(f'Unknown or disabled layout: {layout_name}')
-            elif len(matches) != 1:
+            elif num_matches != 1:
                 if raise_exception:
                     raise ValueError(layout_name)
                 log_error(f'Multiple layouts match: {layout_name}')
@@ -975,7 +981,8 @@ class Tab:  # {{{
         """,
     )
     def toggle_layout(self, layout_name: str) -> None:
-        if self._current_layout_name == layout_name:
+        matched_layout = self.match_layout_name(layout_name)[0]
+        if matched_layout and self._current_layout_name == matched_layout:
             self.last_used_layout()
         else:
             self.goto_layout(layout_name)

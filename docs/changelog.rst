@@ -663,6 +663,10 @@ Detailed list of changes
 - Fix using an absolute path with :code:`globinclude` in :file:`kitty.conf`
   causing an error
 
+- :ac:`toggle_layout`: Fix it not switching back when the layout name differs
+  from the enabled layout, for example in case or when the layout is enabled
+  with options (:pull:`11192`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
