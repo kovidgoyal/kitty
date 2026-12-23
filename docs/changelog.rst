@@ -722,6 +722,10 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- :ac:`close_session`: Fix specifying the session using a path starting with
+  ``~`` or relative to the kitty config directory not working, unlike for
+  :ac:`goto_session`
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

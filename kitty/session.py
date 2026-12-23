@@ -619,8 +619,8 @@ def close_session_with_confirm(boss: BossType, cmdline: Sequence[str]) -> None:
             boss.ring_bell_if_allowed()
         return
     if '/' in path_or_name:
-        path_to_name = {v: k for k, v in get_all_known_sessions().items()}
-        name = path_to_name.get(path_or_name, '')
+        path_to_name = {os.path.abspath(v): k for k, v in get_all_known_sessions().items()}
+        name = path_to_name.get(resolve_session_arg_path(path_or_name), '')
         if not name:
             boss.ring_bell_if_allowed()
             return
