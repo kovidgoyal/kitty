@@ -4,10 +4,17 @@ package shell_integration
 
 import (
 	"testing"
+
+	"github.com/kovidgoyal/kitty"
 )
 
 func TestEffectiveKSIEnvVar(t *testing.T) {
-	const fallback = "no-title"
+	check := func(x, fallback, expected string) {
+		t.Helper()
+		if got := EffectiveKSIEnvVar(x, func() string { return fallback }); got != expected {
+			t.Errorf("shell_integration %#v with fallback %#v: got %#v, expected %#v", x, fallback, got, expected)
+		}
+	}
 	for x, expected := range map[string]string{
 		"enabled":               "enabled",
 		"enabled\tno-cursor":    "enabled no-cursor",
@@ -15,12 +22,20 @@ func TestEffectiveKSIEnvVar(t *testing.T) {
 		" no-title\t\tno-sudo ": "no-title no-sudo",
 		"disabled":              "",
 		"no-rc\tdisabled":       "",
-		"":                      fallback,
-		" \t ":                  fallback,
-		"no-rc unknown":         fallback,
+		"unknown disabled":      "",
 	} {
-		if got := EffectiveKSIEnvVar(x, func() string { return fallback }); got != expected {
-			t.Errorf("shell_integration %#v: got %#v, expected %#v", x, got, expected)
+		check(x, "no-title", expected)
+	}
+	for fallback, expected := range map[string]string{
+		"No-RC\t no-cursor": "no-rc no-cursor",
+		"no-rc\tunknown":    "no-rc",
+		"disabled":          "",
+		"unknown\tDisabled": "",
+		"unknown":           kitty.KittyConfigDefaults.Shell_integration,
+		"":                  "",
+	} {
+		for _, x := range []string{"", " \t ", "no-title unknown"} {
+			check(x, fallback, expected)
 		}
 	}
 }

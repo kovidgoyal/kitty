@@ -704,8 +704,10 @@ Detailed list of changes
   follows other whitespace
 
 - ssh kitten and kittens that run a shell: Fix :opt:`shell_integration` values
-  separated by tabs or more than one space being ignored, which could turn
-  shell integration on when it was set to ``disabled`` (:pull:`11194`)
+  separated by tabs or more than one space being ignored, and the value from
+  :file:`kitty.conf` being used as is when the overriding value is empty or
+  invalid. Either could turn on shell integration, or modification of the shell
+  rc files, that had been turned off (:pull:`11194`)
 
 
 0.51.1 [2026-11-23]
