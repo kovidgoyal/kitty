@@ -176,7 +176,39 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 	return
 }
 
-func edit_in_kitty(path string, opts *Options) (exit_code int, err error) {
+// kitty parses the forwarded arguments as launch options, so leave out the
+// options that only this kitten understands
+func launch_args(cmd *cli.Command, args []string) []string {
+	ans := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" || !strings.HasPrefix(arg, "--") {
+			return append(ans, args[i:]...)
+		}
+		name, _, has_val := strings.Cut(arg, "=")
+		opt := cmd.FindOption(name)
+		if opt == nil {
+			if q := cmd.FindOptions(name); len(q) == 1 {
+				opt = q[0]
+			}
+		}
+		takes_val := !has_val && opt != nil && opt.OptionType != cli.BoolOption && opt.OptionType != cli.CountOption
+		if opt != nil && opt.Name == "MaxFileSize" {
+			if takes_val {
+				i++
+			}
+			continue
+		}
+		ans = append(ans, arg)
+		if takes_val && i+1 < len(args) {
+			i++
+			ans = append(ans, args[i])
+		}
+	}
+	return ans
+}
+
+func edit_in_kitty(path string, cmd *cli.Command, opts *Options) (exit_code int, err error) {
 	read_file, err := os.Open(path)
 	if err != nil {
 		return 1, fmt.Errorf("Failed to open %s for reading with error: %w", path, err)
@@ -217,7 +249,7 @@ func edit_in_kitty(path string, opts *Options) (exit_code int, err error) {
 		return 1, fmt.Errorf("Failed to get the current working directory with error: %w", err)
 	}
 	add_encoded("cwd", cwd)
-	for _, arg := range os.Args[2:] {
+	for _, arg := range launch_args(cmd, os.Args[2:]) {
 		add_encoded("a", arg)
 	}
 	add("file_inode", fmt.Sprintf("%d:%d:%d", s.Dev, s.Ino, s.Mtim.Nano()))
@@ -276,7 +308,7 @@ func EntryPoint(parent *cli.Command) *cli.Command {
 			if err != nil {
 				return 1, err
 			}
-			return edit_in_kitty(file_path, &opts)
+			return edit_in_kitty(file_path, cmd, &opts)
 		},
 	})
 	AddCloneSafeOpts(sc)

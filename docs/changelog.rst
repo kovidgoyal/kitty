@@ -722,6 +722,10 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- ``edit-in-kitty``: Fix ``--max-file-size`` making the kitten wait forever
+  without opening the editor, as the option was sent to kitty along with the
+  launch options, which kitty refused (:pull:`11196`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

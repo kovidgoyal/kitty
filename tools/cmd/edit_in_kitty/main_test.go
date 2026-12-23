@@ -1,0 +1,31 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package edit_in_kitty
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/kovidgoyal/kitty/tools/cli"
+)
+
+var _ = fmt.Print
+
+func TestEditInKittyLaunchArgs(t *testing.T) {
+	cmd := EntryPoint(cli.NewRootCommand())
+	for _, x := range [][2][]string{
+		{{"f.txt"}, {"f.txt"}},
+		{{"--max-file-size", "20", "f.txt"}, {"f.txt"}},
+		{{"--max-file-size=20", "+3", "f.txt"}, {"+3", "f.txt"}},
+		{{"--title", "x", "--max", "20", "--hold", "f.txt"}, {"--title", "x", "--hold", "f.txt"}},
+		{{"--type=tab", "--max-file-size", "20", "--hold=yes", "f.txt"}, {"--type=tab", "--hold=yes", "f.txt"}},
+		{{"--title", "--max-file-size", "f.txt"}, {"--title", "--max-file-size", "f.txt"}},
+		{{"--", "--max-file-size"}, {"--", "--max-file-size"}},
+	} {
+		if diff := cmp.Diff(x[1], launch_args(cmd, x[0])); diff != "" {
+			t.Fatalf("Wrong launch args for %#v:\n%s", x[0], diff)
+		}
+	}
+}
