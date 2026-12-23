@@ -684,6 +684,10 @@ Detailed list of changes
 - Fix the VPR escape code stopping at the bottom margin of the scroll region
   when not in origin mode, unlike in xterm
 
+- diff kitten: Fix selecting text with the mouse not copying it to the
+  clipboard when :opt:`copy_on_select` is set to ``yes``, and copy it to the
+  primary selection as well as the clipboard, as kitty does (:pull:`11193`)
+
 - diff kitten: Fix the changed part of a line not being highlighted when the
   added or removed text is the same as the text next to it, as when ``x = 1``
   is changed to ``x = 1 1``, or when a non-ASCII character is changed into

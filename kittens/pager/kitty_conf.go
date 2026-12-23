@@ -23,7 +23,7 @@ type kitty_options struct {
 	scrollbar *scrollbar_options
 	hover     *hover_options
 	// Whether text selected with the mouse is copied to the clipboard too,
-	// see is_copy_on_select_to_clipboard()
+	// see config.IsCopyOnSelectToClipboard()
 	copy_on_select_to_clipboard bool
 	// The options that are not valid, which have the defaults, as in kitty
 	errors []string
@@ -43,7 +43,7 @@ func read_kitty_options(conf *Config, read kitty_config_reader) (ans kitty_optio
 	var lines [][2]string
 	if err := read(func(key, val string) error {
 		if key == "copy_on_select" {
-			ans.copy_on_select_to_clipboard = is_copy_on_select_to_clipboard(val)
+			ans.copy_on_select_to_clipboard = config.IsCopyOnSelectToClipboard(val)
 		}
 		lines = append(lines, [2]string{key, val})
 		return nil

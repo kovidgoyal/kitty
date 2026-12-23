@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/kovidgoyal/kitty"
@@ -35,7 +34,7 @@ func read_relevant_kitty_opts() KittyOpts {
 				ans.Wheel_scroll_multiplier = v
 			}
 		case "copy_on_select":
-			ans.Copy_on_select = strings.ToLower(val) == "clipboard"
+			ans.Copy_on_select = config.IsCopyOnSelectToClipboard(val)
 		}
 		return nil
 	}
@@ -224,10 +223,11 @@ func (self *Handler) finish_mouse_selection(ev *loop.MouseEvent) {
 	self.mouse_selection.Finish()
 	text := self.text_for_current_mouse_selection()
 	if text != "" {
+		// as kitty does: always to the primary selection and also to the
+		// clipboard if copy_on_select is set to
+		self.lp.CopyTextToPrimarySelection(text)
 		if RelevantKittyOpts().Copy_on_select {
 			self.lp.CopyTextToClipboard(text)
-		} else {
-			self.lp.CopyTextToPrimarySelection(text)
 		}
 	}
 }

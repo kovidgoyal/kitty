@@ -412,3 +412,16 @@ func ResolveShortcuts(actions []*KeyAction) []*KeyAction {
 	}
 	return slices.DeleteFunc(ans, func(ac *KeyAction) bool { return ac.Name == "no_op" || ac.Name == "no-op" })
 }
+
+// IsCopyOnSelectToClipboard returns true if val, the value of copy_on_select
+// in kitty.conf, means that selected text is also copied to the clipboard, as
+// in kitty. The private buffers of kitty, that copy_on_select can be set to,
+// cannot be copied to by a kitten.
+func IsCopyOnSelectToClipboard(val string) bool {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	// the boolean values are for backwards compatibility, as in kitty
+	case "clipboard", "y", "yes", "true":
+		return true
+	}
+	return false
+}

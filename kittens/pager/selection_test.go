@@ -468,14 +468,6 @@ func TestSelectionResize(t *testing.T) {
 	}
 }
 
-func TestCopyOnSelect(t *testing.T) {
-	for val, expected := range map[string]bool{"clipboard": true, "Yes": true, " true ": true, "y": true, "no": false, "": false, "a1": false, "primary": false} {
-		if got := is_copy_on_select_to_clipboard(val); got != expected {
-			t.Fatalf("copy_on_select %#v copies to the clipboard: %v", val, got)
-		}
-	}
-}
-
 // Live input, of a window that keeps growing, is shown from the line as soon
 // as the line is read, see --live-input
 func TestStartLineOfLiveInput(t *testing.T) {

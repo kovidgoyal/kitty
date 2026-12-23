@@ -316,3 +316,14 @@ func TestShortcutTrackerMatchPriority(t *testing.T) {
 		t.Fatalf("single vs two-type (shifted): expected 'shifted_only', got %q", name)
 	}
 }
+
+func TestCopyOnSelect(t *testing.T) {
+	for val, expected := range map[string]bool{
+		"clipboard": true, "Clipboard": true, "Yes": true, " true ": true, "y": true,
+		"no": false, "": false, "a1": false, "primary": false,
+	} {
+		if got := IsCopyOnSelectToClipboard(val); got != expected {
+			t.Errorf("copy_on_select %#v copies to the clipboard: %v", val, got)
+		}
+	}
+}
