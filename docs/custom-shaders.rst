@@ -133,6 +133,7 @@ explored in :ref:`full detail below <custom_shader_pipeline>`, here we will see 
 started::
 
     startgroup
+        animation_step 0
         var float4 TINT = float4(0, 0.8, 0.6, 1)
         shaders crt
     endgroup
@@ -145,8 +146,9 @@ started::
 
 This pipeline combines two shaders, the ``crt`` shader and the ``spotlight`` on
 mouse shader. In the first group we have the crt shader and its color has been
-customised. The second group defines the spotlight shader and specifies exactly
-when the spotlight animation should start and stop.
+customised. As it is a static effect, ``animation_step 0`` stops it from causing
+periodic redraws. The second group defines the spotlight shader and specifies
+exactly when the spotlight animation should start and stop.
 
 .. _custom_shader_mappings:
 
@@ -176,6 +178,7 @@ next::
 
     startgroup
         animation_toggle user:crt
+        animation_step 0
         shaders crt
     endgroup
 

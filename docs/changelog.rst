@@ -614,7 +614,7 @@ Detailed list of changes
 
 - Custom shaders: The ``bloom``, ``crt``, ``crt-blue``, ``tft`` and ``negative``
   shaders no longer redraw the screen every 50 ms while kitty is idle, as they
-  are static effects
+  are static effects (:pull:`11177`)
 
 
 0.51.1 [2026-11-23]
