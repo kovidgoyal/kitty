@@ -703,6 +703,11 @@ Detailed list of changes
 - diff kitten: Fix highlighted whitespace not being shown as highlighted when it
   follows other whitespace
 
+- :ac:`send_text`, :ac:`paste`: Fix an octal escape at the end of the text
+  being decoded as hexadecimal, or dropped when it has a single digit, so that,
+  for example, ``send_text all \033`` sent ``3`` instead of :kbd:`Esc`
+  (:pull:`11197`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
