@@ -421,7 +421,8 @@ class Tab:  # {{{
             tm.sync_os_window_docks()
 
     def _set_current_layout(self, layout_name: str) -> None:
-        self._last_used_layout = self._current_layout_name
+        if layout_name != self._current_layout_name:  # reselecting is not a switch of layout
+            self._last_used_layout = self._current_layout_name
         self.current_layout = self.create_layout_object(layout_name)
         self._current_layout_name = layout_name
         self._used_layouts[layout_name] = self.current_layout

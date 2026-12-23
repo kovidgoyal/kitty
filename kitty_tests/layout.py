@@ -741,6 +741,26 @@ class TestLayout(BaseTest):
                     tab.toggle_layout(name)
                     self.ae(tab._current_layout_name, current)
 
+    def test_reselecting_current_layout(self):
+        from kitty.tabs import Tab as RealTab
+
+        tab = SimpleNamespace(
+            enabled_layouts=['tall', 'stack'],
+            _current_layout_name='tall',
+            _last_used_layout=None,
+            _used_layouts={},
+            relayout=lambda: None,
+            create_layout_object=lambda name: name,
+            mark_tab_bar_dirty=lambda: None,
+        )
+        for method in ('_set_current_layout', 'match_layout_name', 'goto_layout', 'last_used_layout', 'toggle_layout'):
+            setattr(tab, method, getattr(RealTab, method).__get__(tab))
+        tab.goto_layout('stack')
+        tab.goto_layout('stack')
+        self.ae(tab._last_used_layout, 'tall')
+        tab.toggle_layout('stack')
+        self.ae(tab._current_layout_name, 'tall')
+
     def test_layout_opts_serialization(self):
         opts = SplitsLayoutOpts({})
         s = opts.serialized()

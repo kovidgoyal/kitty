@@ -667,6 +667,10 @@ Detailed list of changes
   name used differs in case from the enabled layout or omits some or all of its
   options (:pull:`11192`)
 
+- Fix switching to the already active layout, for example with
+  :ac:`goto_layout`, causing the previously used layout to be forgotten, so that
+  :ac:`last_used_layout` and :ac:`toggle_layout` then did nothing
+
 - kitten @: Ignore trailing whitespace in passwords read from a file descriptor
   with :option:`kitten @ --password-file`, as is done for files and STDIN, so
   that, for example, ``--password-file fd:3 3<<<"$password"`` works
