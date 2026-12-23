@@ -16,7 +16,9 @@ On this computer
 ^^^^^^^^^^^^^^^^^^^
 
 Add this to :file:`kitty.conf` and reload it by pressing
-:sc:`reload_config_file`::
+:sc:`reload_config_file`:
+
+.. code-block:: conf
 
     # Give a name to a domain on this computer
     domain work local:work
@@ -45,7 +47,9 @@ started when it is needed and exits once all the programs in it have ended.
 On another computer, over SSH
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-It is just the same, only the address of the domain is different::
+It is just the same, only the address of the domain is different:
+
+.. code-block:: conf
 
     domain server ssh://me@example.com
     map f2 connect_domain server
@@ -106,7 +110,9 @@ that:
 
 :option:`launch --domain`
     Runs any program in a domain. The window can be anywhere, including next to
-    windows that are not in the domain::
+    windows that are not in the domain:
+
+    .. code-block:: conf
 
         # Open a new window running the shell in the domain named work
         map f3 launch --domain=work
@@ -150,7 +156,9 @@ A domain is identified by its address, which is one of:
 
 Use the :opt:`domain` option in :file:`kitty.conf` to give an address a short
 name, that you can then use instead of it everywhere, including on the command
-line::
+line:
+
+.. code-block:: conf
 
     domain work local:my-work-projects
 
@@ -169,7 +177,9 @@ From a running kitty
 The :ac:`connect_domain` action opens a window for every program in the domain
 that is not already open in this kitty. The windows are created in new OS
 windows and have the same tabs, layouts, sizes and titles they had when last
-used. Without arguments, you choose from a list of what is running::
+used. Without arguments, you choose from a list of what is running:
+
+.. code-block:: conf
 
     map f5 connect_domain
 
@@ -271,7 +281,9 @@ Domains on other computers
 
 Programs can be run in domains on any Linux or macOS computer you can connect to
 with :program:`ssh`. Everything after the first space in the address is passed
-to :program:`ssh`, for example::
+to :program:`ssh`, for example:
+
+.. code-block:: conf
 
     domain server ssh://me@example.com
     domain project ssh://example.com:2222/project -J jumphost -o Compression=yes
@@ -331,7 +343,9 @@ Using several kitty instances
 The windows in a domain can be open in any number of kitty instances, for
 example, on your desktop and your laptop. One of them has control, the others
 can watch. When you connect to windows that are being used by another kitty, you
-are asked if you want to take control or only view them. To not be asked, use::
+are asked if you want to take control or only view them. To not be asked, use:
+
+.. code-block:: conf
 
     map f6 connect_domain --take-control work
     map f7 connect_domain --read-only work
@@ -364,7 +378,9 @@ from and take control of every group separately, for example, to use one for
 mail and another for a project. Compared to using several domains, they share
 the same daemon and, for other computers, the same connection.
 
-To create a group, connect to it::
+To create a group, connect to it:
+
+.. code-block:: conf
 
     map f8 connect_domain work mail
     map f9 connect_domain work project
@@ -422,7 +438,9 @@ Always use a domain
 
 To never lose anything when kitty quits, start kitty with ``kitty --resume`` and
 have it create its first window in a domain, when there is nothing to resume. In
-:file:`kitty.conf`::
+:file:`kitty.conf`:
+
+.. code-block:: conf
 
     startup_session domain.kitty-session
     map kitty_mod+enter new_window_with_cwd
@@ -440,7 +458,9 @@ Run something long, then go home
 
 This runs a command on the server and, because of :option:`launch --hold`, keeps
 the window open with a shell in it once the command is done, so that you can see
-its output::
+its output:
+
+.. code-block:: conf
 
     map f10 launch --domain=server --cwd=~/project --hold make release
 
@@ -451,7 +471,9 @@ Tell which windows are in a domain
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Show the domain of the active window in the tab bar, using
-:opt:`tab_title_template`::
+:opt:`tab_title_template`:
+
+.. code-block:: conf
 
     tab_title_template "{title}{' @' + domain if domain else ''}"
 
