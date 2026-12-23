@@ -84,7 +84,11 @@ func with_hung_drive(t *testing.T, timeout time.Duration) (d *test_daemon, start
 	set_for_test(t, &program_file_timeout, 20*time.Millisecond)
 
 	d = run_daemon(t)
-	t.Cleanup(release)
+	t.Cleanup(func() {
+		release()
+		// the abandoned calls use the variables that are about to be restored
+		eventually(t, "the abandoned calls to return", func() bool { return d.daemon.stuck.num.Load() == 0 })
+	})
 	return
 }
 
