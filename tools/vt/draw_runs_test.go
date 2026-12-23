@@ -66,7 +66,7 @@ func TestDrawTextInRuns(t *testing.T) {
 			case 3:
 				b.WriteString(pick("世界世界é", "éàü", "▀▀▄", "é世é世", "😀"))
 			case 4:
-				b.WriteString(pick("a\u0301", "\u0301\u0302", "क\u094dष\u093f", "👨\u200d👩", "❤\ufe0f", "각"))
+				b.WriteString(pick("a\u0301", "\u0301\u0302", "\u093e\u0903", "क\u093e\u0903\u0903", "a\u094dक\u0301", "世\u0301\u093e", "x"+strings.Repeat("\u0301", 26), "क\u094dष\u093f", "👨\u200d👩", "❤\ufe0f", "각"))
 			case 5:
 				b.WriteString(pick("\r", "\n", "\t", "\b", "\r\n", "\x7f", "\x00"))
 			default:

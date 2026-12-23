@@ -123,6 +123,9 @@ func (self *TextCache) GlyphAtIndex(idx uint32) *vg_glyph {
 	return nil
 }
 
+// Whether some entries can be bound to glyphs
+func (self *TextCache) has_bound_entries() bool { return len(self.glyphs.items) > 0 }
+
 // The number of entries bound to glyphs and the memory used by their glyphs. Matches tc_bound_glyph_usage()
 func (self *TextCache) bound_glyph_usage() (count, memory uint64) {
 	return self.glyphs.bound_count, self.glyphs.bound_memory
@@ -185,10 +188,25 @@ func (self *TextCache) reset(expected_entries uint32) {
 	self.chars, self.meta, self.table = b.chars[:0], append(b.meta[:0], text_cache_meta{}), b.table
 }
 
+// append() for a few codepoints, without the overhead of calling memmove for them. As for append() the contents of dest
+// between its length and capacity are undefined afterwards.
+func append_runes(dest, src []rune) []rune {
+	const n = 4
+	if len(src) <= n && cap(src) >= n && cap(dest)-len(dest) >= n {
+		*(*[n]rune)(dest[len(dest) : len(dest)+n]) = *(*[n]rune)(src[:n])
+		return dest[:len(dest)+len(src)]
+	}
+	return append(dest, src...)
+}
+
 func hash_chars(chars []rune) uint32 {
 	h := uint64(len(chars))
-	for _, ch := range chars {
-		h = (h ^ uint64(ch)) * 0x9e3779b97f4a7c15
+	for ; len(chars) > 1; chars = chars[2:] {
+		h = (h ^ uint64(uint32(chars[0])) ^ uint64(chars[1])<<32) * 0x9e3779b97f4a7c15
+		h ^= h >> 29
+	}
+	if len(chars) > 0 {
+		h = (h ^ uint64(chars[0])) * 0x9e3779b97f4a7c15
 		h ^= h >> 29
 	}
 	return uint32(h >> 32)
@@ -252,7 +270,7 @@ func (self *TextCache) append_entry(key []rune, h uint32) (idx uint32) {
 		panic("Too many items in TextCache")
 	}
 	idx = uint32(len(self.meta) - 1)
-	self.chars = append(self.chars, key...)
+	self.chars = append_runes(self.chars, key)
 	self.meta[idx].hash = h
 	self.meta = append(self.meta, text_cache_meta{start: uint32(len(self.chars))})
 	return

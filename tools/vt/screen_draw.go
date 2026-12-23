@@ -173,6 +173,12 @@ func (self *Screen) Draw(text []rune) {
 				after_run = false
 				continue
 			}
+		} else if ch > 0x7f && batched_non_ascii_draw && !s.implicit && self.charset.current == nil && wcswidth.CharDrawInfoFor(ch).Cells == 0 {
+			if n := self.draw_combining_run_on_single_cell(&s, text[i:]); n > 0 {
+				i += n
+				after_run = false
+				continue
+			}
 		} else if !after_run && ch > 0x7f && i+1 < len(text) && text[i+1] > 0x7f && batched_non_ascii_draw && self.charset.current == nil && !self.Modes.IRM && self.Cursor.X < self.columns {
 			if n := self.draw_non_ascii_run(&s, text[i:]); n > 0 {
 				if s.implicit {
@@ -614,7 +620,7 @@ func (self *Screen) add_combining_chars(x, y uint, chars ...rune) (start, limit 
 		}
 	}
 	added = min(len(chars), max_num_codepoints_per_cell-len(text))
-	text = append(text, chars[:added]...)
+	text = append_runes(text, chars[:added])
 	self.text_scratch = text
 	ch := Ch(0)
 	// A glyph bound to the cell when it was printed stays bound
@@ -690,6 +696,10 @@ func (self *Screen) draw_combining_char_run(s *draw_state, ch rune, props wcswid
 	if batched_non_ascii_draw && ch != vs15 && ch != vs16 && self.cell_takes_combining_chars(&cells[s.prev_x]) {
 		run[n] = ch
 		n++
+		// The segmentation step of most combining chars that follow each other is the same, and a branch that is predicted is
+		// faster than waiting for the result of the previous step
+		cached_key := ^uint32(0)
+		var cached_seg wcswidth.GraphemeSegmentationResult
 		for _, r := range rest {
 			if n == len(run) {
 				break
@@ -699,7 +709,10 @@ func (self *Screen) draw_combining_char_run(s *draw_state, ch rune, props wcswid
 			if p.Is_invalid() != 0 || c == vs15 || c == vs16 {
 				break
 			}
-			next := seg.StepForProperty(property)
+			if key := uint32(seg)<<8 | uint32(property); key != cached_key {
+				cached_seg, cached_key = seg.StepForProperty(property), key
+			}
+			next := cached_seg
 			// zero width chars after a grapheme boundary are also added to the previous cell
 			if next.Add_to_current_cell() == 0 && p.Width() != 0 {
 				break
@@ -749,6 +762,63 @@ func (self *Screen) draw_combining_char_run(s *draw_state, ch rune, props wcswid
 		}
 	}
 	return n - 1
+}
+
+// Add the chars at the start of text that combine with the previous cell to it, as draw_combining_char_run() does, for the
+// usual case of a cell that is not multicell and has room for them. The caller must ensure there is no charset and
+// that no bidi records are needed. Returns the number of chars drawn, zero if the general code is needed.
+func (self *Screen) draw_combining_run_on_single_cell(s *draw_state, text []rune) int {
+	if !s.have_prev {
+		return 0
+	}
+	cell := &self.linebuf.cells_for_line_untracked(s.prev_y)[s.prev_x]
+	if cell.W2.Is_multicell() != 0 || !cell.HasText() || self.text_cache.has_bound_entries() {
+		return 0
+	}
+	key := self.text_of_cell(cell)
+	seg := s.seg
+	// See draw_combining_char_run()
+	cached_key := ^uint32(0)
+	var cached_seg wcswidth.GraphemeSegmentationResult
+	n, spacing_width := 0, 0
+	for ; n < len(text); n++ {
+		ch := text[n]
+		props, property := wcswidth.CharPropsAndSegmentationPropertyFor(ch)
+		if props.Is_invalid() != 0 || ch == vs15 || ch == vs16 {
+			break
+		}
+		if k := uint32(seg)<<8 | uint32(property); k != cached_key {
+			cached_seg, cached_key = seg.StepForProperty(property), k
+		}
+		if cached_seg.Add_to_current_cell() == 0 && props.Width() != 0 {
+			break
+		}
+		spacing_width += int(props.Spacing_width())
+		seg = cached_seg
+		key = append(key, ch)
+		if len(key) > max_num_codepoints_per_cell {
+			return 0
+		}
+	}
+	if n > 0 {
+		new_width := uint(1)
+		if spacing_width != 0 {
+			new_width = uint(max(1, wcswidth.CellWidthWithSpacingWidth(1, spacing_width)))
+			if s.prev_x+new_width > self.columns || (new_width > 1 && has_multiline_cells_in_span(self.linebuf.cells_for_line_readonly(s.prev_y), s.prev_x+1, new_width-1)) {
+				return 0
+			}
+		}
+		self.text_scratch = key
+		s.seg = seg
+		// the cell has text so it is not blank and there is no need to tell the line buffer that it is used
+		cell.Ch.Set_ch_or_idx(self.text_cache.GetOrInsertChars(key))
+		cell.Ch.Set_is_idx(1)
+		self.linebuf.MarkLineDirty(s.prev_y)
+		if new_width > 1 {
+			self.widen_cell(s, s.prev_x, new_width)
+		}
+	}
+	return n
 }
 
 func cell_can_be_widened_by_spacing_mark(c *Cell) bool {
