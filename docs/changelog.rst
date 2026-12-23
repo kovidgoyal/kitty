@@ -637,6 +637,10 @@ Detailed list of changes
 - choose-fonts kitten: Fix clicking on a family name in the list not selecting
   it
 
+- Fix :code:`globinclude` in :file:`kitty.conf` with an absolute path or a
+  path starting with ``~`` failing with the error "Non-relative patterns are
+  unsupported" (:pull:`11188`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
