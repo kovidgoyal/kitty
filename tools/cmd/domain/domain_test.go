@@ -662,7 +662,7 @@ func TestDomainProcessInfo(t *testing.T) {
 	is_sleep := func(p []ProcessInfo, arg string) bool {
 		return len(p) > 0 && strings.Join(p[len(p)-1].Cmdline, " ") == "sleep "+arg
 	}
-	uid, conn := c.run(`set -m; cd /usr; sleep 101 & sleep 102; echo status=$?; cd /; exec sleep 103`)
+	uid, conn := c.run(`set -m; cd /usr; sleep 101 & sleep 102; echo status=$?; kill $!; cd /; exec sleep 103`)
 	wait_for("the background and foreground processes", func(p *process_info_event) bool {
 		return p.Uid == uid && is_sleep(p.Foreground, "102") && is_sleep(p.Background, "101") && p.Foreground[0].Cwd == "/usr" && p.Root.Cwd == "/usr"
 	})
