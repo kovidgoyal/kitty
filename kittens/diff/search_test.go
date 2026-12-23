@@ -37,3 +37,34 @@ func TestDiffSearchFindMatches(t *testing.T) {
 		}
 	}
 }
+
+func TestDiffStartSearchArgs(t *testing.T) {
+	check := func(args string, is_regex, is_backward bool) {
+		t.Helper()
+		r, b := parse_start_search_args(args)
+		if r != is_regex || b != is_backward {
+			t.Errorf("Wrong result for %#v: is_regex=%v is_backward=%v", args, r, b)
+		}
+	}
+	// the default key bindings
+	expected := map[string][2]bool{
+		"/": {true, false}, "?": {true, true}, "f": {false, false}, "b": {false, true},
+	}
+	for _, ac := range NewConfig().KeyboardShortcuts {
+		if ac.Name == "start_search" {
+			key := ac.Normalized_keys[0]
+			e, found := expected[key]
+			if !found {
+				t.Fatalf("Unexpected key bound to start_search: %#v", key)
+			}
+			delete(expected, key)
+			check(ac.Args, e[0], e[1])
+		}
+	}
+	if len(expected) > 0 {
+		t.Fatalf("No start_search binding for: %v", expected)
+	}
+	check("Regex\t Backward", true, true)
+	check("regex", true, false)
+	check("", false, false)
+}

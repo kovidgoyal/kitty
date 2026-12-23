@@ -620,6 +620,13 @@ Detailed list of changes
   shaders no longer redraw the screen every 50 ms while kitty is idle, as they
   are static effects (:pull:`11177`)
 
+- diff kitten: Fix searching backwards and searching with a regular expression
+  not working, all searches were forward searches for plain text
+
+- Fix ``map`` and :opt:`kitten-diff.syntax_aliases` in the config files of
+  kittens, such as the :doc:`diff </kittens/diff>` kitten, not accepting tabs
+  between their parts (:pull:`11178`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

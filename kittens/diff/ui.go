@@ -818,8 +818,21 @@ func (self *Handler) start_search(is_regex, is_backward bool) {
 	self.inputting_command = true
 	self.current_search_is_regex = is_regex
 	self.current_search_is_backward = is_backward
+	if is_backward {
+		self.rl.SetPrompt("?")
+	} else {
+		self.rl.SetPrompt("/")
+	}
 	self.rl.SetText(``)
 	self.draw_status_line()
+}
+
+// The arguments of the start_search action are: regex|substring forward|backward
+func parse_start_search_args(args string) (is_regex, is_backward bool) {
+	fields := strings.Fields(strings.ToLower(args))
+	is_regex = len(fields) > 0 && fields[0] == "regex"
+	is_backward = len(fields) > 1 && fields[1] == "backward"
+	return
 }
 
 func (self *Handler) dispatch_action(name, args string) error {
@@ -898,8 +911,7 @@ func (self *Handler) dispatch_action(name, args string) error {
 		}
 	case `start_search`:
 		if self.diff_map != nil && self.logical_lines != nil {
-			a, b, _ := strings.Cut(args, " ")
-			self.start_search(config.StringToBool(a), config.StringToBool(b))
+			self.start_search(parse_start_search_args(args))
 		}
 	}
 	return nil
