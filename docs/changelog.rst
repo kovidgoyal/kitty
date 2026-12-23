@@ -722,6 +722,11 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- zsh completion: Fix file names containing glob characters such as ``*``,
+  ``?``, ``[`` or ``{``, backticks, ``!``, a newline, or a leading ``=`` being
+  inserted without escaping, so the shell expanded them or ran the text between
+  backticks as a command (:pull:`11215`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

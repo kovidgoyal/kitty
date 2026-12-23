@@ -25,14 +25,28 @@ func QuoteStringForFish(x string) string {
 	return "'" + x + "'"
 }
 
-// Escapes common shell meta characters
+// Escapes shell meta characters, including glob characters, the way zsh
+// file completion does, except that a leading ~ is left alone so that it is
+// still expanded by the shell
 func EscapeSHMetaCharacters(x string) string {
 	ans := strings.Builder{}
 	ans.Grow(len(x) + 32)
-	for _, ch := range x {
+	for i, ch := range x {
 		switch ch {
-		case '\\', '|', '&', ';', '<', '>', '(', ')', '$', '\'', '"', ' ', '\n', '\t':
+		case '\\', '|', '&', ';', '<', '>', '(', ')', '$', '\'', '"', ' ', '\t', '`', '*', '?', '[', ']', '{', '}', '#', '^', '!':
 			ans.WriteRune('\\')
+		case '=':
+			if i == 0 {
+				ans.WriteRune('\\')
+			}
+		case '~':
+			if i > 0 {
+				ans.WriteRune('\\')
+			}
+		case '\n':
+			// a backslash followed by a newline is a line continuation
+			ans.WriteString(`$'\n'`)
+			continue
 		}
 		ans.WriteRune(ch)
 	}
