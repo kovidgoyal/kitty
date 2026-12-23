@@ -637,9 +637,10 @@ Detailed list of changes
 - choose-fonts kitten: Fix clicking on a family name in the list not selecting
   it
 
-- Fix ``**`` in :code:`globinclude` in the config files of kittens, such as
-  :file:`diff.conf`, only matching a single directory instead of any number of
-  them, as in :file:`kitty.conf` (:pull:`11184`)
+- Fix :code:`globinclude` in the config files of kittens, such as
+  :file:`diff.conf`, not matching the same files as in :file:`kitty.conf`, most
+  notably, ``**`` only matched a single directory instead of any number of them
+  (:pull:`11184`)
 
 
 0.51.1 [2026-11-23]
