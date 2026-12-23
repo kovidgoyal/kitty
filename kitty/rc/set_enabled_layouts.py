@@ -5,9 +5,9 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from kitty.fast_data_types import get_options
-from kitty.options.utils import parse_layout_names
+from kitty.options.utils import parse_layout_names, to_layout_names
 
-from .base import MATCH_TAB_OPTION, ArgsType, Boss, PayloadGetType, PayloadType, RCOptions, RemoteCommand, ResponseType, Window
+from .base import MATCH_TAB_OPTION, ArgsType, Boss, PayloadGetType, PayloadType, RCOptions, RemoteCommand, ResponseType, UnknownLayout, Window
 
 if TYPE_CHECKING:
     from kitty.cli_stub import SetEnabledLayoutsRCOptions as CLIOptions
@@ -31,7 +31,8 @@ class SetEnabledLayouts(RemoteCommand):
         'Set the enabled layouts in the specified tabs (or the active tab if not specified).'
         ' You can use special match value :code:`all` to set the enabled layouts in all tabs. If the'
         ' current layout of the tab is not included in the enabled layouts, its layout is changed'
-        ' to the first enabled layout.'
+        ' to the first enabled layout. Layouts are specified the same way as in :opt:`enabled_layouts`,'
+        ' so they can have options, for example: :code:`tall:bias=70`.'
     )
     options_spec = (
         MATCH_TAB_OPTION
@@ -47,7 +48,6 @@ as well.
         minimum_count=1,
         json_field='layouts',
         completion=RemoteCommand.CompletionSpec.from_string('type:keyword group:"Layout" kwds:' + ','.join(layout_names())),
-        args_choices=layout_names,
     )
 
     def message_to_kitty(self, global_opts: RCOptions, opts: 'CLIOptions', args: ArgsType) -> PayloadType:
@@ -64,7 +64,10 @@ as well.
 
     def response_from_kitty(self, boss: Boss, window: Window | None, payload_get: PayloadGetType) -> ResponseType:
         tabs = self.tabs_for_match_payload(boss, window, payload_get)
-        layouts = parse_layout_names(payload_get('layouts'))
+        try:
+            layouts = to_layout_names(','.join(payload_get('layouts')))
+        except ValueError as err:
+            raise UnknownLayout(str(err)) from err
         if payload_get('configured'):
             get_options().enabled_layouts = list(layouts)
         for tab in tabs:
