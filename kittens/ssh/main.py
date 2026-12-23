@@ -340,8 +340,8 @@ the secret in plain text in the config file. For example:
 
     password text:my_password
 
-If the backend prefix is omitted, it is treated as "text:" for backward
-compatibility. Beware that storing passwords in plain text is insecure.
+The backend prefix is required. Beware that storing passwords in plain text is
+insecure.
 """,
 )
 
@@ -355,8 +355,7 @@ supported. For example:
 
     totp_secret text:JBSWY3DPEHPK3PXP
 
-If the backend prefix is omitted, it is treated as "text:" for backward
-compatibility.
+The backend prefix is required.
 """,
 )
 
