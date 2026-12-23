@@ -307,6 +307,16 @@ Detailed list of changes
 - Fix the size of the screen being remembered as the OS window size when the
   window manager, rather than kitty, made the closed OS window fullscreen
 
+- :opt:`remember_window_size` now also remembers whether the last OS window was
+  fullscreen, so closing a fullscreen OS window makes the next one start
+  fullscreen. This includes OS windows made fullscreen with
+  :option:`kitty --start-as` or a session file. Use
+  :option:`kitty --start-as`:code:`=normal` to not start fullscreen, or set
+  :opt:`remember_window_size` to :code:`no` (:pull:`11167`)
+
+- macOS: Fix OS windows created fullscreen sometimes not becoming fullscreen
+  (:pull:`11167`)
+
 - :opt:`remember_window_position` now also applies to an OS window created when
   there are no others, such as by clicking the dock icon on macOS. Also fix the
   wrong position being remembered for fullscreen OS windows, and the position
