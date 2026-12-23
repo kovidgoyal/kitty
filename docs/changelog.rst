@@ -703,6 +703,10 @@ Detailed list of changes
 - diff kitten: Fix highlighted whitespace not being shown as highlighted when it
   follows other whitespace
 
+- ssh kitten: Fix an absolute :opt:`kitten-ssh.remote_dir` breaking shell
+  integration and the remote kitten, as the files were installed relative to the
+  home directory but looked for at the absolute path (:pull:`11201`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

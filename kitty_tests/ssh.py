@@ -352,6 +352,21 @@ env COLORTERM
                 self.ae(pty.screen_contents(), 'UNTAR_DONE\nld:before_tarfile')
 
     @retry_on_failure()
+    def test_ssh_absolute_remote_dir(self):
+        # absolute paths have their leading / removed and so are relative to $HOME
+        for sh in self.all_possible_sh:
+            if 'python' in sh:
+                check = 'os.path.exists(shell_integration_dir + "/bash/kitty.bash") and os.path.exists(data_dir + "/kitty/bin/kitten")'
+                script = f'print("found" if {check} else "missing"); raise SystemExit(0);'
+            else:
+                check = '[ -f "$shell_integration_dir/bash/kitty.bash" -a -f "$data_dir/kitty/bin/kitten" ]'
+                script = f'if {check}; then echo found; else echo missing; fi; exit 0'
+            for remote_dir in ('kssh-test/data', '/kssh-test/data'):
+                with tempfile.TemporaryDirectory() as tdir:
+                    pty = self.check_bootstrap(sh, tdir, test_script=script, SHELL_INTEGRATION_VALUE='no-rc', conf=f'remote_dir {remote_dir}')
+                    self.ae(pty.screen_contents(), 'UNTAR_DONE\nfound', (sh, remote_dir))
+
+    @retry_on_failure()
     def test_ssh_login_shell_detection(self):
         methods = []
         if shutil.which('python') or shutil.which('python3') or shutil.which('python2'):
