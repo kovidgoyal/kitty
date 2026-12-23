@@ -479,23 +479,20 @@ func InsertFormatting(text string, spans ...*Span) string {
 
 	ep = &wcswidth.EscapeCodeParser{
 		HandleRune: func(ch rune) error {
-			var rlen int
-			if in_span == nil {
-				if len(spans) > 0 && text_len >= spans[0].Offset {
-					open_span()
-					return ep.HandleRune(ch)
-				}
-				before := len(ans)
-				ans = utf8.AppendRune(ans, ch)
-				rlen = len(ans) - before
-			} else {
-				rlen = utf8.RuneLen(ch)
-				if text_len+rlen > in_span.Offset+in_span.Size {
+			// A span can start where the previous one ends, so keep going
+			// until the state for this character is settled.
+			for {
+				if in_span != nil && text_len+utf8.RuneLen(ch) > in_span.Offset+in_span.Size {
 					close_span()
 				}
-				ans = utf8.AppendRune(ans, ch)
+				if in_span != nil || len(spans) == 0 || text_len < spans[0].Offset {
+					break
+				}
+				open_span()
 			}
-			text_len += rlen
+			before := len(ans)
+			ans = utf8.AppendRune(ans, ch)
+			text_len += len(ans) - before
 			return nil
 		},
 		HandleCSI: func(csib []byte) error {

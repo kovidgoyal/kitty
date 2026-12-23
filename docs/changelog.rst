@@ -668,6 +668,9 @@ Detailed list of changes
   is changed to ``x = 1 1``, or when a non-ASCII character is changed into
   another one, as when ``café`` is changed to ``cafè`` (:pull:`11189`)
 
+- diff kitten: Fix a character not being highlighted when :opt:`kitten-diff.word_regex`
+  matches pieces of a line that touch each other
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

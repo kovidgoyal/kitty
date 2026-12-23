@@ -33,4 +33,11 @@ func TestInsertFormatting(t *testing.T) {
 		"A\x1b[37mB\x1b[1mC\x1b[221mDE\x1b[39m\x1b[221m",
 		NewSpan(1, 11).SetForeground(7).SetClosingForeground(nil),
 	)
+	// a span that starts where the previous one ends
+	test(
+		"abcd",
+		"\x1b[37mab\x1b[39m\x1b[37mcd\x1b[39m",
+		NewSpan(0, 2).SetForeground(7).SetClosingForeground(nil),
+		NewSpan(2, 2).SetForeground(7).SetClosingForeground(nil),
+	)
 }
