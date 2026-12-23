@@ -650,6 +650,11 @@ Detailed list of changes
   reloading the config, switching away from the current layout when it is only
   enabled with options, such as ``tall:bias=70``
 
+- diff kitten: Fix two removed files with the same contents both being shown
+  as renamed to the same added file, instead of one of them being shown as
+  removed. A file with the same name is now preferred when picking which one
+  was renamed (:pull:`11186`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

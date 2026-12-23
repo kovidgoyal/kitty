@@ -341,21 +341,33 @@ func (self *Collection) collect_files(left, right string) error {
 			return err
 		}
 	}
-	for name, rh := range rhash {
-		found := false
-		for n, ah := range ahash {
-			if ah == rh {
+	added_names := utils.Sort(added.AsSlice(), strings.Compare)
+	removed_names := utils.Sort(removed.AsSlice(), strings.Compare)
+	renamed := utils.NewSet[string](removed.Len())
+	// Pair files that also have the same name first, so that they are not
+	// claimed by some other file with the same contents
+	for _, same_name_only := range []bool{true, false} {
+		for _, name := range removed_names {
+			if renamed.Has(name) {
+				continue
+			}
+			for _, n := range added_names {
+				if !added.Has(n) || ahash[n] != rhash[name] || (same_name_only && filepath.Base(n) != filepath.Base(name)) {
+					continue
+				}
 				ld, _ := data_for_path(left_path_map[name])
 				rd, _ := data_for_path(right_path_map[n])
 				if ld == rd {
 					self.add_rename(left_path_map[name], right_path_map[n])
 					added.Discard(n)
-					found = true
+					renamed.Add(name)
 					break
 				}
 			}
 		}
-		if !found {
+	}
+	for _, name := range removed_names {
+		if !renamed.Has(name) {
 			self.add_removal(left_path_map[name])
 		}
 	}
