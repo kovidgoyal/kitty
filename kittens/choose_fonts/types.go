@@ -311,7 +311,7 @@ func NewFontSpec(spec string, features map[string]FeatureData) (ans FontSpec, er
 		case "variable_name":
 			ans.variable_name = settable_string{v, true}
 		case "features":
-			for _, x := range utils.NewSeparatorScanner(v, " ").Split(v) {
+			for _, x := range strings.Fields(v) {
 				pff, err := NewParsedFontFeature(x, features)
 				if err != nil {
 					return ans, err

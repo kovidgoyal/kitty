@@ -722,6 +722,10 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- choose-fonts kitten: Fix font features in :file:`kitty.conf` separated by
+  more than one space or by tabs causing an invalid ``=0`` feature to be written
+  back (:pull:`11212`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
