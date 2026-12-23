@@ -722,6 +722,9 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- Fix marks not being shown on most lines when a :ac:`toggle_marker` regex can
+  match the empty string, such as ``\d*`` (:pull:`11202`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

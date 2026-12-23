@@ -22,6 +22,8 @@ def marker_from_regex(expression: Union[str, 'Pattern[str]'], color: int, flags:
     def marker(text: str, left_address: int, right_address: int, color_address: int) -> Generator[None, None, None]:
         set_uint_at_address(color_address, color)
         for match in pat.finditer(text):
+            if match.start() == match.end():
+                continue
             set_uint_at_address(left_address, match.start())
             set_uint_at_address(right_address, match.end() - 1)
             yield
@@ -41,6 +43,8 @@ def marker_from_multiple_regex(regexes: Iterable[tuple[int, str]], flags: int = 
 
     def marker(text: str, left_address: int, right_address: int, color_address: int) -> Generator[None, None, None]:
         for match in pat.finditer(text):
+            if match.start() == match.end():
+                continue
             set_uint_at_address(left_address, match.start())
             set_uint_at_address(right_address, match.end() - 1)
             grp = match.lastgroup
