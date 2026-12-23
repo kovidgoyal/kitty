@@ -599,6 +599,10 @@ Detailed list of changes
   cwd:/tmp``, and a non-numeric ``index`` or ``recent`` giving a traceback
   (:pull:`11174`)
 
+- icat kitten: Fix images placed in the first column with
+  :option:`kitty +kitten icat --place` being drawn one column to the right when
+  using Unicode placeholders, which is always the case in tmux (:pull:`11175`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
