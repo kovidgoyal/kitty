@@ -722,6 +722,10 @@ Detailed list of changes
   integration, or modification of the shell rc files, that had been turned off
   (:pull:`11194`)
 
+- kitten @ ls: Fix ``--output-format=session`` being ignored and JSON being
+  output when used with ``--match``, ``--match-tab`` or ``--self``. The session
+  now has only the matching windows (:pull:`11198`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

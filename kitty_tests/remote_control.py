@@ -797,6 +797,30 @@ class TestRemoteControl(BaseTest):
         self.assertTrue(window_filter(self_window))
         self.assertFalse(window_filter(Mock()))
 
+    def test_ls_session_output_format_with_match(self):
+        from kitty.boss import Boss as KittyBoss
+
+        w1, w2, w3 = Mock(id=1), Mock(id=2), Mock(id=3)
+        tab = Mock(__iter__=Mock(return_value=iter([w2, w3])))
+        boss = Mock(
+            list_os_windows=Mock(return_value=[]),
+            serialize_state_as_session=Mock(return_value=['a', 'b']),
+            all_windows=[w1, w2, w3],
+            match_windows=Mock(return_value=[w2]),
+            match_tabs=Mock(return_value=[tab]),
+        )
+
+        def matched(*args: str, window=None):
+            boss.serialize_state_as_session.reset_mock()
+            self.ae(KittyBoss.call_remote_control(boss, window, ('ls', '--output-format', 'session') + args), 'a\nb')
+            boss.list_os_windows.assert_not_called()
+            return boss.serialize_state_as_session.call_args.kwargs.get('matched_windows')
+
+        self.assertIsNone(matched())
+        self.ae(matched('--self', window=w3), frozenset({w3}))
+        self.ae(matched('--match', 'id:2'), frozenset({w2}))
+        self.ae(matched('--match-tab', 'id:1'), frozenset({w2, w3}))
+
     def test_set_os_window_title_command_is_registered(self):
         self.assertIn('set_os_window_title', all_command_names())
         self.ae(command_for_name('set-os-window-title').name, 'set-os-window-title')
