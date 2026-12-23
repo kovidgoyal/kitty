@@ -383,6 +383,9 @@ def handle_cmd(
         # are allowed without authentication and requests on a registered
         # stream are allowed without authentication as well
         register_active_stream(stream_id, cmd, window, peer_id)
+    elif payload_stream_id := c.payload_stream_id(payload):
+        # so that buffered data is discarded if the sender goes away
+        register_active_stream(payload_stream_id, cmd, window, peer_id)
     try:
         ans = c.response_from_kitty(boss, self_window or window, PayloadGetter(c, payload))
     except Exception:

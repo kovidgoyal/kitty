@@ -2,19 +2,24 @@
 # License: GPLv3 Copyright: 2020, Kovid Goyal <kovid at kovidgoyal.net>
 
 import base64
+import secrets
 import sys
-from typing import TYPE_CHECKING, Any
+from collections import deque
+from collections.abc import Iterable, Iterator
+from typing import TYPE_CHECKING, Any, cast
 
 from kitty.fast_data_types import KeyEvent as WindowSystemKeyEvent
 from kitty.fast_data_types import get_boss
 from kitty.key_encoding import decode_key_event_as_window_system_key
 from kitty.options.utils import parse_send_text_bytes
+from kitty.remote_control import close_active_stream
 from kitty.utils import sanitize_for_bracketed_paste
 
 from .base import (
     MATCH_TAB_OPTION,
     MATCH_WINDOW_OPTION,
     ArgsType,
+    AsyncResponse,
     Boss,
     CmdGenerator,
     PayloadGetType,
@@ -22,6 +27,7 @@ from .base import (
     RCOptions,
     RemoteCommand,
     ResponseType,
+    StreamError,
     Window,
 )
 
@@ -78,6 +84,8 @@ class SendText(RemoteCommand):
     exclude_active/bool: A boolean that prevents sending text to the active window
     session_id/str: A string that identifies a "broadcast session"
     bracketed_paste/choices.disable.auto.enable: Whether to wrap the text in bracketed paste escape codes
+    stream_id/str: When pasting data that needs more than one command, a random id that is the same for all of them.\
+        The data is pasted when a command with empty data is received
     """
     short_desc = 'Send arbitrary text to specified windows'
     desc = (
@@ -124,10 +132,19 @@ choices=disable,auto,enable
 default=disable
 When sending text to a window, wrap the text in bracketed paste escape codes. The default is to not do this.
 A value of :code:`auto` means, bracketed paste will be used only if the program running in the window has turned
-on bracketed paste mode.
+on bracketed paste mode. All the text is sent as a single paste, once all of it has been read, except for text
+typed interactively when :option:`kitten @ send-text --stdin` is a terminal.
 """
     )
-    args = RemoteCommand.Args(spec='[TEXT TO SEND]', json_field='data', special_parse='+session_id:parse_send_text(io_data, args)')
+    args = RemoteCommand.Args(spec='[TEXT TO SEND]', json_field='data', special_parse='+session_id,stream_id:parse_send_text(io_data, args)')
+
+    def __init__(self) -> None:
+        super().__init__()
+        # Pastes that exceeded the size limit, their remaining data must be ignored
+        self.failed_pastes: deque[str] = deque(maxlen=32)
+
+    def payload_stream_id(self, payload: dict[str, Any]) -> str:
+        return str(payload.get('stream_id') or '')
 
     def message_to_kitty(self, global_opts: RCOptions, opts: 'CLIOptions', args: ArgsType) -> PayloadType:
         limit = 1024
@@ -140,69 +157,82 @@ on bracketed paste mode.
             'bracketed_paste': opts.bracketed_paste,
         }
 
-        def pipe() -> CmdGenerator:
-            if sys.stdin.isatty():
-                ret['exclude_active'] = True
-                keep_going = True
-                from kitty.utils import TTYIO
+        def payload(data: bytes) -> dict[str, Any]:
+            ret['data'] = f'base64:{base64.standard_b64encode(data).decode("ascii")}'
+            return ret
 
-                with TTYIO(read_with_timeout=False) as tty:
-                    while keep_going:
-                        if not tty.wait_till_read_available():
-                            break
-                        data = tty.read(limit)
-                        if not data:
-                            break
-                        decoded_data = data.decode('utf-8')
-                        if '\x04' in decoded_data:
-                            decoded_data = decoded_data[: decoded_data.index('\x04')]
-                            keep_going = False
-                        ret['data'] = f'text:{decoded_data}'
-                        yield ret
-            else:
-                while True:
-                    data = sys.stdin.buffer.read(limit)
+        def tty_pipe() -> CmdGenerator:
+            ret['exclude_active'] = True
+            keep_going = True
+            from kitty.utils import TTYIO
+
+            with TTYIO(read_with_timeout=False) as tty:
+                while keep_going:
+                    if not tty.wait_till_read_available():
+                        break
+                    data = tty.read(limit)
                     if not data:
                         break
-                    ret['data'] = f'base64:{base64.standard_b64encode(data).decode("ascii")}'
+                    decoded_data = data.decode('utf-8')
+                    if '\x04' in decoded_data:
+                        decoded_data = decoded_data[: decoded_data.index('\x04')]
+                        keep_going = False
+                    ret['data'] = f'text:{decoded_data}'
                     yield ret
 
-        def chunks(text: str) -> CmdGenerator:
+        def stdin_chunks() -> Iterator[bytes]:
+            while data := sys.stdin.buffer.read(limit):
+                yield data
+
+        def text_chunks(text: str) -> Iterator[bytes]:
             data = parse_send_text_bytes(text)
             while data:
-                b = base64.standard_b64encode(data[:limit]).decode('ascii')
-                ret['data'] = f'base64:{b}'
-                yield ret
+                yield data[:limit]
                 data = data[limit:]
 
-        def file_pipe(path: str) -> CmdGenerator:
+        def file_chunks(path: str) -> Iterator[bytes]:
             with open(path, 'rb') as f:
-                while True:
-                    data = f.read(limit)
-                    if not data:
-                        break
-                    ret['data'] = f'base64:{base64.standard_b64encode(data).decode("ascii")}'
-                    yield ret
+                while data := f.read(limit):
+                    yield data
 
-        sources = []
-        if opts.stdin:
-            sources.append(pipe())
-
-        if opts.from_file:
-            sources.append(file_pipe(opts.from_file))
-
-        text = ' '.join(args)
-        sources.append(chunks(text))
+        def single_paste(chunks: Iterator[bytes]) -> CmdGenerator:
+            # Data that fits in one command is sent as is, otherwise kitty
+            # collects the chunks and pastes them when it gets an empty one
+            pending = next(chunks, b'')
+            if not pending:
+                return
+            stream_id = ''
+            for data in chunks:
+                if not stream_id:
+                    stream_id = ret['stream_id'] = secrets.token_urlsafe()
+                yield payload(pending)
+                pending = data
+            yield payload(pending)
+            if stream_id:
+                yield payload(b'')
+                del ret['stream_id']
 
         def chain() -> CmdGenerator:
-            for src in sources:
-                yield from src
+            sources: list[Iterable[bytes]] = []
+            if opts.stdin:
+                if sys.stdin.isatty():
+                    yield from tty_pipe()
+                else:
+                    sources.append(stdin_chunks())
+            if opts.from_file:
+                sources.append(file_chunks(opts.from_file))
+            sources.append(text_chunks(' '.join(args)))
+            chunks = (data for source in sources for data in source)
+            if opts.bracketed_paste == 'disable':
+                for data in chunks:
+                    yield payload(data)
+            else:
+                yield from single_paste(chunks)
 
         return chain()
 
     def response_from_kitty(self, boss: Boss, window: Window | None, payload_get: PayloadGetType) -> ResponseType:
         sid = payload_get('session_id', '')
-        windows = self.windows_for_payload(boss, window, payload_get, window_match_name='match')
         pdata: str = payload_get('data')
         encoding, _, q = pdata.partition(':')
         session = ''
@@ -220,6 +250,13 @@ on bracketed paste mode.
             session = q
         else:
             raise TypeError(f'Invalid encoding for send-text data: {encoding}')
+
+        if encoding in ('text', 'base64') and (stream_id := payload_get('stream_id', missing='')):
+            paste = self.collect_paste(stream_id, cast(bytes, data), payload_get)
+            if paste is None:
+                return None
+            data = paste
+        windows = self.windows_for_payload(boss, window, payload_get, window_match_name='match')
 
         def create_or_update_session() -> Session:
             s = sessions_map.setdefault(sid, Session(sid))
@@ -263,6 +300,19 @@ on bracketed paste mode.
                 else:
                     w.write_to_child(data)
         return None
+
+    def collect_paste(self, stream_id: str, chunk: bytes, payload_get: PayloadGetType) -> bytes | None:
+        # Returns the full data once the last, empty, chunk is received
+        if stream_id in self.failed_pastes:
+            close_active_stream(stream_id)
+            return None
+        try:
+            ans = self.handle_streamed_data(chunk, payload_get)
+        except StreamError:
+            # otherwise later chunks would start afresh and only the tail be pasted
+            self.failed_pastes.append(stream_id)
+            raise
+        return None if isinstance(ans, AsyncResponse) else ans.getvalue()
 
 
 send_text = SendText()

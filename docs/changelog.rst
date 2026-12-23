@@ -590,6 +590,10 @@ Detailed list of changes
   paste after text read from a file or STDIN, which some programs, such as the
   Python REPL, report as an error
 
+- Fix :option:`kitten @ send-text --bracketed-paste` sending large amounts of
+  text as multiple pastes, which some programs, such as vim, turn into
+  corrupted text
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

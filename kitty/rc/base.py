@@ -466,6 +466,12 @@ class RemoteCommand:
     def cancel_async_request(self, boss: 'Boss', window: Optional['Window'], payload_get: PayloadGetType) -> None:
         pass
 
+    def payload_stream_id(self, payload: dict[str, Any]) -> str:
+        # The id of a stream that is specified only in the payload, unlike
+        # streams specified in the command itself, the chunks of such a stream
+        # are authorized individually
+        return ''
+
     def handle_streamed_data(self, data: bytes, payload_get: PayloadGetType) -> BytesIO | AsyncResponse:
         stream_id = payload_get('stream_id')
         if not stream_id or not isinstance(stream_id, str):

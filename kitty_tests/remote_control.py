@@ -834,6 +834,76 @@ class TestRemoteControl(BaseTest):
         key = 'kitty-key:' + base64.standard_b64encode(b'\x1b[97u').decode()
         self.ae(send('enable', True, True, data=key), [[b'key']] * 2)
 
+    def test_send_text_single_paste(self):
+        from base64 import standard_b64decode, standard_b64encode
+
+        from kitty.boss import Boss as KittyBoss
+        from kitty.rc.base import StreamError, parse_subcommand_cli
+        from kitty.remote_control import abort_active_streams_from, active_streams, handle_cmd, parse_rc_args
+
+        self.set_options()
+        cmd = command_for_name('send-text')
+        buffers = cmd.stream_in_flight.buffers
+        written: list[bytes] = []
+        window = Mock(id=1, screen=Mock(in_bracketed_paste_mode=True), write_to_child=written.append)
+        boss = cast(KittyBoss, Boss([window]))
+
+        def cleanup() -> None:
+            for peer_id in (7, 8):
+                abort_active_streams_from(peer_id=peer_id)
+            cmd.failed_pastes.clear()
+
+        self.addCleanup(cleanup)
+
+        def send(data: bytes, stream_id: str = '', peer_id: int = 7) -> None:
+            payload = {'match': 'all', 'data': 'base64:' + standard_b64encode(data).decode(), 'bracketed_paste': 'auto'}
+            if stream_id:
+                payload['stream_id'] = stream_id
+            handle_cmd(boss, None, {'cmd': 'send-text', 'version': [0, 26, 0], 'payload': payload, 'no_response': True}, peer_id, None)
+
+        # interleaved pastes are each written once, sanitized as a whole, with
+        # neither characters nor end sequences split between chunks mattering
+        send(b'a\x1b[20', 'a')
+        send(b'b\xc3', 'b', 8)
+        send(b'1~c', 'a')
+        send(b'\xa9', 'b', 8)
+        self.ae(written, [])
+        send(b'', 'a')
+        send(b'', 'b', 8)
+        self.ae(written, [b'\x1b[200~ac\x1b[201~', b'\x1b[200~b\xc3\xa9\x1b[201~'])
+        self.ae(buffers, {})
+        self.assertNotIn('a', active_streams)
+
+        # data from a sender that goes away is discarded
+        written.clear()
+        send(b'x', 'gone')
+        abort_active_streams_from(peer_id=7)
+        self.ae(buffers, {})
+
+        # a paste that is too large is not partially delivered
+        with patch.object(type(cmd.stream_in_flight), 'max_stream_data', 4):
+            send(b'1234', 'big')
+            with self.assertRaises(StreamError):
+                handle_cmd(boss, None, {'cmd': 'send-text', 'version': [0, 26, 0], 'payload': {'data': 'text:5', 'stream_id': 'big'}}, 7, None)
+            send(b'tail', 'big')
+            send(b'', 'big')
+        self.ae(written, [])
+        self.ae(buffers, {})
+        self.assertNotIn('big', active_streams)
+
+        # the client only uses a stream when the data needs more than one command
+        def payloads(*args: str) -> list[tuple[str, bytes]]:
+            opts, items = parse_subcommand_cli(cmd, ['send-text', *args])
+            return [(x.get('stream_id', ''), standard_b64decode(x['data'].partition(':')[2])) for x in cmd.message_to_kitty(global_opts, opts, items)]
+
+        global_opts = parse_rc_args(['@'])[0]
+        self.ae(payloads('--bracketed-paste=enable', 'hi'), [('', b'hi')])
+        chunked = payloads('--bracketed-paste=enable', 'x' * 1500)
+        sid = chunked[0][0]
+        self.assertTrue(sid)
+        self.ae(chunked, [(sid, b'x' * 1024), (sid, b'x' * 476), (sid, b'')])
+        self.ae(payloads('x' * 1500), [('', b'x' * 1024), ('', b'x' * 476)])
+
     def test_set_colors_transparent_background_colors(self):
         from kitty.fast_data_types import Color
         from kitty.rc.base import RemoteControlErrorWithoutTraceback, parse_subcommand_cli
