@@ -204,7 +204,12 @@ func TestDomainMuxFlood(t *testing.T) {
 }
 
 func num_open_fds(t *testing.T) int {
-	entries, err := os.ReadDir("/dev/fd")
+	dir := "/dev/fd"
+	if runtime.GOOS == "linux" {
+		// /dev/fd is a symlink that not all build environments create
+		dir = "/proc/self/fd"
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
