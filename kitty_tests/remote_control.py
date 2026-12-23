@@ -135,6 +135,28 @@ class TestRemoteControl(BaseTest):
                     command.response_from_kitty(boss, None, PayloadGetter(command, payload))
                 boss.change_font_size.assert_not_called()
 
+    def test_signal_child_names(self):
+        import signal
+
+        from kitty.boss import Boss as KittyBoss
+        from kitty.rc.base import RemoteControlErrorWithoutTraceback
+
+        command = command_for_name('signal-child')
+        # kitten @ sends the signal names as typed
+        window = Mock()
+        command.response_from_kitty(Mock(spec=KittyBoss), window, PayloadGetter(command, {'signals': ['sigterm', 'SIGUSR1', 'SigHup']}))
+        window.signal_child.assert_called_once_with(signal.SIGTERM, signal.SIGUSR1, signal.SIGHUP)
+        for bad in ('SIGNOPE', 'SIG_IGN', 'signal'):
+            with self.subTest(bad=bad):
+                window = Mock()
+                with self.assertRaises(RemoteControlErrorWithoutTraceback):
+                    command.response_from_kitty(Mock(spec=KittyBoss), window, PayloadGetter(command, {'signals': ['SIGTERM', bad]}))
+                window.signal_child.assert_not_called()
+        # the signal_child action in kitty.conf
+        from kitty.options.utils import signal_child_parse
+
+        self.assertEqual(signal_child_parse('signal_child', 'sigterm SIG_IGN SIGNOPE SigUsr1'), ('signal_child', (signal.SIGTERM, signal.SIGUSR1)))
+
     def test_launch_wait_for_child_to_exit(self):
         from types import SimpleNamespace
 

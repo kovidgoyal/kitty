@@ -253,9 +253,9 @@ def signal_child_parse(func: str, rest: str) -> FuncArgsType:
     signals = []
     for q in rest.split():
         try:
-            signum = getattr(signal, q.upper())
-        except AttributeError:
-            log_error(f'Unknown signal: {rest} ignoring')
+            signum = signal.Signals[q.upper()]
+        except KeyError:
+            log_error(f'Unknown signal: {q} ignoring')
         else:
             signals.append(signum)
     return func, tuple(signals)

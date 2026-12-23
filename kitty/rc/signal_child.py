@@ -3,7 +3,18 @@
 
 from typing import TYPE_CHECKING
 
-from .base import MATCH_WINDOW_OPTION, ArgsType, Boss, PayloadGetType, PayloadType, RCOptions, RemoteCommand, ResponseType, Window
+from .base import (
+    MATCH_WINDOW_OPTION,
+    ArgsType,
+    Boss,
+    PayloadGetType,
+    PayloadType,
+    RCOptions,
+    RemoteCommand,
+    RemoteControlErrorWithoutTraceback,
+    ResponseType,
+    Window,
+)
 
 if TYPE_CHECKING:
     from kitty.cli_stub import SignalChildRCOptions as CLIOptions
@@ -44,7 +55,12 @@ using this option means that you will not be notified of failures.
     def response_from_kitty(self, boss: Boss, window: Window | None, payload_get: PayloadGetType) -> ResponseType:
         import signal
 
-        signals = tuple(getattr(signal, x) for x in payload_get('signals'))
+        signals = []
+        for x in payload_get('signals'):
+            try:
+                signals.append(signal.Signals[x.upper()])
+            except KeyError:
+                raise RemoteControlErrorWithoutTraceback(f'Unknown signal: {x}')
         for window in self.windows_for_match_payload(boss, window, payload_get):
             if window:
                 window.signal_child(*signals)

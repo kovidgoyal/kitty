@@ -703,6 +703,10 @@ Detailed list of changes
 - diff kitten: Fix highlighted whitespace not being shown as highlighted when it
   follows other whitespace
 
+- kitten @ signal-child: Fix signal names not in upper case, such as
+  ``sigterm``, failing with a traceback, and report unknown signal names as an
+  error (:pull:`11199`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
