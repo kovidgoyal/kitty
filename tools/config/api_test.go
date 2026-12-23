@@ -104,3 +104,95 @@ geninclude g.py
 		t.Fatalf("geninclude was not a bad line, in the file and the overrides: %v", p.BadLines())
 	}
 }
+
+func TestGlobinclude(t *testing.T) {
+	// the directory the patterns are relative to is not itself a pattern
+	base := filepath.Join(t.TempDir(), "c{o}n[f]*")
+	w := func(path string) {
+		full_path := filepath.Join(base, path)
+		if err := os.MkdirAll(filepath.Dir(full_path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// each file records its own name
+		if err := os.WriteFile(full_path, []byte("file "+path), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{
+		"kitty.d/zero.conf", "kitty.d/.hidden.conf", "kitty.d/x/one.conf", "kitty.d/x/y/two.conf",
+		"kitty.d/x-y/three.conf", "kitty.d/x/other.txt", "kitty.d/{a,b}.conf", "external/e.conf",
+	} {
+		w(path)
+	}
+	symlink := func(target, path string) {
+		if err := os.Symlink(target, filepath.Join(base, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	symlink("../external", "kitty.d/link")
+	// following these in ** would take practically forever
+	symlink(".", "kitty.d/loop1")
+	symlink(".", "kitty.d/loop2")
+
+	main_conf := filepath.Join(base, "a.conf")
+	check := func(pattern string, expected ...string) {
+		t.Helper()
+		if err := os.WriteFile(main_conf, []byte("globinclude "+pattern), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var actual []string
+		p := ConfigParser{LineHandler: func(key, val string) error {
+			actual = append(actual, val)
+			return nil
+		}}
+		if err := p.ParseFiles(main_conf); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(expected, actual); diff != "" {
+			t.Fatalf("Unexpected files included for %#v:\n%s", pattern, diff)
+		}
+		if len(p.BadLines()) > 0 {
+			t.Fatalf("Unexpected bad lines for %#v: %v", pattern, p.BadLines())
+		}
+	}
+
+	// ** matches any number of directories, including none, and the files
+	// are read in the same order as kitty.conf, which sorts them by path components
+	all := []string{
+		"kitty.d/.hidden.conf", "kitty.d/x/one.conf", "kitty.d/x/y/two.conf", "kitty.d/x-y/three.conf",
+		"kitty.d/zero.conf", "kitty.d/{a,b}.conf",
+	}
+	check("kitty.d/**/*.conf", all...)
+	// an absolute pattern
+	check(filepath.Join(filepath.Dir(base), "c*/kitty.d/**/**/*.conf"), all...)
+	check("kitty.d/x/**", "kitty.d/x/one.conf", "kitty.d/x/other.txt", "kitty.d/x/y/two.conf")
+	// other wildcards, and literal names, follow symlinks
+	check("kitty.d/l*k/*.conf", "external/e.conf")
+	check("*/link/e.conf", "external/e.conf")
+	check("kitty.d/{a,b}.conf", "kitty.d/{a,b}.conf")
+	check("kitty.d/[!.{]*.conf", "kitty.d/zero.conf")
+	check("kitty.d/**/")
+	check("missing/**/*.conf")
+}
+
+func TestGlobComponentPattern(t *testing.T) {
+	// the expected results are those of fnmatch.fnmatchcase() in Python
+	for _, x := range []struct {
+		pattern, name string
+		matches       bool
+	}{
+		{"a*c", "abbc", true}, {"a?c", "ac", false}, {"*", ".x", true},
+		{"[ab]", "b", true}, {"[!ab]", "b", false}, {"[^a]", "^", true}, {"[^a]", "b", false},
+		{"[]a]", "]", true}, {"[!]a]", "b", true}, {"[a", "[a", true}, {"[]", "[]", true},
+		{"[a-]", "-", true}, {"[z-a]", "b", false}, {"[!z-a]", "b", true},
+		{`\*`, `\x`, true}, {`[\]`, `\`, true}, {"a.(b)+", "a.(b)+", true}, {"é?", "é€", true},
+	} {
+		pat, err := component_pattern(x.pattern)
+		if err != nil {
+			t.Fatalf("Failed to compile %#v: %s", x.pattern, err)
+		}
+		if actual := pat.MatchString(x.name); actual != x.matches {
+			t.Errorf("Matching %#v against %#v gave: %v", x.pattern, x.name, actual)
+		}
+	}
+}

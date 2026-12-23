@@ -314,7 +314,15 @@ def parse_line(
         if key == 'globinclude':
             from pathlib import Path
 
-            vals = tuple(map(lambda x: str(os.fspath(x)), sorted(Path(base_path_for_includes).glob(val))))
+            base, pattern = base_path_for_includes, val
+            if os.path.isabs(val):
+                # Path.glob() only accepts relative patterns
+                base, pattern = os.sep, val.lstrip(os.sep)
+            try:
+                vals = tuple(str(x) for x in sorted(Path(base).glob(pattern)))
+            except ValueError as e:
+                log_error(f'Ignoring invalid globinclude pattern: {val!r} with error: {e}')
+                return
         elif key == 'envinclude':
             from fnmatch import fnmatchcase
 

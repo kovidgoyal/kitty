@@ -655,6 +655,14 @@ Detailed list of changes
   removed. A file with the same name is now preferred when picking which one
   was renamed (:pull:`11186`)
 
+- Fix :code:`globinclude` in the config files of kittens, such as
+  :file:`diff.conf`, not matching the same files as in :file:`kitty.conf`, most
+  notably, ``**`` only matched a single directory instead of any number of them
+  (:pull:`11184`)
+
+- Fix using an absolute path with :code:`globinclude` in :file:`kitty.conf`
+  causing an error
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

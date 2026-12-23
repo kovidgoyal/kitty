@@ -919,6 +919,10 @@ def conf_parsing(self):
     self.ae(opts.background_blur, 77)
     self.ae(opts.background_image_linear, True)
     self.ae(opts.background_image_layout, 'clamped')
+    # absolute and invalid globinclude patterns
+    opts = p(f'globinclude {base}/f?', num_err=0)
+    self.ae(opts.foreground, to_color('red'))
+    p('globinclude /', num_err=1)
     with open(os.path.join(self.tdir, 'a'), 'w') as a:
         print('background red', file=a)
         print('include b', file=a)

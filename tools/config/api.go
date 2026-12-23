@@ -237,16 +237,10 @@ func (self *ConfigParser) parse(scanner Scanner, name, base_path_for_includes st
 					add_bad_line(err)
 				}
 			case "globinclude":
-				aval, err := make_absolute(val)
-				if err == nil {
-					matches, err := filepath.Glob(aval)
-					if err == nil {
-						includes = matches
-					} else {
-						add_bad_line(err)
-					}
+				if val == "" {
+					add_bad_line(fmt.Errorf("Empty include paths not allowed"))
 				} else {
-					add_bad_line(err)
+					includes = glob_include(base_path_for_includes, val)
 				}
 			case "geninclude":
 				if aval, err := make_absolute(val); err == nil {
