@@ -84,12 +84,6 @@ func TestSentFdsAreKeptUntilAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unix.Close(window[0])
-	var ino uint64
-	var st unix.Stat_t
-	if err = unix.Fstat(window[1], &st); err != nil {
-		t.Fatal(err)
-	}
-	ino = uint64(st.Ino)
 	sent := window[1]
 	first, _ := encode_message(request{Id: 1, Cmd: "hello"})
 	second, _ := encode_message(request{Id: 2, Cmd: "attach"})
@@ -125,8 +119,17 @@ func TestSentFdsAreKeptUntilAnswered(t *testing.T) {
 	if !is_open(sent) {
 		t.Fatal("The socket was not kept after it was sent")
 	}
-	if err = unix.Fstat(sent, &st); err != nil || uint64(st.Ino) != ino {
-		t.Fatal("The kept file descriptor is not the socket that was sent")
+	// its number could have been re-used, so check that it is still connected to the
+	// other end. Inode numbers of sockets are not used as they fail on macOS.
+	if _, err = unix.Write(sent, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err = unix.SetNonblock(window[0], true); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 2)
+	if n, err := unix.Read(window[0], buf); err != nil || string(buf[:n]) != "x" {
+		t.Fatalf("The kept file descriptor is not the socket that was sent: %v", err)
 	}
 	event, _ := encode_message(message{Event: event_exited})
 	answer, _ := encode_message(message{Id: 1})
