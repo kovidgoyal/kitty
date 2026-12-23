@@ -2024,6 +2024,7 @@ close_os_window(ChildMonitor *self, OSWindow *os_window) {
         if (!global_state.is_wayland) {
             x = os_window->before_fullscreen.x;
             y = os_window->before_fullscreen.y;
+            move_to_monitor_of_fullscreen_window(os_window, &x, &y);
         }
     }
     bool is_layer_shell = os_window->is_layer_shell;

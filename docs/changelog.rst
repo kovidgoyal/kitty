@@ -287,6 +287,11 @@ Detailed list of changes
   shader-slang development files and a C++ compiler and, for the Vulkan
   driver, the Vulkan headers
 
+- :opt:`remember_window_position` now also applies to an OS window created when
+  there are no others, such as by clicking the dock icon on macOS. Also fix the
+  wrong position being remembered for fullscreen OS windows, and the position
+  being ignored after closing one on macOS (:pull:`11161`)
+
 - Fix several crashes: when pressing a key immediately after clicking a
   hyperlink that opens an overlay window (:iss:`10953`), when a watcher
   resizes the window during a soft reset (:iss:`11083`), when rendering long runs of text in a smaller area with the

@@ -676,6 +676,9 @@ def glfw_primary_monitor_size() -> tuple[int, int]:
 def glfw_get_monitor_geometry() -> tuple[tuple[int, int, int, int], ...]:
     pass
 
+def glfw_get_monitor_workarea() -> tuple[tuple[int, int, int, int], ...]:
+    pass
+
 def set_default_window_icon(path: str) -> None:
     pass
 

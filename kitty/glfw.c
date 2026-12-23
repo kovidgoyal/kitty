@@ -3684,6 +3684,65 @@ primary_monitor_size(PYNOARG) {
     return Py_BuildValue("ii", mode->width, mode->height);
 }
 
+static void
+monitor_geometry(GLFWmonitor *monitor, int *x, int *y, int *width, int *height) {
+    *x = 0;
+    *y = 0;
+    glfwGetMonitorPos(monitor, x, y);
+    // mode can be NULL if the monitor has been disconnected
+    const GLFWvidmode *mode = glfwGetVideoMode(monitor);
+    *width = mode ? mode->width : 0;
+    *height = mode ? mode->height : 0;
+}
+
+static bool
+monitor_containing(int px, int py, int *x, int *y, int *width, int *height) {
+    int count = 0;
+    GLFWmonitor **monitors = glfwGetMonitors(&count);
+    for (int i = 0; monitors && i < count; i++) {
+        monitor_geometry(monitors[i], x, y, width, height);
+        if (*x <= px && px < *x + *width && *y <= py && py < *y + *height) return true;
+    }
+    return false;
+}
+
+// A fullscreen OS window can be moved to another monitor, in which case move the
+// position it had before being made fullscreen to the same place on that monitor
+void
+move_to_monitor_of_fullscreen_window(OSWindow *w, int *x, int *y) {
+    int cx = 0, cy = 0, cw = 0, ch = 0;
+    glfwGetWindowPos(w->handle, &cx, &cy);
+    glfwGetWindowSize(w->handle, &cw, &ch);
+    const int bw = w->before_fullscreen.w, bh = w->before_fullscreen.h;
+    int fx, fy, fwidth, fheight, tx, ty, twidth, theight;
+    if (!monitor_containing(*x + bw / 2, *y + bh / 2, &fx, &fy, &fwidth, &fheight)) return;
+    if (!monitor_containing(cx + cw / 2, cy + ch / 2, &tx, &ty, &twidth, &theight)) return;
+    if (fx == tx && fy == ty) return;
+    int dx = *x - fx, dy = *y - fy;
+    // the new monitor can be smaller
+    if (dx >= twidth) dx = 0;
+    if (dy >= theight) dy = 0;
+    *x = tx + dx;
+    *y = ty + dy;
+}
+
+static PyObject *
+get_monitor_workarea(PYNOARG) {
+    int count = 0;
+    GLFWmonitor **monitors = glfwGetMonitors(&count);
+    if (count <= 0 || !monitors) return PyTuple_New(0);
+    RAII_PyObject(result, PyTuple_New(count));
+    if (!result) return NULL;
+    for (int i = 0; i < count; i++) {
+        int xpos = 0, ypos = 0, width = 0, height = 0;
+        glfwGetMonitorWorkarea(monitors[i], &xpos, &ypos, &width, &height);
+        PyObject *workarea = Py_BuildValue("iiii", xpos, ypos, width, height);
+        if (!workarea) return NULL;
+        PyTuple_SET_ITEM(result, i, workarea);
+    }
+    return Py_NewRef(result);
+}
+
 static PyObject *
 get_monitor_geometry(PYNOARG) {
     // The full area of every monitor, unlike the work area this does not change
@@ -3694,11 +3753,9 @@ get_monitor_geometry(PYNOARG) {
     RAII_PyObject(result, PyTuple_New(count));
     if (!result) return NULL;
     for (int i = 0; i < count; i++) {
-        int xpos = 0, ypos = 0;
-        glfwGetMonitorPos(monitors[i], &xpos, &ypos);
-        // mode can be NULL if the monitor has been disconnected
-        const GLFWvidmode *mode = glfwGetVideoMode(monitors[i]);
-        PyObject *geometry = Py_BuildValue("iiii", xpos, ypos, mode ? mode->width : 0, mode ? mode->height : 0);
+        int xpos, ypos, width, height;
+        monitor_geometry(monitors[i], &xpos, &ypos, &width, &height);
+        PyObject *geometry = Py_BuildValue("iiii", xpos, ypos, width, height);
         if (!geometry) return NULL;
         PyTuple_SET_ITEM(result, i, geometry);
     }
@@ -4575,6 +4632,7 @@ static PyMethodDef module_methods[] = {
     {"glfw_get_system_color_theme", (PyCFunction)glfw_get_system_color_theme, METH_VARARGS, ""},
     {"glfw_primary_monitor_size", (PyCFunction)primary_monitor_size, METH_NOARGS, ""},
     {"glfw_get_monitor_geometry", (PyCFunction)get_monitor_geometry, METH_NOARGS, ""},
+    {"glfw_get_monitor_workarea", (PyCFunction)get_monitor_workarea, METH_NOARGS, ""},
     {"glfw_get_monitor_names", (PyCFunction)get_monitor_names, METH_NOARGS, ""},
     {"glfw_primary_monitor_content_scale", (PyCFunction)primary_monitor_content_scale, METH_NOARGS, ""},
     {NULL, NULL, 0, NULL} /* Sentinel */

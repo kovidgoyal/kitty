@@ -241,6 +241,7 @@ class Resume:
             tm: TabManager = self.boss.os_window_map[self.add_os_window(session)]
             self.placeholder = tm.active_window
             assert self.placeholder is not None
+            self.placeholder.is_resume_placeholder = True
         return self.placeholder
 
     def if_still_wanted(self, action: Callable[[], None]) -> None:

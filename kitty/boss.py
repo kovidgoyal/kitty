@@ -122,6 +122,7 @@ from .fast_data_types import (
     get_tab_being_dragged,
     get_window_being_dragged,
     glfw_get_monitor_geometry,
+    glfw_get_monitor_workarea,
     global_font_size,
     grab_keyboard,
     is_layer_shell_supported,
@@ -166,7 +167,7 @@ from .layout.base import set_layout_options
 from .notifications import NotificationManager
 from .options.types import Options, choices_for_background_image_layout, nullable_colors
 from .options.utils import KeyboardMode, KeyDefinition, MapType, clamp_font_size
-from .os_window_size import initial_window_size_func, remembered_window_position
+from .os_window_size import initial_window_size_func, remembered_window_position, remembered_window_state
 from .popups import pad_popup, popup_for_choices, popup_for_line
 from .scrollback_pager import (
     LiveHistoryFeed,
@@ -554,6 +555,12 @@ class VisualSelect:
             focus_os_window(self.prev_os_window_id, True)
 
 
+def shows_only_placeholders(tm: TabManager) -> bool:
+    "Such OS windows are closed once the real windows have been created"
+    windows = tuple(w for tab in tm for w in tab)
+    return bool(windows) and all(w.is_resume_placeholder for w in windows)
+
+
 class Boss:
     def __init__(
         self,
@@ -672,10 +679,15 @@ class Boss:
             wname = wname or getattr(startup_session, 'os_window_name', None) or self.args.name or wclass
             wtitle = override_title or getattr(startup_session, 'os_window_title', None) or self.args.title
             window_state = window_state or getattr(startup_session, 'os_window_state', None)
+            # the first of the real OS windows takes the place of the last closed one
+            replaces_last_closed = all(shows_only_placeholders(tm) for tm in self.os_window_map.values())
+            if window_state is None and replaces_last_closed:
+                has_size = bool(getattr(startup_session, 'os_window_size', None))
+                window_state = remembered_window_state(opts_for_size or get_options(), self.cached_values, has_size)
             wstate = parse_os_window_state(window_state) if window_state is not None else None
             if x is None and y is None and startup_session is not None and startup_session.os_window_position is not None and not is_wayland():
                 x, y = startup_session.os_window_position
-            if x is None and y is None and not self.os_window_map:
+            if x is None and y is None and replaces_last_closed:
                 x, y = remembered_window_position(get_options(), self.cached_values)
             with startup_notification_handler(do_notify=startup_id is not None, startup_id=startup_id) as pre_show_callback:
                 os_window_id = create_os_window(
@@ -2808,6 +2820,7 @@ class Boss:
             if opts.remember_window_position and not is_wayland() and not self.os_window_map:
                 self.cached_values['window-pos'] = x, y
                 self.cached_values['monitor-geometry'] = glfw_get_monitor_geometry()
+                self.cached_values['monitor-workarea'] = glfw_get_monitor_workarea()
             self.cached_values['window-size'] = viewport_width, viewport_height
             self.cached_values['window-state'] = 'maximized' if was_maximized else 'normal'
         if tm is not None:

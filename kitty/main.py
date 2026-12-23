@@ -70,7 +70,7 @@ from .logout_session import (
 )
 from .options.types import Options, defaults
 from .options.utils import DELETE_ENV_VAR
-from .os_window_size import edge_spacing, initial_window_size_func, remembered_window_position
+from .os_window_size import edge_spacing, initial_window_size_func, remembered_window_position, remembered_window_state
 from .types import LayerShellConfig
 from .utils import (
     cleanup_ssh_control_masters,
@@ -403,8 +403,8 @@ def _run_app(opts: Options, args: CLIOptions, bad_lines: Sequence[BadLine] = (),
             getattr(startup_sessions[0], 'os_window_state', None) if startup_sessions else None
         )
         # Remember the maximized state from the previous session, if enabled and no size is specified in the session.
-        if window_state is None and opts.remember_window_size and not (startup_sessions and startup_sessions[0].os_window_size):
-            window_state = cached_values.get('window-state') or None
+        if window_state is None:
+            window_state = remembered_window_state(opts, cached_values, bool(startup_sessions and startup_sessions[0].os_window_size))
         wstate = parse_os_window_state(window_state) if window_state is not None else None
 
         with startup_notification_handler(extra_callback=run_app.first_window_callback) as pre_show_callback:
