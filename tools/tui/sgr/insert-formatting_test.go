@@ -33,4 +33,23 @@ func TestInsertFormatting(t *testing.T) {
 		"A\x1b[37mB\x1b[1mC\x1b[221mDE\x1b[39m\x1b[221m",
 		NewSpan(1, 11).SetForeground(7).SetClosingForeground(nil),
 	)
+	// no empty parameters, which would reset all formatting
+	test(
+		"abc",
+		"a\x1b[4:3;31mb\x1b[39mc",
+		NewSpan(1, 1).SetUnderlineStyle(Curly_underline).SetForeground(1).SetClosingForeground(nil),
+	)
+	// the closing underline style does not change the opening one
+	test(
+		"abc",
+		"a\x1b[4:3mb\x1b[4:1mc",
+		NewSpan(1, 1).SetUnderlineStyle(Curly_underline).SetClosingUnderlineStyle(Straight_underline),
+	)
+	// a span that starts where the previous one ends
+	test(
+		"abcd",
+		"\x1b[37mab\x1b[39m\x1b[37mcd\x1b[39m",
+		NewSpan(0, 2).SetForeground(7).SetClosingForeground(nil),
+		NewSpan(2, 2).SetForeground(7).SetClosingForeground(nil),
+	)
 }

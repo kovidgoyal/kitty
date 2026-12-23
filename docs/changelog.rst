@@ -684,6 +684,25 @@ Detailed list of changes
 - Fix the VPR escape code stopping at the bottom margin of the scroll region
   when not in origin mode, unlike in xterm
 
+- diff kitten: Fix the changed part of a line not being highlighted when the
+  added or removed text is the same as the text next to it, as when ``x = 1``
+  is changed to ``x = 1 1``, or when a non-ASCII character is changed into
+  another one, as when ``café`` is changed to ``cafè`` (:pull:`11189`)
+
+- diff kitten: Fix a character not being highlighted when :opt:`kitten-diff.word_regex`
+  matches pieces of a line that touch each other
+
+- diff kitten: Fix nothing being highlighted in a changed line when only the
+  text between words, such as the whitespace, is changed and
+  :opt:`kitten-diff.word_diff_mode` is ``words``
+
+- diff kitten: Fix nothing being highlighted when the change is to only part of
+  a character made of multiple code points, such as the skin tone of an emoji or
+  a combining accent
+
+- diff kitten: Fix highlighted whitespace not being shown as highlighted when it
+  follows other whitespace
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
