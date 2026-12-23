@@ -625,8 +625,6 @@ static void _glfwUpdateNotchCover(_GLFWwindow *);
 
 static void flush_focus_loss_text(_GLFWwindow *window);
 
-static void update_titlebar_button_visibility_after_fullscreen_transition(_GLFWwindow *w, bool traditional, bool made_fullscreen);
-
 static void make_window_fullscreen_after_show(unsigned long long timer_id, void *data);
 
 @implementation GLFWWindowDelegate
