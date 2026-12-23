@@ -674,9 +674,17 @@ func TestDomainResize(t *testing.T) {
 func TestDomainProcessInfo(t *testing.T) {
 	d := run_daemon(t)
 	c := d.connect()
+	uid, conn := c.run(`set -m; cd /usr; sleep 101 & sleep 102; echo status=$?; kill $!; cd /; exec sleep 103`)
 	wait_for := func(what string, cond func(p *process_info_event) bool) {
 		t.Helper()
 		eventually(t, what, func() bool {
+			// Processes are only looked up again after output, once two lookups
+			// agree. The programs here output nothing and can take longer than
+			// that to start, so keep asking.
+			w := d.find_window(uid)
+			w.mu.Lock()
+			w.schedule_process_info()
+			w.mu.Unlock()
 			c.list() // reads the events
 			return cond(&c.processes)
 		})
@@ -685,7 +693,6 @@ func TestDomainProcessInfo(t *testing.T) {
 		// under emulation, such as with qemu-user, the cmdline starts with that of the emulator
 		return len(p) > 0 && strings.HasSuffix(" "+strings.Join(p[len(p)-1].Cmdline, " "), " sleep "+arg)
 	}
-	uid, conn := c.run(`set -m; cd /usr; sleep 101 & sleep 102; echo status=$?; kill $!; cd /; exec sleep 103`)
 	wait_for("the background and foreground processes", func(p *process_info_event) bool {
 		return p.Uid == uid && is_sleep(p.Foreground, "102") && is_sleep(p.Background, "101") && p.Foreground[0].Cwd == "/usr" && p.Root.Cwd == "/usr"
 	})
