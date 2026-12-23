@@ -2146,6 +2146,20 @@ intercept_cocoa_fullscreen(GLFWwindow *w) {
     global_state.callback_os_window = NULL;
     return true;
 }
+
+static void
+cocoa_fullscreen_changed(GLFWwindow *w, bool is_fullscreen) {
+    // Not using set_callback_window() as this can be called from within other callbacks
+    OSWindow *osw = os_window_for_glfw_window(w);
+    if (!osw) return;
+    // intercept_cocoa_fullscreen() assumes the transition will succeed, which it might not
+    const bool os_forces_opaque = is_fullscreen && !OPT(macos_traditional_fullscreen);
+    if (osw->background_opacity.os_forces_opaque != os_forces_opaque) {
+        osw->background_opacity.os_forces_opaque = os_forces_opaque;
+        osw->redraw_count = 1;
+        request_tick_callback();
+    }
+}
 #endif
 
 static void
@@ -2802,6 +2816,7 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
 #ifdef __APPLE__
     if (OPT(macos_option_as_alt)) glfwSetCocoaTextInputFilter(glfw_window, filter_option);
     glfwSetCocoaToggleFullscreenIntercept(glfw_window, intercept_cocoa_fullscreen);
+    glfwSetCocoaFullscreenChangedCallback(glfw_window, cocoa_fullscreen_changed);
     glfwCocoaSetWindowResizeCallback(glfw_window, cocoa_os_window_resized);
 #endif
     send_prerendered_sprites_for_window(w);

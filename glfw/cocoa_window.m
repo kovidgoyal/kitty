@@ -627,6 +627,11 @@ static void flush_focus_loss_text(_GLFWwindow *window);
 
 static void make_window_fullscreen_after_show(unsigned long long timer_id, void *data);
 
+static void
+report_fullscreen_change(_GLFWwindow *w, bool is_fullscreen) {
+    if (w->ns.fullscreenChangedCallback) w->ns.fullscreenChangedCallback((GLFWwindow *)w, is_fullscreen);
+}
+
 @implementation GLFWWindowDelegate
 
 - (instancetype)initWithGlfwWindow:(_GLFWwindow *)initWindow {
@@ -802,6 +807,7 @@ static void make_window_fullscreen_after_show(unsigned long long timer_id, void 
     if (window) {
         window->ns.in_fullscreen_transition = false;
         window->ns.fullscreen_after_show_retries = 0;
+        report_fullscreen_change(window, true);
     }
     [self performSelector:@selector(request_delayed_cursor_update:) withObject:nil afterDelay:0.3];
 }
@@ -811,6 +817,7 @@ static void make_window_fullscreen_after_show(unsigned long long timer_id, void 
     if (!window) return;
     window->ns.in_fullscreen_transition = false;
     update_titlebar_button_visibility_after_fullscreen_transition(window, false, false);
+    report_fullscreen_change(window, false);
     // macOS refuses to make a window fullscreen while it is switching spaces,
     // for example, when kitty is activated by clicking its dock icon, so try again.
     if (window->ns.fullscreen_after_show_retries) {
@@ -824,10 +831,19 @@ static void make_window_fullscreen_after_show(unsigned long long timer_id, void 
     if (window) window->ns.in_fullscreen_transition = true;
 }
 
+- (void)windowDidFailToExitFullScreen:(NSWindow *)nswindow {
+    (void)nswindow;
+    if (!window) return;
+    window->ns.in_fullscreen_transition = false;
+    update_titlebar_button_visibility_after_fullscreen_transition(window, false, true);
+    report_fullscreen_change(window, true);
+}
+
 - (void)windowDidExitFullScreen:(NSNotification *)notification {
     (void)notification;
     if (window) {
         window->ns.in_fullscreen_transition = false;
+        report_fullscreen_change(window, false);
         if (window->ns.in_traditional_fullscreen) {
             // macOS finished its Cocoa exit (cleared NSWindowStyleMaskFullScreen).
             // Defer restoration to the next run loop iteration because calling
@@ -4290,6 +4306,15 @@ glfwSetCocoaTextInputFilter(GLFWwindow *handle, GLFWcocoatextinputfilterfun call
     _GLFW_REQUIRE_INIT_OR_RETURN(nil);
     GLFWcocoatextinputfilterfun previous = window->ns.textInputFilterCallback;
     window->ns.textInputFilterCallback = callback;
+    return previous;
+}
+
+GLFWAPI GLFWcocoafullscreenchangedfun
+glfwSetCocoaFullscreenChangedCallback(GLFWwindow *handle, GLFWcocoafullscreenchangedfun callback) {
+    _GLFWwindow *window = (_GLFWwindow *)handle;
+    _GLFW_REQUIRE_INIT_OR_RETURN(nil);
+    GLFWcocoafullscreenchangedfun previous = window->ns.fullscreenChangedCallback;
+    window->ns.fullscreenChangedCallback = callback;
     return previous;
 }
 

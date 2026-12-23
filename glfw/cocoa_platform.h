@@ -68,6 +68,7 @@ typedef bool (*GLFWhandleurlopen)(const char *);
 typedef void (*GLFWapplicationwillfinishlaunchingfun)(bool);
 typedef bool (*GLFWcocoatogglefullscreenfun)(GLFWwindow *);
 typedef void (*GLFWcocoarenderframefun)(GLFWwindow *);
+typedef void (*GLFWcocoafullscreenchangedfun)(GLFWwindow *, bool);
 
 typedef VkFlags VkMacOSSurfaceCreateFlagsMVK;
 typedef VkFlags VkMetalSurfaceCreateFlagsEXT;
@@ -174,6 +175,8 @@ typedef struct _GLFWwindowNS {
     GLFWcocoatextinputfilterfun textInputFilterCallback;
     // The toggle fullscreen intercept callback
     GLFWcocoatogglefullscreenfun toggleFullscreenCallback;
+    // Called when a Cocoa fullscreen transition ends, successfully or not
+    GLFWcocoafullscreenchangedfun fullscreenChangedCallback;
     // Dead key state
     UInt32 deadKeyState;
 

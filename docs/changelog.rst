@@ -298,6 +298,9 @@ Detailed list of changes
   the session file and the one remembered because of :opt:`remember_window_size`.
   Its default is now :code:`auto`
 
+- macOS: Fix an OS window losing its transparency or being unable to toggle
+  fullscreen when macOS fails to make it enter or leave fullscreen
+
 - :opt:`remember_window_position` now also applies to an OS window created when
   there are no others, such as by clicking the dock icon on macOS. Also fix the
   wrong position being remembered for fullscreen OS windows, and the position
