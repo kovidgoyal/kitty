@@ -34,6 +34,7 @@ func (c CombinedScore) String() string {
 type ignore_file_with_prefix struct {
 	impl   ignorefiles.IgnoreFile
 	prefix string
+	is_git bool // the rules come from git and so apply only to their own repository
 }
 
 func (i *ignore_file_with_prefix) is_ignored(name string, ftype fs.FileMode) (ans bool, was_match bool) {
@@ -326,7 +327,7 @@ func (fss *FileSystemScanner) worker() {
 		sortable = sortable[:0]
 		ignoreable = ignoreable[:0]
 		ignore_files_copied := false
-		add_ignore_file_from_impl := func(impl ignorefiles.IgnoreFile) {
+		add_ignore_file_from_impl := func(impl ignorefiles.IgnoreFile, is_git bool) {
 			// we want ignore_files to be a copy as we dont want to
 			// change the underlying array of ignore_files as it is
 			// referenced by multiple ResultItems
@@ -336,13 +337,13 @@ func (fss *FileSystemScanner) worker() {
 				copy(n, ignore_files)
 				ignore_files = n
 			}
-			ignore_files = append(ignore_files, ignore_file_with_prefix{impl: impl})
+			ignore_files = append(ignore_files, ignore_file_with_prefix{impl: impl, is_git: is_git})
 		}
-		add_ignore_file := func(path string) {
+		add_ignore_file := func(path string, is_git bool) {
 			if data, rerr := fss.file_reader(path); rerr == nil {
 				impl := ignorefiles.NewGitignore()
 				if rerr = impl.LoadString(utils.UnsafeBytesToString(data)); rerr == nil && impl.Len() > 0 {
-					add_ignore_file_from_impl(impl)
+					add_ignore_file_from_impl(impl, is_git)
 				}
 			}
 		}
@@ -408,23 +409,25 @@ func (fss *FileSystemScanner) worker() {
 		}
 		if fss.respect_ignores {
 			if is_root && fss.global_ignore.Len() > 0 {
-				add_ignore_file_from_impl(fss.global_ignore)
+				add_ignore_file_from_impl(fss.global_ignore, false)
 			}
 			if has_dot_git {
 				in_git_tree = true
+				// git rules of an enclosing repository do not apply inside this one
+				ignore_files = utils.Filter(ignore_files, func(f ignore_file_with_prefix) bool { return !f.is_git })
 				if fss.global_gitignore.Len() > 0 {
-					add_ignore_file_from_impl(fss.global_gitignore)
+					add_ignore_file_from_impl(fss.global_gitignore, true)
 				}
 				if path, found := fss.git_exclude_path(dir, dot_git, dot_git_is_file); found {
-					add_ignore_file(path)
+					add_ignore_file(path, true)
 				}
 			}
 			// .gitignore files apply anywhere inside a working tree
 			if in_git_tree && has_git_ignore {
-				add_ignore_file(dir + ".gitignore")
+				add_ignore_file(dir+".gitignore", true)
 			}
 			if has_dot_ignore {
-				add_ignore_file(dir + ".ignore")
+				add_ignore_file(dir+".ignore", false)
 			}
 		}
 		final_entries := sortable
@@ -468,7 +471,8 @@ func (fss *FileSystemScanner) worker() {
 			if len(ignf) != 0 {
 				name := filepath.Base(relpath) + string(os.PathSeparator)
 				ignore_files = utils.Map(func(ignore_file ignore_file_with_prefix) ignore_file_with_prefix {
-					return ignore_file_with_prefix{impl: ignore_file.impl, prefix: ignore_file.prefix + name}
+					ignore_file.prefix += name
+					return ignore_file
 				}, ignf)
 			}
 		} else {

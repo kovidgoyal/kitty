@@ -223,6 +223,11 @@ func TestChooseFilesGitRepos(t *testing.T) {
 		"r/sm/y":                         "",
 		"r/sm/z":                         "",
 		"r/x":                            "",
+		"r/.gitignore":                   "q",
+		"r/.ignore":                      "i",
+		"r/q":                            "",
+		"r/sm/q":                         "",
+		"r/sm/i":                         "",
 		// .gitignore files in sub directories of a repository
 		"r/s/.gitignore": "n\n/a",
 		"r/s/a":          "",
@@ -249,7 +254,7 @@ func TestChooseFilesGitRepos(t *testing.T) {
 	}
 	actual := utils.Map(func(x ResultItem) string { return x.text }, s.Batch(&CollectionIndex{}))
 	// batches are in breadth first order with the entries of each directory sorted
-	if diff := cmp.Diff(strings.Split(`p r w p/n r/s r/sm w/y r/s/t r/sm/z r/s/t/a`, ` `), actual); diff != "" {
+	if diff := cmp.Diff(strings.Split(`p r w p/n r/s r/sm w/y r/s/t r/sm/q r/sm/x r/sm/z r/s/t/a`, ` `), actual); diff != "" {
 		t.Fatalf("Incorrect ignoring:\n%s", diff)
 	}
 }
