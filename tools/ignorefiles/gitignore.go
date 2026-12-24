@@ -146,40 +146,66 @@ func anchored_simple_match(path string, parts []string) bool {
 }
 
 func anchored_full_match(path string, parts []string) bool {
-	pos, last := 0, len(parts)-1
-	for pos <= last && path != "" {
+	for ; len(parts) > 0 && parts[0] != "**"; parts = parts[1:] {
+		if path == "" {
+			return false
+		}
 		var name string
 		name, path, _ = strings.Cut(path, "/")
-		switch parts[pos] {
-		case "**":
-			for pos+1 < len(parts) && parts[pos+1] == "**" {
-				pos++
-			}
-			if pos == last {
-				return true
-			}
-			pos++
-			for {
-				matches, err := filepath.Match(parts[pos], name)
-				if err != nil {
-					return false
-				}
-				if matches {
-					return anchored_full_match(path, parts[pos+1:])
-				}
-				if path == "" {
-					return false
-				}
-				name, path, _ = strings.Cut(path, "/")
-			}
-		default:
-			if matches, err := filepath.Match(parts[pos], name); err != nil || !matches {
-				return false
-			}
-			pos++
+		if matches, err := filepath.Match(parts[0], name); err != nil || !matches {
+			return false
 		}
 	}
-	return path == "" && pos > last
+	if len(parts) == 0 {
+		return path == ""
+	}
+	for len(parts) > 0 && parts[0] == "**" {
+		parts = parts[1:]
+	}
+	if len(parts) == 0 {
+		return path != ""
+	}
+	// ** can match any number of directories, so try what follows it at every level
+	for path != "" {
+		if anchored_full_match(path, parts) {
+			return true
+		}
+		_, path, _ = strings.Cut(path, "/")
+	}
+	return false
+}
+
+// Convert the character classes in a gitignore glob to the syntax used by
+// filepath.Match(), which negates them only with ^, not ! and needs a leading ]
+// to be escaped.
+func convert_character_classes(glob string) string {
+	if !strings.Contains(glob, "[") {
+		return glob
+	}
+	ans := strings.Builder{}
+	in_class := false
+	for i := 0; i < len(glob); i++ {
+		ch := glob[i]
+		ans.WriteByte(ch)
+		switch {
+		case ch == '\\' && i+1 < len(glob):
+			i++
+			ans.WriteByte(glob[i])
+		case ch == '[' && !in_class:
+			in_class = true
+			if i+1 < len(glob) && (glob[i+1] == '!' || glob[i+1] == '^') {
+				i++
+				ans.WriteByte('^')
+			}
+			if i+1 < len(glob) && glob[i+1] == ']' {
+				i++
+				ans.WriteString(`\]`)
+			}
+		case ch == ']':
+			in_class = false
+		}
+	}
+	return ans.String()
 }
 
 // Parse a line from a .gitignore file, see man gitignore for the syntax
@@ -238,6 +264,9 @@ func CompileGitIgnoreLine(line string) (ans GitPattern, skipped_line bool) {
 	if len(ans.parts) == 0 {
 		skipped_line = true
 		return
+	}
+	for i, part := range ans.parts {
+		ans.parts[i] = convert_character_classes(part)
 	}
 	if len(ans.parts) == 1 {
 		pattern := ans.parts[0]

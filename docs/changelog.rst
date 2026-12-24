@@ -257,6 +257,9 @@ Detailed list of changes
   <kitten-choose_files.max_depth>` option to limit how deep the directory scan
   goes (:iss:`10798`)
 
+- :doc:`choose-files </kittens/choose-files>`: Fix :file:`.gitignore` patterns that
+  use ``[!...]`` or have anything after ``**`` not matching the same files as git
+
 - Remote control: Automatically remove stale sockets left behind by a killed
   kitty when using :option:`kitty --listen-on`
 
