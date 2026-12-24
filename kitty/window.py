@@ -110,7 +110,7 @@ from .fast_data_types import (
 from .keys import keyboard_mode_name, mod_mask
 from .notifications import NotificationManager
 from .options.types import Options
-from .options.utils import mouse_wheel_buttons
+from .options.utils import DELETE_ENV_VAR, mouse_wheel_buttons
 from .program_status import ProgramStatus
 from .progress import Progress
 from .rgb import color_from_int, to_color
@@ -2334,7 +2334,7 @@ class Window:
             env, cwd = self.child.foreground_environ, self.child.foreground_cwd
             if self.child.remote_domain:
                 # those are of the other computer, which must not affect programs run on this one
-                env, cwd = default_env().copy(), None
+                env, cwd = {k: v for k, v in default_env().items() if v is not DELETE_ENV_VAR}, None
             env['KITTY_CHILD_CMDLINE'] = ' '.join(map(shlex.quote, self.child.cmdline))
             try:
                 subprocess.Popen(cb, env=env, cwd=cwd, preexec_fn=clear_handled_signals)

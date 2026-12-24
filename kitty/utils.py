@@ -84,8 +84,13 @@ def expandvars(val: str, env: Mapping[str, str] = {}, fallback_to_os_env: bool =
     """
 
     def sub(m: 'Match[str]') -> str:
+        from .options.utils import DELETE_ENV_VAR
+
         key = m.group(1) or m.group(2)
         result = env.get(key)
+        if result is DELETE_ENV_VAR:
+            # removed with env NAME, so it is not set, even if kitty itself has it
+            return m.group()
         if result is None and fallback_to_os_env:
             result = os.environ.get(key)
         if result is None:

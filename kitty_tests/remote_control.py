@@ -781,6 +781,9 @@ class TestRemoteControl(BaseTest):
             for k in names:
                 kitten_env(k)
                 self.assertIsNone(window_env().get(k), k)
+            # a removed variable is not set, so references to it are left as is
+            kitten_env('NEW=$FROM_KITTY_ENV')
+            self.ae(window_env().get('NEW'), '$FROM_KITTY_ENV')
             kitten_env('FROM_KITTY_ENV=again')
             self.ae(window_env().get('FROM_KITTY_ENV'), 'again')
 
