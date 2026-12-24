@@ -62,6 +62,8 @@ type image_render_data struct {
 	src_rect image_rect
 	// Where to draw it, in normalized device co-ords: x is from -1 (left) to 1, y from -1 (top) to 1
 	dest_rect image_rect
+	// The image is not sampled outside this rectangle, in texture co-ords
+	sample_rect image_rect
 	// The number of placements, starting with this one, drawn together, see grman_update_layers()
 	group_count uint32
 	z_index     int32
@@ -222,6 +224,10 @@ func (self *graphics_manager) update_layers(
 			rd := image_render_data{
 				dest_rect: r, src_rect: ref.src_rect, z_index: ref.z_index, image_id: img.internal_id, ref_id: ref.internal_id,
 				indexed_px_sz: img.indexed_px_sz, smooth_scroll_region: region_idx,
+				sample_rect: image_rect{right: 1, bottom: 1},
+			}
+			if ref.clamp_sampling {
+				rd.sample_rect = ref.sample_rect
 			}
 			if img.indexed_px_sz != 0 {
 				// The rect is in normalized device co-ordinates, so allow for rounding errors

@@ -843,6 +843,9 @@ Detailed list of changes
 - Graphics protocol: Fix scaled up images and window logos fading out at their
   edges, as their outermost pixels were blended with transparency
 
+- Graphics protocol: A new :ref:`k key <graphics_clamp_sampling>` for placements, to prevent pixels outside the
+  source rectangle from showing at its edges when scaled, for sprite sheets
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

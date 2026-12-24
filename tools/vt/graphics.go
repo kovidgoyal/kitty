@@ -61,6 +61,9 @@ type image_ref struct {
 	start_row, start_column                                                                  int32
 	client_id                                                                                uint32
 	src_rect                                                                                 image_rect
+	// The centers of the outermost pixels of the source rectangle the client asked for, see ImageRef in graphics.h
+	sample_rect    image_rect
+	clamp_sampling bool
 	// The internal id of the virtual ref a cell image was created from, which is a cell image if this is not zero
 	virtual_ref_id uint64
 	// Virtual refs are not displayed but are prototypes for the refs placed using Unicode placeholders
@@ -478,6 +481,7 @@ func (b *query_keys) put(g *GraphicsCommand) {
 	b.uint('r', g.Num_lines)
 	b.one('C', g.Cursor_movement)
 	b.one('U', g.Unicode_placement)
+	b.one('k', g.Clamp_sampling)
 	b.int('z', g.Z_index)
 	b.uint('P', g.Parent_id)
 	b.uint('Q', g.Parent_placement_id)

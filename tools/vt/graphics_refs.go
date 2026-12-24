@@ -31,6 +31,14 @@ func (ref *image_ref) update_src_rect(img *graphics_image) {
 	ref.src_rect.bottom = (ref.src_y + ref.src_height) / float32(img.height)
 }
 
+// Matches update_sample_rect()
+func (ref *image_ref) update_sample_rect(img *graphics_image) {
+	ref.sample_rect.left = (ref.src_x + 0.5) / float32(img.width)
+	ref.sample_rect.right = (ref.src_x + ref.src_width - 0.5) / float32(img.width)
+	ref.sample_rect.top = (ref.src_y + 0.5) / float32(img.height)
+	ref.sample_rect.bottom = (ref.src_y + ref.src_height - 0.5) / float32(img.height)
+}
+
 // Matches update_dest_rect()
 func (ref *image_ref) update_dest_rect(num_cols, num_rows uint32, cell cell_pixel_size) {
 	auto_cols, auto_rows := num_cols == 0, num_rows == 0
@@ -197,6 +205,8 @@ func (self *graphics_manager) handle_put_command(g *GraphicsCommand, c *Cursor, 
 		ref.client_id = g.Placement_id
 	}
 	ref.update_src_rect(img)
+	ref.clamp_sampling = g.Clamp_sampling == 1
+	ref.update_sample_rect(img)
 	ref.update_dest_rect(g.Num_cells, g.Num_lines, cell)
 	ref.parent.img = parent_id
 	ref.parent.ref = parent_placement_id

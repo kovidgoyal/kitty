@@ -569,6 +569,7 @@ def parsers(go_only: bool = False) -> str:
         'z': ('z_index', 'int'),
         'C': ('cursor_movement', 'uint'),
         'U': ('unicode_placement', 'uint'),
+        'k': ('clamp_sampling', 'uint'),
         'P': ('parent_id', 'uint'),
         'Q': ('parent_placement_id', 'uint'),
         'N': ('usage_hints', 'uint'),

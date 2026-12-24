@@ -42,7 +42,7 @@ typedef struct {
         int32_t z_index, gap;
     };
     size_t payload_sz;
-    uint32_t unicode_placement;
+    uint32_t unicode_placement, clamp_sampling;
     int32_t offset_from_parent_x, offset_from_parent_y;
 } GraphicsCommand;
 
@@ -52,6 +52,9 @@ typedef struct {
 
 typedef struct {
     ImageRect src_rect, dest_rect;
+    // When clamp_sampling is true, the image is never sampled outside sample_rect
+    ImageRect sample_rect;
+    bool clamp_sampling;
     gpu_texture_t texture_id;
     uint32_t group_count;
     int z_index;
@@ -95,6 +98,10 @@ typedef struct {
     int32_t start_row, start_column;
     uint32_t client_id;
     ImageRect src_rect;
+    // The centers of the outermost pixels of the source rectangle the client asked for. Unlike src_rect, this does
+    // not change when the placement is clipped, so that clipping does not change how the rest is drawn.
+    ImageRect sample_rect;
+    bool clamp_sampling;
     // Indicates whether this reference represents a cell ref that should be
     // removed when the corresponding cells are modified.
     // The internal id of the virtual ref this cell image was created from. Is a cell ref if this is non-zero.

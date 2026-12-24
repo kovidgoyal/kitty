@@ -196,6 +196,9 @@ func (p *placement) shown(x, y, columns, height, cw, ch int) (ans shown_image, o
 	}
 	ans = shown_image{n: p.n, id: g.Id, image: p.image, x: x, y: y, cmd: fmt.Sprintf(
 		"x=%d,y=%d,w=%d,h=%d,c=%d,r=%d,X=%d,Y=%d,z=%d", hz.src, v.src, hz.size, v.size, hz.cells, v.cells, hz.offset, v.offset, g.Z_index)}
+	if g.Clamp_sampling == 1 {
+		ans.cmd += ",k=1"
+	}
 	return ans, true
 }
 

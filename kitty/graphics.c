@@ -1337,6 +1337,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
             ECHO_UINT('r', num_lines);
             ECHO_ONE('C', cursor_movement);
             ECHO_ONE('U', unicode_placement);
+            ECHO_ONE('k', clamp_sampling);
             ECHO_INT('z', z_index);
             ECHO_UINT('P', parent_id);
             ECHO_UINT('Q', parent_placement_id);
@@ -1438,6 +1439,14 @@ clip_to_image(ImageRenderData *rd) {
             rd->dest_rect.top + (rd->dest_rect.bottom - rd->dest_rect.top) * (1.f - rd->src_rect.top) / (rd->src_rect.bottom - rd->src_rect.top);
         rd->src_rect.bottom = 1.f;
     }
+}
+
+static void
+update_sample_rect(ImageRef *ref, const Image *img) {
+    ref->sample_rect.left = (ref->src_x + 0.5f) / (float)img->width;
+    ref->sample_rect.right = (ref->src_x + ref->src_width - 0.5f) / (float)img->width;
+    ref->sample_rect.top = (ref->src_y + 0.5f) / (float)img->height;
+    ref->sample_rect.bottom = (ref->src_y + ref->src_height - 0.5f) / (float)img->height;
 }
 
 static void
@@ -1777,6 +1786,8 @@ handle_put_command(GraphicsManager *self, const GraphicsCommand *g, Cursor *c, b
     ref->num_rows = g->num_lines;
     if (img->client_id) ref->client_id = g->placement_id;
     update_src_rect(ref, img);
+    ref->clamp_sampling = g->clamp_sampling == 1;
+    update_sample_rect(ref, img);
     update_dest_rect(ref, g->num_cells, g->num_lines, cell);
     ref->parent.img = parent_id;
     ref->parent.ref = parent_placement_id;
@@ -1933,7 +1944,7 @@ grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t f
             snprintf(
                 p->cmd,
                 sizeof(p->cmd),
-                "\x1b_Ga=p,q=2,C=1,%si=%u,p=%u,x=%u,y=%u,w=%u,h=%u,c=%u,r=%u,X=%u,Y=%u,z=%d\x1b\\",
+                "\x1b_Ga=p,q=2,C=1,%si=%u,p=%u,x=%u,y=%u,w=%u,h=%u,c=%u,r=%u,X=%u,Y=%u,z=%d%s\x1b\\",
                 virtual_placements ? "U=1," : "",
                 client_id,
                 ref->client_id,
@@ -1945,7 +1956,8 @@ grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t f
                 ref->num_rows,
                 ref->cell_x_offset,
                 ref->cell_y_offset,
-                ref->z_index);
+                ref->z_index,
+                ref->clamp_sampling ? ",k=1" : "");
         }
     }
     if (count > 1) qsort(*ans, count, sizeof(**ans), cmp_pager_placements);
@@ -2102,6 +2114,8 @@ grman_update_layers(
             zero_at_ptr(rd);
             rd->dest_rect = r;
             rd->src_rect = ref->src_rect;
+            rd->clamp_sampling = ref->clamp_sampling;
+            rd->sample_rect = ref->clamp_sampling ? ref->sample_rect : (ImageRect){.right = 1.f, .bottom = 1.f};
             self->render_data.count++;
             rd->z_index = ref->z_index;
             rd->image_id = img->internal_id;
@@ -3817,11 +3831,13 @@ grman_render_data_as_python(GraphicsManager *self) {
             ans,
             i,
             Py_BuildValue(
-                "{sN sN sI si sK sK sI sO sI}",
+                "{sN sN sN sI si sK sK sI sO sI}",
                 "src_rect",
                 R(src_rect),
                 "dest_rect",
                 R(dest_rect),
+                "sample_rect",
+                R(sample_rect),
                 "group_count",
                 r->group_count,
                 "z_index",

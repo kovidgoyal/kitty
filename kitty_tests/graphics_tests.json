@@ -328,6 +328,14 @@
       {"ops": [["reset"]], "state": {"grman.disk_cache.total_size": 0}},
       {"comment": "An image scaled to 3 columns, whose height follows from its aspect ratio", "graphics": "a=T,f=24,i=3,s=20,v=40,c=3", "payload": {"repeat": "x", "times": 2400}, "written": "\\x1b_Gi=3;OK\\x1b\\\\", "cursor": {"x": 3, "y": 2}, "layers": [{"dest_rect": [-1.0, -1.0, -0.4, 0.2]}]}
     ]},
+    {"name": "graphics_put_clamp_sampling", "screen": {"cols": 10}, "steps": [
+      {"comment": "Without k=1 the whole image can be sampled", "graphics": "a=T,f=24,i=1,s=10,v=20,x=2,w=4,z=-1,C=1", "payload": {"repeat": "x", "times": 600}, "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layers": [{"src_rect": [0.2, 0, 0.6, 1], "sample_rect": [0, 0, 1, 1]}]},
+      {"comment": "With k=1 only the centers of the pixels of the source rectangle and between them", "graphics": "a=p,i=1,x=2,w=4,z=-1,C=1,k=1,p=1", "written": "\\x1b_Gi=1,p=1;OK\\x1b\\\\", "layers": [{}, {"src_rect": [0.2, 0, 0.6, 1], "sample_rect": [0.25, 0.025, 0.55, 0.975]}]},
+      {"comment": "Replacing the placement without k=1 turns it off", "graphics": "a=p,i=1,x=2,w=4,z=-1,C=1,p=1", "written": "\\x1b_Gi=1,p=1;OK\\x1b\\\\", "layers": [{}, {"sample_rect": [0, 0, 1, 1]}]},
+      {"comment": "Clipping at a margin does not change the sampled rectangle", "ops": [["reset"], ["set_margins", 1, 3]], "graphics": "a=T,f=24,i=2,s=10,v=80,c=1,r=2,k=1", "payload": {"repeat": "x", "times": 2400}, "layers": [{"src_rect": [0, 0, 1, 1], "sample_rect": [0.05, 0.00625, 0.95, 0.99375]}]},
+      {"ops": [["index"], ["index"]], "layers": [{"src_rect": [0, 0.5, 1, 1], "sample_rect": [0.05, 0.00625, 0.95, 0.99375]}]},
+      {"comment": "Support can be queried", "graphics": "a=q,i=3,e=p,k=1", "written": "\\x1b_Gi=3,e=p,k=1;OK\\x1b\\\\"}
+    ]},
     {"name": "graphics_put_with_pixel_offsets", "screen": {"cols": 10}, "steps": [
       {"comment": "A one cell image placed 5 pixels into its cell covers 2 columns and 2 lines", "graphics": "a=T,f=24,i=1,s=10,v=20,X=5,Y=5", "payload": {"repeat": "x", "times": 600}, "written": "\\x1b_Gi=1;OK\\x1b\\\\", "cursor": {"x": 2, "y": 1}}
     ]},

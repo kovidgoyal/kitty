@@ -198,14 +198,17 @@ func (st *screen_test_state) check_layers(expected []map[string]json.RawMessage,
 			// numbers are compared as float64, as JSON has no integers, so that 1 and 1.0 are equal as in Python
 			var gotv any
 			switch key {
-			case "src_rect", "dest_rect":
+			case "src_rect", "dest_rect", "sample_rect":
 				var rect []float64
 				if err := json.Unmarshal(raw, &rect); err != nil || len(rect) != 4 {
 					t.Fatalf("%s: invalid %s: %s", msg, key, raw)
 				}
 				r := got.src_rect
-				if key == "dest_rect" {
+				switch key {
+				case "dest_rect":
 					r = got.dest_rect
+				case "sample_rect":
+					r = got.sample_rect
 				}
 				for j, side := range []float32{r.left, r.top, r.right, r.bottom} {
 					if math.Abs(rect[j]-float64(side)) > 0.0001 {

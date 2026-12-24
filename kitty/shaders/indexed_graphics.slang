@@ -20,6 +20,8 @@ extern static const bool is_scaled = true;
 struct Params {
     float4 src_rect;
     float4 dest_rect;
+    // The image is not sampled outside this rectangle, in texture co-ords
+    float4 sample_rect;
     uint has_alpha;
     float extra_alpha;
 };
@@ -54,6 +56,7 @@ premult_color_at(int2 pos, uint has_alpha) {
 float4
 fragment_main(float2 texcoord: TEXCOORD)
     : SV_Target {
+    texcoord = clamp(texcoord, uniforms.sample_rect.xy, uniforms.sample_rect.zw);
     // Integer textures cannot be filtered and anyway the palette lookup must
     // happen before interpolation, so do bilinear filtering here.
     const int2 size = texture_size(image);

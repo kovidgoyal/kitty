@@ -110,9 +110,9 @@ func (self *graphics_manager) pager_placements(virtual_placements bool, first_ro
 				u = "U=1,"
 			}
 			ans = append(ans, pager_placement{row: row, column: uint32(column), z_index: ref.z_index, image_id: img.internal_id, ref_id: ref.internal_id, cmd: fmt.Sprintf(
-				"\x1b_Ga=p,q=2,C=1,%si=%d,p=%d,x=%d,y=%d,w=%d,h=%d,c=%d,r=%d,X=%d,Y=%d,z=%d\x1b\\",
+				"\x1b_Ga=p,q=2,C=1,%si=%d,p=%d,x=%d,y=%d,w=%d,h=%d,c=%d,r=%d,X=%d,Y=%d,z=%d%s\x1b\\",
 				u, id, ref.client_id, uint32(ref.src_x), uint32(ref.src_y), uint32(ref.src_width), uint32(ref.src_height),
-				ref.num_cols, ref.num_rows, ref.cell_x_offset, ref.cell_y_offset, ref.z_index)})
+				ref.num_cols, ref.num_rows, ref.cell_x_offset, ref.cell_y_offset, ref.z_index, ref.clamp_key())})
 		}
 	}
 	slices.SortFunc(ans, func(a, b pager_placement) int {

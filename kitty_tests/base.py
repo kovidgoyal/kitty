@@ -558,7 +558,7 @@ SMOOTH_SCROLL_NO_POSITION = -(2**31)
 IMAGE_KEYS = ('width', 'height', 'client_id', 'client_number', 'is_4byte_aligned', 'indexed_px_sz', 'root_frame_gap', 'current_frame_index')
 
 
-# The attributes of the layers checked by the shared tests, besides src_rect and dest_rect
+# The attributes of the layers checked by the shared tests, besides the rects
 LAYER_KEYS = ('group_count', 'z_index', 'image_id', 'ref_id', 'indexed_px_sz', 'is_unscaled', 'smooth_scroll_region')
 
 
@@ -828,7 +828,7 @@ class BaseTest(TestCase):
         self.ae(len(expected), len(layers), f'{msg}: number of layers')
         for i, (want, got) in enumerate(zip(expected, layers)):
             for key, val in want.items():
-                if key in ('src_rect', 'dest_rect'):
+                if key in ('src_rect', 'dest_rect', 'sample_rect'):
                     if not isinstance(val, list) or len(val) != 4:
                         raise TypeError(f'{msg}: invalid {key}: {val!r}')
                     rect = cast(dict[str, float], got[key])

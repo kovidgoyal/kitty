@@ -644,9 +644,17 @@ func (w *state_writer) images(gm *graphics_manager) {
 	}
 }
 
+// The k key of a put command that creates a placement like ref
+func (ref *image_ref) clamp_key() string {
+	if ref.clamp_sampling {
+		return ",k=1"
+	}
+	return ""
+}
+
 func ref_keys(ref *image_ref) string {
 	k := fmt.Sprintf("x=%d,y=%d,w=%d,h=%d,X=%d,Y=%d,c=%d,r=%d,z=%d,C=1", int(ref.src_x), int(ref.src_y), int(ref.src_width), int(ref.src_height),
-		ref.cell_x_offset, ref.cell_y_offset, ref.num_cols, ref.num_rows, ref.z_index)
+		ref.cell_x_offset, ref.cell_y_offset, ref.num_cols, ref.num_rows, ref.z_index) + ref.clamp_key()
 	if ref.client_id != 0 {
 		k += fmt.Sprintf(",p=%d", ref.client_id)
 	}
@@ -970,7 +978,7 @@ func graphics_command_keys(g *GraphicsCommand) string {
 		{'f', g.Format}, {'m', g.More}, {'i', g.Id}, {'I', g.Image_number}, {'p', g.Placement_id}, {'q', g.Quiet},
 		{'w', g.Width}, {'h', g.Height}, {'x', g.X_offset}, {'y', g.Y_offset}, {'v', g.Data_height}, {'s', g.Data_width},
 		{'S', g.Data_sz}, {'O', g.Data_offset}, {'c', g.Num_cells}, {'r', g.Num_lines}, {'X', g.Cell_x_offset},
-		{'Y', g.Cell_y_offset}, {'C', g.Cursor_movement}, {'U', g.Unicode_placement}, {'P', g.Parent_id},
+		{'Y', g.Cell_y_offset}, {'C', g.Cursor_movement}, {'U', g.Unicode_placement}, {'k', g.Clamp_sampling}, {'P', g.Parent_id},
 		{'Q', g.Parent_placement_id}, {'N', g.Usage_hints},
 	} {
 		add(kv.k, int64(kv.v))
