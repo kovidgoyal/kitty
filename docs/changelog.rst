@@ -262,7 +262,7 @@ Detailed list of changes
   memory images or spoof their name in the clipboard permission dialog
 
 - X11: Fix startup hanging when a window opens on a hidden workspace
-  while unrelated X11 events keep arriving
+  while unrelated X11 events keep arriving (:pull:`11229`)
 
 - Window state: :opt:`remember_window_size` now also remembers fullscreen and
   :option:`kitty --start-as`:code:`=normal` overrides it. Fix various problems
