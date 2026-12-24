@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/kovidgoyal/go-parallel"
+
+	"github.com/kovidgoyal/kitty"
 )
 
 var _ = fmt.Print
@@ -504,7 +506,12 @@ func with_args[A any](r *request, f func(*A) (any, error)) (any, error) {
 
 func (c *client) hello(args *HelloArgs) (any, error) {
 	if args.Version != protocol_version {
-		return nil, protocol_error(err_bad_version, "The daemon uses version %d of the protocol, not %d", protocol_version, args.Version)
+		// only the daemon knows which of the two is older
+		fix := "Update kitty on the computer you are connecting from"
+		if args.Version > protocol_version {
+			fix = "Update kitty or kitten on the computer the domain is on, then run there: kitten domain upgrade"
+		}
+		return nil, protocol_error(err_bad_version, "The daemon, from kitty %s, uses version %d of the protocol, not %d. %s", kitty.VersionString, protocol_version, args.Version, fix)
 	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()

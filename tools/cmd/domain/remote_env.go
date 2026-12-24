@@ -22,7 +22,7 @@ const domain_cwd_env_var = "KITTY_DOMAIN_CWD"
 // What is specific to the connection that started the daemon, or for its use only
 var not_inherited_from_daemon = append([]string{
 	"SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT", "KITTY_PUBLIC_KEY", "KITTY_SHELL_INTEGRATION", "KITTY_DOMAIN", "KITTY_DOMAIN_WINDOW", "KITTY_DOMAIN_PID",
-	domain_cwd_env_var, ssh.DomainShellEnvVar, ssh.DomainShellIntegrationEnvVar, "PWD", "OLDPWD", "SHLVL", "_",
+	domain_cwd_env_var, ssh.DomainShellEnvVar, ssh.DomainShellIntegrationEnvVar, ssh.DomainClientVersionEnvVar, "PWD", "OLDPWD", "SHLVL", "_",
 }, kitty_env_vars...)
 
 func login_shell(env map[string]string) string {

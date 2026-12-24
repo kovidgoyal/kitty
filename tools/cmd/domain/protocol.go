@@ -33,6 +33,11 @@ var _ = fmt.Print
 // Changed only when a client cannot talk to the daemon at all, everything
 // else is negotiated with features. The hello, list, kill and upgrade commands must keep
 // working for all versions, as a daemon keeps running when kitty is updated.
+//
+// kitty and the daemon it talks to can be of different versions, especially for domains
+// on other computers. So add features and fields that can be ignored instead of changing
+// the version. If it has to be changed, the daemon must continue to accept clients using
+// the previous one, and kitty must be able to fall back to it.
 const protocol_version = 2
 
 // The optional parts of the protocol this daemon has

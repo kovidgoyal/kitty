@@ -350,9 +350,18 @@ Losing the connection
 
 What is needed on the other computer
     Only :program:`kitten`, version 1.0.0 or newer. If there is none, it is
-    installed the same way as by the ssh kitten. If the ssh kitten already
-    installed an older one, that is updated. A :program:`kitten` you installed
-    yourself is not changed.
+    installed the same way as by the ssh kitten. A :program:`kitten` you
+    installed yourself is not changed.
+
+Different versions
+    The two computers do not need to have the same version of kitty. A
+    :program:`kitten` installed by the ssh kitten that is older than your kitty
+    is updated when connecting. If that fails, the old one is used and the update
+    is tried again a day later. A newer one is never downgraded. A
+    :program:`kitten` in :envvar:`PATH` is preferred, unless it is older than
+    your kitty and the one installed by the ssh kitten is newer than it. If the
+    domain still uses an older version, you are notified, as some features may
+    be missing.
 
 Environment and working directory
     Programs are run with the environment of the other computer, as when logging

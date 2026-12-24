@@ -56,6 +56,9 @@ const (
 )
 
 const (
+	// This must never change, as the two ends can be from different versions of kitty and the end
+	// with the daemon sends it before knowing anything about the other. Changes to what
+	// follows it have to be negotiated, see ssh.DomainClientVersionEnvVar.
 	mux_greeting = "kitty-domain-mux:1\n"
 	// What the login scripts of a remote computer can output before the greeting
 	max_before_greeting = 1024 * 1024

@@ -885,6 +885,22 @@ class TestDomains(BaseTest):
         self.ae(d.program_uids, set())
         forget.assert_called_with(d.address)
 
+    def test_domain_older_version_warning(self):
+        from unittest.mock import patch
+
+        from kitty.constants import version
+        from kitty.domains import Domain
+
+        d = Domain('ssh://h')
+        with patch('kitty.domains.get_boss') as get_boss:
+            notify = get_boss.return_value.notification_manager.send_old_domain_notification
+            for theirs in (list(version), [999, 0, 0]):
+                d.warn_if_older({'kitty_version': theirs})
+            notify.assert_not_called()
+            for _ in range(2):
+                d.warn_if_older({'kitty_version': [0, 1, 0]})
+            notify.assert_called_once()
+
     def test_domain_stale_exit_is_not_acknowledged(self):
         from unittest.mock import MagicMock, patch
 

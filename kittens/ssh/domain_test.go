@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kovidgoyal/kitty"
 )
 
 var _ = fmt.Print
@@ -52,14 +54,13 @@ func TestSSHCommandForDomain(t *testing.T) {
 	const updatable_kitten = "#!/bin/sh\n[ \"$*\" = \"update-self --fetch-version nightly\" ] || exit 1\ncp \"$HOME/new-kitten\" \"$0.new\" && mv \"$0.new\" \"$0\"\n"
 	// nothing is actually downloaded
 	const curl = "#!/bin/sh\ncase \"$2\" in\n*/releases/download/nightly/kitten-*.xz) exit 1;;\n*/releases/download/nightly/kitten-*) cat \"$HOME/new-kitten\";;\n*) exit 1;;\nesac\n"
-	run := func(interpreter, in_path, installed, nightly string) (string, string, error) {
+	run_in := func(home, interpreter, in_path, installed, nightly string) (string, string, error) {
 		t.Helper()
 		set_conf("interpreter " + interpreter + "\nlogin_shell sh\nenv MY_VAR=x y\nremote_kitty no\n")
 		c, err := CommandForDomain("host.test", "", "", nil, "a b", false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		home := t.TempDir()
 		for path, text := range map[string]string{
 			"bin/kitten": in_path, "bin/curl": curl, "new-kitten": nightly, ".local/share/kitty-ssh-kitten/kitty/install-tool/kitten": installed,
 		} {
@@ -107,6 +108,10 @@ func TestSSHCommandForDomain(t *testing.T) {
 		}
 		return greeting + string(rest), stderr.String(), err
 	}
+	run := func(interpreter, in_path, installed, nightly string) (string, string, error) {
+		t.Helper()
+		return run_in(t.TempDir(), interpreter, in_path, installed, nightly)
+	}
 	expected = "domain:bridge:local:a%20b:sh:x y\n\x00for the\ndaemon"
 	for _, interpreter := range []string{"sh", "python3"} {
 		if _, err := exec.LookPath(interpreter); err != nil {
@@ -124,6 +129,39 @@ func TestSSHCommandForDomain(t *testing.T) {
 			t.Fatalf("Unexpected output when the kitten on the other computer is: %s: %#v with error: %v and STDERR: %s", name, out, err, errs)
 		}
 	}
+	// kittens of various versions, that support domains
+	versioned := func(label, version string) string {
+		return "#!/bin/sh\n[ \"$1\" = \"--version\" ] && { echo kitten " + version + " created by X; exit 0; }\n" +
+			"[ \"$3\" = \"--help\" ] && exit 0\nif [ \"$1\" = \"update-self\" ]; then echo x >> \"$HOME/updates\"; " +
+			"[ -f \"$HOME/new-kitten\" ] || exit 1; cp \"$HOME/new-kitten\" \"$0.new\" && mv \"$0.new\" \"$0\"; exit; fi\necho " + label + "\nexec cat\n"
+	}
+	current, newer := versioned("current", kitty.VersionString), versioned("newer", "999.0.0")
+	for name, x := range map[string]struct{ in_path, installed, nightly, expected string }{
+		"installed is older":          {"", versioned("old", "0.1.0"), current, "current"},
+		"update fails":                {"", versioned("old", "0.1.0"), "", "old"},
+		"installed is newer":          {"", newer, current, "newer"},
+		"older in PATH":               {versioned("path", "0.1.0"), current, "", "current"},
+		"older in PATH, older update": {versioned("path", "0.2.0"), versioned("old", "0.1.0"), "", "path"},
+		"newer in PATH":               {newer, current, "", "newer"},
+		"only in PATH and older":      {versioned("path", "0.1.0"), "", current, "path"},
+	} {
+		out, errs, err := run("sh", x.in_path, x.installed, x.nightly)
+		if err != nil || !strings.HasPrefix(out, x.expected+"\n") {
+			t.Fatalf("Unexpected output when: %s: %#v with error: %v and STDERR: %s", name, out, err, errs)
+		}
+	}
+	// a failed update is not tried again for a while
+	installed := versioned("old", "0.1.0")
+	home := t.TempDir()
+	for range 2 {
+		if out, errs, err := run_in(home, "sh", "", installed, ""); err != nil || !strings.HasPrefix(out, "old\n") {
+			t.Fatalf("Unexpected output: %#v with error: %v and STDERR: %s", out, err, errs)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(home, "updates")); err != nil || string(raw) != "x\n" {
+		t.Fatalf("Unexpected update attempts: %#v with error: %v", string(raw), err)
+	}
+
 	if out, errs, err := run("sh", old_kitten, "", old_kitten); err == nil || !strings.Contains(errs, "no kitten that supports domains") {
 		t.Fatalf("Unexpected output with an old kitten: %#v and STDERR: %s", out, errs)
 	}

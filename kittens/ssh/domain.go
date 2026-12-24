@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
@@ -22,6 +23,10 @@ type DomainCommand struct {
 }
 
 const (
+	// The version of kitty being connected from. The daemon and the bridge can be older or newer
+	// than it. A bridge that needs to behave differently for some versions must use this, as it
+	// is sent before the bridge starts and bridges that do not know about it ignore it.
+	DomainClientVersionEnvVar = "KITTY_DOMAIN_CLIENT_VERSION"
 	// ssh.conf can have a shell and shell integration settings for the host, these tell the daemon about them
 	DomainShellEnvVar            = "KITTY_DOMAIN_SHELL"
 	DomainShellIntegrationEnvVar = "KITTY_DOMAIN_SHELL_INTEGRATION"
@@ -31,14 +36,26 @@ const (
 // other computer: latest or nightly. TODO: Change to latest once there is a release that has domains.
 const domain_kitten_version = "nightly"
 
-// Runs the first kitten that has support for domains, the name of the domain is $0. If there is none, the
-// kitten installed by the ssh kitten is updated. Running that kitten installs it, if needed. There
+// Runs a kitten that has support for domains, the name of the domain is $0. The version of kitty on the
+// computer being connected from is in the environment. A kitten installed by the ssh kitten that is older
+// is updated, at most once a day for a version, continuing with the old one if that fails. The kitten in
+// PATH is used, unless it is older and the one installed by the ssh kitten is newer than it. A kitten
+// not installed by the ssh kitten is never changed and nothing is ever downgraded on purpose. There
 // must not be any single quotes, exclamation marks, backslashes or newlines in it, for the sake of login shells.
-const domain_bridge_script = `n="$0"; k="$SSH_KITTEN_KITTY_DIR/kitten"; ` +
-	`try() { command -v "$1" >/dev/null 2>&1 || return 1; ` +
-	`e=$(KITTEN_DOWNLOAD_VERSION=` + domain_kitten_version + ` "$1" domain bridge --help 2>&1 >/dev/null) && exec "$1" domain bridge "local:$n"; return 1; }; ` +
-	`try kitten; try "$k"; ` +
-	`u=$("$k" update-self --fetch-version ` + domain_kitten_version + ` 2>&1 >/dev/null) && try "$k"; ` +
+const domain_bridge_script = `n="$0"; k="$SSH_KITTEN_KITTY_DIR/kitten"; m="${k%/bin/kitten}/install-tool/kitten"; ` +
+	`v="$` + DomainClientVersionEnvVar + `"; f=` + domain_kitten_version + `; [ $f = latest ] && f="$v"; ` +
+	`ver() { "$1" --version 2>/dev/null </dev/null | cut -d" " -f2; }; ` +
+	`older() { ( IFS=.; set -- $1 $2; [ $# = 6 ] && { [ $1 -lt $4 ] || { [ $1 -eq $4 ] && ` +
+	`{ [ $2 -lt $5 ] || { [ $2 -eq $5 ] && [ $3 -lt $6 ]; }; }; }; } ) 2>/dev/null; }; ` +
+	`has() { command -v "$1" >/dev/null 2>&1 || return 1; ` +
+	`e=$(KITTEN_DOWNLOAD_VERSION=` + domain_kitten_version + ` "$1" domain bridge --help 2>&1 >/dev/null </dev/null); }; ` +
+	`upd() { t=""; command -v timeout >/dev/null 2>&1 && t="timeout 120"; u=$($t "$k" update-self --fetch-version $f 2>&1 >/dev/null </dev/null); }; ` +
+	`s="$m.update-attempt"; [ -x "$m" ] && older "$(ver "$m")" "$v" && ` +
+	`{ [ "$(cat "$s" 2>/dev/null)" = "$v" ] && [ -n "$(find "$s" -mtime -1 2>/dev/null)" ] || { echo "$v" > "$s"; upd; }; }; ` +
+	`c=""; p=$(command -v kitten 2>/dev/null); has "$p" && c="$p"; ` +
+	`[ -n "$c" ] && [ -x "$m" ] && o=$(ver "$c") && older "$o" "$v" && older "$o" "$(ver "$m")" && has "$m" && c="$m"; ` +
+	`[ -z "$c" ] && { has "$k" || { upd && has "$k"; }; } && c="$k"; ` +
+	`[ -n "$c" ] && exec "$c" domain bridge "local:$n"; ` +
 	`printf "%s" "$e" "$u" >&2; echo >&2; ` +
 	`echo "There is no kitten that supports domains on the remote computer, install a recent version of kitty or kitten on it" >&2; exit 1`
 
@@ -90,6 +107,7 @@ func CommandForDomain(host, user, port string, options []string, name string, us
 		literal_env = make(map[string]string)
 	}
 	literal_env[DomainShellEnvVar] = host_opts.Login_shell
+	literal_env[DomainClientVersionEnvVar] = kitty.VersionString
 	if host_opts.Shell_integration != "inherited" {
 		literal_env[DomainShellIntegrationEnvVar] = host_opts.Shell_integration
 	}

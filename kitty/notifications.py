@@ -1073,6 +1073,15 @@ class NotificationManager:
         cmd.on_activation = self.desktop_integration.on_new_version_notification_activation
         self.notify_with_command(cmd, 0)
 
+    def send_old_domain_notification(self, address: str, their_version: str, our_version: str) -> None:
+        cmd = self.create_notification_cmd()
+        cmd.title = 'Domain uses an older kitty'
+        cmd.body = (
+            f'{address} uses kitty {their_version}, this is {our_version}. Some features may be missing. '
+            'Update kitten on that computer, then run there: kitten domain upgrade'
+        )
+        self.notify_with_command(cmd, 0)
+
     def is_notification_allowed(self, cmd: NotificationCommand, channel_id: int, apply_filter_rules: bool = True) -> bool:
         if cmd.only_when is not OnlyWhen.always and cmd.only_when is not OnlyWhen.unset:
             ui_state = self.channel.ui_state(channel_id)

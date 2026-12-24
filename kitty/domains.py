@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .child import BaseChild, PreparedCommand, ProcessDesc
 from .config import atomic_save
-from .constants import cache_dir, clear_handled_signals, kitten_exe
+from .constants import cache_dir, clear_handled_signals, kitten_exe, str_version, version
 from .fast_data_types import (
     GLFW_FKEY_ENTER,
     GLFW_FKEY_KP_ENTER,
@@ -282,6 +282,7 @@ class Domain:
         # The exit codes of programs that ended before the response with their uid was received
         self.early_exits: dict[str, int] = {}
         self.features: frozenset[str] = frozenset()
+        self.warned_about_old_version = False
         # The layouts the daemon has from this kitty, by group and id
         self.sent_layouts: dict[tuple[str, str], str] = {}
 
@@ -462,6 +463,7 @@ class Domain:
         self.retry_delay = MIN_RETRY_DELAY
         self.close_prompt()
         if self.is_remote:
+            self.warn_if_older(result)
             self.ended_uids.clear()
             self.request('list', {}, self.on_list_of_programs)
             for c in self.children:
@@ -473,6 +475,12 @@ class Domain:
         for uid in uids.difference(c.uid for c in self.children):  # unless it was opened again
             self.kill(uid)
         self.retry_now()  # windows waiting to connect again
+
+    def warn_if_older(self, result: Result) -> None:
+        theirs = tuple(cast(Sequence[int], result.get('kitty_version') or ()))
+        if theirs and theirs < tuple(version) and not self.warned_about_old_version:
+            self.warned_about_old_version = True
+            get_boss().notification_manager.send_old_domain_notification(self.address, '.'.join(map(str, theirs)), str_version)
 
     # }}}
 
