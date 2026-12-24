@@ -832,6 +832,14 @@ Detailed list of changes
   inserted without escaping, so the shell expanded them or ran the text between
   backticks as a command (:pull:`11215`)
 
+- Desktop notifications: Fix an unfinished notification being discarded when a
+  support query, a poll for live notifications or the closing of another
+  notification arrives between its chunks, and an icon key that is re-used for
+  a new icon being forgotten when the old icon is evicted from the cache
+
+- choose-files kitten: Fix negated :file:`.gitignore` patterns, such as
+  ``!name``, re-including everything inside directories of that name
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
