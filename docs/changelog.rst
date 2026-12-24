@@ -300,7 +300,7 @@ Detailed list of changes
 
 - diff kitten: Fix searching, copying selected text, detection of renamed files
   and highlighting of changes within lines (:pull:`11186`, :pull:`11189`,
-  :pull:`11193`)
+  :pull:`11193`). Follow symlinks passed as directory arguments
 
 - Fix various smaller problems in the hints, icat, themes, choose-fonts,
   choose-files, hyperlinked_grep and edit-in-kitty kittens and in line editing
