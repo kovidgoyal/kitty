@@ -37,10 +37,7 @@ domains.add_timer = add_timer
 domains.remove_timer = lambda t: timers.pop(t, None)
 domains.MIN_RETRY_DELAY = 0.01
 
-def on_daemon_start(pid, *a):
-    with open(sys.argv[1] + '-pid', 'w') as f:
-        f.write(str(pid))
-domains.systemd_move_pid_into_new_scope = on_daemon_start
+domains.systemd_move_pid_into_new_scope = lambda *a: None  # not for the daemons of tests
 
 class Window(SimpleNamespace):
     fixed = None
@@ -607,15 +604,11 @@ wait_for(lambda: not windows_in_domain()[gone.child.uid]['attached'], 'detaching
 touch('gone')
 wait_for_end(gone.child.uid, 8)
 
-def daemon_pid():
-    with open(sys.argv[1] + '.lock') as f:
-        return json.load(f)['pid']
-pid = daemon_pid()
+pid = kitty.domain.connection.daemon_pid
 
 def upgrade(exe):
     p = subprocess.run([exe, 'domain', 'upgrade', address], capture_output=True, text=True, timeout=20)
     assert p.returncode == 0 and 'now uses' in p.stdout, p.stderr
-    assert daemon_pid() == pid
 
 for i, exe in enumerate((new_kitten, domains.kitten_exe())):
     old_peer_id = kitty.domain.peer_id
@@ -629,7 +622,8 @@ for i, exe in enumerate((new_kitten, domains.kitten_exe())):
             with open(f'/proc/{pid}/cmdline', 'rb') as f:
                 assert os.fsencode(exe) in f.read().split(b'\\0')
     # the windows are connected again without doing anything
-    wait_for(lambda: kitty.domain.peer_id not in (0, old_peer_id), 'a new connection')
+    wait_for(lambda: kitty.domain.is_connected and kitty.domain.peer_id != old_peer_id, 'a new connection')
+    assert kitty.domain.connection.daemon_pid == pid
     wait_for(lambda: all(w.child.state is State.attached and not w.child.is_disconnected for w in (a, busy, ends)), 'reconnection')
     wait_for(lambda: 'line 30' in text(a) and 'onnected' not in text(a), 'the screen')
     write(a, f'typed {i}\\n'.encode())
@@ -848,9 +842,7 @@ class TestDomains(BaseTest):
                 )
             finally:
                 # The daemon exits by itself, unless the test failed
-                with suppress(FileNotFoundError, ProcessLookupError), open(os.path.join(tdir, 's-pid')) as f:
-                    os.kill(int(f.read()), signal.SIGTERM)
-                for path in glob(os.path.join(tdir, 'cache/domains/*.lock')):
+                for path in glob(os.path.join(tdir, '*.lock')) + glob(os.path.join(tdir, 'cache/domains/*.lock')):
                     with suppress(OSError, ValueError, KeyError), open(path) as f:
                         os.kill(json.load(f)['pid'], signal.SIGTERM)
             self.assertEqual(p.returncode, 0, p.stderr)

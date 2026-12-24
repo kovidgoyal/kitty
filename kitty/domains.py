@@ -258,6 +258,8 @@ class Connection:
     peer_id = 0
     # For the window in which the user logs in
     prompt_fd = -1
+    # On the computer the daemon runs on, known once it has answered
+    daemon_pid = 0
 
     def __init__(self, domain: 'Domain') -> None:
         # Whether messages can be sent
@@ -556,6 +558,7 @@ class Domain:
         if (connection := self.connection) is None:
             return
         connection.is_established = True
+        connection.daemon_pid = cast(int, result.get('pid') or 0)
         self.features = frozenset(cast(list[str], result.get('features') or ()))
         self.retry_delay = MIN_RETRY_DELAY
         connection.close_prompt()
