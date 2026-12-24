@@ -13,7 +13,7 @@ from kitty.fast_data_types import (
     ColorProfile,
     test_set_batched_non_ascii_draw,
 )
-from kitty.marks import marker_from_function, marker_from_regex, marker_from_text
+from kitty.marks import marker_from_function, marker_from_multiple_regex, marker_from_regex, marker_from_text
 from kitty.utils import path_from_osc7_url
 from kitty.window import is_conemu_osc9_command, pagerhist
 
@@ -1360,6 +1360,17 @@ class TestScreen(BaseTest):
         self.ae(s.marked_cells(), cells(2, 3))
         s.set_marker(marker_from_regex('世', 3))
         self.ae(s.marked_cells(), cells(6, 7))
+        # regexes that can match the empty string
+        s = self.create_screen(cols=20)
+        s.draw('abc 123 ERROR')
+        s.carriage_return(), s.linefeed()
+        s.draw('42 then 7')
+        s.set_marker(marker_from_regex(r'\d*', 3))
+        self.ae(s.marked_cells(), cells(4, 5, 6) + cells(0, 1, 8, y=1))
+        s.set_marker(marker_from_regex('ERROR|', 2))
+        self.ae(s.marked_cells(), cells(8, 9, 10, 11, 12, mark=2))
+        s.set_marker(marker_from_multiple_regex(((1, 'x?'), (2, r'\d+'))))
+        self.ae(s.marked_cells(), cells(4, 5, 6, mark=2) + cells(0, 1, 8, y=1, mark=2))
 
     def test_automatic_hyperlink_collection(self) -> None:
         s = self.create_screen()

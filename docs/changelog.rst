@@ -758,6 +758,9 @@ Detailed list of changes
   integration and the remote kitten, as the files were installed relative to the
   home directory but looked for at the absolute path (:pull:`11201`)
 
+- Fix marks not being shown on most lines when a :ac:`toggle_marker` regex can
+  match the empty string, such as ``\d*`` (:pull:`11202`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
