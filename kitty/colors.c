@@ -1632,9 +1632,10 @@ oklch_to_srgb_gamut_map(double l, double c, double h, double *r, double *g, doub
     static const double MIN_CONVERGENCE = 0.0001; // Binary search precision (0.01% chroma)
     static const double EPSILON = 0.00001;        // Small value for doubleing point comparisons
 
-    // If chroma is very small, color is essentially achromatic
+    // If chroma is very small, color is essentially achromatic, and for a
+    // gray the linear light is the cube of the OKLab lightness
     if (c < EPSILON) {
-        *r = linear_to_srgb(l);
+        *r = linear_to_srgb(l * l * l);
         *g = *r;
         *b = *r;
         return;

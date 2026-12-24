@@ -111,9 +111,10 @@ func oklchToSrgbGamutMap(l, c, h float64) (float64, float64, float64) {
 		return 1.0, 1.0, 1.0
 	}
 
-	// If chroma is very small, color is achromatic
+	// If chroma is very small, color is achromatic, and for a gray the linear
+	// light is the cube of the OKLab lightness
 	if c < epsilon {
-		gray := linearToSrgb(l)
+		gray := linearToSrgb(l * l * l)
 		return gray, gray, gray
 	}
 

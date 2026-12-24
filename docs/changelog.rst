@@ -780,6 +780,9 @@ Detailed list of changes
   expanded for :code:`launch --type=background` as they are for windows
   (:pull:`11208`)
 
+- Fix neutral gray colors specified in the OKLCH or CIE LAB formats, such as
+  ``lab(10 0 0)``, being much too light (:pull:`11209`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
