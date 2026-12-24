@@ -30,6 +30,17 @@ func TestDiffCollectWalk(t *testing.T) {
 	_ = os.WriteFile(j("f/g"), nil, 0o600)
 	_ = os.WriteFile(j("h space"), nil, 0o600)
 
+	checkDiffWalk(t, tdir)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(tdir, link); err != nil {
+		t.Fatal(err)
+	}
+	checkDiffWalk(t, link)
+}
+
+func checkDiffWalk(t *testing.T, tdir string) {
+	t.Helper()
+	j := func(name string) string { return filepath.Join(tdir, name) }
 	expected_names := utils.NewSetWithItems("d", "e", "f/g", "h space")
 	expected_pmap := map[string]string{
 		"d":       j("d"),

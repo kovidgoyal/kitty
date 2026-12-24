@@ -259,7 +259,9 @@ func walk(base string, patterns []string, names *utils.Set[string], pmap, path_n
 	if err != nil {
 		return err
 	}
-	return filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+	// A trailing separator makes WalkDir's Lstat follow a symlink at the
+	// root without following symlinks to directories inside the tree.
+	return filepath.WalkDir(base+utils.Sep, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
