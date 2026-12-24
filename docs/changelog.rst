@@ -809,6 +809,9 @@ Detailed list of changes
   it as recently used, and a cached icon used with more than one ``g`` key
   resolving to a deleted file after being evicted from the cache
 
+- :ac:`save_as_session`: Fix paths starting with ``~`` being saved in a directory
+  named ``~`` inside the base directory when using ``--base-dir``
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
