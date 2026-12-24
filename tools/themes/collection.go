@@ -615,12 +615,13 @@ func (self *Theme) SaveInFile(config_dir, config_file_name string) (err error) {
 }
 
 func (self *Theme) SaveInConf(config_dir, reload_in, config_file_name string) (err error) {
-	if err = self.SaveInFile(config_dir, `current-theme.conf`); err != nil {
-		return err
-	}
 	confpath := config_file_name
 	if !filepath.IsAbs(config_file_name) {
 		confpath = filepath.Join(config_dir, config_file_name)
+	}
+	// includes are resolved relative to the directory of the including file
+	if err = self.SaveInFile(filepath.Dir(confpath), `current-theme.conf`); err != nil {
+		return err
 	}
 	patcher := config.Patcher{Write_backup: true}
 	if _, err = patcher.Patch(

@@ -794,6 +794,11 @@ Detailed list of changes
   more than one space or by tabs causing an invalid ``=0`` feature to be written
   back (:pull:`11212`)
 
+- themes kitten: Fix the theme not being applied when ``--config-file-name``
+  is in a different directory from :file:`kitty.conf`, as the included
+  :file:`current-theme.conf` was always written to the kitty config directory
+  (:pull:`11213`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
