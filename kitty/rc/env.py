@@ -33,13 +33,15 @@ class Env(RemoteCommand):
 
     def response_from_kitty(self, boss: Boss, window: Window | None, payload_get: PayloadGetType) -> ResponseType:
         from kitty.child import default_env, set_default_env
+        from kitty.options.utils import DELETE_ENV_VAR
         from kitty.utils import expandvars
 
         new_env = payload_get('env') or {}
         env = default_env().copy()
         for k, v in new_env.items():
             if k.endswith('='):
-                env.pop(k[:-1], None)
+                # set_default_env() would add back a variable kitty was started with, mark it as removed like env NAME in kitty.conf
+                env[k[:-1]] = DELETE_ENV_VAR
             else:
                 env[k] = expandvars(v or '', env)
         set_default_env(env)

@@ -773,6 +773,9 @@ Detailed list of changes
   set to ``_delete_this_env_var_`` and not getting the :opt:`env` settings from
   :file:`kitty.conf` when no ``--env`` is specified (:pull:`11206`)
 
+- Remote control: Fix ``kitten @ env NAME`` not removing variables that kitty
+  was started with from the environment of new windows (:pull:`11207`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
