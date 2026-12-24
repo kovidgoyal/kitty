@@ -350,6 +350,9 @@ typedef struct _GLFWlibraryWayland {
     struct wl_pointer *pointer;
     struct wl_keyboard *keyboard;
     struct wl_touch *touch;
+    struct zwp_tablet_manager_v2 *tablet_manager;
+    struct zwp_tablet_seat_v2 *tablet_seat;
+    struct wl_list tablets, tablet_tools;
     // The touch points that are down, each tied to the window it landed on.
     // Changes collect here and are reported at the wl_touch frame event.
     // pressed_in_frame marks a point the application has not heard of yet

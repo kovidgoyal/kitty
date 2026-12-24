@@ -36,6 +36,7 @@
 #include "wayland-text-input-unstable-v3-client-protocol.h"
 #include "wayland-pointer-gestures-unstable-v1-client-protocol.h"
 #include "wayland-input-timestamps-unstable-v1-client-protocol.h"
+#include "wayland-tablet-unstable-v2-client-protocol.h"
 
 #include <stdio.h>
 #include <time.h>
@@ -380,6 +381,283 @@ static const struct wl_pointer_listener pointerListener = {
     .axis_relative_direction = pointer_handle_axis_relative_direction,
 #endif
 };
+
+typedef struct {
+    struct wl_list link;
+    struct zwp_tablet_v2 *proxy;
+} WaylandTablet;
+
+typedef struct {
+    struct wl_list link;
+    struct zwp_tablet_tool_v2 *proxy;
+    struct zwp_tablet_v2 *tablet;
+    GLFWid window_id;
+    GLFWTabletEvent event;
+    struct wl_array buttons;
+} WaylandTool;
+
+static void
+tabletToolType(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED, uint32_t type) {
+    WaylandTool *tool = data;
+    switch (type) {
+        case ZWP_TABLET_TOOL_V2_TYPE_PEN: tool->event.type = GLFW_TABLET_PEN; break;
+        case ZWP_TABLET_TOOL_V2_TYPE_ERASER: tool->event.type = GLFW_TABLET_ERASER; break;
+        default: tool->event.type = GLFW_TABLET_OTHER; break;
+    }
+}
+
+static void
+tabletToolCapability(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED, uint32_t capability) {
+    WaylandTool *tool = data;
+    if (capability == ZWP_TABLET_TOOL_V2_CAPABILITY_PRESSURE) tool->event.has_pressure = true;
+    if (capability == ZWP_TABLET_TOOL_V2_CAPABILITY_TILT) tool->event.has_tilt = true;
+}
+
+static void
+tabletToolID(void *data UNUSED, struct zwp_tablet_tool_v2 *proxy UNUSED, uint32_t hi UNUSED, uint32_t lo UNUSED) {}
+
+static void
+tabletToolDone(void *data UNUSED, struct zwp_tablet_tool_v2 *proxy UNUSED) {}
+
+static void
+tabletToolDistance(void *data UNUSED, struct zwp_tablet_tool_v2 *proxy UNUSED, uint32_t distance UNUSED) {}
+
+static void
+tabletToolRotation(void *data UNUSED, struct zwp_tablet_tool_v2 *proxy UNUSED, wl_fixed_t degrees UNUSED) {}
+
+static void
+tabletToolSlider(void *data UNUSED, struct zwp_tablet_tool_v2 *proxy UNUSED, int32_t position UNUSED) {}
+
+static void
+tabletToolWheel(void *data UNUSED, struct zwp_tablet_tool_v2 *proxy UNUSED, wl_fixed_t degrees UNUSED, int32_t clicks UNUSED) {}
+
+static void
+tabletToolMotion(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED, wl_fixed_t sx, wl_fixed_t sy) {
+    WaylandTool *tool = data;
+    tool->event.x = wl_fixed_to_double(sx);
+    tool->event.y = wl_fixed_to_double(sy);
+    tool->event.moved = tool->event.has_position = true;
+}
+
+static void
+tabletToolPressure(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED, uint32_t pressure) {
+    WaylandTool *tool = data;
+    tool->event.pressure = pressure / 65535.;
+}
+
+static void
+tabletToolTilt(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED, wl_fixed_t tx, wl_fixed_t ty) {
+    WaylandTool *tool = data;
+    tool->event.tilt_x = wl_fixed_to_double(tx);
+    tool->event.tilt_y = wl_fixed_to_double(ty);
+}
+
+static void
+sendTabletFrame(WaylandTool *tool, monotonic_t timestamp) {
+    GLFWTabletEvent ev = tool->event;
+    ev.timestamp = timestamp;
+    ev.keyboard_modifiers = _glfw.wl.xkb.states.modifiers;
+    ev.buttons = tool->buttons.data;
+    ev.num_buttons = tool->buttons.size / sizeof(*ev.buttons);
+    _GLFWwindow *window = _glfwWindowForId(tool->window_id);
+    if (ev.left || ev.canceled) {
+        tool->window_id = 0;
+        tool->tablet = NULL;
+        tool->event = (GLFWTabletEvent){.type = ev.type, .tool_id = ev.tool_id, .has_pressure = ev.has_pressure, .has_tilt = ev.has_tilt};
+    } else {
+        tool->event.entered = tool->event.moved = false;
+    }
+    tool->buttons.size = 0;
+    if (window) _glfwInputTablet(window, &ev);
+}
+
+static void
+cancelTabletTool(WaylandTool *tool) {
+    tool->buttons.size = 0;
+    tool->event.canceled = true;
+    sendTabletFrame(tool, monotonic());
+}
+
+static void
+tabletToolRemoved(void *data, struct zwp_tablet_tool_v2 *proxy) {
+    WaylandTool *tool = data;
+    if (tool->window_id) cancelTabletTool(tool);
+    wl_list_remove(&tool->link);
+    wl_array_release(&tool->buttons);
+    zwp_tablet_tool_v2_destroy(proxy);
+    free(tool);
+}
+
+static void
+tabletToolEnter(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED, uint32_t serial, struct zwp_tablet_v2 *tablet, struct wl_surface *surface) {
+    WaylandTool *tool = data;
+    if (tool->window_id) cancelTabletTool(tool);
+    _GLFWwindow *window = get_window_from_surface(surface);
+    if (!window || surface != window->wl.surface) return;
+    _glfw.wl.input_serial = serial;
+    tool->window_id = window->id;
+    tool->tablet = tablet;
+    tool->event.entered = true;
+}
+
+static void
+tabletToolLeave(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED) {
+    WaylandTool *tool = data;
+    tool->event.left = true;
+}
+
+static void
+addTabletButton(WaylandTool *tool, GLFWTabletButton button, int action) {
+    if (!tool->window_id) return;
+    GLFWTabletButtonEvent *ev = wl_array_add(&tool->buttons, sizeof(*ev));
+    if (!ev) {
+        cancelTabletTool(tool);
+        _glfwInputError(GLFW_OUT_OF_MEMORY, "Wayland: Out of memory while queuing tablet button");
+        return;
+    }
+    *ev = (GLFWTabletButtonEvent){.button = button, .action = action};
+}
+
+static void
+tabletToolDown(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED, uint32_t serial) {
+    _glfw.wl.input_serial = serial;
+    glfw_cancel_momentum_scroll();
+    addTabletButton(data, GLFW_TABLET_TIP, GLFW_PRESS);
+}
+
+static void
+tabletToolUp(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED) {
+    addTabletButton(data, GLFW_TABLET_TIP, GLFW_RELEASE);
+}
+
+static void
+tabletToolButton(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED, uint32_t serial, uint32_t button, uint32_t state) {
+    _glfw.wl.input_serial = serial;
+    const int action = state == ZWP_TABLET_TOOL_V2_BUTTON_STATE_PRESSED ? GLFW_PRESS : GLFW_RELEASE;
+    switch (button) {
+        case BTN_STYLUS: addTabletButton(data, GLFW_TABLET_STYLUS, action); break;
+        case BTN_STYLUS2: addTabletButton(data, GLFW_TABLET_STYLUS2, action); break;
+#ifdef BTN_STYLUS3
+        case BTN_STYLUS3: addTabletButton(data, GLFW_TABLET_STYLUS3, action); break;
+#endif
+    }
+}
+
+static void
+tabletToolFrame(void *data, struct zwp_tablet_tool_v2 *proxy UNUSED, uint32_t time) {
+    sendTabletFrame(data, event_time_ms_to_monotonic(time));
+}
+
+static const struct zwp_tablet_tool_v2_listener tabletToolListener = {
+    .type = tabletToolType,
+    .hardware_serial = tabletToolID,
+    .hardware_id_wacom = tabletToolID,
+    .capability = tabletToolCapability,
+    .done = tabletToolDone,
+    .removed = tabletToolRemoved,
+    .proximity_in = tabletToolEnter,
+    .proximity_out = tabletToolLeave,
+    .down = tabletToolDown,
+    .up = tabletToolUp,
+    .motion = tabletToolMotion,
+    .pressure = tabletToolPressure,
+    .distance = tabletToolDistance,
+    .tilt = tabletToolTilt,
+    .rotation = tabletToolRotation,
+    .slider = tabletToolSlider,
+    .wheel = tabletToolWheel,
+    .button = tabletToolButton,
+    .frame = tabletToolFrame,
+};
+
+static void
+tabletToolAdded(void *data UNUSED, struct zwp_tablet_seat_v2 *seat UNUSED, struct zwp_tablet_tool_v2 *proxy) {
+    WaylandTool *tool = calloc(1, sizeof(*tool));
+    if (!tool) {
+        zwp_tablet_tool_v2_destroy(proxy);
+        _glfwInputError(GLFW_OUT_OF_MEMORY, "Wayland: Out of memory while adding tablet tool");
+        return;
+    }
+    tool->proxy = proxy;
+    tool->event.tool_id = wl_proxy_get_id((struct wl_proxy *)proxy);
+    wl_array_init(&tool->buttons);
+    wl_list_insert(&_glfw.wl.tablet_tools, &tool->link);
+    zwp_tablet_tool_v2_add_listener(proxy, &tabletToolListener, tool);
+}
+
+static void
+tabletRemoved(void *data, struct zwp_tablet_v2 *proxy) {
+    WaylandTablet *tablet = data;
+    WaylandTool *tool;
+    wl_list_for_each(tool, &_glfw.wl.tablet_tools, link) {
+        if (tool->tablet == proxy) cancelTabletTool(tool);
+    }
+    wl_list_remove(&tablet->link);
+    zwp_tablet_v2_destroy(proxy);
+    free(tablet);
+}
+
+static void
+tabletString(void *data UNUSED, struct zwp_tablet_v2 *proxy UNUSED, const char *value UNUSED) {}
+
+static void
+tabletID(void *data UNUSED, struct zwp_tablet_v2 *proxy UNUSED, uint32_t vendor UNUSED, uint32_t product UNUSED) {}
+
+static void
+tabletDone(void *data UNUSED, struct zwp_tablet_v2 *proxy UNUSED) {}
+
+static const struct zwp_tablet_v2_listener tabletListener = {
+    .name = tabletString,
+    .id = tabletID,
+    .path = tabletString,
+    .done = tabletDone,
+    .removed = tabletRemoved,
+};
+
+static void
+tabletAdded(void *data UNUSED, struct zwp_tablet_seat_v2 *seat UNUSED, struct zwp_tablet_v2 *proxy) {
+    WaylandTablet *tablet = calloc(1, sizeof(*tablet));
+    if (!tablet) {
+        zwp_tablet_v2_destroy(proxy);
+        _glfwInputError(GLFW_OUT_OF_MEMORY, "Wayland: Out of memory while adding tablet");
+        return;
+    }
+    tablet->proxy = proxy;
+    wl_list_insert(&_glfw.wl.tablets, &tablet->link);
+    zwp_tablet_v2_add_listener(proxy, &tabletListener, tablet);
+}
+
+static void
+tabletPadAdded(void *data UNUSED, struct zwp_tablet_seat_v2 *seat UNUSED, struct zwp_tablet_pad_v2 *pad) {
+    zwp_tablet_pad_v2_destroy(pad);
+}
+
+static const struct zwp_tablet_seat_v2_listener tabletSeatListener = {
+    .tablet_added = tabletAdded,
+    .tool_added = tabletToolAdded,
+    .pad_added = tabletPadAdded,
+};
+
+static void
+setupTabletSeat(void) {
+    if (!_glfw.wl.seat || !_glfw.wl.tablet_manager || _glfw.wl.tablet_seat) return;
+    wl_list_init(&_glfw.wl.tablets);
+    wl_list_init(&_glfw.wl.tablet_tools);
+    _glfw.wl.tablet_seat = zwp_tablet_manager_v2_get_tablet_seat(_glfw.wl.tablet_manager, _glfw.wl.seat);
+    zwp_tablet_seat_v2_add_listener(_glfw.wl.tablet_seat, &tabletSeatListener, NULL);
+}
+
+static void
+destroyTabletSeat(void) {
+    if (_glfw.wl.tablet_seat) {
+        WaylandTool *tool, *next_tool;
+        wl_list_for_each_safe(tool, next_tool, &_glfw.wl.tablet_tools, link) { tabletToolRemoved(tool, tool->proxy); }
+        WaylandTablet *tablet, *next_tablet;
+        wl_list_for_each_safe(tablet, next_tablet, &_glfw.wl.tablets, link) { tabletRemoved(tablet, tablet->proxy); }
+        zwp_tablet_seat_v2_destroy(_glfw.wl.tablet_seat);
+    }
+    if (_glfw.wl.tablet_manager) zwp_tablet_manager_v2_destroy(_glfw.wl.tablet_manager);
+}
 
 #define touch (_glfw.wl.touch_state)
 
@@ -906,11 +1184,15 @@ registryHandleGlobal(void *data UNUSED, struct wl_registry *registry, uint32_t n
 #endif
             _glfw.wl.seat = wl_registry_bind(registry, name, &wl_seat_interface, _glfw.wl.seatVersion);
             wl_seat_add_listener(_glfw.wl.seat, &seatListener, NULL);
+            setupTabletSeat();
         }
         if (_glfw.wl.seat) {
             if (_glfw.wl.dataDeviceManager && !_glfw.wl.dataDevice) _glfwSetupWaylandDataDevice();
             if (_glfw.wl.primarySelectionDeviceManager && !_glfw.wl.primarySelectionDevice) { _glfwSetupWaylandPrimarySelectionDevice(); }
         }
+    } else if (is(zwp_tablet_manager_v2)) {
+        _glfw.wl.tablet_manager = wl_registry_bind(registry, name, &zwp_tablet_manager_v2_interface, 1);
+        setupTabletSeat();
     } else if (is(xdg_wm_base)) {
         _glfw.wl.xdg_wm_base_version = 1;
 #ifdef XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION
@@ -1209,6 +1491,7 @@ _glfwPlatformTerminate(void) {
     if (_glfw.wl.pointer) wl_pointer_destroy(_glfw.wl.pointer);
     if (_glfw.wl.keyboard) wl_keyboard_destroy(_glfw.wl.keyboard);
     if (_glfw.wl.touch) wl_touch_destroy(_glfw.wl.touch);
+    destroyTabletSeat();
     if (_glfw.wl.seat) wl_seat_destroy(_glfw.wl.seat);
     if (_glfw.wl.relativePointerManager) zwp_relative_pointer_manager_v1_destroy(_glfw.wl.relativePointerManager);
     if (_glfw.wl.pointerConstraints) zwp_pointer_constraints_v1_destroy(_glfw.wl.pointerConstraints);

@@ -395,6 +395,31 @@ typedef struct GLFWTouchEvent {
     const GLFWTouchPoint *points;
 } GLFWTouchEvent;
 
+typedef enum GLFWTabletToolType { GLFW_TABLET_OTHER, GLFW_TABLET_PEN, GLFW_TABLET_ERASER } GLFWTabletToolType;
+typedef enum GLFWTabletButton { GLFW_TABLET_TIP, GLFW_TABLET_STYLUS, GLFW_TABLET_STYLUS2, GLFW_TABLET_STYLUS3 } GLFWTabletButton;
+
+typedef struct GLFWTabletButtonEvent {
+    GLFWTabletButton button;
+    int action;
+} GLFWTabletButtonEvent;
+
+// one frame per tool. axes persist until the tool leaves the window.
+typedef struct GLFWTabletEvent {
+    unsigned int tool_id;
+    GLFWTabletToolType type;
+    int keyboard_modifiers;
+    monotonic_t timestamp;
+    bool entered, left, canceled;
+    // window coordinates can arrive after proximity in
+    bool has_position, moved;
+    double x, y;
+    bool has_pressure, has_tilt;
+    double pressure, tilt_x, tilt_y; // pressure in [0, 1], tilt in degrees
+    // ordered changes, including taps completed in this frame. valid during the callback.
+    size_t num_buttons;
+    const GLFWTabletButtonEvent *buttons;
+} GLFWTabletEvent;
+
 /*! @defgroup joysticks Joysticks
  *  @brief Joystick IDs.
  *
@@ -1455,6 +1480,7 @@ typedef void (*GLFWscrollfun)(GLFWwindow *, const GLFWScrollEvent *);
  *  @ingroup input
  */
 typedef void (*GLFWtouchfun)(GLFWwindow *, const GLFWTouchEvent *);
+typedef void (*GLFWtabletfun)(GLFWwindow *, const GLFWTabletEvent *);
 
 /*! @brief The function pointer type for key callbacks.
  *
@@ -2288,6 +2314,10 @@ GFW_EXTERN glfwSetScrollCallback_func glfwSetScrollCallback_impl;
 typedef GLFWtouchfun (*glfwSetTouchCallback_func)(GLFWwindow*, GLFWtouchfun);
 GFW_EXTERN glfwSetTouchCallback_func glfwSetTouchCallback_impl;
 #define glfwSetTouchCallback glfwSetTouchCallback_impl
+
+typedef GLFWtabletfun (*glfwSetTabletCallback_func)(GLFWwindow*, GLFWtabletfun);
+GFW_EXTERN glfwSetTabletCallback_func glfwSetTabletCallback_impl;
+#define glfwSetTabletCallback glfwSetTabletCallback_impl
 
 typedef GLFWliveresizefun (*glfwSetLiveResizeCallback_func)(GLFWwindow*, GLFWliveresizefun);
 GFW_EXTERN glfwSetLiveResizeCallback_func glfwSetLiveResizeCallback_impl;
