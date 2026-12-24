@@ -840,6 +840,9 @@ Detailed list of changes
 - choose-files kitten: Fix negated :file:`.gitignore` patterns, such as
   ``!name``, re-including everything inside directories of that name
 
+- Graphics protocol: Fix scaled up images and window logos fading out at their
+  edges, as their outermost pixels were blended with transparency
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

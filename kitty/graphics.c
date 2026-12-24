@@ -1180,7 +1180,7 @@ upload_to_gpu(GraphicsManager *self, Image *img, const bool is_opaque, const boo
         set_layers_dirty(self);
     }
     if (img->indexed_px_sz) send_indexed_image_to_gpu(&img->texture->id, data, img->width, img->height, img->indexed_px_sz, is_4byte_aligned);
-    else send_image_to_gpu(&img->texture->id, data, img->width, img->height, is_opaque, is_4byte_aligned, true, REPEAT_CLAMP);
+    else send_image_to_gpu(&img->texture->id, data, img->width, img->height, is_opaque, is_4byte_aligned, true, REPEAT_CLAMP_TO_EDGE);
 }
 
 static Image *
@@ -1422,6 +1422,22 @@ update_src_rect(ImageRef *ref, Image *img) {
     ref->src_rect.right = (float)(ref->src_x + ref->src_width) / (float)img->width;
     ref->src_rect.top = (float)ref->src_y / (float)img->height;
     ref->src_rect.bottom = (float)(ref->src_y + ref->src_height) / (float)img->height;
+}
+
+// The images of Unicode placeholders can extend past the right and bottom edges
+// of the image, do not draw those parts, as sampling there repeats the edge pixels
+static void
+clip_to_image(ImageRenderData *rd) {
+    if (rd->src_rect.right > 1.f) {
+        rd->dest_rect.right =
+            rd->dest_rect.left + (rd->dest_rect.right - rd->dest_rect.left) * (1.f - rd->src_rect.left) / (rd->src_rect.right - rd->src_rect.left);
+        rd->src_rect.right = 1.f;
+    }
+    if (rd->src_rect.bottom > 1.f) {
+        rd->dest_rect.bottom =
+            rd->dest_rect.top + (rd->dest_rect.bottom - rd->dest_rect.top) * (1.f - rd->src_rect.top) / (rd->src_rect.bottom - rd->src_rect.top);
+        rd->src_rect.bottom = 1.f;
+    }
 }
 
 static void
@@ -2101,6 +2117,7 @@ grman_update_layers(
                 const float height_px = (r.bottom - r.top) / screen_height * screen_height_px;
                 rd->is_unscaled = fabsf(width_px - ref->src_width) < 0.01f && fabsf(height_px - ref->src_height) < 0.01f;
             }
+            clip_to_image(rd);
             img->is_drawn = true;
             refitr = vt_next(refitr);
         }

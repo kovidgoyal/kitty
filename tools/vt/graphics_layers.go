@@ -126,6 +126,20 @@ func (self *graphics_manager) resolve_parent_offset(ref *image_ref) (start_row, 
 	return ref.start_row + y, ref.start_column + x, has_virtual_ancestor, root_placement_of(ref), true
 }
 
+// The images of Unicode placeholders can extend past the right and bottom edges of the image, do not draw those
+// parts. Matches clip_to_image()
+func (rd *image_render_data) clip_to_image() {
+	s, d := &rd.src_rect, &rd.dest_rect
+	if s.right > 1 {
+		d.right = d.left + (d.right-d.left)*(1-s.left)/(s.right-s.left)
+		s.right = 1
+	}
+	if s.bottom > 1 {
+		d.bottom = d.top + (d.bottom-d.top)*(1-s.top)/(s.bottom-s.top)
+		s.bottom = 1
+	}
+}
+
 // The placements to draw, in the order they are drawn, for a screen of num_cols x num_rows cells of dx x dy in
 // normalized device co-ords, with its top left corner at screen_left, screen_top, scrolled back by scrolled_by lines
 // and scroll_offset_lines more, with the smooth scroll regions. Placements with missing parents are removed, and
@@ -215,6 +229,7 @@ func (self *graphics_manager) update_layers(
 				height_px := (r.bottom - r.top) / screen_height * screen_height_px
 				rd.is_unscaled = math.Abs(float64(width_px-ref.src_width)) < 0.01 && math.Abs(float64(height_px-ref.src_height)) < 0.01
 			}
+			rd.clip_to_image()
 			ans = append(ans, rd)
 			img.is_drawn = true
 		}

@@ -295,6 +295,7 @@ send_image_to_gpu(
     switch (repeat) {
         case REPEAT_MIRROR: wrap = GPU_WRAP_MIRRORED_REPEAT; break;
         case REPEAT_CLAMP: wrap = GPU_WRAP_CLAMP_TO_BORDER; break;
+        case REPEAT_CLAMP_TO_EDGE: wrap = GPU_WRAP_CLAMP_TO_EDGE; break;
         default: wrap = GPU_WRAP_REPEAT;
     }
     const GPUTextureDesc desc = {
