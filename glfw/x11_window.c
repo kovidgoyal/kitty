@@ -309,10 +309,12 @@ waitForX11Event(monotonic_t timeout) {
 //
 static bool
 waitForVisibilityNotify(_GLFWwindow *window) {
+    const monotonic_t deadline = glfwGetTime() + ms_to_monotonic_t(100ll);
     XEvent dummy;
 
     while (!XCheckTypedWindowEvent(_glfw.x11.display, window->x11.handle, VisibilityNotify, &dummy)) {
-        if (!waitForX11Event(ms_to_monotonic_t(100ll))) return false;
+        const monotonic_t now = glfwGetTime();
+        if (now >= deadline || !waitForX11Event(deadline - now)) return false;
     }
 
     return true;

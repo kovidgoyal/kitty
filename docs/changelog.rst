@@ -261,6 +261,9 @@ Detailed list of changes
   listen on all network interfaces; programs could hang kitty using shared
   memory images or spoof their name in the clipboard permission dialog
 
+- X11: Fix startup hanging when a window opens on a hidden workspace
+  while unrelated X11 events keep arriving
+
 - Window state: :opt:`remember_window_size` now also remembers fullscreen and
   :option:`kitty --start-as`:code:`=normal` overrides it. Fix various problems
   with restoring the size, position and fullscreen state of OS windows on macOS
