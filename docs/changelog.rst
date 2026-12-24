@@ -144,10 +144,6 @@ Detailed list of changes
   and CJK text, and the scrollback uses less than half the memory. See
   :doc:`performance` for updated comparisons with other terminals
 
-- Support for **bidirectional text** (Arabic, Hebrew, etc.), with correct
-  shaping, cursor movement, IME and selection on right-to-left text, see
-  :ref:`bidi_support`
-
 - Floating windows: kitty windows can now float over another window, the tab or
   the OS window, with :code:`launch --type=float-window|tab|os-window`. Docked
   windows are now placed with :option:`launch --dock-spec`, the
@@ -158,6 +154,10 @@ Detailed list of changes
   default :opt:`scrollback_pager`. It shows images, re-wraps lines when resized,
   follows the live output of the window and has a scrollbar, incremental search
   and hyperlinks. It can also :ref:`read man pages <pager_man>`
+
+- Support for **bidirectional text** (Arabic, Hebrew, etc.), with correct
+  shaping, cursor movement, IME and selection on right-to-left text, see
+  :ref:`bidi_support`
 
 - A new :doc:`choose-app kitten </kittens/choose-app>` to choose the
   application used to open files and URLs from a grid of icons. It can replace
