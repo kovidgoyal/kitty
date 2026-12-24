@@ -114,6 +114,8 @@ grman_alloc(bool for_paused_rendering) {
         Py_CLEAR(self);
         return NULL;
     }
+    vt_init(&self->images_by_internal_id);
+    vt_init(&self->images_by_client_id);
     static uint32_t cache_namespace_counter = 0;
     self->cache_namespace = ++cache_namespace_counter;
     if (!for_paused_rendering) {
@@ -123,7 +125,6 @@ grman_alloc(bool for_paused_rendering) {
             return NULL;
         }
     }
-    vt_init(&self->images_by_internal_id);
     return self;
 }
 
@@ -224,6 +225,7 @@ static void
 free_all_images(GraphicsManager *self) {
     iter_images(self) free_image(self, i.data->val);
     vt_cleanup(&self->images_by_internal_id);
+    vt_cleanup(&self->images_by_client_id);
 }
 
 static void
@@ -241,10 +243,25 @@ img_by_internal_id(const GraphicsManager *self, id_type id) {
     return vt_is_end(i) ? NULL : i.data->val;
 }
 
+// Images without a client id cannot be referred to by one, so there is none for zero
 static Image *
 img_by_client_id(const GraphicsManager *self, uint32_t id) {
-    iter_images(((GraphicsManager *)self)) if (i.data->val->client_id == id) return i.data->val;
-    return NULL;
+    if (!id) return NULL;
+    client_id_map_itr i = vt_get((client_id_map *)&self->images_by_client_id, id);
+    return vt_is_end(i) ? NULL : i.data->val;
+}
+
+// Give an image of self that has no client id one, which no other image of self may have
+static void
+set_client_id(GraphicsManager *self, Image *img, uint32_t id) {
+    img->client_id = id;
+    if (id && vt_is_end(vt_insert(&self->images_by_client_id, id, img))) fatal("Out of memory");
+}
+
+static void
+add_image(GraphicsManager *self, Image *img) {
+    if (vt_is_end(vt_insert(&self->images_by_internal_id, img->internal_id, img))) fatal("Out of memory");
+    set_client_id(self, img, img->client_id);
 }
 
 static Image *
@@ -278,6 +295,8 @@ set_layers_dirty(GraphicsManager *self) {
 
 static image_map_itr
 remove_image_itr(GraphicsManager *self, image_map_itr i) {
+    const uint32_t client_id = i.data->val->client_id;
+    if (client_id) vt_erase(&self->images_by_client_id, client_id);
     free_image(self, i.data->val);
     set_layers_dirty(self);
     return vt_erase_itr(&self->images_by_internal_id, i);
@@ -337,7 +356,7 @@ grman_pause_rendering(GraphicsManager *self, GraphicsManager *dest) {
             }
         }
         clone->texture = incref_texture_ref(img->texture);
-        vt_insert(&dest->images_by_internal_id, clone->internal_id, clone);
+        add_image(dest, clone);
     }
 }
 
@@ -420,12 +439,9 @@ grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool o
         Image *img = i.data->val;
         const uint32_t client_id = pager_client_id(img);
         if (!img->root_frame_data_loaded || (only_placed && !vt_size(&img->refs_by_internal_id)) || !client_id) continue;
-        if (only_new) {
-            // dest has a copy of it with the id the text refers to it with
-            Image *existing = img_by_client_id(dest, client_id);
-            if (existing && existing->data_id == img->data_id) continue;
-            if (existing) remove_image(dest, existing);
-        }
+        Image *existing = img_by_client_id(dest, client_id);
+        // dest has a copy of it with the id the text refers to it with
+        if (only_new && existing && existing->data_id == img->data_id) continue;
         Image *clone = calloc(1, sizeof(Image));
         if (!clone) fatal("Out of memory");
         memcpy(clone, img, sizeof(*clone));
@@ -462,7 +478,9 @@ grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool o
             continue;
         }
         clone->texture = incref_texture_ref(img->texture);
-        if (vt_is_end(vt_insert(&dest->images_by_internal_id, clone->internal_id, clone))) fatal("Out of memory");
+        // the copy replaces the image of dest with the id, as transmitting an image with it would
+        if (existing) remove_image(dest, existing);
+        add_image(dest, clone);
         dest->used_storage += clone->used_storage;
     }
 }
@@ -819,8 +837,9 @@ find_or_create_image(GraphicsManager *self, uint32_t id, bool *existing) {
     if (!ans) fatal("Out of memory allocating Image object");
     ans->internal_id = next_id(&self->image_id_counter);
     ans->texture = new_texture_ref();
+    ans->client_id = id;
     vt_init(&ans->refs_by_internal_id);
-    if (vt_is_end(vt_insert(&self->images_by_internal_id, ans->internal_id, ans))) fatal("Out of memory");
+    add_image(self, ans);
     return ans;
 }
 
@@ -1215,10 +1234,9 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
             *is_dirty = true;
             set_layers_dirty(self);
         } else {
-            img->client_id = iid;
             img->client_number = g->image_number;
             if (!img->client_id && img->client_number) {
-                img->client_id = get_free_client_id(self);
+                set_client_id(self, img, get_free_client_id(self));
                 iid = img->client_id;
             }
         }
@@ -3765,6 +3783,20 @@ image_as_dict(GraphicsManager *self, Image *img) {
 #define PA(fmt, ...) \
     if (!PyArg_ParseTuple(args, fmt, __VA_ARGS__)) return NULL;
 
+// For tests: whether images_by_client_id has exactly the images that have a client id
+W(client_id_index_is_valid) {
+    (void)args;
+    size_t num = 0;
+    iter_images(self) {
+        const Image *img = i.data->val;
+        if (!img->client_id) continue;
+        num++;
+        if (img_by_client_id(self, img->client_id) != img) Py_RETURN_FALSE;
+    }
+    if (num != vt_size(&self->images_by_client_id)) Py_RETURN_FALSE;
+    Py_RETURN_TRUE;
+}
+
 W(image_for_client_id) {
     unsigned long id = PyLong_AsUnsignedLong(args);
     Image *img = id ? img_by_client_id(self, id) : NULL;
@@ -3869,7 +3901,11 @@ W(update_layers) {
 #define M(x, va) {#x, (PyCFunction)py##x, va, ""}
 
 static PyMethodDef methods[] = {
-    M(image_for_client_id, METH_O), M(image_for_client_number, METH_O), M(update_layers, METH_VARARGS), {NULL} /* Sentinel */
+    M(client_id_index_is_valid, METH_NOARGS),
+    M(image_for_client_id, METH_O),
+    M(image_for_client_number, METH_O),
+    M(update_layers, METH_VARARGS),
+    {NULL} /* Sentinel */
 };
 
 static PyObject *

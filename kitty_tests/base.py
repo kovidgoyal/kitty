@@ -1130,6 +1130,7 @@ class BaseTest(TestCase):
             if 'response_code' in step:
                 response = c.wtcbuf.decode('ascii')
                 self.ae(step['response_code'], response.partition(';')[2].partition('\x1b')[0].partition(':')[0] if response else None, msg)
+            self.assertTrue(s.grman.client_id_index_is_valid(), f'{msg}: client id index')
             for key, lookup in (('images', s.grman.image_for_client_id), ('numbered_images', s.grman.image_for_client_number)):
                 for ident, expected in step.get(key, {}).items():
                     self.check_image(expected, cast(GraphicsImage | None, lookup(int(ident))), f'{msg} {key}: {ident}')

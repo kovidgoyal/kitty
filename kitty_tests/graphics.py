@@ -1297,6 +1297,23 @@ class TestGraphics(BaseTest):
         parse_bytes(d, text.replace('\n', '\r\n').encode())
         self.ae(len(layers(d)), 2)
 
+    def test_images_for_scrollback_pager_replace_those_with_their_ids(self):
+        cw, ch = 10, 20
+        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, cols=10, lines=5, scrollback=10)
+        put_image(s, 30, 40, id=1, cursor_movement=1)
+        d, _, _, put_in_pager, *_ = put_helpers(self, cw, ch, cols=10, lines=5, scrollback=10)
+        put_in_pager(d, 50, 60, id=1, cursor_movement=1)
+        put_in_pager(d, 70, 80, id=2, cursor_movement=1)
+        d.copy_images_for_pager(s)
+        self.assertTrue(d.receive_images_for_pager())
+        self.assertTrue(d.grman.client_id_index_is_valid())
+        self.ae(d.grman.image_count, 2)
+        self.ae(d.grman.image_for_client_id(1)['width'], 30)
+        parse_bytes(d, b'\x1b_Ga=d,d=I,i=1\x1b\\')
+        self.assertIsNone(d.grman.image_for_client_id(1))
+        self.ae(d.grman.image_count, 1)
+        self.assertTrue(d.grman.client_id_index_is_valid())
+
     def test_images_for_live_scrollback_pager(self):
         # The lines added to the history while a live scrollback pager runs
         # place their images, which are added to those of the pager, see

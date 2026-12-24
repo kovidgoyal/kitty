@@ -328,6 +328,22 @@
       {"ops": [["reset"]], "state": {"grman.disk_cache.total_size": 0}},
       {"comment": "An image scaled to 3 columns, whose height follows from its aspect ratio", "graphics": "a=T,f=24,i=3,s=20,v=40,c=3", "payload": {"repeat": "x", "times": 2400}, "written": "\\x1b_Gi=3;OK\\x1b\\\\", "cursor": {"x": 3, "y": 2}, "layers": [{"dest_rect": [-1.0, -1.0, -0.4, 0.2]}]}
     ]},
+    {"name": "graphics_image_ids", "screen": {"cols": 10}, "steps": [
+      {"comment": "Images are found by their id until they are removed", "graphics": "a=t,f=24,s=1,v=1,i=7", "payload": "abc", "written": "\\x1b_Gi=7;OK\\x1b\\\\", "state": {"grman.image_count": 1}, "images": {"7": {"width": 1}, "8": null}},
+      {"comment": "Transmitting an id again replaces the data of the image", "graphics": "a=t,f=24,s=2,v=1,i=7", "payload": "abcdef", "written": "\\x1b_Gi=7;OK\\x1b\\\\", "state": {"grman.image_count": 1}, "images": {"7": {"width": 2}}},
+      {"comment": "Also when transmitted in chunks", "graphics": "a=t,f=24,s=2,v=1,i=8,m=1", "payload": "abc", "images": {"7": {}}},
+      {"graphics": "m=0", "payload": "def", "written": "\\x1b_Gi=8;OK\\x1b\\\\", "state": {"grman.image_count": 2}, "images": {"8": {"width": 2}}},
+      {"comment": "An image with a number gets a free id", "graphics": "a=t,f=24,s=1,v=1,I=3", "payload": "abc", "state": {"grman.image_count": 3}, "images": {"1": {"client_number": 3}}},
+      {"comment": "Deleting by id", "graphics": "a=d,d=I,i=7", "state": {"grman.image_count": 2}, "images": {"7": null, "8": {}, "1": {}}},
+      {"graphics": "a=t,f=24,s=1,v=1,i=7", "payload": "abc", "written": "\\x1b_Gi=7;OK\\x1b\\\\", "images": {"7": {}}},
+      {"comment": "Deleting by number", "graphics": "a=d,d=N,I=3", "state": {"grman.image_count": 2}, "images": {"1": null}},
+      {"comment": "Deleting a range of ids", "graphics": "a=d,d=R,x=8,y=9", "state": {"grman.image_count": 1}, "images": {"8": null, "7": {}}},
+      {"comment": "Zero is not the id of the images that have none", "graphics": "a=T,f=24,s=1,v=1,C=1", "payload": "abc", "state": {"grman.image_count": 2}},
+      {"graphics": "a=d,d=I", "state": {"grman.image_count": 2}},
+      {"comment": "Deleting all visible placements frees images", "graphics": "a=d,d=A", "images": {"7": {}}},
+      {"ops": [["reset"]], "state": {"grman.image_count": 0}, "images": {"7": null}},
+      {"graphics": "a=t,f=24,s=1,v=1,i=7", "payload": "abc", "written": "\\x1b_Gi=7;OK\\x1b\\\\", "state": {"grman.image_count": 1}, "images": {"7": {}}}
+    ]},
     {"name": "graphics_put_clamp_sampling", "screen": {"cols": 10}, "steps": [
       {"comment": "Without k=1 the whole image can be sampled", "graphics": "a=T,f=24,i=1,s=10,v=20,x=2,w=4,z=-1,C=1", "payload": {"repeat": "x", "times": 600}, "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layers": [{"src_rect": [0.2, 0, 0.6, 1], "sample_rect": [0, 0, 1, 1]}]},
       {"comment": "With k=1 only the centers of the pixels of the source rectangle and between them", "graphics": "a=p,i=1,x=2,w=4,z=-1,C=1,k=1,p=1", "written": "\\x1b_Gi=1,p=1;OK\\x1b\\\\", "layers": [{}, {"src_rect": [0.2, 0, 0.6, 1], "sample_rect": [0.25, 0.025, 0.55, 0.975]}]},

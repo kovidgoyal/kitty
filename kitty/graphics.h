@@ -198,6 +198,11 @@ typedef struct {
 #define VAL_TY Image *
 #include "kitty-verstable.h"
 
+#define NAME client_id_map
+#define KEY_TY uint32_t
+#define VAL_TY Image *
+#include "kitty-verstable.h"
+
 typedef struct {
     PyObject_HEAD
 
@@ -238,6 +243,9 @@ typedef struct {
     bool has_images_needing_animation, context_made_current_for_this_command;
     id_type window_id;
     image_map images_by_internal_id;
+    // Index of the images that have a client id, which no two of them share. Only add_image(), set_client_id(),
+    // remove_image_itr() and free_all_images() change it and the set of images.
+    client_id_map images_by_client_id;
 } GraphicsManager;
 #else
 typedef struct {

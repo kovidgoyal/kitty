@@ -240,8 +240,7 @@ func (self *graphics_manager) update_layers(
 			img.is_drawn = true
 		}
 		if ref_removed && len(img.refs) == 0 {
-			self.free_image_resources(img)
-			self.images = slices.Delete(self.images, i, i+1)
+			self.delete_image_at(i)
 			continue
 		}
 		i++

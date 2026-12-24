@@ -298,10 +298,10 @@ func (self *graphics_manager) handle_add_command(g *GraphicsCommand, payload []b
 			self.is_dirty = true
 		} else {
 			img = self.new_image()
-			img.client_id = iid
+			self.set_client_id(img, iid)
 			img.client_number = g.Image_number
 			if img.client_id == 0 && img.client_number != 0 {
-				img.client_id = self.get_free_client_id()
+				self.set_client_id(img, self.get_free_client_id())
 				iid = img.client_id
 			}
 		}
