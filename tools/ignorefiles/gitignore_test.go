@@ -154,6 +154,8 @@ bar `: {
 		`\#abc`:          {"abc": false, "#abc": true},
 		"abc\n!abc/x":    {"abc": true, "abc/x": false, "abc/y": true},
 		`abc/*`:          {"abc": false, "abc/": false, "abc/x": true},
+		// a negation does not re-include what is inside a directory it names
+		"x\n!a": {"a/x": true, "x": true, "a": false},
 	} {
 		p := NewGitignore()
 		if err := p.LoadString(text); err != nil {

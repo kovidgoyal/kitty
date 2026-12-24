@@ -134,6 +134,13 @@ func unanchored_single_match(path string, pattern string) bool {
 	return false
 }
 
+// A negated pattern re-includes only what it names, not everything inside a
+// directory that it names, callers check the parent directories themselves
+func basename_match(path string, pattern string) bool {
+	matches, err := filepath.Match(pattern, path[strings.LastIndexByte(path, '/')+1:])
+	return err == nil && matches
+}
+
 func anchored_simple_match(path string, parts []string) bool {
 	for ; path != "" && len(parts) > 0; parts = parts[1:] {
 		var name string
@@ -275,6 +282,8 @@ func CompileGitIgnoreLine(line string) (ans GitPattern, skipped_line bool) {
 		} else {
 			if starts_with_slash {
 				ans.matcher = func(path string) bool { return anchored_single_match(path, pattern) }
+			} else if ans.negated {
+				ans.matcher = func(path string) bool { return basename_match(path, pattern) }
 			} else {
 				ans.matcher = func(path string) bool { return unanchored_single_match(path, pattern) }
 			}
