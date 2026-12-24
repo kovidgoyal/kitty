@@ -89,6 +89,27 @@ func TestGitignore(t *testing.T) {
 		{"a/**/b/**/c", []ptest{
 			{"a/b/c", true}, {"a/x/b/c", true}, {"a/x/y/b/m/n/c", true},
 		}},
+		{"a/**/b/c", []ptest{
+			{"a/b/c", true}, {"a/b/x/b/c", true}, {"a/b/b/c", true}, {"a/b/x/c", false},
+		}},
+		{"**/*/foo", []ptest{
+			{"foo", false}, {"a/foo", true}, {"a/b/foo", true},
+		}},
+		{"[!a-c]x", []ptest{
+			{"ax", false}, {"dx", true}, {"!x", true},
+		}},
+		{"x/[^a]", []ptest{
+			{"x/a", false}, {"x/b", true},
+		}},
+		{"[]a]", []ptest{
+			{"]", true}, {"a", true}, {"b", false},
+		}},
+		{"[!]a]", []ptest{
+			{"]", false}, {"a", false}, {"b", true},
+		}},
+		{`\[!a]`, []ptest{
+			{"[!a]", true}, {"b", false},
+		}},
 	} {
 		p, skipped := CompileGitIgnoreLine(x.line)
 		if skipped {
