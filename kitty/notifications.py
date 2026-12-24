@@ -98,6 +98,9 @@ class IconDataCache:
             self.total_size += len(data)
         self.hash_map[data_hash] = self.hash_map.pop(data_hash, set()) | {key}  # mark this data as being used recently
         if key:
+            if (old_hash := self.key_map.get(key)) and old_hash != data_hash:
+                # else evicting or removing the old data would also remove this key
+                self.hash_map.get(old_hash, set()).discard(key)
             self.key_map[key] = data_hash
         self.prune()
         return path

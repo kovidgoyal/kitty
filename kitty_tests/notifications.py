@@ -406,6 +406,12 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     dc.add_icon('c', b'3')
     self.ae(set(dc.keys()), {'a', 'c'})
     self.assertTrue(os.path.exists(dc.get_icon('a')))
+    # a key re-used for other data survives eviction of its old data
+    dc.clear()
+    dc.add_icon('a', b'1')
+    dc.add_icon('a', b'2')
+    dc.add_icon('b', b'3')
+    self.ae(set(dc.keys()), {'a', 'b'})
     del dc
 
     # Test icons
