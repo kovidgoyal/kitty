@@ -802,6 +802,9 @@ Detailed list of changes
 - Desktop notifications: Fix turning off the default action with ``a=-focus``
   having no effect when the notification is sent in multiple chunks
 
+- Desktop notifications: Fix the text of an unfinished notification being added
+  to the next notification, even when it has a different identifier
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

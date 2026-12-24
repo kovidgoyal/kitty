@@ -229,6 +229,17 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     self.ae(di.notifications, [n()])
     reset()
 
+    # an unfinished notification must not leak into one with a different id
+    h('d=0:i=x;unfinished')
+    h('i=y;title')
+    self.ae(di.notifications, [n()])
+    reset()
+
+    h('d=0:i=x:p=body;unfinished')
+    h('i=y;title')
+    self.ae(di.notifications, [n()])
+    reset()
+
     # test filtering
     h(';title')
     h(';filterme please')
