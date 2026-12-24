@@ -18,6 +18,33 @@ make changes to the corresponding Go Screen as well and to add tests in common
 JSON test data. Similarly when changing the Go side the C side should be
 updated to match.
 
+### Designing and adding escape code protocols
+
+Programs can run in domains, where kitty and the daemon (tools/cmd/domain) can
+be of different versions. Output reaches kitty unmodified, but the daemon
+restores screens when kitty attaches and answers queries while nothing is
+attached. So when designing or adding a protocol, or extending one:
+
+- Design it to degrade when ignored: terminals that do not know it must be able
+  to skip it, programs must be able to query for support, and text should not be
+  visible only to terminals that know the protocol.
+- If it changes what is on the screen or other terminal state, add it to the Go
+  Screen, including WriteState(), so that it survives attaching and daemon
+  upgrades. Test that.
+- Such a protocol must be offered only when both sides support it:
+  - Add a name for it to the features of the daemon (protocol.go). kitty must
+    behave as if it does not support the protocol in windows of a domain whose
+    daemon lacks the feature, including when answering queries.
+  - Add a name for it to SUPPORTED_PROTOCOLS in kitty/domains.py. While no
+    client is attached, the daemon must report support only if the last client
+    listed it (TerminalInfo.Protocols).
+  - The state sent to a client, including read-only ones, that does not list it
+    (attachment.protocols) must use a fallback, at least keeping the text.
+- A protocol that only causes a one-off action needs no state, but its queries
+  must still be answered correctly while nothing is attached.
+- If it refers to files or shared memory, the daemon must send their contents to
+  clients on other computers, see inline_images.go.
+
 ## Rules for Code Generation
 - **Type Safety**: Enforce strict typing. Never use `any` or loose types.
 - **Error Handling**: Implement explicit error handling. Avoid silent failures or empty catch blocks.

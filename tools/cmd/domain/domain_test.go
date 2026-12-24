@@ -581,6 +581,34 @@ func TestDomainQueries(t *testing.T) {
 	}
 }
 
+// The protocols of every client are known, as they can be of different versions
+//
+//kitty:race
+func TestDomainClientProtocols(t *testing.T) {
+	d := run_daemon(t)
+	a, b := d.connect(), d.connect()
+	uid, _ := a.run("read x", func(a *NewWindowArgs) { a.Terminal.Protocols = []string{"a"} })
+	check := func(terminal, controller, viewer []string) {
+		t.Helper()
+		w := d.find_window(uid)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		var v []string
+		if len(w.viewers) > 0 {
+			v = w.viewers[0].protocols
+		}
+		if !slices.Equal(w.host.terminal.Protocols, terminal) || !slices.Equal(w.attached.protocols, controller) || !slices.Equal(v, viewer) {
+			t.Errorf("Unexpected protocols: %v %v %v", w.host.terminal.Protocols, w.attached.protocols, v)
+		}
+	}
+	check([]string{"a"}, []string{"a"}, nil)
+	b.attach(uid, func(a *AttachArgs) { a.ReadOnly, a.Terminal.Protocols = true, []string{"b"} })
+	check([]string{"a"}, []string{"a"}, []string{"b"})
+	// a client that does not send any supports none
+	b.attach(uid, func(a *AttachArgs) { a.TakeControl = true })
+	check(nil, nil, nil)
+}
+
 //kitty:race
 func TestDomainControl(t *testing.T) {
 	d := run_daemon(t)

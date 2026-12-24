@@ -649,10 +649,10 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 			w.detach()
 		}
 		size := w.size
-		r.Size, r.StateSize = &size, w.attach_viewer(w.new_viewer(c, conn))
+		r.Size, r.StateSize = &size, w.attach_viewer(w.new_viewer(c, conn, &args.Terminal))
 	} else {
 		w.detach()
-		r.StateSize = w.attach(w.new_attachment(c, conn), args)
+		r.StateSize = w.attach(w.new_attachment(c, conn, &args.Terminal), args)
 	}
 	if w.ended {
 		s := w.current_exit_status()

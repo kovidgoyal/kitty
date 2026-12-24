@@ -46,6 +46,9 @@ type attachment struct {
 	inliner *image_inliner
 	// Set if the client cannot read the files of programs
 	needs_image_data bool
+	// See TerminalInfo.Protocols. Those of this client, which for a viewer can
+	// differ from those of the client that controls the window.
+	protocols []string
 	// Set for clients that attached with AttachArgs.ReadOnly
 	is_viewer bool
 	// The size of the last state sent to a viewer
@@ -167,7 +170,7 @@ func (d *daemon) new_window(uid string, args *NewWindowArgs, conn *net.UnixConn,
 		w.screen.Close()
 		return nil, err
 	}
-	w.attached = w.new_attachment(c, conn)
+	w.attached = w.new_attachment(c, conn, &args.Terminal)
 	return w, nil
 }
 
@@ -216,14 +219,14 @@ func (d *daemon) new_window_with_screen(uid string, args *NewWindowArgs, termina
 	return w, nil
 }
 
-func (w *window) new_attachment(c *client, conn *net.UnixConn) *attachment {
-	return &attachment{client: c, out: new_output(conn), inliner: w.new_inliner(c.inline_images), needs_image_data: c.inline_images}
+func (w *window) new_attachment(c *client, conn *net.UnixConn, t *TerminalInfo) *attachment {
+	return &attachment{client: c, out: new_output(conn), inliner: w.new_inliner(c.inline_images), needs_image_data: c.inline_images, protocols: t.Protocols}
 }
 
 // Viewers always get the data of images, as the files are removed by the
 // client that controls the window, or when there is none, by the daemon.
-func (w *window) new_viewer(c *client, conn *net.UnixConn) *attachment {
-	return &attachment{client: c, out: new_output(conn), inliner: w.new_inliner(true), needs_image_data: true, is_viewer: true}
+func (w *window) new_viewer(c *client, conn *net.UnixConn, t *TerminalInfo) *attachment {
+	return &attachment{client: c, out: new_output(conn), inliner: w.new_inliner(true), needs_image_data: true, is_viewer: true, protocols: t.Protocols}
 }
 
 func (w *window) new_inliner(needs_image_data bool) *image_inliner {

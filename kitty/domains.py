@@ -54,6 +54,9 @@ if TYPE_CHECKING:
 
 PROTOCOL_VERSION = 2  # must be the same as protocol_version in protocol.go
 DEFAULT_GROUP = 'default'
+# The optional escape code protocols supported by this kitty that the daemon has
+# to know about, see TerminalInfo.Protocols in protocol.go
+SUPPORTED_PROTOCOLS: tuple[str, ...] = ()
 START_TIMEOUT = 20.0  # seconds, longer than that of the kitten that starts the daemon
 MIN_RETRY_DELAY = 0.5
 MAX_RETRY_DELAY = 30.0
@@ -132,6 +135,7 @@ class TerminalInfo(TypedDict):
     da1: str
     color_scheme: str
     capabilities: dict[str, str]
+    protocols: list[str]
 
 
 class QueuedRequest(NamedTuple):
@@ -183,6 +187,7 @@ def terminal_info() -> TerminalInfo:
         'da1': da1(opts),
         'color_scheme': f'?997;{1 if cp.configured_default_bg.is_dark else 2}n',
         'capabilities': {'TN': names[0], 'name': names[0]} | queryable_capability_values(),
+        'protocols': list(SUPPORTED_PROTOCOLS),
     }
 
 

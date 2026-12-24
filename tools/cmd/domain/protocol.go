@@ -193,6 +193,12 @@ type TerminalInfo struct {
 	// The values of the terminfo capabilities for XTGETTCAP, those that are
 	// boolean and true have an empty value
 	Capabilities map[string]string `json:"capabilities,omitempty"`
+	// The optional escape code protocols the client supports, of those that the
+	// daemon has to know about. A protocol that is not listed is not supported,
+	// which is also the case for clients that do not send the list. The daemon
+	// must not tell programs that such a protocol is supported when answering
+	// queries, or use it in the state it sends to such a client.
+	Protocols []string `json:"protocols,omitempty"`
 }
 
 // Needs the socket for the window as ancillary data

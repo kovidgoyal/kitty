@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -120,7 +122,7 @@ func TestDomainRestore(t *testing.T) {
 	c := d.connect()
 	red, blue := uint32(0xff0000), uint32(0xff)
 	args := func(a *NewWindowArgs) {
-		a.Terminal = TerminalInfo{DA1: "?1c", Colors: map[string]*uint32{"1": &red, "2": &red, "cursor": nil}}
+		a.Terminal = TerminalInfo{DA1: "?1c", Colors: map[string]*uint32{"1": &red, "2": &red, "cursor": nil}, Protocols: []string{"x"}}
 		a.UnmodifiedArgv = []string{"orig"}
 	}
 	// ends in the middle of an escape code
@@ -132,7 +134,7 @@ func TestDomainRestore(t *testing.T) {
 	if err := c.Request("resize", ResizeArgs{Uid: running, Size: WindowSize{Columns: 30, Lines: 7}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	ended, econn := c.run("echo final; read x; exit 7")
+	ended, econn := c.run("echo final; read x; exit 7", args)
 	read_until(t, econn, "final")
 	if err := c.Request("detach", WindowArgs{ended}, nil); err != nil {
 		t.Fatal(err)
@@ -184,6 +186,10 @@ func TestDomainRestore(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.mu.Lock()
+		// the running program was given new terminal info, without any protocols
+		if q := utils.IfElse(uid == ended, []string{"x"}, nil); !slices.Equal(b.host.terminal.Protocols, q) {
+			t.Errorf("Unexpected protocols: %v", b.host.terminal.Protocols)
+		}
 		if x, y := a.screen.WriteState(), b.screen.WriteState(); x != y {
 			t.Errorf("The screen changed from: %#v to: %#v", x, y)
 		}
