@@ -75,6 +75,16 @@ action two
             self.ae(matches(criterion, 'file:///tmp/a.py#X'), ('X',), criterion)
             self.ae(matches(criterion, 'FILE:///TMP/A.PY#X'), ('X',), criterion)
 
+    def test_semicolon_in_url_path(self):
+        from kitty.open_actions import KeyAction, actions_for_url
+
+        self.set_options()
+        spec = 'ext pdf\naction launch $FILE $FILE_PATH $URL_PATH'
+        for separator in (';', '%3B'):
+            path = f'/docs/plan{separator}final%20draft.pdf?download=1#page=2'
+            actions = tuple(actions_for_url(f'https://example.org{path}', spec))
+            self.ae(actions, (KeyAction('launch', ('plan;final draft.pdf', '/docs/plan;final draft.pdf', path)),))
+
     def test_config_dir_files_ignored(self):
         import tempfile
         from unittest.mock import patch

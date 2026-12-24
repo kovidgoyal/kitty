@@ -8,7 +8,7 @@ import shlex
 from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from typing import Any, NamedTuple
-from urllib.parse import ParseResult, unquote, urlparse
+from urllib.parse import SplitResult, unquote, urlsplit
 
 from .conf.utils import KeyAction, to_cmdline_implementation
 from .constants import config_dir, config_dir_files_ignored
@@ -81,7 +81,7 @@ def parse(lines: Iterable[str]) -> Iterator[OpenAction]:
             yield OpenAction(mc, tuple(actions))
 
 
-def url_matches_criterion(purl: 'ParseResult', url: str, unquoted_path: str, mc: MatchCriteria) -> bool:
+def url_matches_criterion(purl: 'SplitResult', url: str, unquoted_path: str, mc: MatchCriteria) -> bool:
     if mc.type == 'url':
         import re
 
@@ -153,7 +153,7 @@ def url_matches_criterion(purl: 'ParseResult', url: str, unquoted_path: str, mc:
             return False
 
 
-def url_matches_criteria(purl: 'ParseResult', url: str, unquoted_path: str, criteria: Iterable[MatchCriteria]) -> bool:
+def url_matches_criteria(purl: 'SplitResult', url: str, unquoted_path: str, criteria: Iterable[MatchCriteria]) -> bool:
     for x in criteria:
         try:
             if not url_matches_criterion(purl, url, unquoted_path, x):
@@ -165,7 +165,8 @@ def url_matches_criteria(purl: 'ParseResult', url: str, unquoted_path: str, crit
 
 def actions_for_url_from_list(url: str, actions: Iterable[OpenAction]) -> Iterator[KeyAction]:
     try:
-        purl = urlparse(url)
+        # urlparse() splits off everything after a semicolon in the last path component.
+        purl = urlsplit(url)
     except Exception:
         return
     path = unquote(purl.path)
