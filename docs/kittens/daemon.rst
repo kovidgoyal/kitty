@@ -53,7 +53,8 @@ A terminal multiplexer is a terminal running inside your terminal. Everything
 your programs output is interpreted by it and then drawn again for the real
 terminal, so whatever it does not understand is lost or broken. With domains,
 kitty gets the output of your programs unmodified. The daemon only keeps track
-of what is on the screen, so that it can be restored later.
+of state so that it can be restored later, it does not re-interpret escape
+codes for the terminal.
 
 * **Everything works**: :doc:`images </graphics-protocol>`, :doc:`all keyboard
   shortcuts </keyboard-protocol>`, :doc:`text in different sizes
