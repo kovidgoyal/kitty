@@ -562,7 +562,7 @@ Show the domain of the active window in the tab bar, using
 
 .. code-block:: conf
 
-    tab_title_template "{title}{' @' + domain if domain else ''}"
+    tab_title_template "{title}{' @' + (domain or '')}"
 
 To :ref:`match <search_syntax>` the windows belonging to a domain, use
 :code:`domain:`, for example:
