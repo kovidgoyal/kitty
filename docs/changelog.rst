@@ -805,6 +805,10 @@ Detailed list of changes
 - Desktop notifications: Fix the text of an unfinished notification being added
   to the next notification, even when it has a different identifier
 
+- Desktop notifications: Fix re-sending an icon that is already cached not marking
+  it as recently used, and a cached icon used with more than one ``g`` key
+  resolving to a deleted file after being evicted from the cache
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
