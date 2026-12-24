@@ -332,6 +332,9 @@ Detailed list of changes
   contains quotes or backslashes, for example, inside a directory with a space
   in its name (:pull:`11230`)
 
+- choose-files kitten: Fix :file:`.gitignore` files not being respected in git
+  worktrees and submodules (:pull:`11231`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

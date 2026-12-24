@@ -335,6 +335,8 @@ func (fss *FileSystemScanner) worker() {
 					has_dot_ignore = true
 				case ".gitignore":
 					has_git_ignore = true
+				case dot_git: // a file in git worktrees and submodules
+					has_dot_git = true
 				}
 				if !fss.filter_func(name) {
 					continue
