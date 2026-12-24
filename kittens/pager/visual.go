@@ -889,13 +889,13 @@ func (self *app) visual_key(ev *loop.KeyEvent) (err error) {
 		self.take_count()
 		return self.open_at_cursor(ev.Serial)
 	case k("*", "#"):
-		self.take_count()
+		n, _ := self.take_count()
 		word, line, offset, found := self.cursor_word()
 		if !found {
 			self.message = "No word under the cursor"
 			return self.draw()
 		}
-		return self.search_word(word, line, offset, k("*"))
+		return self.search_word(word, line, offset, k("*"), n)
 	case k("]", "[") && self.man.enabled:
 		// ]] and [[ go to the sections of man pages, see man_sections.go,
 		// otherwise ] and [ go to the matching bracket, as in normal mode

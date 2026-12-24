@@ -131,7 +131,7 @@ func help_text(conf *Config, disabled secure_feature) string {
 		rows = append(rows, [2]string{strings.Join(keys[title], " "), title})
 	}
 	table(&b, rows)
-	b.WriteString("A number typed before a key that scrolls is the number of lines to\nscroll by, or, for g and G, the line to go to, as in less.\n\n")
+	b.WriteString("A number typed before a key that scrolls is the number of lines to\nscroll by, or, for g and G, the line to go to, as in less.\nBefore n, N, / and ? it is the number of the match to go to.\n\n")
 	if len(conf.MouseShortcuts) > 0 {
 		b.WriteString(heading("Mouse"))
 		rows = rows[:0]

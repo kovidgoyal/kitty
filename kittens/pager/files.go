@@ -179,11 +179,11 @@ func (self *app) file_status() string {
 // Go to the next match of the search, in its direction, or the other one if
 // reverse is set, going on to the next file, or the previous one, if there
 // are no more in the file shown, as alt+n does in less
-func (self *app) next_match_in_files(reverse bool) error {
+func (self *app) next_match_in_files(reverse bool, count int) error {
 	spans := self.search_spans
 	self.search_spans = len(self.files.paths) > 1
 	defer func() { self.search_spans = spans }()
-	return self.next_match(reverse)
+	return self.next_match(reverse, count)
 }
 
 // Go on with the jump in the next file, or the previous one if not forward,
@@ -203,6 +203,6 @@ func (self *app) jump_to_next_file(j *pending_jump) error {
 		// it could not be read, which the message tells of
 		return nil
 	}
-	self.jump = &pending_jump{from: Match{Line: utils.IfElse(j.forward, 0, math.MaxInt32), Start: -1}, forward: j.forward, in_files: true}
+	self.jump = &pending_jump{from: Match{Line: utils.IfElse(j.forward, 0, math.MaxInt32), Start: -1}, forward: j.forward, in_files: true, skip: j.skip}
 	return self.do_jump()
 }

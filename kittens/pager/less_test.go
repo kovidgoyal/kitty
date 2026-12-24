@@ -108,6 +108,44 @@ func TestCounts(t *testing.T) {
 	check(13, "3", "x", "j")
 }
 
+func TestRepeatCounts(t *testing.T) {
+	// matches on the lines 5, 25, ... 185
+	var b strings.Builder
+	for i := range 200 {
+		b.WriteString(utils.IfElse(i%20 == 5, "needle\n", "hay\n"))
+	}
+	for _, incremental := range []bool{true, false} {
+		a := selection_app(t, b.String(), 20, 10)
+		a.conf.Incremental_search = incremental
+		check := func(line int, message string, keys ...string) {
+			t.Helper()
+			press(t, a, keys...)
+			wait_until(t, a, "the match is found", func() bool { return a.jump == nil })
+			if top_line(a) != line || a.message != message {
+				t.Fatalf("incremental: %v %v: line %d %q is shown, not %d %q", incremental, keys, top_line(a), a.message, line, message)
+			}
+		}
+		check(45, "", "3", "/", "n", "e", "e", "d", "l", "e", "enter")
+		check(105, "", "3", "n")
+		check(65, "", "2", "shift+n")
+		// the last search again
+		check(105, "", "2", "/", "enter")
+		check(5, "wrapped to the top", "5", "n")
+		check(165, "wrapped to the bottom", "2", "shift+n")
+		// a count of many times around the 10 matches
+		check(5, "wrapped to the top", "1", "0", "0", "0", "0", "0", "0", "2", "n")
+	}
+
+	// going back several man pages, at most to the first one
+	a := numbered_app(t, 10, 20, 10)
+	first, second := a.new_document(NewSource(), "first"), a.new_document(NewSource(), "second")
+	a.man.back = []*document{first, second}
+	press(t, a, "5", "ctrl+t")
+	if a.document != first || len(a.man.back) != 0 {
+		t.Fatalf("%q is shown, with %d pages to go back to", a.name, len(a.man.back))
+	}
+}
+
 func TestSidewaysKeys(t *testing.T) {
 	a := selection_app(t, strings.Repeat("0123456789", 10)+"\nshort\n", 20, 4)
 	check := func(x int, keys ...string) {
@@ -127,6 +165,11 @@ func TestSidewaysKeys(t *testing.T) {
 	check(13, "3", "l")
 	check(9, "4", "h")
 	check(0, "h")
+	// which multiplies the columns of a mapping that has a number of them
+	a.count = 3
+	if err := a.dispatch_action("scroll_sideways", "4"); err != nil || a.view.X() != 12 {
+		t.Fatalf("the first column shown is %d: %v", a.view.X(), err)
+	}
 }
 
 func TestCommands(t *testing.T) {
@@ -1457,6 +1500,13 @@ func TestFiles(t *testing.T) {
 	wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
 	if a.name != p2 || a.message != "Pattern not found: match" {
 		t.Fatalf("%q %q", a.name, a.message)
+	}
+	// a count goes on across the files
+	command("fir")
+	press(t, a, "2", "alt+n")
+	wait_until(t, a, "the match is found", func() bool { return a.jump == nil && a.input_done.Load() })
+	if a.name != p2 {
+		t.Fatalf("%q is shown", a.name)
 	}
 	command("fir")
 	press(t, a, "/")

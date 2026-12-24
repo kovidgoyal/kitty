@@ -203,7 +203,7 @@ func (self *app) incremental_search(p *prompt) error {
 			return err
 		}
 	}
-	self.jump = &pending_jump{from: from, forward: forward, incremental: true}
+	self.jump = &pending_jump{from: from, forward: forward, incremental: true, skip: p.count - 1}
 	if err := self.do_jump(); err != nil {
 		return err
 	}
@@ -346,5 +346,5 @@ func (self *app) commit_incremental(p *prompt) (bool, error) {
 		return true, nil
 	}
 	_, m := parse_search_modifiers(string(p.text))
-	return true, self.jump_to_first_match(m, p.kind == '/')
+	return true, self.jump_to_first_match(m, p.kind == '/', p.count)
 }

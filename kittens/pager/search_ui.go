@@ -29,6 +29,9 @@ type prompt struct {
 	typed       []rune
 	// Whether a search highlights its matches without going to one, see ctrl+k
 	keep bool
+	// For a search, the count typed before the key that started it, which goes
+	// to that match, as in vim
+	count int
 	// The state before the prompt, when the text is searched for, or
 	// filtered with, as it is typed, nil if it is not, see incremental.go
 	incremental *incremental_state
@@ -92,6 +95,32 @@ type pending_jump struct {
 	// Whether it is for a search as it is typed, which does not tell of a
 	// wrap, or no match, and does not move the cursor of cursor mode
 	incremental bool
+	// The number of matches to go past, for a count typed before, the matches
+	// gone past so far, and the first of them, with the number gone past then,
+	// to find out how many there are, when they wrap around
+	skip, skipped, first_at int
+	first                   *Match
+	// Whether the matches gone past went on from the other end
+	wrapped bool
+}
+
+// The match m was found, returns whether the jump goes on to the one after it,
+// or before it, see pending_jump.skip
+func (self *pending_jump) go_past(m Match) bool {
+	switch {
+	case self.first == nil:
+		self.first, self.first_at = &m, self.skipped
+	case *self.first == m:
+		// all the matches were gone past, so going around them again is skipped
+		self.skip %= self.skipped - self.first_at
+	}
+	if self.skip <= 0 {
+		return false
+	}
+	self.skip--
+	self.skipped++
+	self.from = m
+	return true
 }
 
 // Start typing in the status line
@@ -142,7 +171,7 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 			case '|':
 				err = self.pipe_to_command(self.pipe_mark, string(p.text))
 			default:
-				err = self.search_typed(string(p.text), p.kind == '/', p.keep)
+				err = self.search_typed(string(p.text), p.kind == '/', p.keep, p.count)
 			}
 			if err != nil {
 				return err
@@ -160,7 +189,7 @@ func (self *app) on_prompt_key_event(ev *loop.KeyEvent) error {
 			if err := self.apply_input_changes(); err != nil {
 				return err
 			}
-			if err := self.repeat_search(p.kind == '/'); err != nil {
+			if err := self.repeat_search(p.kind == '/', p.count); err != nil {
 				return err
 			}
 		}
@@ -237,6 +266,13 @@ func (self *app) prompt_text() string {
 	return ans + string(p.text) + "█"
 }
 
+// Start typing the text to search for, see prompt.count
+func (self *app) start_search_prompt(kind rune, count int) error {
+	err := self.start_prompt(kind)
+	self.prompt.count = count
+	return err
+}
+
 // Go to the line number, counting from one, or the percentage of the input,
 // that was typed, showing it at the jump target, see jump_target
 func (self *app) goto_position(text string) error {
@@ -289,38 +325,39 @@ func parse_search_modifiers(text string) (query string, m search_modifiers) {
 }
 
 // Search for the text typed, see parse_search_modifiers(), going to the
-// first match, unless keep is set, when its matches are only highlighted
-func (self *app) search_typed(text string, forward, keep bool) error {
+// first match, or the one of the count, unless keep is set, when its matches
+// are only highlighted
+func (self *app) search_typed(text string, forward, keep bool, count int) error {
 	query, m := parse_search_modifiers(text)
 	if query == "" {
-		return self.repeat_search(forward)
+		return self.repeat_search(forward, count)
 	}
 	self.search_forward = forward
 	if s, err := self.new_search(query, m.invert); err != nil || s == nil || keep {
 		return err
 	}
-	return self.jump_to_first_match(m, forward)
+	return self.jump_to_first_match(m, forward, count)
 }
 
 // Go to the first match of the search, see search_typed()
-func (self *app) jump_to_first_match(m search_modifiers, forward bool) error {
+func (self *app) jump_to_first_match(m search_modifiers, forward bool, count int) error {
 	self.search_spans = m.in_files && len(self.files.paths) > 1
 	if m.from_start {
 		self.remember_position()
-		self.jump = &pending_jump{from: Match{Line: utils.IfElse(forward, 0, math.MaxInt32), Start: -1}, forward: forward, in_files: self.search_spans}
+		self.jump = &pending_jump{from: Match{Line: utils.IfElse(forward, 0, math.MaxInt32), Start: -1}, forward: forward, in_files: self.search_spans, skip: count - 1}
 		return self.do_jump()
 	}
-	return self.jump_from_view(forward, false)
+	return self.jump_from_view(forward, false, count)
 }
 
 // Search for the query, and go to the first match after the top of the rows
 // shown, or before their bottom if not forward
-func (self *app) start_search(query string, forward bool) error {
+func (self *app) start_search(query string, forward bool, count int) error {
 	self.search_forward = forward
 	if s, err := self.new_search(query, false); err != nil || s == nil {
 		return err
 	}
-	return self.jump_from_view(forward, false)
+	return self.jump_from_view(forward, false, count)
 }
 
 // Start a search for the query, or for the lines that do not match it,
@@ -350,9 +387,9 @@ func (self *app) run_search(s *Search) {
 
 // Search for the word, which starts at the offset in the text of the line,
 // going to the next match after it, or the one before it, if not forward,
-// as * and # do in vim. The whole word is found, if it starts and ends with
+// or the one of the count, as * and # do in vim. The whole word is found, if it starts and ends with
 // the chars of words of regular expressions.
-func (self *app) search_word(word string, line, offset int, forward bool) error {
+func (self *app) search_word(word string, line, offset int, forward bool, count int) error {
 	query := regexp.QuoteMeta(word)
 	is_word_char := func(c byte) bool {
 		return c == '_' || c < utf8.RuneSelf && (unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c)))
@@ -370,7 +407,7 @@ func (self *app) search_word(word string, line, offset int, forward bool) error 
 	self.run_search(s)
 	self.search_forward = forward
 	self.remember_position()
-	self.jump = &pending_jump{from: Match{Line: line, Start: offset}, forward: forward}
+	self.jump = &pending_jump{from: Match{Line: line, Start: offset}, forward: forward, skip: count - 1}
 	return self.do_jump()
 }
 
@@ -382,27 +419,27 @@ func (self *app) highlight_matches(s *Search) {
 // Go to the first match after the top of the rows shown, or before their
 // bottom if not forward, or after or before the match that was gone to, if
 // it is still shown, or from the jump target, for a repeated search, see
-// View.SearchFrom()
-func (self *app) jump_from_view(forward, repeated bool) error {
+// View.SearchFrom(). A count above one goes to that match, counting from there.
+func (self *app) jump_from_view(forward, repeated bool, count int) error {
 	self.remember_position()
 	from, err := self.view.SearchFrom(forward, repeated)
 	if err != nil {
 		return err
 	}
-	self.jump = &pending_jump{from: from, forward: forward, in_files: self.search_spans}
+	self.jump = &pending_jump{from: from, forward: forward, in_files: self.search_spans, skip: count - 1}
 	return self.do_jump()
 }
 
 // Search again for the text of the last search, in the direction, for a
 // search with no text, as in less. The search, if it was not stopped, is
 // kept, as is whether its matches are highlighted.
-func (self *app) repeat_search(forward bool) error {
+func (self *app) repeat_search(forward bool, count int) error {
 	if s := self.search.Load(); s != nil {
 		self.search_forward = forward
-		return self.next_match(false)
+		return self.next_match(false, count)
 	}
 	if h := self.history[history_kind('/')]; len(h) > 0 {
-		return self.start_search(h[len(h)-1], forward)
+		return self.start_search(h[len(h)-1], forward, count)
 	}
 	self.message = "No previous search"
 	return nil
@@ -410,8 +447,9 @@ func (self *app) repeat_search(forward bool) error {
 
 // Go to the next match of the search, in its direction, or the other one if
 // reverse is set, from the match that was gone to if it is still shown,
-// otherwise from the rows shown, see View.SearchFrom()
-func (self *app) next_match(reverse bool) error {
+// otherwise from the rows shown, see View.SearchFrom(). A count above one
+// goes to that match.
+func (self *app) next_match(reverse bool, count int) error {
 	s := self.search.Load()
 	if s == nil {
 		self.message = "No previous search"
@@ -420,7 +458,7 @@ func (self *app) next_match(reverse bool) error {
 	if self.view.search == nil {
 		self.highlight_matches(s)
 	}
-	return self.jump_from_view(self.search_forward != reverse, true)
+	return self.jump_from_view(self.search_forward != reverse, true, count)
 }
 
 // Go to the match the jump waits for, if the search has found it
@@ -429,40 +467,48 @@ func (self *app) do_jump() error {
 	if s == nil || j == nil {
 		return nil
 	}
-	// whether the search is done is read before the match is looked for, as
-	// it can end in between, after the match was not found, but before it
-	// was known to be done, which would then skip a match found meanwhile
-	done := s.is_done()
-	m, found := s.next(j.from, j.forward)
-	c := compare_matches(m, j.from)
-	if j.in_files && (found && (j.forward && c <= 0 || !j.forward && c >= 0) || !found && done && s.failure() == nil) {
-		// the match is in the next file, if any, rather than this one again
-		return self.jump_to_next_file(j)
-	}
-	if !found {
-		if done {
-			self.jump = nil
-			if j.incremental {
-				// the text shown is that before the search, see incremental.go
-				return nil
-			}
-			if err := s.failure(); err != nil {
-				self.message = err.Error()
-			} else {
-				self.message = "Pattern not found: " + s.Query
-			}
+	var m Match
+	for {
+		// whether the search is done is read before the match is looked for, as
+		// it can end in between, after the match was not found, but before it
+		// was known to be done, which would then skip a match found meanwhile
+		done := s.is_done()
+		var found bool
+		m, found = s.next(j.from, j.forward)
+		c := compare_matches(m, j.from)
+		// whether the search went on from the other end
+		wrapped := found && (j.forward && c <= 0 || !j.forward && c >= 0)
+		if j.in_files && (wrapped || !found && done && s.failure() == nil) {
+			// the match is in the next file, if any, rather than this one again
+			return self.jump_to_next_file(j)
 		}
-		return nil
+		if !found {
+			if done {
+				self.jump = nil
+				if j.incremental {
+					// the text shown is that before the search, see incremental.go
+					return nil
+				}
+				if err := s.failure(); err != nil {
+					self.message = err.Error()
+				} else {
+					self.message = "Pattern not found: " + s.Query
+				}
+			}
+			return nil
+		}
+		j.wrapped = j.wrapped || wrapped
+		if !j.go_past(m) {
+			break
+		}
 	}
 	self.jump = nil
 	if j.incremental {
 		return self.view.ShowMatch(m)
 	}
 	// tell that the search went on from the other end, as less and vim do
-	if j.forward && c <= 0 {
-		self.message = "wrapped to the top"
-	} else if !j.forward && c >= 0 {
-		self.message = "wrapped to the bottom"
+	if j.wrapped {
+		self.message = utils.IfElse(j.forward, "wrapped to the top", "wrapped to the bottom")
 	}
 	if err := self.view.ShowMatch(m); err != nil || self.visual == nil {
 		return err

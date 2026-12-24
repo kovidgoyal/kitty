@@ -450,7 +450,7 @@ func (self *app) set_size(sz loop.ScreenSize) {
 // Start in the mode, after searching for the pattern, if any, see --start-in
 func (self *app) start_in(mode, pattern string) error {
 	if pattern != "" {
-		if err := self.start_search(pattern, true); err != nil {
+		if err := self.start_search(pattern, true, 1); err != nil {
 			return err
 		}
 	}
@@ -682,7 +682,7 @@ func (self *app) dispatch_action(name, args string) (err error) {
 			if cerr != nil {
 				return fmt.Errorf("The number of columns to scroll_sideways is not a number: %#v", args)
 			}
-			err = v.ScrollSideways(n)
+			err = v.ScrollSideways(n * max(1, count))
 		}
 	case "toggle_wrap":
 		self.rows_changed_selection()
@@ -708,7 +708,7 @@ func (self *app) dispatch_action(name, args string) (err error) {
 	case "hyperlink_hints":
 		return self.start_hints()
 	case "man_back":
-		err = self.man_back()
+		err = self.man_back(count)
 	case "clear_selection_or_quit":
 		// the selection, else the matches of the search, else quit
 		switch {
@@ -722,22 +722,23 @@ func (self *app) dispatch_action(name, args string) (err error) {
 	case "start_search":
 		switch strings.TrimSpace(args) {
 		case "forward":
-			return self.start_prompt('/')
+			err = self.start_search_prompt('/', count)
 		case "backward":
-			return self.start_prompt('?')
+			err = self.start_search_prompt('?', count)
 		default:
 			return fmt.Errorf("Unknown direction to start_search in: %#v", args)
 		}
+		return err
 	case "next_match":
 		switch strings.TrimSpace(args) {
 		case "next":
-			err = self.next_match(false)
+			err = self.next_match(false, count)
 		case "previous":
-			err = self.next_match(true)
+			err = self.next_match(true, count)
 		case "next-in-files":
-			err = self.next_match_in_files(false)
+			err = self.next_match_in_files(false, count)
 		case "previous-in-files":
-			err = self.next_match_in_files(true)
+			err = self.next_match_in_files(true, count)
 		default:
 			return fmt.Errorf("Unknown match for next_match: %#v", args)
 		}

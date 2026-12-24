@@ -72,6 +72,9 @@ As in :program:`less`:
   for :kbd:`h` and :kbd:`l`. For :kbd:`g` and :kbd:`G` it is the line to go
   to, and for :kbd:`p` the percentage of the text.
 
+* A number typed before :kbd:`n`, :kbd:`N`, :kbd:`/` or :kbd:`?` is the number
+  of the match to go to, so :kbd:`3n` goes to the third match from here.
+
 * :kbd:`m` followed by a letter marks the position shown with it, :kbd:`'`
   followed by the letter goes back to it. :kbd:`''` goes back to where the
   view was before the last jump, such as to a match of a search, or a line.

@@ -258,15 +258,17 @@ func (self *app) show_man_document(d *document) error {
 	return self.reflow_man_page()
 }
 
-// Go back to the page shown before the one opened last
-func (self *app) man_back() error {
+// Go back to the page shown before the one opened last, or with a count, that
+// many pages, as far as there are pages to go back to
+func (self *app) man_back(count int) error {
 	n := len(self.man.back)
 	if n == 0 {
 		self.message = "No page to go back to"
 		return nil
 	}
-	d := self.man.back[n-1]
-	self.man.back = self.man.back[:n-1]
+	i := max(0, n-max(1, count))
+	d := self.man.back[i]
+	self.man.back = self.man.back[:i]
 	return self.show_man_document(d)
 }
 
