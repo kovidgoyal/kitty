@@ -132,6 +132,9 @@ func serialize(completions *Completions, f *markup.Context, screen_width int) ([
 			}
 			lcp := mg.remove_common_prefix()
 			if lcp != "" {
+				if escape_ourselves {
+					lcp = utils.EscapeSHMetaCharacters(lcp)
+				}
 				cmd.WriteString(" -p ")
 				cmd.WriteString(utils.QuoteStringForSH(lcp))
 			}
