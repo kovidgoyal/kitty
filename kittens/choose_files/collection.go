@@ -76,11 +76,12 @@ func (c *ResultCollection) Batch(offset *CollectionIndex) (ans []ResultItem) {
 	return
 }
 
-func (c *ResultCollection) NextDir(offset *CollectionIndex) (ans string, ignore_files []ignore_file_with_prefix) {
+func (c *ResultCollection) NextDir(offset *CollectionIndex) (ans string, ignore_files []ignore_file_with_prefix, in_git_tree bool) {
 	for ans == "" && offset.Compare(c.append_idx) < 0 {
 		if c.slices[offset.Slice][offset.Pos].ftype&fs.ModeDir != 0 {
 			ans = c.slices[offset.Slice][offset.Pos].text
 			ignore_files = c.slices[offset.Slice][offset.Pos].ignore_files
+			in_git_tree = c.slices[offset.Slice][offset.Pos].in_git_tree
 		}
 		offset.Pos++
 		if offset.Pos >= len(c.slices[offset.Slice]) {

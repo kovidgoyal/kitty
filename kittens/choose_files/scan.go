@@ -45,6 +45,7 @@ func (i *ignore_file_with_prefix) is_ignored(name string, ftype fs.FileMode) (an
 type ResultItem struct {
 	text         string
 	ftype        fs.FileMode
+	in_git_tree  bool  // the directory containing this item is in a git working tree
 	positions    []int // may be nil
 	score        CombinedScore
 	ignore_files []ignore_file_with_prefix
@@ -289,6 +290,7 @@ func (fss *FileSystemScanner) worker() {
 	}
 	dir := root_dir
 	var ignore_files []ignore_file_with_prefix
+	in_git_tree := false
 	base := ""
 	pos := &CollectionIndex{}
 	var arena []sortable_dir_entry
@@ -409,15 +411,17 @@ func (fss *FileSystemScanner) worker() {
 				add_ignore_file_from_impl(fss.global_ignore)
 			}
 			if has_dot_git {
+				in_git_tree = true
 				if fss.global_gitignore.Len() > 0 {
 					add_ignore_file_from_impl(fss.global_gitignore)
 				}
 				if path, found := fss.git_exclude_path(dir, dot_git, dot_git_is_file); found {
 					add_ignore_file(path)
 				}
-				if has_git_ignore {
-					add_ignore_file(dir + ".gitignore")
-				}
+			}
+			// .gitignore files apply anywhere inside a working tree
+			if in_git_tree && has_git_ignore {
+				add_ignore_file(dir + ".gitignore")
 			}
 			if has_dot_ignore {
 				add_ignore_file(dir + ".ignore")
@@ -441,6 +445,7 @@ func (fss *FileSystemScanner) worker() {
 			i.text = base + e.name
 			i.score.Set_index(idx)
 			i.ignore_files = ignore_files
+			i.in_git_tree = in_git_tree
 			idx++
 		}
 		listeners := fss.listeners
@@ -452,7 +457,8 @@ func (fss *FileSystemScanner) worker() {
 			}
 		}
 		ignore_files = nil
-		if relpath, ignf := fss.collection.NextDir(pos); relpath != "" {
+		if relpath, ignf, in_tree := fss.collection.NextDir(pos); relpath != "" {
+			in_git_tree = in_tree
 			base = relpath + string(os.PathSeparator)
 			// The scan is breadth first, so all remaining directories are at least this deep.
 			if fss.max_depth > 0 && uint64(strings.Count(base, string(os.PathSeparator))) >= fss.max_depth {
