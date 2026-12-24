@@ -790,6 +790,10 @@ Detailed list of changes
   generated URL regular expression instead of "No URLs found", and a stray
   ``<nil>`` being printed after the result (:pull:`11211`)
 
+- choose-fonts kitten: Fix font features in :file:`kitty.conf` separated by
+  more than one space or by tabs causing an invalid ``=0`` feature to be written
+  back (:pull:`11212`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
