@@ -882,13 +882,88 @@ class TestDomains(BaseTest):
             replies[cmd] = callback
 
         d = Domain('ssh://h')
-        d.connection, d.uids_to_kill = Connection(), {'a'}
+        d.connection, d.uids_to_kill = Connection(d), {'a'}
         with patch.object(Domain, 'request', request), patch('kitty.domains.remember_domain'), patch('kitty.domains.forget_domain') as forget:
             d.on_hello({}, None)
             # the list was requested before the program was killed, so it is still in it
             replies['list']({'groups': [{'windows': [{'uid': 'a'}]}]}, None)
         self.ae(d.program_uids, set())
         forget.assert_called_with(d.address)
+
+    def fake_domain(self):
+        from kitty.domains import Connection, Domain
+
+        class FakeConnection(Connection):
+            def __init__(self, domain):
+                super().__init__(domain)
+                self.sent, self.is_closed = [], False
+                connections.append(self)
+
+            def start(self, domain):
+                pass
+
+            def send(self, data, fd=-1):
+                if fd > -1:
+                    os.close(fd)
+                self.sent.append(json.loads(data))
+
+            def close(self):
+                super().close()
+                self.is_closed = True
+
+        connections = []
+        d = Domain('ssh://h', FakeConnection)
+        results = []
+
+        def request(cmd):
+            d.request(cmd, {}, lambda result, err: results.append((cmd, err and err.code)))
+
+        def respond(connection, cmd, **result):
+            request_id = next(m['id'] for m in connection.sent if m['cmd'] == cmd)
+            d.on_message(json.dumps({'id': request_id, 'result': result}).encode())
+
+        return d, connections, results, request, respond
+
+    def test_domain_abandoned_attempt_is_ignored(self):
+        d, connections, results, request, respond = self.fake_domain()
+        with d.without_user():
+            request('kill')
+        first = connections[-1]
+        self.assertTrue(first.is_automatic)
+        # the user wants to connect, which needs an attempt that can ask for a password
+        d.connect()
+        second = connections[-1]
+        self.ae((len(connections), first.is_closed, second.is_automatic), (2, True, False))
+        d.connect()  # it is not replaced in turn
+        self.ae(len(connections), 2)
+        # what the first one reports now does not matter
+        d.on_attempt_failed(first, 'late')
+        d.on_connection_opened(first)
+        self.ae((first.sent, results, d.connection), ([], [], second))
+        d.on_connection_opened(second)
+        self.ae([m['cmd'] for m in second.sent], ['hello'])
+        respond(second, 'hello')
+        self.ae([m['cmd'] for m in second.sent], ['hello', 'list', 'kill'])
+        respond(second, 'kill')
+        self.ae(results, [('kill', None)])
+
+    def test_domain_connection_failures(self):
+        from kitty.domains import DISCONNECTED, NEEDS_USER
+
+        d, connections, results, request, respond = self.fake_domain()
+        request('a')
+        d.on_connection_opened(connections[-1])
+        d.on_message(json.dumps({'event': 'connect-failed', 'result': {'message': 'no password', 'needs_user': True}}).encode())
+        self.ae((results, d.connection, connections[-1].is_closed), ([('a', NEEDS_USER)], None, True))
+        results.clear()
+        # the next request connects again
+        request('b')
+        self.ae(len(connections), 2)
+        d.on_connection_opened(connections[-1])
+        respond(connections[-1], 'hello')
+        self.assertTrue(d.is_connected)
+        d.disconnect('lost')
+        self.ae((results, d.is_connected), ([('b', DISCONNECTED)], False))
 
     def test_domain_older_version_warning(self):
         from unittest.mock import patch
