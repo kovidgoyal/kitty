@@ -72,7 +72,6 @@ class Boss:
 
     def monitor_pid(self, pid, callback):
         self.callbacks[pid] = callback
-        self.last_monitored_pid = pid
         monitor_pid(pid)
 
     def on_monitored_pid_death(self, pid, status):
@@ -333,9 +332,9 @@ pid = w.child.root_pid
 def lose_connection():
     # Not is_connected(), which can also be false while a window attaches again
     peer = kitty.domain.peer_id
-    # Kill the ssh of the current connector, which is the last process kitty started. Others can
-    # have started their ssh later. As the connector is running, the pid of its ssh cannot be reused.
-    connector = boss.last_monitored_pid
+    # Kill the ssh of the current connector. Others can have started their ssh later.
+    # As the connector is running, the pid of its ssh cannot be reused.
+    connector = kitty.domain.connection.connector.pid
     assert connector in boss.callbacks
     with open(os.path.join(tdir, f'ssh-of-{connector}')) as f:
         os.kill(int(f.read()), 9)
@@ -875,7 +874,7 @@ class TestDomains(BaseTest):
     def test_domain_program_killed_on_reconnecting_is_forgotten(self):
         from unittest.mock import patch
 
-        from kitty.domains import Domain
+        from kitty.domains import Connection, Domain
 
         replies = {}
 
@@ -883,7 +882,7 @@ class TestDomains(BaseTest):
             replies[cmd] = callback
 
         d = Domain('ssh://h')
-        d.peer_id, d.uids_to_kill = 1, {'a'}
+        d.connection, d.uids_to_kill = Connection(), {'a'}
         with patch.object(Domain, 'request', request), patch('kitty.domains.remember_domain'), patch('kitty.domains.forget_domain') as forget:
             d.on_hello({}, None)
             # the list was requested before the program was killed, so it is still in it
