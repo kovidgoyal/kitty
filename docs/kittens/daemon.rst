@@ -353,16 +353,6 @@ What is needed on the other computer
     installed the same way as by the ssh kitten. A :program:`kitten` you
     installed yourself is not changed.
 
-Different versions
-    The two computers do not need to have the same version of kitty. A
-    :program:`kitten` installed by the ssh kitten that is older than your kitty
-    is updated when connecting. If that fails, the old one is used and the update
-    is tried again a day later. A newer one is never downgraded. A
-    :program:`kitten` in :envvar:`PATH` is preferred, unless it is older than
-    your kitty and the one installed by the ssh kitten is newer than it. If the
-    domain still uses an older version, you are notified, as some features may
-    be missing.
-
 Environment and working directory
     Programs are run with the environment of the other computer, as when logging
     in to it. Only the variables set with :option:`launch --env` or ``env`` in
@@ -374,12 +364,63 @@ lists shown by :ac:`connect_domain` and ``kitty +connect``,
 but are only connected to when you choose them. If one of them no longer exists,
 use ``kitten domain forget``.
 
+
+.. _domain_versions:
+
+Updates and different versions
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The two computers do not need to have the same version of kitty. You can update
+either of them at any time, without ending the programs in your domains. On the
+other computer there are two things that have a version: the :program:`kitten`
+installed there and the daemon of the domain, which keeps running, using the
+version it was started with, until it is replaced.
+
+Updating kitten
+    When connecting, a :program:`kitten` installed by the ssh kitten that is
+    older than your kitty is updated. If that fails, the old one is used and the
+    update is tried again a day later. A :program:`kitten` you installed
+    yourself is never changed, update it the same way you installed it. It is
+    preferred, if it is in :envvar:`PATH`, unless it is older than your kitty
+    and the one installed by the ssh kitten is newer than it. Nothing is ever
+    downgraded automatically.
+
+Replacing the daemon
+    The first time a newer :program:`kitten` connects to a domain that nothing
+    else is connected to, the daemon is replaced with the one from that version.
+    The programs in the domain keep running. If the new version cannot be used
+    for some reason, the old daemon continues to run. While the domain is always
+    in use, for example, by a kitty on another of your computers, the daemon is
+    not replaced. To do it anyway, run ``kitten domain upgrade`` on the other
+    computer, with the newer :program:`kitten`. The one installed by the ssh
+    kitten is at :file:`~/.local/share/kitty-ssh-kitten/kitty/bin/kitten`. The
+    windows are then briefly disconnected and connect again on their own.
+
+When the domain is older than your kitty
+    You are notified. Everything continues to work, except for features of your
+    kitty that need support from the daemon, which are not available in the
+    windows of that domain. Update :program:`kitten` on the other computer, if
+    that did not happen automatically, and replace the daemon, as above.
+
+When the domain is newer than your kitty
+    It continues to work with your kitty. Update kitty to use what has been
+    added since.
+
+In the rare case that the two versions are too far apart to work together at
+all, connecting fails with an error that says which of the two computers to
+update.
+
 .. note::
    Until version 1.0.0 is released, the :ref:`nightly build <nightly>` of
-   :program:`kitten` is installed for domains. To get a newer nightly build
-   later, run ``~/.local/share/kitty-ssh-kitten/kitty/bin/kitten update-self
-   --fetch-version nightly`` on the other computer, followed by ``kitten domain
-   upgrade`` with the same :program:`kitten`.
+   :program:`kitten` is installed for domains. Different nightly builds can have
+   the same version number, so a newer one is not used automatically. To get
+   one, run these on the other computer:
+
+   .. code-block:: sh
+
+       cd ~/.local/share/kitty-ssh-kitten/kitty/bin
+       ./kitten update-self --fetch-version nightly
+       ./kitten domain upgrade
 
 
 .. _domain_read_only:
@@ -556,8 +597,8 @@ To end programs, use:
 When you update kitty, domains are updated as well. The first time a newer
 version of kitty connects to a domain that nothing else is connected to, the
 daemon is replaced with the one from the new version. The programs in it keep
-running and are not affected in any way. This also works for :ref:`domains on
-other computers <domain_ssh>`, when the :program:`kitten` there is updated. If
+running and are not affected in any way. This also works for domains on other
+computers, see :ref:`domain_versions`. If
 the new version cannot be used for some reason, the domain continues to use the
 old one. To do it yourself, for example, when the domain is always in use, run:
 
