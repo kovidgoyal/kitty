@@ -308,7 +308,7 @@ Detailed list of changes
 
 - Fix various smaller problems in the hints, icat, themes, choose-fonts,
   choose-files, hyperlinked_grep and edit-in-kitty kittens and in line editing
-  in kittens
+  in kittens (:pull:`11237`)
 
 - :doc:`Open actions <open_actions>`: ``fragment_matches`` is now case sensitive,
   like ``url``, and semicolons in URL paths are preserved (:pull:`11165`)

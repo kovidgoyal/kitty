@@ -59,7 +59,8 @@ func process_dirs(args ...string) (results []input_arg, err error) {
 					return nil, &fs.PathError{Op: "Stat", Path: arg, Err: err}
 				}
 				if s.IsDir() {
-					if err = filepath.WalkDir(arg, func(path string, d fs.DirEntry, walk_err error) error {
+					// The trailing separator makes WalkDir follow arg if it is a symlink
+					if err = filepath.WalkDir(arg+utils.Sep, func(path string, d fs.DirEntry, walk_err error) error {
 						if walk_err != nil {
 							if d == nil {
 								err = &fs.PathError{Op: "Stat", Path: arg, Err: walk_err}
