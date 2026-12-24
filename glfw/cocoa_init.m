@@ -666,6 +666,8 @@ build_global_shortcuts_lookup(void) {
     // spotlight
     S(kSHKShowSpotlightSearch, c, NSEventModifierFlagCommand, 32);                                  // Cmd, Space bar
     S(kSHKShowFinderSearchWindow, c, (NSEventModifierFlagOption | NSEventModifierFlagCommand), 32); // Opt, Cmd, Space bar
+    // app shortcuts
+    S(kSHKShowHelpMenu, c, (NSEventModifierFlagShift | NSEventModifierFlagCommand), '/'); // Shift, Cmd, /
 
 #undef S
     global_shortcuts = [[NSDictionary dictionaryWithDictionary:temp] retain];
@@ -762,7 +764,7 @@ is_useful_apple_global_shortcut(int sc) {
             /* case kSHKShowAccessibilityControls:               // Opt, Cmd, F5 */
 
             // app shortcuts
-            /* case kSHKShowHelpMenu:                            // Shift, Cmd, / */
+        case kSHKShowHelpMenu: // Shift, Cmd, /
 
             // deprecated (Not shown on macOS Monterey)
             /* case kSHKMoveFocusToTheWindowDrawer:              // Opt, Cmd, ` */
