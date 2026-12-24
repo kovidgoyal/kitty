@@ -4,13 +4,15 @@ package domain
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var _ = fmt.Print
@@ -50,7 +52,7 @@ func TestDomainReadOnly(t *testing.T) {
 	if err := a.Request("resize", ResizeArgs{Uid: uid, Size: new_size}, nil); err != nil {
 		t.Fatal(err)
 	}
-	expect_eof(t, viewer)
+	expect_closed_soon(t, viewer)
 	viewer, r = b.attach(uid, read_only)
 	if *r.Size != new_size {
 		t.Fatalf("Unexpected size: %#v", r.Size)
@@ -59,20 +61,20 @@ func TestDomainReadOnly(t *testing.T) {
 
 	// attaching again replaces the previous attachment
 	viewer2, _ := b.attach(uid, read_only)
-	expect_eof(t, viewer)
+	expect_closed_soon(t, viewer)
 	read_until(t, viewer2, "got:good")
 	if err := b.Request("detach", WindowArgs{uid}, nil); err != nil {
 		t.Fatal(err)
 	}
-	expect_eof(t, viewer2)
+	expect_closed_soon(t, viewer2)
 	expect_code(t, b.Request("detach", WindowArgs{uid}, nil), err_controlled_elsewhere)
 
 	// changing places
 	viewer, _ = b.attach(uid, read_only)
 	read_until(t, viewer, "got:good")
 	conn2, _ := b.attach(uid, func(a *AttachArgs) { a.TakeControl, a.Size = true, new_size })
-	expect_eof(t, viewer)
-	expect_eof(t, conn)
+	expect_closed_soon(t, viewer)
+	expect_closed_soon(t, conn)
 	if e := a.next_event(); e != `control-lost{"group":"s"}` {
 		t.Fatalf("Unexpected event: %s", e)
 	}
@@ -94,7 +96,7 @@ func TestDomainReadOnly(t *testing.T) {
 			t.Fatalf("Unexpected event: %s", e)
 		}
 	}
-	expect_eof(t, viewer)
+	expect_closed_soon(t, viewer)
 }
 
 //kitty:race
@@ -109,7 +111,7 @@ func TestDomainReadOnlyWithoutController(t *testing.T) {
 	eventually(t, "control to be released", func() bool { return a.list()[0].ControlledBy == 0 })
 	d.find_window(uid).write_input([]byte("\n"))
 	read_until(t, viewer, "done")
-	expect_eof(t, viewer)
+	expect_closed_soon(t, viewer)
 	// kept for a client to show how it ended, which is also possible without control
 	eventually(t, "the program to end", func() bool { return a.list()[0].Windows[0].ExitStatus != nil })
 	viewer, r := b.attach(uid, read_only)
@@ -117,7 +119,7 @@ func TestDomainReadOnlyWithoutController(t *testing.T) {
 		t.Fatalf("Unexpected result: %#v", r)
 	}
 	read_until(t, viewer, "done")
-	expect_eof(t, viewer)
+	expect_closed_soon(t, viewer)
 	if len(b.events) > 0 {
 		t.Fatalf("Unexpected events: %v", b.events)
 	}
@@ -142,7 +144,7 @@ func TestDomainSlowViewer(t *testing.T) {
 		t.Fatalf("The viewer was sent all %d bytes", len(out))
 	}
 	write(t, conn, "\n")
-	expect_eof(t, viewer)
+	expect_closed_soon(t, viewer)
 }
 
 // Files are gone by the time a viewer could read them
@@ -169,17 +171,14 @@ func TestDomainReadOnlyImages(t *testing.T) {
 	}
 }
 
+// Unlike expect_eof() this allows data that was not yet read, such as the rest
+// of a line whose start was waited for
 func expect_closed_soon(t *testing.T, conn io.Reader) {
 	t.Helper()
-	done := make(chan bool)
-	go func() {
-		_, _ = io.Copy(io.Discard, conn)
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(test_timeout):
-		t.Fatal("Not closed")
+	extend_deadline(conn)
+	// Linux reports a reset if the other end did not read everything sent to it
+	if _, err := io.Copy(io.Discard, conn); err != nil && !errors.Is(err, unix.ECONNRESET) {
+		t.Fatalf("Not closed: %s", err)
 	}
 }
 
