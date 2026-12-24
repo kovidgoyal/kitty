@@ -791,6 +791,9 @@ the shell and you want to preserve that. WARNING: Be careful when using this opt
 running some dangerous command like :file:`rm` or :file:`mv` or similar in a shell, it will be re-run when
 the session is executed if you use this option and it is unsafe to use if you are connected to untrusted hosts.
 Note that this option requires :ref:`shell_integration` to work.
+The command that is saved is the one reported by shell integration using an escape code, which any output shown
+in the window can also send. So a malicious running program or one that displays unsanitized untrusted data
+can cause an arbitrary command to be saved. Review the saved session file before using it.
 
 
 --relocatable

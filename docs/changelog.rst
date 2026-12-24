@@ -322,6 +322,9 @@ Detailed list of changes
   working directory settings for background processes (:pull:`11004`,
   :pull:`11194`, :pull:`11206`)
 
+- :ac:`save_as_session`: Document that with ``--use-foreground-process``, output
+  from a running program can change which command is saved
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
