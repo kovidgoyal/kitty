@@ -761,6 +761,9 @@ Detailed list of changes
 - Fix marks not being shown on most lines when a :ac:`toggle_marker` regex can
   match the empty string, such as ``\d*`` (:pull:`11202`)
 
+- ssh kitten: Fix ``copy`` in :file:`ssh.conf` failing for paths starting with
+  ``~/``, such as ``copy ~/.vimrc`` (:pull:`11203`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

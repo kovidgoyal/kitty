@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +241,41 @@ func TestSSHCopySymlinkedHome(t *testing.T) {
 				t.Fatalf("Incorrect arcname: %q != %q", ci[0].arcname, "home/config")
 			}
 		})
+	}
+}
+
+func TestSSHCopyTildePaths(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".vim"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".vimrc", ".vim/a.vim", ".vim/b.vim"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	orig_paths_ctx := paths_ctx
+	defer func() { paths_ctx = orig_paths_ctx }()
+	paths_ctx = &paths.Ctx{}
+	paths_ctx.SetHome(home)
+	for spec, expected := range map[string][]string{
+		"~/.vimrc":                {"home/.vimrc"},
+		".vimrc":                  {"home/.vimrc"},
+		"--glob ~/.vim/*.vim":     {"home/.vim/a.vim", "home/.vim/b.vim"},
+		"--dest x/vimrc ~/.vimrc": {"home/x/vimrc"},
+	} {
+		ci, err := ParseCopyInstruction(spec)
+		if err != nil {
+			t.Fatalf("copy %s failed with error: %s", spec, err)
+		}
+		actual := make([]string, len(ci))
+		for i, c := range ci {
+			actual[i] = c.arcname
+		}
+		slices.Sort(actual)
+		if !slices.Equal(actual, expected) {
+			t.Fatalf("copy %s: %#v != %#v", spec, actual, expected)
+		}
 	}
 }
 

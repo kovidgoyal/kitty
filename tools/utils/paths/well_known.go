@@ -59,7 +59,10 @@ func (ctx *Ctx) AbspathFromHome(path string) (ans string) {
 
 func (ctx *Ctx) ExpandHome(path string) (ans string) {
 	if strings.HasPrefix(path, "~/") {
-		return ctx.AbspathFromHome(path)
+		return ctx.AbspathFromHome(path[2:])
+	}
+	if path == "~" {
+		return ctx.HomePath()
 	}
 	return path
 }
