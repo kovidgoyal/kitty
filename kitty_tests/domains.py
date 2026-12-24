@@ -246,6 +246,7 @@ os._exit(0)
 # Uses a stand-in for ssh that runs the command on this computer
 CONNECTOR = """
 from base64 import standard_b64encode
+from contextlib import suppress
 from glob import glob
 from kitty.domains import LoginChild
 tdir = os.path.dirname(sys.argv[1])
@@ -331,8 +332,12 @@ pid = w.child.root_pid
 def lose_connection():
     # Not is_connected(), which can also be false while a window attaches again
     peer = kitty.domain.peer_id
+    # The last one to start need not be the one in use, as an abandoned attempt to
+    # connect can start its ssh late, and it then exits by itself
     with open(os.path.join(tdir, 'ssh-pids')) as f:
-        os.kill(int(f.read().split()[-1]), 9)
+        for ssh_pid in map(int, f.read().split()):
+            with suppress(ProcessLookupError):
+                os.kill(ssh_pid, 9)
     wait_for(lambda: kitty.domain.peer_id != peer, 'disconnection')
 def is_connected(): return w.child.state is State.attached and not w.child.is_disconnected and w.child.domain.peer_id
 def wait_for_reconnect():
