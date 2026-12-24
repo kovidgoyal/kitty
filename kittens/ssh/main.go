@@ -276,7 +276,8 @@ func serialize_env(cd *connection_data, get_local_env func(string) (string, bool
 	} else {
 		env = append(env, &EnvInstruction{key: "KITTY_SHELL_INTEGRATION", delete_on_remote: true})
 	}
-	add_non_literal_env("KITTY_SSH_KITTEN_DATA_DIR", cd.host_opts.Remote_dir)
+	// absolute paths are also placed under home/ in the tarball, see make_tarfile()
+	add_non_literal_env("KITTY_SSH_KITTEN_DATA_DIR", strings.TrimLeft(cd.host_opts.Remote_dir, "/"), ".")
 	add_non_literal_env("KITTY_LOGIN_SHELL", cd.host_opts.Login_shell)
 	add_non_literal_env("KITTY_LOGIN_CWD", cd.host_opts.Cwd)
 	if cd.host_opts.Remote_kitty != Remote_kitty_no {
@@ -744,7 +745,7 @@ func run_ssh(ssh_args, server_args, found_extra_args []string, ssh_config_channe
 	}
 	if len(bad_lines) > 0 {
 		for _, x := range bad_lines {
-			fmt.Fprintf(os.Stderr, "Ignoring bad config line: %s:%d with error: %s", filepath.Base(x.Src_file), x.Line_number, x.Err)
+			fmt.Fprintf(os.Stderr, "Ignoring bad config line: %s:%d with error: %s\n", filepath.Base(x.Src_file), x.Line_number, x.Err)
 		}
 	}
 	if host_opts.Delegate != "" {

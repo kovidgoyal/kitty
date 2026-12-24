@@ -754,6 +754,10 @@ Detailed list of changes
   values naming the wrong option in the error message, and match the values
   case insensitively, as is done in :file:`kitty.conf` (:pull:`11200`)
 
+- ssh kitten: Fix an absolute :opt:`kitten-ssh.remote_dir` breaking shell
+  integration and the remote kitten, as the files were installed relative to the
+  home directory but looked for at the absolute path (:pull:`11201`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
