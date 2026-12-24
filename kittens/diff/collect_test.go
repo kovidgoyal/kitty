@@ -29,6 +29,10 @@ func TestDiffCollectWalk(t *testing.T) {
 	_ = os.MkdirAll(j("f"), 0o700)
 	_ = os.WriteFile(j("f/g"), nil, 0o600)
 	_ = os.WriteFile(j("h space"), nil, 0o600)
+	// A symlink inside the tree is a single entry. Do not also visit linked/g.
+	if err := os.Symlink("f", j("linked")); err != nil {
+		t.Fatal(err)
+	}
 
 	checkDiffWalk(t, tdir)
 	link := filepath.Join(t.TempDir(), "link")
@@ -41,12 +45,13 @@ func TestDiffCollectWalk(t *testing.T) {
 func checkDiffWalk(t *testing.T, tdir string) {
 	t.Helper()
 	j := func(name string) string { return filepath.Join(tdir, name) }
-	expected_names := utils.NewSetWithItems("d", "e", "f/g", "h space")
+	expected_names := utils.NewSetWithItems("d", "e", "f/g", "h space", "linked")
 	expected_pmap := map[string]string{
 		"d":       j("d"),
 		"e":       j("e"),
 		"f/g":     j("f/g"),
 		"h space": j("h space"),
+		"linked":  j("linked"),
 	}
 	names := utils.NewSet[string](16)
 	pmap := make(map[string]string, 16)
