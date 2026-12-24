@@ -96,7 +96,7 @@ func (n node) ReadFile(name string) ([]byte, error) {
 		return nil, fs.ErrNotExist
 	}
 	p := &n
-	for x := range strings.SplitSeq(strings.Trim(name, string(os.PathSeparator)), string(os.PathSeparator)) {
+	for x := range strings.SplitSeq(strings.Trim(filepath.Clean(name), string(os.PathSeparator)), string(os.PathSeparator)) {
 		c, found := p.children[x]
 		if !found {
 			return nil, fs.ErrNotExist
@@ -190,6 +190,59 @@ func TestChooseFilesIgnore(t *testing.T) {
 	dirs_only := func(string) bool { return false }
 	scan(true, dirs_only, `x y z x/s y/s`)
 	scan(false, dirs_only, `x y z x/s y/s z/d`)
+}
+
+// build a tree from a map of file paths to file contents
+func tree_from_files(files map[string]string) node {
+	root := node{name: string(os.PathSeparator), children: map[string]*node{}}
+	for path, data := range files {
+		p := &root
+		for part := range strings.SplitSeq(path, "/") {
+			if p.children == nil {
+				p.children = map[string]*node{}
+			}
+			if p.children[part] == nil {
+				p.children[part] = &node{name: part}
+			}
+			p = p.children[part]
+		}
+		p.data = data
+	}
+	return root
+}
+
+//kitty:race
+func TestChooseFilesGitRepos(t *testing.T) {
+	root := tree_from_files(map[string]string{
+		// a repository with a submodule
+		"r/.git/info/exclude":            "x",
+		"r/.git/modules/sm/info/exclude": "y",
+		"r/.git/worktrees/w/commondir":   "../..\n",
+		"r/sm/.git":                      "gitdir: ../.git/modules/sm\n",
+		"r/sm/x":                         "",
+		"r/sm/y":                         "",
+		"r/sm/z":                         "",
+		"r/x":                            "",
+		// a worktree of that repository
+		"w/.git": "gitdir: /r/.git/worktrees/w\n",
+		"w/x":    "",
+		"w/y":    "",
+	})
+	ch := make(chan bool)
+	s := new_filesystem_scanner("/", ch, nil)
+	s.dir_reader = root.ReadDir
+	s.file_reader = root.ReadFile
+	s.Start()
+	for range ch {
+	}
+	if s.err != nil {
+		t.Fatal(s.err)
+	}
+	actual := utils.Map(func(x ResultItem) string { return x.text }, s.Batch(&CollectionIndex{}))
+	// batches are in breadth first order with the entries of each directory sorted
+	if diff := cmp.Diff(strings.Split(`r w r/sm w/y r/sm/z`, ` `), actual); diff != "" {
+		t.Fatalf("Incorrect ignoring:\n%s", diff)
+	}
 }
 
 //kitty:race

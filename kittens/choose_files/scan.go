@@ -237,6 +237,39 @@ func as_lower(s string, output []byte) int {
 
 func accept_all(filename string) bool { return true }
 
+// The path to the info/exclude file of the repository whose working tree is at
+// dir. In worktrees and submodules .git is a file that points to the git
+// directory and worktrees additionally share the info directory of the main
+// repository. The paths are not cleaned as that would resolve .. incorrectly in
+// the presence of symlinks.
+func (fss *FileSystemScanner) git_exclude_path(dir, dot_git string, is_file bool) (string, bool) {
+	git_dir := dir + dot_git
+	if is_file {
+		read_path := func(path, prefix, relative_to string) (string, bool) {
+			data, err := fss.file_reader(path)
+			if err != nil {
+				return "", false
+			}
+			ans, found := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), prefix)
+			if !found || ans == "" {
+				return "", false
+			}
+			if !filepath.IsAbs(ans) {
+				ans = relative_to + string(os.PathSeparator) + ans
+			}
+			return ans, true
+		}
+		var found bool
+		if git_dir, found = read_path(git_dir, "gitdir: ", strings.TrimSuffix(dir, string(os.PathSeparator))); !found {
+			return "", false
+		}
+		if common_dir, found := read_path(git_dir+string(os.PathSeparator)+"commondir", "", git_dir); found {
+			git_dir = common_dir
+		}
+	}
+	return git_dir + string(os.PathSeparator) + filepath.Join("info", "exclude"), true
+}
+
 func (fss *FileSystemScanner) worker() {
 	defer func() {
 		fss.lock()
@@ -303,8 +336,8 @@ func (fss *FileSystemScanner) worker() {
 			}
 			ignore_files = append(ignore_files, ignore_file_with_prefix{impl: impl})
 		}
-		add_ignore_file := func(name string) {
-			if data, rerr := fss.file_reader(dir + name); rerr == nil {
+		add_ignore_file := func(path string) {
+			if data, rerr := fss.file_reader(path); rerr == nil {
 				impl := ignorefiles.NewGitignore()
 				if rerr = impl.LoadString(utils.UnsafeBytesToString(data)); rerr == nil && impl.Len() > 0 {
 					add_ignore_file_from_impl(impl)
@@ -320,6 +353,7 @@ func (fss *FileSystemScanner) worker() {
 			return
 		}
 		has_git_ignore, has_dot_git, has_dot_ignore := false, false, false
+		dot_git_is_file := false
 		sort_order := 1
 		for i, e := range entries {
 			name := e.Name()
@@ -336,7 +370,7 @@ func (fss *FileSystemScanner) worker() {
 				case ".gitignore":
 					has_git_ignore = true
 				case dot_git: // a file in git worktrees and submodules
-					has_dot_git = true
+					has_dot_git, dot_git_is_file = true, true
 				}
 				if !fss.filter_func(name) {
 					continue
@@ -378,13 +412,15 @@ func (fss *FileSystemScanner) worker() {
 				if fss.global_gitignore.Len() > 0 {
 					add_ignore_file_from_impl(fss.global_gitignore)
 				}
-				add_ignore_file(filepath.Join(dot_git, "info", "exclude"))
+				if path, found := fss.git_exclude_path(dir, dot_git, dot_git_is_file); found {
+					add_ignore_file(path)
+				}
 				if has_git_ignore {
-					add_ignore_file(".gitignore")
+					add_ignore_file(dir + ".gitignore")
 				}
 			}
 			if has_dot_ignore {
-				add_ignore_file(".ignore")
+				add_ignore_file(dir + ".ignore")
 			}
 		}
 		final_entries := sortable
