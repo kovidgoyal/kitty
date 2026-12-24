@@ -340,14 +340,18 @@ def lose_connection():
         os.kill(int(f.read()), 9)
     wait_for(lambda: kitty.domain.peer_id != peer, 'disconnection')
 def is_connected(): return w.child.state is State.attached and not w.child.is_disconnected and w.child.domain.peer_id
+def failed_to_connect(reason=''):
+    e = w.child.connection_error
+    return e is not None and e.code == domains.NEEDS_USER and reason in str(e)
 def wait_for_reconnect():
     wait_for(is_connected, 'reconnection')
     wait_for(lambda: 'got' in text(w) and 'onnected' not in text(w), 'the screen to be restored')
-    assert w.child.root_pid == pid and w.screen.grman.image_count == 1
+    assert w.child.root_pid == pid and w.screen.grman.image_count == 1 and w.child.connection_error is None
 
 # the user is not interrupted
 lose_connection()
-wait_for(lambda: 'Press Enter to connect' in message(w), 'the need to login')
+wait_for(failed_to_connect, 'the need to login')
+assert 'Press Enter to connect' in message(w), text(w)
 login = None
 wait_for(lambda: not timers, 'no more attempts')
 assert login is None
@@ -355,7 +359,7 @@ assert login is None
 press_enter(w)
 wait_for(lambda: login is not None and 'Password:' in text(login), 'the password prompt')
 write(login, b'wrong\\n')
-wait_for(lambda: login.id in boss.closed and 'Permission denied' in message(w), 'failure')
+wait_for(lambda: login.id in boss.closed and failed_to_connect('Permission denied'), 'failure')
 # cancelling
 assert not timers, timers
 login = None
@@ -365,7 +369,7 @@ with kitty.domain.without_user():
 press_enter(w)
 wait_for(lambda: login is not None and 'Password:' in text(login), 'the password prompt')
 boss.mark_window_for_close(login.id)
-wait_for(lambda: 'Cancelled' in message(w), 'cancellation')
+wait_for(lambda: failed_to_connect('Cancelled'), 'cancellation')
 os.unlink(flag)
 # a new window connects the others too
 boss.mark_window_for_close(new_window('exec sleep 100').id)

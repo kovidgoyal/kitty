@@ -911,6 +911,8 @@ class DomainChild(BaseChild):
     can_run_again: bool = False
     # Whether the window shows why it is disconnected
     has_message: bool = False
+    # Why attaching failed because of the connection, until attaching succeeds
+    connection_error: DomainError | None = None
     # For the daemon, until it is sent
     socket_fd: int = -1
 
@@ -1237,16 +1239,19 @@ class DomainChild(BaseChild):
                 else:
                     self.set_controlled_elsewhere()
             elif err.code == NEEDS_USER:
+                self.connection_error = err
                 self.state = State.reconnecting
                 self.show_message(f'Not connected to the domain {self.domain.address}: {err}\nPress Enter to connect.')
                 self.domain.retry_when_asked(self.reconnect)
             else:
+                self.connection_error = err
                 self.state = State.reconnecting
                 if not self.has_message:
                     self.show_message(f'Disconnected from the domain {self.domain.address}: {err}\nReconnecting, press Enter to try now.')
                 self.domain.retry_later(self.reconnect)
             return
         self.has_message = self.run_if_gone = False
+        self.connection_error = None
         self.remote_pid = cast(int, result['pid'])
         self.state_sent_at = now = monotonic()
         self.state_parse_time = STATE_PARSE_TIME
