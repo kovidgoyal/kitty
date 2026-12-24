@@ -240,6 +240,22 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     self.ae(di.notifications, [n()])
     reset()
 
+    # other escape codes between the chunks do not discard the notification
+    h('d=0:i=x;ti')
+    h('i=q:p=?;')
+    h('i=q:p=alive;')
+    h('i=y:p=close;')
+    h('i=x;tle')
+    self.ae(di.notifications, [n()])
+    reset()
+
+    # but closing it does
+    h('d=0:i=x;unfinished')
+    h('i=x:p=close;')
+    h('i=x;title')
+    self.ae(di.notifications, [n()])
+    reset()
+
     # test filtering
     h(';title')
     h(';filterme please')

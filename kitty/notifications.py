@@ -1141,6 +1141,8 @@ class NotificationManager:
             return None
         if payload_type is PayloadType.close:
             if cmd.identifier:
+                if cmd.identifier == prev_cmd.identifier and not prev_cmd.done:
+                    self.pending_commands.pop(channel_id, None)
                 to_close = self.in_progress_notification_commands_by_client_id.get(cmd.identifier)
                 if to_close:
                     if not self.desktop_integration.close_notification(to_close.desktop_notification_id):
@@ -1184,9 +1186,12 @@ class NotificationManager:
 
     def handle_notification_cmd(self, channel_id: int, osc_code: int, raw: str) -> None:
         if osc_code == 99:
-            cmd = self.pending_commands.pop(channel_id, None) or self.create_notification_cmd()
+            # queries etc. can be sent between the chunks of a notification, so
+            # keep the unfinished one unless this is another notification
+            cmd = self.pending_commands.get(channel_id) or self.create_notification_cmd()
             q = self.parse_notification_cmd(cmd, channel_id, raw)
             if q is not None:
+                self.pending_commands.pop(channel_id, None)
                 if q.done:
                     self.notify_with_command(q, channel_id)
                 else:
