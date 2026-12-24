@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -454,6 +453,10 @@ func image_lines(left_path, right_path string, screen_size screen_size, margin_s
 		if path == "" {
 			return nil
 		}
+		// an image can be compared to a symlink that is not loaded as one
+		if target, is_link := link_target(path); is_link {
+			return splitlines(sanitize("Symbolic link to: "+target), available_cols)
+		}
 		sz, err := image_collection.GetSizeIfAvailable(path, image_size)
 		if err == nil {
 			count := int(math.Ceil(float64(sz.Height) / float64(screen_size.cell_height)))
@@ -679,8 +682,8 @@ func lines_for_diff(left_path string, right_path string, patch *Patch, columns, 
 	}
 	if patch.Len() == 0 {
 		txt := "The files are identical"
-		if lstat, err := os.Stat(left_path); err == nil {
-			if rstat, err := os.Stat(right_path); err == nil {
+		if lstat, err := stat_for_path(left_path); err == nil {
+			if rstat, err := stat_for_path(right_path); err == nil {
 				if lstat.Mode() != rstat.Mode() {
 					txt = fmt.Sprintf("Mode changed: %s to %s", lstat.Mode(), rstat.Mode())
 				}

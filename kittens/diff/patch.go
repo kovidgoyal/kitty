@@ -576,18 +576,26 @@ func parse_patch(raw string, left_lines, right_lines []string) (ans *Patch, err 
 }
 
 func run_diff(file1, file2 string, num_of_context_lines int) (ok, is_different bool, patch string, err error) {
+	// Symlinks that are compared by their targets have no file that can be
+	// given to an external command, so use the builtin differ for them.
+	_, is_link1 := link_target(file1)
+	_, is_link2 := link_target(file2)
+	use_builtin := len(diff_cmd) == 0 || is_link1 || is_link2
 	// we resolve symlinks because git diff does not follow symlinks, while diff
 	// does. We want consistent behavior, also for integration with git difftool
 	// we always want symlinks to be followed.
-	path1, err := filepath.EvalSymlinks(file1)
-	if err != nil {
-		return
+	path1, path2 := file1, file2
+	if !is_link1 {
+		if path1, err = filepath.EvalSymlinks(file1); err != nil {
+			return
+		}
 	}
-	path2, err := filepath.EvalSymlinks(file2)
-	if err != nil {
-		return
+	if !is_link2 {
+		if path2, err = filepath.EvalSymlinks(file2); err != nil {
+			return
+		}
 	}
-	if len(diff_cmd) == 0 {
+	if use_builtin {
 		data1, err := data_for_path(path1)
 		if err != nil {
 			return false, false, "", err
