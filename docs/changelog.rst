@@ -750,6 +750,10 @@ Detailed list of changes
   ``sigterm``, failing with a traceback, and report unknown signal names as an
   error (:pull:`11199`)
 
+- Kitten config files: Fix an invalid value for an option with a fixed set of
+  values naming the wrong option in the error message, and match the values
+  case insensitively, as is done in :file:`kitty.conf` (:pull:`11200`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
