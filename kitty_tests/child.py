@@ -959,6 +959,50 @@ read -r _
         self.assertTrue(self.contexts[-1].is_default_shell)
 
 
+class BackgroundProcessTest(BaseTest):
+    def test_background_process_env(self):
+        from kitty import child as child_module
+        from kitty.boss import Boss
+        from kitty.launch import get_env, parse_launch_args
+        from kitty.options.utils import DELETE_ENV_VAR
+
+        procs = []
+        real_popen = subprocess.Popen
+
+        def popen(*a, **kw):
+            procs.append(real_popen(*a, **kw))
+            return procs[-1]
+
+        def run(env):
+            r, w = os.pipe()
+            boss = SimpleNamespace(background_process_death_notify_map={})
+            try:
+                with patch('kitty.boss.is_wayland', return_value=False), patch('subprocess.Popen', popen):
+                    Boss.run_background_process(boss, ['/bin/sh', '-c', 'echo "${FROM_CONF-unset} ${GONE-unset} ${FOO-unset} ${BAR-unset}"'], env=env, stdout=w)
+            finally:
+                os.close(w)
+            with open(r) as f:
+                ans = f.read().strip()
+            procs.pop().wait()
+            return ans
+
+        with (
+            patch.dict(os.environ, {'GONE': 'inherited', 'FOO': 'inherited'}),
+            patch.object(child_module.default_env, 'env', None, create=True),
+            patch.object(child_module.default_env, 'lc_ctype_set_by_user', False, create=True),
+        ):
+            # env FROM_CONF=yes and env GONE in kitty.conf
+            child_module.set_default_env({'FROM_CONF': 'yes', 'GONE': DELETE_ENV_VAR})
+            for args, expected in (
+                ((), 'yes unset inherited unset'),
+                (('--env=BAR=1',), 'yes unset inherited 1'),
+                (('--env=FOO', '--env=BAR=1'), 'yes unset unset 1'),
+            ):
+                opts = parse_launch_args(['--type=background', *args, 'prog']).opts
+                # as launch() does
+                self.ae(run(get_env(opts) or None), expected, args)
+
+
 class FirstWindowExitCodeTest(BaseTest):
     def test_first_window_exit_code_monitoring(self):
         from kitty.boss import Boss, FirstWindowExitCode

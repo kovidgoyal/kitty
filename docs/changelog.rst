@@ -768,6 +768,11 @@ Detailed list of changes
   :opt:`visual_bell_duration` and custom shaders, placing points without a
   position in the wrong place when other points have positions (:pull:`11204`)
 
+- Fix background processes run via :code:`launch --type=background` or
+  ``kitten @ run`` getting variables removed via :opt:`env` or ``--env NAME``
+  set to ``_delete_this_env_var_`` and not getting the :opt:`env` settings from
+  :file:`kitty.conf` when no ``--env`` is specified (:pull:`11206`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

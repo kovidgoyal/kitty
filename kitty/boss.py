@@ -166,7 +166,7 @@ from .launch_wrapper import user_launch_request
 from .layout.base import set_layout_options
 from .notifications import NotificationManager
 from .options.types import Options, choices_for_background_image_layout, nullable_colors
-from .options.utils import KeyboardMode, KeyDefinition, MapType, clamp_font_size
+from .options.utils import DELETE_ENV_VAR, KeyboardMode, KeyDefinition, MapType, clamp_font_size
 from .os_window_size import initial_window_size_func, remembered_window_position, remembered_window_state, window_state_from_cli
 from .popups import pad_popup, popup_for_choices, popup_for_line
 from .scrollback_pager import (
@@ -3913,23 +3913,16 @@ class Boss:
         stdout: int | None = None,
         stderr: int | None = None,
     ) -> None:
-        env = env or None
-        if env:
-            env_ = default_env().copy()
-            env_.update(env)
-            env = env_
+        # As for windows, see Child.get_final_env(), the variables removed with env NAME are dropped
+        env = {k: v for k, v in (default_env() | (env or {})).items() if v is not DELETE_ENV_VAR}
         if cwd_from:
             with suppress(Exception):
                 cwd = cwd_from.cwd_of_child
 
         def add_env(key: str, val: str) -> None:
-            nonlocal env
-            if env is None:
-                env = default_env().copy()
             env[key] = val
 
         def doit(activation_token: str = '') -> None:
-            nonlocal env
             pass_fds: list[int] = []
             if allow_remote_control:
                 remote = self.add_fd_based_remote_control(remote_control_passwords)
