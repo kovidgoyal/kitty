@@ -232,6 +232,8 @@ func (st *screen_test_state) check_layers(expected []map[string]json.RawMessage,
 				gotv = got.is_unscaled
 			case "smooth_scroll_region":
 				gotv = float64(got.smooth_scroll_region)
+			case "sampling_mode":
+				gotv = float64(got.sampling_mode)
 			default:
 				t.Fatalf("%s: unknown layer key: %s", msg, key)
 			}

@@ -845,8 +845,9 @@ Detailed list of changes
 
 - Graphics protocol: Do not draw placements whose source rectangle is entirely outside the image
 
-- Graphics protocol: A new :ref:`k key <graphics_clamp_sampling>` for placements, to prevent pixels outside the
-  source rectangle from showing at its edges when scaled, for sprite sheets
+- Graphics protocol: A new :ref:`k key <graphics_sampling>` for placements, to prevent pixels outside the
+  source rectangle from showing at its edges when scaled, for sprite sheets, or to scale with nearest neighbor
+  sampling, for pixel art
 
 
 0.51.1 [2026-11-23]

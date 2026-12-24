@@ -62,8 +62,8 @@ type image_ref struct {
 	client_id                                                                                uint32
 	src_rect                                                                                 image_rect
 	// The centers of the outermost pixels of the source rectangle the client asked for, see ImageRef in graphics.h
-	sample_rect    image_rect
-	clamp_sampling bool
+	sample_rect   image_rect
+	sampling_mode uint8
 	// The internal id of the virtual ref a cell image was created from, which is a cell image if this is not zero
 	virtual_ref_id uint64
 	// Virtual refs are not displayed but are prototypes for the refs placed using Unicode placeholders
@@ -76,6 +76,13 @@ type image_ref struct {
 	// The id of the smooth scroll region the image moves with, zero if none
 	smooth_scroll_region uint32
 }
+
+// The values of the k key, matches SamplingMode
+const (
+	sampling_linear uint32 = iota
+	sampling_linear_clamped
+	sampling_nearest
+)
 
 type image_rect struct {
 	left, top, right, bottom float32
@@ -494,7 +501,9 @@ func (b *query_keys) put(g *GraphicsCommand) {
 	b.uint('r', g.Num_lines)
 	b.one('C', g.Cursor_movement)
 	b.one('U', g.Unicode_placement)
-	b.one('k', g.Clamp_sampling)
+	if g.Sampling_mode <= sampling_nearest {
+		b.uint('k', g.Sampling_mode)
+	}
 	b.int('z', g.Z_index)
 	b.uint('P', g.Parent_id)
 	b.uint('Q', g.Parent_placement_id)

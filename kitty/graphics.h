@@ -42,7 +42,7 @@ typedef struct {
         int32_t z_index, gap;
     };
     size_t payload_sz;
-    uint32_t unicode_placement, clamp_sampling;
+    uint32_t unicode_placement, sampling_mode;
     int32_t offset_from_parent_x, offset_from_parent_y;
 } GraphicsCommand;
 
@@ -50,18 +50,28 @@ typedef struct {
     float left, top, right, bottom;
 } ImageRect;
 
+// The values of the k key of the graphics protocol, how a placement is sampled when scaled
+typedef enum {
+    // Linear filtering, which blends pixels at the edges of the source rectangle with those outside it
+    SAMPLING_LINEAR,
+    // Linear filtering that uses only the pixels of the source rectangle
+    SAMPLING_LINEAR_CLAMPED,
+    // The nearest pixel of the source rectangle
+    SAMPLING_NEAREST,
+} SamplingMode;
+
 typedef struct {
     ImageRect src_rect, dest_rect;
-    // When clamp_sampling is true, the image is never sampled outside sample_rect
+    // Unless sampling_mode is SAMPLING_LINEAR, the image is never sampled outside sample_rect
     ImageRect sample_rect;
-    bool clamp_sampling;
+    uint8_t sampling_mode;
     gpu_texture_t texture_id;
     uint32_t group_count;
     int z_index;
     // Zero for normal images, otherwise the number of bytes per pixel of an indexed color image
     uint8_t indexed_px_sz;
-    // True for indexed color images drawn at their natural size, which can use
-    // a cheaper shader. Always false for normal images.
+    // True for indexed color images drawn at their natural size or with nearest
+    // neighbor sampling, which can use a shader that reads a single pixel. Always false for normal images.
     bool is_unscaled;
     // One plus the index of the smooth scroll region the image is drawn with,
     // clipped to its rectangle, zero if none. See ImageLayerRegion.
@@ -101,7 +111,7 @@ typedef struct {
     // The centers of the outermost pixels of the source rectangle the client asked for. Unlike src_rect, this does
     // not change when the placement is clipped, so that clipping does not change how the rest is drawn.
     ImageRect sample_rect;
-    bool clamp_sampling;
+    uint8_t sampling_mode;
     // Indicates whether this reference represents a cell ref that should be
     // removed when the corresponding cells are modified.
     // The internal id of the virtual ref this cell image was created from. Is a cell ref if this is non-zero.

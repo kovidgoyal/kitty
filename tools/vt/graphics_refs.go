@@ -205,7 +205,10 @@ func (self *graphics_manager) handle_put_command(g *GraphicsCommand, c *Cursor, 
 		ref.client_id = g.Placement_id
 	}
 	ref.update_src_rect(img)
-	ref.clamp_sampling = g.Clamp_sampling == 1
+	ref.sampling_mode = uint8(sampling_linear)
+	if g.Sampling_mode <= sampling_nearest {
+		ref.sampling_mode = uint8(g.Sampling_mode)
+	}
 	ref.update_sample_rect(img)
 	ref.update_dest_rect(g.Num_cells, g.Num_lines, cell)
 	ref.parent.img = parent_id

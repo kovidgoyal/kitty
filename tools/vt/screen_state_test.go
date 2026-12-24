@@ -82,8 +82,8 @@ func state_dump(s *Screen) string {
 			}
 			for _, r := range img.refs {
 				if r.virtual_ref_id == 0 {
-					fmt.Fprintf(&b, "  ref %d at %d,%d virtual: %v %dx%d z: %d src: %v,%v,%v,%v clamp: %v offset: %d,%d\n", r.client_id, r.start_row, r.start_column,
-						r.is_virtual_ref, r.num_cols, r.num_rows, r.z_index, r.src_x, r.src_y, r.src_width, r.src_height, r.clamp_sampling, r.cell_x_offset, r.cell_y_offset)
+					fmt.Fprintf(&b, "  ref %d at %d,%d virtual: %v %dx%d z: %d src: %v,%v,%v,%v sampling: %v offset: %d,%d\n", r.client_id, r.start_row, r.start_column,
+						r.is_virtual_ref, r.num_cols, r.num_rows, r.z_index, r.src_x, r.src_y, r.src_width, r.src_height, r.sampling_mode, r.cell_x_offset, r.cell_y_offset)
 					if parent := gm.img_by_internal_id(r.parent.img); parent != nil {
 						var pid uint32
 						if pr := parent.ref_by_internal_id(r.parent.ref); pr != nil {
@@ -197,7 +197,7 @@ func TestWriteState(t *testing.T) {
 		{"wrapped line taller than the screen", 5, 3, 10, "x\x1b_Ga=T,f=24,s=1,v=1,i=1,C=1,q=2;" + px(3, 1) + "\x1b\\abcdefghij\x1b]133;C\x1b\\klmnopqrstuvwxy" +
 			"\x1b_Ga=T,f=24,s=1,v=1,i=2,C=1,q=2;" + px(3, 2) + "\x1b\\z"},
 		{"images that are not sampled outside their source rectangle", 20, 6, 50, "\x1b_Ga=T,f=24,s=2,v=2,i=1,x=1,w=1,c=4,k=1,q=2;" + px(12, 1) +
-			"\x1b\\\x1b_Ga=T,f=24,s=2,v=2,i=2,U=1,c=2,r=1,k=1,q=2;" + px(12, 2) + "\x1b\\"},
+			"\x1b\\\x1b_Ga=T,f=24,s=2,v=2,i=2,U=1,c=2,r=1,k=2,q=2;" + px(12, 2) + "\x1b\\\x1b_Ga=p,i=1,p=5,k=2,q=2\x1b\\"},
 		{"images on the alternate screen", 20, 6, 50, "\x1b[?1049h\x1b_Ga=T,f=24,s=1,v=1,i=4,q=2;" + px(3, 7) + "\x1b\\"},
 	} {
 		if !check_state_round_trip(t, c.name, c.cols, c.lines, c.scrollback, c.input) {

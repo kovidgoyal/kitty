@@ -1355,7 +1355,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
             ECHO_UINT('r', num_lines);
             ECHO_ONE('C', cursor_movement);
             ECHO_ONE('U', unicode_placement);
-            ECHO_ONE('k', clamp_sampling);
+            if (g->sampling_mode <= SAMPLING_NEAREST) ECHO_UINT('k', sampling_mode);
             ECHO_INT('z', z_index);
             ECHO_UINT('P', parent_id);
             ECHO_UINT('Q', parent_placement_id);
@@ -1682,6 +1682,12 @@ grman_put_cell_image(
     set_layers_dirty(self);
 
     update_src_rect(real_ref, img);
+    // The cells of an image are sampled as its virtual placement is. Each shows
+    // a part of the whole image, so the whole image is what they can sample,
+    // clamping to their parts would leave seams between them.
+    real_ref->sampling_mode = virt_img_ref->sampling_mode;
+    real_ref->sample_rect =
+        (ImageRect){.left = 0.5f / img->width, .top = 0.5f / img->height, .right = 1.f - 0.5f / img->width, .bottom = 1.f - 0.5f / img->height};
     update_dest_rect(real_ref, ref.num_cols, ref.num_rows, cell);
 }
 
@@ -1804,7 +1810,7 @@ handle_put_command(GraphicsManager *self, const GraphicsCommand *g, Cursor *c, b
     ref->num_rows = g->num_lines;
     if (img->client_id) ref->client_id = g->placement_id;
     update_src_rect(ref, img);
-    ref->clamp_sampling = g->clamp_sampling == 1;
+    ref->sampling_mode = g->sampling_mode <= SAMPLING_NEAREST ? g->sampling_mode : SAMPLING_LINEAR;
     update_sample_rect(ref, img);
     update_dest_rect(ref, g->num_cells, g->num_lines, cell);
     ref->parent.img = parent_id;
@@ -1911,6 +1917,9 @@ cmp_pager_placements(const void *a_, const void *b_) {
     return a->ref_id < b->ref_id ? -1 : (a->ref_id > b->ref_id ? 1 : 0);
 }
 
+// The k key of the put command that creates a placement with the SamplingMode
+static const char *const sampling_keys[] = {"", ",k=1", ",k=2"};
+
 // The placements of the images of self as the escape codes with which the
 // scrollback pager places them in the images copied by
 // grman_copy_images_for_pager(), sorted by row and column, then in draw order. With
@@ -1975,7 +1984,7 @@ grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t f
                 ref->cell_x_offset,
                 ref->cell_y_offset,
                 ref->z_index,
-                ref->clamp_sampling ? ",k=1" : "");
+                sampling_keys[ref->sampling_mode]);
         }
     }
     if (count > 1) qsort(*ans, count, sizeof(**ans), cmp_pager_placements);
@@ -2137,8 +2146,8 @@ grman_update_layers(
             zero_at_ptr(rd);
             rd->dest_rect = r;
             rd->src_rect = ref->src_rect;
-            rd->clamp_sampling = ref->clamp_sampling;
-            rd->sample_rect = ref->clamp_sampling ? ref->sample_rect : (ImageRect){.right = 1.f, .bottom = 1.f};
+            rd->sampling_mode = ref->sampling_mode;
+            rd->sample_rect = ref->sampling_mode ? ref->sample_rect : (ImageRect){.right = 1.f, .bottom = 1.f};
             self->render_data.count++;
             rd->z_index = ref->z_index;
             rd->image_id = img->internal_id;
@@ -2152,7 +2161,8 @@ grman_update_layers(
                 // The rect is in normalized device co-ordinates, so allow for rounding errors
                 const float width_px = (r.right - r.left) / screen_width * screen_width_px;
                 const float height_px = (r.bottom - r.top) / screen_height * screen_height_px;
-                rd->is_unscaled = fabsf(width_px - ref->src_width) < 0.01f && fabsf(height_px - ref->src_height) < 0.01f;
+                rd->is_unscaled =
+                    ref->sampling_mode == SAMPLING_NEAREST || (fabsf(width_px - ref->src_width) < 0.01f && fabsf(height_px - ref->src_height) < 0.01f);
             }
             clip_to_image(rd);
             img->is_drawn = true;
@@ -3868,13 +3878,15 @@ grman_render_data_as_python(GraphicsManager *self) {
             ans,
             i,
             Py_BuildValue(
-                "{sN sN sN sI si sK sK sI sO sI}",
+                "{sN sN sN sI sI si sK sK sI sO sI}",
                 "src_rect",
                 R(src_rect),
                 "dest_rect",
                 R(dest_rect),
                 "sample_rect",
                 R(sample_rect),
+                "sampling_mode",
+                (unsigned int)r->sampling_mode,
                 "group_count",
                 r->group_count,
                 "z_index",

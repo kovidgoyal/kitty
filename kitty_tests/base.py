@@ -559,7 +559,7 @@ IMAGE_KEYS = ('width', 'height', 'client_id', 'client_number', 'is_4byte_aligned
 
 
 # The attributes of the layers checked by the shared tests, besides the rects
-LAYER_KEYS = ('group_count', 'z_index', 'image_id', 'ref_id', 'indexed_px_sz', 'is_unscaled', 'smooth_scroll_region')
+LAYER_KEYS = ('group_count', 'z_index', 'image_id', 'ref_id', 'indexed_px_sz', 'is_unscaled', 'smooth_scroll_region', 'sampling_mode')
 
 
 class GraphicsFrame(TypedDict):

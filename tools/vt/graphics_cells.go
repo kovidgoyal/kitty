@@ -134,6 +134,11 @@ func (self *graphics_manager) put_cell_image(screen_row int32, screen_col, image
 	real.internal_id = id
 	img.atime = self.tick()
 	real.update_src_rect(img)
+	// The cells of an image are sampled as its virtual placement is. Each shows a part of the whole image, so the
+	// whole image is what they can sample, clamping to their parts would leave seams between them.
+	real.sampling_mode = virt.sampling_mode
+	w, h := float32(img.width), float32(img.height)
+	real.sample_rect = image_rect{left: 0.5 / w, top: 0.5 / h, right: 1 - 0.5/w, bottom: 1 - 0.5/h}
 	real.update_dest_rect(ref.num_cols, ref.num_rows, cell)
 }
 

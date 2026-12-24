@@ -1304,7 +1304,7 @@ class TestGraphics(BaseTest):
         parse_bytes(s, b'\x1b_Ga=T,f=24,i=1,s=1,v=1,C=1,k=1;AAAA\x1b\\\r\n\x1b_Ga=T,f=24,i=2,s=1,v=1,C=1;AAAA\x1b\\')
         text = as_text(s, as_ansi=True, add_history=True, add_placements=True)
         placements = [x.partition('\x1b')[0] for x in text.split('\x1b_Ga=p,')[1:]]
-        self.ae([x.endswith(',k=1') for x in placements], [True, False], repr(text))
+        self.ae([x.rpartition(',')[2] for x in placements], ['k=1', 'z=0'], repr(text))
 
     def test_images_for_scrollback_pager_replace_those_with_their_ids(self):
         cw, ch = 10, 20

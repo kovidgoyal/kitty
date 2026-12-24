@@ -63,7 +63,8 @@ type image_render_data struct {
 	// Where to draw it, in normalized device co-ords: x is from -1 (left) to 1, y from -1 (top) to 1
 	dest_rect image_rect
 	// The image is not sampled outside this rectangle, in texture co-ords
-	sample_rect image_rect
+	sample_rect   image_rect
+	sampling_mode uint8
 	// The number of placements, starting with this one, drawn together, see grman_update_layers()
 	group_count uint32
 	z_index     int32
@@ -230,14 +231,14 @@ func (self *graphics_manager) update_layers(
 				indexed_px_sz: img.indexed_px_sz, smooth_scroll_region: region_idx,
 				sample_rect: image_rect{right: 1, bottom: 1},
 			}
-			if ref.clamp_sampling {
+			if rd.sampling_mode = ref.sampling_mode; rd.sampling_mode != uint8(sampling_linear) {
 				rd.sample_rect = ref.sample_rect
 			}
 			if img.indexed_px_sz != 0 {
 				// The rect is in normalized device co-ordinates, so allow for rounding errors
 				width_px := (r.right - r.left) / screen_width * screen_width_px
 				height_px := (r.bottom - r.top) / screen_height * screen_height_px
-				rd.is_unscaled = math.Abs(float64(width_px-ref.src_width)) < 0.01 && math.Abs(float64(height_px-ref.src_height)) < 0.01
+				rd.is_unscaled = uint32(ref.sampling_mode) == sampling_nearest || math.Abs(float64(width_px-ref.src_width)) < 0.01 && math.Abs(float64(height_px-ref.src_height)) < 0.01
 			}
 			rd.clip_to_image()
 			ans = append(ans, rd)

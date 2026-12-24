@@ -351,6 +351,16 @@
       {"comment": "Or past the bottom edge", "graphics": "a=p,i=1,z=-1,C=1,y=30", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layer_count": 0},
       {"comment": "Or at it", "graphics": "a=p,i=1,z=-1,C=1,y=20,c=4", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layer_count": 0}
     ]},
+    {"name": "graphics_put_nearest_sampling", "screen": {"cols": 10}, "steps": [
+      {"comment": "k=2 samples the nearest pixel of the source rectangle", "graphics": "a=T,f=24,i=1,s=10,v=20,x=2,w=4,z=-1,C=1,k=2,p=1", "payload": {"repeat": "x", "times": 600}, "written": "\\x1b_Gi=1,p=1;OK\\x1b\\\\", "layers": [{"sampling_mode": 2, "sample_rect": [0.25, 0.025, 0.55, 0.975]}]},
+      {"comment": "Unknown values are ignored", "graphics": "a=p,i=1,z=-1,C=1,k=3,p=1", "written": "\\x1b_Gi=1,p=1;OK\\x1b\\\\", "layers": [{"sampling_mode": 0, "sample_rect": [0, 0, 1, 1]}]},
+      {"graphics": "a=q,i=3,e=p,k=2", "written": "\\x1b_Gi=3,e=p,k=2;OK\\x1b\\\\"},
+      {"graphics": "a=q,i=3,e=p,k=3", "written": "\\x1b_Gi=3,e=p;OK\\x1b\\\\"},
+      {"comment": "Indexed color images with k=2 are read one pixel at a time", "ops": [["reset"]], "graphics": "a=T,f=8,i=2,s=2,v=2,c=4,r=2,z=-1,C=1,k=2", "payload": {"repeat": "x", "times": 4}, "written": "\\x1b_Gi=2;OK\\x1b\\\\", "layers": [{"sampling_mode": 2, "is_unscaled": true}]},
+      {"comment": "The images of Unicode placeholders are sampled as their virtual placement, from the whole image", "ops": [["reset"]], "graphics": "a=T,f=24,i=42,s=20,v=20,c=2,r=1,U=1,k=2", "payload": {"repeat": "x", "times": 1200}, "written": "\\x1b_Gi=42;OK\\x1b\\\\"},
+      {"input": "\\x1b[38;5;42m\\xf4\\x8e\\xbb\\xae\\xcc\\x85\\xf4\\x8e\\xbb\\xae"},
+      {"ops": [["update_only_line_graphics_data"]], "layers": [{"sampling_mode": 2, "sample_rect": [0.025, 0.025, 0.975, 0.975]}]}
+    ]},
     {"name": "graphics_put_clamp_sampling", "screen": {"cols": 10}, "steps": [
       {"comment": "Without k=1 the whole image can be sampled", "graphics": "a=T,f=24,i=1,s=10,v=20,x=2,w=4,z=-1,C=1", "payload": {"repeat": "x", "times": 600}, "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layers": [{"src_rect": [0.2, 0, 0.6, 1], "sample_rect": [0, 0, 1, 1]}]},
       {"comment": "With k=1 only the centers of the pixels of the source rectangle and between them", "graphics": "a=p,i=1,x=2,w=4,z=-1,C=1,k=1,p=1", "written": "\\x1b_Gi=1,p=1;OK\\x1b\\\\", "layers": [{}, {"src_rect": [0.2, 0, 0.6, 1], "sample_rect": [0.25, 0.025, 0.55, 0.975]}]},
