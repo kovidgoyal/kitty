@@ -26,7 +26,11 @@ func fish_completion_script(commands []string) (string, error) {
 	}
 	script := strings.Builder{}
 	script.WriteString(`function __ksi_completions
-    set --local ct (commandline --current-token | string unescape)
+    set --local ct (commandline --current-token)
+    # A quoted or escaped ~ is not expanded by the shell, so leave such words as typed
+    if not string match --quiet --regex -- '^[\'"\\\\]~(/|$)' "$ct"
+        set ct (string unescape -- "$ct")
+    end
     set --local tokens (commandline --tokenize --cut-at-cursor --current-process)
     printf "%s\n" $tokens "$ct" | command kitten __complete__ fish | source -
 end
@@ -44,6 +48,12 @@ end
 		}
 	}
 	return script.String(), nil
+}
+
+func fish_input_parser(data []byte, shell_state map[string]string) ([][]string, error) {
+	// One word per line, the last one being the word to complete, which can be
+	// empty or consist of or end in spaces, so no whitespace must be trimmed.
+	return [][]string{strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")}, nil
 }
 
 func fish_output_serializer(completions []*Completions, shell_state map[string]string) ([]byte, error) {
@@ -87,6 +97,6 @@ func fish_output_serializer(completions []*Completions, shell_state map[string]s
 
 func init() {
 	completion_scripts["fish"] = fish_completion_script
-	input_parsers["fish"] = shell_input_parser
+	input_parsers["fish"] = fish_input_parser
 	output_serializers["fish"] = fish_output_serializer
 }
