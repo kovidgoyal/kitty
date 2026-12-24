@@ -776,6 +776,10 @@ Detailed list of changes
 - Remote control: Fix ``kitten @ env NAME`` not removing variables that kitty
   was started with from the environment of new windows (:pull:`11207`)
 
+- Fix ``~`` and environment variables in :option:`launch --cwd` not being
+  expanded for :code:`launch --type=background` as they are for windows
+  (:pull:`11208`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

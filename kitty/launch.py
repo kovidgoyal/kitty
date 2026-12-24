@@ -1232,9 +1232,12 @@ def _launch(
             # Background processes are not run via Child, which handles
             # programs that are not in PATH, such as via exe_search_path
             cmd = [which(cmd[0]) or cmd[0]] + cmd[1:]
+        if (cwd := kw['cwd']) and kw['expand_cwd']:
+            # As is done for windows by Child
+            cwd = os.path.expandvars(os.path.expanduser(cwd))
         boss.run_background_process(
             cmd,
-            cwd=kw['cwd'],
+            cwd=cwd,
             cwd_from=kw['cwd_from'],
             env=env or None,
             stdin=kw['stdin'],
