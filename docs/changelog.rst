@@ -812,6 +812,10 @@ Detailed list of changes
 - :ac:`save_as_session`: Fix paths starting with ``~`` being saved in a directory
   named ``~`` inside the base directory when using ``--base-dir``
 
+- :ac:`close_session`: Fix specifying the session using a path starting with
+  ``~`` or relative to the kitty config directory not working, unlike for
+  :ac:`goto_session`
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

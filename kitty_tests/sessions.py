@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from kitty.fast_data_types import Screen
 from kitty.os_window_size import WindowSize, WindowSizes, initial_window_size_func
-from kitty.session import get_os_window_sizing_data, parse_session, save_as_session
+from kitty.session import close_session_with_confirm, get_os_window_sizing_data, parse_session, save_as_session
 
 from .base import BaseTest, parse_bytes
 
@@ -304,6 +304,27 @@ class TestSessions(BaseTest):
                         save_as_session(boss, ('--save-only', f'--base-dir={base}', path))
                         self.assertTrue(expected.is_file())
         boss.show_error.assert_not_called()
+
+    def test_close_session_by_path(self) -> None:
+        self.set_options({'confirm_os_window_close': (0, False)})
+        window = SimpleNamespace(effective_session_name='work')
+        boss = Mock(all_windows=(window,))
+        boss.close_windows_with_confirmation_msg.return_value = '', 0
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp), patch('kitty.session.config_dir', os.path.join(tmp, 'config')):
+            for session_path, spec in (
+                (os.path.join(tmp, 'work.kitty-session'), os.path.join(tmp, 'work.kitty-session')),
+                (os.path.join(tmp, 'work.kitty-session'), '~/work.kitty-session'),
+                (os.path.join(tmp, 'config', 'sessions', 'work.kitty-session'), 'sessions/work.kitty-session'),
+            ):
+                with self.subTest(spec=spec), patch.dict('kitty.session.seen_session_paths', {'work': session_path}, clear=True):
+                    boss.close_windows_no_confirm.reset_mock()
+                    close_session_with_confirm(boss, (spec,))
+                    boss.close_windows_no_confirm.assert_called_once_with((window,))
+            with patch.dict('kitty.session.seen_session_paths', clear=True):
+                boss.close_windows_no_confirm.reset_mock()
+                close_session_with_confirm(boss, ('~/other.kitty-session',))
+                boss.close_windows_no_confirm.assert_not_called()
+                boss.ring_bell_if_allowed.assert_called_once()
 
     def test_session_matching_includes_inherited_windows(self) -> None:
         # Windows created in no session belong to the session of their tab, except
