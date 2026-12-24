@@ -150,6 +150,11 @@ func TestChooseFilesIgnore(t *testing.T) {
 				}},
 			}},
 		}},
+		"z": {name: "z", children: map[string]*node{
+			"5": {name: "5"}, "6": {name: "6"}, "7.png": {name: "7.png"},
+			".gitignore": {name: ".gitignore", data: "5"},
+			".git":       {name: ".git", data: "gitdir: /elsewhere"},
+		}},
 	}}
 	r := func(respect_ignores bool, expected string) {
 		ch := make(chan bool)
@@ -177,8 +182,8 @@ func TestChooseFilesIgnore(t *testing.T) {
 			t.Fatalf("Incorrect ignoring:\n%s", diff)
 		}
 	}
-	r(true, `x y b c.png x/s x/1 x/2 y/s y/3 y/4 y/5 x/s/m y/s/6`)
-	r(false, `x y a b c.png x/s x/1 x/2 x/3 y/s y/3 y/4 y/5 x/s/m x/s/n y/s/3 y/s/4 y/s/5 y/s/6`)
+	r(true, `x y z b c.png x/s x/1 x/2 y/s y/3 y/4 y/5 z/6 x/s/m y/s/6`)
+	r(false, `x y z a b c.png x/s x/1 x/2 x/3 y/s y/3 y/4 y/5 z/5 z/6 z/7.png x/s/m x/s/n y/s/3 y/s/4 y/s/5 y/s/6`)
 }
 
 //kitty:race
