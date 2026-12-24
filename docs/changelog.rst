@@ -325,6 +325,10 @@ Detailed list of changes
 - :ac:`save_as_session`: Document that with ``--use-foreground-process``, output
   from a running program can change which command is saved
 
+- fish completion: Fix files not being completed when the word being completed
+  contains quotes or backslashes, for example, inside a directory with a space
+  in its name (:pull:`11230`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

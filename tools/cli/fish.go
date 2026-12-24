@@ -26,9 +26,9 @@ func fish_completion_script(commands []string) (string, error) {
 	}
 	script := strings.Builder{}
 	script.WriteString(`function __ksi_completions
-    set --local ct (commandline --current-token)
+    set --local ct (commandline --current-token | string unescape)
     set --local tokens (commandline --tokenize --cut-at-cursor --current-process)
-    printf "%s\n" $tokens $ct | command kitten __complete__ fish | source -
+    printf "%s\n" $tokens "$ct" | command kitten __complete__ fish | source -
 end
 
 `)
