@@ -72,6 +72,7 @@ class Boss:
 
     def monitor_pid(self, pid, callback):
         self.callbacks[pid] = callback
+        self.last_monitored_pid = pid
         monitor_pid(pid)
 
     def on_monitored_pid_death(self, pid, status):
@@ -246,7 +247,6 @@ os._exit(0)
 # Uses a stand-in for ssh that runs the command on this computer
 CONNECTOR = """
 from base64 import standard_b64encode
-from contextlib import suppress
 from glob import glob
 from kitty.domains import LoginChild
 tdir = os.path.dirname(sys.argv[1])
@@ -262,6 +262,7 @@ script('ssh', '''
 if [ "$1" = "-V" ]; then echo OpenSSH_9.9 >&2; exit; fi
 if [ "$#" = "0" ]; then echo "usage: ssh [-46AaCfGgKkMNnqsTtVvXxYyZ] [-J destination] [-l login_name] [-o option] [-p port]" >&2; exit 255; fi
 echo "$$" >> "$TDIR/ssh-pids"
+echo "$$" > "$TDIR/ssh-of-$PPID"
 while [ "$1" != "--" ]; do args="$args $1"; shift; done
 echo "$args $2" > "$TDIR/ssh-args"
 shift 2
@@ -332,12 +333,12 @@ pid = w.child.root_pid
 def lose_connection():
     # Not is_connected(), which can also be false while a window attaches again
     peer = kitty.domain.peer_id
-    # The last one to start need not be the one in use, as an abandoned attempt to
-    # connect can start its ssh late, and it then exits by itself
-    with open(os.path.join(tdir, 'ssh-pids')) as f:
-        for ssh_pid in map(int, f.read().split()):
-            with suppress(ProcessLookupError):
-                os.kill(ssh_pid, 9)
+    # Kill the ssh of the current connector, which is the last process kitty started. Others can
+    # have started their ssh later. As the connector is running, the pid of its ssh cannot be reused.
+    connector = boss.last_monitored_pid
+    assert connector in boss.callbacks
+    with open(os.path.join(tdir, f'ssh-of-{connector}')) as f:
+        os.kill(int(f.read()), 9)
     wait_for(lambda: kitty.domain.peer_id != peer, 'disconnection')
 def is_connected(): return w.child.state is State.attached and not w.child.is_disconnected and w.child.domain.peer_id
 def wait_for_reconnect():
