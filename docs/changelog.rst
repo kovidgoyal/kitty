@@ -746,6 +746,10 @@ Detailed list of changes
   along with the windows they are attached to, and an error is reported if none
   of the matching windows can be saved (:pull:`11198`)
 
+- kitten @ signal-child: Fix signal names not in upper case, such as
+  ``sigterm``, failing with a traceback, and report unknown signal names as an
+  error (:pull:`11199`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
