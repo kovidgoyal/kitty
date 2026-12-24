@@ -234,6 +234,13 @@ func TestChooseFilesGitRepos(t *testing.T) {
 		"r/s/n":          "",
 		"r/s/t/a":        "",
 		"r/s/t/n":        "",
+		// negations override the rules of parent directories
+		"n/.git/info/exclude": "",
+		"n/.gitignore":        "build\n*.log",
+		"n/s/.gitignore":      "!build/\n!k.log",
+		"n/s/build/f":         "",
+		"n/s/k.log":           "",
+		"n/s/o.log":           "",
 		// which are not used outside of repositories
 		"p/.gitignore": "n",
 		"p/n":          "",
@@ -254,7 +261,7 @@ func TestChooseFilesGitRepos(t *testing.T) {
 	}
 	actual := utils.Map(func(x ResultItem) string { return x.text }, s.Batch(&CollectionIndex{}))
 	// batches are in breadth first order with the entries of each directory sorted
-	if diff := cmp.Diff(strings.Split(`p r w p/n r/s r/sm w/y r/s/t r/sm/q r/sm/x r/sm/z r/s/t/a`, ` `), actual); diff != "" {
+	if diff := cmp.Diff(strings.Split(`n p r w n/s p/n r/s r/sm w/y n/s/build n/s/k.log r/s/t r/sm/q r/sm/x r/sm/z n/s/build/f r/s/t/a`, ` `), actual); diff != "" {
 		t.Fatalf("Incorrect ignoring:\n%s", diff)
 	}
 }

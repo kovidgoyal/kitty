@@ -332,8 +332,11 @@ Detailed list of changes
   contains quotes or backslashes, for example, inside a directory with a space
   in its name (:pull:`11230`)
 
-- choose-files kitten: Fix :file:`.gitignore` files not being respected in git
-  worktrees and submodules (:pull:`11231`)
+- choose-files kitten: Make the handling of ignore files match git more closely.
+  Respect :file:`.gitignore` and :file:`info/exclude` files in git worktrees and
+  submodules and :file:`.gitignore` files in sub directories, do not apply the
+  rules of a repository inside repositories nested in it, and allow negated
+  patterns to override the rules from other ignore files (:pull:`11231`)
 
 
 0.51.1 [2026-11-23]

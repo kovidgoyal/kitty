@@ -24,9 +24,8 @@ type GitPattern struct {
 }
 
 type Gitignore struct {
-	patterns                   []GitPattern
-	index_of_last_negated_rule int
-	line_number_offset         int
+	patterns           []GitPattern
+	line_number_offset int
 }
 
 func (g Gitignore) Len() int { return len(g.patterns) }
@@ -35,35 +34,19 @@ func (g Gitignore) IsIgnored(relpath string, ftype os.FileMode) (is_ignored bool
 	if os.PathSeparator != '/' {
 		relpath = strings.ReplaceAll(relpath, string(os.PathSeparator), "/")
 	}
-	linenum_of_matching_rule = -1
-	for i, pat := range g.patterns {
-		if is_ignored {
-			if i > g.index_of_last_negated_rule {
-				break
-			}
-			if pat.negated && pat.Match(relpath, ftype) {
-				is_ignored = false
-				linenum_of_matching_rule = pat.line_number
-				pattern = pat.pattern
-			}
-		} else {
-			if !pat.negated && pat.Match(relpath, ftype) {
-				is_ignored = true
-				linenum_of_matching_rule = pat.line_number
-				pattern = pat.pattern
-			}
+	// the last matching rule wins
+	for _, pat := range slices.Backward(g.patterns) {
+		if pat.Match(relpath, ftype) {
+			return !pat.negated, pat.line_number, pat.pattern
 		}
 	}
-	return
+	return false, -1, ""
 }
 
 func (g *Gitignore) load_line(line string, line_number int) {
 	if p, skipped_line := CompileGitIgnoreLine(line); !skipped_line {
 		p.line_number = g.line_number_offset + line_number
 		g.patterns = append(g.patterns, p)
-		if p.negated {
-			g.index_of_last_negated_rule = len(g.patterns) - 1
-		}
 	}
 }
 
@@ -113,32 +96,15 @@ func (p GitPattern) Match(path string, ftype fs.FileMode) bool {
 	return p.matcher(path)
 }
 
+// Patterns match only the path itself, not the contents of a directory that
+// they name, callers check the parent directories themselves
 func anchored_single_match(path string, pattern string) bool {
-	name, _, _ := strings.Cut(path, "/")
-	matches, err := filepath.Match(pattern, name)
+	matches, err := filepath.Match(pattern, path)
 	return err == nil && matches
 }
 
-func unanchored_single_match(path string, pattern string) bool {
-	for path != "" {
-		var name string
-		name, path, _ = strings.Cut(path, "/")
-		matches, err := filepath.Match(pattern, name)
-		if err != nil {
-			return false
-		}
-		if matches {
-			return true
-		}
-	}
-	return false
-}
-
-// A negated pattern re-includes only what it names, not everything inside a
-// directory that it names, callers check the parent directories themselves
 func basename_match(path string, pattern string) bool {
-	matches, err := filepath.Match(pattern, path[strings.LastIndexByte(path, '/')+1:])
-	return err == nil && matches
+	return anchored_single_match(path[strings.LastIndexByte(path, '/')+1:], pattern)
 }
 
 func anchored_simple_match(path string, parts []string) bool {
@@ -282,10 +248,8 @@ func CompileGitIgnoreLine(line string) (ans GitPattern, skipped_line bool) {
 		} else {
 			if starts_with_slash {
 				ans.matcher = func(path string) bool { return anchored_single_match(path, pattern) }
-			} else if ans.negated {
-				ans.matcher = func(path string) bool { return basename_match(path, pattern) }
 			} else {
-				ans.matcher = func(path string) bool { return unanchored_single_match(path, pattern) }
+				ans.matcher = func(path string) bool { return basename_match(path, pattern) }
 			}
 		}
 	} else {
