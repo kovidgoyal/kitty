@@ -799,6 +799,9 @@ Detailed list of changes
   :file:`current-theme.conf` was always written to the kitty config directory
   (:pull:`11213`)
 
+- Desktop notifications: Fix turning off the default action with ``a=-focus``
+  having no effect when the notification is sent in multiple chunks
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
