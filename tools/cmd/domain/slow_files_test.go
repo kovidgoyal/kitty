@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -123,7 +124,12 @@ func TestDomainHungDrive(t *testing.T) {
 	if err := a.Request("kill", WindowArgs{uid}, nil); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the window to be removed", func() bool { return len(a.list()) == 1 })
+	// not counting groups, as the other window goes away when its program exits
+	eventually(t, "the window to be removed", func() bool {
+		return !slices.ContainsFunc(a.list(), func(g GroupInfo) bool {
+			return slices.ContainsFunc(g.Windows, func(w WindowInfo) bool { return w.Uid == uid })
+		})
+	})
 	// a thread that cannot be interrupted prevents running another executable
 	if err := b.Request("upgrade", UpgradeArgs{Exe: "/bin/false", KittyVersion: own_version}, nil); err == nil || !strings.Contains(err.Error(), "does not respond") {
 		t.Fatalf("Unexpected error: %v", err)
