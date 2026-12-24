@@ -786,6 +786,10 @@ Detailed list of changes
 - hints kitten: Fix :option:`kitty +kitten hints --type` ``line`` selecting the
   indentation at the start of the line as well (:pull:`11210`)
 
+- hints kitten: Fix the error when no URLs are found showing the whole
+  generated URL regular expression instead of "No URLs found", and a stray
+  ``<nil>`` being printed after the result (:pull:`11211`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

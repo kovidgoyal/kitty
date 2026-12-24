@@ -707,12 +707,12 @@ func adjust_python_offsets(text string, marks []Mark) error {
 func (self *ErrNoMatches) Error() string {
 	none_of := "matches"
 	switch self.Type {
-	case "urls":
+	case "url":
 		none_of = "URLs"
-	case "hyperlinks":
+	case "hyperlink":
 		none_of = "hyperlinks"
 	}
-	if self.Pattern != "" {
+	if self.Pattern != "" && none_of == "matches" {
 		return fmt.Sprintf("No %s found with pattern: %s", none_of, self.Pattern)
 	}
 	return fmt.Sprintf("No %s found", none_of)
