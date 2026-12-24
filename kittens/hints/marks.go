@@ -600,7 +600,7 @@ func mark(all_matches []Match, post_processors []PostProcessorFunc, group_proces
 		for k, v := range gd {
 			gd2[k] = v
 		}
-		if opts.Type == "regex" && len(m.Groups) > 1 && !m.HasNamedGroups() {
+		if (opts.Type == "regex" || opts.Type == "line") && len(m.Groups) > 1 && !m.HasNamedGroups() {
 			if len(m.Groups[1].Captures) == 0 {
 				// only the group is to be matched and it did not participate
 				continue

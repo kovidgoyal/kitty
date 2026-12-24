@@ -783,6 +783,9 @@ Detailed list of changes
 - Fix neutral gray colors specified in the OKLCH or CIE LAB formats, such as
   ``lab(10 0 0)``, being much too light (:pull:`11209`)
 
+- hints kitten: Fix :option:`kitty +kitten hints --type` ``line`` selecting the
+  indentation at the start of the line as well (:pull:`11210`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
