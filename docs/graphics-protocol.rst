@@ -719,7 +719,9 @@ the specified area. Note that if you specify a start cell offset via the ``X,Y``
 added to the number of rows/columns. If only one of either ``r`` or ``c`` is
 specified, the other one is computed based on the source image aspect ratio, so
 that the image is displayed without distortion. When both are specified the
-image is letterboxed/pillarboxed to prevent distortion.
+image is stretched to fill the area. :ref:`Unicode placeholders
+<graphics_unicode_placeholders>` instead preserve the aspect ratio of the image,
+letterboxing/pillarboxing it as needed.
 
 Finally, you can specify the image *z-index*, i.e. the vertical stacking order. Images
 placed in the same location with different z-index values will be blended if
