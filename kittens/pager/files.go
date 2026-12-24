@@ -125,12 +125,16 @@ func (self *app) edit_file(path string) error {
 	}
 	fl := &self.files
 	if path == "" {
-		if self.input_path == "" {
+		d := self.document
+		if d.filter != nil {
+			d = d.filter.base
+		}
+		if d.input_path == "" {
 			self.message = "No file to read again"
 			return nil
 		}
 		if len(fl.paths) == 0 {
-			self.set_files([]string{self.input_path})
+			self.set_files([]string{d.input_path})
 		}
 		return self.show_file_at(fl.current, true)
 	}

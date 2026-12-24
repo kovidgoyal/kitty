@@ -1207,6 +1207,11 @@ func TestFilter(t *testing.T) {
 		t.Fatalf("the filter is not shown: %q", s)
 	}
 	a.columns = 40
+	// There is no file to reload for filtered STDIN.
+	press(t, a, ":", "e", "enter")
+	if a.message != "No file to read again" || a.filter == nil {
+		t.Fatalf(":edit on filtered STDIN: %q, filter: %v", a.message, a.filter != nil)
+	}
 	// the numbers of the lines are those of the text filtered
 	press(t, a, "-", "shift+n")
 	if !strings.HasPrefix(a.frame.Rows[0], "      2 ") {
@@ -1384,6 +1389,13 @@ func TestFiles(t *testing.T) {
 	if s := a.file_status(); s != "(file 2 of 3)" {
 		t.Fatalf("the status is %q", s)
 	}
+	// :edit reads the file again even when only matching lines are shown.
+	press(t, a, "&", "b", "enter")
+	wait_until(t, a, "the filter is done", func() bool { return a.input_done.Load() })
+	check(p1, "bee\n", 0)
+	write("b", "new\nmatch\n")
+	command("e")
+	check(p1, "new\nmatch\n", 0)
 	// where a file was shown is kept
 	command("N")
 	check(p0, a0, 2)
