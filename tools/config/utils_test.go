@@ -221,6 +221,23 @@ func TestNormalizeShortcuts(t *testing.T) {
 	}
 }
 
+func TestParseMapMode(t *testing.T) {
+	for _, line := range []string{"--mode=cursor j down", "--mode cursor --allow-fallback=ascii j down", "--allow-fallback ascii --mode cursor j down"} {
+		ka, err := ParseMap(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ka.Mode != "cursor" || ka.Name != "down" || ka.Normalized_keys[0] != "j" {
+			t.Fatalf("%s was parsed as %#v", line, ka)
+		}
+	}
+	// the same key is mapped separately in each mode
+	a, b := &KeyAction{Name: "one", Normalized_keys: []string{"a"}}, &KeyAction{Name: "two", Mode: "cursor", Normalized_keys: []string{"a"}}
+	if actual := ResolveShortcuts([]*KeyAction{a, b}); len(actual) != 2 {
+		t.Fatalf("%d shortcuts were kept", len(actual))
+	}
+}
+
 func TestResolveShortcuts(t *testing.T) {
 	ac := func(name, spec string) *KeyAction {
 		return &KeyAction{Name: name, Normalized_keys: NormalizeShortcuts(spec)}

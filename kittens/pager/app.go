@@ -36,6 +36,8 @@ type app struct {
 	lp       *loop.Loop
 	conf     *Config
 	shortcut config.ShortcutTracker
+	// The keys of cursor mode, see cursor_keys.go
+	cursor_shortcut config.ShortcutTracker
 	// The width of the window
 	columns uint
 	// Following the input, as F does, see follow.go
@@ -263,7 +265,7 @@ func new_app(lp *loop.Loop, conf *Config, src *Source, name string, follow bool)
 // status line, so that the help can be found, empty if the action has no key
 func status_hint(conf *Config, action, text string) string {
 	for _, ac := range conf.KeyboardShortcuts {
-		if ac.Name == action && ac.Args == "" {
+		if ac.Mode == "" && ac.Name == action && ac.Args == "" {
 			return typed_keys(ac.Normalized_keys) + " " + text
 		}
 	}
@@ -833,19 +835,20 @@ func (self *app) on_key_event(ev *loop.KeyEvent) error {
 		ev.Handled = true
 		return self.draw()
 	}
-	// keys that are not commands drop the count, except the first key of
-	// the commands of two keys of cursor mode, such as gg
+	// keys that are not commands drop the count, except the first keys of
+	// commands of more than one key, such as gg, and y in cursor mode
 	defer func() {
-		if self.visual == nil || self.visual.pending == "" {
+		if !self.shortcut.InSequence() && (self.visual == nil || !self.visual.yanking && !self.cursor_shortcut.InSequence()) {
 			self.count = 0
 		}
 	}()
-	if self.visual != nil {
+	// the rest of a sequence of keys of the default mode is not of cursor mode
+	if self.visual != nil && !self.shortcut.InSequence() {
 		if err := self.on_visual_key_event(ev); err != nil || ev.Handled {
 			return err
 		}
 	}
-	if ac := self.shortcut.Match(ev, self.conf.KeyboardShortcuts); ac != nil {
+	if ac := self.shortcut.Match(ev, shortcuts_of_mode(self.conf, "")); ac != nil {
 		ev.Handled = true
 		if err := self.dispatch_action(ac.Name, ac.Args); err != nil || self.visual == nil {
 			return err

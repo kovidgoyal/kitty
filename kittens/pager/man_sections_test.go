@@ -86,7 +86,7 @@ func TestManSections(t *testing.T) {
 	a.man.enabled = false
 	top("alt+down", 0, "Only man pages have sections, see --role=man")
 	press(t, a, "c", "]")
-	if a.visual.pending != "" {
+	if a.cursor_shortcut.InSequence() {
 		t.Fatalf("] is pending in cursor mode when not showing man pages")
 	}
 }

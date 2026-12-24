@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
@@ -35,6 +37,10 @@ func press(t *testing.T, a *app, keys ...string) {
 			case "alt":
 				ev.Mods |= loop.ALT
 			}
+		}
+		// a terminal reports an upper case letter as the letter with shift
+		if r := []rune(ev.Key); len(r) == 1 && unicode.IsUpper(r[0]) {
+			ev.Key, ev.Mods = string(unicode.ToLower(r[0])), ev.Mods|loop.SHIFT
 		}
 		switch ev.Key {
 		case "esc":
@@ -72,6 +78,60 @@ func numbered_app(t *testing.T, num_lines, columns, height int) *app {
 
 // The first line shown, counting from zero
 func top_line(a *app) int { return a.frame.Info[0].Line }
+
+func TestCursorModeMappings(t *testing.T) {
+	a := selection_app(t, "one two three\nfour five\nsix\n", 20, 4)
+	for _, line := range []string{
+		"--mode=cursor z cursor_word next",
+		"--mode cursor g>e cursor_goto last-line",
+		// unmapped, so that it does what it does in the default mode
+		"--mode=cursor j no_op",
+		// an action of the default mode
+		"--mode=cursor x show_position",
+		// a mapping of the default mode, which does not change cursor mode
+		"w quit",
+	} {
+		if err := a.conf.Parse("map", line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.conf.Parse("map", "--mode=nope z quit"); err == nil {
+		t.Fatal("an unknown mode was accepted")
+	}
+	a.conf.KeyboardShortcuts = config.ResolveShortcuts(a.conf.KeyboardShortcuts)
+	cursor := func(line, x int, keys ...string) {
+		t.Helper()
+		press(t, a, keys...)
+		p, ok := a.text_pos_at(a.visual.x, a.visual.y)
+		if !ok || p.Line != line || p.X != x {
+			t.Fatalf("%v: the cursor is at %v not %d,%d", keys, p, line, x)
+		}
+	}
+	cursor(0, 0, "c")
+	cursor(0, 4, "z")
+	cursor(0, 8, "w")
+	cursor(2, 0, "g", "e")
+	cursor(0, 0, "g", "g")
+	// a count is kept for a sequence of keys
+	cursor(1, 0, "2", "g", "g")
+	// the remapped key is a motion after y
+	press(t, a, "y", "z")
+	if a.message != "Copied 5 characters" {
+		t.Fatalf("the message is %q", a.message)
+	}
+	press(t, a, "x")
+	if a.message == "" || a.visual == nil {
+		t.Fatal("the action of the default mode was not done")
+	}
+	// j scrolls, as in the default mode, and there is nothing to scroll
+	cursor(1, 0, "j")
+	help := help_text(a.conf, 0)
+	for _, expected := range []string{"w z", "gg", "ge"} {
+		if !strings.Contains(help, expected) {
+			t.Fatalf("%q is not in the help:\n%s", expected, help)
+		}
+	}
+}
 
 func TestCounts(t *testing.T) {
 	a := numbered_app(t, 100, 20, 10)

@@ -5,6 +5,7 @@ package pager
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
@@ -27,65 +28,56 @@ const (
 	motion_linewise
 )
 
-// Whether the key is one of the keys
-func is_key(ev *loop.KeyEvent, keys ...string) bool {
-	for _, key := range keys {
-		if ev.MatchesPressOrRepeat(key) {
-			return true
-		}
-	}
-	return false
+// The kinds of the motions of cursor mode, by their actions, others are not
+// motions
+var motion_kinds = map[string]motion_kind{
+	"cursor_move up": motion_linewise, "cursor_move down": motion_linewise,
+	"cursor_move left": motion_exclusive, "cursor_move right": motion_exclusive,
+	"cursor_word next": motion_exclusive, "cursor_word next big": motion_exclusive,
+	"cursor_word previous": motion_exclusive, "cursor_word previous big": motion_exclusive,
+	"cursor_word end": motion_inclusive, "cursor_word end big": motion_inclusive,
+	"cursor_line start": motion_exclusive, "cursor_line first-char": motion_exclusive,
+	"cursor_line end": motion_inclusive, "cursor_line last-char": motion_inclusive,
+	"cursor_goto first-line": motion_linewise, "cursor_goto last-line": motion_linewise,
+	"cursor_window top": motion_linewise, "cursor_window middle": motion_linewise, "cursor_window bottom": motion_linewise,
+	"cursor_scroll line-down": motion_linewise, "cursor_scroll line-up": motion_linewise,
+	"cursor_scroll half-page-down": motion_linewise, "cursor_scroll half-page-up": motion_linewise,
+	"cursor_scroll page-down": motion_linewise, "cursor_scroll page-up": motion_linewise,
+	"cursor_paragraph next": motion_exclusive, "cursor_paragraph previous": motion_exclusive,
+	"cursor_section next": motion_inclusive, "cursor_section previous": motion_inclusive,
+	"cursor_percent":      motion_inclusive,
+	"cursor_find forward": motion_inclusive, "cursor_find backward": motion_exclusive,
+	"cursor_find till-forward": motion_inclusive, "cursor_find till-backward": motion_exclusive,
+	"cursor_repeat_find same": motion_inclusive, "cursor_repeat_find reverse": motion_inclusive,
+	"cursor_select_word inner": motion_inclusive, "cursor_select_word inner big": motion_inclusive,
+	"cursor_select_word outer": motion_inclusive, "cursor_select_word outer big": motion_inclusive,
 }
 
-// The kind of the motion the key starts, see motion_kind
-func motion_kind_of(ev *loop.KeyEvent) motion_kind {
-	switch {
-	case is_key(ev, "j", "k", "down", "up", "ctrl+n", "ctrl+p", "enter", "g", "shift+g", "G", "shift+h", "H", "shift+m", "M",
-		"shift+l", "L", "ctrl+d", "ctrl+u", "ctrl+f", "ctrl+b", "page_down", "page_up", "ctrl+e", "ctrl+y"):
-		return motion_linewise
-	case is_key(ev, "w", "shift+w", "W", "b", "shift+b", "B", "h", "l", "left", "right", "backspace", "space", "0", "home",
-		"^", "{", "}", "shift+f", "F", "shift+t", "T"):
-		return motion_exclusive
-	}
-	return motion_inclusive
-}
-
-// Copy what the motion the key starts moves over, see motion_kind, after y.
-// Keys that are not motions cancel it.
-func (self *app) start_operator(ev *loop.KeyEvent) error {
+// Copy what the motion moves over, see motion_kind, after y. Actions that are
+// not motions cancel it.
+func (self *app) start_operator(action string, ev *loop.KeyEvent) error {
 	vs := self.visual
-	if is_key(ev, "esc", "ctrl+c", "q", "v", "shift+v", "V", "o", "shift+y", "Y", "ctrl+v", "*", "#") {
-		return nil
+	// enter copies a selection, which there is not yet
+	if action == "cursor_copy_or_down" {
+		action = "cursor_move down"
 	}
+	kind, is_motion := motion_kinds[action]
 	anchor, ok := self.text_pos_at(vs.x, vs.y)
-	if !ok {
-		return nil
+	if !is_motion || !ok {
+		self.take_count()
+		return self.draw()
 	}
-	kind := motion_kind_of(ev)
 	vs.selecting, vs.anchor = select_chars, anchor
 	if kind == motion_linewise {
 		vs.selecting = select_lines
 	}
-	if err := self.visual_key(ev); err != nil {
+	vs.operator = &kind
+	name, args, _ := strings.Cut(action, " ")
+	if err := self.cursor_action(name, args, ev); err != nil {
 		return err
 	}
-	vs.operator = &kind
-	return self.after_operator_key(ev)
-}
-
-// Copy what the motion moved over, if it is done, or stop, if the key was
-// not a motion, see start_operator()
-func (self *app) after_operator_key(ev *loop.KeyEvent) error {
-	vs := self.visual
-	switch {
-	case vs == nil || vs.operator == nil:
-		return nil
-	case !ev.Handled:
-		self.cancel_operator()
-		ev.Handled = true
-		return self.draw()
-	case vs.pending != "" || self.key_reader != nil:
-		// more keys of the motion are to come
+	// a find copies once its char is typed
+	if self.visual == nil || vs.operator == nil || self.key_reader != nil {
 		return nil
 	}
 	return self.finish_operator()

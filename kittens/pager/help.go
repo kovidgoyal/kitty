@@ -16,34 +16,6 @@ var _ = fmt.Print
 // The help is shown by another pager, in the same window, which gets the
 // events of the terminal while it is shown, until it is quit
 
-// The keys of cursor mode, which are not shortcuts, see on_visual_key_event()
-var cursor_mode_keys = [][2]string{
-	{"h j k l, arrows", "Move the cursor"},
-	{"w b e, W B E", "Move to the next word, previous word, end of the word, or of WORDs, separated by blanks"},
-	{"0 ^ $", "Move to the start of the line, its first char that is not blank, its end"},
-	{"g_", "Move to the last char of the line that is not blank"},
-	{"f F t T", "Move to the next char typed in the line, or the previous one, or next to it"},
-	{"; ,", "Repeat the last of those moves, or in the other direction"},
-	{"* #", "Search for the word of the cursor, forward or backward"},
-	{"K ctrl+]", "Open the link at the cursor, or the man page of the word at the cursor"},
-	{"{ }", "Move to the empty line before or after the paragraph"},
-	{"[[ ]]", "Move to the heading of the section before or after, in man pages"},
-	{"%", "Move to the bracket that matches the next one in the line, or to the percentage of the text typed before"},
-	{"gg G", "Move to the first line, or the last, or the line of the count typed before"},
-	{"H M L", "Move to the top, middle or bottom row of the window"},
-	{"ctrl+e ctrl+y", "Scroll a line, keeping the cursor on its text"},
-	{"ctrl+d ctrl+u ctrl+f ctrl+b", "Scroll half a page or a page, with the cursor"},
-	{"v V", "Select chars or lines, from the cursor"},
-	{"ctrl+v", "Select a block, of the columns from the cursor"},
-	{"o", "Move the cursor to the other end of the selection"},
-	{"iw aw iW aW", "Select the word of the cursor, or with the blanks next to it, or the WORD"},
-	{"y", "Copy the selection to the clipboard"},
-	{"yy Y", "Copy the line of the cursor to the clipboard"},
-	{"y and a move", "Copy the text the move goes over, such as yw, y$ or yiw"},
-	{"esc", "Stop selecting, or leave cursor mode"},
-	{"q ctrl+c", "Leave cursor mode"},
-}
-
 // The names of keys, which are typed as chars, see typed_key()
 var typed_key_names = map[string]string{
 	"apostrophe": "'", "plus": "+", "minus": "-", "equal": "=", "comma": ",", "period": ".",
@@ -106,35 +78,41 @@ func help_text(conf *Config, disabled secure_feature) string {
 		b.WriteString("\n")
 	}
 	var b strings.Builder
+	// the keys of the shortcuts of the mode, by the titles of their actions
+	shortcut_rows := func(mode, title_prefix string) [][2]string {
+		// the keys of each title, in the order of the shortcuts, which is that
+		// of the docs, see config.ResolveShortcuts(), actions without a title,
+		// mapped in pager.conf, are their own title
+		var titles []string
+		keys := map[string][]string{}
+		for _, ac := range shortcuts_of_mode(conf, mode) {
+			if disabled&feature_of_action(ac.Name) != 0 {
+				continue
+			}
+			action := strings.TrimSpace(ac.Name + " " + ac.Args)
+			title := strings.TrimPrefix(KeyboardShortcutTitles[action], title_prefix)
+			if title == "" {
+				title = action
+			} else {
+				title = strings.ToUpper(title[:1]) + title[1:]
+			}
+			if _, seen := keys[title]; !seen {
+				titles = append(titles, title)
+			}
+			keys[title] = append(keys[title], typed_keys(ac.Normalized_keys))
+		}
+		rows := make([][2]string, 0, len(titles))
+		for _, title := range titles {
+			rows = append(rows, [2]string{strings.Join(keys[title], " "), title})
+		}
+		return rows
+	}
 	b.WriteString(heading("Keyboard shortcuts"))
-	// the keys of each title, in the order of the shortcuts, which is that
-	// of the docs, see config.ResolveShortcuts(), actions without a title,
-	// mapped in pager.conf, are their own title
-	var titles []string
-	keys := map[string][]string{}
-	for _, ac := range conf.KeyboardShortcuts {
-		if disabled&feature_of_action(ac.Name) != 0 {
-			continue
-		}
-		action := strings.TrimSpace(ac.Name + " " + ac.Args)
-		title := KeyboardShortcutTitles[action]
-		if title == "" {
-			title = action
-		}
-		if _, seen := keys[title]; !seen {
-			titles = append(titles, title)
-		}
-		keys[title] = append(keys[title], typed_keys(ac.Normalized_keys))
-	}
-	rows := make([][2]string, 0, len(titles))
-	for _, title := range titles {
-		rows = append(rows, [2]string{strings.Join(keys[title], " "), title})
-	}
-	table(&b, rows)
+	table(&b, shortcut_rows("", ""))
 	b.WriteString("A number typed before a key that scrolls is the number of lines to\nscroll by, or, for g and G, the line to go to, as in less.\nBefore n, N, / and ? it is the number of the match to go to.\n\n")
 	if len(conf.MouseShortcuts) > 0 {
 		b.WriteString(heading("Mouse"))
-		rows = rows[:0]
+		var rows [][2]string
 		for _, ac := range conf.MouseShortcuts {
 			action := strings.TrimSpace(ac.Name + " " + ac.Args)
 			title := MouseShortcutTitles[action]
@@ -146,9 +124,10 @@ func help_text(conf *Config, disabled secure_feature) string {
 		table(&b, rows)
 	}
 	b.WriteString(heading("Cursor mode"))
-	table(&b, cursor_mode_keys)
+	table(&b, shortcut_rows("cursor", "Cursor mode: "))
+	b.WriteString("y followed by a move copies the text it goes over, such as yw, y$ or\nyiw. Other keys do what they do outside cursor mode.\n\n")
 	b.WriteString(heading("Commands, typed after :"))
-	rows = rows[:0]
+	var rows [][2]string
 	for _, c := range commands {
 		if disabled&command_features[c.name] != 0 {
 			continue

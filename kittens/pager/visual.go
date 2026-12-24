@@ -8,8 +8,6 @@ import (
 	"sort"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
-
-	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
 
 var _ = fmt.Print
@@ -40,7 +38,7 @@ const (
 )
 
 // Cursor mode: a cursor in a cell of the window of the terminal, which moves
-// with the keys of vim, from which text is selected, see on_visual_key_event()
+// with the keys of vim, from which text is selected, see cursor_keys.go
 type visual_state struct {
 	x, y      int
 	selecting selection_kind
@@ -48,8 +46,8 @@ type visual_state struct {
 	// Whether the mode was started by selecting, in which case it ends when
 	// the selection does, as from the visual mode of vim to normal mode
 	started_selecting bool
-	// The first key of a command of two keys, such as gg, if it was pressed
-	pending string
+	// Whether y was pressed, and the motion whose text to copy is to come
+	yanking bool
 	// The column the cursor goes to in the rows it moves to, or the last
 	// char of a row, if the row ends before it, as the curswant of vim. The
 	// column is that of TextPos.
@@ -85,6 +83,7 @@ func (self *app) text_pos_at(x, y int) (TextPos, bool) {
 func (self *app) start_visual(selecting selection_kind) error {
 	self.hints = nil
 	if self.visual == nil {
+		self.cursor_shortcut.Reset()
 		if len(self.frame.Info) == 0 {
 			return nil
 		}
@@ -677,280 +676,6 @@ func (self *app) copy_line() error {
 	err := self.copy_selection()
 	self.clear_selection()
 	return err
-}
-
-// Keys in cursor mode, which are those of vim. Others are those of the pager,
-// after which the cursor stays at the same cell of the window. The count
-// typed before a key, see app.count, repeats motions, or is the line to go to.
-func (self *app) on_visual_key_event(ev *loop.KeyEvent) (err error) {
-	if ev.Type == loop.RELEASE {
-		return nil
-	}
-	vs := self.visual
-	if vs.operator != nil && vs.pending == "" {
-		// the motion to copy the text of was not done, as for f followed
-		// by a key that types no text
-		self.cancel_operator()
-	}
-	copying := vs.operator != nil
-	if err = self.visual_key(ev); err != nil || !copying {
-		return err
-	}
-	return self.after_operator_key(ev)
-}
-
-// A key in cursor mode, see on_visual_key_event()
-func (self *app) visual_key(ev *loop.KeyEvent) (err error) {
-	vs := self.visual
-	ev.Handled = true
-	k := func(keys ...string) bool {
-		for _, key := range keys {
-			if ev.MatchesPressOrRepeat(key) {
-				return true
-			}
-		}
-		return false
-	}
-	pending := vs.pending
-	vs.pending = ""
-	if pending != "" {
-		switch {
-		case pending == "g" && k("g"):
-			line, _ := self.take_count()
-			return self.do_visual(func() error { return self.cursor_to_line(max(1, line) - 1) })
-		case pending == "g" && k("_"):
-			// the last char that is not blank, of the line of the count
-			n, _ := self.take_count()
-			if vs.operator != nil {
-				*vs.operator, vs.selecting = motion_inclusive, select_chars
-			}
-			return self.do_visual(func() error {
-				if n > 1 {
-					vs.y += n - 1
-					if err := self.update_visual(); err != nil {
-						return err
-					}
-				}
-				return self.cursor_to_char(true, false)
-			})
-		case (pending == "i" || pending == "a") && k("w", "shift+w", "W"):
-			self.take_count()
-			return self.do_visual(func() error { return self.select_word_object(pending == "a", !k("w")) })
-		case pending == "]" && k("]"), pending == "[" && k("["):
-			n, _ := self.take_count()
-			return self.do_visual(func() error { return self.section_motion(pending == "]", n) })
-		case pending == "y" && k("y"):
-			self.take_count()
-			return self.copy_line()
-		case pending == "y":
-			return self.start_operator(ev)
-		}
-		// an unknown command, as vim does, the second key is not used
-		self.take_count()
-		if vs.operator != nil {
-			self.cancel_operator()
-			return self.draw()
-		}
-		return nil
-	}
-	repeat := func(f func() error) error {
-		n, _ := self.take_count()
-		return self.do_visual(func() error {
-			for range max(1, n) {
-				if err := f(); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-	}
-	vertical := func(f func() error) error {
-		vs.motion = motion_vertical
-		return repeat(f)
-	}
-	page, half := max(1, int(self.view.height)-1), max(1, int(self.view.height)/2)
-	switch {
-	case k("esc"):
-		if vs.selecting == no_selection {
-			self.visual = nil
-		} else {
-			self.stop_selecting()
-		}
-		return self.draw()
-	case k("ctrl+c", "q"):
-		self.visual = nil
-		self.clear_selection()
-		return self.draw()
-	case k("v"):
-		return self.toggle_selecting(select_chars)
-	case k("shift+v", "V"):
-		return self.toggle_selecting(select_lines)
-	case k("ctrl+v"):
-		return self.toggle_selecting(select_block)
-	case k("o"):
-		if vs.selecting == no_selection {
-			return nil
-		}
-		cursor, ok := self.text_pos_at(vs.x, vs.y)
-		if !ok {
-			return nil
-		}
-		return self.do_visual(func() error {
-			anchor := vs.anchor
-			vs.anchor = cursor
-			return self.move_cursor_to(anchor)
-		})
-	case k("y", "enter") && vs.selecting != no_selection:
-		started := vs.started_selecting
-		if err = self.copy_selection(); err != nil {
-			return err
-		}
-		if started {
-			// the selection stays shown, until esc
-			self.visual = nil
-			return self.draw()
-		}
-		vs.selecting = no_selection
-		self.clear_selection()
-		return self.draw()
-	case k("y"):
-		vs.pending = "y"
-		return nil
-	case k("shift+y", "Y"):
-		self.take_count()
-		return self.copy_line()
-	case k("h", "left", "backspace"):
-		return repeat(func() error { return self.cursor_to_next_char(false) })
-	case k("l", "right", "space"):
-		return repeat(func() error { return self.cursor_to_next_char(true) })
-	case k("j", "down", "ctrl+n", "enter"):
-		return vertical(func() error { vs.y++; return nil })
-	case k("k", "up", "ctrl+p"):
-		return vertical(func() error { vs.y--; return nil })
-	case k("0", "home"):
-		return self.do_visual(func() error {
-			if y := vs.y; y < len(self.frame.Info) {
-				return self.move_cursor_to(TextPos{Line: self.frame.Info[y].Line})
-			}
-			return nil
-		})
-	case k("^"):
-		return self.do_visual(func() error { return self.cursor_to_char(false, false) })
-	case k("$", "end"):
-		// the end of the line, of the count of lines, as in vim
-		n, _ := self.take_count()
-		vs.y += max(1, n) - 1
-		if err := self.update_visual(); err != nil {
-			return err
-		}
-		if ct, ok := self.cursor_text(); ok && len(ct.lt.chars) > 0 {
-			if err := self.move_cursor_to(self.char_pos(&ct, len(ct.lt.chars)-1)); err != nil {
-				return err
-			}
-		}
-		vs.motion = motion_to_end
-		return self.update_visual()
-	case k("w"):
-		return repeat(func() error { return self.word_motion(true, false, false) })
-	case k("shift+w", "W"):
-		return repeat(func() error { return self.word_motion(true, false, true) })
-	case k("b"):
-		return repeat(func() error { return self.word_motion(false, false, false) })
-	case k("shift+b", "B"):
-		return repeat(func() error { return self.word_motion(false, false, true) })
-	case k("e"):
-		return repeat(func() error { return self.word_motion(true, true, false) })
-	case k("shift+e", "E"):
-		return repeat(func() error { return self.word_motion(true, true, true) })
-	case k("g"):
-		vs.pending = "g"
-		return nil
-	case k("i", "a") && vs.selecting != no_selection:
-		vs.pending = ev.Key
-		return nil
-	case k("f", "shift+f", "F", "t", "shift+t", "T"):
-		n, _ := self.take_count()
-		f := line_find{forward: k("f", "t"), before: k("t", "shift+t", "T")}
-		return self.read_key(utils.IfElse(ev.Text != "", ev.Text, ev.Key), func(text string) error {
-			f.text = text
-			vs.last_find = f
-			before := [2]int{vs.x, vs.y}
-			if err := self.do_visual(func() error { return self.find_in_line(f, max(1, n), false) }); err != nil || vs.operator == nil {
-				return err
-			}
-			if before == [2]int{vs.x, vs.y} {
-				// the char was not found, so nothing is copied, as in vim
-				self.cancel_operator()
-				return self.draw()
-			}
-			return self.finish_operator()
-		})
-	case k("shift+k", "K", "ctrl+]"):
-		self.take_count()
-		return self.open_at_cursor(ev.Serial)
-	case k("*", "#"):
-		n, _ := self.take_count()
-		word, line, offset, found := self.cursor_word()
-		if !found {
-			self.message = "No word under the cursor"
-			return self.draw()
-		}
-		return self.search_word(word, line, offset, k("*"), n)
-	case k("]", "[") && self.man.enabled:
-		// ]] and [[ go to the sections of man pages, see man_sections.go,
-		// otherwise ] and [ go to the matching bracket, as in normal mode
-		vs.pending = utils.IfElse(k("]"), "]", "[")
-		return nil
-	case k("}"):
-		return repeat(func() error { return self.paragraph_motion(true) })
-	case k("{"):
-		return repeat(func() error { return self.paragraph_motion(false) })
-	case k("%"):
-		// a count is the percentage of the lines to go to, as in vim
-		if n, has := self.take_count(); has {
-			return self.do_visual(func() error { return self.cursor_to_line((n*self.view.NumLines()+99)/100 - 1) })
-		}
-		return self.do_visual(self.cursor_to_matching_bracket)
-	case k(";", ","):
-		n, _ := self.take_count()
-		f := vs.last_find
-		if f.text == "" {
-			return nil
-		}
-		f.forward = f.forward == k(";")
-		return self.do_visual(func() error { return self.find_in_line(f, max(1, n), true) })
-	case k("shift+g", "G"):
-		line, has := self.take_count()
-		return self.do_visual(func() error {
-			if !has {
-				line = self.view.NumLines()
-			}
-			return self.cursor_to_line(line - 1)
-		})
-	case k("shift+h", "H"):
-		self.take_count()
-		return self.do_visual(func() error { vs.y = 0; return self.cursor_to_char(false, true) })
-	case k("shift+m", "M"):
-		self.take_count()
-		return self.do_visual(func() error { vs.y = (len(self.frame.Info) - 1) / 2; return self.cursor_to_char(false, true) })
-	case k("shift+l", "L"):
-		self.take_count()
-		return self.do_visual(func() error { vs.y = len(self.frame.Info) - 1; return self.cursor_to_char(false, true) })
-	case k("ctrl+e"):
-		return vertical(func() error { return self.scroll_keeping_cursor(1) })
-	case k("ctrl+y"):
-		return vertical(func() error { return self.scroll_keeping_cursor(-1) })
-	case k("ctrl+d"):
-		return vertical(func() error { return self.scroll_with_cursor(half) })
-	case k("ctrl+u"):
-		return vertical(func() error { return self.scroll_with_cursor(-half) })
-	case k("ctrl+f", "page_down"):
-		return vertical(func() error { return self.scroll_with_cursor(page) })
-	case k("ctrl+b", "page_up"):
-		return vertical(func() error { return self.scroll_with_cursor(-page) })
-	}
-	ev.Handled = false
-	return nil
 }
 
 // The cell of the window that the cursor of the screen the input came from

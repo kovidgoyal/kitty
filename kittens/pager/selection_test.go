@@ -387,7 +387,7 @@ func TestVisualSelection(t *testing.T) {
 	if a.view.line != 0 || a.view.skip() != 1 {
 		t.Fatalf("not scrolled: line: %d skip: %d", a.view.line, a.view.skip())
 	}
-	key("G", "$")
+	press(t, a, "G", "$")
 	check("alpha beta gamma\nsecond\nthird line")
 	key("ESCAPE")
 	check("")

@@ -257,6 +257,9 @@ type KeyAction struct {
 	Name            string
 	Args            string
 	AllowFallback   string
+	// The keyboard mode the shortcut is of, as in map --mode, empty for the
+	// default one
+	Mode string
 }
 
 func (self *KeyAction) String() string {
@@ -278,48 +281,30 @@ func validateAllowFallback(value string) error {
 
 func ParseMap(val string) (*KeyAction, error) {
 	allow_fallback := "shifted"
+	mode := ""
 	for strings.HasPrefix(val, "--") {
 		flag, rest := cut_word(val)
 		if rest == "" {
 			return nil, fmt.Errorf("No key specified after flag %s", flag)
 		}
-		if name, value, ok := strings.Cut(flag, "="); ok {
-			// --flag=value form
-			name = strings.ReplaceAll(name[2:], "-", "_")
-			switch name {
-			case "allow_fallback":
-				if err := validateAllowFallback(value); err != nil {
-					return nil, err
-				}
-				if value == "none" {
-					allow_fallback = ""
-				} else {
-					allow_fallback = value
-				}
-			default:
-				return nil, fmt.Errorf("Unknown map option: %s", flag)
+		// --flag=value or --flag value
+		name, value, has_value := strings.Cut(flag, "=")
+		if !has_value {
+			value, rest = cut_word(rest)
+			if rest == "" {
+				return nil, fmt.Errorf("No key specified after %s %s", flag, value)
 			}
-		} else {
-			// --flag value form (space-separated)
-			name := strings.ReplaceAll(flag[2:], "-", "_")
-			switch name {
-			case "allow_fallback":
-				value, after := cut_word(rest)
-				if after == "" {
-					return nil, fmt.Errorf("No key specified after %s %s", flag, value)
-				}
-				if err := validateAllowFallback(value); err != nil {
-					return nil, err
-				}
-				if value == "none" {
-					allow_fallback = ""
-				} else {
-					allow_fallback = value
-				}
-				rest = after
-			default:
-				return nil, fmt.Errorf("Unknown map option: %s", flag)
+		}
+		switch strings.ReplaceAll(name[2:], "-", "_") {
+		case "allow_fallback":
+			if err := validateAllowFallback(value); err != nil {
+				return nil, err
 			}
+			allow_fallback = utils.IfElse(value == "none", "", value)
+		case "mode":
+			mode = value
+		default:
+			return nil, fmt.Errorf("Unknown map option: %s", flag)
 		}
 		val = rest
 	}
@@ -328,7 +313,7 @@ func ParseMap(val string) (*KeyAction, error) {
 		return nil, fmt.Errorf("No action specified for shortcut %s", val)
 	}
 	action_name, action_args := cut_word(action)
-	return &KeyAction{Name: action_name, Args: action_args, Normalized_keys: NormalizeShortcuts(spec), AllowFallback: allow_fallback}, nil
+	return &KeyAction{Name: action_name, Args: action_args, Normalized_keys: NormalizeShortcuts(spec), AllowFallback: allow_fallback, Mode: mode}, nil
 }
 
 type partialMatch struct {
@@ -394,15 +379,23 @@ func (self *ShortcutTracker) Match(ev *loop.KeyEvent, all_actions []*KeyAction) 
 	return nil
 }
 
+// Whether the first keys of a shortcut of more than one key were pressed
+func (self *ShortcutTracker) InSequence() bool { return self.partial_num_consumed > 0 }
+
+// Forget the keys of a sequence pressed so far, if any
+func (self *ShortcutTracker) Reset() {
+	self.partial_num_consumed, self.partial_matches = 0, nil
+}
+
 // The actions of the keys, without those mapped again later, in the order of
 // the definitions, a key mapped again keeps the place of its first
-// definition, so that the defaults stay in the order of the docs. Keys mapped
-// to no_op are removed.
+// definition, so that the defaults stay in the order of the docs. The keys of
+// each mode are mapped separately. Keys mapped to no_op are removed.
 func ResolveShortcuts(actions []*KeyAction) []*KeyAction {
 	seen := make(map[string]int, len(actions))
 	ans := make([]*KeyAction, 0, len(actions))
 	for _, ac := range actions {
-		key := strings.Join(ac.Normalized_keys, "\x00")
+		key := ac.Mode + "\x00" + strings.Join(ac.Normalized_keys, "\x00")
 		if idx, found := seen[key]; found {
 			ans[idx] = ac
 		} else {

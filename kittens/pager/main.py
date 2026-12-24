@@ -681,6 +681,117 @@ the view was before the last jump, such as to a match, the start or the end,
 :kbd:`^` for the start and :kbd:`$` for the end.
 """,
 )
+# Keys of cursor mode, see the docs of the pager. Keys not mapped here do
+# what they do in the default mode.
+map('Cursor mode: move left', 'cursor_left --mode=cursor --allow-fallback=shifted,ascii h cursor_move left')
+map('Cursor mode: move left', 'cursor_left --mode=cursor left cursor_move left')
+map('Cursor mode: move left', 'cursor_left --mode=cursor backspace cursor_move left')
+map('Cursor mode: move right', 'cursor_right --mode=cursor --allow-fallback=shifted,ascii l cursor_move right')
+map('Cursor mode: move right', 'cursor_right --mode=cursor right cursor_move right')
+map('Cursor mode: move right', 'cursor_right --mode=cursor space cursor_move right')
+map('Cursor mode: move down', 'cursor_down --mode=cursor --allow-fallback=shifted,ascii j cursor_move down')
+map('Cursor mode: move down', 'cursor_down --mode=cursor down cursor_move down')
+map('Cursor mode: move down', 'cursor_down --mode=cursor --allow-fallback=shifted,ascii ctrl+n cursor_move down')
+map('Cursor mode: move up', 'cursor_up --mode=cursor --allow-fallback=shifted,ascii k cursor_move up')
+map('Cursor mode: move up', 'cursor_up --mode=cursor up cursor_move up')
+map('Cursor mode: move up', 'cursor_up --mode=cursor --allow-fallback=shifted,ascii ctrl+p cursor_move up')
+map('Cursor mode: copy the selection, or move down', 'cursor_copy_or_down --mode=cursor enter cursor_copy_or_down')
+map('Cursor mode: move to the next word', 'cursor_next_word --mode=cursor --allow-fallback=shifted,ascii w cursor_word next')
+map(
+    'Cursor mode: move to the next word, of WORDs, separated by blanks',
+    'cursor_next_word_big --mode=cursor --allow-fallback=shifted,ascii shift+w cursor_word next big',
+)
+map('Cursor mode: move to the previous word', 'cursor_previous_word --mode=cursor --allow-fallback=shifted,ascii b cursor_word previous')
+map(
+    'Cursor mode: move to the previous word, of WORDs, separated by blanks',
+    'cursor_previous_word_big --mode=cursor --allow-fallback=shifted,ascii shift+b cursor_word previous big',
+)
+map('Cursor mode: move to the end of the word', 'cursor_word_end --mode=cursor --allow-fallback=shifted,ascii e cursor_word end')
+map(
+    'Cursor mode: move to the end of the word, of WORDs, separated by blanks',
+    'cursor_word_end_big --mode=cursor --allow-fallback=shifted,ascii shift+e cursor_word end big',
+)
+map('Cursor mode: move to the start of the line', 'cursor_line_start --mode=cursor --allow-fallback=shifted,ascii 0 cursor_line start')
+map('Cursor mode: move to the start of the line', 'cursor_line_start --mode=cursor home cursor_line start')
+map(
+    'Cursor mode: move to the first char of the line that is not blank',
+    'cursor_first_char --mode=cursor --allow-fallback=shifted,ascii ^ cursor_line first-char',
+)
+map('Cursor mode: move to the end of the line', 'cursor_line_end --mode=cursor --allow-fallback=shifted,ascii $ cursor_line end')
+map('Cursor mode: move to the end of the line', 'cursor_line_end --mode=cursor end cursor_line end')
+map(
+    'Cursor mode: move to the last char of the line that is not blank',
+    'cursor_last_char --mode=cursor --allow-fallback=shifted,ascii g>_ cursor_line last-char',
+)
+map('Cursor mode: move to the next char typed in the line', 'cursor_find --mode=cursor --allow-fallback=shifted,ascii f cursor_find forward')
+map(
+    'Cursor mode: move to the previous char typed in the line', 'cursor_find_backward --mode=cursor --allow-fallback=shifted,ascii shift+f cursor_find backward'
+)
+map('Cursor mode: move before the next char typed in the line', 'cursor_till --mode=cursor --allow-fallback=shifted,ascii t cursor_find till-forward')
+map(
+    'Cursor mode: move after the previous char typed in the line',
+    'cursor_till_backward --mode=cursor --allow-fallback=shifted,ascii shift+t cursor_find till-backward',
+)
+map('Cursor mode: repeat the last move to a char', 'cursor_repeat_find --mode=cursor --allow-fallback=shifted,ascii ; cursor_repeat_find same')
+map(
+    'Cursor mode: repeat the last move to a char, in the other direction',
+    'cursor_reverse_find --mode=cursor --allow-fallback=shifted,ascii , cursor_repeat_find reverse',
+)
+map('Cursor mode: search forward for the word of the cursor', 'cursor_search_word --mode=cursor --allow-fallback=shifted,ascii * cursor_search_word forward')
+map(
+    'Cursor mode: search backward for the word of the cursor',
+    'cursor_search_word_backward --mode=cursor --allow-fallback=shifted,ascii # cursor_search_word backward',
+)
+map('Cursor mode: open the link or man page at the cursor', 'cursor_open_link --mode=cursor --allow-fallback=shifted,ascii shift+k cursor_open_link')
+map('Cursor mode: open the link or man page at the cursor', 'cursor_open_link --mode=cursor --allow-fallback=shifted,ascii ctrl+] cursor_open_link')
+map(
+    'Cursor mode: move to the empty line before the paragraph',
+    'cursor_previous_paragraph --mode=cursor --allow-fallback=shifted,ascii { cursor_paragraph previous',
+)
+map('Cursor mode: move to the empty line after the paragraph', 'cursor_next_paragraph --mode=cursor --allow-fallback=shifted,ascii } cursor_paragraph next')
+map(
+    'Cursor mode: move to the previous section of a man page',
+    'cursor_previous_section --mode=cursor --allow-fallback=shifted,ascii [>[ cursor_section previous',
+)
+map('Cursor mode: move to the next section of a man page', 'cursor_next_section --mode=cursor --allow-fallback=shifted,ascii ]>] cursor_section next')
+map('Cursor mode: move to the matching bracket, or a percentage of the text', 'cursor_percent --mode=cursor --allow-fallback=shifted,ascii % cursor_percent')
+map('Cursor mode: move to the first line', 'cursor_first_line --mode=cursor --allow-fallback=shifted,ascii g>g cursor_goto first-line')
+map('Cursor mode: move to the last line', 'cursor_last_line --mode=cursor --allow-fallback=shifted,ascii shift+g cursor_goto last-line')
+map('Cursor mode: move to the top of the window', 'cursor_window_top --mode=cursor --allow-fallback=shifted,ascii shift+h cursor_window top')
+map('Cursor mode: move to the middle of the window', 'cursor_window_middle --mode=cursor --allow-fallback=shifted,ascii shift+m cursor_window middle')
+map('Cursor mode: move to the bottom of the window', 'cursor_window_bottom --mode=cursor --allow-fallback=shifted,ascii shift+l cursor_window bottom')
+map('Cursor mode: scroll down a line', 'cursor_scroll_down --mode=cursor --allow-fallback=shifted,ascii ctrl+e cursor_scroll line-down')
+map('Cursor mode: scroll up a line', 'cursor_scroll_up --mode=cursor --allow-fallback=shifted,ascii ctrl+y cursor_scroll line-up')
+map('Cursor mode: scroll down half a page', 'cursor_half_page_down --mode=cursor --allow-fallback=shifted,ascii ctrl+d cursor_scroll half-page-down')
+map('Cursor mode: scroll up half a page', 'cursor_half_page_up --mode=cursor --allow-fallback=shifted,ascii ctrl+u cursor_scroll half-page-up')
+map('Cursor mode: scroll down a page', 'cursor_page_down --mode=cursor --allow-fallback=shifted,ascii ctrl+f cursor_scroll page-down')
+map('Cursor mode: scroll down a page', 'cursor_page_down --mode=cursor page_down cursor_scroll page-down')
+map('Cursor mode: scroll up a page', 'cursor_page_up --mode=cursor --allow-fallback=shifted,ascii ctrl+b cursor_scroll page-up')
+map('Cursor mode: scroll up a page', 'cursor_page_up --mode=cursor page_up cursor_scroll page-up')
+map('Cursor mode: select chars', 'cursor_select_chars --mode=cursor --allow-fallback=shifted,ascii v cursor_select chars')
+map('Cursor mode: select lines', 'cursor_select_lines --mode=cursor --allow-fallback=shifted,ascii shift+v cursor_select lines')
+map('Cursor mode: select a block', 'cursor_select_block --mode=cursor --allow-fallback=shifted,ascii ctrl+v cursor_select block')
+map('Cursor mode: move to the other end of the selection', 'cursor_other_end --mode=cursor --allow-fallback=shifted,ascii o cursor_other_end')
+map(
+    'Cursor mode: select the word',
+    'cursor_inner_word --mode=cursor --allow-fallback=shifted,ascii i>w cursor_select_word inner',
+    long_text='Only when selecting, or after :kbd:`y`.',
+)
+map('Cursor mode: select the word and the blanks next to it', 'cursor_outer_word --mode=cursor --allow-fallback=shifted,ascii a>w cursor_select_word outer')
+map('Cursor mode: select the WORD', 'cursor_inner_word_big --mode=cursor --allow-fallback=shifted,ascii i>shift+w cursor_select_word inner big')
+map(
+    'Cursor mode: select the WORD and the blanks next to it',
+    'cursor_outer_word_big --mode=cursor --allow-fallback=shifted,ascii a>shift+w cursor_select_word outer big',
+)
+map(
+    'Cursor mode: copy the selection, or the text a move goes over',
+    'cursor_yank --mode=cursor --allow-fallback=shifted,ascii y cursor_yank',
+    long_text='Press it twice to copy the line of the cursor.',
+)
+map('Cursor mode: copy the line', 'cursor_yank_line --mode=cursor --allow-fallback=shifted,ascii shift+y cursor_yank_line')
+map('Cursor mode: stop selecting, or leave cursor mode', 'cursor_escape --mode=cursor esc cursor_escape')
+map('Cursor mode: leave cursor mode', 'cursor_leave --mode=cursor --allow-fallback=shifted,ascii q cursor_leave')
+map('Cursor mode: leave cursor mode', 'cursor_leave --mode=cursor --allow-fallback=shifted,ascii ctrl+c cursor_leave')
 egr()  # }}}
 
 OPTIONS = partial(

@@ -135,6 +135,18 @@ keys are those of the pager, a search, for example, moves the cursor to the
 match it goes to. Start the pager in cursor mode with :option:`--start-in
 <kitty +kitten pager --start-in>`.
 
+The keys above are the default ones, they can be changed in :file:`pager.conf`
+with :code:`map --mode=cursor`, using the actions listed in the :ref:`keyboard
+shortcuts <conf-kitten-pager-shortcuts>`. For example::
+
+    # also move to the next word with z
+    map --mode=cursor z cursor_word next
+    # make j scroll, as it does outside cursor mode
+    map --mode=cursor j no_op
+
+The actions of shortcuts outside cursor mode can be mapped in cursor mode too.
+A number typed before the key applies to whatever action it is mapped to.
+
 
 .. _pager_commands:
 
