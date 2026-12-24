@@ -474,6 +474,7 @@ grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool o
         if (!ok) {
             clone->texture = NULL;
             if (PyErr_Occurred()) PyErr_Print();
+            clone->used_storage = 0; // it was never added to that of dest
             free_image(dest, clone);
             continue;
         }
@@ -1203,7 +1204,7 @@ upload_to_gpu(GraphicsManager *self, Image *img, const bool is_opaque, const boo
 }
 
 static Image *
-handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty, uint32_t iid, bool is_query) {
+handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty, uint32_t iid, bool is_query, id_type keep_image) {
     bool existing, init_img = true;
     Image *img = NULL;
     unsigned char tt = g->transmission_type ? g->transmission_type : 'd';
@@ -1213,7 +1214,7 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
         self->currently_loading.loading_for = (const ImageAndFrame){0};
         if (g->data_width > MAX_IMAGE_DIMENSION || g->data_height > MAX_IMAGE_DIMENSION)
             ABRT("EINVAL", "Image too large, width or height greater than %u", MAX_IMAGE_DIMENSION);
-        remove_images(self, add_trim_predicate, 0);
+        remove_images(self, add_trim_predicate, keep_image);
         img = find_or_create_image(self, iid, &existing);
         // the data transmitted now, which replaces that of an existing image, see grman_copy_images_for_pager()
         static uint64_t data_id_counter = 0;
@@ -3597,6 +3598,29 @@ grman_finish_read_reply(GraphicsManager *self, const GraphicsCommand *g, bool wr
 
 // }}}
 
+// A query that arrives between the chunks of a transmission. It is loaded
+// separately, so that it is not taken for the next chunk and does not disturb
+// what has been loaded so far.
+static const char *
+handle_query_during_load(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty, uint32_t q_iid) {
+    const GraphicsCommand response = {.id = q_iid, .quiet = g->quiet};
+    if (g->more) {
+        // its chunks could not be told apart from those of the transmission
+        set_command_failed_response("EINVAL", "Cannot send a chunked query during another chunked transmission");
+        return finish_command_response(&response, false);
+    }
+    const LoadData load = self->currently_loading;
+    self->currently_loading = (const LoadData){0};
+    // the image being loaded has no data yet, it must not be removed
+    const id_type loading_image = load.loading_for.image_id;
+    Image *image = handle_add_command(self, g, payload, is_dirty, 0, true, loading_image);
+    const char *ret = finish_command_response(&response, image != NULL);
+    free_load_data(&self->currently_loading);
+    self->currently_loading = load;
+    remove_images(self, add_trim_predicate, loading_image);
+    return ret;
+}
+
 const char *
 grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, Cursor *c, bool *is_dirty, CellPixelSize cell) {
     const char *ret = NULL;
@@ -3635,7 +3659,11 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
                 ret = finish_command_response_with_keys(&(const GraphicsCommand){.id = q_iid, .quiet = g->quiet}, true, supported_keys_for_query(g));
                 break;
             }
-            Image *image = handle_add_command(self, g, payload, is_dirty, iid, is_query);
+            if (is_query && self->currently_loading.loading_for.image_id && self->currently_loading.start_command.action != 'q') {
+                ret = handle_query_during_load(self, g, payload, is_dirty, q_iid);
+                break;
+            }
+            Image *image = handle_add_command(self, g, payload, is_dirty, iid, is_query, 0);
             if (!self->currently_loading.loading_for.image_id) free_load_data(&self->currently_loading);
             GraphicsCommand *lg = &self->currently_loading.start_command;
             if (g->quiet) lg->quiet = g->quiet;

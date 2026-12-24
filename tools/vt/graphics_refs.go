@@ -587,6 +587,27 @@ func (self *graphics_manager) handle_delete_command(g *GraphicsCommand, c *Curso
 	}
 }
 
+// A query that arrives between the chunks of a transmission. It is loaded separately, so that it is not taken for
+// the next chunk and does not disturb what has been loaded so far. Matches handle_query_during_load()
+func (self *graphics_manager) handle_query_during_load(g *GraphicsCommand, payload []byte, q_iid uint32) string {
+	response := GraphicsCommand{Id: q_iid, Quiet: g.Quiet}
+	if g.More != 0 {
+		// its chunks could not be told apart from those of the transmission
+		self.fail("EINVAL", "Cannot send a chunked query during another chunked transmission")
+		return self.finish_command_response(&response, false)
+	}
+	load := self.currently_loading
+	self.currently_loading = graphics_load_data{}
+	// the image being loaded has no data yet, it must not be removed
+	loading_image := load.loading_for.image_id
+	image := self.handle_add_command(g, payload, 0, true, loading_image)
+	ret := self.finish_command_response(&response, image != nil)
+	self.free_load_data()
+	self.currently_loading = load
+	self.remove_images(add_trim_predicate, loading_image)
+	return ret
+}
+
 // Handle a graphics command, returns the response to send to the client, if any, and whether anything on screen
 // changed. The cursor is moved if the command places an image. Matches grman_handle_command()
 func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte, c *Cursor, cell cell_pixel_size) (ret string, is_dirty bool) {
@@ -620,7 +641,10 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 			// interfere with any chunked load that is in progress
 			return self.finish_command_response_with_keys(&GraphicsCommand{Id: q_iid, Quiet: g.Quiet}, true, supported_keys_for_query(g)), false
 		}
-		image := self.handle_add_command(g, payload, iid, is_query)
+		if is_query && self.currently_loading.loading_for.image_id != 0 && self.currently_loading.start_command.Action != 'q' {
+			return self.handle_query_during_load(g, payload, q_iid), self.is_dirty
+		}
+		image := self.handle_add_command(g, payload, iid, is_query, 0)
 		ld := &self.currently_loading
 		if ld.loading_for.image_id == 0 {
 			self.free_load_data()

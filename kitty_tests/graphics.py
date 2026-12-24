@@ -1297,6 +1297,23 @@ class TestGraphics(BaseTest):
         parse_bytes(d, text.replace('\n', '\r\n').encode())
         self.ae(len(layers(d)), 2)
 
+    def test_failed_scrollback_pager_copy_does_not_change_the_used_storage(self):
+        s, d = self.create_screen(), self.create_screen()
+
+        def transmit(screen, image_id):
+            parse_bytes(screen, f'\x1b_Ga=T,f=24,i={image_id},s=4,v=3,q=2;'.encode() + base64_encode(b'x' * 36) + b'\x1b\\')
+
+        transmit(s, 1)
+        transmit(d, 2)
+        # there is room for two images in d
+        d.grman.storage_limit = 72
+        s.grman.disk_cache.clear()  # so that the data of the image cannot be copied
+        d.copy_images_for_pager(s, True)
+        self.ae(d.grman.image_count, 1)
+        transmit(d, 3)
+        transmit(d, 4)
+        self.ae(d.grman.image_count, 2)
+
     def test_images_for_scrollback_pager_keep_clamped_sampling(self):
         from kitty.window import as_text
 

@@ -351,6 +351,21 @@
       {"comment": "Or past the bottom edge", "graphics": "a=p,i=1,z=-1,C=1,y=30", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layer_count": 0},
       {"comment": "Or at it", "graphics": "a=p,i=1,z=-1,C=1,y=20,c=4", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layer_count": 0}
     ]},
+    {"name": "graphics_query_during_chunked_load", "screen": {"cols": 10}, "steps": [
+      {"comment": "A query between the chunks of an image does not become one of them", "graphics": "a=t,i=1,f=24,s=2,v=1,m=1", "payload": "abc", "written": ""},
+      {"graphics": "a=q,i=9,f=24,s=1,v=1", "payload": "xyz", "written": "\\x1b_Gi=9;OK\\x1b\\\\"},
+      {"graphics": "m=0", "payload": "def", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "state": {"grman.image_count": 1}, "images": {"1": {"data": "abcdef"}}},
+      {"comment": "Also with an image that has no id, which the query must not remove", "ops": [["reset"]], "graphics": "a=T,f=24,s=2,v=1,m=1,z=-1,C=1", "payload": "abc"},
+      {"graphics": "a=q,i=9,f=24,s=1,v=1", "payload": "xyz", "written": "\\x1b_Gi=9;OK\\x1b\\\\", "state": {"grman.image_count": 1}},
+      {"graphics": "m=0", "payload": "def", "state": {"grman.image_count": 1}, "layer_count": 1},
+      {"comment": "A query that fails leaves the load as it was", "ops": [["reset"]], "graphics": "a=t,i=1,f=24,s=2,v=1,m=1", "payload": "abc"},
+      {"graphics": "a=q,i=9,f=24,s=9,v=9", "payload": "xyz", "response_code": "ENODATA"},
+      {"comment": "A query cannot itself be chunked then", "graphics": "a=q,i=9,f=24,s=2,v=1,m=1", "payload": "xyz", "response_code": "EINVAL"},
+      {"graphics": "m=0", "payload": "def", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "images": {"1": {"data": "abcdef"}}},
+      {"comment": "Frames are loaded in chunks too", "graphics": "a=f,i=1,f=24,s=2,v=1,m=1", "payload": "ghi"},
+      {"graphics": "a=q,i=9,f=24,s=1,v=1", "payload": "xyz", "written": "\\x1b_Gi=9;OK\\x1b\\\\"},
+      {"graphics": "a=f,m=0", "payload": "jkl", "written": "\\x1b_Gi=1,r=2;OK\\x1b\\\\", "state": {"grman.image_count": 1}}
+    ]},
     {"name": "graphics_put_nearest_sampling", "screen": {"cols": 10}, "steps": [
       {"comment": "k=2 samples the nearest pixel of the source rectangle", "graphics": "a=T,f=24,i=1,s=10,v=20,x=2,w=4,z=-1,C=1,k=2,p=1", "payload": {"repeat": "x", "times": 600}, "written": "\\x1b_Gi=1,p=1;OK\\x1b\\\\", "layers": [{"sampling_mode": 2, "sample_rect": [0.25, 0.025, 0.55, 0.975]}]},
       {"comment": "Unknown values are ignored", "graphics": "a=p,i=1,z=-1,C=1,k=3,p=1", "written": "\\x1b_Gi=1,p=1;OK\\x1b\\\\", "layers": [{"sampling_mode": 0, "sample_rect": [0, 0, 1, 1]}]},

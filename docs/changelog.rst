@@ -845,6 +845,10 @@ Detailed list of changes
 
 - Graphics protocol: Do not draw placements whose source rectangle is entirely outside the image
 
+- Graphics protocol: Fix a query sent between the chunks of a transmission being treated as one of its chunks
+
+- Scrollback pager: Fix failing to copy an image resulting in the image storage quota of the pager being exceeded
+
 - Graphics protocol: A new :ref:`k key <graphics_sampling>` for placements, to prevent pixels outside the
   source rectangle from showing at its edges when scaled, for sprite sheets, or to scale with nearest neighbor
   sampling, for pixel art
