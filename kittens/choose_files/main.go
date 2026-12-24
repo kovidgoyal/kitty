@@ -908,9 +908,12 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 			payload["current_filter"] = current_filter
 		}
 		if tui.RunningAsUI() {
-			if s, serr := tui.KittenOutputSerializer()(payload); serr == nil {
-				fmt.Println(s)
+			s, serr := tui.KittenOutputSerializer()(payload)
+			if serr != nil {
+				rc, err = 1, serr
+				return
 			}
+			fmt.Println(s)
 		} else {
 			var m string
 			switch opts.OutputFormat {
