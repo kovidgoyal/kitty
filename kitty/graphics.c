@@ -2123,6 +2123,11 @@ grman_update_layers(
                 refitr = vt_next(refitr);
                 continue;
             } // not visible
+            // The source rectangle can be entirely outside the image
+            if (ref->src_width <= 0 || ref->src_height <= 0 || ref->src_rect.left >= 1.f || ref->src_rect.top >= 1.f) {
+                refitr = vt_next(refitr);
+                continue;
+            }
 
             if (ref->z_index < ((int32_t)INT32_MIN / 2)) self->num_of_below_refs++;
             else if (ref->z_index < 0) self->num_of_negative_refs++;

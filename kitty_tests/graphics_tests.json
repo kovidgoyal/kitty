@@ -344,6 +344,13 @@
       {"ops": [["reset"]], "state": {"grman.image_count": 0}, "images": {"7": null}},
       {"graphics": "a=t,f=24,s=1,v=1,i=7", "payload": "abc", "written": "\\x1b_Gi=7;OK\\x1b\\\\", "state": {"grman.image_count": 1}, "images": {"7": {}}}
     ]},
+    {"name": "graphics_put_source_outside_image", "screen": {"cols": 10}, "steps": [
+      {"graphics": "a=t,f=24,i=1,s=10,v=20", "payload": {"repeat": "x", "times": 600}, "written": "\\x1b_Gi=1;OK\\x1b\\\\"},
+      {"comment": "A source rectangle that starts past the right edge of the image shows nothing", "graphics": "a=p,i=1,z=-1,C=1,x=20,c=4,r=2", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layer_count": 0},
+      {"comment": "Nor does one that starts at it", "graphics": "a=p,i=1,z=-1,C=1,x=10,c=4,r=2,k=1", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layer_count": 0},
+      {"comment": "Or past the bottom edge", "graphics": "a=p,i=1,z=-1,C=1,y=30", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layer_count": 0},
+      {"comment": "Or at it", "graphics": "a=p,i=1,z=-1,C=1,y=20,c=4", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layer_count": 0}
+    ]},
     {"name": "graphics_put_clamp_sampling", "screen": {"cols": 10}, "steps": [
       {"comment": "Without k=1 the whole image can be sampled", "graphics": "a=T,f=24,i=1,s=10,v=20,x=2,w=4,z=-1,C=1", "payload": {"repeat": "x", "times": 600}, "written": "\\x1b_Gi=1;OK\\x1b\\\\", "layers": [{"src_rect": [0.2, 0, 0.6, 1], "sample_rect": [0, 0, 1, 1]}]},
       {"comment": "With k=1 only the centers of the pixels of the source rectangle and between them", "graphics": "a=p,i=1,x=2,w=4,z=-1,C=1,k=1,p=1", "written": "\\x1b_Gi=1,p=1;OK\\x1b\\\\", "layers": [{}, {"src_rect": [0.2, 0, 0.6, 1], "sample_rect": [0.25, 0.025, 0.55, 0.975]}]},

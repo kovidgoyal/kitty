@@ -1297,6 +1297,15 @@ class TestGraphics(BaseTest):
         parse_bytes(d, text.replace('\n', '\r\n').encode())
         self.ae(len(layers(d)), 2)
 
+    def test_images_for_scrollback_pager_keep_clamped_sampling(self):
+        from kitty.window import as_text
+
+        s = self.create_screen(10, 5, scrollback=10, cell_width=10, cell_height=20)
+        parse_bytes(s, b'\x1b_Ga=T,f=24,i=1,s=1,v=1,C=1,k=1;AAAA\x1b\\\r\n\x1b_Ga=T,f=24,i=2,s=1,v=1,C=1;AAAA\x1b\\')
+        text = as_text(s, as_ansi=True, add_history=True, add_placements=True)
+        placements = [x.partition('\x1b')[0] for x in text.split('\x1b_Ga=p,')[1:]]
+        self.ae([x.endswith(',k=1') for x in placements], [True, False], repr(text))
+
     def test_images_for_scrollback_pager_replace_those_with_their_ids(self):
         cw, ch = 10, 20
         s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, cols=10, lines=5, scrollback=10)
@@ -1362,6 +1371,7 @@ class TestGraphics(BaseTest):
         self.ae(d.grman.image_for_client_id(10)['width'], 130)
         put_image(s, 150, 160, id=10)
         d.copy_images_for_pager(s, True)
+        self.assertTrue(d.grman.client_id_index_is_valid())
         self.ae({i: d.grman.image_for_client_id(i)['width'] for i in (10, 11)}, {10: 150, 11: 130})
         before = d.grman.image_count
         d.copy_images_for_pager(s, True)

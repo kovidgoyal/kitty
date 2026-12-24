@@ -47,6 +47,7 @@ func TestImageShown(t *testing.T) {
 		{"w=30,h=50,c=0,r=0", 2, 1, true, [2]int{2, 1}, "x=0,y=0,w=30,h=50,c=0,r=0,X=0,Y=0,z=0", "all of it shown"},
 		{"w=30,h=50,c=0,r=0", 2, -1, true, [2]int{2, 0}, "x=0,y=20,w=30,h=30,c=0,r=0,X=0,Y=0,z=0", "the first row cut"},
 		{"w=30,h=50,c=0,r=0", 2, 3, true, [2]int{2, 3}, "x=0,y=0,w=30,h=40,c=0,r=0,X=0,Y=0,z=0", "cut by the bottom"},
+		{"w=30,h=50,c=0,r=0,k=1", 2, -1, true, [2]int{2, 0}, "x=0,y=20,w=30,h=30,c=0,r=0,X=0,Y=0,z=0,k=1", "clamped sampling is kept"},
 		{"w=30,h=50,c=0,r=0", 2, 5, false, [2]int{}, "", "below the view"},
 		{"w=30,h=50,c=0,r=0", 2, -3, false, [2]int{}, "", "above the view"},
 		{"w=30,h=50,c=0,r=0", 8, 0, true, [2]int{8, 0}, "x=0,y=0,w=20,h=50,c=0,r=0,X=0,Y=0,z=0", "cut by the right side"},

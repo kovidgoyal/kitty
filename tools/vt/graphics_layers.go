@@ -221,6 +221,10 @@ func (self *graphics_manager) update_layers(
 			if r.top >= screen_bottom || r.bottom <= screen_top { // not visible
 				continue
 			}
+			// The source rectangle can be entirely outside the image
+			if ref.src_width <= 0 || ref.src_height <= 0 || ref.src_rect.left >= 1 || ref.src_rect.top >= 1 {
+				continue
+			}
 			rd := image_render_data{
 				dest_rect: r, src_rect: ref.src_rect, z_index: ref.z_index, image_id: img.internal_id, ref_id: ref.internal_id,
 				indexed_px_sz: img.indexed_px_sz, smooth_scroll_region: region_idx,
