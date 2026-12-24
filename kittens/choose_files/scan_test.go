@@ -152,13 +152,14 @@ func TestChooseFilesIgnore(t *testing.T) {
 		}},
 		"z": {name: "z", children: map[string]*node{
 			"5": {name: "5"}, "6": {name: "6"}, "7.png": {name: "7.png"},
-			".gitignore": {name: ".gitignore", data: "5"},
+			"d":          {name: "d", children: map[string]*node{}},
+			".gitignore": {name: ".gitignore", data: "5\nd"},
 			".git":       {name: ".git", data: "gitdir: /elsewhere"},
 		}},
 	}}
-	r := func(respect_ignores bool, expected string) {
+	scan := func(respect_ignores bool, filter func(string) bool, expected string) {
 		ch := make(chan bool)
-		s := new_filesystem_scanner("/", ch, nil)
+		s := new_filesystem_scanner("/", ch, filter)
 		s.dir_reader = root.ReadDir
 		s.file_reader = root.ReadFile
 		s.global_gitignore = ignorefiles.NewGitignore()
@@ -182,8 +183,13 @@ func TestChooseFilesIgnore(t *testing.T) {
 			t.Fatalf("Incorrect ignoring:\n%s", diff)
 		}
 	}
+	r := func(respect_ignores bool, expected string) { scan(respect_ignores, nil, expected) }
 	r(true, `x y z b c.png x/s x/1 x/2 y/s y/3 y/4 y/5 z/6 x/s/m y/s/6`)
-	r(false, `x y z a b c.png x/s x/1 x/2 x/3 y/s y/3 y/4 y/5 z/5 z/6 z/7.png x/s/m x/s/n y/s/3 y/s/4 y/s/5 y/s/6`)
+	r(false, `x y z a b c.png x/s x/1 x/2 x/3 y/s y/3 y/4 y/5 z/d z/5 z/6 z/7.png x/s/m x/s/n y/s/3 y/s/4 y/s/5 y/s/6`)
+	// in directories only mode files are filtered out, but .git files must still be noticed
+	dirs_only := func(string) bool { return false }
+	scan(true, dirs_only, `x y z x/s y/s`)
+	scan(false, dirs_only, `x y z x/s y/s z/d`)
 }
 
 //kitty:race

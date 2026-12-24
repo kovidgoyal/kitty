@@ -92,9 +92,10 @@ Similarly, the kitten respects both :file:`.gitignore` and :file:`.ignore`
 files, by default. This can also be changed both :opt:`in configuration
 <kitten-choose_files.respect_ignores>` or at runtime. Note that
 :file:`.gitignore` files are only respected if there is also a :file:`.git`
-directory or file present. The kitten also supports the global :file:`.gitignore` file,
-though it applies only inside git working trees. You can specify :opt:`global ignore
-patterns <kitten-choose_files.ignore>`, that apply everywhere in :file:`choose-files.conf`.
+directory or file present. The kitten also supports the global
+:file:`.gitignore` file, though it applies only inside git working trees. You
+can specify :opt:`global ignore patterns <kitten-choose_files.ignore>`, that
+apply everywhere in :file:`choose-files.conf`.
 
 
 Selecting non-existent files (save file names)
