@@ -665,8 +665,10 @@ def init_env(
     ldflags += env_ldflags
     if not debug and not sanitize and not is_openbsd and link_time_optimization:
         # See https://github.com/google/sanitizers/issues/647
-        cflags.append('-flto')
-        ldflags.append('-flto')
+        # GCC runs the code generation at link time serially unless told otherwise
+        lto = '-flto=auto' if ccver >= (10, 0) and Env(cc).compiler_type is CompilerType.gcc else '-flto'
+        cflags.append(lto)
+        ldflags.append(lto)
 
     if debug:
         cflags.append('-DKITTY_DEBUG_BUILD')
