@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -96,7 +97,6 @@ func serialize_favorites(favs []rune) string {
 }
 
 var loaded_favorites []rune
-var favorites_loaded_from_user_config bool
 
 func favorites_path() string {
 	return filepath.Join(utils.ConfigDir(), "unicode-input-favorites.conf")
@@ -107,13 +107,33 @@ func load_favorites(refresh bool) []rune {
 		raw, err := os.ReadFile(favorites_path())
 		if err == nil {
 			loaded_favorites = parse_favorites(utils.UnsafeBytesToString(raw))
-			favorites_loaded_from_user_config = true
 		} else {
 			loaded_favorites = DEFAULT_SET
-			favorites_loaded_from_user_config = false
 		}
 	}
 	return loaded_favorites
+}
+
+// Create the favorites file for the user to edit, without overwriting anything
+// they have written in it, even lines that could not be parsed.
+func ensure_favorites_file(path string) error {
+	raw, err := os.ReadFile(path)
+	var favs []rune
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		favs = DEFAULT_SET
+	case err != nil:
+		return fmt.Errorf("Failed to read favorites file %s with error: %w", path, err)
+	case len(bytes.TrimSpace(raw)) > 0:
+		return nil
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("Failed to create config directory to store favorites in: %w", err)
+	}
+	if err = utils.AtomicUpdateFile(path, strings.NewReader(serialize_favorites(favs)), 0o600); err != nil {
+		return fmt.Errorf("Failed to write to favorites file %s with error: %w", path, err)
+	}
+	return nil
 }
 
 type CachedData struct {
@@ -438,20 +458,10 @@ func (self *handler) handle_favorites_key_event(event *loop.KeyEvent) {
 			return
 		}
 		fp := favorites_path()
-		if len(load_favorites(false)) == 0 || !favorites_loaded_from_user_config {
-			raw := serialize_favorites(load_favorites(false))
-			err = os.MkdirAll(filepath.Dir(fp), 0o755)
-			if err != nil {
-				self.err = fmt.Errorf("Failed to create config directory to store favorites in: %w", err)
-				self.lp.Quit(1)
-				return
-			}
-			err = utils.AtomicUpdateFile(fp, bytes.NewReader(utils.UnsafeStringToBytes(raw)), 0o600)
-			if err != nil {
-				self.err = fmt.Errorf("Failed to write to favorites file %s with error: %w", fp, err)
-				self.lp.Quit(1)
-				return
-			}
+		if err = ensure_favorites_file(fp); err != nil {
+			self.err = err
+			self.lp.Quit(1)
+			return
 		}
 		err = self.lp.SuspendAndRun(func() error {
 			cmd := exec.Command(exe, "edit-in-kitty", "--type=overlay", fp)
