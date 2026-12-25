@@ -40,9 +40,16 @@ func lookup16(table, indices archsimd.Uint8x16) archsimd.Uint8x16 {
 }
 
 // archsimd.BroadcastUint8x16() and BroadcastInt8x16() use VPBROADCASTB, which
-// needs AVX2, while 16 byte vectors are also used on CPUs with only AVX. So
-// use VPSHUFB with all indices zero instead.
+// needs AVX2, while 16 byte vectors are also used on CPUs with only AVX
 func broadcast_uint8x16(x uint8) archsimd.Uint8x16 {
+	if archsimd.X86.AVX2() {
+		return archsimd.BroadcastUint8x16(x)
+	}
+	return broadcast_uint8x16_avx(x)
+}
+
+// VPSHUFB with all indices zero
+func broadcast_uint8x16_avx(x uint8) archsimd.Uint8x16 {
 	return archsimd.Uint8x16{}.SetElem(0, x).PermuteOrZero(archsimd.Int8x16{})
 }
 
@@ -129,10 +136,13 @@ const utf8_bitmask_bits_per_byte = 1
 
 func bitmask(m archsimd.Mask8x16, _ shift_count16) uint64 { return uint64(m.ToBits()) }
 
+// Loaded rather than broadcast as this is used in the inner loop of the decoder
+var utf8_max_continuation = [16]int8{-64, -64, -64, -64, -64, -64, -64, -64, -64, -64, -64, -64, -64, -64, -64, -64}
+
 // Returns a bitmask of the continuation bytes in the 64 bytes of v0-v3
 func continuation_mask(v0, v1, v2, v3 archsimd.Uint8x16, _ shift_count16) uint64 {
 	// Continuation bytes are less than -64 as signed bytes
-	max_continuation := broadcast_int8x16(-65 + 1)
+	max_continuation := archsimd.LoadInt8x16Array(&utf8_max_continuation)
 	m := func(v archsimd.Uint8x16) uint64 {
 		return uint64(v.BitsToInt8().Less(max_continuation).ToBits())
 	}
