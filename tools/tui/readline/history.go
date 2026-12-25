@@ -295,7 +295,7 @@ func (self *Readline) markup_history_search() {
 		} else {
 			self.input_state.lines = []string{"No matches for: " + self.history_search.query}
 		}
-		self.input_state.cursor = Position{X: wcswidth.Stringwidth(self.input_state.lines[0])}
+		self.input_state.cursor = Position{X: len(self.input_state.lines[0])}
 		return
 	}
 	lines := utils.Splitlines(self.history_search.items[self.history_search.current_idx].Cmd)
@@ -316,10 +316,12 @@ func (self *Readline) markup_history_search() {
 }
 
 func (self *Readline) remove_text_from_history_search(num uint) uint {
-	l := len(self.history_search.query)
-	nl := max(0, l-int(num))
-	self.history_search.query = self.history_search.query[:nl]
-	num_removed := uint(l - nl)
+	query := self.history_search.query
+	num_removed := uint(0)
+	for ci := wcswidth.NewCellIterator(query).GotoEnd(); num_removed < num && ci.Backward(); num_removed++ {
+		query = query[:len(query)-len(ci.Current())]
+	}
+	self.history_search.query = query
 	self.add_text_to_history_search("") // update the search results
 	return num_removed
 }
