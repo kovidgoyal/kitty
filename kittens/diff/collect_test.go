@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kovidgoyal/kitty/kittens/ssh"
 	"github.com/kovidgoyal/kitty/tools/utils"
 
 	"github.com/google/go-cmp/cmp"
@@ -180,5 +181,48 @@ func TestDiffCollectSymlinks(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"add added", "diff changed.png", "add loop", "diff replaced"}, actual); diff != "" {
 		t.Fatal(diff)
+	}
+}
+
+func TestDiffRemoteNames(t *testing.T) {
+	init_caches()
+	conf = NewConfig()
+	defer func() { conf = nil }()
+	tdir := t.TempDir()
+	t.Setenv("TMPDIR", tdir)
+	// SSHExe() caches its result, so changing PATH is not enough
+	orig_ssh_exe := ssh.SSHExe
+	ssh.SSHExe = func() string { return filepath.Join(tdir, "ssh") }
+	defer func() { ssh.SSHExe = orig_ssh_exe }()
+	// a fake ssh that runs the command locally
+	if err := os.WriteFile(filepath.Join(tdir, "ssh"), []byte("#!/bin/sh\nshift\nexec \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tdir, "f"), []byte("data\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name := strings.TrimPrefix(filepath.Join(tdir, "f"), "/")
+	for _, hosts := range [][2]string{{"one", "two"}, {"web-prod", "db-prod"}, {"user@my-host.example.com", "my-host-2"}} {
+		var paths [2]string
+		for i, host := range hosts {
+			path, err := get_remote_file("ssh:" + host + ":/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			paths[i] = path
+		}
+		c, err := create_collection(paths[0], paths[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = c.Apply(func(path, typ, changed_path string) error {
+			actual := [2]string{path_name_map[path], path_name_map[changed_path]}
+			if diff := cmp.Diff([2]string{hosts[0] + ":" + name, hosts[1] + ":" + name}, actual); diff != "" {
+				t.Fatal(diff)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
