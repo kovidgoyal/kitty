@@ -525,34 +525,34 @@ func (self *handler) on_accepting_key_event(ev *loop.KeyEvent) error {
 		return nil
 	}
 	if ac := self.shortcut_tracker.Match(ev, self.keyboard_shortcuts); ac != nil {
+		theme := self.themes_list.CurrentTheme()
+		var err error
 		switch ac.Name {
 		case "quit":
 			self.lp.Quit(0)
+			return nil
 		case "abort":
 			self.state = BROWSING
 			self.draw_screen()
+			return nil
 		case "place_theme":
-			self.themes_list.CurrentTheme().SaveInDir(utils.ConfigDir())
-			self.update_recent()
-			self.lp.Quit(0)
+			err = theme.SaveInDir(utils.ConfigDir())
 		case "modify_conf":
-			self.themes_list.CurrentTheme().SaveInConf(utils.ConfigDir(), self.opts.ReloadIn, self.opts.ConfigFileName)
-			self.update_recent()
-			self.lp.Quit(0)
+			err = theme.SaveInConf(utils.ConfigDir(), self.opts.ReloadIn, self.opts.ConfigFileName)
 		case "dark_scheme":
-			self.themes_list.CurrentTheme().SaveInFile(utils.ConfigDir(), kitty.DarkThemeFileName)
-			self.update_recent()
-			self.lp.Quit(0)
+			err = theme.SaveInFile(utils.ConfigDir(), kitty.DarkThemeFileName)
 		case "light_scheme":
-			self.themes_list.CurrentTheme().SaveInFile(utils.ConfigDir(), kitty.LightThemeFileName)
-			self.update_recent()
-			self.lp.Quit(0)
+			err = theme.SaveInFile(utils.ConfigDir(), kitty.LightThemeFileName)
 		case "no_preference":
-			self.themes_list.CurrentTheme().SaveInFile(utils.ConfigDir(), kitty.NoPreferenceThemeFileName)
-			self.update_recent()
-			self.lp.Quit(0)
+			err = theme.SaveInFile(utils.ConfigDir(), kitty.NoPreferenceThemeFileName)
+		default:
+			return nil
 		}
-		return nil
+		if err != nil {
+			return err
+		}
+		self.update_recent()
+		self.lp.Quit(0)
 	}
 	return nil
 }

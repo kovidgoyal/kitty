@@ -292,3 +292,39 @@ func TestSaveInConf(t *testing.T) {
 		}
 	}
 }
+
+func TestSaveThemeErrors(t *testing.T) {
+	theme := &Theme{metadata: &ThemeMetadata{Name: "Red"}, code: "background red"}
+	tdir := t.TempDir()
+	missing := filepath.Join(tdir, "missing", "dir")
+	if err := theme.SaveInDir(missing); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(missing, "Red.conf")); err != nil || string(raw) != "background red" {
+		t.Fatalf("Theme not saved in a missing directory: %v", err)
+	}
+
+	// Directories where the files should be, so that writing fails even as root
+	for _, name := range []string{"Red.conf", "kitty.conf"} {
+		if err := os.Mkdir(filepath.Join(tdir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(err error, path string) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("No error when saving to %s", path)
+		}
+		if msg := err.Error(); !strings.Contains(msg, "Failed to save "+path+": ") || strings.Contains(msg, "atomic-write") {
+			t.Fatalf("Unexpected error message: %s", msg)
+		}
+	}
+	check(theme.SaveInDir(tdir), filepath.Join(tdir, "Red.conf"))
+	not_a_dir := filepath.Join(missing, "Red.conf")
+	check(theme.SaveInFile(not_a_dir, "x.conf"), filepath.Join(not_a_dir, "x.conf"))
+	err := theme.SaveInConf(tdir, "none", "kitty.conf")
+	check(err, filepath.Join(tdir, "kitty.conf"))
+	if !strings.Contains(err.Error(), "was written to "+filepath.Join(tdir, "current-theme.conf")) {
+		t.Fatalf("Partial save not reported: %s", err)
+	}
+}
