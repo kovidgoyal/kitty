@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kovidgoyal/kitty/kittens/ssh"
 	"github.com/kovidgoyal/kitty/tools/utils"
 
 	"github.com/google/go-cmp/cmp"
@@ -189,7 +190,10 @@ func TestDiffRemoteNames(t *testing.T) {
 	defer func() { conf = nil }()
 	tdir := t.TempDir()
 	t.Setenv("TMPDIR", tdir)
-	t.Setenv("PATH", tdir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// SSHExe() caches its result, so changing PATH is not enough
+	orig_ssh_exe := ssh.SSHExe
+	ssh.SSHExe = func() string { return filepath.Join(tdir, "ssh") }
+	defer func() { ssh.SSHExe = orig_ssh_exe }()
 	// a fake ssh that runs the command locally
 	if err := os.WriteFile(filepath.Join(tdir, "ssh"), []byte("#!/bin/sh\nshift\nexec \"$@\"\n"), 0o700); err != nil {
 		t.Fatal(err)
