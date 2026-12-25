@@ -308,8 +308,8 @@ Detailed list of changes
   (:pull:`11186`, :pull:`11189`, :pull:`11193`, :pull:`11228`)
 
 - Fix various smaller problems in the hints, icat, themes, choose-fonts,
-  choose-files, hyperlinked_grep and edit-in-kitty kittens and in line editing
-  in kittens
+  choose-files, hyperlinked_grep, unicode_input and edit-in-kitty kittens and in
+  line editing in kittens
 
 - :doc:`Open actions <open_actions>`: ``fragment_matches`` is now case sensitive,
   like ``url``, and semicolons in URL paths are preserved (:pull:`11165`)

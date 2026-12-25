@@ -129,6 +129,8 @@ func (self *table) layout(rows, cols int) string {
 	}
 	self.last_cols, self.last_rows = cols, rows
 	self.layout_dirty = false
+	// There may be no space left for the table in small windows
+	rows = max(1, rows)
 	var as_parts func(int, rune) cell_data
 	var cell func(int, cell_data)
 	var idx_size, space_for_desc int
@@ -149,7 +151,7 @@ func (self *table) layout(rows, cols int) string {
 			}
 			desc_width := wcswidth.Stringwidth(cd.desc)
 			if desc_width > space_for_desc {
-				text += cd.desc[:space_for_desc-1] + "…"
+				text += cd.desc[:max(0, space_for_desc-1)] + "…"
 			} else {
 				text += cd.desc
 				extra := space_for_desc - desc_width
