@@ -633,6 +633,27 @@ func TestHistory(t *testing.T) {
 	ah("xy", "z2")
 	rl.perform_action(ActionTerminateHistorySearchAndRestore, 1)
 	ah("a", "")
+
+	// Backspace must remove whole characters from the search query
+	add_item("né")
+	for _, ch := range []string{"é", "日", "e\u0301", "👩‍🚀"} {
+		rl.perform_action(ActionHistoryIncrementalSearchBackwards, 1)
+		rl.text_to_be_added = "n"
+		rl.perform_action(ActionAddText, 1)
+		ah("", "né")
+		rl.text_to_be_added = "x" + ch
+		rl.perform_action(ActionAddText, 1)
+		ah("No matches for: nx"+ch, "")
+		rl.perform_action(ActionBackspace, 1)
+		ah("No matches for: nx", "")
+		rl.perform_action(ActionBackspace, 1)
+		ah("", "né")
+		rl.text_to_be_added = ch + "x"
+		rl.perform_action(ActionAddText, 1)
+		rl.perform_action(ActionBackspace, 2)
+		ah("", "né")
+		rl.perform_action(ActionTerminateHistorySearchAndRestore, 1)
+	}
 }
 
 func TestHistoryWriteMergesWithFile(t *testing.T) {
