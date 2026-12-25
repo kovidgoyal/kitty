@@ -570,6 +570,7 @@ class Boss:
         cached_values: dict[str, Any],
         global_shortcuts: dict[str, SingleKey],
         talk_fd: int = -1,
+        connect_request: 'ConnectRequest | None' = None,
     ):
         self.drag_resize_of_window = WindowResizeDrag()
         self.atexit = Atexit()
@@ -630,6 +631,7 @@ class Boss:
             listen_fd,
         )
         self.args: CLIOptions = args
+        self.connect_request_for_reopen = (connect_request, args) if connect_request is not None else None
         self.first_window_exit_code = FirstWindowExitCode() if args.exit_code_from_first_window else None
         self.mouse_handler: Callable[[WindowSystemMouseEvent], None] | None = None
         set_boss(self)
@@ -955,6 +957,28 @@ class Boss:
     def new_os_window(self, *args: str) -> None:
         self._new_os_window(args)
 
+    def application_reopen(self) -> None:
+        if self.os_window_map or self.connect_request_for_reopen is None:
+            self.new_os_window()
+            return
+        from .domain_startup import StartupConnect
+
+        request, args = self.connect_request_for_reopen
+        start_as = window_state_from_cli(args.start_as)
+
+        def add_os_window(session: Session) -> int:
+            return self.add_os_window(session, window_state=start_as)
+
+        StartupConnect(
+            self,
+            request,
+            add_os_window,
+            lambda: self.startup_first_child(None),
+            directory=args.directory,
+            args=args,
+            opts=get_options(),
+        ).start()
+
     @property
     def active_window_for_cwd(self) -> Window | None:
         t = self.active_tab
@@ -1268,6 +1292,8 @@ class Boss:
                 return None
             args.args = rest
             opts = create_opts(args)
+            if connect_request is not None:
+                self.connect_request_for_reopen = (connect_request, args)
             if data['session_data']:
                 if data['session_data'] == 'none':
                     args.session = 'none'

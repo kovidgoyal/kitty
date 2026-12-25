@@ -2,9 +2,10 @@
 # License: GPLv3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from kitty import domain_startup
+from kitty.boss import Boss
 from kitty.cli_stub import CLIOptions
 from kitty.domain_connect import DomainInfo, GroupInfo, session_for_document
 from kitty.domain_layout import OSWindowLayout
@@ -30,6 +31,35 @@ def domain(name: str, *groups: GroupInfo) -> DomainInfo:
 
 
 class TestDomainStartup(BaseTest):
+    @patch('kitty.boss.get_options', return_value=SimpleNamespace())
+    @patch('kitty.domain_startup.StartupConnect')
+    def test_application_reopen(self, startup_connect, _get_options):
+        args = CLIOptions()
+        args.directory = ''
+        args.start_as = None
+        request = Request('work', None)
+        boss = SimpleNamespace(
+            os_window_map={},
+            connect_request_for_reopen=(request, args),
+            add_os_window=Mock(),
+            startup_first_child=Mock(),
+            new_os_window=Mock(),
+        )
+
+        Boss.application_reopen(boss)
+
+        startup_connect.assert_called_once()
+        self.assertIs(startup_connect.call_args.args[0], boss)
+        self.assertEqual(startup_connect.call_args.args[1], request)
+        self.assertEqual(startup_connect.call_args.kwargs['directory'], args.directory)
+        self.assertIs(startup_connect.call_args.kwargs['args'], args)
+        startup_connect.return_value.start.assert_called_once_with()
+
+        for os_window_map, saved_request in (({1: object()}, (request, args)), ({}, None)):
+            boss = SimpleNamespace(os_window_map=os_window_map, connect_request_for_reopen=saved_request, new_os_window=Mock())
+            Boss.application_reopen(boss)
+            boss.new_os_window.assert_called_once_with()
+
     def test_domain_startup_args(self):
         def parse(cmdline):
             return parse_connect_cmdline(cmdline.split())

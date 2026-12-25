@@ -2186,6 +2186,7 @@ static void
 process_cocoa_pending_actions(void) {
     block_cocoa_actions_for_modal_popup();
     if (cocoa_pending_actions[PREFERENCES_WINDOW]) { call_boss(edit_config_file, NULL); }
+    if (cocoa_pending_actions[APPLICATION_REOPEN]) { call_boss(application_reopen, NULL); }
     if (cocoa_pending_actions[NEW_OS_WINDOW]) { call_boss(new_os_window, NULL); }
     if (cocoa_pending_actions[CLOSE_OS_WINDOW]) { call_boss(close_os_window, NULL); }
     if (cocoa_pending_actions[CLOSE_TAB]) { call_boss(close_tab, NULL); }

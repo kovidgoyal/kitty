@@ -423,7 +423,7 @@ def _run_app(
                 y=pos_y,
             )
         startup_timing('First OS Window created')
-        boss = Boss(opts, args, cached_values, global_shortcuts, talk_fd)
+        boss = Boss(opts, args, cached_values, global_shortcuts, talk_fd, connect_request)
         if connect is None or (restored is not None and restored.sessions):
             boss.start(window_id, startup_sessions)
             if connect is not None:
