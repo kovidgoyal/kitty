@@ -1105,9 +1105,10 @@ class Rendering(FontBaseTest):
         self.ae(concat_cells(1, 1, False, (bytes((0x80,)),), 0x102030), bytes((0x87, 0x8F, 0x97, 0xFF)))
         self.ae(concat_cells(0, 1, True, (b'',)), b'')
 
-    def cell_alpha(self, font_name, text, ppem):
+    def cell_alpha(self, font_name, text, ppem, italic=False):
         "The alpha of the pixels of the first cell of text, and the cell width and height"
-        with setup_for_testing(size=ppem, dpi=72.0, main_face_path=self.path_for_font(font_name)) as (sprites, cell_width, cell_height):
+        path = self.path_for_font(font_name)
+        with setup_for_testing(size=ppem, dpi=72.0, main_face_path=path, main_face_is_italic=italic) as (sprites, cell_width, cell_height):
             s = Screen(None, 1, 4)
             s.draw(text)
             line = s.line(0)
@@ -1157,6 +1158,26 @@ class Rendering(FontBaseTest):
         # The rescaled glyph is moved into the cell so that the marks are
         # not cut off and it spans the whole cell.
         self.assertGreaterEqual(width, cell_width - 1)
+
+    def test_italic_left_overhang_is_cropped_once(self):
+        # These glyphs start to the left of their cell and are a little wider
+        # than it, so they are cropped rather than rescaled. Italic faces are
+        # cropped by different code, but the left half must match the upright
+        # rendering. Faint columns that it may remove on the right are ignored.
+        for font_name, char, ppem in (
+            ('FiraCode-Medium.otf', 'Ἠ', 64),
+            ('LiberationMono-Regular.ttf', 'Ὶ', 64),
+            ('DejaVuSansMono.ttf', 'Έ', 64),
+        ):
+            with self.subTest(font=font_name, char=char):
+                upright, cell_width, _ = self.cell_alpha(font_name, char, ppem)
+                italic = self.cell_alpha(font_name, char, ppem, italic=True)[0]
+
+                def left_half(alpha):
+                    return [alpha[x::cell_width] for x in range(cell_width // 2)]
+
+                self.assertTrue(any(map(any, left_half(upright))))
+                self.ae(left_half(upright), left_half(italic))
 
     def test_marks_move_with_rescaled_glyph(self):
         # When Ὦ is rescaled and moved into its cell, a combining dot below it

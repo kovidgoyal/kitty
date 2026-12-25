@@ -339,6 +339,9 @@ Detailed list of changes
   rules of a repository inside repositories nested in it, and allow negated
   patterns to override the rules from other ignore files (:pull:`11231`)
 
+- Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
+  in some fonts, having too much of their left edge cut off
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
