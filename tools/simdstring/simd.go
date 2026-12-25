@@ -5,7 +5,10 @@
 package simdstring
 
 import (
+	"os"
 	"simd"
+	"simd/archsimd"
+	"strings"
 	"unsafe"
 )
 
@@ -26,7 +29,26 @@ func simd_vector_size() int {
 	if simd.Emulated() {
 		return 0
 	}
-	return simd.VectorBitSize() / 8
+	ans := simd.VectorBitSize() / 8
+	// The simd package uses 32 byte vectors only on CPUs that have VPCLMULQDQ,
+	// for its carryless multiply, which is not used here. That excludes most
+	// CPUs with AVX2: Intel before Ice Lake and AMD before Zen 3.
+	if ans == 16 && archsimd.X86.AVX2() && !vector_size_requested(os.Getenv("GODEBUG")) {
+		ans = 32
+	}
+	return ans
+}
+
+// Whether the value of the GODEBUG environment variable has a vector size for
+// the simd package, such as: simd=128 or simd=+128
+func vector_size_requested(godebug string) (ans bool) {
+	for setting := range strings.SplitSeq(godebug, ",") {
+		if val, found := strings.CutPrefix(setting, "simd="); found {
+			// the last one wins
+			ans = strings.TrimPrefix(val, "+") != ""
+		}
+	}
+	return
 }
 
 // The implementations in this file. They work on all architectures, being
