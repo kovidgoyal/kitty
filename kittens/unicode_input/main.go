@@ -71,7 +71,7 @@ func parse_favorites(raw string) (ans []rune) {
 		if idx > -1 {
 			line = line[:idx]
 		}
-		code_text, _, _ := strings.Cut(line, " ")
+		code_text := strings.Fields(line)[0]
 		code, err := strconv.ParseInt(code_text, 16, 32)
 		if err == nil && code <= utf8.MaxRune && codepoint_ok(rune(code)) {
 			ans = append(ans, rune(code))
