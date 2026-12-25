@@ -302,9 +302,10 @@ Detailed list of changes
   (:pull:`11018`, :pull:`11201`, :pull:`11203`)
 
 - diff kitten: Fix searching, copying selected text, detection of renamed files,
-  highlighting of changes within lines, comparing symlinks to directories and
-  failing on directory trees containing broken symlinks or symlinks to
-  directories (:pull:`11186`, :pull:`11189`, :pull:`11193`, :pull:`11228`)
+  highlighting of changes within lines, comparing symlinks to directories,
+  showing the names of remote hosts that contain a hyphen and failing on
+  directory trees containing broken symlinks or symlinks to directories
+  (:pull:`11186`, :pull:`11189`, :pull:`11193`, :pull:`11228`)
 
 - Fix various smaller problems in the hints, icat, themes, choose-fonts,
   choose-files, hyperlinked_grep and edit-in-kitty kittens and in line editing
