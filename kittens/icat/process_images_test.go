@@ -3,6 +3,7 @@ package icat
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,6 +23,32 @@ func TestErrorKeepsInputSequenceNumber(t *testing.T) {
 	}
 	if imgd.input_sequence_number != 3 {
 		t.Fatalf("The error for input number 3 was reported with sequence number: %d", imgd.input_sequence_number)
+	}
+}
+
+func TestProcessSymlinkedDirectory(t *testing.T) {
+	orig := opts
+	defer func() { opts = orig }()
+	opts = &Options{Stdin: "no"}
+	tdir := t.TempDir()
+	link := filepath.Join(tdir, "link")
+	if err := os.Mkdir(filepath.Join(tdir, "pics"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tdir, "pics", "a.png"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("pics", link); err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range []string{filepath.Join(tdir, "pics"), link, link + "/"} {
+		results, err := process_dirs(arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].value != filepath.Join(arg, "a.png") {
+			t.Fatalf("Incorrect images found in %s: %v", arg, results)
+		}
 	}
 }
 
