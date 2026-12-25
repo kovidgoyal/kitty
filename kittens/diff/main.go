@@ -72,7 +72,7 @@ func get_ssh_file(hostname, rpath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	add_remote_dir(tdir)
+	add_remote_dir(tdir, hostname)
 	is_abs := strings.HasPrefix(rpath, "/")
 	for strings.HasPrefix(rpath, "/") {
 		rpath = rpath[1:]

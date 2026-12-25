@@ -42,15 +42,8 @@ func init_caches() {
 	link_cache = utils.NewLRUCache[string, link_info](sz)
 }
 
-func add_remote_dir(val string) {
-	x := filepath.Base(val)
-	idx := strings.LastIndex(x, "-")
-	if idx > -1 {
-		x = x[idx+1:]
-	} else {
-		x = ""
-	}
-	remote_dirs[val] = x
+func add_remote_dir(path, hostname string) {
+	remote_dirs[path] = hostname
 }
 
 type link_info struct {
