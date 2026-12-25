@@ -288,6 +288,15 @@ static bool cursor_theme_changed = false, appearance_initialized = false;
 static bool desktop_settings_pending = false, desktop_settings_received = false;
 
 static void
+change_cursor_theme_if_needed(void) {
+    if (cursor_theme_changed) {
+#ifndef _GLFW_X11
+        _glfwPlatformChangeCursorTheme();
+#endif
+    }
+}
+
+static void
 set_queried_appearance(uint32_t value) {
     if (value < 3 && appearance != (GLFWColorScheme)value) {
         appearance = value;
@@ -510,9 +519,7 @@ while (dbus_message_iter_get_arg_type(&array) == DBUS_TYPE_DICT_ENTRY) {
 }
 #undef die
 redraw_titlebars_if_dirty();
-#ifndef _GLFW_X11
-if (cursor_theme_changed) _glfwPlatformChangeCursorTheme();
-#endif
+change_cursor_theme_if_needed();
 }
 
 #undef HANDLER
@@ -620,9 +627,7 @@ setting_changed(DBusConnection *conn UNUSED, DBusMessage *msg, void *user_data U
                     else {
                         cursor_theme_changed = false;
                         process_gnome_setting(key, &value);
-#ifndef _GLFW_X11
-                        if (cursor_theme_changed) _glfwPlatformChangeCursorTheme();
-#endif
+                        change_cursor_theme_if_needed();
                     }
                     schedule_titlebar_redraw();
                 }

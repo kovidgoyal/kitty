@@ -1510,7 +1510,7 @@ render_os_window(OSWindow *w, monotonic_t now, bool scan_for_animated_images, bo
         needs_render = true;
     }
     unsigned int active_window_id = 0, num_visible_windows = 0;
-    bool all_windows_have_same_bg;
+    bool all_windows_have_same_bg = true;
     color_type active_window_bg = 0;
     if (!w->fonts_data) {
         log_error("No fonts data found for window id: %llu", w->id);
