@@ -50,18 +50,12 @@ func ljust(s string, sz int) string {
 	return s
 }
 
-type scroll_data struct {
-	num_items_per_page int
-	scroll_rows        int
-}
-
 type table struct {
 	emoji_variation      string
 	layout_dirty         bool
 	last_rows, last_cols int
 	codepoints           []rune
 	current_idx          int
-	scroll_data          scroll_data
 	text                 string
 	num_cols, num_rows   int
 	mode                 Mode
@@ -86,7 +80,6 @@ func (self *table) current_codepoint() rune {
 }
 
 func (self *table) set_codepoints(codepoints []rune, mode Mode, current_idx int) {
-	delta := len(codepoints) - len(self.codepoints)
 	self.codepoints = codepoints
 	if self.codepoints != nil && mode != FAVORITES && mode != HEX {
 		slices.Sort(self.codepoints)
@@ -98,9 +91,6 @@ func (self *table) set_codepoints(codepoints []rune, mode Mode, current_idx int)
 	}
 	if self.current_idx >= len(self.codepoints) {
 		self.current_idx = 0
-	}
-	if delta != 0 {
-		self.scroll_data = scroll_data{}
 	}
 }
 
@@ -129,6 +119,8 @@ func (self *table) layout(rows, cols int) string {
 	}
 	self.last_cols, self.last_rows = cols, rows
 	self.layout_dirty = false
+	// There may be no space left for the table in small windows
+	rows = max(1, rows)
 	var as_parts func(int, rune) cell_data
 	var cell func(int, cell_data)
 	var idx_size, space_for_desc int
@@ -149,7 +141,7 @@ func (self *table) layout(rows, cols int) string {
 			}
 			desc_width := wcswidth.Stringwidth(cd.desc)
 			if desc_width > space_for_desc {
-				text += cd.desc[:space_for_desc-1] + "…"
+				text += cd.desc[:max(0, space_for_desc-1)] + "…"
 			} else {
 				text += cd.desc
 				extra := space_for_desc - desc_width
@@ -209,10 +201,9 @@ func (self *table) layout(rows, cols int) string {
 	space_for_desc = col_width - 2 - idx_size - 4
 	self.num_rows = rows
 	rows_left := rows
-	if self.scroll_data.num_items_per_page != self.num_cols*self.num_rows {
-		self.update_scroll_data()
-	}
-	skip_scroll := self.scroll_data.scroll_rows * self.num_cols
+	// Show the page containing the current item
+	items_per_page := self.num_rows * self.num_cols
+	skip_scroll := self.current_idx - self.current_idx%items_per_page
 
 	for i, cd := range parts {
 		if skip_scroll > 0 {
@@ -234,12 +225,6 @@ func (self *table) layout(rows, cols int) string {
 	return self.text
 }
 
-func (self *table) update_scroll_data() {
-	self.scroll_data.num_items_per_page = self.num_rows * self.num_cols
-	page_num := self.current_idx / self.scroll_data.num_items_per_page
-	self.scroll_data.scroll_rows = self.num_rows * page_num
-}
-
 func (self *table) move_current(rows, cols int) {
 	if len(self.codepoints) == 0 {
 		return
@@ -254,5 +239,4 @@ func (self *table) move_current(rows, cols int) {
 		self.current_idx = utils.Max(0, utils.Min(self.current_idx, len(self.codepoints)-1))
 		self.layout_dirty = true
 	}
-	self.update_scroll_data()
 }
