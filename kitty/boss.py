@@ -218,6 +218,7 @@ from .utils import (
 from .window import CommandOutput, CwdRequest, Window, global_watchers
 
 if TYPE_CHECKING:
+    from .domain_startup import ConnectOnReopen
     from .domain_startup import Request as ConnectRequest
     from .fast_data_types import OSWindowSize
     from .rc.base import ResponseType
@@ -631,7 +632,11 @@ class Boss:
             listen_fd,
         )
         self.args: CLIOptions = args
-        self.connect_request_for_reopen = (connect_request, args) if connect_request is not None else None
+        self.connect_on_reopen: 'ConnectOnReopen | None' = None
+        if connect_request is not None:
+            from .domain_startup import ConnectOnReopen
+
+            self.connect_on_reopen = ConnectOnReopen(connect_request, args)
         self.first_window_exit_code = FirstWindowExitCode() if args.exit_code_from_first_window else None
         self.mouse_handler: Callable[[WindowSystemMouseEvent], None] | None = None
         set_boss(self)
@@ -958,26 +963,11 @@ class Boss:
         self._new_os_window(args)
 
     def application_reopen(self) -> None:
-        if self.os_window_map or self.connect_request_for_reopen is None:
+        "The application was activated with no visible windows, for example, by clicking its icon in the macOS Dock"
+        if self.os_window_map or self.connect_on_reopen is None:
             self.new_os_window()
-            return
-        from .domain_startup import StartupConnect
-
-        request, args = self.connect_request_for_reopen
-        start_as = window_state_from_cli(args.start_as)
-
-        def add_os_window(session: Session) -> int:
-            return self.add_os_window(session, window_state=start_as)
-
-        StartupConnect(
-            self,
-            request,
-            add_os_window,
-            lambda: self.startup_first_child(None),
-            directory=args.directory,
-            args=args,
-            opts=get_options(),
-        ).start()
+        else:
+            self.connect_on_reopen(self)
 
     @property
     def active_window_for_cwd(self) -> Window | None:
@@ -1292,8 +1282,6 @@ class Boss:
                 return None
             args.args = rest
             opts = create_opts(args)
-            if connect_request is not None:
-                self.connect_request_for_reopen = (connect_request, args)
             if data['session_data']:
                 if data['session_data'] == 'none':
                     args.session = 'none'

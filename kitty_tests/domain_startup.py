@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from kitty import domain_startup
 from kitty.boss import Boss
 from kitty.cli_stub import CLIOptions
-from kitty.domain_connect import DomainInfo, GroupInfo, session_for_document
+from kitty.domain_connect import DomainInfo, GroupInfo, Listing, session_for_document
 from kitty.domain_layout import OSWindowLayout
 from kitty.domain_startup import Decision, Request, StartupConnect, What, connect_args_in_cmdline, decide, parse_connect_cmdline
 from kitty.domains import DomainError
@@ -31,34 +31,74 @@ def domain(name: str, *groups: GroupInfo) -> DomainInfo:
 
 
 class TestDomainStartup(BaseTest):
-    @patch('kitty.boss.get_options', return_value=SimpleNamespace())
-    @patch('kitty.domain_startup.StartupConnect')
-    def test_application_reopen(self, startup_connect, _get_options):
-        args = CLIOptions()
-        args.directory = ''
-        args.start_as = None
-        request = Request('work', None)
-        boss = SimpleNamespace(
-            os_window_map={},
-            connect_request_for_reopen=(request, args),
-            add_os_window=Mock(),
-            startup_first_child=Mock(),
-            new_os_window=Mock(),
-        )
-
-        Boss.application_reopen(boss)
-
-        startup_connect.assert_called_once()
-        self.assertIs(startup_connect.call_args.args[0], boss)
-        self.assertEqual(startup_connect.call_args.args[1], request)
-        self.assertEqual(startup_connect.call_args.kwargs['directory'], args.directory)
-        self.assertIs(startup_connect.call_args.kwargs['args'], args)
-        startup_connect.return_value.start.assert_called_once_with()
-
-        for os_window_map, saved_request in (({1: object()}, (request, args)), ({}, None)):
-            boss = SimpleNamespace(os_window_map=os_window_map, connect_request_for_reopen=saved_request, new_os_window=Mock())
+    def test_application_reopen(self):
+        for windows, connect, reconnects in (({}, Mock(), True), ({1: Mock()}, Mock(), False), ({}, None, False)):
+            boss = SimpleNamespace(os_window_map=windows, connect_on_reopen=connect, new_os_window=Mock())
             Boss.application_reopen(boss)
-            boss.new_os_window.assert_called_once_with()
+            self.assertEqual(boss.new_os_window.call_count, int(not reconnects))
+            if connect is not None:
+                self.assertEqual(connect.call_count, int(reconnects))
+
+    def test_request_for_reopening(self):
+        for request, expected in (
+            (Request(None, None), Request(None, None)),
+            (Request('work', 'g', take_control=True), Request('work', 'g')),
+            (Request('work', None, read_only=True), Request('work', None, read_only=True)),
+            (Request('work', None, connect_type=domain_startup.RESUME_ONLY), Request('work', None, connect_type=domain_startup.RESUME_ONLY)),
+            (Request('work', None, connect_type=domain_startup.START_ONLY), Request('work', 'default')),
+            (Request('work', 'g', connect_type=domain_startup.START_ONLY), Request('work', 'g')),
+        ):
+            self.assertEqual(request.for_reopening(), expected, request)
+
+    @patch('kitty.domain_startup.get_options', return_value=SimpleNamespace(startup_session=None))
+    @patch('kitty.domain_startup.create_sessions')
+    @patch('kitty.domain_startup.Listing')
+    @patch('kitty.domain_startup.decide')
+    def test_connect_on_reopen(self, _decide, listing, create_sessions, _get_options):
+        args = CLIOptions()
+        args.session, args.start_as = 'x.session', 'normal'
+        boss = SimpleNamespace(window_id_map={}, startup_first_child=Mock())
+        connect = domain_startup.ConnectOnReopen(Request('local:', None), args)
+        args.session = ''  # changes made after kitty started do not affect reopening
+        with patch.object(domain_startup.StartupConnect, 'act', autospec=True) as act:
+            for attempt in range(1, 3):
+                connect(boss)
+                connect(boss)  # ignored as the domains are still being listed
+                self.assertEqual(listing.call_count, attempt)
+                listing.return_value.when_finished.call_args.args[1]([], '')
+                self.assertEqual(act.call_count, attempt)
+                startup = act.call_args.args[0]
+                self.assertEqual(startup.args.session, 'x.session')
+                # the session is for the domain, so it must not be used outside it
+                startup.start_normally_instead()
+                self.assertEqual(create_sessions.call_args.args[1].session, '')
+        self.assertEqual(boss.startup_first_child.call_count, 2)
+        # failing to list the domains does not prevent trying again
+        listing.side_effect = OSError('no kitten')
+        with patch.object(domain_startup.StartupConnect, 'act', autospec=True) as act, patch('kitty.domain_startup.log_error'):
+            connect(boss)
+            connect(boss)
+        self.assertEqual(act.call_count, 2)
+
+    @patch('kitty.domain_connect.remove_timer')
+    @patch('kitty.domain_connect.add_timer', return_value=7)
+    @patch('kitty.domain_connect.subprocess.Popen')
+    def test_domain_listing_timeout(self, popen, add_timer, remove_timer):
+        for timed_out in (False, True):
+            boss, callback = SimpleNamespace(monitor_pid=Mock()), Mock()
+            popen.return_value = process = Mock()
+            listing = Listing()
+            listing.when_finished(boss, callback, 5)
+            if timed_out:
+                add_timer.call_args.args[0](7)
+            self.assertEqual(process.kill.call_count, int(timed_out))
+            remove_timer.reset_mock()
+            boss.monitor_pid.call_args.args[1](9 if timed_out else 0, None)
+            # a timer that has fired is already gone
+            self.assertEqual(remove_timer.call_count, int(not timed_out))
+            callback.assert_called_once()
+            self.assertTrue(callback.call_args.args[1])  # there was no output
+            self.assertEqual(listing.incomplete, timed_out)
 
     def test_domain_startup_args(self):
         def parse(cmdline):

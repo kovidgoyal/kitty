@@ -5,6 +5,7 @@
 
 import os
 from collections.abc import Callable, Sequence
+from copy import copy
 from enum import Enum, auto
 from functools import partial
 from gettext import gettext as _
@@ -37,7 +38,7 @@ from .typing_compat import BossType
 from .utils import log_error
 from .window import Window
 
-LIST_TIMEOUT = 5.0  # seconds, for all domains on this computer to answer when kitty is starting
+LIST_TIMEOUT = 5.0  # seconds, for all domains on this computer to answer
 UidsOpenHere = Callable[[str], frozenset[str]]
 # The values of --type
 AUTO, RESUME_ONLY, START_ONLY = 'auto', 'resume-only', 'start-only'
@@ -81,6 +82,14 @@ class Request(NamedTuple):
     @property
     def may_start_programs(self) -> bool:
         return self.connect_type != RESUME_ONLY and not self.read_only
+
+    def for_reopening(self) -> 'Request':
+        """What to do when connecting again later, to get back the windows that were closed"""
+        ans = self._replace(take_control=False)  # it was for what was running when the user asked
+        if ans.connect_type == START_ONLY:
+            # the programs that were started are to be got back, rather than starting more
+            ans = ans._replace(group=ans.group or DEFAULT_GROUP, connect_type=AUTO)
+        return ans
 
 
 def take_request(args: CLIOptions) -> Request:
@@ -293,13 +302,19 @@ class StartupConnect:
     # }}}
 
     # Finding out what to do {{{
-    def start(self) -> None:
+    def start(self, on_listed: Callable[[], None] = lambda: None) -> None:
         try:
             listing = Listing(with_layouts=True)
         except OSError as err:
+            on_listed()
             self.listed([], f'Failed to list the running domains with error: {err}')
             return
-        listing.when_finished(self.boss, partial(self.listed, incomplete=lambda: listing.incomplete))
+
+        def finished(domains: list[DomainInfo], error: str) -> None:
+            on_listed()
+            self.listed(domains, error, lambda: listing.incomplete)
+
+        listing.when_finished(self.boss, finished, LIST_TIMEOUT)
 
     def listed(self, domains: list[DomainInfo], error: str, incomplete: Callable[[], bool] = lambda: True) -> None:
         if error:
@@ -396,6 +411,35 @@ class StartupConnect:
     def finished(self, os_window_ids: list[int]) -> None:
         self.on_connected(os_window_ids)
         self.close_placeholder()
+
+
+class ConnectOnReopen:
+    """Connect again, when kitty is activated after all its OS windows were closed (macOS)"""
+
+    def __init__(self, request: Request, args: CLIOptions) -> None:
+        self.request = request.for_reopening()
+        # a copy, as args.session is cleared when starting normally instead
+        self.args = copy(args)
+        self.pending = False
+
+    def __call__(self, boss: BossType) -> None:
+        if self.pending:  # there are no windows until the domains have been listed
+            return
+        args = copy(self.args)
+        start_as = window_state_from_cli(args.start_as)
+
+        def add_os_window(session: Session) -> int:
+            return boss.add_os_window(session, window_state=start_as)
+
+        def start_normally() -> None:
+            opts = get_options()
+            boss.startup_first_child(None, create_sessions(opts, args, default_session=opts.startup_session))
+
+        def on_listed() -> None:
+            self.pending = False
+
+        self.pending = True
+        StartupConnect(boss, self.request, add_os_window, start_normally, args=args).start(on_listed)
 
 
 class ConnectAtStartup:

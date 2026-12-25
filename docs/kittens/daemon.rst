@@ -189,8 +189,12 @@ of a new window:
     # The group named mail in it
     kitty +connect work mail
 
-On macOS, if kitty was started with :code:`+connect`, clicking the Dock icon
-after all its OS windows have been closed connects to the same domain again.
+On macOS, if kitty was started with :code:`+connect`, clicking its Dock icon
+after all its OS windows have been closed connects again, to get back the windows.
+:code:`--take-control` is not repeated, so windows that another kitty is using by
+then are not taken from it, and :code:`--type=start-only` gets back the programs it
+started instead of starting more. This applies only to the command kitty was
+started with, not to ones run later using :option:`kitty --single-instance`.
 
 All the other :doc:`options of kitty </invocation>` can be used as well, before or
 after the name of the domain, except :option:`kitty --hold` and

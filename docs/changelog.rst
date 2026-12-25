@@ -131,9 +131,7 @@ Detailed list of changes
   windows back, arranged as they were. Domains can be on :ref:`other computers
   <domain_ssh>`, using ssh, can be used in session files with the new ``domain``
   keyword and can be :ref:`viewed read-only <domain_read_only>` by other kitty
-  instances. On macOS, clicking the Dock icon after closing all OS windows
-  reconnects to the domain selected by :ref:`kitty +connect <domain_connect_cli>`.
-  Use :code:`kitten domain` to list them (:iss:`11109`, :iss:`11169`)
+  instances. Use :code:`kitten domain` to list them (:iss:`11109`)
 
 - New rendering engine: kitty now renders with **Metal** on macOS and
   **Vulkan** on Linux and BSD, falling back to OpenGL and, on systems with no
