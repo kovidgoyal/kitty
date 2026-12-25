@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +102,53 @@ func TestDownloadStallTimeout(t *testing.T) {
 	}
 	if string(data) != "xxxxx" {
 		t.Fatalf("Slow download returned wrong data: %q", data)
+	}
+}
+
+func TestProcessDirectoryViaParentOfSymlink(t *testing.T) {
+	orig := opts
+	defer func() { opts = orig }()
+	opts = &Options{Stdin: "no"}
+	tdir := t.TempDir()
+	for _, d := range []string{"a/b", "a/sub", "c"} {
+		if err := os.MkdirAll(filepath.Join(tdir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"a/top.png", "a/sub/nested.png"} {
+		if err := os.WriteFile(filepath.Join(tdir, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(tdir, "a", "b"), filepath.Join(tdir, "c", "link")); err != nil {
+		t.Fatal(err)
+	}
+	// link/.. is "a", not "c", so the paths must not be cleaned lexically
+	arg := tdir + "/c/link/.."
+	results, err := process_dirs(arg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual := make([]string, len(results))
+	for i, r := range results {
+		actual[i] = r.value
+	}
+	if expected := []string{arg + "/sub/nested.png", arg + "/top.png"}; !slices.Equal(expected, actual) {
+		t.Fatalf("Incorrect images found: %v != %v", expected, actual)
+	}
+}
+
+func TestAbsolutePathIsNotCleaned(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual, err := absolute_path("link/../a.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expected := cwd + "/link/../a.png"; actual != expected {
+		t.Fatalf("%s != %s", expected, actual)
 	}
 }
