@@ -189,6 +189,9 @@ of a new window:
     # The group named mail in it
     kitty +connect work mail
 
+On macOS, if kitty was started with :code:`+connect`, clicking the Dock icon
+after all its OS windows have been closed connects to the same domain again.
+
 All the other :doc:`options of kitty </invocation>` can be used as well, before or
 after the name of the domain, except :option:`kitty --hold` and
 :option:`kitty --exit-code-from-first-window`. For example:
