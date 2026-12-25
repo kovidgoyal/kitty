@@ -23,6 +23,10 @@ func make_shift_count32(n int32) shift_count32 { return archsimd.BroadcastInt32x
 func shift16(v archsimd.Uint16x8, n shift_count16) archsimd.Uint16x8 { return v.Shift(n) }
 func shift32(v archsimd.Uint32x4, n shift_count32) archsimd.Uint32x4 { return v.Shift(n) }
 
+func broadcast_uint8x16(x uint8) archsimd.Uint8x16 { return archsimd.BroadcastUint8x16(x) }
+
+func broadcast_int8x16(x int8) archsimd.Int8x16 { return archsimd.BroadcastInt8x16(x) }
+
 // NEON table lookups give zero for out of range indices
 func lookup16(table, indices archsimd.Uint8x16) archsimd.Uint8x16 {
 	return table.LookupOrZero(indices)

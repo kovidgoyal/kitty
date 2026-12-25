@@ -30,10 +30,15 @@ class Op(NamedTuple):
     inverted: bool = False
 
 
+def broadcast_func(w: int) -> str:
+    # archsimd.BroadcastUint8x16() needs AVX2, see broadcast_uint8x16()
+    return 'broadcast_uint8x16' if w == 16 else f'archsimd.BroadcastUint8x{w}'
+
+
 def broadcast(*names: str) -> Callable[[int], tuple[str, ...]]:
     def setup(w: int) -> tuple[str, ...]:
         vars = ', '.join(f'n{x}' for x in names)
-        vals = ', '.join(f'archsimd.BroadcastUint8x{w}({x})' for x in names)
+        vals = ', '.join(f'{broadcast_func(w)}({x})' for x in names)
         return (f'{vars} := {vals}',)
 
     return setup
@@ -43,7 +48,7 @@ def c0_setup(w: int) -> tuple[str, ...]:
     # The 16 and 32 byte vector code uses min(x, 0x1f) == x <=> x <= 0x1f as
     # unsigned comparisons are only available with AVX512
     first = "' '" if w == 64 else "' '-1"
-    return (f'c0a, c0b := archsimd.BroadcastUint8x{w}({first}), archsimd.BroadcastUint8x{w}(0x7f)',)
+    return (f'c0a, c0b := {broadcast_func(w)}({first}), {broadcast_func(w)}(0x7f)',)
 
 
 ops: dict[str, Op] = {
@@ -123,7 +128,7 @@ def generate_pair_function(w: int) -> list[str]:
         lines.append('\t' * indent + line)
 
     def needles(indent: int, width: int) -> None:
-        a(indent, f'na, nb := archsimd.BroadcastUint8x{width}(a), archsimd.BroadcastUint8x{width}(b)')
+        a(indent, f'na, nb := {broadcast_func(width)}(a), {broadcast_func(width)}(b)')
 
     def mask(width: int, off: str) -> str:
         return f'load{width}(p, {off}).Equal(na).And(load{width}(q, {off}).Equal(nb))'

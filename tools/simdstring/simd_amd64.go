@@ -67,6 +67,10 @@ func simd_impls() []*impl_set {
 			index_byte_pair_64,
 		}
 	}
+	if !archsimd.X86.AVX2() {
+		// the simd package also uses AVX2 instructions for 16 byte vectors
+		return []*impl_set{ans}
+	}
 	return []*impl_set{ans, portable_impl()}
 }
 

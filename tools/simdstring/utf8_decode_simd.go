@@ -139,7 +139,7 @@ func load_utf8_validation_tables() utf8_validation_tables {
 		archsimd.LoadUint8x16Array(&utf8_byte_1_high_table),
 		archsimd.LoadUint8x16Array(&utf8_byte_1_low_table),
 		archsimd.LoadUint8x16Array(&utf8_byte_2_high_table),
-		archsimd.BroadcastUint8x16(0x0f),
+		broadcast_uint8x16(0x0f),
 	}
 }
 
@@ -222,7 +222,7 @@ func compose_three_byte_lanes(perm archsimd.Uint32x4, shr2, shr4 shift_count32) 
 // bytes.
 func utf8_decode_valid_blocks(out []rune, src []byte) (consumed, produced int) {
 	s, o := unsafe.Pointer(unsafe.SliceData(src)), unsafe.Pointer(unsafe.SliceData(out))
-	esc, zero := archsimd.BroadcastUint8x16(0x1b), archsimd.Uint8x16{}
+	esc, zero := broadcast_uint8x16(0x1b), archsimd.Uint8x16{}
 	if len(src) < 64+16 {
 		return
 	}
@@ -339,7 +339,7 @@ func incomplete_sequence_length(chunk []byte) int {
 // and whether an ESC was found.
 func (d *UTF8Decoder) decode_chunks(out []rune, src []byte) (consumed, produced int, found_esc bool) {
 	s, o := unsafe.Pointer(unsafe.SliceData(src)), unsafe.Pointer(unsafe.SliceData(out))
-	esc, zero := archsimd.BroadcastUint8x16(0x1b), archsimd.Uint8x16{}
+	esc, zero := broadcast_uint8x16(0x1b), archsimd.Uint8x16{}
 	shr4_16 := make_shift_count16(-4)
 	// Runs of ASCII before an ESC are common and longer ones are not handled
 	// by DecodeToEsc(), decode them before creating the many constants needed
@@ -360,7 +360,7 @@ func (d *UTF8Decoder) decode_chunks(out []rune, src []byte) (consumed, produced 
 		}
 		store_u8_as_u32(o, produced, vec)
 	}
-	one, two, three, four := archsimd.BroadcastUint8x16(1), archsimd.BroadcastUint8x16(2), archsimd.BroadcastUint8x16(3), archsimd.BroadcastUint8x16(4)
+	one, two, three, four := broadcast_uint8x16(1), broadcast_uint8x16(2), broadcast_uint8x16(3), broadcast_uint8x16(4)
 	numbered := archsimd.LoadUint8x16Array(&utf8_numbered_bytes)
 	tables := load_utf8_validation_tables()
 	sequence_lengths := archsimd.LoadUint8x16Array(&utf8_sequence_lengths)
@@ -404,12 +404,12 @@ func (d *UTF8Decoder) decode_chunks(out []rune, src []byte) (consumed, produced 
 			found_esc = true
 			chunk_sz = bits.TrailingZeros64(m) / utf8_bitmask_bits_per_byte
 			consumed = start + chunk_sz + 1 // esc is also consumed
-			vec = vec.Masked(numbered.BitsToInt8().Less(archsimd.BroadcastInt8x16(int8(chunk_sz))))
+			vec = vec.Masked(numbered.BitsToInt8().Less(broadcast_int8x16(int8(chunk_sz))))
 		} else if num_of_trailing_bytes = incomplete_sequence_length(src[start:consumed]); num_of_trailing_bytes > 0 {
 			// The incomplete sequence is decoded as part of the next chunk,
 			// or at the end of src, kept in the decoder state
 			chunk_sz -= num_of_trailing_bytes
-			vec = vec.Masked(numbered.BitsToInt8().Less(archsimd.BroadcastInt8x16(int8(chunk_sz))))
+			vec = vec.Masked(numbered.BitsToInt8().Less(broadcast_int8x16(int8(chunk_sz))))
 		}
 		prev_chunk_was_all_ascii = all_ascii(vec)
 		if prev_chunk_was_all_ascii { // also when the chunk is empty

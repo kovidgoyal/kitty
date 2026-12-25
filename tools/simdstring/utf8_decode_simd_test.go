@@ -11,6 +11,9 @@ import (
 )
 
 func TestUTF8DecodeBlocksAreUsed(t *testing.T) {
+	if simd_vector_size() == 0 {
+		t.Skip("CPU has no usable SIMD instructions")
+	}
 	// The block decoder must decode all but the tail of valid text, falling
 	// back to decoding chunks would give correct results, only slower
 	for _, run := range append(utf8_test_alphabet(t, "runs"), utf8_test_alphabet(t, "valid")...) {
