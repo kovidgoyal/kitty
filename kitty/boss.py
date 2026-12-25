@@ -218,6 +218,7 @@ from .utils import (
 from .window import CommandOutput, CwdRequest, Window, global_watchers
 
 if TYPE_CHECKING:
+    from .domain_startup import ConnectOnReopen
     from .domain_startup import Request as ConnectRequest
     from .fast_data_types import OSWindowSize
     from .rc.base import ResponseType
@@ -570,6 +571,7 @@ class Boss:
         cached_values: dict[str, Any],
         global_shortcuts: dict[str, SingleKey],
         talk_fd: int = -1,
+        connect_request: 'ConnectRequest | None' = None,
     ):
         self.drag_resize_of_window = WindowResizeDrag()
         self.atexit = Atexit()
@@ -630,6 +632,11 @@ class Boss:
             listen_fd,
         )
         self.args: CLIOptions = args
+        self.connect_on_reopen: 'ConnectOnReopen | None' = None
+        if connect_request is not None:
+            from .domain_startup import ConnectOnReopen
+
+            self.connect_on_reopen = ConnectOnReopen(connect_request, args)
         self.first_window_exit_code = FirstWindowExitCode() if args.exit_code_from_first_window else None
         self.mouse_handler: Callable[[WindowSystemMouseEvent], None] | None = None
         set_boss(self)
@@ -954,6 +961,13 @@ class Boss:
     @ac('win', 'New OS Window')
     def new_os_window(self, *args: str) -> None:
         self._new_os_window(args)
+
+    def application_reopen(self) -> None:
+        "The application was activated with no visible windows, for example, by clicking its icon in the macOS Dock"
+        if self.os_window_map or self.connect_on_reopen is None:
+            self.new_os_window()
+        else:
+            self.connect_on_reopen(self)
 
     @property
     def active_window_for_cwd(self) -> Window | None:

@@ -2165,7 +2165,7 @@ static bool
 on_application_reopen(int has_visible_windows) {
     if (cocoa_yield_reopen_to_other_instance()) return false;
     if (has_visible_windows) return true;
-    set_cocoa_pending_action(NEW_OS_WINDOW, NULL);
+    set_cocoa_pending_action(APPLICATION_REOPEN, NULL);
     return false;
 }
 
