@@ -38,3 +38,27 @@ func TestClickingTruncatedFamilyName(t *testing.T) {
 		}
 	}
 }
+
+func TestFamilyListNext(t *testing.T) {
+	for _, tc := range []struct {
+		start, delta   int
+		allow_wrapping bool
+		expected       int
+		moved          bool
+	}{
+		{0, 2, false, 2, true},
+		{0, 3, false, 0, false},
+		{1, 2, false, 1, false},
+		{1, 3, false, 1, false},
+		{1, -2, false, 1, false},
+		{2, 1, true, 0, true},
+		{0, -1, true, 2, true},
+	} {
+		f := FamilyList{}
+		f.UpdateFamilies([]string{"a", "b", "c"})
+		f.current_idx = tc.start
+		if moved := f.Next(tc.delta, tc.allow_wrapping); moved != tc.moved || f.current_idx != tc.expected {
+			t.Fatalf("Next(%d, %v) from %d: moved: %v index: %d", tc.delta, tc.allow_wrapping, tc.start, moved, f.current_idx)
+		}
+	}
+}

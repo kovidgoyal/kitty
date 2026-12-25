@@ -33,7 +33,7 @@ func (self *ThemesList) Next(delta int, allow_wrapping bool) bool {
 		return false
 	}
 	idx := self.current_idx + delta
-	if !allow_wrapping && (idx < 0 || idx > self.Len()) {
+	if !allow_wrapping && (idx < 0 || idx >= self.Len()) {
 		return false
 	}
 	for idx < 0 {
