@@ -654,6 +654,28 @@ func TestHistory(t *testing.T) {
 		ah("", "né")
 		rl.perform_action(ActionTerminateHistorySearchAndRestore, 1)
 	}
+
+	// Control characters, which can start escape codes, must be removed one at a time
+	for _, q := range [][]string{
+		{"é\x1b", "é", ""},
+		{"é\x1b[m", "é\x1b[", "é\x1b", "é", ""},
+		{"é\u009bm", "é\u009b", "é", ""},
+		{"né\n", "né", "n"},
+		{"a\tb", "a\t", "a", ""},
+		{"a\r\n", "a\r", "a", ""},
+		{"\né", "\n", ""},
+	} {
+		rl.perform_action(ActionHistoryIncrementalSearchBackwards, 1)
+		rl.text_to_be_added = q[0]
+		rl.perform_action(ActionAddText, 1)
+		for _, expected := range q[1:] {
+			rl.perform_action(ActionBackspace, 1)
+			if diff := cmp.Diff(expected, rl.history_search.query); diff != "" {
+				t.Fatalf("Unexpected search query after backspace in %#v:\n%s", q[0], diff)
+			}
+		}
+		rl.perform_action(ActionTerminateHistorySearchAndRestore, 1)
+	}
 }
 
 func TestHistoryWriteMergesWithFile(t *testing.T) {

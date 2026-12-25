@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -315,13 +317,29 @@ func (self *Readline) markup_history_search() {
 	self.input_state.cursor = *self.ensure_position_in_bounds(&cursor)
 }
 
-func (self *Readline) remove_text_from_history_search(num uint) uint {
-	query := self.history_search.query
-	num_removed := uint(0)
-	for ci := wcswidth.NewCellIterator(query).GotoEnd(); num_removed < num && ci.Backward(); num_removed++ {
-		query = query[:len(query)-len(ci.Current())]
+// Remove the last character of text, which is a whole cell, except that control
+// characters are removed one at a time
+func remove_last_char(text string) string {
+	if r, sz := utf8.DecodeLastRuneInString(text); unicode.IsControl(r) {
+		return text[:len(text)-sz]
 	}
-	self.history_search.query = query
+	// Control characters can start escape codes, which are not part of any
+	// cell, so only look for cells in the text after the last one
+	start := 0
+	if idx := strings.LastIndexFunc(text, unicode.IsControl); idx > -1 {
+		_, sz := utf8.DecodeRuneInString(text[idx:])
+		start = idx + sz
+	}
+	ci := wcswidth.NewCellIterator(text[start:]).GotoEnd()
+	ci.Backward()
+	return text[:len(text)-len(ci.Current())]
+}
+
+func (self *Readline) remove_text_from_history_search(num uint) uint {
+	num_removed := uint(0)
+	for ; num_removed < num && self.history_search.query != ""; num_removed++ {
+		self.history_search.query = remove_last_char(self.history_search.query)
+	}
 	self.add_text_to_history_search("") // update the search results
 	return num_removed
 }
