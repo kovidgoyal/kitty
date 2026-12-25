@@ -29,8 +29,8 @@ The programs are run in a *domain*, identified by its :ref:`address
 started when it is needed and exits once all the programs in it have ended. For
 other computers, see :ref:`domain_ssh`.
 
-To give domains short names and open them without quitting kitty, add the
-following to :file:`kitty.conf`:
+To give domains short names and have new windows/tabs open in the current
+domain, add the following to :file:`kitty.conf`:
 
 .. code-block:: conf
 
