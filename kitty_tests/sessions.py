@@ -326,6 +326,21 @@ class TestSessions(BaseTest):
                 boss.close_windows_no_confirm.assert_not_called()
                 boss.ring_bell_if_allowed.assert_called_once()
 
+    def test_active_session_when_closing_last_window_in_tab(self) -> None:
+        from kitty.boss import Boss
+        from kitty.tabs import Tab
+        from kitty.window_list import WindowList
+
+        tab = Tab.__new__(Tab)
+        tab.windows = WindowList(tab)
+        tab.created_in_session_name = 'work'
+
+        boss = SimpleNamespace(active_tab=tab)
+        self.assertFalse(tab)
+        self.ae(Boss.active_session.fget(cast(Boss, boss)), 'work')
+        boss.active_tab = None
+        self.ae(Boss.active_session.fget(cast(Boss, boss)), '')
+
     def test_session_matching_includes_inherited_windows(self) -> None:
         # Windows created in no session belong to the session of their tab, except
         # for OS window docks, both when matching session: queries and when

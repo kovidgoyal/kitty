@@ -351,6 +351,10 @@ Detailed list of changes
   are placed in and remain in the same cells. Also fix various bugs with images,
   Unicode placeholders and indentation on resize (:iss:`9285`)
 
+- Fix closing a tab switching to a tab from another session instead of one from
+  the same session when using :opt:`tab_bar_filter` with ``session:.``
+
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

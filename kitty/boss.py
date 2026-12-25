@@ -2142,7 +2142,8 @@ class Boss:
 
     @property
     def active_session(self) -> str:
-        if t := self.active_tab:
+        # A tab whose last window was just closed is falsy, but still has a session
+        if (t := self.active_tab) is not None:
             return w.effective_session_name if (w := t.active_window) else t.created_in_session_name
         return ''
 
