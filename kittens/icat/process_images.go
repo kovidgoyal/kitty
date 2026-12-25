@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -35,6 +34,27 @@ type input_arg struct {
 
 func is_http_url(arg string) bool {
 	return strings.HasPrefix(arg, "https://") || strings.HasPrefix(arg, "http://")
+}
+
+// add_images_in_dir recursively adds the images in the directory prefix, which
+// must end with a separator. Paths are built by concatenation as cleaning them
+// changes their meaning when .. follows a symlink, which filepath.WalkDir does.
+func add_images_in_dir(results []input_arg, arg, prefix string) ([]input_arg, error) {
+	entries, err := os.ReadDir(prefix)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		path := prefix + entry.Name()
+		if entry.IsDir() {
+			if results, err = add_images_in_dir(results, arg, path+utils.Sep); err != nil {
+				return nil, err
+			}
+		} else if strings.HasPrefix(utils.GuessMimeType(path), "image/") {
+			results = append(results, input_arg{arg: arg, value: path})
+		}
+	}
+	return results, nil
 }
 
 func process_dirs(args ...string) (results []input_arg, err error) {
@@ -59,21 +79,7 @@ func process_dirs(args ...string) (results []input_arg, err error) {
 					return nil, &fs.PathError{Op: "Stat", Path: arg, Err: err}
 				}
 				if s.IsDir() {
-					if err = filepath.WalkDir(arg, func(path string, d fs.DirEntry, walk_err error) error {
-						if walk_err != nil {
-							if d == nil {
-								err = &fs.PathError{Op: "Stat", Path: arg, Err: walk_err}
-							}
-							return walk_err
-						}
-						if !d.IsDir() {
-							mt := utils.GuessMimeType(path)
-							if strings.HasPrefix(mt, "image/") {
-								results = append(results, input_arg{arg: arg, value: path})
-							}
-						}
-						return nil
-					}); err != nil {
+					if results, err = add_images_in_dir(results, arg, strings.TrimRight(arg, utils.Sep)+utils.Sep); err != nil {
 						return nil, err
 					}
 				} else {

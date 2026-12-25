@@ -166,9 +166,11 @@ func desktop_file_id(relpath string) string {
 func (db *AppDatabase) scan_applications() {
 	seen := utils.NewSet[string](512)
 	for dir_priority, base := range db.dirs.ApplicationDirs() {
-		err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+		// The trailing separator makes WalkDir follow base if it is a symlink
+		root := base + utils.Sep
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
-				if path == base && errors.Is(err, fs.ErrNotExist) {
+				if path == root && errors.Is(err, fs.ErrNotExist) {
 					return fs.SkipDir
 				}
 				db.Errors = append(db.Errors, err)

@@ -120,12 +120,25 @@ func transmit_shm(imgd *image_data, frame_num int, frame *image_frame) (err erro
 	return
 }
 
+// absolute_path is like filepath.Abs() except that it does not clean the path,
+// which would change its meaning when .. follows a symlink
+func absolute_path(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return cwd + utils.Sep + path, nil
+}
+
 func transmit_file(imgd *image_data, frame_num int, frame *image_frame) (err error) {
 	is_temp := false
 	fname := ""
 	var data_size int
 	if frame.in_memory_bytes == nil {
-		fname, err = filepath.Abs(frame.filename)
+		fname, err = absolute_path(frame.filename)
 		if err != nil {
 			return fmt.Errorf("Failed to convert image data output file: %s to absolute path with error: %w", frame.filename, err)
 		}

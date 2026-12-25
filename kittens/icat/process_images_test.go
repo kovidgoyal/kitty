@@ -3,7 +3,9 @@ package icat
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +24,32 @@ func TestErrorKeepsInputSequenceNumber(t *testing.T) {
 	}
 	if imgd.input_sequence_number != 3 {
 		t.Fatalf("The error for input number 3 was reported with sequence number: %d", imgd.input_sequence_number)
+	}
+}
+
+func TestProcessSymlinkedDirectory(t *testing.T) {
+	orig := opts
+	defer func() { opts = orig }()
+	opts = &Options{Stdin: "no"}
+	tdir := t.TempDir()
+	link := filepath.Join(tdir, "link")
+	if err := os.Mkdir(filepath.Join(tdir, "pics"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tdir, "pics", "a.png"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("pics", link); err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range []string{filepath.Join(tdir, "pics"), link, link + "/"} {
+		results, err := process_dirs(arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].value != filepath.Join(arg, "a.png") {
+			t.Fatalf("Incorrect images found in %s: %v", arg, results)
+		}
 	}
 }
 
@@ -74,5 +102,53 @@ func TestDownloadStallTimeout(t *testing.T) {
 	}
 	if string(data) != "xxxxx" {
 		t.Fatalf("Slow download returned wrong data: %q", data)
+	}
+}
+
+func TestProcessDirectoryViaParentOfSymlink(t *testing.T) {
+	orig := opts
+	defer func() { opts = orig }()
+	opts = &Options{Stdin: "no"}
+	tdir := t.TempDir()
+	for _, d := range []string{"a/b", "a/sub", "c"} {
+		if err := os.MkdirAll(filepath.Join(tdir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"a/top.png", "a/sub/nested.png"} {
+		if err := os.WriteFile(filepath.Join(tdir, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(tdir, "a", "b"), filepath.Join(tdir, "c", "link")); err != nil {
+		t.Fatal(err)
+	}
+	// link/.. is "a", not "c", so the paths must not be cleaned lexically
+	arg := tdir + "/c/link/.."
+	results, err := process_dirs(arg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual := make([]string, len(results))
+	for i, r := range results {
+		actual[i] = r.value
+	}
+	if expected := []string{arg + "/sub/nested.png", arg + "/top.png"}; !slices.Equal(expected, actual) {
+		t.Fatalf("Incorrect images found: %v != %v", expected, actual)
+	}
+}
+
+func TestAbsolutePathIsNotCleaned(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual, err := absolute_path("link/../a.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expected := cwd + "/link/../a.png"; actual != expected {
+		t.Fatalf("%s != %s", expected, actual)
 	}
 }

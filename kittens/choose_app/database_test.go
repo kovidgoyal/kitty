@@ -294,3 +294,28 @@ text/plain=browser.desktop;
 		t.Fatalf("Incorrect MIME type for URL: %s", m)
 	}
 }
+
+func TestAppDatabaseSymlinkedDir(t *testing.T) {
+	tdir := t.TempDir()
+	real_dir := filepath.Join(tdir, "real")
+	if err := os.MkdirAll(real_dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real_dir, "viewer.desktop"), []byte("[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(tdir, "home"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real_dir, filepath.Join(tdir, "home", "applications")); err != nil {
+		t.Fatal(err)
+	}
+	// the data dir does not exist, which must not be reported as an error
+	db := new_app_database(&XDGDirs{DataHome: filepath.Join(tdir, "home"), DataDirs: []string{filepath.Join(tdir, "missing")}}, func(m string) []string { return []string{m} })
+	if len(db.Errors) != 0 {
+		t.Fatalf("Unexpected errors: %v", db.Errors)
+	}
+	if db.AppByID("viewer.desktop") == nil {
+		t.Fatalf("Application in symlinked directory not found")
+	}
+}
