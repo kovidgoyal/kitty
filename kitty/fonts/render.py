@@ -253,8 +253,10 @@ class setup_for_testing:
         main_face_descriptor: FontObject | None = None,
         symbol_map_paths: dict[tuple[int, int], str] | None = None,
         modify_font: dict[str, FontModification] | None = None,
+        main_face_is_italic: bool = False,
     ):
         self.family, self.size, self.dpi = family, size, dpi
+        self.main_face_is_italic = main_face_is_italic
         self.modify_font = modify_font or {}
         self.main_face_path = main_face_path
         self.main_face_descriptor = main_face_descriptor
@@ -274,9 +276,9 @@ class setup_for_testing:
         self.orig_desc_overrides = descriptor_overrides
         descriptor_overrides = {}
         if self.main_face_descriptor is not None:
-            descriptor_overrides[0] = self.main_face_descriptor, False, False
+            descriptor_overrides[0] = self.main_face_descriptor, False, self.main_face_is_italic
         elif self.main_face_path:
-            descriptor_overrides[0] = self.main_face_path, False, False
+            descriptor_overrides[0] = self.main_face_path, False, self.main_face_is_italic
         for i, path in enumerate(create_symbol_map(opts)[1]):
             descriptor_overrides[4 + i] = path, False, False  # the symbol_map faces follow the four text faces
         try:
