@@ -31,3 +31,19 @@ func TestUnicodeInputTableInSmallWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestUnicodeInputTableScrollsToSelectionOnResize(t *testing.T) {
+	codepoints := make([]rune, 0, 64)
+	for ch := rune(0x2190); ch < 0x2190+64; ch++ { // arrows
+		codepoints = append(codepoints, ch)
+	}
+	var q table
+	q.initialize("none", style.Context{AllowEscapeCodes: true})
+	q.set_codepoints(codepoints, NAME, 5)
+	// The current item is drawn in reverse video. All these sizes have the same number of items per page
+	for _, sz := range []struct{ rows, cols int }{{4, 40}, {1, 160}, {2, 80}, {4, 40}} {
+		if text := q.layout(sz.rows, sz.cols); !strings.Contains(text, "\x1b[7m") {
+			t.Fatalf("Selected item not visible at size: %dx%d", sz.cols, sz.rows)
+		}
+	}
+}
