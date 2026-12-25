@@ -675,7 +675,8 @@ harfbuzz_font_for_face(PyObject *self) {
 typedef struct {
     unsigned char *buf;
     size_t start_x, width, stride;
-    size_t trimmed_left; // columns removed by trim_borders(), for which bitmap_left is not adjusted
+    // Columns removed by trim_borders(). bitmap_left is not adjusted for those removed from the left.
+    size_t trimmed_left, trimmed_right;
     size_t rows;
     FT_Pixel_Mode pixel_mode;
     bool needs_free, rescaled;
@@ -703,6 +704,7 @@ trim_borders(ProcessedBitmap *ans, size_t extra) {
         }
         if (!column_has_text) {
             ans->width--;
+            ans->trimmed_right++;
             extra--;
         }
     }
@@ -726,6 +728,7 @@ populate_processed_bitmap(FT_GlyphSlotRec *slot, FT_Bitmap *bitmap, ProcessedBit
     } else ans->buf = bitmap->buffer;
     ans->start_x = 0;
     ans->trimmed_left = 0;
+    ans->trimmed_right = 0;
     ans->width = bitmap->width;
     ans->pixel_mode = bitmap->pixel_mode;
     ans->bitmap_top = slot->bitmap_top;
@@ -1287,9 +1290,15 @@ place_bitmap_in_canvas(
     // Calculate column bounds
     int32_t xoff = (int32_t)(x_offset + bm->bitmap_left);
     if (debug_placement) printf(" bitmap_left: %d xoff: %d", bm->bitmap_left, xoff);
-    // Columns already trimmed from the left count towards those outside the cell
-    if (xoff < 0) src.left += MAX(0, -xoff - (int32_t)bm->trimmed_left);
-    else dest.left = xoff;
+    if (xoff < 0) {
+        // Columns already trimmed from the left count towards those outside the cell
+        const int32_t outside = -xoff - (int32_t)bm->trimmed_left;
+        if (outside > 0) {
+            src.left += outside;
+            // Cropping them makes room for columns that were trimmed from the right
+            src.right += MIN((size_t)outside, bm->trimmed_right);
+        }
+    } else dest.left = xoff;
     // Move the dest start column back if the width overflows because of it, but only if we are not in a very long/infinite ligature
     if (glyph_num < 4 && dest.left > 0 && dest.left + bm->width > cell_width) {
         uint32_t extra = dest.left + bm->width - cell_width;

@@ -342,6 +342,9 @@ Detailed list of changes
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
+- Fix the right edge of some glyphs being cut off in right aligned or centered
+  fractionally scaled text
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

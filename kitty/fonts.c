@@ -1734,6 +1734,20 @@ render_filled_sprite(pixel *buf, unsigned num_glyphs, FontCellMetrics scaled_met
     } else memset(buf, 0xff, sizeof(buf[0]) * num_glyphs * scaled_metrics.cell_height * scaled_metrics.cell_width);
 }
 
+static unsigned
+inked_width(const pixel *canvas, unsigned width, unsigned height) {
+    unsigned ans = 0;
+    for (unsigned y = 0; y < height; y++, canvas += width) {
+        for (unsigned x = width; x > ans; x--) {
+            if (canvas[x - 1] & 0xff) {
+                ans = x;
+                break;
+            }
+        }
+    }
+    return ans;
+}
+
 static void
 apply_horizontal_alignment(
     pixel *canvas,
@@ -1751,7 +1765,8 @@ apply_horizontal_alignment(
 #else
     (void)was_colored;
 #endif
-    if (rf.subscale_n && rf.subscale_d && rf.align.horizontal && rf.subscale_n < rf.subscale_d) {
+    const bool align_subscaled = rf.subscale_n && rf.subscale_d && rf.align.horizontal && rf.subscale_n < rf.subscale_d;
+    if (align_subscaled) {
         delta = max_render_width - ri.rendered_width;
         if (rf.align.horizontal == 2) delta /= 2;
     } else if (center_glyph && num_glyphs && num_cells > 1 && ri.rendered_width < max_render_width) {
@@ -1759,23 +1774,11 @@ apply_horizontal_alignment(
         if (half > 1) delta = half;
     }
     delta -= ri.x;
+    // Ink can extend past the advance of a glyph, do not shift it off the canvas
+    if (align_subscaled && delta > 0) delta = MIN(delta, (int)(ri.canvas_width - inked_width(canvas, ri.canvas_width, canvas_height)));
     if (delta > 0) right_shift_canvas(canvas, ri.canvas_width, canvas_height, delta);
 }
 
-
-static unsigned
-inked_width(const pixel *canvas, unsigned width, unsigned height) {
-    unsigned ans = 0;
-    for (unsigned y = 0; y < height; y++, canvas += width) {
-        for (unsigned x = width; x > ans; x--) {
-            if (canvas[x - 1] & 0xff) {
-                ans = x;
-                break;
-            }
-        }
-    }
-    return ans;
-}
 
 static inline __attribute__((always_inline)) void
 render_group(
