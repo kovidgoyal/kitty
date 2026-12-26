@@ -11220,8 +11220,7 @@ set_marker(Screen *self, PyObject *args) {
         PyErr_SetString(PyExc_TypeError, "marker must be a callable");
         return NULL;
     }
-    self->marker = marker;
-    Py_INCREF(marker);
+    Py_XSETREF(self->marker, Py_NewRef(marker));
     screen_mark_all(self);
     Py_RETURN_NONE;
 }

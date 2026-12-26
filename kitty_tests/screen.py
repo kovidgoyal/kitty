@@ -4,6 +4,7 @@
 import os
 import re
 import struct
+import sys
 import tempfile
 import time
 
@@ -1311,6 +1312,14 @@ class TestScreen(BaseTest):
         s.smooth_scroll(1, -40)
         self.ae(str(s.line(1)), 'mark')
         self.ae(s.marked_cells(), [])
+
+    def test_replacing_marker(self):
+        s = self.create_screen()
+        marker = marker_from_text('a', 3)
+        count = sys.getrefcount(marker)
+        s.set_marker(marker)
+        s.set_marker(marker_from_text('b', 3))
+        self.ae(sys.getrefcount(marker), count)
 
     def test_user_marking(self):
 
