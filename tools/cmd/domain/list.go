@@ -131,7 +131,7 @@ func forget_domain(address Address) error {
 		}
 	}
 	if !found {
-		return fmt.Errorf("The domain %s is not remembered, only domains on other computers in which programs were left running are", address)
+		return fmt.Errorf("The domain %s is not remembered, only domains on other computers or in containers in which programs were left running are", address)
 	}
 	return nil
 }

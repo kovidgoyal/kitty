@@ -243,7 +243,7 @@ func EntryPoint(root *cli.Command) {
 		Name:             "ls",
 		Usage:            "[options] [domain ...]",
 		ShortDescription: "List the running domains and their windows",
-		HelpText:         "List the specified domains and the windows in them. Domains are either names from :file:`kitty.conf` or addresses. By default, all the domains running on this computer are listed, along with those on other computers in which kitty left programs running. The latter are not connected to, unless specified.",
+		HelpText:         "List the specified domains and the windows in them. Domains are either names from :file:`kitty.conf` or addresses. By default, all the domains running on this computer are listed, along with those on other computers or in containers in which kitty left programs running. The latter are not connected to, unless specified.",
 		Run: func(cmd *cli.Command, args []string) (int, error) {
 			opts := &ls_options{}
 			if err := cmd.GetOptionValues(opts); err != nil {
@@ -292,8 +292,8 @@ func EntryPoint(root *cli.Command) {
 	parent.AddSubCommand(&cli.Command{
 		Name:             "forget",
 		Usage:            "domain",
-		ShortDescription: "Forget a domain on another computer",
-		HelpText:         "Domains on other computers in which kitty left programs running are remembered, so that they can be offered when connecting to domains. This makes kitty forget such a domain, for example, because the computer no longer exists. The programs in the domain are not affected. The domain is either a name from :file:`kitty.conf` or an address.",
+		ShortDescription: "Forget a domain on another computer or in a container",
+		HelpText:         "Domains on other computers or in containers in which kitty left programs running are remembered, so that they can be offered when connecting to domains. This makes kitty forget such a domain, for example, because the computer no longer exists. The programs in the domain are not affected. The domain is either a name from :file:`kitty.conf` or an address.",
 		Run:              func(cmd *cli.Command, args []string) (int, error) { return run_forget(args) },
 	})
 	sc := parent.AddSubCommand(&cli.Command{
@@ -334,8 +334,8 @@ func EntryPoint(root *cli.Command) {
 	cc := parent.AddSubCommand(&cli.Command{
 		Name:             "connector",
 		Usage:            "address",
-		ShortDescription: "Used by kitty to connect to domains on other computers",
-		HelpText:         "Connect kitty to the :code:`kitten domain bridge` that is run on the other computer using ssh.",
+		ShortDescription: "Used by kitty to connect to domains on other computers or in containers",
+		HelpText:         "Connect kitty to the :code:`kitten domain bridge` that is run on the other computer, using ssh, or in the container.",
 		Hidden:           true,
 		Run: func(cmd *cli.Command, args []string) (int, error) {
 			opts := &connector_options{}

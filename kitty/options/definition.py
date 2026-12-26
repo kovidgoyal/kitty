@@ -3194,6 +3194,7 @@ domains. For example::
     domain work local:work
     domain shared unix:~/.shared-domain
     domain server ssh://user@example.com -o Compression=yes
+    domain dev podman://my-container
 
 Names cannot contain colons or spaces.
 """,

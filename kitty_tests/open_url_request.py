@@ -162,7 +162,7 @@ class TestOpenUrlRequest(BaseTest):
     def test_open_url_remote_files(self):
         self.set_options()
         remote = []
-        win = SimpleNamespace(open_url_handler=None, handle_remote_file=lambda *a: remote.append(a))
+        win = SimpleNamespace(open_url_handler=None, child=SimpleNamespace(remote_domain=''), handle_remote_file=lambda *a: remote.append(a))
         # The hostname of remote files is not known when they have none or localhost
         for u, expected in (('file:///x/y', ('', '/x/y')), ('file://localhost/x', ('', '/x')), ('file://h:22/x%20y', ('h:22', '/x y'))):
             remote.clear()

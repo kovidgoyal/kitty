@@ -1121,10 +1121,11 @@ class TestDomains(BaseTest):
 
     def test_domain_on_other_computer_is_not_trusted(self):
         from types import SimpleNamespace
-        from unittest.mock import patch
+        from unittest.mock import Mock, patch
 
         from kitty.domains import MAX_SCREEN_SIZE, DomainChild, ssh_cmdline_for_domain, wait_status_from
         from kitty.launch import get_env, parse_launch_args, remote_domain_for_launch
+        from kitty.utils import get_hostname
         from kitty.window import SaveAsSessionOptions, Window
 
         save_options = SaveAsSessionOptions()
@@ -1177,6 +1178,13 @@ class TestDomains(BaseTest):
             child.remote_domain = 'podman://c'
             Window.handle_remote_file(window, 'h', '/file')
             self.ae(json.loads(boss().run_kitten.call_args.args[-1])[1:], ['podman://c'])
+            # containers can have the same hostname as this computer
+            window.open_url_handler, window.handle_remote_file = None, Mock()
+            for netloc in ('', 'localhost', get_hostname()):
+                Window.open_url(window, f'file://{netloc}/a%20b', 1)
+                self.ae(window.handle_remote_file.call_args.args[1], '/a b')
+            self.ae(window.handle_remote_file.call_count, 3)
+            boss().open_url.assert_not_called()
             boss().run_kitten.reset_mock()
             child.foreground_processes = processes(['ssh', 'x'])
             Window.handle_remote_file(window, 'x', '/file')

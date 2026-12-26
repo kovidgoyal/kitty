@@ -1974,7 +1974,10 @@ class Window:
             except Exception:
                 return
             if not purl.scheme or purl.scheme == 'file':
-                if is_remote is None and purl.netloc:
+                if self.child.remote_domain:
+                    # containers can have the same hostname as this computer
+                    is_remote = True
+                elif is_remote is None and purl.netloc:
                     from .utils import get_hostname
 
                     remote_hostname = purl.netloc.partition(':')[0]

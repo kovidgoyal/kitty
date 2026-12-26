@@ -129,7 +129,8 @@ Detailed list of changes
   when kitty quits or is updated, using :option:`launch --domain`. Use
   :ac:`connect_domain` or :ref:`kitty +connect <domain_connect_cli>` to get their
   windows back, arranged as they were. Domains can be on :ref:`other computers
-  <domain_ssh>`, using ssh, can be used in session files with the new ``domain``
+  <domain_ssh>`, using ssh, or in :ref:`containers <domain_containers>`, using
+  podman, docker, distrobox or any other command. They can be used in session files with the new ``domain``
   keyword and can be :ref:`viewed read-only <domain_read_only>` by other kitty
   instances. Use :code:`kitten domain` to list them (:iss:`11109`)
 
