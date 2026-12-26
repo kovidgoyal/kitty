@@ -346,6 +346,8 @@ Detailed list of changes
 - Fix the right edge of some glyphs being cut off in right aligned or centered
   fractionally scaled text
 
+- Fix indentation created by moving the cursor being lost when a window is made
+  so narrow that the indentation fills a row and then wide again (:iss:`9285`)
 
 - Graphics protocol: Fix images on the alternate screen, and on whichever
   screen was not being shown, moving away from their text when the number of

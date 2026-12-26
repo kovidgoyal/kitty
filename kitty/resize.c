@@ -94,6 +94,23 @@ init_src_line_basic(Rewrap *r, index_type y, Line *dest, bool update_state) {
 }
 
 static bool
+trailing_blanks_are_padding(Rewrap *r, index_type num_blanks) {
+    // Whether the blanks at the end of the current src line, which continues on
+    // the next one, are part of the text, for example, the cursor was moved over
+    // them to indent the text after them. Otherwise, they are there only because
+    // the next char was too wide to fit in them, see keep_padding_before_wide_char().
+    // The space next to multiline chars is always treated as left by them.
+    if (r->current_src_line_has_multline_cells || r->src.y + 1 >= r->num_content_lines_before + r->src.hb_count) return false;
+    init_src_line_basic(r, r->src.y + 1, &r->src.scratch_line, false);
+    const CPUCell *cells = r->src.scratch_line.cpu_cells;
+    if (cells[0].is_multicell) return !cells[0].y && mcd_x_limit(cells) <= num_blanks;
+    if (cells[src_xnum - 1].next_char_was_wrapped) return true;
+    index_type x = 0;
+    while (x < src_xnum && cells[x].ch_and_idx == BLANK_CHAR) x++;
+    return x < src_xnum;
+}
+
+static bool
 init_src_line(Rewrap *r) {
     bool newline_needed = !r->prev_src_line_ended_with_wrap;
     init_src_line_basic(r, r->src.y, &r->src.line, true);
@@ -109,6 +126,7 @@ init_src_line(Rewrap *r) {
             r->current_src_line_has_multline_cells = true;
             break;
         }
+    if (r->src_x_limit < src_xnum && r->prev_src_line_ended_with_wrap && trailing_blanks_are_padding(r, src_xnum - r->src_x_limit)) r->src_x_limit = src_xnum;
     return newline_needed;
 }
 
@@ -230,8 +248,21 @@ find_space_in_dest_line(Rewrap *r, index_type num_cells) {
 }
 
 static void
+keep_padding_before_wide_char(Rewrap *r) {
+    // The next char is wrapped to the next row and can leave blanks after the
+    // last cell copied to this row. If that cell is blank as well, make it a
+    // space, so that the next rewrap can tell them apart.
+    if (!r->dest.x) return;
+    CPUCell *c = r->dest.line.cpu_cells + r->dest.x - 1;
+    if (c->ch_and_idx == BLANK_CHAR && !c->is_multicell) cell_set_char(c, ' ');
+}
+
+static void
 find_space_in_dest(Rewrap *r, index_type num_cells) {
-    while (!find_space_in_dest_line(r, num_cells)) next_dest_line(r, true);
+    while (!find_space_in_dest_line(r, num_cells)) {
+        if (num_cells > 1) keep_padding_before_wide_char(r);
+        next_dest_line(r, true);
+    }
 }
 
 static void
@@ -341,6 +372,7 @@ fast_copy_src_to_dest(Rewrap *r) {
     CPUCell *c;
     while (r->src.x < r->src_x_limit) {
         if (r->dest.x >= dest_xnum) {
+            if (r->src.line.cpu_cells[r->src.x].is_multicell) keep_padding_before_wide_char(r);
             next_dest_line(r, true);
             if (r->current_dest_line_has_multiline_cells) {
                 multiline_copy_src_to_dest(r);

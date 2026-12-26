@@ -4,6 +4,7 @@ package vt
 
 import (
 	"fmt"
+	"slices"
 )
 
 var _ = fmt.Print
@@ -86,6 +87,22 @@ func (r *rewrap_state) init_src_line_basic(y uint, update_state bool) Line {
 	return r.src_hb.Line(r.src_hb_count - y - 1)
 }
 
+// Whether the blanks at the end of the current src line, which continues on
+// the next one, are part of the text, for example, the cursor was moved over
+// them to indent the text after them. Otherwise, they are there only because
+// the next char was too wide to fit in them, see keep_padding_before_wide_char().
+// The space next to multiline chars is always treated as left by them.
+func (r *rewrap_state) trailing_blanks_are_padding(num_blanks uint) bool {
+	if r.current_src_line_has_multline_cells || r.src_y+1 >= r.num_content_lines_before+r.src_hb_count {
+		return false
+	}
+	cells := r.init_src_line_basic(r.src_y+1, false).Cells
+	if c := &cells[0]; c.W2.Is_multicell() != 0 {
+		return c.W2.Y() == 0 && c.multicell_x_limit() <= num_blanks
+	}
+	return cells[len(cells)-1].W1.Next_char_was_wrapped() != 0 || slices.ContainsFunc(cells, func(c Cell) bool { return c.Ch != 0 })
+}
+
 // Returns true if a new dest line is needed for the src line
 func (r *rewrap_state) init_src_line() bool {
 	newline_needed := !r.prev_src_line_ended_with_wrap
@@ -105,6 +122,9 @@ func (r *rewrap_state) init_src_line() bool {
 			r.current_src_line_has_multline_cells = true
 			break
 		}
+	}
+	if r.src_x_limit < r.src_xnum() && r.prev_src_line_ended_with_wrap && r.trailing_blanks_are_padding(r.src_xnum()-r.src_x_limit) {
+		r.src_x_limit = r.src_xnum()
 	}
 	return newline_needed
 }
@@ -248,8 +268,22 @@ func (r *rewrap_state) find_space_in_dest_line(num_cells uint) bool {
 	return false
 }
 
+// The next char is wrapped to the next row and can leave blanks after the last
+// cell copied to this row. If that cell is blank as well, make it a space, so
+// that the next rewrap can tell them apart.
+func (r *rewrap_state) keep_padding_before_wide_char() {
+	if r.dest_x > 0 {
+		if c := &r.dest_line.Cells[r.dest_x-1]; c.Ch == 0 && c.W2.Is_multicell() == 0 {
+			c.SetChar(' ')
+		}
+	}
+}
+
 func (r *rewrap_state) find_space_in_dest(num_cells uint) {
 	for !r.find_space_in_dest_line(num_cells) {
+		if num_cells > 1 {
+			r.keep_padding_before_wide_char()
+		}
 		r.next_dest_line(true)
 	}
 }
@@ -345,6 +379,9 @@ func (r *rewrap_state) multiline_copy_src_to_dest() {
 func (r *rewrap_state) fast_copy_src_to_dest() {
 	for r.src_x < r.src_x_limit {
 		if r.dest_x >= r.dest_xnum() {
+			if r.src_line.Cells[r.src_x].W2.Is_multicell() != 0 {
+				r.keep_padding_before_wide_char()
+			}
 			r.next_dest_line(true)
 			if r.current_dest_line_has_multiline_cells {
 				r.multiline_copy_src_to_dest()
