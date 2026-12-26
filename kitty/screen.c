@@ -421,6 +421,7 @@ rewrap(
     unsigned int columns,
     index_type *nclb,
     index_type *ncla,
+    index_type *main_lines_lost,
     CursorTrack *cursor,
     CursorTrack *main_saved_cursor,
     CursorTrack *alt_saved_cursor,
@@ -518,6 +519,7 @@ rewrap(
     bidi_buffer_rewrapped(screen, screen->alt_linebuf);
     bidi_note_maybe_unstamp(screen->main_linebuf);
     bidi_note_maybe_unstamp(screen->alt_linebuf);
+    *main_lines_lost = mr.num_content_lines_before > mr.num_content_lines_after ? mr.num_content_lines_before - mr.num_content_lines_after : 0;
     if (main_is_active) {
         *nclb = mr.num_content_lines_before;
         *ncla = mr.num_content_lines_after;
@@ -2389,7 +2391,7 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     columns = MAX(1u, columns);
 
     bool is_main = self->linebuf == self->main_linebuf;
-    index_type num_content_lines_before, num_content_lines_after;
+    index_type num_content_lines_before, num_content_lines_after, main_lines_lost;
     bool main_has_blank_line = false, alt_has_blank_line = false;
     if (is_main) {
         main_has_blank_line = preserve_blank_output_start_line(self->cursor, self->linebuf);
@@ -2419,17 +2421,28 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
         prompt_copy = (PyObject *)alloc_linebuf(self->lines, self->columns, self->text_cache);
         num_of_prompt_lines = prevent_current_prompt_from_rewrapping(self, (LineBuf *)prompt_copy, &num_of_prompt_lines_above_cursor);
     }
-    if (!rewrap(self, lines, columns, &num_content_lines_before, &num_content_lines_after, &cursor, &main_saved_cursor, &alt_saved_cursor, is_main))
+    if (!rewrap(
+            self,
+            lines,
+            columns,
+            &num_content_lines_before,
+            &num_content_lines_after,
+            &main_lines_lost,
+            &cursor,
+            &main_saved_cursor,
+            &alt_saved_cursor,
+            is_main))
         return false;
     setup_cursor(cursor);
     /* printf("old_cursor: (%u, %u) new_cursor: (%u, %u) beyond_content: %d\n", self->cursor->x, self->cursor->y, cursor.after.x, cursor.after.y,
      * cursor.is_beyond_content); */
     setup_cursor(main_saved_cursor);
     grman_remove_all_cell_images(self->main_grman);
-    grman_resize(self->main_grman, self->lines, lines, self->columns, columns, num_content_lines_before, num_content_lines_after);
+    grman_resize(self->main_grman, self->columns == columns ? main_lines_lost : 0);
     setup_cursor(alt_saved_cursor);
     grman_remove_all_cell_images(self->alt_grman);
-    grman_resize(self->alt_grman, self->lines, lines, self->columns, columns, num_content_lines_before, num_content_lines_after);
+    // the lines of the alternate screen are cut off at the bottom, they do not move
+    grman_resize(self->alt_grman, 0);
 #undef setup_cursor
     /* printf("\nold_size: (%u, %u) new_size: (%u, %u)\n", self->columns, self->lines, columns, lines); */
     index_type old_columns_for_tabs = self->columns;

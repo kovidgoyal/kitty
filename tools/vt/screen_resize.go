@@ -85,9 +85,11 @@ func (self *Screen) Resize(lines, columns uint) error {
 		num_content_lines_before, num_content_lines_after = mr.num_content_lines_before, mr.num_content_lines_after
 	}
 	self.main_grman.remove_all_cell_images()
-	self.main_grman.resize(self.columns, columns, num_content_lines_before, num_content_lines_after)
+	if self.columns == columns && mr.num_content_lines_before > mr.num_content_lines_after {
+		self.main_grman.resize(mr.num_content_lines_before - mr.num_content_lines_after)
+	}
 	self.alt_grman.remove_all_cell_images()
-	self.alt_grman.resize(self.columns, columns, num_content_lines_before, num_content_lines_after)
+	// the lines of the alternate screen are cut off at the bottom, they do not move, nor do its images
 	for _, c := range []*cursor_track{cursor, main_saved, alt_saved} {
 		c.after_x, c.after_y = c.dest_x, c.dest_y
 		c.is_beyond_content = num_content_lines_before > 0 && self.Cursor.Y >= num_content_lines_before

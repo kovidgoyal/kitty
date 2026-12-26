@@ -793,6 +793,23 @@
       {"comment": "The token is for the window, the images of the alternate screen are read with it too", "input": "\\x1b[?1049h"},
       {"graphics": "a=t,i=1,s=1,v=1,f=24,q=1", "payload": "pqr", "written": ""},
       {"graphics": "a=r,i=1", "payload": "another secret", "written": "\\x1b_Gi=1,r=1,f=24,s=1,v=1,m=0;cHFy\\x1b\\\\"}
+    ]},
+    {"name": "graphics_resize_alternate_screen", "screen": {"cols": 10, "lines": 6}, "steps": [
+      {"input": "\\x1b[?1049h\\x1b[6;1Hbottom\\x1b[2;3H"},
+      {"comment": "The images of the alternate screen stay in their cells, as its text does", "graphics": "a=T,f=24,s=10,v=20,i=1,C=1,q=2", "payload": {"repeat": "x", "times": 600}},
+      {"ops": [["resize", 4, 10]], "layers": [{"dest_rect": [-0.6, -0.5, -0.4, 0]}]},
+      {"comment": "Images cut off by the resize are still there when the screen is made larger", "ops": [["resize", 1, 2]], "layer_count": 0},
+      {"ops": [["resize", 4, 10]], "layers": [{"dest_rect": [-0.6, -0.5, -0.4, 0]}]}
+    ]},
+    {"name": "graphics_resize_inactive_screen", "screen": {"cols": 10, "lines": 6, "scrollback": 10}, "steps": [
+      {"input": "1\\r\\n2\\r\\n3\\r\\n4\\r\\n5\\r\\nimg"},
+      {"graphics": "a=T,f=24,s=10,v=20,i=1,C=1,q=2", "payload": {"repeat": "x", "times": 600}},
+      {"comment": "The images of the main screen move with its lines, whatever the number of lines of the alternate screen", "input": "\\x1b[?1049h\\x1b[Hx"},
+      {"ops": [["resize", 3, 10]], "input": "\\x1b[?1049l", "lines": {"2": "img"}, "layers": [{"dest_rect": [-0.4, 0.333333, -0.2, 1]}]},
+      {"screen": {}, "input": "img"},
+      {"graphics": "a=T,f=24,s=10,v=20,i=1,C=1,q=2", "payload": {"repeat": "x", "times": 600}},
+      {"input": "\\x1b[?1049h\\x1b[6;1Hbottom"},
+      {"ops": [["resize", 4, 10]], "input": "\\x1b[?1049l", "lines": {"0": "img"}, "layers": [{"dest_rect": [-0.4, -1, -0.2, -0.5]}]}
     ]}
   ]
 }

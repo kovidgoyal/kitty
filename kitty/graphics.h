@@ -352,7 +352,7 @@ void grman_smooth_scroll_images(GraphicsManager *self, const SmoothScrollImageDa
 void grman_smooth_scroll_release_images(
     GraphicsManager *self, uint32_t region_id, int32_t left, int32_t top, int32_t right, int32_t bottom, bool horizontal, bool clip_before, CellPixelSize cell);
 bool grman_has_any_images(GraphicsManager *self);
-void grman_resize(GraphicsManager *, index_type, index_type, index_type, index_type, index_type, index_type);
+void grman_resize(GraphicsManager *, index_type num_lines_scrolled_off);
 void grman_rescale(GraphicsManager *self, CellPixelSize fg);
 // The rows of a vertically scrolling smooth scroll region. The cell images
 // moving with it that are outside these rows are in its overflow buffers.

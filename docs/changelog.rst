@@ -347,6 +347,10 @@ Detailed list of changes
   fractionally scaled text
 
 
+- Graphics protocol: Fix images on the alternate screen, and on whichever
+  screen was not being shown, moving away from their text when the number of
+  rows in the window is reduced (:iss:`9285`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -3445,26 +3445,17 @@ end:
 // }}}
 
 void
-grman_resize(
-    GraphicsManager *self,
-    index_type old_lines UNUSED,
-    index_type lines UNUSED,
-    index_type old_columns,
-    index_type columns,
-    index_type num_content_lines_before,
-    index_type num_content_lines_after) {
+grman_resize(GraphicsManager *self, index_type num_lines_scrolled_off) {
     ImageRef *ref;
     Image *img;
     set_layers_dirty(self);
-    if (columns == old_columns && num_content_lines_before > num_content_lines_after) {
-        const unsigned int vertical_shrink_size = num_content_lines_before - num_content_lines_after;
-        iter_images(self) {
-            img = i.data->val;
-            iter_refs(img) {
-                ref = i.data->val;
-                if (ref->is_virtual_ref || is_cell_image(ref)) continue;
-                ref->start_row -= vertical_shrink_size;
-            }
+    if (!num_lines_scrolled_off) return;
+    iter_images(self) {
+        img = i.data->val;
+        iter_refs(img) {
+            ref = i.data->val;
+            if (ref->is_virtual_ref || is_cell_image(ref)) continue;
+            ref->start_row -= num_lines_scrolled_off;
         }
     }
 }

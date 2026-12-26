@@ -420,16 +420,16 @@ func (self *graphics_manager) clear(all bool) {
 	self.filter_refs(filter, true, false, false)
 }
 
-// The rows lost when the screen was resized, the placements move up with the rest of the content. Matches grman_resize()
-func (self *graphics_manager) resize(old_columns, columns, num_content_lines_before, num_content_lines_after uint) {
-	if columns == old_columns && num_content_lines_before > num_content_lines_after {
-		vertical_shrink_size := int32(num_content_lines_before - num_content_lines_after)
-		for _, img := range self.images {
-			for _, ref := range img.refs {
-				if ref.is_virtual_ref || ref.is_cell_image() {
-					continue
-				}
-				ref.start_row -= vertical_shrink_size
+// The lines that scrolled off the top when the screen was resized, the placements move up with the rest of the content.
+// Matches grman_resize()
+func (self *graphics_manager) resize(num_lines_scrolled_off uint) {
+	if num_lines_scrolled_off == 0 {
+		return
+	}
+	for _, img := range self.images {
+		for _, ref := range img.refs {
+			if !ref.is_virtual_ref && !ref.is_cell_image() {
+				ref.start_row -= int32(num_lines_scrolled_off)
 			}
 		}
 	}
