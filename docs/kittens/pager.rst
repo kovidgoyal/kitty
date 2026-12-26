@@ -86,6 +86,19 @@ The keys can be changed in :file:`pager.conf`, see :ref:`below
 <pager_configuration>`.
 
 
+.. _pager_continuous_scrolling:
+
+Continuous scrolling
+-----------------------
+
+To read without pressing keys, press :kbd:`ctrl+j` to have the text scroll down
+on its own, or :kbd:`ctrl+k` to scroll up. Pressing the same key again speeds
+up, the other one slows down. :kbd:`space` pauses and resumes and :kbd:`esc`
+stops. Moving in the text and searching keep it going, most other actions stop
+it. At the end of text that is still being read, it waits for more. The initial
+speed is set by :opt:`kitten-pager.auto_scroll_speed`.
+
+
 .. _pager_cursor_mode:
 
 Cursor mode

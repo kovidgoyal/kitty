@@ -172,6 +172,7 @@ func (self *app) show_help() error {
 	h.scrollbar.in_use = func(ids ...uint32) bool { return self.src.ImageIdsUsed(ids...) }
 	h.on_quit = func() error {
 		self.help = nil
+		h.auto_scroller.Stop()
 		// the scrollbar of the pager can have the same ids
 		h.scrollbar.hide(h.term, true)
 		h.scrollbar_pointer(0, false)

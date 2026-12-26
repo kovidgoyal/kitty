@@ -67,6 +67,8 @@ Action                            Shortcut
 Quit                              :kbd:`Q`
 Scroll line up                    :kbd:`K`, :kbd:`Up`
 Scroll line down                  :kbd:`J`, :kbd:`Down`
+Scroll down continuously          :kbd:`Ctrl+J`
+Scroll up continuously            :kbd:`Ctrl+K`
 Scroll page up                    :kbd:`PgUp`
 Scroll page down                  :kbd:`PgDn`
 Scroll to top                     :kbd:`Home`
@@ -89,6 +91,17 @@ Scroll to previous match          :kbd:`<`, :kbd:`,`
 Copy selection to clipboard       :kbd:`y`
 Copy selection or exit            :kbd:`Ctrl+C`
 ===========================       ===========================
+
+.. _diff_continuous_scrolling:
+
+Continuous scrolling
+------------------------
+
+To read a diff without pressing keys, press :kbd:`ctrl+j` to have it scroll
+down on its own, or :kbd:`ctrl+k` to scroll up. Pressing the same key again
+speeds up, the other one slows down. :kbd:`space` pauses and resumes and
+:kbd:`esc` stops. Scrolling and searching keep it going, other actions stop it.
+The initial speed is set by :opt:`kitten-diff.auto_scroll_speed`.
 
 
 Integrating with git

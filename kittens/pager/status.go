@@ -293,6 +293,7 @@ func (self *app) status_line(pos string) string {
 	if self.filter != nil {
 		add("&"+self.filter.pattern, "", false)
 	}
+	add(self.auto_scroller.Status(), "", false)
 	add(self.message, "", false)
 	if e := self.input_error.Load(); e != nil {
 		add((*e).Error(), palette_status_color(1), true)

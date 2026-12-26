@@ -192,6 +192,12 @@ func (self *app) scroll_smoothly(horizontal bool, pixels float64) (err error) {
 	}
 	// the rows (columns) the cells move by, see the protocol docs
 	shift, offset := scrolling.RowShift(sm.offset, sm.cell, d)
+	if shift == 0 {
+		// no cells move, so nothing has to be drawn
+		sm.pos, sm.offset = sm.pos+d, offset
+		self.term.scroll_region_to(sm.pos)
+		return nil
+	}
 	var moved int
 	if horizontal {
 		moved, err = v.ScrollColumns(shift)

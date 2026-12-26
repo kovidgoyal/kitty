@@ -84,6 +84,8 @@ type Handler struct {
 	// the screen lines of the diff after the ones displayed in the sticky
 	// header, indexed from zero.
 	scroller scrolling.Scroller
+	// Scrolls the diff continuously, see auto_scroll.go
+	auto_scroller *scrolling.AutoScroller
 	// line_starts[i] is the index of the first screen line of logical line i
 	line_starts      []int
 	num_screen_lines int
@@ -191,6 +193,7 @@ func (self *Handler) on_color_scheme_change(cp loop.ColorPreference) error {
 func (self *Handler) initialize() {
 	self.rl = readline.New(self.lp, readline.RlInit{DontMarkPrompts: true, Prompt: "/"})
 	self.scroller = scrolling.Scroller{Id: diff_region_id, Capacity: diff_region_capacity, Paint: self.paint_row}
+	self.init_auto_scroll()
 	self.lp.OnEscapeCode = self.on_escape_code
 	self.lp.OnColorSchemeChange = self.on_color_scheme_change
 	image_collection = graphics.NewImageCollection()
@@ -624,6 +627,9 @@ func (self *Handler) draw_status_line() {
 			counts = statusline_format(fmt.Sprintf("%d matches", self.current_search.Len()))
 		}
 		suffix := counts + "  " + sp
+		if s := self.auto_scroller.Status(); s != "" {
+			suffix = statusline_format(s) + "  " + suffix
+		}
 		prefix := statusline_format(":")
 		filler := strings.Repeat(" ", utils.Max(0, self.screen_size.columns-wcswidth.Stringwidth(prefix)-wcswidth.Stringwidth(suffix)))
 		self.lp.QueueWriteString(prefix + filler + suffix)
@@ -694,6 +700,9 @@ func (self *Handler) on_key_event(ev *loop.KeyEvent) error {
 		}
 		return nil
 	}
+	if self.on_auto_scroll_key(ev) {
+		return nil
+	}
 	if self.current_search != nil && ev.MatchesPressOrRepeat("esc") {
 		self.current_search = nil
 		self.draw_screen()
@@ -702,6 +711,10 @@ func (self *Handler) on_key_event(ev *loop.KeyEvent) error {
 	ac := self.shortcut_tracker.Match(ev, conf.KeyboardShortcuts)
 	if ac != nil {
 		ev.Handled = true
+		// holding the key down must not change the speed
+		if ac.Name == "auto_scroll" && ev.Type == loop.REPEAT {
+			return nil
+		}
 		return self.dispatch_action(ac.Name, ac.Args)
 	}
 	return nil
@@ -836,7 +849,15 @@ func parse_start_search_args(args string) (is_regex, is_backward bool) {
 }
 
 func (self *Handler) dispatch_action(name, args string) error {
+	// Moving in the diff, and typing a search, do not stop continuous scrolling
 	switch name {
+	case `auto_scroll`, `scroll_by`, `scroll_to`, `start_search`:
+	default:
+		self.stop_auto_scroll()
+	}
+	switch name {
+	case `auto_scroll`:
+		return self.start_auto_scroll(args)
 	case `quit`:
 		self.lp.Quit(0)
 	case `copy_to_clipboard`:
