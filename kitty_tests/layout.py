@@ -24,6 +24,7 @@ class Window:
     is_modal_popup = False
     border_flash_on = False
     overlay_type = OverlayType.transient
+    effective_session_name = ''
 
     def __init__(self, win_id, overlay_for=None, overlay_window_id=None):
         self.id = win_id

@@ -273,6 +273,8 @@ class Tab:  # {{{
     has_indeterminate_progress: bool = False
     last_focused_window_with_progress_id: int = 0
     allow_relayouts: bool = True
+    # The session of the last window to leave this tab, see current_session_name
+    emptied_session_name: str = ''
 
     def __init__(
         self,
@@ -374,6 +376,17 @@ class Tab:  # {{{
             window.apply_options(is_active and aw is window)
         self.set_enabled_layouts(get_options().enabled_layouts)
 
+    @property
+    def current_session_name(self) -> str:
+        """
+        The session of the active window. Once this tab has no windows of its own,
+        which is the case while it is being closed, that of the last one to leave it.
+        """
+        if not self.windows.has_tab_windows:
+            return self.emptied_session_name or self.created_in_session_name
+        w = self.active_window
+        return self.created_in_session_name if w is None else w.effective_session_name
+
     def os_window_docks_changed(self) -> None:
         "Re-layout the other tabs in the OS window, as the space they reserve for the OS window docks has changed"
         if (tm := self.tab_manager_ref()) is not None:
@@ -400,6 +413,7 @@ class Tab:  # {{{
             self.current_layout: Layout = cl
             self._current_layout_name = clname
             self.mark_tab_bar_dirty()
+        other_tab.emptied_session_name = other_tab.current_session_name
         for window in other_tab.windows:
             detach_window(other_tab.os_window_id, other_tab.id, window.id)
         # Each WindowList must keep referring to the OS window docks and floats of the OS window its tab is in
@@ -1612,7 +1626,11 @@ class Tab:  # {{{
         had_normal_windows = bool(self.windows.groups)
         orphans_before = list(self.windows.orphaned_docks)
         num_os_window_docks = len(self.windows.os_window_docks)
+        had_tab_windows = self.windows.has_tab_windows
+        session_name = window.effective_session_name
         self.windows.remove_window(window)
+        if had_tab_windows and not self.windows.has_tab_windows:
+            self.emptied_session_name = session_name
         if num_os_window_docks != len(self.windows.os_window_docks):
             self.os_window_docks_changed()
         if destroy:

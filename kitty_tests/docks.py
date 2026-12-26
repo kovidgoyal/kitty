@@ -66,6 +66,8 @@ class SpacingWindow(CountingWindow):
 class OSWindowTab:
     "A tab in an OS window that can host the OS window docks"
 
+    current_session_name = ''
+
     def __init__(self, tm, tab_id, *window_ids):
         self.id = tab_id
         self.tm = tm

@@ -2144,10 +2144,9 @@ class Boss:
 
     @property
     def active_session(self) -> str:
-        # A tab whose last window was just closed is falsy, but still has a session
-        if (t := self.active_tab) is not None:
-            return w.effective_session_name if (w := t.active_window) else t.created_in_session_name
-        return ''
+        # Not a truthiness test as a tab whose last window was just closed is falsy
+        t = self.active_tab
+        return '' if t is None else t.current_session_name
 
     @property
     def all_loaded_session_names(self) -> Iterator[str]:

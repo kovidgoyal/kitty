@@ -413,8 +413,9 @@ class TestSessions(BaseTest):
             ]
             os_window_dock = windows[3]
             groups = [Group(w) for w in windows[:3]]
-            tab.windows = fake_window_list(groups, active_group=groups[1], is_in_os_window_scope=lambda w: w is os_window_dock)
+            tab.windows = fake_window_list(groups, active_group=groups[1], is_in_os_window_scope=lambda w: w is os_window_dock, has_tab_windows=True)
             tab.active_window = windows[1]
+            tab.current_session_name = cast(property, Tab.current_session_name).__get__(tab)
             tab.serialize_state_as_session = partial(Tab.serialize_state_as_session, cast(Tab, tab))
             tm = SimpleNamespace(tabs=[tab], active_tab=tab, wm_class='', wm_name='', os_window_docks=(), os_window_floats=())
             tm.serialize_state_as_session = partial(TabManager.serialize_state_as_session, cast(TabManager, tm))
@@ -1285,6 +1286,7 @@ class TestSessions(BaseTest):
             name = cwd = ''
             cwd_is_expanded = False
             enabled_layouts, _last_used_layout, _current_layout_name = ['tall'], None, ''
+            emptied_session_name, current_session_name = '', Tab.current_session_name
 
             def __init__(self, tm: 'FakeTabManager', session: str, *windows: FakeWindow) -> None:
                 self.id, self.os_window_id, self.created_in_session_name = next(ids), tm.os_window_id, session
@@ -1301,6 +1303,10 @@ class TestSessions(BaseTest):
 
             def __len__(self) -> int:
                 return len(self.windows)
+
+            @property
+            def active_window(self) -> FakeWindow | None:
+                return cast('FakeWindow | None', self.windows.active_window)
 
             def __iter__(self) -> Iterator[FakeWindow]:
                 return iter(cast(Iterator[FakeWindow], self.windows))
@@ -1391,7 +1397,24 @@ class TestSessions(BaseTest):
             return w.effective_session_name, tab.created_in_session_name, tm.created_in_session_name
 
         patches = (patch('kitty.tabs.detach_window'), patch('kitty.tabs.attach_window'), patch('kitty.boss.current_os_window', return_value=1))
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1], patches[2], patch('kitty.tabs.remove_window'):
+            # A tab emptied by its last window being closed or moved away, or by being moved itself, is still in the
+            # session of that window while it is removed, even when the tab is in another session
+            for how in ('close', 'move window', 'move tab'):
+                boss = world()[0]
+                last = FakeWindow('b')
+                tab = FakeTab(boss.os_window_map[1], '', last)
+                self.ae(tab.current_session_name, 'b', how)
+                match how:
+                    case 'close':
+                        cast(Tab, tab).remove_window(cast(RealWindow, last))
+                    case 'move window':
+                        cast(Boss, boss)._move_window_to(cast(RealWindow, last), 'new')
+                    case 'move tab':
+                        cast(Boss, boss)._move_tab_to(cast(Tab, tab), 2)
+                self.assertFalse(tab, how)
+                self.ae(tab.current_session_name, 'b', how)
+
             # A window keeps its own session, which may be none, wherever it goes. New tabs and OS Windows made for it
             # belong to its effective session, a window of no session in an existing tab belongs to that tab's session.
             # (window, target_tab_id, target_os_window_id) -> (window session, its tab's session, its OS Window's session)
