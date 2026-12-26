@@ -1863,8 +1863,17 @@ def parse_options_for_map(val: str) -> tuple[KeyMapOptions, str]:
     expecting_arg = ''
     ans = KeyMapOptions()
     s = Shlex(val)
-    while (tok := s.next_word())[0] > -1:
-        x = tok[1]
+    while True:
+        try:
+            pos, x = s.next_word()
+        except ValueError:
+            # The key being mapped can be a quote or a backslash, which on its
+            # own is not a valid shell word
+            if expecting_arg or val.startswith('--', s.word_start):
+                raise
+            return ans, val[s.word_start :]
+        if pos < 0:
+            break
         if expecting_arg:
             object.__setattr__(ans, expecting_arg, key_map_option_converters[expecting_arg](x))
             expecting_arg = ''
@@ -1879,7 +1888,7 @@ def parse_options_for_map(val: str) -> tuple[KeyMapOptions, str]:
                 object.__setattr__(ans, k, key_map_option_converters[k](v))
                 expecting_arg = ''
         else:
-            return ans, val[tok[0] :]
+            return ans, val[pos:]
     return ans, ''
 
 
