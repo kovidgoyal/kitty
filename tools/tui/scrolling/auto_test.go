@@ -66,20 +66,20 @@ func TestAutoScroller(t *testing.T) {
 	}
 	// no jump after a long delay
 	fire(time.Hour)
-	if scrolled != 6 {
+	if scrolled != 9 {
 		t.Fatalf("scrolled %d pixels after a delay", scrolled)
 	}
 	held = true
 	fire(50 * time.Millisecond)
 	held = false
-	if scrolled != 6 {
+	if scrolled != 9 {
 		t.Fatal("scrolled while held")
 	}
 	// a stale timer does nothing
 	stale, id := timers.callback, timers.id
 	press(1, "▼ 1.5 lines/s")
 	now = now.Add(time.Second)
-	if err := stale(id); err != nil || scrolled != 6 {
+	if err := stale(id); err != nil || scrolled != 9 {
 		t.Fatalf("a stale timer scrolled: %d %v", scrolled, err)
 	}
 	press(-1, "▼ 1 lines/s")
@@ -109,5 +109,13 @@ func TestAutoScroller(t *testing.T) {
 	}
 	if a.Speed() != MaxAutoScrollSpeed || timers.interval != auto_scroll_frame {
 		t.Fatalf("speed: %v interval: %s", a.Speed(), timers.interval)
+	}
+	// steps that are late, because redrawing is slow, do not reduce the speed
+	scrolled = 0
+	for range 20 {
+		fire(50 * time.Millisecond)
+	}
+	if scrolled != MaxAutoScrollSpeed*20 {
+		t.Fatalf("scrolled %d pixels in a second", scrolled)
 	}
 }

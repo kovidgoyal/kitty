@@ -20,6 +20,8 @@ const (
 	auto_scroll_speed_step = 1.5
 	// The shortest time between two steps of scrolling
 	auto_scroll_frame = time.Second / 60
+	// The most time a step makes up for, more than the delay of a slow redraw
+	auto_scroll_max_delay = time.Second / 4
 )
 
 // Timers is the part of loop.Loop used by AutoScroller
@@ -161,7 +163,7 @@ func (a *AutoScroller) tick(id loop.IdType) error {
 	a.timer = 0
 	now := a.Now()
 	// limited so that there is no jump after the program was suspended
-	elapsed := min(now.Sub(a.last), 2*a.interval())
+	elapsed := min(now.Sub(a.last), max(auto_scroll_max_delay, 2*a.interval()))
 	a.last = now
 	if err := a.schedule(); err != nil {
 		return err
