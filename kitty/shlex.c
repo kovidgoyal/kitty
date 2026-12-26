@@ -7,6 +7,7 @@
 
 #include "data-types.h"
 #include "unicodeobject.h"
+#include <structmember.h>
 #include "launcher/shlex.h"
 
 typedef struct {
@@ -96,6 +97,11 @@ static PyMethodDef methods[] = {
     {"next_word", (PyCFunction)next_word_with_position, METH_NOARGS, ""}, {NULL} /* Sentinel */
 };
 
+static PyMemberDef members[] = {
+    {"word_start", T_PYSSIZET, offsetof(Shlex, unicode_pos), READONLY, "Start of the word last read by next_word(), even if it was malformed"},
+    {NULL} /* Sentinel */
+};
+
 PyTypeObject Shlex_Type = {
     PyVarObject_HEAD_INIT(NULL, 0).tp_name = "fast_data_types.Shlex",
     .tp_basicsize = sizeof(Shlex),
@@ -106,6 +112,7 @@ PyTypeObject Shlex_Type = {
     .tp_new = new_shlex_object,
     .tp_iter = iter,
     .tp_methods = methods,
+    .tp_members = members,
 };
 
 INIT_TYPE(Shlex)
