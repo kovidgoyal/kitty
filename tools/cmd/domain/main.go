@@ -43,12 +43,14 @@ func serve(address Address, logger *log.Logger, started func(*daemon)) error {
 func serve_on(l *listener, address Address, logger *log.Logger, started func(*daemon)) error {
 	d := new_daemon(address, logger)
 	d.listener = l
+	remove_abandoned_rc_sockets(address)
 	return d.run(started)
 }
 
 func (d *daemon) run(started func(*daemon)) error {
 	l := d.listener
 	defer l.close()
+	defer d.close_rc_sockets()
 	defer close_shared_ssh_connections()
 	go func() {
 		for {
@@ -57,7 +59,7 @@ func (d *daemon) run(started func(*daemon)) error {
 				return
 			}
 			if err = check_peer(conn); err != nil {
-				d.log("Refused a connection: %s", err)
+				d.log_refused_connection(err)
 				_ = conn.Close()
 			} else if !d.add_client(conn) {
 				// the client starts a new daemon
@@ -293,7 +295,7 @@ func EntryPoint(root *cli.Command) {
 		Name:             "forget",
 		Usage:            "domain",
 		ShortDescription: "Forget a domain on another computer or in a container",
-		HelpText:         "Domains on other computers or in containers in which kitty left programs running are remembered, so that they can be offered when connecting to domains. This makes kitty forget such a domain, for example, because the computer no longer exists. The programs in the domain are not affected. The domain is either a name from :file:`kitty.conf` or an address.",
+		HelpText:         "Domains on other computers or in containers in which kitty left programs running are remembered, so that they can be offered when connecting to domains. This makes kitty forget such a domain, for example, because the computer no longer exists. The programs in the domain are not affected, except that windows created using :option:`launch --allow-remote-control` can no longer use remote control, once kitty connects to them again. This also works for domains on this computer that have such windows. The domain is either a name from :file:`kitty.conf` or an address.",
 		Run:              func(cmd *cli.Command, args []string) (int, error) { return run_forget(args) },
 	})
 	sc := parent.AddSubCommand(&cli.Command{

@@ -618,7 +618,7 @@ class DestFile:
                 self.apply_metadata()
 
 
-def check_bypass(password: str, request_id: str, bypass_data: str) -> bool:
+def check_bypass(password: str, request_id: str, bypass_data: str, window_id: int = 0) -> bool:
     if not password:
         # No bypass password configured, so bypassing confirmation is never allowed.
         # Note that the remote side knows the request id and can perform ECDH using
@@ -626,19 +626,30 @@ def check_bypass(password: str, request_id: str, bypass_data: str) -> bool:
         return False
     protocol, sep, bypass_data = bypass_data.partition(':')
     if protocol == 'kitty-1':
+        from .remote_control import seen_encrypted_commands
+
         try:
             pcmd = json.loads(bypass_data)
             pubkey = pcmd.get('pubkey', '')
             if not pubkey:
                 return False
-            ekey = get_boss().encryption_key
-            d = AES256GCMDecrypt(ekey.derive_secret(b85decode(pubkey)), b85decode(pcmd['iv']), b85decode(pcmd['tag']))
+            boss = get_boss()
+            ekey, not_before = boss.domains.decryption_key_for(boss.window_id_map.get(window_id))
+            d_iv, d_tag = b85decode(pcmd['iv']), b85decode(pcmd['tag'])
+            d = AES256GCMDecrypt(ekey.derive_secret(b85decode(pubkey)), d_iv, d_tag)
             data = d.add_data_to_be_decrypted(b85decode(pcmd['encrypted']), True)
             timestamp, sep, payload = data.decode('utf-8').partition(':')
-            delta = time_ns() - int(timestamp)
-            if abs(delta) > 5 * 60 * 1e9:
+            now = time_ns()
+            delta = now - int(timestamp)
+            if abs(delta) > 5 * 60 * 1e9 or int(timestamp) < not_before:
                 return False
-            return hmac.compare_digest(payload, f'{request_id};{password}')
+            if not hmac.compare_digest(payload, f'{request_id};{password}'):
+                return False
+            # As for remote control commands, a replay has the same iv and tag
+            if err := seen_encrypted_commands.check_and_add(d_iv + d_tag, int(timestamp), now):
+                log_error(err)
+                return False
+            return True
         except Exception as err:
             log_error(f'Invalid file transmission bypass data received: {err}')
             return False
@@ -654,12 +665,12 @@ class ActiveReceive:
     files: dict[str, DestFile]
     accepted: bool = False
 
-    def __init__(self, request_id: str, quiet: int, bypass: str) -> None:
+    def __init__(self, request_id: str, quiet: int, bypass: str, window_id: int = 0) -> None:
         self.id = request_id
         self.bypass_ok: bool | None = None
         if bypass:
             byp = get_options().file_transfer_confirmation_bypass
-            self.bypass_ok = check_bypass(byp, request_id, bypass)
+            self.bypass_ok = check_bypass(byp, request_id, bypass, window_id)
         self.files = {}
         self.last_activity_at = monotonic()
         self.send_acknowledgements = quiet < 1
@@ -790,13 +801,13 @@ class SourceFile:
 
 
 class ActiveSend:
-    def __init__(self, request_id: str, quiet: int, bypass: str, num_of_args: int) -> None:
+    def __init__(self, request_id: str, quiet: int, bypass: str, num_of_args: int, window_id: int = 0) -> None:
         self.id = request_id
         self.expected_num_of_args = num_of_args
         self.bypass_ok: bool | None = None
         if bypass:
             byp = get_options().file_transfer_confirmation_bypass
-            self.bypass_ok = check_bypass(byp, request_id, bypass)
+            self.bypass_ok = check_bypass(byp, request_id, bypass, window_id)
         self.accepted = False
         self.last_activity_at = monotonic()
         self.send_acknowledgements = quiet < 1
@@ -1003,7 +1014,7 @@ class FileTransmission:
             if len(self.active_sends) >= MAX_ACTIVE_SENDS:
                 log_error('New File transmission send with too many active receives, ignoring')
                 return
-            asd = self.active_sends[cmd.id] = ActiveSend(cmd.id, cmd.quiet, cmd.bypass, cmd.size)
+            asd = self.active_sends[cmd.id] = ActiveSend(cmd.id, cmd.quiet, cmd.bypass, cmd.size, self.window_id)
             self.start_send(asd.id)
             return
         if cmd.action is Action.cancel:
@@ -1070,7 +1081,7 @@ class FileTransmission:
             if len(self.active_receives) >= MAX_ACTIVE_RECEIVES:
                 log_error('New File transmission send with too many active receives, ignoring')
                 return
-            ar = self.active_receives[cmd.id] = ActiveReceive(cmd.id, cmd.quiet, cmd.bypass)
+            ar = self.active_receives[cmd.id] = ActiveReceive(cmd.id, cmd.quiet, cmd.bypass, self.window_id)
             self.start_receive(ar.id)
             return
 

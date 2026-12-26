@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from types import MethodType
 from typing import Any, cast
 from unittest.mock import Mock, patch
@@ -422,6 +423,42 @@ class TestRemoteControl(BaseTest):
         self.assertNotIn('many-0', active_streams)
         self.assertIn('many-39', active_streams)
 
+    def test_async_requests(self):
+        from kitty.boss import Boss as KittyBoss
+        from kitty.remote_control import active_async_requests, handle_cmd, send_response_to_client
+        from kitty.types import AsyncResponse, DataAccepted
+
+        responses: list[tuple[int, Any]] = []
+        command = command_for_name('run')
+
+        def run(async_id: str, peer_id: int, result: Any = None, **kw: Any) -> Any:
+            pcmd = {'cmd': 'run', 'version': [0, 26, 0], 'async': async_id, **kw}
+            with patch.object(command, 'response_from_kitty', side_effect=[result]):
+                return handle_cmd(Mock(spec=KittyBoss), None, pcmd, peer_id, None)
+
+        self.addCleanup(active_async_requests.clear)
+        active_async_requests.clear()
+        with patch('kitty.remote_control.send_response_to_peer', side_effect=lambda *a: responses.append(a)):
+            # nothing is remembered about requests that are finished
+            self.ae(run('a', -1, 'data'), {'ok': True, 'data': 'data'})
+            self.assertRaises(ValueError, run, 'a', -1, ValueError('x'))
+            self.assertFalse(active_async_requests)
+            # programs in domains are told that there will be no response
+            for peer_id, result, expected in ((-1, AsyncResponse(), [(-1, None)]), (1, AsyncResponse(), []), (-1, DataAccepted(), [])):
+                responses.clear()
+                self.assertIs(run('a', peer_id, result), result)
+                self.assertIsNone(run('a', -2, cancel_async=True))
+                self.ae(responses, expected)
+                send_response_to_client(data='x', peer_id=peer_id, async_id='a')
+                self.ae(responses, expected)
+            # there is a limit on the number of requests
+            responses.clear()
+            run('part', 1, DataAccepted())
+            for i in range(33):
+                run(str(i), i + 1, AsyncResponse())
+            self.ae(len(active_async_requests), 32)
+            self.ae([(peer_id, r['ok']) for peer_id, r in responses], [(1, False)])
+
     def test_stream_buffers(self):
         from base64 import standard_b64encode
 
@@ -567,6 +604,10 @@ class TestRemoteControl(BaseTest):
             # replaying an accepted command is rejected
             self.ae(parse_cmd(c1, key), {})
             self.assertIn('already been received', log_error.call_args.args[0])
+            # as is what was encrypted for another kitty using the same key
+            self.ae(parse_cmd(serialize(cmd()), key, time.time_ns() + 10**9), {})
+            self.assertIn('before this kitty', log_error.call_args.args[0])
+            self.ae(parse_cmd(serialize(cmd()), key, time.time_ns() - 10**9)['password'], 'pw')
             # passwords that are not strings are rejected
             log_error.reset_mock()
             for bad in (1, None, ['pw'], {'a': 1}):
@@ -643,7 +684,7 @@ class TestRemoteControl(BaseTest):
         boss.allow_remote_control = 'password'
         boss.peer_data_map = {}
         boss.window_id_map = {5: target}
-        boss.encryption_key = None
+        boss.domains = Mock(decryption_key_for=lambda w: (None, 0), allow_remote_control=lambda w: False)
         pcmd = {'cmd': 'ls', 'version': [0, 26, 0], 'kitty_window_id': 5, 'password': 'pw'}
         with patch('kitty.remote_control.parse_cmd', return_value=pcmd), patch('kitty.remote_control.is_cmd_allowed', return_value=False) as ica:
             KittyBoss._handle_remote_command(boss, memoryview(b''), None, 3)

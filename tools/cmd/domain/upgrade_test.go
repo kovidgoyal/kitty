@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"os"
@@ -82,8 +83,16 @@ func TestDomainUpgradeFailure(t *testing.T) {
 	orig := exec_with_fds
 	defer func() { exec_with_fds = orig }()
 	var fds []int
+	rc_client := d.connect()
+	_, rc_path, _ := rc_client.run_with_rc()
+	program := rc_dial(t, rc_path)
+	write(t, program, rc_frame("{}"))
+	rc_client.next_rc_event()
 	exec_with_fds = func(exe string, argv []string, f []int) error {
 		fds = f
+		if got, err := io.ReadAll(program); err != nil || !strings.Contains(string(got), rc_error_kitty_disappeared) {
+			t.Errorf("The program was not told that there is no response: %#v %v", string(got), err)
+		}
 		return errors.New("no exec")
 	}
 	good := write_script(t, fmt.Sprintf(`echo "$@" > '%s'`, args))
@@ -98,7 +107,7 @@ func TestDomainUpgradeFailure(t *testing.T) {
 	}
 
 	c = d.connect()
-	if len(fds) != 6 { // socket, lock, two ptys, a pipe and the state
+	if len(fds) != 10 { // socket, lock, three ptys, three remote control sockets, a pipe and the state
 		t.Fatalf("Unexpected file descriptors: %v", fds)
 	}
 	conn, _ = c.attach(attached)
@@ -190,6 +199,9 @@ func TestDomainRestore(t *testing.T) {
 		if q := utils.IfElse(uid == ended, []string{"x"}, nil); !slices.Equal(b.host.terminal.Protocols, q) {
 			t.Errorf("Unexpected protocols: %v", b.host.terminal.Protocols)
 		}
+		if (uid == running) != (a.rc_socket != nil) {
+			t.Errorf("Unexpected socket for remote control: %v", a.rc_socket)
+		}
 		if x, y := a.screen.WriteState(), b.screen.WriteState(); x != y {
 			t.Errorf("The screen changed from: %#v to: %#v", x, y)
 		}
@@ -208,7 +220,10 @@ func TestDomainRestore(t *testing.T) {
 	if w := d.find_window(running); w.host.title != "two" || string(w.parser.Unfinished()) != "\x1b[4" || *w.host.terminal.Colors["2"] != blue || *w.host.terminal.Colors["1"] != red {
 		t.Errorf("Unexpected window: %+v", w.host)
 	}
-	if len(state.Fds) != 3 { // socket, lock and pty
+	if restored.groups["s"].rc_keys.public != x.groups["s"].rc_keys.public || state.Groups[0].Windows[0].RemoteControl == nil || !state.Groups[0].Windows[0].RemoteControl.Exists {
+		t.Errorf("Remote control was not restored: %+v", state.Groups[0].Windows[0].RemoteControl)
+	}
+	if len(state.Fds) != 4 { // socket, lock, pty and the socket for remote control
 		t.Errorf("Unexpected file descriptors: %v", state.Fds)
 	}
 	state.Format++

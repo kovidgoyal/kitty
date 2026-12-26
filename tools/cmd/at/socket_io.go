@@ -181,5 +181,8 @@ func do_socket_io(io_data *rc_io_data) (serialized_response []byte, err error) {
 		}
 	}
 	defer conn.Close()
+	if err = utils.CheckAbstractSocketServer(conn, global_options.to_address); err != nil {
+		return nil, err
+	}
 	return simple_socket_io(&conn, io_data)
 }

@@ -29,11 +29,19 @@ from .fast_data_types import (
     send_data_to_peer,
 )
 from .rc.base import NoResponse, PayloadGetter, all_command_names, command_for_name
-from .types import AsyncResponse
+from .types import AsyncResponse, DataAccepted
 from .typing_compat import BossType, WindowType
 from .utils import TTYIO, log_error, parse_address_spec, resolve_custom_file, shlex_split
 
-active_async_requests: dict[str, float] = {}
+
+class AsyncRequest(NamedTuple):
+    peer_id: int
+    window_id: int
+    # Whether the sender is waiting for the response
+    is_pending: bool = False
+
+
+active_async_requests: dict[str, AsyncRequest] = {}
 
 
 class ActiveStream(NamedTuple):
@@ -82,10 +90,10 @@ class SeenEncryptedCommands:
         while heap and heap[0][0] < now:
             self.seen.discard(heappop(heap)[1])
         if key in self.seen:
-            return 'Ignoring encrypted rc command that has already been received. Could be an attempt at a replay attack.'
+            return 'Ignoring encrypted data that has already been received. Could be an attempt at a replay attack.'
         if len(self.seen) >= MAX_SEEN_ENCRYPTED_CMDS:
             # Forgetting unexpired commands would allow them to be replayed, so refuse new ones instead
-            return 'Ignoring encrypted rc command as too many encrypted commands have been received recently.'
+            return 'Ignoring encrypted data as too many encrypted messages have been received recently.'
         self.seen.add(key)
         heappush(heap, (timestamp + ENCRYPTED_CMD_MAX_AGE, key))
         return ''
@@ -94,7 +102,8 @@ class SeenEncryptedCommands:
 seen_encrypted_commands = SeenEncryptedCommands()
 
 
-def parse_cmd(serialized_cmd: memoryview, encryption_key: EllipticCurveKey) -> dict[str, Any]:
+def parse_cmd(serialized_cmd: memoryview, encryption_key: EllipticCurveKey, not_before: int = 0) -> dict[str, Any]:
+    # not_before is in nanoseconds since the epoch, for keys that other kitty instances can have used until then
     # See https://github.com/python/cpython/issues/74379 for why we cant use
     # memoryview directly :((
     try:
@@ -130,6 +139,12 @@ def parse_cmd(serialized_cmd: memoryview, encryption_key: EllipticCurveKey) -> d
             log_error(
                 f'Ignoring encrypted rc command with timestamp {delta / 1e9:.1f} seconds from now.'
                 ' Could be an attempt at a replay attack or an incorrect clock on a remote machine.'
+            )
+            return {}
+        if timestamp < not_before:
+            log_error(
+                f'Ignoring encrypted rc command that was created {(not_before - timestamp) / 1e9:.1f} seconds before this kitty instance'
+                ' connected to the domain of the window. Could be an attempt at a replay attack or an incorrect clock on a remote machine.'
             )
             return {}
         # The GCM tag authenticates the ciphertext, so an attacker cannot
@@ -337,6 +352,21 @@ def abort_active_stream(stream_id: str) -> None:
         command_for_name(s.cmd).stream_in_flight.discard(stream_id)
 
 
+def send_response_to_peer(peer_id: int, response: dict[str, Any] | None | AsyncResponse) -> None:
+    """Send the response to a command after having initially returned AsyncResponse for it.
+    A peer is a connection to a socket: one kitty listens on or, if the id is negative, one of
+    the daemon of a domain, see Domain.remote_control_peers"""
+    if peer_id < 0:
+        if not isinstance(response, AsyncResponse) or isinstance(response, DataAccepted):
+            get_boss().domains.send_remote_control_response(peer_id, response)
+    elif response is None:
+        send_data_to_peer(peer_id, b'')
+    elif isinstance(response, AsyncResponse):
+        send_data_to_peer(peer_id, b'', True)
+    else:
+        send_data_to_peer(peer_id, encode_response_for_peer(response))
+
+
 def abort_active_streams_from(peer_id: int = 0, window_id: int = 0) -> None:
     # Called when the socket peer or window that opened streams goes away, as
     # the streams can no longer be completed
@@ -366,18 +396,24 @@ def handle_cmd(
     if async_id:
         payload['async_id'] = async_id
         if 'cancel_async' in cmd:
-            active_async_requests.pop(async_id, None)
+            request = active_async_requests.pop(async_id, None)
             # Cancellations are allowed without authentication, so only let
             # them abort a stream opened from the same origin
             s = active_streams.get(stream_id) if stream_id else None
             if s is not None and s.peer_id == peer_id and s.window_id == window_id_of(window):
                 abort_active_stream(stream_id)
             c.cancel_async_request(boss, self_window or window, PayloadGetter(c, payload))
+            if request is not None and request.is_pending and request.peer_id < 0:
+                # the daemon of the domain keeps the connection until there is a response
+                send_response_to_peer(request.peer_id, None)
             return None
-        active_async_requests[async_id] = monotonic()
+        active_async_requests[async_id] = AsyncRequest(peer_id, window_id_of(window))
         if len(active_async_requests) > 32:
             oldest = next(iter(active_async_requests))
-            del active_async_requests[oldest]
+            if (request := active_async_requests[oldest]).is_pending:
+                send_response_to_client(error='Too many asynchronous requests', peer_id=request.peer_id, window_id=request.window_id, async_id=oldest)
+            else:
+                del active_async_requests[oldest]
     if stream_id:
         # Register the stream only after cancellations have returned, as they
         # are allowed without authentication and requests on a registered
@@ -389,15 +425,20 @@ def handle_cmd(
     try:
         ans = c.response_from_kitty(boss, self_window or window, PayloadGetter(c, payload))
     except Exception:
+        active_async_requests.pop(async_id, None)
         if no_response:  # don't report errors if --no-response was used
             return None
         raise
-    if isinstance(ans, NoResponse):
-        return None
     if isinstance(ans, AsyncResponse):
         if stream:
             return {'ok': True, 'stream': True}
+        # it can have been responded to already
+        if not isinstance(ans, DataAccepted) and (request := active_async_requests.get(async_id)) is not None:
+            active_async_requests[async_id] = request._replace(is_pending=True)
         return ans
+    active_async_requests.pop(async_id, None)
+    if isinstance(ans, NoResponse):
+        return None
     response: dict[str, Any] = {'ok': True}
     if ans is not None:
         response['data'] = ans
@@ -471,6 +512,23 @@ class SocketIO:
         self.socket = socket.socket(self.family)
         self.socket.setblocking(True)
         self.socket.connect(self.address)
+        if isinstance(self.address, str) and self.address.startswith('\0'):
+            try:
+                self.check_server()
+            except BaseException:
+                self.socket.close()
+                raise
+
+    def check_server(self) -> None:
+        # Any user can listen on an abstract socket once the program that did so
+        # earlier is gone. See CheckAbstractSocketServer() in peer_uid.go
+        import socket
+        import struct
+
+        fmt = 'iII'
+        uid = struct.unpack(fmt, self.socket.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize(fmt)))[1]
+        if os.geteuid() not in (0, uid) and uid != 0:
+            raise PermissionError(f'Refusing to use an abstract socket that another user, with the uid: {uid}, is listening on')
 
     def __exit__(self, *a: Any) -> None:
         import socket
@@ -617,8 +675,8 @@ def send_response_to_client(data: Any = None, error: str = '', peer_id: int = 0,
         response: dict[str, bool | int | str] = {'ok': False, 'error': error}
     else:
         response = {'ok': True, 'data': data}
-    if peer_id > 0:
-        send_data_to_peer(peer_id, encode_response_for_peer(response))
+    if peer_id:
+        send_response_to_peer(peer_id, response)
     elif window_id > 0:
         w = get_boss().window_id_map.get(window_id)
         if w is not None:

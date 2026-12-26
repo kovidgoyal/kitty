@@ -338,9 +338,9 @@ class TestDomainLayout(BaseTest):
         self.ae(opened, [])
         chosen(entries[0][0])
         self.ae(opened, [('a', False)])
-        fail = 'some problem'
+        fail = 'some problem\x1b]2;x\a'
         self.ae(connect(('a', 0)), [])
-        self.ae(errors, [('Failed to connect to the domain: local:x', fail)])
+        self.ae(errors, [('Failed to connect to the domain: local:x', 'some problem]2;x')])
 
     def test_domain_layout_arrange_windows(self):
         def arrange(*docs, uids):

@@ -633,6 +633,11 @@ class AsyncResponse:
     pass
 
 
+class DataAccepted(AsyncResponse):
+    """A part of the data of a streamed command was accepted. There is no response to
+    it, only one to the last part."""
+
+
 class RunOnce[T]:
     def __init__(self, f: Callable[[], T]) -> None:
         self._override: T | sentinel_type = sentinel

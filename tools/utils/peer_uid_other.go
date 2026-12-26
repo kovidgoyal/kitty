@@ -2,7 +2,7 @@
 
 //go:build !linux && !darwin
 
-package domain
+package utils
 
 import "errors"
 

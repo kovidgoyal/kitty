@@ -3197,6 +3197,15 @@ domains. For example::
     domain dev podman://my-container
 
 Names cannot contain colons or spaces.
+
+To allow all programs in a domain to use :doc:`remote control </remote-control>`,
+no matter what :opt:`allow_remote_control` is set to, put
+:code:`--allow-remote-control` before the name::
+
+    domain --allow-remote-control server ssh://user@example.com
+
+Use this only for domains in which you trust everything, as programs can then run
+any command on the computer kitty is running on. See :ref:`domain_allow_remote_control`.
 """,
 )
 

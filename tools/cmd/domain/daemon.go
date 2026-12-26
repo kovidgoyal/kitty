@@ -47,8 +47,6 @@ type daemon struct {
 	mu      sync.Mutex
 	clients map[*client]bool
 	groups  map[string]*group
-	// By the name of the group, for the groups in which it is used
-	relays  map[string]*relay
 	is_idle bool
 	// Runs when there have been no clients and windows for a while
 	idle_timer *time.Timer
@@ -61,6 +59,11 @@ type daemon struct {
 	signals chan os.Signal
 	// How many times it was replaced by another version of itself
 	upgrades int
+	refused  refused_connections
+	// See remote_control.go
+	rc_connections        map[uint64]*rc_connection
+	last_rc_connection_id uint64
+	rc_changed            *sync.Cond // uses mu
 }
 
 // Some windows that are controlled by one client at a time
@@ -69,7 +72,20 @@ type group struct {
 	windows []*window
 	// The only client that can be attached to the windows, if any
 	controller *client
-	layouts    []Layout
+	// When it started to control the group
+	controlled_since time.Time
+	layouts          []Layout
+	// See remote_control.go, nil if there was an error creating them
+	rc_keys *rc_key_pair
+}
+
+func (d *daemon) new_group(name string) *group {
+	ans := &group{name: name}
+	var err error
+	if ans.rc_keys, err = new_rc_key_pair(); err != nil {
+		d.log("Programs will not be able to encrypt what they send to kitty: %s", err)
+	}
+	return ans
 }
 
 // A control connection
@@ -79,19 +95,23 @@ type client struct {
 	reader *fd_reader
 	out    *output
 	// Set by the hello command
-	pid       int
-	id        string
-	listen_on string
+	pid int
+	id  string
 	// Whether the client cannot read files on this computer
 	inline_images bool
 	// Whether the hello command was used
 	greeted bool
 	// See HelloArgs
 	acknowledges_exits bool
+	// The windows it attached to while handling the current request
+	unannounced []*window
+	// Of the remote control commands that were sent to it
+	unhandled_rc_size int
 }
 
 func new_daemon(address Address, logger *log.Logger) *daemon {
-	ans := &daemon{address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, groups: map[string]*group{}, relays: map[string]*relay{}, children: map[int]*window{}, signals: make(chan os.Signal, 4)}
+	ans := &daemon{address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, groups: map[string]*group{}, rc_connections: map[uint64]*rc_connection{}, children: map[int]*window{}, signals: make(chan os.Signal, 4)}
+	ans.rc_changed = sync.NewCond(&ans.mu)
 	ans.idle_timer = time.AfterFunc(first_client_timeout, ans.exit_if_idle)
 	return ans
 }
@@ -102,7 +122,23 @@ func (d *daemon) log(format string, args ...any) {
 	}
 }
 
-// The methods from here on until listen_address_for() must be called with the mutex held
+// Other users can connect to abstract sockets and must not be able to fill up the disk
+type refused_connections struct {
+	mu          sync.Mutex
+	last_logged time.Time
+}
+
+func (d *daemon) log_refused_connection(err error) {
+	r := &d.refused
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if now := time.Now(); now.Sub(r.last_logged) > time.Minute {
+		r.last_logged = now
+		d.log("Refused a connection: %s", err)
+	}
+}
+
+// The methods from here on until client_gone() must be called with the mutex held
 
 func (d *daemon) all_windows(yield func(*window) bool) {
 	for _, s := range d.groups {
@@ -145,8 +181,8 @@ func (d *daemon) remove_window(w *window) {
 	s.forget_layouts_of([]string{w.uid})
 	if len(s.windows) == 0 {
 		delete(d.groups, s.name)
-		d.close_unused_relay(s.name)
 	}
+	w.close_rc_socket()
 	d.release_control(s)
 	w.mu.Lock()
 	w.detach()
@@ -164,32 +200,6 @@ func (s *group) forget_layouts_of(uids []string) {
 	s.layouts = slices.DeleteFunc(s.layouts, func(l Layout) bool { return len(l.Uids) == 0 })
 }
 
-// The value of KITTY_LISTEN_ON for the programs in the group
-func (d *daemon) relay_address(group string) string {
-	r := d.relays[group]
-	if r == nil {
-		var err error
-		if r, err = d.relay_for(group, nil, false); err != nil {
-			d.log("Remote control over a socket is not available: %s", err)
-			return ""
-		}
-		d.relays[group] = r
-	}
-	return r.address()
-}
-
-// Uses an existing socket if there is one
-func (d *daemon) relay_for(group string, socket *net.UnixListener, exists bool) (*relay, error) {
-	return new_relay(d.address, group, socket, exists, func() string { return d.listen_address_for(group) }, d.log)
-}
-
-func (d *daemon) close_unused_relay(group string) {
-	if r := d.relays[group]; r != nil && d.groups[group] == nil {
-		r.close()
-		delete(d.relays, group)
-	}
-}
-
 // Make c the client that controls the group
 func (d *daemon) take_control(s *group, c *client, by_force bool) error {
 	if s.controller == c {
@@ -199,6 +209,7 @@ func (d *daemon) take_control(s *group, c *client, by_force bool) error {
 		if !by_force {
 			return protocol_error(err_controlled_elsewhere, "The group %#v is controlled by the process with pid: %d", s.name, old.pid)
 		}
+		d.client_lost_remote_control(old, s)
 		old.send_event(event_control_lost, control_lost_event{s.name})
 		for _, w := range s.windows {
 			w.mu.Lock()
@@ -206,8 +217,12 @@ func (d *daemon) take_control(s *group, c *client, by_force bool) error {
 			w.mu.Unlock()
 		}
 	}
-	s.controller = c
+	s.set_controller(c)
 	return nil
+}
+
+func (s *group) set_controller(c *client) {
+	s.controller, s.controlled_since = c, time.Now()
 }
 
 // Nobody controls a group when none of its windows are attached
@@ -220,13 +235,12 @@ func (d *daemon) release_control(s *group) {
 	s.controller = nil
 }
 
-func (d *daemon) listen_address_for(group string) string {
+func (d *daemon) close_rc_sockets() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if s := d.groups[group]; s != nil && s.controller != nil {
-		return s.controller.listen_on
+	for w := range d.all_windows {
+		w.close_rc_socket()
 	}
-	return ""
 }
 
 func (d *daemon) client_gone(c *client) {
@@ -234,6 +248,7 @@ func (d *daemon) client_gone(c *client) {
 	defer d.mu.Unlock()
 	delete(d.clients, c)
 	d.release_control_of_client(c)
+	d.client_lost_remote_control(c, nil)
 	d.check_idle()
 }
 
@@ -314,6 +329,11 @@ func (d *daemon) window_ended(w *window) {
 		}
 		a.out.finish()
 	}
+	if c := w.tell_when_killed; c != nil {
+		// It is usually not attached any more, as killing closes its socket
+		c.send_event(event_exited, exited_event{w.uid, w.current_exit_status()})
+		w.tell_when_killed = nil
+	}
 	for _, v := range w.viewers {
 		// Otherwise the window is kept and they can attach to it again
 		if a != nil || killed {
@@ -323,6 +343,7 @@ func (d *daemon) window_ended(w *window) {
 	}
 	w.viewers = nil
 	w.mu.Unlock()
+	w.close_rc_socket()
 	if a != nil && !killed && a.client.acknowledges_exits {
 		// The connection to the client can be gone without that having been
 		// noticed yet, in which case the window is kept
@@ -396,6 +417,10 @@ func (c *client) send(m message) {
 		c.out.close()
 		return
 	}
+	c.send_encoded(data)
+}
+
+func (c *client) send_encoded(data []byte) {
 	c.out.write(data)
 	if c.out.num_pending() > max_pending_messages {
 		c.d.log("The client with pid %d does not read its messages, disconnecting it", c.pid)
@@ -436,6 +461,7 @@ func (c *client) serve() {
 			}
 		}
 		c.send(m)
+		c.announce_attachments()
 		if !c.greeted {
 			return
 		}
@@ -480,6 +506,8 @@ func (c *client) handle(r *request) (result any, err error) {
 		return with_args(r, c.set_layout)
 	case "get-layouts":
 		return with_args(r, c.get_layouts)
+	case "remote-control-response":
+		return with_args(r, c.remote_control_response)
 	case "reset-termios":
 		return with_args(r, func(args *WindowArgs) (any, error) {
 			return c.with_attached_window(args.Uid, func(w *window) error { return w.reset_termios() })
@@ -523,7 +551,7 @@ func (c *client) hello(args *HelloArgs) (any, error) {
 			}
 		}
 	}
-	c.pid, c.id, c.listen_on, c.inline_images, c.greeted = args.Pid, args.ClientId, args.ListenOn, args.InlineImages, true
+	c.pid, c.id, c.inline_images, c.greeted = args.Pid, args.ClientId, args.InlineImages, true
 	c.acknowledges_exits = args.AcknowledgesExits
 	return HelloResult{Version: protocol_version, Features: features, Address: c.d.address.String(), Pid: os.Getpid(), KittyVersion: own_version, Upgrades: c.d.upgrades}, nil
 }
@@ -600,22 +628,25 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 			return nil, err
 		}
 	}
-	w, err := d.new_window(rand.Text(), args, conn, c)
+	is_new := s == nil
+	if is_new {
+		s = d.new_group(args.Group)
+	}
+	w, err := d.new_window(rand.Text(), s, args, conn, c)
 	if err != nil {
-		if s != nil {
+		if !is_new {
 			d.release_control(s)
 		}
-		d.close_unused_relay(args.Group)
 		return nil, err
 	}
-	if s == nil {
-		s = &group{name: args.Group, controller: c}
+	if is_new {
+		s.set_controller(c)
 		d.groups[s.name] = s
 	}
-	w.group = s
 	s.windows = append(s.windows, w)
 	w.start()
-	return NewWindowResult{Uid: w.uid, Pid: w.pid}, nil
+	c.unannounced = append(c.unannounced, w)
+	return NewWindowResult{Uid: w.uid, Pid: w.pid, RemoteControl: s.remote_control_info()}, nil
 }
 
 func (c *client) attach(args *AttachArgs) (ans any, err error) {
@@ -643,7 +674,7 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.detach_viewer(func(v *attachment) bool { return v.client == c })
-	r := AttachResult{Pid: w.pid, Env: w.args.Env}
+	r := AttachResult{Pid: w.pid, Env: w.args.Env, RemoteControlRestricted: w.args.RemoteControlRestricted}
 	if args.ReadOnly {
 		if w.attached != nil && w.attached.client == c {
 			w.detach()
@@ -653,6 +684,8 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 	} else {
 		w.detach()
 		r.StateSize = w.attach(w.new_attachment(c, conn, &args.Terminal), args)
+		r.RemoteControl = w.group.remote_control_info()
+		c.unannounced = append(c.unannounced, w)
 	}
 	if w.ended {
 		s := w.current_exit_status()
@@ -703,11 +736,10 @@ func (c *client) run_again(args *AttachArgs) (ans any, err error) {
 	defer d.release_control(s)
 	new_args := old.args
 	new_args.Size, new_args.Terminal = args.Size, args.Terminal
-	w, err := d.new_window(old.uid, &new_args, conn, c)
+	w, err := d.new_window(old.uid, s, &new_args, conn, c)
 	if err != nil {
 		return nil, err
 	}
-	w.group = s
 	s.windows[slices.Index(s.windows, old)] = w
 	old.mu.Lock()
 	old.screen.Close()
@@ -716,7 +748,8 @@ func (c *client) run_again(args *AttachArgs) (ans any, err error) {
 		w.attached.out.write([]byte(reset_screen))
 	}
 	w.start()
-	return AttachResult{Pid: w.pid, Env: w.args.Env}, nil
+	c.unannounced = append(c.unannounced, w)
+	return AttachResult{Pid: w.pid, Env: w.args.Env, RemoteControl: s.remote_control_info(), RemoteControlRestricted: w.args.RemoteControlRestricted}, nil
 }
 
 // Run f with the window locked if this client is attached to it
@@ -849,6 +882,6 @@ func (c *client) kill(args *KillArgs) (any, error) {
 		c.d.remove_window(w)
 		return nil, nil
 	}
-	w.kill()
+	w.kill(c)
 	return nil, nil
 }

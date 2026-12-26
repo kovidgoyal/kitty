@@ -4,13 +4,16 @@ package domain
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kovidgoyal/kitty/tools/cli/markup"
 )
@@ -22,7 +25,7 @@ func TestDomainList(t *testing.T) {
 	conf := t.TempDir()
 	t.Setenv("KITTY_PID", "")
 	t.Setenv("KITTY_CONFIG_DIRECTORY", conf)
-	if err := os.WriteFile(filepath.Join(conf, "kitty.conf"), fmt.Appendf(nil, "domain mine %s\ndomain bad tcp://x\ndomain\n", d.address), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(conf, "kitty.conf"), fmt.Appendf(nil, "domain mine %s\ndomain --allow-remote-control all %s\ndomain bad tcp://x\ndomain\n", d.address, d.address), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	find := func() *DomainInfo {
@@ -53,7 +56,7 @@ func TestDomainList(t *testing.T) {
 	}
 	var out bytes.Buffer
 	format_domains(&out, []DomainInfo{*info}, markup.New(false))
-	for _, q := range []string{d.address.String(), short_uid(a) + "  the title\n", short_uid(b) + "  sh -c exec sleep 100\n", "Group: s"} {
+	for _, q := range []string{d.address.String() + " (all, mine)  all windows can use remote control\n", short_uid(a) + "  the title\n", short_uid(b) + "  sh -c exec sleep 100\n", "Group: s"} {
 		if !strings.Contains(out.String(), q) {
 			t.Errorf("%#v not in:\n%s", q, out.String())
 		}
@@ -93,6 +96,33 @@ func TestDomainList(t *testing.T) {
 	}
 	if err := kill_windows(d.address, nil); err == nil {
 		t.Error("Killing a domain that is not running did not fail")
+	}
+}
+
+func TestDomainOption(t *testing.T) {
+	// must match test_domain_address
+	for spec, want := range map[string]struct {
+		name, address string
+		allowed       bool
+	}{
+		"work  local:my work":                      {"work", "local:my work", false},
+		"x podman://c --a b":                       {"x", "podman://c --a b", false},
+		"--allow-remote-control  x ssh://h -v":     {"x", "ssh://h -v", true},
+		"--allow-remote-control x local:":          {"x", "local:", true},
+		"x exec:c --allow-remote-control -- a b c": {"x", "exec:c --allow-remote-control -- a b c", false},
+	} {
+		name, d, err := parse_domain_option(spec)
+		if err != nil || name != want.name || d.allows_remote_control != want.allowed {
+			t.Errorf("%#v was parsed as: %s %v with error: %v", spec, name, d, err)
+		} else if address, err := ParseAddress(want.address); err != nil || d.address != address {
+			t.Errorf("%#v has the address: %v and not: %v with error: %v", spec, d.address, address, err)
+		}
+	}
+	const flag = "--allow-remote-control"
+	for _, spec := range []string{"work", "a:b local:", ". local:", "work rel", "--x work local:", flag, flag + " x", flag + "=y x local:", flag + "x local:"} {
+		if _, d, err := parse_domain_option(spec); err == nil {
+			t.Errorf("%#v was parsed as: %v", spec, d)
+		}
 	}
 }
 
@@ -172,5 +202,144 @@ func TestDomainRememberedContainer(t *testing.T) {
 	}
 	if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("The domain in a stopped container was not forgotten: %v", err)
+	}
+}
+
+// TestDomainRemoteControlGrants checks the windows that kitty recorded as being allowed to use remote control
+func TestDomainRemoteControlGrants(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	a, _ := c.run("exec sleep 100")
+	b, _ := c.run("exec sleep 100")
+	dir, err := sockets_dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := func(address, uid string) string {
+		t.Helper()
+		data, err := json.Marshal(map[string]string{"address": address, "uid": uid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.CreateTemp(dir, "test-*"+remote_control_grant_suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(f.Name()) })
+		if _, err = f.Write(data); err == nil {
+			err = f.Close()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.Name()
+	}
+	exists := func(path string) bool {
+		_, err := os.Stat(path)
+		return err == nil
+	}
+	first, second, other := grant(d.address.String(), a), grant(d.address.String(), b), grant(d.address.String()+"-other", a)
+	allowed := func() (ans []string) {
+		t.Helper()
+		info, err := domain_info(d.address, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range info.Groups[0].Windows {
+			if w.AllowsRemoteControl {
+				ans = append(ans, w.Uid)
+			}
+		}
+		var out bytes.Buffer
+		format_domains(&out, []DomainInfo{info}, markup.New(false))
+		if n := strings.Count(out.String(), "can use remote control"); n != len(ans) {
+			t.Errorf("%d windows are shown as able to use remote control instead of %d", n, len(ans))
+		}
+		return
+	}
+	var evil bytes.Buffer
+	format_domains(&evil, []DomainInfo{{Address: "ssh://x", Groups: []GroupInfo{{Name: "g\x1b]2;x\a", Windows: []WindowInfo{{Uid: "\x1b[31mu"}}}}}}, markup.New(false))
+	if strings.ContainsAny(evil.String(), "\x1b\a") {
+		t.Errorf("Escape codes were not removed: %#v", evil.String())
+	}
+	if q := allowed(); !slices.Equal(q, []string{a, b}) {
+		t.Fatalf("Unexpected windows: %v", q)
+	}
+	if err := kill_windows(d.address, []string{a}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(first) || !exists(second) {
+		t.Fatal("Only the record of the window that was killed must be removed")
+	}
+	if err := forget_domain(d.address); err != nil {
+		t.Fatal(err)
+	}
+	if exists(second) || !exists(other) || len(allowed()) != 0 {
+		t.Fatal("Only the records of the domain that was forgotten must be removed")
+	}
+}
+
+// TestDomainUnusedRemoteControlGrants checks that listing domains removes what crashes leave behind
+func TestDomainUnusedRemoteControlGrants(t *testing.T) {
+	t.Setenv("KITTY_CONFIG_DIRECTORY", t.TempDir())
+	d := run_daemon(t)
+	c := d.connect()
+	uid, _ := c.run("exec sleep 100")
+	dir, err := sockets_dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// not t.TempDir(), its path can be too long for a socket
+	tdir, err := os.MkdirTemp("", "kd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tdir) })
+	crashed := filepath.Join(tdir, "s")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: crashed, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.SetUnlinkOnClose(false)
+	if err = l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	grant := func(address string) string { return fmt.Sprintf(`{"address": %#v, "uid": %#v}`, address, uid) }
+	for _, tc := range []struct {
+		name, data   string
+		is_old, kept bool
+	}{
+		{"remembered" + remembered_suffix, `{"address": "ssh://remembered"}`, true, true},
+		{"running" + remote_control_grant_suffix, grant(d.address.String()), true, true},
+		{"crashed" + remote_control_grant_suffix, grant("unix:" + crashed), false, false},
+		{"stopped" + remote_control_grant_suffix, grant("local:not-running"), false, false},
+		{"ssh" + remote_control_grant_suffix, grant("ssh://remembered"), true, true},
+		{"gone" + remote_control_grant_suffix, grant("ssh://forgotten"), false, false},
+		{"empty" + remote_control_grant_suffix, "", false, true},
+		{"old-empty" + remote_control_grant_suffix, "", true, false},
+		{"old-bad" + remote_control_grant_suffix, grant("nope:x"), true, false},
+		{"tmpnew.tmp", "", false, true},
+		{"tmpold.tmp", "", true, false},
+		{"other", "", true, true},
+	} {
+		path := filepath.Join(dir, tc.name)
+		t.Cleanup(func() { _ = os.Remove(path) })
+		if err := os.WriteFile(path, []byte(tc.data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if tc.is_old {
+			when := time.Now().Add(-2 * min_age_of_abandoned_files)
+			if err := os.Chtimes(path, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+		defer func() {
+			if _, err := os.Stat(path); (err == nil) != tc.kept {
+				t.Errorf("Unexpected result for %s, wanted kept: %v got: %v", tc.name, tc.kept, err)
+			}
+		}()
+	}
+	if _, errs := running_domains(false); len(errs) > 0 {
+		t.Error(errs)
 	}
 }

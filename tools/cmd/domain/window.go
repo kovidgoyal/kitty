@@ -41,9 +41,11 @@ const (
 
 // The socket of the client that a window is attached to
 type attachment struct {
-	client  *client
-	out     *output
-	inliner *image_inliner
+	client *client
+	// The client knows that it is attached, guarded by the mutex of the daemon
+	is_announced bool
+	out          *output
+	inliner      *image_inliner
 	// Set if the client cannot read the files of programs
 	needs_image_data bool
 	// See TerminalInfo.Protocols. Those of this client, which for a viewer can
@@ -72,6 +74,8 @@ type window struct {
 	args                     NewWindowArgs
 	pid                      int
 	master                   *os.File
+	// Guarded by the mutex of the daemon, nil if there is none
+	rc_socket *rc_socket
 	// Closed when exit_status is set
 	child_exited chan struct{}
 	exit_status  int
@@ -116,6 +120,8 @@ type window struct {
 	image_files []*image_file
 	// Set when a client asked for the window to be closed
 	killed bool
+	// The client that was attached at that time, if it is not the one that asked
+	tell_when_killed *client
 	// When to stop reading output after the program exited, see CloseOnChildDeath
 	drain_until time.Time
 	// The last information about processes that was sent to the attached client
@@ -146,7 +152,7 @@ func (r reply_writer) Write(p []byte) (int, error) {
 }
 
 // These refer to the kitty that ran the program, which it can outlive
-var kitty_env_vars = []string{"KITTY_PID", "KITTY_WINDOW_ID", listen_on_env_var}
+var kitty_env_vars = []string{"KITTY_PID", "KITTY_WINDOW_ID", listen_on_env_var, public_key_env_var}
 
 const max_logged_image_errors = 20
 
@@ -155,7 +161,7 @@ const listen_on_env_var = "KITTY_LISTEN_ON"
 // Also clears the scrollback
 const reset_screen = "\x1bc\x1b[3J"
 
-func (d *daemon) new_window(uid string, args *NewWindowArgs, conn *net.UnixConn, c *client) (w *window, err error) {
+func (d *daemon) new_window(uid string, s *group, args *NewWindowArgs, conn *net.UnixConn, c *client) (w *window, err error) {
 	if len(args.Argv) == 0 {
 		return nil, protocol_error(err_bad_request, "No program to run was specified")
 	}
@@ -165,7 +171,7 @@ func (d *daemon) new_window(uid string, args *NewWindowArgs, conn *net.UnixConn,
 	if w, err = d.new_window_with_screen(uid, args, &args.Terminal, args.Size); err != nil {
 		return nil, err
 	}
-	w.had_stdin = args.Stdin != nil
+	w.group, w.had_stdin = s, args.Stdin != nil
 	if err = w.start_program(); err != nil {
 		w.screen.Close()
 		return nil, err
@@ -247,17 +253,21 @@ func (w *window) removes_image_files() bool { return w.attached == nil || w.atta
 
 func (w *window) start_program() (err error) {
 	args := &w.args
-	use_relay := false
 	env := slices.DeleteFunc(slices.Clone(args.Env), func(x string) bool {
-		k, v, _ := strings.Cut(x, "=")
-		use_relay = use_relay || (k == listen_on_env_var && v != "")
+		k, _, _ := strings.Cut(x, "=")
 		return slices.Contains(kitty_env_vars, k)
 	})
 	env = append(env, "KITTY_DOMAIN="+w.d.address.String(), "KITTY_DOMAIN_WINDOW="+w.uid, fmt.Sprintf("KITTY_DOMAIN_PID=%d", os.Getpid()))
-	if use_relay {
-		if address := w.d.relay_address(args.Group); address != "" {
-			env = append(env, listen_on_env_var+"="+address)
-		}
+	if keys := w.group.rc_keys; keys != nil {
+		env = append(env, public_key_env_var+"="+keys.public)
+	}
+	if address := w.create_rc_socket(); address != "" {
+		env = append(env, listen_on_env_var+"="+address)
+		defer func() {
+			if err != nil {
+				w.close_rc_socket()
+			}
+		}()
 	}
 	exe, err := look_path(args.Argv[0], env, args.Cwd)
 	if err != nil {
@@ -860,11 +870,14 @@ func (w *window) detach_after_input() {
 }
 
 // Close the window, ending its program. The reader of the output then notices.
-func (w *window) kill() {
+func (w *window) kill(by *client) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.killed = true
 	if w.attached != nil {
+		if w.attached.client != by {
+			w.tell_when_killed = w.attached.client
+		}
 		// the reader can be waiting for the client
 		w.attached.out.close()
 	}

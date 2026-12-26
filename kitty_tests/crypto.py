@@ -48,6 +48,12 @@ class TestCrypto(BaseTest):
         self.assertEqual(len(alice_secret), 32)
         self.assertEqual(len(bob_secret), 32)
         self.assertEqual(alice_secret, bob_secret)
+        # from RFC 7748
+        existing = EllipticCurveKey(private_key=bytes.fromhex('5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb'))
+        self.ae(existing.public.hex(), 'de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f')
+        self.assertEqual(existing.derive_secret(bob.public), bob.derive_secret(existing.public))
+        for invalid in (b'', b'x' * 31, b'x' * 33):
+            self.assertRaises(CryptoError, EllipticCurveKey, private_key=invalid)
 
         auth_data = os.urandom(213)
         plaintext = os.urandom(1011)

@@ -94,6 +94,19 @@ func KeyPair(encryption_protocol string) (private_key []byte, public_key []byte,
 	}
 }
 
+func PublicKeyFor(private_key []byte, encryption_protocol string) (public_key []byte, err error) {
+	switch encryption_protocol {
+	case "1":
+		key, err := ecdh.X25519().NewPrivateKey(private_key)
+		if err != nil {
+			return nil, fmt.Errorf("Invalid X25519 private key: %w", err)
+		}
+		return key.PublicKey().Bytes(), nil
+	default:
+		return nil, fmt.Errorf("Unknown encryption protocol: %s", encryption_protocol)
+	}
+}
+
 func EncodePublicKey(pubkey []byte, encryption_protocol string) (ans string, err error) {
 	switch encryption_protocol {
 	case "1":

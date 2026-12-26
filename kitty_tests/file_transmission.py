@@ -559,8 +559,15 @@ class TestFileTransmission(BaseTest):
                 {k: b85encode(v).decode() for k, v in {'pubkey': remote_key.public, 'iv': e.iv, 'tag': e.tag, 'encrypted': encrypted}.items()}
             )
 
-        with patch('kitty.file_transmission.get_boss', return_value=SimpleNamespace(encryption_key=kitty_key)):
-            self.assertTrue(check_bypass('secret', 'rid', kitty_1('rid', 'secret')))
+        # what is encrypted for the kitty that was connected to a domain earlier is not accepted
+        domains, window_id_map = SimpleNamespace(decryption_key_for=lambda w: w), {0: (kitty_key, 0), 1: (kitty_key, time_ns() + 10**12), 2: (remote_key, 0)}
+        with patch('kitty.file_transmission.get_boss', return_value=SimpleNamespace(domains=domains, window_id_map=window_id_map)):
+            for window_id in (1, 2):
+                self.assertFalse(check_bypass('secret', 'rid', kitty_1('rid', 'secret'), window_id))
+            bypass = kitty_1('rid', 'secret')
+            self.assertTrue(check_bypass('secret', 'rid', bypass))
+            with patch('kitty.file_transmission.log_error'):
+                self.assertFalse(check_bypass('secret', 'rid', bypass), 'a bypass was used twice')
             self.assertFalse(check_bypass('secret', 'rid', kitty_1('rid', 'wrong')))
             self.assertFalse(check_bypass('secret', 'rid', kitty_1('other', 'secret')))
             self.assertTrue(check_bypass('secret', 'rid', encode_bypass('rid', 'secret')))

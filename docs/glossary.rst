@@ -193,7 +193,8 @@ Variables that kitty sets when running child programs
 .. envvar:: KITTY_PUBLIC_KEY
 
    A public key that programs can use to communicate securely with kitty using
-   the remote control protocol. The format is: :code:`protocol:key data`.
+   the remote control protocol. The format is: :code:`protocol:key data`. In a
+   :doc:`domain </kittens/daemon>` it works with every kitty instance that connects to it.
 
 .. envvar:: WINDOWID
 
@@ -225,7 +226,9 @@ Variables that kitty sets when running child programs
    Contains the path to the socket. Avoid the need to use :option:`kitten @ --to` when
    issuing remote control commands. Can also be a file descriptor of the form
    fd:num instead of a socket address, in which case, remote control
-   communication should proceed over the specified file descriptor.
+   communication should proceed over the specified file descriptor. In a
+   :doc:`domain </kittens/daemon>` it is instead set to a socket of the domain, see
+   :ref:`domain_remote_control`.
 
 .. envvar:: KITTY_PIPE_DATA
 

@@ -36,6 +36,8 @@ from .typing_compat import BossType
 from .utils import log_error
 from .window import Window
 
+MAX_WINDOWS_TO_OPEN = 256  # from another computer, which must not be able to cause all memory to be used
+
 
 # These must match those in protocol.go and list.go
 class WindowInfo(TypedDict):
@@ -204,7 +206,7 @@ def choose_domain(boss: BossType, take_control: bool, read_only: bool) -> None:
         if error:
             boss.show_error(_('Failed to list domains'), error)
             return
-        others = tuple(dict.fromkeys((*get_options().domain.values(), address_of_domain(''))))
+        others = tuple(dict.fromkeys((*(d.address for d in get_options().domain.values()), address_of_domain(''))))
         choose_target(boss, domains, lambda t: Connector(boss, t, take_control, read_only).start(), others)
 
     try:
@@ -257,7 +259,7 @@ class Connector:
     def failed(self, err: DomainError) -> None:
         if err.code == NEEDS_USER:
             return  # the user chose not to log in
-        self.boss.show_error(_('Failed to connect to the domain: {}').format(display_name_of_domain(self.address)), str(err))
+        self.boss.show_error(_('Failed to connect to the domain: {}').format(display_name_of_domain(self.address)), printable(str(err)))
 
     def cancelled(self) -> None:
         """The user does not want to connect after all"""
@@ -382,6 +384,9 @@ class Connector:
                 return [w.os_window_id]
             return []
 
+        if (num_not_opened := len(infos) - MAX_WINDOWS_TO_OPEN if self.domain.is_remote else 0) > 0:
+            infos = dict(tuple(infos.items())[:MAX_WINDOWS_TO_OPEN])
+
         def child_for(uid: str) -> DomainChild:
             info = infos[uid]
             return DomainChild.for_running_program(
@@ -420,6 +425,9 @@ class Connector:
                 self.boss.mark_os_window_for_close(tm.os_window_id)
         if self.activation_token and is_wayland():
             focus_os_window(created[-1].os_window_id, True, self.activation_token)
+        if num_not_opened > 0:
+            msg = _('There are too many windows in the domain, {} of them were not opened. Connect to it again to open more.').format(num_not_opened)
+            self.boss.show_error(_('Some windows were not opened'), msg)
         return [tm.os_window_id for tm in created]
 
     # }}}

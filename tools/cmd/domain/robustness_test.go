@@ -121,12 +121,24 @@ func TestDomainProcessInfoSize(t *testing.T) {
 	small := ProcessInfo{Pid: 1, Cmdline: []string{"small"}, Cwd: "/"}
 	long := ProcessInfo{Pid: 2, Cmdline: []string{"long", strings.Repeat("x", max_cmdline_size)}, Cwd: "/"}
 	medium := ProcessInfo{Pid: 3, Cmdline: []string{"medium", strings.Repeat("x", max_cmdline_size/2)}, Cwd: "/"}
-	p := process_info_event{Root: small, Foreground: []ProcessInfo{medium, long, small}}
-	for i := range 100 {
-		medium.Pid = 100 + i
-		p.Background = append(p.Background, medium)
+	r := new_process_reader()
+	r.describe = func(pid int) (ans ProcessInfo) {
+		switch pid {
+		case 1:
+			ans = small
+		case 2:
+			ans = long
+		default:
+			ans = medium
+		}
+		ans.Pid = pid
+		return
 	}
-	p.limit_size()
+	pids := make([]int, 100)
+	for i := range pids {
+		pids[i] = 100 + i
+	}
+	p := process_info_event{Root: r.read(1), Foreground: r.read_newest([]int{3, 2, 1}), Background: r.read_newest(pids)}
 	f := p.Foreground
 	if len(p.Root.Cmdline) != 1 || len(f) != 3 || len(f[0].Cmdline) != 2 || f[1].Cmdline != nil || f[1].Cwd != "/" || len(f[2].Cmdline) != 1 {
 		t.Fatal("The wrong command lines were removed")
@@ -136,6 +148,14 @@ func TestDomainProcessInfoSize(t *testing.T) {
 	}
 	if data, err := json.Marshal(p); err != nil || len(data) > max_process_info_size+4096 {
 		t.Fatalf("The size is: %d error: %v", len(data), err)
+	}
+	// what is not kept is limited as well
+	r = new_process_reader()
+	num_read := 0
+	r.describe = func(pid int) ProcessInfo { num_read++; return long }
+	r.read_newest(make([]int, 1000))
+	if num_read > 16*max_process_info_size/max_cmdline_size {
+		t.Fatalf("Too many processes were read: %d", num_read)
 	}
 }
 

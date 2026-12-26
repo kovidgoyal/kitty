@@ -19,6 +19,8 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tty"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
+
+	"golang.org/x/sys/unix"
 )
 
 var _ = fmt.Print
@@ -32,6 +34,8 @@ const (
 	registration_suffix = ".unix"
 	// Files with the addresses of domains on other computers and in containers, created by kitty, see remember() in domains.py
 	remembered_suffix = ".ssh"
+	// Files with the windows that can use remote control, created by kitty, see grant_remote_control() in domains.py
+	remote_control_grant_suffix = ".remote-control"
 	// How much of the uids of windows is shown
 	short_uid_length = 8
 )
@@ -44,16 +48,41 @@ func (a Address) registration_path() (string, error) {
 	return filepath.Join(dir, a.hash()+registration_suffix), nil
 }
 
+type named_domain struct {
+	address Address
+	// Whether all windows in it can use remote control
+	allows_remote_control bool
+}
+
+// Parse the value of the domain option, must match domain() in options/utils.py
+func parse_domain_option(val string) (name string, ans named_domain, err error) {
+	rest := strings.TrimSpace(val)
+	for strings.HasPrefix(rest, "--") {
+		var flag string
+		flag, rest, _ = strings.Cut(rest, " ")
+		if flag != "--allow-remote-control" {
+			return "", ans, fmt.Errorf("Unknown flag for a domain: %s", flag)
+		}
+		ans.allows_remote_control, rest = true, strings.TrimSpace(rest)
+	}
+	name, spec, _ := strings.Cut(rest, " ")
+	if spec = strings.TrimSpace(spec); spec == "" {
+		return "", ans, fmt.Errorf("The domain %s has no address", name)
+	}
+	if strings.Contains(name, ":") || name == "." || name == "!" {
+		return "", ans, fmt.Errorf("%s cannot be used as the name of a domain", name)
+	}
+	ans.address, err = ParseAddress(spec)
+	return
+}
+
 // The names of domains from kitty.conf. Invalid ones are ignored, as kitty reports them.
-func configured_domains() (map[string]Address, error) {
-	ans := make(map[string]Address)
+func configured_domains() (map[string]named_domain, error) {
+	ans := make(map[string]named_domain)
 	err := config.ReadKittyConfig(func(key, val string) error {
 		if key == "domain" {
-			name, spec, _ := strings.Cut(strings.TrimSpace(val), " ")
-			if spec = strings.TrimSpace(spec); spec != "" {
-				if a, err := ParseAddress(spec); err == nil {
-					ans[name] = a
-				}
+			if name, d, err := parse_domain_option(val); err == nil {
+				ans[name] = d
 			}
 		}
 		return nil
@@ -71,7 +100,7 @@ func resolve_address(name_or_address string) (Address, error) {
 			return Address{}, err
 		}
 		if a, found := names[name_or_address]; found {
-			return a, nil
+			return a.address, nil
 		}
 		return Address{}, fmt.Errorf("%#v is neither the name of a domain from kitty.conf nor an address, which starts with %s", name_or_address, address_prefixes)
 	}
@@ -116,12 +145,157 @@ func remembered_domains() ([]Address, error) {
 	return utils.Values(ans), err
 }
 
+type remote_control_grant struct {
+	Address string `json:"address"`
+	Uid     string `json:"uid"`
+	path    string
+}
+
+// The files that allow windows in domains to use remote control when kitty
+// connects to them again. The ones that are not valid, which kitty ignores, have no address.
+func all_remote_control_grants() (ans []remote_control_grant, err error) {
+	dir, err := sockets_dir()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), remote_control_grant_suffix) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // the window was closed just now
+		}
+		if err != nil {
+			return nil, err
+		}
+		grant := remote_control_grant{}
+		if json.Unmarshal(data, &grant) != nil || grant.Uid == "" {
+			grant = remote_control_grant{}
+		}
+		grant.path = path
+		ans = append(ans, grant)
+	}
+	return ans, nil
+}
+
+// The files for the windows in the domain, by the uid of the window
+func remote_control_grants(address Address) (map[string]string, error) {
+	grants, err := all_remote_control_grants()
+	if err != nil {
+		return nil, err
+	}
+	ans := make(map[string]string)
+	for _, g := range grants {
+		if g.Address == address.String() {
+			ans[g.Uid] = g.path
+		}
+	}
+	return ans, nil
+}
+
+func remove_if_exists(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// How old files that could still be being written have to be to be removed
+const min_age_of_abandoned_files = 24 * time.Hour
+
+// Remove what is left behind when kitty, a daemon or the computer it is on crashes:
+// the records of windows in domains that are certain to be gone and incomplete files.
+func remove_unused_remote_control_grants() error {
+	// The order matters, as domains are running and remembered before the windows in them are recorded
+	grants, err := all_remote_control_grants()
+	if err != nil {
+		return err
+	}
+	remembered, err := remembered_domains()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	remove_if_old := func(path string) {
+		if st, err := os.Lstat(path); err == nil && time.Since(st.ModTime()) > min_age_of_abandoned_files {
+			errs = append(errs, remove_if_exists(path))
+		}
+	}
+	is_gone := make(map[string]bool)
+	for _, g := range grants {
+		address, err := ParseAddress(g.Address)
+		if g.Address == "" || err != nil {
+			remove_if_old(g.path)
+			continue
+		}
+		gone, checked := is_gone[g.Address]
+		if !checked {
+			if address.is_remote() {
+				gone = !slices.Contains(remembered, address)
+			} else {
+				c, err := Connect(address)
+				if err == nil {
+					_ = c.Close()
+				}
+				// other errors can mean that it is just being replaced by a newer version
+				gone = errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED)
+			}
+			is_gone[g.Address] = gone
+		}
+		if gone {
+			errs = append(errs, remove_if_exists(g.path))
+		}
+	}
+	dir, err := sockets_dir()
+	if err != nil {
+		return err
+	}
+	// see atomic_save() in config.py
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "tmp") && strings.HasSuffix(e.Name(), ".tmp") {
+			remove_if_old(filepath.Join(dir, e.Name()))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Stop allowing the windows selected by filter to use remote control, returning how many there were
+func revoke_remote_control(address Address, filter func(uid string) bool) (count int, err error) {
+	grants, err := remote_control_grants(address)
+	if err != nil {
+		return 0, err
+	}
+	for uid, path := range grants {
+		if filter(uid) {
+			if err = remove_if_exists(path); err != nil {
+				return count, err
+			}
+			count++
+		}
+	}
+	return count, nil
+}
+
 func forget_domain(address Address) error {
+	num_revoked, err := revoke_remote_control(address, func(string) bool { return true })
+	if err != nil {
+		return err
+	}
 	paths, err := addresses_in_files(remembered_suffix)
 	if err != nil {
 		return err
 	}
-	found := false
+	found := num_revoked > 0
 	for path, a := range paths {
 		if a == address {
 			found = true
@@ -145,6 +319,8 @@ type DomainInfo struct {
 	// It is on another computer and kitty left programs running in it, which
 	// can have ended since. It was not connected to, as that can need a password.
 	IsRemembered bool `json:"is_remembered,omitempty"`
+	// Whether kitty.conf on this computer allows all its windows to use remote control
+	AllowsRemoteControl bool `json:"allows_remote_control,omitempty"`
 }
 
 func domain_info(address Address, with_layouts bool) (ans DomainInfo, err error) {
@@ -156,6 +332,16 @@ func domain_info(address Address, with_layouts bool) (ans DomainInfo, err error)
 	var l ListResult
 	if err = c.Request("list", nil, &l); err != nil {
 		return
+	}
+	grants, err := remote_control_grants(address)
+	if err != nil {
+		return
+	}
+	for _, g := range l.Groups {
+		for i := range g.Windows {
+			// not what the daemon says
+			_, g.Windows[i].AllowsRemoteControl = grants[g.Windows[i].Uid]
+		}
 	}
 	if with_layouts && slices.Contains(c.Daemon.Features, feature_layouts) {
 		for i := range l.Groups {
@@ -180,9 +366,9 @@ func running_domains(with_layouts bool) (ans []DomainInfo, errs []error) {
 	if err != nil {
 		errs = append(errs, err)
 	}
-	for _, a := range names {
-		if !a.is_remote() {
-			addresses = append(addresses, a)
+	for _, d := range names {
+		if !d.address.is_remote() {
+			addresses = append(addresses, d.address)
 		}
 	}
 	remembered, err := remembered_domains()
@@ -201,10 +387,13 @@ func running_domains(with_layouts bool) (ans []DomainInfo, errs []error) {
 		}
 		return domain_info(a, with_layouts)
 	})
+	if err := remove_unused_remote_control_grants(); err != nil {
+		errs = append(errs, fmt.Errorf("Failed to remove unused files with error: %w", err))
+	}
 	return append(ans, infos...), append(errs, info_errs...)
 }
 
-func list_domains(addresses []Address, names map[string]Address, get_info func(Address) (DomainInfo, error)) (ans []DomainInfo, errs []error) {
+func list_domains(addresses []Address, names map[string]named_domain, get_info func(Address) (DomainInfo, error)) (ans []DomainInfo, errs []error) {
 	slices.SortFunc(addresses, func(a, b Address) int { return strings.Compare(a.String(), b.String()) })
 	for _, a := range slices.Compact(addresses) {
 		info, err := get_info(a)
@@ -217,8 +406,9 @@ func list_domains(addresses []Address, names map[string]Address, get_info func(A
 			continue
 		}
 		for name, q := range names {
-			if q == a {
+			if q.address == a {
 				info.Names = append(info.Names, name)
+				info.AllowsRemoteControl = info.AllowsRemoteControl || q.allows_remote_control
 			}
 		}
 		slices.Sort(info.Names)
@@ -242,6 +432,9 @@ func format_domains(w io.Writer, domains []DomainInfo, ctx *markup.Context) {
 		if len(d.Names) > 0 {
 			fmt.Fprintf(w, " (%s)", strings.Join(d.Names, ", "))
 		}
+		if d.AllowsRemoteControl {
+			fmt.Fprintf(w, "  %s", ctx.Yellow("all windows can use remote control"))
+		}
 		fmt.Fprintln(w)
 		if d.IsRemembered {
 			fmt.Fprintf(w, "  %s\n", ctx.Dim("not connected, to see what is running in it use: kitten domain ls "+shlex.Quote(d.Address)))
@@ -249,7 +442,7 @@ func format_domains(w io.Writer, domains []DomainInfo, ctx *markup.Context) {
 		}
 		for _, s := range d.Groups {
 			if s.Name != default_group {
-				fmt.Fprintf(w, "  Group: %s\n", s.Name)
+				fmt.Fprintf(w, "  Group: %s\n", printable(s.Name))
 			}
 			if s.ControlledBy > 0 {
 				fmt.Fprintf(w, "  %s\n", ctx.Dim(fmt.Sprintf("used by the kitty with pid: %d", s.ControlledBy)))
@@ -259,7 +452,7 @@ func format_domains(w io.Writer, domains []DomainInfo, ctx *markup.Context) {
 				if title == "" {
 					title = printable(strings.Join(x.Argv, " "))
 				}
-				fmt.Fprintf(w, "  %s  %s", ctx.Green(short_uid(x.Uid)), title)
+				fmt.Fprintf(w, "  %s  %s", ctx.Green(printable(short_uid(x.Uid))), title)
 				switch {
 				case x.ExitStatus != nil && *x.ExitStatus >= 0:
 					fmt.Fprintf(w, "  %s", ctx.Yellow(fmt.Sprintf("ended with exit code: %d", *x.ExitStatus)))
@@ -267,6 +460,9 @@ func format_domains(w io.Writer, domains []DomainInfo, ctx *markup.Context) {
 					fmt.Fprintf(w, "  %s", ctx.Yellow("ended"))
 				case !x.Attached:
 					fmt.Fprintf(w, "  %s", ctx.Yellow("detached"))
+				}
+				if x.AllowsRemoteControl {
+					fmt.Fprintf(w, "  %s", ctx.Yellow("can use remote control"))
 				}
 				fmt.Fprintln(w)
 			}
@@ -384,7 +580,8 @@ func kill_windows(address Address, prefixes []string) error {
 			return err
 		}
 		if !slices.ContainsFunc(current, func(x string) bool { return slices.Contains(uids, x) }) {
-			return nil
+			_, err = revoke_remote_control(address, func(uid string) bool { return slices.Contains(uids, uid) })
+			return err
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("Timed out waiting for the windows in the domain %s to close", address)

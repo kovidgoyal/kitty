@@ -352,6 +352,9 @@ Detailed list of changes
   are placed in and remain in the same cells. Also fix various bugs with images,
   Unicode placeholders and indentation on resize (:iss:`9285`)
 
+- Transfer kitten: Do not allow encrypted data for
+  :opt:`file_transfer_confirmation_bypass` to be used more than once
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -11,7 +11,7 @@ from kitty.cli import get_defaults_from_seq, parse_args
 from kitty.cli_stub import RCOptions as R
 from kitty.constants import list_kitty_resources, running_in_kitty
 from kitty.simple_cli_definitions import CompletionSpec, parse_option_spec
-from kitty.types import AsyncResponse
+from kitty.types import AsyncResponse, DataAccepted
 
 if TYPE_CHECKING:
     from kitty.boss import Boss as B
@@ -345,7 +345,7 @@ class StreamInFlight:
                 self.discard(stream_id)
                 raise StreamError('Too much data being sent')
             t.write(data)
-            return AsyncResponse()
+            return DataAccepted()
         close_active_stream(stream_id)
         del self.buffers[stream_id]
         return t

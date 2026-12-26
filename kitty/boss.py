@@ -141,7 +141,6 @@ from .fast_data_types import (
     ring_bell,
     run_with_activation_token,
     safe_pipe,
-    send_data_to_peer,
     set_application_quit_request,
     set_background_image,
     set_boss,
@@ -1003,23 +1002,30 @@ class Boss:
     def _handle_remote_command(self, cmd: memoryview, window: Window | None = None, peer_id: int = 0) -> RCResponse:
         from .remote_control import is_cmd_allowed, parse_cmd, remote_control_allowed
 
-        response = None
         window = window or None
-        from_socket = peer_id > 0
-        is_fd_peer = from_socket and peer_id in self.peer_data_map
-        window_has_remote_control = bool(window and window.allow_remote_control)
+        # The id is negative for programs in domains, which use a socket of the
+        # daemon, see Domain.on_remote_control_command(). The window is then
+        # known, so what is allowed is the same as when using the terminal, except
+        # that programs on this computer could also connect to the socket kitty listens on.
+        from_socket = peer_id > 0 or (peer_id < 0 and window is not None and self.domains.can_use_socket(window))
+        is_fd_peer = peer_id > 0 and peer_id in self.peer_data_map
+        domain_has_remote_control = self.domains.allow_remote_control(window)
+        window_has_remote_control = domain_has_remote_control or bool(window and window.allow_remote_control)
         if not window_has_remote_control and not is_fd_peer:
             if self.allow_remote_control == 'n':
                 return {'ok': False, 'error': 'Remote control is disabled'}
             if self.allow_remote_control == 'socket-only' and not from_socket:
                 return {'ok': False, 'error': 'Remote control is allowed over a socket only'}
         try:
-            pcmd = parse_cmd(cmd, self.encryption_key)
+            pcmd = parse_cmd(cmd, *self.domains.decryption_key_for(window))
         except Exception as e:
             log_error(f'Failed to parse remote command with error: {e}')
-            return response
+            pcmd = {}
         if not pcmd:
-            return response
+            if peer_id < 0:
+                # The clock of the other computer can be wrong, for example
+                return {'ok': False, 'error': 'The remote control command is invalid or was not created just now, see the output of kitty for details'}
+            return None
         self_window: Window | None = None
         if window is not None:
             self_window = window
@@ -1040,6 +1046,7 @@ class Boss:
         try:
             allowed_unconditionally = (
                 self.allow_remote_control == 'y'
+                or domain_has_remote_control
                 or (from_socket and not is_fd_peer and self.allow_remote_control in ('socket-only', 'socket'))
                 or (window and window.remote_control_allowed(pcmd, extra_data))
                 or (is_fd_peer and remote_control_allowed(pcmd, self.peer_data_map.get(peer_id), None, extra_data))
@@ -1099,7 +1106,7 @@ class Boss:
         return True
 
     def remote_cmd_permission_received(self, pcmd: dict[str, Any], window_id: int, peer_id: int, self_window: Window | None, choice: str) -> None:
-        from .remote_control import encode_response_for_peer, set_user_password_allowed
+        from .remote_control import send_response_to_peer, set_user_password_allowed
 
         response: RCResponse = None
         window = self.window_id_map.get(window_id)
@@ -1114,15 +1121,10 @@ class Boss:
             if choice == 'p':
                 set_user_password_allowed(pcmd['password'], True)
             response = self._execute_remote_command(pcmd, window, peer_id, self_window)
-        if window is not None and response is not None and not isinstance(response, AsyncResponse):
+        if peer_id:
+            send_response_to_peer(peer_id, response)
+        elif window is not None and response is not None and not isinstance(response, AsyncResponse):
             window.send_cmd_response(response)
-        if peer_id > 0:
-            if response is None:
-                send_data_to_peer(peer_id, b'')
-            elif isinstance(response, AsyncResponse):
-                send_data_to_peer(peer_id, b'', True)
-            else:
-                send_data_to_peer(peer_id, encode_response_for_peer(response))
 
     def _execute_remote_command(self, pcmd: dict[str, Any], window: Window | None = None, peer_id: int = 0, self_window: Window | None = None) -> RCResponse:
         from .remote_control import handle_cmd

@@ -546,9 +546,9 @@ class ConfLexer(RegexLexer):
             ),
             (r'(symbol_map)(\s+)(\S+)(\s+)(.+?)$', bygroups(Keyword.Declaration, Whitespace, String, Whitespace, Literal)),
             (
-                # name, address of the domain and, for SSH domains, options for ssh
-                r'(domain)([ \t]+)(\S+)([ \t]+)(\S+)([ \t]*)(.*?)$',
-                bygroups(Keyword.Declaration, Whitespace, Name.Label, Whitespace, Name.Namespace, Whitespace, String),
+                # flags, name, address of the domain and options for the command used to connect to it
+                r'(domain)([ \t]+)(?:(--\S+)([ \t]+))?(\S+)([ \t]+)(\S+)([ \t]*)(.*?)$',
+                bygroups(Keyword.Declaration, Whitespace, Name.Attribute, Whitespace, Name.Label, Whitespace, Name.Namespace, Whitespace, String),
             ),
             (r'([a-zA-Z_0-9]+)(\s+)', bygroups(Name.Variable, Whitespace), 'args'),
         ],

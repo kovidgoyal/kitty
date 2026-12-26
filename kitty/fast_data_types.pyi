@@ -1800,10 +1800,14 @@ class Secret:
 def random_secret(length: int = 32) -> Secret:
     pass
 
+class CryptoError(Exception):
+    pass
+
 class EllipticCurveKey:
     def __init__(
         self,
         algorithm: int = 0,  # X25519
+        private_key: bytes = b'',  # generated if not specified
     ):
         pass
 

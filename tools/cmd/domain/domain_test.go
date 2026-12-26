@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -39,6 +40,7 @@ func extend_deadline(conn any) {
 
 func init() {
 	idle_timeout = 10 * time.Millisecond
+	check_for_rc_hangup_every = 5 * time.Millisecond
 	process_info_delay = 5 * time.Millisecond
 	process_info_interval = 10 * time.Millisecond
 }
@@ -403,6 +405,21 @@ func TestDomainExitWhileDetached(t *testing.T) {
 	}
 	err := c.Request("kill", WindowArgs{uid}, nil)
 	expect_code(t, err, err_no_such_window)
+
+	// only the client that ended the program does not have to be told
+	other := d.connect()
+	own, _ := c.run("exec sleep 100")
+	others, _ := c.run("exec sleep 100")
+	if err := c.Request("kill", WindowArgs{own}, nil); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the window to be removed", func() bool { return len(c.list()[0].Windows) == 1 })
+	if err := other.Request("kill", WindowArgs{others}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e := c.next_event(); !strings.HasPrefix(e, event_exited) || !strings.Contains(e, others) {
+		t.Fatalf("Unexpected event: %s", e)
+	}
 }
 
 //kitty:race
@@ -576,7 +593,7 @@ func TestDomainQueries(t *testing.T) {
 	// 5463=Tc 636f6c6f7273=colors 78=x
 	script := `stty raw -echo; echo ready; q() { printf "$1"; dd bs=1 count=$2 2>/dev/null | tr '\033' E; printf ":$3\r\n"; }; ` +
 		`q '\033[c' 1 attached; dd bs=1 count=1 2>/dev/null; echo got; while ! [ -e "$FLAG" ]; do sleep 0.01; done; ` +
-		`q '\033[c' 10 da1; q '\033[?996n' 9 scheme; q '\033]11;?\033\\' 25 bg; q '\033]4;7;?\033\\' 26 table; ` +
+		`q '\033P@kitty-cmd{"no_response":true}\033\\\033P@kitty-cmd{"cmd":"ls"}\033\\' ` + strconv.Itoa(len(rc_error_response(rc_error_no_kitty))) + ` rc; q '\033[c' 10 da1; q '\033[?996n' 9 scheme; q '\033]11;?\033\\' 25 bg; q '\033]4;7;?\033\\' 26 table; ` +
 		`q '\033P+q5463;636f6c6f7273;78\033\\' 46 caps; printf '\033]2;finished\033\\'; read x`
 	flag := filepath.Join(t.TempDir(), "flag")
 	uid, conn := c.run(script, func(a *NewWindowArgs) {
@@ -598,7 +615,7 @@ func TestDomainQueries(t *testing.T) {
 	conn, _ = c.attach(uid, func(a *AttachArgs) { a.Size = WindowSize{} })
 	state := read_until(t, conn, ":caps")
 	for _, want := range []string{
-		"E[?62;52;c:da1", "E[?997;1n:scheme", "E]11;rgb:ffff/0101/0202E\\:bg", "E]4;7;rgb:ffff/0101/0202E\\:table",
+		`EP@kitty-cmd{"ok":false,"error":"No kitty`, "E\\:rc", "E[?62;52;c:da1", "E[?997;1n:scheme", "E]11;rgb:ffff/0101/0202E\\:bg", "E]4;7;rgb:ffff/0101/0202E\\:table",
 		"EP1+r5463E\\EP1+r636f6c6f7273=323536E\\EP0+r78E\\:caps",
 	} {
 		if !strings.Contains(state, want) {
@@ -879,91 +896,6 @@ func TestDomainPrograms(t *testing.T) {
 	c.next_event()
 	if time.Since(start) > 4*time.Second {
 		t.Fatal("close_on_child_death did not close the window")
-	}
-}
-
-// Remote control connections go to whichever client controls the group
-//
-//kitty:race
-func TestDomainRemoteControl(t *testing.T) {
-	d := run_daemon(t)
-	fake_kitty := func(name string) (address string) {
-		s, err := net.Listen("unix", filepath.Join(filepath.Dir(d.address.Path), name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = s.Close() })
-		go func() {
-			for {
-				c, err := s.Accept()
-				if err != nil {
-					return
-				}
-				data, _ := io.ReadAll(c)
-				_, _ = fmt.Fprintf(c, "%s got %s", name, data)
-				_ = c.Close()
-			}
-		}()
-		return "unix:" + s.Addr().String()
-	}
-	path := ""
-	send := func(msg string) string {
-		t.Helper()
-		c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = c.Close() }()
-		_ = c.SetDeadline(time.Now().Add(test_timeout))
-		// fails if there is nothing to forward to
-		_, _ = io.WriteString(c, msg)
-		_ = c.CloseWrite()
-		ans, _ := io.ReadAll(c)
-		return string(ans)
-	}
-	a := d.connect(func(h *HelloArgs) { h.ListenOn = fake_kitty("a") })
-	script := `echo "<$KITTY_LISTEN_ON|$KITTY_WINDOW_ID>"; exec sleep 100`
-	uid, conn := a.run(script, func(n *NewWindowArgs) {
-		n.Env, n.Size.Columns = append(n.Env, "KITTY_LISTEN_ON=unix:/not/used", "KITTY_WINDOW_ID=3"), 1000
-	})
-	out := read_until(t, conn, "|>")
-	path, _, _ = strings.Cut(strings.TrimPrefix(out, "<unix:"), "|")
-	if got := send("one"); got != "a got one" {
-		t.Fatalf("Unexpected response: %#v", got)
-	}
-	// not used unless asked for
-	_, conn = a.run(script, func(n *NewWindowArgs) {
-		n.Env = slices.DeleteFunc(n.Env, func(x string) bool { return strings.HasPrefix(x, listen_on_env_var+"=") })
-	})
-	read_until(t, conn, "<|")
-
-	b := d.connect(func(h *HelloArgs) { h.ListenOn = fake_kitty("b") })
-	b.attach(uid, func(x *AttachArgs) { x.TakeControl = true })
-	if got := send("two"); got != "b got two" {
-		t.Fatalf("Unexpected response: %#v", got)
-	}
-	_ = b.Close()
-	eventually(t, "control to be released", func() bool { return a.list()[0].ControlledBy == 0 })
-	if got := send("three"); got != "" {
-		t.Fatalf("Unexpected response: %#v", got)
-	}
-	// the socket is created again if it is removed and is removed when no longer needed
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	d.daemon.mu.Lock()
-	r := d.daemon.relays["s"]
-	d.daemon.mu.Unlock()
-	r.restore_socket()
-	a.attach(uid)
-	if got := send("four"); got != "a got four" {
-		t.Fatalf("Unexpected response: %#v", got)
-	}
-	if err := kill_windows(d.address, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err == nil {
-		t.Fatal("The socket was not removed")
 	}
 }
 

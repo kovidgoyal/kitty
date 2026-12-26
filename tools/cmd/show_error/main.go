@@ -13,6 +13,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tty"
 	"github.com/kovidgoyal/kitty/tools/tui"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -39,6 +40,8 @@ func main(args []string, opts *Options) (rc int, err error) {
 	if err != nil {
 		return 1, err
 	}
+	// The message can have text from another computer
+	m.Msg, m.Traceback, opts.Title = utils.SanitizeText(m.Msg), utils.SanitizeText(m.Traceback), utils.SanitizeName(opts.Title)
 	f := markup.New(true)
 	if opts.Title != "" {
 		fmt.Println(f.Err(opts.Title))

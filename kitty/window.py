@@ -3260,7 +3260,8 @@ class Window:
         ans: list[str] = []
         if cwd:
             ans.append(f'--cwd={cwd}')
-        if self.allow_remote_control:
+        # In a domain passwords can be restrictions without allowing anything, they are ignored without this
+        if self.allow_remote_control or self.remote_control_passwords:
             ans.append('--allow-remote-control')
         if self.remote_control_passwords:
             import shlex

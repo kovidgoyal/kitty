@@ -235,7 +235,7 @@ class Session:
             return
         if len(args) > 2:
             raise ValueError(f'Invalid domain: {val!r}, must be a domain optionally followed by the name of a group in it, quoted if they contain spaces')
-        t.domain = opts.domain.get(args[0]) or parse_domain_address(args[0])
+        t.domain = named.address if (named := opts.domain.get(args[0])) else parse_domain_address(args[0])
         t.domain_group = args[1] if len(args) > 1 else ''
 
     def add_default_windows(self, opts: Options) -> None:

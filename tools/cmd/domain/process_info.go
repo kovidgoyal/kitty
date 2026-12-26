@@ -90,33 +90,44 @@ func (w *window) has_slow_client() bool {
 }
 
 // Command lines can be megabytes long and there can be any number of
-// processes. The most relevant ones are kept.
-func (p *process_info_event) limit_size() {
-	available := max_process_info_size
-	limit := func(x *ProcessInfo) bool {
-		available -= len(x.Cwd) + 64
-		size := 0
-		for _, arg := range x.Cmdline {
-			size += len(arg) + 8
-		}
-		if size > min(available, max_cmdline_size) {
-			x.Cmdline = nil // as for processes of other users. A part of it would be misleading.
-		} else {
-			available -= size
-		}
-		return available > 0
+// processes, which can be run by other users. So only some are read. They are to be
+// used for the most relevant processes first.
+type process_reader struct {
+	// How much more can be sent and how much more can be read
+	available, readable int
+	describe            func(pid int) ProcessInfo
+}
+
+func new_process_reader() *process_reader {
+	return &process_reader{available: max_process_info_size, readable: 16 * max_process_info_size, describe: describe_process}
+}
+
+func (r *process_reader) read(pid int) (ans ProcessInfo) {
+	ans = r.describe(pid)
+	r.available -= len(ans.Cwd) + 64
+	size := 0
+	for _, arg := range ans.Cmdline {
+		size += len(arg) + 8
 	}
-	limit(&p.Root)
-	newest := func(x []ProcessInfo) []ProcessInfo {
-		for i := len(x) - 1; i >= 0; i-- {
-			if !limit(&x[i]) {
-				return x[i+1:]
-			}
-		}
-		return x
+	r.readable -= size
+	if size > min(r.available, max_cmdline_size) {
+		ans.Cmdline = nil // as for processes of other users. A part of it would be misleading.
+	} else {
+		r.available -= size
 	}
-	p.Foreground = newest(p.Foreground)
-	p.Background = newest(p.Background)
+	return
+}
+
+// The newest ones are kept, pids has them last
+func (r *process_reader) read_newest(pids []int) (ans []ProcessInfo) {
+	for _, pid := range slices.Backward(pids) {
+		if r.available <= 0 || r.readable <= 0 {
+			break
+		}
+		ans = append(ans, r.read(pid))
+	}
+	slices.Reverse(ans)
+	return
 }
 
 func describe_process(pid int) (ans ProcessInfo) {
@@ -139,7 +150,8 @@ func (w *window) foreground_process_group() (ans int, err error) {
 
 func (w *window) process_info() (ans process_info_event) {
 	root := w.pid
-	ans = process_info_event{Uid: w.uid, Root: describe_process(root)}
+	r := new_process_reader()
+	ans = process_info_event{Uid: w.uid, Root: r.read(root)}
 	foreground, err := w.foreground_process_group()
 	if err != nil || foreground <= 0 {
 		return
@@ -149,6 +161,7 @@ func (w *window) process_info() (ans process_info_event) {
 		return
 	}
 	slices.Sort(pids)
+	var in_foreground, in_background []int
 	for _, p := range pids {
 		pid := int(p)
 		// the program of a window is the leader of a session
@@ -158,12 +171,13 @@ func (w *window) process_info() (ans process_info_event) {
 		if pgid, err := unix.Getpgid(pid); err != nil {
 			continue
 		} else if pgid == foreground {
-			ans.Foreground = append(ans.Foreground, describe_process(pid))
+			in_foreground = append(in_foreground, pid)
 		} else {
-			ans.Background = append(ans.Background, describe_process(pid))
+			in_background = append(in_background, pid)
 		}
 	}
-	ans.limit_size()
+	ans.Foreground = r.read_newest(in_foreground)
+	ans.Background = r.read_newest(in_background)
 	return
 }
 

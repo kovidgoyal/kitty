@@ -521,6 +521,80 @@ is shown in the window that is connecting. The requirements are the same as for
 containers, except that nothing is started for you.
 
 
+.. _domain_remote_control:
+
+Remote control
+-----------------
+
+Programs in a domain can use :doc:`remote control </remote-control>`, wherever
+the domain is. :envvar:`KITTY_LISTEN_ON` is set to a socket of the domain, which
+passes on the commands to whichever kitty is using the window at the time, over
+the existing connection. So it works even for programs that have no access to the
+terminal, such as editor plugins, and it does not matter if kitty itself is
+listening on a socket. When no kitty is using the window, commands fail with an
+error.
+
+It is kitty that decides which commands to allow, the domain has no say in it:
+
+* Commands are treated as if they had been sent via the terminal of the window, even
+  when the socket is used. So they need :opt:`allow_remote_control`, a
+  :opt:`remote_control_password` or a window created with
+  :option:`launch --allow-remote-control`.
+* For domains on this computer, commands sent using the socket are also allowed
+  if they would be on the socket kitty listens on, see :opt:`listen_on`, as programs could
+  use that as well.
+* Windows created using :option:`launch --allow-remote-control`, and its
+  passwords, can still use remote control when kitty, on the same computer,
+  connects to them again. This lasts until the window is closed or its program
+  ends. ``kitten domain ls`` shows which windows can do this and ``kitten domain
+  forget`` removes the permission, for all windows in a domain, once kitty next connects to them.
+* Remote control passwords work with whichever kitty is using the window, no
+  matter which one started the program, as :envvar:`KITTY_PUBLIC_KEY` is that of
+  its group in the domain. This includes programs run inside :doc:`the ssh kitten
+  </kittens/ssh>`, in a container or as another user.
+* Read-only windows cannot control the kitty they are in.
+
+The socket is removed when the window is closed. Programs that keep running in the
+background after that cannot use it. It is in the cache directory of kitty. On Linux, if the path to that is too
+long for a socket, an abstract socket is used instead, which :opt:`cannot be forwarded
+<kitten-ssh.forward_remote_control>` by the ssh kitten.
+
+.. _domain_allow_remote_control:
+
+Allowing it for all windows in a domain
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+To allow all windows in a domain to use remote control, no matter what
+:opt:`allow_remote_control` is, put :code:`--allow-remote-control` before its
+name in :file:`kitty.conf`:
+
+.. code-block:: conf
+
+    domain --allow-remote-control server ssh://me@example.com
+
+It is as if every window in the domain had been created with :option:`launch
+--allow-remote-control`, except that nothing is remembered: after changing it and
+:sc:`reloading the config <reload_config_file>` it applies to, or no longer
+applies to, existing windows as well. Windows created with
+:option:`launch --remote-control-password` keep their restrictions. When kitty does not
+know their passwords, for example, because the window was created by a kitty on another
+computer, it is as if the window had no permission of its own and was not in such a domain.
+
+It applies to the address of the domain, so also when you connect using the
+address instead of the name, or using another name for the same address. The same
+host with different options for :program:`ssh` is a different address.
+
+.. warning::
+
+   Remote control can be used to run any program on the computer kitty is running
+   on. If you use this, everything running as the same user in the domain can do so,
+   as can the administrator of that computer and all programs you run in the windows,
+   including on other computers you connect to from them with :program:`ssh`. A
+   container is then no longer isolated from this computer. Prefer
+   :option:`launch --allow-remote-control`, for single windows, or
+   :opt:`remote_control_password`.
+
+
 .. _domain_read_only:
 
 Using several kitty instances
@@ -731,11 +805,7 @@ Environment variables
 
 Remote control
     :doc:`Remote control </remote-control>` and :doc:`the ssh kitten
-    </kittens/ssh>` work in domains. When kitty is listening on a socket,
-    :envvar:`KITTY_LISTEN_ON` is set to a socket of the domain, that connects to
-    whichever kitty is using the domain at the time. This is not available in
-    domains on other computers or in containers. Remote control passwords work only with the
-    kitty instance that started the program.
+    </kittens/ssh>` work in domains, see :ref:`domain_remote_control`.
 
 Problems
     Errors are logged in files whose names end with :file:`.log`, in the

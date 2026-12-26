@@ -753,7 +753,7 @@ class Options:
     window_title_template: str = '{fmt.fg.red}{bell_symbol}{activity_symbol}{fmt.fg.window}{progress_percent}{title}'
     action_alias: dict[str, str] = {}
     detect_url_regex: dict[str, str] = {}
-    domain: dict[str, str] = {}
+    domain: dict[str, kitty.options.utils.NamedDomain] = {}
     env: dict[str, str] = {}
     exe_search_path: dict[str, str] = {}
     filter_notification: dict[str, str] = {}
