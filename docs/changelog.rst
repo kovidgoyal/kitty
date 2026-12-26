@@ -343,6 +343,9 @@ Detailed list of changes
   working directory settings for background processes (:pull:`11004`,
   :pull:`11194`, :pull:`11206`)
 
+- Fix the error not being shown when a background process that is given data on
+  its STDIN cannot be run
+
 - :ac:`save_as_session`: Document that with ``--use-foreground-process``, output
   from a running program can change which command is saved
 

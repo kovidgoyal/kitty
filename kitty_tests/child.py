@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 from contextlib import suppress
+from functools import partial
 from select import select
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -354,6 +355,33 @@ class LaunchWrapperTest(BaseTest):
             self.ae(len(opened), num_fds)
             for fd in opened:
                 self.assertRaises(OSError, os.fstat, fd)
+
+    def test_failure_to_run_background_process(self):
+        import socket
+
+        from kitty.boss import Boss
+
+        errors, peer_fds, opened = [], [], []
+
+        def show_error(title, msg):
+            # opening the window showing the error reuses the fds that were closed
+            errors.append(msg)
+            opened.extend(os.pipe())
+
+        def inject_peer(fd):
+            peer_fds.append(fd)
+            return 1
+
+        boss = SimpleNamespace(show_error=show_error, encryption_public_key='key', peer_data_map={}, child_monitor=SimpleNamespace(inject_peer=inject_peer))
+        boss.add_fd_based_remote_control = partial(Boss.add_fd_based_remote_control, boss)
+        with patch('kitty.boss.is_wayland', return_value=False), patch('kitty.boss.thread_write') as thread_write:
+            Boss.run_background_process(boss, ['/nonexistent'], stdin=b'data', allow_remote_control=True)
+        self.assertFalse(thread_write.called)
+        self.ae(len(errors), 1)
+        with socket.socket(fileno=peer_fds[0]) as peer:
+            self.ae(peer.recv(1), b'')
+        for fd in opened:
+            os.close(fd)
 
     def _recording(self, ans):
         def func(ctx):
