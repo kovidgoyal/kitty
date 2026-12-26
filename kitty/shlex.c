@@ -27,9 +27,15 @@ new_shlex_object(PyTypeObject *type, PyObject *args, PyObject UNUSED *kwds) {
     if (self) {
         const char *src;
         Py_ssize_t sz;
-        int support_ansi_c_quoting;
-        if (!PyArg_ParseTuple(args, "s#|p", &src, &sz, &support_ansi_c_quoting)) return NULL;
-        if (!alloc_shlex_state(&self->state, src, sz, support_ansi_c_quoting != 0)) return PyErr_NoMemory();
+        int support_ansi_c_quoting = 0;
+        if (!PyArg_ParseTuple(args, "s#|p", &src, &sz, &support_ansi_c_quoting)) {
+            Py_DECREF(self);
+            return NULL;
+        }
+        if (!alloc_shlex_state(&self->state, src, sz, support_ansi_c_quoting != 0)) {
+            Py_DECREF(self);
+            return PyErr_NoMemory();
+        }
         self->src = PyTuple_GetItem(args, 0);
         self->data = PyUnicode_DATA(self->src);
         self->kind = PyUnicode_KIND(self->src);
@@ -42,6 +48,7 @@ static void
 dealloc(Shlex *self) {
     Py_CLEAR(self->src);
     dealloc_shlex_state(&self->state);
+    Py_TYPE(self)->tp_free((PyObject *)self);
 }
 
 static size_t
