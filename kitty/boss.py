@@ -3988,6 +3988,8 @@ class Boss:
                     if notify_on_death:
                         self.background_process_death_notify_map[p.pid] = notify_on_death
                         monitor_pid(p.pid)
+                        # otherwise Popen reaps the process when destroyed and its death is not reported
+                        p.returncode = 0
                     return True
                 except Exception as err:
                     if notify_on_death:

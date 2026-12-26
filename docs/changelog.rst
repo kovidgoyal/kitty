@@ -346,6 +346,9 @@ Detailed list of changes
 - Fix the error not being shown when a background process that is given data on
   its STDIN cannot be run
 
+- Fix ``kitten @ run`` and :option:`launch --wait-for-child-to-exit` with
+  ``--type=background`` sometimes never finishing, when the program exits quickly
+
 - :ac:`save_as_session`: Document that with ``--use-foreground-process``, output
   from a running program can change which command is saved
 

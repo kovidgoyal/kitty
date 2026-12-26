@@ -7,6 +7,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import warnings
 from contextlib import suppress
 from functools import partial
 from select import select
@@ -382,6 +383,24 @@ class LaunchWrapperTest(BaseTest):
             self.ae(peer.recv(1), b'')
         for fd in opened:
             os.close(fd)
+
+    def test_death_of_background_process_is_reported(self):
+        # Only the child monitor must reap a monitored process, so destroying
+        # its Popen object must not
+        from kitty.boss import Boss
+
+        pids = []
+
+        def wait_for_exit(pid):
+            pids.append(pid)
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+
+        boss = SimpleNamespace(background_process_death_notify_map={})
+        with patch('kitty.boss.is_wayland', return_value=False), patch('kitty.boss.monitor_pid', wait_for_exit), warnings.catch_warnings():
+            warnings.simplefilter('ignore', ResourceWarning)
+            Boss.run_background_process(boss, ['true'], notify_on_death=Mock())
+        self.ae(list(boss.background_process_death_notify_map), pids)
+        self.ae(os.waitpid(pids[0], 0), (pids[0], 0))
 
     def _recording(self, ans):
         def func(ctx):
