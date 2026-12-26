@@ -242,6 +242,12 @@ historybuf_invalidate_render_cache(HistoryBuf *self) {
     if (self->render_cache.keys) memset(self->render_cache.keys, 0, self->render_cache.num_rows * sizeof(self->render_cache.keys[0]));
 }
 
+void
+historybuf_clear_marks(HistoryBuf *self) {
+    const size_t num = (size_t)self->render_cache.num_rows * self->xnum;
+    for (size_t i = 0; i < num; i++) self->render_cache.cells[i].mark = 0;
+}
+
 bool
 historybuf_init_line_for_render(HistoryBuf *self, index_type lnum, Line *l, index_type num_rows) {
     // Initialize l with render data from the render cache, which has room for

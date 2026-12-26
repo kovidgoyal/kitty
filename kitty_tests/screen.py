@@ -3,6 +3,7 @@
 
 import os
 import re
+import struct
 import tempfile
 import time
 
@@ -13,6 +14,7 @@ from kitty.fast_data_types import (
     ColorProfile,
     test_set_batched_non_ascii_draw,
 )
+from kitty.fonts.render import setup_for_testing
 from kitty.marks import marker_from_function, marker_from_multiple_regex, marker_from_regex, marker_from_text
 from kitty.utils import path_from_osc7_url
 from kitty.window import is_conemu_osc9_command, pagerhist
@@ -1284,6 +1286,31 @@ class TestScreen(BaseTest):
         s = self.create_screen(cols=2, lines=2, scrollback=2, options={'scrollback_pager_history_size': 128})
         s.draw('a😀')
         self.ae(as_text(s), 'a😀')
+
+    def test_removing_marker(self):
+        def drawn_marks():
+            return {style_and_mark & 3 for _, style_and_mark in struct.iter_unpack('=II', s.test_update_cell_data(11.0, 96.0, 96.0))}
+
+        with setup_for_testing():
+            s = self.create_screen(cols=10, lines=5, scrollback=20)
+            parse_bytes(s, b'mark\r\n' * 15)
+            s.set_marker(marker_from_text('mark', 3))
+            s.scroll(6, True)
+            self.ae(drawn_marks(), {0, 3})
+            s.set_marker()
+            self.ae(drawn_marks(), {0})
+
+    def test_removing_marker_with_smooth_scroll_region(self):
+        s = self.create_screen(cols=10, lines=5)
+        parse_bytes(s, b'mark\r\nmark')
+        s.smooth_scroll_define(1, 0, 0, 10, 5, 4, True)
+        s.set_marker(marker_from_text('mark', 3))
+        s.smooth_scroll(1, 40)
+        self.ae(s.marked_cells(), [])
+        s.set_marker()
+        s.smooth_scroll(1, -40)
+        self.ae(str(s.line(1)), 'mark')
+        self.ae(s.marked_cells(), [])
 
     def test_user_marking(self):
 

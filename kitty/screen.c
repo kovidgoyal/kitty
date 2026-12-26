@@ -11190,8 +11190,18 @@ screen_mark_all(Screen *self) {
         linebuf_init_line(self->alt_linebuf, y);
         mark_text_in_line(self->marker, self->alt_linebuf->line, &self->as_ansi_buf);
     }
+    for (unsigned r = 0; r < self->smooth_scroll.count; r++) {
+        const SmoothScrollRegion *region = self->smooth_scroll.regions + r;
+        for (index_type y = 0; y < region->overflow->ynum; y++) {
+            linebuf_init_line(region->overflow, y);
+            // the lines of a horizontally scrolled region hold only parts of lines
+            mark_text_in_line(region->horizontal ? NULL : self->marker, region->overflow->line, &self->as_ansi_buf);
+        }
+    }
     // Marks are render data, history lines are marked when rendered
-    for (index_type y = 0; y < self->historybuf->count; y++) historybuf_mark_line_dirty(self->historybuf, y);
+    if (self->marker) {
+        for (index_type y = 0; y < self->historybuf->count; y++) historybuf_mark_line_dirty(self->historybuf, y);
+    } else historybuf_clear_marks(self->historybuf);
     self->is_dirty = true;
 }
 

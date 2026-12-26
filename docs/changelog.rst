@@ -349,6 +349,10 @@ Detailed list of changes
   contains quotes or backslashes, for example, inside a directory with a space
   in its name (:pull:`11230`)
 
+- Fix :doc:`marks <marks>` in the scrollback staying highlighted after the marker
+  is removed and scrolling down to the next mark skipping the newest line of the
+  scrollback
+
 - choose-files kitten: Make the handling of ignore files match git more closely.
   Respect :file:`.gitignore` and :file:`info/exclude` files in git worktrees and
   submodules and :file:`.gitignore` files in sub directories, do not apply the
