@@ -268,6 +268,32 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// Wait until the output of the program is waiting for a client that does not
+// read it. This is quick, so on failure report why it did not happen.
+func wait_until_blocked(t *testing.T, d *test_daemon, uid string) {
+	t.Helper()
+	w := d.find_window(uid)
+	defer func() {
+		if !t.Failed() {
+			return
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		t.Logf("ended: %v killed: %v exited: %v exit status: %d", w.ended, w.killed, w.has_exited(), w.current_exit_status())
+		if a := w.attached; a == nil {
+			t.Log("No client is attached")
+		} else {
+			a.out.mu.Lock()
+			defer a.out.mu.Unlock()
+			t.Logf("pending: %d writing: %v closed: %v", len(a.out.pending), a.out.writing, a.out.closed)
+		}
+		// shows what the reader of the output of the program is waiting for
+		buf := make([]byte, 1024*1024)
+		t.Logf("%s", buf[:runtime.Stack(buf, true)])
+	}()
+	eventually(t, "the program to be blocked", func() bool { return w.pending() > max_pending_output })
+}
+
 func read_until(t *testing.T, conn io.Reader, want string) string {
 	t.Helper()
 	var got []byte
@@ -780,15 +806,13 @@ func TestDomainSlowClient(t *testing.T) {
 	slow, c := d.connect(), d.connect()
 	uid, sconn := slow.run(`yes 1234567890123456789012345678901 | head -n 100000; echo finished; read x`)
 	// it is blocked when the amount of output does not change
-	eventually(t, "the program to be blocked", func() bool {
-		return d.find_window(uid).pending() > max_pending_output
-	})
+	wait_until_blocked(t, d, uid)
 	conn, _ := c.attach(uid, func(a *AttachArgs) { a.TakeControl = true })
 	read_until(t, conn, "finished")
 	runtime.KeepAlive(sconn)
 	// killing a window that is blocked
 	uid, sconn = slow.run(`exec yes`, func(a *NewWindowArgs) { a.Group = "2" })
-	eventually(t, "the program to be blocked", func() bool { return d.find_window(uid).pending() > max_pending_output })
+	wait_until_blocked(t, d, uid)
 	if err := c.Request("kill", WindowArgs{uid}, nil); err != nil {
 		t.Fatal(err)
 	}
