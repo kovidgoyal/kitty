@@ -650,6 +650,18 @@ func Run(args []string) (rc int, err error) {
 		}
 		return nil
 	}
+	lp.OnText = func(chars string, from_key_event, in_bracketed_paste bool) error {
+		if in_bracketed_paste {
+			return nil
+		}
+		switch chars {
+		case "s":
+			return text.start_auto_scroll(lp)
+		case "x":
+			text.stop_auto_scroll(lp)
+		}
+		return nil
+	}
 	lp.OnResize = func(old_size loop.ScreenSize, new_size loop.ScreenSize) error {
 		// Resizing removes the smooth scroll region, it is defined again
 		draw_all()

@@ -4,6 +4,7 @@ package mouse_demo
 
 import (
 	"strings"
+	"time"
 
 	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
@@ -23,7 +24,12 @@ const (
 	max_text_col_width   = 72
 	text_region_capacity = 3
 	lines_per_click      = 3 // used when the terminal does not send its multiplier
+	// The speed and frame interval of application controlled scrolling
+	auto_scroll_lines_per_second = 3
+	auto_scroll_interval         = time.Second / 60
 )
+
+const auto_scroll_hint = " s: start smooth scroll  x: stop "
 
 const description = `The kitty mouse features demo
 
@@ -35,6 +41,7 @@ Things to try:
 • Hover the mouse over the names of the pointer shapes to see each shape.
 • Drag files or text from another program and drop them in the drop box.
 • Scroll this text with a mouse wheel or a touchpad. With a touchpad or a high resolution wheel it scrolls smoothly, pixel by pixel, following your fingers, using the smooth scrolling protocol. The bar on the right edge of this box shows the position in the text, drag it with the mouse to scroll, or click above or below it to scroll by a page.
+• Press s to have the program itself scroll this text smoothly, without any wheel events, and x to stop. It changes direction at the ends of the text.
 • Press Esc or Ctrl+C to quit.`
 
 const filler_paragraph = `Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.`
@@ -62,6 +69,10 @@ type text_area struct {
 	scroller scrolling.Scroller
 	// The scroll bar in the right edge of the box
 	indicator scrolling.Indicator
+	// Application controlled scrolling, the timer is zero when it is stopped
+	auto_scroll_timer     loop.IdType
+	auto_scroll_direction float64
+	auto_scroll_last_tick time.Time
 }
 
 func new_text_area(lp *loop.Loop, thumb_image_id uint32) *text_area {
@@ -199,7 +210,11 @@ func (t *text_area) draw(lp *loop.Loop) {
 		return
 	}
 	lp.MoveCursorTo(t.box_left+1, t.box_top+1)
-	lp.QueueWriteString("╭" + strings.Repeat("─", t.inner_width) + "╮")
+	top := strings.Repeat("─", t.inner_width)
+	if w := wcswidth.Stringwidth(auto_scroll_hint); w < t.inner_width {
+		top = "─" + auto_scroll_hint + strings.Repeat("─", t.inner_width-1-w)
+	}
+	lp.QueueWriteString("╭" + top + "╮")
 	for row := range t.inner_height {
 		lp.MoveCursorTo(t.box_left+1, t.inner_top+row+1)
 		lp.QueueWriteString("│")
@@ -221,4 +236,49 @@ func (t *text_area) handle_wheel(lp *loop.Loop, ev *loop.MouseEvent) bool {
 		t.draw_scroll_indicator(lp)
 	}
 	return is_wheel
+}
+
+// start_auto_scroll scrolls the text without any input from the user, a few
+// pixels per frame, using the same commands as for wheel events
+func (t *text_area) start_auto_scroll(lp *loop.Loop) (err error) {
+	if t.auto_scroll_timer != 0 {
+		return nil
+	}
+	t.auto_scroll_direction = 1
+	t.auto_scroll_last_tick = time.Now()
+	t.auto_scroll_timer, err = lp.AddTimer(auto_scroll_interval, true, func(loop.IdType) error {
+		now := time.Now()
+		elapsed := now.Sub(t.auto_scroll_last_tick)
+		t.auto_scroll_last_tick = now
+		lp.StartAtomicUpdate()
+		defer lp.EndAtomicUpdate()
+		t.auto_scroll(lp, elapsed)
+		return nil
+	})
+	return
+}
+
+func (t *text_area) stop_auto_scroll(lp *loop.Loop) {
+	if t.auto_scroll_timer != 0 {
+		lp.RemoveTimer(t.auto_scroll_timer)
+		t.auto_scroll_timer = 0
+	}
+}
+
+// auto_scroll scrolls by the distance covered in the elapsed time. Must be
+// called inside an atomic update.
+func (t *text_area) auto_scroll(lp *loop.Loop, elapsed time.Duration) {
+	// Dragging the thumb of the scroll indicator takes precedence
+	if !t.visible || t.indicator.Dragging {
+		return
+	}
+	switch pos := t.scroller.Position(); {
+	case pos >= t.scroller.MaxPosition():
+		t.auto_scroll_direction = -1
+	case pos <= 0:
+		t.auto_scroll_direction = 1
+	}
+	if t.scroller.ScrollLines(lp, t.auto_scroll_direction*auto_scroll_lines_per_second*elapsed.Seconds()) {
+		t.draw_scroll_indicator(lp)
+	}
 }

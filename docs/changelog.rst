@@ -173,7 +173,8 @@ Detailed list of changes
 
   - :doc:`Smooth scrolling <smooth-scrolling-protocol>` of regions of the screen,
     pixel by pixel, used by the :doc:`diff </kittens/diff>` and choose-app
-    kittens
+    kittens. Try it, including scrolling driven by the program itself, with
+    :code:`kitten mouse-demo`
 
   - :ref:`Detailed mouse events <detailed_mouse_events>`, with pixel positions,
     click counts, enter/leave and high resolution scrolling with momentum

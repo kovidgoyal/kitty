@@ -49,6 +49,11 @@ scroll the box of text with a touchpad or a high resolution mouse wheel::
 
     kitten mouse-demo
 
+A program can also animate scrolling on its own, without any scroll events, by
+scrolling a few pixels at a time, for example, sixty times a second. Press
+:kbd:`s` in the demo to see this and :kbd:`x` to stop. As this needs nothing
+besides the escape codes, the demo can also be run over SSH.
+
 Its source code, in :file:`tools/cmd/mouse_demo/text_area.go`, together with
 :file:`tools/tui/scrolling/scroller.go`, which implements scrolling lines of
 content in a region and is also used by the diff and choose-app kittens, is a
