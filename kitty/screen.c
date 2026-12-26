@@ -11255,7 +11255,7 @@ scroll_to_next_mark(Screen *self, PyObject *args) {
         Line *line;
         for (unsigned int y = self->scrolled_by; y > 0; y--) {
             if (y > self->lines) {
-                if (history_line_has_mark(y - self->lines)) {
+                if (history_line_has_mark(y - self->lines - 1)) {
                     screen_history_scroll(self, self->scrolled_by - y + 1, false);
                     Py_RETURN_TRUE;
                 }

@@ -1350,6 +1350,18 @@ class TestScreen(BaseTest):
             self.ae(s.scrolled_by, 10 - i - 1)
         self.ae(s.scrolled_by, 0)
 
+        s = self.create_screen(lines=5, scrollback=50)
+        for i in range(30):
+            s.draw('mark' if i in (20, 25) else str(i))
+            s.carriage_return(), s.linefeed()
+        self.ae(str(s.historybuf.line(0)), 'mark')
+        s.set_marker(marker_from_text('mark', 1))
+        s.scroll(1000, True)
+        for scrolled_by in (10, 5):  # the found line is at the bottom of the screen
+            self.assertTrue(s.scroll_to_next_mark(0, False))
+            self.ae((s.scrolled_by, str(s.visual_line(4))), (scrolled_by, 'mark'))
+        self.assertFalse(s.scroll_to_next_mark(0, False))
+
         s = self.create_screen()
         s.draw('🐈ab')
         s.set_marker(marker_from_regex('🐈', 3))
