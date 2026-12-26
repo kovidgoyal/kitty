@@ -1138,6 +1138,28 @@ func TestDomainAddress(t *testing.T) {
 	}
 }
 
+// Containers can share the directory with the sockets with the computer they run on
+func TestDomainContainerId(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	missing := filepath.Join(a, "missing")
+	if q := container_id_for(a, []string{missing}); q != "" {
+		t.Errorf("Not in a container but the id is: %s", q)
+	}
+	markers := []string{missing, b}
+	if x, y := container_id_for(a, markers), container_id_for(b, markers); x == "" || x == y || x != container_id_for(a, markers) {
+		t.Errorf("The ids of containers are incorrect: %#v %#v", x, y)
+	}
+	address := Address{Scheme: "local"}
+	orig := container_id
+	defer func() { container_id = orig }()
+	container_id = func() string { return "" }
+	outside := address.hash()
+	container_id = func() string { return "x" }
+	if outside == address.hash() {
+		t.Error("The domain in a container is the same as the one outside it")
+	}
+}
+
 func test_address(t *testing.T) Address {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "kd")

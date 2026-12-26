@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -244,8 +245,34 @@ func sockets_dir() (string, error) {
 	return ans, nil
 }
 
+// Files that exist only inside containers
+var container_markers = []string{"/run/.containerenv", "/.dockerenv"}
+
+// Identifies the container this process is running in, empty if it is not in
+// one. Containers, for example, those of distrobox, can share the home directory,
+// machine id, host name and process ids with the computer they run on. They always have
+// a root directory of their own. It changes when the container is restarted,
+// which is fine, as that ends the daemons in it.
+var container_id = sync.OnceValue(func() string {
+	return container_id_for("/", container_markers)
+})
+
+func container_id_for(root string, markers []string) string {
+	for _, path := range markers {
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		if st, err := os.Stat(root); err == nil {
+			if s, ok := st.Sys().(*syscall.Stat_t); ok {
+				return fmt.Sprintf("%d:%d", s.Dev, s.Ino)
+			}
+		}
+	}
+	return ""
+}
+
 // Identifies the domain on this computer. The home directory can be shared by
-// several computers, each of which has its own domains. Hashing also keeps
+// several computers and containers, each of which has its own domains. Hashing also keeps
 // paths short and allows any name.
 func (a Address) hash() string {
 	mid, err := machine_id.MachineId()
@@ -253,6 +280,9 @@ func (a Address) hash() string {
 		if mid, err = os.Hostname(); err != nil {
 			mid = "unknown"
 		}
+	}
+	if c := container_id(); c != "" {
+		mid += "\x00" + c
 	}
 	h := sha256.Sum256([]byte(mid + "\x00" + a.String()))
 	return hex.EncodeToString(h[:8])
