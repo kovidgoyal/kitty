@@ -446,7 +446,7 @@ kitty = Kitty()
 set_state('exited')
 w = kitty.new_window('echo "<$IMAGE_VAR|$KITTY_DOMAIN|$PATH>"; exec sleep 100', runs_default_shell=False)
 w.tabref = Tab
-wait_for(lambda: '>' in text(w), 'the container to be started and connected to')
+wait_for_start(w, '>')  # after starting the container
 assert message(w).startswith('<y|local:a b|/from/image:/usr/bin:/bin'), text(w)
 assert commands() == ['exec', 'inspect', 'start', 'exec']
 assert glob(os.path.join(tdir, 'home/.local/share/kitty-domain/own/kitten'))
@@ -1093,7 +1093,9 @@ assert 'is invalid' in response_to(send('{}'))
 s = send(*parts('four'))
 wait_for(lambda: on_run, 'the command')
 boss.mark_window_for_close(w.id)
-assert 'The window was closed' in response_to(s) or 'No kitty' in response_to(s)
+r = response_to(s)
+# the daemon can notice that the program has ended before it gets the response from kitty
+assert 'The window was closed' in r or 'No kitty' in r, r
 wait_for(lambda: not kitty.domain.remote_control_peers, 'the programs to be forgotten')
 print('ok', flush=True)
 os._exit(0)
