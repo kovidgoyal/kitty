@@ -1457,6 +1457,46 @@ func TestSearchModifiers(t *testing.T) {
 	press(t, a, "esc")
 }
 
+func TestSearchBlankLines(t *testing.T) {
+	var b strings.Builder
+	for i := range 60 {
+		if i%20 == 19 {
+			b.WriteString("\n")
+		} else {
+			fmt.Fprintf(&b, "line %d\n", i)
+		}
+	}
+	plain := b.String()
+	for _, text := range []string{plain, strings.ReplaceAll(plain, "line", "\x1b[31mline\x1b[m")} {
+		for _, wrap := range []bool{true, false} {
+			for _, query := range []string{"^$", "!line"} {
+				a := selection_app(t, text, 20, 5)
+				if err := a.view.SetWrap(wrap); err != nil {
+					t.Fatal(err)
+				}
+				a.regex = true
+				check := func(line int, status string) {
+					t.Helper()
+					wait_until(t, a, "the search is done", func() bool { return a.jump == nil && a.search.Load().is_done() })
+					if a.view.Position().line != line || !strings.Contains(a.search_status(), status) {
+						t.Fatalf("%q in %q, wrap: %v: at line %d not %d, the status: %q", query, text[:12], wrap, a.view.Position().line, line, a.search_status())
+					}
+				}
+				press(t, a, "/")
+				if err := a.on_text(query, false, false); err != nil {
+					t.Fatal(err)
+				}
+				press(t, a, "enter")
+				check(19, " 1 of 3")
+				press(t, a, "n")
+				check(39, " 2 of 3")
+				press(t, a, "N")
+				check(19, " 1 of 3")
+			}
+		}
+	}
+}
+
 func TestFiles(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, text string) string {
