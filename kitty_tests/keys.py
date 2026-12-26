@@ -1205,6 +1205,29 @@ class TestKeys(BaseTest):
         ev = KeyEvent(type=EventType.PRESS, mods=ctrl, key='\ue000', alternate_key='c', ctrl=True)
         self.assertFalse(ev.matches('ctrl+c'))
 
+    def test_map_options_with_quote_keys(self):
+        from kitty.options.utils import parse_map, parse_shortcut
+
+        def t(spec, key, definition='', **options):
+            kds = tuple(parse_map(spec))
+            self.ae(len(kds), 1, spec)
+            self.ae((kds[0].trigger, kds[0].definition), (parse_shortcut(key), definition), spec)
+            self.ae({k: getattr(kds[0].options, k) for k in options}, options, spec)
+
+        # Keys that are not valid shell words on their own
+        for key in ("'", '"', '\\'):
+            for prefix in ('', 'ctrl+'):
+                k = prefix + key
+                t(k, k)
+                t(f'--mode m {k}', k, mode='m')
+                t(f'--mode m {k} new_window', k, 'new_window', mode='m')
+                t(f'--mode=m {k} launch "a b" c', k, 'launch "a b" c', mode='m')
+                t(f'--when-focus-on "title:é b" --mode m {k} new_window', k, 'new_window', mode='m', when_focus_on='title:é b')
+        # Malformed options are still an error
+        for bad in ('--mode "m a new_window', '--mode="m a new_window', "--mode m --when-focus-on='x a new_window", '--mode \\'):
+            with self.assertRaises(ValueError, msg=bad):
+                tuple(parse_map(bad))
+
     def test_allow_fallback_parsing(self):
         from kitty.options.utils import parse_map
 

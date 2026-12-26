@@ -359,6 +359,9 @@ Detailed list of changes
   the same session when using :opt:`tab_bar_filter` with ``session:.``
   (:pull:`11241`)
 
+- Fix ``map`` with options such as ``--mode`` or ``--when-focus-on`` being
+  ignored when the key is a quote, or a backslash with no action (:iss:`7962`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
