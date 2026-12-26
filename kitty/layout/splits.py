@@ -905,6 +905,9 @@ class Splits(Layout):
         # Outside edges have no divider. Never fall back to another edge.
         return None
 
+    def has_resizable_window_edge(self, all_windows: WindowList, window_id: int, edge: EdgeLiteral) -> bool:
+        return self.pair_for_window_edge(all_windows, window_id, edge) is not None
+
     def modify_size_of_window_edge(self, all_windows: WindowList, window_id: int, edge: str, increment: int, fraction: float = 0) -> bool:
         self._set_dimensions(all_windows)
         pair = self.pair_for_window_edge(all_windows, window_id, edge)

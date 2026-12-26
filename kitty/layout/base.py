@@ -467,6 +467,12 @@ class Layout:
             return False
         return self.apply_bias(idx, increment, all_windows, is_horizontal)
 
+    def has_resizable_window_edge(self, all_windows: WindowList, window_id: int, edge: EdgeLiteral) -> bool:
+        return False
+
+    def modify_size_of_window_edge(self, all_windows: WindowList, window_id: int, edge: str, increment: int, fraction: float = 0) -> bool:
+        return False
+
     def apply_fractional_bias(self, window_idx: int, increment: float, all_windows: WindowList, is_horizontal: bool) -> bool:
         return self.apply_bias(window_idx, increment, all_windows, is_horizontal)
 

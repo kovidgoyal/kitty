@@ -1209,12 +1209,28 @@ class Tab:  # {{{
             return
         if increment < 1:
             raise ValueError(increment)
-        is_horizontal = quality in ('wider', 'narrower')
-        increment *= 1 if quality in ('wider', 'taller') else -1
         w = self.active_window
-        if w is not None and self.resize_window_by(w.id, increment, is_horizontal) is not None:
-            if get_options().enable_audio_bell:
-                ring_bell(self.os_window_id)
+        if w is None:
+            return
+        if quality.startswith('towards_'):
+            horizontal = quality in ('towards_left', 'towards_right')
+            trailing: EdgeLiteral = 'right' if horizontal else 'bottom'
+            leading: EdgeLiteral = 'left' if horizontal else 'top'
+            layout = self.current_layout
+            edge = trailing if layout.has_resizable_window_edge(self.windows, w.id, trailing) else leading
+            if quality in ('towards_left', 'towards_top'):
+                increment = -increment
+            if layout.modify_size_of_window_edge(self.windows, w.id, edge, increment):
+                self.relayout()
+                return
+        else:
+            horizontal = quality in ('wider', 'narrower')
+            if quality not in ('wider', 'taller'):
+                increment = -increment
+            if self.resize_window_by(w.id, increment, horizontal) is None:
+                return
+        if get_options().enable_audio_bell:
+            ring_bell(self.os_window_id)
 
     @ac('win', 'Reset window sizes undoing any dynamic resizing of windows')
     def reset_window_sizes(self) -> None:
