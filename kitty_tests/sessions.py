@@ -327,6 +327,38 @@ class TestSessions(BaseTest):
                 boss.close_windows_no_confirm.assert_not_called()
                 boss.ring_bell_if_allowed.assert_called_once()
 
+    def test_close_tab_with_session_filter(self) -> None:
+        from weakref import WeakValueDictionary
+
+        from kitty.boss import Boss
+        from kitty.cli_stub import CLIOptions
+        from kitty.layout.interface import create_layout_object_for
+        from kitty.tabs import TabManager
+
+        self.set_options({'tab_bar_filter': 'session:.', 'tab_switch_strategy': 'previous'})
+        args = CLIOptions()
+        args.directory = ''
+        tm = TabManager(1, args, '', '')
+        boss = Boss.__new__(Boss)
+        boss.os_window_map = {1: tm}
+        boss.window_id_map = WeakValueDictionary()
+        with (
+            patch('kitty.boss.current_os_window', return_value=1),
+            patch('kitty.tabs.get_boss', return_value=boss),
+            patch('kitty.tabs.add_tab', side_effect=(1, 2, 3)),
+            patch.object(tm, 'mark_tab_bar_dirty'),
+            patch.dict(create_layout_object_for.cache, clear=True),
+        ):
+            sibling = tm.new_tab(empty_tab=True)
+            sibling.created_in_session_name = 'work'
+            other = tm.new_tab(empty_tab=True)
+            other.created_in_session_name = 'elsewhere'
+            closing = tm.new_tab(empty_tab=True)
+            closing.created_in_session_name = 'work'
+            self.ae(tm.active_tab_history[-1], other.id)
+            tm.remove(closing)
+            self.assertIs(tm.active_tab, sibling)
+
     def test_session_matching_includes_inherited_windows(self) -> None:
         # Windows created in no session belong to the session of their tab, except
         # for OS window docks, both when matching session: queries and when

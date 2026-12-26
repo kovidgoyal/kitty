@@ -355,6 +355,10 @@ Detailed list of changes
 - Transfer kitten: Do not allow encrypted data for
   :opt:`file_transfer_confirmation_bypass` to be used more than once
 
+- Fix closing a tab switching to a tab from another session instead of one from
+  the same session when using :opt:`tab_bar_filter` with ``session:.``
+  (:pull:`11241`)
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
