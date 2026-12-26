@@ -188,6 +188,8 @@ func TestKittyConfTokens(t *testing.T) {
 		"mouse_map left click ungrabbed mouse_handle_click link", "include themes/a.conf",
 		"symbol_map U+E0A0 Some Font", "domain box ssh://host -p 22", "font_family Fira",
 		"    \\ Code", "scrollback_lines 2000\r", "", "map f1",
+		// keys that are not valid shell words, after quoted option values
+		`map --when-focus-on="title:a b" ' x`, `map --when-focus-on title:"a \" b" " y`, `map --mode m \ z`,
 	}, "\n")
 	actual := describe_tokens(t, src, tokenize_kitty_conf(src))
 	var expected []string
@@ -228,6 +230,20 @@ func TestKittyConfTokens(t *testing.T) {
 	e(LiteralNumberInteger, "2000")
 	e(KeywordDeclaration, "map")
 	e(Literal, "f1")
+	e(KeywordDeclaration, "map")
+	e(Name, `--when-focus-on="title:a b"`)
+	e(Literal, "'")
+	e(NameFunction, "x")
+	e(KeywordDeclaration, "map")
+	e(Name, "--when-focus-on")
+	e(LiteralString, `title:"a \" b"`)
+	e(Literal, `"`)
+	e(NameFunction, "y")
+	e(KeywordDeclaration, "map")
+	e(Name, "--mode")
+	e(LiteralString, "m")
+	e(Literal, `\`)
+	e(NameFunction, "z")
 	if a, b := strings.Join(actual, "\n"), strings.Join(expected, "\n"); a != b {
 		t.Fatalf("unexpected tokens:\n%s\n\nexpected:\n%s", a, b)
 	}

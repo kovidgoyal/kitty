@@ -475,34 +475,44 @@ class ConfLexer(RegexLexer):
     filenames = ['*.conf']
 
     def map_flags(self: RegexLexer, val: str, start_pos: int) -> Iterator[Tuple[int, Any, str]]:
-        expecting_arg = ''
-        s = Shlex(val)
         from kitty.options.utils import allowed_key_map_options
 
-        last_pos = 0
-        while (tok := s.next_word())[0] > -1:
-            x = tok[1]
-            if tok[0] > last_pos:
-                yield start_pos + last_pos, Whitespace, ' ' * (tok[0] - last_pos)
-            last_pos = tok[0] + len(x)
-            tok_start = start_pos + tok[0]
-            if expecting_arg:
-                yield tok_start, String, x
-                expecting_arg = ''
-            elif x.startswith('--'):
-                expecting_arg = x[2:]
-                k, sep, v = expecting_arg.partition('=')
-                k = k.replace('-', '_')
-                expecting_arg = k
-                if expecting_arg not in allowed_key_map_options:
-                    yield tok_start, Error, x
-                elif sep == '=':
-                    expecting_arg = ''
-                    yield tok_start, Name, x
+        # See parse_options_for_map() in kitty/options/utils.py
+        words: List[Tuple[int, Any]] = []
+        expecting_arg = False
+        end = len(val)
+        s = Shlex(val)
+        while True:
+            try:
+                pos, x = s.next_word()
+            except ValueError:
+                # The key can be a quote or a backslash, which on its own is
+                # not a valid shell word
+                if expecting_arg or val.startswith('--', s.word_start):
+                    words.append((s.word_start, Error))
                 else:
-                    yield tok_start, Name, x
-            else:
+                    end = s.word_start
                 break
+            if pos < 0:
+                break
+            if expecting_arg:
+                words.append((pos, String))
+                expecting_arg = False
+            elif x.startswith('--'):
+                k, sep, _ = x[2:].partition('=')
+                words.append((pos, Name if k.replace('-', '_') in allowed_key_map_options else Error))
+                expecting_arg = not sep
+            else:
+                end = pos
+                break
+
+        # the text of a word is from the source as it can be quoted
+        for i, (pos, token) in enumerate(words):
+            limit = words[i + 1][0] if i + 1 < len(words) else end
+            text = val[pos:limit].rstrip()
+            yield start_pos + pos, token, text
+            if pos + len(text) < limit:
+                yield start_pos + pos + len(text), Whitespace, val[pos + len(text) : limit]
 
     def mapargs(self: 'ConfLexer', match: 're.Match[str]') -> Iterator[Tuple[int, Any, str]]:
         start_pos = match.start()

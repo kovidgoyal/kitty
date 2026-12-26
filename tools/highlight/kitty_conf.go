@@ -131,6 +131,41 @@ func (self *conf_line) action() {
 	self.values()
 }
 
+// The length of the word at the start of text, which is quoted as in a shell.
+// A word with an unterminated quote ends at the first space.
+func shell_word_length(text string) int {
+	var quote byte
+	for i := 0; i < len(text); i++ {
+		switch ch := text[i]; {
+		case ch == '\\' && quote != '\'':
+			i++
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '"' || ch == '\'':
+			quote = ch
+		case ch == ' ' || ch == '\t':
+			return i
+		}
+	}
+	if quote != 0 {
+		if idx := strings.IndexAny(text, " \t"); idx > -1 {
+			return idx
+		}
+	}
+	return len(text)
+}
+
+// Consume the next word of the line, which can be quoted and have spaces in it,
+// giving it the type
+func (self *conf_line) shell_word(tt TokenType) {
+	rest := strings.TrimLeft(self.line[self.pos:], " \t")
+	start := len(self.line) - len(rest)
+	self.pos = start + shell_word_length(rest)
+	self.emit(start, self.pos, tt)
+}
+
 // The options of map, which come before the key
 func (self *conf_line) map_options() {
 	for strings.HasPrefix(self.peek(), "--") {
@@ -138,25 +173,14 @@ func (self *conf_line) map_options() {
 		// the fields of KeyMapOptions in kitty/options/utils.py
 		switch strings.ReplaceAll(name, "-", "_") {
 		case "when_focus_on", "new_mode", "mode", "on_unknown", "on_action", "timeout", "allow_fallback":
-			self.word(Name)
+			self.shell_word(Name)
 		default:
 			self.word(Error)
 			continue
 		}
-		if has_value {
-			continue
+		if !has_value {
+			self.shell_word(LiteralString)
 		}
-		// the value, which can be quoted and have spaces in it
-		rest := strings.TrimLeft(self.line[self.pos:], " \t")
-		if rest != "" && (rest[0] == '"' || rest[0] == '\'') {
-			if idx := strings.IndexByte(rest[1:], rest[0]); idx > -1 {
-				start := len(self.line) - len(rest)
-				self.pos = start + idx + 2
-				self.emit(start, self.pos, LiteralString)
-				continue
-			}
-		}
-		self.word(LiteralString)
 	}
 }
 
