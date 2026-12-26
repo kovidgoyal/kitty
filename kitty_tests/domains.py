@@ -1174,6 +1174,9 @@ class TestDomains(BaseTest):
             Window.handle_remote_file(window, 'h', '/file')
             args = boss().run_kitten.call_args.args
             self.ae(json.loads(args[-1])[:3], ['ssh', 'me@h', 23])
+            child.remote_domain = 'podman://c'
+            Window.handle_remote_file(window, 'h', '/file')
+            self.ae(json.loads(boss().run_kitten.call_args.args[-1])[1:], ['podman://c'])
             boss().run_kitten.reset_mock()
             child.foreground_processes = processes(['ssh', 'x'])
             Window.handle_remote_file(window, 'x', '/file')

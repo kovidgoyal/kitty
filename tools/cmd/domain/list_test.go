@@ -4,6 +4,7 @@ package domain
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -133,5 +134,43 @@ func TestDomainRemembered(t *testing.T) {
 	}
 	if err = forget_domain(address); err == nil {
 		t.Error("Forgetting a domain that is not remembered did not fail")
+	}
+}
+
+// TestDomainRememberedContainer checks that domains in containers that are no longer running are forgotten
+func TestDomainRememberedContainer(t *testing.T) {
+	t.Setenv("KITTY_CONFIG_DIRECTORY", t.TempDir())
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir, err := sockets_dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	address, err := ParseAddress(fmt.Sprintf("podman://kitty-test-%d", os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, address.hash()+"-test"+remembered_suffix)
+	t.Cleanup(func() { _ = os.Remove(path) })
+	if err = os.WriteFile(path, fmt.Appendf(nil, `{"address": %#v}`, address.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		script   string
+		is_found bool
+	}{
+		{"echo running", true}, {"echo cannot connect >&2; exit 1", true}, {"echo paused", true},
+		{"echo exited", false},
+	} {
+		if err = os.WriteFile(filepath.Join(bin, "podman"), []byte("#!/bin/sh\n"+tc.script+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		domains, errs := running_domains(false)
+		if found := slices.ContainsFunc(domains, func(x DomainInfo) bool { return x.Address == address.String() }); found != tc.is_found {
+			t.Errorf("Remembered: %v with podman doing: %s errors: %v", found, tc.script, errs)
+		}
+	}
+	if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("The domain in a stopped container was not forgotten: %v", err)
 	}
 }

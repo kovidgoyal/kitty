@@ -2016,7 +2016,7 @@ class Window:
             set_clipboard_string(url)
 
     def handle_remote_file(self, netloc: str, remote_path: str) -> None:
-        from kittens.remote_file.main import is_ssh_kitten_sentinel
+        from kittens.remote_file.main import is_domain_sentinel, is_ssh_kitten_sentinel
         from kittens.ssh.utils import get_connection_data
 
         from .utils import SSHConnectionData
@@ -2027,7 +2027,10 @@ class Window:
             if any(os.path.basename((p['cmdline'] or [''])[0]) == 'ssh' for p in self.child.foreground_processes):
                 get_boss().show_error('Could not handle remote file', 'Files on a computer connected to from inside a domain cannot be opened')
                 return
-            conn_data = get_connection_data(ssh_cmdline_for_domain(self.child.remote_domain), extra_args=('kitten',))
+            if self.child.remote_domain.startswith('ssh:'):
+                conn_data = get_connection_data(ssh_cmdline_for_domain(self.child.remote_domain), extra_args=('kitten',))
+            else:
+                conn_data = [is_domain_sentinel, self.child.remote_domain]
         elif self.ssh_kitten_cmdline():
             ssh_cmdline = sorted(self.child.foreground_processes, key=lambda p: p['pid'])[-1]['cmdline'] or ['']
             if 'ControlPath=' in ' '.join(ssh_cmdline):

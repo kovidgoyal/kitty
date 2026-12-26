@@ -13,7 +13,12 @@ import (
 // Must match kittens/remote_file/main.py is_ssh_kitten_sentinel
 const is_ssh_kitten_sentinel = `!#*&$#($ssh-kitten)(##$`
 
+// Must match kittens/remote_file/main.py is_domain_sentinel
+const is_domain_sentinel = `!#*&$#($domain)(##$`
+
 type SSHConnectionData struct {
+	// The address of a domain that is not reached using ssh, such as one in a container
+	Domain           string
 	Binary           string
 	Hostname         string
 	Port             int
@@ -32,6 +37,10 @@ func parse_conn_data(raw string) (*SSHConnectionData, error) {
 	}
 	first, _ := items[0].(string)
 	ans := &SSHConnectionData{}
+	if first == is_domain_sentinel {
+		ans.Domain, _ = items[1].(string)
+		return ans, nil
+	}
 	if first == is_ssh_kitten_sentinel {
 		// Python: SSHConnectionData(sentinel, cli_data[-1], -1, identity_file=json.dumps(cli_data[1:]))
 		// with the cmdline stripped of -t flags and its last two items.
@@ -65,6 +74,9 @@ func parse_conn_data(raw string) (*SSHConnectionData, error) {
 	}
 	return ans, nil
 }
+
+// Whether there is a connection that has to be created and closed
+func (c *SSHConnectionData) uses_control_master() bool { return !c.IsSSHKitten && c.Domain == "" }
 
 func (c *SSHConnectionData) cmd_prefix() []string {
 	if c.IsSSHKitten {

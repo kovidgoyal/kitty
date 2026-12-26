@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/kittens/ssh"
@@ -103,6 +104,19 @@ func (a Address) container_shell_command(args ...string) (*exec.Cmd, error) {
 	return a.engine_command(append(append(prefix, a.Host), args...)...)
 }
 
+// The command to run sh wherever the domain, which must not be on this computer or use ssh, is.
+// The script to run has to be sent to its STDIN.
+func ShellCommandFor(address string) (*exec.Cmd, error) {
+	a, err := ParseAddress(address)
+	if err != nil {
+		return nil, err
+	}
+	if a.Scheme != "exec" && !a.is_container() {
+		return nil, fmt.Errorf("The domain %s is not in a container", a)
+	}
+	return a.container_shell_command()
+}
+
 type container_state int
 
 const (
@@ -155,6 +169,29 @@ func (a Address) container_state(setup func(*exec.Cmd)) (ans container_state, er
 		return ans, &needs_user_error{fmt.Sprintf("The container %s is paused", a.Host)}
 	default:
 		return container_stopped, nil
+	}
+}
+
+// How long to wait for the state of the containers of remembered domains
+const container_state_timeout = 3 * time.Second
+
+// Whether it is certain that there are no programs left in the container, as it
+// is not running. Not checked when there are options, as they can mean that
+// something has to be connected to, which can need a password.
+func (a Address) is_container_gone() bool {
+	if !a.is_container() || a.Options != "" {
+		return false
+	}
+	result := make(chan bool, 1)
+	go func() {
+		state, err := a.container_state(func(*exec.Cmd) {})
+		result <- err == nil && state != container_running
+	}()
+	select {
+	case ans := <-result:
+		return ans
+	case <-time.After(container_state_timeout):
+		return false
 	}
 }
 

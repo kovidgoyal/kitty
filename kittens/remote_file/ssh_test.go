@@ -3,7 +3,9 @@
 package remote_file
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -454,5 +456,58 @@ func TestUploadSkipsSyncedContents(t *testing.T) {
 	write("synced")
 	if err := master.Upload(true); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("upload after a failed upload was skipped: %v", err)
+	}
+}
+
+// TestRemoteFileInDomain checks that files in domains that do not use ssh are transferred exactly
+//
+//kitty:race
+func TestRemoteFileInDomain(t *testing.T) {
+	dir := t.TempDir()
+	remote, dest := filepath.Join(dir, "it's a $file"), filepath.Join(dir, "local")
+	// what login shells output must not end up in the file
+	shell := filepath.Join(dir, "shell")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho Welcome\nprintf KITTY_\nexec \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal([]string{is_domain_sentinel, "exec:x " + shell})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := parse_conn_data(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := make([]byte, 200*1024+1)
+	for i := range big {
+		big[i] = byte(i * 31 >> 3)
+	}
+	for _, data := range [][]byte{{}, []byte("no newline\x00"), []byte(start_of_file), big} {
+		if err := os.WriteFile(remote, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		master := new_control_master(conn, remote, dest)
+		if err := master.Download(); err != nil {
+			t.Fatal(err, master.LastErrorLog)
+		}
+		if q, err := os.ReadFile(dest); err != nil || !bytes.Equal(q, data) {
+			t.Fatalf("Downloaded %d bytes instead of %d with error: %v", len(q), len(data), err)
+		}
+		if err := os.WriteFile(remote, []byte("old"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := master.Upload(true); err != nil {
+			t.Fatal(err, master.LastErrorLog)
+		}
+		if q, err := os.ReadFile(remote); err != nil || !bytes.Equal(q, data) {
+			t.Fatalf("Uploaded %d bytes instead of %d with error: %v", len(q), len(data), err)
+		}
+	}
+	master := new_control_master(conn, filepath.Join(dir, "missing", "file"), dest)
+	if err := master.Download(); err == nil || !strings.Contains(master.LastErrorLog, "missing") {
+		t.Errorf("Unexpected result of downloading a missing file: %v %s", err, master.LastErrorLog)
+	}
+	if err := master.Upload(true); err == nil {
+		t.Error("Uploading to a missing directory did not fail")
 	}
 }

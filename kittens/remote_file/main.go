@@ -135,7 +135,7 @@ func ask_action(opts *Options) (string, error) {
 // check_hostname_matches prompts the user when the remote hostname does not
 // match the hyperlink hostname; mirrors main.py ControlMaster.check_hostname_matches.
 func check_hostname_matches(master *ControlMaster, cli_hostname string) (bool, error) {
-	if master.conn.IsSSHKitten {
+	if !master.conn.uses_control_master() {
 		return true, nil
 	}
 	q := master.remote_hostname()

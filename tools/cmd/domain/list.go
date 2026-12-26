@@ -30,7 +30,7 @@ const (
 	lock_suffix = ".lock"
 	// Files with the addresses of the unix: domains that are running, whose lock files can be anywhere
 	registration_suffix = ".unix"
-	// Files with the addresses of domains on other computers, created by kitty, see remember() in domains.py
+	// Files with the addresses of domains on other computers and in containers, created by kitty, see remember() in domains.py
 	remembered_suffix = ".ssh"
 	// How much of the uids of windows is shown
 	short_uid_length = 8
@@ -191,6 +191,12 @@ func running_domains(with_layouts bool) (ans []DomainInfo, errs []error) {
 	}
 	infos, info_errs := list_domains(append(addresses, remembered...), names, func(a Address) (DomainInfo, error) {
 		if a.is_remote() {
+			if a.is_container_gone() {
+				if err := forget_domain(a); err != nil {
+					return DomainInfo{}, err
+				}
+				return DomainInfo{}, os.ErrNotExist
+			}
 			return DomainInfo{Address: a.String(), Names: []string{}, Groups: []GroupInfo{}, IsRemembered: true}, nil
 		}
 		return domain_info(a, with_layouts)
