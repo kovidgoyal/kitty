@@ -357,6 +357,17 @@ class LaunchWrapperTest(BaseTest):
             for fd in opened:
                 self.assertRaises(OSError, os.fstat, fd)
 
+    def test_shell_environment_when_shell_cannot_be_run(self):
+        from kitty.utils import read_resolved_shell_environment
+
+        with tempfile.NamedTemporaryFile() as f, patch('kitty.child.openpty') as openpty, patch('kitty.utils.log_error'):
+            os.chmod(f.name, 0o600)
+            for shell in ('/does/not/exist', f.name):
+                openpty.return_value = fds = os.openpty()
+                self.ae(dict(read_resolved_shell_environment.__wrapped__((shell,))), {})
+                for fd in fds:
+                    self.assertRaises(OSError, os.fstat, fd)
+
     def test_failure_to_run_background_process(self):
         import socket
 

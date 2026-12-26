@@ -954,8 +954,10 @@ def read_resolved_shell_environment(shell: tuple[str, ...]) -> MappingProxyType[
         p = subprocess.Popen(
             cmdline + ['-c', cmd], stdout=slave, stdin=slave, stderr=slave, start_new_session=True, close_fds=True, preexec_fn=clear_handled_signals
         )
-    except FileNotFoundError:
-        log_error(f'Could not find shell {cmdline[0]} to read environment')
+    except OSError as e:
+        os.close(master)
+        os.close(slave)
+        log_error(f'Could not run shell {cmdline[0]} to read environment: {e}')
         return ans
     with os.fdopen(master, 'rb') as stdout, os.fdopen(slave, 'wb'):
         raw = b''

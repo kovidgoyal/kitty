@@ -349,6 +349,9 @@ Detailed list of changes
 - Fix ``kitten @ run`` and :option:`launch --wait-for-child-to-exit` with
   ``--type=background`` sometimes never finishing, when the program exits quickly
 
+- Fix kitty failing to start if :opt:`env` is used with ``read_from_shell`` and the
+  shell is not executable
+
 - :ac:`save_as_session`: Document that with ``--use-foreground-process``, output
   from a running program can change which command is saved
 
