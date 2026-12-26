@@ -346,23 +346,10 @@ Detailed list of changes
 - Fix the right edge of some glyphs being cut off in right aligned or centered
   fractionally scaled text
 
-- Fix indentation created by moving the cursor being lost when a window is made
-  so narrow that the indentation fills a row and then wide again (:iss:`9285`)
-
-- Graphics protocol: Fix images on the alternate screen, and on whichever
-  screen was not being shown, moving away from their text when the number of
-  rows in the window is reduced (:iss:`9285`)
-
-- Graphics protocol: Images now move with the text they are placed in when a
-  window is resized, and remain in the same cells when the font size changes. The
-  behavior is now :ref:`specified <graphics_resize>` (:iss:`9285`)
-
-- Graphics protocol: Fix images displayed using Unicode placeholders showing the
-  wrong parts of the image after a resize re-wraps the placeholders (:iss:`9285`)
-
-- Graphics protocol: Fix deleting placements by position ignoring where relative
-  placements are actually displayed, and relative placements that do not specify
-  the placement of their parent image sometimes using a temporary one
+- Graphics protocol: :ref:`Specify <graphics_resize>` how images behave when the
+  window is resized or the font size changes: they now move with the text they
+  are placed in and remain in the same cells. Also fix various bugs with images,
+  Unicode placeholders and indentation on resize (:iss:`9285`)
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
