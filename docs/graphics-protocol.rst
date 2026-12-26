@@ -1481,7 +1481,7 @@ rows it covers, the terminal should instead display it moved left, by as many
 columns as needed for it to fit, but not past the first column. For example, an
 image centered on a blank row remains visible when the screen is made narrower.
 The image must return to its position when the screen is wide enough for it
-again.
+again. Until then, it is kept in view even if text is added next to it.
 
 When lines are removed from the scrollback buffer, because it is full, placements
 that are entirely in removed lines are deleted, just as when scrolling.
@@ -1493,8 +1493,11 @@ move. Placements outside the new size of the screen are not deleted.
 When the size of a cell in pixels changes, for example, because the font size
 was changed, placements remain in the same cells:
 
-* A placement whose size was specified in cells, using the ``c`` and/or ``r``
-  keys, is displayed in the same number of cells as before.
+* A placement whose size was specified using both the ``c`` and ``r`` keys is
+  displayed in the same number of cells as before. If only one of them was
+  specified, that dimension remains the same in cells, and the other one is
+  computed from it to preserve the aspect ratio of the image, as when the
+  placement was created.
 
 * Any other placement was displayed at the size of its source rectangle in
   pixels. It is scaled, preserving its aspect ratio, by the smaller of the

@@ -361,7 +361,8 @@ Detailed list of changes
   wrong parts of the image after a resize re-wraps the placeholders (:iss:`9285`)
 
 - Graphics protocol: Fix deleting placements by position ignoring where relative
-  placements are actually displayed
+  placements are actually displayed, and relative placements that do not specify
+  the placement of their parent image sometimes using a temporary one
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

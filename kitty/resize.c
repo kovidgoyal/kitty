@@ -46,6 +46,11 @@ typedef struct Rewrap {
         index_type x, y;
         ImagePlaceholder p;
     } placeholder;
+    // Just past the last cells copied from a src row with placeholders, see cells_copied()
+    struct {
+        index_type src_x, src_y, dest_x;
+        int64_t dest_row;
+    } copied;
     // see ResizeResult
     uint64_t dest_hb_num_pushed_from_history;
     index_type dest_hb_history_x;
@@ -327,12 +332,22 @@ make_placeholder_explicit(Rewrap *r) {
 }
 
 static inline void
-cells_copied(Rewrap *r) {
-    // Must be called after cells are copied from (src.x, src.y) to (dest.x, dest.y)
+cells_copied(Rewrap *r, index_type num) {
+    // Must be called after num cells are copied from (src.x, src.y) to (dest.x, dest.y)
     const LineAttrs a = r->src.line.attrs;
     if (UNLIKELY(a.bidi_may_reorder || a.has_image_placeholders)) {
         carry_row_flags(dest_row_attrs(r), a);
-        if (a.has_image_placeholders && !r->dest.x != !r->src.x) make_placeholder_explicit(r);
+        if (a.has_image_placeholders) {
+            // The cell to the left can change in the middle of a row as well, when skipping over multiline chars
+            const bool same_left_cell =
+                r->src.x ? (r->copied.src_x == r->src.x && r->copied.src_y == r->src.y && r->copied.dest_x == r->dest.x && r->copied.dest_row == r->dest_row)
+                         : !r->dest.x;
+            if (!same_left_cell) make_placeholder_explicit(r);
+            r->copied.src_x = r->src.x + num;
+            r->copied.src_y = r->src.y;
+            r->copied.dest_x = r->dest.x + num;
+            r->copied.dest_row = r->dest_row;
+        }
     }
 }
 
@@ -445,7 +460,7 @@ multiline_copy_src_to_dest(Rewrap *r) {
         find_space_in_dest(r, mc_width);
         copy_range(&r->src.line, r->src.x, &r->dest.line, r->dest.x, mc_width);
         if (UNLIKELY(r->join_bidi_record)) join_bidi_record(r);
-        cells_copied(r);
+        cells_copied(r, mc_width);
         update_tracked_cursors(r, mc_width, r->src.y, r->dest.y, r->src_x_limit);
         place_positions(r, (int64_t)r->src.x + mc_width);
         if (num_rows > 1) copy_multiline_extra_lines(r, mc_width, num_rows);
@@ -475,7 +490,7 @@ fast_copy_src_to_dest(Rewrap *r) {
         }
         copy_range(&r->src.line, r->src.x, &r->dest.line, r->dest.x, num);
         if (UNLIKELY(r->join_bidi_record)) join_bidi_record(r);
-        cells_copied(r);
+        cells_copied(r, num);
         update_tracked_cursors(r, num, r->src.y, r->dest.y, r->src_x_limit);
         place_positions(r, (int64_t)r->src.x + num);
         r->src.x += num;

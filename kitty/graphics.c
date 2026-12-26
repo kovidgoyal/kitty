@@ -1756,11 +1756,7 @@ handle_put_command(GraphicsManager *self, const GraphicsCommand *g, Cursor *c, b
             set_command_failed_response("ENOPARENT", "Put command refers to a parent image with id: %u that does not exist", g->parent_id);
             return g->id;
         }
-        if (!vt_size(&parent->refs_by_internal_id)) {
-            set_command_failed_response("ENOPARENT", "Put command refers to a parent image with id: %u that has no placements", g->parent_id);
-            return g->id;
-        }
-        ImageRef *parent_ref = vt_first(&parent->refs_by_internal_id).data->val;
+        ImageRef *parent_ref = NULL;
         if (g->parent_placement_id) {
             parent_ref = ref_by_client_id(parent, g->parent_placement_id);
             if (!parent_ref) {
@@ -1769,6 +1765,16 @@ handle_put_command(GraphicsManager *self, const GraphicsCommand *g, Cursor *c, b
                     "Put command refers to a parent image placement with id: %u and placement id: %u that does not exist",
                     g->parent_id,
                     g->parent_placement_id);
+                return g->id;
+            }
+        } else {
+            // The oldest placement, but not one made from Unicode placeholders, as those are transient
+            iter_refs(parent) {
+                ImageRef *r = i.data->val;
+                if (!is_cell_image(r) && (!parent_ref || r->internal_id < parent_ref->internal_id)) parent_ref = r;
+            }
+            if (!parent_ref) {
+                set_command_failed_response("ENOPARENT", "Put command refers to a parent image with id: %u that has no placements", g->parent_id);
                 return g->id;
             }
         }
@@ -3555,7 +3561,6 @@ grman_resize(GraphicsManager *self, const TrackedPositions *positions, index_typ
         const TrackedPosition *p = positions->items + i;
         ImageRef *ref = p->owner;
         ref->keep_in_view = !ref->parent.img && (ref->moved_left_by || (int64_t)ref->start_column + ref->effective_num_cols <= old_columns);
-        ref->moved_left_by = 0;
         ref->start_row = (int32_t)MAX(INT32_MIN, MIN(p->row, INT32_MAX));
         ref->start_column = (int32_t)MAX(INT32_MIN, MIN(p->column, INT32_MAX));
     }
@@ -3564,7 +3569,7 @@ grman_resize(GraphicsManager *self, const TrackedPositions *positions, index_typ
 
 // Images that were not cut off at the right edge of the screen before a resize, but now are, such as those that are
 // centered or right aligned, are moved left until they fit, if there is no text next to them. They move back when the
-// screen is wide enough again.
+// screen is wide enough again. Those already moved are kept in view even if there is now text next to them.
 void
 grman_keep_images_in_view(GraphicsManager *self, index_type columns, rows_are_blank_func rows_are_blank, void *data) {
     iter_images(self) {
@@ -3573,8 +3578,11 @@ grman_keep_images_in_view(GraphicsManager *self, index_type columns, rows_are_bl
             ImageRef *ref = i.data->val;
             if (!ref->keep_in_view) continue;
             ref->keep_in_view = false;
+            const bool was_moved = ref->moved_left_by != 0;
+            ref->moved_left_by = 0;
             const int64_t excess = (int64_t)ref->start_column + ref->effective_num_cols - columns;
-            if (excess <= 0 || ref->start_column <= 0 || !rows_are_blank(data, ref->start_row, ref->effective_num_rows)) continue;
+            if (excess <= 0 || ref->start_column <= 0) continue;
+            if (!was_moved && !rows_are_blank(data, ref->start_row, ref->effective_num_rows)) continue;
             ref->moved_left_by = (int32_t)MIN(excess, ref->start_column);
             ref->start_column -= ref->moved_left_by;
         }

@@ -2382,18 +2382,45 @@ keep_pending_wrap(Cursor *c, const CursorTrack *t, LineBuf *lb) {
     if (cell_has_text(last) || last->is_multicell) c->x = lb->xnum;
 }
 
+typedef struct BlankRows {
+    const Screen *screen;
+    // For every row, from the oldest one of the history, how many rows starting with it are known to be blank, so
+    // that rows covered by many images are not checked again for each of them
+    index_type *num_blank;
+} BlankRows;
+
 static bool
 main_rows_are_blank(void *data, int32_t first_row, uint32_t num_rows) {
-    const Screen *self = data;
-    const int64_t limit = MIN((int64_t)first_row + num_rows, (int64_t)self->lines);
+    BlankRows *b = data;
+    const Screen *self = b->screen;
+    const int64_t num_history = self->historybuf->count, num_total = num_history + self->lines;
+    const int64_t start = MAX(0, first_row + num_history), limit = MIN(first_row + num_history + num_rows, num_total);
+    if (start >= limit) return true;
+    if (!b->num_blank && !(b->num_blank = calloc(num_total, sizeof(b->num_blank[0])))) return false;
     Line line = {.xnum = self->columns, .text_cache = self->text_cache};
-    for (int64_t y = MAX(first_row, -(int64_t)self->historybuf->count); y < limit; y++) {
-        if (y < 0) historybuf_init_line(self->historybuf, (index_type)(-y - 1), &line);
-        else linebuf_init_line_at(self->main_linebuf, (index_type)y, &line);
+    int64_t y = start;
+    while (y < limit) {
+        if (b->num_blank[y]) {
+            y += b->num_blank[y];
+            continue;
+        }
+        if (y < num_history) historybuf_init_line(self->historybuf, (index_type)(num_history - y - 1), &line);
+        else linebuf_init_line_at(self->main_linebuf, (index_type)(y - num_history), &line);
         for (index_type x = 0; x < line.xnum; x++) {
             const CPUCell *c = line.cpu_cells + x;
-            if ((c->ch_and_idx != BLANK_CHAR && !cell_is_char(c, ' ')) || c->is_multicell) return false;
+            if ((c->ch_and_idx != BLANK_CHAR && !cell_is_char(c, ' ')) || c->is_multicell) {
+                b->num_blank[start] = (index_type)(y - start);
+                return false;
+            }
         }
+        b->num_blank[y] = 1;
+        y++;
+    }
+    // later checks that reach any of these rows skip to the end of them
+    for (int64_t i = start; i < y;) {
+        const index_type n = b->num_blank[i];
+        b->num_blank[i] = (index_type)(y - i);
+        i += n;
     }
     return true;
 }
@@ -2543,7 +2570,11 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
             else if (UNLIKELY(line_has_bidi_bits(lb->line_attrs[y]))) bidi_buffer_stamped(self, lb);
         }
     }
-    if (main_images.count) grman_keep_images_in_view(self->main_grman, self->columns, main_rows_are_blank, self);
+    if (main_images.count) {
+        BlankRows blank_rows = {.screen = self};
+        grman_keep_images_in_view(self->main_grman, self->columns, main_rows_are_blank, &blank_rows);
+        free(blank_rows.num_blank);
+    }
     // done last, as the prompt lines above can replace the row the cursor is on
     if (!cursor.is_beyond_content) keep_pending_wrap(self->cursor, &cursor, self->linebuf);
     return true;

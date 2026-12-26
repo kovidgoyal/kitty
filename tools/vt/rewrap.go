@@ -70,6 +70,11 @@ type rewrap_state struct {
 		x, y uint
 		p    image_placeholder
 	}
+	// Just past the last cells copied from a src row with placeholders, see cells_copied()
+	copied struct {
+		src_x, src_y, dest_x uint
+		dest_row             int64
+	}
 }
 
 func (r *rewrap_state) src_xnum() uint  { return r.src_lb.xnum }
@@ -286,13 +291,21 @@ func (r *rewrap_state) make_placeholder_explicit() {
 	c.Ch.Set_is_idx(1)
 }
 
-// Must be called after cells are copied from (src_x, src_y) to (dest_x, dest_y). Matches cells_copied()
-func (r *rewrap_state) cells_copied() {
+// Must be called after num cells are copied from (src_x, src_y) to (dest_x, dest_y). Matches cells_copied()
+func (r *rewrap_state) cells_copied(num uint) {
 	if r.src_line.Attrs.Has_image_placeholders() != 0 {
 		carry_row_flags(r.dest_row_attrs(), r.src_line.Attrs)
-		if (r.dest_x == 0) != (r.src_x == 0) {
+		// The cell to the left can change in the middle of a row as well, when skipping over multiline chars
+		same_left_cell := r.dest_x == 0
+		if r.src_x != 0 {
+			c := &r.copied
+			same_left_cell = c.src_x == r.src_x && c.src_y == r.src_y && c.dest_x == r.dest_x && c.dest_row == r.dest_row
+		}
+		if !same_left_cell {
 			r.make_placeholder_explicit()
 		}
+		r.copied.src_x, r.copied.src_y = r.src_x+num, r.src_y
+		r.copied.dest_x, r.copied.dest_row = r.dest_x+num, r.dest_row
 	}
 }
 
@@ -481,7 +494,7 @@ func (r *rewrap_state) multiline_copy_src_to_dest() {
 		if r.join_bidi {
 			r.join_bidi_record()
 		}
-		r.cells_copied()
+		r.cells_copied(mc_width)
 		r.update_tracked_cursors(mc_width, r.src_y, r.dest_y, r.src_x_limit)
 		r.place_positions(int64(r.src_x + mc_width))
 		if num_rows > 1 {
@@ -516,7 +529,7 @@ func (r *rewrap_state) fast_copy_src_to_dest() {
 		if r.join_bidi {
 			r.join_bidi_record()
 		}
-		r.cells_copied()
+		r.cells_copied(num)
 		r.update_tracked_cursors(num, r.src_y, r.dest_y, r.src_x_limit)
 		r.place_positions(int64(r.src_x + num))
 		r.src_x += num

@@ -182,16 +182,20 @@ func (self *graphics_manager) handle_put_command(g *GraphicsCommand, c *Cursor, 
 			self.fail("ENOPARENT", "Put command refers to a parent image with id: %d that does not exist", g.Parent_id)
 			return g.Id
 		}
-		if len(parent.refs) == 0 {
-			self.fail("ENOPARENT", "Put command refers to a parent image with id: %d that has no placements", g.Parent_id)
-			return g.Id
-		}
-		parent_ref := parent.refs[0]
+		var parent_ref *image_ref
 		if g.Parent_placement_id != 0 {
 			if parent_ref = parent.ref_by_client_id(g.Parent_placement_id); parent_ref == nil {
 				self.fail("ENOPARENT", "Put command refers to a parent image placement with id: %d and placement id: %d that does not exist", g.Parent_id, g.Parent_placement_id)
 				return g.Id
 			}
+		} else {
+			// The oldest placement, but not one made from Unicode placeholders, as those are transient
+			idx := slices.IndexFunc(parent.refs, func(r *image_ref) bool { return !r.is_cell_image() })
+			if idx < 0 {
+				self.fail("ENOPARENT", "Put command refers to a parent image with id: %d that has no placements", g.Parent_id)
+				return g.Id
+			}
+			parent_ref = parent.refs[idx]
 		}
 		parent_id = parent.internal_id
 		parent_placement_id = parent_ref.internal_id
@@ -491,7 +495,6 @@ func (self *graphics_manager) resize(positions []tracked_position, old_columns, 
 	for _, p := range positions {
 		ref := p.ref
 		ref.keep_in_view = ref.parent.img == 0 && (ref.moved_left_by != 0 || int64(ref.start_column)+int64(ref.effective_num_cols) <= int64(old_columns))
-		ref.moved_left_by = 0
 		ref.start_row = int32(max(math.MinInt32, min(p.row, math.MaxInt32)))
 		ref.start_column = int32(max(math.MinInt32, min(p.column, math.MaxInt32)))
 	}
@@ -506,7 +509,7 @@ func (self *graphics_manager) resize(positions []tracked_position, old_columns, 
 
 // Images that were not cut off at the right edge of the screen before a resize, but now are, such as those that are
 // centered or right aligned, are moved left until they fit, if there is no text next to them. They move back when the
-// screen is wide enough again. rows_are_blank returns whether num_rows rows of the screen starting at first_row, which
+// screen is wide enough again. Those already moved are kept in view even if there is now text next to them. rows_are_blank returns whether num_rows rows of the screen starting at first_row, which
 // is negative for the history, have no text. Matches grman_keep_images_in_view()
 func (self *graphics_manager) keep_images_in_view(columns uint, rows_are_blank func(first_row int32, num_rows uint32) bool) {
 	for _, img := range self.images {
@@ -515,8 +518,10 @@ func (self *graphics_manager) keep_images_in_view(columns uint, rows_are_blank f
 				continue
 			}
 			ref.keep_in_view = false
+			was_moved := ref.moved_left_by != 0
+			ref.moved_left_by = 0
 			excess := int64(ref.start_column) + int64(ref.effective_num_cols) - int64(columns)
-			if excess <= 0 || ref.start_column <= 0 || !rows_are_blank(ref.start_row, ref.effective_num_rows) {
+			if excess <= 0 || ref.start_column <= 0 || (!was_moved && !rows_are_blank(ref.start_row, ref.effective_num_rows)) {
 				continue
 			}
 			ref.moved_left_by = int32(min(excess, int64(ref.start_column)))

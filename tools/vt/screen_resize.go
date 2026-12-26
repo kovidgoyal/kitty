@@ -28,24 +28,53 @@ type cursor_track struct {
 	num_content_lines                    uint
 }
 
-// Whether num_rows rows of the main screen, starting at first_row, which is
-// negative for the history, have no text. Matches main_rows_are_blank()
-func (self *Screen) main_rows_are_blank(first_row int32, num_rows uint32) bool {
-	limit := min(int64(first_row)+int64(num_rows), int64(self.lines))
-	for y := max(int64(first_row), -int64(self.historybuf.Count())); y < limit; y++ {
-		var cells []Cell
-		if y < 0 {
-			cells = self.historybuf.row_cells(uint(-y - 1))
-		} else {
-			cells = self.main_linebuf.cells_for_line_readonly(uint(y))
+// Returns a function that returns whether num_rows rows of the main screen,
+// starting at first_row, which is negative for the history, have no text. The
+// screen must not change between calls to it. Matches main_rows_are_blank()
+func (self *Screen) main_rows_are_blank() func(first_row int32, num_rows uint32) bool {
+	num_history := int64(self.historybuf.Count())
+	// For every row, from the oldest one of the history, how many rows
+	// starting with it are known to be blank, so that rows covered by many
+	// images are not checked again for each of them
+	var num_blank []uint32
+	return func(first_row int32, num_rows uint32) bool {
+		start := max(0, int64(first_row)+num_history)
+		limit := min(int64(first_row)+num_history+int64(num_rows), num_history+int64(self.lines))
+		if start >= limit {
+			return true
 		}
-		for i := range cells {
-			if c := &cells[i]; (c.Ch != 0 && !c.IsChar(' ')) || c.W2.Is_multicell() != 0 {
-				return false
+		if num_blank == nil {
+			num_blank = make([]uint32, num_history+int64(self.lines))
+		}
+		y := start
+		for y < limit {
+			if n := num_blank[y]; n != 0 {
+				y += int64(n)
+				continue
 			}
+			var cells []Cell
+			if y < num_history {
+				cells = self.historybuf.row_cells(uint(num_history - y - 1))
+			} else {
+				cells = self.main_linebuf.cells_for_line_readonly(uint(y - num_history))
+			}
+			for i := range cells {
+				if c := &cells[i]; (c.Ch != 0 && !c.IsChar(' ')) || c.W2.Is_multicell() != 0 {
+					num_blank[start] = uint32(y - start)
+					return false
+				}
+			}
+			num_blank[y] = 1
+			y++
 		}
+		// later checks that reach any of these rows skip to the end of them
+		for i := start; i < y; {
+			n := num_blank[i]
+			num_blank[i] = uint32(y - i)
+			i += int64(n)
+		}
+		return true
 	}
-	return true
 }
 
 // Resize the screen, rewrapping the lines of the main screen and its history.
@@ -194,7 +223,7 @@ func (self *Screen) Resize(lines, columns uint) error {
 		}
 	}
 	if len(main_images) > 0 {
-		self.main_grman.keep_images_in_view(self.columns, self.main_rows_are_blank)
+		self.main_grman.keep_images_in_view(self.columns, self.main_rows_are_blank())
 	}
 	// done last, as the prompt lines above can replace the row the cursor is on
 	if !cursor.is_beyond_content {
