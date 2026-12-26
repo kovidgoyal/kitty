@@ -715,7 +715,7 @@ func run_upgrade(args []string) (rc int, err error) {
 			return 1, err
 		}
 		if a.is_remote() {
-			return 1, fmt.Errorf("The domain %s is on another computer, run this command there with the address: local:%s", a, a.Name)
+			return 1, fmt.Errorf("The domain %s is on another computer or in a container, run this command there with the address: local:%s", a, a.Name)
 		}
 		addresses = append(addresses, a)
 	}

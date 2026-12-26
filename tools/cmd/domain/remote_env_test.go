@@ -80,6 +80,15 @@ func TestDomainRemoteEnvironment(t *testing.T) {
 			t.Errorf("Unexpected command: %q instead of %q", a.Argv, x.expected)
 		}
 	}
+	t.Setenv(ssh.DomainLoginShellEnvVar, "no")
+	if a = run(NewWindowArgs{}); a.Argv[2] != "--shell=/the/shell" {
+		t.Errorf("A login shell was used: %q", a.Argv)
+	}
+	for path, expected := range map[string]bool{"/bin/sh": true, "": false, "/usr/sbin/nologin": false, "/bin/false": false} {
+		if is_usable_shell(path) != expected {
+			t.Errorf("Incorrect use of the shell: %#v", path)
+		}
+	}
 }
 
 func TestDomainAgentPath(t *testing.T) {

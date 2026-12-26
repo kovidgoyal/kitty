@@ -30,11 +30,13 @@ const (
 	// ssh.conf can have a shell and shell integration settings for the host, these tell the daemon about them
 	DomainShellEnvVar            = "KITTY_DOMAIN_SHELL"
 	DomainShellIntegrationEnvVar = "KITTY_DOMAIN_SHELL_INTEGRATION"
+	// Whether shells are run as login shells, which is the default, unless this is set to no
+	DomainLoginShellEnvVar = "KITTY_DOMAIN_LOGIN_SHELL"
 )
 
 // The version of kitten to install for domains when there is none that supports them on the
 // other computer: latest or nightly. TODO: Change to latest once there is a release that has domains.
-const domain_kitten_version = "nightly"
+const DomainKittenVersion = "nightly"
 
 // Runs a kitten that has support for domains, the name of the domain is $0. The version of kitty on the
 // computer being connected from is in the environment. A kitten installed by the ssh kitten that is older
@@ -43,12 +45,12 @@ const domain_kitten_version = "nightly"
 // not installed by the ssh kitten is never changed and nothing is ever downgraded on purpose. There
 // must not be any single quotes, exclamation marks, backslashes or newlines in it, for the sake of login shells.
 const domain_bridge_script = `n="$0"; k="$SSH_KITTEN_KITTY_DIR/kitten"; m="${k%/bin/kitten}/install-tool/kitten"; ` +
-	`v="$` + DomainClientVersionEnvVar + `"; f=` + domain_kitten_version + `; [ $f = latest ] && f="$v"; ` +
+	`v="$` + DomainClientVersionEnvVar + `"; f=` + DomainKittenVersion + `; [ $f = latest ] && f="$v"; ` +
 	`ver() { "$1" --version 2>/dev/null </dev/null | cut -d" " -f2; }; ` +
 	`older() { ( IFS=.; set -- $1 $2; [ $# = 6 ] && { [ $1 -lt $4 ] || { [ $1 -eq $4 ] && ` +
 	`{ [ $2 -lt $5 ] || { [ $2 -eq $5 ] && [ $3 -lt $6 ]; }; }; }; } ) 2>/dev/null; }; ` +
 	`has() { command -v "$1" >/dev/null 2>&1 || return 1; ` +
-	`e=$(KITTEN_DOWNLOAD_VERSION=` + domain_kitten_version + ` "$1" domain bridge --help 2>&1 >/dev/null </dev/null); }; ` +
+	`e=$(KITTEN_DOWNLOAD_VERSION=` + DomainKittenVersion + ` "$1" domain bridge --help 2>&1 >/dev/null </dev/null); }; ` +
 	`upd() { t=""; command -v timeout >/dev/null 2>&1 && t="timeout 120"; u=$($t "$k" update-self --fetch-version $f 2>&1 >/dev/null </dev/null); }; ` +
 	`s="$m.update-attempt"; [ -x "$m" ] && older "$(ver "$m")" "$v" && ` +
 	`{ [ "$(cat "$s" 2>/dev/null)" = "$v" ] && [ -n "$(find "$s" -mtime -1 2>/dev/null)" ] || { echo "$v" > "$s"; upd; }; }; ` +

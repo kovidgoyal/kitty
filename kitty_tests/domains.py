@@ -5,7 +5,9 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import tempfile
+import unittest
 from contextlib import suppress
 from functools import partial
 from glob import glob
@@ -391,6 +393,93 @@ with open(os.path.join(tdir, 'ssh-pids')) as f:
     ssh_pids = tuple(map(int, f.read().split()))
 wait_for(lambda: not any(map(alive, ssh_pids)) and not boss.callbacks, 'ssh to exit')
 wait_for(lambda: not glob(os.path.join(tdir, 'cache/domains/*.lock')), 'the daemon to exit')
+print('ok', flush=True)
+os._exit(0)
+"""
+
+# Uses a stand-in for podman that runs the command on this computer
+CONTAINER = """
+from glob import glob
+tdir = os.path.dirname(sys.argv[1])
+podman = os.path.join(tdir, 'bin', 'podman')
+os.makedirs(os.path.dirname(podman))
+with open(podman, 'w') as f:
+    f.write('''#!/bin/sh
+[ "$1 $2" = "--log-level error" ] || { echo "bad options: $*" >&2; exit 125; }
+shift 2
+echo "$*" >> "$TDIR/commands"
+[ -z "$KITTY_PID$KITTY_CACHE_DIRECTORY$TERMINFO" ] || { echo "leaked environment" >&2; exit 125; }
+state=$(cat "$TDIR/state")
+case "$1" in
+    inspect) [ "$state" = missing ] && { echo "Error: no such container" >&2; exit 125; }; echo "$state";;
+    start) echo running > "$TDIR/state";;
+    exec)
+        [ "$state" = running ] || { echo "Error: container state improper" >&2; exit 255; }
+        [ "$2 $3 $4" = "-i --user=me box" ] || { echo "bad args: $*" >&2; exit 125; }
+        shift 4
+        echo "$$" > "$TDIR/exec-pid"
+        export KITTY_DOMAIN_IDLE_TIMEOUT=100ms HOME="$TDIR/home" PATH="/from/image:/usr/bin:/bin" IMAGE_VAR=y
+        mkdir -p "$HOME"; cd "$HOME"
+        exec "$@";;
+esac
+''')
+os.chmod(podman, 0o700)
+os.environ.update({'TDIR': tdir, 'KITTY_PID': '1', 'PATH': os.path.dirname(podman) + os.pathsep + os.environ['PATH']})
+
+def set_state(x):
+    with open(os.path.join(tdir, 'state'), 'w') as f:
+        f.write(x)
+def commands():
+    with open(os.path.join(tdir, 'commands')) as f:
+        ans = [x.split()[0] for x in f.read().splitlines()]
+    os.unlink(f.name)
+    return ans
+def message(w): return text(w).replace('\\n', '')  # without line wrapping
+
+class Tab: pass
+boss.active_window = None
+address = 'podman://me@box/a%20b --log-level error'
+kitty = Kitty()
+
+# it is started when the user connects
+set_state('exited')
+w = kitty.new_window('echo "<$IMAGE_VAR|$KITTY_DOMAIN|$PATH>"; exec sleep 100', runs_default_shell=False)
+w.tabref = Tab
+wait_for(lambda: '>' in text(w), 'the container to be started and connected to')
+assert message(w).startswith('<y|local:a b|/from/image:/usr/bin:/bin'), text(w)
+assert commands() == ['exec', 'inspect', 'start', 'exec']
+assert glob(os.path.join(tdir, 'home/.local/share/kitty-domain/own/kitten'))
+pid = w.child.root_pid
+
+def lose_connection():
+    with open(os.path.join(tdir, 'exec-pid')) as f:
+        os.kill(int(f.read()), 9)
+def failed_to_connect(reason):
+    e = w.child.connection_error
+    return e is not None and e.code == domains.NEEDS_USER and reason in str(e)
+
+# but not otherwise
+set_state('exited')
+lose_connection()
+wait_for(lambda: failed_to_connect('is not running'), 'the failure to connect')
+assert 'start' not in commands() and 'Press Enter to connect' in message(w), text(w)
+set_state('missing')
+press_enter(w)
+wait_for(lambda: failed_to_connect('There is no container named box'), 'the container to be missing')
+assert 'start' not in commands()
+set_state('exited')
+press_enter(w)
+wait_for(lambda: w.child.state is State.attached and not w.child.is_disconnected and '<y|' in text(w), 'reconnection')
+assert w.child.root_pid == pid and 'start' in commands()
+
+# shells are not login shells
+shell = kitty.new_window('', runs_default_shell=True)
+wait_for(lambda: shell.child.process_info and shell.child.cmdline, 'the shell')
+assert '-l' not in shell.child.cmdline, shell.child.cmdline
+for x in (w, shell):
+    boss.mark_window_for_close(x.id)
+wait_for(lambda: not kitty.domain.peer_id, 'disconnection')
+wait_for(lambda: not glob(os.path.join(tdir, 'home/.cache/kitty/domains/*.lock')), 'the daemon to exit')
 print('ok', flush=True)
 os._exit(0)
 """
@@ -855,6 +944,10 @@ class TestDomains(BaseTest):
     def test_domain_connector(self):
         self.run_script(CONNECTOR, KITTY_DOMAIN_IDLE_TIMEOUT='100ms')
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Domains in containers need Linux in the container')
+    def test_domain_in_container(self):
+        self.run_script(CONTAINER)
+
     def test_domain_upgrade(self):
         self.run_script(UPGRADE, KITTY_DOMAIN_IDLE_TIMEOUT='100ms')
 
@@ -1152,13 +1245,22 @@ class TestDomains(BaseTest):
             'ssh://u@d@h': 'ssh://u%40d@h',
             'ssh://[::1]:22/x': 'ssh://[::1]:22/x',
             'ssh://h/~é   -J "a b"  ': 'ssh://h/~%C3%A9 -J "a b"',
+            'podman://c': 'podman://c',
+            'docker://u%3ag@a.b-c_1/a%20b/  --context x ': 'docker://u%3Ag@a.b-c_1/a%20b --context x',
+            'distrobox://c/x --root': 'distrobox://c/x --root',
+            'exec:a%20b  sudo x "a b" ': 'exec:a%20b sudo x "a b"',
+            'exec: x': 'exec: x',
         }.items():
             self.ae(parse_domain_address(spec), expected)
         bad_ssh = (
             'ssh:h', 'ssh://', 'ssh:///x', 'ssh://@h', 'ssh://u@', 'ssh://-h', 'ssh://h:', 'ssh://h:0', 'ssh://h:65536', 'ssh://h:x', 'ssh://::1',
             'ssh://[::1', 'ssh://[::1]x', 'ssh://h/%zz', 'ssh://h/%0a', 'ssh://h/%ff', 'ssh://h -J "a',
         )  # fmt: skip
-        for spec in ('local', 'x:y', 'unix:', 'unix:rel', 'local:a\nb', 'unix:@', 'tcp://h:1', *bad_ssh):
+        bad_containers = (
+            'podman:c', 'podman://', 'podman://-c', 'podman://c:1', 'podman://@c', 'podman://c d\x01', 'docker://a@b@', 'distrobox://u@c', 'docker://c "a',
+            'exec:', 'exec:x', 'exec:x ""', 'exec:x "a', 'exec:%zz x', 'exec:%0a x',
+        )  # fmt: skip
+        for spec in ('local', 'x:y', 'unix:', 'unix:rel', 'local:a\nb', 'unix:@', 'tcp://h:1', *bad_ssh, *bad_containers):
             self.assertRaises(ValueError, parse_domain_address, spec)
         self.ae(tuple(domain('work  local:my work', ())), (('work', 'local:my work'),))
         for spec in ('work', 'a:b local:', '. local:', 'work rel'):

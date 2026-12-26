@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/kittens/ssh"
+	"github.com/kovidgoyal/kitty/tools/tui/shell_integration"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 )
@@ -22,17 +24,27 @@ const domain_cwd_env_var = "KITTY_DOMAIN_CWD"
 // What is specific to the connection that started the daemon, or for its use only
 var not_inherited_from_daemon = append([]string{
 	"SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT", "KITTY_PUBLIC_KEY", "KITTY_SHELL_INTEGRATION", "KITTY_DOMAIN", "KITTY_DOMAIN_WINDOW", "KITTY_DOMAIN_PID",
-	domain_cwd_env_var, ssh.DomainShellEnvVar, ssh.DomainShellIntegrationEnvVar, ssh.DomainClientVersionEnvVar, "PWD", "OLDPWD", "SHLVL", "_",
+	domain_cwd_env_var, ssh.DomainShellEnvVar, ssh.DomainShellIntegrationEnvVar, ssh.DomainClientVersionEnvVar,
+	ssh.DomainLoginShellEnvVar, "PWD", "OLDPWD", "SHLVL", "_",
 }, kitty_env_vars...)
+
+// Users that services run as have a shell that only prints out an error
+func is_usable_shell(path string) bool {
+	switch filepath.Base(path) {
+	case "nologin", "false":
+		return false
+	}
+	return path != ""
+}
 
 func login_shell(env map[string]string) string {
 	if ans := os.Getenv(ssh.DomainShellEnvVar); ans != "" {
 		return ans
 	}
-	if ans, err := utils.LoginShellForCurrentUser(); err == nil && ans != "" {
+	if ans, err := utils.LoginShellForCurrentUser(); err == nil && is_usable_shell(ans) {
 		return ans
 	}
-	if ans := env["SHELL"]; ans != "" {
+	if ans := env["SHELL"]; is_usable_shell(ans) {
 		return ans
 	}
 	return "/bin/sh"
@@ -82,8 +94,13 @@ func (args *NewWindowArgs) use_environment_of_daemon() error {
 	if x := os.Getenv(ssh.DomainShellIntegrationEnvVar); x != "" {
 		shell_integration = x
 	}
-	// a login shell, as with ssh, since the environment of the daemon is not that of one
-	run_shell := []string{exe, "run-shell", "--shell=" + shlex.Quote(shell) + " -l", "--shell-integration=" + shell_integration}
+	shell_cmd := shlex.Quote(shell)
+	// a login shell, as with ssh, since the environment of the daemon is not that of one. In containers
+	// the environment is that of the image and login shells often replace the PATH in it.
+	if os.Getenv(ssh.DomainLoginShellEnvVar) != "no" {
+		shell_cmd += " -l"
+	}
+	run_shell := []string{exe, "run-shell", "--shell=" + shell_cmd, "--shell-integration=" + shell_integration}
 	switch {
 	// a client that attached to a shell knows only its path
 	case len(args.Argv) == 0 || slices.Equal(args.Argv, []string{shell}):
@@ -117,4 +134,18 @@ func use_stable_agent_path(address Address) error {
 		return err
 	}
 	return os.Setenv("SSH_AUTH_SOCK", path)
+}
+
+// Programs other than shells, which do this for themselves, also need the
+// terminfo database. With ssh it is installed when connecting.
+func ensure_terminfo() error {
+	if shell_integration.PathToTerminfoDb(kitty.DefaultTermName) != "" {
+		return nil
+	}
+	dir, err := shell_integration.EnsureTerminfoFiles()
+	if err != nil {
+		return err
+	}
+	// an empty entry means the default directories
+	return os.Setenv("TERMINFO_DIRS", dir+string(os.PathListSeparator)+os.Getenv("TERMINFO_DIRS"))
 }

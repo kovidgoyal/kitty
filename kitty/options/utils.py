@@ -1307,35 +1307,84 @@ def env(val: str, current_val: dict[str, str]) -> Iterable[tuple[str, str]]:
             yield val, DELETE_ENV_VAR
 
 
-def parse_ssh_domain_address(spec: str) -> str:
-    """Must match parse_ssh_address() in address.go"""
-    from urllib.parse import quote, unquote
+class DomainAddressParser:
+    """What is common to the addresses of domains that are not on this computer. Must match address.go"""
 
-    def fail(reason: str) -> ValueError:
-        return ValueError(f'{spec!r} is not a valid address for a domain, {reason}')
+    def __init__(self, spec: str) -> None:
+        self.spec = spec
+        if has_control_characters(spec):
+            raise self.fail('it has control characters or invalid UTF-8')
+        self.url, _, options = spec.partition(' ')
+        self.options = options.strip(' ')
+        try:
+            self.words = tuple(shlex_split(self.options))
+        except ValueError as err:
+            raise self.fail(f'its options are invalid: {err}')
 
-    def decode(x: str) -> str:
+    def fail(self, reason: str) -> ValueError:
+        return ValueError(f'{self.spec!r} is not a valid address for a domain, {reason}')
+
+    def decode(self, x: str) -> str:
+        from urllib.parse import unquote
+
         if re.search(r'%(?![0-9a-fA-F]{2})', x):
-            raise fail('it has an invalid percent encoding')
-        ans = unquote(x, errors='strict')
+            raise self.fail('it has an invalid percent encoding')
+        try:
+            ans = unquote(x, errors='strict')
+        except UnicodeDecodeError:
+            raise self.fail('it has invalid UTF-8')
         if has_control_characters(ans):
-            raise fail('it has control characters or invalid UTF-8')
+            raise self.fail('it has control characters or invalid UTF-8')
         return ans
 
-    if has_control_characters(spec):
-        raise fail('it has control characters or invalid UTF-8')
-    url, _, options = spec.partition(' ')
-    options = options.strip(' ')
-    try:
-        tuple(shlex_split(options))
-    except ValueError as err:
-        raise fail(f'its options are invalid: {err}')
-    if not url.startswith('ssh://'):
-        raise fail('it must start with ssh://')
-    authority, _, name = url[len('ssh://') :].partition('/')
-    name = decode(name.removesuffix('/'))
+    def split_url(self, scheme: str) -> tuple[str, str]:
+        """The authority and the name of the domain"""
+        prefix = f'{scheme}://'
+        if not self.url.startswith(prefix):
+            raise self.fail(f'it must start with {prefix}')
+        authority, _, name = self.url[len(prefix) :].partition('/')
+        return authority, self.decode(name.removesuffix('/'))
+
+
+def parse_container_domain_address(scheme: str, spec: str) -> str:
+    """Must match parse_container_address() in address.go"""
+    from urllib.parse import quote
+
+    p = DomainAddressParser(spec)
+    authority, name = p.split_url(scheme)
+    user, has_user, container = authority.rpartition('@')
+    user = p.decode(user)
+    if has_user and not user:
+        raise p.fail('the name of the user is empty')
+    if has_user and scheme == 'distrobox':
+        raise p.fail('distrobox does not allow specifying the user')
+    if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', container):
+        raise p.fail('the name of the container is missing or invalid')
+    ans = f'{scheme}://' + (quote(user, safe='') + '@' if user else '') + container
+    if name:
+        ans += '/' + quote(name, safe='')
+    return f'{ans} {p.options}' if p.options else ans
+
+
+def parse_exec_domain_address(spec: str) -> str:
+    """Must match parse_exec_address() in address.go"""
+    from urllib.parse import quote
+
+    p = DomainAddressParser(spec)
+    if not p.words or not p.words[0]:
+        raise p.fail('it has no command, it must be of the form exec:name command')
+    return f'exec:{quote(p.decode(p.url.removeprefix("exec:")), safe="")} {p.options}'
+
+
+def parse_ssh_domain_address(spec: str) -> str:
+    """Must match parse_ssh_address() in address.go"""
+    from urllib.parse import quote
+
+    p = DomainAddressParser(spec)
+    fail, options = p.fail, p.options
+    authority, name = p.split_url('ssh')
     userinfo, has_user, host = authority.rpartition('@')
-    user = decode(userinfo.partition(';')[0])  # connection parameters, which OpenSSH ignores
+    user = p.decode(userinfo.partition(';')[0])  # connection parameters, which OpenSSH ignores
     if has_user and not user:
         raise fail('the name of the user is empty')
     if host.startswith('['):
@@ -1373,7 +1422,9 @@ def parse_domain_address(spec: str) -> str:
     spec = spec or 'local:'
     scheme, sep, rest = spec.partition(':')
     if not sep:
-        raise ValueError(f'{spec} is neither the name of a domain nor an address for one, addresses start with local:, unix: or ssh:')
+        raise ValueError(
+            f'{spec} is neither the name of a domain nor an address for one, addresses start with local:, unix:, ssh:, podman:, docker:, distrobox: or exec:'
+        )
     match scheme:
         case 'local':
             if has_control_characters(rest):
@@ -1392,6 +1443,10 @@ def parse_domain_address(spec: str) -> str:
             return f'{scheme}:/' + os.path.normpath(path).lstrip('/')
         case 'ssh':
             return parse_ssh_domain_address(spec)
+        case 'podman' | 'docker' | 'distrobox':
+            return parse_container_domain_address(scheme, spec)
+        case 'exec':
+            return parse_exec_domain_address(spec)
         case 'tcp':
             raise ValueError(f'Domains using {scheme} are not supported yet: {spec}')
     raise ValueError(f'Unknown type of domain: {scheme} in the address: {spec}')

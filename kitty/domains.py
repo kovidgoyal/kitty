@@ -196,8 +196,8 @@ def address_of_domain(name_or_address: str) -> str:
 
 
 def is_remote_domain(address: str) -> bool:
-    """Whether the domain is on another computer"""
-    return address.startswith('ssh:')
+    """Whether the domain is on another computer or in a container, which is treated as if it were one"""
+    return address.partition(':')[0] in ('ssh', 'podman', 'docker', 'distrobox', 'exec')
 
 
 def is_remote_domain_name(name_or_address: str) -> bool:
@@ -375,7 +375,7 @@ class LocalConnection(SocketConnection):
 
 
 class ConnectorConnection(SocketConnection):
-    """To a daemon on another computer, via a kitten that runs ssh"""
+    """To a daemon on another computer or in a container, via a kitten that runs ssh, podman, etc."""
 
     connector: 'subprocess.Popen[bytes] | None' = None
 

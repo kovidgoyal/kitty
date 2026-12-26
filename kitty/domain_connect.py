@@ -126,7 +126,7 @@ def choose_target(
     in_use = {d['address'] for d in domains if d['groups'] or d.get('is_remembered')}
     for a in other_addresses:
         if a not in in_use:
-            what = _('connect using ssh') if is_remote_domain(a) else _('nothing running, start a shell')
+            what = _('connect using {}').format(a.partition(':')[0]) if is_remote_domain(a) else _('nothing running, start a shell')
             entries.append((Target(a), f'{printable(display_name_of_domain(a))} — {what}'))
 
     def chosen(ans: Target | str | None) -> None:

@@ -73,7 +73,7 @@ func resolve_address(name_or_address string) (Address, error) {
 		if a, found := names[name_or_address]; found {
 			return a, nil
 		}
-		return Address{}, fmt.Errorf("%#v is neither the name of a domain from kitty.conf nor an address, which starts with local:, unix: or ssh:", name_or_address)
+		return Address{}, fmt.Errorf("%#v is neither the name of a domain from kitty.conf nor an address, which starts with %s", name_or_address, address_prefixes)
 	}
 	return ParseAddress(name_or_address)
 }

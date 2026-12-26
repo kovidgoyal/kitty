@@ -1,0 +1,377 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package domain
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/kovidgoyal/kitty"
+	"github.com/kovidgoyal/kitty/kittens/ssh"
+	"github.com/kovidgoyal/kitty/tools/utils"
+	"github.com/kovidgoyal/kitty/tools/utils/shlex"
+)
+
+var _ = fmt.Print
+
+// Domains in containers. The bridge is run in the container using the exec
+// command of whatever manages the container, see Address. All that is needed
+// in the container is a POSIX shell with the usual utilities. As many images have no
+// means of downloading anything, kitten is sent to the container over the same
+// connection that is then used to talk to the daemon.
+
+// Run by sh, which reads it from STDIN, so that it does not matter if the
+// command interprets its arguments, as ssh does. It must not be followed by
+// anything until the script asks for it, as shells read more than they need.
+//
+//go:embed container_bootstrap.sh
+var container_bootstrap_script string
+
+const (
+	// Sent by the script
+	container_send_kitten = "kitty-domain-send-kitten:" // followed by which one, the OS and the architecture
+	container_run_bridge  = "kitty-domain-run-bridge"
+
+	// The kitten running this process, which is the best one to use, but works
+	// only if the container is similar enough to this computer
+	own_kitten = "own"
+	// A statically linked kitten, that has to be downloaded
+	static_kitten = "static"
+)
+
+// Trying again is pointless until the user does something about it
+type needs_user_error struct{ message string }
+
+func (e *needs_user_error) Error() string { return e.message }
+
+func (a Address) engine_command(args ...string) (*exec.Cmd, error) {
+	options, err := shlex.Split(a.Options)
+	if err != nil {
+		return nil, err
+	}
+	argv := []string{a.Scheme}
+	switch a.Scheme {
+	case "exec":
+		argv = options
+	case "distrobox":
+		argv = append(argv, args[0])
+		if args[0] == "list" { // it does not support the options of enter
+			for _, x := range options {
+				if x == "--root" || x == "-r" {
+					argv = append(argv, x)
+				}
+			}
+		} else {
+			argv = append(argv, options...)
+		}
+		args = args[1:]
+	default:
+		argv = append(argv, options...)
+	}
+	argv = append(argv, args...)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	// These are about the kitty running this process, distrobox passes on the environment to the container
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(x string) bool {
+		return strings.HasPrefix(x, "KITTY_") || strings.HasPrefix(x, "TERMINFO=") || strings.HasPrefix(x, "WINDOWID=")
+	})
+	return cmd, nil
+}
+
+// The command to run sh in the container, with only STDIN, STDOUT and STDERR being connected to it
+func (a Address) container_shell_command(args ...string) (*exec.Cmd, error) {
+	args = append([]string{"sh"}, args...)
+	switch a.Scheme {
+	case "exec":
+		return a.engine_command(args...)
+	case "distrobox":
+		return a.engine_command(append([]string{"enter", "--no-tty", "--no-workdir", "--name", a.Host, "--"}, args...)...)
+	}
+	prefix := []string{"exec", "-i"}
+	if a.User != "" {
+		prefix = append(prefix, "--user="+a.User)
+	}
+	return a.engine_command(append(append(prefix, a.Host), args...)...)
+}
+
+type container_state int
+
+const (
+	container_running container_state = iota
+	container_stopped
+	container_missing
+)
+
+func parse_distrobox_list(output, name string) container_state {
+	for line := range strings.SplitSeq(output, "\n") {
+		if fields := strings.Split(line, "|"); len(fields) > 2 && strings.TrimSpace(fields[1]) == name {
+			status := strings.TrimSpace(fields[2])
+			return utils.IfElse(strings.HasPrefix(status, "Up") || strings.Contains(status, "running"), container_running, container_stopped)
+		}
+	}
+	return container_missing
+}
+
+// setup is called with commands before they are run
+func (a Address) container_state(setup func(*exec.Cmd)) (ans container_state, err error) {
+	run := func(args ...string) (string, string, error) {
+		cmd, err := a.engine_command(args...)
+		if err != nil {
+			return "", "", err
+		}
+		errs := &error_tail{}
+		cmd.Stderr = errs
+		setup(cmd)
+		output, err := cmd.Output()
+		return string(output), errs.message(), err
+	}
+	if a.Scheme == "distrobox" {
+		output, msg, err := run("list", "--no-color")
+		if err != nil {
+			return ans, command_error("distrobox", msg, err)
+		}
+		return parse_distrobox_list(output, a.Host), nil
+	}
+	output, msg, err := run("inspect", "--type", "container", "--format", "{{.State.Status}}", a.Host)
+	if err != nil {
+		if strings.Contains(strings.ToLower(msg), "no such container") {
+			return container_missing, nil
+		}
+		return ans, command_error(a.Scheme, msg, err)
+	}
+	switch status := strings.TrimSpace(output); status {
+	case "running":
+		return container_running, nil
+	case "paused":
+		return ans, &needs_user_error{fmt.Sprintf("The container %s is paused", a.Host)}
+	default:
+		return container_stopped, nil
+	}
+}
+
+func command_error(name, output string, err error) error {
+	if output == "" {
+		return fmt.Errorf("%s failed: %w", name, err)
+	}
+	return errors.New(output)
+}
+
+// Make sure that the container is running. It is started only when the user
+// wants to connect and never created.
+func (a Address) ensure_container(may_start bool, setup func(*exec.Cmd)) (was_running bool, err error) {
+	state, err := a.container_state(setup)
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case state == container_running:
+		return true, nil
+	case state == container_missing:
+		return false, &needs_user_error{fmt.Sprintf("There is no container named %s in %s", a.Host, a.Scheme)}
+	case !may_start:
+		return false, &needs_user_error{fmt.Sprintf("The container %s is not running", a.Host)}
+	case a.Scheme == "distrobox":
+		return false, nil // enter starts it
+	}
+	cmd, err := a.engine_command("start", a.Host)
+	if err != nil {
+		return false, err
+	}
+	errs := &error_tail{}
+	cmd.Stderr = errs
+	setup(cmd)
+	if err = cmd.Run(); err != nil {
+		return false, command_error(a.Scheme, errs.message(), err)
+	}
+	return false, nil
+}
+
+func container_bridge_command(address Address) (*bridge_command, error) {
+	cmd, err := address.container_shell_command()
+	if err != nil {
+		return nil, err
+	}
+	own, err := id_of_own_kitten()
+	if err != nil {
+		return nil, err
+	}
+	b := strings.Builder{}
+	for _, x := range [][2]string{
+		{"domain_name", address.Name}, {"own_id", own}, {"static_id", id_of_static_kitten()},
+		{"login_shell", utils.IfElse(address.Scheme == "distrobox", "", "no")},
+		{"client_version", kitty.VersionString},
+	} {
+		b.WriteString(x[0] + "=" + utils.QuoteStringForSH(x[1]) + "\n")
+	}
+	b.WriteString(container_bootstrap_script)
+	return &bridge_command{cmd: cmd, input: b.String(), converse: send_kitten_if_needed}, nil
+}
+
+// Answer the bootstrap script until it runs the bridge
+func send_kitten_if_needed(stream io.ReadWriter) error {
+	var problem error
+	for num := 0; num < max_before_greeting; {
+		line, err := read_line(stream, max_before_greeting-num)
+		if err != nil {
+			if problem != nil {
+				return problem
+			}
+			return fmt.Errorf("The connection was closed before the domain in the container could be used: %w", err)
+		}
+		num += len(line) + 1
+		if line == container_run_bridge {
+			return nil
+		}
+		if spec, found := strings.CutPrefix(line, container_send_kitten); found {
+			if err = send_kitten(stream, spec); err != nil {
+				problem = err // the script can still find another one to use
+				if _, err = io.WriteString(stream, "0 none\n"); err != nil {
+					return problem
+				}
+			}
+		}
+	}
+	return errors.New("There was too much output from the container before the domain in it could be used")
+}
+
+// Read no more than the line, as what follows is for something else
+func read_line(r io.Reader, limit int) (string, error) {
+	var ans, b = []byte{}, []byte{0}
+	for len(ans) < limit {
+		if _, err := io.ReadFull(r, b); err != nil {
+			return "", err
+		}
+		if b[0] == '\n' {
+			break
+		}
+		ans = append(ans, b[0])
+	}
+	return strings.TrimSuffix(string(ans), "\r"), nil
+}
+
+var go_architectures = map[string]string{
+	"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64", "armv8l": "arm", "armv7l": "arm", "arm": "arm", "i386": "386", "i686": "386",
+}
+
+// Returns an error only if nothing was sent
+func send_kitten(w io.Writer, spec string) error {
+	kind, platform, _ := strings.Cut(spec, ":")
+	os_name, machine, _ := strings.Cut(platform, ":")
+	arch, found := go_architectures[machine]
+	if os_name != "Linux" || !found {
+		return fmt.Errorf("Domains are not supported in containers with the operating system: %s %s", os_name, machine)
+	}
+	path, id := "", ""
+	var err error
+	switch kind {
+	case own_kitten:
+		if runtime.GOOS != "linux" || runtime.GOARCH != arch {
+			return fmt.Errorf("The kitten on this computer cannot be used in a container for: %s", arch)
+		}
+		if path, err = os.Executable(); err == nil {
+			id, err = id_of_own_kitten()
+		}
+	case static_kitten:
+		if path, err = download_static_kitten(arch); err == nil {
+			id = id_of_static_kitten()
+		}
+	default:
+		err = fmt.Errorf("The container asked for an unknown kitten: %s", kind)
+	}
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if _, err = fmt.Fprintf(w, "%d %s\n", st.Size(), id); err == nil {
+		_, _ = io.CopyN(w, f, st.Size())
+	}
+	return nil // the script reports a failure to receive it
+}
+
+func short_hash(x string) string {
+	h := sha256.Sum256([]byte(x))
+	return hex.EncodeToString(h[:8])
+}
+
+// Changes when kitten is updated or built again, even if its version does not change
+func id_of_own_kitten() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	st, err := os.Stat(exe)
+	if err != nil {
+		return "", err
+	}
+	return short_hash(fmt.Sprintf("%s:%d:%d", kitty.VersionString, st.Size(), st.ModTime().UnixNano())), nil
+}
+
+func id_of_static_kitten() string {
+	return short_hash(kitty.VersionString + ":" + kitty.VCSRevision + ":" + ssh.DomainKittenVersion)
+}
+
+// Used by tests, to not download anything
+const static_kitten_env_var = "KITTY_DOMAIN_STATIC_KITTEN"
+
+// Returns the path to the downloaded kitten, which is kept until kitty is updated
+func download_static_kitten(arch string) (string, error) {
+	if path := os.Getenv(static_kitten_env_var); path != "" {
+		return path, nil
+	}
+	dir := filepath.Join(utils.CacheDir(), "static-kittens")
+	prefix := "kitten-linux-" + arch
+	path := filepath.Join(dir, prefix+"-"+id_of_static_kitten())
+	if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() {
+		return path, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(dir, "download-*")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if err = f.Close(); err != nil {
+		return "", err
+	}
+	release := "download/" + ssh.DomainKittenVersion
+	if ssh.DomainKittenVersion == "latest" {
+		release = "download/v" + kitty.VersionString
+	}
+	url := fmt.Sprintf("https://github.com/kovidgoyal/kitty/releases/%s/%s", release, prefix)
+	if err = utils.DownloadToFile(tmp, url, true, nil, nil); err != nil {
+		return "", fmt.Errorf("Failed to download the kitten to use in the container from %s with error: %w", url, err)
+	}
+	old, err := filepath.Glob(filepath.Join(dir, prefix+"-*"))
+	if err != nil {
+		return "", err
+	}
+	if err = os.Rename(tmp, path); err != nil {
+		return "", err
+	}
+	for _, x := range old {
+		if x != path {
+			_ = os.Remove(x) // from another version of kitty
+		}
+	}
+	return path, nil
+}
