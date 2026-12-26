@@ -200,7 +200,7 @@ func (self *graphics_manager) update_layers(
 				if nc != 0 {
 					r.right = screen_left + float32(start_column+nc)*dx
 				} else {
-					r.right = r.left + screen_width*ref.src_width/screen_width_px
+					r.right = r.left + screen_width*ref.src_width*ref.scale/screen_width_px
 				}
 				width_px := (float64(r.right) - float64(r.left)) / float64(screen_width) * float64(screen_width_px)
 				height_px := width_px * float64(ref.src_height) / float64(ref.src_width)

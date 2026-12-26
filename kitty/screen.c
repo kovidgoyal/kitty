@@ -421,11 +421,11 @@ rewrap(
     unsigned int columns,
     index_type *nclb,
     index_type *ncla,
-    index_type *main_lines_lost,
     CursorTrack *cursor,
     CursorTrack *main_saved_cursor,
     CursorTrack *alt_saved_cursor,
-    bool main_is_active) {
+    bool main_is_active,
+    const TrackedPositions *main_images) {
     TrackCursor cursors[3];
     cursors[2].is_sentinel = true;
     // alt first as resizing main consumes the history buffer, so it must be
@@ -482,7 +482,8 @@ rewrap(
         lines,
         columns,
         &screen->as_ansi_buf,
-        main_cursors);
+        main_cursors,
+        main_images);
     if (!mr.ok) {
         Py_DecRef((PyObject *)ar.lb);
         PyErr_NoMemory();
@@ -519,7 +520,6 @@ rewrap(
     bidi_buffer_rewrapped(screen, screen->alt_linebuf);
     bidi_note_maybe_unstamp(screen->main_linebuf);
     bidi_note_maybe_unstamp(screen->alt_linebuf);
-    *main_lines_lost = mr.num_content_lines_before > mr.num_content_lines_after ? mr.num_content_lines_before - mr.num_content_lines_after : 0;
     if (main_is_active) {
         *nclb = mr.num_content_lines_before;
         *ncla = mr.num_content_lines_after;
@@ -2383,6 +2383,22 @@ keep_pending_wrap(Cursor *c, const CursorTrack *t, LineBuf *lb) {
 }
 
 static bool
+main_rows_are_blank(void *data, int32_t first_row, uint32_t num_rows) {
+    const Screen *self = data;
+    const int64_t limit = MIN((int64_t)first_row + num_rows, (int64_t)self->lines);
+    Line line = {.xnum = self->columns, .text_cache = self->text_cache};
+    for (int64_t y = MAX(first_row, -(int64_t)self->historybuf->count); y < limit; y++) {
+        if (y < 0) historybuf_init_line(self->historybuf, (index_type)(-y - 1), &line);
+        else linebuf_init_line_at(self->main_linebuf, (index_type)y, &line);
+        for (index_type x = 0; x < line.xnum; x++) {
+            const CPUCell *c = line.cpu_cells + x;
+            if ((c->ch_and_idx != BLANK_CHAR && !cell_is_char(c, ' ')) || c->is_multicell) return false;
+        }
+    }
+    return true;
+}
+
+static bool
 screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     screen_pause_rendering(self, false, 0);
     screen_smooth_scroll_remove_all(self);
@@ -2391,7 +2407,7 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     columns = MAX(1u, columns);
 
     bool is_main = self->linebuf == self->main_linebuf;
-    index_type num_content_lines_before, num_content_lines_after, main_lines_lost;
+    index_type num_content_lines_before, num_content_lines_after;
     bool main_has_blank_line = false, alt_has_blank_line = false;
     if (is_main) {
         main_has_blank_line = preserve_blank_output_start_line(self->cursor, self->linebuf);
@@ -2421,28 +2437,26 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
         prompt_copy = (PyObject *)alloc_linebuf(self->lines, self->columns, self->text_cache);
         num_of_prompt_lines = prevent_current_prompt_from_rewrapping(self, (LineBuf *)prompt_copy, &num_of_prompt_lines_above_cursor);
     }
+    RAII_ALLOC(TrackedPosition, image_positions, NULL);
+    TrackedPositions main_images;
+    if (!grman_positions_for_resize(self->main_grman, &main_images)) {
+        PyErr_NoMemory();
+        return false;
+    }
+    image_positions = main_images.items;
     if (!rewrap(
-            self,
-            lines,
-            columns,
-            &num_content_lines_before,
-            &num_content_lines_after,
-            &main_lines_lost,
-            &cursor,
-            &main_saved_cursor,
-            &alt_saved_cursor,
-            is_main))
+            self, lines, columns, &num_content_lines_before, &num_content_lines_after, &cursor, &main_saved_cursor, &alt_saved_cursor, is_main, &main_images))
         return false;
     setup_cursor(cursor);
     /* printf("old_cursor: (%u, %u) new_cursor: (%u, %u) beyond_content: %d\n", self->cursor->x, self->cursor->y, cursor.after.x, cursor.after.y,
      * cursor.is_beyond_content); */
     setup_cursor(main_saved_cursor);
     grman_remove_all_cell_images(self->main_grman);
-    grman_resize(self->main_grman, self->columns == columns ? main_lines_lost : 0);
+    grman_resize(self->main_grman, &main_images, self->columns, self->historybuf->count, self->cell_size);
     setup_cursor(alt_saved_cursor);
     grman_remove_all_cell_images(self->alt_grman);
-    // the lines of the alternate screen are cut off at the bottom, they do not move
-    grman_resize(self->alt_grman, 0);
+    // the lines of the alternate screen are cut off at the bottom, they do not move, nor do its images
+    grman_resize(self->alt_grman, &(TrackedPositions){0}, self->columns, 0, self->cell_size);
 #undef setup_cursor
     /* printf("\nold_size: (%u, %u) new_size: (%u, %u)\n", self->columns, self->lines, columns, lines); */
     index_type old_columns_for_tabs = self->columns;
@@ -2529,6 +2543,7 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
             else if (UNLIKELY(line_has_bidi_bits(lb->line_attrs[y]))) bidi_buffer_stamped(self, lb);
         }
     }
+    if (main_images.count) grman_keep_images_in_view(self->main_grman, self->columns, main_rows_are_blank, self);
     // done last, as the prompt lines above can replace the row the cursor is on
     if (!cursor.is_beyond_content) keep_pending_wrap(self->cursor, &cursor, self->linebuf);
     return true;
@@ -7103,18 +7118,6 @@ screen_has_marker(Screen *self) {
     return self->marker != NULL;
 }
 
-static uint32_t
-diacritic_to_rowcolumn(char_type c) {
-    return diacritic_to_num(c);
-}
-
-static uint32_t
-color_to_id(color_type c) {
-    // Just take 24 most significant bits of the color. This works both for
-    // 24-bit and 8-bit colors.
-    return (c >> 8) & 0xffffff;
-}
-
 static bool
 ssr_is_column_edge(const Screen *self, int32_t row, index_type x) {
     // Whether x is the left or right edge of the rectangle of a smooth scroll
@@ -7249,78 +7252,34 @@ render_line_graphics(Screen *self, Line *line, int32_t row, index_type x, uint32
     line->attrs.has_image_placeholders = false;
     index_type i;
     uint32_t run_length = 0;
-    uint32_t prev_img_id_lower24bits = 0;
-    uint32_t prev_placement_id = 0;
-    // Note that the following values are 1-based, zero means unknown or incorrect.
-    uint32_t prev_img_id_higher8bits = 0;
-    uint32_t prev_img_row = 0;
-    uint32_t prev_img_col = 0;
+    ImagePlaceholder p = {0};
+#define put_run()                                                      \
+    if (run_length > 0)                                                \
+        put_cell_image(                                                \
+            self,                                                      \
+            row,                                                       \
+            x + i - run_length,                                        \
+            prev.image_id_lower24 | (prev.image_id_higher8 - 1) << 24, \
+            prev.placement_id,                                         \
+            prev.col - run_length,                                     \
+            prev.row - 1,                                              \
+            run_length,                                                \
+            region);
     for (i = 0; i < line->xnum; i++) {
-        CPUCell *cpu_cell = line->cpu_cells + i;
-        uint32_t cur_img_id_lower24bits = 0;
-        uint32_t cur_placement_id = 0;
-        uint32_t cur_img_id_higher8bits = 0;
-        uint32_t cur_img_row = 0;
-        uint32_t cur_img_col = 0;
-        if (cell_first_char(cpu_cell, self->text_cache) == IMAGE_PLACEHOLDER_CHAR) {
-            line->attrs.has_image_placeholders = true;
-            // The lower 24 bits of the image id are encoded in the foreground
-            // color, and the placement id is (optionally) in the underline color.
-            const CellStyle *st = style_table_get(self->style_table, cpu_cell->style_idx);
-            cur_img_id_lower24bits = color_to_id(st->fg);
-            cur_placement_id = color_to_id(st->decoration_fg);
-            text_in_cell(cpu_cell, self->text_cache, self->lc);
-            // If the char has diacritics, use them as row and column indices.
-            if (self->lc->count > 1 && self->lc->chars[1]) cur_img_row = diacritic_to_rowcolumn(self->lc->chars[1]);
-            if (self->lc->count > 2 && self->lc->chars[2]) cur_img_col = diacritic_to_rowcolumn(self->lc->chars[2]);
-            // The third diacritic is used to encode the higher 8 bits of the
-            // image id (optional).
-            if (self->lc->count > 3 && self->lc->chars[3]) cur_img_id_higher8bits = diacritic_to_rowcolumn(self->lc->chars[3]);
-        }
-        // The current run is continued if the lower 24 bits of the image id and
-        // the placement id are the same as in the previous cell and everything
-        // else is unknown or compatible with the previous cell.
-        const bool continues_run = run_length > 0 && cur_img_id_lower24bits == prev_img_id_lower24bits && cur_placement_id == prev_placement_id &&
-                                   (!cur_img_row || cur_img_row == prev_img_row) && (!cur_img_col || cur_img_col == prev_img_col + 1) &&
-                                   (!cur_img_id_higher8bits || cur_img_id_higher8bits == prev_img_id_higher8bits);
-        if (continues_run) {
-            // If some values are unknown, infer them from the previous cell.
-            cur_img_row = MAX(prev_img_row, 1u);
-            cur_img_col = prev_img_col + 1;
-            cur_img_id_higher8bits = MAX(prev_img_id_higher8bits, 1u);
-        }
+        const ImagePlaceholder prev = p;
+        const bool continues_run = next_image_placeholder(line->cpu_cells + i, self->text_cache, self->lc, &p);
+        if (p.present) line->attrs.has_image_placeholders = true;
         // Runs are split at the edges of smooth scroll regions, so that the
         // parts of the image on either side move with their cells
-        if (continues_run && !(UNLIKELY(self->smooth_scroll.count) && !overflow_region && ssr_is_column_edge(self, row, i))) {
-            // This cell continues the current run.
-            run_length++;
-        } else {
-            // This cell breaks the current run. Render the current run if it
-            // has a non-zero length.
-            if (run_length > 0) {
-                uint32_t img_id = prev_img_id_lower24bits | (prev_img_id_higher8bits - 1) << 24;
-                put_cell_image(self, row, x + i - run_length, img_id, prev_placement_id, prev_img_col - run_length, prev_img_row - 1, run_length, region);
-            }
-            // Start a new run, if the cell is a placeholder, cells that are
-            // not do not continue the run before them
-            if (cell_first_char(cpu_cell, self->text_cache) == IMAGE_PLACEHOLDER_CHAR) {
-                run_length = 1;
-                if (!cur_img_col) cur_img_col = 1;
-                if (!cur_img_row) cur_img_row = 1;
-                if (!cur_img_id_higher8bits) cur_img_id_higher8bits = 1;
-            } else run_length = 0;
+        if (continues_run && !(UNLIKELY(self->smooth_scroll.count) && !overflow_region && ssr_is_column_edge(self, row, i))) run_length++;
+        else {
+            put_run();
+            run_length = p.present ? 1 : 0;
         }
-        prev_img_id_lower24bits = cur_img_id_lower24bits;
-        prev_img_id_higher8bits = cur_img_id_higher8bits;
-        prev_placement_id = cur_placement_id;
-        prev_img_row = cur_img_row;
-        prev_img_col = cur_img_col;
     }
-    if (run_length > 0) {
-        // Render the last run.
-        uint32_t img_id = prev_img_id_lower24bits | (prev_img_id_higher8bits - 1) << 24;
-        put_cell_image(self, row, x + i - run_length, img_id, prev_placement_id, prev_img_col - run_length, prev_img_row - 1, run_length, region);
-    }
+    const ImagePlaceholder prev = p;
+    put_run();
+#undef put_run
 }
 
 static void
@@ -9238,7 +9197,7 @@ as_text(Screen *self, PyObject *args) {
 // The placements of the images of the main screen in the range lines [first_row, first_row + lines), see ansi_placements_func
 static size_t
 range_placements(Screen *self, int32_t first_row, index_type lines, PagerPlacement **ans) {
-    return grman_pager_placements(self->main_grman, false, first_row, first_row + (int32_t)lines, self->columns, ans);
+    return grman_pager_placements(self->main_grman, false, first_row, first_row + (int32_t)lines, self->columns, self->cell_size, ans);
 }
 
 static size_t
@@ -9265,7 +9224,7 @@ as_text_non_visual(Screen *self, PyObject *args) {
 static PyObject *
 pager_virtual_placements(Screen *self, PyObject *args UNUSED) {
     PagerPlacement *items = NULL;
-    const size_t count = grman_pager_placements(self->main_grman, true, 0, 0, self->columns, &items);
+    const size_t count = grman_pager_placements(self->main_grman, true, 0, 0, self->columns, self->cell_size, &items);
     RAII_PyObject(ans, PyUnicode_FromString(""));
     for (size_t i = 0; ans && i < count; i++) {
         PyObject *t = PyUnicode_FromFormat("%U%s", ans, items[i].cmd);
@@ -10052,7 +10011,16 @@ detect_url(Screen *self, PyObject *args) {
     screen_detect_url(self, x, y, true);
     Py_RETURN_NONE;
 }
-WRAP0(rescale_images)
+
+static PyObject *
+rescale_images(Screen *self, PyObject *args) {
+    CellPixelSize cell = self->cell_size;
+    if (!PyArg_ParseTuple(args, "|II", &cell.width, &cell.height)) return NULL;
+    self->cell_size = (CellPixelSize){.width = MAX(1u, cell.width), .height = MAX(1u, cell.height)};
+    screen_rescale_images(self);
+    Py_RETURN_NONE;
+}
+
 
 static PyObject *
 current_key_encoding_flags(Screen *self, PyObject *args UNUSED) {
@@ -12098,7 +12066,7 @@ static PyMethodDef methods[] = {
                 MND(clear_tab_stop, METH_VARARGS) MND(reset_tab_stops, METH_NOARGS) MND(start_selection, METH_VARARGS)
                     MND(update_selection, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
     MND(reverse_index, METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS)
-        MND(ignore_bells_for, METH_VARARGS) MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_NOARGS)
+        MND(ignore_bells_for, METH_VARARGS) MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_VARARGS)
             MND(current_key_encoding_flags, METH_NOARGS) MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS)
                 MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS) MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O)
                     MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS) MND(send_escape_code_to_child, METH_VARARGS)

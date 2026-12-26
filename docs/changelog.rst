@@ -353,6 +353,16 @@ Detailed list of changes
   screen was not being shown, moving away from their text when the number of
   rows in the window is reduced (:iss:`9285`)
 
+- Graphics protocol: Images now move with the text they are placed in when a
+  window is resized, and remain in the same cells when the font size changes. The
+  behavior is now :ref:`specified <graphics_resize>` (:iss:`9285`)
+
+- Graphics protocol: Fix images displayed using Unicode placeholders showing the
+  wrong parts of the image after a resize re-wraps the placeholders (:iss:`9285`)
+
+- Graphics protocol: Fix deleting placements by position ignoring where relative
+  placements are actually displayed
+
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

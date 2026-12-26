@@ -8,6 +8,7 @@
 
 #include "history.h"
 #include "line-buf.h"
+#include "unicode-data.h"
 
 static inline bool
 set_named_attribute_on_line(CellStyleTable *t, CPUCell *cells, RenderCell *render_cells, const char *which, uint16_t val, index_type xnum) {
@@ -64,6 +65,51 @@ xlimit_for_line(const Line *line) {
     index_type xlimit = line->xnum;
     while (xlimit > 0 && !line->cpu_cells[xlimit - 1].ch_and_idx) xlimit--;
     return xlimit;
+}
+
+// The part of an image a cell with a Unicode placeholder shows. The row, column
+// and most significant byte of the image id start from one, zero is unknown.
+typedef struct ImagePlaceholder {
+    uint32_t image_id_lower24, image_id_higher8, placement_id, row, col;
+    bool present;
+} ImagePlaceholder;
+
+// Reads the placeholder in a cell, p must be that of the cell to the left of it
+// and is replaced. Returns whether it continues the one to the left, whose values
+// are used for those that it does not have.
+static inline bool
+next_image_placeholder(const CPUCell *c, const TextCache *tc, ListOfChars *lc, ImagePlaceholder *p) {
+    if (cell_first_char(c, tc) != IMAGE_PLACEHOLDER_CHAR) {
+        *p = (ImagePlaceholder){0};
+        return false;
+    }
+    // The lower 24 bits of the image id are encoded in the foreground color,
+    // and the placement id is (optionally) in the underline color. Just take the
+    // 24 most significant bits of the color. This works both for 24-bit and 8-bit colors.
+    const CellStyle *st = style_table_get(tc_style_table(tc), c->style_idx);
+    ImagePlaceholder cur = {.image_id_lower24 = (st->fg >> 8) & 0xffffff, .placement_id = (st->decoration_fg >> 8) & 0xffffff, .present = true};
+    text_in_cell(c, tc, lc);
+    // If the char has diacritics, use them as row and column indices.
+    if (lc->count > 1 && lc->chars[1]) cur.row = diacritic_to_num(lc->chars[1]);
+    if (lc->count > 2 && lc->chars[2]) cur.col = diacritic_to_num(lc->chars[2]);
+    // The third diacritic is used to encode the higher 8 bits of the image id (optional).
+    if (lc->count > 3 && lc->chars[3]) cur.image_id_higher8 = diacritic_to_num(lc->chars[3]);
+    // The placeholder to the left is continued if the lower 24 bits of the image id and
+    // the placement id are the same as in it and everything else is unknown or compatible with it.
+    const bool continues = p->present && cur.image_id_lower24 == p->image_id_lower24 && cur.placement_id == p->placement_id &&
+                           (!cur.row || cur.row == p->row) && (!cur.col || cur.col == p->col + 1) &&
+                           (!cur.image_id_higher8 || cur.image_id_higher8 == p->image_id_higher8);
+    if (continues) {
+        cur.row = p->row;
+        cur.col = p->col + 1;
+        cur.image_id_higher8 = p->image_id_higher8;
+    } else {
+        cur.row = MAX(cur.row, 1u);
+        cur.col = MAX(cur.col, 1u);
+        cur.image_id_higher8 = MAX(cur.image_id_higher8, 1u);
+    }
+    *p = cur;
+    return continues;
 }
 
 static inline void

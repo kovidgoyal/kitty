@@ -206,6 +206,96 @@ func TestWriteState(t *testing.T) {
 	}
 }
 
+// The text and images after a resize or a change of the size of a cell are reproduced, and behave the same when the
+// screen is resized again
+func TestWriteStateAfterResize(t *testing.T) {
+	img := func(id, width, height int, keys string) string {
+		return fmt.Sprintf("\x1b_Ga=T,f=24,s=%d,v=%d,i=%d,C=1,q=2%s;%s\x1b\\", width, height, id, keys, base64.StdEncoding.EncodeToString(make([]byte, 3*width*height)))
+	}
+	ph := string(rune(image_placeholder_char))
+	for _, c := range []struct {
+		name                    string
+		cols, lines, scrollback uint
+		input                   string
+		new_cols, new_lines     uint
+		cell_width, cell_height uint
+		num_layers              int
+	}{
+		{name: "blanks at the end of wrapped rows", cols: 20, lines: 5, scrollback: 10, input: "ab\x1b[15Gcd\r\n\x1b[31mx\x1b[11Gy", new_cols: 5, new_lines: 5, cell_width: 10, cell_height: 20},
+		{name: "image after wrapped text", cols: 20, lines: 5, scrollback: 10, input: "abcdefghijkl" + img(1, 10, 20, "") + "\x1b[1;4H" + img(2, 10, 20, ""), new_cols: 5, new_lines: 5, cell_width: 10, cell_height: 20, num_layers: 2},
+		{name: "image kept in view", cols: 20, lines: 5, scrollback: 10, input: "\x1b[2;18H" + img(1, 30, 20, ""), new_cols: 9, new_lines: 5, cell_width: 10, cell_height: 20, num_layers: 1},
+		{name: "image that is past the right edge", cols: 20, lines: 5, scrollback: 10, input: "ab\x1b[1;18H" + img(1, 30, 20, "") + "\x1b[2;1H" + img(2, 10, 20, ""), new_cols: 9, new_lines: 5, cell_width: 10, cell_height: 20, num_layers: 1},
+		{name: "larger cells", cols: 20, lines: 5, scrollback: 10, input: "a" + img(1, 40, 20, "") + "\x1b[2;2H" + img(2, 20, 60, "") + "\x1b[2;8H" + img(3, 20, 60, ",X=5,Y=10,c=3,r=2"), new_cols: 20, new_lines: 5, cell_width: 15, cell_height: 30, num_layers: 3},
+		{name: "size of the cells is known later", cols: 20, lines: 5, scrollback: 10, input: "\x1b[2;2H" + img(1, 40, 20, ""), new_cols: 20, new_lines: 5, num_layers: 1},
+		{name: "placeholders for an image without a size in cells", cols: 20, lines: 5, scrollback: 10, input: img(42, 40, 20, ",U=1") + "\x1b[38;5;42m" + ph + "\u0305\u0305" + ph + ph + ph + "\x1b[m", new_cols: 3, new_lines: 5, cell_width: 20, cell_height: 40, num_layers: 2},
+	} {
+		screen := func(cols, lines, cell_width, cell_height uint) *Screen {
+			s, err := NewScreen(cols, lines, c.scrollback)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.CellWidth, s.CellHeight = cell_width, cell_height
+			s.Output = &strings.Builder{}
+			t.Cleanup(s.Close)
+			return s
+		}
+		a := screen(c.cols, c.lines, 10, 20)
+		if c.cell_width == 0 {
+			a = screen(c.cols, c.lines, 0, 0)
+			c.cell_width, c.cell_height = 10, 20
+		}
+		NewParser(a).Parse([]byte(c.input))
+		if err := a.Resize(c.new_lines, c.new_cols); err != nil {
+			t.Fatal(err)
+		}
+		a.SetCellSize(c.cell_width, c.cell_height)
+		b := screen(c.new_cols, c.new_lines, c.cell_width, c.cell_height)
+		state := a.WriteState()
+		parse_in_reads(NewParser(b), state)
+		check := func(when string, num_layers int) {
+			t.Helper()
+			text := func(s *Screen) string {
+				return s.AsText(AsTextOptions{ANSI: true, History: true, WrapMarkers: true})
+			}
+			if want, got := text(a), text(b); want != got {
+				t.Errorf("%s: %s: text: want: %q got: %q", c.name, when, want, got)
+			}
+			layers := func(s *Screen) []image_render_data {
+				s.UpdateLineGraphics()
+				ans := s.grman.update_layers(0, 0, -1, -1, 2/float32(s.columns), 2/float32(s.lines), s.columns, s.lines, s.cell_pixel_size(), nil)
+				// those past the right edge are not drawn
+				return slices.DeleteFunc(ans, func(l image_render_data) bool { return l.dest_rect.left >= 0.9999 })
+			}
+			want, got := layers(a), layers(b)
+			if len(want) != num_layers || len(got) != num_layers {
+				t.Fatalf("%s: %s: number of layers: want: %d original: %d got: %d\nstate: %q", c.name, when, num_layers, len(want), len(got), state)
+			}
+			for i := range want {
+				w, g := want[i].dest_rect, got[i].dest_rect
+				for _, x := range [][2]float32{{w.left, g.left}, {w.top, g.top}, {w.right, g.right}, {w.bottom, g.bottom}} {
+					if diff := x[0] - x[1]; diff > 0.0001 || diff < -0.0001 {
+						t.Errorf("%s: %s: layer %d: want: %v got: %v", c.name, when, i, w, g)
+						break
+					}
+				}
+			}
+		}
+		check("after the resize", c.num_layers)
+		if c.name == "image kept in view" || c.name == "image that is past the right edge" {
+			continue // where these were is not reproduced
+		}
+		for _, s := range []*Screen{a, b} {
+			if err := s.Resize(c.lines, c.cols); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if strings.Contains(c.input, ph) {
+			c.num_layers = 1 // they are joined again
+		}
+		check("after another resize", c.num_layers)
+	}
+}
+
 // The pager history is reproduced, also when the history is not full: the
 // oldest line of the history continues the pager history, and has a mark
 func TestWriteStatePagerHistory(t *testing.T) {

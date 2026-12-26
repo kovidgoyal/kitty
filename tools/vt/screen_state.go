@@ -635,7 +635,7 @@ func (w *state_writer) images(gm *graphics_manager) {
 		}
 		for _, ref := range img.refs {
 			if ref.is_virtual_ref {
-				w.graphics(fmt.Sprintf("a=p,i=%d,U=1,%s", img.client_id, ref_keys(ref)), nil)
+				w.graphics(fmt.Sprintf("a=p,i=%d,U=1,%s", img.client_id, w.ref_keys(img, ref)), nil)
 			}
 		}
 	}
@@ -652,9 +652,10 @@ func (ref *image_ref) sampling_key() string {
 	return ""
 }
 
-func ref_keys(ref *image_ref) string {
+func (w *state_writer) ref_keys(img *graphics_image, ref *image_ref) string {
+	num_cols, num_rows := img.size_in_cells_to_place_at(ref, w.s.cell_pixel_size())
 	k := fmt.Sprintf("x=%d,y=%d,w=%d,h=%d,X=%d,Y=%d,c=%d,r=%d,z=%d,C=1", int(ref.src_x), int(ref.src_y), int(ref.src_width), int(ref.src_height),
-		ref.cell_x_offset, ref.cell_y_offset, ref.num_cols, ref.num_rows, ref.z_index) + ref.sampling_key()
+		ref.cell_x_offset, ref.cell_y_offset, num_cols, num_rows, ref.z_index) + ref.sampling_key()
 	if ref.client_id != 0 {
 		k += fmt.Sprintf(",p=%d", ref.client_id)
 	}
@@ -666,11 +667,12 @@ func ref_keys(ref *image_ref) string {
 func (w *state_writer) row_placements(gm *graphics_manager, y int) (ans []pager_placement) {
 	for _, img := range gm.images {
 		for _, ref := range img.refs {
-			if ref.is_virtual_ref || ref.virtual_ref_id != 0 || ref.parent.img != 0 || int(ref.start_row) != y {
+			if ref.is_virtual_ref || ref.virtual_ref_id != 0 || ref.parent.img != 0 || int(ref.start_row) != y ||
+				ref.start_column >= int32(w.s.columns) { // entirely past the right edge, where an image cannot be placed
 				continue
 			}
 			var sb strings.Builder
-			put(&sb, gm, img, ref, "")
+			w.put(&sb, gm, img, ref, "")
 			ans = append(ans, pager_placement{column: uint32(ref.start_column), cmd: sb.String()})
 		}
 	}
@@ -678,14 +680,14 @@ func (w *state_writer) row_placements(gm *graphics_manager, y int) (ans []pager_
 }
 
 // A placement of the image at the cursor, with the keys in extra
-func put(sb *strings.Builder, gm *graphics_manager, img *graphics_image, ref *image_ref, extra string) {
+func (w *state_writer) put(sb *strings.Builder, gm *graphics_manager, img *graphics_image, ref *image_ref, extra string) {
 	if img.client_id == 0 && img.client_number == 0 {
 		if data, format := gm.frame_pixels(img, &img.root_frame); data != nil {
-			graphics(sb, "a=T,"+image_keys(img, format)+","+ref_keys(ref)+extra, data)
+			graphics(sb, "a=T,"+image_keys(img, format)+","+w.ref_keys(img, ref)+extra, data)
 		}
 		return
 	}
-	graphics(sb, fmt.Sprintf("a=p,i=%d,%s%s", img.client_id, ref_keys(ref), extra), nil)
+	graphics(sb, fmt.Sprintf("a=p,i=%d,%s%s", img.client_id, w.ref_keys(img, ref), extra), nil)
 }
 
 // The placements that are relative to another placement, after the lines of
@@ -721,7 +723,7 @@ func (w *state_writer) relative_placements(gm *graphics_manager) {
 		if parent_ref.client_id != 0 {
 			extra += fmt.Sprintf(",Q=%d", parent_ref.client_id)
 		}
-		put(&w.sb, gm, img, ref, extra)
+		w.put(&w.sb, gm, img, ref, extra)
 	}
 	for _, img := range gm.images {
 		for _, ref := range img.refs {

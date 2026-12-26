@@ -336,7 +336,7 @@ func run_shared_buffer_test(t *testing.T, test shared_test) {
 			if hb != nil && op.name == "rewrap" {
 				// replaces the history buffer with one of the lines rewrapped to the new width
 				var r resize_result
-				r, err = resize_screen_buffers(NewLineBuf(hb.Xnum(), 4, hb.TextCache()), hb, 8, op_arg[uint](t, op, 0), nil)
+				r, err = resize_screen_buffers(NewLineBuf(hb.Xnum(), 4, hb.TextCache()), hb, 8, op_arg[uint](t, op, 0), nil, nil)
 				hb = r.hb
 			} else if hb != nil {
 				err = run_historybuf_op(t, msg, hb, op)

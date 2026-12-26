@@ -558,6 +558,8 @@ func (st *screen_test_state) run_op(op test_op) any {
 		if err := s.Resize(count(0, 1), count(1, 1)); err != nil {
 			t.Fatal(err)
 		}
+	case "rescale_images":
+		s.SetCellSize(count(0, 1), count(1, 1))
 	case "set_last_visited_prompt":
 		return s.SetLastVisitedPrompt(count(0, 0))
 	case "scroll_to_prompt":

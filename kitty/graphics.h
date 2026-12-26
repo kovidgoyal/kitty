@@ -106,6 +106,19 @@ typedef struct {
     uint32_t cell_x_offset, cell_y_offset, num_cols, num_rows, effective_num_rows, effective_num_cols;
     int32_t z_index;
     int32_t start_row, start_column;
+    // The number of columns the image was moved left by, to be in view after the
+    // screen became narrower, see grman_keep_images_in_view()
+    int32_t moved_left_by;
+    // Set by grman_resize() for grman_keep_images_in_view()
+    bool keep_in_view;
+    // The size of a cell when the image was placed and the offsets in a cell of that size. When the cell
+    // size changes the image is scaled so that it is in the same cells, see grman_rescale()
+    struct {
+        CellPixelSize cell;
+        uint32_t x_offset, y_offset;
+    } placed;
+    // The size to draw the image at relative to its size in pixels, when neither num_cols nor num_rows is set
+    float scale;
     uint32_t client_id;
     ImageRect src_rect;
     // The centers of the outermost pixels of the source rectangle the client asked for. Unlike src_rect, this does
@@ -352,7 +365,12 @@ void grman_smooth_scroll_images(GraphicsManager *self, const SmoothScrollImageDa
 void grman_smooth_scroll_release_images(
     GraphicsManager *self, uint32_t region_id, int32_t left, int32_t top, int32_t right, int32_t bottom, bool horizontal, bool clip_before, CellPixelSize cell);
 bool grman_has_any_images(GraphicsManager *self);
-void grman_resize(GraphicsManager *, index_type num_lines_scrolled_off);
+struct TrackedPositions;
+bool grman_positions_for_resize(const GraphicsManager *self, struct TrackedPositions *ans);
+void grman_resize(GraphicsManager *, const struct TrackedPositions *positions, index_type old_columns, index_type num_history_lines, CellPixelSize cell);
+// Whether num_rows rows of the screen, starting at first_row, which is negative for the history, have no text
+typedef bool (*rows_are_blank_func)(void *data, int32_t first_row, uint32_t num_rows);
+void grman_keep_images_in_view(GraphicsManager *, index_type columns, rows_are_blank_func, void *data);
 void grman_rescale(GraphicsManager *self, CellPixelSize fg);
 // The rows of a vertically scrolling smooth scroll region. The cell images
 // moving with it that are outside these rows are in its overflow buffers.
@@ -376,7 +394,8 @@ void grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, b
 void grman_set_read_token(GraphicsManager *self, const uint8_t *token, size_t sz);
 const char *grman_read_reply(const GraphicsManager *self, size_t *sz);
 const char *grman_finish_read_reply(GraphicsManager *self, const GraphicsCommand *g, bool written);
-size_t grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t first_row, int32_t limit_row, index_type columns, PagerPlacement **ans);
+size_t grman_pager_placements(
+    GraphicsManager *self, bool virtual_placements, int32_t first_row, int32_t limit_row, index_type columns, CellPixelSize cell, PagerPlacement **ans);
 PyObject *grman_render_data_as_python(GraphicsManager *self);
 void grman_mark_layers_dirty(GraphicsManager *self);
 void grman_set_window_id(GraphicsManager *self, id_type id);

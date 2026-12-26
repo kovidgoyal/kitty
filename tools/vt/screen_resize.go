@@ -28,6 +28,26 @@ type cursor_track struct {
 	num_content_lines                    uint
 }
 
+// Whether num_rows rows of the main screen, starting at first_row, which is
+// negative for the history, have no text. Matches main_rows_are_blank()
+func (self *Screen) main_rows_are_blank(first_row int32, num_rows uint32) bool {
+	limit := min(int64(first_row)+int64(num_rows), int64(self.lines))
+	for y := max(int64(first_row), -int64(self.historybuf.Count())); y < limit; y++ {
+		var cells []Cell
+		if y < 0 {
+			cells = self.historybuf.row_cells(uint(-y - 1))
+		} else {
+			cells = self.main_linebuf.cells_for_line_readonly(uint(y))
+		}
+		for i := range cells {
+			if c := &cells[i]; (c.Ch != 0 && !c.IsChar(' ')) || c.W2.Is_multicell() != 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Resize the screen, rewrapping the lines of the main screen and its history.
 // A size of zero is treated as one. Returns an error if the new buffers cannot
 // be allocated, the screen then keeps its old buffers.
@@ -70,7 +90,8 @@ func (self *Screen) Resize(lines, columns uint) error {
 	if is_main {
 		main_cursors = append(main_cursors, &cursor.tracked_cursor)
 	}
-	mr, err := resize_screen_buffers(self.main_linebuf, self.historybuf, lines, columns, main_cursors)
+	main_images := self.main_grman.positions_for_resize()
+	mr, err := resize_screen_buffers(self.main_linebuf, self.historybuf, lines, columns, main_cursors, main_images)
 	if err != nil {
 		return err
 	}
@@ -85,9 +106,7 @@ func (self *Screen) Resize(lines, columns uint) error {
 		num_content_lines_before, num_content_lines_after = mr.num_content_lines_before, mr.num_content_lines_after
 	}
 	self.main_grman.remove_all_cell_images()
-	if self.columns == columns && mr.num_content_lines_before > mr.num_content_lines_after {
-		self.main_grman.resize(mr.num_content_lines_before - mr.num_content_lines_after)
-	}
+	self.main_grman.resize(main_images, self.columns, self.historybuf.Count())
 	self.alt_grman.remove_all_cell_images()
 	// the lines of the alternate screen are cut off at the bottom, they do not move, nor do its images
 	for _, c := range []*cursor_track{cursor, main_saved, alt_saved} {
@@ -173,6 +192,9 @@ func (self *Screen) Resize(lines, columns uint) error {
 		for src_line := uint(0); src_line < num_of_prompt_lines && y < self.lines; src_line, y = src_line+1, y+1 {
 			self.main_linebuf.set_line(y, prompt_copy.Line(src_line))
 		}
+	}
+	if len(main_images) > 0 {
+		self.main_grman.keep_images_in_view(self.columns, self.main_rows_are_blank)
 	}
 	// done last, as the prompt lines above can replace the row the cursor is on
 	if !cursor.is_beyond_content {

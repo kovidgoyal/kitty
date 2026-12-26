@@ -1308,7 +1308,7 @@ rewrap(HistoryBuf *self, PyObject *args) {
     RAII_PyObject(cleanup, (PyObject *)dummy);
     (void)cleanup;
     TrackCursor cursors[1] = {{.is_sentinel = true}};
-    ResizeResult r = resize_screen_buffers(dummy, self, HISTORY_PRESERVE, 8, xnum, &as_ansi_buf, cursors);
+    ResizeResult r = resize_screen_buffers(dummy, self, HISTORY_PRESERVE, 8, xnum, &as_ansi_buf, cursors, NULL);
     free(as_ansi_buf.buf);
     if (!r.ok) return PyErr_NoMemory();
     Py_CLEAR(r.lb);

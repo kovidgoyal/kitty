@@ -419,6 +419,13 @@ def gen_rowcolumn_diacritics() -> None:
         create_header(go_file, include_data_types=False) as g,
         create_header(vt_file, include_data_types=False) as v,
     ):
+        p('// The inverse of diacritic_to_num(), zero if there is no diacritic for num')
+        p('char_type num_to_diacritic(uint32_t num) {')
+        p(f'\tstatic const char_type diacritics[{len(codes)}] = {{')
+        p('\t\t' + ', '.join(f'0x{x:x}' for x in codes) + ',')
+        p('\t};')
+        p(f'\treturn 0 < num && num <= {len(codes)} ? diacritics[num - 1] : 0;')
+        p('}\n')
         p('int diacritic_to_num(char_type code) {')
         p('\tswitch (code) {')
         g('package images')

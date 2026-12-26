@@ -1019,6 +1019,8 @@ class BaseTest(TestCase):
                 for x in name.split('.'):
                     func = getattr(func, x)
                 result = cast(Callable[..., object], func)(*args)
+                if name == 'rescale_images':
+                    cell_size = args[0], args[1]
             if 'result' in step:
                 self.ae(step['result'], as_json(result), msg)
             if 'graphics' in step or 'payload' in step:

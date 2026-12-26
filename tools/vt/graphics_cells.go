@@ -26,6 +26,59 @@ func diacritic_to_num(ch rune) uint32 {
 	return 0
 }
 
+// The row/column diacritic with the number num, starting from 1, 0 if there is none. Matches num_to_diacritic()
+func num_to_diacritic(num uint32) rune {
+	if num < 1 || int64(num) > int64(len(rowcolumn_diacritics)) {
+		return 0
+	}
+	return rowcolumn_diacritics[num-1]
+}
+
+// The part of an image a cell with a Unicode placeholder shows. The row, column and most significant byte of the
+// image id start from one, zero is unknown. Matches ImagePlaceholder
+type image_placeholder struct {
+	id_lower24, id_higher8, placement_id, row, col uint32
+	present                                        bool
+}
+
+// Reads the placeholder in the cell at x of line, p must be that of the cell to the left of it and is replaced.
+// Returns whether it continues the one to the left, whose values are used for those that it does not have. Matches
+// next_image_placeholder()
+func (p *image_placeholder) next(line Line, x uint) bool {
+	if line.CharAt(x) != image_placeholder_char {
+		*p = image_placeholder{}
+		return false
+	}
+	// The lower 24 bits of the image id are in the foreground color, the placement id is (optionally) in the
+	// underline color
+	st := line.Style(x)
+	cur := image_placeholder{id_lower24: color_to_id(st.Fg), placement_id: color_to_id(st.Decoration_fg), present: true}
+	// the diacritics are the row, column and the most significant byte of the image id
+	var buf [8]rune
+	text := line.AppendTextAt(buf[:0], x)
+	if len(text) > 1 && text[1] != 0 {
+		cur.row = diacritic_to_num(text[1])
+	}
+	if len(text) > 2 && text[2] != 0 {
+		cur.col = diacritic_to_num(text[2])
+	}
+	if len(text) > 3 && text[3] != 0 {
+		cur.id_higher8 = diacritic_to_num(text[3])
+	}
+	// The placeholder to the left is continued if the lower 24 bits of the image id and the placement id are the same
+	// as in it, and the rest is unknown or follows from it
+	continues := p.present && cur.id_lower24 == p.id_lower24 && cur.placement_id == p.placement_id &&
+		(cur.row == 0 || cur.row == p.row) && (cur.col == 0 || cur.col == p.col+1) &&
+		(cur.id_higher8 == 0 || cur.id_higher8 == p.id_higher8)
+	if continues {
+		cur.row, cur.col, cur.id_higher8 = p.row, p.col+1, p.id_higher8
+	} else {
+		cur.row, cur.col, cur.id_higher8 = max(cur.row, 1), max(cur.col, 1), max(cur.id_higher8, 1)
+	}
+	*p = cur
+	return continues
+}
+
 // The id encoded in a color, the 24 most significant bits, for both 24-bit and 8-bit colors. Matches color_to_id()
 func color_to_id(c CellColor) uint32 { return (uint32(c) >> 8) & 0xffffff }
 
@@ -49,15 +102,7 @@ func (self *graphics_manager) put_cell_image(screen_row int32, screen_col, image
 		return
 	}
 	ref := image_ref{virtual_ref_id: virt.internal_id, smooth_scroll_region: region}
-	img_rows, img_columns := virt.num_rows, virt.num_cols
-	// If the number of columns or rows of the image is not set, compute them so that the image is as close as
-	// possible to its natural size
-	if img_columns == 0 {
-		img_columns = (img.width + cell.width - 1) / cell.width
-	}
-	if img_rows == 0 {
-		img_rows = (img.height + cell.height - 1) / cell.height
-	}
+	img_columns, img_rows := img.virtual_placement_size(virt)
 	ref.start_row, ref.start_column = screen_row, int32(screen_col)
 	ref.num_cols, ref.num_rows = columns, rows
 	// The image is fit to the box of (cell.width * img_columns) by (cell.height * img_rows) keeping its aspect

@@ -59,8 +59,21 @@ type image_ref struct {
 	cell_x_offset, cell_y_offset, num_cols, num_rows, effective_num_rows, effective_num_cols uint32
 	z_index                                                                                  int32
 	start_row, start_column                                                                  int32
-	client_id                                                                                uint32
-	src_rect                                                                                 image_rect
+	// The number of columns the image was moved left by, to be in view after the screen became narrower, see
+	// keep_images_in_view()
+	moved_left_by int32
+	// Set by resize() for keep_images_in_view()
+	keep_in_view bool
+	// The size of a cell when the image was placed and the offsets in a cell of that size. When the cell size
+	// changes the image is scaled so that it is in the same cells, see rescale()
+	placed struct {
+		cell               cell_pixel_size
+		x_offset, y_offset uint32
+	}
+	// The size to draw the image at relative to its size in pixels, when neither num_cols nor num_rows is set
+	scale     float32
+	client_id uint32
+	src_rect  image_rect
 	// The centers of the outermost pixels of the source rectangle the client asked for, see ImageRef in graphics.h
 	sample_rect   image_rect
 	sampling_mode uint8

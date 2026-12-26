@@ -24,6 +24,19 @@ typedef struct TrackCursor {
     bool is_sentinel;
 } TrackCursor;
 
+// A position that is followed through a rewrap, such as that of an image
+typedef struct TrackedPosition {
+    // Relative to the top left of the screen, rows of the history are negative.
+    // Replaced by the position after the rewrap.
+    int64_t row, column;
+    void *owner;
+} TrackedPosition;
+
+typedef struct TrackedPositions {
+    TrackedPosition *items; // sorted by row and then column
+    size_t count;
+} TrackedPositions;
+
 typedef struct ResizeResult {
     LineBuf *lb;
     HistoryBuf *hb;
@@ -48,6 +61,13 @@ typedef enum HistoryResizeMode {
     HISTORY_CONSUME_NO_REUSE,
 } HistoryResizeMode;
 
-ResizeResult
-resize_screen_buffers(LineBuf *lb, HistoryBuf *hb, HistoryResizeMode hb_mode, index_type lines, index_type columns, ANSIBuf *as_ansi_buf, TrackCursor *cursors);
+ResizeResult resize_screen_buffers(
+    LineBuf *lb,
+    HistoryBuf *hb,
+    HistoryResizeMode hb_mode,
+    index_type lines,
+    index_type columns,
+    ANSIBuf *as_ansi_buf,
+    TrackCursor *cursors,
+    const TrackedPositions *positions);
 ResizeResult resize_screen_buffer_without_rewrap(LineBuf *lb, index_type lines, index_type columns, TrackCursor *cursors);

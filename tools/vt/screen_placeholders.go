@@ -148,64 +148,35 @@ func (self *Screen) render_line_graphics(line Line, row int32, x uint, overflow_
 		self.grman.remove_cell_images(row, row, kept)
 	}
 	has_placeholders := false
-	// The values of the previous cell, the row, column and most significant byte of the image id start from one,
-	// zero is unknown
-	var run_length, prev_id_lower24, prev_placement, prev_id_higher8, prev_row, prev_col uint32
-	emit := func(end uint32) {
+	var run_length uint32
+	var p image_placeholder
+	emit := func(end uint32, prev *image_placeholder) {
 		if run_length > 0 {
 			self.put_cell_image(pending_cell_image{
-				row: row, col: uint32(x) + end - run_length, image_id: prev_id_lower24 | (prev_id_higher8-1)<<24, placement_id: prev_placement,
-				img_col: prev_col - run_length, img_row: prev_row - 1, columns: run_length,
+				row: row, col: uint32(x) + end - run_length, image_id: prev.id_lower24 | (prev.id_higher8-1)<<24, placement_id: prev.placement_id,
+				img_col: prev.col - run_length, img_row: prev.row - 1, columns: run_length,
 			}, region)
 		}
 	}
 	columns := uint32(min(uint(len(line.Cells)), self.columns))
 	var i uint32
 	for ; i < columns; i++ {
-		var cur_id_lower24, cur_placement, cur_id_higher8, cur_row, cur_col uint32
-		is_placeholder := line.CharAt(uint(i)) == image_placeholder_char
-		if is_placeholder {
-			has_placeholders = true
-			// The lower 24 bits of the image id are in the foreground color, the placement id is (optionally) in the
-			// underline color
-			st := line.Style(uint(i))
-			cur_id_lower24, cur_placement = color_to_id(st.Fg), color_to_id(st.Decoration_fg)
-			// the diacritics are the row, column and the most significant byte of the image id
-			text := line.TextAt(uint(i))
-			if len(text) > 1 && text[1] != 0 {
-				cur_row = diacritic_to_num(text[1])
-			}
-			if len(text) > 2 && text[2] != 0 {
-				cur_col = diacritic_to_num(text[2])
-			}
-			if len(text) > 3 && text[3] != 0 {
-				cur_id_higher8 = diacritic_to_num(text[3])
-			}
-		}
-		// The run continues if the lower 24 bits of the image id and the placement id are those of the previous
-		// cell, and the rest is unknown or follows from the previous cell
-		continues := run_length > 0 && cur_id_lower24 == prev_id_lower24 && cur_placement == prev_placement &&
-			(cur_row == 0 || cur_row == prev_row) && (cur_col == 0 || cur_col == prev_col+1) &&
-			(cur_id_higher8 == 0 || cur_id_higher8 == prev_id_higher8)
-		if continues {
-			// the values not known are those of the previous cell
-			cur_row, cur_col, cur_id_higher8 = max(prev_row, 1), prev_col+1, max(prev_id_higher8, 1)
-		}
+		prev := p
+		continues := p.next(line, uint(i))
+		has_placeholders = has_placeholders || p.present
 		// Runs are split at the edges of smooth scroll regions, so that the parts of the image on either side move
 		// with their cells
 		if continues && !(len(self.smooth_scroll.regions) > 0 && overflow_region == 0 && self.ssr_is_column_edge(row, uint(i))) {
 			run_length++
 		} else {
-			emit(i)
+			emit(i, &prev)
 			run_length = 0
-			if is_placeholder {
+			if p.present {
 				run_length = 1
-				cur_col, cur_row, cur_id_higher8 = max(cur_col, 1), max(cur_row, 1), max(cur_id_higher8, 1)
 			}
 		}
-		prev_id_lower24, prev_id_higher8, prev_placement, prev_row, prev_col = cur_id_lower24, cur_id_higher8, cur_placement, cur_row, cur_col
 	}
-	emit(i)
+	emit(i, &p)
 	return has_placeholders
 }
 

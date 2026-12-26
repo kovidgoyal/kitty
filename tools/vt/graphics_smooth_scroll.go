@@ -102,7 +102,7 @@ func (ref *image_ref) src_pixels_per_screen_pixel_x(cell cell_pixel_size) float3
 		dest_height_px := float32(ref.num_rows*cell.height) - float32(ref.cell_y_offset)
 		dest_width_px = dest_height_px * ref.src_width / ref.src_height
 	} else {
-		return 1 // rendered at native size
+		return 1 / ref.scale // rendered at native size
 	}
 	if dest_width_px > 0 {
 		return ref.src_width / dest_width_px
@@ -129,7 +129,7 @@ func (ref *image_ref) clip_to_columns(img *graphics_image, left, right int32, cl
 		if ref.num_cols != 0 {
 			ref.num_cols -= clipped_cols
 		}
-		ref.cell_x_offset = 0
+		ref.cell_x_offset, ref.placed.x_offset = 0, 0
 		ref.update_src_rect(img)
 		ref.start_column += int32(clipped_cols)
 	}

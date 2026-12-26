@@ -5,6 +5,7 @@
 
 // Converts row/column diacritics to numbers.
 int diacritic_to_num(char_type ch);
+char_type num_to_diacritic(uint32_t num);
 
 static inline bool
 is_excluded_from_url(uint32_t ch) {

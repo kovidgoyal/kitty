@@ -951,7 +951,9 @@ images without necessarily freeing up the stored image data, so that the images 
 re-displayed without needing to resend the data. The uppercase variants will delete
 the image data as well, provided that the image is not referenced elsewhere, such as in the
 scrollback buffer. The values of the ``x`` and ``y`` keys are the same as cursor positions (i.e.
-``x=1, y=1`` is the top left cell).
+``x=1, y=1`` is the top left cell). For :ref:`relative placements
+<relative_image_placement>` the cells used are those where they are displayed, not
+the position of the cursor when they were created.
 
 =================    ============
 Value of ``d``       Meaning
@@ -1432,3 +1434,92 @@ text. When page margins are defined and the index commands are used, only
 images that are entirely within the page area (between the margins) must be
 scrolled. When scrolling them would cause them to extend outside the page area,
 they must be clipped.
+
+
+.. _graphics_resize:
+
+Resizing the screen and changing the size of cells
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. versionadded:: 1.0.0
+   Previously, what happened to images was unspecified
+
+There are no keys to control this, terminals should behave as described here for
+all placements. Programs that redraw their images when they are notified of a
+change in size do not need to care about any of this, as images they delete and
+place again end up where they are placed.
+
+When the number of rows or columns in the screen changes, and the terminal
+re-wraps lines of text to fit the new size, a placement moves with the cell
+that its top left corner is in, both on the screen and in the scrollback
+buffer:
+
+* If that cell is part of the text of a line, including blank cells before the
+  end of the text, the top left corner is in the same cell of the text after it
+  is re-wrapped.
+
+* If that cell is after the end of the text in its row, the corner stays at the
+  same distance, in cells, from the end of the text, in the row that the text
+  now ends in. A blank row is a row whose text ends at its first column, so
+  the corner stays in the same column of the blank row.
+
+* If that cell is in a row below all the text on the screen, the corner stays in the
+  same column, at the same distance, in rows, from the last row with text.
+
+Only the position of a placement changes, not the number of cells it is
+displayed in. In particular, the parts of an image are never re-wrapped, use
+:ref:`Unicode placeholders <graphics_unicode_placeholders>` for that. As text to
+the right of an image, or drawn over it, is re-wrapped, it can end up
+elsewhere in relation to the image. To avoid that, place images in rows of
+their own.
+
+An image can end up extending past the right edge of the screen. The part of it
+that is past the edge is not displayed, but is not lost, it is displayed again if
+the screen is made wide enough. If an image that was not cut off at the right
+edge before the resize would be after it, and there is no text, other than spaces, in any of the
+rows it covers, the terminal should instead display it moved left, by as many
+columns as needed for it to fit, but not past the first column. For example, an
+image centered on a blank row remains visible when the screen is made narrower.
+The image must return to its position when the screen is wide enough for it
+again.
+
+When lines are removed from the scrollback buffer, because it is full, placements
+that are entirely in removed lines are deleted, just as when scrolling.
+
+If the terminal does not re-wrap the lines of a screen, but cuts them off, as is
+usual for the alternate screen, the placements on that screen must not
+move. Placements outside the new size of the screen are not deleted.
+
+When the size of a cell in pixels changes, for example, because the font size
+was changed, placements remain in the same cells:
+
+* A placement whose size was specified in cells, using the ``c`` and/or ``r``
+  keys, is displayed in the same number of cells as before.
+
+* Any other placement was displayed at the size of its source rectangle in
+  pixels. It is scaled, preserving its aspect ratio, by the smaller of the
+  ratios of the new to the old cell width and of the new to the old cell
+  height, so that it never covers more cells than it did before.
+
+* The offsets within the first cell, specified with the ``X`` and ``Y`` keys, are
+  scaled by the ratios of the cell widths and heights, respectively.
+
+In all these cases, the old cell size is the size at the time that the placement
+was created, so that rounding errors do not accumulate, and restoring the
+original cell size restores the original display. Placements created after the
+change use the new cell size, that is, without ``c`` and ``r`` they are displayed
+at their size in pixels.
+
+:ref:`Relative placements <relative_image_placement>` always remain at the
+same offset, in cells, from their parent, so they move only when the parent
+does, and are not moved individually to keep them in view.
+
+Images displayed using :ref:`graphics_unicode_placeholders` are re-wrapped along
+with the placeholder characters. When that separates a placeholder character from
+the one to the left of it, from which it :ref:`inherits <graphics_unicode_placeholders>`
+the row, column or most significant byte of the image id, the terminal must
+preserve the inherited values, so that every placeholder character continues to
+display the same part of the image. The size, in cells, of a virtual placement
+that does not specify it, is computed with the size of a cell when the virtual
+placement was created, as that is the size the placeholder characters were
+written for.

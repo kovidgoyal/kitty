@@ -32,7 +32,7 @@ type text_lines struct {
 
 // The lines, with the placements of the images of the main screen in them
 func (self *Screen) with_placements(tl text_lines) text_lines {
-	tl.placements = self.main_grman.pager_placements(false, int32(tl.first), int32(tl.first+tl.count), self.columns)
+	tl.placements = self.main_grman.pager_placements(false, int32(tl.first), int32(tl.first+tl.count), self.columns, self.cell_pixel_size())
 	return tl
 }
 

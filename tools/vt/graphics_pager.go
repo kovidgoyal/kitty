@@ -80,7 +80,7 @@ func pager_client_id(img *graphics_image) uint32 {
 // rectangle is written in full, so that the pager knows the size of an image
 // without its data. Cell images, which come from Unicode placeholders, are not
 // written, the placeholders are. Matches grman_pager_placements()
-func (self *graphics_manager) pager_placements(virtual_placements bool, first_row, limit_row int32, columns uint) (ans []pager_placement) {
+func (self *graphics_manager) pager_placements(virtual_placements bool, first_row, limit_row int32, columns uint, cell cell_pixel_size) (ans []pager_placement) {
 	self.assign_pager_ids()
 	for _, img := range self.images {
 		id := pager_client_id(img)
@@ -109,10 +109,11 @@ func (self *graphics_manager) pager_placements(virtual_placements bool, first_ro
 			if virtual_placements {
 				u = "U=1,"
 			}
+			num_cols, num_rows := img.size_in_cells_to_place_at(ref, cell)
 			ans = append(ans, pager_placement{row: row, column: uint32(column), z_index: ref.z_index, image_id: img.internal_id, ref_id: ref.internal_id, cmd: fmt.Sprintf(
 				"\x1b_Ga=p,q=2,C=1,%si=%d,p=%d,x=%d,y=%d,w=%d,h=%d,c=%d,r=%d,X=%d,Y=%d,z=%d%s\x1b\\",
 				u, id, ref.client_id, uint32(ref.src_x), uint32(ref.src_y), uint32(ref.src_width), uint32(ref.src_height),
-				ref.num_cols, ref.num_rows, ref.cell_x_offset, ref.cell_y_offset, ref.z_index, ref.sampling_key())})
+				num_cols, num_rows, ref.cell_x_offset, ref.cell_y_offset, ref.z_index, ref.sampling_key())})
 		}
 	}
 	slices.SortFunc(ans, func(a, b pager_placement) int {
@@ -128,7 +129,7 @@ func (self *graphics_manager) pager_placements(virtual_placements bool, first_ro
 // pager_virtual_placements() in screen.c
 func (self *Screen) PagerVirtualPlacements() string {
 	var sb strings.Builder
-	for _, p := range self.main_grman.pager_placements(true, 0, 0, self.columns) {
+	for _, p := range self.main_grman.pager_placements(true, 0, 0, self.columns, self.cell_pixel_size()) {
 		sb.WriteString(p.cmd)
 	}
 	return sb.String()
