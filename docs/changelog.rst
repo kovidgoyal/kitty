@@ -447,6 +447,8 @@ Detailed list of changes
 - Kittens: Fix pasting of large text being slow and backspace corrupting passwords
   that have non-ASCII characters
 
+- remote-file kitten: Fix the end of pasted text being used as the answer to a question
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

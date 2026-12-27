@@ -2,6 +2,7 @@
 # License: GPLv3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
 import json
+from contextlib import suppress
 
 from kitty.constants import kitten_exe
 
@@ -28,3 +29,17 @@ class TestAsk(BaseTest):
                 pty.write_to_child(f'\x1b[200~{text}\x1b[201~')
                 pty.wait_till(lambda: text.strip() in pty.screen_contents().replace('\n', ''))
                 self.assertLess(len(pty.received_bytes), 20 * len(text))
+
+    def test_paste_at_remote_file_prompt(self):
+        # the end of a paste must not be treated as a response
+        with PTY([kitten_exe(), 'remote-file', '--mode=ask', '--path=/xxx', '--hostname=yyy']) as pty:
+            pty.wait_till(lambda: 'Cancel' in pty.screen_contents())
+            while pty.received_bytes:  # until all of the prompt is drawn
+                pty.received_bytes = b''
+                with suppress(TimeoutError):
+                    pty.wait_till(lambda: bool(pty.received_bytes), timeout=0.2)
+            pty.write_to_child('\x1b[200~zz\x1b[201~', flush=True)
+            with self.assertRaises(TimeoutError):
+                pty.wait_till(lambda: bool(pty.received_bytes), timeout=0.5)
+            pty.write_to_child('c')
+            pty.wait_till_child_exits(require_exit_code=0)
