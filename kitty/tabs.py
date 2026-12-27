@@ -165,6 +165,15 @@ class TabDict(TypedDict):
     active_window_history: list[int]
 
 
+class Inheritance(NamedTuple):
+    "What a new window takes from the window it is opened from, see new_windows_inherit"
+
+    # None means the domain of the window the working directory is taken from, if any
+    domain: str | None = None
+    domain_window: DomainWindow = DomainWindow()
+    session_name: str = ''
+
+
 class SpecialWindowInstance(NamedTuple):
     cmd: list[str] | None
     stdin: 'bytes | StdinStream | None'
@@ -178,6 +187,9 @@ class SpecialWindowInstance(NamedTuple):
     hold: bool
     # Set for windows launched at the user's request, see launch_wrapper.py
     launch_request: LaunchRequest | None = None
+    # Run the shell when there is no cmd, instead of the command kitty was started with
+    use_shell: bool = False
+    inherit: Inheritance = Inheritance()
 
 
 def SpecialWindow(
@@ -192,8 +204,24 @@ def SpecialWindow(
     overlay_behind: bool = False,
     hold: bool = False,
     launch_request: LaunchRequest | None = None,
+    use_shell: bool = False,
 ) -> SpecialWindowInstance:
-    return SpecialWindowInstance(cmd, stdin, override_title, cwd_from, cwd, overlay_for, env, watchers, overlay_behind, hold, launch_request)
+    return SpecialWindowInstance(cmd, stdin, override_title, cwd_from, cwd, overlay_for, env, watchers, overlay_behind, hold, launch_request, use_shell)
+
+
+def inheritance_from(source: Window | None, has_local_cwd: bool = False) -> Inheritance:
+    """
+    For windows the user asks for. has_local_cwd is True when the new window is for a
+    directory on this computer, so that it cannot be in a domain on another one.
+    """
+    if source is None:
+        return Inheritance()
+    what = get_options().new_windows_inherit
+    child = source.child
+    domain, domain_window = None, DomainWindow()
+    if 'domain' in what and child.domain_address and not (has_local_cwd and child.remote_domain):
+        domain, domain_window = child.domain_address, DomainWindow(child.domain_group)
+    return Inheritance(domain, domain_window, source.effective_session_name if 'session' in what else '')
 
 
 def os_window_geometry_as_session(g: 'OSWindowGeometry', include_position: bool = True) -> list[str]:
@@ -286,6 +314,7 @@ class Tab:  # {{{
         cwd_from: CwdRequest | None = None,
         no_initial_window: bool = False,
         session_name: str = '',
+        inherit: Inheritance = Inheritance(),
     ):
         self.created_in_session_name = session_name
         self.tab_manager_ref = weakref.ref(tab_manager)
@@ -315,7 +344,9 @@ class Tab:  # {{{
             sl = self.enabled_layouts[0]
             self._set_current_layout(sl)
             if special_window is None:
-                self.new_window(cwd_from=cwd_from, launch_request=user_launch_request('tab', cwd_from))
+                self.new_window(
+                    cwd_from=cwd_from, launch_request=user_launch_request('tab', cwd_from), domain=inherit.domain, domain_window=inherit.domain_window
+                )
             else:
                 self.new_special_window(special_window)
         else:
@@ -1578,7 +1609,9 @@ class Tab:  # {{{
         os_window_dock: bool = False,
     ) -> Window:
         return self.new_window(
-            use_shell=False,
+            use_shell=special_window.use_shell,
+            domain=special_window.inherit.domain,
+            domain_window=special_window.inherit.domain_window,
             cmd=special_window.cmd,
             stdin=special_window.stdin,
             override_title=special_window.override_title,
@@ -2718,6 +2751,10 @@ class TabManager:  # {{{
     def active_window(self) -> Window | None:
         return t.active_window if (t := self.active_tab) else None
 
+    def new_tab_from_tab_bar(self) -> None:
+        source = t.active_window_for_cwd if (t := self.active_tab) else None
+        self.new_tab(inherit=inheritance_from(source))
+
     def tab_for_id(self, tab_id: int) -> Tab | None:
         for t in self.tabs:
             if t.id == tab_id:
@@ -2751,6 +2788,7 @@ class TabManager:  # {{{
         empty_tab: bool = False,
         location: str = 'last',
         title: str = '',
+        inherit: Inheritance = Inheritance(),
     ) -> Tab:
         if not empty_tab:
             get_boss().ensure_room_for_child()
@@ -2762,11 +2800,13 @@ class TabManager:  # {{{
         if as_neighbor:
             location = 'after'
         insert_at = index_for_new_tab(tuple(x.effective_title for x in tabs), orig_active_tab_idx, location, title)
-        session_name = sw.effective_session_name if cwd_from is not None and (sw := cwd_from.window) else ''
+        session_name = inherit.session_name
+        if not session_name and cwd_from is not None and (sw := cwd_from.window):
+            session_name = sw.effective_session_name
         t = (
             Tab(self, no_initial_window=True, session_name=session_name)
             if empty_tab
-            else Tab(self, special_window=special_window, cwd_from=cwd_from, session_name=session_name)
+            else Tab(self, special_window=special_window, cwd_from=cwd_from, session_name=session_name, inherit=inherit)
         )
         if not empty_tab and session_name:
             for w in t:
@@ -3006,7 +3046,7 @@ class TabManager:  # {{{
             if is_left_release and not drag_started:
                 set_tab_being_dragged()  # clear potential drag from a press on a tab
             if self.recent_tab_bar_mouse_events.click_count(GLFW_MOUSE_BUTTON_LEFT) == 1:
-                self.new_tab()
+                self.new_tab_from_tab_bar()
                 self.recent_tab_bar_mouse_events.clear()
             return
         if drag_started:
@@ -3018,7 +3058,7 @@ class TabManager:  # {{{
             elif button == GLFW_MOUSE_BUTTON_LEFT and action == GLFW_PRESS and tab_bar.contains(x, y):
                 tab_bar.start_selection(x, y)  # of text outside the tabs
             if self.recent_tab_bar_mouse_events.click_count(GLFW_MOUSE_BUTTON_LEFT) == 2:
-                self.new_tab()
+                self.new_tab_from_tab_bar()
                 self.recent_tab_bar_mouse_events.clear()
             return
         if button == GLFW_MOUSE_BUTTON_LEFT:

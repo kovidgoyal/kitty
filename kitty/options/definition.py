@@ -3210,6 +3210,43 @@ any command on the computer kitty is running on. See :ref:`domain_allow_remote_c
 )
 
 opt(
+    'new_windows_inherit',
+    'none',
+    option_type='new_windows_inherit',
+    long_text="""
+What new windows, tabs and OS windows take from the currently active window. A comma
+separated list of:
+
+:code:`session`
+    The :ref:`session <sessions>` of the active window.
+:code:`domain`
+    The :doc:`domain </kittens/daemon>` of the active window, so that the program in
+    the new window runs there.
+
+The default, :code:`none`, means neither. For example::
+
+    new_windows_inherit session,domain
+
+This applies to the windows you ask for with the :ac:`new_window`, :ac:`new_tab`
+and :ac:`new_os_window` actions, including when they run a command, the new tab
+button and double clicking in the tab bar, the macOS menus and opening folders in
+kitty. A folder is on this computer, so the window for it does not use a domain on
+another one. The actions such as :ac:`new_window_with_cwd`, that use the directory
+of the active window, always inherit both.
+
+It does not apply to :doc:`launch </launch>`, so you can use it to open a window
+that does not inherit anything::
+
+    map f1 launch --type=tab --domain=! --add-to-session=!
+    map f2 launch --type=os-window --domain=! --add-to-session=!
+
+A window in an existing tab belongs to the session of that tab, unless it was
+created in another one. To have :doc:`launch </launch>` inherit, use
+:code:`--domain=. --add-to-session=.` instead.
+""",
+)
+
+opt(
     '+env',
     '',
     option_type='env',

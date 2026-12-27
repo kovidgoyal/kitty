@@ -256,7 +256,18 @@ the :ac:`new_window_with_cwd`, :ac:`new_tab_with_cwd` and
     map kitty_mod+n new_os_window_with_cwd
 
 This will cause newly created windows and tabs to belong to the currently active
-session, if any. Note that adding a window to a session in this way is
+session, if any.
+
+Instead of re-binding the shortcuts, you can set :opt:`new_windows_inherit`. Then
+the default shortcuts, the new tab button, and so on, create windows that belong
+to the current session, without using the directory of the current window::
+
+    new_windows_inherit session
+
+To also open them in the :doc:`domain </kittens/daemon>` of the current window,
+use ``new_windows_inherit session,domain``.
+
+Note that adding a window to a session in this way is
 temporary, it does not edit the session file. If you wish to update the
 session file of the currently active session, you can use the following
 mapping for it::

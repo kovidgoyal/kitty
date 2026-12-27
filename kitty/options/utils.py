@@ -1224,6 +1224,13 @@ def clone_source_strategies(x: str) -> frozenset[str]:
     return frozenset({'venv', 'conda', 'path', 'env_var'} & set(x.lower().split(',')))
 
 
+def new_windows_inherit(x: str) -> frozenset[str]:
+    ans = frozenset(filter(None, (q.strip() for q in x.lower().split(',')))) - {'none'}
+    if unknown := ans - {'session', 'domain'}:
+        raise ValueError(f'Unknown values for new_windows_inherit: {", ".join(sorted(unknown))}')
+    return ans
+
+
 def clear_all_mouse_actions(val: str, dict_with_parse_results: dict[str, Any] | None = None) -> bool:
     ans = to_bool(val)
     if ans and dict_with_parse_results is not None:
