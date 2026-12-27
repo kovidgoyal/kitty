@@ -759,7 +759,9 @@ static void ssr_lines_moved(Screen *self, index_type top, index_type bottom, boo
 
 #define INDEX_DOWN(scroll_history)                                                                                      \
     if (UNLIKELY(self->smooth_scroll.count)) ssr_lines_moved(self, top, bottom, false, scroll_history);                 \
+    if (!(scroll_history)) end_line_continuation(self, (int)top - 1);                                                   \
     linebuf_reverse_index(self->linebuf, top, bottom);                                                                  \
+    end_line_continuation(self, (int)bottom);                                                                           \
     clear_scrolled_in_line(self, top);                                                                                  \
     bidi_index_down_seams(self, top, bottom);                                                                           \
     last_visited_prompt_index(self, top, bottom, false, scroll_history);                                                \
@@ -809,6 +811,20 @@ static void
 mark_range_line_dirty(Screen *self, int y) {
     if (y > -1) linebuf_mark_line_dirty(self->linebuf, y);
     else historybuf_mark_line_dirty(self->historybuf, -(y + 1));
+}
+
+static inline void
+end_line_continuation(Screen *self, int y) {
+    // The line after the range line y is no longer a continuation of it, as other lines were moved there or it was erased
+    if (y < 0 && (self->linebuf != self->main_linebuf || self->historybuf->count < (index_type)-y)) return;
+    CPUCell *last = (y < 0 ? historybuf_cpu_cells(self->historybuf, -(y + 1)) : linebuf_cpu_cells_for_line(self->linebuf, y)) + self->columns - 1;
+    if (LIKELY(!last->next_char_was_wrapped)) return;
+    last->next_char_was_wrapped = false;
+    // its paragraph ends there now, which a clean row in the history would not show
+    if (self->main_linebuf->bidi_stamped || self->historybuf->bidi_stamped) {
+        mark_range_line_dirty(self, y);
+        self->historybuf->bidi_walked = 0;
+    }
 }
 
 static void ssr_nuke_overflow_parts(Screen *self, index_type x_start, index_type x_limit, MulticellRows rows, char_type ch);
@@ -2667,12 +2683,7 @@ typedef struct text_loop_state {
     bool line_has_no_multicell;
 } text_loop_state;
 
-static void
-continue_to_next_line(Screen *self) {
-    linebuf_set_last_char_as_continuation(self->linebuf, self->cursor->y, true);
-    self->cursor->x = 0;
-    screen_linefeed(self);
-}
+static void continue_to_next_line(Screen *self);
 
 static bool
 selection_has_screen_line(const Selections *selections, const int y) {
@@ -5447,6 +5458,7 @@ screen_cursor_to_column(Screen *self, unsigned int column) {
 #define INDEX_UP(add_to_history)                                                                                       \
     if (UNLIKELY(self->smooth_scroll.count)) ssr_lines_moved(self, top, bottom, true, add_to_history);                 \
     nuke_multiline_chars_torn_by_scroll(self, top, bottom, true, add_to_history);                                      \
+    if (!(add_to_history)) end_line_continuation(self, (int)top - 1);                                                  \
     bidi_index_up_seams(self, top, bottom, add_to_history);                                                            \
     linebuf_index(self->linebuf, top, bottom);                                                                         \
     INDEX_GRAPHICS(-1, add_to_history)                                                                                 \
@@ -5469,14 +5481,21 @@ screen_cursor_to_column(Screen *self, unsigned int column) {
     if (UNLIKELY(self->selections.count)) index_selection(self, &self->selections, true, top, bottom, add_to_history); \
     if (UNLIKELY(self->url_ranges.count || self->url_ranges.in_progress)) clear_selection(&self->url_ranges);
 
-void
-screen_index(Screen *self) {
+static inline void
+index_line(Screen *self, bool wrapping) {
     // Move cursor down one line, scrolling screen if needed
     unsigned int top = self->margin_top, bottom = self->margin_bottom;
     if (self->cursor->y == bottom) {
+        // unless text is wrapping onto it, the blank line that comes in at the bottom does not continue the line above it
+        if (!wrapping) end_line_continuation(self, (int)bottom);
         const bool add_to_history = self->linebuf == self->main_linebuf && self->margin_top == 0;
         INDEX_UP(add_to_history);
     } else screen_cursor_down(self, 1);
+}
+
+void
+screen_index(Screen *self) {
+    index_line(self, false);
 }
 
 static void
@@ -5484,6 +5503,7 @@ screen_index_without_adding_to_history(Screen *self) {
     // Move cursor down one line, scrolling screen if needed
     unsigned int top = self->margin_top, bottom = self->margin_bottom;
     if (self->cursor->y == bottom) {
+        end_line_continuation(self, (int)bottom);
         INDEX_UP(false);
     } else screen_cursor_down(self, 1);
 }
@@ -5500,6 +5520,7 @@ screen_scroll(Screen *self, unsigned int count) {
     // busy-loop when a program emits e.g. CSI 2147483647 S. See _reverse_scroll
     // which caps count the same way.
     count = MIN(count, self->lines);
+    end_line_continuation(self, (int)bottom);
     while (count > 0) {
         count--;
         INDEX_UP(add_to_history);
@@ -5586,12 +5607,24 @@ screen_carriage_return(Screen *self) {
     self->cursor->x = 0;
 }
 
-void
-screen_linefeed(Screen *self) {
+static inline void
+linefeed_(Screen *self, bool wrapping) {
     bool in_margins = cursor_within_margins(self);
-    screen_index(self);
+    index_line(self, wrapping);
     if (self->modes.mLNM) screen_carriage_return(self);
     screen_ensure_bounds(self, false, in_margins);
+}
+
+void
+screen_linefeed(Screen *self) {
+    linefeed_(self, false);
+}
+
+static void
+continue_to_next_line(Screen *self) {
+    linebuf_set_last_char_as_continuation(self->linebuf, self->cursor->y, true);
+    self->cursor->x = 0;
+    linefeed_(self, true);
 }
 
 #define buffer_push(self, ans)                                                                                   \
@@ -6021,6 +6054,7 @@ screen_erase_in_display(Screen *self, unsigned int how, bool private) {
         if (how < 2 && UNLIKELY(self->smooth_scroll.count)) nuke_multicell_char_intersecting_with(self, 0, self->columns, a, b, false);
         if (how < 3) nuke_multiline_chars_split_by_erase(self, how, a, b);
         if (how != 3) screen_dirty_line_graphics(self, a, b, self->linebuf == self->main_linebuf);
+        if (!a) end_line_continuation(self, -1);
         if (private) {
             for (unsigned int i = a; i < b; i++) {
                 linebuf_init_line(self->linebuf, i);
@@ -6065,7 +6099,9 @@ screen_insert_lines(Screen *self, unsigned int count) {
         if (bottom + 1 < self->lines && (int64_t)bottom >= (int64_t)self->cursor->y + count) nuke_multiline_chars_crossing(self, (int)(bottom - count));
         if (UNLIKELY(self->smooth_scroll.count)) ssr_lines_moved(self, self->cursor->y, bottom, false, false);
         screen_dirty_line_graphics(self, top, bottom, self->linebuf == self->main_linebuf);
+        end_line_continuation(self, (int)self->cursor->y - 1);
         linebuf_insert_lines(self->linebuf, count, self->cursor->y, bottom);
+        end_line_continuation(self, (int)bottom);
         if (UNLIKELY(self->linebuf->bidi_stamped)) {
             self->linebuf->bidi_maybe_unstamp = true;
             bidi_layout_moved(self);
@@ -6107,6 +6143,8 @@ screen_delete_lines_impl(Screen *self, index_type start, index_type count, index
     // blank lines come in at the bottom, separating the chars crossing the bottom margin
     nuke_multiline_chars_crossing(self, (int)bottom);
     screen_dirty_line_graphics(self, top, bottom, self->linebuf == self->main_linebuf);
+    end_line_continuation(self, (int)start - 1);
+    end_line_continuation(self, (int)bottom);
     linebuf_delete_lines(self->linebuf, count, start, bottom);
     if (UNLIKELY(self->linebuf->bidi_stamped)) {
         self->linebuf->bidi_maybe_unstamp = true;
@@ -9538,14 +9576,7 @@ erase_last_command(Screen *self, PyObject *args UNUSED) {
         else *r += *r < start ? (int)num_deleted_from_history : -(int)num_lines_to_erase_in_screen;
     }
     // The line above the erased region no longer wraps into the line after it
-    if ((line = checked_range_line(self, start - 1))) {
-        line->cpu_cells[line->xnum - 1].next_char_was_wrapped = false;
-        // its paragraph ends there now, which a clean row in the history would not show
-        if (self->main_linebuf->bidi_stamped || self->historybuf->bidi_stamped) {
-            mark_range_line_dirty(self, start - 1);
-            self->historybuf->bidi_walked = 0;
-        }
-    }
+    end_line_continuation(self, start - 1);
     if (num_lines_to_erase_in_screen) {
         // Anchor the on-screen deletion at the top of the region, not at
         // cursor->y - count: a multi-line prompt or rows skipped above would

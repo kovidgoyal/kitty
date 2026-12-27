@@ -378,6 +378,9 @@ Detailed list of changes
 
 - Graphics protocol: Do not scroll the scroll region when an image is placed below it
 
+- Fix lines that are moved next to a wrapped line by scrolling, inserting or deleting lines
+  being joined to it when resizing or copying
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
