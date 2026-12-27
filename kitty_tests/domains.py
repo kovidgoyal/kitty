@@ -430,12 +430,12 @@ esac
 os.chmod(podman, 0o700)
 os.environ.update({'TDIR': tdir, 'KITTY_PID': '1', 'PATH': os.path.dirname(podman) + os.pathsep + os.environ['PATH']})
 # a file to copy into the container
-os.environ['KITTY_CONFIG_DIRECTORY'] = tdir
+os.environ['KITTY_CONFIG_DIRECTORY'] = domains.config_dir = tdir
 source, copied = os.path.join(tdir, 'source'), os.path.join(tdir, 'home/sub/copied')
 with open(source, 'w') as f:
     f.write('contents')
 with open(os.path.join(tdir, 'domains.conf'), 'w') as f:
-    f.write(f'domain podman://*\\ncopy --dest sub/copied {source}\\ncopy /does/not/exist\\n')
+    f.write(f'domain podman://*\\ncopy --dest sub/copied {source}\\ncopy /does/not/exist\\nenv FROM_CONF=$IMAGE_VAR-z\\n')
 notifications = []
 domains.log_error = lambda *a: None  # the problems are also logged
 boss.notification_manager = SimpleNamespace(send_domain_problem_notification=lambda *a: notifications.append(a))
@@ -457,10 +457,11 @@ kitty = Kitty()
 
 # it is started when the user connects
 set_state('exited')
-w = kitty.new_window('echo "<$IMAGE_VAR|$KITTY_DOMAIN|$PATH>"; exec sleep 100', runs_default_shell=False)
+w = kitty.new_window('echo "<$IMAGE_VAR|$KITTY_DOMAIN|$PATH>[$FROM_CONF]"; exec sleep 100', runs_default_shell=False)
 w.tabref = Tab
 wait_for_start(w, '>')  # after starting the container
 assert message(w).startswith('<y|local:a b|/from/image:/usr/bin:/bin'), text(w)
+assert '[y-z]' in message(w), text(w)  # env from domains.conf
 assert commands() == ['exec', 'inspect', 'start', 'exec']
 assert glob(os.path.join(tdir, 'home/.local/share/kitty-domain/own/kitten'))
 pid = w.child.root_pid
@@ -1712,6 +1713,22 @@ class TestDomains(BaseTest):
                 domains.on_config_reload()
                 wait()
             self.ae(applied.pop()['dark']['background'], 7)
+            # settings for programs are read once, then cached until the config is reloaded
+            got = []
+            write('domains.conf', 'cwd /a\n')
+            domains.with_program_settings('ssh://h', got.append)
+            domains.with_program_settings('ssh://h', got.append)
+            self.ae(got, [])
+            wait()
+            domains.with_program_settings('ssh://h', got.append)
+            self.ae(got, [{'cwd': '/a'}] * 3)
+            del got[:]
+            write('domains.conf', 'cwd /b\n')
+            domains.color_schemes.clear()
+            domains.on_config_reload()
+            domains.with_program_settings('ssh://h', got.append)
+            wait()
+            self.ae(got, [{'cwd': '/b'}])
 
     def test_domain_copy_problems(self):
         from unittest.mock import patch

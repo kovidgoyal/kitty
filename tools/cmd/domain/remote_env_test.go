@@ -11,6 +11,7 @@ import (
 
 	"github.com/kovidgoyal/kitty/kittens/ssh"
 	"github.com/kovidgoyal/kitty/tools/utils"
+	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 )
 
 var _ = fmt.Print
@@ -111,5 +112,53 @@ func TestDomainAgentPath(t *testing.T) {
 		if q, err := os.Readlink(path); err != nil || q != x[1] {
 			t.Fatalf("The agent is: %s with error: %v", q, err)
 		}
+	}
+}
+
+func TestDomainRemoteSettings(t *testing.T) {
+	cwd := t.TempDir()
+	if err := os.Mkdir(filepath.Join(cwd, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(domain_cwd_env_var, cwd)
+	t.Setenv(ssh.DomainShellEnvVar, "/from/ssh.conf")
+	t.Setenv(ssh.DomainShellIntegrationEnvVar, "no-title")
+	t.Setenv("BASE", cwd)
+	t.Setenv("REMOVED", "1")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(cwd_of_client, default_cwd string) NewWindowArgs {
+		t.Helper()
+		args := NewWindowArgs{Cwd: cwd_of_client, Env: []string{"OVERRIDDEN=launch", "TERM=xterm-kitty", "COLORTERM=truecolor"}, Remote: &RemoteArgs{
+			ShellIntegration: "no-cursor", ShellIntegrationIsForDomain: true, LoginShell: "$BASE/shell", DefaultCwd: default_cwd,
+			DomainEnv: []ssh.DomainEnvVar{
+				{Name: "EXPANDED", Value: "${BASE}:$(x)"}, {Name: "LITERAL", Value: "$BASE", Literal: true},
+				{Name: "REMOVED", Delete: true}, {Name: "OVERRIDDEN", Value: "conf"}, {Name: "TERM", Value: "dumb"},
+			}}}
+		if err := args.use_environment_of_daemon(); err != nil {
+			t.Fatal(err)
+		}
+		return args
+	}
+	a := run("", "$BASE/sub")
+	for _, x := range []string{"EXPANDED=" + cwd + ":$(x)", "LITERAL=$BASE", "OVERRIDDEN=launch", "TERM=dumb", "COLORTERM=truecolor"} {
+		if !slices.Contains(a.Env, x) {
+			t.Errorf("%s not in the environment", x)
+		}
+	}
+	if slices.Contains(a.Env, "REMOVED=1") {
+		t.Errorf("The variable was not removed")
+	}
+	expected := []string{exe, "run-shell", "--shell=" + shlex.Quote(cwd+"/shell") + " -l", "--shell-integration=no-cursor"}
+	if !slices.Equal(a.Argv, expected) || a.Cwd != filepath.Join(cwd, "sub") {
+		t.Errorf("Unexpected command: %q in %s", a.Argv, a.Cwd)
+	}
+	if a = run("/", "$BASE/sub"); a.Cwd != "/" {
+		t.Errorf("The requested directory was not used: %s", a.Cwd)
+	}
+	if a = run("", "/does/not/exist"); a.Cwd != cwd {
+		t.Errorf("Unexpected directory: %s", a.Cwd)
 	}
 }

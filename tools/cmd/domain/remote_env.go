@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -50,6 +51,32 @@ func login_shell(env map[string]string) string {
 	return "/bin/sh"
 }
 
+var env_var_reference = regexp.MustCompile(`\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)`)
+
+// Only $NAME and ${NAME}, as with the env and cwd settings of the ssh kitten
+func expand_env_vars(value string, env map[string]string) string {
+	return env_var_reference.ReplaceAllStringFunc(value, func(x string) string {
+		return env[strings.Trim(x, "${}")]
+	})
+}
+
+// The directory for the default_cwd of a client, empty if it cannot be used
+func default_cwd(spec, home string, env map[string]string) string {
+	ans := expand_env_vars(spec, env)
+	switch {
+	case ans == "":
+		return ""
+	case ans == "~" || strings.HasPrefix(ans, "~/"):
+		ans = utils.Expanduser(ans)
+	case !filepath.IsAbs(ans):
+		ans = filepath.Join(home, ans)
+	}
+	if st, err := os.Stat(ans); err != nil || !st.IsDir() {
+		return ""
+	}
+	return ans
+}
+
 // Fill in what the client, being on another computer, does not know, see RemoteArgs
 func (args *NewWindowArgs) use_environment_of_daemon() error {
 	exe, err := os.Executable()
@@ -62,14 +89,36 @@ func (args *NewWindowArgs) use_environment_of_daemon() error {
 			env[k] = v
 		}
 	}
+	r := args.Remote
+	args.Remote = nil // so that it is not done again when the program is run again
+	set_for_domain := make(map[string]bool, len(r.DomainEnv))
+	for _, x := range r.DomainEnv {
+		set_for_domain[x.Name] = true
+		switch {
+		case x.Delete:
+			delete(env, x.Name)
+		case x.Literal:
+			env[x.Name] = x.Value
+		default:
+			env[x.Name] = expand_env_vars(x.Value, env)
+		}
+	}
 	for _, x := range args.Env {
-		if k, v, found := strings.Cut(x, "="); found {
+		k, v, found := strings.Cut(x, "=")
+		// the client always sends these, they are not from the user
+		if (k == "TERM" || k == "COLORTERM") && set_for_domain[k] {
+			continue
+		}
+		if found {
 			env[k] = v
 		} else {
 			delete(env, k)
 		}
 	}
 	home := utils.Expanduser("~")
+	if args.Cwd == "" {
+		args.Cwd = default_cwd(r.DefaultCwd, home, env)
+	}
 	switch {
 	case args.Cwd == "":
 		args.Cwd = os.Getenv(domain_cwd_env_var)
@@ -88,11 +137,12 @@ func (args *NewWindowArgs) use_environment_of_daemon() error {
 	}
 	slices.Sort(args.Env)
 
-	r := args.Remote
-	args.Remote = nil // so that it is not done again when the program is run again
 	shell, shell_integration := login_shell(env), r.ShellIntegration
-	if x := os.Getenv(ssh.DomainShellIntegrationEnvVar); x != "" {
+	if x := os.Getenv(ssh.DomainShellIntegrationEnvVar); x != "" && !r.ShellIntegrationIsForDomain {
 		shell_integration = x
+	}
+	if x := expand_env_vars(r.LoginShell, env); x != "" {
+		shell = x
 	}
 	shell_cmd := shlex.Quote(shell)
 	// a login shell, as with ssh, since the environment of the daemon is not that of one. In containers

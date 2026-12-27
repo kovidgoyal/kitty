@@ -644,6 +644,27 @@ func run_colors_command(args []string, names []string) (int, error) {
 	return 0, nil
 }
 
+// Output the settings for programs from domains.conf, for kitty. Separate from
+// the colors, as loading those can be slow.
+func run_settings_command(args []string, names []string) (int, error) {
+	if len(args) != 1 {
+		return 1, errors.New("A single address must be specified")
+	}
+	address, err := ParseAddress(args[0])
+	if err != nil {
+		return 1, err
+	}
+	s, bad_lines, err := ssh.LoadDomainSettings(address.String(), names)
+	if err != nil {
+		return 1, err
+	}
+	report_bad_lines(bad_lines)
+	if err = json.NewEncoder(os.Stdout).Encode(s.ProgramSettings(os.LookupEnv)); err != nil {
+		return 1, err
+	}
+	return 0, nil
+}
+
 func run_bridge_command(args []string) (int, error) {
 	if len(args) > 1 {
 		return 1, errors.New("Only a single address can be specified")

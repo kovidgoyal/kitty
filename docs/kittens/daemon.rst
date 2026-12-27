@@ -391,7 +391,7 @@ What is needed on the other computer
 Environment and working directory
     Programs are run with the environment of the other computer, as when logging
     in to it. Only the variables set with :option:`launch --env` or ``env`` in
-    :file:`ssh.conf` are added to it. The directory to run them in,
+    :file:`ssh.conf` or :ref:`domains.conf <domain_config>` are added to it. The directory to run them in,
     :option:`launch --cwd`, is also one on the other computer.
 
 kitty remembers the domains in which it left programs running. They are in the
@@ -538,11 +538,12 @@ containers, except that nothing is started for you.
 
 .. _domain_config:
 
-Copying files and setting colors
+Settings for domains
 -----------------------------------
 
-The files to copy to a domain and the colors of its windows are specified in
-:file:`domains.conf`, in the kitty config directory. For example:
+Settings for domains, such as the files to copy to them and the colors of their
+windows, are specified in :file:`domains.conf`, in the kitty config directory.
+For example:
 
 .. code-block:: conf
 
@@ -551,6 +552,10 @@ The files to copy to a domain and the colors of its windows are specified in
     copy .vimrc .config/nvim
 
     domain dev podman://*
+    shell_integration no-cursor
+    login_shell zsh
+    env EDITOR=vim
+    cwd ~/project
     color_scheme_dark Solarized Dark
     color_scheme_light Solarized Light
     copy --dest .bashrc dotfiles/container-bashrc
@@ -583,6 +588,34 @@ the file, :sc:`reload the config <reload_config_file>`.
     Other directories of this computer that are mounted in a container are not
     detected, so do not copy into them. What cannot be copied is skipped and you
     are notified.
+
+The following settings are about the programs run in the domain. They have no
+effect for ``local:`` and ``unix:`` domains. Changes apply to the windows
+opened after reloading the config, programs that are already running are not
+affected. For ssh domains, they take precedence over those in
+:file:`ssh.conf`.
+
+``shell_integration``
+    The :ref:`shell integration <shell_integration>` of shells, with the same
+    values as :opt:`shell_integration`. The default is ``inherited``, which
+    means use the value from :file:`ssh.conf`, for ssh domains, and otherwise
+    that from :file:`kitty.conf`.
+
+``login_shell``
+    The shell to run. By default, it is the login shell of the user. ``$NAME``
+    and ``${NAME}`` are replaced by the values of environment variables in the
+    domain.
+
+``env``
+    Set an environment variable, with the same syntax as :opt:`env of the ssh
+    kitten <kitten-ssh.env>`. It can be specified multiple times. Variables set
+    with :option:`launch --env` take precedence.
+
+``cwd``
+    The directory to run programs in, when none is specified, for example, with
+    :option:`launch --cwd`. Environment variables in it are expanded and
+    relative paths are relative to the home directory. It is ignored if there is
+    no such directory.
 
 ``color_scheme``, ``color_scheme_dark``, ``color_scheme_light``, ``color_scheme_no_preference``
     The colors of the windows in the domain, with the same syntax as

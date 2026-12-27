@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"github.com/google/go-cmp/cmp"
 	"io"
 	"os"
 	"os/exec"
@@ -214,6 +215,32 @@ func TestDomainSettings(t *testing.T) {
 	}
 	if colors, err = load("x", "other").Colors(); err != nil || len(colors) != 0 {
 		t.Errorf("Unexpected colors: %v %v", colors, err)
+	}
+}
+
+func TestDomainProgramSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "domains.conf")
+	conf := "shell_integration inherited\ndomain work\nshell_integration no-cursor\nlogin_shell zsh\ncwd ~/x\n" +
+		"env A=$HOME\nenv B\nenv C=_kitty_copy_env_var_\nenv D=_kitty_copy_env_var_\n"
+	if err := os.WriteFile(path, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func(names ...string) DomainProgramSettings {
+		t.Helper()
+		s, bad_lines, err := LoadDomainSettings("ssh://h", names, path)
+		if err != nil || len(bad_lines) != 0 {
+			t.Fatal(bad_lines, err)
+		}
+		return s.ProgramSettings(func(key string) (string, bool) { return "$local", key == "C" })
+	}
+	if diff := cmp.Diff(DomainProgramSettings{}, load()); diff != "" {
+		t.Errorf("Unexpected settings:\n%s", diff)
+	}
+	expected := DomainProgramSettings{ShellIntegration: "no-cursor", LoginShell: "zsh", Cwd: "~/x", Env: []DomainEnvVar{
+		{Name: "A", Value: "$HOME"}, {Name: "B", Delete: true}, {Name: "C", Value: "$local", Literal: true},
+	}}
+	if diff := cmp.Diff(expected, load("work")); diff != "" {
+		t.Errorf("Unexpected settings:\n%s", diff)
 	}
 }
 

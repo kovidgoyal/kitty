@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kovidgoyal/kitty/kittens/ssh"
 	"io"
 	"net"
 	"os"
@@ -276,6 +277,14 @@ type NewWindowArgs struct {
 type RemoteArgs struct {
 	// The value of the shell_integration option of the client, for shells
 	ShellIntegration string `json:"shell_integration"`
+	// ShellIntegration is specifically for this domain, so it takes precedence over that from ssh.conf
+	ShellIntegrationIsForDomain bool `json:"shell_integration_is_for_domain,omitempty"`
+	// The shell to use instead of the login shell of the user or that from ssh.conf
+	LoginShell string `json:"login_shell,omitempty"`
+	// Changes to the environment of the daemon, those in NewWindowArgs.Env take precedence
+	DomainEnv []ssh.DomainEnvVar `json:"domain_env,omitempty"`
+	// The directory to use when Cwd is empty, ignored if it is not a directory
+	DefaultCwd string `json:"default_cwd,omitempty"`
 	// Run a shell in the window once the program ends
 	Hold bool `json:"hold"`
 	// A command for the login shell to run when it starts

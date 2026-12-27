@@ -385,6 +385,21 @@ func EntryPoint(root *cli.Command) {
 		},
 	})
 	colors.Add(domain_name_option)
+	settings := parent.AddSubCommand(&cli.Command{
+		Name:             "settings",
+		Usage:            "address",
+		ShortDescription: "Used by kitty to get the settings for programs from domains.conf",
+		HelpText:         "Output the settings for programs in the domain with the specified address, as JSON.",
+		Hidden:           true,
+		Run: func(cmd *cli.Command, args []string) (int, error) {
+			opts := &colors_options{}
+			if err := cmd.GetOptionValues(opts); err != nil {
+				return 1, err
+			}
+			return run_settings_command(args, opts.DomainName)
+		},
+	})
+	settings.Add(domain_name_option)
 	bridge := parent.AddSubCommand(&cli.Command{
 		Name:             "bridge",
 		Usage:            "[address]",

@@ -132,7 +132,10 @@ Detailed list of changes
   <domain_ssh>`, using ssh, or in :ref:`containers <domain_containers>`, using
   podman, docker, distrobox or any other command. They can be used in session files with the new ``domain``
   keyword and can be :ref:`viewed read-only <domain_read_only>` by other kitty
-  instances. Use :code:`kitten domain` to list them (:iss:`11109`)
+  instances. Use :code:`kitten domain` to list them. The shell, shell
+  integration, environment variables, working directory, colors and files to
+  copy can be specified per domain in :ref:`domains.conf <domain_config>`
+  (:iss:`11109`)
 
 - New rendering engine: kitty now renders with **Metal** on macOS and
   **Vulkan** on Linux and BSD, falling back to OpenGL and, on systems with no

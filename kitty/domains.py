@@ -105,6 +105,15 @@ Result = Mapping[str, JSONValue]
 Callback = Callable[[Result, DomainError | None], None]
 
 
+class ProgramSettings(TypedDict, total=False):
+    """The settings for programs from domains.conf, see DomainProgramSettings in kittens/ssh"""
+
+    shell_integration: str
+    login_shell: str
+    cwd: str
+    env: list[dict[str, str | bool]]
+
+
 class ErrorMessage(TypedDict):
     code: str
     message: str
@@ -1032,6 +1041,39 @@ class Domains:
         self.color_schemes: dict[str, ColorSchemeVariants] = {}
         # Identifies the latest reading of them, by address
         self.color_requests: dict[str, int] = {}
+        # The settings for programs from domains.conf, by address
+        self.program_settings: dict[str, ProgramSettings] = {}
+        self.program_settings_requests: dict[str, int] = {}
+        # What to call once they have been read, by address
+        self.awaiting_program_settings: dict[str, list[Callable[[ProgramSettings], None]]] = {}
+
+    def with_program_settings(self, address: str, callback: Callable[['ProgramSettings'], None]) -> None:
+        """Call callback with the settings, immediately if they are already known"""
+        if (ans := self.program_settings.get(address)) is not None:
+            callback(ans)
+            return
+        waiting = self.awaiting_program_settings.setdefault(address, [])
+        waiting.append(callback)
+        if len(waiting) == 1:
+            self.read_program_settings(address)
+
+    def read_program_settings(self, address: str) -> None:
+        request = self.program_settings_requests[address] = self.program_settings_requests.get(address, 0) + 1
+
+        def done(output: bytes | None) -> None:
+            if request != self.program_settings_requests.get(address):
+                return
+            settings: ProgramSettings = {}
+            if output is not None:
+                try:
+                    settings = json.loads(output)
+                except ValueError as e:
+                    log_error(f'Invalid settings for the domain {address}: {e}')
+            self.program_settings[address] = settings
+            for callback in self.awaiting_program_settings.pop(address, ()):
+                callback(settings)
+
+        self.read_domains_conf('settings', address, done)
 
     def colors_for(self, address: str) -> 'ColorSchemeVariants':
         """The colors of the domain, if they are not known yet they are applied to its windows later"""
@@ -1040,14 +1082,13 @@ class Domains:
             self.read_colors(address)
         return ans
 
-    def read_colors(self, address: str) -> None:
-        # A kitten reads them, as it can load themes, which can need downloading them
-        request = self.color_requests[address] = self.color_requests.get(address, 0) + 1
+    def read_domains_conf(self, what: str, address: str, callback: Callable[[bytes | None], None]) -> None:
+        """Call callback with the output of kitten domain what, which is None if that failed and empty settings if there is no domains.conf"""
         # must match LoadConfig() in tools/config
         if not any(os.path.exists(os.path.join(x, DOMAINS_CONF)) for x in (config_dir, f'/etc/xdg/{appname}')):
-            self.set_colors(address, {})
+            callback(b'{}')
             return
-        cmd = [kitten_exe(), 'domain', 'colors', *(f'--domain-name={x}' for x in names_of_domain(address)), '--', address]
+        cmd = [kitten_exe(), 'domain', what, *(f'--domain-name={x}' for x in names_of_domain(address)), '--', address]
         # Files rather than pipes, as these are only read after it exits, and it would
         # block if its output did not fit in a pipe
         out, errs = tempfile.TemporaryFile(), tempfile.TemporaryFile()
@@ -1057,11 +1098,20 @@ class Domains:
             out.close()
             errs.close()
             log_error(f'Failed to run {cmd[0]} with error: {err}')
+            callback(None)
             return
-        get_boss().monitor_pid(p.pid, partial(self.on_colors_read, address, request, p, out, errs))
+        get_boss().monitor_pid(p.pid, partial(self.on_domains_conf_read, what, address, callback, p, out, errs))
 
-    def on_colors_read(
-        self, address: str, request: int, p: 'subprocess.Popen[bytes]', out: 'IO[bytes]', errs: 'IO[bytes]', wait_status: int, err: Exception | None
+    def on_domains_conf_read(
+        self,
+        what: str,
+        address: str,
+        callback: Callable[[bytes | None], None],
+        p: 'subprocess.Popen[bytes]',
+        out: 'IO[bytes]',
+        errs: 'IO[bytes]',
+        wait_status: int,
+        err: Exception | None,
     ) -> None:
         p.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
         with out, errs:
@@ -1071,15 +1121,24 @@ class Domains:
         if errors:
             log_error(errors)
             if p.returncode != 0:
-                self.get(address).notify_problems('Failed to set the colors of a domain', errors.splitlines()[-1:])
-        if p.returncode != 0 or request != self.color_requests.get(address):
-            return
-        try:
-            colors = parse_color_scheme_variants(json.loads(output))
-        except ValueError as e:
-            log_error(f'Invalid colors for the domain {address}: {e}')
-            return
-        self.set_colors(address, colors)
+                self.get(address).notify_problems(f'Failed to read the {what} of a domain', errors.splitlines()[-1:])
+        callback(output if p.returncode == 0 else None)
+
+    def read_colors(self, address: str) -> None:
+        # A kitten reads them, as it can load themes, which can need downloading them
+        request = self.color_requests[address] = self.color_requests.get(address, 0) + 1
+
+        def done(output: bytes | None) -> None:
+            if output is None or request != self.color_requests.get(address):
+                return
+            try:
+                colors = parse_color_scheme_variants(json.loads(output))
+            except ValueError as e:
+                log_error(f'Invalid colors for the domain {address}: {e}')
+                return
+            self.set_colors(address, colors)
+
+        self.read_domains_conf('colors', address, done)
 
     def set_colors(self, address: str, colors: 'ColorSchemeVariants') -> None:
         if self.color_schemes.get(address) == colors:
@@ -1227,6 +1286,9 @@ class Domains:
         self.send_terminal_info()
         for address in tuple(self.color_schemes):
             self.read_colors(address)  # domains.conf can have changed
+        self.program_settings.clear()
+        for address in tuple(self.awaiting_program_settings):
+            self.read_program_settings(address)
 
 
 class State(Enum):
@@ -1270,6 +1332,8 @@ class DomainChild(BaseChild):
     runs_default_shell: bool = False
     # Whether there is a socket for the window in the child monitor
     is_monitored: bool = False
+    # Running the program waits for the settings from domains.conf
+    is_awaiting_settings: bool = False
     # Whether the daemon has the window, even if its program has ended
     is_in_daemon: bool = False
     ended_while_disconnected: bool = False
@@ -1367,13 +1431,17 @@ class DomainChild(BaseChild):
         items = tuple(k if v is DELETE_ENV_VAR else f'{k}={v}' for k, v in env.items())
         return PreparedCommand(exe='', argv=argv, env=items, cwd=self.cwd, pass_fds=(), env_with_pid=None)
 
-    @property
-    def remote_args(self) -> dict[str, JSONValue] | None:
+    def remote_args(self, settings: 'ProgramSettings') -> dict[str, JSONValue] | None:
         if not self.domain.is_remote:
             return None
+        shell_integration = settings.get('shell_integration', '')
         startup = self.startup_command_via_shell_integration
         return {
-            'shell_integration': ' '.join(get_options().shell_integration),
+            'shell_integration': shell_integration or ' '.join(get_options().shell_integration),
+            'shell_integration_is_for_domain': bool(shell_integration),
+            'login_shell': settings.get('login_shell', ''),
+            'default_cwd': settings.get('cwd', ''),
+            'domain_env': settings.get('env', []),
             'hold': self.hold,
             'startup_command': [] if isinstance(startup, str) else list(startup),
         }
@@ -1440,6 +1508,16 @@ class DomainChild(BaseChild):
             self.run_program(take_control)
 
     def run_program(self, take_control: bool) -> None:
+        if self.command is None or self.window_closed or self.is_awaiting_settings:
+            return
+        if not self.domain.is_remote:  # domains.conf has settings for programs only in other domains
+            self.start_program(take_control, {})
+            return
+        self.is_awaiting_settings = True
+        get_boss().domains.with_program_settings(self.domain.address, partial(self.start_program, take_control))
+
+    def start_program(self, take_control: bool, settings: 'ProgramSettings') -> None:
+        self.is_awaiting_settings = False
         if self.command is None or self.window_closed:
             return
         if not self.is_monitored:
@@ -1463,7 +1541,7 @@ class DomainChild(BaseChild):
             'close_on_child_death': opts.close_on_child_death,
             'terminal': terminal_info(get_boss().domains.colors_for(self.domain.address)),
             'take_control': take_control,
-            'remote': self.remote_args,
+            'remote': self.remote_args(settings),
             'remote_control_restricted': (w := get_boss().window_id_map.get(self.window_id)) is not None and bool(w.remote_control_passwords),
         }
         self.domain.request('new-window', args, partial(self.on_started, self.size), self.take_socket_fd())

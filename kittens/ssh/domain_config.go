@@ -26,6 +26,48 @@ type DomainSettings struct {
 	Copy []string
 
 	ColorScheme, ColorSchemeDark, ColorSchemeLight, ColorSchemeNoPreference string
+
+	ShellIntegration, LoginShell, Cwd string
+	Env                               []*EnvInstruction
+}
+
+// A change to the environment of programs, from an env line
+type DomainEnvVar struct {
+	Name  string `json:"name"`
+	Value string `json:"value,omitempty"`
+	// The value is used as is, otherwise variables in it are expanded on the computer of the domain
+	Literal bool `json:"literal,omitempty"`
+	// Remove the variable
+	Delete bool `json:"delete,omitempty"`
+}
+
+// The settings for the programs run in a domain, which kitty sends along with every new window
+type DomainProgramSettings struct {
+	// Empty when it is that of kitty.conf or ssh.conf
+	ShellIntegration string         `json:"shell_integration,omitempty"`
+	LoginShell       string         `json:"login_shell,omitempty"`
+	Cwd              string         `json:"cwd,omitempty"`
+	Env              []DomainEnvVar `json:"env,omitempty"`
+}
+
+// get_local_env is used for the variables that are copied from this computer
+func (s *DomainSettings) ProgramSettings(get_local_env func(string) (string, bool)) (ans DomainProgramSettings) {
+	ans.LoginShell, ans.Cwd = s.LoginShell, s.Cwd
+	if s.ShellIntegration != "inherited" {
+		ans.ShellIntegration = s.ShellIntegration
+	}
+	for _, e := range s.Env {
+		x := DomainEnvVar{Name: e.key, Value: e.val, Literal: e.literal_quote, Delete: e.delete_on_remote}
+		if e.copy_from_local {
+			val, found := get_local_env(e.key)
+			if !found {
+				continue
+			}
+			x.Value, x.Literal = val, true
+		}
+		ans.Env = append(ans.Env, x)
+	}
+	return
 }
 
 type domain_block struct {
@@ -46,6 +88,18 @@ func (b *domain_block) parse(key, val string) error {
 		s.ColorSchemeLight = val
 	case "color_scheme_no_preference":
 		s.ColorSchemeNoPreference = val
+	case "shell_integration":
+		s.ShellIntegration = val
+	case "login_shell":
+		s.LoginShell = val
+	case "cwd":
+		s.Cwd = val
+	case "env":
+		x, err := ParseEnvInstruction(val)
+		if err != nil {
+			return err
+		}
+		s.Env = append(s.Env, x...)
 	default:
 		return fmt.Errorf("Unknown setting for a domain: %s", key)
 	}
