@@ -606,8 +606,7 @@ func (self *View) RenderColumns(from, limit uint) ([]string, error) {
 	}
 	x := uint(self.x - w.layout.origin)
 	bottom := top + int(self.height)
-	restyle := self.restyle(w, top, bottom, self.row_info(w, top, bottom))
-	return w.rect_restyled(top, bottom, x+min(from, self.columns), x+min(limit, self.columns), restyle), nil
+	return self.styled_rows(w, top, bottom, self.row_info(w, top, bottom), x+min(from, self.columns), x+min(limit, self.columns)), nil
 }
 
 // The number of lines up to the end of the last line shown, the lines of
@@ -634,12 +633,11 @@ func (self *View) Render() (ans Frame, err error) {
 	}
 	bottom := top + int(self.height)
 	ans.Info = self.row_info(w, top, bottom)
-	restyle := self.restyle(w, top, bottom, ans.Info)
 	if self.wrap {
-		ans.Rows = w.rect_restyled(top, bottom, 0, w.layout.columns, restyle)
+		ans.Rows = self.styled_rows(w, top, bottom, ans.Info, 0, w.layout.columns)
 	} else {
 		x := uint(self.x - w.layout.origin)
-		ans.Rows = w.rect_restyled(top, bottom, x, x+self.columns, restyle)
+		ans.Rows = self.styled_rows(w, top, bottom, ans.Info, x, x+self.columns)
 	}
 	ans.AtEnd = w.num_rows() <= bottom
 	ans.Images = self.images_shown(w, top)

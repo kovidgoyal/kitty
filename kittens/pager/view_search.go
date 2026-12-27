@@ -4,6 +4,7 @@ package pager
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/vt"
@@ -96,9 +97,11 @@ func (self *View) hover_marks(w *window, top int, info []RowInfo) (ans map[int][
 // used for the lines the window has from their start. For the other lines,
 // the long lines that start above the rows the window has, or that start
 // before its band, only some of the text is known, so the matches are found
-// again in that text, see is_current_at().
-func (self *View) restyle(w *window, top, bottom int, info []RowInfo) func(row int, x uint, style *vt.CellStyle) {
-	marks := self.match_marks(w, top, bottom)
+// again in that text, see is_current_at(). Blank lines have no cells for the
+// function to change, so the rows of those that match are returned, see
+// mark_blank_rows().
+func (self *View) restyle(w *window, top, bottom int, info []RowInfo) (func(row int, x uint, style *vt.CellStyle), map[int]bool) {
+	marks, blank := self.match_marks(w, top, bottom)
 	// the columns of the window selected in each row
 	type bounds struct{ start, end int }
 	var selected map[int]bounds
@@ -120,9 +123,9 @@ func (self *View) restyle(w *window, top, bottom int, info []RowInfo) func(row i
 	text_style := self.text_style
 	if len(marks) == 0 && len(selected) == 0 && len(hovered) == 0 {
 		if text_style == nil {
-			return nil
+			return nil, blank
 		}
-		return func(_ int, _ uint, style *vt.CellStyle) { text_style(style) }
+		return func(_ int, _ uint, style *vt.CellStyle) { text_style(style) }, blank
 	}
 	colorize := func(row int, x uint, style *vt.CellStyle) {
 		if text_style != nil {
@@ -153,16 +156,57 @@ func (self *View) restyle(w *window, top, bottom int, info []RowInfo) func(row i
 				return
 			}
 		}
+	}, blank
+}
+
+// Highlight the first cell of the rows of blank lines that match, which are
+// those in blank, true for the current match, of the rows of the window from
+// top, as they are written from the column x_start up to x_limit
+func (self *View) mark_blank_rows(rows []string, blank map[int]bool, top int, x_start, x_limit uint) {
+	if x_start > 0 || x_limit == 0 {
+		return
+	}
+	for row, current := range blank {
+		i := row - top
+		if i < 0 || i >= len(rows) {
+			continue
+		}
+		// a blank row is only padding, after any escape codes of its line
+		before, found := strings.CutSuffix(rows[i], strings.Repeat(" ", int(x_limit)))
+		if !found {
+			continue
+		}
+		var st vt.CellStyle
+		if self.text_style != nil {
+			self.text_style(&st)
+		}
+		if current {
+			self.current_style(&st)
+		} else {
+			self.match_style(&st)
+		}
+		rows[i] = before + st.SGR() + " \x1b[m" + strings.Repeat(" ", int(x_limit)-1)
 	}
 }
 
-// The cells of the matches of the search in the rows of the window, see restyle()
-func (self *View) match_marks(w *window, top, bottom int) map[int][]match_mark {
+// The rows of the window from top up to but not including bottom, the columns
+// x_start up to x_limit, styled as restyle() says
+func (self *View) styled_rows(w *window, top, bottom int, info []RowInfo, x_start, x_limit uint) []string {
+	x_limit = min(x_limit, w.layout.columns)
+	restyle, blank := self.restyle(w, top, bottom, info)
+	rows := w.rect_restyled(top, bottom, x_start, x_limit, restyle)
+	self.mark_blank_rows(rows, blank, max(0, top), x_start, x_limit)
+	return rows
+}
+
+// The cells of the matches of the search in the rows of the window, and the
+// rows of the blank lines that match, true for the current match, see restyle()
+func (self *View) match_marks(w *window, top, bottom int) (map[int][]match_mark, map[int]bool) {
 	s := self.search
 	if s == nil || bottom <= top {
-		return nil
+		return nil, nil
 	}
-	marks := map[int][]match_mark{}
+	marks, blank := map[int][]match_mark{}, map[int]bool{}
 	first_line, _ := w.line_of_row(top)
 	last_line, _ := w.line_of_row(bottom - 1)
 	var lt line_text
@@ -188,6 +232,11 @@ func (self *View) match_marks(w *window, top, bottom int) map[int][]match_mark {
 		}
 		for _, m := range matches {
 			current := self.has_current && (known && self.current == m || !known && self.is_current_at(w, line, &lt, m))
+			// an empty match that is not of an inverted search is of a
+			// blank line, if all of its text is known
+			if !s.Invert && m.End == 0 && from_start && (known || limit <= bottom) && top <= first && first < min(limit, bottom) {
+				blank[first] = current
+			}
 			for _, sp := range lt.spans(m.Start, m.End) {
 				if top <= sp.row && sp.row < bottom {
 					marks[sp.row] = append(marks[sp.row], match_mark{sp.first, sp.last, current})
@@ -195,7 +244,7 @@ func (self *View) match_marks(w *window, top, bottom int) map[int][]match_mark {
 			}
 		}
 	}
-	return marks
+	return marks, blank
 }
 
 // Whether the match found in the text of some rows of the line of the window
@@ -206,6 +255,10 @@ func (self *View) is_current_at(w *window, line int, lt *line_text, m Match) boo
 	if m.Line != self.current.Line || m.End-m.Start != self.current.End-self.current.Start || p.wrap != self.wrap ||
 		self.wrap && p.columns != self.columns {
 		return false
+	}
+	if m.End == 0 {
+		// a blank line, whose only match it is
+		return true
 	}
 	row, x, ok := lt.position_of(m.Start)
 	if !ok {
@@ -222,16 +275,14 @@ func (self *View) is_current_at(w *window, line int, lt *line_text, m Match) boo
 // not in the input, or has less text.
 func (self *View) position_in_line(line, offset int) (row, column int, ok bool) {
 	var lt line_text
-	before := 0
+	before, first_row := 0, -1
 	self.walk_rows(line, func(r *text_row) bool {
 		if r.line != line {
 			return false
 		}
 		r.text(&lt)
-		if offset == 0 && len(lt.text) == 0 {
-			// a blank line, which has no chars, is shown at its start
-			row, column, ok = r.row, 0, true
-			return false
+		if first_row < 0 {
+			first_row = r.row
 		}
 		if before+len(lt.text) > offset {
 			var x uint
@@ -242,6 +293,10 @@ func (self *View) position_in_line(line, offset int) (row, column int, ok bool) 
 		before += len(lt.text)
 		return true
 	})
+	if !ok && offset == 0 && before == 0 && first_row > -1 {
+		// a blank line, which has no chars, is shown at its start
+		row, column, ok = first_row, 0, true
+	}
 	return
 }
 

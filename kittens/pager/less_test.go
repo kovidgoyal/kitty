@@ -1497,6 +1497,21 @@ func TestSearchBlankLines(t *testing.T) {
 	}
 }
 
+func TestEmptyMatches(t *testing.T) {
+	for query, expected := range map[string]bool{
+		"^$": true, `^\s*$`: true, ".*": true, "a|^$": true,
+		"^": false, "$": false, "x*": false, "a?": false, "foo|": false,
+	} {
+		re, err := compile_query(query, true, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if actual := len(find_in_line(re, 0, nil, nil, -1)) == 1; actual != expected {
+			t.Errorf("%q finds blank lines: %v", query, actual)
+		}
+	}
+}
+
 func TestFiles(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, text string) string {

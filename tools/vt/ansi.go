@@ -142,6 +142,15 @@ func decoration_as_sgr(decoration uint8) string {
 }
 
 // The SGR parameters that change the style prev into the style cell
+// SGR returns the escape code that changes the default style to this one,
+// empty if this is the default style
+func (self CellStyle) SGR() string {
+	if s := style_as_sgr(&self, &CellStyle{}); s != "" {
+		return "\x1b[" + s + "m"
+	}
+	return ""
+}
+
 func style_as_sgr(cell, prev *CellStyle) string {
 	var sb strings.Builder
 	ca, pa := cell.Attrs, prev.Attrs

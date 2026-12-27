@@ -169,3 +169,30 @@ func TestViewShowMatch(t *testing.T) {
 		t.Fatalf("scrolled to a missing match: %v, line %d", err, v.line)
 	}
 }
+
+func TestViewBlankLineMatches(t *testing.T) {
+	src := new_source(rand.New(rand.NewPCG(1, 2)), 256, "a\n\nb\n\nc")
+	v := new_test_view(t, src, false, 8, 5)
+	s, err := NewSearch(src, "^$", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run_search(t, s)
+	v.SetSearch(s, func(st *vt.CellStyle) { st.Bg = match_color }, func(st *vt.CellStyle) { st.Bg = current_color })
+	check_highlighted(t, v, []string{"", "m", "", "m", ""}, "of blank lines")
+	if err := v.ShowMatch(Match{3, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.ScrollToStart(); err != nil {
+		t.Fatal(err)
+	}
+	check_highlighted(t, v, []string{"", "m", "", "c", ""}, "with a current blank line")
+
+	// a line whose first row has no text, as the text does not fit beside the
+	// scaled text of the line above, is shown at the row of its text
+	src = new_source(rand.New(rand.NewPCG(1, 2)), 256, "\x1b]66;s=2:w=7;abc\x07\n\x1b]66;w=7;needle\x07\n")
+	v = new_test_view(t, src, false, 20, 5)
+	if row, column, ok := v.position_in_line(1, 0); !ok || row != 1 || column != 0 {
+		t.Fatalf("the start of the line is at row %d, column %d, %v", row, column, ok)
+	}
+}
