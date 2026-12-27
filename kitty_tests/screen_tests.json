@@ -604,6 +604,25 @@
       {"comment": "A pending wrap at the bottom of the screen outside the region", "input": "\\x1b[?6l\\x1b[10;10Hx", "clear_callbacks": true},
       {"input": "\\x1b[6n", "written": "\\x1b[10;10R"}
     ]},
+    {"name": "cursor_position_report_without_auto_wrap", "screen": {"cols": 10, "lines": 10}, "steps": [
+      {"comment": "Text written in the last column does not wrap, so the cursor is reported there", "input": "\\x1b[?7l\\x1b[2;10Hx", "clear_callbacks": true},
+      {"input": "\\x1b[6n", "written": "\\x1b[2;10R", "clear_callbacks": true},
+      {"input": "\\x1b[?6n", "written": "\\x1b[?2;10R", "clear_callbacks": true},
+      {"comment": "Where the next character is written", "input": "y", "lines": {"1": "         y", "2": ""}},
+      {"input": "\\x1b[6n", "written": "\\x1b[2;10R", "clear_callbacks": true},
+      {"comment": "In origin mode", "input": "\\x1b[3;8r\\x1b[?6h\\x1b[2;9H\\xe4\\xb8\\x96"},
+      {"input": "\\x1b[6n", "written": "\\x1b[2;10R", "clear_callbacks": true},
+      {"comment": "With auto wrap the next character is written on the next row", "input": "\\x1b[?6l\\x1b[?7h\\x1b[4;10Hx"},
+      {"input": "\\x1b[6n", "written": "\\x1b[5;1R"}
+    ]},
+    {"name": "save_cursor_mode", "screen": {"cols": 10, "lines": 5}, "steps": [
+      {"comment": "Setting the mode saves the cursor and resetting it restores the saved cursor", "input": "\\x1b[1m\\x1b[2;3H\\x1b[?1048h\\x1b[m\\x1b[4;5H\\x1b[?1048l", "cursor": {"x": 2, "y": 1, "bold": true}},
+      {"comment": "Restoring does not change the saved cursor", "input": "\\x1b[m\\x1b[4;5H\\x1b[?1048l", "cursor": {"x": 2, "y": 1, "bold": true}},
+      {"comment": "It is the same saved cursor that DECSC and DECRC use", "input": "\\x1b[3;4H\\x1b7\\x1b[H\\x1b[?1048l", "cursor": {"x": 3, "y": 2}},
+      {"input": "\\x1b[5;6H\\x1b[?1048h\\x1b[H\\x1b8", "cursor": {"x": 5, "y": 4}},
+      {"comment": "Without a saved cursor it is moved to the home position and its attributes are turned off", "ops": [["reset"]], "input": "\\x1b[1m\\x1b[4;5H\\x1b[?1048l", "cursor": {"x": 0, "y": 0, "bold": false}},
+      {"input": "\\x1b[1m\\x1b[4;5H\\x1b8", "cursor": {"x": 0, "y": 0, "bold": false}}
+    ]},
     {"name": "soft_reset", "steps": [
       {"comment": "Screen content is preserved, unlike with a hard reset", "ops": [["draw", "hello"]], "input": "\\x1b[!p", "lines": {"0": "hello"}},
       {"screen": {}, "ops": [["draw", "hello"], ["reset"]], "lines": {"0": ""}},

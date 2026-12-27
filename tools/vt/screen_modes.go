@@ -193,7 +193,11 @@ func (self *Screen) set_mode_from_const(mode uint, val bool) {
 	case CONTROL_CURSOR_BLINK:
 		self.Cursor.NonBlinking = !val
 	case SAVE_CURSOR:
-		self.SaveCursor()
+		if val {
+			self.SaveCursor()
+		} else {
+			self.RestoreCursor()
+		}
 	case TOGGLE_ALT_SCREEN_1, TOGGLE_ALT_SCREEN_2, ALTERNATE_SCREEN:
 		if val == self.IsMainLineBuf() {
 			self.toggle_screen_buffer(mode == ALTERNATE_SCREEN, mode == ALTERNATE_SCREEN)
@@ -418,7 +422,7 @@ func (self *Screen) ReportDeviceStatus(which uint, private bool) {
 		x, y := self.Cursor.X, self.Cursor.Y
 		if x >= self.columns {
 			// A wrap at the bottom margin scrolls the region, leaving the cursor on the same row
-			if y < self.lines-1 && y != self.margin_bottom {
+			if self.Modes.DECAWM && y < self.lines-1 && y != self.margin_bottom {
 				x = 0
 				y++
 			} else {

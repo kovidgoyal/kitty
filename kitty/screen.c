@@ -4813,7 +4813,10 @@ set_mode_from_const(Screen *self, unsigned int mode, bool val) {
             }
             break;
         case CONTROL_CURSOR_BLINK: self->cursor->non_blinking = !val; break;
-        case SAVE_CURSOR: screen_save_cursor(self); break;
+        case SAVE_CURSOR:
+            if (val) screen_save_cursor(self);
+            else screen_restore_cursor(self);
+            break;
         case TOGGLE_ALT_SCREEN_1:
         case TOGGLE_ALT_SCREEN_2:
         case ALTERNATE_SCREEN:
@@ -5665,6 +5668,7 @@ screen_restore_cursor(Screen *self) {
     Savepoint *sp = self->linebuf == self->main_linebuf ? &self->main_savepoint : &self->alt_savepoint;
     if (!sp->is_valid) {
         screen_cursor_position(self, 1, 1);
+        cursor_reset_display_attrs(self->cursor);
         screen_reset_mode(self, DECOM);
         screen_reset_mode(self, DECSCNM);
         zero_at_ptr(&self->charset);
@@ -6277,7 +6281,7 @@ report_device_status(Screen *self, unsigned int which, bool private) {
             y = self->cursor->y;
             if (x >= self->columns) {
                 // A wrap at the bottom margin scrolls the region, leaving the cursor on the same row
-                if (y < self->lines - 1 && y != self->margin_bottom) {
+                if (self->modes.mDECAWM && y < self->lines - 1 && y != self->margin_bottom) {
                     x = 0;
                     y++;
                 } else x--;

@@ -74,7 +74,7 @@
 #define MOUSE_URXVT_MODE (1015 << 5)
 #define MOUSE_SGR_PIXEL_MODE (1016 << 5)
 
-// Save cursor (DECSC)
+// Save cursor (DECSC) when set, restore it (DECRC) when reset
 #define SAVE_CURSOR (1048 << 5)
 
 // Alternate screen buffer
