@@ -71,7 +71,7 @@ func (a Address) engine_command(args ...string) (*exec.Cmd, error) {
 	case "k8s": // options such as -c are only accepted after the subcommand
 		argv = []string{"kubectl", args[0]}
 		if args[0] == "get" {
-			options = without_kubectl_container(options)
+			options = without_kubectl_exec_options(options)
 		}
 		argv = append(argv, options...)
 		args = args[1:]
@@ -101,16 +101,35 @@ func (a Address) engine_command(args ...string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
-// Remove the option to choose the container in the pod, which kubectl get does not have
-func without_kubectl_container(options []string) (ans []string) {
+// Remove the options that kubectl exec has but kubectl get does not. Short ones
+// can be combined, for example, -qc name.
+func without_kubectl_exec_options(options []string) (ans []string) {
 	for i := 0; i < len(options); i++ {
-		switch x := options[i]; {
-		case x == "-c" || x == "--container":
-			i++
-		case strings.HasPrefix(x, "-c") || strings.HasPrefix(x, "--container="):
-		default:
-			ans = append(ans, x)
+		x := options[i]
+		name, _, has_value := strings.Cut(x, "=")
+		switch name {
+		case "--container", "--pod-running-timeout":
+			if !has_value {
+				i++
+			}
+			continue
+		case "--quiet", "--stdin", "--tty":
+			continue
 		}
+		if len(x) > 1 && x[0] == '-' && x[1] != '-' {
+			rest := strings.TrimLeft(x[1:], "qit")
+			if rest == "" || rest[0] == '=' { // for example, -q=true
+				continue
+			}
+			if rest[0] == 'c' {
+				if rest == "c" {
+					i++
+				}
+				continue
+			}
+			x = "-" + rest
+		}
+		ans = append(ans, x)
 	}
 	return
 }
@@ -200,13 +219,16 @@ func (a Address) parse_instance_list(output string) (container_state, error) {
 	name := a.Host[strings.IndexByte(a.Host, ':')+1:]
 	for line := range strings.SplitSeq(output, "\n") {
 		if found, status, ok := strings.Cut(strings.TrimSpace(line), ","); ok && found == name {
-			switch strings.ToUpper(status) {
-			case "RUNNING":
+			switch status = strings.ToUpper(status); status {
+			case "RUNNING", "READY": // the latter is set by programs in the instance
 				return container_running, nil
+			case "STOPPED":
+				return container_stopped, nil
 			case "FROZEN":
 				return container_stopped, &needs_user_error{fmt.Sprintf("The instance %s is paused", a.Host)}
 			}
-			return container_stopped, nil
+			// such as ERROR, programs can still be running in it
+			return container_stopped, fmt.Errorf("The instance %s is in the state: %s", a.Host, status)
 		}
 	}
 	return container_missing, nil
@@ -468,11 +490,11 @@ func shared_directories(address Address, container_home string, is_home_shared b
 		ans = append(append(ans, container_home), local...)
 	}
 	// These are also mounted, even when a distrobox container has a home of its own
-	switch address.Scheme {
-	case "distrobox":
+	if address.Scheme == "distrobox" || address.Scheme == "toolbox" {
 		ans = append(append(ans, local...), "/run/host", "/run/user", "/dev", "/tmp", "/mnt", "/media", "/run/media", "/var/mnt")
-	case "toolbox": // unlike distrobox it has a /tmp of its own
-		ans = append(append(ans, local...), "/run/host", "/run/user", "/dev", "/mnt", "/media", "/run/media", "/var/mnt")
+	}
+	if address.Scheme == "toolbox" { // see initContainerMounts in its source code
+		ans = append(ans, "/run/libvirt", "/run/systemd", "/run/udev", "/var/lib/flatpak", "/var/lib/libvirt", "/var/lib/systemd/coredump", "/var/log/journal")
 	}
 	return
 }

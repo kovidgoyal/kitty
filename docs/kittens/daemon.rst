@@ -657,8 +657,9 @@ the file, :sc:`reload the config <reload_config_file>`.
     your home directory. In :program:`distrobox` containers, nothing is copied
     into your home directory, :file:`/tmp`, :file:`/run/host`,
     :file:`/run/user`, :file:`/dev` and the directories for mounts either, even when the container has a home of its own.
-    The same applies to :program:`toolbox` containers, except for :file:`/tmp`,
-    which is their own.
+    The same applies to :program:`toolbox` containers, which also share some
+    directories in :file:`/run` and :file:`/var` with this computer, into which
+    nothing is copied either.
     Other directories of this computer that are mounted in a container are not
     detected, so do not copy into them. What cannot be copied is skipped and you
     are notified.

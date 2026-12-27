@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -372,7 +373,12 @@ var container_markers = []string{"/run/.containerenv", "/.dockerenv", "/var/run/
 // a root directory of their own. It changes when the container is restarted,
 // which is fine, as that ends the daemons in it.
 var container_id = sync.OnceValue(func() string {
-	return container_id_for("/", container_markers)
+	markers := container_markers
+	// pods need not have a service account token, but always have this
+	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+		markers = append(slices.Clone(markers), "/")
+	}
+	return container_id_for("/", markers)
 })
 
 func container_id_for(root string, markers []string) string {

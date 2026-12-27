@@ -261,12 +261,12 @@ func TestDomainToolboxState(t *testing.T) {
 }
 
 func TestDomainPodState(t *testing.T) {
-	a, err := ParseAddress("k8s://p -c one --container two -cthree --container=four -n x")
+	a, err := ParseAddress("k8s://p -c one --container two -cthree --container=four -q -it --stdin=true --pod-running-timeout 5s -qc five -qcsix -tnx -n x --quiet")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd, err := a.engine_command("get", "pod")
-	if expected := []string{"kubectl", "get", "-n", "x", "pod"}; err != nil || !slices.Equal(cmd.Args, expected) {
+	if expected := []string{"kubectl", "get", "-nx", "-n", "x", "pod"}; err != nil || !slices.Equal(cmd.Args, expected) {
 		t.Errorf("Unexpected command: %q %v", cmd.Args, err)
 	}
 	bin := t.TempDir()
@@ -295,9 +295,9 @@ func TestDomainPodState(t *testing.T) {
 }
 
 func TestDomainInstanceList(t *testing.T) {
-	const output = "web-2,RUNNING\nweb,STOPPED\ndb,RUNNING\nvm,FROZEN\n"
+	const output = "web-2,RUNNING\nweb,STOPPED\ndb,RUNNING\nup,READY\nvm,FROZEN\nbad,ERROR\n"
 	for spec, expected := range map[string]container_state{
-		"incus://web": container_stopped, "incus://db": container_running, "incus://s:web-2": container_running, "incus://we": container_missing,
+		"incus://web": container_stopped, "incus://db": container_running, "incus://s:web-2": container_running, "lxd://up": container_running, "incus://we": container_missing,
 	} {
 		a, err := ParseAddress(spec)
 		if err != nil {
@@ -310,5 +310,26 @@ func TestDomainInstanceList(t *testing.T) {
 	a := Address{Scheme: "incus", Host: "vm"}
 	if _, err := a.parse_instance_list(output); err == nil || !strings.Contains(err.Error(), "paused") {
 		t.Errorf("Unexpected error: %v", err)
+	}
+	// not certain to be stopped
+	a.Host = "bad"
+	_, err := a.parse_instance_list(output)
+	if _, needs_user := errors.AsType[*needs_user_error](err); err == nil || needs_user {
+		t.Errorf("Unexpected error: %v", err)
+	}
+}
+
+func TestDomainSharedDirectories(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
+	for scheme, expected := range map[string][]string{
+		"podman":    nil,
+		"distrobox": {"/home/me", "/tmp"},
+		"toolbox":   {"/home/me", "/tmp", "/var/lib/flatpak"},
+	} {
+		// even a home directory of its own does not make these separate
+		actual := shared_directories(Address{Scheme: scheme}, "/other", false)
+		if (expected == nil && len(actual) != 0) || slices.ContainsFunc(expected, func(x string) bool { return !slices.Contains(actual, x) }) {
+			t.Errorf("Unexpected shared directories for %s: %q", scheme, actual)
+		}
 	}
 }
