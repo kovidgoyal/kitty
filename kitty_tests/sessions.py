@@ -582,7 +582,7 @@ class TestSessions(BaseTest):
             padding=EdgeWidths(),
             margin=EdgeWidths(),
         )
-        boss = SimpleNamespace(active_window_for_cwd=None, active_window=None)
+        boss = SimpleNamespace(active_window_for_cwd=None, active_window=None, child_monitor=Mock())
         child_window = SimpleNamespace(creation_spec=None)
         tab = SimpleNamespace(active_window=None, new_window=Mock(return_value=child_window))
 

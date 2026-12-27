@@ -945,6 +945,7 @@ class Boss:
         else:
             args = tuple(args)
             sw = self.args_to_special_window(args, cwd_from, launch_type='os-window') if args else None
+        self.child_monitor.ensure_room_for_child()
         startup_session = next(create_sessions(get_options(), special_window=sw, cwd_from=cwd_from))
         startup_session.session_name = ''
         ans = self.add_os_window(startup_session)

@@ -1003,6 +1003,28 @@ class BackgroundProcessTest(BaseTest):
                 self.ae(run(get_env(opts) or None), expected, args)
 
 
+class TooManyChildrenTest(BaseTest):
+    def test_nothing_is_created_when_there_are_too_many_children(self) -> None:
+        from kitty.boss import Boss
+        from kitty.tabs import Tab, TabManager
+
+        def full() -> None:
+            raise ValueError('Too many children')
+
+        boss = SimpleNamespace(child_monitor=SimpleNamespace(ensure_room_for_child=full))
+        # the fakes have nothing else, so doing anything before the check fails differently
+        tab, tm = SimpleNamespace(), SimpleNamespace()
+        with patch('kitty.tabs.get_boss', return_value=boss):
+            for func in (
+                lambda: Tab.new_window(tab),
+                lambda: Tab.add_domain_window(tab, None),
+                lambda: TabManager.new_tab.__wrapped__(tm),
+                lambda: Boss._new_os_window(boss, ()),
+            ):
+                with self.assertRaisesRegex(ValueError, 'Too many children'):
+                    func()
+
+
 class FirstWindowExitCodeTest(BaseTest):
     def test_first_window_exit_code_monitoring(self):
         from kitty.boss import Boss, FirstWindowExitCode

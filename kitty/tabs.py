@@ -1464,6 +1464,7 @@ class Tab:  # {{{
             hold_after_ssh=hold_after_ssh,
             domain=domain or '',
         )
+        get_boss().child_monitor.ensure_room_for_child()
         child = self.launch_child(
             use_shell=use_shell,
             cmd=cmd,
@@ -1532,6 +1533,7 @@ class Tab:  # {{{
         floating: FloatSpec | None = None,
     ) -> Window:
         "Create a window for a program that is already running in a domain, see new_window() for the arguments"
+        get_boss().child_monitor.ensure_room_for_child()
         window = Window(self, child, self.args, override_title=override_title)
         window.creation_spec = WindowCreationSpec(use_shell=False, cmd=list(child.unmodified_argv), override_title=override_title, domain=child.domain_address)
         self.init_modal_state(window, floating, overlay_for)
@@ -2738,6 +2740,8 @@ class TabManager:  # {{{
         location: str = 'last',
         title: str = '',
     ) -> Tab:
+        if not empty_tab:
+            get_boss().child_monitor.ensure_room_for_child()
         idx = len(self.tabs)
         tabs = tuple(self.tabs_to_be_shown_in_tab_bar)
         orig_active_tab_idx = 0

@@ -517,6 +517,7 @@ seen_session_paths: dict[str, str] = {}
 
 
 def create_session(boss: BossType, path: str) -> tuple[str, bool]:
+    boss.child_monitor.ensure_room_for_child()
     session_name = ''
     created_new_os_window = False
     for i, s in enumerate(create_sessions(get_options(), default_session=path)):
