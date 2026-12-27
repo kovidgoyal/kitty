@@ -1,0 +1,30 @@
+#!/usr/bin/env python
+# License: GPLv3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
+
+import json
+
+from kitty.constants import kitten_exe
+
+from .base import PTY, BaseTest
+
+
+class TestAsk(BaseTest):
+    def test_password_backspace(self):
+        for text, expected in (('abc', 'ab'), ('aé', 'a'), ('a日', 'a'), ('a😀', 'a')):
+            with self.subTest(text=text), PTY([kitten_exe(), 'ask', '--type=password', '--message=msg', '--prompt=prompt']) as pty:
+                pty.wait_till(lambda: 'prompt' in pty.screen_contents())
+                pty.write_to_child(f'{text}\x1b[127uZ\x1b[13u')
+                pty.wait_till(lambda: b'@kitty-kitten-result' in pty.received_bytes or b'"response"' in pty.received_bytes)
+                pty.wait_till_child_exits(require_exit_code=0)
+                self.assertIn(json.dumps(expected + 'Z')[1:-1].encode(), pty.received_bytes)
+
+    def test_pasting_into_kittens(self):
+        # the screen must not be drawn for every pasted character
+        text = 'some text ' * 100
+        for cmd in (['ask', '--type=line', '--message=msg'], ['unicode-input']):
+            with self.subTest(cmd=cmd), PTY([kitten_exe(), *cmd], columns=200) as pty:
+                pty.wait_till(lambda: 'msg' in pty.screen_contents() or 'Hex' in pty.screen_contents() or 'hex' in pty.screen_contents())
+                pty.received_bytes = b''
+                pty.write_to_child(f'\x1b[200~{text}\x1b[201~')
+                pty.wait_till(lambda: text.strip() in pty.screen_contents().replace('\n', ''))
+                self.assertLess(len(pty.received_bytes), 20 * len(text))

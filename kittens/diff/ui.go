@@ -632,7 +632,9 @@ func (self *Handler) draw_status_line() {
 
 func (self *Handler) on_text(text string, a, b bool) error {
 	if self.inputting_command {
-		defer self.draw_status_line()
+		if !b { // pasted text is added only at the end of the paste
+			defer self.draw_status_line()
+		}
 		return self.rl.OnText(text, a, b)
 	}
 	if self.statusline_message != "" {

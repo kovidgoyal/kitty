@@ -308,7 +308,7 @@ func (self *FontList) on_key_event(event *loop.KeyEvent) (err error) {
 }
 
 func (self *FontList) on_text(text string, from_key_event bool, in_bracketed_paste bool) (err error) {
-	if err = self.rl.OnText(text, from_key_event, in_bracketed_paste); err != nil {
+	if err = self.rl.OnText(text, from_key_event, in_bracketed_paste); err != nil || in_bracketed_paste {
 		return err
 	}
 	self.update_family_search()

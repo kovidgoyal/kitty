@@ -205,7 +205,7 @@ func get_save_path(prompt string) (result string, aborted bool, err error) {
 	}
 	lp.OnText = func(text string, from_key_event, in_bracketed_paste bool) error {
 		terr := rl.OnText(text, from_key_event, in_bracketed_paste)
-		if terr == nil {
+		if terr == nil && !in_bracketed_paste {
 			rl.Redraw()
 		}
 		return terr

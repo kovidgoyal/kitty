@@ -705,12 +705,12 @@ func (h *Handler) OnMouseEvent(event *loop.MouseEvent) (err error) {
 func (h *Handler) OnText(text string, from_key_event, in_bracketed_paste bool) (err error) {
 	switch h.state.screen {
 	case NORMAL:
-		if err = h.search_rl.OnText(text, from_key_event, in_bracketed_paste); err == nil {
+		if err = h.search_rl.OnText(text, from_key_event, in_bracketed_paste); err == nil && !in_bracketed_paste {
 			h.set_query(h.search_rl.AllText())
 			err = h.draw_screen()
 		}
 	case SAVE_FILE:
-		if err = h.rl.OnText(text, from_key_event, in_bracketed_paste); err == nil {
+		if err = h.rl.OnText(text, from_key_event, in_bracketed_paste); err == nil && !in_bracketed_paste {
 			err = h.draw_screen()
 		}
 	}

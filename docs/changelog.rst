@@ -444,6 +444,9 @@ Detailed list of changes
 - choose-files kitten: Fix files missing from the results when typing while the
   filesystem is being scanned
 
+- Kittens: Fix pasting of large text being slow and backspace corrupting passwords
+  that have non-ASCII characters
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

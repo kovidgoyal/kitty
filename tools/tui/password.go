@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
@@ -98,7 +99,8 @@ func ReadPassword(prompt string, kill_if_signaled bool) (password string, err er
 			event.Handled = true
 			if len(password) > 0 {
 				old_width := wcswidth.Stringwidth(password)
-				password = password[:len(password)-1]
+				_, sz := utf8.DecodeLastRuneInString(password)
+				password = password[:len(password)-sz]
 				new_width := wcswidth.Stringwidth(password)
 				delta := old_width - new_width
 				if delta > 0 {

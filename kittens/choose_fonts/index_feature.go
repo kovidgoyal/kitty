@@ -126,7 +126,7 @@ func (self *if_panel) on_key_event(event *loop.KeyEvent) (err error) {
 }
 
 func (self *if_panel) on_text(text string, from_key_event bool, in_bracketed_paste bool) (err error) {
-	if err = self.rl.OnText(text, from_key_event, in_bracketed_paste); err != nil {
+	if err = self.rl.OnText(text, from_key_event, in_bracketed_paste); err != nil || in_bracketed_paste {
 		return err
 	}
 	return self.draw_screen()
