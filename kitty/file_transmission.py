@@ -319,7 +319,8 @@ class FileTransmissionCommand:
                 yield base64_encode(val)
             elif k.type is str:
                 if k.metadata.get('base64'):
-                    yield base64_encode(val.encode('utf-8'))
+                    # file names can be arbitrary bytes
+                    yield base64_encode(val.encode('utf-8', 'surrogateescape'))
                 else:
                     yield safe_string(val)
             elif k.type is int:
@@ -348,7 +349,7 @@ class FileTransmissionCommand:
                 setattr(ans, field.name, int(val))
             elif field.type is str:
                 if field.metadata.get('base64'):
-                    sval = base64_decode(val).decode('utf-8')
+                    sval = base64_decode(val).decode('utf-8', 'surrogateescape')
                 else:
                     sval = safe_string(str(val, 'utf-8'))
                 setattr(ans, field.name, sval)
@@ -578,7 +579,7 @@ class DestFile:
             self.link_target += data
             self.bytes_written += len(data)
             if is_last:
-                lt = self.link_target.decode('utf-8', 'replace')
+                lt = self.link_target.decode('utf-8', 'surrogateescape')
                 base = self.make_parent_dirs()
                 self.unlink_existing_if_needed(force=True)
                 if lt.startswith('fid:'):
@@ -746,7 +747,7 @@ class SourceFile:
         self.target = b''
         self.open_file: io.BufferedReader | None = None
         if stat.S_ISLNK(self.stat.st_mode):
-            self.target = os.readlink(self.path).encode('utf-8')
+            self.target = os.readlink(self.path).encode('utf-8', 'surrogateescape')
         else:
             self.open_file = open(self.path, 'rb')
             if ftc.compression is Compression.zlib:

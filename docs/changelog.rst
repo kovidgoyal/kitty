@@ -436,6 +436,8 @@ Detailed list of changes
 - Fix kitty freezing while a program reads large amounts of data, such as images,
   from the clipboard, and parts of very large clipboard data being lost
 
+- transfer kitten: Fix files whose names are not valid UTF-8 not being transferred
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

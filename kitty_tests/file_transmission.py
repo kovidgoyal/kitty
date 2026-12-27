@@ -9,13 +9,14 @@ import stat
 import sys
 import tempfile
 import time
+import unittest
 from collections import namedtuple
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from kittens.transfer.rsync import Differ, Hasher, Patcher, parse_ftc
 from kittens.transfer.utils import set_paths
-from kitty.constants import kitten_exe
+from kitty.constants import is_macos, kitten_exe
 from kitty.file_transmission import Action, Compression, FileTransmissionCommand, FileType, TransmissionType, ZlibDecompressor
 from kitty.file_transmission import TestFileTransmission as FileTransmission
 
@@ -970,6 +971,25 @@ class TestFileTransmission(BaseTest):
         # mirroring
         self.setup_dirs()
         self.mirror_test(self.kitty_home, self.kitten_home)
+
+    @unittest.skipIf(is_macos, 'File names must be valid UTF-8 on macOS')
+    def test_transfer_file_names_that_are_not_utf8(self):
+        name, target = b'a\xff', b'missing\xfe'
+        for self.direction_receive in (False, True):
+            with self.subTest(receive=self.direction_receive):
+                self.setup_dirs()
+                src_home, dest_home = (self.kitty_home, self.kitten_home) if self.direction_receive else (self.kitten_home, self.kitty_home)
+                src, dest = os.path.join(os.fsencode(src_home), b'src'), os.path.join(os.fsencode(dest_home), b'dest')
+                os.mkdir(src)
+                os.mkdir(dest)
+                with open(os.path.join(src, name), 'wb') as f:
+                    f.write(b'data')
+                os.symlink(target, os.path.join(src, b'sym'))
+                with self.run_kitten(['~/src', f'{os.fsdecode(dest)}/']) as pty, pty:
+                    pty.wait_till_child_exits(require_exit_code=0)
+                with open(os.path.join(dest, b'src', name), 'rb') as f:
+                    self.ae(f.read(), b'data')
+                self.ae(os.readlink(os.path.join(dest, b'src', b'sym')), target)
 
     def test_transfer_send_directories_only(self):
         for confirm_paths in (False, True):
