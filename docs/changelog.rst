@@ -134,9 +134,6 @@ Detailed list of changes
   keyword and can be :ref:`viewed read-only <domain_read_only>` by other kitty
   instances. Use :code:`kitten domain` to list them (:iss:`11109`)
 
-- Domains: Files can be copied to them and the colors of their windows set, using
-  :ref:`domains.conf <domain_config>`
-
 - New rendering engine: kitty now renders with **Metal** on macOS and
   **Vulkan** on Linux and BSD, falling back to OpenGL and, on systems with no
   usable GPU such as virtual machines, to CPU rendering. Use the new

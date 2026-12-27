@@ -123,6 +123,8 @@ func language_for_name(name string) *grammars.LangEntry {
 		return nil
 	case "kitty", "kitty.conf":
 		return kitty_conf_language
+	case "domains.conf", "kitty-domains", "kitty_domains":
+		return kitty_domains_language
 	case "session", "kitty-session", "kitty_session":
 		return kitty_session_language
 	}
@@ -195,6 +197,9 @@ func language_for_path(path, text string, aliases map[string]string) *grammars.L
 		return highlightable_language(grammars.DetectLanguageByName("desktop"))
 	}
 	if is_kitty_conf(path) {
+		if is_kitty_domains_conf(path) {
+			return kitty_domains_language
+		}
 		return kitty_conf_language
 	}
 	if is_kitty_session(lbase) {
@@ -282,6 +287,8 @@ func tokenize(e *grammars.LangEntry, text string) ([]token, error) {
 	switch e {
 	case kitty_conf_language:
 		return tokenize_kitty_conf(text), nil
+	case kitty_domains_language:
+		return tokenize_kitty_domains_conf(text), nil
 	case kitty_session_language:
 		return tokenize_kitty_session(text), nil
 	}

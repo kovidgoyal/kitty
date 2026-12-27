@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -84,7 +85,8 @@ func TestLanguageDetection(t *testing.T) {
 		"kitty.conf": "kitty", "x/current-theme.conf": "kitty", "dark-theme.auto.conf": "kitty",
 		"/home/u/.config/kitty/pager.conf": "kitty", "/home/u/.config/kitty/themes/a.conf": "kitty",
 		"a.kitty-session": "kitty-session", "x/b.kitty_session": "kitty-session", "c.Session": "kitty-session",
-		"/custom/dir/a.conf": "kitty", "/other/a.conf": "hyprlang", "/home/u/.config/kitty/a.py": "python",
+		"/custom/dir/a.conf": "kitty", "/home/u/.config/kitty/domains.conf": "kitty-domains",
+		"/custom/dir/domains.conf": "kitty-domains", "/other/domains.conf": "hyprlang", "/other/a.conf": "hyprlang", "/home/u/.config/kitty/a.py": "python",
 	} {
 		e := language_for_path(path, "", aliases)
 		actual := ""
@@ -98,7 +100,7 @@ func TestLanguageDetection(t *testing.T) {
 	if e := language_for_path("script", "#!/usr/bin/env python3\nprint(1)", nil); e == nil || e.Name != "python" {
 		t.Fatalf("shebang detection failed: %v", e)
 	}
-	for _, name := range []string{"py", "python", "go", "sh", "js", "kitty", "session"} {
+	for _, name := range []string{"py", "python", "go", "sh", "js", "kitty", "session", "domains.conf"} {
 		if !HasLexer(name) {
 			t.Fatalf("no lexer for %s", name)
 		}
@@ -179,6 +181,34 @@ func describe_tokens(t *testing.T, src string, tokens []token) (ans []string) {
 		t.Fatalf("the tokens end at %d not %d", pos, len(src))
 	}
 	return
+}
+
+func TestKittyDomainsConfTokens(t *testing.T) {
+	src := strings.Join([]string{
+		"domain ssh://*@prod.* work", "color_scheme Red Alert",
+		`copy --glob --dest="a b" --exclude *.jpg --bad 'x y' z`, "include other.conf",
+	}, "\n")
+	actual := describe_tokens(t, src, tokenize_kitty_domains_conf(src))
+	var expected []string
+	e := func(tt TokenType, text string) { expected = append(expected, fmt.Sprintf("%d %s", tt, text)) }
+	e(KeywordDeclaration, "domain")
+	e(NameNamespace, "ssh://*@prod.*")
+	e(NameNamespace, "work")
+	e(NameVariable, "color_scheme")
+	e(LiteralString, "Red Alert")
+	e(NameVariable, "copy")
+	e(Name, "--glob")
+	e(Name, `--dest="a b"`)
+	e(Name, "--exclude")
+	e(LiteralString, "*.jpg")
+	e(Error, "--bad")
+	e(LiteralString, "'x y'")
+	e(LiteralString, "z")
+	e(CommentPreproc, "include")
+	e(NameNamespace, "other.conf")
+	if !slices.Equal(actual, expected) {
+		t.Fatalf("unexpected tokens:\n%s\nexpected:\n%s", strings.Join(actual, "\n"), strings.Join(expected, "\n"))
+	}
 }
 
 func TestKittyConfTokens(t *testing.T) {

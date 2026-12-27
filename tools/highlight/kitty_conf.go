@@ -21,6 +21,13 @@ import (
 // language, it has no grammar.
 var kitty_conf_language = &grammars.LangEntry{Name: "kitty"}
 
+// domains.conf has the syntax of the other config files, except for its domain
+// and copy lines, see kittens/ssh/domain_config.go
+var kitty_domains_language = &grammars.LangEntry{Name: "kitty-domains"}
+
+// Whether the file, which must be a kitty config file, is domains.conf
+func is_kitty_domains_conf(path string) bool { return filepath.Base(path) == "domains.conf" }
+
 // Whether the file is a config file of kitty or of one of its kittens, from
 // its name, or from it being a .conf file in a kitty config directory
 func is_kitty_conf(path string) bool {
@@ -184,6 +191,45 @@ func (self *conf_line) map_options() {
 	}
 }
 
+// The arguments of copy in domains.conf, which are those of the ssh kitten
+func (self *conf_line) copy_args() {
+	for w := self.peek(); w != ""; w = self.peek() {
+		if !strings.HasPrefix(w, "--") {
+			self.shell_word(LiteralString)
+			continue
+		}
+		name, _, has_value := strings.Cut(w[2:], "=")
+		switch strings.ReplaceAll(name, "_", "-") {
+		case "glob":
+			self.shell_word(Name)
+		case "dest", "exclude", "symlink-strategy":
+			self.shell_word(Name)
+			if !has_value {
+				self.shell_word(LiteralString)
+			}
+		default:
+			self.word(Error)
+		}
+	}
+}
+
+// Tokenize a line that differs in domains.conf, returning false for the others
+func (self *conf_line) tokenize_domains_line() bool {
+	switch self.peek() {
+	case "domain":
+		self.word(KeywordDeclaration)
+		for self.peek() != "" {
+			self.word(NameNamespace) // the patterns
+		}
+	case "copy":
+		self.word(NameVariable)
+		self.copy_args()
+	default:
+		return false
+	}
+	return true
+}
+
 func (self *conf_line) tokenize() {
 	if strings.HasPrefix(self.line, "#") {
 		// only a whole line is a comment, a # elsewhere is part of a value
@@ -222,13 +268,24 @@ func (self *conf_line) tokenize() {
 
 // The tokens covering all of the text of a config file
 func tokenize_kitty_conf(text string) []token {
+	return tokenize_conf_lines(text, false)
+}
+
+// The tokens covering all of the text of domains.conf
+func tokenize_kitty_domains_conf(text string) []token {
+	return tokenize_conf_lines(text, true)
+}
+
+func tokenize_conf_lines(text string, is_domains_conf bool) []token {
 	tokens := token_list{tokens: make([]token, 0, len(text)/8)}
 	var line strings.Builder
 	var segments []line_segment
 	flush := func() {
 		if len(segments) > 0 {
 			l := conf_line{line: line.String(), segments: segments, tokens: &tokens}
-			l.tokenize()
+			if !is_domains_conf || !l.tokenize_domains_line() {
+				l.tokenize()
+			}
 			line.Reset()
 			segments = segments[:0]
 		}
