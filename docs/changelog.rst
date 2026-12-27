@@ -274,6 +274,9 @@ Detailed list of changes
   with restoring the size, position and fullscreen state of OS windows on macOS
   and X11 (:pull:`11161`, :pull:`11167`)
 
+- Fix kitty quitting and crashing when a watcher opens a new OS window while
+  the last OS window is being closed
+
 - Fix several crashes, for example, when rendering with the text sizing protocol
   or when pressing a key immediately after clicking a hyperlink
   (:iss:`10953`, :pull:`10968`, :iss:`10976`, :iss:`11083`)

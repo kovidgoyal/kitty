@@ -2080,6 +2080,13 @@ process_pending_closes(ChildMonitor *self) {
         }
     }
     global_state.has_pending_closes = false;
+    // Python code run while closing, such as watchers, can create new OS
+    // windows, which the loop above does not visit
+    if (global_state.quit_request != IMPERATIVE_CLOSE_REQUESTED) {
+        for (size_t w = 0; w < global_state.num_os_windows; w++) {
+            if (global_state.os_windows[w].close_request != IMPERATIVE_CLOSE_REQUESTED) has_open_windows = true;
+        }
+    }
 #ifdef __APPLE__
     if (!OPT(macos_quit_when_last_window_closed)) {
         if (!has_open_windows && global_state.quit_request != IMPERATIVE_CLOSE_REQUESTED) has_open_windows = true;

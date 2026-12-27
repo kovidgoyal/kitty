@@ -2266,6 +2266,9 @@ PYWRAP0(destroy_global_data) {
     Py_CLEAR(global_state.boss);
     free(global_state.os_windows);
     global_state.os_windows = NULL;
+    // OS windows can still exist if they were created while quitting
+    global_state.num_os_windows = 0;
+    global_state.capacity = 0;
     Py_RETURN_NONE;
 }
 
