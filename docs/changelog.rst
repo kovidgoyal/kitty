@@ -374,6 +374,8 @@ Detailed list of changes
 - Fix carriage returns, line feeds and other control characters being drawn as symbols
   when the null mapping charset is selected with ``ESC ( U``
 
+- Scroll by one line for the ``SU`` and ``SD`` escape codes with a count of zero
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

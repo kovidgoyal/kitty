@@ -371,6 +371,14 @@
       {"ops": [["set", "cursor.y", 9]], "cursor": {"y": 9}},
       {"ops": [["reverse_index"]], "cursor": {"y": 8}}
     ]},
+    {"name": "scroll_with_zero_count", "screen": {"lines": 4}, "steps": [
+      {"screen": {}, "input": "a\\r\\nb\\r\\nc\\r\\nd\\x1b[1;3r\\x1b[S", "linebuf": "b\nc\n\nd"},
+      {"screen": {}, "input": "a\\r\\nb\\r\\nc\\r\\nd\\x1b[1;3r\\x1b[0S", "linebuf": "b\nc\n\nd"},
+      {"screen": {}, "input": "a\\r\\nb\\r\\nc\\r\\nd\\x1b[1;3r\\x1b[1S", "linebuf": "b\nc\n\nd"},
+      {"screen": {}, "input": "a\\r\\nb\\r\\nc\\r\\nd\\x1b[1;3r\\x1b[T", "linebuf": "\na\nb\nd"},
+      {"screen": {}, "input": "a\\r\\nb\\r\\nc\\r\\nd\\x1b[1;3r\\x1b[0T", "linebuf": "\na\nb\nd"},
+      {"screen": {}, "input": "a\\r\\nb\\r\\nc\\r\\nd\\x1b[1;3r\\x1b[1T", "linebuf": "\na\nb\nd"}
+    ]},
     {"name": "pending_wrap_on_restore", "screen": {"cols": 6, "lines": 3}, "steps": [
       {"comment": "A pending wrap survives a save and restore of the cursor", "screen": {}, "input": "violet!", "lines": {"0": "violet", "1": "!"}, "continued": {"1": true}},
       {"screen": {}, "input": "violet\\x1b[1;6H!", "lines": {"0": "viole!", "1": ""}, "continued": {"1": false}},

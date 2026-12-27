@@ -5491,6 +5491,7 @@ screen_index_without_adding_to_history(Screen *self) {
 void
 screen_scroll(Screen *self, unsigned int count) {
     // Scroll the screen up by count lines, not moving the cursor
+    if (count == 0) count = 1;
     unsigned int top = self->margin_top, bottom = self->margin_bottom;
     const bool add_to_history = self->linebuf == self->main_linebuf && self->margin_top == 0;
     // Scrolling up by more than the number of lines on screen blanks the
@@ -5570,7 +5571,7 @@ _reverse_scroll(Screen *self, unsigned int count, bool fill_from_scrollback) {
 
 void
 screen_reverse_scroll(Screen *self, unsigned int count) {
-    _reverse_scroll(self, count, false);
+    _reverse_scroll(self, MAX(1u, count), false);
 }
 
 void

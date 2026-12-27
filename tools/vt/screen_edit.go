@@ -59,7 +59,7 @@ func (self *Screen) Index() {
 }
 
 func (self *Screen) Scroll(count uint) {
-	count = min(count, self.lines)
+	count = min(max(1, count), self.lines)
 	add_to_history := self.adds_to_history()
 	for ; count > 0; count-- {
 		self.index_up(self.margin_top, self.margin_bottom, add_to_history)
@@ -103,7 +103,7 @@ func (self *Screen) reverse_scroll(count uint, fill_from_scrollback bool) {
 	}
 }
 
-func (self *Screen) ReverseScroll(n uint)                      { self.reverse_scroll(n, false) }
+func (self *Screen) ReverseScroll(n uint)                      { self.reverse_scroll(max(1, n), false) }
 func (self *Screen) ReverseScrollAndFillFromScrollback(n uint) { self.reverse_scroll(n, true) }
 
 func (self *Screen) NextLine() {
