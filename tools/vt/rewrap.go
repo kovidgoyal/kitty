@@ -588,6 +588,10 @@ func (r *rewrap_state) rewrap() {
 			r.join_bidi = line_bidi_record(r.src_line) != 0
 		}
 		r.begin_positions_in_src_row()
+		if r.src_x_limit == 0 {
+			// cursors are otherwise placed when the text of their line is copied
+			r.update_tracked_cursors(0, r.src_y, r.dest_y, 0)
+		}
 		if r.current_src_line_has_multline_cells || r.current_dest_line_has_multiline_cells {
 			r.multiline_copy_src_to_dest()
 		} else {

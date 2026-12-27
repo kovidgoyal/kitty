@@ -394,6 +394,9 @@ Detailed list of changes
 
 - Fix detected URLs ending at a wide character that is wrapped to the next line
 
+- Fix resizing moving the cursor out of a blank line that is between lines of text and
+  sometimes leaving a ``<`` in that line
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

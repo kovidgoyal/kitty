@@ -2359,17 +2359,18 @@ linebuf_is_line_continued(LineBuf *linebuf, index_type y) {
 }
 
 static bool
-preserve_blank_output_start_line(Cursor *cursor, LineBuf *linebuf) {
-    if (cursor->x == 0 && cursor->y < linebuf->ynum && !linebuf_is_line_continued(linebuf, cursor->y)) {
-        linebuf_init_line(linebuf, cursor->y);
-        if (!cell_has_text(linebuf->line->cpu_cells)) {
-            // we have a blank output start line, we need it to be preserved by
-            // reflow, so insert a dummy char
-            cell_set_char(linebuf->line->cpu_cells + cursor->x++, '<');
-            return true;
-        }
+preserve_blank_output_start_line(Cursor *cursor, LineBuf *linebuf, HistoryBuf *historybuf) {
+    if (cursor->x || cursor->y >= linebuf->ynum || linebuf_is_line_continued(linebuf, cursor->y)) return false;
+    if (!cursor->y && historybuf && history_buf_endswith_wrap(historybuf)) return false;
+    // only blank lines after the last line with text are not preserved by reflow
+    for (index_type y = linebuf->ynum; y-- > cursor->y;) {
+        linebuf_init_line(linebuf, y);
+        if (!line_is_empty(linebuf->line)) return false;
     }
-    return false;
+    // we have a blank output start line, we need it to be preserved by
+    // reflow, so insert a dummy char
+    cell_set_char(linebuf->line->cpu_cells + cursor->x++, '<');
+    return true;
 }
 
 static void
@@ -2381,6 +2382,8 @@ remove_blank_output_line_reservation_marker(Cursor *cursor, LineBuf *linebuf) {
         CPUCell *cells = linebuf_cpu_cells_for_line(linebuf, cursor->y);
 #define is_marker(x) (!cells[x].is_multicell && cell_is_char(cells + (x), '<'))
         index_type x = cursor->x ? MIN(cursor->x, linebuf->xnum) - 1 : 0;
+        // the cursor is kept inside the row when the marker is in its last cell
+        if (cursor->x + 1 == linebuf->xnum && is_marker(cursor->x)) x = cursor->x;
         if (!is_marker(x)) x = 0;
         if (is_marker(x)) cell_set_char(cells + x, 0);
 #undef is_marker
@@ -2453,11 +2456,12 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     index_type num_content_lines_before, num_content_lines_after;
     bool main_has_blank_line = false, alt_has_blank_line = false;
     if (is_main) {
-        main_has_blank_line = preserve_blank_output_start_line(self->cursor, self->linebuf);
-        if (self->alt_savepoint.is_valid) alt_has_blank_line = preserve_blank_output_start_line(&self->alt_savepoint.cursor, self->alt_linebuf);
+        main_has_blank_line = preserve_blank_output_start_line(self->cursor, self->linebuf, self->historybuf);
+        if (self->alt_savepoint.is_valid) alt_has_blank_line = preserve_blank_output_start_line(&self->alt_savepoint.cursor, self->alt_linebuf, NULL);
     } else {
-        if (self->main_savepoint.is_valid) main_has_blank_line = preserve_blank_output_start_line(&self->main_savepoint.cursor, self->main_linebuf);
-        alt_has_blank_line = preserve_blank_output_start_line(self->cursor, self->linebuf);
+        if (self->main_savepoint.is_valid)
+            main_has_blank_line = preserve_blank_output_start_line(&self->main_savepoint.cursor, self->main_linebuf, self->historybuf);
+        alt_has_blank_line = preserve_blank_output_start_line(self->cursor, self->linebuf, NULL);
     }
     unsigned int lines_after_cursor_before_resize = self->lines - self->cursor->y;
     CursorTrack cursor = {.before = {self->cursor->x, self->cursor->y}};
@@ -2479,6 +2483,8 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     if (is_main) {
         prompt_copy = (PyObject *)alloc_linebuf(self->lines, self->columns, self->text_cache);
         num_of_prompt_lines = prevent_current_prompt_from_rewrapping(self, (LineBuf *)prompt_copy, &num_of_prompt_lines_above_cursor);
+        // the marker is on the first of the lines of the prompt that are not above the cursor
+        if (num_of_prompt_lines && main_has_blank_line) cell_set_char(linebuf_cpu_cells_for_line((LineBuf *)prompt_copy, num_of_prompt_lines_above_cursor), 0);
     }
     RAII_ALLOC(TrackedPosition, image_positions, NULL);
     TrackedPositions main_images;

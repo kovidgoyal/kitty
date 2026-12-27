@@ -521,6 +521,8 @@ rewrap(Rewrap *r) {
             else first_dest_line(r);
         } else r->join_bidi_record = line_has_bidi_record(&r->src.line.attrs, &r->src.line);
         begin_positions_in_src_row(r);
+        // cursors are otherwise placed when the text of their line is copied
+        if (!r->src_x_limit) update_tracked_cursors(r, 0, r->src.y, r->dest.y, 0);
         if (r->current_src_line_has_multline_cells || r->current_dest_line_has_multiline_cells) multiline_copy_src_to_dest(r);
         else fast_copy_src_to_dest(r);
         // those after the text of the line stay at the same distance from its end
