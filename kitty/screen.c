@@ -3491,7 +3491,8 @@ screen_designate_charset(Screen *self, uint32_t which, uint32_t as) {
 
 static uint32_t
 map_char(Screen *self, const uint32_t ch) {
-    return UNLIKELY(self->charset.current && ch < 256) ? self->charset.current[ch] : ch;
+    // BEL to SI are control chars in all charsets
+    return UNLIKELY(self->charset.current && ch < 256 && (ch < BEL || ch > SI)) ? self->charset.current[ch] : ch;
 }
 
 static bool batched_non_ascii_draw_disabled_for_tests = false;

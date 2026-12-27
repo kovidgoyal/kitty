@@ -371,6 +371,9 @@ Detailed list of changes
 - Fix text being lost or joined to the text before it when it comes after a character that
   could not be drawn, such as a combining character that does not fit in its cell
 
+- Fix carriage returns, line feeds and other control characters being drawn as symbols
+  when the null mapping charset is selected with ``ESC ( U``
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
