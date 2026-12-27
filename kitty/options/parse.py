@@ -1205,6 +1205,9 @@ class Parser:
     def mouse_hide_wait(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['mouse_hide_wait'] = mouse_hide_wait(val)
 
+    def multi_key_hint_delay(self, val: str, ans: dict[str, typing.Any]) -> None:
+        ans['multi_key_hint_delay'] = int(val)
+
     def narrow_symbols(self, val: str, ans: dict[str, typing.Any]) -> None:
         for k, v in narrow_symbols(val):
             ans["narrow_symbols"][k] = v

@@ -1557,6 +1557,9 @@ class Screen:
 def set_tab_bar_render_data(os_window_id: int, screen: Screen, left: int, top: int, right: int, bottom: int) -> None:
     pass
 
+def set_key_hint_render_data(os_window_id: int, owner: int, screen: Screen | None, left: int = 0, top: int = 0) -> bool: ...
+def test_key_hint_render_data(old_owner: int, old_screen: Screen | None, drawn: bool, owner: int, screen: Screen | None) -> bool: ...
+def key_hints_visible(os_window_id: int, owner: int) -> bool: ...
 def set_window_title_bar_render_data(os_window_id: int, tab_id: int, window_id: int, screen: Screen, left: int, top: int, right: int, bottom: int) -> None:
     pass
 

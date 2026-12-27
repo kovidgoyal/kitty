@@ -424,6 +424,7 @@ option_names = (
     'momentum_scroll',
     'mouse_hide_wait',
     'mouse_map',
+    'multi_key_hint_delay',
     'narrow_symbols',
     'new_windows_inherit',
     'notify_on_cmd_finish',
@@ -647,6 +648,7 @@ class Options:
     mark3_foreground: Color = Color(0, 0, 0)
     momentum_scroll: float = 0.96
     mouse_hide_wait: MouseHideWait = MouseHideWait(hide_wait=0.0, show_wait=0.0, show_threshold=40, scroll_show=True) if is_macos else MouseHideWait(hide_wait=3.0, show_wait=0.0, show_threshold=40, scroll_show=True)
+    multi_key_hint_delay: int = -1
     new_windows_inherit: frozenset[str] = frozenset({})
     notify_on_cmd_finish: NotifyOnCmdFinish = NotifyOnCmdFinish(when='never', duration=5.0, action='notify', cmdline=(), clear_on=('focus', 'next'))
     open_url_with: list[str] = ['default']
