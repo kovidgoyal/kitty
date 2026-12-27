@@ -820,6 +820,15 @@ class TestScreen(BaseTest):
         parse_bytes(s, b'\x1b[?2026l')
         self.assertTrue(s.has_scrollbar(False))
 
+    def test_extending_multiline_selection_moves_nearest_end(self):
+        s = self.create_screen(cols=10, lines=20)
+        parse_bytes(s, b'\r\n'.join(b'x' * 10 for i in range(20)))
+        for y, first, last in ((0, 0, 16), (4, 4, 16), (14, 2, 14), (19, 2, 19)):
+            s.start_selection(0, 2)
+            s.update_selection(9, 16, False, True)
+            s.update_selection(5, y, True, True, True)
+            self.ae(len(s.text_for_selection()), last - first + 1, y)
+
     def test_selection_not_dirty_after_render(self):
         # Regression test for https://github.com/kovidgoyal/kitty/issues/10714
         # selections were considered dirty on every frame when scrolled back,

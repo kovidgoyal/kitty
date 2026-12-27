@@ -365,6 +365,9 @@ Detailed list of changes
 - Fix the right edge of some glyphs being cut off in right aligned or centered
   fractionally scaled text
 
+- Fix extending a multi-line selection, by default with a right click, sometimes
+  moving the end that is further away
+
 - Graphics protocol: :ref:`Specify <graphics_resize>` how images behave when the
   window is resized or the font size changes: they now move with the text they
   are placed in and remain in the same cells. Also fix various bugs with images,

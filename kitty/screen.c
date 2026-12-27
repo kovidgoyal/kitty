@@ -7778,19 +7778,8 @@ selection_boundary_less_than(const SelectionBoundary *a, const SelectionBoundary
 
 static index_type
 num_cells_between_selection_boundaries(const Screen *self, const SelectionBoundary *a, const SelectionBoundary *b) {
-    const SelectionBoundary *before, *after;
-    if (selection_boundary_less_than(a, b)) {
-        before = a;
-        after = b;
-    } else {
-        before = b;
-        after = a;
-    }
-    index_type ans = 0;
-    if (before->y + 1 < after->y) ans += self->columns * (after->y - before->y - 1);
-    if (before->y == after->y) ans += after->x - before->x;
-    else ans += (self->columns - before->x) + after->x;
-    return ans;
+    // y values are absolutized, so older lines have higher values
+    return abs((int)(self->columns * (a->y - b->y) + b->x - a->x));
 }
 
 static index_type
