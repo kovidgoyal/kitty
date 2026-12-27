@@ -100,11 +100,12 @@ func has_upper_case_text(query string, regex bool) bool {
 }
 
 // The non-empty matches of the regular expression in the text of a line, at
-// most the first most of them if most is not negative. Empty matches count
+// most the first most of them if most is not negative. An empty match is only
+// kept in a line without text, so that ^$ finds blank lines. Empty matches count
 // towards most, so only use it with expressions that cannot match empty text.
 func find_in_line(re *regexp.Regexp, line int, text []byte, ans []Match, most int) []Match {
 	for _, m := range re.FindAllIndex(text, most) {
-		if m[1] > m[0] {
+		if m[1] > m[0] || len(text) == 0 {
 			ans = append(ans, Match{line, m[0], m[1]})
 		}
 	}
@@ -446,9 +447,12 @@ func (self *Search) run(input_done func() bool, changed func()) {
 	// whether the lines are the last ones, once the input ended
 	last := false
 	add_matches := func(line int, text []byte) bool {
+		if last && line == sc.w.last_line() && len(text) == 0 {
+			// not a line, there is nothing after the last newline
+			return !too_many()
+		}
 		if self.Invert {
-			// not a line, if there is nothing after the last newline
-			if !self.re.Match(text) && !(last && line == sc.w.last_line() && len(text) == 0) {
+			if !self.re.Match(text) {
 				found = append(found, Match{line, 0, 0})
 			}
 			return !too_many()

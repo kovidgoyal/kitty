@@ -228,6 +228,11 @@ func (self *View) position_in_line(line, offset int) (row, column int, ok bool) 
 			return false
 		}
 		r.text(&lt)
+		if offset == 0 && len(lt.text) == 0 {
+			// a blank line, which has no chars, is shown at its start
+			row, column, ok = r.row, 0, true
+			return false
+		}
 		if before+len(lt.text) > offset {
 			var x uint
 			row, x, ok = lt.position_of(offset - before)
