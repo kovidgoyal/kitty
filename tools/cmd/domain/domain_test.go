@@ -370,6 +370,23 @@ func TestDomainAttach(t *testing.T) {
 	d.expect_exit()
 }
 
+func TestDomainPagerHistory(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	uid, conn := c.run(`i=0; while [ $i -lt 50 ]; do i=$((i+1)); echo "line $i."; done; read x`, func(a *NewWindowArgs) {
+		a.Scrollback, a.PagerHistorySize = 1, 4096
+	})
+	read_until(t, conn, "line 50.")
+	if err := c.Request("detach", WindowArgs{uid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// the first line is in neither the screen nor the scrollback
+	conn, _ = c.attach(uid)
+	if state := read_until(t, conn, "line 50."); !strings.Contains(state, "line 1.") {
+		t.Fatalf("The pager history was not restored: %#v", state)
+	}
+}
+
 //kitty:race
 func TestDomainExitWhileDetached(t *testing.T) {
 	d := run_daemon(t)

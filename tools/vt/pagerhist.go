@@ -5,6 +5,7 @@ package vt
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
@@ -202,7 +203,7 @@ func (self *HistoryBuf) SetPagerHistorySize(sz uint) {
 	if sz == 0 {
 		self.pagerhist = nil
 	} else {
-		self.pagerhist = &pager_history{maximum_size: int(sz)}
+		self.pagerhist = &pager_history{maximum_size: int(min(sz, math.MaxInt))}
 	}
 }
 

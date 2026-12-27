@@ -252,10 +252,13 @@ type NewWindowArgs struct {
 	UnmodifiedArgv []string `json:"unmodified_argv,omitempty"`
 	// The full environment of the program, as KEY=VALUE. The daemon sets the
 	// variables that are for communicating with kitty, see remote_control.go.
-	Env               []string     `json:"env"`
-	Cwd               string       `json:"cwd"`
-	Size              WindowSize   `json:"size"`
-	Scrollback        uint         `json:"scrollback"`
+	Env        []string   `json:"env"`
+	Cwd        string     `json:"cwd"`
+	Size       WindowSize `json:"size"`
+	Scrollback uint       `json:"scrollback"`
+	// The maximum size in bytes of the history of lines that no longer fit in
+	// the scrollback, zero for none. See scrollback_pager_history_size in kitty.conf.
+	PagerHistorySize  uint         `json:"pager_history_size,omitempty"`
 	CloseOnChildDeath bool         `json:"close_on_child_death"`
 	Terminal          TerminalInfo `json:"terminal"`
 	TakeControl       bool         `json:"take_control"`

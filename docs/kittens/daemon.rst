@@ -921,6 +921,12 @@ Logging out
     run ``loginctl enable-linger``, once. For domains on other computers, run it
     there.
 
+Scrollback
+    The domain keeps as much scrollback for a window as the kitty that created it
+    was configured to, see :opt:`scrollback_lines` and
+    :opt:`scrollback_pager_history_size`. It is what you get back when you
+    connect to the window again.
+
 Environment variables
     :envvar:`KITTY_PID` and :envvar:`KITTY_WINDOW_ID` are not set for programs
     run in a domain, since they can outlive the kitty instance that started

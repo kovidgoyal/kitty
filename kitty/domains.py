@@ -1542,6 +1542,7 @@ class DomainChild(BaseChild):
             'stdin': base64_encode(self.stdin, True).decode('ascii') if isinstance(self.stdin, bytes) else None,
             'size': self.window_size,
             'scrollback': opts.scrollback_lines,
+            'pager_history_size': opts.scrollback_pager_history_size,
             'close_on_child_death': opts.close_on_child_death,
             'terminal': terminal_info(get_boss().domains.colors_for(self.domain.address)),
             'take_control': take_control,

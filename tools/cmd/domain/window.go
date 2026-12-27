@@ -189,6 +189,7 @@ func (d *daemon) new_window_with_screen(uid string, args *NewWindowArgs, termina
 	if w.screen, err = vt.NewScreen(uint(size.Columns), uint(size.Lines), args.Scrollback); err != nil {
 		return nil, err
 	}
+	w.screen.SetScrollbackPagerHistorySize(args.PagerHistorySize)
 	w.stuck.parent = &d.stuck
 	w.host = &screen_host{Screen: w.screen, terminal: TerminalInfo{DA1: "?62;c"}}
 	w.host.set_terminal(terminal)
