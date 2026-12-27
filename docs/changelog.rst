@@ -292,7 +292,7 @@ Detailed list of changes
   :pull:`11191`)
 
 - Fix changes to text attributes made with DECCARA not being displayed until
-  more text is written
+  more text is written, and text made blinking with it not blinking
 
 - Fix various keyboard, mouse, touch and drag and drop problems on Wayland, X11,
   XWayland and macOS, including with input methods and text expanders
