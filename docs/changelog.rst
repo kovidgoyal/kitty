@@ -430,6 +430,9 @@ Detailed list of changes
 - bash integration: Fix ``set -e`` or ``set -u`` in the bash startup files breaking the
   integration or making the shell exit
 
+- Fix kitty freezing while the :doc:`transfer </kittens/transfer>` kitten
+  receives large files
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

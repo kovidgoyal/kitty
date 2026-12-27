@@ -536,6 +536,53 @@ class TestFileTransmission(BaseTest):
             received = b''.join(x['data'] for x in ft.test_responses)
             self.ae(received.decode('utf-8'), src)
 
+    def test_sending_large_files(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        from kitty.file_transmission import FileTransmission
+        from kitty.utils import MAX_QUEUED_DATA
+
+        class Screen:
+            write_buf_used = 0
+
+            def send_escape_code_to_child(self, code, data):
+                self.write_buf_used += sum(map(len, data))
+                received.append(''.join(x if isinstance(x, str) else x.decode() for x in data))
+                return True
+
+        received, screen, timers = [], Screen(), []
+        src = os.path.join(self.tdir, 'src.bin')
+        data = os.urandom(3 * MAX_QUEUED_DATA)
+        with open(src, 'wb') as f:
+            f.write(data)
+        ft = FileTransmission(1)
+        ft.callback_after = lambda callback, timeout=0: timers.append(callback) or len(timers)
+        ft.start_send = lambda asd_id: ft.handle_receive_confirmation(True, asd_id)
+        boss = SimpleNamespace(window_id_map={1: SimpleNamespace(screen=screen)})
+        with patch('kitty.file_transmission.get_boss', lambda: boss):
+            ft.handle_serialized_command(serialized_cmd(action='receive', size=1))
+            ft.active_sends['test'].metadata_sent = True
+            received.clear()
+            for file_id in 'ab':
+                ft.handle_serialized_command(serialized_cmd(action='file', file_id=file_id, name=src))
+            self.assertTrue(timers)
+            while timers:
+                self.assertLess(screen.write_buf_used, MAX_QUEUED_DATA + 8192)
+                self.ae(len(timers), 1)
+                screen.write_buf_used = 0
+                timers.pop()(None)
+            files = {'a': b'', 'b': b''}
+            for x in received:
+                cmd = FileTransmissionCommand.deserialize(x.partition(';')[2])
+                files[cmd.file_id] += cmd.data
+            self.assertTrue(files == {'a': data, 'b': data})
+            # an error while sending the rest of a file
+            ft.handle_serialized_command(serialized_cmd(action='file', file_id='c', name=src))
+            ft.active_sends['test'].next_chunk = Mock(side_effect=OSError)
+            timers.pop()(None)
+            self.assertFalse(ft.active_sends)
+
     def test_check_bypass(self):
         import json
         from base64 import b85encode

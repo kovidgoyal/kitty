@@ -27,7 +27,7 @@ from kitty.fast_data_types import ESC_OSC, FILE_TRANSFER_CODE, AES256GCMDecrypt,
 from kitty.types import run_once
 from kitty.typing_compat import ReadableBuffer, WriteableBuffer
 
-from .utils import log_error
+from .utils import MAX_QUEUED_DATA, log_error
 
 EXPIRE_TIME = 10  # minutes
 MAX_ACTIVE_RECEIVES = MAX_ACTIVE_SENDS = 10
@@ -895,6 +895,7 @@ class FileTransmission:
         self.active_sends: dict[str, ActiveSend] = {}
         self.pending_receive_responses: Deque[FileTransmissionCommand] = deque()
         self.pending_timer: int | None = None
+        self.pump_timer: int | None = None
 
     def callback_after(self, callback: Callable[[int | None], None], timeout: float = 0) -> int | None:
         return add_timer(callback, timeout, False)
@@ -1054,11 +1055,15 @@ class FileTransmission:
             ftc.id = asd.id
             if not self.write_ftc_to_child(ftc, use_pending=False):
                 asd.return_chunk(ftc)
-                self.callback_after(self.pump_sends, 0.05)
+                if self.pump_timer is None:
+                    self.pump_timer = self.callback_after(self.pump_sends, 0.01)
                 break
 
     def pump_sends(self, timer_id: int | None) -> None:
-        for asd in self.active_sends.values():
+        self.pump_timer = None
+        if self.window_id not in get_boss().window_id_map:
+            return
+        for asd in tuple(self.active_sends.values()):
             if asd.metadata_sent:
                 self.pump_send_chunks(asd)
 
@@ -1239,6 +1244,8 @@ class FileTransmission:
         boss = get_boss()
         window = boss.window_id_map.get(self.window_id)
         if window is not None:
+            if not use_pending and window.screen.write_buf_used > MAX_QUEUED_DATA:
+                return False
             data = tuple(payload.get_serialized_fields(prefix_with_osc_code=True))
             queued = window.screen.send_escape_code_to_child(ESC_OSC, data)
             if not queued:

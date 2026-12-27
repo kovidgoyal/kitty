@@ -60,6 +60,9 @@ if TYPE_CHECKING:
 else:
     Options = object
 
+# large replies are queued in pieces of this size as the program reads them, so that they do not block the UI
+MAX_QUEUED_DATA = 1024 * 1024
+
 
 class Flag:
     def __init__(self, initial_val: bool = True) -> None:
