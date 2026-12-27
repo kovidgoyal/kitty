@@ -593,8 +593,15 @@ func (self *Screen) extend_url(cfg *URLConfig, line Line, x, y *uint, sentinel r
 		xnum := uint(len(line.Cells))
 		in_hostname := last_hostname_char_pos >= xnum
 		has_newline := line.Cells[xnum-1].W1.Next_char_was_wrapped() == 0
-		if line.next_char_pos(*x, 1) < xnum || (!newlines_allowed && has_newline) {
+		if has_newline && !newlines_allowed {
 			break
+		}
+		// a wide char that did not fit on the line leaves blank cells at its end
+		num_blanks := uint(0)
+		if limit := line.next_char_pos(*x, 1); limit < xnum {
+			if num_blanks = xnum - limit; has_newline || xlimit_for_line(line.Cells) > limit {
+				break
+			}
 		}
 		next_line_starts_with_url_chars := false
 		if *y+2*scale < self.lines {
@@ -612,6 +619,9 @@ func (self *Screen) extend_url(cfg *URLConfig, line Line, x, y *uint, sentinel r
 			break
 		}
 		line = self.VisualLine(*y + scale)
+		if num_blanks > 0 && blanks_are_text(num_blanks, line.Cells) {
+			break
+		}
 		if in_hostname {
 			last_hostname_char_pos = line.find_char(0, '/')
 			if last_hostname_char_pos < xnum {

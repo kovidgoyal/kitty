@@ -631,6 +631,18 @@
       {"ops": [["detect_url", 20, 0], ["current_url_text"]], "result": null},
       {"ops": [["detect_url", 17, 0], ["current_url_text"]], "result": "https://ex.com/ab"}
     ]},
+    {"name": "detect_url_with_wrapped_wide_chars", "steps": [
+      {"screen": {"cols": 16, "lines": 5}, "comment": "A wide char that does not fit on the line leaves a blank cell", "input": "http://ab.c/def旦zz end"},
+      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "http://ab.c/def旦zz"},
+      {"screen": {"cols": 16, "lines": 5}, "comment": "On several lines", "input": "http://ab.c/def旦旦旦旦旦旦旦z旦z end"},
+      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "http://ab.c/def旦旦旦旦旦旦旦z旦z"},
+      {"screen": {"cols": 16, "lines": 5}, "comment": "A blank written before a wrapped narrow char ends the URL", "input": "http://ab.c/def zz end"},
+      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "http://ab.c/def"},
+      {"screen": {"cols": 16, "lines": 5}, "comment": "As does a blank written before a wide char", "input": "http://ab.c/de  旦zz end"},
+      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "http://ab.c/de"},
+      {"screen": {"cols": 16, "lines": 5}, "comment": "And a line break", "input": "http://ab.c/def\\r\\n\\xe6\\x97\\xa6zz end"},
+      {"ops": [["detect_url", 3, 0], ["current_url_text"]], "result": "http://ab.c/def"}
+    ]},
     {"name": "detect_url_regex", "steps": [
       {"screen": {"cols": 30, "lines": 5, "scrollback": 5, "options": {"detect_url_regex": ["[[:alnum:]_./-]+\\.[[:alnum:]]+:[0-9]+"]}}, "comment": "The expressions match text that is not a URL, under the mouse", "input": "see src/foo.py:42 here"},
       {"ops": [["detect_url", 4, 0], ["current_url_text"]], "result": "src/foo.py:42"},

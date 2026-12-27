@@ -8602,7 +8602,9 @@ extend_url(
     while (count++ < 20) {
         bool in_hostname = last_hostname_char_pos >= line->xnum;
         has_newline = !line->cpu_cells[line->xnum - 1].next_char_was_wrapped;
-        if (next_char_pos(line, *x, 1) < line->xnum || (!newlines_allowed && has_newline)) break;
+        // a wide char that did not fit on the line leaves blank cells at its end
+        const index_type limit = next_char_pos(line, *x, 1), num_blanks = limit < line->xnum ? line->xnum - limit : 0;
+        if (has_newline ? (num_blanks || !newlines_allowed) : (num_blanks && xlimit_for_line(line) > limit)) break;
         bool next_line_starts_with_url_chars = false;
         line = screen_visual_line(screen, *y + 2 * scale);
         if (line) {
@@ -8613,7 +8615,7 @@ extend_url(
                 next_line_starts_with_url_chars = false;
         }
         line = screen_visual_line(screen, *y + scale);
-        if (!line) break;
+        if (!line || (num_blanks && blanks_are_text(num_blanks, line->cpu_cells, line->xnum))) break;
         if (in_hostname) {
             last_hostname_char_pos = find_char(line, 0, '/');
             if (last_hostname_char_pos < line->xnum) {
