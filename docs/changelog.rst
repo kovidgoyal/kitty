@@ -365,6 +365,9 @@ Detailed list of changes
 - Fix text after a private use character followed by a space more than one cell wide
   being drawn too far to the left
 
+- Fix flags drawn after moving the cursor past cells without any text being drawn as
+  two separate letters
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

@@ -1325,6 +1325,25 @@ class TestScreen(BaseTest):
             parse_bytes(s, b'\x1b(0')
             self.ae(q, frame_with_all_lines_rendered(s))
 
+    def draw_whole_and_in_parts(self, text, cols=20, lines=5):
+        # The result must not depend on how the input is split into chunks
+        data = text.encode()
+        whole, in_parts = self.create_screen(cols, lines), self.create_screen(cols, lines)
+        parse_bytes(whole, data)
+        for i in range(len(data)):
+            parse_bytes(in_parts, data[i : i + 1])
+        self.ae([str(whole.line(y)) for y in range(lines)], [str(in_parts.line(y)) for y in range(lines)])
+        self.ae((whole.cursor.x, whole.cursor.y), (in_parts.cursor.x, in_parts.cursor.y))
+        return whole
+
+    def test_drawing_graphemes_after_unwritten_cells(self):
+        flag = '\U0001f1ee\U0001f1f3'
+        s = self.draw_whole_and_in_parts(f'\x1b[5G{flag}{flag}x')
+        self.ae((str(s.line(0)), s.cursor.x), (f'    {flag}{flag}x', 9))
+        # a flag after a prepended char is part of the same grapheme
+        s = self.draw_whole_and_in_parts(f'a\u0600{flag}x')
+        self.ae(str(s.line(0)), f'a\u0600{flag}x')
+
     def test_wrapping_serialization(self):
         from kitty.window import as_text
 
