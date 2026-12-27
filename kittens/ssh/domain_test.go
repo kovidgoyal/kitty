@@ -28,7 +28,7 @@ func TestSSHCommandForDomain(t *testing.T) {
 		}
 	}
 	set_conf("")
-	c, err := CommandForDomain("host.test", "me", "23", []string{"-o", "A=b", "-4"}, "a b", false)
+	c, err := CommandForDomain("host.test", "me", "23", []string{"-o", "A=b", "-4"}, "a b", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,12 +39,12 @@ func TestSSHCommandForDomain(t *testing.T) {
 		t.Errorf("Unexpected ssh command: %s", c.Argv)
 	}
 	for _, bad := range [][]string{{"-V"}, {"--nope"}, {"other.host"}} {
-		if _, err := CommandForDomain("h", "", "", bad, "", false); err == nil {
+		if _, err := CommandForDomain("h", "", "", bad, "", false, false); err == nil {
 			t.Errorf("The options %q did not cause an error", bad)
 		}
 	}
 	set_conf("hostname delegated\ndelegate ssh\n")
-	if _, err := CommandForDomain("delegated", "", "", nil, "", false); err == nil {
+	if _, err := CommandForDomain("delegated", "", "", nil, "", false, false); err == nil {
 		t.Error("Using a delegated host did not cause an error")
 	}
 
@@ -57,7 +57,7 @@ func TestSSHCommandForDomain(t *testing.T) {
 	run_in := func(home, interpreter, in_path, installed, nightly string) (string, string, error) {
 		t.Helper()
 		set_conf("interpreter " + interpreter + "\nlogin_shell sh\nenv MY_VAR=x y\nremote_kitty no\n")
-		c, err := CommandForDomain("host.test", "", "", nil, "a b", false)
+		c, err := CommandForDomain("host.test", "", "", nil, "a b", false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,5 +164,99 @@ func TestSSHCommandForDomain(t *testing.T) {
 
 	if out, errs, err := run("sh", old_kitten, "", old_kitten); err == nil || !strings.Contains(errs, "no kitten that supports domains") {
 		t.Fatalf("Unexpected output with an old kitten: %#v and STDERR: %s", out, errs)
+	}
+}
+
+func TestDomainSettings(t *testing.T) {
+	conf := t.TempDir()
+	t.Setenv("KITTY_CONFIG_DIRECTORY", conf)
+	write := func(name, text string) string {
+		t.Helper()
+		path := filepath.Join(conf, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// absolute paths, as the location of the config directory is cached
+	red := write("red.conf", "background #ff0000\nfont_size 12\n")
+	blue := write("blue.conf", "background #0000ff\n")
+	path := write("domains.conf", "color_scheme "+red+"\ndomain ssh://*@prod.* other\ncopy a\n"+
+		"domain work\ncopy b\ncolor_scheme "+red+"\ncolor_scheme_dark "+blue+"\nnope x\n")
+	load := func(address string, names ...string) *DomainSettings {
+		t.Helper()
+		ans, bad_lines, err := LoadDomainSettings(address, names, path)
+		if err != nil || len(bad_lines) != 1 {
+			t.Fatal(bad_lines, err)
+		}
+		return ans
+	}
+	for address, expected := range map[string]string{"ssh://me@prod.example.com/x": "a", "ssh://me@prod.x -o A=b": "a", "ssh://prod.x": ""} {
+		if actual := strings.Join(load(address).Copy, " "); actual != expected {
+			t.Errorf("Unexpected files for %s: %#v", address, actual)
+		}
+	}
+	if s := load("local:x"); s.ColorScheme != red || len(s.Copy) != 0 {
+		t.Errorf("Unexpected settings without a matching block: %#v", s)
+	}
+	// the last block that matches, on its own
+	s := load("ssh://me@prod.x", "work")
+	colors, err := s.Colors()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(s.Copy, " ") != "b" || colors["dark"]["background"] == colors["light"]["background"] || colors["light"]["background"] != colors["no_preference"]["background"] {
+		t.Errorf("Unexpected settings: %#v %v", s, colors)
+	}
+	if colors, err = load("x", "other").Colors(); err != nil || len(colors) != 0 {
+		t.Errorf("Unexpected colors: %v %v", colors, err)
+	}
+}
+
+func TestDomainCopy(t *testing.T) {
+	conf, home := t.TempDir(), t.TempDir()
+	t.Setenv("KITTY_CONFIG_DIRECTORY", conf)
+	source := filepath.Join(home, "source")
+	for path, text := range map[string]string{source: "hello", filepath.Join(conf, "ssh.conf"): "remote_kitty no\ncopy --dest from-ssh-conf " + source + "\n"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	extra, errs := (&DomainSettings{Copy: []string{"--dest sub/extra " + source, "/does/not/exist"}}).CopyInstructions()
+	if len(errs) != 1 || len(extra) != 1 {
+		t.Fatal(extra, errs)
+	}
+	for _, copy_files := range []bool{true, false} {
+		c, err := CommandForDomain("h.test", "", "", nil, "x", false, copy_files, extra...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		remote := t.TempDir()
+		if err = os.WriteFile(filepath.Join(remote, "kitten"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", "-c", strings.Join(c.Argv[slices.Index(c.Argv, "--")+2:], " "))
+		cmd.Env = []string{"HOME=" + remote, "PATH=" + remote + ":/usr/bin:/bin", "SHELL=/bin/sh"}
+		cmd.Stdin = strings.NewReader(c.Input)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatal(string(output), err)
+		}
+		for _, name := range []string{"from-ssh-conf", "sub/extra"} {
+			if data, err := os.ReadFile(filepath.Join(remote, name)); (string(data) == "hello") != copy_files {
+				t.Errorf("Unexpected %s when copy_files is %v: %#v %v", name, copy_files, string(data), err)
+			}
+		}
+	}
+	// files in a shared home directory are not replaced with themselves
+	same, errs := (&DomainSettings{Copy: []string{source, "--dest elsewhere " + source}}).CopyInstructions()
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	same[0].arcname = get_arcname(source, "", home)
+	if q := FilesNotAlreadyThere(same, home, home); len(q) != 1 || q[0] != same[1] {
+		t.Errorf("Unexpected files to copy into a shared home directory: %v", q)
+	}
+	if q := FilesNotAlreadyThere(same, home, "/other/home"); len(q) != 2 {
+		t.Errorf("Unexpected files to copy into another home directory: %v", q)
 	}
 }

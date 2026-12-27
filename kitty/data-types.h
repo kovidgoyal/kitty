@@ -344,8 +344,8 @@ typedef struct MarkColors {
 } MarkColors;
 
 // A layer of colors. The configured colors of a window are the global layer
-// (kitty.conf and the automatic color theme) with the window layer (launch
-// --color, --copy-colors) on top and the session layer (color schemes from
+// (kitty.conf and the automatic color theme) with the domain layer (domains.conf),
+// the window layer (launch --color) on top of that and the session layer (color schemes from
 // the ssh kitten) on top of that. Colors set by the program running in the
 // window (escape codes or set-colors without --configured) are on top of all.
 typedef struct ColorLayer {
@@ -379,10 +379,10 @@ typedef struct {
         MarkColors mark_colors;
     } *color_stack;
     unsigned int color_stack_idx, color_stack_sz;
-    // configured is the global, window and session layers combined. overridden
+    // configured is the global, domain, window and session layers combined. overridden
     // has entries of type COLOR_NOT_SET for colors not set by the program.
     DynamicColors configured, overridden;
-    ColorLayer global_layer, window_layer, session_layer;
+    ColorLayer global_layer, domain_layer, window_layer, session_layer;
     // The mark colors set by the program, entries of type COLOR_NOT_SET for colors not set by the program
     MarkColors overridden_mark_colors;
     // The current mark colors resolved from the layers and overridden_mark_colors, in

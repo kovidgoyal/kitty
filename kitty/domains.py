@@ -21,9 +21,11 @@ from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
 from uuid import uuid4
 
 from .child import BaseChild, PreparedCommand, ProcessDesc
+from .colors import parse_color_scheme_variants
 from .config import atomic_save
-from .constants import cache_dir, clear_handled_signals, kitten_exe, str_version, version
+from .constants import cache_dir, clear_handled_signals, config_dir, kitten_exe, str_version, version
 from .fast_data_types import (
+    COLOR_LAYER_DOMAIN,
     GLFW_FKEY_ENTER,
     GLFW_FKEY_KP_ENTER,
     GLFW_MOD_SHIFT,
@@ -41,8 +43,10 @@ from .fast_data_types import (
     close_connection_to_domain,
     get_boss,
     get_options,
+    glfw_get_system_color_theme,
     is_modifier_key,
     monotonic,
+    patch_color_profiles,
     peer_uid,
     remove_timer,
     send_message_to_domain,
@@ -54,6 +58,7 @@ from .utils import color_as_int, log_error
 
 if TYPE_CHECKING:
     from .boss import RCResponse
+    from .colors import ColorSchemeVariants
     from .domain_layout import Geometry
     from .tabs import TabManager
     from .window import Window
@@ -63,6 +68,7 @@ DEFAULT_GROUP = 'default'
 # The optional escape code protocols supported by this kitty that the daemon has
 # to know about, see TerminalInfo.Protocols in protocol.go
 SUPPORTED_PROTOCOLS: tuple[str, ...] = ()
+DOMAINS_CONF = 'domains.conf'
 START_TIMEOUT = 20.0  # seconds, longer than that of the kitten that starts the daemon
 MIN_RETRY_DELAY = 0.5
 MAX_RETRY_DELAY = 30.0
@@ -208,13 +214,15 @@ def wait_status_from(exit_code: JSONValue) -> int:
     return (min(max(0, exit_code), 255) if isinstance(exit_code, int) else 0) << 8
 
 
-def terminal_info() -> TerminalInfo:
+def terminal_info(color_schemes: 'ColorSchemeVariants | None' = None) -> TerminalInfo:
     """What the daemon needs to answer queries while no kitty is attached"""
     from .terminfo import names, queryable_capability_values
     from .window import da1
 
     opts = get_options()
     cp = ColorProfile(opts)
+    if color_schemes and (spec := color_schemes.get(glfw_get_system_color_theme())):
+        patch_color_profiles(spec, None, (cp,), COLOR_LAYER_DOMAIN)
 
     def c(x: Color | None) -> int | None:
         return None if x is None else color_as_int(x)
@@ -518,6 +526,7 @@ class ConnectorConnection(SocketConnection):
             cmd = [kitten_exe(), 'domain', 'connector', f'--control-fd={theirs.fileno()}', f'--prompt-fd={theirs_for_prompt.fileno()}']
             if not self.is_automatic:
                 cmd.append('--interactive')
+            cmd += [f'--domain-name={x}' for x in names_of_domain(domain.address)]
             cmd += ['--', domain.address]
             try:
                 self.connector = p = subprocess.Popen(
@@ -997,6 +1006,67 @@ class Domains:
     def __init__(self) -> None:
         self.by_address: dict[str, Domain] = {}
         self.layout_timer = 0
+        # From domains.conf, by address. Empty while being read and for domains without any.
+        self.color_schemes: dict[str, ColorSchemeVariants] = {}
+        # Identifies the latest reading of them, by address
+        self.color_requests: dict[str, int] = {}
+
+    def colors_for(self, address: str) -> 'ColorSchemeVariants':
+        """The colors of the domain, if they are not known yet they are applied to its windows later"""
+        if (ans := self.color_schemes.get(address)) is None:
+            ans = self.color_schemes[address] = {}
+            self.read_colors(address)
+        return ans
+
+    def read_colors(self, address: str) -> None:
+        # A kitten reads them, as it can load themes, which can need downloading them
+        request = self.color_requests[address] = self.color_requests.get(address, 0) + 1
+        if not os.path.exists(os.path.join(config_dir, DOMAINS_CONF)):
+            self.set_colors(address, {})
+            return
+        cmd = [kitten_exe(), 'domain', 'colors', *(f'--domain-name={x}' for x in names_of_domain(address)), '--', address]
+        try:
+            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=clear_handled_signals)
+        except OSError as err:
+            log_error(f'Failed to run {cmd[0]} with error: {err}')
+            return
+        get_boss().monitor_pid(p.pid, partial(self.on_colors_read, address, request, p))
+
+    def on_colors_read(self, address: str, request: int, p: 'subprocess.Popen[bytes]', wait_status: int, err: Exception | None) -> None:
+        p.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
+        if p.stdout is None or p.stderr is None:
+            return
+        with p.stdout, p.stderr:
+            output, errors = p.stdout.read(), p.stderr.read().decode('utf-8', 'replace').strip()
+        if errors:
+            log_error(errors)
+        if p.returncode != 0 or request != self.color_requests.get(address):
+            return
+        try:
+            colors = parse_color_scheme_variants(json.loads(output))
+        except ValueError as e:
+            log_error(f'Invalid colors for the domain {address}: {e}')
+            return
+        self.set_colors(address, colors)
+
+    def set_colors(self, address: str, colors: 'ColorSchemeVariants') -> None:
+        if self.color_schemes.get(address) == colors:
+            return
+        self.color_schemes[address] = colors
+        for w in get_boss().all_windows:
+            if w.child.domain_address == address:
+                w.apply_domain_colors()
+        self.send_terminal_info(address)
+
+    def send_terminal_info(self, address: str | None = None) -> None:
+        """Tell the daemons of the windows that are attached what the terminal is like"""
+        for domain in self.by_address.values():
+            if address is None or domain.address == address:
+                children = [c for c in domain.children if c.state is State.attached]
+                if children:
+                    t = terminal_info(self.color_schemes.get(domain.address))
+                    for c in children:
+                        domain.request('set-terminal', {'uid': c.uid, 'terminal': t})
 
     def get(self, address: str) -> Domain:
         ans = self.by_address.get(address)
@@ -1122,11 +1192,9 @@ class Domains:
     # }}}
 
     def on_config_reload(self) -> None:
-        children = [c for d in self.by_address.values() for c in d.children if c.state is State.attached]
-        if children:
-            t = terminal_info()
-            for c in children:
-                c.domain.request('set-terminal', {'uid': c.uid, 'terminal': t})
+        self.send_terminal_info()
+        for address in tuple(self.color_schemes):
+            self.read_colors(address)  # domains.conf can have changed
 
 
 class State(Enum):
@@ -1361,7 +1429,7 @@ class DomainChild(BaseChild):
             'size': self.window_size,
             'scrollback': opts.scrollback_lines,
             'close_on_child_death': opts.close_on_child_death,
-            'terminal': terminal_info(),
+            'terminal': terminal_info(get_boss().domains.colors_for(self.domain.address)),
             'take_control': take_control,
             'remote': self.remote_args,
             'remote_control_restricted': (w := get_boss().window_id_map.get(self.window_id)) is not None and bool(w.remote_control_passwords),
@@ -1428,6 +1496,9 @@ class DomainChild(BaseChild):
         self.state = State.attached
         self.has_attached = True
         get_boss().domains.on_layout_change()
+        if get_boss().domains.color_schemes.get(self.domain.address):
+            # they can have been read after the daemon was told about the terminal
+            self.domain.request('set-terminal', {'uid': self.uid, 'terminal': terminal_info(get_boss().domains.colors_for(self.domain.address))})
         if self.size != size:
             self.send_size()
         if not self.is_monitored:
@@ -1513,7 +1584,7 @@ class DomainChild(BaseChild):
         args = {
             'uid': self.uid,
             'size': self.window_size,
-            'terminal': terminal_info(),
+            'terminal': terminal_info(get_boss().domains.colors_for(self.domain.address)),
             'reset': True,
             'take_control': take_control and not read_only,
             'read_only': read_only,
@@ -1611,7 +1682,8 @@ class DomainChild(BaseChild):
         self.wait_status = self.process_info = None
         self.state = State.attaching
         ours = self.create_socket()
-        args = {'uid': self.uid, 'size': self.window_size, 'terminal': terminal_info(), 'reset': True, 'take_control': False}
+        terminal = terminal_info(get_boss().domains.colors_for(self.domain.address))
+        args = {'uid': self.uid, 'size': self.window_size, 'terminal': terminal, 'reset': True, 'take_control': False}
         self.domain.request('run-again', args, partial(self.on_run_again_result, ours, self.size), self.take_socket_fd())
 
     def on_run_again_result(self, ours: socket.socket, size: tuple[int, int, int, int], result: Result, err: DomainError | None) -> None:

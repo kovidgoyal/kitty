@@ -69,7 +69,7 @@ func TestDomainSendKitten(t *testing.T) {
 	t.Setenv(static_kitten_env_var, path)
 	run := func(output string) (sent, rest string, err error) {
 		f := &fake_container{Reader: strings.NewReader(output)}
-		err = send_kitten_if_needed(f)
+		err = answer_bootstrap_script(f, Address{}, nil)
 		data, rerr := io.ReadAll(f.Reader)
 		if rerr != nil {
 			t.Fatal(rerr)

@@ -362,7 +362,9 @@ to :program:`ssh`, for example:
 The host can also be an alias from :file:`~/.ssh/config`. All the settings there
 are used, as are those in :file:`ssh.conf`, see :doc:`the ssh kitten
 </kittens/ssh>`, except for ``forward_remote_control``, ``delegate``,
-``share_connections`` and those that change how the window looks.
+``share_connections`` and those that change how the window looks, for which see
+:ref:`domain_config`. Files are copied with ``copy`` only when you connect, not
+when kitty connects again on its own.
 
 The name after the host is that of the domain on the other computer, where it is
 :code:`local:name`. So when you are sitting at that computer, you can use the
@@ -532,6 +534,53 @@ options that allocate a terminal, such as :code:`-t`. If it asks
 for a password using its terminal, as :program:`sudo` and :program:`ssh` do, that
 is shown in the window that is connecting. The requirements are the same as for
 containers, except that nothing is started for you.
+
+
+.. _domain_config:
+
+Copying files and setting colors
+-----------------------------------
+
+The files to copy to a domain and the colors of its windows are specified in
+:file:`domains.conf`, in the kitty config directory. For example:
+
+.. code-block:: conf
+
+    domain server ssh://*@prod.*
+    color_scheme Red Alert
+    copy .vimrc .config/nvim
+
+    domain dev podman://*
+    color_scheme_dark Solarized Dark
+    color_scheme_light Solarized Light
+    copy --dest .bashrc dotfiles/container-bashrc
+
+A ``domain`` line starts the settings for the domains that match it. It is
+followed by one or more patterns, in which ``*`` matches anything and ``?`` any
+single character. They are matched against the names of the domain from
+:opt:`domain` in :file:`kitty.conf` and its address, with and without what
+follows the first space in it. As with :file:`ssh.conf`, only the last block
+that matches is used, and the settings before the first ``domain`` line are for
+domains that match none. :ref:`include <include>` can be used. After changing
+the file, :sc:`reload the config <reload_config_file>`.
+
+``copy``
+    Copy files to the computer or container of the domain, with the same syntax
+    as :opt:`copy of the ssh kitten <kitten-ssh.copy>`. Files are copied when
+    you connect to the domain, not when kitty connects again on its own, after
+    losing the connection, nor when you open more windows in a domain that is
+    already connected. They replace the files that are there. This has no effect
+    for ``local:`` and ``unix:`` domains. For ssh domains, the files from
+    :file:`ssh.conf` are copied as well. In containers, :program:`tar` is needed.
+    With :program:`distrobox`, files that would replace themselves, in the home
+    directory it shares with this computer, are skipped.
+
+``color_scheme``, ``color_scheme_dark``, ``color_scheme_light``, ``color_scheme_no_preference``
+    The colors of the windows in the domain, with the same syntax as
+    :opt:`color_scheme of the ssh kitten <kitten-ssh.color_scheme>`. They apply
+    to every kind of domain. Colors from :option:`launch --color`, from the ssh
+    kitten and those set by programs take precedence over them. The
+    ``color_scheme`` settings in :file:`ssh.conf` are not used for domains.
 
 
 .. _domain_files:

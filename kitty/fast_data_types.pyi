@@ -21,6 +21,7 @@ NULL_COLOR_VALUE: int
 # the window, such as from the ssh kitten
 COLOR_LAYER_OVERRIDE: int
 COLOR_LAYER_GLOBAL: int
+COLOR_LAYER_DOMAIN: int
 COLOR_LAYER_WINDOW: int
 COLOR_LAYER_SESSION: int
 DEVELOP_ROOT: str

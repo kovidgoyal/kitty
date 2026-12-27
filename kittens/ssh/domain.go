@@ -64,7 +64,10 @@ const domain_bridge_script = `n="$0"; k="$SSH_KITTEN_KITTY_DIR/kitten"; m="${k%/
 // The ssh command to connect to the domain with the specified name. The settings
 // for the host in ssh.conf are used, where they make sense. When use_askpass is
 // true ssh asks for passwords and the like via kitty, using its controlling terminal.
-func CommandForDomain(host, user, port string, options []string, name string, use_askpass bool) (*DomainCommand, error) {
+// Files are copied only when copy_files is true, those from ssh.conf and extra_files.
+func CommandForDomain(
+	host, user, port string, options []string, name string, use_askpass, copy_files bool, extra_files ...*CopyInstruction,
+) (*DomainCommand, error) {
 	ssh_args, server_args, passthrough, found_extra_args, err := ParseSSHArgs(append(append([]string{}, options...), "--", host), "--kitten")
 	if err != nil {
 		return nil, fmt.Errorf("Invalid ssh options: %s with error: %w", strings.Join(options, " "), err)
@@ -101,6 +104,11 @@ func CommandForDomain(host, user, port string, options []string, name string, us
 	}
 	if host_opts.Remote_kitty == Remote_kitty_no {
 		host_opts.Remote_kitty = Remote_kitty_if_needed // it is what runs the daemon
+	}
+	if copy_files {
+		host_opts.Copy = append(host_opts.Copy, extra_files...)
+	} else {
+		host_opts.Copy = nil
 	}
 	if use_askpass && (host_opts.Askpass == Askpass_native || (host_opts.Askpass == Askpass_unless_set && os.Getenv("SSH_ASKPASS") == "")) {
 		set_askpass(hostname, uname, overrides)

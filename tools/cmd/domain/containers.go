@@ -42,6 +42,8 @@ const (
 	// Sent by the script
 	container_send_kitten = "kitty-domain-send-kitten:" // followed by which one, the OS and the architecture
 	container_run_bridge  = "kitty-domain-run-bridge"
+	container_send_files  = "kitty-domain-send-files:" // followed by the home directory
+	container_copy_failed = "kitty-domain-copy-failed:"
 
 	// The kitten running this process, which is the best one to use, but works
 	// only if the container is similar enough to this computer
@@ -232,7 +234,7 @@ func (a Address) ensure_container(may_start bool, setup func(*exec.Cmd)) (was_ru
 	return false, nil
 }
 
-func container_bridge_command(address Address) (*bridge_command, error) {
+func container_bridge_command(address Address, files files_to_copy) (*bridge_command, error) {
 	cmd, err := address.container_shell_command()
 	if err != nil {
 		return nil, err
@@ -246,15 +248,17 @@ func container_bridge_command(address Address) (*bridge_command, error) {
 		{"domain_name", address.Name}, {"own_id", own}, {"static_id", id_of_static_kitten()},
 		{"login_shell", utils.IfElse(address.Scheme == "distrobox", "", "no")},
 		{"client_version", kitty.VersionString},
+		{"copy_files", utils.IfElse(len(files.instructions) > 0, "yes", "")},
 	} {
 		b.WriteString(x[0] + "=" + utils.QuoteStringForSH(x[1]) + "\n")
 	}
 	b.WriteString(container_bootstrap_script)
-	return &bridge_command{cmd: cmd, input: b.String(), converse: send_kitten_if_needed}, nil
+	converse := func(stream io.ReadWriter) error { return answer_bootstrap_script(stream, address, files.instructions) }
+	return &bridge_command{cmd: cmd, input: b.String(), converse: converse}, nil
 }
 
-// Answer the bootstrap script until it runs the bridge
-func send_kitten_if_needed(stream io.ReadWriter) error {
+// Answer the bootstrap script until it runs the bridge, sending it what it asks for
+func answer_bootstrap_script(stream io.ReadWriter, address Address, files []*ssh.CopyInstruction) error {
 	var problem error
 	for num := 0; num < max_before_greeting; {
 		line, err := read_line(stream, max_before_greeting-num)
@@ -267,6 +271,14 @@ func send_kitten_if_needed(stream io.ReadWriter) error {
 		num += len(line) + 1
 		if line == container_run_bridge {
 			return nil
+		}
+		if home, found := strings.CutPrefix(line, container_send_files); found {
+			if err = send_files(stream, address, files, home); err != nil {
+				return err
+			}
+		}
+		if msg, found := strings.CutPrefix(line, container_copy_failed); found {
+			fmt.Fprintf(os.Stderr, "Failed to copy files into the container of the domain %s: %s\n", address, msg)
 		}
 		if spec, found := strings.CutPrefix(line, container_send_kitten); found {
 			if err = send_kitten(stream, spec); err != nil {
@@ -297,6 +309,25 @@ func read_line(r io.Reader, limit int) (string, error) {
 
 var go_architectures = map[string]string{
 	"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64", "armv8l": "arm", "armv7l": "arm", "arm": "arm", "i386": "386", "i686": "386",
+}
+
+// Failing to read the files does not prevent connecting
+func send_files(w io.Writer, address Address, files []*ssh.CopyInstruction, container_home string) error {
+	if address.Scheme == "distrobox" {
+		files = ssh.FilesNotAlreadyThere(files, utils.Expanduser("~"), container_home)
+	}
+	var data []byte
+	if len(files) > 0 {
+		var err error
+		if data, err = ssh.CopyArchive(files); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to read the files to copy for the domain %s with error: %s\n", address, err)
+		}
+	}
+	if _, err := fmt.Fprintf(w, "%d\n", len(data)); err != nil {
+		return err
+	}
+	_, err := w.Write(data)
+	return err
 }
 
 // Returns an error only if nothing was sent

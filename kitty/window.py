@@ -43,6 +43,7 @@ from .constants import (
     wakeup_io_loop,
 )
 from .fast_data_types import (
+    COLOR_LAYER_DOMAIN,
     CURSOR_BEAM,
     CURSOR_BLOCK,
     CURSOR_UNDERLINE,
@@ -90,6 +91,7 @@ from .fast_data_types import (
     monotonic,
     mouse_selection,
     move_cursor_to_mouse_if_in_prompt,
+    patch_color_profiles,
     pointer_name_to_css_name,
     pt_to_px,
     remove_timer,
@@ -1202,6 +1204,9 @@ class Window:
         if copy_colors_from is not None:
             self.screen.copy_colors_from(copy_colors_from.screen)
             self.session_color_schemes.copy_from(copy_colors_from.session_color_schemes)
+        if child.domain_address or copy_colors_from is not None:
+            # the domain colors are those of this window, not of the one they were copied from
+            self.apply_domain_colors(notify_on_bg_change=False)
         self.remote_control_passwords = remote_control_passwords
         self.allow_remote_control = allow_remote_control
         self.scroll_animation = ScrollAnimation()
@@ -2433,6 +2438,19 @@ class Window:
         if bg_before is not None:
             self.on_background_maybe_changed(bg_before)
         self.refresh()
+
+    def apply_domain_colors(self, scheme: ColorSchemes | None = None, *, notify_on_bg_change: bool = True) -> None:
+        """Set the colors of the domain of this window, from domains.conf"""
+        bg_before = self.background_state() if notify_on_bg_change else None
+        cp = self.screen.color_profile
+        cp.reset_layer(COLOR_LAYER_DOMAIN)
+        if address := self.child.domain_address:
+            variants = get_boss().domains.colors_for(address)
+            if variants and (spec := variants.get(glfw_get_system_color_theme() if scheme is None else scheme)):
+                patch_color_profiles(spec, None, (cp,), COLOR_LAYER_DOMAIN)
+        if bg_before is not None:
+            self.on_background_maybe_changed(bg_before)
+            self.refresh()
 
     def background_state(self) -> tuple[Color, bool]:
         # The current background color and whether the configured background is

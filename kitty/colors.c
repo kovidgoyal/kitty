@@ -18,7 +18,13 @@ static const color_type NULL_COLOR_VALUE = 0xffffffff;
 static const color_type GENERATED_COLOR_MASK = 0xff000000;
 
 // The layer of colors to change in patch_color_profiles()
-typedef enum ColorLayerType { COLOR_LAYER_OVERRIDE = 0, COLOR_LAYER_GLOBAL = 1, COLOR_LAYER_WINDOW = 2, COLOR_LAYER_SESSION = 3 } ColorLayerType;
+typedef enum ColorLayerType {
+    COLOR_LAYER_OVERRIDE = 0,
+    COLOR_LAYER_GLOBAL = 1,
+    COLOR_LAYER_DOMAIN = 2,
+    COLOR_LAYER_WINDOW = 3,
+    COLOR_LAYER_SESSION = 4
+} ColorLayerType;
 
 static inline bool
 mask_test(const ColorTableMask m, unsigned i) {
@@ -340,7 +346,11 @@ palette_generation_is_dynamic(PyObject *opts, bool *semantic) {
 static void
 resolve_mark_colors(ColorProfile *self) {
     const MarkColors *layers[] = {
-        &self->overridden_mark_colors, &self->session_layer.mark_colors, &self->window_layer.mark_colors, &self->global_layer.mark_colors};
+        &self->overridden_mark_colors,
+        &self->session_layer.mark_colors,
+        &self->window_layer.mark_colors,
+        &self->domain_layer.mark_colors,
+        &self->global_layer.mark_colors};
 #define S(which, dest)                                   \
     self->dest[i] = 0;                                   \
     for (unsigned l = 0; l < arraysz(layers); l++) {     \
@@ -363,7 +373,7 @@ fill_generated_colors(color_type fg, color_type bg, color_type *color_table, boo
     else fixed_color_palette(color_table);
 }
 
-// Re-calculate the configured colors from the global, window and session layers, if
+// Re-calculate the configured colors from the global, domain, window and session layers, if
 // configured_changed, and the current colors from the configured colors and
 // the colors set by the program. opts is used for the palette generation
 // policy, if NULL the global options are used.
@@ -371,7 +381,7 @@ static void
 colorprofile_resolve(ColorProfile *self, PyObject *opts, bool configured_changed) {
     bool semantic, dynamic = palette_generation_is_dynamic(opts ? opts : global_state.options_object, &semantic);
     if (configured_changed) {
-        const ColorLayer *layers[] = {&self->session_layer, &self->window_layer};
+        const ColorLayer *layers[] = {&self->session_layer, &self->window_layer, &self->domain_layer};
 #define S(name)                                                     \
     self->configured.name = self->global_layer.dynamic_colors.name; \
     for (unsigned l = 0; l < arraysz(layers); l++) {                \
@@ -492,6 +502,7 @@ copy_color_profile(ColorProfile *dest, ColorProfile *src) {
     memcpy(dest->orig_color_table, src->orig_color_table, sizeof(dest->color_table));
     memcpy(dest->overridden_color_table_mask, src->overridden_color_table_mask, sizeof(dest->overridden_color_table_mask));
     dest->global_layer = src->global_layer;
+    dest->domain_layer = src->domain_layer;
     dest->window_layer = src->window_layer;
     dest->session_layer = src->session_layer;
     memcpy(&dest->configured, &src->configured, sizeof(dest->configured));
@@ -506,6 +517,7 @@ static ColorLayer *
 color_layer(ColorProfile *self, ColorLayerType layer) {
     switch (layer) {
         case COLOR_LAYER_GLOBAL: return &self->global_layer;
+        case COLOR_LAYER_DOMAIN: return &self->domain_layer;
         case COLOR_LAYER_WINDOW: return &self->window_layer;
         case COLOR_LAYER_SESSION: return &self->session_layer;
         case COLOR_LAYER_OVERRIDE: break;
@@ -515,10 +527,11 @@ color_layer(ColorProfile *self, ColorLayerType layer) {
 
 // The configured color layers above the specified layer, in order, terminated by NULL
 static void
-color_layers_above(ColorProfile *self, ColorLayerType layer, ColorLayer *ans[3]) {
+color_layers_above(ColorProfile *self, ColorLayerType layer, ColorLayer *ans[4]) {
     unsigned n = 0;
     switch (layer) {
-        case COLOR_LAYER_GLOBAL: ans[n++] = &self->window_layer;  /* fallthrough */
+        case COLOR_LAYER_GLOBAL: ans[n++] = &self->domain_layer;  /* fallthrough */
+        case COLOR_LAYER_DOMAIN: ans[n++] = &self->window_layer;  /* fallthrough */
         case COLOR_LAYER_WINDOW: ans[n++] = &self->session_layer; /* fallthrough */
         case COLOR_LAYER_SESSION:
         case COLOR_LAYER_OVERRIDE: break;
@@ -539,7 +552,7 @@ patch_color_table(const char *key, PyObject *profiles, PyObject *spec, size_t wh
                 l->color_table[which] = color;
                 mask_set(l->color_table_mask, which);
                 if (clear_upper_layers) {
-                    ColorLayer *upper[3];
+                    ColorLayer *upper[4];
                     color_layers_above(self, layer, upper);
                     for (ColorLayer **u = upper; *u; u++) mask_clear((*u)->color_table_mask, which);
                     mask_clear(self->overridden_color_table_mask, which);
@@ -564,7 +577,7 @@ patch_mark_color(const char *key, PyObject *profiles, PyObject *spec, size_t whi
             if (l) {
                 mc(l->mark_colors) = color;
                 if (clear_upper_layers) {
-                    ColorLayer *upper[3];
+                    ColorLayer *upper[4];
                     color_layers_above(self, layer, upper);
                     for (ColorLayer **u = upper; *u; u++) mc((*u)->mark_colors).val = 0;
                     mc(self->overridden_mark_colors).val = 0;
@@ -622,7 +635,7 @@ patch_color_profiles(PyObject *module UNUSED, PyObject *args) {
     if (l) {                                                                                 \
         l->dynamic_colors.profile_name = color;                                              \
         if (clear_upper_layers) {                                                            \
-            ColorLayer *upper[3];                                                            \
+            ColorLayer *upper[4];                                                            \
             color_layers_above(self, layer, upper);                                          \
             for (ColorLayer **u = upper; *u; u++) (*u)->dynamic_colors.profile_name.val = 0; \
             self->overridden.profile_name.val = 0;                                           \
@@ -658,7 +671,7 @@ patch_color_profiles(PyObject *module UNUSED, PyObject *args) {
                 set_transparent_background_colors(l->transparent_colors, transparent_background_colors);
                 l->transparent_colors_set = true;
                 if (clear_upper_layers) {
-                    ColorLayer *upper[3];
+                    ColorLayer *upper[4];
                     color_layers_above(self, layer, upper);
                     for (ColorLayer **u = upper; *u; u++) (*u)->transparent_colors_set = false;
                     zero_at_ptr_count(self->overriden_transparent_colors, arraysz(self->overriden_transparent_colors));
@@ -776,23 +789,23 @@ as_dict(ColorProfile *self, PyObject *args UNUSED) {
     RAII_PyObject(ans, PyDict_New());
     if (ans == NULL) return NULL;
     if (!colortable_colors_into_dict(self, 0, arraysz(self->color_table), ans)) return NULL;
-#define D(attr, name)                                                                                                      \
-    {                                                                                                                      \
-        if (self->overridden.attr.type != COLOR_NOT_SET || self->window_layer.dynamic_colors.attr.type != COLOR_NOT_SET || \
-            self->session_layer.dynamic_colors.attr.type != COLOR_NOT_SET) {                                               \
-            int ret;                                                                                                       \
-            PyObject *val;                                                                                                 \
-            DynamicColor c = colorprofile_to_color(self, self->overridden.attr, self->configured.attr);                    \
-            if (c.type == COLOR_IS_SPECIAL) {                                                                              \
-                val = Py_NewRef(Py_None);                                                                                  \
-            } else {                                                                                                       \
-                val = PyLong_FromUnsignedLong(c.rgb);                                                                      \
-            }                                                                                                              \
-            if (!val) { return NULL; }                                                                                     \
-            ret = PyDict_SetItemString(ans, #name, val);                                                                   \
-            Py_DECREF(val);                                                                                                \
-            if (ret != 0) { return NULL; }                                                                                 \
-        }                                                                                                                  \
+#define D(attr, name)                                                                                                                        \
+    {                                                                                                                                        \
+        if (self->overridden.attr.type != COLOR_NOT_SET || self->domain_layer.dynamic_colors.attr.type != COLOR_NOT_SET ||                   \
+            self->window_layer.dynamic_colors.attr.type != COLOR_NOT_SET || self->session_layer.dynamic_colors.attr.type != COLOR_NOT_SET) { \
+            int ret;                                                                                                                         \
+            PyObject *val;                                                                                                                   \
+            DynamicColor c = colorprofile_to_color(self, self->overridden.attr, self->configured.attr);                                      \
+            if (c.type == COLOR_IS_SPECIAL) {                                                                                                \
+                val = Py_NewRef(Py_None);                                                                                                    \
+            } else {                                                                                                                         \
+                val = PyLong_FromUnsignedLong(c.rgb);                                                                                        \
+            }                                                                                                                                \
+            if (!val) { return NULL; }                                                                                                       \
+            ret = PyDict_SetItemString(ans, #name, val);                                                                                     \
+            Py_DECREF(val);                                                                                                                  \
+            if (ret != 0) { return NULL; }                                                                                                   \
+        }                                                                                                                                    \
     }
     D(default_fg, foreground);
     D(default_bg, background);
@@ -803,12 +816,12 @@ as_dict(ColorProfile *self, PyObject *args UNUSED) {
     D(visual_bell_color, visual_bell_color);
 #undef D
     char key[32];
-#define D(which, dest, name)                                                                                                            \
-    if (self->overridden_mark_colors.which[i].type != COLOR_NOT_SET || self->window_layer.mark_colors.which[i].type != COLOR_NOT_SET || \
-        self->session_layer.mark_colors.which[i].type != COLOR_NOT_SET) {                                                               \
-        snprintf(key, sizeof(key), "mark%u_" name, i + 1);                                                                              \
-        RAII_PyObject(val, PyLong_FromUnsignedLong(self->dest[i]));                                                                     \
-        if (!val || PyDict_SetItemString(ans, key, val) != 0) return NULL;                                                              \
+#define D(which, dest, name)                                                                                                               \
+    if (self->overridden_mark_colors.which[i].type != COLOR_NOT_SET || self->domain_layer.mark_colors.which[i].type != COLOR_NOT_SET ||    \
+        self->window_layer.mark_colors.which[i].type != COLOR_NOT_SET || self->session_layer.mark_colors.which[i].type != COLOR_NOT_SET) { \
+        snprintf(key, sizeof(key), "mark%u_" name, i + 1);                                                                                 \
+        RAII_PyObject(val, PyLong_FromUnsignedLong(self->dest[i]));                                                                        \
+        if (!val || PyDict_SetItemString(ans, key, val) != 0) return NULL;                                                                 \
     }
     for (unsigned i = 0; i < MARK_MASK; i++) {
         D(bg, mark_backgrounds, "background");
@@ -1137,8 +1150,8 @@ reset_layer(ColorProfile *self, PyObject *which) {
         return NULL;
     }
     long layer = PyLong_AsLong(which);
-    if (layer != COLOR_LAYER_WINDOW && layer != COLOR_LAYER_SESSION) {
-        PyErr_Format(PyExc_ValueError, "Only the window and session color layers can be reset, not: %ld", layer);
+    if (layer != COLOR_LAYER_DOMAIN && layer != COLOR_LAYER_WINDOW && layer != COLOR_LAYER_SESSION) {
+        PyErr_Format(PyExc_ValueError, "Only the domain, window and session color layers can be reset, not: %ld", layer);
         return NULL;
     }
     zero_at_ptr(color_layer(self, layer));
@@ -1907,6 +1920,7 @@ init_ColorProfile(PyObject *module) {
     if (!null_color_value || PyModule_AddObjectRef(module, "NULL_COLOR_VALUE", null_color_value) != 0) return 0;
     PyModule_AddIntMacro(module, COLOR_LAYER_OVERRIDE);
     PyModule_AddIntMacro(module, COLOR_LAYER_GLOBAL);
+    PyModule_AddIntMacro(module, COLOR_LAYER_DOMAIN);
     PyModule_AddIntMacro(module, COLOR_LAYER_WINDOW);
     PyModule_AddIntMacro(module, COLOR_LAYER_SESSION);
     return 1;

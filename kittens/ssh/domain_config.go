@@ -1,0 +1,153 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package ssh
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/kovidgoyal/kitty/tools/config"
+	"github.com/kovidgoyal/kitty/tools/tui/shell_integration"
+)
+
+var _ = fmt.Print
+
+// The settings for domains from domains.conf. It is like ssh.conf, with domain
+// instead of hostname lines.
+type DomainSettings struct {
+	// The values of the copy lines, as they are only resolved for the domain that is used
+	Copy []string
+
+	ColorScheme, ColorSchemeDark, ColorSchemeLight, ColorSchemeNoPreference string
+}
+
+type domain_block struct {
+	patterns []string
+	settings DomainSettings
+}
+
+func (b *domain_block) parse(key, val string) error {
+	s := &b.settings
+	switch key {
+	case "copy":
+		s.Copy = append(s.Copy, val)
+	case "color_scheme":
+		s.ColorScheme = val
+	case "color_scheme_dark":
+		s.ColorSchemeDark = val
+	case "color_scheme_light":
+		s.ColorSchemeLight = val
+	case "color_scheme_no_preference":
+		s.ColorSchemeNoPreference = val
+	default:
+		return fmt.Errorf("Unknown setting for a domain: %s", key)
+	}
+	return nil
+}
+
+// Unlike with filepath.Match, * matches everything, as addresses have slashes
+func domain_pattern_matches(pattern, x string) bool {
+	q := strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, `.*`), `\?`, `.`)
+	matched, err := regexp.MatchString(`\A(?:`+q+`)\z`, x)
+	return matched && err == nil
+}
+
+// The settings of the domain with the specified address and names in kitty.conf.
+// As with ssh.conf, the last block that matches is used, on its own.
+func LoadDomainSettings(address string, names []string, paths ...string) (*DomainSettings, []config.ConfigLine, error) {
+	blocks := []*domain_block{{patterns: []string{"*"}}}
+	p := config.ConfigParser{LineHandler: func(key, val string) error {
+		if key == "domain" {
+			blocks = append(blocks, &domain_block{patterns: strings.Fields(val)})
+			return nil
+		}
+		return blocks[len(blocks)-1].parse(key, val)
+	}}
+	if err := p.LoadConfig("domains.conf", paths, nil); err != nil {
+		return nil, nil, err
+	}
+	// also without the options of ssh and the like
+	without_options, _, _ := strings.Cut(address, " ")
+	candidates := append([]string{address, without_options}, names...)
+	for _, b := range slices.Backward(blocks) {
+		for _, pattern := range b.patterns {
+			if slices.ContainsFunc(candidates, func(x string) bool { return domain_pattern_matches(pattern, x) }) {
+				return &b.settings, p.BadLines(), nil
+			}
+		}
+	}
+	return &blocks[0].settings, p.BadLines(), nil
+}
+
+// The files to copy, the errors are for the lines that cannot be used
+func (s *DomainSettings) CopyInstructions() (ans []*CopyInstruction, errs []error) {
+	for _, spec := range s.Copy {
+		if x, err := ParseCopyInstruction(spec); err == nil {
+			ans = append(ans, x...)
+		} else {
+			errs = append(errs, fmt.Errorf("Ignoring: copy %s with error: %w", spec, err))
+		}
+	}
+	return
+}
+
+// The colors for the dark, light and no preference system color schemes, in the
+// form that kitty accepts. Empty if no color schemes are specified.
+func (s *DomainSettings) Colors() (map[string]map[string]any, error) {
+	return color_scheme_payload(s.ColorScheme, s.ColorSchemeDark, s.ColorSchemeLight, s.ColorSchemeNoPreference)
+}
+
+// Remove those whose destination is the file itself, for containers that share
+// the home directory. Replacing a file with itself can, for example, turn a
+// symlink into a regular file.
+func FilesNotAlreadyThere(instructions []*CopyInstruction, local_home, remote_home string) []*CopyInstruction {
+	return slices.DeleteFunc(slices.Clone(instructions), func(ci *CopyInstruction) bool {
+		dest, found := strings.CutPrefix(ci.arcname, "home/")
+		if found {
+			dest = path.Join(remote_home, dest)
+		} else {
+			dest = path.Clean(strings.TrimPrefix(ci.arcname, "root"))
+		}
+		rel, err := filepath.Rel(local_home, dest)
+		return dest == filepath.Clean(ci.local_path) && err == nil && filepath.IsLocal(rel)
+	})
+}
+
+// A gzipped tarball of the files, with those for the home directory in home and
+// the rest in root, along with the shell functions to move them into place
+func CopyArchive(instructions []*CopyInstruction) ([]byte, error) {
+	w := bytes.Buffer{}
+	gw := gzip.NewWriter(&w)
+	tw := tar.NewWriter(gw)
+	add := func(h *tar.Header, data []byte) (err error) {
+		h.Mode |= 0o600 // see make_tarfile()
+		if err = tw.WriteHeader(h); err == nil && data != nil {
+			_, err = tw.Write(data)
+		}
+		return
+	}
+	seen := make(map[file_unique_id]string, len(instructions))
+	for _, ci := range instructions {
+		if err := ci.get_file_data(add, seen); err != nil {
+			return nil, err
+		}
+	}
+	utils_sh := shell_integration.Data()["shell-integration/ssh/bootstrap-utils.sh"].Data
+	if err := add(&tar.Header{Typeflag: tar.TypeReg, Name: "bootstrap-utils.sh", Mode: 0o644, Size: int64(len(utils_sh)), Format: tar.FormatPAX}, utils_sh); err != nil {
+		return nil, err
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	if err := gw.Close(); err != nil {
+		return nil, err
+	}
+	return w.Bytes(), nil
+}

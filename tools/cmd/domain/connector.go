@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/kovidgoyal/kitty/kittens/ssh"
+	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tty"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 )
@@ -80,11 +81,41 @@ type bridge_command struct {
 	converse func(io.ReadWriter) error
 }
 
-func new_bridge_command(address Address, use_askpass bool) (ans *bridge_command, err error) {
+// What to copy to the computer of a domain when connecting to it
+type files_to_copy struct {
+	// Whether to copy at all, which is only when the user wants to connect
+	enabled bool
+	// From domains.conf
+	instructions []*ssh.CopyInstruction
+}
+
+func files_for(address Address, names []string) (ans files_to_copy) {
+	ans.enabled = true
+	s, bad_lines, err := ssh.LoadDomainSettings(address.String(), names)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Failed to read domains.conf with error:", err)
+		return
+	}
+	report_bad_lines(bad_lines)
+	var errs []error
+	ans.instructions, errs = s.CopyInstructions()
+	for _, err := range errs {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	return
+}
+
+func report_bad_lines(bad_lines []config.ConfigLine) {
+	for _, x := range bad_lines {
+		fmt.Fprintf(os.Stderr, "Ignoring bad config line: %s:%d with error: %s\n", x.Src_file, x.Line_number, x.Err)
+	}
+}
+
+func new_bridge_command(address Address, use_askpass bool, files files_to_copy) (ans *bridge_command, err error) {
 	if address.Scheme == "ssh" {
-		ans, err = ssh_command(address, use_askpass)
+		ans, err = ssh_command(address, use_askpass, files)
 	} else {
-		ans, err = container_bridge_command(address)
+		ans, err = container_bridge_command(address, files)
 	}
 	if err == nil {
 		// STDERR can be kept open by processes that the command runs in the background
@@ -93,12 +124,12 @@ func new_bridge_command(address Address, use_askpass bool) (ans *bridge_command,
 	return
 }
 
-func ssh_command(address Address, use_askpass bool) (*bridge_command, error) {
+func ssh_command(address Address, use_askpass bool, files files_to_copy) (*bridge_command, error) {
 	options, err := shlex.Split(address.Options)
 	if err != nil {
 		return nil, err
 	}
-	c, err := ssh.CommandForDomain(address.Host, address.User, address.Port, options, address.Name, use_askpass)
+	c, err := ssh.CommandForDomain(address.Host, address.User, address.Port, options, address.Name, use_askpass, files.enabled, files.instructions...)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +183,7 @@ type connector struct {
 	use_askpass bool
 	// Whether to start the container the domain is in, if needed
 	may_start bool
+	files     files_to_copy
 	// Called with commands before they are run
 	setup func(*exec.Cmd)
 	// Called after the command that runs the bridge has started
@@ -167,7 +199,7 @@ type connector struct {
 func (c *connector) run(control *net.UnixConn) error {
 	was_greeted := false
 	connect := func() error {
-		b, err := new_bridge_command(c.address, c.use_askpass)
+		b, err := new_bridge_command(c.address, c.use_askpass, c.files)
 		if err != nil {
 			return err
 		}
@@ -301,6 +333,8 @@ type kitty_connector struct {
 	control        *net.UnixConn
 	prompt         *output
 	is_interactive bool
+	// The names of the domain in kitty.conf
+	domain_names []string
 
 	mu sync.Mutex
 	// What runs the bridge, nil until it is started
@@ -454,10 +488,13 @@ func (k *kitty_connector) run(address Address, prompt *net.UnixConn) error {
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 3}
 		},
 	}
+	if k.is_interactive {
+		c.files = files_for(address, k.domain_names)
+	}
 	return c.run(k.control)
 }
 
-func run_connector_for_kitty(address Address, control_fd, prompt_fd int, is_interactive bool) error {
+func run_connector_for_kitty(address Address, control_fd, prompt_fd int, is_interactive bool, domain_names []string) error {
 	unix.CloseOnExec(control_fd)
 	unix.CloseOnExec(prompt_fd)
 	control, err := socket_from_fd(control_fd)
@@ -469,7 +506,7 @@ func run_connector_for_kitty(address Address, control_fd, prompt_fd int, is_inte
 	if err != nil {
 		return err
 	}
-	k := &kitty_connector{control: control, prompt: new_output(prompt), is_interactive: is_interactive}
+	k := &kitty_connector{control: control, prompt: new_output(prompt), is_interactive: is_interactive, domain_names: domain_names}
 	defer k.prompt.close()
 	if err = k.run(address, prompt); err == nil {
 		return nil
@@ -536,9 +573,14 @@ func dial(address Address) (*net.UnixConn, error) {
 	return conn, nil
 }
 
+type colors_options struct {
+	DomainName []string
+}
+
 type connector_options struct {
 	ControlFd, PromptFd int
 	Interactive         bool
+	DomainName          []string
 }
 
 func run_connector_command(args []string, opts *connector_options) (int, error) {
@@ -550,7 +592,31 @@ func run_connector_command(args []string, opts *connector_options) (int, error) 
 		err = fmt.Errorf("The domain %s is neither on another computer nor in a container", address)
 	}
 	if err == nil {
-		err = run_connector_for_kitty(address, opts.ControlFd, opts.PromptFd, opts.Interactive)
+		err = run_connector_for_kitty(address, opts.ControlFd, opts.PromptFd, opts.Interactive, opts.DomainName)
+	}
+	if err != nil {
+		return 1, err
+	}
+	return 0, nil
+}
+
+// Output the colors of a domain from domains.conf, for kitty
+func run_colors_command(args []string, names []string) (int, error) {
+	if len(args) != 1 {
+		return 1, errors.New("A single address must be specified")
+	}
+	address, err := ParseAddress(args[0])
+	if err != nil {
+		return 1, err
+	}
+	s, bad_lines, err := ssh.LoadDomainSettings(address.String(), names)
+	if err != nil {
+		return 1, err
+	}
+	report_bad_lines(bad_lines)
+	colors, err := s.Colors()
+	if err == nil {
+		err = json.NewEncoder(os.Stdout).Encode(colors)
 	}
 	if err != nil {
 		return 1, err

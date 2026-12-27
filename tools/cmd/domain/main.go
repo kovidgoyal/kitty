@@ -364,6 +364,27 @@ func EntryPoint(root *cli.Command) {
 		Type: "bool-set",
 		Help: "Whether the user can be asked for passwords and the like. If not, and ssh asks for them, the connection fails.",
 	})
+	domain_name_option := cli.OptionSpec{
+		Name: "--domain-name",
+		Type: "list",
+		Help: "A name the domain has in :file:`kitty.conf`, for matching in :file:`domains.conf`.",
+	}
+	cc.Add(domain_name_option)
+	colors := parent.AddSubCommand(&cli.Command{
+		Name:             "colors",
+		Usage:            "address",
+		ShortDescription: "Used by kitty to get the colors of a domain from domains.conf",
+		HelpText:         "Output the colors of the domain with the specified address, as JSON.",
+		Hidden:           true,
+		Run: func(cmd *cli.Command, args []string) (int, error) {
+			opts := &colors_options{}
+			if err := cmd.GetOptionValues(opts); err != nil {
+				return 1, err
+			}
+			return run_colors_command(args, opts.DomainName)
+		},
+	})
+	colors.Add(domain_name_option)
 	parent.AddSubCommand(&cli.Command{
 		Name:             "bridge",
 		Usage:            "[address]",

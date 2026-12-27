@@ -1830,6 +1830,35 @@ class TestScreen(BaseTest):
         response, changed = color_control(s.color_profile, 21, 'active_tab_background=?;inactive_tab_foreground=?', lambda: drawn)
         self.ae((response, changed), ('21;active_tab_background=rgb:01/01/01;inactive_tab_foreground=rgb:02/02/02', False))
 
+    def test_domain_color_layer(self):
+        from kitty.fast_data_types import COLOR_LAYER_DOMAIN, COLOR_LAYER_GLOBAL, COLOR_LAYER_WINDOW, patch_color_profiles
+
+        cp = self.create_screen().color_profile
+
+        def patch(bg, layer, clear=False):
+            patch_color_profiles({'background': bg, 'color1': bg}, None, (cp,), layer, clear)
+
+        def check(bg):
+            self.ae((int(cp.default_bg), cp.as_color((1 << 8) | 1).rgb), (bg, bg))
+
+        patch(1, COLOR_LAYER_GLOBAL)
+        patch(2, COLOR_LAYER_DOMAIN)
+        check(2)
+        patch(3, COLOR_LAYER_GLOBAL)  # such as on reloading the config
+        check(2)
+        self.ae(cp.as_dict()['background'], 2)
+        patch(4, COLOR_LAYER_WINDOW)
+        check(4)
+        patch(5, COLOR_LAYER_DOMAIN)
+        check(4)
+        cp.reset_layer(COLOR_LAYER_WINDOW)
+        check(5)
+        cp.reset_layer(COLOR_LAYER_DOMAIN)
+        check(3)
+        patch(2, COLOR_LAYER_DOMAIN)
+        patch(6, COLOR_LAYER_GLOBAL, clear=True)
+        check(6)
+
     def test_color_layers(self):
         from kitty.fast_data_types import COLOR_LAYER_GLOBAL, COLOR_LAYER_OVERRIDE, COLOR_LAYER_WINDOW, patch_color_profiles
 
@@ -2022,6 +2051,7 @@ class TestScreen(BaseTest):
 
         from kitty.boss import Boss
         from kitty.colors import SessionColorSchemes, ThemeColors
+        from kitty.domains import Domains
         from kitty.fast_data_types import set_boss
         from kitty.window import Watchers, Window
 
@@ -2030,8 +2060,9 @@ class TestScreen(BaseTest):
         # notifying about background changes. os_window_map is empty, so
         # Boss.default_bg_changed_for() does not touch tabs or OS windows.
         class TestWindow(Window):
-            def __init__(self, window_id, screen):
+            def __init__(self, window_id, screen, domain_address=''):
                 self.id, self.os_window_id, self.screen = window_id, 0, screen
+                self.child = SimpleNamespace(domain_address=domain_address)
                 self.session_color_schemes = SessionColorSchemes()
                 self.watchers = Watchers()
                 screen.callbacks.report_color_scheme_preference = self.report_color_scheme_preference
@@ -2041,16 +2072,19 @@ class TestScreen(BaseTest):
 
         plain, ssh = (TestWindow(i, self.create_screen()) for i in (1, 2))
         ssh.screen.callbacks.handle_remote_color_scheme = ssh.handle_remote_color_scheme
+        in_domain = TestWindow(3, self.create_screen(), 'local:x')
 
         class TestBoss(Boss):
             @property
             def all_windows(self):
-                return iter((plain, ssh))
+                return iter((plain, ssh, in_domain))
 
         boss = TestBoss.__new__(TestBoss)
         boss.args = SimpleNamespace(debug_rendering=False)
         boss.os_window_map = {}
         boss.window_id_map = {w.id: w for w in boss.all_windows}
+        boss.domains = Domains()
+        boss.domains.color_schemes['local:x'] = {'light': {'background': 0xEEEEEE}, 'dark': {'background': 0x222222}}
         boss.stored_background_image = ''
         boss.stored_background_image_registered = False
         set_boss(boss)
@@ -2071,7 +2105,9 @@ class TestScreen(BaseTest):
                 parse_bytes(w.screen, b'\x1b[?2031h\x1b[?996n')
                 self.ae(w.screen.callbacks.wtcbuf, b'\x1b[?997;2n')
                 w.screen.callbacks.clear()
+            self.ae(int(in_domain.screen.color_profile.default_bg), 0xEEEEEE)
             boss.on_system_color_scheme_change('dark', False)
+            self.ae(int(in_domain.screen.color_profile.default_bg), 0x222222)
             self.ae(plain.screen.callbacks.wtcbuf, b'\x1b[?997;1n')
             self.ae(ssh.screen.callbacks.wtcbuf, b'')
             parse_bytes(ssh.screen, b'\x1b[?996n')

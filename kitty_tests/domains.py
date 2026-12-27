@@ -427,6 +427,13 @@ esac
 ''')
 os.chmod(podman, 0o700)
 os.environ.update({'TDIR': tdir, 'KITTY_PID': '1', 'PATH': os.path.dirname(podman) + os.pathsep + os.environ['PATH']})
+# a file to copy into the container
+os.environ['KITTY_CONFIG_DIRECTORY'] = tdir
+source, copied = os.path.join(tdir, 'source'), os.path.join(tdir, 'home/sub/copied')
+with open(source, 'w') as f:
+    f.write('contents')
+with open(os.path.join(tdir, 'domains.conf'), 'w') as f:
+    f.write(f'domain podman://*\\ncopy --dest sub/copied {source}\\n')
 
 def set_state(x):
     with open(os.path.join(tdir, 'state'), 'w') as f:
@@ -452,10 +459,22 @@ assert message(w).startswith('<y|local:a b|/from/image:/usr/bin:/bin'), text(w)
 assert commands() == ['exec', 'inspect', 'start', 'exec']
 assert glob(os.path.join(tdir, 'home/.local/share/kitty-domain/own/kitten'))
 pid = w.child.root_pid
+with open(copied) as f:
+    assert f.read() == 'contents'
 
-def lose_connection():
+def exec_pid():
     with open(os.path.join(tdir, 'exec-pid')) as f:
-        os.kill(int(f.read()), 9)
+        return int(f.read() or 0)
+def lose_connection():
+    os.kill(exec_pid(), 9)
+
+# files are not copied when connecting again without the user
+os.unlink(copied)
+previous = exec_pid()
+lose_connection()
+wait_for(lambda: exec_pid() not in (0, previous) and w.child.state is State.attached and not w.child.is_disconnected, 'automatic reconnection')
+assert not os.path.exists(copied)
+commands()
 def failed_to_connect(reason):
     e = w.child.connection_error
     return e is not None and e.code == domains.NEEDS_USER and reason in str(e)
@@ -473,6 +492,7 @@ set_state('exited')
 press_enter(w)
 wait_for(lambda: w.child.state is State.attached and not w.child.is_disconnected and '<y|' in text(w), 'reconnection')
 assert w.child.root_pid == pid and 'start' in commands()
+assert os.path.exists(copied)  # as the user asked to connect
 
 # shells are not login shells
 shell = kitty.new_window('', runs_default_shell=True)
@@ -1606,6 +1626,8 @@ class TestDomains(BaseTest):
             self.ae(glob(pattern), [])
 
     def test_domain_terminal_info(self):
+        from unittest.mock import patch
+
         from kitty.domains import terminal_info
         from kitty.terminfo import get_capabilities, queryable_capability_values
 
@@ -1619,6 +1641,10 @@ class TestDomains(BaseTest):
             q = name.encode().hex()
             expected = f'1+r{q}' + (f'={val.encode().hex()}' if val else '')
             self.ae(tuple(get_capabilities(q, opts)), (expected,), name)
+        # the colors of the domain, for its default background
+        with patch('kitty.domains.glfw_get_system_color_theme', return_value='no_preference'):
+            t = terminal_info({'no_preference': {'background': 0xEEEEEE}})
+        self.ae((t['colors']['background'], t['color_scheme']), (0xEEEEEE, '?997;2n'))
 
     def test_domain_address(self):
         from kitty.domains import address_of_domain, names_of_domain
