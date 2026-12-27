@@ -159,6 +159,7 @@ func (w *state_writer) lines(main bool) {
 	var y int
 	a := ANSIState{ExactCells: true, Hyperlinks: s.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) { return row_cells(first + y + dy) }}
 	paragraph_start := 0
+	last_row := 0 // the last row that the text written so far extends to
 	hb := s.historybuf
 	ph := ""
 	if main {
@@ -189,6 +190,7 @@ func (w *state_writer) lines(main bool) {
 		if len(a.Output) > 0 {
 			w.sb.WriteString("\x1b[m")
 		}
+		last_row = max(last_row, min(y+rows_below(line.Cells), count-1))
 		w.sb.WriteString(string(a.Output))
 		if continued && y+1 < count {
 			w.blank_wrapped_cell(line, s.range_line(first+y+1))
@@ -199,7 +201,7 @@ func (w *state_writer) lines(main bool) {
 				w.osc("8;;")
 				a.active_hyperlink_id = 0
 			}
-			w.blank_cells(first, paragraph_start, y)
+			w.blank_cells(first, max(paragraph_start, last_row-int(s.lines)+1), y)
 			paragraph_start = y + 1
 			if y+1 < count {
 				w.sb.WriteString("\r\n")
@@ -291,12 +293,21 @@ func (w *state_writer) blank_wrapped_cell(line, next Line) {
 	w.sb.WriteString("\x1b[X\x1b[m\u4e16\r")
 }
 
+// The largest number of rows that the multiline chars in the cells of a row extend below it
+func rows_below(cells []Cell) (ans int) {
+	for i := range cells {
+		if c := &cells[i]; c.W2.Is_multicell() != 0 {
+			ans = max(ans, int(c.W1.Scale())-1-int(c.W2.Y()))
+		}
+	}
+	return
+}
+
 // The text written for lines has spaces for blank cells and leaves out blank
 // cells after the text, so erase the blank cells of the rows [start, end],
-// with their styles. The cursor is in row end, and is left at its start.
+// with their styles. The cursor is in row end, and is left at its start. The rows must be on the screen of the terminal.
 func (w *state_writer) blank_cells(first, start, end int) {
 	s := w.s
-	start = max(start, end-int(s.lines)+1)
 	for y := start; y <= end; y++ {
 		cells := s.range_line(first + y).Cells
 		up := end - y
@@ -383,17 +394,29 @@ func (w *state_writer) hyperlink(hid uint16) {
 // the modes that affect drawing to be those of a new screen. Returns true if
 // that cell is blank, then a space was drawn, which the caller is to erase if
 // it can, as erasing it would move the cursor.
-func (w *state_writer) cursor(c *Cursor, line Line, top uint) (drew_space bool) {
+func (w *state_writer) cursor(c *Cursor, lb *LineBuf, top uint) (drew_space bool) {
 	if c.X >= w.s.columns {
-		x := w.s.columns - 1
-		if cell := &line.Cells[x]; cell.W2.Is_multicell() != 0 && cell.W2.X() > 0 {
-			x -= uint(cell.W2.X())
-		}
+		y := min(c.Y, w.s.lines-1)
+		line := lb.Line(y)
+		x, _ := multicell_char_columns(line.Cells, w.s.columns-1)
 		w.csi("%d;%dH", c.Y-top+1, x+1)
 		if cell := &line.Cells[x]; !cell.HasText() && cell.W2.Is_multicell() == 0 {
 			w.cell_style(line, x)
 			w.sb.WriteByte(' ')
 			drew_space = true
+		} else if cell.W2.Is_multicell() != 0 {
+			// Drawing the cells of a multicell char over themselves changes nothing
+			w.cell_style(line, x)
+			w.hyperlink(cell.W1.Hyperlink_id())
+			a := ANSIState{NeighbourRow: func(dy int) ([]Cell, bool) {
+				if row := int(y) + dy; 0 <= row && row < int(w.s.lines) {
+					return lb.Line(uint(row)).Cells, true
+				}
+				return nil, true
+			}}
+			a.text_in_cell(line, x, false)
+			a.close_multicell()
+			w.sb.WriteString(string(a.Output))
 		} else {
 			w.cell(line, x)
 		}
@@ -430,7 +453,7 @@ func (w *state_writer) savepoint(sp *savepoint, lb *LineBuf) {
 	w.private_mode(5, sp.DECSCNM)
 	// DECOM homes the cursor, the margins are those of a new screen
 	line := lb.Line(min(sp.cursor.Y, w.s.lines-1))
-	blank := w.cursor(&sp.cursor, line, 0)
+	blank := w.cursor(&sp.cursor, lb, 0)
 	w.private_mode(7, sp.DECAWM)
 	w.charsets(&sp.charset)
 	w.sb.WriteString("\x1b7")
@@ -985,7 +1008,7 @@ func (self *Screen) WriteState() string {
 		w.private_mode(6, true)
 		top = self.margin_top
 	}
-	w.cursor(&self.Cursor, self.linebuf.Line(min(self.Cursor.Y, self.lines-1)), top)
+	w.cursor(&self.Cursor, self.linebuf, top)
 	if self.active_hyperlink_id != 0 {
 		w.hyperlink(self.active_hyperlink_id)
 	}
