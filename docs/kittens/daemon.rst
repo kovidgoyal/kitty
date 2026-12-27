@@ -45,6 +45,14 @@ domain, add the following to :file:`kitty.conf`:
     map kitty_mod+enter new_window_with_cwd
     map kitty_mod+t new_tab_with_cwd
 
+Instead of re-binding the shortcuts, you can set :opt:`new_windows_inherit`. Then
+the default shortcuts, the new tab button, and so on, open windows in the current
+domain, though not in the current directory:
+
+.. code-block:: conf
+
+    new_windows_inherit domain
+
 The names work on the command line too, as in ``kitty +connect work``.
 
 
