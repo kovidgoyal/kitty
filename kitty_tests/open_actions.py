@@ -4,8 +4,9 @@
 
 import os
 from contextlib import contextmanager
+from unittest.mock import patch
 
-from kitty.utils import get_editor
+from kitty.utils import get_editor, open_url
 
 from .base import BaseTest
 
@@ -74,6 +75,20 @@ action two
         for criterion in ('protocol FILE', 'ext PY', 'file A.Py', 'path /TMP/*.py', 'mime TEXT/X-PYTHON'):
             self.ae(matches(criterion, 'file:///tmp/a.py#X'), ('X',), criterion)
             self.ae(matches(criterion, 'FILE:///TMP/A.PY#X'), ('X',), criterion)
+
+    def test_url_is_not_parsed_as_option(self):
+        with patch('subprocess.Popen') as popen:
+            for url, expected in (
+                ('-a/Applications/Utilities/Terminal.app', './-a/Applications/Utilities/Terminal.app'),
+                ('--args', './--args'),
+                ('https://a.com/-b', 'https://a.com/-b'),
+                ('/a/-b', '/a/-b'),
+            ):
+                for program in ('default', 'prog -x'):
+                    open_url(url, program)
+                    self.ae(popen.call_args.args[0][-1], expected)
+                    open_url([url], program)
+                    self.ae(popen.call_args.args[0][-1], expected)
 
     def test_semicolon_in_url_path(self):
         from kitty.open_actions import KeyAction, actions_for_url

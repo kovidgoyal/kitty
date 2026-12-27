@@ -275,7 +275,11 @@ def open_cmd(
 
 
 def open_url(url: str | list[str], program: str | list[str] = 'default', cwd: str | None = None, extra_env: dict[str, str] | None = None) -> 'PopenType[bytes]':
-    return open_cmd(command_for_open(program), url, cwd=cwd, extra_env=extra_env)
+    # URLs can come from untrusted programs, do not let ones such as -a/path/to/app
+    # be parsed as options. As they cannot have a scheme, they are relative paths.
+    # Not all programs support using -- for this.
+    args = [f'./{x}' if x.startswith('-') else x for x in ([url] if isinstance(url, str) else url)]
+    return open_cmd(command_for_open(program), args, cwd=cwd, extra_env=extra_env)
 
 
 def init_startup_notification_x11(window_handle: int, startup_id: str | None = None) -> Optional['StartupCtx']:

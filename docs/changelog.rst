@@ -391,6 +391,10 @@ Detailed list of changes
   command line, using the wrong identity file or user, or finding no connection
   data, for options that are grouped or have their values attached
 
+- Fix a URL beginning with ``-``, such as from a hyperlink, being interpreted as
+  an option by the program used to open it, which on macOS allowed launching
+  arbitrary applications
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
