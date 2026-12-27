@@ -4071,7 +4071,7 @@ Show the possible next keys after pausing in a multi-key shortcut. Set the delay
 in milliseconds, for example :code:`600`. Negative values disable hints and zero
 shows them immediately. Once visible, hints update as you type. An unbound
 :kbd:`Esc` cancels the sequence while the hints are visible. This delay is
-independent of :opt:`map_timeout`, which is in seconds.
+independent of :opt:`map_timeout`, which is in seconds. See :ref:`multi_key_hints`.
 """,
 )
 
