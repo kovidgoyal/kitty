@@ -321,6 +321,11 @@ editor and pass the file path to edit to it and it will strip all environment
 variables from the :command:`edit-in-kitty` command line. Additionally, parsing
 of colors is more limited, reading colors from config files is not allowed.
 
+.. versionchanged:: 1.0.0
+   The computer on which :command:`edit-in-kitty` runs must have it from
+   version 1.0.0 or later, as older versions are no longer answered. A kitten
+   installed by itself can be updated with :code:`kitten update-self`.
+
 .. note:: To edit files using sudo the best method is to set the
    :code:`SUDO_EDITOR` environment variable to ``kitten edit-in-kitty`` and
    then edit the file using the ``sudoedit`` or ``sudo -e`` commands.

@@ -3,6 +3,10 @@
     "Tests of the graphics manager in kitty/graphics.c, see kitty_tests/parser_tests.json for the format."
   ],
   "tests": [
+    {"name": "graphics_compose_missing_frame_error", "steps": [
+      {"graphics": "a=t,i=1,f=24,s=1,v=1,q=2", "payload": "abc", "written": ""},
+      {"comment": "Replies must never contain newlines", "graphics": "a=c,i=1,r=9,c=1", "written": "\\x1b_Gi=1;ENOENT:No source frame number 9 exists in image id: 1\\x1b\\\\"}
+    ]},
     {"name": "graphics_suppressing_responses", "steps": [
       {"comment": "An error is reported with q=1", "graphics": "s=10,v=10,q=1,i=1", "payload": "abcd", "written": "\\x1b_Gi=1;ENODATA:Insufficient image data: 4 < 400\\x1b\\\\"},
       {"comment": "But not with q=2", "graphics": "s=10,v=10,q=2,i=1", "payload": "abcd", "written": ""},

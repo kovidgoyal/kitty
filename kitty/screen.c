@@ -4331,9 +4331,23 @@ get_prefix_and_suffix_for_escape_code(unsigned char which, const char **prefix, 
     }
 }
 
+// Replies are read by whatever is running in the window, so a newline or other
+// control code in one could submit what has been typed at a shell prompt
+static bool
+is_safe_reply(const char *data, size_t sz) {
+    for (size_t i = 0; i < sz; i++) {
+        if ((unsigned char)data[i] < ' ' && data[i] != 0x1b) {
+            log_error("Not sending a reply containing the control code: %u", (unsigned)data[i]);
+            return false;
+        }
+    }
+    return true;
+}
+
 bool
 write_escape_code_to_child(Screen *self, unsigned char which, const char *data) {
     bool written = false;
+    if (!is_safe_reply(data, strlen(data))) return false;
     const char *prefix, *suffix;
     get_prefix_and_suffix_for_escape_code(which, &prefix, &suffix);
     if (self->window_id) {
@@ -4368,6 +4382,20 @@ screen_visibility_changed(Screen *self, bool potentially_visible) {
 static bool
 write_escape_code_to_child_python(Screen *self, unsigned char which, PyObject *data) {
     bool written = false;
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(data); i++) {
+        PyObject *t = PyTuple_GET_ITEM(data, i);
+        Py_ssize_t sz = 0;
+        const char *d = NULL;
+        if (PyBytes_Check(t)) {
+            d = PyBytes_AS_STRING(t);
+            sz = PyBytes_GET_SIZE(t);
+        } else d = PyUnicode_AsUTF8AndSize(t, &sz);
+        if (!d) {
+            PyErr_Clear();
+            return false;
+        }
+        if (!is_safe_reply(d, sz)) return false;
+    }
     const char *prefix, *suffix;
     get_prefix_and_suffix_for_escape_code(which, &prefix, &suffix);
     if (self->window_id) written = schedule_write_to_child_python(self->window_id, prefix, data, suffix);

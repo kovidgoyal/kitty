@@ -240,6 +240,7 @@ const (
 	KittyDCSAsk                     KittyDCSKind = "ask"
 	KittyDCSClone                   KittyDCSKind = "clone"
 	KittyDCSEdit                    KittyDCSKind = "edit"
+	KittyDCSEdit2                   KittyDCSKind = "edit2"
 	KittyDCSColorScheme             KittyDCSKind = "color-scheme"
 	KittyDCSRestoreCursorAppearance KittyDCSKind = "restore-cursor-appearance"
 )

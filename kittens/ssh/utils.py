@@ -163,8 +163,8 @@ def read_data_from_shared_memory(shm_name: str) -> Any:
     from kitty.shm import SharedMemory
 
     with SharedMemory(shm_name, readonly=True) as shm:
-        shm.unlink()
         shm.verify_owner_and_mode()
+        shm.unlink()
         return json.loads(shm.read_data_with_size())
 
 
@@ -173,29 +173,27 @@ def get_ssh_data(msgb: memoryview, request_id: str) -> Iterator[bytes | memoryvi
     # because ssh with controlmasters mangles EOF replacing it with null bytes
     from base64 import standard_b64decode
 
-    yield b'\nKITTY_DATA_START\n'  # to discard leading data
+    # Anything that can write to the terminal can send this escape code, and the
+    # newlines in a reply would submit whatever has been typed at a shell
+    # prompt. So nothing is written unless the sender knows the password.
     try:
         msg = standard_b64decode(msgb).decode('utf-8')
         md = dict(x.split('=', 1) for x in msg.split(':'))
         pw = md['pw']
         pwfilename = md['pwfile']
         rq_id = md['id']
+        # the name comes from the output, do not delete unrelated objects
+        if not pwfilename.lstrip('/').startswith('kssh-'):
+            raise ValueError('Invalid shared memory name')
+        env_data = read_data_from_shared_memory(pwfilename)
+        if pw != env_data['pw']:
+            raise ValueError('Incorrect password')
     except Exception:
         traceback.print_exc()
-        yield b'invalid ssh data request message\n'
     else:
-        try:
-            env_data = read_data_from_shared_memory(pwfilename)
-            if pw != env_data['pw']:
-                raise ValueError('Incorrect password')
-            if rq_id != request_id:
-                raise ValueError(f'Incorrect request id: {rq_id!r} expecting the KITTY_PID-KITTY_WINDOW_ID or KITTY_DOMAIN_WINDOW for the current kitty window')
-        except Exception as e:
-            traceback.print_exc()
-            import re
-
-            msg = re.sub(r'[^a-zA-Z0-9 ]+', '_', str(e))
-            yield f'{msg}\n'.encode()
+        yield b'\nKITTY_DATA_START\n'  # to discard leading data
+        if rq_id != request_id:
+            yield b'Incorrect request id, expecting the KITTY_PID-KITTY_WINDOW_ID or KITTY_DOMAIN_WINDOW for the current kitty window\n'
         else:
             yield b'OK\n'
             encoded_data = memoryview(env_data['tarfile'].encode('ascii'))

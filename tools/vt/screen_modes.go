@@ -95,8 +95,19 @@ func (self *Screen) write_csi(data string) {
 	self.write_escape_code("\x1b[" + data)
 }
 
+// Replies are read by whatever is running in the window, so a newline or other
+// control code in one could submit what has been typed at a shell prompt
+func is_safe_reply(data string) bool {
+	for i := range len(data) {
+		if data[i] < ' ' && data[i] != 0x1b {
+			return false
+		}
+	}
+	return true
+}
+
 func (self *Screen) write_escape_code(data string) {
-	if self.Output != nil {
+	if self.Output != nil && is_safe_reply(data) {
 		_, _ = self.Output.Write([]byte(data)) // documented on Output
 	}
 }

@@ -159,6 +159,7 @@ if TYPE_CHECKING:
 
     from .fast_data_types import MousePosition
     from .file_transmission import FileTransmission
+    from .launch import EditHandshake
     from .notifications import OnlyWhen
 
 
@@ -1130,6 +1131,8 @@ class Window:
         self.started_at = monotonic()
         self.created_at = time_ns()
         self.current_remote_data: list[str] = []
+        self.edit_handshake: 'EditHandshake | None' = None
+        self.old_edit_protocol_reported = False
         self.current_mouse_event_button = 0
         self.current_clipboard_read_ask: bool | None = None
         self.last_cmd_output_start_time = 0.0
@@ -2653,18 +2656,40 @@ class Window:
         msg = str(msgb, 'utf-8', 'replace')
         num, rest = msg.split(':', 1)
         max_size = get_options().clipboard_max_size * 1024 * 1024
-        if num == '0' or sum(map(len, self.current_remote_data)) > max_size:
+        if num == '0' or (max_size > 0 and sum(map(len, self.current_remote_data)) > max_size):
             self.current_remote_data = []
         self.current_remote_data.append(rest)
         return ''
 
     @ignored_when_read_only
     def handle_remote_edit(self, msg: memoryview) -> None:
-        cdata = self.append_remote_data(msg)
-        if cdata:
-            from .launch import remote_edit
+        # The protocol of edit-in-kitty before 1.0.0. Its replies would submit
+        # whatever is typed at a shell prompt and any output can contain its
+        # requests, so nothing is sent. Only the first part of a request is
+        # reported, ignoring requests to abort.
+        if msg[:2] != b'0:' or msg[2:16] == b'abort_signaled':
+            return
+        # only once, as the message takes keyboard focus and any output can cause it
+        if self.old_edit_protocol_reported:
+            return
+        self.old_edit_protocol_reported = True
+        get_boss().show_error(
+            _('edit-in-kitty is too old'),
+            _(
+                'The edit-in-kitty running in this window is too old to be used with this version of kitty.'
+                ' Update kitty on the computer it is running on, or if only the kitten is installed there,'
+                ' run: kitten update-self\n\nAfter closing this message, press Esc to stop edit-in-kitty.'
+            ),
+            window=self,
+        )
 
-            remote_edit(cdata, self)
+    @ignored_when_read_only
+    def handle_remote_edit2(self, msg: memoryview) -> None:
+        from .launch import EditHandshake
+
+        if self.edit_handshake is None:
+            self.edit_handshake = EditHandshake()
+        self.edit_handshake.handle(str(msg, 'utf-8', 'replace'), self)
 
     @ignored_when_read_only
     def handle_remote_clone(self, msg: memoryview) -> None:
@@ -2696,6 +2721,10 @@ class Window:
         from .shm import SharedMemory
 
         name = str(msgb, 'utf-8')
+        # the name comes from the output, do not touch unrelated objects
+        if not name.lstrip('/').startswith('askpass-'):
+            log_error(f'Ignoring ask request with invalid shared memory name: {name!r}')
+            return
         try:
             shm = SharedMemory(name=name)
         except OSError as err:
@@ -2705,8 +2734,8 @@ class Window:
             # The askpass client polls its own mapping for the answer, so
             # unlinking the name here does not affect it and prevents anyone
             # else from opening this object while we are using it.
-            shm.unlink()
             shm.verify_owner_and_mode()
+            shm.unlink()
             shm.seek(1)
             data = json.loads(shm.read_data_with_size())
             q = str(data['type'])

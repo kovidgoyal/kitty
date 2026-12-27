@@ -29,6 +29,47 @@ func encode(x string) string {
 
 type OnDataCallback = func(data_type string, data []byte) error
 
+// In the edit2 protocol kitty sends a random token in reply to hello, which has
+// to be sent back with the request, and nothing it sends contains newlines, see
+// EditHandshake in kitty/launch.py
+const edit2_prefix = "@kitty-edit2|"
+const edit2_challenge_prefix = ">5599;"
+
+func edit2_message(body string) string {
+	return "\x1bP" + edit2_prefix + body + "\x1b\\"
+}
+
+// The token in a CSI that is a challenge from kitty
+func parse_challenge(csi string) (token string, ok bool) {
+	if rest, found := strings.CutPrefix(csi, edit2_challenge_prefix); found {
+		if token, found = strings.CutSuffix(rest, "|"); found {
+			if _, err := strconv.ParseUint(token, 10, 64); err == nil {
+				return token, true
+			}
+		}
+	}
+	return "", false
+}
+
+func parse_exit_code(data []byte) (ans int) {
+	// Decoding errors are intentionally ignored: if the data is missing or
+	// malformed (e.g. from an older kitty), the exit code is zero
+	if b, err := base64.StdEncoding.DecodeString(utils.UnsafeBytesToString(data)); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+			ans = n
+		}
+	}
+	return
+}
+
+func send_in_chunks(data string, send func(chunk_num int, chunk string)) {
+	for pos, chunk_num := 0, 0; pos < len(data); chunk_num++ {
+		limit := min(pos+2048, len(data))
+		send(chunk_num, data[pos:limit])
+		pos = limit
+	}
+}
+
 func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallback) (exit_code int, err error) {
 	lp, err := loop.New(loop.NoAlternateScreen, loop.NoRestoreColors, loop.NoMouseTracking)
 	if err != nil {
@@ -40,6 +81,10 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 	started := false
 	canceled := false
 	update_type := ""
+	// The token is empty until the challenge is received, use_old_protocol is
+	// set when kitty turns out not to support the edit2 protocol
+	token := ""
+	use_old_protocol := false
 
 	handle_line := func(line string) error {
 		if canceled {
@@ -52,17 +97,7 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 				if line == "KITTY_DATA_END" {
 					lp.QueueWriteString(update_type + "\r\n")
 					if update_type == "DONE" {
-						// Parse the editor exit code from the data payload.
-						// Decoding errors are intentionally ignored: if the data is
-						// missing or malformed (e.g. from an older kitty server),
-						// we fall back to exit_code=0 for backward compatibility.
-						if data.Len() > 0 {
-							if b, err2 := base64.StdEncoding.DecodeString(data.String()); err2 == nil {
-								if n, err3 := strconv.Atoi(strings.TrimSpace(string(b))); err3 == nil {
-									exit_code = n
-								}
-							}
-						}
+						exit_code = parse_exit_code(utils.UnsafeStringToBytes(data.String()))
 						lp.Quit(exit_code)
 						return nil
 					}
@@ -115,24 +150,64 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 	}
 
 	lp.OnInitialize = func() (string, error) {
-		pos, chunk_num := 0, 0
-		for {
-			limit := min(pos+2048, len(data_to_send))
-			if limit <= pos {
-				break
-			}
-			lp.QueueWriteString("\x1bP@kitty-edit|" + strconv.Itoa(chunk_num) + ":")
-			lp.QueueWriteString(data_to_send[pos:limit])
-			lp.QueueWriteString("\x1b\\")
-			chunk_num++
-			pos = limit
-		}
-		lp.QueueWriteString("\x1bP@kitty-edit|\x1b\\")
+		// Every terminal answers the device attributes query, so if its answer
+		// arrives before a challenge, the edit2 protocol is not supported
+		lp.QueueWriteString(edit2_message("hello") + "\x1b[c")
 		return "", nil
 	}
 
+	send_using_old_protocol := func() {
+		use_old_protocol = true
+		send_in_chunks(data_to_send, func(chunk_num int, chunk string) {
+			lp.QueueWriteString("\x1bP@kitty-edit|" + strconv.Itoa(chunk_num) + ":" + chunk + "\x1b\\")
+		})
+		lp.QueueWriteString("\x1bP@kitty-edit|\x1b\\")
+	}
+
+	handle_edit2_reply := func(reply []byte) error {
+		data_type, payload, _ := bytes.Cut(reply, []byte{';'})
+		if string(data_type) == "DONE" {
+			lp.QueueWriteString("DONE\r\n")
+			exit_code = parse_exit_code(payload)
+			lp.Quit(exit_code)
+			return nil
+		}
+		lp.QueueWriteString(string(data_type) + "\r\n")
+		b, err := base64.StdEncoding.DecodeString(utils.UnsafeBytesToString(payload))
+		if err != nil {
+			return nil
+		}
+		return on_data(string(data_type), b)
+	}
+
+	lp.OnEscapeCode = func(etype loop.EscapeCodeType, payload []byte) error {
+		if canceled || use_old_protocol {
+			return nil
+		}
+		switch etype {
+		case loop.CSI:
+			if token != "" {
+				return nil
+			}
+			if t, ok := parse_challenge(string(payload)); ok {
+				token = t
+				send_in_chunks(data_to_send, func(chunk_num int, chunk string) {
+					lp.QueueWriteString(edit2_message("data:" + token + ":" + strconv.Itoa(chunk_num) + ":" + chunk))
+				})
+				lp.QueueWriteString(edit2_message("end:" + token))
+			} else if bytes.HasPrefix(payload, []byte{'?'}) && bytes.HasSuffix(payload, []byte{'c'}) {
+				send_using_old_protocol()
+			}
+		case loop.DCS:
+			if reply, found := bytes.CutPrefix(payload, []byte(edit2_prefix)); found && token != "" {
+				return handle_edit2_reply(reply)
+			}
+		}
+		return nil
+	}
+
 	lp.OnText = func(text string, from_key_event bool, in_bracketed_paste bool) error {
-		if !from_key_event {
+		if !from_key_event && use_old_protocol {
 			current_text.WriteString(text)
 			err = check_for_line()
 			if err != nil {
@@ -142,13 +217,22 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 		return nil
 	}
 
-	const abort_msg = "\x1bP@kitty-edit|0:abort_signaled=interrupt\x1b\\\x1bP@kitty-edit|\x1b\\"
+	// There is nothing to abort if the request has not been sent
+	abort_msg := func() string {
+		if use_old_protocol {
+			return "\x1bP@kitty-edit|0:abort_signaled=interrupt\x1b\\\x1bP@kitty-edit|\x1b\\"
+		}
+		if token != "" {
+			return edit2_message("abort:" + token)
+		}
+		return ""
+	}
 
 	lp.OnKeyEvent = func(event *loop.KeyEvent) error {
 		if event.MatchesPressOrRepeat("ctrl+c") || event.MatchesPressOrRepeat("esc") {
 			event.Handled = true
 			canceled = true
-			lp.QueueWriteString(abort_msg)
+			lp.QueueWriteString(abort_msg())
 			if !started {
 				return tui.Canceled
 			}
@@ -166,7 +250,7 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 
 	ds := lp.DeathSignalName()
 	if ds != "" {
-		fmt.Print(abort_msg)
+		fmt.Print(abort_msg())
 		if kill_if_signaled {
 			lp.KillIfSignalled()
 			return

@@ -399,6 +399,27 @@ Detailed list of changes
   it is waiting for events, for example when resuming from suspend on FreeBSD
   (:iss:`11247`)
 
+- Graphics protocol: Fix error replies for composing missing animation frames
+  containing a newline, so that output could submit what is typed at a shell
+  prompt. Replies containing control codes are now never sent
+
+- Do not send newlines in the MIME types of drag and drop events, check names of
+  shared memory objects received in escape codes before deleting them, and fix
+  cloning when :opt:`clipboard_max_size` is zero
+
+- ssh kitten: Do not write anything to the program running in a window in response
+  to a request for data that does not have the correct password, as any output
+  can contain such a request. A failed request now waits for :kbd:`ctrl+c` instead
+  of reporting an error
+
+- edit-in-kitty: Use a new protocol in which kitty sends nothing but a random
+  token until the program proves it can read it, and in which replies contain no
+  newlines, so that output containing escape codes cannot open an editor or
+  submit what is typed at a shell prompt. The old protocol is no longer
+  supported, so editing fails with ``edit-in-kitty`` older than 1.0.0, such as on
+  remote computers, until it is updated, for example with ``kitten
+  update-self``
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -604,6 +604,11 @@ drop_move_on_child(Window *w, const char **mimes, size_t num_mimes, bool is_drop
             for (size_t i = 0; i < w->drop.num_offerred_mimes && pos < mimes_total_size; i++) {
                 int n = snprintf(mbuf + pos, mimes_total_size - pos, "%s ", w->drop.offerred_mimes[i]);
                 if (n < 0) break;
+                // This is not base64 encoded and comes from the drag source, a
+                // newline in it would submit what is typed at a shell prompt
+                for (size_t k = pos; k < pos + n && k < mimes_total_size; k++) {
+                    if (mbuf[k] && (unsigned char)mbuf[k] < ' ') mbuf[k] = '?';
+                }
                 pos += n;
             }
             queue_payload_to_child(w->id, w->drop.client_id, &w->drop.pending, buf, header_size, mbuf, pos, false);
