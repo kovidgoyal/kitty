@@ -4276,40 +4276,15 @@ select_graphic_rendition(Screen *self, int *params, unsigned int count, bool is_
         region.top -= 1;
         region.right -= 1;
         region.bottom -= 1; // switch to zero based indexing
-        if (self->modes.mDECSACE) {
-            index_type x = MIN(region.left, self->columns - 1);
-            index_type num = region.right >= x ? region.right - x + 1 : 0;
-            num = MIN(num, self->columns - x);
-            for (index_type y = region.top; y < MIN(region.bottom + 1, self->lines); y++) {
-                linebuf_init_line(self->linebuf, y);
-                apply_sgr_to_cells(self->style_table, self->linebuf->line->cpu_cells + x, num, params, count, is_group);
-            }
-        } else {
-            index_type x, num;
-            if (region.top == region.bottom) {
-                if (region.top < self->lines) {
-                    linebuf_init_line(self->linebuf, region.top);
-                    x = MIN(region.left, self->columns - 1);
-                    num = region.right >= x ? region.right - x + 1 : 0;
-                    num = MIN(self->columns - x, num);
-                    apply_sgr_to_cells(self->style_table, self->linebuf->line->cpu_cells + x, num, params, count, is_group);
-                }
-            } else {
-                for (index_type y = region.top; y < MIN(region.bottom + 1, self->lines); y++) {
-                    if (y == region.top) {
-                        x = MIN(region.left, self->columns - 1);
-                        num = self->columns - x;
-                    } else if (y == region.bottom) {
-                        x = 0;
-                        num = MIN(region.right + 1, self->columns);
-                    } else {
-                        x = 0;
-                        num = self->columns;
-                    }
-                    linebuf_init_line(self->linebuf, y);
-                    apply_sgr_to_cells(self->style_table, self->linebuf->line->cpu_cells + x, num, params, count, is_group);
-                }
-            }
+        const index_type left = MIN(region.left, self->columns - 1), right = MIN(region.right, self->columns - 1);
+        for (index_type y = region.top; y < MIN(region.bottom + 1, self->lines); y++) {
+            // In stream mode only the first and last lines are clipped to the specified columns.
+            const index_type x = self->modes.mDECSACE || y == region.top ? left : 0;
+            const index_type end = self->modes.mDECSACE || y == region.bottom ? right + 1 : self->columns;
+            if (end <= x) continue;
+            apply_sgr_to_cells(self->style_table, linebuf_cpu_cells_for_line(self->linebuf, y) + x, end - x, params, count, is_group);
+            linebuf_mark_line_dirty(self->linebuf, y);
+            self->is_dirty = true;
         }
     } else {
         cursor_from_sgr(self->cursor, params, count, is_group);

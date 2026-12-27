@@ -105,6 +105,19 @@ class TestStyles(BaseTest):
         self.ae(s.line(1).cursor_from(1).bold, False)
         self.assert_styles_consistent(s)
 
+    def test_deccara_redraw(self):
+        s = self.create_screen(cols=6, lines=4)
+        s.draw('abcdef' * 4)
+        for seq, rows in (
+            (b'\x1b[2;2;2;4;1$r', [1]),
+            (b'\x1b[2;2;3;4;22$r', [1, 2]),
+            (b'\x1b[2*x\x1b[1;2;3;4;1$r', [0, 1, 2]),
+            (b'\x1b[3;5;4;2;1$r', []),
+        ):
+            s.update_only_line_graphics_data()  # marks all lines clean
+            parse_bytes(s, seq)
+            self.ae(s.linebuf.dirty_lines(), rows, seq)
+
     def test_style_with_line_apis(self):
         s = self.create_screen(cols=6, lines=3)
         s.draw('abcdef')
