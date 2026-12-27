@@ -183,7 +183,12 @@ func TestDomainRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := restored.groups["s"]
-	if !reflect.DeepEqual(s.layouts, x.groups["s"].layouts) || len(s.windows) != 2 {
+	// the daemon is still running, and removes its windows when the test ends
+	x.mu.Lock()
+	same_layouts := reflect.DeepEqual(s.layouts, x.groups["s"].layouts)
+	public_key := x.groups["s"].rc_keys.public
+	x.mu.Unlock()
+	if !same_layouts || len(s.windows) != 2 {
 		t.Errorf("Unexpected group: %+v", s)
 	}
 	if q := slices.Collect(maps.Keys(restored.children)); len(q) != 1 || q[0] != d.find_window(running).pid {
@@ -220,7 +225,7 @@ func TestDomainRestore(t *testing.T) {
 	if w := d.find_window(running); w.host.title != "two" || string(w.parser.Unfinished()) != "\x1b[4" || *w.host.terminal.Colors["2"] != blue || *w.host.terminal.Colors["1"] != red {
 		t.Errorf("Unexpected window: %+v", w.host)
 	}
-	if restored.groups["s"].rc_keys.public != x.groups["s"].rc_keys.public || state.Groups[0].Windows[0].RemoteControl == nil || !state.Groups[0].Windows[0].RemoteControl.Exists {
+	if s.rc_keys.public != public_key || state.Groups[0].Windows[0].RemoteControl == nil || !state.Groups[0].Windows[0].RemoteControl.Exists {
 		t.Errorf("Remote control was not restored: %+v", state.Groups[0].Windows[0].RemoteControl)
 	}
 	if len(state.Fds) != 4 { // socket, lock, pty and the socket for remote control
