@@ -134,7 +134,7 @@ fi
 builtin declare -A _ksi_prompt
 _ksi_prompt=(
     [cursor]='y' [title]='y' [mark]='y' [complete]='y' [cwd]='y' [sudo]='y' [ps0]='' [ps0_suffix]='' [ps1]='' [ps1_suffix]='' [ps2]=''
-    [hostname_prefix]='' [sourced]='y' [last_reported_cwd]=''
+    [hostname_prefix]='' [sourced]='y'
 )
 
 _ksi_main() {
@@ -281,10 +281,8 @@ _ksi_main() {
             # unfortunately bash provides no hooks to detect cwd changes
             # in particular this means cwd reporting will not happen for a
             # command like cd /test && cat. PS0 is evaluated before cd is run.
-            if [[ "${_ksi_prompt[last_reported_cwd]}" != "$PWD" ]]; then
-                _ksi_prompt[last_reported_cwd]="$PWD"
-                builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "$HOSTNAME" "$PWD"
-            fi
+            # report it even if unchanged, a program such as ssh could have reported another
+            builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "$HOSTNAME" "$PWD"
         fi
     }
 

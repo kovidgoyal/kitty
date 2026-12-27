@@ -454,6 +454,9 @@ Detailed list of changes
 
 - Kittens: Fix the encoding of keys that are not ASCII sent to programs
 
+- bash integration: Fix kitty using the working directory last reported by a program
+  such as ssh for new windows, after the program exits
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

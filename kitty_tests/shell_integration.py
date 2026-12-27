@@ -704,6 +704,10 @@ PS1="{ps1}"
             os.mkdir(q)
             pty.send_cmd_to_child(f"cd '{q}'")
             pty.wait_till(lambda: pty.screen.last_reported_cwd.decode().endswith(q))
+            # a program that reports its own cwd, such as ssh
+            pty.send_cmd_to_child(r"printf '\e]7;file://remote/srv\a'")
+            pty.wait_till(lambda: pty.screen_contents().count(ps1) == 6)
+            self.assertTrue(pty.screen.last_reported_cwd.decode().endswith(q))
 
         for ps1 in (
             'line1\\nline\\2\\prompt> ',
