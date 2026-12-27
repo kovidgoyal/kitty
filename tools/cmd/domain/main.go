@@ -385,12 +385,28 @@ func EntryPoint(root *cli.Command) {
 		},
 	})
 	colors.Add(domain_name_option)
-	parent.AddSubCommand(&cli.Command{
+	bridge := parent.AddSubCommand(&cli.Command{
 		Name:             "bridge",
 		Usage:            "[address]",
 		ShortDescription: "Used by kitty to connect to domains on this computer from other computers",
 		HelpText:         "Connect the :code:`kitten domain connector` at the other end of STDIN and STDOUT to a domain on this computer.",
 		Hidden:           true,
-		Run:              func(cmd *cli.Command, args []string) (int, error) { return run_bridge_command(args) },
+		Run: func(cmd *cli.Command, args []string) (int, error) {
+			opts := &struct{ CheckKitten string }{}
+			if err := cmd.GetOptionValues(opts); err != nil {
+				return 1, err
+			}
+			if opts.CheckKitten != "" {
+				if err := check_kitten(opts.CheckKitten); err != nil {
+					return 1, err
+				}
+				return 0, nil
+			}
+			return run_bridge_command(args)
+		},
+	})
+	bridge.Add(cli.OptionSpec{
+		Name: "--check-kitten",
+		Help: "Only check that the kitten at the specified path, which must be the one that is running, can be used in a container.",
 	})
 }

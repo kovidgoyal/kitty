@@ -101,6 +101,45 @@ func TestDomainSendKitten(t *testing.T) {
 	}
 }
 
+// A kitten that cannot run itself again, as when run by a loader, is not used
+func TestDomainUsableKitten(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "kitten")
+	if err = os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	if err = check_kitten(link); err != nil {
+		t.Error(err)
+	}
+	// what runs is not the file that was asked for
+	other := filepath.Join(t.TempDir(), "kitten")
+	if err = os.WriteFile(other, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = check_kitten(other); err == nil {
+		t.Error("A kitten run by something else was accepted")
+	}
+
+	// the script uses the first one that passes the check
+	fake := func(name string, check_result int) string {
+		path := filepath.Join(t.TempDir(), "kitten")
+		code := fmt.Sprintf("#!/bin/sh\n[ \"$3\" = --check-kitten ] && { [ \"$4\" = \"$0\" ] && exit %d; exit 1; }\necho %s\n", check_result, name)
+		if err := os.WriteFile(path, []byte(code), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	script := strings.Replace(container_bootstrap_script, "\nkitty_domain_main\n", "\n", 1)
+	script += "for k in \"$@\"; do run_bridge \"$k\"; done\n"
+	output, err := exec.Command("sh", "-c", script, "sh", fake("wrapped", 1), fake("direct", 0)).Output()
+	if expected := container_run_bridge + "\ndirect\n"; err != nil || string(output) != expected {
+		t.Errorf("Unexpected output: %q %v", output, err)
+	}
+}
+
 // The part of the bootstrap script that receives files, with sh, against what answers it
 func TestDomainContainerFiles(t *testing.T) {
 	local := t.TempDir()

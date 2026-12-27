@@ -53,7 +53,7 @@ can_run_programs_in() {
 }
 
 run_bridge() {
-    [ -n "$1" ] && [ -x "$1" ] && "$1" domain bridge --help > /dev/null 2>&1 < /dev/null || return 1
+    [ -n "$1" ] && [ -x "$1" ] && "$1" domain bridge --check-kitten "$1" > /dev/null 2>&1 < /dev/null || return 1
     echo "kitty-domain-run-bridge"
     exec "$1" domain bridge "local:$domain_name"
 }

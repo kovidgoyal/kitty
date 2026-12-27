@@ -385,6 +385,28 @@ func send_files(w io.Writer, files []*ssh.CopyInstruction, container_home string
 	return err
 }
 
+// kitten runs itself again, for instance to start the daemon, which does not
+// work if it is run by a loader, as happens to one linked against glibc in a
+// container with musl and a compatibility layer
+func check_kitten(path string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	a, err := os.Stat(exe)
+	if err != nil {
+		return err
+	}
+	b, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(a, b) {
+		return fmt.Errorf("%s is run by %s", path, exe)
+	}
+	return nil
+}
+
 // Returns an error only if nothing was sent
 func send_kitten(w io.Writer, spec string) error {
 	kind, platform, _ := strings.Cut(spec, ":")
