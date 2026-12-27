@@ -193,6 +193,37 @@ func (self Line) AppendText(dest []rune, skip_zero_cells bool) []rune {
 	return dest
 }
 
+// The number of cells at the start of the line that are covered by a tab in the lines it continues, which a resize
+// wrapped. The tab is in the row dy rows below and the column tab_x.
+func (self Line) cells_of_tab_from_lines_above(neighbour_row func(dy int) ([]Cell, bool)) (ans uint, dy int, tab_x uint) {
+	xnum, num_spaces := uint(len(self.Cells)), uint(0)
+	// Wider tabs are not looked for, as doing that for every row of a long line of spaces takes quadratic time
+	for dy = -1; num_spaces < 512 && self.Cells[0].IsChar(' '); dy-- {
+		above, known := neighbour_row(dy)
+		if !known || above == nil || above[xnum-1].W1.Next_char_was_wrapped() == 0 {
+			break
+		}
+		x := xnum
+		for x > 0 && above[x-1].IsChar(' ') {
+			x--
+		}
+		num_spaces += xnum - x
+		if x == 0 {
+			continue
+		}
+		if c := &above[x-1]; c.Ch.Is_idx() != 0 && c.W2.Is_multicell() == 0 {
+			if chars := self.append_cell_text(nil, c); len(chars) > 1 && chars[0] == '\t' && uint(chars[1]) > num_spaces {
+				limit := min(xnum, uint(chars[1])-num_spaces)
+				for ans = 1; ans < limit && self.Cells[ans].IsChar(' '); ans++ {
+				}
+				return ans, dy, x - 1
+			}
+		}
+		break
+	}
+	return
+}
+
 func (self Line) String() string {
 	return string(self.AppendText(make([]rune, 0, len(self.Cells)), false))
 }

@@ -8354,6 +8354,15 @@ selected_columns_with_text(
     return *x_limit != limit && *x_limit <= *x_start;
 }
 
+static index_type
+cells_of_selected_tab(const SelectedCells *sc, const Line *line, RangeNeighbourRows *neighbours) {
+    // The number of cells at the start of the line covered by a selected tab in the lines above
+    int dy;
+    index_type x;
+    const index_type ans = cells_of_tab_from_lines_above(line, range_neighbour_row, neighbours, &dy, &x);
+    return ans && neighbours->y + dy >= sc->y_start && is_cell_selected(sc, neighbours->y + dy, x) ? ans : 0;
+}
+
 static PyObject *
 text_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool strip_trailing_whitespace) {
     int min_y, y_limit;
@@ -8371,6 +8380,7 @@ text_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
         neighbours.y = y;
         index_type x_start, x_limit;
         const bool is_only_whitespace_line = selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace, &x_start, &x_limit);
+        if (y > min_y && !x_start && !sel->rectangle_select) x_start = MIN(x_limit, cells_of_selected_tab(&sc, line, &neighbours));
         const bool is_first_line = y == min_y, is_last_line = y + 1 >= y_limit;
         const bool add_trailing_newline = insert_newlines && !is_last_line;
         PyObject *text = NULL;
@@ -8423,6 +8433,7 @@ ansi_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
         const bool bidi_continued = line->cpu_cells[line->xnum - 1].next_char_was_wrapped && y + 1 < y_limit;
         index_type x_start, x_limit;
         const bool is_only_whitespace_line = selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace, &x_start, &x_limit);
+        if (y > min_y && !x_start && !sel->rectangle_select) x_start = MIN(x_limit, cells_of_selected_tab(&sc, line, &neighbours));
 
         if (x_limit <= x_start) {
             const bool need_newline_before = need_newline;

@@ -438,6 +438,11 @@ history_line_as_ansi(
     as_ansi_buf->active_hyperlink_id = active_hyperlink_id;
     const bool continued = l->cpu_cells[l->xnum - 1].next_char_was_wrapped;
     ansi_bidi_row_start(&s, l);
+    if (!start_x && !num_placements) {
+        int tab_dy;
+        index_type tab_x;
+        start_x = cells_of_tab_from_lines_above(l, history_neighbour_row, &neighbours, &tab_dy, &tab_x);
+    }
     line_as_ansi(l, &s, MIN(start_x, l->xnum), l->xnum, 0, true);
     ansi_bidi_row_end(&s, continued);
     *bidi_open = s.bidi_open;

@@ -95,7 +95,8 @@ func (ph *pager_history) push(line Line, hyperlinks *HyperlinkPool, neighbour_ro
 	s := ANSIState{Output: ph.output[:0], Hyperlinks: hyperlinks, NeighbourRow: neighbour_row, active_hyperlink_id: ph.active_hyperlink_id, bidi_open: ph.bidi_open}
 	continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
 	s.bidi_row_start(line)
-	s.WriteLine(line, 0, uint(len(line.Cells)), 0, true)
+	tab_cells, _, _ := line.cells_of_tab_from_lines_above(neighbour_row)
+	s.WriteLine(line, tab_cells, uint(len(line.Cells)), 0, true)
 	s.bidi_row_end(continued)
 	ph.output = s.Output
 	ph.text = ph.text[:0]

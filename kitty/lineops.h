@@ -232,6 +232,8 @@ bool line_as_ansi(Line *self, ANSILineState *s, index_type start_at, index_type 
 unsigned int line_length(Line *self);
 size_t cell_as_unicode_for_fallback(const ListOfChars *lc, Py_UCS4 *buf, size_t sz);
 size_t cell_as_utf8_for_fallback(const ListOfChars *lc, char *buf, size_t sz);
+typedef bool(neighbour_row_func)(void *ctx, int dy, const CPUCell **cells);
+index_type cells_of_tab_from_lines_above(const Line *self, neighbour_row_func *neighbour_row, void *neighbour_row_ctx, int *dy, index_type *tab_x);
 bool unicode_in_range(
     const Line *self,
     const index_type start,

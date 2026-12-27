@@ -389,6 +389,9 @@ Detailed list of changes
 - Fix missing and extra line breaks when copying a selection that has rows without
   any selected text
 
+- Fix extra spaces in copied text and in the text of the screen after a tab that is split
+  between two lines when resizing
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

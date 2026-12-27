@@ -1073,6 +1073,15 @@ func selected_columns_with_text(sel *Selection, sc *selected_cells, line Line, y
 	return
 }
 
+// The number of cells at the start of the line covered by a selected tab in the lines above
+func (self *Screen) cells_of_selected_tab(sc *selected_cells, line Line, y int) uint {
+	ans, dy, x := line.cells_of_tab_from_lines_above(func(dy int) ([]Cell, bool) { return self.scrollback_row_cells(y + dy), true })
+	if ans > 0 && y+dy >= sc.y_start && sc.is_selected(y+dy, x) {
+		return ans
+	}
+	return 0
+}
+
 // The text in the selection, one string per line of it. Wrapped lines are
 // not joined, but have no trailing newline.
 func (self *Screen) text_for_range(sel *Selection, insert_newlines, strip_trailing_whitespace bool) []string {
@@ -1085,6 +1094,9 @@ func (self *Screen) text_for_range(sel *Selection, insert_newlines, strip_traili
 	for y := min_y; y < y_limit; y++ {
 		line := self.range_line(y)
 		x_start, x_limit, is_only_whitespace_line := selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace)
+		if y > min_y && x_start == 0 && !sel.rectangle_select {
+			x_start = min(x_limit, self.cells_of_selected_tab(&sc, line, y))
+		}
 		is_first_line, is_last_line := y == min_y, y+1 >= y_limit
 		add_trailing_newline := insert_newlines && !is_last_line
 		buf = buf[:0]
@@ -1132,6 +1144,9 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 		s.bidi_row_start(line)
 		bidi_continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0 && y+1 < y_limit
 		x_start, x_limit, is_only_whitespace_line := selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace)
+		if y > min_y && x_start == 0 && !sel.rectangle_select {
+			x_start = min(x_limit, self.cells_of_selected_tab(&sc, line, y))
+		}
 		if x_limit <= x_start {
 			need_newline_before := need_newline
 			// we want a newline on only whitespace lines even if they are continued
