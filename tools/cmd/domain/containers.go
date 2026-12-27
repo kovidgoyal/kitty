@@ -91,6 +91,13 @@ func (a Address) engine_command(args ...string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+// Whether the command that runs programs in the container starts it, if needed
+func (a Address) starts_on_use() bool { return a.Scheme == "distrobox" || a.Scheme == "toolbox" }
+
+// Whether the command creates or starts containers, so that their state has to
+// be checked before running it
+func (a Address) must_check_first() bool { return a.starts_on_use() }
+
 // The command to run sh in the container, with only STDIN, STDOUT and STDERR being connected to it
 func (a Address) container_shell_command(args ...string) (*exec.Cmd, error) {
 	args = append([]string{"sh"}, args...)
@@ -99,6 +106,13 @@ func (a Address) container_shell_command(args ...string) (*exec.Cmd, error) {
 		return a.engine_command(args...)
 	case "distrobox":
 		return a.engine_command(append([]string{"enter", "--no-tty", "--no-workdir", "--name", a.Host, "--"}, args...)...)
+	case "toolbox":
+		cmd, err := a.engine_command(append([]string{"run", "--container", a.Host}, args...)...)
+		if err == nil {
+			// it uses the current directory as the working directory in the container
+			cmd.Dir = utils.Expanduser("~")
+		}
+		return cmd, err
 	}
 	prefix := []string{"exec", "-i"}
 	if a.User != "" {
@@ -157,6 +171,9 @@ func (a Address) container_state(setup func(*exec.Cmd)) (ans container_state, er
 			return ans, command_error("distrobox", msg, err)
 		}
 		return parse_distrobox_list(output, a.Host), nil
+	}
+	if a.Scheme == "toolbox" { // its containers are managed by podman, the options are not for it
+		a.Scheme, a.Options = "podman", ""
 	}
 	output, msg, err := run("inspect", "--type", "container", "--format", "{{.State.Status}}", a.Host)
 	if err != nil {
@@ -219,8 +236,8 @@ func (a Address) ensure_container(may_start bool, setup func(*exec.Cmd)) (was_ru
 		return false, &needs_user_error{fmt.Sprintf("There is no container named %s in %s", a.Host, a.Scheme)}
 	case !may_start:
 		return false, &needs_user_error{fmt.Sprintf("The container %s is not running", a.Host)}
-	case a.Scheme == "distrobox":
-		return false, nil // enter starts it
+	case a.starts_on_use():
+		return false, nil
 	}
 	cmd, err := a.engine_command("start", a.Host)
 	if err != nil {
@@ -247,7 +264,7 @@ func container_bridge_command(address Address, files ssh.DomainFiles) (*bridge_c
 	b := strings.Builder{}
 	for _, x := range [][2]string{
 		{"domain_name", address.Name}, {"own_id", own}, {"static_id", id_of_static_kitten()},
-		{"login_shell", utils.IfElse(address.Scheme == "distrobox", "", "no")},
+		{"login_shell", utils.IfElse(address.Scheme == "distrobox" || address.Scheme == "toolbox", "", "no")},
 		{"client_version", kitty.VersionString},
 		{"copy_files", utils.IfElse(len(files.Extra) > 0, "yes", "")},
 	} {
@@ -358,9 +375,12 @@ func shared_directories(address Address, container_home string, is_home_shared b
 	if is_home_shared {
 		ans = append(append(ans, container_home), local...)
 	}
-	// distrobox also mounts these, even when the container has a home of its own
-	if address.Scheme == "distrobox" {
+	// These are also mounted, even when a distrobox container has a home of its own
+	switch address.Scheme {
+	case "distrobox":
 		ans = append(append(ans, local...), "/run/host", "/run/user", "/dev", "/tmp", "/mnt", "/media", "/run/media", "/var/mnt")
+	case "toolbox": // unlike distrobox it has a /tmp of its own
+		ans = append(append(ans, local...), "/run/host", "/run/user", "/dev", "/mnt", "/media", "/run/media", "/var/mnt")
 	}
 	return
 }

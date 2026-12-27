@@ -3,6 +3,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,14 +39,35 @@ func is_usable_shell(path string) bool {
 	return path != ""
 }
 
-func login_shell(env map[string]string) string {
-	if ans, err := utils.LoginShellForCurrentUser(); err == nil && is_usable_shell(ans) {
-		return ans
+// The first of the shells that can be used. In containers, for example, those of
+// Toolbx, the shell of the user can be one that is not installed in them, in
+// which case bash is preferred to sh, as toolbox enter does.
+func choose_shell(bash string, candidates ...string) string {
+	is_missing := false
+	for _, x := range candidates {
+		if !is_usable_shell(x) {
+			continue
+		}
+		if _, err := os.Stat(x); errors.Is(err, os.ErrNotExist) {
+			is_missing = true
+			continue
+		}
+		return x
 	}
-	if ans := env["SHELL"]; is_usable_shell(ans) {
-		return ans
+	if is_missing {
+		if _, err := os.Stat(bash); err == nil {
+			return bash
+		}
 	}
 	return "/bin/sh"
+}
+
+func login_shell(env map[string]string) string {
+	ans, err := utils.LoginShellForCurrentUser()
+	if err != nil {
+		ans = ""
+	}
+	return choose_shell("/bin/bash", ans, env["SHELL"])
 }
 
 var env_var_reference = regexp.MustCompile(`\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)`)

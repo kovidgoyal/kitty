@@ -38,6 +38,8 @@ var _ = fmt.Print
 //	                       the options are those that podman and docker have before the exec command.
 //	distrobox://container/name options
 //	                       the same, using the distrobox enter command and its options
+//	toolbox://container/name options
+//	                       the same, using Toolbx, the options are those that toolbox has before the run command
 //	exec:name command      the daemon local:name wherever command, when followed by sh, runs a shell
 type Address struct {
 	Scheme string
@@ -54,7 +56,7 @@ func (a Address) String() string {
 	switch a.Scheme {
 	case "unix":
 		return "unix:" + a.Path
-	case "ssh", "podman", "docker", "distrobox":
+	case "ssh", "podman", "docker", "distrobox", "toolbox":
 		return a.url()
 	case "exec":
 		return "exec:" + percent_encode(a.Name) + " " + a.Options
@@ -62,7 +64,7 @@ func (a Address) String() string {
 	return a.Scheme + ":" + a.Name
 }
 
-const address_prefixes = "local:, unix:, ssh:, podman:, docker:, distrobox: or exec:"
+const address_prefixes = "local:, unix:, ssh:, podman:, docker:, distrobox:, toolbox: or exec:"
 
 const max_name_length = 128
 
@@ -111,7 +113,7 @@ func ParseAddress(spec string) (ans Address, err error) {
 		return ans, check_socket_path(ans.Path)
 	case "ssh":
 		return parse_ssh_address(spec)
-	case "podman", "docker", "distrobox":
+	case "podman", "docker", "distrobox", "toolbox":
 		return parse_container_address(scheme, spec)
 	case "exec":
 		return parse_exec_address(spec)
@@ -125,7 +127,7 @@ func ParseAddress(spec string) (ans Address, err error) {
 func (a Address) is_remote() bool { return a.Scheme == "ssh" || a.Scheme == "exec" || a.is_container() }
 
 func (a Address) is_container() bool {
-	return a.Scheme == "podman" || a.Scheme == "docker" || a.Scheme == "distrobox"
+	return a.Scheme == "podman" || a.Scheme == "docker" || a.Scheme == "distrobox" || a.Scheme == "toolbox"
 }
 
 // Encodes everything that can be encoded, must match quote() in options/utils.py
@@ -199,8 +201,8 @@ func parse_container_address(scheme, spec string) (ans Address, err error) {
 		if ans.User == "" {
 			return fail("the name of the user is empty")
 		}
-		if scheme == "distrobox" {
-			return fail("distrobox does not allow specifying the user")
+		if scheme == "distrobox" || scheme == "toolbox" {
+			return fail(scheme + " does not allow specifying the user")
 		}
 	}
 	if !container_name_pattern.MatchString(ans.Host) {

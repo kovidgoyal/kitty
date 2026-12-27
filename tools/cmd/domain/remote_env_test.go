@@ -159,3 +159,22 @@ func TestDomainRemoteSettings(t *testing.T) {
 		t.Errorf("Unexpected directory: %s", a.Cwd)
 	}
 }
+
+func TestDomainChooseShell(t *testing.T) {
+	dir := t.TempDir()
+	bash, zsh, missing := filepath.Join(dir, "bash"), filepath.Join(dir, "zsh"), filepath.Join(dir, "missing")
+	for _, x := range []string{bash, zsh} {
+		if err := os.WriteFile(x, nil, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for expected, candidates := range map[string][]string{
+		zsh:       {"/usr/sbin/nologin", zsh},
+		bash:      {missing, ""},
+		"/bin/sh": {"/bin/false", ""},
+	} {
+		if actual := choose_shell(bash, candidates...); actual != expected {
+			t.Errorf("Unexpected shell for %q: %s", candidates, actual)
+		}
+	}
+}

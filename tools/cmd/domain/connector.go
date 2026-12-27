@@ -203,7 +203,7 @@ func (c *connector) run(control *net.UnixConn) error {
 			c.on_greeted()
 		})
 	}
-	if c.address.Scheme == "distrobox" { // it creates containers that do not exist
+	if c.address.must_check_first() {
 		if _, err := c.address.ensure_container(c.may_start, c.setup); err != nil {
 			return err
 		}

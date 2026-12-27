@@ -26,6 +26,7 @@ func TestDomainContainerCommands(t *testing.T) {
 		"podman://c":                         {"podman", "exec", "-i", "c", "sh"},
 		"docker://u%3ag@c/x --context 'a b'": {"docker", "--context", "a b", "exec", "-i", "--user=u:g", "c", "sh"},
 		"distrobox://c --root":               {"distrobox", "enter", "--root", "--no-tty", "--no-workdir", "--name", "c", "--", "sh"},
+		"toolbox://c --log-level debug":      {"toolbox", "--log-level", "debug", "run", "--container", "c", "sh"},
 		"exec:x sudo podman exec -i 'c'":     {"sudo", "podman", "exec", "-i", "c", "sh"},
 	} {
 		a, err := ParseAddress(spec)
@@ -227,5 +228,31 @@ func TestDomainContainerFiles(t *testing.T) {
 	}
 	if markers, _ := filepath.Glob(filepath.Join(local, ".kitty-domain-home-check-*")); len(markers) != 0 {
 		t.Error("The marker was not removed", markers)
+	}
+}
+
+// The command of Toolbx starts stopped containers, so their state has to be
+// checked before running it, without the options of that command
+func TestDomainToolboxState(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := "#!/bin/sh\n[ \"$1\" = inspect ] || exit 1\necho exited\n"
+	if err := os.WriteFile(filepath.Join(bin, "podman"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a, err := ParseAddress("toolbox://c --verbose")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.must_check_first() {
+		t.Error("The state is not checked first")
+	}
+	setup := func(*exec.Cmd) {}
+	_, err = a.ensure_container(false, setup)
+	if _, needs_user := errors.AsType[*needs_user_error](err); !needs_user {
+		t.Errorf("Unexpected error: %v", err)
+	}
+	if was_running, err := a.ensure_container(true, setup); err != nil || was_running {
+		t.Errorf("Unexpected result: %v %v", was_running, err)
 	}
 }

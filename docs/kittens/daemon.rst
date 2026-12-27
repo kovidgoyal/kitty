@@ -150,8 +150,8 @@ A domain is identified by its address, which is one of:
     A domain on another computer, see :ref:`domain_ssh`.
 
 :code:`podman://[user@]container[/name] [podman options]`
-    A domain in a container, see :ref:`domain_containers`. Use ``docker://`` or
-    ``distrobox://`` for containers managed by those.
+    A domain in a container, see :ref:`domain_containers`. Use ``docker://``,
+    ``distrobox://`` or ``toolbox://`` for containers managed by those.
 
 :code:`exec:name command`
     A domain in any other place in which the command can run programs, see
@@ -464,17 +464,19 @@ Domains in containers
 ------------------------
 
 Programs can be run in domains in Linux containers managed by :program:`podman`,
-:program:`docker` or :program:`distrobox`. They keep running for as long as the
-container does. For example:
+:program:`docker`, :program:`distrobox` or `Toolbx <https://containertoolbx.org/>`__.
+They keep running for as long as the container does. For example:
 
 .. code-block:: conf
 
     domain dev podman://my-container
     domain web docker://www-data@web-server
     domain box distrobox://fedora
+    domain tools toolbox://fedora-toolbox-43
 
 Everything after the first space in the address is passed as options to
-:program:`podman`, :program:`docker` or :program:`distrobox enter`, for example:
+:program:`podman`, :program:`docker`, :program:`distrobox enter` or
+:program:`toolbox` (before its ``run`` command), for example:
 
 .. code-block:: conf
 
@@ -488,9 +490,11 @@ connects again automatically if the connection is lost.
 
 Which user
     Programs are run as the default user of the container, unless you specify
-    another one in the address. For :program:`distrobox` it is always your own
-    user and shells are login shells, as with :program:`distrobox enter`. In
-    other containers they are not, as login shells would discard the
+    another one in the address. For :program:`distrobox` and :program:`toolbox` it
+    is always your own user and shells are login shells, as with
+    :program:`distrobox enter` and :program:`toolbox enter`. If your shell is
+    not installed in the container, :program:`bash` is used. In other
+    containers they are not, as login shells would discard the
     :envvar:`PATH` of the image.
 
 Starting the container
@@ -580,11 +584,14 @@ the file, :sc:`reload the config <reload_config_file>`.
     for ``local:`` and ``unix:`` domains. For ssh domains, the files from
     :file:`ssh.conf` are copied as well. In containers, :program:`tar` is needed.
     Nothing is copied into a home directory that a container shares with this
-    computer, as :program:`distrobox` does by default, since that would change
+    computer, as :program:`distrobox` does by default and :program:`toolbox`
+    always does, since that would change
     your files here. To find out if it is shared, a temporary file is created in
     your home directory. In :program:`distrobox` containers, nothing is copied
     into your home directory, :file:`/tmp`, :file:`/run/host`,
     :file:`/run/user`, :file:`/dev` and the directories for mounts either, even when the container has a home of its own.
+    The same applies to :program:`toolbox` containers, except for :file:`/tmp`,
+    which is their own.
     Other directories of this computer that are mounted in a container are not
     detected, so do not copy into them. What cannot be copied is skipped and you
     are notified.

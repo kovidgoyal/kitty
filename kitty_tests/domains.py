@@ -1789,6 +1789,7 @@ class TestDomains(BaseTest):
             'podman://c': 'podman://c',
             'docker://u%3ag@a.b-c_1/a%20b/  --context x ': 'docker://u%3Ag@a.b-c_1/a%20b --context x',
             'distrobox://c/x --root': 'distrobox://c/x --root',
+            'toolbox://c/x -v': 'toolbox://c/x -v',
             'exec:a%20b  sudo x "a b" ': 'exec:a%20b sudo x "a b"',
             'exec: x': 'exec: x',
         }.items():
@@ -1798,7 +1799,8 @@ class TestDomains(BaseTest):
             'ssh://[::1', 'ssh://[::1]x', 'ssh://h/%zz', 'ssh://h/%0a', 'ssh://h/%ff', 'ssh://h -J "a',
         )  # fmt: skip
         bad_containers = (
-            'podman:c', 'podman://', 'podman://-c', 'podman://c:1', 'podman://@c', 'podman://c d\x01', 'docker://a@b@', 'distrobox://u@c', 'docker://c "a',
+            'podman:c', 'podman://', 'podman://-c', 'podman://c:1', 'podman://@c', 'podman://c d\x01', 'docker://a@b@', 'distrobox://u@c',
+            'toolbox://u@c', 'docker://c "a',
             'exec:', 'exec:x', 'exec:x ""', 'exec:x "a', 'exec:%zz x', 'exec:%0a x',
         )  # fmt: skip
         for spec in ('local', 'x:y', 'unix:', 'unix:rel', 'local:a\nb', 'unix:@', 'tcp://h:1', *bad_ssh, *bad_containers):
