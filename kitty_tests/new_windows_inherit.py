@@ -37,6 +37,7 @@ class TestNewWindowsInherit(BaseTest):
         boss.window_for_dispatch = None
         boss.domains = SimpleNamespace(on_layout_change=lambda: None)
         boss.os_window_map = {}
+        boss.ensure_room_for_child = lambda: None
         created: list[tuple[dict[str, Any], SimpleNamespace]] = []
         ids = count(1)
 
