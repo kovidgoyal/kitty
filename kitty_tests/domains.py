@@ -1729,6 +1729,14 @@ class TestDomains(BaseTest):
             domains.with_program_settings('ssh://h', got.append)
             wait()
             self.ae(got, [{'cwd': '/b'}])
+            # ssh domains also have settings from ssh.conf
+            os.remove(os.path.join(tdir, 'domains.conf'))
+            write('ssh.conf', 'cwd /c\n')
+            del got[:]
+            domains.on_config_reload()
+            domains.with_program_settings('ssh://h', got.append)
+            wait()
+            self.ae(got, [{'cwd': '/c'}])
 
     def test_domain_copy_problems(self):
         from unittest.mock import patch

@@ -275,11 +275,9 @@ type NewWindowArgs struct {
 // only the changes to it, those without an = remove the variable. When Argv is
 // empty the login shell of the user is run. An empty Cwd is the home directory.
 type RemoteArgs struct {
-	// The value of the shell_integration option of the client, for shells
+	// The value of the shell_integration option of the client or of its settings for the domain, for shells
 	ShellIntegration string `json:"shell_integration"`
-	// ShellIntegration is specifically for this domain, so it takes precedence over that from ssh.conf
-	ShellIntegrationIsForDomain bool `json:"shell_integration_is_for_domain,omitempty"`
-	// The shell to use instead of the login shell of the user or that from ssh.conf
+	// The shell to use instead of the login shell of the user
 	LoginShell string `json:"login_shell,omitempty"`
 	// Changes to the environment of the daemon, those in NewWindowArgs.Env take precedence
 	DomainEnv []ssh.DomainEnvVar `json:"domain_env,omitempty"`

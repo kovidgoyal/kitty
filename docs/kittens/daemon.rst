@@ -592,8 +592,9 @@ the file, :sc:`reload the config <reload_config_file>`.
 The following settings are about the programs run in the domain. They have no
 effect for ``local:`` and ``unix:`` domains. Changes apply to the windows
 opened after reloading the config, programs that are already running are not
-affected. For ssh domains, they take precedence over those in
-:file:`ssh.conf`.
+affected. For ssh domains, the ``shell_integration``, ``login_shell``, ``env``
+and ``cwd`` settings in :file:`ssh.conf` work the same way, with those in
+:file:`domains.conf` taking precedence.
 
 ``shell_integration``
     The :ref:`shell integration <shell_integration>` of shells, with the same
@@ -609,7 +610,8 @@ affected. For ssh domains, they take precedence over those in
 ``env``
     Set an environment variable, with the same syntax as :opt:`env of the ssh
     kitten <kitten-ssh.env>`. It can be specified multiple times. Variables set
-    with :option:`launch --env` take precedence.
+    with :option:`launch --env` take precedence. They are set for the programs
+    in windows, not for the daemon.
 
 ``cwd``
     The directory to run programs in, when none is specified, for example, with

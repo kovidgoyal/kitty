@@ -20,12 +20,11 @@ func TestDomainRemoteEnvironment(t *testing.T) {
 	cwd := t.TempDir()
 	home := utils.Expanduser("~")
 	t.Setenv(domain_cwd_env_var, cwd)
-	t.Setenv(ssh.DomainShellEnvVar, "/the/shell")
-	t.Setenv(ssh.DomainShellIntegrationEnvVar, "")
 	t.Setenv("SSH_CONNECTION", "x")
 	t.Setenv("KEPT", "1")
 	t.Setenv("REMOVED", "1")
 	t.Setenv("CHANGED", "1")
+	shell_path := login_shell(map[string]string{"SHELL": os.Getenv("SHELL")})
 	run := func(args NewWindowArgs) NewWindowArgs {
 		t.Helper()
 		args.Env = []string{"CHANGED=2", "REMOVED", "NEW=a=b"}
@@ -67,13 +66,13 @@ func TestDomainRemoteEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shell := []string{exe, "run-shell", "--shell=/the/shell -l", "--shell-integration=no-cursor"}
+	shell := []string{exe, "run-shell", "--shell=" + shlex.Quote(shell_path) + " -l", "--shell-integration=no-cursor"}
 	for _, x := range []struct {
 		args     NewWindowArgs
 		expected []string
 	}{
 		{NewWindowArgs{}, shell},
-		{NewWindowArgs{Argv: []string{"/the/shell"}}, shell},
+		{NewWindowArgs{Argv: []string{shell_path}}, shell},
 		{NewWindowArgs{Remote: &RemoteArgs{ShellIntegration: "no-cursor", StartupCommand: []string{"a", "b"}}}, append(slices.Clone(shell), "a", "b")},
 		{NewWindowArgs{Argv: []string{"ls"}, Remote: &RemoteArgs{ShellIntegration: "no-cursor", Hold: true}}, append(slices.Clone(shell), "--env=KITTY_HOLD=1", "ls")},
 	} {
@@ -82,7 +81,7 @@ func TestDomainRemoteEnvironment(t *testing.T) {
 		}
 	}
 	t.Setenv(ssh.DomainLoginShellEnvVar, "no")
-	if a = run(NewWindowArgs{}); a.Argv[2] != "--shell=/the/shell" {
+	if a = run(NewWindowArgs{}); a.Argv[2] != "--shell="+shlex.Quote(shell_path) {
 		t.Errorf("A login shell was used: %q", a.Argv)
 	}
 	for path, expected := range map[string]bool{"/bin/sh": true, "": false, "/usr/sbin/nologin": false, "/bin/false": false} {
@@ -121,8 +120,6 @@ func TestDomainRemoteSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(domain_cwd_env_var, cwd)
-	t.Setenv(ssh.DomainShellEnvVar, "/from/ssh.conf")
-	t.Setenv(ssh.DomainShellIntegrationEnvVar, "no-title")
 	t.Setenv("BASE", cwd)
 	t.Setenv("REMOVED", "1")
 	exe, err := os.Executable()
@@ -132,7 +129,7 @@ func TestDomainRemoteSettings(t *testing.T) {
 	run := func(cwd_of_client, default_cwd string) NewWindowArgs {
 		t.Helper()
 		args := NewWindowArgs{Cwd: cwd_of_client, Env: []string{"OVERRIDDEN=launch", "TERM=xterm-kitty", "COLORTERM=truecolor"}, Remote: &RemoteArgs{
-			ShellIntegration: "no-cursor", ShellIntegrationIsForDomain: true, LoginShell: "$BASE/shell", DefaultCwd: default_cwd,
+			ShellIntegration: "no-cursor", LoginShell: "$BASE/shell", DefaultCwd: default_cwd,
 			DomainEnv: []ssh.DomainEnvVar{
 				{Name: "EXPANDED", Value: "${BASE}:$(x)"}, {Name: "LITERAL", Value: "$BASE", Literal: true},
 				{Name: "REMOVED", Delete: true}, {Name: "OVERRIDDEN", Value: "conf"}, {Name: "TERM", Value: "dumb"},

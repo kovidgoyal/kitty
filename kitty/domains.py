@@ -106,7 +106,7 @@ Callback = Callable[[Result, DomainError | None], None]
 
 
 class ProgramSettings(TypedDict, total=False):
-    """The settings for programs from domains.conf, see DomainProgramSettings in kittens/ssh"""
+    """The settings for programs from domains.conf and ssh.conf, see DomainProgramSettings in kittens/ssh"""
 
     shell_integration: str
     login_shell: str
@@ -1041,7 +1041,7 @@ class Domains:
         self.color_schemes: dict[str, ColorSchemeVariants] = {}
         # Identifies the latest reading of them, by address
         self.color_requests: dict[str, int] = {}
-        # The settings for programs from domains.conf, by address
+        # The settings for programs from domains.conf and ssh.conf, by address
         self.program_settings: dict[str, ProgramSettings] = {}
         self.program_settings_requests: dict[str, int] = {}
         # What to call once they have been read, by address
@@ -1083,9 +1083,14 @@ class Domains:
         return ans
 
     def read_domains_conf(self, what: str, address: str, callback: Callable[[bytes | None], None]) -> None:
-        """Call callback with the output of kitten domain what, which is None if that failed and empty settings if there is no domains.conf"""
-        # must match LoadConfig() in tools/config
-        if not any(os.path.exists(os.path.join(x, DOMAINS_CONF)) for x in (config_dir, f'/etc/xdg/{appname}')):
+        """Call callback with the output of kitten domain what, which is None if that failed and empty settings if there is nothing to read"""
+        files = [DOMAINS_CONF]
+        is_ssh = what == 'settings' and address.startswith('ssh:')
+        if is_ssh:
+            files.append('ssh.conf')
+        # must match LoadConfig() in tools/config. The options of ssh can have settings for the kitten.
+        dirs = (config_dir, f'/etc/xdg/{appname}')
+        if not (is_ssh and '--kitten' in address) and not any(os.path.exists(os.path.join(x, f)) for x in dirs for f in files):
             callback(b'{}')
             return
         cmd = [kitten_exe(), 'domain', what, *(f'--domain-name={x}' for x in names_of_domain(address)), '--', address]
@@ -1286,7 +1291,7 @@ class Domains:
         self.send_terminal_info()
         for address in tuple(self.color_schemes):
             self.read_colors(address)  # domains.conf can have changed
-        self.program_settings.clear()
+        self.program_settings.clear()  # as can ssh.conf
         for address in tuple(self.awaiting_program_settings):
             self.read_program_settings(address)
 
@@ -1438,7 +1443,6 @@ class DomainChild(BaseChild):
         startup = self.startup_command_via_shell_integration
         return {
             'shell_integration': shell_integration or ' '.join(get_options().shell_integration),
-            'shell_integration_is_for_domain': bool(shell_integration),
             'login_shell': settings.get('login_shell', ''),
             'default_cwd': settings.get('cwd', ''),
             'domain_env': settings.get('env', []),

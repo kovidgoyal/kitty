@@ -55,13 +55,13 @@ func TestSSHCommandForDomain(t *testing.T) {
 
 	// run what ssh would run on the other computer
 	const old_kitten = "#!/bin/sh\necho Unknown command: domain >&2; exit 1\n"
-	const new_kitten = "#!/bin/sh\n[ \"$1\" = \"--version\" ] && exit 0\n[ \"$3\" = \"--help\" ] && exit 0\necho \"$1:$2:$3:$" + DomainShellEnvVar + ":$MY_VAR\"; exec cat\n"
+	const new_kitten = "#!/bin/sh\n[ \"$1\" = \"--version\" ] && exit 0\n[ \"$3\" = \"--help\" ] && exit 0\necho \"$1:$2:$3:[$MY_VAR]$(test \"$PWD\" = / && echo cwd)\"; exec cat\n"
 	const updatable_kitten = "#!/bin/sh\n[ \"$*\" = \"update-self --fetch-version nightly\" ] || exit 1\ncp \"$HOME/new-kitten\" \"$0.new\" && mv \"$0.new\" \"$0\"\n"
 	// nothing is actually downloaded
 	const curl = "#!/bin/sh\ncase \"$2\" in\n*/releases/download/nightly/kitten-*.xz) exit 1;;\n*/releases/download/nightly/kitten-*) cat \"$HOME/new-kitten\";;\n*) exit 1;;\nesac\n"
 	run_in := func(home, interpreter, in_path, installed, nightly string) (string, string, error) {
 		t.Helper()
-		set_conf("interpreter " + interpreter + "\nlogin_shell sh\nenv MY_VAR=x y\nremote_kitty no\n")
+		set_conf("interpreter " + interpreter + "\nlogin_shell sh\nenv MY_VAR=x y\ncwd /\nshell_integration no-title\nremote_kitty no\n")
 		c, err := CommandForDomain("host.test", "", "", nil, "a b", false, DomainFiles{})
 		if err != nil {
 			t.Fatal(err)
@@ -117,7 +117,8 @@ func TestSSHCommandForDomain(t *testing.T) {
 		t.Helper()
 		return run_in(t.TempDir(), interpreter, in_path, installed, nightly)
 	}
-	expected = "domain:bridge:local:a%20b:sh:x y\n\x00for the\ndaemon"
+	// env and cwd from ssh.conf are not for the daemon, see WithSSHConf()
+	expected = "domain:bridge:local:a%20b:[]\n\x00for the\ndaemon"
 	for _, interpreter := range []string{"sh", "python3"} {
 		if _, err := exec.LookPath(interpreter); err != nil {
 			continue
@@ -241,6 +242,39 @@ func TestDomainProgramSettings(t *testing.T) {
 	}}
 	if diff := cmp.Diff(expected, load("work")); diff != "" {
 		t.Errorf("Unexpected settings:\n%s", diff)
+	}
+}
+
+func TestDomainSettingsWithSSHConf(t *testing.T) {
+	conf := t.TempDir()
+	t.Setenv("KITTY_CONFIG_DIRECTORY", conf)
+	text := "shell_integration no-title\nlogin_shell fish\ncwd /ssh\nenv A=ssh\nhostname other\nlogin_shell nope\n"
+	if err := os.WriteFile(filepath.Join(conf, "ssh.conf"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	merged := func(s DomainSettings, options ...string) DomainProgramSettings {
+		t.Helper()
+		ans, bad_lines, err := s.WithSSHConf("host.test", "", options)
+		if err != nil || len(bad_lines) != 0 {
+			t.Fatal(bad_lines, err)
+		}
+		return ans.ProgramSettings(os.LookupEnv)
+	}
+	expected := DomainProgramSettings{ShellIntegration: "no-title", LoginShell: "fish", Cwd: "/ssh", Env: []DomainEnvVar{{Name: "A", Value: "ssh"}}}
+	if diff := cmp.Diff(expected, merged(DomainSettings{ShellIntegration: "inherited"})); diff != "" {
+		t.Errorf("Unexpected settings from ssh.conf:\n%s", diff)
+	}
+	env, err := ParseEnvInstruction("A=domain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected = DomainProgramSettings{ShellIntegration: "no-cursor", LoginShell: "zsh", Cwd: "/domain", Env: append(expected.Env, DomainEnvVar{Name: "A", Value: "domain"})}
+	s := DomainSettings{ShellIntegration: "no-cursor", LoginShell: "zsh", Cwd: "/domain", Env: env}
+	if diff := cmp.Diff(expected, merged(s)); diff != "" {
+		t.Errorf("domains.conf does not take precedence:\n%s", diff)
+	}
+	if actual := merged(DomainSettings{}, "--kitten", "login_shell=dash").LoginShell; actual != "dash" {
+		t.Errorf("The ssh options were not used: %s", actual)
 	}
 }
 

@@ -25,7 +25,7 @@ const domain_cwd_env_var = "KITTY_DOMAIN_CWD"
 // What is specific to the connection that started the daemon, or for its use only
 var not_inherited_from_daemon = append([]string{
 	"SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT", "KITTY_PUBLIC_KEY", "KITTY_SHELL_INTEGRATION", "KITTY_DOMAIN", "KITTY_DOMAIN_WINDOW", "KITTY_DOMAIN_PID",
-	domain_cwd_env_var, ssh.DomainShellEnvVar, ssh.DomainShellIntegrationEnvVar, ssh.DomainClientVersionEnvVar,
+	domain_cwd_env_var, ssh.DomainClientVersionEnvVar,
 	ssh.DomainLoginShellEnvVar, "PWD", "OLDPWD", "SHLVL", "_",
 }, kitty_env_vars...)
 
@@ -39,9 +39,6 @@ func is_usable_shell(path string) bool {
 }
 
 func login_shell(env map[string]string) string {
-	if ans := os.Getenv(ssh.DomainShellEnvVar); ans != "" {
-		return ans
-	}
 	if ans, err := utils.LoginShellForCurrentUser(); err == nil && is_usable_shell(ans) {
 		return ans
 	}
@@ -137,10 +134,7 @@ func (args *NewWindowArgs) use_environment_of_daemon() error {
 	}
 	slices.Sort(args.Env)
 
-	shell, shell_integration := login_shell(env), r.ShellIntegration
-	if x := os.Getenv(ssh.DomainShellIntegrationEnvVar); x != "" && !r.ShellIntegrationIsForDomain {
-		shell_integration = x
-	}
+	shell := login_shell(env)
 	if x := expand_env_vars(r.LoginShell, env); x != "" {
 		shell = x
 	}
@@ -150,7 +144,7 @@ func (args *NewWindowArgs) use_environment_of_daemon() error {
 	if os.Getenv(ssh.DomainLoginShellEnvVar) != "no" {
 		shell_cmd += " -l"
 	}
-	run_shell := []string{exe, "run-shell", "--shell=" + shell_cmd, "--shell-integration=" + shell_integration}
+	run_shell := []string{exe, "run-shell", "--shell=" + shell_cmd, "--shell-integration=" + r.ShellIntegration}
 	switch {
 	// a client that attached to a shell knows only its path
 	case len(args.Argv) == 0 || slices.Equal(args.Argv, []string{shell}):

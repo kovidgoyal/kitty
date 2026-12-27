@@ -659,6 +659,16 @@ func run_settings_command(args []string, names []string) (int, error) {
 		return 1, err
 	}
 	report_bad_lines(bad_lines)
+	if address.Scheme == "ssh" {
+		options, err := shlex.Split(address.Options)
+		if err != nil {
+			return 1, err
+		}
+		if s, bad_lines, err = s.WithSSHConf(address.Host, address.User, options); err != nil {
+			return 1, err
+		}
+		report_bad_lines(bad_lines)
+	}
 	if err = json.NewEncoder(os.Stdout).Encode(s.ProgramSettings(os.LookupEnv)); err != nil {
 		return 1, err
 	}

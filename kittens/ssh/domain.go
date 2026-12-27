@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kovidgoyal/kitty"
+	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
@@ -27,9 +28,6 @@ const (
 	// than it. A bridge that needs to behave differently for some versions must use this, as it
 	// is sent before the bridge starts and bridges that do not know about it ignore it.
 	DomainClientVersionEnvVar = "KITTY_DOMAIN_CLIENT_VERSION"
-	// ssh.conf can have a shell and shell integration settings for the host, these tell the daemon about them
-	DomainShellEnvVar            = "KITTY_DOMAIN_SHELL"
-	DomainShellIntegrationEnvVar = "KITTY_DOMAIN_SHELL_INTEGRATION"
 	// Whether shells are run as login shells, which is the default, unless this is set to no
 	DomainLoginShellEnvVar = "KITTY_DOMAIN_LOGIN_SHELL"
 )
@@ -71,6 +69,58 @@ type DomainFiles struct {
 	OnError func(error)
 }
 
+type domain_host struct {
+	opts               *Config
+	bad_lines          []config.ConfigLine
+	username, hostname string
+	ssh_args           []string
+	overrides          []string
+	literal_env        map[string]string
+}
+
+// The settings from ssh.conf and the ssh options for the host of a domain
+func load_config_of_domain_host(host, user string, options []string) (ans domain_host, err error) {
+	ssh_args, server_args, passthrough, found_extra_args, err := ParseSSHArgs(append(append([]string{}, options...), "--", host), "--kitten")
+	if err != nil {
+		return ans, fmt.Errorf("Invalid ssh options: %s with error: %w", strings.Join(options, " "), err)
+	}
+	if passthrough || len(server_args) != 1 {
+		return ans, fmt.Errorf("These ssh options cannot be used with domains: %s", strings.Join(options, " "))
+	}
+	ans.ssh_args = ssh_args
+	ans.username, ans.hostname = get_destination(host)
+	if user != "" {
+		ans.username = user
+	}
+	if ans.overrides, ans.literal_env, err = parse_kitten_args(found_extra_args, ans.username, ans.hostname); err != nil {
+		return
+	}
+	ans.opts, ans.bad_lines, err = load_config(ans.hostname, ans.username, ans.overrides)
+	return
+}
+
+// The settings for programs of an ssh domain, with those from ssh.conf for its
+// host used where domains.conf does not specify them
+func (s *DomainSettings) WithSSHConf(host, user string, options []string) (*DomainSettings, []config.ConfigLine, error) {
+	h, err := load_config_of_domain_host(host, user, options)
+	if err != nil {
+		return nil, nil, err
+	}
+	ans := *s
+	if ans.ShellIntegration == "" || ans.ShellIntegration == "inherited" {
+		ans.ShellIntegration = h.opts.Shell_integration
+	}
+	if ans.LoginShell == "" {
+		ans.LoginShell = h.opts.Login_shell
+	}
+	if ans.Cwd == "" {
+		ans.Cwd = h.opts.Cwd
+	}
+	// later ones win
+	ans.Env = append(append([]*EnvInstruction{}, h.opts.Env...), s.Env...)
+	return &ans, h.bad_lines, nil
+}
+
 // The ssh command to connect to the domain with the specified name. The settings
 // for the host in ssh.conf are used, where they make sense. When use_askpass is
 // true ssh asks for passwords and the like via kitty, using its controlling terminal.
@@ -79,32 +129,18 @@ func CommandForDomain(host, user, port string, options []string, name string, us
 	if on_error == nil {
 		on_error = func(err error) { fmt.Fprintln(os.Stderr, err) }
 	}
-	ssh_args, server_args, passthrough, found_extra_args, err := ParseSSHArgs(append(append([]string{}, options...), "--", host), "--kitten")
-	if err != nil {
-		return nil, fmt.Errorf("Invalid ssh options: %s with error: %w", strings.Join(options, " "), err)
-	}
-	if passthrough || len(server_args) != 1 {
-		return nil, fmt.Errorf("These ssh options cannot be used with domains: %s", strings.Join(options, " "))
-	}
 	// Of the kitty that runs this process, if any. They have no meaning for the programs in the domain.
 	for _, x := range []string{"KITTY_PID", "KITTY_WINDOW_ID", "KITTY_PUBLIC_KEY", "KITTY_LISTEN_ON", "KITTY_DOMAIN_WINDOW", "WINDOWID"} {
-		if err = os.Unsetenv(x); err != nil {
+		if err := os.Unsetenv(x); err != nil {
 			return nil, err
 		}
 	}
-	uname, hostname := get_destination(host)
-	if user != "" {
-		uname = user
-	}
-	overrides, literal_env, err := parse_kitten_args(found_extra_args, uname, hostname)
+	h, err := load_config_of_domain_host(host, user, options)
 	if err != nil {
 		return nil, err
 	}
-	host_opts, bad_lines, err := load_config(hostname, uname, overrides)
-	if err != nil {
-		return nil, err
-	}
-	for _, x := range bad_lines {
+	host_opts, uname, hostname, overrides, literal_env := h.opts, h.username, h.hostname, h.overrides, h.literal_env
+	for _, x := range h.bad_lines {
 		on_error(fmt.Errorf("Ignoring bad config line: %s:%d with error: %s", x.Src_file, x.Line_number, x.Err))
 	}
 	if err = resolve_secrets(host_opts, true); err != nil {
@@ -127,11 +163,10 @@ func CommandForDomain(host, user, port string, options []string, name string, us
 	if literal_env == nil {
 		literal_env = make(map[string]string)
 	}
-	literal_env[DomainShellEnvVar] = host_opts.Login_shell
+	// These are sent with every new window instead, see WithSSHConf(), as the
+	// daemon would otherwise keep those of the connection that started it
+	host_opts.Env, host_opts.Cwd = nil, ""
 	literal_env[DomainClientVersionEnvVar] = kitty.VersionString
-	if host_opts.Shell_integration != "inherited" {
-		literal_env[DomainShellIntegrationEnvVar] = host_opts.Shell_integration
-	}
 	// Shells differ in what is special inside quotes, so there must be no quotes, backslashes or exclamation marks in the name
 	cd := connection_data{
 		remote_args: []string{"exec", "sh", "-c", "'" + domain_bridge_script + "'", utils.QuoteStringForSH(net_url.PathEscape(name))},
@@ -142,7 +177,7 @@ func CommandForDomain(host, user, port string, options []string, name string, us
 		return nil, err
 	}
 	// In ssh CLI parsing the first value wins
-	argv := append([]string{SSHExe(), "-o", "RemoteCommand=none"}, ssh_args...)
+	argv := append([]string{SSHExe(), "-o", "RemoteCommand=none"}, h.ssh_args...)
 	// The connection is not shared, as then it could not be known whether it still works, or be closed
 	argv = append(argv, "-o", "ControlPath=none", "-o", "ConnectTimeout=20")
 	// The domain has a keepalive of its own, but only once there is a connection to its daemon
