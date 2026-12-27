@@ -906,6 +906,27 @@ class TestTabBar(BaseTest):
             tb.update(tuple(TabBarData(title=t, tab_id=i + 1, is_active=i == 0) for i, t in enumerate(titles)))
         return str(tb.screen.line(0)).rstrip()
 
+    def test_vertical_tab_bar_fade_with_long_last_line(self) -> None:
+        # A title that is too long is drawn twice, which must not move the tabs
+        self.set_options(
+            {'tab_bar_edge': LEFT_EDGE, 'tab_bar_style': 'fade', 'tab_title_max_lines': 2, 'tab_title_template': '{index}: sh\\n{title}', 'tab_title_wrap': 0}
+        )
+        with (
+            patch('kitty.tab_bar.cell_size_for_window', return_value=(10, 20)),
+            patch('kitty.tab_bar.viewport_for_window', return_value=(region(200, 0, 400, 120), region(0, 0, 200, 120), 400, 120, 10, 20)),
+            patch('kitty.tab_bar.set_tab_bar_render_data'),
+            patch('kitty.tab_bar.update_tab_bar_edge_colors', return_value=None),
+            patch('kitty.tab_bar.get_boss', return_value=DummyBoss()),
+        ):
+            tb = TabBar(1)
+            tb.layout()
+            for title in ('~', '~/work/a-long-directory', '~/work/a-long-directory/x', '~'):
+                tb.update(tuple(TabBarData(title=t, tab_id=i + 1, is_active=i == 0) for i, t in enumerate(('~', 'vim', title))))
+                lines = self.screen_lines(tb)
+                self.ae(['    1: sh', '~', '    2: sh', 'vim'], lines[:4], title)
+                self.assertIn('3: sh', lines[4])
+                self.ae(title[:10], lines[5][:10])
+
     def test_horizontal_tab_bar_uses_free_space(self) -> None:
         line = self.horizontal_tab_bar_line
         # space not needed by short tabs goes to the long ones, instead of

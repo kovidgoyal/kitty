@@ -457,6 +457,9 @@ Detailed list of changes
 - bash integration: Fix kitty using the working directory last reported by a program
   such as ssh for new windows, after the program exits
 
+- Fix long titles in a vertical tab bar with the ``fade`` style moving the other tabs
+  when :opt:`tab_title_max_lines` is more than one
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
