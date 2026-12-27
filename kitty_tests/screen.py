@@ -866,6 +866,11 @@ class TestScreen(BaseTest):
         self.assertTrue(s.is_selection_dirty())
         check('updated selection above visible area')
 
+    def test_line_width(self):
+        s = self.create_screen(cols=5)
+        s.draw('a旦')
+        self.ae([s.line(0).width(x) for x in range(5)], [1, 2, 0, 0, 0])
+
     def test_large_numbers_of_combining_chars(self):
         # The rest of test_variation_selectors is in screen_tests.json
         s = self.create_screen()
