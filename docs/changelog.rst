@@ -376,6 +376,8 @@ Detailed list of changes
 
 - Scroll by one line for the ``SU`` and ``SD`` escape codes with a count of zero
 
+- Graphics protocol: Do not scroll the scroll region when an image is placed below it
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

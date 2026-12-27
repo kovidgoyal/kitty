@@ -4575,7 +4575,8 @@ screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const u
             self->cursor->x = 0;
             self->cursor->y++;
         }
-        if (self->cursor->y > self->margin_bottom) scroll_past_image(self, self->cursor->y - self->margin_bottom);
+        // As for line feeds, nothing is scrolled when starting below the scroll region
+        if (y <= self->margin_bottom && self->cursor->y > self->margin_bottom) scroll_past_image(self, self->cursor->y - self->margin_bottom);
         screen_ensure_bounds(self, false, in_margins);
     }
     if (cmd->unicode_placement) {
