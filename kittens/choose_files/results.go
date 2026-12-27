@@ -330,7 +330,7 @@ func (h *Handler) draw_results(y, bottom_margin int, matches *SortedResults, in_
 	h.draw_results_title()
 	y += 2
 	h.lp.MoveCursorTo(1, y)
-	h.state.last_render.num_of_slots = height - 2
+	h.state.last_render.num_of_slots = max(0, height-2)
 	num_cols := 0
 	num := matches.Len()
 	num_shown := 0
@@ -344,7 +344,7 @@ func (h *Handler) draw_results(y, bottom_margin int, matches *SortedResults, in_
 	h.state.last_render.num_matches = num
 	h.state.last_render.num_shown = num_shown
 	h.draw_num_of_matches(h.state.last_render.num_of_slots*num_cols, y+height-2, in_progress)
-	if h.state.last_render.preview_width > 0 {
+	if h.state.last_render.preview_width > 0 && h.state.last_render.num_of_slots > 0 {
 		h.draw_preview(y)
 	}
 	return

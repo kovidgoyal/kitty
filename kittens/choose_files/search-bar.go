@@ -50,11 +50,11 @@ func (h *Handler) draw_frame(width, height int, in_progress bool) {
 		switch i {
 		case 0:
 			lp.QueueWriteString("╭")
-			lp.QueueWriteString(strings.Repeat("─", width-2))
+			lp.QueueWriteString(strings.Repeat("─", max(0, width-2)))
 			lp.QueueWriteString("╮")
 		case height - 1:
 			lp.QueueWriteString("╰")
-			lp.QueueWriteString(strings.Repeat("─", width-2))
+			lp.QueueWriteString(strings.Repeat("─", max(0, width-2)))
 			lp.QueueWriteString("╯")
 		default:
 			lp.QueueWriteString("│")
@@ -162,6 +162,9 @@ func (h *Handler) draw_search_text(available_width int) {
 
 const SEARCH_BAR_HEIGHT = 4
 
+// If there is less space than this for the search bar, the controls are not shown
+const MIN_SEARCH_BAR_WIDTH = 8
+
 func (h *Handler) draw_controls(y int) (max_width int) {
 	type entry struct {
 		text     string
@@ -191,6 +194,9 @@ func (h *Handler) draw_controls(y int) (max_width int) {
 		h.result_manager.set_sort_by_last_modified()
 	})
 	x := h.screen_size.width - max_width
+	if x < MIN_SEARCH_BAR_WIDTH {
+		return 0
+	}
 	for i, e := range lines {
 		h.lp.MoveCursorTo(x+1, y+i+1)
 		h.lp.QueueWriteString(e.text)

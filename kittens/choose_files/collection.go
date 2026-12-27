@@ -243,34 +243,21 @@ func (s *SortedResults) Closest(idx CollectionIndex, matches func(*ResultItem) b
 		return nil
 	}
 
-	type result struct {
-		idx   CollectionIndex
-		count int
-	}
-	var a, b result
-	iterate := func(idx CollectionIndex, amt int, result *result) {
-		var did_wrap bool
-		var count int
-		result.count = -1
-		for {
-			idx, did_wrap = s.increment_with_wrap_around(idx, amt)
-			if did_wrap {
-				break
-			}
-			count++
-			if matches(s.slices[idx.Slice][idx.Pos]) {
-				result.idx = idx
-				result.count = count
-				break
+	forward, backward := idx, idx
+	for forward_done, backward_done := false, false; !forward_done || !backward_done; {
+		for _, d := range []struct {
+			idx  *CollectionIndex
+			amt  int
+			done *bool
+		}{{&forward, 1, &forward_done}, {&backward, -1, &backward_done}} {
+			if !*d.done {
+				if *d.idx, *d.done = s.increment_with_wrap_around(*d.idx, d.amt); !*d.done && matches(s.slices[d.idx.Slice][d.idx.Pos]) {
+					return d.idx
+				}
 			}
 		}
 	}
-	go func() { iterate(idx, 1, &a) }()
-	go func() { iterate(idx, -1, &a) }()
-	if a.count < 0 && b.count < 0 {
-		return nil
-	}
-	return utils.IfElse(a.count < b.count, &b.idx, &a.idx)
+	return nil
 }
 
 func (s *SortedResults) IncrementIndexWithWrapAroundAndCheck(idx CollectionIndex, amt int) (ans CollectionIndex, did_wrap bool) {
@@ -288,6 +275,12 @@ func (s *SortedResults) IncrementIndexWithWrapAround(idx CollectionIndex, amt in
 
 func (s *SortedResults) increment_with_wrap_around(idx CollectionIndex, amt int) (CollectionIndex, bool) {
 	did_wrap := false
+	if len(s.slices) == 0 {
+		return CollectionIndex{}, false
+	}
+	if idx.Slice >= len(s.slices) || idx.Pos >= len(s.slices[idx.Slice]) {
+		idx = CollectionIndex{} // the results have changed
+	}
 	if amt > 0 {
 		for amt > 0 {
 			if delta := min(amt, len(s.slices[idx.Slice])-1-idx.Pos); delta > 0 {

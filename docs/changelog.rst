@@ -438,6 +438,9 @@ Detailed list of changes
 
 - transfer kitten: Fix files whose names are not valid UTF-8 not being transferred
 
+- choose-files kitten: Fix crashes in small windows and when there are no results, and
+  selecting a range of files using the wrong starting file
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
