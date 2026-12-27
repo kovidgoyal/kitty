@@ -292,6 +292,7 @@ typedef struct {
 
         unsigned int columns,
         lines, margin_top, margin_bottom, scrolled_by, pixel_scroll_offset_y;
+    double pixel_scroll_remainder_y;
     CellPixelSize cell_size;
     OverlayLine overlay_line;
     id_type window_id;
