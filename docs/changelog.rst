@@ -362,6 +362,9 @@ Detailed list of changes
 - Fix input method pre-edit text not being redrawn when the line under it scrolls and
   being drawn as line drawing characters when a program uses them
 
+- Fix text after a private use character followed by a space more than one cell wide
+  being drawn too far to the left
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
