@@ -358,6 +358,9 @@ Detailed list of changes
 - Kittens: Fix the rest of an included config file being ignored after a line longer
   than 64KB
 
+- Fix lines longer than 64KB breaking running of scripts without a shebang and reading
+  of MIME type and ssh settings
+
 - fish completion: Fix files not being completed when the word being completed
   contains quotes or backslashes, for example, inside a directory with a space
   in its name (:pull:`11230`)

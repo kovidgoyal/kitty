@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,6 +105,7 @@ func parse_mimeapps_list(path string) (ans mimeapps_list, err error) {
 	ans = mimeapps_list{defaults: map[string][]string{}, added: map[string][]string{}, removed: map[string][]string{}}
 	var current map[string][]string
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(nil, math.MaxInt) // lines can be of any length
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || line[0] == '#' {

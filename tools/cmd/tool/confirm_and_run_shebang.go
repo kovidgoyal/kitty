@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,6 +144,20 @@ func confirm_and_run_shebang(args []string, confirm_policy ConfirmPolicy) (rc in
 	return
 }
 
+// The first line of the file, if it starts with #! otherwise an empty string.
+// There can be any amount of data without newlines in files that are not scripts.
+func read_shebang_line(f io.Reader) (line string, err error) {
+	r := bufio.NewReader(f)
+	prefix, err := r.Peek(2)
+	if string(prefix) == "#!" {
+		line, err = r.ReadString('\n')
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return
+}
+
 func run_shebang(args []string) (rc int, err error) {
 	if len(args) < 3 {
 		return 1, fmt.Errorf("Usage: kitten __shebang__ confirm-exe path_to_script cmd...")
@@ -171,15 +186,11 @@ func run_shebang(args []string) (rc int, err error) {
 	if err != nil {
 		return 1, err
 	}
-	scanner := bufio.NewScanner(f)
-	first_line := ""
-	if scanner.Scan() {
-		first_line = scanner.Text()
-	} else if err = scanner.Err(); err != nil {
-		f.Close()
+	first_line, err := read_shebang_line(f)
+	f.Close()
+	if err != nil {
 		return 1, fmt.Errorf("Failed to read from %s with error: %w", script_path, err)
 	}
-	f.Close()
 	if strings.HasPrefix(first_line, "#!") {
 		first_line = strings.TrimSpace(first_line[2:])
 		switch runtime.GOOS {
