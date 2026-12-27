@@ -356,7 +356,7 @@ class NotificationCommand:
                         self.log(f'Ignoring invalid notification type in notification: {v!r}')
                 elif k == 'w':
                     try:
-                        self.timeout = max(-1, int(v))
+                        self.timeout = max(-1, min(int(v), 2**31 - 1))  # DBUS uses a 32 bit int
                     except Exception:
                         self.log(f'Ignoring invalid timeout in notification: {v!r}')
                 elif k == 's':

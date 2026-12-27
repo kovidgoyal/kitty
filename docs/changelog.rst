@@ -424,6 +424,9 @@ Detailed list of changes
 - Fix parts of the area around the tab bar not being drawn after changing the margins
   of the tab bar and reloading the config
 
+- Linux: Fix desktop notifications with an expiry time longer than 24 days not
+  being shown
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
