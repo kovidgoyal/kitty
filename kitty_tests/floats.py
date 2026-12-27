@@ -2397,6 +2397,7 @@ class TestFloats(BaseTest):
         check(popup_for_choices('Are you sure?', title='Close'), MIN_WIDTH, 7, True)
         # Formatting does not take up space
         check(popup_for_choices('\x1b[31m' + 'x' * 50 + '\x1b[m'), 56, 7)
+        check(popup_for_choices('\x1b]66;w=1;a\a' + 'x' * 49 + '\x1b]8;;http://a.b\x1b\\x\x1b]8;;\x1b\\'), 57, 7)
         check(popup_for_choices('line one\nline two\n\nline four'), MIN_WIDTH, 10)
         long = ' '.join(['word'] * 40)
         check(popup_for_choices(long), MAX_WIDTH, 9)

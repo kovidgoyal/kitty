@@ -126,7 +126,6 @@ from .utils import (
     escape_for_display_to_user,
     is_same_executable,
     key_val_matcher,
-    kitty_ansi_sanitizer_pat,
     log_error,
     open_cmd,
     open_url,
@@ -139,6 +138,7 @@ from .utils import (
     sanitize_title,
     sanitize_url_for_display_to_user,
     shlex_split,
+    strip_kitty_ansi,
 )
 
 MatchPatternType = Union[Pattern[str], tuple[Pattern[str], Optional[Pattern[str]]]]
@@ -692,17 +692,16 @@ def load_paste_filter() -> Callable[[str], str]:
 
 
 def text_sanitizer(as_ansi: bool, add_wrap_markers: bool) -> Callable[[str], str]:
-    pat = kitty_ansi_sanitizer_pat()
     ansi, wrap_markers = not as_ansi, not add_wrap_markers
 
     def remove_wrap_markers(line: str) -> str:
         return line.replace('\r', '')
 
     def remove_sgr(line: str) -> str:
-        return str(pat.sub('', line))
+        return strip_kitty_ansi(line)
 
     def remove_both(line: str) -> str:
-        return str(pat.sub('', line.replace('\r', '')))
+        return strip_kitty_ansi(line.replace('\r', ''))
 
     if ansi:
         return remove_both if wrap_markers else remove_sgr

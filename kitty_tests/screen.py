@@ -18,7 +18,7 @@ from kitty.fast_data_types import (
 from kitty.fonts.render import setup_for_testing
 from kitty.marks import marker_from_function, marker_from_multiple_regex, marker_from_regex, marker_from_text
 from kitty.utils import path_from_osc7_url
-from kitty.window import is_conemu_osc9_command, pagerhist
+from kitty.window import as_text, is_conemu_osc9_command, pagerhist
 
 from .base import BaseTest, draw_multicell, parse_bytes
 
@@ -1518,6 +1518,23 @@ class TestScreen(BaseTest):
         self.ae(s.marked_cells(), cells(8, 9, 10, 11, 12, mark=2))
         s.set_marker(marker_from_multiple_regex(((1, 'x?'), (2, r'\d+'))))
         self.ae(s.marked_cells(), cells(4, 5, 6, mark=2) + cells(0, 1, 8, y=1, mark=2))
+
+    def test_plain_text_of_pager_history(self) -> None:
+        link = '\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\'
+        for text in (
+            f'\x1b]66;w=2;a\x07 one {link} two',
+            f'\x1b]66;s=2:w=2;ab\x07 one {link} two\r\n',
+            f'\x1b[31mé\x1b[m \x1b]66;s=3;x\x07y {link}\r\nz\r\n',
+            f'{link}日本\x1b[1;4:3m😀\x1b]66;s=2;😀\x07\r\n',
+        ):
+            for wraps in (False, True):
+                s = self.create_screen(cols=40, lines=4, scrollback=4, options={'scrollback_pager_history_size': 1 << 20})
+                parse_bytes(s, text.encode() + b'\r\n')
+                before = as_text(s, add_wrap_markers=wraps).rstrip()
+                for i in range(10):
+                    parse_bytes(s, b'\r\n')
+                self.assertTrue(s.historybuf.pagerhist_as_text())
+                self.ae(before, as_text(s, add_history=True, add_wrap_markers=wraps).rstrip())
 
     def test_automatic_hyperlink_collection(self) -> None:
         s = self.create_screen()

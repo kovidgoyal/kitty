@@ -397,6 +397,9 @@ Detailed list of changes
 - Fix resizing moving the cursor out of a blank line that is between lines of text and
   sometimes leaving a ``<`` in that line
 
+- Fix sized text being left out of the plain text of the scrollback, popups and windows
+  restored after logging out
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
