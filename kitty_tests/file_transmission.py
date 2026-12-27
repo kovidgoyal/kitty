@@ -582,6 +582,14 @@ class TestFileTransmission(BaseTest):
             ft.active_sends['test'].next_chunk = Mock(side_effect=OSError)
             timers.pop()(None)
             self.assertFalse(ft.active_sends)
+            # signatures are not retried after the window is closed
+            ft.active_receives['r'] = Mock(signature_pending_chunks=[FileTransmissionCommand()])
+            screen.write_buf_used = 2 * MAX_QUEUED_DATA
+            ft.transmit_rsync_signature('r')
+            self.ae(len(timers), 1)
+            del boss.window_id_map[1]
+            timers.pop()(None)
+            self.assertFalse(timers)
 
     def test_check_bypass(self):
         import json

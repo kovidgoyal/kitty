@@ -1181,7 +1181,8 @@ class FileTransmission:
             if self.write_ftc_to_child(ar.signature_pending_chunks[0], use_pending=False):
                 ar.signature_pending_chunks.popleft()
             else:
-                self.callback_after(partial(self.transmit_rsync_signature, receive_id), timeout=0.1)
+                if self.window_id in get_boss().window_id_map:
+                    self.callback_after(partial(self.transmit_rsync_signature, receive_id), timeout=0.1)
                 return
         if not ar.pending_files_to_transmit_signature_of:
             return
