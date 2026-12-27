@@ -1536,6 +1536,22 @@ class TestScreen(BaseTest):
                 self.assertTrue(s.historybuf.pagerhist_as_text())
                 self.ae(before, as_text(s, add_history=True, add_wrap_markers=wraps).rstrip())
 
+    def test_text_cache_gc_pager_history(self) -> None:
+        # a multiline char whose top row is the last line of the pager history
+        s = self.create_screen(cols=10, lines=3, scrollback=4, options={'scrollback_pager_history_size': 1 << 20})
+        for i in range(30):  # texts in the cache that are no longer used
+            s.draw('a' + chr(0x300 + i) + '\u0300')
+        s.erase_in_display(2, False)
+        s.cursor_position(1, 1)
+        parse_bytes(s, b'\x1b]66;s=2:w=2;ab\x07\r\n\n')
+        while not s.historybuf.pagerhist_as_text().endswith('ab\x07\r\n'):
+            s.draw('x')
+            s.carriage_return(), s.linefeed()
+        before = as_text(s, add_history=True), as_text(s, as_ansi=True, add_history=True)
+        self.assertEqual(before[0].count('ab'), 1)
+        s.garbage_collect_text_cache()
+        self.assertEqual(before, (as_text(s, add_history=True), as_text(s, as_ansi=True, add_history=True)))
+
     def test_automatic_hyperlink_collection(self) -> None:
         s = self.create_screen()
         for i in range(1, 2 * 8192 + 3):

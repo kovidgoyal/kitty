@@ -400,6 +400,8 @@ Detailed list of changes
 - Fix sized text being left out of the plain text of the scrollback, popups and windows
   restored after logging out
 
+- Fix the text of multiline characters sometimes being repeated in the scrollback
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

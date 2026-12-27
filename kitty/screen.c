@@ -3056,6 +3056,9 @@ screen_garbage_collect_text_cache(Screen *self) {
             text_cache_gc_process_cells(self->text_cache, gc, cells, self->historybuf->xnum);
         }
     }
+    index_type num;
+    CPUCell *last_line = historybuf_pagerhist_last_line(self->historybuf, &num);
+    if (last_line) text_cache_gc_process_cells(self->text_cache, gc, last_line, num);
     text_cache_gc_process_linebuf(self->text_cache, gc, self->main_linebuf);
     text_cache_gc_process_linebuf(self->text_cache, gc, self->alt_linebuf);
     text_cache_gc_process_linebuf(self->text_cache, gc, self->paused_rendering.linebuf);

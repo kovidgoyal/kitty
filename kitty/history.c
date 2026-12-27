@@ -377,6 +377,15 @@ pagerhist_write_ucs4(PagerHistoryBuf *ph, const Py_UCS4 *buf, size_t sz) {
     return true;
 }
 
+CPUCell *
+historybuf_pagerhist_last_line(HistoryBuf *self, index_type *num) {
+    // The cells of the last line written to the pager history, if any
+    PagerHistoryBuf *ph = self->pagerhist;
+    if (!ph || !ph->last_line) return NULL;
+    *num = ph->last_line_xnum;
+    return ph->last_line;
+}
+
 bool
 historybuf_row_cells(HistoryBuf *self, int64_t lnum, const CPUCell **cells) {
     // The cells of the line with line number lnum, see container_row_func.

@@ -280,6 +280,7 @@ CPUCell *historybuf_cpu_cells(HistoryBuf *self, index_type num);
 bool historybuf_row_cells(HistoryBuf *self, int64_t lnum, const CPUCell **cells);
 LineAttrs *historybuf_attrs(HistoryBuf *self, index_type num);
 void historybuf_mark_line_clean(HistoryBuf *self, index_type y);
+CPUCell *historybuf_pagerhist_last_line(HistoryBuf *self, index_type *num);
 void historybuf_mark_line_dirty(HistoryBuf *self, index_type y);
 void historybuf_set_line_has_image_placeholders(HistoryBuf *self, index_type y, bool val);
 void historybuf_refresh_sprite_positions(HistoryBuf *self);
