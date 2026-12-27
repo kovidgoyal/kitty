@@ -886,6 +886,32 @@ class TestFileTransmission(BaseTest):
                         self.ae(stat.S_IMODE(target.stat().st_mode), 0o600)
                         self.ae(os.listdir(dest.parent), ['received'])
 
+    def test_transfer_receive_killed(self):
+        self.direction_receive = True
+        for args in ([], ['--transmit-deltas']):
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                with self.subTest(args=args, sig=sig):
+                    self.clean_tdir()
+                    src, dest_dir = Path(self.tdir) / 'source', Path(self.tdir) / 'dest'
+                    src.write_bytes(os.urandom(1024 * 1024))
+                    dest_dir.mkdir()
+                    expected = set()
+                    if args:
+                        (dest_dir / 'source').write_bytes(b'original' * 1024)
+                        expected = {'source'}
+                    with self.run_kitten([*args, str(src), str(dest_dir) + '/']) as pty, pty:
+                        end_time = time.monotonic() + 30
+                        while set(os.listdir(dest_dir)) == expected and time.monotonic() < end_time:
+                            pty.process_input_from_child(timeout=0.01)
+                        self.assertNotEqual(set(os.listdir(dest_dir)), expected)
+                        os.kill(pty.child_pid, sig)
+                        while pty.reap_child() is None and time.monotonic() < end_time + 10:
+                            # the terminal is closed a little before the kitten exits
+                            with suppress(OSError):
+                                pty.process_input_from_child(timeout=0.01)
+                        self.assertIsNotNone(pty.reap_child())
+                    self.ae(set(os.listdir(dest_dir)), expected)
+
     def test_transfer_receive_directories_only(self):
         self.direction_receive = True
         for confirm_paths in (False, True):

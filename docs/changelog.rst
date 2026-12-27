@@ -449,6 +449,9 @@ Detailed list of changes
 
 - remote-file kitten: Fix the end of pasted text being used as the answer to a question
 
+- Fix the transfer and choose-files kittens leaving temporary files behind when the
+  window they are running in is closed
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

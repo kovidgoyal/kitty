@@ -1040,6 +1040,9 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 	ds := lp.DeathSignalName()
 	if ds != "" {
 		fmt.Println("Killed by signal: ", ds)
+		// deferred functions are not run when killed
+		handler.graphics_handler.Cleanup()
+		calibre_cleanup()
 		lp.KillIfSignalled()
 		write_output(nil, true, "")
 		return 1, nil
