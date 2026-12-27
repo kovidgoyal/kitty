@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -102,6 +103,30 @@ geninclude g.py
 	}
 	if geninclude_lines != 2 {
 		t.Fatalf("geninclude was not a bad line, in the file and the overrides: %v", p.BadLines())
+	}
+}
+
+func TestConfigLongLines(t *testing.T) {
+	tdir := t.TempDir()
+	long := strings.Repeat("x", 100*1024)
+	text := "a " + long + "\nb end"
+	conf_file := filepath.Join(tdir, "a.conf")
+	for path, data := range map[string]string{conf_file: text + "\ninclude b.conf\nenvinclude ENVINCLUDE", filepath.Join(tdir, "b.conf"): text} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := []string{}
+	p := ConfigParser{LineHandler: func(key, val string) error {
+		lines = append(lines, fmt.Sprint(key, " ", len(val)))
+		return nil
+	}, override_env: []string{"ENVINCLUDE=" + text}}
+	if err := p.ParseFiles(conf_file); err != nil {
+		t.Fatal(err)
+	}
+	a, b := fmt.Sprint("a ", len(long)), "b 3"
+	if diff := cmp.Diff([]string{a, b, a, b, a, b}, lines); diff != "" {
+		t.Fatalf("Unexpected parsed config values:\n%s", diff)
 	}
 }
 

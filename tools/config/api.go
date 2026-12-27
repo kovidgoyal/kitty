@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,6 +143,7 @@ func (self *ConfigParser) parse(scanner Scanner, name, base_path_for_includes st
 			return fmt.Errorf("Too many nested include directives while processing config file: %s", name)
 		}
 		escanner := bufio.NewScanner(r)
+		escanner.Buffer(nil, math.MaxInt) // lines can be of any length
 		return self.parse(escanner, nname, base_path_for_includes, depth+1)
 	}
 
