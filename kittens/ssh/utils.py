@@ -163,8 +163,8 @@ def read_data_from_shared_memory(shm_name: str) -> Any:
     from kitty.shm import SharedMemory
 
     with SharedMemory(shm_name, readonly=True) as shm:
-        shm.unlink()
         shm.verify_owner_and_mode()
+        shm.unlink()
         return json.loads(shm.read_data_with_size())
 
 
@@ -182,6 +182,9 @@ def get_ssh_data(msgb: memoryview, request_id: str) -> Iterator[bytes | memoryvi
         pw = md['pw']
         pwfilename = md['pwfile']
         rq_id = md['id']
+        # the name comes from the output, do not delete unrelated objects
+        if not pwfilename.lstrip('/').startswith('kssh-'):
+            raise ValueError('Invalid shared memory name')
         env_data = read_data_from_shared_memory(pwfilename)
         if pw != env_data['pw']:
             raise ValueError('Incorrect password')

@@ -71,6 +71,11 @@ print(' '.join(map(str, buf)))"""),
         # nothing must be written to the child for unauthenticated requests
         for msg in ('', 'junk', 'id=rid:pw=x:pwfile=/kssh-test-no-such-file', request(pw='wrong'), request(pw='wrong', rq_id='other')):
             self.ae(reply(msg), b'', msg)
+        # objects not created by the ssh kitten are not deleted
+        with SharedMemory(size=64, prefix='other-') as shm:
+            self.ae(reply(f'id=rid:pwfile={shm.name}:pw=x'), b'')
+        with SharedMemory(shm.name, unlink_on_exit=True):
+            pass
         self.ae(reply(request()), b'\nKITTY_DATA_START\nOK\ndata\nKITTY_DATA_END\n')
         q = reply(request(rq_id='other'))
         self.assertTrue(q.startswith(b'\nKITTY_DATA_START\nIncorrect request id'), q)

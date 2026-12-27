@@ -191,8 +191,8 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 			}
 			if t, ok := parse_challenge(string(payload)); ok {
 				token = t
-				send_in_chunks(data_to_send, func(_ int, chunk string) {
-					lp.QueueWriteString(edit2_message("data:" + token + ":" + chunk))
+				send_in_chunks(data_to_send, func(chunk_num int, chunk string) {
+					lp.QueueWriteString(edit2_message("data:" + token + ":" + strconv.Itoa(chunk_num) + ":" + chunk))
 				})
 				lp.QueueWriteString(edit2_message("end:" + token))
 			} else if bytes.HasPrefix(payload, []byte{'?'}) && bytes.HasSuffix(payload, []byte{'c'}) {

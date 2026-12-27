@@ -158,17 +158,20 @@ class TestEditInKitty(BaseTest):
         # fails to start an editor, so replies at once
         request = encode_msg(('cwd', self.tdir), ('a', '--no-such-option'), ('a', 'x.txt'), ('file_inode', '1:2:3'))
         with patch('kitty.launch.get_boss') as get_boss, patch('kitty.launch.log_error'):
-            for msg in ('', 'junk', f'data:1:{request}', 'end:1', 'end:x', 'abort:1'):
+            for msg in ('', 'junk', f'data:1:0:{request}', 'end:1', 'end:x', 'abort:1'):
                 self.ae(send(msg), '', msg)
             challenge = send('hello')
             m = re.fullmatch(r'\x1b\[>5599;(\d+)\|', challenge)
             assert m is not None, repr(challenge)
             token = int(m.group(1))
-            for msg in (f'data:{token + 1}:{request}', f'end:{token + 1}'):
+            for msg in (f'data:{token + 1}:0:{request}', f'end:{token + 1}'):
                 self.ae(send(msg), '', msg)
             get_boss.return_value.show_error.assert_not_called()
-            self.ae(send(f'data:{token}:{request[:10]}'), '')
-            self.ae(send(f'data:{token}:{request[10:]}'), '')
+            self.ae(send(f'data:{token}:0:abandoned'), '')
+            self.ae(send(f'data:{token}:0:{request[:10]}'), '')
+            # a stray hello does not disturb the request being sent
+            self.ae(send('hello'), challenge)
+            self.ae(send(f'data:{token}:1:{request[10:]}'), '')
             self.ae(send(f'end:{token}'), '\x1bP@kitty-edit2|DONE;MQ==\x1b\\')
             get_boss.return_value.show_error.assert_called_once()
             # the token can be used only once
@@ -187,7 +190,7 @@ class TestEditInKitty(BaseTest):
     def test_old_edit_protocol_is_not_answered(self):
         class Window:
             child = type('Child', (), {'is_read_only': False})()
-            old_edit_error_window_id = 0
+            old_edit_protocol_reported = False
 
             def write_to_child(self, data: str) -> None:
                 raise AssertionError(f'Data written to the child: {data!r}')
@@ -200,16 +203,8 @@ class TestEditInKitty(BaseTest):
 
         with patch('kitty.window.get_boss') as get_boss:
             boss = get_boss.return_value
-            boss.window_id_map = {}
-            boss.show_error.return_value.id = 3
             send('', '1:x', '0:abort_signaled=interrupt', '')
             boss.show_error.assert_not_called()
-            send('0:cwd=eA==', '1:x', '')
+            # shown only once per window
+            send('0:cwd=eA==', '1:x', '', '0:cwd=eA==', '')
             boss.show_error.assert_called_once()
-            # only one message at a time
-            boss.window_id_map = {3: None}
-            send('0:cwd=eA==', '')
-            boss.show_error.assert_called_once()
-            boss.window_id_map = {}
-            send('0:cwd=eA==', '')
-            self.ae(boss.show_error.call_count, 2)

@@ -445,6 +445,13 @@ class TestDnDProtocol(BaseTest):
             self.assertIn(b'text/plain', ev['payload'])
             self.assertIn(b'text/uri-list', ev['payload'])
 
+    def test_drop_mimes_cannot_contain_control_codes(self) -> None:
+        with dnd_test_window() as (screen, cap):
+            self._register_for_drops(screen, cap, 'text/plain')
+            dnd_test_fake_drop_event(cap.window_id, False, ['text/a\nb\rc\x0f\x1b'])
+            events = self._get_events(cap)
+            self.assertIn(b'text/a?b?c??', events[0]['payload'])
+
     def test_drop_move_mime_always_sent(self) -> None:
         """The current implementation always includes the MIME list in move events."""
         with dnd_test_window() as (screen, cap):

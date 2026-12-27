@@ -399,6 +399,10 @@ Detailed list of changes
   containing a newline, so that output could submit what is typed at a shell
   prompt. Replies containing control codes are now never sent
 
+- Do not send newlines in the MIME types of drag and drop events, check names of
+  shared memory objects received in escape codes before deleting them, and fix
+  cloning when :opt:`clipboard_max_size` is zero
+
 - ssh kitten: Do not write anything to the program running in a window in response
   to a request for data that does not have the correct password, as any output
   can contain such a request. A failed request now waits for :kbd:`ctrl+c` instead

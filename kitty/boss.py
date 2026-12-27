@@ -3445,17 +3445,15 @@ class Boss:
         )
 
     @ac('misc', 'Show an error message with the specified title and text')
-    def show_error(self, title: str, msg: str, window: Window | None = None) -> Window | None:
-        """Return the window showing the message, if one was created"""
+    def show_error(self, title: str, msg: str, window: Window | None = None) -> None:
         w = window or self.window_for_dispatch or self.active_window
         if w:
             tab = w.tabref()
             if w is not None and tab is not None:
                 if not self.num_of_free_window_slots:  # showing the message needs a window
                     log_error(f'{title}: {msg}')
-                    return None
-                return tab.new_special_window(self.create_special_window_for_show_error(title, msg, w.id), copy_colors_from=w)
-        return None
+                    return
+                tab.new_special_window(self.create_special_window_for_show_error(title, msg, w.id), copy_colors_from=w)
 
     def show_custom_shader_errors(self) -> None:
         errors = load_shader_programs.custom_shader_errors

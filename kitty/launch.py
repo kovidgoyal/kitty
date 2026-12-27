@@ -1848,8 +1848,10 @@ class EditHandshake:
         if action == 'hello':
             import secrets
 
-            self.reset()
-            self.token = secrets.randbelow(2**31)
+            # A pending token is kept, so that a hello printed by something else
+            # does not stop the program that is sending its request
+            if self.token is None:
+                self.token = secrets.randbits(63)
             # CSI as that is what disturbs shell prompts the least
             window.write_to_child(f'\x1b[>{EDIT2_CHALLENGE_CODE};{self.token}|')
             return
@@ -1866,9 +1868,14 @@ class EditHandshake:
         if token != self.token:
             return
         if action == 'data':
-            self.chunks.append(payload)
-            self.size += len(payload)
-            if self.size > get_options().clipboard_max_size * 1024 * 1024:
+            num, _, chunk = payload.partition(':')
+            if num == '0':
+                # the start of a request, discard any abandoned one
+                self.chunks, self.size = [], 0
+            self.chunks.append(chunk)
+            self.size += len(chunk)
+            max_size = get_options().clipboard_max_size * 1024 * 1024
+            if max_size > 0 and self.size > max_size:
                 log_error('edit-in-kitty: ignoring a request that is larger than clipboard_max_size')
                 self.reset()
                 write_edit2_data(window, 'DONE', b'1')
