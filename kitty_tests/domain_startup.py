@@ -235,6 +235,7 @@ class TestDomainStartup(BaseTest):
             choose_entry=lambda title, entries, callback, window=None: ask(title, callback, window=window),
             mark_window_for_close=lambda w: (events.append('closed'), window_id_map.pop(w.id)),
             add_os_window=lambda session: 1,
+            ensure_room_for_child=lambda: None,
             show_error=lambda title, msg: events.append(msg),
             domains=SimpleNamespace(get=lambda address: SimpleNamespace(children=())),
         )
@@ -295,7 +296,9 @@ class TestDomainStartup(BaseTest):
         events: list[object] = []
         args = CLIOptions()
         tm = SimpleNamespace(os_window_id=1, wm_class='', wm_name='', new_tab=lambda **kw: SimpleNamespace(new_window=lambda **kw: events.append('shell')))
-        boss = SimpleNamespace(window_id_map={}, os_window_map={1: tm}, add_os_window=None, choose=lambda msg, *a, **kw: events.append(msg))
+        boss = SimpleNamespace(
+            window_id_map={}, os_window_map={1: tm}, add_os_window=None, choose=lambda msg, *a, **kw: events.append(msg), ensure_room_for_child=lambda: None
+        )
 
         def add_os_window(session):
             events.append([w.launch_spec.opts.domain for t in session.tabs for w in t.windows] if session.tabs else 'plain')

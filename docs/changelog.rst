@@ -364,7 +364,8 @@ Detailed list of changes
 
 - Fix a process, open files and possibly an empty tab or OS window being left
   behind every time a new window could not be created because there are already
-  too many windows (:iss:`11244`)
+  too many windows. Sessions that only partly fit now create as many of their
+  windows as possible (:iss:`11244`)
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

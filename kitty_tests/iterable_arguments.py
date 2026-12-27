@@ -20,7 +20,7 @@ class IterableArgumentsTest(BaseTest):
                     with self.subTest(method=method, container=container, values=values):
                         tm = SimpleNamespace(new_tab=Mock())
                         boss = SimpleNamespace(
-                            active_window=None, os_window_map={1: tm}, active_tab_manager=tm, add_os_window=Mock(return_value=1), child_monitor=Mock()
+                            active_window=None, os_window_map={1: tm}, active_tab_manager=tm, add_os_window=Mock(return_value=1), ensure_room_for_child=Mock()
                         )
                         boss.args_to_special_window = partial(Boss.args_to_special_window, boss)
                         with (
@@ -38,7 +38,7 @@ class IterableArgumentsTest(BaseTest):
     def test_special_window_arguments_are_preserved(self):
         special = SpecialWindow(['/bin/echo', 'hello'])
         tm = SimpleNamespace(new_tab=Mock())
-        boss = SimpleNamespace(os_window_map={1: tm}, active_tab_manager=tm, add_os_window=Mock(return_value=1), child_monitor=Mock())
+        boss = SimpleNamespace(os_window_map={1: tm}, active_tab_manager=tm, add_os_window=Mock(return_value=1), ensure_room_for_child=Mock())
         with (
             patch('kitty.boss.get_options'),
             patch('kitty.boss.create_sessions', return_value=iter((SimpleNamespace(),))) as sessions,

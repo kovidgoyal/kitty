@@ -1604,7 +1604,7 @@ class ChildMonitor:
     def set_iutf8_winid(self, win_id: int, on: bool) -> bool:
         pass
 
-    def ensure_room_for_child(self) -> None:
+    def num_of_free_child_slots(self) -> int:
         pass
 
     def add_child(self, id: int, pid: int, fd: int, screen: Screen) -> None:

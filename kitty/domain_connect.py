@@ -360,6 +360,7 @@ class Connector:
 
     def start_shell(self, group_name: str) -> int:
         """Returns the id of the OS window that was created"""
+        self.boss.ensure_room_for_child()
         tm = self.new_os_window()
         cwd = None if is_remote_domain(self.address) else self.cwd or None
         tm.new_tab(empty_tab=True).new_window(domain=self.address, domain_window=DomainWindow(group_name), cwd=cwd)
@@ -384,8 +385,14 @@ class Connector:
                 return [w.os_window_id]
             return []
 
-        if (num_not_opened := len(infos) - MAX_WINDOWS_TO_OPEN if self.domain.is_remote else 0) > 0:
-            infos = dict(tuple(infos.items())[:MAX_WINDOWS_TO_OPEN])
+        max_num = self.boss.num_of_free_window_slots
+        if self.domain.is_remote:
+            max_num = min(max_num, MAX_WINDOWS_TO_OPEN)
+        if (num_not_opened := len(infos) - max_num) > 0:
+            infos = dict(tuple(infos.items())[:max_num])
+            if not infos:
+                log_error(f'Not opening any windows of the domain {self.address} as there are too many windows')
+                return []
 
         def child_for(uid: str) -> DomainChild:
             info = infos[uid]

@@ -542,31 +542,21 @@ wakeup(ChildMonitor *self, PyObject *args UNUSED) {
     Py_RETURN_NONE;
 }
 
-// Must be called with the children mutex held
-static bool
-has_room_for_child(const ChildMonitor *self) {
-    if (self->count + add_queue_count < MAX_CHILDREN) return true;
-    PyErr_SetString(PyExc_ValueError, "Too many children");
-    return false;
-}
-
 static PyObject *
-ensure_room_for_child(ChildMonitor *self, PyObject *args UNUSED) {
-#define ensure_room_for_child_doc                                                                             \
-    "ensure_room_for_child() -> Raise if add_child() would fail as there are too many children. Call before " \
-    "creating anything for a new child, such as its process, tab or OS window."
+num_of_free_child_slots(ChildMonitor *self, PyObject *args UNUSED) {
+#define num_of_free_child_slots_doc "num_of_free_child_slots() -> The number of times add_child() can be called before there are too many children"
     children_mutex(lock);
-    bool ok = has_room_for_child(self);
+    size_t used = self->count + add_queue_count;
     children_mutex(unlock);
-    if (!ok) return NULL;
-    Py_RETURN_NONE;
+    return PyLong_FromSize_t(used < MAX_CHILDREN ? MAX_CHILDREN - used : 0);
 }
 
 static PyObject *
 add_child(ChildMonitor *self, PyObject *args) {
 #define add_child_doc "add_child(id, pid, fd, screen) -> Add a child. pid must be zero if the program is run by the daemon of a domain."
     children_mutex(lock);
-    if (!has_room_for_child(self)) {
+    if (self->count + add_queue_count >= MAX_CHILDREN) {
+        PyErr_SetString(PyExc_ValueError, "Too many children");
         children_mutex(unlock);
         return NULL;
     }
@@ -3357,7 +3347,7 @@ send_response_to_peer(id_type peer_id, const char *msg, size_t msg_sz, bool is_a
 
 // Boilerplate {{{
 static PyMethodDef methods[] = {
-    METHOD(add_child, METH_VARARGS) METHOD(ensure_room_for_child, METH_NOARGS) METHOD(inject_peer, METH_VARARGS) METHOD(fail_next_accepts, METH_O)
+    METHOD(add_child, METH_VARARGS) METHOD(num_of_free_child_slots, METH_NOARGS) METHOD(inject_peer, METH_VARARGS) METHOD(fail_next_accepts, METH_O)
         METHOD(needs_write, METH_VARARGS) METHOD(start, METH_NOARGS) METHOD(wakeup, METH_NOARGS) METHOD(shutdown_monitor, METH_NOARGS)
             METHOD(main_loop, METH_NOARGS) METHOD(mark_for_close, METH_VARARGS) METHOD(resize_pty, METH_VARARGS) METHODB(handled_signals, METH_NOARGS),
     METHOD(set_wakeup_fd, METH_VARARGS) METHOD(parse_input_once, METH_NOARGS){"set_iutf8_winid", (PyCFunction)pyset_iutf8, METH_VARARGS, ""},

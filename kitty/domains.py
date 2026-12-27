@@ -1021,6 +1021,11 @@ class Domains:
             ans = self.by_address[address] = Domain(address)
         return ans
 
+    @property
+    def num_of_windows_awaiting_attach(self) -> int:
+        "The number of windows that have no child in the child monitor, but get one on attaching"
+        return sum(1 for d in self.by_address.values() for c in d.children if c.window_id and not c.is_monitored and not c.window_closed)
+
     def window_id_for_uid(self, uid: str) -> int:
         return next((c.window_id for d in self.by_address.values() for c in d.children if uid and c.uid == uid), 0)
 

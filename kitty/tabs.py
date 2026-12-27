@@ -73,7 +73,7 @@ from .layout.base import DragOverlayMode, Layout
 from .layout.interface import all_layouts, create_layout_object_for, evict_cached_layouts
 from .progress import ProgressState
 from .tab_bar import TabBar, TabBarData, WindowDropTarget, apply_title_template
-from .types import CloseEvent, DockSpec, FloatSpec, WindowResizeDragData, ac, float_offset
+from .types import CloseEvent, DockSpec, FloatSpec, TooManyChildren, WindowResizeDragData, ac, float_offset
 from .typing_compat import EdgeLiteral, SessionTab, SessionType, TypedDict
 from .utils import cmdline_for_hold, color_as_int, log_error, natsort_key, platform_window_id, resolved_shell, shlex_split, which
 from .window import CwdRequest, Watchers, Window, WindowCreationSpec, WindowDict, global_watchers
@@ -275,6 +275,8 @@ class Tab:  # {{{
     allow_relayouts: bool = True
     # The session of the last window to leave this tab, see current_session_name
     emptied_session_name: str = ''
+    # The windows of the session that were skipped as there are too many windows
+    num_of_windows_not_created: int = 0
 
     def __init__(
         self,
@@ -494,36 +496,41 @@ class Tab:  # {{{
             spec = window.launch_spec
             launched_window: Window | None = None
             is_saved_overlay = False
-            if isinstance(spec, SpecialWindowInstance):
-                launched_window = self.new_special_window(spec)
-                if launched_window is not None:
-                    launched_window.created_in_session_name = self.created_in_session_name
-            else:
-                from .launch import launch, overlay_launch_types, tab_containing
-
-                spec.opts.add_to_session = self.created_in_session_name
-                is_saved_overlay = bool(window.serialized_id) and spec.opts.type in overlay_launch_types and not spec.opts.next_to
-                if is_saved_overlay and (saved_group_failed or (saved_overlay_target is not None and tab_containing(saved_overlay_target) is None)):
-                    # Placing the overlay on whatever window is active would put it in the wrong group
-                    log_error(f'Not restoring saved overlay window {window.serialized_id} as the window it belongs to failed to launch or was closed')
-                    saved_group_failed = True
+            skipped = False
+            try:
+                if isinstance(spec, SpecialWindowInstance):
+                    launched_window = self.new_special_window(spec)
+                    if launched_window is not None:
+                        launched_window.created_in_session_name = self.created_in_session_name
                 else:
-                    launched_window = launch(
-                        boss,
-                        spec.opts,
-                        spec.args,
-                        target_tab=target_tab,
-                        force_target_tab=True,
-                        startup_command_via_shell_integration=window.run_command_at_shell_startup,
-                        restored_scrollback=window.restored_scrollback,
-                        domain_window=window.domain_window,
-                        # The session parser has already expanded and resolved --cwd
-                        expand_cwd=False,
-                        overlay_target=saved_overlay_target if is_saved_overlay else None,
-                    )
-                window.restored_scrollback = b''  # free the memory, it is no longer needed
-                if launched_window is not None:
-                    launched_window.serialized_id = window.serialized_id
+                    from .launch import launch, overlay_launch_types, tab_containing
+
+                    spec.opts.add_to_session = self.created_in_session_name
+                    is_saved_overlay = bool(window.serialized_id) and spec.opts.type in overlay_launch_types and not spec.opts.next_to
+                    if is_saved_overlay and (saved_group_failed or (saved_overlay_target is not None and tab_containing(saved_overlay_target) is None)):
+                        # Placing the overlay on whatever window is active would put it in the wrong group
+                        log_error(f'Not restoring saved overlay window {window.serialized_id} as the window it belongs to failed to launch or was closed')
+                        saved_group_failed = True
+                    else:
+                        launched_window = launch(
+                            boss,
+                            spec.opts,
+                            spec.args,
+                            target_tab=target_tab,
+                            force_target_tab=True,
+                            startup_command_via_shell_integration=window.run_command_at_shell_startup,
+                            restored_scrollback=window.restored_scrollback,
+                            domain_window=window.domain_window,
+                            # The session parser has already expanded and resolved --cwd
+                            expand_cwd=False,
+                            overlay_target=saved_overlay_target if is_saved_overlay else None,
+                        )
+            except TooManyChildren:
+                skipped = True
+                self.num_of_windows_not_created += 1
+            window.restored_scrollback = b''  # free the memory, it is no longer needed
+            if launched_window is not None:
+                launched_window.serialized_id = window.serialized_id
             if not window.serialized_id:
                 saved_overlay_target, saved_group_failed = None, False
             elif not is_saved_overlay:
@@ -535,7 +542,8 @@ class Tab:  # {{{
                 if session_tab.active_window_idx == i:
                     active_window_id = launched_window.id
                     did_focus_matching_spec = False
-            if window.resize_spec is not None:
+            # resizing would change the size of some other window
+            if window.resize_spec is not None and not skipped:
                 self.resize_window(*window.resize_spec)
             if window.focus_matching_window_spec:
                 # include windows from this tab when matching windows
@@ -1464,7 +1472,7 @@ class Tab:  # {{{
             hold_after_ssh=hold_after_ssh,
             domain=domain or '',
         )
-        get_boss().child_monitor.ensure_room_for_child()
+        get_boss().ensure_room_for_child()
         child = self.launch_child(
             use_shell=use_shell,
             cmd=cmd,
@@ -1533,7 +1541,7 @@ class Tab:  # {{{
         floating: FloatSpec | None = None,
     ) -> Window:
         "Create a window for a program that is already running in a domain, see new_window() for the arguments"
-        get_boss().child_monitor.ensure_room_for_child()
+        get_boss().ensure_room_for_child()
         window = Window(self, child, self.args, override_title=override_title)
         window.creation_spec = WindowCreationSpec(use_shell=False, cmd=list(child.unmodified_argv), override_title=override_title, domain=child.domain_address)
         self.init_modal_state(window, floating, overlay_for)
@@ -2286,8 +2294,6 @@ class TabManager:  # {{{
                 active_tab = added_tabs[idx]
             except ValueError:
                 # Not a plain number, treat as match expression
-                from .fast_data_types import get_boss
-
                 boss = get_boss()
                 matched_tabs = list(boss.match_tabs(spec, self.tabs))
                 if matched_tabs:
@@ -2309,6 +2315,12 @@ class TabManager:  # {{{
             w = tab.active_window
             for q in tab:
                 q.focus_changed(w is q and tab is active_tab)
+        if num := sum(tab.num_of_windows_not_created for tab in added_tabs):
+            log_error(f'Not creating {num} windows of the session as there are too many windows')
+            for tab in added_tabs:
+                if tab.num_of_windows_not_created:
+                    # removes the tab, and the OS window, if they are empty
+                    get_boss()._cleanup_tab_after_window_removal(tab)
 
     def apply_session_os_window_focus(self, added_tabs: Sequence[Tab]) -> None:
         """
@@ -2741,7 +2753,7 @@ class TabManager:  # {{{
         title: str = '',
     ) -> Tab:
         if not empty_tab:
-            get_boss().child_monitor.ensure_room_for_child()
+            get_boss().ensure_room_for_child()
         idx = len(self.tabs)
         tabs = tuple(self.tabs_to_be_shown_in_tab_bar)
         orig_active_tab_idx = 0

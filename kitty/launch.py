@@ -1283,7 +1283,7 @@ def _launch(
             kw['dock'] = dock_spec_from_opts(opts)
         elif opts.type in float_launch_types:
             kw['floating'] = parse_float_spec(*opts.float_spec)
-        boss.child_monitor.ensure_room_for_child()
+        boss.ensure_room_for_child()
         if force_target_tab and target_tab is not None:
             tab = target_tab
         else:

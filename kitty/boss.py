@@ -190,7 +190,7 @@ from .session import (
 from .shaders.slang import load_shader_programs
 from .simple_cli_definitions import grab_keyboard_docs
 from .tabs import DropDirection, SpecialWindow, SpecialWindowInstance, Tab, TabDict, TabManager
-from .types import AsyncResponse, CloseEvent, FloatSpec, LayerShellConfig, SingleInstanceData, WindowSystemMouseEvent, ac
+from .types import AsyncResponse, CloseEvent, FloatSpec, LayerShellConfig, SingleInstanceData, TooManyChildren, WindowSystemMouseEvent, ac
 from .typing_compat import PopenType, TypedDict
 from .utils import (
     cleanup_ssh_control_masters,
@@ -945,7 +945,7 @@ class Boss:
         else:
             args = tuple(args)
             sw = self.args_to_special_window(args, cwd_from, launch_type='os-window') if args else None
-        self.child_monitor.ensure_room_for_child()
+        self.ensure_room_for_child()
         startup_session = next(create_sessions(get_options(), special_window=sw, cwd_from=cwd_from))
         startup_session.session_name = ''
         ans = self.add_os_window(startup_session)
@@ -993,6 +993,16 @@ class Boss:
         for path in wd:
             special_window = SpecialWindow(None, cwd=path, launch_request=user_launch_request('os-window'))
             self._new_os_window(special_window)
+
+    @property
+    def num_of_free_window_slots(self) -> int:
+        # The windows of domains that are not attached need a child once they attach
+        return max(0, self.child_monitor.num_of_free_child_slots() - self.domains.num_of_windows_awaiting_attach)
+
+    def ensure_room_for_child(self) -> None:
+        "Call before creating anything for a new window, such as its process, tab or OS window"
+        if not self.num_of_free_window_slots:
+            raise TooManyChildren('Too many children')
 
     def add_child(self, window: Window) -> None:
         window.child.add_to_monitor(self.child_monitor, window.id, window.screen)
@@ -3425,6 +3435,9 @@ class Boss:
         if w:
             tab = w.tabref()
             if w is not None and tab is not None:
+                if not self.num_of_free_window_slots:  # showing the message needs a window
+                    log_error(f'{title}: {msg}')
+                    return
                 tab.new_special_window(self.create_special_window_for_show_error(title, msg, w.id), copy_colors_from=w)
 
     def show_custom_shader_errors(self) -> None:

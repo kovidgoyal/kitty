@@ -10,7 +10,7 @@ import time
 from contextlib import suppress
 from select import select
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from kitty.child import Child, KittyWrapper, children_of_process, cmdline_of_pid, cwd_of_process, memory_used_by_process_tree_rooted_at
 from kitty.constants import is_macos, kitten_exe, kitty_exe
@@ -1007,11 +1007,9 @@ class TooManyChildrenTest(BaseTest):
     def test_nothing_is_created_when_there_are_too_many_children(self) -> None:
         from kitty.boss import Boss
         from kitty.tabs import Tab, TabManager
+        from kitty.types import TooManyChildren
 
-        def full() -> None:
-            raise ValueError('Too many children')
-
-        boss = SimpleNamespace(child_monitor=SimpleNamespace(ensure_room_for_child=full))
+        boss = SimpleNamespace(ensure_room_for_child=Mock(side_effect=TooManyChildren('Too many children')))
         # the fakes have nothing else, so doing anything before the check fails differently
         tab, tm = SimpleNamespace(), SimpleNamespace()
         with patch('kitty.tabs.get_boss', return_value=boss):
@@ -1021,8 +1019,68 @@ class TooManyChildrenTest(BaseTest):
                 lambda: TabManager.new_tab.__wrapped__(tm),
                 lambda: Boss._new_os_window(boss, ()),
             ):
-                with self.assertRaisesRegex(ValueError, 'Too many children'):
+                with self.assertRaises(TooManyChildren):
                     func()
+
+    def test_domain_windows_awaiting_attach_need_room(self) -> None:
+        from kitty.boss import Boss
+        from kitty.domains import Domains
+
+        def window(window_id: int = 1, is_monitored: bool = False, window_closed: bool = False) -> SimpleNamespace:
+            return SimpleNamespace(window_id=window_id, is_monitored=is_monitored, window_closed=window_closed)
+
+        domains = Domains()
+        # only the first needs a child later
+        domains.by_address['a'] = SimpleNamespace(children=[window(), window(is_monitored=True), window(window_closed=True), window(window_id=0)])
+        for free, expected in ((3, 2), (1, 0), (0, 0)):
+            boss = SimpleNamespace(child_monitor=SimpleNamespace(num_of_free_child_slots=Mock(return_value=free)), domains=domains)
+            self.ae(Boss.num_of_free_window_slots.fget(boss), expected)
+
+    def test_session_windows_are_skipped_when_there_are_too_many(self) -> None:
+        from kitty.tabs import SpecialWindow, Tab
+        from kitty.types import TooManyChildren
+
+        window = SimpleNamespace(id=1, created_in_session_name='', serialized_id=0)
+        groups = SimpleNamespace(set_active_window_group_for=Mock(), window_for_id=lambda wid: window)
+        tab = SimpleNamespace(
+            new_special_window=Mock(side_effect=[window, TooManyChildren('Too many children')]),
+            resize_window=Mock(),
+            windows=groups,
+            created_in_session_name='',
+            num_of_windows_not_created=0,
+        )
+        specs = [
+            SimpleNamespace(
+                launch_spec=SpecialWindow(['prog']), serialized_id=0, resize_spec=('wider', 2), focus_matching_window_spec='', restored_scrollback=b'x'
+            )
+            for _ in range(2)
+        ]
+        with patch('kitty.tabs.get_boss'):
+            Tab._startup(tab, SimpleNamespace(windows=specs, active_window_idx=1, layout_state=None))
+        self.ae(tab.num_of_windows_not_created, 1)
+        tab.resize_window.assert_called_once()  # not for the skipped window
+        groups.set_active_window_group_for.assert_called_once_with(1)
+
+    def test_tabs_left_empty_by_skipped_session_windows_are_removed(self) -> None:
+        from kitty.tabs import TabManager
+
+        tabs = [MagicMock(num_of_windows_not_created=n) for n in (0, 2)]
+        tm = MagicMock(tabs=[], created_in_session_name='')
+        session = SimpleNamespace(tabs=[None, None], active_tab_idx=0, focus_tab_spec=None)
+        with patch('kitty.tabs.Tab', side_effect=tabs), patch('kitty.tabs.get_boss') as get_boss, patch('kitty.tabs.log_error') as log:
+            TabManager.add_tabs_from_session.__wrapped__(tm, session)
+        get_boss.return_value._cleanup_tab_after_window_removal.assert_called_once_with(tabs[1])
+        self.assertIn('2 windows', log.call_args.args[0])
+
+    def test_error_is_logged_when_there_is_no_room_to_show_it(self) -> None:
+        from kitty.boss import Boss
+
+        window = Mock()
+        boss = SimpleNamespace(window_for_dispatch=window, num_of_free_window_slots=0)
+        with patch('kitty.boss.log_error') as log:
+            Boss.show_error(boss, 'title', 'message')
+        log.assert_called_once_with('title: message')
+        window.tabref.return_value.new_special_window.assert_not_called()
 
 
 class FirstWindowExitCodeTest(BaseTest):
