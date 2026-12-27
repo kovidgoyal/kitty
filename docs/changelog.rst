@@ -460,6 +460,8 @@ Detailed list of changes
 - Fix long titles in a vertical tab bar with the ``fade`` style moving the other tabs
   when :opt:`tab_title_max_lines` is more than one
 
+- diff kitten: Fix high CPU usage until the terminal replies to its queries
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

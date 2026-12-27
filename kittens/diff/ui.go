@@ -156,7 +156,7 @@ func set_terminal_colors(lp *loop.Loop) {
 	}
 }
 
-func (self *Handler) on_capabilities_received(tc loop.TerminalCapabilities) {
+func (self *Handler) on_capabilities_received(tc loop.TerminalCapabilities) error {
 	var use_dark_colors bool
 	prev := use_light_colors
 	switch conf.Color_scheme {
@@ -173,7 +173,11 @@ func (self *Handler) on_capabilities_received(tc loop.TerminalCapabilities) {
 	}
 	set_terminal_colors(self.lp)
 	self.terminal_capabilities_received = true
+	if self.diff_map != nil {
+		return self.handle_async_result(AsyncResult{rtype: DIFF, diff_map: self.diff_map})
+	}
 	self.draw_screen()
+	return nil
 }
 
 func (self *Handler) on_color_scheme_change(cp loop.ColorPreference) error {
@@ -340,14 +344,10 @@ func (self *Handler) handle_async_result(r AsyncResult) error {
 		self.highlight_all()
 		self.load_all_images()
 	case DIFF:
-		if !self.terminal_capabilities_received {
-			go func() {
-				self.async_results <- r
-				self.lp.WakeupMainThread()
-			}()
-			return nil
-		}
 		self.diff_map = r.diff_map
+		if !self.terminal_capabilities_received {
+			return nil // on_capabilities_received() handles it
+		}
 		self.calculate_statistics()
 		self.clear_mouse_selection()
 		err := self.render_diff()
