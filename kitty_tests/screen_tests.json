@@ -434,6 +434,21 @@
       {"ops": [["resize", 6, 9], ["start_selection", 0, 0, true], ["update_selection", 8, 5, false], ["text_for_selection"]], "result": ["left", "       ri", "ght"]},
       {"ops": [["text_for_selection", true]], "result": ["left", "       ri", "ght", ""]}
     ]},
+    {"name": "line_breaks_in_selections", "screen": {"cols": 40, "lines": 6, "scrollback": 5}, "steps": [
+      {"comment": "Rows with no text in the selected columns", "screen": {}, "input": "abcdef\\r\\nab\\r\\nabcdef\\r\\n\\r\\nx"},
+      {"ops": [["resize", 6, 10], ["start_selection", 3, 0, true], ["update_selection", 5, 4, false], ["text_for_selection"]], "result": ["def\n", "\n", "def"]},
+      {"ops": [["text_for_selection", true]], "result": ["def", "\n", "\ndef", ""]},
+      {"comment": "From after the end of the text of a row", "screen": {}, "input": "abcdef\\r\\nab\\r\\nabcdef"},
+      {"ops": [["resize", 6, 10], ["start_selection", 5, 1], ["update_selection", 3, 2, false], ["text_for_selection"]], "result": ["\n", "abcd"]},
+      {"ops": [["text_for_selection", true]], "result": ["", "\nabcd", ""]},
+      {"comment": "From an empty row", "screen": {}, "input": "\\r\\n\\r\\nabc\\r\\n\\r\\nd"},
+      {"ops": [["resize", 6, 10], ["start_selection", 0, 0], ["update_selection", 9, 5, false], ["text_for_selection"]], "result": ["\n", "\n", "abc\n", "\n", "d"]},
+      {"ops": [["text_for_selection", true]], "result": ["", "\n", "\nabc", "\n", "\nd", ""]},
+      {"comment": "Only the lower row of scaled chars", "screen": {}, "input": "\\x1b]66;s=2;A\\axx\\x1b]66;s=2;B\\a\\r\\n\\n\\nend"},
+      {"ops": [["resize", 6, 10], ["start_selection", 0, 1], ["update_selection", 9, 5, false], ["text_for_selection"]], "result": ["AB\n", "  \n", "\n", "end"]},
+      {"ops": [["text_for_selection", false, true]], "result": ["AB\n", "\n", "\n", "end"]},
+      {"ops": [["text_for_selection", true]], "result": ["\u001b]66;s=2;A\u0007\u001b]66;s=2;B\u0007", "\n  ", "\n", "\nend", "\u001b[m"]}
+    ]},
     {"name": "text_of_wrapped_lines_ending_with_blanks", "screen": {"cols": 40, "scrollback": 20}, "steps": [
       {"comment": "Partly in the history. The blank after the h is there as the wide char did not fit in it", "screen": {"lines": 2}, "input": "left\\x1b[17Gright\\r\\n\\x1b[17Gright\\r\\nleft\\x1b[17G日\\r\\nabcdefgh日本"},
       {"ops": [["resize", 2, 9]], "as_text": {"add_history": "left            right\n                right\nleft            日\nabcdefgh日本"}},

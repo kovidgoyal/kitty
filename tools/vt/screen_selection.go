@@ -1099,9 +1099,11 @@ func (self *Screen) text_for_range(sel *Selection, insert_newlines, strip_traili
 				for end < x_limit && sc.is_selected(y, end) {
 					end++
 				}
-				buf = self.unicode_in_range(buf, line, y, x_start, end, add_trailing_newline, !is_first_line)
+				buf = self.unicode_in_range(buf, line, y, x_start, end, false, !is_first_line)
 				x_start = max(x_start+1, end)
 			}
+			// the line break after the text, also when there is none in the selected columns
+			buf = self.unicode_in_range(buf, line, y, x_limit, x_limit, add_trailing_newline, false)
 		}
 		ans = append(ans, string(buf))
 	}
@@ -1130,11 +1132,10 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 		s.bidi_row_start(line)
 		bidi_continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0 && y+1 < y_limit
 		x_start, x_limit, is_only_whitespace_line := selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace)
-		if x_limit <= x_start && (is_only_whitespace_line || line_is_empty(line)) {
+		if x_limit <= x_start {
+			need_newline_before := need_newline
 			// we want a newline on only whitespace lines even if they are continued
-			if insert_newlines {
-				need_newline = true
-			}
+			need_newline = insert_newlines && (is_only_whitespace_line || line_is_empty(line) || line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() == 0)
 			if s.bidi_open != 0 {
 				// No text of the paragraph is written here, so its controls are
 				// not opened here. Those written are reset before the newline,
@@ -1146,7 +1147,7 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 					s.bidi_close()
 					has_escape_codes = true
 				}
-				if need_newline {
+				if need_newline_before {
 					s.Output = append(s.Output, '\n')
 				}
 				if bidi_continued {
@@ -1158,7 +1159,7 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 			switch {
 			case len(s.Output) > 0:
 				ans = append(ans, string(s.Output))
-			case need_newline:
+			case need_newline_before:
 				ans = append(ans, "\n")
 			default:
 				ans = append(ans, "")

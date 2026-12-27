@@ -386,6 +386,9 @@ Detailed list of changes
 - Fix blanks at the end of wrapped lines being missing from the text of the screen,
   for example in the scrollback pager, and from copied text
 
+- Fix missing and extra line breaks when copying a selection that has rows without
+  any selected text
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

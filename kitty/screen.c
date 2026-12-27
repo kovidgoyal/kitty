@@ -8382,11 +8382,12 @@ text_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
             while (x_start < x_limit) {
                 index_type end = x_start;
                 while (end < x_limit && is_cell_selected(&sc, y, end)) end++;
-                if (!unicode_in_range(
-                        line, x_start, end, true, add_trailing_newline, false, !is_first_line, range_neighbour_row, &neighbours, &self->as_ansi_buf))
+                if (!unicode_in_range(line, x_start, end, true, false, false, !is_first_line, range_neighbour_row, &neighbours, &self->as_ansi_buf))
                     return PyErr_NoMemory();
                 x_start = MAX(x_start + 1, end);
             }
+            // the line break after the text, also when there is none in the selected columns
+            if (!unicode_in_range(line, x_limit, x_limit, true, add_trailing_newline, false, false, NULL, NULL, &self->as_ansi_buf)) return PyErr_NoMemory();
             text = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, self->as_ansi_buf.buf + before, self->as_ansi_buf.len - before);
         }
         self->as_ansi_buf.len = before;
@@ -8423,9 +8424,10 @@ ansi_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
         index_type x_start, x_limit;
         const bool is_only_whitespace_line = selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace, &x_start, &x_limit);
 
-        if (x_limit <= x_start && (is_only_whitespace_line || line_is_empty(line))) {
+        if (x_limit <= x_start) {
+            const bool need_newline_before = need_newline;
             // we want a newline on only whitespace lines even if they are continued
-            if (insert_newlines) need_newline = true;
+            need_newline = insert_newlines && (is_only_whitespace_line || line_is_empty(line) || !line->cpu_cells[line->xnum - 1].next_char_was_wrapped);
             if (UNLIKELY(s.bidi_open)) {
                 // No text of the paragraph is written here, so its controls are not opened here. Those written are reset before
                 // the newline, which can be forced on a continued line, so that they are the defaults at every hard line break,
@@ -8436,7 +8438,7 @@ ansi_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
                     ansi_bidi_close(&s);
                     has_escape_codes = true;
                 }
-                if (need_newline) {
+                if (need_newline_before) {
                     ensure_space_for(s.output_buf, buf, Py_UCS4, s.output_buf->len + 1, capacity, 2048, false);
                     s.output_buf->buf[s.output_buf->len++] = '\n';
                 }
@@ -8447,7 +8449,7 @@ ansi_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
                 PyObject *t = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, s.output_buf->buf, s.output_buf->len);
                 if (!t) return NULL;
                 PyTuple_SET_ITEM(ans, i, t);
-            } else PyTuple_SET_ITEM(ans, i, Py_NewRef(need_newline ? nl : empty_string));
+            } else PyTuple_SET_ITEM(ans, i, Py_NewRef(need_newline_before ? nl : empty_string));
         } else {
             char_type prefix_char = need_newline ? '\n' : 0;
             while (x_start < x_limit) {
