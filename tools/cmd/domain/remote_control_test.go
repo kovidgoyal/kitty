@@ -177,6 +177,8 @@ func TestDomainRemoteControl(t *testing.T) {
 	d.find_window(uid).rc_socket.restore_socket()
 	p = rc_dial(t, path)
 	write(t, p, rc_frame(one))
+	// a command that the daemon has not read yet gets no response
+	a.next_rc_event()
 	if err := a.Request("kill", WindowArgs{uid}, nil); err != nil {
 		t.Fatal(err)
 	}
