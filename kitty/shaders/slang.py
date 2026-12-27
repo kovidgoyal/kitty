@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
+import glob
 import hashlib
 import json
 import os
@@ -980,6 +981,21 @@ def get_newest_dep_time(path: str) -> float:
     return future()
 
 
+def make_deps_files_relative(build_dir: str) -> None:
+    """
+    slangc writes absolute paths into dependency files. Make those inside the
+    current directory, which is the root of the source tree, relative, so that
+    the build remains up to date when the tree is copied elsewhere.
+    """
+    prefix = f' {os.getcwd()}{os.sep}'
+    for path in glob.iglob(os.path.join(glob.escape(build_dir), '**', '*.deps'), recursive=True):
+        with open(path) as f:
+            text = f.read()
+        if prefix in text:
+            with open(path, 'w') as f:
+                f.write(text.replace(prefix, ' '))
+
+
 def sanitize_code_object(code_obj: types.CodeType) -> types.CodeType:
     """
     Recursively strips environmental metadata (like file paths and first line numbers)
@@ -1790,9 +1806,12 @@ def compile_builtin_shaders(build_dir: str, dest_dir: str, run_slangc: ParallelR
     serialize_source_metadata(source_tree, dest_dir)
 
     # Compile IR layer by layer so each module's dependencies finish before it starts
-    for layer in topological_layers(source_tree):
-        layer_sources = {k: source_tree[k] for k in layer}
-        run_slangc(commands_to_compile_dir_to_ir(layer_sources, src_dir, build_dir))
+    try:
+        for layer in topological_layers(source_tree):
+            layer_sources = {k: source_tree[k] for k in layer}
+            run_slangc(commands_to_compile_dir_to_ir(layer_sources, src_dir, build_dir))
+    finally:
+        make_deps_files_relative(build_dir)
     # Create the specializations
     run_slangc(create_specialisations(source_tree, build_dir))
     # Now the shaders for the targets of the GPU drivers
