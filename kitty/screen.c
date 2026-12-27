@@ -10477,7 +10477,7 @@ screen_mark_hyperlink(Screen *self, index_type x, index_type y) {
     } while (last_marked_line - ypos < 5);
     ypos = y + 1;
     last_marked_line = y;
-    while (ypos < self->lines - 1 && ypos - last_marked_line < 5) {
+    while (ypos < self->lines && ypos - last_marked_line < 5) {
         line = screen_visual_line(self, ypos);
         if (mark_hyperlinks_in_line(self, line, id, ypos, &found_nonzero_multiline)) last_marked_line = ypos;
         ypos++;

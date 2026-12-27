@@ -1493,6 +1493,13 @@ class TestScreen(BaseTest):
         detect_url(self)
         detect_url(self, scale=2)
 
+    def test_hovering_hyperlink_ending_on_last_line(self):
+        s = self.create_screen(cols=5, lines=3)
+        parse_bytes(s, b'\x1b]8;;http://a\x1b\\' + b'x' * 14 + b'\x1b]8;;\x1b\\')
+        for y in range(s.lines):
+            s.detect_url(0, y)
+            self.ae(''.join(s.text_for_marked_url()), 'x' * 14)
+
     def test_detect_url_regex(self):
         # The rest of this test is detect_url_regex in screen_tests.json
         def screen(*patterns, cols=30, lines=5, scrollback=5):

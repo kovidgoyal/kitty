@@ -368,6 +368,9 @@ Detailed list of changes
 - Fix extending a multi-line selection, by default with a right click, sometimes
   moving the end that is further away
 
+- Fix the part of a hyperlink on the last line of the screen not being underlined
+  when hovering over its other lines
+
 - Graphics protocol: :ref:`Specify <graphics_resize>` how images behave when the
   window is resized or the font size changes: they now move with the text they
   are placed in and remain in the same cells. Also fix various bugs with images,
