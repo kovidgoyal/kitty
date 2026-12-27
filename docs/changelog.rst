@@ -359,6 +359,9 @@ Detailed list of changes
   rules of a repository inside repositories nested in it, and allow negated
   patterns to override the rules from other ignore files (:pull:`11231`)
 
+- Fix input method pre-edit text not being redrawn when the line under it scrolls and
+  being drawn as line drawing characters when a program uses them
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 

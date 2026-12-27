@@ -23,6 +23,16 @@ from kitty.window import is_conemu_osc9_command, pagerhist
 from .base import BaseTest, draw_multicell, parse_bytes
 
 
+def frame(s):
+    return s.test_update_cell_data(11.0, 96.0, 96.0)
+
+
+def frame_with_all_lines_rendered(s):
+    s.disable_ligatures = 'always'  # causes all lines to be rendered
+    s.disable_ligatures = 'never'
+    return frame(s)
+
+
 class TestScreen(BaseTest):
     def test_shared_data(self):
         self.run_shared_tests('screen_tests.json')
@@ -1282,6 +1292,38 @@ class TestScreen(BaseTest):
         st.start(w)
         with open(r, 'rb') as f:
             self.ae(f.read(), b'abcdef')
+
+    def test_redrawing_overlay_text(self):
+        with setup_for_testing():
+            s = self.create_screen(cols=6, lines=3)
+            parse_bytes(s, b'abc\x1b[?25l')
+            s.test_update_overlay_text('xy')
+            frame(s)
+            s.toggle_alt_screen()
+            self.ae(frame(s), frame_with_all_lines_rendered(s))
+            s = self.create_screen(cols=6, lines=3)
+            s.draw('a')
+            s.test_update_overlay_text('xy')
+            frame(s)
+            s.set_marker(marker_from_text('a', 3))
+            self.ae(frame(s), frame_with_all_lines_rendered(s))
+            s = self.create_screen(cols=6, lines=3)
+            parse_bytes(s, b'ab\r\ncd')
+            s.test_update_overlay_text('xy')
+            before = frame(s)
+            parse_bytes(s, b'\x1b[T')
+            q = frame(s)
+            self.assertNotEqual(before, q)
+            self.ae(q, frame_with_all_lines_rendered(s))
+
+    def test_overlay_text_is_not_translated_by_charset(self):
+        # the charset is that of the program running in the terminal
+        with setup_for_testing():
+            s = self.create_screen(cols=6, lines=3)
+            s.test_update_overlay_text('xy')
+            q = frame(s)
+            parse_bytes(s, b'\x1b(0')
+            self.ae(q, frame_with_all_lines_rendered(s))
 
     def test_wrapping_serialization(self):
         from kitty.window import as_text

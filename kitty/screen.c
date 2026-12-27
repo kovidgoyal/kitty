@@ -7693,6 +7693,8 @@ screen_update_cell_data(Screen *self, void *address, FONTS_DATA_HANDLE fonts_dat
     screen_reset_dirty(self);
     update_overlay_position(self);
     const bool force_history_render = pixel_scroll_enabled(self) && self->scroll_changed;
+    // the row under the overlay text can change without being dirty when scrolling
+    if (is_overlay_active) self->overlay_line.is_dirty = true;
     self->scroll_changed = false;
     const unsigned int render_lines = render_lines_for_screen(self);
     const int render_row_offset = pixel_scroll_enabled(self);
@@ -8910,6 +8912,8 @@ screen_draw_overlay_line(Screen *self) {
     // straight for hyperlinks. Saved and restored around the draw, like the
     // modes above.
     const CellStyle orig_style = self->cursor->style;
+    uint32_t *orig_charset = self->charset.current;
+    self->charset.current = NULL;
     if (OPT(ime_preedit_style).bold) self->cursor->style.attrs.bold = true;
     if (OPT(ime_preedit_style).dim) self->cursor->style.attrs.dim = true;
     if (OPT(ime_preedit_style).italic) self->cursor->style.attrs.italic = true;
@@ -9004,6 +9008,7 @@ screen_draw_overlay_line(Screen *self) {
     self->overlay_line.drawing = false;
     self->overlay_line.cursor_x = overlay_line_cursor_x(self);
     self->cursor->style = orig_style;
+    self->charset.current = orig_charset;
     self->cursor = orig_cursor;
     self->modes.mDECAWM = orig_line_wrap_mode;
     self->modes.mDECTCEM = orig_cursor_enable_mode;
