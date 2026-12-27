@@ -96,7 +96,13 @@ func (self *Screen) write_lines_as_text(sb *strings.Builder, tl *text_lines, as_
 			if continues {
 				above, _ = tl.row_cells(tl.first + y - 1)
 			}
-			sb.WriteString(string(self.unicode_in_range_with_row_above(nil, line, above, 0, xlimit_for_line(line.Cells), false, continues)))
+			limit := xlimit_for_line(line.Cells)
+			if continued && limit < uint(len(line.Cells)) {
+				if below, ok := tl.row_cells(tl.first + y + 1); ok {
+					limit = limit_of_wrapped_line(line.Cells, limit, below)
+				}
+			}
+			sb.WriteString(string(self.unicode_in_range_with_row_above(nil, line, above, 0, limit, false, continues)))
 		}
 		if wrap_markers {
 			sb.WriteByte('\r')

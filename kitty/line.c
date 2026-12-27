@@ -697,20 +697,8 @@ unicode_in_range(
 
 PyObject *
 line_as_unicode(Line *self, bool skip_zero_cells, ANSIBuf *buf) {
-    return line_as_unicode_with_rows(self, skip_zero_cells, true, NULL, NULL, buf);
-}
-
-PyObject *
-line_as_unicode_with_rows(
-    Line *self,
-    bool skip_zero_cells,
-    bool skip_multiline_non_zero_lines,
-    bool (*neighbour_row)(void *ctx, int dy, const CPUCell **cells),
-    void *neighbour_row_ctx,
-    ANSIBuf *buf) {
     size_t before = buf->len;
-    if (!unicode_in_range(self, 0, xlimit_for_line(self), true, false, skip_zero_cells, skip_multiline_non_zero_lines, neighbour_row, neighbour_row_ctx, buf))
-        return PyErr_NoMemory();
+    if (!unicode_in_range(self, 0, xlimit_for_line(self), true, false, skip_zero_cells, true, NULL, NULL, buf)) return PyErr_NoMemory();
     PyObject *ans = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, buf->buf + before, buf->len - before);
     buf->len = before;
     return ans;
@@ -1560,7 +1548,13 @@ as_text_generic(
         } else {
             neighbours.y = (int)y;
             // As for ANSI text, the rows above the first line are written before it only when the output continues theirs
-            t = line_as_unicode_with_rows(line, false, y > 0 || continues_previous || continues_previous_arg, generic_neighbour_row, &neighbours, ansibuf);
+            index_type limit = xlimit_for_line(line);
+            const CPUCell *below;
+            if (limit < line->xnum && generic_neighbour_row(&neighbours, 1, &below)) limit = limit_of_wrapped_line(line, limit, below);
+            if (!unicode_in_range(
+                    line, 0, limit, true, false, false, y > 0 || continues_previous || continues_previous_arg, generic_neighbour_row, &neighbours, ansibuf))
+                return PyErr_NoMemory();
+            t = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, ansibuf->buf, ansibuf->len);
         }
         APPEND_AND_DECREF(t);
         if (insert_wrap_markers) APPEND(cr);

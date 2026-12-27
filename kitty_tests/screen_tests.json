@@ -400,6 +400,12 @@
       {"comment": "SU moving a line away from its continuation", "screen": {"cols": 5}, "input": "x\\r\\nbbbbbbbb\\x1b[1;2r\\x1b[S", "as_text": {"add_history": "x\nbbbbb\n\nbbb\n\n\n"}},
       {"comment": "Lines that move together remain wrapped", "screen": {"cols": 5}, "input": "aaaaaaaa\\r\\nbbbbbbbb\\x1b[L", "as_text": {"add_history": "aaaaaaaa\nbbbbb\n\nbbb\n"}}
     ]},
+    {"name": "text_of_wrapped_lines_ending_with_blanks", "screen": {"cols": 40, "scrollback": 20}, "steps": [
+      {"comment": "Partly in the history. The blank after the h is there as the wide char did not fit in it", "screen": {"lines": 2}, "input": "left\\x1b[17Gright\\r\\n\\x1b[17Gright\\r\\nleft\\x1b[17G日\\r\\nabcdefgh日本"},
+      {"ops": [["resize", 2, 9]], "as_text": {"add_history": "left            right\n                right\nleft            日\nabcdefgh日本"}},
+      {"screen": {"lines": 12}, "input": "left\\x1b[17Gright\\r\\n\\x1b[17Gright\\r\\nleft\\x1b[17G日\\r\\nabcdefgh日本"},
+      {"ops": [["resize", 12, 9]], "as_text": {"add_history": "left            right\n                right\nleft            日\nabcdefgh日本\n\n"}}
+    ]},
     {"name": "deleting_chars_in_wrapped_line", "screen": {"cols": 12, "lines": 3, "scrollback": 10}, "steps": [
       {"comment": "The line in which a char is deleted no longer continues, and is moved into the history", "screen": {}, "input": "\\r\\n\\r\\n\\r\\n\\x1b[Haaaaaaaaaaaaaaaaaaaa\\r\\n\\x1b[1;5H\\x1b[1P\\x1b[3;1H\\n"},
       {"ops": [["resize", 3, 11]], "as_text": {"add_history": "\naaaaaaaaaaa\naaaaaaaa\n\n"}},

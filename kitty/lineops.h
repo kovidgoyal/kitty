@@ -67,6 +67,28 @@ xlimit_for_line(const Line *line) {
     return xlimit;
 }
 
+static inline bool
+blanks_are_text(index_type num_blanks, const CPUCell *next_line, index_type xnum) {
+    // Whether the blanks at the end of a line that continues on next_line are part of
+    // the text, for example, the cursor was moved over them to indent the text after
+    // them. Otherwise, they are there only because the next char was too wide to fit
+    // in them, see keep_padding_before_wide_char() in resize.c.
+    if (next_line[0].is_multicell) return !next_line[0].y && mcd_x_limit(next_line) <= num_blanks;
+    if (next_line[xnum - 1].next_char_was_wrapped) return true;
+    index_type x = 0;
+    while (x < xnum && !next_line[x].ch_and_idx) x++;
+    return x < xnum;
+}
+
+static inline index_type
+limit_of_wrapped_line(const Line *line, index_type limit, const CPUCell *next_line) {
+    // The limit from xlimit_for_line() with the blanks at the end of the line that are text. next_line can be NULL.
+    if (limit >= line->xnum || !line->cpu_cells[line->xnum - 1].next_char_was_wrapped || !next_line) return limit;
+    // the space next to multiline chars is always treated as left by them
+    if (limit && line->cpu_cells[limit - 1].is_multicell && line->cpu_cells[limit - 1].scale > 1) return limit;
+    return blanks_are_text(line->xnum - limit, next_line, line->xnum) ? line->xnum : limit;
+}
+
 // The part of an image a cell with a Unicode placeholder shows. The row, column
 // and most significant byte of the image id start from one, zero is unknown.
 typedef struct ImagePlaceholder {
@@ -223,14 +245,6 @@ bool unicode_in_range(
     void *neighbour_row_ctx,
     ANSIBuf *);
 PyObject *line_as_unicode(Line *, bool, ANSIBuf *);
-// As line_as_unicode() with the rows around the line, as for ANSILineState, see unicode_in_range()
-PyObject *line_as_unicode_with_rows(
-    Line *self,
-    bool skip_zero_cells,
-    bool skip_multiline_non_zero_lines,
-    bool (*neighbour_row)(void *ctx, int dy, const CPUCell **cells),
-    void *neighbour_row_ctx,
-    ANSIBuf *buf);
 
 void linebuf_init_line(LineBuf *, index_type);
 void linebuf_init_line_at(LineBuf *, index_type, Line *);

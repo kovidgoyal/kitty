@@ -113,19 +113,10 @@ init_src_line_basic(Rewrap *r, index_type y, Line *dest, bool update_state) {
 
 static bool
 trailing_blanks_are_padding(Rewrap *r, index_type num_blanks) {
-    // Whether the blanks at the end of the current src line, which continues on
-    // the next one, are part of the text, for example, the cursor was moved over
-    // them to indent the text after them. Otherwise, they are there only because
-    // the next char was too wide to fit in them, see keep_padding_before_wide_char().
     // The space next to multiline chars is always treated as left by them.
     if (r->current_src_line_has_multline_cells || r->src.y + 1 >= r->num_content_lines_before + r->src.hb_count) return false;
     init_src_line_basic(r, r->src.y + 1, &r->src.scratch_line, false);
-    const CPUCell *cells = r->src.scratch_line.cpu_cells;
-    if (cells[0].is_multicell) return !cells[0].y && mcd_x_limit(cells) <= num_blanks;
-    if (cells[src_xnum - 1].next_char_was_wrapped) return true;
-    index_type x = 0;
-    while (x < src_xnum && cells[x].ch_and_idx == BLANK_CHAR) x++;
-    return x < src_xnum;
+    return blanks_are_text(num_blanks, r->src.scratch_line.cpu_cells, src_xnum);
 }
 
 static bool
