@@ -427,6 +427,9 @@ Detailed list of changes
 - Linux: Fix desktop notifications with an expiry time longer than 24 days not
   being shown
 
+- bash integration: Fix ``set -e`` or ``set -u`` in the bash startup files breaking the
+  integration or making the shell exit
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
