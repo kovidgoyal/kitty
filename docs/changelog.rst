@@ -395,6 +395,11 @@ Detailed list of changes
   an option by the program used to open it, which on macOS allowed launching
   arbitrary applications
 
+- ssh kitten: Do not write anything to the program running in a window in response
+  to a request for data that does not have the correct password, as any output
+  can contain such a request. A failed request now waits for :kbd:`ctrl+c` instead
+  of reporting an error
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

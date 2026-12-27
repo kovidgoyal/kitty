@@ -2,6 +2,7 @@
 # License: GPLv3 Copyright: 2021, Kovid Goyal <kovid at kovidgoyal.net>
 
 
+import base64
 import glob
 import json
 import os
@@ -10,12 +11,14 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from contextlib import suppress
+from contextlib import redirect_stderr, suppress
 from functools import lru_cache
+from io import StringIO
 
-from kittens.ssh.utils import get_connection_data
+from kittens.ssh.utils import get_connection_data, get_ssh_data
 from kitty.constants import is_macos, kitten_exe, kitty_base_dir, runtime_dir
 from kitty.fast_data_types import CURSOR_BEAM, shm_unlink
+from kitty.shm import SharedMemory
 from kitty.utils import SSHConnectionData
 
 from .base import BaseTest, retry_on_failure
@@ -53,6 +56,25 @@ print(' '.join(map(str, buf)))"""),
         )
         pty.process_input_from_child()
         self.ae(pty.screen_contents(), '13 77 770 260')
+
+    def test_ssh_data_request_authentication(self):
+        def reply(msg: str) -> bytes:
+            with redirect_stderr(StringIO()):
+                return b''.join(get_ssh_data(memoryview(base64.standard_b64encode(msg.encode())), 'rid'))
+
+        def request(shm_pw='secret', pw='secret', rq_id='rid') -> str:
+            db = json.dumps({'pw': shm_pw, 'tarfile': 'data'}).encode()
+            with SharedMemory(size=len(db) + SharedMemory.num_bytes_for_size, prefix='kssh-test-') as shm:
+                shm.write_data_with_size(db)
+            return f'id={rq_id}:pwfile={shm.name}:pw={pw}'
+
+        # nothing must be written to the child for unauthenticated requests
+        for msg in ('', 'junk', 'id=rid:pw=x:pwfile=/kssh-test-no-such-file', request(pw='wrong'), request(pw='wrong', rq_id='other')):
+            self.ae(reply(msg), b'', msg)
+        self.ae(reply(request()), b'\nKITTY_DATA_START\nOK\ndata\nKITTY_DATA_END\n')
+        q = reply(request(rq_id='other'))
+        self.assertTrue(q.startswith(b'\nKITTY_DATA_START\nIncorrect request id'), q)
+        self.assertNotIn(b'OK', q)
 
     @retry_on_failure()
     def test_ssh_connection_data(self):
