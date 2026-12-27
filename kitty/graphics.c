@@ -2848,12 +2848,12 @@ handle_compose_command(GraphicsManager *self, bool *is_dirty, const GraphicsComm
     }
     Frame *src_frame = frame_for_number(img, g->frame_number);
     if (!src_frame) {
-        set_command_failed_response("ENOENT", "No source frame number %u exists in image id: %u\n", g->frame_number, img->client_id);
+        set_command_failed_response("ENOENT", "No source frame number %u exists in image id: %u", g->frame_number, img->client_id);
         return;
     }
     Frame *dest_frame = frame_for_number(img, g->other_frame_number);
     if (!dest_frame) {
-        set_command_failed_response("ENOENT", "No destination frame number %u exists in image id: %u\n", g->other_frame_number, img->client_id);
+        set_command_failed_response("ENOENT", "No destination frame number %u exists in image id: %u", g->other_frame_number, img->client_id);
         return;
     }
     // Use uint64_t to avoid overflow when testing for validity. All dimensions are 32bit numbers.

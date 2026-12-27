@@ -395,6 +395,10 @@ Detailed list of changes
   an option by the program used to open it, which on macOS allowed launching
   arbitrary applications
 
+- Graphics protocol: Fix error replies for composing missing animation frames
+  containing a newline, so that output could submit what is typed at a shell
+  prompt. Replies containing control codes are now never sent
+
 - ssh kitten: Do not write anything to the program running in a window in response
   to a request for data that does not have the correct password, as any output
   can contain such a request. A failed request now waits for :kbd:`ctrl+c` instead
