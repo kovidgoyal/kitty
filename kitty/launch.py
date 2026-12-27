@@ -1514,7 +1514,6 @@ class EditRequest(NamedTuple):
     file_size: int
     file_data: bytes
     version: int
-    abort_signaled: AbortSignal
 
 
 def parse_edit_message(msg: str) -> EditRequest:
@@ -1529,8 +1528,7 @@ def parse_edit_message(msg: str) -> EditRequest:
     file_size = -1
     file_data = b''
     version = 0
-    abort_signaled: AbortSignal = ''
-    simple = 'file_inode', 'file_data', 'abort_signaled', 'version'
+    simple = 'file_inode', 'file_data', 'version'
     for k, v in parse_message(msg, simple):
         if k == 'file_inode':
             parts = v.split(':')
@@ -1548,11 +1546,7 @@ def parse_edit_message(msg: str) -> EditRequest:
             version = int(v)
         elif k == 'cwd':
             cwd = v
-        elif k == 'abort_signaled':
-            # interrupt is the only abort signal clients can send, the other
-            # values of abort_signaled are used for internal state only.
-            abort_signaled = 'interrupt' if v else ''
-    return EditRequest(args, cwd, file_inode, file_size, file_data, version, abort_signaled)
+    return EditRequest(args, cwd, file_inode, file_size, file_data, version)
 
 
 class EditCmd:
@@ -1589,8 +1583,8 @@ class EditCmd:
         # even if parsing the message below fails
         self.child_is_remote = child_is_remote
         self.tdir = ''
-        # set when the edit2 protocol is used, replies are then sent using it
-        self.token: int | None = None
+        # needed to abort the edit
+        self.token = -1
         self.abort_signaled = ''
         self.file_name = self.file_localpath = ''
         self.source_window_id = self.editor_window_id = -1
@@ -1602,9 +1596,6 @@ class EditCmd:
         self.file_size = req.file_size
         self.file_data = req.file_data
         self.version = req.version
-        self.abort_signaled = req.abort_signaled
-        if self.abort_signaled:
-            return
         if self.version > 0:
             raise ValueError(f'Unsupported version received in edit protocol: {self.version}')
         self.opts, extra_args = parse_opts_for_clone(['--type=overlay'] + self.args)
@@ -1701,20 +1692,7 @@ class EditCmd:
                 'edit-in-kitty', f'Failed to sync file due to the SSH connection dropping. Your local changes can still be found at {self.file_localpath}'
             )
             return
-        (write_edit_data if self.token is None else write_edit2_data)(window, data_type, data)
-
-
-def write_edit_data(window: Window, data_type: str, data: bytes = b'') -> None:
-    window.write_to_child(f'KITTY_DATA_START\n{data_type}\n')
-    if data:
-        import base64
-
-        mv = memoryview(base64.standard_b64encode(data))
-        while mv:
-            window.write_to_child(bytes(mv[:512]))
-            window.write_to_child('\n')
-            mv = mv[512:]
-    window.write_to_child('KITTY_DATA_END\n')
+        write_edit2_data(window, data_type, data)
 
 
 @run_once
@@ -1901,27 +1879,19 @@ class EditHandshake:
             remote_edit(data, window, token)
 
 
-def remote_edit(msg: str, window: Window, token: int | None = None) -> None:
-    """token is None for requests of the original edit protocol"""
+def remote_edit(msg: str, window: Window, token: int) -> None:
     try:
         start_remote_edit(msg, window, token)
     except Exception as e:
         log_error(f'edit-in-kitty: failed to start the editor: {e}')
-        # The program that asked for the edit waits until it gets a reply. This
-        # has to be DONE, as older versions of the edit-in-kitty kitten treat the
-        # data of any other reply as the new contents of the file.
-        (write_edit_data if token is None else write_edit2_data)(window, 'DONE', b'1')
+        # The program that asked for the edit waits until it gets a reply
+        write_edit2_data(window, 'DONE', b'1')
         get_boss().show_error('edit-in-kitty', f'Failed to start the editor: {e}', window=window)
 
 
-def start_remote_edit(msg: str, window: Window, token: int | None) -> None:
+def start_remote_edit(msg: str, window: Window, token: int) -> None:
     c = EditCmd(msg, window.child_is_remote)
     c.token = token
-    if c.abort_signaled:
-        q = edits_in_flight.pop(window.id, None)
-        if q is not None:
-            q.abort_signaled = c.abort_signaled
-        return
     cmdline = get_editor(path_to_edit=c.file_localpath, line_number=c.line_number)
     c.opts.source_window = c.opts.next_to = f'id:{window.id}'
     if c.opts.type in non_window_launch_types:

@@ -1132,6 +1132,8 @@ class Window:
         self.created_at = time_ns()
         self.current_remote_data: list[str] = []
         self.edit_handshake: 'EditHandshake | None' = None
+        # The window saying that edit-in-kitty is too old
+        self.old_edit_error_window_id = 0
         self.current_mouse_event_button = 0
         self.current_clipboard_read_ask: bool | None = None
         self.last_cmd_output_start_time = 0.0
@@ -2662,11 +2664,26 @@ class Window:
 
     @ignored_when_read_only
     def handle_remote_edit(self, msg: memoryview) -> None:
-        cdata = self.append_remote_data(msg)
-        if cdata:
-            from .launch import remote_edit
-
-            remote_edit(cdata, self)
+        # The protocol of edit-in-kitty before 1.0.0. Its replies would submit
+        # whatever is typed at a shell prompt and any output can contain its
+        # requests, so nothing is sent. Only the first part of a request is
+        # reported, ignoring requests to abort.
+        if msg[:2] != b'0:' or msg[2:16] == b'abort_signaled':
+            return
+        boss = get_boss()
+        if self.old_edit_error_window_id in boss.window_id_map:
+            return
+        w = boss.show_error(
+            _('edit-in-kitty is too old'),
+            _(
+                'The edit-in-kitty running in this window is too old to be used with this version of kitty.'
+                ' Update kitty on the computer it is running on, or if only the kitten is installed there,'
+                ' run: kitten update-self\n\nAfter closing this message, press Esc to stop edit-in-kitty.'
+            ),
+            window=self,
+        )
+        if w is not None:
+            self.old_edit_error_window_id = w.id
 
     @ignored_when_read_only
     def handle_remote_edit2(self, msg: memoryview) -> None:

@@ -334,7 +334,7 @@ class Mappings:
         return get_boss().match_windows(expr)
 
     def show_error(self, title: str, msg: str) -> None:
-        return get_boss().show_error(title, msg)
+        get_boss().show_error(title, msg)
 
     def ring_bell(self) -> None:
         if self.get_options().enable_audio_bell:

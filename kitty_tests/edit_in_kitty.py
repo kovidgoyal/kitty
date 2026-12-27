@@ -9,11 +9,12 @@ from base64 import standard_b64encode
 from unittest.mock import patch
 
 from kitty.launch import EditCmd, EditHandshake, edits_in_flight, parse_edit_message, remote_edit
+from kitty.window import Window as KittyWindow
 
 from .base import BaseTest
 
 
-def encode_msg(*fields: tuple[str, str], simple: frozenset[str] = frozenset({'file_inode', 'file_data', 'abort_signaled', 'version'})) -> str:
+def encode_msg(*fields: tuple[str, str], simple: frozenset[str] = frozenset({'file_inode', 'file_data', 'version'})) -> str:
     parts = []
     for k, v in fields:
         if k not in simple:
@@ -50,7 +51,6 @@ class TestEditInKitty(BaseTest):
         self.ae(req.cwd, self.tdir)
         self.ae(req.file_inode, (st.st_dev, st.st_ino))
         self.ae(req.file_data, b'local')
-        self.ae(req.abort_signaled, '')
 
         c = EditCmd(msg, False)
         self.ae(c.line_number, 17)
@@ -87,11 +87,12 @@ class TestEditInKitty(BaseTest):
         os.mkdir(victim)
         with open(os.path.join(victim, 'data'), 'w') as f:
             f.write('precious')
-        msg = encode_msg(('tdir', victim), ('abort_signaled', 'closed'), ('child_is_remote', 'yes'), ('is_local_file', 'yes'))
+        msg = encode_msg(('a', 'x.txt'), ('tdir', victim), ('abort_signaled', 'closed'), ('child_is_remote', 'yes'), ('is_local_file', 'yes'), ('token', '1'))
         c = EditCmd(msg, False)
-        self.ae(c.tdir, '')
-        self.ae(c.abort_signaled, 'interrupt')
+        self.assertNotEqual(c.tdir, victim)
+        self.ae(c.abort_signaled, '')
         self.ae(c.child_is_remote, False)
+        self.ae(c.token, -1)
         del c
         gc.collect()
         self.assertTrue(os.path.exists(os.path.join(victim, 'data')), 'The edit protocol message deleted a directory of its choosing')
@@ -124,16 +125,16 @@ class TestEditInKitty(BaseTest):
 
         msg = encode_msg(('cwd', self.tdir), ('a', '--no-such-option'), ('a', 'x.txt'), ('file_inode', '1:2:3'))
         with patch('kitty.launch.get_boss') as get_boss, patch('kitty.launch.log_error'):
-            remote_edit(msg, Window())
+            remote_edit(msg, Window(), 1)
         # an exit code of 1
-        self.ae(''.join(written), 'KITTY_DATA_START\nDONE\nMQ==\nKITTY_DATA_END\n')
+        self.ae(''.join(written), '\x1bP@kitty-edit2|DONE;MQ==\x1b\\')
         self.assertIn('--no-such-option', get_boss().show_error.call_args.args[1])
 
         # types that create no window are replaced, as the editor needs one
         for launch_type in ('background', 'clipboard', 'primary'):
             msg = encode_msg(('cwd', self.tdir), ('a', f'--type={launch_type}'), ('a', 'x.txt'), ('file_inode', '1:2:3'))
             with patch('kitty.launch.get_boss'), patch('kitty.launch.get_editor'), patch('kitty.launch.launch', return_value=None) as launch:
-                remote_edit(msg, Window())
+                remote_edit(msg, Window(), 1)
             self.ae(launch.call_args.args[1].type, 'overlay')
 
     def test_edit2_protocol_requires_token(self):
@@ -182,3 +183,33 @@ class TestEditInKitty(BaseTest):
             send('abort:7')
             self.assertNotIn(window.id, edits_in_flight)
         self.ae(edit.abort_signaled, 'interrupt')
+
+    def test_old_edit_protocol_is_not_answered(self):
+        class Window:
+            child = type('Child', (), {'is_read_only': False})()
+            old_edit_error_window_id = 0
+
+            def write_to_child(self, data: str) -> None:
+                raise AssertionError(f'Data written to the child: {data!r}')
+
+        window = Window()
+
+        def send(*parts: str) -> None:
+            for part in parts:
+                KittyWindow.handle_remote_edit(window, memoryview(part.encode()))
+
+        with patch('kitty.window.get_boss') as get_boss:
+            boss = get_boss.return_value
+            boss.window_id_map = {}
+            boss.show_error.return_value.id = 3
+            send('', '1:x', '0:abort_signaled=interrupt', '')
+            boss.show_error.assert_not_called()
+            send('0:cwd=eA==', '1:x', '')
+            boss.show_error.assert_called_once()
+            # only one message at a time
+            boss.window_id_map = {3: None}
+            send('0:cwd=eA==', '')
+            boss.show_error.assert_called_once()
+            boss.window_id_map = {}
+            send('0:cwd=eA==', '')
+            self.ae(boss.show_error.call_count, 2)

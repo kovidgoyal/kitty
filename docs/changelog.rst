@@ -403,7 +403,10 @@ Detailed list of changes
 - edit-in-kitty: Use a new protocol in which kitty sends nothing but a random
   token until the program proves it can read it, and in which replies contain no
   newlines, so that output containing escape codes cannot open an editor or
-  submit what is typed at a shell prompt. The old protocol is still supported
+  submit what is typed at a shell prompt. The old protocol is no longer
+  supported, so editing fails with ``edit-in-kitty`` older than 1.0.0, such as on
+  remote computers, until it is updated, for example with ``kitten
+  update-self``
 
 
 0.51.1 [2026-11-23]
