@@ -3,11 +3,12 @@
 
 import gc
 import os
+import re
 import tempfile
 from base64 import standard_b64encode
 from unittest.mock import patch
 
-from kitty.launch import EditCmd, parse_edit_message, remote_edit
+from kitty.launch import EditCmd, EditHandshake, edits_in_flight, parse_edit_message, remote_edit
 
 from .base import BaseTest
 
@@ -134,3 +135,50 @@ class TestEditInKitty(BaseTest):
             with patch('kitty.launch.get_boss'), patch('kitty.launch.get_editor'), patch('kitty.launch.launch', return_value=None) as launch:
                 remote_edit(msg, Window())
             self.ae(launch.call_args.args[1].type, 'overlay')
+
+    def test_edit2_protocol_requires_token(self):
+        written: list[str] = []
+
+        class Window:
+            id = 1
+            child_is_remote = False
+            child = None
+
+            def write_to_child(self, data: str) -> None:
+                written.append(data)
+
+        window, handshake = Window(), EditHandshake()
+
+        def send(msg: str) -> str:
+            written.clear()
+            handshake.handle(msg, window)
+            return ''.join(written)
+
+        # fails to start an editor, so replies at once
+        request = encode_msg(('cwd', self.tdir), ('a', '--no-such-option'), ('a', 'x.txt'), ('file_inode', '1:2:3'))
+        with patch('kitty.launch.get_boss') as get_boss, patch('kitty.launch.log_error'):
+            for msg in ('', 'junk', f'data:1:{request}', 'end:1', 'end:x', 'abort:1'):
+                self.ae(send(msg), '', msg)
+            challenge = send('hello')
+            m = re.fullmatch(r'\x1b\[>5599;(\d+)\|', challenge)
+            assert m is not None, repr(challenge)
+            token = int(m.group(1))
+            for msg in (f'data:{token + 1}:{request}', f'end:{token + 1}'):
+                self.ae(send(msg), '', msg)
+            get_boss.return_value.show_error.assert_not_called()
+            self.ae(send(f'data:{token}:{request[:10]}'), '')
+            self.ae(send(f'data:{token}:{request[10:]}'), '')
+            self.ae(send(f'end:{token}'), '\x1bP@kitty-edit2|DONE;MQ==\x1b\\')
+            get_boss.return_value.show_error.assert_called_once()
+            # the token can be used only once
+            self.ae(send(f'end:{token}'), '')
+
+        # only the program that started an edit can abort it
+        edit = EditCmd(encode_msg(('cwd', self.tdir), ('a', 'x.txt'), ('file_inode', '1:2:3')), False)
+        edit.token = 7
+        with patch.dict(edits_in_flight, {window.id: edit}):
+            send('abort:8')
+            self.assertIn(window.id, edits_in_flight)
+            send('abort:7')
+            self.assertNotIn(window.id, edits_in_flight)
+        self.ae(edit.abort_signaled, 'interrupt')

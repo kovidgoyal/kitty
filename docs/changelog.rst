@@ -400,6 +400,11 @@ Detailed list of changes
   can contain such a request. A failed request now waits for :kbd:`ctrl+c` instead
   of reporting an error
 
+- edit-in-kitty: Use a new protocol in which kitty sends nothing but a random
+  token until the program proves it can read it, and in which replies contain no
+  newlines, so that output containing escape codes cannot open an editor or
+  submit what is typed at a shell prompt. The old protocol is still supported
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

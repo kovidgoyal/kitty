@@ -159,6 +159,7 @@ if TYPE_CHECKING:
 
     from .fast_data_types import MousePosition
     from .file_transmission import FileTransmission
+    from .launch import EditHandshake
     from .notifications import OnlyWhen
 
 
@@ -1130,6 +1131,7 @@ class Window:
         self.started_at = monotonic()
         self.created_at = time_ns()
         self.current_remote_data: list[str] = []
+        self.edit_handshake: 'EditHandshake | None' = None
         self.current_mouse_event_button = 0
         self.current_clipboard_read_ask: bool | None = None
         self.last_cmd_output_start_time = 0.0
@@ -2665,6 +2667,14 @@ class Window:
             from .launch import remote_edit
 
             remote_edit(cdata, self)
+
+    @ignored_when_read_only
+    def handle_remote_edit2(self, msg: memoryview) -> None:
+        from .launch import EditHandshake
+
+        if self.edit_handshake is None:
+            self.edit_handshake = EditHandshake()
+        self.edit_handshake.handle(str(msg, 'utf-8', 'replace'), self)
 
     @ignored_when_read_only
     def handle_remote_clone(self, msg: memoryview) -> None:

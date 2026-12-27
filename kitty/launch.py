@@ -1578,6 +1578,7 @@ class EditCmd:
         'opts',
         'source_window_id',
         'tdir',
+        'token',
         'version',
     )
     abort_signaled: AbortSignal
@@ -1588,6 +1589,8 @@ class EditCmd:
         # even if parsing the message below fails
         self.child_is_remote = child_is_remote
         self.tdir = ''
+        # set when the edit2 protocol is used, replies are then sent using it
+        self.token: int | None = None
         self.abort_signaled = ''
         self.file_name = self.file_localpath = ''
         self.source_window_id = self.editor_window_id = -1
@@ -1698,7 +1701,7 @@ class EditCmd:
                 'edit-in-kitty', f'Failed to sync file due to the SSH connection dropping. Your local changes can still be found at {self.file_localpath}'
             )
             return
-        write_edit_data(window, data_type, data)
+        (write_edit_data if self.token is None else write_edit2_data)(window, data_type, data)
 
 
 def write_edit_data(window: Window, data_type: str, data: bytes = b'') -> None:
@@ -1830,20 +1833,90 @@ class CloneCmd:
 edits_in_flight: dict[int, EditCmd] = {}
 
 
-def remote_edit(msg: str, window: Window) -> None:
+# The terminal replies of the edit2 protocol, see tools/cmd/edit_in_kitty. Any
+# output can contain its requests, and what is sent in reply is read by whatever
+# is running in the window, so replies must not contain newlines or carriage
+# returns, which would submit what has been typed at a shell prompt.
+EDIT2_CHALLENGE_CODE = 5599
+
+
+def write_edit2_data(window: Window, data_type: str, data: bytes = b'') -> None:
+    import base64
+
+    payload = base64.standard_b64encode(data).decode('ascii')
+    window.write_to_child(f'\x1bP@kitty-edit2|{data_type};{payload}\x1b\\')
+
+
+class EditHandshake:
+    """
+    Receive a request of the edit2 protocol. The program is sent a random token
+    which it has to send back with the request. Output that merely contains
+    escape codes cannot read the token, so it gets nothing else written to the
+    window and cannot open an editor.
+    """
+
+    def __init__(self) -> None:
+        self.token: int | None = None
+        self.chunks: list[str] = []
+        self.size = 0
+
+    def reset(self) -> None:
+        self.token = None
+        self.chunks = []
+        self.size = 0
+
+    def handle(self, msg: str, window: Window) -> None:
+        action, _, rest = msg.partition(':')
+        if action == 'hello':
+            import secrets
+
+            self.reset()
+            self.token = secrets.randbelow(2**31)
+            # CSI as that is what disturbs shell prompts the least
+            window.write_to_child(f'\x1b[>{EDIT2_CHALLENGE_CODE};{self.token}|')
+            return
+        token_text, _, payload = rest.partition(':')
+        try:
+            token = int(token_text)
+        except ValueError:
+            return
+        if action == 'abort':
+            q = edits_in_flight.get(window.id)
+            if q is not None and q.token == token:
+                q.abort_signaled = 'interrupt'
+                del edits_in_flight[window.id]
+        if token != self.token:
+            return
+        if action == 'data':
+            self.chunks.append(payload)
+            self.size += len(payload)
+            if self.size > get_options().clipboard_max_size * 1024 * 1024:
+                log_error('edit-in-kitty: ignoring a request that is larger than clipboard_max_size')
+                self.reset()
+                write_edit2_data(window, 'DONE', b'1')
+            return
+        data = ''.join(self.chunks)
+        self.reset()
+        if action == 'end':
+            remote_edit(data, window, token)
+
+
+def remote_edit(msg: str, window: Window, token: int | None = None) -> None:
+    """token is None for requests of the original edit protocol"""
     try:
-        start_remote_edit(msg, window)
+        start_remote_edit(msg, window, token)
     except Exception as e:
         log_error(f'edit-in-kitty: failed to start the editor: {e}')
         # The program that asked for the edit waits until it gets a reply. This
         # has to be DONE, as older versions of the edit-in-kitty kitten treat the
         # data of any other reply as the new contents of the file.
-        write_edit_data(window, 'DONE', b'1')
+        (write_edit_data if token is None else write_edit2_data)(window, 'DONE', b'1')
         get_boss().show_error('edit-in-kitty', f'Failed to start the editor: {e}', window=window)
 
 
-def start_remote_edit(msg: str, window: Window) -> None:
+def start_remote_edit(msg: str, window: Window, token: int | None) -> None:
     c = EditCmd(msg, window.child_is_remote)
+    c.token = token
     if c.abort_signaled:
         q = edits_in_flight.pop(window.id, None)
         if q is not None:

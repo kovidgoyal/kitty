@@ -522,6 +522,7 @@ var kitty_dcs_events = map[KittyDCSKind]string{
 	KittyDCSCmd: "handle_remote_cmd", KittyDCSOverlayReady: "handle_overlay_ready", KittyDCSKittenResult: "handle_kitten_result",
 	KittyDCSPrint: "handle_remote_print", KittyDCSEcho: "handle_remote_echo", KittyDCSSSH: "handle_remote_ssh",
 	KittyDCSAsk: "handle_remote_askpass", KittyDCSClone: "handle_remote_clone", KittyDCSEdit: "handle_remote_edit",
+	KittyDCSEdit2:       "handle_remote_edit2",
 	KittyDCSColorScheme: "handle_remote_color_scheme", KittyDCSRestoreCursorAppearance: "handle_restore_cursor_appearance",
 }
 

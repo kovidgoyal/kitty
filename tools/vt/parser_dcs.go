@@ -19,7 +19,7 @@ type kitty_dcs_prefix struct {
 var kitty_dcs_prefixes = func() (ans []kitty_dcs_prefix) {
 	for _, kind := range []KittyDCSKind{
 		KittyDCSOverlayReady, KittyDCSKittenResult, KittyDCSPrint, KittyDCSEcho, KittyDCSSSH, KittyDCSAsk,
-		KittyDCSClone, KittyDCSEdit, KittyDCSColorScheme, KittyDCSRestoreCursorAppearance,
+		KittyDCSClone, KittyDCSEdit, KittyDCSEdit2, KittyDCSColorScheme, KittyDCSRestoreCursorAppearance,
 	} {
 		ans = append(ans, kitty_dcs_prefix{[]byte(string(kind) + "|"), kind})
 	}
