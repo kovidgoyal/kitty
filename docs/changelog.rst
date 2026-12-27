@@ -395,6 +395,10 @@ Detailed list of changes
   an option by the program used to open it, which on macOS allowed launching
   arbitrary applications
 
+- Linux and BSD: Fix kitty freezing on Wayland when a signal interrupts it while
+  it is waiting for events, for example when resuming from suspend on FreeBSD
+  (:iss:`11247`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

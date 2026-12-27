@@ -472,52 +472,27 @@ display_fd_ready(EventLoopData *eld) {
     return eld->fds[0].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL);
 }
 
+// Polls only once, returning early if poll() is interrupted by a signal. The
+// display_callback completes or cancels the read that the caller prepared, so
+// polling again would need a new one.
 int
 pollForEvents(EventLoopData *eld, monotonic_t timeout, watch_callback_func display_callback) {
     int read_ok = 0;
     timeout = prepareForPoll(eld, timeout);
     EVDBG("pollForEvents final timeout: %.3f", monotonic_t_to_s_double(timeout));
-    int result;
-    monotonic_t end_time = monotonic() + timeout;
     eld->wakeup_fd_ready = false;
     eld->key_repeat_fd_ready = false;
 
-    while (1) {
-        if (timeout >= 0) {
-            errno = 0;
-            result = pollWithTimeout(eld->fds, eld->watches_count, timeout);
-            int saved_errno = errno;
-            // Callbacks below can remove watches
-            eld->defer_watch_removal = true;
-            if (display_callback) display_callback(result, display_fd_ready(eld), NULL);
-            dispatchTimers(eld);
-            if (result > 0) {
-                dispatchEvents(eld);
-                read_ok = eld->watches[0].ready;
-            }
-            drop_removed_watches(eld);
-            if (result > 0) break;
-            timeout = end_time - monotonic();
-            if (timeout <= 0) break;
-            if (result < 0 && (saved_errno == EINTR || saved_errno == EAGAIN)) continue;
-            break;
-        } else {
-            errno = 0;
-            result = poll(eld->fds, eld->watches_count, -1);
-            int saved_errno = errno;
-            // Callbacks below can remove watches
-            eld->defer_watch_removal = true;
-            if (display_callback) display_callback(result, display_fd_ready(eld), NULL);
-            dispatchTimers(eld);
-            if (result > 0) {
-                dispatchEvents(eld);
-                read_ok = eld->watches[0].ready;
-            }
-            drop_removed_watches(eld);
-            if (result < 0 && (saved_errno == EINTR || saved_errno == EAGAIN)) continue;
-            break;
-        }
+    const int result = timeout >= 0 ? pollWithTimeout(eld->fds, eld->watches_count, timeout) : poll(eld->fds, eld->watches_count, -1);
+    // Callbacks below can remove watches
+    eld->defer_watch_removal = true;
+    if (display_callback) display_callback(result, display_fd_ready(eld), NULL);
+    dispatchTimers(eld);
+    if (result > 0) {
+        dispatchEvents(eld);
+        read_ok = eld->watches[0].ready;
     }
+    drop_removed_watches(eld);
     return read_ok;
 }
 
