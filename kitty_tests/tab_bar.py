@@ -215,7 +215,7 @@ class TestTabBar(BaseTest):
             tab_bar=tb,
             os_window_id=1,
             recent_tab_bar_mouse_events=MouseEvents(),
-            new_tab=Mock(),
+            new_tab_from_tab_bar=Mock(),
             active_tab=None,
             set_active_tab=Mock(),
             tab_for_id=lambda tab_id: SimpleNamespace(id=tab_id) if tab_id > 0 else None,
@@ -242,7 +242,7 @@ class TestTabBar(BaseTest):
             # a double click on an empty area still opens a new tab and copies nothing
             for action in (GLFW_PRESS, GLFW_RELEASE, GLFW_PRESS, GLFW_RELEASE):
                 mouse(5, 130, action)
-            tm.new_tab.assert_called_once()
+            tm.new_tab_from_tab_bar.assert_called_once()
             boss.copy_selected_text.assert_called_once()
             # a press on a tab starts no selection
             mouse(5, 10, GLFW_PRESS)
@@ -250,13 +250,13 @@ class TestTabBar(BaseTest):
             mouse(5, 10, GLFW_RELEASE)
             tm.recent_tab_bar_mouse_events.clear()
             # jitter within drag_threshold during a double click selects nothing, so it opens a new tab
-            tm.new_tab.reset_mock()
+            tm.new_tab_from_tab_bar.reset_mock()
             for action in (GLFW_PRESS, GLFW_RELEASE, GLFW_PRESS):
                 mouse(3, 150, action)
             mouse(7, 150)  # into the right half of the cell, selecting it but for drag_threshold
             self.assertFalse(s.has_selection())
             mouse(7, 150, GLFW_RELEASE)
-            tm.new_tab.assert_called_once()
+            tm.new_tab_from_tab_bar.assert_called_once()
             boss.copy_selected_text.assert_called_once()
             # a press outside the tab bar, as can reach it during a tab drag, starts no selection
             mouse(300, 150, GLFW_PRESS)

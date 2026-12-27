@@ -115,8 +115,13 @@ New windows that use the directory of the current window
     :ac:`new_os_window_with_cwd` do this, as does :option:`launch --cwd` with
     :code:`current` and similar. For a window that is not in a domain, they work
     as they always have. Use ``launch --cwd=current --domain=!`` to create a
-    window that does not belong to the domain, instead. The default shortcuts,
-    such as :sc:`new_window`, never use a domain.
+    window that does not belong to the domain, instead.
+
+Other new windows, tabs and OS windows
+    By default, the default shortcuts, such as :sc:`new_window`, do not use a
+    domain. To have them open windows in the domain of the current window, add
+    ``new_windows_inherit domain`` to :file:`kitty.conf`, see
+    :opt:`new_windows_inherit`.
 
 Session files
     See :ref:`domain_session_files`.
