@@ -381,6 +381,10 @@ func send_files(w io.Writer, files []*ssh.CopyInstruction, container_home string
 	if _, err := fmt.Fprintf(w, "%d\n", len(data)); err != nil {
 		return err
 	}
+	// The script can exit once it has the size, then even writing nothing fails on macOS
+	if len(data) == 0 {
+		return nil
+	}
 	_, err := w.Write(data)
 	return err
 }

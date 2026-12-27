@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/kovidgoyal/kitty/kittens/ssh"
@@ -140,6 +141,17 @@ func TestDomainUsableKitten(t *testing.T) {
 	}
 }
 
+// On macOS even an empty write to a pipe fails with EPIPE once the other end is
+// closed, which the script can do as soon as it has all it asked for
+type no_empty_writes struct{ io.ReadWriter }
+
+func (s no_empty_writes) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, syscall.EPIPE
+	}
+	return s.ReadWriter.Write(p)
+}
+
 // The part of the bootstrap script that receives files, with sh, against what answers it
 func TestDomainContainerFiles(t *testing.T) {
 	local := t.TempDir()
@@ -169,7 +181,7 @@ func TestDomainContainerFiles(t *testing.T) {
 		if err = cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		stream := &stdio_stream{stdout, stdin}
+		stream := no_empty_writes{&stdio_stream{stdout, stdin}}
 		err = answer_bootstrap_script(stream, Address{}, ssh.DomainFiles{
 			Extra: instructions, OnError: func(err error) { problems = append(problems, err.Error()) },
 		})
