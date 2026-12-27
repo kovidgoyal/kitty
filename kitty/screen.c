@@ -7912,7 +7912,7 @@ iteration_data_is_empty(const Screen *self, const IterationData *idata) {
     index_type xl = MIN(idata->first.x_limit, self->columns);
     if (idata->first.x < xl) return false;
     xl = MIN(idata->body.x_limit, self->columns);
-    if (idata->body.x < xl) return false;
+    if (idata->body.x < xl && idata->y_limit - idata->y > 2) return false;
     xl = MIN(idata->last.x_limit, self->columns);
     if (idata->last.x < xl) return false;
     return true;
