@@ -8297,6 +8297,8 @@ flag_selection_to_extract_text(Screen *self, const Selection *s, int *miny, int 
         range_line(self, y, &temp);
         CPUCell *c;
         XRange xr = xrange_for_iteration_with_multicells(&idata, y, &temp);
+        // the selection includes the whole end of the line and the start of the next one
+        if (!s->rectangle_select && y + 1 < *y_limit) xr.x_limit = limit_of_wrapped_line(&temp, xr.x_limit, scrollback_row_cells(self, y + 1));
         for (index_type x = xr.x; x < xr.x_limit; x++) {
             c = temp.cpu_cells + x;
             select_cell(sc, y, x);
@@ -8323,6 +8325,35 @@ flag_selection_to_extract_text(Screen *self, const Selection *s, int *miny, int 
     return true;
 }
 
+static bool
+selected_columns_with_text(
+    const Selection *sel,
+    const SelectedCells *sc,
+    const Line *line,
+    int y,
+    int y_limit,
+    bool strip_trailing_whitespace,
+    index_type *x_start,
+    index_type *x_limit) {
+    // The columns of the selected text of the line, returns true if all of it is whitespace that is stripped
+    *x_limit = line->xnum;
+    while (*x_limit && !is_cell_selected(sc, y, *x_limit - 1)) (*x_limit)--;
+    const bool is_last_line = y + 1 >= y_limit;
+    const index_type text_limit = xlimit_for_line(line);
+    // blanks before text that is not selected
+    if (is_last_line) *x_limit = MIN(*x_limit, text_limit);
+    *x_start = 0;
+    while (*x_start < *x_limit && !is_cell_selected(sc, y, *x_start)) (*x_start)++;
+    // Don't strip trailing whitespace from soft-wrapped lines as those spaces
+    // are part of the original text content that continues on the next line
+    const bool line_is_continued = line->cpu_cells[line->xnum - 1].next_char_was_wrapped &&
+                                   (*x_limit == line->xnum || (*x_limit == text_limit && !is_last_line && !sel->rectangle_select));
+    if (!strip_trailing_whitespace || line_is_continued) return false;
+    const index_type limit = *x_limit;
+    *x_limit = limit_without_trailing_whitespace(line, limit);
+    return *x_limit != limit && *x_limit <= *x_start;
+}
+
 static PyObject *
 text_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool strip_trailing_whitespace) {
     int min_y, y_limit;
@@ -8338,20 +8369,8 @@ text_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
     for (int i = 0, y = min_y; y < y_limit; y++, i++) {
         Line *line = range_line_(self, y);
         neighbours.y = y;
-        index_type x_limit = line->xnum, x_start = 0;
-        while (x_limit && !is_cell_selected(&sc, y, x_limit - 1)) x_limit--;
-        while (x_start < x_limit && !is_cell_selected(&sc, y, x_start)) x_start++;
-        bool is_only_whitespace_line = false;
-        // Don't strip trailing whitespace from soft-wrapped lines as those spaces
-        // are part of the original text content that continues on the next line
-        const bool line_is_continued = x_limit == line->xnum && line->cpu_cells[line->xnum - 1].next_char_was_wrapped;
-        if (strip_trailing_whitespace && !line_is_continued) {
-            index_type new_limit = limit_without_trailing_whitespace(line, x_limit);
-            if (new_limit != x_limit) {
-                x_limit = new_limit;
-                is_only_whitespace_line = new_limit <= x_start;
-            }
-        }
+        index_type x_start, x_limit;
+        const bool is_only_whitespace_line = selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace, &x_start, &x_limit);
         const bool is_first_line = y == min_y, is_last_line = y + 1 >= y_limit;
         const bool add_trailing_newline = insert_newlines && !is_last_line;
         PyObject *text = NULL;
@@ -8401,20 +8420,8 @@ ansi_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
         neighbours.y = y;
         ansi_bidi_row_start(&s, line);
         const bool bidi_continued = line->cpu_cells[line->xnum - 1].next_char_was_wrapped && y + 1 < y_limit;
-        index_type x_limit = line->xnum, x_start = 0;
-        while (x_limit && !is_cell_selected(&sc, y, x_limit - 1)) x_limit--;
-        while (x_start < x_limit && !is_cell_selected(&sc, y, x_start)) x_start++;
-        bool is_only_whitespace_line = false;
-        // Don't strip trailing whitespace from soft-wrapped lines as those spaces
-        // are part of the original text content that continues on the next line
-        const bool line_is_continued = x_limit == line->xnum && line->cpu_cells[line->xnum - 1].next_char_was_wrapped;
-        if (strip_trailing_whitespace && !line_is_continued) {
-            index_type new_limit = limit_without_trailing_whitespace(line, x_limit);
-            if (new_limit != x_limit) {
-                x_limit = new_limit;
-                is_only_whitespace_line = new_limit <= x_start;
-            }
-        }
+        index_type x_start, x_limit;
+        const bool is_only_whitespace_line = selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace, &x_start, &x_limit);
 
         if (x_limit <= x_start && (is_only_whitespace_line || line_is_empty(line))) {
             // we want a newline on only whitespace lines even if they are continued

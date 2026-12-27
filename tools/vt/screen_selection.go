@@ -934,6 +934,10 @@ func (self *Screen) flag_selection_to_extract_text(s *Selection) (min_y, y_limit
 	for y := idata.y; y < y_limit; y++ {
 		line := self.range_line(y)
 		xr := idata.xrange_for_with_multicells(y, line)
+		if !s.rectangle_select && y+1 < y_limit {
+			// the selection includes the whole end of the line and the start of the next one
+			xr.x_limit = limit_of_wrapped_line(line.Cells, xr.x_limit, self.scrollback_row_cells(y+1))
+		}
 		for x := xr.x; x < xr.x_limit; x++ {
 			c := &line.Cells[x]
 			sc.select_cell(y, x)
@@ -1043,6 +1047,32 @@ func line_is_empty(line Line) bool {
 	return xlimit_for_line(line.Cells) == 0
 }
 
+// The columns of the selected text of the line, and whether all of it is whitespace that is stripped
+func selected_columns_with_text(sel *Selection, sc *selected_cells, line Line, y, y_limit int, strip_trailing_whitespace bool) (x_start, x_limit uint, is_only_whitespace bool) {
+	x_limit = uint(len(line.Cells))
+	for x_limit > 0 && !sc.is_selected(y, x_limit-1) {
+		x_limit--
+	}
+	is_last_line, text_limit := y+1 >= y_limit, xlimit_for_line(line.Cells)
+	if is_last_line {
+		// blanks before text that is not selected
+		x_limit = min(x_limit, text_limit)
+	}
+	for x_start < x_limit && !sc.is_selected(y, x_start) {
+		x_start++
+	}
+	// Don't strip trailing whitespace from soft-wrapped lines as those spaces
+	// are part of the original text content that continues on the next line
+	line_is_continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0 &&
+		(x_limit == uint(len(line.Cells)) || (x_limit == text_limit && !is_last_line && !sel.rectangle_select))
+	if strip_trailing_whitespace && !line_is_continued {
+		if limit := limit_without_trailing_whitespace(line, x_limit); limit != x_limit {
+			return x_start, limit, limit <= x_start
+		}
+	}
+	return
+}
+
 // The text in the selection, one string per line of it. Wrapped lines are
 // not joined, but have no trailing newline.
 func (self *Screen) text_for_range(sel *Selection, insert_newlines, strip_trailing_whitespace bool) []string {
@@ -1054,23 +1084,7 @@ func (self *Screen) text_for_range(sel *Selection, insert_newlines, strip_traili
 	var buf []rune
 	for y := min_y; y < y_limit; y++ {
 		line := self.range_line(y)
-		x_limit, x_start := uint(len(line.Cells)), uint(0)
-		for x_limit > 0 && !sc.is_selected(y, x_limit-1) {
-			x_limit--
-		}
-		for x_start < x_limit && !sc.is_selected(y, x_start) {
-			x_start++
-		}
-		is_only_whitespace_line := false
-		// Don't strip trailing whitespace from soft-wrapped lines as those spaces
-		// are part of the original text content that continues on the next line
-		line_is_continued := x_limit == uint(len(line.Cells)) && line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
-		if strip_trailing_whitespace && !line_is_continued {
-			if new_limit := limit_without_trailing_whitespace(line, x_limit); new_limit != x_limit {
-				x_limit = new_limit
-				is_only_whitespace_line = new_limit <= x_start
-			}
-		}
+		x_start, x_limit, is_only_whitespace_line := selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace)
 		is_first_line, is_last_line := y == min_y, y+1 >= y_limit
 		add_trailing_newline := insert_newlines && !is_last_line
 		buf = buf[:0]
@@ -1115,21 +1129,7 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 		line := self.range_line(y)
 		s.bidi_row_start(line)
 		bidi_continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0 && y+1 < y_limit
-		x_limit, x_start := uint(len(line.Cells)), uint(0)
-		for x_limit > 0 && !sc.is_selected(y, x_limit-1) {
-			x_limit--
-		}
-		for x_start < x_limit && !sc.is_selected(y, x_start) {
-			x_start++
-		}
-		is_only_whitespace_line := false
-		line_is_continued := x_limit == uint(len(line.Cells)) && line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
-		if strip_trailing_whitespace && !line_is_continued {
-			if new_limit := limit_without_trailing_whitespace(line, x_limit); new_limit != x_limit {
-				x_limit = new_limit
-				is_only_whitespace_line = new_limit <= x_start
-			}
-		}
+		x_start, x_limit, is_only_whitespace_line := selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace)
 		if x_limit <= x_start && (is_only_whitespace_line || line_is_empty(line)) {
 			// we want a newline on only whitespace lines even if they are continued
 			if insert_newlines {
