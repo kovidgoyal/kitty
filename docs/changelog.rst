@@ -418,6 +418,9 @@ Detailed list of changes
 
 - Fix the text of multiline characters sometimes being repeated in the scrollback
 
+- Remote control: Fix ``kitten @ set-spacing`` on an OS window dock not resizing
+  the windows in the other tabs of the OS window until they are focused
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
