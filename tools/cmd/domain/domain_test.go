@@ -1065,7 +1065,7 @@ func TestDomainAddress(t *testing.T) {
 		"ssh://u:p@h": "ssh://u%3Ap@h", "ssh://u@d@h": "ssh://u%40d@h", "ssh://[::1]:22/x": "ssh://[::1]:22/x",
 		`ssh://h/~é   -J "a b"  `: `ssh://h/~%C3%A9 -J "a b"`,
 		"podman://c":              "podman://c", "docker://u%3ag@a.b-c_1/a%20b/  --context x ": "docker://u%3Ag@a.b-c_1/a%20b --context x",
-		"distrobox://c/x --root": "distrobox://c/x --root", "toolbox://c/x -v": "toolbox://c/x -v", `exec:a%20b  sudo x "a b" `: `exec:a%20b sudo x "a b"`, "exec: x": "exec: x",
+		"distrobox://c/x --root": "distrobox://c/x --root", "toolbox://c/x -v": "toolbox://c/x -v", "k8s://web-0/x -n y": "k8s://web-0/x -n y", `exec:a%20b  sudo x "a b" `: `exec:a%20b sudo x "a b"`, "exec: x": "exec: x",
 	} {
 		if a, err := ParseAddress(spec); err != nil || a.String() != want {
 			t.Errorf("%#v was parsed as %v with error: %v", spec, a, err)
@@ -1075,7 +1075,7 @@ func TestDomainAddress(t *testing.T) {
 		"local", "x:y", "unix:", "unix:rel", "local:a\nb", "local:\xff", "unix:/" + strings.Repeat("a", 200), "local:" + strings.Repeat("a", 200),
 		"tcp://h:1", "ssh:h", "ssh://", "ssh:///x", "ssh://@h", "ssh://u@", "ssh://-h", "ssh://h:", "ssh://h:0", "ssh://h:65536", "ssh://h:x", "ssh://::1",
 		"ssh://[::1", "ssh://[::1]x", "ssh://h/%zz", "ssh://h/%0a", "ssh://h/%ff", `ssh://h -J "a`,
-		"podman:c", "podman://", "podman://-c", "podman://c:1", "podman://@c", "podman://c d\x01", "docker://a@b@", "distrobox://u@c", "toolbox://u@c", `docker://c "a`,
+		"podman:c", "podman://", "podman://-c", "podman://c:1", "podman://@c", "podman://c d\x01", "docker://a@b@", "distrobox://u@c", "toolbox://u@c", "k8s://u@p", `docker://c "a`,
 		"exec:", "exec:x", `exec:x ""`, `exec:x "a`, "exec:%zz x", "exec:%0a x",
 	} {
 		if a, err := ParseAddress(spec); err == nil {

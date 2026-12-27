@@ -27,6 +27,7 @@ func TestDomainContainerCommands(t *testing.T) {
 		"docker://u%3ag@c/x --context 'a b'": {"docker", "--context", "a b", "exec", "-i", "--user=u:g", "c", "sh"},
 		"distrobox://c --root":               {"distrobox", "enter", "--root", "--no-tty", "--no-workdir", "--name", "c", "--", "sh"},
 		"toolbox://c --log-level debug":      {"toolbox", "--log-level", "debug", "run", "--container", "c", "sh"},
+		"k8s://p -n x -c y":                  {"kubectl", "exec", "-n", "x", "-c", "y", "-i", "p", "--", "sh"},
 		"exec:x sudo podman exec -i 'c'":     {"sudo", "podman", "exec", "-i", "c", "sh"},
 	} {
 		a, err := ParseAddress(spec)
@@ -254,5 +255,39 @@ func TestDomainToolboxState(t *testing.T) {
 	}
 	if was_running, err := a.ensure_container(true, setup); err != nil || was_running {
 		t.Errorf("Unexpected result: %v %v", was_running, err)
+	}
+}
+
+func TestDomainPodState(t *testing.T) {
+	a, err := ParseAddress("k8s://p -c one --container two -cthree --container=four -n x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := a.engine_command("get", "pod")
+	if expected := []string{"kubectl", "get", "-n", "x", "pod"}; err != nil || !slices.Equal(cmd.Args, expected) {
+		t.Errorf("Unexpected command: %q %v", cmd.Args, err)
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, tc := range []struct {
+		script                  string
+		needs_user, was_running bool
+		error_contains          string
+	}{
+		{"echo Running", false, true, ""},
+		{"echo Succeeded", true, false, "finished"},
+		{"echo Failed", true, false, "finished"},
+		{"echo Pending", false, false, "Pending"},
+		{"echo 'Error from server (NotFound): pods \"p\" not found' >&2; exit 1", true, false, "no pod named p"},
+		{"echo cannot connect >&2; exit 1", false, false, "cannot connect"},
+	} {
+		if err = os.WriteFile(filepath.Join(bin, "kubectl"), []byte("#!/bin/sh\n"+tc.script+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		was_running, err := a.ensure_container(true, func(*exec.Cmd) {})
+		_, needs_user := errors.AsType[*needs_user_error](err)
+		if was_running != tc.was_running || needs_user != tc.needs_user || (err == nil) != (tc.error_contains == "") || (err != nil && !strings.Contains(err.Error(), tc.error_contains)) {
+			t.Errorf("Unexpected result with kubectl doing: %s: %v %v", tc.script, was_running, err)
+		}
 	}
 }

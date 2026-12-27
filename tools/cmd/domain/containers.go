@@ -65,6 +65,13 @@ func (a Address) engine_command(args ...string) (*exec.Cmd, error) {
 	}
 	argv := []string{a.Scheme}
 	switch a.Scheme {
+	case "k8s": // options such as -c are only accepted after the subcommand
+		argv = []string{"kubectl", args[0]}
+		if args[0] == "get" {
+			options = without_kubectl_container(options)
+		}
+		argv = append(argv, options...)
+		args = args[1:]
 	case "exec":
 		argv = options
 	case "distrobox":
@@ -91,6 +98,20 @@ func (a Address) engine_command(args ...string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+// Remove the option to choose the container in the pod, which kubectl get does not have
+func without_kubectl_container(options []string) (ans []string) {
+	for i := 0; i < len(options); i++ {
+		switch x := options[i]; {
+		case x == "-c" || x == "--container":
+			i++
+		case strings.HasPrefix(x, "-c") || strings.HasPrefix(x, "--container="):
+		default:
+			ans = append(ans, x)
+		}
+	}
+	return
+}
+
 // Whether the command that runs programs in the container starts it, if needed
 func (a Address) starts_on_use() bool { return a.Scheme == "distrobox" || a.Scheme == "toolbox" }
 
@@ -113,6 +134,8 @@ func (a Address) container_shell_command(args ...string) (*exec.Cmd, error) {
 			cmd.Dir = utils.Expanduser("~")
 		}
 		return cmd, err
+	case "k8s":
+		return a.engine_command(append([]string{"exec", "-i", a.Host, "--"}, args...)...)
 	}
 	prefix := []string{"exec", "-i"}
 	if a.User != "" {
@@ -152,6 +175,20 @@ func parse_distrobox_list(output, name string) container_state {
 	return container_missing
 }
 
+func parse_pod_phase(output, name string) (container_state, error) {
+	switch phase := strings.TrimSpace(output); phase {
+	case "Running":
+		return container_running, nil
+	case "Succeeded", "Failed":
+		return container_stopped, nil
+	default: // it can start running later
+		return container_stopped, fmt.Errorf("The pod %s is not running, it is in the phase: %s", name, phase)
+	}
+}
+
+// What the command calls what the domain is in
+func (a Address) container_noun() string { return utils.IfElse(a.Scheme == "k8s", "pod", "container") }
+
 // setup is called with commands before they are run
 func (a Address) container_state(setup func(*exec.Cmd)) (ans container_state, err error) {
 	run := func(args ...string) (string, string, error) {
@@ -171,6 +208,17 @@ func (a Address) container_state(setup func(*exec.Cmd)) (ans container_state, er
 			return ans, command_error("distrobox", msg, err)
 		}
 		return parse_distrobox_list(output, a.Host), nil
+	}
+	if a.Scheme == "k8s" {
+		output, msg, err := run("get", "pod", a.Host, "--output=jsonpath={.status.phase}")
+		if err != nil {
+			// the namespace of the pod can also be what is missing
+			if strings.Contains(msg, "(NotFound)") {
+				return container_missing, nil
+			}
+			return ans, command_error("kubectl", msg, err)
+		}
+		return parse_pod_phase(output, a.Host)
 	}
 	if a.Scheme == "toolbox" { // its containers are managed by podman, the options are not for it
 		a.Scheme, a.Options = "podman", ""
@@ -233,7 +281,9 @@ func (a Address) ensure_container(may_start bool, setup func(*exec.Cmd)) (was_ru
 	case state == container_running:
 		return true, nil
 	case state == container_missing:
-		return false, &needs_user_error{fmt.Sprintf("There is no container named %s in %s", a.Host, a.Scheme)}
+		return false, &needs_user_error{fmt.Sprintf("There is no %s named %s in %s", a.container_noun(), a.Host, a.Scheme)}
+	case a.Scheme == "k8s": // pods that have finished cannot be started again
+		return false, &needs_user_error{fmt.Sprintf("The programs in the pod %s have finished", a.Host)}
 	case !may_start:
 		return false, &needs_user_error{fmt.Sprintf("The container %s is not running", a.Host)}
 	case a.starts_on_use():

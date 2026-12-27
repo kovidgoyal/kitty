@@ -153,6 +153,9 @@ A domain is identified by its address, which is one of:
     A domain in a container, see :ref:`domain_containers`. Use ``docker://``,
     ``distrobox://`` or ``toolbox://`` for containers managed by those.
 
+:code:`k8s://pod[/name] [kubectl options]`
+    A domain in a Kubernetes pod, see :ref:`domain_kubernetes`.
+
 :code:`exec:name command`
     A domain in any other place in which the command can run programs, see
     :ref:`domain_exec`.
@@ -518,6 +521,34 @@ Containers that share your home directory
     have the same name.
 
 
+.. _domain_kubernetes:
+
+Domains in Kubernetes pods
+-------------------------------
+
+Programs can be run in domains in pods, using :program:`kubectl`. They keep
+running for as long as the container in the pod does. For example:
+
+.. code-block:: conf
+
+    domain web k8s://web-0
+    domain api k8s://api-7d4b9 --context production --namespace backend -c server
+
+Everything after the first space in the address is passed as options to
+:program:`kubectl exec`. Use ``-c`` to choose the container in a pod that has
+several, otherwise its default one is used. Programs run as the user of the container and no other can be specified.
+
+Only pods that are running can be used, they are never created. What is needed
+in the container is the same as for :ref:`other containers <domain_containers>`,
+which means that images without a shell cannot be used. The domain is gone when
+its pod is deleted or replaced, together with the programs in it.
+
+kitty remembers the pods in which it left programs running. It forgets one
+without options in its address when there is no longer a pod with that name, which
+is looked for in the current context and namespace of :program:`kubectl`. If you
+switch between those, specify ``--context`` and ``--namespace`` in the address.
+
+
 .. _domain_exec:
 
 Anything else
@@ -528,7 +559,7 @@ Use :code:`exec:` for anything that has a command to run programs in it, for exa
 .. code-block:: conf
 
     domain root-dev exec:root-dev sudo podman exec -i dev
-    domain pod exec:pod kubectl exec -i my-pod --
+    domain nsenter exec:ns sudo nsenter --target 1234 --all
     domain remote-dev exec:remote-dev ssh me@example.com podman exec -i dev
 
 The name comes first, followed by the command. kitty adds :code:`sh` to the end

@@ -40,6 +40,8 @@ var _ = fmt.Print
 //	                       the same, using the distrobox enter command and its options
 //	toolbox://container/name options
 //	                       the same, using Toolbx, the options are those that toolbox has before the run command
+//	k8s://pod/name options
+//	                       the daemon local:name in a Kubernetes pod, using kubectl exec and its options
 //	exec:name command      the daemon local:name wherever command, when followed by sh, runs a shell
 type Address struct {
 	Scheme string
@@ -56,7 +58,7 @@ func (a Address) String() string {
 	switch a.Scheme {
 	case "unix":
 		return "unix:" + a.Path
-	case "ssh", "podman", "docker", "distrobox", "toolbox":
+	case "ssh", "podman", "docker", "distrobox", "toolbox", "k8s":
 		return a.url()
 	case "exec":
 		return "exec:" + percent_encode(a.Name) + " " + a.Options
@@ -64,7 +66,7 @@ func (a Address) String() string {
 	return a.Scheme + ":" + a.Name
 }
 
-const address_prefixes = "local:, unix:, ssh:, podman:, docker:, distrobox:, toolbox: or exec:"
+const address_prefixes = "local:, unix:, ssh:, podman:, docker:, distrobox:, toolbox:, k8s: or exec:"
 
 const max_name_length = 128
 
@@ -113,7 +115,7 @@ func ParseAddress(spec string) (ans Address, err error) {
 		return ans, check_socket_path(ans.Path)
 	case "ssh":
 		return parse_ssh_address(spec)
-	case "podman", "docker", "distrobox", "toolbox":
+	case "podman", "docker", "distrobox", "toolbox", "k8s":
 		return parse_container_address(scheme, spec)
 	case "exec":
 		return parse_exec_address(spec)
@@ -127,7 +129,11 @@ func ParseAddress(spec string) (ans Address, err error) {
 func (a Address) is_remote() bool { return a.Scheme == "ssh" || a.Scheme == "exec" || a.is_container() }
 
 func (a Address) is_container() bool {
-	return a.Scheme == "podman" || a.Scheme == "docker" || a.Scheme == "distrobox" || a.Scheme == "toolbox"
+	switch a.Scheme {
+	case "podman", "docker", "distrobox", "toolbox", "k8s":
+		return true
+	}
+	return false
 }
 
 // Encodes everything that can be encoded, must match quote() in options/utils.py
@@ -201,7 +207,7 @@ func parse_container_address(scheme, spec string) (ans Address, err error) {
 		if ans.User == "" {
 			return fail("the name of the user is empty")
 		}
-		if scheme == "distrobox" || scheme == "toolbox" {
+		if scheme == "distrobox" || scheme == "toolbox" || scheme == "k8s" {
 			return fail(scheme + " does not allow specifying the user")
 		}
 	}
@@ -339,8 +345,9 @@ func sockets_dir() (string, error) {
 	return ans, nil
 }
 
-// Files that exist only inside containers
-var container_markers = []string{"/run/.containerenv", "/.dockerenv"}
+// Files that exist only inside containers. The last is in Kubernetes pods, whose
+// containers can share a home directory and have the same host name.
+var container_markers = []string{"/run/.containerenv", "/.dockerenv", "/var/run/secrets/kubernetes.io"}
 
 // Identifies the container this process is running in, empty if it is not in
 // one. Containers, for example, those of distrobox, can share the home directory,
