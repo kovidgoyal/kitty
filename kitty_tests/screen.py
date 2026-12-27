@@ -1344,6 +1344,16 @@ class TestScreen(BaseTest):
         s = self.draw_whole_and_in_parts(f'a\u0600{flag}x')
         self.ae(str(s.line(0)), f'a\u0600{flag}x')
 
+    def test_text_after_dropped_prepended_char(self):
+        # there is no text for the prepended char to be stored with
+        s = self.draw_whole_and_in_parts('\x1b[5G\u0600\u05e9a')
+        self.ae((str(s.line(0)), s.cursor.x), ('    \u05e9a', 6))
+
+    def test_text_after_discarded_wide_char(self):
+        # chars that are too wide for the screen do not affect the text after them
+        for text in ('\u25cf\u1100\u1161', '\u25cf\u1100\u11a8b', '\u25cf\U0001f1ee\U0001f1f3a', 'a\u6d77\u0301b'):
+            self.draw_whole_and_in_parts(text, cols=1, lines=3)
+
     def test_wrapping_serialization(self):
         from kitty.window import as_text
 

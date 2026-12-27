@@ -3405,7 +3405,12 @@ draw_combining_char(Screen *self, text_loop_state *s, char_type ch, CharProps pr
     const MulticellColumns cols = multicell_char_columns(cp, self->columns, s->prev.x);
     const index_type xpos = cols.start;
     MulticellRows rows = {0};
-    if (!add_combining_chars(self, &ch, 1, cols, s->prev.y, &rows) || self->lc->count < 2) return;
+    if (!add_combining_chars(self, &ch, 1, cols, s->prev.y, &rows)) {
+        // a char that was dropped must not affect the segmentation of the text after it
+        init_segmentation_state(self, s);
+        return;
+    }
+    if (self->lc->count < 2) return;
     unsigned base_pos = self->lc->count - 2;
     if (ch == VS16) { // emoji presentation variation marker makes default text presentation emoji (narrow emoji) into wide emoji
         if (self->lc->chars[base_pos + 1] == VS16 && !cp[xpos].is_multicell && is_emoji_presentation_base(self->lc->chars[base_pos])) {
@@ -3518,7 +3523,8 @@ draw_combining_char_run_(Screen *self, text_loop_state *s, char_type ch, CharPro
     // with a single lookup in the text cache, rather than one for each char, and
     // the cell is widened once for all the spacing marks among them.
     // Returns the number of chars from rest that were drawn.
-#define MAX_RUN 32u
+    // A run of this many chars leaves no room in the cell for more, as it already has at least one
+    enum { MAX_RUN = MAX_NUM_CODEPOINTS_PER_CELL - 1 };
     char_type run[MAX_RUN];
     size_t n = 0;
     unsigned spacing_width = props.spacing_width;
@@ -3539,7 +3545,6 @@ draw_combining_char_run_(Screen *self, text_loop_state *s, char_type ch, CharPro
             spacing_width += p.spacing_width;
         }
     }
-#undef MAX_RUN
     CPUCell *cp;
     linebuf_init_cells(self->linebuf, s->prev.y, &cp, NULL);
     const MulticellColumns cols = multicell_char_columns(cp, self->columns, s->prev.x);
@@ -3560,7 +3565,19 @@ draw_combining_char_run_(Screen *self, text_loop_state *s, char_type ch, CharPro
         return 0;
     }
     const size_t added = add_combining_chars(self, run, n, cols, s->prev.y, NULL);
-    s->seg = seg;
+    size_t drawn = n;
+    if (added == n) s->seg = seg;
+    else if (added) {
+        // s->seg is the state after the first char of the run
+        for (size_t i = 1; i < added; i++) s->seg = grapheme_segmentation_step(s->seg, char_props_for(run[i]));
+    } else init_segmentation_state(self, s);
+    if (added < n || n == MAX_RUN) {
+        // the chars that are dropped do not affect the segmentation of the text after them, which can start a new cell
+        for (drawn = MAX(1u, added); drawn <= num_rest; drawn++) {
+            const CharProps p = char_props_for(map_char(self, rest[drawn - 1]));
+            if (p.is_invalid || (wcwidth_std(p) != 0 && !grapheme_segmentation_step(s->seg, p).add_to_current_cell)) break;
+        }
+    }
     if (new_width > old_width) {
         // Only the spacing marks that the cell had room for widen it
         if (added < n) {
@@ -3570,7 +3587,7 @@ draw_combining_char_run_(Screen *self, text_loop_state *s, char_type ch, CharPro
         }
         if (new_width > old_width) widen_cell(self, s, cp, cols.start, new_width);
     }
-    return n - 1;
+    return drawn - 1;
 }
 
 static size_t
@@ -3903,7 +3920,11 @@ draw_text_loop_(Screen *self, const uint32_t *chars, size_t num_chars, text_loop
 
         self->last_graphic_char = ch;
         if (UNLIKELY(self->columns < self->cursor->x + (unsigned int)char_width)) {
-            if ((unsigned)char_width > self->columns) continue; // discard too wide character
+            if ((unsigned)char_width > self->columns) {
+                // discard too wide character, which must not affect the segmentation of the text after it
+                init_segmentation_state(self, s);
+                continue;
+            }
             if (self->modes.mDECAWM) {
                 continue_to_next_line(self);
                 reinit_text_loop_line(self, s);

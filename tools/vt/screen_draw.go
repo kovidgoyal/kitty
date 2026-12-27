@@ -375,7 +375,9 @@ func (self *Screen) draw_char(s *draw_state, ch rune, rest []rune) int {
 	self.last_graphic_char = ch
 	if self.columns < self.Cursor.X+uint(width) {
 		if uint(width) > self.columns {
-			return 0 // discard too wide character
+			// discard too wide character, which must not affect the segmentation of the text after it
+			self.init_draw_state(s)
+			return 0
 		}
 		if self.Modes.DECAWM {
 			self.continue_to_next_line()
@@ -653,6 +655,8 @@ func (self *Screen) set_multicell_char_text(start, limit uint, rows_start, rows_
 func (self *Screen) draw_combining_char(s *draw_state, ch rune, props wcswidth.CharProps) {
 	start, _, added := self.add_combining_chars(s.prev_x, s.prev_y, ch)
 	if added == 0 {
+		// a char that was dropped must not affect the segmentation of the text after it
+		self.init_draw_state(s)
 		return
 	}
 	cells := self.linebuf.cells_for_line_readonly(s.prev_y)
@@ -747,7 +751,18 @@ func (self *Screen) draw_combining_char_run(s *draw_state, ch rune, props wcswid
 		return 0
 	}
 	_, _, added := self.add_combining_chars(s.prev_x, s.prev_y, run[:n]...)
-	s.seg = seg
+	drawn := n
+	if added < n {
+		// the chars that were dropped do not affect the segmentation of the text after them, which can start a new cell
+		self.init_draw_state(s)
+		for drawn = max(1, added); drawn <= len(rest); drawn++ {
+			if p := wcswidth.CharPropsFor(self.map_char(rest[drawn-1])); p.Is_invalid() != 0 || (p.Width() != 0 && s.seg.Step(p).Add_to_current_cell() == 0) {
+				break
+			}
+		}
+	} else {
+		s.seg = seg
+	}
 	if new_width > old_width {
 		// Only the spacing marks that the cell had room for widen it
 		if added < n {
@@ -761,7 +776,7 @@ func (self *Screen) draw_combining_char_run(s *draw_state, ch rune, props wcswid
 			self.widen_cell(s, start, uint(new_width))
 		}
 	}
-	return n - 1
+	return drawn - 1
 }
 
 // Add the chars at the start of text that combine with the previous cell to it, as draw_combining_char_run() does, for the

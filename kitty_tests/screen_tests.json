@@ -57,6 +57,16 @@
       {"ops": [["draw", "a\tb"]], "cursor": {"x": 40, "y": 0}, "ansi": {"0": "a\tb"}},
       {"comment": "Spaces immediately after a tab stop must not be swallowed (issue #10609)", "screen": {"cols": 20}, "ops": [["draw", "x\t y"], ["carriage_return"], ["linefeed"], ["draw", "x\t\t  z"]], "ansi": {"0": "x\t y", "1": "x\t\t  z"}, "lines": {"0": "x\t y", "1": "x\t\t  z"}}
     ]},
+    {"name": "text_after_dropped_combining_chars", "steps": [
+      {"comment": "Zero width chars that cannot be added to a cell do not affect the text after them. The columns of the multicell char are incomplete", "screen": {"cols": 20}, "input": "\\x1b]66;s=5:w=3:x=1:c=3:r=2;_\\x1b\\\\\u0600ZZZ", "lines": {"0": "_ZZZ"}, "cursor": {"x": 6, "y": 0}},
+      {"screen": {"cols": 20}, "input": "\\x1b]66;s=5:w=3:x=1:c=3:r=2;_\\x1b\\\\\u0301\u0600ZZZ", "lines": {"0": "_ZZZ"}, "cursor": {"x": 6, "y": 0}},
+      {"comment": "The cell is full", "screen": {"cols": 20}, "input": "a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0600ZZ", "lines": {"0": "a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301ZZ"}, "cursor": {"x": 3, "y": 0}},
+      {"screen": {"cols": 20}, "input": "a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0600ZZ", "lines": {"0": "a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301ZZ"}, "cursor": {"x": 3, "y": 0}}
+    ]},
+    {"name": "text_after_dropped_wide_chars", "steps": [
+      {"comment": "A char wider than the screen does not affect the text after it", "screen": {"cols": 1, "lines": 3}, "input": "a👩\u200d👩b", "lines": {"0": "a\u200d", "1": "b"}, "cursor": {"x": 1, "y": 1}},
+      {"screen": {"cols": 1, "lines": 3}, "input": "a🇮🇳b", "lines": {"0": "a", "1": "b"}, "cursor": {"x": 1, "y": 1}}
+    ]},
     {"name": "cursor_hidden", "steps": [
       {"ops": [["toggle_alt_screen"], ["set", "cursor_visible", false], ["toggle_alt_screen"]], "state": {"cursor_visible": false}}
     ]},

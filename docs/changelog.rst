@@ -368,6 +368,9 @@ Detailed list of changes
 - Fix flags drawn after moving the cursor past cells without any text being drawn as
   two separate letters
 
+- Fix text being lost or joined to the text before it when it comes after a character that
+  could not be drawn, such as a combining character that does not fit in its cell
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
