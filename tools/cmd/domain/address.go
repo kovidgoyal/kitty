@@ -42,6 +42,10 @@ var _ = fmt.Print
 //	                       the same, using Toolbx, the options are those that toolbox has before the run command
 //	k8s://pod/name options
 //	                       the daemon local:name in a Kubernetes pod, using kubectl exec and its options
+//	incus://user@remote:instance/name options
+//	lxd://user@remote:instance/name options
+//	                       the daemon local:name in an Incus or LXD instance, using incus exec or lxc exec, the
+//	                       options being those that are before exec. Only the instance is required.
 //	exec:name command      the daemon local:name wherever command, when followed by sh, runs a shell
 type Address struct {
 	Scheme string
@@ -58,7 +62,7 @@ func (a Address) String() string {
 	switch a.Scheme {
 	case "unix":
 		return "unix:" + a.Path
-	case "ssh", "podman", "docker", "distrobox", "toolbox", "k8s":
+	case "ssh", "podman", "docker", "distrobox", "toolbox", "k8s", "incus", "lxd":
 		return a.url()
 	case "exec":
 		return "exec:" + percent_encode(a.Name) + " " + a.Options
@@ -66,7 +70,7 @@ func (a Address) String() string {
 	return a.Scheme + ":" + a.Name
 }
 
-const address_prefixes = "local:, unix:, ssh:, podman:, docker:, distrobox:, toolbox:, k8s: or exec:"
+const address_prefixes = "local:, unix:, ssh:, podman:, docker:, distrobox:, toolbox:, k8s:, incus:, lxd: or exec:"
 
 const max_name_length = 128
 
@@ -115,7 +119,7 @@ func ParseAddress(spec string) (ans Address, err error) {
 		return ans, check_socket_path(ans.Path)
 	case "ssh":
 		return parse_ssh_address(spec)
-	case "podman", "docker", "distrobox", "toolbox", "k8s":
+	case "podman", "docker", "distrobox", "toolbox", "k8s", "incus", "lxd":
 		return parse_container_address(scheme, spec)
 	case "exec":
 		return parse_exec_address(spec)
@@ -133,8 +137,11 @@ func (a Address) is_container() bool {
 	case "podman", "docker", "distrobox", "toolbox", "k8s":
 		return true
 	}
-	return false
+	return a.is_instance()
 }
+
+// Whether the domain is in an instance of Incus or LXD, which are like separate computers
+func (a Address) is_instance() bool { return a.Scheme == "incus" || a.Scheme == "lxd" }
 
 // Encodes everything that can be encoded, must match quote() in options/utils.py
 func percent_encode(x string) string {
@@ -155,7 +162,7 @@ func (a Address) url() string {
 	if a.User != "" {
 		b.WriteString(percent_encode(a.User) + "@")
 	}
-	if strings.Contains(a.Host, ":") {
+	if strings.Contains(a.Host, ":") && a.Scheme == "ssh" {
 		b.WriteString("[" + a.Host + "]")
 	} else {
 		b.WriteString(a.Host)
@@ -177,6 +184,9 @@ func has_invalid_characters(spec string) bool {
 }
 
 var container_name_pattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+// The name of an instance can be preceded by that of the server it is on
+var instance_name_pattern = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9_.-]*:)?[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 func parse_container_address(scheme, spec string) (ans Address, err error) {
 	fail := func(reason string) (Address, error) {
@@ -210,8 +220,15 @@ func parse_container_address(scheme, spec string) (ans Address, err error) {
 		if scheme == "distrobox" || scheme == "toolbox" || scheme == "k8s" {
 			return fail(scheme + " does not allow specifying the user")
 		}
+		if ans.is_instance() && ans.User[0] == '-' { // it would be an option of su
+			return fail("the name of the user is invalid")
+		}
 	}
-	if !container_name_pattern.MatchString(ans.Host) {
+	pattern := container_name_pattern
+	if ans.is_instance() {
+		pattern = instance_name_pattern
+	}
+	if !pattern.MatchString(ans.Host) {
 		return fail("the name of the container is missing or invalid")
 	}
 	for _, x := range []string{ans.User, ans.Name} {

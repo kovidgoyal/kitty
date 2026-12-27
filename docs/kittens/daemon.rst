@@ -156,6 +156,10 @@ A domain is identified by its address, which is one of:
 :code:`k8s://pod[/name] [kubectl options]`
     A domain in a Kubernetes pod, see :ref:`domain_kubernetes`.
 
+:code:`incus://[user@][remote:]instance[/name] [incus options]`
+    A domain in an Incus instance, see :ref:`domain_incus`. Use ``lxd://`` for
+    LXD.
+
 :code:`exec:name command`
     A domain in any other place in which the command can run programs, see
     :ref:`domain_exec`.
@@ -547,6 +551,38 @@ kitty remembers the pods in which it left programs running. It forgets one
 without options in its address when there is no longer a pod with that name, which
 is looked for in the current context and namespace of :program:`kubectl`. If you
 switch between those, specify ``--context`` and ``--namespace`` in the address.
+
+
+.. _domain_incus:
+
+Domains in Incus and LXD instances
+--------------------------------------
+
+Programs can be run in domains in instances managed by `Incus
+<https://linuxcontainers.org/incus/>`__ or `LXD <https://canonical.com/lxd>`__.
+For example:
+
+.. code-block:: conf
+
+    domain web incus://web
+    domain dev lxd://alice@dev
+    domain remote incus://me@my-server:build --project ci
+
+Everything after the first space in the address is passed as options to
+:program:`incus` or :program:`lxc`, before the ``exec`` command. The instance can
+be preceded by the name of the server it is on, as known to those programs.
+
+Programs are run as root, unless the name of another user is specified, in which
+case :program:`su` in the instance is used to switch to that user. Shells are
+login shells. An instance that is not running is started when you connect to it,
+as with :ref:`containers <domain_containers>`, and what is needed in it is the
+same. Instances are never created. Virtual machines take a while to boot, so
+connecting just after one was started can fail.
+
+kitty remembers the instances in which it left programs running. It forgets one
+without options or a server in its address when it is not running or there is no
+longer an instance with that name, which is looked for in the current server and
+project. If you switch between those, specify them in the address.
 
 
 .. _domain_exec:

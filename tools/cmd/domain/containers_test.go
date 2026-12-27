@@ -28,6 +28,8 @@ func TestDomainContainerCommands(t *testing.T) {
 		"distrobox://c --root":               {"distrobox", "enter", "--root", "--no-tty", "--no-workdir", "--name", "c", "--", "sh"},
 		"toolbox://c --log-level debug":      {"toolbox", "--log-level", "debug", "run", "--container", "c", "sh"},
 		"k8s://p -n x -c y":                  {"kubectl", "exec", "-n", "x", "-c", "y", "-i", "p", "--", "sh"},
+		"incus://c --project x":              {"incus", "--project", "x", "exec", "c", "-T", "--", "sh"},
+		"lxd://bob@s:c":                      {"lxc", "exec", "s:c", "-T", "--", "su", "-s", "/bin/sh", "bob"},
 		"exec:x sudo podman exec -i 'c'":     {"sudo", "podman", "exec", "-i", "c", "sh"},
 	} {
 		a, err := ParseAddress(spec)
@@ -289,5 +291,24 @@ func TestDomainPodState(t *testing.T) {
 		if was_running != tc.was_running || needs_user != tc.needs_user || (err == nil) != (tc.error_contains == "") || (err != nil && !strings.Contains(err.Error(), tc.error_contains)) {
 			t.Errorf("Unexpected result with kubectl doing: %s: %v %v", tc.script, was_running, err)
 		}
+	}
+}
+
+func TestDomainInstanceList(t *testing.T) {
+	const output = "web-2,RUNNING\nweb,STOPPED\ndb,RUNNING\nvm,FROZEN\n"
+	for spec, expected := range map[string]container_state{
+		"incus://web": container_stopped, "incus://db": container_running, "incus://s:web-2": container_running, "incus://we": container_missing,
+	} {
+		a, err := ParseAddress(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state, err := a.parse_instance_list(output); err != nil || state != expected {
+			t.Errorf("Unexpected state of %s: %v %v", spec, state, err)
+		}
+	}
+	a := Address{Scheme: "incus", Host: "vm"}
+	if _, err := a.parse_instance_list(output); err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Errorf("Unexpected error: %v", err)
 	}
 }

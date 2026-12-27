@@ -64,6 +64,9 @@ func (a Address) engine_command(args ...string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	argv := []string{a.Scheme}
+	if a.Scheme == "lxd" {
+		argv[0] = "lxc"
+	}
 	switch a.Scheme {
 	case "k8s": // options such as -c are only accepted after the subcommand
 		argv = []string{"kubectl", args[0]}
@@ -136,6 +139,12 @@ func (a Address) container_shell_command(args ...string) (*exec.Cmd, error) {
 		return cmd, err
 	case "k8s":
 		return a.engine_command(append([]string{"exec", "-i", a.Host, "--"}, args...)...)
+	case "incus", "lxd":
+		// their --user needs a numeric id and does not set up the groups and environment of the user
+		if a.User != "" {
+			args = append([]string{"su", "-s", "/bin/sh", a.User}, args[1:]...)
+		}
+		return a.engine_command(append([]string{"exec", a.Host, "-T", "--"}, args...)...)
 	}
 	prefix := []string{"exec", "-i"}
 	if a.User != "" {
@@ -186,8 +195,33 @@ func parse_pod_phase(output, name string) (container_state, error) {
 	}
 }
 
+// The list has all instances whose names start with the one asked for
+func (a Address) parse_instance_list(output string) (container_state, error) {
+	name := a.Host[strings.IndexByte(a.Host, ':')+1:]
+	for line := range strings.SplitSeq(output, "\n") {
+		if found, status, ok := strings.Cut(strings.TrimSpace(line), ","); ok && found == name {
+			switch strings.ToUpper(status) {
+			case "RUNNING":
+				return container_running, nil
+			case "FROZEN":
+				return container_stopped, &needs_user_error{fmt.Sprintf("The instance %s is paused", a.Host)}
+			}
+			return container_stopped, nil
+		}
+	}
+	return container_missing, nil
+}
+
 // What the command calls what the domain is in
-func (a Address) container_noun() string { return utils.IfElse(a.Scheme == "k8s", "pod", "container") }
+func (a Address) container_noun() string {
+	switch {
+	case a.Scheme == "k8s":
+		return "pod"
+	case a.is_instance():
+		return "instance"
+	}
+	return "container"
+}
 
 // setup is called with commands before they are run
 func (a Address) container_state(setup func(*exec.Cmd)) (ans container_state, err error) {
@@ -208,6 +242,13 @@ func (a Address) container_state(setup func(*exec.Cmd)) (ans container_state, er
 			return ans, command_error("distrobox", msg, err)
 		}
 		return parse_distrobox_list(output, a.Host), nil
+	}
+	if a.is_instance() {
+		output, msg, err := run("list", a.Host, "--format=csv", "--columns=ns")
+		if err != nil {
+			return ans, command_error(a.Scheme, msg, err)
+		}
+		return a.parse_instance_list(output)
 	}
 	if a.Scheme == "k8s" {
 		output, msg, err := run("get", "pod", a.Host, "--output=jsonpath={.status.phase}")
@@ -244,10 +285,10 @@ func (a Address) container_state(setup func(*exec.Cmd)) (ans container_state, er
 const container_state_timeout = 3 * time.Second
 
 // Whether it is certain that there are no programs left in the container, as it
-// is not running. Not checked when there are options, as they can mean that
-// something has to be connected to, which can need a password.
+// is not running. Not checked when there are options or a server, as they can mean
+// that something has to be connected to, which can need a password.
 func (a Address) is_container_gone() bool {
-	if !a.is_container() || a.Options != "" {
+	if !a.is_container() || a.Options != "" || (a.is_instance() && strings.Contains(a.Host, ":")) {
 		return false
 	}
 	result := make(chan bool, 1)
@@ -285,7 +326,7 @@ func (a Address) ensure_container(may_start bool, setup func(*exec.Cmd)) (was_ru
 	case a.Scheme == "k8s": // pods that have finished cannot be started again
 		return false, &needs_user_error{fmt.Sprintf("The programs in the pod %s have finished", a.Host)}
 	case !may_start:
-		return false, &needs_user_error{fmt.Sprintf("The container %s is not running", a.Host)}
+		return false, &needs_user_error{fmt.Sprintf("The %s %s is not running", a.container_noun(), a.Host)}
 	case a.starts_on_use():
 		return false, nil
 	}
@@ -314,7 +355,8 @@ func container_bridge_command(address Address, files ssh.DomainFiles) (*bridge_c
 	b := strings.Builder{}
 	for _, x := range [][2]string{
 		{"domain_name", address.Name}, {"own_id", own}, {"static_id", id_of_static_kitten()},
-		{"login_shell", utils.IfElse(address.Scheme == "distrobox" || address.Scheme == "toolbox", "", "no")},
+		{"login_shell", utils.IfElse(address.Scheme == "distrobox" || address.Scheme == "toolbox" || address.is_instance(), "", "no")},
+		{"is_instance", utils.IfElse(address.is_instance(), "yes", "")},
 		{"client_version", kitty.VersionString},
 		{"copy_files", utils.IfElse(len(files.Extra) > 0, "yes", "")},
 	} {

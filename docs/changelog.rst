@@ -130,7 +130,7 @@ Detailed list of changes
   :ac:`connect_domain` or :ref:`kitty +connect <domain_connect_cli>` to get their
   windows back, arranged as they were. Domains can be on :ref:`other computers
   <domain_ssh>`, using ssh, or in :ref:`containers <domain_containers>`, using
-  podman, docker, distrobox, toolbox, kubectl or any other command. They can be used in session files with the new ``domain``
+  podman, docker, distrobox, toolbox, kubectl, incus, LXD or any other command. They can be used in session files with the new ``domain``
   keyword and can be :ref:`viewed read-only <domain_read_only>` by other kitty
   instances. Use :code:`kitten domain` to list them. The shell, shell
   integration, environment variables, working directory, colors and files to

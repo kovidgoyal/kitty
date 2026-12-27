@@ -3,6 +3,7 @@
 kitty_domain_main() {
     [ -n "$HOME" ] || HOME=/
     export HOME
+    [ -n "$is_instance" ] && enter_home
     uid=$(id -u)
     machine="$(uname -s):$(uname -m)"
     dir=""
@@ -34,6 +35,14 @@ kitty_domain_main() {
         run_bridge "$k"
     done
     die "There is no kitten that works in the container"
+}
+
+# The commands run in instances start in the home directory of root, even when
+# another user is switched to, and su sets SHELL to the shell it was told to use
+enter_home() {
+    cd "$HOME" 2> /dev/null || cd /
+    s=$(getent passwd "$(id -un)" 2> /dev/null | cut -d: -f7)
+    [ -n "$s" ] && [ -x "$s" ] && SHELL="$s" && export SHELL
 }
 
 die() {

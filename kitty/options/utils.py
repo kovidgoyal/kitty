@@ -1365,7 +1365,11 @@ def parse_container_domain_address(scheme: str, spec: str) -> str:
         raise p.fail('the name of the user is empty')
     if has_user and scheme in ('distrobox', 'toolbox', 'k8s'):
         raise p.fail(f'{scheme} does not allow specifying the user')
-    if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', container):
+    is_instance = scheme in ('incus', 'lxd')
+    if is_instance and user.startswith('-'):
+        raise p.fail('the name of the user is invalid')
+    server = r'([a-zA-Z0-9][a-zA-Z0-9_.-]*:)?' if is_instance else ''
+    if not re.fullmatch(server + r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', container):
         raise p.fail('the name of the container is missing or invalid')
     ans = f'{scheme}://' + (quote(user, safe='') + '@' if user else '') + container
     if name:
@@ -1431,7 +1435,7 @@ def parse_domain_address(spec: str) -> str:
     if not sep:
         raise ValueError(
             f'{spec} is neither the name of a domain nor an address for one,'
-            ' addresses start with local:, unix:, ssh:, podman:, docker:, distrobox:, toolbox:, k8s: or exec:'
+            ' addresses start with local:, unix:, ssh:, podman:, docker:, distrobox:, toolbox:, k8s:, incus:, lxd: or exec:'
         )
     match scheme:
         case 'local':
@@ -1451,7 +1455,7 @@ def parse_domain_address(spec: str) -> str:
             return f'{scheme}:/' + os.path.normpath(path).lstrip('/')
         case 'ssh':
             return parse_ssh_domain_address(spec)
-        case 'podman' | 'docker' | 'distrobox' | 'toolbox' | 'k8s':
+        case 'podman' | 'docker' | 'distrobox' | 'toolbox' | 'k8s' | 'incus' | 'lxd':
             return parse_container_domain_address(scheme, spec)
         case 'exec':
             return parse_exec_domain_address(spec)
