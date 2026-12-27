@@ -423,20 +423,11 @@ func (self *Loop) on_SIGPIPE() error {
 }
 
 func (self *Loop) on_SIGWINCH() error {
-	self.update_screen_size()
-	if self.seen_inband_resize {
-		return nil
+	old_size := self.screen_size
+	if err := self.update_screen_size(); err != nil || self.seen_inband_resize || self.OnResize == nil {
+		return err
 	}
-	self.screen_size.updated = false
-	if self.OnResize != nil {
-		old_size := self.screen_size
-		err := self.update_screen_size()
-		if err != nil {
-			return err
-		}
-		return self.OnResize(old_size, self.screen_size)
-	}
-	return nil
+	return self.OnResize(old_size, self.screen_size)
 }
 
 func (self *Loop) on_SIGTERM() error {

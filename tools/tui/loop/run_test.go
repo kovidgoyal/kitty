@@ -3,6 +3,10 @@ package loop
 import (
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/kovidgoyal/kitty/tools/tty"
 )
 
 func TestZeroScreenSize(t *testing.T) {
@@ -16,6 +20,31 @@ func TestZeroScreenSize(t *testing.T) {
 	s := lp.screen_size
 	if s.WidthCells != 0 || s.CellWidth != 0 || s.HeightCells != 24 || s.CellHeight != 20 {
 		t.Fatalf("unexpected screen size: %#v", s)
+	}
+}
+
+func TestSIGWINCH(t *testing.T) {
+	master, slave, err := tty.OpenPty()
+	if err != nil {
+		t.Skip(err)
+	}
+	defer unix.Close(master)
+	defer slave.Close()
+	if err = unix.IoctlSetWinsize(master, unix.TIOCSWINSZ, &unix.Winsize{Row: 24, Col: 100}); err != nil {
+		t.Fatal(err)
+	}
+	lp := Loop{screen_size: ScreenSize{WidthCells: 80}}
+	if lp.controlling_term, err = tty.OpenTerm(slave.Name()); err != nil {
+		t.Fatal(err)
+	}
+	defer lp.controlling_term.Close()
+	var from, to uint
+	lp.OnResize = func(old_size, new_size ScreenSize) error {
+		from, to = old_size.WidthCells, new_size.WidthCells
+		return nil
+	}
+	if err = lp.on_SIGWINCH(); err != nil || from != 80 || to != 100 {
+		t.Fatalf("resized from %d to %d not 80 to 100, error: %v", from, to, err)
 	}
 }
 
