@@ -475,12 +475,6 @@ func (self *Handler) scroll_pos() ScrollPos {
 	return self.pos_for_line(self.sticky_rows + self.scroller.FirstLine())
 }
 
-// max_scroll_pos returns the position of the screen line in the first row
-// of the scroll region when scrolled to the end
-func (self *Handler) max_scroll_pos() ScrollPos {
-	return self.pos_for_line(self.sticky_rows + self.scroller.MaxFirstLine())
-}
-
 // set_scroll_pos sets the position without scrolling, for use before drawing the screen
 func (self *Handler) set_scroll_pos(pos ScrollPos) {
 	self.scroller.SetPosition((self.line_for_pos(pos) - self.sticky_rows) * self.screen_size.cell_height)
@@ -796,17 +790,16 @@ func (self *Handler) scroll_to_next_match(backwards, include_current_match bool)
 	if offset != 0 && self.logical_lines.IncrementScrollPosBy(&pos, offset) == 0 {
 		return false
 	}
-	max_pos := self.max_scroll_pos()
+	// A match can be below the last line that can be scrolled to the top.
+	// Search to the end of the diff and let the scroller limit the position.
 	for {
 		if self.current_search.Has(pos) {
-			self.scroll_to_pos(pos)
-			return true
+			return self.scroll_to_pos(pos) || include_current_match
 		}
-		if self.logical_lines.IncrementScrollPosBy(&pos, delta) == 0 || max_pos.Less(pos) {
-			break
+		if self.logical_lines.IncrementScrollPosBy(&pos, delta) == 0 {
+			return false
 		}
 	}
-	return false
 }
 
 func (self *Handler) change_context_count(val int) bool {

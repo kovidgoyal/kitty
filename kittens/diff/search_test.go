@@ -38,6 +38,37 @@ func TestDiffSearchFindMatches(t *testing.T) {
 	}
 }
 
+func TestDiffScrollToLastPageMatch(t *testing.T) {
+	// Five screen lines in a three-row viewport. Only the first three
+	// can be scrolled to the top, but all five can contain matches.
+	h := Handler{
+		logical_lines: &LogicalLines{lines: []*LogicalLine{
+			{screen_lines: []*ScreenLine{{}, {}}},
+			{screen_lines: []*ScreenLine{{}, {}, {}}},
+		}},
+		line_starts: []int{0, 2}, num_screen_lines: 5,
+		current_search: &Search{matches: map[ScrollPos][]Span{{1, 2}: {{0, 3}}}},
+	}
+	h.scroller.Paint = func(int, int) {}
+	h.scroller.SetNumLines(h.num_screen_lines)
+	h.scroller.SetGeometry(0, 0, 80, 3, 1)
+	h.scroller.Draw(nil)
+
+	if !h.scroll_to_next_match(false, true) || h.scroller.FirstLine() != 2 {
+		t.Fatalf("Did not scroll to the match on the last wrapped line, first line: %d", h.scroller.FirstLine())
+	}
+	if !h.scroll_to_next_match(false, true) {
+		t.Error("Did not find a visible match when starting a new search")
+	}
+	if h.scroll_to_next_match(false, false) {
+		t.Error("Found the same match again at the end of the diff")
+	}
+	h.current_search.matches[ScrollPos{0, 1}] = []Span{{0, 3}}
+	if !h.scroll_to_next_match(true, false) || h.scroller.FirstLine() != 1 {
+		t.Error("Did not scroll back to the preceding match")
+	}
+}
+
 func TestDiffStartSearchArgs(t *testing.T) {
 	check := func(args string, is_regex, is_backward bool) {
 		t.Helper()

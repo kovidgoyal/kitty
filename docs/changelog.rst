@@ -317,7 +317,8 @@ Detailed list of changes
   ``@``, ``copy`` of ``~/`` paths and an absolute :opt:`kitten-ssh.remote_dir`
   (:pull:`11018`, :pull:`11201`, :pull:`11203`)
 
-- diff kitten: Fix searching, copying selected text, detection of renamed files,
+- diff kitten: Fix searching, including scrolling to matches on the last page,
+  copying selected text, detection of renamed files,
   highlighting of changes within lines, comparing symlinks to directories,
   showing the names of remote hosts that contain a hyphen and failing on
   directory trees containing broken symlinks or symlinks to directories
