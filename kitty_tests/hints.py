@@ -57,6 +57,11 @@ class TestHints(BaseTest):
         handle_result([], data, 1, boss)
         self.ae(boss.open_url.call_count, 1)
         self.ae(boss.open_url.call_args.args[0], 'https://b')
+        # the window the text came from has closed
+        boss.window_id_map = {}
+        boss.open_url.reset_mock()
+        handle_result([], data, 1, boss)
+        self.ae([c.args[0] for c in boss.open_url.call_args_list], ['https://b'])
 
     def test_named_groups_are_passed_to_program(self):
         boss: Any = Mock()

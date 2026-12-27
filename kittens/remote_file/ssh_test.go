@@ -57,6 +57,7 @@ func TestParseConnDataSSHDomain(t *testing.T) {
 		"ssh://u@[::1]:2/x":                   {"::1", []string{"-T", "-l", "u", "-p", "2"}},
 		"ssh://h -F cfg -oPort=2 -S ctl -ldb": {"h", []string{"-F", "cfg", "-o", "Port=2", "-l", "db", "-T"}},
 		"ssh://h --kitten login_shell=sh -A":  {"h", []string{"-A", "-T"}},
+		"ssh://h -MMA -o ControlMaster=no":    {"h", []string{"-A", "-o", "ControlMaster=no", "-T"}},
 	} {
 		raw, err := json.Marshal([]string{is_domain_sentinel, address})
 		if err != nil {
@@ -70,7 +71,8 @@ func TestParseConnDataSSHDomain(t *testing.T) {
 		if c.Hostname != expected.host || !slices.Equal(c.SSHOptions, options) || !c.uses_control_master() {
 			t.Errorf("Unexpected connection data for %s: %+v", address, c)
 		}
-		if p := c.cmd_prefix(); !slices.Equal(p[len(p)-len(options):], options) {
+		expected_tail := append([]string{"-o", "ControlMaster=auto"}, options...)
+		if p := c.cmd_prefix(); !slices.Equal(p[len(p)-len(expected_tail):], expected_tail) {
 			t.Errorf("Options missing from the command for %s: %q", address, p)
 		}
 	}

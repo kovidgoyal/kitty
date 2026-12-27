@@ -369,10 +369,13 @@ Detailed list of changes
 
 - Clicking a ``file://`` URL that is in the text, rather than a hyperlink, no
   longer opens the file on this computer when it is on another one, instead the
-  :doc:`remote file kitten </kittens/remote_file>` is used, as for hyperlinks
+  :doc:`remote file kitten </kittens/remote_file>` is used, as for hyperlinks.
+  This is also true when the text is shown in another window, such as the
+  history pager
 
-- Fix options following ``-i`` on the ssh command line causing the wrong identity
-  file to be used by the :doc:`remote file kitten </kittens/remote_file>`
+- Fix the :doc:`remote file kitten </kittens/remote_file>` misreading the ssh
+  command line, using the wrong identity file or user, or finding no connection
+  data, for options that are grouped or have their values attached
 
 
 0.51.1 [2026-11-23]

@@ -71,7 +71,12 @@ print(' '.join(map(str, buf)))"""),
         t('ssh --kitten=one -p 12 --kitten two -ix main', identity_file='x', port=12, extra_args=(('--kitten', 'one'), ('--kitten', 'two')))
         # only the value of -i is the identity file
         q = get_connection_data('ssh -i ident -o User=a -l bob -p 3 main'.split())
-        self.ae(q, SSHConnectionData('ssh', 'main', 3, os.path.abspath('ident')))
+        self.ae(q, SSHConnectionData('ssh', 'bob@main', 3, os.path.abspath('ident')))
+        t('ssh -oUser=a main')
+        t('ssh -lbob -p5 main', host='bob@main', port=5)
+        t('ssh -l bob a@main', host='a@main')
+        t('ssh -Ai ident -4p 6 main', identity_file='ident', port=6)
+        t('ssh main -p 7', port=7)
         self.assertTrue(runtime_dir())
 
     @property

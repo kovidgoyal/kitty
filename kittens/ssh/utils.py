@@ -317,66 +317,60 @@ def set_server_args_in_cmdline(server_args: list[str], argv: list[str], extra_ar
 def get_connection_data(args: list[str], cwd: str = '', extra_args: tuple[str, ...] = ()) -> SSHConnectionData | None:
     boolean_ssh_args, other_ssh_args = get_ssh_cli()
     port: int | None = None
-    expecting_port = expecting_identity = False
-    expecting_option_val = False
+    # the option whose value is the next argument
+    expecting_option_val = ''
     expecting_hostname = False
-    expecting_extra_val = ''
-    host_name = identity_file = found_ssh = ''
+    host_name = identity_file = login_name = found_ssh = ''
     found_extra_args: list[tuple[str, str]] = []
 
-    for i, arg in enumerate(args):
+    def option_value(option: str, value: str) -> None:
+        nonlocal port, identity_file, login_name
+        if option == '-p':
+            with suppress(ValueError):
+                port = int(value)
+        elif option == '-i':
+            identity_file = value
+        elif option == '-l':
+            login_name = value
+        elif option in extra_args:
+            found_extra_args.append((option, value))
+
+    for arg in args:
         if not found_ssh:
             if os.path.basename(arg).lower() in ('ssh', 'ssh.exe'):
                 found_ssh = arg
             continue
         if expecting_hostname:
-            host_name = arg
+            host_name = host_name or arg
             continue
-        if arg.startswith('-') and not expecting_option_val:
-            if arg in boolean_ssh_args:
-                continue
-            if arg == '--':
-                expecting_hostname = True
-            if arg.startswith('-p'):
-                if arg[2:].isdigit():
-                    with suppress(Exception):
-                        port = int(arg[2:])
-                    continue
-                elif arg == '-p':
-                    expecting_port = True
-            elif arg.startswith('-i'):
-                if arg == '-i':
-                    expecting_identity = True
-                else:
-                    identity_file = arg[2:]
-                    continue
-            if arg.startswith('--') and extra_args:
-                matching_ex = is_extra_arg(arg, extra_args)
-                if matching_ex:
-                    if '=' in arg:
-                        exval = arg.partition('=')[-1]
-                        found_extra_args.append((matching_ex, exval))
-                        continue
-                    expecting_extra_val = matching_ex
-
-            expecting_option_val = True
-            continue
-
         if expecting_option_val:
-            if expecting_port:
-                with suppress(Exception):
-                    port = int(arg)
-                expecting_port = False
-            elif expecting_identity:
-                identity_file = arg
-                expecting_identity = False
-            elif expecting_extra_val:
-                found_extra_args.append((expecting_extra_val, arg))
-                expecting_extra_val = ''
-            expecting_option_val = False
+            option_value(expecting_option_val, arg)
+            expecting_option_val = ''
             continue
-
-        if not host_name:
+        if arg == '--':
+            expecting_hostname = True
+        elif arg.startswith('--'):
+            if extra_args and (matching_ex := is_extra_arg(arg, extra_args)):
+                if '=' in arg:
+                    option_value(matching_ex, arg.partition('=')[-1])
+                else:
+                    expecting_option_val = matching_ex
+            else:
+                expecting_option_val = arg
+        elif arg.startswith('-'):
+            # options that take no value can be grouped, the value of the last
+            # one can be attached to it
+            for i in range(1, len(arg)):
+                option = f'-{arg[i]}'
+                if option in boolean_ssh_args:
+                    continue
+                if option in other_ssh_args:
+                    if value := arg[i + 1 :]:
+                        option_value(option, value)
+                    else:
+                        expecting_option_val = option
+                break
+        elif not host_name:
             host_name = arg
     if not host_name:
         return None
@@ -390,6 +384,8 @@ def get_connection_data(args: list[str], cwd: str = '', extra_args: tuple[str, .
             host_name = f'{purl.username}@{host_name}'
         if port is None and purl.port:
             port = purl.port
+    if login_name and '@' not in host_name:
+        host_name = f'{login_name}@{host_name}'
     if identity_file:
         if not os.path.isabs(identity_file):
             identity_file = os.path.expanduser(identity_file)

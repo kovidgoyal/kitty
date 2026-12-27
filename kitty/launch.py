@@ -1325,6 +1325,8 @@ def _launch(
                 if token_fd > -1:
                     os.close(token_fd)
             new_window.created_in_session_name = add_to_session
+            if opts.stdin_source != 'none' and source_window:
+                new_window.set_text_source(source_window)
             if child_death_callback is not None:
                 if process_exit_token:
                     watch_for_held_program_exit(new_window, process_exit_token, child_death_callback)

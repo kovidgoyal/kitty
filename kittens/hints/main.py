@@ -427,8 +427,13 @@ def handle_result(args: list[str], data: dict[str, Any], target_window_id: int, 
                             m.append('{}={}'.format(k, v or ''))
                     w = boss.window_id_map.get(target_window_id)
                     # files on other computers must not be opened on this one
-                    if is_default_program and w is not None and isinstance(m, str) and m[:5].lower() == 'file:' and w.handle_remote_file_url(m):
-                        continue
+                    if is_default_program and isinstance(m, str):
+                        if m[:5].lower() == 'file:':
+                            # whether it is local is not known once the window is closed
+                            if w is None or w.handle_remote_file_url(m):
+                                continue
+                        elif text_type == 'path' and w is not None and w.handle_remote_path(m):
+                            continue
                     if launch_args:
                         boss.call_remote_control(self_window=w, args=tuple(launch_args + ([m] if isinstance(m, str) else m)))
                     else:

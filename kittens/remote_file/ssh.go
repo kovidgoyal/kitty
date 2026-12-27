@@ -100,8 +100,11 @@ func (c *SSHConnectionData) cmd_prefix() []string {
 		c.Binary, "-o", fmt.Sprintf("ControlPath=~/.ssh/kitty-rf-%d-%%C", os.Getpid()),
 		"-o", "TCPKeepAlive=yes", "-o", "ControlPersist=yes",
 	}
-	// ssh uses the first value of an option, so these cannot override the above
-	ans = append(ans, c.SSHOptions...)
+	if len(c.SSHOptions) > 0 {
+		// ssh uses the first value of an option, so these cannot override the
+		// above, or the ControlMaster needed to create the shared connection
+		ans = append(append(ans, "-o", "ControlMaster=auto"), c.SSHOptions...)
+	}
 	if c.Port > 0 {
 		ans = append(ans, "-p", fmt.Sprint(c.Port))
 	}

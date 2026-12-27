@@ -131,7 +131,10 @@ func SSHOptionsFor(spec string) (host string, ans []string, err error) {
 			i++
 			continue
 		}
-		ans = append(ans, ssh_args[i])
+		// -M overrides ControlMaster, making the commands that check and close the connection useless
+		if ssh_args[i] != "-M" {
+			ans = append(ans, ssh_args[i])
+		}
 	}
 	// The contents of files must not be changed by a terminal
 	ans = append(ans, "-T")

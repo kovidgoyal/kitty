@@ -543,7 +543,10 @@ Clicking on a link to a file, such as the ones output by ``ls --hyperlink=auto``
 or on a ``file://`` URL, in a domain that is in a container or on another
 computer, opens the :doc:`remote file kitten </kittens/remote_file>` to edit,
 open or save the file. For domains that use ssh, it connects with the options in
-the address of the domain.
+the address of the domain. The same is true for the history of such windows, and
+for paths chosen with the :doc:`hints kitten </kittens/hints>`, where relative
+paths need :ref:`shell integration <shell_integration>` to know the current
+directory.
 
 .. _domain_remote_control:
 

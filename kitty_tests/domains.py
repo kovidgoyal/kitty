@@ -1511,6 +1511,8 @@ class TestDomains(BaseTest):
             # containers can have the same hostname as this computer
             window.open_url_handler, window.handle_remote_file = None, Mock()
             window.handle_remote_file_url = partial(Window.handle_remote_file_url, window)
+            window.text_source_window_id, window.text_source_domain = 0, ''
+            window.window_for_files = partial(Window.window_for_files, window)
             # hyperlinks and URLs in the text
             for hyperlink_id in (1, 0):
                 for netloc in ('', 'localhost', get_hostname()):
@@ -1525,6 +1527,49 @@ class TestDomains(BaseTest):
                 self.ae(boss().open_url.call_args.args[0], url)
             window.handle_remote_file.assert_not_called()
             boss().open_url.reset_mock()
+
+            # A window on this computer showing the text of a window in a domain, such as a history pager
+            def fake_window(wid, domain):
+                ans = SimpleNamespace(
+                    id=wid, child=SimpleNamespace(remote_domain=domain), text_source_window_id=0, text_source_domain='',
+                    screen=SimpleNamespace(last_reported_cwd=b''), handle_remote_file=Mock(), open_url_handler=None,
+                )  # fmt: skip
+                for name in ('set_text_source', 'window_for_files', 'handle_remote_file_url', 'handle_remote_path'):
+                    setattr(ans, name, partial(getattr(Window, name), ans))
+                return ans
+
+            source, pager, second_pager = fake_window(1, 'podman://c'), fake_window(2, ''), fake_window(3, '')
+            pager.set_text_source(source)
+            second_pager.set_text_source(pager)
+            boss().window_id_map = {1: source, 2: pager, 3: second_pager}
+            for hyperlink_id, w in ((1, pager), (0, pager), (1, second_pager)):
+                source.handle_remote_file.reset_mock()
+                Window.open_url(w, 'file:///a', hyperlink_id, is_remote=False)
+                source.handle_remote_file.assert_called_once_with('', '/a')
+
+            def path_opens(path, expected):
+                source.handle_remote_file.reset_mock()
+                self.assertTrue(pager.handle_remote_path(path))
+                self.ae([c.args[1] for c in source.handle_remote_file.call_args_list], expected)
+
+            path_opens('/a/b', ['/a/b'])
+            path_opens('b', [])  # the directory is not known
+            source.screen.last_reported_cwd = b'file://h/x/y'
+            path_opens('b', ['/x/y/b'])
+            path_opens('~/b', [])
+            # once the window in the domain is closed, nothing is opened
+            del boss().window_id_map[1]
+            source.handle_remote_file.reset_mock()
+            Window.open_url(pager, 'file:///a', 1)
+            self.assertTrue(pager.handle_remote_path('/a'))
+            boss().open_url.assert_not_called()
+            pager.handle_remote_file.assert_not_called()
+            # text from a window on this computer
+            local = fake_window(4, '')
+            pager.set_text_source(local)
+            boss().window_id_map[4] = local
+            self.assertFalse(pager.handle_remote_path('/a'))
+            self.assertFalse(pager.handle_remote_file_url('file:///a'))
             boss().run_kitten.reset_mock()
             child.foreground_processes = processes(['ssh', 'x'])
             Window.handle_remote_file(window, 'x', '/file')

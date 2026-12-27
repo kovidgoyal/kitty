@@ -190,6 +190,8 @@ class SpecialWindowInstance(NamedTuple):
     # Run the shell when there is no cmd, instead of the command kitty was started with
     use_shell: bool = False
     inherit: Inheritance = Inheritance()
+    # The id of the window whose text is given to the program, see Window.set_text_source()
+    text_from: int = 0
 
 
 def SpecialWindow(
@@ -205,8 +207,11 @@ def SpecialWindow(
     hold: bool = False,
     launch_request: LaunchRequest | None = None,
     use_shell: bool = False,
+    text_from: int = 0,
 ) -> SpecialWindowInstance:
-    return SpecialWindowInstance(cmd, stdin, override_title, cwd_from, cwd, overlay_for, env, watchers, overlay_behind, hold, launch_request, use_shell)
+    return SpecialWindowInstance(
+        cmd, stdin, override_title, cwd_from, cwd, overlay_for, env, watchers, overlay_behind, hold, launch_request, use_shell, text_from=text_from
+    )
 
 
 def inheritance_from(source: Window | None, has_local_cwd: bool = False) -> Inheritance:
@@ -1608,7 +1613,7 @@ class Tab:  # {{{
         dock_owner: WindowGroup | None = None,
         os_window_dock: bool = False,
     ) -> Window:
-        return self.new_window(
+        ans = self.new_window(
             use_shell=special_window.use_shell,
             domain=special_window.inherit.domain,
             domain_window=special_window.inherit.domain_window,
@@ -1633,6 +1638,9 @@ class Tab:  # {{{
             dock_owner=dock_owner,
             os_window_dock=os_window_dock,
         )
+        if special_window.text_from and (source := get_boss().window_id_map.get(special_window.text_from)) is not None:
+            ans.set_text_source(source)
+        return ans
 
     @ac('win', 'Close all windows in the tab other than the currently active window')
     def close_other_windows_in_tab(self) -> None:

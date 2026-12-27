@@ -3091,7 +3091,7 @@ class Boss:
             override_title = None if pager.kitten_args_at else title
             try:
                 w = tab.new_special_window(
-                    SpecialWindow(cmd, stdin, override_title, overlay_for=window.id, cwd=window.cwd_of_child, env=env_for_pager(provided)),
+                    SpecialWindow(cmd, stdin, override_title, overlay_for=window.id, cwd=window.cwd_of_child, env=env_for_pager(provided), text_from=window.id),
                     copy_colors_from=self.active_window,
                 )
             except BaseException:
@@ -3186,8 +3186,10 @@ class Boss:
         if w is not None and tab is not None:
             if not is_wrapped:
                 args[0:0] = [config_dir, kitten]
+            text_from = 0
             if input_data is None:
                 type_of_input = end_kitten.type_of_input
+                text_from = w.id if type_of_input else 0
                 q = type_of_input.split('-') if type_of_input else []
                 if not q:
                     data: bytes | None = None
@@ -3247,6 +3249,7 @@ class Boss:
                         cwd=cwd or CwdRequest(w).cwd_of_child or w.cwd_of_child,
                         overlay_for=None if floating is not None else w.id,
                         overlay_behind=end_kitten.has_ready_notification and floating is None,
+                        text_from=text_from,
                     ),
                     copy_colors_from=w,
                     remote_control_fd=remote_control_fd,
@@ -3924,7 +3927,8 @@ class Boss:
                 arg = q
             cmdline.append(arg)
         overlay_for = w.id if w and as_overlay else None
-        return SpecialWindow(cmd, input_data, cwd_from=cwd_from, overlay_for=overlay_for, env=env)
+        text_from = w.id if w and input_data is not None else 0
+        return SpecialWindow(cmd, input_data, cwd_from=cwd_from, overlay_for=overlay_for, env=env, text_from=text_from)
 
     def add_fd_based_remote_control(self, remote_control_passwords: dict[str, Sequence[str]] | None = None, initial_data: bytes = b'') -> socket.socket:
         local, remote = socket.socketpair()
