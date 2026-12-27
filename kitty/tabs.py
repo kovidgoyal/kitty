@@ -3503,6 +3503,8 @@ class TabManager:  # {{{
         self.tab_bar.apply_options()
         self.update_tab_bar_data()
         self.layout_tab_bar()
+        for tab in self.tabs:
+            tab.relayout_borders()  # these include the blank areas around the tab bar
 
 
 # }}}
