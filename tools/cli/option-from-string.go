@@ -156,8 +156,8 @@ func option_from_spec(spec OptionSpec) (*Option, error) {
 		case "bool-reset":
 			ans.OptionType = BoolOption
 			ans.Default = "true"
-			for _, a := range ans.Aliases {
-				a.IsUnset = true
+			for i := range ans.Aliases {
+				ans.Aliases[i].IsUnset = true
 			}
 		case "list":
 			ans.IsList = true
