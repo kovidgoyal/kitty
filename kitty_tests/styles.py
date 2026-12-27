@@ -105,6 +105,32 @@ class TestStyles(BaseTest):
         self.ae(s.line(1).cursor_from(1).bold, False)
         self.assert_styles_consistent(s)
 
+    def test_deccara_redraw(self):
+        s = self.create_screen(cols=6, lines=4)
+        s.draw('abcdef' * 4)
+        for seq, rows in (
+            (b'\x1b[2;2;2;4;1$r', [1]),
+            (b'\x1b[2;2;3;4;22$r', [1, 2]),
+            (b'\x1b[2*x\x1b[1;2;3;4;1$r', [0, 1, 2]),
+            (b'\x1b[3;5;4;2;1$r', []),
+        ):
+            s.update_only_line_graphics_data()  # marks the screen and all lines clean
+            self.assertFalse(s.is_dirty)
+            parse_bytes(s, seq)
+            self.ae(s.linebuf.dirty_lines(), rows, seq)
+            self.ae(s.is_dirty, bool(rows), seq)
+
+    def test_deccara_blink(self):
+        s = self.create_screen(cols=6, lines=4)
+        s.draw('abcdef')
+        for seq, blinks in (
+            (b'\x1b[1;1;1;6;1$r', False),
+            (b'\x1b[2*x\x1b[1;5;1;2;5$r', False),  # empty rectangle
+            (b'\x1b[1;1;1;6;5$r', True),
+        ):
+            parse_bytes(s, seq)
+            self.ae(s.sgr_blink_was_used, blinks, seq)
+
     def test_style_with_line_apis(self):
         s = self.create_screen(cols=6, lines=3)
         s.draw('abcdef')

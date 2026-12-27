@@ -291,6 +291,9 @@ Detailed list of changes
   settings queries (:pull:`11040`, :pull:`11154`, :pull:`11190`,
   :pull:`11191`)
 
+- Fix changes to text attributes made with DECCARA not being displayed until
+  more text is written, and text made blinking with it not blinking
+
 - Fix various keyboard, mouse, touch and drag and drop problems on Wayland, X11,
   XWayland and macOS, including with input methods and text expanders
   (:iss:`10938`, :iss:`10944`, :pull:`10993`, :iss:`11113`, :iss:`11180`)

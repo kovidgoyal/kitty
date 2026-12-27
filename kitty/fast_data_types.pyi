@@ -1247,6 +1247,8 @@ class Screen:
     color_preference_notification: bool
     cursor_visible: bool
     scrolled_by: int
+    is_dirty: bool
+    sgr_blink_was_used: bool
     pixel_scroll_offset_y: int
     command_running: bool
     command_started_at: int
