@@ -42,7 +42,7 @@ func (c *test_client) run_with_rc() (uid, path, public_key string) {
 		n.Env, n.Size.Columns = append(n.Env, "KITTY_LISTEN_ON=unix:/not/used", "KITTY_WINDOW_ID=3", "KITTY_PUBLIC_KEY=1:not-used"), 1000
 	})
 	out := read_until(c.t, conn, "\n")
-	parts := strings.SplitN(strings.TrimRight(strings.TrimPrefix(out, "<"), ">\r\n"), "|", 3)
+	parts := strings.SplitN(strings.TrimSuffix(strings.TrimRight(strings.TrimPrefix(out, "<"), "\r\n"), ">"), "|", 3)
 	if len(parts) != 3 || !strings.HasPrefix(parts[0], "unix:/") || parts[1] != "" {
 		c.t.Fatalf("Unexpected environment: %#v", out)
 	}
