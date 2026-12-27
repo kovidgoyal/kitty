@@ -764,7 +764,7 @@ class TestKeys(BaseTest):
         self.ae(enc(mods=defines.GLFW_MOD_ALT), '<8;1;1M')
         self.ae(enc(mods=defines.GLFW_MOD_CONTROL), '<16;1;1M')
 
-    def test_mapping(self):
+    def mapping_classes(self):
         from kitty.config import load_config
         from kitty.options.utils import parse_shortcut
 
@@ -785,7 +785,8 @@ class TestKeys(BaseTest):
                 self.key_seqs.extend(s)
 
         class TM(Mappings):
-            def __init__(self, *lines, active_window=Window()):
+            def __init__(self, *lines, active_window=None):
+                active_window = active_window or Window()
                 self.active_window = active_window
                 self.windows = [active_window]
                 bad_lines = []
@@ -838,6 +839,33 @@ class TestKeys(BaseTest):
                     consumed.append(self.dispatch_possible_special_key(ev))
                 return consumed
 
+        return Window, TM
+
+    def test_sequence_precedence(self):
+        _, TM = self.mapping_classes()
+        leaf, branch = 'map p>a new_tab', 'map p>a>b new_window'
+        tm = TM(leaf, branch)
+        self.ae(tm('p', 'a', 'b'), [True] * 3)
+        self.ae(tm.actions, ['new_window'])
+        tm = TM(branch, leaf)
+        self.ae(tm('p', 'a'), [True, True])
+        self.ae(tm.actions, ['new_tab'])
+        tm = TM(branch, 'map p>a')
+        self.ae(tm('p', 'a'), [True, False])
+        self.ae([k.key for k in tm.active_window.key_seqs], [ord('p')])
+        tm = TM(leaf, 'map --when-focus-on 1 p>b new_window')
+        self.ae(tm('p', 'a'), [True, False])
+        self.ae(tm.actions, [])
+        tm = TM('map --new-mode outer --on-unknown ignore alt+m', 'map --mode outer p>f new_tab')
+        self.ae(tm('alt+m', 'p', 'x'), [True, True, False])
+        self.ae(tm.current_keyboard_mode_name, 'outer')
+        self.ae(tm('p', 'f'), [True, True])
+        self.ae(tm.actions, ['new_tab'])
+        self.ae(tm.current_keyboard_mode_name, 'outer')
+
+    def test_mapping(self):
+        Window, TM = self.mapping_classes()
+        af = self.assertFalse
         tm = TM('map ctrl+a new_window_with_cwd')
         self.ae(tm('ctrl+a'), [True])
         self.ae(tm.actions, ['new_window_with_cwd'])

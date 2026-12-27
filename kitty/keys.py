@@ -88,6 +88,22 @@ def shortcut_matches(s: SingleKey, ev: KeyEvent) -> bool:
     return False
 
 
+def resolve_key_actions(matches: list[KeyDefinition]) -> list[KeyDefinition]:
+    """Resolve overrides among the mappings that passed their focus conditions."""
+    if len(matches) < 2:
+        return matches
+    # A complete mapping shadows all earlier mappings with this prefix.
+    # Later sequences in turn shadow the complete mapping.
+    for i in range(len(matches) - 1, -1, -1):
+        if not matches[i].rest:
+            if i == len(matches) - 1:
+                return matches[i:]
+            matches = matches[i + 1 :]
+            break
+    condition = matches[-1].options.when_focus_on
+    return [m for m in matches if m.options.when_focus_on == condition]
+
+
 class Mappings:
     "Manage all keyboard mappings"
 
@@ -173,7 +189,6 @@ class Mappings:
     def matching_key_actions(self, candidates: Iterable[KeyDefinition]) -> list[KeyDefinition]:
         w = self.get_active_window()
         matches = []
-        has_sequence_match = False
         for x in candidates:
             is_applicable = False
             if x.options.when_focus_on:
@@ -190,23 +205,7 @@ class Mappings:
                 is_applicable = True
             if is_applicable:
                 matches.append(x)
-                if x.is_sequence:
-                    has_sequence_match = True
-        if has_sequence_match:
-            last_terminal_idx = -1
-            for i, x in enumerate(matches):
-                if not x.rest:
-                    last_terminal_idx = i
-            if last_terminal_idx > -1:
-                if last_terminal_idx == len(matches) - 1:
-                    matches = matches[last_terminal_idx:]
-                else:
-                    matches = matches[last_terminal_idx + 1 :]
-            q = matches[-1].options.when_focus_on
-            matches = [x for x in matches if x.options.when_focus_on == q]
-        elif matches:
-            matches = [matches[-1]]
-        return matches
+        return resolve_key_actions(matches)
 
     def dispatch_possible_special_key(self, ev: KeyEvent) -> bool:
         # Handles shortcuts, return True if the key was consumed
