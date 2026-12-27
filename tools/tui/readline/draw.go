@@ -99,6 +99,12 @@ func (self *Readline) get_screen_lines() []*ScreenLine {
 		has_cursor := i == cursor.Y
 		for is_first := true; is_first || offset < len(line); is_first = false {
 			l, width := wcswidth.TruncateToVisualLengthWithWidth(line[offset:], self.screen_width-prompt.Length)
+			if l == "" && offset < len(line) && prompt.Length == 0 {
+				// The next character is wider than the screen
+				if l, width = wcswidth.TruncateToVisualLengthWithWidth(line[offset:], 2); l == "" {
+					l = line[offset:]
+				}
+			}
 			sl := ScreenLine{
 				ParentLineNumber: i, OffsetInParentLine: offset,
 				Prompt: prompt, TextLengthInCells: width,

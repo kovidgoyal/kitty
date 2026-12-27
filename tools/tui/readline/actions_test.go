@@ -803,3 +803,24 @@ func TestReadlineCompletion(t *testing.T) {
 	rl.perform_action(ActionCompleteBackward, 1)
 	ah("a11 ", "")
 }
+
+func TestMovingOnVeryNarrowScreens(t *testing.T) {
+	lp, _ := loop.New()
+	for width := 1; width < 5; width++ {
+		for _, prompt := range []string{"", "$$ "} {
+			rl := New(lp, RlInit{Prompt: prompt})
+			rl.screen_width, rl.screen_height = width, 10
+			rl.add_text("a日本e\u0301👨‍👩‍👧‍👦\nb日")
+			for _, amt := range []int{-1, -2, 1, 3, -20, 20} {
+				rl.move_cursor_vertically(amt)
+			}
+			text := ""
+			for _, sl := range rl.get_screen_lines() {
+				text += sl.Text
+			}
+			if expected := strings.ReplaceAll(rl.AllText(), "\n", ""); text != expected {
+				t.Fatalf("Incorrect text with width %d: %#v != %#v", width, text, expected)
+			}
+		}
+	}
+}
