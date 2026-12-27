@@ -452,6 +452,8 @@ Detailed list of changes
 - Fix the transfer and choose-files kittens leaving temporary files behind when the
   window they are running in is closed
 
+- Kittens: Fix the encoding of keys that are not ASCII sent to programs
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
