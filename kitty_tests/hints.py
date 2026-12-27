@@ -46,6 +46,18 @@ class TestHints(BaseTest):
             handle_result([], data, 1, boss)
         custom_handler.assert_called_once_with([], data, 1, boss, ['extra'])
 
+    def test_remote_files_are_not_opened_locally(self):
+        boss: Any = Mock()
+        window = Mock()
+        boss.window_id_map = {1: window}
+        self.set_options()
+        data = {'customize_processing': '', 'type': 'url', 'programs': [], 'multiple_joiner': '', 'cwd': '/tmp'}
+        data['match'], data['groupdicts'] = ['file:///a', 'https://b'], [{}, {}]
+        window.handle_remote_file_url.side_effect = lambda url: url == 'file:///a'
+        handle_result([], data, 1, boss)
+        self.ae(boss.open_url.call_count, 1)
+        self.ae(boss.open_url.call_args.args[0], 'https://b')
+
     def test_named_groups_are_passed_to_program(self):
         boss: Any = Mock()
         boss.window_id_map = {}

@@ -47,6 +47,35 @@ func TestParseConnData(t *testing.T) {
 	}
 }
 
+func TestParseConnDataSSHDomain(t *testing.T) {
+	for address, expected := range map[string]struct {
+		host    string
+		options []string
+	}{
+		"ssh://h":                             {"h", []string{"-T"}},
+		"ssh://a%40b@h:22/x%20y -J 'a b'":     {"h", []string{"-J", "a b", "-T", "-l", "a@b", "-p", "22"}},
+		"ssh://u@[::1]:2/x":                   {"::1", []string{"-T", "-l", "u", "-p", "2"}},
+		"ssh://h -F cfg -oPort=2 -S ctl -ldb": {"h", []string{"-F", "cfg", "-o", "Port=2", "-l", "db", "-T"}},
+		"ssh://h --kitten login_shell=sh -A":  {"h", []string{"-A", "-T"}},
+	} {
+		raw, err := json.Marshal([]string{is_domain_sentinel, address})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := parse_conn_data(string(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		options := append([]string{"-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes"}, expected.options...)
+		if c.Hostname != expected.host || !slices.Equal(c.SSHOptions, options) || !c.uses_control_master() {
+			t.Errorf("Unexpected connection data for %s: %+v", address, c)
+		}
+		if p := c.cmd_prefix(); !slices.Equal(p[len(p)-len(options):], options) {
+			t.Errorf("Options missing from the command for %s: %q", address, p)
+		}
+	}
+}
+
 func TestCmdPrefixes(t *testing.T) {
 	c := &SSHConnectionData{Binary: "ssh", Hostname: "h", Port: 2222, IdentityFile: "/id"}
 	p := c.cmd_prefix()

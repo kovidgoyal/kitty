@@ -3,6 +3,7 @@
 
 import re
 from base64 import standard_b64encode
+from functools import partial
 from types import SimpleNamespace
 
 import kitty.fast_data_types as defines
@@ -163,6 +164,7 @@ class TestOpenUrlRequest(BaseTest):
         self.set_options()
         remote = []
         win = SimpleNamespace(open_url_handler=None, child=SimpleNamespace(remote_domain=''), handle_remote_file=lambda *a: remote.append(a))
+        win.handle_remote_file_url = partial(Window.handle_remote_file_url, win)
         # The hostname of remote files is not known when they have none or localhost
         for u, expected in (('file:///x/y', ('', '/x/y')), ('file://localhost/x', ('', '/x')), ('file://h:22/x%20y', ('h:22', '/x y'))):
             remote.clear()

@@ -18,7 +18,6 @@ from gettext import gettext as _
 from hashlib import sha256
 from itertools import count
 from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
-from urllib.parse import unquote
 from uuid import uuid4
 
 from .child import BaseChild, PreparedCommand, ProcessDesc
@@ -51,7 +50,7 @@ from .fast_data_types import (
 )
 from .options.utils import parse_domain_address
 from .types import AsyncResponse, DataAccepted
-from .utils import color_as_int, log_error, shlex_split
+from .utils import color_as_int, log_error
 
 if TYPE_CHECKING:
     from .boss import RCResponse
@@ -370,22 +369,6 @@ def windows_granted_remote_control(address: str) -> set[str]:
         return set()
     grants = (read_remote_control_grant(os.path.join(base, x)) for x in names if x.endswith(REMOTE_CONTROL_GRANT_SUFFIX))
     return {g.uid for g in grants if g is not None and g.address == address}
-
-
-def ssh_cmdline_for_domain(address: str) -> list[str]:
-    """How to run ssh for the computer the domain is on"""
-    url, _, options = address.partition(' ')
-    user, sep, host = url.removeprefix('ssh://').partition('/')[0].rpartition('@')
-    port = ''
-    if host.startswith('['):
-        host, _, port = host[1:].partition(']')
-        port = port.removeprefix(':')
-    else:
-        host, _, port = host.partition(':')
-    ans = ['ssh', *(shlex_split(options) if options else ())]
-    if port:
-        ans += ['-p', port]
-    return ans + ['--', f'{unquote(user)}{sep}{host}']
 
 
 def names_of_domain(address: str) -> tuple[str, ...]:

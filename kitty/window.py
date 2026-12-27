@@ -41,7 +41,6 @@ from .constants import (
     unserialize_launch_flag,
     wakeup_io_loop,
 )
-from .domains import ssh_cmdline_for_domain
 from .fast_data_types import (
     CURSOR_BEAM,
     CURSOR_BLOCK,
@@ -1967,29 +1966,13 @@ class Window:
         if hyperlink_id:
             if not opts.allow_hyperlinks:
                 return
-            from urllib.parse import unquote, urlparse, urlunparse
-
-            try:
-                purl = urlparse(url)
-            except Exception:
+            if self.handle_remote_file_url(url, is_remote):
                 return
-            if not purl.scheme or purl.scheme == 'file':
-                if self.child.remote_domain:
-                    # containers can have the same hostname as this computer
-                    is_remote = True
-                elif is_remote is None and purl.netloc:
-                    from .utils import get_hostname
+            from urllib.parse import urlparse, urlunparse
 
-                    remote_hostname = purl.netloc.partition(':')[0]
-                    is_remote = bool(remote_hostname) and remote_hostname not in (get_hostname(), 'localhost')
-                if is_remote:
-                    # No hostname or localhost means the machine the program
-                    # runs on, which is not known
-                    netloc = '' if purl.netloc.partition(':')[0] in ('', 'localhost') else purl.netloc
-                    self.handle_remote_file(netloc, unquote(purl.path))
-                    return
-                if purl.netloc:
-                    url = urlunparse(purl._replace(netloc=''))
+            purl = urlparse(url)
+            if purl.netloc and purl.scheme in ('', 'file'):
+                url = urlunparse(purl._replace(netloc=''))
             if opts.allow_hyperlinks & 0b10:
                 from kittens.tui.operations import styled
 
@@ -2010,7 +1993,39 @@ class Window:
                     title=_('Hyperlink activated'),
                 )
                 return
+        elif url[:5].lower() == 'file:' and self.handle_remote_file_url(url, is_remote):
+            # A URL in the text, unlike a hyperlink, is only a file if it says so
+            return
         boss.open_url(url, cwd=cwd)
+
+    def handle_remote_file_url(self, url: str, is_remote: bool | None = None) -> bool:
+        """
+        If url refers to a file on another computer, ask the user what to do with
+        it. Returns True if the URL must not be opened on this computer.
+        """
+        from urllib.parse import unquote, urlsplit
+
+        try:
+            purl = urlsplit(url)
+        except ValueError as e:
+            log_error(f'Not opening the invalid URL: {url!r} with error: {e}')
+            return True
+        if purl.scheme not in ('', 'file'):
+            return False
+        if self.child.remote_domain:
+            # containers can have the same hostname as this computer
+            is_remote = True
+        elif is_remote is None and purl.netloc:
+            from .utils import get_hostname
+
+            remote_hostname = purl.netloc.partition(':')[0]
+            is_remote = bool(remote_hostname) and remote_hostname not in (get_hostname(), 'localhost')
+        if not is_remote:
+            return False
+        # No hostname or localhost means the machine the program runs on, which is not known
+        netloc = '' if purl.netloc.partition(':')[0] in ('', 'localhost') else purl.netloc
+        self.handle_remote_file(netloc, unquote(purl.path))
+        return True
 
     def hyperlink_open_confirmed(self, url: str, cwd: str | None, q: str) -> None:
         if q == 'o':
@@ -2030,10 +2045,7 @@ class Window:
             if any(os.path.basename((p['cmdline'] or [''])[0]) == 'ssh' for p in self.child.foreground_processes):
                 get_boss().show_error('Could not handle remote file', 'Files on a computer connected to from inside a domain cannot be opened')
                 return
-            if self.child.remote_domain.startswith('ssh:'):
-                conn_data = get_connection_data(ssh_cmdline_for_domain(self.child.remote_domain), extra_args=('kitten',))
-            else:
-                conn_data = [is_domain_sentinel, self.child.remote_domain]
+            conn_data = [is_domain_sentinel, self.child.remote_domain]
         elif self.ssh_kitten_cmdline():
             ssh_cmdline = sorted(self.child.foreground_processes, key=lambda p: p['pid'])[-1]['cmdline'] or ['']
             if 'ControlPath=' in ' '.join(ssh_cmdline):

@@ -369,6 +369,7 @@ def get_connection_data(args: list[str], cwd: str = '', extra_args: tuple[str, .
                 expecting_port = False
             elif expecting_identity:
                 identity_file = arg
+                expecting_identity = False
             elif expecting_extra_val:
                 found_extra_args.append((expecting_extra_val, arg))
                 expecting_extra_val = ''

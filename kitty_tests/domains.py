@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import suppress
+from functools import partial
 from glob import glob
 
 from kitty.constants import kitty_exe
@@ -1453,7 +1454,6 @@ class TestDomains(BaseTest):
             MAX_UNANSWERED_REQUESTS,
             Domain,
             limited_screen_size,
-            ssh_cmdline_for_domain,
             wait_status_from,
         )
         from kitty.launch import get_env, parse_launch_args, remote_domain_for_launch
@@ -1462,14 +1462,6 @@ class TestDomains(BaseTest):
 
         save_options = SaveAsSessionOptions()
         save_options.use_foreground_process = True
-        for address, expected in {
-            'ssh://h': ['ssh', '--', 'h'],
-            'ssh://a%40b@h:22/x%20y -J "a b"': ['ssh', '-J', 'a b', '-p', '22', '--', 'a@b@h'],
-            'ssh://u@[::1]:2/x': ['ssh', '-p', '2', '--', 'u@::1'],
-            'ssh://[::1]': ['ssh', '--', '::1'],
-        }.items():
-            self.ae(ssh_cmdline_for_domain(address), expected)
-
         self.ae([wait_status_from(x) for x in (3, -1, 2**40, 'x')], [3 << 8, 0, 255 << 8, 0])
         d = Domain('ssh://flood')
         answers: list[str] = []
@@ -1512,18 +1504,27 @@ class TestDomains(BaseTest):
             self.assertNotIn('BASH_ENV', kw['env'])
         with patch('kitty.window.get_boss') as boss:
             Window.handle_remote_file(window, 'h', '/file')
-            args = boss().run_kitten.call_args.args
-            self.ae(json.loads(args[-1])[:3], ['ssh', 'me@h', 23])
+            self.ae(json.loads(boss().run_kitten.call_args.args[-1])[1:], ['ssh://me@h:23'])
             child.remote_domain = 'podman://c'
             Window.handle_remote_file(window, 'h', '/file')
             self.ae(json.loads(boss().run_kitten.call_args.args[-1])[1:], ['podman://c'])
             # containers can have the same hostname as this computer
             window.open_url_handler, window.handle_remote_file = None, Mock()
-            for netloc in ('', 'localhost', get_hostname()):
-                Window.open_url(window, f'file://{netloc}/a%20b', 1)
-                self.ae(window.handle_remote_file.call_args.args[1], '/a b')
-            self.ae(window.handle_remote_file.call_count, 3)
+            window.handle_remote_file_url = partial(Window.handle_remote_file_url, window)
+            # hyperlinks and URLs in the text
+            for hyperlink_id in (1, 0):
+                for netloc in ('', 'localhost', get_hostname()):
+                    window.handle_remote_file.reset_mock()
+                    Window.open_url(window, f'FILE://{netloc}/a%20b', hyperlink_id)
+                    self.ae(window.handle_remote_file.call_args.args[1], '/a b')
             boss().open_url.assert_not_called()
+            # text that does not say it is a file is not treated as one
+            window.handle_remote_file.reset_mock()
+            for url in ('/a/b:12', 'https://h/a'):
+                Window.open_url(window, url, 0)
+                self.ae(boss().open_url.call_args.args[0], url)
+            window.handle_remote_file.assert_not_called()
+            boss().open_url.reset_mock()
             boss().run_kitten.reset_mock()
             child.foreground_processes = processes(['ssh', 'x'])
             Window.handle_remote_file(window, 'x', '/file')

@@ -8,6 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kovidgoyal/kitty/kittens/ssh"
+	"github.com/kovidgoyal/kitty/tools/cmd/domain"
 )
 
 // Must match kittens/remote_file/main.py is_ssh_kitten_sentinel
@@ -18,7 +21,9 @@ const is_domain_sentinel = `!#*&$#($domain)(##$`
 
 type SSHConnectionData struct {
 	// The address of a domain that is not reached using ssh, such as one in a container
-	Domain           string
+	Domain string
+	// The options for ssh of a domain that is reached using it
+	SSHOptions       []string
 	Binary           string
 	Hostname         string
 	Port             int
@@ -38,7 +43,16 @@ func parse_conn_data(raw string) (*SSHConnectionData, error) {
 	first, _ := items[0].(string)
 	ans := &SSHConnectionData{}
 	if first == is_domain_sentinel {
-		ans.Domain, _ = items[1].(string)
+		address, _ := items[1].(string)
+		if !strings.HasPrefix(address, "ssh:") {
+			ans.Domain = address
+			return ans, nil
+		}
+		var err error
+		ans.Binary = ssh.SSHExe()
+		if ans.Hostname, ans.SSHOptions, err = domain.SSHOptionsFor(address); err != nil {
+			return nil, err
+		}
 		return ans, nil
 	}
 	if first == is_ssh_kitten_sentinel {
@@ -86,6 +100,8 @@ func (c *SSHConnectionData) cmd_prefix() []string {
 		c.Binary, "-o", fmt.Sprintf("ControlPath=~/.ssh/kitty-rf-%d-%%C", os.Getpid()),
 		"-o", "TCPKeepAlive=yes", "-o", "ControlPersist=yes",
 	}
+	// ssh uses the first value of an option, so these cannot override the above
+	ans = append(ans, c.SSHOptions...)
 	if c.Port > 0 {
 		ans = append(ans, "-p", fmt.Sprint(c.Port))
 	}

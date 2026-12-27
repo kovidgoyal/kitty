@@ -28,6 +28,10 @@ transferred to the remote computer. Note that this happens without needing
 to install *any* special software on the server, beyond :program:`ls` that
 supports hyperlinks.
 
+The same happens when clicking a ``file://`` URL in the text, as long as it is
+known to be from another computer, because of its hostname or because the window
+is running in a :ref:`domain <domain_files>` on another computer.
+
 .. seealso:: See the :ref:`edit-in-kitty <edit_file>` command
 
 .. seealso:: See the :doc:`transfer` kitten

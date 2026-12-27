@@ -105,6 +105,45 @@ func ssh_command(address Address, use_askpass bool) (*bridge_command, error) {
 	return &bridge_command{cmd: exec.Command(c.Argv[0], c.Argv[1:]...), input: c.Input}, nil
 }
 
+// The host and the options to run a command on the computer of a domain that
+// uses ssh, connecting as the domain does
+func SSHOptionsFor(spec string) (host string, ans []string, err error) {
+	address, err := ParseAddress(spec)
+	if err != nil {
+		return "", nil, err
+	}
+	if address.Scheme != "ssh" {
+		return "", nil, fmt.Errorf("The domain %s does not use ssh", address)
+	}
+	options, err := shlex.Split(address.Options)
+	if err != nil {
+		return "", nil, err
+	}
+	ssh_args, _, _, _, err := ssh.ParseSSHArgs(append(options, "--", address.Host), "--kitten")
+	if err != nil {
+		return "", nil, err
+	}
+	// Forwardings belong to the connection of the domain, which already has them
+	ans = []string{"-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes"}
+	for i := 0; i < len(ssh_args); i++ {
+		// -S overrides any ControlPath, and a shared connection of the user must not be closed
+		if ssh_args[i] == "-S" {
+			i++
+			continue
+		}
+		ans = append(ans, ssh_args[i])
+	}
+	// The contents of files must not be changed by a terminal
+	ans = append(ans, "-T")
+	if address.User != "" {
+		ans = append(ans, "-l", address.User)
+	}
+	if address.Port != "" {
+		ans = append(ans, "-p", address.Port)
+	}
+	return address.Host, ans, nil
+}
+
 type connector struct {
 	address     Address
 	use_askpass bool

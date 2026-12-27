@@ -13,7 +13,7 @@ from ..tui.handler import result_handler
 # Must match kittens/remote_file/ssh.go is_ssh_kitten_sentinel. Kept importable
 # here because kitty/window.py:handle_remote_file imports it directly.
 is_ssh_kitten_sentinel = '!#*&$#($ssh-kitten)(##$'
-# Followed by the address of a domain that is not reached using ssh, must match kittens/remote_file/ssh.go
+# Followed by the address of a domain, must match kittens/remote_file/ssh.go
 is_domain_sentinel = '!#*&$#($domain)(##$'
 
 

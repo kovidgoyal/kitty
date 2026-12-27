@@ -69,6 +69,9 @@ print(' '.join(map(str, buf)))"""),
         t('ssh -p 33 main', port=33)
         t('ssh -p 34 ssh://un@ip:33/', host='un@ip', port=34)
         t('ssh --kitten=one -p 12 --kitten two -ix main', identity_file='x', port=12, extra_args=(('--kitten', 'one'), ('--kitten', 'two')))
+        # only the value of -i is the identity file
+        q = get_connection_data('ssh -i ident -o User=a -l bob -p 3 main'.split())
+        self.ae(q, SSHConnectionData('ssh', 'main', 3, os.path.abspath('ident')))
         self.assertTrue(runtime_dir())
 
     @property
