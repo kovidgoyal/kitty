@@ -363,6 +363,9 @@ func get_file_data(
 			ds := s
 			if x.path != local_path {
 				if err := unix.Lstat(x.path, &ds); err != nil || ds.Mode&unix.S_IFMT != unix.S_IFDIR {
+					if err != nil && on_error != nil {
+						on_error(fmt.Errorf("Not copied: %s with error: %w", x.path, err))
+					}
 					continue
 				}
 			}
@@ -370,6 +373,9 @@ func get_file_data(
 			if err != nil {
 				if x.path == local_path {
 					return err
+				}
+				if on_error != nil {
+					on_error(fmt.Errorf("Not copied: %w", err))
 				}
 				continue
 			}

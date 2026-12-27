@@ -577,7 +577,12 @@ the file, :sc:`reload the config <reload_config_file>`.
     Nothing is copied into a home directory that a container shares with this
     computer, as :program:`distrobox` does by default, since that would change
     your files here. To find out if it is shared, a temporary file is created in
-    your home directory. What cannot be copied is skipped and you are notified.
+    your home directory. In :program:`distrobox` containers, nothing is copied
+    into your home directory, :file:`/tmp`, :file:`/run/host` and the
+    directories for mounts either, even when the container has a home of its own.
+    Other directories of this computer that are mounted in a container are not
+    detected, so do not copy into them. What cannot be copied is skipped and you
+    are notified.
 
 ``color_scheme``, ``color_scheme_dark``, ``color_scheme_light``, ``color_scheme_no_preference``
     The colors of the windows in the domain, with the same syntax as

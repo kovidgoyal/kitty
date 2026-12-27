@@ -451,14 +451,19 @@ func (k *kitty_connector) report_problem(err error) {
 	}
 }
 
+// Must be called with the mutex held
+func (k *kitty_connector) send_problems() {
+	if len(k.problems) > 0 {
+		// failing means kitty is gone, which is noticed elsewhere
+		_ = k.send_event(event_copy_problems, copy_problems_event{k.problems})
+	}
+}
+
 // Called before the mux sends anything on control
 func (k *kitty_connector) connected() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if len(k.problems) > 0 {
-		// kitty being gone is noticed by the mux
-		_ = k.send_event(event_copy_problems, copy_problems_event{k.problems})
-	}
+	k.send_problems()
 	k.is_connected = true
 	k.prompt.finish()
 }
@@ -536,6 +541,7 @@ func run_connector_for_kitty(address Address, control_fd, prompt_fd int, is_inte
 	if k.needs_user != "" {
 		e = connect_failed_event{Message: k.needs_user, NeedsUser: true}
 	}
+	k.send_problems()
 	if err = k.send_event(event_connect_failed, e); errors.Is(err, unix.EPIPE) {
 		return nil // kitty gave up on this attempt
 	}

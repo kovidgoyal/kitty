@@ -2447,6 +2447,13 @@ class Window:
             self.color_domain = self.child.domain_address
             self.apply_domain_colors()
 
+    def show_domain_colors_of(self, under: 'Window') -> None:
+        """For overlays that copied their colors from a window other than the one they are over"""
+        address = self.child.domain_address or under.color_domain
+        if self.color_domain != address:
+            self.color_domain = address
+            self.apply_domain_colors()
+
     def apply_domain_colors(self, scheme: ColorSchemes | None = None, *, notify_on_bg_change: bool = True) -> None:
         """Set the colors of color_domain, from domains.conf"""
         bg_before = self.background_state() if notify_on_bg_change else None

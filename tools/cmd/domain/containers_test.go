@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -71,7 +72,7 @@ func TestDomainSendKitten(t *testing.T) {
 	t.Setenv(static_kitten_env_var, path)
 	run := func(output string) (sent, rest string, err error) {
 		f := &fake_container{Reader: strings.NewReader(output)}
-		err = answer_bootstrap_script(f, ssh.DomainFiles{})
+		err = answer_bootstrap_script(f, Address{}, ssh.DomainFiles{})
 		data, rerr := io.ReadAll(f.Reader)
 		if rerr != nil {
 			t.Fatal(rerr)
@@ -97,5 +98,83 @@ func TestDomainSendKitten(t *testing.T) {
 	}
 	if _, _, err = run(strings.Repeat("x\n", max_before_greeting)); err == nil || !strings.Contains(err.Error(), "too much output") {
 		t.Errorf("Unexpected error: %v", err)
+	}
+}
+
+// The part of the bootstrap script that receives files, with sh, against what answers it
+func TestDomainContainerFiles(t *testing.T) {
+	local := t.TempDir()
+	t.Setenv("HOME", local)
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(source, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	instructions, errs := (&ssh.DomainSettings{Copy: []string{"--dest sub/copied " + source}}).CopyInstructions()
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	script := strings.Replace(container_bootstrap_script, "\nkitty_domain_main\n", "\n", 1)
+	script += "dir=$1\nreceive_files\necho " + container_run_bridge + "\n"
+	run := func(container_home string) (problems []string) {
+		t.Helper()
+		cmd := exec.Command("sh", "-c", script, "sh", t.TempDir())
+		cmd.Env = []string{"HOME=" + container_home, "PATH=/usr/bin:/bin"}
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		stream := &stdio_stream{stdout, stdin}
+		err = answer_bootstrap_script(stream, Address{}, ssh.DomainFiles{
+			Extra: instructions, OnError: func(err error) { problems = append(problems, err.Error()) },
+		})
+		_ = stdin.Close()
+		if werr := cmd.Wait(); err != nil || werr != nil {
+			t.Fatal(err, werr)
+		}
+		if markers, err := filepath.Glob(filepath.Join(local, ".kitty-domain-home-check-*")); err != nil || len(markers) != 0 {
+			t.Fatal("The marker was not removed", markers, err)
+		}
+		return
+	}
+	copied := func(home string) bool {
+		data, err := os.ReadFile(filepath.Join(home, "sub/copied"))
+		return err == nil && string(data) == "new"
+	}
+	if problems := run(local); len(problems) != 1 || copied(local) {
+		t.Errorf("Copied into a shared home directory, problems: %v", problems)
+	}
+	remote := t.TempDir()
+	if problems := run(remote); len(problems) != 0 || !copied(remote) {
+		t.Errorf("Not copied into a separate home directory, problems: %v", problems)
+	}
+	// a file where a directory is needed makes installing fail
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, "sub"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(broken, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(broken, 0o700) }()
+	if problems := run(broken); os.Geteuid() != 0 && (len(problems) != 1 || !strings.Contains(problems[0], "Failed to copy")) {
+		t.Errorf("Unexpected problems: %v", problems)
+	}
+
+	// each request is answered only once
+	for _, x := range []string{container_check_home, container_send_files + "no:/x"} {
+		f := &fake_container{Reader: strings.NewReader(x + "\n" + x + "\n")}
+		if err := answer_bootstrap_script(f, Address{}, ssh.DomainFiles{}); err == nil || !strings.Contains(err.Error(), "twice") {
+			t.Errorf("Unexpected error: %v", err)
+		}
+	}
+	if markers, _ := filepath.Glob(filepath.Join(local, ".kitty-domain-home-check-*")); len(markers) != 0 {
+		t.Error("The marker was not removed", markers)
 	}
 }

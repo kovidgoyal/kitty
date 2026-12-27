@@ -1541,6 +1541,9 @@ class Tab:  # {{{
         )
         window.creation_spec = cs
         window.restored_scrollback = restored_scrollback
+        if copy_colors_from is not None and overlay_for is not None and (under := self.windows.id_map.get(overlay_for)) is not None:
+            if under is not copy_colors_from:
+                window.show_domain_colors_of(under)
         # Before adding the window, so that it can take the focus from another modal popup
         self.init_modal_state(window, floating, overlay_for)
         # Must add child before laying out so that resize_pty succeeds

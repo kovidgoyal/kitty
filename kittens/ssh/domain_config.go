@@ -104,18 +104,37 @@ func (s *DomainSettings) Colors() (map[string]map[string]any, error) {
 	return color_scheme_payload(s.ColorScheme, s.ColorSchemeDark, s.ColorSchemeLight, s.ColorSchemeNoPreference)
 }
 
-// Remove those that would write into home, for containers that share it with
-// this computer, as that would change the files of the user on it
-func FilesOutsideHome(instructions []*CopyInstruction, home string) (ans []*CopyInstruction, skipped []error) {
+// Whether path is dir or inside it
+func is_within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+// Remove those that would write into a directory that a container shares with
+// this computer, as that would change the files of the user on it. The home
+// directory of the container can be inside a shared directory, without being
+// shared itself, in which case it can be written to.
+func FilesNotShared(instructions []*CopyInstruction, container_home string, shared []string) (ans []*CopyInstruction, skipped []error) {
+	container_home = path.Clean(container_home)
 	for _, ci := range instructions {
 		dest, found := strings.CutPrefix(ci.arcname, "home/")
 		if found {
-			dest = path.Join(home, dest)
+			dest = path.Join(container_home, dest)
 		} else {
 			dest = path.Clean(strings.TrimPrefix(ci.arcname, "root"))
 		}
-		if rel, err := filepath.Rel(home, dest); err == nil && filepath.IsLocal(rel) {
-			skipped = append(skipped, fmt.Errorf("Not copied: %s as the home directory is shared with this computer", ci.local_path))
+		if slices.ContainsFunc(shared, func(dir string) bool {
+			// copying a directory into a parent of dir can also write into it
+			if is_within(dir, dest) {
+				return true
+			}
+			if !is_within(dest, dir) {
+				return false
+			}
+			is_in_own_home := container_home != dir && is_within(container_home, dir) && is_within(dest, container_home)
+			return !is_in_own_home
+		}) {
+			skipped = append(skipped, fmt.Errorf("Not copied: %s as %s is, or could be, shared with this computer", ci.local_path, dest))
 		} else {
 			ans = append(ans, ci)
 		}

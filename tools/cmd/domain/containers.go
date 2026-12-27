@@ -254,12 +254,12 @@ func container_bridge_command(address Address, files ssh.DomainFiles) (*bridge_c
 		b.WriteString(x[0] + "=" + utils.QuoteStringForSH(x[1]) + "\n")
 	}
 	b.WriteString(container_bootstrap_script)
-	converse := func(stream io.ReadWriter) error { return answer_bootstrap_script(stream, files) }
+	converse := func(stream io.ReadWriter) error { return answer_bootstrap_script(stream, address, files) }
 	return &bridge_command{cmd: cmd, input: b.String(), converse: converse}, nil
 }
 
 // Answer the bootstrap script until it runs the bridge, sending it what it asks for
-func answer_bootstrap_script(stream io.ReadWriter, files ssh.DomainFiles) error {
+func answer_bootstrap_script(stream io.ReadWriter, address Address, files ssh.DomainFiles) error {
 	var problem error
 	report := files.OnError
 	if report == nil {
@@ -267,6 +267,7 @@ func answer_bootstrap_script(stream io.ReadWriter, files ssh.DomainFiles) error 
 	}
 	// A file in the home directory, to find out if the container shares it
 	marker := ""
+	checked_home, sent_files := false, false
 	remove_marker := func() {
 		if marker != "" {
 			_ = os.Remove(marker)
@@ -286,19 +287,29 @@ func answer_bootstrap_script(stream io.ReadWriter, files ssh.DomainFiles) error 
 			return nil
 		}
 		if line == container_check_home {
+			if checked_home { // each would create a file
+				return errors.New("The container asked to check the home directory twice")
+			}
+			checked_home = true
 			name := ""
 			if f, err := os.CreateTemp(utils.Expanduser("~"), ".kitty-domain-home-check-*"); err == nil {
 				marker, name = f.Name(), filepath.Base(f.Name())
 				_ = f.Close()
+			} else {
+				report(fmt.Errorf("Failed to check if the container shares the home directory, assuming it does: %w", err))
 			}
 			if _, err = io.WriteString(stream, name+"\n"); err != nil {
 				return err
 			}
 		}
 		if spec, found := strings.CutPrefix(line, container_send_files); found {
+			if sent_files {
+				return errors.New("The container asked for the files twice")
+			}
+			sent_files = true
 			shared, home, _ := strings.Cut(spec, ":")
 			// assumed to be shared if that cannot be checked
-			err = send_files(stream, files.Extra, home, shared != "no" || marker == "", report)
+			err = send_files(stream, files.Extra, home, shared_directories(address, home, shared != "no" || marker == ""), report)
 			remove_marker()
 			if err != nil {
 				return err
@@ -338,14 +349,27 @@ var go_architectures = map[string]string{
 	"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64", "armv8l": "arm", "armv7l": "arm", "arm": "arm", "i386": "386", "i686": "386",
 }
 
-// Failing to read the files does not prevent connecting
-func send_files(w io.Writer, files []*ssh.CopyInstruction, container_home string, is_home_shared bool, report func(error)) error {
+// The directories of the container whose files are those of this computer
+func shared_directories(address Address, container_home string, is_home_shared bool) (ans []string) {
+	local := []string{utils.Expanduser("~")}
+	if q, err := filepath.EvalSymlinks(local[0]); err == nil && q != local[0] {
+		local = append(local, q)
+	}
 	if is_home_shared {
-		var skipped []error
-		files, skipped = ssh.FilesOutsideHome(files, container_home)
-		for _, err := range skipped {
-			report(err)
-		}
+		ans = append(append(ans, container_home), local...)
+	}
+	// distrobox also mounts these, even when the container has a home of its own
+	if address.Scheme == "distrobox" {
+		ans = append(append(ans, local...), "/run/host", "/tmp", "/mnt", "/media", "/run/media", "/var/mnt")
+	}
+	return
+}
+
+// Failing to read the files does not prevent connecting
+func send_files(w io.Writer, files []*ssh.CopyInstruction, container_home string, shared []string, report func(error)) error {
+	files, skipped := ssh.FilesNotShared(files, container_home, shared)
+	for _, err := range skipped {
+		report(err)
 	}
 	var data []byte
 	if len(files) > 0 {

@@ -1698,6 +1698,33 @@ class TestDomains(BaseTest):
                 wait()
             self.ae((applied, len(problems)), ([], 1))
 
+    def test_domain_copy_problems(self):
+        from unittest.mock import patch
+
+        from kitty.fast_data_types import set_boss
+
+        shown = []
+        set_boss(SimpleNamespace(notification_manager=SimpleNamespace(send_domain_problem_notification=lambda *a: shown.append(a))))
+        self.addCleanup(set_boss, None)
+        d, connections, results, request, respond = self.fake_domain()
+        request('list')
+        connection = connections[-1]
+        d.on_connection_opened(connection)
+
+        def problems(*messages):
+            d.on_message(json.dumps({'event': 'copy-problems', 'result': {'messages': messages}}).encode())
+
+        with patch('kitty.domains.log_error'):
+            problems('a\x1b]b', 'x' * 1000, *'cdefg')
+            problems('again')
+        self.ae(len(shown), 1)
+        self.ae(shown[0][2].split('\n'), ['a]b', 'x' * 300, 'c', 'd', 'e', 'and 2 more'])
+        # the daemon cannot cause them once connected
+        connection.has_shown_problems = False
+        respond(connection, 'hello')
+        problems('spoofed')
+        self.ae(len(shown), 1)
+
     def test_domain_address(self):
         from kitty.domains import address_of_domain, names_of_domain
         from kitty.options.utils import NamedDomain, domain, parse_domain_address

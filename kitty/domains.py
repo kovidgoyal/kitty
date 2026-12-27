@@ -398,6 +398,8 @@ class Connection:
     peer_id = 0
     # For the window in which the user logs in
     prompt_fd = -1
+    # Whether problems copying files have been shown
+    has_shown_problems = False
     # On the computer the daemon runs on, known once it has answered
     daemon_pid = 0
 
@@ -764,7 +766,13 @@ class Domain:
             self.disconnect(cast(str, data['message']), NEEDS_USER if data.get('needs_user') else DISCONNECTED)
             return
         if event == 'copy-problems':
+            # The connector sends them before anything from the daemon, which
+            # must not be able to cause notifications
+            c = self.connection
+            if c is None or c.is_established or c.has_shown_problems:
+                return
             if isinstance(messages := data.get('messages'), list):
+                c.has_shown_problems = True
                 self.notify_problems('Problems copying files to a domain', [str(x) for x in messages])
             return
         if event == 'remote-control':

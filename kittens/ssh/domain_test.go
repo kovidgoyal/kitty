@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -260,6 +261,9 @@ func TestDomainCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(filepath.Join(dir, "c-private"), 0); err != nil {
+		t.Fatal(err)
+	}
 	files, errs := (&DomainSettings{Copy: []string{"--dest d " + dir, "--dest ../up " + source, "--dest ok " + source}}).CopyInstructions()
 	if len(errs) != 0 {
 		t.Fatal(errs)
@@ -281,7 +285,7 @@ func TestDomainCopy(t *testing.T) {
 		}
 		names = append(names, h.Name)
 	}
-	expected_problems := 2
+	expected_problems := 3
 	if os.Geteuid() == 0 {
 		expected_problems = 1 // root can read everything
 	}
@@ -289,13 +293,34 @@ func TestDomainCopy(t *testing.T) {
 		t.Errorf("Unexpected files: %v with problems: %v", names, problems)
 	}
 
-	// nothing is written into a home directory that is shared with this computer
-	files, errs = (&DomainSettings{Copy: []string{"--dest .bashrc " + source, "--dest elsewhere " + source, "--dest /etc/x " + source}}).CopyInstructions()
-	if len(errs) != 0 {
-		t.Fatal(errs)
-	}
-	outside, skipped := FilesOutsideHome(files, "/container/home")
-	if len(skipped) != 2 || len(outside) != 1 || outside[0] != files[2] {
-		t.Errorf("Unexpected files to copy into a shared home directory: %v skipping: %v", outside, skipped)
+	// nothing is written into what is shared with this computer
+	for _, x := range []struct {
+		dest, container_home string
+		shared               []string
+		is_skipped           bool
+	}{
+		{".bashrc", "/home/u", []string{"/home/u"}, true},
+		{"/etc/x", "/home/u", []string{"/home/u"}, false},
+		{"/home", "/home/u", []string{"/home/u"}, true},     // a parent of the shared directory
+		{".bashrc", "/boxes/x", []string{"/home/u"}, false}, // a home of its own
+		{"/home/u/.bashrc", "/boxes/x", []string{"/home/u"}, true},
+		{".bashrc", "/home/u/boxes/x", []string{"/home/u", "/tmp"}, false}, // inside the shared one
+		{".", "/home/u/boxes/x", []string{"/home/u"}, false},
+		{"/home/u/y", "/home/u/boxes/x", []string{"/home/u"}, true},
+		{"/tmp/y", "/home/u/boxes/x", []string{"/home/u", "/tmp"}, true},
+		{".bashrc", "/tmp/h", []string{"/tmp/h", "/tmp"}, true},
+		{".bashrc", "/home", []string{"/home/u"}, false},
+		{"u/.bashrc", "/home", []string{"/home/u"}, true},
+		{".bashrc", "/root", nil, false},
+	} {
+		arcname := "home/" + x.dest
+		if filepath.IsAbs(x.dest) {
+			arcname = "root" + x.dest
+		}
+		ci := &CopyInstruction{local_path: source, arcname: path.Clean(arcname)}
+		ok, skipped := FilesNotShared([]*CopyInstruction{ci}, x.container_home, x.shared)
+		if (len(skipped) == 1) != x.is_skipped || len(ok)+len(skipped) != 1 {
+			t.Errorf("Unexpected result for: %#v skipped: %v", x, skipped)
+		}
 	}
 }

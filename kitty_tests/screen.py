@@ -2067,6 +2067,7 @@ class TestScreen(BaseTest):
             def __init__(self, window_id, screen, domain_address=''):
                 self.id, self.os_window_id, self.screen = window_id, 0, screen
                 self.color_domain = domain_address
+                self.child = SimpleNamespace(domain_address='')
                 self.session_color_schemes = SessionColorSchemes()
                 self.watchers = Watchers()
                 screen.callbacks.report_color_scheme_preference = self.report_color_scheme_preference
@@ -2112,6 +2113,15 @@ class TestScreen(BaseTest):
             self.ae(int(in_domain.screen.color_profile.default_bg), 0xEEEEEE)
             boss.on_system_color_scheme_change('dark', False)
             self.ae(int(in_domain.screen.color_profile.default_bg), 0x222222)
+            # overlays take the domain colors of the window they are over
+            over = TestWindow(4, self.create_screen(), 'local:x')
+            over.show_domain_colors_of(plain)
+            self.ae((over.color_domain, int(over.screen.color_profile.default_bg)), ('', int(plain.screen.color_profile.default_bg)))
+            with patch('kitty.window.get_boss', return_value=boss):
+                over.show_domain_colors_of(in_domain)
+                self.ae(over.color_domain, 'local:x')
+                over.forget_inherited_domain_colors()
+                self.ae(over.color_domain, '')
             self.ae(plain.screen.callbacks.wtcbuf, b'\x1b[?997;1n')
             self.ae(ssh.screen.callbacks.wtcbuf, b'')
             parse_bytes(ssh.screen, b'\x1b[?996n')
