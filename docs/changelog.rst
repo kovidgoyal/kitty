@@ -297,6 +297,11 @@ Detailed list of changes
 - Fix changes to text attributes made with DECCARA not being displayed until
   more text is written, and text made blinking with it not blinking
 
+- Fix resetting mode 1048 saving the cursor instead of restoring it, restoring
+  the cursor when it was not saved not turning off text attributes and cursor
+  position reports being on the next row after writing in the last column when
+  auto wrap is turned off
+
 - Fix various keyboard, mouse, touch and drag and drop problems on Wayland, X11,
   XWayland and macOS, including with input methods and text expanders
   (:iss:`10938`, :iss:`10944`, :pull:`10993`, :iss:`11113`, :iss:`11180`)

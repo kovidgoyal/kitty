@@ -468,6 +468,7 @@ func (self *Screen) RestoreCursor() {
 	sp := self.savepoint()
 	if !sp.valid {
 		self.CursorPosition(1, 1)
+		self.Cursor.Style = CellStyle{}
 		self.set_mode_from_const(DECOM, false)
 		self.set_mode_from_const(DECSCNM, false)
 		self.charset = charset_state{}
