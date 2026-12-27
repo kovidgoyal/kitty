@@ -7966,7 +7966,7 @@ screen_has_selection(Screen *self) {
     for (size_t i = 0; i < self->selections.count; i++) {
         Selection *s = self->selections.items + i;
         if (!is_selection_empty(s)) {
-            iteration_data(s, &idata, self->columns, -self->historybuf->count, self->scrolled_by);
+            render_iteration_data(self, s, &idata);
             if (!iteration_data_is_empty(self, &idata)) return true;
         }
     }

@@ -829,6 +829,17 @@ class TestScreen(BaseTest):
             s.update_selection(5, y, True, True, True)
             self.ae(len(s.text_for_selection()), last - first + 1, y)
 
+    def test_no_selection_after_its_text_leaves_the_scrollback(self):
+        s = self.create_screen(cols=5, lines=5, scrollback=10)
+        parse_bytes(s, b'abc\r\n' * 20)
+        s.scroll(100, True)
+        s.start_selection(0, 0)
+        s.update_selection(2, 0)
+        self.assertTrue(s.has_selection())
+        parse_bytes(s, b'x\r\n')
+        self.ae(s.text_for_selection(), ())
+        self.assertFalse(s.has_selection())
+
     def test_selection_not_dirty_after_render(self):
         # Regression test for https://github.com/kovidgoyal/kitty/issues/10714
         # selections were considered dirty on every frame when scrolled back,
