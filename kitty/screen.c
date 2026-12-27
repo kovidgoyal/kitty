@@ -6209,6 +6209,8 @@ remove_characters(Screen *self, index_type at, index_type num, index_type y, boo
     linebuf_init_cells(self->linebuf, y, &cp, NULL);
     // left shift
     for (index_type i = at; i < self->columns - num; i++) cp[i] = cp[i + num];
+    // the last cell of the line has moved
+    if (num < self->columns - at) cp[self->columns - num - 1].next_char_was_wrapped = false;
     linebuf_mark_line_dirty(self->linebuf, y);
     nuke_incomplete_single_line_multicell_chars_in_range(self, at, self->columns, y, replace_with_spaces);
 }

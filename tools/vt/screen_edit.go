@@ -419,6 +419,7 @@ func (self *Screen) DeleteCharacters(count uint) {
 	cells := self.linebuf.Line(y).Cells
 	for i := x; i < self.columns-num; i++ {
 		cells[i] = cells[i+num]
+		cells[i].W1.Set_next_char_was_wrapped(0)
 	}
 	self.nuke_incomplete_single_line_multicell_chars_in_range(x, self.columns, y, false)
 	self.linebuf.Line(y).apply_cursor(&self.Cursor, self.columns-num, num, true)

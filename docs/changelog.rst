@@ -381,6 +381,8 @@ Detailed list of changes
 - Fix lines that are moved next to a wrapped line by scrolling, inserting or deleting lines
   being joined to it when resizing or copying
 
+- Fix a line being joined to the next one when resizing after characters are deleted in it
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
