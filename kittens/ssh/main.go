@@ -227,6 +227,8 @@ type connection_data struct {
 	dont_create_shm    bool
 	// There is no tty on the remote host, the data is sent to the STDIN of the bootstrap script
 	read_from_stdin bool
+	// If not nil, files that cannot be copied are skipped, after calling it
+	on_copy_error func(error)
 
 	shm_name         string
 	script_type      string
@@ -317,11 +319,8 @@ func make_tarfile(cd *connection_data, get_local_env func(string) (string, bool)
 		}
 		return
 	}
-	for _, ci := range cd.host_opts.Copy {
-		err = ci.get_file_data(add, seen)
-		if err != nil {
-			return nil, err
-		}
+	if err = add_copy_files(cd.host_opts.Copy, add, seen, cd.on_copy_error); err != nil {
+		return nil, err
 	}
 	type fe struct {
 		arcname string

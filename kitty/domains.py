@@ -23,7 +23,7 @@ from uuid import uuid4
 from .child import BaseChild, PreparedCommand, ProcessDesc
 from .colors import parse_color_scheme_variants
 from .config import atomic_save
-from .constants import cache_dir, clear_handled_signals, config_dir, kitten_exe, str_version, version
+from .constants import appname, cache_dir, clear_handled_signals, config_dir, kitten_exe, str_version, version
 from .fast_data_types import (
     COLOR_LAYER_DOMAIN,
     GLFW_FKEY_ENTER,
@@ -747,12 +747,25 @@ class Domain:
             callback(msg.get('result') or {}, None if e is None else DomainError(e['code'], e['message']))
         self.disconnect_if_unused()
 
+    def notify_problems(self, title: str, messages: Sequence[str]) -> None:
+        # they can be from another computer
+        shown = [''.join(c for c in m[:300] if c.isprintable()) for m in messages[:5]]
+        if len(messages) > len(shown):
+            shown.append(f'and {len(messages) - len(shown)} more')
+        for m in shown:
+            log_error(f'{title}: {self.address}: {m}')
+        get_boss().notification_manager.send_domain_problem_notification(title, self.address, '\n'.join(shown))
+
     def on_event(self, event: str, data: Result) -> None:
         if event == 'prompt':
             self.show_prompt()
             return
         if event == 'connect-failed':
             self.disconnect(cast(str, data['message']), NEEDS_USER if data.get('needs_user') else DISCONNECTED)
+            return
+        if event == 'copy-problems':
+            if isinstance(messages := data.get('messages'), list):
+                self.notify_problems('Problems copying files to a domain', [str(x) for x in messages])
             return
         if event == 'remote-control':
             self.on_remote_control_command(cast(RemoteControlCommand, data))
@@ -1021,7 +1034,8 @@ class Domains:
     def read_colors(self, address: str) -> None:
         # A kitten reads them, as it can load themes, which can need downloading them
         request = self.color_requests[address] = self.color_requests.get(address, 0) + 1
-        if not os.path.exists(os.path.join(config_dir, DOMAINS_CONF)):
+        # must match LoadConfig() in tools/config
+        if not any(os.path.exists(os.path.join(x, DOMAINS_CONF)) for x in (config_dir, f'/etc/xdg/{appname}')):
             self.set_colors(address, {})
             return
         cmd = [kitten_exe(), 'domain', 'colors', *(f'--domain-name={x}' for x in names_of_domain(address)), '--', address]
@@ -1040,6 +1054,8 @@ class Domains:
             output, errors = p.stdout.read(), p.stderr.read().decode('utf-8', 'replace').strip()
         if errors:
             log_error(errors)
+            if p.returncode != 0:
+                self.get(address).notify_problems('Failed to set the colors of a domain', errors.splitlines()[-1:])
         if p.returncode != 0 or request != self.color_requests.get(address):
             return
         try:
@@ -1054,7 +1070,7 @@ class Domains:
             return
         self.color_schemes[address] = colors
         for w in get_boss().all_windows:
-            if w.child.domain_address == address:
+            if w.color_domain == address:
                 w.apply_domain_colors()
         self.send_terminal_info(address)
 

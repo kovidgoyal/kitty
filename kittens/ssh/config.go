@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -311,7 +312,11 @@ func excluded(pattern, path string) bool {
 	return false
 }
 
-func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[file_unique_id]string, local_path, arcname string, exclude_patterns []string) error {
+// When on_error is not nil, the contents of directories that cannot be read are skipped after calling it
+func get_file_data(
+	callback func(h *tar.Header, data []byte) error, seen map[file_unique_id]string, local_path, arcname string, exclude_patterns []string,
+	on_error func(error),
+) error {
 	var s unix.Stat_t
 	if err := unix.Lstat(local_path, &s); err != nil {
 		return err
@@ -388,9 +393,12 @@ func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[fil
 				if e.IsDir() {
 					stack = append(stack, entry{entry_path, aname})
 				} else {
-					err = get_file_data(callback, seen, entry_path, aname, exclude_patterns)
+					err = get_file_data(callback, seen, entry_path, aname, exclude_patterns, on_error)
 					if err != nil {
-						return err
+						if on_error == nil {
+							return err
+						}
+						on_error(fmt.Errorf("Not copied: %w", err))
 					}
 				}
 			}
@@ -400,11 +408,11 @@ func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[fil
 		if prev, ok := seen[fid]; ok { // Hard link
 			return cb(&tar.Header{Typeflag: tar.TypeLink, Linkname: prev}, nil, arcname, &s)
 		}
-		seen[fid] = arcname
 		data, err := os.ReadFile(local_path)
 		if err != nil {
 			return err
 		}
+		seen[fid] = arcname // only now, as hard links must be to something that was added
 		err = cb(&tar.Header{Typeflag: tar.TypeReg}, data, arcname, &s)
 		if err != nil {
 			return err
@@ -413,12 +421,36 @@ func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[fil
 	return nil
 }
 
-func (ci *CopyInstruction) get_file_data(callback func(h *tar.Header, data []byte) error, seen map[file_unique_id]string) (err error) {
+func (ci *CopyInstruction) get_file_data(
+	callback func(h *tar.Header, data []byte) error, seen map[file_unique_id]string, on_error func(error),
+) (err error) {
 	ep := ci.exclude_patterns
 	for _, folder_name := range []string{"__pycache__", ".DS_Store"} {
 		ep = append(ep, "**/"+folder_name, "**/"+folder_name+"/**")
 	}
-	return get_file_data(callback, seen, ci.local_path, ci.arcname, ep)
+	return get_file_data(callback, seen, ci.local_path, ci.arcname, ep, on_error)
+}
+
+// Add the files of the instructions. Without on_error the first failure is returned,
+// otherwise it is called for what cannot be copied and the rest is added.
+func add_copy_files(
+	instructions []*CopyInstruction, callback func(h *tar.Header, data []byte) error, seen map[file_unique_id]string,
+	on_error func(error),
+) error {
+	for _, ci := range instructions {
+		// tar refuses to extract these, failing for all the files
+		if on_error != nil && slices.Contains(strings.Split(ci.arcname, "/"), "..") {
+			on_error(fmt.Errorf("Not copied: %s as its destination contains ..", ci.local_path))
+			continue
+		}
+		if err := ci.get_file_data(callback, seen, on_error); err != nil {
+			if on_error == nil {
+				return err
+			}
+			on_error(fmt.Errorf("Not copied: %w", err))
+		}
+	}
+	return nil
 }
 
 type ConfigSet struct {

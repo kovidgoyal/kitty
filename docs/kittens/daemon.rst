@@ -546,7 +546,7 @@ The files to copy to a domain and the colors of its windows are specified in
 
 .. code-block:: conf
 
-    domain server ssh://*@prod.*
+    domain server ssh://prod.* ssh://*@prod.*
     color_scheme Red Alert
     copy .vimrc .config/nvim
 
@@ -559,7 +559,9 @@ A ``domain`` line starts the settings for the domains that match it. It is
 followed by one or more patterns, in which ``*`` matches anything and ``?`` any
 single character. They are matched against the names of the domain from
 :opt:`domain` in :file:`kitty.conf` and its address, with and without what
-follows the first space in it. As with :file:`ssh.conf`, only the last block
+follows the first space in it. An address without a user, such as
+``ssh://prod.example.com``, does not match ``ssh://*@prod.*``, as no user is
+filled in. As with :file:`ssh.conf`, only the last block
 that matches is used, and the settings before the first ``domain`` line are for
 domains that match none. :ref:`include <include>` can be used. After changing
 the file, :sc:`reload the config <reload_config_file>`.
@@ -572,14 +574,21 @@ the file, :sc:`reload the config <reload_config_file>`.
     already connected. They replace the files that are there. This has no effect
     for ``local:`` and ``unix:`` domains. For ssh domains, the files from
     :file:`ssh.conf` are copied as well. In containers, :program:`tar` is needed.
-    With :program:`distrobox`, files that would replace themselves, in the home
-    directory it shares with this computer, are skipped.
+    Nothing is copied into a home directory that a container shares with this
+    computer, as :program:`distrobox` does by default, since that would change
+    your files here. To find out if it is shared, a temporary file is created in
+    your home directory. What cannot be copied is skipped and you are notified.
 
 ``color_scheme``, ``color_scheme_dark``, ``color_scheme_light``, ``color_scheme_no_preference``
     The colors of the windows in the domain, with the same syntax as
     :opt:`color_scheme of the ssh kitten <kitten-ssh.color_scheme>`. They apply
-    to every kind of domain. Colors from :option:`launch --color`, from the ssh
-    kitten and those set by programs take precedence over them. The
+    to every kind of domain. They take precedence over the colors from
+    :file:`kitty.conf`, themes and :code:`kitten @ set-colors --configured`, while
+    colors from :option:`launch --color`, the ssh kitten, ``set-colors`` without
+    ``--configured`` and those set by programs take precedence over them.
+    Overlays show the colors of the window they are over, when they copy its
+    colors. Otherwise, :option:`launch --copy-colors` does not copy them into
+    windows that are not in the domain. The
     ``color_scheme`` settings in :file:`ssh.conf` are not used for domains.
 
 

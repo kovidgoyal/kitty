@@ -61,13 +61,24 @@ const domain_bridge_script = `n="$0"; k="$SSH_KITTEN_KITTY_DIR/kitten"; m="${k%/
 	`printf "%s" "$e" "$u" >&2; echo >&2; ` +
 	`echo "There is no kitten that supports domains on the remote computer, install a recent version of kitty or kitten on it" >&2; exit 1`
 
+// The files to copy when connecting to a domain
+type DomainFiles struct {
+	// Whether to copy at all, which is only when the user wants to connect
+	Enabled bool
+	// In addition to those from ssh.conf
+	Extra []*CopyInstruction
+	// Called for what cannot be copied, which does not prevent connecting
+	OnError func(error)
+}
+
 // The ssh command to connect to the domain with the specified name. The settings
 // for the host in ssh.conf are used, where they make sense. When use_askpass is
 // true ssh asks for passwords and the like via kitty, using its controlling terminal.
-// Files are copied only when copy_files is true, those from ssh.conf and extra_files.
-func CommandForDomain(
-	host, user, port string, options []string, name string, use_askpass, copy_files bool, extra_files ...*CopyInstruction,
-) (*DomainCommand, error) {
+func CommandForDomain(host, user, port string, options []string, name string, use_askpass bool, files DomainFiles) (*DomainCommand, error) {
+	on_error := files.OnError
+	if on_error == nil {
+		on_error = func(err error) { fmt.Fprintln(os.Stderr, err) }
+	}
 	ssh_args, server_args, passthrough, found_extra_args, err := ParseSSHArgs(append(append([]string{}, options...), "--", host), "--kitten")
 	if err != nil {
 		return nil, fmt.Errorf("Invalid ssh options: %s with error: %w", strings.Join(options, " "), err)
@@ -94,7 +105,7 @@ func CommandForDomain(
 		return nil, err
 	}
 	for _, x := range bad_lines {
-		fmt.Fprintf(os.Stderr, "Ignoring bad config line: %s:%d with error: %s\n", x.Src_file, x.Line_number, x.Err)
+		on_error(fmt.Errorf("Ignoring bad config line: %s:%d with error: %s", x.Src_file, x.Line_number, x.Err))
 	}
 	if err = resolve_secrets(host_opts, true); err != nil {
 		return nil, err
@@ -105,8 +116,8 @@ func CommandForDomain(
 	if host_opts.Remote_kitty == Remote_kitty_no {
 		host_opts.Remote_kitty = Remote_kitty_if_needed // it is what runs the daemon
 	}
-	if copy_files {
-		host_opts.Copy = append(host_opts.Copy, extra_files...)
+	if files.Enabled {
+		host_opts.Copy = append(host_opts.Copy, files.Extra...)
 	} else {
 		host_opts.Copy = nil
 	}
@@ -125,7 +136,7 @@ func CommandForDomain(
 	cd := connection_data{
 		remote_args: []string{"exec", "sh", "-c", "'" + domain_bridge_script + "'", utils.QuoteStringForSH(net_url.PathEscape(name))},
 		host_opts:   host_opts, hostname_for_match: hostname, username: uname, literal_env: literal_env,
-		request_id: "domain", dont_create_shm: true, read_from_stdin: true,
+		request_id: "domain", dont_create_shm: true, read_from_stdin: true, on_copy_error: on_error,
 	}
 	if err = get_remote_command(&cd); err != nil {
 		return nil, err

@@ -5074,11 +5074,11 @@ class Boss:
         # notifying, so that programs are notified at most once, about the
         # final background. For the initial value the automatic theme is not
         # applied, so only windows with session color schemes can change.
-        bg_before = {w.id: w.background_state() for w in self.all_windows if w.session_color_schemes or w.child.domain_address or not is_initial_value}
+        bg_before = {w.id: w.background_state() for w in self.all_windows if w.session_color_schemes or w.color_domain or not is_initial_value}
         try:
             theme_colors.on_system_color_scheme_change(appearance, is_initial_value, notify_on_bg_change=False)
             for w in self.all_windows:
-                if w.child.domain_address:
+                if w.color_domain:
                     w.apply_domain_colors(appearance, notify_on_bg_change=False)
                 if w.session_color_schemes:
                     w.apply_session_color_scheme(appearance, notify_on_bg_change=False)

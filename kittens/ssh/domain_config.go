@@ -104,25 +104,28 @@ func (s *DomainSettings) Colors() (map[string]map[string]any, error) {
 	return color_scheme_payload(s.ColorScheme, s.ColorSchemeDark, s.ColorSchemeLight, s.ColorSchemeNoPreference)
 }
 
-// Remove those whose destination is the file itself, for containers that share
-// the home directory. Replacing a file with itself can, for example, turn a
-// symlink into a regular file.
-func FilesNotAlreadyThere(instructions []*CopyInstruction, local_home, remote_home string) []*CopyInstruction {
-	return slices.DeleteFunc(slices.Clone(instructions), func(ci *CopyInstruction) bool {
+// Remove those that would write into home, for containers that share it with
+// this computer, as that would change the files of the user on it
+func FilesOutsideHome(instructions []*CopyInstruction, home string) (ans []*CopyInstruction, skipped []error) {
+	for _, ci := range instructions {
 		dest, found := strings.CutPrefix(ci.arcname, "home/")
 		if found {
-			dest = path.Join(remote_home, dest)
+			dest = path.Join(home, dest)
 		} else {
 			dest = path.Clean(strings.TrimPrefix(ci.arcname, "root"))
 		}
-		rel, err := filepath.Rel(local_home, dest)
-		return dest == filepath.Clean(ci.local_path) && err == nil && filepath.IsLocal(rel)
-	})
+		if rel, err := filepath.Rel(home, dest); err == nil && filepath.IsLocal(rel) {
+			skipped = append(skipped, fmt.Errorf("Not copied: %s as the home directory is shared with this computer", ci.local_path))
+		} else {
+			ans = append(ans, ci)
+		}
+	}
+	return
 }
 
 // A gzipped tarball of the files, with those for the home directory in home and
 // the rest in root, along with the shell functions to move them into place
-func CopyArchive(instructions []*CopyInstruction) ([]byte, error) {
+func CopyArchive(instructions []*CopyInstruction, on_error func(error)) ([]byte, error) {
 	w := bytes.Buffer{}
 	gw := gzip.NewWriter(&w)
 	tw := tar.NewWriter(gw)
@@ -134,10 +137,8 @@ func CopyArchive(instructions []*CopyInstruction) ([]byte, error) {
 		return
 	}
 	seen := make(map[file_unique_id]string, len(instructions))
-	for _, ci := range instructions {
-		if err := ci.get_file_data(add, seen); err != nil {
-			return nil, err
-		}
+	if err := add_copy_files(instructions, add, seen, on_error); err != nil {
+		return nil, err
 	}
 	utils_sh := shell_integration.Data()["shell-integration/ssh/bootstrap-utils.sh"].Data
 	if err := add(&tar.Header{Typeflag: tar.TypeReg, Name: "bootstrap-utils.sh", Mode: 0o644, Size: int64(len(utils_sh)), Format: tar.FormatPAX}, utils_sh); err != nil {

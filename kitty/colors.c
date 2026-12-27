@@ -527,11 +527,12 @@ color_layer(ColorProfile *self, ColorLayerType layer) {
 
 // The configured color layers above the specified layer, in order, terminated by NULL
 static void
-color_layers_above(ColorProfile *self, ColorLayerType layer, ColorLayer *ans[4]) {
+color_layers_above(ColorProfile *self, ColorLayerType layer, ColorLayer *ans[3]) {
     unsigned n = 0;
     switch (layer) {
-        case COLOR_LAYER_GLOBAL: ans[n++] = &self->domain_layer;  /* fallthrough */
-        case COLOR_LAYER_DOMAIN: ans[n++] = &self->window_layer;  /* fallthrough */
+        // The domain layer is left alone, it is configuration that is per window
+        case COLOR_LAYER_DOMAIN:
+        case COLOR_LAYER_GLOBAL: ans[n++] = &self->window_layer;  /* fallthrough */
         case COLOR_LAYER_WINDOW: ans[n++] = &self->session_layer; /* fallthrough */
         case COLOR_LAYER_SESSION:
         case COLOR_LAYER_OVERRIDE: break;
@@ -552,7 +553,7 @@ patch_color_table(const char *key, PyObject *profiles, PyObject *spec, size_t wh
                 l->color_table[which] = color;
                 mask_set(l->color_table_mask, which);
                 if (clear_upper_layers) {
-                    ColorLayer *upper[4];
+                    ColorLayer *upper[3];
                     color_layers_above(self, layer, upper);
                     for (ColorLayer **u = upper; *u; u++) mask_clear((*u)->color_table_mask, which);
                     mask_clear(self->overridden_color_table_mask, which);
@@ -577,7 +578,7 @@ patch_mark_color(const char *key, PyObject *profiles, PyObject *spec, size_t whi
             if (l) {
                 mc(l->mark_colors) = color;
                 if (clear_upper_layers) {
-                    ColorLayer *upper[4];
+                    ColorLayer *upper[3];
                     color_layers_above(self, layer, upper);
                     for (ColorLayer **u = upper; *u; u++) mc((*u)->mark_colors).val = 0;
                     mc(self->overridden_mark_colors).val = 0;
@@ -635,7 +636,7 @@ patch_color_profiles(PyObject *module UNUSED, PyObject *args) {
     if (l) {                                                                                 \
         l->dynamic_colors.profile_name = color;                                              \
         if (clear_upper_layers) {                                                            \
-            ColorLayer *upper[4];                                                            \
+            ColorLayer *upper[3];                                                            \
             color_layers_above(self, layer, upper);                                          \
             for (ColorLayer **u = upper; *u; u++) (*u)->dynamic_colors.profile_name.val = 0; \
             self->overridden.profile_name.val = 0;                                           \
@@ -671,7 +672,7 @@ patch_color_profiles(PyObject *module UNUSED, PyObject *args) {
                 set_transparent_background_colors(l->transparent_colors, transparent_background_colors);
                 l->transparent_colors_set = true;
                 if (clear_upper_layers) {
-                    ColorLayer *upper[4];
+                    ColorLayer *upper[3];
                     color_layers_above(self, layer, upper);
                     for (ColorLayer **u = upper; *u; u++) (*u)->transparent_colors_set = false;
                     zero_at_ptr_count(self->overriden_transparent_colors, arraysz(self->overriden_transparent_colors));

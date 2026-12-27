@@ -3,7 +3,10 @@
 package ssh
 
 import (
+	"archive/tar"
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"io"
 	"os"
@@ -28,7 +31,7 @@ func TestSSHCommandForDomain(t *testing.T) {
 		}
 	}
 	set_conf("")
-	c, err := CommandForDomain("host.test", "me", "23", []string{"-o", "A=b", "-4"}, "a b", false, false)
+	c, err := CommandForDomain("host.test", "me", "23", []string{"-o", "A=b", "-4"}, "a b", false, DomainFiles{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,12 +42,12 @@ func TestSSHCommandForDomain(t *testing.T) {
 		t.Errorf("Unexpected ssh command: %s", c.Argv)
 	}
 	for _, bad := range [][]string{{"-V"}, {"--nope"}, {"other.host"}} {
-		if _, err := CommandForDomain("h", "", "", bad, "", false, false); err == nil {
+		if _, err := CommandForDomain("h", "", "", bad, "", false, DomainFiles{}); err == nil {
 			t.Errorf("The options %q did not cause an error", bad)
 		}
 	}
 	set_conf("hostname delegated\ndelegate ssh\n")
-	if _, err := CommandForDomain("delegated", "", "", nil, "", false, false); err == nil {
+	if _, err := CommandForDomain("delegated", "", "", nil, "", false, DomainFiles{}); err == nil {
 		t.Error("Using a delegated host did not cause an error")
 	}
 
@@ -57,7 +60,7 @@ func TestSSHCommandForDomain(t *testing.T) {
 	run_in := func(home, interpreter, in_path, installed, nightly string) (string, string, error) {
 		t.Helper()
 		set_conf("interpreter " + interpreter + "\nlogin_shell sh\nenv MY_VAR=x y\nremote_kitty no\n")
-		c, err := CommandForDomain("host.test", "", "", nil, "a b", false, false)
+		c, err := CommandForDomain("host.test", "", "", nil, "a b", false, DomainFiles{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -227,7 +230,7 @@ func TestDomainCopy(t *testing.T) {
 		t.Fatal(extra, errs)
 	}
 	for _, copy_files := range []bool{true, false} {
-		c, err := CommandForDomain("h.test", "", "", nil, "x", false, copy_files, extra...)
+		c, err := CommandForDomain("h.test", "", "", nil, "x", false, DomainFiles{Enabled: copy_files, Extra: extra})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -247,16 +250,52 @@ func TestDomainCopy(t *testing.T) {
 			}
 		}
 	}
-	// files in a shared home directory are not replaced with themselves
-	same, errs := (&DomainSettings{Copy: []string{source, "--dest elsewhere " + source}}).CopyInstructions()
+	// what cannot be copied does not prevent copying the rest
+	dir := filepath.Join(home, "dir")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, mode := range map[string]os.FileMode{"a-secret": 0, "b": 0o600} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, errs := (&DomainSettings{Copy: []string{"--dest d " + dir, "--dest ../up " + source, "--dest ok " + source}}).CopyInstructions()
 	if len(errs) != 0 {
 		t.Fatal(errs)
 	}
-	same[0].arcname = get_arcname(source, "", home)
-	if q := FilesNotAlreadyThere(same, home, home); len(q) != 1 || q[0] != same[1] {
-		t.Errorf("Unexpected files to copy into a shared home directory: %v", q)
+	var problems []string
+	data, err := CopyArchive(files, func(err error) { problems = append(problems, err.Error()) })
+	if err != nil {
+		t.Fatal(err)
 	}
-	if q := FilesNotAlreadyThere(same, home, "/other/home"); len(q) != 2 {
-		t.Errorf("Unexpected files to copy into another home directory: %v", q)
+	gr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for tr := tar.NewReader(gr); ; {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		names = append(names, h.Name)
+	}
+	expected_problems := 2
+	if os.Geteuid() == 0 {
+		expected_problems = 1 // root can read everything
+	}
+	if len(problems) != expected_problems || !slices.Contains(names, "home/d/b") || !slices.Contains(names, "home/ok") || slices.Contains(names, "home/../up") {
+		t.Errorf("Unexpected files: %v with problems: %v", names, problems)
+	}
+
+	// nothing is written into a home directory that is shared with this computer
+	files, errs = (&DomainSettings{Copy: []string{"--dest .bashrc " + source, "--dest elsewhere " + source, "--dest /etc/x " + source}}).CopyInstructions()
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	outside, skipped := FilesOutsideHome(files, "/container/home")
+	if len(skipped) != 2 || len(outside) != 1 || outside[0] != files[2] {
+		t.Errorf("Unexpected files to copy into a shared home directory: %v skipping: %v", outside, skipped)
 	}
 }

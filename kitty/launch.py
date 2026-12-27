@@ -1342,6 +1342,8 @@ def _launch(
         if spacing:
             patch_window_edges(new_window, spacing)
             tab.relayout()
+        if opts.copy_colors and opts.type not in ('overlay', 'overlay-main'):
+            new_window.forget_inherited_domain_colors()
         if opts.color:
             apply_colors(new_window, opts.color)
         if opts.keep_focus:

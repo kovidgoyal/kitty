@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kovidgoyal/kitty/kittens/ssh"
 )
 
 var _ = fmt.Print
@@ -69,7 +71,7 @@ func TestDomainSendKitten(t *testing.T) {
 	t.Setenv(static_kitten_env_var, path)
 	run := func(output string) (sent, rest string, err error) {
 		f := &fake_container{Reader: strings.NewReader(output)}
-		err = answer_bootstrap_script(f, Address{}, nil)
+		err = answer_bootstrap_script(f, ssh.DomainFiles{})
 		data, rerr := io.ReadAll(f.Reader)
 		if rerr != nil {
 			t.Fatal(rerr)

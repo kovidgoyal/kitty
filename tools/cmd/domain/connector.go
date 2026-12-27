@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,26 +82,20 @@ type bridge_command struct {
 	converse func(io.ReadWriter) error
 }
 
-// What to copy to the computer of a domain when connecting to it
-type files_to_copy struct {
-	// Whether to copy at all, which is only when the user wants to connect
-	enabled bool
-	// From domains.conf
-	instructions []*ssh.CopyInstruction
-}
-
-func files_for(address Address, names []string) (ans files_to_copy) {
-	ans.enabled = true
+func files_for(address Address, names []string, report func(error)) (ans ssh.DomainFiles) {
+	ans.Enabled, ans.OnError = true, report
 	s, bad_lines, err := ssh.LoadDomainSettings(address.String(), names)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Failed to read domains.conf with error:", err)
+		report(fmt.Errorf("Failed to read domains.conf with error: %w", err))
 		return
 	}
-	report_bad_lines(bad_lines)
+	for _, x := range bad_lines {
+		report(fmt.Errorf("Ignoring bad config line: %s:%d with error: %s", x.Src_file, x.Line_number, x.Err))
+	}
 	var errs []error
-	ans.instructions, errs = s.CopyInstructions()
+	ans.Extra, errs = s.CopyInstructions()
 	for _, err := range errs {
-		fmt.Fprintln(os.Stderr, err)
+		report(err)
 	}
 	return
 }
@@ -111,7 +106,7 @@ func report_bad_lines(bad_lines []config.ConfigLine) {
 	}
 }
 
-func new_bridge_command(address Address, use_askpass bool, files files_to_copy) (ans *bridge_command, err error) {
+func new_bridge_command(address Address, use_askpass bool, files ssh.DomainFiles) (ans *bridge_command, err error) {
 	if address.Scheme == "ssh" {
 		ans, err = ssh_command(address, use_askpass, files)
 	} else {
@@ -124,12 +119,12 @@ func new_bridge_command(address Address, use_askpass bool, files files_to_copy) 
 	return
 }
 
-func ssh_command(address Address, use_askpass bool, files files_to_copy) (*bridge_command, error) {
+func ssh_command(address Address, use_askpass bool, files ssh.DomainFiles) (*bridge_command, error) {
 	options, err := shlex.Split(address.Options)
 	if err != nil {
 		return nil, err
 	}
-	c, err := ssh.CommandForDomain(address.Host, address.User, address.Port, options, address.Name, use_askpass, files.enabled, files.instructions...)
+	c, err := ssh.CommandForDomain(address.Host, address.User, address.Port, options, address.Name, use_askpass, files)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +178,7 @@ type connector struct {
 	use_askpass bool
 	// Whether to start the container the domain is in, if needed
 	may_start bool
-	files     files_to_copy
+	files     ssh.DomainFiles
 	// Called with commands before they are run
 	setup func(*exec.Cmd)
 	// Called after the command that runs the bridge has started
@@ -319,7 +314,13 @@ const (
 	event_prompt = "prompt"
 	// The data is a connect_failed_event
 	event_connect_failed = "connect-failed"
+	// The data is a copy_problems_event
+	event_copy_problems = "copy-problems"
 )
+
+type copy_problems_event struct {
+	Messages []string `json:"messages"`
+}
 
 type connect_failed_event struct {
 	Message string `json:"message"`
@@ -335,6 +336,8 @@ type kitty_connector struct {
 	is_interactive bool
 	// The names of the domain in kitty.conf
 	domain_names []string
+	// What could not be copied, only used by the goroutine that runs the connector
+	problems []string
 
 	mu sync.Mutex
 	// What runs the bridge, nil until it is started
@@ -442,9 +445,20 @@ func (k *kitty_connector) started(cmd *exec.Cmd) {
 	}
 }
 
+func (k *kitty_connector) report_problem(err error) {
+	if msg := err.Error(); !slices.Contains(k.problems, msg) { // connecting can be tried twice
+		k.problems = append(k.problems, msg)
+	}
+}
+
+// Called before the mux sends anything on control
 func (k *kitty_connector) connected() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if len(k.problems) > 0 {
+		// kitty being gone is noticed by the mux
+		_ = k.send_event(event_copy_problems, copy_problems_event{k.problems})
+	}
 	k.is_connected = true
 	k.prompt.finish()
 }
@@ -489,7 +503,7 @@ func (k *kitty_connector) run(address Address, prompt *net.UnixConn) error {
 		},
 	}
 	if k.is_interactive {
-		c.files = files_for(address, k.domain_names)
+		c.files = files_for(address, k.domain_names, k.report_problem)
 	}
 	return c.run(k.control)
 }

@@ -314,7 +314,7 @@ func TestSSHCopyDirectoryMetadata(t *testing.T) {
 	if err := ci.get_file_data(func(h *tar.Header, data []byte) error {
 		headers[strings.TrimSuffix(h.Name, "/")] = *h
 		return nil
-	}, make(map[file_unique_id]string)); err != nil {
+	}, make(map[file_unique_id]string), nil); err != nil {
 		t.Fatal(err)
 	}
 	for i, d := range dirs {

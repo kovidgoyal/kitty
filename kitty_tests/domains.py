@@ -11,6 +11,7 @@ import unittest
 from contextlib import suppress
 from functools import partial
 from glob import glob
+from types import SimpleNamespace
 
 from kitty.constants import kitty_exe
 
@@ -433,7 +434,10 @@ source, copied = os.path.join(tdir, 'source'), os.path.join(tdir, 'home/sub/copi
 with open(source, 'w') as f:
     f.write('contents')
 with open(os.path.join(tdir, 'domains.conf'), 'w') as f:
-    f.write(f'domain podman://*\\ncopy --dest sub/copied {source}\\n')
+    f.write(f'domain podman://*\\ncopy --dest sub/copied {source}\\ncopy /does/not/exist\\n')
+notifications = []
+domains.log_error = lambda *a: None  # the problems are also logged
+boss.notification_manager = SimpleNamespace(send_domain_problem_notification=lambda *a: notifications.append(a))
 
 def set_state(x):
     with open(os.path.join(tdir, 'state'), 'w') as f:
@@ -461,6 +465,7 @@ assert glob(os.path.join(tdir, 'home/.local/share/kitty-domain/own/kitten'))
 pid = w.child.root_pid
 with open(copied) as f:
     assert f.read() == 'contents'
+assert len(notifications) == 1 and '/does/not/exist' in notifications[0][2], notifications
 
 def exec_pid():
     with open(os.path.join(tdir, 'exec-pid')) as f:
@@ -1645,6 +1650,53 @@ class TestDomains(BaseTest):
         with patch('kitty.domains.glfw_get_system_color_theme', return_value='no_preference'):
             t = terminal_info({'no_preference': {'background': 0xEEEEEE}})
         self.ae((t['colors']['background'], t['color_scheme']), (0xEEEEEE, '?997;2n'))
+
+    def test_domain_colors_from_config(self):
+        from unittest.mock import patch
+
+        from kitty.domains import Domains
+        from kitty.fast_data_types import set_boss
+
+        self.set_options()
+        applied, pids, problems = [], [], []
+        window = SimpleNamespace(color_domain='local:x', apply_domain_colors=lambda: applied.append(domains.color_schemes['local:x']))
+        boss = SimpleNamespace(
+            all_windows=(window,),
+            monitor_pid=lambda pid, callback: pids.append((pid, callback)),
+            notification_manager=SimpleNamespace(send_domain_problem_notification=lambda *a: problems.append(a)),
+        )
+        domains = boss.domains = Domains()
+        set_boss(boss)
+        self.addCleanup(set_boss, None)
+
+        def wait():
+            pid, callback = pids.pop()
+            callback(os.waitpid(pid, 0)[1], None)
+
+        with tempfile.TemporaryDirectory() as tdir, patch('kitty.domains.config_dir', tdir), patch.dict(os.environ, KITTY_CONFIG_DIRECTORY=tdir):
+
+            def write(name, text):
+                with open(os.path.join(tdir, name), 'w') as f:
+                    f.write(text)
+                return f.name
+
+            conf = write('domains.conf', f'color_scheme {write("t.conf", "background #010203")}\n')
+            self.ae(domains.colors_for('local:x'), {})
+            wait()
+            self.ae(applied.pop()['dark']['background'], 0x010203)
+            # as when reloading the config
+            write('t.conf', 'background #040506')
+            domains.on_config_reload()
+            wait()
+            self.ae(applied.pop()['light']['background'], 0x040506)
+            os.remove(conf)
+            domains.on_config_reload()
+            self.ae((applied.pop(), pids), ({}, []))
+            write('domains.conf', 'color_scheme /does/not/exist.conf\n')
+            with patch('kitty.domains.log_error'):
+                domains.on_config_reload()
+                wait()
+            self.ae((applied, len(problems)), ([], 1))
 
     def test_domain_address(self):
         from kitty.domains import address_of_domain, names_of_domain

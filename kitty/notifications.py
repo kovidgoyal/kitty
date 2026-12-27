@@ -1082,6 +1082,12 @@ class NotificationManager:
         )
         self.notify_with_command(cmd, 0)
 
+    def send_domain_problem_notification(self, title: str, address: str, problems: str) -> None:
+        cmd = self.create_notification_cmd()
+        cmd.title = title
+        cmd.body = f'{address}\n{problems}'
+        self.notify_with_command(cmd, 0)
+
     def is_notification_allowed(self, cmd: NotificationCommand, channel_id: int, apply_filter_rules: bool = True) -> bool:
         if cmd.only_when is not OnlyWhen.always and cmd.only_when is not OnlyWhen.unset:
             ui_state = self.channel.ui_state(channel_id)

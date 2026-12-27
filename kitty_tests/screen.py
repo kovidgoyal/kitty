@@ -1856,7 +1856,11 @@ class TestScreen(BaseTest):
         cp.reset_layer(COLOR_LAYER_DOMAIN)
         check(3)
         patch(2, COLOR_LAYER_DOMAIN)
+        # replacing the colors of windows, as set-colors does, keeps those of the domain
+        patch(4, COLOR_LAYER_WINDOW)
         patch(6, COLOR_LAYER_GLOBAL, clear=True)
+        check(2)
+        cp.reset_layer(COLOR_LAYER_DOMAIN)
         check(6)
 
     def test_color_layers(self):
@@ -2062,7 +2066,7 @@ class TestScreen(BaseTest):
         class TestWindow(Window):
             def __init__(self, window_id, screen, domain_address=''):
                 self.id, self.os_window_id, self.screen = window_id, 0, screen
-                self.child = SimpleNamespace(domain_address=domain_address)
+                self.color_domain = domain_address
                 self.session_color_schemes = SessionColorSchemes()
                 self.watchers = Watchers()
                 screen.callbacks.report_color_scheme_preference = self.report_color_scheme_preference

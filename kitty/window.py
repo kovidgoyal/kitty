@@ -1204,8 +1204,10 @@ class Window:
         if copy_colors_from is not None:
             self.screen.copy_colors_from(copy_colors_from.screen)
             self.session_color_schemes.copy_from(copy_colors_from.session_color_schemes)
-        if child.domain_address or copy_colors_from is not None:
-            # the domain colors are those of this window, not of the one they were copied from
+        # The domain whose colors are shown, that of the window colors are copied from, for example,
+        # for overlays, unless this window is in a domain
+        self.color_domain = child.domain_address or (copy_colors_from.color_domain if copy_colors_from is not None else '')
+        if self.color_domain:
             self.apply_domain_colors(notify_on_bg_change=False)
         self.remote_control_passwords = remote_control_passwords
         self.allow_remote_control = allow_remote_control
@@ -2439,13 +2441,19 @@ class Window:
             self.on_background_maybe_changed(bg_before)
         self.refresh()
 
+    def forget_inherited_domain_colors(self) -> None:
+        """For windows that are not part of the window their colors were copied from"""
+        if self.color_domain != self.child.domain_address:
+            self.color_domain = self.child.domain_address
+            self.apply_domain_colors()
+
     def apply_domain_colors(self, scheme: ColorSchemes | None = None, *, notify_on_bg_change: bool = True) -> None:
-        """Set the colors of the domain of this window, from domains.conf"""
+        """Set the colors of color_domain, from domains.conf"""
         bg_before = self.background_state() if notify_on_bg_change else None
         cp = self.screen.color_profile
         cp.reset_layer(COLOR_LAYER_DOMAIN)
-        if address := self.child.domain_address:
-            variants = get_boss().domains.colors_for(address)
+        if self.color_domain:
+            variants = get_boss().domains.colors_for(self.color_domain)
             if variants and (spec := variants.get(glfw_get_system_color_theme() if scheme is None else scheme)):
                 patch_color_profiles(spec, None, (cp,), COLOR_LAYER_DOMAIN)
         if bg_before is not None:

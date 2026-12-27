@@ -59,7 +59,11 @@ run_bridge() {
 }
 
 receive_files() {
-    echo "kitty-domain-send-files:$HOME"
+    echo "kitty-domain-check-home"
+    IFS= read -r marker || exit 1
+    shared="no"
+    [ -n "$marker" ] && [ -e "$HOME/$marker" ] && shared="yes"
+    echo "kitty-domain-send-files:$shared:$HOME"
     IFS=" " read -r size || exit 1
     [ "$size" = 0 ] && return 0
     t=$(mktemp -d "$dir/files.XXXXXX") || die "Failed to create a directory in $dir"
