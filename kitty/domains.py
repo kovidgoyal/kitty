@@ -9,6 +9,7 @@ import os
 import signal
 import socket
 import subprocess
+import tempfile
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ from functools import partial
 from gettext import gettext as _
 from hashlib import sha256
 from itertools import count
-from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
+from typing import IO, TYPE_CHECKING, NamedTuple, TypedDict, cast
 from uuid import uuid4
 
 from .child import BaseChild, PreparedCommand, ProcessDesc
@@ -1047,19 +1048,26 @@ class Domains:
             self.set_colors(address, {})
             return
         cmd = [kitten_exe(), 'domain', 'colors', *(f'--domain-name={x}' for x in names_of_domain(address)), '--', address]
+        # Files rather than pipes, as these are only read after it exits, and it would
+        # block if its output did not fit in a pipe
+        out, errs = tempfile.TemporaryFile(), tempfile.TemporaryFile()
         try:
-            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=clear_handled_signals)
+            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=errs, preexec_fn=clear_handled_signals)
         except OSError as err:
+            out.close()
+            errs.close()
             log_error(f'Failed to run {cmd[0]} with error: {err}')
             return
-        get_boss().monitor_pid(p.pid, partial(self.on_colors_read, address, request, p))
+        get_boss().monitor_pid(p.pid, partial(self.on_colors_read, address, request, p, out, errs))
 
-    def on_colors_read(self, address: str, request: int, p: 'subprocess.Popen[bytes]', wait_status: int, err: Exception | None) -> None:
+    def on_colors_read(
+        self, address: str, request: int, p: 'subprocess.Popen[bytes]', out: 'IO[bytes]', errs: 'IO[bytes]', wait_status: int, err: Exception | None
+    ) -> None:
         p.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
-        if p.stdout is None or p.stderr is None:
-            return
-        with p.stdout, p.stderr:
-            output, errors = p.stdout.read(), p.stderr.read().decode('utf-8', 'replace').strip()
+        with out, errs:
+            out.seek(0)
+            errs.seek(0)
+            output, errors = out.read(), errs.read().decode('utf-8', 'replace').strip()
         if errors:
             log_error(errors)
             if p.returncode != 0:

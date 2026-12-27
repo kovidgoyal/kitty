@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import suppress
 from functools import partial
@@ -1671,7 +1672,14 @@ class TestDomains(BaseTest):
 
         def wait():
             pid, callback = pids.pop()
-            callback(os.waitpid(pid, 0)[1], None)
+            end = time.monotonic() + 20
+            while (r := os.waitpid(pid, os.WNOHANG))[0] == 0:
+                if time.monotonic() > end:
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+                    self.fail('Reading the colors timed out')
+                time.sleep(0.005)
+            callback(r[1], None)
 
         with tempfile.TemporaryDirectory() as tdir, patch('kitty.domains.config_dir', tdir), patch.dict(os.environ, KITTY_CONFIG_DIRECTORY=tdir):
 
@@ -1697,6 +1705,13 @@ class TestDomains(BaseTest):
                 domains.on_config_reload()
                 wait()
             self.ae((applied, len(problems)), ([], 1))
+            # more output than fits in a pipe, which is only read after the kitten exits
+            fake = write('kitten', '#!/bin/sh\nprintf "%2000000s" ""\nprintf \'{"dark": {"background": 7}}\'\n')
+            os.chmod(fake, 0o700)
+            with patch('kitty.domains.kitten_exe', return_value=fake):
+                domains.on_config_reload()
+                wait()
+            self.ae(applied.pop()['dark']['background'], 7)
 
     def test_domain_copy_problems(self):
         from unittest.mock import patch

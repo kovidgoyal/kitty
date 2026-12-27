@@ -360,7 +360,7 @@ func shared_directories(address Address, container_home string, is_home_shared b
 	}
 	// distrobox also mounts these, even when the container has a home of its own
 	if address.Scheme == "distrobox" {
-		ans = append(append(ans, local...), "/run/host", "/tmp", "/mnt", "/media", "/run/media", "/var/mnt")
+		ans = append(append(ans, local...), "/run/host", "/run/user", "/dev", "/tmp", "/mnt", "/media", "/run/media", "/var/mnt")
 	}
 	return
 }
