@@ -259,11 +259,16 @@ surface_present(void *driver, gpu_surface_t surface) {
 }
 
 void
-surface_set_swap_interval(void *driver UNUSED, gpu_surface_t surface, int interval) {
+surface_set_swap_interval(void *driver, gpu_surface_t surface, int interval) {
     Surface *s = AS_SURFACE(surface);
     if (!s || s->swap_interval == interval) return;
     s->swap_interval = interval;
     [s->layer setDisplaySyncEnabled:interval > 0 ? YES : NO];
+    if (interval > 0) {
+        s->presented_at = CACurrentMediaTime();
+        acquire_next_drawable(s);
+        release_unused_drawables_later(driver);
+    }
 }
 
 void
