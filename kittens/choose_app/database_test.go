@@ -173,13 +173,15 @@ func TestDesktopEntryExec(t *testing.T) {
 	}
 	defer func() { _ = os.Chdir(cwd) }()
 	for q, expected := range map[string]Target{
-		"a:b.txt":                           {Path: odd},
-		"rel.txt":                           {Path: filepath.Join(tdir, "rel.txt")},
-		"file:///x%20y/z":                   {Path: "/x y/z"},
-		"file://localhost/x":                {Path: "/x"},
-		"file://" + utils.Hostname() + "/x": {Path: "/x"},
-		"https://example.com/a":             {URL: "https://example.com/a"},
-		"mailto:someone@somewhere":          {URL: "mailto:someone@somewhere"},
+		"a:b.txt":                              {Path: odd},
+		"rel.txt":                              {Path: filepath.Join(tdir, "rel.txt")},
+		"file:///x%20y/z":                      {Path: "/x y/z"},
+		"file://localhost/x":                   {Path: "/x"},
+		"file://" + utils.Hostname() + "/x":    {Path: "/x"},
+		"https://example.com/a":                {URL: "https://example.com/a"},
+		"file://localhost:80/x":                {Path: "/x"},
+		"file://" + utils.Hostname() + ":80/x": {Path: "/x"},
+		"mailto:someone@somewhere":             {URL: "mailto:someone@somewhere"},
 	} {
 		actual, err := NewTarget(q)
 		if err != nil {
