@@ -401,6 +401,8 @@ class SharedTestStep(TypedDict, total=False):
     graphics: str
     payload: str
     file: str
+    file_name: str
+    file_removed: bool
     events: list[object]
     lines: dict[str, str]
     chars: dict[str, str]
@@ -1029,10 +1031,12 @@ class BaseTest(TestCase):
                 if 'payload' in step:
                     raise KeyError(f'{msg}: file and payload are alternatives')
                 # the payload is the name of a file with these contents
-                with tempfile.NamedTemporaryFile(delete=False) as f:
+                tdir = tempfile.TemporaryDirectory()
+                self.addCleanup(tdir.cleanup)
+                path = os.path.join(tdir.name, step.get('file_name', 'image'))
+                with open(path, 'wb') as f:
                     f.write(unescape_bytes(step['file']))
-                self.addCleanup(lambda path=f.name: os.path.exists(path) and os.remove(path))
-                step = {**step, 'payload': f.name}
+                step = {**step, 'payload': path}
             if 'graphics' in step or 'payload' in step:
                 if 'input' in step or 'graphics' not in step:
                     raise KeyError(f'{msg}: payload and input need a graphics command, and are alternatives')
@@ -1139,6 +1143,8 @@ class BaseTest(TestCase):
                 self.assertTrue(w.startswith(pb) and w.endswith(sb) and len(w) >= len(pb) + len(sb), f'{msg} written: {w!r}')
                 middle = w[len(pb) : len(w) - len(sb)]
                 self.ae(sorted(str(x).encode() for x in params), sorted(middle.split(b';')) if middle else [], msg)
+            if 'file_removed' in step:
+                self.ae(step['file_removed'], not os.path.exists(path), f'{msg} file_removed')
             if 'response_code' in step:
                 response = c.wtcbuf.decode('ascii')
                 self.ae(step['response_code'], response.partition(';')[2].partition('\x1b')[0].partition(':')[0] if response else None, msg)

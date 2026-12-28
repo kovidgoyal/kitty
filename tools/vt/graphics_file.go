@@ -89,6 +89,13 @@ func is_path_in_temp_dir(path string) bool {
 // Whether path is in a directory for temporary files, the files that are removed by default, see ImageFilePolicy.DeleteTempFile
 func IsPathInTempDir(path string) bool { return is_path_in_temp_dir(path) }
 
+// Whether path may be read as a temporary file, matches is_ok_to_read_temp_image_path() in kitty/utils.py
+func is_ok_to_read_temp_image_path(path string) bool {
+	// Resolved so that neither symlinks nor .. can be used to refer to other files
+	path = realpath(path)
+	return strings.Contains(path, "tty-graphics-protocol") && is_path_in_temp_dir(path)
+}
+
 // The default for ImageFilePolicy.OkToReadPath, refuses the files of the kernel and devices, other than shared memory.
 // Matches is_ok_to_read_image_path() in kitty/utils.py
 func is_ok_to_read_image_path(path string) bool {
@@ -266,7 +273,7 @@ func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, tran
 		return true, ok
 	}
 	// The policy has to be checked before the file is opened, see ImageFilePolicy.OkToReadPath
-	if !self.policy.ok_to_read_path(fname) {
+	if (transmission_type == 't' && !is_ok_to_read_temp_image_path(fname)) || !self.policy.ok_to_read_path(fname) {
 		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
 		return false, false
 	}

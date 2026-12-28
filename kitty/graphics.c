@@ -970,6 +970,20 @@ is_ok_to_read_image_fd(const char *path, int fd) {
     return ret == Py_True;
 }
 
+// Temporary files are removed after reading, so unlike other files only those
+// that can be removed are read. This is part of the protocol and not a policy of
+// the application. Based on the path alone, like is_ok_to_read_image_path().
+static bool
+is_ok_to_read_temp_image_path(const char *path) {
+    RAII_PyObject(utils, PyImport_ImportModule("kitty.utils"));
+    if (utils) {
+        RAII_PyObject(ret, PyObject_CallMethod(utils, "is_ok_to_read_temp_image_path", "s", path));
+        if (ret) return ret == Py_True;
+    }
+    PyErr_Print();
+    return false;
+}
+
 // Open the POSIX shared memory object name for reading. Where shared memory
 // objects are files, opening one must not block if it is a FIFO and the name
 // must not be able to refer to files outside the shared memory directory.
@@ -1035,7 +1049,7 @@ load_image_data_from_file(
         // opening a file can have side-effects and whether the open succeeds
         // or not tells the client if the file exists, which it must not be
         // able to discover for files it is not allowed to read.
-        if (!is_ok_to_read_image_path(fname)) {
+        if ((transmission_type == 't' && !is_ok_to_read_temp_image_path(fname)) || !is_ok_to_read_image_path(fname)) {
             FAIL_IMAGE_FILE("Refusing to read image file: %s as permission was denied", fname);
             return false;
         }

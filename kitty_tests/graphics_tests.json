@@ -1013,10 +1013,14 @@
       {"comment": "Too much data in a second frame", "graphics": "a=t,i=24,o=p,s=7,v=3", "payload": "(\\xb5/\\xfd T\\xc5\\x01\\x00\\x84\\x02\\xff\\xff\\x00\\x1a\\x00BEHKNQT\\x05\\xeb\\xeb\\x03\\x00\\xe6\\x1aJMPSVYB\\x05\\x05\\x05\\x05\\xeb\\xeb\\x05\\x05\\x05\\x05\\xeb\\x05\\x05\\x05\\x06\\x00(#\\xe0^0\\x060\\x08\\xec^\\x00\\x0b(\\xb5/\\xfd \\x01\\x09\\x00\\x00x", "response_code": "EINVAL"},
       {"comment": "Too much data in a frame without its content size", "graphics": "a=t,i=24,o=p,s=7,v=3", "payload": "(\\xb5/\\xfd\\x00X\\xd5\\x01\\x00D\\x02\\xff\\xff\\x00\\x1a\\x00BEHKNQT\\x05\\xeb\\xeb\\x03\\x00\\xe6\\x1aJMPSVYB\\x05\\x05\\x05\\x05\\xeb\\xeb\\x05\\x05\\x05x\\x08\\x00\\xfc\\xc7y\\x22E(\\xca\\x1c\\xb8\\x0c\\x0c\\x07L\\x03c\\x17h\\x03", "response_code": "EINVAL"}
     ]},
+    {"name": "graphics_temporary_files", "steps": [
+      {"comment": "Temporary files are removed", "graphics": "a=t,i=1,t=t,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "response_code": "OK", "file_removed": true},
+      {"comment": "Other files are not read", "graphics": "a=t,i=2,t=t,f=24,s=1,v=1", "file": "abc", "response_code": "EBADF", "file_removed": false}
+    ]},
     {"name": "graphics_file_errors_are_masked", "steps": [
       {"comment": "The image that frames are added to", "graphics": "a=t,i=1,f=24,s=4,v=4", "payload": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "response_code": "OK"},
       {"comment": "With t=f", "graphics": "a=t,i=1,t=f,s=2,v=2", "file": "short", "written": "\\x1b_Gi=1;EBADF:Failed to read image file\\x1b\\\\"},
-      {"comment": "With t=t", "graphics": "a=t,i=1,t=t,s=2,v=2", "file": "short", "written": "\\x1b_Gi=1;EBADF:Failed to read image file\\x1b\\\\"},
+      {"comment": "With t=t", "graphics": "a=t,i=1,t=t,s=2,v=2", "file": "short", "file_name": "tty-graphics-protocol-x", "file_removed": true, "written": "\\x1b_Gi=1;EBADF:Failed to read image file\\x1b\\\\"},
       {"comment": "Too few indexed colors", "graphics": "a=t,i=1,t=f,f=8,s=2,v=2", "file": "abc", "written": "\\x1b_Gi=1;EBADF:Failed to read image file\\x1b\\\\"},
       {"comment": "Too little data", "graphics": "a=t,i=1,t=f,s=2,v=2", "file": "short", "written": "\\x1b_Gi=1;EBADF:Failed to read image file\\x1b\\\\"},
       {"comment": "Not zlib data", "graphics": "a=t,i=1,t=f,s=2,v=2,o=z", "file": "not compressed", "written": "\\x1b_Gi=1;EBADF:Failed to read image file\\x1b\\\\"},

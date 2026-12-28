@@ -108,12 +108,20 @@ func TestLoadImagesFromFiles(t *testing.T) {
 		t.Fatal("a file that is not temporary was removed")
 	}
 	// temporary files are removed if they have the right name, and they can be compressed
-	for name, removed := range map[string]bool{"tty-graphics-protocol-x": true, "other": false} {
-		path = write_file(t, dir, name, compress(t, data))
-		st.load('t', path, func(g *GraphicsCommand) { g.Compressed = 'z' })
-		st.expect_image(data)
-		if file_exists(path) == removed {
-			t.Fatalf("The temporary file %s was removed: %v", name, !file_exists(path))
+	path = write_file(t, dir, "tty-graphics-protocol-x", compress(t, data))
+	st.load('t', path, func(g *GraphicsCommand) { g.Compressed = 'z' })
+	st.expect_image(data)
+	if file_exists(path) {
+		t.Fatal("the temporary file was not removed")
+	}
+	// other files are not read as temporary files, not even via a link in a temporary directory
+	link := filepath.Join(dir, "tty-graphics-protocol-link")
+	if err := os.Symlink("/etc/hosts", link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{write_file(t, dir, "other", data), link} {
+		if r := st.load('t', path, nil); r != generic_file_error || !file_exists(path) {
+			t.Fatalf("The file %s was read as a temporary file: %q", path, r)
 		}
 	}
 	// a window of the file at an offset that is not aligned

@@ -608,9 +608,18 @@ class TestGraphics(BaseTest):
         self.assertFalse(os.path.exists(f.name), f'Temp file at {f.name} was not deleted')
         with suppress(FileNotFoundError):
             f.close()
-        f = load_temp('')
-        self.assertTrue(os.path.exists(f.name), f'Temp file at {f.name} was deleted')
-        f.close()
+        # Files that are not temporary files of the protocol are not read with t=t
+        generic_error = 'EBADF:Failed to read image file'
+        with tempfile.TemporaryDirectory() as tdir:
+            other = os.path.join(tdir, 'other')
+            with open(other, 'wb') as of:
+                of.write(random_data)
+            # a link in a temporary directory to a file that is not in one
+            link = os.path.join(tdir, 'tty-graphics-protocol-link')
+            os.symlink('/etc/hosts', link)
+            for path in (other, link):
+                self.ae(pl(path, s=1, v=1, t='t'), generic_error, path)
+                self.assertTrue(os.path.lexists(path), f'{path} was deleted')
 
         # Test loading from POSIX SHM
         name = '/kitty-test-shm'

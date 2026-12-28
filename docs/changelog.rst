@@ -125,6 +125,11 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- Graphics protocol: **Behavior change:** Temporary files (``t=t``) are now only
+  read if they are in a temporary directory and have
+  :code:`tty-graphics-protocol` in their path, so that programs cannot use them
+  to find out about the existence and size of other files
+
 - Graphics protocol: Add :rfc:`Zstandard <8878>` compression of image data, with an
   optional filter that compresses photographs much better, using ``o=s`` and
   ``o=p``. Domains use it to send less image data when attaching over slow

@@ -359,7 +359,9 @@ type screen_test_step struct {
 	Graphics *string `json:"graphics"`
 	Payload  *string `json:"payload"`
 	// The contents of a file, whose name is then the payload
-	File *string `json:"file"`
+	File         *string `json:"file"`
+	File_name    *string `json:"file_name"`
+	File_removed *bool   `json:"file_removed"`
 	// The code of the response to a graphics command, null if there is none
 	Response_code json.RawMessage `json:"response_code"`
 	// The images by their client id or number, see check_image()
@@ -829,6 +831,7 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 		}
 		s := st.s
 		var result any
+		file_path := ""
 		for _, op := range step.Ops {
 			result = st.run_op(op)
 			st.check_used_cells("after op")
@@ -840,11 +843,12 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 			if step.Payload != nil {
 				t.Fatalf("%s: file and payload are alternatives", msg)
 			}
-			path := filepath.Join(t.TempDir(), "image")
-			if err := os.WriteFile(path, unescape_bytes(t, *step.File), 0o600); err != nil {
+			file_path = filepath.Join(t.TempDir(), deref_or(step.File_name, "image"))
+			if err := os.WriteFile(file_path, unescape_bytes(t, *step.File), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			step.Payload = &path
+			payload := file_path
+			step.Payload = &payload
 		}
 		if step.Graphics != nil || step.Payload != nil {
 			if step.Graphics == nil || step.Input != nil {
@@ -862,6 +866,9 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 		if step.Input != nil {
 			st.p.Parse(unescape_bytes(t, *step.Input))
 			st.check_used_cells("after input")
+		}
+		if step.File_removed != nil && file_exists(file_path) == *step.File_removed {
+			t.Errorf("%s: the file was removed: %v expected %v", msg, !file_exists(file_path), *step.File_removed)
 		}
 		st.check(step)
 		_ = s

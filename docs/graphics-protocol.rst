@@ -441,12 +441,16 @@ Value of `t`          Meaning
 ==================    ============
 ``d``                 Direct (the data is transmitted within the escape code itself)
 ``f``                 A simple file (regular files only, not named pipes, device files, etc.)
+``F``                 A *verified file*, like ``f`` but the payload also has the metadata of the file, see
+                      :ref:`graphics_verified_files`.
 ``t``                 A temporary file, the terminal emulator will delete the file after reading the pixel data. For security reasons
-                      the terminal emulator should only delete the file if it
-                      is in a known temporary directory, such as :file:`/tmp`,
-                      :file:`/dev/shm`, :file:`TMPDIR env var if present` and any platform
-                      specific temporary directories and the file has the
-                      string :code:`tty-graphics-protocol` in its full file path.
+                      the terminal emulator **must** refuse to read the file,
+                      without opening it, unless it is in a known temporary
+                      directory, such as :file:`/tmp`, :file:`/dev/shm`,
+                      :file:`TMPDIR env var if present` and any platform
+                      specific temporary directories, and has the string
+                      :code:`tty-graphics-protocol` in its full file path. Both
+                      conditions apply to the path after resolving symlinks.
 ``s``                 A *shared memory object*, which on POSIX systems is a
                       `POSIX shared memory object <https://pubs.opengroup.org/onlinepubs/9699919799/functions/shm_open.html>`_
                       and on Windows is a
@@ -503,6 +507,62 @@ of it, so that a file which could not be read can be sent as no data at all.
 The key is needed only in the first chunk. To find out whether a terminal
 supports it, send a :ref:`feature query <graphics_query_features>` with
 ``e=t,F=1``.
+
+.. _graphics_verified_files:
+
+Verified files
+^^^^^^^^^^^^^^^^
+
+.. versionadded:: 1.0.0
+   The ``t=F`` transmission medium
+
+With ``t=f``, whether loading succeeds tells a program that the file exists and
+is at least as large as the image, even for files the program cannot access
+itself, for example because it runs on another computer or in a sandbox. With
+``t=F`` the program has to prove that it can already find out the metadata of
+the file, by sending it. The payload is the :rfc:`base64 <4648>` encoding of::
+
+    size:mtime:ctime:file_id:path
+
+``path`` comes last and can contain colons. The other fields are those of the
+file that ``path`` refers to, after following symlinks. They are integers in
+decimal, without leading zeros, a leading ``+``, or any other characters.
+The times are in nanoseconds since the Unix epoch and can be negative.
+
+===========  ===================================  ================================================
+Field        POSIX (:code:`stat()`)               Windows (:code:`GetFileInformationByHandleEx()`)
+===========  ===================================  ================================================
+``size``     ``st_size``                          ``EndOfFile`` from ``FileStandardInfo``
+``mtime``    ``st_mtim``                          ``LastWriteTime`` from ``FileBasicInfo``
+``ctime``    ``st_ctim``                          ``ChangeTime`` from ``FileBasicInfo``
+``file_id``  ``st_ino``                           ``FileId`` from ``FileIdInfo``, as an unsigned little-endian 128-bit integer
+===========  ===================================  ================================================
+
+On Windows, the times are converted from ``FILETIME`` as
+``(filetime - 116444736000000000) * 100``. Note that the Windows ``ChangeTime``
+is *not* the creation time, which some libraries report as ``ctime`` on Windows.
+
+For example, in a POSIX shell with GNU coreutils, for a file modified and
+changed after 1970::
+
+    payload=$(printf '%s:%s' "$(stat -L -c '%s:%.9Y:%.9Z:%i' -- "$path" | tr -d .)" "$path" | base64 | tr -d '\n')
+    printf '\033_Ga=T,f=100,t=F;%s\033\\' "$payload"
+
+The terminal emulator **must** compare all four fields exactly, with no rounding
+or tolerance, with those of the file it has opened, before reading any of its
+data. It **must** also refuse to read the file if its own value of ``ctime`` or
+``file_id`` is zero, meaning that they are not available. Any mismatch is
+reported with the same error as any other failure to read the file, see below.
+
+A program that cannot get one of these fields, or whose request fails, for
+example because the file changed in between or because it sees different
+metadata than the terminal does, such as on some network and virtual file
+systems, should send the data with ``t=d`` instead. To find out whether a
+terminal supports this medium, send a :ref:`query <querying>` that uses it.
+
+Terminal emulators may refuse to read files with ``t=f``, and programs should
+use ``t=F`` in preference to it.
+
 
 Local client
 ^^^^^^^^^^^^^^
@@ -1380,7 +1440,7 @@ Key      Value                 Default    Description
 -----------------------------------------------------------
 ``f``    Positive integer.     ``32``     The format in which the image data is sent ``(8, 16, 24, 32, 100)``.
 ``t``    Single character.     ``d``      The transmission medium used.
-         ``(d, f, t, s)``.
+         ``(d, f, F, t, s)``.
 ``s``    Positive integer.     ``0``      The width of the image being sent.
 ``v``    Positive integer.     ``0``      The height of the image being sent.
 ``S``    Positive integer.     ``0``      The size of data to read from a file.

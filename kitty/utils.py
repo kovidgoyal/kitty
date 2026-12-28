@@ -681,6 +681,13 @@ def is_path_in_temp_dir(path: str) -> bool:
     return False
 
 
+def is_ok_to_read_temp_image_path(path: str) -> bool:
+    """Check if the graphics protocol may read path as a temporary file, without opening it."""
+    # Resolved so that neither symlinks nor .. can be used to refer to other files
+    path = os.path.realpath(path)
+    return 'tty-graphics-protocol' in path and is_path_in_temp_dir(path)
+
+
 def resolves_via_magic_dir(path: str) -> bool:
     """Check if resolving path passes through /proc or /sys at any point.
 
