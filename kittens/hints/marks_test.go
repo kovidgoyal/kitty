@@ -84,6 +84,8 @@ func TestHintMarking(t *testing.T) {
 	r(`"`+u+`" (x)`, u)
 	r("(https://a.com/f(x) and later)", "https://a.com/f(x)")
 	r("(https://a.com/x and more)", "https://a.com/x")
+	r("(https://a.com/x.) y", "https://a.com/x")
+	r("(https://a.com/f(x)?).", "https://a.com/f(x)")
 	opts.UrlPrefixes = "git+ssh,ssh,web.demo"
 	r("git+ssh://example.org", "git+ssh://example.org")
 	r("web.demo://example.org", "web.demo://example.org")
@@ -198,6 +200,8 @@ func TestHintMarking(t *testing.T) {
 	// the bidi controls kitty writes around the text of a paragraph are not part of it
 	r("\x1b[m\x1b[8h\x1b[?2501h\x1b[2 kone two\x1b[8l\x1b[?2501l\x1b[0 k\n\x1b[mx", `one`, `two`, `x`)
 	r("fōtiz час a\u0310b ", `fōtiz`, `час`, "a\u0310b")
+	r("one caf\ufffd two", `one`, `caf`, `two`)
+	r("one caf\xff two", `one`, `caf`, `two`)
 
 	reset()
 	tdir := t.TempDir()

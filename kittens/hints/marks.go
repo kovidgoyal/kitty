@@ -210,9 +210,6 @@ var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 					e -= len(url) - idx
 				}
 			}
-			for e > 1 && is_punctuation(char_before(text, e)) { // remove trailing punctuation
-				e--
-			}
 			// truncate url at closing bracket/quote, looking only in the URL
 			// so that it is never extended into the text after it
 			if s > 0 && e <= len(text) {
@@ -223,6 +220,9 @@ var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 						e = s + idx
 					}
 				}
+			}
+			for e > 1 && is_punctuation(char_before(text, e)) { // remove trailing punctuation
+				e--
 			}
 			// reStructuredText URLs
 			if e > 3 && text[e-2:e] == "`_" {
@@ -668,7 +668,7 @@ func mark_words(text string, opts *Options) (ans []Mark) {
 
 	for {
 		ch, size := utf8.DecodeRuneInString(left)
-		if ch == utf8.RuneError {
+		if size == 0 { // end of text, invalid bytes are treated like any other non-word character
 			break
 		}
 		if allowed_chars[ch] || is_word_char(ch, current_run.chars) {
