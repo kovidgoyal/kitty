@@ -466,7 +466,7 @@ func (self *graphics_manager) promote_dependents_to_keyframes(img *graphics_imag
 			continue
 		}
 		// every dependent frame needs the pixels of the one it is drawn over
-		self.keep_decoded(img, img.frame_for_id(base_id))
+		self.decode_frame_chain(img, img.frame_for_id(base_id))
 		cfd := self.get_coalesced_frame_data(img, f)
 		if cfd.buf == nil {
 			return false

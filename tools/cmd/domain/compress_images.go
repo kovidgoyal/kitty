@@ -75,6 +75,8 @@ func (w *window) compress_images(added_before time.Time) (has_more bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			w.d.log("Panic while compressing an image of the window %s: %s", w.uid, parallel.Format_stacktrace_on_panic(r, 1))
+			// the other images are still to be compressed, the one that failed is not offered again
+			has_more = true
 		}
 	}()
 	for {
@@ -94,7 +96,7 @@ func (w *window) compress_images(added_before time.Time) (has_more bool) {
 func (w *window) next_image_compression_job(added_before time.Time) (job vt.ImageCompressionJob, ok, has_more bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if !w.broken {
+	if !w.broken && !w.removed {
 		w.use_screen(func() {
 			job, ok = w.screen.NextImageCompressionJob(added_before)
 			has_more = w.screen.HasImagesToCompress()

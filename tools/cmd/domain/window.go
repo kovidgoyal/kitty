@@ -131,6 +131,8 @@ type window struct {
 	last_process_info_at   time.Time
 	// Set when the program has ended, the window is then kept to show its final state
 	ended bool
+	// Set when the window is removed from the daemon
+	removed bool
 	// Failures to load images that were logged
 	num_image_errors int
 }

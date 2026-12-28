@@ -154,6 +154,32 @@ func TestStaleImageCompression(t *testing.T) {
 	}
 }
 
+// Deleting a frame decodes the frames it is drawn over, which are compressed again
+func TestCompressionAfterFrameDeletion(t *testing.T) {
+	const sz = compress_test_size
+	st := new_compress_test(t)
+	st.transmit("a=t,i=1", gradient_pixels(sz, sz, 4, 1))
+	// parts of the image, as larger ones make a chain long enough that its pixels are kept
+	for i := 2; i <= 3; i++ {
+		st.p.Parse(graphics_command_with_data(fmt.Sprintf("a=f,i=1,c=%d,s=%d,v=%d,q=2", i-1, sz/2, sz/2), gradient_pixels(sz/2, sz/2, 4, byte(i*7))))
+	}
+	check_all_compressed := func(num_frames int) {
+		t.Helper()
+		st.compress_all()
+		if len(st.s.grman.cache) != num_frames {
+			t.Fatalf("Unexpected number of frames: %d", len(st.s.grman.cache))
+		}
+		for k, d := range st.s.grman.cache {
+			if d.encoding == image_raw {
+				t.Fatalf("The frame %d was not compressed", k.frame_id)
+			}
+		}
+	}
+	check_all_compressed(3)
+	st.p.Parse([]byte("\x1b_Ga=d,d=f,i=1,r=2,q=2\x1b\\"))
+	check_all_compressed(2)
+}
+
 // Jobs run while the screen is in use
 //
 //kitty:race

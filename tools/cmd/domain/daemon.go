@@ -187,6 +187,7 @@ func (d *daemon) remove_window(w *window) {
 	w.close_rc_socket()
 	d.release_control(s)
 	w.mu.Lock()
+	w.removed = true
 	w.detach()
 	w.detach_viewers()
 	w.screen.Close()

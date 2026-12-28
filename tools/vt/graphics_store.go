@@ -144,10 +144,20 @@ func (self *graphics_manager) read_from_cache(x image_and_frame) ([]byte, bool) 
 	return ans, true
 }
 
-// Keep the pixels of the frame f of img and of the frames it is drawn over, for
-// frames whose pixels are likely to be needed again, so that they are not
-// decoded every time
+// Decode the data of the frame f of img and of the frames it is drawn over, for
+// frames whose pixels are about to be needed several times. The pixels can be
+// compressed again later.
+func (self *graphics_manager) decode_frame_chain(img *graphics_image, f *graphics_frame) {
+	self.decode_frames(img, f, false)
+}
+
+// As decode_frame_chain() but the pixels are not compressed, for frames whose
+// pixels are likely to be needed again and again
 func (self *graphics_manager) keep_decoded(img *graphics_image, f *graphics_frame) {
+	self.decode_frames(img, f, true)
+}
+
+func (self *graphics_manager) decode_frames(img *graphics_image, f *graphics_frame, keep bool) {
 	for range max_frame_chain_length {
 		if f == nil {
 			return
@@ -158,7 +168,9 @@ func (self *graphics_manager) keep_decoded(img *graphics_image, f *graphics_fram
 				self.add_to_cache(x, cached_image_data{data: pixels})
 			}
 		}
-		self.do_not_compress(x)
+		if keep {
+			self.do_not_compress(x)
+		}
 		if f.base_frame_id == 0 {
 			return
 		}
