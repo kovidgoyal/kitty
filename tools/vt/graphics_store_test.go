@@ -211,6 +211,21 @@ func TestWriteStateImageData(t *testing.T) {
 	}
 }
 
+// Data that compression makes larger is sent as it is, as terminals refuse
+// compressed data that is much larger than the pixels
+func TestWriteStateIncompressibleData(t *testing.T) {
+	s, err := NewScreen(20, 6, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pixels := []byte{0x3a, 0x91, 0x07, 0xfe}
+	NewParser(s).Parse(graphics_command_with_data("a=t,i=1,s=1,v=1,q=2", pixels))
+	want := fmt.Sprintf("a=t,s=1,v=1,i=1,f=32,q=2,m=0;%s\x1b\\", base64.StdEncoding.EncodeToString(pixels))
+	if state := s.WriteState(); !strings.Contains(state, want) {
+		t.Fatalf("%q is not in: %q", want, state)
+	}
+}
+
 // Frames that are only a part of the image are sent as such
 func TestWriteStateFrames(t *testing.T) {
 	pixels := func(width, height, bpp int, seed byte) []byte {
@@ -251,7 +266,7 @@ func TestWriteStateFrames(t *testing.T) {
 	}
 	s.CellWidth, s.CellHeight = 10, 20
 	NewParser(s).Parse([]byte(cmd("a=t,i=1", 80, 80, 3, 1) + cmd("a=f,i=1,c=1", 1, 1, 3, 2)))
-	if state := s.WriteState(); !strings.Contains(state, "a=f,i=1,z=40,s=1,v=1,c=1,X=1,f=24,o=z,") {
+	if state := s.WriteState(); !strings.Contains(state, "a=f,i=1,z=40,s=1,v=1,c=1,X=1,f=24,") {
 		t.Fatalf("The frame is not sent as it is stored: %q", state)
 	}
 }

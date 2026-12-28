@@ -534,7 +534,7 @@ func (w *state_writer) key_flags(flags *[8]uint8) {
 
 func (w *state_writer) graphics(keys string, data []byte) { graphics(&w.sb, keys, data) }
 
-// A graphics command with the data, compressed and in chunks
+// A graphics command with the data, compressed if that makes it smaller, and in chunks
 func graphics(sb *strings.Builder, keys string, data []byte) {
 	if data == nil {
 		fmt.Fprintf(sb, "\x1b_G%s,q=2\x1b\\", keys)
@@ -545,7 +545,12 @@ func graphics(sb *strings.Builder, keys string, data []byte) {
 	// the errors are those of writing to z, which cannot fail
 	_, _ = zw.Write(data)
 	_ = zw.Close()
-	graphics_in_chunks(sb, keys+",o=z", z.Bytes())
+	if z.Len() < len(data) {
+		graphics_in_chunks(sb, keys+",o=z", z.Bytes())
+	} else {
+		// a terminal refuses compressed data that is much larger than the pixels
+		graphics_in_chunks(sb, keys, data)
+	}
 }
 
 // A graphics command with the payload, in chunks
