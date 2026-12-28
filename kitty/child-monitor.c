@@ -190,6 +190,24 @@ request_animation_frame(OSWindow *w) {
     else set_maximum_wait(animation_wakeup_floor());
 }
 
+#ifdef __APPLE__
+#define OCCASIONAL_RENDER_INTERVAL (40 * MONOTONIC_T_1e6)
+// Running the display link for a single frame wakes up the process several times so it is not used after renders like
+// cursor blinks, or output slower than the refresh rate, unless the user is active
+static bool
+is_occasional_render(OSWindow *w, monotonic_t now, monotonic_t previous_render_at) {
+    if (w->tick_on_render_frame || now - MAX(w->cursor_blink_zero_time, w->last_mouse_activity_at) < MONOTONIC_T_1e9) return false;
+    const monotonic_t gap = now - previous_render_at;
+    if (gap >= OCCASIONAL_RENDER_INTERVAL) return true;
+    // Only frames report the refresh rate, which can change, so request one every second
+    const monotonic_t period = glfwCocoaGetFramePeriod(w->handle);
+    if (period <= 0 || now - w->last_render_frame_received_at >= MONOTONIC_T_1e9) return false;
+    // a few renders in quick succession are paced using a timer
+    if (gap >= period + period / 4) w->num_quick_renders = 0;
+    return w->num_quick_renders++ < 3;
+}
+#endif
+
 // Whether a render frame is requested after every render. On X11 frames are
 // requested only when needed, since a pending frame request interferes with
 // the GPU driver presenting buffers on some X servers, notably Xwayland,
@@ -289,10 +307,13 @@ is_render_deferred_by_frame_pacing(OSWindow *w, monotonic_t now) {
             // for hidden windows, see https://github.com/kovidgoyal/kitty/issues/10597
             if (w->render_state == RENDER_FRAME_NOT_REQUESTED) request_frame_render(w);
             else (void)no_render_frame_received_recently(w, now, RENDER_FRAME_STALL_TIMEOUT);
-        } else if (w->render_state == RENDER_FRAME_NOT_REQUESTED) {
-            request_frame_render(w);
         } else {
-            // Only reached on macOS, as frames are requested lazily on X11. Here
+            // Only reached on macOS, as frames are requested lazily on X11
+            if (w->render_state == RENDER_FRAME_NOT_REQUESTED) {
+                const monotonic_t wait = w->pace_next_render ? w->last_rendered_at + glfwCocoaGetFramePeriod(w->handle) - now : 0;
+                if (wait > 0) set_maximum_wait(wait);
+                return wait > 0 && !is_thumbnail;
+            }
             // render_frame_requested_at is the time of the oldest unanswered request,
             // see request_frame_render()
             const monotonic_t stalled_at = w->render_frame_requested_at + RENDER_FRAME_STALL_TIMEOUT;
@@ -1451,6 +1472,10 @@ render_prepared_os_window(
     bool all_windows_have_same_bg,
     monotonic_t now) {
     Tab *tab = os_window->tabs + os_window->active_tab;
+#ifdef __APPLE__
+    const monotonic_t previous_render_at = os_window->last_rendered_at;
+    const bool skip_render_frame = USE_RENDER_FRAMES && is_occasional_render(os_window, now, previous_render_at);
+#endif
     setup_os_window_for_rendering(os_window, tab, NULL, true, now);
     BorderRects *br = &tab->border_rects;
 #define BORDER_ARGS active_window_bg, num_visible_windows, all_windows_have_same_bg, os_window
@@ -1533,6 +1558,11 @@ render_prepared_os_window(
             // Render the next frame even if the frame is never reported
             set_maximum_wait(MAX(0, lazy_render_frame_deadline(os_window) - monotonic()));
         } else os_window->render_state = RENDER_FRAME_NOT_REQUESTED;
+    } else
+#else
+    if (skip_render_frame) {
+        os_window->render_state = RENDER_FRAME_NOT_REQUESTED;
+        os_window->pace_next_render = now - previous_render_at < OCCASIONAL_RENDER_INTERVAL;
     } else
 #endif
         if (USE_RENDER_FRAMES || global_state.is_wayland) {

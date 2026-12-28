@@ -4354,6 +4354,12 @@ glfwCocoaRequestRenderFrame(GLFWwindow *w, GLFWcocoarenderframefun callback) {
     GLFW_GUARD_END();
 }
 
+// The refresh period of the display as of the last render frame, zero if there has not been one
+GLFWAPI monotonic_t
+glfwCocoaGetFramePeriod(GLFWwindow *w) {
+    return ((_GLFWwindow *)w)->ns.framePeriod;
+}
+
 GLFWAPI GLFWcocoarenderframefun
 glfwCocoaSetWindowResizeCallback(GLFWwindow *w, GLFWcocoarenderframefun cb) {
     _GLFWwindow *window = (_GLFWwindow *)w;

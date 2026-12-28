@@ -31,20 +31,20 @@ static struct {
     size_t count;
 } displayLinks = {0};
 
-// Which entries have had a frame since the main thread last checked
-static atomic_bool frame_arrived[MAX_NUM_OF_DISPLAYS];
+// The refresh periods of the entries that have had a frame since the main thread last checked, zero for the others
+static _Atomic(monotonic_t) frame_periods[MAX_NUM_OF_DISPLAYS];
 // Never released as the display link thread can signal it at any time
 static CFRunLoopSourceRef frame_source = NULL;
 static CFRunLoopRef link_run_loop = NULL;
 
-static void _glfwDispatchRenderFrame(CGDirectDisplayID displayID);
+static void _glfwDispatchRenderFrame(CGDirectDisplayID displayID, monotonic_t period);
 
 static void
 frame_source_perform(void *info UNUSED) {
     // Callbacks can change the number of entries
     for (size_t i = 0; i < displayLinks.count; i++) {
-        if (atomic_exchange(&frame_arrived[i], false) && displayLinks.entries[i].first_unserviced_render_frame_request_at)
-            _glfwDispatchRenderFrame(displayLinks.entries[i].displayID);
+        const monotonic_t period = atomic_exchange(&frame_periods[i], 0);
+        if (period && displayLinks.entries[i].first_unserviced_render_frame_request_at) _glfwDispatchRenderFrame(displayLinks.entries[i].displayID, period);
     }
 }
 
@@ -107,8 +107,7 @@ run_on_display_link_thread(void (^block)(void)) {
 }
 
 - (void)displayLinkFired:(CADisplayLink *)sender {
-    (void)sender;
-    atomic_store(&frame_arrived[entry - displayLinks.entries], true);
+    atomic_store(&frame_periods[entry - displayLinks.entries], MAX(1, s_double_to_monotonic_t(sender.targetTimestamp - sender.timestamp)));
     CFRunLoopSourceSignal(frame_source);
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
@@ -284,7 +283,7 @@ has_pending_render_frame_request(CGDirectDisplayID displayID) {
 }
 
 static void
-_glfwDispatchRenderFrame(CGDirectDisplayID displayID) {
+_glfwDispatchRenderFrame(CGDirectDisplayID displayID, monotonic_t period) {
     // Reset before calling the callbacks so that any render frame requests
     // they make are tracked as unserviced.
     for (size_t i = 0; i < displayLinks.count; i++) {
@@ -296,6 +295,7 @@ _glfwDispatchRenderFrame(CGDirectDisplayID displayID) {
     for (_GLFWwindow *w = _glfw.windowListHead; w; w = w->next) {
         if (w->ns.renderFrameRequested && displayID == displayIDForWindow(w)) {
             w->ns.renderFrameRequested = false;
+            w->ns.framePeriod = period;
             w->ns.renderFrameCallback((GLFWwindow *)w);
         }
     }
