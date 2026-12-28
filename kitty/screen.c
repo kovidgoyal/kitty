@@ -226,9 +226,10 @@ static void reset_style_table_if_unused(Screen *self);
 static void
 clamp_scroll_position(Screen *self) {
     // Ensure the scroll position is valid after the scrollback has shrunk
-    if (self->scrolled_by >= self->historybuf->count) {
+    if (self->scrolled_by > self->historybuf->count || (self->scrolled_by == self->historybuf->count && self->pixel_scroll_offset_y)) {
         self->scrolled_by = self->historybuf->count;
         self->pixel_scroll_offset_y = 0;
+        self->pixel_scroll_remainder_y = 0.0;
     }
 }
 
@@ -278,6 +279,7 @@ do_screen_reset(Screen *self, bool is_hard_reset) {
         self->last_visited_prompt.is_set = false;
         self->scrolled_by = 0;
         self->pixel_scroll_offset_y = 0;
+        self->pixel_scroll_remainder_y = 0.0;
         self->scroll_changed = true;
         clear_hyperlink_pool(self->hyperlink_pool);
         glyph_registry_clear_all(tc_glyph_registry(self->text_cache));
@@ -4423,6 +4425,7 @@ cursor_within_margins(Screen *self) {
 static inline void
 reset_pixel_scroll(Screen *self, unsigned val) {
     self->pixel_scroll_offset_y = val;
+    self->pixel_scroll_remainder_y = 0.0;
 }
 
 
@@ -10233,7 +10236,7 @@ screen_history_scroll_to_absolute(Screen *self, double target_scrolled_by) {
         self->scrolled_by = target_scrolled_by_line;
         reset_pixel_scroll(self, pixel_scroll_offset_y);
         dirty_scroll(self);
-    }
+    } else self->pixel_scroll_remainder_y = 0.0;
 }
 
 static bool
@@ -10241,10 +10244,13 @@ scroll_by_pixels(Screen *self, double delta_pixels) {
     const double cell_height = (double)self->cell_size.height;
     if (cell_height <= 0.0 || delta_pixels == 0.0 || isnan(delta_pixels)) return false;
 
-    double total = self->pixel_scroll_offset_y + (double)self->scrolled_by * cell_height + delta_pixels;
+    double total = self->pixel_scroll_offset_y + (double)self->scrolled_by * cell_height + delta_pixels + self->pixel_scroll_remainder_y;
     const double max_total = (double)self->historybuf->count * cell_height;
     if (total < 0.0) total = 0.0;
     if (total > max_total) total = max_total;
+    const double rounded = round(total);
+    self->pixel_scroll_remainder_y = total - rounded;
+    total = rounded;
     const unsigned int new_scrolled_by = (unsigned int)floor(total / cell_height);
     const unsigned offset = (unsigned)(total - (double)new_scrolled_by * cell_height);
     bool changed = false;
