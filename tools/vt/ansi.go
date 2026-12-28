@@ -49,14 +49,17 @@ type ANSIState struct {
 	// cells: chars of natural width in a single cell that were drawn with the
 	// text sizing protocol are written with it, so that their cells are
 	// multicell, as a terminal does not make cells of plain chars of width
-	// one multicell, tabs are written with the tab stop where they end, which
-	// changes the tab stops, and the cells they cover erased with their
-	// style. The placements, whose cmd is placed at the cursor without moving
+	// one multicell, tabs are written as spaces that are then marked as those
+	// of a tab, see Screen.MarkTabCells(). The placements, whose cmd is placed at the cursor without moving
 	// it, are written with the cursor moved to their column and back, at the
 	// start of the line, or for a line that continues the previous one, once
 	// its first text is written, as the cursor is on the previous line until
 	// then, which is also when its prompt mark is written.
 	ExactCells bool
+	// For ExactCells, the number of cells of a tab written as spaces that are
+	// yet to be marked, and the number of cells the tab covers plus one when
+	// the first of them is the tab cell, see write_tab_mark()
+	tab_mark_cells, tab_mark_tab uint
 	// When set, tabs are written as spaces, for text that is not written at
 	// the tab stops of the terminal, for example, when it is scrolled sideways
 	ExpandTabs bool
@@ -403,7 +406,11 @@ func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_l
 				num_cells_to_skip_for_tab = uint(self.Output[pos+1])
 				self.Output = self.Output[:pos+1]
 				if self.ExactCells {
-					num_cells_to_skip_for_tab = self.write_exact_tab(line, x, pos, num_cells_to_skip_for_tab)
+					// the cells the tab covers are written as they are, a tab moving the cursor cannot
+					// recreate them, for example, when a resize split it between two lines
+					self.Output[pos] = ' '
+					self.tab_mark_cells, self.tab_mark_tab = 1, num_cells_to_skip_for_tab+1
+					num_cells_to_skip_for_tab = 0
 				} else if len(self.placements) > 0 && uint(self.placements[0].column) <= x+num_cells_to_skip_for_tab {
 					// An image starts in the cells the tab moves the cursor over, so they are written as spaces, as
 					// images are placed at the cursor, see write_placements_before()
@@ -420,35 +427,23 @@ func (self *ANSIState) text_in_cell(line Line, x uint, skip_multiline_non_zero_l
 	return num_cells_to_skip_for_tab
 }
 
-// Write the tab at Output[pos], in cell x, that covers the num cells after it,
-// so that it covers the same cells in a new screen, see ExactCells. Returns
-// the number of cells to skip.
-func (self *ANSIState) write_exact_tab(line Line, x uint, pos int, num uint) uint {
-	if x+1 >= uint(len(line.Cells)) {
-		// A tab in the last cell, moved there by inserting chars, is a space, a tab does not move from it
-		self.Output[pos] = ' '
-		return 0
+// Once the last of the cells of a tab in this line is written, at pos, mark
+// them, as they were written as spaces, see ExactCells
+func (self *ANSIState) write_tab_mark(cells []Cell, pos, limit uint) {
+	if cells[pos].is_tab_filler() {
+		self.tab_mark_cells++
 	}
-	n := num + 1
-	// up to the next cell with text, which was drawn over the tab after it
-	for i := uint(1); i < n; i++ {
-		if x+i >= uint(len(line.Cells)) || (line.Cells[x+i].HasText() && !line.Cells[x+i].is_tab_filler()) {
-			n = i
-			break
-		}
+	if self.tab_mark_cells == 0 || (pos+1 < limit && cells[pos+1].is_tab_filler()) {
+		return
 	}
-	prefix := ""
-	if x == 0 && self.continues_previous_line {
-		// A tab does not wrap, the cursor is moved to the line by a space, then back
-		prefix = " \b"
-	}
-	// The tab stop where the tab ends is the only one, the caller sets the
-	// tab stops again after the lines. A tab keeps the style the cells had,
-	// it is set by erasing them, the SGR for the cell was written.
-	prefix += fmt.Sprintf("\x1b[3g\x1b[%dG\x1bH\x1b[%dG\x1b[%dX", x+n+1, x+1, n)
-	self.Output = append(append(self.Output[:pos], []rune(prefix)...), '\t')
+	self.close_multicell()
 	self.escape_code_written = true
-	return num
+	self.write("\x1b[=" + strconv.FormatUint(uint64(self.tab_mark_cells), 10))
+	if self.tab_mark_tab > 0 {
+		self.write(";" + strconv.FormatUint(uint64(self.tab_mark_tab), 10))
+	}
+	self.write("w")
+	self.tab_mark_cells, self.tab_mark_tab = 0, 0
 }
 
 // Write the placements of images that start in the cells before column x. The pager places an image at the cursor, so
@@ -707,6 +702,10 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 		}
 		if self.exact_pending && self.wrote_text {
 			self.write_exact_pending(line, exact_cursor_before(cells, pos+1))
+		}
+		// after the cursor is moved to this line, when it continues the previous one
+		if self.ExactCells {
+			self.write_tab_mark(cells, pos, limit)
 		}
 	}
 	self.write_placements_after_text(limit)
