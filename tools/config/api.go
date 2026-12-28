@@ -3,13 +3,11 @@
 package config
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -138,13 +136,11 @@ func (self *ConfigParser) parse(scanner Scanner, name, base_path_for_includes st
 		self.AllIncludedFiles.Add(name)
 	}
 
-	recurse := func(r io.Reader, nname, base_path_for_includes string) error {
+	recurse := func(text, nname, base_path_for_includes string) error {
 		if depth > 32 {
 			return fmt.Errorf("Too many nested include directives while processing config file: %s", name)
 		}
-		escanner := bufio.NewScanner(r)
-		escanner.Buffer(nil, math.MaxInt) // lines can be of any length
-		return self.parse(escanner, nname, base_path_for_includes, depth+1)
+		return self.parse(utils.NewLineScanner(text), nname, base_path_for_includes, depth+1)
 	}
 
 	make_absolute := func(path string) (string, error) {
@@ -247,7 +243,7 @@ func (self *ConfigParser) parse(scanner Scanner, name, base_path_for_includes st
 			case "geninclude":
 				if aval, err := make_absolute(val); err == nil {
 					if g, err := geninclude(aval); err == nil {
-						if err := recurse(strings.NewReader(g), "<gen: "+val+">", base_path_for_includes); err != nil {
+						if err := recurse(g, "<gen: "+val+">", base_path_for_includes); err != nil {
 							return err
 						}
 					} else {
@@ -262,7 +258,7 @@ func (self *ConfigParser) parse(scanner Scanner, name, base_path_for_includes st
 					key, eval, _ := strings.Cut(x, "=")
 					is_match, err := filepath.Match(val, key)
 					if is_match && err == nil {
-						err := recurse(strings.NewReader(eval), "<env var: "+key+">", base_path_for_includes)
+						err := recurse(eval, "<env var: "+key+">", base_path_for_includes)
 						if err != nil {
 							return err
 						}
@@ -272,7 +268,7 @@ func (self *ConfigParser) parse(scanner Scanner, name, base_path_for_includes st
 			if len(includes) > 0 {
 				for _, incpath := range includes {
 					if raw, err := os.ReadFile(incpath); err == nil {
-						if err := recurse(bytes.NewReader(raw), incpath, filepath.Dir(incpath)); err != nil {
+						if err := recurse(utils.UnsafeBytesToString(raw), incpath, filepath.Dir(incpath)); err != nil {
 							return err
 						}
 					} else if !errors.Is(err, fs.ErrNotExist) {
