@@ -32,6 +32,10 @@ func (self *Parser) parse_kitty_dcs(buf []byte) bool {
 	if !found {
 		return false
 	}
+	if data, found := bytes.CutPrefix(buf, []byte("image|")); found {
+		self.parse_kitty_image_dcs(data)
+		return true
+	}
 	if bytes.HasPrefix(buf, []byte("cmd{")) {
 		// the { is part of the command
 		self.h.HandleKittyDCS(KittyDCSCmd, buf[3:])
@@ -44,6 +48,32 @@ func (self *Parser) parse_kitty_dcs(buf []byte) bool {
 		}
 	}
 	return false
+}
+
+// DCS @kitty-image|<verb><handle>|<graphics command>, the handle being 16 hex
+// digits. Matches parse_kitty_image_dcs()
+func (self *Parser) parse_kitty_image_dcs(buf []byte) {
+	const prefix_sz = 1 + 16
+	if len(buf) <= prefix_sz || buf[prefix_sz] != '|' {
+		self.h.Error("Invalid image command")
+		return
+	}
+	var handle uint64
+	for _, ch := range buf[1:prefix_sz] {
+		switch {
+		case '0' <= ch && ch <= '9':
+			handle = handle<<4 | uint64(ch-'0')
+		case 'a' <= ch && ch <= 'f':
+			handle = handle<<4 | uint64(ch-'a'+10)
+		default:
+			self.h.Error("Invalid handle in image command")
+			return
+		}
+	}
+	self.handle_verb, self.image_handle = buf[0], handle
+	// parsed as a graphics command, whose first byte is skipped
+	self.parse_graphics_code(buf[prefix_sz:])
+	self.handle_verb, self.image_handle = 0, 0
 }
 
 func (self *Parser) dispatch_dcs(buf []byte) {

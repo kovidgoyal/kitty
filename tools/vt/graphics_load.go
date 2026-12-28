@@ -332,6 +332,8 @@ func (self *graphics_manager) handle_add_command(g *GraphicsCommand, payload []b
 			img = self.img_by_client_id(iid)
 		}
 		if img != nil {
+			// data sent for the handle is for what is being replaced
+			img.handle = 0
 			self.free_image_resources(img)
 			img.root_frame_data_loaded = false
 			img.indexed_px_sz = 0

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"math"
 	"slices"
-	"strings"
 )
 
 // Placements of images, deleting them, scrolling them and handling commands. Matches the sections Displaying images,
@@ -755,13 +754,6 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		// handler rather than the add handler
 		action = 'f'
 	}
-	// b= chooses the screen whose images the command acts on, see
-	// HandleGraphicsCommand(). Only commands that change existing images,
-	// without using the cursor, can use it.
-	if g.Screen_buffer != 0 && !(action == 'q' && g.Report_supported != 0) && (g.Screen_buffer > 2 || !strings.ContainsRune("fau", rune(action))) {
-		self.fail("EINVAL", "The b key must be 1 or 2 and can only be used with the f, a and u actions")
-		return self.finish_command_response(g, false), false
-	}
 	switch action {
 	case 0, 't', 'T', 'q':
 		iid := g.Id
@@ -900,38 +892,73 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		ret = self.finish_command_response(g, true)
 	case 'r':
 		ret = self.handle_read_command(g, payload)
-	case 'u':
-		if g.Id == 0 && g.Image_number == 0 {
-			self.report_error("Remove image id command without image id or number")
-			return "", false
-		}
-		var img *graphics_image
-		if g.Id != 0 {
-			img = self.img_by_client_id(g.Id)
-		} else {
-			img = self.img_by_client_number(g.Image_number)
-		}
-		rg := *g
-		if img == nil {
-			self.fail("ENOENT", "No image with id: %d and number: %d", g.Id, g.Image_number)
-		} else {
-			rg.Id = img.client_id // the reply has the id the image had
-			self.handle_remove_id_command(img)
-		}
-		ret = self.finish_command_response(&rg, true)
 	default:
 		self.report_error("Unknown graphics command action: %c", action)
 	}
 	return ret, self.is_dirty
 }
 
-// The a=u command. The image becomes one that was transmitted without an id or
-// number: no command can refer to it, and it is freed once it has no
-// placements. Matches handle_remove_id_command()
-func (self *graphics_manager) handle_remove_id_command(img *graphics_image) {
+func (self *graphics_manager) img_by_handle(handle uint64) *graphics_image {
+	if handle != 0 {
+		for _, img := range self.images {
+			if img.handle == handle {
+				return img
+			}
+		}
+	}
+	return nil
+}
+
+// Handle a private command, see grman_handle_private_command() for the verbs.
+// Returns whether anything on screen changed.
+func (self *graphics_manager) handle_private_command(g *GraphicsCommand, payload []byte) bool {
+	self.command_response = ""
+	self.is_dirty = false
+	if g.Handle_verb == 'n' || g.Handle_verb == 'u' {
+		var img *graphics_image
+		if g.Id != 0 {
+			img = self.img_by_client_id(g.Id)
+		}
+		if img != nil {
+			img.handle = g.Image_handle
+			if g.Handle_verb == 'u' {
+				self.remove_image_id(img)
+			}
+		}
+		return self.is_dirty
+	}
+	img := self.img_by_handle(g.Image_handle)
+	switch {
+	case img == nil:
+	case g.Handle_verb == 'd':
+		img.handle = 0
+	case g.Handle_verb != 'r' && g.Handle_verb != 'c':
+	case g.Action == 'a':
+		self.handle_animation_control_command(g, img)
+	case g.Action == 'f' && (g.Transmission_type == 0 || g.Transmission_type == 'd'):
+		is_private := g.Handle_verb == 'r'
+		if is_private {
+			self.currently_loading, self.private_loading = self.private_loading, self.currently_loading
+		}
+		ag := *g
+		ag.Handle_verb, ag.Image_handle = 0, 0
+		self.handle_animation_frame_load_command(&ag, img, payload)
+		if self.currently_loading.loading_for.image_id == 0 {
+			self.free_load_data()
+		}
+		if is_private {
+			self.currently_loading, self.private_loading = self.private_loading, self.currently_loading
+		}
+	}
+	return self.is_dirty
+}
+
+// The image becomes one that was transmitted without an id or number: no
+// command can refer to it, and it is freed once it has no placements. Matches
+// remove_image_id()
+func (self *graphics_manager) remove_image_id(img *graphics_image) {
 	// Unicode placeholders find their images by id
 	if slices.ContainsFunc(img.refs, func(ref *image_ref) bool { return ref.is_virtual_ref }) {
-		self.fail("EINVAL", "Cannot remove the id of an image that has virtual placements")
 		return
 	}
 	// the rest of an upload cannot refer to the image

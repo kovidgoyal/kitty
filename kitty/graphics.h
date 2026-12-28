@@ -15,7 +15,10 @@
 
 typedef struct {
     unsigned char action, transmission_type, compressed, delete_action, report_supported;
-    uint32_t format, more, id, image_number, data_sz, data_offset, placement_id, quiet, parent_id, parent_placement_id, usage_hints, from_file, screen_buffer;
+    // Set for private commands, see grman_handle_private_command()
+    unsigned char handle_verb;
+    uint64_t image_handle;
+    uint32_t format, more, id, image_number, data_sz, data_offset, placement_id, quiet, parent_id, parent_placement_id, usage_hints, from_file;
     uint32_t width, height, x_offset, y_offset;
     union {
         uint32_t cursor_movement, compose_mode;
@@ -195,6 +198,8 @@ typedef struct {
     // Identifies the data the image was last transmitted with, unique among
     // all graphics managers, which its copies keep, see grman_copy_images_for_pager()
     uint64_t data_id;
+    // With which private commands refer to the image, zero for none
+    uint64_t handle;
 } Image;
 
 typedef struct {
@@ -233,6 +238,8 @@ typedef struct {
 
         size_t storage_limit;
     LoadData currently_loading;
+    // That of private commands, so that they do not disturb the transmissions of programs
+    LoadData private_loading;
     id_type image_id_counter;
     // The last id given to an image for the scrollback pager, see assign_pager_ids()
     uint64_t pager_id_counter;
@@ -337,6 +344,8 @@ typedef struct GraphicsRenderData {
 GraphicsManager *grman_alloc(bool for_paused_rendering);
 void grman_clear(GraphicsManager *, bool, CellPixelSize fg);
 const char *grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, Cursor *c, bool *is_dirty, CellPixelSize fg);
+void grman_handle_private_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty);
+bool grman_has_handle(const GraphicsManager *self, uint64_t handle);
 void grman_put_cell_image(
     GraphicsManager *self,
     uint32_t row,

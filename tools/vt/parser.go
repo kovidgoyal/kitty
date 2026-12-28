@@ -205,9 +205,12 @@ func csi_letter(ch byte) string {
 // UTF-8 replaced by U+FFFD. Escape codes can be split across calls to Parse().
 // Not safe for concurrent use.
 type Parser struct {
-	h       Handler
-	decoder simdstring.UTF8Decoder
-	state   vte_state
+	h Handler
+	// Of the private command being parsed, see parse_kitty_image_dcs()
+	handle_verb  byte
+	image_handle uint64
+	decoder      simdstring.UTF8Decoder
+	state        vte_state
 	// The first char of an ESC code that has two chars after the ESC, 0 if
 	// none has been seen
 	esc_intermediate byte

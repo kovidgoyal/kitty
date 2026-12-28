@@ -68,13 +68,20 @@ func (self *Screen) scroll_past_image(count uint) {
 // Handle a graphics command, writing the reply, if any, to Output. Matches screen_handle_graphics_command()
 func (self *Screen) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) {
 	x, y := self.Cursor.X, self.Cursor.Y
-	// Commands that cannot use the b key are rejected by the graphics manager
 	grman := self.grman
-	switch cmd.Screen_buffer {
-	case 1:
-		grman = self.main_grman
-	case 2:
-		grman = self.alt_grman
+	if cmd.Handle_verb != 0 {
+		// the image of a handle can be on the screen that is not in use
+		if cmd.Handle_verb != 'n' && cmd.Handle_verb != 'u' && grman.img_by_handle(cmd.Image_handle) == nil {
+			if grman == self.main_grman {
+				grman = self.alt_grman
+			} else {
+				grman = self.main_grman
+			}
+		}
+		if grman.handle_private_command(cmd, payload) {
+			self.IsDirty = true
+		}
+		return
 	}
 	response, is_dirty := grman.handle_command(cmd, payload, &self.Cursor, self.cell_pixel_size())
 	if is_dirty {

@@ -469,7 +469,13 @@ func (r *recorder) HandleMultiCellCommand(cmd *MultiCellCommand, payload []byte)
 }
 
 func (r *recorder) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) {
-	r.add_command("graphics_command", cmd, payload)
+	if cmd.Handle_verb != 0 {
+		r.add("image_handle", string(rune(cmd.Handle_verb)), cmd.Image_handle)
+	}
+	// reported above, as C does, and not as fields of the command
+	fields := *cmd
+	fields.Handle_verb, fields.Image_handle = 0, 0
+	r.add_command("graphics_command", &fields, payload)
 }
 
 // The fields of glyph_command_as_dict(), all that were parsed

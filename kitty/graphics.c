@@ -233,6 +233,7 @@ free_all_images(GraphicsManager *self) {
 static void
 dealloc(GraphicsManager *self) {
     free_all_images(self);
+    free_load_data(&self->private_loading);
     free(self->render_data.item);
     free(self->read_reply.buf);
     Py_CLEAR(self->disk_cache);
@@ -450,6 +451,7 @@ grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool o
         clone->internal_id = next_id(&dest->image_id_counter);
         clone->client_id = client_id;
         clone->pager_id = 0;
+        clone->handle = 0;
         clone->client_number = 0;
         clone->ref_id_counter = 0;
         clone->is_drawn = false;
@@ -1384,6 +1386,8 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
         static uint64_t data_id_counter = 0;
         img->data_id = ++data_id_counter;
         if (existing) {
+            // data sent for the handle is for what is being replaced
+            img->handle = 0;
             free_image_resources(self, img);
             img->texture = new_texture_ref();
             img->root_frame_data_loaded = false;
@@ -1471,7 +1475,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
     size_t pos = 0;
     buf[0] = 0;
     const unsigned char action = g->report_supported;
-    if (!action || !strchr("tTqpdfacru", action)) return buf;
+    if (!action || !strchr("tTqpdfacr", action)) return buf;
 #define print(fmt, ...) \
     if (sizeof(buf) - 1 > pos) pos += snprintf(buf + pos, sizeof(buf) - pos, fmt, __VA_ARGS__)
 #define ECHO_FLAG(key, attr) \
@@ -1483,7 +1487,6 @@ supported_keys_for_query(const GraphicsCommand *g) {
 #define ECHO_ONE(key, attr) \
     if (g->attr == 1) print(",%c=%u", key, 1u)
     print(",e=%c", action);
-    if ((g->screen_buffer == 1 || g->screen_buffer == 2) && strchr("fau", action)) print(",b=%u", g->screen_buffer);
     switch (action) {
         case 't':
         case 'T':
@@ -3008,15 +3011,12 @@ cfd_free(CoalescedFrameData *p) {
     p->buf = NULL;
 }
 
-// The a=u command. The image becomes one that was transmitted without an id or
-// number: no command can refer to it, and it is freed once it has no placements.
+// The image becomes one that was transmitted without an id or number: no
+// command can refer to it, and it is freed once it has no placements.
 static void
-handle_remove_id_command(GraphicsManager *self, bool *is_dirty, Image *img) {
+remove_image_id(GraphicsManager *self, bool *is_dirty, Image *img) {
     // Unicode placeholders find their images by id
-    iter_refs(img) if (i.data->val->is_virtual_ref) {
-        set_command_failed_response("EINVAL", "Cannot remove the id of an image that has virtual placements");
-        return;
-    }
+    iter_refs(img) if (i.data->val->is_virtual_ref) return;
     // the rest of an upload cannot refer to the image
     if (self->currently_loading.loading_for.image_id == img->internal_id) free_load_data(&self->currently_loading);
     for (ref_map_itr ri = vt_first(&img->refs_by_internal_id); !vt_is_end(ri);) {
@@ -3964,13 +3964,6 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
         // handler rather than the add handler
         action = 'f';
     }
-    // b= chooses the screen whose images the command acts on, see
-    // screen_handle_graphics_command(). Only commands that change existing
-    // images, without using the cursor, can use it.
-    if (g->screen_buffer && !(action == 'q' && g->report_supported) && (g->screen_buffer > 2 || !action || !strchr("fau", action))) {
-        set_command_failed_response("EINVAL", "The b key must be 1 or 2 and can only be used with the f, a and u actions");
-        return finish_command_response(g, false);
-    }
     switch (action) {
         case 0:
         case 't':
@@ -4079,26 +4072,69 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
             }
             break;
         case 'r': ret = handle_read_command(self, g, payload); break;
-        case 'u': {
-            if (!g->id && !g->image_number) {
-                REPORT_ERROR("Remove image id command without image id or number");
-                break;
-            }
-            Image *uimg = g->id ? img_by_client_id(self, g->id) : img_by_client_number(self, g->image_number);
-            GraphicsCommand rg = *g;
-            if (!uimg) set_command_failed_response("ENOENT", "No image with id: %u and number: %u", g->id, g->image_number);
-            else {
-                rg.id = uimg->client_id; // the reply has the id the image had
-                handle_remove_id_command(self, is_dirty, uimg);
-            }
-            ret = finish_command_response(&rg, true);
-            break;
-        }
         default: REPORT_ERROR("Unknown graphics command action: %c", g->action); break;
     }
     return ret;
 }
 
+
+static Image *
+img_by_handle(const GraphicsManager *self, uint64_t handle) {
+    if (!handle) return NULL;
+    iter_images((GraphicsManager *)self) {
+        Image *img = i.data->val;
+        if (img->handle == handle) return img;
+    }
+    return NULL;
+}
+
+bool
+grman_has_handle(const GraphicsManager *self, uint64_t handle) {
+    return img_by_handle(self, handle) != NULL;
+}
+
+// Private commands, which the daemon of a domain uses to restore the images of a
+// screen, see tools/vt/screen_state.go. They refer to images by random handles,
+// which programs cannot guess, have no replies and only direct transmission.
+// The verbs are:
+//   n: give the image with the id i the handle
+//   u: as n, and remove the id and number of the image, the handle can be zero
+//   r: run the a=f or a=a command on the image with the handle
+//   c: as r for a=f, but as a transmission of the program, which its next
+//      chunks, sent without the handle, finish
+//   d: forget the handle
+void
+grman_handle_private_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty) {
+    command_response[0] = 0;
+    self->context_made_current_for_this_command = false;
+    if (g->handle_verb == 'n' || g->handle_verb == 'u') {
+        Image *img = g->id ? img_by_client_id(self, g->id) : NULL;
+        if (!img) return;
+        img->handle = g->image_handle;
+        if (g->handle_verb == 'u') remove_image_id(self, is_dirty, img);
+        return;
+    }
+    Image *img = img_by_handle(self, g->image_handle);
+    if (!img) return;
+    if (g->handle_verb == 'd') {
+        img->handle = 0;
+        return;
+    }
+    if (g->handle_verb != 'r' && g->handle_verb != 'c') return;
+    if (g->action == 'a') {
+        handle_animation_control_command(self, is_dirty, g, img);
+        return;
+    }
+    if (g->action != 'f' || (g->transmission_type && g->transmission_type != 'd')) return;
+    const bool is_private = g->handle_verb == 'r';
+    if (is_private) SWAP(self->currently_loading, self->private_loading);
+    GraphicsCommand ag = *g;
+    ag.handle_verb = 0;
+    ag.image_handle = 0;
+    handle_animation_frame_load_command(self, &ag, img, payload, is_dirty);
+    if (!self->currently_loading.loading_for.image_id) free_load_data(&self->currently_loading);
+    if (is_private) SWAP(self->currently_loading, self->private_loading);
+}
 
 // Boilerplate {{{
 static PyObject *

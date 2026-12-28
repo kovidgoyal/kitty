@@ -254,6 +254,9 @@ typedef struct PS {
     PyObject *dump_callback;
     Screen *screen;
     monotonic_t now;
+    // Of the private command being parsed, see parse_kitty_image_dcs()
+    unsigned char handle_verb;
+    uint64_t image_handle;
     pthread_mutex_t lock;
 
     // The buffer
@@ -734,6 +737,36 @@ startswith(const uint8_t *string, ssize_t sz, const char *prefix, ssize_t l) {
     return true;
 }
 
+static inline void parse_graphics_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos);
+
+// DCS @kitty-image|<verb><handle>|<graphics command>, the handle being 16 hex
+// digits, see grman_handle_private_command()
+static void
+parse_kitty_image_dcs(PS *self, uint8_t *buf, size_t bufsz) {
+    static const size_t prefix_sz = 1 + 16;
+    uint64_t handle = 0;
+    if (bufsz <= prefix_sz || buf[prefix_sz] != '|') {
+        REPORT_ERROR("Invalid image command");
+        return;
+    }
+    for (size_t i = 1; i < prefix_sz; i++) {
+        const uint8_t ch = buf[i];
+        if ('0' <= ch && ch <= '9') handle = handle << 4 | (ch - '0');
+        else if ('a' <= ch && ch <= 'f') handle = handle << 4 | (ch - 'a' + 10);
+        else {
+            REPORT_ERROR("Invalid handle in image command");
+            return;
+        }
+    }
+    self->handle_verb = buf[0];
+    self->image_handle = handle;
+    REPORT_VA_COMMAND("K s C K", self->window_id, "image_handle", (int)self->handle_verb, (unsigned long long)handle);
+    // parsed as a graphics command, whose first byte is skipped
+    parse_graphics_code(self, buf + prefix_sz, bufsz - prefix_sz);
+    self->handle_verb = 0;
+    self->image_handle = 0;
+}
+
 static bool
 parse_kitty_dcs(PS *self, uint8_t *buf, size_t bufsz) {
 #define starts_with(x) startswith(buf, bufsz, x, literal_strlen(x))
@@ -758,6 +791,11 @@ parse_kitty_dcs(PS *self, uint8_t *buf, size_t bufsz) {
     if (!starts_with("kitty-")) return false;
     inc("kitty-");
 
+    if (starts_with("image|")) {
+        inc("image|");
+        parse_kitty_image_dcs(self, buf, bufsz);
+        return true;
+    }
     dispatch("cmd{", handle_remote_cmd, 1);
     dispatch("overlay-ready|", handle_overlay_ready, 0) dispatch("kitten-result|", handle_kitten_result, 0) dispatch("print|", handle_remote_print, 0)
         dispatch("echo|", handle_remote_echo, 0) dispatch("ssh|", handle_remote_ssh, 0) dispatch("ask|", handle_remote_askpass, 0)

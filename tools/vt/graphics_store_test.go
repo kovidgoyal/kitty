@@ -10,6 +10,8 @@ import (
 	"image"
 	"image/png"
 	"math/rand/v2"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -345,8 +347,8 @@ func TestWriteStateFrames(t *testing.T) {
 	}
 }
 
-// Images whose ids were removed with a=u are restored, with temporary ids that
-// are removed again
+// Images whose ids were removed, as they are from those restored by WriteState(),
+// are restored, with temporary ids that are removed again
 func TestWriteStateRemovedIds(t *testing.T) {
 	px := func(width, height int, seed byte) string {
 		return base64.StdEncoding.EncodeToString(gradient_pixels(width, height, 3, seed))
@@ -354,7 +356,7 @@ func TestWriteStateRemovedIds(t *testing.T) {
 	image := func(id, width int, keys string) string {
 		return fmt.Sprintf("\x1b_Ga=T,f=24,i=%d,s=%d,v=20,C=1,q=2%s;%s\x1b\\", id, width, keys, px(width, 20, byte(id)))
 	}
-	remove := func(id int) string { return fmt.Sprintf("\x1b_Ga=u,i=%d,q=2\x1b\\", id) }
+	remove := func(id int) string { return fmt.Sprintf("\x1bP@kitty-image|u%016x|i=%d\x1b\\", 0, id) }
 	several_placements := image(1, 10, ",p=3") + "\x1b[2;5H\x1b_Ga=p,i=1,p=4,z=2,C=1,q=2\x1b\\" + remove(1)
 	animated := image(2, 11, "") + fmt.Sprintf("\x1b_Ga=f,i=2,f=24,s=11,v=20,z=50,q=2;%s\x1b\\", px(11, 20, 9)) +
 		"\x1b_Ga=a,i=2,s=3,v=3,c=2,q=2\x1b\\" + remove(2)
@@ -433,6 +435,13 @@ func TestWriteStateDeferringImages(t *testing.T) {
 			}
 			previous = pos
 		}
+		// the handles are random, programs must not be able to guess them
+		handle := regexp.MustCompile(`@kitty-image\|r([0-9a-f]{16})`)
+		first := handle.FindStringSubmatch(state)
+		second := handle.FindStringSubmatch(s.WriteStateDeferringImages(nil))
+		if first == nil || second == nil || first[1] == second[1] {
+			t.Fatalf("%s: unexpected handles: %v %v", name, first, second)
+		}
 		b, err := NewScreen(20, 6, 10)
 		if err != nil {
 			t.Fatal(err)
@@ -442,6 +451,11 @@ func TestWriteStateDeferringImages(t *testing.T) {
 		parse_in_reads(NewParser(b), state)
 		if want, got := state_dump(s)+cells_dump(s), state_dump(b)+cells_dump(b); want != got {
 			t.Fatalf("%s: the state of the screen is not reproduced\nwant:\n%.3000s\ngot:\n%.3000s", name, want, got)
+		}
+		for _, img := range slices.Concat(b.main_grman.images, b.alt_grman.images) {
+			if img.handle != 0 {
+				t.Fatalf("%s: an image is left with a handle", name)
+			}
 		}
 	}
 }
@@ -471,12 +485,12 @@ func TestWriteStateUnfinishedFrame(t *testing.T) {
 			transmit("I=7") + "\x1b_Ga=f,I=7,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\",
 			"\x1b_Ga=f,m=0,q=2;" + rest + "\x1b\\"},
 		"main screen": {
-			transmit("i=1") + "\x1b[?1049h\x1b_Ga=f,b=1,i=1,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\",
-			"\x1b_Ga=f,b=1,m=0,q=2;" + rest + "\x1b\\\x1b[?1049l"},
+			transmit("i=1") + "\x1b_Ga=f,i=1,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\\x1b[?1049h",
+			"\x1b[?1049l\x1b_Ga=f,m=0,q=2;" + rest + "\x1b\\"},
 		"alternate screen and the one in use": {
-			transmit("i=1") + "\x1b[?47h" + transmit("i=2") + "\x1b[?47l\x1b_Ga=f,b=2,i=2,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\" +
-				"\x1b_Ga=f,i=1,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\",
-			"\x1b_Ga=f,b=2,m=0,q=2;" + rest + "\x1b\\\x1b_Gm=0,q=2;" + rest + "\x1b\\"},
+			transmit("i=1") + "\x1b[?47h" + transmit("i=2") + "\x1b_Ga=f,i=2,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\" +
+				"\x1b[?47l\x1b_Ga=f,i=1,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\",
+			"\x1b_Gm=0,q=2;" + rest + "\x1b\\\x1b[?47h\x1b_Gm=0,q=2;" + rest + "\x1b\\\x1b[?47l"},
 	} {
 		screen := func() *Screen {
 			s, err := NewScreen(20, 6, 10)
@@ -582,7 +596,7 @@ func TestWriteStateFrameChanges(t *testing.T) {
 			}
 			original := screen(c.input)
 			// until the frames are compared they are sent whole
-			if state := original.write_state(0, nil); strings.Contains(state, "a=f,i=1,r=2,") {
+			if state := original.write_state(0, nil); strings.Contains(state, "a=f,r=2,") {
 				t.Fatalf("%s: changes were sent without being computed", name)
 			}
 			compute_frame_changes(original)

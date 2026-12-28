@@ -4584,8 +4584,14 @@ screen_handle_dnd_command(Screen *self, const DnDCommand *cmd_, const uint8_t *p
 void
 screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const uint8_t *payload) {
     unsigned int x = self->cursor->x, y = self->cursor->y;
-    // Commands that cannot use the b key are rejected by the graphics manager
-    GraphicsManager *grman = cmd->screen_buffer == 1 ? self->main_grman : (cmd->screen_buffer == 2 ? self->alt_grman : self->grman);
+    GraphicsManager *grman = self->grman;
+    if (cmd->handle_verb) {
+        // the image of a handle can be on the screen that is not in use
+        if (cmd->handle_verb != 'n' && cmd->handle_verb != 'u' && !grman_has_handle(grman, cmd->image_handle))
+            grman = grman == self->main_grman ? self->alt_grman : self->main_grman;
+        grman_handle_private_command(grman, cmd, payload, &self->is_dirty);
+        return;
+    }
     const char *response = grman_handle_command(grman, cmd, payload, self->cursor, &self->is_dirty, self->cell_size);
     if (response != NULL) write_escape_code_to_child(self, ESC_APC, response);
     size_t sz;
