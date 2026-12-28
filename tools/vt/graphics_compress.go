@@ -12,7 +12,9 @@ import (
 
 // Compressing the pixels that programs sent uncompressed, so that they use less
 // memory and are not compressed again every time the state of the screen is
-// written. It takes long enough that it is not to be done while the screen is
+// written, and compressing again with zstd those sent compressed with zlib, as
+// that usually makes them much smaller, which speeds up attaching over a slow
+// network. It takes long enough that it is not to be done while the screen is
 // locked. As the screen can only be used by one goroutine, it offers jobs that
 // the application can run on another one:
 //
@@ -20,7 +22,7 @@ import (
 //	result := job.Compress() // does not use the screen
 //	screen.StoreCompressedImage(result)
 
-// Pixels smaller than this are not worth compressing
+// Data smaller than this is not worth compressing
 const min_size_to_compress_in_background = 16 * 1024
 
 // The pixels of a frame of an image that are to be compressed
@@ -29,20 +31,30 @@ type ImageCompressionJob struct {
 	key image_and_frame
 	// Not changed by the screen while the job exists
 	data            []byte
+	encoding        image_encoding // image_raw or image_zlib
+	size            uint64         // of the pixels
 	width, channels int
 }
 
 // The result of ImageCompressionJob.Compress()
 type CompressedImage struct {
 	job      ImageCompressionJob
-	data     []byte // nil if compression did not make the pixels smaller
+	data     []byte // nil if compression did not make the data smaller
 	encoding image_encoding
+	err      error // the data could not be decompressed
 }
 
 // Compress the pixels. This does not use the screen, so it can run while the screen is in use.
 func (self ImageCompressionJob) Compress() CompressedImage {
 	ans := CompressedImage{job: self}
-	if data, o, ok := pixelzstd.Compress(self.data, self.width, self.channels, pixelzstd.Better); ok {
+	pixels := self.data
+	if self.encoding == image_zlib {
+		if pixels, ans.err = (cached_image_data{data: self.data, encoding: self.encoding, size: self.size}).decode(); ans.err != nil {
+			return ans
+		}
+	}
+	// zlib is sometimes better than zstd, in which case the data is kept as it is
+	if data, o, ok := pixelzstd.Compress(pixels, self.width, self.channels, pixelzstd.Better); ok && len(data) < len(self.data) {
 		// a copy, as the buffer of the compressor can be much larger than the data
 		ans.data, ans.encoding = bytes.Clone(data), image_zstd
 		if o == pixelzstd.Planar {
@@ -54,7 +66,7 @@ func (self ImageCompressionJob) Compress() CompressedImage {
 
 // Record that the data stored for x is to be compressed later, if it is worth compressing
 func (self *graphics_manager) add_compression_candidate(x image_and_frame, data cached_image_data) {
-	if data.encoding == image_raw && len(data.data) >= min_size_to_compress_in_background {
+	if (data.encoding == image_raw || data.encoding == image_zlib) && len(data.data) >= min_size_to_compress_in_background {
 		self.uncompressed[x] = time.Now()
 	}
 }
@@ -92,7 +104,7 @@ func (self *graphics_manager) next_compression_job(added_before time.Time) (ans 
 		// the job reads the data, so it must not be used for another image
 		d.is_reusable, d.is_being_compressed = false, true
 		self.cache[x] = d
-		return ImageCompressionJob{gm: self, key: x, data: d.data, width: int(f.width), channels: channels}, true
+		return ImageCompressionJob{gm: self, key: x, data: d.data, encoding: d.encoding, size: d.size, width: int(f.width), channels: channels}, true
 	}
 	return ans, false
 }
@@ -128,10 +140,13 @@ func (self *Screen) StoreCompressedImage(c CompressedImage) {
 		return
 	}
 	d, found := gm.cache[c.job.key]
-	if !found || !d.is_being_compressed || d.encoding != image_raw || unsafe.SliceData(d.data) != unsafe.SliceData(c.job.data) || len(d.data) != len(c.job.data) {
+	if !found || !d.is_being_compressed || d.encoding != c.job.encoding || unsafe.SliceData(d.data) != unsafe.SliceData(c.job.data) || len(d.data) != len(c.job.data) {
 		return
 	}
 	d.is_being_compressed = false
+	if c.err != nil {
+		gm.policy.log_error("Failed to decode the data of an image with error: %s", c.err)
+	}
 	if c.data != nil {
 		d.data, d.encoding = c.data, c.encoding
 		if c.encoding == image_zstd_planar {
