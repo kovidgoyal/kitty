@@ -545,7 +545,12 @@ func graphics(sb *strings.Builder, keys string, data []byte) {
 	// the errors are those of writing to z, which cannot fail
 	_, _ = zw.Write(data)
 	_ = zw.Close()
-	enc := base64.StdEncoding.EncodeToString(z.Bytes())
+	graphics_in_chunks(sb, keys+",o=z", z.Bytes())
+}
+
+// A graphics command with the payload, in chunks
+func graphics_in_chunks(sb *strings.Builder, keys string, payload []byte) {
+	enc := base64.StdEncoding.EncodeToString(payload)
 	for first := true; first || enc != ""; first = false {
 		chunk := enc[:min(len(enc), 4096)]
 		enc = enc[len(chunk):]
@@ -554,18 +559,63 @@ func graphics(sb *strings.Builder, keys string, data []byte) {
 			more = 1
 		}
 		if first {
-			fmt.Fprintf(sb, "\x1b_G%s,o=z,q=2,m=%d;%s\x1b\\", keys, more, chunk)
+			fmt.Fprintf(sb, "\x1b_G%s,q=2,m=%d;%s\x1b\\", keys, more, chunk)
 		} else {
 			fmt.Fprintf(sb, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
 		}
 	}
 }
 
+// The data of a frame of an image as it is sent: the pixels, or what they were
+// received as, see cached_image_data. The data is not to be changed.
+type frame_transmission struct {
+	format   uint32
+	encoding image_encoding
+	data     []byte
+}
+
+// A graphics command with the data of the frame, keys must not have the f key
+func (t frame_transmission) write(sb *strings.Builder, keys string) {
+	keys = fmt.Sprintf("%s,f=%d", keys, t.format)
+	switch t.encoding {
+	case image_zlib:
+		graphics_in_chunks(sb, keys+",o=z", t.data)
+	case image_png:
+		graphics_in_chunks(sb, keys, t.data)
+	default:
+		graphics(sb, keys, t.data)
+	}
+}
+
+// The data of the whole of the frame f of img, false if it could not be read
+func (self *graphics_manager) whole_frame(img *graphics_image, f *graphics_frame) (ans frame_transmission, ok bool) {
+	if f.base_frame_id == 0 && f.x == 0 && f.y == 0 && f.width == img.width && f.height == img.height {
+		if d, found := self.cache[image_and_frame{img.internal_id, f.id}]; found && d.encoding != image_raw {
+			return frame_transmission{format: stored_format(img, f, d), encoding: d.encoding, data: d.data}, true
+		}
+	}
+	data, format := self.frame_pixels(img, f)
+	return frame_transmission{format: format, data: data}, data != nil
+}
+
+// The format of the data d of the frame f of img
+func stored_format(img *graphics_image, f *graphics_frame, d cached_image_data) uint32 {
+	switch {
+	case d.encoding == image_png:
+		return graphics_format_png
+	case img.indexed_px_sz != 0:
+		return uint32(img.indexed_px_sz) * 8
+	case f.is_opaque:
+		return graphics_format_rgb
+	}
+	return graphics_format_rgba
+}
+
 // The keys of a transmission of the image, with its id, or its number, as
 // both cannot be given. The id of an image with a number is the one the
 // terminal gave it, see free_ids_below().
-func image_keys(img *graphics_image, format uint32) string {
-	k := fmt.Sprintf("f=%d,s=%d,v=%d", format, img.width, img.height)
+func image_keys(img *graphics_image) string {
+	k := fmt.Sprintf("s=%d,v=%d", img.width, img.height)
 	if img.client_number != 0 {
 		k += fmt.Sprintf(",I=%d", img.client_number)
 	} else if img.client_id != 0 {
@@ -609,8 +659,8 @@ func (w *state_writer) images(gm *graphics_manager) {
 		if !img.root_frame_data_loaded || (img.client_id == 0 && img.client_number == 0) {
 			continue
 		}
-		data, format := gm.frame_pixels(img, &img.root_frame)
-		if data == nil {
+		root, ok := gm.whole_frame(img, &img.root_frame)
+		if !ok {
 			continue
 		}
 		if img.client_number != 0 {
@@ -620,15 +670,15 @@ func (w *state_writer) images(gm *graphics_manager) {
 			ids.placeholders = slices.Delete(ids.placeholders, i, i+1)
 		}
 		ids.used[img.client_id] = true
-		w.graphics("a=t,"+image_keys(img, format), data)
+		root.write(&w.sb, "a=t,"+image_keys(img))
 		for i := range img.extra_frames {
 			// each frame is sent whole, as it is drawn, rather than as the changes to another frame
 			f := &img.extra_frames[i]
-			fd, ff := gm.frame_pixels(img, f)
-			if fd == nil {
+			t, ok := gm.whole_frame(img, f)
+			if !ok {
 				continue
 			}
-			w.graphics(fmt.Sprintf("a=f,i=%d,f=%d,s=%d,v=%d,z=%d", img.client_id, ff, img.width, img.height, gap_key(f.gap)), fd)
+			t.write(&w.sb, fmt.Sprintf("a=f,i=%d,s=%d,v=%d,z=%d", img.client_id, img.width, img.height, gap_key(f.gap)))
 		}
 		// the first frame has no gap unless it is set
 		if img.root_frame.gap > 0 {
@@ -695,8 +745,8 @@ func (w *state_writer) row_placements(gm *graphics_manager, y int) (ans []pager_
 // A placement of the image at the cursor, with the keys in extra
 func (w *state_writer) put(sb *strings.Builder, gm *graphics_manager, img *graphics_image, ref *image_ref, extra string) {
 	if img.client_id == 0 && img.client_number == 0 {
-		if data, format := gm.frame_pixels(img, &img.root_frame); data != nil {
-			graphics(sb, "a=T,"+image_keys(img, format)+","+w.ref_keys(img, ref)+extra, data)
+		if t, ok := gm.whole_frame(img, &img.root_frame); ok {
+			t.write(sb, "a=T,"+image_keys(img)+","+w.ref_keys(img, ref)+extra)
 		}
 		return
 	}

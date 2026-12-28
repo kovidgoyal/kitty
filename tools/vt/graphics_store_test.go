@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"strings"
 	"testing"
 )
 
@@ -147,5 +148,45 @@ func TestImageDataStorage(t *testing.T) {
 	}
 	if gm.stored_size() != 0 || len(gm.cache) != 0 {
 		t.Fatalf("Data remains: %d bytes in %d entries", gm.stored_size(), len(gm.cache))
+	}
+}
+
+// The data of images that was received compressed is sent as it was received
+func TestWriteStateImageData(t *testing.T) {
+	const width, height = 40, 20
+	png_data, _ := solid_png(t, width, height, 77)
+	raw := bytes.Repeat([]byte{1, 2, 3}, width*height)
+	compressed := zlib_compressed(t, raw)
+	keys := fmt.Sprintf("q=2,s=%d,v=%d", width, height)
+	var input []byte
+	input = append(input, graphics_command_with_data("a=t,i=1,f=24,o=z,"+keys, compressed)...)
+	input = append(input, graphics_command_with_data("a=f,i=1,f=100,z=50,q=2", png_data)...)
+	input = append(input, graphics_command_with_data("a=T,i=2,f=100,C=1,q=2", png_data)...)
+	// without an id the data is sent with the placement
+	input = append(input, graphics_command_with_data("a=T,f=24,o=z,C=1,"+keys, compressed)...)
+	if !check_state_round_trip(t, "compressed images", 20, 6, 10, string(input)) {
+		t.Fatal("not checked")
+	}
+	s, err := NewScreen(20, 6, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CellWidth, s.CellHeight = 10, 20
+	NewParser(s).Parse(input)
+	state := s.WriteState()
+	for _, x := range []struct {
+		keys  string
+		data  []byte
+		count int
+	}{
+		{"a=t,s=40,v=20,i=1,f=24,o=z", compressed, 1},
+		{"a=f,i=1,s=40,v=20,z=50,f=100", png_data, 1},
+		{"a=t,s=40,v=20,i=2,f=100", png_data, 1},
+		{",f=24,o=z", compressed, 2},
+	} {
+		sent := fmt.Sprintf("%s,q=2,m=0;%s\x1b\\", x.keys, base64.StdEncoding.EncodeToString(x.data))
+		if n := strings.Count(state, sent); n != x.count {
+			t.Fatalf("%q is sent %d times instead of %d in: %q", sent, n, x.count, state)
+		}
 	}
 }
