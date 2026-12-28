@@ -95,7 +95,7 @@ func state_dump(s *Screen) string {
 			fmt.Fprintf(&b, "image %d %d %dx%d frames: %d %d %d %d\n", img.client_id, img.client_number, img.width, img.height,
 				len(img.extra_frames)+1, img.current_frame_index, img.animation_state, img.max_loops)
 			d, f := gm.frame_pixels(img, &img.root_frame)
-			fmt.Fprintf(&b, "  root %d %x\n", f, d)
+			fmt.Fprintf(&b, "  root %d %d %x\n", img.root_frame.gap, f, d)
 			for i := range img.extra_frames {
 				d, f := gm.frame_pixels(img, &img.extra_frames[i])
 				fmt.Fprintf(&b, "  frame %d %d %x\n", img.extra_frames[i].gap, f, d)
@@ -207,6 +207,11 @@ func TestWriteState(t *testing.T) {
 			"\x1b_Ga=f,i=9,f=32,s=1,v=1,z=40,q=2;" + px(4, 120) + "\x1b\\" +
 			"\x1b_Ga=a,i=9,s=3,v=2,q=2\x1b\\" +
 			"\x1b_Ga=p,i=9,U=1,c=2,r=1,q=2\x1b\\" + strings.Repeat("line\r\n", 8)},
+		{"animation gaps", 10, 4, 10, "\x1b_Ga=t,f=24,s=1,v=1,i=1,q=2;" + px(3, 1) + "\x1b\\" +
+			"\x1b_Ga=f,i=1,f=24,s=1,v=1,z=-1,q=2;" + px(3, 2) + "\x1b\\\x1b_Ga=f,i=1,f=24,s=1,v=1,z=70,q=2;" + px(3, 3) + "\x1b\\" +
+			"\x1b_Ga=a,i=1,r=1,z=500,q=2\x1b\\" +
+			// an image with a single frame can also have a gap
+			"\x1b_Ga=t,f=24,s=1,v=1,i=2,q=2;" + px(3, 4) + "\x1b\\\x1b_Ga=a,i=2,r=1,z=30,q=2\x1b\\"},
 		// the id of the image with number 5 is 2, which a new screen gives it while an image has id 1
 		{"images with numbers", 10, 4, 10, "\x1b_Ga=t,f=24,s=1,v=1,i=1,q=2;" + px(3, 1) + "\x1b\\\x1b_Ga=t,f=24,s=1,v=1,I=5,q=2;" + px(3, 2) + "\x1b\\" +
 			"\x1b_Ga=d,d=I,i=1,q=2\x1b\\\x1b_Ga=T,f=24,s=1,v=1,i=3,q=2;" + px(3, 3) + "\x1b\\"},

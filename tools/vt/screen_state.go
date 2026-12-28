@@ -628,7 +628,11 @@ func (w *state_writer) images(gm *graphics_manager) {
 			if fd == nil {
 				continue
 			}
-			w.graphics(fmt.Sprintf("a=f,i=%d,f=%d,s=%d,v=%d,z=%d", img.client_id, ff, img.width, img.height, int32(f.gap)), fd)
+			w.graphics(fmt.Sprintf("a=f,i=%d,f=%d,s=%d,v=%d,z=%d", img.client_id, ff, img.width, img.height, gap_key(f.gap)), fd)
+		}
+		// the first frame has no gap unless it is set
+		if img.root_frame.gap > 0 {
+			w.graphics(fmt.Sprintf("a=a,i=%d,r=1,z=%d", img.client_id, gap_key(img.root_frame.gap)), nil)
 		}
 		if len(img.extra_frames) > 0 {
 			w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d,s=%d", img.client_id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]), nil)
@@ -642,6 +646,15 @@ func (w *state_writer) images(gm *graphics_manager) {
 	for _, id := range ids.placeholders {
 		w.graphics(fmt.Sprintf("a=d,d=I,i=%d", id), nil)
 	}
+}
+
+// The z key that gives a frame the gap, zero means the default gap, so
+// frames with no gap need a negative value
+func gap_key(gap uint32) int32 {
+	if gap == 0 {
+		return -1
+	}
+	return int32(gap)
 }
 
 // The k key of a put command that creates a placement like ref
