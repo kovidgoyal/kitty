@@ -180,7 +180,7 @@ func TestWriteStateImageData(t *testing.T) {
 		count int
 	}{
 		{"a=t,s=40,v=20,i=1,f=24,o=z", compressed, 1},
-		{"a=f,i=1,s=40,v=20,z=50,f=100", png_data, 1},
+		{"a=f,i=1,z=50,s=40,v=20,f=100", png_data, 1},
 		{"a=t,s=40,v=20,i=2,f=100", png_data, 1},
 		{",f=24,o=z", compressed, 2},
 	} {
@@ -188,5 +188,50 @@ func TestWriteStateImageData(t *testing.T) {
 		if n := strings.Count(state, sent); n != x.count {
 			t.Fatalf("%q is sent %d times instead of %d in: %q", sent, n, x.count, state)
 		}
+	}
+}
+
+// Frames that are only a part of the image are sent as such
+func TestWriteStateFrames(t *testing.T) {
+	pixels := func(width, height, bpp int, seed byte) []byte {
+		b := make([]byte, width*height*bpp)
+		for i := range b {
+			b[i] = seed + byte(i*7)
+		}
+		return b
+	}
+	cmd := func(keys string, width, height, bpp int, seed byte) string {
+		return string(graphics_command_with_data(fmt.Sprintf("%s,f=%d,s=%d,v=%d,q=2", keys, 8*bpp, width, height), pixels(width, height, bpp, seed)))
+	}
+	png_data, _ := solid_png(t, 3, 2, 99)
+	png_frame := func(keys string) string { return string(graphics_command_with_data(keys+",f=100,q=2", png_data)) }
+	for _, c := range []struct {
+		name, input string
+	}{
+		{"over the first frame", cmd("a=t,i=1", 8, 8, 3, 1) + cmd("a=f,i=1,c=1,x=2,y=3", 3, 2, 3, 50)},
+		{"over a frame that is over another", cmd("a=t,i=1", 8, 8, 4, 1) + cmd("a=f,i=1,c=1,x=2,y=3", 3, 2, 4, 50) +
+			cmd("a=f,i=1,c=2,x=4,y=4", 4, 4, 4, 90) + cmd("a=f,i=1,c=2,X=1", 2, 2, 3, 130)},
+		{"background color", cmd("a=t,i=1", 8, 8, 4, 1) + cmd("a=f,i=1,x=1,y=1,Y=4278190335", 3, 2, 4, 50) +
+			cmd("a=f,i=1,x=2,Y=16711935,X=1", 3, 2, 3, 70) + cmd("a=f,i=1", 2, 2, 4, 80)},
+		{"PNG", cmd("a=t,i=1", 8, 8, 4, 1) + png_frame("a=f,i=1,c=1,x=5,y=6") + png_frame("a=f,i=1,Y=255")},
+		{"deleted base", cmd("a=t,i=1", 8, 8, 4, 1) + cmd("a=f,i=1,c=1,x=2", 3, 2, 4, 50) + cmd("a=f,i=1,c=2,y=2", 3, 2, 4, 60) +
+			"\x1b_Ga=d,d=f,i=1,r=2,q=2\x1b\\"},
+		// the frame that becomes the first one is only a part of the image
+		{"deleted first frame", cmd("a=t,i=1", 8, 8, 4, 1) + cmd("a=f,i=1,x=1,Y=65535", 3, 2, 4, 50) + cmd("a=f,i=1,c=2,y=2", 3, 2, 4, 60) +
+			"\x1b_Ga=d,d=f,i=1,r=1,q=2\x1b\\"},
+		{"edited base", cmd("a=t,i=1", 8, 8, 4, 1) + cmd("a=f,i=1,c=1,x=2", 3, 2, 4, 50) + cmd("a=f,i=1,r=1,x=5", 2, 2, 4, 60)},
+	} {
+		if !check_state_round_trip(t, c.name, 20, 6, 10, c.input) {
+			t.Fatalf("%s: not checked", c.name)
+		}
+	}
+	s, err := NewScreen(20, 6, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CellWidth, s.CellHeight = 10, 20
+	NewParser(s).Parse([]byte(cmd("a=t,i=1", 80, 80, 3, 1) + cmd("a=f,i=1,c=1", 1, 1, 3, 2)))
+	if state := s.WriteState(); !strings.Contains(state, "a=f,i=1,z=40,s=1,v=1,c=1,X=1,f=24,o=z,") {
+		t.Fatalf("The frame is not sent as it is stored: %q", state)
 	}
 }

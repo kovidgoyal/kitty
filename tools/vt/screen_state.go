@@ -590,12 +590,20 @@ func (t frame_transmission) write(sb *strings.Builder, keys string) {
 // The data of the whole of the frame f of img, false if it could not be read
 func (self *graphics_manager) whole_frame(img *graphics_image, f *graphics_frame) (ans frame_transmission, ok bool) {
 	if f.base_frame_id == 0 && f.x == 0 && f.y == 0 && f.width == img.width && f.height == img.height {
-		if d, found := self.cache[image_and_frame{img.internal_id, f.id}]; found && d.encoding != image_raw {
-			return frame_transmission{format: stored_format(img, f, d), encoding: d.encoding, data: d.data}, true
-		}
+		return self.frame_data(img, f)
 	}
 	data, format := self.frame_pixels(img, f)
 	return frame_transmission{format: format, data: data}, data != nil
+}
+
+// The data of the frame f of img, which can be only a part of the image that is
+// drawn over another frame or a background, false if there is none
+func (self *graphics_manager) frame_data(img *graphics_image, f *graphics_frame) (ans frame_transmission, ok bool) {
+	d, found := self.cache[image_and_frame{img.internal_id, f.id}]
+	if !found {
+		return ans, false
+	}
+	return frame_transmission{format: stored_format(img, f, d), encoding: d.encoding, data: d.data}, true
 }
 
 // The format of the data d of the frame f of img
@@ -650,6 +658,46 @@ func (w *state_writer) free_ids_below(ids *image_ids, id uint32) {
 	}
 }
 
+// The a=f command that adds the frame at index i of the extra frames of img,
+// as it is stored, so that only what differs from the frame it is drawn over is
+// sent. A frame whose base does not precede it, which the commands cannot
+// create, is sent whole.
+func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
+	f := &img.extra_frames[i]
+	base := uint32(0) // the number of the frame it is drawn over
+	if f.base_frame_id != 0 {
+		if img.root_frame.id == f.base_frame_id {
+			base = 1
+		} else if j := slices.IndexFunc(img.extra_frames[:i], func(x graphics_frame) bool { return x.id == f.base_frame_id }); j > -1 {
+			base = uint32(j) + 2
+		}
+	}
+	var t frame_transmission
+	var ok bool
+	keys := fmt.Sprintf("a=f,i=%d,z=%d", img.client_id, gap_key(f.gap))
+	if f.base_frame_id != 0 && base == 0 {
+		t, ok = gm.whole_frame(img, f)
+		keys += fmt.Sprintf(",s=%d,v=%d,X=1", img.width, img.height)
+	} else {
+		t, ok = gm.frame_data(img, f)
+		keys += fmt.Sprintf(",s=%d,v=%d", f.width, f.height)
+		for _, k := range []struct {
+			key   byte
+			value uint32
+		}{{'x', f.x}, {'y', f.y}, {'c', base}, {'Y', f.bgcolor}} {
+			if k.value != 0 {
+				keys += fmt.Sprintf(",%c=%d", k.key, k.value)
+			}
+		}
+		if !f.alpha_blend {
+			keys += ",X=1" // replace the pixels of the base rather than blend with them
+		}
+	}
+	if ok {
+		t.write(&w.sb, keys)
+	}
+}
+
 // The images of the screen in use and their frames, and its placements that
 // are not at a position on the screen. An image without an id or number
 // cannot be referred to, it is transmitted with its placement, see place().
@@ -672,13 +720,7 @@ func (w *state_writer) images(gm *graphics_manager) {
 		ids.used[img.client_id] = true
 		root.write(&w.sb, "a=t,"+image_keys(img))
 		for i := range img.extra_frames {
-			// each frame is sent whole, as it is drawn, rather than as the changes to another frame
-			f := &img.extra_frames[i]
-			t, ok := gm.whole_frame(img, f)
-			if !ok {
-				continue
-			}
-			t.write(&w.sb, fmt.Sprintf("a=f,i=%d,s=%d,v=%d,z=%d", img.client_id, img.width, img.height, gap_key(f.gap)))
+			w.frame(gm, img, i)
 		}
 		// the first frame has no gap unless it is set
 		if img.root_frame.gap > 0 {
