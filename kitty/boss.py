@@ -3985,22 +3985,31 @@ class Boss:
             def run(stdin: int | None, stdout: int | None, stderr: int | None) -> bool:
                 try:
                     p = subprocess.Popen(cmd, env=env, cwd=cwd, preexec_fn=clear_handled_signals, pass_fds=pass_fds, stdin=stdin, stdout=stdout, stderr=stderr)
-                    if notify_on_death:
-                        self.background_process_death_notify_map[p.pid] = notify_on_death
-                        monitor_pid(p.pid)
-                        # otherwise Popen reaps the process when destroyed and its death is not reported
-                        p.returncode = 0
-                    return True
                 except Exception as err:
                     if notify_on_death:
-
-                        def callback(err: Exception, timer_id: int | None) -> None:
-                            notify_on_death(-1, err)
-
-                        add_timer(partial(callback, err), 0, False)
+                        report_failure(err)
                     else:
                         self.show_error(_('Failed to run background process'), _('Failed to run background process with error: {}').format(err))
-                return False
+                    return False
+                if notify_on_death:
+                    try:
+                        monitor_pid(p.pid)
+                    except Exception as err:
+                        # it is running, only its death cannot be reported
+                        report_failure(err)
+                    else:
+                        self.background_process_death_notify_map[p.pid] = notify_on_death
+                        # otherwise Popen reaps the process when destroyed and its death is not reported
+                        p.returncode = 0
+                return True
+
+            def report_failure(err: Exception) -> None:
+                assert notify_on_death is not None
+
+                def callback(timer_id: int | None) -> None:
+                    notify_on_death(-1, err)
+
+                add_timer(callback, 0, False)
 
             r = subprocess.DEVNULL
             if stdin:

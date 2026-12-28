@@ -413,6 +413,25 @@ class LaunchWrapperTest(BaseTest):
         self.ae(list(boss.background_process_death_notify_map), pids)
         self.ae(os.waitpid(pids[0], 0), (pids[0], 0))
 
+    def test_failure_to_monitor_background_process(self):
+        # the process is running, so it must still be given its STDIN
+        from kitty.boss import Boss
+
+        boss = SimpleNamespace(background_process_death_notify_map={})
+        notify_on_death, timers = Mock(), []
+        with (
+            patch('kitty.boss.is_wayland', return_value=False),
+            patch('kitty.boss.monitor_pid', side_effect=ValueError('too many')),
+            patch('kitty.boss.add_timer', lambda callback, *a: timers.append(callback)),
+            patch('kitty.boss.thread_write') as thread_write,
+        ):
+            Boss.run_background_process(boss, ['true'], stdin=b'data', notify_on_death=notify_on_death)
+        os.close(thread_write.call_args.args[0])
+        self.ae(thread_write.call_args.args[1], b'data')
+        self.ae(boss.background_process_death_notify_map, {})
+        timers.pop()(None)
+        self.ae(notify_on_death.call_args.args[0], -1)
+
     def _recording(self, ans):
         def func(ctx):
             self.contexts.append(ctx)
