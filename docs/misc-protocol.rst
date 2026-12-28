@@ -10,7 +10,7 @@ Simple save/restore of all terminal modes
 
 XTerm has the XTSAVE/XTRESTORE escape codes to save and restore terminal
 private modes. However, they require specifying an explicit list of modes to
-save/restore. kitty extends this protocol to specify that when no modes are
+save/restore. kitty extends this protocol so that that when no modes are
 specified, all side-effect free modes should be saved/restored. By side-effects
 we mean things that can affect other terminal state such as cursor position or
 screen contents. Examples of modes that have side effects are: `DECOM
