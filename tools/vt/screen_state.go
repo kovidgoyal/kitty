@@ -1087,7 +1087,7 @@ func graphics_command_keys(g *GraphicsCommand) string {
 		{'w', g.Width}, {'h', g.Height}, {'x', g.X_offset}, {'y', g.Y_offset}, {'v', g.Data_height}, {'s', g.Data_width},
 		{'S', g.Data_sz}, {'O', g.Data_offset}, {'c', g.Num_cells}, {'r', g.Num_lines}, {'X', g.Cell_x_offset},
 		{'Y', g.Cell_y_offset}, {'C', g.Cursor_movement}, {'U', g.Unicode_placement}, {'k', g.Sampling_mode}, {'P', g.Parent_id},
-		{'Q', g.Parent_placement_id}, {'N', g.Usage_hints},
+		{'Q', g.Parent_placement_id}, {'N', g.Usage_hints}, {'F', g.From_file},
 	} {
 		add(kv.k, int64(kv.v))
 	}

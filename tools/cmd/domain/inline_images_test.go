@@ -4,11 +4,8 @@ package domain
 
 import (
 	"bytes"
-	"compress/zlib"
 	"encoding/base64"
 	"fmt"
-	"image"
-	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,25 +21,6 @@ func image_command(keys, payload string) string {
 	return graphics_command_start + keys + ";" + base64.StdEncoding.EncodeToString([]byte(payload)) + string_terminator
 }
 
-// What is sent for a file that the client is not to read
-func unreadable_image_command(keys string) string {
-	return image_command(keys+",t=f,m=0", unreadable_image_file)
-}
-
-// A PNG image of noise, so that it is large, and the start of it, which is not a valid one
-func noise_png(t *testing.T) (valid, truncated string) {
-	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
-	for i, x := 0, uint32(1); i < len(img.Pix); i++ {
-		x = x*1664525 + 1013904223
-		img.Pix[i] = byte(x >> 24)
-	}
-	var b bytes.Buffer
-	if err := png.Encode(&b, img); err != nil {
-		t.Fatal(err)
-	}
-	return b.String(), b.String()[:b.Len()/2]
-}
-
 func TestInlineImages(t *testing.T) {
 	large := strings.Repeat("0123456789abcdef", 1024)
 	var noise bytes.Buffer // does not compress well
@@ -50,21 +28,7 @@ func TestInlineImages(t *testing.T) {
 		noise.WriteByte(byte(i * i >> 3))
 	}
 	var reads []string
-	valid_png, truncated_png := noise_png(t)
-	var tiny_png bytes.Buffer
-	if err := png.Encode(&tiny_png, image.NewGray(image.Rect(0, 0, 1, 1))); err != nil {
-		t.Fatal(err)
-	}
-	var z bytes.Buffer
-	zw := zlib.NewWriter(&z)
-	_, _ = zw.Write([]byte(large)) // 64x64 RGBA pixels
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	files := map[string]string{
-		"small": "123456789012", "large": large, "noise": noise.String(), "zlib": z.String(),
-		"png": tiny_png.String(), "large png": valid_png, "truncated png": truncated_png,
-	}
+	files := map[string]string{"small": "123456789012", "large": large, "noise": noise.String()}
 	read := func(tt byte, name string, offset, size uint32, max_to_read uint64) ([]byte, bool) {
 		reads = append(reads, fmt.Sprintf("%c:%s:%d:%d:%d", tt, name, offset, size, max_to_read))
 		data, found := files[name]
@@ -86,18 +50,16 @@ func TestInlineImages(t *testing.T) {
 		}
 	}
 	for _, x := range []struct{ data, want, read string }{
-		{image_command("a=T,f=24,t=f,s=2,v=2,q=2", "small"), image_command("a=T,f=24,s=2,v=2,q=2,m=0", files["small"]), "f:small:0:0:12"},
-		{image_command("t=s,O=3,s=1,v=3,S=12,i=7", "small"), image_command("s=1,v=3,i=7,m=0", files["small"]), "s:small:3:12:12"},
-		{image_command("a=q,f=100,t=t,i=1", "png"), image_command("a=q,f=100,i=1,m=0", files["png"]), "t:png:0:0:400000000"},
-		// the client reports the same error as if it could not read the file, whatever the reason
-		{image_command("f=100,t=f,i=1", "missing"), unreadable_image_command("f=100,i=1"), "f:missing:0:0:400000000"},
-		{image_command("f=100,t=f,i=1", "small"), unreadable_image_command("f=100,i=1"), "f:small:0:0:400000000"},
-		{image_command("f=24,t=f,s=2,v=2,o=z,i=1", "small"), unreadable_image_command("f=24,s=2,v=2,o=z,i=1"), "f:small:0:0:400000000"},
-		// too short
-		{image_command("f=24,t=f,s=2,v=3", "small"), unreadable_image_command("f=24,s=2,v=3"), "f:small:0:0:18"},
+		{image_command("a=T,f=24,t=f,s=2,v=2,q=2", "small"), image_command("a=T,f=24,s=2,v=2,q=2,F=1,m=0", files["small"]), "f:small:0:0:12"},
+		{image_command("t=s,O=3,s=1,v=3,S=12,i=7", "small"), image_command("s=1,v=3,i=7,F=1,m=0", files["small"]), "s:small:3:12:12"},
+		{image_command("a=q,f=100,t=t,i=1", "small"), image_command("a=q,f=100,i=1,F=1,m=0", files["small"]), "t:small:0:0:400000000"},
+		// a file that cannot be read has no data
+		{image_command("f=100,t=f,i=1", "missing"), image_command("f=100,i=1,F=1,m=0", ""), "f:missing:0:0:400000000"},
 		// only the pixels are read, as the client refuses more
-		{image_command("f=8,t=f,s=2,v=2", "small"), image_command("f=8,s=2,v=2,m=0", files["small"][:4]), "f:small:0:0:4"},
-		{"\x1b_Gt=f,f=100;!!\x1b\\", unreadable_image_command("f=100"), ""},
+		{image_command("f=8,t=f,s=2,v=2", "small"), image_command("f=8,s=2,v=2,F=1,m=0", files["small"][:4]), "f:small:0:0:4"},
+		// too short, which the client does not tell the program, even if it asks it to
+		{image_command("f=24,t=f,s=2,v=3,F=0", "small"), image_command("f=24,s=2,v=3,F=1,m=0", files["small"]), "f:small:0:0:18"},
+		{"\x1b_Gt=f,f=100;!!\x1b\\", image_command("f=100,F=1,m=0", ""), ""},
 	} {
 		data, want := "a\x1b[31m"+x.data+"b"+x.data+"\x1b", "a\x1b[31m"+x.want+"b"+x.want+"\x1b"
 		expect(run(data), want)
@@ -145,32 +107,20 @@ func TestInlineImages(t *testing.T) {
 	}
 	keys, data := decode(run(image_command("a=f,q=1,t=f,f=32,s=64,v=64", "large")))
 	keys, o, _ := strings.Cut(keys, ",o=")
+	o, f, _ := strings.Cut(o, ",")
+	expect(f, "F=1")
 	expect(keys, "a=f,q=1,f=32,s=64,v=64")
 	data, err := pixelzstd.Decompress(data, uint64(len(large)), o[0], 64, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
 	expect(string(data), large)
-	// files that can be loaded are sent as they are, others are not sent
-	for _, x := range []struct {
-		keys, name string
-		ok         bool
-	}{
-		{"a=f,q=1,f=100", "large png", true},
-		{"a=f,q=1,f=100", "truncated png", false},
-		{"a=f,q=1,f=100", "large", false},
-		{"a=f,q=1,o=z,f=32,s=64,v=64", "zlib", true},
-		{"a=f,q=1,o=z,f=32,s=9,v=9", "zlib", false},
-		{"a=f,q=1,o=z,f=32,s=64,v=64", "noise", false},
-	} {
-		output := run(image_command(x.keys+",t=f", x.name))
-		if !x.ok {
-			expect(output, unreadable_image_command(x.keys))
-			continue
+	for _, k := range []string{"a=f,q=1,f=100", "a=f,q=1,o=z,f=32,s=9,v=9"} {
+		for _, name := range []string{"large", "noise"} {
+			keys, data = decode(run(image_command(k+",t=f", name)))
+			expect(keys, k+",F=1")
+			expect(string(data), files[name])
 		}
-		keys, data = decode(output)
-		expect(keys, x.keys)
-		expect(string(data), files[x.name])
 	}
 }
 
@@ -197,7 +147,7 @@ func TestDomainInlineImages(t *testing.T) {
 	uid, conn := c.run(`printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=s;%s\033\\one' "$SHM"; printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=f;%.4s' "$IMAGE"
 read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
 		func(a *NewWindowArgs) { a.Env = append(a.Env, "SHM="+encode(name), "IMAGE="+encode(image)) })
-	want := image_command("a=T,f=24,s=4,v=4,q=2,m=0", pixels)
+	want := image_command("a=T,f=24,s=4,v=4,q=2,F=1,m=0", pixels)
 	if got := read_until(t, conn, "one"); got != want+"one" {
 		t.Fatalf("Unexpected output: %#v", got)
 	}

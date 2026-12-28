@@ -938,6 +938,13 @@ is_file_transmission(const unsigned char transmission_type) {
     return transmission_type == 'f' || transmission_type == 't' || transmission_type == 's';
 }
 
+// Whether errors that depend on the data must be reported with the generic image
+// file error: it was read from a file, by kitty or, with F=1, by the program.
+static bool
+hides_data_errors(const GraphicsCommand *g) {
+    return is_file_transmission(g->transmission_type) || g->from_file;
+}
+
 // Ask the boss if path is allowed to be read. This is deliberately based on
 // the path alone, so that it can be answered before the file is opened.
 static bool
@@ -1059,7 +1066,13 @@ load_image_data(
     switch (transmission_type) {
         case 'd': // direct
             if (load_data->buf_capacity - load_data->buf_used < g->payload_sz) {
-                if (load_data->buf_used + g->payload_sz > MAX_DATA_SZ || data_fmt != PNG) ABRT("EFBIG", "Too much data");
+                if (load_data->buf_used + g->payload_sz > MAX_DATA_SZ || data_fmt != PNG) {
+                    if (hides_data_errors(g)) {
+                        log_error("Too much image data");
+                        ABRT(IMAGE_FILE_ERROR_CODE, "%s", IMAGE_FILE_ERROR_MSG);
+                    }
+                    ABRT("EFBIG", "Too much data");
+                }
                 load_data->buf_capacity = MAX(MIN(2 * load_data->buf_capacity, MAX_DATA_SZ), load_data->buf_used + g->payload_sz);
                 load_data->buf = realloc(load_data->buf, load_data->buf_capacity);
                 if (load_data->buf == NULL) {
@@ -1113,7 +1126,7 @@ load_image_data(
 // when transmitting via a file report the generic image file error instead.
 #define ABRT_INSUFFICIENT_DATA(buf_used, data_sz)                                     \
     {                                                                                 \
-        if (is_file_transmission(g->transmission_type)) {                             \
+        if (hides_data_errors(g)) {                                                   \
             log_error("Insufficient image data: %zu < %zu", (buf_used), (data_sz));   \
             ABRT(IMAGE_FILE_ERROR_CODE, "%s", IMAGE_FILE_ERROR_MSG);                  \
         }                                                                             \
@@ -1126,7 +1139,7 @@ load_image_data(
 // generic image file error.
 static void
 mask_decode_error_for_file_transmission(const GraphicsCommand *g) {
-    if (is_file_transmission(g->transmission_type)) {
+    if (hides_data_errors(g)) {
         log_error("Failed to decode image file data with error: %s", command_response);
         set_command_failed_response(IMAGE_FILE_ERROR_CODE, "%s", IMAGE_FILE_ERROR_MSG);
     }
@@ -1398,6 +1411,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
             ECHO_UINT('S', data_sz);
             ECHO_UINT('O', data_offset);
             if (g->usage_hints && !(g->usage_hints & ~GRAPHICS_USAGE_HINT_TRANSIENT)) print(",N=%u", g->usage_hints);
+            ECHO_ONE('F', from_file);
             if (action == 'f') {
                 ECHO_UINT('x', x_offset);
                 ECHO_UINT('y', y_offset);
@@ -2586,7 +2600,7 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
     if (load_data->data_sz < bytes_per_pixel * load_data->width * load_data->height)
         ABRT("ENODATA", "Insufficient image data %zu < %zu", load_data->data_sz, bytes_per_pixel * g->data_width * g->data_height);
     // the size of a PNG image comes from its data, which must not be told to the client when it was read from a file
-    if (fmt == PNG && is_file_transmission(g->transmission_type) && (load_data->width > img->width || load_data->height > img->height)) {
+    if (fmt == PNG && hides_data_errors(g) && (load_data->width > img->width || load_data->height > img->height)) {
         log_error("PNG frame of size %ux%u is larger than the image: %ux%u", load_data->width, load_data->height, img->width, img->height);
         ABRT(IMAGE_FILE_ERROR_CODE, "%s", IMAGE_FILE_ERROR_MSG);
     }

@@ -6,7 +6,6 @@ import (
 	"compress/zlib"
 	"errors"
 	"io"
-	"strings"
 	"sync"
 	"unsafe"
 
@@ -43,6 +42,12 @@ func (self *graphics_manager) abort_load(code, format string, args ...any) *grap
 // Whether the transmission type reads the data from a file or shared memory, matches is_file_transmission()
 func is_file_transmission(transmission_type byte) bool {
 	return transmission_type == 'f' || transmission_type == 't' || transmission_type == 's'
+}
+
+// Whether errors that depend on the data must be reported with the generic image file error: it was read from a file,
+// by the terminal or, with F=1, by the program. Matches hides_data_errors()
+func hides_data_errors(g *GraphicsCommand) bool {
+	return is_file_transmission(g.Transmission_type) || g.From_file != 0
 }
 
 // The name of the error that zlib reports, matches zlib_strerror()
@@ -96,32 +101,10 @@ func (self *graphics_manager) inflate_zstd(encoding byte) bool {
 // Replace the response about data that could not be decoded, as it tells the program things about the contents of a
 // file that it may not be able to read itself. Matches mask_decode_error_for_file_transmission()
 func (self *graphics_manager) mask_decode_error_for_file_transmission(g *GraphicsCommand) {
-	if is_file_transmission(g.Transmission_type) {
+	if hides_data_errors(g) {
 		self.policy.log_error("Failed to decode image file data with error: %s", self.command_response)
 		self.fail(image_file_error_code, "%s", image_file_error_msg)
 	}
-}
-
-// Whether loading data that was read from a file, with the format, compression and size in g, fails for a reason that
-// depends on the contents of the file, which the program must not be told about. For applications that send the data
-// to another terminal, which then cannot know that it came from a file.
-func FileImageDataIsBad(g GraphicsCommand, data []byte) bool {
-	// such commands are refused without looking at the data
-	if g.Data_width > max_image_dimension || g.Data_height > max_image_dimension {
-		return false
-	}
-	g.Transmission_type = 'f'
-	data_fmt := g.Format
-	if data_fmt == 0 {
-		data_fmt = graphics_format_rgba
-	}
-	gm, img := graphics_manager{}, &graphics_image{}
-	if gm.initialize_load_data(&g, img, g.Transmission_type, data_fmt, 0) == nil {
-		return false
-	}
-	gm.currently_loading.buf = data
-	gm.process_image_data(img, &g, data_fmt)
-	return strings.HasPrefix(gm.command_response, image_file_error_code+":")
 }
 
 // Prepare to load the data for the frame of the image img of the command g. Matches initialize_load_data()
@@ -208,6 +191,10 @@ func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCo
 		if ld.buf_capacity-uint64(len(ld.buf)) < uint64(len(payload)) {
 			// PNG data can be of any size up to the limit, but the other formats have a known size
 			if uint64(len(ld.buf))+uint64(len(payload)) > max_graphics_data_size || data_fmt != graphics_format_png {
+				if hides_data_errors(g) {
+					self.policy.log_error("Too much image data")
+					return self.abort_load(image_file_error_code, "%s", image_file_error_msg)
+				}
 				return self.abort_load("EFBIG", "Too much data")
 			}
 			ld.buf_capacity = max(min(2*ld.buf_capacity, max_graphics_data_size), uint64(len(ld.buf))+uint64(len(payload)))
@@ -240,7 +227,7 @@ func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCo
 
 // Report that not enough data was received. Matches ABRT_INSUFFICIENT_DATA
 func (self *graphics_manager) abort_insufficient_data(g *GraphicsCommand, buf_used, data_sz uint64) *graphics_image {
-	if is_file_transmission(g.Transmission_type) {
+	if hides_data_errors(g) {
 		// The size of a file must not be told to the client
 		return self.abort_load(image_file_error_code, "%s", image_file_error_msg)
 	}

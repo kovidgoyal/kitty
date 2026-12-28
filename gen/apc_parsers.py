@@ -573,6 +573,7 @@ def parsers(go_only: bool = False) -> str:
         'P': ('parent_id', 'uint'),
         'Q': ('parent_placement_id', 'uint'),
         'N': ('usage_hints', 'uint'),
+        'F': ('from_file', 'uint'),
         'H': ('offset_from_parent_x', 'int'),
         'V': ('offset_from_parent_y', 'int'),
         # any letter is accepted so that queries for unknown actions get a reply

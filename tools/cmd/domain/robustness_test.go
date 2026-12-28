@@ -181,7 +181,7 @@ func TestDomainSingleImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	commands := filepath.Join(t.TempDir(), "commands")
-	if err := os.WriteFile(commands, []byte(strings.Repeat(image_command("a=t,t=f,f=32,s=1024,v=1024,q=2", path), 50)), 0o600); err != nil {
+	if err := os.WriteFile(commands, []byte(strings.Repeat(image_command("a=t,t=f,f=100,q=2", path), 50)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	d := run_daemon(t)

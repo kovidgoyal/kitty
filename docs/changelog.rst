@@ -133,6 +133,9 @@ Detailed list of changes
 - Graphics protocol: Do not report the size of a PNG file when it is too large to
   be used as an animation frame
 
+- Graphics protocol: Add the ``F=1`` key, for programs that send the contents of
+  files, to not report why they could not be loaded
+
 - Run programs in :doc:`domains </kittens/daemon>` so that they keep running
   when kitty quits or is updated, using :option:`launch --domain`. Use
   :ac:`connect_domain` or :ref:`kitty +connect <domain_connect_cli>` to get their

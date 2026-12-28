@@ -12,7 +12,6 @@ import (
 
 	"github.com/kovidgoyal/kitty/tools/pixelzstd"
 	"github.com/kovidgoyal/kitty/tools/simdstring"
-	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
 var _ = fmt.Print
@@ -41,8 +40,6 @@ const (
 	max_image_size      = 400 * 1000 * 1000
 	// Data smaller than this is not worth compressing
 	min_size_to_compress = 1024
-	// A file that never exists, see inline()
-	unreadable_image_file = "/dev/null/the-domain-daemon-could-not-load-the-image"
 )
 
 // The index of the first graphics command in data or -1. All output is searched
@@ -159,11 +156,10 @@ func uses_file(keys string) bool {
 
 // Append the command with the data of the image to ans.
 //
-// The terminal does not know that the data is from a file, so it would tell the
-// program why it could not be loaded, and with that about the contents of the
-// file. So when the file cannot be read, or its data cannot be loaded, the
-// command is instead one for a file that the client cannot read, which gets the
-// program the same error as if the terminal had failed to load the file itself.
+// The terminal does not otherwise know that the data is from a file, so F=1
+// tells it to not report why it could not be loaded, as that tells the program
+// about the contents of the file. A file that cannot be read has no data, which
+// gets the program the same error.
 func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byte {
 	var transmission_type byte
 	var kept, for_all_chunks []string
@@ -188,7 +184,7 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 			if v != "" {
 				compression = v[0]
 			}
-		case "m":
+		case "m", "F":
 			continue
 		case "a", "q":
 			for_all_chunks = append(for_all_chunks, key)
@@ -211,22 +207,13 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 	if err == nil && self.read != nil {
 		data, _ = self.read(transmission_type, string(name[:n]), uint32(values["O"]), uint32(values["S"]), max_to_read)
 	}
-	g := vt.GraphicsCommand{Format: uint32(values["f"]), Compressed: compression, Data_width: uint32(values["s"]), Data_height: uint32(values["v"])}
-	switch {
-	case data == nil, is_raw && uint64(len(data)) < expected, !is_raw && vt.FileImageDataIsBad(g, data):
-		ans = append(ans, graphics_command_start...)
-		for _, key := range kept {
-			ans = append(append(ans, key...), ',')
-		}
-		ans = append(ans, "t=f,m=0;"...)
-		ans = base64.StdEncoding.AppendEncode(ans, []byte(unreadable_image_file))
-		return append(ans, string_terminator...)
-	case is_raw && len(data) >= min_size_to_compress:
+	if is_raw && uint64(len(data)) == expected && len(data) >= min_size_to_compress {
 		if c, o, ok := pixelzstd.Compress(data, int(values["s"]), int(values["f"]/8), pixelzstd.Default); ok {
 			data = c
 			kept = append(kept, "o="+string(rune(o)))
 		}
 	}
+	kept = append(kept, "F=1")
 	const raw_chunk_size = graphics_chunk_size / 4 * 3
 	for is_first := true; is_first || len(data) > 0; is_first = false {
 		chunk := data[:min(len(data), raw_chunk_size)]

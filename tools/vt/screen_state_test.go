@@ -627,6 +627,28 @@ func TestUnfinishedTooLong(t *testing.T) {
 	}
 }
 
+// F=1 still applies to the chunks that come after attaching
+func TestWriteStateUnfinishedImageFromFile(t *testing.T) {
+	a, err := NewScreen(10, 4, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap := NewParser(a)
+	ap.Parse([]byte("\x1b_Ga=t,f=100,i=7,F=1,m=1;" + base64.StdEncoding.EncodeToString([]byte("not a")) + "\x1b\\"))
+	b, err := NewScreen(10, 4, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := strings.Builder{}
+	b.Output = &out
+	bp := NewParser(b)
+	parse_in_reads(bp, a.WriteState())
+	bp.Parse([]byte("\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte(" PNG")) + "\x1b\\"))
+	if want := "\x1b_Gi=7;EBADF:Failed to read image file\x1b\\"; out.String() != want {
+		t.Fatalf("Unexpected reply: %#v", out.String())
+	}
+}
+
 // The data received so far of an image sent in chunks is more than fits in one escape code
 func TestWriteStateLargeUnfinishedImage(t *testing.T) {
 	data := make([]byte, 1024*67*3)

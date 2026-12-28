@@ -47,7 +47,7 @@ func TestDomainKeepImageFiles(t *testing.T) {
 	const keys = "i=1,a=T,t=f,f=100"
 	stuck, ok := image_command(keys, "/stuck"), image_command(keys, "/ok")
 	w := window{image_files: []*image_file{{transmission_type: 'f', name: "/stuck", is_stuck: true}, {transmission_type: 'f', name: "/ok"}}}
-	data, want := "a"+ok+"b"+stuck+"c"+ok+ok+"\x1b", "a"+ok+"b"+unreadable_image_command("i=1,a=T,f=100")+"c"+ok+ok
+	data, want := "a"+ok+"b"+stuck+"c"+ok+ok+"\x1b", "a"+ok+"b"+image_command("i=1,a=T,f=100,F=1,m=0", "")+"c"+ok+ok
 	for size := 1; size <= len(data); size++ {
 		inliner, got := w.new_inliner(false), ""
 		for pos := 0; pos < len(data); pos += size {
@@ -143,7 +143,7 @@ func TestDomainHungDriveTimeout(t *testing.T) {
 	d, started, release := with_hung_drive(t, 20*time.Millisecond)
 	image := print_image(hung_image)
 	uid, conn := d.connect().run("echo ready; " + strings.Repeat(image+"; ", 5) + "echo after; read x; echo got $x; " + image + "; exec sleep 100")
-	if output := read_until(t, conn, "after"); strings.Count(output, unreadable_image_command("i=1,f=24,s=1,v=1")) != 5 || strings.Count(output, "\x1b_G") != 5 {
+	if output := read_until(t, conn, "after"); strings.Count(output, image_command("i=1,f=24,s=1,v=1,F=1,m=0", "")) != 5 || strings.Count(output, "\x1b_G") != 5 {
 		t.Fatalf("The client was told to read the files: %#v", output)
 	}
 	<-started
