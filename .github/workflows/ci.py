@@ -245,6 +245,30 @@ def setup_bundle_env() -> None:
     os.environ['PATH'] = '{}:{}'.format(os.path.join(SW, 'bin'), os.environ['PATH'])
 
 
+def relocate_macos_libraries(root: str) -> None:
+    # Some libraries in the bundle, such as libzstd, have @rpath based install
+    # names, which are inherited by everything linked against them. Nothing
+    # adds the corresponding rpath, so use absolute paths, as ./dev.sh does.
+    libdir = os.path.join(os.path.abspath(root), 'lib')
+    for dirpath, _, filenames in os.walk(root):
+        for f in filenames:
+            path = os.path.join(dirpath, f)
+            if not f.endswith(('.dylib', '.so')) or os.path.islink(path):
+                continue
+            install_name = subprocess.check_output(['otool', '-D', path]).decode().splitlines()[-1].strip()
+            changes: list[str] = []
+            for line in subprocess.check_output(['otool', '-L', path]).decode().splitlines():
+                dep = line.partition('(')[0].strip()
+                if not dep.startswith('@rpath/'):
+                    continue
+                target = os.path.join(libdir, dep[len('@rpath/') :])
+                if os.path.exists(target):
+                    changes += ['-id', target] if dep == install_name else ['-change', dep, target]
+            if changes:
+                os.chmod(path, os.stat(path).st_mode | 0o200)
+                subprocess.check_call(['install_name_tool'] + changes + [path])
+
+
 def install_bundle(dest: str = '', which: str = '') -> None:
     dest = dest or SW
     cwd = os.getcwd()
@@ -257,7 +281,9 @@ def install_bundle(dest: str = '', which: str = '') -> None:
             tf.extractall(filter='fully_trusted')
         except TypeError:
             tf.extractall()
-    if not is_macos:
+    if is_macos:
+        relocate_macos_libraries(dest)
+    else:
         replaced = 0
         for dirpath, dirnames, filenames in os.walk('.'):
             for f in filenames:
