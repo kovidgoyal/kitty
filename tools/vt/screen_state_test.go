@@ -214,6 +214,8 @@ func TestWriteState(t *testing.T) {
 			"\x1b_Ga=a,i=1,r=1,z=500,q=2\x1b\\" +
 			// an image with a single frame can also have a gap
 			"\x1b_Ga=t,f=24,s=1,v=1,i=2,q=2;" + px(3, 4) + "\x1b\\\x1b_Ga=a,i=2,r=1,z=30,q=2\x1b\\"},
+		{"animation state with a single frame", 10, 4, 10, "\x1b_Ga=t,f=24,s=1,v=1,i=1,q=2;" + px(3, 1) + "\x1b\\\x1b_Ga=a,i=1,s=2,q=2\x1b\\" +
+			"\x1b_Ga=t,f=24,s=1,v=1,i=2,q=2;" + px(3, 2) + "\x1b\\\x1b_Ga=a,i=2,v=3,q=2\x1b\\"},
 		// the id of the image with number 5 is 2, which a new screen gives it while an image has id 1
 		{"images with numbers", 10, 4, 10, "\x1b_Ga=t,f=24,s=1,v=1,i=1,q=2;" + px(3, 1) + "\x1b\\\x1b_Ga=t,f=24,s=1,v=1,I=5,q=2;" + px(3, 2) + "\x1b\\" +
 			"\x1b_Ga=d,d=I,i=1,q=2\x1b\\\x1b_Ga=T,f=24,s=1,v=1,i=3,q=2;" + px(3, 3) + "\x1b\\"},

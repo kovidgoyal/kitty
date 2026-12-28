@@ -726,7 +726,8 @@ func (w *state_writer) images(gm *graphics_manager) {
 		if img.root_frame.gap > 0 {
 			w.graphics(fmt.Sprintf("a=a,i=%d,r=1,z=%d", img.client_id, gap_key(img.root_frame.gap)), nil)
 		}
-		if len(img.extra_frames) > 0 {
+		// an image with only one frame can be waiting for more
+		if len(img.extra_frames) > 0 || img.animation_state != animation_stopped || img.max_loops > 0 {
 			w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d,s=%d", img.client_id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]), nil)
 		}
 		for _, ref := range img.refs {
