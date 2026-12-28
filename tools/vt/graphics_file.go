@@ -33,7 +33,7 @@ type ImageFilePolicy struct {
 	// kitty/utils.py. Matches is_ok_to_read_image_fd()
 	OkToReadFile func(path string, f *os.File) bool
 	// Remove a temporary file after its image was loaded, only files with tty-graphics-protocol in their name are
-	// passed. If it is nil the file is removed if it is in a directory for temporary files. Matches safe_delete_temp_file()
+	// passed. If it is nil DeleteTempImageFile() is used. Matches safe_delete_temp_file()
 	DeleteTempFile func(path string)
 	// Unlink a shared memory object after its image was loaded. If it is nil it is unlinked.
 	UnlinkSharedMemory func(name string)
@@ -100,9 +100,6 @@ func temp_dirs() (ans []string) {
 	return
 }
 
-// Whether path is in a directory for temporary files, the files that are removed by default, see ImageFilePolicy.DeleteTempFile
-func IsPathInTempDir(path string) bool { return is_path_in_temp_dir(path) }
-
 // Open for reading without blocking on FIFOs, retrying when interrupted
 func openat(dirfd int, name string, flags int) (fd int, err error) {
 	for {
@@ -112,56 +109,107 @@ func openat(dirfd int, name string, flags int) (fd int, err error) {
 	}
 }
 
+// Open the parent directory of relpath in the directory root without following any symlinks in relpath. Returns it and
+// the name of relpath in it. Matches open_parent_beneath() in kitty/utils.py
+func open_parent_beneath(root, relpath string) (fd int, name string, err error) {
+	if fd, err = openat(unix.AT_FDCWD, root, unix.O_DIRECTORY); err != nil {
+		return
+	}
+	parts := strings.Split(relpath, string(filepath.Separator))
+	for _, x := range parts[:len(parts)-1] {
+		child, err := openat(fd, x, unix.O_DIRECTORY|unix.O_NOFOLLOW)
+		_ = unix.Close(fd)
+		if err != nil {
+			return -1, "", err
+		}
+		fd = child
+	}
+	return fd, parts[len(parts)-1], nil
+}
+
 // Open the file relpath in the directory root without following any symlinks in relpath, matches open_beneath() in
 // kitty/utils.py
 func open_beneath(root, relpath string) (*os.File, error) {
-	fd, err := openat(unix.AT_FDCWD, root, unix.O_DIRECTORY)
+	parent, name, err := open_parent_beneath(root, relpath)
 	if err != nil {
 		return nil, err
 	}
-	parts := strings.Split(relpath, string(filepath.Separator))
-	for i, name := range parts {
-		flags := unix.O_NOFOLLOW | unix.O_DIRECTORY
-		if i == len(parts)-1 {
-			flags = unix.O_NOFOLLOW | unix.O_NONBLOCK
-		}
-		child, err := openat(fd, name, flags)
-		_ = unix.Close(fd)
-		if err != nil {
-			return nil, err
-		}
-		fd = child
+	defer func() { _ = unix.Close(parent) }()
+	fd, err := openat(parent, name, unix.O_NOFOLLOW|unix.O_NONBLOCK)
+	if err != nil {
+		return nil, err
 	}
 	return os.NewFile(uintptr(fd), filepath.Join(root, relpath)), nil
 }
 
-// Open path if it may be read as a temporary file, matches open_temp_image_file() in kitty/utils.py
-func open_temp_image_file(path string) (*os.File, error) {
+// Split the resolved path of a temporary file of the graphics protocol into its temporary directory and the rest,
+// matches split_temp_image_path() in kitty/utils.py
+func split_temp_image_path(path string) (root, relpath string, found bool) {
+	if !strings.Contains(path, "tty-graphics-protocol") {
+		return
+	}
+	// The shortest one, as the fewer components are trusted the better
+	roots := temp_dirs()
+	slices.SortFunc(roots, func(a, b string) int { return len(a) - len(b) })
+	sep := string(filepath.Separator)
+	for _, root := range roots {
+		if relpath, found = strings.CutPrefix(path, strings.TrimSuffix(root, sep)+sep); found {
+			return root, relpath, true
+		}
+	}
+	return "", "", false
+}
+
+// The absolute path with symlinks and .. resolved, the file must exist
+func resolve_existing_path(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		cwd, err := os.Getwd()
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		// not filepath.Join() as that would remove .. before symlinks are resolved
 		path = cwd + string(filepath.Separator) + path
 	}
+	return filepath.EvalSymlinks(path)
+}
+
+// Open path if it may be read as a temporary file, matches open_temp_image_file() in kitty/utils.py
+func open_temp_image_file(path string) (*os.File, error) {
 	// Resolved so that neither symlinks nor .. can be used to refer to other files
-	path, err := filepath.EvalSymlinks(path)
+	resolved, err := resolve_existing_path(path)
 	if err != nil {
 		return nil, err
 	}
-	if strings.Contains(path, "tty-graphics-protocol") {
-		// The shortest one, as the fewer components are trusted the better
-		roots := temp_dirs()
-		slices.SortFunc(roots, func(a, b string) int { return len(a) - len(b) })
-		for _, root := range roots {
-			if relpath, found := strings.CutPrefix(path, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator)); found {
-				// path can be changed by now, so no symlinks in it are followed
-				return open_beneath(root, relpath)
+	if root, relpath, found := split_temp_image_path(resolved); found {
+		// the path can be changed by now, so no symlinks in it are followed
+		return open_beneath(root, relpath)
+	}
+	return nil, fmt.Errorf("Not a temporary file: %s", path)
+}
+
+// Remove the temporary file of the graphics protocol at path, if it is one. Matches delete_temp_image_file() in
+// kitty/utils.py
+func DeleteTempImageFile(path string) error {
+	dir, name := filepath.Split(path)
+	if dir == "" {
+		dir = "."
+	}
+	parent, err := resolve_existing_path(dir)
+	if err == nil {
+		// The name itself is not resolved, as removing a symlink removes only it
+		if root, relpath, found := split_temp_image_path(filepath.Join(parent, name)); found {
+			// as for opening, the path can be changed by now
+			var fd int
+			if fd, name, err = open_parent_beneath(root, relpath); err == nil {
+				err = unix.Unlinkat(fd, name, 0)
+				_ = unix.Close(fd)
 			}
 		}
 	}
-	return nil, fmt.Errorf("Not a temporary file: %s", path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // The default for ImageFilePolicy.OkToReadPath, refuses the files of the kernel and devices, other than shared memory.
@@ -223,17 +271,15 @@ func (self *ImageFilePolicy) ok_to_read_file(path string, f *os.File) bool {
 	return is_ok_to_read_image_file(path, f)
 }
 
-// Remove the temporary file at path using DeleteTempFile or by default if it is in a temporary directory
+// Remove the temporary file at path using DeleteTempFile or by default DeleteTempImageFile()
 func (self *ImageFilePolicy) delete_temp_file(path string) {
 	if self == nil {
 		return
 	}
 	if self.DeleteTempFile != nil {
 		self.DeleteTempFile(path)
-	} else if is_path_in_temp_dir(path) {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			self.log_error("Failed to remove the temporary image file: %s with error: %s", path, err)
-		}
+	} else if err := DeleteTempImageFile(path); err != nil {
+		self.log_error("Failed to remove the temporary image file: %s with error: %s", path, err)
 	}
 }
 

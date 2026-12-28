@@ -454,6 +454,8 @@ Value of `t`          Meaning
                       must hold for the file that is actually read, even if the
                       path is changed while it is being opened, for example, by
                       not following symlinks when opening the resolved path.
+                      Similarly, deleting it must not be able to delete a file
+                      outside these directories.
 ``s``                 A *shared memory object*, which on POSIX systems is a
                       `POSIX shared memory object <https://pubs.opengroup.org/onlinepubs/9699919799/functions/shm_open.html>`_
                       and on Windows is a

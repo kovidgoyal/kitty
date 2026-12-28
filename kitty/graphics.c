@@ -988,6 +988,16 @@ open_temp_image_file(const char *path) {
     return -1;
 }
 
+static void
+delete_temp_image_file(const char *path) {
+    RAII_PyObject(utils, PyImport_ImportModule("kitty.utils"));
+    if (utils) {
+        RAII_PyObject(ret, PyObject_CallMethod(utils, "delete_temp_image_file", "s", path));
+        if (ret) return;
+    }
+    PyErr_Print();
+}
+
 // Open the POSIX shared memory object name for reading. Where shared memory
 // objects are files, opening one must not block if it is a FIFO and the name
 // must not be able to refer to files outside the shared memory directory.
@@ -1183,7 +1193,7 @@ load_image_data(
                 if (transmission_type == 't' && strstr(fname, "tty-graphics-protocol") != NULL) {
                     if (global_state.boss) {
                         call_boss(safe_delete_temp_file, "s", fname);
-                    } else unlink(fname);
+                    } else delete_temp_image_file(fname);
                 } else if (transmission_type == 's') shm_unlink(fname);
             }
             load_data->loading_completed_successfully = ok;

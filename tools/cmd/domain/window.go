@@ -208,8 +208,8 @@ func (d *daemon) new_window_with_screen(uid string, args *NewWindowArgs, termina
 	}
 	p.ReadData = w.image_data_for_screen
 	p.DeleteTempFile = func(path string) {
-		if w.removes_image_files() && vt.IsPathInTempDir(path) {
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if w.removes_image_files() {
+			if err := vt.DeleteTempImageFile(path); err != nil {
 				p.LogError(err.Error())
 			}
 		}

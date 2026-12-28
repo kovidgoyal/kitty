@@ -630,14 +630,24 @@ class TestGraphics(BaseTest):
             sl(verified_file_payload(vf.name).decode(), s=1024, v=8, t='F', expecting_data=random_data)
 
         # The path of a temporary file can be changed after it is resolved, so
-        # no symlinks are followed when opening it
-        from kitty.utils import open_temp_image_file
+        # no symlinks are followed when opening or removing it
+        from kitty.utils import delete_temp_image_file, open_temp_image_file
 
         with tempfile.TemporaryDirectory() as tdir:
             link = os.path.join(tdir, 'tty-graphics-protocol-link')
             os.symlink('/etc/hosts', link)
+            real_dir = os.path.join(tdir, 'real')
+            os.mkdir(real_dir)
+            victim = os.path.join(real_dir, 'tty-graphics-protocol-victim')
+            open(victim, 'wb').close()
+            dir_link = os.path.join(tdir, 'dir-link')
+            os.symlink(real_dir, dir_link)
             with patch('os.path.realpath', lambda path, **kw: os.fspath(path)):
                 self.ae(open_temp_image_file(link), -1)
+                delete_temp_image_file(os.path.join(dir_link, os.path.basename(victim)))
+                self.assertTrue(os.path.exists(victim), 'A file was removed via a symlink')
+            delete_temp_image_file(victim)
+            self.assertFalse(os.path.exists(victim))
 
         # Test loading from POSIX SHM
         name = '/kitty-test-shm'

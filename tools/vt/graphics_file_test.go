@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/kovidgoyal/kitty/tools/utils/images"
+	"golang.org/x/sys/unix"
 
 	"github.com/kovidgoyal/go-shm/v3"
 )
@@ -461,6 +462,20 @@ func TestOpenTempImageFile(t *testing.T) {
 			_ = f.Close()
 			t.Fatalf("A symlink was followed: %s", relpath)
 		}
+	}
+	// nor when removing files, which is done in their parent directory
+	if fd, _, err := open_parent_beneath(dir, "dir/hosts"); err == nil {
+		_ = unix.Close(fd)
+		t.Fatal("A symlink to a directory was followed")
+	}
+	// removing a link removes only the link
+	target := write_file(t, dir, "target", []byte("x"))
+	link := filepath.Join(dir, "tty-graphics-protocol-link")
+	if err = os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err = DeleteTempImageFile(link); err != nil || file_exists(link) || !file_exists(target) {
+		t.Fatalf("Failed to remove only the link: %v", err)
 	}
 }
 

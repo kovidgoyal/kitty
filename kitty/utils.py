@@ -677,24 +677,48 @@ def is_path_in_temp_dir(path: str) -> bool:
     return any(path == q or path.startswith(q.rstrip(os.sep) + os.sep) for q in temp_dirs())
 
 
+def open_parent_beneath(root: str, relpath: str) -> tuple[int, str]:
+    """Open the parent directory of relpath in the directory root, without following any symlinks in relpath.
+
+    Returns its file descriptor and the name of relpath in it.
+    """
+    *dirs, name = relpath.split(os.sep)
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+    fd = os.open(root, dir_flags)
+    try:
+        for x in dirs:
+            parent, fd = fd, os.open(x, dir_flags | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(parent)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd, name
+
+
 def open_beneath(root: str, relpath: str) -> int:
     """Open the file relpath in the directory root for reading, without following any symlinks in relpath.
 
     Returns a file descriptor or -1.
     """
-    *dirs, name = relpath.split(os.sep)
-    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
     try:
-        fd = os.open(root, dir_flags)
+        fd, name = open_parent_beneath(root, relpath)
         try:
-            for x in dirs:
-                parent, fd = fd, os.open(x, dir_flags | os.O_NOFOLLOW, dir_fd=fd)
-                os.close(parent)
             return os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
         finally:
             os.close(fd)
     except OSError:
         return -1
+
+
+def split_temp_image_path(path: str) -> tuple[str, str] | None:
+    """Split the resolved path of a temporary file of the graphics protocol into its temporary directory and the rest."""
+    if 'tty-graphics-protocol' in path:
+        # The shortest one, as the fewer components are trusted the better
+        for root in sorted(temp_dirs(), key=len):
+            prefix = root.rstrip(os.sep) + os.sep
+            if path.startswith(prefix):
+                return root, path[len(prefix) :]
+    return None
 
 
 def open_temp_image_file(path: str) -> int:
@@ -704,15 +728,23 @@ def open_temp_image_file(path: str) -> int:
         path = os.path.realpath(path, strict=True)
     except OSError:
         return -1
-    if 'tty-graphics-protocol' not in path:
-        return -1
-    # The shortest one, as the fewer components are trusted the better
-    for root in sorted(temp_dirs(), key=len):
-        prefix = root.rstrip(os.sep) + os.sep
-        if path.startswith(prefix):
-            # path can be changed by now, so no symlinks in it are followed
-            return open_beneath(root, path[len(prefix) :])
-    return -1
+    # path can be changed by now, so no symlinks in it are followed
+    return open_beneath(*x) if (x := split_temp_image_path(path)) else -1
+
+
+def delete_temp_image_file(path: str) -> None:
+    """Remove the temporary file of the graphics protocol at path, if it is one."""
+    parent, name = os.path.split(path)
+    with suppress(OSError):
+        # The name itself is not resolved, as removing a symlink removes only it
+        x = split_temp_image_path(os.path.join(os.path.realpath(parent, strict=True), name))
+        if x:
+            # As for opening, the path can be changed by now
+            fd, name = open_parent_beneath(*x)
+            try:
+                os.unlink(name, dir_fd=fd)
+            finally:
+                os.close(fd)
 
 
 def resolves_via_magic_dir(path: str) -> bool:

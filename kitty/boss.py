@@ -194,12 +194,12 @@ from .types import AsyncResponse, CloseEvent, FloatSpec, LayerShellConfig, Singl
 from .typing_compat import PopenType, TypedDict
 from .utils import (
     cleanup_ssh_control_masters,
+    delete_temp_image_file,
     func_name,
     get_editor,
     get_new_os_window_size,
     is_ok_to_read_image_file,
     is_ok_to_read_image_path,
-    is_path_in_temp_dir,
     log_error,
     open_url,
     parse_address_spec,
@@ -4346,9 +4346,7 @@ class Boss:
         clear_caches()
 
     def safe_delete_temp_file(self, path: str) -> None:
-        if is_path_in_temp_dir(path):
-            with suppress(FileNotFoundError):
-                os.remove(path)
+        delete_temp_image_file(path)
 
     def is_ok_to_read_image_path(self, path: str) -> bool:
         return is_ok_to_read_image_path(path)
