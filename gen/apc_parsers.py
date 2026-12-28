@@ -547,7 +547,7 @@ def parsers(go_only: bool = False) -> str:
         'a': ('action', flag('tTqpdfacr')),
         'd': ('delete_action', flag('aAiIcCfFnNpPqQrRxXyYzZ')),
         't': ('transmission_type', flag('dfts')),
-        'o': ('compressed', flag('z')),
+        'o': ('compressed', flag('zsp')),
         'f': ('format', 'uint'),
         'm': ('more', 'uint'),
         'i': ('id', 'uint'),

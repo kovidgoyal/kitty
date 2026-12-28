@@ -8,6 +8,8 @@ import (
 	"io"
 	"sync"
 	"unsafe"
+
+	"github.com/kovidgoyal/kitty/tools/pixelzstd"
 )
 
 // Loading the data of images and frames, matches the code of graphics.c in the sections
@@ -70,6 +72,33 @@ func (self *graphics_manager) inflate_zlib() bool {
 	ld.buf = out
 	ld.buf_capacity = ld.data_sz
 	return true
+}
+
+// Decompress the data of o=s and o=p, which must be exactly data_sz bytes long. Matches inflate_zstd()
+func (self *graphics_manager) inflate_zstd(encoding byte) bool {
+	ld := &self.currently_loading
+	out, err := pixelzstd.Decompress(ld.buf, ld.data_sz, encoding, int(ld.width), int(px_size(ld.is_opaque)))
+	if err != nil {
+		self.fail("EINVAL", "Failed to decompress image data with error: %s", err)
+		return false
+	}
+	if uint64(len(out)) != ld.data_sz {
+		self.fail("EINVAL", "Image data size post decompression does not match expected size")
+		return false
+	}
+	self.free_load_data()
+	ld.buf = out
+	ld.buf_capacity = ld.data_sz
+	return true
+}
+
+// Replace the response about data that could not be decoded, as it tells the program things about the contents of a
+// file that it may not be able to read itself. Matches mask_decode_error_for_file_transmission()
+func (self *graphics_manager) mask_decode_error_for_file_transmission(g *GraphicsCommand) {
+	if is_file_transmission(g.Transmission_type) {
+		self.policy.log_error("Failed to decode image file data with error: %s", self.command_response)
+		self.fail(image_file_error_code, "%s", image_file_error_msg)
+	}
 }
 
 // Prepare to load the data for the frame of the image img of the command g. Matches initialize_load_data()
@@ -205,6 +234,23 @@ func (self *graphics_manager) process_image_data(img *graphics_image, g *Graphic
 		case 'z':
 			original, encoding = ld.buf, image_zlib
 			if !self.inflate_zlib() {
+				ld.loading_completed_successfully = false
+				return nil
+			}
+		case pixelzstd.Plain, pixelzstd.Planar:
+			// the pixels of PNG images are not known until they are decoded
+			if data_fmt == graphics_format_png {
+				return self.abort_load("EINVAL", "zstd compression cannot be used with PNG images")
+			}
+			original, encoding = ld.buf, image_zstd
+			if g.Compressed == pixelzstd.Planar {
+				if ld.indexed_px_sz != 0 {
+					return self.abort_load("EINVAL", "The planar filter cannot be used with indexed color images")
+				}
+				encoding = image_zstd_planar
+			}
+			if !self.inflate_zstd(g.Compressed) {
+				self.mask_decode_error_for_file_transmission(g)
 				ld.loading_completed_successfully = false
 				return nil
 			}
@@ -353,7 +399,11 @@ func (self *graphics_manager) add_load_data_to_cache(x image_and_frame) {
 	ld := &self.currently_loading
 	if ld.encoding != image_raw && uint64(len(ld.original)) < ld.data_sz {
 		// a copy, as the buffer the data was received in can be much larger than it
-		self.add_to_cache(x, cached_image_data{data: bytes.Clone(ld.original), encoding: ld.encoding, size: ld.data_sz})
+		d := cached_image_data{data: bytes.Clone(ld.original), encoding: ld.encoding, size: ld.data_sz}
+		if ld.encoding == image_zstd_planar {
+			d.width, d.channels = ld.width, uint8(px_size(ld.is_opaque))
+		}
+		self.add_to_cache(x, d)
 	} else {
 		// processing the data, for example, decompressing it, can have replaced the buffer
 		is_own := unsafe.SliceData(ld.data) == unsafe.SliceData(ld.own_buf)

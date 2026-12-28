@@ -4,12 +4,12 @@ package domain
 
 import (
 	"bytes"
-	"compress/zlib"
 	"encoding/base64"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/kovidgoyal/kitty/tools/pixelzstd"
 	"github.com/kovidgoyal/kitty/tools/simdstring"
 )
 
@@ -203,9 +203,9 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 		if uint64(len(data)) < expected {
 			data = nil // the program must not find out how large the file is
 		} else if len(data) >= min_size_to_compress {
-			if c := compress(data); len(c) < len(data) {
+			if c, o, ok := pixelzstd.Compress(data, int(values["s"]), int(values["f"]/8), pixelzstd.Default); ok {
 				data = c
-				kept = append(kept, "o=z")
+				kept = append(kept, "o="+string(rune(o)))
 			}
 		}
 	}
@@ -229,18 +229,4 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 		ans = append(ans, string_terminator...)
 	}
 	return ans
-}
-
-func compress(data []byte) []byte {
-	var b bytes.Buffer
-	w, err := zlib.NewWriterLevel(&b, zlib.BestSpeed)
-	if err == nil {
-		if _, err = w.Write(data); err == nil {
-			err = w.Close()
-		}
-	}
-	if err != nil {
-		return data
-	}
-	return b.Bytes()
 }

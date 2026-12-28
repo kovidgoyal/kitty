@@ -125,6 +125,11 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- Graphics protocol: Add :rfc:`Zstandard <8878>` compression of image data, with an
+  optional filter that compresses photographs much better, using ``o=s`` and
+  ``o=p``. Domains use it to send less image data when attaching over slow
+  links. Building kitty now needs ``libzstd``
+
 - Run programs in :doc:`domains </kittens/daemon>` so that they keep running
   when kitty quits or is updated, using :option:`launch --domain`. Use
   :ac:`connect_domain` or :ref:`kitty +connect <domain_connect_cli>` to get their

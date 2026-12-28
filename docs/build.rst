@@ -88,6 +88,7 @@ Run-time dependencies:
 * ``libpng``
 * ``liblcms2``
 * ``libxxhash``
+* ``libzstd``
 * ``libfribidi`` >= 1.0
 * ``openssl``
 * ``shader-slang`` (needed only if you use custom shaders, the library is used by :file:`kitty-slangc`)
@@ -123,6 +124,7 @@ Build-time dependencies:
   - ``libssl-dev``
   - ``libpython3-dev``
   - ``libxxhash-dev``
+  - ``libzstd-dev``
   - ``libsimde-dev``
   - ``libcairo2-dev``
   - ``libfribidi-dev``

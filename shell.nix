@@ -13,6 +13,7 @@ in
           ncurses
           lcms2
           xxHash
+          zstd
           simde
           go
           matplotlib

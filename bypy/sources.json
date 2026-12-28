@@ -172,6 +172,15 @@
     },
 
     {
+        "name": "zstd 1.6.0",
+        "unix": {
+            "file_extension": "tar.gz",
+            "hash": "sha256:2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8",
+            "urls": ["https://github.com/facebook/zstd/releases/download/v{version}/{filename}"]
+        }
+    },
+
+    {
         "name": "graphite 1.3.14",
         "os": "linux",
         "unix": {

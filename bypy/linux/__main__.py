@@ -44,6 +44,7 @@ def binary_includes():
                 'glib-2.0',
                 'freetype',
                 'xxhash',
+                'zstd',
                 'pixman-1',
                 'cairo',
                 'harfbuzz',

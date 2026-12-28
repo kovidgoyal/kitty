@@ -3,14 +3,14 @@
 package vt
 
 import (
-	"bytes"
-	"compress/zlib"
 	"encoding/base64"
 	"fmt"
-	"github.com/kovidgoyal/kitty/tools/wcswidth"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/kovidgoyal/kitty/tools/pixelzstd"
+	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
 var _ = fmt.Print
@@ -532,26 +532,10 @@ func (w *state_writer) key_flags(flags *[8]uint8) {
 	}
 }
 
-func (w *state_writer) graphics(keys string, data []byte) { graphics(&w.sb, keys, data) }
+// A graphics command without data
+func (w *state_writer) graphics(keys string) { graphics(&w.sb, keys) }
 
-// A graphics command with the data, compressed if that makes it smaller, and in chunks
-func graphics(sb *strings.Builder, keys string, data []byte) {
-	if data == nil {
-		fmt.Fprintf(sb, "\x1b_G%s,q=2\x1b\\", keys)
-		return
-	}
-	var z bytes.Buffer
-	zw := zlib.NewWriter(&z)
-	// the errors are those of writing to z, which cannot fail
-	_, _ = zw.Write(data)
-	_ = zw.Close()
-	if z.Len() < len(data) {
-		graphics_in_chunks(sb, keys+",o=z", z.Bytes())
-	} else {
-		// a terminal refuses compressed data that is much larger than the pixels
-		graphics_in_chunks(sb, keys, data)
-	}
-}
+func graphics(sb *strings.Builder, keys string) { fmt.Fprintf(sb, "\x1b_G%s,q=2\x1b\\", keys) }
 
 // A graphics command with the payload, in chunks
 func graphics_in_chunks(sb *strings.Builder, keys string, payload []byte) {
@@ -577,19 +561,30 @@ type frame_transmission struct {
 	format   uint32
 	encoding image_encoding
 	data     []byte
+	// The number of pixels in a row, needed to compress pixels
+	width uint32
 }
 
 // A graphics command with the data of the frame, keys must not have the f key
 func (t frame_transmission) write(sb *strings.Builder, keys string) {
 	keys = fmt.Sprintf("%s,f=%d", keys, t.format)
+	data := t.data
 	switch t.encoding {
 	case image_zlib:
-		graphics_in_chunks(sb, keys+",o=z", t.data)
+		keys += ",o=z"
+	case image_zstd:
+		keys += ",o=s"
+	case image_zstd_planar:
+		keys += ",o=p"
 	case image_png:
-		graphics_in_chunks(sb, keys, t.data)
 	default:
-		graphics(sb, keys, t.data)
+		// a terminal refuses compressed data that is much larger than the pixels, so it is only used when smaller
+		if compressed, o, ok := pixelzstd.Compress(data, int(t.width), int(t.format/8), pixelzstd.Default); ok {
+			data = compressed
+			keys += ",o=" + string(rune(o))
+		}
 	}
+	graphics_in_chunks(sb, keys, data)
 }
 
 // The data of the whole of the frame f of img, false if it could not be read
@@ -598,7 +593,7 @@ func (self *graphics_manager) whole_frame(img *graphics_image, f *graphics_frame
 		return self.frame_data(img, f)
 	}
 	data, format := self.frame_pixels(img, f)
-	return frame_transmission{format: format, data: data}, data != nil
+	return frame_transmission{format: format, data: data, width: img.width}, data != nil
 }
 
 // The data of the frame f of img, which can be only a part of the image that is
@@ -608,7 +603,7 @@ func (self *graphics_manager) frame_data(img *graphics_image, f *graphics_frame)
 	if !found {
 		return ans, false
 	}
-	return frame_transmission{format: stored_format(img, f, d), encoding: d.encoding, data: d.data}, true
+	return frame_transmission{format: stored_format(img, f, d), encoding: d.encoding, data: d.data, width: f.width}, true
 }
 
 // The format of the data d of the frame f of img
@@ -650,7 +645,7 @@ type image_ids struct {
 func (w *state_writer) free_ids_below(ids *image_ids, id uint32) {
 	if i := slices.Index(ids.placeholders, id); i > -1 {
 		// taken for an image with a larger id, that was transmitted before
-		w.graphics(fmt.Sprintf("a=d,d=I,i=%d", id), nil)
+		w.graphics(fmt.Sprintf("a=d,d=I,i=%d", id))
 		ids.placeholders = slices.Delete(ids.placeholders, i, i+1)
 		delete(ids.used, id)
 	}
@@ -729,20 +724,20 @@ func (w *state_writer) images(gm *graphics_manager) {
 		}
 		// the first frame has no gap unless it is set
 		if img.root_frame.gap > 0 {
-			w.graphics(fmt.Sprintf("a=a,i=%d,r=1,z=%d", img.client_id, gap_key(img.root_frame.gap)), nil)
+			w.graphics(fmt.Sprintf("a=a,i=%d,r=1,z=%d", img.client_id, gap_key(img.root_frame.gap)))
 		}
 		// an image with only one frame can be waiting for more
 		if len(img.extra_frames) > 0 || img.animation_state != animation_stopped || img.max_loops > 0 {
-			w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d,s=%d", img.client_id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]), nil)
+			w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d,s=%d", img.client_id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]))
 		}
 		for _, ref := range img.refs {
 			if ref.is_virtual_ref {
-				w.graphics(fmt.Sprintf("a=p,i=%d,U=1,%s", img.client_id, w.ref_keys(img, ref)), nil)
+				w.graphics(fmt.Sprintf("a=p,i=%d,U=1,%s", img.client_id, w.ref_keys(img, ref)))
 			}
 		}
 	}
 	for _, id := range ids.placeholders {
-		w.graphics(fmt.Sprintf("a=d,d=I,i=%d", id), nil)
+		w.graphics(fmt.Sprintf("a=d,d=I,i=%d", id))
 	}
 }
 
@@ -798,7 +793,7 @@ func (w *state_writer) put(sb *strings.Builder, gm *graphics_manager, img *graph
 		}
 		return
 	}
-	graphics(sb, fmt.Sprintf("a=p,i=%d,%s%s", img.client_id, w.ref_keys(img, ref), extra), nil)
+	graphics(sb, fmt.Sprintf("a=p,i=%d,%s%s", img.client_id, w.ref_keys(img, ref), extra))
 }
 
 // The placements that are relative to another placement, after the lines of

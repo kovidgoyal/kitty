@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
+
+	"github.com/kovidgoyal/kitty/tools/pixelzstd"
 )
 
 // The data of the frames of the images. Nothing here draws them, so they are
@@ -22,6 +24,10 @@ const (
 	image_zlib
 	// A PNG image, which decodes to RGBA pixels
 	image_png
+	// The pixels compressed with zstd, as with o=s
+	image_zstd
+	// The pixels filtered and compressed with zstd, as with o=p
+	image_zstd_planar
 )
 
 type cached_image_data struct {
@@ -29,6 +35,10 @@ type cached_image_data struct {
 	encoding image_encoding
 	// The size of the pixels, which is what limits on the amount of data count, as C stores pixels
 	size uint64
+	// The width of the rows of pixels and the number of bytes per pixel, only for image_zstd_planar, which cannot be
+	// decoded without them
+	width    uint32
+	channels uint8
 	// Whether nothing else has a reference to data, so that its memory can be used for another image when it is removed
 	is_reusable bool
 }
@@ -39,6 +49,16 @@ func (d cached_image_data) decode() ([]byte, error) {
 	case image_zlib:
 		out, n, err := inflate_data(d.data, d.size)
 		if err == nil && uint64(n) != d.size {
+			err = io.ErrUnexpectedEOF
+		}
+		return out, err
+	case image_zstd, image_zstd_planar:
+		encoding := pixelzstd.Plain
+		if d.encoding == image_zstd_planar {
+			encoding = pixelzstd.Planar
+		}
+		out, err := pixelzstd.Decompress(d.data, d.size, encoding, int(d.width), int(d.channels))
+		if err == nil && uint64(len(out)) != d.size {
 			err = io.ErrUnexpectedEOF
 		}
 		return out, err

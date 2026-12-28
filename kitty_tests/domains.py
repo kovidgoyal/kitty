@@ -309,11 +309,13 @@ def remembered(): return bool(glob(os.path.join(tdir, 'cache/domains/*.ssh')))
 flag = os.path.join(tdir, 'login')
 open(flag, 'w').close()
 image = sys.argv[1] + '-image'
+# compressible, so that it is sent compressed, by the daemon reading the file and with the state of the screen
+image_data = bytes((x + y + c) & 255 for y in range(32) for x in range(33) for c in range(3))
 with open(image, 'wb') as f:
-    f.write(b'abc' * 16)
+    f.write(image_data)
 name = standard_b64encode(image.encode()).decode()
 os.environ['LOCAL_VAR'] = 'x'
-w = new_window(f"echo $HOME:$KITTY_DOMAIN:$LOCAL_VAR:$TERM; printf '\\033_Ga=T,f=24,s=4,v=4,t=f,i=7;{name}\\033\\\\'; read x; echo got; read y; exit 3")
+w = new_window(f"echo $HOME:$KITTY_DOMAIN:$LOCAL_VAR:$TERM; printf '\\033_Ga=T,f=24,s=33,v=32,t=f,i=7;{name}\\033\\\\'; read x; echo got; read y; exit 3")
 flood = new_window('exec yes')
 wait_for(lambda: login is not None and 'Password:' in text(login), 'the password prompt')
 assert 'Connecting to' in text(w) and login.title.startswith('Log in to'), text(w)
@@ -326,7 +328,7 @@ with open(os.path.join(tdir, 'ssh-args')) as f:
     args = f.read()
 assert '-o Compression=yes' in args and args.endswith(' -T -l me -p 23 host.test\\n'), args
 assert remembered()
-assert w.screen.grman.image_for_client_id(7)['data'] == b'abc' * 16
+assert w.screen.grman.image_for_client_id(7)['data'] == image_data
 write(w, b'\\n')
 wait_for(lambda: 'got' in text(w), 'input')
 pid = w.child.root_pid
@@ -350,6 +352,7 @@ def wait_for_reconnect():
     wait_for(is_connected, 'reconnection')
     wait_for(lambda: 'got' in text(w) and 'onnected' not in text(w), 'the screen to be restored')
     assert w.child.root_pid == pid and w.screen.grman.image_count == 1 and w.child.connection_error is None
+    assert w.screen.grman.image_for_client_id(7)['data'] == image_data
 
 # the user is not interrupted
 lose_connection()

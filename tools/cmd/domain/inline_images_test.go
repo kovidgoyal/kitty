@@ -4,16 +4,15 @@ package domain
 
 import (
 	"bytes"
-	"compress/zlib"
 	"encoding/base64"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kovidgoyal/go-shm/v3"
+	"github.com/kovidgoyal/kitty/tools/pixelzstd"
 )
 
 var _ = fmt.Print
@@ -105,12 +104,10 @@ func TestInlineImages(t *testing.T) {
 		return
 	}
 	keys, data := decode(run(image_command("a=f,q=1,t=f,f=32,s=64,v=64", "large")))
-	expect(keys, "a=f,q=1,f=32,s=64,v=64,o=z")
-	r, err := zlib.NewReader(bytes.NewReader(data))
+	keys, o, _ := strings.Cut(keys, ",o=")
+	expect(keys, "a=f,q=1,f=32,s=64,v=64")
+	data, err := pixelzstd.Decompress(data, uint64(len(large)), o[0], 64, 4)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if data, err = io.ReadAll(r); err != nil {
 		t.Fatal(err)
 	}
 	expect(string(data), large)

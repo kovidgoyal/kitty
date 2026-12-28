@@ -1,5 +1,6 @@
 brew "zlib"
 brew "xxhash"
+brew "zstd"
 brew "simde"
 brew "python"
 brew "imagemagick"

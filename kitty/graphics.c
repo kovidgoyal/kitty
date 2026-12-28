@@ -27,6 +27,7 @@
 #include <math.h>
 
 #include <zlib.h>
+#include <zstd.h>
 #include <structmember.h>
 #include "png-reader.h"
 PyTypeObject GraphicsManager_Type;
@@ -684,6 +685,57 @@ err:
     return ok;
 }
 
+// Reverses the planar filter of o=p, see Filter() in tools/pixelzstd/filter.go.
+// planes has the h rows of w pixels of one channel after the other and is
+// modified, out receives the interleaved pixels.
+static void
+planar_unfilter(uint8_t *restrict planes, uint8_t *restrict out, const size_t w, const size_t h, const unsigned channels) {
+    const size_t sz = w * h;
+    for (unsigned c = 0; c < channels; c++) {
+        uint8_t *q = planes + c * sz;
+        for (size_t i = w; i < sz; i++) q[i] += q[i - w];
+    }
+    const uint8_t *restrict r = planes, *restrict g = planes + sz, *restrict b = planes + 2 * sz;
+    if (channels == 4) {
+        const uint8_t *restrict a = planes + 3 * sz;
+        for (size_t i = 0; i < sz; i++) {
+            out[4 * i] = r[i] + g[i];
+            out[4 * i + 1] = g[i];
+            out[4 * i + 2] = b[i] + g[i];
+            out[4 * i + 3] = a[i];
+        }
+    } else {
+        for (size_t i = 0; i < sz; i++) {
+            out[3 * i] = r[i] + g[i];
+            out[3 * i + 1] = g[i];
+            out[3 * i + 2] = b[i] + g[i];
+        }
+    }
+}
+
+// Decompress the data that was loaded, which must be exactly data_sz bytes long,
+// for o=s and o=p
+static bool
+inflate_zstd(LoadData *load_data, const uint8_t *buf, size_t bufsz, const bool is_planar) {
+    const size_t sz = load_data->data_sz;
+    uint8_t *decompressed = malloc(sz), *planes = is_planar ? malloc(sz) : NULL;
+    if (!decompressed || (is_planar && !planes)) fatal("Out of memory allocating decompression buffer");
+    bool ok = false;
+    const size_t n = ZSTD_decompress(is_planar ? planes : decompressed, sz, buf, bufsz);
+    if (ZSTD_isError(n)) ABRT(EINVAL, "Failed to decompress image data with error: %s", ZSTD_getErrorName(n));
+    if (n != sz) ABRT(EINVAL, "Image data size post decompression does not match expected size");
+    if (is_planar) planar_unfilter(planes, decompressed, load_data->width, load_data->height, load_data->is_opaque ? 3 : 4);
+    free_load_data(load_data);
+    load_data->buf_capacity = sz;
+    load_data->buf = decompressed;
+    load_data->buf_used = sz;
+    ok = true;
+err:
+    free(planes);
+    if (!ok) free(decompressed);
+    return ok;
+}
+
 static void
 png_error_handler(png_read_data *d UNUSED, const char *code, const char *msg) {
     set_command_failed_response(code, "%s", msg);
@@ -1095,6 +1147,18 @@ process_image_data(GraphicsManager *self, Image *img, const GraphicsCommand *g, 
             case 'z':
                 IB;
                 if (!inflate_zlib(&self->currently_loading, buf, bufsz)) {
+                    self->currently_loading.loading_completed_successfully = false;
+                    mask_decode_error_for_file_transmission(g);
+                    return NULL;
+                }
+                break;
+            case 's':
+            case 'p':
+                // the pixels of PNG images are not known until they are decoded
+                if (data_fmt == PNG) ABRT("EINVAL", "zstd compression cannot be used with PNG images");
+                if (g->compressed == 'p' && self->currently_loading.indexed_px_sz) ABRT("EINVAL", "The planar filter cannot be used with indexed color images");
+                IB;
+                if (!inflate_zstd(&self->currently_loading, buf, bufsz, g->compressed == 'p')) {
                     self->currently_loading.loading_completed_successfully = false;
                     mask_decode_error_for_file_transmission(g);
                     return NULL;

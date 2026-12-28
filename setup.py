@@ -766,6 +766,7 @@ def kitty_env(args: Options) -> Env:
     at_least_version('fribidi', 1)
     cflags.extend(pkg_config('libpng', '--cflags-only-I'))
     cflags.extend(pkg_config('lcms2', '--cflags-only-I'))
+    cflags.extend(pkg_config('libzstd', '--cflags-only-I'))
     cflags.extend(xxhash[0])
     # simde doesnt come with pkg-config files but some Linux distros add
     # them and on macOS when building with homebrew it is required
@@ -811,7 +812,8 @@ def kitty_env(args: Options) -> Env:
     pylib = get_python_flags(args, cflags)
     libpng = pkg_config('libpng', '--libs')
     lcms2 = pkg_config('lcms2', '--libs')
-    ans.ldpaths += pylib + platform_libs + libpng + lcms2 + libcrypto_ldflags + xxhash[1]
+    libzstd = pkg_config('libzstd', '--libs')
+    ans.ldpaths += pylib + platform_libs + libpng + lcms2 + libzstd + libcrypto_ldflags + xxhash[1]
     if is_macos:
         ans.ldpaths.extend('-framework Cocoa'.split())
     elif not is_openbsd:

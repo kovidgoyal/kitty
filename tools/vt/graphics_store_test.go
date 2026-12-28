@@ -11,6 +11,8 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+
+	"github.com/kovidgoyal/kitty/tools/pixelzstd"
 )
 
 var _ = fmt.Print
@@ -55,6 +57,76 @@ func graphics_command_with_data(keys string, data []byte) []byte {
 		ans = fmt.Appendf(ans, "\x1b_G%s,m=%d;%s\x1b\\", keys, more, chunk)
 	}
 	return ans
+}
+
+// Pixels for which the filter helps
+func gradient_pixels(width, height, channels int, seed byte) []byte {
+	ans := make([]byte, 0, width*height*channels)
+	for y := range height {
+		for x := range width {
+			v := seed + byte(3*x+y*y)
+			ans = append(ans, []byte{v, v + 1, v + 2, 0xff}[:channels]...)
+		}
+	}
+	return ans
+}
+
+func zstd_compressed(t testing.TB, data []byte, width, channels int) (string, []byte) {
+	c, o, ok := pixelzstd.Compress(data, width, channels, pixelzstd.Default)
+	if !ok {
+		t.Fatal("the data did not compress")
+	}
+	return string(rune(o)), c
+}
+
+// Data received with o=s and o=p is kept and sent as it was received, raw pixels are compressed when sent
+func TestWriteStateZstdImages(t *testing.T) {
+	const width, height = 41, 23
+	rgba, rgb := gradient_pixels(width, height, 4, 1), gradient_pixels(width, height, 3, 2)
+	po, planar := zstd_compressed(t, rgba, width, 4)
+	if po != "p" {
+		t.Fatalf("The filter was not used: %s", po)
+	}
+	// with one channel there is no filter
+	_, plain := zstd_compressed(t, rgb, len(rgb), 1)
+	po2, patch := zstd_compressed(t, rgb[:16*16*3], 16, 3)
+	keys := fmt.Sprintf("q=2,s=%d,v=%d", width, height)
+	var input []byte
+	input = append(input, graphics_command_with_data("a=t,i=1,o=p,"+keys, planar)...)
+	input = append(input, graphics_command_with_data("a=f,i=1,z=50,f=24,s=16,v=16,x=3,y=2,c=1,q=2,o="+po2, patch)...)
+	input = append(input, graphics_command_with_data("a=t,i=2,o=s,f=24,"+keys, plain)...)
+	input = append(input, graphics_command_with_data("a=t,i=3,f=24,"+keys, rgb)...)
+	// without an id the data is sent with the placement
+	input = append(input, graphics_command_with_data("a=T,C=1,o=p,"+keys, planar)...)
+	if !check_state_round_trip(t, "zstd images", 20, 6, 10, string(input)) {
+		t.Fatal("not checked")
+	}
+	s, err := NewScreen(20, 6, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CellWidth, s.CellHeight = 10, 20
+	NewParser(s).Parse(input)
+	state := s.WriteState()
+	sent := func(keys string, data []byte) int {
+		return strings.Count(state, fmt.Sprintf("%s,q=2,m=0;%s\x1b\\", keys, base64.StdEncoding.EncodeToString(data)))
+	}
+	o3, c3 := zstd_compressed(t, rgb, width, 3)
+	for _, x := range []struct {
+		keys  string
+		data  []byte
+		count int
+	}{
+		{"a=t,s=41,v=23,i=1,f=32,o=p", planar, 1},
+		{"a=f,i=1,z=50,s=16,v=16,x=3,y=2,c=1,X=1,f=24,o=" + po2, patch, 1},
+		{"a=t,s=41,v=23,i=2,f=24,o=s", plain, 1},
+		{"a=t,s=41,v=23,i=3,f=24,o=" + o3, c3, 1},
+		{",f=32,o=p", planar, 2},
+	} {
+		if n := sent(x.keys, x.data); n != x.count {
+			t.Fatalf("%q is sent %d times instead of %d in: %q", x.keys, n, x.count, state)
+		}
+	}
 }
 
 // The data of images is kept as it was received, and decoded when the pixels are needed

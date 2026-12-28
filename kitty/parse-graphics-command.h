@@ -141,7 +141,7 @@ case report_supported: value_state = FLAG; break;
 
             case compressed: {
                 g.compressed = parser_buf[pos++];
-                if (g.compressed != 'z') {
+                if (g.compressed != 'p' && g.compressed != 's' && g.compressed != 'z') {
                     REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for compressed: 0x%x", (unsigned char)g.compressed);
                     return;
                 };
