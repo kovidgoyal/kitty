@@ -2582,9 +2582,18 @@ write_to_child(int fd, Screen *screen) {
 #endif
     }
     const size_t pending = screen->write_buf_used - screen->write_buf_start;
-    if (!pending) screen->write_buf_start = screen->write_buf_used = screen->write_buf_unlimited_end = 0;
+    if (!pending) {
+        screen->write_buf_start = screen->write_buf_used = screen->write_buf_unlimited_end = 0;
+        // free the memory used by large replies and pastes
+        if (screen->write_buf_sz > BUFSIZ) {
+            screen->write_buf_sz = BUFSIZ;
+            screen->write_buf = PyMem_RawRealloc(screen->write_buf, screen->write_buf_sz);
+            if (screen->write_buf == NULL) { fatal("Out of memory."); }
+        }
+    }
     // compact lazily to keep large pastes linear
-    else if (screen->write_buf_start > pending) compact_write_buf(screen);
+    else if (screen->write_buf_start > pending)
+        compact_write_buf(screen);
     screen_mutex(unlock, write);
 }
 
