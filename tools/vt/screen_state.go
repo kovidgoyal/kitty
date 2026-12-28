@@ -207,7 +207,8 @@ func (w *state_writer) lines(main bool) {
 		}
 		// The wide char that wrapped the line also wrapped the rows it does not
 		// fit in, so nothing is written for those with no text of their own
-		for wrapped && y+2 < count && wide_char_wraps_past(s.range_line(first+y+1)) {
+		for wrapped && y+2 < count && len(w.row_placements(w.grman(), first+y+1)) == 0 &&
+			wide_char_wraps_past(s.range_line(first+y), s.range_line(first+y+1)) {
 			y++
 			last_row = max(last_row, min(y+rows_below(s.range_line(first+y).Cells), count-1))
 		}
@@ -273,8 +274,10 @@ func pager_history_for_state(ph string) string {
 }
 
 // Whether a wide char that wraps into the line wraps again out of it, leaving it
-// unchanged and continued, and the line has nothing that needs to be written
-func wide_char_wraps_past(line Line) bool {
+// unchanged and continued, and the line has nothing that needs to be written.
+// The cells of multiline chars in it must continue those of the line above, as
+// the others are only there if they are written.
+func wide_char_wraps_past(above, line Line) bool {
 	cells := line.Cells
 	if cells[len(cells)-1].W1.Next_char_was_wrapped() == 0 || line.Attrs.Prompt_kind() != 0 {
 		return false
@@ -283,7 +286,7 @@ func wide_char_wraps_past(line Line) bool {
 	for i := range cells {
 		c := &cells[i]
 		if c.W2.Is_multicell() != 0 {
-			if c.W2.Y() == 0 {
+			if y := c.W2.Y(); y == 0 || !above.Cells[i].continues_multicell_char(c, y-1) {
 				return false
 			}
 			free = false
@@ -419,20 +422,27 @@ func (w *state_writer) hyperlink(hid uint16) {
 	}
 }
 
+// Whether the cursor c, waiting to wrap, is put there by restoring the saved
+// cursor, which is at the same place, rather than by drawing, which would
+// forget that the line continues
+func (s *Screen) restores_pending_wrap(c *Cursor) bool {
+	sp, lb := &s.main_savepoint, s.main_linebuf
+	if !s.IsMainLineBuf() {
+		sp, lb = &s.alt_savepoint, s.alt_linebuf
+	}
+	return c.X >= s.columns && sp.valid && sp.cursor.X >= s.columns && sp.cursor.Y == c.Y && sp.DECOM == s.Modes.DECOM &&
+		lb.Line(min(c.Y, s.lines-1)).Cells[s.columns-1].W1.Next_char_was_wrapped() != 0
+}
+
 // Move the cursor to c, with its style and shape. top is the top margin, when
 // the cursor is positioned relative to it. A cursor after the last column,
 // waiting to wrap, is put there by drawing the last cell again, which needs
 // the modes that affect drawing to be those of a new screen. If that cell is
 // blank a space is drawn, as erasing it would move the cursor. Drawing forgets
 // that the line continues, so the saved cursor, which was written before the
-// lines, is restored instead when it is at the same place.
+// lines, is restored instead when possible.
 func (w *state_writer) cursor(c *Cursor, lb *LineBuf, top uint) {
-	sp := &w.s.main_savepoint
-	if !w.s.IsMainLineBuf() {
-		sp = &w.s.alt_savepoint
-	}
-	if c.X >= w.s.columns && lb.Line(min(c.Y, w.s.lines-1)).Cells[w.s.columns-1].W1.Next_char_was_wrapped() != 0 &&
-		sp.valid && sp.cursor.X >= w.s.columns && sp.cursor.Y == c.Y && sp.DECOM == w.s.Modes.DECOM {
+	if w.s.restores_pending_wrap(c) {
 		w.sb.WriteString("\x1b8")
 		// restoring also restored these modes, which are otherwise written
 		// only when they are not those of a new screen
@@ -1073,11 +1083,11 @@ func (self *Screen) WriteState() string {
 // blank cells for the width of the char, not the last cell, after which the
 // cursor would wait to wrap and whose erasing would clear the mark that the
 // line continues, and with nothing before them that the char could combine
-// with. There is none when the cursor waits to wrap, as it is put there by
+// with. There is none when the cursor waits to wrap and is put there by
 // drawing the last cell, see cursor(), whose char is then the one REP repeats.
 func (s *Screen) cell_for_last_graphic_char() (x, y uint, ok bool) {
 	width := last_graphic_char_width(s.last_graphic_char)
-	if width < 1 || s.Cursor.X >= s.columns {
+	if width < 1 || s.Cursor.X >= s.columns && !s.restores_pending_wrap(&s.Cursor) {
 		return
 	}
 	is_blank := func(c *Cell) bool {

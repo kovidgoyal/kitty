@@ -120,6 +120,24 @@ func state_dump(s *Screen) string {
 	return b.String()
 }
 
+// A restored cursor that waits to wrap is not put there by drawing, so the char
+// that REP repeats is not replaced by the one in the last cell
+func TestWriteStateREPWithRestoredCursor(t *testing.T) {
+	screen := func(input string) *Screen {
+		s, err := NewScreen(5, 4, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		NewParser(s).Parse([]byte(input))
+		return s
+	}
+	a := screen("\x1b[1;5Ha\x1b7b\x1b[3;1Hz\x1b[2;3Hc\x1b8")
+	if b := screen(a.WriteState()); b.last_graphic_char != a.last_graphic_char {
+		t.Fatalf("REP repeats %q instead of %q", b.last_graphic_char, a.last_graphic_char)
+	}
+}
+
 // The screen that parsed input and a new screen of the same size that parsed
 // its state are in the same state. Returns false without checking when the
 // cursor waits to wrap after a blank cell, which a new screen gets as a space,
@@ -196,6 +214,7 @@ func TestWriteState(t *testing.T) {
 		{"scaled text wrapping past its own lower rows", 6, 4, 0, "\x1b[2;2H\x1b]66;s=4:n=1:d=2;fg\x1b\\"},
 		{"text before scaled text that wraps past rows", 6, 5, 2, "a\x1b]66;s=4:n=1:d=2;fg\x1b\\"},
 		{"text before scaled text that wraps on a narrow screen", 4, 2, 0, "~\x1b]66;s=2:n=1:d=2;hij\x1b\\"},
+		{"part of scaled text with nothing above it after a wrapped line", 3, 4, 3, "\x1b[4;2H\x1b]66;s=2:w=1:y=1;b\x1b\\svu\\\x1b82X日"},
 		{"margins and origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[2;3Hx"},
 		{"saved cursor in origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[3;3H\x1b7\x1b[?6l\x1b[r\x1b[H"},
 		{"saved cursor waiting to wrap after a blank cell", 5, 3, 5, "abcde\x1b7\x1b[1;5H\x1b[X\x1b[H"},
