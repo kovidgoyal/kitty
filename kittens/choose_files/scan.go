@@ -514,7 +514,8 @@ func (fss *FileSystemScorer) lock()   { fss.mutex.Lock() }
 func (fss *FileSystemScorer) unlock() { fss.mutex.Unlock() }
 
 func (fss *FileSystemScorer) Start() {
-	on_results := make(chan bool)
+	// buffered so that a notification sent while results are being scored is not lost
+	on_results := make(chan bool, 1)
 	fss.is_complete.Store(false)
 	fss.keep_going.Store(true)
 	if fss.scanner == nil {
