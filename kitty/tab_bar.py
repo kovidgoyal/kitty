@@ -608,9 +608,14 @@ def draw_tab_with_fade(
         screen.cursor.bg = bg
         screen.draw(' ')
     screen.cursor.bg = orig_bg
+    attrs = screen.cursor.fg, screen.cursor.bold, screen.cursor.italic
     draw_title(draw_data, screen, tab, index, max(0, max_tab_length - 8))
     extra = screen.cursor.x - before - max_tab_length
     if extra > 0:
+        # undo any formatting from the title
+        screen.cursor.reset_display_attrs()
+        screen.cursor.bg = orig_bg
+        screen.cursor.fg, screen.cursor.bold, screen.cursor.italic = attrs
         for y in range(first_row, screen.cursor.y + 1) if screen.cursor.y > first_row else ():
             # Clear the lines of the title, it is drawn again from its first line
             screen.cursor.x, screen.cursor.y = 0, y

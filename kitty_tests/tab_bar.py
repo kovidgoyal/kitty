@@ -926,6 +926,10 @@ class TestTabBar(BaseTest):
                 self.ae(['    1: sh', '~', '    2: sh', 'vim'], lines[:4], title)
                 self.assertIn('3: sh', lines[4])
                 self.ae(title[:10], lines[5][:10])
+            # formatting from the title must not be used to clear its lines
+            tb.draw_data = tb.draw_data._replace(title_template='{index}: sh\n{fmt.bg.red}{title}')
+            tb.update((TabBarData(title='~/work/a-long-directory/x', tab_id=1, is_active=True),))
+            self.ae(tb.screen.line(0).cursor_from(tb.screen.columns - 6).bg, as_rgb(color_as_int(tb.draw_data.active_bg)))
 
     def test_horizontal_tab_bar_uses_free_space(self) -> None:
         line = self.horizontal_tab_bar_line
