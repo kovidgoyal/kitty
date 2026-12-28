@@ -14,7 +14,7 @@ from functools import partial
 from glob import glob
 from types import SimpleNamespace
 
-from kitty.constants import kitty_exe
+from kitty.constants import kitty_exe, read_kitty_resource
 
 from .base import BaseTest
 
@@ -1771,8 +1771,7 @@ class TestDomains(BaseTest):
         from kitty.domains_conf import parse_domains_conf
         from kitty.options.utils import parse_domain_address
 
-        with open(os.path.join(os.path.dirname(__file__), 'domains_conf.json')) as f:
-            tc = json.load(f)
+        tc = json.loads(read_kitty_resource('domains_conf.json', __name__.rpartition('.')[0]))
         bad_lines = []
         conf = parse_domains_conf(tc['conf'], bad_lines)
         self.ae(dict(conf.aliases), tc['aliases'])

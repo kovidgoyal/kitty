@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 
+from kitty.constants import read_kitty_resource
 from kitty.fast_data_types import (
     SCROLL_LINE,
     VT_PARSER_BUFFER_SIZE,
@@ -1495,8 +1496,7 @@ class TestScreen(BaseTest):
         self.ae(s.marked_cells(), cells(4, 5, 6, mark=2) + cells(0, 1, 8, y=1, mark=2))
 
     def test_stripping_kitty_ansi(self) -> None:
-        with open(os.path.join(os.path.dirname(__file__), 'strip_ansi_tests.json'), 'rb') as f:
-            cases = json.load(f)['tests']
+        cases = json.loads(read_kitty_resource('strip_ansi_tests.json', __name__.rpartition('.')[0]))['tests']
         # a lone surrogate, which cannot be encoded as UTF-8, so is not in the shared tests
         cases.append(['\x1b[m\ud800', '\ud800'])
         for text, expected in cases:

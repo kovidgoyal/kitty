@@ -2,7 +2,6 @@
 # License: GPLv3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
 import json
-import os
 import re
 from base64 import standard_b64encode
 from functools import partial
@@ -10,6 +9,7 @@ from types import SimpleNamespace
 from urllib.parse import urlparse
 
 import kitty.fast_data_types as defines
+from kitty.constants import read_kitty_resource
 from kitty.machine_id import machine_id
 from kitty.open_url_request import MACHINE_ID_KEY, InvalidRequest, Request, error_reply, is_remote_machine, is_remote_url, ok_reply, parse_request, query_reply
 from kitty.utils import host_of_netloc, is_local_netloc, is_loopback_name, is_same_host
@@ -98,8 +98,7 @@ class TestOpenUrlRequest(BaseTest):
 
     def test_local_host_names(self):
         # The same cases are used to test the Go version
-        with open(os.path.join(os.path.dirname(__file__), 'local_host_tests.json'), 'rb') as f:
-            groups = json.load(f)
+        groups = json.loads(read_kitty_resource('local_host_tests.json', __name__.rpartition('.')[0]))
         for g in groups:
             local_hostname = g['local_hostname']
             for url, kind in g['tests']:
