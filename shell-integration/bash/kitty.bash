@@ -279,12 +279,17 @@ _ksi_main() {
         fi
 
         # control characters would end the escape code, letting a directory name send others
-        if [[ "${_ksi_prompt[cwd]}" == "y" && "$PWD" != *[[:cntrl:]]* ]]; then
+        # An empty report is sent for such a name, so that the previous one is not used
+        if [[ "${_ksi_prompt[cwd]}" == "y" ]]; then
             # unfortunately bash provides no hooks to detect cwd changes
             # in particular this means cwd reporting will not happen for a
             # command like cd /test && cat. PS0 is evaluated before cd is run.
             # report it even if unchanged, a program such as ssh could have reported another
-            builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "$HOSTNAME" "$PWD"
+            if [[ "$PWD" == *[[:cntrl:]]* ]]; then
+                builtin printf "\e]7;\a"
+            else
+                builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "$HOSTNAME" "$PWD"
+            fi
         fi
     }
 

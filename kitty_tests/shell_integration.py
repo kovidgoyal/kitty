@@ -377,7 +377,8 @@ class ShellIntegration(BaseTest):
             cp = run_interactive_bash(command, env, cwd=cwd, timeout=10)
         self.assertEqual(cp.returncode, 0, cp.stderr.decode())
         self.assertNotIn('unbound', cp.stderr.decode())
-        self.assertEqual(cp.stdout.decode(), 'done')
+        # an empty report replaces the one for the previous directory
+        self.assertEqual(cp.stdout.decode().replace('\x1b[5 q', ''), '\x1b]7;\x07done')
 
     @unittest.skipUnless(shutil.which('fish'), 'fish not installed')
     def test_fish_sudo_parser(self):
