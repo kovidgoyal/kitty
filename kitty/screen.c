@@ -10287,6 +10287,8 @@ screen_history_scroll(Screen *self, int amt, bool upwards) {
         amt *= -1;
     }
     unsigned int new_scroll = MIN(self->scrolled_by + amt, self->historybuf->count);
+    // Discard any pending fraction even when the position does not change
+    self->pixel_scroll_remainder_y = 0.0;
     if (new_scroll != self->scrolled_by || (new_scroll == 0 && self->pixel_scroll_offset_y != 0)) {
         self->scrolled_by = new_scroll;
         reset_pixel_scroll(self, 0);

@@ -829,6 +829,13 @@ class TestMouse(BaseTest):
         scroll(0.4)
         self.ae((s.scrolled_by, s.pixel_scroll_offset_y), (0, 1))
 
+        # So does a relative scroll that cannot move.
+        s.scroll_to_absolute(0)
+        scroll(0.4)
+        s.scroll(1, False)
+        scroll(0.2)
+        self.ae((s.scrolled_by, s.pixel_scroll_offset_y), (0, 0))
+
     def test_wheel_events(self):
         LINES, V120, HIGHRES = 0, 1, 2  # GLFWOffsetType
         MOMENTUM_BEGAN, MOMENTUM_ACTIVE, MOMENTUM_ENDED = 1, 3, 4  # GLFWMomentumType
