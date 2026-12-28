@@ -346,8 +346,9 @@ Detailed list of changes
 - Fix the error not being shown when a background process that is given data on
   its STDIN cannot be run
 
-- Fix ``kitten @ run`` and :option:`launch --wait-for-child-to-exit` with
-  ``--type=background`` sometimes never finishing, when the program exits quickly
+- Remote control: Fix ``kitten @ run`` and
+  :option:`kitten @ launch --wait-for-child-to-exit` with ``--type=background``
+  sometimes never finishing, when the program exits quickly
 
 - Fix kitty failing to start if :opt:`env` is used with ``read_from_shell`` and the
   shell is not executable
