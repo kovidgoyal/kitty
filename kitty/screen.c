@@ -6056,6 +6056,8 @@ screen_erase_in_display(Screen *self, unsigned int how, bool private) {
             break;
         default: return;
     }
+    // erasing from the home position erases the whole screen, as how == 2 does
+    if (how == 0 && !self->cursor->x && !self->cursor->y) end_line_continuation(self, -1);
     if (b > a) {
         // Multicell chars in smooth scroll regions can have parts in the
         // overflow buffers of the regions, which must be removed with them,

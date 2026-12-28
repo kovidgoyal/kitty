@@ -232,6 +232,10 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 	default:
 		return
 	}
+	// erasing from the home position erases the whole screen, as how == 2 does
+	if how == 0 && self.Cursor.X == 0 && self.Cursor.Y == 0 {
+		self.end_line_continuation(-1)
+	}
 	if b > a {
 		// Multicell chars in smooth scroll regions can have parts in the overflow buffers of the regions, which must
 		// be removed with them, rather than being left to come back into the region later, no longer continuing a
