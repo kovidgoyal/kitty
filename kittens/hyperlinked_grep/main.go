@@ -129,6 +129,8 @@ func parse_args(args ...string) (delegate_to_rg bool, sanitized_args []string, k
 			if val != string(os.PathSeparator) {
 				delegate_to_rg = true
 			}
+		case "generate":
+			delegate_to_rg = true
 		case "context-separator":
 			context_separator = val
 		case "field-context-separator":
@@ -198,7 +200,7 @@ func parse_args(args ...string) (delegate_to_rg bool, sanitized_args []string, k
 			kitten_opts.files_without_match = true
 		case "vimgrep":
 			kitten_opts.vimgrep = true
-		case "null", "null-data", "type-list", "version", "help":
+		case "null", "null-data", "json", "type-list", "version", "pcre2-version", "help":
 			delegate_to_rg = true
 		}
 	}

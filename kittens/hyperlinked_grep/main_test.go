@@ -72,6 +72,11 @@ func TestRgArgParsing(t *testing.T) {
 	check_delegation(true, "--kitten", "hyperlink=none")
 	check_delegation(false, "--kitten", "hyperlink=none,file_headers")
 	check_delegation(false, "--kitten", "hyperlink=none", "--kitten", "hyperlink=matching_lines")
+	check_delegation(true, "--json", "abcd")
+	check_delegation(true, "--pcre2-version")
+	check_delegation(true, "--generate", "man")
+	check_delegation(true, "--generate=man")
+	check_delegation(false, "-e", "--json")
 
 	check_kitten_opts = func(with_filename, heading, line_number bool, args ...string) {
 		_, _, kitten_opts, err := parse_args(args...)
