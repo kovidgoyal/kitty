@@ -627,6 +627,8 @@ type frame_transmission struct {
 	data     []byte
 	// The number of pixels in a row, needed to compress pixels
 	width uint32
+	// Set when compression did not make the pixels smaller
+	is_incompressible bool
 }
 
 // The pixels of t, which must be raw, compressed if that makes them smaller
@@ -636,6 +638,8 @@ func (t frame_transmission) compressed() frame_transmission {
 		if o == pixelzstd.Planar {
 			t.encoding = image_zstd_planar
 		}
+	} else {
+		t.is_incompressible = true
 	}
 	return t
 }
@@ -644,7 +648,7 @@ func (t frame_transmission) compressed() frame_transmission {
 func (t frame_transmission) write(sb *strings.Builder, keys string) {
 	keys = fmt.Sprintf("%s,f=%d", keys, t.format)
 	// a terminal refuses compressed data that is much larger than the pixels, so it is only used when smaller
-	if t.encoding == image_raw {
+	if t.encoding == image_raw && !t.is_incompressible {
 		t = t.compressed()
 	}
 	switch t.encoding {
@@ -660,11 +664,16 @@ func (t frame_transmission) write(sb *strings.Builder, keys string) {
 
 // The data of the whole of the frame f of img, false if it could not be read
 func (self *graphics_manager) whole_frame(img *graphics_image, f *graphics_frame) (ans frame_transmission, ok bool) {
-	if f.base_frame_id == 0 && f.x == 0 && f.y == 0 && f.width == img.width && f.height == img.height {
+	if f.base_frame_id == 0 && f.covers(img) {
 		return self.frame_data(img, f)
 	}
 	data, format := self.frame_pixels(img, f)
 	return frame_transmission{format: format, data: data, width: img.width}, data != nil
+}
+
+// Whether the data of the frame is for all of the image, not only a part of it
+func (f *graphics_frame) covers(img *graphics_image) bool {
+	return f.x == 0 && f.y == 0 && f.width == img.width && f.height == img.height
 }
 
 // The data of the frame f of img, which can be only a part of the image that is
@@ -814,8 +823,9 @@ func (w *state_writer) free_ids_below(ids *image_ids, id uint32) {
 // The a=f command that adds the frame at index i of the extra frames of img,
 // as it is stored, so that only what differs from the frame it is drawn over is
 // sent. A frame whose base does not precede it, which the commands cannot
-// create, is sent whole, as are those not drawn over another frame, unless what
-// changed in them has been computed and is smaller, see graphics_changes.go.
+// create, is sent whole. For that one, and for those covering the image that are
+// not drawn over another frame, what changed is sent instead, when it has been
+// computed and is smaller, see graphics_changes.go.
 func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
 	f := &img.extra_frames[i]
 	base := base_frame_number(img, i, f.base_frame_id) // the number of the frame it is drawn over
@@ -841,7 +851,7 @@ func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
 		}
 	}
 	// only for a client that attaches, a daemon upgrade sends nothing over a network
-	if ok && base == 0 && w.min_deferred_size >= 0 {
+	if ok && base == 0 && w.min_deferred_size >= 0 && img.sent_whole(f) {
 		if t.encoding == image_raw {
 			t = t.compressed()
 		}

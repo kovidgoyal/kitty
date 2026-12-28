@@ -662,3 +662,57 @@ func TestWriteStateStaleFrameChanges(t *testing.T) {
 		}
 	}
 }
+
+// What the daemon does not send, it does not compute or keep
+func TestFrameChangesNotKept(t *testing.T) {
+	const width, height = 80, 80
+	r := rand.New(rand.NewPCG(1, 2))
+	noise := func(num int) []byte {
+		ans := make([]byte, num)
+		for i := range ans {
+			ans[i] = byte(r.Uint32())
+		}
+		return ans
+	}
+	screen := func(input string) *Screen {
+		s, err := NewScreen(20, 6, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		s.CellWidth, s.CellHeight = 10, 20
+		NewParser(s).Parse([]byte(input))
+		return s
+	}
+	cmd := func(keys string, side int, data []byte) string {
+		return string(graphics_command_with_data(fmt.Sprintf("%s,f=24,s=%d,v=%d,q=2", keys, side, side), data))
+	}
+	transmit := cmd("a=t,i=1", width, noise(width*height*3))
+
+	// frames that are only a part of the image would be stored whole by the client
+	part := noise(40 * 40 * 3)
+	input := transmit + cmd("a=f,i=1,x=1", 40, part)
+	part[0] ^= 0xff
+	s := screen(input + cmd("a=f,i=1,x=1", 40, part))
+	compute_frame_changes(s)
+	if restored := screen(s.write_state(0, nil)); state_dump(s) != state_dump(restored) {
+		t.Fatalf("Partial frames are not reproduced:\n%.3000s\n%.3000s", state_dump(s), state_dump(restored))
+	}
+
+	// a change that is not smaller than its raw frame, as all but the last row differs
+	const small = 40
+	first := noise(small * small * 3)
+	second := append(noise(small*(small-1)*3), first[small*(small-1)*3:]...)
+	s = screen(cmd("a=t,i=1", small, first) + cmd("a=f,i=1", small, second))
+	before := s.ImageDataMemory()
+	compute_frame_changes(s)
+	if after := s.ImageDataMemory(); after != before {
+		t.Fatalf("Changes that are not sent use %d bytes", after-before)
+	}
+
+	// removed images are not waiting to be compared
+	NewParser(s).Parse([]byte(cmd("a=f,i=1", small, noise(small*small*3)) + "\x1b_Ga=d,d=I,i=1,q=2\x1b\\"))
+	if s.HasFrameChangesToCompute() {
+		t.Fatal("A removed image is still to be compared")
+	}
+}

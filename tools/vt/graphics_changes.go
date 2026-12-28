@@ -72,16 +72,24 @@ type FrameChanges struct {
 	gm       *graphics_manager
 	image_id uint64
 	changes  []computed_change
+	errors   []error // the data of frames that could not be decoded
+}
+
+// Whether the frame f of img, that is not drawn over an earlier one, is sent
+// with all the pixels of the image. One that is only a part of the image, over a
+// background color, is not, so what changed in it is not sent, as that would
+// make the client store all of it.
+func (img *graphics_image) sent_whole(f *graphics_frame) bool {
+	return f.base_frame_id != 0 || f.covers(img)
 }
 
 // The pixels of the first frame of the chain, with those it is drawn over
-// applied, the buf is nil if they cannot be had. size has only the dimensions
-// of the image.
-func (chain frame_chain) pixels(size *graphics_image) (ans coalesced_frame_data) {
+// applied. size has only the dimensions of the image.
+func (chain frame_chain) pixels(size *graphics_image) (ans coalesced_frame_data, err error) {
 	for i := len(chain) - 1; i >= 0; i-- {
 		data, err := chain[i].data.decode()
 		if err != nil {
-			return coalesced_frame_data{}
+			return coalesced_frame_data{}, err
 		}
 		if i == len(chain)-1 {
 			ans = size.get_coalesced_frame_data_standalone(&chain[i].frame, data)
@@ -89,7 +97,7 @@ func (chain frame_chain) pixels(size *graphics_image) (ans coalesced_frame_data)
 			size.draw_over(&ans, &chain[i].frame, data)
 		}
 	}
-	return
+	return ans, nil
 }
 
 // Compare the frames. This does not use the screen, so it can run while the screen is in use.
@@ -99,20 +107,27 @@ func (self FrameChangesJob) Compute() FrameChanges {
 	// the previous frame of one is often the frame that was compared before it
 	var last coalesced_frame_data
 	var last_id uint32
-	first := self.first.pixels(size)
+	pixels := func(chain frame_chain) coalesced_frame_data {
+		data, err := chain.pixels(size)
+		if err != nil {
+			ans.errors = append(ans.errors, err)
+		}
+		return data
+	}
+	first := pixels(self.first)
 	for _, f := range self.frames {
-		cur := f.frame.pixels(size)
+		cur := pixels(f.frame)
 		previous := first
 		if p := f.previous[0].frame.id; p == last_id {
 			previous = last
 		} else if p != self.first[0].frame.id {
-			previous = f.previous.pixels(size)
+			previous = pixels(f.previous)
 		}
 		last, last_id = cur, f.frame[0].frame.id
 		if c := compare_frames(size, cur, []coalesced_frame_data{previous, first}, []uint32{f.previous[0].frame.id, self.first[0].frame.id}); c != nil {
 			c.versions = f.versions
 			// keeping a rectangle that is not smaller than the whole frame only uses memory
-			if d := f.frame[0].data; d.encoding != image_raw && len(c.delta.data)+delta_overhead >= len(d.data) {
+			if len(c.delta.data)+delta_overhead >= len(f.frame[0].data.data) {
 				c.delta.data = nil
 			}
 			ans.changes = append(ans.changes, computed_change{f.key, c})
@@ -274,7 +289,7 @@ func (self *graphics_manager) next_frame_changes_job(added_before time.Time) (an
 		for i := range img.extra_frames {
 			f := &img.extra_frames[i]
 			// frames drawn over another are sent as they are stored, transient ones are replaced soon
-			if f.transient || base_frame_number(img, i, f.base_frame_id) != 0 || self.frame_change_of(img, i) != nil {
+			if f.transient || base_frame_number(img, i, f.base_frame_id) != 0 || !img.sent_whole(f) || self.frame_change_of(img, i) != nil {
 				continue
 			}
 			versions, frame, previous, found := self.frame_change_versions(img, i)
@@ -319,6 +334,9 @@ func (self *Screen) StoreFrameChanges(c FrameChanges) {
 	gm := c.gm
 	if gm != self.main_grman && gm != self.alt_grman {
 		return
+	}
+	for _, err := range c.errors {
+		gm.policy.log_error("Failed to decode the data of an image with error: %s", err)
 	}
 	img := gm.img_by_internal_id(c.image_id)
 	if img == nil {

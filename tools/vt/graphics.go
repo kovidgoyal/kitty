@@ -329,6 +329,7 @@ func (self *graphics_manager) delete_image_at(i int) {
 	img := self.images[i]
 	delete(self.images_by_client_id, img.client_id) // zero is never a key
 	self.free_image_resources(img)
+	delete(self.changed_images, img.internal_id) // there is nothing left to compare
 	self.images = slices.Delete(self.images, i, i+1)
 }
 
