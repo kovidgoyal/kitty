@@ -10232,11 +10232,13 @@ screen_history_scroll_to_absolute(Screen *self, double target_scrolled_by) {
     if (!OPT(pixel_scroll)) pixel_scroll_offset_y = 0;
     if (target_scrolled_by_line > self->historybuf->count) target_scrolled_by_line = self->historybuf->count;
     if (target_scrolled_by_line >= self->historybuf->count) pixel_scroll_offset_y = 0;
+    // Discard any pending fraction even when the position does not change
+    self->pixel_scroll_remainder_y = 0.0;
     if (target_scrolled_by_line != self->scrolled_by || self->pixel_scroll_offset_y != pixel_scroll_offset_y) {
         self->scrolled_by = target_scrolled_by_line;
         reset_pixel_scroll(self, pixel_scroll_offset_y);
         dirty_scroll(self);
-    } else self->pixel_scroll_remainder_y = 0.0;
+    }
 }
 
 static bool
