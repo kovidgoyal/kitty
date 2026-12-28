@@ -177,6 +177,38 @@ class TestEditInKitty(BaseTest):
             # the token can be used only once
             self.ae(send(f'end:{token}'), '')
 
+        with patch('kitty.launch.monotonic') as now, patch('kitty.launch.log_error'):
+            now.return_value = 1000.0
+
+            def new_token() -> int:
+                m = re.fullmatch(r'.*TOKEN;(.+?)\x1b\\', send('hello'))
+                assert m is not None
+                return int(standard_b64decode(m.group(1)))
+
+            # missing or repeated data fails the request
+            for bad_num in (1, 3):
+                token = new_token()
+                send(f'data:{token}:0:x')
+                send(f'data:{token}:1:x')
+                self.assertIn('|DONE;', send(f'data:{token}:{bad_num}:x'))
+            # an unused token is replaced
+            token = new_token()
+            now.return_value += 61
+            self.ae(send(f'data:{token}:1:x'), '')
+            self.assertNotEqual(new_token(), token)
+
+        # an update that cannot be queued is sent again later
+        path = os.path.join(self.tdir, 'remote.txt')
+        edit = EditCmd(encode_msg(('cwd', self.tdir), ('a', path), ('file_inode', '1:2:3')), False)
+        edit.last_mod_time, edit.editor_window_id = -1, 2
+        sent: list[bool] = []
+        window.write_reply_to_child = lambda data: sent.append(True) or len(sent) > 1
+        with patch('kitty.launch.get_boss') as get_boss, patch('kitty.launch.add_timer'):
+            get_boss.return_value.window_id_map = {edit.source_window_id: window, 2: window}
+            for _ in range(2):
+                edit.check_status()
+        self.ae(len(sent), 2)
+
         # only the program that started an edit can abort it
         edit = EditCmd(encode_msg(('cwd', self.tdir), ('a', 'x.txt'), ('file_inode', '1:2:3')), False)
         edit.token = 7

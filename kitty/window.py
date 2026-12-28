@@ -1758,6 +1758,16 @@ class Window:
             if get_boss().child_monitor.needs_write(self.id, data) is not True and not self.child.is_disconnected:
                 log_error(f'Failed to write to child {self.id} as it does not exist')
 
+    def write_reply_to_child(self, data: str) -> bool:
+        """
+        For replies that can be larger than the write buffer limit. Must not be
+        used for replies that any output can cause. Returns False if the reply
+        should be sent again later, as the program has not read earlier ones.
+        """
+        if self.child.is_read_only or self.child.is_disconnected:
+            return True
+        return get_boss().child_monitor.needs_write_reply(self.id, data.encode('utf-8'))
+
     def title_updated(self) -> None:
         update_window_title(self.os_window_id, self.tab_id, self.id, self.title)
         t = self.tabref()

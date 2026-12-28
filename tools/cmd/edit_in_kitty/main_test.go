@@ -42,3 +42,28 @@ func TestEditInKittyParseToken(t *testing.T) {
 		}
 	}
 }
+
+func TestEditInKittyReplies(t *testing.T) {
+	var written []string
+	h := reply_handler{on_data: func(_ string, data []byte) error {
+		written = append(written, string(data))
+		return nil
+	}}
+	check := func(data_type, payload string, expected_done, expected_error bool) {
+		t.Helper()
+		done, _, err := h.handle(data_type, []byte(payload))
+		if done != expected_done || (err != nil) != expected_error {
+			t.Fatalf("Unexpected result for %s %s: %v %v", data_type, payload, done, err)
+		}
+	}
+	check("TOKEN", "MTIz", false, false)
+	check("FOO", "", false, false)
+	check("UPDATE", "!!!", false, false)
+	check("DONE", "MA==", true, true)
+	// a later update replaces the corrupted one
+	check("UPDATE", "eA==", false, false)
+	check("DONE", "MA==", true, false)
+	if diff := cmp.Diff([]string{"x"}, written); diff != "" {
+		t.Fatalf("Wrong data written:\n%s", diff)
+	}
+}

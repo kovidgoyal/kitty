@@ -44,6 +44,31 @@ func parse_reply(reply []byte) (data_type string, payload []byte) {
 	return string(t), payload
 }
 
+// Acts on the replies from kitty that follow the token
+type reply_handler struct {
+	on_data OnDataCallback
+	// set when the newest contents of the file could not be decoded
+	corrupted error
+}
+
+func (self *reply_handler) handle(data_type string, payload []byte) (done bool, exit_code int, err error) {
+	// other types, such as the token sent in reply to a hello printed by
+	// something else, must not be treated as the contents of the file
+	switch data_type {
+	case "DONE":
+		return true, parse_exit_code(payload), self.corrupted
+	case "UPDATE":
+		b, derr := base64.StdEncoding.DecodeString(utils.UnsafeBytesToString(payload))
+		if derr != nil {
+			self.corrupted = fmt.Errorf("The edited data sent by the terminal is corrupted, so the file was not updated with it: %w", derr)
+		} else {
+			self.corrupted = nil
+			err = self.on_data(data_type, b)
+		}
+	}
+	return
+}
+
 // The token in the payload of a TOKEN reply
 func parse_token(payload []byte) (token string, ok bool) {
 	if b, err := base64.StdEncoding.DecodeString(string(payload)); err == nil {
@@ -167,23 +192,17 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 		lp.QueueWriteString("\x1bP@kitty-edit|\x1b\\")
 	}
 
+	replies := reply_handler{on_data: on_data}
 	handle_edit2_reply := func(data_type string, payload []byte) error {
-		// other types, such as the token sent in reply to a hello printed by
-		// something else, must not be treated as the contents of the file
-		switch data_type {
-		case "DONE":
-			lp.QueueWriteString("DONE\r\n")
-			exit_code = parse_exit_code(payload)
-			lp.Quit(exit_code)
-		case "UPDATE":
-			lp.QueueWriteString("UPDATE\r\n")
-			b, err := base64.StdEncoding.DecodeString(utils.UnsafeBytesToString(payload))
-			if err != nil {
-				return nil
-			}
-			return on_data(data_type, b)
+		done, code, err := replies.handle(data_type, payload)
+		if done || data_type == "UPDATE" {
+			lp.QueueWriteString(data_type + "\r\n")
 		}
-		return nil
+		if done && err == nil {
+			exit_code = code
+			lp.Quit(exit_code)
+		}
+		return err
 	}
 
 	lp.OnEscapeCode = func(etype loop.EscapeCodeType, payload []byte) error {
@@ -203,6 +222,9 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 			data_type, data := parse_reply(reply)
 			if token != "" {
 				return handle_edit2_reply(data_type, data)
+			}
+			if data_type == "UNAVAILABLE" {
+				return fmt.Errorf("No terminal is attached to this window, so the file cannot be edited")
 			}
 			if data_type != "TOKEN" {
 				return nil

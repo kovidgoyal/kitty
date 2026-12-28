@@ -103,6 +103,11 @@ func (h *screen_host) HandleKittyDCS(kind vt.KittyDCSKind, data []byte) {
 	if kind == vt.KittyDCSCmd && rc_command_wants_response(data) {
 		h.reply(rc_error_response(rc_error_no_kitty), "", "")
 	}
+	// Otherwise edit-in-kitty takes the reply to the device attributes query
+	// that follows to mean that kitty is too old
+	if kind == vt.KittyDCSEdit2 && string(data) == "hello" {
+		h.reply("\x1bP", "@kitty-edit2|UNAVAILABLE;", "\x1b\\")
+	}
 }
 
 func (h *screen_host) SetTitle(title []byte) { h.title = string(title) }

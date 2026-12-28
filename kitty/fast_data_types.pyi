@@ -1607,6 +1607,9 @@ class ChildMonitor:
     def resize_pty(self, window_id: int, rows: int, cols: int, x_pixels: int, y_pixels: int) -> None:
         pass
 
+    def needs_write_reply(self, child_id: int, data: bytes) -> bool:
+        pass
+
     def needs_write(self, child_id: int, data: bytes | memoryview) -> bool:
         pass
 

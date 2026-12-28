@@ -23,6 +23,7 @@ from .fast_data_types import (
     get_boss,
     get_options,
     get_os_window_title,
+    monotonic,
     patch_color_profiles,
 )
 from .launch_wrapper import LaunchRequest
@@ -1669,9 +1670,10 @@ class EditCmd:
         if source_window is not None and not self.is_local_file:
             mtime = self.file_mod_time
             if mtime != self.last_mod_time:
+                if not self.send_data(source_window, 'UPDATE', self.read_data()):
+                    self.schedule_check()  # try again
+                    return
                 self.last_mod_time = mtime
-                data = self.read_data()
-                self.send_data(source_window, 'UPDATE', data)
         editor_window = boss.window_id_map.get(self.editor_window_id)
         if editor_window is None:
             if self.editor_exit_code is None:
@@ -1685,14 +1687,14 @@ class EditCmd:
         else:
             self.schedule_check()
 
-    def send_data(self, window: Window, data_type: str, data: bytes = b'') -> None:
+    def send_data(self, window: Window, data_type: str, data: bytes = b'') -> bool:
         if not self.is_local_file and self.child_is_remote and not window.child_is_remote:
             self.abort_signaled = 'disconnected'
             get_boss().show_error(
                 'edit-in-kitty', f'Failed to sync file due to the SSH connection dropping. Your local changes can still be found at {self.file_localpath}'
             )
-            return
-        write_edit2_data(window, data_type, data)
+            return True
+        return write_edit2_data(window, data_type, data)
 
 
 @run_once
@@ -1819,11 +1821,20 @@ edits_in_flight: dict[int, EditCmd] = {}
 # line with one from history, but without a newline nothing is run.
 
 
-def write_edit2_data(window: Window, data_type: str, data: bytes = b'') -> None:
+# A token that has not been used for this long is replaced, so that one learnt by
+# a program in the past cannot be used by output printed later
+EDIT2_TOKEN_IDLE_TIMEOUT = 60.0
+
+
+def write_edit2_data(window: Window, data_type: str, data: bytes = b'') -> bool:
     import base64
 
     payload = base64.standard_b64encode(data).decode('ascii')
-    window.write_to_child(f'\x1bP@kitty-edit2|{data_type};{payload}\x1b\\')
+    msg = f'\x1bP@kitty-edit2|{data_type};{payload}\x1b\\'
+    if data_type == 'UPDATE':  # the whole file
+        return window.write_reply_to_child(msg)
+    window.write_to_child(msg)
+    return True
 
 
 class EditHandshake:
@@ -1838,6 +1849,7 @@ class EditHandshake:
         self.token: int | None = None
         self.chunks: list[str] = []
         self.size = 0
+        self.last_used_at = 0.0
 
     def reset(self) -> None:
         self.token = None
@@ -1846,13 +1858,17 @@ class EditHandshake:
 
     def handle(self, msg: str, window: Window) -> None:
         action, _, rest = msg.partition(':')
+        now = monotonic()
+        expired = now - self.last_used_at > EDIT2_TOKEN_IDLE_TIMEOUT
         if action == 'hello':
             import secrets
 
             # A pending token is kept, so that a hello printed by something else
             # does not stop the program that is sending its request
-            if self.token is None:
+            if self.token is None or expired:
+                self.reset()
                 self.token = secrets.randbits(63)
+            self.last_used_at = now
             write_edit2_data(window, 'TOKEN', str(self.token).encode())
             return
         token_text, _, payload = rest.partition(':')
@@ -1865,25 +1881,32 @@ class EditHandshake:
             if q is not None and q.token == token:
                 q.abort_signaled = 'interrupt'
                 del edits_in_flight[window.id]
-        if token != self.token:
+        if token != self.token or expired:
             return
+        self.last_used_at = now
         if action == 'data':
             num, _, chunk = payload.partition(':')
             if num == '0':
                 # the start of a request, discard any abandoned one
                 self.chunks, self.size = [], 0
+            elif num != str(len(self.chunks)):
+                self.fail(window, 'with missing or repeated data')
+                return
             self.chunks.append(chunk)
             self.size += len(chunk)
             max_size = get_options().clipboard_max_size * 1024 * 1024
             if max_size > 0 and self.size > max_size:
-                log_error('edit-in-kitty: ignoring a request that is larger than clipboard_max_size')
-                self.reset()
-                write_edit2_data(window, 'DONE', b'1')
+                self.fail(window, 'that is larger than clipboard_max_size')
             return
         data = ''.join(self.chunks)
         self.reset()
         if action == 'end':
             remote_edit(data, window, token)
+
+    def fail(self, window: Window, why: str) -> None:
+        log_error(f'edit-in-kitty: ignoring a request {why}')
+        self.reset()
+        write_edit2_data(window, 'DONE', b'1')
 
 
 def remote_edit(msg: str, window: Window, token: int) -> None:
