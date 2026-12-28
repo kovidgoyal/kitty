@@ -85,6 +85,7 @@ func TestHintMarking(t *testing.T) {
 	r("<li>"+u+"x</li>", u+"x")
 	r("see `"+u+"x`, ok", u+"x")
 	r(`url=`+u+`x"next`, u+"x")
+	r("url="+u+"x>next", u+"x")
 	r("(https://a.com/f(x) and later)", "https://a.com/f(x)")
 	r("(https://a.com/x and more)", "https://a.com/x")
 	r("(https://a.com/x.) y", "https://a.com/x")
