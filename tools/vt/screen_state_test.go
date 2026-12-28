@@ -215,6 +215,18 @@ func TestWriteState(t *testing.T) {
 		{"text before scaled text that wraps past rows", 6, 5, 2, "a\x1b]66;s=4:n=1:d=2;fg\x1b\\"},
 		{"text before scaled text that wraps on a narrow screen", 4, 2, 0, "~\x1b]66;s=2:n=1:d=2;hij\x1b\\"},
 		{"part of scaled text with nothing above it after a wrapped line", 3, 4, 3, "\x1b[4;2H\x1b]66;s=2:w=1:y=1;b\x1b\\svu\\\x1b82X日"},
+		// cells are left empty in rows that are in the history, or are wrapped past
+		{"wide chars wrapped on a narrow screen", 2, 2, 0, "\x1b[1;5H🎉🎉"},
+		{"wide char repeated after its row scrolled", 2, 2, 0, "日\x1b[T\x1b[3b"},
+		{"empty cell before a wide char on the next row", 2, 3, 0, "\x1b[2;2H日abcdefg"},
+		{"empty cells before text of an explicit width", 2, 2, 0, "\x1b[3;4H\x1b]66;w=2;k\x1b\\日"},
+		{"scaled text that scrolled the screen", 6, 4, 0, "\x1b]66;s=4:n=1:d=2;fg\x1b\\"},
+		{"scaled text of two sizes", 4, 2, 0, "\x1b]66;s=2:n=1:d=2;hij\x1b\\\x1b[4;2H\t\x1b]66;s=2;ab\x1b\\"},
+		{"lower part of scaled text before scaled text", 6, 2, 0, "\x1b]66;s=2:w=1:y=1;b\x1b\\\x1b]66;s=2:n=1:d=2;hij\x1b\\\x1b[@"},
+		{"lower part of scaled text erased before scaled text", 3, 3, 0, "\x1b]66;s=2:w=1:y=1;b\x1b\\\x1b[1K\x1b]66;s=3;c\x1b\\"},
+		{"image before scaled text", 4, 5, 0, "\x1b_Ga=T,f=24,s=1,v=1,i=5,c=2,r=2,q=2;AAAA\x1b\\\x1b]66;s=4:n=1:d=2;fg\x1b\\"},
+		{"empty cell with a hyperlink", 3, 2, 0, "\x1b]8;;http://a\x1b\\🎉\b\x1b[K\t"},
+		{"flag before empty cells with a hyperlink", 2, 4, 0, "\x1b]8;;http://a\x1b\\🇮\b\x1b[@abcdefg"},
 		{"margins and origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[2;3Hx"},
 		{"saved cursor in origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[3;3H\x1b7\x1b[?6l\x1b[r\x1b[H"},
 		{"saved cursor waiting to wrap after a blank cell", 5, 3, 5, "abcde\x1b7\x1b[1;5H\x1b[X\x1b[H"},
@@ -537,7 +549,7 @@ func TestWriteStateRandom(t *testing.T) {
 		"\x1b[H", "\x1b[3;4H", "\x1b[2A", "\x1b[3C", "\x1b[K", "\x1b[1K", "\x1b[2J", "\x1b[J", "\x1b[2X", "\x1b[P",
 		"\x1b[L", "\x1b[M", "\x1b[S", "\x1b[T", "\x1bM", "\x1bD", "\x1b[2;4r", "\x1b[r", "\x1b[?7l", "\x1b[?7h",
 		"\x1b[4h", "\x1b[4l", "\x1b7", "\x1b8", "\x1b[?1049h", "\x1b[?1049l", "\x1b[?25l", "\x1b[3 q", "\x1bH", "\x1b[g", "\x1b(0", "\x1b(B",
-		"\x1b]133;A\x1b\\", "\x1b]133;C\x1b\\", "\x1b]4;3;#102030\x1b\\", "\x1b[#P", "\x1b[#Q",
+		"\x1b[3b", "\x1b]133;A\x1b\\", "\x1b]133;C\x1b\\", "\x1b]4;3;#102030\x1b\\", "\x1b[#P", "\x1b[#Q",
 	}
 	r := rand.New(rand.NewPCG(1, 2))
 	checked := 0

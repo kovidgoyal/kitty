@@ -158,8 +158,6 @@ func (w *state_writer) lines(main bool) {
 	}
 	var y int
 	a := ANSIState{ExactCells: true, Hyperlinks: s.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) { return row_cells(first + y + dy) }}
-	paragraph_start := 0
-	last_row := 0 // the last row that the text written so far extends to
 	hb := s.historybuf
 	ph := ""
 	if main {
@@ -190,28 +188,27 @@ func (w *state_writer) lines(main bool) {
 		if len(a.Output) > 0 {
 			w.sb.WriteString("\x1b[m")
 		}
-		last_row = max(last_row, min(y+rows_below(line.Cells), count-1))
 		w.sb.WriteString(string(a.Output))
-		wrapped := continued && y+1 < count && w.blank_wrapped_cell(line, s.range_line(first+y+1))
-		if !continued || y+1 == count {
-			if a.active_hyperlink_id != 0 {
-				// the blank cells are erased without the hyperlink, which is opened again for the next line
-				w.osc("8;;")
-				a.active_hyperlink_id = 0
+		if continued && y+1 < count {
+			// The rows the wrapping char passed over that have nothing of
+			// their own are not written, the cursor is moved back to the
+			// others
+			if n := w.blank_wrapped_cell(first+y, first+count); n > 1 {
+				j := 1
+				for j < n && len(w.row_placements(w.grman(), first+y+j)) == 0 && !has_own_content(line, s.range_line(first+y+j), j) {
+					j++
+				}
+				if j < n {
+					w.csi("%dA", n-j)
+				}
+				y += j - 1
 			}
-			w.blank_cells(first, max(paragraph_start, last_row-int(s.lines)+1), y)
-			paragraph_start = y + 1
-			if y+1 < count {
-				w.sb.WriteString("\r\n")
-			}
+		} else if y+1 < count {
+			w.sb.WriteString("\r\n")
 		}
-		// The wide char that wrapped the line also wrapped the rows it does not
-		// fit in, so nothing is written for those with no text of their own
-		for wrapped && y+2 < count && len(w.row_placements(w.grman(), first+y+1)) == 0 &&
-			wide_char_wraps_past(s.range_line(first+y), s.range_line(first+y+1)) {
-			y++
-			last_row = max(last_row, min(y+rows_below(s.range_line(first+y).Cells), count-1))
-		}
+	}
+	if a.active_hyperlink_id != 0 {
+		w.osc("8;;")
 	}
 	if a.bidi_open != 0 {
 		a.Output = a.Output[:0]
@@ -273,123 +270,71 @@ func pager_history_for_state(ph string) string {
 	return sb.String()
 }
 
-// Whether a wide char that wraps into the line wraps again out of it, leaving it
-// unchanged and continued, and the line has nothing that needs to be written.
-// The cells of multiline chars in it must continue those of the line above, as
-// the others are only there if they are written.
-func wide_char_wraps_past(above, line Line) bool {
-	cells := line.Cells
-	if cells[len(cells)-1].W1.Next_char_was_wrapped() == 0 || line.Attrs.Prompt_kind() != 0 {
-		return false
-	}
-	free := false // whether the previous cell has room for half of the char
-	for i := range cells {
-		c := &cells[i]
-		if c.W2.Is_multicell() != 0 {
-			if y := c.W2.Y(); y == 0 || !above.Cells[i].continues_multicell_char(c, y-1) {
-				return false
-			}
-			free = false
-			continue
-		}
-		if c.Ch != 0 || free {
-			return false
-		}
-		free = true
-	}
-	return true
+// Whether the cell at x of the row n rows below line is part of a char of that
+// line or of the rows above it
+func continues_from(line, below Line, x, n int) bool {
+	c := &below.Cells[x]
+	return c.W2.Is_multicell() != 0 && int(c.W2.Y()) >= n && line.Cells[x].continues_multicell_char(c, c.W2.Y()-uint8(n))
 }
 
-// A line that continues on the next one and ends with a blank cell was
-// written with a space in it, as the text after it wraps there. Erasing it
-// would forget that the line continues, so it is erased before the line
-// wraps, which is then done by a wide char that does not fit in it. The text
-// of the next line is written over the wide char. Returns false if the line does
-// not need this.
-func (w *state_writer) blank_wrapped_cell(line, next Line) bool {
+// Whether the row n rows below line has anything other than that
+func has_own_content(line, below Line, n int) bool {
+	if below.Attrs.Prompt_kind() != 0 {
+		return true
+	}
+	for x := range below.Cells {
+		if !continues_from(line, below, x, n) && (!below.Cells[x].is_blank() || *below.Style(uint(x)) != (CellStyle{})) {
+			return true
+		}
+	}
+	return false
+}
+
+// A line that continues on the next one and ends with a blank cell is wrapped
+// by the text of the next line, when its first char does not fit in the blank
+// cells, otherwise by a wide char that does not fit in the last one, which is
+// then erased from where it wrapped to. In the latter case, returns the number
+// of rows the cursor moved down by, zero otherwise. y is the row of the line and
+// end the one after the last row.
+func (w *state_writer) blank_wrapped_cell(y, end int) int {
+	line, next := w.s.range_line(y), w.s.range_line(y+1)
 	x := uint(len(line.Cells)) - 1
 	c := &line.Cells[x]
-	if x == 0 || c.Ch != 0 || c.W2.Is_multicell() != 0 || (next.Cells[0].W2.Is_multicell() != 0 && next.Cells[0].W2.Y() != 0) {
-		return false
+	if !c.is_blank() {
+		return 0
 	}
-	// A flag drawn at the start of a line that continues a line ending in a
-	// blank cell is split into its regional indicators, in C as well
-	if text := w.s.text_of_cell(&next.Cells[0]); len(text) > 0 && 0x1f1e6 <= text[0] && text[0] <= 0x1f1ff {
-		return false
+	// whether the next line starts with cells that are drawn, rather than lower rows of a char of this line
+	if first := &next.Cells[0]; first.W2.Is_multicell() != 0 && (first.W2.Y() == 0 || !line.Cells[0].continues_multicell_char(first, first.W2.Y()-1)) {
+		blank := x
+		for blank > 0 && line.Cells[blank-1].is_blank() {
+			blank--
+		}
+		if _, width := multicell_char_columns(next.Cells, 0); width > x+1-blank {
+			w.csi("%dG", blank+1)
+			return 0
+		}
 	}
 	w.csi("%dG", x+1)
-	if sgr := style_as_sgr(line.Style(x), &CellStyle{}); sgr != "" {
-		w.csi("0;%sm", sgr)
-	} else {
-		w.csi("0m")
-	}
-	w.sb.WriteString("\x1b[X\x1b[m\u4e16\r")
-	return true
-}
-
-// The largest number of rows that the multiline chars in the cells of a row extend below it
-func rows_below(cells []Cell) (ans int) {
-	for i := range cells {
-		if c := &cells[i]; c.W2.Is_multicell() != 0 {
-			ans = max(ans, int(c.W1.Scale())-1-int(c.W2.Y()))
+	w.cell_style(line, x)
+	// The wide char goes to the first row with room for it, marking those
+	// before it as wrapped
+	n := 0
+	for i := 1; n == 0 && y+i < end && w.s.range_line(y + i - 1).Cells[x].W1.Next_char_was_wrapped() != 0; i++ {
+		below := w.s.range_line(y + i)
+		for col := 0; col < int(x); col++ {
+			if !continues_from(line, below, col, i) && !continues_from(line, below, col+1, i) {
+				n = i
+				break
+			}
 		}
 	}
-	return
-}
-
-// The text written for lines has spaces for blank cells and leaves out blank
-// cells after the text, so erase the blank cells of the rows [start, end],
-// with their styles. The cursor is in row end, and is left at its start. The rows must be on the screen of the terminal.
-func (w *state_writer) blank_cells(first, start, end int) {
-	s := w.s
-	for y := start; y <= end; y++ {
-		cells := s.range_line(first + y).Cells
-		up := end - y
-		w.sb.WriteByte('\r')
-		if up > 0 {
-			w.csi("%dA", up)
-		}
-		limit := uint(len(cells))
-		if y < end {
-			// erasing the last cell would clear its mark that the line continues
-			limit--
-		}
-		line := s.range_line(first + y)
-		// The cells after the text of a line that is not continued are not
-		// written, so they are blank with the default style already
-		text_limit := limit
-		if y == end && !s.range_line_is_continued(first+y) {
-			// a line that continues the one above gets a space when it has no text
-			text_limit = xlimit_for_line(cells)
-		}
-		for x := uint(0); x < limit; {
-			c := &cells[x]
-			if c.Ch != 0 || c.W2.Is_multicell() != 0 {
-				x++
-				continue
-			}
-			n := uint(1)
-			for x+n < limit && cells[x+n].Ch == 0 && cells[x+n].W2.Is_multicell() == 0 && cells[x+n].W2.Style_idx() == c.W2.Style_idx() {
-				n++
-			}
-			if x >= text_limit && *line.Style(x) == (CellStyle{}) {
-				x += n
-				continue
-			}
-			if sgr := style_as_sgr(line.Style(x), &CellStyle{}); sgr != "" {
-				w.csi("0;%sm", sgr)
-			} else {
-				w.csi("0m")
-			}
-			w.csi("%dG", x+1)
-			w.csi("%dX", n)
-			x += n
-		}
-		if up > 0 {
-			w.csi("%dB", up)
-		}
+	text := w.s.text_of_cell(&next.Cells[0])
+	if n == 0 || (next.Cells[0].W2.Is_multicell() != 0 && next.Cells[0].W2.Y() != 0 && !continues_from(line, next, 0, 1)) || (len(text) > 0 && 0x1f1e6 <= text[0] && text[0] <= 0x1f1ff) {
+		w.sb.WriteString(" \x1b[m")
+		return 0
 	}
-	w.sb.WriteString("\r\x1b[m")
+	w.sb.WriteString("\x1b[X\x1b[m\u4e16\x1b[2D\x1b[2X\r")
+	return n
 }
 
 // The style of the cell, then its text

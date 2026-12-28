@@ -446,6 +446,40 @@ func (self *ANSIState) write_tab_mark(cells []Cell, pos, limit uint) {
 	self.tab_mark_cells, self.tab_mark_tab = 0, 0
 }
 
+// Whether ExactCells reproduces the empty cell at x by erasing it. Erasing
+// removes the hyperlink, so one with a hyperlink is written as a space, except
+// after the text of the line, at text_limit, where a space would change the text.
+func is_erased_exactly(cells []Cell, x, text_limit uint) bool {
+	c := &cells[x]
+	return c.is_blank() && (x >= text_limit || c.W1.Hyperlink_id() == 0)
+}
+
+// Write the blank cells from x, that have the same style, without drawing in
+// them, returning the column after them. The current style must be theirs, see
+// ExactCells
+func (self *ANSIState) write_exact_blanks(line Line, x, limit, text_limit uint) uint {
+	cells := line.Cells
+	end := x + 1
+	// the run ends before the next image placement, which is written before its cell
+	for end < limit && is_erased_exactly(cells, end, text_limit) && cells[end].W2.Style_idx() == cells[x].W2.Style_idx() &&
+		(len(self.placements) == 0 || end < uint(self.placements[0].column)) {
+		end++
+	}
+	self.close_multicell()
+	self.skipped_limit, self.skipped_before_line = 0, false
+	if self.continues_previous_line && !self.wrote_text {
+		// The cursor can still be waiting to wrap in the line above, which only
+		// drawing does. The space is erased along with the other blank cells.
+		self.write(" ")
+	}
+	self.write(fmt.Sprintf("\x1b[%dG\x1b[%dX\x1b[%dG", x+1, end-x, end+1))
+	self.wrote_text, self.escape_code_written = true, true
+	if self.exact_pending {
+		self.write_exact_pending(line, end)
+	}
+	return end
+}
+
 // Write the placements of images that start in the cells before column x. The pager places an image at the cursor, so
 // one that starts in a cell after the first of a char that takes up more than one is placed after the char. One at the
 // start of a row that continues the row above is written where the cursor waits to wrap, which the pager places at the
@@ -545,6 +579,10 @@ func (self *ANSIState) finish_line(line Line, continues_previous_line, continued
 			if c.Ch == 0 && c.W2.Is_multicell() == 0 {
 				self.close_multicell()
 				self.Output = append(self.Output, ' ')
+				if self.ExactCells {
+					// the cell is blank, so erase the space
+					self.write("\x1b[D\x1b[X")
+				}
 				if self.exact_pending {
 					self.write_exact_pending(line, uint(i)+1)
 				}
@@ -631,6 +669,17 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 		limit = self.continued_line_limit(line, skip_multiline_non_zero_lines)
 	}
 	limit = min(stop_before, limit)
+	// cells from this one on are empty
+	text_limit := min(limit, xlimit_for_line(cells))
+	if self.ExactCells {
+		// blank cells with a style are written too
+		for x := xnum; x > limit; x-- {
+			if cells[x-1].is_blank() && *line.Style(x - 1) != (CellStyle{}) {
+				limit = x
+				break
+			}
+		}
+	}
 	self.clip_start, self.clip_limit = start_at, stop_before
 	self.written_limit = max(start_at, limit)
 	continues_previous_line := self.previous_line_continued && start_at == 0
@@ -696,6 +745,10 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 				}
 				self.prev_style = *cs
 			}
+		}
+		if self.ExactCells && is_erased_exactly(cells, pos, text_limit) {
+			pos = self.write_exact_blanks(line, pos, limit, text_limit) - 1
+			continue
 		}
 		for n := self.text_in_cell(line, pos, skip_multiline_non_zero_lines); n > 0 && pos+1 < limit && cells[pos+1].is_tab_filler(); n-- {
 			pos++
