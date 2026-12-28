@@ -237,7 +237,15 @@ _ksi_deferred_init() {
 
     # Enable reporting current working dir to terminal
     if (( ! opt[(Ie)no-cwd] )); then
-        _ksi_report_pwd() { builtin print -nu $_ksi_fd -f '\e]7;kitty-shell-cwd://%s%s\a' -- "$HOST" "$PWD"; }
+        # control characters would end the escape code, letting a directory name send others
+        # An empty report is sent for such a name, so that the previous one is not used
+        _ksi_report_pwd() {
+            if [[ "$PWD" == *[[:cntrl:]]* ]]; then
+                builtin print -nu $_ksi_fd '\e]7;\a'
+            else
+                builtin print -nu $_ksi_fd -f '\e]7;kitty-shell-cwd://%s%s\a' -- "$HOST" "$PWD"
+            fi
+        }
         chpwd_functions=(${chpwd_functions[@]} "_ksi_report_pwd")
         # An executed program could change cwd and report the changed cwd, so also report cwd at each new prompt
         # as in this case chpwd_functions is insufficient. chpwd_functions is still needed for things like: cd x && something

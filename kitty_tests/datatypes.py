@@ -145,6 +145,7 @@ class TestDataTypes(BaseTest):
         c('rgbi:2/-1/0', 255, 0, 0)
         for x in 'rgbi:1/0 rgbi:x/0/0 rgbi:nan/0/0 rgbii:1/0/0'.split():
             self.assertIsNone(to_color(x), x)
+        self.assertIsNone(to_color('\ud800abc'))
         c('rEd', 0xFF, 0, 0)
         c('aLice blUe # comment', 240, 248, 255)
         c('oklch(1,0,0)', 255, 255, 255)

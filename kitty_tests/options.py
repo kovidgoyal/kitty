@@ -948,6 +948,12 @@ def conf_parsing(self):
     opts = p(f'include {a.name}', num_err=0, bad_line_num=1)
     self.ae(opts.foreground, to_color('red'))
     self.ae(opts.background, to_color('red'))
+    with patch.dict(os.environ, {'ENVINCLUDE': 'background green\nenvinclude ENVINC*'}):
+        opts = p('envinclude ENVINCLUDE', num_err=0, bad_line_num=1)
+    self.ae(opts.background, to_color('green'))
+    with patch.dict(os.environ, {'ENVINCLUDE': 'background green'}):
+        opts = p('envinclude ENVINCLUDE', 'background red', 'envinclude ENVINCLUDE', num_err=0)
+    self.ae(opts.background, to_color('green'))
     # globinclude with absolute and ~ paths
     os.makedirs(os.path.join(self.tdir, 'aglob', 'sub'))
     with open(os.path.join(self.tdir, 'aglob', 'sub', 'x.conf'), 'w') as f:

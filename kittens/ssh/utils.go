@@ -3,7 +3,6 @@
 package ssh
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -220,7 +219,7 @@ func ReadSSHConfig(ctx context.Context, ssh_args []string, hostname string) <-ch
 		}
 
 		text := stdout.String()
-		scanner := bufio.NewScanner(strings.NewReader(text))
+		scanner := utils.NewLineScanner(text)
 
 		config := &SSHConfig{}
 		for scanner.Scan() {

@@ -239,6 +239,9 @@ func (self *app) on_text(text string, from_key_event, in_bracketed_paste bool) e
 		}
 		return r
 	}, text))...)
+	if in_bracketed_paste { // search for and draw pasted text only at the end of the paste
+		return nil
+	}
 	if err := self.incremental_update(); err != nil {
 		return err
 	}

@@ -120,10 +120,69 @@ func state_dump(s *Screen) string {
 	return b.String()
 }
 
+// A restored cursor that waits to wrap is not put there by drawing, so the char
+// that REP repeats is not replaced by the one in the last cell
+func TestWriteStateREPWithRestoredCursor(t *testing.T) {
+	screen := func(input string) *Screen {
+		s, err := NewScreen(5, 4, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		NewParser(s).Parse([]byte(input))
+		return s
+	}
+	a := screen("\x1b[1;5Ha\x1b7b\x1b[3;1Hz\x1b[2;3Hc\x1b8")
+	if b := screen(a.WriteState()); b.last_graphic_char != a.last_graphic_char {
+		t.Fatalf("REP repeats %q instead of %q", b.last_graphic_char, a.last_graphic_char)
+	}
+}
+
 // The screen that parsed input and a new screen of the same size that parsed
 // its state are in the same state. Returns false without checking when the
 // cursor waits to wrap after a blank cell, which a new screen gets as a space,
 // as the cursor gets there by drawing the cell.
+// The cells and attributes of the rows of both screens and of the history,
+// which the text in state_dump() does not fully show, such as whether a cell is
+// empty or has a space, and the style of the cells at the end of a row
+func cells_dump(s *Screen) string {
+	var b strings.Builder
+	original := s.linebuf
+	defer func() { s.linebuf = original }()
+	for _, lb := range []*LineBuf{s.main_linebuf, s.alt_linebuf} {
+		s.linebuf = lb
+		first := 0
+		if lb == s.main_linebuf {
+			first = -int(s.historybuf.Count())
+		}
+		for y := first; y < int(s.lines); y++ {
+			line := s.range_line(y)
+			fmt.Fprintf(&b, "row %d prompt: %d bidi: %d:", y, line.Attrs.Prompt_kind(), line.Attrs.Bidi_stamp())
+			for x := range line.Cells {
+				c := &line.Cells[x]
+				text, id := string(s.text_of_cell(c)), c.W1.Hyperlink_id()
+				link := ""
+				// an empty cell with a hyperlink is written as a space
+				if id != 0 && (c.Ch == 0 || text == " ") {
+					text = " "
+				} else if id != 0 {
+					link = s.Hyperlinks.Get(id, false)
+				}
+				fmt.Fprintf(&b, " [%q %+v %q", text, *line.Style(uint(x)), link)
+				if c.W2.Is_multicell() != 0 {
+					fmt.Fprintf(&b, " multicell: %d %d %d,%d", c.W1.Scale(), c.W2.Width(), c.W2.X(), c.W2.Y())
+				}
+				if c.W1.Next_char_was_wrapped() != 0 {
+					b.WriteString(" wrapped")
+				}
+				b.WriteString("]")
+			}
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
 func check_state_round_trip(t *testing.T, name string, cols, lines, scrollback uint, input string) bool {
 	t.Helper()
 	screen := func() *Screen {
@@ -150,7 +209,7 @@ func check_state_round_trip(t *testing.T, name string, cols, lines, scrollback u
 		// it cannot be reproduced, see last_graphic_char()
 		b.last_graphic_char = a.last_graphic_char
 	}
-	if want, got := state_dump(a), state_dump(b); want != got {
+	if want, got := state_dump(a)+cells_dump(a), state_dump(b)+cells_dump(b); want != got {
 		wl, gl := strings.Split(want, "\n"), strings.Split(got, "\n")
 		for i := range min(len(wl), len(gl)) {
 			if wl[i] != gl[i] {
@@ -187,6 +246,31 @@ func TestWriteState(t *testing.T) {
 		{"modes", 10, 4, 10, "\x1b[4h\x1b[20h\x1b[?1h\x1b[?5h\x1b[?7l\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?1004h\x1b[?2031h\x1b[?2048h\x1b[?2033h\x1b[>5u\x1b[?737769l"},
 		{"saved modes", 10, 4, 10, "\x1b[?1h\x1b[?7l\x1b[?s\x1b[?1l\x1b[?7h"},
 		{"saved IME mode", 10, 4, 10, "\x1b[?8441l\x1b[?s\x1b[?8441h"},
+		{"multiline chars whose first rows are not on the screen", 20, 8, 10, "\x1b]66;s=5:n=1:d=2;long t\x1b\\"},
+		{"pending wrap after a multiline char", 5, 5, 10, "\x1b]66;s=5;ab\x1b\\"},
+		{"pending wrap after the lower rows of a multiline char", 6, 5, 10, "\x1b]66;s=3;ab\x1b\\\x1b[2;6H\x1b[C\x1b[1;1H\x1b[2;4H\x1b]66;s=3:w=1:y=1;b\x1b\\"},
+		{"saved cursor waiting to wrap in a line that continues", 5, 3, 5, "\x1b[1;5H~\x1b7~\x1b[1;1Hx"},
+		{"cursor restored to wait to wrap in a line that continues", 5, 3, 5, "\x1b[1;5H~\x1b7~\x1b[1;1Hx\x1b8"},
+		{"restored cursor with modes changed since it was saved", 5, 3, 5, "\x1b[?7l\x1b[1;5H~\x1b7\x1b[?7h~\x1b[1;1H\x1b8\x1b[?7h"},
+		{"scaled text wrapping past its own lower rows", 6, 4, 0, "\x1b[2;2H\x1b]66;s=4:n=1:d=2;fg\x1b\\"},
+		{"text before scaled text that wraps past rows", 6, 5, 2, "a\x1b]66;s=4:n=1:d=2;fg\x1b\\"},
+		{"text before scaled text that wraps on a narrow screen", 4, 2, 0, "~\x1b]66;s=2:n=1:d=2;hij\x1b\\"},
+		{"part of scaled text with nothing above it after a wrapped line", 3, 4, 3, "\x1b[4;2H\x1b]66;s=2:w=1:y=1;b\x1b\\svu\\\x1b82X日"},
+		// cells are left empty in rows that are in the history, or are wrapped past
+		{"wide chars wrapped on a narrow screen", 2, 2, 0, "\x1b[1;5H🎉🎉"},
+		{"wide char repeated after its row scrolled", 2, 2, 0, "日\x1b[T\x1b[3b"},
+		{"empty cell before a wide char on the next row", 2, 3, 0, "\x1b[2;2H日abcdefg"},
+		{"empty cells before text of an explicit width", 2, 2, 0, "\x1b[3;4H\x1b]66;w=2;k\x1b\\日"},
+		{"scaled text that scrolled the screen", 6, 4, 0, "\x1b]66;s=4:n=1:d=2;fg\x1b\\"},
+		{"scaled text of two sizes", 4, 2, 0, "\x1b]66;s=2:n=1:d=2;hij\x1b\\\x1b[4;2H\t\x1b]66;s=2;ab\x1b\\"},
+		{"lower part of scaled text before scaled text", 6, 2, 0, "\x1b]66;s=2:w=1:y=1;b\x1b\\\x1b]66;s=2:n=1:d=2;hij\x1b\\\x1b[@"},
+		{"lower part of scaled text erased before scaled text", 3, 3, 0, "\x1b]66;s=2:w=1:y=1;b\x1b\\\x1b[1K\x1b]66;s=3;c\x1b\\"},
+		{"image before scaled text", 4, 5, 0, "\x1b_Ga=T,f=24,s=1,v=1,i=5,c=2,r=2,q=2;AAAA\x1b\\\x1b]66;s=4:n=1:d=2;fg\x1b\\"},
+		{"empty cell with a hyperlink", 3, 2, 0, "\x1b]8;;http://a\x1b\\🎉\b\x1b[K\t"},
+		{"flag before empty cells with a hyperlink", 2, 4, 0, "\x1b]8;;http://a\x1b\\🇮\b\x1b[@abcdefg"},
+		{"empty cell of a row with no text after styled scaled text", 5, 3, 0, "\x1b[44m\x1b]66;s=2;ab\x1b\\ \t"},
+		{"empty cell of a row with no text after unstyled text", 5, 3, 2, "\x1b[41m\x1b]66;s=2;ab\x1b\\c\x1b[m\t"},
+		{"bidi row started by a wide char that wraps after empty cells", 5, 2, 0, "日本❤️\x1b[8h\x1b[3b"},
 		{"margins and origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[2;3Hx"},
 		{"saved cursor in origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[3;3H\x1b7\x1b[?6l\x1b[r\x1b[H"},
 		{"saved cursor waiting to wrap after a blank cell", 5, 3, 5, "abcde\x1b7\x1b[1;5H\x1b[X\x1b[H"},
@@ -509,7 +593,7 @@ func TestWriteStateRandom(t *testing.T) {
 		"\x1b[H", "\x1b[3;4H", "\x1b[2A", "\x1b[3C", "\x1b[K", "\x1b[1K", "\x1b[2J", "\x1b[J", "\x1b[2X", "\x1b[P",
 		"\x1b[L", "\x1b[M", "\x1b[S", "\x1b[T", "\x1bM", "\x1bD", "\x1b[2;4r", "\x1b[r", "\x1b[?7l", "\x1b[?7h",
 		"\x1b[4h", "\x1b[4l", "\x1b7", "\x1b8", "\x1b[?1049h", "\x1b[?1049l", "\x1b[?25l", "\x1b[3 q", "\x1bH", "\x1b[g", "\x1b(0", "\x1b(B",
-		"\x1b]133;A\x1b\\", "\x1b]133;C\x1b\\", "\x1b]4;3;#102030\x1b\\", "\x1b[#P", "\x1b[#Q",
+		"\x1b[3b", "\x1b]133;A\x1b\\", "\x1b]133;C\x1b\\", "\x1b]4;3;#102030\x1b\\", "\x1b[#P", "\x1b[#Q",
 	}
 	r := rand.New(rand.NewPCG(1, 2))
 	checked := 0

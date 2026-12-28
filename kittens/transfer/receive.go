@@ -1460,7 +1460,18 @@ func receive_loop(opts *Options, spec []string, dest string) (err error, rc int)
 		return "", nil
 	}
 
+	close_files := func() {
+		for _, f := range handler.manager.files {
+			f.close()
+		}
+	}
+
 	lp.OnFinalize = func() string {
+		if lp.DeathSignalName() != "" {
+			// Remove the temporary files, as deferred functions are not run
+			// when killed. Done here as signals are still handled at this point.
+			close_files()
+		}
 		lp.SetCursorVisible(true)
 		return ""
 	}
@@ -1494,11 +1505,7 @@ func receive_loop(opts *Options, spec []string, dest string) (err error, rc int)
 	}
 
 	err = lp.Run()
-	defer func() {
-		for _, f := range handler.manager.files {
-			f.close()
-		}
-	}()
+	defer close_files()
 
 	if err != nil {
 		return err, 1

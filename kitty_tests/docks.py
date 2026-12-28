@@ -20,6 +20,7 @@ from kitty.fast_data_types import (
 from kitty.launch import parse_launch_args
 from kitty.layout.base import carve_docks, lgd, outer_region_of
 from kitty.layout.interface import Splits, Stack, Tall
+from kitty.rc.set_spacing import set_spacing
 from kitty.tabs import DetachedGroup
 from kitty.tabs import Tab as RealTab
 from kitty.tabs import TabManager as RealTabManager
@@ -745,6 +746,38 @@ class TestDocks(BaseTest):
                 single.os_window_docks_changed()
                 self.ae(rect(outer_region_of(other.geometry)), outer)
                 self.ae(decoration(), normal_decoration)
+
+    def test_changing_spacing_of_os_window_dock(self):
+        class Dock(CountingWindow):
+            margin_width = 1
+
+            def patch_edge_width(self, which, edge, val):
+                self.margin_width = val
+
+            def effective_margin(self, edge):
+                return self.margin_width
+
+        reset_group_id_counter()
+        tm = OSWindowTabManager()
+        self.patch_c_calls()
+        t1, t2 = OSWindowTab(tm, 101, 1), OSWindowTab(tm, 102, 2)
+        tm.active_tab = t1
+        tm.sync_os_window_docks()
+        dock = Dock(10)
+        dock.tabref = lambda: t1
+        t1.current_layout.add_window(t1.windows, dock, dock=dock_spec('left', '3'), os_window_dock=True)
+        t1.relayout()
+        t1.os_window_docks_changed()
+
+        def left(tab, wid):
+            return rect(outer_region_of(tab.windows.id_map[wid].geometry))[0]
+
+        before = left(t1, 1)
+        self.ae(left(t2, 2), before)
+        with patch.object(set_spacing, 'windows_for_payload', return_value=[dock]):
+            set_spacing.response_from_kitty(None, None, {'settings': {'margin-left': 21, 'margin-right': 21}}.get)
+        self.assertGreater(left(t1, 1), before)
+        self.ae(left(t2, 2), left(t1, 1))
 
     def test_dock_geometry_independent_of_number_of_windows(self):
         for collapse in (False, True):

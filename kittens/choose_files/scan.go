@@ -3,6 +3,7 @@ package choose_files
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io/fs"
@@ -492,6 +493,7 @@ type FileSystemScorer struct {
 	sorted_results                  *SortedResults
 	on_results                      func(error, bool)
 	current_worker_wait             *sync.WaitGroup
+	cancel_worker                   context.CancelFunc
 	scorer                          *fzf.FuzzyMatcher
 	dir_reader                      func(path string) ([]fs.DirEntry, error)
 	file_reader                     func(path string) ([]byte, error)
@@ -512,7 +514,8 @@ func (fss *FileSystemScorer) lock()   { fss.mutex.Lock() }
 func (fss *FileSystemScorer) unlock() { fss.mutex.Unlock() }
 
 func (fss *FileSystemScorer) Start() {
-	on_results := make(chan bool)
+	// buffered so that a notification sent while results are being scored is not lost
+	on_results := make(chan bool, 1)
 	fss.is_complete.Store(false)
 	fss.keep_going.Store(true)
 	if fss.scanner == nil {
@@ -541,20 +544,25 @@ func (fss *FileSystemScorer) Start() {
 	}
 	fss.current_worker_wait = &sync.WaitGroup{}
 	fss.current_worker_wait.Add(1)
-	go fss.worker(on_results, fss.current_worker_wait)
+	var ctx context.Context
+	ctx, fss.cancel_worker = context.WithCancel(context.Background())
+	go fss.worker(ctx, on_results, fss.current_worker_wait)
+}
+
+func (fss *FileSystemScorer) stop_worker() {
+	fss.keep_going.Store(false)
+	if fss.current_worker_wait != nil {
+		fss.cancel_worker()
+		fss.current_worker_wait.Wait()
+	}
 }
 
 func (fss *FileSystemScorer) Change_query(query string) {
 	if fss.query == query {
 		return
 	}
-	fss.keep_going.Store(false)
-	if fss.current_worker_wait != nil {
-		if fss.scanner != nil {
-			fss.scanner.Cancel()
-		}
-		fss.current_worker_wait.Wait()
-	}
+	// The scan is left running as its results do not depend on the query
+	fss.stop_worker()
 	fss.lock()
 	fss.query = query
 	fss.sorted_results.Clear()
@@ -563,13 +571,10 @@ func (fss *FileSystemScorer) Change_query(query string) {
 }
 
 func (fss *FileSystemScorer) change_scanner_setting(callback func()) {
-	fss.keep_going.Store(false)
-	if fss.current_worker_wait != nil {
-		if fss.scanner != nil {
-			fss.scanner.Cancel()
-		}
-		fss.current_worker_wait.Wait()
+	if fss.scanner != nil {
+		fss.scanner.Cancel()
 	}
+	fss.stop_worker()
 	fss.lock()
 	callback()
 	fss.sorted_results.Clear()
@@ -603,7 +608,7 @@ func (fss *FileSystemScorer) Change_sort_by_last_modified(val bool) {
 	}
 }
 
-func (fss *FileSystemScorer) worker(on_results chan bool, worker_wait *sync.WaitGroup) {
+func (fss *FileSystemScorer) worker(ctx context.Context, on_results chan bool, worker_wait *sync.WaitGroup) {
 	defer func() {
 		fss.is_complete.Store(true)
 		defer worker_wait.Done()
@@ -671,22 +676,28 @@ func (fss *FileSystemScorer) worker(on_results chan bool, worker_wait *sync.Wait
 	}
 
 	offset := &CollectionIndex{}
-	for range on_results {
-		if !fss.keep_going.Load() {
-			break
-		}
-		results := fss.scanner.Batch(offset)
-		if len(results) > 0 || fss.scanner.Error() != nil {
-			fss.on_results(handle_batch(results), false)
+	// score everything collected so far, a restarted worker can be far behind the scan
+	drain := func() {
+		for fss.keep_going.Load() && ctx.Err() == nil {
+			b := fss.scanner.Batch(offset)
+			if len(b) == 0 {
+				break
+			}
+			fss.on_results(handle_batch(b), false)
 		}
 	}
-	for fss.keep_going.Load() {
-		b := fss.scanner.Batch(offset)
-		if len(b) == 0 {
-			break
+	for scanning := true; scanning; {
+		drain()
+		select {
+		case <-ctx.Done():
+			return
+		case _, scanning = <-on_results:
 		}
-		fss.on_results(handle_batch(b), false)
+		if err := fss.scanner.Error(); err != nil {
+			fss.on_results(err, false)
+		}
 	}
+	drain()
 }
 
 func (fss *FileSystemScorer) Results() (ans *SortedResults, is_finished bool) {
@@ -697,6 +708,7 @@ func (fss *FileSystemScorer) Results() (ans *SortedResults, is_finished bool) {
 
 func (fss *FileSystemScorer) Cancel() {
 	fss.keep_going.Store(false)
+	fss.cancel_worker()
 	fss.scanner.Cancel()
 }
 

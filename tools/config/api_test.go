@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -105,6 +106,30 @@ geninclude g.py
 	}
 }
 
+func TestConfigLongLines(t *testing.T) {
+	tdir := t.TempDir()
+	long := strings.Repeat("x", 100*1024)
+	text := "a " + long + "\nb end"
+	conf_file := filepath.Join(tdir, "a.conf")
+	for path, data := range map[string]string{conf_file: text + "\ninclude b.conf\nenvinclude ENVINCLUDE", filepath.Join(tdir, "b.conf"): text} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := []string{}
+	p := ConfigParser{LineHandler: func(key, val string) error {
+		lines = append(lines, fmt.Sprint(key, " ", len(val)))
+		return nil
+	}, override_env: []string{"ENVINCLUDE=" + text}}
+	if err := p.ParseFiles(conf_file); err != nil {
+		t.Fatal(err)
+	}
+	a, b := fmt.Sprint("a ", len(long)), "b 3"
+	if diff := cmp.Diff([]string{a, b, a, b, a, b}, lines); diff != "" {
+		t.Fatalf("Unexpected parsed config values:\n%s", diff)
+	}
+}
+
 func TestGlobinclude(t *testing.T) {
 	// the directory the patterns are relative to is not itself a pattern
 	base := filepath.Join(t.TempDir(), "c{o}n[f]*")
@@ -194,5 +219,24 @@ func TestGlobComponentPattern(t *testing.T) {
 		if actual := pat.MatchString(x.name); actual != x.matches {
 			t.Errorf("Matching %#v against %#v gave: %v", x.pattern, x.name, actual)
 		}
+	}
+}
+
+// TestEnvincludeAgain checks that only recursion stops a variable from being
+// included again.
+func TestEnvincludeAgain(t *testing.T) {
+	lines := []string{}
+	p := ConfigParser{
+		LineHandler: func(key, val string) error {
+			lines = append(lines, key+" "+val)
+			return nil
+		},
+		override_env: []string{"KC_A=a 1\nenvinclude KC_*", "KC_B=b 1\nenvinclude KC_*"},
+	}
+	if err := p.ParseOverrides("envinclude KC_A", "c 2", "envinclude KC_A"); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"a 1", "b 1", "c 2", "a 1", "b 1"}, lines); diff != "" {
+		t.Fatalf("Unexpected parsed config values:\n%s", diff)
 	}
 }

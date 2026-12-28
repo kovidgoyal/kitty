@@ -212,3 +212,15 @@ func TestMatchesParsedShortcutUnconditionalAlternateKey(t *testing.T) {
 		t.Fatal("ShiftedKey should match unconditionally in MatchesParsedShortcut")
 	}
 }
+
+func TestKeyEventEncodingRoundTrip(t *testing.T) {
+	for _, csi := range []string{"97u", "97:65;2u", "1103u", "1103:1071:122;2u", "270;5:3u", "128512u", "1;5A", "3~"} {
+		ev := KeyEventFromCSI(csi)
+		if ev == nil {
+			t.Fatalf("Failed to parse: %s", csi)
+		}
+		if actual := ev.AsCSI(); actual != "\x1b["+csi {
+			t.Fatalf("%q != %q", actual, "\x1b["+csi)
+		}
+	}
+}

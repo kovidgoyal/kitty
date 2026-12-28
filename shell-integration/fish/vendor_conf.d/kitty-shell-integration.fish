@@ -132,6 +132,8 @@ function __ksi_schedule --on-event fish_prompt -d "Setup kitty integration after
         # An executed program could change cwd and report the changed cwd, so also report cwd at each new prompt
         function __update_cwd_osc --on-variable PWD --on-event fish_prompt -d "Report PWD changes to kitty"
             status is-command-substitution
+            # control characters would end the escape code, letting a directory name send others
+            or string match -qr '[[:cntrl:]]' -- "$PWD"
             or builtin printf '\e]7;kitty-shell-cwd://%s%s\a' "$hostname" "$PWD"
         end
         __update_cwd_osc

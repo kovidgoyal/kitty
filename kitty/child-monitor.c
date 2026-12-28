@@ -574,7 +574,7 @@ add_child(ChildMonitor *self, PyObject *args) {
         Screen *screen = add_queue[add_queue_count].screen;
         reset_vt_parser(screen->vt_parser);
         screen_mutex(lock, write);
-        screen->write_buf_start = screen->write_buf_used = 0;
+        screen->write_buf_start = screen->write_buf_used = screen->write_buf_unlimited_end = 0;
         screen_mutex(unlock, write);
     }
     add_queue_count++;
@@ -585,16 +585,23 @@ add_child(ChildMonitor *self, PyObject *args) {
 
 static const unsigned write_buf_limit = 100 * 1024 * 1024;
 
+static void
+compact_write_buf(Screen *screen) {
+    const size_t start = screen->write_buf_start;
+    if (!start) return;
+    memmove(screen->write_buf, screen->write_buf + start, screen->write_buf_used - start);
+    screen->write_buf_used -= start;
+    screen->write_buf_unlimited_end = screen->write_buf_unlimited_end > start ? screen->write_buf_unlimited_end - start : 0;
+    screen->write_buf_start = 0;
+}
+
 static bool
 ensure_write_buf_space(Screen *screen, size_t sz, size_t limit) {
     if (screen->write_buf_sz - screen->write_buf_used >= sz) return true;
     const size_t pending = screen->write_buf_used - screen->write_buf_start;
-    if (pending + sz > limit) return false;
-    if (screen->write_buf_start) {
-        memmove(screen->write_buf, screen->write_buf + screen->write_buf_start, pending);
-        screen->write_buf_start = 0;
-        screen->write_buf_used = pending;
-    }
+    const size_t unlimited = screen->write_buf_unlimited_end > screen->write_buf_start ? screen->write_buf_unlimited_end - screen->write_buf_start : 0;
+    if (pending - unlimited + sz > limit) return false;
+    compact_write_buf(screen);
     if (screen->write_buf_sz - pending < sz) {
         screen->write_buf_sz = pending + sz;
         screen->write_buf = PyMem_RawRealloc(screen->write_buf, screen->write_buf_sz);
@@ -678,6 +685,35 @@ schedule_write_to_child_if_possible(id_type id, const char *data, size_t sz, boo
         screen_mutex(unlock, write);
     }
     children_mutex(unlock);
+}
+
+// Queue a reply that can be larger than write_buf_limit, such as the contents of
+// the clipboard. It is queued all at once so that later replies cannot overtake
+// it and so that it is never truncated. Returns false, queuing nothing, if the
+// program has not yet read write_buf_limit bytes of what it was sent before.
+bool
+schedule_reply_to_child(id_type id, const struct iovec *parts, size_t num) {
+    ChildMonitor *self = the_monitor;
+    size_t sz = 0;
+    for (size_t i = 0; i < num; i++) sz += parts[i].iov_len;
+    bool queued = false;
+    children_mutex(lock);
+    Screen *screen = screen_of_child(self, id);
+    if (screen) {
+        screen_mutex(lock, write);
+        if (screen->write_buf_used - screen->write_buf_start <= write_buf_limit && ensure_write_buf_space(screen, sz, SIZE_MAX)) {
+            for (size_t i = 0; i < num; i++) {
+                memcpy(screen->write_buf + screen->write_buf_used, parts[i].iov_base, parts[i].iov_len);
+                screen->write_buf_used += parts[i].iov_len;
+            }
+            screen->write_buf_unlimited_end = screen->write_buf_used;
+            queued = true;
+            if (screen->write_buf_used) wakeup_io_loop(self, false);
+        }
+        screen_mutex(unlock, write);
+    }
+    children_mutex(unlock);
+    return queued;
 }
 
 bool
@@ -1683,7 +1719,7 @@ monitor_pid(PyObject *self UNUSED, PyObject *args) {
 
 static void
 report_reaped_pids(void) {
-    static ReapedPID pids[64];
+    static ReapedPID pids[arraysz(reaped_pids)];
     size_t i = 0;
     children_mutex(lock);
     if (reaped_pids_count) {
@@ -2546,13 +2582,18 @@ write_to_child(int fd, Screen *screen) {
 #endif
     }
     const size_t pending = screen->write_buf_used - screen->write_buf_start;
-    if (!pending) screen->write_buf_start = screen->write_buf_used = 0;
-    else if (screen->write_buf_start > pending) {
-        // compact lazily to keep large pastes linear
-        memmove(screen->write_buf, screen->write_buf + screen->write_buf_start, pending);
-        screen->write_buf_start = 0;
-        screen->write_buf_used = pending;
+    if (!pending) {
+        screen->write_buf_start = screen->write_buf_used = screen->write_buf_unlimited_end = 0;
+        // free the memory used by large replies and pastes
+        if (screen->write_buf_sz > BUFSIZ) {
+            screen->write_buf_sz = BUFSIZ;
+            screen->write_buf = PyMem_RawRealloc(screen->write_buf, screen->write_buf_sz);
+            if (screen->write_buf == NULL) { fatal("Out of memory."); }
+        }
     }
+    // compact lazily to keep large pastes linear
+    else if (screen->write_buf_start > pending)
+        compact_write_buf(screen);
     screen_mutex(unlock, write);
 }
 

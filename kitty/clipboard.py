@@ -676,25 +676,21 @@ class ClipboardRequestManager:
     def fulfill_read_request(self, rr: ReadRequest, allowed: bool = True) -> None:
         if rr.protocol_type is ProtocolType.osc_52:
             return self.fulfill_legacy_read_request(rr, allowed)
-        w = get_boss().window_id_map.get(self.window_id)
-        if w is None:
-            return
         cp = get_boss().primary_selection if rr.is_primary_selection else get_boss().clipboard
         if not cp.enabled:
-            w.screen.send_escape_code_to_child(ESC_OSC, rr.encode_response(status='ENOSYS'))
+            self.send_read_response(rr, [rr.encode_response(status='ENOSYS')])
             return
         if not allowed:
-            w.screen.send_escape_code_to_child(ESC_OSC, rr.encode_response(status='EPERM'))
+            self.send_read_response(rr, [rr.encode_response(status='EPERM')])
             return
-        w.screen.send_escape_code_to_child(ESC_OSC, rr.encode_response(status='OK'))
+        responses = [rr.encode_response(status='OK')]
 
         current_mime = ''
 
         def write_chunks(data: bytes) -> None:
-            assert w is not None
             mv = memoryview(data)
             while mv:
-                w.screen.send_escape_code_to_child(ESC_OSC, rr.encode_response(payload=mv[:READ_RESPONSE_CHUNK_SIZE], mime=current_mime))
+                responses.append(rr.encode_response(payload=mv[:READ_RESPONSE_CHUNK_SIZE], mime=current_mime))
                 mv = mv[READ_RESPONSE_CHUNK_SIZE:]
 
         for mime in rr.mime_types:
@@ -703,20 +699,27 @@ class ClipboardRequestManager:
                 payload = ' '.join(cp.get_available_mime_types_for_paste()).encode('utf-8')
                 if payload:
                     payload += b'\n'
-                w.screen.send_escape_code_to_child(ESC_OSC, rr.encode_response(payload=payload, mime=current_mime))
+                responses.append(rr.encode_response(payload=payload, mime=current_mime))
                 continue
             try:
                 cp.get_mime(mime, write_chunks)
             except Exception as e:
                 log_error(f'Failed to read requested mime type {mime} with error: {e}')
-        w.screen.send_escape_code_to_child(ESC_OSC, rr.encode_response(status='DONE'))
+        responses.append(rr.encode_response(status='DONE'))
+        self.send_read_response(rr, responses)
+
+    def send_read_response(self, rr: ReadRequest, responses: list[bytes]) -> None:
+        if (w := get_boss().window_id_map.get(self.window_id)) is None:
+            return
+        # sent all at once so that replies to later queries cannot overtake it
+        if not w.screen.send_large_reply_to_child(ESC_OSC, responses):
+            log_error('Not sending clipboard data to a program that has not yet read what it was previously sent')
+            w.screen.send_escape_code_to_child(ESC_OSC, rr.encode_response(status='EBUSY'))
 
     def reject_read_request(self, rr: ReadRequest) -> None:
         if rr.protocol_type is ProtocolType.osc_52:
             return self.fulfill_legacy_read_request(rr, False)
-        w = get_boss().window_id_map.get(self.window_id)
-        if w is not None:
-            w.screen.send_escape_code_to_child(ESC_OSC, rr.encode_response(status='EPERM'))
+        self.send_read_response(rr, [rr.encode_response(status='EPERM')])
 
     def fulfill_legacy_read_request(self, rr: ReadRequest, allowed: bool = True) -> None:
         cp = get_boss().primary_selection if rr.is_primary_selection else get_boss().clipboard
@@ -726,7 +729,9 @@ class ClipboardRequestManager:
             if cp.enabled and allowed:
                 text = cp.get_text()
             loc = 'p' if rr.is_primary_selection else 'c'
-            w.screen.send_escape_code_to_child(ESC_OSC, encode_osc52(loc, text))
+            # OSC 52 cannot report errors, so reply as if the clipboard is empty
+            if not w.screen.send_large_reply_to_child(ESC_OSC, [encode_osc52(loc, text).encode('ascii')]):
+                w.screen.send_escape_code_to_child(ESC_OSC, encode_osc52(loc, ''))
 
     def ask_to_read_clipboard(self, rr: ReadRequest) -> None:
         if rr.mime_types == (TARGETS_MIME,):

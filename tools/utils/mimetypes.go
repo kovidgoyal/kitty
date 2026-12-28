@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"mime"
 	"os"
 	"path/filepath"
@@ -26,6 +27,7 @@ func load_mime_file(filename string, mime_map map[string]string) error {
 	defer f.Close()
 
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(nil, math.MaxInt) // lines can be of any length
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
 		if len(fields) <= 1 || fields[0][0] == '#' {

@@ -27,7 +27,7 @@ from kitty.fast_data_types import ESC_OSC, FILE_TRANSFER_CODE, AES256GCMDecrypt,
 from kitty.types import run_once
 from kitty.typing_compat import ReadableBuffer, WriteableBuffer
 
-from .utils import log_error
+from .utils import MAX_QUEUED_DATA, log_error
 
 EXPIRE_TIME = 10  # minutes
 MAX_ACTIVE_RECEIVES = MAX_ACTIVE_SENDS = 10
@@ -319,7 +319,8 @@ class FileTransmissionCommand:
                 yield base64_encode(val)
             elif k.type is str:
                 if k.metadata.get('base64'):
-                    yield base64_encode(val.encode('utf-8'))
+                    # file names can be arbitrary bytes
+                    yield base64_encode(val.encode('utf-8', 'surrogateescape'))
                 else:
                     yield safe_string(val)
             elif k.type is int:
@@ -348,7 +349,7 @@ class FileTransmissionCommand:
                 setattr(ans, field.name, int(val))
             elif field.type is str:
                 if field.metadata.get('base64'):
-                    sval = base64_decode(val).decode('utf-8')
+                    sval = base64_decode(val).decode('utf-8', 'surrogateescape')
                 else:
                     sval = safe_string(str(val, 'utf-8'))
                 setattr(ans, field.name, sval)
@@ -578,7 +579,7 @@ class DestFile:
             self.link_target += data
             self.bytes_written += len(data)
             if is_last:
-                lt = self.link_target.decode('utf-8', 'replace')
+                lt = self.link_target.decode('utf-8', 'surrogateescape')
                 base = self.make_parent_dirs()
                 self.unlink_existing_if_needed(force=True)
                 if lt.startswith('fid:'):
@@ -746,7 +747,7 @@ class SourceFile:
         self.target = b''
         self.open_file: io.BufferedReader | None = None
         if stat.S_ISLNK(self.stat.st_mode):
-            self.target = os.readlink(self.path).encode('utf-8')
+            self.target = os.readlink(self.path).encode('utf-8', 'surrogateescape')
         else:
             self.open_file = open(self.path, 'rb')
             if ftc.compression is Compression.zlib:
@@ -895,6 +896,7 @@ class FileTransmission:
         self.active_sends: dict[str, ActiveSend] = {}
         self.pending_receive_responses: Deque[FileTransmissionCommand] = deque()
         self.pending_timer: int | None = None
+        self.pump_timer: int | None = None
 
     def callback_after(self, callback: Callable[[int | None], None], timeout: float = 0) -> int | None:
         return add_timer(callback, timeout, False)
@@ -1054,11 +1056,15 @@ class FileTransmission:
             ftc.id = asd.id
             if not self.write_ftc_to_child(ftc, use_pending=False):
                 asd.return_chunk(ftc)
-                self.callback_after(self.pump_sends, 0.05)
+                if self.pump_timer is None:
+                    self.pump_timer = self.callback_after(self.pump_sends, 0.01)
                 break
 
     def pump_sends(self, timer_id: int | None) -> None:
-        for asd in self.active_sends.values():
+        self.pump_timer = None
+        if self.window_id not in get_boss().window_id_map:
+            return
+        for asd in tuple(self.active_sends.values()):
             if asd.metadata_sent:
                 self.pump_send_chunks(asd)
 
@@ -1176,7 +1182,8 @@ class FileTransmission:
             if self.write_ftc_to_child(ar.signature_pending_chunks[0], use_pending=False):
                 ar.signature_pending_chunks.popleft()
             else:
-                self.callback_after(partial(self.transmit_rsync_signature, receive_id), timeout=0.1)
+                if self.window_id in get_boss().window_id_map:
+                    self.callback_after(partial(self.transmit_rsync_signature, receive_id), timeout=0.1)
                 return
         if not ar.pending_files_to_transmit_signature_of:
             return
@@ -1239,6 +1246,8 @@ class FileTransmission:
         boss = get_boss()
         window = boss.window_id_map.get(self.window_id)
         if window is not None:
+            if not use_pending and window.screen.write_buf_used > MAX_QUEUED_DATA:
+                return False
             data = tuple(payload.get_serialized_fields(prefix_with_osc_code=True))
             queued = window.screen.send_escape_code_to_child(ESC_OSC, data)
             if not queued:

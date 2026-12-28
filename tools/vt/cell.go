@@ -62,6 +62,11 @@ func (c *Cell) is_tab_filler() bool {
 	return c.W2.Is_multicell() == 0 && c.W2.Natural_width() != 0 && c.IsChar(' ')
 }
 
+// Whether the cell has no text and is not part of a multicell char
+func (c *Cell) is_blank() bool {
+	return c.Ch == 0 && c.W2.Is_multicell() == 0
+}
+
 // Whether the cell is the one in row y of the same multicell char as ref in the
 // same column. Use this rather than trusting the y and scale of a cell when
 // walking the rows of a multiline char, as the char may be partial or torn.

@@ -1,10 +1,10 @@
 #!/bin/bash
 
 if [[ "$-" != *i* ]] ; then builtin return; fi  # check in interactive mode
-if [[ -z "$KITTY_SHELL_INTEGRATION" ]]; then builtin return; fi
+if [[ -z "${KITTY_SHELL_INTEGRATION-}" ]]; then builtin return; fi
 
 # Load the normal bash startup files
-if [[ -n "$KITTY_BASH_INJECT" ]]; then
+if [[ -n "${KITTY_BASH_INJECT-}" ]]; then
     builtin declare kitty_bash_inject="$KITTY_BASH_INJECT"
     builtin declare ksi_val="$KITTY_SHELL_INTEGRATION"
     builtin unset KITTY_SHELL_INTEGRATION  # ensure manual sourcing of this file in bashrc does not have any effect
@@ -55,7 +55,7 @@ if [[ -n "$KITTY_BASH_INJECT" ]]; then
 
     if [[ "$kitty_bash_inject" == *"posix"* ]]; then
         _ksi_sourceable "$KITTY_BASH_POSIX_ENV" && {
-            builtin source "$KITTY_BASH_POSIX_ENV"
+            builtin source "$KITTY_BASH_POSIX_ENV" || builtin true
             builtin export ENV="$KITTY_BASH_POSIX_ENV"
         }
     else
@@ -71,12 +71,12 @@ if [[ -n "$KITTY_BASH_INJECT" ]]; then
             if [[ "$kitty_bash_inject" != *"no-profile"* ]]; then
                 if [[ -n "$KITTY_BASH_SYS_PROFILE" ]]; then
                     # The SYS_PROFILE path bash was compiled with, found by kitty
-                    _ksi_sourceable "$KITTY_BASH_SYS_PROFILE" && builtin source "$KITTY_BASH_SYS_PROFILE"
+                    _ksi_sourceable "$KITTY_BASH_SYS_PROFILE" && { builtin source "$KITTY_BASH_SYS_PROFILE" || builtin true; }
                 else
-                    _ksi_sourceable "$KITTY_BASH_ETC_LOCATION/profile" && builtin source "$KITTY_BASH_ETC_LOCATION/profile"
+                    _ksi_sourceable "$KITTY_BASH_ETC_LOCATION/profile" && { builtin source "$KITTY_BASH_ETC_LOCATION/profile" || builtin true; }
                 fi
                 for _ksi_i in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
-                    _ksi_sourceable "$_ksi_i" && { builtin source "$_ksi_i"; break; }
+                    _ksi_sourceable "$_ksi_i" && { builtin source "$_ksi_i" || builtin true; break; }
                 done
             fi
         else
@@ -84,7 +84,7 @@ if [[ -n "$KITTY_BASH_INJECT" ]]; then
                 if [[ -n "$KITTY_BASH_SYS_PROFILE" ]]; then
                     # kitty found the SYS_BASHRC path bash was compiled with by
                     # scanning the bash binary, it is empty if bash has no SYS_BASHRC
-                    [[ -n "$KITTY_BASH_SYS_BASHRC" ]] && _ksi_sourceable "$KITTY_BASH_SYS_BASHRC" && builtin source "$KITTY_BASH_SYS_BASHRC"
+                    [[ -n "$KITTY_BASH_SYS_BASHRC" ]] && _ksi_sourceable "$KITTY_BASH_SYS_BASHRC" && { builtin source "$KITTY_BASH_SYS_BASHRC" || builtin true; }
                 else
                     # Linux distros build bash with -DSYS_BASHRC. When kitty could not
                     # find it in the bash binary, fall back to well known locations.
@@ -92,11 +92,11 @@ if [[ -n "$KITTY_BASH_INJECT" ]]; then
                     # Fedora uses /etc/bashrc sourced from ~/.bashrc instead of SYS_BASHRC
                     # Void Linux uses /etc/bash/bashrc
                     for _ksi_i in "$KITTY_BASH_ETC_LOCATION/bash.bashrc" "$KITTY_BASH_ETC_LOCATION/bash/bashrc" ; do
-                        _ksi_sourceable "$_ksi_i" && { builtin source "$_ksi_i"; break; }
+                        _ksi_sourceable "$_ksi_i" && { builtin source "$_ksi_i" || builtin true; break; }
                     done
                 fi
-                if [[ -z "$KITTY_BASH_RCFILE" ]]; then KITTY_BASH_RCFILE="$HOME/.bashrc"; fi
-                _ksi_sourceable "$KITTY_BASH_RCFILE" && builtin source "$KITTY_BASH_RCFILE"
+                if [[ -z "${KITTY_BASH_RCFILE-}" ]]; then KITTY_BASH_RCFILE="$HOME/.bashrc"; fi
+                _ksi_sourceable "$KITTY_BASH_RCFILE" && { builtin source "$KITTY_BASH_RCFILE" || builtin true; }
             fi
         fi
     fi
@@ -106,16 +106,27 @@ if [[ -n "$KITTY_BASH_INJECT" ]]; then
     builtin unset _ksi_i ksi_val kitty_bash_inject
 fi
 
+# the code below fails with errexit (exiting the shell) or nounset, which startup files can set
+_ksi_shell_opts="${-//[^eu]/}"
+builtin set +eu
+_ksi_restore_shell_opts() {
+    [[ -z "$_ksi_shell_opts" ]] || builtin set -"$_ksi_shell_opts"
+    builtin unset _ksi_shell_opts
+    builtin unset -f _ksi_restore_shell_opts
+}
 
 if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
     builtin unset KITTY_SHELL_INTEGRATION
     builtin printf "%s\n" "Bash version ${BASH_VERSION} too old, kitty shell integration disabled" > /dev/stderr
+    _ksi_restore_shell_opts
     builtin return
 fi
 
-if [ -v "_ksi_prompt[sourced]" ]; then
+# [ -v ] is not available in bash < 4.2
+if [[ -n "${_ksi_prompt[sourced]-}" ]]; then
     # we have already run
     builtin unset KITTY_SHELL_INTEGRATION
+    _ksi_restore_shell_opts
     builtin return
 fi
 
@@ -124,7 +135,7 @@ fi
 builtin declare -A _ksi_prompt
 _ksi_prompt=(
     [cursor]='y' [title]='y' [mark]='y' [complete]='y' [cwd]='y' [sudo]='y' [ps0]='' [ps0_suffix]='' [ps1]='' [ps1_suffix]='' [ps2]=''
-    [hostname_prefix]='' [sourced]='y' [last_reported_cwd]=''
+    [hostname_prefix]='' [sourced]='y'
 )
 
 _ksi_main() {
@@ -216,6 +227,7 @@ _ksi_main() {
     _ksi_prompt_command() {
         # we first remove any previously added kitty code from the prompt variables and then add
         # it back, to ensure we have only a single instance
+        PS0=${PS0-}
         if [[ -n "${_ksi_prompt[ps0]}" ]]; then
             PS0=${PS0//\\\[\\e\]133;k;start_kitty\\a\\\]*end_kitty\\a\\\]}
             PS0="${_ksi_prompt[ps0]}$PS0"
@@ -225,6 +237,7 @@ _ksi_main() {
             PS0="${PS0}${_ksi_prompt[ps0_suffix]}"
         fi
         # restore PS1 to its pristine state without our additions
+        PS1=${PS1-}
         if [[ -n "${_ksi_prompt[ps1]}" ]]; then
             PS1=${PS1//\\\[\\e\]133;k;start_kitty\\a\\\]*end_kitty\\a\\\]}
             PS1=${PS1//\\\[\\e\]133;k;start_secondary_kitty\\a\\\]*end_secondary_kitty\\a\\\]}
@@ -234,9 +247,9 @@ _ksi_main() {
         fi
         if [[ -n "${_ksi_prompt[ps1]}" ]]; then
             if [[ "${_ksi_prompt[mark]}" == "y" && ( "${PS1}" == *"\n"* || "${PS1}" == *$'\n'* ) ]]; then
-                builtin local oldval masked pre suf
-                oldval=$(builtin shopt -p extglob)
-                builtin shopt -s extglob
+                builtin local had_extglob='y' masked pre suf
+                # shopt -p extglob fails when it is off, which exits the shell with errexit
+                builtin shopt -q extglob || { had_extglob='n'; builtin shopt -s extglob; }
                 # bash does not redraw the leading lines in a multiline prompt so
                 # mark the last line as a secondary prompt. Otherwise on resize the
                 # lines before the last line will be erased by kitty.
@@ -252,7 +265,7 @@ _ksi_main() {
                         PS1="${pre}${_ksi_prompt[secondary_prompt]}${suf}"
                     fi
                 fi
-                builtin eval "$oldval"
+                [[ "$had_extglob" == "y" ]] || builtin shopt -u extglob
             fi
             PS1="${_ksi_prompt[ps1]}$PS1"
         fi
@@ -260,16 +273,21 @@ _ksi_main() {
             PS1="${PS1}${_ksi_prompt[ps1_suffix]}"
         fi
         if [[ -n "${_ksi_prompt[ps2]}" ]]; then
+            PS2=${PS2-}
             PS2=${PS2//\\\[\\e\]133;k;start_kitty\\a\\\]*end_kitty\\a\\\]}
             PS2="${_ksi_prompt[ps2]}$PS2"
         fi
 
+        # control characters would end the escape code, letting a directory name send others
+        # An empty report is sent for such a name, so that the previous one is not used
         if [[ "${_ksi_prompt[cwd]}" == "y" ]]; then
             # unfortunately bash provides no hooks to detect cwd changes
             # in particular this means cwd reporting will not happen for a
             # command like cd /test && cat. PS0 is evaluated before cd is run.
-            if [[ "${_ksi_prompt[last_reported_cwd]}" != "$PWD" ]]; then
-                _ksi_prompt[last_reported_cwd]="$PWD"
+            # report it even if unchanged, a program such as ssh could have reported another
+            if [[ "$PWD" == *[[:cntrl:]]* ]]; then
+                builtin printf "\e]7;\a"
+            else
                 builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "$HOSTNAME" "$PWD"
             fi
         fi
@@ -334,8 +352,8 @@ _ksi_main() {
             builtin local limit
             # Send all words up to the word the cursor is currently on
             builtin let limit=1+$COMP_CWORD
-            src=$(builtin printf "%s\n" "${COMP_WORDS[@]:0:$limit}" | builtin command kitten __complete__ bash)
-            if [[ $? == 0 ]]; then
+            # a failure must not exit a shell that uses errexit
+            if src=$(builtin printf "%s\n" "${COMP_WORDS[@]:0:$limit}" | builtin command kitten __complete__ bash); then
                 builtin eval "${src}"
             fi
         }
@@ -462,7 +480,7 @@ clone-in-kitty() {
     builtin local bv="${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}.${BASH_VERSINFO[2]}"
     builtin local data="shell=bash,pid=$$,bash_version=$bv,cwd=$(builtin printf "%s" "$PWD" | builtin command base64),envfmt=bash,env=$(builtin export | builtin command base64)"
     while :; do
-        case "$1" in
+        case "${1-}" in
             "") break;;
             -h|--help)
                 builtin printf "%s\n\n%s\n" "Clone the current bash session into a new kitty window." "For usage instructions see: https://sw.kovidgoyal.net/kitty/shell-integration/#clone-shell"
@@ -478,3 +496,4 @@ clone-in-kitty() {
       ;;
 esac
 
+_ksi_restore_shell_opts

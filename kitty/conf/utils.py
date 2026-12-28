@@ -274,6 +274,23 @@ class Memory:
         if accumulate_bad_lines is None:
             accumulate_bad_lines = []
         self.accumulate_bad_lines = accumulate_bad_lines
+        # the variables included by the envinclude being processed
+        self.env_vars: list[str] = []
+        self.envinclude_depth = 0
+
+    @contextmanager
+    def envinclude(self) -> Generator[None]:
+        # A variable is included only once by an envinclude and the ones nested
+        # in it, but can be included again later
+        self.envinclude_depth += 1
+        try:
+            yield
+        finally:
+            self.envinclude_depth -= 1
+            if not self.envinclude_depth:
+                for name in self.env_vars:
+                    self.s.discard(os.path.normpath(name))
+                del self.env_vars[:]
 
     def seen(self, path: str) -> bool:
         key = os.path.normpath(path)
@@ -326,18 +343,20 @@ def parse_line(
         elif key == 'envinclude':
             from fnmatch import fnmatchcase
 
-            for x in os.environ:
-                if fnmatchcase(x, val):
-                    with currently_parsing.set_file(f'<env var: {x}>'):
-                        _parse(
-                            NamedLineIterator(os.path.join(base_path_for_includes, ''), iter(os.environ[x].splitlines())),
-                            parse_conf_item,
-                            ans,
-                            memory,
-                            accumulate_bad_lines,
-                            effective_config_lines,
-                            allow_geninclude=allow_geninclude,
-                        )
+            with memory.envinclude():
+                for x in os.environ:
+                    if fnmatchcase(x, val) and not memory.seen(name := f'<env var: {x}>'):
+                        memory.env_vars.append(name)
+                        with currently_parsing.set_file(name):
+                            _parse(
+                                NamedLineIterator(os.path.join(base_path_for_includes, ''), iter(os.environ[x].splitlines())),
+                                parse_conf_item,
+                                ans,
+                                memory,
+                                accumulate_bad_lines,
+                                effective_config_lines,
+                                allow_geninclude=allow_geninclude,
+                            )
             return
         elif key == 'geninclude':
             if not allow_geninclude:

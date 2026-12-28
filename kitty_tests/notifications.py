@@ -382,6 +382,9 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     h('w=3;title')
     self.ae(di.notifications, [n(timeout=3)])
     reset()
+    h('w=99999999999;title')
+    self.ae(di.notifications, [n(timeout=2**31 - 1)])
+    reset()
 
     # Test Disk Cache
     dc = IconDataCache(base_cache_dir=tdir, max_cache_size=4)

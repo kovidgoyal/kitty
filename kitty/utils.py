@@ -60,6 +60,9 @@ if TYPE_CHECKING:
 else:
     Options = object
 
+# large replies are queued in pieces of this size as the program reads them, so that they do not block the UI
+MAX_QUEUED_DATA = 1024 * 1024
+
 
 class Flag:
     def __init__(self, initial_val: bool = True) -> None:
@@ -954,8 +957,10 @@ def read_resolved_shell_environment(shell: tuple[str, ...]) -> MappingProxyType[
         p = subprocess.Popen(
             cmdline + ['-c', cmd], stdout=slave, stdin=slave, stderr=slave, start_new_session=True, close_fds=True, preexec_fn=clear_handled_signals
         )
-    except FileNotFoundError:
-        log_error(f'Could not find shell {cmdline[0]} to read environment')
+    except OSError as e:
+        os.close(master)
+        os.close(slave)
+        log_error(f'Could not run shell {cmdline[0]} to read environment: {e}')
         return ans
     with os.fdopen(master, 'rb') as stdout, os.fdopen(slave, 'wb'):
         raw = b''

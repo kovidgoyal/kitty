@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
@@ -26,7 +27,6 @@ const blink_interval = 500 * time.Millisecond
 
 func ReadPassword(prompt string, kill_if_signaled bool) (password string, err error) {
 	lp, err := loop.New(loop.NoAlternateScreen, loop.NoRestoreColors, loop.FullKeyboardProtocol)
-	shadow := ""
 	if err != nil {
 		return
 	}
@@ -44,7 +44,7 @@ func ReadPassword(prompt string, kill_if_signaled bool) (password string, err er
 		if !lock_visible {
 			symbol = strings.Repeat(" ", wcswidth.Stringwidth(password_symbol))
 		}
-		lp.QueueWriteString(prompt + shadow + symbol)
+		lp.QueueWriteString(prompt + strings.Repeat("*", wcswidth.Stringwidth(password)) + symbol)
 	}
 
 	lp.OnInitialize = func() (string, error) {
@@ -67,13 +67,10 @@ func ReadPassword(prompt string, kill_if_signaled bool) (password string, err er
 	}
 
 	lp.OnText = func(text string, from_key_event bool, in_bracketed_paste bool) error {
-		old_width := wcswidth.Stringwidth(password)
 		password += text
-		new_width := wcswidth.Stringwidth(password)
-		if new_width > old_width {
-			shadow += strings.Repeat("*", new_width-old_width)
+		if !in_bracketed_paste { // pasted text is drawn only at the end of the paste
+			redraw_prompt()
 		}
-		redraw_prompt()
 		return nil
 	}
 
@@ -97,16 +94,8 @@ func ReadPassword(prompt string, kill_if_signaled bool) (password string, err er
 		if event.MatchesPressOrRepeat("backspace") || event.MatchesPressOrRepeat("delete") {
 			event.Handled = true
 			if len(password) > 0 {
-				old_width := wcswidth.Stringwidth(password)
-				password = password[:len(password)-1]
-				new_width := wcswidth.Stringwidth(password)
-				delta := old_width - new_width
-				if delta > 0 {
-					if delta > len(shadow) {
-						delta = len(shadow)
-					}
-					shadow = shadow[:len(shadow)-delta]
-				}
+				_, sz := utf8.DecodeLastRuneInString(password)
+				password = password[:len(password)-sz]
 				redraw_prompt()
 			} else {
 				lp.Beep()

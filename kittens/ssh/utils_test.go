@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
@@ -25,6 +26,14 @@ func TestGetSSHOptions(t *testing.T) {
 		cmd.Stderr = os.Stderr
 		cmd.Run()
 		t.Fatalf("Unexpected set of SSH options: %#v", m)
+	}
+}
+
+//kitty:race
+func TestReadSSHConfigLongLines(t *testing.T) {
+	c := <-ReadSSHConfig(t.Context(), []string{"-F", "none", "-o", "LocalCommand=" + strings.Repeat("a", 100*1024), "-o", "RemoteCommand=test"}, "localhost")
+	if c == nil || c.RemoteCommand != "test" {
+		t.Fatalf("Failed to read RemoteCommand: %v", c)
 	}
 }
 

@@ -158,7 +158,6 @@ func (w *state_writer) lines(main bool) {
 	}
 	var y int
 	a := ANSIState{ExactCells: true, Hyperlinks: s.Hyperlinks, NeighbourRow: func(dy int) ([]Cell, bool) { return row_cells(first + y + dy) }}
-	paragraph_start := 0
 	hb := s.historybuf
 	ph := ""
 	if main {
@@ -186,25 +185,33 @@ func (w *state_writer) lines(main bool) {
 		a.bidi_row_start(line)
 		a.WriteLine(line, 0, uint(len(line.Cells)), 0, true)
 		a.bidi_row_end(continued && y+1 < count)
+		// The controls of a paragraph that starts in the next line are written
+		// before its text, which must be done with the cursor in that line
+		bidi_starts_below := continued && y+1 < count && a.bidi_open == 0 && s.range_line(first+y+1).Attrs.Bidi_stamp() != 0
 		if len(a.Output) > 0 {
 			w.sb.WriteString("\x1b[m")
 		}
 		w.sb.WriteString(string(a.Output))
 		if continued && y+1 < count {
-			w.blank_wrapped_cell(line, s.range_line(first+y+1))
-		}
-		if !continued || y+1 == count {
-			if a.active_hyperlink_id != 0 {
-				// the blank cells are erased without the hyperlink, which is opened again for the next line
-				w.osc("8;;")
-				a.active_hyperlink_id = 0
+			// The rows the wrapping char passed over that have nothing of
+			// their own are not written, the cursor is moved back to the
+			// others
+			if n := w.blank_wrapped_cell(first+y, first+count, bidi_starts_below); n > 1 {
+				j := 1
+				for j < n && len(w.row_placements(w.grman(), first+y+j)) == 0 && !has_own_content(line, s.range_line(first+y+j), j) {
+					j++
+				}
+				if j < n {
+					w.csi("%dA", n-j)
+				}
+				y += j - 1
 			}
-			w.blank_cells(first, paragraph_start, y)
-			paragraph_start = y + 1
-			if y+1 < count {
-				w.sb.WriteString("\r\n")
-			}
+		} else if y+1 < count {
+			w.sb.WriteString("\r\n")
 		}
+	}
+	if a.active_hyperlink_id != 0 {
+		w.osc("8;;")
 	}
 	if a.bidi_open != 0 {
 		a.Output = a.Output[:0]
@@ -266,85 +273,72 @@ func pager_history_for_state(ph string) string {
 	return sb.String()
 }
 
-// A line that continues on the next one and ends with a blank cell was
-// written with a space in it, as the text after it wraps there. Erasing it
-// would forget that the line continues, so it is erased before the line
-// wraps, which is then done by a wide char that does not fit in it. The text
-// of the next line is written over the wide char.
-func (w *state_writer) blank_wrapped_cell(line, next Line) {
-	x := uint(len(line.Cells)) - 1
-	c := &line.Cells[x]
-	if x == 0 || c.Ch != 0 || c.W2.Is_multicell() != 0 || (next.Cells[0].W2.Is_multicell() != 0 && next.Cells[0].W2.Y() != 0) {
-		return
-	}
-	// A flag drawn at the start of a line that continues a line ending in a
-	// blank cell is split into its regional indicators, in C as well
-	if text := w.s.text_of_cell(&next.Cells[0]); len(text) > 0 && 0x1f1e6 <= text[0] && text[0] <= 0x1f1ff {
-		return
-	}
-	w.csi("%dG", x+1)
-	if sgr := style_as_sgr(line.Style(x), &CellStyle{}); sgr != "" {
-		w.csi("0;%sm", sgr)
-	} else {
-		w.csi("0m")
-	}
-	w.sb.WriteString("\x1b[X\x1b[m\u4e16\r")
+// Whether the cell at x of the row n rows below line is part of a char of that
+// line or of the rows above it
+func continues_from(line, below Line, x, n int) bool {
+	c := &below.Cells[x]
+	return c.W2.Is_multicell() != 0 && int(c.W2.Y()) >= n && line.Cells[x].continues_multicell_char(c, c.W2.Y()-uint8(n))
 }
 
-// The text written for lines has spaces for blank cells and leaves out blank
-// cells after the text, so erase the blank cells of the rows [start, end],
-// with their styles. The cursor is in row end, and is left at its start.
-func (w *state_writer) blank_cells(first, start, end int) {
-	s := w.s
-	start = max(start, end-int(s.lines)+1)
-	for y := start; y <= end; y++ {
-		cells := s.range_line(first + y).Cells
-		up := end - y
-		w.sb.WriteByte('\r')
-		if up > 0 {
-			w.csi("%dA", up)
-		}
-		limit := uint(len(cells))
-		if y < end {
-			// erasing the last cell would clear its mark that the line continues
-			limit--
-		}
-		line := s.range_line(first + y)
-		// The cells after the text of a line that is not continued are not
-		// written, so they are blank with the default style already
-		text_limit := limit
-		if y == end && !s.range_line_is_continued(first+y) {
-			// a line that continues the one above gets a space when it has no text
-			text_limit = xlimit_for_line(cells)
-		}
-		for x := uint(0); x < limit; {
-			c := &cells[x]
-			if c.Ch != 0 || c.W2.Is_multicell() != 0 {
-				x++
-				continue
-			}
-			n := uint(1)
-			for x+n < limit && cells[x+n].Ch == 0 && cells[x+n].W2.Is_multicell() == 0 && cells[x+n].W2.Style_idx() == c.W2.Style_idx() {
-				n++
-			}
-			if x >= text_limit && *line.Style(x) == (CellStyle{}) {
-				x += n
-				continue
-			}
-			if sgr := style_as_sgr(line.Style(x), &CellStyle{}); sgr != "" {
-				w.csi("0;%sm", sgr)
-			} else {
-				w.csi("0m")
-			}
-			w.csi("%dG", x+1)
-			w.csi("%dX", n)
-			x += n
-		}
-		if up > 0 {
-			w.csi("%dB", up)
+// Whether the row n rows below line has anything other than that
+func has_own_content(line, below Line, n int) bool {
+	if below.Attrs.Prompt_kind() != 0 {
+		return true
+	}
+	for x := range below.Cells {
+		if !continues_from(line, below, x, n) && (!below.Cells[x].is_blank() || *below.Style(uint(x)) != (CellStyle{})) {
+			return true
 		}
 	}
-	w.sb.WriteString("\r\x1b[m")
+	return false
+}
+
+// A line that continues on the next one and ends with a blank cell is wrapped
+// by the text of the next line, when its first char does not fit in the blank
+// cells, otherwise by a wide char that does not fit in the last one, which is
+// then erased from where it wrapped to. In the latter case, returns the number
+// of rows the cursor moved down by, zero otherwise. y is the row of the line and
+// end the one after the last row. With move_first the cursor is moved to the next
+// line even when its first char would wrap the line.
+func (w *state_writer) blank_wrapped_cell(y, end int, move_first bool) int {
+	line, next := w.s.range_line(y), w.s.range_line(y+1)
+	x := uint(len(line.Cells)) - 1
+	c := &line.Cells[x]
+	if !c.is_blank() {
+		return 0
+	}
+	// whether the next line starts with cells that are drawn, rather than lower rows of a char of this line
+	if first := &next.Cells[0]; first.W2.Is_multicell() != 0 && (first.W2.Y() == 0 || !line.Cells[0].continues_multicell_char(first, first.W2.Y()-1)) {
+		blank := x
+		for blank > 0 && line.Cells[blank-1].is_blank() {
+			blank--
+		}
+		if _, width := multicell_char_columns(next.Cells, 0); width > x+1-blank && !move_first {
+			w.csi("%dG", blank+1)
+			return 0
+		}
+	}
+	w.csi("%dG", x+1)
+	w.cell_style(line, x)
+	// The wide char goes to the first row with room for it, marking those
+	// before it as wrapped
+	n := 0
+	for i := 1; n == 0 && y+i < end && w.s.range_line(y + i - 1).Cells[x].W1.Next_char_was_wrapped() != 0; i++ {
+		below := w.s.range_line(y + i)
+		for col := 0; col < int(x); col++ {
+			if !continues_from(line, below, col, i) && !continues_from(line, below, col+1, i) {
+				n = i
+				break
+			}
+		}
+	}
+	text := w.s.text_of_cell(&next.Cells[0])
+	if n == 0 || (next.Cells[0].W2.Is_multicell() != 0 && next.Cells[0].W2.Y() != 0 && !continues_from(line, next, 0, 1)) || (len(text) > 0 && 0x1f1e6 <= text[0] && text[0] <= 0x1f1ff) {
+		w.sb.WriteString(" \x1b[m")
+		return 0
+	}
+	w.sb.WriteString("\x1b[X\x1b[m\u4e16\x1b[2D\x1b[2X\r")
+	return n
 }
 
 // The style of the cell, then its text
@@ -377,23 +371,53 @@ func (w *state_writer) hyperlink(hid uint16) {
 	}
 }
 
+// Whether the cursor c, waiting to wrap, is put there by restoring the saved
+// cursor, which is at the same place, rather than by drawing, which would
+// forget that the line continues
+func (s *Screen) restores_pending_wrap(c *Cursor) bool {
+	sp, lb := &s.main_savepoint, s.main_linebuf
+	if !s.IsMainLineBuf() {
+		sp, lb = &s.alt_savepoint, s.alt_linebuf
+	}
+	return c.X >= s.columns && sp.valid && sp.cursor.X >= s.columns && sp.cursor.Y == c.Y && sp.DECOM == s.Modes.DECOM &&
+		lb.Line(min(c.Y, s.lines-1)).Cells[s.columns-1].W1.Next_char_was_wrapped() != 0
+}
+
 // Move the cursor to c, with its style and shape. top is the top margin, when
 // the cursor is positioned relative to it. A cursor after the last column,
 // waiting to wrap, is put there by drawing the last cell again, which needs
-// the modes that affect drawing to be those of a new screen. Returns true if
-// that cell is blank, then a space was drawn, which the caller is to erase if
-// it can, as erasing it would move the cursor.
-func (w *state_writer) cursor(c *Cursor, line Line, top uint) (drew_space bool) {
-	if c.X >= w.s.columns {
-		x := w.s.columns - 1
-		if cell := &line.Cells[x]; cell.W2.Is_multicell() != 0 && cell.W2.X() > 0 {
-			x -= uint(cell.W2.X())
-		}
+// the modes that affect drawing to be those of a new screen. If that cell is
+// blank a space is drawn, as erasing it would move the cursor. Drawing forgets
+// that the line continues, so the saved cursor, which was written before the
+// lines, is restored instead when possible.
+func (w *state_writer) cursor(c *Cursor, lb *LineBuf, top uint) {
+	if w.s.restores_pending_wrap(c) {
+		w.sb.WriteString("\x1b8")
+		// restoring also restored these modes, which are otherwise written
+		// only when they are not those of a new screen
+		w.private_mode(7, w.s.Modes.DECAWM)
+		w.private_mode(5, w.s.Modes.DECSCNM)
+	} else if c.X >= w.s.columns {
+		y := min(c.Y, w.s.lines-1)
+		line := lb.Line(y)
+		x, _ := multicell_char_columns(line.Cells, w.s.columns-1)
 		w.csi("%d;%dH", c.Y-top+1, x+1)
 		if cell := &line.Cells[x]; !cell.HasText() && cell.W2.Is_multicell() == 0 {
 			w.cell_style(line, x)
 			w.sb.WriteByte(' ')
-			drew_space = true
+		} else if cell.W2.Is_multicell() != 0 {
+			// Drawing the cells of a multicell char over themselves changes nothing
+			w.cell_style(line, x)
+			w.hyperlink(cell.W1.Hyperlink_id())
+			a := ANSIState{NeighbourRow: func(dy int) ([]Cell, bool) {
+				if row := int(y) + dy; 0 <= row && row < int(w.s.lines) {
+					return lb.Line(uint(row)).Cells, true
+				}
+				return nil, true
+			}}
+			a.text_in_cell(line, x, false)
+			a.close_multicell()
+			w.sb.WriteString(string(a.Output))
 		} else {
 			w.cell(line, x)
 		}
@@ -401,6 +425,10 @@ func (w *state_writer) cursor(c *Cursor, line Line, top uint) (drew_space bool) 
 	} else {
 		w.csi("%d;%dH", c.Y-top+1, c.X+1)
 	}
+	w.cursor_style(c)
+}
+
+func (w *state_writer) cursor_style(c *Cursor) {
 	if sgr := style_as_sgr(&c.Style, &CellStyle{}); sgr != "" {
 		w.csi("0;%sm", sgr)
 	} else {
@@ -409,7 +437,6 @@ func (w *state_writer) cursor(c *Cursor, line Line, top uint) (drew_space bool) 
 	// the hollow shape cannot be set by a program
 	w.csi("%d q", []uint{0, 1, 5, 3, 1}[c.Shape])
 	w.private_mode(12, !c.NonBlinking)
-	return
 }
 
 func (w *state_writer) charsets(cs *charset_state) {
@@ -421,16 +448,22 @@ func (w *state_writer) charsets(cs *charset_state) {
 	}
 }
 
-// The savepoint of a screen, whose lines are lb
-func (w *state_writer) savepoint(sp *savepoint, lb *LineBuf) {
+// The savepoint of a screen, before its lines are written, as the cursor is put
+// after the last column by drawing in it, which would forget that a line continues.
+// The cursor is left at the top of the screen, which stays blank.
+func (w *state_writer) savepoint(sp *savepoint) {
 	if !sp.valid {
 		return
 	}
 	w.private_mode(6, sp.DECOM)
 	w.private_mode(5, sp.DECSCNM)
 	// DECOM homes the cursor, the margins are those of a new screen
-	line := lb.Line(min(sp.cursor.Y, w.s.lines-1))
-	blank := w.cursor(&sp.cursor, line, 0)
+	if sp.cursor.X >= w.s.columns {
+		w.csi("%d;%dH ", sp.cursor.Y+1, w.s.columns)
+	} else {
+		w.csi("%d;%dH", sp.cursor.Y+1, sp.cursor.X+1)
+	}
+	w.cursor_style(&sp.cursor)
 	w.private_mode(7, sp.DECAWM)
 	w.charsets(&sp.charset)
 	w.sb.WriteString("\x1b7")
@@ -438,14 +471,11 @@ func (w *state_writer) savepoint(sp *savepoint, lb *LineBuf) {
 	w.private_mode(7, true)
 	w.private_mode(5, false)
 	w.charsets(&charset_state{})
-	if blank {
-		// the space that put the cursor after the last cell is erased, once it is saved
-		x := w.s.columns - 1
-		w.csi("%d;%dH", sp.cursor.Y+1, x+1)
-		w.cell_style(line, x)
-		w.csi("X")
-		w.csi("0m")
+	w.csi("0m")
+	if sp.cursor.X >= w.s.columns {
+		w.csi("%d;%dH\x1b[X", sp.cursor.Y+1, w.s.columns)
 	}
+	w.csi("H")
 }
 
 // The modes that are saved by XTSAVE, other than those that move the cursor
@@ -846,12 +876,12 @@ func (w *state_writer) alt_screen() {
 	w.alt = true
 	// the lines are written from the top, the cursor is where the main screen left it
 	w.sb.WriteString("\x1b[H\x1b[m")
+	w.savepoint(&s.alt_savepoint)
 	w.images(s.alt_grman)
 	w.lines(false)
 	w.relative_placements(s.alt_grman)
 	w.tabstops(s.alt_tabstops)
 	w.key_flags(&s.alt_key_encoding_flags)
-	w.savepoint(&s.alt_savepoint, s.alt_linebuf)
 	w.pointer_shapes(&s.alt_pointer_shapes)
 }
 
@@ -951,13 +981,13 @@ func (self *Screen) WriteState() string {
 		w.private_mode(47, false)
 		w.sb.WriteString("\x1b[H\x1b[m")
 	}
+	w.savepoint(&self.main_savepoint)
 	w.images(self.main_grman)
 	w.lines(true)
 	w.relative_placements(self.main_grman)
 	w.prompt_settings()
 	w.tabstops(self.main_tabstops)
 	w.key_flags(&self.main_key_encoding_flags)
-	w.savepoint(&self.main_savepoint, self.main_linebuf)
 	w.pointer_shapes(&self.main_pointer_shapes)
 	if alt {
 		// the bidi modes of the main screen are kept while the alternate one is in use
@@ -980,7 +1010,7 @@ func (self *Screen) WriteState() string {
 		w.private_mode(6, true)
 		top = self.margin_top
 	}
-	w.cursor(&self.Cursor, self.linebuf.Line(min(self.Cursor.Y, self.lines-1)), top)
+	w.cursor(&self.Cursor, self.linebuf, top)
 	if self.active_hyperlink_id != 0 {
 		w.hyperlink(self.active_hyperlink_id)
 	}
@@ -1002,11 +1032,11 @@ func (self *Screen) WriteState() string {
 // blank cells for the width of the char, not the last cell, after which the
 // cursor would wait to wrap and whose erasing would clear the mark that the
 // line continues, and with nothing before them that the char could combine
-// with. There is none when the cursor waits to wrap, as it is put there by
+// with. There is none when the cursor waits to wrap and is put there by
 // drawing the last cell, see cursor(), whose char is then the one REP repeats.
 func (s *Screen) cell_for_last_graphic_char() (x, y uint, ok bool) {
 	width := last_graphic_char_width(s.last_graphic_char)
-	if width < 1 || s.Cursor.X >= s.columns {
+	if width < 1 || s.Cursor.X >= s.columns && !s.restores_pending_wrap(&s.Cursor) {
 		return
 	}
 	is_blank := func(c *Cell) bool {

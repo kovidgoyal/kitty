@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/kovidgoyal/kitty/tools/fzf"
 	"github.com/kovidgoyal/kitty/tools/ignorefiles"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
@@ -374,6 +375,136 @@ func TestChooseFilesScoring(t *testing.T) {
 	af("glob:*:All", "x", "y", "a", "b", "c.png", "x/s", "x/1", "x/2", "x/3", "y/3", "y/4", "y/5", "x/s/m", "x/s/n")
 }
 
+//kitty:race
+func TestChooseFilesChangingQueries(t *testing.T) {
+	root := node{name: string(os.PathSeparator)}
+	root.generate_random_tree(3, 30)
+	done := make(chan bool, 1)
+	s := NewFileSystemScorer("/", "", Filter{}, false, func(err error, is_complete bool) {
+		if err != nil {
+			t.Error(err)
+		}
+		if is_complete {
+			done <- true
+		}
+	})
+	scan_allowed := make(chan bool)
+	s.dir_reader = func(path string) ([]fs.DirEntry, error) {
+		if path != "/" {
+			<-scan_allowed
+		}
+		return root.ReadDir(path)
+	}
+	s.file_reader = root.ReadFile
+	s.global_gitignore = ignorefiles.NewGitignore()
+	s.Start()
+	// changing the query while scanning must not stop the scan
+	s.Change_query("x")
+	s.Change_query("a")
+	close(scan_allowed)
+	matcher := fzf.NewFuzzyMatcher(fzf.PATH_SCHEME)
+	check := func(query string) {
+		t.Helper()
+		<-done
+		var all []ResultItem
+		for ci := (CollectionIndex{}); ; {
+			b := s.scanner.Batch(&ci)
+			if len(b) == 0 {
+				break
+			}
+			all = append(all, b...)
+		}
+		if len(all) < 10000 {
+			t.Fatalf("the scan was stopped with only %d items", len(all))
+		}
+		scores, err := matcher.Score(utils.Map(func(r ResultItem) string { return r.text }, all), query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type result struct {
+			Text      string
+			Positions []int
+			Score     uint
+			Idx       int
+		}
+		var expected []result
+		for i, r := range scores {
+			if query == "" || r.Score > 0 {
+				expected = append(expected, result{all[i].text, r.Positions, r.Score, i})
+			}
+		}
+		slices.SortStableFunc(expected, func(a, b result) int {
+			if a.Score != b.Score {
+				return int(b.Score) - int(a.Score)
+			}
+			return utils.IfElse(query == "", 0, len(a.Text)-len(b.Text))
+		})
+		results, is_complete := s.Results()
+		if !is_complete || results.Len() != len(expected) {
+			t.Fatalf("got %d results instead of %d for %#v", results.Len(), len(expected), query)
+		}
+		for i, r := range results.RenderedMatches(CollectionIndex{}, -1) {
+			if e := expected[i]; r.text != e.Text || !slices.Equal(r.positions, e.Positions) || int(r.score.Index()) != e.Idx {
+				t.Fatalf("incorrect result at %d for %#v: %s != %v", i, query, r, e)
+			}
+		}
+	}
+	check("a")
+	for _, q := range []string{"ab", "abc", "ab", "abcd", "a", "", "z", "zé", "b/c", "qqqqqqqq", "q"} {
+		s.Change_query(q)
+		check(q)
+	}
+}
+
+// TestChooseFilesQueryDuringSlowScan checks that a new query is applied to what
+// has been scanned without waiting for the scan to find more.
+//
+//kitty:race
+func TestChooseFilesQueryDuringSlowScan(t *testing.T) {
+	root := node{name: string(os.PathSeparator), children: map[string]*node{
+		"abc": {name: "abc"}, "dir": {name: "dir", children: map[string]*node{}},
+	}}
+	updated := make(chan bool, 1)
+	s := NewFileSystemScorer("/", "", Filter{}, false, func(err error, is_complete bool) {
+		if err != nil {
+			t.Error(err)
+		}
+		select {
+		case updated <- true:
+		default:
+		}
+	})
+	scan_allowed := make(chan bool)
+	defer close(scan_allowed)
+	s.dir_reader = func(path string) ([]fs.DirEntry, error) {
+		if path != "/" {
+			<-scan_allowed
+		}
+		return root.ReadDir(path)
+	}
+	s.file_reader = root.ReadFile
+	s.global_gitignore = ignorefiles.NewGitignore()
+	s.Start()
+	defer s.Cancel()
+	wait_for := func(num int) {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		for {
+			if r, _ := s.Results(); r.Len() == num {
+				return
+			}
+			select {
+			case <-updated:
+			case <-timeout:
+				t.Fatalf("did not get %d results", num)
+			}
+		}
+	}
+	wait_for(2)
+	s.Change_query("a")
+	wait_for(1)
+}
+
 func combined_filter(t *testing.T, specs ...string) Filter {
 	t.Helper()
 	filters := make([]Filter, 0, len(specs))
@@ -669,7 +800,6 @@ func run_scoring(b *testing.B, depth, breadth int, query string) {
 		s.dir_reader = root.ReadDir
 		s.global_gitignore = ignorefiles.NewGitignore()
 		b.StartTimer()
-		s.scanner.Start()
 		s.Start()
 		wg.Wait()
 	}

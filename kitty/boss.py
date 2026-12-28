@@ -3977,40 +3977,51 @@ class Boss:
                 add_env('KITTY_PUBLIC_KEY', self.encryption_public_key)
             if activation_token:
                 add_env('XDG_ACTIVATION_TOKEN', activation_token)
-            fds_to_close_on_launch_failure = list(pass_fds)
             if stdout is not None and stdout > -1:
                 pass_fds.append(stdout)
             if stderr is not None and stderr > -1 and stderr not in pass_fds:
                 pass_fds.append(stderr)
 
-            def run(stdin: int | None, stdout: int | None, stderr: int | None) -> None:
+            def run(stdin: int | None, stdout: int | None, stderr: int | None) -> bool:
                 try:
                     p = subprocess.Popen(cmd, env=env, cwd=cwd, preexec_fn=clear_handled_signals, pass_fds=pass_fds, stdin=stdin, stdout=stdout, stderr=stderr)
-                    if notify_on_death:
-                        self.background_process_death_notify_map[p.pid] = notify_on_death
-                        monitor_pid(p.pid)
                 except Exception as err:
-                    for fd in fds_to_close_on_launch_failure:
-                        with suppress(OSError):
-                            os.close(fd)
                     if notify_on_death:
-
-                        def callback(err: Exception, timer_id: int | None) -> None:
-                            notify_on_death(-1, err)
-
-                        add_timer(partial(callback, err), 0, False)
+                        report_failure(err)
                     else:
                         self.show_error(_('Failed to run background process'), _('Failed to run background process with error: {}').format(err))
+                    return False
+                if notify_on_death:
+                    try:
+                        monitor_pid(p.pid)
+                    except Exception as err:
+                        # it is running, only its death cannot be reported
+                        report_failure(err)
+                    else:
+                        self.background_process_death_notify_map[p.pid] = notify_on_death
+                        # otherwise Popen reaps the process when destroyed and its death is not reported
+                        p.returncode = 0
+                return True
+
+            def report_failure(err: Exception) -> None:
+                assert notify_on_death is not None
+
+                def callback(timer_id: int | None) -> None:
+                    notify_on_death(-1, err)
+
+                add_timer(callback, 0, False)
 
             r = subprocess.DEVNULL
             if stdin:
                 r, w = safe_pipe(False)
-                fds_to_close_on_launch_failure.append(w)
                 pass_fds.append(r)
             try:
-                run(r, stdout, stderr)
+                launched = run(r, stdout, stderr)
                 if stdin:
-                    thread_write(w, stdin)
+                    if launched:
+                        thread_write(w, stdin)
+                    else:
+                        os.close(w)
             finally:
                 if stdin:
                     os.close(r)

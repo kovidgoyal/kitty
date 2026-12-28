@@ -324,3 +324,20 @@ func TestAppDatabaseSymlinkedDir(t *testing.T) {
 		t.Fatalf("Application in symlinked directory not found")
 	}
 }
+
+func TestMimeappsLongLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mimeapps.list")
+	if err := os.WriteFile(path, []byte("[Default Applications]\ntext/a="+strings.Repeat("a.desktop;", 10*1024)+"\ntext/b=b.desktop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ans, err := parse_mimeapps_list(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(ans.defaults["text/a"]); n != 10*1024 {
+		t.Fatalf("Incorrect number of applications: %d", n)
+	}
+	if diff := cmp.Diff([]string{"b.desktop"}, ans.defaults["text/b"]); diff != "" {
+		t.Fatal(diff)
+	}
+}

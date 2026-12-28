@@ -77,7 +77,7 @@ func get_line(o *Options, complete_file_names bool) (result string, err error) {
 
 	lp.OnText = func(text string, from_key_event, in_bracketed_paste bool) error {
 		err := rl.OnText(text, from_key_event, in_bracketed_paste)
-		if err == nil {
+		if err == nil && !in_bracketed_paste {
 			rl.Redraw()
 		}
 		return err
