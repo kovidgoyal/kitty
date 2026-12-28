@@ -456,6 +456,55 @@ func TestChooseFilesChangingQueries(t *testing.T) {
 	}
 }
 
+// TestChooseFilesQueryDuringSlowScan checks that a new query is applied to what
+// has been scanned without waiting for the scan to find more.
+//
+//kitty:race
+func TestChooseFilesQueryDuringSlowScan(t *testing.T) {
+	root := node{name: string(os.PathSeparator), children: map[string]*node{
+		"abc": {name: "abc"}, "dir": {name: "dir", children: map[string]*node{}},
+	}}
+	updated := make(chan bool, 1)
+	s := NewFileSystemScorer("/", "", Filter{}, false, func(err error, is_complete bool) {
+		if err != nil {
+			t.Error(err)
+		}
+		select {
+		case updated <- true:
+		default:
+		}
+	})
+	scan_allowed := make(chan bool)
+	defer close(scan_allowed)
+	s.dir_reader = func(path string) ([]fs.DirEntry, error) {
+		if path != "/" {
+			<-scan_allowed
+		}
+		return root.ReadDir(path)
+	}
+	s.file_reader = root.ReadFile
+	s.global_gitignore = ignorefiles.NewGitignore()
+	s.Start()
+	defer s.Cancel()
+	wait_for := func(num int) {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		for {
+			if r, _ := s.Results(); r.Len() == num {
+				return
+			}
+			select {
+			case <-updated:
+			case <-timeout:
+				t.Fatalf("did not get %d results", num)
+			}
+		}
+	}
+	wait_for(2)
+	s.Change_query("a")
+	wait_for(1)
+}
+
 func combined_filter(t *testing.T, specs ...string) Filter {
 	t.Helper()
 	filters := make([]Filter, 0, len(specs))

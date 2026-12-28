@@ -675,24 +675,28 @@ func (fss *FileSystemScorer) worker(ctx context.Context, on_results chan bool, w
 	}
 
 	offset := &CollectionIndex{}
+	// score everything collected so far, a restarted worker can be far behind the scan
+	drain := func() {
+		for fss.keep_going.Load() && ctx.Err() == nil {
+			b := fss.scanner.Batch(offset)
+			if len(b) == 0 {
+				break
+			}
+			fss.on_results(handle_batch(b), false)
+		}
+	}
 	for scanning := true; scanning; {
+		drain()
 		select {
 		case <-ctx.Done():
 			return
 		case _, scanning = <-on_results:
 		}
-		results := fss.scanner.Batch(offset)
-		if len(results) > 0 || fss.scanner.Error() != nil {
-			fss.on_results(handle_batch(results), false)
+		if err := fss.scanner.Error(); err != nil {
+			fss.on_results(err, false)
 		}
 	}
-	for fss.keep_going.Load() {
-		b := fss.scanner.Batch(offset)
-		if len(b) == 0 {
-			break
-		}
-		fss.on_results(handle_batch(b), false)
-	}
+	drain()
 }
 
 func (fss *FileSystemScorer) Results() (ans *SortedResults, is_finished bool) {
