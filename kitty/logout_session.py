@@ -34,10 +34,20 @@ from gettext import gettext as _
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from .constants import cache_dir, clear_handled_signals, is_macos, kitty_exe
-from .fast_data_types import AES256GCMDecrypt, AES256GCMEncrypt, Screen, Secret, application_logout_requested_at, get_options, monotonic, random_secret
+from .fast_data_types import (
+    AES256GCMDecrypt,
+    AES256GCMEncrypt,
+    Screen,
+    Secret,
+    application_logout_requested_at,
+    get_options,
+    monotonic,
+    random_secret,
+    strip_kitty_ansi,
+)
 from .options.types import Options
 from .typing_compat import BossType
-from .utils import is_pid_alive, kitty_ansi_sanitizer_pat, lock_with_file, log_error, run_once
+from .utils import is_pid_alive, lock_with_file, log_error, run_once
 
 if TYPE_CHECKING:
     from .session import Session
@@ -337,8 +347,7 @@ def scrollback_for_restore(screen: Screen) -> bytes:
         del screen_lines[prompt_line:-1]
     text = ''.join(history).replace('\r', '') + '\x1b[m' + ''.join(screen_lines)
     lines = text.split('\n')
-    pat = kitty_ansi_sanitizer_pat()
-    while lines and not pat.sub('', lines[-1]).strip():
+    while lines and not strip_kitty_ansi(lines[-1]).strip():
         lines.pop()
     ans = '\r\n'.join(lines)
     if ans.rfind('\x1b[8h') > ans.rfind('\x1b[8l'):

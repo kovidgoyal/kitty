@@ -107,6 +107,10 @@ func (self *Screen) Resize(lines, columns uint) error {
 	if is_main {
 		prompt_copy = NewLineBuf(self.columns, self.lines, self.text_cache)
 		num_of_prompt_lines, num_of_prompt_lines_above_cursor = self.prevent_current_prompt_from_rewrapping(prompt_copy)
+		if num_of_prompt_lines > 0 && main_has_blank_line {
+			// the marker is on the first of the lines of the prompt that are not above the cursor
+			prompt_copy.cells_for_line(num_of_prompt_lines_above_cursor)[0].SetChar(0)
+		}
 	}
 	// alt first as resizing main consumes the history buffer, so it must be
 	// the last step that can fail

@@ -68,6 +68,26 @@ func state_dump(s *Screen) string {
 			}
 		}
 	}
+	tabs := func(name string, y int, cells []Cell) {
+		var found []string
+		for x := range cells {
+			if c := &cells[x]; c.is_tab_filler() {
+				found = append(found, fmt.Sprintf("%d", x))
+			} else if text := s.text_of_cell(c); len(text) > 1 && text[0] == '\t' {
+				found = append(found, fmt.Sprintf("%d:tab(%d)", x, text[1]))
+			}
+		}
+		if len(found) > 0 {
+			fmt.Fprintf(&b, "%s row %d tab cells: %v\n", name, y, found)
+		}
+	}
+	for i := range s.historybuf.Count() {
+		tabs("history", int(i), s.historybuf.Line(i).Cells)
+	}
+	for y := range s.lines {
+		tabs("main", int(y), s.main_linebuf.Line(y).Cells)
+		tabs("alternate", int(y), s.alt_linebuf.Line(y).Cells)
+	}
 	for _, gm := range []*graphics_manager{s.main_grman, s.alt_grman} {
 		imgs := slices.Clone(gm.images)
 		slices.SortFunc(imgs, func(a, b *graphics_image) int { return int(a.client_id) - int(b.client_id) })
@@ -202,6 +222,65 @@ func TestWriteState(t *testing.T) {
 	} {
 		if !check_state_round_trip(t, c.name, c.cols, c.lines, c.scrollback, c.input) {
 			t.Fatalf("%s: not checked", c.name)
+		}
+	}
+}
+
+// Tabs that sending a tab again cannot recreate, as they are split between lines by a resize, are in the last column or
+// have had their cells changed
+func TestWriteStateTabs(t *testing.T) {
+	screen := func(cols uint) *Screen {
+		s, err := NewScreen(cols, 6, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		return s
+	}
+	for name, input := range map[string]string{
+		"tab":                "abc\tZ",
+		"styled":             "abc\x1b[44m\tZ\x1b[m",
+		"hyperlink":          "\x1b]8;;http://a.com\x1b\\abc\tZ\x1b]8;;\x1b\\",
+		"two tabs":           "a\t\tb",
+		"in the last column": "abcdefghij\x1b[1;20H\x08\t",
+		"typed over":         "abc\tZ\x1b[1;6H Q",
+		"inserted chars":     "abc\tZ\x1b[1;1H\x1b[3@",
+		"deleted tab cell":   "abc\tZ\x1b[1;4H\x1b[P",
+		"in the history":     "abc\tZ\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7",
+	} {
+		for cols := uint(2); cols <= 20; cols++ {
+			a := screen(20)
+			NewParser(a).Parse([]byte(input))
+			if err := a.Resize(6, cols); err != nil {
+				t.Fatal(err)
+			}
+			state := a.WriteState()
+			b := screen(cols)
+			NewParser(b).Parse([]byte(state))
+			check := func(when string) {
+				t.Helper()
+				// the cells and the text of the rows, and what is copied
+				dump := func(s *Screen) string {
+					_, rows, _ := strings.Cut(state_dump(s), "text: ")
+					var tab_rows []string
+					for _, line := range strings.Split(rows, "\n") {
+						if strings.Contains(line, "tab cells") {
+							tab_rows = append(tab_rows, line)
+						}
+					}
+					return fmt.Sprintf("%q %q", s.AsText(AsTextOptions{History: true}), tab_rows)
+				}
+				if want, got := dump(a), dump(b); want != got {
+					t.Fatalf("%s (%d columns) %s: want: %s got: %s\nstate: %q", name, cols, when, want, got, state)
+				}
+			}
+			check("restored")
+			for _, s := range []*Screen{a, b} {
+				if err := s.Resize(6, 20); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("widened again")
 		}
 	}
 }

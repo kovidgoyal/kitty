@@ -3,10 +3,9 @@
 package vt
 
 import (
+	"bytes"
 	"fmt"
-	"regexp"
 	"strings"
-	"sync"
 )
 
 // Lines written as text by write_lines_as_text(): the range lines [first, first+count)
@@ -54,6 +53,10 @@ func (self *Screen) write_lines_as_text(sb *strings.Builder, tl *text_lines, as_
 		line := self.range_line(tl.first + y)
 		continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
 		continues := y > 0 || tl.continues_previous
+		var tab_cells uint
+		if continues {
+			tab_cells, _, _ = line.cells_of_tab_from_lines_above(s.NeighbourRow)
+		}
 		if as_ansi {
 			// less has a bug where it resets colors when it sees a \r, so work
 			// around it by resetting SGR at the start of every line.
@@ -71,6 +74,9 @@ func (self *Screen) write_lines_as_text(sb *strings.Builder, tl *text_lines, as_
 				n++
 			}
 			s.placements, tl.placements = tl.placements[:n], tl.placements[n:]
+			if n > 0 {
+				tab_cells = 0
+			}
 			if y == 0 && tl.continues_previous {
 				// The text continues that of the line above, which can continue on this line, and end with cells
 				// not written, as they continue a multiline char written with the rows above it
@@ -84,7 +90,7 @@ func (self *Screen) write_lines_as_text(sb *strings.Builder, tl *text_lines, as_
 				}
 			}
 			// The rows above the first line are written before it only when the text continues theirs
-			s.WriteLine(line, 0, uint(len(line.Cells)), 0, continues)
+			s.WriteLine(line, tab_cells, uint(len(line.Cells)), 0, continues)
 			// the paragraph is cut by the end of the lines unless the text below continues it
 			s.bidi_row_end(continued && (y+1 < tl.count || tl.continued_by_next))
 			if len(s.Output) > 0 {
@@ -96,7 +102,13 @@ func (self *Screen) write_lines_as_text(sb *strings.Builder, tl *text_lines, as_
 			if continues {
 				above, _ = tl.row_cells(tl.first + y - 1)
 			}
-			sb.WriteString(string(self.unicode_in_range_with_row_above(nil, line, above, 0, xlimit_for_line(line.Cells), false, continues)))
+			limit := xlimit_for_line(line.Cells)
+			if continued && limit < uint(len(line.Cells)) {
+				if below, ok := tl.row_cells(tl.first + y + 1); ok {
+					limit = limit_of_wrapped_line(line.Cells, limit, below)
+				}
+			}
+			sb.WriteString(string(self.unicode_in_range_with_row_above(nil, line, above, tab_cells, limit, false, continues)))
 		}
 		if wrap_markers {
 			sb.WriteByte('\r')
@@ -148,22 +160,18 @@ func (self *Screen) history_text_lines(continues_previous bool) text_lines {
 	}
 }
 
-var kitty_ansi_pat = sync.OnceValue(func() *regexp.Regexp {
-	// The escape codes of the ANSI text kitty writes, not suitable for removing escape codes in general
-	return regexp.MustCompile(`\x1b(?:\[[0-9;:]*?m|\[8[hl]|\[\?2501[hl]|\[[02] k|\].*?\x1b\\)`)
-})
-
 // The pager history as text, without the escape codes unless as_ansi and without the \r at the ends of its lines
 // that are continued unless wrap_markers. pagerhist() in kitty/window.py
 func (self *Screen) pager_history_text(as_ansi, wrap_markers bool) string {
-	ans := self.historybuf.PagerHistoryAsText(false)
+	ans := self.historybuf.PagerHistoryAsBytes(false) // a copy that can be modified
+	// wrap markers go first, as they can be anywhere, including inside escape codes
 	if !wrap_markers {
-		ans = strings.ReplaceAll(ans, "\r", "")
+		ans = remove_wrap_markers(ans)
 	}
 	if !as_ansi {
-		ans = kitty_ansi_pat().ReplaceAllString(ans, "")
+		ans = strip_kitty_ansi(ans)
 	}
-	return ans
+	return string(bytes.ToValidUTF8(ans, nil))
 }
 
 type AsTextOptions struct {

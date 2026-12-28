@@ -56,6 +56,12 @@ func (c *Cell) IsChar(ch rune) bool { return c.Ch == Ch(ch) }
 
 func (c *Cell) SetChar(ch rune) { c.Ch = Ch(ch) & 0x7fffffff }
 
+// Whether the cell is a space written by a tab, rather than one that is part of
+// the text. They are marked with natural_width, which only multicell chars use.
+func (c *Cell) is_tab_filler() bool {
+	return c.W2.Is_multicell() == 0 && c.W2.Natural_width() != 0 && c.IsChar(' ')
+}
+
 // Whether the cell is the one in row y of the same multicell char as ref in the
 // same column. Use this rather than trusting the y and scale of a cell when
 // walking the rows of a multiline char, as the char may be partial or torn.

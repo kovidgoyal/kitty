@@ -919,6 +919,8 @@ class TestSessions(BaseTest):
         # A running command is restored with all its output
         self.ae(restored_lines(prompt + b'$ tail -f log\r\n' + output + b'a\r\nb'), ['$ tail -f log', 'a', 'b'])
 
+        # Lines with only sized text are not blank
+        self.ae(restored_lines(b'a\r\n\x1b]66;w=2;b\a\x1b]8;;http://a.b\x1b\\\x1b]66;w=2;c\a\x1b]8;;\x1b\\\r\n'), ['a', 'bc'])
         # Shell integration marks are not restored, so restored output is not treated as the output of a command
         src = self.create_screen(cols=20, lines=6, scrollback=50)
         parse_bytes(src, prompt + b'$ ls\r\n' + output + b'a\r\n' + prompt + b'$ ')

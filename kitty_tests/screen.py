@@ -1,8 +1,11 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2016, Kovid Goyal <kovid at kovidgoyal.net>
 
+import json
 import os
 import re
+import struct
+import sys
 import tempfile
 import time
 
@@ -11,13 +14,26 @@ from kitty.fast_data_types import (
     VT_PARSER_BUFFER_SIZE,
     Color,
     ColorProfile,
+    monotonic,
+    strip_kitty_ansi,
     test_set_batched_non_ascii_draw,
 )
+from kitty.fonts.render import setup_for_testing
 from kitty.marks import marker_from_function, marker_from_multiple_regex, marker_from_regex, marker_from_text
 from kitty.utils import path_from_osc7_url
-from kitty.window import is_conemu_osc9_command, pagerhist
+from kitty.window import as_text, is_conemu_osc9_command, pagerhist
 
 from .base import BaseTest, draw_multicell, parse_bytes
+
+
+def frame(s):
+    return s.test_update_cell_data(11.0, 96.0, 96.0)
+
+
+def frame_with_all_lines_rendered(s):
+    s.disable_ligatures = 'always'  # causes all lines to be rendered
+    s.disable_ligatures = 'never'
+    return frame(s)
 
 
 class TestScreen(BaseTest):
@@ -1252,6 +1268,67 @@ class TestScreen(BaseTest):
         with open(r, 'rb') as f:
             self.ae(f.read(), b'abcdef')
 
+    def test_redrawing_overlay_text(self):
+        with setup_for_testing():
+            s = self.create_screen(cols=6, lines=3)
+            parse_bytes(s, b'abc\x1b[?25l')
+            s.test_update_overlay_text('xy')
+            frame(s)
+            s.toggle_alt_screen()
+            self.ae(frame(s), frame_with_all_lines_rendered(s))
+            s = self.create_screen(cols=6, lines=3)
+            s.draw('a')
+            s.test_update_overlay_text('xy')
+            frame(s)
+            s.set_marker(marker_from_text('a', 3))
+            self.ae(frame(s), frame_with_all_lines_rendered(s))
+            s = self.create_screen(cols=6, lines=3)
+            parse_bytes(s, b'ab\r\ncd')
+            s.test_update_overlay_text('xy')
+            before = frame(s)
+            parse_bytes(s, b'\x1b[T')
+            q = frame(s)
+            self.assertNotEqual(before, q)
+            self.ae(q, frame_with_all_lines_rendered(s))
+
+    def test_overlay_text_is_not_translated_by_charset(self):
+        # the charset is that of the program running in the terminal
+        with setup_for_testing():
+            s = self.create_screen(cols=6, lines=3)
+            s.test_update_overlay_text('xy')
+            q = frame(s)
+            parse_bytes(s, b'\x1b(0')
+            self.ae(q, frame_with_all_lines_rendered(s))
+
+    def draw_whole_and_in_parts(self, text, cols=20, lines=5):
+        # The result must not depend on how the input is split into chunks
+        data = text.encode()
+        whole, in_parts = self.create_screen(cols, lines), self.create_screen(cols, lines)
+        parse_bytes(whole, data)
+        for i in range(len(data)):
+            parse_bytes(in_parts, data[i : i + 1])
+        self.ae([str(whole.line(y)) for y in range(lines)], [str(in_parts.line(y)) for y in range(lines)])
+        self.ae((whole.cursor.x, whole.cursor.y), (in_parts.cursor.x, in_parts.cursor.y))
+        return whole
+
+    def test_drawing_graphemes_after_unwritten_cells(self):
+        flag = '\U0001f1ee\U0001f1f3'
+        s = self.draw_whole_and_in_parts(f'\x1b[5G{flag}{flag}x')
+        self.ae((str(s.line(0)), s.cursor.x), (f'    {flag}{flag}x', 9))
+        # a flag after a prepended char is part of the same grapheme
+        s = self.draw_whole_and_in_parts(f'a\u0600{flag}x')
+        self.ae(str(s.line(0)), f'a\u0600{flag}x')
+
+    def test_text_after_dropped_prepended_char(self):
+        # there is no text for the prepended char to be stored with
+        s = self.draw_whole_and_in_parts('\x1b[5G\u0600\u05e9a')
+        self.ae((str(s.line(0)), s.cursor.x), ('    \u05e9a', 6))
+
+    def test_text_after_discarded_wide_char(self):
+        # chars that are too wide for the screen do not affect the text after them
+        for text in ('\u25cf\u1100\u1161', '\u25cf\u1100\u11a8b', '\u25cf\U0001f1ee\U0001f1f3a', 'a\u6d77\u0301b'):
+            self.draw_whole_and_in_parts(text, cols=1, lines=3)
+
     def test_wrapping_serialization(self):
         from kitty.window import as_text
 
@@ -1284,6 +1361,39 @@ class TestScreen(BaseTest):
         s = self.create_screen(cols=2, lines=2, scrollback=2, options={'scrollback_pager_history_size': 128})
         s.draw('a😀')
         self.ae(as_text(s), 'a😀')
+
+    def test_removing_marker(self):
+        def drawn_marks():
+            return {style_and_mark & 3 for _, style_and_mark in struct.iter_unpack('=II', s.test_update_cell_data(11.0, 96.0, 96.0))}
+
+        with setup_for_testing():
+            s = self.create_screen(cols=10, lines=5, scrollback=20)
+            parse_bytes(s, b'mark\r\n' * 15)
+            s.set_marker(marker_from_text('mark', 3))
+            s.scroll(6, True)
+            self.ae(drawn_marks(), {0, 3})
+            s.set_marker()
+            self.ae(drawn_marks(), {0})
+
+    def test_removing_marker_with_smooth_scroll_region(self):
+        s = self.create_screen(cols=10, lines=5)
+        parse_bytes(s, b'mark\r\nmark')
+        s.smooth_scroll_define(1, 0, 0, 10, 5, 4, True)
+        s.set_marker(marker_from_text('mark', 3))
+        s.smooth_scroll(1, 40)
+        self.ae(s.marked_cells(), [])
+        s.set_marker()
+        s.smooth_scroll(1, -40)
+        self.ae(str(s.line(1)), 'mark')
+        self.ae(s.marked_cells(), [])
+
+    def test_replacing_marker(self):
+        s = self.create_screen()
+        marker = marker_from_text('a', 3)
+        count = sys.getrefcount(marker)
+        s.set_marker(marker)
+        s.set_marker(marker_from_text('b', 3))
+        self.ae(sys.getrefcount(marker), count)
 
     def test_user_marking(self):
 
@@ -1322,6 +1432,18 @@ class TestScreen(BaseTest):
             self.assertTrue(s.scroll_to_next_mark(0, False))
             self.ae(s.scrolled_by, 10 - i - 1)
         self.ae(s.scrolled_by, 0)
+
+        s = self.create_screen(lines=5, scrollback=50)
+        for i in range(30):
+            s.draw('mark' if i in (20, 25) else str(i))
+            s.carriage_return(), s.linefeed()
+        self.ae(str(s.historybuf.line(0)), 'mark')
+        s.set_marker(marker_from_text('mark', 1))
+        s.scroll(1000, True)
+        for scrolled_by in (10, 5):  # the found line is at the bottom of the screen
+            self.assertTrue(s.scroll_to_next_mark(0, False))
+            self.ae((s.scrolled_by, str(s.visual_line(4))), (scrolled_by, 'mark'))
+        self.assertFalse(s.scroll_to_next_mark(0, False))
 
         s = self.create_screen()
         s.draw('🐈ab')
@@ -1371,6 +1493,64 @@ class TestScreen(BaseTest):
         self.ae(s.marked_cells(), cells(8, 9, 10, 11, 12, mark=2))
         s.set_marker(marker_from_multiple_regex(((1, 'x?'), (2, r'\d+'))))
         self.ae(s.marked_cells(), cells(4, 5, 6, mark=2) + cells(0, 1, 8, y=1, mark=2))
+
+    def test_stripping_kitty_ansi(self) -> None:
+        with open(os.path.join(os.path.dirname(__file__), 'strip_ansi_tests.json'), 'rb') as f:
+            cases = json.load(f)['tests']
+        # a lone surrogate, which cannot be encoded as UTF-8, so is not in the shared tests
+        cases.append(['\x1b[m\ud800', '\ud800'])
+        for text, expected in cases:
+            self.ae(strip_kitty_ansi(text), expected, repr(text))
+
+        # a wrapped line has no newlines and can be very long, this takes many seconds if quadratic in its length
+        link = '\x1b]8;;http://x\x1b\\a\x1b]8;;\x1b\\'
+        start = monotonic()
+        self.ae(strip_kitty_ansi(link * 100_000), 'a' * 100_000)
+        self.assertLess(monotonic() - start, 1)
+
+        # the pager history is stripped before being decoded
+        s = self.create_screen(cols=4, lines=2, scrollback=2, options={'scrollback_pager_history_size': 1024})
+        parse_bytes(s, '\x1b[31mabcdé\x1b[m\r\n\x1b]8;;http://x\x1b\\日本語\x1b]8;;\x1b\\\r\n1\r\n2\r\n3\r\n4'.encode())
+        ansi = s.historybuf.pagerhist_as_text()
+        self.assertIn('\x1b', ansi)
+        self.assertIn('\r', ansi)
+        self.ae(s.historybuf.pagerhist_as_text(False, True), strip_kitty_ansi(ansi))
+        self.ae(s.historybuf.pagerhist_as_text(False, False, True), ansi.replace('\r', ''))
+        self.ae(s.historybuf.pagerhist_as_text(False, True, True), strip_kitty_ansi(ansi.replace('\r', '')))
+        self.ae(s.historybuf.pagerhist_as_text(False, True, True), 'abcdé\n日本語\n')
+
+    def test_plain_text_of_pager_history(self) -> None:
+        link = '\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\'
+        for text in (
+            f'\x1b]66;w=2;a\x07 one {link} two',
+            f'\x1b]66;s=2:w=2;ab\x07 one {link} two\r\n',
+            f'\x1b[31mé\x1b[m \x1b]66;s=3;x\x07y {link}\r\nz\r\n',
+            f'{link}日本\x1b[1;4:3m😀\x1b]66;s=2;😀\x07\r\n',
+        ):
+            for wraps in (False, True):
+                s = self.create_screen(cols=40, lines=4, scrollback=4, options={'scrollback_pager_history_size': 1 << 20})
+                parse_bytes(s, text.encode() + b'\r\n')
+                before = as_text(s, add_wrap_markers=wraps).rstrip()
+                for i in range(10):
+                    parse_bytes(s, b'\r\n')
+                self.assertTrue(s.historybuf.pagerhist_as_text())
+                self.ae(before, as_text(s, add_history=True, add_wrap_markers=wraps).rstrip())
+
+    def test_text_cache_gc_pager_history(self) -> None:
+        # a multiline char whose top row is the last line of the pager history
+        s = self.create_screen(cols=10, lines=3, scrollback=4, options={'scrollback_pager_history_size': 1 << 20})
+        for i in range(30):  # texts in the cache that are no longer used
+            s.draw('a' + chr(0x300 + i) + '\u0300')
+        s.erase_in_display(2, False)
+        s.cursor_position(1, 1)
+        parse_bytes(s, b'\x1b]66;s=2:w=2;ab\x07\r\n\n')
+        while not s.historybuf.pagerhist_as_text().endswith('ab\x07\r\n'):
+            s.draw('x')
+            s.carriage_return(), s.linefeed()
+        before = as_text(s, add_history=True), as_text(s, as_ansi=True, add_history=True)
+        self.assertEqual(before[0].count('ab'), 1)
+        s.garbage_collect_text_cache()
+        self.assertEqual(before, (as_text(s, add_history=True), as_text(s, as_ansi=True, add_history=True)))
 
     def test_automatic_hyperlink_collection(self) -> None:
         s = self.create_screen()
@@ -1435,6 +1615,13 @@ class TestScreen(BaseTest):
     def test_detect_url(self):
         detect_url(self)
         detect_url(self, scale=2)
+
+    def test_hovering_hyperlink_ending_on_last_line(self):
+        s = self.create_screen(cols=5, lines=3)
+        parse_bytes(s, b'\x1b]8;;http://a\x1b\\' + b'x' * 14 + b'\x1b]8;;\x1b\\')
+        for y in range(s.lines):
+            s.detect_url(0, y)
+            self.ae(''.join(s.text_for_marked_url()), 'x' * 14)
 
     def test_detect_url_regex(self):
         # The rest of this test is detect_url_regex in screen_tests.json

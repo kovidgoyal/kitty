@@ -736,6 +736,40 @@ output, without needing a font. kitty implements it as follows:
   them are released when no longer used by any text.
 
 
+.. _restoring_tabs:
+
+Restoring the cells of a tab
+---------------------------------
+
+.. versionadded:: 1.0.0
+
+The cells a tab character moved the cursor over remember that they belong to it,
+so that text copied from the screen has the tab rather than spaces. A tab cannot
+always be recreated by sending the tab character again, for example, after
+resizing the window splits it between two lines. This escape code recreates the
+cells of a tab from spaces that have already been written. kitty uses it to
+restore the screen of a window in a domain when attaching to it. Programs
+have no reason to use it and there is no way to query for support for it.
+Terminals that do not support it ignore it, showing the spaces::
+
+    <ESC>[=<count>;<tab>w
+
+It applies to the ``count`` cells before the cursor, in the line of the cursor.
+When ``tab`` is zero or missing, they are all marked as cells a tab moved the
+cursor over. Otherwise, the first of them becomes the tab character itself,
+covering ``tab - 1`` cells after it, some of which can be on the following
+lines, and the rest are marked. Cells that do not contain a space or are part of
+a :doc:`multicell character <text-sizing-protocol>` are left unchanged. The
+cursor does not move, and the cursor being at the end of a full line, waiting to
+wrap, is not affected.
+
+For example, a tab covering four cells after ``abc``, split by a line five cells
+wide, is (with no new line between the two parts, as the line wraps)::
+
+    abc  <ESC>[=2;5w
+       <ESC>[=3wZ
+
+
 kitty specific private escape codes
 ---------------------------------------
 

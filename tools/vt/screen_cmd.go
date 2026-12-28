@@ -252,6 +252,8 @@ func (self *Screen) delete_lines_impl(start, count, top, bottom uint) {
 	// blank lines come in at the bottom, separating the chars crossing the bottom margin
 	self.nuke_multiline_chars_crossing(int(bottom))
 	self.dirty_line_graphics(top, bottom, self.IsMainLineBuf())
+	self.end_line_continuation(int(start) - 1)
+	self.end_line_continuation(int(bottom))
 	self.linebuf.DeleteLines(count, start, bottom)
 	self.IsDirty = true
 	self.clear_all_selections()
@@ -342,9 +344,7 @@ func (self *Screen) EraseLastCommand() bool {
 		}
 	}
 	// The line above the erased region no longer wraps into the line after it
-	if line, ok := self.checked_range_line(start - 1); ok {
-		line.Cells[len(line.Cells)-1].W1.Set_next_char_was_wrapped(0)
-	}
+	self.end_line_continuation(start - 1)
 	if num_lines_to_erase_in_screen > 0 {
 		// Anchor the on-screen deletion at the top of the region, not at
 		// cursor.Y - count: a multi-line prompt or rows skipped above would

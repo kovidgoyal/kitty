@@ -207,7 +207,7 @@ class TestBidi(BaseTest):
                 self.ae({r: s.test_bidi_line_record(r) for r in want}, want, f'seed {seed}, {kind} to row {y} after {done!r}')
 
     def test_ansi_output(self):
-        from kitty.utils import kitty_ansi_sanitizer_pat
+        from kitty.fast_data_types import strip_kitty_ansi
         from kitty.window import as_text
 
         H = 'אבג'
@@ -233,7 +233,7 @@ class TestBidi(BaseTest):
             s = self.create_screen(cols=5, lines=4, scrollback=5)
             pb(s, modes + 'abc' + H + '\r\n' + modes + 'x' + off + '\x1b[?2501l\x1b[0 k\r\ny')
             self.ae(ansi(s), f'\x1b[m{prefix}abcאב\x1b[mג{suffix}\n\x1b[m{prefix}x{suffix}\n\x1b[my', repr(modes))
-            self.ae(kitty_ansi_sanitizer_pat().sub('', ansi(s)), 'abcאבג\nx\ny')
+            self.ae(strip_kitty_ansi(ansi(s)), 'abcאבג\nx\ny')
         # The text of the lines before the first one holding a record is written without the controls, as it was
         s = self.create_screen(cols=5, lines=3, scrollback=0)
         pb(s, 'abcde' + on + 'f' + H + off)

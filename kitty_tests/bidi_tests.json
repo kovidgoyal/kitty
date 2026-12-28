@@ -997,8 +997,8 @@
       {"ops": [["start_selection", 1, 1], ["update_selection", 2, 1, true], ["text_for_selection", true, false]], "result": ["\u001b[8h\u001b[?2501hd\u001b[8l\u001b[?2501l", "\u001b[m"]},
       {"ops": [["start_selection", 1, 0], ["update_selection", 2, 3, true], ["text_for_selection", true, false]], "result": ["\u001b[8h\u001b[?2501hbאבג", "cdefg\u001b[8l\u001b[?2501l", "\n", "\n\u001b[8h  \u001b[8l", "\u001b[m"]},
       {"comment": "A line without selected text writes no controls, and those of an open paragraph are reset before the newline that can be forced on it", "screen": {"cols": 5, "lines": 4, "scrollback": 0}, "input": "\\x1b[8hab\\xd7\\x90\\xd7\\x91\\xd7\\x92xxxxxcd\\x1b[8l\\x1b[2;1H\\x1b[2K"},
-      {"ops": [["start_selection", 0, 0], ["update_selection", 4, 2, true], ["text_for_selection", true, true]], "result": ["\u001b[8habאבג", "\u001b[8l\n", "\n\u001b[8hcd\u001b[8l", "\u001b[m"]},
-      {"ops": [["start_selection", 0, 1], ["update_selection", 4, 2, true], ["text_for_selection", true, true]], "result": ["\n", "\n\u001b[8hcd\u001b[8l", "\u001b[m"]}
+      {"ops": [["start_selection", 0, 0], ["update_selection", 4, 2, true], ["text_for_selection", true, true]], "result": ["\u001b[8habאבג", "\u001b[8l", "\n\u001b[8hcd\u001b[8l", "\u001b[m"]},
+      {"ops": [["start_selection", 0, 1], ["update_selection", 4, 2, true], ["text_for_selection", true, true]], "result": ["", "\n\u001b[8hcd\u001b[8l", "\u001b[m"]}
     ]},
     {"name": "ansi_output_of_command_output", "steps": [
       {"screen": {"cols": 5, "lines": 6, "scrollback": 5}, "input": "\\x1b]133;A\\a$ cmd\\r\\n\\x1b]133;C\\a\\x1b[8hab\\xd7\\x90\\xd7\\x91\\xd7\\x92cd\\x1b[8l\\r\\n\\x1b]133;A\\a$ ", "cmd_output_ansi": {"0": "\u001b[m\u001b]133;C\u001b\\\u001b[8habאבג\u001b[mcd\u001b[8l"}}

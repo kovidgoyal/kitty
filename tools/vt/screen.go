@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
@@ -118,7 +119,8 @@ type Screen struct {
 	// The char repeated by RepeatCharacter, so that it does not allocate
 	repeat_buf *[64]rune
 	// The chars draw_combining_char_run() collects, here so that it does not have to be zeroed for every call
-	combining_run [32]rune
+	// a run of this many chars leaves no room in a cell for more, as it already has at least one
+	combining_run [max_num_codepoints_per_cell - 1]rune
 	// The last char that was not ASCII in the cell before drawn text and the segmentation state after it
 	last_segmented_char struct {
 		ch  rune
@@ -357,6 +359,33 @@ func (self *Screen) SetMargins(top, bottom uint) {
 	}
 }
 
+// Turn the spaces in the count cells before the cursor into those of a tab, the
+// first of them being the tab cell, covering tab - 1 cells, when tab is
+// non-zero. See docs/misc-protocol.rst
+func (self *Screen) MarkTabCells(count, tab uint) {
+	end := min(self.Cursor.X, self.columns)
+	count = min(count, end)
+	if count == 0 {
+		return
+	}
+	cells := self.linebuf.cells_for_line(self.Cursor.Y)
+	for x := end - count; x < end; x++ {
+		c := &cells[x]
+		is_tab_cell := tab > 0 && x == end-count
+		if c.W2.Is_multicell() != 0 || !c.IsChar(' ') {
+			continue
+		}
+		c.W2.Set_natural_width(b2u8(!is_tab_cell))
+		if is_tab_cell {
+			c.Ch = Ch(0)
+			c.Ch.Set_ch_or_idx(self.text_cache.GetOrInsertChars([]rune{'\t', rune(min(tab-1, math.MaxUint16))}))
+			c.Ch.Set_is_idx(1)
+		}
+	}
+	self.linebuf.MarkLineDirty(self.Cursor.Y)
+	self.IsDirty = true
+}
+
 func (self *Screen) Tab() {
 	found := uint(0)
 	for i := self.Cursor.X + 1; i < self.columns; i++ {
@@ -387,7 +416,12 @@ func (self *Screen) fill_tab_cells(x, diff uint) {
 	}
 	self.linebuf.note_written(self.Cursor.Y, x+diff)
 	for i := range cells {
-		cells[i].SetChar(' ')
+		c := &cells[i]
+		c.SetChar(' ')
+		// the cells after the tab cell, see is_tab_filler()
+		if c.W2.Is_multicell() == 0 {
+			c.W2.Set_natural_width(b2u8(i > 0))
+		}
 	}
 	var idx uint32
 	if diff < uint(len(self.tab_cache)) && self.tab_cache[diff] != 0 {
@@ -557,7 +591,8 @@ func (self *Screen) change_charset(which uint8) {
 }
 
 func (self *Screen) map_char(ch rune) rune {
-	if self.charset.current != nil && uint32(ch) < 256 {
+	// BEL to SI are control chars in all charsets
+	if self.charset.current != nil && uint32(ch) < 256 && (ch < 7 || ch > 0xf) {
 		return self.charset.current[ch]
 	}
 	return ch

@@ -124,7 +124,7 @@ func append_regex_row(text []byte, positions []regex_cell_pos, line Line, y uint
 			if len(chars) > 1 {
 				skip = uint(chars[1])
 			}
-			for ; skip > 0 && x+1 < limit && line.Cells[x+1].Ch.Is_idx() == 0 && line.Cells[x+1].Ch.Ch_or_idx() == ' '; skip-- {
+			for ; skip > 0 && x+1 < limit && line.Cells[x+1].is_tab_filler(); skip-- {
 				x++
 			}
 		default:

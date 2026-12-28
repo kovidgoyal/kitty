@@ -540,6 +540,14 @@ func (self *Parser) dispatch_csi() {
 				self.unknown_csi_with_modifiers()
 			}
 		}
+	case 'w':
+		if c.primary == '=' && c.secondary == 0 {
+			if count, tab, ok := self.two_params(0, 0); ok {
+				self.h.MarkTabCells(count, tab)
+			}
+		} else {
+			self.unknown_csi_with_modifiers_only()
+		}
 	case 'x':
 		if c.primary == 0 && c.secondary == '*' { // DECSACE
 			if n, ok := self.one_param(0); ok {

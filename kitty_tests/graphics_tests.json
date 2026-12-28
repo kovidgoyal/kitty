@@ -438,6 +438,16 @@
       {"comment": "Deleting an image removes the descendants of its placements, and the images left with none of them", "graphics": "a=d,d=i,i=2", "written": "", "layers": [{"image_id": 1, "ref_id": 1, "dest_rect": [-1.0, -1.0, -0.8, -0.6]}, {"image_id": 1, "ref_id": 2, "dest_rect": [-0.8, -1.0, -0.6, -0.6]}]},
       {"comment": "A virtual placement cannot have a parent", "graphics": "a=p,i=1,p=11,P=1,U=1", "response_code": "EINVAL", "state": {"grman.image_count": 2}, "images": {"3": null}}
     ]},
+    {"name": "graphics_put_below_scroll_region", "screen": {"cols": 10, "lines": 8}, "steps": [
+      {"comment": "An image that does not fit below the scroll region does not scroll it", "input": "line0\\r\\nline1\\r\\nline2\\r\\nline3\\r\\nline4\\r\\nline5\\r\\nline6\\r\\nline7\\x1b[2;5r"},
+      {"input": "\\x1b[8;1H\\x1b_Ga=T,f=24,s=1,v=1,c=2,r=1,q=2;AAAA\\x1b\\\\", "cursor": {"x": 2, "y": 7}, "linebuf": "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7"},
+      {"input": "\\x1b[8;1H\\x1b_Ga=T,f=24,s=1,v=1,c=2,r=3,q=2;AAAA\\x1b\\\\", "cursor": {"x": 2, "y": 7}, "linebuf": "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7"},
+      {"input": "\\x1b[8;9H\\x1b_Ga=T,f=24,s=1,v=1,c=2,r=1,q=2;AAAA\\x1b\\\\", "cursor": {"x": 0, "y": 7}, "linebuf": "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7"},
+      {"input": "\\x1b[6;1H\\x1b_Ga=T,f=24,s=1,v=1,c=2,r=2,q=2;AAAA\\x1b\\\\", "cursor": {"x": 2, "y": 6}, "linebuf": "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7"},
+      {"input": "\\x1b[6;1H\\x1b_Ga=T,f=24,s=1,v=1,c=2,r=9,q=2;AAAA\\x1b\\\\", "cursor": {"x": 2, "y": 7}, "linebuf": "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7"},
+      {"input": "\\x1b[4;1H\\x1b_Ga=T,f=24,s=1,v=1,c=2,r=2,q=2;AAAA\\x1b\\\\", "cursor": {"x": 2, "y": 4}, "linebuf": "line0\nline1\nline2\nline3\nline4\nline5\nline6\nline7"},
+      {"comment": "But one in the region does", "input": "\\x1b[5;1H\\x1b_Ga=T,f=24,s=1,v=1,c=2,r=3,q=2;AAAA\\x1b\\\\", "linebuf": "line0\nline3\nline4\n\n\nline5\nline6\nline7"}
+    ]},
     {"name": "graphics_scroll", "screen": {"cols": 10}, "steps": [
       {"comment": "An image without an id, scrolled into the history and out of it", "graphics": "a=T,f=24,s=10,v=20", "payload": {"repeat": "x", "times": 600}, "layer_count": 1},
       {"ops": [["index"], ["index"], ["index"], ["index"], ["index"]], "layer_count": 0, "state": {"grman.image_count": 1}},

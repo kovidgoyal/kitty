@@ -227,20 +227,9 @@ func selection_boundary_less_than(a, b *SelectionBoundary) bool {
 }
 
 func (self *Screen) num_cells_between_selection_boundaries(a, b *SelectionBoundary) uint {
-	before, after := b, a
-	if selection_boundary_less_than(a, b) {
-		before, after = a, b
-	}
-	var ans uint
-	if before.Y+1 < after.Y {
-		ans += self.columns * (after.Y - before.Y - 1)
-	}
-	if before.Y == after.Y {
-		ans += after.X - before.X
-	} else {
-		ans += (self.columns - before.X) + after.X
-	}
-	return ans
+	// y values are absolutized, so older lines have higher values
+	d := int(self.columns*(a.Y-b.Y) + b.X - a.X)
+	return uint(max(d, -d))
 }
 
 func num_lines_between_selection_boundaries(a, b *SelectionBoundary) uint {
@@ -934,6 +923,10 @@ func (self *Screen) flag_selection_to_extract_text(s *Selection) (min_y, y_limit
 	for y := idata.y; y < y_limit; y++ {
 		line := self.range_line(y)
 		xr := idata.xrange_for_with_multicells(y, line)
+		if !s.rectangle_select && y+1 < y_limit {
+			// the selection includes the whole end of the line and the start of the next one
+			xr.x_limit = limit_of_wrapped_line(line.Cells, xr.x_limit, self.scrollback_row_cells(y+1))
+		}
 		for x := xr.x; x < xr.x_limit; x++ {
 			c := &line.Cells[x]
 			sc.select_cell(y, x)
@@ -1028,7 +1021,7 @@ func (self *Screen) unicode_in_range_with_row_above(dest []rune, line Line, abov
 				num_cells_to_skip = uint(dest[pos+1])
 			}
 			dest = dest[:pos+1]
-			for ; num_cells_to_skip > 0 && i+1 < limit && line.Cells[i+1].IsChar(' '); num_cells_to_skip-- {
+			for ; num_cells_to_skip > 0 && i+1 < limit && line.Cells[i+1].is_tab_filler(); num_cells_to_skip-- {
 				i++
 			}
 		}
@@ -1043,6 +1036,41 @@ func line_is_empty(line Line) bool {
 	return xlimit_for_line(line.Cells) == 0
 }
 
+// The columns of the selected text of the line, and whether all of it is whitespace that is stripped
+func selected_columns_with_text(sel *Selection, sc *selected_cells, line Line, y, y_limit int, strip_trailing_whitespace bool) (x_start, x_limit uint, is_only_whitespace bool) {
+	x_limit = uint(len(line.Cells))
+	for x_limit > 0 && !sc.is_selected(y, x_limit-1) {
+		x_limit--
+	}
+	is_last_line, text_limit := y+1 >= y_limit, xlimit_for_line(line.Cells)
+	if is_last_line {
+		// blanks before text that is not selected
+		x_limit = min(x_limit, text_limit)
+	}
+	for x_start < x_limit && !sc.is_selected(y, x_start) {
+		x_start++
+	}
+	// Don't strip trailing whitespace from soft-wrapped lines as those spaces
+	// are part of the original text content that continues on the next line
+	line_is_continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0 &&
+		(x_limit == uint(len(line.Cells)) || (x_limit == text_limit && !is_last_line && !sel.rectangle_select))
+	if strip_trailing_whitespace && !line_is_continued {
+		if limit := limit_without_trailing_whitespace(line, x_limit); limit != x_limit {
+			return x_start, limit, limit <= x_start
+		}
+	}
+	return
+}
+
+// The number of cells at the start of the line covered by a selected tab in the lines above
+func (self *Screen) cells_of_selected_tab(sc *selected_cells, line Line, y int) uint {
+	ans, dy, x := line.cells_of_tab_from_lines_above(func(dy int) ([]Cell, bool) { return self.scrollback_row_cells(y + dy), true })
+	if ans > 0 && y+dy >= sc.y_start && sc.is_selected(y+dy, x) {
+		return ans
+	}
+	return 0
+}
+
 // The text in the selection, one string per line of it. Wrapped lines are
 // not joined, but have no trailing newline.
 func (self *Screen) text_for_range(sel *Selection, insert_newlines, strip_trailing_whitespace bool) []string {
@@ -1054,22 +1082,9 @@ func (self *Screen) text_for_range(sel *Selection, insert_newlines, strip_traili
 	var buf []rune
 	for y := min_y; y < y_limit; y++ {
 		line := self.range_line(y)
-		x_limit, x_start := uint(len(line.Cells)), uint(0)
-		for x_limit > 0 && !sc.is_selected(y, x_limit-1) {
-			x_limit--
-		}
-		for x_start < x_limit && !sc.is_selected(y, x_start) {
-			x_start++
-		}
-		is_only_whitespace_line := false
-		// Don't strip trailing whitespace from soft-wrapped lines as those spaces
-		// are part of the original text content that continues on the next line
-		line_is_continued := x_limit == uint(len(line.Cells)) && line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
-		if strip_trailing_whitespace && !line_is_continued {
-			if new_limit := limit_without_trailing_whitespace(line, x_limit); new_limit != x_limit {
-				x_limit = new_limit
-				is_only_whitespace_line = new_limit <= x_start
-			}
+		x_start, x_limit, is_only_whitespace_line := selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace)
+		if y > min_y && x_start == 0 && !sel.rectangle_select {
+			x_start = min(x_limit, self.cells_of_selected_tab(&sc, line, y))
 		}
 		is_first_line, is_last_line := y == min_y, y+1 >= y_limit
 		add_trailing_newline := insert_newlines && !is_last_line
@@ -1085,9 +1100,11 @@ func (self *Screen) text_for_range(sel *Selection, insert_newlines, strip_traili
 				for end < x_limit && sc.is_selected(y, end) {
 					end++
 				}
-				buf = self.unicode_in_range(buf, line, y, x_start, end, add_trailing_newline, !is_first_line)
+				buf = self.unicode_in_range(buf, line, y, x_start, end, false, !is_first_line)
 				x_start = max(x_start+1, end)
 			}
+			// the line break after the text, also when there is none in the selected columns
+			buf = self.unicode_in_range(buf, line, y, x_limit, x_limit, add_trailing_newline, false)
 		}
 		ans = append(ans, string(buf))
 	}
@@ -1115,26 +1132,14 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 		line := self.range_line(y)
 		s.bidi_row_start(line)
 		bidi_continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0 && y+1 < y_limit
-		x_limit, x_start := uint(len(line.Cells)), uint(0)
-		for x_limit > 0 && !sc.is_selected(y, x_limit-1) {
-			x_limit--
+		x_start, x_limit, is_only_whitespace_line := selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace)
+		if y > min_y && x_start == 0 && !sel.rectangle_select {
+			x_start = min(x_limit, self.cells_of_selected_tab(&sc, line, y))
 		}
-		for x_start < x_limit && !sc.is_selected(y, x_start) {
-			x_start++
-		}
-		is_only_whitespace_line := false
-		line_is_continued := x_limit == uint(len(line.Cells)) && line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
-		if strip_trailing_whitespace && !line_is_continued {
-			if new_limit := limit_without_trailing_whitespace(line, x_limit); new_limit != x_limit {
-				x_limit = new_limit
-				is_only_whitespace_line = new_limit <= x_start
-			}
-		}
-		if x_limit <= x_start && (is_only_whitespace_line || line_is_empty(line)) {
+		if x_limit <= x_start {
+			need_newline_before := need_newline
 			// we want a newline on only whitespace lines even if they are continued
-			if insert_newlines {
-				need_newline = true
-			}
+			need_newline = insert_newlines && (is_only_whitespace_line || line_is_empty(line) || line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() == 0)
 			if s.bidi_open != 0 {
 				// No text of the paragraph is written here, so its controls are
 				// not opened here. Those written are reset before the newline,
@@ -1146,7 +1151,7 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 					s.bidi_close()
 					has_escape_codes = true
 				}
-				if need_newline {
+				if need_newline_before {
 					s.Output = append(s.Output, '\n')
 				}
 				if bidi_continued {
@@ -1158,7 +1163,7 @@ func (self *Screen) ansi_for_range(sel *Selection, insert_newlines, strip_traili
 			switch {
 			case len(s.Output) > 0:
 				ans = append(ans, string(s.Output))
-			case need_newline:
+			case need_newline_before:
 				ans = append(ans, "\n")
 			default:
 				ans = append(ans, "")
@@ -1287,21 +1292,21 @@ func (self *Screen) SelectionFlags() []uint8 {
 	return ans
 }
 
+// Whether there are no cells in the iteration data. Matches iteration_data_is_empty()
+func (self *Screen) iteration_data_is_empty(idata iteration_data) bool {
+	if idata.y >= idata.y_limit {
+		return true
+	}
+	has_cells := func(r x_range) bool { return r.x < min(r.x_limit, self.columns) }
+	return !has_cells(idata.first) && !(has_cells(idata.body) && idata.y_limit-idata.y > 2) && !has_cells(idata.last)
+}
+
 // Whether the selections have any cells. Matches screen_has_selection()
 func (self *Screen) HasSelection() bool {
 	for i := range self.selections.items {
 		s := &self.selections.items[i]
-		if s.is_empty() {
-			continue
-		}
-		idata := s.iteration_data(self.columns, -int(self.historybuf.Count()), int(self.scrolled_by))
-		if idata.y >= idata.y_limit {
-			continue
-		}
-		for _, r := range []x_range{idata.first, idata.body, idata.last} {
-			if r.x < min(r.x_limit, self.columns) {
-				return true
-			}
+		if !s.is_empty() && !self.iteration_data_is_empty(s.iteration_data(self.columns, -int(self.historybuf.Count()), 0)) {
+			return true
 		}
 	}
 	return false

@@ -85,7 +85,8 @@ func (self *Screen) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) 
 			self.Cursor.X = 0
 			self.Cursor.Y++
 		}
-		if self.Cursor.Y > self.margin_bottom {
+		// As for line feeds, nothing is scrolled when starting below the scroll region
+		if y <= self.margin_bottom && self.Cursor.Y > self.margin_bottom {
 			self.scroll_past_image(self.Cursor.Y - self.margin_bottom)
 		}
 		self.ensure_bounds(false, in_margins)

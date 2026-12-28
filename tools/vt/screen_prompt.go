@@ -265,14 +265,21 @@ search:
 // A blank line at the cursor, where output starts, must be preserved by
 // reflow, so a dummy char is inserted. Returns true if it was.
 func (self *Screen) preserve_blank_output_start_line(cursor *Cursor, lb *LineBuf) bool {
-	if cursor.X == 0 && cursor.Y < lb.ynum && !(cursor.Y > 0 && lb.LineEndsWithContinuation(cursor.Y-1)) {
-		if cells := lb.cells_for_line(cursor.Y); !cells[0].HasText() {
-			cells[0].SetChar('<')
-			cursor.X++
-			return true
+	if cursor.X != 0 || cursor.Y >= lb.ynum || (cursor.Y > 0 && lb.LineEndsWithContinuation(cursor.Y-1)) {
+		return false
+	}
+	if cursor.Y == 0 && lb == self.main_linebuf && self.historybuf.EndsWithWrap() {
+		return false
+	}
+	// only blank lines after the last line with text are not preserved by reflow
+	for y := cursor.Y; y < lb.ynum; y++ {
+		if xlimit_for_line(lb.cells_for_line_readonly(y)) > 0 {
+			return false
 		}
 	}
-	return false
+	lb.cells_for_line(cursor.Y)[0].SetChar('<')
+	cursor.X++
+	return true
 }
 
 // The cursor was moved past the marker, so the marker is just before it. It is
@@ -287,6 +294,10 @@ func remove_blank_output_line_reservation_marker(cursor *Cursor, lb *LineBuf) {
 	x := uint(0)
 	if cursor.X > 0 {
 		x = min(cursor.X, lb.xnum) - 1
+	}
+	// the cursor is kept inside the row when the marker is in its last cell
+	if cursor.X+1 == lb.xnum && is_marker(cursor.X) {
+		x = cursor.X
 	}
 	if !is_marker(x) {
 		x = 0
