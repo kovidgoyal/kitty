@@ -42,3 +42,16 @@ func TestPagerHistoryWriteText(t *testing.T) {
 		}
 	}
 }
+
+// Removing the escape codes from the text of the pager history keeps the text
+func TestPagerHistoryPlainText(t *testing.T) {
+	s, err := NewScreen(2, 20, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetScrollbackPagerHistorySize(1024)
+	s.historybuf.PagerHistoryWrite("\x1b[31ma \x1b[Db\x1b]66;;c\a\x1b]66;s=2:w=1;dé\a\x1b]66;s=2:y=1;e\a\x1b]66;x=1;f\a \x1b]8;;http://x\x1b\\g\x1b]8;;\x1b\\\x1b[m")
+	if got, want := s.pager_history_text(false, false), "abcdé g"; got != want {
+		t.Fatalf("want %q got %q", want, got)
+	}
+}

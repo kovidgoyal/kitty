@@ -162,8 +162,9 @@ func (self *Screen) history_text_lines(continues_previous bool) text_lines {
 }
 
 var kitty_ansi_pat = sync.OnceValue(func() *regexp.Regexp {
-	// The escape codes of the ANSI text kitty writes, not suitable for removing escape codes in general
-	return regexp.MustCompile(`\x1b(?:\[[0-9;:]*?m|\[8[hl]|\[\?2501[hl]|\[[02] k|\].*?\x1b\\)`)
+	// The escape codes of the ANSI text kitty writes, not suitable for removing escape codes in general. Replace with
+	// ${1} to keep the text of sized text, which is written once, by the cells with no x or y.
+	return regexp.MustCompile(`\x1b(?:\[[0-9;:]*?m|\[8[hl]|\[\?2501[hl]|\[[02] k|\]66;(?:[^;xy]*;([^\a\x1b\n]*)|[^;]*;[^\a\x1b\n]*)\a|\].*?\x1b\\)`)
 })
 
 // The pager history as text, without the escape codes unless as_ansi and without the \r at the ends of its lines
@@ -174,7 +175,8 @@ func (self *Screen) pager_history_text(as_ansi, wrap_markers bool) string {
 		ans = strings.ReplaceAll(ans, "\r", "")
 	}
 	if !as_ansi {
-		ans = kitty_ansi_pat().ReplaceAllString(ans, "")
+		// a space that is moved back over is removed too, strip_kitty_ansi() in C
+		ans = kitty_ansi_pat().ReplaceAllString(strings.ReplaceAll(ans, " \x1b[D", ""), "${1}")
 	}
 	return ans
 }
