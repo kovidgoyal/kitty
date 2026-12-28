@@ -267,6 +267,8 @@ Detailed list of changes
 
 - macOS: Show typing and scrolling sooner during continuous output or scrolling
 
+- Send key presses to programs without waiting for another thread to wake up
+
 - Show the resized contents of an OS window at once, instead of after
   :opt:`resize_debounce_time`, when it is resized in a single step, for example,
   by a window manager. On Linux programs are now also resized once at the start of

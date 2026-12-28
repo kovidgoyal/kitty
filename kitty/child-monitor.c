@@ -95,6 +95,8 @@ typedef struct {
     // domain, fd is then a socket connected to the daemon.
     pid_t pid;
     int exit_status;
+    // Set when something was written to the child and it has not sent anything since, cleared by the I/O thread
+    atomic_bool reaction_expected;
 } Child;
 
 static const Child EMPTY_CHILD = {0};
@@ -615,6 +617,7 @@ add_child(ChildMonitor *self, PyObject *args) {
 }
 
 static const unsigned write_buf_limit = 100 * 1024 * 1024;
+#define MAX_DIRECT_WRITE 256u
 
 static void
 compact_write_buf(Screen *screen) {
@@ -642,16 +645,27 @@ ensure_write_buf_space(Screen *screen, size_t sz, size_t limit) {
 }
 
 // Must be called with the children mutex held
-static Screen *
-screen_of_child(ChildMonitor *self, id_type id) {
+static Child *
+child_with_id(ChildMonitor *self, id_type id) {
     for (size_t i = 0; i < self->count; i++) {
-        if (children[i].id == id) return children[i].screen;
+        if (children[i].id == id) return children + i;
     }
     // the I/O thread might not have noticed newly added children yet
     for (size_t i = 0; i < add_queue_count; i++) {
-        if (add_queue[i].id == id) return add_queue[i].screen;
+        if (add_queue[i].id == id) return add_queue + i;
     }
     return NULL;
+}
+
+static bool write_to_child(Child *child);
+
+// Must be called with the children and the write mutex held
+static void
+write_soon(ChildMonitor *self, Child *child) {
+    // Write small amounts such as key presses here, as waking the I/O thread to do it delays them, noticeably so when
+    // the CPU is busy. Responses are sent by the I/O thread, which writes the ones to many queries together.
+    if (!global_state.parsing_input && child->pid > 0 && child->screen->write_buf_used <= MAX_DIRECT_WRITE && write_to_child(child)) return;
+    wakeup_io_loop(self, false);
 }
 
 #define schedule_write_to_child_generic(id, num, va_start, get_next_arg, va_end, found, too_much_data) \
@@ -665,7 +679,8 @@ screen_of_child(ChildMonitor *self, id_type id) {
     }                                                                                                  \
     va_end(ap);                                                                                        \
     children_mutex(lock);                                                                              \
-    for (Screen *screen = screen_of_child(self, id); screen; screen = NULL) {                          \
+    for (Child *child = child_with_id(self, id); child; child = NULL) {                                \
+        Screen *screen = child->screen;                                                                \
         screen_mutex(lock, write);                                                                     \
         if (!ensure_write_buf_space(screen, sz, write_buf_limit)) {                                    \
             too_much_data = true;                                                                      \
@@ -685,7 +700,7 @@ screen_of_child(ChildMonitor *self, id_type id) {
             screen->write_buf = PyMem_RawRealloc(screen->write_buf, screen->write_buf_sz);             \
             if (screen->write_buf == NULL) { fatal("Out of memory."); }                                \
         }                                                                                              \
-        if (screen->write_buf_used) wakeup_io_loop(self, false);                                       \
+        if (screen->write_buf_used) write_soon(self, child);                                           \
         screen_mutex(unlock, write);                                                                   \
     }                                                                                                  \
     children_mutex(unlock);
@@ -697,7 +712,8 @@ schedule_write_to_child_if_possible(id_type id, const char *data, size_t sz, boo
     *found = false;
     *too_much_data = false;
     size_t limit = write_buf_limit > keep_space ? write_buf_limit - keep_space : 0;
-    for (Screen *screen = screen_of_child(self, id); screen; screen = NULL) {
+    for (Child *child = child_with_id(self, id); child; child = NULL) {
+        Screen *screen = child->screen;
         screen_mutex(lock, write);
         if (!ensure_write_buf_space(screen, sz, limit)) {
             *too_much_data = true;
@@ -712,7 +728,7 @@ schedule_write_to_child_if_possible(id_type id, const char *data, size_t sz, boo
             screen->write_buf = PyMem_RawRealloc(screen->write_buf, screen->write_buf_sz);
             if (screen->write_buf == NULL) { fatal("Out of memory."); }
         }
-        if (screen->write_buf_used) wakeup_io_loop(self, false);
+        if (screen->write_buf_used) write_soon(self, child);
         screen_mutex(unlock, write);
     }
     children_mutex(unlock);
@@ -729,8 +745,9 @@ schedule_reply_to_child(id_type id, const struct iovec *parts, size_t num) {
     for (size_t i = 0; i < num; i++) sz += parts[i].iov_len;
     bool queued = false;
     children_mutex(lock);
-    Screen *screen = screen_of_child(self, id);
-    if (screen) {
+    Child *child = child_with_id(self, id);
+    if (child) {
+        Screen *screen = child->screen;
         screen_mutex(lock, write);
         if (screen->write_buf_used - screen->write_buf_start <= write_buf_limit && ensure_write_buf_space(screen, sz, SIZE_MAX)) {
             for (size_t i = 0; i < num; i++) {
@@ -856,8 +873,10 @@ static bool parse_input(ChildMonitor *self);
 static PyObject *
 parse_input_once(ChildMonitor *self, PyObject *a UNUSED) {
 #define parse_input_once_doc "parse_input_once() -> Call parse_input once. Returns True if any input was consumed."
-    if (parse_input(self)) { Py_RETURN_TRUE; }
-    Py_RETURN_FALSE;
+    global_state.parsing_input = true; // as in process_global_state()
+    const bool input_read = parse_input(self);
+    global_state.parsing_input = false;
+    return Py_NewRef(input_read ? Py_True : Py_False);
 }
 
 static void
@@ -2370,7 +2389,9 @@ process_global_state(void *data) {
 
     monotonic_t now = monotonic();
     if (global_state.has_pending_resizes) process_pending_resizes(now);
+    global_state.parsing_input = true;
     parse_input(self);
+    global_state.parsing_input = false;
     render(now);
 #ifdef __APPLE__
     if (has_cocoa_pending_actions) {
@@ -2607,10 +2628,14 @@ print_text(const unsigned char *text, ssize_t sz) {
 #endif
 
 
-static void
-write_to_child(int fd, Screen *screen) {
+// Returns true if everything queued for the child was written. Must be called with the write mutex held.
+static bool
+write_to_child(Child *child) {
     ssize_t ret = 0;
-    screen_mutex(lock, write);
+    const int fd = child->fd;
+    Screen *screen = child->screen;
+    // Before writing as the reaction can arrive before write() returns
+    child->reaction_expected = true;
     while (screen->write_buf_start < screen->write_buf_used) {
         ret = write(fd, screen->write_buf + screen->write_buf_start, screen->write_buf_used - screen->write_buf_start);
 #ifdef KITTY_PRINT_BYTES_SENT_TO_CHILD
@@ -2648,7 +2673,8 @@ write_to_child(int fd, Screen *screen) {
     // compact lazily to keep large pastes linear
     else if (screen->write_buf_start > pending)
         compact_write_buf(screen);
-    screen_mutex(unlock, write);
+    if (pending) child->reaction_expected = false;
+    return !pending;
 }
 
 // Input that arrives within INPUT_WAKEUP_MIN_INTERVAL of the last wakeup for input
@@ -2774,6 +2800,11 @@ io_loop(void *data) {
             for (i = 0; i < self->count; i++) {
                 if (children_fds[EXTRA_FDS + i].revents & (POLLIN | POLLHUP)) {
                     child_data_received = true;
+                    if (children[i].reaction_expected) {
+                        // Such as the echo of a key press or the next query of a program so parse it without delay
+                        children[i].reaction_expected = false;
+                        last_input_wakeup_at = 0;
+                    }
                     has_more = read_bytes(children_fds[EXTRA_FDS + i].fd, children[i].screen, &bytes_since_input_wakeup);
                     if (!has_more) {
                         // child is dead. The next iteration queues it and wakes the main thread.
@@ -2782,7 +2813,12 @@ io_loop(void *data) {
                         children_mutex(unlock);
                     }
                 }
-                if (children_fds[EXTRA_FDS + i].revents & POLLOUT) { write_to_child(children[i].fd, children[i].screen); }
+                if (children_fds[EXTRA_FDS + i].revents & POLLOUT) {
+                    screen = children[i].screen;
+                    screen_mutex(lock, write);
+                    write_to_child(children + i);
+                    screen_mutex(unlock, write);
+                }
                 if (children_fds[EXTRA_FDS + i].revents & POLLNVAL) {
                     // fd was closed
                     children_mutex(lock);

@@ -1293,7 +1293,7 @@ os._exit(0)
 
 # Common to the tests below, which run in their own process as they need a ChildMonitor
 DOMAIN_CONNECTION_PRELUDE = """
-import array, os, signal, socket, sys, time
+import array, os, select, signal, socket, sys, time
 from kitty.fast_data_types import ChildMonitor, Screen, close_connection_to_domain, send_message_to_domain, set_boss
 
 events = []
@@ -1416,6 +1416,34 @@ pid, s = domain()
 s.sendall(b'\\xff' * 16)
 wait_for(lambda: events, 'invalid message')
 assert events == [(pid, None)]
+print('ok', flush=True)
+os._exit(0)
+"""
+
+WRITING_KEYS = """
+# the I/O thread is not running yet, so only small writes to programs reach them
+def window(wid, pid):
+    a, b = socket.socketpair()
+    a.setblocking(False)
+    b.settimeout(10)
+    cm.add_child(wid, pid, a.detach(), Screen(None, 5, 20, 0, 10, 20, wid))
+    return b
+
+def received(s): return s.recv(4096) if select.select([s], [], [], 0)[0] else b''
+
+s, big, domain = window(1, os.getpid()), window(2, os.getpid()), window(3, 0)
+assert cm.needs_write(1, b'a')
+assert received(s) == b'a'
+assert cm.needs_write(1, b'b')
+assert received(s) == b'b'
+large = b'x' * 8192
+assert cm.needs_write(2, large)
+assert cm.needs_write(2, b'y')
+assert cm.needs_write(3, b'd')
+assert received(big) == received(domain) == b''
+cm.start()
+assert recv_exactly(big, len(large) + 1)[0] == large + b'y'
+assert recv_exactly(domain, 1)[0] == b'd'
 print('ok', flush=True)
 os._exit(0)
 """
@@ -1606,6 +1634,9 @@ class TestTalkThread(BaseTest):
 
     def test_domain_windows(self):
         self.assertEqual('', self.run_script(DOMAIN_CONNECTION_PRELUDE + DOMAIN_WINDOWS))
+
+    def test_writing_keys(self):
+        self.run_script(DOMAIN_CONNECTION_PRELUDE + WRITING_KEYS)
 
     def test_talk_thread_not_blocked_by_stalled_peer(self):
         self.run_script(TALK_THREAD_STALLED_PEER)

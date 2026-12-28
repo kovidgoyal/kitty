@@ -831,6 +831,7 @@ typedef struct GlobalState {
     bool has_render_frames;
     bool debug_rendering, debug_font_fallback;
     bool has_pending_resizes, has_pending_closes;
+    bool parsing_input;
     bool check_for_active_animated_images;
     struct {
         double x, y;
