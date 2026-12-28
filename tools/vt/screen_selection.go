@@ -1021,7 +1021,7 @@ func (self *Screen) unicode_in_range_with_row_above(dest []rune, line Line, abov
 				num_cells_to_skip = uint(dest[pos+1])
 			}
 			dest = dest[:pos+1]
-			for ; num_cells_to_skip > 0 && i+1 < limit && line.Cells[i+1].IsChar(' '); num_cells_to_skip-- {
+			for ; num_cells_to_skip > 0 && i+1 < limit && line.Cells[i+1].is_tab_filler(); num_cells_to_skip-- {
 				i++
 			}
 		}

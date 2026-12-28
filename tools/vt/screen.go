@@ -387,7 +387,12 @@ func (self *Screen) fill_tab_cells(x, diff uint) {
 	}
 	self.linebuf.note_written(self.Cursor.Y, x+diff)
 	for i := range cells {
-		cells[i].SetChar(' ')
+		c := &cells[i]
+		c.SetChar(' ')
+		// the cells after the tab cell, see is_tab_filler()
+		if c.W2.Is_multicell() == 0 {
+			c.W2.Set_natural_width(b2u8(i > 0))
+		}
 	}
 	var idx uint32
 	if diff < uint(len(self.tab_cache)) && self.tab_cache[diff] != 0 {

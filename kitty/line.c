@@ -639,13 +639,13 @@ cells_of_tab_from_lines_above(const Line *self, neighbour_row_func *neighbour_ro
     // The number of cells at the start of the line covered by a tab, at tab_x in the row dy below, that a resize wrapped.
     // Wider tabs are not looked for, as doing that for every row of a long line of spaces takes quadratic time
     enum { MAX_TAB_CELLS = 512 };
-    if (!cell_is_char(self->cpu_cells, ' ')) return 0;
+    if (!cell_is_tab_filler(self->cpu_cells)) return 0;
     index_type num_spaces = 0;
     const CPUCell *above;
     for (*dy = -1; num_spaces < MAX_TAB_CELLS && neighbour_row(neighbour_row_ctx, *dy, &above) && above && above[self->xnum - 1].next_char_was_wrapped;
          (*dy)--) {
         index_type x = self->xnum;
-        while (x && cell_is_char(above + x - 1, ' ')) x--;
+        while (x && cell_is_tab_filler(above + x - 1)) x--;
         num_spaces += self->xnum - x;
         if (!x) continue;
         const CPUCell *c = above + x - 1;
@@ -655,7 +655,7 @@ cells_of_tab_from_lines_above(const Line *self, neighbour_row_func *neighbour_ro
         if (lc.count < 2 || lc.chars[0] != '\t' || lc.chars[1] <= num_spaces) return 0;
         *tab_x = x - 1;
         const index_type limit = MIN(self->xnum, lc.chars[1] - num_spaces);
-        for (x = 1; x < limit && cell_is_char(self->cpu_cells + x, ' '); x++);
+        for (x = 1; x < limit && cell_is_tab_filler(self->cpu_cells + x); x++);
         return x;
     }
     return 0;
@@ -712,7 +712,7 @@ unicode_in_range(
         if (lc.chars[0] == '\t') {
             buf->len++;
             unsigned num_cells_to_skip_for_tab = lc.count > 1 ? lc.chars[1] : 0;
-            while (num_cells_to_skip_for_tab && i + 1 < limit && cell_is_char(self->cpu_cells + i + 1, ' ')) {
+            while (num_cells_to_skip_for_tab && i + 1 < limit && cell_is_tab_filler(self->cpu_cells + i + 1)) {
                 i++;
                 num_cells_to_skip_for_tab--;
             }
@@ -992,7 +992,7 @@ line_as_ansi(Line *self, ANSILineState *s, index_type start_at, index_type stop_
 
         index_type num_cells_to_skip_for_tab = text_in_cell_ansi(s, self, s->pos, skip_multiline_non_zero_lines);
         const CPUCell *next = self->cpu_cells + s->pos + 1;
-        while (num_cells_to_skip_for_tab && s->pos + 1 < s->limit && cell_is_char(next, ' ')) {
+        while (num_cells_to_skip_for_tab && s->pos + 1 < s->limit && cell_is_tab_filler(next)) {
             num_cells_to_skip_for_tab--;
             s->pos++;
             next++;
@@ -1398,7 +1398,7 @@ apply_mark(Line *line, const uint16_t mark, index_type *cell_pos, unsigned int *
     if (lc.chars[0]) {
         if (lc.chars[0] == '\t') {
             unsigned num_cells_to_skip_for_tab = lc.count > 1 ? lc.chars[1] : 0;
-            while (num_cells_to_skip_for_tab && x + 1 < line->xnum && cell_is_char(line->cpu_cells + x + 1, ' ')) {
+            while (num_cells_to_skip_for_tab && x + 1 < line->xnum && cell_is_tab_filler(line->cpu_cells + x + 1)) {
                 x++;
                 num_cells_to_skip_for_tab--;
                 MARK;

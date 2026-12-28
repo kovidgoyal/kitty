@@ -5305,6 +5305,8 @@ screen_tab(Screen *self) {
                 for (combining_type i = 0; i < diff; i++) {
                     CPUCell *c = cpu_cell + i;
                     cell_set_char(c, ' ');
+                    // the cells after the tab cell, see cell_is_tab_filler()
+                    if (!c->is_multicell) c->natural_width = i > 0;
                 }
                 char_type idx;
                 if (diff < arraysz(self->tab_cache.idx_plus_1) && self->tab_cache.idx_plus_1[diff]) idx = self->tab_cache.idx_plus_1[diff] - 1;
@@ -8701,7 +8703,7 @@ regex_line_append_row(Line *line, index_type y, ListOfChars *lc) {
         } else if (lc->chars[0] == '\t') {
             regex_line_append("\t", 1, x, y);
             unsigned num_cells_to_skip_for_tab = lc->count > 1 ? lc->chars[1] : 0;
-            while (num_cells_to_skip_for_tab && x + 1 < limit && cell_is_char(line->cpu_cells + x + 1, ' ')) {
+            while (num_cells_to_skip_for_tab && x + 1 < limit && cell_is_tab_filler(line->cpu_cells + x + 1)) {
                 x++;
                 num_cells_to_skip_for_tab--;
             }

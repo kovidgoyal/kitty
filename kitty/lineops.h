@@ -68,6 +68,13 @@ xlimit_for_line(const Line *line) {
 }
 
 static inline bool
+cell_is_tab_filler(const CPUCell *c) {
+    // Whether c is a space written by a tab, rather than one that is part of the
+    // text. They are marked with natural_width, which only multicell chars use.
+    return !c->is_multicell && c->natural_width && cell_is_char(c, ' ');
+}
+
+static inline bool
 blanks_are_text(index_type num_blanks, const CPUCell *next_line, index_type xnum) {
     // Whether the blanks at the end of a line that continues on next_line are part of
     // the text, for example, the cursor was moved over them to indent the text after

@@ -432,7 +432,7 @@ func (self *ANSIState) write_exact_tab(line Line, x uint, pos int, num uint) uin
 	n := num + 1
 	// up to the next cell with text, which was drawn over the tab after it
 	for i := uint(1); i < n; i++ {
-		if x+i >= uint(len(line.Cells)) || (line.Cells[x+i].HasText() && !line.Cells[x+i].IsChar(' ')) {
+		if x+i >= uint(len(line.Cells)) || (line.Cells[x+i].HasText() && !line.Cells[x+i].is_tab_filler()) {
 			n = i
 			break
 		}
@@ -702,7 +702,7 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 				self.prev_style = *cs
 			}
 		}
-		for n := self.text_in_cell(line, pos, skip_multiline_non_zero_lines); n > 0 && pos+1 < limit && cells[pos+1].IsChar(' '); n-- {
+		for n := self.text_in_cell(line, pos, skip_multiline_non_zero_lines); n > 0 && pos+1 < limit && cells[pos+1].is_tab_filler(); n-- {
 			pos++
 		}
 		if self.exact_pending && self.wrote_text {

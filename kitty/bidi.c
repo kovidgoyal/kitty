@@ -164,7 +164,7 @@ feed_row(BidiScratch *s, const CPUCell *cells, index_type cols, const TextCache 
             if (ch != '\t') continue;
             // The cells the tab skipped, while they hold the spaces it wrote, are fed as it is: at the paragraph level (L1) they
             // keep the text after the tab at the tab stop, as with bidi mode off
-            for (unsigned k = tab_cell_skip(c, tc); k && col + 1 < end && cell_is_char(cells + col + 1, ' '); k--) {
+            for (unsigned k = tab_cell_skip(c, tc); k && col + 1 < end && cell_is_tab_filler(cells + col + 1); k--) {
                 *text++ = '\t';
                 *cell_of_char++ = ++col;
             }

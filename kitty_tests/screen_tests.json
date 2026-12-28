@@ -421,6 +421,17 @@
       {"ops": [["start_selection", 4, 0, false, 0, false], ["update_selection", 0, 1, true], ["has_selection"]], "result": false},
       {"ops": [["update_selection", 0, 1, false], ["has_selection"]], "result": true}
     ]},
+    {"name": "spaces_typed_over_a_tab", "steps": [
+      {"comment": "typed over the cells of a tab split by a resize", "screen": {"cols": 20, "lines": 4, "scrollback": 5}, "input": "abc\\tZ"},
+      {"ops": [["resize", 4, 5]]},
+      {"input": "\\x1b[2;1H    Q", "as_text": {"": "abc\t    Q\n\n"}},
+      {"ops": [["resize", 4, 20]], "as_text": {"": "abc\t    Q\n\n\n"}},
+      {"comment": "rewritten after erasing", "screen": {"cols": 20, "lines": 4, "scrollback": 5}, "input": "abc\\tZ"},
+      {"ops": [["resize", 4, 5]]},
+      {"input": "\\x1b[2;1H\\x1b[2K     indented", "as_text": {"": "abc\t     indented"}},
+      {"ops": [["resize", 4, 20]], "as_text": {"": "abc\t     indented\n\n\n"}},
+      {"comment": "typed over the cells of a tab", "screen": {"cols": 20, "lines": 4}, "input": "abc\\tZ\\x1b[1;5H  Q", "as_text": {"": "abc\t  Q Z\n\n\n"}}
+    ]},
     {"name": "selecting_blanks_at_the_end_of_wrapped_lines", "screen": {"cols": 40, "lines": 6, "scrollback": 5}, "steps": [
       {"comment": "Blanks at the wrap", "screen": {}, "input": "left\\x1b[17Gright"},
       {"ops": [["resize", 6, 9], ["start_selection", 0, 0], ["update_selection", 8, 5, false], ["text_for_selection"]], "result": ["left     ", "       ri", "ght"]},

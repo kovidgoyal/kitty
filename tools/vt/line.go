@@ -185,7 +185,7 @@ func (self Line) AppendText(dest []rune, skip_zero_cells bool) []rune {
 				num_cells_to_skip = uint(dest[start+1])
 			}
 			dest = dest[:start+1]
-			for ; num_cells_to_skip > 0 && i+1 < xlimit && self.Cells[i+1].IsChar(' '); num_cells_to_skip-- {
+			for ; num_cells_to_skip > 0 && i+1 < xlimit && self.Cells[i+1].is_tab_filler(); num_cells_to_skip-- {
 				i++
 			}
 		}
@@ -198,13 +198,13 @@ func (self Line) AppendText(dest []rune, skip_zero_cells bool) []rune {
 func (self Line) cells_of_tab_from_lines_above(neighbour_row func(dy int) ([]Cell, bool)) (ans uint, dy int, tab_x uint) {
 	xnum, num_spaces := uint(len(self.Cells)), uint(0)
 	// Wider tabs are not looked for, as doing that for every row of a long line of spaces takes quadratic time
-	for dy = -1; num_spaces < 512 && self.Cells[0].IsChar(' '); dy-- {
+	for dy = -1; num_spaces < 512 && self.Cells[0].is_tab_filler(); dy-- {
 		above, known := neighbour_row(dy)
 		if !known || above == nil || above[xnum-1].W1.Next_char_was_wrapped() == 0 {
 			break
 		}
 		x := xnum
-		for x > 0 && above[x-1].IsChar(' ') {
+		for x > 0 && above[x-1].is_tab_filler() {
 			x--
 		}
 		num_spaces += xnum - x
@@ -214,7 +214,7 @@ func (self Line) cells_of_tab_from_lines_above(neighbour_row func(dy int) ([]Cel
 		if c := &above[x-1]; c.Ch.Is_idx() != 0 && c.W2.Is_multicell() == 0 {
 			if chars := self.append_cell_text(nil, c); len(chars) > 1 && chars[0] == '\t' && uint(chars[1]) > num_spaces {
 				limit := min(xnum, uint(chars[1])-num_spaces)
-				for ans = 1; ans < limit && self.Cells[ans].IsChar(' '); ans++ {
+				for ans = 1; ans < limit && self.Cells[ans].is_tab_filler(); ans++ {
 				}
 				return ans, dy, x - 1
 			}
