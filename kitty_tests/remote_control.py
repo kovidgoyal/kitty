@@ -1334,9 +1334,12 @@ def recv_frame(s):
     assert not more, 'fds must arrive with the first byte of a message'
     return data, fds
 
-def domain():
+def domain(buffer_size=0):
     a, b = socket.socketpair()
     b.settimeout(10)
+    if buffer_size:
+        a.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, buffer_size)
+        b.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, buffer_size)
     return cm.inject_peer(a.detach(), True), b
 """
 
@@ -1491,22 +1494,29 @@ for i in range(200):
     assert deaths == [(2, False, 0, True)], deaths
     s.close()
 
-# requests made just before quitting are sent
-pid, s = domain()
-big = os.urandom(1024 * 1024)
-assert send_message_to_domain(pid, big)
+# requests made just before quitting are sent. kitty waits only a short while
+# for this when quitting, so the reader must be running before then and, as the
+# default buffers are tiny on macOS, must not need many reads.
+pid, s = domain(256 * 1024)
+big = os.urandom(1024 * 1024)  # does not fit in the buffers
 # read in another process as shutdown_monitor() does not release the GIL. The
 # child only reads, so it is safe to fork, even though the I/O thread is running.
 # It reports over a pipe as the I/O thread can reap it.
+start_r, start_w = os.pipe()
 result_r, result_w = os.pipe()
 import warnings
 with warnings.catch_warnings():
     warnings.simplefilter('ignore', DeprecationWarning)
     child = os.fork()
 if child == 0:
+    os.write(result_w, b'r')
+    os.read(start_r, 1)
     os.write(result_w, b'y' if recv_frame(s) == (big, []) else b'n')
     os._exit(0)
 os.close(result_w)
+assert os.read(result_r, 1) == b'r'
+assert send_message_to_domain(pid, big)
+os.write(start_w, b's')
 cm.shutdown_monitor()
 assert os.read(result_r, 1) == b'y'
 print('ok', flush=True)
