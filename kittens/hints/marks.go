@@ -203,13 +203,6 @@ func linenum_group_processor(gd map[string]string) {
 var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 	return map[string]PostProcessorFunc{
 		"url": func(text string, s, e int) (int, int) {
-			if s > 4 && text[s-5:s] == "link:" { // asciidoc URLs
-				url := text[s:e]
-				idx := strings.LastIndex(url, "[")
-				if idx > -1 {
-					e -= len(url) - idx
-				}
-			}
 			// truncate url at closing bracket/quote, looking only in the URL
 			// so that it is never extended into the text after it
 			if s > 0 && e <= len(text) {
@@ -382,6 +375,19 @@ func url_excluded_characters_as_ranges_for_regex(extra_excluded string) string {
 
 }
 
+// The pattern matching URLs. Square brackets are matched only around an IPv6
+// address used as the host, elsewhere they end the URL.
+func url_pattern(prefixes, excluded_characters string) string {
+	url_char := `[^` + url_excluded_characters_as_ranges_for_regex(excluded_characters) + `]`
+	rest := url_char + `{3,}`
+	if !strings.ContainsAny(excluded_characters, `[]`) {
+		userinfo_char := `[^` + url_excluded_characters_as_ranges_for_regex(excluded_characters+`/?#`) + `]`
+		ipv6_host := `\[[0-9a-fA-F.]*:[0-9a-fA-F:.]*(?:%[0-9a-zA-Z_.~-]+)?\]`
+		rest = fmt.Sprintf(`(?:(?:%s*@)?%s%s*|%s)`, userinfo_char, ipv6_host, url_char, rest)
+	}
+	return fmt.Sprintf(`(?:%s)://%s`, prefixes, rest)
+}
+
 func functions_for(opts *Options) (pattern string, post_processors []PostProcessorFunc, group_processors []GroupProcessorFunc, err error) {
 	switch opts.Type {
 	case "url":
@@ -409,7 +415,7 @@ func functions_for(opts *Options) (pattern string, post_processors []PostProcess
 			}
 		}
 		prefixes := strings.Join(utils.Map(regexp.QuoteMeta, url_prefixes.AsSlice()), "|")
-		pattern = fmt.Sprintf(`(?:%s)://[^%s]{3,}`, prefixes, url_excluded_characters_as_ranges_for_regex(url_excluded_characters))
+		pattern = url_pattern(prefixes, url_excluded_characters)
 		post_processors = append(post_processors, PostProcessorMap()["url"])
 	case "path":
 		pattern = path_regex()

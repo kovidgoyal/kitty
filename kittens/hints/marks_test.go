@@ -81,6 +81,21 @@ func TestHintMarking(t *testing.T) {
 	r("(https://a.com/f(x(1))(2)/y) z", "https://a.com/f(x(1))(2)/y")
 	r("(https://a.com/a_(b)c) d", "https://a.com/a_(b)c")
 	r("[https://a.com/x]", "https://a.com/x")
+	for _, x := range []string{
+		"http://[::1]", "http://[::1]:80/x", "http://u:p@[2001:db8::1]/x", "http://[fe80::1%25eth0]/", "http://[::ffff:1.2.3.4]",
+	} {
+		r(x, x)
+		r("["+x+"]", x)
+		r("("+x+").", x)
+		r("link:"+x+"[txt]", x)
+	}
+	r("http://a.com[1]", "http://a.com")
+	r("http://a.com/x@[::1]", "http://a.com/x@")
+	r("http://[::1]/a[0]", "http://[::1]/a")
+	r("http://[...] x")
+	opts.UrlExcludedCharacters = "["
+	r("http://[::1]/x")
+	opts.UrlExcludedCharacters = ""
 	r(`"`+u+`" (x)`, u)
 	r("<li>"+u+"x</li>", u+"x")
 	r("see `"+u+"x`, ok", u+"x")
