@@ -346,6 +346,8 @@ typedef struct {
 
     uint8_t *write_buf;
     size_t write_buf_sz, write_buf_used, write_buf_start;
+    // Data before this offset in write_buf does not count against its size limit, see schedule_reply_to_child()
+    size_t write_buf_unlimited_end;
     pthread_mutex_t write_buf_lock;
 
     CursorRenderInfo cursor_render_info;

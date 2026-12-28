@@ -1,12 +1,37 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2022, Kovid Goyal <kovid at kovidgoyal.net>
 
+import subprocess
 from base64 import standard_b64decode, standard_b64encode
 
 from kitty.clipboard import WriteRequest
+from kitty.constants import kitty_exe
 from kitty.fast_data_types import StreamingBase64Decoder
 
 from .base import BaseTest
+
+# Replies larger than the limit on data queued for a program are queued whole
+LARGE_REPLY = """
+import os
+from kitty.fast_data_types import ESC_OSC, ChildMonitor, Screen
+cm = ChildMonitor(lambda *a: None, None)
+r, w = os.pipe()
+s = Screen(None, 24, 80, 0, 10, 20, 1)
+# never started, so nothing is read
+cm.add_child(1, os.getpid(), w, s)
+chunk = b'x' * (1024 * 1024)
+assert s.send_large_reply_to_child(ESC_OSC, [chunk] * 101)
+size = s.write_buf_used
+assert size == 101 * (len(chunk) + 4), size
+# later replies are queued after it rather than being dropped
+assert s.send_escape_code_to_child(ESC_OSC, 'after')
+assert s.write_buf_used == size + len('after') + 4
+# another large reply is refused while the first is unread
+assert not s.send_large_reply_to_child(ESC_OSC, [chunk])
+assert s.write_buf_used == size + len('after') + 4
+print('ok', flush=True)
+os._exit(0)
+"""
 
 
 class TestClipboard(BaseTest):
@@ -233,35 +258,36 @@ class TestClipboard(BaseTest):
         from unittest.mock import patch
 
         from kitty.clipboard import ClipboardRequestManager, ProtocolType, ReadRequest
-        from kitty.utils import MAX_QUEUED_DATA
 
-        received, timers = [], []
-        screen = SimpleNamespace(write_buf_used=0)
+        sent = []
+        busy = False
 
-        def send(code, data):
-            screen.write_buf_used += len(data)
-            received.append(data)
+        def send_large(code, payloads):
+            if not busy:
+                sent.extend(payloads)
+            return not busy
 
-        screen.send_escape_code_to_child = send
-        data = bytes(range(256)) * (3 * MAX_QUEUED_DATA // 256)
+        screen = SimpleNamespace(send_large_reply_to_child=send_large, send_escape_code_to_child=lambda code, data: sent.append(data))
+        data = bytes(range(256)) * 4096
         clipboard = SimpleNamespace(enabled=True, get_mime=lambda mime, output: output(data))
         boss = SimpleNamespace(clipboard=clipboard, window_id_map={1: SimpleNamespace(screen=screen)})
+        rr = ReadRequest(id='a', mime_types=('x/y',), protocol_type=ProtocolType.osc_5522)
         crm = ClipboardRequestManager(1)
-        with patch('kitty.clipboard.get_boss', lambda: boss), patch('kitty.clipboard.add_timer', lambda callback, *a: timers.append(callback)):
-            for q in 'abc':
-                crm.fulfill_read_request(ReadRequest(id=q, mime_types=('x/y',), protocol_type=ProtocolType.osc_5522), allowed=q != 'c')
-            self.assertTrue(timers)
-            while timers:
-                self.assertLess(screen.write_buf_used, MAX_QUEUED_DATA + 8192)
-                self.ae(len(timers), 1)
-                screen.write_buf_used = 0
-                timers.pop()()
-        self.ae(received.pop(), b'5522;type=read:status=EPERM:id=c')
-        middle = len(received) // 2
-        for q, responses in (b'a', received[:middle]), (b'b', received[middle:]):
-            self.ae(responses[0], b'5522;type=read:status=OK:id=' + q)
-            self.ae(responses[-1], b'5522;type=read:status=DONE:id=' + q)
-            self.assertTrue(b''.join(standard_b64decode(x.rpartition(b';')[2]) for x in responses[1:-1]) == data)
+        with patch('kitty.clipboard.get_boss', lambda: boss), patch('kitty.clipboard.log_error'):
+            crm.fulfill_read_request(rr)
+            # the whole reply is queued before returning
+            self.ae(sent[0], b'5522;type=read:status=OK:id=a')
+            self.ae(sent[-1], b'5522;type=read:status=DONE:id=a')
+            self.assertTrue(b''.join(standard_b64decode(x.rpartition(b';')[2]) for x in sent[1:-1]) == data)
+            del sent[:]
+            busy = True
+            crm.fulfill_read_request(rr)
+            self.ae(sent, [b'5522;type=read:status=EBUSY:id=a'])
+
+    def test_large_reply_to_child(self):
+        # a ChildMonitor cannot be created in the test process
+        cp = subprocess.run([kitty_exe(), '+runpy', LARGE_REPLY], capture_output=True, text=True, timeout=60)
+        self.ae(cp.stdout.strip(), 'ok', cp.stderr)
 
     def test_clipboard_invalid_base64(self):
         from kitty.clipboard import Clipboard, ClipboardRequestManager, ClipboardType, encode_mime

@@ -3,7 +3,6 @@
 
 import io
 import os
-from collections import deque
 from collections.abc import Callable, Mapping
 from enum import Enum, IntEnum
 from gettext import gettext as _
@@ -17,7 +16,6 @@ from .fast_data_types import (
     GLFW_CLIPBOARD,
     GLFW_PRIMARY_SELECTION,
     StreamingBase64Decoder,
-    add_timer,
     base64_decode,
     find_in_memoryview,
     get_boss,
@@ -26,7 +24,7 @@ from .fast_data_types import (
     set_clipboard_data_types,
 )
 from .typing_compat import WindowType
-from .utils import MAX_QUEUED_DATA, log_error, sanitize_control_codes
+from .utils import log_error, sanitize_control_codes
 
 READ_RESPONSE_CHUNK_SIZE = 4096
 
@@ -384,7 +382,6 @@ class ClipboardRequestManager:
         # the requests of an OSC 52 write that is being received in parts
         self.osc52_in_flight_write_requests: dict[ClipboardType, WriteRequest] | None = None
         self.granted_passwords: dict[str, GrantedPermission] = {}
-        self.read_responses: deque[bytes] = deque()
 
     def parse_osc_5522(self, data: memoryview) -> None:
         from .notifications import sanitize_id
@@ -681,10 +678,10 @@ class ClipboardRequestManager:
             return self.fulfill_legacy_read_request(rr, allowed)
         cp = get_boss().primary_selection if rr.is_primary_selection else get_boss().clipboard
         if not cp.enabled:
-            self.queue_read_responses([rr.encode_response(status='ENOSYS')])
+            self.send_read_response(rr, [rr.encode_response(status='ENOSYS')])
             return
         if not allowed:
-            self.queue_read_responses([rr.encode_response(status='EPERM')])
+            self.send_read_response(rr, [rr.encode_response(status='EPERM')])
             return
         responses = [rr.encode_response(status='OK')]
 
@@ -709,28 +706,20 @@ class ClipboardRequestManager:
             except Exception as e:
                 log_error(f'Failed to read requested mime type {mime} with error: {e}')
         responses.append(rr.encode_response(status='DONE'))
-        self.queue_read_responses(responses)
+        self.send_read_response(rr, responses)
 
-    def queue_read_responses(self, responses: list[bytes]) -> None:
-        waiting = len(self.read_responses)
-        # drop responses to a program that does not read them
-        if waiting <= 32768:
-            self.read_responses.extend(responses)
-        if not waiting:
-            self.send_read_responses()
-
-    def send_read_responses(self, timer_id: int | None = None) -> None:
-        w = get_boss().window_id_map.get(self.window_id)
-        while w is not None and self.read_responses:
-            if w.screen.write_buf_used > MAX_QUEUED_DATA:
-                add_timer(self.send_read_responses, 0.01, False)
-                break
-            w.screen.send_escape_code_to_child(ESC_OSC, self.read_responses.popleft())
+    def send_read_response(self, rr: ReadRequest, responses: list[bytes]) -> None:
+        if (w := get_boss().window_id_map.get(self.window_id)) is None:
+            return
+        # sent all at once so that replies to later queries cannot overtake it
+        if not w.screen.send_large_reply_to_child(ESC_OSC, responses):
+            log_error('Not sending clipboard data to a program that has not yet read what it was previously sent')
+            w.screen.send_escape_code_to_child(ESC_OSC, rr.encode_response(status='EBUSY'))
 
     def reject_read_request(self, rr: ReadRequest) -> None:
         if rr.protocol_type is ProtocolType.osc_52:
             return self.fulfill_legacy_read_request(rr, False)
-        self.queue_read_responses([rr.encode_response(status='EPERM')])
+        self.send_read_response(rr, [rr.encode_response(status='EPERM')])
 
     def fulfill_legacy_read_request(self, rr: ReadRequest, allowed: bool = True) -> None:
         cp = get_boss().primary_selection if rr.is_primary_selection else get_boss().clipboard
@@ -740,7 +729,9 @@ class ClipboardRequestManager:
             if cp.enabled and allowed:
                 text = cp.get_text()
             loc = 'p' if rr.is_primary_selection else 'c'
-            w.screen.send_escape_code_to_child(ESC_OSC, encode_osc52(loc, text))
+            # OSC 52 cannot report errors, so reply as if the clipboard is empty
+            if not w.screen.send_large_reply_to_child(ESC_OSC, [encode_osc52(loc, text).encode('ascii')]):
+                w.screen.send_escape_code_to_child(ESC_OSC, encode_osc52(loc, ''))
 
     def ask_to_read_clipboard(self, rr: ReadRequest) -> None:
         if rr.mime_types == (TARGETS_MIME,):

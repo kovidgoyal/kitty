@@ -11304,6 +11304,37 @@ send_escape_code_to_child(Screen *self, PyObject *args) {
     }
 }
 
+static PyObject *
+send_large_reply_to_child(Screen *self, PyObject *args) {
+    int code;
+    PyObject *payloads;
+    if (!PyArg_ParseTuple(args, "iO!", &code, &PyList_Type, &payloads)) return NULL;
+    const char *prefix, *suffix;
+    get_prefix_and_suffix_for_escape_code(code, &prefix, &suffix);
+    const Py_ssize_t num = PyList_GET_SIZE(payloads);
+    RAII_ALLOC(struct iovec, parts, malloc(sizeof(struct iovec) * 3 * MAX(1, num)));
+    if (!parts) return PyErr_NoMemory();
+    for (Py_ssize_t i = 0; i < num; i++) {
+        PyObject *t = PyList_GET_ITEM(payloads, i);
+        if (!PyBytes_Check(t)) {
+            PyErr_SetString(PyExc_TypeError, "payloads must be bytes");
+            return NULL;
+        }
+        if (!is_safe_reply(PyBytes_AS_STRING(t), PyBytes_GET_SIZE(t))) Py_RETURN_FALSE;
+        parts[3 * i] = (struct iovec){.iov_base = (void *)prefix, .iov_len = strlen(prefix)};
+        parts[3 * i + 1] = (struct iovec){.iov_base = PyBytes_AS_STRING(t), .iov_len = PyBytes_GET_SIZE(t)};
+        parts[3 * i + 2] = (struct iovec){.iov_base = (void *)suffix, .iov_len = strlen(suffix)};
+    }
+    bool written = false;
+    if (self->window_id) written = schedule_reply_to_child(self->window_id, parts, 3 * num);
+    if (self->test_child != Py_None) {
+        for (Py_ssize_t i = 0; i < 3 * num; i++) write_to_test_child(self, parts[i].iov_base, parts[i].iov_len);
+        written = true;
+    }
+    if (written) Py_RETURN_TRUE;
+    Py_RETURN_FALSE;
+}
+
 static void
 screen_mark_all(Screen *self) {
     for (index_type y = 0; y < self->main_linebuf->ynum; y++) {
@@ -12239,25 +12270,26 @@ static PyMethodDef methods[] = {
             MND(backspace, METH_NOARGS) MND(linefeed, METH_NOARGS) MND(carriage_return, METH_NOARGS) MND(set_tab_stop, METH_NOARGS)
                 MND(clear_tab_stop, METH_VARARGS) MND(reset_tab_stops, METH_NOARGS) MND(start_selection, METH_VARARGS)
                     MND(update_selection, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
-    MND(reverse_index, METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS)
-        MND(ignore_bells_for, METH_VARARGS) MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_VARARGS)
-            MND(current_key_encoding_flags, METH_NOARGS) MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS)
-                MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS) MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O)
-                    MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS) MND(send_escape_code_to_child, METH_VARARGS)
-                        MND(consume_activation_serial, METH_VARARGS) MND(pause_rendering, METH_VARARGS) MND(copy_images_for_pager, METH_VARARGS)
-                            MND(live_history_subscribe, METH_VARARGS) MND(live_history_read, METH_VARARGS) MND(wake_live_readers, METH_NOARGS)
-                                MND(live_history_unsubscribe, METH_O) MND(receive_images_for_pager, METH_NOARGS) MND(grant_image_read_token, METH_VARARGS) MND(
-                                    pager_virtual_placements, METH_NOARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
-                                    MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(
-                                        smooth_scroll_overflow, METH_VARARGS) MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS)
-                                        MND(registered_glyph_at, METH_VARARGS) MND(glyph_usage, METH_NOARGS) MND(toggle_alt_screen, METH_NOARGS)
-                                            MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O) MND(paste_bytes, METH_O) MND(focus_changed, METH_O)
-                                                MND(has_focus, METH_NOARGS) MND(has_activity_since_last_focus, METH_NOARGS) MND(copy_colors_from, METH_O)
-                                                    MND(set_marker, METH_VARARGS) MND(marked_cells, METH_NOARGS) MND(scroll_to_next_mark, METH_VARARGS)
-                                                        MND(update_only_line_graphics_data, METH_NOARGS) MND(bell, METH_NOARGS)
-                                                            MND(current_selections, METH_VARARGS) MND(update_graphics_layers, METH_NOARGS)
-                                                                MND(rendered_scroll_state, METH_NOARGS) MND(scrollbar_geometry, METH_NOARGS)
-                                                                    MND(has_scrollbar, METH_O) MND(is_selection_dirty, METH_NOARGS){
+    MND(reverse_index,
+        METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS) MND(ignore_bells_for, METH_VARARGS)
+        MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_VARARGS) MND(current_key_encoding_flags, METH_NOARGS)
+            MND(text_for_selection, METH_VARARGS) MND(text_for_marked_url, METH_VARARGS) MND(is_rectangle_select, METH_NOARGS) MND(scroll, METH_VARARGS)
+                MND(scroll_to_absolute, METH_O) MND(fractional_scroll, METH_O) MND(scroll_to_prompt, METH_VARARGS) MND(set_last_visited_prompt, METH_VARARGS)
+                    MND(send_escape_code_to_child, METH_VARARGS) MND(send_large_reply_to_child, METH_VARARGS) MND(consume_activation_serial, METH_VARARGS)
+                        MND(pause_rendering, METH_VARARGS) MND(copy_images_for_pager, METH_VARARGS) MND(live_history_subscribe, METH_VARARGS)
+                            MND(live_history_read, METH_VARARGS) MND(wake_live_readers, METH_NOARGS) MND(live_history_unsubscribe, METH_O)
+                                MND(receive_images_for_pager, METH_NOARGS) MND(grant_image_read_token, METH_VARARGS) MND(pager_virtual_placements, METH_NOARGS)
+                                    MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS) MND(smooth_scroll_to, METH_VARARGS) MND(
+                                        smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(smooth_scroll_overflow, METH_VARARGS)
+                                        MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS) MND(registered_glyph_at, METH_VARARGS)
+                                            MND(glyph_usage, METH_NOARGS) MND(toggle_alt_screen, METH_NOARGS) MND(reset_callbacks, METH_NOARGS)
+                                                MND(paste, METH_O) MND(paste_bytes, METH_O) MND(focus_changed, METH_O) MND(has_focus, METH_NOARGS)
+                                                    MND(has_activity_since_last_focus, METH_NOARGS) MND(copy_colors_from, METH_O) MND(set_marker, METH_VARARGS)
+                                                        MND(marked_cells, METH_NOARGS) MND(scroll_to_next_mark, METH_VARARGS)
+                                                            MND(update_only_line_graphics_data, METH_NOARGS) MND(bell, METH_NOARGS)
+                                                                MND(current_selections, METH_VARARGS) MND(update_graphics_layers, METH_NOARGS)
+                                                                    MND(rendered_scroll_state, METH_NOARGS) MND(scrollbar_geometry, METH_NOARGS) MND(
+                                                                        has_scrollbar, METH_O) MND(is_selection_dirty, METH_NOARGS){
                                                                         "select_graphic_rendition", (PyCFunction)_select_graphic_rendition, METH_VARARGS, ""},
 
     {NULL} /* Sentinel */

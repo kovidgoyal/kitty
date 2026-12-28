@@ -1355,6 +1355,9 @@ class Screen:
     def resize(self, width: int, height: int) -> None:
         pass
 
+    def send_large_reply_to_child(self, code: int, payloads: list[bytes]) -> bool:
+        pass
+
     def send_escape_code_to_child(self, code: int, text: Union[str, bytes, Tuple[Union[str, bytes], ...]]) -> bool:
         pass
 
