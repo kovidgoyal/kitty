@@ -55,6 +55,7 @@
 
 #define _GNU_SOURCE // for strdup() with glibc, has no effect on Darwin
 #include "../api.h"
+#include "../lag.h"
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -210,6 +211,15 @@ typedef struct RenderImage {
 // }}}
 
 // Surfaces {{{
+// An object because Metal can update it, from its own thread, after the surface is destroyed
+@interface PresentationLag : NSObject {
+    FrameLag lag;
+    _Atomic CFTimeInterval skip_requested_at;
+}
+- (void)frameCommittedAt:(CFTimeInterval)committed shownAt:(CFTimeInterval)shown;
+- (bool)takeSkip;
+@end
+
 typedef struct Surface {
     NSView *view;
     CAMetalLayer *layer;
@@ -223,6 +233,7 @@ typedef struct Surface {
     // Acquires the next drawable in another thread, started when one is presented
     NSInvocationOperation *next_drawable;
     CFTimeInterval presented_at;
+    PresentationLag *lag;
     struct Surface *prev, *next;
 } Surface;
 // }}}
@@ -426,7 +437,7 @@ void surface_destroy(void *driver, gpu_surface_t surface);
 bool make_surface_current(void *driver, gpu_surface_t surface);
 gpu_surface_t get_current_surface(void *driver);
 void surface_resize(void *driver, gpu_surface_t surface, uint32_t width, uint32_t height);
-bool surface_is_ready(void *driver, gpu_surface_t surface);
+bool surface_is_ready(void *driver, gpu_surface_t surface, bool *skip_refresh);
 bool surface_present(void *driver, gpu_surface_t surface);
 void surface_set_swap_interval(void *driver, gpu_surface_t surface, int interval);
 void surface_native_changed(void *driver, gpu_surface_t surface);

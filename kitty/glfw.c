@@ -4111,7 +4111,11 @@ cocoa_frame_request_callback(GLFWwindow *window) {
 
 void
 request_frame_render(OSWindow *w) {
-    glfwCocoaRequestRenderFrame(w->handle, cocoa_frame_request_callback);
+    // Frames that take long would miss the next refresh if started late
+    const monotonic_t now = monotonic();
+    if (now - w->last_render_frame_received_at > 3 * MONOTONIC_T_1e6 / 2) w->last_slow_render_at = now;
+    const bool without_delay = now - w->last_slow_render_at < 20 * MONOTONIC_T_1e6 || w->shader_anim.has_active_shaders;
+    glfwCocoaRequestRenderFrame(w->handle, without_delay, cocoa_frame_request_callback);
     // Track the oldest unanswered request, so that a display link that has
     // stopped delivering frames is detected even though frames are
     // re-requested after every render, see is_render_deferred_by_frame_pacing()

@@ -733,6 +733,7 @@ typedef struct OSWindow {
     id_type temp_font_group_id;
     enum RENDER_STATE render_state;
     monotonic_t last_render_frame_received_at, render_frame_requested_at, last_rendered_at;
+    monotonic_t last_slow_render_at; // when a frame last took long to draw after its refresh, including parsing the output for it
     // Whether to wake up the main loop when the next render frame arrives, as
     // something is waiting for it, see is_render_deferred_by_frame_pacing()
     bool tick_on_render_frame;

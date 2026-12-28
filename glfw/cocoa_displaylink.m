@@ -17,11 +17,15 @@
 
 #define DISPLAY_LINK_SHUTDOWN_CHECK_INTERVAL s_to_monotonic_t(30ll)
 #define MAX_NUM_OF_DISPLAYS 256
+// Anything committed well before the next refresh is shown at the same time, so frames are delivered this long after a
+// refresh, for them to include more recent input and output.
+#define MAX_FRAME_DELAY (4 * MONOTONIC_T_1e6)
 
 typedef struct _GLFWDisplayLinkNS {
     CADisplayLink *displayLink;
     CGDirectDisplayID displayID;
     monotonic_t lastRenderFrameRequestedAt, first_unserviced_render_frame_request_at;
+    atomic_bool no_delay;
     // Whether the link being stuck has been reported since it last delivered a frame
     bool stuck_reported;
 } _GLFWDisplayLinkNS;
@@ -107,7 +111,12 @@ run_on_display_link_thread(void (^block)(void)) {
 }
 
 - (void)displayLinkFired:(CADisplayLink *)sender {
-    atomic_store(&frame_periods[entry - displayLinks.entries], MAX(1, s_double_to_monotonic_t(sender.targetTimestamp - sender.timestamp)));
+    const monotonic_t period = s_double_to_monotonic_t(sender.targetTimestamp - sender.timestamp);
+    if (!atomic_load(&entry->no_delay)) {
+        const monotonic_t delay = MIN(MAX_FRAME_DELAY, period / 2) - s_double_to_monotonic_t(CACurrentMediaTime() - sender.timestamp);
+        if (delay > 0) nanosleep(&(struct timespec){.tv_nsec = delay}, NULL);
+    }
+    atomic_store(&frame_periods[entry - displayLinks.entries], MAX(1, period));
     CFRunLoopSourceSignal(frame_source);
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
@@ -219,7 +228,7 @@ _glfwShutdownDisplayLinks(unsigned long long timer_id UNUSED, void *user_data UN
 }
 
 void
-_glfwRequestRenderFrame(_GLFWwindow *w) {
+_glfwRequestRenderFrame(_GLFWwindow *w, bool without_delay) {
     CGDirectDisplayID displayID = displayIDForWindow(w);
     if (display_link_shutdown_timer) {
         _glfwPlatformUpdateTimer(display_link_shutdown_timer, DISPLAY_LINK_SHUTDOWN_CHECK_INTERVAL, true);
@@ -232,6 +241,7 @@ _glfwRequestRenderFrame(_GLFWwindow *w) {
         _GLFWDisplayLinkNS *dl = &displayLinks.entries[i];
         if (dl->displayID == displayID) {
             found_display_link = true;
+            atomic_store(&dl->no_delay, without_delay);
             // NSScreen may not have been available when the link was first
             // created, for example, if AppKit had not yet caught up with a
             // display configuration change, so try again.

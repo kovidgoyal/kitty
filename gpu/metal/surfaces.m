@@ -17,6 +17,17 @@ choose_native_visual(void *driver UNUSED, const GPUNativeWindow *native UNUSED, 
     return true;
 }
 
+@implementation PresentationLag
+- (void)frameCommittedAt:(CFTimeInterval)committed shownAt:(CFTimeInterval)shown {
+    if (frame_shown(&lag, committed, shown)) atomic_store(&skip_requested_at, CACurrentMediaTime());
+}
+- (bool)takeSkip {
+    const CFTimeInterval at = atomic_exchange(&skip_requested_at, 0);
+    // The output that was late might have ended
+    return at > 0 && CACurrentMediaTime() - at < 0.05;
+}
+@end
+
 static void
 forget_next_drawable(Surface *s) {
     [s->next_drawable release];
@@ -64,9 +75,11 @@ release_unused_drawables_later(Driver *d) {
 }
 
 bool
-surface_is_ready(void *driver, gpu_surface_t surface) {
+surface_is_ready(void *driver, gpu_surface_t surface, bool *skip_refresh) {
     Surface *s = AS_SURFACE(surface);
-    if (!s || s->next_drawable == nil) return true;
+    if (!s) return true;
+    if ((*skip_refresh = [s->lag takeSkip])) return false;
+    if (s->next_drawable == nil) return true;
     if (![s->next_drawable isFinished]) return false;
     if (has_next_drawable(s)) return true;
     acquire_next_drawable(s); // the last attempt timed out
@@ -149,6 +162,7 @@ surface_create(void *driver, const GPUNativeWindow *native, const GPUSurfaceConf
             return GPU_NULL_HANDLE;
         }
         s->view = [(NSView *)native->handle retain];
+        s->lag = [[PresentationLag alloc] init];
         [s->layer setDevice:d->device];
         [s->layer setPixelFormat:MTLPixelFormatBGRA8Unorm];
         // Drawables are read back and copied from, see read_pixels() and copy_to_texture()
@@ -186,6 +200,7 @@ surface_destroy(void *driver, gpu_surface_t surface) {
             [s->view setWantsLayer:NO];
             [s->view setLayer:nil];
         }
+        [s->lag release];
         [s->layer release];
         [s->view release];
     }
@@ -225,13 +240,15 @@ surface_present(void *driver, gpu_surface_t surface) {
     if (s->drawable == nil) return true; // nothing was rendered
     @autoreleasepool {
         if (d->rendering.texture == [s->drawable texture]) end_rendering(d);
+        PresentationLag *lag = s->lag;
+        const CFTimeInterval now = CACurrentMediaTime();
+        if (s->swap_interval > 0) [s->drawable addPresentedHandler:^(id<MTLDrawable> x) { [lag frameCommittedAt:now shownAt:[x presentedTime]]; }];
         // Presented once the command buffer has completed
         [command_buffer(d) presentDrawable:s->drawable];
         submit_commands(d, false);
         release_drawable(d, s);
         // During a live resize, which does not sync, the next one will have another size. Also, there
         // is one available without waiting unless frames are presented in quick succession.
-        const CFTimeInterval now = CACurrentMediaTime();
         if (s->swap_interval > 0 && now - s->presented_at < 0.06) {
             acquire_next_drawable(s);
             release_unused_drawables_later(d);

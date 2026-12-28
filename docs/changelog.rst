@@ -265,6 +265,8 @@ Detailed list of changes
   pager and choose-files kittens, which now also highlight kitty config and
   session files
 
+- macOS: Show typing and scrolling sooner during continuous output or scrolling
+
 - macOS: Use less CPU for blinking cursors and slow output
 
 - macOS: Fix all kitty windows freezing for up to a second when another

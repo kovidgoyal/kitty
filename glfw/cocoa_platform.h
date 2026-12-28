@@ -279,7 +279,7 @@ void *_glfwLoadLocalVulkanLoaderNS(void);
 void _glfwClearDisplayLinks(void);
 void _glfwRestartDisplayLinks(void);
 unsigned _glfwCreateDisplayLink(CGDirectDisplayID);
-void _glfwRequestRenderFrame(_GLFWwindow *w);
+void _glfwRequestRenderFrame(_GLFWwindow *w, bool without_delay);
 
 // event loop
 void _glfwCocoaPostEmptyEvent(void);

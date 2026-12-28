@@ -492,8 +492,9 @@ typedef struct GPUDriverAPI {
     // Inform the driver that the framebuffer of the native window was resized
     void (*surface_resize)(void *driver, gpu_surface_t surface, uint32_t width, uint32_t height);
     // Whether rendering can start without waiting for the window system to
-    // finish using previous frames. NULL if the driver cannot tell.
-    bool (*surface_is_ready)(void *driver, gpu_surface_t surface);
+    // finish using previous frames. NULL if the driver cannot tell. Sets
+    // skip_refresh if it is not ready so that frames stop waiting for one another.
+    bool (*surface_is_ready)(void *driver, gpu_surface_t surface, bool *skip_refresh);
     // Present the rendered contents of the surface on screen
     bool (*surface_present)(void *driver, gpu_surface_t surface);
     // Set the number of display refreshes to wait for when presenting the

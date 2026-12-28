@@ -366,7 +366,7 @@ getStyleMask(_GLFWwindow *window) {
 
 
 static void
-requestRenderFrame(_GLFWwindow *w, GLFWcocoarenderframefun callback) {
+requestRenderFrame(_GLFWwindow *w, bool without_delay, GLFWcocoarenderframefun callback) {
     if (!callback) {
         w->ns.renderFrameRequested = false;
         w->ns.renderFrameCallback = NULL;
@@ -374,14 +374,14 @@ requestRenderFrame(_GLFWwindow *w, GLFWcocoarenderframefun callback) {
     }
     w->ns.renderFrameCallback = callback;
     w->ns.renderFrameRequested = true;
-    _glfwRequestRenderFrame(w);
+    _glfwRequestRenderFrame(w, without_delay);
 }
 
 void
 _glfwRestartDisplayLinks(void) {
     _GLFWwindow *window;
     for (window = _glfw.windowListHead; window; window = window->next) {
-        if (window->ns.renderFrameRequested && window->ns.renderFrameCallback) { requestRenderFrame(window, window->ns.renderFrameCallback); }
+        if (window->ns.renderFrameRequested && window->ns.renderFrameCallback) { requestRenderFrame(window, false, window->ns.renderFrameCallback); }
     }
 }
 
@@ -788,7 +788,7 @@ report_fullscreen_change(_GLFWwindow *w, bool is_fullscreen) {
     if (window->ns.renderFrameRequested && window->ns.renderFrameCallback) {
         // Ensure that if the window changed its monitor, the display link
         // is running for the new monitor
-        requestRenderFrame(window, window->ns.renderFrameCallback);
+        requestRenderFrame(window, false, window->ns.renderFrameCallback);
     }
 }
 
@@ -4348,9 +4348,9 @@ glfwSetCocoaToggleFullscreenIntercept(GLFWwindow *handle, GLFWcocoatogglefullscr
 }
 
 GLFWAPI void
-glfwCocoaRequestRenderFrame(GLFWwindow *w, GLFWcocoarenderframefun callback) {
+glfwCocoaRequestRenderFrame(GLFWwindow *w, bool without_delay, GLFWcocoarenderframefun callback) {
     GLFW_GUARD_BEGIN;
-    requestRenderFrame((_GLFWwindow *)w, callback);
+    requestRenderFrame((_GLFWwindow *)w, without_delay, callback);
     GLFW_GUARD_END();
 }
 
