@@ -285,6 +285,34 @@ class TestTabBar(BaseTest):
             self.ae(clipboard.call_count, clipboard_calls)
             self.ae(boss.clipboard_buffers, buffers)
 
+    def test_borders_follow_tab_bar_when_reloading_config(self) -> None:
+        # The blank areas around the tab bar are drawn with the borders of the tabs
+        central, tab_bar = region(0, 20, 400, 400), region(0, 0, 400, 20)
+        with (
+            patch('kitty.tab_bar.cell_size_for_window', return_value=(10, 20)),
+            patch('kitty.tab_bar.viewport_for_window', return_value=(central, tab_bar, 400, 400, 10, 20)),
+            patch('kitty.tab_bar.pt_to_px', side_effect=lambda pts, *a: int(pts)),
+            patch('kitty.tab_bar.set_tab_bar_render_data'),
+        ):
+            self.set_options({'tab_bar_edge': TOP_EDGE})
+            tb = TabBar(1)
+            tb.layout()
+            drawn = [tb.blank_rects]
+            tab = SimpleNamespace(apply_options=lambda is_active: None, relayout_borders=lambda: drawn.append(tb.blank_rects))
+
+            class TM:
+                active_tab, tabs, tab_bar = tab, [tab], tb
+                update_tab_bar_data = Mock()
+                layout_tab_bar = staticmethod(tb.layout)
+
+                def __iter__(self):
+                    return iter(self.tabs)
+
+            self.set_options({'tab_bar_edge': TOP_EDGE, 'tab_bar_margin_width': 15.0})
+            TabManager.apply_options(TM())  # type: ignore
+        self.assertNotEqual(drawn[0], tb.blank_rects)
+        self.ae(drawn[-1], tb.blank_rects)
+
     def test_tab_bar_end_strip_colors(self) -> None:
         # The tab bar is 105 px long, holding cells of 10x20 px, leaving
         # strips of 2 and 3 px at its ends
@@ -877,6 +905,27 @@ class TestTabBar(BaseTest):
             tb.layout()
             tb.update(tuple(TabBarData(title=t, tab_id=i + 1, is_active=i == 0) for i, t in enumerate(titles)))
         return str(tb.screen.line(0)).rstrip()
+
+    def test_vertical_tab_bar_fade_with_long_last_line(self) -> None:
+        # A title that is too long is drawn twice, which must not move the tabs
+        self.set_options(
+            {'tab_bar_edge': LEFT_EDGE, 'tab_bar_style': 'fade', 'tab_title_max_lines': 2, 'tab_title_template': '{index}: sh\\n{title}', 'tab_title_wrap': 0}
+        )
+        with (
+            patch('kitty.tab_bar.cell_size_for_window', return_value=(10, 20)),
+            patch('kitty.tab_bar.viewport_for_window', return_value=(region(200, 0, 400, 120), region(0, 0, 200, 120), 400, 120, 10, 20)),
+            patch('kitty.tab_bar.set_tab_bar_render_data'),
+            patch('kitty.tab_bar.update_tab_bar_edge_colors', return_value=None),
+            patch('kitty.tab_bar.get_boss', return_value=DummyBoss()),
+        ):
+            tb = TabBar(1)
+            tb.layout()
+            for title in ('~', '~/work/a-long-directory', '~/work/a-long-directory/x', '~'):
+                tb.update(tuple(TabBarData(title=t, tab_id=i + 1, is_active=i == 0) for i, t in enumerate(('~', 'vim', title))))
+                lines = self.screen_lines(tb)
+                self.ae(['    1: sh', '~', '    2: sh', 'vim'], lines[:4], title)
+                self.assertIn('3: sh', lines[4])
+                self.ae(title[:10], lines[5][:10])
 
     def test_horizontal_tab_bar_uses_free_space(self) -> None:
         line = self.horizontal_tab_bar_line

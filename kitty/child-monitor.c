@@ -1683,7 +1683,7 @@ monitor_pid(PyObject *self UNUSED, PyObject *args) {
 
 static void
 report_reaped_pids(void) {
-    static ReapedPID pids[64];
+    static ReapedPID pids[arraysz(reaped_pids)];
     size_t i = 0;
     children_mutex(lock);
     if (reaped_pids_count) {

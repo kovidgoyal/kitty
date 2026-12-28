@@ -211,8 +211,7 @@ func main(_ *cli.Command, opts_ *Options, args []string) (rc int, err error) {
 		if !tc.KeyboardProtocol {
 			return fmt.Errorf("This terminal does not support the kitty keyboard protocol, or you are running inside a terminal multiplexer that is blocking querying for kitty keyboard protocol support. The diff kitten cannot function without it.")
 		}
-		h.on_capabilities_received(tc)
-		return nil
+		return h.on_capabilities_received(tc)
 	}
 	lp.OnWakeup = h.on_wakeup
 	lp.OnFinalize = func() string {

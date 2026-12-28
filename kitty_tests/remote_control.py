@@ -1546,6 +1546,35 @@ os._exit(0)
 """
 
 
+MONITOR_MANY_PROCESSES = (
+    MONITOR_EXITED_PROCESS.partition('p = ')[0]
+    + """
+r, w = os.pipe()
+pids = [subprocess.Popen(['/bin/cat'], stdin=r, stdout=subprocess.DEVNULL, start_new_session=True) for i in range(100)]
+pids = {p.pid: p for p in pids}
+for pid in pids: monitor_pid(pid)
+os.close(r), os.close(w)
+def is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+deadline = time.monotonic() + 10
+while any(map(is_running, pids)):
+    assert time.monotonic() < deadline, 'not reaped'
+    time.sleep(0.001)
+while len(deaths) < len(pids):
+    report_reaped_pids()
+    assert time.monotonic() < deadline, f'only {len(deaths)} deaths reported'
+    time.sleep(0.001)
+assert dict(deaths) == dict.fromkeys(pids, 0), deaths
+print('ok', flush=True)
+os._exit(0)
+"""
+)
+
+
 class TestTalkThread(BaseTest):
     def run_script(self, script, *args):
         # runpy executes code inside a function, so functions in it cannot see its
@@ -1561,6 +1590,9 @@ class TestTalkThread(BaseTest):
 
     def test_monitor_pid_of_exited_process(self):
         self.run_script(MONITOR_EXITED_PROCESS)
+
+    def test_monitor_pid_of_many_processes(self):
+        self.run_script(MONITOR_MANY_PROCESSES)
 
     def test_domain_windows(self):
         self.assertEqual('', self.run_script(DOMAIN_CONNECTION_PRELUDE + DOMAIN_WINDOWS))

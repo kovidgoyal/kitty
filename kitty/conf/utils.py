@@ -327,8 +327,8 @@ def parse_line(
             from fnmatch import fnmatchcase
 
             for x in os.environ:
-                if fnmatchcase(x, val):
-                    with currently_parsing.set_file(f'<env var: {x}>'):
+                if fnmatchcase(x, val) and not memory.seen(name := f'<env var: {x}>'):
+                    with currently_parsing.set_file(name):
                         _parse(
                             NamedLineIterator(os.path.join(base_path_for_includes, ''), iter(os.environ[x].splitlines())),
                             parse_conf_item,

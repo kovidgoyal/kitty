@@ -1058,7 +1058,7 @@ width(Line *self, PyObject *val) {
         return NULL;
     }
     const CPUCell *c = self->cpu_cells + x;
-    if (!cell_has_text(c)) return 0;
+    if (!cell_has_text(c)) return PyLong_FromUnsignedLong(0);
     unsigned long ans = 1;
     if (c->is_multicell) ans = c->x || c->y ? 0 : c->width;
     return PyLong_FromUnsignedLong(ans);

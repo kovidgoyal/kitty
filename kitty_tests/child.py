@@ -7,7 +7,9 @@ import signal
 import subprocess
 import tempfile
 import time
+import warnings
 from contextlib import suppress
+from functools import partial
 from select import select
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -354,6 +356,62 @@ class LaunchWrapperTest(BaseTest):
             self.ae(len(opened), num_fds)
             for fd in opened:
                 self.assertRaises(OSError, os.fstat, fd)
+
+    def test_shell_environment_when_shell_cannot_be_run(self):
+        from kitty.utils import read_resolved_shell_environment
+
+        with tempfile.NamedTemporaryFile() as f, patch('kitty.child.openpty') as openpty, patch('kitty.utils.log_error'):
+            os.chmod(f.name, 0o600)
+            for shell in ('/does/not/exist', f.name):
+                openpty.return_value = fds = os.openpty()
+                self.ae(dict(read_resolved_shell_environment.__wrapped__((shell,))), {})
+                for fd in fds:
+                    self.assertRaises(OSError, os.fstat, fd)
+
+    def test_failure_to_run_background_process(self):
+        import socket
+
+        from kitty.boss import Boss
+
+        errors, peer_fds, opened = [], [], []
+
+        def show_error(title, msg):
+            # opening the window showing the error reuses the fds that were closed
+            errors.append(msg)
+            opened.extend(os.pipe())
+
+        def inject_peer(fd):
+            peer_fds.append(fd)
+            return 1
+
+        boss = SimpleNamespace(show_error=show_error, encryption_public_key='key', peer_data_map={}, child_monitor=SimpleNamespace(inject_peer=inject_peer))
+        boss.add_fd_based_remote_control = partial(Boss.add_fd_based_remote_control, boss)
+        with patch('kitty.boss.is_wayland', return_value=False), patch('kitty.boss.thread_write') as thread_write:
+            Boss.run_background_process(boss, ['/nonexistent'], stdin=b'data', allow_remote_control=True)
+        self.assertFalse(thread_write.called)
+        self.ae(len(errors), 1)
+        with socket.socket(fileno=peer_fds[0]) as peer:
+            self.ae(peer.recv(1), b'')
+        for fd in opened:
+            os.close(fd)
+
+    def test_death_of_background_process_is_reported(self):
+        # Only the child monitor must reap a monitored process, so destroying
+        # its Popen object must not
+        from kitty.boss import Boss
+
+        pids = []
+
+        def wait_for_exit(pid):
+            pids.append(pid)
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+
+        boss = SimpleNamespace(background_process_death_notify_map={})
+        with patch('kitty.boss.is_wayland', return_value=False), patch('kitty.boss.monitor_pid', wait_for_exit), warnings.catch_warnings():
+            warnings.simplefilter('ignore', ResourceWarning)
+            Boss.run_background_process(boss, ['true'], notify_on_death=Mock())
+        self.ae(list(boss.background_process_death_notify_map), pids)
+        self.ae(os.waitpid(pids[0], 0), (pids[0], 0))
 
     def _recording(self, ans):
         def func(ctx):

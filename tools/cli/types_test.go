@@ -70,6 +70,22 @@ func TestCLIRequiredOptionValues(t *testing.T) {
 	}
 }
 
+func TestBoolResetOption(t *testing.T) {
+	opt, err := option_from_spec(OptionSpec{Name: "--no-thing -n", Type: "bool-reset"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if val := opt.parsed_value(); val != true {
+		t.Fatalf("Incorrect default value: %v", val)
+	}
+	for _, flag := range []string{"--no-thing", "-n"} {
+		opt.seen_option = flag
+		if err := opt.add_value(""); err != nil || opt.parsed_value() != false {
+			t.Fatalf("%s did not reset the option, error: %v", flag, err)
+		}
+	}
+}
+
 func TestCLIParsing(t *testing.T) {
 
 	rt := func(expected_cmd *Command, cmdline string, expected_options any, expected_args ...string) {

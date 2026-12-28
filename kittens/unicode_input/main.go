@@ -392,7 +392,7 @@ func (self *handler) draw_screen() {
 
 func (self *handler) on_text(text string, from_key_event, in_bracketed_paste bool) error {
 	err := self.rl.OnText(text, from_key_event, in_bracketed_paste)
-	if err != nil {
+	if err != nil || in_bracketed_paste { // the text is added only at the end of the paste
 		return err
 	}
 	self.refresh()

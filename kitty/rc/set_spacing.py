@@ -126,6 +126,7 @@ windows).
         windows = self.windows_for_payload(boss, window, payload_get)
         settings: dict[str, float | None] = payload_get('settings')
         dirtied_tabs = {}
+        tabs_with_dirtied_docks = {}
         from kitty.fast_data_types import get_options
 
         if payload_get('configured'):
@@ -137,9 +138,13 @@ windows).
                 tab = w.tabref()
                 if tab is not None:
                     dirtied_tabs[tab.id] = tab
+                    if tab.windows.is_in_os_window_dock(w):
+                        tabs_with_dirtied_docks[tab.id] = tab
 
         for tab in dirtied_tabs.values():
             tab.relayout()
+        for tab in tabs_with_dirtied_docks.values():
+            tab.os_window_docks_changed()
         return None
 
 

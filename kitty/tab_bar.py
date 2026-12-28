@@ -601,6 +601,7 @@ def draw_tab_with_fade(
     draw_data: DrawData, screen: Screen, tab: TabBarData, before: int, max_tab_length: int, index: int, is_last: bool, extra_data: ExtraData
 ) -> int:
     orig_bg = screen.cursor.bg
+    first_row = screen.cursor.y
     tab_bg = color_from_int(orig_bg >> 8)
     fade_colors = [as_rgb(color_as_int(alpha_blend(tab_bg, draw_data.default_bg, alpha))) for alpha in draw_data.alpha]
     for bg in fade_colors:
@@ -610,7 +611,11 @@ def draw_tab_with_fade(
     draw_title(draw_data, screen, tab, index, max(0, max_tab_length - 8))
     extra = screen.cursor.x - before - max_tab_length
     if extra > 0:
-        screen.cursor.x = before
+        for y in range(first_row, screen.cursor.y + 1) if screen.cursor.y > first_row else ():
+            # Clear the lines of the title, it is drawn again from its first line
+            screen.cursor.x, screen.cursor.y = 0, y
+            screen.draw(' ' * screen.columns)
+        screen.cursor.x, screen.cursor.y = before, first_row
         draw_title(draw_data, screen, tab, index, max(0, max_tab_length - 4))
         extra = screen.cursor.x - before - max_tab_length
         if extra > 0:

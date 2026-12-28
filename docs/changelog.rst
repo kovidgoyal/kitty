@@ -356,8 +356,24 @@ Detailed list of changes
   working directory settings for background processes (:pull:`11004`,
   :pull:`11194`, :pull:`11206`)
 
+- Fix the error not being shown when a background process that is given data on
+  its STDIN cannot be run
+
+- Remote control: Fix ``kitten @ run`` and
+  :option:`kitten @ launch --wait-for-child-to-exit` with ``--type=background``
+  sometimes never finishing, when the program exits quickly
+
+- Fix kitty failing to start if :opt:`env` is used with ``read_from_shell`` and the
+  shell is not executable
+
 - :ac:`save_as_session`: Document that with ``--use-foreground-process``, output
   from a running program can change which command is saved
+
+- Kittens: Fix the rest of an included config file being ignored after a line longer
+  than 64KB
+
+- Fix lines longer than 64KB breaking running of scripts without a shebang and reading
+  of MIME type and ssh settings
 
 - fish completion: Fix files not being completed when the word being completed
   contains quotes or backslashes, for example, inside a directory with a space
@@ -415,6 +431,50 @@ Detailed list of changes
   restored after logging out
 
 - Fix the text of multiline characters sometimes being repeated in the scrollback
+
+- Remote control: Fix ``kitten @ set-spacing`` on an OS window dock not resizing
+  the windows in the other tabs of the OS window until they are focused
+
+- Fix parts of the area around the tab bar not being drawn after changing the margins
+  of the tab bar and reloading the config
+
+- Linux: Fix desktop notifications with an expiry time longer than 24 days not
+  being shown
+
+- bash integration: Fix ``set -e`` or ``set -u`` in the bash startup files breaking the
+  integration or making the shell exit
+
+- Fix kitty freezing while the :doc:`transfer </kittens/transfer>` kitten
+  receives large files
+
+- Fix kitty freezing while a program reads large amounts of data, such as images,
+  from the clipboard, and parts of very large clipboard data being lost
+
+- transfer kitten: Fix files whose names are not valid UTF-8 not being transferred
+
+- choose-files kitten: Fix crashes in small windows and when there are no results, and
+  selecting a range of files using the wrong starting file
+
+- choose-files kitten: Fix files missing from the results when typing while the
+  filesystem is being scanned
+
+- Kittens: Fix pasting of large text being slow and backspace corrupting passwords
+  that have non-ASCII characters
+
+- remote-file kitten: Fix the end of pasted text being used as the answer to a question
+
+- Fix the transfer and choose-files kittens leaving temporary files behind when the
+  window they are running in is closed
+
+- Kittens: Fix the encoding of keys that are not ASCII sent to programs
+
+- bash integration: Fix kitty using the working directory last reported by a program
+  such as ssh for new windows, after the program exits
+
+- Fix long titles in a vertical tab bar with the ``fade`` style moving the other tabs
+  when :opt:`tab_title_max_lines` is more than one
+
+- diff kitten: Fix high CPU usage until the terminal replies to its queries
 
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off

@@ -975,6 +975,9 @@ func (h *Handler) onKeyEvent(ev *loop.KeyEvent) error {
 // onText handles typed characters, appending them to the search query.
 func (h *Handler) onText(text string, from_key_event bool, in_bracketed_paste bool) error {
 	h.query += text
+	if in_bracketed_paste {
+		return nil // will be called again at the end of the paste
+	}
 	h.updateFilter()
 	h.draw_screen()
 	return nil

@@ -624,7 +624,7 @@ func (self *handler) update_search() {
 func (self *handler) on_text(text string, a, b bool) error {
 	if self.state == SEARCHING {
 		err := self.rl.OnText(text, a, b)
-		if err != nil {
+		if err != nil || b { // the text is added only at the end of the paste
 			return err
 		}
 		self.update_search()

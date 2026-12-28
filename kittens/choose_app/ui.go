@@ -469,12 +469,12 @@ func (h *Handler) OnText(text string, from_key_event, in_bracketed_paste bool) e
 		return nil
 	}
 	if h.in_command_mode {
-		if err := h.cmd_rl.OnText(text, from_key_event, in_bracketed_paste); err != nil {
+		if err := h.cmd_rl.OnText(text, from_key_event, in_bracketed_paste); err != nil || in_bracketed_paste {
 			return err
 		}
 		return h.draw_screen()
 	}
-	if err := h.search_rl.OnText(text, from_key_event, in_bracketed_paste); err != nil {
+	if err := h.search_rl.OnText(text, from_key_event, in_bracketed_paste); err != nil || in_bracketed_paste {
 		return err
 	}
 	if err := h.set_query(h.search_rl.AllText()); err != nil {

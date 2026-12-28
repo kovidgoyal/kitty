@@ -1812,6 +1812,10 @@ parse_color(PyTypeObject *type UNUSED, PyObject *pspec) {
     if (!lower_cased) return NULL;
     Py_ssize_t len;
     const char *spec = PyUnicode_AsUTF8AndSize(lower_cased, &len);
+    if (!spec) { // contains surrogates
+        PyErr_Clear();
+        Py_RETURN_NONE;
+    }
     spec = trim_view(spec, &len);
     if (len < 2) Py_RETURN_NONE;
     // Remove trailing comments

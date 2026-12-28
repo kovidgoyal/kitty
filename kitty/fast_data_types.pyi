@@ -1239,6 +1239,7 @@ class Screen:
     color_profile: ColorProfile
     columns: int
     lines: int
+    write_buf_used: int
     focus_tracking_enabled: bool
     historybuf: HistoryBuf
     linebuf: LineBuf

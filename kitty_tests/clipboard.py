@@ -228,6 +228,41 @@ class TestClipboard(BaseTest):
         finally:
             set_boss(None)
 
+    def test_clipboard_read_large_data(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from kitty.clipboard import ClipboardRequestManager, ProtocolType, ReadRequest
+        from kitty.utils import MAX_QUEUED_DATA
+
+        received, timers = [], []
+        screen = SimpleNamespace(write_buf_used=0)
+
+        def send(code, data):
+            screen.write_buf_used += len(data)
+            received.append(data)
+
+        screen.send_escape_code_to_child = send
+        data = bytes(range(256)) * (3 * MAX_QUEUED_DATA // 256)
+        clipboard = SimpleNamespace(enabled=True, get_mime=lambda mime, output: output(data))
+        boss = SimpleNamespace(clipboard=clipboard, window_id_map={1: SimpleNamespace(screen=screen)})
+        crm = ClipboardRequestManager(1)
+        with patch('kitty.clipboard.get_boss', lambda: boss), patch('kitty.clipboard.add_timer', lambda callback, *a: timers.append(callback)):
+            for q in 'abc':
+                crm.fulfill_read_request(ReadRequest(id=q, mime_types=('x/y',), protocol_type=ProtocolType.osc_5522), allowed=q != 'c')
+            self.assertTrue(timers)
+            while timers:
+                self.assertLess(screen.write_buf_used, MAX_QUEUED_DATA + 8192)
+                self.ae(len(timers), 1)
+                screen.write_buf_used = 0
+                timers.pop()()
+        self.ae(received.pop(), b'5522;type=read:status=EPERM:id=c')
+        middle = len(received) // 2
+        for q, responses in (b'a', received[:middle]), (b'b', received[middle:]):
+            self.ae(responses[0], b'5522;type=read:status=OK:id=' + q)
+            self.ae(responses[-1], b'5522;type=read:status=DONE:id=' + q)
+            self.assertTrue(b''.join(standard_b64decode(x.rpartition(b';')[2]) for x in responses[1:-1]) == data)
+
     def test_clipboard_invalid_base64(self):
         from kitty.clipboard import Clipboard, ClipboardRequestManager, ClipboardType, encode_mime
         from kitty.fast_data_types import set_boss
