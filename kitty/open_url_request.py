@@ -123,10 +123,12 @@ def is_remote_url(req: Request, local_hostname: str) -> bool:
     # out the hostname or using localhost. A URL with the hostname of another
     # machine is remote, even if the machine id is the same, as machines cloned
     # from the same image can share it.
-    host = urlparse(req.url).netloc.partition(':')[0]
+    from .utils import host_of_netloc, is_loopback_name, is_same_host
+
+    host = host_of_netloc(urlparse(req.url).netloc)
     if not req.machine_id:
-        return host != local_hostname
-    return is_remote_machine(req.machine_id) or host not in ('', 'localhost', local_hostname)
+        return not is_same_host(host, local_hostname)
+    return is_remote_machine(req.machine_id) or not (is_loopback_name(host) or is_same_host(host, local_hostname))
 
 
 def query_reply(req: Request) -> str:

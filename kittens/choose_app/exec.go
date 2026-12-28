@@ -95,8 +95,7 @@ func NewTarget(path_or_url string) (Target, error) {
 	}
 	if u := url_for_target(path_or_url); u != nil {
 		if u.Scheme == "file" {
-			// Ignore any port, the same as is_remote_url() in open_url_request.py
-			if host := u.Hostname(); host != "" && host != "localhost" && host != utils.Hostname() {
+			if !utils.IsLocalHost(u.Hostname(), utils.Hostname()) {
 				return Target{}, fmt.Errorf("file URLs on remote hosts are not supported: %s", path_or_url)
 			}
 			if u.Path == "" {

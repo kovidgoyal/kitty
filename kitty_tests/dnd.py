@@ -854,6 +854,27 @@ class TestDnDProtocol(BaseTest):
         finally:
             os.unlink(fpath)
 
+    def test_uri_file_host(self) -> None:
+        """Only file URLs on this computer are read."""
+        import os
+        import tempfile
+
+        from kitty.utils import get_hostname
+
+        with tempfile.NamedTemporaryFile(delete=False) as f:
+            f.write(b'abc')
+        try:
+            uri_list = ''.join(f'file://{host}{f.name}\r\n' for host in (get_hostname().upper(), 'other.invalid')).encode()
+            with dnd_test_window() as (screen, cap):
+                self._setup_uri_drop(screen, cap, uri_list)
+                parse_bytes(screen, client_request_uri_data(2, 1))
+                events = parse_escape_codes_b64(cap.consume())
+                self.ae(b''.join(e['payload'] for e in events if e['type'] == 'r'), b'abc')
+                parse_bytes(screen, client_request_uri_data(2, 2))
+                self.ae([(e['type'], e['payload'].strip()) for e in self._get_events(cap)], [('R', b'EUNKNOWN')])
+        finally:
+            os.unlink(f.name)
+
     def test_uri_file_transfer_integrity(self) -> None:
         """File content is transferred byte-for-byte (binary integrity)."""
         import os

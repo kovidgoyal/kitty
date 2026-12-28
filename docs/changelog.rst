@@ -435,6 +435,10 @@ Detailed list of changes
   too many windows. Sessions that only partly fit now create as many of their
   windows as possible (:iss:`11244`)
 
+- When checking if a ``file://`` URL is on this computer, ignore the case of
+  the hostname, a trailing dot and any user name or port. Drag and drop to
+  terminal programs now also reads URLs that have the hostname of this computer
+
 - Clicking a ``file://`` URL that is in the text, rather than a hyperlink, no
   longer opens the file on this computer when it is on another one, instead the
   :doc:`remote file kitten </kittens/remote_file>` is used, as for hyperlinks.

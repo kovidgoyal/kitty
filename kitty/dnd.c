@@ -96,6 +96,27 @@ machine_id(void) {
     return ans;
 }
 
+static bool
+is_local_netloc(const char *netloc, size_t sz) {
+    bool ans = false;
+    RAII_PyObject(mname, PyUnicode_DecodeFSDefault("kitty.utils"));
+    if (mname) {
+        RAII_PyObject(module, PyImport_Import(mname));
+        if (module) {
+            RAII_PyObject(func, PyObject_GetAttrString(module, "is_local_netloc"));
+            if (func) {
+                RAII_PyObject(pynetloc, PyUnicode_DecodeFSDefaultAndSize(netloc, sz));
+                if (pynetloc) {
+                    RAII_PyObject(ret, PyObject_CallFunctionObjArgs(func, pynetloc, NULL));
+                    if (ret) ans = ret == Py_True;
+                }
+            }
+        }
+    }
+    if (PyErr_Occurred()) PyErr_Print();
+    return ans;
+}
+
 static void
 rmtree_best_effort(const char *relpath, int dirfd) {
     RAII_PyObject(mname, PyUnicode_DecodeFSDefault("kitty.utils"));
@@ -866,9 +887,8 @@ get_nth_file_url(const char *uri_list, size_t uri_list_sz, int n, char **path_ou
         return false;
     }
 
-    /* Host part must be empty or "localhost" */
-    size_t host_len = (size_t)(slash - rest);
-    if (host_len > 0 && !(host_len == 9 && strncasecmp(rest, "localhost", 9) == 0)) {
+    /* Host part must refer to this computer */
+    if (!is_local_netloc(rest, (size_t)(slash - rest))) {
         *error_out = "EUNKNOWN";
         return false;
     }

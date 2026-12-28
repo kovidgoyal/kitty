@@ -297,14 +297,15 @@ machine, over the SSH connection the program is running in.
 Without the machine id, the terminal can only guess whether the URL is from
 another machine, by comparing the hostname in a ``file:`` URL with its own.
 kitty treats such a URL as being from its own machine only when its hostname is
-exactly the hostname of the machine kitty runs on, and as being from another
+the hostname of the machine kitty runs on, and as being from another
 machine otherwise, including when the hostname is missing or is
 ``localhost``, as a program running over SSH uses those too. When the request
 has a machine id, the terminal compares it with its own: if they differ, the
 ``file:`` URL is from another machine, whatever its hostname. If they are the
 same, the URL is from the same machine, unless it has a hostname other than
 ``localhost`` or the hostname of the machine, as machine ids are not always
-unique, for instance, on cloned virtual machines. As in the :ref:`drag and drop
+unique, for instance, on cloned virtual machines. Hostnames are compared
+ignoring letter case, a trailing dot and any user name or port in the URL. As in the :ref:`drag and drop
 protocol <machine_id>`, a machine id with a version the terminal does not
 understand means a different machine. The machine id is only a hint the
 program gives, the terminal must not trust it to decide anything that matters
