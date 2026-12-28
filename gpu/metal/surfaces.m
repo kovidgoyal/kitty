@@ -17,9 +17,67 @@ choose_native_visual(void *driver UNUSED, const GPUNativeWindow *native UNUSED, 
     return true;
 }
 
+static void
+forget_next_drawable(Surface *s) {
+    [s->next_drawable release];
+    s->next_drawable = nil;
+}
+
+// nextDrawable waits for the compositor, for up to a second when the window has just been covered
+static void
+acquire_next_drawable(Surface *s) {
+    forget_next_drawable(s);
+    NSInvocationOperation *op = [[NSInvocationOperation alloc] initWithTarget:s->layer selector:@selector(nextDrawable) object:nil];
+    s->next_drawable = op;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+      @autoreleasepool {
+          [op start];
+      }
+    });
+}
+
+static bool
+has_next_drawable(Surface *s) {
+    @autoreleasepool {
+        return [s->next_drawable result] != nil;
+    }
+}
+
+// Holding a drawable causes a wakeup every second
+#define UNUSED_DRAWABLE_TIMEOUT 0.5
+static Driver *holding_drawables = NULL;
+
+static void
+release_unused_drawables_later(Driver *d) {
+    if (holding_drawables) return;
+    holding_drawables = d;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(UNUSED_DRAWABLE_TIMEOUT * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      Driver *h = holding_drawables;
+      holding_drawables = NULL;
+      for (Surface *s = h ? h->surfaces : NULL; s; s = s->next) {
+          if (s->next_drawable == nil) continue;
+          // Without it surface_is_ready() returns true, so keep it while nextDrawable is waiting or when that timed out
+          if (![s->next_drawable isFinished] || CACurrentMediaTime() - s->presented_at < UNUSED_DRAWABLE_TIMEOUT) release_unused_drawables_later(h);
+          else if (has_next_drawable(s)) forget_next_drawable(s);
+      }
+    });
+}
+
+bool
+surface_is_ready(void *driver, gpu_surface_t surface) {
+    Surface *s = AS_SURFACE(surface);
+    if (!s || s->next_drawable == nil) return true;
+    if (![s->next_drawable isFinished]) return false;
+    if (has_next_drawable(s)) return true;
+    acquire_next_drawable(s); // the last attempt timed out
+    release_unused_drawables_later(driver);
+    return false;
+}
+
 // Update the properties of the layer that depend on the window
 static void
 configure_layer(Surface *s) {
+    forget_next_drawable(s); // it has the old properties
     @autoreleasepool {
         NSWindow *w = [s->view window];
         [s->layer setContentsScale:(s->config.high_resolution && w != nil) ? [w backingScaleFactor] : 1.0];
@@ -50,7 +108,10 @@ current_surface_image(Driver *d, RenderImage *ans) {
         if (!s->width || !s->height) return false;
         @autoreleasepool {
             // Waits for at most a second, see allowsNextDrawableTimeout
-            s->drawable = [[s->layer nextDrawable] retain];
+            if ([s->next_drawable isFinished] && !has_next_drawable(s)) forget_next_drawable(s); // it timed out, try again
+            [s->next_drawable waitUntilFinished];
+            s->drawable = [(s->next_drawable ? [s->next_drawable result] : [s->layer nextDrawable]) retain];
+            forget_next_drawable(s);
         }
         if (s->drawable == nil) {
             debug_print(d, "Metal: Timed out acquiring a drawable");
@@ -118,6 +179,7 @@ surface_destroy(void *driver, gpu_surface_t surface) {
     Surface *s = AS_SURFACE(surface);
     if (!s) return;
     release_drawable(d, s);
+    forget_next_drawable(s);
     if (d->current_surface == s) d->current_surface = NULL;
     @autoreleasepool {
         if ([s->view layer] == s->layer) {
@@ -167,6 +229,14 @@ surface_present(void *driver, gpu_surface_t surface) {
         [command_buffer(d) presentDrawable:s->drawable];
         submit_commands(d, false);
         release_drawable(d, s);
+        // During a live resize, which does not sync, the next one will have another size. Also, there
+        // is one available without waiting unless frames are presented in quick succession.
+        const CFTimeInterval now = CACurrentMediaTime();
+        if (s->swap_interval > 0 && now - s->presented_at < 0.06) {
+            acquire_next_drawable(s);
+            release_unused_drawables_later(d);
+        }
+        s->presented_at = now;
     }
     return true;
 }
@@ -207,4 +277,5 @@ void
 release_native_resources(void *driver) {
     Driver *d = driver;
     while (d->surfaces) surface_destroy(d, AS_HANDLE(d->surfaces));
+    holding_drawables = NULL;
 }

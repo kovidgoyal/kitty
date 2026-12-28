@@ -220,6 +220,9 @@ typedef struct Surface {
     // the surface was last presented, along with its view for encoding to sRGB
     id<CAMetalDrawable> drawable;
     id<MTLTexture> drawable_srgb_view;
+    // Acquires the next drawable in another thread, started when one is presented
+    NSInvocationOperation *next_drawable;
+    CFTimeInterval presented_at;
     struct Surface *prev, *next;
 } Surface;
 // }}}
@@ -423,6 +426,7 @@ void surface_destroy(void *driver, gpu_surface_t surface);
 bool make_surface_current(void *driver, gpu_surface_t surface);
 gpu_surface_t get_current_surface(void *driver);
 void surface_resize(void *driver, gpu_surface_t surface, uint32_t width, uint32_t height);
+bool surface_is_ready(void *driver, gpu_surface_t surface);
 bool surface_present(void *driver, gpu_surface_t surface);
 void surface_set_swap_interval(void *driver, gpu_surface_t surface, int interval);
 void surface_native_changed(void *driver, gpu_surface_t surface);

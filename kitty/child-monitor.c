@@ -253,6 +253,14 @@ is_render_deferred_by_frame_pacing(OSWindow *w, monotonic_t now) {
         }
     }
     if (USE_RENDER_FRAMES) {
+        if (w->render_state != RENDER_FRAME_REQUESTED && !gpu_surface_is_ready(w->gpu_surface)) {
+            // The window system often finishes using a frame a moment after a refresh, otherwise skip this refresh
+            if (!is_thumbnail && now - w->last_render_frame_received_at < 4 * MONOTONIC_T_1e6) {
+                set_maximum_wait(MONOTONIC_T_1e6 / 2);
+                return true;
+            }
+            request_frame_render(w);
+        }
         if (w->render_state == RENDER_FRAME_READY) return false;
 #ifndef __APPLE__
         if (RENDER_FRAMES_REQUESTED_LAZILY) {

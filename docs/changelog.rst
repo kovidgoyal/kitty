@@ -265,6 +265,9 @@ Detailed list of changes
   pager and choose-files kittens, which now also highlight kitty config and
   session files
 
+- macOS: Fix all kitty windows freezing for up to a second when another
+  application's window covers one with rapidly changing content
+
 - Smaller xz compressed standalone kitten binaries, used automatically by the
   :doc:`ssh kitten </kittens/ssh>` and :code:`kitten update-self`
 
