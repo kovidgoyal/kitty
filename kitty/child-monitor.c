@@ -618,6 +618,7 @@ add_child(ChildMonitor *self, PyObject *args) {
 
 static const unsigned write_buf_limit = 100 * 1024 * 1024;
 #define MAX_DIRECT_WRITE 256u
+#define MAX_UNPARSED_TO_DELAY_RESPONSE 4096u
 
 static void
 compact_write_buf(Screen *screen) {
@@ -658,14 +659,40 @@ child_with_id(ChildMonitor *self, id_type id) {
 }
 
 static bool write_to_child(Child *child);
+// The screen whose input is being parsed and whether responses to it are to be written after that
+static Screen *screen_being_parsed = NULL;
+static bool responses_pending = false;
+
+// Must be called with the children and the write mutex held
+static void
+write_now(ChildMonitor *self, Child *child) {
+    // Waking the I/O thread delays key presses and responses, noticeably so when the CPU is busy
+    if (child->pid > 0 && child->screen->write_buf_used <= MAX_DIRECT_WRITE && write_to_child(child)) return;
+    wakeup_io_loop(self, false);
+}
 
 // Must be called with the children and the write mutex held
 static void
 write_soon(ChildMonitor *self, Child *child) {
-    // Write small amounts such as key presses here, as waking the I/O thread to do it delays them, noticeably so when
-    // the CPU is busy. Responses are sent by the I/O thread, which writes the ones to many queries together.
-    if (!global_state.parsing_input && child->pid > 0 && child->screen->write_buf_used <= MAX_DIRECT_WRITE && write_to_child(child)) return;
-    wakeup_io_loop(self, false);
+    // Responses to many queries are written together
+    if (child->screen == screen_being_parsed && vt_parser_unparsed_size(child->screen->vt_parser) <= MAX_UNPARSED_TO_DELAY_RESPONSE) responses_pending = true;
+    else if (global_state.parsing_input) wakeup_io_loop(self, false);
+    else write_now(self, child);
+}
+
+static void
+write_pending_responses(void) {
+    if (!responses_pending) return;
+    Screen *screen = screen_being_parsed;
+    responses_pending = false;
+    children_mutex(lock);
+    Child *child = child_with_id(the_monitor, screen->window_id);
+    if (child) {
+        screen_mutex(lock, write);
+        if (screen->write_buf_used) write_now(the_monitor, child);
+        screen_mutex(unlock, write);
+    }
+    children_mutex(unlock);
 }
 
 #define schedule_write_to_child_generic(id, num, va_start, get_next_arg, va_end, found, too_much_data) \
@@ -889,7 +916,11 @@ do_parse(ChildMonitor *self, Screen *screen, monotonic_t now, bool flush) {
     ParseData pd = {.dump_callback = self->dump_callback, .now = now, .write_space_created = wakeup_io_loop_for_write_space, .write_space_created_data = self};
     const bool had_url_highlight = screen->url_ranges.count > 0;
     const MouseShape pointer_shape_before = screen_pointer_shape(screen);
+    pd.input_parsed = write_pending_responses;
+    screen_being_parsed = screen;
     self->parse_func(screen, &pd, flush);
+    write_pending_responses();
+    screen_being_parsed = NULL;
     // Apply pointer shape changes once per parse and only if the shape
     // actually changed, so that a program doing a pop followed by a push of
     // the same shape does not touch the OS pointer, which would restart

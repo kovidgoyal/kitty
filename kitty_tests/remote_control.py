@@ -1341,6 +1341,13 @@ def domain(buffer_size=0):
         a.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, buffer_size)
         b.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, buffer_size)
     return cm.inject_peer(a.detach(), True), b
+
+def stop_io_thread_at_next_output():
+    # it blocks when waking the main thread with the pipe full
+    cm.parse_input_once()
+    os.set_blocking(w, False)
+    os.write(w, bytes(1024 * 1024))
+    os.set_blocking(w, True)
 """
 
 DOMAIN_CONNECTION_MESSAGES = """
@@ -1448,6 +1455,34 @@ print('ok', flush=True)
 os._exit(0)
 """
 
+RESPONSES_TO_QUERIES = """
+a, b = socket.socketpair()
+a.setblocking(False)
+b.settimeout(10)
+pid = os.fork()
+if not pid: signal.alarm(20), signal.pause()
+screen = Screen(None, 5, 20, 0, 10, 20, 1)
+cm.add_child(1, pid, a.detach(), screen)
+cm.start()
+for before in (0, 100, 50000):
+    for num in (1, 3, 200):
+        b.sendall(b'\\x1b[H' + b'x' * before + b'\\x1b[5n' * num + b'done')
+        wait_for(lambda: 'done' in str(screen.linebuf), f'{num} queries after {before} bytes to be parsed')
+        # few responses do not wait for the I/O thread
+        if num < 4: assert select.select([b], [], [], 0)[0]
+        assert recv_exactly(b, 4 * num)[0] == b'\\x1b[0n' * num
+        screen.reset()
+assert not select.select([b], [], [], 0.05)[0]
+stop_io_thread_at_next_output()
+b.sendall(b'\\x1b[5n' * 3 + b'done')
+wait_for(lambda: 'done' in str(screen.linebuf), 'queries to be parsed with the I/O thread stopped')
+assert select.select([b], [], [], 0)[0], 'the responses wait for the I/O thread'
+assert recv_exactly(b, 12)[0] == b'\\x1b[0n' * 3
+os.kill(pid, signal.SIGKILL)
+print('ok', flush=True)
+os._exit(0)
+"""
+
 DOMAIN_WINDOWS = """
 # our process group must not be sent a signal when a window without a process is closed
 signal.signal(signal.SIGHUP, lambda *a: os._exit(11))
@@ -1476,6 +1511,26 @@ s.close()
 wait_for(lambda: deaths, 'disconnect')
 assert deaths == [(1, False, 0, False)], deaths
 assert str(screen.line(0)) == 'hello world'
+
+# every query is answered no matter how the queries and responses interleave
+screen, s = window(2, Screen(None, 5, 20, 0, 10, 20, 2))
+num = 0
+for batch in range(300):
+    n = 1 + batch % 7
+    s.sendall(b'\\x1b[5n' * n)
+    num += n
+    if batch % 3 == 0:
+        while cm.parse_input_once(): pass
+    if batch % 5 == 0:
+        wait_for(lambda: select.select([s], [], [], 0)[0], 'query responses')
+        num -= len(s.recv(4096)) // 4
+while num > 0:
+    wait_for(lambda: select.select([s], [], [], 0)[0], f'{num} query responses')
+    num -= len(s.recv(4096)) // 4
+assert num == 0
+s.close()
+wait_for(lambda: len(deaths) == 2, 'query window disconnect')
+screen = Screen(None, 5, 20)
 
 # input that could not be sent before disconnecting is not sent after reconnecting
 del deaths[:]
@@ -1637,6 +1692,9 @@ class TestTalkThread(BaseTest):
 
     def test_writing_keys(self):
         self.run_script(DOMAIN_CONNECTION_PRELUDE + WRITING_KEYS)
+
+    def test_responses_to_queries(self):
+        self.run_script(DOMAIN_CONNECTION_PRELUDE + RESPONSES_TO_QUERIES)
 
     def test_talk_thread_not_blocked_by_stalled_peer(self):
         self.run_script(TALK_THREAD_STALLED_PEER)
