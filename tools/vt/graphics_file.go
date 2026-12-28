@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 
 	"github.com/kovidgoyal/go-shm/v3"
+	"golang.org/x/sys/unix"
 )
 
 // Loading the data of images from files and POSIX shared memory, matches the code of graphics.c that reads files, which
@@ -208,9 +210,45 @@ func (self *graphics_manager) read_img_file(f io.ReaderAt, size int64, sz uint64
 	return true
 }
 
+// Split the payload of t=F into size:mtime:ctime:file_id: and the path, matches file_metadata_size() in graphics.c
+func split_file_metadata(payload string) (metadata, path string, ok bool) {
+	pos := 0
+	for range 4 {
+		i := strings.IndexByte(payload[pos:], ':')
+		if i < 0 {
+			return "", "", false
+		}
+		pos += i + 1
+	}
+	return payload[:pos], payload[pos:], true
+}
+
+func timespec_to_ns(t unix.Timespec) (int64, bool) {
+	sec, nsec := int64(t.Sec), int64(t.Nsec)
+	if sec >= math.MaxInt64/1_000_000_000 || sec <= math.MinInt64/1_000_000_000 {
+		return 0, false
+	}
+	return sec*1_000_000_000 + nsec, true
+}
+
+// Whether the metadata sent by the program is that of the open file. Matches file_metadata_matches() in graphics.c
+func file_metadata_matches(f *os.File, metadata string) bool {
+	var s unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &s); err != nil {
+		return false
+	}
+	mtime, mtime_ok := timespec_to_ns(s.Mtim)
+	ctime, ctime_ok := timespec_to_ns(s.Ctim)
+	// Zero means not available, such values are too easy to guess
+	if !mtime_ok || !ctime_ok || ctime == 0 || s.Ino == 0 {
+		return false
+	}
+	return metadata == fmt.Sprintf("%d:%d:%d:%d:", s.Size, mtime, ctime, uint64(s.Ino))
+}
+
 // Open the file fname and read the data of an image from it. Only regular files are read, reading from FIFOs and devices can block forever or have side effects. Returns whether the
 // file was opened and whether the data was read.
-func (self *graphics_manager) read_image_file(g *GraphicsCommand, fname string, max_to_read uint64) (was_opened, ok bool) {
+func (self *graphics_manager) read_image_file(g *GraphicsCommand, fname, metadata string, max_to_read uint64) (was_opened, ok bool) {
 	// O_NONBLOCK so that opening a FIFO does not block
 	f, err := os.OpenFile(fname, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -234,6 +272,10 @@ func (self *graphics_manager) read_image_file(g *GraphicsCommand, fname string, 
 	}
 	if !st.Mode().IsRegular() {
 		self.fail_image_file("The image file: %s is not a regular file", fname)
+		return true, false
+	}
+	if metadata != "" && !file_metadata_matches(f, metadata) {
+		self.fail_image_file("Refusing to read image file: %s as its metadata does not match", fname)
 		return true, false
 	}
 	return true, self.read_img_file(f, st.Size(), uint64(g.Data_sz), uint64(g.Data_offset), max_to_read)
@@ -272,12 +314,20 @@ func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, tran
 		}
 		return true, ok
 	}
+	metadata := ""
+	if transmission_type == 'F' {
+		var found bool
+		if metadata, fname, found = split_file_metadata(fname); !found {
+			self.fail_image_file("Refusing to read image file as its metadata is missing")
+			return false, false
+		}
+	}
 	// The policy has to be checked before the file is opened, see ImageFilePolicy.OkToReadPath
 	if (transmission_type == 't' && !is_ok_to_read_temp_image_path(fname)) || !self.policy.ok_to_read_path(fname) {
 		self.fail_image_file("Refusing to read image file: %s as permission was denied", fname)
 		return false, false
 	}
-	return self.read_image_file(g, fname, max_to_read)
+	return self.read_image_file(g, fname, metadata, max_to_read)
 }
 
 // Load the data of an image from the file or shared memory object that the payload is the name of. Matches the file

@@ -461,6 +461,12 @@ func TestReadImageData(t *testing.T) {
 			t.Fatalf("Unexpected result for %+v: %#v %v", x, string(data), ok)
 		}
 	}
+	// verified files, as read by domains for clients that cannot access them
+	for wrong, want := range map[string]string{"ok": "0123456789", "ctime": ""} {
+		if data, _, _ := policy.ReadImageData('F', with_file_metadata(t, path, wrong), 0, 0, 100); string(data) != want {
+			t.Fatalf("Unexpected data with the metadata %s: %#v", wrong, string(data))
+		}
+	}
 	policy.OkToReadPath = func(string) bool { return false }
 	if _, _, ok := policy.ReadImageData('f', path, 0, 0, 100); ok {
 		t.Fatal("Read a file that is not allowed")

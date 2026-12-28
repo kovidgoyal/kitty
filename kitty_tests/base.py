@@ -403,6 +403,7 @@ class SharedTestStep(TypedDict, total=False):
     file: str
     file_name: str
     file_removed: bool
+    file_metadata: str
     events: list[object]
     lines: dict[str, str]
     chars: dict[str, str]
@@ -1037,6 +1038,12 @@ class BaseTest(TestCase):
                 with open(path, 'wb') as f:
                     f.write(unescape_bytes(step['file']))
                 step = {**step, 'payload': path}
+                if wrong := step.get('file_metadata'):
+                    st = os.stat(path)
+                    metadata = {'size': st.st_size, 'mtime': st.st_mtime_ns, 'ctime': st.st_ctime_ns, 'file_id': st.st_ino}
+                    if wrong != 'ok':
+                        metadata[wrong] += 1
+                    step['payload'] = ':'.join(map(str, (*metadata.values(), path)))
             if 'graphics' in step or 'payload' in step:
                 if 'input' in step or 'graphics' not in step:
                     raise KeyError(f'{msg}: payload and input need a graphics command, and are alternatives')

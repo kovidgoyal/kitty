@@ -125,6 +125,11 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- Graphics protocol: Add the :ref:`verified file <graphics_verified_files>`
+  transmission medium (``t=F``), in which programs send the metadata of a file
+  along with its path, so that it cannot be used to find out about the existence
+  and size of files
+
 - Graphics protocol: **Behavior change:** Temporary files (``t=t``) are now only
   read if they are in a temporary directory and have
   :code:`tty-graphics-protocol` in their path, so that programs cannot use them

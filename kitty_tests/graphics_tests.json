@@ -1017,6 +1017,16 @@
       {"comment": "Temporary files are removed", "graphics": "a=t,i=1,t=t,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "response_code": "OK", "file_removed": true},
       {"comment": "Other files are not read", "graphics": "a=t,i=2,t=t,f=24,s=1,v=1", "file": "abc", "response_code": "EBADF", "file_removed": false}
     ]},
+    {"name": "graphics_verified_files", "steps": [
+      {"comment": "Support can be queried", "graphics": "a=q,i=9,e=t,t=F", "written": "\\x1b_Gi=9,e=t,t=F;OK\\x1b\\\\"},
+      {"comment": "The metadata matches", "graphics": "a=t,i=1,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "ok", "response_code": "OK", "images": {"1": {"data": "abc"}}, "file_removed": false},
+      {"comment": "Wrong size", "graphics": "a=t,i=2,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "size", "response_code": "EBADF"},
+      {"comment": "Wrong mtime", "graphics": "a=t,i=3,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "mtime", "response_code": "EBADF"},
+      {"comment": "Wrong ctime", "graphics": "a=t,i=4,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "ctime", "response_code": "EBADF"},
+      {"comment": "Wrong file id", "graphics": "a=t,i=5,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "file_id", "response_code": "EBADF"},
+      {"comment": "No metadata", "graphics": "a=t,i=6,t=F,f=24,s=1,v=1", "file": "abc", "response_code": "EBADF"},
+      {"comment": "Data errors are masked", "graphics": "a=t,i=7,t=F,f=24,s=2,v=2", "file": "abc", "file_metadata": "ok", "written": "\\x1b_Gi=7;EBADF:Failed to read image file\\x1b\\\\"}
+    ]},
     {"name": "graphics_file_errors_are_masked", "steps": [
       {"comment": "The image that frames are added to", "graphics": "a=t,i=1,f=24,s=4,v=4", "payload": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "response_code": "OK"},
       {"comment": "With t=f", "graphics": "a=t,i=1,t=f,s=2,v=2", "file": "short", "written": "\\x1b_Gi=1;EBADF:Failed to read image file\\x1b\\\\"},

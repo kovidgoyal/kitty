@@ -935,7 +935,7 @@ enum FORMATS { INDEXED = 8, INDEXED_ALPHA = 16, RGB = 24, RGBA = 32, PNG = 100 }
 
 static bool
 is_file_transmission(const unsigned char transmission_type) {
-    return transmission_type == 'f' || transmission_type == 't' || transmission_type == 's';
+    return transmission_type == 'f' || transmission_type == 'F' || transmission_type == 't' || transmission_type == 's';
 }
 
 // Whether errors that depend on the data must be reported with the generic image
@@ -1030,13 +1030,56 @@ open_shm_for_reading(const char *name) {
 #endif
 }
 
+// The size of the metadata, size:mtime:ctime:file_id: at the start of the payload
+// of t=F, after which comes the path. Zero if the payload does not have it.
+static size_t
+file_metadata_size(const char *payload) {
+    const char *p = payload;
+    for (unsigned i = 0; i < 4; i++, p++) {
+        if (!(p = strchr(p, ':'))) return 0;
+    }
+    return p - payload;
+}
+
+static bool
+timespec_to_ns(const struct timespec t, long long *ans) {
+    return !__builtin_mul_overflow((long long)t.tv_sec, 1000000000ll, ans) && !__builtin_add_overflow(*ans, (long long)t.tv_nsec, ans);
+}
+
+// Whether the metadata sent by the program is that of the open file. It has to
+// match exactly, so it is compared as text.
+static bool
+file_metadata_matches(int fd, const char *metadata, size_t metadata_sz) {
+    struct stat s;
+    if (fstat(fd, &s) != 0) return false;
+#ifdef __APPLE__
+    const struct timespec mtime = s.st_mtimespec, ctime_ = s.st_ctimespec;
+#else
+    const struct timespec mtime = s.st_mtim, ctime_ = s.st_ctim;
+#endif
+    long long mtime_ns, ctime_ns;
+    if (!timespec_to_ns(mtime, &mtime_ns) || !timespec_to_ns(ctime_, &ctime_ns)) return false;
+    // Zero means not available, such values are too easy to guess
+    if (!ctime_ns || !s.st_ino) return false;
+    char expected[128];
+    const int n = snprintf(expected, sizeof(expected), "%llu:%lld:%lld:%llu:", (unsigned long long)s.st_size, mtime_ns, ctime_ns, (unsigned long long)s.st_ino);
+    return n > 0 && (size_t)n == metadata_sz && memcmp(expected, metadata, metadata_sz) == 0;
+}
+
 // Read image data from a file or a POSIX shared memory object. The fd is
 // closed on all code paths, not just the successful one, otherwise a client
 // can exhaust the process wide file descriptor limit, taking down the entire
 // kitty process with it, simply by asking for files it is not allowed to read.
 static bool
 load_image_data_from_file(
-    GraphicsManager *self, const GraphicsCommand *g, const unsigned char transmission_type, const char *fname, const size_t max_to_read, bool *was_opened) {
+    GraphicsManager *self,
+    const GraphicsCommand *g,
+    const unsigned char transmission_type,
+    const char *fname,
+    const char *metadata,
+    const size_t metadata_sz,
+    const size_t max_to_read,
+    bool *was_opened) {
     const bool is_shm = transmission_type == 's';
     int fd;
     *was_opened = false;
@@ -1065,6 +1108,9 @@ load_image_data_from_file(
     // pointed at a different file in between the check above and the open().
     if (!is_shm && !is_ok_to_read_image_fd(fname, fd)) {
         FAIL_IMAGE_FILE("Refusing to read image file: %s as permission was denied", fname);
+        ok = false;
+    } else if (transmission_type == 'F' && !file_metadata_matches(fd, metadata, metadata_sz)) {
+        FAIL_IMAGE_FILE("Refusing to read image file: %s as its metadata does not match", fname);
         ok = false;
     } else ok = read_img_file(self, fd, g->data_sz, g->data_offset, max_to_read, is_shm);
     safe_close(fd, __FILE__, __LINE__);
@@ -1103,6 +1149,7 @@ load_image_data(
             }
             break;
         case 'f': // file
+        case 'F': // verified file
         case 't': // temporary file
         case 's': // POSIX shared memory
         {
@@ -1112,8 +1159,11 @@ load_image_data(
             // compressed) payload is needed, otherwise reading more than the
             // expected number of bytes is pointless.
             const size_t max_to_read = (g->compressed || data_fmt == PNG) ? MAX_DATA_SZ : load_data->data_sz;
-            bool was_opened = false;
-            const bool ok = load_image_data_from_file(self, g, transmission_type, fname, max_to_read, &was_opened);
+            bool was_opened = false, ok = false;
+            const size_t metadata_sz = transmission_type == 'F' ? file_metadata_size(fname) : 0;
+            if (transmission_type == 'F' && !metadata_sz) {
+                FAIL_IMAGE_FILE("Refusing to read image file as its metadata is missing: %s", fname);
+            } else ok = load_image_data_from_file(self, g, transmission_type, fname + metadata_sz, fname, metadata_sz, max_to_read, &was_opened);
             // Client created temporary files and shared memory objects that
             // were successfully opened are removed even when loading fails,
             // so that they are not left behind to accumulate.

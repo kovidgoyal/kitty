@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/kovidgoyal/kitty/tools/utils/style"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 
@@ -359,9 +361,10 @@ type screen_test_step struct {
 	Graphics *string `json:"graphics"`
 	Payload  *string `json:"payload"`
 	// The contents of a file, whose name is then the payload
-	File         *string `json:"file"`
-	File_name    *string `json:"file_name"`
-	File_removed *bool   `json:"file_removed"`
+	File          *string `json:"file"`
+	File_name     *string `json:"file_name"`
+	File_removed  *bool   `json:"file_removed"`
+	File_metadata *string `json:"file_metadata"`
 	// The code of the response to a graphics command, null if there is none
 	Response_code json.RawMessage `json:"response_code"`
 	// The images by their client id or number, see check_image()
@@ -848,6 +851,9 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 				t.Fatal(err)
 			}
 			payload := file_path
+			if step.File_metadata != nil {
+				payload = with_file_metadata(t, file_path, *step.File_metadata)
+			}
 			step.Payload = &payload
 		}
 		if step.Graphics != nil || step.Payload != nil {
@@ -873,6 +879,23 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 		st.check(step)
 		_ = s
 	}
+}
+
+// The payload of t=F for the file at path, with the field named wrong changed
+func with_file_metadata(t *testing.T, path, wrong string) string {
+	t.Helper()
+	var s unix.Stat_t
+	if err := unix.Stat(path, &s); err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]int64{"size": s.Size, "mtime": unix.TimespecToNsec(s.Mtim), "ctime": unix.TimespecToNsec(s.Ctim), "file_id": int64(s.Ino)}
+	if wrong != "ok" {
+		if _, found := fields[wrong]; !found {
+			t.Fatalf("Unknown file metadata field: %s", wrong)
+		}
+		fields[wrong]++
+	}
+	return fmt.Sprintf("%d:%d:%d:%d:%s", fields["size"], fields["mtime"], fields["ctime"], uint64(fields["file_id"]), path)
 }
 
 // The dynamic colors, by the names of the options of kitty, in the colors of the spec of tests and the checks of colors

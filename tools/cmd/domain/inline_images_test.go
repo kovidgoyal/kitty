@@ -53,6 +53,7 @@ func TestInlineImages(t *testing.T) {
 		{image_command("a=T,f=24,t=f,s=2,v=2,q=2", "small"), image_command("a=T,f=24,s=2,v=2,q=2,F=1,m=0", files["small"]), "f:small:0:0:12"},
 		{image_command("t=s,O=3,s=1,v=3,S=12,i=7", "small"), image_command("s=1,v=3,i=7,F=1,m=0", files["small"]), "s:small:3:12:12"},
 		{image_command("a=q,f=100,t=t,i=1", "small"), image_command("a=q,f=100,i=1,F=1,m=0", files["small"]), "t:small:0:0:400000000"},
+		{image_command("f=100,t=F,i=1", "small"), image_command("f=100,i=1,F=1,m=0", files["small"]), "F:small:0:0:400000000"},
 		// a file that cannot be read has no data
 		{image_command("f=100,t=f,i=1", "missing"), image_command("f=100,i=1,F=1,m=0", ""), "f:missing:0:0:400000000"},
 		// only the pixels are read, as the client refuses more
