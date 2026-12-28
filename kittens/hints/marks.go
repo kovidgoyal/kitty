@@ -210,9 +210,6 @@ var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 					e -= len(url) - idx
 				}
 			}
-			for e > 1 && is_punctuation(char_before(text, e)) { // remove trailing punctuation
-				e--
-			}
 			// truncate url at closing bracket/quote, looking only in the URL
 			// so that it is never extended into the text after it
 			if s > 0 && e <= len(text) {
@@ -223,6 +220,9 @@ var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 						e = s + idx
 					}
 				}
+			}
+			for e > 1 && is_punctuation(char_before(text, e)) { // remove trailing punctuation
+				e--
 			}
 			// reStructuredText URLs
 			if e > 3 && text[e-2:e] == "`_" {

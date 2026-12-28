@@ -84,6 +84,8 @@ func TestHintMarking(t *testing.T) {
 	r(`"`+u+`" (x)`, u)
 	r("(https://a.com/f(x) and later)", "https://a.com/f(x)")
 	r("(https://a.com/x and more)", "https://a.com/x")
+	r("(https://a.com/x.) y", "https://a.com/x")
+	r("(https://a.com/f(x)?).", "https://a.com/f(x)")
 	opts.UrlPrefixes = "git+ssh,ssh,web.demo"
 	r("git+ssh://example.org", "git+ssh://example.org")
 	r("web.demo://example.org", "web.demo://example.org")
