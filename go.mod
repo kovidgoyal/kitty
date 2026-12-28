@@ -7,7 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/ALTree/bigfloat v0.3.0
 	github.com/bmatcuk/doublestar/v4 v4.10.7
-	github.com/dlclark/regexp2/v2 v2.14.0
+	github.com/dlclark/regexp2/v2 v2.15.0
 	github.com/ebitengine/purego v0.11.3
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
@@ -22,7 +22,7 @@ require (
 	github.com/sgtdi/fswatcher v1.3.0
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/ulikunitz/xz v0.5.18
-	github.com/zeebo/xxh3 v1.2.0
+	github.com/zeebo/xxh3 v1.2.1
 	golang.org/x/exp v0.0.0-20230801115018-d63ba01acd4b
 	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
