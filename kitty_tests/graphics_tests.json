@@ -1114,6 +1114,14 @@
       {"comment": "F=1: the size of a PNG frame", "graphics": "a=f,i=1,f=100,F=1", "payload": "\\x89PNG\\x0d\\x0a\\x1a\\x0a\\x00\\x00\\x00\\x0dIHDR\\x00\\x00\\x00\\x05\\x00\\x00\\x00\\x01\\x08\\x02\\x00\\x00\\x00\\x99\\x9c\\xf3\\xa4\\x00\\x00\\x00\\x0bIDATx\\x9cc`G\\x05\\x00\\x03X\\x00jJFz\\xad\\x00\\x00\\x00\\x00IEND\\xaeB`\\x82", "written": "\\x1b_Gi=1,r=2;EBADF:Failed to read image file\\x1b\\\\"},
       {"graphics": "a=f,i=1,f=100,F=1", "payload": "not a PNG image", "written": "\\x1b_Gi=1,r=2;EBADF:Failed to read image file\\x1b\\\\"},
       {"comment": "Support for F=1 can be queried", "graphics": "a=q,i=31,e=t,F=1", "written": "\\x1b_Gi=31,e=t,F=1;OK\\x1b\\\\"}
+    ]},
+    {"name": "chunked_graphics_query", "steps": [
+      {"comment": "A chunked query is replied to after its last chunk", "graphics": "a=q,i=7,f=24,s=2,v=1,m=1", "payload": "abc", "written": "", "state": {"grman.image_count": 1}},
+      {"graphics": "m=0", "payload": "def", "written": "\\x1b_Gi=7;OK\\x1b\\\\", "state": {"grman.image_count": 0}},
+      {"comment": "quiet in the first chunk applies", "graphics": "a=q,i=7,f=24,s=2,v=1,q=1,m=1", "payload": "abc", "written": "", "state": {"grman.image_count": 1}},
+      {"graphics": "m=0", "payload": "def", "written": "", "state": {"grman.image_count": 0}},
+      {"comment": "A chunked query that fails", "graphics": "a=q,i=7,f=100,F=1,m=1", "payload": "not a", "written": "", "state": {"grman.image_count": 1}},
+      {"graphics": "m=0", "payload": " PNG", "written": "\\x1b_Gi=7;EBADF:Failed to read image file\\x1b\\\\", "state": {"grman.image_count": 0}}
     ]}
   ]
 }

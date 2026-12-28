@@ -214,6 +214,8 @@ typedef struct {
     uint32_t width, height;
     GraphicsCommand start_command;
     ImageAndFrame loading_for;
+    // The id of a query, to reply to it when its last chunk arrives
+    uint32_t query_id;
 } LoadData;
 
 #define NAME image_map

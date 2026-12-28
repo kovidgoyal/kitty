@@ -1124,6 +1124,9 @@ func (w *state_writer) unfinished_transmission(gm *graphics_manager) {
 	}
 	g := ld.start_command
 	g.More = 1
+	if g.Action == 'q' {
+		g.Id = ld.query_id // the image of a query has no id
+	}
 	if g.Image_number != 0 {
 		// Both cannot be given. The terminal gives the image the smallest
 		// id that is free, which is its id unless an image with a smaller

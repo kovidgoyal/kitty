@@ -758,7 +758,16 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 	case 0, 't', 'T', 'q':
 		iid := g.Id
 		q_iid := iid
-		is_query := g.Action == 'q'
+		quiet := g.Quiet
+		// the later chunks of a query have neither its action nor its id
+		is_query_chunk := g.Action == 0 && self.currently_loading.loading_for.image_id != 0 && self.currently_loading.start_command.Action == 'q'
+		if is_query_chunk {
+			q_iid = self.currently_loading.query_id
+			if quiet == 0 {
+				quiet = self.currently_loading.start_command.Quiet
+			}
+		}
+		is_query := g.Action == 'q' || is_query_chunk
 		if is_query {
 			iid = 0
 			if q_iid == 0 {
@@ -776,15 +785,21 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		}
 		image := self.handle_add_command(g, payload, iid, is_query, 0)
 		ld := &self.currently_loading
-		if ld.loading_for.image_id == 0 {
+		// the image of a query is needed until all its chunks arrive
+		is_loading := ld.loading_for.image_id != 0
+		if !is_loading {
 			self.free_load_data()
+		} else if is_query {
+			ld.query_id = q_iid
+		} else {
+			ld.query_id = 0
 		}
 		lg := &ld.start_command
 		if g.Quiet != 0 {
 			lg.Quiet = g.Quiet
 		}
 		if is_query {
-			ret = self.finish_command_response(&GraphicsCommand{Id: q_iid, Quiet: g.Quiet}, image != nil)
+			ret = self.finish_command_response(&GraphicsCommand{Id: q_iid, Quiet: quiet}, image != nil)
 		} else {
 			ret = self.finish_command_response(lg, image != nil)
 		}
@@ -796,7 +811,7 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		if image != nil {
 			added_image_id = image.internal_id
 		}
-		if g.Action == 'q' {
+		if is_query && !is_loading {
 			self.remove_images(add_trim_predicate, 0)
 		}
 		if self.used_storage > self.storage_limit {

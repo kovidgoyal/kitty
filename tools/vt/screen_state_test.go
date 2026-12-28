@@ -554,6 +554,9 @@ func TestWriteStateMidStream(t *testing.T) {
 		// an image with a number sent in chunks, whose reply has its id and number
 		"\x1b_Ga=T,f=24,s=2,v=1,I=7,m=1;" + base64.StdEncoding.EncodeToString([]byte{1, 2, 3}) + "\x1b\\x\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte{4, 5, 6}) + "\x1b\\y",
 		// an image sent in chunks, with a catch up between them
+		// a chunked query, which is replied to, and one that fails, with F=1
+		"\x1b_Ga=q,f=24,s=2,v=1,i=7,m=1;AQID\x1b\\x\x1b_Gm=0;BAUG\x1b\\y",
+		"\x1b_Ga=q,f=100,i=7,F=1,m=1;" + base64.StdEncoding.EncodeToString([]byte("not a")) + "\x1b\\x\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte(" PNG")) + "\x1b\\y",
 		"\x1b_Ga=T,f=24,s=2,v=1,i=7,q=2,m=1;" + base64.StdEncoding.EncodeToString([]byte{1, 2, 3}) + "\x1b\\x\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte{4, 5, 6}) + "\x1b\\y",
 	} {
 		for i := range 2 * (len(input) + 1) {
@@ -624,28 +627,6 @@ func TestUnfinishedTooLong(t *testing.T) {
 	}
 	if u := p.Unfinished(); len(u) != 0 {
 		t.Fatalf("a dropped OSC 2 left %d bytes starting with %q", len(u), u[:min(len(u), 16)])
-	}
-}
-
-// F=1 still applies to the chunks that come after attaching
-func TestWriteStateUnfinishedImageFromFile(t *testing.T) {
-	a, err := NewScreen(10, 4, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ap := NewParser(a)
-	ap.Parse([]byte("\x1b_Ga=t,f=100,i=7,F=1,m=1;" + base64.StdEncoding.EncodeToString([]byte("not a")) + "\x1b\\"))
-	b, err := NewScreen(10, 4, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := strings.Builder{}
-	b.Output = &out
-	bp := NewParser(b)
-	parse_in_reads(bp, a.WriteState())
-	bp.Parse([]byte("\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte(" PNG")) + "\x1b\\"))
-	if want := "\x1b_Gi=7;EBADF:Failed to read image file\x1b\\"; out.String() != want {
-		t.Fatalf("Unexpected reply: %#v", out.String())
 	}
 }
 

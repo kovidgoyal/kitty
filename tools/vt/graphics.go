@@ -147,6 +147,8 @@ type graphics_load_data struct {
 	width, height                                               uint32
 	start_command                                               GraphicsCommand
 	loading_for                                                 image_and_frame
+	// The id of a query, to reply to it when its last chunk arrives
+	query_id uint32
 }
 
 // The images of a screen and their placements, matches GraphicsManager in graphics.h

@@ -3848,8 +3848,14 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
         case 't':
         case 'T':
         case 'q': {
-            uint32_t iid = g->id, q_iid = iid;
-            bool is_query = g->action == 'q';
+            uint32_t iid = g->id, q_iid = iid, quiet = g->quiet;
+            // the later chunks of a query have neither its action nor its id
+            const bool is_query_chunk = !g->action && self->currently_loading.loading_for.image_id && self->currently_loading.start_command.action == 'q';
+            if (is_query_chunk) {
+                q_iid = self->currently_loading.query_id;
+                if (!quiet) quiet = self->currently_loading.start_command.quiet;
+            }
+            const bool is_query = g->action == 'q' || is_query_chunk;
             if (is_query) {
                 iid = 0;
                 if (!q_iid) {
@@ -3869,13 +3875,16 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
             }
             Image *image = handle_add_command(self, g, payload, is_dirty, iid, is_query, 0);
             if (!self->currently_loading.loading_for.image_id) free_load_data(&self->currently_loading);
+            // the image of a query is needed until all its chunks arrive
+            const bool is_loading = self->currently_loading.loading_for.image_id != 0;
+            if (is_loading) self->currently_loading.query_id = is_query ? q_iid : 0;
             GraphicsCommand *lg = &self->currently_loading.start_command;
             if (g->quiet) lg->quiet = g->quiet;
-            if (is_query) ret = finish_command_response(&(const GraphicsCommand){.id = q_iid, .quiet = g->quiet}, image != NULL);
+            if (is_query) ret = finish_command_response(&(const GraphicsCommand){.id = q_iid, .quiet = quiet}, image != NULL);
             else ret = finish_command_response(lg, image != NULL);
             if (lg->action == 'T' && image && image->root_frame_data_loaded) handle_put_command(self, lg, c, is_dirty, image, cell);
             id_type added_image_id = image ? image->internal_id : 0;
-            if (g->action == 'q') remove_images(self, add_trim_predicate, 0);
+            if (is_query && !is_loading) remove_images(self, add_trim_predicate, 0);
             if (self->used_storage > self->storage_limit) apply_storage_quota(self, self->storage_limit, added_image_id);
             break;
         }
