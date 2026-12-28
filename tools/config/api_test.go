@@ -221,3 +221,22 @@ func TestGlobComponentPattern(t *testing.T) {
 		}
 	}
 }
+
+// TestEnvincludeAgain checks that only recursion stops a variable from being
+// included again.
+func TestEnvincludeAgain(t *testing.T) {
+	lines := []string{}
+	p := ConfigParser{
+		LineHandler: func(key, val string) error {
+			lines = append(lines, key+" "+val)
+			return nil
+		},
+		override_env: []string{"KC_A=a 1\nenvinclude KC_*", "KC_B=b 1\nenvinclude KC_*"},
+	}
+	if err := p.ParseOverrides("envinclude KC_A", "c 2", "envinclude KC_A"); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"a 1", "b 1", "c 2", "a 1", "b 1"}, lines); diff != "" {
+		t.Fatalf("Unexpected parsed config values:\n%s", diff)
+	}
+}

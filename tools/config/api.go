@@ -46,7 +46,10 @@ type ConfigParser struct {
 
 	bad_lines     []ConfigLine
 	seen_includes map[string]bool
-	override_env  []string
+	// the variables included by the envinclude being processed
+	env_includes     []string
+	envinclude_depth int
+	override_env     []string
 }
 
 type Scanner interface {
@@ -253,16 +256,28 @@ func (self *ConfigParser) parse(scanner Scanner, name, base_path_for_includes st
 					add_bad_line(err)
 				}
 			case "envinclude":
+				// A variable is included only once by an envinclude and the ones
+				// nested in it, but can be included again later
+				self.envinclude_depth++
 				env := utils.IfElse(self.override_env == nil, os.Environ(), self.override_env)
 				for _, x := range env {
 					key, eval, _ := strings.Cut(x, "=")
 					is_match, err := filepath.Match(val, key)
 					if is_match && err == nil {
-						err := recurse(eval, "<env var: "+key+">", base_path_for_includes)
-						if err != nil {
+						name := "<env var: " + key + ">"
+						if !self.seen_includes[name] {
+							self.env_includes = append(self.env_includes, name)
+						}
+						if err := recurse(eval, name, base_path_for_includes); err != nil {
 							return err
 						}
 					}
+				}
+				if self.envinclude_depth--; self.envinclude_depth == 0 {
+					for _, name := range self.env_includes {
+						delete(self.seen_includes, name)
+					}
+					self.env_includes = self.env_includes[:0]
 				}
 			}
 			if len(includes) > 0 {
@@ -293,6 +308,7 @@ func (self *ConfigParser) ParseFiles(paths ...string) error {
 		}
 		scanner := utils.NewLineScanner(utils.UnsafeBytesToString(raw))
 		self.seen_includes = make(map[string]bool)
+		self.env_includes, self.envinclude_depth = nil, 0
 		err = self.parse(scanner, path, filepath.Dir(path), 0)
 		if err != nil {
 			return err
@@ -359,6 +375,7 @@ func (self *ConfigParser) ParseOverrides(overrides ...string) error {
 		return strings.Replace(x, "=", " ", 1)
 	}, overrides)}
 	self.seen_includes = make(map[string]bool)
+	self.env_includes, self.envinclude_depth = nil, 0
 	return self.parse(&s, "<overrides>", utils.ConfigDir(), 0)
 }
 
