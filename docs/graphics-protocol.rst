@@ -1139,9 +1139,10 @@ of the main screen::
 
 When the data is sent in chunks, every chunk must have the ``b`` key, as well as
 ``a=f``. Using it with any other action, or with a value other than these, is an
-``EINVAL`` error. To find out whether a terminal supports it, send a
-:ref:`feature query <graphics_query_features>` such as ``e=f,b=1``. A terminal
-that does not know the key ignores commands that have it.
+``EINVAL`` error. Before using it, find out whether the terminal supports it,
+with a :ref:`feature query <graphics_query_features>` such as ``e=f,b=1``, as a
+terminal that does not know the key might ignore only the key, and change the
+images of the screen in use.
 
 
 .. _graphics_remove_id:

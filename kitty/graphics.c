@@ -4023,7 +4023,8 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
                 break;
             }
             Image *img;
-            if (self->currently_loading.loading_for.image_id) img = img_by_internal_id(self, self->currently_loading.loading_for.image_id);
+            // only the chunks that continue a transmission need not name the image
+            if (!g->id && !g->image_number) img = img_by_internal_id(self, self->currently_loading.loading_for.image_id);
             else img = g->id ? img_by_client_id(self, g->id) : img_by_client_number(self, g->image_number);
             if (!img) {
                 set_command_failed_response("ENOENT", "Animation command refers to non-existent image with id: %u and number: %u", g->id, g->image_number);

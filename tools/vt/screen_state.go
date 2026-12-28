@@ -1406,6 +1406,11 @@ func (w *state_writer) unfinished_transmission(gm *graphics_manager, screen_buff
 		return
 	}
 	g := ld.start_command
+	// Clearing images, as a reset does, does not end the transmission of a
+	// frame of one of them, whose remaining chunks then fail
+	if g.Action == 'f' && gm.img_by_internal_id(ld.loading_for.image_id) == nil {
+		return
+	}
 	g.More = 1
 	if screen_buffer != 0 {
 		if g.Action != 'f' {

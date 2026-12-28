@@ -832,7 +832,8 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		}
 		var img *graphics_image
 		switch {
-		case self.currently_loading.loading_for.image_id != 0:
+		// only the chunks that continue a transmission need not name the image
+		case g.Id == 0 && g.Image_number == 0:
 			img = self.img_by_internal_id(self.currently_loading.loading_for.image_id)
 		case g.Id != 0:
 			img = self.img_by_client_id(g.Id)

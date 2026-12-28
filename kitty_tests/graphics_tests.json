@@ -90,6 +90,14 @@
       {"input": "\\x1b[?47h"},
       {"state": {"grman.image_count": 1}, "images": {"3": null}}
     ]},
+    {"name": "graphics_command_during_frame_load", "steps": [
+      {"graphics": "a=t,f=24,s=10,v=20,i=1,q=2", "payload": {"repeat": "x", "times": 600}},
+      {"graphics": "a=t,f=24,s=10,v=20,i=2,q=2", "payload": {"repeat": "x", "times": 600}},
+      {"graphics": "a=f,i=2,f=24,s=10,v=20,q=2", "payload": {"repeat": "y", "times": 600}},
+      {"graphics": "a=f,i=1,f=24,s=10,v=20,m=1", "payload": {"repeat": "y", "times": 300}, "written": ""},
+      {"comment": "Commands that name another image act on it", "graphics": "a=a,i=2,c=2", "written": "", "images": {"1": {"current_frame_index": 0}, "2": {"current_frame_index": 1}}},
+      {"graphics": "a=f,i=2,f=24,s=10,v=20", "payload": {"repeat": "z", "times": 600}, "written": "\\x1b_Gi=2,r=3;OK\\x1b\\\\"}
+    ]},
     {"name": "graphics_queries", "steps": [
       {"comment": "A load query does not load the image", "graphics": "s=1,v=1,a=q,i=1", "payload": "abcd", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "state": {"grman.image_count": 0}},
       {"comment": "A query with e= reports the keys that the terminal supports for the action in e=", "graphics": "a=q,i=31,e=T,s=1,v=1,f=24,U=1", "written": "\\x1b_Gi=31,e=T,f=24,s=1,v=1,U=1;OK\\x1b\\\\"},

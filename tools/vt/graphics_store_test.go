@@ -445,6 +445,20 @@ func TestWriteStateDeferringImages(t *testing.T) {
 	}
 }
 
+// The transmission of a frame of an image that was removed is not restored, as
+// that would send an error to the program
+func TestWriteStateFrameOfRemovedImage(t *testing.T) {
+	s, err := NewScreen(20, 6, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	NewParser(s).Parse([]byte("\x1b[?1049h\x1b_Ga=t,i=1,f=24,s=1,v=1,q=2;AAAA\x1b\\\x1b_Ga=f,i=1,f=24,s=2,v=2,m=1;AAAA\x1b\\\x1bc"))
+	if state := s.WriteState(); strings.Contains(state, "a=f") {
+		t.Fatalf("The frame is in the state: %q", state)
+	}
+}
+
 // A frame that is being transmitted is restored, also to the screen not in use
 func TestWriteStateUnfinishedFrame(t *testing.T) {
 	image := base64.StdEncoding.EncodeToString(gradient_pixels(20, 10, 3, 1))
