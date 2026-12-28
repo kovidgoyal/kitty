@@ -29,6 +29,7 @@ func TestGetSSHOptions(t *testing.T) {
 	}
 }
 
+//kitty:race
 func TestReadSSHConfigLongLines(t *testing.T) {
 	c := <-ReadSSHConfig(t.Context(), []string{"-F", "none", "-o", "LocalCommand=" + strings.Repeat("a", 100*1024), "-o", "RemoteCommand=test"}, "localhost")
 	if c == nil || c.RemoteCommand != "test" {

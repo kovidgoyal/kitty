@@ -13,6 +13,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tui/readline"
 )
 
+//kitty:race
 func TestDrawingOnSmallScreens(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"a.txt", "b日本語.jpg", "c.png"} {
