@@ -326,7 +326,7 @@ func url_excluded_characters_as_ranges_for_regex(extra_excluded string) string {
 	slices.SortFunc(ranges, func(a, b cr) int { return int(a.start - b.start) })
 	var prev rune = -1
 	for _, cr := range ranges {
-		if cr.start-1 > prev+1 {
+		if cr.start-1 >= prev+1 {
 			ans.WriteString(regexp.QuoteMeta(string(prev + 1)))
 			ans.WriteRune('-')
 			ans.WriteString(regexp.QuoteMeta(string(cr.start - 1)))
