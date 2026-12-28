@@ -5,6 +5,7 @@ package vt
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +36,10 @@ type state_writer struct {
 	sb strings.Builder
 	// Whether the lines of the alternate screen are being written
 	alt bool
+	// The ids that images without one, and their placements, have until they
+	// are restored, see assign_temporary_ids()
+	temporary_ids           map[*graphics_image]uint32
+	temporary_placement_ids map[*image_ref]uint32
 }
 
 func (w *state_writer) grman() *graphics_manager {
@@ -649,15 +654,87 @@ func stored_format(img *graphics_image, f *graphics_frame, d cached_image_data) 
 	return graphics_format_rgba
 }
 
+// An image without an id or number is recreated by the a=T command that places
+// it, unless that cannot create all of it, as for one whose id was removed with
+// a=u
+func needs_temporary_id(gm *graphics_manager, img *graphics_image) bool {
+	if img.client_id != 0 || img.client_number != 0 || !img.root_frame_data_loaded {
+		return false
+	}
+	placements := 0
+	for _, ref := range img.refs {
+		if ref.is_virtual_ref {
+			return false // a=u would refuse to remove the id
+		}
+		if ref.virtual_ref_id == 0 {
+			placements++
+		}
+	}
+	if placements == 0 {
+		return false // nothing can ever show it
+	}
+	is_parent := func(x *graphics_image) bool {
+		return slices.ContainsFunc(x.refs, func(ref *image_ref) bool { return ref.parent.img == img.internal_id })
+	}
+	return placements > 1 || len(img.extra_frames) > 0 || img.root_frame.gap > 0 || img.animation_state != animation_stopped ||
+		img.max_loops > 0 || slices.ContainsFunc(gm.images, is_parent)
+}
+
+// Give the images that need them ids, from the largest one down, and their
+// placements placement ids, so that relative placements can refer to them. They
+// are removed with a=u by remove_temporary_ids().
+func (w *state_writer) assign_temporary_ids(gm *graphics_manager) {
+	id := uint32(math.MaxUint32)
+	for _, img := range gm.images {
+		if !needs_temporary_id(gm, img) {
+			continue
+		}
+		for gm.img_by_client_id(id) != nil {
+			id--
+		}
+		if w.temporary_ids == nil {
+			w.temporary_ids, w.temporary_placement_ids = map[*graphics_image]uint32{}, map[*image_ref]uint32{}
+		}
+		w.temporary_ids[img] = id
+		id--
+		for i, ref := range img.refs {
+			w.temporary_placement_ids[ref] = uint32(i) + 1
+		}
+	}
+}
+
+func (w *state_writer) remove_temporary_ids(gm *graphics_manager) {
+	for _, img := range gm.images {
+		if id, found := w.temporary_ids[img]; found {
+			w.graphics(fmt.Sprintf("a=u,i=%d", id))
+		}
+	}
+}
+
+// The id that the image is referred to with, zero if there is none
+func (w *state_writer) image_id(img *graphics_image) uint32 {
+	if img.client_id != 0 {
+		return img.client_id
+	}
+	return w.temporary_ids[img]
+}
+
+func (w *state_writer) placement_id(ref *image_ref) uint32 {
+	if ref.client_id != 0 {
+		return ref.client_id
+	}
+	return w.temporary_placement_ids[ref]
+}
+
 // The keys of a transmission of the image, with its id, or its number, as
 // both cannot be given. The id of an image with a number is the one the
 // terminal gave it, see free_ids_below().
-func image_keys(img *graphics_image) string {
+func image_keys(img *graphics_image, id uint32) string {
 	k := fmt.Sprintf("s=%d,v=%d", img.width, img.height)
 	if img.client_number != 0 {
 		k += fmt.Sprintf(",I=%d", img.client_number)
-	} else if img.client_id != 0 {
-		k += fmt.Sprintf(",i=%d", img.client_id)
+	} else if id != 0 {
+		k += fmt.Sprintf(",i=%d", id)
 	}
 	return k
 }
@@ -704,7 +781,7 @@ func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
 	}
 	var t frame_transmission
 	var ok bool
-	keys := fmt.Sprintf("a=f,i=%d,z=%d", img.client_id, gap_key(f.gap))
+	keys := fmt.Sprintf("a=f,i=%d,z=%d", w.image_id(img), gap_key(f.gap))
 	if f.base_frame_id != 0 && base == 0 {
 		t, ok = gm.whole_frame(img, f)
 		keys += fmt.Sprintf(",s=%d,v=%d,X=1", img.width, img.height)
@@ -729,12 +806,15 @@ func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
 }
 
 // The images of the screen in use and their frames, and its placements that
-// are not at a position on the screen. An image without an id or number
-// cannot be referred to, it is transmitted with its placement, see place().
+// are not at a position on the screen. An image without an id or number, that
+// is not given a temporary one, cannot be referred to, it is transmitted with
+// its placement, see put().
 func (w *state_writer) images(gm *graphics_manager) {
+	w.assign_temporary_ids(gm)
 	ids := image_ids{used: map[uint32]bool{}}
 	for _, img := range gm.images {
-		if !img.root_frame_data_loaded || (img.client_id == 0 && img.client_number == 0) {
+		id := w.image_id(img)
+		if !img.root_frame_data_loaded || (id == 0 && img.client_number == 0) {
 			continue
 		}
 		root, ok := gm.whole_frame(img, &img.root_frame)
@@ -742,27 +822,27 @@ func (w *state_writer) images(gm *graphics_manager) {
 			continue
 		}
 		if img.client_number != 0 {
-			w.free_ids_below(&ids, img.client_id)
-		} else if i := slices.Index(ids.placeholders, img.client_id); i > -1 {
+			w.free_ids_below(&ids, id)
+		} else if i := slices.Index(ids.placeholders, id); i > -1 {
 			// the image replaces the placeholder that has its id
 			ids.placeholders = slices.Delete(ids.placeholders, i, i+1)
 		}
-		ids.used[img.client_id] = true
-		root.write(&w.sb, "a=t,"+image_keys(img))
+		ids.used[id] = true
+		root.write(&w.sb, "a=t,"+image_keys(img, id))
 		for i := range img.extra_frames {
 			w.frame(gm, img, i)
 		}
 		// the first frame has no gap unless it is set
 		if img.root_frame.gap > 0 {
-			w.graphics(fmt.Sprintf("a=a,i=%d,r=1,z=%d", img.client_id, gap_key(img.root_frame.gap)))
+			w.graphics(fmt.Sprintf("a=a,i=%d,r=1,z=%d", id, gap_key(img.root_frame.gap)))
 		}
 		// an image with only one frame can be waiting for more
 		if len(img.extra_frames) > 0 || img.animation_state != animation_stopped || img.max_loops > 0 {
-			w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d,s=%d", img.client_id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]))
+			w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d,s=%d", id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]))
 		}
 		for _, ref := range img.refs {
 			if ref.is_virtual_ref {
-				w.graphics(fmt.Sprintf("a=p,i=%d,U=1,%s", img.client_id, w.ref_keys(img, ref)))
+				w.graphics(fmt.Sprintf("a=p,i=%d,U=1,%s", id, w.ref_keys(img, ref)))
 			}
 		}
 	}
@@ -792,8 +872,8 @@ func (w *state_writer) ref_keys(img *graphics_image, ref *image_ref) string {
 	num_cols, num_rows := img.size_in_cells_to_place_at(ref, w.s.cell_pixel_size())
 	k := fmt.Sprintf("x=%d,y=%d,w=%d,h=%d,X=%d,Y=%d,c=%d,r=%d,z=%d,C=1", int(ref.src_x), int(ref.src_y), int(ref.src_width), int(ref.src_height),
 		ref.cell_x_offset, ref.cell_y_offset, num_cols, num_rows, ref.z_index) + ref.sampling_key()
-	if ref.client_id != 0 {
-		k += fmt.Sprintf(",p=%d", ref.client_id)
+	if pid := w.placement_id(ref); pid != 0 {
+		k += fmt.Sprintf(",p=%d", pid)
 	}
 	return k
 }
@@ -817,13 +897,14 @@ func (w *state_writer) row_placements(gm *graphics_manager, y int) (ans []pager_
 
 // A placement of the image at the cursor, with the keys in extra
 func (w *state_writer) put(sb *strings.Builder, gm *graphics_manager, img *graphics_image, ref *image_ref, extra string) {
-	if img.client_id == 0 && img.client_number == 0 {
+	id := w.image_id(img)
+	if id == 0 && img.client_number == 0 {
 		if t, ok := gm.whole_frame(img, &img.root_frame); ok {
-			t.write(sb, "a=T,"+image_keys(img)+","+w.ref_keys(img, ref)+extra)
+			t.write(sb, "a=T,"+image_keys(img, 0)+","+w.ref_keys(img, ref)+extra)
 		}
 		return
 	}
-	graphics(sb, fmt.Sprintf("a=p,i=%d,%s%s", img.client_id, w.ref_keys(img, ref), extra))
+	graphics(sb, fmt.Sprintf("a=p,i=%d,%s%s", id, w.ref_keys(img, ref), extra))
 }
 
 // The placements that are relative to another placement, after the lines of
@@ -843,7 +924,7 @@ func (w *state_writer) relative_placements(gm *graphics_manager) {
 		// a placement cannot be its own ancestor, see has_good_ancestry()
 		done[k] = true
 		parent := gm.img_by_internal_id(ref.parent.img)
-		if parent == nil || parent.client_id == 0 {
+		if parent == nil || w.image_id(parent) == 0 {
 			return
 		}
 		parent_ref := parent.ref_by_internal_id(ref.parent.ref)
@@ -855,9 +936,9 @@ func (w *state_writer) relative_placements(gm *graphics_manager) {
 		}
 		// the cursor is where it was when the placement was made, which does not move it
 		w.csi("%d;%dH", min(max(ref.start_row, 0), int32(w.s.lines)-1)+1, ref.start_column+1)
-		extra := fmt.Sprintf(",P=%d,H=%d,V=%d", parent.client_id, ref.parent.offset.x, ref.parent.offset.y)
-		if parent_ref.client_id != 0 {
-			extra += fmt.Sprintf(",Q=%d", parent_ref.client_id)
+		extra := fmt.Sprintf(",P=%d,H=%d,V=%d", w.image_id(parent), ref.parent.offset.x, ref.parent.offset.y)
+		if pid := w.placement_id(parent_ref); pid != 0 {
+			extra += fmt.Sprintf(",Q=%d", pid)
 		}
 		w.put(&w.sb, gm, img, ref, extra)
 	}
@@ -880,6 +961,7 @@ func (w *state_writer) alt_screen() {
 	w.images(s.alt_grman)
 	w.lines(false)
 	w.relative_placements(s.alt_grman)
+	w.remove_temporary_ids(s.alt_grman)
 	w.tabstops(s.alt_tabstops)
 	w.key_flags(&s.alt_key_encoding_flags)
 	w.pointer_shapes(&s.alt_pointer_shapes)
@@ -985,6 +1067,7 @@ func (self *Screen) WriteState() string {
 	w.images(self.main_grman)
 	w.lines(true)
 	w.relative_placements(self.main_grman)
+	w.remove_temporary_ids(self.main_grman)
 	w.prompt_settings()
 	w.tabstops(self.main_tabstops)
 	w.key_flags(&self.main_key_encoding_flags)

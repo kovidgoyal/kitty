@@ -132,6 +132,9 @@ Detailed list of changes
   and :code:`icat` has a new ``--transfer-mode=verified-file`` to use it without
   detecting support
 
+- Graphics protocol: Add the ``a=u`` action to :ref:`remove the id of an image
+  <graphics_remove_id>`
+
 - Graphics protocol: **Behavior change:** Temporary files (``t=t``) are now only
   read if they are in a temporary directory and have
   :code:`tty-graphics-protocol` in their path, so that programs cannot use them

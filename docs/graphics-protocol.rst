@@ -1116,6 +1116,39 @@ Some examples::
     <ESC>_Ga=d,d=p,x=3,y=4<ESC>\  # delete all placements that intersect the cell at (3, 4), without freeing data
 
 
+.. _graphics_remove_id:
+
+Removing image ids
+-------------------------------------------
+
+.. versionadded:: 1.0.0
+   The ``a=u`` action
+
+The id and number of an image can be removed, with the ``a=u`` action::
+
+    <ESC>_Ga=u,i=31<ESC>\    # the image with id=31
+    <ESC>_Ga=u,I=13<ESC>\    # the newest image with number=13
+
+The image is then the same as one that was transmitted without an id or number.
+Its placements, including those relative to them or that they are relative to,
+and its animation, if any, are not changed, but its placements no longer have
+placement ids. No command can refer to it, and its id can be used for another
+image. Without placements it could never be displayed again, so an image that
+has none is deleted, along with its data.
+
+The reply, unless suppressed with the ``q`` key, is ``OK``, with the id the
+image had, and the number if it was specified. If there is no such image, the
+terminal replies with an ``ENOENT`` error. Since :ref:`Unicode placeholders
+<graphics_unicode_placeholders>` refer to images by their ids, the id of an image
+that has a virtual placement cannot be removed, the terminal replies with an
+``EINVAL`` error and nothing is changed.
+
+This is useful for a program that needs an id only while it is setting up an
+image, for example, a multiplexer recreating an image that has no id in another
+terminal. To find out whether a terminal supports it, send a :ref:`feature query
+<graphics_query_features>` with ``e=u``.
+
+
 Suppressing responses from the terminal
 -------------------------------------------
 
@@ -1431,16 +1464,17 @@ Key      Value                 Default    Description
 =======  ====================  =========  =================
 ``a``    Single character.     ``t``      The overall action this graphics command is performing.
          ``(a, c, d, f,                   ``t`` - transmit data, ``T`` - transmit data and display image,
-         p, q, r, t, T)``                 ``q`` - query terminal, ``p`` - put (display) previous transmitted image,
+         p, q, r, t, T, u)``              ``q`` - query terminal, ``p`` - put (display) previous transmitted image,
                                           ``d`` - delete image, ``f`` - transmit data for animation frames,
                                           ``a`` - control animation, ``c`` - compose animation frames,
-                                          ``r`` - read image data
+                                          ``r`` - read image data,
+                                          ``u`` - :ref:`remove the id of an image <graphics_remove_id>`
 
 ``q``    ``0, 1, 2``           ``0``      Suppress responses from the terminal to this graphics command.
 
 ``e``    Single character.     ``null``   When set in a query, report the supported keys from the query, interpreted
          ``(a, c, d, f,                   as for the specified action, in the response, see
-         p, q, r, t, T)``                 :ref:`graphics_query_features`.
+         p, q, r, t, T, u)``              :ref:`graphics_query_features`.
 
 **Keys for image transmission**
 -----------------------------------------------------------

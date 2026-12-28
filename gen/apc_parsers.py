@@ -544,7 +544,7 @@ def parsers(go_only: bool = False) -> str:
     flag = frozenset
     go_text: list[str] = []
     keymap: KeymapType = {
-        'a': ('action', flag('tTqpdfacr')),
+        'a': ('action', flag('tTqpdfacru')),
         'd': ('delete_action', flag('aAiIcCfFnNpPqQrRxXyYzZ')),
         't': ('transmission_type', flag('dfFts')),
         'o': ('compressed', flag('zsp')),

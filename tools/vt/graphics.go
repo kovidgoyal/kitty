@@ -503,7 +503,7 @@ func (b *query_keys) put(g *GraphicsCommand) {
 // Matches supported_keys_for_query()
 func supported_keys_for_query(g *GraphicsCommand) string {
 	action := g.Report_supported
-	if action == 0 || !strings.ContainsRune("tTqpdfacr", rune(action)) {
+	if action == 0 || !strings.ContainsRune("tTqpdfacru", rune(action)) {
 		return ""
 	}
 	var b query_keys

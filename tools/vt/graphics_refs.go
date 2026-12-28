@@ -891,10 +891,54 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		ret = self.finish_command_response(g, true)
 	case 'r':
 		ret = self.handle_read_command(g, payload)
+	case 'u':
+		if g.Id == 0 && g.Image_number == 0 {
+			self.report_error("Remove image id command without image id or number")
+			return "", false
+		}
+		var img *graphics_image
+		if g.Id != 0 {
+			img = self.img_by_client_id(g.Id)
+		} else {
+			img = self.img_by_client_number(g.Image_number)
+		}
+		rg := *g
+		if img == nil {
+			self.fail("ENOENT", "No image with id: %d and number: %d", g.Id, g.Image_number)
+		} else {
+			rg.Id = img.client_id // the reply has the id the image had
+			self.handle_remove_id_command(img)
+		}
+		ret = self.finish_command_response(&rg, true)
 	default:
 		self.report_error("Unknown graphics command action: %c", action)
 	}
 	return ret, self.is_dirty
+}
+
+// The a=u command. The image becomes one that was transmitted without an id or
+// number: no command can refer to it, and it is freed once it has no
+// placements. Matches handle_remove_id_command()
+func (self *graphics_manager) handle_remove_id_command(img *graphics_image) {
+	// Unicode placeholders find their images by id
+	if slices.ContainsFunc(img.refs, func(ref *image_ref) bool { return ref.is_virtual_ref }) {
+		self.fail("EINVAL", "Cannot remove the id of an image that has virtual placements")
+		return
+	}
+	// those of virtual placements that are gone, which are no longer rendered
+	num := len(img.refs)
+	img.refs = slices.DeleteFunc(img.refs, (*image_ref).is_cell_image)
+	self.is_dirty = self.is_dirty || len(img.refs) != num
+	if len(img.refs) == 0 {
+		self.remove_image(img)
+		self.is_dirty = true
+		return
+	}
+	for _, ref := range img.refs {
+		ref.client_id = 0 // images without an id have no placement ids
+	}
+	delete(self.images_by_client_id, img.client_id)
+	img.client_id, img.client_number = 0, 0
 }
 
 // Remove the placements made with Unicode placeholders. Matches grman_remove_all_cell_images()

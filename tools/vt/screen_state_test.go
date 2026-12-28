@@ -4,6 +4,7 @@ package vt
 
 import (
 	"bytes"
+	"cmp"
 	"compress/zlib"
 	"encoding/base64"
 	"fmt"
@@ -90,7 +91,17 @@ func state_dump(s *Screen) string {
 	}
 	for _, gm := range []*graphics_manager{s.main_grman, s.alt_grman} {
 		imgs := slices.Clone(gm.images)
-		slices.SortFunc(imgs, func(a, b *graphics_image) int { return int(a.client_id) - int(b.client_id) })
+		// images without an id can be recreated in any order
+		first_ref := func(img *graphics_image) (ans string) {
+			for _, r := range img.refs {
+				ans += fmt.Sprintf("%d,%d ", r.start_row, r.start_column)
+			}
+			return
+		}
+		slices.SortFunc(imgs, func(a, b *graphics_image) int {
+			return cmp.Or(cmp.Compare(a.client_id, b.client_id), cmp.Compare(a.width, b.width), cmp.Compare(a.height, b.height),
+				cmp.Compare(first_ref(a), first_ref(b)))
+		})
 		for _, img := range imgs {
 			fmt.Fprintf(&b, "image %d %d %dx%d frames: %d %d %d %d\n", img.client_id, img.client_number, img.width, img.height,
 				len(img.extra_frames)+1, img.current_frame_index, img.animation_state, img.max_loops)

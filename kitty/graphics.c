@@ -1471,7 +1471,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
     size_t pos = 0;
     buf[0] = 0;
     const unsigned char action = g->report_supported;
-    if (!action || !strchr("tTqpdfacr", action)) return buf;
+    if (!action || !strchr("tTqpdfacru", action)) return buf;
 #define print(fmt, ...) \
     if (sizeof(buf) - 1 > pos) pos += snprintf(buf + pos, sizeof(buf) - pos, fmt, __VA_ARGS__)
 #define ECHO_FLAG(key, attr) \
@@ -3007,6 +3007,38 @@ cfd_free(CoalescedFrameData *p) {
     p->buf = NULL;
 }
 
+// The a=u command. The image becomes one that was transmitted without an id or
+// number: no command can refer to it, and it is freed once it has no placements.
+static void
+handle_remove_id_command(GraphicsManager *self, bool *is_dirty, Image *img) {
+    // Unicode placeholders find their images by id
+    iter_refs(img) if (i.data->val->is_virtual_ref) {
+        set_command_failed_response("EINVAL", "Cannot remove the id of an image that has virtual placements");
+        return;
+    }
+    for (ref_map_itr ri = vt_first(&img->refs_by_internal_id); !vt_is_end(ri);) {
+        ImageRef *ref = ri.data->val;
+        // those of virtual placements that are gone, which are no longer rendered
+        if (is_cell_image(ref)) {
+            ri = vt_erase_itr(&img->refs_by_internal_id, ri);
+            free(ref);
+            set_layers_dirty(self);
+            *is_dirty = true;
+        } else {
+            ref->client_id = 0; // images without an id have no placement ids
+            ri = vt_next(ri);
+        }
+    }
+    if (!vt_size(&img->refs_by_internal_id)) {
+        remove_image(self, img);
+        *is_dirty = true;
+        return;
+    }
+    if (img->client_id) vt_erase(&self->images_by_client_id, img->client_id);
+    img->client_id = 0;
+    img->client_number = 0;
+}
+
 static void
 handle_compose_command(GraphicsManager *self, bool *is_dirty, const GraphicsCommand *g, Image *img) {
     if (img->indexed_px_sz) {
@@ -4036,6 +4068,21 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
             }
             break;
         case 'r': ret = handle_read_command(self, g, payload); break;
+        case 'u': {
+            if (!g->id && !g->image_number) {
+                REPORT_ERROR("Remove image id command without image id or number");
+                break;
+            }
+            Image *uimg = g->id ? img_by_client_id(self, g->id) : img_by_client_number(self, g->image_number);
+            GraphicsCommand rg = *g;
+            if (!uimg) set_command_failed_response("ENOENT", "No image with id: %u and number: %u", g->id, g->image_number);
+            else {
+                rg.id = uimg->client_id; // the reply has the id the image had
+                handle_remove_id_command(self, is_dirty, uimg);
+            }
+            ret = finish_command_response(&rg, true);
+            break;
+        }
         default: REPORT_ERROR("Unknown graphics command action: %c", g->action); break;
     }
     return ret;

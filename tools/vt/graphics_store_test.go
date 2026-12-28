@@ -342,3 +342,35 @@ func TestWriteStateFrames(t *testing.T) {
 		t.Fatalf("The frame is not sent as it is stored: %q", state)
 	}
 }
+
+// Images whose ids were removed with a=u are restored, with temporary ids that
+// are removed again
+func TestWriteStateRemovedIds(t *testing.T) {
+	px := func(width, height int, seed byte) string {
+		return base64.StdEncoding.EncodeToString(gradient_pixels(width, height, 3, seed))
+	}
+	image := func(id, width int, keys string) string {
+		return fmt.Sprintf("\x1b_Ga=T,f=24,i=%d,s=%d,v=20,C=1,q=2%s;%s\x1b\\", id, width, keys, px(width, 20, byte(id)))
+	}
+	remove := func(id int) string { return fmt.Sprintf("\x1b_Ga=u,i=%d,q=2\x1b\\", id) }
+	several_placements := image(1, 10, ",p=3") + "\x1b[2;5H\x1b_Ga=p,i=1,p=4,z=2,C=1,q=2\x1b\\" + remove(1)
+	animated := image(2, 11, "") + fmt.Sprintf("\x1b_Ga=f,i=2,f=24,s=11,v=20,z=50,q=2;%s\x1b\\", px(11, 20, 9)) +
+		"\x1b_Ga=a,i=2,s=3,v=3,c=2,q=2\x1b\\" + remove(2)
+	// the parent has two placements, the child is relative to the second one
+	relative := image(3, 12, ",p=1") + "\x1b[3;1H\x1b_Ga=p,i=3,p=2,C=1,q=2\x1b\\" +
+		image(4, 13, ",P=3,Q=2,H=2,V=1") + remove(3) + remove(4)
+	single := image(5, 14, "") + remove(5)
+	for name, input := range map[string]string{
+		"several placements": several_placements,
+		"animation":          animated,
+		"relative":           relative,
+		"single placement":   single,
+		"alternate screen":   several_placements + "\x1b[?1049h" + animated,
+		"with named images":  image(4294967295, 10, "") + "\x1b[2;2H" + several_placements,
+		"scrolled off":       several_placements + strings.Repeat("\n", 20) + "text",
+	} {
+		if !check_state_round_trip(t, name, 20, 6, 10, input) {
+			t.Fatalf("%s: not checked", name)
+		}
+	}
+}
