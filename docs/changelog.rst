@@ -481,6 +481,9 @@ Detailed list of changes
 - Graphics protocol: Fix an animation frame that names itself as the frame to be
   drawn over being accepted, after which reading its data failed
 
+- :code:`kitten update-self`: Fix the download progress showing a stray ``%s``
+  when the server does not send the size of the file
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

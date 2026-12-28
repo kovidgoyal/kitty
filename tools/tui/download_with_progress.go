@@ -34,7 +34,7 @@ type render_data struct {
 }
 
 func render_without_total(rd *render_data) string {
-	return fmt.Sprint(rd.spinner.Tick(), humanize.Bytes(rd.done), " downloaded so far. Started %s", humanize.Time(rd.started_at))
+	return fmt.Sprintf("%s %s downloaded so far. Started %s", rd.spinner.Tick(), humanize.Bytes(rd.done), humanize.Time(rd.started_at))
 }
 
 func format_time(d time.Duration) string {
