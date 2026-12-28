@@ -1,0 +1,151 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package vt
+
+import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
+	"fmt"
+	"image"
+	"image/png"
+	"testing"
+)
+
+var _ = fmt.Print
+
+func zlib_compressed(t testing.TB, data []byte) []byte {
+	var b bytes.Buffer
+	w := zlib.NewWriter(&b)
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// A PNG image of a single color and its pixels
+func solid_png(t testing.TB, width, height int, value byte) (data, pixels []byte) {
+	img := image.NewNRGBA(image.Rect(0, 0, width, height))
+	for i := range img.Pix {
+		img.Pix[i] = value
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes(), img.Pix
+}
+
+// A graphics command with the data, in chunks
+func graphics_command_with_data(keys string, data []byte) []byte {
+	enc := base64.StdEncoding.EncodeToString(data)
+	var ans []byte
+	for first := true; first || enc != ""; first = false {
+		chunk, more := enc[:min(len(enc), 4096)], 0
+		if enc = enc[len(chunk):]; enc != "" {
+			more = 1
+		}
+		if !first {
+			keys = "q=2"
+		}
+		ans = fmt.Appendf(ans, "\x1b_G%s,m=%d;%s\x1b\\", keys, more, chunk)
+	}
+	return ans
+}
+
+// The data of images is kept as it was received, and decoded when the pixels are needed
+func TestImageDataStorage(t *testing.T) {
+	const width, height = 64, 32
+	const size = 4 * width * height
+	s, err := NewScreen(20, 5, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.CellWidth, s.CellHeight = 10, 20
+	png_data, png_pixels := solid_png(t, width, height, 200)
+	raw := bytes.Repeat([]byte{1, 2, 3, 4}, width*height)
+	compressed := zlib_compressed(t, raw)
+	file_data := png_data
+	s.ImageFilePolicy.ReadData = func(byte, string, uint32, uint32, uint64) ([]byte, bool, bool) {
+		return bytes.Clone(file_data), true, true
+	}
+	p := NewParser(s)
+	gm := s.grman
+	keys := fmt.Sprintf("q=2,s=%d,v=%d", width, height)
+	p.Parse(graphics_command_with_data("a=t,i=1,f=32,o=z,"+keys, compressed))
+	p.Parse(graphics_command_with_data("a=t,i=2,f=100,q=2", png_data))
+	p.Parse(graphics_command_with_data(fmt.Sprintf("a=t,i=3,f=100,o=z,S=%d,q=2", len(png_data)), zlib_compressed(t, png_data)))
+	p.Parse(graphics_command_with_data("a=t,i=4,f=100,t=f,q=2", []byte("/x")))
+	// incompressible data, and compressed data that is larger than the pixels
+	p.Parse(graphics_command_with_data("a=t,i=5,f=32,s=1,v=1,q=2", []byte{9, 9, 9, 9}))
+	p.Parse(graphics_command_with_data("a=t,i=6,f=32,o=z,s=1,v=1,q=2", zlib_compressed(t, []byte{8, 8, 8, 8})))
+	// queries store nothing
+	p.Parse(graphics_command_with_data("a=q,i=7,f=32,o=z,"+keys, compressed))
+
+	stored := func(id uint32, frame uint32) cached_image_data {
+		t.Helper()
+		img := gm.img_by_client_id(id)
+		if img == nil {
+			t.Fatalf("No image: %d", id)
+		}
+		f := img.frame_for_number(frame)
+		if f == nil {
+			t.Fatalf("Image %d has no frame %d", id, frame)
+		}
+		return gm.cache[image_and_frame{img.internal_id, f.id}]
+	}
+	check := func(id, frame uint32, encoding image_encoding, data, pixels []byte) {
+		t.Helper()
+		d := stored(id, frame)
+		if d.encoding != encoding {
+			t.Fatalf("image %d frame %d: unexpected encoding: %d", id, frame, d.encoding)
+		}
+		if !bytes.Equal(d.data, data) || (encoding != image_raw && cap(d.data) > 2*len(d.data)+64) {
+			t.Fatalf("image %d frame %d: unexpected stored data of length %d and capacity %d", id, frame, len(d.data), cap(d.data))
+		}
+		got, ok := gm.read_from_cache(image_and_frame{gm.img_by_client_id(id).internal_id, gm.img_by_client_id(id).frame_for_number(frame).id})
+		if !ok || !bytes.Equal(got, pixels) {
+			t.Fatalf("image %d frame %d: unexpected pixels", id, frame)
+		}
+	}
+	check(1, 1, image_zlib, compressed, raw)
+	for id := range uint32(3) {
+		check(2+id, 1, image_png, png_data, png_pixels)
+	}
+	check(5, 1, image_raw, []byte{9, 9, 9, 9}, []byte{9, 9, 9, 9})
+	check(6, 1, image_raw, []byte{8, 8, 8, 8}, []byte{8, 8, 8, 8})
+	// limits count the size of the pixels, as in C
+	if gm.stored_size() != 4*size+8 {
+		t.Fatalf("Unexpected size: %d", gm.stored_size())
+	}
+
+	// frames are kept as they were received too
+	patch := bytes.Repeat([]byte{5, 6, 7, 255}, 16*16)
+	p.Parse(graphics_command_with_data("a=f,i=1,c=1,x=2,y=3,s=16,v=16,o=z,q=2", zlib_compressed(t, patch)))
+	check(1, 2, image_zlib, zlib_compressed(t, patch), patch)
+
+	// composing keeps the pixels of the source, and of the destination
+	p.Parse([]byte("\x1b_Ga=c,i=1,r=2,c=1,w=4,h=4,q=2\x1b\\"))
+	for frame := uint32(1); frame <= 2; frame++ {
+		if d := stored(1, frame); d.encoding != image_raw || len(d.data) == 0 {
+			t.Fatalf("frame %d is not raw after composing", frame)
+		}
+	}
+	// editing a frame changes its pixels
+	p.Parse(graphics_command_with_data("a=f,i=2,r=1,s=1,v=1,X=1,q=2", []byte{1, 2, 3, 4}))
+	edited := bytes.Clone(png_pixels)
+	copy(edited, []byte{1, 2, 3, 4})
+	check(2, 1, image_raw, edited, edited)
+
+	// removing images removes all their data
+	p.Parse([]byte("\x1b_Ga=d,d=A,q=2\x1b\\"))
+	for id := 1; id <= 6; id++ {
+		p.Parse(fmt.Appendf(nil, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", id))
+	}
+	if gm.stored_size() != 0 || len(gm.cache) != 0 {
+		t.Fatalf("Data remains: %d bytes in %d entries", gm.stored_size(), len(gm.cache))
+	}
+}

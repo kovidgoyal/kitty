@@ -136,7 +136,10 @@ type graphics_load_data struct {
 	// known to have no other users, unlike the data that comes from ImageFilePolicy.ReadData.
 	own_buf []byte
 	// The data of the image once it has been processed, which is the start of buf
-	data                                                        []byte
+	data []byte
+	// What data was decoded from, when it was, see cached_image_data
+	original                                                    []byte
+	encoding                                                    image_encoding
 	data_sz                                                     uint64
 	is_4byte_aligned, is_opaque, loading_completed_successfully bool
 	indexed_px_sz                                               uint8
@@ -201,39 +204,6 @@ func (self *graphics_manager) next_id(counter *uint64) uint64 {
 func (self *graphics_manager) tick() uint64 {
 	self.clock++
 	return self.clock
-}
-
-type cached_image_data struct {
-	data []byte
-	// Whether nothing else has a reference to data, so that its memory can be used for another image when it is removed
-	is_reusable bool
-}
-
-// Take ownership of data and store it for the frame x, replacing what was stored. Matches add_to_cache()
-func (self *graphics_manager) add_to_cache(x image_and_frame, data cached_image_data) {
-	self.remove_from_cache(x)
-	self.cache[x] = data
-	self.cache_size += uint64(len(data.data))
-}
-
-// Matches remove_from_cache()
-func (self *graphics_manager) remove_from_cache(x image_and_frame) {
-	if d, found := self.cache[x]; found {
-		self.cache_size -= uint64(len(d.data))
-		delete(self.cache, x)
-		if d.is_reusable {
-			release_image_buffer(d.data)
-		}
-	}
-}
-
-// A copy of the data stored for the frame x, which the caller can change. Matches read_from_cache()
-func (self *graphics_manager) read_from_cache(x image_and_frame) ([]byte, bool) {
-	d, found := self.cache[x]
-	if !found {
-		return nil, false
-	}
-	return slices.Clone(d.data), true
 }
 
 // The image with the internal id, or nil. Matches img_by_internal_id()

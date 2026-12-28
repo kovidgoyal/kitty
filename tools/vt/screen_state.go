@@ -1009,7 +1009,7 @@ func first_free_id_after_images(gm *graphics_manager, img *graphics_image) uint3
 	used := map[uint32]bool{}
 	for _, x := range gm.images {
 		if x != img && x.root_frame_data_loaded && x.client_id != 0 {
-			if data, _ := gm.frame_pixels(x, &x.root_frame); data != nil {
+			if gm.has_frame_data(x, &x.root_frame) {
 				used[x.client_id] = true
 			}
 		}

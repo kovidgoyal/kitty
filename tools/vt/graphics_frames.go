@@ -181,6 +181,9 @@ func (img *graphics_image) change_gap(f *graphics_frame, gap int32) {
 	img.animation_duration += uint64(f.gap)
 }
 
+// The most frames that are followed from a frame to those it is drawn over
+const max_frame_chain_length = 33
+
 // The pixels of a frame that is not drawn over another. Matches get_coalesced_frame_data_standalone()
 func (img *graphics_image) get_coalesced_frame_data_standalone(f *graphics_frame, frame_data []byte) coalesced_frame_data {
 	ans := coalesced_frame_data{transient: f.transient}
@@ -216,7 +219,7 @@ func (img *graphics_image) get_coalesced_frame_data_standalone(f *graphics_frame
 // The pixels of a frame, with the frames it is drawn over applied. The buf is nil if there are none.
 // Matches get_coalesced_frame_data_impl()
 func (self *graphics_manager) get_coalesced_frame_data_impl(img *graphics_image, f *graphics_frame, count uint) coalesced_frame_data {
-	if count > 32 {
+	if count >= max_frame_chain_length {
 		return coalesced_frame_data{} // prevent infinite recursion
 	}
 	frame_data, found := self.read_from_cache(image_and_frame{img.internal_id, f.id})
@@ -257,7 +260,7 @@ func (self *graphics_manager) update_current_frame(img *graphics_image, data *co
 		if f == nil {
 			return
 		}
-		if cfd := self.get_coalesced_frame_data(img, f); cfd.buf == nil {
+		if !self.has_frame_data(img, f) {
 			return
 		}
 	}
@@ -293,7 +296,7 @@ func (img *graphics_image) frame_chain_is_transient(frame *graphics_frame) bool 
 		if frame.base_frame_id == 0 {
 			break
 		}
-		if num++; num > 32 {
+		if num++; num >= max_frame_chain_length {
 			break
 		}
 		frame = img.frame_for_id(frame.base_frame_id)
@@ -657,6 +660,8 @@ func (self *graphics_manager) handle_compose_command(g *GraphicsCommand, img *gr
 			return
 		}
 	}
+	// programs compose from the same frame many times
+	self.keep_decoded(img, src_frame)
 	src_data := self.get_coalesced_frame_data(img, src_frame)
 	if src_data.buf == nil {
 		self.fail("EINVAL", "Failed to get data for src frame: %d", g.frame_number()-1)
