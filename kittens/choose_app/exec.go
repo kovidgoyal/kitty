@@ -98,6 +98,9 @@ func NewTarget(path_or_url string) (Target, error) {
 			if u.Host != "" && u.Host != "localhost" && u.Host != utils.Hostname() {
 				return Target{}, fmt.Errorf("file URLs on remote hosts are not supported: %s", path_or_url)
 			}
+			if u.Path == "" {
+				return Target{}, fmt.Errorf("file URL has no path: %s", path_or_url)
+			}
 			return Target{Path: u.Path}, nil
 		}
 		return Target{URL: path_or_url}, nil

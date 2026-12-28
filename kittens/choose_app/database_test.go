@@ -189,7 +189,7 @@ func TestDesktopEntryExec(t *testing.T) {
 			t.Errorf("Incorrect target for %#v: %#v != %#v", q, expected, actual)
 		}
 	}
-	for _, q := range []string{"", "file://remote/x"} {
+	for _, q := range []string{"", "file://remote/x", "file://localhost", "file://" + utils.Hostname(), "file:x"} {
 		if _, err := NewTarget(q); err == nil {
 			t.Errorf("Creating target for %#v did not fail", q)
 		}
