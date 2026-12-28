@@ -138,7 +138,6 @@ from .utils import (
     sanitize_title,
     sanitize_url_for_display_to_user,
     shlex_split,
-    strip_kitty_ansi,
 )
 
 MatchPatternType = Union[Pattern[str], tuple[Pattern[str], Optional[Pattern[str]]]]
@@ -563,11 +562,7 @@ def ignored_when_read_only[**P](func: Callable[Concatenate['Window', P], None]) 
 
 
 def pagerhist(screen: Screen, as_ansi: bool = False, add_wrap_markers: bool = True, upto_output_start: bool = False) -> str:
-    pht = screen.historybuf.pagerhist_as_text(upto_output_start)
-    if pht and (not as_ansi or not add_wrap_markers):
-        sanitizer = text_sanitizer(as_ansi, add_wrap_markers)
-        pht = sanitizer(pht)
-    return pht
+    return screen.historybuf.pagerhist_as_text(upto_output_start, not as_ansi, not add_wrap_markers)
 
 
 def as_text(
@@ -689,23 +684,6 @@ def load_paste_filter() -> Callable[[str], str]:
             return text
 
     return func
-
-
-def text_sanitizer(as_ansi: bool, add_wrap_markers: bool) -> Callable[[str], str]:
-    ansi, wrap_markers = not as_ansi, not add_wrap_markers
-
-    def remove_wrap_markers(line: str) -> str:
-        return line.replace('\r', '')
-
-    def remove_sgr(line: str) -> str:
-        return strip_kitty_ansi(line)
-
-    def remove_both(line: str) -> str:
-        return strip_kitty_ansi(line.replace('\r', ''))
-
-    if ansi:
-        return remove_both if wrap_markers else remove_sgr
-    return remove_wrap_markers
 
 
 def cmd_output(

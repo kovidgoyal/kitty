@@ -13,11 +13,13 @@ from kitty.fast_data_types import (
     VT_PARSER_BUFFER_SIZE,
     Color,
     ColorProfile,
+    monotonic,
+    strip_kitty_ansi,
     test_set_batched_non_ascii_draw,
 )
 from kitty.fonts.render import setup_for_testing
 from kitty.marks import marker_from_function, marker_from_multiple_regex, marker_from_regex, marker_from_text
-from kitty.utils import kitty_ansi_sanitizer_pat, path_from_osc7_url, strip_kitty_ansi
+from kitty.utils import path_from_osc7_url
 from kitty.window import as_text, is_conemu_osc9_command, pagerhist
 
 from .base import BaseTest, draw_multicell, parse_bytes
@@ -1492,9 +1494,40 @@ class TestScreen(BaseTest):
         self.ae(s.marked_cells(), cells(4, 5, 6, mark=2) + cells(0, 1, 8, y=1, mark=2))
 
     def test_stripping_kitty_ansi(self) -> None:
-        self.ae(strip_kitty_ansi('\x1b[1;31ma \x1b[Db \x1b[D\x1b]66;s=2;c\a \x1b]66;s=2:y=1;c\a\x1b]8;;x\x1b\\d\x1b[m'), 'abc d')
-        # searching for a literal first char is many times faster, and pager history can be large
-        self.assertTrue(kitty_ansi_sanitizer_pat().pattern.startswith(r'\x1b'))
+        for text, expected in (
+            ('\x1b[m\x1b[1;4:3;38:2:1:2:3ma\x1b[8h\x1b[8l\x1b[?2501h\x1b[?2501l\x1b[0 k\x1b[2 kb', 'ab'),
+            ('\x1b]8;id=1;http://x\x1b\\link\x1b]8;;\x1b\\ \x1b]133;A\x1b\\$', 'link $'),
+            # a space that is moved back over is removed
+            ('a \x1b[Db  \x1b[Dc\x1b[D', 'ab c\x1b[D'),
+            # the text of sized text is written by the cells with no x or y
+            ('\x1b]66;;a\a\x1b]66;s=2:w=1;bé\a\x1b]66;s=2:y=1;c\a\x1b]66;x=1;d\a.', 'abé.'),
+            ('é\x1b[31m日😀\x1b[m\ud800', 'é日😀\ud800'),
+            # other and unterminated escape codes are not removed
+            ('\x1b[2J\x1b[1;2H\x1b7\x1b', None),
+            ('\x1b[1;3', None),
+            ('\x1b]8;;x', None),
+            ('\x1b]8;;x\n\x1b\\', None),
+            ('\x1b]66;s=2;a', None),
+            ('\x1b]66;s=2;a\n\a', None),
+        ):
+            self.ae(strip_kitty_ansi(text), text if expected is None else expected, repr(text))
+
+        # a wrapped line has no newlines and can be very long, this takes many seconds if quadratic in its length
+        link = '\x1b]8;;http://x\x1b\\a\x1b]8;;\x1b\\'
+        start = monotonic()
+        self.ae(strip_kitty_ansi(link * 100_000), 'a' * 100_000)
+        self.assertLess(monotonic() - start, 1)
+
+        # the pager history is stripped before being decoded
+        s = self.create_screen(cols=4, lines=2, scrollback=2, options={'scrollback_pager_history_size': 1024})
+        parse_bytes(s, '\x1b[31mabcdé\x1b[m\r\n\x1b]8;;http://x\x1b\\日本語\x1b]8;;\x1b\\\r\n1\r\n2\r\n3\r\n4'.encode())
+        ansi = s.historybuf.pagerhist_as_text()
+        self.assertIn('\x1b', ansi)
+        self.assertIn('\r', ansi)
+        self.ae(s.historybuf.pagerhist_as_text(False, True), strip_kitty_ansi(ansi))
+        self.ae(s.historybuf.pagerhist_as_text(False, False, True), ansi.replace('\r', ''))
+        self.ae(s.historybuf.pagerhist_as_text(False, True, True), strip_kitty_ansi(ansi.replace('\r', '')))
+        self.ae(s.historybuf.pagerhist_as_text(False, True, True), 'abcdé\n日本語\n')
 
     def test_plain_text_of_pager_history(self) -> None:
         link = '\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\'

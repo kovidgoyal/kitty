@@ -9,6 +9,7 @@
 #include "lineops.h"
 #include "charsets.h"
 #include "resize.h"
+#include "strip-ansi.h"
 #include <structmember.h>
 #include <sys/mman.h>
 #include "../3rdparty/ringbuf/ringbuf.h"
@@ -1094,9 +1095,8 @@ historybuf_pagerhist_hyperlink_open(HistoryBuf *self, bool upto_output_start) {
 }
 
 static PyObject *
-pagerhist_as_bytes(HistoryBuf *self, PyObject *args) {
-    int upto_output_start = 0;
-    if (!PyArg_ParseTuple(args, "|p", &upto_output_start)) return NULL;
+pagerhist_bytes(HistoryBuf *self, bool upto_output_start) {
+    // a new object that the caller can modify
     const PagerHistoryBuf *ph = pagerhist_for_export(self);
     if (!ph) return PyBytes_FromStringAndSize("", 0);
     const size_t sz = ringbuf_bytes_used(ph->ringbuf);
@@ -1116,14 +1116,22 @@ pagerhist_as_bytes(HistoryBuf *self, PyObject *args) {
 }
 
 static PyObject *
+pagerhist_as_bytes(HistoryBuf *self, PyObject *args) {
+    int upto_output_start = 0;
+    if (!PyArg_ParseTuple(args, "|p", &upto_output_start)) return NULL;
+    return pagerhist_bytes(self, upto_output_start);
+}
+
+static PyObject *
 pagerhist_as_text(HistoryBuf *self, PyObject *args) {
-    PyObject *ans = NULL;
-    PyObject *bytes = pagerhist_as_bytes(self, args);
-    if (bytes) {
-        ans = PyUnicode_DecodeUTF8(PyBytes_AS_STRING(bytes), PyBytes_GET_SIZE(bytes), "ignore");
-        Py_DECREF(bytes);
-    }
-    return ans;
+    int upto_output_start = 0, strip_escape_codes = 0, strip_wrap_markers = 0;
+    if (!PyArg_ParseTuple(args, "|ppp", &upto_output_start, &strip_escape_codes, &strip_wrap_markers)) return NULL;
+    RAII_PyObject(bytes, pagerhist_bytes(self, upto_output_start));
+    if (!bytes) return NULL;
+    // stripping before decoding avoids creating a str only to discard it
+    char *buf = PyBytes_AS_STRING(bytes);
+    const size_t sz = strip_kitty_ansi_bytes(buf, PyBytes_GET_SIZE(bytes), strip_escape_codes, strip_wrap_markers);
+    return PyUnicode_DecodeUTF8(buf, sz, "ignore");
 }
 
 typedef struct {

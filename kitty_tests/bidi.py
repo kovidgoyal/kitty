@@ -207,7 +207,7 @@ class TestBidi(BaseTest):
                 self.ae({r: s.test_bidi_line_record(r) for r in want}, want, f'seed {seed}, {kind} to row {y} after {done!r}')
 
     def test_ansi_output(self):
-        from kitty.utils import strip_kitty_ansi
+        from kitty.fast_data_types import strip_kitty_ansi
         from kitty.window import as_text
 
         H = 'אבג'

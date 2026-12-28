@@ -9,12 +9,12 @@
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
-from .fast_data_types import get_options, wcswidth
+from .fast_data_types import get_options, strip_kitty_ansi, wcswidth
 from .options.types import Options
 from .options.utils import MapType
 from .types import FloatSpec, parse_float_spec
 from .typing_compat import EdgeLiteral
-from .utils import color_as_int, log_error, strip_kitty_ansi
+from .utils import color_as_int, log_error
 
 if TYPE_CHECKING:
     from .window import Window

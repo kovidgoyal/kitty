@@ -929,6 +929,7 @@ extern bool init_kittens(PyObject *module);
 extern bool init_logging(PyObject *module);
 extern bool init_png_reader(PyObject *module);
 extern bool init_utmp(PyObject *module);
+extern bool init_strip_ansi(PyObject *module);
 extern bool init_loop_utils(PyObject *module);
 extern bool init_systemd_module(PyObject *module);
 extern bool init_mime_cache(PyObject *module);
@@ -1000,6 +1001,7 @@ PyInit_fast_data_types(void) {
     if (!init_font_select(m)) return NULL;
     if (!init_startup_timing(m)) return NULL;
     if (!init_utmp(m)) return NULL;
+    if (!init_strip_ansi(m)) return NULL;
     if (!init_loop_utils(m)) return NULL;
     if (!init_crypto_library(m)) return NULL;
     if (!init_systemd_module(m)) return NULL;
