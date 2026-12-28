@@ -703,6 +703,36 @@ func TestAppSmoothScrolling(t *testing.T) {
 	}
 }
 
+func TestAppPasteIntoSearch(t *testing.T) {
+	s := NewSource()
+	s.Feed([]byte("some needle\n"))
+	a := new_test_app(t, s, false)
+	a.input_done.Store(true)
+	a.columns = 60
+	if err := a.view.SetSize(60, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.dispatch_action("start_search", "forward"); err != nil {
+		t.Fatal(err)
+	}
+	// pasted text arrives a character at a time and is searched for only once
+	// the paste ends, which is reported with empty text
+	for _, ch := range "needle" {
+		if err := a.on_text(string(ch), false, true); err != nil {
+			t.Fatal(err)
+		}
+		if a.incremental_is_current(a.prompt) {
+			t.Fatal("searched in the middle of a paste")
+		}
+	}
+	if err := a.on_text("", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if string(a.prompt.text) != "needle" || !a.incremental_is_current(a.prompt) {
+		t.Fatalf("the pasted text was not searched for: %q", string(a.prompt.text))
+	}
+}
+
 func TestAppSearch(t *testing.T) {
 	var b strings.Builder
 	for i := range 50 {

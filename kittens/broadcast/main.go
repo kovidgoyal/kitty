@@ -70,14 +70,18 @@ func (h *handler) initialize() (string, error) {
 	return "", nil
 }
 
-func (h *handler) on_text(text string) error {
-	if err := h.broadcast_text(text); err != nil {
-		return err
+func (h *handler) on_text(text string, in_bracketed_paste bool) error {
+	if text != "" {
+		if err := h.broadcast_text(text); err != nil {
+			return err
+		}
+		if !h.hide_input {
+			h.line_edit.on_text(text)
+		}
 	}
-	if !h.hide_input {
-		h.line_edit.on_text(text)
+	if !in_bracketed_paste { // pasted text is drawn only at the end of the paste
+		h.commit_line()
 	}
-	h.commit_line()
 	return nil
 }
 
@@ -143,7 +147,9 @@ func run_loop(opts *Options, args []string) (rc int, err error) {
 	}
 	lp.OnInitialize = h.initialize
 	lp.OnResize = func(old, new loop.ScreenSize) error { h.commit_line(); return nil }
-	lp.OnText = func(text string, from_key_event, in_bracketed_paste bool) error { return h.on_text(text) }
+	lp.OnText = func(text string, from_key_event, in_bracketed_paste bool) error {
+		return h.on_text(text, in_bracketed_paste)
+	}
 	lp.OnKeyEvent = h.on_key
 	err = lp.Run()
 	if h.session_started {

@@ -22,12 +22,16 @@ class TestAsk(BaseTest):
     def test_pasting_into_kittens(self):
         # the screen must not be drawn for every pasted character
         text = 'some text ' * 100
-        for cmd in (['ask', '--type=line', '--message=msg'], ['unicode-input']):
+        for cmd, shown in (
+            (['ask', '--type=line', '--message=msg'], text.strip()),
+            (['unicode-input'], text.strip()),
+            (['ask', '--type=password', '--message=msg'], '*' * len(text)),
+        ):
             with self.subTest(cmd=cmd), PTY([kitten_exe(), *cmd], columns=200) as pty:
-                pty.wait_till(lambda: 'msg' in pty.screen_contents() or 'Hex' in pty.screen_contents() or 'hex' in pty.screen_contents())
+                pty.wait_till(lambda: any(x in pty.screen_contents() for x in ('msg', 'Hex', 'hex')))
                 pty.received_bytes = b''
                 pty.write_to_child(f'\x1b[200~{text}\x1b[201~')
-                pty.wait_till(lambda: text.strip() in pty.screen_contents().replace('\n', ''))
+                pty.wait_till(lambda: shown in pty.screen_contents().replace('\n', ''))
                 self.assertLess(len(pty.received_bytes), 20 * len(text))
 
     def test_paste_at_remote_file_prompt(self):
