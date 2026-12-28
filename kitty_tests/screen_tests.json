@@ -400,6 +400,27 @@
       {"comment": "SU moving a line away from its continuation", "screen": {"cols": 5}, "input": "x\\r\\nbbbbbbbb\\x1b[1;2r\\x1b[S", "as_text": {"add_history": "x\nbbbbb\n\nbbb\n\n\n"}},
       {"comment": "Lines that move together remain wrapped", "screen": {"cols": 5}, "input": "aaaaaaaa\\r\\nbbbbbbbb\\x1b[L", "as_text": {"add_history": "aaaaaaaa\nbbbbb\n\nbbb\n"}}
     ]},
+    {"name": "extending_multiline_selection_moves_nearest_end", "steps": [
+      {"screen": {"cols": 10, "lines": 20}, "input": "xxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx"},
+      {"ops": [["start_selection", 0, 2], ["update_selection", 9, 16, false, true], ["update_selection", 5, 0, true, true, true], ["text_for_selection"]], "result": ["xxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx"]},
+      {"screen": {"cols": 10, "lines": 20}, "input": "xxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx"},
+      {"ops": [["start_selection", 0, 2], ["update_selection", 9, 16, false, true], ["update_selection", 5, 4, true, true, true], ["text_for_selection"]], "result": ["xxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx"]},
+      {"screen": {"cols": 10, "lines": 20}, "input": "xxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx"},
+      {"ops": [["start_selection", 0, 2], ["update_selection", 9, 16, false, true], ["update_selection", 5, 14, true, true, true], ["text_for_selection"]], "result": ["xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxx"]},
+      {"screen": {"cols": 10, "lines": 20}, "input": "xxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx\\r\\nxxxxxxxxxx"},
+      {"ops": [["start_selection", 0, 2], ["update_selection", 9, 16, false, true], ["update_selection", 5, 19, true, true, true], ["text_for_selection"]], "result": ["xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxxxxxxx\n", "xxxxx"]}
+    ]},
+    {"name": "no_selection_after_its_text_leaves_the_scrollback", "screen": {"cols": 5, "lines": 5, "scrollback": 10}, "steps": [
+      {"input": "abc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\nabc\\r\\n"},
+      {"ops": [["scroll", 100, true], ["start_selection", 0, 0], ["update_selection", 2, 0], ["has_selection"]], "result": true},
+      {"input": "x\\r\\n"},
+      {"ops": [["text_for_selection"]], "result": []},
+      {"ops": [["has_selection"]], "result": false}
+    ]},
+    {"name": "selection_of_no_cells_in_two_lines", "screen": {"cols": 5, "lines": 3}, "steps": [
+      {"ops": [["start_selection", 4, 0, false, 0, false], ["update_selection", 0, 1, true], ["has_selection"]], "result": false},
+      {"ops": [["update_selection", 0, 1, false], ["has_selection"]], "result": true}
+    ]},
     {"name": "selecting_blanks_at_the_end_of_wrapped_lines", "screen": {"cols": 40, "lines": 6, "scrollback": 5}, "steps": [
       {"comment": "Blanks at the wrap", "screen": {}, "input": "left\\x1b[17Gright"},
       {"ops": [["resize", 6, 9], ["start_selection", 0, 0], ["update_selection", 8, 5, false], ["text_for_selection"]], "result": ["left     ", "       ri", "ght"]},

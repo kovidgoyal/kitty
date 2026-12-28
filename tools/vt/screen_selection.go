@@ -227,20 +227,9 @@ func selection_boundary_less_than(a, b *SelectionBoundary) bool {
 }
 
 func (self *Screen) num_cells_between_selection_boundaries(a, b *SelectionBoundary) uint {
-	before, after := b, a
-	if selection_boundary_less_than(a, b) {
-		before, after = a, b
-	}
-	var ans uint
-	if before.Y+1 < after.Y {
-		ans += self.columns * (after.Y - before.Y - 1)
-	}
-	if before.Y == after.Y {
-		ans += after.X - before.X
-	} else {
-		ans += (self.columns - before.X) + after.X
-	}
-	return ans
+	// y values are absolutized, so older lines have higher values
+	d := int(self.columns*(a.Y-b.Y) + b.X - a.X)
+	return uint(max(d, -d))
 }
 
 func num_lines_between_selection_boundaries(a, b *SelectionBoundary) uint {
@@ -1303,21 +1292,21 @@ func (self *Screen) SelectionFlags() []uint8 {
 	return ans
 }
 
+// Whether there are no cells in the iteration data. Matches iteration_data_is_empty()
+func (self *Screen) iteration_data_is_empty(idata iteration_data) bool {
+	if idata.y >= idata.y_limit {
+		return true
+	}
+	has_cells := func(r x_range) bool { return r.x < min(r.x_limit, self.columns) }
+	return !has_cells(idata.first) && !(has_cells(idata.body) && idata.y_limit-idata.y > 2) && !has_cells(idata.last)
+}
+
 // Whether the selections have any cells. Matches screen_has_selection()
 func (self *Screen) HasSelection() bool {
 	for i := range self.selections.items {
 		s := &self.selections.items[i]
-		if s.is_empty() {
-			continue
-		}
-		idata := s.iteration_data(self.columns, -int(self.historybuf.Count()), int(self.scrolled_by))
-		if idata.y >= idata.y_limit {
-			continue
-		}
-		for _, r := range []x_range{idata.first, idata.body, idata.last} {
-			if r.x < min(r.x_limit, self.columns) {
-				return true
-			}
+		if !s.is_empty() && !self.iteration_data_is_empty(s.iteration_data(self.columns, -int(self.historybuf.Count()), 0)) {
+			return true
 		}
 	}
 	return false
