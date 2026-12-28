@@ -31,6 +31,7 @@ func TestDiffReadyBeforeTerminalReplies(t *testing.T) {
 	}
 	// which is then rendered
 	// some drawing uses the package level loop
+	defer func(c *Config, l *loop.Loop) { conf, lp = c, l }(conf, lp)
 	conf, lp = NewConfig(), h.lp
 	h.collection = &Collection{}
 	h.init_auto_scroll()
