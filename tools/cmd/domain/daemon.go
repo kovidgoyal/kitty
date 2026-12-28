@@ -41,6 +41,8 @@ type daemon struct {
 	logger  *log.Logger
 	// Uses of files that did not finish
 	stuck stuck_calls
+	// See compress_images.go
+	compressor image_compressor
 	// Closed when there are no more clients and windows
 	idle chan struct{}
 
@@ -110,7 +112,7 @@ type client struct {
 }
 
 func new_daemon(address Address, logger *log.Logger) *daemon {
-	ans := &daemon{address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, groups: map[string]*group{}, rc_connections: map[uint64]*rc_connection{}, children: map[int]*window{}, signals: make(chan os.Signal, 4)}
+	ans := &daemon{compressor: new_image_compressor(), address: address, logger: logger, idle: make(chan struct{}), clients: map[*client]bool{}, groups: map[string]*group{}, rc_connections: map[uint64]*rc_connection{}, children: map[int]*window{}, signals: make(chan os.Signal, 4)}
 	ans.rc_changed = sync.NewCond(&ans.mu)
 	ans.idle_timer = time.AfterFunc(first_client_timeout, ans.exit_if_idle)
 	return ans

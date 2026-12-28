@@ -41,6 +41,8 @@ type cached_image_data struct {
 	channels uint8
 	// Whether nothing else has a reference to data, so that its memory can be used for another image when it is removed
 	is_reusable bool
+	// Set while an ImageCompressionJob has the data, see graphics_compress.go
+	is_being_compressed bool
 }
 
 // The pixels that data with the encoding decodes to
@@ -113,6 +115,7 @@ func (self *graphics_manager) add_to_cache(x image_and_frame, data cached_image_
 	}
 	self.cache[x] = data
 	self.cache_size += data.size
+	self.add_compression_candidate(x, data)
 }
 
 // Matches remove_from_cache()
@@ -120,6 +123,7 @@ func (self *graphics_manager) remove_from_cache(x image_and_frame) {
 	if d, found := self.cache[x]; found {
 		self.cache_size -= d.size
 		delete(self.cache, x)
+		delete(self.uncompressed, x)
 		if d.is_reusable {
 			release_image_buffer(d.data)
 		}
@@ -154,6 +158,7 @@ func (self *graphics_manager) keep_decoded(img *graphics_image, f *graphics_fram
 				self.add_to_cache(x, cached_image_data{data: pixels})
 			}
 		}
+		self.do_not_compress(x)
 		if f.base_frame_id == 0 {
 			return
 		}

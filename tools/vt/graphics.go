@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // The graphics manager, a port of kitty/graphics.c without the parts that
@@ -162,8 +163,10 @@ type graphics_manager struct {
 	// delete_image_at() change it, and only new_image() and delete_image_at() change images.
 	images_by_client_id map[uint32]*graphics_image
 	// The data of the frames of the images, in place of the disk cache of kitty
-	cache      map[image_and_frame]cached_image_data
-	cache_size uint64
+	cache map[image_and_frame]cached_image_data
+	// When the data of the frames that could be compressed was added, see graphics_compress.go
+	uncompressed map[image_and_frame]time.Time
+	cache_size   uint64
 	// The code and message of the error of the command being handled, empty if there is none
 	command_response string
 	// Counts the use of images
@@ -182,7 +185,7 @@ type graphics_manager struct {
 
 // A graphics manager that asks policy which files it may read
 func new_graphics_manager(policy *ImageFilePolicy) *graphics_manager {
-	return &graphics_manager{storage_limit: default_storage_limit, cache: make(map[image_and_frame]cached_image_data), images_by_client_id: make(map[uint32]*graphics_image), policy: policy}
+	return &graphics_manager{storage_limit: default_storage_limit, cache: make(map[image_and_frame]cached_image_data), uncompressed: make(map[image_and_frame]time.Time), images_by_client_id: make(map[uint32]*graphics_image), policy: policy}
 }
 
 // The images the manager has

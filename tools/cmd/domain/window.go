@@ -667,6 +667,9 @@ func (w *window) send_state_to_viewer(v *attachment) {
 func (w *window) parse(data []byte) {
 	if !w.broken {
 		w.use_screen(func() { w.parser.Parse(data) })
+		if !w.broken && w.screen.HasImagesToCompress() {
+			w.d.compress_images_soon()
+		}
 	}
 }
 
