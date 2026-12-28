@@ -162,6 +162,17 @@ func TestFailingToLoadImagesFromFiles(t *testing.T) {
 			t.Errorf("%s: got the response %q", name, r)
 		}
 	}
+	// errors from decoding would also tell the program about the contents of the file
+	not_compressed := write_file(t, dir, "not-compressed", data)
+	for name, modify := range map[string]func(*GraphicsCommand){
+		"zlib": func(g *GraphicsCommand) { g.Compressed = 'z' },
+		"zstd": func(g *GraphicsCommand) { g.Compressed = 's' },
+		"png":  func(g *GraphicsCommand) { g.Format = 100 },
+	} {
+		if r := st.load('f', not_compressed, modify); r != generic_file_error {
+			t.Errorf("decoding %s: got the response %q", name, r)
+		}
+	}
 	// the descriptors of the files that are not read are closed
 	paths := []string{small, dir, filepath.Join(dir, "does-not-exist"), fifo}
 	for _, p := range paths {

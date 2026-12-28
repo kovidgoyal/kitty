@@ -234,6 +234,7 @@ func (self *graphics_manager) process_image_data(img *graphics_image, g *Graphic
 		case 'z':
 			original, encoding = ld.buf, image_zlib
 			if !self.inflate_zlib() {
+				self.mask_decode_error_for_file_transmission(g)
 				ld.loading_completed_successfully = false
 				return nil
 			}
@@ -262,6 +263,7 @@ func (self *graphics_manager) process_image_data(img *graphics_image, g *Graphic
 			// of a compressed PNG image, the PNG image is kept, which compresses better than zlib can
 			original, encoding = ld.buf, image_png
 			if !self.inflate_png() {
+				self.mask_decode_error_for_file_transmission(g)
 				ld.loading_completed_successfully = false
 				return nil
 			}
