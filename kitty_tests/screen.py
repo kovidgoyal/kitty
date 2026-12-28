@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2016, Kovid Goyal <kovid at kovidgoyal.net>
 
+import json
 import os
 import re
 import struct
@@ -1494,23 +1495,12 @@ class TestScreen(BaseTest):
         self.ae(s.marked_cells(), cells(4, 5, 6, mark=2) + cells(0, 1, 8, y=1, mark=2))
 
     def test_stripping_kitty_ansi(self) -> None:
-        for text, expected in (
-            ('\x1b[m\x1b[1;4:3;38:2:1:2:3ma\x1b[8h\x1b[8l\x1b[?2501h\x1b[?2501l\x1b[0 k\x1b[2 kb', 'ab'),
-            ('\x1b]8;id=1;http://x\x1b\\link\x1b]8;;\x1b\\ \x1b]133;A\x1b\\$', 'link $'),
-            # a space that is moved back over is removed
-            ('a \x1b[Db  \x1b[Dc\x1b[D', 'ab c\x1b[D'),
-            # the text of sized text is written by the cells with no x or y
-            ('\x1b]66;;a\a\x1b]66;s=2:w=1;bé\a\x1b]66;s=2:y=1;c\a\x1b]66;x=1;d\a.', 'abé.'),
-            ('é\x1b[31m日😀\x1b[m\ud800', 'é日😀\ud800'),
-            # other and unterminated escape codes are not removed
-            ('\x1b[2J\x1b[1;2H\x1b7\x1b', None),
-            ('\x1b[1;3', None),
-            ('\x1b]8;;x', None),
-            ('\x1b]8;;x\n\x1b\\', None),
-            ('\x1b]66;s=2;a', None),
-            ('\x1b]66;s=2;a\n\a', None),
-        ):
-            self.ae(strip_kitty_ansi(text), text if expected is None else expected, repr(text))
+        with open(os.path.join(os.path.dirname(__file__), 'strip_ansi_tests.json'), 'rb') as f:
+            cases = json.load(f)['tests']
+        # a lone surrogate, which cannot be encoded as UTF-8, so is not in the shared tests
+        cases.append(['\x1b[m\ud800', '\ud800'])
+        for text, expected in cases:
+            self.ae(strip_kitty_ansi(text), expected, repr(text))
 
         # a wrapped line has no newlines and can be very long, this takes many seconds if quadratic in its length
         link = '\x1b]8;;http://x\x1b\\a\x1b]8;;\x1b\\'

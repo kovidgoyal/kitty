@@ -3,10 +3,9 @@
 package vt
 
 import (
+	"bytes"
 	"fmt"
-	"regexp"
 	"strings"
-	"sync"
 )
 
 // Lines written as text by write_lines_as_text(): the range lines [first, first+count)
@@ -161,24 +160,18 @@ func (self *Screen) history_text_lines(continues_previous bool) text_lines {
 	}
 }
 
-var kitty_ansi_pat = sync.OnceValue(func() *regexp.Regexp {
-	// The escape codes of the ANSI text kitty writes, not suitable for removing escape codes in general. Replace with
-	// ${1} to keep the text of sized text, which is written once, by the cells with no x or y.
-	return regexp.MustCompile(`\x1b(?:\[[0-9;:]*?m|\[8[hl]|\[\?2501[hl]|\[[02] k|\]66;(?:[^;xy]*;([^\a\x1b\n]*)|[^;]*;[^\a\x1b\n]*)\a|\].*?\x1b\\)`)
-})
-
 // The pager history as text, without the escape codes unless as_ansi and without the \r at the ends of its lines
 // that are continued unless wrap_markers. pagerhist() in kitty/window.py
 func (self *Screen) pager_history_text(as_ansi, wrap_markers bool) string {
-	ans := self.historybuf.PagerHistoryAsText(false)
+	ans := self.historybuf.PagerHistoryAsBytes(false) // a copy that can be modified
+	// wrap markers go first, as they can be anywhere, including inside escape codes
 	if !wrap_markers {
-		ans = strings.ReplaceAll(ans, "\r", "")
+		ans = remove_wrap_markers(ans)
 	}
 	if !as_ansi {
-		// a space that is moved back over is removed too, strip_kitty_ansi() in C
-		ans = kitty_ansi_pat().ReplaceAllString(strings.ReplaceAll(ans, " \x1b[D", ""), "${1}")
+		ans = strip_kitty_ansi(ans)
 	}
-	return ans
+	return string(bytes.ToValidUTF8(ans, nil))
 }
 
 type AsTextOptions struct {

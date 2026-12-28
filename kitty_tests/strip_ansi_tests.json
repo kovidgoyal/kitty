@@ -1,0 +1,16 @@
+{
+    "description": "Removing the escape codes written by kitty's ANSI output routines, run against the C and Go implementations. Each test is [text, plain text].",
+    "tests": [
+        ["\u001b[m\u001b[1;4:3;38:2:1:2:3ma\u001b[8h\u001b[8l\u001b[?2501h\u001b[?2501l\u001b[0 k\u001b[2 kb", "ab"],
+        ["\u001b]8;id=1;http://x\u001b\\link\u001b]8;;\u001b\\ \u001b]133;A\u001b\\$", "link $"],
+        ["a \u001b[Db  \u001b[Dc\u001b[D", "ab c\u001b[D"],
+        ["\u001b]66;;a\u0007\u001b]66;s=2:w=1;bé\u0007\u001b]66;s=2:y=1;c\u0007\u001b]66;x=1;d\u0007.", "abé."],
+        ["é\u001b[31m日😀\u001b[m", "é日😀"],
+        ["\u001b[2J\u001b[1;2H\u001b7\u001b", "\u001b[2J\u001b[1;2H\u001b7\u001b"],
+        ["\u001b[1;3", "\u001b[1;3"],
+        ["\u001b]8;;x", "\u001b]8;;x"],
+        ["\u001b]8;;x\n\u001b\\", "\u001b]8;;x\n\u001b\\"],
+        ["\u001b]66;s=2;a", "\u001b]66;s=2;a"],
+        ["\u001b]66;s=2;a\n\u0007", "\u001b]66;s=2;a\n\u0007"]
+    ]
+}
