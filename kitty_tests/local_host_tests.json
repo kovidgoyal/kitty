@@ -1,0 +1,35 @@
+[
+    {
+        "local_hostname": "MyHost.example.com",
+        "tests": [
+            ["file:///x", "loopback"],
+            ["file://localhost/x", "loopback"],
+            ["file://LocalHost./x", "loopback"],
+            ["file://user@localhost:80/x", "loopback"],
+            ["file://:80/x", "loopback"],
+            ["file://MyHost.example.com/x", "this"],
+            ["file://myhost.EXAMPLE.com./x", "this"],
+            ["file://user@myhost.example.com:22/x", "this"],
+            ["file://myhost/x", "other"],
+            ["file://myhost.example.com../x", "other"],
+            ["file://localhost.example.com/x", "other"],
+            ["file://localhost@other/x", "other"],
+            ["file://./x", "other"],
+            ["file://127.0.0.1/x", "other"],
+            ["file://[::1]:80/x", "other"]
+        ]
+    },
+    {
+        "local_hostname": "myhost.",
+        "tests": [
+            ["file://myhost/x", "this"]
+        ]
+    },
+    {
+        "local_hostname": "",
+        "tests": [
+            ["file:///x", "loopback"],
+            ["file://other/x", "other"]
+        ]
+    }
+]

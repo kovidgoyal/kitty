@@ -1,14 +1,18 @@
 #!/usr/bin/env python
 # License: GPLv3 Copyright: 2026, Kovid Goyal <kovid at kovidgoyal.net>
 
+import json
+import os
 import re
 from base64 import standard_b64encode
 from functools import partial
 from types import SimpleNamespace
+from urllib.parse import urlparse
 
 import kitty.fast_data_types as defines
 from kitty.machine_id import machine_id
 from kitty.open_url_request import MACHINE_ID_KEY, InvalidRequest, Request, error_reply, is_remote_machine, is_remote_url, ok_reply, parse_request, query_reply
+from kitty.utils import host_of_netloc, is_local_netloc, is_loopback_name, is_same_host
 from kitty.window import Window
 
 from .base import BaseTest, parse_bytes
@@ -91,6 +95,21 @@ class TestOpenUrlRequest(BaseTest):
             ('file://myhost/x', '1:abc', True),
         ):
             self.ae(is_remote_url(Request('a', serial=1, url=u, machine_id=mid), 'myhost'), remote, (u, mid))
+
+    def test_local_host_names(self):
+        # The same cases are used to test the Go version
+        with open(os.path.join(os.path.dirname(__file__), 'local_host_tests.json'), 'rb') as f:
+            groups = json.load(f)
+        for g in groups:
+            local_hostname = g['local_hostname']
+            for url, kind in g['tests']:
+                netloc = urlparse(url).netloc
+                host = host_of_netloc(netloc)
+                q = (url, local_hostname)
+                self.ae(is_loopback_name(host), kind == 'loopback', q)
+                self.ae(is_same_host(host, local_hostname), kind == 'this', q)
+                if local_hostname:  # an empty one means the actual hostname
+                    self.ae(is_local_netloc(netloc, local_hostname), kind != 'other', q)
 
     def test_open_url_request_handling(self):
         s = self.create_screen(cols=10, lines=5)

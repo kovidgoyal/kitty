@@ -2035,14 +2035,15 @@ class Window:
             # containers can have the same hostname as this computer
             is_remote = True
         elif is_remote is None and purl.netloc:
-            from .utils import get_hostname
+            from .utils import is_local_netloc
 
-            remote_hostname = purl.netloc.partition(':')[0]
-            is_remote = bool(remote_hostname) and remote_hostname not in (get_hostname(), 'localhost')
+            is_remote = not is_local_netloc(purl.netloc)
         if not is_remote:
             return False
         # No hostname or localhost means the machine the program runs on, which is not known
-        netloc = '' if purl.netloc.partition(':')[0] in ('', 'localhost') else purl.netloc
+        from .utils import host_of_netloc, is_loopback_name
+
+        netloc = '' if is_loopback_name(host_of_netloc(purl.netloc)) else purl.netloc
         self.handle_remote_file(netloc, unquote(purl.path))
         return True
 

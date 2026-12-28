@@ -532,6 +532,41 @@ def get_hostname(fallback: str = '') -> str:
         return fallback
 
 
+# The rules for recognising the host of a URL as this computer. They must match
+# the Go versions in tools/utils/hostname.go, both are tested against
+# kitty_tests/local_host_tests.json
+ascii_lower_map = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def host_of_netloc(netloc: str) -> str:
+    # The host of the authority part of a URL, without any user or port
+    host = netloc.rpartition('@')[2]
+    if host.startswith('['):
+        return host[1:].partition(']')[0]
+    return host.partition(':')[0]
+
+
+def normalize_hostname(host: str) -> str:
+    # Host names are not case sensitive and can be written with a trailing dot
+    if len(host) > 1:
+        host = host.removesuffix('.')
+    return host.translate(ascii_lower_map)
+
+
+def is_loopback_name(host: str) -> bool:
+    # Refers to whichever computer the URL is used on
+    return not host or normalize_hostname(host) == 'localhost'
+
+
+def is_same_host(host: str, hostname: str) -> bool:
+    return bool(hostname) and normalize_hostname(host) == normalize_hostname(hostname)
+
+
+def is_local_netloc(netloc: str, local_hostname: str = '') -> bool:
+    host = host_of_netloc(netloc)
+    return is_loopback_name(host) or is_same_host(host, local_hostname or get_hostname())
+
+
 def resolve_editor_cmd(editor: str, shell_env: Mapping[str, str]) -> str | None:
     import shlex
 
