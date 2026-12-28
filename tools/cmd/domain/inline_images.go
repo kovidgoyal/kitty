@@ -186,7 +186,7 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 			}
 		case "m", "F":
 			continue
-		case "a", "q":
+		case "a", "b", "q":
 			for_all_chunks = append(for_all_chunks, key)
 		}
 		kept = append(kept, key)

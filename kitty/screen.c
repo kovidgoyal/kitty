@@ -4584,12 +4584,14 @@ screen_handle_dnd_command(Screen *self, const DnDCommand *cmd_, const uint8_t *p
 void
 screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const uint8_t *payload) {
     unsigned int x = self->cursor->x, y = self->cursor->y;
-    const char *response = grman_handle_command(self->grman, cmd, payload, self->cursor, &self->is_dirty, self->cell_size);
+    // Commands that cannot use the b key are rejected by the graphics manager
+    GraphicsManager *grman = cmd->screen_buffer == 1 ? self->main_grman : (cmd->screen_buffer == 2 ? self->alt_grman : self->grman);
+    const char *response = grman_handle_command(grman, cmd, payload, self->cursor, &self->is_dirty, self->cell_size);
     if (response != NULL) write_escape_code_to_child(self, ESC_APC, response);
     size_t sz;
-    const char *data = grman_read_reply(self->grman, &sz);
+    const char *data = grman_read_reply(grman, &sz);
     if (data != NULL) {
-        response = grman_finish_read_reply(self->grman, cmd, write_to_child(self, data, sz) || !self->window_id);
+        response = grman_finish_read_reply(grman, cmd, write_to_child(self, data, sz) || !self->window_id);
         if (response != NULL) write_escape_code_to_child(self, ESC_APC, response);
     }
     if (x != self->cursor->x || y != self->cursor->y) {

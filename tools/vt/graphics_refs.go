@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"strings"
 )
 
 // Placements of images, deleting them, scrolling them and handling commands. Matches the sections Displaying images,
@@ -753,6 +754,13 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		// load was started by an a=f command, route it to the frame load
 		// handler rather than the add handler
 		action = 'f'
+	}
+	// b= chooses the screen whose images the command acts on, see
+	// HandleGraphicsCommand(). Only commands that change existing images,
+	// without using the cursor, can use it.
+	if g.Screen_buffer != 0 && !(action == 'q' && g.Report_supported != 0) && (g.Screen_buffer > 2 || !strings.ContainsRune("fau", rune(action))) {
+		self.fail("EINVAL", "The b key must be 1 or 2 and can only be used with the f, a and u actions")
+		return self.finish_command_response(g, false), false
 	}
 	switch action {
 	case 0, 't', 'T', 'q':

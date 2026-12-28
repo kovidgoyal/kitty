@@ -133,7 +133,8 @@ Detailed list of changes
   detecting support
 
 - Graphics protocol: Add the ``a=u`` action to :ref:`remove the id of an image
-  <graphics_remove_id>`
+  <graphics_remove_id>` and the ``b`` key to :ref:`change the images of the
+  screen that is not in use <graphics_screen_buffer>`
 
 - Graphics protocol: **Behavior change:** Temporary files (``t=t``) are now only
   read if they are in a temporary directory and have

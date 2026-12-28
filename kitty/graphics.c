@@ -1483,6 +1483,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
 #define ECHO_ONE(key, attr) \
     if (g->attr == 1) print(",%c=%u", key, 1u)
     print(",e=%c", action);
+    if ((g->screen_buffer == 1 || g->screen_buffer == 2) && strchr("fau", action)) print(",b=%u", g->screen_buffer);
     switch (action) {
         case 't':
         case 'T':
@@ -3962,6 +3963,13 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
         // load was started by an a=f command, route it to the frame load
         // handler rather than the add handler
         action = 'f';
+    }
+    // b= chooses the screen whose images the command acts on, see
+    // screen_handle_graphics_command(). Only commands that change existing
+    // images, without using the cursor, can use it.
+    if (g->screen_buffer && !(action == 'q' && g->report_supported) && (g->screen_buffer > 2 || !action || !strchr("fau", action))) {
+        set_command_failed_response("EINVAL", "The b key must be 1 or 2 and can only be used with the f, a and u actions");
+        return finish_command_response(g, false);
     }
     switch (action) {
         case 0:

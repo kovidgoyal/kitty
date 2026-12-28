@@ -508,6 +508,9 @@ func supported_keys_for_query(g *GraphicsCommand) string {
 	}
 	var b query_keys
 	b.printf(",e=%c", action)
+	if (g.Screen_buffer == 1 || g.Screen_buffer == 2) && strings.ContainsRune("fau", rune(action)) {
+		b.uint('b', g.Screen_buffer)
+	}
 	switch action {
 	case 't', 'T', 'q', 'f':
 		b.flag('t', g.Transmission_type)

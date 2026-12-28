@@ -1116,6 +1116,34 @@ Some examples::
     <ESC>_Ga=d,d=p,x=3,y=4<ESC>\  # delete all placements that intersect the cell at (3, 4), without freeing data
 
 
+.. _graphics_screen_buffer:
+
+Changing the images of the other screen
+-------------------------------------------
+
+.. versionadded:: 1.0.0
+   The ``b`` key
+
+The main and alternate screens have separate images, and commands act on those
+of the screen in use. The ``b`` key makes a command act on the images of the
+main screen, with ``b=1``, or of the alternate screen, with ``b=2``, without
+switching screens. ``b=0``, the default, is the screen in use. It can only be
+used to change an existing image, with the actions ``a=f``, to
+:ref:`transfer animation frame data <animation_protocol>`, ``a=a``, to control
+animation, and ``a=u``, to :ref:`remove its id <graphics_remove_id>`. None of
+these use the cursor. For example, to replace the data of the image with id=31
+of the main screen::
+
+    <ESC>_Ga=f,b=1,i=31,r=1,X=1,s=100,v=30,m=1;<encoded data first chunk><ESC>\
+    <ESC>_Ga=f,b=1,m=0;<encoded data last chunk><ESC>\
+
+When the data is sent in chunks, every chunk must have the ``b`` key, as well as
+``a=f``. Using it with any other action, or with a value other than these, is an
+``EINVAL`` error. To find out whether a terminal supports it, send a
+:ref:`feature query <graphics_query_features>` such as ``e=f,b=1``. A terminal
+that does not know the key ignores commands that have it.
+
+
 .. _graphics_remove_id:
 
 Removing image ids
@@ -1472,6 +1500,10 @@ Key      Value                 Default    Description
                                           ``u`` - :ref:`remove the id of an image <graphics_remove_id>`
 
 ``q``    ``0, 1, 2``           ``0``      Suppress responses from the terminal to this graphics command.
+
+``b``    ``0, 1, 2``           ``0``      The screen whose images the command acts on, see
+                                          :ref:`graphics_screen_buffer`. ``0`` is the screen in use,
+                                          ``1`` the main screen and ``2`` the alternate screen.
 
 ``e``    Single character.     ``null``   When set in a query, report the supported keys from the query, interpreted
          ``(a, c, d, f,                   as for the specified action, in the response, see

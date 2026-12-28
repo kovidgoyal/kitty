@@ -398,12 +398,13 @@ func TestWriteStateDeferringImages(t *testing.T) {
 	relative := image(",i=1", 1) + "\x1b[6;10H" + image(",i=4,P=1,H=8,V=1", 4) + "\x1b[5;1H" + image(",i=2", 2) + "\x1b[6;1H\n\n\nlast text"
 	for name, c := range map[string]struct {
 		input string
-		// the images whose data is sent after everything else, in order, and those sent with the text
-		filled_order, not_deferred []uint64
+		// the images whose data is sent after everything else, in order
+		filled_order []uint64
 	}{
 		"main screen": {input: scrolled + visible, filled_order: []uint64{2, 1}},
-		// the images of the main screen cannot be filled while the alternate one is in use
-		"alternate screen": {input: scrolled + visible + alt, filled_order: []uint64{3}, not_deferred: []uint64{1, 2}},
+		// those of the screen in use first
+		"alternate screen": {input: scrolled + visible + alt, filled_order: []uint64{3, 2, 1}},
+		"unused alternate": {input: alt + "\x1b[?1049l\x1b[1;1H" + image(",i=5", 5) + "\x1b[6;1Hlast text", filled_order: []uint64{5, 3}},
 		"relative":         {input: relative, filled_order: []uint64{2, 4, 1}},
 	} {
 		if !check_state_round_trip(t, name, 20, 6, 10, c.input) {
@@ -421,10 +422,8 @@ func TestWriteStateDeferringImages(t *testing.T) {
 		if text := strings.LastIndex(state, "last text"); text < 0 || previous < text {
 			t.Fatalf("%s: the extra data is not after the text", name)
 		}
-		for _, seed := range c.not_deferred {
-			if pos := strings.Index(state, payload(seed)); pos < 0 || pos > previous {
-				t.Fatalf("%s: the data of image %d is not sent with the text", name, seed)
-			}
+		if strings.Contains(state, "\x1b[?2026h") {
+			t.Fatalf("%s: screens are switched to fill images", name)
 		}
 		for _, seed := range c.filled_order {
 			pos := strings.Index(state, payload(seed))
@@ -442,6 +441,60 @@ func TestWriteStateDeferringImages(t *testing.T) {
 		parse_in_reads(NewParser(b), state)
 		if want, got := state_dump(s)+cells_dump(s), state_dump(b)+cells_dump(b); want != got {
 			t.Fatalf("%s: the state of the screen is not reproduced\nwant:\n%.3000s\ngot:\n%.3000s", name, want, got)
+		}
+	}
+}
+
+// A frame that is being transmitted is restored, also to the screen not in use
+func TestWriteStateUnfinishedFrame(t *testing.T) {
+	image := base64.StdEncoding.EncodeToString(gradient_pixels(20, 10, 3, 1))
+	frame := base64.StdEncoding.EncodeToString(gradient_pixels(20, 10, 3, 2))
+	first, rest := frame[:400], frame[400:]
+	transmit := func(keys string) string { return fmt.Sprintf("\x1b_Ga=t,f=24,s=20,v=10,q=2,%s;%s\x1b\\", keys, image) }
+	for name, c := range map[string]struct{ start, end string }{
+		"by number": {
+			transmit("I=7") + "\x1b_Ga=f,I=7,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\",
+			"\x1b_Ga=f,m=0,q=2;" + rest + "\x1b\\"},
+		"main screen": {
+			transmit("i=1") + "\x1b[?1049h\x1b_Ga=f,b=1,i=1,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\",
+			"\x1b_Ga=f,b=1,m=0,q=2;" + rest + "\x1b\\\x1b[?1049l"},
+		"alternate screen and the one in use": {
+			transmit("i=1") + "\x1b[?47h" + transmit("i=2") + "\x1b[?47l\x1b_Ga=f,b=2,i=2,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\" +
+				"\x1b_Ga=f,i=1,f=24,s=20,v=10,m=1,q=2;" + first + "\x1b\\",
+			"\x1b_Ga=f,b=2,m=0,q=2;" + rest + "\x1b\\\x1b_Gm=0,q=2;" + rest + "\x1b\\"},
+	} {
+		screen := func() *Screen {
+			s, err := NewScreen(20, 6, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(s.Close)
+			s.CellWidth, s.CellHeight = 10, 20
+			return s
+		}
+		frames := func(s *Screen) (ans int) {
+			for _, gm := range []*graphics_manager{s.main_grman, s.alt_grman} {
+				for _, img := range gm.images {
+					ans += len(img.extra_frames)
+				}
+			}
+			return
+		}
+		a := screen()
+		parser := NewParser(a)
+		parser.Parse([]byte(c.start))
+		for _, state := range []string{a.WriteState(), a.write_state(0, nil)} {
+			original, b := screen(), screen()
+			NewParser(original).Parse([]byte(c.start + c.end))
+			bp := NewParser(b)
+			parse_in_reads(bp, state)
+			bp.Parse([]byte(c.end))
+			if frames(original) == 0 || frames(b) != frames(original) {
+				t.Fatalf("%s: %d frames instead of %d", name, frames(b), frames(original))
+			}
+			if want, got := state_dump(original), state_dump(b); want != got {
+				t.Fatalf("%s: the state of the screen is not reproduced\nwant:\n%.3000s\ngot:\n%.3000s", name, want, got)
+			}
 		}
 	}
 }

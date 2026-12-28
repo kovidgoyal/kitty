@@ -45,8 +45,10 @@ type state_writer struct {
 	// Images whose data is this large or larger are transmitted blank and filled
 	// after everything else, see defers(). Negative to not do that.
 	min_deferred_size int
-	// The images that are yet to be filled, of the screen in use
-	deferred []*graphics_image
+	// The images that are yet to be filled, of the main and alternate screens
+	main_deferred, alt_deferred []*graphics_image
+	// The b key of the commands that fill images of the screen not in use
+	fill_target string
 	// The first frames of blank images, by their width, height and channels
 	blank_frames map[[3]uint32]frame_transmission
 }
@@ -581,7 +583,7 @@ func (w *state_writer) key_flags(flags *[8]uint8) {
 }
 
 // A graphics command without data
-func (w *state_writer) graphics(keys string) { graphics(&w.sb, keys) }
+func (w *state_writer) graphics(keys string) { graphics(&w.sb, keys+w.fill_target) }
 
 func graphics(sb *strings.Builder, keys string) { fmt.Fprintf(sb, "\x1b_G%s,q=2\x1b\\", keys) }
 
@@ -599,12 +601,22 @@ func graphics_in_chunks(sb *strings.Builder, keys string, payload []byte) {
 		case first:
 			fmt.Fprintf(sb, "\x1b_G%s,q=2,m=%d;%s\x1b\\", keys, more, chunk)
 		case strings.HasPrefix(keys, "a=f,"):
-			// every chunk of a frame must have the action
-			fmt.Fprintf(sb, "\x1b_Ga=f,q=2,m=%d;%s\x1b\\", more, chunk)
+			fmt.Fprintf(sb, "\x1b_G%s,q=2,m=%d;%s\x1b\\", frame_chunk_keys(keys), more, chunk)
 		default:
 			fmt.Fprintf(sb, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
 		}
 	}
+}
+
+// The keys that every chunk of a frame must have, from those of the first one
+func frame_chunk_keys(keys string) string {
+	ans := "a=f"
+	for key := range strings.SplitSeq(keys, ",") {
+		if strings.HasPrefix(key, "b=") {
+			ans += "," + key
+		}
+	}
+	return ans
 }
 
 // The data of a frame of an image as it is sent: the pixels, or what they were
@@ -808,7 +820,7 @@ func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
 	}
 	var t frame_transmission
 	var ok bool
-	keys := fmt.Sprintf("a=f,i=%d,z=%d", w.image_id(img), gap_key(f.gap))
+	keys := fmt.Sprintf("a=f,i=%d,z=%d", w.image_id(img), gap_key(f.gap)) + w.fill_target
 	if f.base_frame_id != 0 && base == 0 {
 		t, ok = gm.whole_frame(img, f)
 		keys += fmt.Sprintf(",s=%d,v=%d,X=1", img.width, img.height)
@@ -863,10 +875,13 @@ func (w *state_writer) images(gm *graphics_manager) {
 		}
 		ids.used[id] = true
 		root.write(&w.sb, "a=t,"+image_keys(img, id))
-		if defers {
-			w.deferred = append(w.deferred, img)
-		} else {
+		switch {
+		case !defers:
 			w.frames_and_animation(gm, img)
+		case w.alt:
+			w.alt_deferred = append(w.alt_deferred, img)
+		default:
+			w.main_deferred = append(w.main_deferred, img)
 		}
 		for _, ref := range img.refs {
 			if ref.is_virtual_ref {
@@ -896,12 +911,10 @@ func (w *state_writer) frames_and_animation(gm *graphics_manager, img *graphics_
 }
 
 // Whether the image of the screen being written is transmitted blank and filled
-// later. Graphics commands act on the images of the screen in use, so those of
-// the other screen are not, as the terminal would have to be switched to it
-// while their data arrives, showing it and using its keyboard modes.
+// later
 func (w *state_writer) defers(gm *graphics_manager, img *graphics_image) bool {
 	// a=f does not support indexed colors
-	if w.min_deferred_size < 0 || w.alt == w.s.IsMainLineBuf() || img.indexed_px_sz != 0 || !img.root_frame_data_loaded {
+	if w.min_deferred_size < 0 || img.indexed_px_sz != 0 || !img.root_frame_data_loaded {
 		return false
 	}
 	size := 0
@@ -959,13 +972,16 @@ func fill_priority(gm *graphics_manager, img *graphics_image) int64 {
 }
 
 // The data of the blank images, in the order they are to be filled. Extra frames
-// can be drawn over the first one, so they come after it.
-func (w *state_writer) fill(gm *graphics_manager) {
-	slices.SortStableFunc(w.deferred, func(a, b *graphics_image) int { return cmp.Compare(fill_priority(gm, a), fill_priority(gm, b)) })
-	for _, img := range w.deferred {
+// can be drawn over the first one, so they come after it. target is the b key
+// for the images of the screen not in use, otherwise empty.
+func (w *state_writer) fill(gm *graphics_manager, images []*graphics_image, target string) {
+	w.fill_target = target
+	defer func() { w.fill_target = "" }()
+	slices.SortStableFunc(images, func(a, b *graphics_image) int { return cmp.Compare(fill_priority(gm, a), fill_priority(gm, b)) })
+	for _, img := range images {
 		id := w.image_id(img)
 		if root, ok := gm.whole_frame(img, &img.root_frame); ok {
-			root.write(&w.sb, fmt.Sprintf("a=f,i=%d,r=1,X=1,s=%d,v=%d", id, img.width, img.height))
+			root.write(&w.sb, fmt.Sprintf("a=f,i=%d,r=1,X=1,s=%d,v=%d", id, img.width, img.height)+target)
 		}
 		w.frames_and_animation(gm, img)
 		if _, found := w.temporary_ids[img]; found {
@@ -1244,9 +1260,22 @@ func (self *Screen) write_state(min_deferred_size int, extra []byte) string {
 	w.charsets(&self.charset)
 	w.extra_cursors(&self.extra_cursors)
 	w.sb.Write(extra)
-	w.fill(self.grman)
-	// last, as other graphics commands would end the transmission
-	w.unfinished_transmission(self.grman)
+	// the images of the screen in use first
+	if alt {
+		w.fill(self.alt_grman, w.alt_deferred, "")
+		w.fill(self.main_grman, w.main_deferred, ",b=1")
+	} else {
+		w.fill(self.main_grman, w.main_deferred, "")
+		w.fill(self.alt_grman, w.alt_deferred, ",b=2")
+	}
+	// last, as other graphics commands would end the transmission of the screen
+	// in use, those of the other one are not affected by each other
+	if alt {
+		w.unfinished_transmission(self.main_grman, 1)
+	} else {
+		w.unfinished_transmission(self.alt_grman, 2)
+	}
+	w.unfinished_transmission(self.grman, 0)
 	return w.sb.String()
 }
 
@@ -1339,7 +1368,7 @@ func graphics_command_keys(g *GraphicsCommand) string {
 		{'w', g.Width}, {'h', g.Height}, {'x', g.X_offset}, {'y', g.Y_offset}, {'v', g.Data_height}, {'s', g.Data_width},
 		{'S', g.Data_sz}, {'O', g.Data_offset}, {'c', g.Num_cells}, {'r', g.Num_lines}, {'X', g.Cell_x_offset},
 		{'Y', g.Cell_y_offset}, {'C', g.Cursor_movement}, {'U', g.Unicode_placement}, {'k', g.Sampling_mode}, {'P', g.Parent_id},
-		{'Q', g.Parent_placement_id}, {'N', g.Usage_hints}, {'F', g.From_file},
+		{'Q', g.Parent_placement_id}, {'N', g.Usage_hints}, {'F', g.From_file}, {'b', g.Screen_buffer},
 	} {
 		add(kv.k, int64(kv.v))
 	}
@@ -1368,18 +1397,27 @@ func first_free_id_after_images(gm *graphics_manager, img *graphics_image) uint3
 
 // A transmission of image data in chunks that has not finished, as the
 // command that started it with the data received so far, so that the chunks
-// that come next finish it
-func (w *state_writer) unfinished_transmission(gm *graphics_manager) {
+// that come next finish it. screen_buffer is the b key for the screen of gm
+// when it is not in use, otherwise zero. Only frames can be transmitted to
+// that screen.
+func (w *state_writer) unfinished_transmission(gm *graphics_manager, screen_buffer uint32) {
 	ld := &gm.currently_loading
 	if ld.loading_for.image_id == 0 || ld.start_command.Transmission_type != 'd' && ld.start_command.Transmission_type != 0 {
 		return
 	}
 	g := ld.start_command
 	g.More = 1
+	if screen_buffer != 0 {
+		if g.Action != 'f' {
+			return
+		}
+		g.Screen_buffer = screen_buffer
+	}
 	if g.Action == 'q' {
 		g.Id = ld.query_id // the image of a query has no id
 	}
-	if g.Image_number != 0 {
+	// a frame is added to an existing image, referred to as the command did
+	if g.Image_number != 0 && g.Action != 'f' {
 		// Both cannot be given. The terminal gives the image the smallest
 		// id that is free, which is its id unless an image with a smaller
 		// one was deleted since, then it loses its number, as placeholder
@@ -1398,7 +1436,11 @@ func (w *state_writer) unfinished_transmission(gm *graphics_manager) {
 		if first {
 			fmt.Fprintf(&w.sb, "\x1b_G%s;%s\x1b\\", graphics_command_keys(&g), chunk)
 		} else {
-			fmt.Fprintf(&w.sb, "\x1b_Gm=1;%s\x1b\\", chunk)
+			if screen_buffer != 0 {
+				fmt.Fprintf(&w.sb, "\x1b_Ga=f,b=%d,m=1;%s\x1b\\", screen_buffer, chunk)
+			} else {
+				fmt.Fprintf(&w.sb, "\x1b_Gm=1;%s\x1b\\", chunk)
+			}
 		}
 	}
 }
