@@ -256,17 +256,19 @@ def relocate_macos_libraries(root: str) -> None:
             if not f.endswith(('.dylib', '.so')) or os.path.islink(path):
                 continue
             install_name = subprocess.check_output(['otool', '-D', path]).decode().splitlines()[-1].strip()
-            changes: list[str] = []
+            # otool lists the dependencies once per architecture in universal
+            # binaries, and install_name_tool refuses repeated -id options
+            changes: dict[str, list[str]] = {}
             for line in subprocess.check_output(['otool', '-L', path]).decode().splitlines():
                 dep = line.partition('(')[0].strip()
                 if not dep.startswith('@rpath/'):
                     continue
                 target = os.path.join(libdir, dep[len('@rpath/') :])
                 if os.path.exists(target):
-                    changes += ['-id', target] if dep == install_name else ['-change', dep, target]
+                    changes[dep] = ['-id', target] if dep == install_name else ['-change', dep, target]
             if changes:
                 os.chmod(path, os.stat(path).st_mode | 0o200)
-                subprocess.check_call(['install_name_tool'] + changes + [path])
+                subprocess.check_call(['install_name_tool', *(x for c in changes.values() for x in c), path])
 
 
 def install_bundle(dest: str = '', which: str = '') -> None:
