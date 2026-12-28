@@ -836,6 +836,7 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 			self.fail("ENOENT", "Animation command refers to non-existent image with id: %d and number: %d", g.Id, g.Image_number)
 			return self.finish_command_response(g, false), false
 		}
+		self.note_access(img)
 		ag := *g
 		if action == 'f' {
 			ag.Action = action
@@ -888,6 +889,7 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 			self.fail("ENOENT", "Animation command refers to non-existent image with id: %d and number: %d", g.Id, g.Image_number)
 			return self.finish_command_response(g, false), false
 		}
+		self.note_access(img)
 		self.handle_compose_command(g, img)
 		ret = self.finish_command_response(g, true)
 	case 'r':
@@ -932,6 +934,15 @@ func (self *graphics_manager) handle_private_command(g *GraphicsCommand, payload
 	case img == nil:
 	case g.Handle_verb == 'd':
 		img.handle = 0
+	case g.Handle_verb == 's':
+		if g.Transmission_type == 0 || g.Transmission_type == 'd' {
+			self.currently_loading, self.private_loading = self.private_loading, self.currently_loading
+			self.handle_replace_frame_command(g, img, payload)
+			if self.currently_loading.loading_for.image_id == 0 {
+				self.free_load_data()
+			}
+			self.currently_loading, self.private_loading = self.private_loading, self.currently_loading
+		}
 	case g.Handle_verb != 'r' && g.Handle_verb != 'c':
 	case g.Action == 'a':
 		self.handle_animation_control_command(g, img)

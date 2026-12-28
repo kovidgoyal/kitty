@@ -2774,8 +2774,9 @@ class Window:
     @ignored_when_read_only
     def handle_domain_event(self, msg: memoryview) -> None:
         # Sent by the daemon of a domain. The only event is state-end, which
-        # follows all of the state of the screen. Nothing is done with it yet. As
-        # programs can send it too, it must not be trusted.
+        # follows all of the state of the screen, including the data of its
+        # images, which can have output of the program in between. Nothing is
+        # done with it yet. As programs can send it too, it must not be trusted.
         pass
 
     def handle_remote_print(self, msg: memoryview) -> None:

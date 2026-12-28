@@ -4,10 +4,13 @@ package domain
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/kovidgoyal/kitty/tools/vt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -466,6 +469,92 @@ func TestDomainStateAfterResize(t *testing.T) {
 	}
 	write(t, conn, "\n")
 	read_until(t, conn, "tle\a")
+}
+
+// The data of images is sent after the rest of the state, with the output of the
+// program in between
+//
+//kitty:race
+func TestDomainOutputBetweenImageData(t *testing.T) {
+	const width, height = 800, 600
+	pixels := make([]byte, width*height*4)
+	r := rand.New(rand.NewPCG(1, 2))
+	for i := range pixels {
+		pixels[i] = byte(r.Uint32())
+	}
+	payload := base64.StdEncoding.EncodeToString(pixels)
+	var command strings.Builder
+	keys := fmt.Sprintf("a=t,i=1,f=32,s=%d,v=%d,q=2,", width, height)
+	for rest := payload; rest != ""; keys = "" {
+		chunk := rest[:min(len(rest), 4096)]
+		rest = rest[len(chunk):]
+		more := 0
+		if rest != "" {
+			more = 1
+		}
+		fmt.Fprintf(&command, "\x1b_G%sm=%d;%s\x1b\\", keys, more, chunk)
+	}
+	path := filepath.Join(t.TempDir(), "image")
+	if err := os.WriteFile(path, []byte(command.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IMAGE", path)
+	d := run_daemon(t)
+	c := d.connect()
+	uid, conn := c.run(`stty -echo; cat "$IMAGE"; printf '\033]2;ti'; read x; printf 'tle\alive-output'; read x; printf '\033]2;la'; read x`)
+	read_until(t, conn, "\x1b]2;ti")
+	attach := func() *net.UnixConn {
+		t.Helper()
+		_ = conn.Close()
+		eventually(t, "detaching", func() bool { return !d.find_window(uid).is_attached() })
+		conn, _ = c.attach(uid)
+		return conn
+	}
+	check_image := func(got string) {
+		t.Helper()
+		s, err := vt.NewScreen(uint(test_size.Columns), uint(test_size.Lines), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		vt.NewParser(s).Parse([]byte(got))
+		if !strings.Contains(s.WriteState(), payload[:4096]) {
+			t.Fatal("The client did not get the image")
+		}
+	}
+
+	// nothing is read while the program outputs more
+	attach()
+	write(t, conn, "\n")
+	w := d.find_window(uid)
+	eventually(t, "the output to be sent", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.attached != nil && w.attached.output_since_image_data > 0
+	})
+	got := read_until(t, conn, state_end)
+	// the escape code that was not complete is not interrupted
+	if live := strings.Index(got, "\x1b]2;title\alive-output"); live < 0 || live > strings.Index(got, state_end) {
+		t.Fatal("The output of the program did not arrive before the data of the image")
+	}
+	check_image(got)
+
+	// the escape code that is not complete comes after all the data
+	write(t, conn, "\n")
+	read_until(t, conn, "\x1b]2;la")
+	attach()
+	got = read_until(t, conn, state_end+"\x1b]2;la")
+	check_image(got)
+
+	// all the data is sent when the program ends
+	attach()
+	write(t, conn, "\n")
+	eventually(t, "the program to end", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.ended
+	})
+	check_image(read_until(t, conn, state_end))
 }
 
 //kitty:race

@@ -330,6 +330,7 @@ func (d *daemon) window_ended(w *window) {
 		if !killed {
 			a.client.send_event(event_exited, exited_event{w.uid, w.current_exit_status()})
 		}
+		w.send_all_image_data(a)
 		a.out.finish()
 	}
 	if c := w.tell_when_killed; c != nil {
@@ -342,6 +343,7 @@ func (d *daemon) window_ended(w *window) {
 		if a != nil || killed {
 			v.client.send_event(event_exited, exited_event{w.uid, w.current_exit_status()})
 		}
+		w.send_all_image_data(v)
 		v.out.finish()
 	}
 	w.viewers = nil

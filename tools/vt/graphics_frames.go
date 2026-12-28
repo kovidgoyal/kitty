@@ -463,6 +463,77 @@ func (self *graphics_manager) handle_animation_frame_load_command(g *GraphicsCom
 	return img
 }
 
+// Replace the data of the frame r, and where it is drawn, as if it had been
+// added with these keys. Matches handle_replace_frame_command()
+func (self *graphics_manager) handle_replace_frame_command(g *GraphicsCommand, img *graphics_image, payload []byte) {
+	data_fmt := g.Format
+	if data_fmt == 0 {
+		data_fmt = graphics_format_rgba
+	}
+	tt := byte('d')
+	ld := &self.currently_loading
+	is_chunked_continuation := ld.loading_for.image_id == img.internal_id
+	if is_chunked_continuation {
+		g, tt, data_fmt = self.init_chunked_load(g)
+	}
+	if img.indexed_px_sz != 0 || data_fmt == graphics_format_indexed || data_fmt == graphics_format_indexed_alpha {
+		return
+	}
+	if !is_chunked_continuation {
+		ld.loading_for = image_and_frame{}
+		if g.Data_width > max_image_dimension || g.Data_height > max_image_dimension || img.frame_for_number(g.frame_number()) == nil {
+			return
+		}
+		if self.initialize_load_data(g, img, tt, data_fmt, g.frame_number()-1) == nil {
+			return
+		}
+	}
+	if img = self.load_image_data(img, g, tt, data_fmt, payload); img == nil || !ld.loading_completed_successfully {
+		return
+	}
+	ld.loading_for = image_and_frame{}
+	if img = self.process_image_data(img, g, data_fmt); img == nil || !ld.loading_completed_successfully {
+		return
+	}
+	if ld.data_sz < uint64(px_size(ld.is_opaque))*uint64(ld.width)*uint64(ld.height) || ld.width > img.width || ld.height > img.height {
+		return
+	}
+	frame := img.frame_for_number(g.frame_number())
+	if frame == nil {
+		return
+	}
+	var base_id uint32
+	if number := g.other_frame_number(); number != 0 {
+		base := img.frame_for_number(number)
+		if base == nil || base == frame {
+			return
+		}
+		base_id = base.id
+	}
+	// the first frame is the whole image
+	if frame == &img.root_frame && (base_id != 0 || ld.width != img.width || ld.height != img.height) {
+		return
+	}
+	frame.width, frame.height, frame.x, frame.y = ld.width, ld.height, g.X_offset, g.Y_offset
+	frame.is_4byte_aligned, frame.is_opaque = ld.is_4byte_aligned, ld.is_opaque
+	frame.alpha_blend = g.blend_mode() != 1 && !ld.is_opaque
+	frame.bgcolor = g.bgcolor()
+	frame.base_frame_id = base_id
+	self.add_load_data_to_cache(image_and_frame{img.internal_id, frame.id})
+	// show it, if the current frame is drawn with it
+	for f, depth := img.current_frame(), 0; f != nil && depth < max_frame_chain_length; depth++ {
+		if f.id == frame.id {
+			self.update_current_frame(img, nil)
+			self.is_dirty = true
+			break
+		}
+		if f.base_frame_id == 0 {
+			break
+		}
+		f = img.frame_for_id(f.base_frame_id)
+	}
+}
+
 // Make the frames that are drawn over the frame with the id base_id stand on their own. Matches promote_dependents_to_keyframes()
 func (self *graphics_manager) promote_dependents_to_keyframes(img *graphics_image, base_id uint32) bool {
 	for i := range img.extra_frames {
@@ -533,6 +604,7 @@ func (self *graphics_manager) handle_delete_frame_command(g *GraphicsCommand) *g
 		self.report_error("Animation command refers to non-existent image with id: %d and number: %d", g.Id, g.Image_number)
 		return nil
 	}
+	self.note_access(img)
 	frame_number := min(uint32(len(img.extra_frames))+1, g.frame_number())
 	if frame_number == 0 {
 		frame_number = 1

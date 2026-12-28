@@ -4093,12 +4093,68 @@ grman_has_handle(const GraphicsManager *self, uint64_t handle) {
     return img_by_handle(self, handle) != NULL;
 }
 
+// Replace the data of the frame r, and where it is drawn, as if it had been
+// added with these keys. Unlike an edit, the frame can stay drawn over another
+// one, and nothing is composed. There is no need for the other frames to have
+// their data yet.
+static void
+handle_replace_frame_command(GraphicsManager *self, const GraphicsCommand *g, Image *img, const uint8_t *payload, bool *is_dirty) {
+    uint32_t fmt = g->format ? g->format : RGBA;
+    unsigned char tt = 'd';
+    const bool is_chunked_continuation = self->currently_loading.loading_for.image_id == img->internal_id;
+    if (is_chunked_continuation) { INIT_CHUNKED_LOAD; }
+    if (img->indexed_px_sz || fmt == INDEXED || fmt == INDEXED_ALPHA) return;
+    if (!is_chunked_continuation) {
+        self->currently_loading.loading_for = (const ImageAndFrame){0};
+        if (g->data_width > MAX_IMAGE_DIMENSION || g->data_height > MAX_IMAGE_DIMENSION || !frame_for_number(img, g->frame_number)) return;
+        if (!initialize_load_data(self, g, img, tt, fmt, g->frame_number - 1)) return;
+    }
+    LoadData *load_data = &self->currently_loading;
+    img = load_image_data(self, img, g, tt, fmt, payload);
+    if (!img || !load_data->loading_completed_successfully) return;
+    load_data->loading_for = (const ImageAndFrame){0};
+    img = process_image_data(self, img, g, fmt);
+    if (!img || !load_data->loading_completed_successfully) return;
+    const size_t bytes_per_pixel = load_data->is_opaque ? 3 : 4;
+    if (load_data->data_sz < bytes_per_pixel * load_data->width * load_data->height) return;
+    if (load_data->width > img->width || load_data->height > img->height) return;
+    Frame *frame = frame_for_number(img, g->frame_number), *base = NULL;
+    if (!frame) return;
+    if (g->other_frame_number && (!(base = frame_for_number(img, g->other_frame_number)) || base == frame)) return;
+    // the first frame is the whole image
+    if (frame == &img->root_frame && (base || load_data->width != img->width || load_data->height != img->height)) return;
+    frame->width = load_data->width;
+    frame->height = load_data->height;
+    frame->x = g->x_offset;
+    frame->y = g->y_offset;
+    frame->is_4byte_aligned = load_data->is_4byte_aligned;
+    frame->is_opaque = load_data->is_opaque;
+    frame->alpha_blend = g->blend_mode != 1 && !load_data->is_opaque;
+    frame->bgcolor = g->bgcolor;
+    frame->base_frame_id = base ? base->id : 0;
+    if (!add_load_data_to_cache(self, img, frame->id, frame->transient)) {
+        if (PyErr_Occurred()) PyErr_Print();
+        return;
+    }
+    // show it, if the current frame is drawn with it
+    const Frame *f = current_frame(img);
+    for (unsigned depth = 0; f && depth <= 32; depth++) {
+        if (f->id == frame->id) {
+            update_current_frame(self, img, NULL);
+            *is_dirty = true;
+            break;
+        }
+        f = f->base_frame_id ? frame_for_id(img, f->base_frame_id) : NULL;
+    }
+}
+
 // Private commands, which the daemon of a domain uses to restore the images of a
 // screen, see tools/vt/screen_state.go. They refer to images by random handles,
 // which programs cannot guess, have no replies and only direct transmission.
 // The verbs are:
 //   n: give the image with the id i the handle
 //   u: as n, and remove the id and number of the image, the handle can be zero
+//   s: replace the data of a frame of the image, see handle_replace_frame_command()
 //   r: run the a=f or a=a command on the image with the handle
 //   c: as r for a=f, but as a transmission of the program, which its next
 //      chunks, sent without the handle, finish
@@ -4118,6 +4174,14 @@ grman_handle_private_command(GraphicsManager *self, const GraphicsCommand *g, co
     if (!img) return;
     if (g->handle_verb == 'd') {
         img->handle = 0;
+        return;
+    }
+    if (g->handle_verb == 's') {
+        if (g->transmission_type && g->transmission_type != 'd') return;
+        SWAP(self->currently_loading, self->private_loading);
+        handle_replace_frame_command(self, g, img, payload, is_dirty);
+        if (!self->currently_loading.loading_for.image_id) free_load_data(&self->currently_loading);
+        SWAP(self->currently_loading, self->private_loading);
         return;
     }
     if (g->handle_verb != 'r' && g->handle_verb != 'c') return;

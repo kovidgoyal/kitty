@@ -53,6 +53,9 @@ type state_writer struct {
 	handles map[*graphics_image]uint64
 	// The handle of the image being filled, zero when not filling
 	handle uint64
+	// The private commands that fill that image, in groups that are each the
+	// chunks of one transmission
+	transfers [][]string
 	// The first frames of blank images, by their width, height and channels
 	blank_frames map[[3]uint32]frame_transmission
 }
@@ -590,7 +593,9 @@ func (w *state_writer) key_flags(flags *[8]uint8) {
 // command that runs it on the image
 func (w *state_writer) graphics(keys string) {
 	if w.handle != 0 {
-		private_command(&w.sb, 'r', w.handle, keys, "")
+		var sb strings.Builder
+		private_command(&sb, 'r', w.handle, keys, "")
+		w.transfers = append(w.transfers, []string{sb.String()})
 		return
 	}
 	graphics(&w.sb, keys)
@@ -634,7 +639,8 @@ func (w *state_writer) handle_for(img *graphics_image) uint64 {
 func (w *state_writer) forget_handles() {
 	for _, gm := range []*graphics_manager{w.s.main_grman, w.s.alt_grman} {
 		for _, img := range gm.images {
-			if handle := w.handles[img]; handle != 0 {
+			// those of the images being filled are forgotten once they are
+			if handle := w.handles[img]; handle != 0 && !slices.Contains(w.deferred, img) {
 				private_command(&w.sb, 'd', handle, "", "")
 			}
 		}
@@ -649,14 +655,16 @@ func (w *state_writer) image_key(img *graphics_image) string {
 	return fmt.Sprintf(",i=%d", w.image_id(img))
 }
 
-// The data of a frame, as a private command while filling an image
-func (w *state_writer) frame_data_command(t frame_transmission, keys string) {
+// The data of a frame. While filling an image it is a private command with the
+// verb, otherwise a graphics command
+func (w *state_writer) frame_data_command(verb byte, t frame_transmission, keys string) {
 	if w.handle == 0 {
 		t.write(&w.sb, keys)
 		return
 	}
 	keys, data := t.encoded(keys)
 	enc := base64.StdEncoding.EncodeToString(data)
+	var chunks []string
 	for first := true; first || enc != ""; first = false {
 		chunk := enc[:min(len(enc), 4096)]
 		enc = enc[len(chunk):]
@@ -667,8 +675,20 @@ func (w *state_writer) frame_data_command(t frame_transmission, keys string) {
 		if !first {
 			keys = "a=f"
 		}
-		private_command(&w.sb, 'r', w.handle, fmt.Sprintf("%s,m=%d", keys, more), chunk)
+		var sb strings.Builder
+		private_command(&sb, verb, w.handle, fmt.Sprintf("%s,m=%d", keys, more), chunk)
+		chunks = append(chunks, sb.String())
 	}
+	w.transfers = append(w.transfers, chunks)
+}
+
+// The keys of a command that adds the frame at index i of the extra frames of
+// img, or while filling, replaces the placeholder that was added for it
+func (w *state_writer) new_frame_keys(img *graphics_image, i int) string {
+	if w.handle != 0 {
+		return fmt.Sprintf("a=f,r=%d", i+2)
+	}
+	return fmt.Sprintf("a=f,i=%d,z=%d", w.image_id(img), gap_key(img.extra_frames[i].gap))
 }
 
 func graphics(sb *strings.Builder, keys string) { fmt.Fprintf(sb, "\x1b_G%s,q=2\x1b\\", keys) }
@@ -924,7 +944,7 @@ func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
 	base := base_frame_number(img, i, f.base_frame_id) // the number of the frame it is drawn over
 	var t frame_transmission
 	var ok bool
-	keys := fmt.Sprintf("a=f%s,z=%d", w.image_key(img), gap_key(f.gap))
+	keys := w.new_frame_keys(img, i)
 	if f.base_frame_id != 0 && base == 0 {
 		t, ok = gm.whole_frame(img, f)
 		keys += fmt.Sprintf(",s=%d,v=%d,X=1", img.width, img.height)
@@ -953,7 +973,7 @@ func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
 		}
 	}
 	if ok {
-		w.frame_data_command(t, keys)
+		w.frame_data_command('s', t, keys)
 	}
 }
 
@@ -972,11 +992,11 @@ func (w *state_writer) frame_change(gm *graphics_manager, img *graphics_image, i
 	if base == 0 {
 		return false
 	}
-	w.frame_data_command(c.delta, fmt.Sprintf("a=f%s,z=%d,s=%d,v=%d,x=%d,y=%d,c=%d,X=1",
-		w.image_key(img), gap_key(img.extra_frames[i].gap), c.width, c.height, c.x, c.y, base))
+	w.frame_data_command('s', c.delta, fmt.Sprintf("%s,s=%d,v=%d,x=%d,y=%d,c=%d,X=1",
+		w.new_frame_keys(img, i), c.width, c.height, c.x, c.y, base))
 	// the first pixel, which the frame already has
 	edit := frame_transmission{format: c.delta.format, data: c.first_pixel[:c.delta.format/8], width: 1}
-	w.frame_data_command(edit, fmt.Sprintf("a=f%s,r=%d,s=1,v=1,X=1", w.image_key(img), i+2))
+	w.frame_data_command('r', edit, fmt.Sprintf("a=f%s,r=%d,s=1,v=1,X=1", w.image_key(img), i+2))
 	return true
 }
 
@@ -1014,6 +1034,7 @@ func (w *state_writer) images(gm *graphics_manager) {
 		if defers {
 			w.handle_for(img)
 			w.deferred = append(w.deferred, img)
+			w.placeholder_frames(gm, img)
 		} else {
 			w.frames_and_animation(gm, img)
 		}
@@ -1028,19 +1049,38 @@ func (w *state_writer) images(gm *graphics_manager) {
 	}
 }
 
+// Frames for those of an image that is filled later, so that commands that come
+// before that, such as those that add frames, find the same ones as here
+func (w *state_writer) placeholder_frames(gm *graphics_manager, img *graphics_image) {
+	for i := range img.extra_frames {
+		if f := &img.extra_frames[i]; gm.has_frame_data(img, f) {
+			fmt.Fprintf(&w.sb, "\x1b_Ga=f,i=%d,z=%d,f=32,s=1,v=1,q=2;AAAAAA==\x1b\\", w.image_id(img), gap_key(f.gap))
+		}
+	}
+	w.root_gap(img)
+	// the animation is started once the frames are filled
+	if len(img.extra_frames) > 0 || img.animation_state != animation_stopped || img.max_loops > 0 {
+		w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d", w.image_id(img), img.current_frame_index+1, img.max_loops+1))
+	}
+}
+
+func (w *state_writer) root_gap(img *graphics_image) {
+	// the first frame has no gap unless it is set
+	if img.root_frame.gap > 0 {
+		w.graphics(fmt.Sprintf("a=a,i=%d,r=1,z=%d", w.image_id(img), gap_key(img.root_frame.gap)))
+	}
+}
+
 // The frames of the image after the first one, and its animation
 func (w *state_writer) frames_and_animation(gm *graphics_manager, img *graphics_image) {
-	id := w.image_key(img)
+	id := w.image_id(img)
 	for i := range img.extra_frames {
 		w.frame(gm, img, i)
 	}
-	// the first frame has no gap unless it is set
-	if img.root_frame.gap > 0 {
-		w.graphics(fmt.Sprintf("a=a%s,r=1,z=%d", id, gap_key(img.root_frame.gap)))
-	}
+	w.root_gap(img)
 	// an image with only one frame can be waiting for more
 	if len(img.extra_frames) > 0 || img.animation_state != animation_stopped || img.max_loops > 0 {
-		w.graphics(fmt.Sprintf("a=a%s,c=%d,v=%d,s=%d", id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]))
+		w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d,s=%d", id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]))
 	}
 }
 
@@ -1103,7 +1143,11 @@ func fill_priority(gm *graphics_manager, img *graphics_image) int64 {
 // The data of the blank images, in the order they are to be filled, those of the
 // screen in use, the images of which are in gm, first. Extra frames can be drawn
 // over the first one, so they come after it.
-func (w *state_writer) fill(gm, other *graphics_manager) {
+func (w *state_writer) fill(gm, other *graphics_manager) *DeferredImageData {
+	if len(w.deferred) == 0 {
+		return nil
+	}
+	ans := &DeferredImageData{}
 	screen_of := func(img *graphics_image) *graphics_manager {
 		if slices.Contains(gm.images, img) {
 			return gm
@@ -1121,11 +1165,21 @@ func (w *state_writer) fill(gm, other *graphics_manager) {
 		g := screen_of(img)
 		w.handle = w.handles[img]
 		if root, ok := g.whole_frame(img, &img.root_frame); ok {
-			w.frame_data_command(root, fmt.Sprintf("a=f,r=1,X=1,s=%d,v=%d", img.width, img.height))
+			w.frame_data_command('s', root, fmt.Sprintf("a=f,r=1,X=1,s=%d,v=%d", img.width, img.height))
 		}
-		w.frames_and_animation(g, img)
-		w.handle = 0
+		for i := range img.extra_frames {
+			w.frame(g, img, i)
+		}
+		if img.animation_state != animation_stopped {
+			w.graphics(fmt.Sprintf("a=a,s=%d", []int{1, 2, 3}[img.animation_state]))
+		}
+		var sb strings.Builder
+		private_command(&sb, 'd', w.handle, "", "")
+		w.transfers = append(w.transfers, []string{sb.String()})
+		ans.images = append(ans.images, &deferred_image{gm: g, internal_id: img.internal_id, root_frame_id: img.root_frame.id, transfers: w.transfers})
+		w.handle, w.transfers = 0, nil
 	}
+	return ans
 }
 
 func btoi(b bool) int {
@@ -1316,16 +1370,20 @@ func (self *Screen) WriteState() string {
 }
 
 // WriteStateDeferringImages is like WriteState() except that large images are
-// transmitted blank and filled at the end, so that everything else, including
-// extra, which is written before the data of the images, arrives first. Images
-// without an id have temporary ones until they are filled, so it is not to be
-// used to restore a screen that output can be written to before all of it is
-// parsed.
-func (self *Screen) WriteStateDeferringImages(extra []byte) string {
-	return self.write_state(min_deferred_image_size, extra)
+// transmitted blank, with their data returned separately, so that everything
+// else, including extra, arrives first. The data is to be parsed afterwards, see
+// DeferredImageData.
+func (self *Screen) WriteStateDeferringImages(extra []byte) (string, *DeferredImageData) {
+	return self.write_deferred_state(min_deferred_image_size, extra)
 }
 
+// The state with the data of the deferred images at its end
 func (self *Screen) write_state(min_deferred_size int, extra []byte) string {
+	state, deferred := self.write_deferred_state(min_deferred_size, extra)
+	return state + deferred.All()
+}
+
+func (self *Screen) write_deferred_state(min_deferred_size int, extra []byte) (string, *DeferredImageData) {
 	w := state_writer{s: self, min_deferred_size: min_deferred_size}
 	w.color_profile()
 	if self.saved_modes != default_screen_modes() || self.saved_bidi_rtl {
@@ -1405,11 +1463,6 @@ func (self *Screen) write_state(min_deferred_size int, extra []byte) string {
 	w.charsets(&self.charset)
 	w.extra_cursors(&self.extra_cursors)
 	w.sb.Write(extra)
-	if alt {
-		w.fill(self.alt_grman, self.main_grman)
-	} else {
-		w.fill(self.main_grman, self.alt_grman)
-	}
 	// last, as other graphics commands would end the transmission. That of the
 	// screen not in use is of a frame, and is continued by its handle.
 	if alt {
@@ -1420,7 +1473,14 @@ func (self *Screen) write_state(min_deferred_size int, extra []byte) string {
 		w.unfinished_transmission(self.main_grman, false)
 	}
 	w.forget_handles()
-	return w.sb.String()
+	// the data of the images, which can be sent along with what comes next
+	var deferred *DeferredImageData
+	if alt {
+		deferred = w.fill(self.alt_grman, self.main_grman)
+	} else {
+		deferred = w.fill(self.main_grman, self.alt_grman)
+	}
+	return w.sb.String(), deferred
 }
 
 // The cell to draw the char that REP repeats in, then erased with its style:

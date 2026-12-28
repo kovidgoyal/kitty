@@ -60,6 +60,12 @@ type attachment struct {
 	is_behind bool
 	// Whether the last thing sent before that was the start of an escape code
 	in_escape_code bool
+	// The data of images that is yet to be sent, nil if there is none
+	deferred *vt.DeferredImageData
+	// While there is, the output that is not sent yet, the start of an escape
+	// code or character, and how much was sent since the last piece of data
+	held                    []byte
+	output_since_image_data int
 }
 
 // A program running in a pty with a Screen that parses all its output, so that
@@ -163,8 +169,8 @@ const listen_on_env_var = "KITTY_LISTEN_ON"
 // Also clears the scrollback
 const reset_screen = "\x1bc\x1b[3J"
 
-// Tells kitty that all of the state of the screen has arrived, what follows is
-// the output of the program
+// Tells kitty that all of the state of the screen has arrived, including the
+// data of its images, which can have output of the program in between
 const state_end = "\x1bP@kitty-domain|state-end\x1b\\"
 
 func (d *daemon) new_window(uid string, s *group, args *NewWindowArgs, conn *net.UnixConn, c *client) (w *window, err error) {
@@ -600,41 +606,39 @@ func (w *window) handle_output(data []byte, image_files []*image_file) (a *attac
 	for _, f := range image_files {
 		w.log_image_errors(f)
 	}
+	var unsent []unsent_output
 	for _, v := range w.viewers {
 		// first, as whatever comes next can remove the files of images
-		v.send_to_viewer(data)
+		if !v.is_behind {
+			unsent = w.send_output(v, v.inliner.process(data), unsent)
+		}
 	}
 	if len(w.viewers) > 0 {
 		w.processes_changed()
 		defer w.check_if_viewers_are_behind()
 	}
 	a = w.attached
-	if a != nil && a.needs_image_data {
-		// before parsing, which removes the files
-		a.out.write(a.inliner.process(data))
-		w.processes_changed()
-		w.parse(data)
-		return
-	}
-	parse_first := !w.broken && w.parse_first(data)
+	// before parsing, which removes the files
+	inline_first := a != nil && a.needs_image_data
+	parse_first := !inline_first && !w.broken && (w.parse_first(data) || a != nil && a.deferred != nil)
 	if parse_first {
 		w.parse(data)
 	}
 	if a != nil {
-		a.out.write(a.inliner.process(data))
+		unsent = w.send_output(a, a.inliner.process(data), unsent)
 		w.processes_changed()
 	}
 	if !parse_first {
 		w.parse(data)
 	}
-	return
-}
-
-// Must be called with the mutex held
-func (v *attachment) send_to_viewer(data []byte) {
-	if !v.is_behind {
-		v.out.write(v.inliner.process(data))
+	var accessed []vt.ImageAccess
+	if !w.broken {
+		accessed = w.screen.TakeImageAccesses()
 	}
+	for _, x := range unsent {
+		w.send_between_image_data(x.a, x.data, accessed)
+	}
+	return
 }
 
 // Must be called with the mutex held, after parsing what was sent to the viewers
@@ -642,7 +646,9 @@ func (w *window) check_if_viewers_are_behind() {
 	for _, v := range w.viewers {
 		if !v.is_behind && v.out.num_pending() > v.state_size+max_pending_output {
 			v.is_behind = true
-			v.in_escape_code = !w.broken && !w.parser.InGroundState() && len(v.inliner.pending) == 0
+			// nothing partial is sent while there is data of images to send
+			v.in_escape_code = v.deferred == nil && !w.broken && !w.parser.InGroundState() && len(v.inliner.pending) == 0
+			v.deferred, v.held = nil, nil
 			go w.catch_up(v)
 		}
 	}
@@ -665,9 +671,19 @@ func (w *window) catch_up(v *attachment) {
 // Must be called with the mutex held
 func (w *window) send_state_to_viewer(v *attachment) {
 	v.inliner = w.new_inliner(true) // the state has what is pending in the old one
-	state := w.state(v, true)
-	v.state_size = len(state)
-	v.out.write(state)
+	v.state_size = w.send_state(v, true)
+}
+
+// Send the state of the screen, followed by the data of its images as the socket
+// accepts it. Must be called with the mutex held. Returns the size of the state,
+// without that data.
+func (w *window) send_state(a *attachment, reset bool) int {
+	state := w.state(a, reset)
+	a.out.write(state)
+	if a.deferred != nil {
+		go w.feed_image_data(a, a.deferred)
+	}
+	return len(state)
 }
 
 func (w *window) parse(data []byte) {
@@ -780,17 +796,23 @@ func (w *window) resize(size WindowSize) {
 }
 
 // What a client that attaches has to parse to have the same state as the
-// screen. Must be called with the mutex held.
+// screen. The data of large images is left in a.deferred. Must be called with
+// the mutex held.
 func (w *window) state(a *attachment, reset bool) []byte {
 	var b bytes.Buffer
 	if reset {
 		b.WriteString(reset_screen)
 	}
 	screen_state := ""
+	var deferred *vt.DeferredImageData
+	a.deferred, a.held, a.output_since_image_data = nil, nil, 0
 	if !w.broken {
 		var titles bytes.Buffer
 		w.host.write_titles(&titles)
-		w.use_screen(func() { screen_state = w.screen.WriteStateDeferringImages(titles.Bytes()) })
+		w.use_screen(func() {
+			screen_state, deferred = w.screen.WriteStateDeferringImages(titles.Bytes())
+			w.screen.TakeImageAccesses() // the state has what those commands did
+		})
 	}
 	if w.broken {
 		b.WriteString("[The contents of this window could not be restored because of an error, see the log of the daemon]\r\n")
@@ -798,43 +820,49 @@ func (w *window) state(a *attachment, reset bool) []byte {
 		return b.Bytes()
 	}
 	b.WriteString(screen_state)
-	b.WriteString(state_end)
 	// the start of a character or escape code whose end is yet to come
-	b.Write(a.inliner.process(w.parser.Unfinished()))
+	unfinished := a.inliner.process(w.parser.Unfinished())
+	if deferred.IsEmpty() {
+		b.WriteString(state_end)
+		b.Write(unfinished)
+	} else {
+		a.deferred, a.held = deferred, bytes.Clone(unfinished)
+	}
 	return b.Bytes()
 }
 
 // Must be called with the mutex held and a client attached
 func (w *window) send_state_again() {
-	if !w.broken && !w.parser.InGroundState() {
+	if w.attached.deferred == nil && !w.broken && !w.parser.InGroundState() {
 		// end the escape code whose start was already sent, state() has all of it
 		w.attached.out.write([]byte(string_terminator))
 	}
 	w.attached.inliner = w.new_inliner(w.attached.needs_image_data) // state() has what is pending in the old one
-	w.attached.out.write(w.state(w.attached, true))
+	w.send_state(w.attached, true)
 }
 
 // Must be called with the mutex held. Returns the size of the state that was sent.
 func (w *window) attach(a *attachment, args *AttachArgs) int {
 	w.host.set_terminal(&args.Terminal)
 	w.resize(args.Size)
-	state := w.state(a, args.Reset)
-	a.out.write(state)
+	size := w.send_state(a, args.Reset)
 	if w.ended {
+		w.send_all_image_data(a)
 		a.out.finish()
-		return len(state)
+		return size
 	}
 	w.attached = a
 	w.sent_process_info = nil
 	w.processes_changed()
 	go w.read_input(a)
-	return len(state)
+	return size
 }
 
 // Must be called with the mutex held. Returns the size of the state that was sent.
 func (w *window) attach_viewer(v *attachment) int {
 	w.send_state_to_viewer(v)
 	if w.ended {
+		w.send_all_image_data(v)
 		v.out.finish()
 		return v.state_size
 	}

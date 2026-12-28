@@ -420,7 +420,7 @@ func TestWriteStateDeferringImages(t *testing.T) {
 		t.Cleanup(s.Close)
 		s.CellWidth, s.CellHeight = 10, 20
 		NewParser(s).Parse([]byte(c.input))
-		state := s.WriteStateDeferringImages([]byte("\x1b]2;EXTRA\x1b\\"))
+		state := s.write_state(min_deferred_image_size, []byte("\x1b]2;EXTRA\x1b\\"))
 		previous := strings.Index(state, "EXTRA")
 		if text := strings.LastIndex(state, "last text"); text < 0 || previous < text {
 			t.Fatalf("%s: the extra data is not after the text", name)
@@ -436,9 +436,9 @@ func TestWriteStateDeferringImages(t *testing.T) {
 			previous = pos
 		}
 		// the handles are random, programs must not be able to guess them
-		handle := regexp.MustCompile(`@kitty-image\|r([0-9a-f]{16})`)
+		handle := regexp.MustCompile(`@kitty-image\|s([0-9a-f]{16})`)
 		first := handle.FindStringSubmatch(state)
-		second := handle.FindStringSubmatch(s.WriteStateDeferringImages(nil))
+		second := handle.FindStringSubmatch(s.write_state(min_deferred_image_size, nil))
 		if first == nil || second == nil || first[1] == second[1] {
 			t.Fatalf("%s: unexpected handles: %v %v", name, first, second)
 		}
@@ -456,6 +456,77 @@ func TestWriteStateDeferringImages(t *testing.T) {
 			if img.handle != 0 {
 				t.Fatalf("%s: an image is left with a handle", name)
 			}
+		}
+	}
+}
+
+// The output of the program can be parsed between the data of images that is
+// filled later, including commands that use those images
+func TestWriteStateOutputBetweenImageData(t *testing.T) {
+	const width, height = 80, 60
+	noise := func(seed uint64) []byte {
+		ans := make([]byte, width*height*4)
+		r := rand.New(rand.NewPCG(seed, seed))
+		for i := range ans {
+			ans[i] = byte(r.Uint32())
+		}
+		return ans
+	}
+	image := func(keys string, seed uint64) string {
+		return string(graphics_command_with_data(fmt.Sprintf("%s,f=32,s=%d,v=%d,q=2", keys, width, height), noise(seed)))
+	}
+	input := image("a=T,i=1,C=1", 1) + image("a=f,i=1,z=50", 2) + image("a=f,i=1,z=60", 3) + "\x1b_Ga=a,i=1,s=3,q=2\x1b\\" +
+		image("a=T,i=2,C=1", 4) + image("a=t,i=3", 5) + image("a=T,i=4,C=1", 6)
+	upload := image("a=f,i=4", 7)
+	split := strings.Index(upload, "\x1b\\") + 2
+	outputs := []string{
+		"some text",
+		// compose a frame from another, and edit one
+		"\x1b_Ga=c,i=1,r=2,c=3,w=5,h=5,C=1,q=2\x1b\\",
+		string(graphics_command_with_data("a=f,i=1,r=3,x=2,y=3,s=1,v=1,f=32,q=2", []byte{1, 2, 3, 4})),
+		// a new frame drawn over an existing one, and deleting a frame
+		string(graphics_command_with_data("a=f,i=1,c=3,s=1,v=1,f=32,q=2", []byte{5, 6, 7, 8})),
+		"\x1b_Ga=d,d=f,i=1,r=2,q=2\x1b\\\x1b_Ga=a,i=1,s=1,c=2,q=2\x1b\\",
+		// replacing and deleting images
+		image("a=t,i=2", 8) + "\x1b_Ga=d,d=I,i=3,q=2\x1b\\",
+		// an upload of the program, with other output between its chunks
+		upload[:split], "\x1b[?1049h", "\x1b[?1049l" + upload[split:],
+	}
+	new_screen := func() *Screen {
+		s, err := NewScreen(20, 6, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		s.CellWidth, s.CellHeight = 10, 20
+		return s
+	}
+	// how much of the data of images is parsed before each output
+	for _, pieces := range []int{0, 1, 3} {
+		a, b := new_screen(), new_screen()
+		program := NewParser(a)
+		program.Parse([]byte(input))
+		state, deferred := a.WriteStateDeferringImages(nil)
+		a.TakeImageAccesses()
+		client := NewParser(b)
+		client.Parse([]byte(state))
+		if deferred.Size() < 6*width*height*4 {
+			t.Fatalf("Not enough data is deferred: %d", deferred.Size())
+		}
+		for _, output := range outputs {
+			for range pieces {
+				client.Parse([]byte(deferred.Next(1)))
+			}
+			program.Parse([]byte(output))
+			client.Parse([]byte(deferred.Use(a.TakeImageAccesses())))
+			client.Parse([]byte(output))
+		}
+		client.Parse([]byte(deferred.All()))
+		if !deferred.IsEmpty() || deferred.Size() != 0 {
+			t.Fatal("Data remains")
+		}
+		if want, got := state_dump(a)+cells_dump(a), state_dump(b)+cells_dump(b); want != got {
+			t.Fatalf("%d pieces: the screens differ\nwant:\n%.3000s\ngot:\n%.3000s", pieces, want, got)
 		}
 	}
 }
@@ -596,7 +667,8 @@ func TestWriteStateFrameChanges(t *testing.T) {
 			}
 			original := screen(c.input)
 			// until the frames are compared they are sent whole
-			if state := original.write_state(0, nil); strings.Contains(state, "a=f,r=2,") {
+			// each change is followed by an edit of one pixel
+			if state := original.write_state(0, nil); strings.Contains(state, ",s=1,v=1,X=1,m=") {
 				t.Fatalf("%s: changes were sent without being computed", name)
 			}
 			compute_frame_changes(original)

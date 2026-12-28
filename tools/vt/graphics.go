@@ -159,7 +159,9 @@ type graphics_manager struct {
 	storage_limit     uint64
 	currently_loading graphics_load_data
 	// That of private commands, so that they do not disturb the transmissions of programs
-	private_loading  graphics_load_data
+	private_loading graphics_load_data
+	// The images whose data, or animation, commands have used, see TakeImageAccesses()
+	accessed         []uint64
 	image_id_counter uint64
 	// The last id given to an image for the scrollback pager, see assign_pager_ids()
 	pager_id_counter uint64
