@@ -1581,7 +1581,8 @@ as_text_generic(
             neighbours.y = (int)y;
             index_type limit = xlimit_for_line(line);
             const CPUCell *below;
-            if (limit < line->xnum && generic_neighbour_row(&neighbours, 1, &below)) limit = limit_of_wrapped_line(line, limit, below);
+            if (limit < line->xnum && line->cpu_cells[line->xnum - 1].next_char_was_wrapped && generic_neighbour_row(&neighbours, 1, &below))
+                limit = limit_of_wrapped_line(line, limit, below);
             // As for ANSI text, the rows above the first line are written before it only when the output continues theirs
             const index_type tab_cells = continues ? cells_of_tab_from_lines_above(line, generic_neighbour_row, &neighbours, &tab_dy, &tab_x) : 0;
             if (!unicode_in_range(line, tab_cells, limit, true, false, false, continues, generic_neighbour_row, &neighbours, ansibuf)) return PyErr_NoMemory();

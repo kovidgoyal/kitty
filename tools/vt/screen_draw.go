@@ -752,16 +752,18 @@ func (self *Screen) draw_combining_char_run(s *draw_state, ch rune, props wcswid
 	}
 	_, _, added := self.add_combining_chars(s.prev_x, s.prev_y, run[:n]...)
 	drawn := n
-	if added < n {
-		// the chars that were dropped do not affect the segmentation of the text after them, which can start a new cell
+	if added == n {
+		s.seg = seg
+	} else {
 		self.init_draw_state(s)
+	}
+	if added < n || n == len(run) {
+		// the chars that are dropped do not affect the segmentation of the text after them, which can start a new cell
 		for drawn = max(1, added); drawn <= len(rest); drawn++ {
 			if p := wcswidth.CharPropsFor(self.map_char(rest[drawn-1])); p.Is_invalid() != 0 || (p.Width() != 0 && s.seg.Step(p).Add_to_current_cell() == 0) {
 				break
 			}
 		}
-	} else {
-		s.seg = seg
 	}
 	if new_width > old_width {
 		// Only the spacing marks that the cell had room for widen it

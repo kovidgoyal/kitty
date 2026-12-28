@@ -118,7 +118,8 @@ type Screen struct {
 	// The char repeated by RepeatCharacter, so that it does not allocate
 	repeat_buf *[64]rune
 	// The chars draw_combining_char_run() collects, here so that it does not have to be zeroed for every call
-	combining_run [32]rune
+	// a run of this many chars leaves no room in a cell for more, as it already has at least one
+	combining_run [max_num_codepoints_per_cell - 1]rune
 	// The last char that was not ASCII in the cell before drawn text and the segmentation state after it
 	last_segmented_char struct {
 		ch  rune
