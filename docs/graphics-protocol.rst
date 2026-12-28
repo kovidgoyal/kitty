@@ -569,7 +569,7 @@ Local client
 
 First let us consider the local client techniques (files and shared memory). Some examples::
 
-    <ESC>_Gf=100,t=f;<encoded /path/to/file.png><ESC>\
+    <ESC>_Gf=100,t=F;<encoded size:mtime:ctime:file_id:/path/to/file.png><ESC>\
 
 Here we tell the terminal emulator to read PNG data from the specified file of
 the specified size::

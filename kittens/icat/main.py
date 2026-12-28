@@ -62,14 +62,17 @@ multiplexers like tmux, this will move images from all panes.
 
 --transfer-mode
 type=choices
-choices=detect,file,stream,memory
+choices=detect,file,verified-file,stream,memory
 default=detect
 Which mechanism to use to transfer images to the terminal. The default is to
-auto-detect. :italic:`file` means to use a temporary file, :italic:`memory` means
+auto-detect. :italic:`file` means to use a temporary file, :italic:`verified-file`
+is like :italic:`file` except that image files are sent with their metadata, so
+that the terminal can verify that icat has access to them, :italic:`memory` means
 to use shared memory, :italic:`stream` means to send the data via terminal
-escape codes. Note that if you use the :italic:`file` or :italic:`memory` transfer
-modes and you are connecting over a remote session then image display will not
-work.
+escape codes. The terminal must support :italic:`verified-file`, which is not
+checked when it is specified. Note that if you use the :italic:`file`,
+:italic:`verified-file` or :italic:`memory` transfer modes and you are connecting
+over a remote session then image display will not work.
 
 
 --detect-support

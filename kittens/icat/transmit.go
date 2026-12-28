@@ -284,7 +284,7 @@ func transmit_image(imgd *image_data, no_trailing_newline bool) {
 	var f func(*image_data, int, *image_frame) error
 	if opts.TransferMode != "detect" {
 		switch opts.TransferMode {
-		case "file":
+		case "file", "verified-file":
 			f = transmit_file
 		case "memory":
 			f = transmit_shm
