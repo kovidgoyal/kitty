@@ -668,7 +668,7 @@ func mark_words(text string, opts *Options) (ans []Mark) {
 
 	for {
 		ch, size := utf8.DecodeRuneInString(left)
-		if ch == utf8.RuneError && size <= 1 { // a larger size means a real U+FFFD
+		if size == 0 { // end of text, invalid bytes are treated like any other non-word character
 			break
 		}
 		if allowed_chars[ch] || is_word_char(ch, current_run.chars) {
