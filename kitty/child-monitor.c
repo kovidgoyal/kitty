@@ -2089,13 +2089,14 @@ process_pending_resizes(monotonic_t now) {
                 }
             } else {
                 monotonic_t debounce_time = OPT(resize_debounce_time).on_end;
-                // if more than one resize event has occurred, wait at least 0.2 secs
+                // if more than one resize event has occurred, wait for a pause
                 // before repainting, to avoid rapid transitions between the cells banner
                 // and the normal screen
-                if (now - w->live_resize.last_resize_event_at >= debounce_time) update_viewport = true;
+                const monotonic_t since = w->live_resize.num_of_resize_events == 1 ? w->viewport_resized_at : w->live_resize.last_resize_event_at;
+                if (now - since >= debounce_time) update_viewport = true;
                 else {
                     global_state.has_pending_resizes = true;
-                    set_maximum_wait(debounce_time - now + w->live_resize.last_resize_event_at);
+                    set_maximum_wait(debounce_time - now + since);
                 }
             }
             if (update_viewport) {

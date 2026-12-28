@@ -267,6 +267,11 @@ Detailed list of changes
 
 - macOS: Show typing and scrolling sooner during continuous output or scrolling
 
+- Show the resized contents of an OS window at once, instead of after
+  :opt:`resize_debounce_time`, when it is resized in a single step, for example,
+  by a window manager. On Linux programs are now also resized once at the start of
+  resizing an OS window with the mouse.
+
 - macOS: Use less CPU for blinking cursors and slow output
 
 - macOS: Fix all kitty windows freezing for up to a second when another
