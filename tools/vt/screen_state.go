@@ -391,10 +391,9 @@ func (w *state_writer) hyperlink(hid uint16) {
 // Move the cursor to c, with its style and shape. top is the top margin, when
 // the cursor is positioned relative to it. A cursor after the last column,
 // waiting to wrap, is put there by drawing the last cell again, which needs
-// the modes that affect drawing to be those of a new screen. Returns true if
-// that cell is blank, then a space was drawn, which the caller is to erase if
-// it can, as erasing it would move the cursor.
-func (w *state_writer) cursor(c *Cursor, lb *LineBuf, top uint) (drew_space bool) {
+// the modes that affect drawing to be those of a new screen. If that cell is
+// blank a space is drawn, as erasing it would move the cursor.
+func (w *state_writer) cursor(c *Cursor, lb *LineBuf, top uint) {
 	if c.X >= w.s.columns {
 		y := min(c.Y, w.s.lines-1)
 		line := lb.Line(y)
@@ -403,7 +402,6 @@ func (w *state_writer) cursor(c *Cursor, lb *LineBuf, top uint) (drew_space bool
 		if cell := &line.Cells[x]; !cell.HasText() && cell.W2.Is_multicell() == 0 {
 			w.cell_style(line, x)
 			w.sb.WriteByte(' ')
-			drew_space = true
 		} else if cell.W2.Is_multicell() != 0 {
 			// Drawing the cells of a multicell char over themselves changes nothing
 			w.cell_style(line, x)
@@ -424,6 +422,10 @@ func (w *state_writer) cursor(c *Cursor, lb *LineBuf, top uint) (drew_space bool
 	} else {
 		w.csi("%d;%dH", c.Y-top+1, c.X+1)
 	}
+	w.cursor_style(c)
+}
+
+func (w *state_writer) cursor_style(c *Cursor) {
 	if sgr := style_as_sgr(&c.Style, &CellStyle{}); sgr != "" {
 		w.csi("0;%sm", sgr)
 	} else {
@@ -432,7 +434,6 @@ func (w *state_writer) cursor(c *Cursor, lb *LineBuf, top uint) (drew_space bool
 	// the hollow shape cannot be set by a program
 	w.csi("%d q", []uint{0, 1, 5, 3, 1}[c.Shape])
 	w.private_mode(12, !c.NonBlinking)
-	return
 }
 
 func (w *state_writer) charsets(cs *charset_state) {
@@ -444,16 +445,22 @@ func (w *state_writer) charsets(cs *charset_state) {
 	}
 }
 
-// The savepoint of a screen, whose lines are lb
-func (w *state_writer) savepoint(sp *savepoint, lb *LineBuf) {
+// The savepoint of a screen, before its lines are written, as the cursor is put
+// after the last column by drawing in it, which would forget that a line continues.
+// The cursor is left at the top of the screen, which stays blank.
+func (w *state_writer) savepoint(sp *savepoint) {
 	if !sp.valid {
 		return
 	}
 	w.private_mode(6, sp.DECOM)
 	w.private_mode(5, sp.DECSCNM)
 	// DECOM homes the cursor, the margins are those of a new screen
-	line := lb.Line(min(sp.cursor.Y, w.s.lines-1))
-	blank := w.cursor(&sp.cursor, lb, 0)
+	if sp.cursor.X >= w.s.columns {
+		w.csi("%d;%dH ", sp.cursor.Y+1, w.s.columns)
+	} else {
+		w.csi("%d;%dH", sp.cursor.Y+1, sp.cursor.X+1)
+	}
+	w.cursor_style(&sp.cursor)
 	w.private_mode(7, sp.DECAWM)
 	w.charsets(&sp.charset)
 	w.sb.WriteString("\x1b7")
@@ -461,14 +468,11 @@ func (w *state_writer) savepoint(sp *savepoint, lb *LineBuf) {
 	w.private_mode(7, true)
 	w.private_mode(5, false)
 	w.charsets(&charset_state{})
-	if blank {
-		// the space that put the cursor after the last cell is erased, once it is saved
-		x := w.s.columns - 1
-		w.csi("%d;%dH", sp.cursor.Y+1, x+1)
-		w.cell_style(line, x)
-		w.csi("X")
-		w.csi("0m")
+	w.csi("0m")
+	if sp.cursor.X >= w.s.columns {
+		w.csi("%d;%dH\x1b[X", sp.cursor.Y+1, w.s.columns)
 	}
+	w.csi("H")
 }
 
 // The modes that are saved by XTSAVE, other than those that move the cursor
@@ -874,12 +878,12 @@ func (w *state_writer) alt_screen() {
 	w.alt = true
 	// the lines are written from the top, the cursor is where the main screen left it
 	w.sb.WriteString("\x1b[H\x1b[m")
+	w.savepoint(&s.alt_savepoint)
 	w.images(s.alt_grman)
 	w.lines(false)
 	w.relative_placements(s.alt_grman)
 	w.tabstops(s.alt_tabstops)
 	w.key_flags(&s.alt_key_encoding_flags)
-	w.savepoint(&s.alt_savepoint, s.alt_linebuf)
 	w.pointer_shapes(&s.alt_pointer_shapes)
 }
 
@@ -979,13 +983,13 @@ func (self *Screen) WriteState() string {
 		w.private_mode(47, false)
 		w.sb.WriteString("\x1b[H\x1b[m")
 	}
+	w.savepoint(&self.main_savepoint)
 	w.images(self.main_grman)
 	w.lines(true)
 	w.relative_placements(self.main_grman)
 	w.prompt_settings()
 	w.tabstops(self.main_tabstops)
 	w.key_flags(&self.main_key_encoding_flags)
-	w.savepoint(&self.main_savepoint, self.main_linebuf)
 	w.pointer_shapes(&self.main_pointer_shapes)
 	if alt {
 		// the bidi modes of the main screen are kept while the alternate one is in use

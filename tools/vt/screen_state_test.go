@@ -190,6 +190,7 @@ func TestWriteState(t *testing.T) {
 		{"multiline chars whose first rows are not on the screen", 20, 8, 10, "\x1b]66;s=5:n=1:d=2;long t\x1b\\"},
 		{"pending wrap after a multiline char", 5, 5, 10, "\x1b]66;s=5;ab\x1b\\"},
 		{"pending wrap after the lower rows of a multiline char", 6, 5, 10, "\x1b]66;s=3;ab\x1b\\\x1b[2;6H\x1b[C\x1b[1;1H\x1b[2;4H\x1b]66;s=3:w=1:y=1;b\x1b\\"},
+		{"saved cursor waiting to wrap in a line that continues", 5, 3, 5, "\x1b[1;5H~\x1b7~\x1b[1;1Hx"},
 		{"margins and origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[2;3Hx"},
 		{"saved cursor in origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[3;3H\x1b7\x1b[?6l\x1b[r\x1b[H"},
 		{"saved cursor waiting to wrap after a blank cell", 5, 3, 5, "abcde\x1b7\x1b[1;5H\x1b[X\x1b[H"},
