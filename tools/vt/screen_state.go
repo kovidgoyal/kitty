@@ -3,6 +3,7 @@
 package vt
 
 import (
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"math"
@@ -40,7 +41,16 @@ type state_writer struct {
 	// are restored, see assign_temporary_ids()
 	temporary_ids           map[*graphics_image]uint32
 	temporary_placement_ids map[*image_ref]uint32
+	// Images whose data is this large or larger are transmitted blank and filled
+	// after everything else, see defers(). Negative to not do that.
+	min_deferred_size int
+	// The images that are yet to be filled, of the main and alternate screens
+	main_deferred, alt_deferred []*graphics_image
 }
+
+// Images with less data than this are not worth transmitting blank first, which
+// costs a few hundred bytes per image
+const min_deferred_image_size = 4 * 1024
 
 func (w *state_writer) grman() *graphics_manager {
 	if w.alt {
@@ -582,9 +592,13 @@ func graphics_in_chunks(sb *strings.Builder, keys string, payload []byte) {
 		if enc != "" {
 			more = 1
 		}
-		if first {
+		switch {
+		case first:
 			fmt.Fprintf(sb, "\x1b_G%s,q=2,m=%d;%s\x1b\\", keys, more, chunk)
-		} else {
+		case strings.HasPrefix(keys, "a=f,"):
+			// every chunk of a frame must have the action
+			fmt.Fprintf(sb, "\x1b_Ga=f,q=2,m=%d;%s\x1b\\", more, chunk)
+		default:
 			fmt.Fprintf(sb, "\x1b_Gm=%d;%s\x1b\\", more, chunk)
 		}
 	}
@@ -654,24 +668,26 @@ func stored_format(img *graphics_image, f *graphics_frame, d cached_image_data) 
 	return graphics_format_rgba
 }
 
+// Whether the image has no id or number, and placements that can show it. One
+// with virtual placements is left out, as a=u would refuse to remove its id.
+func is_placed_anonymous_image(img *graphics_image) bool {
+	return img.client_id == 0 && img.client_number == 0 && img.root_frame_data_loaded &&
+		!slices.ContainsFunc(img.refs, func(ref *image_ref) bool { return ref.is_virtual_ref }) &&
+		slices.ContainsFunc(img.refs, func(ref *image_ref) bool { return ref.virtual_ref_id == 0 })
+}
+
 // An image without an id or number is recreated by the a=T command that places
 // it, unless that cannot create all of it, as for one whose id was removed with
 // a=u
 func needs_temporary_id(gm *graphics_manager, img *graphics_image) bool {
-	if img.client_id != 0 || img.client_number != 0 || !img.root_frame_data_loaded {
+	if !is_placed_anonymous_image(img) {
 		return false
 	}
 	placements := 0
 	for _, ref := range img.refs {
-		if ref.is_virtual_ref {
-			return false // a=u would refuse to remove the id
-		}
 		if ref.virtual_ref_id == 0 {
 			placements++
 		}
-	}
-	if placements == 0 {
-		return false // nothing can ever show it
 	}
 	is_parent := func(x *graphics_image) bool {
 		return slices.ContainsFunc(x.refs, func(ref *image_ref) bool { return ref.parent.img == img.internal_id })
@@ -686,7 +702,8 @@ func needs_temporary_id(gm *graphics_manager, img *graphics_image) bool {
 func (w *state_writer) assign_temporary_ids(gm *graphics_manager) {
 	id := uint32(math.MaxUint32)
 	for _, img := range gm.images {
-		if !needs_temporary_id(gm, img) {
+		// a blank image can only be filled if it can be referred to
+		if !needs_temporary_id(gm, img) && !(w.defers(gm, img) && is_placed_anonymous_image(img)) {
 			continue
 		}
 		for gm.img_by_client_id(id) != nil {
@@ -703,9 +720,10 @@ func (w *state_writer) assign_temporary_ids(gm *graphics_manager) {
 	}
 }
 
+// Those of the images that are yet to be filled are removed once they are, see fill()
 func (w *state_writer) remove_temporary_ids(gm *graphics_manager) {
 	for _, img := range gm.images {
-		if id, found := w.temporary_ids[img]; found {
+		if id, found := w.temporary_ids[img]; found && !w.defers(gm, img) {
 			w.graphics(fmt.Sprintf("a=u,i=%d", id))
 		}
 	}
@@ -817,7 +835,14 @@ func (w *state_writer) images(gm *graphics_manager) {
 		if !img.root_frame_data_loaded || (id == 0 && img.client_number == 0) {
 			continue
 		}
-		root, ok := gm.whole_frame(img, &img.root_frame)
+		defers := w.defers(gm, img)
+		var root frame_transmission
+		var ok bool
+		if defers {
+			root, ok = blank_frame(img)
+		} else {
+			root, ok = gm.whole_frame(img, &img.root_frame)
+		}
 		if !ok {
 			continue
 		}
@@ -829,16 +854,13 @@ func (w *state_writer) images(gm *graphics_manager) {
 		}
 		ids.used[id] = true
 		root.write(&w.sb, "a=t,"+image_keys(img, id))
-		for i := range img.extra_frames {
-			w.frame(gm, img, i)
-		}
-		// the first frame has no gap unless it is set
-		if img.root_frame.gap > 0 {
-			w.graphics(fmt.Sprintf("a=a,i=%d,r=1,z=%d", id, gap_key(img.root_frame.gap)))
-		}
-		// an image with only one frame can be waiting for more
-		if len(img.extra_frames) > 0 || img.animation_state != animation_stopped || img.max_loops > 0 {
-			w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d,s=%d", id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]))
+		switch {
+		case !defers:
+			w.frames_and_animation(gm, img)
+		case w.alt:
+			w.alt_deferred = append(w.alt_deferred, img)
+		default:
+			w.main_deferred = append(w.main_deferred, img)
 		}
 		for _, ref := range img.refs {
 			if ref.is_virtual_ref {
@@ -849,6 +871,134 @@ func (w *state_writer) images(gm *graphics_manager) {
 	for _, id := range ids.placeholders {
 		w.graphics(fmt.Sprintf("a=d,d=I,i=%d", id))
 	}
+}
+
+// The frames of the image after the first one, and its animation
+func (w *state_writer) frames_and_animation(gm *graphics_manager, img *graphics_image) {
+	id := w.image_id(img)
+	for i := range img.extra_frames {
+		w.frame(gm, img, i)
+	}
+	// the first frame has no gap unless it is set
+	if img.root_frame.gap > 0 {
+		w.graphics(fmt.Sprintf("a=a,i=%d,r=1,z=%d", id, gap_key(img.root_frame.gap)))
+	}
+	// an image with only one frame can be waiting for more
+	if len(img.extra_frames) > 0 || img.animation_state != animation_stopped || img.max_loops > 0 {
+		w.graphics(fmt.Sprintf("a=a,i=%d,c=%d,v=%d,s=%d", id, img.current_frame_index+1, img.max_loops+1, []int{1, 2, 3}[img.animation_state]))
+	}
+}
+
+// Whether the image of the screen being written is transmitted blank and filled
+// later. The images of the alternate screen, when it is not in use, are not, as
+// switching to it to fill them would scroll the view of the main screen to the
+// bottom.
+func (w *state_writer) defers(gm *graphics_manager, img *graphics_image) bool {
+	// a=f does not support indexed colors
+	if w.min_deferred_size < 0 || (w.alt && w.s.IsMainLineBuf()) || img.indexed_px_sz != 0 || !img.root_frame_data_loaded {
+		return false
+	}
+	size := 0
+	for i := -1; i < len(img.extra_frames); i++ {
+		f := &img.root_frame
+		if i >= 0 {
+			f = &img.extra_frames[i]
+		}
+		size += len(gm.cache[image_and_frame{img.internal_id, f.id}].data)
+	}
+	return size >= w.min_deferred_size && gm.has_frame_data(img, &img.root_frame)
+}
+
+// A fully transparent, or black for an opaque image, first frame for the image,
+// which compresses to almost nothing
+func blank_frame(img *graphics_image) (ans frame_transmission, ok bool) {
+	channels := 4
+	if img.root_frame.is_opaque {
+		channels = 3
+	}
+	data, o, ok := pixelzstd.Compress(make([]byte, int(img.width)*int(img.height)*channels), int(img.width), channels, pixelzstd.Default)
+	if !ok { // too small to be made smaller
+		return frame_transmission{format: uint32(channels) * 8, data: make([]byte, int(img.width)*int(img.height)*channels), width: img.width}, true
+	}
+	encoding := image_zstd
+	if o == pixelzstd.Planar {
+		encoding = image_zstd_planar
+	}
+	return frame_transmission{format: uint32(channels) * 8, encoding: encoding, data: data, width: img.width}, true
+}
+
+// How soon a blank image is to be filled, smaller is sooner: those on the
+// screen, then those in the history, newest first, then those without placements
+func fill_priority(img *graphics_image) int64 {
+	ans := int64(math.MaxInt64)
+	for _, ref := range img.refs {
+		if ref.is_virtual_ref {
+			return 0 // the text that shows it can be anywhere
+		}
+		ans = min(ans, max(0, 1-int64(ref.start_row)-int64(ref.effective_num_rows)))
+	}
+	return ans
+}
+
+// The data of the blank images, in the order they are to be filled. Extra frames
+// can be drawn over the first one, so they come after it.
+func (w *state_writer) fill(gm *graphics_manager, images []*graphics_image) {
+	slices.SortStableFunc(images, func(a, b *graphics_image) int { return cmp.Compare(fill_priority(a), fill_priority(b)) })
+	for _, img := range images {
+		id := w.image_id(img)
+		if root, ok := gm.whole_frame(img, &img.root_frame); ok {
+			root.write(&w.sb, fmt.Sprintf("a=f,i=%d,r=1,X=1,s=%d,v=%d", id, img.width, img.height))
+		}
+		w.frames_and_animation(gm, img)
+		if _, found := w.temporary_ids[img]; found {
+			w.graphics(fmt.Sprintf("a=u,i=%d", id))
+		}
+	}
+}
+
+// Fill the blank images of the main screen while the alternate one is in use.
+// Graphics commands act on the images of the screen in use, so it is switched to
+// the main screen for every one of them, while rendering is suspended. Switching
+// back resets the cursor and other state, which is written again.
+func (w *state_writer) fill_main_screen_from_alt() {
+	if len(w.main_deferred) == 0 {
+		return
+	}
+	s := w.s
+	cursor := state_writer{s: s}
+	top := uint(0)
+	if s.Modes.DECOM {
+		top = s.margin_top
+	}
+	cursor.csi("%d;%dH", s.Cursor.Y-min(top, s.Cursor.Y)+1, min(s.Cursor.X, s.columns-1)+1)
+	cursor.cursor_style(&s.Cursor)
+	if s.bidi_rtl {
+		cursor.bidi_direction(true)
+	}
+	if s.Modes.BDSM {
+		cursor.ansi_mode(8, true)
+	}
+	if s.Modes.BIDI_AUTODETECT {
+		cursor.private_mode(2501, true)
+	}
+	cursor.extra_cursors(&s.extra_cursors)
+	f := state_writer{s: s, temporary_ids: w.temporary_ids, temporary_placement_ids: w.temporary_placement_ids}
+	f.fill(s.main_grman, w.main_deferred)
+	for cmd := range strings.SplitAfterSeq(f.sb.String(), "\x1b\\") {
+		if cmd != "" {
+			w.sb.WriteString("\x1b[?2026h\x1b[?47l")
+			w.sb.WriteString(cmd)
+			w.sb.WriteString("\x1b[?47h")
+			w.sb.WriteString(cursor.sb.String())
+			w.sb.WriteString("\x1b[?2026l")
+		}
+	}
+	// the state is written again as for a new screen
+	w.private_mode(6, false)
+	w.private_mode(7, true)
+	w.ansi_mode(4, false)
+	w.charsets(&charset_state{})
+	w.final_state()
 }
 
 // The z key that gives a frame the gap, zero means the default gap, so
@@ -1028,7 +1178,21 @@ func (w *state_writer) prompt_settings() {
 // WriteState writes the escape codes that bring a terminal with a new screen
 // of the same size into the state of this one.
 func (self *Screen) WriteState() string {
-	w := state_writer{s: self}
+	return self.write_state(-1, nil)
+}
+
+// WriteStateDeferringImages is like WriteState() except that large images are
+// transmitted blank and filled at the end, so that everything else, including
+// extra, which is written before the data of the images, arrives first. Images
+// without an id have temporary ones until they are filled, so it is not to be
+// used to restore a screen that output can be written to before all of it is
+// parsed.
+func (self *Screen) WriteStateDeferringImages(extra []byte) string {
+	return self.write_state(min_deferred_image_size, extra)
+}
+
+func (self *Screen) write_state(min_deferred_size int, extra []byte) string {
+	w := state_writer{s: self, min_deferred_size: min_deferred_size}
 	w.color_profile()
 	if self.saved_modes != default_screen_modes() || self.saved_bidi_rtl {
 		// XTSAVE with no modes saves them all, then they are those of a new screen again
@@ -1082,20 +1246,37 @@ func (self *Screen) WriteState() string {
 		w.private_mode(47, true)
 		w.alt_screen()
 	}
+	w.final_state()
+	w.sb.Write(extra)
+	if alt {
+		w.fill(self.alt_grman, w.alt_deferred)
+		w.fill_main_screen_from_alt()
+	} else {
+		w.fill(self.main_grman, w.main_deferred)
+	}
+	// last, as other graphics commands would end the transmission
+	w.unfinished_transmission(self.grman)
+	return w.sb.String()
+}
+
+// The state of the screen in use that is written after its lines: the cursor,
+// margins, modes and the like
+func (w *state_writer) final_state() {
+	s := w.s
 	w.last_graphic_char()
-	if self.bidi_rtl {
+	if s.bidi_rtl {
 		w.bidi_direction(true)
 	}
-	m := &self.Modes
-	w.csi("%d;%dr", self.margin_top+1, self.margin_bottom+1)
+	m := &s.Modes
+	w.csi("%d;%dr", s.margin_top+1, s.margin_bottom+1)
 	top := uint(0)
 	if m.DECOM {
 		w.private_mode(6, true)
-		top = self.margin_top
+		top = s.margin_top
 	}
-	w.cursor(&self.Cursor, self.linebuf, top)
-	if self.active_hyperlink_id != 0 {
-		w.hyperlink(self.active_hyperlink_id)
+	w.cursor(&s.Cursor, s.linebuf, top)
+	if s.active_hyperlink_id != 0 {
+		w.hyperlink(s.active_hyperlink_id)
 	}
 	if m.DECSACE {
 		w.csi("2*x")
@@ -1104,11 +1285,8 @@ func (self *Screen) WriteState() string {
 	if m.VISIBILITY_REPORTS {
 		w.private_mode(2033, true)
 	}
-	w.charsets(&self.charset)
-	w.extra_cursors(&self.extra_cursors)
-	// last, as other graphics commands would end the transmission
-	w.unfinished_transmission(self.grman)
-	return w.sb.String()
+	w.charsets(&s.charset)
+	w.extra_cursors(&s.extra_cursors)
 }
 
 // The cell to draw the char that REP repeats in, then erased with its style:

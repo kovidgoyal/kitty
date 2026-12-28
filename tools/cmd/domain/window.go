@@ -784,14 +784,15 @@ func (w *window) state(a *attachment, reset bool) []byte {
 	}
 	screen_state := ""
 	if !w.broken {
-		w.use_screen(func() { screen_state = w.screen.WriteState() })
+		var titles bytes.Buffer
+		w.host.write_titles(&titles)
+		w.use_screen(func() { screen_state = w.screen.WriteStateDeferringImages(titles.Bytes()) })
 	}
 	if w.broken {
 		b.WriteString("[The contents of this window could not be restored because of an error, see the log of the daemon]\r\n")
 		return b.Bytes()
 	}
 	b.WriteString(screen_state)
-	w.host.write_titles(&b)
 	// the start of a character or escape code whose end is yet to come
 	b.Write(a.inliner.process(w.parser.Unfinished()))
 	return b.Bytes()

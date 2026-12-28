@@ -213,21 +213,23 @@ func check_state_round_trip(t *testing.T, name string, cols, lines, scrollback u
 	if a.Cursor.X >= a.columns && !a.linebuf.Line(min(a.Cursor.Y, a.lines-1)).Cells[a.columns-1].HasText() {
 		return false
 	}
-	state := a.WriteState()
-	b := screen()
-	parse_in_reads(NewParser(b), state)
-	if _, _, ok := a.cell_for_last_graphic_char(); !ok {
-		// it cannot be reproduced, see last_graphic_char()
-		b.last_graphic_char = a.last_graphic_char
-	}
-	if want, got := state_dump(a)+cells_dump(a), state_dump(b)+cells_dump(b); want != got {
-		wl, gl := strings.Split(want, "\n"), strings.Split(got, "\n")
-		for i := range min(len(wl), len(gl)) {
-			if wl[i] != gl[i] {
-				t.Fatalf("%s (%dx%d, scrollback %d): the state of the screen is not reproduced\ninput: %q\nstate: %q\nwant: %s\ngot:  %s", name, cols, lines, scrollback, input, state, wl[i], gl[i])
-			}
+	// also with every image that can be transmitted blank and filled later
+	for _, state := range []string{a.WriteState(), a.write_state(0, nil)} {
+		b := screen()
+		parse_in_reads(NewParser(b), state)
+		if _, _, ok := a.cell_for_last_graphic_char(); !ok {
+			// it cannot be reproduced, see last_graphic_char()
+			b.last_graphic_char = a.last_graphic_char
 		}
-		t.Fatalf("%s: the state of the screen is not reproduced\ninput: %q\nwant:\n%s\ngot:\n%s", name, input, want, got)
+		if want, got := state_dump(a)+cells_dump(a), state_dump(b)+cells_dump(b); want != got {
+			wl, gl := strings.Split(want, "\n"), strings.Split(got, "\n")
+			for i := range min(len(wl), len(gl)) {
+				if wl[i] != gl[i] {
+					t.Fatalf("%s (%dx%d, scrollback %d): the state of the screen is not reproduced\ninput: %q\nstate: %q\nwant: %s\ngot:  %s", name, cols, lines, scrollback, input, state, wl[i], gl[i])
+				}
+			}
+			t.Fatalf("%s: the state of the screen is not reproduced\ninput: %q\nwant:\n%s\ngot:\n%s", name, input, want, got)
+		}
 	}
 	return true
 }

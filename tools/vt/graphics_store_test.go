@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -371,6 +372,71 @@ func TestWriteStateRemovedIds(t *testing.T) {
 	} {
 		if !check_state_round_trip(t, name, 20, 6, 10, input) {
 			t.Fatalf("%s: not checked", name)
+		}
+	}
+}
+
+// Large images are sent blank and filled after all the text, the visible ones first
+func TestWriteStateDeferringImages(t *testing.T) {
+	const width, height = 200, 100
+	pixels := func(seed uint64) []byte {
+		ans := make([]byte, width*height*4)
+		r := rand.New(rand.NewPCG(seed, seed))
+		for i := range ans {
+			ans[i] = byte(r.Uint32())
+		}
+		return ans
+	}
+	image := func(keys string, seed uint64) string {
+		return string(graphics_command_with_data(fmt.Sprintf("a=T,s=%d,v=%d,c=4,r=2,C=1,q=2%s", width, height, keys), pixels(seed)))
+	}
+	payload := func(seed uint64) string { return base64.StdEncoding.EncodeToString(pixels(seed))[:64] }
+	scrolled := image(",i=1", 1) + strings.Repeat("\n", 8)
+	visible := "\x1b[2;1H" + image("", 2) + "\x1b[5;1Hlast text"
+	alt := "\x1b[?1049h" + image(",i=3", 3) + "\x1b[1;3r\x1b[?6h\x1b[2;2H\x1b[31;4ha\x1b]8;;http://moose.com\x1b\\\x1b[>29;4:3:3:3:3 q"
+	for name, c := range map[string]struct {
+		input        string
+		filled_order []uint64
+	}{
+		"main screen":      {scrolled + visible, []uint64{2, 1}},
+		"alternate screen": {scrolled + visible + alt, []uint64{3, 2, 1}},
+		// the cursor waits to wrap on the alternate screen
+		"pending wrap": {visible + "\x1b[?1049h\x1b[3;1H" + strings.Repeat("x", 20), []uint64{2}},
+	} {
+		if !check_state_round_trip(t, name, 20, 6, 10, c.input) && name != "pending wrap" {
+			t.Fatalf("%s: not checked", name)
+		}
+		s, err := NewScreen(20, 6, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		s.CellWidth, s.CellHeight = 10, 20
+		NewParser(s).Parse([]byte(c.input))
+		if name == "alternate screen" && (len(s.extra_cursors.locations) == 0 || s.active_hyperlink_id == 0 || !s.Modes.DECOM || !s.Modes.IRM) {
+			t.Fatalf("%s: the state to restore after switching screens is not set", name)
+		}
+		state := s.WriteStateDeferringImages([]byte("\x1b]2;EXTRA\x1b\\"))
+		previous := strings.Index(state, "EXTRA")
+		if text := strings.LastIndex(state, "last text"); text < 0 || previous < text {
+			t.Fatalf("%s: the extra data is not after the text", name)
+		}
+		for _, seed := range c.filled_order {
+			pos := strings.Index(state, payload(seed))
+			if pos < previous {
+				t.Fatalf("%s: the data of image %d is not in the expected place", name, seed)
+			}
+			previous = pos
+		}
+		b, err := NewScreen(20, 6, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(b.Close)
+		b.CellWidth, b.CellHeight = 10, 20
+		parse_in_reads(NewParser(b), state)
+		if want, got := state_dump(s)+cells_dump(s), state_dump(b)+cells_dump(b); want != got {
+			t.Fatalf("%s: the state of the screen is not reproduced\nwant:\n%.3000s\ngot:\n%.3000s", name, want, got)
 		}
 	}
 }
