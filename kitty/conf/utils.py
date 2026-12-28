@@ -275,6 +275,9 @@ class Memory:
             accumulate_bad_lines = []
         self.accumulate_bad_lines = accumulate_bad_lines
 
+    def forget(self, path: str) -> None:
+        self.s.discard(os.path.normpath(path))
+
     def seen(self, path: str) -> bool:
         key = os.path.normpath(path)
         if key in self.s:
@@ -328,16 +331,20 @@ def parse_line(
 
             for x in os.environ:
                 if fnmatchcase(x, val) and not memory.seen(name := f'<env var: {x}>'):
-                    with currently_parsing.set_file(name):
-                        _parse(
-                            NamedLineIterator(os.path.join(base_path_for_includes, ''), iter(os.environ[x].splitlines())),
-                            parse_conf_item,
-                            ans,
-                            memory,
-                            accumulate_bad_lines,
-                            effective_config_lines,
-                            allow_geninclude=allow_geninclude,
-                        )
+                    try:
+                        with currently_parsing.set_file(name):
+                            _parse(
+                                NamedLineIterator(os.path.join(base_path_for_includes, ''), iter(os.environ[x].splitlines())),
+                                parse_conf_item,
+                                ans,
+                                memory,
+                                accumulate_bad_lines,
+                                effective_config_lines,
+                                allow_geninclude=allow_geninclude,
+                            )
+                    finally:
+                        # only recursion is an error, a variable can be included more than once
+                        memory.forget(name)
             return
         elif key == 'geninclude':
             if not allow_geninclude:
