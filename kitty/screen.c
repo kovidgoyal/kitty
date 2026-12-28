@@ -5305,9 +5305,11 @@ screen_tab(Screen *self) {
                 for (combining_type i = 0; i < diff; i++) {
                     CPUCell *c = cpu_cell + i;
                     cell_set_char(c, ' ');
-                    // the cells after the tab cell, see cell_is_tab_filler()
-                    if (!c->is_multicell) c->natural_width = i > 0;
+                    // see cell_is_tab_filler()
+                    if (LIKELY(!c->is_multicell)) c->natural_width = true;
                 }
+                // the tab cell is not one of the cells covered by the tab
+                if (LIKELY(!cpu_cell->is_multicell)) cpu_cell->natural_width = false;
                 char_type idx;
                 if (diff < arraysz(self->tab_cache.idx_plus_1) && self->tab_cache.idx_plus_1[diff]) idx = self->tab_cache.idx_plus_1[diff] - 1;
                 else {
