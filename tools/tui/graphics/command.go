@@ -64,8 +64,10 @@ const (
 type GRT_o int // enum
 
 const (
-	GRT_compression_none GRT_o = iota //
-	GRT_compression_zlib              // z
+	GRT_compression_none        GRT_o = iota //
+	GRT_compression_zlib                     // z
+	GRT_compression_zstd                     // s
+	GRT_compression_zstd_planar              // p
 )
 
 type GRT_m int // enum
@@ -152,7 +154,13 @@ type GraphicsCommand struct {
 
 	z int32
 
-	DisableCompression       bool
+	// The action asked about in a feature query, zero if not a feature query
+	e byte
+
+	DisableCompression bool
+	// Compress data sent in the escape codes with zstd rather than zlib, to be
+	// set only if the terminal supports it, see ZstdSupport
+	UseZstd                  bool
 	WrapPrefix, WrapSuffix   string
 	EncodeSerializedDataFunc func(string) string
 
@@ -198,6 +206,9 @@ func (self *GraphicsCommand) serialize_non_default_fields() (ans []string) {
 	write_key('p', self.p, null.p)
 
 	write_key('z', self.z, null.z)
+	if self.e != 0 {
+		ans = append(ans, "e="+string(rune(self.e)))
+	}
 	return
 }
 
@@ -281,9 +292,15 @@ func (self *GraphicsCommand) WriteWithPayloadTo(o io.StringWriter, payload []byt
 	}
 	gc := *self
 	if !self.DisableCompression && self.Format() != GRT_format_png {
-		compressed := compress_with_zlib(payload)
-		if len(compressed) < len(payload) {
-			gc.SetCompression(GRT_compression_zlib)
+		var compression GRT_o
+		var compressed []byte
+		if channels := self.zstd_channels(payload); channels > 0 {
+			compression, compressed = compress_with_zstd(payload, int(self.s), channels)
+		} else if c := compress_with_zlib(payload); len(c) < len(payload) {
+			compression, compressed = GRT_compression_zlib, c
+		}
+		if compression != GRT_compression_none {
+			gc.SetCompression(compression)
 			payload = compressed
 		}
 	}
@@ -414,6 +431,11 @@ func (self *GraphicsCommand) SetString(key byte, value string) (err error) {
 		err = set_u32val(&self.p, value)
 	case 'z':
 		err = set_i32val(&self.z, value)
+	case 'e':
+		if len(value) != 1 {
+			return fmt.Errorf("Invalid value for the e key: %#v", value)
+		}
+		self.e = value[0]
 	default:
 		return fmt.Errorf("Unknown key: %c", key)
 	}

@@ -55,6 +55,9 @@ const (
 
 var transfer_by_file, transfer_by_memory transfer_mode
 
+// Whether the terminal supports zstd compression of image data
+var use_zstd bool
+
 // Whether to use t=F, as the terminal supports it or the user asked for it
 var use_verified_files bool
 
@@ -286,7 +289,7 @@ func main(cmd *cli.Command, o *Options, args []string) (rc int, err error) {
 	}
 
 	if passthrough_mode == no_passthrough && (opts.TransferMode == "detect" || opts.DetectSupport) {
-		memory, files, verified_files, direct, err := DetectSupport(time.Duration(opts.DetectionTimeout * float64(time.Second)))
+		memory, files, verified_files, direct, zstd, err := DetectSupport(time.Duration(opts.DetectionTimeout * float64(time.Second)))
 		if err != nil {
 			return 1, err
 		}
@@ -300,6 +303,7 @@ func main(cmd *cli.Command, o *Options, args []string) (rc int, err error) {
 			transfer_by_memory = unsupported
 		}
 		use_verified_files = verified_files
+		use_zstd = zstd
 		if files {
 			transfer_by_file = supported
 		} else {

@@ -617,6 +617,8 @@ type scrollbar_placement struct {
 
 // The scrollbar of a pager
 type scrollbar_state struct {
+	// Whether the terminal supports zstd compression of image data
+	use_zstd bool
 	// The options, nil if the scrollbar is not shown
 	opts *scrollbar_options
 	// The colors of the terminal, shared with the pager showing the help
@@ -706,7 +708,7 @@ func (self *scrollbar_state) transmit(term terminal, id uint32, im scrollbar_ima
 	if old, ok := self.images[id]; ok && old == im {
 		return
 	}
-	gc := graphics.GraphicsCommand{}
+	gc := graphics.GraphicsCommand{UseZstd: self.use_zstd}
 	gc.SetAction(graphics.GRT_action_transmit).SetQuiet(graphics.GRT_quiet_silent).SetImageId(id).SetFormat(
 		im.format()).SetDataWidth(uint64(im.width)).SetDataHeight(uint64(im.height))
 	term.write(gc.AsAPC(im.pixels()))

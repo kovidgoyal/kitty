@@ -17,10 +17,11 @@ import (
 
 var _ = fmt.Print
 
-func DetectSupport(timeout time.Duration) (memory, files, verified_files, direct bool, err error) {
+func DetectSupport(timeout time.Duration) (memory, files, verified_files, direct, zstd bool, err error) {
 	temp_files_to_delete := make([]string, 0, 8)
 	shm_files_to_delete := make([]shm.MMap, 0, 8)
 	var direct_query_id, file_query_id, verified_file_query_id, memory_query_id uint32
+	var zstd_support graphics.ZstdSupport
 	lp, e := loop.NewForSimpleInteraction()
 	if e != nil {
 		err = e
@@ -86,6 +87,10 @@ func DetectSupport(timeout time.Duration) (memory, files, verified_files, direct
 				print_error("Failed to create SHM for data transfer, memory based transfer is disabled. Error: %v", err)
 			}
 		}
+		if err := zstd_support.WriteQueriesToLoop(lp, graphics.GraphicsCommand{}, iid+1); err != nil {
+			return "", err
+		}
+		iid += graphics.NumOfZstdQueries
 		lp.QueueWriteString("\x1b[c")
 
 		return "", nil
@@ -101,6 +106,10 @@ func DetectSupport(timeout time.Duration) (memory, files, verified_files, direct
 		case loop.APC:
 			g := graphics.GraphicsCommandFromAPC(payload)
 			if g != nil {
+				if zstd_support.HandleResponse(g) {
+					zstd = zstd_support.Supported()
+					return
+				}
 				if g.ResponseMessage() == "OK" {
 					switch g.ImageId() {
 					case direct_query_id:

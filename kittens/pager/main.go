@@ -12,6 +12,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tty"
+	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
@@ -155,6 +156,11 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 		lp.SetWindowTitle(name)
 		lp.QuerySmoothScrolling()
 		lp.QueryHorizontalSmoothScrolling()
+		queries := strings.Builder{}
+		if err := app.zstd.WriteQueries(&queries, graphics.GraphicsCommand{}, zstd_query_id); err != nil {
+			return "", err
+		}
+		lp.QueueWriteString(queries.String())
 		if opts.Role == "scrollback" {
 			// kitty then gives the pager the images of the scrollback, on the screen used, see images.go
 			lp.SendOverlayReady()

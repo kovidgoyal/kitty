@@ -26,6 +26,10 @@ var _ = fmt.Print
 // The number of rows of the window that are not the text, the status line
 const status_rows = 1
 
+// The first image id of the queries for support of zstd compression, a query
+// does not affect any image with the same id
+const zstd_query_id = 7891227
+
 // The shortest time between two draws while the input is read, so that reading
 // fast does not draw for every read
 const min_draw_interval = time.Second / 60
@@ -79,6 +83,7 @@ type app struct {
 	auto_pending float64
 	// The images placed in the terminal, and the number of virtual placements sent, see images.go
 	images       images_state
+	zstd         graphics.ZstdSupport
 	virtual_sent int
 	// The token to read the data of the images the terminal has with, if
 	// it gave one, and the save that waits for it, if any, see save.go

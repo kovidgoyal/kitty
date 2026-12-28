@@ -64,6 +64,7 @@ type ImageCollection struct {
 	detection_file_id, detection_shm_id uint32
 	temp_file_map                       map[uint32]*temp_resource
 	running_in_tmux                     bool
+	zstd                                ZstdSupport
 
 	mutex            sync.Mutex
 	image_id_counter uint32
@@ -211,6 +212,8 @@ func (self *ImageCollection) Initialize(lp *loop.Loop) {
 			self.detection_shm_id = g(GRT_transmission_sharedmem, sf.Name())
 			self.temp_file_map[self.detection_shm_id] = &temp_resource{mmap: sf}
 		}
+		_ = self.zstd.WriteQueriesToLoop(lp, *self.new_graphics_command(), self.image_id_counter+1)
+		self.image_id_counter += NumOfZstdQueries
 	}
 }
 
@@ -249,6 +252,9 @@ func (self *ImageCollection) mark_img_as_needing_transmission(id uint32) bool {
 // Handle graphics response. Returns false if an image needs re-transmission because
 // the terminal replied with ENOENT for a placement
 func (self *ImageCollection) HandleGraphicsCommand(gc *GraphicsCommand) bool {
+	if self.zstd.HandleResponse(gc) {
+		return true
+	}
 	switch gc.ImageId() {
 	case self.detection_file_id:
 		if gc.ResponseMessage() == "OK" {
@@ -391,6 +397,7 @@ func (self *ImageCollection) transmit_rendering(lp *loop.Loop, r *rendering) {
 	for frame_num, frame := range r.img.Frames {
 		gc := self.new_graphics_command()
 		gc.SetImageId(r.image_id)
+		gc.UseZstd = self.zstd.Supported()
 		gc.SetDataWidth(uint64(frame.Width)).SetDataHeight(uint64(frame.Height))
 		if frame.Is_opaque {
 			gc.SetFormat(GRT_format_rgb)

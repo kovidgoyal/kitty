@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kovidgoyal/kitty/3rdparty/go/base64"
+	"github.com/kovidgoyal/kitty/tools/pixelzstd"
 
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/exp/rand"
@@ -112,4 +113,92 @@ func TestGraphicsCommandSerialization(t *testing.T) {
 	test_chunked_payload(data)
 	test_chunked_payload([]byte(strings.Repeat("a", 8007)))
 
+}
+
+func split_apcs(data string) (ans []*GraphicsCommand) {
+	for _, apc := range strings.SplitAfter(data, "\033\\") {
+		if apc != "" {
+			ans = append(ans, from_full_apc_escape_code(apc))
+		}
+	}
+	return
+}
+
+func TestGraphicsCommandZstd(t *testing.T) {
+	const width, height = 64, 64
+	for _, x := range []struct {
+		format   GRT_f
+		channels int
+	}{{GRT_format_rgba, 4}, {GRT_format_rgb, 3}, {GRT_format_indexed_alpha, 2}, {GRT_format_indexed, 1}} {
+		pixels := make([]byte, width*height*x.channels)
+		for i := range pixels {
+			pixels[i] = byte(i / (width * x.channels))
+		}
+		gc := &GraphicsCommand{UseZstd: true}
+		gc.SetFormat(x.format).SetDataWidth(width).SetDataHeight(height)
+		cmds := split_apcs(gc.AsAPC(pixels))
+		if len(cmds) != 1 {
+			t.Fatalf("Unexpected number of commands for %d channels: %d", x.channels, len(cmds))
+		}
+		o := cmds[0].Compression()
+		if o != GRT_compression_zstd && o != GRT_compression_zstd_planar {
+			t.Fatalf("Data with %d channels not compressed with zstd: %s", x.channels, o)
+		}
+		data, err := base64.RawStdEncoding.DecodeString(cmds[0].ResponseMessage())
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := pixelzstd.Decompress(data, uint64(len(pixels)), o.String()[0], width, x.channels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(pixels, decoded) {
+			t.Fatalf("Data with %d channels did not round trip", x.channels)
+		}
+		// data that is not the pixels of the image must not be compressed with zstd
+		gc.SetDataHeight(height + 1)
+		if o := split_apcs(gc.AsAPC(pixels))[0].Compression(); o != GRT_compression_zlib {
+			t.Fatalf("Unexpected compression for data of the wrong size: %s", o)
+		}
+	}
+}
+
+func TestZstdSupportQueries(t *testing.T) {
+	var z ZstdSupport
+	out := strings.Builder{}
+	if err := z.WriteQueries(&out, GraphicsCommand{}, 7); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff("\033_Ga=q,o=s,i=7,e=t\033\\\033_Ga=q,o=p,i=8,e=t\033\\", out.String()); diff != "" {
+		t.Fatalf("Incorrect queries:\n%s", diff)
+	}
+	reply := func(keys string) bool {
+		return z.HandleResponse(GraphicsCommandFromAPC([]byte("G" + keys)))
+	}
+	for _, x := range []struct {
+		replies   []string
+		supported bool
+	}{
+		{[]string{"i=7,e=t,o=s;OK", "i=8,e=t,o=p;OK"}, true},
+		{[]string{"i=7,e=t,o=s;OK", "i=8,e=t;OK"}, false},
+		{[]string{"i=7,e=t,o=s;OK"}, false},
+		// a terminal that ignores e
+		{[]string{"i=7;OK", "i=8;OK"}, false},
+		{[]string{"i=7;ENODATA:no data", "i=8;ENODATA:no data"}, false},
+	} {
+		if err := z.WriteQueries(&out, GraphicsCommand{}, 7); err != nil {
+			t.Fatal(err)
+		}
+		if reply("i=9;OK") {
+			t.Fatal("Reply to some other command taken as a reply to a query")
+		}
+		for _, r := range x.replies {
+			if !reply(r) {
+				t.Fatalf("Reply not handled: %s", r)
+			}
+		}
+		if z.Supported() != x.supported {
+			t.Fatalf("Incorrect support for replies: %v", x.replies)
+		}
+	}
 }

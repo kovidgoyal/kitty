@@ -34,6 +34,7 @@ type GraphicsHandler struct {
 	verified_files_supported            atomic.Bool
 	files_to_delete                     []string
 	files_supported                     atomic.Bool
+	zstd                                graphics.ZstdSupport
 	last_rendered_image                 struct {
 		p                         *ImagePreview
 		width, height             int
@@ -85,7 +86,10 @@ func (self *GraphicsHandler) Initialize(lp *loop.Loop) error {
 			}
 			tf.Close()
 		}
-
+		if err := self.zstd.WriteQueriesToLoop(lp, *self.new_graphics_command(), self.image_id_counter+1); err != nil {
+			return err
+		}
+		self.image_id_counter += graphics.NumOfZstdQueries
 	}
 	self.image_id_counter++
 	return nil
@@ -122,6 +126,9 @@ func (self *GraphicsHandler) ApplyPlacements(lp *loop.Loop) {
 }
 
 func (self *GraphicsHandler) HandleGraphicsCommand(gc *graphics.GraphicsCommand) error {
+	if self.zstd.HandleResponse(gc) {
+		return nil
+	}
 	switch gc.ImageId() {
 	case self.detection_file_id:
 		if gc.ResponseMessage() == "OK" {
@@ -212,6 +219,7 @@ func (self *GraphicsHandler) transmit(lp *loop.Loop, img *images.ImageData, m *i
 		gc := self.new_graphics_command()
 		gc.SetImageId(self.image_transmitted)
 		gc.SetDataWidth(uint64(frame.Width)).SetDataHeight(uint64(frame.Height))
+		gc.UseZstd = self.zstd.Supported()
 		gc.SetFormat(utils.IfElse(frame.Is_opaque, graphics.GRT_format_rgb, graphics.GRT_format_rgba))
 		switch frame_num {
 		case 0:

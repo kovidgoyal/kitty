@@ -205,10 +205,12 @@ func (p *placement) shown(x, y, columns, height, cw, ch int) (ans shown_image, o
 // changed are placed again, and those no longer shown are deleted, and the
 // images transmitted to it, by their id on it
 type images_state struct {
-	placed  map[int]shown_image
-	ids     map[int]uint32
-	next_id uint32
-	sent    map[uint32]uint64
+	// Whether the terminal supports zstd compression of image data
+	use_zstd bool
+	placed   map[int]shown_image
+	ids      map[int]uint32
+	next_id  uint32
+	sent     map[uint32]uint64
 }
 
 func (self *images_state) init() {
@@ -232,7 +234,7 @@ func (self *images_state) transmit(image uint64, id uint32, term terminal, src *
 	if !ok {
 		return false
 	}
-	gc := graphics.GraphicsCommand{}
+	gc := graphics.GraphicsCommand{UseZstd: self.use_zstd}
 	gc.SetAction(graphics.GRT_action_transmit).SetQuiet(graphics.GRT_quiet_silent).SetImageId(id).SetFormat(
 		pixel_formats[format]).SetDataWidth(uint64(width)).SetDataHeight(uint64(height))
 	term.write(gc.AsAPC(data))
