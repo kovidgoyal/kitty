@@ -209,6 +209,7 @@ typedef struct _GLFWlibraryNS {
     id delegate;
     bool finishedLaunching;
     bool cursorHidden;
+    bool search_menus_for_all_keys;
     TISInputSourceRef inputSource;
     IOHIDManagerRef hidManager;
     id unicodeData;

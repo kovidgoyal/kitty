@@ -410,6 +410,7 @@ cocoa_set_global_shortcut(PyObject *self UNUSED, PyObject *args) {
     int cocoa_mods;
     get_cocoa_key_equivalent(key, mods, gs->key, 32, &cocoa_mods);
     gs->mods = cocoa_mods;
+    if (gs->key[0] && !(cocoa_mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))) glfwCocoaSearchMenusForAllKeys();
     if (gs->key[0]) Py_RETURN_TRUE;
     Py_RETURN_FALSE;
 }

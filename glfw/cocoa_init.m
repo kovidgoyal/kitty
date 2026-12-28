@@ -853,8 +853,10 @@ _glfwPlatformInit(bool *supports_window_occlusion) {
           debug_input("---------------- key down -------------------\n");
           debug_input("%s\n", [[event description] UTF8String]);
           if (!_glfw.ignoreOSKeyboardProcessing && !_glfw.keyboard_grabbed) {
-              // first check if there is a global menu bar shortcut
-              if ([[NSApp mainMenu] performKeyEquivalent:event]) {
+              // first check if there is a global menu bar shortcut, not for ordinary typing as it is slow, ~20ms for the first key
+              const NSEventModifierFlags menu_mods =
+                  NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagFunction;
+              if ((_glfw.ns.search_menus_for_all_keys || ([event modifierFlags] & menu_mods)) && [[NSApp mainMenu] performKeyEquivalent:event]) {
                   debug_input("keyDown triggered global menu bar action ignoring\n");
                   last_keydown_shortcut_event.virtual_key_code = [event keyCode];
                   last_keydown_shortcut_event.input_source_switch_modifiers = 0;

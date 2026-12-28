@@ -4620,6 +4620,12 @@ glfwGetCocoaKeyEquivalent(uint32_t glfw_key, int glfw_mods, int *cocoa_mods) {
     return _glfwPlatformGetNativeKeyForKey(glfw_key);
 }
 
+// Needed when there is a shortcut without modifiers in the menus
+GLFWAPI void
+glfwCocoaSearchMenusForAllKeys(void) {
+    _glfw.ns.search_menus_for_all_keys = true;
+}
+
 GLFWAPI bool
 glfwIsLayerShellSupported(void) {
     return true;
