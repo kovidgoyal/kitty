@@ -179,6 +179,81 @@ def generate_pair_function(w: int) -> list[str]:
     return lines
 
 
+# Find the first, or with last=True the last, position at which a and b, which
+# have the same length, differ
+def generate_difference_function(w: int, last: bool) -> list[str]:
+    lines: list[str] = []
+    name = 'last_index_difference' if last else 'index_difference'
+
+    def a(indent: int, line: str) -> None:
+        lines.append('\t' * indent + line)
+
+    def equal(width: int, off: str) -> str:
+        return f'load{width}(p, {off}).Equal(load{width}(q, {off}))'
+
+    def found(width: int, off: str, m: str) -> str:
+        if last:
+            return f'return {off} + bits.Len{width}({m}) - 1' if off != '0' else f'return bits.Len{width}({m}) - 1'
+        return f'return {off} + bits.TrailingZeros{width}({m})' if off != '0' else f'return bits.TrailingZeros{width}({m})'
+
+    a(0, f'func {name}_{w}(a, b []byte) int {{')
+    a(1, 'l := len(a)')
+    a(1, 'if l < 16 {')
+    a(2, f'return {name}_scalar(a, b)')
+    a(1, '}')
+    a(1, 'b = b[:l]')
+    a(1, 'p, q := unsafe.Pointer(unsafe.SliceData(a)), unsafe.Pointer(unsafe.SliceData(b))')
+    for h in (16, 32) if w == 64 else (16,):
+        a(1, f'if l < {2 * h} {{')
+        a(2, f'lo := ^{equal(h, "0")}.ToBits()')
+        a(2, f'hi := ^{equal(h, f"l-{h}")}.ToBits()')
+        pair = 'pair_last_index' if last else 'pair_index'
+        a(2, f'return {pair}(uint64(lo), uint64(hi), {h}, l)')
+        a(1, '}')
+    first = 'l-' + str(w) if last else '0'
+    a(1, f'if m := ^{equal(w, first)}.ToBits(); m != 0 {{')
+    a(2, found(w, first, 'm'))
+    a(1, '}')
+    n = UNROLL[w]
+    if last:
+        a(1, '// a[i:] is known to be equal to b[i:]')
+        a(1, f'i := l - int(uintptr(unsafe.Add(p, l))&{w - 1})')
+        a(1, f'for ; i >= {n * w}; i -= {n * w} {{')
+        offsets = [f'i-{(j + 1) * w}' for j in range(n)]
+    else:
+        a(1, f'last := l - {w}')
+        a(1, f'i := aligned_start(a, {w})')
+        a(1, f'for ; i+{(n - 1) * w} < last; i += {n * w} {{')
+        offsets = [f'i+{j * w}' if j else 'i' for j in range(n)]
+    for j in range(n):
+        a(2, f'c{j} := {equal(w, offsets[j])}')
+    combined = 'c0' + ''.join(f'.And(c{j})' for j in range(1, n))
+    a(2, f'if ^{combined}.ToBits() != 0 {{')
+    a(3, 'break')
+    a(2, '}')
+    a(1, '}')
+    if last:
+        a(1, f'for ; i >= {w}; i -= {w} {{')
+        a(2, f'if m := ^{equal(w, f"i-{w}")}.ToBits(); m != 0 {{')
+        a(3, found(w, f'i - {w}', 'm'))
+        a(2, '}')
+        a(1, '}')
+        end = '0'
+    else:
+        a(1, f'for ; i < last; i += {w} {{')
+        a(2, f'if m := ^{equal(w, "i")}.ToBits(); m != 0 {{')
+        a(3, found(w, 'i', 'm'))
+        a(2, '}')
+        a(1, '}')
+        end = 'last'
+    a(1, f'if m := ^{equal(w, end)}.ToBits(); m != 0 {{')
+    a(2, found(w, end, 'm'))
+    a(1, '}')
+    a(1, 'return -1')
+    a(0, '}')
+    return lines
+
+
 def generate_simdstring_amd64() -> str:
     lines = [
         '//go:build goexperiment.simd && amd64',
@@ -197,4 +272,7 @@ def generate_simdstring_amd64() -> str:
             lines.extend(generate_function(name, op, w))
         lines.append('')
         lines.extend(generate_pair_function(w))
+        for last in (False, True):
+            lines.append('')
+            lines.extend(generate_difference_function(w, last))
     return '\n'.join(lines)

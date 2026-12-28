@@ -45,6 +45,7 @@ func simd_impls() []*impl_set {
 			not_index_byte_16, func(t string, b byte) int { return not_index_byte_16(bytes_of_string(t), b) },
 			not_index_byte2_16, func(t string, a, b byte) int { return not_index_byte2_16(bytes_of_string(t), a, b) },
 			index_byte_pair_16,
+			index_difference_16, last_index_difference_16,
 		}
 	case 32:
 		ans = &impl_set{
@@ -55,6 +56,7 @@ func simd_impls() []*impl_set {
 			not_index_byte_32, func(t string, b byte) int { return not_index_byte_32(bytes_of_string(t), b) },
 			not_index_byte2_32, func(t string, a, b byte) int { return not_index_byte2_32(bytes_of_string(t), a, b) },
 			index_byte_pair_32,
+			index_difference_32, last_index_difference_32,
 		}
 	default:
 		ans = &impl_set{
@@ -65,6 +67,7 @@ func simd_impls() []*impl_set {
 			not_index_byte_64, func(t string, b byte) int { return not_index_byte_64(bytes_of_string(t), b) },
 			not_index_byte2_64, func(t string, a, b byte) int { return not_index_byte2_64(bytes_of_string(t), a, b) },
 			index_byte_pair_64,
+			index_difference_64, last_index_difference_64,
 		}
 	}
 	if !archsimd.X86.AVX2() {
@@ -108,6 +111,11 @@ func pair_index(lo, hi uint64, h, l int) int {
 		return bits.TrailingZeros64(m)
 	}
 	return -1
+}
+
+// Like pair_index() but returning the index of the last set bit
+func pair_last_index(lo, hi uint64, h, l int) int {
+	return bits.Len64(lo|hi<<uint(l-h)) - 1
 }
 
 // Return off + index of the lowest set bit in m or -1 if m is zero

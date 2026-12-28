@@ -237,14 +237,19 @@ func (self *graphics_manager) get_coalesced_frame_data_impl(img *graphics_image,
 	if base_data.buf == nil {
 		return coalesced_frame_data{}
 	}
+	img.draw_over(&base_data, f, frame_data)
+	return base_data
+}
+
+// Draw the data of the frame f over the pixels of the frame it is drawn over
+func (img *graphics_image) draw_over(base *coalesced_frame_data, f *graphics_frame, frame_data []byte) {
 	d := compose_data{
-		over_px_sz: px_size(f.is_opaque), under_px_sz: px_size(base_data.is_opaque), over_width: f.width, over_height: f.height,
+		over_px_sz: px_size(f.is_opaque), under_px_sz: px_size(base.is_opaque), over_width: f.width, over_height: f.height,
 		over_offset_x: f.x, over_offset_y: f.y, under_width: img.width, under_height: img.height,
 		needs_blending: f.alpha_blend && !f.is_opaque,
 	}
-	compose(d, base_data.buf, frame_data)
-	base_data.transient = base_data.transient || f.transient
-	return base_data
+	compose(d, base.buf, frame_data)
+	base.transient = base.transient || f.transient
 }
 
 // The data of the frame f with the frames it is drawn over applied, with the cache of the image used. Matches get_coalesced_frame_data()

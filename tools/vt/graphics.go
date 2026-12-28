@@ -168,7 +168,13 @@ type graphics_manager struct {
 	cache map[image_and_frame]cached_image_data
 	// When the data of the frames that could be compressed was added, see graphics_compress.go
 	uncompressed map[image_and_frame]time.Time
-	cache_size   uint64
+	// The changes of frames, and when the images whose frames are to be compared
+	// last changed, see graphics_changes.go
+	changes        map[image_and_frame]*frame_change
+	changed_images map[uint64]time.Time
+	// Counts the data stored in the cache, see cached_image_data.version
+	version_counter uint64
+	cache_size      uint64
 	// The code and message of the error of the command being handled, empty if there is none
 	command_response string
 	// Counts the use of images
@@ -187,7 +193,7 @@ type graphics_manager struct {
 
 // A graphics manager that asks policy which files it may read
 func new_graphics_manager(policy *ImageFilePolicy) *graphics_manager {
-	return &graphics_manager{storage_limit: default_storage_limit, cache: make(map[image_and_frame]cached_image_data), uncompressed: make(map[image_and_frame]time.Time), images_by_client_id: make(map[uint32]*graphics_image), policy: policy}
+	return &graphics_manager{storage_limit: default_storage_limit, cache: make(map[image_and_frame]cached_image_data), uncompressed: make(map[image_and_frame]time.Time), changes: make(map[image_and_frame]*frame_change), changed_images: make(map[uint64]time.Time), images_by_client_id: make(map[uint32]*graphics_image), policy: policy}
 }
 
 // The images the manager has

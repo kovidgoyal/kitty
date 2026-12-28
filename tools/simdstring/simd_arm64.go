@@ -31,6 +31,7 @@ func simd_impls() []*impl_set {
 		not_index_byte_neon, func(t string, b byte) int { return not_index_byte_neon(bytes_of_string(t), b) },
 		not_index_byte2_neon, func(t string, a, b byte) int { return not_index_byte2_neon(bytes_of_string(t), a, b) },
 		index_byte_pair_neon,
+		index_difference_neon, last_index_difference_neon,
 	}, portable_impl()}
 }
 
@@ -213,6 +214,40 @@ func index_byte_pair_neon(data []byte, a, b byte) int {
 	}
 	v, u = archsimd.LoadUint8x16(data[last:]), archsimd.LoadUint8x16(data[last+1:])
 	return found_at_nibble(last, nibble_mask(v.Equal(na).And(u.Equal(nb)), shr4))
+}
+
+func index_difference_neon(a, b []byte) int {
+	l := len(a)
+	if l < 16 {
+		return index_difference_scalar(a, b)
+	}
+	b = b[:l]
+	shr4 := archsimd.BroadcastInt16x8(-4)
+	last := l - 16
+	for i := 0; i < last; i += 16 {
+		if m := ^nibble_mask(archsimd.LoadUint8x16(a[i:]).Equal(archsimd.LoadUint8x16(b[i:])), shr4); m != 0 {
+			return i + bits.TrailingZeros64(m)>>2
+		}
+	}
+	return found_at_nibble(last, ^nibble_mask(archsimd.LoadUint8x16(a[last:]).Equal(archsimd.LoadUint8x16(b[last:])), shr4))
+}
+
+func last_index_difference_neon(a, b []byte) int {
+	l := len(a)
+	if l < 16 {
+		return last_index_difference_scalar(a, b)
+	}
+	b = b[:l]
+	shr4 := archsimd.BroadcastInt16x8(-4)
+	for i := l - 16; i > 0; i -= 16 {
+		if m := ^nibble_mask(archsimd.LoadUint8x16(a[i:]).Equal(archsimd.LoadUint8x16(b[i:])), shr4); m != 0 {
+			return i + (bits.Len64(m)-1)>>2
+		}
+	}
+	if m := ^nibble_mask(archsimd.LoadUint8x16(a).Equal(archsimd.LoadUint8x16(b)), shr4); m != 0 {
+		return (bits.Len64(m) - 1) >> 2
+	}
+	return -1
 }
 
 func reinterpret_as_bytes(v archsimd.Uint64x2) archsimd.Uint8x16 { return v.ReshapeToUint8s() }

@@ -16,6 +16,8 @@ import (
 // have to compress them, while the window is locked. Images that are soon
 // replaced, as when playing a video, are not compressed. A single goroutine does
 // this for all windows, so that it does not compete with processing output.
+// It also compares the frames of animations, so that only what changed in them
+// is sent to a client that attaches, see tools/vt/graphics_changes.go.
 
 // How long an image must have been unchanged for, to be compressed
 const image_compression_delay = time.Second
@@ -82,7 +84,8 @@ func (w *window) compress_images(added_before time.Time) (has_more bool) {
 	for {
 		job, ok, has_more := w.next_image_compression_job(added_before)
 		if !ok {
-			return has_more
+			// after compression, so that what is compared is what is sent
+			return w.compare_frames(added_before) || has_more
 		}
 		result := job.Compress()
 		w.mu.Lock()
@@ -100,6 +103,34 @@ func (w *window) next_image_compression_job(added_before time.Time) (job vt.Imag
 		w.use_screen(func() {
 			job, ok = w.screen.NextImageCompressionJob(added_before)
 			has_more = w.screen.HasImagesToCompress()
+		})
+	}
+	return
+}
+
+// Compare the frames of the images that are old enough, as compress_images() does
+func (w *window) compare_frames(changed_before time.Time) (has_more bool) {
+	for {
+		job, ok, has_more := w.next_frame_changes_job(changed_before)
+		if !ok {
+			return has_more
+		}
+		result := job.Compute()
+		w.mu.Lock()
+		if !w.broken {
+			w.use_screen(func() { w.screen.StoreFrameChanges(result) })
+		}
+		w.mu.Unlock()
+	}
+}
+
+func (w *window) next_frame_changes_job(changed_before time.Time) (job vt.FrameChangesJob, ok, has_more bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.broken && !w.removed {
+		w.use_screen(func() {
+			job, ok = w.screen.NextFrameChangesJob(changed_before)
+			has_more = w.screen.HasFrameChangesToCompute()
 		})
 	}
 	return

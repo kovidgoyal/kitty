@@ -47,6 +47,14 @@ var NotIndexByte2String func(text string, a, b byte) int = not_index_byte2_strin
 // alone occurs.
 var IndexBytePair func(data []byte, a, b byte) int = index_byte_pair_scalar
 
+// Return the index of the first byte at which a and b, which must have the same
+// length, differ, or -1 if they are equal
+var IndexDifference func(a, b []byte) int = index_difference_scalar
+
+// Return the index of the last byte at which a and b, which must have the same
+// length, differ, or -1 if they are equal
+var LastIndexDifference func(a, b []byte) int = last_index_difference_scalar
+
 // A set of implementations of all the functions in this package
 type impl_set struct {
 	name                   string
@@ -61,6 +69,8 @@ type impl_set struct {
 	not_index_byte2        func(data []byte, a, b byte) int
 	not_index_byte2_string func(text string, a, b byte) int
 	index_byte_pair        func(data []byte, a, b byte) int
+	index_difference       func(a, b []byte) int
+	last_index_difference  func(a, b []byte) int
 }
 
 func scalar_impl() *impl_set {
@@ -69,6 +79,7 @@ func scalar_impl() *impl_set {
 		index_byte_scalar, index_byte_string_scalar, index_byte2_scalar, index_byte2_string_scalar,
 		index_c0_scalar, index_c0_string_scalar, not_index_byte_scalar, not_index_byte_string_scalar,
 		not_index_byte2_scalar, not_index_byte2_string_scalar, index_byte_pair_scalar,
+		index_difference_scalar, last_index_difference_scalar,
 	}
 }
 
@@ -85,5 +96,6 @@ func init() {
 		NotIndexByte, NotIndexByteString = i.not_index_byte, i.not_index_byte_string
 		NotIndexByte2, NotIndexByte2String = i.not_index_byte2, i.not_index_byte2_string
 		IndexBytePair = i.index_byte_pair
+		IndexDifference, LastIndexDifference = i.index_difference, i.last_index_difference
 	}
 }

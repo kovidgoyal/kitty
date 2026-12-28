@@ -3,6 +3,7 @@
 package domain
 
 import (
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,4 +77,39 @@ func TestDomainDoesNotCompressImagesOfRemovedWindows(t *testing.T) {
 	if _, ok, has_more := w.next_image_compression_job(time.Now().Add(time.Hour)); ok || has_more {
 		t.Fatal("An image of a removed window was offered for compression")
 	}
+}
+
+// The frames of animations are compared in the daemon, so that only what changed
+// in them is sent to a client that attaches
+//
+//kitty:race
+func TestDomainComparesFrames(t *testing.T) {
+	d := run_daemon(t)
+	d.daemon.compressor.delay = 10 * time.Millisecond
+	c := d.connect()
+	image := filepath.Join(t.TempDir(), "image")
+	pixels := make([]byte, 64*64*4)
+	r := rand.New(rand.NewPCG(1, 2))
+	for i := range pixels {
+		pixels[i] = byte(r.Uint32())
+	}
+	commands := image_command("a=T,i=1,f=32,s=64,v=64,q=2", string(pixels))
+	pixels[0] ^= 0xff
+	commands += image_command("a=f,i=1,f=32,s=64,v=64,q=2", string(pixels))
+	if err := os.WriteFile(image, []byte(commands), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	uid, conn := c.run(`cat "$IMAGE"; echo done; read x`, func(a *NewWindowArgs) { a.Env = append(a.Env, "IMAGE="+image) })
+	read_until(t, conn, "done")
+	d.daemon.mu.Lock()
+	w, err := d.daemon.find_window(uid)
+	d.daemon.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the frames to be compared", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return strings.Contains(w.screen.WriteStateDeferringImages(nil), "a=f,i=1,z=40,s=1,v=1,x=0,y=0,c=1,")
+	})
 }

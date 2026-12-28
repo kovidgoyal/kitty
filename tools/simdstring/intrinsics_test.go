@@ -180,7 +180,7 @@ func TestSIMDStringOpsAllVectorSizes(t *testing.T) {
 	for _, sz := range sizes {
 		t.Run(fmt.Sprintf("vector_size=%d", sz), func(t *testing.T) {
 			t.Parallel()
-			cmd := exec.Command(os.Args[0], "-test.run=^(TestSIMDStringOps|TestIndexBytePair)$", "-test.count=1")
+			cmd := exec.Command(os.Args[0], "-test.run=^(TestSIMDStringOps|TestIndexBytePair|TestIndexDifference)$", "-test.count=1")
 			// The leading + allows using a size even if the CPU does not
 			// support every operation in the simd package at that size
 			cmd.Env = append(os.Environ(), fmt.Sprintf("GODEBUG=simd=+%d", sz*8), fmt.Sprintf("%s=%d", vector_size_env_var, sz))
@@ -243,6 +243,39 @@ func TestIndexBytePair(t *testing.T) {
 					check(data)
 					data[pos], data[pos+1] = filler, filler
 				}
+			}
+		}
+	}
+}
+
+func TestIndexDifference(t *testing.T) {
+	t.Parallel()
+	impls := append([]*impl_set{scalar_impl()}, get_impls_to_test()...)
+	check := func(a, b []byte, first, last int) {
+		for _, i := range impls {
+			if x, y := i.index_difference(a, b), i.last_index_difference(a, b); x != first || y != last {
+				t.Helper()
+				t.Fatalf("%s failed for length %d: expected: %d %d != actual: %d %d at vector size: %d", i.name, len(a), first, last, x, y, simd_vector_size())
+			}
+		}
+	}
+	// Sizes around multiples of the vector size, with differences at every position
+	for _, sz := range []int{0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 320, 600} {
+		for _, align := range []int{0, 1, 15, 31, 63} {
+			// the two are not aligned the same way, and are at the end of their buffers
+			a, _ := aligned_slice(sz+align, 64)
+			b, _ := aligned_slice(sz+align+3, 64)
+			a, b = a[align:], b[align+3:]
+			memset(a, 'x')
+			memset(b, 'x')
+			check(a, b, -1, -1)
+			for pos := range sz {
+				b[pos] = 'y'
+				check(a, b, pos, pos)
+				other := (pos*7 + 3) % sz
+				b[other] = 'z'
+				check(a, b, min(pos, other), max(pos, other))
+				b[pos], b[other] = 'x', 'x'
 			}
 		}
 	}

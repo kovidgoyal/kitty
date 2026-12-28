@@ -115,6 +115,9 @@ func (self *Screen) ImageDataMemory() (ans uint64) {
 		for _, d := range gm.cache {
 			ans += uint64(len(d.data))
 		}
+		for _, c := range gm.changes {
+			ans += uint64(len(c.delta.data))
+		}
 	}
 	return
 }

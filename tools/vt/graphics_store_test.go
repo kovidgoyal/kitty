@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kovidgoyal/kitty/tools/pixelzstd"
 )
@@ -513,6 +514,16 @@ func TestWriteStateUnfinishedFrame(t *testing.T) {
 	}
 }
 
+func compute_frame_changes(s *Screen) {
+	for {
+		job, ok := s.NextFrameChangesJob(time.Now().Add(time.Hour))
+		if !ok {
+			return
+		}
+		s.StoreFrameChanges(job.Compute())
+	}
+}
+
 // A client that attaches is sent only what changed in frames that are not drawn
 // over another one, which remain independent of each other
 func TestWriteStateFrameChanges(t *testing.T) {
@@ -570,6 +581,11 @@ func TestWriteStateFrameChanges(t *testing.T) {
 				t.Fatalf("%s: not checked", name)
 			}
 			original := screen(c.input)
+			// until the frames are compared they are sent whole
+			if state := original.write_state(0, nil); strings.Contains(state, "a=f,i=1,r=2,") {
+				t.Fatalf("%s: changes were sent without being computed", name)
+			}
+			compute_frame_changes(original)
 			state := original.write_state(0, nil)
 			// only two of the images are sent whole
 			if limit := 3 * len(a) * 4 / 3; len(state) > limit {
@@ -582,6 +598,66 @@ func TestWriteStateFrameChanges(t *testing.T) {
 			NewParser(restored).Parse([]byte(edit))
 			if want, got := state_dump(original), state_dump(restored); want != got {
 				t.Fatalf("%s: frames are not independent\nwant:\n%.3000s\ngot:\n%.3000s", name, want, got)
+			}
+		}
+	}
+}
+
+// Changes computed from pixels that have changed since are not used
+//
+//kitty:race
+func TestWriteStateStaleFrameChanges(t *testing.T) {
+	const width, height = 80, 40
+	// noise, so that changes are much smaller than whole frames
+	frame := func(keys string, seed uint64) string {
+		r := rand.New(rand.NewPCG(1, 2))
+		pixels := make([]byte, width*height*3)
+		for i := range pixels {
+			pixels[i] = byte(r.Uint32())
+		}
+		pixels[3*seed] ^= 0xff
+		return string(graphics_command_with_data(fmt.Sprintf("%s,f=24,s=%d,v=%d,q=2", keys, width, height), pixels))
+	}
+	input := frame("a=t,i=1", 1) + frame("a=f,i=1", 1) + frame("a=f,i=1", 1)
+	// editing the first frame, the previous one and the frame itself, deleting frames
+	for _, edit := range []string{
+		frame("a=f,i=1,r=1,X=1", 90), frame("a=f,i=1,r=2,X=1", 90), frame("a=f,i=1,r=3,X=1", 90),
+		"\x1b_Ga=d,d=f,i=1,r=1,q=2\x1b\\", "\x1b_Ga=d,d=f,i=1,r=2,q=2\x1b\\",
+	} {
+		for _, edit_while_computing := range []bool{false, true} {
+			s, err := NewScreen(20, 6, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(s.Close)
+			s.CellWidth, s.CellHeight = 10, 20
+			p := NewParser(s)
+			p.Parse([]byte(input))
+			if edit_while_computing {
+				job, ok := s.NextFrameChangesJob(time.Now().Add(time.Hour))
+				if !ok {
+					t.Fatal("No job")
+				}
+				done := make(chan FrameChanges)
+				go func() { done <- job.Compute() }()
+				p.Parse([]byte(edit))
+				s.StoreFrameChanges(<-done)
+			} else {
+				compute_frame_changes(s)
+				p.Parse([]byte(edit))
+			}
+			for range 2 {
+				restored, err := NewScreen(20, 6, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(restored.Close)
+				restored.CellWidth, restored.CellHeight = 10, 20
+				parse_in_reads(NewParser(restored), s.write_state(0, nil))
+				if want, got := state_dump(s), state_dump(restored); want != got {
+					t.Fatalf("Not reproduced after %q\nwant:\n%.3000s\ngot:\n%.3000s", edit[:20], want, got)
+				}
+				compute_frame_changes(s)
 			}
 		}
 	}

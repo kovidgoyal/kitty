@@ -814,18 +814,11 @@ func (w *state_writer) free_ids_below(ids *image_ids, id uint32) {
 // The a=f command that adds the frame at index i of the extra frames of img,
 // as it is stored, so that only what differs from the frame it is drawn over is
 // sent. A frame whose base does not precede it, which the commands cannot
-// create, is sent whole, as are those not drawn over another frame, unless
-// changes is not nil and sending only what changed is smaller.
-func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int, changes *frame_changes) {
+// create, is sent whole, as are those not drawn over another frame, unless what
+// changed in them has been computed and is smaller, see graphics_changes.go.
+func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
 	f := &img.extra_frames[i]
-	base := uint32(0) // the number of the frame it is drawn over
-	if f.base_frame_id != 0 {
-		if img.root_frame.id == f.base_frame_id {
-			base = 1
-		} else if j := slices.IndexFunc(img.extra_frames[:i], func(x graphics_frame) bool { return x.id == f.base_frame_id }); j > -1 {
-			base = uint32(j) + 2
-		}
-	}
+	base := base_frame_number(img, i, f.base_frame_id) // the number of the frame it is drawn over
 	var t frame_transmission
 	var ok bool
 	keys := fmt.Sprintf("a=f,i=%d,z=%d", w.image_id(img), gap_key(f.gap)) + w.fill_target
@@ -847,121 +840,42 @@ func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int, c
 			keys += ",X=1" // replace the pixels of the base rather than blend with them
 		}
 	}
-	if ok && (base != 0 || changes == nil || !changes.write(w, gm, img, i, t)) {
+	// only for a client that attaches, a daemon upgrade sends nothing over a network
+	if ok && base == 0 && w.min_deferred_size >= 0 {
+		if t.encoding == image_raw {
+			t = t.compressed()
+		}
+		if w.frame_change(gm, img, i, len(t.data)) {
+			return
+		}
+	}
+	if ok {
 		t.write(&w.sb, keys)
 	}
 }
 
-// The pixels of the frames that the changes of later frames are relative to,
-// those of the first frame and of the last one that was compared
-type frame_changes struct {
-	first, last coalesced_frame_data
-	// The number of the last frame, zero if there is none
-	last_number uint32
-}
-
-// Add the frame at index i of the extra frames of img, which is not drawn over
-// another one, as the rectangle that differs from the first or the previous
-// frame, false if that is not smaller than whole. As a change to a frame changes
-// the frames drawn over it, it is then edited, without changing its pixels,
-// which makes it independent again. a=c can do that too, but not for the screen
-// that is not in use.
-func (c *frame_changes) write(w *state_writer, gm *graphics_manager, img *graphics_image, i int, whole frame_transmission) bool {
-	number := uint32(i) + 2
-	cur := gm.get_coalesced_frame_data(img, &img.extra_frames[i])
-	bpp := int(px_size(cur.is_opaque))
-	width, height := int(img.width), int(img.height)
-	size := width * height * bpp
-	if len(cur.buf) < size {
+// Add the frame at index i of the extra frames of img as the rectangle that
+// differs from an earlier one, false if that is not known or is not smaller
+// than the whole frame, which takes whole_size bytes. As a change to a frame
+// changes the frames drawn over it, it is then edited, without changing its
+// pixels, which makes it independent again. a=c can do that too, but not for
+// the screen that is not in use.
+func (w *state_writer) frame_change(gm *graphics_manager, img *graphics_image, i int, whole_size int) bool {
+	c := gm.frame_change_of(img, i)
+	if c == nil || c.delta.data == nil || len(c.delta.data)+delta_overhead >= whole_size {
 		return false
 	}
-	if c.first.buf == nil {
-		c.first = gm.get_coalesced_frame_data(img, &img.root_frame)
-	}
-	previous := c.first
-	if number > 2 {
-		if c.last_number != number-1 {
-			c.last, c.last_number = gm.get_coalesced_frame_data(img, &img.extra_frames[i-1]), number-1
-		}
-		previous = c.last
-	}
-	var base uint32
-	var x, y, rw, rh int
-	// the previous frame is preferred when both are as good
-	for _, b := range []struct {
-		number uint32
-		data   coalesced_frame_data
-	}{{number - 1, previous}, {1, c.first}} {
-		// a frame has the format of the one it is drawn over
-		if b.data.is_opaque != cur.is_opaque || len(b.data.buf) < size {
-			continue
-		}
-		bx, by, bw, bh := changed_rect(b.data.buf[:size], cur.buf[:size], width, height, bpp)
-		if base == 0 || bw*bh < rw*rh {
-			base, x, y, rw, rh = b.number, bx, by, bw, bh
-		}
-	}
-	c.last, c.last_number = cur, number
-	if base == 0 || rw*rh == width*height {
-		return false
-	}
-	pixels := make([]byte, 0, rw*rh*bpp)
-	for row := y; row < y+rh; row++ {
-		start := (row*width + x) * bpp
-		pixels = append(pixels, cur.buf[start:start+rw*bpp]...)
-	}
-	delta := frame_transmission{format: uint32(bpp) * 8, data: pixels, width: uint32(rw)}.compressed()
-	if whole.encoding == image_raw {
-		whole = whole.compressed()
-	}
-	// the edit that follows the delta takes less than 128 bytes
-	if len(delta.data)+128 >= len(whole.data) {
+	base := base_frame_number(img, i, c.base_id)
+	if base == 0 {
 		return false
 	}
 	id := w.image_id(img)
-	delta.write(&w.sb, fmt.Sprintf("a=f,i=%d,z=%d,s=%d,v=%d,x=%d,y=%d,c=%d,X=1", id, gap_key(img.extra_frames[i].gap), rw, rh, x, y, base)+w.fill_target)
+	c.delta.write(&w.sb, fmt.Sprintf("a=f,i=%d,z=%d,s=%d,v=%d,x=%d,y=%d,c=%d,X=1",
+		id, gap_key(img.extra_frames[i].gap), c.width, c.height, c.x, c.y, base)+w.fill_target)
 	// the first pixel, which the frame already has
-	edit := frame_transmission{format: delta.format, data: cur.buf[:bpp], width: 1}
-	edit.write(&w.sb, fmt.Sprintf("a=f,i=%d,r=%d,s=1,v=1,X=1", id, number)+w.fill_target)
+	edit := frame_transmission{format: c.delta.format, data: c.first_pixel[:c.delta.format/8], width: 1}
+	edit.write(&w.sb, fmt.Sprintf("a=f,i=%d,r=%d,s=1,v=1,X=1", id, i+2)+w.fill_target)
 	return true
-}
-
-// The smallest rectangle outside which the pixels of a and b are the same, one
-// pixel if they are all the same, as a frame cannot be empty
-func changed_rect(a, b []byte, width, height, bpp int) (x, y, w, h int) {
-	stride := width * bpp
-	same_row := func(row int) bool { return bytes.Equal(a[row*stride:(row+1)*stride], b[row*stride:(row+1)*stride]) }
-	top, bottom := 0, height-1
-	for top < height && same_row(top) {
-		top++
-	}
-	if top == height {
-		return 0, 0, 1, 1
-	}
-	for same_row(bottom) {
-		bottom--
-	}
-	// the range of the bytes of a row that differ
-	left, right := stride, 0
-	for row := top; row <= bottom; row++ {
-		ra, rb := a[row*stride:(row+1)*stride], b[row*stride:(row+1)*stride]
-		if !bytes.Equal(ra[:left], rb[:left]) {
-			i := 0
-			for ra[i] == rb[i] {
-				i++
-			}
-			left = i
-		}
-		if !bytes.Equal(ra[right:], rb[right:]) {
-			i := stride
-			for ra[i-1] == rb[i-1] {
-				i--
-			}
-			right = i
-		}
-	}
-	x = left / bpp
-	return x, top, (right+bpp-1)/bpp - x, bottom - top + 1
 }
 
 // The images of the screen in use and their frames, and its placements that
@@ -1017,14 +931,8 @@ func (w *state_writer) images(gm *graphics_manager) {
 // The frames of the image after the first one, and its animation
 func (w *state_writer) frames_and_animation(gm *graphics_manager, img *graphics_image) {
 	id := w.image_id(img)
-	// Sending changes needs the frames to be decoded and compared, which is
-	// worth it for a client that attaches, not for a daemon upgrade
-	var changes *frame_changes
-	if w.min_deferred_size >= 0 && img.indexed_px_sz == 0 {
-		changes = &frame_changes{}
-	}
 	for i := range img.extra_frames {
-		w.frame(gm, img, i, changes)
+		w.frame(gm, img, i)
 	}
 	// the first frame has no gap unless it is set
 	if img.root_frame.gap > 0 {
