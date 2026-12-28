@@ -629,10 +629,24 @@ type frame_transmission struct {
 	width uint32
 }
 
+// The pixels of t, which must be raw, compressed if that makes them smaller
+func (t frame_transmission) compressed() frame_transmission {
+	if data, o, ok := pixelzstd.Compress(t.data, int(t.width), int(t.format/8), pixelzstd.Default); ok {
+		t.data, t.encoding = data, image_zstd
+		if o == pixelzstd.Planar {
+			t.encoding = image_zstd_planar
+		}
+	}
+	return t
+}
+
 // A graphics command with the data of the frame, keys must not have the f key
 func (t frame_transmission) write(sb *strings.Builder, keys string) {
 	keys = fmt.Sprintf("%s,f=%d", keys, t.format)
-	data := t.data
+	// a terminal refuses compressed data that is much larger than the pixels, so it is only used when smaller
+	if t.encoding == image_raw {
+		t = t.compressed()
+	}
 	switch t.encoding {
 	case image_zlib:
 		keys += ",o=z"
@@ -640,15 +654,8 @@ func (t frame_transmission) write(sb *strings.Builder, keys string) {
 		keys += ",o=s"
 	case image_zstd_planar:
 		keys += ",o=p"
-	case image_png:
-	default:
-		// a terminal refuses compressed data that is much larger than the pixels, so it is only used when smaller
-		if compressed, o, ok := pixelzstd.Compress(data, int(t.width), int(t.format/8), pixelzstd.Default); ok {
-			data = compressed
-			keys += ",o=" + string(rune(o))
-		}
 	}
-	graphics_in_chunks(sb, keys, data)
+	graphics_in_chunks(sb, keys, t.data)
 }
 
 // The data of the whole of the frame f of img, false if it could not be read
@@ -807,8 +814,9 @@ func (w *state_writer) free_ids_below(ids *image_ids, id uint32) {
 // The a=f command that adds the frame at index i of the extra frames of img,
 // as it is stored, so that only what differs from the frame it is drawn over is
 // sent. A frame whose base does not precede it, which the commands cannot
-// create, is sent whole.
-func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
+// create, is sent whole, as are those not drawn over another frame, unless
+// changes is not nil and sending only what changed is smaller.
+func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int, changes *frame_changes) {
 	f := &img.extra_frames[i]
 	base := uint32(0) // the number of the frame it is drawn over
 	if f.base_frame_id != 0 {
@@ -839,9 +847,121 @@ func (w *state_writer) frame(gm *graphics_manager, img *graphics_image, i int) {
 			keys += ",X=1" // replace the pixels of the base rather than blend with them
 		}
 	}
-	if ok {
+	if ok && (base != 0 || changes == nil || !changes.write(w, gm, img, i, t)) {
 		t.write(&w.sb, keys)
 	}
+}
+
+// The pixels of the frames that the changes of later frames are relative to,
+// those of the first frame and of the last one that was compared
+type frame_changes struct {
+	first, last coalesced_frame_data
+	// The number of the last frame, zero if there is none
+	last_number uint32
+}
+
+// Add the frame at index i of the extra frames of img, which is not drawn over
+// another one, as the rectangle that differs from the first or the previous
+// frame, false if that is not smaller than whole. As a change to a frame changes
+// the frames drawn over it, it is then edited, without changing its pixels,
+// which makes it independent again. a=c can do that too, but not for the screen
+// that is not in use.
+func (c *frame_changes) write(w *state_writer, gm *graphics_manager, img *graphics_image, i int, whole frame_transmission) bool {
+	number := uint32(i) + 2
+	cur := gm.get_coalesced_frame_data(img, &img.extra_frames[i])
+	bpp := int(px_size(cur.is_opaque))
+	width, height := int(img.width), int(img.height)
+	size := width * height * bpp
+	if len(cur.buf) < size {
+		return false
+	}
+	if c.first.buf == nil {
+		c.first = gm.get_coalesced_frame_data(img, &img.root_frame)
+	}
+	previous := c.first
+	if number > 2 {
+		if c.last_number != number-1 {
+			c.last, c.last_number = gm.get_coalesced_frame_data(img, &img.extra_frames[i-1]), number-1
+		}
+		previous = c.last
+	}
+	var base uint32
+	var x, y, rw, rh int
+	// the previous frame is preferred when both are as good
+	for _, b := range []struct {
+		number uint32
+		data   coalesced_frame_data
+	}{{number - 1, previous}, {1, c.first}} {
+		// a frame has the format of the one it is drawn over
+		if b.data.is_opaque != cur.is_opaque || len(b.data.buf) < size {
+			continue
+		}
+		bx, by, bw, bh := changed_rect(b.data.buf[:size], cur.buf[:size], width, height, bpp)
+		if base == 0 || bw*bh < rw*rh {
+			base, x, y, rw, rh = b.number, bx, by, bw, bh
+		}
+	}
+	c.last, c.last_number = cur, number
+	if base == 0 || rw*rh == width*height {
+		return false
+	}
+	pixels := make([]byte, 0, rw*rh*bpp)
+	for row := y; row < y+rh; row++ {
+		start := (row*width + x) * bpp
+		pixels = append(pixels, cur.buf[start:start+rw*bpp]...)
+	}
+	delta := frame_transmission{format: uint32(bpp) * 8, data: pixels, width: uint32(rw)}.compressed()
+	if whole.encoding == image_raw {
+		whole = whole.compressed()
+	}
+	// the edit that follows the delta takes less than 128 bytes
+	if len(delta.data)+128 >= len(whole.data) {
+		return false
+	}
+	id := w.image_id(img)
+	delta.write(&w.sb, fmt.Sprintf("a=f,i=%d,z=%d,s=%d,v=%d,x=%d,y=%d,c=%d,X=1", id, gap_key(img.extra_frames[i].gap), rw, rh, x, y, base)+w.fill_target)
+	// the first pixel, which the frame already has
+	edit := frame_transmission{format: delta.format, data: cur.buf[:bpp], width: 1}
+	edit.write(&w.sb, fmt.Sprintf("a=f,i=%d,r=%d,s=1,v=1,X=1", id, number)+w.fill_target)
+	return true
+}
+
+// The smallest rectangle outside which the pixels of a and b are the same, one
+// pixel if they are all the same, as a frame cannot be empty
+func changed_rect(a, b []byte, width, height, bpp int) (x, y, w, h int) {
+	stride := width * bpp
+	same_row := func(row int) bool { return bytes.Equal(a[row*stride:(row+1)*stride], b[row*stride:(row+1)*stride]) }
+	top, bottom := 0, height-1
+	for top < height && same_row(top) {
+		top++
+	}
+	if top == height {
+		return 0, 0, 1, 1
+	}
+	for same_row(bottom) {
+		bottom--
+	}
+	// the range of the bytes of a row that differ
+	left, right := stride, 0
+	for row := top; row <= bottom; row++ {
+		ra, rb := a[row*stride:(row+1)*stride], b[row*stride:(row+1)*stride]
+		if !bytes.Equal(ra[:left], rb[:left]) {
+			i := 0
+			for ra[i] == rb[i] {
+				i++
+			}
+			left = i
+		}
+		if !bytes.Equal(ra[right:], rb[right:]) {
+			i := stride
+			for ra[i-1] == rb[i-1] {
+				i--
+			}
+			right = i
+		}
+	}
+	x = left / bpp
+	return x, top, (right+bpp-1)/bpp - x, bottom - top + 1
 }
 
 // The images of the screen in use and their frames, and its placements that
@@ -897,8 +1017,14 @@ func (w *state_writer) images(gm *graphics_manager) {
 // The frames of the image after the first one, and its animation
 func (w *state_writer) frames_and_animation(gm *graphics_manager, img *graphics_image) {
 	id := w.image_id(img)
+	// Sending changes needs the frames to be decoded and compared, which is
+	// worth it for a client that attaches, not for a daemon upgrade
+	var changes *frame_changes
+	if w.min_deferred_size >= 0 && img.indexed_px_sz == 0 {
+		changes = &frame_changes{}
+	}
 	for i := range img.extra_frames {
-		w.frame(gm, img, i)
+		w.frame(gm, img, i, changes)
 	}
 	// the first frame has no gap unless it is set
 	if img.root_frame.gap > 0 {
@@ -940,14 +1066,9 @@ func (w *state_writer) blank_frame(img *graphics_image) frame_transmission {
 		return ans
 	}
 	pixels := make([]byte, int(img.width)*int(img.height)*int(channels))
-	ans := frame_transmission{format: channels * 8, data: pixels, width: img.width}
-	if data, o, ok := pixelzstd.Compress(pixels, int(img.width), int(channels), pixelzstd.Default); ok {
-		// a copy, as the buffer of the compressor can be much larger than the data
-		ans.data, ans.encoding = bytes.Clone(data), image_zstd
-		if o == pixelzstd.Planar {
-			ans.encoding = image_zstd_planar
-		}
-	}
+	ans := frame_transmission{format: channels * 8, data: pixels, width: img.width}.compressed()
+	// a copy, as the buffer of the compressor can be much larger than the data
+	ans.data = bytes.Clone(ans.data)
 	if w.blank_frames == nil {
 		w.blank_frames = map[[3]uint32]frame_transmission{}
 	}

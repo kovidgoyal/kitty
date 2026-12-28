@@ -512,3 +512,77 @@ func TestWriteStateUnfinishedFrame(t *testing.T) {
 		}
 	}
 }
+
+// A client that attaches is sent only what changed in frames that are not drawn
+// over another one, which remain independent of each other
+func TestWriteStateFrameChanges(t *testing.T) {
+	const width, height = 80, 40
+	r := rand.New(rand.NewPCG(1, 2))
+	noise := func(bpp int) []byte {
+		ans := make([]byte, width*height*bpp)
+		for i := range ans {
+			ans[i] = byte(r.Uint32())
+		}
+		return ans
+	}
+	changed := func(pixels []byte, bpp, x, y int) []byte {
+		ans := bytes.Clone(pixels)
+		for row := y; row < y+3; row++ {
+			for i := (row*width + x) * bpp; i < (row*width+x+5)*bpp; i++ {
+				ans[i] ^= 0x55
+			}
+		}
+		return ans
+	}
+	cmd := func(keys string, bpp int, pixels []byte) string {
+		return string(graphics_command_with_data(fmt.Sprintf("%s,f=%d,s=%d,v=%d,q=2", keys, 8*bpp, width, height), pixels))
+	}
+	screen := func(input string) *Screen {
+		s, err := NewScreen(20, 6, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		s.CellWidth, s.CellHeight = 10, 20
+		NewParser(s).Parse([]byte(input))
+		return s
+	}
+	for _, bpp := range []int{3, 4} {
+		a, b := noise(bpp), noise(bpp)
+		frames := [][]byte{
+			changed(a, bpp, 0, 0),
+			changed(a, bpp, 75, 37), // the bottom right corner
+			changed(a, bpp, 75, 37), // the same as the previous one
+			b,                       // everything changed
+			changed(a, bpp, 30, 20), // close to the first frame, not the previous one
+		}
+		input := cmd("a=t,i=1", bpp, a)
+		for _, f := range frames {
+			input += cmd("a=f,i=1", bpp, f)
+		}
+		for name, c := range map[string]struct{ input, edit string }{
+			"main screen": {input, "\x1b[m"},
+			// a=c cannot be used on the screen that is not in use
+			"unused screen": {"\x1b[?1049h" + input + "\x1b[?1049l", "\x1b[?1049h"},
+		} {
+			name = fmt.Sprintf("%s %d", name, bpp)
+			if !check_state_round_trip(t, name, 20, 6, 10, c.input) {
+				t.Fatalf("%s: not checked", name)
+			}
+			original := screen(c.input)
+			state := original.write_state(0, nil)
+			// only two of the images are sent whole
+			if limit := 3 * len(a) * 4 / 3; len(state) > limit {
+				t.Fatalf("%s: the state is %d bytes, more than %d", name, len(state), limit)
+			}
+			// changing a frame does not change those that were sent relative to it
+			edit := c.edit + cmd("a=f,i=1,r=1,X=1", bpp, noise(bpp)) + cmd("a=f,i=1,r=2,X=1", bpp, noise(bpp))
+			restored := screen(state)
+			NewParser(original).Parse([]byte(edit))
+			NewParser(restored).Parse([]byte(edit))
+			if want, got := state_dump(original), state_dump(restored); want != got {
+				t.Fatalf("%s: frames are not independent\nwant:\n%.3000s\ngot:\n%.3000s", name, want, got)
+			}
+		}
+	}
+}
