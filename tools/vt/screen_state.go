@@ -192,9 +192,7 @@ func (w *state_writer) lines(main bool) {
 		}
 		last_row = max(last_row, min(y+rows_below(line.Cells), count-1))
 		w.sb.WriteString(string(a.Output))
-		if continued && y+1 < count {
-			w.blank_wrapped_cell(line, s.range_line(first+y+1))
-		}
+		wrapped := continued && y+1 < count && w.blank_wrapped_cell(line, s.range_line(first+y+1))
 		if !continued || y+1 == count {
 			if a.active_hyperlink_id != 0 {
 				// the blank cells are erased without the hyperlink, which is opened again for the next line
@@ -206,6 +204,12 @@ func (w *state_writer) lines(main bool) {
 			if y+1 < count {
 				w.sb.WriteString("\r\n")
 			}
+		}
+		// The wide char that wrapped the line also wrapped the rows it does not
+		// fit in, so nothing is written for those with no text of their own
+		for wrapped && y+2 < count && wide_char_wraps_past(s.range_line(first+y+1)) {
+			y++
+			last_row = max(last_row, min(y+rows_below(s.range_line(first+y).Cells), count-1))
 		}
 	}
 	if a.bidi_open != 0 {
@@ -268,21 +272,47 @@ func pager_history_for_state(ph string) string {
 	return sb.String()
 }
 
+// Whether a wide char that wraps into the line wraps again out of it, leaving it
+// unchanged and continued, and the line has nothing that needs to be written
+func wide_char_wraps_past(line Line) bool {
+	cells := line.Cells
+	if cells[len(cells)-1].W1.Next_char_was_wrapped() == 0 || line.Attrs.Prompt_kind() != 0 {
+		return false
+	}
+	free := false // whether the previous cell has room for half of the char
+	for i := range cells {
+		c := &cells[i]
+		if c.W2.Is_multicell() != 0 {
+			if c.W2.Y() == 0 {
+				return false
+			}
+			free = false
+			continue
+		}
+		if c.Ch != 0 || free {
+			return false
+		}
+		free = true
+	}
+	return true
+}
+
 // A line that continues on the next one and ends with a blank cell was
 // written with a space in it, as the text after it wraps there. Erasing it
 // would forget that the line continues, so it is erased before the line
 // wraps, which is then done by a wide char that does not fit in it. The text
-// of the next line is written over the wide char.
-func (w *state_writer) blank_wrapped_cell(line, next Line) {
+// of the next line is written over the wide char. Returns false if the line does
+// not need this.
+func (w *state_writer) blank_wrapped_cell(line, next Line) bool {
 	x := uint(len(line.Cells)) - 1
 	c := &line.Cells[x]
 	if x == 0 || c.Ch != 0 || c.W2.Is_multicell() != 0 || (next.Cells[0].W2.Is_multicell() != 0 && next.Cells[0].W2.Y() != 0) {
-		return
+		return false
 	}
 	// A flag drawn at the start of a line that continues a line ending in a
 	// blank cell is split into its regional indicators, in C as well
 	if text := w.s.text_of_cell(&next.Cells[0]); len(text) > 0 && 0x1f1e6 <= text[0] && text[0] <= 0x1f1ff {
-		return
+		return false
 	}
 	w.csi("%dG", x+1)
 	if sgr := style_as_sgr(line.Style(x), &CellStyle{}); sgr != "" {
@@ -291,6 +321,7 @@ func (w *state_writer) blank_wrapped_cell(line, next Line) {
 		w.csi("0m")
 	}
 	w.sb.WriteString("\x1b[X\x1b[m\u4e16\r")
+	return true
 }
 
 // The largest number of rows that the multiline chars in the cells of a row extend below it
@@ -392,9 +423,22 @@ func (w *state_writer) hyperlink(hid uint16) {
 // the cursor is positioned relative to it. A cursor after the last column,
 // waiting to wrap, is put there by drawing the last cell again, which needs
 // the modes that affect drawing to be those of a new screen. If that cell is
-// blank a space is drawn, as erasing it would move the cursor.
+// blank a space is drawn, as erasing it would move the cursor. Drawing forgets
+// that the line continues, so the saved cursor, which was written before the
+// lines, is restored instead when it is at the same place.
 func (w *state_writer) cursor(c *Cursor, lb *LineBuf, top uint) {
-	if c.X >= w.s.columns {
+	sp := &w.s.main_savepoint
+	if !w.s.IsMainLineBuf() {
+		sp = &w.s.alt_savepoint
+	}
+	if c.X >= w.s.columns && lb.Line(min(c.Y, w.s.lines-1)).Cells[w.s.columns-1].W1.Next_char_was_wrapped() != 0 &&
+		sp.valid && sp.cursor.X >= w.s.columns && sp.cursor.Y == c.Y && sp.DECOM == w.s.Modes.DECOM {
+		w.sb.WriteString("\x1b8")
+		// restoring also restored these modes, which are otherwise written
+		// only when they are not those of a new screen
+		w.private_mode(7, w.s.Modes.DECAWM)
+		w.private_mode(5, w.s.Modes.DECSCNM)
+	} else if c.X >= w.s.columns {
 		y := min(c.Y, w.s.lines-1)
 		line := lb.Line(y)
 		x, _ := multicell_char_columns(line.Cells, w.s.columns-1)
