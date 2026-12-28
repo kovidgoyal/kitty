@@ -704,7 +704,7 @@ func (self *ANSIState) WriteLine(line Line, start_at, stop_before uint, prefix_c
 			self.write_exact_pending(line, exact_cursor_before(cells, pos+1))
 		}
 		// after the cursor is moved to this line, when it continues the previous one
-		if self.ExactCells {
+		if self.ExactCells && (self.tab_mark_cells > 0 || cells[pos].is_tab_filler()) {
 			self.write_tab_mark(cells, pos, limit)
 		}
 	}
