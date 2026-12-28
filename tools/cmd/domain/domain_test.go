@@ -460,6 +460,10 @@ func TestDomainStateAfterResize(t *testing.T) {
 	if !strings.HasPrefix(got, "\x1b\\"+reset_screen) || strings.Count(got, "one") != 1 || strings.Count(got, "\n") != int(size.Lines)-1 {
 		t.Fatalf("Unexpected state: %#v", got)
 	}
+	// the end of the state is marked, before the unfinished escape code
+	if !strings.HasSuffix(got, state_end+"\x1b]2;ti") {
+		t.Fatalf("The end of the state is not marked: %#v", got)
+	}
 	write(t, conn, "\n")
 	read_until(t, conn, "tle\a")
 }

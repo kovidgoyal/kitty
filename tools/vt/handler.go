@@ -244,6 +244,7 @@ const (
 	KittyDCSEdit2                   KittyDCSKind = "edit2"
 	KittyDCSColorScheme             KittyDCSKind = "color-scheme"
 	KittyDCSRestoreCursorAppearance KittyDCSKind = "restore-cursor-appearance"
+	KittyDCSDomain                  KittyDCSKind = "domain"
 )
 
 // The position of a SmoothScrollCommand when it is not specified

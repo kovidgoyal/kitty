@@ -2772,6 +2772,12 @@ class Window:
             log_error(f'Ignoring ask request with unknown type: {q}')
 
     @ignored_when_read_only
+    def handle_domain_event(self, msg: memoryview) -> None:
+        # Sent by the daemon of a domain. The only event is state-end, which
+        # follows all of the state of the screen. Nothing is done with it yet. As
+        # programs can send it too, it must not be trusted.
+        pass
+
     def handle_remote_print(self, msg: memoryview) -> None:
         text = process_remote_print(msg)
         print(text, end='', flush=True)

@@ -163,6 +163,10 @@ const listen_on_env_var = "KITTY_LISTEN_ON"
 // Also clears the scrollback
 const reset_screen = "\x1bc\x1b[3J"
 
+// Tells kitty that all of the state of the screen has arrived, what follows is
+// the output of the program
+const state_end = "\x1bP@kitty-domain|state-end\x1b\\"
+
 func (d *daemon) new_window(uid string, s *group, args *NewWindowArgs, conn *net.UnixConn, c *client) (w *window, err error) {
 	if len(args.Argv) == 0 {
 		return nil, protocol_error(err_bad_request, "No program to run was specified")
@@ -790,9 +794,11 @@ func (w *window) state(a *attachment, reset bool) []byte {
 	}
 	if w.broken {
 		b.WriteString("[The contents of this window could not be restored because of an error, see the log of the daemon]\r\n")
+		b.WriteString(state_end)
 		return b.Bytes()
 	}
 	b.WriteString(screen_state)
+	b.WriteString(state_end)
 	// the start of a character or escape code whose end is yet to come
 	b.Write(a.inliner.process(w.parser.Unfinished()))
 	return b.Bytes()

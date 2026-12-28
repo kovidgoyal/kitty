@@ -763,8 +763,9 @@ parse_kitty_dcs(PS *self, uint8_t *buf, size_t bufsz) {
         dispatch("echo|", handle_remote_echo, 0) dispatch("ssh|", handle_remote_ssh, 0) dispatch("ask|", handle_remote_askpass, 0)
             dispatch("clone|", handle_remote_clone, 0) dispatch("edit|", handle_remote_edit, 0) dispatch("edit2|", handle_remote_edit2, 0)
                 dispatch("color-scheme|", handle_remote_color_scheme, 0) dispatch("restore-cursor-appearance|", handle_restore_cursor_appearance, 0)
+                    dispatch("domain|", handle_domain_event, 0)
 
-                    return false;
+                        return false;
 #undef dispatch
 #undef starts_with
 #undef inc

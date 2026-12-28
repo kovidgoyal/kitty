@@ -525,6 +525,7 @@ var kitty_dcs_events = map[KittyDCSKind]string{
 	KittyDCSAsk: "handle_remote_askpass", KittyDCSClone: "handle_remote_clone", KittyDCSEdit: "handle_remote_edit",
 	KittyDCSEdit2:       "handle_remote_edit2",
 	KittyDCSColorScheme: "handle_remote_color_scheme", KittyDCSRestoreCursorAppearance: "handle_restore_cursor_appearance",
+	KittyDCSDomain: "handle_domain_event",
 }
 
 func (r *recorder) HandleKittyDCS(kind KittyDCSKind, data []byte) {
