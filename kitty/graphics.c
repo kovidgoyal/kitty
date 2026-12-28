@@ -2548,14 +2548,11 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
         Frame *frames = realloc(img->extra_frames, sizeof(img->extra_frames[0]) * (img->extra_framecnt + 1));
         if (!frames) ABRT("ENOMEM", "Out of memory");
         img->extra_frames = frames;
-        img->extra_framecnt++;
         frame = img->extra_frames + frame_number - 2;
         if (g->other_frame_number) {
+            // the new frame is not counted yet, so it cannot be drawn over itself
             Frame *other_frame = frame_for_number(img, g->other_frame_number);
-            if (!other_frame) {
-                img->extra_framecnt--;
-                ABRT("EINVAL", "No frame with number: %u found", g->other_frame_number);
-            }
+            if (!other_frame) ABRT("EINVAL", "No frame with number: %u found", g->other_frame_number);
             if (other_frame->base_frame_id && reference_chain_too_large(img, other_frame)) {
                 // since there is a long reference chain to render this frame, make
                 // it a fully coalesced key frame, for performance
@@ -2594,6 +2591,7 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
             }
         }
         *frame = transmitted_frame;
+        img->extra_framecnt++;
         if (!add_load_data_to_cache(self, img, frame->id, frame->transient)) {
             img->extra_framecnt--;
             if (PyErr_Occurred()) PyErr_Print();

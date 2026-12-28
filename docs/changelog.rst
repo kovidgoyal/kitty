@@ -478,6 +478,9 @@ Detailed list of changes
   remote computers, until it is updated, for example with ``kitten
   update-self``
 
+- Graphics protocol: Fix an animation frame that names itself as the frame to be
+  drawn over being accepted, after which reading its data failed
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

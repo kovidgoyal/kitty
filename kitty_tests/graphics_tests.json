@@ -494,6 +494,11 @@
       {"ops": [["index"]], "state": {"grman.image_count": 0}},
       {"ops": [["reset"]], "state": {"grman.disk_cache.total_size": 0}}
     ]},
+    {"name": "graphics_animation_frame_over_itself", "steps": [
+      {"graphics": "a=t,i=1,s=1,v=1,f=24", "payload": "abc", "response_code": "OK"},
+      {"comment": "The new frame cannot be drawn over itself", "graphics": "a=f,i=1,s=1,v=1,f=24,c=2", "payload": "def", "written": "\\x1b_Gi=1,r=2;EINVAL:No frame with number: 2 found\\x1b\\\\", "images": {"1": {"frames": []}}},
+      {"graphics": "a=f,i=1,s=1,v=1,f=24,c=1", "payload": "ghi", "written": "\\x1b_Gi=1,r=2;OK\\x1b\\\\", "images": {"1": {"frames": [{"gap": 40, "data": "ghi"}]}}}
+    ]},
     {"name": "graphics_animation_frame_long_reference_chain", "steps": [
       {"graphics": "a=t,i=1,s=4,v=3,f=24", "payload": "abcdefghijklabcdefghijklabcdefghijkl", "response_code": "OK"},
       {"comment": "A frame on top of the root frame", "graphics": "a=f,i=1,s=4,v=3,f=24,c=1", "payload": {"repeat": "2", "times": 36}, "written": "\\x1b_Gi=1,r=2;OK\\x1b\\\\"},
