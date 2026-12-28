@@ -357,6 +357,28 @@ class ShellIntegration(BaseTest):
                 self.assert_command(pty, 'echo works')
                 self.assertNotIn('unbound', pty.screen_contents())
 
+    @unittest.skipUnless(bash_ok(), 'bash not installed, too old, or debug build')
+    def test_bash_manual_integration_strict_shell(self):
+        if self.with_kitten:
+            return
+        command = 'set -eu; source "$KITTY_BASH_INTEGRATION"; _ksi_prompt_command; COMP_WORDS=(kitten x); COMP_CWORD=1; _ksi_completions; printf done'
+        with tempfile.TemporaryDirectory() as home_dir:
+            kitten = os.path.join(home_dir, 'kitten')
+            with open(kitten, 'w') as f:
+                f.write('#!/bin/sh\nexit 1\n')
+            os.chmod(kitten, 0o755)
+            # a directory name that tries to end the escape code and set the title
+            cwd = os.path.join(home_dir, 'a\a\x1b]2;injected')
+            os.mkdir(cwd)
+            env = basic_shell_env(home_dir)
+            env['PATH'] = os.pathsep.join((home_dir, env['PATH']))
+            env['KITTY_BASH_INTEGRATION'] = os.path.join(shell_integration_dir, 'bash', 'kitty.bash')
+            env['KITTY_SHELL_INTEGRATION'] = 'enabled no-title no-prompt-mark no-sudo'
+            cp = run_interactive_bash(command, env, cwd=cwd, timeout=10)
+        self.assertEqual(cp.returncode, 0, cp.stderr.decode())
+        self.assertNotIn('unbound', cp.stderr.decode())
+        self.assertEqual(cp.stdout.decode(), 'done')
+
     @unittest.skipUnless(shutil.which('fish'), 'fish not installed')
     def test_fish_sudo_parser(self):
         if self.with_kitten:

@@ -1,10 +1,10 @@
 #!/bin/bash
 
 if [[ "$-" != *i* ]] ; then builtin return; fi  # check in interactive mode
-if [[ -z "$KITTY_SHELL_INTEGRATION" ]]; then builtin return; fi
+if [[ -z "${KITTY_SHELL_INTEGRATION-}" ]]; then builtin return; fi
 
 # Load the normal bash startup files
-if [[ -n "$KITTY_BASH_INJECT" ]]; then
+if [[ -n "${KITTY_BASH_INJECT-}" ]]; then
     builtin declare kitty_bash_inject="$KITTY_BASH_INJECT"
     builtin declare ksi_val="$KITTY_SHELL_INTEGRATION"
     builtin unset KITTY_SHELL_INTEGRATION  # ensure manual sourcing of this file in bashrc does not have any effect
@@ -122,7 +122,8 @@ if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
     builtin return
 fi
 
-if [ -v "_ksi_prompt[sourced]" ]; then
+# [ -v ] is not available in bash < 4.2
+if [[ -n "${_ksi_prompt[sourced]-}" ]]; then
     # we have already run
     builtin unset KITTY_SHELL_INTEGRATION
     _ksi_restore_shell_opts
@@ -226,8 +227,8 @@ _ksi_main() {
     _ksi_prompt_command() {
         # we first remove any previously added kitty code from the prompt variables and then add
         # it back, to ensure we have only a single instance
+        PS0=${PS0-}
         if [[ -n "${_ksi_prompt[ps0]}" ]]; then
-            PS0=${PS0-}
             PS0=${PS0//\\\[\\e\]133;k;start_kitty\\a\\\]*end_kitty\\a\\\]}
             PS0="${_ksi_prompt[ps0]}$PS0"
         fi
@@ -277,7 +278,8 @@ _ksi_main() {
             PS2="${_ksi_prompt[ps2]}$PS2"
         fi
 
-        if [[ "${_ksi_prompt[cwd]}" == "y" ]]; then
+        # control characters would end the escape code, letting a directory name send others
+        if [[ "${_ksi_prompt[cwd]}" == "y" && "$PWD" != *[[:cntrl:]]* ]]; then
             # unfortunately bash provides no hooks to detect cwd changes
             # in particular this means cwd reporting will not happen for a
             # command like cd /test && cat. PS0 is evaluated before cd is run.
@@ -345,8 +347,8 @@ _ksi_main() {
             builtin local limit
             # Send all words up to the word the cursor is currently on
             builtin let limit=1+$COMP_CWORD
-            src=$(builtin printf "%s\n" "${COMP_WORDS[@]:0:$limit}" | builtin command kitten __complete__ bash)
-            if [[ $? == 0 ]]; then
+            # a failure must not exit a shell that uses errexit
+            if src=$(builtin printf "%s\n" "${COMP_WORDS[@]:0:$limit}" | builtin command kitten __complete__ bash); then
                 builtin eval "${src}"
             fi
         }

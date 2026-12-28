@@ -471,6 +471,9 @@ Detailed list of changes
 - bash integration: Fix kitty using the working directory last reported by a program
   such as ssh for new windows, after the program exits
 
+- Shell integration: Do not report a working directory containing control characters,
+  which allowed a directory name to send escape codes to the terminal
+
 - Fix long titles in a vertical tab bar with the ``fade`` style moving the other tabs
   when :opt:`tab_title_max_lines` is more than one
 
