@@ -368,6 +368,8 @@ func url_excluded_characters_as_ranges_for_regex(extra_excluded string) string {
 	w(0xEFFFF)
 	w(0xFFFFE)
 	w(0xFFFFF)
+	w(0x10FFFE)
+	w(0x10FFFF)
 
 	if strings.Contains(extra_excluded, "-") {
 		extra_excluded = strings.ReplaceAll(extra_excluded, "-", "")
