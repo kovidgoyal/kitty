@@ -12,6 +12,7 @@ import shutil
 import signal
 import struct
 import sys
+import tempfile
 import termios
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -399,6 +400,7 @@ class SharedTestStep(TypedDict, total=False):
     input: str
     graphics: str
     payload: str
+    file: str
     events: list[object]
     lines: dict[str, str]
     chars: dict[str, str]
@@ -1023,6 +1025,14 @@ class BaseTest(TestCase):
                     cell_size = args[0], args[1]
             if 'result' in step:
                 self.ae(step['result'], as_json(result), msg)
+            if 'file' in step:
+                if 'payload' in step:
+                    raise KeyError(f'{msg}: file and payload are alternatives')
+                # the payload is the name of a file with these contents
+                with tempfile.NamedTemporaryFile(delete=False) as f:
+                    f.write(unescape_bytes(step['file']))
+                self.addCleanup(lambda path=f.name: os.path.exists(path) and os.remove(path))
+                step = {**step, 'payload': f.name}
             if 'graphics' in step or 'payload' in step:
                 if 'input' in step or 'graphics' not in step:
                     raise KeyError(f'{msg}: payload and input need a graphics command, and are alternatives')

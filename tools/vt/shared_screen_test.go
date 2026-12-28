@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -356,6 +358,8 @@ type screen_test_step struct {
 	// The keys and payload of a graphics command, which are an alternative to the input
 	Graphics *string `json:"graphics"`
 	Payload  *string `json:"payload"`
+	// The contents of a file, whose name is then the payload
+	File *string `json:"file"`
 	// The code of the response to a graphics command, null if there is none
 	Response_code json.RawMessage `json:"response_code"`
 	// The images by their client id or number, see check_image()
@@ -831,6 +835,16 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 		}
 		if step.Result != nil && !json_equal(t, result, step.Result) {
 			t.Errorf("%s: result is %v expected %s", msg, result, step.Result)
+		}
+		if step.File != nil {
+			if step.Payload != nil {
+				t.Fatalf("%s: file and payload are alternatives", msg)
+			}
+			path := filepath.Join(t.TempDir(), "image")
+			if err := os.WriteFile(path, unescape_bytes(t, *step.File), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			step.Payload = &path
 		}
 		if step.Graphics != nil || step.Payload != nil {
 			if step.Graphics == nil || step.Input != nil {

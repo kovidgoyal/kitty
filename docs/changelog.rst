@@ -130,6 +130,9 @@ Detailed list of changes
   ``o=p``. Domains use it to send less image data when attaching over slow
   links. Building kitty now needs ``libzstd``
 
+- Graphics protocol: Do not report the size of a PNG file when it is too large to
+  be used as an animation frame
+
 - Run programs in :doc:`domains </kittens/daemon>` so that they keep running
   when kitty quits or is updated, using :option:`launch --domain`. Use
   :ac:`connect_domain` or :ref:`kitty +connect <domain_connect_cli>` to get their

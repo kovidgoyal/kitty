@@ -484,9 +484,12 @@ allow such a program to use the responses to these commands to learn anything
 about files it cannot read itself. In particular, all failures to read an
 image file, be it because the file does not exist, is not readable, is not a
 regular file, lies in a sensitive location or is smaller than the client
-claimed, must be reported with a single, identical, error response. kitty
-answers with ``EBADF:Failed to read image file`` for all of these and writes
-the actual reason to its log, which only the local user can see.
+claimed, must be reported with a single, identical, error response. The same
+applies to errors that depend on the contents of the file, such as failing to
+decompress or decode it, or an animation frame in a PNG file being larger than
+its image. kitty answers with ``EBADF:Failed to read image file`` for all of
+these and writes the actual reason to its log, which only the local user can
+see.
 
 Local client
 ^^^^^^^^^^^^^^

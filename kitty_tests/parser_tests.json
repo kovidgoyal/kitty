@@ -83,6 +83,8 @@
     "graphics: the keys of a graphics command, such as a=t,i=1,s=1,v=1, to parse instead of",
     "input, with its payload, a byte string that is base64 encoded for the command. The written",
     "data is cleared before it is parsed, so that written is the response to the command.",
+    "file: the contents of a file, a byte string, to use instead of payload, which is then the",
+    "name of the file.",
     "response_code: the code of the response to a graphics command in written, such as ENOENT,",
     "OK if there is no message and null if there is no response.",
     "images: {id: {attribute: value}} of the images with the client id, null if there is no",

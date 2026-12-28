@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/pixelzstd"
 	"github.com/kovidgoyal/kitty/tools/simdstring"
+	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
 var _ = fmt.Print
@@ -39,6 +41,8 @@ const (
 	max_image_size      = 400 * 1000 * 1000
 	// Data smaller than this is not worth compressing
 	min_size_to_compress = 1024
+	// A file that never exists, see inline()
+	unreadable_image_file = "/dev/null/the-domain-daemon-could-not-load-the-image"
 )
 
 // The index of the first graphics command in data or -1. All output is searched
@@ -153,13 +157,18 @@ func uses_file(keys string) bool {
 	return false
 }
 
-// Append the command with the data of the image to ans. When there is no data
-// the client reports an error to the program, just as when it cannot read a file.
+// Append the command with the data of the image to ans.
+//
+// The terminal does not know that the data is from a file, so it would tell the
+// program why it could not be loaded, and with that about the contents of the
+// file. So when the file cannot be read, or its data cannot be loaded, the
+// command is instead one for a file that the client cannot read, which gets the
+// program the same error as if the terminal had failed to load the file itself.
 func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byte {
 	var transmission_type byte
 	var kept, for_all_chunks []string
 	values := map[string]uint64{"f": 32}
-	is_compressed := false
+	var compression byte
 	for key := range strings.SplitSeq(keys, ",") {
 		k, v, _ := strings.Cut(key, "=")
 		switch k {
@@ -176,7 +185,9 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 				continue
 			}
 		case "o":
-			is_compressed = true
+			if v != "" {
+				compression = v[0]
+			}
 		case "m":
 			continue
 		case "a", "q":
@@ -184,7 +195,8 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 		}
 		kept = append(kept, key)
 	}
-	max_to_read, is_raw := uint64(max_image_size), !is_compressed && (values["f"] == 24 || values["f"] == 32)
+	// Uncompressed pixels, whose size is known
+	max_to_read, is_raw := uint64(max_image_size), compression == 0 && slices.Contains([]uint64{8, 16, 24, 32}, values["f"])
 	expected := values["s"] * values["v"] * values["f"] / 8
 	if is_raw && expected > 0 {
 		max_to_read = min(max_to_read, expected)
@@ -199,14 +211,20 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 	if err == nil && self.read != nil {
 		data, _ = self.read(transmission_type, string(name[:n]), uint32(values["O"]), uint32(values["S"]), max_to_read)
 	}
-	if is_raw {
-		if uint64(len(data)) < expected {
-			data = nil // the program must not find out how large the file is
-		} else if len(data) >= min_size_to_compress {
-			if c, o, ok := pixelzstd.Compress(data, int(values["s"]), int(values["f"]/8), pixelzstd.Default); ok {
-				data = c
-				kept = append(kept, "o="+string(rune(o)))
-			}
+	g := vt.GraphicsCommand{Format: uint32(values["f"]), Compressed: compression, Data_width: uint32(values["s"]), Data_height: uint32(values["v"])}
+	switch {
+	case data == nil, is_raw && uint64(len(data)) < expected, !is_raw && vt.FileImageDataIsBad(g, data):
+		ans = append(ans, graphics_command_start...)
+		for _, key := range kept {
+			ans = append(append(ans, key...), ',')
+		}
+		ans = append(ans, "t=f,m=0;"...)
+		ans = base64.StdEncoding.AppendEncode(ans, []byte(unreadable_image_file))
+		return append(ans, string_terminator...)
+	case is_raw && len(data) >= min_size_to_compress:
+		if c, o, ok := pixelzstd.Compress(data, int(values["s"]), int(values["f"]/8), pixelzstd.Default); ok {
+			data = c
+			kept = append(kept, "o="+string(rune(o)))
 		}
 	}
 	const raw_chunk_size = graphics_chunk_size / 4 * 3

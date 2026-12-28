@@ -2585,6 +2585,11 @@ handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, I
     const unsigned long bytes_per_pixel = load_data->is_opaque ? 3 : 4;
     if (load_data->data_sz < bytes_per_pixel * load_data->width * load_data->height)
         ABRT("ENODATA", "Insufficient image data %zu < %zu", load_data->data_sz, bytes_per_pixel * g->data_width * g->data_height);
+    // the size of a PNG image comes from its data, which must not be told to the client when it was read from a file
+    if (fmt == PNG && is_file_transmission(g->transmission_type) && (load_data->width > img->width || load_data->height > img->height)) {
+        log_error("PNG frame of size %ux%u is larger than the image: %ux%u", load_data->width, load_data->height, img->width, img->height);
+        ABRT(IMAGE_FILE_ERROR_CODE, "%s", IMAGE_FILE_ERROR_MSG);
+    }
     if (load_data->width > img->width) ABRT("EINVAL", "Frame width %u larger than image width: %u", load_data->width, img->width);
     if (load_data->height > img->height) ABRT("EINVAL", "Frame height %u larger than image height: %u", load_data->height, img->height);
     if (is_new_frame && cache_size(self) + load_data->data_sz > self->storage_limit * 5) {

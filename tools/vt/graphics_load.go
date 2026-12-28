@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -99,6 +100,28 @@ func (self *graphics_manager) mask_decode_error_for_file_transmission(g *Graphic
 		self.policy.log_error("Failed to decode image file data with error: %s", self.command_response)
 		self.fail(image_file_error_code, "%s", image_file_error_msg)
 	}
+}
+
+// Whether loading data that was read from a file, with the format, compression and size in g, fails for a reason that
+// depends on the contents of the file, which the program must not be told about. For applications that send the data
+// to another terminal, which then cannot know that it came from a file.
+func FileImageDataIsBad(g GraphicsCommand, data []byte) bool {
+	// such commands are refused without looking at the data
+	if g.Data_width > max_image_dimension || g.Data_height > max_image_dimension {
+		return false
+	}
+	g.Transmission_type = 'f'
+	data_fmt := g.Format
+	if data_fmt == 0 {
+		data_fmt = graphics_format_rgba
+	}
+	gm, img := graphics_manager{}, &graphics_image{}
+	if gm.initialize_load_data(&g, img, g.Transmission_type, data_fmt, 0) == nil {
+		return false
+	}
+	gm.currently_loading.buf = data
+	gm.process_image_data(img, &g, data_fmt)
+	return strings.HasPrefix(gm.command_response, image_file_error_code+":")
 }
 
 // Prepare to load the data for the frame of the image img of the command g. Matches initialize_load_data()

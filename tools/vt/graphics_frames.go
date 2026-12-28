@@ -350,6 +350,11 @@ func (self *graphics_manager) handle_animation_frame_load_command(g *GraphicsCom
 	if ld.data_sz < bytes_per_pixel*uint64(ld.width)*uint64(ld.height) {
 		return self.abort_load("ENODATA", "Insufficient image data %d < %d", ld.data_sz, bytes_per_pixel*uint64(g.Data_width)*uint64(g.Data_height))
 	}
+	// the size of a PNG image comes from its data, which must not be told to the client when it was read from a file
+	if data_fmt == graphics_format_png && is_file_transmission(g.Transmission_type) && (ld.width > img.width || ld.height > img.height) {
+		self.policy.log_error("PNG frame of size %dx%d is larger than the image: %dx%d", ld.width, ld.height, img.width, img.height)
+		return self.abort_load(image_file_error_code, "%s", image_file_error_msg)
+	}
 	if ld.width > img.width {
 		return self.abort_load("EINVAL", "Frame width %d larger than image width: %d", ld.width, img.width)
 	}
