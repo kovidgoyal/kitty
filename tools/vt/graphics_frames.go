@@ -387,6 +387,8 @@ func (self *graphics_manager) handle_animation_frame_load_command(g *GraphicsCom
 			if other_frame.base_frame_id != 0 && img.reference_chain_too_large(other_frame) {
 				// since there is a long reference chain to render this frame, make
 				// it a fully coalesced key frame, for performance
+				// more frames can be added over the same ones
+				self.keep_decoded(img, other_frame)
 				cfd := self.get_coalesced_frame_data(img, other_frame)
 				if cfd.buf == nil {
 					return self.abort_load("EINVAL", "Failed to get data from frame referenced by frame: %d", frame_number)
@@ -458,6 +460,8 @@ func (self *graphics_manager) promote_dependents_to_keyframes(img *graphics_imag
 		if f.base_frame_id != base_id {
 			continue
 		}
+		// every dependent frame needs the pixels of the one it is drawn over
+		self.keep_decoded(img, img.frame_for_id(base_id))
 		cfd := self.get_coalesced_frame_data(img, f)
 		if cfd.buf == nil {
 			return false

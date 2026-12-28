@@ -141,9 +141,29 @@ func TestImageDataStorage(t *testing.T) {
 	copy(edited, []byte{1, 2, 3, 4})
 	check(2, 1, image_raw, edited, edited)
 
+	// compressed data that is drawn over a long chain of frames is stored as
+	// the pixels of the whole frame, and the chain is not decoded again for
+	// every frame that is drawn over it
+	full := bytes.Repeat([]byte{3, 3, 3, 255}, width*height)
+	p.Parse(graphics_command_with_data("a=t,i=8,f=32,o=z,"+keys, zlib_compressed(t, full)))
+	for base := 1; base <= 2; base++ {
+		p.Parse(graphics_command_with_data(fmt.Sprintf("a=f,i=8,c=%d,f=32,o=z,%s", base, keys), zlib_compressed(t, full)))
+	}
+	check(8, 1, image_raw, full, full)
+	check(8, 2, image_raw, full, full)
+	check(8, 3, image_raw, full, full)
+
+	// deleting a frame keeps the pixels of the frames it is drawn over, which all the frames drawn over it need
+	p.Parse(graphics_command_with_data("a=t,i=9,f=32,o=z,"+keys, zlib_compressed(t, full)))
+	for base := 1; base <= 2; base++ {
+		p.Parse(graphics_command_with_data(fmt.Sprintf("a=f,i=9,c=%d,f=32,o=z,s=16,v=16,q=2", base), zlib_compressed(t, patch)))
+	}
+	p.Parse([]byte("\x1b_Ga=d,d=f,i=9,r=2,q=2\x1b\\"))
+	check(9, 1, image_raw, full, full)
+
 	// removing images removes all their data
 	p.Parse([]byte("\x1b_Ga=d,d=A,q=2\x1b\\"))
-	for id := 1; id <= 6; id++ {
+	for id := 1; id <= 9; id++ {
 		p.Parse(fmt.Appendf(nil, "\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", id))
 	}
 	if gm.stored_size() != 0 || len(gm.cache) != 0 {
