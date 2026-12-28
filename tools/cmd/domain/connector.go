@@ -334,7 +334,7 @@ type kitty_connector struct {
 	control        *net.UnixConn
 	prompt         *output
 	is_interactive bool
-	// The names of the domain in kitty.conf
+	// The aliases of the domain in domains.conf
 	domain_names []string
 	// What could not be copied, only used by the goroutine that runs the connector
 	problems []string

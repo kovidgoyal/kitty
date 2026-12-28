@@ -215,6 +215,9 @@ def generate_class(defn: Definition, loc: str) -> tuple[str, str]:
     a('    config_paths: tuple[str, ...] = ()')
     a('    all_config_paths: tuple[str, ...] = ()')
     a('    config_overrides: tuple[str, ...] = ()')
+    if loc == 'kitty':
+        typ = resolve_import('kitty.domains_conf.DomainsConf')
+        a(f'    domains_conf: {typ} = {typ}()')
     a('')
     a('    def __init__(self, options_dict: dict[str, typing.Any] | None = None) -> None:')
     if defn.has_color_table:

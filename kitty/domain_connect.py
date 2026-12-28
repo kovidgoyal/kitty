@@ -200,13 +200,13 @@ class Listing:
 
 
 def choose_domain(boss: BossType, take_control: bool, read_only: bool) -> None:
-    """Show all domains on this computer that have windows, the remembered ones and those from kitty.conf"""
+    """Show all domains on this computer that have windows, the remembered ones and those with aliases"""
 
     def listed(domains: list[DomainInfo], error: str) -> None:
         if error:
             boss.show_error(_('Failed to list domains'), error)
             return
-        others = tuple(dict.fromkeys((*(d.address for d in get_options().domain.values()), address_of_domain(''))))
+        others = tuple(dict.fromkeys((*get_options().domains_conf.aliases.values(), address_of_domain(''))))
         choose_target(boss, domains, lambda t: Connector(boss, t, take_control, read_only).start(), others)
 
     try:

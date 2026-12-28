@@ -11,7 +11,8 @@ from kitty.domain_connect import DomainInfo, GroupInfo, Listing, session_for_doc
 from kitty.domain_layout import OSWindowLayout
 from kitty.domain_startup import Decision, Request, StartupConnect, What, connect_args_in_cmdline, decide, parse_connect_cmdline
 from kitty.domains import DomainError
-from kitty.options.utils import NamedDomain
+from kitty.domains_conf import DomainsConf
+from kitty.fast_data_types import get_options
 from kitty.session import PreReadSession
 
 from .base import BaseTest
@@ -133,7 +134,8 @@ class TestDomainStartup(BaseTest):
 
     @patch('kitty.domain_startup.os.getpid', lambda: OURS)
     def test_domain_startup_decision(self):
-        self.set_options({'domain': {'work': NamedDomain('local:w')}})
+        self.set_options()
+        get_options().domains_conf = DomainsConf({'work': 'local:w'})
 
         def d(*domains, name=None, group=None, here=(), connect_type='auto', incomplete=False, **kw):
             ans = decide(Request(name, group, connect_type=connect_type, **kw), domains, lambda address: frozenset(here), incomplete)

@@ -31,13 +31,19 @@ The programs are run in a *domain*, identified by its :ref:`address
 started when it is needed and exits once all the programs in it have ended. For
 other computers, see :ref:`domain_ssh`, for containers, :ref:`domain_containers`.
 
-To give domains short names and have new windows/tabs open in the current
-domain, add the following to :file:`kitty.conf`:
+To give domains short names, add the following to :file:`domains.conf`, in the
+kitty config directory:
 
 .. code-block:: conf
 
-    domain work local:work
-    domain server ssh://me@example.com
+    alias work local:work
+    alias server ssh://me@example.com
+
+To connect to them and have new windows/tabs open in the current domain, add the
+following to :file:`kitty.conf`:
+
+.. code-block:: conf
+
     # Open the windows in a domain, or a shell if there are none
     map f1 connect_domain work
     map f2 connect_domain server
@@ -172,13 +178,22 @@ A domain is identified by its address, which is one of:
     The same, using an abstract UNIX socket, which has no path. Only available
     on Linux.
 
-Use the :opt:`domain` option in :file:`kitty.conf` to give an address a short
-name, that you can then use instead of it everywhere, including on the command
-line:
+.. _domain_aliases:
+
+Aliases
+^^^^^^^^^^^^^
+
+An ``alias`` line in :ref:`domains.conf <domain_config>` gives an address a short
+name, that you can then use instead of it everywhere, such as in
+:option:`launch --domain` and on the command line. It is followed by the name,
+which cannot contain colons or spaces, and the address:
 
 .. code-block:: conf
 
-    domain work local:my-work-projects
+    alias work local:my-work-projects
+    alias shared unix:~/.shared-domain
+    alias server ssh://user@example.com -o Compression=yes
+    alias dev podman://my-container
 
 Domains with different addresses are entirely separate, each with its own
 daemon. Only programs run by your own user account can connect to your domains.
@@ -618,7 +633,9 @@ For example:
 
 .. code-block:: conf
 
-    domain server ssh://prod.* ssh://*@prod.*
+    alias server ssh://me@prod.example.com
+
+    domain server ssh://*@*.corp.example.com
     color_scheme Red Alert
     copy .vimrc .config/nvim
 
@@ -633,14 +650,20 @@ For example:
 
 A ``domain`` line starts the settings for the domains that match it. It is
 followed by one or more patterns, in which ``*`` matches anything and ``?`` any
-single character. They are matched against the names of the domain from
-:opt:`domain` in :file:`kitty.conf` and its address, with and without what
+single character. They are matched against the :ref:`aliases <domain_aliases>` of
+the domain and its address, with and without what
 follows the first space in it. An address without a user, such as
 ``ssh://prod.example.com``, does not match ``ssh://*@prod.*``, as no user is
-filled in. As with :file:`ssh.conf`, only the last block
+filled in. Note that ``*`` matches dots as well, so ``ssh://*@prod.*`` also
+matches ``ssh://me@prod.attacker.net``. As with :file:`ssh.conf`, only the last block
 that matches is used, and the settings before the first ``domain`` line are for
-domains that match none. :ref:`include <include>` can be used. After changing
+domains that match none. ``alias`` lines can be anywhere, they are not part of
+any block. :ref:`include <include>` can be used. After changing
 the file, :sc:`reload the config <reload_config_file>`.
+
+``allow_remote_control``
+    Set to ``yes`` to allow all windows in the domain to use remote control, see
+    :ref:`domain_allow_remote_control`. The default is ``no``.
 
 ``copy``
     Copy files to the computer or container of the domain, with the same syntax
@@ -765,12 +788,15 @@ Allowing it for all windows in a domain
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 To allow all windows in a domain to use remote control, no matter what
-:opt:`allow_remote_control` is, put :code:`--allow-remote-control` before its
-name in :file:`kitty.conf`:
+:opt:`allow_remote_control` is, set ``allow_remote_control`` in
+:ref:`domains.conf <domain_config>`:
 
 .. code-block:: conf
 
-    domain --allow-remote-control server ssh://me@example.com
+    alias server ssh://me@example.com
+
+    domain server
+    allow_remote_control yes
 
 It is as if every window in the domain had been created with :option:`launch
 --allow-remote-control`, except that nothing is remembered: after changing it and
@@ -780,9 +806,15 @@ applies to, existing windows as well. Windows created with
 know their passwords, for example, because the window was created by a kitty on another
 computer, it is as if the window had no permission of its own and was not in such a domain.
 
-It applies to the address of the domain, so also when you connect using the
-address instead of the name, or using another name for the same address. The same
-host with different options for :program:`ssh` is a different address.
+Which domains it applies to is decided by the patterns of the ``domain`` line,
+like the other settings, so also when you connect using the address of a domain
+that the pattern names by its alias. As only the last matching block is used, a later
+block that matches the domain, for example, to set its colors, has to set
+``allow_remote_control`` as well. As patterns are also matched against addresses
+without their options, a pattern that is an address allows it with any options,
+including ones that make :program:`ssh` connect to a different computer. For
+``exec:`` domains it similarly allows any command with that name. To allow only one
+exact address, give it an alias and use only the alias in patterns.
 
 .. warning::
 

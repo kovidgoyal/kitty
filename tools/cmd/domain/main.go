@@ -245,7 +245,7 @@ func EntryPoint(root *cli.Command) {
 		Name:             "ls",
 		Usage:            "[options] [domain ...]",
 		ShortDescription: "List the running domains and their windows",
-		HelpText:         "List the specified domains and the windows in them. Domains are either names from :file:`kitty.conf` or addresses. By default, all the domains running on this computer are listed, along with those on other computers or in containers in which kitty left programs running. The latter are not connected to, unless specified.",
+		HelpText:         "List the specified domains and the windows in them. Domains are either aliases from :file:`domains.conf` or addresses. By default, all the domains running on this computer are listed, along with those on other computers or in containers in which kitty left programs running. The latter are not connected to, unless specified.",
 		Run: func(cmd *cli.Command, args []string) (int, error) {
 			opts := &ls_options{}
 			if err := cmd.GetOptionValues(opts); err != nil {
@@ -270,7 +270,7 @@ func EntryPoint(root *cli.Command) {
 		Name:             "kill",
 		Usage:            "[options] domain",
 		ShortDescription: "End the programs in a domain",
-		HelpText:         "End all the programs in the specified domain and close their windows, even if they are being used by kitty. The domain is either a name from :file:`kitty.conf` or an address. The daemon of the domain exits when it has no windows left and kitty is not connected to it.",
+		HelpText:         "End all the programs in the specified domain and close their windows, even if they are being used by kitty. The domain is either an alias from :file:`domains.conf` or an address. The daemon of the domain exits when it has no windows left and kitty is not connected to it.",
 		Run: func(cmd *cli.Command, args []string) (int, error) {
 			opts := &kill_options{}
 			if err := cmd.GetOptionValues(opts); err != nil {
@@ -295,7 +295,7 @@ func EntryPoint(root *cli.Command) {
 		Name:             "forget",
 		Usage:            "domain",
 		ShortDescription: "Forget a domain on another computer or in a container",
-		HelpText:         "Domains on other computers or in containers in which kitty left programs running are remembered, so that they can be offered when connecting to domains. This makes kitty forget such a domain, for example, because the computer no longer exists. The programs in the domain are not affected, except that windows created using :option:`launch --allow-remote-control` can no longer use remote control, once kitty connects to them again. This also works for domains on this computer that have such windows. The domain is either a name from :file:`kitty.conf` or an address.",
+		HelpText:         "Domains on other computers or in containers in which kitty left programs running are remembered, so that they can be offered when connecting to domains. This makes kitty forget such a domain, for example, because the computer no longer exists. The programs in the domain are not affected, except that windows created using :option:`launch --allow-remote-control` can no longer use remote control, once kitty connects to them again. This also works for domains on this computer that have such windows. The domain is either an alias from :file:`domains.conf` or an address.",
 		Run:              func(cmd *cli.Command, args []string) (int, error) { return run_forget(args) },
 	})
 	sc := parent.AddSubCommand(&cli.Command{
@@ -367,7 +367,7 @@ func EntryPoint(root *cli.Command) {
 	domain_name_option := cli.OptionSpec{
 		Name: "--domain-name",
 		Type: "list",
-		Help: "A name the domain has in :file:`kitty.conf`, for matching in :file:`domains.conf`.",
+		Help: "An alias of the domain, for matching in :file:`domains.conf`.",
 	}
 	cc.Add(domain_name_option)
 	colors := parent.AddSubCommand(&cli.Command{

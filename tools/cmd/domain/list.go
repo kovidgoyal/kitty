@@ -14,8 +14,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/kovidgoyal/kitty/kittens/ssh"
 	"github.com/kovidgoyal/kitty/tools/cli/markup"
-	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tty"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
@@ -48,61 +48,63 @@ func (a Address) registration_path() (string, error) {
 	return filepath.Join(dir, a.hash()+registration_suffix), nil
 }
 
-type named_domain struct {
-	address Address
-	// Whether all windows in it can use remote control
-	allows_remote_control bool
-}
-
-// Parse the value of the domain option, must match domain() in options/utils.py
-func parse_domain_option(val string) (name string, ans named_domain, err error) {
-	rest := strings.TrimSpace(val)
-	for strings.HasPrefix(rest, "--") {
-		var flag string
-		flag, rest, _ = strings.Cut(rest, " ")
-		if flag != "--allow-remote-control" {
-			return "", ans, fmt.Errorf("Unknown flag for a domain: %s", flag)
-		}
-		ans.allows_remote_control, rest = true, strings.TrimSpace(rest)
-	}
-	name, spec, _ := strings.Cut(rest, " ")
+// Parse the value of an alias line, must match parse_alias() in domains_conf.py
+func parse_alias(val string) (name string, address Address, err error) {
+	name, spec, _ := strings.Cut(strings.TrimSpace(val), " ")
 	if spec = strings.TrimSpace(spec); spec == "" {
-		return "", ans, fmt.Errorf("The domain %s has no address", name)
+		return "", address, fmt.Errorf("The domain %s has no address", name)
 	}
 	if strings.Contains(name, ":") || name == "." || name == "!" {
-		return "", ans, fmt.Errorf("%s cannot be used as the name of a domain", name)
+		return "", address, fmt.Errorf("%s cannot be used as the name of a domain", name)
 	}
-	ans.address, err = ParseAddress(spec)
+	address, err = ParseAddress(spec)
 	return
 }
 
-// The names of domains from kitty.conf. Invalid ones are ignored, as kitty reports them.
-func configured_domains() (map[string]named_domain, error) {
-	ans := make(map[string]named_domain)
-	err := config.ReadKittyConfig(func(key, val string) error {
-		if key == "domain" {
-			if name, d, err := parse_domain_option(val); err == nil {
-				ans[name] = d
-			}
+type domains_config struct {
+	conf    *ssh.DomainsConf
+	aliases map[string]Address
+}
+
+func (c domains_config) names_of(address Address) []string {
+	ans := []string{}
+	for name, q := range c.aliases {
+		if q == address {
+			ans = append(ans, name)
 		}
-		return nil
-	})
-	if errors.Is(err, os.ErrNotExist) {
-		err = nil
 	}
-	return ans, err
+	slices.Sort(ans)
+	return ans
+}
+
+func (c domains_config) allows_remote_control(address Address) bool {
+	return c.conf != nil && c.conf.SettingsFor(address.String(), c.names_of(address)).AllowRemoteControl
+}
+
+// The contents of domains.conf. Invalid aliases are ignored, as kitty reports them.
+func load_domains_config(paths ...string) (ans domains_config, err error) {
+	ans.aliases = make(map[string]Address)
+	if ans.conf, err = ssh.LoadDomainsConf(paths...); err != nil {
+		return
+	}
+	for _, val := range ans.conf.Aliases {
+		if name, address, err := parse_alias(val); err == nil {
+			ans.aliases[name] = address
+		}
+	}
+	return
 }
 
 func resolve_address(name_or_address string) (Address, error) {
 	if name_or_address != "" && !strings.Contains(name_or_address, ":") {
-		names, err := configured_domains()
+		c, err := load_domains_config()
 		if err != nil {
 			return Address{}, err
 		}
-		if a, found := names[name_or_address]; found {
-			return a.address, nil
+		if a, found := c.aliases[name_or_address]; found {
+			return a, nil
 		}
-		return Address{}, fmt.Errorf("%#v is neither the name of a domain from kitty.conf nor an address, which starts with %s", name_or_address, address_prefixes)
+		return Address{}, fmt.Errorf("%#v is neither an alias from domains.conf nor an address, which starts with %s", name_or_address, address_prefixes)
 	}
 	return ParseAddress(name_or_address)
 }
@@ -312,14 +314,14 @@ func forget_domain(address Address) error {
 
 type DomainInfo struct {
 	Address string `json:"address"`
-	// The names it has in kitty.conf
+	// The aliases it has in domains.conf
 	Names  []string    `json:"names"`
 	Pid    int         `json:"pid"`
 	Groups []GroupInfo `json:"groups"`
 	// It is on another computer and kitty left programs running in it, which
 	// can have ended since. It was not connected to, as that can need a password.
 	IsRemembered bool `json:"is_remembered,omitempty"`
-	// Whether kitty.conf on this computer allows all its windows to use remote control
+	// Whether domains.conf on this computer allows all its windows to use remote control
 	AllowsRemoteControl bool `json:"allows_remote_control,omitempty"`
 }
 
@@ -358,7 +360,7 @@ func domain_info(address Address, with_layouts bool) (ans DomainInfo, err error)
 // The domains that are running, with problems communicating with any of them in errs
 func running_domains(with_layouts bool) (ans []DomainInfo, errs []error) {
 	ans = []DomainInfo{}
-	names, err := configured_domains()
+	config, err := load_domains_config()
 	if err != nil {
 		errs = append(errs, err)
 	}
@@ -366,16 +368,16 @@ func running_domains(with_layouts bool) (ans []DomainInfo, errs []error) {
 	if err != nil {
 		errs = append(errs, err)
 	}
-	for _, d := range names {
-		if !d.address.is_remote() {
-			addresses = append(addresses, d.address)
+	for _, a := range config.aliases {
+		if !a.is_remote() {
+			addresses = append(addresses, a)
 		}
 	}
 	remembered, err := remembered_domains()
 	if err != nil {
 		errs = append(errs, err)
 	}
-	infos, info_errs := list_domains(append(addresses, remembered...), names, func(a Address) (DomainInfo, error) {
+	infos, info_errs := list_domains(append(addresses, remembered...), config, func(a Address) (DomainInfo, error) {
 		if a.is_remote() {
 			if a.is_container_gone() {
 				if err := forget_domain(a); err != nil {
@@ -393,7 +395,7 @@ func running_domains(with_layouts bool) (ans []DomainInfo, errs []error) {
 	return append(ans, infos...), append(errs, info_errs...)
 }
 
-func list_domains(addresses []Address, names map[string]named_domain, get_info func(Address) (DomainInfo, error)) (ans []DomainInfo, errs []error) {
+func list_domains(addresses []Address, config domains_config, get_info func(Address) (DomainInfo, error)) (ans []DomainInfo, errs []error) {
 	slices.SortFunc(addresses, func(a, b Address) int { return strings.Compare(a.String(), b.String()) })
 	for _, a := range slices.Compact(addresses) {
 		info, err := get_info(a)
@@ -405,13 +407,8 @@ func list_domains(addresses []Address, names map[string]named_domain, get_info f
 			}
 			continue
 		}
-		for name, q := range names {
-			if q.address == a {
-				info.Names = append(info.Names, name)
-				info.AllowsRemoteControl = info.AllowsRemoteControl || q.allows_remote_control
-			}
-		}
-		slices.Sort(info.Names)
+		info.Names = config.names_of(a)
+		info.AllowsRemoteControl = config.allows_remote_control(a)
 		ans = append(ans, info)
 	}
 	return
@@ -500,7 +497,7 @@ func run_ls(args []string, opts *ls_options) (rc int, err error) {
 
 // These are connected to even if they are on other computers
 func specified_domains(args []string, with_layouts bool) (ans []DomainInfo, errs []error, err error) {
-	names, err := configured_domains()
+	config, err := load_domains_config()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -510,7 +507,7 @@ func specified_domains(args []string, with_layouts bool) (ans []DomainInfo, errs
 			return nil, nil, err
 		}
 	}
-	ans, errs = list_domains(addresses, names, func(a Address) (DomainInfo, error) { return domain_info(a, with_layouts) })
+	ans, errs = list_domains(addresses, config, func(a Address) (DomainInfo, error) { return domain_info(a, with_layouts) })
 	return append([]DomainInfo{}, ans...), errs, nil
 }
 

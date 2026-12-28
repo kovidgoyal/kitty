@@ -258,8 +258,8 @@ def terminal_info(color_schemes: 'ColorSchemeVariants | None' = None) -> Termina
 
 
 def address_of_domain(name_or_address: str) -> str:
-    if (named := get_options().domain.get(name_or_address)) is not None:
-        return named.address
+    if (address := get_options().domains_conf.aliases.get(name_or_address)) is not None:
+        return address
     return parse_domain_address(name_or_address)
 
 
@@ -271,14 +271,13 @@ def is_remote_domain(address: str) -> bool:
 def is_remote_domain_name(name_or_address: str) -> bool:
     if not name_or_address:
         return False
-    named = get_options().domain.get(name_or_address)
-    return is_remote_domain(name_or_address if named is None else named.address)
+    return is_remote_domain(get_options().domains_conf.aliases.get(name_or_address, name_or_address))
 
 
 def is_remote_control_allowed_in(address: str) -> bool:
     """Whether the user allows all windows in the domain to control kitty. Must be checked for every command, so that changes
     of the configuration are effective immediately. Which of its names is used does not matter, as the programs are the same."""
-    return any(d.allow_remote_control for d in get_options().domain.values() if d.address == address)
+    return get_options().domains_conf.block_for(address).allow_remote_control
 
 
 # The domains on other computers in which programs were left running are
@@ -390,7 +389,7 @@ def windows_granted_remote_control(address: str) -> set[str]:
 
 
 def names_of_domain(address: str) -> tuple[str, ...]:
-    return tuple(name for name, d in get_options().domain.items() if d.address == address)
+    return get_options().domains_conf.names_of(address)
 
 
 def display_name_of_domain(address: str) -> str:

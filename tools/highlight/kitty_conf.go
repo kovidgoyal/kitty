@@ -21,8 +21,8 @@ import (
 // language, it has no grammar.
 var kitty_conf_language = &grammars.LangEntry{Name: "kitty"}
 
-// domains.conf has the syntax of the other config files, except for its domain
-// and copy lines, see kittens/ssh/domain_config.go
+// domains.conf has the syntax of the other config files, except for its alias,
+// domain and copy lines, see kittens/ssh/domain_config.go
 var kitty_domains_language = &grammars.LangEntry{Name: "kitty-domains"}
 
 // Whether the file, which must be a kitty config file, is domains.conf
@@ -216,6 +216,11 @@ func (self *conf_line) copy_args() {
 // Tokenize a line that differs in domains.conf, returning false for the others
 func (self *conf_line) tokenize_domains_line() bool {
 	switch self.peek() {
+	case "alias":
+		self.word(KeywordDeclaration)
+		self.word(NameLabel)     // the name
+		self.word(NameNamespace) // the address
+		self.rest(LiteralString) // the options for ssh
 	case "domain":
 		self.word(KeywordDeclaration)
 		for self.peek() != "" {
@@ -255,11 +260,6 @@ func (self *conf_line) tokenize() {
 		self.word(KeywordDeclaration)
 		self.word(LiteralString) // the code points
 		self.rest(Literal)       // the font
-	case "domain":
-		self.word(KeywordDeclaration)
-		self.word(NameLabel)     // the name
-		self.word(NameNamespace) // the address
-		self.rest(LiteralString) // the options for ssh
 	default:
 		self.word(NameVariable)
 		self.values()

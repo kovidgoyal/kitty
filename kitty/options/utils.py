@@ -1464,32 +1464,6 @@ def parse_domain_address(spec: str) -> str:
     raise ValueError(f'Unknown type of domain: {scheme} in the address: {spec}')
 
 
-class NamedDomain(NamedTuple):
-    address: str
-    # Whether all windows in it can use remote control
-    allow_remote_control: bool = False
-
-
-def domain(val: str, current_val: Container[str]) -> Iterable[tuple[str, NamedDomain]]:
-    """Must match parse_domain_option() in tools/cmd/domain/list.go"""
-    val = val.strip()
-    if not val:
-        return
-    allow_remote_control = False
-    while val.startswith('--'):
-        flag, _, val = val.partition(' ')
-        if flag != '--allow-remote-control':
-            raise ValueError(f'Unknown flag for a domain: {flag}')
-        allow_remote_control, val = True, val.strip()
-    name, _, address = val.partition(' ')
-    address = address.strip()
-    if not address:
-        raise ValueError(f'The domain {name} has no address')
-    if ':' in name or name in ('.', '!'):
-        raise ValueError(f'{name} cannot be used as the name of a domain')
-    yield name, NamedDomain(parse_domain_address(address), allow_remote_control)
-
-
 def store_multiple(val: str, current_val: Container[str]) -> Iterable[tuple[str, str]]:
     val = val.strip()
     if val not in current_val:

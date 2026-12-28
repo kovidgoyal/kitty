@@ -394,7 +394,7 @@ documentation for them.
 ``domain [domain] [group]``
     Run the programs in all subsequent windows in the current tab in the
     specified :doc:`domain </kittens/daemon>`, so that they keep running when kitty
-    quits. This is either the name of a domain defined with :opt:`domain` or an
+    quits. This is either the :ref:`alias <domain_aliases>` of a domain or an
     address, optionally followed by the name of a group in the domain. Use
     quotes if these contain spaces. Without arguments, or with ``!``, programs are run normally. Use
     :option:`launch --domain` to change the domain of a single window. To

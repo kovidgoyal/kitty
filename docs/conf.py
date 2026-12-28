@@ -556,10 +556,11 @@ class ConfLexer(RegexLexer):
             ),
             (r'(symbol_map)(\s+)(\S+)(\s+)(.+?)$', bygroups(Keyword.Declaration, Whitespace, String, Whitespace, Literal)),
             (
-                # flags, name, address of the domain and options for the command used to connect to it
-                r'(domain)([ \t]+)(?:(--\S+)([ \t]+))?(\S+)([ \t]+)(\S+)([ \t]*)(.*?)$',
-                bygroups(Keyword.Declaration, Whitespace, Name.Attribute, Whitespace, Name.Label, Whitespace, Name.Namespace, Whitespace, String),
+                # name, address of the domain and options for the command used to connect to it, in domains.conf
+                r'(alias)([ \t]+)(\S+)([ \t]+)(\S+)([ \t]*)(.*?)$',
+                bygroups(Keyword.Declaration, Whitespace, Name.Label, Whitespace, Name.Namespace, Whitespace, String),
             ),
+            (r'(domain)([ \t]+)(.+?)$', bygroups(Keyword.Declaration, Whitespace, Name.Namespace)),
             (r'([a-zA-Z_0-9]+)(\s+)', bygroups(Name.Variable, Whitespace), 'args'),
         ],
         'action': [

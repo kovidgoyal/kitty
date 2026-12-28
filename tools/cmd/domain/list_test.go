@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -25,7 +26,7 @@ func TestDomainList(t *testing.T) {
 	conf := t.TempDir()
 	t.Setenv("KITTY_PID", "")
 	t.Setenv("KITTY_CONFIG_DIRECTORY", conf)
-	if err := os.WriteFile(filepath.Join(conf, "kitty.conf"), fmt.Appendf(nil, "domain mine %s\ndomain --allow-remote-control all %s\ndomain bad tcp://x\ndomain\n", d.address, d.address), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(conf, "domains.conf"), fmt.Appendf(nil, "alias mine %s\nalias all %s\nalias bad tcp://x\nalias\ndomain all\nallow_remote_control yes\n", d.address, d.address), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	find := func() *DomainInfo {
@@ -99,29 +100,54 @@ func TestDomainList(t *testing.T) {
 	}
 }
 
-func TestDomainOption(t *testing.T) {
-	// must match test_domain_address
-	for spec, want := range map[string]struct {
-		name, address string
-		allowed       bool
-	}{
-		"work  local:my work":                      {"work", "local:my work", false},
-		"x podman://c --a b":                       {"x", "podman://c --a b", false},
-		"--allow-remote-control  x ssh://h -v":     {"x", "ssh://h -v", true},
-		"--allow-remote-control x local:":          {"x", "local:", true},
-		"x exec:c --allow-remote-control -- a b c": {"x", "exec:c --allow-remote-control -- a b c", false},
-	} {
-		name, d, err := parse_domain_option(spec)
-		if err != nil || name != want.name || d.allows_remote_control != want.allowed {
-			t.Errorf("%#v was parsed as: %s %v with error: %v", spec, name, d, err)
-		} else if address, err := ParseAddress(want.address); err != nil || d.address != address {
-			t.Errorf("%#v has the address: %v and not: %v with error: %v", spec, d.address, address, err)
+// TestDomainsConf checks that domains.conf is read as kitty reads it, see test_domains_conf
+func TestDomainsConf(t *testing.T) {
+	data, err := os.ReadFile("../../../kitty_tests/domains_conf.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tc struct {
+		Conf     []string          `json:"conf"`
+		Aliases  map[string]string `json:"aliases"`
+		BadLines []int             `json:"bad_lines"`
+		Allowed  map[string]bool   `json:"allowed"`
+	}
+	if err = json.Unmarshal(data, &tc); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "domains.conf")
+	if err = os.WriteFile(path, []byte(strings.Join(tc.Conf, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := load_domains_config(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliases := make(map[string]string, len(c.aliases))
+	for name, a := range c.aliases {
+		aliases[name] = a.String()
+	}
+	if !maps.Equal(aliases, tc.Aliases) {
+		t.Errorf("Unexpected aliases: %v", aliases)
+	}
+	// invalid aliases are only reported by kitty
+	var bad_lines, expected []int
+	for _, x := range c.conf.BadLines {
+		bad_lines = append(bad_lines, x.Line_number)
+	}
+	for _, n := range tc.BadLines {
+		if !strings.HasPrefix(tc.Conf[n-1], "alias") {
+			expected = append(expected, n)
 		}
 	}
-	const flag = "--allow-remote-control"
-	for _, spec := range []string{"work", "a:b local:", ". local:", "work rel", "--x work local:", flag, flag + " x", flag + "=y x local:", flag + "x local:"} {
-		if _, d, err := parse_domain_option(spec); err == nil {
-			t.Errorf("%#v was parsed as: %v", spec, d)
+	if !slices.Equal(bad_lines, expected) {
+		t.Errorf("Unexpected bad lines: %v", bad_lines)
+	}
+	for spec, allowed := range tc.Allowed {
+		if a, err := ParseAddress(spec); err != nil {
+			t.Error(err)
+		} else if c.allows_remote_control(a) != allowed {
+			t.Errorf("Remote control for %s is not: %v", spec, allowed)
 		}
 	}
 }

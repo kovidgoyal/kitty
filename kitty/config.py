@@ -11,6 +11,7 @@ from typing import Any
 from .conf.utils import BadLine, parse_config_base
 from .conf.utils import load_config as _load_config
 from .constants import cache_dir, defconf
+from .domains_conf import load_domains_conf
 from .options.types import Options, defaults, option_names
 from .options.utils import KeyboardMode, KeyboardModeMap, KeyDefinition, MapType, MouseMap, MouseMapping, build_action_aliases
 from .typing_compat import TypedDict
@@ -223,6 +224,7 @@ def load_config(*paths: str, overrides: Iterable[str] | None = None, accumulate_
     opts.config_paths = found_paths
     opts.all_config_paths = paths
     opts.config_overrides = overrides
+    opts.domains_conf = load_domains_conf(accumulate_bad_lines)
     return opts
 
 

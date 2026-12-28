@@ -115,7 +115,7 @@ Use the expression :code:`^$` to match windows that do not belong to a session a
 active session or the last active session when no session is active.
 
 The field :code:`domain` matches windows whose programs are run in the specified :doc:`domain </kittens/daemon>`, using
-either the address of the domain or its name from :opt:`domain`. Use the expression :code:`^$` to match windows
+either the address of the domain or its :ref:`alias <domain_aliases>`. Use the expression :code:`^$` to match windows
 that do not belong to a domain.
 
 When using the :code:`env` field to match on environment variables, you can specify only the environment variable name
@@ -180,7 +180,7 @@ Use the expression :code:`^$` to match tabs that were not created in a session a
 active session or the last active session when no session is active.
 
 The field :code:`domain` matches tabs containing any window whose program is run in the specified
-:doc:`domain </kittens/daemon>`, using either the address of the domain or its name from :opt:`domain`.
+:doc:`domain </kittens/daemon>`, using either the address of the domain or its :ref:`alias <domain_aliases>`.
 
 When using the :code:`env` field to match on environment variables, you can specify only the environment variable name
 or a name and value, for example, :code:`env:MY_ENV_VAR=2`. Tabs containing any window with the specified environment

@@ -5,6 +5,7 @@ package watch
 import (
 	"context"
 	"fmt"
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"os"
 	"path/filepath"
 	"sort"
@@ -205,6 +206,10 @@ func TestGetSetOfConfigFiles(t *testing.T) {
 		if !result.Has(expected) {
 			t.Errorf("Expected set to contain auto color scheme file %q", expected)
 		}
+	}
+	// kitty reads it as well, even when it is created later
+	if expected := safe_eval_symlinks(resolve_path(filepath.Join(utils.ConfigDir(), "domains.conf"))); !result.Has(expected) {
+		t.Errorf("Expected set to contain %q", expected)
 	}
 }
 

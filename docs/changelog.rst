@@ -133,8 +133,8 @@ Detailed list of changes
   podman, docker, distrobox, toolbox, kubectl, incus, LXD or any other command. They can be used in session files with the new ``domain``
   keyword and can be :ref:`viewed read-only <domain_read_only>` by other kitty
   instances. Use :code:`kitten domain` to list them. The shell, shell
-  integration, environment variables, working directory, colors and files to
-  copy can be specified per domain in :ref:`domains.conf <domain_config>`
+  integration, environment variables, working directory, colors, files to
+  copy, remote control permission and short aliases can be specified in :ref:`domains.conf <domain_config>`
   (:iss:`11109`)
 
 - New rendering engine: kitty now renders with **Metal** on macOS and

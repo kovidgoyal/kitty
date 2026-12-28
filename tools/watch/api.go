@@ -98,12 +98,18 @@ func get_set_of_config_files(config_paths []string) *utils.Set[string] {
 		return err == nil
 	})
 	cp.ParseFiles(config_paths...)
+	// read by kitty along with its config
+	domains_conf := filepath.Join(utils.ConfigDir(), "domains.conf")
+	// separately, as parsing stops at the first file that cannot be read
+	cp.ParseFiles(domains_conf)
 	// Resolve symlinks in all paths collected by the parser (important on macOS
 	// where /tmp -> /private/tmp causes mismatches with FSEvents-reported paths).
 	result := utils.NewSet[string](cp.AllIncludedFiles.Len() + len(config_paths)*4)
 	for _, p := range cp.AllIncludedFiles.AsSlice() {
 		result.Add(safe_eval_symlinks(resolve_path(p)))
 	}
+	// also when it does not exist yet
+	result.Add(safe_eval_symlinks(resolve_path(domains_conf)))
 	for _, path := range config_paths {
 		path = resolve_path(path)
 		dir := filepath.Dir(path)

@@ -2586,8 +2586,8 @@ use :code:`{sup.index}`. All data available is:
 :code:`active_session_name`
     The name of the kitty session file from which the active window in this tab was created, if any.
 :code:`domain`
-    The :doc:`domain </kittens/daemon>` the active window in this tab belongs to, if any. Either its name, from
-    the :opt:`domain` option or its address.
+    The :doc:`domain </kittens/daemon>` the active window in this tab belongs to, if any. Either its
+    :ref:`alias <domain_aliases>` or its address.
 :code:`num_windows`
     The number of windows in the tab.
 :code:`num_window_groups`
@@ -3177,36 +3177,6 @@ number is specified.  See the help for :option:`kitty --listen-on` for more
 details. Note that this will be ignored unless :opt:`allow_remote_control` is
 set to either: :code:`yes`, :code:`socket` or :code:`socket-only`.
 Changing this option by reloading the config is not supported.
-""",
-)
-
-opt(
-    '+domain',
-    '',
-    option_type='domain',
-    add_to_default=False,
-    long_text="""
-Give a name to a :doc:`domain </kittens/daemon>`, whose windows keep running when kitty
-quits. The name can be used anywhere the address of a domain can, such as
-:option:`launch --domain`. Can be specified multiple times to name multiple
-domains. For example::
-
-    domain work local:work
-    domain shared unix:~/.shared-domain
-    domain server ssh://user@example.com -o Compression=yes
-    domain dev podman://my-container
-    domain web incus://web
-
-Names cannot contain colons or spaces.
-
-To allow all programs in a domain to use :doc:`remote control </remote-control>`,
-no matter what :opt:`allow_remote_control` is set to, put
-:code:`--allow-remote-control` before the name::
-
-    domain --allow-remote-control server ssh://user@example.com
-
-Use this only for domains in which you trust everything, as programs can then run
-any command on the computer kitty is running on. See :ref:`domain_allow_remote_control`.
 """,
 )
 

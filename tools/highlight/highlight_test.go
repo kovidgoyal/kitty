@@ -185,12 +185,16 @@ func describe_tokens(t *testing.T, src string, tokens []token) (ans []string) {
 
 func TestKittyDomainsConfTokens(t *testing.T) {
 	src := strings.Join([]string{
-		"domain ssh://*@prod.* work", "color_scheme Red Alert",
+		"alias box ssh://host -p 22", "domain ssh://*@prod.* work", "color_scheme Red Alert",
 		`copy --glob --dest="a b" --exclude *.jpg --bad 'x y' z`, "include other.conf",
 	}, "\n")
 	actual := describe_tokens(t, src, tokenize_kitty_domains_conf(src))
 	var expected []string
 	e := func(tt TokenType, text string) { expected = append(expected, fmt.Sprintf("%d %s", tt, text)) }
+	e(KeywordDeclaration, "alias")
+	e(NameLabel, "box")
+	e(NameNamespace, "ssh://host")
+	e(LiteralString, "-p 22")
 	e(KeywordDeclaration, "domain")
 	e(NameNamespace, "ssh://*@prod.*")
 	e(NameNamespace, "work")
@@ -216,7 +220,7 @@ func TestKittyConfTokens(t *testing.T) {
 		"# a comment", "font_size 11.5", "  background #1d1f21", "remember_window_size no",
 		"map --when-focus-on 'title:a b' --bad ctrl+a>b launch --type=tab",
 		"mouse_map left click ungrabbed mouse_handle_click link", "include themes/a.conf",
-		"symbol_map U+E0A0 Some Font", "domain box ssh://host -p 22", "font_family Fira",
+		"symbol_map U+E0A0 Some Font", "font_family Fira",
 		"    \\ Code", "scrollback_lines 2000\r", "", "map f1",
 		// keys that are not valid shell words, after quoted option values
 		`map --when-focus-on="title:a b" ' x`, `map --when-focus-on title:"a \" b" " y`, `map --mode m \ z`,
@@ -249,10 +253,6 @@ func TestKittyConfTokens(t *testing.T) {
 	e(KeywordDeclaration, "symbol_map")
 	e(LiteralString, "U+E0A0")
 	e(Literal, "Some Font")
-	e(KeywordDeclaration, "domain")
-	e(NameLabel, "box")
-	e(NameNamespace, "ssh://host")
-	e(LiteralString, "-p 22")
 	e(NameVariable, "font_family")
 	e(LiteralString, "Fira")
 	e(LiteralString, " Code")

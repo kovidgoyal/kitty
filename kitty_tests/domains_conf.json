@@ -1,0 +1,46 @@
+{
+  "conf": [
+    "allow_remote_control no",
+    "alias work local:w",
+    "alias   box   ssh://me@box.test -o A=b",
+    "alias six ssh://[::1]",
+    "alias a:b local:x",
+    "alias . local:x",
+    "alias bad tcp://x",
+    "alias lonely",
+    "domain work ssh://*@prod.* ssh://[::1]",
+    "allow_remote_control YES",
+    "alias later local:later",
+    "domain local:?",
+    "allow_remote_control true",
+    "allow_remote_control maybe",
+    "domain box later",
+    "allow_remote_control y",
+    "domain ssh://*@prod.example.com",
+    "color_scheme Red Alert",
+    "domain exec:x",
+    "allow_remote_control yes"
+  ],
+  "aliases": {
+    "work": "local:w",
+    "box": "ssh://me@box.test -o A=b",
+    "six": "ssh://[::1]",
+    "later": "local:later"
+  },
+  "bad_lines": [5, 6, 7, 8, 14],
+  "allowed": {
+    "local:w": true,
+    "local:ww": false,
+    "local:x": true,
+    "local:later": true,
+    "ssh://me@box.test -o A=b": true,
+    "ssh://me@box.test": false,
+    "ssh://[::1]": true,
+    "ssh://a@prod.net": true,
+    "ssh://a@prod.net -J x": true,
+    "ssh://prod.net": false,
+    "ssh://a@prod.example.com": false,
+    "exec:x sudo sh": true,
+    "exec:y sudo sh": false
+  }
+}

@@ -29,6 +29,9 @@ type DomainSettings struct {
 
 	ShellIntegration, LoginShell, Cwd string
 	Env                               []*EnvInstruction
+
+	// Whether all windows in the domain can use remote control
+	AllowRemoteControl bool
 }
 
 // A change to the environment of programs, from an env line
@@ -94,6 +97,15 @@ func (b *domain_block) parse(key, val string) error {
 		s.LoginShell = val
 	case "cwd":
 		s.Cwd = val
+	case "allow_remote_control":
+		switch strings.ToLower(val) {
+		case "y", "yes", "true":
+			s.AllowRemoteControl = true
+		case "n", "no", "false":
+			s.AllowRemoteControl = false
+		default:
+			return fmt.Errorf("Must be yes or no, not: %s", val)
+		}
 	case "env":
 		x, err := ParseEnvInstruction(val)
 		if err != nil {
@@ -113,31 +125,56 @@ func domain_pattern_matches(pattern, x string) bool {
 	return matched && err == nil
 }
 
-// The settings of the domain with the specified address and names in kitty.conf.
-// As with ssh.conf, the last block that matches is used, on its own.
-func LoadDomainSettings(address string, names []string, paths ...string) (*DomainSettings, []config.ConfigLine, error) {
-	blocks := []*domain_block{{patterns: []string{"*"}}}
+// The contents of domains.conf, which must match kitty/domains_conf.py
+type DomainsConf struct {
+	// The values of the alias lines, as only the domain package can parse addresses
+	Aliases  []string
+	BadLines []config.ConfigLine
+	blocks   []*domain_block
+}
+
+func LoadDomainsConf(paths ...string) (*DomainsConf, error) {
+	ans := &DomainsConf{blocks: []*domain_block{{patterns: []string{"*"}}}}
 	p := config.ConfigParser{LineHandler: func(key, val string) error {
-		if key == "domain" {
-			blocks = append(blocks, &domain_block{patterns: strings.Fields(val)})
-			return nil
+		switch key {
+		case "alias":
+			ans.Aliases = append(ans.Aliases, val)
+		case "domain":
+			ans.blocks = append(ans.blocks, &domain_block{patterns: strings.Fields(val)})
+		default:
+			return ans.blocks[len(ans.blocks)-1].parse(key, val)
 		}
-		return blocks[len(blocks)-1].parse(key, val)
+		return nil
 	}}
 	if err := p.LoadConfig("domains.conf", paths, nil); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	ans.BadLines = p.BadLines()
+	return ans, nil
+}
+
+// The settings of the domain with the specified address and aliases. As with
+// ssh.conf, the last block that matches is used, on its own.
+func (c *DomainsConf) SettingsFor(address string, names []string) *DomainSettings {
 	// also without the options of ssh and the like
 	without_options, _, _ := strings.Cut(address, " ")
 	candidates := append([]string{address, without_options}, names...)
-	for _, b := range slices.Backward(blocks) {
+	for _, b := range slices.Backward(c.blocks) {
 		for _, pattern := range b.patterns {
 			if slices.ContainsFunc(candidates, func(x string) bool { return domain_pattern_matches(pattern, x) }) {
-				return &b.settings, p.BadLines(), nil
+				return &b.settings
 			}
 		}
 	}
-	return &blocks[0].settings, p.BadLines(), nil
+	return &c.blocks[0].settings
+}
+
+func LoadDomainSettings(address string, names []string, paths ...string) (*DomainSettings, []config.ConfigLine, error) {
+	c, err := LoadDomainsConf(paths...)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c.SettingsFor(address, names), c.BadLines, nil
 }
 
 // The files to copy, the errors are for the lines that cannot be used
