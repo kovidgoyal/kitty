@@ -972,16 +972,20 @@ is_ok_to_read_image_fd(const char *path, int fd) {
 
 // Temporary files are removed after reading, so unlike other files only those
 // that can be removed are read. This is part of the protocol and not a policy of
-// the application. Based on the path alone, like is_ok_to_read_image_path().
-static bool
-is_ok_to_read_temp_image_path(const char *path) {
+// the application. Checking the path and opening is one operation, as the path
+// could be changed in between. Returns a file descriptor or -1.
+static int
+open_temp_image_file(const char *path) {
     RAII_PyObject(utils, PyImport_ImportModule("kitty.utils"));
     if (utils) {
-        RAII_PyObject(ret, PyObject_CallMethod(utils, "is_ok_to_read_temp_image_path", "s", path));
-        if (ret) return ret == Py_True;
+        RAII_PyObject(ret, PyObject_CallMethod(utils, "open_temp_image_file", "s", path));
+        if (ret) {
+            const long fd = PyLong_AsLong(ret);
+            if (!PyErr_Occurred()) return (int)fd;
+        }
     }
     PyErr_Print();
-    return false;
+    return -1;
 }
 
 // Open the POSIX shared memory object name for reading. Where shared memory
@@ -1046,23 +1050,23 @@ timespec_to_ns(const struct timespec t, long long *ans) {
     return !__builtin_mul_overflow((long long)t.tv_sec, 1000000000ll, ans) && !__builtin_add_overflow(*ans, (long long)t.tv_nsec, ans);
 }
 
-// Whether the metadata sent by the program is that of the open file. It has to
-// match exactly, so it is compared as text.
+// Whether the metadata sent by the program is that of the file. It has to match
+// exactly, so it is compared as text.
 static bool
-file_metadata_matches(int fd, const char *metadata, size_t metadata_sz) {
-    struct stat s;
-    if (fstat(fd, &s) != 0) return false;
+file_metadata_matches(const struct stat *s, const char *metadata, size_t metadata_sz) {
+    if (!S_ISREG(s->st_mode)) return false;
 #ifdef __APPLE__
-    const struct timespec mtime = s.st_mtimespec, ctime_ = s.st_ctimespec;
+    const struct timespec mtime = s->st_mtimespec, ctime_ = s->st_ctimespec;
 #else
-    const struct timespec mtime = s.st_mtim, ctime_ = s.st_ctim;
+    const struct timespec mtime = s->st_mtim, ctime_ = s->st_ctim;
 #endif
     long long mtime_ns, ctime_ns;
     if (!timespec_to_ns(mtime, &mtime_ns) || !timespec_to_ns(ctime_, &ctime_ns)) return false;
     // Zero means not available, such values are too easy to guess
-    if (!ctime_ns || !s.st_ino) return false;
+    if (!ctime_ns || !s->st_ino) return false;
     char expected[128];
-    const int n = snprintf(expected, sizeof(expected), "%llu:%lld:%lld:%llu:", (unsigned long long)s.st_size, mtime_ns, ctime_ns, (unsigned long long)s.st_ino);
+    const int n =
+        snprintf(expected, sizeof(expected), "%llu:%lld:%lld:%llu:", (unsigned long long)s->st_size, mtime_ns, ctime_ns, (unsigned long long)s->st_ino);
     return n > 0 && (size_t)n == metadata_sz && memcmp(expected, metadata, metadata_sz) == 0;
 }
 
@@ -1081,6 +1085,7 @@ load_image_data_from_file(
     const size_t max_to_read,
     bool *was_opened) {
     const bool is_shm = transmission_type == 's';
+    struct stat s;
     int fd;
     *was_opened = false;
     if (is_shm) {
@@ -1092,11 +1097,18 @@ load_image_data_from_file(
         // opening a file can have side-effects and whether the open succeeds
         // or not tells the client if the file exists, which it must not be
         // able to discover for files it is not allowed to read.
-        if ((transmission_type == 't' && !is_ok_to_read_temp_image_path(fname)) || !is_ok_to_read_image_path(fname)) {
+        if (!is_ok_to_read_image_path(fname)) {
             FAIL_IMAGE_FILE("Refusing to read image file: %s as permission was denied", fname);
             return false;
         }
-        fd = safe_open(fname, O_CLOEXEC | O_RDONLY | O_NONBLOCK, 0); // O_NONBLOCK so that opening a FIFO pipe does not block
+        // The metadata is also checked before opening, so that without it files
+        // are not opened and the time taken does not depend much on whether they exist
+        if (transmission_type == 'F' && (stat(fname, &s) != 0 || !file_metadata_matches(&s, metadata, metadata_sz))) {
+            FAIL_IMAGE_FILE("Refusing to read image file: %s as its metadata does not match", fname);
+            return false;
+        }
+        if (transmission_type == 't') fd = open_temp_image_file(fname);
+        else fd = safe_open(fname, O_CLOEXEC | O_RDONLY | O_NONBLOCK, 0); // O_NONBLOCK so that opening a FIFO pipe does not block
     }
     if (fd == -1) {
         FAIL_IMAGE_FILE("Failed to open file for graphics transmission: %s with error: [%d] %s", fname, errno, strerror(errno));
@@ -1109,7 +1121,7 @@ load_image_data_from_file(
     if (!is_shm && !is_ok_to_read_image_fd(fname, fd)) {
         FAIL_IMAGE_FILE("Refusing to read image file: %s as permission was denied", fname);
         ok = false;
-    } else if (transmission_type == 'F' && !file_metadata_matches(fd, metadata, metadata_sz)) {
+    } else if (transmission_type == 'F' && (fstat(fd, &s) != 0 || !file_metadata_matches(&s, metadata, metadata_sz))) {
         FAIL_IMAGE_FILE("Refusing to read image file: %s as its metadata does not match", fname);
         ok = false;
     } else ok = read_img_file(self, fd, g->data_sz, g->data_offset, max_to_read, is_shm);

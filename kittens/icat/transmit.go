@@ -295,7 +295,8 @@ func transmit_image(imgd *image_data, no_trailing_newline bool) {
 	if f == nil && transfer_by_memory == supported && imgd.frames[0].in_memory_bytes != nil {
 		f = transmit_shm
 	}
-	if f == nil && transfer_by_file == supported {
+	// files can be readable with t=F when the temporary file used for detection is not
+	if f == nil && (transfer_by_file == supported || (use_verified_files && imgd.frames[0].in_memory_bytes == nil)) {
 		f = transmit_file
 	}
 	if f == nil {

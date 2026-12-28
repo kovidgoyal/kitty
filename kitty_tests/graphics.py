@@ -12,6 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
 from typing import cast
+from unittest.mock import patch
 
 from kitty.fast_data_types import base64_decode, base64_encode, load_png_data, shm_unlink, shm_write
 
@@ -627,6 +628,16 @@ class TestGraphics(BaseTest):
         with tempfile.NamedTemporaryFile() as vf:
             vf.write(random_data), vf.flush()
             sl(verified_file_payload(vf.name).decode(), s=1024, v=8, t='F', expecting_data=random_data)
+
+        # The path of a temporary file can be changed after it is resolved, so
+        # no symlinks are followed when opening it
+        from kitty.utils import open_temp_image_file
+
+        with tempfile.TemporaryDirectory() as tdir:
+            link = os.path.join(tdir, 'tty-graphics-protocol-link')
+            os.symlink('/etc/hosts', link)
+            with patch('os.path.realpath', lambda path, **kw: os.fspath(path)):
+                self.ae(open_temp_image_file(link), -1)
 
         # Test loading from POSIX SHM
         name = '/kitty-test-shm'

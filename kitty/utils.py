@@ -661,31 +661,58 @@ def edit_file(path: str = '') -> NoReturn:
     os.execlp(editor[0], *editor)
 
 
+def temp_dirs() -> frozenset[str]:
+    import tempfile
+
+    # /var/shm and /var/run/shm are for shared memory on NetBSD and DragonFly
+    candidates = '/tmp', '/dev/shm', '/var/shm', '/var/run/shm', os.environ.get('TMPDIR', ''), tempfile.gettempdir()
+    return frozenset(os.path.abspath(os.path.realpath(x)) for x in candidates if x)
+
+
 def is_path_in_temp_dir(path: str) -> bool:
     if not path:
         return False
-
-    def abspath(x: str | None) -> str:
-        if x:
-            x = os.path.abspath(os.path.realpath(x))
-        return x or ''
-
-    import tempfile
-
-    path = abspath(path)
-    candidates = frozenset(map(abspath, ('/tmp', '/dev/shm', os.environ.get('TMPDIR', None), tempfile.gettempdir())))
-    for q in candidates:
-        # Whole components are compared so that /tmp does not match /tmpdata
-        if q and (path == q or path.startswith(q.rstrip(os.sep) + os.sep)):
-            return True
-    return False
+    path = os.path.abspath(os.path.realpath(path))
+    # Whole components are compared so that /tmp does not match /tmpdata
+    return any(path == q or path.startswith(q.rstrip(os.sep) + os.sep) for q in temp_dirs())
 
 
-def is_ok_to_read_temp_image_path(path: str) -> bool:
-    """Check if the graphics protocol may read path as a temporary file, without opening it."""
-    # Resolved so that neither symlinks nor .. can be used to refer to other files
-    path = os.path.realpath(path)
-    return 'tty-graphics-protocol' in path and is_path_in_temp_dir(path)
+def open_beneath(root: str, relpath: str) -> int:
+    """Open the file relpath in the directory root for reading, without following any symlinks in relpath.
+
+    Returns a file descriptor or -1.
+    """
+    *dirs, name = relpath.split(os.sep)
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+    try:
+        fd = os.open(root, dir_flags)
+        try:
+            for x in dirs:
+                parent, fd = fd, os.open(x, dir_flags | os.O_NOFOLLOW, dir_fd=fd)
+                os.close(parent)
+            return os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        return -1
+
+
+def open_temp_image_file(path: str) -> int:
+    """Open path if the graphics protocol may read it as a temporary file. Returns a file descriptor or -1."""
+    try:
+        # Resolved so that neither symlinks nor .. can be used to refer to other files
+        path = os.path.realpath(path, strict=True)
+    except OSError:
+        return -1
+    if 'tty-graphics-protocol' not in path:
+        return -1
+    # The shortest one, as the fewer components are trusted the better
+    for root in sorted(temp_dirs(), key=len):
+        prefix = root.rstrip(os.sep) + os.sep
+        if path.startswith(prefix):
+            # path can be changed by now, so no symlinks in it are followed
+            return open_beneath(root, path[len(prefix) :])
+    return -1
 
 
 def resolves_via_magic_dir(path: str) -> bool:

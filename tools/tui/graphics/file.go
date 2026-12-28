@@ -15,6 +15,10 @@ func VerifiedFilePayload(path string) ([]byte, error) {
 	if err := unix.Stat(path, &s); err != nil {
 		return nil, fmt.Errorf("Failed to stat: %s with error: %w", path, err)
 	}
+	// terminals refuse these, as such values are too easy to guess
+	if unix.TimespecToNsec(s.Ctim) == 0 || s.Ino == 0 {
+		return nil, fmt.Errorf("The change time or file id of %s are not available", path)
+	}
 	return fmt.Appendf(nil, "%d:%d:%d:%d:%s", s.Size, unix.TimespecToNsec(s.Mtim), unix.TimespecToNsec(s.Ctim), uint64(s.Ino), path), nil
 }
 

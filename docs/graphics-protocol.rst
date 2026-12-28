@@ -450,7 +450,10 @@ Value of `t`          Meaning
                       :file:`TMPDIR env var if present` and any platform
                       specific temporary directories, and has the string
                       :code:`tty-graphics-protocol` in its full file path. Both
-                      conditions apply to the path after resolving symlinks.
+                      conditions apply to the path after resolving symlinks, and
+                      must hold for the file that is actually read, even if the
+                      path is changed while it is being opened, for example, by
+                      not following symlinks when opening the resolved path.
 ``s``                 A *shared memory object*, which on POSIX systems is a
                       `POSIX shared memory object <https://pubs.opengroup.org/onlinepubs/9699919799/functions/shm_open.html>`_
                       and on Windows is a
@@ -549,8 +552,9 @@ changed after 1970::
     printf '\033_Ga=T,f=100,t=F;%s\033\\' "$payload"
 
 The terminal emulator **must** compare all four fields exactly, with no rounding
-or tolerance, with those of the file it has opened, before reading any of its
-data. It **must** also refuse to read the file if its own value of ``ctime`` or
+or tolerance, both before opening the file, so that a program that does not know
+them cannot cause it to be opened, and with those of the file it has opened,
+before reading any of its data. It **must** also refuse to read the file if its own value of ``ctime`` or
 ``file_id`` is zero, meaning that they are not available. Any mismatch is
 reported with the same error as any other failure to read the file, see below.
 

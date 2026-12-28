@@ -291,7 +291,7 @@ func (self *GraphicsHandler) RenderImagePreview(h *Handler, p *ImagePreview, x, 
 	if self.last_rendered_image.p == p && self.last_rendered_image.width == width && self.last_rendered_image.height == height {
 		return
 	}
-	files_supported := self.files_supported.Load()
+	files_supported := self.files_supported.Load() || self.verified_files_supported.Load()
 
 	if p.custom_metadata.image.Width <= px_width && p.custom_metadata.image.Height <= px_height {
 		if files_supported {

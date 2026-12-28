@@ -391,7 +391,7 @@ func (d *icon_display) transmit(lp *loop.Loop, ii icon_info) (id uint32, err err
 	d.next_id++
 	gc := d.new_command()
 	gc.SetAction(graphics.GRT_action_transmit).SetImageId(id).SetFormat(graphics.GRT_format_png).SetQuiet(graphics.GRT_quiet_silent)
-	if d.files_supported {
+	if d.files_supported || d.verified_files_supported {
 		payload := gc.SetFile(ii.path, d.verified_files_supported)
 		err = gc.WriteWithPayloadToLoop(lp, payload)
 	} else {

@@ -436,8 +436,13 @@ class Placement:
 
 
 def verified_file_payload(path: str) -> bytes:
-    "The payload of a t=F graphics command for the file at path, see the graphics protocol specification"
-    s = os.stat(path)
+    "The payload of a t=F graphics command for the file at path or empty if its metadata is not available"
+    try:
+        s = os.stat(path)
+    except OSError:
+        return b''
+    if not s.st_ctime_ns or not s.st_ino:
+        return b''
     return f'{s.st_size}:{s.st_mtime_ns}:{s.st_ctime_ns}:{s.st_ino}:'.encode() + path.encode(fsenc)
 
 
@@ -476,9 +481,10 @@ class ImageManager:
         gc.s = gc.v = gc.i = 1
         gc.t = 'f'
         self.handler.cmd.gr_command(gc, standard_b64encode(f.name.encode(fsenc)))
-        gc.i = 2
-        gc.t = 'F'
-        self.handler.cmd.gr_command(gc, standard_b64encode(verified_file_payload(f.name)))
+        if payload := verified_file_payload(f.name):
+            gc.i = 2
+            gc.t = 'F'
+            self.handler.cmd.gr_command(gc, standard_b64encode(payload))
 
     def __exit__(self, *a: Any) -> bool | None:
         import shutil
@@ -604,9 +610,9 @@ class ImageManager:
         gc.s = width
         gc.v = height
         gc.i = image_id
-        if self.verified_files_ok:
+        if self.verified_files_ok and (payload := verified_file_payload(rgba_path)):
             gc.t = 'F'
-            self.handler.cmd.gr_command(gc, standard_b64encode(verified_file_payload(rgba_path)))
+            self.handler.cmd.gr_command(gc, standard_b64encode(payload))
         elif self.filesystem_ok:
             gc.t = 'f'
             self.handler.cmd.gr_command(gc, standard_b64encode(rgba_path.encode(fsenc)))

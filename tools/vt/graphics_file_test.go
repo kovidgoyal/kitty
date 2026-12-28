@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kovidgoyal/kitty/tools/utils/images"
+
 	"github.com/kovidgoyal/go-shm/v3"
 )
 
@@ -433,6 +435,32 @@ func TestPathInTempDir(t *testing.T) {
 	}
 	if home, err := os.UserHomeDir(); err == nil && !strings.HasPrefix(home, os.TempDir()) && is_path_in_temp_dir(filepath.Join(home, "x")) {
 		t.Fatal("a path in the home directory is in a temporary directory")
+	}
+}
+
+func TestOpenTempImageFile(t *testing.T) {
+	// the temporary files of the kittens must be readable on every platform
+	tf, err := images.CreateTempInRAM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(tf.Name())
+	_ = tf.Close()
+	f, err := open_temp_image_file(tf.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	// no symlinks are followed below the temporary directory, as the path can change after it is resolved
+	dir := t.TempDir()
+	if err = os.Symlink("/etc", filepath.Join(dir, "dir")); err != nil {
+		t.Fatal(err)
+	}
+	for _, relpath := range []string{"dir", "dir/hosts"} {
+		if f, err := open_beneath(dir, relpath); err == nil {
+			_ = f.Close()
+			t.Fatalf("A symlink was followed: %s", relpath)
+		}
 	}
 }
 
