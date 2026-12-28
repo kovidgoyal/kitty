@@ -5,7 +5,7 @@ import gc
 import os
 import re
 import tempfile
-from base64 import standard_b64encode
+from base64 import standard_b64decode, standard_b64encode
 from unittest.mock import patch
 
 from kitty.launch import EditCmd, EditHandshake, edits_in_flight, parse_edit_message, remote_edit
@@ -161,9 +161,9 @@ class TestEditInKitty(BaseTest):
             for msg in ('', 'junk', f'data:1:0:{request}', 'end:1', 'end:x', 'abort:1'):
                 self.ae(send(msg), '', msg)
             challenge = send('hello')
-            m = re.fullmatch(r'\x1b\[>5599;(\d+)\|', challenge)
+            m = re.fullmatch(r'\x1bP@kitty-edit2\|TOKEN;([A-Za-z0-9+/=]+)\x1b\\', challenge)
             assert m is not None, repr(challenge)
-            token = int(m.group(1))
+            token = int(standard_b64decode(m.group(1)))
             for msg in (f'data:{token + 1}:0:{request}', f'end:{token + 1}'):
                 self.ae(send(msg), '', msg)
             get_boss.return_value.show_error.assert_not_called()

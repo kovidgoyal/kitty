@@ -1814,8 +1814,9 @@ edits_in_flight: dict[int, EditCmd] = {}
 # The terminal replies of the edit2 protocol, see tools/cmd/edit_in_kitty. Any
 # output can contain its requests, and what is sent in reply is read by whatever
 # is running in the window, so replies must not contain newlines or carriage
-# returns, which would submit what has been typed at a shell prompt.
-EDIT2_CHALLENGE_CODE = 5599
+# returns, which would submit what has been typed at a shell prompt. A shell
+# reads the start of a DCS as a key binding, which can for example replace the
+# line with one from history, but without a newline nothing is run.
 
 
 def write_edit2_data(window: Window, data_type: str, data: bytes = b'') -> None:
@@ -1852,8 +1853,7 @@ class EditHandshake:
             # does not stop the program that is sending its request
             if self.token is None:
                 self.token = secrets.randbits(63)
-            # CSI as that is what disturbs shell prompts the least
-            window.write_to_child(f'\x1b[>{EDIT2_CHALLENGE_CODE};{self.token}|')
+            write_edit2_data(window, 'TOKEN', str(self.token).encode())
             return
         token_text, _, payload = rest.partition(':')
         try:

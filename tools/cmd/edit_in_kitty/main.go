@@ -33,19 +33,22 @@ type OnDataCallback = func(data_type string, data []byte) error
 // to be sent back with the request, and nothing it sends contains newlines, see
 // EditHandshake in kitty/launch.py
 const edit2_prefix = "@kitty-edit2|"
-const edit2_challenge_prefix = ">5599;"
 
 func edit2_message(body string) string {
 	return "\x1bP" + edit2_prefix + body + "\x1b\\"
 }
 
-// The token in a CSI that is a challenge from kitty
-func parse_challenge(csi string) (token string, ok bool) {
-	if rest, found := strings.CutPrefix(csi, edit2_challenge_prefix); found {
-		if token, found = strings.CutSuffix(rest, "|"); found {
-			if _, err := strconv.ParseUint(token, 10, 64); err == nil {
-				return token, true
-			}
+// A reply from kitty, without the DCS prefix. The payload is base64 encoded.
+func parse_reply(reply []byte) (data_type string, payload []byte) {
+	t, payload, _ := bytes.Cut(reply, []byte{';'})
+	return string(t), payload
+}
+
+// The token in the payload of a TOKEN reply
+func parse_token(payload []byte) (token string, ok bool) {
+	if b, err := base64.StdEncoding.DecodeString(string(payload)); err == nil {
+		if _, err = strconv.ParseUint(string(b), 10, 64); err == nil {
+			return string(b), true
 		}
 	}
 	return "", false
@@ -151,7 +154,7 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 
 	lp.OnInitialize = func() (string, error) {
 		// Every terminal answers the device attributes query, so if its answer
-		// arrives before a challenge, the edit2 protocol is not supported
+		// arrives before a token, the edit2 protocol is not supported
 		lp.QueueWriteString(edit2_message("hello") + "\x1b[c")
 		return "", nil
 	}
@@ -164,20 +167,23 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 		lp.QueueWriteString("\x1bP@kitty-edit|\x1b\\")
 	}
 
-	handle_edit2_reply := func(reply []byte) error {
-		data_type, payload, _ := bytes.Cut(reply, []byte{';'})
-		if string(data_type) == "DONE" {
+	handle_edit2_reply := func(data_type string, payload []byte) error {
+		// other types, such as the token sent in reply to a hello printed by
+		// something else, must not be treated as the contents of the file
+		switch data_type {
+		case "DONE":
 			lp.QueueWriteString("DONE\r\n")
 			exit_code = parse_exit_code(payload)
 			lp.Quit(exit_code)
-			return nil
+		case "UPDATE":
+			lp.QueueWriteString("UPDATE\r\n")
+			b, err := base64.StdEncoding.DecodeString(utils.UnsafeBytesToString(payload))
+			if err != nil {
+				return nil
+			}
+			return on_data(data_type, b)
 		}
-		lp.QueueWriteString(string(data_type) + "\r\n")
-		b, err := base64.StdEncoding.DecodeString(utils.UnsafeBytesToString(payload))
-		if err != nil {
-			return nil
-		}
-		return on_data(string(data_type), b)
+		return nil
 	}
 
 	lp.OnEscapeCode = func(etype loop.EscapeCodeType, payload []byte) error {
@@ -186,21 +192,27 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 		}
 		switch etype {
 		case loop.CSI:
-			if token != "" {
+			if token == "" && bytes.HasPrefix(payload, []byte{'?'}) && bytes.HasSuffix(payload, []byte{'c'}) {
+				send_using_old_protocol()
+			}
+		case loop.DCS:
+			reply, found := bytes.CutPrefix(payload, []byte(edit2_prefix))
+			if !found {
 				return nil
 			}
-			if t, ok := parse_challenge(string(payload)); ok {
+			data_type, data := parse_reply(reply)
+			if token != "" {
+				return handle_edit2_reply(data_type, data)
+			}
+			if data_type != "TOKEN" {
+				return nil
+			}
+			if t, ok := parse_token(data); ok {
 				token = t
 				send_in_chunks(data_to_send, func(chunk_num int, chunk string) {
 					lp.QueueWriteString(edit2_message("data:" + token + ":" + strconv.Itoa(chunk_num) + ":" + chunk))
 				})
 				lp.QueueWriteString(edit2_message("end:" + token))
-			} else if bytes.HasPrefix(payload, []byte{'?'}) && bytes.HasSuffix(payload, []byte{'c'}) {
-				send_using_old_protocol()
-			}
-		case loop.DCS:
-			if reply, found := bytes.CutPrefix(payload, []byte(edit2_prefix)); found && token != "" {
-				return handle_edit2_reply(reply)
 			}
 		}
 		return nil

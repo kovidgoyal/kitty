@@ -30,3 +30,15 @@ func TestEditInKittyLaunchArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestEditInKittyParseToken(t *testing.T) {
+	data_type, payload := parse_reply([]byte("TOKEN;MTIz"))
+	if token, ok := parse_token(payload); data_type != "TOKEN" || !ok || token != "123" {
+		t.Fatalf("Failed to parse the token reply: %#v %#v %v", data_type, token, ok)
+	}
+	for _, bad := range []string{"", "!!!", "YWJj", "LTE="} {
+		if token, ok := parse_token([]byte(bad)); ok {
+			t.Fatalf("Accepted an invalid token: %#v from %#v", token, bad)
+		}
+	}
+}
