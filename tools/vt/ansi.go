@@ -460,7 +460,8 @@ func is_erased_exactly(cells []Cell, x, text_limit uint) bool {
 func (self *ANSIState) write_exact_blanks(line Line, x, limit, text_limit uint) uint {
 	cells := line.Cells
 	end := x + 1
-	// the run ends before the next image placement, which is written before its cell
+	// The run ends before the next image placement, so that the ones up to it
+	// are written by write_exact_pending(), which drops those at the end of the line
 	for end < limit && is_erased_exactly(cells, end, text_limit) && cells[end].W2.Style_idx() == cells[x].W2.Style_idx() &&
 		(len(self.placements) == 0 || end < uint(self.placements[0].column)) {
 		end++
@@ -578,6 +579,14 @@ func (self *ANSIState) finish_line(line Line, continues_previous_line, continued
 		for i, c := range line.Cells {
 			if c.Ch == 0 && c.W2.Is_multicell() == 0 {
 				self.close_multicell()
+				if self.ExactCells {
+					// The current style can be that of the cells not written,
+					// while erasing leaves the cell with its own
+					if cs := *line.Style(uint(i)); cs != self.prev_style {
+						self.write_sgr(style_as_sgr(&cs, &self.prev_style))
+						self.prev_style = cs
+					}
+				}
 				self.Output = append(self.Output, ' ')
 				if self.ExactCells {
 					// the cell is blank, so erase the space

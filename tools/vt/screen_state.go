@@ -185,6 +185,9 @@ func (w *state_writer) lines(main bool) {
 		a.bidi_row_start(line)
 		a.WriteLine(line, 0, uint(len(line.Cells)), 0, true)
 		a.bidi_row_end(continued && y+1 < count)
+		// The controls of a paragraph that starts in the next line are written
+		// before its text, which must be done with the cursor in that line
+		bidi_starts_below := continued && y+1 < count && a.bidi_open == 0 && s.range_line(first+y+1).Attrs.Bidi_stamp() != 0
 		if len(a.Output) > 0 {
 			w.sb.WriteString("\x1b[m")
 		}
@@ -193,7 +196,7 @@ func (w *state_writer) lines(main bool) {
 			// The rows the wrapping char passed over that have nothing of
 			// their own are not written, the cursor is moved back to the
 			// others
-			if n := w.blank_wrapped_cell(first+y, first+count); n > 1 {
+			if n := w.blank_wrapped_cell(first+y, first+count, bidi_starts_below); n > 1 {
 				j := 1
 				for j < n && len(w.row_placements(w.grman(), first+y+j)) == 0 && !has_own_content(line, s.range_line(first+y+j), j) {
 					j++
@@ -295,8 +298,9 @@ func has_own_content(line, below Line, n int) bool {
 // cells, otherwise by a wide char that does not fit in the last one, which is
 // then erased from where it wrapped to. In the latter case, returns the number
 // of rows the cursor moved down by, zero otherwise. y is the row of the line and
-// end the one after the last row.
-func (w *state_writer) blank_wrapped_cell(y, end int) int {
+// end the one after the last row. With move_first the cursor is moved to the next
+// line even when its first char would wrap the line.
+func (w *state_writer) blank_wrapped_cell(y, end int, move_first bool) int {
 	line, next := w.s.range_line(y), w.s.range_line(y+1)
 	x := uint(len(line.Cells)) - 1
 	c := &line.Cells[x]
@@ -309,7 +313,7 @@ func (w *state_writer) blank_wrapped_cell(y, end int) int {
 		for blank > 0 && line.Cells[blank-1].is_blank() {
 			blank--
 		}
-		if _, width := multicell_char_columns(next.Cells, 0); width > x+1-blank {
+		if _, width := multicell_char_columns(next.Cells, 0); width > x+1-blank && !move_first {
 			w.csi("%dG", blank+1)
 			return 0
 		}

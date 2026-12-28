@@ -142,6 +142,47 @@ func TestWriteStateREPWithRestoredCursor(t *testing.T) {
 // its state are in the same state. Returns false without checking when the
 // cursor waits to wrap after a blank cell, which a new screen gets as a space,
 // as the cursor gets there by drawing the cell.
+// The cells and attributes of the rows of both screens and of the history,
+// which the text in state_dump() does not fully show, such as whether a cell is
+// empty or has a space, and the style of the cells at the end of a row
+func cells_dump(s *Screen) string {
+	var b strings.Builder
+	original := s.linebuf
+	defer func() { s.linebuf = original }()
+	for _, lb := range []*LineBuf{s.main_linebuf, s.alt_linebuf} {
+		s.linebuf = lb
+		first := 0
+		if lb == s.main_linebuf {
+			first = -int(s.historybuf.Count())
+		}
+		for y := first; y < int(s.lines); y++ {
+			line := s.range_line(y)
+			fmt.Fprintf(&b, "row %d prompt: %d bidi: %d:", y, line.Attrs.Prompt_kind(), line.Attrs.Bidi_stamp())
+			for x := range line.Cells {
+				c := &line.Cells[x]
+				text, id := string(s.text_of_cell(c)), c.W1.Hyperlink_id()
+				link := ""
+				// an empty cell with a hyperlink is written as a space
+				if id != 0 && (c.Ch == 0 || text == " ") {
+					text = " "
+				} else if id != 0 {
+					link = s.Hyperlinks.Get(id, false)
+				}
+				fmt.Fprintf(&b, " [%q %+v %q", text, *line.Style(uint(x)), link)
+				if c.W2.Is_multicell() != 0 {
+					fmt.Fprintf(&b, " multicell: %d %d %d,%d", c.W1.Scale(), c.W2.Width(), c.W2.X(), c.W2.Y())
+				}
+				if c.W1.Next_char_was_wrapped() != 0 {
+					b.WriteString(" wrapped")
+				}
+				b.WriteString("]")
+			}
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
 func check_state_round_trip(t *testing.T, name string, cols, lines, scrollback uint, input string) bool {
 	t.Helper()
 	screen := func() *Screen {
@@ -168,7 +209,7 @@ func check_state_round_trip(t *testing.T, name string, cols, lines, scrollback u
 		// it cannot be reproduced, see last_graphic_char()
 		b.last_graphic_char = a.last_graphic_char
 	}
-	if want, got := state_dump(a), state_dump(b); want != got {
+	if want, got := state_dump(a)+cells_dump(a), state_dump(b)+cells_dump(b); want != got {
 		wl, gl := strings.Split(want, "\n"), strings.Split(got, "\n")
 		for i := range min(len(wl), len(gl)) {
 			if wl[i] != gl[i] {
@@ -227,6 +268,9 @@ func TestWriteState(t *testing.T) {
 		{"image before scaled text", 4, 5, 0, "\x1b_Ga=T,f=24,s=1,v=1,i=5,c=2,r=2,q=2;AAAA\x1b\\\x1b]66;s=4:n=1:d=2;fg\x1b\\"},
 		{"empty cell with a hyperlink", 3, 2, 0, "\x1b]8;;http://a\x1b\\🎉\b\x1b[K\t"},
 		{"flag before empty cells with a hyperlink", 2, 4, 0, "\x1b]8;;http://a\x1b\\🇮\b\x1b[@abcdefg"},
+		{"empty cell of a row with no text after styled scaled text", 5, 3, 0, "\x1b[44m\x1b]66;s=2;ab\x1b\\ \t"},
+		{"empty cell of a row with no text after unstyled text", 5, 3, 2, "\x1b[41m\x1b]66;s=2;ab\x1b\\c\x1b[m\t"},
+		{"bidi row started by a wide char that wraps after empty cells", 5, 2, 0, "日本❤️\x1b[8h\x1b[3b"},
 		{"margins and origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[2;3Hx"},
 		{"saved cursor in origin mode", 10, 6, 10, "abc\x1b[2;5r\x1b[?6h\x1b[3;3H\x1b7\x1b[?6l\x1b[r\x1b[H"},
 		{"saved cursor waiting to wrap after a blank cell", 5, 3, 5, "abcde\x1b7\x1b[1;5H\x1b[X\x1b[H"},
