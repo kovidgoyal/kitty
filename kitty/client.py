@@ -238,6 +238,10 @@ def report_device_status(x: int, private: bool) -> None:
     write(f'{CSI}{"?" if private else ""}{x}n')
 
 
+def screen_mark_tab_cells(count: int, tab: int) -> None:
+    write(f'{CSI}={count};{tab}w')
+
+
 def screen_decsace(mode: int) -> None:
     write(f'{CSI}{mode}*x')
 

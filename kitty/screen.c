@@ -5279,6 +5279,32 @@ screen_backspace(Screen *self) {
 }
 
 void
+screen_mark_tab_cells(Screen *self, unsigned int count, unsigned int tab) {
+    // Turn the spaces in the count cells before the cursor into those of a tab,
+    // the first of them being the tab cell, covering tab - 1 cells, when tab is
+    // non-zero. See docs/misc-protocol.rst
+    const index_type end = MIN(self->cursor->x, self->columns);
+    count = MIN(count, end);
+    if (!count) return;
+    CPUCell *cells = linebuf_cpu_cells_for_line(self->linebuf, self->cursor->y);
+    for (index_type x = end - count; x < end; x++) {
+        CPUCell *c = cells + x;
+        const bool is_tab_cell = tab && x == end - count;
+        if (c->is_multicell || !cell_is_char(c, ' ')) continue;
+        c->natural_width = !is_tab_cell;
+        if (is_tab_cell) {
+            self->lc->count = 2;
+            self->lc->chars[0] = '\t';
+            self->lc->chars[1] = MIN(tab - 1, (unsigned)UINT16_MAX);
+            c->ch_or_idx = tc_get_or_insert_chars(self->text_cache, self->lc);
+            c->ch_is_idx = true;
+        }
+    }
+    linebuf_mark_line_dirty(self->linebuf, self->cursor->y);
+    self->is_dirty = true;
+}
+
+void
 screen_tab(Screen *self) {
     // Move to the next tab space, or the end of the screen if there aren't anymore left.
     unsigned int found = 0;

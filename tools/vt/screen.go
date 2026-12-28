@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
@@ -356,6 +357,33 @@ func (self *Screen) SetMargins(top, bottom uint) {
 		self.margin_top, self.margin_bottom = top, bottom
 		self.CursorPosition(1, 1)
 	}
+}
+
+// Turn the spaces in the count cells before the cursor into those of a tab, the
+// first of them being the tab cell, covering tab - 1 cells, when tab is
+// non-zero. See docs/misc-protocol.rst
+func (self *Screen) MarkTabCells(count, tab uint) {
+	end := min(self.Cursor.X, self.columns)
+	count = min(count, end)
+	if count == 0 {
+		return
+	}
+	cells := self.linebuf.cells_for_line(self.Cursor.Y)
+	for x := end - count; x < end; x++ {
+		c := &cells[x]
+		is_tab_cell := tab > 0 && x == end-count
+		if c.W2.Is_multicell() != 0 || !c.IsChar(' ') {
+			continue
+		}
+		c.W2.Set_natural_width(b2u8(!is_tab_cell))
+		if is_tab_cell {
+			c.Ch = Ch(0)
+			c.Ch.Set_ch_or_idx(self.text_cache.GetOrInsertChars([]rune{'\t', rune(min(tab-1, math.MaxUint16))}))
+			c.Ch.Set_is_idx(1)
+		}
+	}
+	self.linebuf.MarkLineDirty(self.Cursor.Y)
+	self.IsDirty = true
 }
 
 func (self *Screen) Tab() {

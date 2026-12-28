@@ -1516,6 +1516,10 @@ dispatch_csi(PS *self) {
             }
             REPORT_ERROR("Unknown CSI r sequence with start and end modifiers: '%c' '%c' and %u parameters", start_modifier, end_modifier, num_params);
             break;
+        case 'w':
+            if (start_modifier == '=' && !end_modifier) { CALL_CSI_HANDLER2(screen_mark_tab_cells, 0, 0); }
+            REPORT_ERROR("Unknown CSI w sequence with start and end modifiers: '%c' '%c'", start_modifier, end_modifier);
+            break;
         case 'x':
             if (!start_modifier && end_modifier == '*') { CALL_CSI_HANDLER1(screen_decsace, 0); }
             REPORT_ERROR("Unknown CSI x sequence with start and end modifiers: '%c' '%c'", start_modifier, end_modifier);

@@ -320,6 +320,7 @@ func (r *recorder) SetKeyEncodingFlags(flags uint, how uint) {
 func (r *recorder) PushKeyEncodingFlags(flags uint)  { r.add("screen_push_key_encoding_flags", flags) }
 func (r *recorder) PopKeyEncodingFlags(count uint)   { r.add("screen_pop_key_encoding_flags", count) }
 func (r *recorder) SetMargins(top uint, bottom uint) { r.add("screen_set_margins", top, bottom) }
+func (r *recorder) MarkTabCells(count, tab uint)     { r.add("screen_mark_tab_cells", count, tab) }
 func (r *recorder) DECSACE(n uint)                   { r.add("screen_decsace", n) }
 func (r *recorder) SetBidiDirection(direction uint, flags uint) {
 	r.add("screen_set_bidi_direction", direction, flags)

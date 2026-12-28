@@ -436,6 +436,15 @@
       {"ops": [["resize", 4, 20]], "as_text": {"": "abc\t     indented\n\n\n"}},
       {"comment": "typed over the cells of a tab", "screen": {"cols": 20, "lines": 4}, "input": "abc\\tZ\\x1b[1;5H  Q", "as_text": {"": "abc\t  Q Z\n\n\n"}}
     ]},
+    {"name": "marking_tab_cells", "steps": [
+      {"comment": "a tab cell and the cells it covers", "screen": {"cols": 10, "lines": 4}, "input": "a    \\x1b[=4;4wb", "as_text": {"": "a\tb\n\n\n"}, "cursor": {"x": 6, "y": 0}},
+      {"comment": "split between two lines", "screen": {"cols": 5, "lines": 4}, "input": "abc  \\x1b[=2;5w   \\x1b[=3wZ", "as_text": {"": "abc\tZ\n\n"}},
+      {"comment": "in the last column, with the cursor waiting to wrap", "screen": {"cols": 5, "lines": 4}, "input": "abcd \\x1b[=1;3w  \\x1b[=2wZ", "as_text": {"": "abcd\tZ\n\n"}},
+      {"comment": "only spaces are changed", "screen": {"cols": 10, "lines": 4}, "input": "a xy \\x1b[=9;9w|", "as_text": {"": "a xy |\n\n\n"}},
+      {"comment": "the count stops at the start of the line", "screen": {"cols": 10, "lines": 4}, "input": "  \\x1b[=99;2w|", "as_text": {"": "\t|\n\n\n"}},
+      {"comment": "multicell chars are not changed", "screen": {"cols": 10, "lines": 4}, "input": "\\x1b]66;w=2; \\x07\\x1b[=2;2w|", "as_text": {"": " |\n\n\n"}},
+      {"comment": "nothing to do at the start of a line", "screen": {"cols": 10, "lines": 4}, "input": "\\x1b[=2;2w|", "as_text": {"": "|\n\n\n"}, "cursor": {"x": 1, "y": 0}}
+    ]},
     {"name": "selecting_blanks_at_the_end_of_wrapped_lines", "screen": {"cols": 40, "lines": 6, "scrollback": 5}, "steps": [
       {"comment": "Blanks at the wrap", "screen": {}, "input": "left\\x1b[17Gright"},
       {"ops": [["resize", 6, 9], ["start_selection", 0, 0], ["update_selection", 8, 5, false], ["text_for_selection"]], "result": ["left     ", "       ri", "ght"]},
