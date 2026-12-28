@@ -224,10 +224,6 @@ var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 			for e > 1 && is_punctuation(char_before(text, e)) { // remove trailing punctuation
 				e--
 			}
-			// reStructuredText URLs
-			if e > 3 && text[e-2:e] == "`_" {
-				e -= 2
-			}
 			return s, e
 		},
 
