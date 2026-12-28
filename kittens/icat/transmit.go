@@ -159,11 +159,17 @@ func transmit_file(imgd *image_data, frame_num int, frame *image_frame) (err err
 		fname = f.Name()
 	}
 	gc := gc_for_image(imgd, frame_num, frame)
-	gc.SetTransmission(utils.IfElse(is_temp, graphics.GRT_transmission_tempfile, graphics.GRT_transmission_file))
+	var payload []byte
+	if is_temp {
+		gc.SetTransmission(graphics.GRT_transmission_tempfile)
+		payload = utils.UnsafeStringToBytes(fname)
+	} else {
+		payload = gc.SetFile(fname, use_verified_files)
+	}
 	if data_size > 0 {
 		gc.SetDataSize(uint64(data_size))
 	}
-	return gc.WriteWithPayloadTo(os.Stdout, utils.UnsafeStringToBytes(fname))
+	return gc.WriteWithPayloadTo(os.Stdout, payload)
 }
 
 func transmit_stream(imgd *image_data, frame_num int, frame *image_frame) (err error) {

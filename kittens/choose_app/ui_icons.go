@@ -221,7 +221,10 @@ type icon_display struct {
 	detection_done  bool
 	files_supported bool
 	detection_id    uint32
-	temp_files      []string
+
+	verified_files_supported bool
+	verified_detection_id    uint32
+	temp_files               []string
 
 	next_id     uint32
 	transmitted map[string]uint32 // rendered icon path -> image id
@@ -269,12 +272,21 @@ func (d *icon_display) Initialize(lp *loop.Loop) {
 	}
 	d.detection_id = d.next_id
 	d.next_id++
+	d.verified_detection_id = d.next_id
+	d.next_id++
 	// Sent before the graphics protocol query, so that its reply, if any,
 	// is received before the reply to that query
 	lp.QueueWriteString(glyphs.SupportQuery)
-	gc := d.new_command()
-	gc.SetTransmission(graphics.GRT_transmission_tempfile).SetAction(graphics.GRT_action_query).SetImageId(d.detection_id).SetDataWidth(1).SetDataHeight(1).SetFormat(graphics.GRT_format_rgb)
-	_ = gc.WriteWithPayloadToLoop(lp, []byte(tf.Name()))
+	query := func(id uint32, t graphics.GRT_t, payload []byte) {
+		gc := d.new_command()
+		gc.SetTransmission(t).SetAction(graphics.GRT_action_query).SetImageId(id).SetDataWidth(1).SetDataHeight(1).SetFormat(graphics.GRT_format_rgb)
+		_ = gc.WriteWithPayloadToLoop(lp, payload)
+	}
+	// before the t=t query, which removes the file
+	if payload, err := graphics.VerifiedFilePayload(tf.Name()); err == nil {
+		query(d.verified_detection_id, graphics.GRT_transmission_verified_file, payload)
+	}
+	query(d.detection_id, graphics.GRT_transmission_tempfile, []byte(tf.Name()))
 }
 
 // HandleGraphicsCommand processes responses from the terminal, returning
@@ -284,6 +296,9 @@ func (d *icon_display) HandleGraphicsCommand(gc *graphics.GraphicsCommand) bool 
 		d.detection_done = true
 		d.files_supported = gc.ResponseMessage() == "OK"
 		return true
+	}
+	if gc.ImageId() == d.verified_detection_id && !d.detection_done {
+		d.verified_files_supported = gc.ResponseMessage() == "OK"
 	}
 	return false
 }
@@ -377,8 +392,8 @@ func (d *icon_display) transmit(lp *loop.Loop, ii icon_info) (id uint32, err err
 	gc := d.new_command()
 	gc.SetAction(graphics.GRT_action_transmit).SetImageId(id).SetFormat(graphics.GRT_format_png).SetQuiet(graphics.GRT_quiet_silent)
 	if d.files_supported {
-		gc.SetTransmission(graphics.GRT_transmission_file)
-		err = gc.WriteWithPayloadToLoop(lp, []byte(ii.path))
+		payload := gc.SetFile(ii.path, d.verified_files_supported)
+		err = gc.WriteWithPayloadToLoop(lp, payload)
 	} else {
 		var data []byte
 		if data, err = os.ReadFile(ii.path); err != nil {

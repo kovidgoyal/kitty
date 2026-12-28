@@ -55,6 +55,9 @@ const (
 
 var transfer_by_file, transfer_by_memory transfer_mode
 
+// Whether the terminal supports t=F, only known when support was detected
+var use_verified_files bool
+
 var files_channel chan input_arg
 var output_channel chan *image_data
 var num_of_items int
@@ -283,7 +286,7 @@ func main(cmd *cli.Command, o *Options, args []string) (rc int, err error) {
 	}
 
 	if passthrough_mode == no_passthrough && (opts.TransferMode == "detect" || opts.DetectSupport) {
-		memory, files, direct, err := DetectSupport(time.Duration(opts.DetectionTimeout * float64(time.Second)))
+		memory, files, verified_files, direct, err := DetectSupport(time.Duration(opts.DetectionTimeout * float64(time.Second)))
 		if err != nil {
 			return 1, err
 		}
@@ -296,6 +299,7 @@ func main(cmd *cli.Command, o *Options, args []string) (rc int, err error) {
 		} else {
 			transfer_by_memory = unsupported
 		}
+		use_verified_files = verified_files
 		if files {
 			transfer_by_file = supported
 		} else {

@@ -621,6 +621,13 @@ class TestGraphics(BaseTest):
                 self.ae(pl(path, s=1, v=1, t='t'), generic_error, path)
                 self.assertTrue(os.path.lexists(path), f'{path} was deleted')
 
+        # The payload that the Python kittens use for t=F
+        from kittens.tui.images import verified_file_payload
+
+        with tempfile.NamedTemporaryFile() as vf:
+            vf.write(random_data), vf.flush()
+            sl(verified_file_payload(vf.name).decode(), s=1024, v=8, t='F', expecting_data=random_data)
+
         # Test loading from POSIX SHM
         name = '/kitty-test-shm'
         shm_write(name, random_data)

@@ -435,11 +435,18 @@ class Placement:
         self.y = y
 
 
+def verified_file_payload(path: str) -> bytes:
+    "The payload of a t=F graphics command for the file at path, see the graphics protocol specification"
+    s = os.stat(path)
+    return f'{s.st_size}:{s.st_mtime_ns}:{s.st_ctime_ns}:{s.st_ino}:'.encode() + path.encode(fsenc)
+
+
 class ImageManager:
     def __init__(self, handler: HandlerType):
         self.image_id_counter = count()
         self.handler = handler
         self.filesystem_ok: bool | None = None
+        self.verified_files_ok = False
         self.image_data: dict[str, ImageData] = {}
         self.failed_images: dict[str, Exception] = {}
         self.converted_images: dict[ImageKey, ImageKey] = {}
@@ -452,7 +459,7 @@ class ImageManager:
 
     @property
     def next_image_id(self) -> int:
-        return next(self.image_id_counter) + 2
+        return next(self.image_id_counter) + 3  # 1 and 2 are used to detect support
 
     @property
     def screen_size(self) -> ScreenSize:
@@ -469,6 +476,9 @@ class ImageManager:
         gc.s = gc.v = gc.i = 1
         gc.t = 'f'
         self.handler.cmd.gr_command(gc, standard_b64encode(f.name.encode(fsenc)))
+        gc.i = 2
+        gc.t = 'F'
+        self.handler.cmd.gr_command(gc, standard_b64encode(verified_file_payload(f.name)))
 
     def __exit__(self, *a: Any) -> bool | None:
         import shutil
@@ -499,6 +509,9 @@ class ImageManager:
             image_id = 0
         if image_id == 1:
             self.filesystem_ok = payload == 'OK'
+            return
+        if image_id == 2:
+            self.verified_files_ok = payload == 'OK'
             return
         if not image_id:
             return
@@ -591,7 +604,10 @@ class ImageManager:
         gc.s = width
         gc.v = height
         gc.i = image_id
-        if self.filesystem_ok:
+        if self.verified_files_ok:
+            gc.t = 'F'
+            self.handler.cmd.gr_command(gc, standard_b64encode(verified_file_payload(rgba_path)))
+        elif self.filesystem_ok:
             gc.t = 'f'
             self.handler.cmd.gr_command(gc, standard_b64encode(rgba_path.encode(fsenc)))
         else:

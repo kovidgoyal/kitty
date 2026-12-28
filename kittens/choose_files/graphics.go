@@ -30,6 +30,8 @@ func (p placement) equal(o placement) bool {
 type GraphicsHandler struct {
 	running_in_tmux                     bool
 	image_id_counter, detection_file_id uint32
+	detection_verified_file_id          uint32
+	verified_files_supported            atomic.Bool
 	files_to_delete                     []string
 	files_supported                     atomic.Bool
 	last_rendered_image                 struct {
@@ -74,6 +76,10 @@ func (self *GraphicsHandler) Initialize(lp *loop.Loop) error {
 		tf, err := images.CreateTempInRAM()
 		if err == nil {
 			if _, err = tf.Write([]byte{1, 2, 3}); err == nil {
+				// before the t=t query, which removes the file
+				if payload, err := graphics.VerifiedFilePayload(tf.Name()); err == nil {
+					self.detection_verified_file_id = g(graphics.GRT_transmission_verified_file, string(payload))
+				}
 				self.detection_file_id = g(graphics.GRT_transmission_tempfile, tf.Name())
 				self.files_to_delete = append(self.files_to_delete, tf.Name())
 			}
@@ -120,6 +126,10 @@ func (self *GraphicsHandler) HandleGraphicsCommand(gc *graphics.GraphicsCommand)
 	case self.detection_file_id:
 		if gc.ResponseMessage() == "OK" {
 			self.files_supported.Store(true)
+		}
+	case self.detection_verified_file_id:
+		if gc.ResponseMessage() == "OK" {
+			self.verified_files_supported.Store(true)
 		}
 	}
 
@@ -181,9 +191,9 @@ func transmit_by_escape_code(lp *loop.Loop, frame []byte, gc *graphics.GraphicsC
 	}
 }
 
-func transmit_by_file(lp *loop.Loop, frame_path []byte, gc *graphics.GraphicsCommand) {
-	gc.SetTransmission(graphics.GRT_transmission_file)
-	_ = gc.WriteWithPayloadToLoop(lp, frame_path)
+func transmit_by_file(lp *loop.Loop, frame_path string, verified bool, gc *graphics.GraphicsCommand) {
+	payload := gc.SetFile(frame_path, verified)
+	_ = gc.WriteWithPayloadToLoop(lp, payload)
 }
 
 func (self *GraphicsHandler) transmit(lp *loop.Loop, img *images.ImageData, m *images.SerializableImageMetadata, cached_data map[string]string) {
@@ -223,7 +233,7 @@ func (self *GraphicsHandler) transmit(lp *loop.Loop, img *images.ImageData, m *i
 			transmit_by_escape_code(lp, data, gc)
 		} else {
 			path := cached_data[IMAGE_DATA_PREFIX+strconv.Itoa(frame_num)]
-			transmit_by_file(lp, utils.UnsafeStringToBytes(path), gc)
+			transmit_by_file(lp, path, self.verified_files_supported.Load(), gc)
 		}
 		if is_animated {
 			switch frame_num {
