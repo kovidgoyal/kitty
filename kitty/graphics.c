@@ -3016,6 +3016,8 @@ handle_remove_id_command(GraphicsManager *self, bool *is_dirty, Image *img) {
         set_command_failed_response("EINVAL", "Cannot remove the id of an image that has virtual placements");
         return;
     }
+    // the rest of an upload cannot refer to the image
+    if (self->currently_loading.loading_for.image_id == img->internal_id) free_load_data(&self->currently_loading);
     for (ref_map_itr ri = vt_first(&img->refs_by_internal_id); !vt_is_end(ri);) {
         ImageRef *ref = ri.data->val;
         // those of virtual placements that are gone, which are no longer rendered

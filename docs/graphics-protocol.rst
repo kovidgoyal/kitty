@@ -1134,7 +1134,8 @@ Its placements, including those relative to them or that they are relative to,
 and its animation, if any, are not changed, but its placements no longer have
 placement ids. No command can refer to it, and its id can be used for another
 image. Without placements it could never be displayed again, so an image that
-has none is deleted, along with its data.
+has none is deleted, along with its data. If data for the image is being
+transmitted in chunks, the transmission is aborted, as with the delete commands.
 
 The reply, unless suppressed with the ``q`` key, is ``OK``, with the id the
 image had, and the number if it was specified. If there is no such image, the

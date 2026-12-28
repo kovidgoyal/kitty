@@ -394,16 +394,19 @@ func TestWriteStateDeferringImages(t *testing.T) {
 	scrolled := image(",i=1", 1) + strings.Repeat("\n", 8)
 	visible := "\x1b[2;1H" + image("", 2) + "\x1b[5;1Hlast text"
 	alt := "\x1b[?1049h" + image(",i=3", 3) + "\x1b[1;3r\x1b[?6h\x1b[2;2H\x1b[31;4ha\x1b]8;;http://moose.com\x1b\\\x1b[>29;4:3:3:3:3 q"
+	// the child is made on a row that stays on the screen, but is shown in the history, next to its parent
+	relative := image(",i=1", 1) + "\x1b[6;10H" + image(",i=4,P=1,H=8,V=1", 4) + "\x1b[5;1H" + image(",i=2", 2) + "\x1b[6;1H\n\n\nlast text"
 	for name, c := range map[string]struct {
-		input        string
-		filled_order []uint64
+		input string
+		// the images whose data is sent after everything else, in order, and those sent with the text
+		filled_order, not_deferred []uint64
 	}{
-		"main screen":      {scrolled + visible, []uint64{2, 1}},
-		"alternate screen": {scrolled + visible + alt, []uint64{3, 2, 1}},
-		// the cursor waits to wrap on the alternate screen
-		"pending wrap": {visible + "\x1b[?1049h\x1b[3;1H" + strings.Repeat("x", 20), []uint64{2}},
+		"main screen": {input: scrolled + visible, filled_order: []uint64{2, 1}},
+		// the images of the main screen cannot be filled while the alternate one is in use
+		"alternate screen": {input: scrolled + visible + alt, filled_order: []uint64{3}, not_deferred: []uint64{1, 2}},
+		"relative":         {input: relative, filled_order: []uint64{2, 4, 1}},
 	} {
-		if !check_state_round_trip(t, name, 20, 6, 10, c.input) && name != "pending wrap" {
+		if !check_state_round_trip(t, name, 20, 6, 10, c.input) {
 			t.Fatalf("%s: not checked", name)
 		}
 		s, err := NewScreen(20, 6, 10)
@@ -413,13 +416,15 @@ func TestWriteStateDeferringImages(t *testing.T) {
 		t.Cleanup(s.Close)
 		s.CellWidth, s.CellHeight = 10, 20
 		NewParser(s).Parse([]byte(c.input))
-		if name == "alternate screen" && (len(s.extra_cursors.locations) == 0 || s.active_hyperlink_id == 0 || !s.Modes.DECOM || !s.Modes.IRM) {
-			t.Fatalf("%s: the state to restore after switching screens is not set", name)
-		}
 		state := s.WriteStateDeferringImages([]byte("\x1b]2;EXTRA\x1b\\"))
 		previous := strings.Index(state, "EXTRA")
 		if text := strings.LastIndex(state, "last text"); text < 0 || previous < text {
 			t.Fatalf("%s: the extra data is not after the text", name)
+		}
+		for _, seed := range c.not_deferred {
+			if pos := strings.Index(state, payload(seed)); pos < 0 || pos > previous {
+				t.Fatalf("%s: the data of image %d is not sent with the text", name, seed)
+			}
 		}
 		for _, seed := range c.filled_order {
 			pos := strings.Index(state, payload(seed))

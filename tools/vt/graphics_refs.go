@@ -925,6 +925,10 @@ func (self *graphics_manager) handle_remove_id_command(img *graphics_image) {
 		self.fail("EINVAL", "Cannot remove the id of an image that has virtual placements")
 		return
 	}
+	// the rest of an upload cannot refer to the image
+	if self.currently_loading.loading_for.image_id == img.internal_id {
+		self.free_load_data()
+	}
 	// those of virtual placements that are gone, which are no longer rendered
 	num := len(img.refs)
 	img.refs = slices.DeleteFunc(img.refs, (*image_ref).is_cell_image)

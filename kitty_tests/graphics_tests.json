@@ -54,7 +54,11 @@
       {"comment": "Frames and a running animation are kept", "graphics": "a=T,f=24,s=10,v=20,i=4,C=1,q=2", "payload": {"repeat": "x", "times": 600}},
       {"graphics": "a=f,i=4,f=24,s=10,v=20,q=2", "payload": {"repeat": "y", "times": 600}},
       {"graphics": "a=a,i=4,s=3"},
-      {"graphics": "a=u,i=4", "written": "\\x1b_Gi=4;OK\\x1b\\\\", "images": {"4": null}, "state": {"grman.image_count": 2}}
+      {"graphics": "a=u,i=4", "written": "\\x1b_Gi=4;OK\\x1b\\\\", "images": {"4": null}, "state": {"grman.image_count": 2}},
+      {"comment": "An unfinished upload for the image is aborted", "graphics": "a=T,f=24,s=10,v=20,i=5,C=1,q=2", "payload": {"repeat": "x", "times": 600}},
+      {"graphics": "a=f,i=5,f=24,s=10,v=20,m=1", "payload": {"repeat": "y", "times": 300}, "written": ""},
+      {"graphics": "a=u,i=5", "written": "\\x1b_Gi=5;OK\\x1b\\\\"},
+      {"graphics": "a=f,m=0", "payload": {"repeat": "y", "times": 300}, "written": ""}
     ]},
     {"name": "graphics_queries", "steps": [
       {"comment": "A load query does not load the image", "graphics": "s=1,v=1,a=q,i=1", "payload": "abcd", "written": "\\x1b_Gi=1;OK\\x1b\\\\", "state": {"grman.image_count": 0}},
