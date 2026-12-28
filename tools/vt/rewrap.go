@@ -113,20 +113,40 @@ func (r *rewrap_state) init_src_line_basic(y uint, update_state bool) Line {
 	return r.src_hb.Line(r.src_hb_count - y - 1)
 }
 
-// Whether the blanks at the end of the current src line, which continues on
-// the next one, are part of the text, for example, the cursor was moved over
-// them to indent the text after them. Otherwise, they are there only because
-// the next char was too wide to fit in them, see keep_padding_before_wide_char().
+// Whether the blanks at the end of a line that continues on next_line are part
+// of the text, for example, the cursor was moved over them to indent the text
+// after them. Otherwise, they are there only because the next char was too wide
+// to fit in them, see keep_padding_before_wide_char().
+func blanks_are_text(num_blanks uint, next_line []Cell) bool {
+	if c := &next_line[0]; c.W2.Is_multicell() != 0 {
+		return c.W2.Y() == 0 && c.multicell_x_limit() <= num_blanks
+	}
+	return next_line[len(next_line)-1].W1.Next_char_was_wrapped() != 0 || slices.ContainsFunc(next_line, func(c Cell) bool { return c.Ch != 0 })
+}
+
+// The limit from xlimit_for_line() with the blanks at the end of the line that
+// are text. next_line can be nil.
+func limit_of_wrapped_line(cells []Cell, limit uint, next_line []Cell) uint {
+	columns := uint(len(cells))
+	if limit >= columns || cells[columns-1].W1.Next_char_was_wrapped() == 0 || next_line == nil {
+		return limit
+	}
+	// the space next to multiline chars is always treated as left by them
+	if limit > 0 && cells[limit-1].W2.Is_multicell() != 0 && cells[limit-1].W1.Scale() > 1 {
+		return limit
+	}
+	if blanks_are_text(columns-limit, next_line) {
+		return columns
+	}
+	return limit
+}
+
 // The space next to multiline chars is always treated as left by them.
 func (r *rewrap_state) trailing_blanks_are_padding(num_blanks uint) bool {
 	if r.current_src_line_has_multline_cells || r.src_y+1 >= r.num_content_lines_before+r.src_hb_count {
 		return false
 	}
-	cells := r.init_src_line_basic(r.src_y+1, false).Cells
-	if c := &cells[0]; c.W2.Is_multicell() != 0 {
-		return c.W2.Y() == 0 && c.multicell_x_limit() <= num_blanks
-	}
-	return cells[len(cells)-1].W1.Next_char_was_wrapped() != 0 || slices.ContainsFunc(cells, func(c Cell) bool { return c.Ch != 0 })
+	return blanks_are_text(num_blanks, r.init_src_line_basic(r.src_y+1, false).Cells)
 }
 
 // Returns true if a new dest line is needed for the src line
@@ -568,6 +588,10 @@ func (r *rewrap_state) rewrap() {
 			r.join_bidi = line_bidi_record(r.src_line) != 0
 		}
 		r.begin_positions_in_src_row()
+		if r.src_x_limit == 0 {
+			// cursors are otherwise placed when the text of their line is copied
+			r.update_tracked_cursors(0, r.src_y, r.dest_y, 0)
+		}
 		if r.current_src_line_has_multline_cells || r.current_dest_line_has_multiline_cells {
 			r.multiline_copy_src_to_dest()
 		} else {

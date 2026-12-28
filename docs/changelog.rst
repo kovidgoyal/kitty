@@ -349,17 +349,70 @@ Detailed list of changes
   contains quotes or backslashes, for example, inside a directory with a space
   in its name (:pull:`11230`)
 
+- Fix :doc:`marks <marks>` in the scrollback staying highlighted after the marker
+  is removed and scrolling down to the next mark skipping the newest line of the
+  scrollback
+
 - choose-files kitten: Make the handling of ignore files match git more closely.
   Respect :file:`.gitignore` and :file:`info/exclude` files in git worktrees and
   submodules and :file:`.gitignore` files in sub directories, do not apply the
   rules of a repository inside repositories nested in it, and allow negated
   patterns to override the rules from other ignore files (:pull:`11231`)
 
+- Fix input method pre-edit text not being redrawn when the line under it scrolls and
+  being drawn as line drawing characters when a program uses them
+
+- Fix text after a private use character followed by a space more than one cell wide
+  being drawn too far to the left
+
+- Fix flags drawn after moving the cursor past cells without any text being drawn as
+  two separate letters
+
+- Fix text being lost or joined to the text before it when it comes after a character that
+  could not be drawn, such as a combining character that does not fit in its cell
+
+- Fix carriage returns, line feeds and other control characters being drawn as symbols
+  when the null mapping charset is selected with ``ESC ( U``
+
+- Scroll by one line for the ``SU`` and ``SD`` escape codes with a count of zero
+
+- Graphics protocol: Do not scroll the scroll region when an image is placed below it
+
+- Fix lines that are moved next to a wrapped line by scrolling, inserting or deleting lines
+  being joined to it when resizing or copying
+
+- Fix a line being joined to the next one when resizing after characters are deleted in it
+
+- Fix blanks at the end of wrapped lines being missing from the text of the screen,
+  for example in the scrollback pager, and from copied text
+
+- Fix missing and extra line breaks when copying a selection that has rows without
+  any selected text
+
+- Fix extra spaces in copied text and in the text of the screen after a tab that is split
+  between two lines when resizing
+
+- Fix detected URLs ending at a wide character that is wrapped to the next line
+
+- Fix resizing moving the cursor out of a blank line that is between lines of text and
+  sometimes leaving a ``<`` in that line
+
+- Fix sized text being left out of the plain text of the scrollback, popups and windows
+  restored after logging out
+
+- Fix the text of multiline characters sometimes being repeated in the scrollback
+
 - Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
   in some fonts, having too much of their left edge cut off
 
 - Fix the right edge of some glyphs being cut off in right aligned or centered
   fractionally scaled text
+
+- Fix extending a multi-line selection, by default with a right click, sometimes
+  moving the end that is further away
+
+- Fix the part of a hyperlink on the last line of the screen not being underlined
+  when hovering over its other lines
 
 - Graphics protocol: :ref:`Specify <graphics_resize>` how images behave when the
   window is resized or the font size changes: they now move with the text they

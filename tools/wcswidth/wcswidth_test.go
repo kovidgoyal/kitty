@@ -55,6 +55,8 @@ func TestWCSWidth(t *testing.T) {
 	wcswidth("\U0001F1E6a\U0001F1E8a", 6)
 	wcswidth("\U0001F1E6\U0001F1E8a", 3)
 	wcswidth("\U0001F1E6\U0001F1E8\U0001F1E6", 4)
+	// a flag is part of the same grapheme as the prepended char before it
+	wcswidth("\u0600\U0001F1E6\U0001F1E8a", 1)
 	wcswidth("a\u00adb", 2)
 	// Spacing marks widen the cell they are added to, see the Spacing marks section of the text sizing protocol
 	// Thai SARA AM

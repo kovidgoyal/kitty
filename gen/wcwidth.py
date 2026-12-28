@@ -789,10 +789,11 @@ class GraphemeSegmentationState(NamedTuple):
         prop = p.grapheme_break
         incb = p.indic_conjunct_break
         add_to_cell = False
-        if self.grapheme_break == 'AtStart':
+        if prop == 'Regional_Indicator' and prev != 'Private_Expecting_RI':
+            # the first of a pair of RI characters, whatever comes before it
+            prop = 'Private_Expecting_RI'
+        if prev == 'AtStart':
             add_to_cell = True
-            if prop == 'Regional_Indicator':
-                prop = 'Private_Expecting_RI'
         else:
             # No break between CR and LF (GB3).
             if prev == 'CR' and prop == 'LF':
@@ -815,10 +816,7 @@ class GraphemeSegmentationState(NamedTuple):
                 add_to_cell = True
             # No break between RI if there is an odd number of RI characters before (GB12, GB13).
             elif prop == 'Regional_Indicator':
-                if prev == 'Private_Expecting_RI':
-                    add_to_cell = True
-                else:
-                    prop = 'Private_Expecting_RI'
+                add_to_cell = True
             # Break everywhere else GB999
 
         incb_linker_extended = incb == 'Linker' or (self.incb_linker_extended and incb == 'Extend')

@@ -8,6 +8,17 @@ import (
 
 var _ = fmt.Print
 
+// The line after the range line y is no longer a continuation of it, as other lines were moved there or it was erased
+func (self *Screen) end_line_continuation(y int) {
+	if y >= 0 {
+		if self.linebuf.LineEndsWithContinuation(uint(y)) {
+			self.linebuf.SetLastCharAsContinuation(uint(y), false)
+		}
+	} else if self.IsMainLineBuf() && self.historybuf.Count() >= uint(-y) {
+		self.historybuf.SetLastCharAsContinuation(uint(-y-1), false)
+	}
+}
+
 // Scroll the lines in [top, bottom] up by one, adding the first line to the
 // history when add_to_history
 func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
@@ -15,6 +26,9 @@ func (self *Screen) index_up(top, bottom uint, add_to_history bool) {
 		self.ssr_lines_moved(top, bottom, true, add_to_history)
 	}
 	self.nuke_multiline_chars_torn_by_scroll(top, bottom, true, add_to_history)
+	if !add_to_history {
+		self.end_line_continuation(int(top) - 1)
+	}
 	self.linebuf.Index(top, bottom)
 	self.index_graphics(-1, add_to_history, top, bottom)
 	if add_to_history {
@@ -37,7 +51,11 @@ func (self *Screen) index_down(top, bottom uint, scroll_history bool) {
 	if len(self.smooth_scroll.regions) > 0 {
 		self.ssr_lines_moved(top, bottom, false, scroll_history)
 	}
+	if !scroll_history {
+		self.end_line_continuation(int(top) - 1)
+	}
 	self.linebuf.ReverseIndex(top, bottom)
+	self.end_line_continuation(int(bottom))
 	self.index_graphics(1, scroll_history, top, bottom)
 	self.last_visited_prompt_index(top, bottom, false, scroll_history)
 	self.index_selection(false, top, bottom, scroll_history)
@@ -52,6 +70,14 @@ func (self *Screen) adds_to_history() bool {
 
 func (self *Screen) Index() {
 	if self.Cursor.Y == self.margin_bottom {
+		// the blank line that comes in at the bottom does not continue the line above it
+		self.end_line_continuation(int(self.margin_bottom))
+	}
+	self.index()
+}
+
+func (self *Screen) index() {
+	if self.Cursor.Y == self.margin_bottom {
 		self.index_up(self.margin_top, self.margin_bottom, self.adds_to_history())
 	} else {
 		self.CursorDown(1)
@@ -59,8 +85,9 @@ func (self *Screen) Index() {
 }
 
 func (self *Screen) Scroll(count uint) {
-	count = min(count, self.lines)
+	count = min(max(1, count), self.lines)
 	add_to_history := self.adds_to_history()
+	self.end_line_continuation(int(self.margin_bottom))
 	for ; count > 0; count-- {
 		self.index_up(self.margin_top, self.margin_bottom, add_to_history)
 	}
@@ -103,7 +130,7 @@ func (self *Screen) reverse_scroll(count uint, fill_from_scrollback bool) {
 	}
 }
 
-func (self *Screen) ReverseScroll(n uint)                      { self.reverse_scroll(n, false) }
+func (self *Screen) ReverseScroll(n uint)                      { self.reverse_scroll(max(1, n), false) }
 func (self *Screen) ReverseScrollAndFillFromScrollback(n uint) { self.reverse_scroll(n, true) }
 
 func (self *Screen) NextLine() {
@@ -121,9 +148,11 @@ func (self *Screen) Linefeed() {
 }
 
 func (self *Screen) continue_to_next_line() {
+	in_margins := self.cursor_within_margins()
 	self.linebuf.SetLastCharAsContinuation(self.Cursor.Y, true)
 	self.Cursor.X = 0
-	self.Linefeed()
+	self.index()
+	self.ensure_bounds(false, in_margins)
 }
 
 func (self *Screen) nuke_multicell_char_in(lb *LineBuf, x, y uint, replace_with_spaces bool) {
@@ -218,6 +247,9 @@ func (self *Screen) EraseInDisplay(how uint, private bool) {
 		if how != 3 {
 			self.dirty_line_graphics(a, b, self.IsMainLineBuf())
 		}
+		if a == 0 {
+			self.end_line_continuation(-1)
+		}
 		if private {
 			for i := a; i < b; i++ {
 				self.linebuf.Line(i).ClearText(0, self.columns, 0)
@@ -272,7 +304,9 @@ func (self *Screen) InsertLines(count uint) {
 			self.ssr_lines_moved(self.Cursor.Y, bottom, false, false)
 		}
 		self.dirty_line_graphics(top, bottom, self.IsMainLineBuf())
+		self.end_line_continuation(int(self.Cursor.Y) - 1)
 		self.linebuf.InsertLines(count, self.Cursor.Y, bottom)
+		self.end_line_continuation(int(bottom))
 		self.last_visited_prompt_insert_or_delete_lines(self.Cursor.Y, bottom, count, true)
 		self.IsDirty = true
 		self.clear_all_selections()
@@ -385,6 +419,7 @@ func (self *Screen) DeleteCharacters(count uint) {
 	cells := self.linebuf.Line(y).Cells
 	for i := x; i < self.columns-num; i++ {
 		cells[i] = cells[i+num]
+		cells[i].W1.Set_next_char_was_wrapped(0)
 	}
 	self.nuke_incomplete_single_line_multicell_chars_in_range(x, self.columns, y, false)
 	self.linebuf.Line(y).apply_cursor(&self.Cursor, self.columns-num, num, true)

@@ -397,7 +397,9 @@
       {"comment": "A UTF-8 sequence split across two parse calls", "input": "\\xc3", "events": []},
       {"input": "\\xa1", "events": ["á"]},
       {"screen": {}, "input": "\\x1b)0\\x0e/_", "events": [["screen_designate_charset", 1, 48], ["screen_change_charset", 1], "/_"], "lines": {"0": "/\u00a0"}},
-      {"screen": {}, "input": "\\x1b(0/_", "events": [["screen_designate_charset", 0, 48], "/_"], "lines": {"0": "/\u00a0"}}
+      {"screen": {}, "input": "\\x1b(0/_", "events": [["screen_designate_charset", 0, 48], "/_"], "lines": {"0": "/\u00a0"}},
+      {"comment": "Control chars are not mapped", "screen": {"cols": 10}, "input": "\\x1b(Uab\\r\\ncd\\b\\b\\te", "cursor": {"x": 9, "y": 1}},
+      {"screen": {"cols": 10}, "input": "\\x1b(Va\\n\\x0b\\x0cb", "cursor": {"x": 2, "y": 3}}
     ]},
     {"name": "csi_codes", "steps": [
       {"input": "abcde", "events": ["abcde"]},

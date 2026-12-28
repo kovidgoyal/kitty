@@ -54,6 +54,10 @@ func (self *Screen) write_lines_as_text(sb *strings.Builder, tl *text_lines, as_
 		line := self.range_line(tl.first + y)
 		continued := line.Cells[len(line.Cells)-1].W1.Next_char_was_wrapped() != 0
 		continues := y > 0 || tl.continues_previous
+		var tab_cells uint
+		if continues {
+			tab_cells, _, _ = line.cells_of_tab_from_lines_above(s.NeighbourRow)
+		}
 		if as_ansi {
 			// less has a bug where it resets colors when it sees a \r, so work
 			// around it by resetting SGR at the start of every line.
@@ -71,6 +75,9 @@ func (self *Screen) write_lines_as_text(sb *strings.Builder, tl *text_lines, as_
 				n++
 			}
 			s.placements, tl.placements = tl.placements[:n], tl.placements[n:]
+			if n > 0 {
+				tab_cells = 0
+			}
 			if y == 0 && tl.continues_previous {
 				// The text continues that of the line above, which can continue on this line, and end with cells
 				// not written, as they continue a multiline char written with the rows above it
@@ -84,7 +91,7 @@ func (self *Screen) write_lines_as_text(sb *strings.Builder, tl *text_lines, as_
 				}
 			}
 			// The rows above the first line are written before it only when the text continues theirs
-			s.WriteLine(line, 0, uint(len(line.Cells)), 0, continues)
+			s.WriteLine(line, tab_cells, uint(len(line.Cells)), 0, continues)
 			// the paragraph is cut by the end of the lines unless the text below continues it
 			s.bidi_row_end(continued && (y+1 < tl.count || tl.continued_by_next))
 			if len(s.Output) > 0 {
@@ -96,7 +103,13 @@ func (self *Screen) write_lines_as_text(sb *strings.Builder, tl *text_lines, as_
 			if continues {
 				above, _ = tl.row_cells(tl.first + y - 1)
 			}
-			sb.WriteString(string(self.unicode_in_range_with_row_above(nil, line, above, 0, xlimit_for_line(line.Cells), false, continues)))
+			limit := xlimit_for_line(line.Cells)
+			if continued && limit < uint(len(line.Cells)) {
+				if below, ok := tl.row_cells(tl.first + y + 1); ok {
+					limit = limit_of_wrapped_line(line.Cells, limit, below)
+				}
+			}
+			sb.WriteString(string(self.unicode_in_range_with_row_above(nil, line, above, tab_cells, limit, false, continues)))
 		}
 		if wrap_markers {
 			sb.WriteByte('\r')

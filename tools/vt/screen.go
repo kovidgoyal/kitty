@@ -557,7 +557,8 @@ func (self *Screen) change_charset(which uint8) {
 }
 
 func (self *Screen) map_char(ch rune) rune {
-	if self.charset.current != nil && uint32(ch) < 256 {
+	// BEL to SI are control chars in all charsets
+	if self.charset.current != nil && uint32(ch) < 256 && (ch < 7 || ch > 0xf) {
 		return self.charset.current[ch]
 	}
 	return ch

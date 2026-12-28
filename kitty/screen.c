@@ -759,7 +759,9 @@ static void ssr_lines_moved(Screen *self, index_type top, index_type bottom, boo
 
 #define INDEX_DOWN(scroll_history)                                                                                      \
     if (UNLIKELY(self->smooth_scroll.count)) ssr_lines_moved(self, top, bottom, false, scroll_history);                 \
+    if (!(scroll_history)) end_line_continuation(self, (int)top - 1);                                                   \
     linebuf_reverse_index(self->linebuf, top, bottom);                                                                  \
+    end_line_continuation(self, (int)bottom);                                                                           \
     clear_scrolled_in_line(self, top);                                                                                  \
     bidi_index_down_seams(self, top, bottom);                                                                           \
     last_visited_prompt_index(self, top, bottom, false, scroll_history);                                                \
@@ -809,6 +811,20 @@ static void
 mark_range_line_dirty(Screen *self, int y) {
     if (y > -1) linebuf_mark_line_dirty(self->linebuf, y);
     else historybuf_mark_line_dirty(self->historybuf, -(y + 1));
+}
+
+static inline void
+end_line_continuation(Screen *self, int y) {
+    // The line after the range line y is no longer a continuation of it, as other lines were moved there or it was erased
+    if (y < 0 && (self->linebuf != self->main_linebuf || self->historybuf->count < (index_type)-y)) return;
+    CPUCell *last = (y < 0 ? historybuf_cpu_cells(self->historybuf, -(y + 1)) : linebuf_cpu_cells_for_line(self->linebuf, y)) + self->columns - 1;
+    if (LIKELY(!last->next_char_was_wrapped)) return;
+    last->next_char_was_wrapped = false;
+    // its paragraph ends there now, which a clean row in the history would not show
+    if (self->main_linebuf->bidi_stamped || self->historybuf->bidi_stamped) {
+        mark_range_line_dirty(self, y);
+        self->historybuf->bidi_walked = 0;
+    }
 }
 
 static void ssr_nuke_overflow_parts(Screen *self, index_type x_start, index_type x_limit, MulticellRows rows, char_type ch);
@@ -2343,17 +2359,18 @@ linebuf_is_line_continued(LineBuf *linebuf, index_type y) {
 }
 
 static bool
-preserve_blank_output_start_line(Cursor *cursor, LineBuf *linebuf) {
-    if (cursor->x == 0 && cursor->y < linebuf->ynum && !linebuf_is_line_continued(linebuf, cursor->y)) {
-        linebuf_init_line(linebuf, cursor->y);
-        if (!cell_has_text(linebuf->line->cpu_cells)) {
-            // we have a blank output start line, we need it to be preserved by
-            // reflow, so insert a dummy char
-            cell_set_char(linebuf->line->cpu_cells + cursor->x++, '<');
-            return true;
-        }
+preserve_blank_output_start_line(Cursor *cursor, LineBuf *linebuf, HistoryBuf *historybuf) {
+    if (cursor->x || cursor->y >= linebuf->ynum || linebuf_is_line_continued(linebuf, cursor->y)) return false;
+    if (!cursor->y && historybuf && history_buf_endswith_wrap(historybuf)) return false;
+    // only blank lines after the last line with text are not preserved by reflow
+    for (index_type y = linebuf->ynum; y-- > cursor->y;) {
+        linebuf_init_line(linebuf, y);
+        if (!line_is_empty(linebuf->line)) return false;
     }
-    return false;
+    // we have a blank output start line, we need it to be preserved by
+    // reflow, so insert a dummy char
+    cell_set_char(linebuf->line->cpu_cells + cursor->x++, '<');
+    return true;
 }
 
 static void
@@ -2365,6 +2382,8 @@ remove_blank_output_line_reservation_marker(Cursor *cursor, LineBuf *linebuf) {
         CPUCell *cells = linebuf_cpu_cells_for_line(linebuf, cursor->y);
 #define is_marker(x) (!cells[x].is_multicell && cell_is_char(cells + (x), '<'))
         index_type x = cursor->x ? MIN(cursor->x, linebuf->xnum) - 1 : 0;
+        // the cursor is kept inside the row when the marker is in its last cell
+        if (cursor->x + 1 == linebuf->xnum && is_marker(cursor->x)) x = cursor->x;
         if (!is_marker(x)) x = 0;
         if (is_marker(x)) cell_set_char(cells + x, 0);
 #undef is_marker
@@ -2437,11 +2456,12 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     index_type num_content_lines_before, num_content_lines_after;
     bool main_has_blank_line = false, alt_has_blank_line = false;
     if (is_main) {
-        main_has_blank_line = preserve_blank_output_start_line(self->cursor, self->linebuf);
-        if (self->alt_savepoint.is_valid) alt_has_blank_line = preserve_blank_output_start_line(&self->alt_savepoint.cursor, self->alt_linebuf);
+        main_has_blank_line = preserve_blank_output_start_line(self->cursor, self->linebuf, self->historybuf);
+        if (self->alt_savepoint.is_valid) alt_has_blank_line = preserve_blank_output_start_line(&self->alt_savepoint.cursor, self->alt_linebuf, NULL);
     } else {
-        if (self->main_savepoint.is_valid) main_has_blank_line = preserve_blank_output_start_line(&self->main_savepoint.cursor, self->main_linebuf);
-        alt_has_blank_line = preserve_blank_output_start_line(self->cursor, self->linebuf);
+        if (self->main_savepoint.is_valid)
+            main_has_blank_line = preserve_blank_output_start_line(&self->main_savepoint.cursor, self->main_linebuf, self->historybuf);
+        alt_has_blank_line = preserve_blank_output_start_line(self->cursor, self->linebuf, NULL);
     }
     unsigned int lines_after_cursor_before_resize = self->lines - self->cursor->y;
     CursorTrack cursor = {.before = {self->cursor->x, self->cursor->y}};
@@ -2463,6 +2483,8 @@ screen_resize(Screen *self, unsigned int lines, unsigned int columns) {
     if (is_main) {
         prompt_copy = (PyObject *)alloc_linebuf(self->lines, self->columns, self->text_cache);
         num_of_prompt_lines = prevent_current_prompt_from_rewrapping(self, (LineBuf *)prompt_copy, &num_of_prompt_lines_above_cursor);
+        // the marker is on the first of the lines of the prompt that are not above the cursor
+        if (num_of_prompt_lines && main_has_blank_line) cell_set_char(linebuf_cpu_cells_for_line((LineBuf *)prompt_copy, num_of_prompt_lines_above_cursor), 0);
     }
     RAII_ALLOC(TrackedPosition, image_positions, NULL);
     TrackedPositions main_images;
@@ -2667,12 +2689,7 @@ typedef struct text_loop_state {
     bool line_has_no_multicell;
 } text_loop_state;
 
-static void
-continue_to_next_line(Screen *self) {
-    linebuf_set_last_char_as_continuation(self->linebuf, self->cursor->y, true);
-    self->cursor->x = 0;
-    screen_linefeed(self);
-}
+static void continue_to_next_line(Screen *self);
 
 static bool
 selection_has_screen_line(const Selections *selections, const int y) {
@@ -3039,6 +3056,9 @@ screen_garbage_collect_text_cache(Screen *self) {
             text_cache_gc_process_cells(self->text_cache, gc, cells, self->historybuf->xnum);
         }
     }
+    index_type num;
+    CPUCell *last_line = historybuf_pagerhist_last_line(self->historybuf, &num);
+    if (last_line) text_cache_gc_process_cells(self->text_cache, gc, last_line, num);
     text_cache_gc_process_linebuf(self->text_cache, gc, self->main_linebuf);
     text_cache_gc_process_linebuf(self->text_cache, gc, self->alt_linebuf);
     text_cache_gc_process_linebuf(self->text_cache, gc, self->paused_rendering.linebuf);
@@ -3405,7 +3425,12 @@ draw_combining_char(Screen *self, text_loop_state *s, char_type ch, CharProps pr
     const MulticellColumns cols = multicell_char_columns(cp, self->columns, s->prev.x);
     const index_type xpos = cols.start;
     MulticellRows rows = {0};
-    if (!add_combining_chars(self, &ch, 1, cols, s->prev.y, &rows) || self->lc->count < 2) return;
+    if (!add_combining_chars(self, &ch, 1, cols, s->prev.y, &rows)) {
+        // a char that was dropped must not affect the segmentation of the text after it
+        init_segmentation_state(self, s);
+        return;
+    }
+    if (self->lc->count < 2) return;
     unsigned base_pos = self->lc->count - 2;
     if (ch == VS16) { // emoji presentation variation marker makes default text presentation emoji (narrow emoji) into wide emoji
         if (self->lc->chars[base_pos + 1] == VS16 && !cp[xpos].is_multicell && is_emoji_presentation_base(self->lc->chars[base_pos])) {
@@ -3486,7 +3511,8 @@ screen_designate_charset(Screen *self, uint32_t which, uint32_t as) {
 
 static uint32_t
 map_char(Screen *self, const uint32_t ch) {
-    return UNLIKELY(self->charset.current && ch < 256) ? self->charset.current[ch] : ch;
+    // BEL to SI are control chars in all charsets
+    return UNLIKELY(self->charset.current && ch < 256 && (ch < BEL || ch > SI)) ? self->charset.current[ch] : ch;
 }
 
 static bool batched_non_ascii_draw_disabled_for_tests = false;
@@ -3518,7 +3544,8 @@ draw_combining_char_run_(Screen *self, text_loop_state *s, char_type ch, CharPro
     // with a single lookup in the text cache, rather than one for each char, and
     // the cell is widened once for all the spacing marks among them.
     // Returns the number of chars from rest that were drawn.
-#define MAX_RUN 32u
+    // A run of this many chars leaves no room in the cell for more, as it already has at least one
+    enum { MAX_RUN = MAX_NUM_CODEPOINTS_PER_CELL - 1 };
     char_type run[MAX_RUN];
     size_t n = 0;
     unsigned spacing_width = props.spacing_width;
@@ -3539,7 +3566,6 @@ draw_combining_char_run_(Screen *self, text_loop_state *s, char_type ch, CharPro
             spacing_width += p.spacing_width;
         }
     }
-#undef MAX_RUN
     CPUCell *cp;
     linebuf_init_cells(self->linebuf, s->prev.y, &cp, NULL);
     const MulticellColumns cols = multicell_char_columns(cp, self->columns, s->prev.x);
@@ -3560,7 +3586,19 @@ draw_combining_char_run_(Screen *self, text_loop_state *s, char_type ch, CharPro
         return 0;
     }
     const size_t added = add_combining_chars(self, run, n, cols, s->prev.y, NULL);
-    s->seg = seg;
+    size_t drawn = n;
+    if (added == n) s->seg = seg;
+    else if (added) {
+        // s->seg is the state after the first char of the run
+        for (size_t i = 1; i < added; i++) s->seg = grapheme_segmentation_step(s->seg, char_props_for(run[i]));
+    } else init_segmentation_state(self, s);
+    if (added < n || n == MAX_RUN) {
+        // the chars that are dropped do not affect the segmentation of the text after them, which can start a new cell
+        for (drawn = MAX(1u, added); drawn <= num_rest; drawn++) {
+            const CharProps p = char_props_for(map_char(self, rest[drawn - 1]));
+            if (p.is_invalid || (wcwidth_std(p) != 0 && !grapheme_segmentation_step(s->seg, p).add_to_current_cell)) break;
+        }
+    }
     if (new_width > old_width) {
         // Only the spacing marks that the cell had room for widen it
         if (added < n) {
@@ -3570,7 +3608,7 @@ draw_combining_char_run_(Screen *self, text_loop_state *s, char_type ch, CharPro
         }
         if (new_width > old_width) widen_cell(self, s, cp, cols.start, new_width);
     }
-    return n - 1;
+    return drawn - 1;
 }
 
 static size_t
@@ -3903,7 +3941,11 @@ draw_text_loop_(Screen *self, const uint32_t *chars, size_t num_chars, text_loop
 
         self->last_graphic_char = ch;
         if (UNLIKELY(self->columns < self->cursor->x + (unsigned int)char_width)) {
-            if ((unsigned)char_width > self->columns) continue; // discard too wide character
+            if ((unsigned)char_width > self->columns) {
+                // discard too wide character, which must not affect the segmentation of the text after it
+                init_segmentation_state(self, s);
+                continue;
+            }
             if (self->modes.mDECAWM) {
                 continue_to_next_line(self);
                 reinit_text_loop_line(self, s);
@@ -4553,7 +4595,8 @@ screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const u
             self->cursor->x = 0;
             self->cursor->y++;
         }
-        if (self->cursor->y > self->margin_bottom) scroll_past_image(self, self->cursor->y - self->margin_bottom);
+        // As for line feeds, nothing is scrolled when starting below the scroll region
+        if (y <= self->margin_bottom && self->cursor->y > self->margin_bottom) scroll_past_image(self, self->cursor->y - self->margin_bottom);
         screen_ensure_bounds(self, false, in_margins);
     }
     if (cmd->unicode_placement) {
@@ -5424,6 +5467,7 @@ screen_cursor_to_column(Screen *self, unsigned int column) {
 #define INDEX_UP(add_to_history)                                                                                       \
     if (UNLIKELY(self->smooth_scroll.count)) ssr_lines_moved(self, top, bottom, true, add_to_history);                 \
     nuke_multiline_chars_torn_by_scroll(self, top, bottom, true, add_to_history);                                      \
+    if (!(add_to_history)) end_line_continuation(self, (int)top - 1);                                                  \
     bidi_index_up_seams(self, top, bottom, add_to_history);                                                            \
     linebuf_index(self->linebuf, top, bottom);                                                                         \
     INDEX_GRAPHICS(-1, add_to_history)                                                                                 \
@@ -5446,14 +5490,21 @@ screen_cursor_to_column(Screen *self, unsigned int column) {
     if (UNLIKELY(self->selections.count)) index_selection(self, &self->selections, true, top, bottom, add_to_history); \
     if (UNLIKELY(self->url_ranges.count || self->url_ranges.in_progress)) clear_selection(&self->url_ranges);
 
-void
-screen_index(Screen *self) {
+static inline void
+index_line(Screen *self, bool wrapping) {
     // Move cursor down one line, scrolling screen if needed
     unsigned int top = self->margin_top, bottom = self->margin_bottom;
     if (self->cursor->y == bottom) {
+        // unless text is wrapping onto it, the blank line that comes in at the bottom does not continue the line above it
+        if (!wrapping) end_line_continuation(self, (int)bottom);
         const bool add_to_history = self->linebuf == self->main_linebuf && self->margin_top == 0;
         INDEX_UP(add_to_history);
     } else screen_cursor_down(self, 1);
+}
+
+void
+screen_index(Screen *self) {
+    index_line(self, false);
 }
 
 static void
@@ -5461,6 +5512,7 @@ screen_index_without_adding_to_history(Screen *self) {
     // Move cursor down one line, scrolling screen if needed
     unsigned int top = self->margin_top, bottom = self->margin_bottom;
     if (self->cursor->y == bottom) {
+        end_line_continuation(self, (int)bottom);
         INDEX_UP(false);
     } else screen_cursor_down(self, 1);
 }
@@ -5469,6 +5521,7 @@ screen_index_without_adding_to_history(Screen *self) {
 void
 screen_scroll(Screen *self, unsigned int count) {
     // Scroll the screen up by count lines, not moving the cursor
+    if (count == 0) count = 1;
     unsigned int top = self->margin_top, bottom = self->margin_bottom;
     const bool add_to_history = self->linebuf == self->main_linebuf && self->margin_top == 0;
     // Scrolling up by more than the number of lines on screen blanks the
@@ -5476,6 +5529,7 @@ screen_scroll(Screen *self, unsigned int count) {
     // busy-loop when a program emits e.g. CSI 2147483647 S. See _reverse_scroll
     // which caps count the same way.
     count = MIN(count, self->lines);
+    end_line_continuation(self, (int)bottom);
     while (count > 0) {
         count--;
         INDEX_UP(add_to_history);
@@ -5548,7 +5602,7 @@ _reverse_scroll(Screen *self, unsigned int count, bool fill_from_scrollback) {
 
 void
 screen_reverse_scroll(Screen *self, unsigned int count) {
-    _reverse_scroll(self, count, false);
+    _reverse_scroll(self, MAX(1u, count), false);
 }
 
 void
@@ -5562,12 +5616,24 @@ screen_carriage_return(Screen *self) {
     self->cursor->x = 0;
 }
 
-void
-screen_linefeed(Screen *self) {
+static inline void
+linefeed_(Screen *self, bool wrapping) {
     bool in_margins = cursor_within_margins(self);
-    screen_index(self);
+    index_line(self, wrapping);
     if (self->modes.mLNM) screen_carriage_return(self);
     screen_ensure_bounds(self, false, in_margins);
+}
+
+void
+screen_linefeed(Screen *self) {
+    linefeed_(self, false);
+}
+
+static void
+continue_to_next_line(Screen *self) {
+    linebuf_set_last_char_as_continuation(self->linebuf, self->cursor->y, true);
+    self->cursor->x = 0;
+    linefeed_(self, true);
 }
 
 #define buffer_push(self, ans)                                                                                   \
@@ -5997,6 +6063,7 @@ screen_erase_in_display(Screen *self, unsigned int how, bool private) {
         if (how < 2 && UNLIKELY(self->smooth_scroll.count)) nuke_multicell_char_intersecting_with(self, 0, self->columns, a, b, false);
         if (how < 3) nuke_multiline_chars_split_by_erase(self, how, a, b);
         if (how != 3) screen_dirty_line_graphics(self, a, b, self->linebuf == self->main_linebuf);
+        if (!a) end_line_continuation(self, -1);
         if (private) {
             for (unsigned int i = a; i < b; i++) {
                 linebuf_init_line(self->linebuf, i);
@@ -6041,7 +6108,9 @@ screen_insert_lines(Screen *self, unsigned int count) {
         if (bottom + 1 < self->lines && (int64_t)bottom >= (int64_t)self->cursor->y + count) nuke_multiline_chars_crossing(self, (int)(bottom - count));
         if (UNLIKELY(self->smooth_scroll.count)) ssr_lines_moved(self, self->cursor->y, bottom, false, false);
         screen_dirty_line_graphics(self, top, bottom, self->linebuf == self->main_linebuf);
+        end_line_continuation(self, (int)self->cursor->y - 1);
         linebuf_insert_lines(self->linebuf, count, self->cursor->y, bottom);
+        end_line_continuation(self, (int)bottom);
         if (UNLIKELY(self->linebuf->bidi_stamped)) {
             self->linebuf->bidi_maybe_unstamp = true;
             bidi_layout_moved(self);
@@ -6083,6 +6152,8 @@ screen_delete_lines_impl(Screen *self, index_type start, index_type count, index
     // blank lines come in at the bottom, separating the chars crossing the bottom margin
     nuke_multiline_chars_crossing(self, (int)bottom);
     screen_dirty_line_graphics(self, top, bottom, self->linebuf == self->main_linebuf);
+    end_line_continuation(self, (int)start - 1);
+    end_line_continuation(self, (int)bottom);
     linebuf_delete_lines(self->linebuf, count, start, bottom);
     if (UNLIKELY(self->linebuf->bidi_stamped)) {
         self->linebuf->bidi_maybe_unstamp = true;
@@ -6147,6 +6218,8 @@ remove_characters(Screen *self, index_type at, index_type num, index_type y, boo
     linebuf_init_cells(self->linebuf, y, &cp, NULL);
     // left shift
     for (index_type i = at; i < self->columns - num; i++) cp[i] = cp[i + num];
+    // the last cell of the line has moved
+    if (num < self->columns - at) cp[self->columns - num - 1].next_char_was_wrapped = false;
     linebuf_mark_line_dirty(self->linebuf, y);
     nuke_incomplete_single_line_multicell_chars_in_range(self, at, self->columns, y, replace_with_spaces);
 }
@@ -7693,6 +7766,8 @@ screen_update_cell_data(Screen *self, void *address, FONTS_DATA_HANDLE fonts_dat
     screen_reset_dirty(self);
     update_overlay_position(self);
     const bool force_history_render = pixel_scroll_enabled(self) && self->scroll_changed;
+    // the row under the overlay text can change without being dirty when scrolling
+    if (is_overlay_active) self->overlay_line.is_dirty = true;
     self->scroll_changed = false;
     const unsigned int render_lines = render_lines_for_screen(self);
     const int render_row_offset = pixel_scroll_enabled(self);
@@ -7778,19 +7853,8 @@ selection_boundary_less_than(const SelectionBoundary *a, const SelectionBoundary
 
 static index_type
 num_cells_between_selection_boundaries(const Screen *self, const SelectionBoundary *a, const SelectionBoundary *b) {
-    const SelectionBoundary *before, *after;
-    if (selection_boundary_less_than(a, b)) {
-        before = a;
-        after = b;
-    } else {
-        before = b;
-        after = a;
-    }
-    index_type ans = 0;
-    if (before->y + 1 < after->y) ans += self->columns * (after->y - before->y - 1);
-    if (before->y == after->y) ans += after->x - before->x;
-    else ans += (self->columns - before->x) + after->x;
-    return ans;
+    // y values are absolutized, so older lines have higher values
+    return abs((int)(self->columns * (a->y - b->y) + b->x - a->x));
 }
 
 static index_type
@@ -7923,7 +7987,7 @@ iteration_data_is_empty(const Screen *self, const IterationData *idata) {
     index_type xl = MIN(idata->first.x_limit, self->columns);
     if (idata->first.x < xl) return false;
     xl = MIN(idata->body.x_limit, self->columns);
-    if (idata->body.x < xl) return false;
+    if (idata->body.x < xl && idata->y_limit - idata->y > 2) return false;
     xl = MIN(idata->last.x_limit, self->columns);
     if (idata->last.x < xl) return false;
     return true;
@@ -7977,7 +8041,7 @@ screen_has_selection(Screen *self) {
     for (size_t i = 0; i < self->selections.count; i++) {
         Selection *s = self->selections.items + i;
         if (!is_selection_empty(s)) {
-            iteration_data(s, &idata, self->columns, -self->historybuf->count, self->scrolled_by);
+            render_iteration_data(self, s, &idata);
             if (!iteration_data_is_empty(self, &idata)) return true;
         }
     }
@@ -8242,6 +8306,8 @@ flag_selection_to_extract_text(Screen *self, const Selection *s, int *miny, int 
         range_line(self, y, &temp);
         CPUCell *c;
         XRange xr = xrange_for_iteration_with_multicells(&idata, y, &temp);
+        // the selection includes the whole end of the line and the start of the next one
+        if (!s->rectangle_select && y + 1 < *y_limit) xr.x_limit = limit_of_wrapped_line(&temp, xr.x_limit, scrollback_row_cells(self, y + 1));
         for (index_type x = xr.x; x < xr.x_limit; x++) {
             c = temp.cpu_cells + x;
             select_cell(sc, y, x);
@@ -8268,6 +8334,44 @@ flag_selection_to_extract_text(Screen *self, const Selection *s, int *miny, int 
     return true;
 }
 
+static bool
+selected_columns_with_text(
+    const Selection *sel,
+    const SelectedCells *sc,
+    const Line *line,
+    int y,
+    int y_limit,
+    bool strip_trailing_whitespace,
+    index_type *x_start,
+    index_type *x_limit) {
+    // The columns of the selected text of the line, returns true if all of it is whitespace that is stripped
+    *x_limit = line->xnum;
+    while (*x_limit && !is_cell_selected(sc, y, *x_limit - 1)) (*x_limit)--;
+    const bool is_last_line = y + 1 >= y_limit;
+    const index_type text_limit = xlimit_for_line(line);
+    // blanks before text that is not selected
+    if (is_last_line) *x_limit = MIN(*x_limit, text_limit);
+    *x_start = 0;
+    while (*x_start < *x_limit && !is_cell_selected(sc, y, *x_start)) (*x_start)++;
+    // Don't strip trailing whitespace from soft-wrapped lines as those spaces
+    // are part of the original text content that continues on the next line
+    const bool line_is_continued = line->cpu_cells[line->xnum - 1].next_char_was_wrapped &&
+                                   (*x_limit == line->xnum || (*x_limit == text_limit && !is_last_line && !sel->rectangle_select));
+    if (!strip_trailing_whitespace || line_is_continued) return false;
+    const index_type limit = *x_limit;
+    *x_limit = limit_without_trailing_whitespace(line, limit);
+    return *x_limit != limit && *x_limit <= *x_start;
+}
+
+static index_type
+cells_of_selected_tab(const SelectedCells *sc, const Line *line, RangeNeighbourRows *neighbours) {
+    // The number of cells at the start of the line covered by a selected tab in the lines above
+    int dy;
+    index_type x;
+    const index_type ans = cells_of_tab_from_lines_above(line, range_neighbour_row, neighbours, &dy, &x);
+    return ans && neighbours->y + dy >= sc->y_start && is_cell_selected(sc, neighbours->y + dy, x) ? ans : 0;
+}
+
 static PyObject *
 text_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool strip_trailing_whitespace) {
     int min_y, y_limit;
@@ -8283,20 +8387,9 @@ text_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
     for (int i = 0, y = min_y; y < y_limit; y++, i++) {
         Line *line = range_line_(self, y);
         neighbours.y = y;
-        index_type x_limit = line->xnum, x_start = 0;
-        while (x_limit && !is_cell_selected(&sc, y, x_limit - 1)) x_limit--;
-        while (x_start < x_limit && !is_cell_selected(&sc, y, x_start)) x_start++;
-        bool is_only_whitespace_line = false;
-        // Don't strip trailing whitespace from soft-wrapped lines as those spaces
-        // are part of the original text content that continues on the next line
-        const bool line_is_continued = x_limit == line->xnum && line->cpu_cells[line->xnum - 1].next_char_was_wrapped;
-        if (strip_trailing_whitespace && !line_is_continued) {
-            index_type new_limit = limit_without_trailing_whitespace(line, x_limit);
-            if (new_limit != x_limit) {
-                x_limit = new_limit;
-                is_only_whitespace_line = new_limit <= x_start;
-            }
-        }
+        index_type x_start, x_limit;
+        const bool is_only_whitespace_line = selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace, &x_start, &x_limit);
+        if (y > min_y && !x_start && !sel->rectangle_select) x_start = MIN(x_limit, cells_of_selected_tab(&sc, line, &neighbours));
         const bool is_first_line = y == min_y, is_last_line = y + 1 >= y_limit;
         const bool add_trailing_newline = insert_newlines && !is_last_line;
         PyObject *text = NULL;
@@ -8308,11 +8401,12 @@ text_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
             while (x_start < x_limit) {
                 index_type end = x_start;
                 while (end < x_limit && is_cell_selected(&sc, y, end)) end++;
-                if (!unicode_in_range(
-                        line, x_start, end, true, add_trailing_newline, false, !is_first_line, range_neighbour_row, &neighbours, &self->as_ansi_buf))
+                if (!unicode_in_range(line, x_start, end, true, false, false, !is_first_line, range_neighbour_row, &neighbours, &self->as_ansi_buf))
                     return PyErr_NoMemory();
                 x_start = MAX(x_start + 1, end);
             }
+            // the line break after the text, also when there is none in the selected columns
+            if (!unicode_in_range(line, x_limit, x_limit, true, add_trailing_newline, false, false, NULL, NULL, &self->as_ansi_buf)) return PyErr_NoMemory();
             text = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, self->as_ansi_buf.buf + before, self->as_ansi_buf.len - before);
         }
         self->as_ansi_buf.len = before;
@@ -8346,24 +8440,14 @@ ansi_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
         neighbours.y = y;
         ansi_bidi_row_start(&s, line);
         const bool bidi_continued = line->cpu_cells[line->xnum - 1].next_char_was_wrapped && y + 1 < y_limit;
-        index_type x_limit = line->xnum, x_start = 0;
-        while (x_limit && !is_cell_selected(&sc, y, x_limit - 1)) x_limit--;
-        while (x_start < x_limit && !is_cell_selected(&sc, y, x_start)) x_start++;
-        bool is_only_whitespace_line = false;
-        // Don't strip trailing whitespace from soft-wrapped lines as those spaces
-        // are part of the original text content that continues on the next line
-        const bool line_is_continued = x_limit == line->xnum && line->cpu_cells[line->xnum - 1].next_char_was_wrapped;
-        if (strip_trailing_whitespace && !line_is_continued) {
-            index_type new_limit = limit_without_trailing_whitespace(line, x_limit);
-            if (new_limit != x_limit) {
-                x_limit = new_limit;
-                is_only_whitespace_line = new_limit <= x_start;
-            }
-        }
+        index_type x_start, x_limit;
+        const bool is_only_whitespace_line = selected_columns_with_text(sel, &sc, line, y, y_limit, strip_trailing_whitespace, &x_start, &x_limit);
+        if (y > min_y && !x_start && !sel->rectangle_select) x_start = MIN(x_limit, cells_of_selected_tab(&sc, line, &neighbours));
 
-        if (x_limit <= x_start && (is_only_whitespace_line || line_is_empty(line))) {
+        if (x_limit <= x_start) {
+            const bool need_newline_before = need_newline;
             // we want a newline on only whitespace lines even if they are continued
-            if (insert_newlines) need_newline = true;
+            need_newline = insert_newlines && (is_only_whitespace_line || line_is_empty(line) || !line->cpu_cells[line->xnum - 1].next_char_was_wrapped);
             if (UNLIKELY(s.bidi_open)) {
                 // No text of the paragraph is written here, so its controls are not opened here. Those written are reset before
                 // the newline, which can be forced on a continued line, so that they are the defaults at every hard line break,
@@ -8374,7 +8458,7 @@ ansi_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
                     ansi_bidi_close(&s);
                     has_escape_codes = true;
                 }
-                if (need_newline) {
+                if (need_newline_before) {
                     ensure_space_for(s.output_buf, buf, Py_UCS4, s.output_buf->len + 1, capacity, 2048, false);
                     s.output_buf->buf[s.output_buf->len++] = '\n';
                 }
@@ -8385,7 +8469,7 @@ ansi_for_range(Screen *self, const Selection *sel, bool insert_newlines, bool st
                 PyObject *t = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, s.output_buf->buf, s.output_buf->len);
                 if (!t) return NULL;
                 PyTuple_SET_ITEM(ans, i, t);
-            } else PyTuple_SET_ITEM(ans, i, Py_NewRef(need_newline ? nl : empty_string));
+            } else PyTuple_SET_ITEM(ans, i, Py_NewRef(need_newline_before ? nl : empty_string));
         } else {
             char_type prefix_char = need_newline ? '\n' : 0;
             while (x_start < x_limit) {
@@ -8527,7 +8611,9 @@ extend_url(
     while (count++ < 20) {
         bool in_hostname = last_hostname_char_pos >= line->xnum;
         has_newline = !line->cpu_cells[line->xnum - 1].next_char_was_wrapped;
-        if (next_char_pos(line, *x, 1) < line->xnum || (!newlines_allowed && has_newline)) break;
+        // a wide char that did not fit on the line leaves blank cells at its end
+        const index_type limit = next_char_pos(line, *x, 1), num_blanks = limit < line->xnum ? line->xnum - limit : 0;
+        if (has_newline ? (num_blanks || !newlines_allowed) : (num_blanks && xlimit_for_line(line) > limit)) break;
         bool next_line_starts_with_url_chars = false;
         line = screen_visual_line(screen, *y + 2 * scale);
         if (line) {
@@ -8538,7 +8624,7 @@ extend_url(
                 next_line_starts_with_url_chars = false;
         }
         line = screen_visual_line(screen, *y + scale);
-        if (!line) break;
+        if (!line || (num_blanks && blanks_are_text(num_blanks, line->cpu_cells, line->xnum))) break;
         if (in_hostname) {
             last_hostname_char_pos = find_char(line, 0, '/');
             if (last_hostname_char_pos < line->xnum) {
@@ -8921,6 +9007,8 @@ screen_draw_overlay_line(Screen *self) {
     // straight for hyperlinks. Saved and restored around the draw, like the
     // modes above.
     const CellStyle orig_style = self->cursor->style;
+    uint32_t *orig_charset = self->charset.current;
+    self->charset.current = NULL;
     if (OPT(ime_preedit_style).bold) self->cursor->style.attrs.bold = true;
     if (OPT(ime_preedit_style).dim) self->cursor->style.attrs.dim = true;
     if (OPT(ime_preedit_style).italic) self->cursor->style.attrs.italic = true;
@@ -9015,6 +9103,7 @@ screen_draw_overlay_line(Screen *self) {
     self->overlay_line.drawing = false;
     self->overlay_line.cursor_x = overlay_line_cursor_x(self);
     self->cursor->style = orig_style;
+    self->charset.current = orig_charset;
     self->cursor = orig_cursor;
     self->modes.mDECAWM = orig_line_wrap_mode;
     self->modes.mDECTCEM = orig_cursor_enable_mode;
@@ -9520,14 +9609,7 @@ erase_last_command(Screen *self, PyObject *args UNUSED) {
         else *r += *r < start ? (int)num_deleted_from_history : -(int)num_lines_to_erase_in_screen;
     }
     // The line above the erased region no longer wraps into the line after it
-    if ((line = checked_range_line(self, start - 1))) {
-        line->cpu_cells[line->xnum - 1].next_char_was_wrapped = false;
-        // its paragraph ends there now, which a clean row in the history would not show
-        if (self->main_linebuf->bidi_stamped || self->historybuf->bidi_stamped) {
-            mark_range_line_dirty(self, start - 1);
-            self->historybuf->bidi_walked = 0;
-        }
-    }
+    end_line_continuation(self, start - 1);
     if (num_lines_to_erase_in_screen) {
         // Anchor the on-screen deletion at the top of the region, not at
         // cursor->y - count: a multi-line prompt or rows skipped above would
@@ -10488,7 +10570,7 @@ screen_mark_hyperlink(Screen *self, index_type x, index_type y) {
     } while (last_marked_line - ypos < 5);
     ypos = y + 1;
     last_marked_line = y;
-    while (ypos < self->lines - 1 && ypos - last_marked_line < 5) {
+    while (ypos < self->lines && ypos - last_marked_line < 5) {
         line = screen_visual_line(self, ypos);
         if (mark_hyperlinks_in_line(self, line, id, ypos, &found_nonzero_multiline)) last_marked_line = ypos;
         ypos++;
@@ -11190,8 +11272,18 @@ screen_mark_all(Screen *self) {
         linebuf_init_line(self->alt_linebuf, y);
         mark_text_in_line(self->marker, self->alt_linebuf->line, &self->as_ansi_buf);
     }
+    for (unsigned r = 0; r < self->smooth_scroll.count; r++) {
+        const SmoothScrollRegion *region = self->smooth_scroll.regions + r;
+        for (index_type y = 0; y < region->overflow->ynum; y++) {
+            linebuf_init_line(region->overflow, y);
+            // the lines of a horizontally scrolled region hold only parts of lines
+            mark_text_in_line(region->horizontal ? NULL : self->marker, region->overflow->line, &self->as_ansi_buf);
+        }
+    }
     // Marks are render data, history lines are marked when rendered
-    for (index_type y = 0; y < self->historybuf->count; y++) historybuf_mark_line_dirty(self->historybuf, y);
+    if (self->marker) {
+        for (index_type y = 0; y < self->historybuf->count; y++) historybuf_mark_line_dirty(self->historybuf, y);
+    } else historybuf_clear_marks(self->historybuf);
     self->is_dirty = true;
 }
 
@@ -11210,8 +11302,7 @@ set_marker(Screen *self, PyObject *args) {
         PyErr_SetString(PyExc_TypeError, "marker must be a callable");
         return NULL;
     }
-    self->marker = marker;
-    Py_INCREF(marker);
+    Py_XSETREF(self->marker, Py_NewRef(marker));
     screen_mark_all(self);
     Py_RETURN_NONE;
 }
@@ -11245,7 +11336,7 @@ scroll_to_next_mark(Screen *self, PyObject *args) {
         Line *line;
         for (unsigned int y = self->scrolled_by; y > 0; y--) {
             if (y > self->lines) {
-                if (history_line_has_mark(y - self->lines)) {
+                if (history_line_has_mark(y - self->lines - 1)) {
                     screen_history_scroll(self, self->scrolled_by - y + 1, false);
                     Py_RETURN_TRUE;
                 }

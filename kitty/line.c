@@ -634,6 +634,33 @@ cell_as_utf8_for_fallback(const ListOfChars *lc, char *buf, size_t sz) {
     return n;
 }
 
+index_type
+cells_of_tab_from_lines_above(const Line *self, neighbour_row_func *neighbour_row, void *neighbour_row_ctx, int *dy, index_type *tab_x) {
+    // The number of cells at the start of the line covered by a tab, at tab_x in the row dy below, that a resize wrapped.
+    // Wider tabs are not looked for, as doing that for every row of a long line of spaces takes quadratic time
+    enum { MAX_TAB_CELLS = 512 };
+    if (!cell_is_char(self->cpu_cells, ' ')) return 0;
+    index_type num_spaces = 0;
+    const CPUCell *above;
+    for (*dy = -1; num_spaces < MAX_TAB_CELLS && neighbour_row(neighbour_row_ctx, *dy, &above) && above && above[self->xnum - 1].next_char_was_wrapped;
+         (*dy)--) {
+        index_type x = self->xnum;
+        while (x && cell_is_char(above + x - 1, ' ')) x--;
+        num_spaces += self->xnum - x;
+        if (!x) continue;
+        const CPUCell *c = above + x - 1;
+        if (!c->ch_is_idx || c->is_multicell) return 0;
+        RAII_ListOfChars(lc);
+        text_in_cell(c, self->text_cache, &lc);
+        if (lc.count < 2 || lc.chars[0] != '\t' || lc.chars[1] <= num_spaces) return 0;
+        *tab_x = x - 1;
+        const index_type limit = MIN(self->xnum, lc.chars[1] - num_spaces);
+        for (x = 1; x < limit && cell_is_char(self->cpu_cells + x, ' '); x++);
+        return x;
+    }
+    return 0;
+}
+
 bool
 unicode_in_range(
     const Line *self,
@@ -697,20 +724,8 @@ unicode_in_range(
 
 PyObject *
 line_as_unicode(Line *self, bool skip_zero_cells, ANSIBuf *buf) {
-    return line_as_unicode_with_rows(self, skip_zero_cells, true, NULL, NULL, buf);
-}
-
-PyObject *
-line_as_unicode_with_rows(
-    Line *self,
-    bool skip_zero_cells,
-    bool skip_multiline_non_zero_lines,
-    bool (*neighbour_row)(void *ctx, int dy, const CPUCell **cells),
-    void *neighbour_row_ctx,
-    ANSIBuf *buf) {
     size_t before = buf->len;
-    if (!unicode_in_range(self, 0, xlimit_for_line(self), true, false, skip_zero_cells, skip_multiline_non_zero_lines, neighbour_row, neighbour_row_ctx, buf))
-        return PyErr_NoMemory();
+    if (!unicode_in_range(self, 0, xlimit_for_line(self), true, false, skip_zero_cells, true, NULL, NULL, buf)) return PyErr_NoMemory();
     PyObject *ans = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, buf->buf + before, buf->len - before);
     buf->len = before;
     return ans;
@@ -1513,6 +1528,8 @@ as_text_generic(
     // before any line is got, as the lines may be views that reading the lines above changes
     if (as_ansi && bidi_above && lines) ansi_bidi_continue(&s, bidi_above(container), continues_previous || continues_previous_arg);
     bool need_newline = false, last_continued = false;
+    int tab_dy;
+    index_type tab_x;
     for (index_type y = 0; y < lines; y++) {
         Line *line = get_line(container, y);
         if (!line) {
@@ -1520,6 +1537,7 @@ as_text_generic(
             break;
         }
         if (need_newline) APPEND(nl);
+        const bool continues = y > 0 || continues_previous || continues_previous_arg;
         ansibuf->len = 0;
         if (as_ansi) {
             // less has a bug where it resets colors when it sees a \r, so work
@@ -1551,16 +1569,23 @@ as_text_generic(
                         (!generic_neighbour_row(&neighbours, -2, &above2) || (above2 && continues_multicell_char(above2 + line->xnum - 1, last, last->y - 1u)));
                 }
             }
+            const index_type tab_cells =
+                continues && !s.num_placements ? cells_of_tab_from_lines_above(line, generic_neighbour_row, &neighbours, &tab_dy, &tab_x) : 0;
             // The rows above the first line are written before it only when the output continues theirs
-            line_as_ansi(line, &s, 0, line->xnum, 0, y > 0 || continues_previous || continues_previous_arg);
+            line_as_ansi(line, &s, tab_cells, line->xnum, 0, continues);
             // the paragraph is cut by the end of the lines unless the output below continues it
             ansi_bidi_row_end(&s, line->cpu_cells[line->xnum - 1].next_char_was_wrapped && (y + 1 < lines || continued_by_next));
             t = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, ansibuf->buf, ansibuf->len);
             if (t && ansibuf->len > 0) APPEND(sgr_reset);
         } else {
             neighbours.y = (int)y;
+            index_type limit = xlimit_for_line(line);
+            const CPUCell *below;
+            if (limit < line->xnum && generic_neighbour_row(&neighbours, 1, &below)) limit = limit_of_wrapped_line(line, limit, below);
             // As for ANSI text, the rows above the first line are written before it only when the output continues theirs
-            t = line_as_unicode_with_rows(line, false, y > 0 || continues_previous || continues_previous_arg, generic_neighbour_row, &neighbours, ansibuf);
+            const index_type tab_cells = continues ? cells_of_tab_from_lines_above(line, generic_neighbour_row, &neighbours, &tab_dy, &tab_x) : 0;
+            if (!unicode_in_range(line, tab_cells, limit, true, false, false, continues, generic_neighbour_row, &neighbours, ansibuf)) return PyErr_NoMemory();
+            t = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, ansibuf->buf, ansibuf->len);
         }
         APPEND_AND_DECREF(t);
         if (insert_wrap_markers) APPEND(cr);

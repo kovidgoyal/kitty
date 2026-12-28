@@ -2876,6 +2876,11 @@ render_split_multicell_char(
     for (index_type k = 0; k < count; k++) line->render_cells[start + k].sprite_idx = render_cells[first->x + k].sprite_idx;
 }
 
+static bool
+cell_is_space(const CPUCell *c) {
+    return (!c->is_multicell || (c->width == 1 && c->scale == 1)) && (cell_is_char(c, ' ') || cell_is_char(c, 0x2002)); // space or en-space
+}
+
 static index_type
 level_stretch_end(const uint8_t *levels, index_type i, index_type xnum) {
     index_type end = i + 1;
@@ -3015,10 +3020,8 @@ render_line(
                 desired_cells = MIN(desired_cells, cell_cap_for_codepoint(first_ch));
 
                 unsigned int num_spaces = 0;
-                while (
-                    i + num_spaces + 1 < end &&
-                    (cell_is_char(line->cpu_cells + i + num_spaces + 1, ' ') || cell_is_char(line->cpu_cells + i + num_spaces + 1, 0x2002)) // space or en-space
-                    && num_spaces < MAX_NUM_EXTRA_GLYPHS_PUA && num_spaces + 1 < desired_cells) {
+                while (i + num_spaces + 1 < end && cell_is_space(line->cpu_cells + i + num_spaces + 1) && num_spaces < MAX_NUM_EXTRA_GLYPHS_PUA &&
+                       num_spaces + 1 < desired_cells) {
                     num_spaces++;
                     // We have a private use char followed by space(s), render it as a multi-cell ligature.
                     // Ensure the space cell uses the foreground color from the PUA cell.

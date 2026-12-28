@@ -242,6 +242,12 @@ historybuf_invalidate_render_cache(HistoryBuf *self) {
     if (self->render_cache.keys) memset(self->render_cache.keys, 0, self->render_cache.num_rows * sizeof(self->render_cache.keys[0]));
 }
 
+void
+historybuf_clear_marks(HistoryBuf *self) {
+    const size_t num = (size_t)self->render_cache.num_rows * self->xnum;
+    for (size_t i = 0; i < num; i++) self->render_cache.cells[i].mark = 0;
+}
+
 bool
 historybuf_init_line_for_render(HistoryBuf *self, index_type lnum, Line *l, index_type num_rows) {
     // Initialize l with render data from the render cache, which has room for
@@ -371,6 +377,15 @@ pagerhist_write_ucs4(PagerHistoryBuf *ph, const Py_UCS4 *buf, size_t sz) {
     return true;
 }
 
+CPUCell *
+historybuf_pagerhist_last_line(HistoryBuf *self, index_type *num) {
+    // The cells of the last line written to the pager history, if any
+    PagerHistoryBuf *ph = self->pagerhist;
+    if (!ph || !ph->last_line) return NULL;
+    *num = ph->last_line_xnum;
+    return ph->last_line;
+}
+
 bool
 historybuf_row_cells(HistoryBuf *self, int64_t lnum, const CPUCell **cells) {
     // The cells of the line with line number lnum, see container_row_func.
@@ -432,6 +447,11 @@ history_line_as_ansi(
     as_ansi_buf->active_hyperlink_id = active_hyperlink_id;
     const bool continued = l->cpu_cells[l->xnum - 1].next_char_was_wrapped;
     ansi_bidi_row_start(&s, l);
+    if (!start_x && !num_placements) {
+        int tab_dy;
+        index_type tab_x;
+        start_x = cells_of_tab_from_lines_above(l, history_neighbour_row, &neighbours, &tab_dy, &tab_x);
+    }
     line_as_ansi(l, &s, MIN(start_x, l->xnum), l->xnum, 0, true);
     ansi_bidi_row_end(&s, continued);
     *bidi_open = s.bidi_open;
