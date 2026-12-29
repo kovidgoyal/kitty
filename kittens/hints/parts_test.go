@@ -3,6 +3,7 @@
 package hints
 
 import (
+	"fmt"
 	"math/rand"
 	"regexp"
 	"strings"
@@ -50,5 +51,17 @@ func TestMatchingInParts(t *testing.T) {
 	}
 	if num_of_matches < 500 {
 		t.Fatalf("Too few matches: %d", num_of_matches)
+	}
+}
+
+func TestReplacingMarks(t *testing.T) {
+	text := "ab cd\x00 ef"
+	marks := []Mark{{Start: 0, End: 2}, {Start: 3, End: 5, Index: 1}, {Start: 5, End: 5, Index: 2}, {Start: 7, End: 9, Index: 3}}
+	actual := replace_marks(text, marks, func(m *Mark, x string) string { return fmt.Sprintf("<%d%s>", m.Index, x) })
+	if expected := "<0ab> <1cd><2>\x00 <3ef>"; actual != expected {
+		t.Fatalf("%q != %q", expected, actual)
+	}
+	if actual = replace_marks(text, nil, nil); actual != text {
+		t.Fatalf("%q != %q", text, actual)
 	}
 }
