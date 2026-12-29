@@ -904,6 +904,7 @@ class TestDataTypes(BaseTest):
             r'a\r\nb': 'a\r\nb',
             r'a\c b': 'a\0b',
             r'a\c': 'a\\c',
+            r'a\c?': 'a\x7f',
             r'a\x1bb': 'a\x1bb',
             r'a\x1b': 'a\x1b',
             r'a\x1': 'a\x01',

@@ -125,6 +125,9 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- :code:`send_text` and :code:`kitten @ send-text`: Fix ``\c?``
+  sending ``0x1f`` instead of ``DEL`` (``0x7f``), as bash does
+
 - **Behavior change:** Escape codes longer than 256KB are now always ignored,
   previously whether they were depended on how they happened to be read from the
   program. OSC 52 is unaffected, it can be of any length

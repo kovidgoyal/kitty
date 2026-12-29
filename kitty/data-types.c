@@ -526,7 +526,7 @@ expand_ansi_c_escapes(PyObject *self UNUSED, PyObject *src) {
                 w(ch);
             } break;
             case CONTROL_CHAR:
-                w(ch & 0x1f);
+                w(ch == '?' ? 0x7f : ch & 0x1f);
                 state = NORMAL;
                 break;
             case HEX_DIGIT: {
