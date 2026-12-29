@@ -1220,6 +1220,38 @@ class TestSplitBorderResize(BaseSplitGeometryTest):
         self.assertIsNone(data.vertical_id)
 
 
+class TestGridResize(BaseSplitGeometryTest):
+    def test_grid_resize(self):
+        # The number of windows in a row or column decides whether they can be
+        # resized, not the total number of windows
+        for cols, rows, num in ((80, 24, 5), (200, 50, 9), (160, 60, 20)):
+            for horizontal in (True, False):
+                for increment in (1, -1):
+                    for window_id in range(1, num + 1):
+                        with self.subTest(cols=cols, rows=rows, windows=num, horizontal=horizontal, increment=increment, window=window_id):
+                            layout = create_layout(Grid)
+                            windows = create_windows(layout, num)
+                            self.stub_dimensions(layout, Region((0, 0, cols * 10 - 1, rows * 20 - 1, cols * 10, rows * 20)))
+                            layout(windows)
+                            w = next(w for w in windows if w.id == window_id)
+
+                            def size():
+                                return w.geometry.xnum if horizontal else w.geometry.ynum
+
+                            before = size()
+                            step = layout.bias_increment_for_cell(windows, horizontal) * increment
+                            for _ in range(3):
+                                self.assertTrue(layout.modify_size_of_window(windows, window_id, step, horizontal))
+                            layout(windows)
+                            self.assertGreater((size() - before) * increment, 0)
+                            # Resizing must stop at the limits
+                            for _ in range(500):
+                                if not layout.modify_size_of_window(windows, window_id, step, horizontal):
+                                    break
+                            else:
+                                self.fail('Resizing did not stop')
+
+
 class BellWindow(Window):
     needs_attention = False
 

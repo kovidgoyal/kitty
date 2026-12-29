@@ -12,7 +12,7 @@ from kitty.types import Edges, NeighborsMap, WindowMapper
 from kitty.typing_compat import WindowType
 from kitty.window_list import WindowGroup, WindowList
 
-from .base import BorderLine, DragOverlayMode, Layout, LayoutData, LayoutDimension, ListOfWindows, layout_dimension, lgd
+from .base import BorderLine, DragOverlayMode, Layout, LayoutData, LayoutDimension, layout_dimension, lgd
 from .tall import neighbors_for_tall_window
 
 
@@ -96,50 +96,32 @@ class Grid(Layout):
         ncols, nrows, special_rows, special_col = calc_grid_size(num_windows)
         row_num, col_num = self.position_for_window_idx(window_id, num_windows, ncols, nrows, special_rows, special_col)
 
+        def geometry() -> tuple[tuple[LayoutData, LayoutData], ...]:
+            return tuple((x, y) for _, x, y in self.layout_windows(num_windows, nrows, ncols, special_rows, special_col))
+
         if is_horizontal:
-            b = self.biased_cols
             if ncols < 2:
                 return False
-            bias_idx = col_num
+            bias_idx, num_slots = col_num, ncols
             attr = 'biased_cols'
-
-            def layout_func(windows: ListOfWindows, bias: Sequence[float] | None = None) -> LayoutDimension:
-                return self.column_layout(num_windows, bias=bias)
-
         else:
-            b = self.biased_rows
-            if max(nrows, special_rows) < 2:
+            bias_idx, num_slots = row_num, max(nrows, special_rows)
+            if num_slots < 2:
                 return False
-            bias_idx = row_num
             attr = 'biased_rows'
 
-            def layout_func(windows: ListOfWindows, bias: Sequence[float] | None = None) -> LayoutDimension:
-                return self.row_layout(num_windows, bias=bias)
-
-        before_layout = tuple(self.variable_layout(layout_func, num_windows, b))
-        candidate = b.copy()
-        before = candidate.get(bias_idx, 0)
-        candidate[bias_idx] = before + increment
-        if before_layout == tuple(self.variable_layout(layout_func, num_windows, candidate)):
-            return False
+        before_layout = geometry()
+        before: dict[int, float] = getattr(self, attr)
+        candidate = before.copy()
         setattr(self, attr, candidate)
-        return True
-
-    def apply_fractional_bias(self, window_idx: int, increment: float, all_windows: WindowList, is_horizontal: bool) -> bool:
-        num = all_windows.num_groups
-        ncols, nrows, special_rows, special_col = calc_grid_size(num)
-
-        def geometry() -> tuple[tuple[LayoutData, LayoutData], ...]:
-            return tuple((x, y) for _, x, y in self.layout_windows(num, nrows, ncols, special_rows, special_col))
-
-        before = geometry()
-        before_rows, before_cols = self.biased_rows, self.biased_cols
-        if not self.apply_bias(window_idx, increment, all_windows, is_horizontal):
-            return False
-        if geometry() == before:
-            self.biased_rows, self.biased_cols = before_rows, before_cols
-            return False
-        return True
+        # The other rows or columns share the change, so when sizes are rounded
+        # to whole cells it can take a few steps for anything to change
+        for _ in range(num_slots):
+            candidate[bias_idx] = candidate.get(bias_idx, 0) + increment
+            if geometry() != before_layout:
+                return True
+        setattr(self, attr, before)
+        return False
 
     def layout_windows(
         self, num_windows: int, nrows: int, ncols: int, special_rows: int, special_col: int, on_col_done: Callable[[list[int]], None] = lambda col_windows: None
