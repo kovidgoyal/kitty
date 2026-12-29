@@ -223,9 +223,6 @@ Detailed list of changes
 
 - Escape codes longer than 256KB are now ignored (except OSC 52)
 
-- Graphics protocol: temporary files (``t=t``) are only read from temporary
-  directories and if their path contains :code:`tty-graphics-protocol`
-
 - Building needs new libraries: libzstd, libfribidi, libbrotlidec (not on
   macOS), shader-slang, a C++ compiler and Vulkan headers
 
