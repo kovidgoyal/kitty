@@ -99,6 +99,7 @@ func isWordDelimiter(r rune) bool {
 //
 // Scoring: exact=4, prefix=3, edit-distance-1=2, edit-distance-2=1, none=0.
 func matchSingleWord(queryToken string, words []wordToken) (score int, positions []int) {
+	queryLen := len([]rune(queryToken))
 	for _, w := range words {
 		var s int
 		var pos []int
@@ -110,8 +111,8 @@ func matchSingleWord(queryToken string, words []wordToken) (score int, positions
 		} else if strings.HasPrefix(w.word, queryToken) {
 			// Prefix match — highlight only the matched prefix
 			s = 3
-			pos = runeRange(w.startPos, w.startPos+len([]rune(queryToken)))
-		} else if len(queryToken) >= 4 && len(w.word) >= 4 {
+			pos = runeRange(w.startPos, w.startPos+queryLen)
+		} else if queryLen >= 4 && w.endPos-w.startPos >= 4 {
 			// Typo tolerance via edit distance (only for words >= 4 chars)
 			dist := utils.LevenshteinDistance(queryToken, w.word, false)
 			if dist == 1 {

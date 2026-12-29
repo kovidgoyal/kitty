@@ -9,12 +9,13 @@ import (
 
 var _ = fmt.Print
 
-// compares two strings and returns the Levenshtein distance between them.
-func LevenshteinDistance(s, t string, ignore_case bool) int {
+// LevenshteinDistance counts edits in Unicode code points.
+func LevenshteinDistance(a, b string, ignore_case bool) int {
 	if ignore_case {
-		s = strings.ToLower(s)
-		t = strings.ToLower(t)
+		a = strings.ToLower(a)
+		b = strings.ToLower(b)
 	}
+	s, t := []rune(a), []rune(b)
 	d := make([][]int, len(s)+1)
 	for i := range d {
 		d[i] = make([]int, len(t)+1)

@@ -262,6 +262,9 @@ Detailed list of changes
 - diff kitten: fix search, copying, rename detection, highlighting and symlinks
   (:pull:`11268`)
 
+- Command palette: Count characters instead of bytes when matching typos in
+  non-ASCII words
+
 - choose-files kitten: match git's ignore rules, fix crashes and missing results
 
 - ssh kitten and shell integration: fix problems with user names containing
