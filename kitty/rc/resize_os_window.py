@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 class ResizeOSWindow(RemoteCommand):
     protocol_spec = __doc__ = """
     match/str: Which window to resize
-    self/bool: Boolean indicating whether to close the window the command is run in
+    self/bool: Boolean indicating whether to resize the window the command is run in
     incremental/bool: Boolean indicating whether to adjust the size incrementally
     action/choices.resize.toggle-fullscreen.toggle-maximized.toggle-visibility.hide.show.os-panel: The action to perform
     unit/choices.cells.pixels: One of :code:`cells` or :code:`pixels`
