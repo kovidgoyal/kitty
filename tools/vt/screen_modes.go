@@ -212,8 +212,7 @@ func (self *Screen) set_mode_from_const(mode uint, val bool) {
 	case TOGGLE_ALT_SCREEN_1, TOGGLE_ALT_SCREEN_2, ALTERNATE_SCREEN:
 		if val == self.IsMainLineBuf() {
 			if !val && mode == TOGGLE_ALT_SCREEN_2 { // xterm clears the alternate screen when leaving it with 1047
-				self.alt_linebuf.Clear()
-				self.alt_grman.clear(true)
+				self.clear_alt_screen()
 			}
 			self.toggle_screen_buffer(mode == ALTERNATE_SCREEN, mode == ALTERNATE_SCREEN)
 		}

@@ -518,6 +518,11 @@ func (self *Screen) RestoreCursor() {
 	self.Cursor.Y = min(self.Cursor.Y, self.lines-1)
 }
 
+func (self *Screen) clear_alt_screen() {
+	self.alt_linebuf.Clear()
+	self.alt_grman.clear(true)
+}
+
 func (self *Screen) toggle_screen_buffer(save_cursor, clear_alt_screen bool) {
 	to_alt := self.IsMainLineBuf()
 	// The regions are on the screen being switched away from
@@ -525,8 +530,7 @@ func (self *Screen) toggle_screen_buffer(save_cursor, clear_alt_screen bool) {
 	self.active_hyperlink_id = 0
 	if to_alt {
 		if clear_alt_screen {
-			self.alt_linebuf.Clear()
-			self.alt_grman.clear(true)
+			self.clear_alt_screen()
 		}
 		if save_cursor {
 			self.SaveCursor()

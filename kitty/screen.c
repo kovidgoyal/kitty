@@ -4768,6 +4768,13 @@ screen_handle_glyph_command(Screen *self, const GlyphCommand *cmd, const uint8_t
 // Modes {{{
 
 
+static void
+screen_clear_alt_screen(Screen *self) {
+    linebuf_clear(self->alt_linebuf, BLANK_CHAR);
+    bidi_note_maybe_unstamp(self->alt_linebuf);
+    grman_clear(self->alt_grman, true, self->cell_size);
+}
+
 void
 screen_toggle_screen_buffer(Screen *self, bool save_cursor, bool clear_alt_screen) {
     bool to_alt = self->linebuf == self->main_linebuf;
@@ -4777,11 +4784,7 @@ screen_toggle_screen_buffer(Screen *self, bool save_cursor, bool clear_alt_scree
     self->active_hyperlink_id = 0;
     reset_pixel_scroll(self, 0);
     if (to_alt) {
-        if (clear_alt_screen) {
-            linebuf_clear(self->alt_linebuf, BLANK_CHAR);
-            bidi_note_maybe_unstamp(self->alt_linebuf);
-            grman_clear(self->alt_grman, true, self->cell_size);
-        }
+        if (clear_alt_screen) screen_clear_alt_screen(self);
         if (save_cursor) screen_save_cursor(self);
         self->bidi.main_stash.mBDSM = self->modes.mBDSM;
         self->bidi.main_stash.mBIDI_AUTODETECT = self->modes.mBIDI_AUTODETECT;
@@ -4906,11 +4909,8 @@ set_mode_from_const(Screen *self, unsigned int mode, bool val) {
         case ALTERNATE_SCREEN:
             if (val && self->linebuf == self->main_linebuf) screen_toggle_screen_buffer(self, mode == ALTERNATE_SCREEN, mode == ALTERNATE_SCREEN);
             else if (!val && self->linebuf != self->main_linebuf) {
-                if (mode == TOGGLE_ALT_SCREEN_2) {  // xterm clears the alternate screen when leaving it with 1047
-                    linebuf_clear(self->alt_linebuf, BLANK_CHAR);
-                    bidi_note_maybe_unstamp(self->alt_linebuf);
-                    grman_clear(self->alt_grman, true, self->cell_size);
-                }
+                // xterm clears the alternate screen when leaving it with 1047
+                if (mode == TOGGLE_ALT_SCREEN_2) screen_clear_alt_screen(self);
                 screen_toggle_screen_buffer(self, mode == ALTERNATE_SCREEN, mode == ALTERNATE_SCREEN);
             }
             break;
