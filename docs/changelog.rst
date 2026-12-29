@@ -125,492 +125,150 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- Remote control: Fix the descriptions of ``self`` for a few commands saying
-  they do something else, such as closing the tab
-
-- Report the state of the alternate screen modes ``47`` and ``1047`` when
-  queried with DECRQM, instead of saying they are unknown
-
-- hints kitten: Fix ``--type ip`` matching parts of words, such as the ``d::``
-  in ``std::vector``, as IPv6 addresses, and truncating addresses that end in an
-  IPv4 address, such as ``::ffff:192.168.1.1``
-
-- **Behavior change:** Escape codes longer than 256KB are now always ignored,
-  previously whether they were depended on how they happened to be read from the
-  program. OSC 52 is unaffected, it can be of any length
-
-- Graphics protocol: Add the :ref:`verified file <graphics_verified_files>`
-  transmission medium (``t=F``), in which programs send the metadata of a file
-  along with its path, so that it cannot be used to find out about the existence
-  and size of files. The kittens use it in terminals that support it,
-  and :code:`icat` has a new ``--transfer-mode=verified-file`` to use it without
-  detecting support
-
-- Graphics protocol: **Behavior change:** Temporary files (``t=t``) are now only
-  read if they are in a temporary directory and have
-  :code:`tty-graphics-protocol` in their path, so that programs cannot use them
-  to find out about the existence and size of other files
-
-- Graphics protocol: Add :rfc:`Zstandard <8878>` compression of image data, with an
-  optional filter that compresses photographs much better, using ``o=s`` and
-  ``o=p``. Domains use it to send less image data when attaching over slow
-  links. The :code:`icat`, :code:`diff`, :code:`pager` and :code:`choose-files`
-  kittens use it to send image data in escape codes, when the terminal supports
-  it, which is faster, especially over SSH. Building kitty now needs ``libzstd``
-
-- Graphics protocol: Do not report the size of a PNG file when it is too large to
-  be used as an animation frame
-
-- Graphics protocol: Fix queries sent in chunks not being replied to
-
-- Run programs in :doc:`domains </kittens/daemon>` so that they keep running
-  when kitty quits or is updated, using :option:`launch --domain`. Use
-  :ac:`connect_domain` or :ref:`kitty +connect <domain_connect_cli>` to get their
-  windows back, arranged as they were. Domains can be on :ref:`other computers
-  <domain_ssh>`, using ssh, or in :ref:`containers <domain_containers>`, using
-  podman, docker, distrobox, toolbox, kubectl, incus, LXD or any other command. They can be used in session files with the new ``domain``
-  keyword and can be :ref:`viewed read-only <domain_read_only>` by other kitty
-  instances. Use :code:`kitten domain` to list them. The shell, shell
-  integration, environment variables, working directory, colors, files to
-  copy, remote control permission and short aliases can be specified in :ref:`domains.conf <domain_config>`
-  (:iss:`11109`)
-
-- New rendering engine: kitty now renders with **Metal** on macOS and
-  **Vulkan** on Linux and BSD, falling back to OpenGL and, on systems with no
-  usable GPU such as virtual machines, to CPU rendering. Use the new
-  :opt:`gpu_driver` option to control which drivers are tried and
-  :option:`kitty --debug-rendering` to see which one was chosen
-
-- Much faster: startup shows the first frame ~25-35ms sooner on Linux and even
-  more on macOS, output throughput is greatly improved, especially for non-ASCII
-  and CJK text, and the scrollback uses less than half the memory. See
-  :doc:`performance` for updated comparisons with other terminals
-
-- Floating windows: kitty windows can now float over another window, the tab or
-  the OS window, with :code:`launch --type=float-window|tab|os-window`. Docked
-  windows are now placed with :option:`launch --dock-spec`, the
-  :code:`--dock-edge`, :code:`--dock-size` and :code:`--dock-skip-focus` options
-  are deprecated
-
-- The new :doc:`pager kitten </kittens/pager>` replaces :program:`less` as the
-  default :opt:`scrollback_pager`. It shows images, re-wraps lines when resized,
-  follows the live output of the window and has a scrollbar, incremental search
-  and hyperlinks. It can also :ref:`read man pages <pager_man>`
-
-- Support for **bidirectional text** (Arabic, Hebrew, etc.), with correct
-  shaping, cursor movement, IME and selection on right-to-left text, see
-  :ref:`bidi_support`
-
-- A new :doc:`choose-app kitten </kittens/choose-app>` to choose the
-  application used to open files and URLs from a grid of icons. It can replace
-  :program:`xdg-open` and provides the AppChooser portal in the
-  :doc:`desktop-ui kitten </kittens/desktop-ui>`, which also now provides the
-  icon theme to programs
-
-- Confirmations and questions, such as when closing a tab or when a program
-  wants to read the clipboard, are now shown in translucent popups floating over
-  the window
-
-- New protocols for terminal programs:
-
-  - :doc:`Smooth scrolling <smooth-scrolling-protocol>` of regions of the screen,
-    pixel by pixel, used by the :doc:`diff </kittens/diff>` and choose-app
-    kittens. Try it, including scrolling driven by the program itself, with
-    :code:`kitten mouse-demo`
-
-  - :ref:`Detailed mouse events <detailed_mouse_events>`, with pixel positions,
-    click counts, enter/leave and high resolution scrolling with momentum
-
-  - The proposed :ref:`glyph protocol <glyph_protocol>`, to let programs
-    register their own vector glyphs (:iss:`10872`)
-
-  - :doc:`Opening URLs <open-url-protocol>` in response to a key press or click,
-    as if the user clicked on a hyperlink, even over SSH. The keyboard protocol
-    can now also :ref:`report event serials <report_serials>`
+.. rubric:: Highlights
 
-  - Requesting :ref:`XDG activation tokens <activation_tokens>`, so programs
-    launched from the terminal can get keyboard focus on Wayland
+- **Domains**: programs :doc:`keep running </kittens/daemon>` when kitty quits or
+  is updated, and their windows come back as they were. Run them locally, over
+  :ref:`ssh <domain_ssh>` or in :ref:`containers <domain_containers>` using
+  :option:`launch --domain` and reattach with :ac:`connect_domain` (:iss:`11109`)
 
-  - :ref:`Drawing only part of a multi-cell character <text_sizing_parts>`, so
-    large text can be smoothly scrolled
+- **Much faster**: first frame appears sooner, output throughput is greatly
+  improved, especially for non-ASCII text, and the scrollback uses less than half
+  the memory. See :doc:`benchmarks <performance>`
 
-  - A :ref:`k key <graphics_sampling>` in the graphics protocol, for sprite
-    sheets and pixel art
+- **New rendering engine**: **Metal** on macOS, **Vulkan** on Linux and BSD, with
+  fallback to OpenGL and even CPU rendering, see :opt:`gpu_driver`
 
-  - :doc:`Drag and drop </dnd-protocol>`: report the action actually performed
-    by the drop target and whether a dropped symlink points to a directory
-    (:iss:`11023`, :iss:`11025`)
+- **Floating windows**: float a window over another window, a tab or the OS
+  window with :code:`launch --type=float-window|tab|os-window`
 
-- Unicode 18 support. Spacing combining marks, such as Indic and Myanmar vowel
-  signs, now widen the cell they combine into, matching the widths computed by
-  shells and tmux, see :ref:`spacing_marks` (:iss:`8533`)
+- **A new pager** for the scrollback, :doc:`replacing less </kittens/pager>`:
+  images, incremental search, hyperlinks, live output and re-wrapping on resize
 
-- The ``sync_to_monitor`` and ``repaint_delay`` options are replaced by
-  :opt:`render_interval`, old settings are converted automatically. The
-  ``input_delay`` option has been removed
+- **Right-to-left text**: Arabic, Hebrew and other :ref:`bidirectional text
+  <bidi_support>`
 
-- macOS: kitty now requires macOS 14 or newer
+- **Choose apps**: :doc:`pick the application </kittens/choose-app>` to open files
+  and URLs from a grid of icons, can replace :program:`xdg-open`
 
-- Building kitty now requires libfribidi, libbrotlidec (except on macOS), the
-  shader-slang development files, a C++ compiler and, for the Vulkan driver, the
-  Vulkan headers
+.. rubric:: More new features
 
-- Add support for JPEG XL images, including animated ones, without needing
-  ImageMagick
+- Confirmations and questions are now translucent popups over the window
 
-- :doc:`Custom shaders </custom-shaders>`: Shaders can now draw the progress bars
-  reported by programs and compile much faster. Static shaders such as ``crt``
-  no longer redraw while kitty is idle (:iss:`10923`, :pull:`11177`)
+- JPEG XL images, including animated ones
 
-- Sessions: A new :ac:`set_session` action and :ref:`kitten @ set-session
-  <at-set-session>` command to move windows and tabs to another session. Fix
-  windows not being assigned to the session of their tab, the shell being
-  restored in the wrong directory and problems with ``~`` in session paths
-  (:iss:`10941`, :pull:`10956`, :iss:`10964`)
+- Unicode 18. Indic, Myanmar, etc. vowel signs now get the :ref:`same widths
+  <spacing_marks>` as in shells and tmux (:iss:`8533`)
 
-- Faster and more accurate syntax highlighting using tree-sitter in the diff,
-  pager and choose-files kittens, which now also highlight kitty config and
-  session files
+- Sessions: :ac:`move windows and tabs to another session <set_session>`
 
-- macOS: Show typing and scrolling sooner during continuous output or scrolling
+- :doc:`Custom shaders </custom-shaders>`: draw progress bars, compile much
+  faster and use no CPU when idle if static
 
-- Send key presses and responses to queries to programs without waiting for
-  another thread to wake up
-
-- Show the resized contents of an OS window at once, instead of after
-  :opt:`resize_debounce_time`, when it is resized in a single step, for example,
-  by a window manager. On Linux programs are now also resized once at the start of
-  resizing an OS window with the mouse.
-
-- macOS: Use less CPU for blinking cursors and slow output
-
-- macOS: Fix all kitty windows freezing for up to a second when another
-  application's window covers one with rapidly changing content
-
-- Smaller xz compressed standalone kitten binaries, used automatically by the
-  :doc:`ssh kitten </kittens/ssh>` and :code:`kitten update-self`
+- Faster, more accurate syntax highlighting in the diff, pager and choose-files
+  kittens
 
-- New options: :opt:`ime_preedit_style` to style input method pre-edit text,
-  :opt:`confirm_quit_on_logout` for macOS, a ``prompt`` keyword for
-  :opt:`cursor_trail_start_threshold`, :opt:`max_depth
-  <kitten-choose_files.max_depth>` for choose-files and :option:`kitty
-  --exit-code-from-first-window` (:iss:`10739`, :iss:`11076`, :iss:`8147`,
-  :iss:`10798`)
-
-- Mouse :code:`release` mappings now also work for buttons whose press starts a
-  selection, for example, to open links without the delay of
-  :opt:`click_interval`, see :ref:`mouse_map <conf-kitty-mouse.mousemap>`
-  (:pull:`11007`)
+- Images now stay with their text when the window or font is resized
+  (:iss:`9285`)
 
-- Linux: Programs can now disable the input method (IME), for example, in the
-  normal mode of vim (:iss:`10142`)
+- Lower latency and CPU use, smoother OS window resizing
 
-- Desktop notifications: Allow specifying the application icon separately from
-  the notification icon (:iss:`11132`). Fix various problems with notifications
-  sent in chunks, cached icons and :opt:`filter_notification`
+- Remote control: :option:`kitten @ launch --capture-output` to get the output
+  and exit code of a program
 
-- Remote control: A new :option:`kitten @ launch --capture-output` option to get
-  the output and exit code of the launched program. Stale sockets are now
-  removed automatically (:iss:`11108`)
+- Linux: programs can disable the input method, for example in vim's normal
+  mode (:iss:`10142`)
 
-- Security fixes: a working directory reported by a program could run commands
-  on the remote host via the ssh kitten; zsh completion could run text in file
-  names as commands (:pull:`11215`); an IPv6 :opt:`listen_on` address with a random port could
-  listen on all network interfaces; programs could hang kitty using shared
-  memory images or spoof their name in the clipboard permission dialog
+- New options: :opt:`ime_preedit_style`, :opt:`confirm_quit_on_logout`,
+  :option:`kitty --exit-code-from-first-window`, ``prompt`` for
+  :opt:`cursor_trail_start_threshold` and :opt:`max_depth
+  <kitten-choose_files.max_depth>` for choose-files
 
-- X11: Fix startup hanging when a window opens on a hidden workspace
-  while unrelated X11 events keep arriving (:pull:`11229`)
+- Mouse :code:`release` mappings now work even when the press starts a
+  selection, for snappier link opening (:pull:`11007`)
 
-- Window state: :opt:`remember_window_size` now also remembers fullscreen and
-  :option:`kitty --start-as`:code:`=normal` overrides it. Fix various problems
-  with restoring the size, position and fullscreen state of OS windows on macOS
-  and X11 (:pull:`11161`, :pull:`11167`)
+- For terminal program developers, new protocols for:
+  :doc:`smooth scrolling <smooth-scrolling-protocol>` (try :code:`kitten
+  mouse-demo`), :ref:`detailed mouse events <detailed_mouse_events>`,
+  :ref:`custom glyphs <glyph_protocol>`, :doc:`opening URLs
+  <open-url-protocol>`, :ref:`event serials <report_serials>`,
+  :ref:`activation tokens <activation_tokens>`, :ref:`partial multi-cell
+  characters <text_sizing_parts>`, :ref:`sprite sheets <graphics_sampling>`,
+  :ref:`verified file transmission <graphics_verified_files>`, Zstandard image
+  compression and richer :doc:`drag and drop </dnd-protocol>`
 
-- Fix kitty quitting and crashing when a watcher opens a new OS window while
-  the last OS window is being closed
+.. rubric:: Breaking changes
 
-- Fix several crashes, for example, when rendering with the text sizing protocol
-  or when pressing a key immediately after clicking a hyperlink
-  (:iss:`10953`, :pull:`10968`, :iss:`10976`, :iss:`11083`)
+- macOS 14 or newer is required
 
-- Fix various text and graphics rendering issues, with Hebrew and Arabic
-  ligatures, combining characters, the cursor, bitmap, variable and emoji fonts,
-  fractionally scaled text, scaled images and window borders
-  (:iss:`10891`, :iss:`10892`, :iss:`10929`, :pull:`10992`, :iss:`11021`,
-  :iss:`11129`)
+- ``sync_to_monitor`` and ``repaint_delay`` are replaced by
+  :opt:`render_interval` (converted automatically), ``input_delay`` is removed
 
-- Fix selections jumping when part of the screen scrolls, the cursor being
-  misplaced and output lost on resize, hyperlinks on the wrong text in the
-  scrollback and URLs containing brackets being cut short (:iss:`10930`,
-  :iss:`10981`, :pull:`11145`)
+- ``launch --dock-edge``, ``--dock-size`` and ``--dock-skip-focus`` are
+  deprecated in favor of :option:`launch --dock-spec`
 
-- Fix handling of various escape codes: colors, light/dark mode notifications,
-  progress bars, large OSC 52 copies, cursor movement at scroll margins and
-  settings queries (:pull:`11040`, :pull:`11154`, :pull:`11190`,
-  :pull:`11191`)
+- ``edit-in-kitty`` older than 1.0.0, such as on remote computers, no longer
+  works. Update it with ``kitten update-self``
 
-- Fix changes to text attributes made with DECCARA not being displayed until
-  more text is written, and text made blinking with it not blinking
+- :doc:`Open actions <open_actions>`: ``fragment_matches`` is now case sensitive
 
-- Fix resetting mode 1048 saving the cursor instead of restoring it, restoring
-  the cursor when it was not saved not turning off text attributes and cursor
-  position reports being on the next row after writing in the last column when
-  auto wrap is turned off
+- Escape codes longer than 256KB are now ignored (except OSC 52)
 
-- Fix various keyboard, mouse, touch and drag and drop problems on Wayland, X11,
-  XWayland and macOS, including with input methods and text expanders
-  (:iss:`10938`, :iss:`10944`, :pull:`10993`, :iss:`11113`, :iss:`11180`)
+- Graphics protocol: temporary files (``t=t``) are only read from temporary
+  directories and if their path contains :code:`tty-graphics-protocol`
 
-- :doc:`transfer </kittens/transfer>` and :doc:`dnd </kittens/dnd>` kittens:
-  Fix cases where files could be lost or removed, hangs and incorrect progress
-  displays (:pull:`10958`, :pull:`10961`, :pull:`11088`, :pull:`11089`)
+- Building needs new libraries: libzstd, libfribidi, libbrotlidec (not on
+  macOS), shader-slang, a C++ compiler and Vulkan headers
 
-- ssh kitten: Fix problems with the python interpreter, user names containing
-  ``@``, ``copy`` of ``~/`` paths and an absolute :opt:`kitten-ssh.remote_dir`
-  (:pull:`11018`, :pull:`11201`, :pull:`11203`)
+.. rubric:: Security fixes
 
-- diff kitten: Fix counting search matches when a line wraps or has several
-  matches, scrolling to matches on the last page, copying selected text,
-  detection of renamed files,
-  highlighting of changes within lines, comparing symlinks to directories,
-  showing the names of remote hosts that contain a hyphen and failing on
-  directory trees containing broken symlinks or symlinks to directories
-  (:pull:`11186`, :pull:`11189`, :pull:`11193`, :pull:`11228`, :pull:`11268`)
+- Fix command execution via malicious directory names in the ssh kitten and
+  malicious file names in zsh completion (:pull:`11215`)
 
-- Fix various smaller problems in the hints, icat, themes, choose-fonts,
-  choose-files, hyperlinked_grep, unicode_input and edit-in-kitty kittens and in
-  line editing in kittens
+- Fix program output or hyperlinks being able to launch applications (macOS),
+  submit what is typed at a shell prompt, open an editor, send escape codes via
+  directory names or write to programs via the ssh kitten
 
-- :doc:`Open actions <open_actions>`: ``fragment_matches`` is now case sensitive,
-  like ``url``, and semicolons in URL paths are preserved (:pull:`11165`)
+- Fix clicking a ``file://`` URL pointing to another computer opening the local
+  file
 
-- Fix various problems with remote control commands, including TCP addresses,
-  password reading, bracketed paste in ``send-text`` and ignored options of
-  ``new-window``
+- Fix an IPv6 :opt:`listen_on` with a random port listening on all interfaces,
+  reuse of :opt:`file_transfer_confirmation_bypass` data, spoofed names in the
+  clipboard permission dialog and hangs via shared memory images
 
-- Fix switching and toggling of layouts that have options (:pull:`11187`,
-  :pull:`11192`)
+.. rubric:: Bug fixes
 
-- Fix :opt:`shell_integration` settings being misread by kittens, bash
-  integration problems with multi-line prompts and cloning, and environment and
-  working directory settings for background processes (:pull:`11004`,
-  :pull:`11194`, :pull:`11206`)
+- Fix several crashes and freezes, including on Wayland after resume from
+  suspend and during large file transfers or clipboard reads (:iss:`11247`)
 
-- Fix the error not being shown when a background process that is given data on
-  its STDIN cannot be run
-
-- Remote control: Fix ``kitten @ run`` and
-  :option:`kitten @ launch --wait-for-child-to-exit` with ``--type=background``
-  sometimes never finishing, when the program exits quickly
-
-- Fix kitty failing to start if :opt:`env` is used with ``read_from_shell`` and the
-  shell is not executable
-
-- :ac:`save_as_session`: Document that with ``--use-foreground-process``, output
-  from a running program can change which command is saved
-
-- Kittens: Fix the rest of an included config file being ignored after a line longer
-  than 64KB
-
-- Fix lines longer than 64KB breaking running of scripts without a shebang and reading
-  of MIME type and ssh settings
-
-- fish completion: Fix files not being completed when the word being completed
-  contains quotes or backslashes, for example, inside a directory with a space
-  in its name (:pull:`11230`)
-
-- Fix :doc:`marks <marks>` in the scrollback staying highlighted after the marker
-  is removed and scrolling down to the next mark skipping the newest line of the
+- Fix lost, joined or extra text when resizing, scrolling, copying and in the
   scrollback
 
-- choose-files kitten: Make the handling of ignore files match git more closely.
-  Respect :file:`.gitignore` and :file:`info/exclude` files in git worktrees and
-  submodules and :file:`.gitignore` files in sub directories, do not apply the
-  rules of a repository inside repositories nested in it, and allow negated
-  patterns to override the rules from other ignore files (:pull:`11231`)
+- Fix many rendering issues: ligatures, emoji, combining characters, variable
+  and bitmap fonts, the cursor, images and clipped glyphs
 
-- Fix input method pre-edit text not being redrawn when the line under it scrolls and
-  being drawn as line drawing characters when a program uses them
+- Fix keyboard, mouse, touch, input method and drag and drop problems on
+  Wayland, X11 and macOS
 
-- Fix text after a private use character followed by a space more than one cell wide
-  being drawn too far to the left
+- Fix restoring the size, position and fullscreen state of OS windows.
+  :opt:`remember_window_size` now also remembers fullscreen
 
-- Fix flags drawn after moving the cursor past cells without any text being drawn as
-  two separate letters
+- Fix escape code handling: colors, light/dark mode, progress bars, large
+  clipboard copies, cursor movement and terminal state queries
 
-- Fix text being lost or joined to the text before it when it comes after a character that
-  could not be drawn, such as a combining character that does not fit in its cell
+- transfer and dnd kittens: fix lost or removed files, hangs and wrong progress
 
-- Fix carriage returns, line feeds and other control characters being drawn as symbols
-  when the null mapping charset is selected with ``ESC ( U``
+- diff kitten: fix search, copying, rename detection, highlighting and symlinks
+  (:pull:`11268`)
 
-- Scroll by one line for the ``SU`` and ``SD`` escape codes with a count of zero
+- choose-files kitten: match git's ignore rules, fix crashes and missing results
 
-- Graphics protocol: Do not scroll the scroll region when an image is placed below it
+- ssh kitten and shell integration: fix problems with user names containing
+  ``@``, copying files, multi-line bash prompts, ``set -eu`` and working
+  directories
 
-- Fix lines that are moved next to a wrapped line by scrolling, inserting or deleting lines
-  being joined to it when resizing or copying
-
-- Fix a line being joined to the next one when resizing after characters are deleted in it
-
-- Fix blanks at the end of wrapped lines being missing from the text of the screen,
-  for example in the scrollback pager, and from copied text
-
-- Fix missing and extra line breaks when copying a selection that has rows without
-  any selected text
-
-- Fix extra spaces in copied text and in the text of the screen after a tab that is split
-  between two lines when resizing
-
-- Fix detected URLs ending at a wide character that is wrapped to the next line
-
-- Fix resizing moving the cursor out of a blank line that is between lines of text and
-  sometimes leaving a ``<`` in that line
-
-- Fix sized text being left out of the plain text of the scrollback, popups and windows
-  restored after logging out
-
-- Fix the text of multiline characters sometimes being repeated in the scrollback
-
-- Remote control: Fix ``kitten @ set-spacing`` on an OS window dock not resizing
-  the windows in the other tabs of the OS window until they are focused
-
-- Fix parts of the area around the tab bar not being drawn after changing the margins
-  of the tab bar and reloading the config
-
-- Linux: Fix desktop notifications with an expiry time longer than 24 days not
-  being shown
-
-- bash integration: Fix ``set -e`` or ``set -u`` in the bash startup files breaking the
-  integration or making the shell exit
-
-- Fix kitty freezing while the :doc:`transfer </kittens/transfer>` kitten
-  receives large files
-
-- Fix kitty freezing while a program reads large amounts of data, such as images,
-  from the clipboard, and parts of very large clipboard data being lost
-
-- transfer kitten: Fix files whose names are not valid UTF-8 not being transferred
-
-- choose-files kitten: Fix crashes in small windows and when there are no results, and
-  selecting a range of files using the wrong starting file
-
-- choose-files kitten: Fix files missing from the results when typing while the
-  filesystem is being scanned
-
-- Kittens: Fix pasting of large text being slow and backspace corrupting passwords
-  that have non-ASCII characters
-
-- remote-file kitten: Fix the end of pasted text being used as the answer to a question
-
-- Fix the transfer and choose-files kittens leaving temporary files behind when the
-  window they are running in is closed
-
-- Kittens: Fix the encoding of keys that are not ASCII sent to programs
-
-- bash integration: Fix kitty using the working directory last reported by a program
-  such as ssh for new windows, after the program exits
-
-- Shell integration: Do not report a working directory containing control characters,
-  which allowed a directory name to send escape codes to the terminal
-
-- Fix long titles in a vertical tab bar with the ``fade`` style moving the other tabs
-  when :opt:`tab_title_max_lines` is more than one
-
-- diff kitten: Fix high CPU usage until the terminal replies to its queries
-
-- Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
-  in some fonts, having too much of their left edge cut off
-
-- Fix the right edge of some glyphs being cut off in right aligned or centered
-  fractionally scaled text
-
-- Fix extending a multi-line selection, by default with a right click, sometimes
-  moving the end that is further away
-
-- Fix the part of a hyperlink on the last line of the screen not being underlined
-  when hovering over its other lines
-
-- Graphics protocol: :ref:`Specify <graphics_resize>` how images behave when the
-  window is resized or the font size changes: they now move with the text they
-  are placed in and remain in the same cells. Also fix various bugs with images,
-  Unicode placeholders and indentation on resize (:iss:`9285`)
-
-- Transfer kitten: Do not allow encrypted data for
-  :opt:`file_transfer_confirmation_bypass` to be used more than once
-
-- Fix closing a tab switching to a tab from another session instead of one from
-  the same session when using :opt:`tab_bar_filter` with ``session:.``
-  (:pull:`11241`)
-
-- Fix ``map`` with options such as ``--mode`` or ``--when-focus-on`` being
-  ignored when the key is a quote, or a backslash with no action (:iss:`7962`)
-
-- Fix a process, open files and possibly an empty tab or OS window being left
-  behind every time a new window could not be created because there are already
-  too many windows. Sessions that only partly fit now create as many of their
-  windows as possible (:iss:`11244`)
-
-- When checking if a ``file://`` URL is on this computer, ignore the case of
-  the hostname, a trailing dot and any user name or port. Drag and drop to
-  terminal programs now also reads URLs that have the hostname of this computer
-
-- Clicking a ``file://`` URL that is in the text, rather than a hyperlink, no
-  longer opens the file on this computer when it is on another one, instead the
-  :doc:`remote file kitten </kittens/remote_file>` is used, as for hyperlinks.
-  This is also true when the text is shown in another window, such as the
-  history pager
-
-- Fix the :doc:`remote file kitten </kittens/remote_file>` misreading the ssh
-  command line, using the wrong identity file or user, or finding no connection
-  data, for options that are grouped or have their values attached
-
-- Fix a URL beginning with ``-``, such as from a hyperlink, being interpreted as
-  an option by the program used to open it, which on macOS allowed launching
-  arbitrary applications
-
-- Linux and BSD: Fix kitty freezing on Wayland when a signal interrupts it while
-  it is waiting for events, for example when resuming from suspend on FreeBSD
-  (:iss:`11247`)
-
-- Graphics protocol: Fix error replies for composing missing animation frames
-  containing a newline, so that output could submit what is typed at a shell
-  prompt. Replies containing control codes are now never sent
-
-- Do not send newlines in the MIME types of drag and drop events, check names of
-  shared memory objects received in escape codes before deleting them, and fix
-  cloning when :opt:`clipboard_max_size` is zero
-
-- ssh kitten: Do not write anything to the program running in a window in response
-  to a request for data that does not have the correct password, as any output
-  can contain such a request. A failed request now waits for :kbd:`ctrl+c` instead
-  of reporting an error
-
-- edit-in-kitty: Use a new protocol in which kitty sends nothing but a random
-  token until the program proves it can read it, and in which replies contain no
-  newlines, so that output containing escape codes cannot open an editor or
-  submit what is typed at a shell prompt. The old protocol is no longer
-  supported, so editing fails with ``edit-in-kitty`` older than 1.0.0, such as on
-  remote computers, until it is updated, for example with ``kitten
-  update-self``
-
-- Graphics protocol: Fix an animation frame that names itself as the frame to be
-  drawn over being accepted, after which reading its data failed
-
-- :code:`kitten update-self`: Fix the download progress showing a stray ``%s``
-  when the server does not send the size of the file
-
-- Fix sizes close to a power of 1000 or 1024 being shown as, for example,
-  ``1000 kB`` instead of ``1.0 MB``, in the :code:`choose-files` previews and the
-  progress of downloads and transfers
-
-- Fix resetting mode 1047 not clearing the alternate screen when leaving it, as
-  xterm does
-
-- :code:`send_text` and :code:`kitten @ send-text`: Match bash by sending
-  ``DEL`` (``0x7f``) rather than ``0x1f`` for ``\c?``, and no extra backslash
-  for ``\c\\``
+- Fix remote control commands, layout switching, desktop notifications and
+  ``map`` with options
 
 
 0.51.1 [2026-11-23]
