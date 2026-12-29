@@ -339,6 +339,15 @@ allocate_staging(Driver *d, VkDeviceSize size, VkDeviceSize alignment, VkBuffer 
 }
 
 void
+submit_large_uploads(Driver *d) {
+    // Only a single upload can exceed the limit, see allocate_staging(). Submit
+    // it now so that its memory can be released when kitty next draws. Do not
+    // wait for it, as that would stall.
+    const Context *c = d->contexts + d->current_context;
+    if (c->recording && c->upload_bytes > MAX_PENDING_UPLOAD_BYTES) submit_commands(d, NULL, 0, false);
+}
+
+void
 release_staging(Driver *d, Context *c) {
     for (size_t i = 0; i < c->num_staging; i++) {
         vkDestroyBuffer(d->device, c->staging[i].buffer, NULL);

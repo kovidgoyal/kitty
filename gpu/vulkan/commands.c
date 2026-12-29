@@ -124,10 +124,7 @@ context_completed(Driver *d, Context *c) {
         destroy_garbage(d, g);
         free(g);
     }
-    for (size_t i = 0; i < c->num_used_semaphores; i++) {
-        if (d->num_free_semaphores < arraysz(d->free_semaphores)) d->free_semaphores[d->num_free_semaphores++] = c->used_semaphores[i];
-        else vkDestroySemaphore(d->device, c->used_semaphores[i], NULL);
-    }
+    for (size_t i = 0; i < c->num_used_semaphores; i++) recycle_semaphore(d, c->used_semaphores[i]);
     c->num_used_semaphores = 0;
 }
 
@@ -184,24 +181,27 @@ recording_serial(Driver *d) {
 
 VkSemaphore
 get_semaphore(Driver *d) {
-    Context *c = current_context(d);
+    if (d->num_free_semaphores) return d->free_semaphores[--d->num_free_semaphores];
     VkSemaphore ans;
-    if (d->num_free_semaphores) ans = d->free_semaphores[--d->num_free_semaphores];
-    else {
-        const VkSemaphoreCreateInfo info = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        check_vk(d, vkCreateSemaphore(d->device, &info, NULL, &ans), "creating a semaphore");
-    }
-    // Reusable once this context completes, as its submission waits on the semaphore
-    if (c->num_used_semaphores >= arraysz(c->used_semaphores)) fatal(d, "Too many semaphores used in a single submission");
-    c->used_semaphores[c->num_used_semaphores++] = ans;
+    const VkSemaphoreCreateInfo info = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    check_vk(d, vkCreateSemaphore(d->device, &info, NULL, &ans), "creating a semaphore");
     return ans;
+}
+
+void
+recycle_semaphore(Driver *d, VkSemaphore s) {
+    if (d->num_free_semaphores < arraysz(d->free_semaphores)) d->free_semaphores[d->num_free_semaphores++] = s;
+    else vkDestroySemaphore(d->device, s, NULL);
 }
 
 void
 add_wait_semaphore(Driver *d, VkSemaphore s) {
     Context *c = current_context(d);
-    if (c->num_waits >= arraysz(c->waits)) fatal(d, "Too many semaphores to wait on in a single submission");
+    if (c->num_waits >= arraysz(c->waits) || c->num_used_semaphores >= arraysz(c->used_semaphores))
+        fatal(d, "Too many semaphores to wait on in a single submission");
     c->waits[c->num_waits++] = s;
+    // Recycled once this context completes, as its submission waits on the semaphore
+    c->used_semaphores[c->num_used_semaphores++] = s;
 }
 
 void

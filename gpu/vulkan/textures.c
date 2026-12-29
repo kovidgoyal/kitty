@@ -352,6 +352,7 @@ upload(Driver *d, Texture *t, uint32_t x, uint32_t y, uint32_t layer, uint32_t w
         .imageExtent = {width, height, 1},
     };
     vkCmdCopyBufferToImage(command_buffer(d), buffer, img->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    submit_large_uploads(d);
     return true;
 }
 

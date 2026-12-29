@@ -10,6 +10,7 @@
 #include "internal.h"
 #include <X11/Xutil.h>
 #include <dlfcn.h>
+#include <time.h>
 
 #define AS_SURFACE(handle) ((Surface *)(uintptr_t)(handle))
 
@@ -281,11 +282,25 @@ recreate_swapchain(Driver *d, Surface *s) {
     return false;
 }
 
+// How long after failing to acquire an image before trying again, unless the
+// surface is presented first
+#define ACQUIRE_RETRY_DELAY_NS 100000000ull
+
+static uint64_t
+monotonic_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
 Image *
 current_surface_image(Driver *d) {
     Surface *s = d->current_surface;
     if (!s) return NULL;
     if (s->image_acquired) return s->swapchain.images + s->image_index;
+    // A failed acquire can block for a long time, so do not try again for every
+    // draw of the same frame
+    if (s->acquire_failed_at && monotonic_ns() - s->acquire_failed_at < ACQUIRE_RETRY_DELAY_NS) return NULL;
     for (int attempt = 0; attempt < 2; attempt++) {
         if ((s->needs_recreate || !s->swapchain.swapchain) && !recreate_swapchain(d, s)) return NULL;
         VkSemaphore sem = get_semaphore(d);
@@ -307,9 +322,19 @@ current_surface_image(Driver *d) {
             }
             case VK_ERROR_OUT_OF_DATE_KHR: s->needs_recreate = true; break;
             case VK_TIMEOUT:
-            case VK_NOT_READY: debug_print(d, "Vulkan: Timed out acquiring a swapchain image"); return NULL;
-            default: log_error(d, "Vulkan: Failed to acquire a swapchain image with error: %s", vk_result_string(r)); return NULL;
+            case VK_NOT_READY:
+                recycle_semaphore(d, sem);
+                s->acquire_failed_at = monotonic_ns();
+                debug_print(d, "Vulkan: Timed out acquiring a swapchain image");
+                return NULL;
+            default:
+                recycle_semaphore(d, sem);
+                s->acquire_failed_at = monotonic_ns();
+                log_error(d, "Vulkan: Failed to acquire a swapchain image with error: %s", vk_result_string(r));
+                return NULL;
         }
+        // Failed acquires leave the semaphore unused
+        recycle_semaphore(d, sem);
     }
     return NULL;
 }
@@ -408,7 +433,13 @@ surface_present(void *driver, gpu_surface_t surface) {
     Driver *d = driver;
     Surface *s = AS_SURFACE(surface);
     if (!s) return false;
-    if (!s->image_acquired) return true; // nothing was rendered
+    s->acquire_failed_at = 0; // the next frame tries again
+    if (!s->image_acquired) {
+        // Nothing was rendered to the window, but there can be commands
+        // rendering to textures, do not let them accumulate
+        if (d->contexts[d->current_context].recording) submit_commands(d, NULL, 0, false);
+        return true;
+    }
     if (d->rendering.active && d->rendering.image == s->swapchain.images + s->image_index) end_rendering(d);
     Image *img = s->swapchain.images + s->image_index;
     transition_image(d, img, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0);

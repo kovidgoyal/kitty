@@ -231,6 +231,7 @@ typedef struct Surface {
     bool needs_recreate; // the swapchain must be recreated before it is next used
     bool image_acquired; // an image has been acquired and not yet presented
     uint32_t image_index;
+    uint64_t acquire_failed_at; // in nanoseconds, zero if acquiring can be attempted
     struct Surface *prev, *next;
 } Surface;
 // }}}
@@ -324,6 +325,8 @@ bool create_buffer_with_memory(Driver *d, VkDeviceSize size, VkBufferUsageFlags 
 // Staging memory for uploads in the current context, valid until the context completes
 bool allocate_staging(Driver *d, VkDeviceSize size, VkDeviceSize alignment, VkBuffer *buffer, VkDeviceSize *offset, void **mapped);
 void release_staging(Driver *d, Context *c);
+// Submit the commands being recorded if their uploads are very large
+void submit_large_uploads(Driver *d);
 gpu_buffer_t buffer_create(void *driver, GPUBufferKind kind);
 void buffer_destroy(void *driver, gpu_buffer_t buffer);
 void buffer_allocate(void *driver, gpu_buffer_t buffer, size_t size, GPUUpdateFrequency frequency);
@@ -354,8 +357,12 @@ void defer_destroy_image(Driver *d, Image *image);
 void defer_destroy_pipeline(Driver *d, VkPipeline pipeline);
 void defer_destroy_pipeline_objects(Driver *d, VkPipelineLayout layout, VkDescriptorSetLayout set_layout, VkShaderModule *modules, size_t num_modules);
 void destroy_contexts(Driver *d);
+// An unsignalled semaphore, to be passed to either add_wait_semaphore() or recycle_semaphore()
 VkSemaphore get_semaphore(Driver *d);
+// Make the next submission wait on the semaphore, recycling it once that completes
 void add_wait_semaphore(Driver *d, VkSemaphore s);
+// Make a semaphore that has no pending signal or wait operations available for reuse
+void recycle_semaphore(Driver *d, VkSemaphore s);
 void transition_image(Driver *d, Image *image, VkImageLayout layout, VkPipelineStageFlags2 stage, VkAccessFlags2 access);
 void end_rendering(Driver *d);
 void clear(void *driver, float r, float g, float b, float a);
