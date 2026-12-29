@@ -79,8 +79,13 @@ func Size[T constraints.Integer | constraints.Float](s T, opts ...SizeOptions) s
 	} else {
 		o = opts[0]
 	}
+	var magnitude uint64
 	if s < 0 {
 		prefix = "-"
+		// negated as a float as the smallest integer of a type cannot be negated
+		magnitude = uint64(-float64(s))
+	} else {
+		magnitude = uint64(s)
 	}
 	if o.Separator == "" {
 		o.Separator = " "
@@ -95,7 +100,7 @@ func Size[T constraints.Integer | constraints.Float](s T, opts ...SizeOptions) s
 	case 1024:
 		sizes = []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
 	}
-	return prefix + humanize_bytes(uint64(s), float64(o.Base), sizes, o.Separator)
+	return prefix + humanize_bytes(magnitude, float64(o.Base), sizes, o.Separator)
 }
 
 func FormatNumber[T constraints.Float](n T, max_num_of_decimals ...int) string {
