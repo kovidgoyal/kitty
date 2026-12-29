@@ -1248,6 +1248,12 @@
       {"graphics": "m=0", "payload": "def", "written": "", "state": {"grman.image_count": 0}, "clear_callbacks": true},
       {"comment": "A chunked query that fails", "input": "\\x1bP@kitty-image|tk|f0000000000000000|a=q,i=7,f=100,m=1;bm90IGE=\\x1b\\\\", "written": "", "state": {"grman.image_count": 1}},
       {"graphics": "m=0", "payload": " PNG", "written": "\\x1b_Gi=7;EBADF:Failed to read image file\\x1b\\\\", "state": {"grman.image_count": 0}}
+    ]},
+    {"name": "alt_screen_modes_clearing_images", "steps": [
+      {"input": "\\x1b[?1047h\\x1b_Ga=T,f=24,s=1,v=1,i=7,q=2;AAAA\\x1b\\\\", "state": {"grman.image_count": 1}},
+      {"comment": "Leaving the alternate screen with mode 1047 removes its images", "input": "\\x1b[?1047l\\x1b[?47h", "state": {"grman.image_count": 0}},
+      {"comment": "Mode 47 keeps them", "input": "\\x1b_Ga=T,f=24,s=1,v=1,i=7,q=2;AAAA\\x1b\\\\\\x1b[?47l\\x1b[?47h", "state": {"grman.image_count": 1}},
+      {"comment": "As does leaving with mode 1049", "input": "\\x1b[?1049l\\x1b[?47h", "state": {"grman.image_count": 1}}
     ]}
   ]
 }
