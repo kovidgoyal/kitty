@@ -179,6 +179,8 @@ func TestHintMarking(t *testing.T) {
 	r(`2600:1901:0:b2bd::`, `2600:1901:0:b2bd::`) // ifconfig.me
 	r(`::1`, `::1`)
 	r(`255.255.255.256`)
+	r(`::ffff:192.168.1.1 64:ff9b::192.0.2.1.`, `::ffff:192.168.1.1`, `64:ff9b::192.0.2.1`)
+	r(`::ffff:999.1.1.1`)
 	r(`:1`)
 	r(`std::vector`)
 	r(`Foo::bar and std::cout`)
