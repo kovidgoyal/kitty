@@ -42,13 +42,17 @@ This is the time from pressing a key to its effect being shown on the screen.
 kitty has best in class keyboard to screen latency, both when idle and while
 programs are producing output.
 
-On macOS, it can be measured with the :repo_file:`latency.py` script in the kitty
-source code, which runs in all installed terminals from a fixed set. It sends key
-presses to the terminal via the window server and captures the screen to find
-when their effect is displayed. So it measures everything except for the delays in
-the keyboard and the monitor, without needing any changes to the terminals.
+It can be measured with the :repo_file:`latency.py` script in the kitty source
+code, which runs in all installed terminals from a fixed set, on macOS and on
+Linux. It sends key presses to the terminal and captures the screen to find when
+their effect is shown, without needing any changes to the terminals.
 
-The measurements below were taken on an Apple M5 running macOS 27.0, with
+macOS
+""""""""
+
+On macOS, key presses are sent via the window server, so the script measures
+everything except for the delays in the keyboard and the monitor. The
+measurements below were taken on an Apple M5 running macOS 27.0, with
 the built-in 60 Hz display and a window size of 80x25 cells. The numbers are
 milliseconds, the median followed by the 95th percentile, lower is better. Each is
 from 400 key presses in eight separate runs.
@@ -77,6 +81,43 @@ a second and in the Flood column, it does so as fast as it can.
    kitty, alacritty, ghostty and wezterm were run with their default settings,
    except for the font and window size. Terminal.app and iTerm2 were run with
    the settings of the user, as they cannot be told to ignore them.
+
+Linux
+""""""""
+
+On Linux, every run happens in a new headless `sway <https://swaywm.org/>`__.
+There is no physical monitor, so the numbers do not include any monitor time,
+which shows the latency added by the terminal (together with the compositor)
+even more clearly. The measurements below were taken with sway 1.12 running
+Linux 7.3 on an ``AMD Ryzen AI 7 PRO 360``, with everything pinned to its fast
+cores, a headless output refreshing at 60 Hz, Noto Sans Mono 11pt and a window
+size of 80x25 cells. As for macOS, the numbers are milliseconds, the median
+followed by the 95th percentile, from 400 key presses in eight separate runs,
+and lower is better. All terminals were run with their default settings, except
+for the font and window size.
+
+.. _latency_table_linux:
+
+=================  =======  =======  =======
+Terminal           Idle     Redraw   Flood
+=================  =======  =======  =======
+kitty 1.0.0        2 / 3    23 / 32  24 / 31
+foot 1.29.0        3 / 3    23 / 32  19 / 28
+alacritty 0.17.0   2 / 3    23 / 32  24 / 31
+ghostty 1.4.0      19 / 27  22 / 31  24 / 32
+wezterm 20260716   18 / 19  25 / 33  46 / 62
+=================  =======  =======  =======
+
+The Idle column shows the difference between terminals most directly. kitty,
+alacritty and foot show the effect of a key press within a few milliseconds,
+while ghostty and wezterm take longer than the 16.7 ms between two refreshes of
+the output. When the program is also producing output, redraws are still paced by
+the refresh rate of the headless output, so these numbers include some waiting
+for the next refresh. These numbers should not be compared with the macOS ones,
+as the hardware, the display system and the method of measurement all differ.
+
+Tuning for latency
+""""""""""""""""""""
 
 Note that to minimize latency at the expense of more energy usage, use the
 following settings in kitty.conf::
