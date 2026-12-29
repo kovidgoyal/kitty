@@ -1616,6 +1616,12 @@ class Rendering(FontBaseTest):
         q = {(0, 30): 'a', (10, 10): 'b', (11, 11): 'b', (2, 2): 'c', (1, 1): 'c'}
         self.ae(coalesce_symbol_maps(q), {(0, 0): 'a', (1, 2): 'c', (3, 9): 'a', (10, 11): 'b', (12, 30): 'a'})
 
+        # The last rule cannot change any code point outside its own range.
+        q = {(1, 26): 'a', (7, 8): 'b', (1, 3): 'a'}
+        self.ae(coalesce_symbol_maps(q), {(1, 6): 'a', (7, 8): 'b', (9, 26): 'a'})
+        q = {(2, 7): 'a', (4, 5): 'b', (1, 6): 'c'}
+        self.ae(coalesce_symbol_maps(q), {(1, 6): 'c', (7, 7): 'a'})
+
 
 class LargeFontRendering(FontBaseTest):
     # With large cells and a small subscale, the scratch area used to render into a smaller

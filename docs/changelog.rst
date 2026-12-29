@@ -267,6 +267,9 @@ Detailed list of changes
 - diff kitten: fix search, copying, rename detection, highlighting and symlinks
   (:pull:`11268`)
 
+- Fix overlapping :opt:`symbol_map` and :opt:`narrow_symbols` ranges sometimes
+  using an earlier rule or causing an error
+
 - Command palette: Count characters instead of bytes when matching typos in
   non-ASCII words (:pull:`11274`)
 
