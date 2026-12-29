@@ -163,6 +163,48 @@ func write_file(t *testing.T, dir, name, text string) string {
 	return path
 }
 
+func TestDiffWithTooManyLines(t *testing.T) {
+	use_defaults(t)
+	conf.Mark_moved_lines = true
+	tdir := t.TempDir()
+	left, right := write_file(t, tdir, "left", ""), write_file(t, tdir, "right", "\rab\n")
+	// what the diff program in macOS outputs
+	diff_cmd = []string{"/bin/sh", "-c", `printf '@@ -0,0 +1,2 @@\n+\r+ab\n+x\n'; exit 1`}
+	patch, err := do_diff(left, right, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if patch.added_count != 1 || patch.removed_count != 0 {
+		t.Fatalf("unexpected number of changed lines: +%d -%d", patch.added_count, patch.removed_count)
+	}
+}
+
+func TestDiffProgramWithCarriageReturns(t *testing.T) {
+	if _, err := exec.LookPath("diff"); err != nil {
+		t.Skip("diff not available")
+	}
+	use_defaults(t)
+	if err := set_diff_command("diff"); err != nil {
+		t.Fatal(err)
+	}
+	tdir := t.TempDir()
+	text := "x\ry\none\r\ntwo\nOLD\nfour\n" + strings.Repeat("same\n", 20)
+	left, right := write_file(t, tdir, "left", text), write_file(t, tdir, "right", strings.Replace(text, "OLD", "NEW", 1))
+	patch, err := do_diff(left, right, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := lines_for_path(left)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range patch.all_hunks[0].chunks {
+		if !c.is_context && lines[c.left_start] != "OLD" {
+			t.Fatalf("incorrect line shown as removed: %#v", lines[c.left_start])
+		}
+	}
+}
+
 func TestWordDiffCenter(t *testing.T) {
 	re := regexp.MustCompile(`\S+`)
 	many_words := strings.Repeat("a ", 100000)

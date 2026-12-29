@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -346,6 +347,8 @@ func (self *Hunk) context_line() {
 	self.current_chunk.context_line()
 }
 
+var err_too_many_lines = errors.New("The diff refers to more lines than are present in the files")
+
 func (self *Hunk) finalize(left_lines, right_lines []string) error {
 	if self.current_chunk != nil {
 		self.chunks = append(self.chunks, self.current_chunk)
@@ -357,6 +360,9 @@ func (self *Hunk) finalize(left_lines, right_lines []string) error {
 	}
 	if c.right_start+c.right_count != self.right_start+self.right_count {
 		return fmt.Errorf("Right side line mismatch %d != %d", c.right_start+c.right_count, self.right_start+self.right_count)
+	}
+	if (self.left_count > 0 && c.left_start+c.left_count > len(left_lines)) || (self.right_count > 0 && c.right_start+c.right_count > len(right_lines)) {
+		return err_too_many_lines
 	}
 	for _, c := range self.chunks {
 		c.finalize(left_lines, right_lines)
@@ -599,6 +605,10 @@ func run_diff_command(path1, path2 string, num_of_context_lines int) (patch stri
 	return stdout.String(), nil
 }
 
+func has_lone_cr(data string) bool {
+	return strings.Count(data, "\r") != strings.Count(data, "\r\n")
+}
+
 func do_diff(file1, file2 string, context_count int) (ans *Patch, err error) {
 	// Symlinks that are compared by their targets have no file that can be
 	// given to an external command, so use the builtin differ for them.
@@ -626,20 +636,24 @@ func do_diff(file1, file2 string, context_count int) (ans *Patch, err error) {
 	if err != nil {
 		return
 	}
-	if len(diff_cmd) > 0 && !is_link1 && !is_link2 {
+	data1, err := data_for_path(file1)
+	if err != nil {
+		return
+	}
+	data2, err := data_for_path(file2)
+	if err != nil {
+		return
+	}
+	// the BSD diff program used by macOS also ends lines at a lone \r
+	bad_diff_cmd := runtime.GOOS != "linux" && len(diff_cmd) > 0 && filepath.Base(diff_cmd[0]) == "diff" && (has_lone_cr(data1) || has_lone_cr(data2))
+	if len(diff_cmd) > 0 && !is_link1 && !is_link2 && !bad_diff_cmd {
 		raw, err := run_diff_command(path1, path2, context_count)
 		if err != nil {
 			return nil, err
 		}
-		return parse_patch(raw, left_lines, right_lines)
-	}
-	data1, err := data_for_path(path1)
-	if err != nil {
-		return
-	}
-	data2, err := data_for_path(path2)
-	if err != nil {
-		return
+		if ans, err = parse_patch(raw, left_lines, right_lines); err != err_too_many_lines {
+			return ans, err
+		}
 	}
 	// a symlink target is not text in any language
 	var find_title xdiff.TitleFinder
