@@ -307,6 +307,15 @@ class TestDataTypes(BaseTest):
         self.assertIsNone(to_color('lab(50 0)'))
         self.assertIsNone(to_color('lab(a b c)'))
 
+        # Non-finite values, must be rejected as in parse_color_test.go
+        for bad in ('inf', '-inf', 'nan'):
+            for func in ('oklch', 'lab'):
+                for i in range(3):
+                    args = ['0.5'] * 3
+                    args[i] = bad
+                    spec = f'{func}({" ".join(args)})'
+                    self.assertIsNone(to_color(spec), spec)
+
         # Invalid color() function
         self.assertIsNone(to_color('color()'))
         self.assertIsNone(to_color('color(unknown 1 0 0)'))

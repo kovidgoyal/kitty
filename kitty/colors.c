@@ -1749,6 +1749,7 @@ parse_oklch(const char *spec, size_t len) {
     p(NULL, c);
     p(NULL, h);
 #undef p
+    if (!isfinite(l) || !isfinite(c) || !isfinite(h)) Py_RETURN_NONE;
     // Clamp to reasonable ranges
     l = clamp(l);
     c = MAX(0.f, c);  // Chroma is unbounded but we don't clamp high end
@@ -1776,6 +1777,7 @@ parse_lab(const char *spec, size_t len) {
     p(NULL, a);
     p(NULL, b);
 #undef p
+    if (!isfinite(l) || !isfinite(a) || !isfinite(b)) Py_RETURN_NONE;
     // Clamp to reasonable ranges
     double okl, c, h, r, g, bb;
     lab_to_oklch(MAX(0., MIN(l, 100.)), a, b, &okl, &c, &h);
