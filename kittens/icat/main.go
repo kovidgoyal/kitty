@@ -323,11 +323,14 @@ func main(cmd *cli.Command, o *Options, args []string) (rc int, err error) {
 		transfer_by_file = unsupported
 	}
 	if opts.DetectSupport {
-		if transfer_by_memory == supported {
-			print_error("memory")
-		} else if transfer_by_file == supported {
-			print_error("files")
-		} else {
+		// these are values of --transfer-mode
+		switch {
+		case transfer_by_memory == supported:
+			print_error("%s", utils.IfElse(use_verified_memory, "verified-memory", "memory"))
+		case transfer_by_file == supported:
+			// verified-file uses both t=F and t=T
+			print_error("%s", utils.IfElse(use_verified_files && use_verified_temp_files, "verified-file", "file"))
+		default:
 			print_error("stream")
 		}
 		return 0, nil

@@ -59,7 +59,7 @@ For example, to demonstrate usage without access to the TTY:
 
 .. code:: sh
 
-   zsh -c 'setsid kitten icat --stdin=no --use-window-size $COLUMNS,$LINES,3000,2000 --transfer-mode=file myimage.png'
+   zsh -c 'setsid kitten icat --stdin=no --use-window-size $COLUMNS,$LINES,3000,2000 --transfer-mode=verified-file myimage.png'
 
 Here, ``setsid`` ensures icat has no access to the TTY device.
 The values, 3000, 2000 are made up. They are the window width and height in
