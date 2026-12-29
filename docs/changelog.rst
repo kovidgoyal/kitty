@@ -590,6 +590,10 @@ Detailed list of changes
 - :code:`kitten update-self`: Fix the download progress showing a stray ``%s``
   when the server does not send the size of the file
 
+- Fix sizes close to a power of 1000 or 1024 being shown as, for example,
+  ``1000 kB`` instead of ``1.0 MB``, in the :code:`choose-files` previews and the
+  progress of downloads and transfers
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
