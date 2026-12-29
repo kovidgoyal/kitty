@@ -258,6 +258,46 @@ def mark(text, args, Mark, extra_cli_args, *a):
 	r("a b", `b`)
 }
 
+func TestHintChooseEntry(t *testing.T) {
+	type entry struct {
+		Text  string
+		Index any
+	}
+	// the text is what Boss.choose_entry() creates
+	for _, x := range []struct {
+		text     string
+		expected []entry
+	}{
+		{"title\r\n \r\n: one\r\n: two", []entry{{": one", 0}, {": two", 1}}},
+		// entries that cannot be chosen are counted
+		{"title\r\n \r\n: one\r\nCurrent tab: x\r\n: 漢字 😍", []entry{{": one", 0}, {": 漢字 😍", 2}}},
+		{"title\r\nsubtitle\r\n \r\nCurrent tab: x\r\n: two", []entry{{": two", 1}}},
+		// longer than the width of the window
+		{"title\r\n \r\n: " + strings.Repeat("a", 50) + "\r\n: two", []entry{{": " + strings.Repeat("a", 50), 0}, {": two", 1}}},
+	} {
+		text, marks, index_map, err := find_marks(convert_text(x.text, 20), &Options{Ascending: true, CustomizeProcessing: CHOOSE_ENTRY_PROCESSOR})
+		if err != nil {
+			t.Fatalf("%#v failed with error: %s", x.text, err)
+		}
+		actual := utils.Map(func(m Mark) entry { return entry{m.Text, m.Groupdict["index"]} }, marks)
+		if diff := cmp.Diff(x.expected, actual); diff != "" {
+			t.Fatalf("%#v failed:\n%s", x.text, diff)
+		}
+		for _, m := range marks {
+			if diff := cmp.Diff(m.Text, strings.ReplaceAll(text[m.Start:m.End], "\x00", "")); diff != "" {
+				t.Fatalf("Mark start (%d) and end (%d) dont point to correct offset in text for %#v\n%s", m.Start, m.End, x.text, diff)
+			}
+			if index_map[m.Index].Text != m.Text {
+				t.Fatalf("Incorrect index map for %#v", x.text)
+			}
+		}
+	}
+	var e *ErrNoMatches
+	if _, _, _, err := find_marks(convert_text("title\r\n \r\nCurrent tab: x", 20), &Options{CustomizeProcessing: CHOOSE_ENTRY_PROCESSOR}); !errors.As(err, &e) {
+		t.Fatalf("Did not get a no matches error when there is nothing to choose: %v", err)
+	}
+}
+
 func TestHintURLPrefixesFromConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kitty.conf")
 	if err := os.WriteFile(path, []byte("url_prefixes HTTP,  git+ssh ,\tweb.demo,\n"), 0o600); err != nil {
