@@ -636,19 +636,20 @@ First let us consider the local client techniques (files and shared memory). Som
 Here we tell the terminal emulator to read PNG data from the specified file of
 the specified size::
 
-    <ESC>_Gs=10,v=2,t=s,o=z;<encoded /some-shared-memory-name><ESC>\
+    <ESC>_Gs=10,v=2,t=S,o=z,S=30;<encoded token:/some-shared-memory-name><ESC>\
 
-Here we tell the terminal emulator to read compressed image data from
-the specified shared memory object.
+Here we tell the terminal emulator to read ``30`` bytes of compressed image data
+from the specified shared memory object, after its
+:ref:`header <graphics_verified_tokens>`.
 
 The client can also specify a size and offset to tell the terminal emulator
 to only read a part of the specified file. This is done using the ``S`` and ``O``
 keys respectively. For example::
 
-    <ESC>_Gs=10,v=2,t=s,S=80,O=10;<encoded /some-shared-memory-name><ESC>\
+    <ESC>_Gs=10,v=2,t=S,S=80,O=10;<encoded token:/some-shared-memory-name><ESC>\
 
 This tells the terminal emulator to read ``80`` bytes starting from the offset ``10``
-inside the specified shared memory buffer.
+after the header of the specified shared memory object.
 
 
 .. _graphics_remote_client:
@@ -692,7 +693,7 @@ with the terminal emulator, it can send an id with the control data, using the `
 If it does so, the terminal emulator will reply after trying to load the image, saying
 whether loading was successful or not. For example::
 
-    <ESC>_Gi=31,s=10,v=2,t=s;<encoded /some-shared-memory-name><ESC>\
+    <ESC>_Gi=31,s=10,v=2,t=S;<encoded token:/some-shared-memory-name><ESC>\
 
 to which the terminal emulator will reply (after trying to load the data)::
 
