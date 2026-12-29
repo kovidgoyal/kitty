@@ -3,6 +3,7 @@ package command_palette
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -171,6 +172,29 @@ func TestMouseBindingsMarkedCorrectly(t *testing.T) {
 	}
 	if mouseCount != 2 {
 		t.Fatalf("Expected 2 mouse bindings, got %d", mouseCount)
+	}
+}
+
+func TestUnicodeTypoMatching(t *testing.T) {
+	for _, tc := range []struct {
+		query, word string
+		score       int
+	}{
+		{"打开", "打卡", 0},     // Neither word has four characters.
+		{"càf", "cafe", 0},  // Short query.
+		{"cafe", "càf", 0},  // Short candidate.
+		{"café", "cafe", 2}, // One substitution.
+		{"切换标签", "切换标记", 2},
+		{"切换标签", "切换窗口", 1},
+		{"打开", "打开终端", 3}, // Short prefixes still match.
+	} {
+		score, pos := matchSingleWord(tc.query, tokenizeWords("a "+tc.word))
+		if score != tc.score {
+			t.Errorf("%q vs %q: got score %d, want %d", tc.query, tc.word, score, tc.score)
+		}
+		if score > 0 && !slices.Equal(pos, runeRange(2, 2+len([]rune(tc.query)))) {
+			t.Errorf("%q vs %q: unexpected highlights %v", tc.query, tc.word, pos)
+		}
 	}
 }
 
