@@ -37,6 +37,8 @@ CIE LAB Colors
 --------------
 
 CIE LAB is a device-independent color space designed to approximate human vision.
+As in CSS, the colors are relative to the D50 white point, and are adapted to the
+D65 white point of sRGB using the Bradford method.
 
 The format is::
 

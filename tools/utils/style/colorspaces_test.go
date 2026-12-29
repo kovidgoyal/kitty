@@ -28,7 +28,7 @@ func TestParseColor(t *testing.T) {
 		c(`oklch(0.5,0.1,180)`, 0, 117, 101),
 		c(`oklch(0.7 0.15 140) # comment`, 0x68, 0xb4, 0x57),
 		c(`oklch(0.9 0.05 265)`, 0xce, 0xde, 0xff),
-		c(`lab(70 50 -30)`, 0xea, 0x88, 0xe2),
+		c(`lab(70 50 -30)`, 0xee, 0x86, 0xe3),
 		c(`lab(50,0,0)`, 0x77, 0x77, 0x77),
 		c(`lab(10 0 0)`, 0x1b, 0x1b, 0x1b),
 		c(`lab(90 0 0)`, 0xe2, 0xe2, 0xe2),
@@ -45,8 +45,12 @@ func TestParseColor(t *testing.T) {
 		c(`oklch(0.7 0.4 25)`, 0xff, 0x56, 0x55),
 		c(`oklch(0.28155 1.01341 258.994)`, 0, 0x04, 0x89),
 		c(`oklch(0.36 0.36 260)`, 0, 0x14, 0xb9),
-		c(`lab(50 -50 -50)`, 0, 0x81, 0x94),
-		c(`lab(87 -111 -99)`, 0, 0xe1, 0xf2),
+		c(`lab(50 -50 -50)`, 0, 0x84, 0x9f),
+		c(`lab(54.29 80.81 69.89)`, 0xff, 0, 0),
+		c(`lab(29.57 68.3 -112.03)`, 0, 0, 0xff),
+		c(`lab(0 0 100)`, 0, 0, 0),
+		c(`lab(100 -100 0)`, 0xff, 0xff, 0xff),
+		c(`lab(87 -111 -99)`, 0, 0xed, 0xff),
 	}
 
 	for _, tt := range tests {

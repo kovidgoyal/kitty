@@ -153,7 +153,7 @@ class TestDataTypes(BaseTest):
         c('oklch(0.5,0.1,180)', 0, 117, 101)
         c('oklcH(0.7 0.15 140) # comment', 0x68, 0xB4, 0x57)
         c('oklch(0.9 0.05 265)', 0xCE, 0xDE, 0xFF)
-        c('lAb(70 50 -30)', 0xEA, 0x88, 0xE2)
+        c('lAb(70 50 -30)', 0xEE, 0x86, 0xE3)
         c('lab(50,0,0)', 0x77, 0x77, 0x77)
         c('lab(100,0,0)', 255, 255, 255)
         c('lab(0,0,0)', 0, 0, 0)
@@ -249,7 +249,7 @@ class TestDataTypes(BaseTest):
         c('#0000ff # Blue', 0x00, 0x00, 0xFF)
 
         # LAB colors with inline comments
-        c('lab(70 50 -30) # Purple-ish', 0xEA, 0x88, 0xE2)
+        c('lab(70 50 -30) # Purple-ish', 0xEE, 0x86, 0xE3)
 
         # RGB with inline comments
         c('rgb:ff/00/00 # RGB Red', 0xFF, 0x00, 0x00)
@@ -277,7 +277,7 @@ class TestDataTypes(BaseTest):
         c('lab(90 0 0)', 0xE2, 0xE2, 0xE2)  # LAB very light gray
 
         # LAB with color components
-        c('lab(70 50 -30)', 0xEA, 0x88, 0xE2)  # Purple-ish
+        c('lab(70 50 -30)', 0xEE, 0x86, 0xE3)  # Purple-ish
         color = to_color('lab(50 50 50)')  # Orange/red-ish (positive a and b)
         self.assertIsNotNone(color)
         self.assertGreater(color.red, 0xC0)  # Should have high red
@@ -290,11 +290,18 @@ class TestDataTypes(BaseTest):
         self.assertIsNotNone(color)
 
         # LAB with negative values (valid for a and b channels)
-        c('lab(50 -50 50)', 0x23, 0x89, 0x10)
+        c('lab(50 -50 50)', 0x02, 0x8B, 0x09)
 
         # LAB out of gamut, with negative linear light components
-        c('lab(50 -50 -50)', 0x00, 0x81, 0x94)
-        c('lab(87 -111 -99)', 0x00, 0xE1, 0xF2)
+        c('lab(50 -50 -50)', 0x00, 0x84, 0x9F)
+        # Relative to the D50 white point, as in CSS, these are the primaries of sRGB
+        c('lab(54.29 80.81 69.89)', 0xFF, 0x00, 0x00)
+        c('lab(29.57 68.3 -112.03)', 0x00, 0x00, 0xFF)
+        # The darkest and lightest colors are black and white
+        c('lab(0 0 100)', 0x00, 0x00, 0x00)
+        c('lab(100 -100 0)', 0xFF, 0xFF, 0xFF)
+
+        c('lab(87 -111 -99)', 0x00, 0xED, 0xFF)
 
     def test_color_format_errors(self):
         """Test error handling for invalid color formats"""

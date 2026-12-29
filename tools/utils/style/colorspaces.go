@@ -152,9 +152,10 @@ func oklchToSrgbGamutMap(l, c, h float64) (float64, float64, float64) {
 	return linearToSrgb(rgb[0]), linearToSrgb(rgb[1]), linearToSrgb(rgb[2])
 }
 
-// labToOklch converts CIE LAB to OKLCH for gamut mapping
+// labToOklch converts CIE LAB to OKLCH for gamut mapping. As in CSS, LAB colors
+// are relative to the D50 white point.
 func labToOklch(l, a, b float64) (float64, float64, float64) {
-	// LAB to XYZ (using D65 illuminant)
+	// LAB to XYZ
 	y := (l + 16) / 116
 	x := a/500 + y
 	z := y - b/200
@@ -167,19 +168,23 @@ func labToOklch(l, a, b float64) (float64, float64, float64) {
 		return 3 * delta * delta * (t - 4.0/29.0)
 	}
 
-	// D65 white point
-	const xN = 0.95047
-	const yN = 1.00000
-	const zN = 1.08883
+	// D50 white point
+	const xN = 0.3457 / 0.3585
+	const zN = (1.0 - 0.3457 - 0.3585) / 0.3585
 
-	xVal := xN * fInv(x)
-	yVal := yN * fInv(y)
-	zVal := zN * fInv(z)
+	x50 := xN * fInv(x)
+	y50 := fInv(y)
+	z50 := zN * fInv(z)
+
+	// Bradford chromatic adaptation to D65
+	xVal := +0.955473421488075*x50 - 0.02309845494876471*y50 + 0.06325924320057072*z50
+	yVal := -0.0283697093338637*x50 + 1.0099953980813041*y50 + 0.021041441191917323*z50
+	zVal := +0.012314014864481998*x50 - 0.020507649298898964*y50 + 1.330365926242124*z50
 
 	// XYZ to linear sRGB
-	rLin := +3.2404542*xVal - 1.5371385*yVal - 0.4985314*zVal
-	gLin := -0.9692660*xVal + 1.8760108*yVal + 0.0415560*zVal
-	bLin := +0.0556434*xVal - 0.2040259*yVal + 1.0572252*zVal
+	rLin := (12831.0/3959.0)*xVal - (329.0/214.0)*yVal - (1974.0/3959.0)*zVal
+	gLin := -(851781.0/878810.0)*xVal + (1648619.0/878810.0)*yVal + (36519.0/878810.0)*zVal
+	bLin := (705.0/12673.0)*xVal - (2585.0/12673.0)*yVal + (705.0/667.0)*zVal
 
 	// Convert to OKLab
 	lOk, aOk, bOk := linearSrgbToOklab(rLin, gLin, bLin)
@@ -273,8 +278,13 @@ func parseLab(spec string) (RGBA, error) {
 		return RGBA{}, errors.New("invalid float value")
 	}
 
-	// Clamp L to 0-100
-	l = max(0.0, min(l, 100.0))
+	// As in CSS, the darkest and lightest colors are black and white
+	if l <= 0 {
+		return RGBA{}, nil
+	}
+	if l >= 100 {
+		return RGBA{255, 255, 255, 0}, nil
+	}
 
 	// Convert LAB to OKLCH, then use gamut mapping to sRGB
 	lOk, c, h := labToOklch(l, a, b)

@@ -1678,19 +1678,25 @@ f_inv(double t) {
 }
 
 
+// As in CSS, LAB colors are relative to the D50 white point
 static void
 lab_to_oklch(double l, double a, double b, double *okl, double *c, double *h) {
     const double y = (l + 16.) / 116.;
     const double x = a / 500. + y;
     const double z = y - b / 200.;
-    const double x_val = 0.95047 * f_inv(x);
-    const double y_val = f_inv(y);
-    const double z_val = 1.08883 * f_inv(z);
+    const double x_d50 = (0.3457 / 0.3585) * f_inv(x);
+    const double y_d50 = f_inv(y);
+    const double z_d50 = ((1. - 0.3457 - 0.3585) / 0.3585) * f_inv(z);
+
+    // Bradford chromatic adaptation to D65
+    const double x_val = +0.955473421488075 * x_d50 - 0.02309845494876471 * y_d50 + 0.06325924320057072 * z_d50;
+    const double y_val = -0.0283697093338637 * x_d50 + 1.0099953980813041 * y_d50 + 0.021041441191917323 * z_d50;
+    const double z_val = +0.012314014864481998 * x_d50 - 0.020507649298898964 * y_d50 + 1.330365926242124 * z_d50;
 
     // XYZ to Linear sRGB (don't clip here to preserve out-of-gamut info)
-    const double r_lin = +3.2404542 * x_val - 1.5371385 * y_val - 0.4985314 * z_val;
-    const double g_lin = -0.9692660 * x_val + 1.8760108 * y_val + 0.0415560 * z_val;
-    const double b_lin = +0.0556434 * x_val - 0.2040259 * y_val + 1.0572252 * z_val;
+    const double r_lin = (12831. / 3959.) * x_val - (329. / 214.) * y_val - (1974. / 3959.) * z_val;
+    const double g_lin = -(851781. / 878810.) * x_val + (1648619. / 878810.) * y_val + (36519. / 878810.) * z_val;
+    const double b_lin = (705. / 12673.) * x_val - (2585. / 12673.) * y_val + (705. / 667.) * z_val;
 
     // Convert to OKLab
     double a_ok, b_ok;
@@ -1747,9 +1753,11 @@ parse_lab(const char *spec, size_t len) {
     p(NULL, b);
 #undef p
     if (!isfinite(l) || !isfinite(a) || !isfinite(b)) Py_RETURN_NONE;
-    // Clamp to reasonable ranges
+    // As in CSS, the darkest and lightest colors are black and white
+    if (l <= 0) return (PyObject *)alloc_color(0, 0, 0, 0);
+    if (l >= 100) return (PyObject *)alloc_color(255, 255, 255, 0);
     double okl, c, h, r, g, bb;
-    lab_to_oklch(MAX(0., MIN(l, 100.)), a, b, &okl, &c, &h);
+    lab_to_oklch(l, a, b, &okl, &c, &h);
     oklch_to_srgb_gamut_map(okl, c, h, &r, &g, &bb);
     return (PyObject *)alloc_color(as8bit(r), as8bit(g), as8bit(bb), 0);
 }

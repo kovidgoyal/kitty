@@ -277,6 +277,9 @@ Detailed list of changes
 - Map out of gamut OKLCH and CIE LAB colors to sRGB exactly as specified by CSS
   Color Module Level 4
 
+- CIE LAB colors are now relative to the D50 white point, as in CSS, rather than
+  D65, so the same values give slightly different colors than before
+
 - Reject ``inf`` and ``nan`` in OKLCH and CIE LAB colors instead of turning them
   into black or white
 
