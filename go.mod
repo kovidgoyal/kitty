@@ -16,7 +16,7 @@ require (
 	github.com/kovidgoyal/dbus v0.0.0-20250519011319-e811c41c0bc1
 	github.com/kovidgoyal/go-parallel v1.1.1
 	github.com/kovidgoyal/go-shm/v3 v3.0.0
-	github.com/kovidgoyal/imaging v1.11.0
+	github.com/kovidgoyal/imaging v1.11.1
 	github.com/nwaples/rardecode/v2 v2.4.6
 	github.com/odvcencio/gotreesitter v1.0.0-rc.4
 	github.com/sgtdi/fswatcher v1.3.0
