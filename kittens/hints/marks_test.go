@@ -180,6 +180,9 @@ func TestHintMarking(t *testing.T) {
 	r(`::1`, `::1`)
 	r(`255.255.255.256`)
 	r(`:1`)
+	r(`std::vector`)
+	r(`Foo::bar and std::cout`)
+	r(`addr ::1, fe80::1%lo0`, `::1`, `fe80::1`)
 
 	reset()
 	opts.Type = "line"

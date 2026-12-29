@@ -125,6 +125,9 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- hints kitten: Fix ``--type ip`` matching the ``d::`` in text such as
+  ``std::vector``, as an IPv6 address
+
 - **Behavior change:** Escape codes longer than 256KB are now always ignored,
   previously whether they were depended on how they happened to be read from the
   program. OSC 52 is unaffected, it can be of any length

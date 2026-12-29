@@ -226,6 +226,10 @@ var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 			if _, err := netip.ParseAddr(text[s:e]); err != nil {
 				return -1, -1
 			}
+			// IPv6 matches that touch a word are not addresses, for example the d:: in std::vector
+			if strings.Contains(text[s:e], ":") && (s > 0 && is_ascii_word_char(text[s-1]) || e < len(text) && is_ascii_word_char(text[e])) {
+				return -1, -1
+			}
 			return s, e
 		},
 	}
@@ -235,6 +239,10 @@ type KittyOpts struct {
 	Url_prefixes              *utils.Set[string]
 	Url_excluded_characters   string
 	Select_by_word_characters string
+}
+
+func is_ascii_word_char(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
 }
 
 func read_relevant_kitty_opts(override_conf_path ...string) KittyOpts {
