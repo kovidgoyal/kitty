@@ -448,11 +448,18 @@ def find_app(name: str) -> str:
 
 
 def app_terminal(
-    name: str, app_name: str, exe_name: str, build_cmd: Callable[[str, list[str], Settings], list[str]], uses_user_settings: bool = False
+    name: str,
+    app_name: str,
+    exe_name: str,
+    build_cmd: Callable[[str, list[str], Settings], list[str]],
+    uses_user_settings: bool = False,
+    version_exe: str = '',  # an executable in the app that prints its version with --version, if the bundle version is not usable
 ) -> Terminal:
     app = find_app(app_name)
     exe = os.path.join(app, 'Contents', 'MacOS', exe_name) if app else ''
     version_cmd = ['/usr/bin/defaults', 'read', os.path.join(app, 'Contents', 'Info'), 'CFBundleShortVersionString'] if app else []
+    if app and version_exe:
+        version_cmd = [os.path.join(app, 'Contents', 'MacOS', version_exe), '--version']
     return Terminal(name, exe, build_cmd, version_cmd, uses_user_settings)
 
 
@@ -541,14 +548,16 @@ def all_terminals() -> list[Terminal]:
         app_terminal('iTerm2', 'iTerm', 'iTerm2', iterm_cmd, True),
         app_terminal('ghostty', 'Ghostty', 'ghostty', ghostty_cmd),
         app_terminal('alacritty', 'Alacritty', 'alacritty', alacritty_cmd),
-        app_terminal('wezterm', 'WezTerm', 'wezterm-gui', wezterm_cmd),
+        # The bundle version of WezTerm is a placeholder
+        app_terminal('wezterm', 'WezTerm', 'wezterm-gui', wezterm_cmd, version_exe='wezterm'),
     ]
 
 
 def terminal_version(t: Terminal) -> str:
     cp = subprocess.run(t.version_cmd, capture_output=True, text=True, timeout=20)
     m = re.search(r'\d[\w.-]*', cp.stdout)
-    return m.group() if m else ''
+    # WezTerm versions are like 20240203-110809-5046fc22, keep only the date
+    return re.sub(r'^(\d{8})-.*', r'\1', m.group()) if m else ''
 
 
 # }}}

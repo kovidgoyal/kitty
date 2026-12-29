@@ -59,8 +59,11 @@ from 400 key presses in eight separate runs.
 Terminal           Idle     Redraw   Flood
 =================  =======  =======  =======
 kitty 1.0.0        28 / 35  39 / 48  38 / 45
+alacritty 0.17.0   29 / 36  41 / 49  38 / 48
 Terminal.app 2.15  45 / 52  49 / 65  49 / 63
 iTerm2 3.7.9       42 / 54  49 / 65  55 / 81
+ghostty 1.4.0      45 / 53  60 / 66  58 / 66
+wezterm 20240203   59 / 67  49 / 66  72 / 86
 =================  =======  =======  =======
 
 In the Idle column, the program running in the terminal only responds to key
@@ -71,9 +74,9 @@ a second and in the Flood column, it does so as fast as it can.
 
    A refresh of a 60 Hz monitor takes 16.7 ms and keys are pressed at random
    times during it, so a part of the latency is just waiting for the monitor.
-   kitty was run with its default settings, except for the font and window size.
-   Terminal.app and iTerm2 were run with the settings of the user, as they cannot
-   be told to ignore them.
+   kitty, alacritty, ghostty and wezterm were run with their default settings,
+   except for the font and window size. Terminal.app and iTerm2 were run with
+   the settings of the user, as they cannot be told to ignore them.
 
 Note that to minimize latency at the expense of more energy usage, use the
 following settings in kitty.conf::
