@@ -52,7 +52,7 @@ func TestDiffSearchMatchCount(t *testing.T) {
 	check(2, 1, row("foo foo", ""))
 	check(2, 1, row("foo", "foo"))
 	check(1, 2, row("fo", ""), row("o", ""))
-	check(1, 1, row("foo", "")) // the same text after a resize
+	check(1, 1, row("foo", "")) // the count is reset by each search
 	check(0, 0, row("bar", ""))
 
 	s.search(&LogicalLines{columns: 80, lines: []*LogicalLine{

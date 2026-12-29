@@ -376,7 +376,7 @@ Detailed list of changes
   highlighting of changes within lines, comparing symlinks to directories,
   showing the names of remote hosts that contain a hyphen and failing on
   directory trees containing broken symlinks or symlinks to directories
-  (:pull:`11186`, :pull:`11189`, :pull:`11193`, :pull:`11228`)
+  (:pull:`11186`, :pull:`11189`, :pull:`11193`, :pull:`11228`, :pull:`11268`)
 
 - Fix various smaller problems in the hints, icat, themes, choose-fonts,
   choose-files, hyperlinked_grep, unicode_input and edit-in-kitty kittens and in
