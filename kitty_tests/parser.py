@@ -23,7 +23,7 @@ from kitty.fast_data_types import (
     test_xor64,
 )
 
-from .base import BaseTest, cnv, parse_bytes, unescape_bytes
+from .base import BaseTest, EventDump, as_json, cnv, load_shared_tests, parse_bytes, unescape_bytes
 
 
 class CmdDump(list):
@@ -118,6 +118,20 @@ class TestParser(BaseTest):
 
     def test_shared_data(self):
         self.run_shared_tests('parser_tests.json')
+
+    def test_escape_code_framing(self):
+        # tools/vt runs these too, the two parsers must agree on where escape codes end
+        for test in load_shared_tests('framing_tests.json'):
+            # long inputs in small chunks would be slow
+            long = any(len(unescape_bytes(step['input'])) > 1024 for step in test['steps'])
+            for chunk_size in (0, 4093) if long else (0, 1, 2, 7):
+                s = self.create_screen()
+                for i, step in enumerate(test['steps']):
+                    data = unescape_bytes(step['input'])
+                    events = EventDump()
+                    for pos in range(0, len(data), chunk_size or len(data)):
+                        parse_bytes(s, data[pos : pos + (chunk_size or len(data))], events)
+                    self.ae(step['events'], as_json(events), f'{test["name"]} step {i} with chunks of {chunk_size}')
 
     def test_parser_threading(self):
         s = self.create_screen()

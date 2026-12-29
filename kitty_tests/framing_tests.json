@@ -1,0 +1,208 @@
+{
+  "description": [
+    "Where escape codes end, shared by the tests of kitty/vt-parser.c and tools/vt, which must agree:",
+    "the domain daemon puts private commands, which have the secret token of kitty, between the escape",
+    "codes of the output of programs. Were kitty in a code, such as a query, where the daemon is not,",
+    "the reply could give the token to the program. The text after a code shows that it ended.",
+    "See parser_tests.json for the format. A code that is too long and is ended without a \\ in the",
+    "same input is accepted, so where its input is split decides whether it is, and it is not here.",
+    "The daemon ends the codes it ignores, see vt.AbandonedString."
+  ],
+  "tests": [
+    {"name": "osc_end", "steps": [
+      {"comment": "BEL ends the code", "input": "\\x1b]2;41\\x07after", "events": [["set_title", "41"], "after"]},
+      {"comment": "As does ESC \\\\", "input": "\\x1b]2;41\\x1b\\\\after", "events": [["set_title", "41"], "after"]},
+      {"comment": "A \\\\ without an ESC before it does not", "input": "\\x1b]2;41\\\\42\\x1b\\\\after", "events": [["set_title", "41\\42"], "after"]},
+      {"comment": "Whatever else is before it", "input": "\\x1b]2;41\\x18\\\\\\x1a\\\\\\x00\\\\\\r\\\\[\\\\ \\\\42\\x1b\\\\after", "events": [["set_title", "41\u0018\\\u001a\\\u0000\\\r\\[\\ \\42"], "after"]},
+      {"comment": "Nor does an ESC followed by anything else, which does not start a code either", "input": "\\x1b]2;41\\x1b[1m\\x1b]2;no\\x1b(B\\x1bc\\x07after", "events": [["set_title", "41\u001b[1m\u001b]2;no\u001b(B\u001bc"], "after"]},
+      {"comment": "The last of two ESCs is that of the ST", "input": "\\x1b]2;41\\x1b\\x1b\\\\after", "events": [["set_title", "41\u001b"], "after"]},
+      {"comment": "CAN, SUB, NUL and newlines do not end the code", "input": "\\x1b]2;41\\x18\\x1a\\x00\\r\\n42\\x07after", "events": [["set_title", "41\u0018\u001a\u0000\r\n42"], "after"]},
+      {"comment": "Nor does the C1 form of ST, as UTF-8", "input": "\\x1b]2;41\\xc2\\x9c42\\x07after", "events": [["set_title", "4142"], "after"]},
+      {"comment": "Or as a byte", "input": "\\x1b]2;41\\x9c42\\x07after", "events": ["after"]},
+      {"comment": "Nor does invalid or cut off UTF-8 hide the end", "input": "\\x1b]2;41\\xff\\xf0\\x9f\\x1b\\\\after\\xf0\\x9f\\x1b]2;42\\x07end", "events": ["after�", ["set_title", "42"], "end"]},
+      {"comment": "A code inside is part of it, up to the first end, what follows is not", "input": "\\x1b]2;\\x1b_Ga=q,i=2\\x1b\\\\x\\x1b\\\\after", "events": [["set_title", "\u001b_Ga=q,i=2"], "x", ["error", "Unknown char after ESC: 0x5c"], "after"]},
+      {"comment": "The private commands too", "input": "\\x1b]2;\\x1bP@kitty-image|tk|b0000000000000000|s=1,v=1,i=7,f=24\\x1b\\\\after", "events": [["set_title", "\u001bP@kitty-image|tk|b0000000000000000|s=1,v=1,i=7,f=24"], "after"]},
+      {"comment": "An empty code", "input": "\\x1b]\\x07a\\x1b]\\x1b\\\\after", "events": [["set_title", ""], ["set_icon", ""], "a", ["set_title", ""], ["set_icon", ""], "after"]}
+    ]},
+    {"name": "osc_too_long_at_backslash", "steps": [
+      {"comment": "A code that is too long at a \\ is ignored there, the rest is not part of it", "input": {"repeat": ["\\x1b]2;", {"repeat": "a", "times": 262142}, "\\\\x\\x07after"], "times": 1}, "events": [["error", "VTE_OSC escape code too long (262145 bytes), ignoring it"], "x", ["screen_bell"], "after"]}
+    ]},
+    {"name": "osc_max", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1b]2;", {"repeat": "a", "times": 262142}, ""], "times": 1}, "events": []},
+      {"input": "\\x07after", "events": [["set_title", {"repeat": "a", "times": 262142}], "after"]}
+    ]},
+    {"name": "osc_max_and_esc", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1b]2;", {"repeat": "a", "times": 262142}, "\\x1b"], "times": 1}, "events": []},
+      {"input": "\\\\after", "events": [["set_title", {"repeat": "a", "times": 262142}], "after"]}
+    ]},
+    {"name": "osc_too_long", "steps": [
+      {"comment": "A longer code is ignored before it ends", "input": {"repeat": ["\\x1b]2;", {"repeat": "a", "times": 262143}, ""], "times": 1}, "events": [["error", "VTE_OSC escape code too long (262145 bytes), ignoring it"]]},
+      {"input": "\\x07after", "events": [["screen_bell"], "after"]}
+    ]},
+    {"name": "dcs_end", "steps": [
+      {"comment": "BEL ends the code", "input": "\\x1bP@kitty-cmd{41\\x07after", "events": [["handle_remote_cmd", "{41"], "after"]},
+      {"comment": "As does ESC \\\\", "input": "\\x1bP@kitty-cmd{41\\x1b\\\\after", "events": [["handle_remote_cmd", "{41"], "after"]},
+      {"comment": "A \\\\ without an ESC before it does not", "input": "\\x1bP@kitty-cmd{41\\\\42\\x1b\\\\after", "events": [["handle_remote_cmd", "{41\\42"], "after"]},
+      {"comment": "Whatever else is before it", "input": "\\x1bP@kitty-cmd{41\\x18\\\\\\x1a\\\\\\x00\\\\\\r\\\\[\\\\ \\\\42\\x1b\\\\after", "events": [["handle_remote_cmd", "{41\u0018\\\u001a\\\u0000\\\r\\[\\ \\42"], "after"]},
+      {"comment": "Nor does an ESC followed by anything else, which does not start a code either", "input": "\\x1bP@kitty-cmd{41\\x1b[1m\\x1b]2;no\\x1b(B\\x1bc\\x07after", "events": [["handle_remote_cmd", "{41\u001b[1m\u001b]2;no\u001b(B\u001bc"], "after"]},
+      {"comment": "The last of two ESCs is that of the ST", "input": "\\x1bP@kitty-cmd{41\\x1b\\x1b\\\\after", "events": [["handle_remote_cmd", "{41\u001b"], "after"]},
+      {"comment": "CAN, SUB, NUL and newlines do not end the code", "input": "\\x1bP@kitty-cmd{41\\x18\\x1a\\x00\\r\\n42\\x07after", "events": [["handle_remote_cmd", "{41\u0018\u001a\u0000\r\n42"], "after"]},
+      {"comment": "Nor does the C1 form of ST, as UTF-8", "input": "\\x1bP@kitty-cmd{41\\xc2\\x9c42\\x07after", "events": [["handle_remote_cmd", "{4142"], "after"]},
+      {"comment": "Or as a byte", "input": "\\x1bP@kitty-cmd{41\\x9c42\\x07after", "events": ["after"]},
+      {"comment": "Nor does invalid or cut off UTF-8 hide the end", "input": "\\x1bP@kitty-cmd{41\\xff\\xf0\\x9f\\x1b\\\\after\\xf0\\x9f\\x1bP@kitty-cmd{42\\x07end", "events": ["after�", ["handle_remote_cmd", "{42"], "end"]},
+      {"comment": "A code inside is part of it, up to the first end, what follows is not", "input": "\\x1bP@kitty-cmd{\\x1b_Ga=q,i=2\\x1b\\\\x\\x1b\\\\after", "events": [["handle_remote_cmd", "{\u001b_Ga=q,i=2"], "x", ["error", "Unknown char after ESC: 0x5c"], "after"]},
+      {"comment": "The private commands too", "input": "\\x1bP@kitty-cmd{\\x1bP@kitty-image|tk|b0000000000000000|s=1,v=1,i=7,f=24\\x1b\\\\after", "events": [["handle_remote_cmd", "{\u001bP@kitty-image|tk|b0000000000000000|s=1,v=1,i=7,f=24"], "after"]},
+      {"comment": "An empty code", "input": "\\x1bP\\x07a\\x1bP\\x1b\\\\after", "events": ["aafter"]}
+    ]},
+    {"name": "dcs_too_long_at_backslash", "steps": [
+      {"comment": "A code that is too long at a \\ is ignored there, the rest is not part of it", "input": {"repeat": ["\\x1bP@kitty-cmd{", {"repeat": "a", "times": 262133}, "\\\\x\\x07after"], "times": 1}, "events": [["error", "VTE_DCS escape code too long (262145 bytes), ignoring it"], "x", ["screen_bell"], "after"]}
+    ]},
+    {"name": "dcs_max", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1bP@kitty-cmd{", {"repeat": "a", "times": 262133}, ""], "times": 1}, "events": []},
+      {"input": "\\x07after", "events": [["handle_remote_cmd", {"repeat": ["{", {"repeat": "a", "times": 262133}], "times": 1}], "after"]}
+    ]},
+    {"name": "dcs_max_and_esc", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1bP@kitty-cmd{", {"repeat": "a", "times": 262133}, "\\x1b"], "times": 1}, "events": []},
+      {"input": "\\\\after", "events": [["handle_remote_cmd", {"repeat": ["{", {"repeat": "a", "times": 262133}], "times": 1}], "after"]}
+    ]},
+    {"name": "dcs_too_long", "steps": [
+      {"comment": "A longer code is ignored before it ends", "input": {"repeat": ["\\x1bP@kitty-cmd{", {"repeat": "a", "times": 262134}, ""], "times": 1}, "events": [["error", "VTE_DCS escape code too long (262145 bytes), ignoring it"]]},
+      {"input": "\\x07after", "events": [["screen_bell"], "after"]}
+    ]},
+    {"name": "apc_end", "steps": [
+      {"comment": "BEL ends the code", "input": "\\x1b_ab41\\x07after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]},
+      {"comment": "As does ESC \\\\", "input": "\\x1b_ab41\\x1b\\\\after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]},
+      {"comment": "A \\\\ without an ESC before it does not", "input": "\\x1b_ab41\\\\42\\x1b\\\\after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]},
+      {"comment": "Whatever else is before it", "input": "\\x1b_ab41\\x18\\\\\\x1a\\\\\\x00\\\\\\r\\\\[\\\\ \\\\42\\x1b\\\\after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]},
+      {"comment": "Nor does an ESC followed by anything else, which does not start a code either", "input": "\\x1b_ab41\\x1b[1m\\x1b]2;no\\x1b(B\\x1bc\\x07after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]},
+      {"comment": "The last of two ESCs is that of the ST", "input": "\\x1b_ab41\\x1b\\x1b\\\\after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]},
+      {"comment": "CAN, SUB, NUL and newlines do not end the code", "input": "\\x1b_ab41\\x18\\x1a\\x00\\r\\n42\\x07after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]},
+      {"comment": "Nor does the C1 form of ST, as UTF-8", "input": "\\x1b_ab41\\xc2\\x9c42\\x07after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]},
+      {"comment": "Or as a byte", "input": "\\x1b_ab41\\x9c42\\x07after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]},
+      {"comment": "Nor does invalid or cut off UTF-8 hide the end", "input": "\\x1b_ab41\\xff\\xf0\\x9f\\x1b\\\\after\\xf0\\x9f\\x1b_ab42\\x07end", "events": [["error", "Unrecognized APC code: 0x61"], "after�", ["error", "Unrecognized APC code: 0x61"], "end"]},
+      {"comment": "A code inside is part of it, up to the first end, what follows is not", "input": "\\x1b_ab\\x1b_Ga=q,i=2\\x1b\\\\x\\x1b\\\\after", "events": [["error", "Unrecognized APC code: 0x61"], "x", ["error", "Unknown char after ESC: 0x5c"], "after"]},
+      {"comment": "The private commands too", "input": "\\x1b_ab\\x1bP@kitty-image|tk|b0000000000000000|s=1,v=1,i=7,f=24\\x1b\\\\after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]},
+      {"comment": "An empty code", "input": "\\x1b_\\x07a\\x1b_\\x1b\\\\after", "events": ["aafter"]}
+    ]},
+    {"name": "apc_too_long_at_backslash", "steps": [
+      {"comment": "A code that is too long at a \\ is ignored there, the rest is not part of it", "input": {"repeat": ["\\x1b_ab", {"repeat": "a", "times": 262142}, "\\\\x\\x07after"], "times": 1}, "events": [["error", "VTE_APC escape code too long (262145 bytes), ignoring it"], "x", ["screen_bell"], "after"]}
+    ]},
+    {"name": "apc_max", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1b_ab", {"repeat": "a", "times": 262142}, ""], "times": 1}, "events": []},
+      {"input": "\\x07after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]}
+    ]},
+    {"name": "apc_max_and_esc", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1b_ab", {"repeat": "a", "times": 262142}, "\\x1b"], "times": 1}, "events": []},
+      {"input": "\\\\after", "events": [["error", "Unrecognized APC code: 0x61"], "after"]}
+    ]},
+    {"name": "apc_too_long", "steps": [
+      {"comment": "A longer code is ignored before it ends", "input": {"repeat": ["\\x1b_ab", {"repeat": "a", "times": 262143}, ""], "times": 1}, "events": [["error", "VTE_APC escape code too long (262145 bytes), ignoring it"]]},
+      {"input": "\\x07after", "events": [["screen_bell"], "after"]}
+    ]},
+    {"name": "pm_end", "steps": [
+      {"comment": "BEL ends the code", "input": "\\x1b^ab41\\x07after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]},
+      {"comment": "As does ESC \\\\", "input": "\\x1b^ab41\\x1b\\\\after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]},
+      {"comment": "A \\\\ without an ESC before it does not", "input": "\\x1b^ab41\\\\42\\x1b\\\\after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]},
+      {"comment": "Whatever else is before it", "input": "\\x1b^ab41\\x18\\\\\\x1a\\\\\\x00\\\\\\r\\\\[\\\\ \\\\42\\x1b\\\\after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]},
+      {"comment": "Nor does an ESC followed by anything else, which does not start a code either", "input": "\\x1b^ab41\\x1b[1m\\x1b]2;no\\x1b(B\\x1bc\\x07after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]},
+      {"comment": "The last of two ESCs is that of the ST", "input": "\\x1b^ab41\\x1b\\x1b\\\\after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]},
+      {"comment": "CAN, SUB, NUL and newlines do not end the code", "input": "\\x1b^ab41\\x18\\x1a\\x00\\r\\n42\\x07after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]},
+      {"comment": "Nor does the C1 form of ST, as UTF-8", "input": "\\x1b^ab41\\xc2\\x9c42\\x07after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]},
+      {"comment": "Or as a byte", "input": "\\x1b^ab41\\x9c42\\x07after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]},
+      {"comment": "Nor does invalid or cut off UTF-8 hide the end", "input": "\\x1b^ab41\\xff\\xf0\\x9f\\x1b\\\\after\\xf0\\x9f\\x1b^ab42\\x07end", "events": [["error", "Unrecognized PM code: 0x61"], "after�", ["error", "Unrecognized PM code: 0x61"], "end"]},
+      {"comment": "A code inside is part of it, up to the first end, what follows is not", "input": "\\x1b^ab\\x1b_Ga=q,i=2\\x1b\\\\x\\x1b\\\\after", "events": [["error", "Unrecognized PM code: 0x61"], "x", ["error", "Unknown char after ESC: 0x5c"], "after"]},
+      {"comment": "The private commands too", "input": "\\x1b^ab\\x1bP@kitty-image|tk|b0000000000000000|s=1,v=1,i=7,f=24\\x1b\\\\after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]},
+      {"comment": "An empty code", "input": "\\x1b^\\x07a\\x1b^\\x1b\\\\after", "events": ["aafter"]}
+    ]},
+    {"name": "pm_too_long_at_backslash", "steps": [
+      {"comment": "A code that is too long at a \\ is ignored there, the rest is not part of it", "input": {"repeat": ["\\x1b^ab", {"repeat": "a", "times": 262142}, "\\\\x\\x07after"], "times": 1}, "events": [["error", "VTE_PM escape code too long (262145 bytes), ignoring it"], "x", ["screen_bell"], "after"]}
+    ]},
+    {"name": "pm_max", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1b^ab", {"repeat": "a", "times": 262142}, ""], "times": 1}, "events": []},
+      {"input": "\\x07after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]}
+    ]},
+    {"name": "pm_max_and_esc", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1b^ab", {"repeat": "a", "times": 262142}, "\\x1b"], "times": 1}, "events": []},
+      {"input": "\\\\after", "events": [["error", "Unrecognized PM code: 0x61"], "after"]}
+    ]},
+    {"name": "pm_too_long", "steps": [
+      {"comment": "A longer code is ignored before it ends", "input": {"repeat": ["\\x1b^ab", {"repeat": "a", "times": 262143}, ""], "times": 1}, "events": [["error", "VTE_PM escape code too long (262145 bytes), ignoring it"]]},
+      {"input": "\\x07after", "events": [["screen_bell"], "after"]}
+    ]},
+    {"name": "sos_end", "steps": [
+      {"comment": "BEL ends the code", "input": "\\x1bXab41\\x07after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]},
+      {"comment": "As does ESC \\\\", "input": "\\x1bXab41\\x1b\\\\after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]},
+      {"comment": "A \\\\ without an ESC before it does not", "input": "\\x1bXab41\\\\42\\x1b\\\\after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]},
+      {"comment": "Whatever else is before it", "input": "\\x1bXab41\\x18\\\\\\x1a\\\\\\x00\\\\\\r\\\\[\\\\ \\\\42\\x1b\\\\after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]},
+      {"comment": "Nor does an ESC followed by anything else, which does not start a code either", "input": "\\x1bXab41\\x1b[1m\\x1b]2;no\\x1b(B\\x1bc\\x07after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]},
+      {"comment": "The last of two ESCs is that of the ST", "input": "\\x1bXab41\\x1b\\x1b\\\\after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]},
+      {"comment": "CAN, SUB, NUL and newlines do not end the code", "input": "\\x1bXab41\\x18\\x1a\\x00\\r\\n42\\x07after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]},
+      {"comment": "Nor does the C1 form of ST, as UTF-8", "input": "\\x1bXab41\\xc2\\x9c42\\x07after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]},
+      {"comment": "Or as a byte", "input": "\\x1bXab41\\x9c42\\x07after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]},
+      {"comment": "Nor does invalid or cut off UTF-8 hide the end", "input": "\\x1bXab41\\xff\\xf0\\x9f\\x1b\\\\after\\xf0\\x9f\\x1bXab42\\x07end", "events": [["error", "Unrecognized SOS code: 0x61"], "after�", ["error", "Unrecognized SOS code: 0x61"], "end"]},
+      {"comment": "A code inside is part of it, up to the first end, what follows is not", "input": "\\x1bXab\\x1b_Ga=q,i=2\\x1b\\\\x\\x1b\\\\after", "events": [["error", "Unrecognized SOS code: 0x61"], "x", ["error", "Unknown char after ESC: 0x5c"], "after"]},
+      {"comment": "The private commands too", "input": "\\x1bXab\\x1bP@kitty-image|tk|b0000000000000000|s=1,v=1,i=7,f=24\\x1b\\\\after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]},
+      {"comment": "An empty code", "input": "\\x1bX\\x07a\\x1bX\\x1b\\\\after", "events": ["aafter"]}
+    ]},
+    {"name": "sos_too_long_at_backslash", "steps": [
+      {"comment": "A code that is too long at a \\ is ignored there, the rest is not part of it", "input": {"repeat": ["\\x1bXab", {"repeat": "a", "times": 262142}, "\\\\x\\x07after"], "times": 1}, "events": [["error", "VTE_SOS escape code too long (262145 bytes), ignoring it"], "x", ["screen_bell"], "after"]}
+    ]},
+    {"name": "sos_max", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1bXab", {"repeat": "a", "times": 262142}, ""], "times": 1}, "events": []},
+      {"input": "\\x07after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]}
+    ]},
+    {"name": "sos_max_and_esc", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1bXab", {"repeat": "a", "times": 262142}, "\\x1b"], "times": 1}, "events": []},
+      {"input": "\\\\after", "events": [["error", "Unrecognized SOS code: 0x61"], "after"]}
+    ]},
+    {"name": "sos_too_long", "steps": [
+      {"comment": "A longer code is ignored before it ends", "input": {"repeat": ["\\x1bXab", {"repeat": "a", "times": 262143}, ""], "times": 1}, "events": [["error", "VTE_SOS escape code too long (262145 bytes), ignoring it"]]},
+      {"input": "\\x07after", "events": [["screen_bell"], "after"]}
+    ]},
+    {"name": "csi_end", "steps": [
+      {"input": "\\x1b[1\\x1b\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: 0x1b (0x1b), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1\\x18\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: 0x18 (0x18), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1\\x1a\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: 0x1a (0x1a), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1\\x00\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: 0x0 (0x0), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1\\x7f\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: 0x7f (0x7f), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1\\x80\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: 0x80 (0x80), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1\\x9c\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: 0x9c (0x9c), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1\\xc3\\xa9\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: 0xc3 (0xc3), ignoring the sequence"], "�", ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1[\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: [ (0x5b), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1]\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: ] (0x5d), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1\\\\\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: \\ (0x5c), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1_\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: _ (0x5f), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1^\\x1b]2;s\\x07z", "events": [["error", "Invalid character in CSI: ^ (0x5e), ignoring the sequence"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b[1m\\x1b]2;s\\x07z", "events": [["select_graphic_rendition", "1"], ["set_title", "s"], "z"]},
+      {"comment": "Cut off UTF-8 before a code", "input": "\\xe2\\x1b[1mx\\xf0\\x9f\\x1b]2;s\\x07z", "events": ["�", ["select_graphic_rendition", "1"], "x�", ["set_title", "s"], "z"]}
+    ]},
+    {"name": "csi_max", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1b[", {"repeat": "0", "times": 262144}], "times": 1}, "events": []},
+      {"input": "mafter", "events": [["select_graphic_rendition", "0"], "after"]}
+    ]},
+    {"name": "csi_too_long", "steps": [
+      {"comment": "A longer code is ignored before it ends", "input": {"repeat": ["\\x1b[", {"repeat": "1", "times": 262145}], "times": 1}, "events": [["error", "CSI escape too long ignoring and truncating"]]},
+      {"input": "mafter", "events": ["mafter"]}
+    ]},
+    {"name": "graphics_end", "steps": [
+      {"input": "\\x1b_Ga=q,i=1;YWI=\\x07after", "events": [["graphics_command", {"action": "q", "id": 1, "payload": "ab"}], "after"]},
+      {"input": "\\x1b_Ga=q,i=1;YWI=\\x1b\\\\after", "events": [["graphics_command", {"action": "q", "id": 1, "payload": "ab"}], "after"]},
+      {"comment": "What is inside another code is not a command", "input": "\\x1b]2;\\x1b_Ga=q,i=1;YWI=\\x1b\\\\\\x1bP@kitty-cmd{\\x1b_Ga=q,i=1;YWI=\\x1b\\\\\\x1b_x\\x1b_Ga=q,i=1;YWI=\\x1b\\\\\\x1b^ab\\x1b_Ga=q,i=1;YWI=\\x1b\\\\\\x1bXab\\x1b_Ga=q,i=1;YWI=\\x1b\\\\", "events": [["set_title", "\u001b_Ga=q,i=1;YWI="], ["handle_remote_cmd", "{\u001b_Ga=q,i=1;YWI="], ["error", "Unrecognized APC code: 0x78"], ["error", "Unrecognized PM code: 0x61"], ["error", "Unrecognized SOS code: 0x61"]]}
+    ]},
+    {"name": "esc_end", "steps": [
+      {"input": "\\x1b\\x1b\\x1b]2;s\\x07z", "events": [["error", "Unknown char after ESC: 0x1b"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b\\x07\\x1b]2;s\\x07z", "events": [["error", "Unknown char after ESC: 0x7"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b\\x18\\x1b]2;s\\x07z", "events": [["error", "Unknown char after ESC: 0x18"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b\\x00\\x1b]2;s\\x07z", "events": [["error", "Unknown char after ESC: 0x0"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b\\\\\\x1b]2;s\\x07z", "events": [["error", "Unknown char after ESC: 0x5c"], ["set_title", "s"], "z"]},
+      {"input": "\\x1bz\\x1b]2;s\\x07z", "events": [["error", "Unknown char after ESC: 0x7a"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b\\x9d\\x1b]2;s\\x07z", "events": [["error", "Unknown char after ESC: 0x9d"], ["set_title", "s"], "z"]},
+      {"input": "\\x1b\\xc3\\xa9\\x1b]2;s\\x07z", "events": [["error", "Unknown char after ESC: 0xc3"], "�", ["set_title", "s"], "z"]},
+      {"comment": "Codes with a second char take any char as it, ESC too", "input": "\\x1b%\\x1b]2;no\\x07\\x1b(\\x1b]2;no\\x07\\x1b)\\x1b]2;no\\x07\\x1b*\\x1b]2;no\\x07\\x1b+\\x1b]2;no\\x07\\x1b-\\x1b]2;no\\x07\\x1b.\\x1b]2;no\\x07\\x1b/\\x1b]2;no\\x07\\x1b \\x1b]2;no\\x07\\x1b#\\x1b]2;no\\x07", "events": [["error", "Unhandled Esc % code: 0x1b"], "]2;no", ["screen_bell"], ["error", "Unknown charset: 0x1b"], "]2;no", ["screen_bell"], ["error", "Unknown charset: 0x1b"], "]2;no", ["screen_bell"], ["error", "Unhandled charset related escape code: 0x2a 0x1b"], "]2;no", ["screen_bell"], ["error", "Unhandled charset related escape code: 0x2b 0x1b"], "]2;no", ["screen_bell"], ["error", "Unhandled charset related escape code: 0x2d 0x1b"], "]2;no", ["screen_bell"], ["error", "Unhandled charset related escape code: 0x2e 0x1b"], "]2;no", ["screen_bell"], ["error", "Unhandled charset related escape code: 0x2f 0x1b"], "]2;no", ["screen_bell"], ["error", "Unhandled ESC SP escape code: 0x1b"], "]2;no", ["screen_bell"], ["error", "Unhandled Esc # code: 0x1b"], "]2;no", ["screen_bell"]]},
+      {"comment": "Or the start of a string", "input": "\\x1b%]2;no\\x07\\x1b(]2;no\\x07\\x1b)]2;no\\x07\\x1b*]2;no\\x07\\x1b+]2;no\\x07\\x1b-]2;no\\x07\\x1b.]2;no\\x07\\x1b/]2;no\\x07\\x1b ]2;no\\x07\\x1b#]2;no\\x07", "events": [["error", "Unhandled Esc % code: 0x5d"], "2;no", ["screen_bell"], ["error", "Unknown charset: 0x5d"], "2;no", ["screen_bell"], ["error", "Unknown charset: 0x5d"], "2;no", ["screen_bell"], ["error", "Unhandled charset related escape code: 0x2a 0x5d"], "2;no", ["screen_bell"], ["error", "Unhandled charset related escape code: 0x2b 0x5d"], "2;no", ["screen_bell"], ["error", "Unhandled charset related escape code: 0x2d 0x5d"], "2;no", ["screen_bell"], ["error", "Unhandled charset related escape code: 0x2e 0x5d"], "2;no", ["screen_bell"], ["error", "Unhandled charset related escape code: 0x2f 0x5d"], "2;no", ["screen_bell"], ["error", "Unhandled ESC SP escape code: 0x5d"], "2;no", ["screen_bell"], ["error", "Unhandled Esc # code: 0x5d"], "2;no", ["screen_bell"]]}
+    ]},
+    {"name": "c1_controls_start_nothing", "steps": [
+      {"input": "\\x9d2;no\\x07\\xc2\\x9d2;no\\x07\\x90x\\xc2\\x9fx\\x9b1m\\xc2\\x9b1m\\x1b]2;s\\x07z", "events": ["�2;no", ["screen_bell"], "2;no", ["screen_bell"], "�xx�1m1m", ["set_title", "s"], "z"]}
+    ]}
+  ]
+}

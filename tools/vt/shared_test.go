@@ -21,7 +21,7 @@ var _ = fmt.Print
 // description in kitty_tests/parser_tests.json. For now only the input of the
 // steps and the events it causes are run, the rest is for Screen.
 
-var shared_test_files = []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "linebuf_tests.json", "graphics_tests.json", "smooth_scroll_tests.json", "glyph_tests.json", "bidi_tests.json"}
+var shared_test_files = []string{"parser_tests.json", "screen_tests.json", "multicell_tests.json", "linebuf_tests.json", "graphics_tests.json", "smooth_scroll_tests.json", "glyph_tests.json", "bidi_tests.json", "framing_tests.json"}
 
 var test_keys = []string{"name", "screen", "line", "historybuf", "steps", "combinations"}
 
