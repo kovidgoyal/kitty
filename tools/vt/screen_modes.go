@@ -300,7 +300,7 @@ func (self *Screen) ReportModeStatus(which uint, private bool) {
 		known(m.DETAILED_MOUSE_EVENTS)
 	case IME_INPUT, IME_OPEN_CLOSE:
 		known(m.IME_INPUT)
-	case ALTERNATE_SCREEN:
+	case TOGGLE_ALT_SCREEN_1, TOGGLE_ALT_SCREEN_2, ALTERNATE_SCREEN:
 		known(!self.IsMainLineBuf())
 	case MOUSE_BUTTON_TRACKING:
 		known(m.MouseTrackingMode == BUTTON_MODE)
