@@ -165,6 +165,11 @@ set_maximum_wait(monotonic_t val) {
 // repaint_delay option.
 #define NO_RENDER_FRAMES_MIN_INTERVAL (10 * MONOTONIC_T_1e6)
 
+// How long to wait after a render frame for a GPU surface that is not ready before waiting for the next frame instead,
+// and how often to check if it is ready
+#define SURFACE_READY_MAX_WAIT (4 * MONOTONIC_T_1e6)
+#define SURFACE_READY_CHECK_INTERVAL (MONOTONIC_T_1e6 / 2)
+
 // The minimum time between redraws of an OS Window
 static monotonic_t
 min_render_interval(void) {
@@ -193,20 +198,33 @@ request_animation_frame(OSWindow *w) {
 }
 
 #ifdef __APPLE__
+// How rendering is paced on macOS:
+// 1) Continuous rendering requests a render frame after every render and waits for it. glfw delivers it a while after the
+//    refresh, so that it has newer contents, unless frames take long to draw, see request_frame_render()
+// 2) Occasional renders do not request a frame, the next render happens immediately, or after waiting for the rest of the
+//    refresh period using a timer (pace_next_render)
+// 3) Rendering also waits while the GPU surface is not ready, for a short time and then for the next frame. This is also
+//    how the driver skips a refresh when frames wait for one another, see gpu/lag.h
+
+// Renders with at least this much time between them are occasional
 #define OCCASIONAL_RENDER_INTERVAL (40 * MONOTONIC_T_1e6)
+// The number of renders in quick succession that are paced with a timer before switching to render frames
+#define MAX_QUICK_RENDERS 3u
+// No render is occasional for this long after user activity
+#define USER_ACTIVITY_INTERVAL MONOTONIC_T_1e9
+// The refresh rate can change and only frames report it, so request one at least this often
+#define REFRESH_RATE_CHECK_INTERVAL MONOTONIC_T_1e9
 // Running the display link for a single frame wakes up the process several times so it is not used after renders like
 // cursor blinks, or output slower than the refresh rate, unless the user is active
 static bool
 is_occasional_render(OSWindow *w, monotonic_t now, monotonic_t previous_render_at) {
-    if (w->tick_on_render_frame || now - MAX(w->cursor_blink_zero_time, w->last_mouse_activity_at) < MONOTONIC_T_1e9) return false;
+    if (w->tick_on_render_frame || now - MAX(w->cursor_blink_zero_time, w->last_mouse_activity_at) < USER_ACTIVITY_INTERVAL) return false;
     const monotonic_t gap = now - previous_render_at;
     if (gap >= OCCASIONAL_RENDER_INTERVAL) return true;
-    // Only frames report the refresh rate, which can change, so request one every second
     const monotonic_t period = glfwCocoaGetFramePeriod(w->handle);
-    if (period <= 0 || now - w->last_render_frame_received_at >= MONOTONIC_T_1e9) return false;
-    // a few renders in quick succession are paced using a timer
+    if (period <= 0 || now - w->last_render_frame_received_at >= REFRESH_RATE_CHECK_INTERVAL) return false;
     if (gap >= period + period / 4) w->num_quick_renders = 0;
-    return w->num_quick_renders++ < 3;
+    return w->num_quick_renders++ < MAX_QUICK_RENDERS;
 }
 #endif
 
@@ -276,8 +294,8 @@ is_render_deferred_by_frame_pacing(OSWindow *w, monotonic_t now) {
         bool skip_refresh = false;
         if (w->render_state != RENDER_FRAME_REQUESTED && !gpu_surface_is_ready(w->gpu_surface, &skip_refresh)) {
             // The window system often finishes using a frame a moment after a refresh, otherwise skip this refresh
-            if (!skip_refresh && !is_thumbnail && now - w->last_render_frame_received_at < 4 * MONOTONIC_T_1e6) {
-                set_maximum_wait(MONOTONIC_T_1e6 / 2);
+            if (!skip_refresh && !is_thumbnail && now - w->last_render_frame_received_at < SURFACE_READY_MAX_WAIT) {
+                set_maximum_wait(SURFACE_READY_CHECK_INTERVAL);
                 return true;
             }
             request_frame_render(w);
