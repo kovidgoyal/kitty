@@ -57,3 +57,17 @@ func (self *Parser) dispatch_apc(buf []byte) {
 		self.errorf("Unrecognized APC code: 0x%x", buf[0])
 	}
 }
+
+type error_recorder struct {
+	NoopHandler
+	failed bool
+}
+
+func (r *error_recorder) Error(string) { r.failed = true }
+
+// Whether Parser accepts a graphics command with these keys, others are ignored
+func ValidGraphicsKeys(keys []byte) bool {
+	r := error_recorder{}
+	NewParser(&r).Parse(append(append([]byte("\x1b_G"), keys...), '\x1b', '\\'))
+	return !r.failed
+}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/kovidgoyal/go-shm/v3"
 	"github.com/kovidgoyal/kitty/tools/pixelzstd"
+	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
 var _ = fmt.Print
@@ -25,6 +26,23 @@ func image_command(keys, payload string) string {
 // What a command that uses a file is replaced by, without its random handle
 func file_command(keys, payload string) string {
 	return private_command_start + "f|" + strings.TrimPrefix(image_command(keys, payload), graphics_command_start)
+}
+
+func new_test_parser() *vt.Parser {
+	p := vt.NewParser(vt.NoopHandler{})
+	p.KeepUnfinished = true
+	return p
+}
+
+// As window.handle_output() does it, with the output parsed by p
+func feed(i *image_inliner, p *vt.Parser, data []byte) []byte {
+	if len(data) == 0 {
+		return data
+	}
+	r := i.rewrite(data)
+	p.Observer = r.observe
+	p.Parse(data)
+	return r.finish(p)
 }
 
 var file_handle_pat = regexp.MustCompile(`(@kitty-image\|[fF])[0-9a-f]{16}`)
@@ -46,10 +64,10 @@ func TestInlineImages(t *testing.T) {
 	}
 	run := func(chunks ...string) string {
 		reads = nil
-		i := image_inliner{read: read}
+		i, p := image_inliner{read: read}, new_test_parser()
 		ans := ""
 		for _, c := range chunks {
-			ans += string(i.process([]byte(c)))
+			ans += string(feed(&i, p, []byte(c)))
 		}
 		return without_handles(ans + string(i.pending))
 	}
@@ -127,7 +145,7 @@ func TestInlineImages(t *testing.T) {
 	}
 	// all the chunks of a file have its handle, which is different for every file
 	for range 2 {
-		output := string((&image_inliner{read: read}).process([]byte(image_command("a=t,i=1,t=f,f=100", "large"))))
+		output := string(feed(&image_inliner{read: read}, new_test_parser(), []byte(image_command("a=t,i=1,t=f,f=100", "large"))))
 		found := file_handle_pat.FindAllString(output, -1)
 		if len(found) < 2 {
 			t.Fatalf("Not sent in chunks: %d", len(found))
@@ -212,6 +230,25 @@ read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
 	}
 }
 
+// A program must not be able to read files by having the daemon put their data
+// into the query of a color, the reply to which has it
+//
+//kitty:race
+func TestDomainNoImageDataInOtherCodes(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect(func(h *HelloArgs) { h.InlineImages = true })
+	path := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(path, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte(path))
+	_, conn := c.run(`printf '\033]21;\033_Gt=f,f=100;%s\033\\done' "$P"; read x`, func(a *NewWindowArgs) { a.Env = append(a.Env, "P="+encoded) })
+	want := "\x1b]21;\x1b_Gt=f,f=100;" + encoded + string_terminator + "done"
+	if got := read_until(t, conn, "done"); got != want {
+		t.Fatalf("Unexpected output: %q", got)
+	}
+}
+
 func TestIndexGraphicsCommand(t *testing.T) {
 	for _, data := range []string{
 		"", "\x1b", "\x1b_", "\x1b_G", "a\x1b_Ga=T", "\x1b_x\x1b_G", "\x1b_\x1b_G", "\x1b\x1b_G",
@@ -219,6 +256,68 @@ func TestIndexGraphicsCommand(t *testing.T) {
 	} {
 		if expected, actual := strings.Index(data, graphics_command_start), index_graphics_command([]byte(data)); expected != actual {
 			t.Errorf("Failed for %q: expected: %d != actual: %d", data, expected, actual)
+		}
+	}
+}
+
+// The data of a file must only be put where the client takes it to be part of a
+// graphics command, anything else can be sent back to the program
+func TestInlineImagesOnlyInGraphicsCommands(t *testing.T) {
+	var reads int
+	read := func(byte, string, uint32, uint32, uint64) ([]byte, bool) {
+		reads++
+		return []byte("secret"), true
+	}
+	run := func(chunks ...string) string {
+		reads = 0
+		i, p := image_inliner{read: read}, new_test_parser()
+		ans := ""
+		for _, c := range chunks {
+			ans += string(feed(&i, p, []byte(c)))
+		}
+		return without_handles(ans + string(i.pending))
+	}
+	check := func(data, want string, num_reads int) {
+		t.Helper()
+		chunkings := [][]string{{data}, strings.Split(data, "")}
+		for i := range data {
+			chunkings = append(chunkings, []string{data[:i], data[i:]})
+		}
+		for _, chunks := range chunkings {
+			if got := run(chunks...); got != want || reads != num_reads {
+				t.Fatalf("For %q with %d reads instead of %d:\n%q !=\n%q", chunks, reads, num_reads, got, want)
+			}
+		}
+	}
+	command := image_command("f=100,t=f", "file")
+	replaced := file_command("f=100,m=0", "secret")
+	// inside another escape code, which the first ST or BEL ends
+	for _, start := range []string{"\x1b]21;", "\x1b]2;title", "\x1bP+q", "\x1b_x", "\x1b^", "\x1bX", "\x1b_Ga=d,"} {
+		check(start+command, start+command, 0)
+		// after it ends, commands are commands again
+		check(start+command+command, start+command+replaced, 1)
+	}
+	// the ESC ends a CSI or other ESC code instead of starting a command
+	for _, start := range []string{"\x1b[1;", "\x1b[?", "\x1b", "\x1b(", "\x1b#"} {
+		check(start+command, start+command, 0)
+	}
+	check("\x1b[1m"+command, "\x1b[1m"+replaced, 1)
+	check("\xc3"+command, "\xc3"+replaced, 1)
+	// BEL also ends a command
+	check(strings.TrimSuffix(command, string_terminator)+"\a.", replaced+".", 1)
+
+	// An escape code that is too long is ignored by the screen of the daemon.
+	// The client, which reads the output in other pieces, must be told to end it.
+	long := strings.Repeat("x", 300*1024)
+	for _, x := range []struct{ start, end string }{{"\x1b]21;", end_abandoned_string}, {"\x1b[", end_abandoned_csi}} {
+		i, p := image_inliner{read: read}, new_test_parser()
+		data := x.start + long
+		if x.start == "\x1b[" {
+			data = x.start + strings.Repeat("1", len(long))
+		}
+		got := string(feed(&i, p, []byte(data))) + string(feed(&i, p, []byte(command)))
+		if got = without_handles(got); got != data+x.end+replaced {
+			t.Fatalf("The escape code starting with %q was not ended: %q", x.start, got[max(0, len(got)-200):])
 		}
 	}
 }

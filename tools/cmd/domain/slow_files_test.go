@@ -49,9 +49,9 @@ func TestDomainKeepImageFiles(t *testing.T) {
 	w := window{image_files: []*image_file{{transmission_type: 'f', name: "/stuck", is_stuck: true}, {transmission_type: 'f', name: "/ok"}}}
 	data, want := "a"+ok+"b"+stuck+"c"+ok+ok+"\x1b", "a"+ok+"b"+file_command("i=1,a=T,f=100,m=0", "")+"c"+ok+ok
 	for size := 1; size <= len(data); size++ {
-		inliner, got := w.new_inliner(false), ""
+		inliner, parser, got := w.new_inliner(false), new_test_parser(), ""
 		for pos := 0; pos < len(data); pos += size {
-			got += string(inliner.process([]byte(data[pos:min(pos+size, len(data))])))
+			got += string(feed(inliner, parser, []byte(data[pos:min(pos+size, len(data))])))
 		}
 		if got = without_handles(got); got != want || string(inliner.pending) != "\x1b" {
 			t.Fatalf("With reads of size %d: %#v != %#v", size, got, want)

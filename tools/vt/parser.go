@@ -231,7 +231,28 @@ type Parser struct {
 	// When set, Unfinished() is kept up to date
 	KeepUnfinished bool
 	unfinished     []byte
+	// When set, is told about graphics commands and about escape codes that are
+	// dropped, see ParserEvent. start is where the code starts in the data given
+	// to Parse(), -1 if it started before it, and end is where what was parsed of
+	// it ends. command is that of ParsedGraphicsCommand without the ESC _ and the
+	// ST, only valid during the call. Called before the handler is.
+	Observer func(event ParserEvent, start, end int, command []byte)
+	// Of the data being parsed, for Observer
+	data_size, code_start int
 }
+
+type ParserEvent byte
+
+const (
+	// A graphics command, in an APC code
+	ParsedGraphicsCommand ParserEvent = iota
+	// A string, such as an OSC, or a CSI was too long and is ignored, the bytes
+	// that follow are parsed as if it had ended. When that happens depends on
+	// where the data is split, so another parser of the same output can still be
+	// in the escape code.
+	AbandonedString
+	AbandonedCSI
+)
 
 func NewParser(h Handler) *Parser {
 	return &Parser{h: h}
@@ -259,6 +280,23 @@ func (self *Parser) Unfinished() []byte {
 		self.unfinished = append(append(self.unfinished[:0], esc, intro), self.pending...)
 	}
 	return self.unfinished
+}
+
+// Whether the unfinished escape code can turn out to be a graphics command. If
+// it is known to be one, command has what there is of it.
+func (self *Parser) UnfinishedGraphicsCommand() (possible bool, command []byte) {
+	switch self.state {
+	case state_esc:
+		return self.esc_intermediate == 0, nil
+	case state_apc:
+		if len(self.pending) == 0 {
+			return true, nil
+		}
+		if self.pending[0] == 'G' {
+			return true, self.pending
+		}
+	}
+	return false, nil
 }
 
 // The byte after the ESC that starts a string in state s, or zero if s is not
@@ -313,6 +351,7 @@ func (self *Parser) errorf(format string, args ...any) {
 // UTF-8 sequences cut off at the end of data are completed by the next call.
 func (self *Parser) Parse(data []byte) {
 	all, seq_start := data, -1
+	self.data_size = len(data)
 	for len(data) > 0 {
 		switch self.state {
 		case state_normal:
@@ -338,6 +377,7 @@ func (self *Parser) Parse(data []byte) {
 		case state_csi:
 			data = self.consume_csi(data)
 		default:
+			self.code_start = seq_start
 			data = self.consume_string(data)
 		}
 	}
@@ -465,24 +505,24 @@ func (self *Parser) consume_string(data []byte) []byte {
 		i := pos + n
 		pos = i + 1
 		if data[i] == bel {
-			self.finish_string(data[:i])
+			self.finish_string(data[:i], data[i+1:])
 			return data[i+1:]
 		}
 		if i > 0 {
 			if data[i-1] == esc {
-				self.finish_string(data[:i-1])
+				self.finish_string(data[:i-1], data[i+1:])
 				return data[i+1:]
 			}
 		} else if n := len(self.pending); n > 0 && self.pending[n-1] == esc {
 			self.pending = self.pending[:n-1]
-			self.finish_string(nil)
+			self.finish_string(nil, data[1:])
 			return data[1:]
 		}
 		// C checks the length at a backslash that does not end the code,
 		// as well as at the end of the input
 		if len(self.pending)+i+1 > max_escape_code_length {
 			self.pending = append(self.pending, data[:i+1]...)
-			self.string_too_long()
+			self.string_too_long(data[i+1:])
 			return data[i+1:]
 		}
 	}
@@ -494,13 +534,14 @@ func (self *Parser) consume_string(data []byte) []byte {
 		n--
 	}
 	if n > max_escape_code_length {
-		self.string_too_long()
+		self.string_too_long(nil)
 	}
 	return nil
 }
 
-// Handle the code in self.pending, which is too long and not complete
-func (self *Parser) string_too_long() {
+// Handle the code in self.pending, which is too long and not complete. rest is
+// what follows it in the data being parsed.
+func (self *Parser) string_too_long(rest []byte) {
 	n := len(self.pending)
 	if self.state == state_osc && is_osc_52(self.pending) {
 		// An OSC 52 that is too long is sent in parts, the rest is a new OSC 52 with an empty first field
@@ -514,17 +555,23 @@ func (self *Parser) string_too_long() {
 	self.errorf("%s escape code too long (%d bytes), ignoring it", self.state, n)
 	self.state = state_normal
 	self.pending = nil
+	if self.Observer != nil {
+		self.Observer(AbandonedString, -1, self.data_size-len(rest), nil)
+	}
 }
 
 // code is the end of the code, the start is in self.pending, if the code was
-// split across calls
-func (self *Parser) finish_string(code []byte) {
+// split across calls. rest is what follows the code in the data being parsed.
+func (self *Parser) finish_string(code, rest []byte) {
 	if len(self.pending) > 0 {
 		self.pending = append(self.pending, code...)
 		code = self.pending
 	}
 	s := self.state
 	self.state = state_normal
+	if self.Observer != nil && s == state_apc && len(code) > 1 && code[0] == 'G' { // as dispatch_apc()
+		self.Observer(ParsedGraphicsCommand, self.code_start, self.data_size-len(rest), code)
+	}
 	self.dispatch_string(s, code)
 	self.pending = self.pending[:0]
 }
@@ -695,6 +742,9 @@ func (self *Parser) consume_csi(data []byte) []byte {
 	}
 	if c.length += len(data); c.length > max_escape_code_length {
 		self.h.Error("CSI escape too long ignoring and truncating")
+		if self.Observer != nil {
+			self.Observer(AbandonedCSI, -1, self.data_size, nil)
+		}
 		return self.finish_csi(nil)
 	}
 	return nil

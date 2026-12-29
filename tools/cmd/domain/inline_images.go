@@ -27,7 +27,8 @@ type image_inliner struct {
 	keep func(transmission_type byte, name string) bool
 	// Whether the last command was kept
 	keep_command bool
-	// The start of a graphics command, whose rest is yet to come
+	// The start of an escape code that can be a command that uses a file, which
+	// is not sent until more of it is parsed
 	pending []byte
 }
 
@@ -46,9 +47,10 @@ const (
 	min_size_to_compress = 1024
 )
 
-// The index of the first graphics command in data or -1. All output is searched
-// for them, several times, and escape is too common in it for bytes.Index to be
-// fast.
+// The index of the first start of a graphics command in data or -1, which can be
+// inside another escape code, so this must not be used to decide what to change,
+// see output_rewrite. All output is searched for them, several times, and escape
+// is too common in it for bytes.Index to be fast.
 func index_graphics_command(data []byte) int {
 	for pos := 0; ; {
 		i := simdstring.IndexBytePair(data[pos:], 0x1b, '_')
@@ -63,62 +65,123 @@ func index_graphics_command(data []byte) int {
 	}
 }
 
-// Returns what to send to the client.
-func (self *image_inliner) process(data []byte) []byte {
-	if len(self.pending) == 0 && bytes.IndexByte(data, 0x1b) < 0 {
-		return data
-	}
-	if len(self.pending) > 0 {
-		data = append(self.pending, data...)
+// What ends a string or CSI that the daemon dropped as too long, see vt.AbandonedString
+const (
+	end_abandoned_string = string_terminator
+	end_abandoned_csi    = "\x18" // CAN, which is not valid in a CSI
+)
+
+// The changes to a piece of output for one client, made as the screen parses it.
+//
+// Only the graphics commands that the parser of the screen, and so the client,
+// takes to be commands are changed. The data of a file put into anything else,
+// such as the query of a color, can be sent back to the program in the reply.
+type output_rewrite struct {
+	inliner *image_inliner
+	// What was held back followed by the data
+	buf []byte
+	// The size of what was held back
+	held int
+	ans  []byte
+	// How much of buf is in ans
+	done int
+}
+
+func (self *image_inliner) rewrite(data []byte) *output_rewrite {
+	r := &output_rewrite{inliner: self, buf: data, held: len(self.pending)}
+	if r.held > 0 {
+		r.buf = append(self.pending, data...)
 		self.pending = nil
 	}
-	var ans []byte
-	hold := func(from int) []byte {
-		self.pending = bytes.Clone(data[from:])
-		return append(ans, data[:from]...)
-	}
-	for {
-		start := index_graphics_command(data)
-		if start < 0 {
-			for n := len(graphics_command_start) - 1; n > 0; n-- {
-				if bytes.HasSuffix(data, []byte(graphics_command_start[:n])) {
-					return hold(len(data) - n)
-				}
-			}
-			if ans == nil {
-				return data
-			}
-			return append(ans, data...)
+	return r
+}
+
+// Put replacement in ans instead of buf[from:to]
+func (r *output_rewrite) replace(from, to int, replacement []byte) {
+	r.ans = append(append(r.ans, r.buf[r.done:from]...), replacement...)
+	r.done = to
+}
+
+// For vt.Parser.Observer, of the parser that the data is given to
+func (r *output_rewrite) observe(event vt.ParserEvent, start, end int, command []byte) {
+	end += r.held
+	switch event {
+	case vt.ParsedGraphicsCommand:
+		switch {
+		case start >= 0:
+			start += r.held
+		case r.held > 0 && r.done == 0:
+			start = 0
+		default:
+			return // its start was already sent
 		}
-		keys_at := start + len(graphics_command_start)
-		size := bytes.IndexAny(data[keys_at:], ";\x1b")
-		end := keys_at
-		if size < 0 {
-			if len(data)-start < max_file_graphics_command_size {
-				return hold(start)
+		keys, payload, _ := bytes.Cut(command[1:], []byte{';'})
+		if uses_file(string(keys)) && vt.ValidGraphicsKeys(keys) {
+			inlined := r.inliner.inline(nil, string(keys), payload)
+			if !r.inliner.keep_command {
+				r.replace(start, end, inlined)
 			}
-		} else if keys := string(data[keys_at : keys_at+size]); uses_file(keys) {
-			terminator := bytes.Index(data[keys_at+size:], []byte(string_terminator))
-			if terminator >= 0 {
-				payload := bytes.TrimPrefix(data[keys_at+size:keys_at+size+terminator], []byte{';'})
-				ans = append(ans, data[:start]...)
-				command_size := len(ans)
-				ans = self.inline(ans, keys, payload)
-				if self.keep_command {
-					ans = append(ans[:command_size], data[start:keys_at+size+terminator+len(string_terminator)]...)
-				}
-				data = data[keys_at+size+terminator+len(string_terminator):]
-				continue
-			}
-			if len(data)-start < max_file_graphics_command_size {
-				return hold(start)
-			}
-		} else {
-			end += size
 		}
-		ans = append(ans, data[:end]...)
-		data = data[end:]
+	case vt.AbandonedString:
+		r.replace(end, end, []byte(end_abandoned_string))
+	case vt.AbandonedCSI:
+		r.replace(end, end, []byte(end_abandoned_csi))
 	}
+}
+
+// Whether the start of an escape code has to be held back, as it can be that of
+// a command that uses a file
+func may_use_file(p *vt.Parser) bool {
+	possible, command := p.UnfinishedGraphicsCommand()
+	if len(command) > 0 {
+		keys, _, complete := bytes.Cut(command[1:], []byte{';'})
+		return !complete || uses_file(string(keys))
+	}
+	return possible
+}
+
+// What to send to the client. p is the parser that parsed the data, nil if
+// none did.
+func (r *output_rewrite) finish(p *vt.Parser) []byte {
+	end := len(r.buf)
+	// Unfinished() copies the code, which can be large, so it is checked first
+	if p != nil && may_use_file(p) {
+		// the whole of the code, unless its start was already sent
+		if size := len(p.Unfinished()); size <= end-r.done && size < max_file_graphics_command_size {
+			r.inliner.pending = bytes.Clone(r.buf[end-size:])
+			end -= size
+		}
+	}
+	if r.ans == nil && r.done == 0 {
+		return r.buf[:end]
+	}
+	return append(r.ans, r.buf[r.done:end]...)
+}
+
+// What to send of the unfinished escape code or character that is the state of
+// p, to a client that has nothing of it
+func (self *image_inliner) hold(p *vt.Parser) []byte {
+	unfinished := p.Unfinished()
+	if may_use_file(p) && len(unfinished) < max_file_graphics_command_size {
+		self.pending = bytes.Clone(unfinished)
+		return nil
+	}
+	return unfinished
+}
+
+// Where the command that data is the rest of ends, without and with the ST or
+// BEL that ends it, -1 if it does not
+func find_end_of_command(data []byte) (content, end int) {
+	content = bytes.Index(data, []byte(string_terminator))
+	if content > -1 {
+		data, end = data[:content], content+len(string_terminator)
+	} else {
+		end = -1
+	}
+	if bel := bytes.IndexByte(data, 0x07); bel > -1 {
+		content, end = bel, bel+1
+	}
+	return
 }
 
 // The size of the start of data that has at most one command that uses a file,
@@ -139,11 +202,10 @@ func size_with_single_image(data []byte) int {
 			if start = pos - len(graphics_command_start); start > 0 {
 				return start
 			}
-			end := bytes.Index(data[pos+size:], []byte(string_terminator))
-			if end < 0 {
-				return len(data)
+			if _, n := find_end_of_command(data[pos+size:]); n > -1 {
+				return pos + size + n
 			}
-			return pos + size + end + len(string_terminator)
+			return len(data)
 		}
 		pos += size
 	}

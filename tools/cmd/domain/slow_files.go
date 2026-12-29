@@ -3,6 +3,7 @@
 package domain
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"slices"
@@ -111,19 +112,66 @@ func (f *image_file) matches(transmission_type byte, name string, offset, size u
 }
 
 // Finds the files used by the graphics commands in the output of a program
+//
+// This is only to read them early, so it just searches for the commands, which
+// can find ones inside other escape codes. See output_rewrite for what decides
+// what the data is used for.
 type image_file_finder struct {
-	scanner image_inliner
+	// Works out what the command reads
+	inliner image_inliner
 	found   []*image_file
+	// The start of a graphics command, whose rest is yet to come
+	pending []byte
 }
 
 func (self *image_file_finder) find(data []byte) (ans []*image_file) {
-	if self.scanner.read == nil {
-		self.scanner.read = func(transmission_type byte, name string, offset, size uint32, max_to_read uint64) ([]byte, bool) {
+	if self.inliner.read == nil {
+		self.inliner.read = func(transmission_type byte, name string, offset, size uint32, max_to_read uint64) ([]byte, bool) {
 			self.found = append(self.found, &image_file{transmission_type: transmission_type, name: name, offset: offset, size: size, max_to_read: max_to_read})
 			return nil, false
 		}
 	}
-	self.scanner.process(data)
+	if len(self.pending) == 0 && bytes.IndexByte(data, 0x1b) < 0 {
+		return nil
+	}
+	if len(self.pending) > 0 {
+		data = append(self.pending, data...)
+		self.pending = nil
+	}
+	hold := func(from int) {
+		if len(data)-from < max_file_graphics_command_size {
+			self.pending = bytes.Clone(data[from:])
+		}
+	}
+	for {
+		start := index_graphics_command(data)
+		if start < 0 {
+			for n := len(graphics_command_start) - 1; n > 0; n-- {
+				if bytes.HasSuffix(data, []byte(graphics_command_start[:n])) {
+					hold(len(data) - n)
+					break
+				}
+			}
+			break
+		}
+		keys_at := start + len(graphics_command_start)
+		size := bytes.IndexAny(data[keys_at:], ";\x1b\x07")
+		if size < 0 {
+			hold(start)
+			break
+		}
+		if keys := string(data[keys_at : keys_at+size]); uses_file(keys) {
+			content, end := find_end_of_command(data[keys_at+size:])
+			if end < 0 {
+				hold(start)
+				break
+			}
+			self.inliner.inline(nil, keys, bytes.TrimPrefix(data[keys_at+size:keys_at+size+content], []byte{';'}))
+			data = data[keys_at+size+end:]
+		} else {
+			data = data[keys_at+size:]
+		}
+	}
 	ans, self.found = self.found, nil
 	return
 }
