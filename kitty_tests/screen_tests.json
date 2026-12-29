@@ -880,6 +880,11 @@
       {"comment": "Without a saved cursor it is moved to the home position and its attributes are turned off", "ops": [["reset"]], "input": "\\x1b[1m\\x1b[4;5H\\x1b[?1048l", "cursor": {"x": 0, "y": 0, "bold": false}},
       {"input": "\\x1b[1m\\x1b[4;5H\\x1b8", "cursor": {"x": 0, "y": 0, "bold": false}}
     ]},
+    {"name": "alt_screen_modes_clearing", "screen": {"cols": 10, "lines": 5}, "steps": [
+      {"comment": "Leaving the alternate screen with mode 1047 clears it, as xterm does, so that it is empty when it is shown again", "input": "main\\x1b[?1047halt\\x1b[?1047l", "lines": {"0": "main"}},
+      {"input": "\\x1b[?47h", "lines": {"0": ""}},
+      {"comment": "Mode 47 does not clear the alternate screen", "input": "alt\\x1b[?47l\\x1b[?47h", "lines": {"0": "alt"}}
+    ]},
     {"name": "soft_reset", "steps": [
       {"comment": "Screen content is preserved, unlike with a hard reset", "ops": [["draw", "hello"]], "input": "\\x1b[!p", "lines": {"0": "hello"}},
       {"screen": {}, "ops": [["draw", "hello"], ["reset"]], "lines": {"0": ""}},

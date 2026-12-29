@@ -590,6 +590,9 @@ Detailed list of changes
 - :code:`kitten update-self`: Fix the download progress showing a stray ``%s``
   when the server does not send the size of the file
 
+- Fix resetting mode 1047 not clearing the alternate screen when leaving it, as
+  xterm does
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
