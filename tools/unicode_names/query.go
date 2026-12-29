@@ -3,81 +3,45 @@
 package unicode_names
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
-	"github.com/kovidgoyal/kitty/tools/utils/images"
 )
-
-type mark_set = *utils.Set[uint16]
 
 //go:embed data_generated.bin
 var unicode_name_data string
 var _ = fmt.Print
-var names map[rune]string
-var marks []rune
-var word_map map[string][]uint16
 
-func add_word(mark uint16, codepoint rune, word []byte) {
-	if codepoint <= 32 || codepoint == 127 || (128 <= codepoint && codepoint <= 159) || len(word) < 2 {
-		return
-	}
-	w := utils.UnsafeBytesToString(word)
-	word_map[w] = append(word_map[w], mark)
-}
+// The codepoints that have names, in ascending order
+var codepoints []rune
 
-func add_words(mark uint16, codepoint rune, raw []byte) {
-	for len(raw) > 0 {
-		idx := bytes.IndexByte(raw, ' ')
-		if idx < 0 {
-			add_word(mark, codepoint, raw)
-			break
-		}
-		if idx > 0 {
-			add_word(mark, codepoint, raw[:idx])
-		}
-		raw = raw[idx+1:]
-	}
-}
+// One line per codepoint, see generate_unicode_names() in gen/go_code.py
+var lines string
 
-func parse_record(record []byte, mark uint16) {
-	codepoint := rune(binary.LittleEndian.Uint32(record))
-	record = record[4:]
-	marks[mark] = codepoint
-	namelen := binary.LittleEndian.Uint16(record)
-	record = record[2:]
-	name := utils.UnsafeBytesToString(record[:namelen])
-	names[codepoint] = name
-	add_words(mark, codepoint, record[:namelen])
-	if len(record) > int(namelen) {
-		add_words(mark, codepoint, record[namelen:])
-	}
-}
+// line_starts[i] is the offset in lines of the line for codepoints[i], the last one is the length of lines
+var line_starts []uint32
 
 var parse_once sync.Once
 
 func parse_data() {
 	raw := utils.ReadCompressedEmbeddedData(unicode_name_data)
-	num_of_lines := binary.LittleEndian.Uint32(raw)
+	num := int(binary.LittleEndian.Uint32(raw))
 	raw = raw[4:]
-	num_of_words := binary.LittleEndian.Uint32(raw)
-	raw = raw[4:]
-	names = make(map[rune]string, num_of_lines)
-	word_map = make(map[string][]uint16, num_of_words)
-	marks = make([]rune, num_of_lines)
-	var mark uint16
-	for len(raw) > 0 {
-		record_len := binary.LittleEndian.Uint16(raw)
-		raw = raw[2:]
-		parse_record(raw[:record_len], mark)
-		mark += 1
-		raw = raw[record_len:]
+	codepoints = make([]rune, num)
+	for i := range codepoints {
+		codepoints[i] = rune(binary.LittleEndian.Uint32(raw[4*i:]))
+	}
+	lines = utils.UnsafeBytesToString(raw[4*num:])
+	line_starts = make([]uint32, num+1)
+	for i := range num {
+		pos := line_starts[i]
+		line_starts[i+1] = pos + uint32(strings.IndexByte(lines[pos:], '\n')+1)
 	}
 }
 
@@ -85,59 +49,57 @@ func Initialize() {
 	parse_once.Do(parse_data)
 }
 
+func line(idx int) string { return lines[line_starts[idx]:line_starts[idx+1]] }
+
 func NameForCodePoint(cp rune) string {
 	Initialize()
-	return names[cp]
+	idx, found := slices.BinarySearch(codepoints, cp)
+	if !found {
+		return ""
+	}
+	name := line(idx)[1:]
+	return name[:strings.IndexAny(name, "\t\n")]
 }
 
-func find_matching_codepoints(prefix string) (ans mark_set) {
-	for q, marks := range word_map {
-		if strings.HasPrefix(q, prefix) {
-			if ans == nil {
-				ans = utils.NewSet[uint16](len(marks) * 2)
-			}
-			ans.AddItems(marks...)
+// The offset in text of the first word that starts with the prefix. Words with
+// only a single letter are ignored.
+func index_of_word(text, space_and_prefix string) int {
+	for pos := 0; ; {
+		idx := strings.Index(text[pos:], space_and_prefix)
+		if idx < 0 {
+			return -1
+		}
+		pos += idx + 1
+		if text[pos] > ' ' && text[pos+1] > ' ' {
+			return pos
 		}
 	}
-	if ans == nil {
-		ans = utils.NewSet[uint16](0)
-	}
-	return ans
-}
-
-func marks_for_query(query string) (ans mark_set) {
-	Initialize()
-	prefixes := strings.Split(strings.ToLower(query), " ")
-	results := make(chan mark_set, len(prefixes))
-	ctx := images.Context{}
-	if err := ctx.SafeParallel(0, len(prefixes), func(nums <-chan int) {
-		for i := range nums {
-			results <- find_matching_codepoints(prefixes[i])
-		}
-	}); err != nil {
-		panic(err)
-	}
-	close(results)
-	for x := range results {
-		if ans == nil {
-			ans = x
-		} else {
-			ans = ans.Intersect(x)
-		}
-	}
-	if ans == nil {
-		ans = utils.NewSet[uint16](0)
-	}
-	return
 }
 
 func CodePointsForQuery(query string) (ans []rune) {
-	x := marks_for_query(query)
-	ans = make([]rune, x.Len())
-	i := 0
-	for m := range x.Iterable() {
-		ans[i] = marks[m]
-		i += 1
+	Initialize()
+	ans = []rune{}
+	if strings.ContainsAny(query, "\t\n") {
+		return
+	}
+	prefixes := strings.Split(strings.ToLower(query), " ")
+	for i := range prefixes {
+		prefixes[i] = " " + prefixes[i]
+	}
+	// Search for the longest prefix first as it likely has the fewest matches
+	slices.SortStableFunc(prefixes, func(a, b string) int { return len(b) - len(a) })
+	first, rest := prefixes[0], prefixes[1:]
+	for idx := 0; idx < len(codepoints); idx++ {
+		start := int(line_starts[idx])
+		pos := index_of_word(lines[start:], first)
+		if pos < 0 {
+			break
+		}
+		num, _ := slices.BinarySearch(line_starts[idx:], uint32(start+pos+1)) // lines that start at or before the match
+		idx += num - 1
+		if cp := codepoints[idx]; cp > 32 && (cp < 127 || cp > 159) && !slices.ContainsFunc(rest, func(p string) bool { return index_of_word(line(idx), p) < 0 }) {
+			ans = append(ans, cp)
+		}
 	}
 	return
 }

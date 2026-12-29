@@ -183,6 +183,8 @@ Detailed list of changes
 
 - Start kittens and ``kitten @`` commands faster
 
+- unicode-input kitten: Open and search for characters by name faster
+
 - Remote control: :option:`kitten @ launch --capture-output` to get the output
   and exit code of a program
 
