@@ -1459,8 +1459,15 @@ RESPONSES_TO_QUERIES = """
 a, b = socket.socketpair()
 a.setblocking(False)
 b.settimeout(10)
-pid = os.fork()
-if not pid: signal.alarm(20), signal.pause()
+# the child only waits to be killed, so it is safe to fork even though the system can have started threads
+import warnings
+with warnings.catch_warnings():
+    warnings.simplefilter('ignore', DeprecationWarning)
+    pid = os.fork()
+if not pid:
+    # do not keep the output pipes open if a test fails
+    os.closerange(0, 3)
+    signal.alarm(20), signal.pause()
 screen = Screen(None, 5, 20, 0, 10, 20, 1)
 cm.add_child(1, pid, a.detach(), screen)
 cm.start()
