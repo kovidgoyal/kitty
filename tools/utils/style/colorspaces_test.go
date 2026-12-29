@@ -43,6 +43,8 @@ func TestParseColor(t *testing.T) {
 		c(`oklch(0.9 0.3 120)`, 0xcc, 0xf2, 0),
 		c(`oklch(0.7 0.25 25)`, 0xff, 0x56, 0x55),
 		c(`oklch(0.7 0.4 25)`, 0xff, 0x56, 0x55),
+		c(`oklch(0.28155 1.01341 258.994)`, 0, 0x04, 0x89),
+		c(`oklch(0.36 0.36 260)`, 0, 0x14, 0xb9),
 		c(`lab(50 -50 -50)`, 0, 0x81, 0x94),
 		c(`lab(87 -111 -99)`, 0, 0xe1, 0xf2),
 	}

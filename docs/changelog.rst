@@ -274,6 +274,9 @@ Detailed list of changes
 - Fix colors in the OKLCH and CIE LAB formats that are outside the sRGB gamut
   having the wrong hue and lightness
 
+- Map out of gamut OKLCH and CIE LAB colors to sRGB exactly as specified by CSS
+  Color Module Level 4
+
 - Reject ``inf`` and ``nan`` in OKLCH and CIE LAB colors instead of turning them
   into black or white
 

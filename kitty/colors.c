@@ -1569,7 +1569,7 @@ radians_to_degrees(double radians) {
 }
 
 static void
-oklch_to_srgb(double l, double c, double h, double *r, double *g, double *b) {
+oklch_to_linear_srgb(double l, double c, double h, double rgb[3]) {
     // Convert OKLCH to OKLab
     const double h_rad = degrees_to_radians(h);
     const double a = c * cos(h_rad);
@@ -1584,32 +1584,21 @@ oklch_to_srgb(double l, double c, double h, double *r, double *g, double *b) {
     const double m_lin = m_ * m_ * m_;
     const double s_lin = s_ * s_ * s_;
 
-    const double r_lin = +4.0767416621 * l_lin - 3.3077115913 * m_lin + 0.2309699292 * s_lin;
-    const double g_lin = -1.2684380046 * l_lin + 2.6097574011 * m_lin - 0.3413193965 * s_lin;
-    const double b_lin = -0.0041960863 * l_lin - 0.7034186147 * m_lin + 1.7076147010 * s_lin;
-
-    // Not clamped, so that the caller can tell if the color is out of gamut
-    *r = linear_to_srgb(r_lin);
-    *g = linear_to_srgb(g_lin);
-    *b = linear_to_srgb(b_lin);
+    rgb[0] = +4.0767416621 * l_lin - 3.3077115913 * m_lin + 0.2309699292 * s_lin;
+    rgb[1] = -1.2684380046 * l_lin + 2.6097574011 * m_lin - 0.3413193965 * s_lin;
+    rgb[2] = -0.0041960863 * l_lin - 0.7034186147 * m_lin + 1.7076147010 * s_lin;
 }
-
-static double
-srgb_to_linear(double c) {
-    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
-}
-
 
 static void
 linear_srgb_to_oklab(double r_lin, double g_lin, double b_lin, double *l, double *a, double *lb) {
-    // Convert Linear sRGB to OKLab (inverse of oklch_to_srgb)
+    // Convert Linear sRGB to OKLab (inverse of oklch_to_linear_srgb)
     const double l_lin = 0.4122214708 * r_lin + 0.5363325363 * g_lin + 0.0514459929 * b_lin;
     const double m_lin = 0.2119034982 * r_lin + 0.6806995451 * g_lin + 0.1073969566 * b_lin;
     const double s_lin = 0.0883024619 * r_lin + 0.2817188376 * g_lin + 0.6299787005 * b_lin;
 
-    const double l_ = l_lin != 0 ? copysign(pow(fabs(l_lin), 1. / 3.), l_lin) : 0;
-    const double m_ = m_lin != 0 ? copysign(pow(fabs(m_lin), 1. / 3.), m_lin) : 0;
-    const double s_ = s_lin != 0 ? copysign(pow(fabs(s_lin), 1. / 3.), s_lin) : 0;
+    const double l_ = cbrt(l_lin);
+    const double m_ = cbrt(m_lin);
+    const double s_ = cbrt(s_lin);
 
     // OKLab coordinates
     *l = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
@@ -1617,89 +1606,69 @@ linear_srgb_to_oklab(double r_lin, double g_lin, double b_lin, double *l, double
     *lb = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
 }
 
-static void
-srgb_to_oklab(double r, double g, double b, double *l, double *a, double *lb) {
-    linear_srgb_to_oklab(srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), l, a, lb);
+// Clip the linear sRGB color to the gamut, returning the deltaE OK between the
+// result and the OKLCH color
+static double
+clip_to_gamut(const double rgb[3], double l, double c, double h, double clipped[3]) {
+    for (unsigned i = 0; i < 3; i++) clipped[i] = clamp(rgb[i]);
+    double cl, ca, cb;
+    linear_srgb_to_oklab(clipped[0], clipped[1], clipped[2], &cl, &ca, &cb);
+    const double h_rad = degrees_to_radians(h);
+    const double dl = cl - l, da = ca - c * cos(h_rad), db = cb - c * sin(h_rad);
+    return sqrt(dl * dl + da * da + db * db);
 }
 
-static double
-distance(double x_l, double x_a, double x_b, double y_l, double y_a, double y_b) {
-    return sqrt((x_l - y_l) * (x_l - y_l) + (x_a - y_a) * (x_a - y_a) + (x_b - y_b) * (x_b - y_b));
+static bool
+in_gamut(const double rgb[3]) {
+    return 0. <= rgb[0] && rgb[0] <= 1. && 0. <= rgb[1] && rgb[1] <= 1. && 0. <= rgb[2] && rgb[2] <= 1.;
+}
+
+// The "Binary Search Gamut Mapping with Local MINDE" algorithm from CSS Color
+// Module Level 4. The result is in linear light sRGB.
+static void
+gamut_map_to_linear_srgb(double l, double c, double h, double rgb[3]) {
+    static const double JND = 0.02;       // Just Noticeable Difference in deltaE OK
+    static const double EPSILON = 0.0001; // Precision of the binary search
+    if (!isfinite(l) || !isfinite(c) || !isfinite(h) || l <= 0) {
+        rgb[0] = rgb[1] = rgb[2] = 0;
+        return;
+    }
+    if (l >= 1) {
+        rgb[0] = rgb[1] = rgb[2] = 1;
+        return;
+    }
+    double current[3];
+    oklch_to_linear_srgb(l, c, h, current);
+    if (in_gamut(current)) {
+        memcpy(rgb, current, sizeof(current));
+        return;
+    }
+    if (clip_to_gamut(current, l, c, h, rgb) < JND) return;
+    double min_chroma = 0, max_chroma = c;
+    bool min_in_gamut = true;
+    while (max_chroma - min_chroma > EPSILON) {
+        const double chroma = (min_chroma + max_chroma) * 0.5;
+        oklch_to_linear_srgb(l, chroma, h, current);
+        if (min_in_gamut && in_gamut(current)) {
+            min_chroma = chroma;
+            continue;
+        }
+        const double delta_e = clip_to_gamut(current, l, chroma, h, rgb);
+        if (delta_e < JND) {
+            if (JND - delta_e < EPSILON) return;
+            min_in_gamut = false;
+            min_chroma = chroma;
+        } else max_chroma = chroma;
+    }
 }
 
 static void
 oklch_to_srgb_gamut_map(double l, double c, double h, double *r, double *g, double *b) {
-    // Edge cases: pure black or white don't need gamut mapping
-    if (!isfinite(l) || !isfinite(c) || !isfinite(h) || l <= 0) {
-        *r = 0;
-        *g = 0;
-        *b = 0;
-        return;
-    }
-    if (l >= 1) {
-        *r = 1;
-        *g = 1;
-        *b = 1;
-        return;
-    }
-    // Constants from CSS Color Module Level 4
-    static const double JND = 0.02;               // Just Noticeable Difference threshold (2% in deltaEOK)
-    static const double MIN_CONVERGENCE = 0.0001; // Binary search precision (0.01% chroma)
-    static const double EPSILON = 0.00001;        // Small value for doubleing point comparisons
-
-    // If chroma is very small, color is essentially achromatic, and for a
-    // gray the linear light is the cube of the OKLab lightness
-    if (c < EPSILON) {
-        *r = linear_to_srgb(l * l * l);
-        *g = *r;
-        *b = *r;
-        return;
-    }
-    // Try the original color first
-    oklch_to_srgb(l, c, h, r, g, b);
-#define in_gamut(r, g, b) (0. <= r && r <= 1. && 0. <= g && g <= 1. && 0. <= b && b <= 1.)
-    if (in_gamut(*r, *g, *b)) return;
-    // Binary search for maximum in-gamut chroma
-    double low_chroma = 0, high_chroma = c, r_test, g_test, b_test, r_clipped, g_clipped, b_clipped;
-
-    // Convert original color to OKLab for deltaE calculations
-    while ((high_chroma - low_chroma) > MIN_CONVERGENCE) {
-        double mid_chroma = (high_chroma + low_chroma) * 0.5;
-        // Try this chroma value
-        oklch_to_srgb(l, mid_chroma, h, &r_test, &g_test, &b_test);
-        // Check if in gamut (before clipping)
-        if (in_gamut(r_test, g_test, b_test)) {
-            // In gamut - try higher chroma
-            low_chroma = mid_chroma;
-        } else {
-            // Out of gamut - clip and check deltaE
-            r_clipped = clamp(r_test);
-            g_clipped = clamp(g_test);
-            b_clipped = clamp(b_test);
-
-            // Convert both to OKLab for comparison
-            double l_test, a_test, lb_test, l_clipped, a_clipped, lb_clipped;
-            srgb_to_oklab(r_test, g_test, b_test, &l_test, &a_test, &lb_test);
-            srgb_to_oklab(r_clipped, g_clipped, b_clipped, &l_clipped, &a_clipped, &lb_clipped);
-
-            // Calculate perceptual difference
-            double de = distance(l_test, a_test, lb_test, l_clipped, a_clipped, lb_clipped);
-
-            if (de < JND) {
-                // Difference is imperceptible - accept this chroma
-                low_chroma = mid_chroma;
-            } else {
-                // Difference is noticeable - reduce chroma more
-                high_chroma = mid_chroma;
-            }
-        }
-    }
-    // Use the final chroma value and clip to ensure in-gamut
-    oklch_to_srgb(l, low_chroma, h, r, g, b);
-    *r = clamp(*r);
-    *g = clamp(*g);
-    *b = clamp(*b);
-#undef in_gamut
+    double rgb[3];
+    gamut_map_to_linear_srgb(l, c, h, rgb);
+    *r = linear_to_srgb(rgb[0]);
+    *g = linear_to_srgb(rgb[1]);
+    *b = linear_to_srgb(rgb[2]);
 }
 
 static double

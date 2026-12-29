@@ -227,6 +227,9 @@ class TestDataTypes(BaseTest):
         # How far the chroma is out of gamut makes almost no difference
         c('oklch(0.7 0.25 25)', 0xFF, 0x56, 0x55)
         c('oklch(0.7 0.4 25)', 0xFF, 0x56, 0x55)
+        # The stopping rule of the CSS algorithm matters for these
+        c('oklch(0.28155 1.01341 258.994)', 0x00, 0x04, 0x89)
+        c('oklch(0.36 0.36 260)', 0x00, 0x14, 0xB9)
 
     def test_inline_comments(self):
         """Test inline comments in color values"""

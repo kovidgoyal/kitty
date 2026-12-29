@@ -60,8 +60,8 @@ Gamut Mapping
 -------------
 
 When you specify colors in OKLCH or CIE LAB formats that are outside the sRGB
-color gamut, kitty automatically converts them using the CSS Color Module Level 4
-gamut mapping algorithm:
+color gamut, kitty automatically converts them using the "Binary Search Gamut
+Mapping with Local MINDE" algorithm from CSS Color Module Level 4:
 
 - Preserves the original lightness and hue as much as possible
 - Reduces chroma (saturation) until the color fits within the displayable range
