@@ -128,8 +128,9 @@ Detailed list of changes
 - Report the state of the alternate screen modes ``47`` and ``1047`` when
   queried with DECRQM, instead of saying they are unknown
 
-- hints kitten: Fix ``--type ip`` matching the ``d::`` in text such as
-  ``std::vector``, as an IPv6 address
+- hints kitten: Fix ``--type ip`` matching parts of words, such as the ``d::``
+  in ``std::vector``, as IPv6 addresses, and truncating addresses that end in an
+  IPv4 address, such as ``::ffff:192.168.1.1``
 
 - **Behavior change:** Escape codes longer than 256KB are now always ignored,
   previously whether they were depended on how they happened to be read from the
