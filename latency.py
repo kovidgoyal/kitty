@@ -3,9 +3,9 @@
 
 """
 Measure the latency from a key press to its effect being shown on the screen, in
-all installed terminals from a fixed set. macOS only.
+all installed terminals from a fixed set. Works on macOS and on Linux with sway.
 
-Key events are posted via the window server to the terminal being measured,
+On macOS key events are posted via the window server to the terminal being measured,
 which runs a program that changes the color of a part of the screen for every
 key. The screen is captured with ScreenCaptureKit, which reports when every
 frame was displayed. So nothing in the terminal needs to be modified and the
@@ -13,10 +13,18 @@ results include everything except for the delays in the keyboard and the monitor
 
 The application running this script needs the Accessibility and Screen Recording
 permissions. Do not use the computer while it is running.
+
+On Linux every run happens in a new headless sway, so the computer can be used
+while measuring, though load on it affects the results. Keys are sent with a
+virtual keyboard and the frames of the output are captured, both by speaking the
+Wayland protocol directly. A headless output has no monitor to wait for, so the
+results are useful only for comparing with each other, not with those of real
+hardware.
 """
 
 import argparse
 import json
+import mmap
 import os
 import platform
 import random
@@ -25,15 +33,18 @@ import select
 import shlex
 import shutil
 import signal
+import socket
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import tty
 from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
+from functools import partial
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 # The redraws per second of the program while keys are pressed
@@ -47,6 +58,8 @@ LOAD_DESCRIPTIONS = {
 KEY_COLORS = 196, 46, 21
 BLOCK_LINES, BLOCK_COLUMNS = 4, 40
 PROGRAM_TIMEOUT = 600  # seconds
+MIN_KEY_GAP, MAX_KEY_GAP = 0.09, 0.21  # seconds
+IS_MACOS = sys.platform == 'darwin'
 
 # The native helper {{{
 HELPER_SOURCE = r"""
@@ -464,7 +477,16 @@ def app_terminal(
 
 
 def kitty_exe() -> str:
-    return os.path.join(BASE, 'kitty', 'launcher', 'kitty.app', 'Contents', 'MacOS', 'kitty')
+    launcher = os.path.join(BASE, 'kitty', 'launcher')
+    if IS_MACOS:
+        return os.path.join(launcher, 'kitty.app', 'Contents', 'MacOS', 'kitty')
+    return os.path.join(launcher, 'kitty')
+
+
+def terminal_exe(app_name: str, exe_name: str) -> str:
+    if IS_MACOS:
+        return os.path.join(find_app(app_name), 'Contents', 'MacOS', exe_name)
+    return shutil.which(exe_name) or ''
 
 
 def kitty_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
@@ -488,7 +510,7 @@ def alacritty_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
         '[window]',
         f'dimensions = {{ columns = {s.columns}, lines = {s.lines} }}',
     )
-    return [os.path.join(find_app('Alacritty'), 'Contents/MacOS/alacritty'), '--config-file', conf, '-e'] + cmd
+    return [terminal_exe('Alacritty', 'alacritty'), '--config-file', conf, '-e'] + cmd
 
 
 def wezterm_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
@@ -502,7 +524,7 @@ def wezterm_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
         f'config.initial_rows = {s.lines}',
         'return config',
     )
-    return [os.path.join(find_app('WezTerm'), 'Contents/MacOS/wezterm-gui'), '--config-file', conf, 'start', '--always-new-process', '--'] + cmd
+    return [terminal_exe('WezTerm', 'wezterm-gui'), '--config-file', conf, 'start', '--always-new-process', '--'] + cmd
 
 
 def ghostty_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
@@ -515,7 +537,19 @@ def ghostty_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
         'confirm-close-surface = false',
         'quit-after-last-window-closed = true',
     )
-    return ['/usr/bin/open', '-n', '-a', find_app('Ghostty'), '--args', '--config-default-files=false', f'--config-file={conf}', '-e'] + cmd
+    args = ['--config-default-files=false', f'--config-file={conf}']
+    if IS_MACOS:
+        return ['/usr/bin/open', '-n', '-a', find_app('Ghostty'), '--args', *args, '-e'] + cmd
+    return [terminal_exe('Ghostty', 'ghostty'), *args, '--gtk-single-instance=false', '-e'] + cmd
+
+
+def foot_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
+    conf = write_file(
+        os.path.join(d, 'foot.ini'),
+        f'font={s.font_family}:size={s.font_size:g}',
+        f'initial-window-size-chars={s.columns}x{s.lines}',
+    )
+    return [terminal_exe('foot', 'foot'), f'--config={conf}'] + cmd
 
 
 def command_file(d: str, cmd: list[str], *prefix: str) -> str:
@@ -541,9 +575,24 @@ def iterm_cmd(d: str, cmd: list[str], s: Settings) -> list[str]:
     return ['/usr/bin/open', '-n', '-a', find_app('iTerm'), '--args', *defaults, f'--command={command_file(d, cmd)}']
 
 
+def path_terminal(name: str, exe_name: str, build_cmd: Callable[[str, list[str], Settings], list[str]]) -> Terminal:
+    exe = shutil.which(exe_name) or ''
+    return Terminal(name, exe, build_cmd, [exe, '--version'])
+
+
 def all_terminals() -> list[Terminal]:
+    kitty = Terminal('kitty', kitty_exe(), kitty_cmd, [kitty_exe(), '--version'])
+    if not IS_MACOS:
+        return [
+            kitty,
+            path_terminal('foot', 'foot', foot_cmd),
+            path_terminal('ghostty', 'ghostty', ghostty_cmd),
+            path_terminal('alacritty', 'alacritty', alacritty_cmd),
+            # wezterm-gui does not report its version
+            Terminal('wezterm', shutil.which('wezterm-gui') or '', wezterm_cmd, [shutil.which('wezterm') or '', '--version']),
+        ]
     return [
-        Terminal('kitty', kitty_exe(), kitty_cmd, [kitty_exe(), '--version']),
+        kitty,
         app_terminal('Terminal.app', 'Terminal', 'Terminal', terminal_app_cmd, True),
         app_terminal('iTerm2', 'iTerm', 'iTerm2', iterm_cmd, True),
         app_terminal('ghostty', 'Ghostty', 'ghostty', ghostty_cmd),
@@ -603,9 +652,9 @@ def wait_for[T](func: Callable[[], T], timeout: float, what: str) -> T:
 def running_terminal(t: Terminal, tdir: str, load: str, settings: Settings) -> Generator[tuple[int, str]]:
     "Run the program in a new instance of the terminal, yields its process id and the path to the file created when the program is ready"
     ready_path = os.path.join(tdir, 'ready.json')
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('KITTY_', 'TERM', 'TMUX', 'ITERM_'))}
+    env = terminal_env()
     before = pids_of(t.executable)
-    cmd = t.build_cmd(tdir, [sys.executable, os.path.abspath(__file__), '--program', load, ready_path], settings)
+    cmd = t.build_cmd(tdir, program_cmd(load, ready_path), settings)
     with open(os.path.join(tdir, 'terminal.log'), 'wb') as log:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, cwd=tdir)
     pids: set[int] = set()
@@ -613,9 +662,7 @@ def running_terminal(t: Terminal, tdir: str, load: str, settings: Settings) -> G
         pids = wait_for(lambda: pids_of(t.executable) - before, 20, f'{t.name} to start')
         yield min(pids), ready_path
     finally:
-        # Some terminals keep programs running after they exit
-        with suppress(OSError, ProcessLookupError), open(ready_path) as f:
-            os.kill(json.load(f)['pid'], signal.SIGKILL)
+        kill_program(ready_path)
         # only the instances started above
         for sig in (signal.SIGTERM, signal.SIGKILL):
             left = (pids_of(t.executable) - before) & (pids or pids_of(t.executable))
@@ -630,15 +677,42 @@ def running_terminal(t: Terminal, tdir: str, load: str, settings: Settings) -> G
                 time.sleep(0.05)
 
 
-def measure(helper: str, t: Terminal, load: str, settings: Settings, num_keys: int) -> Run:
+def program_cmd(load: str, ready_path: str) -> list[str]:
+    return [sys.executable, os.path.abspath(__file__), '--program', load, ready_path]
+
+
+def terminal_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if not k.startswith(('KITTY_', 'TERM', 'TMUX', 'ITERM_'))}
+
+
+def wait_for_program(t: Terminal, ready_path: str) -> dict[str, int]:
+    wait_for(lambda: os.path.exists(ready_path), 20, f'the program to run in {t.name}')
+    with open(ready_path) as f:
+        ans: dict[str, int] = json.load(f)
+    return ans
+
+
+def kill_program(ready_path: str) -> None:
+    # Some terminals keep programs running after they exit
+    with suppress(OSError, ProcessLookupError), open(ready_path) as f:
+        os.kill(json.load(f)['pid'], signal.SIGKILL)
+
+
+def check_missed(missed: int, num_keys: int) -> None:
+    if missed > num_keys // 20:
+        raise MeasurementFailed(f'{missed} of {num_keys} key presses were not shown')
+
+
+def measure_on_macos(helper: str, t: Terminal, load: str, settings: Settings, num_keys: int) -> Run:
     with tempfile.TemporaryDirectory(prefix='kitty-latency-') as tdir, running_terminal(t, tdir, load, settings) as (pid, ready_path):
-        wait_for(lambda: os.path.exists(ready_path), 20, f'the program to run in {t.name}')
-        with open(ready_path) as f:
-            size: dict[str, int] = json.load(f)
+        size = wait_for_program(t, ready_path)
         try:
             # keep the display awake
             cp = subprocess.run(
-                ['/usr/bin/caffeinate', '-d', helper, str(pid), str(num_keys), '0.09', '0.21'], capture_output=True, text=True, timeout=60 + 3 * num_keys
+                ['/usr/bin/caffeinate', '-d', helper, str(pid), str(num_keys), str(MIN_KEY_GAP), str(MAX_KEY_GAP)],
+                capture_output=True,
+                text=True,
+                timeout=60 + 3 * num_keys,
             )
         except subprocess.TimeoutExpired:
             raise MeasurementFailed('Timed out')
@@ -647,19 +721,374 @@ def measure(helper: str, t: Terminal, load: str, settings: Settings, num_keys: i
     r = json.loads(cp.stdout)
     if r['user_was_active']:
         raise MeasurementFailed('The keyboard or mouse was used while measuring')
-    if r['missed'] > num_keys // 20:
-        raise MeasurementFailed(f'{r["missed"]} of {num_keys} key presses were not shown')
+    check_missed(r['missed'], num_keys)
     return Run(r['latencies'], r['missed'], r['refresh_rate'], r['scale'], size['columns'], size['lines'])
 
 
-def measure_with_retries(helper: str, t: Terminal, load: str, settings: Settings, num_keys: int, attempts: int = 3) -> Run | None:
+Measure = Callable[[Terminal, str, Settings, int], Run]
+
+
+def measure_with_retries(measure: Measure, t: Terminal, load: str, settings: Settings, num_keys: int, attempts: int = 3) -> Run | None:
     for attempt in range(attempts):
         try:
-            return measure(helper, t, load, settings, num_keys)
+            return measure(t, load, settings, num_keys)
         except MeasurementFailed as e:
             print(f'    {t.name}: {load}: {e}', file=sys.stderr)
             time.sleep(2)
     return None
+
+
+# }}}
+
+
+# Wayland {{{
+
+# The size of the headless output, only a little larger than the window, as capturing it takes time
+OUTPUT_WIDTH, OUTPUT_HEIGHT = 1024, 768
+NUM_CALIBRATION_KEYS = 6
+KEY_TIMEOUT = 2.0  # seconds
+CALIBRATION_STEP = 4  # only every so many pixels in each direction are examined when calibrating
+EV_KEY_J = 36
+# The supported wl_shm formats, mapped to the offsets of blue, green and red in a pixel
+PIXEL_FORMATS = {
+    1: (0, 1, 2),  # XRGB8888
+    0x34324258: (2, 1, 0),  # XBGR8888
+}
+# The includes are expanded by the compositor
+KEYMAP = (
+    b'xkb_keymap { xkb_keycodes { include "evdev" }; xkb_types { include "complete" }; xkb_compat { include "complete" }; xkb_symbols { include "pc+us" }; };\0'
+)
+
+
+def uints(*values: int) -> bytes:
+    return struct.pack(f'={len(values)}I', *values)
+
+
+def wire_string(x: str) -> bytes:
+    b = x.encode() + b'\0'
+    return uints(len(b)) + b + bytes(-len(b) % 4)
+
+
+def color_of(b: int, g: int, r: int) -> int:
+    "The index of the color shown for a key, or -1. Must match color_of() in the macOS helper."
+    m = max(r, g, b)
+    if m < 120:
+        return -1
+    if r == m and g < m * 0.6 and b < m * 0.6:
+        return 0
+    if g == m and r < m * 0.8 and b < m * 0.8:
+        return 1
+    if b == m and r < m * 0.6 and g < m * 0.6:
+        return 2
+    return -1
+
+
+def memfd(name: str) -> int:
+    if sys.platform != 'linux':
+        raise MeasurementFailed('Only Linux is supported')
+    return os.memfd_create(name)
+
+
+class Wayland:
+    "Just enough of the Wayland wire protocol to send keys and capture the screen"
+
+    def __init__(self, path: str) -> None:
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.connect(path)
+        self.last_id = 1  # the id of wl_display
+        self.outgoing = self.incoming = b''
+        self.handlers: dict[int, Callable[[int, bytes], None]] = {1: self.on_display_event}
+        self.globals: dict[str, int] = {}
+        self.synced = False
+        self.registry = self.new_object(self.on_registry_event)
+        self.request(1, 1, uints(self.registry))  # get_registry
+        self.request(1, 0, uints(self.new_object(self.on_sync_done)))  # sync
+        if not self.dispatch_until(time.monotonic() + 5, lambda: self.synced):
+            raise MeasurementFailed('The compositor did not respond')
+
+    def close(self) -> None:
+        self.socket.close()
+
+    def new_object(self, handler: Callable[[int, bytes], None] | None = None) -> int:
+        self.last_id += 1
+        if handler is not None:
+            self.handlers[self.last_id] = handler
+        return self.last_id
+
+    def request(self, obj: int, opcode: int, payload: bytes = b'', fds: Sequence[int] = ()) -> None:
+        msg = uints(obj, (8 + len(payload)) << 16 | opcode) + payload
+        if fds:
+            self.flush()
+            msg = msg[socket.send_fds(self.socket, [msg], fds) :]
+        self.outgoing += msg
+
+    def flush(self) -> None:
+        if self.outgoing:
+            self.socket.sendall(self.outgoing)
+            self.outgoing = b''
+
+    def bind(self, interface: str) -> int:
+        "Bind version one of a global"
+        if interface not in self.globals:
+            raise MeasurementFailed(f'The compositor does not support {interface}')
+        ans = self.new_object()
+        self.request(self.registry, 0, uints(self.globals[interface]) + wire_string(interface) + uints(1, ans))
+        return ans
+
+    def on_display_event(self, opcode: int, data: bytes) -> None:
+        if opcode == 0:  # error
+            raise MeasurementFailed(f'Wayland protocol error: {data[12:].rstrip(bytes(1)).decode(errors="replace")}')
+
+    def on_registry_event(self, opcode: int, data: bytes) -> None:
+        if opcode == 0:  # global
+            name, size = struct.unpack_from('=II', data)
+            self.globals[data[8 : 8 + size - 1].decode()] = name
+
+    def on_sync_done(self, opcode: int, data: bytes) -> None:
+        self.synced = True
+
+    def dispatch_until(self, deadline: float, condition: Callable[[], bool] = lambda: False) -> bool:
+        "Handle events until the condition is true, returning False if that does not happen before the deadline"
+        while True:
+            self.flush()
+            if condition():
+                return True
+            timeout = deadline - time.monotonic()
+            if timeout <= 0 or not select.select([self.socket], [], [], timeout)[0]:
+                return False
+            data = self.socket.recv(65536)
+            if not data:
+                raise MeasurementFailed('The compositor closed the connection')
+            self.incoming += data
+            while len(self.incoming) >= 8:
+                obj, x = struct.unpack_from('=II', self.incoming)
+                size = x >> 16
+                if len(self.incoming) < size:
+                    break
+                body, self.incoming = self.incoming[8:size], self.incoming[size:]
+                if handler := self.handlers.get(obj):
+                    handler(x & 0xFFFF, body)
+
+
+class Keyboard:
+    def __init__(self, wl: Wayland) -> None:
+        self.wl = wl
+        seat, manager = wl.bind('wl_seat'), wl.bind('zwp_virtual_keyboard_manager_v1')
+        self.id = wl.new_object()
+        wl.request(manager, 0, uints(seat, self.id))  # create_virtual_keyboard
+        fd = memfd('keymap')
+        try:
+            os.write(fd, KEYMAP)
+            wl.request(self.id, 0, uints(1, len(KEYMAP)), (fd,))  # keymap in the XKB v1 format
+        finally:
+            os.close(fd)
+        wl.flush()
+
+    def send_key(self, pressed: bool) -> None:
+        self.wl.request(self.id, 1, uints(int(time.monotonic() * 1000) & 0xFFFFFFFF, EV_KEY_J, int(pressed)))
+        self.wl.flush()
+
+    def press(self) -> float:
+        "Press and release the j key, returning the time at which it was pressed"
+        ans = time.monotonic()
+        self.send_key(True)
+        self.wl.dispatch_until(ans + 0.01)
+        self.send_key(False)
+        return ans
+
+
+class Screen:
+    "Continuously captures the output, a new frame arrives whenever something on it changes"
+
+    def __init__(self, wl: Wayland) -> None:
+        self.wl = wl
+        self.width = self.height = 0
+        self.formats: set[int] = set()
+        self.constraints_received = False
+        # The offset of the pixel to watch, once known
+        self.probe: int | None = None
+        self.color, self.color_since, self.frame_time = -1, 0.0, 0.0
+        output = wl.bind('wl_output')
+        sources = wl.bind('ext_output_image_capture_source_manager_v1')
+        manager = wl.bind('ext_image_copy_capture_manager_v1')
+        shm = wl.bind('wl_shm')
+        source = wl.new_object()
+        wl.request(sources, 0, uints(source, output))  # create_source
+        self.session = wl.new_object(self.on_session_event)
+        wl.request(manager, 0, uints(self.session, source, 0))  # create_session without the cursor
+        if not wl.dispatch_until(time.monotonic() + 5, lambda: self.constraints_received):
+            raise MeasurementFailed('Cannot capture the screen')
+        pixel_format = next((f for f in PIXEL_FORMATS if f in self.formats), None)
+        if pixel_format is None:
+            raise MeasurementFailed(f'The compositor offers no supported pixel format, only: {", ".join(map(hex, sorted(self.formats)))}')
+        self.bgr_offsets = PIXEL_FORMATS[pixel_format]
+        size = 4 * self.width * self.height
+        fd = memfd('frame')
+        try:
+            os.ftruncate(fd, size)
+            self.pixels = mmap.mmap(fd, size)
+            pool, self.buffer = wl.new_object(), wl.new_object()
+            wl.request(shm, 0, uints(pool, size), (fd,))  # create_pool
+            wl.request(pool, 0, uints(self.buffer, 0, self.width, self.height, 4 * self.width, pixel_format))  # create_buffer
+        finally:
+            os.close(fd)
+        self.capture()
+
+    def close(self) -> None:
+        self.pixels.close()
+
+    def on_session_event(self, opcode: int, data: bytes) -> None:
+        if opcode == 0:  # buffer_size
+            self.width, self.height = struct.unpack('=II', data)
+        elif opcode == 1:  # shm_format
+            self.formats.add(struct.unpack('=I', data)[0])
+        elif opcode == 4:  # done
+            self.constraints_received = True
+        elif opcode == 5:  # stopped
+            raise MeasurementFailed('Capturing the screen stopped')
+
+    def capture(self) -> None:
+        frame = self.wl.new_object()
+        self.wl.handlers[frame] = partial(self.on_frame_event, frame)
+        self.wl.request(self.session, 0, uints(frame))  # create_frame
+        self.wl.request(frame, 1, uints(self.buffer))  # attach_buffer
+        self.wl.request(frame, 2, uints(0, 0, self.width, self.height))  # damage_buffer
+        self.wl.request(frame, 3)  # capture
+
+    def on_frame_event(self, frame: int, opcode: int, data: bytes) -> None:
+        if opcode == 2:  # presentation_time, on the same clock as time.monotonic()
+            high, low, nanoseconds = struct.unpack('=III', data)
+            self.frame_time = (high << 32 | low) + nanoseconds / 1e9
+        elif opcode == 3:  # ready
+            if self.probe is not None and (color := self.color_at(self.probe)) != self.color:
+                self.color, self.color_since = color, self.frame_time
+            self.wl.request(frame, 0)  # destroy
+            del self.wl.handlers[frame]
+            self.capture()
+        elif opcode == 4:  # failed
+            raise MeasurementFailed('Capturing a frame failed')
+
+    def color_at(self, offset: int) -> int:
+        b, g, r = self.bgr_offsets
+        return color_of(self.pixels[offset + b], self.pixels[offset + g], self.pixels[offset + r])
+
+    def points_of_color(self, color: int) -> set[tuple[int, int]]:
+        ans = set()
+        for y in range(0, self.height, CALIBRATION_STEP):
+            for x in range(0, self.width, CALIBRATION_STEP):
+                if self.color_at(4 * (y * self.width + x)) == color:
+                    ans.add((x, y))
+        return ans
+
+    def calibrate(self, keyboard: Keyboard) -> int:
+        "Find where the color changes, returns the number of keys pressed"
+        matches: set[tuple[int, int]] = set()
+        for key in range(NUM_CALIBRATION_KEYS):
+            keyboard.press()
+            self.wl.dispatch_until(time.monotonic() + 0.4)
+            points = self.points_of_color(key % len(KEY_COLORS))
+            matches = matches & points if key else points
+        if len(matches) < 16:
+            raise MeasurementFailed('The effect of key presses was not found on the screen')
+        x, y = (sum(c) // len(matches) for c in zip(*matches))
+        # round to a point that was examined
+        center = x - x % CALIBRATION_STEP, y - y % CALIBRATION_STEP
+        if center not in matches:
+            raise MeasurementFailed('The parts of the screen that change after key presses are not contiguous')
+        self.probe = 4 * (center[1] * self.width + center[0])
+        self.color = (NUM_CALIBRATION_KEYS - 1) % len(KEY_COLORS)
+        return NUM_CALIBRATION_KEYS
+
+    def wait_for_color(self, color: int, after: float) -> float | None:
+        "The time at which the color was shown"
+        if self.wl.dispatch_until(after + KEY_TIMEOUT, lambda: self.color == color and self.color_since >= after):
+            return self.color_since
+        return None
+
+
+def log_tail(path: str) -> str:
+    with suppress(OSError), open(path, errors='replace') as f:
+        return ''.join(f.readlines()[-5:]).strip()
+    return ''
+
+
+def stop_process(p: 'subprocess.Popen[bytes]') -> None:
+    "Stop a process that leads its own process group, along with the rest of the group"
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        with suppress(ProcessLookupError):
+            os.killpg(p.pid, sig)
+        with suppress(subprocess.TimeoutExpired):
+            p.wait(3)
+
+
+@contextmanager
+def headless_sway(tdir: str, refresh_rate: float) -> Generator[dict[str, str]]:
+    "Run a new compositor, yields the environment for its clients"
+    env = {k: v for k, v in terminal_env().items() if k not in ('WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'DISPLAY', 'SWAYSOCK', 'I3SOCK')}
+    env.update(XDG_RUNTIME_DIR=tdir, WLR_BACKENDS='headless', WLR_LIBINPUT_NO_DEVICES='1')
+    conf = write_file(
+        os.path.join(tdir, 'sway.conf'),
+        f'output HEADLESS-1 mode --custom {OUTPUT_WIDTH}x{OUTPUT_HEIGHT}@{refresh_rate:g}Hz',
+        'xwayland disable',
+        'default_border none',
+        'default_floating_border none',
+        # floating windows get the size they ask for
+        'for_window [title=".*"] floating enable',
+    )
+    log_path = os.path.join(tdir, 'sway.log')
+
+    def socket_name() -> str:
+        if p.poll() is not None:
+            raise MeasurementFailed(f'sway failed to start: {log_tail(log_path)}')
+        return next((x for x in os.listdir(tdir) if x.startswith('wayland-') and not x.endswith('.lock')), '')
+
+    with open(log_path, 'wb') as log:
+        p = subprocess.Popen(['sway', '-c', conf], stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
+    try:
+        env['WAYLAND_DISPLAY'] = wait_for(socket_name, 10, 'sway to start')
+        yield env
+    finally:
+        stop_process(p)
+
+
+def measure_on_wayland(refresh_rate: float, t: Terminal, load: str, settings: Settings, num_keys: int) -> Run:
+    with tempfile.TemporaryDirectory(prefix='kitty-latency-') as tdir, headless_sway(tdir, refresh_rate) as env:
+        ready_path, log_path = os.path.join(tdir, 'ready.json'), os.path.join(tdir, 'terminal.log')
+        with closing(Wayland(os.path.join(tdir, env['WAYLAND_DISPLAY']))) as wl:
+            # created before the terminal starts, so that the terminal sees a keyboard from the start
+            keyboard = Keyboard(wl)
+            cmd = t.build_cmd(tdir, program_cmd(load, ready_path), settings)
+            with open(log_path, 'wb') as log:
+                p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, cwd=tdir, start_new_session=True)
+            try:
+                try:
+                    size = wait_for_program(t, ready_path)
+                except MeasurementFailed as e:
+                    raise MeasurementFailed(f'{e}: {log_tail(log_path)}')
+                wl.dispatch_until(time.monotonic() + 0.5)  # wait for the window to settle
+                with closing(Screen(wl)) as screen:
+                    latencies, missed = press_keys(keyboard, screen, num_keys)
+            finally:
+                kill_program(ready_path)
+                stop_process(p)
+    check_missed(missed, num_keys)
+    return Run(latencies, missed, refresh_rate, 1, size['columns'], size['lines'])
+
+
+def press_keys(keyboard: Keyboard, screen: Screen, num_keys: int) -> tuple[list[float], int]:
+    first_key = screen.calibrate(keyboard)
+    latencies: list[float] = []
+    missed = 0
+    for key in range(first_key, first_key + num_keys):
+        # The gap is random and longer than a refresh, so that keys are pressed at all times during a refresh
+        screen.wl.dispatch_until(time.monotonic() + random.uniform(MIN_KEY_GAP, MAX_KEY_GAP))
+        pressed_at = keyboard.press()
+        shown_at = screen.wait_for_color(key % len(KEY_COLORS), pressed_at)
+        if shown_at is None:
+            missed += 1
+        else:
+            latencies.append(1000 * (shown_at - pressed_at))
+    return latencies, missed
 
 
 # }}}
@@ -739,6 +1168,36 @@ def print_results(runs: dict[str, dict[str, list[Run]]], versions: dict[str, str
 # }}}
 
 
+def default_font_family() -> str:
+    if IS_MACOS:
+        return 'Menlo'
+    cp = subprocess.run(['fc-match', '-f', '%{family[0]}', 'monospace'], capture_output=True, text=True, check=True)
+    return cp.stdout.strip()
+
+
+@contextmanager
+def measurement_backend(refresh_rate: float) -> Generator[Measure]:
+    if not IS_MACOS:
+        yield partial(measure_on_wayland, refresh_rate)
+        return
+    with tempfile.TemporaryDirectory(prefix='kitty-latency-helper-') as tdir:
+        helper = build_helper(tdir)
+        if (cp := subprocess.run([helper, 'check'], stderr=subprocess.PIPE, text=True)).returncode != 0:
+            raise SystemExit(cp.stderr.strip())
+        yield partial(measure_on_macos, helper)
+
+
+def system_description(run: Run) -> str:
+    if IS_MACOS:
+        cpu = subprocess.run(['/usr/sbin/sysctl', '-n', 'machdep.cpu.brand_string'], capture_output=True, text=True).stdout.strip()
+        return f'macOS {platform.mac_ver()[0]} on {cpu}, {run.refresh_rate:.0f} Hz display at {run.scale:g}x'
+    cpu = ''
+    with suppress(OSError), open('/proc/cpuinfo') as f:
+        cpu = next((line.partition(':')[2].strip() for line in f if line.startswith('model name')), '')
+    sway = subprocess.run(['sway', '--version'], capture_output=True, text=True).stdout.strip()
+    return f'Linux {platform.release()} on {cpu or platform.machine()}, {sway}, headless output at {run.refresh_rate:g} Hz'
+
+
 def main() -> None:
     if len(sys.argv) == 4 and sys.argv[1] == '--program':
         run_program(sys.argv[2], sys.argv[3])
@@ -748,15 +1207,18 @@ def main() -> None:
     parser.add_argument('--loads', default=','.join(LOADS), help='Comma separated list of what the program does while keys are pressed (default: %(default)s)')
     parser.add_argument('--runs', type=int, default=8, help='The number of times to run each terminal for every load (default: %(default)s)')
     parser.add_argument('--keys', type=int, default=50, help='The number of keys to press in a run (default: %(default)s)')
-    parser.add_argument('--font-family', default='Menlo')
+    parser.add_argument('--font-family', help='Defaults to Menlo on macOS and to the default monospace font on Linux')
     parser.add_argument('--font-size', type=float, default=11)
     # the default size in iTerm2, which cannot be changed from here
     parser.add_argument('--columns', type=int, default=80)
     parser.add_argument('--lines', type=int, default=25)
+    parser.add_argument('--refresh-rate', type=float, default=60, help='The refresh rate of the headless output, Linux only (default: %(default)s)')
     parser.add_argument('--json', help='Also write all the individual latencies to this file')
     args = parser.parse_args()
-    if sys.platform != 'darwin':
-        raise SystemExit('This script works only on macOS')
+    if sys.platform not in ('darwin', 'linux'):
+        raise SystemExit('This script works only on macOS and Linux')
+    if args.refresh_rate <= 0:
+        raise SystemExit('The refresh rate must be positive')
     if args.runs < 1 or args.keys < 2:
         raise SystemExit('At least one run and two keys are needed')
     loads = args.loads.split(',')
@@ -769,15 +1231,13 @@ def main() -> None:
         terminals = [t for t in terminals if t.name in args.terminals]
     if not terminals:
         raise SystemExit('No terminals found, build kitty first')
-    if not shutil.which('clang'):
-        raise SystemExit('clang is needed, install the Xcode command line tools')
-    settings = Settings(args.font_family, args.font_size, args.columns, args.lines)
+    for exe in ('clang',) if IS_MACOS else ('sway', 'fc-match'):
+        if not shutil.which(exe):
+            raise SystemExit(f'{exe} is needed')
+    settings = Settings(args.font_family or default_font_family(), args.font_size, args.columns, args.lines)
     versions = {t.name: terminal_version(t) for t in terminals}
     runs: dict[str, dict[str, list[Run]]] = {t.name: {load: [] for load in loads} for t in terminals}
-    with tempfile.TemporaryDirectory(prefix='kitty-latency-helper-') as tdir:
-        helper = build_helper(tdir)
-        if (cp := subprocess.run([helper, 'check'], stderr=subprocess.PIPE, text=True)).returncode != 0:
-            raise SystemExit(cp.stderr.strip())
+    with measurement_backend(args.refresh_rate) as measure:
         for t in terminals:
             if t.uses_user_settings:
                 print(f'{t.name} is measured with your settings for it', file=sys.stderr)
@@ -786,7 +1246,7 @@ def main() -> None:
             todo = [(t, load) for t in terminals for load in loads]
             random.shuffle(todo)
             for t, load in todo:
-                if r := measure_with_retries(helper, t, load, settings, args.keys):
+                if r := measure_with_retries(measure, t, load, settings, args.keys):
                     runs[t.name][load].append(r)
                     print(f'[{i + 1}/{args.runs}] {t.name}: {load}: {statistics.median(r.latencies):.1f} ms', file=sys.stderr)
     if args.json:
@@ -794,8 +1254,7 @@ def main() -> None:
             json.dump({n: {load: [r.latencies for r in x] for load, x in v.items()} for n, v in runs.items()}, f)
     print_results(runs, versions, loads)
     first = next(r for v in runs.values() for x in v.values() for r in x)
-    cpu = subprocess.run(['/usr/sbin/sysctl', '-n', 'machdep.cpu.brand_string'], capture_output=True, text=True).stdout.strip()
-    print(f'\nmacOS {platform.mac_ver()[0]} on {cpu}, {first.refresh_rate:.0f} Hz display at {first.scale:g}x')
+    print(f'\n{system_description(first)}')
 
 
 if __name__ == '__main__':
