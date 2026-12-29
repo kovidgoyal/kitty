@@ -12,10 +12,11 @@
 // does automatically:
 //
 // * Commands are encoded into the current command buffer, created when first
-//   needed. It is committed when a surface is presented, or when the CPU
-//   needs the results, such as when reading back pixels. At most
-//   NUM_IN_FLIGHT command buffers are in flight, creating a new one waits
-//   for the oldest to complete, which throttles the CPU.
+//   needed. It is committed when a surface is presented, when the CPU needs
+//   the results, such as when reading back pixels, or when it has many
+//   uploads, see allocate_staging(). At most NUM_IN_FLIGHT command buffers
+//   are in flight, creating a new one waits for the oldest to complete, which
+//   throttles the CPU.
 // * Every command buffer has a serial number, the completed handler of the
 //   command buffer records when it has completed. It runs on a thread owned
 //   by Metal, so it only touches atomics and the in flight semaphore.
@@ -99,9 +100,14 @@
 #define MAX_STAGING_CHUNKS 16
 // The size of the staging buffers that small uploads are sub-allocated from
 #define STAGING_CHUNK_SIZE (4u * 1024u * 1024u)
+// Staging buffers not used by this many of the latest command buffers are
+// released. More than NUM_IN_FLIGHT, so that those used by an animation are kept.
+#define STAGING_CHUNK_MAX_AGE 16u
 // The maximum number of uploads encoded into a command buffer before it is
 // committed, as it keeps their textures alive
 #define MAX_UPLOADS_PER_COMMAND_BUFFER 1024u
+// The maximum total size of those uploads, except for a single larger upload
+#define MAX_UPLOAD_BYTES_PER_COMMAND_BUFFER ((size_t)MAX_STAGING_CHUNKS * STAGING_CHUNK_SIZE)
 // The limits of the Mac2 and Apple7 GPU families, see the Metal feature set tables
 #define MAX_TEXTURE_SIZE 16384u
 #define MAX_TEXTURE_LAYERS 2048u

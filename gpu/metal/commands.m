@@ -37,6 +37,20 @@ check_gpu_errors(Driver *d) {
     atomic_store_explicit(&d->gpu_error_pending, false, memory_order_release);
 }
 
+// Release staging chunks that have not been used for a while, except for one, so
+// that a burst of uploads does not use memory forever. Chunks still used by the
+// GPU are retained by the command buffers using them.
+static void
+release_unused_staging(Driver *d) {
+    size_t num = 0;
+    for (size_t i = 0; i < d->num_staging; i++) {
+        const StagingChunk c = d->staging[i];
+        if (i > 0 && c.serial + STAGING_CHUNK_MAX_AGE < d->cmd_serial) [c.buffer release];
+        else d->staging[num++] = c;
+    }
+    d->num_staging = num;
+}
+
 id<MTLCommandBuffer>
 command_buffer(Driver *d) {
     if (d->cmd != nil) return d->cmd;
@@ -55,6 +69,7 @@ command_buffer(Driver *d) {
     }
     if (d->cmd == nil) fatal(d, "Failed to create a Metal command buffer");
     d->cmd_serial = d->next_serial;
+    release_unused_staging(d);
     // The handler runs on a thread owned by Metal, see internal.h. The driver
     // outlives it, see destroy().
     Driver *driver = d;
@@ -77,9 +92,9 @@ command_buffer(Driver *d) {
 
 void
 submit_commands(Driver *d, bool wait) {
+    if (d->cmd == nil) return;
     d->num_uploads = 0;
     d->staging_used = 0;
-    if (d->cmd == nil) return;
     end_encoding(d);
     id<MTLCommandBuffer> cmd = d->cmd;
     const uint64_t serial = d->cmd_serial;
@@ -142,12 +157,17 @@ blit_encoder(Driver *d) {
 bool
 allocate_staging(Driver *d, size_t size, size_t alignment, id<MTLBuffer> *buffer, size_t *offset, void **mapped) {
     // The command buffer retains the staging memory and the textures of the
-    // uploads encoded into it, even destroyed ones, until it is committed.
+    // uploads encoded into it, even destroyed ones, until it completes.
     // Nothing is presented while a window is not being drawn, so commit it
     // here once it has many uploads or they use as much staging memory as all
-    // the chunks hold. This does not wait for the GPU, see command_buffer().
-    if (d->num_uploads >= MAX_UPLOADS_PER_COMMAND_BUFFER || (d->staging_used && d->staging_used + size > (size_t)MAX_STAGING_CHUNKS * STAGING_CHUNK_SIZE))
+    // the chunks hold.
+    if (d->num_uploads >= MAX_UPLOADS_PER_COMMAND_BUFFER || (d->staging_used && d->staging_used + size > MAX_UPLOAD_BYTES_PER_COMMAND_BUFFER))
         submit_commands(d, false);
+    // This can wait for the GPU, so do it before looking for staging memory
+    // that the GPU is done with
+    command_buffer(d);
+    d->num_uploads++;
+    d->staging_used += size;
     const uint64_t serial = recording_serial(d), done = completed_serial(d);
     alignment = MAX((size_t)16u, alignment);
     if (size < STAGING_CHUNK_SIZE) {
@@ -182,8 +202,6 @@ allocate_staging(Driver *d, size_t size, size_t alignment, id<MTLBuffer> *buffer
         if (found) {
             found->serial = serial;
             found->used = start + size;
-            d->num_uploads++;
-            d->staging_used += size;
             *buffer = found->buffer;
             *offset = start;
             *mapped = (uint8_t *)[found->buffer contents] + start;
@@ -199,8 +217,6 @@ allocate_staging(Driver *d, size_t size, size_t alignment, id<MTLBuffer> *buffer
         return false;
     }
     [b autorelease];
-    d->num_uploads++;
-    d->staging_used += size;
     *buffer = b;
     *offset = 0;
     *mapped = [b contents];

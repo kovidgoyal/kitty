@@ -247,8 +247,13 @@ surface_present(void *driver, gpu_surface_t surface) {
     Driver *d = driver;
     Surface *s = AS_SURFACE(surface);
     if (!s) return false;
-    if (s->drawable == nil) return true; // nothing was rendered
     @autoreleasepool {
+        if (s->drawable == nil) {
+            // Nothing was rendered to the window, but there can be commands
+            // rendering to textures, do not let them accumulate
+            submit_commands(d, false);
+            return true;
+        }
         if (d->rendering.texture == [s->drawable texture]) end_rendering(d);
         PresentationLag *lag = s->lag;
         const CFTimeInterval now = CACurrentMediaTime();

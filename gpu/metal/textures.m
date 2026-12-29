@@ -312,6 +312,9 @@ upload(Driver *d, Texture *t, uint32_t x, uint32_t y, uint32_t layer, uint32_t w
                    destinationSlice:layer
                    destinationLevel:0
                   destinationOrigin:MTLOriginMake(x, y, 0)];
+    // Do not keep the memory of very large uploads until the next upload or
+    // present, which might be much later, see allocate_staging()
+    if (d->staging_used >= MAX_UPLOAD_BYTES_PER_COMMAND_BUFFER) submit_commands(d, false);
     return true;
 }
 
