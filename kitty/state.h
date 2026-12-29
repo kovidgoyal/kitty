@@ -701,11 +701,7 @@ typedef struct OSWindow {
     bool focused_at_last_render, needs_render, needs_layers;
     unsigned keep_rendering_till_swap;
     WindowRenderData tab_bar_render_data;
-    struct {
-        WindowRenderData render_data;
-        id_type owner;
-        bool drawn;
-    } key_hints;
+    WindowRenderData key_hint_render_data;
     struct {
         color_type left, right;
     } tab_bar_edge_color;
@@ -1111,10 +1107,8 @@ modal_window_id(const OSWindow *osw) {
 }
 
 static inline bool
-can_show_key_hints(const OSWindow *w, id_type owner) {
-    if (!w->is_focused || w->active_tab >= w->num_tabs || modal_window_id(w)) return false;
-    const Tab *tab = w->tabs + w->active_tab;
-    return tab->active_window < tab->num_windows && tab->windows[tab->active_window].id == owner && tab->windows[tab->active_window].visible;
+can_show_key_hints(const OSWindow *w) {
+    return w->is_focused && !modal_window_id(w);
 }
 
 // The window whose title is used for the OS window when tab is active, this is

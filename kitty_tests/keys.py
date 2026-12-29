@@ -880,9 +880,9 @@ class TestKeys(BaseTest):
                 self.cancelled = set()
                 self.frames = []
                 self.focused = True
-                self.owner = 0
+                self.targets = []
+                self.now = 0.0
                 self.screen = None
-                self.drawn = False
                 self.region = SimpleNamespace(width=800, height=480, left=0, top=0)
 
             def add(self, callback, seconds, repeats):
@@ -893,26 +893,26 @@ class TestKeys(BaseTest):
 
             def fire(self, timer_id):
                 # A cancelled callback may have already been queued.
-                self.timers[timer_id][0](timer_id)
+                callback, seconds = self.timers[timer_id]
+                if timer_id not in self.cancelled:
+                    self.now += seconds
+                callback(timer_id)
 
-            def submit(self, os_window_id, window_id, screen, x=0, y=0):
-                self.drawn = defines.test_key_hint_render_data(self.owner, self.screen, self.drawn, window_id, screen)
-                self.owner, self.screen = (window_id if screen is not None else 0), screen
+            def submit(self, os_window_id, screen, x=0, y=0):
+                self.targets.append((os_window_id, x, y))
+                self.screen = screen
                 if screen is not None:
                     self.frames.append('\n'.join(str(screen.line(i)).rstrip() for i in range(screen.lines)))
                 else:
                     self.frames.append(None)
                 return True
 
-            def present(self):
-                self.drawn = self.screen is not None
-
         display = Display()
         for module in (defines, key_hints):
             self.enterContext(patch.object(module, 'add_timer', display.add))
             self.enterContext(patch.object(module, 'remove_timer', display.cancelled.add))
         self.enterContext(patch.object(key_hints, 'set_key_hint_render_data', display.submit))
-        self.enterContext(patch.object(key_hints, 'key_hints_visible', lambda osw, owner: display.drawn and display.owner == owner))
+        self.enterContext(patch.object(key_hints, 'monotonic', lambda: display.now))
         self.enterContext(patch.object(key_hints, 'is_os_window_focused', lambda osw: display.focused))
         self.enterContext(patch.object(key_hints, 'viewport_for_window', lambda osw: (display.region, None, 800, 480, 10, 20)))
         return TM, display
@@ -970,7 +970,10 @@ class TestKeys(BaseTest):
     def test_key_hint_levels(self):
         TM, d = self.hint_mappings()
         tm = TM('multi_key_hint_delay 600', 'map p>a>b>c new_tab', 'map p>a>b>d new_window', 'map p>x close_tab')
-        self.ae(tm('p', 'left_shift', 'a'), [True, False, True])
+        self.ae(tm('p', 'left_shift'), [True, False])
+        d.now += 0.4
+        self.ae(tm('a'), [True])
+        self.assertAlmostEqual(d.timers[2][1], 0.6)
         self.ae(d.cancelled, {1})
         d.fire(1)
         self.assertFalse(d.frames)
@@ -978,7 +981,6 @@ class TestKeys(BaseTest):
         self.assertIn('p > a', d.frames[-1])
         self.assertIn('More…', d.frames[-1])
         self.assertNotIn('New tab', d.frames[-1])
-        d.present()
         screen = tm.key_hints.screen
         tm('b')
         self.assertIs(tm.key_hints.screen, screen)
@@ -996,82 +998,51 @@ class TestKeys(BaseTest):
         tm('ctrl+shift+a')
         self.assertIn('opacity', d.frames[-1].lower())
 
-    def test_key_hint_first_frame(self):
-        TM, d = self.hint_mappings()
-        for first_frame in ('pending', 'after_advance', 'before_advance'):
-            with self.subTest(first_frame=first_frame):
-                tm = TM('multi_key_hint_delay 600', 'map p>a>b new_tab')
-                tm('p')
-                hints = tm.key_hints
-                first = hints.timer
-                d.fire(first)
-                self.assertIsNotNone(d.screen)
-                if first_frame == 'before_advance':
-                    d.present()
-                tm('a')
-                self.assertIs(tm.key_hints, hints)
-                if first_frame == 'before_advance':
-                    self.assertIsNone(hints.timer)
-                    self.assertIn('p > a', d.frames[-1])
-                else:
-                    self.assertIsNone(d.screen)
-                    second = hints.timer
-                    self.assertNotEqual(second, first)
-                    self.ae(d.timers[second][1], 0.6)
-                    d.fire(first)
-                    self.ae(hints.timer, second)
-                    d.present()
-                    self.assertFalse(d.drawn)
-                    if first_frame == 'after_advance':
-                        d.fire(second)
-                        self.assertIn('p > a', d.frames[-1])
-                        d.present()
-                cancel = first_frame != 'pending'
-                self.ae(tm('esc'), [cancel])
-                self.ae([k.key for k in tm.active_window.key_seqs], [] if cancel else [ord('p'), ord('a')])
-                self.assertIsNone(d.screen)
+    def test_key_hint_escape(self):
+        from unittest.mock import patch
 
-    def test_key_hint_redraw(self):
-        TM, d = self.hint_mappings()
-        tm = TM('multi_key_hint_delay 0', 'map p>a>b new_tab', 'map p>e>esc new_window')
-        for update in ('advance', 'advance_and_draw', 'resize'):
-            with self.subTest(update=update):
-                tm('p')
-                d.present()
-                if update == 'resize':
-                    d.region.width = 400
-                    tm.key_hints.show()
-                else:
-                    tm('a')
-                    if update == 'advance_and_draw':
-                        d.present()
-                self.ae(tm('esc'), [True])
-                self.ae(tm.active_window.key_seqs, [])
-                self.assertIsNone(d.screen)
-                self.assertFalse(d.drawn)
+        from kitty.options.utils import parse_shortcut
 
-        # A new sequence must wait for its own first frame.
-        self.ae(tm('p', 'esc'), [True, False])
-        self.ae([k.key for k in tm.active_window.key_seqs], [ord('p')])
+        TM, d = self.hint_mappings()
+        for delay in (-1, 0, 600):
+            tm = TM(f'multi_key_hint_delay {delay}', 'map p>a>b new_tab')
+            self.ae(tm('esc'), [False])
+            self.ae(tm('p', 'a', 'esc'), [True, True, delay >= 0])
+            self.ae([k.key for k in tm.active_window.key_seqs], [ord('p'), ord('a')] if delay < 0 else [])
+            self.assertFalse(tm.keyboard_mode_stack)
+            self.assertIsNone(d.screen)
+
+        tm = TM('multi_key_hint_delay 600', 'map ctrl+a>f new_tab', 'map --timeout 0.2 p>f new_tab')
+        self.ae(tm('ctrl+a', 'esc'), [True, True])
+        self.assertFalse(tm.active_window.key_seqs)
+        tm('ctrl+a')
+        d.fire(tm.key_hints.timer)
+        self.assertIsNotNone(d.screen)
+        self.ae(tm('esc'), [True])
+        self.assertFalse(tm.active_window.key_seqs)
+        self.ae(tm('p', 'esc'), [True, True])
+        self.assertIsNone(tm.mode_timeout_timer_id)
+        self.assertFalse(tm.active_window.key_seqs)
         tm('p')
-        d.present()
-        self.ae(tm('e', 'esc'), [True, True])
-        self.ae(tm.actions, ['new_window'])
+        locks = defines.GLFW_MOD_CAPS_LOCK | defines.GLFW_MOD_NUM_LOCK
+        self.assertTrue(tm.dispatch_possible_special_key(defines.KeyEvent(defines.GLFW_FKEY_ESCAPE, mods=locks)))
+        self.assertFalse(tm.keyboard_mode_stack)
 
-        screen = defines.Screen(None, 2, 20)
-        d.submit(17, 1, screen)
-        d.present()
-        d.submit(17, 2, screen)
-        self.assertFalse(d.drawn)
-        d.present()
-        d.submit(17, 2, defines.Screen(None, 2, 20))
-        self.assertFalse(d.drawn)
+        tm = TM('multi_key_hint_delay 0', 'map p>f new_tab')
+        tm.update_keymap({'new_window': parse_shortcut('esc')})
+        tm('p')
+        self.assertNotIn('Esc to cancel', d.frames[-1])
+        with patch('kitty.keys.grab_keyboard', return_value=True):
+            self.ae(tm('esc'), [True])
+        self.ae(tm.actions, ['new_window'])
 
     def test_key_hint_escape_and_replay(self):
         TM, d = self.hint_mappings()
         for binding, key, consumed, replay, actions in (
             ('', 'esc', True, False, []),
             ('', 'ctrl+esc', False, True, []),
+            ('', 'shift+esc', False, True, []),
+            ('', 'alt+esc', False, True, []),
             ('', 'x', False, True, []),
             ('map p>esc new_window', 'esc', True, False, ['new_window']),
             ('map p>esc', 'esc', False, True, ['']),
@@ -1080,7 +1051,6 @@ class TestKeys(BaseTest):
             with self.subTest(binding=binding, key=key):
                 tm = TM('multi_key_hint_delay 0', 'map p>f new_tab', binding)
                 tm('p')
-                d.present()
                 self.ae('Esc to cancel' in d.frames[-1], not binding)
                 self.ae(tm(key), [consumed])
                 self.ae([k.key for k in tm.active_window.key_seqs], [ord('p')] if replay else [])
@@ -1089,10 +1059,6 @@ class TestKeys(BaseTest):
                     self.ae(tm('f'), [True])
                     self.ae(tm.actions, ['new_tab'])
                 self.assertIsNone(d.frames[-1])
-        for delay in (0, 600):
-            tm = TM(f'multi_key_hint_delay {delay}', 'map p>f new_tab')
-            self.ae(tm('p', 'esc'), [True, False])
-            self.ae([k.key for k in tm.active_window.key_seqs], [ord('p')])
         tm = TM('multi_key_hint_delay 0', 'map p>a>b copy_or_noop')
         tm.combine = lambda action: False
         self.ae(tm('p', 'a', 'b'), [True, True, False])
@@ -1103,6 +1069,10 @@ class TestKeys(BaseTest):
         for unknown in ('beep', 'ignore', 'end', 'passthrough', 'passthrough_and_end'):
             for action in ('keep', 'end'):
                 config = (f'map --new-mode outer --on-unknown {unknown} --on-action {action} m', 'map --mode outer p>f new_tab')
+                tm = TM(*config, 'multi_key_hint_delay 600')
+                self.ae(tm('m', 'p', 'esc'), [True] * 3)
+                self.ae(tm.current_keyboard_mode_name, 'outer')
+                self.assertFalse(tm.active_window.key_seqs)
                 for key in ('f', 'x'):
                     results = []
                     for delay in (-1, 600, 0):
@@ -1156,16 +1126,16 @@ class TestKeys(BaseTest):
         tm('p')
         tm.windows.clear()
         d.fire(tm.key_hints.timer)
-        self.assertIsNone(tm.key_hints)
+        self.assertIsNone(d.screen)
         self.ae(tm.current_keyboard_mode_name, '__sequence__')
         tm.windows.append(tm.active_window)
         self.ae(tm('f'), [True])
 
         tm('p')
-        with patch.object(tm, 'match_windows', side_effect=ValueError), patch('kitty.key_hints.log_error') as log:
+        with patch.object(tm, 'match_windows', side_effect=ValueError), patch('kitty.utils.log_error') as log:
             d.fire(tm.key_hints.timer)
             log.assert_called_once()
-        self.assertIsNone(tm.key_hints)
+        self.assertIsNone(d.screen)
         self.ae(tm('f'), [True])
 
     def test_key_hint_aliases(self):
@@ -1270,8 +1240,7 @@ class TestKeys(BaseTest):
                 pending = tm.key_hints.timer if tm.key_hints else None
                 self.ae(pending is not None, delay > 0)
                 if delay == 0:
-                    d.present()
-                    self.assertTrue(tm.key_hints.visible())
+                    self.assertIsNotNone(d.screen)
                 tm.windows.clear()
                 self.ae(tm('f'), [False])
                 self.ae(tm.actions, [])
@@ -1281,22 +1250,20 @@ class TestKeys(BaseTest):
                 self.ae([k.key for k in stack[-1].sequence_keys], [ord('p')])
                 self.ae(tm.mode_timeout_timer_id, expiry)
                 self.assertNotIn(expiry, d.cancelled)
-                self.assertIsNone(tm.key_hints)
-                if delay == 0:
+                self.assertIsNone(d.screen)
+                if pending is not None:
+                    d.fire(pending)
                     self.assertIsNone(d.screen)
                 tm.windows.append(tm.active_window)
-                if pending is not None:
-                    self.assertIn(pending, d.cancelled)
-                    frames = len(d.frames)
-                    d.fire(pending)
-                    self.ae(len(d.frames), frames)
+                tm.sync_key_hints()
+                self.ae(d.screen is not None, delay >= 0)
+                self.ae(tm.mode_timeout_timer_id, expiry)
                 self.ae(tm('f'), [True])
                 self.ae(tm.actions, ['new_tab'])
                 self.ae(tm.current_keyboard_mode_name, 'outer' if parent else '')
 
         tm = TM('multi_key_hint_delay 0', 'map --when-focus-on 1 p>f new_tab')
         tm('p')
-        d.present()
         with patch.object(tm, 'match_windows', side_effect=ValueError), patch.object(tm, 'show_error') as error:
             self.ae(tm('f'), [False])
             error.assert_called_once()
@@ -1380,12 +1347,20 @@ class TestKeys(BaseTest):
         TM, d = self.hint_mappings()
         tm = TM('multi_key_hint_delay 0', 'map p>f new_tab')
         d.region.width = 0
+        self.ae(tm('p', 'esc'), [True, True])
+        self.assertFalse(tm.active_window.key_seqs)
         self.ae(tm('p', 'f'), [True, True])
         self.assertFalse(d.frames)
         d.region.width = 800
-        with patch.object(kh, 'Screen', side_effect=MemoryError), patch.object(kh, 'log_error') as log:
+        with patch.object(kh, 'Screen', side_effect=MemoryError), patch('kitty.utils.log_error') as log:
             self.ae(tm('p', 'f'), [True, True])
             self.ae(tm.actions, ['new_tab'])
+            log.assert_called_once()
+            self.ae(tm('p', 'esc'), [True, True])
+            self.assertFalse(tm.active_window.key_seqs)
+        with patch.object(kh, 'set_key_hint_render_data', side_effect=RuntimeError), patch('kitty.utils.log_error') as log:
+            self.ae(tm('p', 'esc'), [True, True])
+            self.assertFalse(tm.active_window.key_seqs)
             log.assert_called_once()
         self.assertFalse(d.frames)
 
@@ -1423,38 +1398,172 @@ class TestKeys(BaseTest):
         self.ae(kh.clipped('e\u0301中文', 3), 'e\u0301…')
         self.assertIsNone(kh.layout_hints(hints, 'p', True, 10, 2))
 
-    def test_key_hint_lifetime(self):
+    def test_key_hint_focus(self):
         TM, d = self.hint_mappings()
-        for change in ('focus', 'reload', 'window', 'popup', 'clear', 'cover', 'timeout'):
-            tm = TM('multi_key_hint_delay 100', 'map p>a>b new_tab', 'map --new-mode outer m')
+        tm = TM('multi_key_hint_delay 600', 'map_timeout 2', 'map p>f new_tab')
+        for key in ('esc', 'f'):
             tm('p')
-            timer = tm.key_hints.timer
-            if change == 'focus':
-                d.focused = False
-            elif change == 'reload':
-                tm.update_keymap()
-            elif change == 'window':
-                tm.active_window.id += 1
-            elif change == 'popup':
-                tm.active_window.is_modal_popup = True
-            elif change == 'clear':
-                tm.clear_keyboard_modes()
-            elif change == 'cover':
-                tm.push_keyboard_mode('outer')
-            else:
-                tm._on_mode_timeout(None)
-            d.fire(timer)
-            self.assertFalse(d.frames)
-            self.assertIsNone(tm.key_hints)
+            pending, expiry = tm.key_hints.timer, tm.mode_timeout_timer_id
+            d.focused = False
+            tm.sync_key_hints()
+            if key == 'esc':
+                d.fire(pending)
+                self.assertIsNone(d.screen)
             d.focused = True
+            tm.sync_key_hints()
+            if key == 'f':
+                self.ae(tm.key_hints.timer, pending)
+                d.fire(pending)
+            self.assertIn('New tab', d.frames[-1])
+            d.focused = False
+            tm.sync_key_hints()
+            self.assertIsNone(d.screen)
+            d.focused = True
+            tm.sync_key_hints()
+            self.assertIn('New tab', d.frames[-1])
+            self.ae(tm.mode_timeout_timer_id, expiry)
+            self.ae(tm(key), [True])
+            self.ae(tm.actions, [] if key == 'esc' else ['new_tab'])
+            self.assertFalse(tm.active_window.key_seqs)
+        tm('p')
+        d.focused = False
+        d.fire(tm.mode_timeout_timer_id)
+        d.focused = True
+        tm.sync_key_hints()
+        self.assertIsNone(d.screen)
+
         tm = TM('multi_key_hint_delay 0', 'map p>f new_tab')
         tm('p')
-        tm.cancel_key_hints(99)
-        self.assertIsNotNone(tm.key_hints)
+        screen = d.screen
+        tm.active_window.id += 1
+        tm.sync_key_hints()
+        self.assertIs(d.screen, screen)
+        tm.active_window.os_window_id = 42
+        d.region.width = 400
+        tm.sync_key_hints()
+        self.ae(d.targets[-2], (17, 0, 0))
+        self.assertIsNone(d.frames[-2])
+        self.ae(d.targets[-1][0], 42)
+        self.assertIsNot(d.screen, screen)
+        self.assertIn('New tab', d.frames[-1])
         tm.active_window.is_modal_popup = True
+        tm.sync_key_hints()
+        self.assertIsNone(d.screen)
         self.ae(tm('f'), [False])
-        self.assertIsNone(d.frames[-1])
         self.ae([k.key for k in tm.active_window.key_seqs], [ord('p')])
+
+    def test_key_hint_resize(self):
+        from unittest.mock import patch
+
+        from kitty.tabs import TabManager
+
+        TM, d = self.hint_mappings()
+        tm = TM('multi_key_hint_delay 600', 'map_timeout 2', 'map p>f new_tab')
+        manager = SimpleNamespace(tab_bar_hidden=True, tabs=[])
+        self.enterContext(patch('kitty.tabs.get_options', tm.get_options))
+        self.enterContext(patch('kitty.tabs.get_boss', return_value=SimpleNamespace(mappings=tm)))
+        TabManager.resize(manager)
+        self.assertFalse(d.timers)
+        tm('p')
+        pending, expiry = tm.key_hints.timer, tm.mode_timeout_timer_id
+        TabManager.resize(manager)
+        d.fire(tm.key_hints.resize_timer)
+        self.ae(tm.key_hints.timer, pending)
+        d.fire(pending)
+        original = d.targets[-1]
+        screen = d.screen
+        for height in (460, 480):
+            # Layout can change before a background launch restores focus.
+            window = tm.active_window
+            tm.active_window = None
+            count = len(d.timers)
+            TabManager.resize(manager)
+            TabManager.resize(manager, only_tabs=True)
+            self.ae(len(d.timers), count + 1)
+            self.assertIs(d.screen, screen)
+            timer = tm.key_hints.resize_timer
+            self.ae(d.timers[timer][1], 0)
+            tm.active_window = window
+            d.region.height = height
+            d.fire(timer)
+            self.ae(d.targets[-1][2], original[2] + height - 480)
+            self.assertIs(d.screen, screen)
+            self.ae(tm.mode_timeout_timer_id, expiry)
+
+        TabManager.resize(manager)
+        deferred = tm.key_hints.resize_timer
+        tm('esc')
+        d.fire(deferred)
+        self.assertIsNone(d.screen)
+
+        tm('p')
+        pending = tm.key_hints.timer
+        TabManager.resize(manager)
+        deferred = tm.key_hints.resize_timer
+        tm.options.multi_key_hint_delay = -1
+        tm.update_keymap()
+        d.fire(deferred)
+        d.fire(pending)
+        self.assertIsNone(d.screen)
+        tm.options.multi_key_hint_delay = 0
+        tm.update_keymap()
+        self.assertIsNotNone(d.screen)
+
+        TabManager.resize(manager)
+        tm.active_window = None
+        d.fire(tm.key_hints.resize_timer)
+        self.assertIsNone(d.screen)
+
+    def test_key_hint_lifetime(self):
+        TM, d = self.hint_mappings()
+        tm = TM('multi_key_hint_delay 600', 'map p>a>b new_tab', 'map --new-mode outer m')
+        tm('p')
+        old = tm.key_hints.timer
+        tm.clear_keyboard_modes()
+        tm('p')
+        pending = tm.key_hints.timer
+        d.fire(old)
+        tm.update_keymap()
+        tm.sync_key_hints()
+        self.ae(tm.key_hints.timer, pending)
+        self.ae(len(d.timers), 2)
+        self.assertIsNone(d.screen)
+        mode = tm.keyboard_mode_stack[-1]
+        tm.push_keyboard_mode('outer')
+        self.assertIsNone(tm.key_hints)
+        d.fire(pending)
+        self.assertIsNone(d.screen)
+        d.now += 0.4
+        tm.pop_keyboard_mode()
+        self.assertAlmostEqual(d.timers[tm.key_hints.timer][1], 0.2)
+        d.fire(tm.key_hints.timer)
+        tm.push_keyboard_mode('outer')
+        self.assertIsNone(d.screen)
+        tm.pop_keyboard_mode()
+        self.assertIn('More…', d.frames[-1])
+        self.assertIs(tm.keyboard_mode_stack[-1], mode)
+        self.ae([k.key for k in mode.sequence_keys], [ord('p')])
+        self.assertFalse(tm.actions)
+        tm('a')
+        self.assertIn('New tab', d.frames[-1])
+        tm.clear_keyboard_modes()
+        tm('p')
+        late = tm.key_hints.timer
+        d.now += 0.7
+        tm('a')
+        self.assertIsNone(tm.key_hints.timer)
+        self.assertIn('New tab', d.frames[-1])
+        frames = len(d.frames)
+        d.fire(late)
+        self.ae(len(d.frames), frames)
+        tm.clear_keyboard_modes()
+        self.assertIsNone(d.screen)
+
+    def test_key_hint_render_target(self):
+        self.assertFalse(defines.set_key_hint_render_data(0, None))
+        self.assertFalse(defines.set_key_hint_render_data(0, defines.Screen(None, 2, 20)))
+        with self.assertRaises(TypeError):
+            defines.set_key_hint_render_data(0, object())
 
     def test_mapping(self):
         Window, TM = self.mapping_classes()

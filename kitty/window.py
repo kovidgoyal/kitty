@@ -2116,11 +2116,14 @@ class Window:
             return False
 
     def focus_changed(self, focused: bool) -> None:
-        if self.destroyed or self.ignore_focus_changes or self.is_focused == focused:
+        if self.destroyed or self.ignore_focus_changes:
+            return
+        # An OS window can regain focus after this window already became active.
+        if get_options().multi_key_hint_delay >= 0:
+            get_boss().mappings.sync_key_hints()
+        if self.is_focused == focused:
             return
         self.is_focused = focused
-        if not focused:
-            get_boss().mappings.cancel_key_hints(self.id)
         call_watchers(weakref.ref(self), 'on_focus_change', {'focused': focused})
         for c in self.actions_on_focus_change:
             try:
@@ -2997,7 +3000,6 @@ class Window:
     def destroy(self, close_event: CloseEvent | None = None) -> None:
         from .remote_control import abort_active_streams_from
 
-        get_boss().mappings.cancel_key_hints(self.id)
         if close_event is None:
             close_event = {'reason': 'window', 'cause': 'closed', 'confirmed': self.close_confirmed}
         self.call_watchers(self.watchers.on_close, dict(close_event))

@@ -16,7 +16,7 @@ from .fast_data_types import (
     SingleKey,
     add_timer,
     is_os_window_focused,
-    key_hints_visible,
+    monotonic,
     remove_timer,
     set_key_hint_render_data,
     strip_kitty_ansi,
@@ -29,7 +29,7 @@ from .options.utils import KeyboardMode, KeyDefinition, KeyMap
 from .rgb import alpha_blend
 from .tab_bar import as_rgb, truncate_line
 from .types import human_repr_of_single_key, mod_to_names, run_once
-from .utils import color_as_int, log_error, sanitize_control_codes
+from .utils import color_as_int, sanitize_control_codes
 
 
 class Hint(NamedTuple):
@@ -190,75 +190,72 @@ def draw_hints(screen: Screen, layout: Layout, opts: Options) -> None:
 
 
 class KeyHints:
-    """One pending sequence. The keyboard mode owns the buffered keys and mappings."""
+    """Display the pending sequence at the top of the keyboard mode stack."""
 
-    def __init__(self, mappings: Mappings, mode: KeyboardMode, os_window_id: int, window_id: int):
+    def __init__(self, mappings: Mappings):
         self.mappings = mappings
-        self.mode = mode
-        self.os_window_id = os_window_id
-        self.window_id = window_id
+        self.os_window_id = 0
         self.timer: int | None = None
+        self.resize_timer: int | None = None
         self.screen: Screen | None = None
 
-    def cancel(self) -> None:
-        if self.timer is not None:
-            remove_timer(self.timer)
-            self.timer = None
+    def hide(self) -> None:
         if self.screen is not None:
-            set_key_hint_render_data(self.os_window_id, self.window_id, None)
+            set_key_hint_render_data(self.os_window_id, None)
             self.screen = None
 
-    def current(self) -> bool:
-        stack = self.mappings.keyboard_mode_stack
-        if self.mappings.key_hints is not self or not stack or stack[-1] is not self.mode:
-            return False
-        w = self.mappings.get_active_window()
-        return (
-            w is not None
-            and w.id == self.window_id
-            and w.os_window_id == self.os_window_id
-            and not w.is_modal_popup
-            and is_os_window_focused(self.os_window_id)
-        )
+    def cancel(self) -> None:
+        for timer in (self.timer, self.resize_timer):
+            if timer is not None:
+                remove_timer(timer)
+        self.timer = self.resize_timer = None
+        self.hide()
 
-    def visible(self) -> bool:
-        return self.screen is not None and self.current() and key_hints_visible(self.os_window_id, self.window_id)
-
-    def advance(self, delay: float) -> None:
-        if not self.current():
-            self.mappings.cancel_key_hints()
-            return
-        if not delay or self.visible():
-            self.show()
-            return
-        # Withdraw even a submitted frame if it hasn't been drawn yet.
-        self.cancel()
-        if not 0 < self.mode.timeout <= delay:
-            self.timer = add_timer(self.on_timer, delay, False)
+    def defer_sync(self) -> None:
+        # A new tab can still be under construction when the tab bar is resized.
+        if self.resize_timer is None:
+            self.resize_timer = add_timer(self.on_timer, 0, False)
 
     def on_timer(self, timer: int | None) -> None:
-        if timer is not None and self.timer == timer:
+        if timer is None:
+            return
+        if timer == self.timer:
             self.timer = None
-            self.show()
+        elif timer == self.resize_timer:
+            self.resize_timer = None
+        else:
+            return
+        self.mappings.sync_key_hints()
 
-    def show(self) -> None:
-        try:
-            if self.current() and self.render():
-                return
-        except Exception as err:
-            log_error(f'Failed to display multi-key hints: {err}')
-        if self.mappings.key_hints is self:
-            self.mappings.cancel_key_hints()
+    def sync(self, mode: KeyboardMode, delay: float, advanced: bool) -> None:
+        now = monotonic()
+        # Keep the deadline on the sequence so it survives a temporary mode change.
+        if mode.key_hint_deadline is None or (now < mode.key_hint_deadline and (advanced or not delay)):
+            mode.key_hint_deadline = now + delay
+        remaining = mode.key_hint_deadline - now
+        if self.timer is not None and (advanced or remaining <= 0):
+            remove_timer(self.timer)
+            self.timer = None
+        if remaining > 0:
+            if self.timer is None and not 0 < mode.timeout <= delay:
+                self.timer = add_timer(self.on_timer, remaining, False)
+        elif not self.render(mode):
+            self.hide()
 
-    def render(self) -> bool:
-        mode = self.mode
+    def render(self, mode: KeyboardMode) -> bool:
         if not mode.sequence_keys or not mode.keymap:
+            return False
+        w = self.mappings.get_active_window()
+        if w is None or w.is_modal_popup or not is_os_window_focused(w.os_window_id):
             return False
         # All remaining mappings passed the same focus condition at the prefix.
         # Recheck it once, without the dispatcher's error or mode stack side effects.
         condition = next(iter(mode.keymap.values()))[0].options.when_focus_on
-        if condition and self.mappings.get_active_window() not in self.mappings.match_windows(condition):
+        if condition and w not in self.mappings.match_windows(condition):
             return False
+        if self.os_window_id != w.os_window_id:
+            self.hide()
+            self.os_window_id = w.os_window_id
         region, _, _, _, cw, ch = viewport_for_window(self.os_window_id)
         if cw < 1 or ch < 1:
             return False
@@ -270,9 +267,11 @@ class KeyHints:
         layout = layout_hints(next_keys(mode, opts), prefix, can_cancel, region.width // cw, region.height // ch)
         if layout is None:
             return False
-        if self.screen is None:
-            self.screen = Screen(None, layout.lines, layout.columns, 0, cw, ch)
-        draw_hints(self.screen, layout, opts)
+        screen = self.screen or Screen(None, layout.lines, layout.columns, 0, cw, ch)
+        draw_hints(screen, layout, opts)
         x = region.left + (region.width - layout.columns * cw) // 2
         y = region.top + region.height - layout.lines * ch
-        return set_key_hint_render_data(self.os_window_id, self.window_id, self.screen, x, y)
+        if not set_key_hint_render_data(self.os_window_id, screen, x, y):
+            return False
+        self.screen = screen
+        return True

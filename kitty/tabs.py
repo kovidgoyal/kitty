@@ -2557,8 +2557,8 @@ class TabManager:  # {{{
         # The central region also changes when the tab bar appears or disappears.
         if get_options().multi_key_hint_delay >= 0:
             hints = get_boss().mappings.key_hints
-            if hints is not None and hints.os_window_id == self.os_window_id and hints.screen is not None:
-                hints.show()
+            if hints is not None:
+                hints.defer_sync()
         for tab in self.tabs:
             tab.relayout()
 

@@ -1439,8 +1439,8 @@ prepare_to_render_os_window(
             }
         }
     }
-    WindowRenderData *hints = &os_window->key_hints.render_data;
-    if (hints->screen && can_show_key_hints(os_window, os_window->key_hints.owner)) {
+    WindowRenderData *hints = &os_window->key_hint_render_data;
+    if (hints->screen && can_show_key_hints(os_window)) {
         // Allocate only when needed and with the correct GPU context current.
         if (hints->vao_idx < 0) hints->vao_idx = create_cell_vao();
         zero_at_ptr(&hints->screen->cursor_render_info);
@@ -1615,9 +1615,8 @@ render_prepared_os_window(
     if (!drew_base_rounded_borders) draw_rounded_borders(br, 0, br->num_base_rects, BORDER_ARGS, NULL);
     if (!drew_cursor_trail) draw_cursor_trail_if_needed(tab, active_window);
 #undef BORDER_ARGS
-    WindowRenderData *hints = &os_window->key_hints.render_data;
-    os_window->key_hints.drawn = hints->screen && hints->vao_idx >= 0 && can_show_key_hints(os_window, os_window->key_hints.owner);
-    if (os_window->key_hints.drawn) draw_cells(hints, os_window, true, true, false, NULL, NULL, now);
+    WindowRenderData *hints = &os_window->key_hint_render_data;
+    if (hints->screen && hints->vao_idx >= 0 && can_show_key_hints(os_window)) draw_cells(hints, os_window, true, true, false, NULL, NULL, now);
     setup_os_window_for_rendering(os_window, tab, active_window, false, now);
     if (global_state.thumbnail_callback.os_window == os_window->id) {
         const OSWindowRef ref = os_window_ref(os_window);

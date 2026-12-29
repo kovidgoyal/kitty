@@ -313,7 +313,7 @@ add_os_window(void) {
     zero_at_ptr(ans);
     ans->id = ++global_state.os_window_id_counter;
     ans->tab_bar_render_data.vao_idx = create_cell_vao();
-    ans->key_hints.render_data.vao_idx = -1;
+    ans->key_hint_render_data.vao_idx = -1;
     ans->background_opacity.alpha = OPT(background_opacity);
     ans->created_at = monotonic();
     init_shader_animation_state(ans);
@@ -653,10 +653,9 @@ free_gpu_resources_for_os_window(OSWindow *w) {
     Py_CLEAR(w->tab_bar_render_data.screen);
     if (w->tab_bar_render_data.vao_idx > -1) free_vao(w->tab_bar_render_data.vao_idx);
     w->tab_bar_render_data.vao_idx = -1;
-    Py_CLEAR(w->key_hints.render_data.screen);
-    w->key_hints.drawn = false;
-    if (w->key_hints.render_data.vao_idx > -1) free_vao(w->key_hints.render_data.vao_idx);
-    w->key_hints.render_data.vao_idx = -1;
+    Py_CLEAR(w->key_hint_render_data.screen);
+    if (w->key_hint_render_data.vao_idx > -1) free_vao(w->key_hint_render_data.vao_idx);
+    w->key_hint_render_data.vao_idx = -1;
     free_bgimage(&w->background_image.override, true);
     zero_at_ptr(&w->background_image);
     if (w->indirect_output.framebuffer_id) free_framebuffer(&w->indirect_output.framebuffer_id);
@@ -700,9 +699,8 @@ recreate_gpu_resources_for_os_window(OSWindow *w) {
     }
     if (w->tab_bar_render_data.vao_idx > -1) free_vao(w->tab_bar_render_data.vao_idx);
     w->tab_bar_render_data.vao_idx = -1;
-    if (w->key_hints.render_data.vao_idx > -1) free_vao(w->key_hints.render_data.vao_idx);
-    w->key_hints.render_data.vao_idx = -1;
-    w->key_hints.drawn = false;
+    if (w->key_hint_render_data.vao_idx > -1) free_vao(w->key_hint_render_data.vao_idx);
+    w->key_hint_render_data.vao_idx = -1;
     free_render_targets_for_os_window(w);
 
     // The new objects have no data, so it must all be sent again
@@ -719,7 +717,7 @@ recreate_gpu_resources_for_os_window(OSWindow *w) {
     }
     w->tab_bar_render_data.vao_idx = create_cell_vao();
     reload_screen_gpu_data(w->tab_bar_render_data.screen);
-    reload_screen_gpu_data(w->key_hints.render_data.screen);
+    reload_screen_gpu_data(w->key_hint_render_data.screen);
     create_render_targets_for_os_window(w);
     // Uniform buffer binding points are per context too
     bind_shader_globals_to_current_context();
@@ -1552,62 +1550,29 @@ PYWRAP1(set_tab_bar_render_data) {
     Py_RETURN_NONE;
 }
 
-static void
-update_key_hint_render_data(OSWindow *w, id_type owner, Screen *screen, WindowGeometry g) {
-    WindowRenderData *d = &w->key_hints.render_data;
-    // An in-place update leaves the previous frame visible until the next draw.
-    if (!screen || w->key_hints.owner != owner || d->screen != screen) w->key_hints.drawn = false;
-    if (screen) init_window_render_data(d, g, screen);
-    else Py_CLEAR(d->screen);
-    w->key_hints.owner = screen ? owner : 0;
-    w->needs_render = true;
-}
-
-// Exercise the same submission as a real window, without a GPU surface.
-PYWRAP1(test_key_hint_render_data) {
-    OSWindow w = {0};
-    id_type old_owner, owner;
-    PyObject *old_screen, *screen;
-    int drawn;
-    PA("KOpKO", &old_owner, &old_screen, &drawn, &owner, &screen);
-    if (old_screen != Py_None) update_key_hint_render_data(&w, old_owner, (Screen *)old_screen, (WindowGeometry){0});
-    w.key_hints.drawn = drawn;
-    update_key_hint_render_data(&w, owner, screen == Py_None ? NULL : (Screen *)screen, (WindowGeometry){0});
-    Py_CLEAR(w.key_hints.render_data.screen);
-    return PyBool_FromLong(w.key_hints.drawn);
-}
-
 PYWRAP1(set_key_hint_render_data) {
     extern PyTypeObject Screen_Type;
-    id_type os_window_id, owner;
+    id_type os_window_id;
     PyObject *obj;
     WindowGeometry g = {0};
-    PA("KKO|II", &os_window_id, &owner, &obj, &g.left, &g.top);
+    PA("KO|II", &os_window_id, &obj, &g.left, &g.top);
+    if (obj != Py_None && !PyObject_TypeCheck(obj, &Screen_Type)) return PyErr_Format(PyExc_TypeError, "Expected a Screen or None");
     OSWindow *w = os_window_for_id(os_window_id);
     if (!w) Py_RETURN_FALSE;
-    Screen *s = NULL;
     if (obj == Py_None) {
-        if (w->key_hints.owner != owner) Py_RETURN_FALSE;
+        Py_CLEAR(w->key_hint_render_data.screen);
     } else {
-        if (!PyObject_TypeCheck(obj, &Screen_Type)) return PyErr_Format(PyExc_TypeError, "Expected a Screen or None");
-        if (!w->gpu_surface || !can_show_key_hints(w, owner)) Py_RETURN_FALSE;
-        s = (Screen *)obj;
+        if (!w->gpu_surface || !can_show_key_hints(w)) Py_RETURN_FALSE;
+        Screen *s = (Screen *)obj;
         const uint64_t width = (uint64_t)s->columns * s->cell_size.width, height = (uint64_t)s->lines * s->cell_size.height;
         if (!width || !height || w->viewport_width <= 0 || w->viewport_height <= 0) Py_RETURN_FALSE;
         if (g.left + width > (unsigned)w->viewport_width || g.top + height > (unsigned)w->viewport_height) Py_RETURN_FALSE;
         g.right = g.left + width;
         g.bottom = g.top + height;
+        init_window_render_data(&w->key_hint_render_data, g, s);
     }
-    update_key_hint_render_data(w, owner, s, g);
+    w->needs_render = true;
     Py_RETURN_TRUE;
-}
-
-// A timer can fire before presentation is allowed by frame pacing.
-PYWRAP1(key_hints_visible) {
-    id_type os_window_id, owner;
-    PA("KK", &os_window_id, &owner);
-    OSWindow *w = os_window_for_id(os_window_id);
-    return PyBool_FromLong(w && w->key_hints.drawn && w->key_hints.owner == owner && can_show_key_hints(w, owner));
 }
 
 PYWRAP1(set_window_drag_overlay) {
@@ -2011,7 +1976,7 @@ PYWRAP1(os_window_font_size) {
         on_os_window_font_size_change(os_window, new_sz);
         send_prerendered_sprites_for_window(os_window);
         resize_screen(os_window, os_window->tab_bar_render_data.screen, false);
-        resize_screen(os_window, os_window->key_hints.render_data.screen, false);
+        resize_screen(os_window, os_window->key_hint_render_data.screen, false);
         for (size_t ti = 0; ti < os_window->num_tabs; ti++) {
             Tab *tab = os_window->tabs + ti;
             for (size_t wi = 0; wi < tab->num_windows; wi++) {
@@ -2656,8 +2621,6 @@ static PyMethodDef module_methods[] = {
     MW(test_sort_windows_by_stacking_order, METH_VARARGS),
     MW(set_tab_bar_render_data, METH_VARARGS),
     MW(set_key_hint_render_data, METH_VARARGS),
-    MW(test_key_hint_render_data, METH_VARARGS),
-    MW(key_hints_visible, METH_VARARGS),
     MW(set_window_title_bar_render_data, METH_VARARGS),
     MW(set_window_render_data, METH_VARARGS),
     MW(test_update_crop, METH_VARARGS),
