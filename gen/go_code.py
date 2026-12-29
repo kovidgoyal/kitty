@@ -756,7 +756,7 @@ def launch_options_taking_values() -> str:
 
 
 def generate_constants() -> str:
-    from kittens.hints.main import DEFAULT_REGEX
+    from kittens.hints.main import CHOOSE_ENTRY_PROCESSOR, DEFAULT_REGEX
     from kittens.query_terminal.main import all_queries
     from kitty.colors import ThemeFile
     from kitty.config import option_names_for_completion
@@ -795,6 +795,7 @@ var IsFrozenBuild string = ""
 var IsStandaloneBuild string = ""
 const HandleTermiosSignals = {Mode.HANDLE_TERMIOS_SIGNALS.value[0]}
 const HintsDefaultRegex = `{DEFAULT_REGEX}`
+const HintsChooseEntryProcessor = "{CHOOSE_ENTRY_PROCESSOR}"
 const DefaultTermName = `{Options.term}`
 const DefaultUrlStyle = `{url_style}`
 const DefaultUrlColor = `{Options.url_color.as_sharp}`

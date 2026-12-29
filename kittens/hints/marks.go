@@ -724,8 +724,9 @@ func mark_words(text string, opts *Options) (ans []Mark) {
 	return
 }
 
-// The value of --customize-processing used by Boss.choose_entry()
-const CHOOSE_ENTRY_PROCESSOR = "::choose_entry::"
+// The value of --customize-processing sent by a kitty that was started before it was upgraded, it is still running
+// the old Boss.choose_entry() but runs the new kitten
+const legacy_choose_entry_processor = "::import::kitty.choose_entry"
 
 // Mark the entries in the text created by Boss.choose_entry(). The lines after the title are the entries, only those
 // that start with a colon can be chosen, but all of them are counted, so that the numbers of the entries are stable.
@@ -810,7 +811,7 @@ func find_marks(text string, opts *Options, cli_args ...string) (sanitized_text 
 		return nil
 	}
 
-	if opts.CustomizeProcessing == CHOOSE_ENTRY_PROCESSOR {
+	if opts.CustomizeProcessing == kitty.HintsChooseEntryProcessor || opts.CustomizeProcessing == legacy_choose_entry_processor {
 		// not a Python processor, as starting the Python interpreter takes longer than everything else in this kitten
 		ans = mark_choose_entry(sanitized_text)
 	} else if opts.CustomizeProcessing != "" {

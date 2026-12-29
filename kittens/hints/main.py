@@ -16,6 +16,8 @@ from kitty.utils import get_editor, resolve_custom_file
 from ..tui.handler import result_handler
 
 DEFAULT_REGEX = r'(?m)^\s*(.+?)\s*$'
+# The value of --customize-processing used by Boss.choose_entry(), handled by the kitten itself, without Python
+CHOOSE_ENTRY_PROCESSOR = '::choose_entry::'
 
 
 def load_custom_processor(customize_processing: str) -> Any:

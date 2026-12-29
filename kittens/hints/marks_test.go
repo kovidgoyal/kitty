@@ -261,7 +261,7 @@ def mark(text, args, Mark, extra_cli_args, *a):
 func TestHintChooseEntry(t *testing.T) {
 	type entry struct {
 		Text  string
-		Index any
+		Index int
 	}
 	// the text is what Boss.choose_entry() creates
 	for _, x := range []struct {
@@ -275,11 +275,11 @@ func TestHintChooseEntry(t *testing.T) {
 		// longer than the width of the window
 		{"title\r\n \r\n: " + strings.Repeat("a", 50) + "\r\n: two", []entry{{": " + strings.Repeat("a", 50), 0}, {": two", 1}}},
 	} {
-		text, marks, index_map, err := find_marks(convert_text(x.text, 20), &Options{Ascending: true, CustomizeProcessing: CHOOSE_ENTRY_PROCESSOR})
+		text, marks, index_map, err := find_marks(convert_text(x.text, 20), &Options{Ascending: true, CustomizeProcessing: kitty.HintsChooseEntryProcessor})
 		if err != nil {
 			t.Fatalf("%#v failed with error: %s", x.text, err)
 		}
-		actual := utils.Map(func(m Mark) entry { return entry{m.Text, m.Groupdict["index"]} }, marks)
+		actual := utils.Map(func(m Mark) entry { return entry{m.Text, m.Groupdict["index"].(int)} }, marks)
 		if diff := cmp.Diff(x.expected, actual); diff != "" {
 			t.Fatalf("%#v failed:\n%s", x.text, diff)
 		}
@@ -292,8 +292,12 @@ func TestHintChooseEntry(t *testing.T) {
 			}
 		}
 	}
+	// sent by a kitty that was started before it was upgraded
+	if _, marks, _, err := find_marks(convert_text("title\r\n \r\n: one", 20), &Options{CustomizeProcessing: legacy_choose_entry_processor}); err != nil || len(marks) != 1 {
+		t.Fatalf("The old processor value failed with marks: %#v and error: %v", marks, err)
+	}
 	var e *ErrNoMatches
-	if _, _, _, err := find_marks(convert_text("title\r\n \r\nCurrent tab: x", 20), &Options{CustomizeProcessing: CHOOSE_ENTRY_PROCESSOR}); !errors.As(err, &e) {
+	if _, _, _, err := find_marks(convert_text("title\r\n \r\nCurrent tab: x", 20), &Options{CustomizeProcessing: kitty.HintsChooseEntryProcessor}); !errors.As(err, &e) {
 		t.Fatalf("Did not get a no matches error when there is nothing to choose: %v", err)
 	}
 }

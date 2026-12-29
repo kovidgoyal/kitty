@@ -4636,9 +4636,11 @@ class Boss:
         def done2(target_window_id: int, self: Boss) -> None:
             callback(ans)
 
+        from kittens.hints.main import CHOOSE_ENTRY_PROCESSOR
+
         q = self.run_kitten_with_metadata(
             'hints',
-            args=('--ascending', '--customize-processing=::choose_entry::', '--window-title', title, *(hints_args or ())),
+            args=('--ascending', f'--customize-processing={CHOOSE_ENTRY_PROCESSOR}', '--window-title', title, *(hints_args or ())),
             input_data='\r\n'.join(lines).encode('utf-8'),
             window=window,
             custom_callback=done,
