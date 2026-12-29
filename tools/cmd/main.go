@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 
 	"github.com/kovidgoyal/kitty/kittens/ssh"
@@ -17,6 +19,13 @@ import (
 )
 
 func KittenMain(args ...string) int {
+	if os.Getenv("GOGC") == "" {
+		// Most kittens exit before allocating much so collecting garbage at the default
+		// minimum heap size of 4MB only slows them down. After the first collection the
+		// default behavior is restored.
+		orig := debug.SetGCPercent(1600)
+		runtime.SetFinalizer(new([16]byte), func(*[16]byte) { debug.SetGCPercent(orig) })
+	}
 	defer utils.WaitForAtexitWorkerToFinish()
 	krm := os.Getenv("KITTY_KITTEN_RUN_MODULE")
 	os.Unsetenv("KITTY_KITTEN_RUN_MODULE")
