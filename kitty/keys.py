@@ -188,6 +188,10 @@ class Mappings:
             self.key_hints.cancel()
             self.key_hints = None
 
+    def defer_key_hint_sync(self) -> None:
+        if self.key_hints is not None:
+            self.key_hints.defer_sync()
+
     def _start_mode_timeout(self, mode: KeyboardMode) -> None:
         if mode.timeout > 0:
             from .fast_data_types import add_timer

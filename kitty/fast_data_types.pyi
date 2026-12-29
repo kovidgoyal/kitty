@@ -1558,6 +1558,9 @@ def set_tab_bar_render_data(os_window_id: int, screen: Screen, left: int, top: i
     pass
 
 def set_key_hint_render_data(os_window_id: int, screen: Screen | None, left: int = 0, top: int = 0) -> bool: ...
+def test_key_hint_geometry(
+    screen: Screen, viewport_width: int, viewport_height: int, focused: bool, has_modal_popup: bool, left: int, top: int, /
+) -> tuple[int, int, int, int] | None: ...
 def set_window_title_bar_render_data(os_window_id: int, tab_id: int, window_id: int, screen: Screen, left: int, top: int, right: int, bottom: int) -> None:
     pass
 

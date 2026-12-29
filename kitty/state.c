@@ -1550,25 +1550,44 @@ PYWRAP1(set_tab_bar_render_data) {
     Py_RETURN_NONE;
 }
 
+static bool
+key_hint_geometry(const OSWindow *w, const Screen *s, unsigned left, unsigned top, WindowGeometry *g) {
+    const uint64_t width = (uint64_t)s->columns * s->cell_size.width, height = (uint64_t)s->lines * s->cell_size.height;
+    if (!can_show_key_hints(w) || !width || !height || w->viewport_width <= 0 || w->viewport_height <= 0) return false;
+    if (left + width > (unsigned)w->viewport_width || top + height > (unsigned)w->viewport_height) return false;
+    *g = (WindowGeometry){.left = left, .top = top, .right = left + width, .bottom = top + height};
+    return true;
+}
+
+PYWRAP1(test_key_hint_geometry) {
+    extern PyTypeObject Screen_Type;
+    Screen *s;
+    int viewport_width, viewport_height, focused, has_modal_popup;
+    unsigned left, top;
+    PA("O!iippII", &Screen_Type, &s, &viewport_width, &viewport_height, &focused, &has_modal_popup, &left, &top);
+    Window window = {.id = 1};
+    Tab tab = {.windows = &window, .num_windows = 1, .modal_window_id = has_modal_popup ? window.id : 0};
+    OSWindow w = {.tabs = &tab, .num_tabs = 1, .viewport_width = viewport_width, .viewport_height = viewport_height, .is_focused = focused};
+    WindowGeometry g;
+    if (!key_hint_geometry(&w, s, left, top, &g)) Py_RETURN_NONE;
+    return Py_BuildValue("IIII", g.left, g.top, g.right, g.bottom);
+}
+
 PYWRAP1(set_key_hint_render_data) {
     extern PyTypeObject Screen_Type;
     id_type os_window_id;
     PyObject *obj;
-    WindowGeometry g = {0};
-    PA("KO|II", &os_window_id, &obj, &g.left, &g.top);
+    unsigned left = 0, top = 0;
+    PA("KO|II", &os_window_id, &obj, &left, &top);
     if (obj != Py_None && !PyObject_TypeCheck(obj, &Screen_Type)) return PyErr_Format(PyExc_TypeError, "Expected a Screen or None");
     OSWindow *w = os_window_for_id(os_window_id);
     if (!w) Py_RETURN_FALSE;
     if (obj == Py_None) {
         Py_CLEAR(w->key_hint_render_data.screen);
     } else {
-        if (!w->gpu_surface || !can_show_key_hints(w)) Py_RETURN_FALSE;
         Screen *s = (Screen *)obj;
-        const uint64_t width = (uint64_t)s->columns * s->cell_size.width, height = (uint64_t)s->lines * s->cell_size.height;
-        if (!width || !height || w->viewport_width <= 0 || w->viewport_height <= 0) Py_RETURN_FALSE;
-        if (g.left + width > (unsigned)w->viewport_width || g.top + height > (unsigned)w->viewport_height) Py_RETURN_FALSE;
-        g.right = g.left + width;
-        g.bottom = g.top + height;
+        WindowGeometry g;
+        if (!w->gpu_surface || !key_hint_geometry(w, s, left, top, &g)) Py_RETURN_FALSE;
         init_window_render_data(&w->key_hint_render_data, g, s);
     }
     w->needs_render = true;
@@ -2621,6 +2640,7 @@ static PyMethodDef module_methods[] = {
     MW(test_sort_windows_by_stacking_order, METH_VARARGS),
     MW(set_tab_bar_render_data, METH_VARARGS),
     MW(set_key_hint_render_data, METH_VARARGS),
+    MW(test_key_hint_geometry, METH_VARARGS),
     MW(set_window_title_bar_render_data, METH_VARARGS),
     MW(set_window_render_data, METH_VARARGS),
     MW(test_update_crop, METH_VARARGS),

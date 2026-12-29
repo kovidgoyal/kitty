@@ -123,6 +123,37 @@ def clipped(text: str, width: int) -> str:
     return truncate_line(text, width) if wcswidth(text) > width else text
 
 
+def elide_middle(text: str, width: int) -> str:
+    tail_width = (width - 1) // 2
+    start = len(text)
+    while start and wcswidth(text[start - 1 :]) <= tail_width:
+        start -= 1
+    # A combining character must not be separated from its base
+    while start < len(text) and not wcswidth(text[start]):
+        start += 1
+    return truncate_line(text, width - wcswidth(text[start:])) + text[start:]
+
+
+def fit_widths(wanted: list[int], total: int) -> list[int]:
+    # Columns needing less than an equal share leave their spare space to the others
+    ans = list(wanted)
+    for n, i in enumerate(sorted(range(len(wanted)), key=wanted.__getitem__)):
+        ans[i] = min(wanted[i], total // (len(wanted) - n))
+        total -= ans[i]
+    return ans
+
+
+def fit_labels(labels: list[tuple[str, int]]) -> list[str]:
+    ans = []
+    for label, room in labels:
+        shown = clipped(label, room)
+        # Keep the end of the label when clipping it would make it look like another one
+        if shown != label and any(other != label and other.startswith(shown.removesuffix('…')) for other, _ in labels):
+            shown = elide_middle(label, room)
+        ans.append(shown)
+    return ans
+
+
 class Layout(NamedTuple):
     columns: int
     lines: int
@@ -146,7 +177,7 @@ def layout_hints(hints: list[Hint], prefix: str, can_cancel: bool, width: int, h
     widths = [k + 3 + max(wcswidth(h.label) for h in col) for k, col in zip(key_widths, columns)]
     extra = width - sum(widths)
     if extra < 0:
-        widths = [width // len(columns)] * len(columns)
+        widths = fit_widths(widths, width)
     else:
         widths = [w + extra // len(columns) for w in widths]
     # Reserve a wide prefix character and an ellipsis, plus padding and a gap.
@@ -162,11 +193,12 @@ def layout_hints(hints: list[Hint], prefix: str, can_cancel: bool, width: int, h
     spans = [(1, 0, clipped(prefix, width - wcswidth(right) - 3), True)]
     if right:
         spans.append((width - wcswidth(right) - 1, 0, right, False))
+    labels = iter(fit_labels([(h.label, w - k - 3) for col, k, w in zip(columns, key_widths, widths) for h in col]))
     x = 1
     for col, k, w in zip(columns, key_widths, widths):
         for y, h in enumerate(col, 1):
             spans.append((x, y, h.name, True))
-            spans.append((x + k + 1, y, clipped(h.label, w - k - 3), False))
+            spans.append((x + k + 1, y, next(labels), False))
         x += w
     return Layout(width, lines + 1, spans)
 

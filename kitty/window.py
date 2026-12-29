@@ -1768,7 +1768,14 @@ class Window:
             return True
         return get_boss().child_monitor.needs_write_reply(self.id, data.encode('utf-8'))
 
+    def match_state_changed(self) -> None:
+        # The --when-focus-on condition of a pending shortcut can depend on it.
+        # Deferred as this window may still be under construction.
+        if get_options().multi_key_hint_delay >= 0:
+            get_boss().mappings.defer_key_hint_sync()
+
     def title_updated(self) -> None:
+        self.match_state_changed()
         update_window_title(self.os_window_id, self.tab_id, self.id, self.title)
         t = self.tabref()
         if t is not None:
@@ -1831,6 +1838,7 @@ class Window:
             self.call_watchers(self.watchers.on_set_user_var, {'key': key, 'value': None})
         if self.child.domain_address:
             get_boss().domains.on_layout_change()
+        self.match_state_changed()
 
     # screen callbacks {{{
 

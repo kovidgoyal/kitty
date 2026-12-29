@@ -1565,6 +1565,62 @@ class TestKeys(BaseTest):
         with self.assertRaises(TypeError):
             defines.set_key_hint_render_data(0, object())
 
+        geometry = defines.test_key_hint_geometry
+        screen = defines.Screen(None, 2, 20, 0, 10, 20)
+        self.ae(geometry(screen, 200, 100, True, False, 0, 60), (0, 60, 200, 100))
+        for args in (
+            (200, 100, False, False, 0, 0),  # unfocused
+            (200, 100, True, True, 0, 0),  # modal popup
+            (199, 100, True, False, 0, 0),  # too wide
+            (200, 100, True, False, 1, 0),
+            (200, 100, True, False, 0, 61),
+            (0, 0, True, False, 0, 0),
+        ):
+            with self.subTest(args=args):
+                self.assertIsNone(geometry(screen, *args))
+
+    def test_key_hint_match_state_changes(self):
+        from unittest.mock import patch
+
+        from kitty.window import Window
+
+        TM, d = self.hint_mappings()
+        tm = TM('multi_key_hint_delay 0', 'map --when-focus-on 1 p>f new_tab')
+        self.enterContext(patch('kitty.window.get_options', tm.get_options))
+        self.enterContext(patch('kitty.window.get_boss', return_value=SimpleNamespace(mappings=tm)))
+        window = SimpleNamespace(user_vars={}, watchers=SimpleNamespace(on_set_user_var=[]), child=SimpleNamespace(domain_address=''))
+        window.call_watchers = lambda *a: None
+        window.match_state_changed = lambda: Window.match_state_changed(window)
+        window.match_state_changed()
+        self.assertFalse(d.timers)
+        tm('p')
+        for matches in (False, True):
+            tm.windows[:] = [tm.active_window] if matches else []
+            Window.set_user_var(window, 'x', str(matches))
+            d.fire(tm.key_hints.resize_timer)
+            self.ae(d.screen is not None, matches)
+
+    def test_key_hint_clipped_labels(self):
+        from kitty import key_hints as kh
+
+        def labels(width, *texts):
+            hints = [kh.Hint(defines.SingleKey(), str(i), text, False) for i, text in enumerate(texts)]
+            layout = kh.layout_hints(hints, 'p', True, width, 24)
+            return [text for x, y, text, bold in layout.spans if y and not bold]
+
+        log, status = (f'launch --location=vsplit --cwd=current git {x}' for x in ('log --oneline', 'status --short'))
+        # The short column leaves its spare space to the long one
+        self.ae(labels(100, log, status, 'x', 'y'), [log, status, 'x', 'y'])
+        # Labels that would look the same when clipped keep their ends
+        shown = labels(40, log, status)
+        self.assertTrue(shown[0].endswith('--oneline'), shown)
+        self.assertTrue(shown[1].endswith('--short'), shown)
+        for text in shown:
+            self.assertTrue(text.startswith('launch'), text)
+            self.assertLessEqual(defines.wcswidth(text), 36)
+        self.assertTrue(labels(40, log, 'x')[0].endswith('…'))
+        self.ae(kh.elide_middle('abc中e\u0301', 4), 'ab…e\u0301')
+
     def test_mapping(self):
         Window, TM = self.mapping_classes()
         af = self.assertFalse
