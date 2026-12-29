@@ -370,8 +370,10 @@ func TestDomainMuxKeepalive(t *testing.T) {
 	m.expect_greeting()
 	expect_mux_result(t, m.result, err_peer_is_silent.Error())
 
-	// one that is merely idle, the time is large enough for a busy computer
-	k.dead_after = 250 * time.Millisecond
+	// one that is merely idle. A busy computer can stall for longer than
+	// dead_after, which has to be detected the same way as sleep, so as with the
+	// default settings the gap that counts as sleep must be shorter than dead_after.
+	k.dead_after, k.dead_after_wakeup = 250*time.Millisecond, 250*time.Millisecond
 	pair := new_mux_pair(t, k)
 	time.Sleep(3 * k.dead_after / 2)
 	client, daemon := pair.open()
