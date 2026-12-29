@@ -41,8 +41,12 @@ func humanize_bytes(s uint64, base float64, sizes []string, sep string) string {
 		return fmt.Sprintf("%d%sB", s, sep)
 	}
 	e := math.Floor(logn(float64(s), base))
-	suffix := sizes[int(e)]
 	val := math.Floor(float64(s)/math.Pow(base, e)*10+0.5) / 10
+	if val >= base-0.5 { // would be printed as 1000 or 1024 of the unit
+		e++
+		val = math.Floor(float64(s)/math.Pow(base, e)*10+0.5) / 10
+	}
+	suffix := sizes[int(e)]
 	f := "%.0f%s%s"
 	if val < 10 {
 		f = "%.1f%s%s"
