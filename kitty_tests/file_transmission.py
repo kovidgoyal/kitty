@@ -934,16 +934,23 @@ class TestFileTransmission(BaseTest):
 
     def test_transfer_receive_source_removed(self):
         self.direction_receive = True
-        src, dest = Path(self.tdir) / 'rotating.log', Path(self.tdir) / 'received'
-        src.write_bytes(b'new')
-        dest.write_bytes(b'original')
-        with self.run_kitten(['--confirm-paths', str(src), str(dest)]) as pty, pty:
+        src, dest = Path(self.tdir) / 'source', Path(self.tdir) / 'dest'
+        src.mkdir()
+        dest.mkdir()
+        for name in ('kept', 'removed'):
+            (src / name).write_bytes(b'new')
+            (dest / name).write_bytes(b'original')
+        with self.run_kitten(['--confirm-paths', str(src / 'kept'), str(src / 'removed'), str(dest) + '/']) as pty, pty:
             pty.wait_till(lambda: 'to continue or' in pty.screen_contents())
-            src.unlink()
+            (src / 'removed').unlink()
             pty.write_to_child('y')
             pty.wait_till_child_exits(require_exit_code=1)
-            self.assertIn('ENOENT', pty.screen_contents())
-        self.ae(dest.read_bytes(), b'original')
+            # the screen wraps long lines
+            screen = pty.screen_contents().replace('\n', '')
+            self.assertIn('File not found', screen)
+            self.assertIn('only 1 of 2 files were received', screen)
+        self.ae((dest / 'kept').read_bytes(), b'new')
+        self.ae((dest / 'removed').read_bytes(), b'original')
 
     def test_transfer_receive_readonly_directory(self):
         self.direction_receive = True

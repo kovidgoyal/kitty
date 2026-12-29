@@ -888,6 +888,41 @@ func (self *manager) finalize_transfer() (err error) {
 	return
 }
 
+// terminal_failure is a failure reported by the terminal while transferring
+// data. The terminal discards the transfer before reporting it, so there is
+// nothing to cancel.
+type terminal_failure struct{ msg string }
+
+func (self *terminal_failure) Error() string { return self.msg }
+
+func describe_status(status string) string {
+	code, _, _ := strings.Cut(status, `:`)
+	switch code {
+	case `ENOENT`:
+		return `File not found`
+	case `EACCES`, `EPERM`:
+		return `Permission denied`
+	}
+	return status
+}
+
+func (self *manager) failure_from_terminal(ftc *FileTransmissionCommand) error {
+	msg := describe_status(ftc.Status)
+	if f, found := self.files_to_be_transferred[ftc.File_id]; found {
+		msg = fmt.Sprintf(`Failed to receive %s: %s`, f.display_name, msg)
+	}
+	total := 0
+	for _, f := range self.files {
+		if f.ftype != FileType_directory && f.ftype != FileType_link {
+			total++
+		}
+	}
+	if received := total - len(self.files_to_be_transferred); received > 0 {
+		msg += fmt.Sprintf("\nThe transfer is incomplete, only %d of %d files were received", received, total)
+	}
+	return &terminal_failure{msg}
+}
+
 func (self *manager) on_file_transfer_response(ftc *FileTransmissionCommand) (err error) {
 	switch self.state {
 	case state_waiting_for_permission:
@@ -940,10 +975,7 @@ func (self *manager) on_file_transfer_response(ftc *FileTransmissionCommand) (er
 		}
 	case state_transferring:
 		if ftc.Action == Action_status && ftc.Status != `OK` {
-			if f, found := self.files_to_be_transferred[ftc.File_id]; found {
-				return fmt.Errorf(`Failed to receive %s: %s`, f.display_name, ftc.Status)
-			}
-			return errors.New(ftc.Status)
+			return self.failure_from_terminal(ftc)
 		}
 		if ftc.Action == Action_data || ftc.Action == Action_end_data {
 			f, found := self.files_to_be_transferred[ftc.File_id]
@@ -1060,7 +1092,8 @@ func files_for_receive(opts *Options, dest string, files []*remote_file, remote_
 				spec_paths[i] = filepath.Join("~", b)
 			}
 		}
-		for spec_id, files_for_spec := range spec_map {
+		for spec_id := range specs {
+			files_for_spec := spec_map[spec_id]
 			spec := spec_paths[spec_id]
 			tree := make_tree(files_for_spec, filepath.Dir(expand_home(spec)))
 			if err = walk_tree(tree, func(x *tree_node) error {
@@ -1076,7 +1109,8 @@ func files_for_receive(opts *Options, dest string, files []*remote_file, remote_
 			number_of_source_files += len(x)
 		}
 		dest_is_dir := strings.HasSuffix(dest, "/") || number_of_source_files > 1 || isdir(dest)
-		for _, files_for_spec := range spec_map {
+		for spec_id := range specs {
+			files_for_spec := spec_map[spec_id]
 			if dest_is_dir {
 				dest_path := filepath.Join(dest, filepath.Base(files_for_spec[0].remote_path))
 				tree := make_tree(files_for_spec, filepath.Dir(expand_home(dest_path)))
@@ -1217,6 +1251,12 @@ func (self *handler) on_file_transfer_response(ftc *FileTransmissionCommand) (er
 			// terminal will not respond to cancel request
 			return fmt.Errorf("Permission denied by user")
 		}
+		var failure *terminal_failure
+		if errors.As(merr, &failure) {
+			self.print_err(failure)
+			self.lp.Quit(1)
+			return
+		}
 		self.abort_with_error(merr)
 		return
 	}
@@ -1225,10 +1265,7 @@ func (self *handler) on_file_transfer_response(ftc *FileTransmissionCommand) (er
 			self.print_err(fmt.Errorf(`Failed to process some sources:`))
 			for spec_id, msg := range self.manager.failed_specs {
 				spec := self.manager.spec[spec_id]
-				if strings.HasPrefix(msg, `ENOENT:`) {
-					msg = `File not found`
-				}
-				self.lp.Println(fmt.Sprintf(`  %s: %s`, utils.SanitizeName(spec), utils.SanitizeText(msg)))
+				self.lp.Println(fmt.Sprintf(`  %s: %s`, utils.SanitizeName(spec), utils.SanitizeText(describe_status(msg))))
 			}
 			self.abort_with_error(nil)
 			return

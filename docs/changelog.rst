@@ -285,6 +285,9 @@ Detailed list of changes
 - Fix color mapping for colors in OKLCH and CIE LAB formats to match the CSS
   spec exactly, as documented
 
+- transfer kitten: Fix receiving hanging when a file is removed or cannot be
+  read after the transfer starts (:pull:`11279`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
