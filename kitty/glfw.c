@@ -4111,12 +4111,20 @@ cocoa_frame_request_callback(GLFWwindow *window) {
     }
 }
 
+// The maximum time parsing output and drawing can take for render frames to be delayed, see MAX_FRAME_DELAY in cocoa_displaylink.m
+#define MAX_CPU_TIME_FOR_DELAYED_FRAMES (3 * MONOTONIC_T_1e6 / 2)
+// The time needed to show a frame after the GPU has finished drawing it
+#define FRAME_PRESENTATION_MARGIN (MONOTONIC_T_1e6 / 2)
+// Do not delay frames for this long after one that took too long
+#define SLOW_RENDER_COOLDOWN (20 * MONOTONIC_T_1e6)
+
 void
 request_frame_render(OSWindow *w) {
-    // Frames that take long would miss the next refresh if started late
-    const monotonic_t now = monotonic();
-    if (now - w->last_render_frame_received_at > 3 * MONOTONIC_T_1e6 / 2) w->last_slow_render_at = now;
-    const bool without_delay = now - w->last_slow_render_at < 20 * MONOTONIC_T_1e6 || w->shader_anim.has_active_shaders;
+    // Frames that take long would miss the next refresh if started late. Frames are delayed by at most half a refresh.
+    const monotonic_t now = monotonic(), cpu_time = now - w->last_render_frame_received_at, period = glfwCocoaGetFramePeriod(w->handle);
+    if (cpu_time > MAX_CPU_TIME_FOR_DELAYED_FRAMES || (period > 0 && cpu_time + gpu_surface_gpu_time(w->gpu_surface) + FRAME_PRESENTATION_MARGIN > period / 2))
+        w->last_slow_render_at = now;
+    const bool without_delay = now - w->last_slow_render_at < SLOW_RENDER_COOLDOWN || w->shader_anim.has_active_shaders;
     glfwCocoaRequestRenderFrame(w->handle, w->last_rendered_at, without_delay, cocoa_frame_request_callback);
     // Track the oldest unanswered request, so that a display link that has
     // stopped delivering frames is detected even though frames are

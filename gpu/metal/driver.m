@@ -276,6 +276,7 @@ kitty_gpu_driver_load(uint32_t api_version, const GPUDriverInitParams *params, G
         F(get_current_surface),
         F(surface_resize),
         F(surface_is_ready),
+        F(surface_gpu_time),
         F(surface_present),
         F(surface_set_swap_interval),
         F(surface_native_changed),

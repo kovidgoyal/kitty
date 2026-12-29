@@ -215,6 +215,8 @@ typedef struct RenderImage {
 @interface PresentationLag : NSObject {
     FrameLag lag;
     _Atomic CFTimeInterval skip_requested_at;
+  @public
+    _Atomic CFTimeInterval gpu_time;
 }
 - (void)frameCommittedAt:(CFTimeInterval)committed shownAt:(CFTimeInterval)shown;
 - (bool)takeSkip;
@@ -438,6 +440,7 @@ bool make_surface_current(void *driver, gpu_surface_t surface);
 gpu_surface_t get_current_surface(void *driver);
 void surface_resize(void *driver, gpu_surface_t surface, uint32_t width, uint32_t height);
 bool surface_is_ready(void *driver, gpu_surface_t surface, bool *skip_refresh);
+double surface_gpu_time(void *driver, gpu_surface_t surface);
 bool surface_present(void *driver, gpu_surface_t surface);
 void surface_set_swap_interval(void *driver, gpu_surface_t surface, int interval);
 void surface_native_changed(void *driver, gpu_surface_t surface);

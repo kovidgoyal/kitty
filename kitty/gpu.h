@@ -129,6 +129,11 @@ gpu_surface_is_ready(gpu_surface_t surface, bool *skip_refresh) {
     return !A.surface_is_ready || A.surface_is_ready(D, surface, skip_refresh);
 }
 
+static inline monotonic_t
+gpu_surface_gpu_time(gpu_surface_t surface) {
+    return A.surface_gpu_time ? s_double_to_monotonic_t(A.surface_gpu_time(D, surface)) : 0;
+}
+
 static inline bool
 gpu_surface_present(gpu_surface_t surface) {
     return A.surface_present(D, surface);

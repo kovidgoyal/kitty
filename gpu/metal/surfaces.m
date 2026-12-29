@@ -17,14 +17,18 @@ choose_native_visual(void *driver UNUSED, const GPUNativeWindow *native UNUSED, 
     return true;
 }
 
+// Ignore requests to skip a refresh that are older than this as the output that was late might have ended
+#define SKIP_REQUEST_TIMEOUT 0.05
+// Drawables are acquired in advance only when frames are presented more often than this
+#define QUICK_SUCCESSION_INTERVAL 0.06
+
 @implementation PresentationLag
 - (void)frameCommittedAt:(CFTimeInterval)committed shownAt:(CFTimeInterval)shown {
     if (frame_shown(&lag, committed, shown)) atomic_store(&skip_requested_at, CACurrentMediaTime());
 }
 - (bool)takeSkip {
     const CFTimeInterval at = atomic_exchange(&skip_requested_at, 0);
-    // The output that was late might have ended
-    return at > 0 && CACurrentMediaTime() - at < 0.05;
+    return at > 0 && CACurrentMediaTime() - at < SKIP_REQUEST_TIMEOUT;
 }
 @end
 
@@ -85,6 +89,12 @@ surface_is_ready(void *driver, gpu_surface_t surface, bool *skip_refresh) {
     acquire_next_drawable(s); // the last attempt timed out
     release_unused_drawables_later(driver);
     return false;
+}
+
+double
+surface_gpu_time(void *driver UNUSED, gpu_surface_t surface) {
+    Surface *s = AS_SURFACE(surface);
+    return s ? atomic_load(&s->lag->gpu_time) : 0;
 }
 
 // Update the properties of the layer that depend on the window
@@ -243,13 +253,14 @@ surface_present(void *driver, gpu_surface_t surface) {
         PresentationLag *lag = s->lag;
         const CFTimeInterval now = CACurrentMediaTime();
         if (s->swap_interval > 0) [s->drawable addPresentedHandler:^(id<MTLDrawable> x) { [lag frameCommittedAt:now shownAt:[x presentedTime]]; }];
+        [command_buffer(d) addCompletedHandler:^(id<MTLCommandBuffer> cb UNUSED) { atomic_store(&lag->gpu_time, CACurrentMediaTime() - now); }];
         // Presented once the command buffer has completed
         [command_buffer(d) presentDrawable:s->drawable];
         submit_commands(d, false);
         release_drawable(d, s);
         // During a live resize, which does not sync, the next one will have another size. Also, there
         // is one available without waiting unless frames are presented in quick succession.
-        if (s->swap_interval > 0 && now - s->presented_at < 0.06) {
+        if (s->swap_interval > 0 && now - s->presented_at < QUICK_SUCCESSION_INTERVAL) {
             acquire_next_drawable(s);
             release_unused_drawables_later(d);
         }

@@ -495,6 +495,9 @@ typedef struct GPUDriverAPI {
     // finish using previous frames. NULL if the driver cannot tell. Sets
     // skip_refresh if it is not ready so that frames stop waiting for one another.
     bool (*surface_is_ready)(void *driver, gpu_surface_t surface, bool *skip_refresh);
+    // The time, in seconds, from when the last finished frame was presented to when the GPU finished drawing it, zero if not
+    // known. NULL if the driver cannot tell.
+    double (*surface_gpu_time)(void *driver, gpu_surface_t surface);
     // Present the rendered contents of the surface on screen
     bool (*surface_present)(void *driver, gpu_surface_t surface);
     // Set the number of display refreshes to wait for when presenting the
