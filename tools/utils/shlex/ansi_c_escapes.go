@@ -56,7 +56,11 @@ func (self *ansi_c) parse(ch rune) {
 			self.output.WriteRune(ch)
 		}
 	case control_char:
-		self.output.WriteRune(ch & 0x1f)
+		if ch == '?' {
+			self.output.WriteRune(0x7f)
+		} else {
+			self.output.WriteRune(ch & 0x1f)
+		}
 		self.state = normal
 	case hex_digit:
 		if self.digit_idx < self.max_num_of_digits && is_hex_char(ch) {
