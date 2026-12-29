@@ -4068,10 +4068,12 @@ opt(
     option_type='int',
     long_text="""
 Show the possible next keys after pausing in a multi-key shortcut. Set the delay
-in milliseconds, for example :code:`600`. Negative values disable hints and zero
-shows them immediately. Once visible, hints update as you type. An unbound
-:kbd:`Esc` cancels the sequence while the hints are visible. This delay is
-independent of :opt:`map_timeout`, which is in seconds. See :ref:`multi_key_hints`.
+in milliseconds, for example :code:`600`. Negative values disable hints (the
+default) and zero shows them immediately. This delay is independent of
+:opt:`map_timeout`, which is in seconds.
+
+With hints enabled, an unbound :kbd:`Esc` cancels the sequence even before the
+hints appear. See :ref:`multi_key_hints` for how to pass it through instead.
 """,
 )
 
