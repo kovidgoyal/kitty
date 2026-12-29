@@ -16,26 +16,29 @@ import (
 
 var _ = fmt.Print
 
-func print_key(buf []byte, ctx *markup.Context) {
+func format_key(buf []byte) (string, string) {
 	const ctrl_keys = "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_"
 	var unix strings.Builder
 	var send_text strings.Builder
-	for _, ch := range buf {
+	for _, ch := range string(buf) {
 		switch {
 		case int(ch) < len(ctrl_keys):
 			unix.WriteString("^" + ctrl_keys[ch:ch+1])
 		case ch == 127:
 			unix.WriteString("^?")
 		default:
-			unix.WriteString(string(rune(ch)))
+			unix.WriteRune(ch)
 		}
-	}
-	for _, ch := range string(buf) {
 		q := fmt.Sprintf("%#v", string(ch))
 		send_text.WriteString(q[1 : len(q)-1])
 	}
-	os.Stdout.WriteString(unix.String() + "\t\t")
-	os.Stdout.WriteString(ctx.Yellow(send_text.String()) + "\r\n")
+	return unix.String(), send_text.String()
+}
+
+func print_key(buf []byte, ctx *markup.Context) {
+	unix_text, send_text := format_key(buf)
+	os.Stdout.WriteString(unix_text + "\t\t")
+	os.Stdout.WriteString(ctx.Yellow(send_text) + "\r\n")
 }
 
 func run_legacy_loop(opts *Options) (err error) {
