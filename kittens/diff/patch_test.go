@@ -143,6 +143,26 @@ func TestDiffWithGitRepository(t *testing.T) {
 	}
 }
 
+// Use the default config for the duration of the test
+func use_defaults(t *testing.T) {
+	prev_conf, prev_cmd, prev_git := conf, diff_cmd, isolated_git
+	t.Cleanup(func() { conf, diff_cmd, isolated_git = prev_conf, prev_cmd, prev_git })
+	conf, isolated_git = NewConfig(), nil
+	init_caches()
+}
+
+func write_file(t *testing.T, dir, name, text string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestWordDiffCenter(t *testing.T) {
 	re := regexp.MustCompile(`\S+`)
 	many_words := strings.Repeat("a ", 100000)

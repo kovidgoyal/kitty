@@ -767,12 +767,12 @@ func all_lines(path string, columns, margin_size int, is_add bool, ans []*Logica
 			l.left_reference.linenum = line_number + 1
 		}
 		l.is_change_start = line_number == 0
-		for i, hl := range hlines {
+		for _, hl := range hlines {
 			sl := ScreenLine{}
 			if is_add {
 				sl.right = hl
 				if len(msg_lines) > 0 {
-					sl.left.marked_up_text = msg_lines[i]
+					sl.left.marked_up_text = msg_lines[0]
 					sl.left.is_filler = true
 					msg_lines = msg_lines[1:]
 				} else {
@@ -781,7 +781,7 @@ func all_lines(path string, columns, margin_size int, is_add bool, ans []*Logica
 			} else {
 				sl.left = hl
 				if len(msg_lines) > 0 {
-					sl.right.marked_up_text = msg_lines[i]
+					sl.right.marked_up_text = msg_lines[0]
 					sl.right.is_filler = true
 					msg_lines = msg_lines[1:]
 				} else {
