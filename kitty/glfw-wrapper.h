@@ -2437,7 +2437,7 @@ typedef void (*glfwCocoaSearchMenusForAllKeys_func)(void);
 GFW_EXTERN glfwCocoaSearchMenusForAllKeys_func glfwCocoaSearchMenusForAllKeys_impl;
 #define glfwCocoaSearchMenusForAllKeys glfwCocoaSearchMenusForAllKeys_impl
 
-typedef void (*glfwCocoaRequestRenderFrame_func)(GLFWwindow*, bool, GLFWcocoarenderframefun);
+typedef void (*glfwCocoaRequestRenderFrame_func)(GLFWwindow*, monotonic_t, bool, GLFWcocoarenderframefun);
 GFW_EXTERN glfwCocoaRequestRenderFrame_func glfwCocoaRequestRenderFrame_impl;
 #define glfwCocoaRequestRenderFrame glfwCocoaRequestRenderFrame_impl
 

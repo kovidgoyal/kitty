@@ -4348,8 +4348,9 @@ glfwSetCocoaToggleFullscreenIntercept(GLFWwindow *handle, GLFWcocoatogglefullscr
 }
 
 GLFWAPI void
-glfwCocoaRequestRenderFrame(GLFWwindow *w, bool without_delay, GLFWcocoarenderframefun callback) {
+glfwCocoaRequestRenderFrame(GLFWwindow *w, monotonic_t last_drawn_at, bool without_delay, GLFWcocoarenderframefun callback) {
     GLFW_GUARD_BEGIN;
+    ((_GLFWwindow *)w)->ns.lastDrawnAt = last_drawn_at;
     requestRenderFrame((_GLFWwindow *)w, without_delay, callback);
     GLFW_GUARD_END();
 }

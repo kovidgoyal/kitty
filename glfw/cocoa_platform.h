@@ -192,6 +192,8 @@ typedef struct _GLFWwindowNS {
     bool renderFrameRequested;
     GLFWcocoarenderframefun renderFrameCallback;
     monotonic_t framePeriod;
+    // When drawing of the current contents started, as reported when requesting a render frame
+    monotonic_t lastDrawnAt;
     // update cursor after switching desktops with Mission Control
     bool delayed_cursor_update_requested;
     GLFWcocoarenderframefun resizeCallback;
