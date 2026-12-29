@@ -1,6 +1,7 @@
 package choose_fonts
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,5 +61,17 @@ func TestFamilyListNext(t *testing.T) {
 		if moved := f.Next(tc.delta, tc.allow_wrapping); moved != tc.moved || f.current_idx != tc.expected {
 			t.Fatalf("Next(%d, %v) from %d: moved: %v index: %d", tc.delta, tc.allow_wrapping, tc.start, moved, f.current_idx)
 		}
+	}
+}
+
+func TestFamilyListLines(t *testing.T) {
+	l := FamilyList{display_strings: []string{"a", "bb", "ccc"}, widths: []int{1, 2, 3}, current_idx: 2}
+	lines := l.Lines(2)
+	want := []Line{{"bb", 2, false}, {"ccc", 3, true}}
+	if !slices.Equal(lines, want) || cap(lines) != len(want) {
+		t.Fatalf("Expected just the visible rows, got %#v with capacity %d", lines, cap(lines))
+	}
+	if lines = l.Lines(100); len(lines) != 3 || cap(lines) != 3 {
+		t.Fatalf("Expected just three entries, got %d with capacity %d", len(lines), cap(lines))
 	}
 }
