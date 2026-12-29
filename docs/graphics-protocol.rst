@@ -456,6 +456,9 @@ Value of `t`          Meaning
                       not following symlinks when opening the resolved path.
                       Similarly, deleting it must not be able to delete a file
                       outside these directories.
+                      If the path sent by the program is a symlink, the terminal
+                      emulator **must not** delete its target, though it may
+                      delete the symlink.
 ``T``                 A *verified temporary file*, like ``t`` but the file and the payload have a token, see
                       :ref:`graphics_verified_tokens`.
 ``s``                 A *shared memory object*, which on POSIX systems is a
