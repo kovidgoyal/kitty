@@ -1588,9 +1588,10 @@ oklch_to_srgb(double l, double c, double h, double *r, double *g, double *b) {
     const double g_lin = -1.2684380046 * l_lin + 2.6097574011 * m_lin - 0.3413193965 * s_lin;
     const double b_lin = -0.0041960863 * l_lin - 0.7034186147 * m_lin + 1.7076147010 * s_lin;
 
-    *r = linear_to_srgb(clamp(r_lin));
-    *g = linear_to_srgb(clamp(g_lin));
-    *b = linear_to_srgb(clamp(b_lin));
+    // Not clamped, so that the caller can tell if the color is out of gamut
+    *r = linear_to_srgb(r_lin);
+    *g = linear_to_srgb(g_lin);
+    *b = linear_to_srgb(b_lin);
 }
 
 static double
@@ -1723,9 +1724,9 @@ lab_to_oklch(double l, double a, double b, double *okl, double *c, double *h) {
     const double b_lin = +0.0556434 * x_val - 0.2040259 * y_val + 1.0572252 * z_val;
 
     // Convert linear sRGB to sRGB gamma
-    const double r_srgb = r_lin >= 0 ? linear_to_srgb(r_lin) : 0;
-    const double g_srgb = g_lin >= 0 ? linear_to_srgb(g_lin) : 0;
-    const double b_srgb = b_lin >= 0 ? linear_to_srgb(b_lin) : 0;
+    const double r_srgb = linear_to_srgb(r_lin);
+    const double g_srgb = linear_to_srgb(g_lin);
+    const double b_srgb = linear_to_srgb(b_lin);
 
     // Convert to OKLab
     double a_ok, b_ok;

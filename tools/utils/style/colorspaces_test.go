@@ -37,6 +37,14 @@ func TestParseColor(t *testing.T) {
 		c(`oklch(0.5 0.00002 0)`, 0x63, 0x63, 0x63),
 		c(`lab(100,0,0)`, 255, 255, 255),
 		c(`lab(0,0,0)`, 0, 0, 0),
+		// out of gamut, must give the same colors as in kitty_tests/datatypes.py
+		c(`oklch(0.5 0.5 0)`, 0xbb, 0, 0x5e),
+		c(`oklch(0.5 0.5 180)`, 0, 0x77, 0x66),
+		c(`oklch(0.9 0.3 120)`, 0xcc, 0xf2, 0),
+		c(`oklch(0.7 0.25 25)`, 0xff, 0x56, 0x55),
+		c(`oklch(0.7 0.4 25)`, 0xff, 0x56, 0x55),
+		c(`lab(50 -50 -50)`, 0, 0x81, 0x94),
+		c(`lab(87 -111 -99)`, 0, 0xe1, 0xf2),
 	}
 
 	for _, tt := range tests {

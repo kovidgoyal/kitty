@@ -271,6 +271,9 @@ Detailed list of changes
 - Fix remote control commands, layout switching, desktop notifications and
   ``map`` with options
 
+- Fix colors in the OKLCH and CIE LAB formats that are outside the sRGB gamut
+  having the wrong hue and lightness
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
