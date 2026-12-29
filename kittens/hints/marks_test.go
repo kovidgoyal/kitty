@@ -187,6 +187,8 @@ func TestHintMarking(t *testing.T) {
 	r(`[IPv6:2001:db8::1] IPv6:::1`, `2001:db8::1`, `::1`)
 	r(`host_fe80::1`, `fe80::1`)
 	r(`my_d:: Vec::<u8>`)
+	r(`Ünï::Add Straße::Bar e` + "\u0301" + `::Add ::é`)
+	r(`地址fe80::1です サーバー::1`, `fe80::1`, `::1`)
 
 	reset()
 	opts.Type = "line"

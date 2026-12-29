@@ -200,18 +200,25 @@ func linenum_group_processor(gd map[string]string) {
 	gd[`path`] = utils.Expanduser(gd[`path`])
 }
 
-func is_ascii_word_char(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
+// Whether ch is part of a word that an IPv6 address cannot touch. Scripts that
+// are written without spaces between words are excluded, as addresses are
+// directly adjacent to text in them.
+func is_identifier_char(ch rune) bool {
+	if unicode.In(ch, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar) || ch == 'ー' {
+		return false
+	}
+	return ch == '_' || unicode.IsLetter(ch) || unicode.IsNumber(ch) || unicode.IsMark(ch)
 }
 
 // Whether the match text[s:e] is the continuation of a preceding word. An
 // address can follow an underscore, as in host_fe80::1, requiring a digit
 // avoids matching identifiers such as my_d::
 func continues_word(text string, s, e int) bool {
-	if s == 0 || !is_ascii_word_char(text[s-1]) {
+	before, _ := utf8.DecodeLastRuneInString(text[:s])
+	if !is_identifier_char(before) {
 		return false
 	}
-	return text[s-1] != '_' || !strings.ContainsAny(text[s:e], "0123456789")
+	return before != '_' || !strings.ContainsAny(text[s:e], "0123456789")
 }
 
 var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
@@ -247,8 +254,9 @@ var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 			if _, err := netip.ParseAddr(text[s:e]); err != nil {
 				return -1, -1
 			}
+			after, _ := utf8.DecodeRuneInString(text[e:])
 			// IPv6 matches that touch a word are not addresses, for example the d:: in std::vector
-			if strings.Contains(text[s:e], ":") && (continues_word(text, s, e) || e < len(text) && is_ascii_word_char(text[e])) {
+			if strings.Contains(text[s:e], ":") && (continues_word(text, s, e) || is_identifier_char(after)) {
 				return -1, -1
 			}
 			return s, e
