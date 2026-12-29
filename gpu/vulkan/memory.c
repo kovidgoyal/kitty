@@ -251,10 +251,22 @@ create_buffer_with_memory(Driver *d, VkDeviceSize size, VkBufferUsageFlags usage
 #define STAGING_CHUNK_SIZE (4u * 1024u * 1024u)
 // The value of used for staging buffers that cannot be shared
 #define STAGING_NOT_SHAREABLE ((VkDeviceSize) - 1)
+// Commands are submitted once they have this many uploads or bytes of uploads,
+// as nothing else submits them while no window is being drawn, and the staging
+// memory and destroyed textures are kept until they complete
+#define MAX_PENDING_UPLOADS 1024u
+#define MAX_PENDING_UPLOAD_BYTES (64u * 1024u * 1024u)
 
 bool
 allocate_staging(Driver *d, VkDeviceSize size, VkDeviceSize alignment, VkBuffer *buffer, VkDeviceSize *offset, void **mapped) {
     Context *c = current_context(d);
+    if (c->num_uploads >= MAX_PENDING_UPLOADS || c->num_staging >= arraysz(c->staging) ||
+        (c->num_uploads && c->upload_bytes + size > MAX_PENDING_UPLOAD_BYTES)) {
+        submit_commands(d, NULL, 0, false);
+        c = current_context(d);
+    }
+    c->num_uploads++;
+    c->upload_bytes += size;
     alignment = MAX(16u, alignment);
     // Small uploads are sub-allocated from shared chunks
     for (size_t i = 0; i < c->num_staging; i++) {
@@ -267,11 +279,6 @@ allocate_staging(Driver *d, VkDeviceSize size, VkDeviceSize alignment, VkBuffer 
             *mapped = (uint8_t *)c->staging[i].alloc.mapped + start;
             return true;
         }
-    }
-    if (c->num_staging >= arraysz(c->staging)) {
-        // Wait for the commands recorded so far to complete, freeing all staging memory
-        submit_commands(d, NULL, 0, true);
-        c = current_context(d);
     }
     // Uploads too large for a chunk get a buffer of their own
     const bool shareable = size < STAGING_CHUNK_SIZE;

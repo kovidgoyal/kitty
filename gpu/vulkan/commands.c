@@ -116,6 +116,8 @@ context_completed(Driver *d, Context *c) {
     c->submitted = false;
     if (c->serial > d->completed_serial) d->completed_serial = c->serial;
     release_staging(d, c);
+    c->num_uploads = 0;
+    c->upload_bytes = 0;
     while (c->garbage) {
         Garbage *g = c->garbage;
         c->garbage = g->next;

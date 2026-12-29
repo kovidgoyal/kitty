@@ -11,9 +11,10 @@
 //
 // * Commands are recorded into the command buffer of the current Context, one
 //   of a small ring of them. A Context is submitted when a surface is
-//   presented, or when the CPU needs the results, such as when reading back
-//   pixels. Before a Context is reused, its fence is waited on, which also
-//   throttles the CPU to at most a few submissions ahead of the GPU.
+//   presented, when the CPU needs the results, such as when reading back
+//   pixels, or when it has many uploads, see allocate_staging(). Before a
+//   Context is reused, its fence is waited on, which also throttles the CPU
+//   to at most a few submissions ahead of the GPU.
 // * Every submission has a serial number. Objects that recorded commands
 //   might still use are destroyed, or reused, only once the serial of the
 //   last submission that could use them has completed.
@@ -90,6 +91,9 @@ typedef struct Context {
         VkDeviceSize used;
     } staging[64];
     size_t num_staging;
+    // The number of uploads recorded into cmd and their total size
+    size_t num_uploads;
+    VkDeviceSize upload_bytes;
     // Semaphores the submission must wait on, from acquiring swapchain images
     VkSemaphore waits[8];
     size_t num_waits;
