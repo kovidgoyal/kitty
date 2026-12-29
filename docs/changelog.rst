@@ -274,21 +274,8 @@ Detailed list of changes
 - Fix remote control commands, layout switching, desktop notifications and
   ``map`` with options
 
-- Fix colors in the OKLCH and CIE LAB formats that are outside the sRGB gamut
-  having the wrong hue and lightness
-
-- Map out of gamut OKLCH and CIE LAB colors to sRGB exactly as specified by CSS
-  Color Module Level 4
-
-- CIE LAB colors are now relative to the D50 white point, as in CSS, rather than
-  D65, so the same values give slightly different colors than before
-
-- Percentages in OKLCH and CIE LAB colors now mean the same as in CSS: ``100%``
-  is a chroma of ``0.4`` in OKLCH and an a or b of ``125`` in LAB. A percentage
-  is no longer accepted for the OKLCH hue
-
-- Reject ``inf`` and ``nan`` in OKLCH and CIE LAB colors instead of turning them
-  into black or white
+- Fix color mapping for colors in OKLCH and CIE LAB formats to match the CSS
+  spec exactly, as documented
 
 
 0.51.1 [2026-11-23]
