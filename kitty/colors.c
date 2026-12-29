@@ -1601,12 +1601,7 @@ srgb_to_linear(double c) {
 
 
 static void
-srgb_to_oklab(double r, double g, double b, double *l, double *a, double *lb) {
-    // Convert sRGB to linear sRGB
-    const double r_lin = srgb_to_linear(r);
-    const double g_lin = srgb_to_linear(g);
-    const double b_lin = srgb_to_linear(b);
-
+linear_srgb_to_oklab(double r_lin, double g_lin, double b_lin, double *l, double *a, double *lb) {
     // Convert Linear sRGB to OKLab (inverse of oklch_to_srgb)
     const double l_lin = 0.4122214708 * r_lin + 0.5363325363 * g_lin + 0.0514459929 * b_lin;
     const double m_lin = 0.2119034982 * r_lin + 0.6806995451 * g_lin + 0.1073969566 * b_lin;
@@ -1620,6 +1615,11 @@ srgb_to_oklab(double r, double g, double b, double *l, double *a, double *lb) {
     *l = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
     *a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_;
     *lb = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
+}
+
+static void
+srgb_to_oklab(double r, double g, double b, double *l, double *a, double *lb) {
+    linear_srgb_to_oklab(srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), l, a, lb);
 }
 
 static double
@@ -1723,14 +1723,9 @@ lab_to_oklch(double l, double a, double b, double *okl, double *c, double *h) {
     const double g_lin = -0.9692660 * x_val + 1.8760108 * y_val + 0.0415560 * z_val;
     const double b_lin = +0.0556434 * x_val - 0.2040259 * y_val + 1.0572252 * z_val;
 
-    // Convert linear sRGB to sRGB gamma
-    const double r_srgb = linear_to_srgb(r_lin);
-    const double g_srgb = linear_to_srgb(g_lin);
-    const double b_srgb = linear_to_srgb(b_lin);
-
     // Convert to OKLab
     double a_ok, b_ok;
-    srgb_to_oklab(r_srgb, g_srgb, b_srgb, okl, &a_ok, &b_ok);
+    linear_srgb_to_oklab(r_lin, g_lin, b_lin, okl, &a_ok, &b_ok);
     // Convert OKLab to OKLCH
     *c = sqrt(a_ok * a_ok + b_ok * b_ok);
     *h = fmod(radians_to_degrees(atan2(b_ok, a_ok)), 360.f);

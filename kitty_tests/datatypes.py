@@ -224,7 +224,7 @@ class TestDataTypes(BaseTest):
         c('oklch(0.5 0.5 0)', 0xBB, 0x00, 0x5E)
         c('oklch(0.5 0.5 180)', 0x00, 0x77, 0x66)
         c('oklch(0.9 0.3 120)', 0xCC, 0xF2, 0x00)
-        # How far the chroma is out of gamut makes no difference
+        # How far the chroma is out of gamut makes almost no difference
         c('oklch(0.7 0.25 25)', 0xFF, 0x56, 0x55)
         c('oklch(0.7 0.4 25)', 0xFF, 0x56, 0x55)
 
