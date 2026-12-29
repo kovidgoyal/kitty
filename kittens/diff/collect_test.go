@@ -70,6 +70,74 @@ func checkDiffWalk(t *testing.T, tdir string) {
 	}
 }
 
+//kitty:race
+func TestDiffCollectDirectories(t *testing.T) {
+	use_defaults(t)
+	left, right := t.TempDir(), t.TempDir()
+	big := strings.Repeat("0123456789abcdef", 8192)
+	expected := map[string]string{}
+	var expected_paths []string
+	changed := func(name, left_text, right_text string) {
+		l, r := write_file(t, left, name, left_text), write_file(t, right, name, right_text)
+		expected[l] = "diff:" + r
+		expected_paths = append(expected_paths, l)
+	}
+	for i := range 100 {
+		name := fmt.Sprintf("same/%d", i)
+		write_file(t, left, name, big[:i*1000])
+		write_file(t, right, name, big[:i*1000])
+	}
+	changed("a/last-byte", big+"x", big+"y")
+	changed("b/longer", big, big+"y")
+	changed("c/empty", "", "y")
+	changed("d/mode", "text", "text")
+	if err := os.Chmod(filepath.Join(right, "d/mode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"e/moved1", "e/moved2", "e/moved3"} {
+		l := write_file(t, left, name, "moved")
+		expected_paths = append(expected_paths, l)
+		if i < 2 { // only two copies are present on the right
+			expected[l] = "rename:" + write_file(t, right, fmt.Sprintf("z%d", i), "moved")
+		} else {
+			expected[l] = "removal:"
+		}
+	}
+	l := write_file(t, left, "f/removed", "1\n2\n3")
+	r := write_file(t, right, "g/added", "1\n2")
+	expected_paths = append(expected_paths, l, r)
+	expected[l], expected[r] = "removal:", "add:"
+
+	c, err := create_collection(left, right)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual := map[string]string{}
+	var actual_paths []string
+	_ = c.Apply(func(path, typ, changed_path string) error {
+		actual[path] = typ + ":" + changed_path
+		actual_paths = append(actual_paths, path)
+		return nil
+	})
+	if diff := cmp.Diff(expected, actual); diff != "" {
+		t.Fatalf("incorrect collection:\n%s", diff)
+	}
+	if diff := cmp.Diff(expected_paths, actual_paths); diff != "" {
+		t.Fatalf("incorrect order:\n%s", diff)
+	}
+	if c.added_count != 2 || c.removed_count != 4 {
+		t.Fatalf("incorrect counts: %d %d", c.added_count, c.removed_count)
+	}
+	if err = os.Chmod(filepath.Join(right, "same/7"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getuid() != 0 {
+		if _, err = create_collection(left, right); err == nil {
+			t.Fatal("unreadable file did not cause an error")
+		}
+	}
+}
+
 func TestDiffCollectRenames(t *testing.T) {
 	init_caches()
 	conf = NewConfig()
