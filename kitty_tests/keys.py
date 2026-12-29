@@ -1151,10 +1151,7 @@ class TestKeys(BaseTest):
             self.assertIn('More…' if is_branch else 'New tab', d.frames[-1])
             self.ae(tm('v'), [True])
             self.ae(tm.actions, ['custom'])
-        for name in ('send_text', 'combine', 'launch'):
-            self.ae(action_title(f'{name} private-command other args', tm.options), name)
-        self.ae(action_title('kitten example private-command', tm.options), 'kitten example')
-        self.ae(action_title('alias\x1b[31mname\x07', tm.options), 'aliasname')
+        self.ae(action_title('send_text all \x1b[31mhello\x1b[m\nworld\x07', tm.options), 'send_text all hello world')
         tm = TM('multi_key_hint_delay 100', 'map --when-focus-on 1 p>f new_tab')
         tm('p')
         tm.windows.clear()
@@ -1172,6 +1169,8 @@ class TestKeys(BaseTest):
         self.ae(tm('f'), [True])
 
     def test_key_hint_aliases(self):
+        from kitty.key_hints import action_title
+
         TM, d = self.hint_mappings()
         config = ('multi_key_hint_delay 0', 'map p>t new_tab', 'map p>c clear_selection')
         tm = TM(
@@ -1194,7 +1193,10 @@ class TestKeys(BaseTest):
         tm('x')
         self.ae(aliases.resolve_aliases('kitten hints --type path --program -')[0].args[0], 'example')
         tm('ctrl+shift+p')
-        self.assertIn('kitten hints (alias)', d.frames[-1])
+        self.assertIn('kitten hints --type path', d.frames[-1])
+        self.ae(action_title('kitten hints --type path', tm.options), 'kitten hints --type path (alias)')
+        self.ae(action_title('custom one', tm.options), 'custom one (alias)')
+        self.ae(action_title('custom two', tm.options), 'custom two (alias)')
         for title in ('Insert selected path', 'Open selected path', 'private-command'):
             self.assertNotIn(title, d.frames[-1])
         tm('f')
@@ -1208,6 +1210,24 @@ class TestKeys(BaseTest):
         tm('ctrl+shift+p')
         self.assertIn('Insert selected path', d.frames[-1])
         self.assertIn('Open selected path', d.frames[-1])
+
+    def test_key_hint_arguments(self):
+        TM, d = self.hint_mappings()
+        actions = (
+            'goto_tab 1',
+            'goto_tab 2',
+            'neighboring_window left',
+            'neighboring_window down',
+            'launch --location=vsplit',
+            'launch --location=hsplit',
+            'send_text all hello',
+            'kitten example arg',
+            'combine : new_tab : next_tab',
+        )
+        tm = TM('multi_key_hint_delay 0', *(f'map p>{i} {a}' for i, a in enumerate(actions)))
+        tm('p')
+        for a in actions:
+            self.assertIn(a, d.frames[-1])
 
     def test_key_hint_action_titles(self):
         from kitty.key_hints import action_titles

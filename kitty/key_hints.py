@@ -72,17 +72,11 @@ def action_title(action: str, opts: Options) -> str:
     # Match aliases as in resolve_aliases_and_parse_actions(), without expanding them.
     name, *args = action.split(maxsplit=2)
     for alias in opts.alias_map.aliases.get(name, ()):
-        if alias.replace_second_arg:
-            if not args or args[0] != alias.name:
-                continue
-            name = f'{name} {alias.name}'
-        return plain_text(_('{0} (alias)').format(name))
+        if not alias.replace_second_arg or (args and args[0] == alias.name):
+            return plain_text(_('{0} (alias)').format(action))
     if title := shortcut_titles().get(action):
         return plain_text(title)
-    # Don't display arbitrary command lines and send_text payloads.
-    if not args:
-        return plain_text(action_titles().get(name) or name)
-    return plain_text(f'kitten {args[0]}' if name == 'kitten' else name)
+    return plain_text(action if args else action_titles().get(name) or name)
 
 
 def hint_candidates(keymap: KeyMap) -> Iterator[tuple[SingleKey, list[KeyDefinition]]]:
