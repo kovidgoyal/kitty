@@ -678,6 +678,14 @@ class TestScreen(BaseTest):
                 parse_bytes(after, shell_marks + f'\x1b[6;{new_col}H'.encode())
                 self.ae(simulate_cursor_trail_tab_switch(before, after, move_col), (switch_moves, cursor_moves, cursor_moves))
 
+    def test_skipping_frames_when_they_are_shown_late(self):
+        from kitty.fast_data_types import simulate_frame_skips as s
+
+        self.ae(s(b'\3' * 200), [])
+        self.ae(s(b'\3\4\4\4' * 50), [])  # an occasional wait
+        self.ae(s(b'\3' * 9 + b'\4' * 7 + b'\3' * 200 + b'\4' * 7 + b'\3' * 9), [12, 219])
+        self.ae(s(b'\3' + b'\4' * 200), [4, 12, 28, 60, 124])  # skipping does not help
+
     def test_selection_uses_rendered_scroll_state(self):
         # A selection rendered during a pause must match the frozen frame even
         # though output has moved the live view

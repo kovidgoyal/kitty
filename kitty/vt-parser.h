@@ -25,6 +25,7 @@ typedef struct ParseData {
     // buffer after it had become full, so that whoever fills the buffer can resume.
     void (*write_space_created)(void *);
     void *write_space_created_data;
+    void (*input_parsed)(void); // called after parsing some input without any locks held
 
     // input_read: some input was parsed. has_pending_input: input remains unparsed
     // because a single pass parses at most a bounded amount of input.
@@ -36,6 +37,7 @@ typedef struct ParseData {
 Parser *alloc_vt_parser(id_type window_id);
 void free_vt_parser(Parser *);
 void reset_vt_parser(Parser *);
+size_t vt_parser_unparsed_size(const Parser *);
 
 
 // The following are thread safe, using an internal lock

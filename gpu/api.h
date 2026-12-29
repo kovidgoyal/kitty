@@ -53,7 +53,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KITTY_GPU_API_VERSION 7u
+#define KITTY_GPU_API_VERSION 8u
 #define KITTY_GPU_DRIVER_ENTRY_POINT "kitty_gpu_driver_load"
 #define GPU_NULL_HANDLE ((uint64_t)0)
 
@@ -491,6 +491,10 @@ typedef struct GPUDriverAPI {
     gpu_surface_t (*get_current_surface)(void *driver);
     // Inform the driver that the framebuffer of the native window was resized
     void (*surface_resize)(void *driver, gpu_surface_t surface, uint32_t width, uint32_t height);
+    // Whether rendering can start without waiting for the window system to
+    // finish using previous frames. NULL if the driver cannot tell. Sets
+    // skip_refresh if it is not ready so that frames stop waiting for one another.
+    bool (*surface_is_ready)(void *driver, gpu_surface_t surface, bool *skip_refresh);
     // Present the rendered contents of the surface on screen
     bool (*surface_present)(void *driver, gpu_surface_t surface);
     // Set the number of display refreshes to wait for when presenting the

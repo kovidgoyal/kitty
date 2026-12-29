@@ -1305,7 +1305,7 @@ def build_wayland_protocols(
 
 
 def gpu_api_headers() -> List[str]:
-    return ['gpu/api.h', 'gpu/opengl/version.h', 'gpu/vulkan/version.h', 'gpu/metal/version.h']
+    return ['gpu/api.h', 'gpu/lag.h', 'gpu/opengl/version.h', 'gpu/vulkan/version.h', 'gpu/metal/version.h']
 
 
 @lru_cache(maxsize=2)

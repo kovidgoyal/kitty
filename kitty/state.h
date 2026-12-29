@@ -733,9 +733,13 @@ typedef struct OSWindow {
     id_type temp_font_group_id;
     enum RENDER_STATE render_state;
     monotonic_t last_render_frame_received_at, render_frame_requested_at, last_rendered_at;
+    monotonic_t last_slow_render_at; // when a frame last took long to draw after its refresh, including parsing the output for it
     // Whether to wake up the main loop when the next render frame arrives, as
     // something is waiting for it, see is_render_deferred_by_frame_pacing()
     bool tick_on_render_frame;
+    // Wait for the rest of the frame period if rendering is needed within a frame of the last render which did not request one
+    bool pace_next_render;
+    unsigned num_quick_renders; // since the last pause of more than a frame
     // Whether a stall in the delivery of render frames has been reported since
     // the last render frame was received, see no_render_frame_received_recently()
     bool render_frame_stall_reported;
@@ -827,6 +831,7 @@ typedef struct GlobalState {
     bool has_render_frames;
     bool debug_rendering, debug_font_fallback;
     bool has_pending_resizes, has_pending_closes;
+    bool parsing_input;
     bool check_for_active_animated_images;
     struct {
         double x, y;

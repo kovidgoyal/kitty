@@ -2153,7 +2153,9 @@ redraw-after-pause since kitty can distinguish between a pause and end of
 resizing. On such systems the first number is ignored and redraw is immediate
 after end of resize. On other systems only the first number is used so that kitty
 is "ready" quickly after the end of resizing, while not also continuously
-redrawing, to save energy.
+redrawing, to save energy. There, the first resize after a pause at least this
+long is applied immediately, as it could be the only one, for example, when a
+window manager resizes the OS window.
 """,
 )
 

@@ -1795,6 +1795,7 @@ run_worker(void *p, ParseData *pd, bool flush) {
                 // writer thread only modifies write.pending and buffer space
                 // beyond read.sz + write.pending
                 do { consume_input(self, pd->dump_callback, screen->window_id); } while (self->read.pos < self->read.sz);
+                if (pd->input_parsed) pd->input_parsed();
                 with_lock;
                 parsed += self->read.pos - start;
                 self->read.sz += self->write.pending;
@@ -1813,6 +1814,12 @@ run_worker(void *p, ParseData *pd, bool flush) {
 }
 
 #ifndef DUMP_COMMANDS
+
+size_t
+vt_parser_unparsed_size(const Parser *p) {
+    const PS *self = (const PS *)p->state;
+    return self->read.sz - self->read.pos;
+}
 
 static uint8_t *
 create_write_buffer(Parser *p, size_t *sz) {

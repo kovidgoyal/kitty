@@ -2433,9 +2433,17 @@ typedef uint32_t (*glfwGetCocoaKeyEquivalent_func)(uint32_t, int, int*);
 GFW_EXTERN glfwGetCocoaKeyEquivalent_func glfwGetCocoaKeyEquivalent_impl;
 #define glfwGetCocoaKeyEquivalent glfwGetCocoaKeyEquivalent_impl
 
-typedef void (*glfwCocoaRequestRenderFrame_func)(GLFWwindow*, GLFWcocoarenderframefun);
+typedef void (*glfwCocoaSearchMenusForAllKeys_func)(void);
+GFW_EXTERN glfwCocoaSearchMenusForAllKeys_func glfwCocoaSearchMenusForAllKeys_impl;
+#define glfwCocoaSearchMenusForAllKeys glfwCocoaSearchMenusForAllKeys_impl
+
+typedef void (*glfwCocoaRequestRenderFrame_func)(GLFWwindow*, bool, GLFWcocoarenderframefun);
 GFW_EXTERN glfwCocoaRequestRenderFrame_func glfwCocoaRequestRenderFrame_impl;
 #define glfwCocoaRequestRenderFrame glfwCocoaRequestRenderFrame_impl
+
+typedef monotonic_t (*glfwCocoaGetFramePeriod_func)(GLFWwindow*);
+GFW_EXTERN glfwCocoaGetFramePeriod_func glfwCocoaGetFramePeriod_impl;
+#define glfwCocoaGetFramePeriod glfwCocoaGetFramePeriod_impl
 
 typedef GLFWcocoarenderframefun (*glfwCocoaSetWindowResizeCallback_func)(GLFWwindow*, GLFWcocoarenderframefun);
 GFW_EXTERN glfwCocoaSetWindowResizeCallback_func glfwCocoaSetWindowResizeCallback_impl;

@@ -258,6 +258,21 @@ Detailed list of changes
   pager and choose-files kittens, which now also highlight kitty config and
   session files
 
+- macOS: Show typing and scrolling sooner during continuous output or scrolling
+
+- Send key presses and responses to queries to programs without waiting for
+  another thread to wake up
+
+- Show the resized contents of an OS window at once, instead of after
+  :opt:`resize_debounce_time`, when it is resized in a single step, for example,
+  by a window manager. On Linux programs are now also resized once at the start of
+  resizing an OS window with the mouse.
+
+- macOS: Use less CPU for blinking cursors and slow output
+
+- macOS: Fix all kitty windows freezing for up to a second when another
+  application's window covers one with rapidly changing content
+
 - Smaller xz compressed standalone kitten binaries, used automatically by the
   :doc:`ssh kitten </kittens/ssh>` and :code:`kitten update-self`
 

@@ -191,6 +191,7 @@ typedef struct _GLFWwindowNS {
     // Whether a render frame has been requested for this window
     bool renderFrameRequested;
     GLFWcocoarenderframefun renderFrameCallback;
+    monotonic_t framePeriod;
     // update cursor after switching desktops with Mission Control
     bool delayed_cursor_update_requested;
     GLFWcocoarenderframefun resizeCallback;
@@ -208,6 +209,7 @@ typedef struct _GLFWlibraryNS {
     id delegate;
     bool finishedLaunching;
     bool cursorHidden;
+    bool search_menus_for_all_keys;
     TISInputSourceRef inputSource;
     IOHIDManagerRef hidManager;
     id unicodeData;
@@ -278,7 +280,7 @@ void *_glfwLoadLocalVulkanLoaderNS(void);
 void _glfwClearDisplayLinks(void);
 void _glfwRestartDisplayLinks(void);
 unsigned _glfwCreateDisplayLink(CGDirectDisplayID);
-void _glfwRequestRenderFrame(_GLFWwindow *w);
+void _glfwRequestRenderFrame(_GLFWwindow *w, bool without_delay);
 
 // event loop
 void _glfwCocoaPostEmptyEvent(void);

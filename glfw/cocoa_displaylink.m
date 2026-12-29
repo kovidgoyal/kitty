@@ -6,19 +6,26 @@
  */
 
 // Render frames are paced using CADisplayLink, obtained via
-// [NSScreen displayLinkWithTarget:selector:]. It fires on the main thread run
-// loop, as do all the functions in this file, so no locking is needed.
+// [NSScreen displayLinkWithTarget:selector:]. AppKit holds back all events till the
+// next frame while a CADisplayLink runs on the main run loop so the links run on
+// their own thread. All other functions here run on the main thread without locking.
 
 #include "internal.h"
 #include <QuartzCore/QuartzCore.h>
+#include <pthread.h>
+#include <stdatomic.h>
 
 #define DISPLAY_LINK_SHUTDOWN_CHECK_INTERVAL s_to_monotonic_t(30ll)
 #define MAX_NUM_OF_DISPLAYS 256
+// Anything committed well before the next refresh is shown at the same time, so frames are delivered this long after a
+// refresh, for them to include more recent input and output.
+#define MAX_FRAME_DELAY (4 * MONOTONIC_T_1e6)
 
 typedef struct _GLFWDisplayLinkNS {
     CADisplayLink *displayLink;
     CGDirectDisplayID displayID;
     monotonic_t lastRenderFrameRequestedAt, first_unserviced_render_frame_request_at;
+    atomic_bool no_delay;
     // Whether the link being stuck has been reported since it last delivered a frame
     bool stuck_reported;
 } _GLFWDisplayLinkNS;
@@ -28,7 +35,64 @@ static struct {
     size_t count;
 } displayLinks = {0};
 
-static void _glfwDispatchRenderFrame(CGDirectDisplayID displayID);
+// The refresh periods of the entries that have had a frame since the main thread last checked, zero for the others
+static _Atomic(monotonic_t) frame_periods[MAX_NUM_OF_DISPLAYS];
+// Never released as the display link thread can signal it at any time
+static CFRunLoopSourceRef frame_source = NULL;
+static CFRunLoopRef link_run_loop = NULL;
+
+static void _glfwDispatchRenderFrame(CGDirectDisplayID displayID, monotonic_t period);
+
+static void
+frame_source_perform(void *info UNUSED) {
+    // Callbacks can change the number of entries
+    for (size_t i = 0; i < displayLinks.count; i++) {
+        const monotonic_t period = atomic_exchange(&frame_periods[i], 0);
+        if (period && displayLinks.entries[i].first_unserviced_render_frame_request_at) _glfwDispatchRenderFrame(displayLinks.entries[i].displayID, period);
+    }
+}
+
+static void *
+display_link_thread(void *started) {
+    pthread_setname_np("KittyDisplayLink");
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    @autoreleasepool {
+        // Without a port the run loop exits when there are no links
+        [[NSRunLoop currentRunLoop] addPort:[NSMachPort port] forMode:NSDefaultRunLoopMode];
+        link_run_loop = CFRunLoopGetCurrent();
+    }
+    dispatch_semaphore_signal((dispatch_semaphore_t)started);
+    while (true) {
+        // Returns after every frame, which drains the pool
+        @autoreleasepool {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1e9, true);
+        }
+    }
+}
+
+static bool
+start_display_link_thread(void) {
+    if (link_run_loop) return true;
+    dispatch_semaphore_t started = dispatch_semaphore_create(0);
+    pthread_t thread;
+    const int ret = pthread_create(&thread, NULL, display_link_thread, started);
+    if (ret == 0) {
+        pthread_detach(thread);
+        dispatch_semaphore_wait(started, DISPATCH_TIME_FOREVER);
+        CFRunLoopSourceContext ctx = {.perform = frame_source_perform};
+        frame_source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ctx);
+        // Use common modes so that frames are delivered during live resize and modal loops
+        CFRunLoopAddSource(CFRunLoopGetMain(), frame_source, kCFRunLoopCommonModes);
+    } else _glfwInputError(GLFW_PLATFORM_ERROR, "Failed to start the display link thread: %s", strerror(ret));
+    dispatch_release(started);
+    return ret == 0;
+}
+
+static void
+run_on_display_link_thread(void (^block)(void)) {
+    CFRunLoopPerformBlock(link_run_loop, kCFRunLoopDefaultMode, block);
+    CFRunLoopWakeUp(link_run_loop);
+}
 
 // CADisplayLink retains its target, so use a separate target object that
 // holds no references to anything that needs releasing.
@@ -47,8 +111,14 @@ static void _glfwDispatchRenderFrame(CGDirectDisplayID displayID);
 }
 
 - (void)displayLinkFired:(CADisplayLink *)sender {
-    (void)sender;
-    if (entry->first_unserviced_render_frame_request_at) _glfwDispatchRenderFrame(entry->displayID);
+    const monotonic_t period = s_double_to_monotonic_t(sender.targetTimestamp - sender.timestamp);
+    if (!atomic_load(&entry->no_delay)) {
+        const monotonic_t delay = MIN(MAX_FRAME_DELAY, period / 2) - s_double_to_monotonic_t(CACurrentMediaTime() - sender.timestamp);
+        if (delay > 0) nanosleep(&(struct timespec){.tv_nsec = delay}, NULL);
+    }
+    atomic_store(&frame_periods[entry - displayLinks.entries], MAX(1, period));
+    CFRunLoopSourceSignal(frame_source);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 @end
 
@@ -66,14 +136,13 @@ create_display_link(_GLFWDisplayLinkNS *entry) {
     entry->displayLink = nil;
     @autoreleasepool {
         NSScreen *screen = screen_for_display_id(entry->displayID);
-        if (!screen) return;
+        if (!screen || !start_display_link_thread()) return;
         GLFWDisplayLinkTarget *target = [[GLFWDisplayLinkTarget alloc] initWithEntry:entry];
         CADisplayLink *link = [screen displayLinkWithTarget:target selector:@selector(displayLinkFired:)];
         [target release];
         if (!link) return;
         link.paused = YES;
-        // Use common modes so that frames are delivered during live resize and modal loops
-        [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+        run_on_display_link_thread(^{ [link addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode]; });
         entry->displayLink = [link retain];
     }
 }
@@ -99,9 +168,11 @@ destroy_display_link(_GLFWDisplayLinkNS *entry) {
     CADisplayLink *link = entry->displayLink;
     entry->displayLink = nil;
     if (link) {
-        // invalidate removes the link from the run loop and releases its target
-        [link invalidate];
-        [link release];
+        // On its thread so that it happens after the link is added to the run loop
+        run_on_display_link_thread(^{
+          [link invalidate];
+          [link release];
+        });
     }
 }
 
@@ -157,7 +228,7 @@ _glfwShutdownDisplayLinks(unsigned long long timer_id UNUSED, void *user_data UN
 }
 
 void
-_glfwRequestRenderFrame(_GLFWwindow *w) {
+_glfwRequestRenderFrame(_GLFWwindow *w, bool without_delay) {
     CGDirectDisplayID displayID = displayIDForWindow(w);
     if (display_link_shutdown_timer) {
         _glfwPlatformUpdateTimer(display_link_shutdown_timer, DISPLAY_LINK_SHUTDOWN_CHECK_INTERVAL, true);
@@ -170,6 +241,7 @@ _glfwRequestRenderFrame(_GLFWwindow *w) {
         _GLFWDisplayLinkNS *dl = &displayLinks.entries[i];
         if (dl->displayID == displayID) {
             found_display_link = true;
+            atomic_store(&dl->no_delay, without_delay);
             // NSScreen may not have been available when the link was first
             // created, for example, if AppKit had not yet caught up with a
             // display configuration change, so try again.
@@ -221,7 +293,7 @@ has_pending_render_frame_request(CGDirectDisplayID displayID) {
 }
 
 static void
-_glfwDispatchRenderFrame(CGDirectDisplayID displayID) {
+_glfwDispatchRenderFrame(CGDirectDisplayID displayID, monotonic_t period) {
     // Reset before calling the callbacks so that any render frame requests
     // they make are tracked as unserviced.
     for (size_t i = 0; i < displayLinks.count; i++) {
@@ -233,6 +305,7 @@ _glfwDispatchRenderFrame(CGDirectDisplayID displayID) {
     for (_GLFWwindow *w = _glfw.windowListHead; w; w = w->next) {
         if (w->ns.renderFrameRequested && displayID == displayIDForWindow(w)) {
             w->ns.renderFrameRequested = false;
+            w->ns.framePeriod = period;
             w->ns.renderFrameCallback((GLFWwindow *)w);
         }
     }

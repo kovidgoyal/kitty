@@ -507,7 +507,9 @@ change_live_resize_state(OSWindow *w, bool in_progress) {
         gpu_surface_t orig_surface = make_os_window_context_current(w);
         apply_swap_interval(w->gpu_surface, in_progress ? 0 : -1);
 #ifdef __APPLE__
-        cocoa_out_of_sequence_render(w);
+        // drawing right after the last frame of the resize would block until that is shown
+        if (in_progress) cocoa_out_of_sequence_render(w);
+        else w->needs_render = true;
 #endif
         if (orig_surface) gpu_make_surface_current(orig_surface);
     }
@@ -4111,7 +4113,11 @@ cocoa_frame_request_callback(GLFWwindow *window) {
 
 void
 request_frame_render(OSWindow *w) {
-    glfwCocoaRequestRenderFrame(w->handle, cocoa_frame_request_callback);
+    // Frames that take long would miss the next refresh if started late
+    const monotonic_t now = monotonic();
+    if (now - w->last_render_frame_received_at > 3 * MONOTONIC_T_1e6 / 2) w->last_slow_render_at = now;
+    const bool without_delay = now - w->last_slow_render_at < 20 * MONOTONIC_T_1e6 || w->shader_anim.has_active_shaders;
+    glfwCocoaRequestRenderFrame(w->handle, without_delay, cocoa_frame_request_callback);
     // Track the oldest unanswered request, so that a display link that has
     // stopped delivering frames is detected even though frames are
     // re-requested after every render, see is_render_deferred_by_frame_pacing()

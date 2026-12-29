@@ -125,6 +125,11 @@ gpu_surface_resize(gpu_surface_t surface, uint32_t width, uint32_t height) {
 }
 
 static inline bool
+gpu_surface_is_ready(gpu_surface_t surface, bool *skip_refresh) {
+    return !A.surface_is_ready || A.surface_is_ready(D, surface, skip_refresh);
+}
+
+static inline bool
 gpu_surface_present(gpu_surface_t surface) {
     return A.surface_present(D, surface);
 }
