@@ -15,7 +15,7 @@ func TestColorProfileResetForgetsMarkColors(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.ColorProfile.MarkColors.BG[1] = DynamicColor{Type: COLOR_IS_RGB, RGB: 0x123456}
-	NewParser(s).Parse([]byte("\x1bc"))
+	new_test_parser(s).Parse([]byte("\x1bc"))
 	if s.ColorProfile.MarkColors != (MarkColors{}) {
 		t.Fatalf("the mark colors survived a reset: %+v", s.ColorProfile.MarkColors)
 	}

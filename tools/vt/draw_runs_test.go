@@ -114,7 +114,7 @@ func TestDrawTextInRuns(t *testing.T) {
 			if v.s, err = NewScreen(37, 5, 20); err != nil {
 				t.Fatal(err)
 			}
-			v.p = NewParser(v.s)
+			v.p = new_test_parser(v.s)
 		}
 		var history []string
 		for range 40 {
@@ -166,7 +166,7 @@ func TestParseSimpleCSI(t *testing.T) {
 		fast := parse_to_events("\x1b["+code+"x", 0)
 		// only a code whose start is followed by data in the same call is parsed by the fast path
 		rec := &recorder{events: []any{}}
-		p := NewParser(rec)
+		p := new_test_parser(rec)
 		p.Parse([]byte("\x1b["))
 		p.Parse([]byte(code + "x"))
 		if got, want := as_json(t, fast), as_json(t, rec.take()); got != want {

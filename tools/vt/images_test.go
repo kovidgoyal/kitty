@@ -21,7 +21,7 @@ func TestImages(t *testing.T) {
 		}
 		placed = nil
 		h := &images_test_handler{images: s, placed: &placed}
-		NewParser(h).Parse([]byte(code + "\x1b\\"))
+		new_test_parser(h).Parse([]byte(code + "\x1b\\"))
 	}
 	check := func(image uint64, cmd string) {
 		t.Helper()
@@ -101,7 +101,7 @@ func TestImagesDoNotReadFiles(t *testing.T) {
 	for _, tt := range "fts" {
 		var placed []PlacedImage
 		h := &images_test_handler{images: s, placed: &placed}
-		NewParser(h).Parse([]byte(fmt.Sprintf("\x1b_Ga=T,i=5,f=24,s=2,v=1,t=%c;%s\x1b\\", tt, base64.StdEncoding.EncodeToString([]byte(path)))))
+		new_test_parser(h).Parse([]byte(fmt.Sprintf("\x1b_Ga=T,i=5,f=24,s=2,v=1,t=%c;%s\x1b\\", tt, base64.StdEncoding.EncodeToString([]byte(path)))))
 		if len(placed) != 0 {
 			t.Fatalf("t=%c: placed %v", tt, placed)
 		}

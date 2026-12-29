@@ -6,6 +6,7 @@
 
 import json
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -14,7 +15,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from enum import Enum, auto
-from functools import partial
+from functools import cached_property, partial
 from gettext import gettext as _
 from hashlib import sha256
 from itertools import count
@@ -1370,6 +1371,12 @@ class DomainChild(BaseChild):
     # For the daemon, until it is sent
     socket_fd: int = -1
 
+    @cached_property
+    def image_command_token(self) -> str:
+        """The daemon puts it in the private commands it uses to restore images,
+        the window rejects those without it, so that programs cannot use them"""
+        return secrets.token_hex(16)
+
     @classmethod
     def for_running_program(
         cls,
@@ -1467,6 +1474,8 @@ class DomainChild(BaseChild):
 
     def add_to_monitor(self, monitor: ChildMonitor, window_id: int, screen: Screen) -> None:
         self.window_id = window_id
+        # before anything from the daemon is parsed
+        screen.set_image_command_token(self.image_command_token)
         if self.uid:
             return  # there is a socket for it only after attaching
         monitor.add_child(window_id, 0, self.create_socket().detach(), screen)
@@ -1547,6 +1556,7 @@ class DomainChild(BaseChild):
             'take_control': take_control,
             'remote': self.remote_args(settings),
             'remote_control_restricted': (w := get_boss().window_id_map.get(self.window_id)) is not None and bool(w.remote_control_passwords),
+            'image_command_token': self.image_command_token,
         }
         self.domain.request('new-window', args, partial(self.on_started, self.size), self.take_socket_fd())
 
@@ -1702,6 +1712,7 @@ class DomainChild(BaseChild):
             'reset': True,
             'take_control': take_control and not read_only,
             'read_only': read_only,
+            'image_command_token': self.image_command_token,
         }
         self.attach_requested_at = monotonic()
         self.domain.request('attach', args, partial(self.on_attach_result, ours, self.size, read_only=read_only), self.take_socket_fd())
@@ -1797,7 +1808,14 @@ class DomainChild(BaseChild):
         self.state = State.attaching
         ours = self.create_socket()
         terminal = terminal_info(get_boss().domains.colors_for(self.domain.address))
-        args = {'uid': self.uid, 'size': self.window_size, 'terminal': terminal, 'reset': True, 'take_control': False}
+        args = {
+            'uid': self.uid,
+            'size': self.window_size,
+            'terminal': terminal,
+            'reset': True,
+            'take_control': False,
+            'image_command_token': self.image_command_token,
+        }
         self.domain.request('run-again', args, partial(self.on_run_again_result, ours, self.size), self.take_socket_fd())
 
     def on_run_again_result(self, ours: socket.socket, size: tuple[int, int, int, int], result: Result, err: DomainError | None) -> None:

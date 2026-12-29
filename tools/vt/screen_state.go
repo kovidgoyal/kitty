@@ -55,6 +55,8 @@ type state_writer struct {
 	// The private commands that fill that image, in groups that are each the
 	// chunks of one transmission
 	transfers [][]string
+	// That of the private commands, see Parser.ImageCommandToken
+	token string
 }
 
 // Images with less data than this are not worth transmitting blank first, which
@@ -591,7 +593,7 @@ func (w *state_writer) key_flags(flags *[8]uint8) {
 func (w *state_writer) graphics(keys string) {
 	if w.handle != 0 {
 		var sb strings.Builder
-		private_command(&sb, 'r', w.handle, keys, "")
+		w.private_command(&sb, 'r', w.handle, keys, "")
 		w.transfers = append(w.transfers, []string{sb.String()})
 		return
 	}
@@ -599,8 +601,8 @@ func (w *state_writer) graphics(keys string) {
 }
 
 // A private command, see grman_handle_private_command()
-func private_command(sb *strings.Builder, verb byte, handle uint64, keys, payload string) {
-	fmt.Fprintf(sb, "\x1bP@kitty-image|%c%016x|%s", verb, handle, keys)
+func (w *state_writer) private_command(sb *strings.Builder, verb byte, handle uint64, keys, payload string) {
+	fmt.Fprintf(sb, "\x1bP@kitty-image|%s|%c%016x|%s", w.token, verb, handle, keys)
 	if payload != "" {
 		sb.WriteByte(';')
 		sb.WriteString(payload)
@@ -638,7 +640,7 @@ func (w *state_writer) forget_handles() {
 		for _, img := range gm.images {
 			// those of the images being filled are forgotten once they are
 			if handle := w.handles[img]; handle != 0 && !slices.Contains(w.deferred, img) {
-				private_command(&w.sb, 'd', handle, "", "")
+				w.private_command(&w.sb, 'd', handle, "", "")
 			}
 		}
 	}
@@ -673,7 +675,7 @@ func (w *state_writer) frame_data_command(verb byte, t frame_transmission, keys 
 			keys = "a=f"
 		}
 		var sb strings.Builder
-		private_command(&sb, verb, w.handle, fmt.Sprintf("%s,m=%d", keys, more), chunk)
+		w.private_command(&sb, verb, w.handle, fmt.Sprintf("%s,m=%d", keys, more), chunk)
 		chunks = append(chunks, sb.String())
 	}
 	w.transfers = append(w.transfers, chunks)
@@ -879,9 +881,9 @@ func (w *state_writer) release_temporary_ids(gm *graphics_manager) {
 		}
 		handle := w.handles[img]
 		if id, found := w.temporary_ids[img]; found {
-			private_command(&w.sb, 'u', handle, fmt.Sprintf("i=%d", id), "")
+			w.private_command(&w.sb, 'u', handle, fmt.Sprintf("i=%d", id), "")
 		} else if handle != 0 {
-			private_command(&w.sb, 'n', handle, fmt.Sprintf("i=%d", img.client_id), "")
+			w.private_command(&w.sb, 'n', handle, fmt.Sprintf("i=%d", img.client_id), "")
 		}
 	}
 }
@@ -1129,7 +1131,7 @@ func (w *state_writer) blank_image(img *graphics_image, id uint32) {
 	if img.root_frame.is_opaque {
 		format = graphics_format_rgb
 	}
-	private_command(&w.sb, 'b', 0, fmt.Sprintf("%s,f=%d", image_keys(img, id), format)+usage_hint_keys(&img.root_frame), "")
+	w.private_command(&w.sb, 'b', 0, fmt.Sprintf("%s,f=%d", image_keys(img, id), format)+usage_hint_keys(&img.root_frame), "")
 }
 
 // How soon a blank image is to be filled, smaller is sooner: those on the
@@ -1182,7 +1184,7 @@ func (w *state_writer) fill(gm, other *graphics_manager) *DeferredImageData {
 			w.graphics(fmt.Sprintf("a=a,s=%d", []int{1, 2, 3}[img.animation_state]))
 		}
 		var sb strings.Builder
-		private_command(&sb, 'd', w.handle, "", "")
+		w.private_command(&sb, 'd', w.handle, "", "")
 		w.transfers = append(w.transfers, []string{sb.String()})
 		ans.images = append(ans.images, &deferred_image{gm: g, internal_id: img.internal_id, root_frame_id: img.root_frame.id, transfers: w.transfers})
 		w.handle, w.transfers = 0, nil
@@ -1372,27 +1374,28 @@ func (w *state_writer) prompt_settings() {
 }
 
 // WriteState writes the escape codes that bring a terminal with a new screen
-// of the same size into the state of this one.
-func (self *Screen) WriteState() string {
-	return self.write_state(-1, nil)
+// of the same size into the state of this one. Its parser must have token as
+// its ImageCommandToken.
+func (self *Screen) WriteState(token string) string {
+	return self.write_state(token, -1, nil)
 }
 
 // WriteStateDeferringImages is like WriteState() except that large images are
 // transmitted blank, with their data returned separately, so that everything
 // else, including extra, arrives first. The data is to be parsed afterwards, see
 // DeferredImageData.
-func (self *Screen) WriteStateDeferringImages(extra []byte) (string, *DeferredImageData) {
-	return self.write_deferred_state(min_deferred_image_size, extra)
+func (self *Screen) WriteStateDeferringImages(token string, extra []byte) (string, *DeferredImageData) {
+	return self.write_deferred_state(token, min_deferred_image_size, extra)
 }
 
 // The state with the data of the deferred images at its end
-func (self *Screen) write_state(min_deferred_size int, extra []byte) string {
-	state, deferred := self.write_deferred_state(min_deferred_size, extra)
+func (self *Screen) write_state(token string, min_deferred_size int, extra []byte) string {
+	state, deferred := self.write_deferred_state(token, min_deferred_size, extra)
 	return state + deferred.All()
 }
 
-func (self *Screen) write_deferred_state(min_deferred_size int, extra []byte) (string, *DeferredImageData) {
-	w := state_writer{s: self, min_deferred_size: min_deferred_size}
+func (self *Screen) write_deferred_state(token string, min_deferred_size int, extra []byte) (string, *DeferredImageData) {
+	w := state_writer{s: self, min_deferred_size: min_deferred_size, token: token}
 	w.color_profile()
 	if self.saved_modes != default_screen_modes() || self.saved_bidi_rtl {
 		// XTSAVE with no modes saves them all, then they are those of a new screen again
@@ -1653,13 +1656,13 @@ func (w *state_writer) unfinished_transmission(gm *graphics_manager, is_other_sc
 		enc = enc[len(chunk):]
 		switch {
 		case first && is_other_screen:
-			private_command(&w.sb, 'c', handle, graphics_command_keys(&g), chunk)
+			w.private_command(&w.sb, 'c', handle, graphics_command_keys(&g), chunk)
 		case first && g.Handle_verb == 'f':
-			private_command(&w.sb, 'f', g.Image_handle, graphics_command_keys(&g), chunk)
+			w.private_command(&w.sb, 'f', g.Image_handle, graphics_command_keys(&g), chunk)
 		case first:
 			fmt.Fprintf(&w.sb, "\x1b_G%s;%s\x1b\\", graphics_command_keys(&g), chunk)
 		case is_other_screen:
-			private_command(&w.sb, 'c', handle, "a=f,m=1", chunk)
+			w.private_command(&w.sb, 'c', handle, "a=f,m=1", chunk)
 		default:
 			fmt.Fprintf(&w.sb, "\x1b_Gm=1;%s\x1b\\", chunk)
 		}

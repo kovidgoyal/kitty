@@ -23,7 +23,7 @@ func new_compress_test(t *testing.T) *compress_test {
 		t.Fatal(err)
 	}
 	s.CellWidth, s.CellHeight = 10, 20
-	return &compress_test{t: t, s: s, p: NewParser(s)}
+	return &compress_test{t: t, s: s, p: new_test_parser(s)}
 }
 
 func (self *compress_test) transmit(keys string, data []byte) {

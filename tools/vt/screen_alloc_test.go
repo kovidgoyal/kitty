@@ -19,7 +19,7 @@ func TestScreenDoesNotAllocate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p := NewParser(s)
+		p := new_test_parser(s)
 		raw := []byte(data)
 		for range 3 {
 			p.Parse(raw) // fills the history and the style table

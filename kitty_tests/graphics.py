@@ -596,7 +596,7 @@ class TestGraphics(BaseTest):
         size = 100 * 100 * 4
 
         def private(verb, keys, payload=b''):
-            data = f'\x1bP@kitty-image|{verb}{1:016x}|{keys}'.encode()
+            data = f'\x1bP@kitty-image|tk|{verb}{1:016x}|{keys}'.encode()
             if payload:
                 data += b';' + standard_b64encode(payload)
             parse_bytes(s, data + b'\x1b\\')
@@ -610,6 +610,12 @@ class TestGraphics(BaseTest):
         private('s', 'a=f,r=1,s=100,v=100,f=32', b'x' * size)
         self.ae((dc.total_size, dc.end_of_data_offset()), (size, size))
         self.ae(s.grman.image_for_client_id(1)['data'], b'x' * size)
+
+        # a screen without a token accepts none
+        s.set_image_command_token('')
+        for token in ('', 'tk|'):
+            parse_bytes(s, f'\x1bP@kitty-image|{token}b{0:016x}|s=1,v=1,i=2,f=24\x1b\\'.encode())
+        self.assertIsNone(s.grman.image_for_client_id(2))
 
     def test_load_images_from_file_and_shm(self):
         s, g, pl, sl = load_helpers(self)

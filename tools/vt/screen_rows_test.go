@@ -19,7 +19,7 @@ func TestRowsAsANSIMultilineChars(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.SetMode(LNM, false)
-	p := NewParser(s)
+	p := new_test_parser(s)
 	p.Parse([]byte("x\x1b]66;s=2;ab\x07\n\nnext"))
 	for _, tc := range []struct {
 		min_y, y_limit int
@@ -44,7 +44,7 @@ func TestRectAsANSI(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.SetMode(LNM, false)
-	p := NewParser(s)
+	p := new_test_parser(s)
 	// a wide char at 1-2, two chars of scale two at 4-5 and 6-7, and a tab from 1 to 8 in the third row
 	p.Parse([]byte("a中b\x1b]66;s=2;XY\x07c\n\na\tb\x1b[31mred"))
 	for _, tc := range []struct {
@@ -76,7 +76,7 @@ func TestPaddedRowsAsANSI(t *testing.T) {
 	}
 	src.SetMode(LNM, false)
 	// wide, scaled, wrapped, tabs, formatting, hyperlinks and emoji
-	NewParser(src).Parse([]byte("a中b\x1b]66;s=2;XY\x07c\x1b[44m bg \x1b[m\n\n0123456789abcdefWRAP\n\x1b[31ma\tb\x1b[m\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\\n❤️\x1b]66;s=3;Z\x07end\n\n\nlast"))
+	new_test_parser(src).Parse([]byte("a中b\x1b]66;s=2;XY\x07c\x1b[44m bg \x1b[m\n\n0123456789abcdefWRAP\n\x1b[31ma\tb\x1b[m\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\\n❤️\x1b]66;s=3;Z\x07end\n\n\nlast"))
 	// rows outside of the screen and its scrollback are blank
 	if got := src.PaddedRowsAsANSI(-20, -19, 2, 6); !slices.Equal(got, []string{"    "}) {
 		t.Fatalf("a row above the scrollback is %#v", got)
@@ -94,7 +94,7 @@ func TestPaddedRowsAsANSI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p := NewParser(dest)
+			p := new_test_parser(dest)
 			if junk {
 				for y := range src.lines {
 					p.Parse(fmt.Appendf(nil, "\x1b[%d;1H\x1b[45m%s", y+1, strings.Repeat("J", int(width))))
@@ -118,7 +118,7 @@ func TestPaddedRowsAsANSI(t *testing.T) {
 			// a row written on its own, after the others, in place of blank
 			// cells, as are the rows that scroll into view
 			dest := paint(false, int(y))
-			p := NewParser(dest)
+			p := new_test_parser(dest)
 			p.Parse(fmt.Appendf(nil, "\x1b[%d;1H%s", y+1, src.PaddedRowsAsANSI(int(y), int(y)+1, cols[0], cols[1])[0]))
 			for other := range src.lines {
 				if e, a := expected.RowsAsANSI(int(other), int(other)+1), dest.RowsAsANSI(int(other), int(other)+1); !slices.Equal(e, a) {
@@ -145,7 +145,7 @@ func TestPaddedRowsAsANSIRestyled(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.SetMode(LNM, false)
-	NewParser(s).Parse([]byte("ab\x1b[1mcd\x1b[m\nxyz"))
+	new_test_parser(s).Parse([]byte("ab\x1b[1mcd\x1b[m\nxyz"))
 	// make cells 1 to 2 of the first row reverse, the others are unchanged
 	restyle := func(y int, x uint, st *CellStyle) {
 		if y == 0 && 1 <= x && x <= 2 {

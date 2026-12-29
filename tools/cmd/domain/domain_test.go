@@ -232,7 +232,7 @@ func (c *test_client) request_with_socket(cmd string, args, result any) (*net.Un
 
 func (c *test_client) run(script string, modify ...func(*NewWindowArgs)) (string, *net.UnixConn) {
 	c.t.Helper()
-	args := NewWindowArgs{Group: "s", Argv: []string{"sh", "-c", script}, Env: os.Environ(), Cwd: "/", Size: test_size, Scrollback: 100}
+	args := NewWindowArgs{Group: "s", Argv: []string{"sh", "-c", script}, Env: os.Environ(), Cwd: "/", Size: test_size, Scrollback: 100, ImageCommandToken: test_token}
 	for _, f := range modify {
 		f(&args)
 	}
@@ -246,7 +246,7 @@ func (c *test_client) run(script string, modify ...func(*NewWindowArgs)) (string
 
 func (c *test_client) attach(uid string, modify ...func(*AttachArgs)) (*net.UnixConn, AttachResult) {
 	c.t.Helper()
-	args := AttachArgs{Uid: uid, Size: test_size}
+	args := AttachArgs{Uid: uid, Size: test_size, ImageCommandToken: test_token}
 	for _, f := range modify {
 		f(&args)
 	}
@@ -521,8 +521,10 @@ func TestDomainOutputBetweenImageData(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		vt.NewParser(s).Parse([]byte(got))
-		if !strings.Contains(s.WriteState(), payload[:4096]) {
+		p := vt.NewParser(s)
+		p.ImageCommandToken = test_token
+		p.Parse([]byte(got))
+		if !strings.Contains(s.WriteState(test_token), payload[:4096]) {
 			t.Fatal("The client did not get the image")
 		}
 	}
@@ -568,7 +570,7 @@ func TestDomainRunAgain(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "marker")
 	run_again := func(c *test_client, uid string) (*net.UnixConn, AttachResult, error) {
 		var r AttachResult
-		conn, err := c.request_with_socket("run-again", AttachArgs{Uid: uid, Size: test_size, Reset: true}, &r)
+		conn, err := c.request_with_socket("run-again", AttachArgs{Uid: uid, Size: test_size, Reset: true, ImageCommandToken: test_token}, &r)
 		return conn, r, err
 	}
 	const wait_for_marker = `; until [ -e "$MARKER" ]; do sleep 0.01; done; `

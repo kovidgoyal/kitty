@@ -25,12 +25,13 @@ func image_command(keys, payload string) string {
 
 // What a command that uses a file is replaced by, without its random handle
 func file_command(keys, payload string) string {
-	return private_command_start + "f|" + strings.TrimPrefix(image_command(keys, payload), graphics_command_start)
+	return private_command_start + test_token + "|f|" + strings.TrimPrefix(image_command(keys, payload), graphics_command_start)
 }
 
 func new_test_parser() *vt.Parser {
 	p := vt.NewParser(vt.NoopHandler{})
 	p.KeepUnfinished = true
+	p.ImageCommandToken = test_token
 	return p
 }
 
@@ -45,7 +46,10 @@ func feed(i *image_inliner, p *vt.Parser, data []byte) []byte {
 	return r.finish(p)
 }
 
-var file_handle_pat = regexp.MustCompile(`(@kitty-image\|[fF])[0-9a-f]{16}`)
+// That of the private commands in the tests
+const test_token = "tk"
+
+var file_handle_pat = regexp.MustCompile(`(@kitty-image\|tk\|[a-zF])[0-9a-f]{16}`)
 
 func without_handles(x string) string { return file_handle_pat.ReplaceAllString(x, "$1") }
 
@@ -64,7 +68,7 @@ func TestInlineImages(t *testing.T) {
 	}
 	run := func(chunks ...string) string {
 		reads = nil
-		i, p := image_inliner{read: read}, new_test_parser()
+		i, p := image_inliner{read: read, token: test_token}, new_test_parser()
 		ans := ""
 		for _, c := range chunks {
 			ans += string(feed(&i, p, []byte(c)))
@@ -114,9 +118,9 @@ func TestInlineImages(t *testing.T) {
 		t.Helper()
 		commands := strings.Split(strings.TrimSuffix(output, string_terminator), string_terminator)
 		for i, c := range commands {
-			start := private_command_start + "F|"
+			start := private_command_start + test_token + "|F|"
 			if i == 0 {
-				start = private_command_start + "f|"
+				start = private_command_start + test_token + "|f|"
 			}
 			rest, found := strings.CutPrefix(c, start)
 			if !found {
@@ -145,7 +149,7 @@ func TestInlineImages(t *testing.T) {
 	}
 	// all the chunks of a file have its handle, which is different for every file
 	for range 2 {
-		output := string(feed(&image_inliner{read: read}, new_test_parser(), []byte(image_command("a=t,i=1,t=f,f=100", "large"))))
+		output := string(feed(&image_inliner{read: read, token: test_token}, new_test_parser(), []byte(image_command("a=t,i=1,t=f,f=100", "large"))))
 		found := file_handle_pat.FindAllString(output, -1)
 		if len(found) < 2 {
 			t.Fatalf("Not sent in chunks: %d", len(found))
@@ -249,6 +253,41 @@ func TestDomainNoImageDataInOtherCodes(t *testing.T) {
 	}
 }
 
+// The daemon ignores the private commands of programs, which would otherwise
+// change its screen and so be sent, with the token, to the next client
+//
+//kitty:race
+func TestDomainPrivateImageCommandsOfPrograms(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	command := private_command_start + "%s|b0000000000000000|s=1,v=1,i=7,f=24" + string_terminator
+	script := ""
+	for _, token := range []string{"", test_token, restore_image_command_token} {
+		script += "printf '%s' '" + fmt.Sprintf(command, token) + "'; "
+	}
+	uid, conn := c.run(script + `printf done; read x`)
+	read_until(t, conn, "done")
+	w := d.find_window(uid)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if state := w.screen.WriteState(test_token); strings.Contains(state, "i=7") {
+		t.Fatalf("The screen has the image: %q", state)
+	}
+}
+
+func TestDomainImageCommandTokenIsChecked(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	uid, conn := c.run(`read x`)
+	defer func() { _ = conn.Close() }()
+	for _, token := range []string{"a|b", "\x1b\\", strings.Repeat("a", 65)} {
+		_, err := c.request_with_socket("attach", AttachArgs{Uid: uid, Size: test_size, ImageCommandToken: token}, nil)
+		expect_code(t, err, err_bad_request)
+		_, err = c.request_with_socket("new-window", NewWindowArgs{Group: "o", Argv: []string{"true"}, Size: test_size, ImageCommandToken: token}, nil)
+		expect_code(t, err, err_bad_request)
+	}
+}
+
 func TestIndexGraphicsCommand(t *testing.T) {
 	for _, data := range []string{
 		"", "\x1b", "\x1b_", "\x1b_G", "a\x1b_Ga=T", "\x1b_x\x1b_G", "\x1b_\x1b_G", "\x1b\x1b_G",
@@ -270,7 +309,7 @@ func TestInlineImagesOnlyInGraphicsCommands(t *testing.T) {
 	}
 	run := func(chunks ...string) string {
 		reads = 0
-		i, p := image_inliner{read: read}, new_test_parser()
+		i, p := image_inliner{read: read, token: test_token}, new_test_parser()
 		ans := ""
 		for _, c := range chunks {
 			ans += string(feed(&i, p, []byte(c)))
@@ -310,7 +349,7 @@ func TestInlineImagesOnlyInGraphicsCommands(t *testing.T) {
 	// The client, which reads the output in other pieces, must be told to end it.
 	long := strings.Repeat("x", 300*1024)
 	for _, x := range []struct{ start, end string }{{"\x1b]21;", end_abandoned_string}, {"\x1b[", end_abandoned_csi}} {
-		i, p := image_inliner{read: read}, new_test_parser()
+		i, p := image_inliner{read: read, token: test_token}, new_test_parser()
 		data := x.start + long
 		if x.start == "\x1b[" {
 			data = x.start + strings.Repeat("1", len(long))

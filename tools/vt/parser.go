@@ -239,6 +239,9 @@ type Parser struct {
 	Observer func(event ParserEvent, start, end int, command []byte)
 	// Of the data being parsed, for Observer
 	data_size, code_start int
+	// Private commands must have it, see parse_kitty_image_dcs(). Empty to
+	// reject them all.
+	ImageCommandToken string
 }
 
 type ParserEvent byte

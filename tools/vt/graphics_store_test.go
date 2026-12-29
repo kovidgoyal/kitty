@@ -110,8 +110,8 @@ func TestWriteStateZstdImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.CellWidth, s.CellHeight = 10, 20
-	NewParser(s).Parse(input)
-	state := s.WriteState()
+	new_test_parser(s).Parse(input)
+	state := s.WriteState(test_token)
 	sent := func(keys string, data []byte) int {
 		return strings.Count(state, fmt.Sprintf("%s,q=2,m=0;%s\x1b\\", keys, base64.StdEncoding.EncodeToString(data)))
 	}
@@ -149,7 +149,7 @@ func TestImageDataStorage(t *testing.T) {
 	s.ImageFilePolicy.ReadData = func(byte, string, uint32, uint32, uint64) ([]byte, bool, bool) {
 		return bytes.Clone(file_data), true, true
 	}
-	p := NewParser(s)
+	p := new_test_parser(s)
 	gm := s.grman
 	keys := fmt.Sprintf("q=2,s=%d,v=%d", width, height)
 	p.Parse(graphics_command_with_data("a=t,i=1,f=32,o=z,"+keys, compressed))
@@ -268,8 +268,8 @@ func TestWriteStateImageData(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.CellWidth, s.CellHeight = 10, 20
-	NewParser(s).Parse(input)
-	state := s.WriteState()
+	new_test_parser(s).Parse(input)
+	state := s.WriteState(test_token)
 	for _, x := range []struct {
 		keys  string
 		data  []byte
@@ -295,9 +295,9 @@ func TestWriteStateIncompressibleData(t *testing.T) {
 		t.Fatal(err)
 	}
 	pixels := []byte{0x3a, 0x91, 0x07, 0xfe}
-	NewParser(s).Parse(graphics_command_with_data("a=t,i=1,s=1,v=1,q=2", pixels))
+	new_test_parser(s).Parse(graphics_command_with_data("a=t,i=1,s=1,v=1,q=2", pixels))
 	want := fmt.Sprintf("a=t,s=1,v=1,i=1,f=32,q=2,m=0;%s\x1b\\", base64.StdEncoding.EncodeToString(pixels))
-	if state := s.WriteState(); !strings.Contains(state, want) {
+	if state := s.WriteState(test_token); !strings.Contains(state, want) {
 		t.Fatalf("%q is not in: %q", want, state)
 	}
 }
@@ -341,8 +341,8 @@ func TestWriteStateFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.CellWidth, s.CellHeight = 10, 20
-	NewParser(s).Parse([]byte(cmd("a=t,i=1", 80, 80, 3, 1) + cmd("a=f,i=1,c=1", 1, 1, 3, 2)))
-	if state := s.WriteState(); !strings.Contains(state, "a=f,i=1,z=40,s=1,v=1,c=1,X=1,f=24,") {
+	new_test_parser(s).Parse([]byte(cmd("a=t,i=1", 80, 80, 3, 1) + cmd("a=f,i=1,c=1", 1, 1, 3, 2)))
+	if state := s.WriteState(test_token); !strings.Contains(state, "a=f,i=1,z=40,s=1,v=1,c=1,X=1,f=24,") {
 		t.Fatalf("The frame is not sent as it is stored: %q", state)
 	}
 }
@@ -356,7 +356,7 @@ func TestWriteStateRemovedIds(t *testing.T) {
 	image := func(id, width int, keys string) string {
 		return fmt.Sprintf("\x1b_Ga=T,f=24,i=%d,s=%d,v=20,C=1,q=2%s;%s\x1b\\", id, width, keys, px(width, 20, byte(id)))
 	}
-	remove := func(id int) string { return fmt.Sprintf("\x1bP@kitty-image|u%016x|i=%d\x1b\\", 0, id) }
+	remove := func(id int) string { return fmt.Sprintf("\x1bP@kitty-image|tk|u%016x|i=%d\x1b\\", 0, id) }
 	several_placements := image(1, 10, ",p=3") + "\x1b[2;5H\x1b_Ga=p,i=1,p=4,z=2,C=1,q=2\x1b\\" + remove(1)
 	animated := image(2, 11, "") + fmt.Sprintf("\x1b_Ga=f,i=2,f=24,s=11,v=20,z=50,q=2;%s\x1b\\", px(11, 20, 9)) +
 		"\x1b_Ga=a,i=2,s=3,v=3,c=2,q=2\x1b\\" + remove(2)
@@ -428,8 +428,8 @@ func TestWriteStateDeferringImages(t *testing.T) {
 		}
 		t.Cleanup(s.Close)
 		s.CellWidth, s.CellHeight = 10, 20
-		NewParser(s).Parse([]byte(c.input))
-		state := s.write_state(min_deferred_image_size, []byte("\x1b]2;EXTRA\x1b\\"))
+		new_test_parser(s).Parse([]byte(c.input))
+		state := s.write_state(test_token, min_deferred_image_size, []byte("\x1b]2;EXTRA\x1b\\"))
 		previous := strings.Index(state, "EXTRA")
 		if text := strings.LastIndex(state, "last text"); text < 0 || previous < text {
 			t.Fatalf("%s: the extra data is not after the text", name)
@@ -445,9 +445,9 @@ func TestWriteStateDeferringImages(t *testing.T) {
 			previous = pos
 		}
 		// the handles are random, programs must not be able to guess them
-		handle := regexp.MustCompile(`@kitty-image\|s([0-9a-f]{16})`)
+		handle := regexp.MustCompile(`@kitty-image\|tk\|s([0-9a-f]{16})`)
 		first := handle.FindStringSubmatch(state)
-		second := handle.FindStringSubmatch(s.write_state(min_deferred_image_size, nil))
+		second := handle.FindStringSubmatch(s.write_state(test_token, min_deferred_image_size, nil))
 		if first == nil || second == nil || first[1] == second[1] {
 			t.Fatalf("%s: unexpected handles: %v %v", name, first, second)
 		}
@@ -457,7 +457,7 @@ func TestWriteStateDeferringImages(t *testing.T) {
 		}
 		t.Cleanup(b.Close)
 		b.CellWidth, b.CellHeight = 10, 20
-		parse_in_reads(NewParser(b), state)
+		parse_in_reads(new_test_parser(b), state)
 		if want, got := state_dump(s)+cells_dump(s), state_dump(b)+cells_dump(b); want != got {
 			t.Fatalf("%s: the state of the screen is not reproduced\nwant:\n%.3000s\ngot:\n%.3000s", name, want, got)
 		}
@@ -513,11 +513,11 @@ func TestWriteStateOutputBetweenImageData(t *testing.T) {
 	// how much of the data of images is parsed before each output
 	for _, pieces := range []int{0, 1, 3} {
 		a, b := new_screen(), new_screen()
-		program := NewParser(a)
+		program := new_test_parser(a)
 		program.Parse([]byte(input))
-		state, deferred := a.WriteStateDeferringImages(nil)
+		state, deferred := a.WriteStateDeferringImages(test_token, nil)
 		a.TakeImageAccesses()
-		client := NewParser(b)
+		client := new_test_parser(b)
 		client.Parse([]byte(state))
 		if deferred.Size() < 6*width*height*4 {
 			t.Fatalf("Not enough data is deferred: %d", deferred.Size())
@@ -548,8 +548,8 @@ func TestWriteStateFrameOfRemovedImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	NewParser(s).Parse([]byte("\x1b[?1049h\x1b_Ga=t,i=1,f=24,s=1,v=1,q=2;AAAA\x1b\\\x1b_Ga=f,i=1,f=24,s=2,v=2,m=1;AAAA\x1b\\\x1bc"))
-	if state := s.WriteState(); strings.Contains(state, "a=f") {
+	new_test_parser(s).Parse([]byte("\x1b[?1049h\x1b_Ga=t,i=1,f=24,s=1,v=1,q=2;AAAA\x1b\\\x1b_Ga=f,i=1,f=24,s=2,v=2,m=1;AAAA\x1b\\\x1bc"))
+	if state := s.WriteState(test_token); strings.Contains(state, "a=f") {
 		t.Fatalf("The frame is in the state: %q", state)
 	}
 }
@@ -590,12 +590,12 @@ func TestWriteStateUnfinishedFrame(t *testing.T) {
 			return
 		}
 		a := screen()
-		parser := NewParser(a)
+		parser := new_test_parser(a)
 		parser.Parse([]byte(c.start))
-		for _, state := range []string{a.WriteState(), a.write_state(0, nil)} {
+		for _, state := range []string{a.WriteState(test_token), a.write_state(test_token, 0, nil)} {
 			original, b := screen(), screen()
-			NewParser(original).Parse([]byte(c.start + c.end))
-			bp := NewParser(b)
+			new_test_parser(original).Parse([]byte(c.start + c.end))
+			bp := new_test_parser(b)
 			parse_in_reads(bp, state)
 			bp.Parse([]byte(c.end))
 			if frames(original) == 0 || frames(b) != frames(original) {
@@ -649,7 +649,7 @@ func TestWriteStateFrameChanges(t *testing.T) {
 		}
 		t.Cleanup(s.Close)
 		s.CellWidth, s.CellHeight = 10, 20
-		NewParser(s).Parse([]byte(input))
+		new_test_parser(s).Parse([]byte(input))
 		return s
 	}
 	for _, bpp := range []int{3, 4} {
@@ -677,11 +677,11 @@ func TestWriteStateFrameChanges(t *testing.T) {
 			original := screen(c.input)
 			// until the frames are compared they are sent whole
 			// each change is followed by an edit of one pixel
-			if state := original.write_state(0, nil); strings.Contains(state, ",s=1,v=1,X=1,m=") {
+			if state := original.write_state(test_token, 0, nil); strings.Contains(state, ",s=1,v=1,X=1,m=") {
 				t.Fatalf("%s: changes were sent without being computed", name)
 			}
 			compute_frame_changes(original)
-			state := original.write_state(0, nil)
+			state := original.write_state(test_token, 0, nil)
 			// only two of the images are sent whole
 			if limit := 3 * len(a) * 4 / 3; len(state) > limit {
 				t.Fatalf("%s: the state is %d bytes, more than %d", name, len(state), limit)
@@ -689,8 +689,8 @@ func TestWriteStateFrameChanges(t *testing.T) {
 			// changing a frame does not change those that were sent relative to it
 			edit := c.edit + cmd("a=f,i=1,r=1,X=1", bpp, noise(bpp)) + cmd("a=f,i=1,r=2,X=1", bpp, noise(bpp))
 			restored := screen(state)
-			NewParser(original).Parse([]byte(edit))
-			NewParser(restored).Parse([]byte(edit))
+			new_test_parser(original).Parse([]byte(edit))
+			new_test_parser(restored).Parse([]byte(edit))
 			if want, got := state_dump(original), state_dump(restored); want != got {
 				t.Fatalf("%s: frames are not independent\nwant:\n%.3000s\ngot:\n%.3000s", name, want, got)
 			}
@@ -717,12 +717,12 @@ func TestWriteStateFrameChangesOfTransientFrames(t *testing.T) {
 		}
 		t.Cleanup(s.Close)
 		s.CellWidth, s.CellHeight = 10, 20
-		NewParser(s).Parse([]byte(input))
+		new_test_parser(s).Parse([]byte(input))
 		return s
 	}
 	original := screen(cmd("a=t,i=1,N=1") + cmd("a=f,i=1"))
 	compute_frame_changes(original)
-	if want, got := state_dump(original), state_dump(screen(original.write_state(0, nil))); want != got {
+	if want, got := state_dump(original), state_dump(screen(original.write_state(test_token, 0, nil))); want != got {
 		t.Fatalf("the state is not reproduced\nwant:\n%.3000s\ngot:\n%.3000s", want, got)
 	}
 }
@@ -755,7 +755,7 @@ func TestWriteStateStaleFrameChanges(t *testing.T) {
 			}
 			t.Cleanup(s.Close)
 			s.CellWidth, s.CellHeight = 10, 20
-			p := NewParser(s)
+			p := new_test_parser(s)
 			p.Parse([]byte(input))
 			if edit_while_computing {
 				job, ok := s.NextFrameChangesJob(time.Now().Add(time.Hour))
@@ -777,7 +777,7 @@ func TestWriteStateStaleFrameChanges(t *testing.T) {
 				}
 				t.Cleanup(restored.Close)
 				restored.CellWidth, restored.CellHeight = 10, 20
-				parse_in_reads(NewParser(restored), s.write_state(0, nil))
+				parse_in_reads(new_test_parser(restored), s.write_state(test_token, 0, nil))
 				if want, got := state_dump(s), state_dump(restored); want != got {
 					t.Fatalf("Not reproduced after %q\nwant:\n%.3000s\ngot:\n%.3000s", edit[:20], want, got)
 				}
@@ -805,7 +805,7 @@ func TestFrameChangesNotKept(t *testing.T) {
 		}
 		t.Cleanup(s.Close)
 		s.CellWidth, s.CellHeight = 10, 20
-		NewParser(s).Parse([]byte(input))
+		new_test_parser(s).Parse([]byte(input))
 		return s
 	}
 	cmd := func(keys string, side int, data []byte) string {
@@ -819,7 +819,7 @@ func TestFrameChangesNotKept(t *testing.T) {
 	part[0] ^= 0xff
 	s := screen(input + cmd("a=f,i=1,x=1", 40, part))
 	compute_frame_changes(s)
-	if restored := screen(s.write_state(0, nil)); state_dump(s) != state_dump(restored) {
+	if restored := screen(s.write_state(test_token, 0, nil)); state_dump(s) != state_dump(restored) {
 		t.Fatalf("Partial frames are not reproduced:\n%.3000s\n%.3000s", state_dump(s), state_dump(restored))
 	}
 
@@ -835,7 +835,7 @@ func TestFrameChangesNotKept(t *testing.T) {
 	}
 
 	// removed images are not waiting to be compared
-	NewParser(s).Parse([]byte(cmd("a=f,i=1", small, noise(small*small*3)) + "\x1b_Ga=d,d=I,i=1,q=2\x1b\\"))
+	new_test_parser(s).Parse([]byte(cmd("a=f,i=1", small, noise(small*small*3)) + "\x1b_Ga=d,d=I,i=1,q=2\x1b\\"))
 	if s.HasFrameChangesToCompute() {
 		t.Fatal("A removed image is still to be compared")
 	}

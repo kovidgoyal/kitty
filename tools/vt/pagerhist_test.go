@@ -17,7 +17,7 @@ func TestPagerHistoryHyperlinksAfterResize(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.SetScrollbackPagerHistorySize(1024)
-	NewParser(s).Parse([]byte("\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\r\n1\r\n2\r\n3\r\n4\r\n5"))
+	new_test_parser(s).Parse([]byte("\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\r\n1\r\n2\r\n3\r\n4\r\n5"))
 	if got := string(s.ScrollbackPagerHistory(false)); !strings.Contains(got, "\x1b]8;;https://example.com\x1b\\link") {
 		t.Fatalf("the hyperlink is missing from the pager history: %q", got)
 	}

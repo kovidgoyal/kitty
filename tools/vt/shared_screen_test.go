@@ -727,7 +727,7 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 	}
 	st.configure_colors(spec.Colors)
 	st.s.historybuf.SetPagerHistorySize(pagerhist_size)
-	st.p = NewParser(st.host)
+	st.p = new_test_parser(st.host)
 }
 
 // The value of the pointer, or the default if it is nil

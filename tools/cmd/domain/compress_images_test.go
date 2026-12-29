@@ -110,7 +110,7 @@ func TestDomainComparesFrames(t *testing.T) {
 	eventually(t, "the frames to be compared", func() bool {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		_, deferred := w.screen.WriteStateDeferringImages(nil)
+		_, deferred := w.screen.WriteStateDeferringImages(test_token, nil)
 		return strings.Contains(deferred.All(), "a=f,r=2,s=1,v=1,x=0,y=0,c=1,")
 	})
 }

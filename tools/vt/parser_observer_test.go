@@ -35,7 +35,7 @@ func TestParserObserver(t *testing.T) {
 		}
 		data := b.String()
 		c := &graphics_counter{}
-		p := NewParser(c)
+		p := new_test_parser(c)
 		p.KeepUnfinished = true
 		observed, rejected, pos, held := 0, 0, 0, 0
 		p.Observer = func(event ParserEvent, start, end int, command []byte) {
@@ -50,7 +50,7 @@ func TestParserObserver(t *testing.T) {
 				t.Fatalf("Wrong position of %q in %q: %q", command, data, code)
 			}
 			q := &graphics_counter{}
-			NewParser(q).Parse([]byte(code))
+			new_test_parser(q).Parse([]byte(code))
 			rejected += 1 - q.count
 		}
 		for pos < len(data) {

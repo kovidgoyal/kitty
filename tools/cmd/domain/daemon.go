@@ -623,6 +623,9 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 	if err = check_name("group", args.Group); err != nil {
 		return nil, protocol_error(err_bad_request, "%s", err)
 	}
+	if err = check_image_command_token(args.ImageCommandToken); err != nil {
+		return nil, err
+	}
 	d := c.d
 	if args.Remote != nil {
 		if err = args.use_environment_of_daemon(); err != nil {
@@ -662,6 +665,13 @@ func (c *client) new_window(args *NewWindowArgs) (ans any, err error) {
 	return NewWindowResult{Uid: w.uid, Pid: w.pid, RemoteControl: s.remote_control_info()}, nil
 }
 
+func check_image_command_token(token string) error {
+	if !is_valid_image_command_token(token) {
+		return protocol_error(err_bad_request, "Invalid image command token")
+	}
+	return nil
+}
+
 func (c *client) attach(args *AttachArgs) (ans any, err error) {
 	conn, err := c.reader.take_socket()
 	if err != nil {
@@ -672,6 +682,9 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 			_ = conn.Close()
 		}
 	}()
+	if err = check_image_command_token(args.ImageCommandToken); err != nil {
+		return nil, err
+	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
 	w, err := c.d.find_window(args.Uid)
@@ -693,10 +706,10 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 			w.detach()
 		}
 		size := w.size
-		r.Size, r.StateSize = &size, w.attach_viewer(w.new_viewer(c, conn, &args.Terminal))
+		r.Size, r.StateSize = &size, w.attach_viewer(w.new_viewer(c, conn, &args.Terminal, args.ImageCommandToken))
 	} else {
 		w.detach()
-		r.StateSize = w.attach(w.new_attachment(c, conn, &args.Terminal), args)
+		r.StateSize = w.attach(w.new_attachment(c, conn, &args.Terminal, args.ImageCommandToken), args)
 		r.RemoteControl = w.group.remote_control_info()
 		c.unannounced = append(c.unannounced, w)
 	}
@@ -720,6 +733,9 @@ func (c *client) run_again(args *AttachArgs) (ans any, err error) {
 			_ = conn.Close()
 		}
 	}()
+	if err = check_image_command_token(args.ImageCommandToken); err != nil {
+		return nil, err
+	}
 	d := c.d
 	d.mu.Lock()
 	old, err := d.find_window(args.Uid)
@@ -748,7 +764,7 @@ func (c *client) run_again(args *AttachArgs) (ans any, err error) {
 	}
 	defer d.release_control(s)
 	new_args := old.args
-	new_args.Size, new_args.Terminal = args.Size, args.Terminal
+	new_args.Size, new_args.Terminal, new_args.ImageCommandToken = args.Size, args.Terminal, args.ImageCommandToken
 	w, err := d.new_window(old.uid, s, &new_args, conn, c)
 	if err != nil {
 		return nil, err

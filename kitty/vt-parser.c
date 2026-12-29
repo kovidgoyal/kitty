@@ -739,12 +739,22 @@ startswith(const uint8_t *string, ssize_t sz, const char *prefix, ssize_t l) {
 
 static inline void parse_graphics_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos);
 
-// DCS @kitty-image|<verb><handle>|<graphics command>, the handle being 16 hex
-// digits, see grman_handle_private_command()
+// DCS @kitty-image|<token>|<verb><handle>|<graphics command>, the handle being 16
+// hex digits, see grman_handle_private_command(). The token is that of the
+// screen, which only the daemon of its domain is told, so that programs cannot
+// use these commands.
 static void
 parse_kitty_image_dcs(PS *self, uint8_t *buf, size_t bufsz) {
     static const size_t prefix_sz = 1 + 16;
     uint64_t handle = 0;
+    const char *token = self->screen->image_command_token;
+    const size_t token_sz = strlen(token);
+    if (!token_sz || bufsz <= token_sz || buf[token_sz] != '|' || memcmp(buf, token, token_sz) != 0) {
+        REPORT_ERROR("Invalid token in image command");
+        return;
+    }
+    buf += token_sz + 1;
+    bufsz -= token_sz + 1;
     if (bufsz <= prefix_sz || buf[prefix_sz] != '|') {
         REPORT_ERROR("Invalid image command");
         return;

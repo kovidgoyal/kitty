@@ -88,7 +88,7 @@ func TestLineBufUsedCells(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := NewParser(s)
+	p := new_test_parser(s)
 	check := func(y, expected uint) {
 		t.Helper()
 		if q := s.linebuf.used_cells(y); q != expected {

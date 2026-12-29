@@ -140,11 +140,11 @@ func TestWriteStateREPWithRestoredCursor(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(s.Close)
-		NewParser(s).Parse([]byte(input))
+		new_test_parser(s).Parse([]byte(input))
 		return s
 	}
 	a := screen("\x1b[1;5Ha\x1b7b\x1b[3;1Hz\x1b[2;3Hc\x1b8")
-	if b := screen(a.WriteState()); b.last_graphic_char != a.last_graphic_char {
+	if b := screen(a.WriteState(test_token)); b.last_graphic_char != a.last_graphic_char {
 		t.Fatalf("REP repeats %q instead of %q", b.last_graphic_char, a.last_graphic_char)
 	}
 }
@@ -209,14 +209,14 @@ func check_state_round_trip(t *testing.T, name string, cols, lines, scrollback u
 		return s
 	}
 	a := screen()
-	NewParser(a).Parse([]byte(input))
+	new_test_parser(a).Parse([]byte(input))
 	if a.Cursor.X >= a.columns && !a.linebuf.Line(min(a.Cursor.Y, a.lines-1)).Cells[a.columns-1].HasText() {
 		return false
 	}
 	// also with every image that can be transmitted blank and filled later
-	for _, state := range []string{a.WriteState(), a.write_state(0, nil)} {
+	for _, state := range []string{a.WriteState(test_token), a.write_state(test_token, 0, nil)} {
 		b := screen()
-		parse_in_reads(NewParser(b), state)
+		parse_in_reads(new_test_parser(b), state)
 		if _, _, ok := a.cell_for_last_graphic_char(); !ok {
 			// it cannot be reproduced, see last_graphic_char()
 			b.last_graphic_char = a.last_graphic_char
@@ -356,13 +356,13 @@ func TestWriteStateTabs(t *testing.T) {
 	} {
 		for cols := uint(2); cols <= 20; cols++ {
 			a := screen(20)
-			NewParser(a).Parse([]byte(input))
+			new_test_parser(a).Parse([]byte(input))
 			if err := a.Resize(6, cols); err != nil {
 				t.Fatal(err)
 			}
-			state := a.WriteState()
+			state := a.WriteState(test_token)
 			b := screen(cols)
-			NewParser(b).Parse([]byte(state))
+			new_test_parser(b).Parse([]byte(state))
 			check := func(when string) {
 				t.Helper()
 				// the cells and the text of the rows, and what is copied
@@ -429,14 +429,14 @@ func TestWriteStateAfterResize(t *testing.T) {
 			a = screen(c.cols, c.lines, 0, 0)
 			c.cell_width, c.cell_height = 10, 20
 		}
-		NewParser(a).Parse([]byte(c.input))
+		new_test_parser(a).Parse([]byte(c.input))
 		if err := a.Resize(c.new_lines, c.new_cols); err != nil {
 			t.Fatal(err)
 		}
 		a.SetCellSize(c.cell_width, c.cell_height)
 		b := screen(c.new_cols, c.new_lines, c.cell_width, c.cell_height)
-		state := a.WriteState()
-		parse_in_reads(NewParser(b), state)
+		state := a.WriteState(test_token)
+		parse_in_reads(new_test_parser(b), state)
 		check := func(when string, num_layers int) {
 			t.Helper()
 			text := func(s *Screen) string {
@@ -518,12 +518,12 @@ func TestWriteStatePagerHistory(t *testing.T) {
 			return s
 		}
 		a := screen()
-		NewParser(a).Parse([]byte(c.input))
+		new_test_parser(a).Parse([]byte(c.input))
 		if c.resize_cols != 0 {
 			if err := a.Resize(c.lines, c.resize_cols); err != nil {
 				t.Fatal(err)
 			}
-			NewParser(a).Parse([]byte(c.after))
+			new_test_parser(a).Parse([]byte(c.after))
 		}
 		if a.historybuf.pagerhist.len() == 0 {
 			t.Fatalf("%s: there is no pager history", c.name)
@@ -537,7 +537,7 @@ func TestWriteStatePagerHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		parse_in_reads(NewParser(b), a.WriteState())
+		parse_in_reads(new_test_parser(b), a.WriteState(test_token))
 		if c.resize_cols != 0 {
 			// The pager history of a has the form it is rewrapped to, that
 			// of b has rows of the width of the screen, so only their text is
@@ -571,14 +571,14 @@ func TestWriteStatePagerHistoryCut(t *testing.T) {
 			return s
 		}
 		a, b := screen(), screen()
-		NewParser(a).Parse([]byte(strings.Repeat("\x1b[31mab\x1b[1mcd\r\n", 10) + "x"))
+		new_test_parser(a).Parse([]byte(strings.Repeat("\x1b[31mab\x1b[1mcd\r\n", 10) + "x"))
 		ph := string(a.ScrollbackPagerHistory(false))
 		if strings.HasPrefix(ph, "\x1b[m") {
 			continue
 		}
 		start, _, _ := strings.Cut(ph, "\r")
 		cut_in_escape_code = cut_in_escape_code || strings.Contains(start, "m") && !strings.Contains(start, "\x1b")
-		parse_in_reads(NewParser(b), a.WriteState())
+		parse_in_reads(new_test_parser(b), a.WriteState(test_token))
 		if want, got := ph[strings.Index(ph, "\r\n")+2:], string(b.ScrollbackPagerHistory(false)); want != got {
 			t.Fatalf("size %d: the pager history is not reproduced\nwant: %q\ngot:  %q", size, want, got)
 		}
@@ -653,7 +653,7 @@ func TestWriteStateMidStream(t *testing.T) {
 		// an image sent in chunks, with a catch up between them
 		// a chunked query, which is replied to, and one that fails, with file data
 		"\x1b_Ga=q,f=24,s=2,v=1,i=7,m=1;AQID\x1b\\x\x1b_Gm=0;BAUG\x1b\\y",
-		"\x1bP@kitty-image|f0123456789abcdef|a=q,f=100,i=7,m=1;" + base64.StdEncoding.EncodeToString([]byte("not a")) + "\x1b\\x\x1bP@kitty-image|F0123456789abcdef|m=0;" + base64.StdEncoding.EncodeToString([]byte(" PNG")) + "\x1b\\y",
+		"\x1bP@kitty-image|tk|f0123456789abcdef|a=q,f=100,i=7,m=1;" + base64.StdEncoding.EncodeToString([]byte("not a")) + "\x1b\\x\x1bP@kitty-image|tk|F0123456789abcdef|m=0;" + base64.StdEncoding.EncodeToString([]byte(" PNG")) + "\x1b\\y",
 		"\x1b_Ga=T,f=24,s=2,v=1,i=7,q=2,m=1;" + base64.StdEncoding.EncodeToString([]byte{1, 2, 3}) + "\x1b\\x\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte{4, 5, 6}) + "\x1b\\y",
 	} {
 		for i := range 2 * (len(input) + 1) {
@@ -668,7 +668,7 @@ func TestWriteStateMidStream(t *testing.T) {
 				s.CellWidth, s.CellHeight = 10, 20
 				out := &strings.Builder{}
 				s.Output = out
-				return s, NewParser(s), out
+				return s, new_test_parser(s), out
 			}
 			a, ap, aout := screen()
 			ap.KeepUnfinished = true
@@ -680,7 +680,7 @@ func TestWriteStateMidStream(t *testing.T) {
 				ap.Parse([]byte(input[:i]))
 			}
 			b, bp, bout := screen()
-			parse_in_reads(bp, a.WriteState())
+			parse_in_reads(bp, a.WriteState(test_token))
 			bp.Parse(ap.Unfinished())
 			aout.Reset()
 			bout.Reset()
@@ -704,7 +704,7 @@ func TestUnfinishedTooLong(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := NewParser(s)
+	p := new_test_parser(s)
 	p.KeepUnfinished = true
 	p.Parse([]byte("\x1b]52;c;"))
 	chunk := []byte(strings.Repeat("QUJD", 4096))
@@ -754,15 +754,15 @@ func TestWriteStateLargeUnfinishedImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.CellWidth, a.CellHeight = 10, 20
-	NewParser(a).Parse([]byte(start))
+	new_test_parser(a).Parse([]byte(start))
 	b, err := NewScreen(80, 24, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b.CellWidth, b.CellHeight = 10, 20
-	bp := NewParser(b)
-	parse_in_reads(bp, a.WriteState())
-	NewParser(a).Parse([]byte(last))
+	bp := new_test_parser(b)
+	parse_in_reads(bp, a.WriteState(test_token))
+	new_test_parser(a).Parse([]byte(last))
 	bp.Parse([]byte(last))
 	if want, got := state_dump(a), state_dump(b); want != got {
 		t.Fatalf("the image was not finished:\n%s", got[:min(len(got), 2000)])

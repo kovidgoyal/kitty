@@ -99,7 +99,7 @@ func TestScreenCloseReleasesGlyphs(t *testing.T) {
 			t.Fatal(err)
 		}
 		// registered and bound to a cell
-		NewParser(s).Parse([]byte(register + "\U00100000"))
+		new_test_parser(s).Parse([]byte(register + "\U00100000"))
 		if s.glyph_registry().num_registered != 1 || s.cell_registered_glyph(&s.linebuf.cells_for_line_readonly(0)[0]) == nil {
 			t.Fatalf("screen %d: the glyph is not registered and bound", i)
 		}

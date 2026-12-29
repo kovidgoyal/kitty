@@ -13,7 +13,7 @@ func benchmark_screen_parse(b *testing.B, data string, columns, lines uint) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	p := NewParser(s)
+	p := new_test_parser(s)
 	raw := []byte(data)
 	b.SetBytes(int64(len(raw)))
 	b.ResetTimer()
@@ -33,7 +33,7 @@ func BenchmarkScreenASCIITextWithPagerHistory(b *testing.B) {
 		b.Fatal(err)
 	}
 	s.SetScrollbackPagerHistorySize(1024 * 1024)
-	p := NewParser(s)
+	p := new_test_parser(s)
 	raw := []byte(strings.Repeat("The quick brown fox jumps over the lazy dog. 0123456789\r\n", 2000))
 	b.SetBytes(int64(len(raw)))
 	for b.Loop() {
@@ -110,7 +110,7 @@ func BenchmarkScreenResize(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	NewParser(s).Parse([]byte(strings.Repeat("The quick brown fox jumps over the lazy dog. 0123456789\r\n", 100050)))
+	new_test_parser(s).Parse([]byte(strings.Repeat("The quick brown fox jumps over the lazy dog. 0123456789\r\n", 100050)))
 	for _, c := range []struct {
 		name  string
 		sizes [2][2]uint
@@ -135,7 +135,7 @@ func BenchmarkScreenGarbageCollect(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	NewParser(s).Parse([]byte(strings.Repeat("The \x1b[31mquick\x1b[m brown fox jumps over the lazy dog. é\r\n", 100050)))
+	new_test_parser(s).Parse([]byte(strings.Repeat("The \x1b[31mquick\x1b[m brown fox jumps over the lazy dog. é\r\n", 100050)))
 	b.Run("text", func(b *testing.B) {
 		for b.Loop() {
 			s.GarbageCollectTextCache()

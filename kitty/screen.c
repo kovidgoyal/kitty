@@ -11764,6 +11764,18 @@ WRAP0(bell)
 #define MODEFUNC(name) MND(name, METH_NOARGS) MND(set_##name, METH_O)
 
 static PyObject *
+set_image_command_token(Screen *self, PyObject *args) {
+    const char *token;
+    if (!PyArg_ParseTuple(args, "s", &token)) return NULL;
+    if (strlen(token) >= sizeof(self->image_command_token) || strchr(token, '|')) {
+        PyErr_SetString(PyExc_ValueError, "Invalid image command token");
+        return NULL;
+    }
+    snprintf(self->image_command_token, sizeof(self->image_command_token), "%s", token);
+    Py_RETURN_NONE;
+}
+
+static PyObject *
 test_create_write_buffer(Screen *screen UNUSED, PyObject *args UNUSED) {
     size_t s;
     uint8_t *buf = vt_parser_create_write_buffer(screen->vt_parser, &s);
@@ -12232,6 +12244,7 @@ test_ch_and_idx(PyObject *self UNUSED, PyObject *val) {
 
 static PyMethodDef methods[] = {
     METHODB(test_create_write_buffer, METH_NOARGS),
+    METHODB(set_image_command_token, METH_VARARGS),
     METHODB(test_commit_write_buffer, METH_VARARGS),
     METHODB(test_parse_written_data, METH_VARARGS),
     METHODB(test_verify_styles, METH_NOARGS),

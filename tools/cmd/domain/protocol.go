@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -272,6 +273,9 @@ type NewWindowArgs struct {
 	// client knows. It is told to clients that attach later, so that they do not
 	// allow more because of not knowing that. The daemon does not use it.
 	RemoteControlRestricted bool `json:"remote_control_restricted,omitempty"`
+	// Put in the private commands sent to the client, which rejects those
+	// without it, so that programs cannot use them. Up to 64 letters and digits.
+	ImageCommandToken string `json:"image_command_token,omitempty"`
 }
 
 // Makes the other arguments relative to the environment of the daemon. Env has
@@ -321,6 +325,15 @@ type AttachArgs struct {
 	// describe the client are ignored, the window keeps the size it has. When that changes the
 	// daemon closes the socket, the client then has to attach again.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// As in NewWindowArgs, also used when ReadOnly
+	ImageCommandToken string `json:"image_command_token,omitempty"`
+}
+
+// Whether token can be put in an escape code
+func is_valid_image_command_token(token string) bool {
+	return len(token) <= 64 && strings.IndexFunc(token, func(r rune) bool {
+		return !('0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z')
+	}) < 0
 }
 
 type AttachResult struct {

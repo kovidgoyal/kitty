@@ -77,7 +77,7 @@ func BenchmarkParser(b *testing.B) {
 	for _, bm := range parser_benchmarks() {
 		for _, chunk_size := range parser_benchmark_chunk_sizes {
 			b.Run(fmt.Sprintf("%s_chunk=%d", bm.name, chunk_size), func(b *testing.B) {
-				p := NewParser(NoopHandler{})
+				p := new_test_parser(NoopHandler{})
 				b.SetBytes(int64(len(bm.data)))
 				for b.Loop() {
 					parse_in_chunks(p, bm.data, chunk_size)
@@ -94,7 +94,7 @@ func TestParserDoesNotAllocate(t *testing.T) {
 			continue
 		}
 		for _, chunk_size := range parser_benchmark_chunk_sizes {
-			p := NewParser(NoopHandler{})
+			p := new_test_parser(NoopHandler{})
 			parse_in_chunks(p, bm.data, chunk_size)
 			if allocs := testing.AllocsPerRun(3, func() { parse_in_chunks(p, bm.data, chunk_size) }); allocs != 0 {
 				t.Errorf("Parsing %s in chunks of %d allocated %v times", bm.name, chunk_size, allocs)

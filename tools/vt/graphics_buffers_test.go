@@ -22,7 +22,7 @@ func TestImageBufferReuse(t *testing.T) {
 	s.CellWidth, s.CellHeight = 10, 20
 	shared := bytes.Repeat([]byte{0xaa}, size)
 	s.ImageFilePolicy.ReadData = func(byte, string, uint32, uint32, uint64) ([]byte, bool, bool) { return shared, true, true }
-	p := NewParser(s)
+	p := new_test_parser(s)
 	gm := s.grman
 	if size < min_reusable_image_buffer {
 		t.Fatal("The images are too small to be reused")

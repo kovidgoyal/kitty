@@ -126,7 +126,7 @@ func (self *bench_screen) EraseInLine(how uint, private bool) {
 
 func TestBenchScreen(t *testing.T) {
 	s := new_bench_screen(10, 3)
-	NewParser(s).Parse([]byte("a\x1b[1;31mb\x1b]8;;http://x\x1b\\c\x1b[0md\r\n\x1b[2;4He\x1b[2K"))
+	new_test_parser(s).Parse([]byte("a\x1b[1;31mb\x1b]8;;http://x\x1b\\c\x1b[0md\r\n\x1b[2;4He\x1b[2K"))
 	cells := s.lb.Line(0).Cells
 	check := func(x int, ch rune, bold uint8, fg CellColor, hyperlink uint16) {
 		t.Helper()
@@ -146,7 +146,7 @@ func TestBenchScreen(t *testing.T) {
 	if c := s.lb.Line(1).Cells[3]; c.Ch.Ch_or_idx() != 0 {
 		t.Errorf("Line 2 was not erased: %+v", c)
 	}
-	NewParser(s).Parse([]byte("\x1b[1;1H\x1b[38;2;1;2;3;48;5;9mz"))
+	new_test_parser(s).Parse([]byte("\x1b[1;1H\x1b[38;2;1;2;3;48;5;9mz"))
 	fg := RGBColor(1, 2, 3)
 	c := cells[0]
 	if st := s.styles.Get(c.W2.Style_idx()); rune(c.Ch.Ch_or_idx()) != 'z' || st.Fg != fg || st.Bg != IndexColor(9) {
@@ -164,7 +164,7 @@ func BenchmarkParserWithScreen(b *testing.B) {
 			continue
 		}
 		b.Run(fmt.Sprintf("%s_chunk=4096", bm.name), func(b *testing.B) {
-			p := NewParser(new_bench_screen(80, 24))
+			p := new_test_parser(new_bench_screen(80, 24))
 			b.SetBytes(int64(len(bm.data)))
 			for b.Loop() {
 				parse_in_chunks(p, bm.data, 4096)

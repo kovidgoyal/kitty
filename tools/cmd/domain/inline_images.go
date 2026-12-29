@@ -27,6 +27,8 @@ type image_inliner struct {
 	keep func(transmission_type byte, name string) bool
 	// Whether the last command was kept
 	keep_command bool
+	// That of the private commands the client accepts
+	token string
 	// The start of an escape code that can be a command that uses a file, which
 	// is not sent until more of it is parsed
 	pending []byte
@@ -297,7 +299,7 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 		if !is_first {
 			kept, verb = for_all_chunks, 'F'
 		}
-		ans = fmt.Appendf(append(ans, private_command_start...), "%c%016x|", verb, handle)
+		ans = fmt.Appendf(append(ans, private_command_start...), "%s|%c%016x|", self.token, verb, handle)
 		for _, key := range kept {
 			ans = append(append(ans, key...), ',')
 		}

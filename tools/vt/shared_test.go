@@ -571,7 +571,7 @@ func run_shared_test(t *testing.T, test shared_test, chunk_size int, stats *shar
 	for i, step := range test.steps {
 		if p == nil || step["screen"] != nil {
 			r = &recorder{}
-			p = NewParser(r)
+			p = new_test_parser(r)
 		}
 		input, has_input := step["input"]
 		if !has_input {

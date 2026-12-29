@@ -62,6 +62,9 @@ const (
 	oldest_daemon_state_format = 2
 )
 
+// That of the private commands in the state of screens, see WriteState()
+const restore_image_command_token = "restore"
+
 var supported_state_requirements = []string{}
 
 const (
@@ -400,7 +403,7 @@ func (w *window) save(inherit func(syscall.Conn) int) window_state {
 	if !w.broken {
 		w.use_screen(func() {
 			var b bytes.Buffer
-			b.WriteString(w.screen.WriteState())
+			b.WriteString(w.screen.WriteState(restore_image_command_token))
 			w.host.write_titles(&b)
 			b.Write(w.parser.Unfinished())
 			ans.Screen = b.Bytes()
@@ -487,7 +490,11 @@ func (d *daemon) restore_window(s *window_state) (*window, error) {
 	// nothing replies to what is restored
 	output := w.screen.Output
 	w.screen.Output = io.Discard
+	// only here, where all of it is from the daemon being replaced, apart from
+	// an unfinished escape code, which is not parsed until it ends
+	w.parser.ImageCommandToken = restore_image_command_token
 	w.parse(s.Screen)
+	w.parser.ImageCommandToken = ""
 	w.screen.Output = output
 	if w.broken && !s.Broken {
 		return nil, errors.New("The state of its screen could not be used")

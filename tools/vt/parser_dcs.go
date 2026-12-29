@@ -50,10 +50,16 @@ func (self *Parser) parse_kitty_dcs(buf []byte) bool {
 	return false
 }
 
-// DCS @kitty-image|<verb><handle>|<graphics command>, the handle being 16 hex
-// digits. Matches parse_kitty_image_dcs()
+// DCS @kitty-image|<token>|<verb><handle>|<graphics command>, the handle being 16
+// hex digits. Matches parse_kitty_image_dcs()
 func (self *Parser) parse_kitty_image_dcs(buf []byte) {
 	const prefix_sz = 1 + 16
+	token := self.ImageCommandToken
+	if token == "" || len(buf) <= len(token) || buf[len(token)] != '|' || string(buf[:len(token)]) != token {
+		self.h.Error("Invalid token in image command")
+		return
+	}
+	buf = buf[len(token)+1:]
 	if len(buf) <= prefix_sz || buf[prefix_sz] != '|' {
 		self.h.Error("Invalid image command")
 		return

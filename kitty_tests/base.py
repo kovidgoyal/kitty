@@ -93,6 +93,8 @@ class Callbacks:
         # The color callbacks need the screen's color profile, so always create
         # screens via this method to ensure it is set.
         s = Screen(self, lines, columns, scrollback, cell_width, cell_height, window_id, self)
+        # of the private image commands in the tests
+        s.set_image_command_token('tk')
         self.color_profile = s.color_profile
         return s
 

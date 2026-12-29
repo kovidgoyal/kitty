@@ -17,7 +17,7 @@ var _ = fmt.Print
 
 func parse_to_events(data string, chunk_size int) []any {
 	r := &recorder{events: []any{}}
-	parse_in_chunks(NewParser(r), []byte(data), chunk_size)
+	parse_in_chunks(new_test_parser(r), []byte(data), chunk_size)
 	return r.take()
 }
 
@@ -67,7 +67,7 @@ func TestOSC52TooLong(t *testing.T) {
 	check := func(what string, chunks []string, expected ...part) {
 		t.Helper()
 		r := &recorder{events: []any{}}
-		p := NewParser(r)
+		p := new_test_parser(r)
 		for _, c := range chunks {
 			p.Parse([]byte(c))
 		}
@@ -174,7 +174,7 @@ func TestGraphicsPayload(t *testing.T) {
 		for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
 			for _, chunk_size := range []int{0, 1, 3, 1000} {
 				h := &payload_handler{}
-				parse_in_chunks(NewParser(h), []byte("\x1b_Ga=t;"+enc.EncodeToString(data[:n])+"\x1b\\"), chunk_size)
+				parse_in_chunks(new_test_parser(h), []byte("\x1b_Ga=t;"+enc.EncodeToString(data[:n])+"\x1b\\"), chunk_size)
 				if len(h.payloads) != 1 || !bytes.Equal(h.payloads[0], data[:n]) {
 					t.Fatalf("Payload of %d bytes with chunks of %d not as expected, got %d payloads", n, chunk_size, len(h.payloads))
 				}
@@ -189,7 +189,7 @@ func TestLargeInput(t *testing.T) {
 	data := []byte(strings.Repeat("é", size/2))
 	var count, longest int
 	h := &counting_handler{count: &count, longest: &longest}
-	p := NewParser(h)
+	p := new_test_parser(h)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	p.Parse(data)
