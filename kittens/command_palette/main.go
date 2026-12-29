@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/config"
@@ -99,7 +100,7 @@ func isWordDelimiter(r rune) bool {
 //
 // Scoring: exact=4, prefix=3, edit-distance-1=2, edit-distance-2=1, none=0.
 func matchSingleWord(queryToken string, words []wordToken) (score int, positions []int) {
-	queryLen := len([]rune(queryToken))
+	queryLen := utf8.RuneCountInString(queryToken)
 	for _, w := range words {
 		var s int
 		var pos []int

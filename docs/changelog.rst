@@ -263,7 +263,7 @@ Detailed list of changes
   (:pull:`11268`)
 
 - Command palette: Count characters instead of bytes when matching typos in
-  non-ASCII words
+  non-ASCII words (:pull:`11274`)
 
 - choose-files kitten: match git's ignore rules, fix crashes and missing results
 
