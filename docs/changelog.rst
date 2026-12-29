@@ -188,6 +188,8 @@ Detailed list of changes
 - pager kitten: Search text that has formatting, hyperlinks, tabs or characters
   that are not ASCII faster
 
+- hints kitten: Find and draw matches in large amounts of text faster
+
 - Remote control: :option:`kitten @ launch --capture-output` to get the output
   and exit code of a program
 
