@@ -367,7 +367,7 @@ type screen_test_step struct {
 	File_removed  *bool   `json:"file_removed"`
 	File_metadata *string `json:"file_metadata"`
 	Shm           *string `json:"shm"`
-	Shm_token     *string `json:"shm_token"`
+	Token         *string `json:"token"`
 	// The code of the response to a graphics command, null if there is none
 	Response_code json.RawMessage `json:"response_code"`
 	// The images by their client id or number, see check_image()
@@ -850,10 +850,13 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 				t.Fatalf("%s: file and payload are alternatives", msg)
 			}
 			file_path = filepath.Join(t.TempDir(), deref_or(step.File_name, "image"))
-			if err := os.WriteFile(file_path, unescape_bytes(t, *step.File), 0o600); err != nil {
+			contents, payload := unescape_bytes(t, *step.File), file_path
+			if step.Token != nil {
+				contents, payload = token_contents(contents, *step.Token), token_payload(t, file_path, *step.Token)
+			}
+			if err := os.WriteFile(file_path, contents, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			payload := file_path
 			if step.File_metadata != nil {
 				payload = with_file_metadata(t, file_path, *step.File_metadata)
 			}
@@ -864,8 +867,9 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 			if step.Payload != nil {
 				t.Fatalf("%s: shm, file and payload are alternatives", msg)
 			}
-			var payload string
-			shm_name, payload = create_verified_shm(t, unescape_bytes(t, *step.Shm), deref_or(step.Shm_token, ""))
+			token := deref_or(step.Token, "")
+			shm_name = new_json_shm(t, token_contents(unescape_bytes(t, *step.Shm), token))
+			payload := token_payload(t, shm_name, token)
 			step.Payload = &payload
 		}
 		if step.Graphics != nil || step.Payload != nil {
@@ -900,44 +904,61 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 	}
 }
 
-// A shared memory object for t=S with data after the marker and token, returns its name and the payload of t=S.
-// Matches create_verified_shm() in kitty_tests/base.py
-func create_verified_shm(t *testing.T, data []byte, wrong string) (name, payload string) {
-	t.Helper()
-	marker, token := "tty-graphics-protocol\x00", make([]byte, 16)
+// The contents of a file or shared memory object for t=T or t=S, the header followed by data. Matches
+// token_contents() in kitty_tests/base.py
+func token_contents(data []byte, wrong string) []byte {
+	marker := "tty-graphics-protocol" + strings.Repeat("\x00", 48-len("tty-graphics-protocol"))
+	token := string(test_token_bytes())
+	switch wrong {
+	case "marker":
+		marker = strings.ToUpper(marker)
+	case "short":
+		return []byte(marker + token[:len(token)-1])
+	}
+	return []byte(marker + token + string(data))
+}
+
+func test_token_bytes() []byte {
+	token := make([]byte, 16)
 	for i := range token {
 		token[i] = 0xa0 + byte(i)
 	}
-	contents := marker + string(token) + string(data)
-	switch wrong {
-	case "marker":
-		contents = strings.ToUpper(marker) + string(token) + string(data)
-	case "short":
-		contents = marker + string(token[:len(token)-1])
-	}
-	m, err := shm.CreateTemp("kitty-json-*", uint64(len(contents)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	name = m.Name()
-	copy(m.Slice(), contents)
-	if err := m.Close(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = shm.ShmUnlink(name) })
-	hex_token := hex.EncodeToString(token)
+	return token
+}
+
+// The payload of t=T or t=S for the file or shared memory object name. Matches token_payload() in kitty_tests/base.py
+func token_payload(t *testing.T, name, wrong string) string {
+	t.Helper()
+	hex_token := hex.EncodeToString(test_token_bytes())
 	switch wrong {
 	case "wrong":
 		hex_token = hex_token[:len(hex_token)-1] + "0"
 	case "uppercase":
 		hex_token = strings.ToUpper(hex_token)
 	case "none":
-		return name, name
+		return name
+	case "nul":
+		name += "\x00junk"
 	case "ok", "marker", "short":
 	default:
-		t.Fatalf("Unknown shm_token: %s", wrong)
+		t.Fatalf("Unknown token: %s", wrong)
 	}
-	return name, hex_token + ":" + name
+	return hex_token + ":" + name
+}
+
+func new_json_shm(t *testing.T, contents []byte) string {
+	t.Helper()
+	m, err := shm.CreateTemp("kitty-json-*", uint64(len(contents)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := m.Name()
+	copy(m.Slice(), contents)
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = shm.ShmUnlink(name) })
+	return name
 }
 
 // The payload of t=F for the file at path, with the field named wrong changed

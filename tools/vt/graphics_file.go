@@ -324,16 +324,19 @@ func (self *graphics_manager) read_img_file(f io.ReaderAt, size int64, sz uint64
 	return true
 }
 
-// The shared memory objects of t=S start with this followed by the token, matches SHM_MARKER and SHM_TOKEN_SIZE in graphics.c
+// The files of t=T and the shared memory objects of t=S start with a header of token_marker, padded with NUL bytes to
+// token_marker_size, followed by the token. The data comes after it. Matches TOKEN_HEADER_SIZE in graphics.c
 const (
-	shm_marker     = "tty-graphics-protocol\x00"
-	shm_token_size = 16
+	token_marker      = "tty-graphics-protocol"
+	token_marker_size = 48
+	token_size        = 16
+	token_header_size = token_marker_size + token_size
 )
 
-// Split the payload of t=S into the header that the object must start with and its name, matches
-// shm_token_prefix_size() in graphics.c
-func split_shm_token(payload string) (header, name string, ok bool) {
-	const n = 2 * shm_token_size
+// Split the payload of t=T and t=S into the header that the file or object must start with and its path or name,
+// matches token_prefix_size() in graphics.c
+func split_token(payload string) (header, name string, ok bool) {
+	const n = 2 * token_size
 	if len(payload) <= n || payload[n] != ':' || strings.ContainsFunc(payload[:n], func(r rune) bool {
 		return !('0' <= r && r <= '9' || 'a' <= r && r <= 'f')
 	}) {
@@ -343,12 +346,15 @@ func split_shm_token(payload string) (header, name string, ok bool) {
 	if err != nil {
 		return "", "", false
 	}
-	return shm_marker + string(token), payload[n+1:], true
+	var h [token_header_size]byte
+	copy(h[:], token_marker)
+	copy(h[token_marker_size:], token)
+	return string(h[:]), payload[n+1:], true
 }
 
-// Whether the shared memory object starts with header. Nothing else in it is read. The time taken does not depend on
-// how much of the header matches. Matches shm_header_matches() in graphics.c
-func shm_header_matches(f io.ReaderAt, header string) bool {
+// Whether the file or shared memory object starts with header. Nothing else in it is read. The time taken does not
+// depend on how much of the header matches. Matches token_header_matches() in graphics.c
+func token_header_matches(f io.ReaderAt, header string) bool {
 	actual := make([]byte, len(header))
 	n, _ := f.ReadAt(actual, 0)
 	return n == len(actual) && subtle.ConstantTimeCompare(actual, []byte(header)) == 1
@@ -358,15 +364,15 @@ func shm_header_matches(f io.ReaderAt, header string) bool {
 // mediums have, and its name
 func split_file_payload(transmission_type byte, payload string) (proof, name string, ok bool) {
 	switch {
-	case has_file_metadata(transmission_type):
+	case transmission_type == 'F':
 		return split_file_metadata(payload)
-	case transmission_type == 'S':
-		return split_shm_token(payload)
+	case has_token(transmission_type):
+		return split_token(payload)
 	}
 	return "", payload, true
 }
 
-// Split the payload of t=F and t=T into size:mtime:ctime:file_id: and the path, matches file_metadata_size() in graphics.c
+// Split the payload of t=F into size:mtime:ctime:file_id: and the path, matches file_metadata_size() in graphics.c
 func split_file_metadata(payload string) (metadata, path string, ok bool) {
 	pos := 0
 	for range 4 {
@@ -403,7 +409,7 @@ func file_metadata_matches(s *unix.Stat_t, metadata string) bool {
 
 // Open the file fname and read the data of an image from it. Only regular files are read, reading from FIFOs and devices can block forever or have side effects. Returns whether a
 // temporary file is to be removed and whether the data was read.
-func (self *graphics_manager) read_image_file(g *GraphicsCommand, transmission_type byte, fname, metadata string, max_to_read uint64) (may_remove, ok bool) {
+func (self *graphics_manager) read_image_file(g *GraphicsCommand, transmission_type byte, fname, proof string, max_to_read uint64) (may_remove, ok bool) {
 	var f *os.File
 	var err error
 	if is_temp_file_transmission(transmission_type) {
@@ -438,11 +444,20 @@ func (self *graphics_manager) read_image_file(g *GraphicsCommand, transmission_t
 		return may_remove, false
 	}
 	var s unix.Stat_t
-	if has_file_metadata(transmission_type) && (unix.Fstat(int(f.Fd()), &s) != nil || !file_metadata_matches(&s, metadata)) {
+	if transmission_type == 'F' && (unix.Fstat(int(f.Fd()), &s) != nil || !file_metadata_matches(&s, proof)) {
 		self.fail_image_file("Refusing to read image file: %s as its metadata does not match", fname)
 		return may_remove, false
 	}
-	return true, self.read_img_file(f, st.Size(), uint64(g.Data_sz), uint64(g.Data_offset), max_to_read)
+	offset := uint64(g.Data_offset)
+	if has_token(transmission_type) {
+		if !token_header_matches(f, proof) {
+			self.fail_image_file("Refusing to read: %s as its token does not match", fname)
+			return may_remove, false
+		}
+		// the offset is from the end of the header
+		offset += token_header_size
+	}
+	return true, self.read_img_file(f, st.Size(), uint64(g.Data_sz), offset, max_to_read)
 }
 
 // Read the data of an image from a file or a POSIX shared memory object named by the payload. Returns whether the
@@ -464,6 +479,11 @@ func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, tran
 		return
 	}
 	proof, fname, found := split_file_payload(transmission_type, payload)
+	// A name cannot contain NUL bytes
+	if strings.IndexByte(payload, 0) > -1 {
+		self.fail_image_file("Refusing to read image file as its name has a NUL byte: %q", fname)
+		return false, false
+	}
 	if !found {
 		self.fail_image_file("Refusing to read image file as the proof of access to it is missing")
 		return false, false
@@ -477,11 +497,15 @@ func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, tran
 			self.fail_image_file("Failed to open shared memory for graphics transmission: %s with error: %s", fname, err)
 			return false, false
 		}
-		if transmission_type == 'S' && !shm_header_matches(r, proof) {
-			self.fail_image_file("Refusing to read shared memory object: %s as its token does not match", fname)
+		if transmission_type == 'S' && !token_header_matches(r, proof) {
+			self.fail_image_file("Refusing to read: %s as its token does not match", fname)
 		} else {
 			may_remove = true
-			ok = self.read_img_file(r, r.Size(), uint64(g.Data_sz), uint64(g.Data_offset), max_to_read)
+			offset := uint64(g.Data_offset)
+			if has_token(transmission_type) {
+				offset += token_header_size
+			}
+			ok = self.read_img_file(r, r.Size(), uint64(g.Data_sz), offset, max_to_read)
 		}
 		if err = r.Close(); err != nil {
 			self.policy.log_error("Failed to close the shared memory object: %s with error: %s", fname, err)
@@ -497,7 +521,7 @@ func (self *graphics_manager) load_image_data_from_file(g *GraphicsCommand, tran
 	// The metadata is also checked before opening, so that without it files are not opened and the time taken does not
 	// depend much on whether they exist
 	var s unix.Stat_t
-	if has_file_metadata(transmission_type) && (unix.Stat(fname, &s) != nil || !file_metadata_matches(&s, proof)) {
+	if transmission_type == 'F' && (unix.Stat(fname, &s) != nil || !file_metadata_matches(&s, proof)) {
 		self.fail_image_file("Refusing to read image file: %s as its metadata does not match", fname)
 		return false, false
 	}

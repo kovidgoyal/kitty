@@ -958,9 +958,10 @@ is_temp_file_transmission(const unsigned char transmission_type) {
     return transmission_type == 't' || transmission_type == 'T';
 }
 
+// Whether the file or object starts with a token that the program has to send
 static bool
-has_file_metadata(const unsigned char transmission_type) {
-    return transmission_type == 'F' || transmission_type == 'T';
+has_token(const unsigned char transmission_type) {
+    return transmission_type == 'T' || transmission_type == 'S';
 }
 
 // Whether errors that depend on the data must be reported with the generic image
@@ -1106,55 +1107,63 @@ file_metadata_matches(const struct stat *s, const char *metadata, size_t metadat
     return n > 0 && (size_t)n == metadata_sz && memcmp(expected, metadata, metadata_sz) == 0;
 }
 
-// The shared memory objects of t=S start with this, including the NUL byte,
-// followed by the token
-#define SHM_MARKER "tty-graphics-protocol"
-#define SHM_TOKEN_SIZE 16u
-#define SHM_HEADER_SIZE (sizeof(SHM_MARKER) + SHM_TOKEN_SIZE)
+// The files of t=T and the shared memory objects of t=S start with a header of
+// this, padded with NUL bytes to TOKEN_MARKER_SIZE, followed by the token. The
+// data comes after it, at a multiple of 64 bytes.
+#define TOKEN_MARKER "tty-graphics-protocol"
+#define TOKEN_MARKER_SIZE 48u
+#define TOKEN_SIZE 16u
+#define TOKEN_HEADER_SIZE (TOKEN_MARKER_SIZE + TOKEN_SIZE)
 
-// The size of the token: at the start of the payload of t=S, after which comes
-// the name. Zero if the payload does not have it. Writes the header that the
-// object must start with to header.
+// The size of the token: at the start of the payload of t=T and t=S, after which
+// comes the path or name. Zero if the payload does not have it. Writes the header
+// that the file or object must start with to header.
 static size_t
-shm_token_prefix_size(const char *payload, uint8_t header[SHM_HEADER_SIZE]) {
-    memcpy(header, SHM_MARKER, sizeof(SHM_MARKER));
-    for (size_t i = 0; i < 2 * SHM_TOKEN_SIZE; i++) {
+token_prefix_size(const char *payload, uint8_t header[TOKEN_HEADER_SIZE]) {
+    memset(header, 0, TOKEN_HEADER_SIZE);
+    memcpy(header, TOKEN_MARKER, sizeof(TOKEN_MARKER) - 1);
+    for (size_t i = 0; i < 2 * TOKEN_SIZE; i++) {
         const char c = payload[i];
         uint8_t nibble;
         if ('0' <= c && c <= '9') nibble = c - '0';
         else if ('a' <= c && c <= 'f') nibble = c - 'a' + 10;
         else return 0;
-        uint8_t *dest = header + sizeof(SHM_MARKER) + i / 2;
+        uint8_t *dest = header + TOKEN_MARKER_SIZE + i / 2;
         *dest = i & 1 ? *dest | nibble : nibble << 4;
     }
-    return payload[2 * SHM_TOKEN_SIZE] == ':' ? 2 * SHM_TOKEN_SIZE + 1 : 0;
+    return payload[2 * TOKEN_SIZE] == ':' ? 2 * TOKEN_SIZE + 1 : 0;
 }
 
-// Whether the open shared memory object starts with header. Nothing else in it
-// is read. The time taken does not depend on how much of the header matches.
+// Whether the open file or shared memory object starts with header. Nothing else
+// in it is read. The time taken does not depend on how much of the header matches.
 static bool
-shm_header_matches(int fd, const uint8_t header[SHM_HEADER_SIZE]) {
+token_header_matches(int fd, const uint8_t header[TOKEN_HEADER_SIZE], bool is_shm) {
     struct stat s;
-    if (fstat(fd, &s) != 0 || s.st_size < (off_t)SHM_HEADER_SIZE) return false;
-    uint8_t actual[SHM_HEADER_SIZE];
+    if (fstat(fd, &s) != 0 || s.st_size < (off_t)TOKEN_HEADER_SIZE) return false;
+    uint8_t actual[TOKEN_HEADER_SIZE];
 #ifdef __APPLE__
     // shm objects cannot be read() from and do not report as regular files
-    void *addr = mmap(0, SHM_HEADER_SIZE, PROT_READ, MAP_SHARED, fd, 0);
-    if (addr == MAP_FAILED) return false;
-    memcpy(actual, addr, SHM_HEADER_SIZE);
-    munmap(addr, SHM_HEADER_SIZE);
+    if (is_shm) {
+        void *addr = mmap(0, TOKEN_HEADER_SIZE, PROT_READ, MAP_SHARED, fd, 0);
+        if (addr == MAP_FAILED) return false;
+        memcpy(actual, addr, TOKEN_HEADER_SIZE);
+        munmap(addr, TOKEN_HEADER_SIZE);
+    } else
 #else
-    if (!S_ISREG(s.st_mode)) return false;
-    size_t done = 0;
-    while (done < SHM_HEADER_SIZE) {
-        ssize_t n = pread(fd, actual + done, SHM_HEADER_SIZE - done, done);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return false;
-        done += n;
-    }
+    (void)is_shm;
 #endif
+    {
+        if (!S_ISREG(s.st_mode)) return false;
+        size_t done = 0;
+        while (done < TOKEN_HEADER_SIZE) {
+            ssize_t n = pread(fd, actual + done, TOKEN_HEADER_SIZE - done, done);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return false;
+            done += n;
+        }
+    }
     uint8_t difference = 0;
-    for (size_t i = 0; i < SHM_HEADER_SIZE; i++) difference |= actual[i] ^ header[i];
+    for (size_t i = 0; i < TOKEN_HEADER_SIZE; i++) difference |= actual[i] ^ header[i];
     return difference == 0;
 }
 
@@ -1170,7 +1179,7 @@ load_image_data_from_file(
     const char *fname,
     const char *metadata,
     const size_t metadata_sz,
-    const uint8_t *shm_header,
+    const uint8_t *token_header,
     const size_t max_to_read,
     bool *may_remove) {
     const bool is_shm = is_shm_transmission(transmission_type);
@@ -1192,7 +1201,7 @@ load_image_data_from_file(
         }
         // The metadata is also checked before opening, so that without it files
         // are not opened and the time taken does not depend much on whether they exist
-        if (has_file_metadata(transmission_type) && (stat(fname, &s) != 0 || !file_metadata_matches(&s, metadata, metadata_sz))) {
+        if (transmission_type == 'F' && (stat(fname, &s) != 0 || !file_metadata_matches(&s, metadata, metadata_sz))) {
             FAIL_IMAGE_FILE("Refusing to read image file: %s as its metadata does not match", fname);
             return false;
         }
@@ -1212,15 +1221,17 @@ load_image_data_from_file(
     if (!is_shm && !is_ok_to_read_image_fd(fname, fd)) {
         FAIL_IMAGE_FILE("Refusing to read image file: %s as permission was denied", fname);
         ok = false;
-    } else if (has_file_metadata(transmission_type) && (fstat(fd, &s) != 0 || !file_metadata_matches(&s, metadata, metadata_sz))) {
+    } else if (transmission_type == 'F' && (fstat(fd, &s) != 0 || !file_metadata_matches(&s, metadata, metadata_sz))) {
         FAIL_IMAGE_FILE("Refusing to read image file: %s as its metadata does not match", fname);
         ok = false;
-    } else if (transmission_type == 'S' && !shm_header_matches(fd, shm_header)) {
-        FAIL_IMAGE_FILE("Refusing to read shared memory object: %s as its token does not match", fname);
+    } else if (has_token(transmission_type) && !token_header_matches(fd, token_header, is_shm)) {
+        FAIL_IMAGE_FILE("Refusing to read: %s as its token does not match", fname);
         ok = false;
     } else {
         *may_remove = true;
-        ok = read_img_file(self, fd, g->data_sz, g->data_offset, max_to_read, is_shm);
+        // the offset is from the end of the header
+        const off_t offset = (off_t)g->data_offset + (has_token(transmission_type) ? TOKEN_HEADER_SIZE : 0);
+        ok = read_img_file(self, fd, g->data_sz, offset, max_to_read, is_shm);
     }
     safe_close(fd, __FILE__, __LINE__);
     return ok;
@@ -1279,15 +1290,18 @@ load_image_data(
             const size_t max_to_read = (g->compressed || data_fmt == PNG) ? MAX_DATA_SZ : load_data->data_sz;
             bool may_remove = false, ok = false;
             // The verified mediums have proof of access before the name
-            uint8_t shm_header[SHM_HEADER_SIZE];
-            const size_t prefix_sz = has_file_metadata(transmission_type) ? file_metadata_size(fname)
-                                     : transmission_type == 'S'           ? shm_token_prefix_size(fname, shm_header)
-                                                                          : 0;
+            uint8_t token_header[TOKEN_HEADER_SIZE];
+            const size_t prefix_sz = transmission_type == 'F'       ? file_metadata_size(fname)
+                                     : has_token(transmission_type) ? token_prefix_size(fname, token_header)
+                                                                    : 0;
             const char *name = fname + prefix_sz;
-            if (!prefix_sz && (has_file_metadata(transmission_type) || transmission_type == 'S')) {
+            // A name cannot contain NUL bytes, which would otherwise truncate it
+            if (memchr(payload, 0, g->payload_sz)) {
+                FAIL_IMAGE_FILE("Refusing to read image file as its name has a NUL byte: %s", fname);
+            } else if (!prefix_sz && (transmission_type == 'F' || has_token(transmission_type))) {
                 FAIL_IMAGE_FILE("Refusing to read image file as the proof of access to it is missing");
             } else {
-                ok = load_image_data_from_file(self, g, transmission_type, name, fname, prefix_sz, shm_header, max_to_read, &may_remove);
+                ok = load_image_data_from_file(self, g, transmission_type, name, fname, prefix_sz, token_header, max_to_read, &may_remove);
             }
             // Client created temporary files and shared memory objects are
             // removed even when loading fails, so that they are not left

@@ -68,31 +68,30 @@ func DetectSupport(timeout time.Duration) (ans terminal_support, err error) {
 			return query(g1, utils.UnsafeStringToBytes(payload))
 		}
 		// a temporary file for one query, as the terminal removes it
-		create_temp_file := func() (string, error) {
+		create_temp_file := func(gc *graphics.GraphicsCommand, verified bool) (name string, payload []byte, err error) {
 			tf, err := images.CreateTempInRAM()
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
 			defer tf.Close()
 			temp_files_to_delete = append(temp_files_to_delete, tf.Name())
-			if _, err = tf.Write([]byte{1, 2, 3}); err != nil {
-				return "", err
-			}
-			return tf.Name(), nil
+			payload, err = gc.WriteTemporaryFile(tf, []byte{1, 2, 3}, verified)
+			return tf.Name(), payload, err
 		}
 
 		direct_query_id = g(graphics.GRT_transmission_direct, "123")
-		name, err := create_temp_file()
+		tempfile_gc := &graphics.GraphicsCommand{}
+		name, tempfile_payload, err := create_temp_file(tempfile_gc, false)
 		if err == nil {
 			// before the t=t query, which removes the file
 			if payload, err := graphics.VerifiedFilePayload(name); err == nil {
 				verified_file_query_id = g(graphics.GRT_transmission_verified_file, string(payload))
 			}
-			file_query_id = g(graphics.GRT_transmission_tempfile, name)
-			if name, err = create_temp_file(); err == nil {
-				if payload, err := graphics.VerifiedFilePayload(name); err == nil {
-					verified_temp_file_query_id = g(graphics.GRT_transmission_verified_tempfile, string(payload))
-				}
+			file_query_id = query(tempfile_gc, tempfile_payload)
+			gc := &graphics.GraphicsCommand{}
+			var payload []byte
+			if _, payload, err = create_temp_file(gc, true); err == nil {
+				verified_temp_file_query_id = query(gc, payload)
 			}
 		}
 		if err != nil {

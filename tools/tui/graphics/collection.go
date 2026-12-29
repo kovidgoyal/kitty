@@ -26,20 +26,29 @@ type rendering struct {
 	image_id uint32
 }
 
+// The temporary files and shared memory objects of an image, one per frame
 type temp_resource struct {
-	path string
-	mmap shm.MMap
+	paths []string
+	mmaps []shm.MMap
 }
 
 func (self *temp_resource) remove() {
-	if self.path != "" {
-		os.Remove(self.path)
-		self.path = ""
+	for _, path := range self.paths {
+		os.Remove(path)
 	}
-	if self.mmap != nil {
-		_ = self.mmap.Unlink()
-		self.mmap = nil
+	for _, m := range self.mmaps {
+		_ = m.Unlink()
 	}
+	self.paths, self.mmaps = nil, nil
+}
+
+func resource_for(temp_file_map map[uint32]*temp_resource, image_id uint32) *temp_resource {
+	ans := temp_file_map[image_id]
+	if ans == nil {
+		ans = &temp_resource{}
+		temp_file_map[image_id] = ans
+	}
+	return ans
 }
 
 type Image struct {
@@ -192,32 +201,28 @@ func (self *ImageCollection) Initialize(lp *loop.Loop) {
 		self.running_in_tmux = true
 	}
 	if !self.running_in_tmux {
-		g := func(t GRT_t, payload string) uint32 {
-			self.image_id_counter++
-			g1 := self.new_graphics_command()
-			g1.SetTransmission(t).SetAction(GRT_action_query).SetImageId(self.image_id_counter).SetDataWidth(1).SetDataHeight(1).SetFormat(
-				GRT_format_rgb).SetDataSize(uint64(len(payload)))
-			_ = g1.WriteWithPayloadToLoop(lp, utils.UnsafeStringToBytes(payload))
-			return self.image_id_counter
-		}
 		// each query needs its own file and object, as the terminal removes them
 		for _, verified := range []bool{false, true} {
 			tf, err := images.CreateTempInRAM()
 			if err != nil {
 				continue
 			}
-			if _, err = tf.Write([]byte{1, 2, 3}); err == nil {
-				if !verified {
-					self.detection_file_id = g(GRT_transmission_tempfile, tf.Name())
-					self.temp_file_map[self.detection_file_id] = &temp_resource{path: tf.Name()}
-				} else if payload, err := VerifiedFilePayload(tf.Name()); err == nil {
-					self.detection_verified_file_id = g(GRT_transmission_verified_tempfile, string(payload))
-					self.temp_file_map[self.detection_verified_file_id] = &temp_resource{path: tf.Name()}
-				} else {
-					os.Remove(tf.Name())
-				}
-			}
+			self.image_id_counter++
+			gc := self.new_graphics_command()
+			payload, err := gc.WriteTemporaryFile(tf, []byte{1, 2, 3}, verified)
 			tf.Close()
+			if err != nil {
+				os.Remove(tf.Name())
+				continue
+			}
+			gc.SetAction(GRT_action_query).SetImageId(self.image_id_counter).SetDataWidth(1).SetDataHeight(1).SetFormat(GRT_format_rgb)
+			_ = gc.WriteWithPayloadToLoop(lp, payload)
+			if verified {
+				self.detection_verified_file_id = self.image_id_counter
+			} else {
+				self.detection_file_id = self.image_id_counter
+			}
+			self.temp_file_map[self.image_id_counter] = &temp_resource{paths: []string{tf.Name()}}
 		}
 		for _, verified := range []bool{false, true} {
 			self.image_id_counter++
@@ -235,7 +240,7 @@ func (self *ImageCollection) Initialize(lp *loop.Loop) {
 			} else {
 				self.detection_shm_id = self.image_id_counter
 			}
-			self.temp_file_map[self.image_id_counter] = &temp_resource{mmap: sf}
+			self.temp_file_map[self.image_id_counter] = &temp_resource{mmaps: []shm.MMap{sf}}
 		}
 		_ = self.zstd.WriteQueriesToLoop(lp, *self.new_graphics_command(), self.image_id_counter+1)
 		self.image_id_counter += NumOfZstdQueries
@@ -375,13 +380,14 @@ func transmit_by_shm(lp *loop.Loop, image_id uint32, temp_file_map map[uint32]*t
 	_, _, _, data := frame.Data()
 	mmap, dest, payload, err := gc.CreateSharedMemory("kdiff-img-*", uint64(len(data)), verified)
 	if err != nil {
-		gc.SetDataSize(0).SetDataOffset(0)
+		gc.SetDataSize(0)
 		transmit_by_escape_code(lp, image_id, temp_file_map, frame, gc, verified)
 		return
 	}
 	copy(dest, data)
 	mmap.Close()
-	temp_file_map[image_id] = &temp_resource{mmap: mmap}
+	r := resource_for(temp_file_map, image_id)
+	r.mmaps = append(r.mmaps, mmap)
 	_ = gc.WriteWithPayloadToLoop(lp, payload)
 }
 
@@ -392,15 +398,15 @@ func transmit_by_file(lp *loop.Loop, image_id uint32, temp_file_map map[uint32]*
 		return
 	}
 	defer f.Close()
-	temp_file_map[image_id] = &temp_resource{path: f.Name()}
+	r := resource_for(temp_file_map, image_id)
+	r.paths = append(r.paths, f.Name())
 	_, _, _, data := frame.Data()
-	_, err = f.Write(data)
+	payload, err := gc.WriteTemporaryFile(f, data, verified)
 	if err != nil {
 		transmit_by_escape_code(lp, image_id, temp_file_map, frame, gc, verified)
 		return
 	}
-	// after writing, as that changes the metadata
-	_ = gc.WriteWithPayloadToLoop(lp, gc.SetTemporaryFile(f.Name(), verified))
+	_ = gc.WriteWithPayloadToLoop(lp, payload)
 }
 
 func (self *ImageCollection) transmit_rendering(lp *loop.Loop, r *rendering) {

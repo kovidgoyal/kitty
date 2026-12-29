@@ -56,8 +56,9 @@ func is_temp_file_transmission(transmission_type byte) bool {
 	return transmission_type == 't' || transmission_type == 'T'
 }
 
-func has_file_metadata(transmission_type byte) bool {
-	return transmission_type == 'F' || transmission_type == 'T'
+// Whether the file or object starts with a token that the program has to send, matches has_token() in graphics.c
+func has_token(transmission_type byte) bool {
+	return transmission_type == 'T' || transmission_type == 'S'
 }
 
 // Whether errors that depend on the data must be reported with the generic image file error: it was read from a file,

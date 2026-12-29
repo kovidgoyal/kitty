@@ -363,6 +363,11 @@ def cnv(x: object) -> object:
     return x
 
 
+def remove_shm(name: str) -> None:
+    with suppress(FileNotFoundError):
+        fast_data_types.shm_unlink(name)
+
+
 def unescape_bytes(x: object) -> bytes:
     if not isinstance(x, str):
         raise TypeError(f'Expected an escaped byte string, got: {x!r}')
@@ -407,7 +412,7 @@ class SharedTestStep(TypedDict, total=False):
     file_removed: bool
     file_metadata: str
     shm: str
-    shm_token: str
+    token: str
     events: list[object]
     lines: dict[str, str]
     chars: dict[str, str]
@@ -880,35 +885,33 @@ class BaseTest(TestCase):
                     if cy + n < scale:
                         self.ae(y + n, s.lines, f'{where} has its bottom rows removed')
 
-    def create_verified_shm(self, data: bytes, wrong: str) -> tuple[str, str]:
-        "A shared memory object for t=S with data after the marker and token, returns its name and the payload of t=S"
-        name = f'/kitty-json-{os.getpid()}'
-        marker, token = b'tty-graphics-protocol\0', bytes(range(0xA0, 0xB0))
-        contents = marker + token + data
-        if wrong == 'marker':
-            contents = marker.upper() + token + data
-        elif wrong == 'short':
-            contents = marker + token[:-1]
-        fast_data_types.shm_write(name, contents)
+    def token_contents(self, data: bytes, wrong: str) -> bytes:
+        "The contents of a file or shared memory object for t=T or t=S, the header followed by data"
+        marker, token = b'tty-graphics-protocol'.ljust(48, b'\0'), bytes(range(0xA0, 0xB0))
+        match wrong:
+            case 'marker':
+                return marker.upper() + token + data
+            case 'short':
+                return marker + token[:-1]
+        return marker + token + data
 
-        def remove() -> None:
-            with suppress(FileNotFoundError):
-                fast_data_types.shm_unlink(name)
-
-        self.addCleanup(remove)
-        hex_token = token.hex()
+    def token_payload(self, name: str, wrong: str) -> str:
+        "The payload of t=T or t=S for the file or shared memory object name"
+        hex_token = bytes(range(0xA0, 0xB0)).hex()
         match wrong:
             case 'wrong':
                 hex_token = hex_token[:-1] + '0'
             case 'uppercase':
                 hex_token = hex_token.upper()
             case 'none':
-                return name, name
+                return name
+            case 'nul':
+                name += '\0junk'
             case 'ok' | 'marker' | 'short':
                 pass
             case _:
-                raise ValueError(f'Unknown shm_token: {wrong}')
-        return name, f'{hex_token}:{name}'
+                raise ValueError(f'Unknown token: {wrong}')
+        return f'{hex_token}:{name}'
 
     def run_shared_buffer_test(self, test: SharedTest) -> None:
         # A test of a line or history buffer, see the description in kitty_tests/parser_tests.json
@@ -1069,9 +1072,14 @@ class BaseTest(TestCase):
                 tdir = tempfile.TemporaryDirectory()
                 self.addCleanup(tdir.cleanup)
                 path = os.path.join(tdir.name, step.get('file_name', 'image'))
+                contents = unescape_bytes(step['file'])
+                payload = path
+                if token := step.get('token'):
+                    contents = self.token_contents(contents, token)
+                    payload = self.token_payload(path, token)
                 with open(path, 'wb') as f:
-                    f.write(unescape_bytes(step['file']))
-                step = {**step, 'payload': path}
+                    f.write(contents)
+                step = {**step, 'payload': payload}
                 if wrong := step.get('file_metadata'):
                     st = os.stat(path)
                     metadata = {'size': st.st_size, 'mtime': st.st_mtime_ns, 'ctime': st.st_ctime_ns, 'file_id': st.st_ino}
@@ -1082,8 +1090,10 @@ class BaseTest(TestCase):
             if 'shm' in step:
                 if 'payload' in step or 'file' in step:
                     raise KeyError(f'{msg}: shm, file and payload are alternatives')
-                shm_name, payload = self.create_verified_shm(unescape_bytes(step['shm']), step['shm_token'])
-                step = {**step, 'payload': payload}
+                shm_name = f'/kitty-json-{os.getpid()}'
+                fast_data_types.shm_write(shm_name, self.token_contents(unescape_bytes(step['shm']), step['token']))
+                self.addCleanup(remove_shm, shm_name)
+                step = {**step, 'payload': self.token_payload(shm_name, step['token'])}
             if 'graphics' in step or 'payload' in step:
                 if 'input' in step or 'graphics' not in step:
                     raise KeyError(f'{msg}: payload and input need a graphics command, and are alternatives')

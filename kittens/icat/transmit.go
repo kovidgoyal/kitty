@@ -3,7 +3,6 @@
 package icat
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
@@ -121,7 +120,11 @@ func transmit_shm(imgd *image_data, frame_num int, frame *image_frame) (err erro
 		copy(dest, frame.in_memory_bytes)
 	}
 	defer mmap.Close() // terminal is responsible for unlink
-	return gc.WriteWithPayloadTo(os.Stdout, payload)
+	// the terminal unlinks the object, unless the command does not reach it
+	if err = gc.WriteWithPayloadTo(os.Stdout, payload); err != nil {
+		_ = mmap.Unlink()
+	}
+	return
 }
 
 // absolute_path is like filepath.Abs() except that it does not clean the path,
@@ -138,41 +141,34 @@ func absolute_path(path string) (string, error) {
 }
 
 func transmit_file(imgd *image_data, frame_num int, frame *image_frame) (err error) {
-	is_temp := false
-	fname := ""
-	var data_size int
+	gc := gc_for_image(imgd, frame_num, frame)
+	var payload []byte
+	temp_path := ""
 	if frame.in_memory_bytes == nil {
-		fname, err = absolute_path(frame.filename)
+		fname, err := absolute_path(frame.filename)
 		if err != nil {
 			return fmt.Errorf("Failed to convert image data output file: %s to absolute path with error: %w", frame.filename, err)
 		}
 		frame.filename = "" // so it isn't deleted in cleanup
+		payload = gc.SetFile(fname, use_verified_files)
 	} else {
-		is_temp = true
 		f, err := images.CreateTempInRAM()
 		if err != nil {
 			return fmt.Errorf("Failed to create a temp file for image data transmission: %w", err)
 		}
-		data_size = len(frame.in_memory_bytes)
-		_, err = bytes.NewBuffer(frame.in_memory_bytes).WriteTo(f)
+		temp_path = f.Name()
+		payload, err = gc.WriteTemporaryFile(f, frame.in_memory_bytes, use_verified_temp_files)
 		f.Close()
 		if err != nil {
-			os.Remove(f.Name())
+			os.Remove(temp_path)
 			return fmt.Errorf("Failed to write image data to temp file for transmission: %w", err)
 		}
-		fname = f.Name()
 	}
-	gc := gc_for_image(imgd, frame_num, frame)
-	var payload []byte
-	if is_temp {
-		payload = gc.SetTemporaryFile(fname, use_verified_temp_files)
-	} else {
-		payload = gc.SetFile(fname, use_verified_files)
+	// the terminal removes the file, unless the command does not reach it
+	if err = gc.WriteWithPayloadTo(os.Stdout, payload); err != nil && temp_path != "" {
+		os.Remove(temp_path)
 	}
-	if data_size > 0 {
-		gc.SetDataSize(uint64(data_size))
-	}
-	return gc.WriteWithPayloadTo(os.Stdout, payload)
+	return
 }
 
 func transmit_stream(imgd *image_data, frame_num int, frame *image_frame) (err error) {

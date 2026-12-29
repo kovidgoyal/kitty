@@ -5,16 +5,34 @@ package graphics
 import (
 	"crypto/rand"
 	"fmt"
+	"os"
 
 	shm "github.com/kovidgoyal/go-shm/v3"
 	"golang.org/x/sys/unix"
 )
 
-// The shared memory objects of t=S start with this followed by a random token, see the graphics protocol specification
+// The files of t=T and the shared memory objects of t=S start with a header of token_marker, padded with NUL bytes to
+// token_marker_size, followed by a random token, see the graphics protocol specification
 const (
-	shm_marker     = "tty-graphics-protocol\x00"
-	shm_token_size = 16
+	token_marker      = "tty-graphics-protocol"
+	token_marker_size = 48
+	token_header_size = token_marker_size + 16
 )
+
+// A header with a new token
+func new_token_header() ([]byte, error) {
+	header := make([]byte, token_header_size)
+	copy(header, token_marker)
+	if _, err := rand.Read(header[token_marker_size:]); err != nil {
+		return nil, fmt.Errorf("Failed to generate a token with error: %w", err)
+	}
+	return header, nil
+}
+
+// The payload of a t=T or t=S command for the file or object name that starts with header
+func token_payload(header []byte, name string) []byte {
+	return fmt.Appendf(nil, "%x:%s", header[token_marker_size:], name)
+}
 
 // The payload of a t=F command for the file at path: the metadata of the file
 // followed by path, see the graphics protocol specification
@@ -44,31 +62,37 @@ func (self *GraphicsCommand) SetFile(path string, verified bool) []byte {
 	return []byte(path)
 }
 
-// Set the transmission medium of this command to the temporary file at path, which the terminal removes, and return
-// the payload of the command. verified is whether the terminal supports t=T, otherwise, or if the metadata of the
-// file is not available, t=t is used.
-func (self *GraphicsCommand) SetTemporaryFile(path string, verified bool) []byte {
+// Write data to the new temporary file f, for the terminal to read and remove, and set the transmission medium and
+// data size of this command for it. verified is whether the terminal supports t=T, otherwise t=t is used. Returns the
+// payload of the command.
+func (self *GraphicsCommand) WriteTemporaryFile(f *os.File, data []byte, verified bool) (payload []byte, err error) {
+	t, payload := GRT_transmission_tempfile, []byte(f.Name())
 	if verified {
-		if payload, err := VerifiedFilePayload(path); err == nil {
-			self.SetTransmission(GRT_transmission_verified_tempfile)
-			return payload
+		header, err := new_token_header()
+		if err != nil {
+			return nil, err
 		}
+		if _, err = f.Write(header); err != nil {
+			return nil, fmt.Errorf("Failed to write to the temporary file: %s with error: %w", f.Name(), err)
+		}
+		t, payload = GRT_transmission_verified_tempfile, token_payload(header, f.Name())
 	}
-	self.SetTransmission(GRT_transmission_tempfile)
-	return []byte(path)
+	if _, err = f.Write(data); err != nil {
+		return nil, fmt.Errorf("Failed to write to the temporary file: %s with error: %w", f.Name(), err)
+	}
+	self.SetTransmission(t).SetDataSize(uint64(len(data)))
+	return payload, nil
 }
 
-// Create a shared memory object for transmitting size bytes of image data and set the transmission medium, data size
-// and data offset of this command for it. verified is whether the terminal supports t=S, otherwise t=s is used.
-// Returns the object, the part of it that the data must be written to and the payload of the command. The terminal
-// unlinks the object after reading it, the caller has to close it.
+// Create a shared memory object for transmitting size bytes of image data and set the transmission medium and data size
+// of this command for it. verified is whether the terminal supports t=S, otherwise t=s is used. Returns the object, the
+// part of it that the data must be written to and the payload of the command. The terminal unlinks the object after
+// reading it, the caller has to close it.
 func (self *GraphicsCommand) CreateSharedMemory(pattern string, size uint64, verified bool) (m shm.MMap, data, payload []byte, err error) {
 	var header []byte
 	if verified {
-		header = make([]byte, len(shm_marker)+shm_token_size)
-		copy(header, shm_marker)
-		if _, err = rand.Read(header[len(shm_marker):]); err != nil {
-			return nil, nil, nil, fmt.Errorf("Failed to generate a token with error: %w", err)
+		if header, err = new_token_header(); err != nil {
+			return nil, nil, nil, err
 		}
 	}
 	if m, err = shm.CreateTemp(pattern, uint64(len(header))+size); err != nil {
@@ -77,10 +101,10 @@ func (self *GraphicsCommand) CreateSharedMemory(pattern string, size uint64, ver
 	// the object can be larger than asked for, on macOS
 	data = m.Slice()[len(header):][:size]
 	copy(m.Slice(), header)
-	self.SetDataSize(size).SetDataOffset(uint64(len(header)))
+	self.SetDataSize(size)
 	if verified {
 		self.SetTransmission(GRT_transmission_verified_sharedmem)
-		payload = fmt.Appendf(nil, "%x:%s", header[len(shm_marker):], m.Name())
+		payload = token_payload(header, m.Name())
 	} else {
 		self.SetTransmission(GRT_transmission_sharedmem)
 		payload = []byte(m.Name())

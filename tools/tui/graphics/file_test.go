@@ -30,7 +30,32 @@ func TestVerifiedSharedMemoryTransmission(t *testing.T) {
 		}
 		var policy vt.ImageFilePolicy
 		name := utils.IfElse(verified, byte('S'), byte('s'))
-		if actual, _, _ := policy.ReadImageData(name, string(payload), uint32(gc.DataOffset()), uint32(gc.DataSize()), 100); string(actual) != "abc" {
+		if actual, _, _ := policy.ReadImageData(name, string(payload), 0, uint32(gc.DataSize()), 100); string(actual) != "abc" {
+			t.Fatalf("The payload was not accepted: %s", payload)
+		}
+	}
+}
+
+func TestTemporaryFileTransmission(t *testing.T) {
+	for _, verified := range []bool{true, false} {
+		f, err := os.CreateTemp("", "tty-graphics-protocol-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(f.Name())
+		gc := graphics.GraphicsCommand{}
+		payload, err := gc.WriteTemporaryFile(f, []byte("abc"), verified)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := utils.IfElse(verified, graphics.GRT_transmission_verified_tempfile, graphics.GRT_transmission_tempfile)
+		if gc.Transmission() != expected {
+			t.Fatalf("Unexpected transmission medium: %s", gc.Transmission())
+		}
+		var policy vt.ImageFilePolicy
+		name := utils.IfElse(verified, byte('T'), byte('t'))
+		if actual, _, _ := policy.ReadImageData(name, string(payload), 0, uint32(gc.DataSize()), 100); string(actual) != "abc" {
 			t.Fatalf("The payload was not accepted: %s", payload)
 		}
 	}

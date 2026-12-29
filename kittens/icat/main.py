@@ -66,11 +66,11 @@ choices=detect,file,verified-file,stream,memory,verified-memory
 default=detect
 Which mechanism to use to transfer images to the terminal. The default is to
 auto-detect. :italic:`file` means to use a temporary file, :italic:`verified-file`
-is like :italic:`file` except that files are sent with their metadata, so that
-the terminal can verify that icat has access to them, :italic:`memory` means to
-use shared memory, :italic:`verified-memory` is like :italic:`memory` except that
-the shared memory is sent with a token stored in it, so that the terminal can
-verify that icat has access to it, :italic:`stream` means to send the data via
+is like :italic:`file` except that the terminal can verify that icat has access to
+the files, as image files are sent with their metadata and temporary files with a
+token stored in them, :italic:`memory` means to use shared memory,
+:italic:`verified-memory` is like :italic:`memory` except that a token is stored in
+the shared memory, so that the terminal can verify that icat has access to it, :italic:`stream` means to send the data via
 terminal escape codes. The terminal must support :italic:`verified-file` and
 :italic:`verified-memory`, which is not checked when they are specified. Note
 that if you use any of the file or memory transfer modes and you are connecting

@@ -88,7 +88,7 @@ func TestInlineImages(t *testing.T) {
 		{image_command("a=q,f=100,t=t,i=1", "small"), file_command("a=q,f=100,i=1,m=0", files["small"]), "t:small:0:0:400000000"},
 		{image_command("f=100,t=F,i=1", "small"), file_command("f=100,i=1,m=0", files["small"]), "F:small:0:0:400000000"},
 		{image_command("f=100,t=T,i=1", "small"), file_command("f=100,i=1,m=0", files["small"]), "T:small:0:0:400000000"},
-		{image_command("f=100,t=S,i=1,O=38,S=12", "small"), file_command("f=100,i=1,m=0", files["small"]), "S:small:38:12:400000000"},
+		{image_command("f=100,t=S,i=1,O=3,S=12", "small"), file_command("f=100,i=1,m=0", files["small"]), "S:small:3:12:400000000"},
 		// a file that cannot be read has no data
 		{image_command("f=100,t=f,i=1", "missing"), file_command("f=100,i=1,m=0", ""), "f:missing:0:0:400000000"},
 		// only the pixels are read, as the client refuses more
@@ -194,7 +194,7 @@ func TestDomainInlineImages(t *testing.T) {
 	c := d.connect(func(h *HelloArgs) { h.InlineImages = true })
 	pixels := strings.Repeat("abcd", 12)
 	token := "0123456789abcdef"
-	contents := "tty-graphics-protocol\x00" + token + pixels
+	contents := string(token_header(token)) + pixels
 	m, err := shm.CreateTemp("kitty-domain-test-", uint64(len(contents)))
 	if err != nil {
 		t.Skipf("cannot create shared memory: %s", err)
@@ -208,7 +208,7 @@ func TestDomainInlineImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	encode := func(x string) string { return base64.StdEncoding.EncodeToString([]byte(x)) }
-	uid, conn := c.run(`printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=S,O=38,S=48;%s\033\\one' "$SHM"; printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=f;%.4s' "$IMAGE"
+	uid, conn := c.run(`printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=S,S=48;%s\033\\one' "$SHM"; printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=f;%.4s' "$IMAGE"
 read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
 		func(a *NewWindowArgs) {
 			a.Env = append(a.Env, "SHM="+encode(hex.EncodeToString([]byte(token))+":"+name), "IMAGE="+encode(image))
@@ -238,6 +238,84 @@ read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
 	}
 	if _, err = os.Stat(image); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The header of the files and shared memory objects of t=T and t=S
+func token_header(token string) []byte {
+	ans := make([]byte, 48, 64)
+	copy(ans, "tty-graphics-protocol")
+	return append(ans, token...)
+}
+
+// When no client is attached the daemon removes the files and objects, for the
+// verified ones only when the program sent their token
+//
+//kitty:race
+func TestDomainRemovesVerifiedImagesWhenDetached(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect()
+	const token, wrong = "0123456789abcdef", "0123456789abcdeX"
+	contents := append(token_header(token), "abc"...)
+	encode := func(x, name string) string {
+		return base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString([]byte(x)) + ":" + name))
+	}
+	create_shm := func() string {
+		m, err := shm.CreateTemp("kitty-domain-test-", uint64(len(contents)))
+		if err != nil {
+			t.Skipf("cannot create shared memory: %s", err)
+		}
+		name := m.Name()
+		copy(m.Slice(), contents)
+		_ = m.Close()
+		t.Cleanup(func() { _ = shm.ShmUnlink(name) })
+		return name
+	}
+	create_file := func(name string) string {
+		path := filepath.Join(t.TempDir(), "tty-graphics-protocol-"+name)
+		if err := os.WriteFile(path, contents, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	kept_shm, kept_file, removed_shm, removed_file := create_shm(), create_file("kept"), create_shm(), create_file("removed")
+	dir := t.TempDir()
+	start, done := filepath.Join(dir, "start"), filepath.Join(dir, "done")
+	// the wrong ones first, so that they were processed when the others are gone
+	script := `while [ ! -e "$START" ]; do sleep 0.02; done
+printf '\033_Ga=t,f=24,s=1,v=1,q=2,t=S;%s\033\\\033_Ga=t,f=24,s=1,v=1,q=2,t=T;%s\033\\' "$A" "$B"
+printf '\033_Ga=t,f=24,s=1,v=1,q=2,t=S;%s\033\\\033_Ga=t,f=24,s=1,v=1,q=2,t=T;%s\033\\' "$C" "$D"
+: > "$DONE"; read x`
+	uid, conn := c.run(script, func(a *NewWindowArgs) {
+		a.Env = append(a.Env, "START="+start, "DONE="+done, "A="+encode(wrong, kept_shm), "B="+encode(wrong, kept_file),
+			"C="+encode(token, removed_shm), "D="+encode(token, removed_file))
+	})
+	_ = conn.Close()
+	eventually(t, "the client to be detached", func() bool {
+		w := d.find_window(uid)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.attached == nil
+	})
+	if err := os.WriteFile(start, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shm_exists := func(name string) bool {
+		r, err := shm.OpenReader(name)
+		if err == nil {
+			_ = r.Close()
+		}
+		return err == nil
+	}
+	file_exists := func(path string) bool {
+		_, err := os.Stat(path)
+		return err == nil
+	}
+	eventually(t, "the verified images to be removed", func() bool {
+		return file_exists(done) && !shm_exists(removed_shm) && !file_exists(removed_file)
+	})
+	if !shm_exists(kept_shm) || !file_exists(kept_file) {
+		t.Fatal("The image of a wrong token was removed")
 	}
 }
 
