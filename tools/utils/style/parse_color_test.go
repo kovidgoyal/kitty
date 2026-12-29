@@ -29,6 +29,9 @@ func TestParseColorMatchesC(t *testing.T) {
 		"lab(nan 20 -30)":          nil,
 		"lab(50 inf -30)":          nil,
 		"lab(50 20 -inf)":          nil,
+		"lab(50% 16% -24%)":        {133, 108, 170},
+		"oklch(50% 25% 120)":       {92, 107, 33},
+		"oklch(0.5 0.1 50%)":       nil,
 		"#ffff":                    nil,
 		"#fffffffffffffff":         nil,
 	} {

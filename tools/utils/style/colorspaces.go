@@ -211,15 +211,17 @@ func parseOklch(spec string) (RGBA, error) {
 		return RGBA{}, errors.New("not enough parts")
 	}
 
+	// As in CSS, 100% is a lightness of 1 and a chroma of 0.4
 	l, err := parseFloatValue(parts[0], 100)
 	if err != nil {
 		return RGBA{}, err
 	}
-	c, err := parseFloatValue(parts[1], 100)
+	c, err := parseFloatValue(parts[1], 100/0.4)
 	if err != nil {
 		return RGBA{}, err
 	}
-	h, err := parseFloatValue(parts[2], 100)
+	// The hue is an angle, it cannot be a percentage
+	h, err := strconv.ParseFloat(parts[2], 64)
 	if err != nil {
 		return RGBA{}, err
 	}
@@ -258,15 +260,16 @@ func parseLab(spec string) (RGBA, error) {
 		return RGBA{}, errors.New("not enough parts")
 	}
 
+	// As in CSS, 100% is a lightness of 100 and an a or b of 125
 	l, err := parseFloatValue(parts[0], 1)
 	if err != nil {
 		return RGBA{}, err
 	}
-	a, err := parseFloatValue(parts[1], 1)
+	a, err := parseFloatValue(parts[1], 100.0/125)
 	if err != nil {
 		return RGBA{}, err
 	}
-	b, err := parseFloatValue(parts[2], 1)
+	b, err := parseFloatValue(parts[2], 100.0/125)
 	if err != nil {
 		return RGBA{}, err
 	}

@@ -280,6 +280,10 @@ Detailed list of changes
 - CIE LAB colors are now relative to the D50 white point, as in CSS, rather than
   D65, so the same values give slightly different colors than before
 
+- Percentages in OKLCH and CIE LAB colors now mean the same as in CSS: ``100%``
+  is a chroma of ``0.4`` in OKLCH and an a or b of ``125`` in LAB. A percentage
+  is no longer accepted for the OKLCH hue
+
 - Reject ``inf`` and ``nan`` in OKLCH and CIE LAB colors instead of turning them
   into black or white
 

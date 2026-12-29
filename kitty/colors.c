@@ -1718,12 +1718,14 @@ parse_oklch(const char *spec, size_t len) {
     buf[len] = 0;
     double l, c, h;
     char *tok;
-#define p(buf, out) \
-    if (!(tok = strtok(buf, " ,")) || !parse_double_intensity(tok, &out, 100)) Py_RETURN_NONE;
-    p(buf, l);
-    p(NULL, c);
-    p(NULL, h);
+#define p(buf, out, percentage_divider) \
+    if (!(tok = strtok(buf, " ,")) || !parse_double_intensity(tok, &out, percentage_divider)) Py_RETURN_NONE;
+    // As in CSS, 100% is a lightness of 1 and a chroma of 0.4
+    p(buf, l, 100);
+    p(NULL, c, 100 / 0.4);
 #undef p
+    // The hue is an angle, it cannot be a percentage
+    if (!(tok = strtok(NULL, " ,")) || !parse_double(tok, &h)) Py_RETURN_NONE;
     if (!isfinite(l) || !isfinite(c) || !isfinite(h)) Py_RETURN_NONE;
     // Clamp to reasonable ranges
     l = clamp(l);
@@ -1746,11 +1748,12 @@ parse_lab(const char *spec, size_t len) {
     buf[len] = 0;
     double l, a, b;
     char *tok;
-#define p(buf, out) \
-    if (!(tok = strtok(buf, " ,")) || !parse_double_intensity(tok, &out, 1)) Py_RETURN_NONE;
-    p(buf, l);
-    p(NULL, a);
-    p(NULL, b);
+#define p(buf, out, percentage_divider) \
+    if (!(tok = strtok(buf, " ,")) || !parse_double_intensity(tok, &out, percentage_divider)) Py_RETURN_NONE;
+    // As in CSS, 100% is a lightness of 100 and an a or b of 125
+    p(buf, l, 1);
+    p(NULL, a, 100. / 125);
+    p(NULL, b, 100. / 125);
 #undef p
     if (!isfinite(l) || !isfinite(a) || !isfinite(b)) Py_RETURN_NONE;
     // As in CSS, the darkest and lightest colors are black and white

@@ -219,6 +219,10 @@ class TestDataTypes(BaseTest):
         color = to_color('oklch(50% 0.1 180)')
         self.assertIsNotNone(color)
 
+        # As in CSS, 100% chroma is 0.4 and the hue cannot be a percentage
+        self.ae(to_color('oklch(50% 25% 180)'), to_color('oklch(0.5 0.1 180)'))
+        self.assertIsNone(to_color('oklch(0.5 0.1 50%)'))
+
         # Very high chroma should trigger gamut mapping, which reduces the
         # chroma, as clipping would change the hue and lightness
         c('oklch(0.5 0.5 0)', 0xBB, 0x00, 0x5E)
@@ -294,6 +298,9 @@ class TestDataTypes(BaseTest):
 
         # LAB out of gamut, with negative linear light components
         c('lab(50 -50 -50)', 0x00, 0x84, 0x9F)
+        # As in CSS, 100% is 125 for a and b
+        self.ae(to_color('lab(50% 40% -20%)'), to_color('lab(50 50 -25)'))
+
         # Relative to the D50 white point, as in CSS, these are the primaries of sRGB
         c('lab(54.29 80.81 69.89)', 0xFF, 0x00, 0x00)
         c('lab(29.57 68.3 -112.03)', 0x00, 0x00, 0xFF)

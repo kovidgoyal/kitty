@@ -20,6 +20,9 @@ Parameters:
 - **C** (Chroma): 0 to approximately 0.4, represents color saturation
 - **H** (Hue): 0 to 360 degrees (0=red, 120=green, 240=blue)
 
+As in CSS, L and C can also be percentages, :code:`100%` being a lightness of 1
+and a chroma of 0.4. The hue cannot be a percentage.
+
 Benefits:
 
 - Perceptually uniform - equal changes produce equal perceived differences
@@ -50,6 +53,9 @@ Parameters:
 - **L**: Lightness, 0 to 100 (0 = black, 100 = white)
 - **a**: Green (-) to red (+), typically -100 to +100
 - **b**: Blue (-) to yellow (+), typically -100 to +100
+
+As in CSS, all three can also be percentages, :code:`100%` being a lightness of
+100 and an a or b of 125.
 
 Example::
 
