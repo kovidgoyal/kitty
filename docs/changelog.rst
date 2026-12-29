@@ -125,6 +125,9 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- Remote control: Fix the descriptions of ``self`` for a few commands saying
+  they do something else, such as closing the tab
+
 - Report the state of the alternate screen modes ``47`` and ``1047`` when
   queried with DECRQM, instead of saying they are unknown
 
