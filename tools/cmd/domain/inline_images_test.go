@@ -400,18 +400,22 @@ func TestInlineImagesOnlyInGraphicsCommands(t *testing.T) {
 	// BEL also ends a command
 	check(strings.TrimSuffix(command, string_terminator)+"\a.", replaced+".", 1)
 
-	// An escape code that is too long is ignored by the screen of the daemon.
-	// The client, which reads the output in other pieces, must be told to end it.
-	long := strings.Repeat("x", 300*1024)
-	for _, x := range []struct{ start, end string }{{"\x1b]21;", end_abandoned_string}, {"\x1b[", end_abandoned_csi}} {
-		i, p := image_inliner{read: read, token: test_token}, new_test_parser()
-		data := x.start + long
-		if x.start == "\x1b[" {
-			data = x.start + strings.Repeat("1", len(long))
+	// A code that is too long is ignored from the same byte on by the client,
+	// however either of them splits the output, so nothing is added to it
+	long := strings.Repeat("1", 300*1024)
+	for _, start := range []string{"\x1b]21;", "\x1b["} {
+		check_long := func(chunks ...string) {
+			t.Helper()
+			i, p := image_inliner{read: read, token: test_token}, new_test_parser()
+			got := ""
+			for _, c := range chunks {
+				got += string(feed(&i, p, []byte(c)))
+			}
+			if got = without_handles(got); got != start+long+replaced {
+				t.Fatalf("Unexpected output for the code starting with %q: %q", start, got[max(0, len(got)-200):])
+			}
 		}
-		got := string(feed(&i, p, []byte(data))) + string(feed(&i, p, []byte(command)))
-		if got = without_handles(got); got != data+x.end+replaced {
-			t.Fatalf("The escape code starting with %q was not ended: %q", x.start, got[max(0, len(got)-200):])
-		}
+		check_long(start+long, command)
+		check_long(start + long + command)
 	}
 }

@@ -637,9 +637,9 @@ func (w *window) handle_output(data []byte, image_files []*image_file) (a *attac
 			rewrites[i] = x.inliner.rewrite(data)
 		}
 		// data of files for a client is read before the screen takes it
-		w.parser.Observer = func(event vt.ParserEvent, start, end int, command []byte) {
+		w.parser.Observer = func(start, end int, command []byte) {
 			for _, r := range rewrites {
-				r.observe(event, start, end, command)
+				r.observe(start, end, command)
 			}
 		}
 		w.parse(data)

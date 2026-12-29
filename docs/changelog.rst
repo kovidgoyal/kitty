@@ -125,6 +125,10 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- **Behavior change:** Escape codes longer than 256KB are now always ignored,
+  previously whether they were depended on how they happened to be read from the
+  program. OSC 52 is unaffected, it can be of any length
+
 - Graphics protocol: Add the :ref:`verified file <graphics_verified_files>`
   transmission medium (``t=F``), in which programs send the metadata of a file
   along with its path, so that it cannot be used to find out about the existence

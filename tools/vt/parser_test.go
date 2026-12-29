@@ -31,30 +31,23 @@ func expect_events(t *testing.T, what, input string, chunk_size int, expected ..
 	}
 }
 
-// The results of kitty/vt-parser.c for these inputs, parsed in one call
+// The results of kitty/vt-parser.c for these inputs. A code that is too long is
+// ignored from the same byte on however the input is split, even if it has its
+// end, and the rest of it is parsed as if outside it.
 func TestLengthLimits(t *testing.T) {
 	a := func(n int) string { return strings.Repeat("a", n) }
 	err := func(msg string) []any { return []any{"error", msg} }
-	expect_events(t, "PM too long", "\x1b^"+a(max_escape_code_length+1), 0, err("VTE_PM escape code too long (262145 bytes), ignoring it"))
-	expect_events(t, "PM of the longest allowed length", "\x1b^"+a(max_escape_code_length), 0)
-	expect_events(t, "SOS too long", "\x1bX"+strings.Repeat("ab", 200000), 0, err("VTE_SOS escape code too long (400000 bytes), ignoring it"))
-	// a code that is complete is not checked, however long it is
-	expect_events(t, "Long PM ended by ST", "\x1b^"+a(300000)+"\x1b\\x", 0, err("Unrecognized PM code: 0x61"), "x")
-	expect_events(t, "CSI too long", "\x1b["+strings.Repeat("1", max_escape_code_length+1), 0, err("CSI escape too long ignoring and truncating"))
-	expect_events(t, "CSI of the longest allowed length", "\x1b["+strings.Repeat("1", max_escape_code_length), 0)
-}
-
-// The length of a code is only checked when the input ends, so the message
-// depends on how the input is split and the rest of the code is drawn as text
-func TestLengthLimitsOfSplitInput(t *testing.T) {
-	text := "\x1b^" + strings.Repeat("a", 399998)
-	expect_events(t, "Split PM too long", text, 100000,
-		[]any{"error", "VTE_PM escape code too long (299998 bytes), ignoring it"}, strings.Repeat("a", 100000))
-	// byte at a time
-	expect_events(t, "PM too long", text, 1,
-		[]any{"error", "VTE_PM escape code too long (262145 bytes), ignoring it"}, strings.Repeat("a", 399998-262145))
-	expect_events(t, "CSI too long", "\x1b["+strings.Repeat("1", 399998), 1,
-		[]any{"error", "CSI escape too long ignoring and truncating"}, strings.Repeat("1", 399998-262145))
+	rest := func(c string, size int) string { return strings.Repeat(c, size-max_escape_code_length-1) }
+	for _, chunk_size := range []int{0, 100000, 1} {
+		expect_events(t, "PM too long", "\x1b^"+a(399998), chunk_size,
+			err("VTE_PM escape code too long (262145 bytes), ignoring it"), rest("a", 399998))
+		expect_events(t, "PM of the longest allowed length", "\x1b^"+a(max_escape_code_length), chunk_size)
+		expect_events(t, "Long PM ended by ST", "\x1b^"+a(300000)+"\x1b\\x", chunk_size,
+			err("VTE_PM escape code too long (262145 bytes), ignoring it"), rest("a", 300000), err("Unknown char after ESC: 0x5c"), "x")
+		expect_events(t, "CSI too long", "\x1b["+strings.Repeat("1", 399998), chunk_size,
+			err("CSI escape too long ignoring and truncating"), rest("1", 399998))
+		expect_events(t, "CSI of the longest allowed length", "\x1b["+strings.Repeat("1", max_escape_code_length), chunk_size)
+	}
 }
 
 // An OSC 52 that is too long is sent in parts, as C does. Each is the code, the length of
@@ -94,8 +87,8 @@ func TestOSC52TooLong(t *testing.T) {
 	check("Split", []string{start + a(100000), strings.Repeat("B", 100000), strings.Repeat("C", 100000), strings.Repeat("D", 100000), "\x07"},
 		part{-52, 300001, "CCCCCC"}, part{52, 100002, "DDDDDD"})
 	// only OSC 52 is sent in parts
-	expect_events(t, "OSC 5522 too long", "\x1b]5522;c;"+a(300000), 0, []any{"error", "VTE_OSC escape code too long (300007 bytes), ignoring it"})
-	expect_events(t, "OSC 2 too long", "\x1b]2;"+a(300000), 0, []any{"error", "VTE_OSC escape code too long (300002 bytes), ignoring it"})
+	expect_events(t, "OSC 5522 too long", "\x1b]5522;c;"+a(300000), 0, []any{"error", "VTE_OSC escape code too long (262145 bytes), ignoring it"}, strings.Repeat("A", 300007-max_escape_code_length-1))
+	expect_events(t, "OSC 2 too long", "\x1b]2;"+a(300000), 0, []any{"error", "VTE_OSC escape code too long (262145 bytes), ignoring it"}, strings.Repeat("A", 300002-max_escape_code_length-1))
 }
 
 // As in C, this is reported once for the process

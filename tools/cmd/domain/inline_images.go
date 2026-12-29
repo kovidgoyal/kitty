@@ -67,12 +67,6 @@ func index_graphics_command(data []byte) int {
 	}
 }
 
-// What ends a string or CSI that the daemon dropped as too long, see vt.AbandonedString
-const (
-	end_abandoned_string = string_terminator
-	end_abandoned_csi    = "\x18" // CAN, which is not valid in a CSI
-)
-
 // The changes to a piece of output for one client, made as the screen parses it.
 //
 // Only the graphics commands that the parser of the screen, and so the client,
@@ -105,29 +99,22 @@ func (r *output_rewrite) replace(from, to int, replacement []byte) {
 }
 
 // For vt.Parser.Observer, of the parser that the data is given to
-func (r *output_rewrite) observe(event vt.ParserEvent, start, end int, command []byte) {
+func (r *output_rewrite) observe(start, end int, command []byte) {
 	end += r.held
-	switch event {
-	case vt.ParsedGraphicsCommand:
-		switch {
-		case start >= 0:
-			start += r.held
-		case r.held > 0 && r.done == 0:
-			start = 0
-		default:
-			return // its start was already sent
+	switch {
+	case start >= 0:
+		start += r.held
+	case r.held > 0 && r.done == 0:
+		start = 0
+	default:
+		return // its start was already sent
+	}
+	keys, payload, _ := bytes.Cut(command[1:], []byte{';'})
+	if uses_file(string(keys)) && vt.ValidGraphicsKeys(keys) {
+		inlined := r.inliner.inline(nil, string(keys), payload)
+		if !r.inliner.keep_command {
+			r.replace(start, end, inlined)
 		}
-		keys, payload, _ := bytes.Cut(command[1:], []byte{';'})
-		if uses_file(string(keys)) && vt.ValidGraphicsKeys(keys) {
-			inlined := r.inliner.inline(nil, string(keys), payload)
-			if !r.inliner.keep_command {
-				r.replace(start, end, inlined)
-			}
-		}
-	case vt.AbandonedString:
-		r.replace(end, end, []byte(end_abandoned_string))
-	case vt.AbandonedCSI:
-		r.replace(end, end, []byte(end_abandoned_csi))
 	}
 }
 

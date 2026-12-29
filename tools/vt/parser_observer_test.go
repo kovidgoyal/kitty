@@ -38,7 +38,7 @@ func TestParserObserver(t *testing.T) {
 		p := new_test_parser(c)
 		p.KeepUnfinished = true
 		observed, rejected, pos, held := 0, 0, 0, 0
-		p.Observer = func(event ParserEvent, start, end int, command []byte) {
+		p.Observer = func(start, end int, command []byte) {
 			observed++
 			// where the code that was unfinished before this piece of data started
 			from := pos - held

@@ -467,12 +467,26 @@ continue_osc_52(PS *self) {
 }
 
 
+// A code longer than MAX_ESCAPE_CODE_LENGTH is ignored. Only the first
+// MAX_ESCAPE_CODE_LENGTH + 1 bytes of it are part of it, what follows is parsed
+// as if outside it. This must not depend on where the input is split, as other
+// parsers of the same output, such as that of tools/vt, must agree on where
+// every code ends.
+static void
+drop_long_esc_code(PS *self) {
+    REPORT_ERROR("%s escape code too long (%zu bytes), ignoring it", vte_state_name(self->vte_state), (size_t)MAX_ESCAPE_CODE_LENGTH + 1);
+    self->read.pos = self->read.consumed + MAX_ESCAPE_CODE_LENGTH + 1;
+}
+
 static bool
 accumulate_st_terminated_esc_code(PS *self, void(dispatch)(PS *, uint8_t *, size_t, bool)) {
     size_t pos;
     if (find_st_terminator(self, &pos)) {
-        // technically we should check MAX_ESCAPE_CODE_LENGTH here but lets be generous in what we accept since  we
-        // have a full escape code
+        // OSC 52 can be any length, as it is sent in parts
+        if (UNLIKELY(pos - self->read.consumed > MAX_ESCAPE_CODE_LENGTH && !(self->vte_state == VTE_OSC && is_osc_52(self)))) {
+            drop_long_esc_code(self);
+            return true;
+        }
         uint8_t *buf = self->buf + self->read.consumed;
         size_t sz = pos - self->read.consumed;
         buf[sz] = 0; // ensure null termination, this is anyway an ST termination char
@@ -497,7 +511,7 @@ accumulate_st_terminated_esc_code(PS *self, void(dispatch)(PS *, uint8_t *, size
             continue_osc_52(self);
             return accumulate_st_terminated_esc_code(self, dispatch);
         }
-        REPORT_ERROR("%s escape code too long (%zu bytes), ignoring it", vte_state_name(self->vte_state), pos);
+        drop_long_esc_code(self);
         return true;
     }
     return false;
@@ -949,7 +963,9 @@ consume_csi_digit_run(ParsedCSI *csi, const uint8_t *buf, size_t *pos, const siz
 }
 
 static bool
-csi_parse_loop(PS *self, ParsedCSI *csi, const uint8_t *buf, size_t *pos, const size_t sz, const size_t start) {
+csi_parse_loop(PS *self, ParsedCSI *csi, const uint8_t *buf, size_t *pos, const size_t available, const size_t start) {
+    // parse no more than the byte that makes the code too long, see drop_long_esc_code()
+    const size_t sz = MIN(available, start + MAX_ESCAPE_CODE_LENGTH + 1);
     while (*pos < sz) {
         const uint8_t ch = buf[*pos];
         *pos += 1;

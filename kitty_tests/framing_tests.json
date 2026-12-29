@@ -4,11 +4,34 @@
     "the domain daemon puts private commands, which have the secret token of kitty, between the escape",
     "codes of the output of programs. Were kitty in a code, such as a query, where the daemon is not,",
     "the reply could give the token to the program. The text after a code shows that it ended.",
-    "See parser_tests.json for the format. A code that is too long and is ended without a \\ in the",
-    "same input is accepted, so where its input is split decides whether it is, and it is not here.",
-    "The daemon ends the codes it ignores, see vt.AbandonedString."
+    "See parser_tests.json for the format. A code that is too long is ignored from the same byte on",
+    "however its input is split."
   ],
   "tests": [
+    {"name": "osc_too_long_ended", "steps": [
+      {"comment": "Having its end does not make a longer code part of it", "input": {"repeat": ["\\x1b]2;", {"repeat": "a", "times": 262142}, "XY\\x07after"], "times": 1}, "events": [["error", "VTE_OSC escape code too long (262145 bytes), ignoring it"], "Y", ["screen_bell"], "after"]},
+      {"comment": "With either end", "input": {"repeat": ["\\x1b]2;", {"repeat": "a", "times": 262143}, "\\x1b\\\\after"], "times": 1}, "events": [["error", "VTE_OSC escape code too long (262145 bytes), ignoring it"], ["error", "Unknown char after ESC: 0x5c"], "after"]}
+    ]},
+    {"name": "dcs_too_long_ended", "steps": [
+      {"comment": "Having its end does not make a longer code part of it", "input": {"repeat": ["\\x1bP@kitty-cmd{", {"repeat": "a", "times": 262133}, "XY\\x07after"], "times": 1}, "events": [["error", "VTE_DCS escape code too long (262145 bytes), ignoring it"], "Y", ["screen_bell"], "after"]},
+      {"comment": "With either end", "input": {"repeat": ["\\x1bP@kitty-cmd{", {"repeat": "a", "times": 262134}, "\\x1b\\\\after"], "times": 1}, "events": [["error", "VTE_DCS escape code too long (262145 bytes), ignoring it"], ["error", "Unknown char after ESC: 0x5c"], "after"]}
+    ]},
+    {"name": "apc_too_long_ended", "steps": [
+      {"comment": "Having its end does not make a longer code part of it", "input": {"repeat": ["\\x1b_ab", {"repeat": "a", "times": 262142}, "XY\\x07after"], "times": 1}, "events": [["error", "VTE_APC escape code too long (262145 bytes), ignoring it"], "Y", ["screen_bell"], "after"]},
+      {"comment": "With either end", "input": {"repeat": ["\\x1b_ab", {"repeat": "a", "times": 262143}, "\\x1b\\\\after"], "times": 1}, "events": [["error", "VTE_APC escape code too long (262145 bytes), ignoring it"], ["error", "Unknown char after ESC: 0x5c"], "after"]}
+    ]},
+    {"name": "pm_too_long_ended", "steps": [
+      {"comment": "Having its end does not make a longer code part of it", "input": {"repeat": ["\\x1b^ab", {"repeat": "a", "times": 262142}, "XY\\x07after"], "times": 1}, "events": [["error", "VTE_PM escape code too long (262145 bytes), ignoring it"], "Y", ["screen_bell"], "after"]},
+      {"comment": "With either end", "input": {"repeat": ["\\x1b^ab", {"repeat": "a", "times": 262143}, "\\x1b\\\\after"], "times": 1}, "events": [["error", "VTE_PM escape code too long (262145 bytes), ignoring it"], ["error", "Unknown char after ESC: 0x5c"], "after"]}
+    ]},
+    {"name": "sos_too_long_ended", "steps": [
+      {"comment": "Having its end does not make a longer code part of it", "input": {"repeat": ["\\x1bXab", {"repeat": "a", "times": 262142}, "XY\\x07after"], "times": 1}, "events": [["error", "VTE_SOS escape code too long (262145 bytes), ignoring it"], "Y", ["screen_bell"], "after"]},
+      {"comment": "With either end", "input": {"repeat": ["\\x1bXab", {"repeat": "a", "times": 262143}, "\\x1b\\\\after"], "times": 1}, "events": [["error", "VTE_SOS escape code too long (262145 bytes), ignoring it"], ["error", "Unknown char after ESC: 0x5c"], "after"]}
+    ]},
+    {"name": "csi_too_long_ended", "steps": [
+      {"comment": "The longest code", "input": {"repeat": ["\\x1b[", {"repeat": "0", "times": 262144}, "mafter"], "times": 1}, "events": [["select_graphic_rendition", "0"], "after"]},
+      {"comment": "Having its end does not make a longer code part of it", "input": {"repeat": ["\\x1b[", {"repeat": "0", "times": 262145}, "mafter"], "times": 1}, "events": [["error", "CSI escape too long ignoring and truncating"], "mafter"]}
+    ]},
     {"name": "osc_end", "steps": [
       {"comment": "BEL ends the code", "input": "\\x1b]2;41\\x07after", "events": [["set_title", "41"], "after"]},
       {"comment": "As does ESC \\\\", "input": "\\x1b]2;41\\x1b\\\\after", "events": [["set_title", "41"], "after"]},
