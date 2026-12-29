@@ -724,6 +724,29 @@ func mark_words(text string, opts *Options) (ans []Mark) {
 	return
 }
 
+// The value of --customize-processing used by Boss.choose_entry()
+const CHOOSE_ENTRY_PROCESSOR = "::choose_entry::"
+
+// Mark the entries in the text created by Boss.choose_entry(). The lines after the title are the entries, only those
+// that start with a colon can be chosen, but all of them are counted, so that the numbers of the entries are stable.
+func mark_choose_entry(text string) (ans []Mark) {
+	idx, start := 0, 0
+	found_start_line := false
+	for raw := range strings.SplitSeq(text, "\n") {
+		line := strings.ReplaceAll(raw, "\x00", "")
+		if line == " " {
+			found_start_line = true
+		} else if strings.HasPrefix(line, ": ") {
+			ans = append(ans, Mark{Index: idx, Start: start, End: start + len(raw), Text: line, Groupdict: map[string]any{"index": idx}})
+			idx++
+		} else if found_start_line && raw != "" {
+			idx++
+		}
+		start += len(raw) + 1
+	}
+	return
+}
+
 func adjust_python_offsets(text string, marks []Mark) error {
 	// python returns rune based offsets (unicode chars not utf-8 bytes)
 	adjust := utils.RuneOffsetsToByteOffsets(text)
@@ -787,7 +810,10 @@ func find_marks(text string, opts *Options, cli_args ...string) (sanitized_text 
 		return nil
 	}
 
-	if opts.CustomizeProcessing != "" {
+	if opts.CustomizeProcessing == CHOOSE_ENTRY_PROCESSOR {
+		// not a Python processor, as starting the Python interpreter takes longer than everything else in this kitten
+		ans = mark_choose_entry(sanitized_text)
+	} else if opts.CustomizeProcessing != "" {
 		cmd := exec.Command(utils.KittyExe(), append([]string{"+runpy", "from kittens.hints.main import custom_marking; custom_marking()"}, cli_args...)...)
 		cmd.Stdin = strings.NewReader(sanitized_text)
 		stdout, stderr := bytes.Buffer{}, bytes.Buffer{}

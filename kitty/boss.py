@@ -4638,7 +4638,7 @@ class Boss:
 
         q = self.run_kitten_with_metadata(
             'hints',
-            args=('--ascending', '--customize-processing=::import::kitty.choose_entry', '--window-title', title, *(hints_args or ())),
+            args=('--ascending', '--customize-processing=::choose_entry::', '--window-title', title, *(hints_args or ())),
             input_data='\r\n'.join(lines).encode('utf-8'),
             window=window,
             custom_callback=done,

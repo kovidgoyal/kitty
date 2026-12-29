@@ -174,6 +174,9 @@ Detailed list of changes
 
 - Lower latency and CPU use, smoother OS window resizing
 
+- :ac:`select_tab` and the other actions that show a list to choose from: Show
+  the list 100 ms sooner, by not starting Python for it
+
 - Remote control: :option:`kitten @ launch --capture-output` to get the output
   and exit code of a program
 
