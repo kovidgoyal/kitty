@@ -7,6 +7,7 @@
 
 #include "fonts.h"
 #include "gpu.h"
+#include "../gpu/lag.h"
 #include "cleanup.h"
 #include "colors.h"
 #include <stddef.h>
@@ -4571,7 +4572,26 @@ pysample_pointer_map(PyObject *self UNUSED, PyObject *args) {
 
 #define M(name, arg_type) {#name, (PyCFunction)name, arg_type, NULL}
 #define MW(name, arg_type) {#name, (PyCFunction)py##name, arg_type, NULL}
+// Returns which frames cause a refresh to be skipped, given how many tenths of a refresh it took to show each of them
+static PyObject *
+simulate_frame_skips(PyObject *self UNUSED, PyObject *refreshes) {
+    if (!PyBytes_Check(refreshes)) {
+        PyErr_SetString(PyExc_TypeError, "bytes required");
+        return NULL;
+    }
+    FrameLag lag = {0};
+    RAII_PyObject(ans, PyList_New(0));
+    for (Py_ssize_t i = 0; ans && i < PyBytes_GET_SIZE(refreshes); i++) {
+        const double shown_at = 1 + i / 60.;
+        if (!frame_shown(&lag, shown_at - PyBytes_AS_STRING(refreshes)[i] / 600., shown_at)) continue;
+        RAII_PyObject(n, PyLong_FromSsize_t(i));
+        if (!n || PyList_Append(ans, n) != 0) return NULL;
+    }
+    return Py_XNewRef(ans);
+}
+
 static PyMethodDef module_methods[] = {
+    {"simulate_frame_skips", simulate_frame_skips, METH_O, ""},
     M(compile_program, METH_VARARGS),
     M(sprite_map_set_limits, METH_VARARGS),
     MW(gpu_driver_version_string, METH_NOARGS),

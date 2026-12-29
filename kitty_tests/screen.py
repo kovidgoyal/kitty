@@ -681,10 +681,21 @@ class TestScreen(BaseTest):
     def test_skipping_frames_when_they_are_shown_late(self):
         from kitty.fast_data_types import simulate_frame_skips as s
 
-        self.ae(s(b'\3' * 200), [])
-        self.ae(s(b'\3\4\4\4' * 50), [])  # an occasional wait
-        self.ae(s(b'\3' * 9 + b'\4' * 7 + b'\3' * 200 + b'\4' * 7 + b'\3' * 9), [12, 219])
-        self.ae(s(b'\3' + b'\4' * 200), [4, 12, 28, 60, 124])  # skipping does not help
+        def t(*items):
+            return s(b''.join(bytes([round(10 * refreshes)]) * num for refreshes, num in items))
+
+        self.ae(t((1.8, 200)), [])
+        self.ae(t(*((1.8, 1), (2.7, 3)) * 50), [])  # an occasional wait
+        # at 60Hz a frame that waits for another takes less than three refreshes
+        self.ae(t((1.8, 9), (2.7, 7), (1.8, 200), (2.7, 7), (1.8, 9)), [12, 219])
+        # skipping does not help as the frames take that long, such as at 120Hz
+        self.ae(t((2.8, 2000)), [4, 12, 28])
+        # but waiting is still detected
+        self.ae(t((2.8, 500), (3.8, 7), (2.8, 200)), [4, 12, 28, 503])
+        # frames become faster, for example, because the GPU is less busy
+        self.ae(t((2.8, 200), (1.8, 200), (2.7, 7), (1.8, 9)), [4, 12, 28, 403])
+        # waiting that started when the GPU was busy is noticed eventually
+        self.assertGreater(len(t((2.8, 5000))), 3)
 
     def test_selection_uses_rendered_scroll_state(self):
         # A selection rendered during a pause must match the frozen frame even

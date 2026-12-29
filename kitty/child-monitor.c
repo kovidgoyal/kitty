@@ -9,7 +9,6 @@
 #include "safe-wrappers.h"
 #include "state.h"
 #include "gpu.h"
-#include "../gpu/lag.h"
 #include "threading.h"
 #include "screen.h"
 #include "monotonic.h"
@@ -3634,23 +3633,8 @@ simulate_cursor_trail_tab_switch(PyObject *self UNUSED, PyObject *args) {
     return PyTuple_Pack(3, moved_on_switch ? Py_True : Py_False, trail.target_updated ? Py_True : Py_False, trail.needs_render ? Py_True : Py_False);
 }
 
-// Returns which frames cause a refresh to be skipped, given how many refreshes it took to show each of them
-static PyObject *
-simulate_frame_skips(PyObject *self UNUSED, PyObject *refreshes) {
-    FrameLag lag = {0};
-    RAII_PyObject(ans, PyList_New(0));
-    for (Py_ssize_t i = 0; ans && i < PyBytes_GET_SIZE(refreshes); i++) {
-        const double shown_at = 1 + i / 120.;
-        if (!frame_shown(&lag, shown_at - PyBytes_AS_STRING(refreshes)[i] / 120., shown_at)) continue;
-        RAII_PyObject(n, PyLong_FromSsize_t(i));
-        if (!n || PyList_Append(ans, n) != 0) return NULL;
-    }
-    return Py_XNewRef(ans);
-}
-
 static PyMethodDef module_methods[] = {
     METHODB(safe_pipe, METH_VARARGS),
-    METHODB(simulate_frame_skips, METH_O),
     METHODB(is_render_in_progress, METH_NOARGS),
     METHODB(simulate_cursor_trail_tab_switch, METH_VARARGS),
     {"add_timer", (PyCFunction)add_python_timer, METH_VARARGS, ""},
