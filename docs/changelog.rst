@@ -125,9 +125,6 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- :code:`send_text` and :code:`kitten @ send-text`: Fix ``\c?``
-  sending ``0x1f`` instead of ``DEL`` (``0x7f``), as bash does
-
 - **Behavior change:** Escape codes longer than 256KB are now always ignored,
   previously whether they were depended on how they happened to be read from the
   program. OSC 52 is unaffected, it can be of any length
@@ -599,6 +596,10 @@ Detailed list of changes
 
 - Fix resetting mode 1047 not clearing the alternate screen when leaving it, as
   xterm does
+
+- :code:`send_text` and :code:`kitten @ send-text`: Match bash by sending
+  ``DEL`` (``0x7f``) rather than ``0x1f`` for ``\c?``, and no extra backslash
+  for ``\c\\``
 
 
 0.51.1 [2026-11-23]

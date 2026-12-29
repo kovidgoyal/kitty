@@ -16,6 +16,7 @@ type state int
 const (
 	normal state = iota
 	control_char
+	control_backslash
 	backslash
 	hex_digit
 	oct_digit
@@ -61,7 +62,17 @@ func (self *ansi_c) parse(ch rune) {
 		} else {
 			self.output.WriteRune(ch & 0x1f)
 		}
+		if ch == '\\' {
+			self.state = control_backslash
+		} else {
+			self.state = normal
+		}
+	case control_backslash:
+		// as in bash, \c\\ is a single control character
 		self.state = normal
+		if ch != '\\' {
+			self.parse(ch)
+		}
 	case hex_digit:
 		if self.digit_idx < self.max_num_of_digits && is_hex_char(ch) {
 			self.digits[self.digit_idx] = ch
