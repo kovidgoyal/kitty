@@ -45,9 +45,9 @@ func is_file_transmission(transmission_type byte) bool {
 }
 
 // Whether errors that depend on the data must be reported with the generic image file error: it was read from a file,
-// by the terminal or, with F=1, by the program. Matches hides_data_errors()
+// by the terminal or by the daemon of a domain, which sends it with the f private command. Matches hides_data_errors()
 func hides_data_errors(g *GraphicsCommand) bool {
-	return is_file_transmission(g.Transmission_type) || g.From_file != 0
+	return is_file_transmission(g.Transmission_type) || g.Handle_verb == 'f'
 }
 
 // The name of the error that zlib reports, matches zlib_strerror()

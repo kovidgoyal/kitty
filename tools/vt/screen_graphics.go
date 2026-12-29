@@ -69,7 +69,11 @@ func (self *Screen) scroll_past_image(count uint) {
 func (self *Screen) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) {
 	x, y := self.Cursor.X, self.Cursor.Y
 	grman := self.grman
-	if cmd.Handle_verb != 0 {
+	if cmd.Handle_verb == 'f' {
+		if cmd.Transmission_type != 0 && cmd.Transmission_type != 'd' {
+			return
+		}
+	} else if cmd.Handle_verb != 0 {
 		// the image of a handle can be on the screen that is not in use
 		if cmd.Handle_verb != 'n' && cmd.Handle_verb != 'u' && grman.img_by_handle(cmd.Image_handle) == nil {
 			if grman == self.main_grman {

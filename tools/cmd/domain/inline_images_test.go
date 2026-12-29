@@ -21,6 +21,11 @@ func image_command(keys, payload string) string {
 	return graphics_command_start + keys + ";" + base64.StdEncoding.EncodeToString([]byte(payload)) + string_terminator
 }
 
+// What a command that uses a file is replaced by
+func file_command(keys, payload string) string {
+	return file_data_command_start + strings.TrimPrefix(image_command(keys, payload), graphics_command_start)
+}
+
 func TestInlineImages(t *testing.T) {
 	large := strings.Repeat("0123456789abcdef", 1024)
 	var noise bytes.Buffer // does not compress well
@@ -50,17 +55,17 @@ func TestInlineImages(t *testing.T) {
 		}
 	}
 	for _, x := range []struct{ data, want, read string }{
-		{image_command("a=T,f=24,t=f,s=2,v=2,q=2", "small"), image_command("a=T,f=24,s=2,v=2,q=2,F=1,m=0", files["small"]), "f:small:0:0:12"},
-		{image_command("t=s,O=3,s=1,v=3,S=12,i=7", "small"), image_command("s=1,v=3,i=7,F=1,m=0", files["small"]), "s:small:3:12:12"},
-		{image_command("a=q,f=100,t=t,i=1", "small"), image_command("a=q,f=100,i=1,F=1,m=0", files["small"]), "t:small:0:0:400000000"},
-		{image_command("f=100,t=F,i=1", "small"), image_command("f=100,i=1,F=1,m=0", files["small"]), "F:small:0:0:400000000"},
+		{image_command("a=T,f=24,t=f,s=2,v=2,q=2", "small"), file_command("a=T,f=24,s=2,v=2,q=2,m=0", files["small"]), "f:small:0:0:12"},
+		{image_command("t=s,O=3,s=1,v=3,S=12,i=7", "small"), file_command("s=1,v=3,i=7,m=0", files["small"]), "s:small:3:12:12"},
+		{image_command("a=q,f=100,t=t,i=1", "small"), file_command("a=q,f=100,i=1,m=0", files["small"]), "t:small:0:0:400000000"},
+		{image_command("f=100,t=F,i=1", "small"), file_command("f=100,i=1,m=0", files["small"]), "F:small:0:0:400000000"},
 		// a file that cannot be read has no data
-		{image_command("f=100,t=f,i=1", "missing"), image_command("f=100,i=1,F=1,m=0", ""), "f:missing:0:0:400000000"},
+		{image_command("f=100,t=f,i=1", "missing"), file_command("f=100,i=1,m=0", ""), "f:missing:0:0:400000000"},
 		// only the pixels are read, as the client refuses more
-		{image_command("f=8,t=f,s=2,v=2", "small"), image_command("f=8,s=2,v=2,F=1,m=0", files["small"][:4]), "f:small:0:0:4"},
+		{image_command("f=8,t=f,s=2,v=2", "small"), file_command("f=8,s=2,v=2,m=0", files["small"][:4]), "f:small:0:0:4"},
 		// too short, which the client does not tell the program, even if it asks it to
-		{image_command("f=24,t=f,s=2,v=3,F=0", "small"), image_command("f=24,s=2,v=3,F=1,m=0", files["small"]), "f:small:0:0:18"},
-		{"\x1b_Gt=f,f=100;!!\x1b\\", image_command("f=100,F=1,m=0", ""), ""},
+		{image_command("f=24,t=f,s=2,v=3", "small"), file_command("f=24,s=2,v=3,m=0", files["small"]), "f:small:0:0:18"},
+		{"\x1b_Gt=f,f=100;!!\x1b\\", file_command("f=100,m=0", ""), ""},
 	} {
 		data, want := "a\x1b[31m"+x.data+"b"+x.data+"\x1b", "a\x1b[31m"+x.want+"b"+x.want+"\x1b"
 		expect(run(data), want)
@@ -85,7 +90,15 @@ func TestInlineImages(t *testing.T) {
 		t.Helper()
 		commands := strings.Split(strings.TrimSuffix(output, string_terminator), string_terminator)
 		for i, c := range commands {
-			keys, payload, _ := strings.Cut(strings.TrimPrefix(c, graphics_command_start), ";")
+			start := graphics_command_start
+			if i == 0 {
+				start = file_data_command_start
+			}
+			rest, found := strings.CutPrefix(c, start)
+			if !found {
+				t.Fatalf("Chunk %d does not start with %q: %q", i, start, c)
+			}
+			keys, payload, _ := strings.Cut(rest, ";")
 			more := "m=1"
 			if i == len(commands)-1 {
 				more = "m=0"
@@ -108,8 +121,6 @@ func TestInlineImages(t *testing.T) {
 	}
 	keys, data := decode(run(image_command("a=f,q=1,t=f,f=32,s=64,v=64", "large")))
 	keys, o, _ := strings.Cut(keys, ",o=")
-	o, f, _ := strings.Cut(o, ",")
-	expect(f, "F=1")
 	expect(keys, "a=f,q=1,f=32,s=64,v=64")
 	data, err := pixelzstd.Decompress(data, uint64(len(large)), o[0], 64, 4)
 	if err != nil {
@@ -119,7 +130,7 @@ func TestInlineImages(t *testing.T) {
 	for _, k := range []string{"a=f,q=1,f=100", "a=f,q=1,o=z,f=32,s=9,v=9"} {
 		for _, name := range []string{"large", "noise"} {
 			keys, data = decode(run(image_command(k+",t=f", name)))
-			expect(keys, k+",F=1")
+			expect(keys, k)
 			expect(string(data), files[name])
 		}
 	}
@@ -148,7 +159,7 @@ func TestDomainInlineImages(t *testing.T) {
 	uid, conn := c.run(`printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=s;%s\033\\one' "$SHM"; printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=f;%.4s' "$IMAGE"
 read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
 		func(a *NewWindowArgs) { a.Env = append(a.Env, "SHM="+encode(name), "IMAGE="+encode(image)) })
-	want := image_command("a=T,f=24,s=4,v=4,q=2,F=1,m=0", pixels)
+	want := file_command("a=T,f=24,s=4,v=4,q=2,m=0", pixels)
 	if got := read_until(t, conn, "one"); got != want+"one" {
 		t.Fatalf("Unexpected output: %#v", got)
 	}

@@ -18,7 +18,7 @@ typedef struct {
     // Set for private commands, see grman_handle_private_command()
     unsigned char handle_verb;
     uint64_t image_handle;
-    uint32_t format, more, id, image_number, data_sz, data_offset, placement_id, quiet, parent_id, parent_placement_id, usage_hints, from_file;
+    uint32_t format, more, id, image_number, data_sz, data_offset, placement_id, quiet, parent_id, parent_placement_id, usage_hints;
     uint32_t width, height, x_offset, y_offset;
     union {
         uint32_t cursor_movement, compose_mode;

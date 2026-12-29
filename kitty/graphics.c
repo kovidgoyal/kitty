@@ -941,10 +941,11 @@ is_file_transmission(const unsigned char transmission_type) {
 }
 
 // Whether errors that depend on the data must be reported with the generic image
-// file error: it was read from a file, by kitty or, with F=1, by the program.
+// file error: it was read from a file, by kitty or by the daemon of a domain,
+// which sends it with the f private command.
 static bool
 hides_data_errors(const GraphicsCommand *g) {
-    return is_file_transmission(g->transmission_type) || g->from_file;
+    return is_file_transmission(g->transmission_type) || g->handle_verb == 'f';
 }
 
 // Ask the boss if path is allowed to be read. This is deliberately based on
@@ -1501,7 +1502,6 @@ supported_keys_for_query(const GraphicsCommand *g) {
             ECHO_UINT('S', data_sz);
             ECHO_UINT('O', data_offset);
             if (g->usage_hints && !(g->usage_hints & ~GRAPHICS_USAGE_HINT_TRANSIENT)) print(",N=%u", g->usage_hints);
-            ECHO_ONE('F', from_file);
             if (action == 'f') {
                 ECHO_UINT('x', x_offset);
                 ECHO_UINT('y', y_offset);
@@ -4151,7 +4151,11 @@ handle_replace_frame_command(GraphicsManager *self, const GraphicsCommand *g, Im
 // Private commands, which the daemon of a domain uses to restore the images of a
 // screen, see tools/vt/screen_state.go. They refer to images by random handles,
 // which programs cannot guess, have no replies and only direct transmission.
-// The verbs are:
+// The exception is the verb f, see screen_handle_graphics_command(), with which
+// the daemon sends the data of files that programs refer to. It has a handle of
+// zero and is a command of the program, with replies, whose errors must not tell
+// it about the contents of the file. Its next chunks are sent as usual.
+// The other verbs are:
 //   n: give the image with the id i the handle
 //   u: as n, and remove the id and number of the image, the handle can be zero
 //   s: replace the data of a frame of the image, see handle_replace_frame_command()

@@ -540,7 +540,6 @@ func supported_keys_for_query(g *GraphicsCommand) string {
 		if g.Usage_hints != 0 && g.Usage_hints&^graphics_usage_hint_transient == 0 {
 			b.printf(",N=%d", g.Usage_hints)
 		}
-		b.one('F', g.From_file)
 		if action == 'f' {
 			b.uint('x', g.X_offset)
 			b.uint('y', g.Y_offset)

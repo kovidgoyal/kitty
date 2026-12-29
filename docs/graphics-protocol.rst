@@ -500,19 +500,6 @@ its image. kitty answers with ``EBADF:Failed to read image file`` for all of
 these and writes the actual reason to its log, which only the local user can
 see.
 
-.. _graphics_data_from_file:
-
-A program that itself reads a file and sends its contents to the terminal, for
-example a multiplexer forwarding the images of programs running in it to a
-terminal on another computer, must prevent the same leak. It does so with the
-``F=1`` key, which tells the terminal that the data was read from a file. The
-terminal then reports all errors that depend on the data as
-``EBADF:Failed to read image file``, including receiving too little or too much
-of it, so that a file which could not be read can be sent as no data at all.
-The key is needed only in the first chunk. To find out whether a terminal
-supports it, send a :ref:`feature query <graphics_query_features>` with
-``e=t,F=1``.
-
 .. _graphics_verified_files:
 
 Verified files
@@ -1460,8 +1447,6 @@ Key      Value                 Default    Description
 ``o``    Single character.     ``null``   The type of data compression.
          ``only z, s, p``
 ``m``    zero or one           ``0``      Whether there is more chunked data available.
-``F``    zero or one           ``0``      :ref:`The data was read from a file <graphics_data_from_file>`, so
-                                          do not report why it could not be loaded.
 ``N``    bitmask               ``0``      Usage hints from the client to the terminal about the intended use of
                                           the image.
 **Keys for image display**
