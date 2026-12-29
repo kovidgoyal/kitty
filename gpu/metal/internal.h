@@ -98,6 +98,9 @@
 #define MAX_STAGING_CHUNKS 16
 // The size of the staging buffers that small uploads are sub-allocated from
 #define STAGING_CHUNK_SIZE (4u * 1024u * 1024u)
+// The maximum number of uploads encoded into a command buffer before it is
+// committed, as it keeps their textures alive
+#define MAX_UPLOADS_PER_COMMAND_BUFFER 1024u
 // The limits of the Mac2 and Apple7 GPU families, see the Metal feature set tables
 #define MAX_TEXTURE_SIZE 16384u
 #define MAX_TEXTURE_LAYERS 2048u
@@ -257,6 +260,7 @@ typedef struct Driver {
     id<MTLBlitCommandEncoder> blit; // the active blit encoder, nil if none
     StagingChunk staging[MAX_STAGING_CHUNKS];
     size_t num_staging;
+    size_t num_uploads, staging_used; // staging allocations and their total size since the last commit
 
     // Shared objects
     id<MTLBuffer> quad_indices;
