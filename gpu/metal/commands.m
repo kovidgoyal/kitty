@@ -77,6 +77,8 @@ command_buffer(Driver *d) {
 
 void
 submit_commands(Driver *d, bool wait) {
+    d->num_uploads = 0;
+    d->staging_used = 0;
     if (d->cmd == nil) return;
     end_encoding(d);
     id<MTLCommandBuffer> cmd = d->cmd;
@@ -139,6 +141,13 @@ blit_encoder(Driver *d) {
 // Staging {{{
 bool
 allocate_staging(Driver *d, size_t size, size_t alignment, id<MTLBuffer> *buffer, size_t *offset, void **mapped) {
+    // The command buffer retains the staging memory and the textures of the
+    // uploads encoded into it, even destroyed ones, until it is committed.
+    // Nothing is presented while a window is not being drawn, so commit it
+    // here once it has many uploads or they use as much staging memory as all
+    // the chunks hold. This does not wait for the GPU, see command_buffer().
+    if (d->num_uploads >= MAX_UPLOADS_PER_COMMAND_BUFFER || (d->staging_used && d->staging_used + size > (size_t)MAX_STAGING_CHUNKS * STAGING_CHUNK_SIZE))
+        submit_commands(d, false);
     const uint64_t serial = recording_serial(d), done = completed_serial(d);
     alignment = MAX((size_t)16u, alignment);
     if (size < STAGING_CHUNK_SIZE) {
@@ -173,6 +182,8 @@ allocate_staging(Driver *d, size_t size, size_t alignment, id<MTLBuffer> *buffer
         if (found) {
             found->serial = serial;
             found->used = start + size;
+            d->num_uploads++;
+            d->staging_used += size;
             *buffer = found->buffer;
             *offset = start;
             *mapped = (uint8_t *)[found->buffer contents] + start;
@@ -188,6 +199,8 @@ allocate_staging(Driver *d, size_t size, size_t alignment, id<MTLBuffer> *buffer
         return false;
     }
     [b autorelease];
+    d->num_uploads++;
+    d->staging_used += size;
     *buffer = b;
     *offset = 0;
     *mapped = [b contents];
