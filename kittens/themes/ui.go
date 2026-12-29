@@ -428,6 +428,8 @@ func center_string(x string, width int) string {
 	return strings.Repeat(" ", utils.Max(0, spaces)) + x + strings.Repeat(" ", utils.Max(0, width-(spaces+l)))
 }
 
+var whitespace_pat = regexp.MustCompile(`\s+`)
+
 func (self *handler) draw_theme_demo() {
 	ssz, err := self.lp.ScreenSize()
 	if err != nil {
@@ -446,7 +448,6 @@ func (self *handler) draw_theme_demo() {
 	y := 0
 	colors := strings.Split(`black red green yellow blue magenta cyan white`, ` `)
 	trunc := sz/8 - 1
-	pat := regexp.MustCompile(`\s+`)
 
 	next_line := func() {
 		self.lp.QueueWriteString("\r")
@@ -456,7 +457,7 @@ func (self *handler) draw_theme_demo() {
 	}
 
 	write_para := func(text string) {
-		text = pat.ReplaceAllLiteralString(text, " ")
+		text = whitespace_pat.ReplaceAllLiteralString(text, " ")
 		for text != "" {
 			t, sp := wcswidth.TruncateToVisualLengthWithWidth(text, sz)
 			self.lp.QueueWriteString(t)
