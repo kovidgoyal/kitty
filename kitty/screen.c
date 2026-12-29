@@ -4905,7 +4905,14 @@ set_mode_from_const(Screen *self, unsigned int mode, bool val) {
         case TOGGLE_ALT_SCREEN_2:
         case ALTERNATE_SCREEN:
             if (val && self->linebuf == self->main_linebuf) screen_toggle_screen_buffer(self, mode == ALTERNATE_SCREEN, mode == ALTERNATE_SCREEN);
-            else if (!val && self->linebuf != self->main_linebuf) screen_toggle_screen_buffer(self, mode == ALTERNATE_SCREEN, mode == ALTERNATE_SCREEN);
+            else if (!val && self->linebuf != self->main_linebuf) {
+                if (mode == TOGGLE_ALT_SCREEN_2) {  // xterm clears the alternate screen when leaving it with 1047
+                    linebuf_clear(self->alt_linebuf, BLANK_CHAR);
+                    bidi_note_maybe_unstamp(self->alt_linebuf);
+                    grman_clear(self->alt_grman, true, self->cell_size);
+                }
+                screen_toggle_screen_buffer(self, mode == ALTERNATE_SCREEN, mode == ALTERNATE_SCREEN);
+            }
             break;
         case 7727 << 5: log_error("Application escape mode is not supported, the extended keyboard protocol should be used instead"); break;
         case PENDING_MODE << 5:

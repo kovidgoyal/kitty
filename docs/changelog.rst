@@ -594,6 +594,9 @@ Detailed list of changes
   ``1000 kB`` instead of ``1.0 MB``, in the :code:`choose-files` previews and the
   progress of downloads and transfers
 
+- Fix resetting mode 1047 not clearing the alternate screen when leaving it, as
+  xterm does
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
