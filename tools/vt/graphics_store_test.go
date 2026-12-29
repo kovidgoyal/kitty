@@ -364,11 +364,16 @@ func TestWriteStateRemovedIds(t *testing.T) {
 	relative := image(3, 12, ",p=1") + "\x1b[3;1H\x1b_Ga=p,i=3,p=2,C=1,q=2\x1b\\" +
 		image(4, 13, ",P=3,Q=2,H=2,V=1") + remove(3) + remove(4)
 	single := image(5, 14, "") + remove(5)
+	// with the transient usage hint, on some or all of the frames
+	transient := image(6, 15, ",N=1") + image(7, 16, "") + image(8, 17, ",N=1") + remove(8) +
+		fmt.Sprintf("\x1b_Ga=f,i=6,f=24,s=15,v=20,q=2;%s\x1b\\\x1b_Ga=f,i=7,f=24,s=16,v=20,N=1,q=2;%s\x1b\\", px(15, 20, 1), px(16, 20, 2)) +
+		fmt.Sprintf("\x1b_Ga=f,i=7,f=24,s=16,v=20,q=2;%s\x1b\\", px(16, 20, 3))
 	for name, input := range map[string]string{
 		"several placements": several_placements,
 		"animation":          animated,
 		"relative":           relative,
 		"single placement":   single,
+		"transient":          transient,
 		"alternate screen":   several_placements + "\x1b[?1049h" + animated,
 		"with named images":  image(4294967295, 10, "") + "\x1b[2;2H" + several_placements,
 		"scrolled off":       several_placements + strings.Repeat("\n", 20) + "text",
@@ -409,6 +414,8 @@ func TestWriteStateDeferringImages(t *testing.T) {
 		"alternate screen": {input: scrolled + visible + alt, filled_order: []uint64{3, 2, 1}},
 		"unused alternate": {input: alt + "\x1b[?1049l\x1b[1;1H" + image(",i=5", 5) + "\x1b[6;1Hlast text", filled_order: []uint64{5, 3}},
 		"relative":         {input: relative, filled_order: []uint64{2, 4, 1}},
+		"transient": {input: image(",i=1,N=1", 1) + image(",i=2", 2) + "last text" + fmt.Sprintf("\x1b_Ga=f,i=1,f=32,s=%d,v=%d,q=2;%s\x1b\\", width, height, base64.StdEncoding.EncodeToString(pixels(3))) +
+			string(graphics_command_with_data(fmt.Sprintf("a=f,i=2,s=%d,v=%d,N=1,q=2", width, height), pixels(4))), filled_order: []uint64{1, 2}},
 	} {
 		if !check_state_round_trip(t, name, 20, 6, 10, c.input) {
 			t.Fatalf("%s: not checked", name)
@@ -686,6 +693,35 @@ func TestWriteStateFrameChanges(t *testing.T) {
 				t.Fatalf("%s: frames are not independent\nwant:\n%.3000s\ngot:\n%.3000s", name, want, got)
 			}
 		}
+	}
+}
+
+// A frame drawn over a transient one becomes transient, so changes are not sent
+// relative to it for frames that are not
+func TestWriteStateFrameChangesOfTransientFrames(t *testing.T) {
+	const width, height = 80, 40
+	r := rand.New(rand.NewPCG(1, 2))
+	pixels := make([]byte, width*height*3)
+	for i := range pixels {
+		pixels[i] = byte(r.Uint32())
+	}
+	cmd := func(keys string) string {
+		return string(graphics_command_with_data(fmt.Sprintf("%s,f=24,s=%d,v=%d,q=2", keys, width, height), pixels))
+	}
+	screen := func(input string) *Screen {
+		s, err := NewScreen(20, 6, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		s.CellWidth, s.CellHeight = 10, 20
+		NewParser(s).Parse([]byte(input))
+		return s
+	}
+	original := screen(cmd("a=t,i=1,N=1") + cmd("a=f,i=1"))
+	compute_frame_changes(original)
+	if want, got := state_dump(original), state_dump(screen(original.write_state(0, nil))); want != got {
+		t.Fatalf("the state is not reproduced\nwant:\n%.3000s\ngot:\n%.3000s", want, got)
 	}
 }
 

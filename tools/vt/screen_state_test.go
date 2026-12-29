@@ -106,11 +106,11 @@ func state_dump(s *Screen) string {
 			fmt.Fprintf(&b, "image %d %d %dx%d frames: %d %d %d %d\n", img.client_id, img.client_number, img.width, img.height,
 				len(img.extra_frames)+1, img.current_frame_index, img.animation_state, img.max_loops)
 			d, f := gm.frame_pixels(img, &img.root_frame)
-			fmt.Fprintf(&b, "  root %d %d %x\n", img.root_frame.gap, f, d)
+			fmt.Fprintf(&b, "  root %d %d %x transient: %v\n", img.root_frame.gap, f, d, img.root_frame.transient)
 			for i := range img.extra_frames {
 				d, f := gm.frame_pixels(img, &img.extra_frames[i])
 				x := img.extra_frames[i]
-				fmt.Fprintf(&b, "  frame %d %d %x stored: %d,%d %dx%d base: %d\n", x.gap, f, d, x.x, x.y, x.width, x.height,
+				fmt.Fprintf(&b, "  frame %d %d %x stored: %d,%d %dx%d transient: %v base: %d\n", x.gap, f, d, x.x, x.y, x.width, x.height, x.transient,
 					slices.IndexFunc(img.extra_frames, func(y graphics_frame) bool { return y.id == x.base_frame_id }))
 			}
 			for _, r := range img.refs {

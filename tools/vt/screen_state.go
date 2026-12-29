@@ -679,13 +679,23 @@ func (w *state_writer) frame_data_command(verb byte, t frame_transmission, keys 
 	w.transfers = append(w.transfers, chunks)
 }
 
+// The usage hints of the command that transmits the frame, which has to be given
+// to every command that creates a frame
+func usage_hint_keys(f *graphics_frame) string {
+	if f.transient {
+		return fmt.Sprintf(",N=%d", graphics_usage_hint_transient)
+	}
+	return ""
+}
+
 // The keys of a command that adds the frame at index i of the extra frames of
 // img, or while filling, replaces the placeholder that was added for it
 func (w *state_writer) new_frame_keys(img *graphics_image, i int) string {
 	if w.handle != 0 {
 		return fmt.Sprintf("a=f,r=%d", i+2)
 	}
-	return fmt.Sprintf("a=f,i=%d,z=%d", w.image_id(img), gap_key(img.extra_frames[i].gap))
+	f := &img.extra_frames[i]
+	return fmt.Sprintf("a=f,i=%d,z=%d", w.image_id(img), gap_key(f.gap)) + usage_hint_keys(f)
 }
 
 func graphics(sb *strings.Builder, keys string) { fmt.Fprintf(sb, "\x1b_G%s,q=2\x1b\\", keys) }
@@ -986,7 +996,8 @@ func (w *state_writer) frame_change(gm *graphics_manager, img *graphics_image, i
 		return false
 	}
 	base := base_frame_number(img, i, c.base_id)
-	if base == 0 {
+	// a frame that is drawn over a transient one becomes transient
+	if base == 0 || (!img.extra_frames[i].transient && img.frame_chain_is_transient(img.frame_for_number(base))) {
 		return false
 	}
 	w.frame_data_command('s', c.delta, fmt.Sprintf("%s,s=%d,v=%d,x=%d,y=%d,c=%d,X=1",
@@ -1033,7 +1044,7 @@ func (w *state_writer) images(gm *graphics_manager) {
 			w.deferred = append(w.deferred, img)
 			w.placeholder_frames(gm, img)
 		} else {
-			root.write(&w.sb, "a=t,"+image_keys(img, id))
+			root.write(&w.sb, "a=t,"+image_keys(img, id)+usage_hint_keys(&img.root_frame))
 			w.frames_and_animation(gm, img)
 		}
 		for _, ref := range img.refs {
@@ -1052,7 +1063,7 @@ func (w *state_writer) images(gm *graphics_manager) {
 func (w *state_writer) placeholder_frames(gm *graphics_manager, img *graphics_image) {
 	for i := range img.extra_frames {
 		if f := &img.extra_frames[i]; gm.has_frame_data(img, f) {
-			fmt.Fprintf(&w.sb, "\x1b_Ga=f,i=%d,z=%d,f=32,s=1,v=1,q=2;AAAAAA==\x1b\\", w.image_id(img), gap_key(f.gap))
+			fmt.Fprintf(&w.sb, "\x1b_Ga=f,i=%d,z=%d,f=32,s=1,v=1%s,q=2;AAAAAA==\x1b\\", w.image_id(img), gap_key(f.gap), usage_hint_keys(f))
 		}
 	}
 	w.root_gap(img)
@@ -1107,7 +1118,7 @@ func (w *state_writer) blank_image(img *graphics_image, id uint32) {
 	if img.root_frame.is_opaque {
 		format = graphics_format_rgb
 	}
-	private_command(&w.sb, 'b', 0, fmt.Sprintf("%s,f=%d", image_keys(img, id), format), "")
+	private_command(&w.sb, 'b', 0, fmt.Sprintf("%s,f=%d", image_keys(img, id), format)+usage_hint_keys(&img.root_frame), "")
 }
 
 // How soon a blank image is to be filled, smaller is sooner: those on the
@@ -1224,7 +1235,7 @@ func (w *state_writer) put(sb *strings.Builder, gm *graphics_manager, img *graph
 	id := w.image_id(img)
 	if id == 0 && img.client_number == 0 {
 		if t, ok := gm.whole_frame(img, &img.root_frame); ok {
-			t.write(sb, "a=T,"+image_keys(img, 0)+","+w.ref_keys(img, ref)+extra)
+			t.write(sb, "a=T,"+image_keys(img, 0)+usage_hint_keys(&img.root_frame)+","+w.ref_keys(img, ref)+extra)
 		}
 		return
 	}
