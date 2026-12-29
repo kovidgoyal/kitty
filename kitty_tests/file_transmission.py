@@ -13,6 +13,7 @@ import unittest
 from collections import namedtuple
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from unittest import mock
 
 from kittens.transfer.rsync import Differ, Hasher, Patcher, parse_ftc
 from kittens.transfer.utils import set_paths
@@ -951,6 +952,28 @@ class TestFileTransmission(BaseTest):
             self.assertIn('only 1 of 2 files were received', screen)
         self.ae((dest / 'kept').read_bytes(), b'new')
         self.ae((dest / 'removed').read_bytes(), b'original')
+
+    def test_transfer_receive_no_requests_after_cancel(self):
+        self.direction_receive = True
+        src, dest = Path(self.tdir) / 'source', Path(self.tdir) / 'dest'
+        src.mkdir()
+        dest.mkdir()
+        names = [f'{i:03}' for i in range(1000)]
+        for name in names:
+            (src / name).write_bytes(b'data')
+        # writing the first file fails as its destination is a directory
+        (dest / names[0]).mkdir()
+        actions = []
+        original = FileTransmission.handle_serialized_command
+
+        def record(ft, data):
+            actions.append(FileTransmissionCommand.deserialize(data).action)
+            original(ft, data)
+
+        with mock.patch.object(FileTransmission, 'handle_serialized_command', record):
+            with self.run_kitten([*(str(src / n) for n in names), str(dest) + '/']) as pty, pty:
+                pty.wait_till_child_exits(require_exit_code=1)
+        self.ae(actions[actions.index(Action.cancel) + 1 :], [])
 
     def test_transfer_receive_readonly_directory(self):
         self.direction_receive = True

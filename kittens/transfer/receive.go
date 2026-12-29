@@ -733,6 +733,8 @@ func (self *handler) abort_with_error(err error, delay ...time.Duration) {
 	}
 	self.lp.Println(`Waiting to ensure terminal cancels transfer, will quit in no more than`, d)
 	self.progress_drawn = false
+	// Dont request any more files
+	self.transmit_iterator = nil
 	self.manager.send(FileTransmissionCommand{Action: Action_cancel}, self.lp.QueueWriteString)
 	self.manager.state = state_canceled
 	_, _ = self.lp.AddTimer(d, false, self.do_error_quit)
