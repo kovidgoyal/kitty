@@ -939,6 +939,12 @@ func (self *manager) on_file_transfer_response(ftc *FileTransmissionCommand) (er
 			return fmt.Errorf(`Unexpected response from terminal (invalid action): %s`, ftc.String())
 		}
 	case state_transferring:
+		if ftc.Action == Action_status && ftc.Status != `OK` {
+			if f, found := self.files_to_be_transferred[ftc.File_id]; found {
+				return fmt.Errorf(`Failed to receive %s: %s`, f.display_name, ftc.Status)
+			}
+			return errors.New(ftc.Status)
+		}
 		if ftc.Action == Action_data || ftc.Action == Action_end_data {
 			f, found := self.files_to_be_transferred[ftc.File_id]
 			if !found {

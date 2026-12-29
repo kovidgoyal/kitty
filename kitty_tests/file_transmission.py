@@ -932,6 +932,19 @@ class TestFileTransmission(BaseTest):
                     self.assertFalse(pty.fc.active_sends)
                 self.assertTrue((received / 'nested' / 'empty').is_dir())
 
+    def test_transfer_receive_source_removed(self):
+        self.direction_receive = True
+        src, dest = Path(self.tdir) / 'rotating.log', Path(self.tdir) / 'received'
+        src.write_bytes(b'new')
+        dest.write_bytes(b'original')
+        with self.run_kitten(['--confirm-paths', str(src), str(dest)]) as pty, pty:
+            pty.wait_till(lambda: 'to continue or' in pty.screen_contents())
+            src.unlink()
+            pty.write_to_child('y')
+            pty.wait_till_child_exits(require_exit_code=1)
+            self.assertIn('ENOENT', pty.screen_contents())
+        self.ae(dest.read_bytes(), b'original')
+
     def test_transfer_receive_readonly_directory(self):
         self.direction_receive = True
         payload = b'directory contents'
