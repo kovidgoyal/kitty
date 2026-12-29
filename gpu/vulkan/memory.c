@@ -13,7 +13,9 @@
 // Vulkan implementations limit the number of device memory allocations, to
 // as few as 4096, so small resources are sub-allocated from large blocks.
 // Blocks are used either only for buffers or only for images, so that
-// bufferImageGranularity never needs to be considered.
+// bufferImageGranularity never needs to be considered. Blocks that become
+// empty are freed, except for one of each kind, as staging memory and replaced
+// textures are freed by every submission that has uploads.
 
 #define BLOCK_SIZE (32u * 1024u * 1024u)
 #define DEDICATED_THRESHOLD (BLOCK_SIZE / 4)
@@ -53,6 +55,7 @@ find_memory_type(Driver *d, uint32_t type_bits, MemoryUsage usage) {
         if (!(type_bits & (1u << i))) continue;
         const VkMemoryPropertyFlags f = p->memoryTypes[i].propertyFlags;
         if ((f & required) != required) continue;
+        if (f & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD) continue; // needs a feature that is not enabled
         if ((f & preferred) == preferred) return (int)i;
         if (fallback < 0) fallback = (int)i;
     }
@@ -64,6 +67,7 @@ allocate_device_memory(Driver *d, VkDeviceSize size, uint32_t memory_type, VkDev
     const VkMemoryAllocateInfo info = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = size, .memoryTypeIndex = memory_type};
     VkResult r = vkAllocateMemory(d->device, &info, NULL, memory);
     if (r != VK_SUCCESS) {
+        *memory = VK_NULL_HANDLE;
         set_error(d, "Failed to allocate %llu bytes of GPU memory with error: %s", (unsigned long long)size, vk_result_string(r));
         return false;
     }
@@ -72,6 +76,7 @@ allocate_device_memory(Driver *d, VkDeviceSize size, uint32_t memory_type, VkDev
         r = vkMapMemory(d->device, *memory, 0, VK_WHOLE_SIZE, 0, mapped);
         if (r != VK_SUCCESS) {
             vkFreeMemory(d->device, *memory, NULL);
+            *memory = VK_NULL_HANDLE;
             set_error(d, "Failed to map GPU memory with error: %s", vk_result_string(r));
             return false;
         }
@@ -135,7 +140,7 @@ block_free(MemoryBlock *b, VkDeviceSize offset, VkDeviceSize size) {
         if (b->num_free >= b->free_capacity) {
             const size_t cap = MAX(16u, b->free_capacity * 2);
             FreeRange *n = realloc(b->free_ranges, cap * sizeof(FreeRange));
-            if (!n) return; // the range is leaked, harmless
+            if (!n) return; // the range is leaked and the block is freed only at exit, harmless
             b->free_ranges = n;
             b->free_capacity = cap;
         }
@@ -153,32 +158,26 @@ allocate_from_block(MemoryBlock *b, const VkMemoryRequirements *req, Allocation 
     return true;
 }
 
-bool
-allocate_memory(Driver *d, const VkMemoryRequirements *req, MemoryUsage usage, Allocation *ans) {
-    *ans = (Allocation){0};
-    const int type = find_memory_type(d, req->memoryTypeBits, usage);
-    if (type < 0) {
-        set_error(d, "No suitable GPU memory type found");
-        return false;
-    }
+static bool
+allocate_memory_of_type(Driver *d, const VkMemoryRequirements *req, MemoryUsage usage, uint32_t type, Allocation *ans) {
     if (req->size >= DEDICATED_THRESHOLD) {
-        if (!allocate_device_memory(d, req->size, (uint32_t)type, &ans->memory, &ans->mapped)) return false;
+        if (!allocate_device_memory(d, req->size, type, &ans->memory, &ans->mapped)) return false;
         ans->size = req->size;
         return true;
     }
     for (MemoryBlock *b = d->memory_blocks; b; b = b->next) {
-        if (b->memory_type == (uint32_t)type && b->usage == usage && allocate_from_block(b, req, ans)) return true;
+        if (b->memory_type == type && b->usage == usage && allocate_from_block(b, req, ans)) return true;
     }
     MemoryBlock *b = calloc(1, sizeof(MemoryBlock));
     if (!b) {
         set_error(d, "Out of memory");
         return false;
     }
-    if (!allocate_device_memory(d, BLOCK_SIZE, (uint32_t)type, &b->memory, &b->mapped)) {
+    if (!allocate_device_memory(d, BLOCK_SIZE, type, &b->memory, &b->mapped)) {
         free(b);
         return false;
     }
-    b->memory_type = (uint32_t)type;
+    b->memory_type = type;
     b->usage = usage;
     b->size = BLOCK_SIZE;
     b->free_capacity = 16;
@@ -191,8 +190,11 @@ allocate_memory(Driver *d, const VkMemoryRequirements *req, MemoryUsage usage, A
     }
     b->free_ranges[0] = (FreeRange){.offset = 0, .size = BLOCK_SIZE};
     b->num_free = 1;
-    b->next = d->memory_blocks;
-    d->memory_blocks = b;
+    // Allocations use the first block with space, so adding new blocks at the
+    // end lets them become empty when less memory is needed
+    MemoryBlock **tail = &d->memory_blocks;
+    while (*tail) tail = &(*tail)->next;
+    *tail = b;
     if (!allocate_from_block(b, req, ans)) {
         set_error(d, "Failed to sub-allocate %llu bytes of GPU memory", (unsigned long long)req->size);
         return false;
@@ -200,23 +202,65 @@ allocate_memory(Driver *d, const VkMemoryRequirements *req, MemoryUsage usage, A
     return true;
 }
 
+bool
+allocate_memory(Driver *d, const VkMemoryRequirements *req, MemoryUsage usage, Allocation *ans) {
+    *ans = (Allocation){0};
+    uint32_t type_bits = req->memoryTypeBits;
+    int type = find_memory_type(d, type_bits, usage);
+    if (type < 0) {
+        set_error(d, "No suitable GPU memory type found");
+        return false;
+    }
+    // The preferred type can be exhausted, by other programs too, so try the others
+    for (; type >= 0; type = find_memory_type(d, type_bits, usage)) {
+        if (allocate_memory_of_type(d, req, usage, (uint32_t)type, ans)) return true;
+        type_bits &= ~(1u << type);
+    }
+    return false;
+}
+
+static bool
+block_is_empty(const MemoryBlock *b) {
+    return b->num_free == 1 && b->free_ranges[0].size == b->size;
+}
+
+// Remove the block link points to from the list of blocks and free it
+static void
+destroy_block(Driver *d, MemoryBlock **link) {
+    MemoryBlock *b = *link;
+    *link = b->next;
+    vkFreeMemory(d->device, b->memory, NULL);
+    free(b->free_ranges);
+    free(b);
+}
+
+// Free the last empty block of the same kind as b, if there is more than one
+static void
+free_surplus_block(Driver *d, const MemoryBlock *b) {
+    MemoryBlock **last = NULL;
+    size_t num_empty = 0;
+    for (MemoryBlock **link = &d->memory_blocks; *link; link = &(*link)->next) {
+        const MemoryBlock *x = *link;
+        if (x->memory_type != b->memory_type || x->usage != b->usage || !block_is_empty(x)) continue;
+        num_empty++;
+        last = link;
+    }
+    if (num_empty > 1) destroy_block(d, last);
+}
+
 void
 free_memory(Driver *d, Allocation *a) {
     if (!a->memory) return;
-    if (a->block) block_free(a->block, a->offset, a->size);
-    else vkFreeMemory(d->device, a->memory, NULL);
+    if (a->block) {
+        block_free(a->block, a->offset, a->size);
+        if (block_is_empty(a->block)) free_surplus_block(d, a->block);
+    } else vkFreeMemory(d->device, a->memory, NULL);
     *a = (Allocation){0};
 }
 
 void
 free_all_memory(Driver *d) {
-    while (d->memory_blocks) {
-        MemoryBlock *b = d->memory_blocks;
-        d->memory_blocks = b->next;
-        vkFreeMemory(d->device, b->memory, NULL);
-        free(b->free_ranges);
-        free(b);
-    }
+    while (d->memory_blocks) destroy_block(d, &d->memory_blocks);
 }
 
 bool
