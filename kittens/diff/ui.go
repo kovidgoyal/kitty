@@ -189,7 +189,10 @@ func (self *Handler) on_color_scheme_change(cp loop.ColorPreference) error {
 		use_light_colors = light
 		set_terminal_colors(self.lp)
 		self.highlight_all()
-		self.draw_screen()
+		if self.diff_map == nil {
+			self.draw_screen()
+		}
+		return self.rerender_diff()
 	}
 	return nil
 }
@@ -261,6 +264,9 @@ var dark_highlight_started bool
 var light_highlight_started bool
 
 func (self *Handler) highlight_all() {
+	if self.collection == nil { // will be called again when the collection is ready
+		return
+	}
 	if (use_light_colors && light_highlight_started) || (!use_light_colors && dark_highlight_started) {
 		return
 	}
@@ -270,10 +276,11 @@ func (self *Handler) highlight_all() {
 		dark_highlight_started = true
 	}
 	text_files := utils.Filter(self.collection.paths_to_highlight.AsSlice(), is_path_text)
+	light := use_light_colors
 	go func() {
 		defer self.lp.RecoverFromPanicInGoRoutine()
 		r := AsyncResult{rtype: HIGHLIGHT}
-		highlight_all(text_files, use_light_colors)
+		highlight_all(text_files, light)
 		self.async_results <- r
 		self.lp.WakeupMainThread()
 	}()

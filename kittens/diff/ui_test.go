@@ -43,3 +43,53 @@ func TestDiffReadyBeforeTerminalReplies(t *testing.T) {
 		t.Fatal("the diff was not rendered when the terminal replied")
 	}
 }
+
+func TestDiffColorSchemeChanges(t *testing.T) {
+	use_defaults(t)
+	conf.Color_scheme = Color_scheme_auto
+	defer func(l *loop.Loop, light bool) {
+		lp, use_light_colors = l, light
+		light_highlight_started, dark_highlight_started = false, false
+	}(lp, use_light_colors)
+	lp, _ = loop.New()
+	use_light_colors = false
+	h := Handler{lp: lp, async_results: make(chan AsyncResult, 1), terminal_capabilities_received: true}
+	h.screen_size = screen_size{rows: 25, columns: 120, num_lines: 24}
+	// must not crash before the files are collected
+	for _, x := range []loop.ColorPreference{loop.LIGHT_COLOR_PREFERENCE, loop.DARK_COLOR_PREFERENCE} {
+		if err := h.on_color_scheme_change(x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	write_file(t, dir, "right/a.py", "def f(): pass\n")
+	var err error
+	if h.collection, err = create_collection(write_file(t, dir, "left/a.py", ""), dir+"/right/a.py"); err != nil {
+		t.Fatal(err)
+	}
+	h.init_auto_scroll()
+	// both color schemes are already highlighted
+	light_highlight_started, dark_highlight_started = true, true
+	paths := h.collection.paths_to_highlight.AsSlice()
+	highlight_all(paths, true)
+	highlight_all(paths, false)
+	if h.diff_map, err = diff([]diff_job{{dir + "/left/a.py", dir + "/right/a.py"}}, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.rerender_diff(); err != nil {
+		t.Fatal(err)
+	}
+	text := func() string {
+		lines := h.logical_lines.lines
+		return lines[len(lines)-1].screen_lines[0].right.marked_up_text
+	}
+	dark := text()
+	for _, x := range []loop.ColorPreference{loop.LIGHT_COLOR_PREFERENCE, loop.DARK_COLOR_PREFERENCE} {
+		if err = h.on_color_scheme_change(x); err != nil {
+			t.Fatal(err)
+		}
+		if is_dark := text() == dark; is_dark != (x == loop.DARK_COLOR_PREFERENCE) {
+			t.Fatalf("incorrect colors for: %v", x)
+		}
+	}
+}
