@@ -40,28 +40,56 @@ static const float3 samples[24] = {
 static const float BLOOM_THRESHOLD = 0.2f;
 // strength of the bloom contribution
 static const float BLOOM_STRENGTH = 0.2f;
+// width of a smooth ramp above BLOOM_THRESHOLD over which pixels fade into the
+// bloom, so that anti-aliased glyph edges do not pop in and out of it. Zero
+// gives a hard cut off at the threshold.
+static const float BLOOM_KNEE = 0.0f;
+// Restrict the bloom to colored pixels. When y > x, the bloom of each pixel is
+// weighted by smoothstep(x, y, chroma), where chroma is the difference between
+// its largest and smallest color component, so for example float2(0.05, 0.35)
+// keeps white and gray text crisp while colored text still glows.
+static const float2 BLOOM_CHROMA_RAMP = float2(0.0f, 0.0f);
+// distance between the samples in pixels, larger values give a wider bloom
+static const float BLOOM_SPREAD = 1.414f;
+// Combine the bloom with a screen blend instead of adding it, so that bright
+// colors saturate rather than clip to white
+static const bool BLOOM_SCREEN_BLEND = false;
 
+// Relative luminance of a linear RGB color (Rec. 709 primaries)
 float
 lum(float4 c) {
-    return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+    return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+}
+
+float
+chroma(float4 c) {
+    return max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
+}
+
+float
+contribution(float4 c) {
+    float l = lum(c);
+    float w = BLOOM_KNEE > 0.0f ? ::smoothstep(BLOOM_THRESHOLD, BLOOM_THRESHOLD + BLOOM_KNEE, l) : ::step(BLOOM_THRESHOLD, l);
+    if (BLOOM_CHROMA_RAMP.y > BLOOM_CHROMA_RAMP.x) w *= ::smoothstep(BLOOM_CHROMA_RAMP.x, BLOOM_CHROMA_RAMP.y, chroma(c));
+    return l * w;
 }
 
 public float4
 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float2 uv = t.pos;
 
-    // One pixel in backbuffer UV space; scale by sqrt(2) to match original step
-    float2 step = float2(1.414f) / float2(d.viewport_size_pixels);
+    // One pixel in backbuffer UV space, scaled by BLOOM_SPREAD
+    float2 step = float2(BLOOM_SPREAD) / float2(d.viewport_size_pixels);
 
-    float4 result = color;
+    float4 bloom = float4(0.0f);
 
     [ForceUnroll]
     for (int i = 0; i < 24; i++) {
         float3 s = samples[i];
         float4 sc = t.backbuffer.Sample(uv + s.xy * step);
-        float l = lum(sc);
-        result += (float4)(l * s.z * sc * BLOOM_STRENGTH) * ::step(BLOOM_THRESHOLD, l);
+        bloom += sc * (contribution(sc) * s.z * BLOOM_STRENGTH);
     }
 
-    return result;
+    if (BLOOM_SCREEN_BLEND) return float4(1.0f - (1.0f - color.rgb) * (1.0f - ::saturate(bloom.rgb)), color.a);
+    return color + bloom;
 }

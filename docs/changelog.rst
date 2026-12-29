@@ -163,7 +163,8 @@ Detailed list of changes
 - Sessions: :ac:`move windows and tabs to another session <set_session>`
 
 - :doc:`Custom shaders </custom-shaders>`: draw progress bars, compile much
-  faster and use no CPU when idle if static
+  faster, use no CPU when idle if static, and tune the ``bloom`` shader, for
+  example to keep white text crisp
 
 - Faster, more accurate syntax highlighting in the diff, pager and choose-files
   kittens
