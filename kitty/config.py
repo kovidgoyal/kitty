@@ -187,6 +187,11 @@ def merge_configs(defaults: dict[str, Any], vals: dict[str, Any]) -> dict[str, A
 
     ans = merge_result_dicts(defaults, vals)
     merge_deprecated_render_options(defaults, vals, ans)
+    # The order of these matters, see symbol_map() in options/utils.py, so ranges
+    # from vals must come after all others, even those already in defaults
+    for name in ('symbol_map', 'narrow_symbols'):
+        new = vals.get(name, {})
+        ans[name] = {k: v for k, v in defaults[name].items() if k not in new} | new
     return ans
 
 

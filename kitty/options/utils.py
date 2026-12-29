@@ -1561,12 +1561,17 @@ def symbol_map_parser(val: str, min_size: int = 2) -> Iterable[tuple[tuple[int, 
         yield (a, b), family
 
 
-def symbol_map(val: str) -> Iterable[tuple[tuple[int, int], str]]:
-    yield from symbol_map_parser(val)
+# Later symbol_map and narrow_symbols rules override earlier overlapping ones, so
+# a repeated range is removed from current_val to be re-added at its end.
+def symbol_map(val: str, current_val: dict[tuple[int, int], str]) -> Iterable[tuple[tuple[int, int], str]]:
+    for x, y in symbol_map_parser(val):
+        current_val.pop(x, None)
+        yield x, y
 
 
-def narrow_symbols(val: str) -> Iterable[tuple[tuple[int, int], int]]:
+def narrow_symbols(val: str, current_val: dict[tuple[int, int], int]) -> Iterable[tuple[tuple[int, int], int]]:
     for x, y in symbol_map_parser(val, min_size=1):
+        current_val.pop(x, None)
         yield x, int(y or 1)
 
 

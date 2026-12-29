@@ -1209,7 +1209,7 @@ class Parser:
         ans['multi_key_hint_delay'] = int(val)
 
     def narrow_symbols(self, val: str, ans: dict[str, typing.Any]) -> None:
-        for k, v in narrow_symbols(val):
+        for k, v in narrow_symbols(val, ans["narrow_symbols"]):
             ans["narrow_symbols"][k] = v
 
     def new_windows_inherit(self, val: str, ans: dict[str, typing.Any]) -> None:
@@ -1393,7 +1393,7 @@ class Parser:
     choices_for_strip_trailing_spaces = frozenset(('always', 'never', 'smart'))
 
     def symbol_map(self, val: str, ans: dict[str, typing.Any]) -> None:
-        for k, v in symbol_map(val):
+        for k, v in symbol_map(val, ans["symbol_map"]):
             ans["symbol_map"][k] = v
 
     def tab_activity_symbol(self, val: str, ans: dict[str, typing.Any]) -> None:

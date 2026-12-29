@@ -33,6 +33,30 @@ class TestConfParsing(BaseTest):
     def test_launcher(self):
         launcher(self)
 
+    def test_repeated_codepoint_ranges(self):
+        # A repeated range must move to the end, as later rules override earlier overlapping ones
+        rules = (
+            ('symbol_map U+41-U+43 X', 'narrow_symbols U+41-U+43 1'),
+            ('symbol_map U+42 Y', 'narrow_symbols U+42 2'),
+            ('symbol_map U+41-U+43 Z', 'narrow_symbols U+41-U+43 3'),
+        )
+        lines = tuple(line for rule in rules for line in rule)
+        from kitty.config import load_config
+        from kitty.options.types import Options
+
+        def check(opts: Options) -> None:
+            self.ae(list(opts.symbol_map.items()), [((0x42, 0x42), 'Y'), ((0x41, 0x43), 'Z')])
+            self.ae(list(opts.narrow_symbols.items()), [((0x42, 0x42), 2), ((0x41, 0x43), 3)])
+
+        check(load_config(overrides=lines))
+        first, second = os.path.join(self.tdir, 'first.conf'), os.path.join(self.tdir, 'second.conf')
+        with open(first, 'w') as f:
+            f.write('\n'.join(lines[:4]))
+        with open(second, 'w') as f:
+            f.write('\n'.join(lines[4:]))
+        check(load_config(first, second))
+        check(load_config(first, overrides=lines[4:]))
+
     def test_cli_parsing(self):
         cli_parsing(self)
 

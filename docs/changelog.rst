@@ -268,7 +268,7 @@ Detailed list of changes
   (:pull:`11268`)
 
 - Fix overlapping :opt:`symbol_map` and :opt:`narrow_symbols` ranges sometimes
-  using an earlier rule or causing an error
+  using an earlier rule or causing an error (:pull:`11278`)
 
 - Command palette: Count characters instead of bytes when matching typos in
   non-ASCII words (:pull:`11274`)
