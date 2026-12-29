@@ -219,11 +219,14 @@ class TestDataTypes(BaseTest):
         color = to_color('oklch(50% 0.1 180)')
         self.assertIsNotNone(color)
 
-        # Very high chroma should trigger gamut mapping
-        # These should all succeed and return valid RGB values
-        in_range('oklch(0.5 0.5 0)')
-        in_range('oklch(0.5 0.5 180)')
-        in_range('oklch(0.9 0.3 120)')
+        # Very high chroma should trigger gamut mapping, which reduces the
+        # chroma, as clipping would change the hue and lightness
+        c('oklch(0.5 0.5 0)', 0xBB, 0x00, 0x5E)
+        c('oklch(0.5 0.5 180)', 0x00, 0x77, 0x66)
+        c('oklch(0.9 0.3 120)', 0xCC, 0xF2, 0x00)
+        # How far the chroma is out of gamut makes no difference
+        c('oklch(0.7 0.25 25)', 0xFF, 0x56, 0x55)
+        c('oklch(0.7 0.4 25)', 0xFF, 0x56, 0x55)
 
     def test_inline_comments(self):
         """Test inline comments in color values"""
@@ -284,10 +287,11 @@ class TestDataTypes(BaseTest):
         self.assertIsNotNone(color)
 
         # LAB with negative values (valid for a and b channels)
-        color = to_color('lab(50 -50 -50)')
-        self.assertIsNotNone(color)
-        color = to_color('lab(50 -50 50)')
-        self.assertIsNotNone(color)
+        c('lab(50 -50 50)', 0x23, 0x89, 0x10)
+
+        # LAB out of gamut, with negative linear light components
+        c('lab(50 -50 -50)', 0x00, 0x81, 0x94)
+        c('lab(87 -111 -99)', 0x00, 0xE1, 0xF2)
 
     def test_color_format_errors(self):
         """Test error handling for invalid color formats"""
