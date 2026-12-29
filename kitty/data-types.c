@@ -526,7 +526,9 @@ expand_ansi_c_escapes(PyObject *self UNUSED, PyObject *src) {
                 w(ch);
             } break;
             case CONTROL_CHAR:
-                w(ch & 0x1f);
+                w(ch == '?' ? 0x7f : ch & 0x1f);
+                // as in bash, \c\\ is a single control character
+                if (ch == '\\' && idx < PyUnicode_GET_LENGTH(src) && PyUnicode_READ(kind, data, idx) == '\\') idx++;
                 state = NORMAL;
                 break;
             case HEX_DIGIT: {

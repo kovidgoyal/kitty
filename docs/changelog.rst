@@ -597,6 +597,10 @@ Detailed list of changes
 - Fix resetting mode 1047 not clearing the alternate screen when leaving it, as
   xterm does
 
+- :code:`send_text` and :code:`kitten @ send-text`: Match bash by sending
+  ``DEL`` (``0x7f``) rather than ``0x1f`` for ``\c?``, and no extra backslash
+  for ``\c\\``
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
