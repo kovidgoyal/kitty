@@ -547,7 +547,7 @@ def parsers(go_only: bool = False) -> str:
     keymap: KeymapType = {
         'a': ('action', flag('tTqpdfacr')),
         'd': ('delete_action', flag('aAiIcCfFnNpPqQrRxXyYzZ')),
-        't': ('transmission_type', flag('dfFts')),
+        't': ('transmission_type', flag('dfFtTsS')),
         'o': ('compressed', flag('zsp')),
         'f': ('format', 'uint'),
         'm': ('more', 'uint'),

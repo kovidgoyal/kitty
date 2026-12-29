@@ -5,6 +5,7 @@ package domain
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -86,6 +87,8 @@ func TestInlineImages(t *testing.T) {
 		{image_command("t=s,O=3,s=1,v=3,S=12,i=7", "small"), file_command("s=1,v=3,i=7,m=0", files["small"]), "s:small:3:12:12"},
 		{image_command("a=q,f=100,t=t,i=1", "small"), file_command("a=q,f=100,i=1,m=0", files["small"]), "t:small:0:0:400000000"},
 		{image_command("f=100,t=F,i=1", "small"), file_command("f=100,i=1,m=0", files["small"]), "F:small:0:0:400000000"},
+		{image_command("f=100,t=T,i=1", "small"), file_command("f=100,i=1,m=0", files["small"]), "T:small:0:0:400000000"},
+		{image_command("f=100,t=S,i=1,O=38,S=12", "small"), file_command("f=100,i=1,m=0", files["small"]), "S:small:38:12:400000000"},
 		// a file that cannot be read has no data
 		{image_command("f=100,t=f,i=1", "missing"), file_command("f=100,i=1,m=0", ""), "f:missing:0:0:400000000"},
 		// only the pixels are read, as the client refuses more
@@ -190,12 +193,14 @@ func TestDomainInlineImages(t *testing.T) {
 	d := run_daemon(t)
 	c := d.connect(func(h *HelloArgs) { h.InlineImages = true })
 	pixels := strings.Repeat("abcd", 12)
-	m, err := shm.CreateTemp("kitty-domain-test-", uint64(len(pixels)))
+	token := "0123456789abcdef"
+	contents := "tty-graphics-protocol\x00" + token + pixels
+	m, err := shm.CreateTemp("kitty-domain-test-", uint64(len(contents)))
 	if err != nil {
 		t.Skipf("cannot create shared memory: %s", err)
 	}
 	name := m.Name()
-	copy(m.Slice(), pixels)
+	copy(m.Slice(), contents)
 	_ = m.Close()
 	defer func() { _ = shm.ShmUnlink(name) }()
 	image := filepath.Join(t.TempDir(), "image")
@@ -203,9 +208,11 @@ func TestDomainInlineImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	encode := func(x string) string { return base64.StdEncoding.EncodeToString([]byte(x)) }
-	uid, conn := c.run(`printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=s;%s\033\\one' "$SHM"; printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=f;%.4s' "$IMAGE"
+	uid, conn := c.run(`printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=S,O=38,S=48;%s\033\\one' "$SHM"; printf '\033_Ga=T,f=24,s=4,v=4,q=2,t=f;%.4s' "$IMAGE"
 read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
-		func(a *NewWindowArgs) { a.Env = append(a.Env, "SHM="+encode(name), "IMAGE="+encode(image)) })
+		func(a *NewWindowArgs) {
+			a.Env = append(a.Env, "SHM="+encode(hex.EncodeToString([]byte(token))+":"+name), "IMAGE="+encode(image))
+		})
 	want := file_command("a=T,f=24,s=4,v=4,q=2,m=0", pixels)
 	if got := without_handles(read_until(t, conn, "one")); got != want+"one" {
 		t.Fatalf("Unexpected output: %#v", got)

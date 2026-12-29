@@ -41,7 +41,23 @@ func (self *graphics_manager) abort_load(code, format string, args ...any) *grap
 
 // Whether the transmission type reads the data from a file or shared memory, matches is_file_transmission()
 func is_file_transmission(transmission_type byte) bool {
-	return transmission_type == 'f' || transmission_type == 'F' || transmission_type == 't' || transmission_type == 's'
+	switch transmission_type {
+	case 'f', 'F', 't', 'T', 's', 'S':
+		return true
+	}
+	return false
+}
+
+func is_shm_transmission(transmission_type byte) bool {
+	return transmission_type == 's' || transmission_type == 'S'
+}
+
+func is_temp_file_transmission(transmission_type byte) bool {
+	return transmission_type == 't' || transmission_type == 'T'
+}
+
+func has_file_metadata(transmission_type byte) bool {
+	return transmission_type == 'F' || transmission_type == 'T'
 }
 
 // Whether errors that depend on the data must be reported with the generic image file error: it was read from a file,
@@ -219,7 +235,7 @@ func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCo
 			ld.loading_completed_successfully = true
 			ld.loading_for = image_and_frame{}
 		}
-	case 'f', 'F', 't', 's': // file, verified file, temporary file and POSIX shared memory
+	case 'f', 'F', 't', 'T', 's', 'S': // files and POSIX shared memory, the upper case ones are verified
 		if len(payload) > max_image_filename_size {
 			return self.abort_load("EINVAL", "Filename too long")
 		}

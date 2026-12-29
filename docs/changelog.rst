@@ -202,7 +202,8 @@ Detailed list of changes
   <open-url-protocol>`, :ref:`event serials <report_serials>`,
   :ref:`activation tokens <activation_tokens>`, :ref:`partial multi-cell
   characters <text_sizing_parts>`, :ref:`sprite sheets <graphics_sampling>`,
-  :ref:`verified file transmission <graphics_verified_files>`, Zstandard image
+  :ref:`verified transmission <graphics_verified_files>` of files and
+  :ref:`shared memory <graphics_verified_shm>`, Zstandard image
   compression and richer :doc:`drag and drop </dnd-protocol>`
 
 .. rubric:: Breaking changes

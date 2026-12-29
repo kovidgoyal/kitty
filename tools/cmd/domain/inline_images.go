@@ -202,7 +202,8 @@ func size_with_single_image(data []byte) int {
 
 func uses_file(keys string) bool {
 	for key := range strings.SplitSeq(keys, ",") {
-		if key == "t=f" || key == "t=F" || key == "t=t" || key == "t=s" {
+		switch key {
+		case "t=f", "t=F", "t=t", "t=T", "t=s", "t=S":
 			return true
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/kovidgoyal/go-shm/v3"
 	"math"
 	"os"
 	"path/filepath"
@@ -365,6 +366,8 @@ type screen_test_step struct {
 	File_name     *string `json:"file_name"`
 	File_removed  *bool   `json:"file_removed"`
 	File_metadata *string `json:"file_metadata"`
+	Shm           *string `json:"shm"`
+	Shm_token     *string `json:"shm_token"`
 	// The code of the response to a graphics command, null if there is none
 	Response_code json.RawMessage `json:"response_code"`
 	// The images by their client id or number, see check_image()
@@ -856,6 +859,15 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 			}
 			step.Payload = &payload
 		}
+		shm_name := ""
+		if step.Shm != nil {
+			if step.Payload != nil {
+				t.Fatalf("%s: shm, file and payload are alternatives", msg)
+			}
+			var payload string
+			shm_name, payload = create_verified_shm(t, unescape_bytes(t, *step.Shm), deref_or(step.Shm_token, ""))
+			step.Payload = &payload
+		}
 		if step.Graphics != nil || step.Payload != nil {
 			if step.Graphics == nil || step.Input != nil {
 				t.Fatalf("%s: payload and input need a graphics command, and are alternatives", msg)
@@ -873,12 +885,59 @@ func run_shared_screen_test(t *testing.T, test shared_test) {
 			st.p.Parse(unescape_bytes(t, *step.Input))
 			st.check_used_cells("after input")
 		}
-		if step.File_removed != nil && file_exists(file_path) == *step.File_removed {
+		if step.File_removed != nil && file_path != "" && file_exists(file_path) == *step.File_removed {
 			t.Errorf("%s: the file was removed: %v expected %v", msg, !file_exists(file_path), *step.File_removed)
+		}
+		if step.File_removed != nil && shm_name != "" {
+			if r, err := shm.OpenReader(shm_name); (err != nil) != *step.File_removed {
+				t.Errorf("%s: opening the shared memory object failed with: %v expected removal: %v", msg, err, *step.File_removed)
+			} else if err == nil {
+				_ = r.Close()
+			}
 		}
 		st.check(step)
 		_ = s
 	}
+}
+
+// A shared memory object for t=S with data after the marker and token, returns its name and the payload of t=S.
+// Matches create_verified_shm() in kitty_tests/base.py
+func create_verified_shm(t *testing.T, data []byte, wrong string) (name, payload string) {
+	t.Helper()
+	marker, token := "tty-graphics-protocol\x00", make([]byte, 16)
+	for i := range token {
+		token[i] = 0xa0 + byte(i)
+	}
+	contents := marker + string(token) + string(data)
+	switch wrong {
+	case "marker":
+		contents = strings.ToUpper(marker) + string(token) + string(data)
+	case "short":
+		contents = marker + string(token[:len(token)-1])
+	}
+	m, err := shm.CreateTemp("kitty-json-*", uint64(len(contents)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name = m.Name()
+	copy(m.Slice(), contents)
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = shm.ShmUnlink(name) })
+	hex_token := hex.EncodeToString(token)
+	switch wrong {
+	case "wrong":
+		hex_token = hex_token[:len(hex_token)-1] + "0"
+	case "uppercase":
+		hex_token = strings.ToUpper(hex_token)
+	case "none":
+		return name, name
+	case "ok", "marker", "short":
+	default:
+		t.Fatalf("Unknown shm_token: %s", wrong)
+	}
+	return name, hex_token + ":" + name
 }
 
 // The payload of t=F for the file at path, with the field named wrong changed

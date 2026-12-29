@@ -406,6 +406,8 @@ class SharedTestStep(TypedDict, total=False):
     file_name: str
     file_removed: bool
     file_metadata: str
+    shm: str
+    shm_token: str
     events: list[object]
     lines: dict[str, str]
     chars: dict[str, str]
@@ -878,6 +880,36 @@ class BaseTest(TestCase):
                     if cy + n < scale:
                         self.ae(y + n, s.lines, f'{where} has its bottom rows removed')
 
+    def create_verified_shm(self, data: bytes, wrong: str) -> tuple[str, str]:
+        "A shared memory object for t=S with data after the marker and token, returns its name and the payload of t=S"
+        name = f'/kitty-json-{os.getpid()}'
+        marker, token = b'tty-graphics-protocol\0', bytes(range(0xA0, 0xB0))
+        contents = marker + token + data
+        if wrong == 'marker':
+            contents = marker.upper() + token + data
+        elif wrong == 'short':
+            contents = marker + token[:-1]
+        fast_data_types.shm_write(name, contents)
+
+        def remove() -> None:
+            with suppress(FileNotFoundError):
+                fast_data_types.shm_unlink(name)
+
+        self.addCleanup(remove)
+        hex_token = token.hex()
+        match wrong:
+            case 'wrong':
+                hex_token = hex_token[:-1] + '0'
+            case 'uppercase':
+                hex_token = hex_token.upper()
+            case 'none':
+                return name, name
+            case 'ok' | 'marker' | 'short':
+                pass
+            case _:
+                raise ValueError(f'Unknown shm_token: {wrong}')
+        return name, f'{hex_token}:{name}'
+
     def run_shared_buffer_test(self, test: SharedTest) -> None:
         # A test of a line or history buffer, see the description in kitty_tests/parser_tests.json
         self.set_options()
@@ -1046,6 +1078,12 @@ class BaseTest(TestCase):
                     if wrong != 'ok':
                         metadata[wrong] += 1
                     step['payload'] = ':'.join(map(str, (*metadata.values(), path)))
+            shm_name = ''
+            if 'shm' in step:
+                if 'payload' in step or 'file' in step:
+                    raise KeyError(f'{msg}: shm, file and payload are alternatives')
+                shm_name, payload = self.create_verified_shm(unescape_bytes(step['shm']), step['shm_token'])
+                step = {**step, 'payload': payload}
             if 'graphics' in step or 'payload' in step:
                 if 'input' in step or 'graphics' not in step:
                     raise KeyError(f'{msg}: payload and input need a graphics command, and are alternatives')
@@ -1153,7 +1191,15 @@ class BaseTest(TestCase):
                 middle = w[len(pb) : len(w) - len(sb)]
                 self.ae(sorted(str(x).encode() for x in params), sorted(middle.split(b';')) if middle else [], msg)
             if 'file_removed' in step:
-                self.ae(step['file_removed'], not os.path.exists(path), f'{msg} file_removed')
+                if shm_name:
+                    removed = False
+                    try:
+                        fast_data_types.shm_unlink(shm_name)
+                    except FileNotFoundError:
+                        removed = True
+                else:
+                    removed = not os.path.exists(path)
+                self.ae(step['file_removed'], removed, f'{msg} file_removed')
             if 'response_code' in step:
                 response = c.wtcbuf.decode('ascii')
                 self.ae(step['response_code'], response.partition(';')[2].partition('\x1b')[0].partition(':')[0] if response else None, msg)

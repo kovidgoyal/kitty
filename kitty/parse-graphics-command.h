@@ -133,7 +133,7 @@ case report_supported: value_state = FLAG; break;
 
             case transmission_type: {
                 g.transmission_type = parser_buf[pos++];
-                if (g.transmission_type != 'F' && g.transmission_type != 'd' && g.transmission_type != 'f' && g.transmission_type != 's' && g.transmission_type != 't') {
+                if (g.transmission_type != 'F' && g.transmission_type != 'S' && g.transmission_type != 'T' && g.transmission_type != 'd' && g.transmission_type != 'f' && g.transmission_type != 's' && g.transmission_type != 't') {
                     REPORT_ERROR("Malformed GraphicsCommand control block, unknown flag value for transmission_type: 0x%x", (unsigned char)g.transmission_type);
                     return;
                 };

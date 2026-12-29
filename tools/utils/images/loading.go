@@ -67,15 +67,6 @@ func (s *ImageFrame) Serialize() SerializableImageFrame {
 	}
 }
 
-func (self *ImageFrame) DataAsSHM(pattern string) (ans shm.MMap, err error) {
-	_, _, _, d := self.Data()
-	if ans, err = shm.CreateTemp(pattern, uint64(len(d))); err != nil {
-		return nil, err
-	}
-	copy(ans.Slice(), d)
-	return
-}
-
 func (self *ImageFrame) Data() (num_channels, bits_per_channel int, has_alpha_channel bool, ans []byte) {
 	if self.Is_opaque {
 		return 3, 8, false, imaging.AsRGBData8(self.Img)

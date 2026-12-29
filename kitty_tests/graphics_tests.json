@@ -1139,6 +1139,29 @@
       {"comment": "No metadata", "graphics": "a=t,i=6,t=F,f=24,s=1,v=1", "file": "abc", "response_code": "EBADF"},
       {"comment": "Data errors are masked", "graphics": "a=t,i=7,t=F,f=24,s=2,v=2", "file": "abc", "file_metadata": "ok", "written": "\\x1b_Gi=7;EBADF:Failed to read image file\\x1b\\\\"}
     ]},
+    {"name": "graphics_verified_temporary_files", "steps": [
+      {"comment": "Support can be queried", "graphics": "a=q,i=9,e=t,t=T", "written": "\\x1b_Gi=9,e=t,t=T;OK\\x1b\\\\"},
+      {"comment": "The metadata matches, the file is removed", "graphics": "a=t,i=1,t=T,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "file_metadata": "ok", "response_code": "OK", "images": {"1": {"data": "abc"}}, "file_removed": true},
+      {"comment": "Wrong size, the file is not removed", "graphics": "a=t,i=2,t=T,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "file_metadata": "size", "response_code": "EBADF", "file_removed": false},
+      {"comment": "Wrong mtime, the file is not removed", "graphics": "a=t,i=3,t=T,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "file_metadata": "mtime", "response_code": "EBADF", "file_removed": false},
+      {"comment": "Wrong ctime, the file is not removed", "graphics": "a=t,i=4,t=T,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "file_metadata": "ctime", "response_code": "EBADF", "file_removed": false},
+      {"comment": "Wrong file_id, the file is not removed", "graphics": "a=t,i=5,t=T,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "file_metadata": "file_id", "response_code": "EBADF", "file_removed": false},
+      {"comment": "No metadata", "graphics": "a=t,i=6,t=T,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "response_code": "EBADF", "file_removed": false},
+      {"comment": "Not a file of the graphics protocol", "graphics": "a=t,i=7,t=T,f=24,s=1,v=1", "file": "abc", "file_name": "image", "file_metadata": "ok", "response_code": "EBADF", "file_removed": false},
+      {"comment": "A missing file gets the same response", "graphics": "a=t,i=8,t=T,f=24,s=1,v=1", "payload": "3:1:1:1:/tmp/tty-graphics-protocol-nonexistent", "written": "\\x1b_Gi=8;EBADF:Failed to read image file\\x1b\\\\"},
+      {"comment": "Data errors are masked, the file is removed", "graphics": "a=t,i=10,t=T,f=24,s=2,v=2", "file": "abc", "file_name": "tty-graphics-protocol-x", "file_metadata": "ok", "written": "\\x1b_Gi=10;EBADF:Failed to read image file\\x1b\\\\", "file_removed": true}
+    ]},
+    {"name": "graphics_verified_shared_memory", "steps": [
+      {"comment": "Support can be queried", "graphics": "a=q,i=9,e=t,t=S", "written": "\\x1b_Gi=9,e=t,t=S;OK\\x1b\\\\"},
+      {"comment": "The token matches, the object is removed", "graphics": "a=t,i=1,t=S,f=24,s=1,v=1,O=38,S=3", "shm": "abc", "shm_token": "ok", "response_code": "OK", "images": {"1": {"data": "abc"}}, "file_removed": true},
+      {"comment": "A wrong token, the object is not removed", "graphics": "a=t,i=2,t=S,f=24,s=1,v=1,O=38,S=3", "shm": "abc", "shm_token": "wrong", "written": "\\x1b_Gi=2;EBADF:Failed to read image file\\x1b\\\\", "file_removed": false},
+      {"comment": "An object without the marker", "graphics": "a=t,i=3,t=S,f=24,s=1,v=1,O=38,S=3", "shm": "abc", "shm_token": "marker", "written": "\\x1b_Gi=3;EBADF:Failed to read image file\\x1b\\\\", "file_removed": false},
+      {"comment": "The token must be in lower case", "graphics": "a=t,i=4,t=S,f=24,s=1,v=1,O=38,S=3", "shm": "abc", "shm_token": "uppercase", "written": "\\x1b_Gi=4;EBADF:Failed to read image file\\x1b\\\\", "file_removed": false},
+      {"comment": "No token", "graphics": "a=t,i=5,t=S,f=24,s=1,v=1,O=38,S=3", "shm": "abc", "shm_token": "none", "written": "\\x1b_Gi=5;EBADF:Failed to read image file\\x1b\\\\", "file_removed": false},
+      {"comment": "A missing object gets the same response", "graphics": "a=t,i=6,t=S,f=24,s=1,v=1,O=38,S=3", "payload": "0123456789abcdef0123456789abcdef:kitty-json-missing", "written": "\\x1b_Gi=6;EBADF:Failed to read image file\\x1b\\\\"},
+      {"comment": "Data errors are masked, the object is removed", "graphics": "a=t,i=7,t=S,f=24,s=2,v=2,O=38", "shm": "abc", "shm_token": "ok", "written": "\\x1b_Gi=7;EBADF:Failed to read image file\\x1b\\\\", "file_removed": true},
+      {"comment": "An object smaller than the marker and token", "graphics": "a=t,i=8,t=S,f=24,s=1,v=1,O=38,S=3", "shm": "abc", "shm_token": "short", "written": "\\x1b_Gi=8;EBADF:Failed to read image file\\x1b\\\\", "file_removed": false}
+    ]},
     {"name": "graphics_file_errors_are_masked", "steps": [
       {"comment": "The image that frames are added to", "graphics": "a=t,i=1,f=24,s=4,v=4", "payload": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "response_code": "OK"},
       {"comment": "With t=f", "graphics": "a=t,i=1,t=f,s=2,v=2", "file": "short", "written": "\\x1b_Gi=1;EBADF:Failed to read image file\\x1b\\\\"},

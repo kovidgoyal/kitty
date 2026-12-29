@@ -85,6 +85,14 @@ func gc_for_image(imgd *image_data, frame_num int, frame *image_frame) *graphics
 
 func transmit_shm(imgd *image_data, frame_num int, frame *image_frame) (err error) {
 	var mmap shm.MMap
+	var dest, payload []byte
+	gc := gc_for_image(imgd, frame_num, frame)
+	create := func(size int64) (err error) {
+		if mmap, dest, payload, err = gc.CreateSharedMemory("icat-*", uint64(size), use_verified_memory); err != nil {
+			return fmt.Errorf("Failed to create a SHM file for transmission: %w", err)
+		}
+		return nil
+	}
 	var data_size int64
 	if frame.in_memory_bytes == nil {
 		f, err := os.Open(frame.filename)
@@ -98,27 +106,22 @@ func transmit_shm(imgd *image_data, frame_num int, frame *image_frame) (err erro
 		if _, err = f.Seek(0, io.SeekStart); err != nil {
 			return fmt.Errorf("Failed to seek in image data output file: %s with error: %w", frame.filename, err)
 		}
-		if mmap, err = shm.CreateTemp("icat-*", uint64(data_size)); err != nil {
-			return fmt.Errorf("Failed to create a SHM file for transmission: %w", err)
+		if err = create(data_size); err != nil {
+			return err
 		}
-		if _, err = io.ReadFull(f, mmap.Slice()); err != nil {
+		if _, err = io.ReadFull(f, dest); err != nil {
 			mmap.Close()
 			mmap.Unlink()
 			return fmt.Errorf("Failed to read data from image output data file: %w", err)
 		}
 	} else {
-		data_size = int64(len(frame.in_memory_bytes))
-		if mmap, err = shm.CreateTemp("icat-*", uint64(data_size)); err != nil {
-			return fmt.Errorf("Failed to create a SHM file for transmission: %w", err)
+		if err = create(int64(len(frame.in_memory_bytes))); err != nil {
+			return err
 		}
-		copy(mmap.Slice(), frame.in_memory_bytes)
+		copy(dest, frame.in_memory_bytes)
 	}
 	defer mmap.Close() // terminal is responsible for unlink
-	gc := gc_for_image(imgd, frame_num, frame)
-	gc.SetTransmission(graphics.GRT_transmission_sharedmem)
-	gc.SetDataSize(uint64(data_size))
-	err = gc.WriteWithPayloadTo(os.Stdout, utils.UnsafeStringToBytes(mmap.Name()))
-	return
+	return gc.WriteWithPayloadTo(os.Stdout, payload)
 }
 
 // absolute_path is like filepath.Abs() except that it does not clean the path,
@@ -162,8 +165,7 @@ func transmit_file(imgd *image_data, frame_num int, frame *image_frame) (err err
 	gc := gc_for_image(imgd, frame_num, frame)
 	var payload []byte
 	if is_temp {
-		gc.SetTransmission(graphics.GRT_transmission_tempfile)
-		payload = utils.UnsafeStringToBytes(fname)
+		payload = gc.SetTemporaryFile(fname, use_verified_temp_files)
 	} else {
 		payload = gc.SetFile(fname, use_verified_files)
 	}
@@ -287,7 +289,7 @@ func transmit_image(imgd *image_data, no_trailing_newline bool) {
 		switch opts.TransferMode {
 		case "file", "verified-file":
 			f = transmit_file
-		case "memory":
+		case "memory", "verified-memory":
 			f = transmit_shm
 		case "stream":
 			f = transmit_stream

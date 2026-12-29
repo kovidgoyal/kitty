@@ -27,7 +27,7 @@ var (
 	short_image_file_timeout = time.Second
 	program_file_timeout     = 5 * time.Second
 
-	read_image_data = func(policy *vt.ImageFilePolicy, f *image_file) (data []byte, was_opened, ok bool) {
+	read_image_data = func(policy *vt.ImageFilePolicy, f *image_file) (data []byte, may_remove, ok bool) {
 		return policy.ReadImageData(f.transmission_type, f.name, f.offset, f.size, f.max_to_read)
 	}
 	use_program_file = check_program_files
@@ -98,7 +98,7 @@ type image_file struct {
 	max_to_read       uint64
 
 	data           []byte
-	was_opened, ok bool
+	may_remove, ok bool
 	errors         []string
 	// The drive the file is on does not respond
 	is_stuck bool
@@ -181,11 +181,11 @@ func (w *window) read_image_file(f *image_file, give_up func(time.Duration) bool
 	result, ok := call_unless_stuck(&w.stuck, 1, give_up, func() (ans image_file) {
 		// nothing guarded by a mutex can be used here
 		policy := vt.ImageFilePolicy{LogError: func(msg string) { ans.errors = append(ans.errors, msg) }}
-		ans.data, ans.was_opened, ans.ok = read_image_data(&policy, &request)
+		ans.data, ans.may_remove, ans.ok = read_image_data(&policy, &request)
 		return
 	})
 	if ok {
-		f.data, f.was_opened, f.ok, f.errors = result.data, result.was_opened, result.ok, result.errors
+		f.data, f.may_remove, f.ok, f.errors = result.data, result.may_remove, result.ok, result.errors
 	} else {
 		f.is_stuck = true
 		f.errors = []string{fmt.Sprintf("Gave up on reading the image file: %s as the drive it is on does not respond", f.name)}
@@ -223,10 +223,10 @@ func (w *window) image_data_for_client(transmission_type byte, name string, offs
 }
 
 // For the screen, which can keep and change the data. Must be called with the mutex held
-func (w *window) image_data_for_screen(transmission_type byte, name string, offset, size uint32, max_to_read uint64) (data []byte, was_opened, ok bool) {
+func (w *window) image_data_for_screen(transmission_type byte, name string, offset, size uint32, max_to_read uint64) (data []byte, may_remove, ok bool) {
 	f := w.find_image_file(transmission_type, name, offset, size, max_to_read)
 	data, f.data, f.is_used = f.data[:min(uint64(len(f.data)), max_to_read)], nil, true
-	return data, f.was_opened, f.ok
+	return data, f.may_remove, f.ok
 }
 
 func (w *window) find_image_file(transmission_type byte, name string, offset, size uint32, max_to_read uint64) *image_file {
