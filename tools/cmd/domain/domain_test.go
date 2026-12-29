@@ -96,6 +96,10 @@ func run_daemon(t *testing.T) *test_daemon {
 	go func() {
 		d.served <- serve(d.address, nil, func(x *daemon) {
 			d.daemon = x
+			// so that tests that create no windows do not wait for first_client_timeout
+			x.mu.Lock()
+			x.had_windows = true
+			x.mu.Unlock()
 			close(started)
 		})
 	}()
@@ -1338,11 +1342,15 @@ func TestDomainForgetsEndedWindows(t *testing.T) {
 
 // The daemon does not exit as soon as the process that started it disconnects
 func TestDomainIdleTimeout(t *testing.T) {
-	orig := idle_timeout
-	idle_timeout = 200 * time.Millisecond
-	t.Cleanup(func() { idle_timeout = orig })
+	orig, orig_first := idle_timeout, first_client_timeout
+	idle_timeout, first_client_timeout = time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { idle_timeout, first_client_timeout = orig, orig_first })
 	d := run_daemon(t)
+	d.daemon.mu.Lock()
+	d.daemon.had_windows = false
+	d.daemon.mu.Unlock()
 	_ = d.connect().Close()
+	// much longer than idle_timeout
 	time.Sleep(20 * time.Millisecond)
 	_ = d.connect().Close()
 	d.expect_exit()

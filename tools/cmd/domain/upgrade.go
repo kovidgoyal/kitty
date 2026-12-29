@@ -469,6 +469,7 @@ func (d *daemon) restore(state *daemon_state) error {
 		}
 		if len(s.windows) > 0 {
 			d.groups[s.name] = s
+			d.had_windows = true
 		}
 	}
 	for _, pid := range state.Orphans {
