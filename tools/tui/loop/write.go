@@ -84,6 +84,17 @@ func (self *Loop) flush_pending_writes(tty_write_channel chan<- write_msg) (num_
 	return
 }
 
+// Called with the id of the last of the messages that were written together
+func (self *Loop) on_write_complete(write_id IdType) (err error) {
+	for err == nil && self.written_msg_id < write_id {
+		self.written_msg_id++
+		if self.OnWriteComplete != nil {
+			err = self.OnWriteComplete(self.written_msg_id, self.written_msg_id < self.write_msg_id_counter)
+		}
+	}
+	return
+}
+
 func (self *Loop) wait_for_write_to_complete(sentinel IdType, tty_write_channel chan<- write_msg, write_done_channel <-chan IdType, timeout time.Duration) error {
 	num_sent := 0
 	defer func() {
@@ -102,13 +113,10 @@ func (self *Loop) wait_for_write_to_complete(sentinel IdType, tty_write_channel 
 		case tty_write_channel <- self.pending_writes[num_sent]:
 			num_sent++
 		case write_id, more := <-write_done_channel:
-			if self.OnWriteComplete != nil {
-				err := self.OnWriteComplete(write_id, write_id < self.write_msg_id_counter)
-				if err != nil {
-					return err
-				}
+			if err := self.on_write_complete(write_id); err != nil {
+				return err
 			}
-			if write_id == sentinel {
+			if write_id >= sentinel {
 				return nil
 			}
 			if !more {
@@ -125,13 +133,10 @@ func (self *Loop) wait_for_write_to_complete(sentinel IdType, tty_write_channel 
 		}
 		select {
 		case write_id, more := <-write_done_channel:
-			if self.OnWriteComplete != nil {
-				err := self.OnWriteComplete(write_id, write_id < self.write_msg_id_counter)
-				if err != nil {
-					return err
-				}
+			if err := self.on_write_complete(write_id); err != nil {
+				return err
 			}
-			if write_id == sentinel {
+			if write_id >= sentinel {
 				return nil
 			}
 			if !more {
@@ -155,11 +160,35 @@ func (self *Loop) add_write_to_pending_queue(data write_msg) {
 	}
 }
 
-func (self write_msg) is_empty() bool {
+func (self write_msg) size() int {
 	if self.bytes == nil {
-		return self.str == ""
+		return len(self.str)
 	}
-	return len(self.bytes) == 0
+	return len(self.bytes)
+}
+
+// Small messages are written together, up to this many bytes at a time
+const max_combined_write_size = 16 * 1024
+
+// Combines msg with the messages after it that are already available and fit in
+// buf, as drawing the screen usually queues a very large number of very small messages
+// and system calls are slow. A message that was read but does not fit is returned as next.
+func combine_writes(msg write_msg, job_channel <-chan write_msg, buf []byte) (combined, next write_msg, has_next bool) {
+	for {
+		select {
+		case next, has_next = <-job_channel:
+			if !has_next || msg.size()+next.size() > cap(buf) {
+				return msg, next, has_next
+			}
+			if len(buf) == 0 {
+				buf = append(append(buf, msg.str...), msg.bytes...)
+			}
+			buf = append(append(buf, next.str...), next.bytes...)
+			msg = write_msg{id: next.id, bytes: buf}
+		default:
+			return msg, next, false
+		}
+	}
 }
 
 func (self *write_msg) write(f *tty.Term) (err error) {
@@ -217,7 +246,7 @@ func write_to_tty(
 	}
 
 	write_data := func(msg write_msg) {
-		for !msg.is_empty() {
+		for msg.size() > 0 {
 			wait_for_write_available()
 			if !keep_going {
 				return
@@ -230,18 +259,21 @@ func write_to_tty(
 		}
 	}
 
+	buf := make([]byte, 0, max_combined_write_size)
+	var data, next write_msg
+	has_next := false
 	for {
-		data, more := <-job_channel
-		if !more {
-			keep_going = false
-			break
+		if !has_next {
+			if next, has_next = <-job_channel; !has_next {
+				break
+			}
 		}
+		data, next, has_next = combine_writes(next, job_channel, buf)
 		write_data(data)
-		if keep_going {
-			write_done_channel <- data.id
-		} else {
+		if !keep_going {
 			break
 		}
+		write_done_channel <- data.id
 	}
 }
 

@@ -67,6 +67,7 @@ type Loop struct {
 	exit_code                              int
 	timers, timers_temp                    []*timer
 	timer_id_counter, write_msg_id_counter IdType
+	written_msg_id                         IdType
 	wakeup_channel                         chan byte
 	panic_channel                          chan error
 	pending_writes                         []write_msg

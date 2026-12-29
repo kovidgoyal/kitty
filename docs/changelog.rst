@@ -190,6 +190,8 @@ Detailed list of changes
 
 - hints kitten: Find and draw matches in large amounts of text faster
 
+- Kittens: Draw the screen with fewer, larger writes to the terminal
+
 - Remote control: :option:`kitten @ launch --capture-output` to get the output
   and exit code of a program
 
