@@ -1150,6 +1150,14 @@ load_image_data(
 
     switch (transmission_type) {
         case 'd': // direct
+            if (g->handle_verb == 'b') {
+                // blank, initialize_load_data() allocated enough for all of it
+                memset(load_data->buf, 0, load_data->data_sz);
+                load_data->buf_used = load_data->data_sz;
+                load_data->loading_completed_successfully = true;
+                load_data->loading_for = (const ImageAndFrame){0};
+                break;
+            }
             if (load_data->buf_capacity - load_data->buf_used < g->payload_sz) {
                 if (load_data->buf_used + g->payload_sz > MAX_DATA_SZ || data_fmt != PNG) {
                     if (hides_data_errors(g)) {
@@ -4163,6 +4171,8 @@ handle_replace_frame_command(GraphicsManager *self, const GraphicsCommand *g, Im
 //   c: as r for a=f, but as a transmission of the program, which its next
 //      chunks, sent without the handle, finish
 //   d: forget the handle
+//   b: as a=t, without data, for an image that is transparent, or black with
+//      f=24, until its data is sent. The handle is zero.
 void
 grman_handle_private_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty) {
     command_response[0] = 0;
@@ -4172,6 +4182,20 @@ grman_handle_private_command(GraphicsManager *self, const GraphicsCommand *g, co
         if (!img) return;
         img->handle = g->image_handle;
         if (g->handle_verb == 'u') remove_image_id(self, is_dirty, img);
+        return;
+    }
+    if (g->handle_verb == 'b') {
+        if ((g->action && g->action != 't') || (g->transmission_type && g->transmission_type != 'd') || (g->format != RGB && g->format != RGBA) ||
+            g->compressed || g->more || !g->data_width || !g->data_height)
+            return;
+        // apart from the transmissions of programs and of other private commands
+        const LoadData saved = self->currently_loading;
+        self->currently_loading = (const LoadData){0};
+        Image *blank = handle_add_command(self, g, payload, is_dirty, g->id, false, saved.loading_for.image_id);
+        const id_type blank_id = blank ? blank->internal_id : 0;
+        free_load_data(&self->currently_loading);
+        self->currently_loading = saved;
+        if (self->used_storage > self->storage_limit) apply_storage_quota(self, self->storage_limit, blank_id);
         return;
     }
     Image *img = img_by_handle(self, g->image_handle);

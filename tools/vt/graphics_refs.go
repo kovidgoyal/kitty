@@ -929,6 +929,24 @@ func (self *graphics_manager) handle_private_command(g *GraphicsCommand, payload
 		}
 		return self.is_dirty
 	}
+	if g.Handle_verb == 'b' {
+		if (g.Action == 0 || g.Action == 't') && (g.Transmission_type == 0 || g.Transmission_type == 'd') &&
+			(g.Format == graphics_format_rgb || g.Format == graphics_format_rgba) && g.Compressed == 0 && g.More == 0 && g.Data_width != 0 && g.Data_height != 0 {
+			// apart from the transmissions of programs and of other private commands
+			saved := self.currently_loading
+			self.currently_loading = graphics_load_data{}
+			var blank_id uint64
+			if blank := self.handle_add_command(g, payload, g.Id, false, saved.loading_for.image_id); blank != nil {
+				blank_id = blank.internal_id
+			}
+			self.free_load_data()
+			self.currently_loading = saved
+			if self.used_storage > self.storage_limit {
+				self.apply_storage_quota(self.storage_limit, blank_id)
+			}
+		}
+		return self.is_dirty
+	}
 	img := self.img_by_handle(g.Image_handle)
 	switch {
 	case img == nil:

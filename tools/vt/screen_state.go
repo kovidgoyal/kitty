@@ -3,7 +3,6 @@
 package vt
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/rand"
 	"encoding/base64"
@@ -56,8 +55,6 @@ type state_writer struct {
 	// The private commands that fill that image, in groups that are each the
 	// chunks of one transmission
 	transfers [][]string
-	// The first frames of blank images, by their width, height and channels
-	blank_frames map[[3]uint32]frame_transmission
 }
 
 // Images with less data than this are not worth transmitting blank first, which
@@ -1016,7 +1013,7 @@ func (w *state_writer) images(gm *graphics_manager) {
 		var root frame_transmission
 		var ok bool
 		if defers {
-			root, ok = w.blank_frame(img), true
+			ok = true
 		} else {
 			root, ok = gm.whole_frame(img, &img.root_frame)
 		}
@@ -1030,12 +1027,13 @@ func (w *state_writer) images(gm *graphics_manager) {
 			ids.placeholders = slices.Delete(ids.placeholders, i, i+1)
 		}
 		ids.used[id] = true
-		root.write(&w.sb, "a=t,"+image_keys(img, id))
 		if defers {
+			w.blank_image(img, id)
 			w.handle_for(img)
 			w.deferred = append(w.deferred, img)
 			w.placeholder_frames(gm, img)
 		} else {
+			root.write(&w.sb, "a=t,"+image_keys(img, id))
 			w.frames_and_animation(gm, img)
 		}
 		for _, ref := range img.refs {
@@ -1102,26 +1100,14 @@ func (w *state_writer) defers(gm *graphics_manager, img *graphics_image) bool {
 	return size >= w.min_deferred_size && gm.has_frame_data(img, &img.root_frame)
 }
 
-// A fully transparent, or black for an opaque image, first frame for the image,
-// which compresses to almost nothing
-func (w *state_writer) blank_frame(img *graphics_image) frame_transmission {
-	channels := uint32(4)
+// The image with a first frame that is fully transparent, or black for an opaque
+// image, which the terminal makes itself
+func (w *state_writer) blank_image(img *graphics_image, id uint32) {
+	format := graphics_format_rgba
 	if img.root_frame.is_opaque {
-		channels = 3
+		format = graphics_format_rgb
 	}
-	key := [3]uint32{img.width, img.height, channels}
-	if ans, found := w.blank_frames[key]; found {
-		return ans
-	}
-	pixels := make([]byte, int(img.width)*int(img.height)*int(channels))
-	ans := frame_transmission{format: channels * 8, data: pixels, width: img.width}.compressed()
-	// a copy, as the buffer of the compressor can be much larger than the data
-	ans.data = bytes.Clone(ans.data)
-	if w.blank_frames == nil {
-		w.blank_frames = map[[3]uint32]frame_transmission{}
-	}
-	w.blank_frames[key] = ans
-	return ans
+	private_command(&w.sb, 'b', 0, fmt.Sprintf("%s,f=%d", image_keys(img, id), format), "")
 }
 
 // How soon a blank image is to be filled, smaller is sooner: those on the

@@ -45,6 +45,23 @@
       {"comment": "Unicode placeholders need the id, nothing is changed", "written": "", "images": {"3": {"client_id": 3}}, "input": "\\x1bP@kitty-image|u0000000000000000|i=3\\x1b\\\\"},
       {"comment": "The a=u action of the graphics protocol does not exist", "graphics": "a=u,i=3", "written": "", "images": {"3": {"client_id": 3}}}
     ]},
+    {"name": "graphics_private_blank_images", "screen": {"cols": 10, "lines": 5, "scrollback": 0}, "steps": [
+      {"comment": "A transparent image, without a reply", "input": "\\x1bP@kitty-image|b0000000000000000|s=10,v=20,i=1,f=32\\x1b\\\\", "written": "", "images": {"1": {"data": {"repeat": "\u0000", "times": 800}}}, "state": {"grman.image_count": 1}},
+      {"comment": "A black one, that replaces it", "input": "\\x1bP@kitty-image|b0000000000000000|a=t,s=10,v=20,i=1,f=24\\x1b\\\\", "written": "", "images": {"1": {"data": {"repeat": "\u0000", "times": 600}}}, "state": {"grman.image_count": 1}},
+      {"comment": "With a number, the smallest free id", "input": "\\x1bP@kitty-image|b0000000000000000|s=1,v=1,I=7,f=24\\x1b\\\\", "written": "", "numbered_images": {"7": {"client_id": 2}}, "state": {"grman.image_count": 2}},
+      {"comment": "A transmission of the program is not disturbed", "graphics": "a=t,i=3,f=24,s=2,v=1,m=1", "payload": "abc", "written": ""},
+      {"input": "\\x1bP@kitty-image|b0000000000000000|s=1,v=1,i=4,f=24\\x1b\\\\", "written": ""},
+      {"graphics": "m=0", "payload": "def", "written": "\\x1b_Gi=3;OK\\x1b\\\\", "images": {"3": {"data": "abcdef"}, "4": {"data": {"repeat": "\u0000", "times": 3}}}, "state": {"grman.image_count": 4}, "clear_callbacks": true},
+      {"comment": "Anything else is ignored", "input": "\\x1bP@kitty-image|b0000000000000000|s=1,v=1,i=5\\x1b\\\\", "written": "", "state": {"grman.image_count": 4}},
+      {"input": "\\x1bP@kitty-image|b0000000000000000|s=1,v=1,i=5,f=100\\x1b\\\\", "written": "", "state": {"grman.image_count": 4}},
+      {"input": "\\x1bP@kitty-image|b0000000000000000|s=1,v=1,i=5,f=8\\x1b\\\\", "written": "", "state": {"grman.image_count": 4}},
+      {"input": "\\x1bP@kitty-image|b0000000000000000|s=1,v=1,i=5,f=24,o=z\\x1b\\\\", "written": "", "state": {"grman.image_count": 4}},
+      {"input": "\\x1bP@kitty-image|b0000000000000000|s=1,v=1,i=5,f=24,t=f\\x1b\\\\", "written": "", "state": {"grman.image_count": 4}},
+      {"input": "\\x1bP@kitty-image|b0000000000000000|s=1,v=1,i=5,f=24,m=1\\x1b\\\\", "written": "", "state": {"grman.image_count": 4}},
+      {"input": "\\x1bP@kitty-image|b0000000000000000|s=1,v=1,i=5,f=24,a=T\\x1b\\\\", "written": "", "state": {"grman.image_count": 4}},
+      {"input": "\\x1bP@kitty-image|b0000000000000000|s=0,v=1,i=5,f=24\\x1b\\\\", "written": "", "state": {"grman.image_count": 4}},
+      {"input": "\\x1bP@kitty-image|b0000000000000000|s=10001,v=1,i=5,f=24\\x1b\\\\", "written": "", "state": {"grman.image_count": 4}}
+    ]},
     {"name": "graphics_private_handles", "screen": {"cols": 10, "lines": 5, "scrollback": 0}, "steps": [
       {"input": "\\x1b[2;3H"},
       {"graphics": "a=T,f=24,s=10,v=20,i=1,C=1,q=2", "payload": {"repeat": "x", "times": 600}},

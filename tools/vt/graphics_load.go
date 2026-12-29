@@ -188,6 +188,15 @@ func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCo
 	ld := &self.currently_loading
 	switch transmission_type {
 	case 'd': // direct
+		if g.Handle_verb == 'b' {
+			// blank, the buffer can have the data of an image that was removed
+			ld.buf = new_image_buffer(int(ld.data_sz))[:ld.data_sz]
+			ld.own_buf = ld.buf[:0]
+			clear(ld.buf)
+			ld.loading_completed_successfully = true
+			ld.loading_for = image_and_frame{}
+			break
+		}
 		if ld.buf_capacity-uint64(len(ld.buf)) < uint64(len(payload)) {
 			// PNG data can be of any size up to the limit, but the other formats have a known size
 			if uint64(len(ld.buf))+uint64(len(payload)) > max_graphics_data_size || data_fmt != graphics_format_png {
