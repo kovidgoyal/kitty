@@ -185,6 +185,9 @@ Detailed list of changes
 
 - unicode-input kitten: Open and search for characters by name faster
 
+- pager kitten: Search text that has formatting, hyperlinks, tabs or characters
+  that are not ASCII faster
+
 - Remote control: :option:`kitten @ launch --capture-output` to get the output
   and exit code of a program
 
