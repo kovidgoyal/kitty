@@ -1151,8 +1151,7 @@ load_image_data(
     switch (transmission_type) {
         case 'd': // direct
             if (g->handle_verb == 'b') {
-                // blank, initialize_load_data() allocated enough for all of it
-                memset(load_data->buf, 0, load_data->data_sz);
+                // initialize_load_data() allocated all of it, zeroed
                 load_data->buf_used = load_data->data_sz;
                 load_data->loading_completed_successfully = true;
                 load_data->loading_for = (const ImageAndFrame){0};
@@ -1338,7 +1337,8 @@ initialize_load_data(
     self->currently_loading.loading_for.frame_id = frame_id;
     if (transmission_type == 'd') {
         self->currently_loading.buf_capacity = self->currently_loading.data_sz + (g->compressed ? 1024 : 10); // compression header
-        self->currently_loading.buf = malloc(self->currently_loading.buf_capacity);
+        // Blank data is only read, so as calloc() it takes no memory for large images
+        self->currently_loading.buf = g->handle_verb == 'b' ? calloc(1, self->currently_loading.buf_capacity) : malloc(self->currently_loading.buf_capacity);
         self->currently_loading.buf_used = 0;
         if (self->currently_loading.buf == NULL) {
             self->currently_loading.buf_capacity = 0;
@@ -1461,7 +1461,9 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
         if (!is_query) {
             // Upload before caching, the cache takes ownership of the data
             upload_to_gpu(self, img, img->root_frame.is_opaque, img->root_frame.is_4byte_aligned, self->currently_loading.data);
-            if (!add_load_data_to_cache(self, img, img->root_frame.id, img->root_frame.transient)) {
+            // A blank frame is not written to disk, as it is replaced soon by
+            // its data, which is cached as usual
+            if (!add_load_data_to_cache(self, img, img->root_frame.id, img->root_frame.transient || g->handle_verb == 'b')) {
                 if (PyErr_Occurred()) PyErr_Print();
                 ABRT("ENOSPC", "Failed to store image data in cache");
             }

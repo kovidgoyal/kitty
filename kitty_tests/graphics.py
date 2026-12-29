@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 import zlib
+from base64 import standard_b64encode
 from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
@@ -588,6 +589,27 @@ class TestGraphics(BaseTest):
         self.ae(pl('def', s=1, v=1, f=24, i=2), 'OK')
         self.assertTrue(g.disk_cache.wait_for_write())
         self.assertGreater(g.disk_cache.end_of_data_offset(), 0)
+
+    def test_blank_images_are_not_written_to_disk(self):
+        s = self.create_screen()
+        dc = s.grman.disk_cache
+        size = 100 * 100 * 4
+
+        def private(verb, keys, payload=b''):
+            data = f'\x1bP@kitty-image|{verb}{1:016x}|{keys}'.encode()
+            if payload:
+                data += b';' + standard_b64encode(payload)
+            parse_bytes(s, data + b'\x1b\\')
+            self.assertTrue(dc.wait_for_write())
+
+        private('b', 's=100,v=100,i=1,f=32')
+        self.ae((dc.total_size, dc.end_of_data_offset()), (size, 0))
+        private('n', 'i=1')
+        private('s', 'a=f,r=1,s=1,v=1,f=32', b'abcd')  # too small to be the first frame
+        self.ae(dc.end_of_data_offset(), 0)
+        private('s', 'a=f,r=1,s=100,v=100,f=32', b'x' * size)
+        self.ae((dc.total_size, dc.end_of_data_offset()), (size, size))
+        self.ae(s.grman.image_for_client_id(1)['data'], b'x' * size)
 
     def test_load_images_from_file_and_shm(self):
         s, g, pl, sl = load_helpers(self)
