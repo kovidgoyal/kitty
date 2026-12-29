@@ -125,6 +125,9 @@ Detailed list of changes
 1.0.0 [future]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+- Report the state of the alternate screen modes ``47`` and ``1047`` when
+  queried with DECRQM, instead of saying they are unknown
+
 - **Behavior change:** Escape codes longer than 256KB are now always ignored,
   previously whether they were depended on how they happened to be read from the
   program. OSC 52 is unaffected, it can be of any length

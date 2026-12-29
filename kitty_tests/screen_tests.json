@@ -885,6 +885,10 @@
       {"input": "\\x1b[?47h", "lines": {"0": ""}},
       {"comment": "Mode 47 does not clear the alternate screen", "input": "alt\\x1b[?47l\\x1b[?47h", "lines": {"0": "alt"}}
     ]},
+    {"name": "alt_screen_modes_report", "screen": {"cols": 10, "lines": 5}, "steps": [
+      {"comment": "Modes 47, 1047 and 1049 report whether the alternate screen is shown", "input": "\\x1b[?47$p\\x1b[?1047$p\\x1b[?1049$p", "written": "\\x1b[?47;2$y\\x1b[?1047;2$y\\x1b[?1049;2$y", "clear_callbacks": true},
+      {"input": "\\x1b[?1047h\\x1b[?47$p\\x1b[?1047$p\\x1b[?1049$p", "written": "\\x1b[?47;1$y\\x1b[?1047;1$y\\x1b[?1049;1$y", "clear_callbacks": true}
+    ]},
     {"name": "soft_reset", "steps": [
       {"comment": "Screen content is preserved, unlike with a hard reset", "ops": [["draw", "hello"]], "input": "\\x1b[!p", "lines": {"0": "hello"}},
       {"screen": {}, "ops": [["draw", "hello"], ["reset"]], "lines": {"0": ""}},
