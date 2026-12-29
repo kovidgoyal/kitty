@@ -1220,6 +1220,92 @@ class TestSplitBorderResize(BaseSplitGeometryTest):
         self.assertIsNone(data.vertical_id)
 
 
+class TestGridResize(BaseSplitGeometryTest):
+    def create(self, cols: int, rows: int, num: int) -> tuple[Grid, WindowList]:
+        layout = create_layout(Grid)
+        windows = create_windows(layout, num)
+        self.stub_dimensions(layout, Region((0, 0, cols * 10 - 1, rows * 20 - 1, cols * 10, rows * 20)))
+        layout(windows)
+        return layout, windows
+
+    def size(self, windows: WindowList, window_id: int, horizontal: bool) -> int:
+        g = windows.id_map[window_id].geometry
+        return g.xnum if horizontal else g.ynum
+
+    def resize(self, layout: Grid, windows: WindowList, window_id: int, cells: int, horizontal: bool) -> int | None:
+        before = self.size(windows, window_id, horizontal)
+        resized = layout.modify_size_of_window(windows, window_id, layout.bias_increment_for_cell(windows, horizontal) * cells, horizontal)
+        layout(windows)
+        change = self.size(windows, window_id, horizontal) - before
+        if resized:
+            return change
+        self.ae(change, 0)
+        return None
+
+    def test_grid_resize(self):
+        # Whether windows can be resized depends on the number of windows in
+        # a row or column, not on the total number of windows
+        for cols, rows, num in ((80, 24, 5), (80, 24, 10), (200, 50, 9)):
+            for horizontal in (True, False):
+                for cells in (1, -10):
+                    for window_id in range(1, num + 1):
+                        with self.subTest(cols=cols, rows=rows, windows=num, horizontal=horizontal, cells=cells, window=window_id):
+                            layout, windows = self.create(cols, rows, num)
+                            direction = 1 if cells > 0 else -1
+                            steps = 0
+                            while (change := self.resize(layout, windows, window_id, cells, horizontal)) is not None:
+                                steps += 1
+                                self.assertGreater(change * direction, 0)
+                                self.assertLessEqual(abs(change), abs(cells))
+                            self.assertGreater(steps, 0)
+                            for biases in (layout.biased_cols, layout.biased_rows):
+                                self.assertTrue(all(abs(b) <= 1 for b in biases.values()))
+                            # Resizing back from the limit takes effect at once
+                            self.ae(self.resize(layout, windows, window_id, -direction, horizontal), -direction)
+
+    def test_grid_resize_refused(self):
+        # rows of 5 cells are at the minimum size
+        layout, windows = self.create(80, 15, 9)
+        self.assertIsNone(self.resize(layout, windows, 1, 1, False))
+        self.ae(layout.biased_rows, {})
+        # a single row
+        layout, windows = self.create(80, 24, 2)
+        self.assertIsNone(self.resize(layout, windows, 1, 1, False))
+
+        # a window that is alone in its column has the full height
+        layout, windows = self.create(80, 24, 3)
+        self.assertIsNone(self.resize(layout, windows, 1, 1, False))
+        self.ae(layout.biased_rows, {})
+        self.ae(self.resize(layout, windows, 2, 1, False), 1)
+
+    def test_grid_resize_is_exact(self):
+        # rounding must not add a cell when another window was resized before
+        layout, windows = self.create(36, 50, 7)
+        self.ae(self.resize(layout, windows, 7, 1, False), 1)
+        state = layout.layout_state()
+        before = {k: v.copy() for k, v in state.items()}
+        self.ae(self.resize(layout, windows, 5, 2, False), 2)
+        self.ae(state, before, 'resizing modified the previously saved state')
+
+    def test_grid_launch_bias_in_range(self):
+        layout, windows = self.create(80, 24, 2)
+        layout.bias_slot(windows, 1, 0.9, 1.01, 1.01)
+        self.ae(layout.biased_cols, {1: 1})
+
+    def test_grid_drag_resize(self):
+        # Dragging must report the change in size, including when it is limited
+        layout, windows = self.create(80, 24, 6)
+        for cells in (3, -1, -500, 2, 500):
+            with self.subTest(cells=cells):
+                before = self.size(windows, 5, True)
+                applied = layout.drag_resize_window(windows, 5, cells, True)
+                layout(windows)
+                self.ae(applied, self.size(windows, 5, True) - before)
+                if abs(cells) < 500:
+                    self.ae(applied, cells)
+        self.ae(layout.drag_resize_window(windows, 5, 1, True), 0)
+
+
 class BellWindow(Window):
     needs_attention = False
 

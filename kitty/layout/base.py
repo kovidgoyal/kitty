@@ -110,12 +110,21 @@ def convert_bias_map(bias: dict[int, float], number_of_windows: int, number_of_c
 
 
 def calculate_cells_map(bias: None | Sequence[float] | dict[int, float], number_of_windows: int, number_of_cells: int) -> list[int]:
-    if isinstance(bias, dict):
+    is_indexed = isinstance(bias, dict)
+    if is_indexed:
         b: dict[int, float] = cast(dict[int, float], bias)
         bias = convert_bias_map(b, number_of_windows, number_of_cells)
     cells_per_window = number_of_cells // number_of_windows
     if bias is not None and number_of_windows > 1 and number_of_windows == len(bias) and cells_per_window > 5:
-        cells_map = [int(b * number_of_cells) for b in bias]
+        shares = [b * number_of_cells for b in bias]
+        cells_map = list(map(int, shares))
+        if is_indexed:
+            # Give the cells lost to rounding to the windows that lost the most,
+            # rather than all to the last window, so that changing a bias by one
+            # cell does not change the size of the last window by many cells.
+            remainder = number_of_cells - sum(cells_map)
+            for i in sorted(range(number_of_windows), key=lambda i: (cells_map[i] - shares[i], -i))[:remainder]:
+                cells_map[i] += 1
         while min(cells_map) < 5:
             maxi, mini = map(cells_map.index, (max(cells_map), min(cells_map)))
             if maxi == mini:

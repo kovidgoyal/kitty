@@ -724,6 +724,9 @@ Detailed list of changes
   not setting the window tag and various drag and drop bugs (:iss:`10597`,
   :iss:`10602`, :iss:`10604`, :iss:`10759`, :pull:`10632`)
 
+- Grid layout: Fix resizing windows not working when there are many of them
+  and sometimes changing sizes by more than the requested amount (:pull:`11270`)
+
 - Linux: Fix momentum scrolling up or left, X11 wheel events from sources
   without smooth scrolling being ignored and various desktop notification
   bugs. Notifications now identify kitty's desktop file, so desktops such as

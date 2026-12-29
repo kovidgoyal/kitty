@@ -12,7 +12,7 @@ from kitty.types import Edges, NeighborsMap, WindowMapper
 from kitty.typing_compat import WindowType
 from kitty.window_list import WindowGroup, WindowList
 
-from .base import BorderLine, DragOverlayMode, Layout, LayoutData, LayoutDimension, ListOfWindows, layout_dimension, lgd
+from .base import BorderLine, DragOverlayMode, Layout, LayoutData, LayoutDimension, layout_dimension, lgd
 from .tall import neighbors_for_tall_window
 
 
@@ -88,58 +88,73 @@ class Grid(Layout):
             bias_idx = row_num
             increment = cell_increment_bias_v
         before_layout = tuple(self.variable_layout(layout_func, num_windows, b))
-        b[bias_idx] = increment
+        b[bias_idx] = max(-1, min(increment, 1))
         return tuple(self.variable_layout(layout_func, num_windows, b)) == before_layout
 
-    def apply_bias(self, window_id: int, increment: float, all_windows: WindowList, is_horizontal: bool = True) -> bool:
-        num_windows = all_windows.num_groups
+    def resizable_slot(self, window_idx: int, num_windows: int, is_horizontal: bool) -> tuple[int, int]:
+        "The index of the column or row containing the window and the number of columns or rows it shares space with"
         ncols, nrows, special_rows, special_col = calc_grid_size(num_windows)
-        row_num, col_num = self.position_for_window_idx(window_id, num_windows, ncols, nrows, special_rows, special_col)
-
+        row_num, col_num = self.position_for_window_idx(window_idx, num_windows, ncols, nrows, special_rows, special_col)
         if is_horizontal:
-            b = self.biased_cols
-            if ncols < 2:
-                return False
-            bias_idx = col_num
-            attr = 'biased_cols'
+            return col_num, ncols
+        return row_num, special_rows if col_num == special_col else nrows
 
-            def layout_func(windows: ListOfWindows, bias: Sequence[float] | None = None) -> LayoutDimension:
-                return self.column_layout(num_windows, bias=bias)
+    def cells_in_slot(self, slot: int, num_slots: int, is_horizontal: bool, biases: dict[int, float]) -> int:
+        layout_func = self.column_layout if is_horizontal else self.row_layout
+        return tuple(self.variable_layout(layout_func, num_slots, biases))[slot].cells_per_window
 
+    def apply_bias(self, window_id: int, increment: float, all_windows: WindowList, is_horizontal: bool = True) -> bool:
+        slot, num_slots = self.resizable_slot(window_id, all_windows.num_groups, is_horizontal)
+        if num_slots < 2 or not increment:
+            return False
+        biases = self.biased_cols if is_horizontal else self.biased_rows
+        total_cells = lgd.central.width // lgd.cell_width if is_horizontal else lgd.central.height // lgd.cell_height
+        if total_cells < 1:
+            return False
+        direction = 1 if increment > 0 else -1
+        wanted = max(1, round(abs(increment) / self.calculate_bias_increment_for_a_single_cell(all_windows, is_horizontal)))
+        before = self.cells_in_slot(slot, num_slots, is_horizontal, biases)
+        candidate = biases.copy()
+        bias = candidate.get(slot, 0)
+        changed = 0
+        # Move half a cell at a time, as because of rounding, a whole cell can change
+        # the size by two. Keep only the steps that resize the window in the wanted
+        # direction. Thus, the bias never goes past the point where the window
+        # reaches its size limit and resizing back takes effect at once. Biases
+        # outside [-1, 1] have no further effect.
+        step = direction / (2 * total_cells)
+        ans = bias
+        while changed < wanted:
+            next_bias = max(-1, min(bias + step, 1))
+            if next_bias == bias:
+                break
+            candidate[slot] = bias = next_bias
+            delta = (self.cells_in_slot(slot, num_slots, is_horizontal, candidate) - before) * direction
+            if delta > changed:
+                changed = delta
+                ans = bias
+        if not changed:
+            return False
+        candidate[slot] = ans
+        if is_horizontal:
+            self.biased_cols = candidate
         else:
-            b = self.biased_rows
-            if max(nrows, special_rows) < 2:
-                return False
-            bias_idx = row_num
-            attr = 'biased_rows'
-
-            def layout_func(windows: ListOfWindows, bias: Sequence[float] | None = None) -> LayoutDimension:
-                return self.row_layout(num_windows, bias=bias)
-
-        before_layout = tuple(self.variable_layout(layout_func, num_windows, b))
-        candidate = b.copy()
-        before = candidate.get(bias_idx, 0)
-        candidate[bias_idx] = before + increment
-        if before_layout == tuple(self.variable_layout(layout_func, num_windows, candidate)):
-            return False
-        setattr(self, attr, candidate)
+            self.biased_rows = candidate
         return True
 
-    def apply_fractional_bias(self, window_idx: int, increment: float, all_windows: WindowList, is_horizontal: bool) -> bool:
-        num = all_windows.num_groups
-        ncols, nrows, special_rows, special_col = calc_grid_size(num)
+    def drag_resize_window(self, all_windows: WindowList, window_id: int, increment: float, is_horizontal: bool = True) -> float:
+        idx = all_windows.group_idx_for_window(window_id)
+        if idx is None:
+            return 0
+        self._set_dimensions(all_windows)
+        slot, num_slots = self.resizable_slot(idx, all_windows.num_groups, is_horizontal)
 
-        def geometry() -> tuple[tuple[LayoutData, LayoutData], ...]:
-            return tuple((x, y) for _, x, y in self.layout_windows(num, nrows, ncols, special_rows, special_col))
+        def size() -> int:
+            return self.cells_in_slot(slot, num_slots, is_horizontal, self.biased_cols if is_horizontal else self.biased_rows)
 
-        before = geometry()
-        before_rows, before_cols = self.biased_rows, self.biased_cols
-        if not self.apply_bias(window_idx, increment, all_windows, is_horizontal):
-            return False
-        if geometry() == before:
-            self.biased_rows, self.biased_cols = before_rows, before_cols
-            return False
-        return True
+        before = size()
+        super().drag_resize_window(all_windows, window_id, increment, is_horizontal)
+        return size() - before
 
     def layout_windows(
         self, num_windows: int, nrows: int, ncols: int, special_rows: int, special_col: int, on_col_done: Callable[[list[int]], None] = lambda col_windows: None
