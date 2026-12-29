@@ -1072,7 +1072,7 @@ open_shm_for_reading(const char *name) {
 }
 
 // The size of the metadata, size:mtime:ctime:file_id: at the start of the payload
-// of t=F, after which comes the path. Zero if the payload does not have it.
+// of t=F, after which come the system id and the path. Zero if the payload does not have it.
 static size_t
 file_metadata_size(const char *payload) {
     const char *p = payload;
@@ -1080,6 +1080,32 @@ file_metadata_size(const char *payload) {
         if (!(p = strchr(p, ':'))) return 0;
     }
     return p - payload;
+}
+
+// The size of a system id, a hex encoded SHA-256 HMAC, see system_id() in machine_id.py
+#define SYSTEM_ID_SIZE 64u
+
+// Whether payload starts with the system id of this computer, followed by a
+// colon. False if this computer does not have one. The time taken does not
+// depend on how much of it matches.
+static bool
+system_id_matches(const char *payload) {
+    static char expected[SYSTEM_ID_SIZE + 1] = {0};
+    if (!expected[0]) {
+        RAII_PyObject(module, PyImport_ImportModule("kitty.machine_id"));
+        RAII_PyObject(ret, module ? PyObject_CallMethod(module, "system_id", NULL) : NULL);
+        const char *sid = ret ? PyUnicode_AsUTF8(ret) : NULL;
+        if (!sid) {
+            PyErr_Print();
+            return false;
+        }
+        if (strlen(sid) != SYSTEM_ID_SIZE) return false;
+        memcpy(expected, sid, SYSTEM_ID_SIZE);
+    }
+    if (strnlen(payload, SYSTEM_ID_SIZE + 1) <= SYSTEM_ID_SIZE || payload[SYSTEM_ID_SIZE] != ':') return false;
+    uint8_t difference = 0;
+    for (size_t i = 0; i < SYSTEM_ID_SIZE; i++) difference |= (uint8_t)(payload[i] ^ expected[i]);
+    return difference == 0;
 }
 
 static bool
@@ -1240,7 +1266,7 @@ load_image_data_from_file(
 static Image *
 load_image_data(
     GraphicsManager *self, Image *img, const GraphicsCommand *g, const unsigned char transmission_type, const uint32_t data_fmt, const uint8_t *payload) {
-    static char fname[2056] = {0};
+    static char fname[2056 + SYSTEM_ID_SIZE] = {0}; // the name of t=F comes after a system id
     LoadData *load_data = &self->currently_loading;
 
     switch (transmission_type) {
@@ -1294,12 +1320,18 @@ load_image_data(
             const size_t prefix_sz = transmission_type == 'F'       ? file_metadata_size(fname)
                                      : has_token(transmission_type) ? token_prefix_size(fname, token_header)
                                                                     : 0;
-            const char *name = fname + prefix_sz;
+            const char *name = fname + prefix_sz + (transmission_type == 'F' && prefix_sz ? SYSTEM_ID_SIZE + 1 : 0);
             // A name cannot contain NUL bytes, which would otherwise truncate it
             if (memchr(payload, 0, g->payload_sz)) {
                 FAIL_IMAGE_FILE("Refusing to read image file as its name has a NUL byte: %s", fname);
             } else if (!prefix_sz && (transmission_type == 'F' || has_token(transmission_type))) {
                 FAIL_IMAGE_FILE("Refusing to read image file as the proof of access to it is missing");
+            } else if (transmission_type == 'F' && !system_id_matches(fname + prefix_sz)) {
+                // Checked before anything is done with the file, so that
+                // programs on other computers cannot find out anything about it,
+                // even if they know its metadata, for example, because it is
+                // from a disk image. name is not valid in this case.
+                FAIL_IMAGE_FILE("Refusing to read image file as the system id does not match, the program is probably running on another computer");
             } else {
                 ok = load_image_data_from_file(self, g, transmission_type, name, fname, prefix_sz, token_header, max_to_read, &may_remove);
             }

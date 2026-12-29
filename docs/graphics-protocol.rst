@@ -519,11 +519,14 @@ With ``t=f``, whether loading succeeds tells a program that the file exists and
 is at least as large as the image, even for files the program cannot access
 itself, for example because it runs on another computer or in a sandbox. With
 ``t=F`` the program has to prove that it can already find out the metadata of
-the file, by sending it. The payload is the :rfc:`base64 <4648>` encoding of::
+the file, and that it is running on the same computer as the terminal, by sending
+the metadata and a :ref:`system id <graphics_system_id>`. The payload is the
+:rfc:`base64 <4648>` encoding of::
 
-    size:mtime:ctime:file_id:path
+    size:mtime:ctime:file_id:system_id:path
 
-``path`` comes last and can contain colons. The other fields are those of the
+``path`` comes last and can contain colons. ``system_id`` is described
+:ref:`below <graphics_system_id>`. The other fields are those of the
 file that ``path`` refers to, after following symlinks. They are integers in
 decimal, without leading zeros, a leading ``+``, or any other characters.
 The times are in nanoseconds since the Unix epoch and can be negative.
@@ -541,21 +544,28 @@ On Windows, the times are converted from ``FILETIME`` as
 ``(filetime - 116444736000000000) * 100``. Note that the Windows ``ChangeTime``
 is *not* the creation time, which some libraries report as ``ctime`` on Windows.
 
-For example, in a POSIX shell with GNU coreutils, for a file modified and
-changed after 1970::
+For example, in a POSIX shell on Linux with GNU coreutils and OpenSSL, for a file
+modified and changed after 1970::
 
-    payload=$(printf '%s:%s' "$(stat -L -c '%s:%.9Y:%.9Z:%i' -- "$path" | tr -d .)" "$path" | base64 | tr -d '\n')
+    system_id=$(printf '%s:%s' "$(cat /etc/machine-id)" "$(cat /proc/sys/kernel/random/boot_id)" |
+        openssl dgst -sha256 -hmac tty-graphics-protocol-machine-id | sed 's/.* //')
+    metadata=$(stat -L -c '%s:%.9Y:%.9Z:%i' -- "$path" | tr -d .)
+    payload=$(printf '%s:%s:%s' "$metadata" "$system_id" "$path" | base64 | tr -d '\n')
     printf '\033_Ga=T,f=100,t=F;%s\033\\' "$payload"
 
-The terminal emulator **must** compare all four fields exactly, with no rounding
+The terminal emulator **must** first compare the system id with its own, in a time
+that does not depend on how much of it matches, and refuse the request if they
+differ or if it does not have one, without doing anything at all with the file.
+It **must** then compare all four metadata fields exactly, with no rounding
 or tolerance, both before opening the file, so that a program that does not know
 them cannot cause it to be opened, and with those of the file it has opened,
 before reading any of its data. It **must** also refuse to read the file if its own value of ``ctime`` or
 ``file_id`` is zero, meaning that they are not available. Any mismatch is
 reported with the same error as any other failure to read the file, see below.
 
-A program that cannot get one of these fields, or whose request fails, for
-example because the file changed in between or because it sees different
+A program that cannot get one of these fields or the system id, or whose request fails, for
+example because the file changed in between, because it is running on another
+computer or in a container with its own machine id, or because it sees different
 metadata than the terminal does, such as on some network and virtual file
 systems, should send the data with ``t=d`` instead. To find out whether a
 terminal supports this medium, send a :ref:`query <querying>` that uses it.
@@ -563,9 +573,81 @@ terminal supports this medium, send a :ref:`query <querying>` that uses it.
 Terminal emulators may refuse to read files with ``t=f``, and programs should
 use ``t=F`` in preference to it.
 
-Note that this only proves that the program can find out the metadata of the
-file, which is weaker than proving that it can read it. For example, another
-user on the same computer can often do the former but not the latter.
+Note that this only proves that the program knows the metadata of the file and
+is running on the same computer, which is weaker than proving that it can read
+the file. For example, another user on the same computer can often do the former
+but not the latter.
+
+
+.. _graphics_system_id:
+
+The system id
+++++++++++++++++
+
+The metadata of a file is not always a secret. All computers that are set up by
+copying the same disk image, such as those of cloud providers, embedded systems
+and operating systems with a read-only system volume, can have files with
+identical metadata, which anyone with a copy of the image knows. The system id
+prevents programs on other computers from using that to find out what system the
+terminal is running on.
+
+It is the :rfc:`HMAC <2104>` with :rfc:`SHA-256 <6234>` as the digest algorithm,
+encoded as 64 lower case hexadecimal digits, with the key being the ASCII bytes
+``tty-graphics-protocol-machine-id`` and the message being::
+
+    machine_id:boot_id
+
+``machine_id`` is the unhashed :ref:`machine id <machine_id>` that is also used by
+the drag and drop protocol. The key is different, so that a hash sent for that
+protocol cannot be used here. ``boot_id`` changes at least every time the
+system boots, so that computers whose image includes a machine id also have
+different system ids, and system ids that become known are only useful for a
+limited time. It is:
+
+.. tab-set::
+
+   .. tab-item:: Linux
+
+      The contents of the :file:`/proc/sys/kernel/random/boot_id` file with
+      trailing whitespace removed
+
+   .. tab-item:: macOS
+
+      The value of the ``kern.bootsessionuuid`` sysctl, a string, unmodified
+
+   .. tab-item:: FreeBSD
+
+      The value of the ``kern.boot_id`` sysctl, 16 bytes, as 32 lower case
+      hexadecimal digits
+
+   .. tab-item:: Windows
+
+      Windows has no documented random identifier for a boot, so the terminal
+      emulator provides one, see below
+
+   .. tab-item:: Other
+
+      There is none. The message is only ``machine_id``, without the colon.
+
+If the machine id is missing, empty or the string ``uninitialized``, or if the boot
+id cannot be read on a platform that has one, there is no system id. Programs
+**must not** use ``t=F`` then and terminal emulators **must** refuse it, as the
+hash of a missing value is known to everyone.
+
+On Windows, the terminal emulator **must**, before running any programs, create a
+named shared memory object of 33 bytes, with :code:`CreateFileMappingW()`, called
+:file:`Local\tty-graphics-protocol-boot-id`, that only the current user can
+access, and keep it open until it exits. If it did not already exist, the
+terminal emulator writes 32 bytes from a cryptographically secure random number
+generator to it, followed by, only once those are written, a last byte with the value
+one. If it did exist, it was created by another terminal emulator and is used
+unmodified. ``boot_id`` is the first 32 bytes as 64 lower case hexadecimal digits.
+While the last byte is not one, or if the object cannot be opened, there is no
+boot id. Programs only open the object for reading, they **must not** create it. As
+such objects are specific to a login session, programs in other sessions, for
+example, those run via a SSH server on the same computer, have to use ``t=d``.
+Since the object can be replaced once all terminal emulators have exited, a
+program that outlives the terminal it was started in must read it again.
 
 
 .. _graphics_verified_tokens:
@@ -631,7 +713,7 @@ Local client
 
 First let us consider the local client techniques (files and shared memory). Some examples::
 
-    <ESC>_Gf=100,t=F;<encoded size:mtime:ctime:file_id:/path/to/file.png><ESC>\
+    <ESC>_Gf=100,t=F;<encoded size:mtime:ctime:file_id:system_id:/path/to/file.png><ESC>\
 
 Here we tell the terminal emulator to read PNG data from the specified file of
 the specified size::

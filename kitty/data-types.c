@@ -19,6 +19,9 @@
 #include "base64.h"
 #include <sys/socket.h>
 #include <sys/types.h>
+#if defined(__APPLE__) || defined(__FreeBSD__)
+#include <sys/sysctl.h>
+#endif
 #include <unistd.h>
 #include "cleanup.h"
 #include "safe-wrappers.h"
@@ -842,7 +845,26 @@ set_uint_at_address(PyObject *self UNUSED, PyObject *const *args, Py_ssize_t nar
     Py_RETURN_NONE;
 }
 
+#if defined(__APPLE__) || defined(__FreeBSD__)
+static PyObject *
+read_sysctl(PyObject *self UNUSED, PyObject *name) {
+    if (!PyUnicode_Check(name)) {
+        PyErr_SetString(PyExc_TypeError, "name must be a string");
+        return NULL;
+    }
+    const char *n = PyUnicode_AsUTF8(name);
+    if (!n) return NULL;
+    char buf[256];
+    size_t sz = sizeof(buf);
+    if (sysctlbyname(n, buf, &sz, NULL, 0) != 0) return PyErr_SetFromErrno(PyExc_OSError);
+    return PyBytes_FromStringAndSize(buf, sz);
+}
+#endif
+
 static PyMethodDef module_methods[] = {
+#if defined(__APPLE__) || defined(__FreeBSD__)
+    METHODB(read_sysctl, METH_O),
+#endif
     METHODB(replace_c0_codes_except_nl_space_tab, METH_O),
     METHODB(read_file, METH_O),
     {"parse_cli_from_spec", parse_cli_from_python_spec, METH_VARARGS, ""},

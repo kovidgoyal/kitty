@@ -8,6 +8,7 @@ import (
 	"os"
 
 	shm "github.com/kovidgoyal/go-shm/v3"
+	"github.com/kovidgoyal/kitty/tools/utils/machine_id"
 	"golang.org/x/sys/unix"
 )
 
@@ -35,7 +36,7 @@ func token_payload(header []byte, name string) []byte {
 }
 
 // The payload of a t=F command for the file at path: the metadata of the file
-// followed by path, see the graphics protocol specification
+// followed by the system id and path, see the graphics protocol specification
 func VerifiedFilePayload(path string) ([]byte, error) {
 	var s unix.Stat_t
 	if err := unix.Stat(path, &s); err != nil {
@@ -45,12 +46,16 @@ func VerifiedFilePayload(path string) ([]byte, error) {
 	if unix.TimespecToNsec(s.Ctim) == 0 || s.Ino == 0 {
 		return nil, fmt.Errorf("The change time or file id of %s are not available", path)
 	}
-	return fmt.Appendf(nil, "%d:%d:%d:%d:%s", s.Size, unix.TimespecToNsec(s.Mtim), unix.TimespecToNsec(s.Ctim), uint64(s.Ino), path), nil
+	system_id, err := machine_id.SystemId()
+	if err != nil {
+		return nil, err
+	}
+	return fmt.Appendf(nil, "%d:%d:%d:%d:%s:%s", s.Size, unix.TimespecToNsec(s.Mtim), unix.TimespecToNsec(s.Ctim), uint64(s.Ino), system_id, path), nil
 }
 
 // Set the transmission medium of this command to the file at path and return
 // the payload of the command. verified is whether the terminal supports t=F,
-// otherwise, or if the metadata of the file is not available, t=f is used.
+// otherwise, or if the metadata of the file or the system id is not available, t=f is used.
 func (self *GraphicsCommand) SetFile(path string, verified bool) []byte {
 	if verified {
 		if payload, err := VerifiedFilePayload(path); err == nil {

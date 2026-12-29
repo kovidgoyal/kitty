@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/kovidgoyal/go-shm/v3"
+	"github.com/kovidgoyal/kitty/tools/utils/machine_id"
 	"golang.org/x/sys/unix"
 )
 
@@ -365,24 +366,35 @@ func token_header_matches(f io.ReaderAt, header string) bool {
 func split_file_payload(transmission_type byte, payload string) (proof, name string, ok bool) {
 	switch {
 	case transmission_type == 'F':
-		return split_file_metadata(payload)
+		metadata, system_id, name, ok := split_file_metadata(payload)
+		// Checked before anything is done with the file, so that programs on other computers cannot find out anything
+		// about it, even if they know its metadata, for example, because it is from a disk image
+		return metadata, name, ok && system_id_matches(system_id)
 	case has_token(transmission_type):
 		return split_token(payload)
 	}
 	return "", payload, true
 }
 
-// Split the payload of t=F into size:mtime:ctime:file_id: and the path, matches file_metadata_size() in graphics.c
-func split_file_metadata(payload string) (metadata, path string, ok bool) {
+// Whether the system id sent by the program is that of this computer. Matches system_id_matches() in graphics.c
+func system_id_matches(system_id string) bool {
+	expected, err := machine_id.SystemId()
+	return err == nil && expected != "" && subtle.ConstantTimeCompare([]byte(system_id), []byte(expected)) == 1
+}
+
+// Split the payload of t=F into size:mtime:ctime:file_id:, the system id and the path, matches file_metadata_size() in
+// graphics.c
+func split_file_metadata(payload string) (metadata, system_id, path string, ok bool) {
 	pos := 0
 	for range 4 {
 		i := strings.IndexByte(payload[pos:], ':')
 		if i < 0 {
-			return "", "", false
+			return "", "", "", false
 		}
 		pos += i + 1
 	}
-	return payload[:pos], payload[pos:], true
+	system_id, path, ok = strings.Cut(payload[pos:], ":")
+	return payload[:pos], system_id, path, ok
 }
 
 func timespec_to_ns(t unix.Timespec) (int64, bool) {

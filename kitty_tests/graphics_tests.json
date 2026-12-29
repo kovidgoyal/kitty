@@ -1135,7 +1135,9 @@
       {"comment": "Wrong mtime", "graphics": "a=t,i=3,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "mtime", "response_code": "EBADF"},
       {"comment": "Wrong ctime", "graphics": "a=t,i=4,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "ctime", "response_code": "EBADF"},
       {"comment": "Wrong file id", "graphics": "a=t,i=5,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "file_id", "response_code": "EBADF"},
-      {"comment": "A missing file gets the same response", "graphics": "a=t,i=5,t=F,f=24,s=1,v=1", "payload": "3:1:1:1:/nonexistent/image", "written": "\\x1b_Gi=5;EBADF:Failed to read image file\\x1b\\\\"},
+      {"comment": "The metadata matches but not the system id", "graphics": "a=t,i=5,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "system_id", "written": "\\x1b_Gi=5;EBADF:Failed to read image file\\x1b\\\\"},
+      {"comment": "Empty system id", "graphics": "a=t,i=5,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "no_system_id", "response_code": "EBADF"},
+      {"comment": "A missing file gets the same response", "graphics": "a=t,i=5,t=F,f=24,s=1,v=1", "payload": "3:1:1:1:0000:/nonexistent/image", "written": "\\x1b_Gi=5;EBADF:Failed to read image file\\x1b\\\\"},
       {"comment": "No metadata", "graphics": "a=t,i=6,t=F,f=24,s=1,v=1", "file": "abc", "response_code": "EBADF"},
       {"comment": "Data errors are masked", "graphics": "a=t,i=7,t=F,f=24,s=2,v=2", "file": "abc", "file_metadata": "ok", "written": "\\x1b_Gi=7;EBADF:Failed to read image file\\x1b\\\\"}
     ]},

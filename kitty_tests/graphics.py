@@ -657,6 +657,16 @@ class TestGraphics(BaseTest):
             vf.write(random_data), vf.flush()
             sl(verified_file_payload(vf.name).decode(), s=1024, v=8, t='F', expecting_data=random_data)
 
+        # The system id, the same cases are used to test the Go version
+        from kitty.machine_id import system_id, system_id_for
+
+        mid, boot_id = '0123456789abcdef0123456789abcdef', '11111111-2222-3333-4444-555555555555'
+        self.ae(system_id_for(mid, boot_id), '110bdfcc00c3d3f5d29fea619c6cacf7e75f4ae3a3d99dd1ef2474e205ebf029')
+        self.ae(system_id_for(mid, None), '93b415e6bef2d88185abf43372a07e91d172e10d783b501ffba9a622513e3f19')
+        for x in ((mid, ''), ('', boot_id), ('', None), ('uninitialized', boot_id)):
+            self.ae(system_id_for(*x), '', x)
+        self.ae(len(system_id()), 64)
+
         # The path of a temporary file can be changed after it is resolved, so
         # no symlinks are followed when opening or removing it
         from kitty.utils import delete_temp_image_file, open_temp_image_file

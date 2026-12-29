@@ -43,6 +43,7 @@ from kitty.fast_data_types import (
     monotonic,
     set_options,
 )
+from kitty.machine_id import system_id
 from kitty.options.parse import merge_result_dicts
 from kitty.options.types import Options, defaults
 from kitty.options.utils import mouse_wheel_buttons
@@ -1083,9 +1084,14 @@ class BaseTest(TestCase):
                 if wrong := step.get('file_metadata'):
                     st = os.stat(path)
                     metadata = {'size': st.st_size, 'mtime': st.st_mtime_ns, 'ctime': st.st_ctime_ns, 'file_id': st.st_ino}
-                    if wrong != 'ok':
+                    sid = system_id()
+                    if wrong == 'system_id':
+                        sid = '0' * len(sid)
+                    elif wrong == 'no_system_id':
+                        sid = ''
+                    elif wrong != 'ok':
                         metadata[wrong] += 1
-                    step['payload'] = ':'.join(map(str, (*metadata.values(), path)))
+                    step['payload'] = ':'.join(map(str, (*metadata.values(), sid, path)))
             shm_name = ''
             if 'shm' in step:
                 if 'payload' in step or 'file' in step:

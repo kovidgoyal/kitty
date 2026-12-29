@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/kovidgoyal/kitty/tools/utils/machine_id"
 	"github.com/kovidgoyal/kitty/tools/utils/style"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 
@@ -968,6 +969,16 @@ func with_file_metadata(t *testing.T, path, wrong string) string {
 	if err := unix.Stat(path, &s); err != nil {
 		t.Fatal(err)
 	}
+	system_id, err := machine_id.SystemId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch wrong {
+	case "system_id":
+		system_id, wrong = strings.Repeat("0", len(system_id)), "ok"
+	case "no_system_id":
+		system_id, wrong = "", "ok"
+	}
 	fields := map[string]int64{"size": s.Size, "mtime": unix.TimespecToNsec(s.Mtim), "ctime": unix.TimespecToNsec(s.Ctim), "file_id": int64(s.Ino)}
 	if wrong != "ok" {
 		if _, found := fields[wrong]; !found {
@@ -975,7 +986,7 @@ func with_file_metadata(t *testing.T, path, wrong string) string {
 		}
 		fields[wrong]++
 	}
-	return fmt.Sprintf("%d:%d:%d:%d:%s", fields["size"], fields["mtime"], fields["ctime"], uint64(fields["file_id"]), path)
+	return fmt.Sprintf("%d:%d:%d:%d:%s:%s", fields["size"], fields["mtime"], fields["ctime"], uint64(fields["file_id"]), system_id, path)
 }
 
 // The dynamic colors, by the names of the options of kitty, in the colors of the spec of tests and the checks of colors

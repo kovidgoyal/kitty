@@ -436,14 +436,18 @@ class Placement:
 
 
 def verified_file_payload(path: str) -> bytes:
-    "The payload of a t=F graphics command for the file at path or empty if its metadata is not available"
+    "The payload of a t=F graphics command for the file at path or empty if its metadata or the system id is not available"
     try:
         s = os.stat(path)
     except OSError:
         return b''
     if not s.st_ctime_ns or not s.st_ino:
         return b''
-    return f'{s.st_size}:{s.st_mtime_ns}:{s.st_ctime_ns}:{s.st_ino}:'.encode() + path.encode(fsenc)
+    from kitty.machine_id import system_id
+
+    if not (sid := system_id()):
+        return b''
+    return f'{s.st_size}:{s.st_mtime_ns}:{s.st_ctime_ns}:{s.st_ino}:{sid}:'.encode() + path.encode(fsenc)
 
 
 class ImageManager:
