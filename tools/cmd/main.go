@@ -45,7 +45,10 @@ func KittenMain(args ...string) int {
 		return 1, fmt.Errorf(":yellow:`%s` is not a known kitten. Use --help to get a list of known kittens.", args[0])
 	}
 
-	tool.KittyToolEntryPoints(root)
+	if len(args) == 0 {
+		args = os.Args
+	}
+	tool.KittyToolEntryPoints(root, args[min(1, len(args)):]...)
 	completion.EntryPoint(root)
 
 	root.SubCommandIsOptional = true

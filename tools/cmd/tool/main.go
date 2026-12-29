@@ -49,82 +49,74 @@ import (
 
 var _ = fmt.Print
 
-func KittyToolEntryPoints(root *cli.Command) {
+type entry_point struct {
+	name string
+	add  func(root *cli.Command)
+}
+
+var entry_points = []entry_point{
+	{"update-self", func(root *cli.Command) { update_self.EntryPoint(root) }},
+	{"edit-in-kitty", func(root *cli.Command) { edit_in_kitty.EntryPoint(root) }},
+	{"clipboard", clipboard.EntryPoint},
+	{"dnd", dnd.EntryPoint},
+	{"icat", icat.EntryPoint},
+	{"ssh", ssh.EntryPoint},
+	{"transfer", transfer.EntryPoint},
+	{"panel", panel.EntryPoint},
+	{"quick-access-terminal", quick_access_terminal.EntryPoint},
+	{"resize-window", resize_window.EntryPoint},
+	{"broadcast", broadcast.EntryPoint},
+	{"remote-file", remote_file.EntryPoint},
+	{"unicode-input", unicode_input.EntryPoint},
+	{"pager", pager.EntryPoint},
+	{"show-key", show_key.EntryPoint},
+	{"desktop-ui", desktop_ui.EntryPoint},
+	{"mouse-demo", func(root *cli.Command) {
+		root.AddSubCommand(&cli.Command{
+			Name: "mouse-demo", ShortDescription: "Demo the mouse handling kitty implements for terminal programs", OnlyArgsAllowed: true,
+			Run: func(cmd *cli.Command, args []string) (rc int, err error) { return mouse_demo.Run(args) },
+		})
+	}},
+	{"hyperlinked-grep", hyperlinked_grep.EntryPoint},
+	{"ask", ask.EntryPoint},
+	{"hints", hints.EntryPoint},
+	{"diff", diff.EntryPoint},
+	{"notify", notify.EntryPoint},
+	{"themes", themes.EntryPoint},
+	{"run-shell", func(root *cli.Command) { run_shell.EntryPoint(root) }},
+	{"domain", domain.EntryPoint},
+	{"choose-fonts", choose_fonts.EntryPoint},
+	{"choose-files", choose_files.EntryPoint},
+	{"choose-app", choose_app.EntryPoint},
+	{"command-palette", command_palette.EntryPoint},
+	{"query-terminal", query_terminal.EntryPoint},
+	{"__benchmark__", benchmark.EntryPoint},
+}
+
+// If args start with the name of a command only it is added, along with some that are cheap to create, as creating
+// all of them is slow compared to running most of them.
+func KittyToolEntryPoints(root *cli.Command, args ...string) {
 	root.Add(cli.OptionSpec{
 		Name: "--version", Type: "bool-set", Help: "The current kitten version."})
 	tui.PrepareRootCmd(root)
-	// @
-	at.EntryPoint(root)
-	// update-self
-	update_self.EntryPoint(root)
-	// edit-in-kitty
-	edit_in_kitty.EntryPoint(root)
-	// clipboard
-	clipboard.EntryPoint(root)
-	// dnd
-	dnd.EntryPoint(root)
-	// icat
-	icat.EntryPoint(root)
-	// ssh
-	ssh.EntryPoint(root)
-	// transfer
-	transfer.EntryPoint(root)
-	// panel
-	panel.EntryPoint(root)
-	// quick_access_terminal
-	quick_access_terminal.EntryPoint(root)
-	// resize_window
-	resize_window.EntryPoint(root)
-	// broadcast
-	broadcast.EntryPoint(root)
-	// remote_file
-	remote_file.EntryPoint(root)
-	// unicode_input
-	unicode_input.EntryPoint(root)
-	// pager
-	pager.EntryPoint(root)
-	// show_key
-	show_key.EntryPoint(root)
-	// desktop_ui
-	desktop_ui.EntryPoint(root)
-	// mouse_demo
-	root.AddSubCommand(&cli.Command{
-		Name:             "mouse-demo",
-		ShortDescription: "Demo the mouse handling kitty implements for terminal programs",
-		OnlyArgsAllowed:  true,
-		Run: func(cmd *cli.Command, args []string) (rc int, err error) {
-			return mouse_demo.Run(args)
-		},
-	})
-	// hyperlinked_grep
-	hyperlinked_grep.EntryPoint(root)
-	// ask
-	ask.EntryPoint(root)
-	// hints
-	hints.EntryPoint(root)
-	// diff
-	diff.EntryPoint(root)
-	// notify
-	notify.EntryPoint(root)
+	name := ""
+	if len(args) > 0 {
+		name = args[0]
+	}
+	if name == "@" {
+		at.EntryPoint(root, args[1:]...)
+		return
+	}
+	for _, e := range entry_points {
+		if e.name == name {
+			e.add(root)
+			return
+		}
+	}
 	// themes
-	themes.EntryPoint(root)
 	themes.ParseEntryPoint(root)
-	// run-shell
-	run_shell.EntryPoint(root)
-	// domain
-	domain.EntryPoint(root)
 	// show_error
 	show_error.EntryPoint(root)
-	// choose-fonts
-	choose_fonts.EntryPoint(root)
-	// choose-files
-	choose_files.EntryPoint(root)
-	// choose-app
-	choose_app.EntryPoint(root)
-	// command-palette
-	command_palette.EntryPoint(root)
-	// query-terminal
-	query_terminal.EntryPoint(root)
 	// __pytest__
 	pytest.EntryPoint(root)
 	// __hold_till_enter__
@@ -164,6 +156,9 @@ func KittyToolEntryPoints(root *cli.Command) {
 	svg2vg.EntryPoint(root)
 	// __width_test__
 	cli.WcswidthKittenEntryPoint(root)
+	if root.FindSubCommand(name) != nil {
+		return
+	}
 	// __generate_man_pages__
 	root.AddSubCommand(&cli.Command{
 		Name:            "__generate_man_pages__",
@@ -189,5 +184,9 @@ func KittyToolEntryPoints(root *cli.Command) {
 			return
 		},
 	})
-	benchmark.EntryPoint(root)
+	// @
+	at.EntryPoint(root)
+	for _, e := range entry_points {
+		e.add(root)
+	}
 }

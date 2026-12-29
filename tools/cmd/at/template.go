@@ -109,5 +109,5 @@ func setup_CMD_NAME(parent *cli.Command) *cli.Command {
 }
 
 func init() {
-	register_at_cmd(setup_CMD_NAME)
+	register_at_cmd("CLI_NAME", setup_CMD_NAME)
 }
