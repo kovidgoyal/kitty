@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from .constants import is_macos
 from .fast_data_types import (
+    GLFW_FKEY_ESCAPE,
     GLFW_MOD_ALT,
     GLFW_MOD_CONTROL,
     GLFW_MOD_HYPER,
@@ -27,6 +28,7 @@ from .options.utils import KeyboardMode, KeyDefinition, KeyFallbackType, KeyMap,
 from .typing_compat import ScreenType
 
 if TYPE_CHECKING:
+    from .key_hints import KeyHints
     from .window import Window
 
 mod_mask = GLFW_MOD_ALT | GLFW_MOD_CONTROL | GLFW_MOD_SHIFT | GLFW_MOD_SUPER | GLFW_MOD_META | GLFW_MOD_HYPER
@@ -88,12 +90,29 @@ def shortcut_matches(s: SingleKey, ev: KeyEvent) -> bool:
     return False
 
 
+def resolve_key_actions(matches: list[KeyDefinition]) -> list[KeyDefinition]:
+    """Resolve overrides among the mappings that passed their focus conditions."""
+    if len(matches) < 2:
+        return matches
+    # A complete mapping shadows all earlier mappings with this prefix.
+    # Later sequences in turn shadow the complete mapping.
+    for i in range(len(matches) - 1, -1, -1):
+        if not matches[i].rest:
+            if i == len(matches) - 1:
+                return matches[i:]
+            matches = matches[i + 1 :]
+            break
+    condition = matches[-1].options.when_focus_on
+    return [m for m in matches if m.options.when_focus_on == condition]
+
+
 class Mappings:
     "Manage all keyboard mappings"
 
     def __init__(self, global_shortcuts: dict[str, SingleKey] | None = None, callback_on_mode_change: Callable[[], Any] = lambda: None) -> None:
         self.keyboard_mode_stack: list[KeyboardMode] = []
         self.mode_timeout_timer_id: int | None = None
+        self.key_hints: KeyHints | None = None
         self.update_keymap(global_shortcuts)
         self.callback_on_mode_change = callback_on_mode_change
 
@@ -111,6 +130,11 @@ class Mappings:
         self.keyboard_modes[''].keymap = km = km.copy()
         for sc in self.global_shortcuts.values():
             km.pop(sc, None)
+        self.sync_key_hints()
+
+    def _mode_changed(self) -> None:
+        self.sync_key_hints()
+        self.callback_on_mode_change()
 
     def clear_keyboard_modes(self) -> None:
         had_mode = bool(self.keyboard_mode_stack)
@@ -118,7 +142,7 @@ class Mappings:
         self.keyboard_mode_stack = []
         self.set_ignore_os_keyboard_processing(False)
         if had_mode:
-            self.callback_on_mode_change()
+            self._mode_changed()
 
     def pop_keyboard_mode(self) -> bool:
         passthrough = True
@@ -128,7 +152,7 @@ class Mappings:
             if not self.keyboard_mode_stack:
                 self.set_ignore_os_keyboard_processing(False)
             passthrough = False
-            self.callback_on_mode_change()
+            self._mode_changed()
         return passthrough
 
     def pop_keyboard_mode_if_is(self, name: str) -> bool:
@@ -140,11 +164,29 @@ class Mappings:
         self.keyboard_mode_stack.append(mode)
         self.set_ignore_os_keyboard_processing(True)
         self._start_mode_timeout(mode)
-        self.callback_on_mode_change()
+        self._mode_changed()
 
     def push_keyboard_mode(self, new_mode: str) -> None:
         mode = self.keyboard_modes[new_mode]
         self._push_keyboard_mode(mode)
+
+    def sync_key_hints(self, *, advanced: bool = False) -> None:
+        mode = self.keyboard_mode_stack[-1] if self.keyboard_mode_stack else None
+        if mode is not None and mode.sequence_keys and (delay := self.get_options().multi_key_hint_delay) >= 0:
+            try:
+                if self.key_hints is None:
+                    from .key_hints import KeyHints
+
+                    self.key_hints = KeyHints(self)
+                self.key_hints.sync(mode, delay / 1000, advanced)
+                return
+            except Exception as err:
+                from .utils import log_error
+
+                log_error(f'Failed to display multi-key hints: {err}')
+        if self.key_hints is not None:
+            self.key_hints.cancel()
+            self.key_hints = None
 
     def _start_mode_timeout(self, mode: KeyboardMode) -> None:
         if mode.timeout > 0:
@@ -173,7 +215,6 @@ class Mappings:
     def matching_key_actions(self, candidates: Iterable[KeyDefinition]) -> list[KeyDefinition]:
         w = self.get_active_window()
         matches = []
-        has_sequence_match = False
         for x in candidates:
             is_applicable = False
             if x.options.when_focus_on:
@@ -190,23 +231,7 @@ class Mappings:
                 is_applicable = True
             if is_applicable:
                 matches.append(x)
-                if x.is_sequence:
-                    has_sequence_match = True
-        if has_sequence_match:
-            last_terminal_idx = -1
-            for i, x in enumerate(matches):
-                if not x.rest:
-                    last_terminal_idx = i
-            if last_terminal_idx > -1:
-                if last_terminal_idx == len(matches) - 1:
-                    matches = matches[last_terminal_idx:]
-                else:
-                    matches = matches[last_terminal_idx + 1 :]
-            q = matches[-1].options.when_focus_on
-            matches = [x for x in matches if x.options.when_focus_on == q]
-        elif matches:
-            matches = [matches[-1]]
-        return matches
+        return resolve_key_actions(matches)
 
     def dispatch_possible_special_key(self, ev: KeyEvent) -> bool:
         # Handles shortcuts, return True if the key was consumed
@@ -267,6 +292,8 @@ class Mappings:
             if not is_root_mode:
                 if mode.sequence_keys is not None:
                     self.pop_keyboard_mode()
+                    if ev.key == GLFW_FKEY_ESCAPE and not ev.mods & mod_mask and self.get_options().multi_key_hint_delay >= 0:
+                        return True
                     w = self.get_active_window()
                     if w is not None:
                         w.send_key_sequence(*mode.sequence_keys)
@@ -312,18 +339,21 @@ class Mappings:
                         mode.keymap.clear()
                         for fa in final_actions:
                             mode.keymap[fa.rest[0]].append(fa.shift_sequence_and_copy())
+                        self.sync_key_hints(advanced=True)
                     return True
                 final_action = final_actions[0]
                 consumed = self.combine(final_action.definition)
                 if consumed and not is_root_mode and mode.on_action == 'end':
                     if mode_pos < len(self.keyboard_mode_stack) and self.keyboard_mode_stack[mode_pos] is mode:
                         del self.keyboard_mode_stack[mode_pos]
-                        self.callback_on_mode_change()
+                        self._mode_changed()
                         if not self.keyboard_mode_stack:
                             self.set_ignore_os_keyboard_processing(False)
                 elif not is_root_mode and mode_pos < len(self.keyboard_mode_stack) and self.keyboard_mode_stack[mode_pos] is mode:
                     self._start_mode_timeout(mode)
                 return consumed
+            # A focus condition can stop matching without a change of window.
+            self.sync_key_hints()
         return False
 
     # System integration {{{

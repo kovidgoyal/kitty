@@ -2552,9 +2552,13 @@ class TabManager:  # {{{
             sync_os_window_title(self.os_window_id)
 
     def resize(self, only_tabs: bool = False) -> None:
-        if not only_tabs:
-            if not self.tab_bar_hidden:
-                self.layout_tab_bar()
+        if not only_tabs and not self.tab_bar_hidden:
+            self.layout_tab_bar()
+        # The central region also changes when the tab bar appears or disappears.
+        if get_options().multi_key_hint_delay >= 0:
+            hints = get_boss().mappings.key_hints
+            if hints is not None:
+                hints.defer_sync()
         for tab in self.tabs:
             tab.relayout()
 

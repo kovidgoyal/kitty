@@ -143,6 +143,41 @@ For example::
 The default mappings to run the :doc:`hints kitten </kittens/hints>` to select text on the screen are
 examples of multi-key mappings.
 
+.. _multi_key_hints:
+
+Showing the next keys
+^^^^^^^^^^^^^^^^^^^^^^
+
+To see which keys you can press next when you pause partway through a
+shortcut, add the following to :file:`kitty.conf`::
+
+    multi_key_hint_delay 600
+
+Press :kbd:`Ctrl+Shift+P` (with the default :opt:`kitty_mod`) and wait
+600 milliseconds. You will see the next keys and what they do at the bottom
+of the OS window. Press :kbd:`F` to insert a selected path or :kbd:`Shift+F`
+to open it. If you type the shortcut without pausing, no hints appear.
+For longer shortcuts, each new prefix restarts the delay until it expires.
+The list then updates immediately as you type.
+
+With hints enabled, an unbound :kbd:`Esc` cancels an unfinished shortcut
+without sending any of its keys to the program, even before the hints appear.
+An explicit mapping or unmapping takes precedence. For example, if you use
+:kbd:`Ctrl+A` as a prefix and want to send :kbd:`Ctrl+A` followed by :kbd:`Esc`
+to the program, add this unmapping::
+
+    map ctrl+a>esc
+
+Other unmatched keys still send the entire sequence to the program.
+The hints are purely visual. Mouse clicks and selections still act on the
+terminal contents underneath them.
+
+Hints are disabled by default. Set the delay to zero to show them immediately
+or to a negative value to disable them. The delay is in milliseconds and
+does not extend :opt:`map_timeout`, which is in seconds. Hints apply to shortcuts
+using :code:`>`, including those inside a :ref:`keyboard mode <modal_mappings>`.
+Entering a mode by itself does not show hints.
+
 Unmapping default shortcuts
 -----------------------------
 

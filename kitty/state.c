@@ -313,6 +313,7 @@ add_os_window(void) {
     zero_at_ptr(ans);
     ans->id = ++global_state.os_window_id_counter;
     ans->tab_bar_render_data.vao_idx = create_cell_vao();
+    ans->key_hint_render_data.vao_idx = -1;
     ans->background_opacity.alpha = OPT(background_opacity);
     ans->created_at = monotonic();
     init_shader_animation_state(ans);
@@ -652,6 +653,9 @@ free_gpu_resources_for_os_window(OSWindow *w) {
     Py_CLEAR(w->tab_bar_render_data.screen);
     if (w->tab_bar_render_data.vao_idx > -1) free_vao(w->tab_bar_render_data.vao_idx);
     w->tab_bar_render_data.vao_idx = -1;
+    Py_CLEAR(w->key_hint_render_data.screen);
+    if (w->key_hint_render_data.vao_idx > -1) free_vao(w->key_hint_render_data.vao_idx);
+    w->key_hint_render_data.vao_idx = -1;
     free_bgimage(&w->background_image.override, true);
     zero_at_ptr(&w->background_image);
     if (w->indirect_output.framebuffer_id) free_framebuffer(&w->indirect_output.framebuffer_id);
@@ -695,6 +699,8 @@ recreate_gpu_resources_for_os_window(OSWindow *w) {
     }
     if (w->tab_bar_render_data.vao_idx > -1) free_vao(w->tab_bar_render_data.vao_idx);
     w->tab_bar_render_data.vao_idx = -1;
+    if (w->key_hint_render_data.vao_idx > -1) free_vao(w->key_hint_render_data.vao_idx);
+    w->key_hint_render_data.vao_idx = -1;
     free_render_targets_for_os_window(w);
 
     // The new objects have no data, so it must all be sent again
@@ -711,6 +717,7 @@ recreate_gpu_resources_for_os_window(OSWindow *w) {
     }
     w->tab_bar_render_data.vao_idx = create_cell_vao();
     reload_screen_gpu_data(w->tab_bar_render_data.screen);
+    reload_screen_gpu_data(w->key_hint_render_data.screen);
     create_render_targets_for_os_window(w);
     // Uniform buffer binding points are per context too
     bind_shader_globals_to_current_context();
@@ -1543,6 +1550,31 @@ PYWRAP1(set_tab_bar_render_data) {
     Py_RETURN_NONE;
 }
 
+PYWRAP1(set_key_hint_render_data) {
+    extern PyTypeObject Screen_Type;
+    id_type os_window_id;
+    PyObject *obj;
+    WindowGeometry g = {0};
+    PA("KO|II", &os_window_id, &obj, &g.left, &g.top);
+    if (obj != Py_None && !PyObject_TypeCheck(obj, &Screen_Type)) return PyErr_Format(PyExc_TypeError, "Expected a Screen or None");
+    OSWindow *w = os_window_for_id(os_window_id);
+    if (!w) Py_RETURN_FALSE;
+    if (obj == Py_None) {
+        Py_CLEAR(w->key_hint_render_data.screen);
+    } else {
+        if (!w->gpu_surface || !can_show_key_hints(w)) Py_RETURN_FALSE;
+        Screen *s = (Screen *)obj;
+        const uint64_t width = (uint64_t)s->columns * s->cell_size.width, height = (uint64_t)s->lines * s->cell_size.height;
+        if (!width || !height || w->viewport_width <= 0 || w->viewport_height <= 0) Py_RETURN_FALSE;
+        if (g.left + width > (unsigned)w->viewport_width || g.top + height > (unsigned)w->viewport_height) Py_RETURN_FALSE;
+        g.right = g.left + width;
+        g.bottom = g.top + height;
+        init_window_render_data(&w->key_hint_render_data, g, s);
+    }
+    w->needs_render = true;
+    Py_RETURN_TRUE;
+}
+
 PYWRAP1(set_window_drag_overlay) {
     id_type os_window_id, tab_id, window_id;
     int quadrant;
@@ -1944,6 +1976,7 @@ PYWRAP1(os_window_font_size) {
         on_os_window_font_size_change(os_window, new_sz);
         send_prerendered_sprites_for_window(os_window);
         resize_screen(os_window, os_window->tab_bar_render_data.screen, false);
+        resize_screen(os_window, os_window->key_hint_render_data.screen, false);
         for (size_t ti = 0; ti < os_window->num_tabs; ti++) {
             Tab *tab = os_window->tabs + ti;
             for (size_t wi = 0; wi < tab->num_windows; wi++) {
@@ -2587,6 +2620,7 @@ static PyMethodDef module_methods[] = {
     MW(set_floating_windows, METH_VARARGS),
     MW(test_sort_windows_by_stacking_order, METH_VARARGS),
     MW(set_tab_bar_render_data, METH_VARARGS),
+    MW(set_key_hint_render_data, METH_VARARGS),
     MW(set_window_title_bar_render_data, METH_VARARGS),
     MW(set_window_render_data, METH_VARARGS),
     MW(test_update_crop, METH_VARARGS),

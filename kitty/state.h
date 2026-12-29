@@ -701,6 +701,7 @@ typedef struct OSWindow {
     bool focused_at_last_render, needs_render, needs_layers;
     unsigned keep_rendering_till_swap;
     WindowRenderData tab_bar_render_data;
+    WindowRenderData key_hint_render_data;
     struct {
         color_type left, right;
     } tab_bar_edge_color;
@@ -1103,6 +1104,11 @@ modal_window_id(const OSWindow *osw) {
         if (t->windows[i].id == t->modal_window_id) return t->modal_window_id;
     }
     return 0;
+}
+
+static inline bool
+can_show_key_hints(const OSWindow *w) {
+    return w->is_focused && !modal_window_id(w);
 }
 
 // The window whose title is used for the OS window when tab is active, this is
