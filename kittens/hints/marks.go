@@ -200,6 +200,20 @@ func linenum_group_processor(gd map[string]string) {
 	gd[`path`] = utils.Expanduser(gd[`path`])
 }
 
+func is_ascii_word_char(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
+}
+
+// Whether the match text[s:e] is the continuation of a preceding word. An
+// address can follow an underscore, as in host_fe80::1, requiring a digit
+// avoids matching identifiers such as my_d::
+func continues_word(text string, s, e int) bool {
+	if s == 0 || !is_ascii_word_char(text[s-1]) {
+		return false
+	}
+	return text[s-1] != '_' || !strings.ContainsAny(text[s:e], "0123456789")
+}
+
 var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 	return map[string]PostProcessorFunc{
 		"url": func(text string, s, e int) (int, int) {
@@ -223,11 +237,18 @@ var PostProcessorMap = sync.OnceValue(func() map[string]PostProcessorFunc {
 		"brackets": matching_remover("(", "{", "[", "<"),
 		"quotes":   matching_remover("'", `"`, "“", "‘"),
 		"ip": func(text string, s, e int) (int, int) {
+			// the pattern can match the end of a label as the first group of an
+			// address, for example the 6: in inet6:fe80::1, so retry after it
+			if continues_word(text, s, e) {
+				if i := strings.IndexByte(text[s:e], ':'); i > -1 {
+					s += i + 1
+				}
+			}
 			if _, err := netip.ParseAddr(text[s:e]); err != nil {
 				return -1, -1
 			}
 			// IPv6 matches that touch a word are not addresses, for example the d:: in std::vector
-			if strings.Contains(text[s:e], ":") && (s > 0 && is_ascii_word_char(text[s-1]) || e < len(text) && is_ascii_word_char(text[e])) {
+			if strings.Contains(text[s:e], ":") && (continues_word(text, s, e) || e < len(text) && is_ascii_word_char(text[e])) {
 				return -1, -1
 			}
 			return s, e
@@ -239,10 +260,6 @@ type KittyOpts struct {
 	Url_prefixes              *utils.Set[string]
 	Url_excluded_characters   string
 	Select_by_word_characters string
-}
-
-func is_ascii_word_char(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
 }
 
 func read_relevant_kitty_opts(override_conf_path ...string) KittyOpts {

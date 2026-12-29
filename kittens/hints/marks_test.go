@@ -183,6 +183,10 @@ func TestHintMarking(t *testing.T) {
 	r(`std::vector`)
 	r(`Foo::bar and std::cout`)
 	r(`addr ::1, fe80::1%lo0`, `::1`, `fe80::1`)
+	r(`inet6:fe80::1 src:2001:db8::1`, `fe80::1`, `2001:db8::1`)
+	r(`[IPv6:2001:db8::1] IPv6:::1`, `2001:db8::1`, `::1`)
+	r(`host_fe80::1`, `fe80::1`)
+	r(`my_d:: Vec::<u8>`)
 
 	reset()
 	opts.Type = "line"
