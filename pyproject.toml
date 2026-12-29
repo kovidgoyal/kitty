@@ -16,6 +16,7 @@ include = [
   "kittens",
   "glfw",
   "*.py",
+  "perf",
   "docs/conf.py",
   "gen"
 ]

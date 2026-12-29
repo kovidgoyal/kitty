@@ -46,7 +46,7 @@ from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import partial
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The redraws per second of the program while keys are pressed
 LOADS = {'idle': 0.0, 'redraw': 60.0, 'flood': float('inf')}
 LOAD_DESCRIPTIONS = {

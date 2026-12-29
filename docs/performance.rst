@@ -42,7 +42,7 @@ This is the time from pressing a key to its effect being shown on the screen.
 kitty has best in class keyboard to screen latency, both when idle and while
 programs are producing output.
 
-It can be measured with the :repo_file:`latency.py` script in the kitty source
+It can be measured with the :repo_file:`perf/latency.py` script in the kitty source
 code, which runs in all installed terminals from a fixed set, on macOS and on
 Linux. It sends key presses to the terminal and captures the screen to find when
 their effect is shown, without needing any changes to the terminals.
@@ -155,7 +155,7 @@ amounts of data of different types into the tty device and measuring how fast
 the terminal parses and responds to it. To run the tests yourself, run
 ``kitten __benchmark__`` in the terminal emulator you want to test, where the
 kitten binary is part of the kitty install. To compare multiple terminals, use
-the :repo_file:`comparative_benchmark.py` script in the kitty source code, which
+the :repo_file:`perf/throughput.py` script in the kitty source code, which
 runs the benchmark in all installed terminals from the set below, on a
 Linux+Wayland system.
 
