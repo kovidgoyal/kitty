@@ -1211,8 +1211,15 @@ assert 'exit code: 6' in t and 'Press R' in t, t
 os.remove(marker)
 press(g, ord('r'), mods=4)
 assert g.child.state is State.finished
+sent = []
+def record(cmd, args, *a, request=g.child.domain.request):
+    sent.append((cmd, args))
+    request(cmd, args, *a)
+g.child.domain.request = record
 press(g, 0x43a, alternate_key=ord('r'))
+del g.child.domain.request
 assert g.child.state is State.attaching
+assert [a['image_command_token'] for cmd, a in sent if cmd == 'run-again'] == [g.child.image_command_token], sent
 wait_for_start(g, 'run')
 wait_for(lambda: 'exit code' not in text(g) and 'run' in text(g), 'the screen to be reset')
 assert g.child.uid == uid and g.child.root_pid != pid and g.child.uid_in_domain == uid

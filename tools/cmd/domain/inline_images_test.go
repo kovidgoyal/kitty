@@ -288,6 +288,61 @@ func TestDomainImageCommandTokenIsChecked(t *testing.T) {
 	}
 }
 
+// Every client gets private commands with its own token, not that of the one
+// that created the window
+//
+//kitty:race
+func TestDomainImageCommandTokenOfClients(t *testing.T) {
+	d := run_daemon(t)
+	inline_images := func(h *HelloArgs) { h.InlineImages = true }
+	c, viewer := d.connect(inline_images), d.connect()
+	path := filepath.Join(t.TempDir(), "image")
+	if err := os.WriteFile(path, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// the unfinished upload of a frame to the screen that is not in use is in
+	// the state as a private command, and the image from a file is sent as one
+	uid, conn := c.run(`printf '\033_Ga=t,f=24,s=1,v=1,i=1,q=2;AAAA\033\\\033_Ga=f,i=1,f=24,s=1,v=1,m=1,q=2;AA\033\\\033[?1049h'; echo is-ready; read x; `+
+		`printf '\033_Ga=T,f=24,s=1,v=2,q=2,t=f;%s\033\\' $(printf %s "$IMAGE" | base64 | tr -d '\n'); echo is-two; read x`,
+		func(a *NewWindowArgs) { a.Env = append(os.Environ(), "IMAGE="+path) })
+	read_until(t, conn, "is-ready")
+	check := func(got, token string, verbs ...string) {
+		t.Helper()
+		for _, verb := range verbs {
+			if !strings.Contains(got, private_command_start+token+"|"+verb) {
+				t.Fatalf("No %s command with the token %s in: %q", verb, token, got)
+			}
+		}
+		if strings.Count(got, private_command_start) != strings.Count(got, private_command_start+token+"|") {
+			t.Fatalf("There are commands without the token %s in: %q", token, got)
+		}
+	}
+	if err := c.Request("detach", WindowArgs{uid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	conn, _ = c.attach(uid, func(a *AttachArgs) { a.ImageCommandToken = "controller" })
+	got := read_until(t, conn, "is-ready")
+	vconn, _ := viewer.attach(uid, read_only, func(a *AttachArgs) { a.ImageCommandToken = "viewer" })
+	vgot := read_until(t, vconn, "is-ready")
+	write(t, conn, "\n")
+	check(got+read_until(t, conn, "is-two"), "controller", "c", "f")
+	check(vgot+read_until(t, vconn, "is-two"), "viewer", "c", "f")
+	_ = vconn.Close()
+
+	if err := c.Request("detach", WindowArgs{uid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	d.find_window(uid).write_input([]byte("\n"))
+	eventually(t, "the program to end", d.find_window(uid).has_ended)
+	conn, err := c.request_with_socket("run-again", AttachArgs{Uid: uid, Size: test_size, Reset: true, ImageCommandToken: "again"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = read_until(t, conn, "is-ready")
+	write(t, conn, "\n")
+	check(got+read_until(t, conn, "is-two"), "again", "f")
+}
+
 func TestIndexGraphicsCommand(t *testing.T) {
 	for _, data := range []string{
 		"", "\x1b", "\x1b_", "\x1b_G", "a\x1b_Ga=T", "\x1b_x\x1b_G", "\x1b_\x1b_G", "\x1b\x1b_G",

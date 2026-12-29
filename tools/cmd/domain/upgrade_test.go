@@ -238,6 +238,12 @@ func TestDomainRestore(t *testing.T) {
 			a.current_exit_status() != b.current_exit_status() || !reflect.DeepEqual(a.args, b.args) {
 			t.Errorf("The window changed from: %+v to: %+v", a.args, b.args)
 		}
+		// after restoring, the output of programs cannot use private commands.
+		// CAN ends the unfinished escape code.
+		b.parse([]byte("\x18" + private_command_start + restore_image_command_token + "|b0000000000000000|s=1,v=1,i=7,f=24" + string_terminator))
+		if strings.Contains(b.screen.WriteState(test_token), "i=7") {
+			t.Error("The token used for restoring is still accepted")
+		}
 		a.mu.Unlock()
 	}
 	if w := d.find_window(running); w.host.title != "two" || string(w.parser.Unfinished()) != "\x1b[4" || *w.host.terminal.Colors["2"] != blue || *w.host.terminal.Colors["1"] != red {
