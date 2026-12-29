@@ -153,7 +153,7 @@ class TestDataTypes(BaseTest):
         c('oklch(0.5,0.1,180)', 0, 117, 101)
         c('oklcH(0.7 0.15 140) # comment', 0x68, 0xB4, 0x57)
         c('oklch(0.9 0.05 265)', 0xCE, 0xDE, 0xFF)
-        c('lAb(70 50 -30)', 0xEA, 0x88, 0xE2)
+        c('lAb(70 50 -30)', 0xEE, 0x86, 0xE3)
         c('lab(50,0,0)', 0x77, 0x77, 0x77)
         c('lab(100,0,0)', 255, 255, 255)
         c('lab(0,0,0)', 0, 0, 0)
@@ -219,11 +219,21 @@ class TestDataTypes(BaseTest):
         color = to_color('oklch(50% 0.1 180)')
         self.assertIsNotNone(color)
 
-        # Very high chroma should trigger gamut mapping
-        # These should all succeed and return valid RGB values
-        in_range('oklch(0.5 0.5 0)')
-        in_range('oklch(0.5 0.5 180)')
-        in_range('oklch(0.9 0.3 120)')
+        # As in CSS, 100% chroma is 0.4 and the hue cannot be a percentage
+        self.ae(to_color('oklch(50% 25% 180)'), to_color('oklch(0.5 0.1 180)'))
+        self.assertIsNone(to_color('oklch(0.5 0.1 50%)'))
+
+        # Very high chroma should trigger gamut mapping, which reduces the
+        # chroma, as clipping would change the hue and lightness
+        c('oklch(0.5 0.5 0)', 0xBB, 0x00, 0x5E)
+        c('oklch(0.5 0.5 180)', 0x00, 0x77, 0x66)
+        c('oklch(0.9 0.3 120)', 0xCC, 0xF2, 0x00)
+        # How far the chroma is out of gamut makes almost no difference
+        c('oklch(0.7 0.25 25)', 0xFF, 0x56, 0x55)
+        c('oklch(0.7 0.4 25)', 0xFF, 0x56, 0x55)
+        # The stopping rule of the CSS algorithm matters for these
+        c('oklch(0.28155 1.01341 258.994)', 0x00, 0x04, 0x89)
+        c('oklch(0.36 0.36 260)', 0x00, 0x14, 0xB9)
 
     def test_inline_comments(self):
         """Test inline comments in color values"""
@@ -243,7 +253,7 @@ class TestDataTypes(BaseTest):
         c('#0000ff # Blue', 0x00, 0x00, 0xFF)
 
         # LAB colors with inline comments
-        c('lab(70 50 -30) # Purple-ish', 0xEA, 0x88, 0xE2)
+        c('lab(70 50 -30) # Purple-ish', 0xEE, 0x86, 0xE3)
 
         # RGB with inline comments
         c('rgb:ff/00/00 # RGB Red', 0xFF, 0x00, 0x00)
@@ -271,7 +281,7 @@ class TestDataTypes(BaseTest):
         c('lab(90 0 0)', 0xE2, 0xE2, 0xE2)  # LAB very light gray
 
         # LAB with color components
-        c('lab(70 50 -30)', 0xEA, 0x88, 0xE2)  # Purple-ish
+        c('lab(70 50 -30)', 0xEE, 0x86, 0xE3)  # Purple-ish
         color = to_color('lab(50 50 50)')  # Orange/red-ish (positive a and b)
         self.assertIsNotNone(color)
         self.assertGreater(color.red, 0xC0)  # Should have high red
@@ -284,10 +294,21 @@ class TestDataTypes(BaseTest):
         self.assertIsNotNone(color)
 
         # LAB with negative values (valid for a and b channels)
-        color = to_color('lab(50 -50 -50)')
-        self.assertIsNotNone(color)
-        color = to_color('lab(50 -50 50)')
-        self.assertIsNotNone(color)
+        c('lab(50 -50 50)', 0x02, 0x8B, 0x09)
+
+        # LAB out of gamut, with negative linear light components
+        c('lab(50 -50 -50)', 0x00, 0x84, 0x9F)
+        # As in CSS, 100% is 125 for a and b
+        self.ae(to_color('lab(50% 40% -20%)'), to_color('lab(50 50 -25)'))
+
+        # Relative to the D50 white point, as in CSS, these are the primaries of sRGB
+        c('lab(54.29 80.81 69.89)', 0xFF, 0x00, 0x00)
+        c('lab(29.57 68.3 -112.03)', 0x00, 0x00, 0xFF)
+        # The darkest and lightest colors are black and white
+        c('lab(0 0 100)', 0x00, 0x00, 0x00)
+        c('lab(100 -100 0)', 0xFF, 0xFF, 0xFF)
+
+        c('lab(87 -111 -99)', 0x00, 0xED, 0xFF)
 
     def test_color_format_errors(self):
         """Test error handling for invalid color formats"""
@@ -302,6 +323,15 @@ class TestDataTypes(BaseTest):
         self.assertIsNone(to_color('lab(50)'))
         self.assertIsNone(to_color('lab(50 0)'))
         self.assertIsNone(to_color('lab(a b c)'))
+
+        # Non-finite values, must be rejected as in parse_color_test.go
+        for bad in ('inf', '-inf', 'nan'):
+            for func in ('oklch', 'lab'):
+                for i in range(3):
+                    args = ['0.5'] * 3
+                    args[i] = bad
+                    spec = f'{func}({" ".join(args)})'
+                    self.assertIsNone(to_color(spec), spec)
 
         # Invalid color() function
         self.assertIsNone(to_color('color()'))

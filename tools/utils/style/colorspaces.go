@@ -49,37 +49,24 @@ func oklabToLinearSrgb(l, a, b float64) (float64, float64, float64) {
 	return r, g, b_val
 }
 
-// oklchToSrgb converts OKLCH to sRGB (without gamut mapping)
-func oklchToSrgb(l, c, h float64) (float64, float64, float64) {
+// oklchToLinearSrgb converts OKLCH to linear sRGB (without gamut mapping)
+func oklchToLinearSrgb(l, c, h float64) [3]float64 {
 	// Convert OKLCH to OKLab
 	hRad := h * math.Pi / 180.0
-	a := c * math.Cos(hRad)
-	b := c * math.Sin(hRad)
-
-	// Convert OKLab to linear sRGB
-	rLin, gLin, bLin := oklabToLinearSrgb(l, a, b)
-
-	// Apply sRGB transfer function
-	r := linearToSrgb(rLin)
-	g := linearToSrgb(gLin)
-	bVal := linearToSrgb(bLin)
-
-	return r, g, bVal
+	r, g, b := oklabToLinearSrgb(l, c*math.Cos(hRad), c*math.Sin(hRad))
+	return [3]float64{r, g, b}
 }
 
 // srgbToOklab converts sRGB to OKLab (for deltaE calculations)
 func srgbToOklab(r, g, b float64) (float64, float64, float64) {
-	rLin := srgbToLinear(r)
-	gLin := srgbToLinear(g)
-	bLin := srgbToLinear(b)
+	return linearSrgbToOklab(srgbToLinear(r), srgbToLinear(g), srgbToLinear(b))
+}
 
-	l_ := 0.4122214708*rLin + 0.5363325363*gLin + 0.0514459929*bLin
-	m_ := 0.2119034982*rLin + 0.6806995451*gLin + 0.1073969566*bLin
-	s_ := 0.0883024619*rLin + 0.2817188376*gLin + 0.6299787005*bLin
-
-	l_ = math.Cbrt(l_)
-	m_ = math.Cbrt(m_)
-	s_ = math.Cbrt(s_)
+// linearSrgbToOklab converts linear sRGB to OKLab
+func linearSrgbToOklab(rLin, gLin, bLin float64) (float64, float64, float64) {
+	l_ := math.Cbrt(0.4122214708*rLin + 0.5363325363*gLin + 0.0514459929*bLin)
+	m_ := math.Cbrt(0.2119034982*rLin + 0.6806995451*gLin + 0.1073969566*bLin)
+	s_ := math.Cbrt(0.0883024619*rLin + 0.2817188376*gLin + 0.6299787005*bLin)
 
 	l := 0.2104542553*l_ + 0.7936177850*m_ - 0.0040720468*s_
 	a := 1.9779984951*l_ - 2.4285922050*m_ + 0.4505937099*s_
@@ -96,90 +83,79 @@ func deltaEOk(lab1, lab2 [3]float64) float64 {
 	return math.Sqrt(dl*dl + da*da + db*db)
 }
 
-// oklchToSrgbGamutMap converts OKLCH to sRGB with CSS Color Module Level 4 gamut mapping
-func oklchToSrgbGamutMap(l, c, h float64) (float64, float64, float64) {
-	// Constants from CSS Color Module Level 4
-	const jnd = 0.02              // Just Noticeable Difference threshold
-	const minConvergence = 0.0001 // Binary search precision
-	const epsilon = 0.00001       // Small value for floating point comparisons
-
-	// Edge cases: pure black or white
-	if l <= 0.0 {
-		return 0.0, 0.0, 0.0
+// clipToGamut clips the linear sRGB color to the gamut, returning also the
+// deltaE OK between the result and the OKLCH color
+func clipToGamut(rgb [3]float64, l, c, h float64) ([3]float64, float64) {
+	for i, x := range rgb {
+		rgb[i] = max(0, min(x, 1))
 	}
-	if l >= 1.0 {
-		return 1.0, 1.0, 1.0
-	}
-
-	// If chroma is very small, color is achromatic, and for a gray the linear
-	// light is the cube of the OKLab lightness
-	if c < epsilon {
-		gray := linearToSrgb(l * l * l)
-		return gray, gray, gray
-	}
-
-	// Try the original color first
-	r, g, b := oklchToSrgb(l, c, h)
-
-	// Check if already in gamut
-	if r >= 0.0 && r <= 1.0 && g >= 0.0 && g <= 1.0 && b >= 0.0 && b <= 1.0 {
-		return r, g, b
-	}
-
-	// Binary search for maximum in-gamut chroma
-	lowChroma := 0.0
-	highChroma := c
-
-	for (highChroma - lowChroma) > minConvergence {
-		midChroma := (highChroma + lowChroma) * 0.5
-
-		// Try this chroma value
-		rTest, gTest, bTest := oklchToSrgb(l, midChroma, h)
-
-		// Check if in gamut (before clipping)
-		inGamut := rTest >= 0.0 && rTest <= 1.0 &&
-			gTest >= 0.0 && gTest <= 1.0 &&
-			bTest >= 0.0 && bTest <= 1.0
-
-		if inGamut {
-			// In gamut - try higher chroma
-			lowChroma = midChroma
-		} else {
-			// Out of gamut - clip and check deltaE
-			rClipped := math.Max(0.0, math.Min(1.0, rTest))
-			gClipped := math.Max(0.0, math.Min(1.0, gTest))
-			bClipped := math.Max(0.0, math.Min(1.0, bTest))
-
-			// Convert both to OKLab for comparison
-			lTest, aTest, bTestLab := srgbToOklab(rTest, gTest, bTest)
-			testLab := [3]float64{lTest, aTest, bTestLab}
-
-			lClip, aClip, bClip := srgbToOklab(rClipped, gClipped, bClipped)
-			clippedLab := [3]float64{lClip, aClip, bClip}
-
-			// Calculate perceptual difference
-			de := deltaEOk(testLab, clippedLab)
-
-			if de < jnd {
-				// Difference is imperceptible - accept this chroma
-				lowChroma = midChroma
-			} else {
-				// Difference is noticeable - reduce chroma more
-				highChroma = midChroma
-			}
-		}
-	}
-
-	// Use the final chroma value and clip to ensure in-gamut
-	rFinal, gFinal, bFinal := oklchToSrgb(l, lowChroma, h)
-	return math.Max(0.0, math.Min(1.0, rFinal)),
-		math.Max(0.0, math.Min(1.0, gFinal)),
-		math.Max(0.0, math.Min(1.0, bFinal))
+	cl, ca, cb := linearSrgbToOklab(rgb[0], rgb[1], rgb[2])
+	hRad := h * math.Pi / 180.0
+	return rgb, deltaEOk([3]float64{cl, ca, cb}, [3]float64{l, c * math.Cos(hRad), c * math.Sin(hRad)})
 }
 
-// labToOklch converts CIE LAB to OKLCH for gamut mapping
+func inGamut(rgb [3]float64) bool {
+	for _, x := range rgb {
+		if !(0 <= x && x <= 1) {
+			return false
+		}
+	}
+	return true
+}
+
+// gamutMapToLinearSrgb is the "Binary Search Gamut Mapping with Local MINDE"
+// algorithm from CSS Color Module Level 4. The result is in linear light sRGB.
+func gamutMapToLinearSrgb(l, c, h float64) [3]float64 {
+	const jnd = 0.02       // Just Noticeable Difference in deltaE OK
+	const epsilon = 0.0001 // Precision of the binary search
+	isFinite := func(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
+	if !isFinite(l) || !isFinite(c) || !isFinite(h) || l <= 0 {
+		return [3]float64{}
+	}
+	if l >= 1 {
+		return [3]float64{1, 1, 1}
+	}
+	current := oklchToLinearSrgb(l, c, h)
+	if inGamut(current) {
+		return current
+	}
+	clipped, deltaE := clipToGamut(current, l, c, h)
+	if deltaE < jnd {
+		return clipped
+	}
+	minChroma, maxChroma := 0.0, c
+	minInGamut := true
+	for maxChroma-minChroma > epsilon {
+		chroma := (minChroma + maxChroma) * 0.5
+		current = oklchToLinearSrgb(l, chroma, h)
+		if minInGamut && inGamut(current) {
+			minChroma = chroma
+			continue
+		}
+		clipped, deltaE = clipToGamut(current, l, chroma, h)
+		if deltaE < jnd {
+			if jnd-deltaE < epsilon {
+				break
+			}
+			minInGamut = false
+			minChroma = chroma
+		} else {
+			maxChroma = chroma
+		}
+	}
+	return clipped
+}
+
+// oklchToSrgbGamutMap converts OKLCH to sRGB with CSS Color Module Level 4 gamut mapping
+func oklchToSrgbGamutMap(l, c, h float64) (float64, float64, float64) {
+	rgb := gamutMapToLinearSrgb(l, c, h)
+	return linearToSrgb(rgb[0]), linearToSrgb(rgb[1]), linearToSrgb(rgb[2])
+}
+
+// labToOklch converts CIE LAB to OKLCH for gamut mapping. As in CSS, LAB colors
+// are relative to the D50 white point.
 func labToOklch(l, a, b float64) (float64, float64, float64) {
-	// LAB to XYZ (using D65 illuminant)
+	// LAB to XYZ
 	y := (l + 16) / 116
 	x := a/500 + y
 	z := y - b/200
@@ -192,32 +168,26 @@ func labToOklch(l, a, b float64) (float64, float64, float64) {
 		return 3 * delta * delta * (t - 4.0/29.0)
 	}
 
-	// D65 white point
-	const xN = 0.95047
-	const yN = 1.00000
-	const zN = 1.08883
+	// D50 white point
+	const xN = 0.3457 / 0.3585
+	const zN = (1.0 - 0.3457 - 0.3585) / 0.3585
 
-	xVal := xN * fInv(x)
-	yVal := yN * fInv(y)
-	zVal := zN * fInv(z)
+	x50 := xN * fInv(x)
+	y50 := fInv(y)
+	z50 := zN * fInv(z)
+
+	// Bradford chromatic adaptation to D65
+	xVal := +0.955473421488075*x50 - 0.02309845494876471*y50 + 0.06325924320057072*z50
+	yVal := -0.0283697093338637*x50 + 1.0099953980813041*y50 + 0.021041441191917323*z50
+	zVal := +0.012314014864481998*x50 - 0.020507649298898964*y50 + 1.330365926242124*z50
 
 	// XYZ to linear sRGB
-	rLin := +3.2404542*xVal - 1.5371385*yVal - 0.4985314*zVal
-	gLin := -0.9692660*xVal + 1.8760108*yVal + 0.0415560*zVal
-	bLin := +0.0556434*xVal - 0.2040259*yVal + 1.0572252*zVal
+	rLin := (12831.0/3959.0)*xVal - (329.0/214.0)*yVal - (1974.0/3959.0)*zVal
+	gLin := -(851781.0/878810.0)*xVal + (1648619.0/878810.0)*yVal + (36519.0/878810.0)*zVal
+	bLin := (705.0/12673.0)*xVal - (2585.0/12673.0)*yVal + (705.0/667.0)*zVal
 
 	// Convert to OKLab
-	l_ := 0.4122214708*rLin + 0.5363325363*gLin + 0.0514459929*bLin
-	m_ := 0.2119034982*rLin + 0.6806995451*gLin + 0.1073969566*bLin
-	s_ := 0.0883024619*rLin + 0.2817188376*gLin + 0.6299787005*bLin
-
-	l_ = math.Cbrt(l_)
-	m_ = math.Cbrt(m_)
-	s_ = math.Cbrt(s_)
-
-	lOk := 0.2104542553*l_ + 0.7936177850*m_ - 0.0040720468*s_
-	aOk := 1.9779984951*l_ - 2.4285922050*m_ + 0.4505937099*s_
-	bOk := 0.0259040371*l_ + 0.7827717662*m_ - 0.8086757660*s_
+	lOk, aOk, bOk := linearSrgbToOklab(rLin, gLin, bLin)
 
 	// Convert OKLab to OKLCH
 	c := math.Sqrt(aOk*aOk + bOk*bOk)
@@ -241,15 +211,17 @@ func parseOklch(spec string) (RGBA, error) {
 		return RGBA{}, errors.New("not enough parts")
 	}
 
+	// As in CSS, 100% is a lightness of 1 and a chroma of 0.4
 	l, err := parseFloatValue(parts[0], 100)
 	if err != nil {
 		return RGBA{}, err
 	}
-	c, err := parseFloatValue(parts[1], 100)
+	c, err := parseFloatValue(parts[1], 100/0.4)
 	if err != nil {
 		return RGBA{}, err
 	}
-	h, err := parseFloatValue(parts[2], 100)
+	// The hue is an angle, it cannot be a percentage
+	h, err := strconv.ParseFloat(parts[2], 64)
 	if err != nil {
 		return RGBA{}, err
 	}
@@ -288,15 +260,16 @@ func parseLab(spec string) (RGBA, error) {
 		return RGBA{}, errors.New("not enough parts")
 	}
 
+	// As in CSS, 100% is a lightness of 100 and an a or b of 125
 	l, err := parseFloatValue(parts[0], 1)
 	if err != nil {
 		return RGBA{}, err
 	}
-	a, err := parseFloatValue(parts[1], 1)
+	a, err := parseFloatValue(parts[1], 100.0/125)
 	if err != nil {
 		return RGBA{}, err
 	}
-	b, err := parseFloatValue(parts[2], 1)
+	b, err := parseFloatValue(parts[2], 100.0/125)
 	if err != nil {
 		return RGBA{}, err
 	}
@@ -308,8 +281,13 @@ func parseLab(spec string) (RGBA, error) {
 		return RGBA{}, errors.New("invalid float value")
 	}
 
-	// Clamp L to 0-100
-	l = max(0.0, min(l, 100.0))
+	// As in CSS, the darkest and lightest colors are black and white
+	if l <= 0 {
+		return RGBA{}, nil
+	}
+	if l >= 100 {
+		return RGBA{255, 255, 255, 0}, nil
+	}
 
 	// Convert LAB to OKLCH, then use gamut mapping to sRGB
 	lOk, c, h := labToOklch(l, a, b)

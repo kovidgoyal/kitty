@@ -20,6 +20,9 @@ Parameters:
 - **C** (Chroma): 0 to approximately 0.4, represents color saturation
 - **H** (Hue): 0 to 360 degrees (0=red, 120=green, 240=blue)
 
+As in CSS, L and C can also be percentages, :code:`100%` being a lightness of 1
+and a chroma of 0.4. The hue cannot be a percentage.
+
 Benefits:
 
 - Perceptually uniform - equal changes produce equal perceived differences
@@ -37,6 +40,8 @@ CIE LAB Colors
 --------------
 
 CIE LAB is a device-independent color space designed to approximate human vision.
+As in CSS, the colors are relative to the D50 white point, and are adapted to the
+D65 white point of sRGB using the Bradford method.
 
 The format is::
 
@@ -49,6 +54,9 @@ Parameters:
 - **a**: Green (-) to red (+), typically -100 to +100
 - **b**: Blue (-) to yellow (+), typically -100 to +100
 
+As in CSS, all three can also be percentages, :code:`100%` being a lightness of
+100 and an a or b of 125.
+
 Example::
 
     background lab(10 0 0)           # Very dark neutral gray
@@ -60,8 +68,8 @@ Gamut Mapping
 -------------
 
 When you specify colors in OKLCH or CIE LAB formats that are outside the sRGB
-color gamut, kitty automatically converts them using the CSS Color Module Level 4
-gamut mapping algorithm:
+color gamut, kitty automatically converts them using the "Binary Search Gamut
+Mapping with Local MINDE" algorithm from CSS Color Module Level 4:
 
 - Preserves the original lightness and hue as much as possible
 - Reduces chroma (saturation) until the color fits within the displayable range
