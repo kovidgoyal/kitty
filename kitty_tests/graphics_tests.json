@@ -1163,7 +1163,7 @@
       {"comment": "No token", "graphics": "a=t,i=6,t=S,f=24,s=1,v=1", "shm": "abc", "token": "none", "written": "\\x1b_Gi=6;EBADF:Failed to read image file\\x1b\\\\", "file_removed": false},
       {"comment": "Smaller than the header", "graphics": "a=t,i=7,t=S,f=24,s=1,v=1", "shm": "abc", "token": "short", "written": "\\x1b_Gi=7;EBADF:Failed to read image file\\x1b\\\\", "file_removed": false},
       {"comment": "A NUL byte in the name", "graphics": "a=t,i=8,t=S,f=24,s=1,v=1", "shm": "abc", "token": "nul", "written": "\\x1b_Gi=8;EBADF:Failed to read image file\\x1b\\\\", "file_removed": false},
-      {"comment": "Data errors are masked, it is removed", "graphics": "a=t,i=10,t=S,f=24,s=2,v=2", "shm": "abc", "token": "ok", "written": "\\x1b_Gi=10;EBADF:Failed to read image file\\x1b\\\\", "file_removed": true},
+      {"comment": "Data errors are masked, it is removed", "graphics": "a=t,i=10,t=S,f=24,s=200,v=200", "shm": "abc", "token": "ok", "written": "\\x1b_Gi=10;EBADF:Failed to read image file\\x1b\\\\", "file_removed": true},
       {"comment": "A missing object gets the same response", "graphics": "a=t,i=12,t=S,f=24,s=1,v=1", "payload": "0123456789abcdef0123456789abcdef:kitty-json-missing", "written": "\\x1b_Gi=12;EBADF:Failed to read image file\\x1b\\\\"}
     ]},
     {"name": "graphics_file_errors_are_masked", "steps": [
