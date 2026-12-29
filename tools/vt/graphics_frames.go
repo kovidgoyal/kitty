@@ -321,7 +321,7 @@ func (self *graphics_manager) handle_animation_frame_load_command(g *GraphicsCom
 		tt = 'd'
 	}
 	ld := &self.currently_loading
-	is_chunked_continuation := tt == 'd' && ld.loading_for.image_id == img.internal_id
+	is_chunked_continuation := tt == 'd' && g.Handle_verb != 'f' && ld.loading_for.image_id == img.internal_id
 	if is_chunked_continuation {
 		g, tt, data_fmt = self.init_chunked_load(g) // g is now the command that started the chunked load
 	}

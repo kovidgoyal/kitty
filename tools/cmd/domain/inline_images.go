@@ -12,6 +12,7 @@ import (
 
 	"github.com/kovidgoyal/kitty/tools/pixelzstd"
 	"github.com/kovidgoyal/kitty/tools/simdstring"
+	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
 var _ = fmt.Print
@@ -32,10 +33,10 @@ type image_inliner struct {
 
 const (
 	graphics_command_start = "\x1b_G"
-	// The private form of a graphics command whose data is from a file, see
-	// grman_handle_private_command()
-	file_data_command_start = "\x1bP@kitty-image|f0000000000000000|"
-	string_terminator       = "\x1b\\"
+	// Starts the private form of a graphics command whose data is from a file,
+	// see grman_handle_private_command()
+	private_command_start = "\x1bP@kitty-image|"
+	string_terminator     = "\x1b\\"
 	// Longer commands do not have the name of a file and so are not changed
 	max_file_graphics_command_size = 8 * 1024
 	// The most data that is allowed in an escape code by the graphics protocol
@@ -190,7 +191,11 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 		case "m":
 			continue
 		case "a", "q":
-			for_all_chunks = append(for_all_chunks, key)
+			// only the chunks of frames have an action, others, such as that of
+			// a query, would make them commands of their own
+			if k == "q" || v == "f" {
+				for_all_chunks = append(for_all_chunks, key)
+			}
 		}
 		kept = append(kept, key)
 	}
@@ -216,6 +221,8 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 			kept = append(kept, "o="+string(rune(o)))
 		}
 	}
+	// the next chunks of the data are only taken for this command, see the F verb
+	handle := vt.NewImageHandle()
 	const raw_chunk_size = graphics_chunk_size / 4 * 3
 	for is_first := true; is_first || len(data) > 0; is_first = false {
 		chunk := data[:min(len(data), raw_chunk_size)]
@@ -224,11 +231,11 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 		if len(data) > 0 {
 			more = "m=1"
 		}
-		start := file_data_command_start
+		verb := 'f'
 		if !is_first {
-			kept, start = for_all_chunks, graphics_command_start
+			kept, verb = for_all_chunks, 'F'
 		}
-		ans = append(ans, start...)
+		ans = fmt.Appendf(append(ans, private_command_start...), "%c%016x|", verb, handle)
 		for _, key := range kept {
 			ans = append(append(ans, key...), ',')
 		}

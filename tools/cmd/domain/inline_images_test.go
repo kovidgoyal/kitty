@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -21,10 +22,14 @@ func image_command(keys, payload string) string {
 	return graphics_command_start + keys + ";" + base64.StdEncoding.EncodeToString([]byte(payload)) + string_terminator
 }
 
-// What a command that uses a file is replaced by
+// What a command that uses a file is replaced by, without its random handle
 func file_command(keys, payload string) string {
-	return file_data_command_start + strings.TrimPrefix(image_command(keys, payload), graphics_command_start)
+	return private_command_start + "f|" + strings.TrimPrefix(image_command(keys, payload), graphics_command_start)
 }
+
+var file_handle_pat = regexp.MustCompile(`(@kitty-image\|[fF])[0-9a-f]{16}`)
+
+func without_handles(x string) string { return file_handle_pat.ReplaceAllString(x, "$1") }
 
 func TestInlineImages(t *testing.T) {
 	large := strings.Repeat("0123456789abcdef", 1024)
@@ -46,7 +51,7 @@ func TestInlineImages(t *testing.T) {
 		for _, c := range chunks {
 			ans += string(i.process([]byte(c)))
 		}
-		return ans + string(i.pending)
+		return without_handles(ans + string(i.pending))
 	}
 	expect := func(got, want string) {
 		t.Helper()
@@ -86,13 +91,14 @@ func TestInlineImages(t *testing.T) {
 	}
 
 	// chunks and compression
+	handles := map[string]bool{}
 	decode := func(output string) (first_keys string, data []byte) {
 		t.Helper()
 		commands := strings.Split(strings.TrimSuffix(output, string_terminator), string_terminator)
 		for i, c := range commands {
-			start := graphics_command_start
+			start := private_command_start + "F|"
 			if i == 0 {
-				start = file_data_command_start
+				start = private_command_start + "f|"
 			}
 			rest, found := strings.CutPrefix(c, start)
 			if !found {
@@ -118,6 +124,25 @@ func TestInlineImages(t *testing.T) {
 			data = append(data, d...)
 		}
 		return
+	}
+	// all the chunks of a file have its handle, which is different for every file
+	for range 2 {
+		output := string((&image_inliner{read: read}).process([]byte(image_command("a=t,i=1,t=f,f=100", "large"))))
+		found := file_handle_pat.FindAllString(output, -1)
+		if len(found) < 2 {
+			t.Fatalf("Not sent in chunks: %d", len(found))
+		}
+		for _, h := range found {
+			handles[h[len(h)-16:]] = true
+		}
+	}
+	if len(handles) != 2 || handles[strings.Repeat("0", 16)] {
+		t.Fatalf("Unexpected handles: %v", handles)
+	}
+	// only the chunks of frames repeat the action
+	output := run(image_command("a=q,i=1,t=f,f=100", "large"))
+	if strings.Count(output, "a=q") != 1 {
+		t.Fatalf("The action of a query is repeated: %.200q", output)
 	}
 	keys, data := decode(run(image_command("a=f,q=1,t=f,f=32,s=64,v=64", "large")))
 	keys, o, _ := strings.Cut(keys, ",o=")
@@ -160,7 +185,7 @@ func TestDomainInlineImages(t *testing.T) {
 read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
 		func(a *NewWindowArgs) { a.Env = append(a.Env, "SHM="+encode(name), "IMAGE="+encode(image)) })
 	want := file_command("a=T,f=24,s=4,v=4,q=2,m=0", pixels)
-	if got := read_until(t, conn, "one"); got != want+"one" {
+	if got := without_handles(read_until(t, conn, "one")); got != want+"one" {
 		t.Fatalf("Unexpected output: %#v", got)
 	}
 	eventually(t, "the shared memory to be removed", func() bool {
@@ -179,7 +204,7 @@ read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
 	// the start of the command is in the state
 	conn, _ = c.attach(uid)
 	write(t, conn, "\r")
-	if got := read_until(t, conn, "two"); !strings.Contains(got, want) || strings.Contains(got, "t=f") {
+	if got := without_handles(read_until(t, conn, "two")); !strings.Contains(got, want) || strings.Contains(got, "t=f") {
 		t.Fatalf("Unexpected output: %#v", got)
 	}
 	if _, err = os.Stat(image); err != nil {

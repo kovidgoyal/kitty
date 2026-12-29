@@ -743,6 +743,14 @@ func (self *graphics_manager) handle_query_during_load(g *GraphicsCommand, paylo
 func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte, c *Cursor, cell cell_pixel_size) (ret string, is_dirty bool) {
 	self.command_response = ""
 	self.is_dirty = false
+	if g.Handle_verb == 'F' {
+		// More of the data of a file, which must not become part of anything
+		// else, for example, when the command that started it failed
+		ld := &self.currently_loading
+		if ld.loading_for.image_id == 0 || ld.start_command.Handle_verb != 'f' || ld.start_command.Image_handle != g.Image_handle {
+			return "", false
+		}
+	}
 	if g.Id != 0 && g.Image_number != 0 {
 		self.fail("EINVAL", "Must not specify both image id and image number")
 		return self.finish_command_response(g, false), false

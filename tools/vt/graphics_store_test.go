@@ -374,9 +374,11 @@ func TestWriteStateRemovedIds(t *testing.T) {
 		"relative":           relative,
 		"single placement":   single,
 		"transient":          transient,
-		"alternate screen":   several_placements + "\x1b[?1049h" + animated,
-		"with named images":  image(4294967295, 10, "") + "\x1b[2;2H" + several_placements,
-		"scrolled off":       several_placements + strings.Repeat("\n", 20) + "text",
+		// a frame drawn over another one that is made transient later
+		"made transient":    image(9, 15, "") + fmt.Sprintf("\x1b_Ga=f,i=9,f=24,s=2,v=2,c=1,q=2;%s\x1b\\\x1b_Ga=f,i=9,r=1,f=24,s=2,v=2,N=1,q=2;%s\x1b\\", px(2, 2, 1), px(2, 2, 2)),
+		"alternate screen":  several_placements + "\x1b[?1049h" + animated,
+		"with named images": image(4294967295, 10, "") + "\x1b[2;2H" + several_placements,
+		"scrolled off":      several_placements + strings.Repeat("\n", 20) + "text",
 	} {
 		if !check_state_round_trip(t, name, 20, 6, 10, input) {
 			t.Fatalf("%s: not checked", name)

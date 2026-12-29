@@ -4585,7 +4585,7 @@ void
 screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const uint8_t *payload) {
     unsigned int x = self->cursor->x, y = self->cursor->y;
     GraphicsManager *grman = self->grman;
-    if (cmd->handle_verb == 'f') {
+    if (cmd->handle_verb == 'f' || cmd->handle_verb == 'F') {
         if (cmd->transmission_type && cmd->transmission_type != 'd') return;
     } else if (cmd->handle_verb) {
         // the image of a handle can be on the screen that is not in use

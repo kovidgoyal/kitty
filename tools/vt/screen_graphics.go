@@ -69,7 +69,7 @@ func (self *Screen) scroll_past_image(count uint) {
 func (self *Screen) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) {
 	x, y := self.Cursor.X, self.Cursor.Y
 	grman := self.grman
-	if cmd.Handle_verb == 'f' {
+	if cmd.Handle_verb == 'f' || cmd.Handle_verb == 'F' {
 		if cmd.Transmission_type != 0 && cmd.Transmission_type != 'd' {
 			return
 		}

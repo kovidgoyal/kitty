@@ -653,7 +653,7 @@ func TestWriteStateMidStream(t *testing.T) {
 		// an image sent in chunks, with a catch up between them
 		// a chunked query, which is replied to, and one that fails, with file data
 		"\x1b_Ga=q,f=24,s=2,v=1,i=7,m=1;AQID\x1b\\x\x1b_Gm=0;BAUG\x1b\\y",
-		"\x1bP@kitty-image|f0000000000000000|a=q,f=100,i=7,m=1;" + base64.StdEncoding.EncodeToString([]byte("not a")) + "\x1b\\x\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte(" PNG")) + "\x1b\\y",
+		"\x1bP@kitty-image|f0123456789abcdef|a=q,f=100,i=7,m=1;" + base64.StdEncoding.EncodeToString([]byte("not a")) + "\x1b\\x\x1bP@kitty-image|F0123456789abcdef|m=0;" + base64.StdEncoding.EncodeToString([]byte(" PNG")) + "\x1b\\y",
 		"\x1b_Ga=T,f=24,s=2,v=1,i=7,q=2,m=1;" + base64.StdEncoding.EncodeToString([]byte{1, 2, 3}) + "\x1b\\x\x1b_Gm=0;" + base64.StdEncoding.EncodeToString([]byte{4, 5, 6}) + "\x1b\\y",
 	} {
 		for i := range 2 * (len(input) + 1) {

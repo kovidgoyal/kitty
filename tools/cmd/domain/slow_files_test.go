@@ -53,7 +53,7 @@ func TestDomainKeepImageFiles(t *testing.T) {
 		for pos := 0; pos < len(data); pos += size {
 			got += string(inliner.process([]byte(data[pos:min(pos+size, len(data))])))
 		}
-		if got != want || string(inliner.pending) != "\x1b" {
+		if got = without_handles(got); got != want || string(inliner.pending) != "\x1b" {
 			t.Fatalf("With reads of size %d: %#v != %#v", size, got, want)
 		}
 	}
@@ -143,7 +143,7 @@ func TestDomainHungDriveTimeout(t *testing.T) {
 	d, started, release := with_hung_drive(t, 20*time.Millisecond)
 	image := print_image(hung_image)
 	uid, conn := d.connect().run("echo ready; " + strings.Repeat(image+"; ", 5) + "echo after; read x; echo got $x; " + image + "; exec sleep 100")
-	if output := read_until(t, conn, "after"); strings.Count(output, file_command("i=1,f=24,s=1,v=1,m=0", "")) != 5 || strings.Count(output, "\x1b_G") != 0 {
+	if output := without_handles(read_until(t, conn, "after")); strings.Count(output, file_command("i=1,f=24,s=1,v=1,m=0", "")) != 5 || strings.Count(output, "\x1b_G") != 0 {
 		t.Fatalf("The client was told to read the files: %#v", output)
 	}
 	<-started

@@ -1384,7 +1384,8 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
     Image *img = NULL;
     unsigned char tt = g->transmission_type ? g->transmission_type : 'd';
     uint32_t fmt = g->format ? g->format : RGBA;
-    if (tt == 'd' && self->currently_loading.loading_for.image_id) init_img = false;
+    // the f private command starts a transmission, as that of a file does
+    if (tt == 'd' && g->handle_verb != 'f' && self->currently_loading.loading_for.image_id) init_img = false;
     if (init_img) {
         self->currently_loading.loading_for = (const ImageAndFrame){0};
         if (g->data_width > MAX_IMAGE_DIMENSION || g->data_height > MAX_IMAGE_DIMENSION)
@@ -2674,7 +2675,7 @@ static Image *
 handle_animation_frame_load_command(GraphicsManager *self, GraphicsCommand *g, Image *img, const uint8_t *payload, bool *is_dirty) {
     uint32_t fmt = g->format ? g->format : RGBA;
     unsigned char tt = g->transmission_type ? g->transmission_type : 'd';
-    const bool is_chunked_continuation = tt == 'd' && self->currently_loading.loading_for.image_id == img->internal_id;
+    const bool is_chunked_continuation = tt == 'd' && g->handle_verb != 'f' && self->currently_loading.loading_for.image_id == img->internal_id;
     if (is_chunked_continuation) {
         INIT_CHUNKED_LOAD; // g now points to the command that started the chunked load
     }
@@ -3962,6 +3963,13 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
     command_response[0] = 0;
     self->context_made_current_for_this_command = false;
 
+    if (g->handle_verb == 'F') {
+        // More of the data of a file, which must not become part of anything
+        // else, for example, when the command that started it failed
+        const GraphicsCommand *start = &self->currently_loading.start_command;
+        if (!self->currently_loading.loading_for.image_id || start->handle_verb != 'f' || start->image_handle != g->image_handle) return NULL;
+    }
+
     if (g->id && g->image_number) {
         set_command_failed_response("EINVAL", "Must not specify both image id and image number");
         return finish_command_response(g, false);
@@ -4161,10 +4169,12 @@ handle_replace_frame_command(GraphicsManager *self, const GraphicsCommand *g, Im
 // Private commands, which the daemon of a domain uses to restore the images of a
 // screen, see tools/vt/screen_state.go. They refer to images by random handles,
 // which programs cannot guess, have no replies and only direct transmission.
-// The exception is the verb f, see screen_handle_graphics_command(), with which
-// the daemon sends the data of files that programs refer to. It has a handle of
-// zero and is a command of the program, with replies, whose errors must not tell
-// it about the contents of the file. Its next chunks are sent as usual.
+// The exceptions are the verbs f and F, see screen_handle_graphics_command(),
+// with which the daemon sends the data of files that programs refer to. These are
+// commands of the program, with replies, whose errors must not tell it about the
+// contents of the file. f is the first chunk and F the next ones, which are
+// ignored unless the transmission they continue is that of the f with the same,
+// random, handle.
 // The other verbs are:
 //   n: give the image with the id i the handle
 //   u: as n, and remove the id and number of the image, the handle can be zero

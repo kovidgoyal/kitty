@@ -609,7 +609,7 @@ func private_command(sb *strings.Builder, verb byte, handle uint64, keys, payloa
 }
 
 // A new handle, random so that programs cannot guess it
-func new_image_handle() uint64 {
+func NewImageHandle() uint64 {
 	var b [8]byte
 	for {
 		_, _ = rand.Read(b[:]) // never fails
@@ -625,7 +625,7 @@ func (w *state_writer) handle_for(img *graphics_image) uint64 {
 		if w.handles == nil {
 			w.handles = map[*graphics_image]uint64{}
 		}
-		ans = new_image_handle()
+		ans = NewImageHandle()
 		w.handles[img] = ans
 	}
 	return ans
@@ -1097,7 +1097,18 @@ func (w *state_writer) frames_and_animation(gm *graphics_manager, img *graphics_
 // later
 func (w *state_writer) defers(gm *graphics_manager, img *graphics_image) bool {
 	// a=f does not support indexed colors
-	if w.min_deferred_size < 0 || img.indexed_px_sz != 0 || !img.root_frame_data_loaded {
+	if img.indexed_px_sz != 0 || !img.root_frame_data_loaded {
+		return false
+	}
+	// A frame that is added over a transient one becomes transient, so one that
+	// is not, as the other was made transient later, can only be restored by
+	// filling it
+	if slices.ContainsFunc(img.extra_frames, func(f graphics_frame) bool {
+		return !f.transient && f.base_frame_id != 0 && img.frame_chain_is_transient(img.frame_for_id(f.base_frame_id))
+	}) {
+		return gm.has_frame_data(img, &img.root_frame)
+	}
+	if w.min_deferred_size < 0 {
 		return false
 	}
 	size := 0
@@ -1644,7 +1655,7 @@ func (w *state_writer) unfinished_transmission(gm *graphics_manager, is_other_sc
 		case first && is_other_screen:
 			private_command(&w.sb, 'c', handle, graphics_command_keys(&g), chunk)
 		case first && g.Handle_verb == 'f':
-			private_command(&w.sb, 'f', 0, graphics_command_keys(&g), chunk)
+			private_command(&w.sb, 'f', g.Image_handle, graphics_command_keys(&g), chunk)
 		case first:
 			fmt.Fprintf(&w.sb, "\x1b_G%s;%s\x1b\\", graphics_command_keys(&g), chunk)
 		case is_other_screen:

@@ -329,7 +329,8 @@ func (self *graphics_manager) handle_add_command(g *GraphicsCommand, payload []b
 	if data_fmt == 0 {
 		data_fmt = graphics_format_rgba
 	}
-	init_img := !(tt == 'd' && ld.loading_for.image_id != 0)
+	// the f private command starts a transmission, as that of a file does
+	init_img := !(tt == 'd' && g.Handle_verb != 'f' && ld.loading_for.image_id != 0)
 	var img *graphics_image
 	if init_img {
 		ld.loading_for = image_and_frame{}
