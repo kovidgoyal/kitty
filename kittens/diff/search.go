@@ -20,11 +20,12 @@ var _ = fmt.Print
 type Search struct {
 	pat     *regexp.Regexp
 	matches map[ScrollPos][]Span
+	count   int
 }
 
-func (self *Search) Len() int { return len(self.matches) }
+func (self *Search) Len() int { return self.count }
 
-func (self *Search) find_matches_in_lines(clean_lines []string, origin int, send_result func(screen_line, offset, size int)) {
+func (self *Search) find_matches_in_lines(clean_lines []string, origin int, send_result func(screen_line, offset, size int, first bool)) {
 	lengths := utils.Map(func(x string) int { return len(x) }, clean_lines)
 	offsets := make([]int, len(clean_lines))
 	cell_lengths := utils.Map(wcswidth.Stringwidth, clean_lines)
@@ -59,6 +60,8 @@ func (self *Search) find_matches_in_lines(clean_lines []string, origin int, send
 		if start_line > -1 {
 			end_line := find_pos(end - 1)
 			if end_line > -1 {
+				// A single match can have a visible span on several wrapped rows.
+				first := true
 				for i := start_line; i <= end_line; i++ {
 					cell_start := 0
 					if i == start_line {
@@ -70,7 +73,10 @@ func (self *Search) find_matches_in_lines(clean_lines []string, origin int, send
 						byte_offset := end - offsets[i]
 						cell_end = wcswidth.Stringwidth(clean_lines[i][:byte_offset])
 					}
-					send_result(i, origin+cell_start, cell_end-cell_start)
+					if cell_end > cell_start {
+						send_result(i, origin+cell_start, cell_end-cell_start, first)
+						first = false
+					}
 				}
 			}
 		}
@@ -78,7 +84,7 @@ func (self *Search) find_matches_in_lines(clean_lines []string, origin int, send
 
 }
 
-func (self *Search) find_matches_in_line(line *LogicalLine, margin_size, cols int, send_result func(screen_line, offset, size int)) {
+func (self *Search) find_matches_in_line(line *LogicalLine, margin_size, cols int, send_result func(screen_line, offset, size int, first bool)) {
 	half_width := cols / 2
 	right_offset := half_width + margin_size
 	left_clean_lines, right_clean_lines := make([]string, len(line.screen_lines)), make([]string, len(line.screen_lines))
@@ -104,6 +110,7 @@ func (self *Search) search(logical_lines *LogicalLines) {
 	margin_size := logical_lines.margin_size
 	cols := logical_lines.columns
 	self.matches = make(map[ScrollPos][]Span)
+	self.count = 0
 	ctx := images.Context{}
 	mutex := sync.Mutex{}
 	if err := ctx.SafeParallel(0, logical_lines.Len(), func(nums <-chan int) {
@@ -112,13 +119,14 @@ func (self *Search) search(logical_lines *LogicalLines) {
 			if line.line_type == EMPTY_LINE || line.line_type == IMAGE_LINE {
 				continue
 			}
-			self.find_matches_in_line(line, margin_size, cols, func(screen_line, offset, size int) {
-				if size > 0 {
-					mutex.Lock()
-					defer mutex.Unlock()
-					pos := ScrollPos{i, screen_line}
-					self.matches[pos] = append(self.matches[pos], Span{offset, offset + size - 1})
+			self.find_matches_in_line(line, margin_size, cols, func(screen_line, offset, size int, first bool) {
+				mutex.Lock()
+				defer mutex.Unlock()
+				if first {
+					self.count++
 				}
+				pos := ScrollPos{i, screen_line}
+				self.matches[pos] = append(self.matches[pos], Span{offset, offset + size - 1})
 			})
 		}
 	}); err != nil {

@@ -27,14 +27,40 @@ func TestDiffSearchFindMatches(t *testing.T) {
 	} {
 		s := &Search{pat: regexp.MustCompile(tc.pat)}
 		var actual [][3]int
-		s.find_matches_in_lines(tc.lines, tc.origin, func(screen_line, offset, size int) {
-			if size > 0 {
-				actual = append(actual, [3]int{screen_line, offset, size})
-			}
+		s.find_matches_in_lines(tc.lines, tc.origin, func(screen_line, offset, size int, _ bool) {
+			actual = append(actual, [3]int{screen_line, offset, size})
 		})
 		if diff := cmp.Diff(tc.expected, actual); diff != "" {
 			t.Errorf("Unexpected matches for %#v in %#v:\n%s", tc.pat, tc.lines, diff)
 		}
+	}
+}
+
+//kitty:race
+func TestDiffSearchMatchCount(t *testing.T) {
+	row := func(left, right string) *ScreenLine {
+		return &ScreenLine{left: HalfScreenLine{marked_up_text: left}, right: HalfScreenLine{marked_up_text: right}}
+	}
+	s := &Search{pat: regexp.MustCompile("foo")}
+	check := func(want, rows int, lines ...*ScreenLine) {
+		t.Helper()
+		s.search(&LogicalLines{columns: 80, lines: []*LogicalLine{{screen_lines: lines}}})
+		if s.Len() != want || len(s.matches) != rows {
+			t.Errorf("Got %d matches on %d rows, want %d on %d", s.Len(), len(s.matches), want, rows)
+		}
+	}
+	check(2, 1, row("foo foo", ""))
+	check(2, 1, row("foo", "foo"))
+	check(1, 2, row("fo", ""), row("o", ""))
+	check(1, 1, row("foo", "")) // the same text after a resize
+	check(0, 0, row("bar", ""))
+
+	s.search(&LogicalLines{columns: 80, lines: []*LogicalLine{
+		{screen_lines: []*ScreenLine{row("foo", "")}},
+		{screen_lines: []*ScreenLine{row("", "foo foo")}},
+	}})
+	if s.Len() != 3 {
+		t.Errorf("Got %d matches across two logical lines, want 3", s.Len())
 	}
 }
 
