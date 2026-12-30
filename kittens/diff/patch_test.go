@@ -37,6 +37,54 @@ func TestDiffWithCarriageReturns(t *testing.T) {
 	}
 }
 
+func TestDiffIgnoresGitSettings(t *testing.T) {
+	if GitExe() == "git" {
+		t.Skip("git not available")
+	}
+	orig_diff_cmd := diff_cmd
+	defer func() { conf, diff_cmd = nil, orig_diff_cmd }()
+	for name, tc := range map[string]struct{ attributes, config, left, right string }{
+		"textconv": {
+			"* diff=twice", "[diff \"twice\"]\n\ttextconv = sed -e p", "one\ntwo\n", "one\nthree\n",
+		},
+		"binary attribute": {"* -diff", "", "one\ntwo\n", "one\nthree\n"},
+		"suppressBlankEmpty": {
+			"", "[diff]\n\tsuppressBlankEmpty = true", "one\ntwo\n\n", "one\nthree\n\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conf = NewConfig()
+			init_caches()
+			if err := set_diff_command("git"); err != nil {
+				t.Fatal(err)
+			}
+			tdir := t.TempDir()
+			t.Setenv("HOME", tdir)
+			t.Setenv("XDG_CONFIG_HOME", tdir)
+			left, right := filepath.Join(tdir, "left"), filepath.Join(tdir, "right")
+			if err := os.Mkdir(filepath.Join(tdir, "git"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for path, data := range map[string]string{
+				filepath.Join(tdir, "git", "attributes"): tc.attributes + "\n",
+				filepath.Join(tdir, "git", "config"):     tc.config + "\n",
+				left:                                     tc.left, right: tc.right,
+			} {
+				if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			patch, err := do_diff(left, right, 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if patch.added_count != 1 || patch.removed_count != 1 {
+				t.Fatalf("unexpected number of changed lines: +%d -%d", patch.added_count, patch.removed_count)
+			}
+		})
+	}
+}
+
 func TestWordDiffCenter(t *testing.T) {
 	re := regexp.MustCompile(`\S+`)
 	many_words := strings.Repeat("a ", 100000)

@@ -23,7 +23,10 @@ import (
 
 var _ = fmt.Print
 
-const GIT_DIFF = `git diff --no-color --no-ext-diff --exit-code -U_CONTEXT_ --no-index --`
+// The hunks must be of the files as they are drawn, so ignore the git settings
+// and attributes that hide or convert text, or leave out the space at the start
+// of empty context lines.
+const GIT_DIFF = `git -c diff.suppressBlankEmpty=false diff --no-color --no-ext-diff --no-textconv --text --exit-code -U_CONTEXT_ --no-index --`
 const DIFF_DIFF = `diff -p -U _CONTEXT_ --`
 
 var diff_cmd []string
