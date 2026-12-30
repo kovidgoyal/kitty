@@ -164,6 +164,8 @@ the terminal will send an error response like::
     ← action=status id=someid file_id=f1 status=ENOENT: Does not exist
 
 Here, ``file_id`` is the same as was sent by the client in its initial query.
+If the error is for something inside a requested directory, the ``name`` field is
+set to its absolute path.
 
 Now, the client can send requests for file data using the paths sent by the
 terminal emulator::

@@ -102,14 +102,15 @@ def iter_file_metadata(file_specs: Iterable[tuple[str, str]]) -> Iterator[Union[
         return ans
 
     def add_dir(ftc: FileTransmissionCommand) -> None:
+        # Things that are removed while scanning are skipped
         try:
             lr = os.listdir(ftc.name)
-        except OSError:
+        except FileNotFoundError:
             return
         for entry in lr:
             try:
                 child_ftc = make_ftc(os.path.join(ftc.name, entry), spec_id, parent=ftc.status)
-            except (ValueError, OSError):
+            except (ValueError, FileNotFoundError):
                 continue
             if child_ftc.ftype is FileType.directory:
                 add_dir(child_ftc)
@@ -136,7 +137,11 @@ def iter_file_metadata(file_specs: Iterable[tuple[str, str]]) -> Iterator[Union[
             yield TransmissionError(file_id=spec_id, code='EINVAL', msg='Not a valid filetype')
             continue
         if ftc.ftype is FileType.directory:
-            add_dir(ftc)
+            try:
+                add_dir(ftc)
+            except OSError as err:
+                errname = errno.errorcode.get(err.errno, 'EFAIL') if err.errno is not None else 'EFAIL'
+                yield TransmissionError(file_id=spec_id, code=errname, msg='Failed to read directory', name=err.filename or ftc.name)
 
     def resolve_symlink(ftc: FileTransmissionCommand) -> FileTransmissionCommand:
         if ftc.ftype is FileType.symlink:
