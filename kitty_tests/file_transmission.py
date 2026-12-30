@@ -953,6 +953,24 @@ class TestFileTransmission(BaseTest):
         self.ae((dest / 'kept').read_bytes(), b'new')
         self.ae((dest / 'removed').read_bytes(), b'original')
 
+    def test_transfer_receive_unreadable_subdirectory(self):
+        self.direction_receive = True
+        src, dest = Path(self.tdir) / 'src', Path(self.tdir) / 'dest'
+        locked = src / 'locked'
+        locked.mkdir(parents=True)
+        (src / 'readable').write_bytes(b'data')
+        locked.chmod(0)
+        try:
+            if os.access(locked, os.R_OK):
+                self.skipTest('Permissions are not enforced')
+            with self.run_kitten([str(src), str(dest)]) as pty, pty:
+                pty.wait_till_child_exits(require_exit_code=1)
+                # the screen wraps long lines
+                self.assertIn('src/locked: Permission denied', pty.screen_contents().replace('\n', ''))
+        finally:
+            locked.chmod(0o700)
+        self.assertFalse(dest.exists())
+
     def test_transfer_receive_no_requests_after_cancel(self):
         self.direction_receive = True
         src, dest = Path(self.tdir) / 'source', Path(self.tdir) / 'dest'

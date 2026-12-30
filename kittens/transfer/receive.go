@@ -584,6 +584,9 @@ func (self *receive_progress_tracker) file_written(af *remote_file, amt int64, i
 
 }
 
+// path is empty when it is the spec itself that failed
+type failed_spec struct{ path, status string }
+
 type manager struct {
 	request_id              string
 	file_id_counter         uint64
@@ -592,7 +595,7 @@ type manager struct {
 	dest                    string
 	bypass                  string
 	use_rsync               bool
-	failed_specs            map[int]string
+	failed_specs            map[int]failed_spec
 	spec_counts             map[int]int
 	remote_home             string
 	prefix, suffix          string
@@ -948,7 +951,7 @@ func (self *manager) on_file_transfer_response(ftc *FileTransmissionCommand) (er
 				if fid < 0 || fid >= len(self.spec) {
 					return fmt.Errorf(`Unexpected response from terminal (out-of-range file_id): %s`, ftc.String())
 				}
-				self.failed_specs[fid] = ftc.Status
+				self.failed_specs[fid] = failed_spec{path: ftc.Name, status: ftc.Status}
 			} else {
 				if ftc.Status == `OK` {
 					self.state = state_transferring
@@ -1265,9 +1268,12 @@ func (self *handler) on_file_transfer_response(ftc *FileTransmissionCommand) (er
 	if !transfer_started && self.manager.state == state_transferring {
 		if len(self.manager.failed_specs) > 0 {
 			self.print_err(fmt.Errorf(`Failed to process some sources:`))
-			for spec_id, msg := range self.manager.failed_specs {
-				spec := self.manager.spec[spec_id]
-				self.lp.Println(fmt.Sprintf(`  %s: %s`, utils.SanitizeName(spec), utils.SanitizeText(describe_status(msg))))
+			for spec_id, failure := range self.manager.failed_specs {
+				path := failure.path
+				if path == "" {
+					path = self.manager.spec[spec_id]
+				}
+				self.lp.Println(fmt.Sprintf(`  %s: %s`, utils.SanitizeName(path), utils.SanitizeText(describe_status(failure.status))))
 			}
 			self.abort_with_error(nil)
 			return
@@ -1484,7 +1490,7 @@ func receive_loop(opts *Options, spec []string, dest string) (err error, rc int)
 		ctx: markup.New(true),
 		manager: manager{
 			request_id: random_id(), spec: spec, dest: dest, bypass: opts.PermissionsBypass, use_rsync: opts.TransmitDeltas,
-			failed_specs: make(map[int]string, len(spec)), spec_counts: make(map[int]int, len(spec)),
+			failed_specs: make(map[int]failed_spec, len(spec)), spec_counts: make(map[int]int, len(spec)),
 			suffix: "\x1b\\", cli_opts: opts, files_to_be_transferred: make(map[string]*remote_file),
 		},
 	}

@@ -299,7 +299,8 @@ Detailed list of changes
   spec exactly, as documented
 
 - transfer kitten: Fix receiving hanging when a file is removed or cannot be
-  read after the transfer starts (:pull:`11279`)
+  read after the transfer starts and silently skipping sub-directories that
+  cannot be read (:pull:`11279`, :pull:`11285`)
 
 - Graphics protocol: Fix a memory leak when a window is closed before an image
   sent to it in chunks is complete (:pull:`11284`)
