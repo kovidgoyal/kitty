@@ -233,6 +233,7 @@ free_all_images(GraphicsManager *self) {
 static void
 dealloc(GraphicsManager *self) {
     free_all_images(self);
+    free_load_data(&self->currently_loading);
     free_load_data(&self->private_loading);
     free(self->render_data.item);
     free(self->read_reply.buf);
