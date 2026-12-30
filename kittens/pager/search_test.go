@@ -190,7 +190,9 @@ func TestSearchUnstyledText(t *testing.T) {
 		"\t", "\r", "\b", "x\b", "\x0b", "\x0e", "\x7f", "\x00", "\u0301", "\u200d", "\ufe0f", "\u200f", "👍", "👍🏽", "🇮", "क्", "각", "\u0600", "\u00ad",
 		"\ufffd", "\xff", "\xe4\xb8", "\u0085", "\x1b", "\x1b[", "\x1b[3", "\x1b[5C", "\x1b[2J", "\x1b[1;m", "\x1b[1 m", "\x1b[?1m", "\x1b(0", "\x1bc",
 		"\x1b]8;;", "\x1b]8;x\x1b\\", "\x1b]2;xy\a", "\x1b_Ga=d\x1b\\", "\x1bP1$rxy\x1b\\", "\x1b\\", "\x1b]133;é\a", strings.Repeat("\t", 40),
-		"\x1b[" + strings.Repeat("1;", 1200) + "m", "\x1b]8;;" + strings.Repeat("x", 3000) + "\a"}
+		"\x1b[" + strings.Repeat("1;", 1200) + "m",
+		// the parser accepts 256 parameters and no colon at the start
+		"\x1b[" + strings.Repeat("1;", 255) + "1mxy", "\x1b[" + strings.Repeat("1;", 256) + "1mxy", "\x1b[:1mxy", "\x1b]8;;" + strings.Repeat("x", 3000) + "\a"}
 	texts := func(src *Source, unstyled, invert bool, query string, regex bool, limit int) *Search {
 		t.Helper()
 		s, err := NewSearch(src, query, regex)
@@ -235,7 +237,7 @@ func TestSearchUnstyledText(t *testing.T) {
 		for _, q := range []struct {
 			query         string
 			regex, invert bool
-		}{{"xy", false, false}, {"XY", false, false}, {"k", false, false}, {"世x", false, false}, {".+", true, false}, {".", true, false}, {"x", false, true}, {"$", true, false},
+		}{{"xy", false, false}, {"XY", false, false}, {"1;1", false, false}, {"1m", false, false}, {"k", false, false}, {"世x", false, false}, {".+", true, false}, {".", true, false}, {"x", false, true}, {"$", true, false},
 			{"a b", false, false}, {"x  $", true, false}, {"^", true, false}, {"b*", true, false}, {"^$", true, false}, {"^$", true, true}} {
 			for _, limit := range []int{max_matches, 1 + r.IntN(20)} {
 				a, e := texts(src, true, q.invert, q.query, q.regex, limit), texts(src, false, q.invert, q.query, q.regex, limit)

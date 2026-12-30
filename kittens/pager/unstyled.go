@@ -14,6 +14,9 @@ import (
 // The longest escape code that is skipped, well below the limits of the parser
 const max_skipped_escape_code = 2048
 
+// The most parameters of a CSI code the parser accepts, what follows them is drawn as text
+const max_csi_params = 256
+
 // The number of printable ASCII bytes at the start of data
 func printable_ascii_prefix(data []byte) int {
 	const ones, high = 0x0101010101010101, 0x8080808080808080
@@ -39,11 +42,21 @@ func skippable_escape_code(data []byte) int {
 	}
 	switch data[1] {
 	case '[':
+		// the parser draws what follows a colon at the start as text
+		if data[2] == ':' {
+			return 0
+		}
+		// there is at most one more parameter than there are separators
+		separators := 0
 		for i := 2; i < len(data); i++ {
 			switch c := data[i]; {
 			case c == 'm':
 				return i + 1
-			case (c < '0' || c > '9') && c != ';' && c != ':':
+			case c == ';' || c == ':':
+				if separators++; separators >= max_csi_params {
+					return 0
+				}
+			case c < '0' || c > '9':
 				return 0
 			}
 		}
