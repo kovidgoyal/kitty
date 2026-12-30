@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
@@ -505,7 +506,7 @@ func TestRemoteFileLoginShells(t *testing.T) {
 	// Each of these runs "touch PWNED" in some shell if quoted incorrectly
 	names := []string{
 		`a\'"; touch PWNED; #`, "a\ntouch PWNED\nb", "$(touch PWNED) `touch PWNED` !! * ? ~ {a,b} %s \\0101 \\",
-		"-n \xff\xfe é 123", "trailing newlines\n\n",
+		"-n é 123", "\xff\xfe 123", "trailing newlines\n\n",
 	}
 	// Checked separately as not all the shells that need this may be installed
 	safe := regexp.MustCompile(`^'(?:[A-Za-z0-9/._-]|\\0[0-7]{3})*'$`)
@@ -526,6 +527,10 @@ func TestRemoteFileLoginShells(t *testing.T) {
 			for _, name := range names {
 				remote := filepath.Join(remote_dir, name)
 				if err := os.WriteFile(remote, []byte("original"), 0600); err != nil {
+					// some filesystems, such as those of macOS, only allow UTF-8 names
+					if errors.Is(err, syscall.EILSEQ) && !utf8.ValidString(name) {
+						continue
+					}
 					t.Fatal(err)
 				}
 				master := new_control_master(conn, remote, dest)
