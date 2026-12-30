@@ -405,19 +405,29 @@ class PatchFile:
             self._dest_file = tempfile.NamedTemporaryFile(mode='wb', dir=os.path.dirname(os.path.abspath(self.path)), delete=False)
         return self._dest_file
 
-    def close(self) -> None:
+    def close(self, commit: bool = False) -> None:
+        # When commit is False any data written is discarded, leaving the
+        # destination untouched. Never raises an error in that case.
         if self.closed:
             return
         self.closed = True
-        p = self.patcher
+        p, df = self.patcher, self._dest_file
         del self.block_buffer, self.patcher
-        if self._dest_file is not None and not self._dest_file.closed:
-            self._dest_file.close()
-            p.finish_delta_data()
+        try:
+            if commit and df is not None:
+                df.close()
+                p.finish_delta_data()
+                if self.src_file is not None:
+                    os.replace(df.name, self.path)
+                    df = None
+        finally:
+            if df is not None:
+                with suppress(OSError):
+                    df.close()
+                with suppress(OSError):
+                    os.unlink(df.name)
             if self.src_file is not None:
-                os.replace(self.dest_file.name, self.path)
-        if self.src_file is not None and not self.src_file.closed:
-            self.src_file.close()
+                self.src_file.close()
 
     def tell(self) -> int:
         df = self.dest_file
@@ -500,12 +510,14 @@ class DestFile:
     def __repr__(self) -> str:
         return f'DestFile(name={self.name}, file_id={self.file_id}, actual_file={self.actual_file})'
 
-    def close(self) -> None:
+    def close(self, commit: bool = False) -> None:
         if not self.closed:
             self.closed = True
-            if self.actual_file is not None:
-                self.actual_file.close()
-                self.actual_file = None
+            af, self.actual_file = self.actual_file, None
+            if isinstance(af, PatchFile):
+                af.close(commit)
+            elif af is not None:
+                af.close()
 
     def check_parents(self) -> None:
         # O_NOFOLLOW and friends only protect the final path component. Refuse
@@ -620,7 +632,7 @@ class DestFile:
                 af.write(decompressed)
                 self.bytes_written = af.tell()
             if is_last:
-                self.close()
+                self.close(commit=True)
                 self.apply_metadata()
 
 

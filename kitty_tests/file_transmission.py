@@ -2,6 +2,7 @@
 # License: GPLv3 Copyright: 2021, Kovid Goyal <kovid at kovidgoyal.net>
 
 
+import errno
 import os
 import shutil
 import signal
@@ -12,14 +13,16 @@ import time
 import unittest
 from collections import namedtuple
 from contextlib import contextmanager, suppress
+from io import BytesIO
 from pathlib import Path
 from unittest import mock
 
 from kittens.transfer.rsync import Differ, Hasher, Patcher, parse_ftc
 from kittens.transfer.utils import set_paths
 from kitty.constants import is_macos, kitten_exe
-from kitty.file_transmission import Action, Compression, FileTransmissionCommand, FileType, TransmissionType, ZlibDecompressor
+from kitty.file_transmission import Action, ActiveReceive, Compression, FileTransmissionCommand, FileType, PatchFile, TransmissionType, ZlibDecompressor
 from kitty.file_transmission import TestFileTransmission as FileTransmission
+from kitty.utils import suppress_error_logging
 
 from .base import PTY, BaseTest
 
@@ -78,6 +81,17 @@ def patch_data(data, *patches):
         offset = int(o)
         ans[offset : offset + len(r)] = r
     return bytes(ans), len(patches), total_patch_size
+
+
+def delta_for(signature: bytes, data: bytes) -> bytes:
+    d = Differ()
+    d.add_signature_data(signature)
+    d.finish_signature_data()
+    delta = bytearray()
+    src = BytesIO(data)
+    while d.next_op(src.readinto, delta.extend):
+        pass
+    return bytes(delta)
 
 
 def run_roundtrip_test(self: 'TestFileTransmission', src_data, changed, num_of_patches, total_patch_size):
@@ -240,8 +254,6 @@ class TestFileTransmission(BaseTest):
                 d.add_signature_data(bytes(8) + block_size.to_bytes(4, 'little'))
 
     def test_file_put_differential(self):
-        from kitty.file_transmission import PatchFile
-
         def start_receiving():
             ft = FileTransmission()
             ft.handle_serialized_command(serialized_cmd(action='send'))
@@ -268,22 +280,7 @@ class TestFileTransmission(BaseTest):
         ft = start_receiving()
         ft.handle_serialized_command(serialized_cmd(action='file', file_id='r', name=dest, ftype='regular', ttype='rsync'))
         self.ae(started_ttype(ft), 'rsync')
-        d = Differ()
-        d.add_signature_data(signature_sent(ft))
-        d.finish_signature_data()
-        src = memoryview(after)
-        delta = bytearray()
-
-        def read_into(b):
-            nonlocal src
-            n = min(len(b), len(src))
-            b[:n] = src[:n]
-            src = src[n:]
-            return n
-
-        while d.next_op(read_into, delta.extend):
-            pass
-        chunks = memoryview(bytes(delta))
+        chunks = memoryview(delta_for(signature_sent(ft), after))
         while len(chunks) > 4096:
             ft.handle_serialized_command(serialized_cmd(action='data', file_id='r', data=bytes(chunks[:4096])))
             chunks = chunks[4096:]
@@ -344,6 +341,80 @@ class TestFileTransmission(BaseTest):
         tf.close()
         self.assertPathEqual(os.path.dirname(tf.name), base)
         os.remove(tf.name)
+
+    def test_file_put_differential_aborted(self):
+        base = ''
+        before, after = b'hello world ' * 5000, b'goodbye!' * 5000
+        names = 'a.bin', 'b.bin'
+
+        def start_receiving():
+            nonlocal base
+            base = tempfile.mkdtemp(dir=self.tdir)
+            for name in names:
+                with open(os.path.join(base, name), 'wb') as f:
+                    f.write(before)
+            ft = FileTransmission()
+            ft.handle_serialized_command(serialized_cmd(action='send'))
+            deltas = []
+            for name in names:
+                ft.test_responses = []
+                ft.handle_serialized_command(serialized_cmd(action='file', file_id=name, name=os.path.join(base, name), ftype='regular', ttype='rsync'))
+                deltas.append(delta_for(b''.join(r['data'] for r in ft.test_responses if r.get('action') == 'data'), after))
+            ft.test_responses = []
+            return ft, deltas
+
+        def send(ft, name, data, action='data'):
+            ft.handle_serialized_command(serialized_cmd(action=action, file_id=name, data=data))
+
+        def assert_untouched(*untouched):
+            self.ae(sorted(names_in(base)), sorted(names))
+            for name in untouched:
+                with open(os.path.join(base, name), 'rb') as f:
+                    self.ae(f.read(), before)
+
+        # canceling is acknowledged and discards all partially received files,
+        # whether or not the data received so far ends in the middle of an operation
+        for end in (2048, -1, None):
+            with self.subTest(end=end):
+                ft, deltas = start_receiving()
+                for name, delta in zip(names, deltas):
+                    send(ft, name, delta[:end])
+                self.assertGreater(len(tuple(names_in(base))), len(names))
+                ft.handle_serialized_command(serialized_cmd(action='cancel'))
+                self.ae([r['status'] for r in ft.test_responses if r['status'] != 'PROGRESS'], ['CANCELED'])
+                self.assertFalse(ft.active_receives)
+                assert_untouched(*names)
+
+        # a file that fails is discarded without affecting the others
+        def truncated(ft, delta):
+            send(ft, names[0], delta[:-1], 'end_data')
+
+        def corrupted(ft, delta):
+            send(ft, names[0], delta[:-1] + bytes([delta[-1] ^ 1]), 'end_data')
+
+        def disk_full(ft, delta):
+            send(ft, names[0], delta[:2048])
+            with mock.patch.object(PatchFile, 'write_to_dest', side_effect=OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))):
+                send(ft, names[0], delta[2048:], 'end_data')
+
+        for fail in (truncated, corrupted, disk_full):
+            with self.subTest(fail=fail.__name__), suppress_error_logging():
+                ft, deltas = start_receiving()
+                fail(ft, deltas[0])
+                self.assertNotIn(ft.test_responses[-1]['status'], ('OK', 'PROGRESS'))
+                assert_untouched(*names)
+                send(ft, names[1], deltas[1], 'end_data')
+                self.ae(ft.test_responses[-1]['status'], 'OK')
+                assert_untouched(names[0])
+                with open(os.path.join(base, names[1]), 'rb') as f:
+                    self.ae(f.read(), after)
+
+        # a transfer that is dropped without being canceled is discarded as well
+        ft, deltas = start_receiving()
+        for name, delta in zip(names, deltas):
+            send(ft, name, delta[:2048])
+        ft.drop_receive('test')
+        assert_untouched(*names)
 
     def test_file_put_via_planted_symlink(self):
         def start_receiving():
@@ -1077,6 +1148,29 @@ class TestFileTransmission(BaseTest):
                 with open(os.path.join(dest, b'src', name), 'rb') as f:
                     self.ae(f.read(), b'data')
                 self.ae(os.readlink(os.path.join(dest, b'src', b'sym')), target)
+
+    def test_transfer_send_deltas_canceled(self):
+        src, dest = Path(self.tdir) / 'source', Path(self.tdir) / 'dest' / 'file'
+        src.write_bytes(os.urandom(1024 * 1024))
+        dest.parent.mkdir()
+        original = b'original' * 1024
+        dest.write_bytes(original)
+        add_data = ActiveReceive.add_data
+        partial_files = []
+
+        def cancel_after_first_chunk(ar, cmd):
+            ans = add_data(ar, cmd)
+            if not partial_files:
+                partial_files.extend(set(os.listdir(dest.parent)) - {dest.name})
+                pty.write_to_child('\x1b[99;5u')  # ctrl+c
+            return ans
+
+        with mock.patch.object(ActiveReceive, 'add_data', cancel_after_first_chunk):
+            with self.run_kitten(['--transmit-deltas', str(src), str(dest)]) as pty, pty:
+                pty.wait_till_child_exits(require_exit_code=1)
+        self.ae(len(partial_files), 1)
+        self.ae(os.listdir(dest.parent), [dest.name])
+        self.ae(dest.read_bytes(), original)
 
     def test_transfer_send_directories_only(self):
         for confirm_paths in (False, True):
