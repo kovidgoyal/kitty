@@ -39,6 +39,7 @@ Some applications that use the kitty graphics protocol:
 * `mddog <https://github.com/qu8n/mddog>`_ - GitHub-style terminal Markdown viewer with big headings, diagrams, and math
 * `mpv <https://github.com/mpv-player/mpv/commit/874e28f4a41a916bb567a882063dd2589e9234e1>`_ - A video player that can play videos in the terminal
 * `neofetch <https://github.com/dylanaraps/neofetch>`_ - A command line system information tool
+* `Nodecode <https://nodecode.ai>`_ - A coding agent for the terminal that shows the images it looks at inline in the conversation
 * `nvim <https://github.com/neovim/neovim/issues/30889>`__ - A TUI editor that can display images in the terminal
 * `pixcat <https://github.com/mirukana/pixcat>`_ - a third party CLI and python library that wraps the graphics protocol
 * `ranger <https://github.com/ranger/ranger>`_ - a terminal file manager, with image previews
