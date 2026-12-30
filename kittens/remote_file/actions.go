@@ -202,6 +202,35 @@ func (f *file_after_marker) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// quote_for_login_shell quotes path for use as a word in a command line that is
+// parsed by an unknown shell. Every byte that could be special is replaced by
+// \0ooo, which the %b format of printf decodes.
+func quote_for_login_shell(path string) string {
+	ans := strings.Builder{}
+	ans.WriteByte('\'')
+	for _, b := range []byte(path) {
+		switch {
+		case 'a' <= b && b <= 'z', 'A' <= b && b <= 'Z', '0' <= b && b <= '9', strings.IndexByte("/._-", b) > -1:
+			ans.WriteByte(b)
+		default:
+			fmt.Fprintf(&ans, `\0%03o`, b)
+		}
+	}
+	ans.WriteByte('\'')
+	return ans.String()
+}
+
+// remote_command returns the arguments for ssh to run script with sh, with path
+// available to it as $p. ssh has the login shell of the remote user parse them,
+// and shells disagree about quoting: fish treats \' as an escaped quote inside
+// single quotes and csh ends quoted strings at newlines. So script must not
+// contain quotes, other than double quotes, backslashes, newlines or
+// exclamation marks and path is encoded. The period preserves trailing
+// newlines, which $() strips.
+func remote_command(script, path string) []string {
+	return []string{"exec", "sh", "-c", `'p=$(printf "%b." "$1"); ` + script + `'`, "sh", quote_for_login_shell(path)}
+}
+
 // Runs a command that writes the remote file to output
 func (m *ControlMaster) run_download(output, errs io.Writer) (cmdline []string, err error) {
 	if m.conn.Domain != "" {
@@ -210,7 +239,7 @@ func (m *ControlMaster) run_download(output, errs io.Writer) (cmdline []string, 
 			return nil, err
 		}
 		file := &file_after_marker{w: output}
-		cmd.Stdin = strings.NewReader("echo " + strings.TrimSpace(start_of_file) + "; exec cat " + utils.QuoteStringForSH(m.remote_path) + "\n")
+		cmd.Stdin = strings.NewReader("echo " + strings.TrimSpace(start_of_file) + "; exec cat -- " + utils.QuoteStringForSH(m.remote_path) + "\n")
 		cmd.Stdout, cmd.Stderr = file, errs
 		if err = cmd.Run(); err == nil && !file.found {
 			err = fmt.Errorf("no response from the shell in the domain %s", m.conn.Domain)
@@ -218,7 +247,8 @@ func (m *ControlMaster) run_download(output, errs io.Writer) (cmdline []string, 
 		}
 		return cmd.Args, err
 	}
-	argv := append(m.conn.batch_cmd_prefix(), m.conn.Hostname, "cat", shlex.Quote(m.remote_path))
+	argv := append(m.conn.batch_cmd_prefix(), m.conn.Hostname)
+	argv = append(argv, remote_command(`exec cat -- "${p%.}"`, m.remote_path)...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdout, cmd.Stderr = output, errs
 	return argv, cmd.Run()
@@ -239,7 +269,8 @@ func (m *ControlMaster) upload_command(data io.Reader, suppress_output bool) (*e
 	if !suppress_output {
 		prefix = m.conn.batch_cmd_prefix()
 	}
-	argv := append(prefix, m.conn.Hostname, "cat", ">", shlex.Quote(m.remote_path))
+	argv := append(prefix, m.conn.Hostname)
+	argv = append(argv, remote_command(`exec cat > "${p%.}"`, m.remote_path)...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin = data
 	return cmd, func() {}, nil

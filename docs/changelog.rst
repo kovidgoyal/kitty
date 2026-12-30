@@ -248,6 +248,10 @@ Detailed list of changes
   submit what is typed at a shell prompt, open an editor, send escape codes via
   directory names or write to programs via the ssh kitten
 
+- remote_file kitten: Fix a crafted hyperlink being able to run commands on the
+  remote computer, when the login shell there is fish, csh or tcsh and the file
+  is edited, opened or saved
+
 - Fix clicking a ``file://`` URL pointing to another computer opening the local
   file
 

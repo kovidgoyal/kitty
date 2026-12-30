@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -369,7 +370,7 @@ func TestRemoteEditFinalUpload(t *testing.T) {
             exit 0 ;;
         exit) touch "$KITTY_TEST_SSH_CLOSED"; exit 0 ;;
         hostname) printf 'test-host\n'; exit 0 ;;
-        '>')
+        *'cat >'*)
             if [ "$KITTY_TEST_SSH_MODE" != success ]; then cat >/dev/null; exit 255; fi
             cat > "$KITTY_TEST_REMOTE_FILE"; exit $? ;;
     esac
@@ -487,6 +488,59 @@ func TestUploadSkipsSyncedContents(t *testing.T) {
 	write("synced")
 	if err := master.Upload(true); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("upload after a failed upload was skipped: %v", err)
+	}
+}
+
+// TestRemoteFileLoginShells checks that the remote path is not interpreted by
+// the login shell of the remote user
+func TestRemoteFileLoginShells(t *testing.T) {
+	dir := t.TempDir()
+	// Like sshd, have a login shell parse the arguments after the hostname joined with spaces
+	ssh := filepath.Join(dir, "ssh")
+	script := "#!/bin/sh\nwhile [ \"$1\" != test-host ]; do shift; done\nshift\ncd " + shlex.Quote(dir) + " && exec \"$KITTY_TEST_SHELL\" -c \"$*\"\n"
+	if err := os.WriteFile(ssh, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Each of these runs "touch PWNED" in some shell if quoted incorrectly
+	names := []string{
+		`a\'"; touch PWNED; #`, "a\ntouch PWNED\nb", "$(touch PWNED) `touch PWNED` !! * ? ~ {a,b} %s \\0101 \\",
+		"-n \xff\xfe é 123", "trailing newlines\n\n",
+	}
+	for _, shell := range []string{"sh", "bash", "zsh", "dash", "ksh", "fish", "tcsh", "csh"} {
+		exe, err := exec.LookPath(shell)
+		if err != nil {
+			continue
+		}
+		t.Run(shell, func(t *testing.T) {
+			conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/usr/bin/env", "KITTY_TEST_SHELL=" + exe, ssh, "test-host"}}
+			remote_dir := t.TempDir()
+			dest := filepath.Join(remote_dir, "local")
+			for _, name := range names {
+				remote := filepath.Join(remote_dir, name)
+				if err := os.WriteFile(remote, []byte("original"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				master := new_control_master(conn, remote, dest)
+				if err := master.Download(); err != nil {
+					t.Fatalf("%q: %v %s", name, err, master.LastErrorLog)
+				}
+				if q, err := os.ReadFile(dest); err != nil || string(q) != "original" {
+					t.Fatalf("%q: downloaded %q with error: %v", name, q, err)
+				}
+				if err := os.WriteFile(dest, []byte("edited"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := master.Upload(true); err != nil {
+					t.Fatalf("%q: %v %s", name, err, master.LastErrorLog)
+				}
+				if q, err := os.ReadFile(remote); err != nil || string(q) != "edited" {
+					t.Fatalf("%q: uploaded %q with error: %v", name, q, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "PWNED")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("A command in the path was run: %v", err)
+			}
+		})
 	}
 }
 
