@@ -321,6 +321,10 @@ Detailed list of changes
   removed and the file being left without a newline at the end, which broke the
   next setting appended to it (:pull:`11288`)
 
+- :ac:`save_as_session`: Fix environment variables removed with
+  :option:`launch --env` being set to an internal value when the session is
+  loaded
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

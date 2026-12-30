@@ -3468,7 +3468,7 @@ class Window:
                 for k, v in self.creation_spec.env:
                     if k not in ('KITTY_PIPE_DATA',):
                         # Environment values are expanded again when launching the child.
-                        ans.append(f'--env={k}={escape_session_value(v)}')
+                        ans.append(f'--env={k}' if v is DELETE_ENV_VAR else f'--env={k}={escape_session_value(v)}')
             for cs in self.creation_spec.colors:
                 ans.append(f'--color={cs}')
             for wr in self.creation_spec.watchers:

@@ -469,6 +469,7 @@ class TestSessions(BaseTest):
         from kitty.boss import Boss
         from kitty.child import Child
         from kitty.launch import LaunchSpec, get_env
+        from kitty.options.utils import DELETE_ENV_VAR
         from kitty.session import default_save_as_session_opts, save_as_session_part2
         from kitty.tabs import Tab, TabManager
         from kitty.utils import resolve_custom_file
@@ -479,7 +480,7 @@ class TestSessions(BaseTest):
         cmd = ['/bin/true', literal]
         # Watchers are stored as specified by the user, so $$ is a literal $
         watcher = '/watchers/w $$KITTY_SESSION_TEST.py'
-        creation_spec = WindowCreationSpec(cmd=cmd, env=(('SESSION_VALUE', literal),), watchers=(watcher,))
+        creation_spec = WindowCreationSpec(cmd=cmd, env=(('SESSION_VALUE', literal), ('SESSION_REMOVED', DELETE_ENV_VAR)), watchers=(watcher,))
         save_opts = default_save_as_session_opts()
         save_opts.save_only = True
 
@@ -559,6 +560,8 @@ class TestSessions(BaseTest):
                         # Tab._startup() launches session windows without expanding the cwd again
                         child = Child(spec.args, spec.opts.cwd, env=get_env(spec.opts), expand_cwd=False)
                         self.ae((child.cwd, child.env['SESSION_VALUE']), (str(root / name), literal))
+                        # --env=NAME removes the variable
+                        self.assertIs(child.env['SESSION_REMOVED'], DELETE_ENV_VAR)
 
     def test_saved_session_hold_after_ssh(self) -> None:
         from kitty.launch import LaunchSpec, launch
