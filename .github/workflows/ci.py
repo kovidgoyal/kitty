@@ -354,6 +354,7 @@ IGNORED_DEPENDENCY_CVES = [
     'CVE-2026-147483',  # http.client response splitting fixed only in unreleased python and unused by us anyway
     # github.com/nwaples/rardecode/v2
     'CVE-2025-11579',  # rardecode is version 2.2.1, not vulnerable
+    'CVE-2026-120664',  # fixed in as yet unreleased version of openssl
 ]
 
 
