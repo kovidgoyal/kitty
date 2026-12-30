@@ -434,6 +434,9 @@ func (self *Handler) render_diff() (err error) {
 }
 
 func (self *Handler) draw_image(key string, _, starting_row int) {
+	if self.images_resized_to == (graphics.Size{}) {
+		return // would wait for all images to be loaded
+	}
 	image_collection.PlaceImageSubRect(self.lp, key, self.images_resized_to, 0, self.screen_size.cell_height*starting_row, -1, -1)
 }
 

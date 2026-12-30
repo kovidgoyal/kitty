@@ -3,11 +3,16 @@
 package diff
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
+	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 )
 
@@ -130,4 +135,37 @@ func TestChangingContextWhileDiffing(t *testing.T) {
 	if n := h.diff_map[dir+"/left"].all_hunks[0].left_count; n != 9 {
 		t.Fatalf("incorrect number of lines: %d", n)
 	}
+}
+
+func TestDrawingDoesNotWaitForImages(t *testing.T) {
+	defer func(c *graphics.ImageCollection) { image_collection = c }(image_collection)
+	// reading the image blocks until the other end is opened
+	path := filepath.Join(t.TempDir(), "a.png")
+	if err := unix.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	image_collection = graphics.NewImageCollection(path)
+	loaded, drawn := make(chan bool), make(chan bool)
+	go func() {
+		image_collection.LoadAll()
+		close(loaded)
+	}()
+	for image_collection.ResolutionOf(path).Width != -1 {
+		time.Sleep(time.Millisecond)
+	}
+	go func() {
+		(&Handler{}).draw_image(path, 1, 0)
+		close(drawn)
+	}()
+	select {
+	case <-drawn:
+	case <-time.After(5 * time.Second):
+		t.Error("drawing waits for images to be loaded")
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	<-loaded
 }
