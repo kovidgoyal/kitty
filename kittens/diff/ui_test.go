@@ -4,6 +4,7 @@ package diff
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/kovidgoyal/kitty/tools/tui/graphics"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 func TestDiffReadyBeforeTerminalReplies(t *testing.T) {
@@ -43,7 +45,7 @@ func TestDiffReadyBeforeTerminalReplies(t *testing.T) {
 	// some drawing uses the package level loop
 	defer func(c *Config, l *loop.Loop) { conf, lp = c, l }(conf, lp)
 	conf, lp = NewConfig(), h.lp
-	h.collection = &Collection{}
+	h.collection = &Collection{paths_to_highlight: utils.NewSet[string]()}
 	h.init_auto_scroll()
 	h.screen_size.columns, h.screen_size.rows = 80, 24
 	if err = h.on_capabilities_received(loop.TerminalCapabilities{}); err != nil {
@@ -219,5 +221,53 @@ func TestImagesAreResizedAfterLoading(t *testing.T) {
 	handle(<-h.async_results)
 	if _, err = image_lines(path, "", h.screen_size, 5, h.images_resized_to, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHighlightingWaitsForDiffOfManyFiles(t *testing.T) {
+	use_defaults(t)
+	defer func(l *loop.Loop, light bool) {
+		lp, use_light_colors, dark_highlight_started = l, light, false
+	}(lp, use_light_colors)
+	use_light_colors = false
+	create_formatters()
+	for _, num := range []int{2, 100} {
+		dark_highlight_started = false
+		lp, _ = loop.New()
+		h := Handler{lp: lp, async_results: make(chan AsyncResult, 2), terminal_capabilities_received: true}
+		h.screen_size = screen_size{rows: 25, columns: 120, num_lines: 24}
+		h.init_auto_scroll()
+		left, right := t.TempDir(), t.TempDir()
+		for i := range num {
+			name := fmt.Sprintf("%d.py", i)
+			write_file(t, left, name, "a = 1\n")
+			write_file(t, right, name, "a = 2\n")
+		}
+		c, err := create_collection(left, right)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = h.handle_async_result(AsyncResult{rtype: COLLECTION, collection: c}); err != nil {
+			t.Fatal(err)
+		}
+		if dark_highlight_started != (num == 2) {
+			t.Fatalf("highlighting started for %d files: %v", num, dark_highlight_started)
+		}
+		// the files on screen are highlighted before the rest
+		for num_left := utils.IfElse(num == 2, 1, 2); num_left > 0; {
+			seen := <-h.async_results
+			if seen.rtype == HIGHLIGHT {
+				num_left--
+			}
+			if err = h.handle_async_result(seen); err != nil {
+				t.Fatal(err)
+			}
+			if seen.rtype == DIFF && num == 100 {
+				visible, rest := h.files_to_highlight()
+				if len(visible)+len(rest) != 2*num || !slices.Contains(visible, left+"/0.py") || !slices.Contains(visible, right+"/0.py") || slices.Contains(visible, left+"/99.py") {
+					t.Fatalf("incorrect files to highlight first: %v", visible)
+				}
+			}
+		}
 	}
 }
