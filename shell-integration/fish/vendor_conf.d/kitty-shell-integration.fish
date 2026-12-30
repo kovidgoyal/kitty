@@ -10,9 +10,6 @@ if set -q KITTY_FISH_XDG_DATA_DIR
             set --erase --global XDG_DATA_DIRS[$index]
             test -n "$XDG_DATA_DIRS" || set --erase --global XDG_DATA_DIRS
         end
-        if set -q XDG_DATA_DIRS
-            set --global --export --unpath XDG_DATA_DIRS "$XDG_DATA_DIRS"
-        end
     end
     set --erase KITTY_FISH_XDG_DATA_DIR
 end
