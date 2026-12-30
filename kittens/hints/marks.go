@@ -421,7 +421,7 @@ func url_pattern(prefixes, excluded_characters string) string {
 	return fmt.Sprintf(`(?:%s)://%s`, prefixes, rest)
 }
 
-func functions_for(opts *Options) (pattern string, post_processors []PostProcessorFunc, group_processors []GroupProcessorFunc, err error) {
+func functions_for(opts *Options) (pattern string, post_processors []PostProcessorFunc, group_processors []GroupProcessorFunc, next_part next_part_func, err error) {
 	switch opts.Type {
 	case "url":
 		var url_prefixes *utils.Set[string]
@@ -450,13 +450,16 @@ func functions_for(opts *Options) (pattern string, post_processors []PostProcess
 		prefixes := strings.Join(utils.Map(regexp.QuoteMeta, url_prefixes.AsSlice()), "|")
 		pattern = url_pattern(prefixes, url_excluded_characters)
 		post_processors = append(post_processors, PostProcessorMap()["url"])
+		next_part = parts_for_urls(url_prefixes)
 	case "path":
 		pattern = path_regex()
+		next_part = parts_for_paths(false)
 		post_processors = append(post_processors, PostProcessorMap()["brackets"], PostProcessorMap()["quotes"])
 	case "line":
 		pattern = "(?m)^\\s*(.+)[\\s\x00]*$"
 	case "hash":
 		pattern = "[0-9a-f][0-9a-f\r]{6,127}"
+		next_part = runs_of_bytes("\r0123456789abcdef", true, func(x string) bool { return len(x) > 6 })
 	case "ip":
 		pattern = (
 		// IPv4 with no validation
@@ -464,11 +467,13 @@ func functions_for(opts *Options) (pattern string, post_processors []PostProcess
 			// IPv6 with no validation, optionally ending in an IPv4 address
 			`(?:[a-fA-F0-9]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[a-fA-F0-9]{0,4}))`)
 		post_processors = append(post_processors, PostProcessorMap()["ip"])
+		next_part = runs_of_bytes(".:0123456789abcdefABCDEF", true, func(x string) bool { return strings.ContainsAny(x, ".:") })
 	default:
 		pattern = opts.Regex
 		if opts.Type == "linenum" {
 			if pattern == kitty.HintsDefaultRegex {
 				pattern = default_linenum_regex()
+				next_part = parts_for_paths(true)
 			}
 			post_processors = append(post_processors, PostProcessorMap()["brackets"], PostProcessorMap()["quotes"])
 			group_processors = append(group_processors, linenum_group_processor)
@@ -568,13 +573,90 @@ func ascii_word_proxy(text string) (proxy string, byte_offsets []int) {
 	return string(buf), append(byte_offsets, len(text))
 }
 
-func find_all_matches_stdlib(re *regexp.Regexp, text string, unicode_word_boundaries bool) (ans []Match) {
+// Finds the next part of text at or after pos that can contain matches, as running a regex over
+// large texts is slow. No match extends outside the parts. The start is negative if there are no more.
+type next_part_func = func(text string, pos int) (start, end int)
+
+// Parts are runs of the specified bytes, or of all others if included is false, that satisfy is_candidate
+func runs_of_bytes(chars string, included bool, is_candidate func(string) bool) next_part_func {
+	var in_run [256]bool
+	for i := range in_run {
+		in_run[i] = (strings.IndexByte(chars, byte(i)) > -1) == included
+	}
+	return func(text string, pos int) (start, end int) {
+		for pos < len(text) {
+			for pos < len(text) && !in_run[text[pos]] {
+				pos++
+			}
+			start = pos
+			for pos < len(text) && in_run[text[pos]] {
+				pos++
+			}
+			if start < pos && is_candidate(text[start:pos]) {
+				return start, pos
+			}
+		}
+		return -1, -1
+	}
+}
+
+// Parts are runs of everything that \S or \r match
+func parts_for_paths(with_line_number bool) next_part_func {
+	return runs_of_bytes("\t\n\f ", false, func(x string) bool {
+		return strings.ContainsAny(x, "/.") && (!with_line_number || strings.Contains(x, ":"))
+	})
+}
+
+// The parts around every ://
+func parts_for_urls(prefixes *utils.Set[string]) next_part_func {
+	max_prefix_len := 0
+	for x := range prefixes.Iterable() {
+		if slices.ContainsFunc([]byte(x), func(ch byte) bool { return ch <= ' ' }) {
+			return nil
+		}
+		max_prefix_len = max(max_prefix_len, len(x))
+	}
+	return func(text string, pos int) (start, end int) {
+		idx := strings.Index(text[pos:], "://")
+		if idx < 0 {
+			return -1, -1
+		}
+		idx += pos
+		start, end = max(pos, idx-max_prefix_len), idx+3
+		for start > pos && !utf8.RuneStart(text[start]) {
+			start--
+		}
+		for end < len(text) && (text[end] > ' ' || text[end] == '\n' || text[end] == '\r') {
+			end++
+		}
+		return
+	}
+}
+
+func find_all_submatches(re *regexp.Regexp, text string, next_part next_part_func) (ans [][]int) {
+	if next_part == nil {
+		return re.FindAllStringSubmatchIndex(text, -1)
+	}
+	for start, end := next_part(text, 0); start > -1; start, end = next_part(text, end) {
+		for _, loc := range re.FindAllStringSubmatchIndex(text[start:end], -1) {
+			for i := range loc {
+				if loc[i] > -1 {
+					loc[i] += start
+				}
+			}
+			ans = append(ans, loc)
+		}
+	}
+	return
+}
+
+func find_all_matches_stdlib(re *regexp.Regexp, text string, unicode_word_boundaries bool, next_part next_part_func) (ans []Match) {
 	haystack, byte_offsets := text, []int(nil)
 	if unicode_word_boundaries {
 		haystack, byte_offsets = ascii_word_proxy(text)
 	}
 	names := re.SubexpNames()
-	for _, loc := range re.FindAllStringSubmatchIndex(haystack, -1) {
+	for _, loc := range find_all_submatches(re, haystack, next_part) {
 		match := Match{Groups: make([]Group, len(names))}
 		for i, name := range names {
 			match.Groups[i] = Group{Name: name, IsNamed: name != ""}
@@ -593,7 +675,7 @@ func find_all_matches_stdlib(re *regexp.Regexp, text string, unicode_word_bounda
 }
 
 func mark(all_matches []Match, post_processors []PostProcessorFunc, group_processors []GroupProcessorFunc, text string, opts *Options) (ans []Mark) {
-	sanitize_pat := regexp.MustCompile("[\r\n\x00]")
+	sanitizer := strings.NewReplacer("\r", "", "\n", "", "\x00", "")
 	for i, m := range all_matches {
 		full_capture := m.Groups[0].LastCapture()
 		match_start, match_end := full_capture.Byte_Offsets.Start, full_capture.Byte_Offsets.End
@@ -613,7 +695,7 @@ func mark(all_matches []Match, post_processors []PostProcessorFunc, group_proces
 		if match_start < 0 {
 			continue
 		}
-		full_match = sanitize_pat.ReplaceAllLiteralString(text[match_start:match_end], "")
+		full_match = sanitizer.Replace(text[match_start:match_end])
 		gd := make(map[string]string, len(m.Groups))
 		for idx, g := range m.Groups {
 			if idx > 0 && g.IsNamed {
@@ -626,7 +708,7 @@ func mark(all_matches []Match, post_processors []PostProcessorFunc, group_proces
 				if s, e := c.Byte_Offsets.Start, c.Byte_Offsets.End; s > -1 && e > -1 {
 					s = max(s, match_start)
 					e = min(e, match_end)
-					gd[g.Name] = sanitize_pat.ReplaceAllLiteralString(text[s:e], "")
+					gd[g.Name] = sanitizer.Replace(text[s:e])
 				}
 			}
 		}
@@ -646,7 +728,7 @@ func mark(all_matches []Match, post_processors []PostProcessorFunc, group_proces
 			ms, me := cp.Byte_Offsets.Start, cp.Byte_Offsets.End
 			match_start = max(match_start, ms)
 			match_end = min(match_end, me)
-			full_match = sanitize_pat.ReplaceAllLiteralString(text[match_start:match_end], "")
+			full_match = sanitizer.Replace(text[match_start:match_end])
 		}
 		if full_match != "" {
 			ans = append(ans, Mark{
@@ -784,7 +866,7 @@ func find_marks(text string, opts *Options, cli_args ...string) (sanitized_text 
 	used_pattern := ""
 
 	run_basic_matching := func() error {
-		pattern, post_processors, group_processors, err := functions_for(opts)
+		pattern, post_processors, group_processors, next_part, err := functions_for(opts)
 		if err != nil {
 			return err
 		}
@@ -796,7 +878,7 @@ func find_marks(text string, opts *Options, cli_args ...string) (sanitized_text 
 				return fmt.Errorf("Failed to compile the regex pattern: %#v with error: %w", pattern, err)
 			}
 			// the proxy text is only valid for patterns that dont reference specific non-ASCII characters
-			matches = find_all_matches_stdlib(r, sanitized_text, opts.Type == "path" || opts.Type == "linenum")
+			matches = find_all_matches_stdlib(r, sanitized_text, opts.Type == "path" || opts.Type == "linenum", next_part)
 		} else {
 			r, err := regexp2.Compile(pattern, regexp2.RE2)
 			if err != nil {

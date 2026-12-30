@@ -181,6 +181,17 @@ Detailed list of changes
 - :ac:`select_tab` and the other actions that show a list to choose from: Show
   the list 100 ms sooner, by not starting Python for it
 
+- Start kittens and ``kitten @`` commands faster
+
+- unicode-input kitten: Open and search for characters by name faster
+
+- pager kitten: Search text that has formatting, hyperlinks, tabs or characters
+  that are not ASCII faster
+
+- hints kitten: Find and draw matches in large amounts of text faster
+
+- Kittens: Draw the screen with fewer, larger writes to the terminal
+
 - Remote control: :option:`kitten @ launch --capture-output` to get the output
   and exit code of a program
 

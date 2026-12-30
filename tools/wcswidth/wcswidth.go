@@ -182,12 +182,60 @@ func (self *WCWidthIterator) CurrentWidth() int {
 	return self.current_width
 }
 
+// If text starts with a complete SGR escape code return its length otherwise zero
+func leading_sgr_length(text string) int {
+	if !strings.HasPrefix(text, "\x1b[") {
+		return 0
+	}
+	for i := 2; i < len(text); i++ {
+		if ch := text[i]; ch == 'm' {
+			return i + 1
+		} else if ch < '0' || ch > ';' {
+			break
+		}
+	}
+	return 0
+}
+
+// The width of text, if it consists only of printable ASCII characters and SGR
+// escape codes, in which case it has no characters that combine or change width.
+// Text wider than max_width is not measured further.
+func SimpleStringwidth(text string, max_width int) (width int, ok bool) {
+	for i := 0; i < len(text); {
+		if ch := text[i]; ' ' <= ch && ch <= '~' {
+			if width++; width > max_width {
+				return width, false
+			}
+			i++
+		} else if n := leading_sgr_length(text[i:]); n > 0 {
+			i += n
+		} else {
+			return 0, false
+		}
+	}
+	return width, true
+}
+
 func Stringwidth(text string) int {
+	if ans, ok := SimpleStringwidth(text, len(text)); ok {
+		return ans
+	}
 	w := CreateWCWidthIterator()
 	return w.Parse(utils.UnsafeStringToBytes(text))
 }
 
 func StripEscapeCodes(text string) string {
+	if width, ok := SimpleStringwidth(text, len(text)); ok {
+		if width == len(text) {
+			return text
+		}
+		ans := make([]byte, 0, width)
+		for n := strings.IndexByte(text, 0x1b); n >= 0; n = strings.IndexByte(text, 0x1b) {
+			ans = append(ans, text[:n]...)
+			text = text[n+leading_sgr_length(text[n:]):]
+		}
+		return utils.UnsafeBytesToString(append(ans, text...))
+	}
 	out := strings.Builder{}
 	out.Grow(len(text))
 

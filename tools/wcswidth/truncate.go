@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
@@ -105,6 +106,11 @@ func (self *truncate_iterator) parse(b []byte) (ans int, width int) {
 func TruncateToVisualLengthWithWidth(text string, length int) (truncated string, width_of_truncated int) {
 	if length < 1 {
 		return text[:0], 0
+	}
+	if width, ok := SimpleStringwidth(text, length); ok {
+		return text, width
+	} else if width > length && !strings.Contains(text[:length+1], "\x1b") {
+		return text[:length], length
 	}
 	t := create_truncate_iterator()
 	t.limit = length

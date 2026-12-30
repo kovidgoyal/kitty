@@ -125,19 +125,19 @@ func (self *Command) Validate() error {
 			}
 		}
 	}
-	seen_flags := make(map[string]bool)
-
-	self.option_map = make(map[string]*Option, 128)
+	num_options := len(self.AllOptions())
+	seen_flags := make(map[Alias]bool, 2*num_options)
+	self.option_map = make(map[string]*Option, num_options+2) // +2 for Help and Version
 	validate_options := func(opt *Option) error {
 		if self.option_map[opt.Name] != nil {
 			return &ParseError{Message: fmt.Sprintf("The option :yellow:`%s` occurs twice inside %s", opt.Name, self.Name)}
 		}
 		for _, a := range opt.Aliases {
-			q := a.String()
-			if seen_flags[q] {
-				return &ParseError{Message: fmt.Sprintf("The option :yellow:`%s` occurs twice inside %s", q, self.Name)}
+			a.IsUnset = false
+			if seen_flags[a] {
+				return &ParseError{Message: fmt.Sprintf("The option :yellow:`%s` occurs twice inside %s", a.String(), self.Name)}
 			}
-			seen_flags[q] = true
+			seen_flags[a] = true
 		}
 		self.option_map[opt.Name] = opt
 		return nil
@@ -148,14 +148,14 @@ func (self *Command) Validate() error {
 	}
 
 	if self.option_map["Help"] == nil {
-		if seen_flags["-h"] || seen_flags["--help"] {
+		if seen_flags[Alias{NameWithoutHyphens: "h", IsShort: true}] || seen_flags[Alias{NameWithoutHyphens: "help"}] {
 			return &ParseError{Message: fmt.Sprintf("The --help or -h flags are assigned to an option other than Help in %s", self.Name)}
 		}
 		self.option_map["Help"] = self.Add(OptionSpec{Name: "--help -h", Type: "bool-set", Help: "Show help for this command"})
 	}
 
 	if self.Parent == nil && self.option_map["Version"] == nil {
-		if seen_flags["--version"] {
+		if seen_flags[Alias{NameWithoutHyphens: "version"}] {
 			return &ParseError{Message: fmt.Sprintf("The --version flag is assigned to an option other than Version in %s", self.Name)}
 		}
 		self.option_map["Version"] = self.Add(OptionSpec{Name: "--version", Type: "bool-set", Help: "Show version"})
