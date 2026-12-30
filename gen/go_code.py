@@ -2,7 +2,6 @@
 # License: GPLv3 Copyright: 2022, Kovid Goyal <kovid at kovidgoyal.net>
 
 import argparse
-import bz2
 import io
 import json
 import os
@@ -12,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import zlib
 from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from functools import lru_cache
@@ -1035,24 +1035,22 @@ def generate_textual_mimetypes() -> str:
 
 def write_compressed_data(data: bytes, d: BinaryIO) -> None:
     d.write(struct.pack('<I', len(data)))
-    d.write(bz2.compress(data))
+    d.write(zlib.compress(data, 9))
 
 
 def generate_unicode_names(src: TextIO, dest: BinaryIO) -> None:
-    num_names, num_of_words = map(int, next(src).split())
-    gob = io.BytesIO()
-    gob.write(struct.pack('<II', num_names, num_of_words))
+    # ascending codepoints, then a line per codepoint: " name\t aliases"
+    codepoints, lines = [], []
+    next(src)
     for line in src:
         line = line.strip()
         if line:
             a, aliases = line.partition('\t')[::2]
             cp, name = a.partition(' ')[::2]
-            ename = name.encode()
-            record = struct.pack('<IH', int(cp), len(ename)) + ename
-            if aliases:
-                record += aliases.encode()
-            gob.write(struct.pack('<H', len(record)) + record)
-    write_compressed_data(gob.getvalue(), dest)
+            codepoints.append(int(cp))
+            lines.append(f' {name}\t {aliases}\n' if aliases else f' {name}\n')
+    num = len(codepoints)
+    write_compressed_data(struct.pack(f'<I{num}I', num, *codepoints) + ''.join(lines).encode(), dest)
 
 
 def generate_ssh_kitten_data() -> None:

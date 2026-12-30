@@ -4,6 +4,8 @@ package style
 
 import (
 	"encoding/json"
+	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 
@@ -214,6 +216,25 @@ func TestSGRStateParsing(t *testing.T) {
 		expected := utils.IfElse(n > max_csi_params, "", "1;3")
 		if actual := s.as_sgr(false); actual != expected {
 			t.Fatalf("Parsing SGR with %d parameters gave %q expected %q", n, actual, expected)
+		}
+	}
+}
+
+func TestWrapSimpleText(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	plain := []string{"a", " ", "b1", "  ", "word"}
+	simple := append(plain, "\x1b[31m", "\x1b[m", "\x1b[38:2:1:2:3m", "\x1b[0;1m")
+	all := append(simple, "\x1b[5", "\x1b", "é", "\t", "\n", "宽", "\u0301", "\x1b[3b", "\x7f", "\r", "\x1b[200~", "\x1b]8;;x\x1b\\", "\x9b", "\xc2", "\u00a0")
+	for i := range 30000 {
+		tokens := [][]string{plain, simple, all}[i%3]
+		text := ""
+		for range r.Intn(12) {
+			text += tokens[r.Intn(len(tokens))]
+		}
+		width := 1 + r.Intn(14)
+		expected := new_wrapper(WrapOptions{}, width).wrap_text(text)
+		if actual := WrapTextAsLines(text, width, WrapOptions{}); !slices.Equal(expected, actual) {
+			t.Fatalf("Incorrect wrapping of %#v to width: %d\n%#v != %#v", text, width, expected, actual)
 		}
 	}
 }

@@ -697,7 +697,33 @@ type WrapOptions struct {
 	Indent                  string // indent to add at the start of every line all formatting is cleared for the indent.
 }
 
+// Wrap text consisting only of printable ASCII characters
+func wrap_printable_ascii(text string, width int) []string {
+	ans := make([]string, 0, 1+len(text)/(width/2+1))
+	for len(text) > width {
+		n := width
+		if text[n] != ' ' {
+			if idx := strings.LastIndexByte(text[:n], ' '); idx >= 0 {
+				n = idx + 1
+			}
+		}
+		ans = append(ans, text[:n])
+		text = text[n:]
+	}
+	return append(ans, text)
+}
+
 func WrapTextAsLines(text string, width int, opts WrapOptions) []string {
+	if opts == (WrapOptions{}) {
+		if w, ok := wcswidth.SimpleStringwidth(text, len(text)); ok {
+			if w <= max(2, width) {
+				return []string{text}
+			}
+			if w == len(text) {
+				return wrap_printable_ascii(text, max(2, width))
+			}
+		}
+	}
 	w := new_wrapper(opts, width)
 	return w.wrap_text(text)
 }

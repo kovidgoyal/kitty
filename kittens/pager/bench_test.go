@@ -27,8 +27,12 @@ func BenchmarkSearch(b *testing.B) {
 		src         *Source
 	}{
 		{"miss", "ABSENT", log},
-		// lines that are not plain text, which are laid out to be searched
+		// lines that are text and formatting
 		{"miss_formatted", "ABSENT", bench_source("\x1b[31mLOGLINE\x1b[m "+string(bytes.Repeat([]byte("a"), 46))+"\n", 10<<20)},
+		{"miss_formatted_utf8", "ABSENT", bench_source("\x1b[31m│ журнал\x1b[m "+string(bytes.Repeat([]byte("a"), 46))+"\n", 10<<20)},
+		{"miss_formatted_tabs", "ABSENT", bench_source("\x1b[31mLOGLINE\x1b[m\t"+string(bytes.Repeat([]byte("a"), 46))+"\n", 10<<20)},
+		// lines that are laid out to be searched
+		{"miss_laid_out", "ABSENT", bench_source("\x1b[31mLOGLIN\x1b[me\u0301 "+string(bytes.Repeat([]byte("a"), 46))+"\n", 10<<20)},
 		{"miss_smart_case", "absent", log},
 		{"short_lines", "ABSENT", bench_source("\n", 1<<20)},
 		{"dense", "a", bench_source("a", 1<<20)},

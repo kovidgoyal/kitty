@@ -4,7 +4,7 @@ package utils
 
 import (
 	"bytes"
-	"compress/bzip2"
+	"compress/zlib"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -31,10 +31,7 @@ func ReadAll(r io.Reader, expected_size int) ([]byte, error) {
 }
 
 func ReadCompressedEmbeddedData(raw string) []byte {
-	compressed := UnsafeStringToBytes(raw)
-	uncompressed_size := binary.LittleEndian.Uint32(compressed)
-	r := bzip2.NewReader(bytes.NewReader(compressed[4:]))
-	ans, err := ReadAll(r, int(uncompressed_size))
+	ans, err := ReadAll(ReaderForCompressedEmbeddedData(raw), int(binary.LittleEndian.Uint32(UnsafeStringToBytes(raw))))
 	if err != nil {
 		panic(err)
 	}
@@ -42,5 +39,9 @@ func ReadCompressedEmbeddedData(raw string) []byte {
 }
 
 func ReaderForCompressedEmbeddedData(raw string) io.Reader {
-	return bzip2.NewReader(bytes.NewReader(UnsafeStringToBytes(raw)[4:]))
+	r, err := zlib.NewReader(bytes.NewReader(UnsafeStringToBytes(raw)[4:]))
+	if err != nil {
+		panic(err)
+	}
+	return r
 }

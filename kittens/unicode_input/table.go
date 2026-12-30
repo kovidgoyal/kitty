@@ -179,15 +179,11 @@ func (self *table) layout(rows, cols int) string {
 	}
 	idx_size = len(encode_hint(num - 1))
 
-	parts := make([]cell_data, len(self.codepoints))
-	for i, ch := range self.codepoints {
-		parts[i] = as_parts(i, ch)
-	}
 	longest := 0
 	switch self.mode {
 	case NAME:
-		for _, p := range parts {
-			longest = utils.Max(longest, idx_size+2+len(p.desc)+2)
+		for _, ch := range self.codepoints {
+			longest = max(longest, idx_size+2+len(unicode_names.NameForCodePoint(ch))+2)
 		}
 	default:
 		longest = idx_size + 3
@@ -203,14 +199,8 @@ func (self *table) layout(rows, cols int) string {
 	rows_left := rows
 	// Show the page containing the current item
 	items_per_page := self.num_rows * self.num_cols
-	skip_scroll := self.current_idx - self.current_idx%items_per_page
-
-	for i, cd := range parts {
-		if skip_scroll > 0 {
-			skip_scroll -= 1
-			continue
-		}
-		cell(i, cd)
+	for i := self.current_idx - self.current_idx%items_per_page; i < num; i++ {
+		cell(i, as_parts(i, self.codepoints[i]))
 		output.WriteString("  ")
 		if self.num_cols == 1 || (i > 0 && (i+1)%self.num_cols == 0) {
 			rows_left -= 1

@@ -10,8 +10,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -128,13 +130,13 @@ func TestSearchPlainText(t *testing.T) {
 	// input that is only printable ASCII and newlines is searched without
 	// being laid out, with the same results
 	r := rand.New(rand.NewPCG(9, 10))
-	search := func(src *Source, query string, regex bool, limit int, plain bool) *Search {
+	search := func(src *Source, query string, regex bool, limit int, plain, invert bool) *Search {
 		t.Helper()
 		s, err := NewSearch(src, query, regex)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.limit, s.plain = limit, plain
+		s.limit, s.plain, s.Invert = limit, plain, invert
 		run_search(t, s)
 		return s
 	}
@@ -157,15 +159,15 @@ func TestSearchPlainText(t *testing.T) {
 		}
 		data := b.String()
 		src := new_source(r, 4096, data)
-		if !src.IsPlain(src.generation) {
-			t.Fatalf("%q is not plain", data)
-		}
 		for _, q := range []struct {
-			query string
-			regex bool
-		}{{"xy", false}, {"XY", false}, {"a b", false}, {"x  $", true}, {"^", true}, {"b*", true}} {
+			query         string
+			regex, invert bool
+		}{
+			{query: "xy"}, {query: "XY"}, {query: "a b"}, {"x  $", true, false}, {"^", true, false}, {"b*", true, false},
+			{query: "k"}, {query: "世x"}, {".+", true, false}, {".", true, false}, {"$", true, false}, {"^$", true, false}, {"x", false, true},
+		} {
 			for _, limit := range []int{max_matches, 1 + r.IntN(20)} {
-				a, b := search(src, q.query, q.regex, limit, true), search(src, q.query, q.regex, limit, false)
+				a, b := search(src, q.query, q.regex, limit, true, q.invert), search(src, q.query, q.regex, limit, false, q.invert)
 				if diff := cmp.Diff(b.matches, a.matches); diff != "" {
 					t.Fatalf("%q in %q with a limit of %d:\n%s", q.query, data, limit, diff)
 				}
@@ -175,10 +177,142 @@ func TestSearchPlainText(t *testing.T) {
 			}
 		}
 	}
-	// other input is not plain
-	for _, data := range []string{"a\tb", "a\rb", "\x1b[m", "é", "a\x7f"} {
-		if src := new_source(r, 4096, data); src.IsPlain(src.generation) {
-			t.Fatalf("%q is plain", data)
+}
+
+func TestSearchUnstyledText(t *testing.T) {
+	// lines that are only text and formatting are searched without being
+	// laid out, with the same results
+	r := rand.New(rand.NewPCG(11, 12))
+	common := []string{
+		"a", "xy", "XY ", " ", "  ", "ab x", "\x1b[m", "\x1b[1;31m", "\x1b[38:2:1:2:3m", "\x1b]8;;http://xy.z\x1b\\", "\x1b]8;id=a;xy\a",
+		"\x1b]8;;\x1b\\", "\x1b]133;A\x1b\\", "é", "жы", "─│", "世", "ｋ", "\u212a", "ſ", strings.Repeat("xy", 100), strings.Repeat("世x", 130)}
+	rare := []string{
+		"\t", "\r", "\b", "x\b", "\x0b", "\x0e", "\x7f", "\x00", "\u0301", "\u200d", "\ufe0f", "\u200f", "👍", "👍🏽", "🇮", "क्", "각", "\u0600", "\u00ad",
+		"\ufffd", "\xff", "\xe4\xb8", "\u0085", "\x1b", "\x1b[", "\x1b[3", "\x1b[5C", "\x1b[2J", "\x1b[1;m", "\x1b[1 m", "\x1b[?1m", "\x1b(0", "\x1bc",
+		"\x1b]8;;", "\x1b]8;x\x1b\\", "\x1b]2;xy\a", "\x1b_Ga=d\x1b\\", "\x1bP1$rxy\x1b\\", "\x1b\\", "\x1b]133;é\a", strings.Repeat("\t", 40),
+		"\x1b[" + strings.Repeat("1;", 1200) + "m",
+		// the parser accepts 256 parameters and no colon at the start
+		"\x1b[" + strings.Repeat("1;", 255) + "1mxy", "\x1b[" + strings.Repeat("1;", 256) + "1mxy", "\x1b[:1mxy", "\x1b]8;;" + strings.Repeat("x", 3000) + "\a"}
+	texts := func(src *Source, unstyled, invert bool, query string, regex bool, limit int) *Search {
+		t.Helper()
+		s, err := NewSearch(src, query, regex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if invert {
+			s.invert()
+		}
+		s.limit, s.plain = limit, unstyled
+		run_search(t, s)
+		return s
+	}
+	special := []string{
+		// backspaces to the line above and to the row above in the line
+		"xy\n\bxy\n", strings.Repeat("x", 255) + "ab\b\b\n\nxy\n",
+		// an empty line that is laid out before a newline in an escape code at the end
+		"\x0e\n\x1b]8;;\nxy",
+	}
+	for i := range 200 {
+		var b strings.Builder
+		if i < len(special) {
+			b.WriteString(special[i])
+		}
+		for range utils.IfElse(i < len(special), 0, r.IntN(30)) {
+			for range r.IntN(12) {
+				if r.IntN(20) < i%4 {
+					b.WriteString(rare[r.IntN(len(rare))])
+				} else {
+					b.WriteString(common[r.IntN(len(common))])
+				}
+			}
+			if r.IntN(8) == 0 {
+				b.WriteByte('\r')
+			}
+			b.WriteByte('\n')
+		}
+		if i >= len(special) {
+			b.WriteString([]string{"", "\x1b[m", "xy", "\x1b[3"}[r.IntN(4)])
+		}
+		src := new_source(r, 4096, b.String())
+		for _, q := range []struct {
+			query         string
+			regex, invert bool
+		}{{"xy", false, false}, {"XY", false, false}, {"1;1", false, false}, {"1m", false, false}, {"k", false, false}, {"世x", false, false}, {".+", true, false}, {".", true, false}, {"x", false, true}, {"$", true, false},
+			{"a b", false, false}, {"x  $", true, false}, {"^", true, false}, {"b*", true, false}, {"^$", true, false}, {"^$", true, true}} {
+			for _, limit := range []int{max_matches, 1 + r.IntN(20)} {
+				a, e := texts(src, true, q.invert, q.query, q.regex, limit), texts(src, false, q.invert, q.query, q.regex, limit)
+				if diff := cmp.Diff(e.matches, a.matches); diff != "" {
+					t.Fatalf("%v in %q with a limit of %d:\n%s", q, b.String(), limit, diff)
+				}
+				if a.truncated != e.truncated || !a.truncated && a.searched != e.searched {
+					t.Fatalf("%v in %q with a limit of %d: truncated %v, %v, searched %d, %d", q, b.String(), limit, a.truncated, e.truncated, a.searched, e.searched)
+				}
+			}
+		}
+	}
+}
+
+func TestUnstyledChars(t *testing.T) {
+	// the text of lines that are not laid out is what they have when they are
+	var data strings.Builder
+	var lines []string
+	for ch := rune(0x80); ch < 0x20000; ch++ {
+		if !utf8.ValidRune(ch) {
+			continue
+		}
+		c := string(ch)
+		for _, line := range []string{"a" + c + "b", c + c, " " + c + " ", c + "世"} {
+			if text, _, _, ok := unstyled_text([]byte(line), nil); ok {
+				if string(text) != line {
+					t.Fatalf("the text of %q is %q", line, text)
+				}
+				lines = append(lines, line)
+				data.WriteString(line + "\n")
+			}
+		}
+	}
+	if len(lines) < 0x20000 {
+		t.Fatalf("only %d lines need no layout", len(lines))
+	}
+	src := NewSource()
+	src.Feed([]byte(data.String()))
+	texts, err := line_texts(src, 0, len(lines)-1)
+	if err != nil || len(texts) != len(lines) {
+		t.Fatalf("%d lines not %d: %v", len(texts), len(lines), err)
+	}
+	for i, line := range lines {
+		if texts[i] != line {
+			t.Fatalf("the text of %q is %q when laid out", line, texts[i])
+		}
+	}
+}
+
+func TestSearchKeepsMatchesWithBackspaces(t *testing.T) {
+	// backspaces that can change the rows above, found only late in the
+	// input, do not make the search drop matches it already reported
+	lines := strings.Repeat("xy ........\n", chunk_size/8)
+	long := strings.Repeat("a", search_columns+10) + "\b"
+	for _, data := range []string{
+		lines + long + "\nxy\n",
+		lines + long,
+		// the line with the backspace continues in the next chunk
+		lines[:chunk_size-10] + "\n" + long + "\nxy\n",
+	} {
+		src := NewSource()
+		src.Feed([]byte(data))
+		s, err := NewSearch(src, "xy", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reported := 0
+		s.run(func() bool { return true }, func() {
+			if len(s.matches) < reported {
+				t.Fatalf("the number of matches went from %d to %d", reported, len(s.matches))
+			}
+			reported = len(s.matches)
+		})
+		if expected := strings.Count(data, "xy"); reported != expected {
+			t.Fatalf("%d matches not %d", reported, expected)
 		}
 	}
 }
