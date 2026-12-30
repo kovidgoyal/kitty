@@ -5,13 +5,15 @@
 # In particular, if the original XDG_DATA_DIRS does not exist, it needs to be removed.
 if set -q KITTY_FISH_XDG_DATA_DIR
     if set -q XDG_DATA_DIRS
-        set --global --export --path XDG_DATA_DIRS "$XDG_DATA_DIRS"
-        if set --local index (contains --index "$KITTY_FISH_XDG_DATA_DIR" $XDG_DATA_DIRS)
-            set --erase --global XDG_DATA_DIRS[$index]
-            test -n "$XDG_DATA_DIRS" || set --erase --global XDG_DATA_DIRS
-        end
-        if set -q XDG_DATA_DIRS
-            set --global --export --unpath XDG_DATA_DIRS "$XDG_DATA_DIRS"
+        # Split the paths without changing the path-variable attribute of XDG_DATA_DIRS.
+        set --local --path xdg_data_dirs "$XDG_DATA_DIRS"
+        if set --local index (contains --index "$KITTY_FISH_XDG_DATA_DIR" $xdg_data_dirs)
+            set --erase xdg_data_dirs[$index]
+            if test -n "$xdg_data_dirs"
+                set --global --export XDG_DATA_DIRS "$xdg_data_dirs"
+            else
+                set --erase --global XDG_DATA_DIRS
+            end
         end
     end
     set --erase KITTY_FISH_XDG_DATA_DIR
