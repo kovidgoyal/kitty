@@ -287,6 +287,36 @@ func TestUnstyledChars(t *testing.T) {
 	}
 }
 
+func TestSearchKeepsMatchesWithBackspaces(t *testing.T) {
+	// backspaces that can change the rows above, found only late in the
+	// input, do not make the search drop matches it already reported
+	lines := strings.Repeat("xy ........\n", chunk_size/8)
+	long := strings.Repeat("a", search_columns+10) + "\b"
+	for _, data := range []string{
+		lines + long + "\nxy\n",
+		lines + long,
+		// the line with the backspace continues in the next chunk
+		lines[:chunk_size-10] + "\n" + long + "\nxy\n",
+	} {
+		src := NewSource()
+		src.Feed([]byte(data))
+		s, err := NewSearch(src, "xy", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reported := 0
+		s.run(func() bool { return true }, func() {
+			if len(s.matches) < reported {
+				t.Fatalf("the number of matches went from %d to %d", reported, len(s.matches))
+			}
+			reported = len(s.matches)
+		})
+		if expected := strings.Count(data, "xy"); reported != expected {
+			t.Fatalf("%d matches not %d", reported, expected)
+		}
+	}
+}
+
 func TestSearchLimit(t *testing.T) {
 	// a search stops at the most matches that are kept, and tells there are
 	// more only if there are

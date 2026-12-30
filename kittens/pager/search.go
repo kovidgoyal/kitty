@@ -552,12 +552,52 @@ func (self *Search) run(input_done func() bool, changed func()) {
 	}
 }
 
+// Whether a line of the input has backspaces that can change the rows above
+// it, see can_move_to_row_above(). True also if the input changed.
+func (self *Search) has_backspace_to_row_above(generation uint64, size int64) bool {
+	var partial []byte // the start of a line, which continues in the next chunk
+	for offset := int64(0); offset < size && !self.cancelled.Load(); {
+		data := self.src.DataAt(generation, offset, chunk_size)
+		if data == nil {
+			return true
+		}
+		data = data[:min(int64(len(data)), size-offset)]
+		offset += int64(len(data))
+		for len(data) > 0 {
+			if len(partial) == 0 {
+				// skip to the line of the next backspace, or else to the last line
+				end := bytes.IndexByte(data, '\b')
+				if end < 0 {
+					end = len(data)
+				}
+				data = data[bytes.LastIndexByte(data[:end], '\n')+1:]
+			}
+			idx := bytes.IndexByte(data, '\n')
+			if idx < 0 {
+				partial = append(partial, data...)
+				break
+			}
+			line := data[:idx]
+			if len(partial) > 0 {
+				partial = append(partial, line...)
+				line, partial = partial, partial[:0]
+			}
+			if can_move_to_row_above(line) {
+				return true
+			}
+			data = data[idx+1:]
+		}
+	}
+	return can_move_to_row_above(partial)
+}
+
 // Search all of the input, if it has ended, laying out only the lines for which
 // unstyled_text() fails, which is a lot faster. Returns false if the input changed, or if
 // the text of a line can depend on other lines, because of scaled text or backspaces.
 func (self *Search) run_plain(changed func()) bool {
 	generation, size, num_lines := self.src.State()
-	if self.src.HasScaledText(generation) {
+	// checked before any matches are kept, as run() would start over
+	if self.src.HasScaledText(generation) || self.has_backspace_to_row_above(generation, size) {
 		return false
 	}
 	sc, err := new_line_scanner(self.src, generation)
@@ -635,7 +675,9 @@ func (self *Search) run_plain(changed func()) bool {
 				return true
 			}
 		}
-		if can_move_to_row_above(line_data) || unfinished && bytes.IndexByte(data, '\b') > -1 {
+		// the line can be part of an earlier one, whose backspaces were not
+		// checked together with its
+		if unfinished && bytes.IndexByte(data, '\b') > -1 {
 			return false
 		}
 		last_line := sc.w.last_line()
