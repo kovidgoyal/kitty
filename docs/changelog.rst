@@ -252,6 +252,9 @@ Detailed list of changes
   remote computer, when the login shell there is fish, csh or tcsh and the file
   is edited, opened or saved
 
+- remote_file kitten: Fix a hyperlink to a file whose name is not valid UTF-8
+  reading or overwriting a different file
+
 - Fix clicking a ``file://`` URL pointing to another computer opening the local
   file
 

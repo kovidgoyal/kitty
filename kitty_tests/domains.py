@@ -1557,6 +1557,11 @@ class TestDomains(BaseTest):
                     window.handle_remote_file.reset_mock()
                     Window.open_url(window, f'FILE://{netloc}/a%20b', hyperlink_id)
                     self.ae(window.handle_remote_file.call_args.args[1], '/a b')
+            # replacing bytes that are not UTF-8 would name a different file
+            window.handle_remote_file.reset_mock()
+            Window.open_url(window, 'file:///a%ff', 1)
+            window.handle_remote_file.assert_not_called()
+            boss().show_error.assert_called_once()
             boss().open_url.assert_not_called()
             # text that does not say it is a file is not treated as one
             window.handle_remote_file.reset_mock()

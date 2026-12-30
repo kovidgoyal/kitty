@@ -2118,7 +2118,13 @@ class Window:
         from .utils import host_of_netloc, is_loopback_name
 
         netloc = '' if is_loopback_name(host_of_netloc(purl.netloc)) else purl.netloc
-        self.handle_remote_file(netloc, unquote(purl.path))
+        try:
+            path = unquote(purl.path, errors='strict')
+        except UnicodeDecodeError:
+            # kittens cannot be passed such names, and replacing the invalid bytes would name a different file
+            get_boss().show_error('Could not handle remote file', f'The file name is not valid UTF-8: {purl.path}')
+            return True
+        self.handle_remote_file(netloc, path)
         return True
 
     def handle_remote_path(self, path: str) -> bool:
