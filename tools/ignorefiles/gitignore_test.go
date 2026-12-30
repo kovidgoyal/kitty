@@ -110,6 +110,42 @@ func TestGitignore(t *testing.T) {
 		{`\[!a]`, []ptest{
 			{"[!a]", true}, {"b", false},
 		}},
+		{"a[._-]b", []ptest{
+			{"a.b", true}, {"a_b", true}, {"a-b", true}, {"axb", false},
+		}},
+		{"[-a]", []ptest{
+			{"-", true}, {"a", true}, {"b", false},
+		}},
+		{"[!a-]", []ptest{
+			{"-", false}, {"a", false}, {"b", true},
+		}},
+		{"[a-c-e]", []ptest{
+			{"b", true}, {"-", true}, {"d", false}, {"e", true},
+		}},
+		{"[+--]", []ptest{
+			{"+", true}, {",", true}, {"-", true}, {".", false},
+		}},
+		{`[a\-c]`, []ptest{
+			{"a", true}, {"-", true}, {"b", false}, {"c", true},
+		}},
+		{"[a]-*", []ptest{
+			{"a-x", true}, {"a-*", true}, {"b-x", false},
+		}},
+		{"x[[:digit:]]", []ptest{
+			{"x1", true}, {"xd", false}, {"x:", false},
+		}},
+		{"[![:upper:][:space:]_-]", []ptest{
+			{"a", true}, {"A", false}, {" ", false}, {"_", false}, {"-", false},
+		}},
+		{"[[:digit:]-z]", []ptest{
+			{"1", true}, {"-", true}, {"z", true}, {"a", false},
+		}},
+		{"[[:nope:]]", []ptest{
+			{"n", false}, {":", false}, {"n]", false},
+		}},
+		{"[[:a]", []ptest{
+			{"[", true}, {":", true}, {"a", true}, {"b", false},
+		}},
 	} {
 		p, skipped := CompileGitIgnoreLine(x.line)
 		if skipped {

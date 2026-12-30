@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
@@ -148,24 +149,45 @@ func anchored_full_match(path string, parts []string) bool {
 	return false
 }
 
+// The POSIX character classes, in the syntax used by filepath.Match(). Like
+// git, only ASCII characters are matched.
+var posix_character_classes = map[string]string{
+	"alnum":  `0-9A-Za-z`,
+	"alpha":  `A-Za-z`,
+	"blank":  " \t",
+	"cntrl":  "\x00-\x1f\x7f",
+	"digit":  `0-9`,
+	"graph":  `!-~`,
+	"lower":  `a-z`,
+	"print":  ` -~`,
+	"punct":  "!-/:-@[-`{-~",
+	"space":  " \t\n\r",
+	"upper":  `A-Z`,
+	"xdigit": `0-9A-Fa-f`,
+}
+
 // Convert the character classes in a gitignore glob to the syntax used by
-// filepath.Match(), which negates them only with ^, not ! and needs a leading ]
-// to be escaped.
+// filepath.Match(), which negates them only with ^, not !, needs a leading ]
+// and any - that is not part of a range to be escaped and does not support
+// POSIX classes such as [:alpha:].
 func convert_character_classes(glob string) string {
 	if !strings.Contains(glob, "[") {
 		return glob
 	}
 	ans := strings.Builder{}
-	in_class := false
+	in_class, can_start_range := false, false
 	for i := 0; i < len(glob); i++ {
 		ch := glob[i]
-		ans.WriteByte(ch)
+		is_range := in_class && ch == '-' && can_start_range && i+1 < len(glob) && glob[i+1] != ']'
+		can_start_range = in_class
 		switch {
 		case ch == '\\' && i+1 < len(glob):
 			i++
+			ans.WriteByte(ch)
 			ans.WriteByte(glob[i])
 		case ch == '[' && !in_class:
 			in_class = true
+			ans.WriteByte(ch)
 			if i+1 < len(glob) && (glob[i+1] == '!' || glob[i+1] == '^') {
 				i++
 				ans.WriteByte('^')
@@ -173,9 +195,38 @@ func convert_character_classes(glob string) string {
 			if i+1 < len(glob) && glob[i+1] == ']' {
 				i++
 				ans.WriteString(`\]`)
+				can_start_range = true
 			}
 		case ch == ']':
 			in_class = false
+			ans.WriteByte(ch)
+		case is_range:
+			i++
+			if glob[i] == '\\' && i+1 < len(glob) {
+				i++
+			}
+			_, sz := utf8.DecodeRuneInString(glob[i:])
+			ans.WriteString(`-\` + glob[i:i+sz])
+			i += sz - 1
+			can_start_range = false
+		case ch == '-' && in_class:
+			ans.WriteString(`\-`)
+		case ch == '[' && strings.HasPrefix(glob[i+1:], ":"):
+			name, _, _ := strings.Cut(glob[i+2:], "]")
+			name, is_posix_class := strings.CutSuffix(name, ":")
+			if !is_posix_class {
+				ans.WriteByte(ch)
+				continue
+			}
+			chars, found := posix_character_classes[name]
+			if !found {
+				return "[" // git never matches patterns with unknown classes
+			}
+			ans.WriteString(chars)
+			i += len("[:") + len(name) + len(":]") - 1
+			can_start_range = false
+		default:
+			ans.WriteByte(ch)
 		}
 	}
 	return ans.String()
