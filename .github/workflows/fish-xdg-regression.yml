@@ -9,7 +9,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y fish
+      - name: Build Fish 4.10.0
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake gettext libpcre2-dev libncurses-dev
+          git clone --depth 1 --branch 4.10.0 https://github.com/fish-shell/fish-shell.git /tmp/fish-src
+          cd /tmp/fish-src
+          cargo build --release --locked
+          echo "/tmp/fish-src/target/release" >> "$GITHUB_PATH"
       - name: Check restoration in both variable modes
         shell: bash
         run: |
