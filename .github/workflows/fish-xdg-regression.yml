@@ -1,0 +1,51 @@
+name: Fish XDG regression
+on:
+  push:
+    branches: [fix/fish-xdg-data-dirs]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y fish
+      - name: Check restoration in both variable modes
+        shell: bash
+        run: |
+          fish --version
+          script="$PWD/shell-integration/fish/vendor_conf.d/kitty-shell-integration.fish"
+          # Noninteractive integration exits the shell, so check via an exit event.
+          for mode in path unpath; do
+            for scenario in multiple only absent unmatched; do
+              MODE="$mode" SCENARIO="$scenario" SCRIPT="$script" fish --no-config -c '
+                set -gx KITTY_FISH_XDG_DATA_DIR /kitty
+                switch $SCENARIO
+                  case multiple
+                    set -gx --$MODE XDG_DATA_DIRS /kitty:/usr/share:/opt/share
+                  case only
+                    set -gx --$MODE XDG_DATA_DIRS /kitty
+                  case absent
+                    set -e XDG_DATA_DIRS
+                  case unmatched
+                    set -gx --$MODE XDG_DATA_DIRS /usr/share:/opt/share
+                end
+                function verify --on-event fish_exit
+                  not set -q KITTY_FISH_XDG_DATA_DIR; or exit 1
+                  switch $SCENARIO
+                    case only absent
+                      not set -q XDG_DATA_DIRS; or exit 1
+                    case "*"
+                      test "$XDG_DATA_DIRS" = /usr/share:/opt/share; or exit 1
+                      if test "$MODE" = path
+                        test (count $XDG_DATA_DIRS) -eq 2; or exit 1
+                      else
+                        test (count $XDG_DATA_DIRS) -eq 1; or exit 1
+                      end
+                  end
+                  echo "PASS $MODE $SCENARIO"
+                end
+                source "$SCRIPT"
+              ' | grep -Fx "PASS $mode $scenario"
+            done
+          done
