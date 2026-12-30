@@ -1237,6 +1237,9 @@ class ImageLayer(TypedDict):
     # shifted with and clipped to, zero if none
     smooth_scroll_region: int
 
+class GraphicsManager:
+    image_count: int
+
 class Screen:
     color_profile: ColorProfile
     columns: int
@@ -1516,6 +1519,8 @@ class Screen:
     def bell(self) -> None: ...
     def pause_rendering(self, pause: bool = True, for_how_long_in_ms: int = 100) -> bool: ...
     def copy_images_for_pager(self, src: 'Screen', only_new: bool = False) -> None: ...
+    def images_for_pager(self) -> 'GraphicsManager': ...
+    def use_pager_images(self, images: 'GraphicsManager') -> None: ...
     # Live readers of the lines added to the history, for a live scrollback
     # pager. The lines added after skip more are given to the reader as ANSI
     # text with wrap markers, read returns None when there is no such reader,

@@ -247,7 +247,7 @@ Additionally, you can pipe the contents of the scrollback buffer to an
 arbitrary, command running in a new :term:`window`, :term:`tab` or
 :term:`overlay`. For example::
 
-   map f1 launch --stdin-source=@screen_scrollback --stdin-add-formatting --stdin-add-line-wrap-markers kitten pager --role=scrollback --wrap-markers --follow
+   map f1 launch --stdin-source=@screen_scrollback --stdin-add-formatting --stdin-add-line-wrap-markers --stdin-add-image-placements kitten pager --role=scrollback --wrap-markers --follow
 
 Would open the scrollback buffer in a new :term:`window` when you press the
 :kbd:`F1` key. See :sc:`show_scrollback <show_scrollback>` for details.

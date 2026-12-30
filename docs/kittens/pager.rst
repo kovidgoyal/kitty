@@ -351,7 +351,8 @@ line lists them. The features are:
     screen from the start, if it uses it. kitty then also sends the pager a
     graphics command :code:`a=r` with a token as its payload, that the
     pager can use as the payload of :code:`a=r` commands, to read the data of
-    the images.
+    the images. :option:`launch --stdin-add-image-placements` provides this
+    to a program that is not run as the :opt:`scrollback_pager`.
 
 ``wrap-markers``
     Every row of the screen ends with a :code:`\\r`, followed by a :code:`\\n`

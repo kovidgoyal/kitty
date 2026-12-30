@@ -11,10 +11,11 @@ import zlib
 from base64 import standard_b64encode
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 from io import BytesIO
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from kitty.fast_data_types import base64_decode, base64_encode, load_png_data, shm_unlink, shm_write
 
@@ -1403,6 +1404,71 @@ class TestGraphics(BaseTest):
 
         check(0)
         check(4)
+
+    def test_launch_stdin_image_placements(self):
+        from kitty.boss import Boss
+        from kitty.launch import launch, parse_launch_args
+        from kitty.window import Window
+
+        cw, ch = 10, 20
+        s, dx, dy, put_image, put_ref, layers, rect_eq = put_helpers(self, cw, ch, cols=10, lines=5, scrollback=10)
+
+        def mark(which: str) -> None:
+            parse_bytes(s, f'\x1b]133;{which}\x1b\\'.encode())
+
+        mark('A'), s.draw('$ cmd'), s.carriage_return(), s.linefeed(), mark('C')
+        put_image(s, 10, 20, id=1, cursor_movement=1)
+        s.carriage_return(), s.linefeed(), mark('D'), mark('A')
+        source = SimpleNamespace(id=1, screen=s, child=None)
+        for name in ('as_text', 'cmd_output', 'pipe_data'):
+            setattr(source, name, partial(getattr(Window, name), source))
+        new_window = Mock(creation_spec=None)
+        tab = Mock()
+        boss = Mock(active_window=source, active_window_for_cwd=source, active_tab=tab)
+        boss.process_stdin_source = partial(Boss.process_stdin_source, boss)
+        change_source = b''
+
+        def create_window(**kw: object) -> Mock:
+            parse_bytes(s, change_source)  # as when creating the window resizes the source window
+            new_window.screen = self.create_screen(10, 5, scrollback=10, cell_width=cw, cell_height=ch)
+            return new_window
+
+        tab.new_window.side_effect = create_window
+
+        def run(*args: str) -> tuple[bytes, int]:
+            spec = parse_launch_args(['--stdin-add-image-placements', *args, 'prog'])
+            with patch('kitty.launch.tab_for_window', return_value=tab):
+                launch(boss, spec.opts, spec.args)
+            screen = new_window.screen
+            screen.receive_images_for_pager()
+            return tab.new_window.call_args.kwargs['stdin'] or b'', screen.grman.image_count
+
+        def check(expected: bool, source_name: str) -> None:
+            stdin, num_images = run(f'--stdin-source={source_name}', '--stdin-add-formatting')
+            self.ae((b'\x1b_Ga=p' in stdin, num_images), (expected, int(expected)), source_name)
+
+        for source_name in ('@screen_scrollback', '@last_cmd_output', '@first_cmd_output_on_screen'):
+            check(True, source_name)
+        # scroll the output into the history and visit it
+        parse_bytes(s, b'\r\n' * 5)
+        self.assertTrue(s.scroll_to_prompt(-2))
+        check(True, '@last_visited_cmd_output')
+        check(False, '@screen')
+        check(False, '@alternate_scrollback')
+        parse_bytes(s, b'\x1b[?1049h')
+        check(False, '@screen_scrollback')
+        check(False, '@last_cmd_output')
+        # the other screen is then the main one
+        check(True, '@alternate_scrollback')
+        parse_bytes(s, b'\x1b[?1049l')
+        for args in (('--stdin-source=@screen_scrollback',), ('--stdin-add-formatting', '--type=background')):
+            with self.assertRaises(ValueError):
+                run(*args)
+        # the image is pushed out of the history while the window is created
+        change_source = b'\r\n' * 30
+        check(True, '@screen_scrollback')
+        # the source window no longer places it
+        self.ae(s.images_for_pager().image_count, 0)
 
     def test_scrollback_pager_cmdline(self):
         from kitty.scrollback_pager import KNOWN_FEATURES, parse_scrollback_pager, scrollback_pager_cmdline

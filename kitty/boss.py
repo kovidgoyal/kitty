@@ -343,12 +343,29 @@ def listen_on(spec: str, robust_atexit: Atexit) -> tuple[int, str]:
     return s.fileno(), spec
 
 
-def data_for_at(w: Window | None, arg: str, add_wrap_markers: bool = False) -> str | None:
+def stdin_places_images(w: Window, arg: str) -> bool:
+    # Whether the text of data_for_at() for arg can place the images of w, which only the ANSI text of the main screen
+    # with its history, or of the output of a command on it, can
+    if arg == '@ansi_alternate_scrollback':
+        return w.screen.is_using_alternate_linebuf()
+    return not w.screen.is_using_alternate_linebuf() and arg in (
+        '@ansi',
+        '@ansi_screen_scrollback',
+        '@ansi_first_cmd_output_on_screen',
+        '@ansi_last_cmd_output',
+        '@ansi_last_visited_cmd_output',
+    )
+
+
+def data_for_at(w: Window | None, arg: str, add_wrap_markers: bool = False, add_image_placements: bool = False) -> str | None:
     if not w:
         return None
 
+    add_placements = add_image_placements and stdin_places_images(w, arg)
+
     def as_text(**kw: bool) -> str:
         kw['add_wrap_markers'] = add_wrap_markers
+        kw['add_placements'] = add_placements
         return w.as_text(**kw) if w else ''
 
     if arg == '@selection':
@@ -372,15 +389,15 @@ def data_for_at(w: Window | None, arg: str, add_wrap_markers: bool = False) -> s
     if arg == '@first_cmd_output_on_screen':
         return w.cmd_output(CommandOutput.first_on_screen, add_wrap_markers=add_wrap_markers)
     if arg == '@ansi_first_cmd_output_on_screen':
-        return w.cmd_output(CommandOutput.first_on_screen, as_ansi=True, add_wrap_markers=add_wrap_markers)
+        return w.cmd_output(CommandOutput.first_on_screen, as_ansi=True, add_wrap_markers=add_wrap_markers, add_placements=add_placements)
     if arg == '@last_cmd_output':
         return w.cmd_output(CommandOutput.last_run, add_wrap_markers=add_wrap_markers)
     if arg == '@ansi_last_cmd_output':
-        return w.cmd_output(CommandOutput.last_run, as_ansi=True, add_wrap_markers=add_wrap_markers)
+        return w.cmd_output(CommandOutput.last_run, as_ansi=True, add_wrap_markers=add_wrap_markers, add_placements=add_placements)
     if arg == '@last_visited_cmd_output':
         return w.cmd_output(CommandOutput.last_visited, add_wrap_markers=add_wrap_markers)
     if arg == '@ansi_last_visited_cmd_output':
-        return w.cmd_output(CommandOutput.last_visited, as_ansi=True, add_wrap_markers=add_wrap_markers)
+        return w.cmd_output(CommandOutput.last_visited, as_ansi=True, add_wrap_markers=add_wrap_markers, add_placements=add_placements)
     return None
 
 
@@ -3886,7 +3903,7 @@ class Boss:
     prev_tab = previous_tab
 
     def process_stdin_source(
-        self, window: Window | None = None, stdin: str | None = None, copy_pipe_data: dict[str, Any] | None = None
+        self, window: Window | None = None, stdin: str | None = None, copy_pipe_data: dict[str, Any] | None = None, add_image_placements: bool = False
     ) -> tuple[dict[str, str] | None, bytes | None]:
         w = window or self.active_window
         if not w:
@@ -3897,7 +3914,7 @@ class Boss:
             add_wrap_markers = stdin.endswith('_wrap')
             if add_wrap_markers:
                 stdin = stdin[: -len('_wrap')]
-            stdin = data_for_at(w, stdin, add_wrap_markers=add_wrap_markers)
+            stdin = data_for_at(w, stdin, add_wrap_markers=add_wrap_markers, add_image_placements=add_image_placements)
             if stdin is not None:
                 pipe_data = w.pipe_data(stdin, has_wrap_markers=add_wrap_markers) if w else None
                 if pipe_data:

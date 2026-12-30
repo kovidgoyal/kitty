@@ -9,7 +9,7 @@ from contextlib import suppress
 from copy import copy
 from typing import Any, Literal, NamedTuple, TypedDict
 
-from .boss import Boss
+from .boss import Boss, stdin_places_images
 from .child import BaseChild
 from .cli import parse_args
 from .cli_stub import LaunchCLIOptions
@@ -18,6 +18,7 @@ from .constants import is_wayland
 from .domains import DomainWindow, address_of_domain, is_remote_domain
 from .fast_data_types import (
     COLOR_LAYER_WINDOW,
+    GraphicsManager,
     add_timer,
     current_focused_os_window_id,
     get_boss,
@@ -603,6 +604,21 @@ edges). This is useful if you want to pipe to program that wants to duplicate
 the screen layout of the screen.
 
 
+--stdin-add-image-placements
+type=bool-set
+When using :option:`--stdin-source <launch --stdin-source>` with
+:option:`--stdin-add-formatting <launch --stdin-add-formatting>`, also add the
+escape codes that place the images, and give the images to the new window, for
+programs that support this, such as the :doc:`pager kitten </kittens/pager>`
+with :code:`--role=scrollback`. Other programs must follow the :code:`images`
+feature of :ref:`scrollback pagers <scrollback_pager_features>`. Only the text
+of the main screen with its scrollback, as with :code:`@screen_scrollback`, and
+the output of commands can have images, not for instance :code:`@screen`. Cannot
+be used with types that do not create a window, such as :code:`background`. In
+a window of a :doc:`domain </kittens/daemon>`, the images are lost when kitty
+reattaches to it.
+
+
 --marker
 Create a marker that highlights text in the newly created window. The syntax is
 the same as for the :ac:`toggle_marker` action (see :doc:`/marks`).
@@ -1150,6 +1166,13 @@ def _launch(
     if opts.copy_colors and source_window:
         kw['copy_colors_from'] = source_window
     pipe_data: dict[str, Any] = {}
+    # the images placed by the text given to the new window
+    images: GraphicsManager | None = None
+    if opts.stdin_add_image_placements:
+        if not opts.stdin_add_formatting:
+            raise ValueError('--stdin-add-image-placements requires --stdin-add-formatting')
+        if opts.type in non_window_launch_types:
+            raise ValueError(f'--stdin-add-image-placements cannot be used with --type={opts.type}')
     if opts.stdin_source != 'none':
         q = str(opts.stdin_source)
         if opts.stdin_add_formatting:
@@ -1163,11 +1186,20 @@ def _launch(
                 '@last_visited_cmd_output',
             ):
                 q = f'@ansi_{q[1:]}'
+        images_from: Window | None = None
+        if opts.stdin_add_image_placements:
+            # the active window changes when the new window is created
+            w = source_window or boss.active_window
+            if w is not None and stdin_places_images(w, q):
+                images_from = w
         if opts.stdin_add_line_wrap_markers:
             q += '_wrap'
-        penv, stdin = boss.process_stdin_source(window=source_window, stdin=q, copy_pipe_data=pipe_data)
+        penv, stdin = boss.process_stdin_source(window=source_window, stdin=q, copy_pipe_data=pipe_data, add_image_placements=images_from is not None)
         if stdin:
             kw['stdin'] = stdin
+            if images_from is not None:
+                # copied now, as creating the new window can resize the source window, losing images from it
+                images = images_from.screen.images_for_pager()
             if penv:
                 env.update(penv)
 
@@ -1328,6 +1360,9 @@ def _launch(
             new_window.created_in_session_name = add_to_session
             if opts.stdin_source != 'none' and source_window:
                 new_window.set_text_source(source_window)
+            if images is not None:
+                # given to the program when it is ready, see Window.handle_overlay_ready()
+                new_window.screen.use_pager_images(images)
             if child_death_callback is not None:
                 if process_exit_token:
                     watch_for_held_program_exit(new_window, process_exit_token, child_death_callback)
