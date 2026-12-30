@@ -544,6 +544,9 @@ Field        POSIX (:code:`stat()`)               Windows (:code:`GetFileInforma
 On Windows, the times are converted from ``FILETIME`` as
 ``(filetime - 116444736000000000) * 100``. Note that the Windows ``ChangeTime``
 is *not* the creation time, which some libraries report as ``ctime`` on Windows.
+A ``LastWriteTime`` or ``ChangeTime`` whose ``FILETIME`` value is zero is not
+available. It must be checked for before the conversion, which does not turn it
+into zero.
 
 For example, in a POSIX shell on Linux with GNU coreutils and OpenSSL, for a file
 modified and changed after 1970::
@@ -561,8 +564,20 @@ It **must** then compare all four metadata fields exactly, with no rounding
 or tolerance, both before opening the file, so that a program that does not know
 them cannot cause it to be opened, and with those of the file it has opened,
 before reading any of its data. It **must** also refuse to read the file if its own value of ``ctime`` or
-``file_id`` is zero, meaning that they are not available. Any mismatch is
-reported with the same error as any other failure to read the file, see below.
+``file_id`` is zero, meaning that they are not available. On Windows, it **must**
+likewise refuse if the ``FILETIME`` value of ``ChangeTime`` or ``LastWriteTime``
+is zero. Any mismatch is reported with the same error as any other failure to
+read the file, see below.
+
+On Windows, the metadata can only be read using a handle to the file, so the
+comparison before opening the file is done with a handle that has no access
+rights, that is, one opened with a ``dwDesiredAccess`` of zero. Even that can
+have side effects, for example, it connects to a named pipe. So, before opening
+any handle, the terminal emulator **must** refuse, based only on the text of the
+path, a path that does not start with a drive letter, a colon and a slash or
+backslash, or that has a component which is a reserved device name, such as
+``NUL`` or ``COM1``, with or without an extension. This excludes network (UNC)
+paths and the device namespace.
 
 A program that cannot get one of these fields or the system id, or whose request fails, for
 example because the file changed in between, because it is running on another
@@ -600,10 +615,11 @@ encoded as 64 lower case hexadecimal digits, with the key being the ASCII bytes
 
 ``machine_id`` is the unhashed :ref:`machine id <machine_id>` that is also used by
 the drag and drop protocol. The key is different, so that a hash sent for that
-protocol cannot be used here. ``boot_id`` changes at least every time the
-system boots, so that computers whose image includes a machine id also have
-different system ids, and system ids that become known are only useful for a
-limited time. It is:
+protocol cannot be used here. ``boot_id`` changes every time the system boots,
+so that computers whose image includes a machine id also have different system
+ids, and system ids that become known are only useful for a limited time. Resuming
+from hibernation is not a boot and need not change it, this includes shutdown
+modes that hibernate the kernel, such as Fast Startup on Windows. ``boot_id`` is:
 
 .. tab-set::
 
@@ -623,8 +639,11 @@ limited time. It is:
 
    .. tab-item:: Windows
 
-      Windows has no documented random identifier for a boot, so the terminal
-      emulator provides one, see below
+      The ``Cookie`` field of `KUSER_SHARED_DATA
+      <https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-kuser_shared_data>`__,
+      an unsigned 32-bit integer at the fixed address ``0x7FFE0330`` in every
+      process, as 8 lower case hexadecimal digits, with leading zeros. If it is
+      zero, as it is in Wine, the boot id cannot be read.
 
    .. tab-item:: Other
 
@@ -635,20 +654,15 @@ id cannot be read on a platform that has one, there is no system id. Programs
 **must not** use ``t=F`` then and terminal emulators **must** refuse it, as the
 hash of a missing value is known to everyone.
 
-On Windows, the terminal emulator **must**, before running any programs, create a
-named shared memory object of 33 bytes, with :code:`CreateFileMappingW()`, called
-:file:`Local\tty-graphics-protocol-boot-id`, that only the current user can
-access, and keep it open until it exits. If it did not already exist, the
-terminal emulator writes 32 bytes from a cryptographically secure random number
-generator to it, followed by, only once those are written, a last byte with the value
-one. If it did exist, it was created by another terminal emulator and is used
-unmodified. ``boot_id`` is the first 32 bytes as 64 lower case hexadecimal digits.
-While the last byte is not one, or if the object cannot be opened, there is no
-boot id. Programs only open the object for reading, they **must not** create it. As
-such objects are specific to a login session, programs in other sessions, for
-example, those run via a SSH server on the same computer, have to use ``t=d``.
-Since the object can be replaced once all terminal emulators have exited, a
-program that outlives the terminal it was started in must read it again.
+On Windows, the cookie is a number that the system uses to encode pointers. It is
+random in practice, though this is not documented, and there is no known longer
+random identifier for a boot. Its 32 bits are sufficient, since a program on
+another computer can only check a guess by sending a request to the terminal. The
+``BootId`` field of the same structure **must not** be used instead, as it is only
+a counter, nor the ``BootIdentifier`` from :code:`NtQuerySystemInformation()`, as
+it does not change between boots. In PowerShell, the boot id is::
+
+    [Runtime.InteropServices.Marshal]::ReadInt32([IntPtr]0x7FFE0330).ToString('x8')
 
 
 .. _graphics_verified_tokens:

@@ -625,7 +625,11 @@ is:
    .. tab-item:: Windows
 
       The contents of the :file:`HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography\\MachineGuid`
-      registry key.
+      registry value. 32-bit programs on 64-bit Windows **must** read it with the
+      ``KEY_WOW64_64KEY`` flag, as otherwise they are redirected to a part of the
+      registry that does not have it. The registry stores it as UTF-16, it is
+      hashed as ASCII, without the terminating NUL. If it is missing, empty or
+      not a string, there is no machine id.
 
    .. tab-item:: Other
 
