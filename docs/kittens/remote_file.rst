@@ -54,3 +54,13 @@ is running in a :ref:`domain <domain_files>` on another computer.
 
 Similarly, you can choose to save the file to the local computer or download
 and open it in its default file handler.
+
+You can also choose to *Run on the remote machine*, which opens the file in your
+editor on the remote computer, without downloading it. This is useful for very
+large files, or when your editor and its tools are setup on the remote computer.
+The command to run can be changed for each host, using
+:opt:`remote_file_command <kitten-ssh.remote_file_command>` in :file:`ssh.conf`,
+even if you do not use the ssh kitten.
+
+.. versionadded:: 1.0.0
+   Running on the remote machine

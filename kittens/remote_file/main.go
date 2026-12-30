@@ -106,30 +106,47 @@ func show_error(msg string) {
 }
 
 func ask_action(opts *Options) (string, error) {
+	allowed := "ceos"
+	conn, err := parse_conn_data(opts.SshConnectionData)
+	can_run := err == nil && conn.can_run_on_remote()
+	if can_run {
+		allowed += "r"
+	}
 	draw := func(lp *loop.Loop, ctx *markup.Context) {
+		separator := func() {
+			// In small windows the name of the file must not be scrolled off the screen
+			if sz, err := lp.ScreenSize(); err != nil || sz.HeightCells > 20 {
+				lp.Println()
+			}
+		}
 		hostname := utils.SanitizeName(opts.Hostname)
 		if hostname == "" {
 			hostname = "unknown"
 		}
 		lp.Println("What would you like to do with the remote file on " + ctx.Magenta(hostname) + ":")
 		lp.Println(ctx.Yellow(utils.SanitizeName(opts.Path)))
-		lp.Println()
+		separator()
 		lp.Println(ctx.Green("E") + "dit the file")
 		lp.Println(lp.SprintStyled("dim", "The file will be downloaded and opened in an editor. Any changes you save will be automatically sent back to the remote machine"))
-		lp.Println()
+		separator()
 		lp.Println(ctx.Green("O") + "pen the file")
 		lp.Println(lp.SprintStyled("dim", "The file will be downloaded and opened by the default open program"))
-		lp.Println()
+		separator()
 		lp.Println(ctx.Green("S") + "ave the file")
 		lp.Println(lp.SprintStyled("dim", "The file will be downloaded to a destination you select"))
-		lp.Println()
+		separator()
+		if can_run {
+			lp.Println(ctx.Green("R") + "un on the remote machine")
+			lp.Println(lp.SprintStyled("dim", "The file will be opened in an editor there, without downloading it"))
+			separator()
+		}
 		lp.Println(ctx.Green("C") + "ancel")
 	}
-	response, err := get_key_press(draw, "ceos", "c")
+	response, err := get_key_press(draw, allowed, "c")
 	if err != nil {
 		return "cancel", err
 	}
-	return map[string]string{"e": "edit", "o": "open", "s": "save"}[response], nil
+	return map[string]string{"e": "edit", "o": "open", "s": "save", "r": "run"}[response], nil
 }
 
 // check_hostname_matches prompts the user when the remote hostname does not
@@ -138,6 +155,12 @@ func check_hostname_matches(master *ControlMaster, cli_hostname string) (bool, e
 	if !master.conn.uses_control_master() {
 		return true, nil
 	}
+	return confirm_hostname(master, cli_hostname)
+}
+
+// confirm_hostname is like check_hostname_matches but also checks shared
+// connections, as with nested SSH sessions these too can be to another machine
+func confirm_hostname(master *ControlMaster, cli_hostname string) (bool, error) {
 	q := master.remote_hostname()
 	// The hostname of the hyperlink is not known when it has none, for
 	// example, when kitty knows it is from another machine from its machine id
@@ -384,6 +407,8 @@ func handle_action(action string, opts *Options) (result string, err error) {
 		if err := save_as(conn, remote_path, opts.Hostname); err != nil {
 			return "", err
 		}
+	case "run":
+		return "", run_on_remote(conn, remote_path, opts.Hostname)
 	}
 	return "", nil
 }

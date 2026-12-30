@@ -23,7 +23,7 @@ def option_text() -> str:
     # kitty) uses the long --hostname form.
     return """\
 --mode -m
-choices=ask,edit
+choices=ask,edit,run
 default=ask
 Which mode to operate in.
 
@@ -51,10 +51,13 @@ def handle_result(args: list[str], data: str | None, target_window_id: int, boss
         from kitty.fast_data_types import get_options
 
         # The file is in a temporary directory created by the open action in
-        # main.go, which must outlive the program opening the file.
+        # main.go, which must outlive the program opening the file. Anything
+        # else is from a program on the remote machine started by the run
+        # action, which can write to the terminal, and must not be opened.
         tdir = os.path.dirname(data)
-        if os.path.basename(tdir).startswith('kitty-remote-file-open-'):
-            boss.atexit.rmtree(tdir)
+        if not os.path.basename(tdir).startswith('kitty-remote-file-open-') or not os.path.isfile(data):
+            return
+        boss.atexit.rmtree(tdir)
         cmd = command_for_open(get_options().open_url_with)
         open_cmd(cmd, data)
 

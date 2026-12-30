@@ -86,7 +86,7 @@ func TestCmdPrefixes(t *testing.T) {
 	p := c.cmd_prefix()
 	want := []string{
 		"ssh", "-o", fmt.Sprintf("ControlPath=~/.ssh/kitty-rf-%d-%%C", os.Getpid()),
-		"-o", "TCPKeepAlive=yes", "-o", "ControlPersist=yes", "-p", "2222", "-i", "/id",
+		"-o", "TCPKeepAlive=yes", "-o", "ControlPersist=yes", "-o", "RemoteCommand=none", "-p", "2222", "-i", "/id",
 	}
 	if !slices.Equal(p, want) {
 		t.Fatalf("cmd_prefix:\n got %q\nwant %q", p, want)
