@@ -200,6 +200,60 @@ func TestGlobinclude(t *testing.T) {
 	check("missing/**/*.conf")
 }
 
+func TestPatcherCommentsOutSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kitty.conf")
+	before := "\nfg a\n\n# my colors\n\n\nbg b\n\n \tfg c\nfg_x d\n\n# BEGIN_X\nold\n# END_X\n\nbg e\n"
+	after := "\n# fg a\n\n# my colors\n\n\n# bg b\n\n# fg c\nfg_x d\n\n# BEGIN_X\nnew\n# END_X\n\n# bg e\n"
+	for _, eol := range []string{"\n", "\r\n"} {
+		if err := os.WriteFile(path, []byte(strings.ReplaceAll(before, "\n", eol)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// the block that is replaced always uses \n
+		expected := strings.Replace(strings.ReplaceAll(after, "\n", eol), "# BEGIN_X"+eol+"new"+eol, "# BEGIN_X\nnew\n", 1)
+		for range 2 { // patching again must change nothing
+			if _, err := (Patcher{}).Patch(path, "X", "new", "fg", "bg"); err != nil {
+				t.Fatal(err)
+			}
+			actual, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(expected, string(actual)); diff != "" {
+				t.Fatalf("Unexpected patched file:\n%s", diff)
+			}
+		}
+	}
+}
+
+func TestPatcherFinalNewline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kitty.conf")
+	const block = "# BEGIN_X\nnew\n# END_X"
+	for before, expected := range map[string]string{
+		"":                                   block + "\n",
+		"a b\n":                              "a b\n\n\n" + block + "\n",
+		"a b":                                "a b\n\n" + block + "\n",
+		"# BEGIN_X\nold\n# END_X":            block + "\n",
+		"# BEGIN_X\nold\n# END_X\n":          block + "\n",
+		"# BEGIN_X\nold\n# END_X\n\na b\r\n": block + "\n\na b\r\n",
+	} {
+		if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 { // patching again must change nothing
+			if _, err := (Patcher{}).Patch(path, "X", "new", "fg"); err != nil {
+				t.Fatal(err)
+			}
+			actual, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(expected, string(actual)); diff != "" {
+				t.Fatalf("Unexpected result of patching %#v:\n%s", before, diff)
+			}
+		}
+	}
+}
+
 func TestGlobComponentPattern(t *testing.T) {
 	// the expected results are those of fnmatch.fnmatchcase() in Python
 	for _, x := range []struct {
