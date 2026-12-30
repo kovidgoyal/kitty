@@ -639,7 +639,11 @@ func (self *Search) run_plain(changed func()) bool {
 			return false
 		}
 		last_line := sc.w.last_line()
+		// a line can be very long
 		for len(data) > 0 {
+			if self.cancelled.Load() {
+				return false
+			}
 			n := min(len(data), parse_step)
 			sc.w.h.parser.Parse(data[:n])
 			if uncollected += n; uncollected >= parse_step {
@@ -683,7 +687,8 @@ func (self *Search) run_plain(changed func()) bool {
 				line_data, partial = partial, partial[:0]
 			}
 			if !search_data(line_data) {
-				return false
+				// there is nothing left to do for a cancelled search
+				return self.cancelled.Load()
 			}
 			data = data[idx+1:]
 		}
@@ -695,7 +700,7 @@ func (self *Search) run_plain(changed func()) bool {
 	}
 	// the last line, which has no newline after it
 	if len(partial) > 0 && !search_data(partial) {
-		return false
+		return self.cancelled.Load()
 	}
 	collect()
 	if unfinished {
