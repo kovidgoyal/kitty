@@ -307,7 +307,8 @@ Detailed list of changes
 
 - choose-files kitten: Fix ignore patterns with a literal ``-`` in a character
   class, such as ``[._-]``, or with a POSIX class, such as ``[[:digit:]]``, not
-  matching the same files as git
+  matching the same files as git, and character classes in patterns such as
+  ``/a[!x]b`` matching ``/`` (:pull:`11286`)
 
 
 0.51.1 [2026-11-23]

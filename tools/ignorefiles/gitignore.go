@@ -298,7 +298,7 @@ func CompileGitIgnoreLine(line string) (ans GitPattern, skipped_line bool) {
 			ans.matcher = func(string) bool { return true }
 		} else {
 			if starts_with_slash {
-				ans.matcher = func(path string) bool { return anchored_single_match(path, pattern) }
+				ans.matcher = func(path string) bool { return anchored_simple_match(path, []string{pattern}) }
 			} else {
 				ans.matcher = func(path string) bool { return basename_match(path, pattern) }
 			}

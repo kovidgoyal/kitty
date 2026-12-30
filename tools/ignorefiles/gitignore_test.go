@@ -175,6 +175,10 @@ bar `: {
 			"foo": true, "baz/foo": true, "bar": true, "baz/bar": true, "a": false,
 		},
 		`/*.c`: {"a.c": true, "b/a.c": false},
+		// character classes never match /
+		"/a[[:punct:]]b\n/c[!x]d\n/e[+-0]f": {
+			"a.b": true, "a/b": false, "c.d": true, "c/d": false, "e.f": true, "e/f": false,
+		},
 		`
 **/external/**/*.json
 **/external/**/.*ignore
