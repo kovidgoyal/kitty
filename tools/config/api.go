@@ -429,7 +429,7 @@ func (self Patcher) Patch(path, sentinel, content string, settings_to_comment_ou
 			backup = false
 		}
 	}
-	pat := utils.MustCompile(fmt.Sprintf(`(?m)^\s*(%s)\b`, strings.Join(settings_to_comment_out, "|")))
+	pat := utils.MustCompile(fmt.Sprintf(`(?m)^[ \t]*(%s)\b`, strings.Join(settings_to_comment_out, "|")))
 	text := pat.ReplaceAllString(utils.UnsafeBytesToString(raw), `# $1`)
 
 	pat = utils.MustCompile(fmt.Sprintf(`(?ms)^# BEGIN_%s.+?# END_%s`, sentinel, sentinel))
@@ -451,6 +451,9 @@ func (self Patcher) Patch(path, sentinel, content string, settings_to_comment_ou
 			}
 			ntext = text + addition
 		}
+	}
+	if !strings.HasSuffix(ntext, "\n") {
+		ntext += "\n"
 	}
 	nraw := utils.UnsafeStringToBytes(ntext)
 	if !bytes.Equal(raw, nraw) {

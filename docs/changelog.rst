@@ -317,6 +317,10 @@ Detailed list of changes
   matching the same files as git, and character classes in patterns such as
   ``/a[!x]b`` matching ``/`` (:pull:`11286`)
 
+- themes and choose-fonts kittens: Fix blank lines in :file:`kitty.conf` being
+  removed and the file being left without a newline at the end, which broke the
+  next setting appended to it (:pull:`11288`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
