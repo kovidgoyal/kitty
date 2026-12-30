@@ -154,8 +154,7 @@ Detailed list of changes
 .. rubric:: More new features
 
 - Set :opt:`multi_key_hint_delay` to see the possible next keys when pausing
-  in a multi-key shortcut. With hints enabled, an unbound :kbd:`Esc` cancels
-  the shortcut even before the hints appear (:iss:`4432`)
+  in a multi-key shortcut (:iss:`4432`)
 
 - Confirmations and questions are now translucent popups over the window
 
