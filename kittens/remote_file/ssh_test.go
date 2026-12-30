@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -505,6 +506,13 @@ func TestRemoteFileLoginShells(t *testing.T) {
 	names := []string{
 		`a\'"; touch PWNED; #`, "a\ntouch PWNED\nb", "$(touch PWNED) `touch PWNED` !! * ? ~ {a,b} %s \\0101 \\",
 		"-n \xff\xfe é 123", "trailing newlines\n\n",
+	}
+	// Checked separately as not all the shells that need this may be installed
+	safe := regexp.MustCompile(`^'(?:[A-Za-z0-9/._-]|\\0[0-7]{3})*'$`)
+	for _, name := range names {
+		if q := quote_for_login_shell(name); !safe.MatchString(q) {
+			t.Errorf("Unsafe quoting of %q: %s", name, q)
+		}
 	}
 	for _, shell := range []string{"sh", "bash", "zsh", "dash", "ksh", "fish", "tcsh", "csh"} {
 		exe, err := exec.LookPath(shell)

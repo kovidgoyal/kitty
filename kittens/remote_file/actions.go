@@ -394,7 +394,7 @@ func (m *ControlMaster) Download() (err error) {
 		if sink.err != nil {
 			return fmt.Errorf("failed to write the download to %s: %w", staged.Name(), sink.err)
 		}
-		m.LastErrorLog = fmt.Sprintf("The command: %s failed\n%s", strings.Join(cmdline, " "), stderr.String())
+		m.LastErrorLog = fmt.Sprintf("Failed to read %s\nThe command: %s failed\n%s", utils.SanitizeName(m.remote_path), strings.Join(cmdline, " "), stderr.String())
 		return err
 	}
 	if in_place {
@@ -480,14 +480,14 @@ func (m *ControlMaster) Upload(suppress_output bool) error {
 	}
 	defer cleanup()
 	if !suppress_output {
-		fmt.Println(utils.SanitizeName(strings.Join(cmd.Args, " ")))
+		fmt.Println("Uploading changes to:", utils.SanitizeName(m.remote_path))
 	}
 	// Even a failed upload may have overwritten part of the remote file.
 	m.last_synced = nil
 	if suppress_output {
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			m.LastErrorLog = fmt.Sprintf("The command: %s failed\n%s", strings.Join(cmd.Args, " "), string(out))
+			m.LastErrorLog = fmt.Sprintf("Failed to write %s\nThe command: %s failed\n%s", utils.SanitizeName(m.remote_path), strings.Join(cmd.Args, " "), string(out))
 			return err
 		}
 	} else {
