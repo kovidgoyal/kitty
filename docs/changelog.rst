@@ -301,6 +301,9 @@ Detailed list of changes
 - transfer kitten: Fix receiving hanging when a file is removed or cannot be
   read after the transfer starts (:pull:`11279`)
 
+- Graphics protocol: Fix a memory leak when a window is closed before an image
+  sent to it in chunks is complete (:pull:`11284`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
