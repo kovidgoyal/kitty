@@ -242,6 +242,15 @@ type TerminalInfo struct {
 	// must not tell programs that such a protocol is supported when answering
 	// queries, or use it in the state it sends to such a client.
 	Protocols []string `json:"protocols,omitempty"`
+	// Whether the user blocks the unverified transmission media of the
+	// graphics protocol, see harden_graphics_protocol in kitty.conf. If it is
+	// not sent they are blocked, so that the option can be removed from kitty
+	// once they are always blocked. See blocks_unverified_images()
+	HardenGraphicsProtocol *bool `json:"harden_graphics_protocol,omitempty"`
+}
+
+func (t *TerminalInfo) blocks_unverified_images() bool {
+	return t.HardenGraphicsProtocol == nil || *t.HardenGraphicsProtocol
 }
 
 // Needs the socket for the window as ancillary data

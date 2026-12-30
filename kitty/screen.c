@@ -4585,8 +4585,13 @@ void
 screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const uint8_t *payload) {
     unsigned int x = self->cursor->x, y = self->cursor->y;
     GraphicsManager *grman = self->grman;
+    GraphicsCommand file_cmd;
     if (cmd->handle_verb == 'f' || cmd->handle_verb == 'F') {
-        if (cmd->transmission_type && cmd->transmission_type != 'd') return;
+        // the payload is the data, t is what the program used
+        file_cmd = *cmd;
+        file_cmd.original_medium = cmd->transmission_type;
+        file_cmd.transmission_type = 0;
+        cmd = &file_cmd;
     } else if (cmd->handle_verb) {
         // the image of a handle can be on the screen that is not in use
         if (cmd->handle_verb != 'n' && cmd->handle_verb != 'u' && cmd->handle_verb != 'b' && !grman_has_handle(grman, cmd->image_handle))
@@ -4617,6 +4622,9 @@ screen_handle_graphics_command(Screen *self, const GraphicsCommand *cmd, const u
         screen_dirty_line_graphics(self, 0, self->lines, self->linebuf == self->main_linebuf);
         ssr_dirty_overflow_line_graphics(self);
     }
+    const unsigned char unverified_medium = grman_displayed_unverified_medium(grman);
+    if (unverified_medium && (OPT(harden_graphics_protocol).block || OPT(harden_graphics_protocol).warn))
+        CALLBACK("on_unverified_image_medium", "C", (int)unverified_medium);
 }
 // }}}
 

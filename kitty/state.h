@@ -94,6 +94,9 @@ typedef struct Options {
     struct {
         bool on_cross, on_drop;
     } focus_follows_mouse;
+    struct {
+        bool block, warn;
+    } harden_graphics_protocol;
     unsigned int hide_window_decorations;
     bool macos_hide_from_tasks, macos_quit_when_last_window_closed, macos_window_resizable, macos_traditional_fullscreen,
         macos_fullscreen_ignore_safe_area_insets, macos_use_physical_screen_frame;
@@ -361,6 +364,12 @@ typedef struct Window {
     monotonic_t last_user_input_at;
     uint32_t last_special_key_pressed;
     WindowBarData title_bar_data, url_target_bar_data;
+    // A message for the user shown at the top of the window until it expires
+    struct {
+        WindowBarData bar;
+        PyObject *text; // NULL when there is none
+        monotonic_t expires_at;
+    } banner;
     id_type redirect_keys_to_overlay;
     struct {
         bool enabled;

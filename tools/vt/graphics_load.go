@@ -61,6 +61,28 @@ func has_token(transmission_type byte) bool {
 	return transmission_type == 'T' || transmission_type == 'S'
 }
 
+// Whether the transmission medium does not need proof that the program can access the data
+func IsUnverifiedMedium(transmission_type byte) bool {
+	return transmission_type == 'f' || transmission_type == 't' || transmission_type == 's'
+}
+
+// The transmission medium used by the program for this command, if it is one that does not need proof that the program
+// can access the data, otherwise zero. Matches unverified_medium() in graphics.c
+func unverified_medium(g *GraphicsCommand) byte {
+	medium := g.Transmission_type
+	if g.Handle_verb == 'f' {
+		medium = g.Original_medium
+	}
+	if !IsUnverifiedMedium(medium) {
+		return 0
+	}
+	return medium
+}
+
+func (self *graphics_manager) requires_verified() bool {
+	return self.policy != nil && self.policy.RequireVerified
+}
+
 // Whether errors that depend on the data must be reported with the generic image file error: it was read from a file,
 // by the terminal or by the daemon of a domain, which sends it with the f private command. Matches hides_data_errors()
 func hides_data_errors(g *GraphicsCommand) bool {
@@ -203,6 +225,11 @@ func release_image_buffer(b []byte) {
 // Add the payload of the command to the data that is being loaded. Matches load_image_data()
 func (self *graphics_manager) load_image_data(img *graphics_image, g *GraphicsCommand, transmission_type byte, data_fmt uint32, payload []byte) *graphics_image {
 	ld := &self.currently_loading
+	if medium := unverified_medium(g); medium != 0 && self.requires_verified() {
+		// Refused without looking at the payload, so this tells the program nothing about the file and nothing is
+		// opened or removed
+		return self.abort_load("EPERM", "The transmission medium t=%c is disabled, use t=%c", medium, medium-'a'+'A')
+	}
 	switch transmission_type {
 	case 'd': // direct
 		if g.Handle_verb == 'b' {

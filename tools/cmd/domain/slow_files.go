@@ -196,6 +196,9 @@ func (w *window) read_image_file(f *image_file, give_up func(time.Duration) bool
 // held, so that only this window has to wait for a drive that does not respond.
 func (w *window) read_image_files(data []byte) (ans []*image_file) {
 	ans = w.image_files_in_output.find(data)
+	if len(ans) > 0 && w.requires_verified_images() {
+		ans = slices.DeleteFunc(ans, func(f *image_file) bool { return vt.IsUnverifiedMedium(f.transmission_type) })
+	}
 	for _, f := range ans {
 		w.read_image_file(f, func(waited time.Duration) bool {
 			if waited >= image_file_timeout {
@@ -205,6 +208,12 @@ func (w *window) read_image_files(data []byte) (ans []*image_file) {
 		})
 	}
 	return
+}
+
+func (w *window) requires_verified_images() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.screen.ImageFilePolicy.RequireVerified
 }
 
 func (w *window) is_ending_io() bool {
@@ -218,6 +227,9 @@ func (w *window) is_ending_io() bool {
 
 // For the client, which gets the data before the screen does. Must be called with the mutex held
 func (w *window) image_data_for_client(transmission_type byte, name string, offset, size uint32, max_to_read uint64) ([]byte, bool) {
+	if w.screen.ImageFilePolicy.RequireVerified && vt.IsUnverifiedMedium(transmission_type) {
+		return nil, false // the client refuses it as well, and tells the user
+	}
 	f := w.find_image_file(transmission_type, name, offset, size, max_to_read)
 	return f.data[:min(uint64(len(f.data)), max_to_read)], f.ok
 }

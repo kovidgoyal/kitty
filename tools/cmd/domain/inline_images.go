@@ -228,7 +228,7 @@ func (self *image_inliner) inline(ans []byte, keys string, payload []byte) []byt
 			if v != "" {
 				transmission_type = v[0]
 			}
-			continue
+			// kept, as it tells the terminal what the program used, see harden_graphics_protocol in kitty.conf
 		case "S", "O", "s", "v", "f":
 			if n, err := strconv.ParseUint(v, 10, 32); err == nil {
 				values[k] = n

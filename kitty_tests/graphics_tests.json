@@ -1128,6 +1128,22 @@
       {"comment": "Temporary files are removed", "graphics": "a=t,i=1,t=t,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "response_code": "OK", "file_removed": true},
       {"comment": "Other files are not read", "graphics": "a=t,i=2,t=t,f=24,s=1,v=1", "file": "abc", "response_code": "EBADF", "file_removed": false}
     ]},
+    {"name": "graphics_unverified_media_blocked", "screen": {"options": {"harden_graphics_protocol": "yes"}}, "steps": [
+      {"comment": "Refused, without removing the file", "graphics": "a=t,i=1,t=t,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "file_removed": false, "written": "\\x1b_Gi=1;EPERM:The transmission medium t=t is disabled, use t=T\\x1b\\\\"},
+      {"comment": "Also when displaying", "graphics": "a=T,i=2,t=f,f=24,s=1,v=1", "file": "abc", "written": "\\x1b_Gi=2;EPERM:The transmission medium t=f is disabled, use t=F\\x1b\\\\"},
+      {"comment": "Shared memory", "graphics": "a=t,i=3,t=s,f=24,s=1,v=1", "shm": "abc", "token": "ok", "file_removed": false, "written": "\\x1b_Gi=3;EPERM:The transmission medium t=s is disabled, use t=S\\x1b\\\\"},
+      {"comment": "Queries", "graphics": "a=q,i=4,t=f,f=24,s=1,v=1", "file": "abc", "written": "\\x1b_Gi=4;EPERM:The transmission medium t=f is disabled, use t=F\\x1b\\\\"},
+      {"comment": "The payload does not matter", "graphics": "a=q,i=4,t=f,f=24,s=1,v=1", "payload": "/does/not/exist", "written": "\\x1b_Gi=4;EPERM:The transmission medium t=f is disabled, use t=F\\x1b\\\\"},
+      {"comment": "Not supported according to feature queries", "graphics": "a=q,i=9,e=t,t=f", "written": "\\x1b_Gi=9,e=t;OK\\x1b\\\\"},
+      {"comment": "The verified media are", "graphics": "a=q,i=9,e=t,t=F", "written": "\\x1b_Gi=9,e=t,t=F;OK\\x1b\\\\"},
+      {"comment": "and work", "graphics": "a=t,i=5,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "ok", "response_code": "OK", "images": {"5": {"data": "abc"}}},
+      {"comment": "Direct transmission works", "graphics": "a=t,i=6,f=24,s=1,v=1", "payload": "abc", "response_code": "OK", "images": {"6": {"data": "abc"}}},
+      {"comment": "Frames", "graphics": "a=f,i=6,t=f,f=24,s=1,v=1", "file": "xyz", "response_code": "EPERM", "images": {"6": {"data": "abc", "frames": []}}}
+    ]},
+    {"name": "graphics_unverified_media_allowed_with_warning", "screen": {"options": {"harden_graphics_protocol": "warn-and-allow"}}, "steps": [
+      {"comment": "Allowed", "graphics": "a=t,i=1,t=t,f=24,s=1,v=1", "file": "abc", "file_name": "tty-graphics-protocol-x", "response_code": "OK", "file_removed": true},
+      {"comment": "Supported", "graphics": "a=q,i=9,e=t,t=f", "written": "\\x1b_Gi=9,e=t,t=f;OK\\x1b\\\\"}
+    ]},
     {"name": "graphics_verified_files", "steps": [
       {"comment": "Support can be queried", "graphics": "a=q,i=9,e=t,t=F", "written": "\\x1b_Gi=9,e=t,t=F;OK\\x1b\\\\"},
       {"comment": "The metadata matches", "graphics": "a=t,i=1,t=F,f=24,s=1,v=1", "file": "abc", "file_metadata": "ok", "response_code": "OK", "images": {"1": {"data": "abc"}}, "file_removed": false},
@@ -1268,7 +1284,7 @@
       {"graphics": "a=t,i=1,f=24,s=4,v=4", "payload": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "response_code": "OK", "clear_callbacks": true},
       {"comment": "File data: the size of a PNG frame", "input": "\\x1bP@kitty-image|tk|f0000000000000000|a=f,i=1,f=100;iVBORw0KGgoAAAANSUhEUgAAAAUAAAABCAIAAACZnPOkAAAAC0lEQVR4nGNgRwUAA1gAakpGeq0AAAAASUVORK5CYII=\\x1b\\\\", "written": "\\x1b_Gi=1,r=2;EBADF:Failed to read image file\\x1b\\\\", "clear_callbacks": true},
       {"input": "\\x1bP@kitty-image|tk|f0000000000000000|a=f,i=1,f=100;bm90IGEgUE5HIGltYWdl\\x1b\\\\", "written": "\\x1b_Gi=1,r=2;EBADF:Failed to read image file\\x1b\\\\", "clear_callbacks": true},
-      {"comment": "Files cannot be used with the f private command", "input": "\\x1bP@kitty-image|tk|f0000000000000000|a=q,i=31,t=f,f=24,s=1,v=1;L2Rldi9udWxs\\x1b\\\\", "written": ""}
+      {"comment": "The payload of the f private command is always data, t is only what the program used", "input": "\\x1bP@kitty-image|tk|f0000000000000000|a=q,i=31,t=f,f=24,s=1,v=1;L2Rldi9udWxs\\x1b\\\\", "written": "\\x1b_Gi=31;OK\\x1b\\\\"}
     ]},
     {"name": "chunked_graphics_query", "steps": [
       {"comment": "A chunked query is replied to after its last chunk", "graphics": "a=q,i=7,f=24,s=2,v=1,m=1", "payload": "abc", "written": "", "state": {"grman.image_count": 1}},

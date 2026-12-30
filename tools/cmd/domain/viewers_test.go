@@ -166,7 +166,7 @@ func TestDomainReadOnlyImages(t *testing.T) {
 	if q := read_until(t, conn, "end"); !strings.Contains(q, encode([]byte(path))) {
 		t.Fatalf("The controller did not get the name of the file: %#v", q)
 	}
-	if q := read_until(t, viewer, "end"); !strings.Contains(q, encode([]byte("abcabcabcabc"))) || strings.Contains(q, "t=f") {
+	if q := read_until(t, viewer, "end"); !strings.Contains(q, encode([]byte("abcabcabcabc"))) || strings.Contains(q, graphics_command_start) {
 		t.Fatalf("The viewer did not get the image: %#v", q)
 	}
 }

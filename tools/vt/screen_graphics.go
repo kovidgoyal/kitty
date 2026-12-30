@@ -70,9 +70,10 @@ func (self *Screen) HandleGraphicsCommand(cmd *GraphicsCommand, payload []byte) 
 	x, y := self.Cursor.X, self.Cursor.Y
 	grman := self.grman
 	if cmd.Handle_verb == 'f' || cmd.Handle_verb == 'F' {
-		if cmd.Transmission_type != 0 && cmd.Transmission_type != 'd' {
-			return
-		}
+		// the payload is the data, t is what the program used
+		c := *cmd
+		c.Original_medium, c.Transmission_type = cmd.Transmission_type, 0
+		cmd = &c
 	} else if cmd.Handle_verb != 0 {
 		// the image of a handle can be on the screen that is not in use
 		if cmd.Handle_verb != 'n' && cmd.Handle_verb != 'u' && cmd.Handle_verb != 'b' && grman.img_by_handle(cmd.Image_handle) == nil {

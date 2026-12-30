@@ -183,6 +183,7 @@ type screen_spec struct {
 		Scrollback_pager_history_size   *uint    `json:"scrollback_pager_history_size"`
 		Force_ltr                       *bool    `json:"force_ltr"`
 		Clipboard_control               *string  `json:"clipboard_control"`
+		Harden_graphics_protocol        *string  `json:"harden_graphics_protocol"`
 		Background_opacity              *float32 `json:"background_opacity"`
 		Palette_generate                *string  `json:"palette_generate"`
 		// The Go Screen does not scroll by pixels, tests with true are skipped
@@ -712,6 +713,9 @@ func (st *screen_test_state) new_screen(spec screen_spec) {
 		}
 		if o.Clipboard_control != nil {
 			st.host.clipboard_control = *o.Clipboard_control
+		}
+		if o.Harden_graphics_protocol != nil {
+			st.s.ImageFilePolicy.RequireVerified = slices.Contains([]string{"yes", "warn-and-block"}, *o.Harden_graphics_protocol)
 		}
 		if o.Background_opacity != nil {
 			st.s.ColorProfile.BackgroundOpacity = *o.Background_opacity

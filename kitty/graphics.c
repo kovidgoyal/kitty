@@ -452,6 +452,7 @@ grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool o
         clone->client_id = client_id;
         clone->pager_id = 0;
         clone->handle = 0;
+        clone->unverified_medium = 0; // the program that placed the copy did not transmit it
         clone->client_number = 0;
         clone->ref_id_counter = 0;
         clone->is_drawn = false;
@@ -964,6 +965,14 @@ has_token(const unsigned char transmission_type) {
     return transmission_type == 'T' || transmission_type == 'S';
 }
 
+// The transmission medium used by the program for this command, if it is one that
+// does not need proof that the program can access the data, otherwise zero
+static unsigned char
+unverified_medium(const GraphicsCommand *g) {
+    const unsigned char medium = g->handle_verb == 'f' ? g->original_medium : g->transmission_type;
+    return medium == 'f' || medium == 't' || medium == 's' ? medium : 0;
+}
+
 // Whether errors that depend on the data must be reported with the generic image
 // file error: it was read from a file, by kitty or by the daemon of a domain,
 // which sends it with the f private command.
@@ -1269,6 +1278,14 @@ load_image_data(
     static char fname[2056 + SYSTEM_ID_SIZE] = {0}; // the name of t=F comes after a system id
     LoadData *load_data = &self->currently_loading;
 
+    const unsigned char medium = unverified_medium(g);
+    if (medium && OPT(harden_graphics_protocol).block) {
+        // Refused without looking at the payload, so this tells the program
+        // nothing about the file and nothing is opened or removed. Not logged,
+        // as programs use queries to find out what is supported.
+        self->unverified.refused = medium;
+        ABRT("EPERM", "The transmission medium t=%c is disabled, use t=%c", medium, medium - 'a' + 'A');
+    }
     switch (transmission_type) {
         case 'd': // direct
             if (g->handle_verb == 'b') {
@@ -1610,6 +1627,7 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
             self->used_storage += required_sz;
             img->used_storage = required_sz;
         }
+        img->unverified_medium = is_query ? 0 : unverified_medium(g);
         img->root_frame_data_loaded = true;
     }
     return img;
@@ -1643,7 +1661,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
         case 'T':
         case 'q':
         case 'f': {
-            ECHO_FLAG('t', transmission_type);
+            if (!OPT(harden_graphics_protocol).block || !unverified_medium(g)) ECHO_FLAG('t', transmission_type);
             ECHO_FLAG('o', compressed);
             const uint32_t fmt = g->format;
             if (fmt == RGB || fmt == RGBA || fmt == PNG || (action != 'f' && (fmt == INDEXED || fmt == INDEXED_ALPHA))) print(",f=%u", fmt);
@@ -2124,6 +2142,10 @@ handle_put_command(GraphicsManager *self, const GraphicsCommand *g, Cursor *c, b
     }
     if (ref == NULL) ref = create_ref(img, NULL);
 
+    if (img->unverified_medium) {
+        self->unverified.displayed = img->unverified_medium;
+        img->unverified_medium = 0;
+    }
     *is_dirty = true;
     set_layers_dirty(self);
     img->atime = monotonic();
@@ -4073,6 +4095,45 @@ grman_finish_read_reply(GraphicsManager *self, const GraphicsCommand *g, bool wr
 
 // }}}
 
+// Unverified transmission media, see harden_graphics_protocol {{{
+
+// Programs find out what works by transmitting a small sample, not necessarily
+// using a query, which cannot be told apart from an actual image. But samples
+// are not displayed, so what is reported to the user is displaying an image
+// that was transmitted with an unverified medium, or trying to, when such media
+// are blocked. In that case there is no image, so remember its id.
+
+// Returns the medium of the image, zero if it was not refused
+static unsigned char
+forget_refused_image(GraphicsManager *self, uint32_t client_id, uint32_t client_number) {
+#define u self->unverified
+    for (unsigned i = u.num_images; i-- > 0;) {
+        const RefusedImage r = u.images[i];
+        if ((client_id && r.client_id == client_id) || (client_number && r.client_number == client_number)) {
+            remove_i_from_array(u.images, i, u.num_images);
+            return r.medium;
+        }
+    }
+    return 0;
+}
+
+static void
+remember_refused_image(GraphicsManager *self, uint32_t client_id, uint32_t client_number, unsigned char medium) {
+    if (!client_id && !client_number) return; // cannot be displayed
+    forget_refused_image(self, client_id, client_number);
+    if (u.num_images >= arraysz(u.images)) remove_i_from_array(u.images, 0, u.num_images);
+    u.images[u.num_images++] = (RefusedImage){.client_id = client_id, .client_number = client_number, .medium = medium};
+#undef u
+}
+
+// The unverified medium of the image that the last command displayed, or tried
+// to and was refused, zero if there is none
+unsigned char
+grman_displayed_unverified_medium(const GraphicsManager *self) {
+    return self->unverified.displayed;
+}
+// }}}
+
 // A query that arrives between the chunks of a transmission. It is loaded
 // separately, so that it is not taken for the next chunk and does not disturb
 // what has been loaded so far.
@@ -4101,6 +4162,8 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
     const char *ret = NULL;
     command_response[0] = 0;
     self->context_made_current_for_this_command = false;
+    self->unverified.refused = 0;
+    self->unverified.displayed = 0;
 
     if (g->handle_verb == 'F') {
         // More of the data of a file, which must not become part of anything
@@ -4159,7 +4222,14 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
             GraphicsCommand *lg = &self->currently_loading.start_command;
             if (g->quiet) lg->quiet = g->quiet;
             if (is_query) ret = finish_command_response(&(const GraphicsCommand){.id = q_iid, .quiet = quiet}, image != NULL);
-            else ret = finish_command_response(lg, image != NULL);
+            else {
+                ret = finish_command_response(lg, image != NULL);
+                if (self->unverified.refused) {
+                    if (lg->action == 'T') self->unverified.displayed = self->unverified.refused;
+                    // with a number the id is one chosen by us, that is still free
+                    else remember_refused_image(self, lg->image_number ? 0 : lg->id, lg->image_number, self->unverified.refused);
+                } else if (image && image->root_frame_data_loaded) forget_refused_image(self, lg->id, lg->image_number);
+            }
             if (lg->action == 'T' && image && image->root_frame_data_loaded) handle_put_command(self, lg, c, is_dirty, image, cell);
             id_type added_image_id = image ? image->internal_id : 0;
             if (is_query && !is_loading) remove_images(self, add_trim_predicate, 0);
@@ -4190,7 +4260,16 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
                         ag.id = self->currently_loading.start_command.id;
                         ag.image_number = self->currently_loading.start_command.image_number;
                     }
+                    // only the first chunk of a transmission has the medium
+                    const bool is_next_chunk = (!ag.transmission_type || ag.transmission_type == 'd') && ag.handle_verb != 'f' &&
+                                               self->currently_loading.loading_for.image_id == img->internal_id;
+                    const unsigned char medium = unverified_medium(is_next_chunk ? &self->currently_loading.start_command : &ag);
+                    Image *const animated_image = img;
                     img = handle_animation_frame_load_command(self, &ag, img, payload, is_dirty);
+                    if (medium && (img || self->unverified.refused)) {
+                        if (vt_size(&animated_image->refs_by_internal_id)) self->unverified.displayed = medium;
+                        else animated_image->unverified_medium = medium;
+                    }
                     if (!self->currently_loading.loading_for.image_id) free_load_data(&self->currently_loading);
                     if (!ag.frame_number) ag.frame_number = self->currently_loading.start_command.frame_number;
                     if (g->quiet) ag.quiet = g->quiet;
@@ -4207,7 +4286,9 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
                 REPORT_ERROR("Put graphics command without image id or number");
                 break;
             }
+            const unsigned char refused = forget_refused_image(self, g->id, g->image_number);
             uint32_t image_id = handle_put_command(self, g, c, is_dirty, NULL, cell);
+            if (refused) self->unverified.displayed = refused;
             GraphicsCommand rg = *g;
             rg.id = image_id;
             ret = finish_command_response(&rg, true);
@@ -4313,7 +4394,8 @@ handle_replace_frame_command(GraphicsManager *self, const GraphicsCommand *g, Im
 // commands of the program, with replies, whose errors must not tell it about the
 // contents of the file. f is the first chunk and F the next ones, which are
 // ignored unless the transmission they continue is that of the f with the same,
-// random, handle.
+// random, handle. The t key of f is the medium the program used, for
+// harden_graphics_protocol.
 // The other verbs are:
 //   n: give the image with the id i the handle
 //   u: as n, and remove the id and number of the image, the handle can be zero

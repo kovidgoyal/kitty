@@ -3437,6 +3437,43 @@ to read/write to the local filesystem, without permission.
 )
 
 opt(
+    'harden_graphics_protocol',
+    'no',
+    choices=('no', 'n', 'false', 'yes', 'y', 'true', 'warn-and-allow', 'warn-and-block'),
+    ctype='!harden_graphics_protocol',
+    long_text="""
+Control the use of legacy file transfer methods for transferring data. The legacy methods
+allow programs running on hostile remote hosts to fingerprint your system, probing for
+existence of filenames and their sizes. These methods have been superseded by newer ones
+that prevent this fingerprinting, but it will take some time until programs in
+the wild can be updated to use the new methods.
+The possible values are:
+
+:code:`no`
+    Allow the legacy methods
+
+:code:`yes`
+    Block the legacy methods. This means that programs that use the legacy methods
+    will either have degraded performance or fail to display images. These failures
+    are noted in the kitty processes' STDERR.
+
+:code:`warn-and-block`
+    Like :code:`yes`, but also show a message at the top of the window when a
+    program tries to display an image using these media.
+
+:code:`warn-and-allow`
+    Allow these media, but show a message when a program displays an image using
+    them. This is for finding programs that need to be updated, it does not
+    provide any protection. It finds more programs than :code:`warn-and-block`, as
+    programs that check for support do not use these methods when they are blocked.
+
+When you see a message, please ask the developers of the program to use the
+verified media instead. The full command line of the program is in the kitty log.
+Checking whether these media are supported does not cause messages.
+""",
+)
+
+opt(
     'allow_hyperlinks',
     'yes',
     option_type='allow_hyperlinks',

@@ -232,7 +232,8 @@ func (c *test_client) request_with_socket(cmd string, args, result any) (*net.Un
 
 func (c *test_client) run(script string, modify ...func(*NewWindowArgs)) (string, *net.UnixConn) {
 	c.t.Helper()
-	args := NewWindowArgs{Group: "s", Argv: []string{"sh", "-c", script}, Env: os.Environ(), Cwd: "/", Size: test_size, Scrollback: 100, ImageCommandToken: test_token}
+	args := NewWindowArgs{Group: "s", Argv: []string{"sh", "-c", script}, Env: os.Environ(), Cwd: "/", Size: test_size, Scrollback: 100, ImageCommandToken: test_token,
+		Terminal: TerminalInfo{HardenGraphicsProtocol: new(false)}}
 	for _, f := range modify {
 		f(&args)
 	}
@@ -246,7 +247,7 @@ func (c *test_client) run(script string, modify ...func(*NewWindowArgs)) (string
 
 func (c *test_client) attach(uid string, modify ...func(*AttachArgs)) (*net.UnixConn, AttachResult) {
 	c.t.Helper()
-	args := AttachArgs{Uid: uid, Size: test_size, ImageCommandToken: test_token}
+	args := AttachArgs{Uid: uid, Size: test_size, ImageCommandToken: test_token, Terminal: TerminalInfo{HardenGraphicsProtocol: new(false)}}
 	for _, f := range modify {
 		f(&args)
 	}

@@ -34,6 +34,8 @@ func (h *screen_host) set_terminal(t *TerminalInfo) {
 	q := &h.terminal
 	// unlike the rest, what an earlier client supported is of no use
 	q.Protocols = t.Protocols
+	q.HardenGraphicsProtocol = t.HardenGraphicsProtocol
+	h.ImageFilePolicy.RequireVerified = t.blocks_unverified_images()
 	if len(t.Colors) > 0 {
 		// colors that are not specified do not change
 		colors := make(map[string]*uint32, max(len(t.Colors), len(q.Colors)))

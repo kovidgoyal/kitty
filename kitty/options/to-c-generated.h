@@ -1344,6 +1344,19 @@ convert_from_opts_close_on_child_death(PyObject *py_opts, Options *opts) {
 }
 
 static void
+convert_from_python_harden_graphics_protocol(PyObject *val, Options *opts) {
+    harden_graphics_protocol(val, opts);
+}
+
+static void
+convert_from_opts_harden_graphics_protocol(PyObject *py_opts, Options *opts) {
+    PyObject *ret = PyObject_GetAttrString(py_opts, "harden_graphics_protocol");
+    if (ret == NULL) return;
+    convert_from_python_harden_graphics_protocol(ret, opts);
+    Py_DECREF(ret);
+}
+
+static void
 convert_from_python_allow_hyperlinks(PyObject *val, Options *opts) {
     opts->allow_hyperlinks = PyObject_IsTrue(val);
 }
@@ -1797,6 +1810,8 @@ convert_opts_from_python_opts(PyObject *py_opts, Options *opts) {
     convert_from_opts_dim_opacity(py_opts, opts);
     if (PyErr_Occurred()) return false;
     convert_from_opts_close_on_child_death(py_opts, opts);
+    if (PyErr_Occurred()) return false;
+    convert_from_opts_harden_graphics_protocol(py_opts, opts);
     if (PyErr_Occurred()) return false;
     convert_from_opts_allow_hyperlinks(py_opts, opts);
     if (PyErr_Occurred()) return false;

@@ -35,6 +35,9 @@ type ImageFilePolicy struct {
 	// path is checked again and the file must be the regular file it refers to, like is_ok_to_read_image_file() in
 	// kitty/utils.py. Matches is_ok_to_read_image_fd()
 	OkToReadFile func(path string, f *os.File) bool
+	// Refuse the t=f, t=t and t=s transmission media, which do not need the program to prove that it can access the
+	// data itself. Matches the harden_graphics_protocol option of kitty
+	RequireVerified bool
 	// Remove a temporary file after its image was loaded, only files with tty-graphics-protocol in their name are
 	// passed. If it is nil DeleteTempImageFile() is used. Matches safe_delete_temp_file()
 	DeleteTempFile func(path string)

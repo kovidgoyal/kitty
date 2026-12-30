@@ -131,7 +131,8 @@ func TestDomainRestore(t *testing.T) {
 	c := d.connect()
 	red, blue := uint32(0xff0000), uint32(0xff)
 	args := func(a *NewWindowArgs) {
-		a.Terminal = TerminalInfo{DA1: "?1c", Colors: map[string]*uint32{"1": &red, "2": &red, "cursor": nil}, Protocols: []string{"x"}}
+		a.Terminal = TerminalInfo{DA1: "?1c", Colors: map[string]*uint32{"1": &red, "2": &red, "cursor": nil}, Protocols: []string{"x"},
+			HardenGraphicsProtocol: new(false)}
 		a.UnmodifiedArgv = []string{"orig"}
 		// so that lines are moved into the pager history
 		a.Scrollback, a.PagerHistorySize = 10, 4096
@@ -209,6 +210,10 @@ func TestDomainRestore(t *testing.T) {
 		// the running program was given new terminal info, without any protocols
 		if q := utils.IfElse(uid == ended, []string{"x"}, nil); !slices.Equal(b.host.terminal.Protocols, q) {
 			t.Errorf("Unexpected protocols: %v", b.host.terminal.Protocols)
+		}
+		// nor whether to block unverified images, which means that they are blocked
+		if q := b.screen.ImageFilePolicy.RequireVerified; q != (uid == running) {
+			t.Errorf("Unexpected blocking of unverified images: %v", q)
 		}
 		if (uid == running) != (a.rc_socket != nil) {
 			t.Errorf("Unexpected socket for remote control: %v", a.rc_socket)

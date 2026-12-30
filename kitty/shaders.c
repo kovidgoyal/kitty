@@ -1849,6 +1849,13 @@ draw_hyperlink_target(const UIRenderData *ui) {
     Py_DECREF(ref);
 }
 
+static void
+draw_window_banner(const UIRenderData *ui) {
+    if (!ui->window || !ui->window->banner.text) return;
+    const Viewport rect = window_bar_rect(ui);
+    if (rect.height <= ui->screen_height) render_a_bar(ui, &ui->window->banner.bar, ui->window->banner.text, rect);
+}
+
 static bool
 has_window_number(Window *w, Screen *screen) {
     return w != NULL && screen->display_window_char != 0;
@@ -2266,7 +2273,7 @@ draw_window_logo(const UIRenderData *ui) {
 bool
 screen_needs_rendering_in_layers(OSWindow *os_window, Window *w, Screen *screen) {
     const bool has_ui = w && ((screen->start_visual_bell_at | screen->start_drag_overlay_at) || has_scrollbar(w, screen) || has_progress_bar(screen) ||
-                              has_hyperlink_target(os_window, w, screen) || has_window_number(w, screen) || w->window_logo.id);
+                              has_hyperlink_target(os_window, w, screen) || has_window_number(w, screen) || w->window_logo.id || w->banner.text);
     GraphicsManager *grman = screen->paused_rendering.expires_at && screen->paused_rendering.grman ? screen->paused_rendering.grman : screen->grman;
     return has_ui || grman_has_images(grman);
 }
@@ -2603,6 +2610,7 @@ draw_window_ui(const UIRenderData *ui) {
     draw_drag_preview_overlay(ui);
     draw_progress_bar(ui);
     draw_scrollbar(ui);
+    draw_window_banner(ui);
     draw_hyperlink_target(ui);
     draw_window_number(ui);
 }

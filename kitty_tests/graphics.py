@@ -12,6 +12,7 @@ from base64 import standard_b64encode
 from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
@@ -207,6 +208,102 @@ def make_send_command(screen):
 
 
 class TestGraphics(BaseTest):
+    def test_unverified_image_media(self):
+        # What is reported because of harden_graphics_protocol. Blocking is tested in graphics_tests.json
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(b'abc')
+            f.flush()
+            path = standard_b64encode(f.name.encode()).decode()
+
+            def run(option, *commands):
+                s = self.create_screen(options={'harden_graphics_protocol': option})
+                ans = []
+                for cmd in commands:
+                    private = cmd[0] in '|+'  # the first and next chunks
+                    keys = cmd.lstrip('|+') + (',f=24,s=1,v=1' if 'p' not in cmd and cmd[0] != '+' else '')
+                    payload = (
+                        path if 't=f' in cmd and not private else standard_b64encode(b'ab' if 'm=1' in cmd else (b'c' if 'm=0' in cmd else b'abc')).decode()
+                    )
+                    start = f'\x1bP@kitty-image|tk|{"F" if cmd[0] == "+" else "f"}0123456789abcdef|' if private else '\x1b_G'
+                    s.callbacks.clear()
+                    parse_bytes(s, f'{start}{keys};{payload}\x1b\\'.encode())
+                    ans.append(s.callbacks.unverified_media)
+                return ans
+
+            both = ('warn-and-allow', 'warn-and-block')
+            for option in both + ('yes',):
+                with self.subTest(option=option):
+
+                    def t(*commands):
+                        self.ae([x for _, x in commands], run(option, *(c for c, _ in commands)))
+
+                    t(('a=T,i=1,t=f', 'f'), ('a=p,i=1', ''))
+                    t(('a=T,t=f', 'f'))
+                    # probing, with and without a=q
+                    t(('a=q,i=1,t=f', ''), ('i=2,t=f', ''), ('a=T,i=1', ''), ('a=T,i=2', ''), ('a=p,i=2', ''))
+                    # reported when displayed, once
+                    t(('i=1,t=f', ''), ('a=t,I=7,t=f', ''), ('a=p,i=1', 'f'), ('a=p,i=1', ''), ('a=p,I=7', 'f'), ('a=p,I=7', ''))
+                    t(('i=1,t=f', ''), ('a=p,i=1,U=1', 'f'))
+                    t(('a=p,i=3', ''))
+                    # frames
+                    t(('a=T,i=1', ''), ('a=f,i=1,t=f', 'f'))
+                    t(('i=1', ''), ('a=f,i=1,t=f', ''), ('a=p,i=1', 'f'))
+                    # data sent by the daemon of a domain
+                    t(('|a=T,i=1,t=f', 'f'), ('|a=T,i=1,t=F', ''), ('|a=q,i=1,t=f', ''))
+                    # in chunks, only the first of which has the medium
+                    first, last = '|a={},i=1,t=f,m=1', '+m=0'
+                    blocked = option != 'warn-and-allow'
+                    t((first.format('T'), 'f' if blocked else ''), (last, '' if blocked else 'f'))
+                    t(('a=T,i=1', ''), (first.format('f'), 'f' if blocked else ''), (last, '' if blocked else 'f'))
+                    t(('i=1', ''), (first.format('f'), ''), (last, ''), ('a=p,i=1', 'f'))
+                    # only the last ones are remembered when blocked
+                    n = 40
+                    got = run(option, *(f'i={i},t=f' for i in range(1, n)), 'a=p,i=1', f'a=p,i={n - 1}')
+                    self.ae(got[-2:], ['f' if option == 'warn-and-allow' else '', 'f'])
+            self.ae(run('no', 'a=T,i=1,t=f'), [''])
+
+    def test_unverified_image_medium_message(self):
+        from kitty.window import UNVERIFIED_IMAGE_BANNER_DURATION, Window
+
+        def report(option, *events, read_only=False, reload_with=''):
+            self.set_options({'harden_graphics_protocol': option})
+            now, banners, log = 0.0, [], []
+            w = SimpleNamespace(id=1, tab_id=2, os_window_id=3, unverified_image_reports=set(), unverified_image_checks={})
+            with (
+                patch('kitty.window.monotonic', lambda: now),
+                patch('kitty.window.show_window_banner', lambda *a: banners.append(a[3])),
+                patch('kitty.window.log_error', log.append),
+            ):
+                for after, medium, cmdline in events:
+                    now += after
+                    w.child = SimpleNamespace(is_read_only=read_only, foreground_cmdline=cmdline, foreground_processes=[{'cmdline': cmdline}])
+                    Window.on_unverified_image_medium(w, medium)
+                    if reload_with:
+                        self.set_options({'harden_graphics_protocol': reload_with})
+            return banners, log
+
+        later = UNVERIFIED_IMAGE_BANNER_DURATION + 1
+        viewer = ['/usr/bin/view\x1ber', 'a b']
+        banners, log = report('warn-and-block', (0, 't', viewer), (1, 't', ['other']), (1, 's', viewer), (later, 't', viewer), (later, 't', ['ssh', 'x']))
+        self.ae([x.partition(' ')[0] for x in banners], ['viewer:', 'viewer:', 'ssh:'])
+        self.assertIn('blocked', banners[0])
+        self.assertIn('t=t', banners[0])
+        self.assertIn("/usr/bin/viewer 'a b'", log[0])
+        self.assertIn('t=T', log[0])
+        # newlines cannot be used to forge log entries
+        banners, log = report('warn-and-block', (0, 'f', ['/usr/bin/a\nb', 'x\n[1.0] fake\r\u2028y']))
+        self.ae([len(x.splitlines()) for x in banners + log], [1, 1])
+        # changing the option reports again, but only once
+        banners, log = report('yes', *((later, 'f', viewer) for _ in range(3)), reload_with='warn-and-block')
+        self.ae((len(banners), len(log)), (1, 2))
+        banners, log = report('warn-and-allow', (0, 'f', []))
+        self.assertNotIn('blocked', banners[0])
+        banners, log = report('yes', (0, 'f', viewer))
+        self.ae((len(banners), len(log)), (0, 1))
+        self.ae(report('warn-and-block', (0, 'f', viewer), read_only=True), ([], []))
+        banners, log = report('warn-and-block', *((later, 'f', [str(i)]) for i in range(100)))
+        self.ae(len(log), 16)
+
     def test_shared_data(self):
         self.run_shared_tests('graphics_tests.json')
 

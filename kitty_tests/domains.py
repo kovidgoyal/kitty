@@ -1663,6 +1663,9 @@ class TestDomains(BaseTest):
         with patch('kitty.domains.glfw_get_system_color_theme', return_value='no_preference'):
             t = terminal_info({'no_preference': {'background': 0xEEEEEE}})
         self.ae((t['colors']['background'], t['color_scheme']), (0xEEEEEE, '?997;2n'))
+        for option, blocked in {'no': False, 'warn-and-allow': False, 'yes': True, 'warn-and-block': True}.items():
+            self.set_options({'harden_graphics_protocol': option})
+            self.assertIs(terminal_info()['harden_graphics_protocol'], blocked, option)
 
     def test_domain_colors_from_config(self):
         from unittest.mock import patch

@@ -17,6 +17,8 @@ typedef struct {
     unsigned char action, transmission_type, compressed, delete_action, report_supported;
     // Set for private commands, see grman_handle_private_command()
     unsigned char handle_verb;
+    // The transmission medium the program used, when the daemon of a domain sends the data instead
+    unsigned char original_medium;
     uint64_t image_handle;
     uint32_t format, more, id, image_number, data_sz, data_offset, placement_id, quiet, parent_id, parent_placement_id, usage_hints;
     uint32_t width, height, x_offset, y_offset;
@@ -200,7 +202,16 @@ typedef struct {
     uint64_t data_id;
     // With which private commands refer to the image, zero for none
     uint64_t handle;
+    // The unverified transmission medium the data of the image or of one of its frames was sent
+    // with, zero if there is none or it was already reported, see grman_displayed_unverified_medium()
+    unsigned char unverified_medium;
 } Image;
+
+// An image that was not loaded because of harden_graphics_protocol
+typedef struct {
+    uint32_t client_id, client_number;
+    unsigned char medium;
+} RefusedImage;
 
 typedef struct {
     id_type image_id;
@@ -272,6 +283,14 @@ typedef struct {
         char *buf;
         size_t sz;
     } read_reply;
+    // For harden_graphics_protocol
+    struct {
+        // The unverified media the last command was refused because of and displayed an image of, zero if none
+        unsigned char refused, displayed;
+        // The last images that were refused, oldest first, to find out if the program tries to display them
+        RefusedImage images[16];
+        unsigned num_images;
+    } unverified;
     bool has_images_needing_animation, context_made_current_for_this_command;
     id_type window_id;
     image_map images_by_internal_id;
@@ -346,6 +365,7 @@ void grman_clear(GraphicsManager *, bool, CellPixelSize fg);
 const char *grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, Cursor *c, bool *is_dirty, CellPixelSize fg);
 void grman_handle_private_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty);
 bool grman_has_handle(const GraphicsManager *self, uint64_t handle);
+unsigned char grman_displayed_unverified_medium(const GraphicsManager *self);
 void grman_put_cell_image(
     GraphicsManager *self,
     uint32_t row,

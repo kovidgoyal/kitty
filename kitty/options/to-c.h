@@ -755,6 +755,13 @@ focus_follows_mouse(PyObject *val, Options *opts) {
 
 
 static inline void
+harden_graphics_protocol(PyObject *val, Options *opts) {
+    const char *q = PyUnicode_AsUTF8(val);
+    opts->harden_graphics_protocol.warn = strncmp(q, "warn-", 5) == 0;
+    opts->harden_graphics_protocol.block = q[0] == 'y' || q[0] == 't' || strcmp(q, "warn-and-block") == 0;
+}
+
+static inline void
 tab_bar_margin_height(PyObject *val, Options *opts) {
     if (!PyTuple_Check(val) || PyTuple_GET_SIZE(val) != 2) {
         PyErr_SetString(PyExc_TypeError, "tab_bar_margin_height is not a 2-item tuple");

@@ -1056,6 +1056,14 @@ class Parser:
     def gpu_driver(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['gpu_driver'] = gpu_driver(val)
 
+    def harden_graphics_protocol(self, val: str, ans: dict[str, typing.Any]) -> None:
+        val = val.lower()
+        if val not in self.choices_for_harden_graphics_protocol:
+            raise ValueError(f"The value {val} is not a valid choice for harden_graphics_protocol")
+        ans["harden_graphics_protocol"] = val
+
+    choices_for_harden_graphics_protocol = frozenset(('no', 'n', 'false', 'yes', 'y', 'true', 'warn-and-allow', 'warn-and-block'))
+
     def hide_window_decorations(self, val: str, ans: dict[str, typing.Any]) -> None:
         ans['hide_window_decorations'] = hide_window_decorations(val)
 

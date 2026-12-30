@@ -459,6 +459,10 @@ destroy_window(Window *w) {
     Py_CLEAR(w->url_target_bar_data.last_drawn_title_object_id);
     free(w->url_target_bar_data.buf);
     w->url_target_bar_data.buf = NULL;
+    Py_CLEAR(w->banner.text);
+    Py_CLEAR(w->banner.bar.last_drawn_title_object_id);
+    free(w->banner.bar.buf);
+    w->banner.bar.buf = NULL;
     release_gpu_resources_for_window(w);
     if (w->window_logo.id) {
         decref_window_logo(global_state.all_window_logos, w->window_logo.id);
@@ -1903,6 +1907,20 @@ PYWRAP1(set_window_render_data) {
 #undef S
 }
 
+PYWRAP1(show_window_banner) {
+    id_type os_window_id, tab_id, window_id;
+    PyObject *text;
+    double duration;
+    PA("KKKUd", &os_window_id, &tab_id, &window_id, &text, &duration);
+    WITH_WINDOW(os_window_id, tab_id, window_id);
+    Py_XSETREF(window->banner.text, Py_NewRef(text));
+    window->banner.expires_at = monotonic() + s_double_to_monotonic_t(duration);
+    osw->needs_render = true;
+    if (!osw->redraw_count) osw->redraw_count++;
+    END_WITH_WINDOW;
+    Py_RETURN_NONE;
+}
+
 PYWRAP1(update_window_visibility) {
     id_type os_window_id, tab_id, window_id;
     int visible;
@@ -2623,6 +2641,7 @@ static PyMethodDef module_methods[] = {
     MW(add_tab, METH_O),
     MW(add_window, METH_VARARGS),
     MW(update_window_title, METH_VARARGS),
+    MW(show_window_banner, METH_VARARGS),
     MW(remove_tab, METH_VARARGS),
     MW(remove_window, METH_VARARGS),
     MW(detach_window, METH_VARARGS),

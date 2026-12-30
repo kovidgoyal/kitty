@@ -238,6 +238,9 @@ Detailed list of changes
 
 .. rubric:: Security fixes
 
+- Add :opt:`harden_graphics_protocol` to block, or warn about, programs sending
+  images using files and shared memory without proving they can access them
+
 - Fix command execution via malicious directory names in the ssh kitten and
   malicious file names in zsh completion (:pull:`11215`)
 

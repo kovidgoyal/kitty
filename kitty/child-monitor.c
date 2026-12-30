@@ -1425,6 +1425,12 @@ prepare_to_render_os_window(
                     if (was_rendering && !tab->cursor_trail.needs_render) os_window->shader_anim_event_registry |= (1u << SHADER_ANIM_EVENT_CURSOR_TRAIL_STOP);
                 }
             }
+            if (w->banner.text) {
+                if (now >= w->banner.expires_at) {
+                    Py_CLEAR(w->banner.text);
+                    needs_render = true;
+                } else set_maximum_wait(w->banner.expires_at - now);
+            }
             // Must be after send_cell_data_to_gpu() as that updates the graphics layers, which
             // determine whether there are images that need rendering in layers. Otherwise, a newly
             // placed image is not drawn until something else causes a re-render, see #10875

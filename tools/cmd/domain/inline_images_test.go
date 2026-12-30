@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -83,19 +85,19 @@ func TestInlineImages(t *testing.T) {
 		}
 	}
 	for _, x := range []struct{ data, want, read string }{
-		{image_command("a=T,f=24,t=f,s=2,v=2,q=2", "small"), file_command("a=T,f=24,s=2,v=2,q=2,m=0", files["small"]), "f:small:0:0:12"},
-		{image_command("t=s,O=3,s=1,v=3,S=12,i=7", "small"), file_command("s=1,v=3,i=7,m=0", files["small"]), "s:small:3:12:12"},
-		{image_command("a=q,f=100,t=t,i=1", "small"), file_command("a=q,f=100,i=1,m=0", files["small"]), "t:small:0:0:400000000"},
-		{image_command("f=100,t=F,i=1", "small"), file_command("f=100,i=1,m=0", files["small"]), "F:small:0:0:400000000"},
-		{image_command("f=100,t=T,i=1", "small"), file_command("f=100,i=1,m=0", files["small"]), "T:small:0:0:400000000"},
-		{image_command("f=100,t=S,i=1,O=3,S=12", "small"), file_command("f=100,i=1,m=0", files["small"]), "S:small:3:12:400000000"},
+		{image_command("a=T,f=24,t=f,s=2,v=2,q=2", "small"), file_command("a=T,f=24,t=f,s=2,v=2,q=2,m=0", files["small"]), "f:small:0:0:12"},
+		{image_command("t=s,O=3,s=1,v=3,S=12,i=7", "small"), file_command("t=s,s=1,v=3,i=7,m=0", files["small"]), "s:small:3:12:12"},
+		{image_command("a=q,f=100,t=t,i=1", "small"), file_command("a=q,f=100,t=t,i=1,m=0", files["small"]), "t:small:0:0:400000000"},
+		{image_command("f=100,t=F,i=1", "small"), file_command("f=100,t=F,i=1,m=0", files["small"]), "F:small:0:0:400000000"},
+		{image_command("f=100,t=T,i=1", "small"), file_command("f=100,t=T,i=1,m=0", files["small"]), "T:small:0:0:400000000"},
+		{image_command("f=100,t=S,i=1,O=3,S=12", "small"), file_command("f=100,t=S,i=1,m=0", files["small"]), "S:small:3:12:400000000"},
 		// a file that cannot be read has no data
-		{image_command("f=100,t=f,i=1", "missing"), file_command("f=100,i=1,m=0", ""), "f:missing:0:0:400000000"},
+		{image_command("f=100,t=f,i=1", "missing"), file_command("f=100,t=f,i=1,m=0", ""), "f:missing:0:0:400000000"},
 		// only the pixels are read, as the client refuses more
-		{image_command("f=8,t=f,s=2,v=2", "small"), file_command("f=8,s=2,v=2,m=0", files["small"][:4]), "f:small:0:0:4"},
+		{image_command("f=8,t=f,s=2,v=2", "small"), file_command("f=8,t=f,s=2,v=2,m=0", files["small"][:4]), "f:small:0:0:4"},
 		// too short, which the client does not tell the program, even if it asks it to
-		{image_command("f=24,t=f,s=2,v=3", "small"), file_command("f=24,s=2,v=3,m=0", files["small"]), "f:small:0:0:18"},
-		{"\x1b_Gt=f,f=100;!!\x1b\\", file_command("f=100,m=0", ""), ""},
+		{image_command("f=24,t=f,s=2,v=3", "small"), file_command("f=24,t=f,s=2,v=3,m=0", files["small"]), "f:small:0:0:18"},
+		{"\x1b_Gt=f,f=100;!!\x1b\\", file_command("t=f,f=100,m=0", ""), ""},
 	} {
 		data, want := "a\x1b[31m"+x.data+"b"+x.data+"\x1b", "a\x1b[31m"+x.want+"b"+x.want+"\x1b"
 		expect(run(data), want)
@@ -171,7 +173,7 @@ func TestInlineImages(t *testing.T) {
 	}
 	keys, data := decode(run(image_command("a=f,q=1,t=f,f=32,s=64,v=64", "large")))
 	keys, o, _ := strings.Cut(keys, ",o=")
-	expect(keys, "a=f,q=1,f=32,s=64,v=64")
+	expect(keys, "a=f,q=1,t=f,f=32,s=64,v=64")
 	data, err := pixelzstd.Decompress(data, uint64(len(large)), o[0], 64, 4)
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +182,7 @@ func TestInlineImages(t *testing.T) {
 	for _, k := range []string{"a=f,q=1,f=100", "a=f,q=1,o=z,f=32,s=9,v=9"} {
 		for _, name := range []string{"large", "noise"} {
 			keys, data = decode(run(image_command(k+",t=f", name)))
-			expect(keys, k)
+			expect(keys, k+",t=f")
 			expect(string(data), files[name])
 		}
 	}
@@ -213,7 +215,7 @@ read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
 		func(a *NewWindowArgs) {
 			a.Env = append(a.Env, "SHM="+encode(hex.EncodeToString([]byte(token))+":"+name), "IMAGE="+encode(image))
 		})
-	want := file_command("a=T,f=24,s=4,v=4,q=2,m=0", pixels)
+	want := file_command("a=T,f=24,s=4,v=4,q=2,t=S,m=0", pixels)
 	if got := without_handles(read_until(t, conn, "one")); got != want+"one" {
 		t.Fatalf("Unexpected output: %#v", got)
 	}
@@ -230,10 +232,11 @@ read x; printf '%s\033\\two' "${IMAGE#????}"; read x`,
 		defer w.mu.Unlock()
 		return !w.parser.InGroundState()
 	})
+	want = file_command("a=T,f=24,s=4,v=4,q=2,t=f,m=0", pixels)
 	// the start of the command is in the state
 	conn, _ = c.attach(uid)
 	write(t, conn, "\r")
-	if got := without_handles(read_until(t, conn, "two")); !strings.Contains(got, want) || strings.Contains(got, "t=f") {
+	if got := without_handles(read_until(t, conn, "two")); !strings.Contains(got, want) || strings.Contains(got, graphics_command_start+"a=T,f=24") {
 		t.Fatalf("Unexpected output: %#v", got)
 	}
 	if _, err = os.Stat(image); err != nil {
@@ -428,6 +431,67 @@ func TestDomainImageCommandTokenOfClients(t *testing.T) {
 	check(got+read_until(t, conn, "is-two"), "again", "f")
 }
 
+// With harden_graphics_protocol the daemon does not read or remove the files of the unverified media, whether or not a
+// client is attached, and tells the client what was used
+//
+//kitty:race
+func TestDomainBlockedImages(t *testing.T) {
+	d := run_daemon(t)
+	c := d.connect(func(h *HelloArgs) { h.InlineImages = true })
+	image := filepath.Join(t.TempDir(), "tty-graphics-protocol-image")
+	if err := os.WriteFile(image, []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte(image))
+	reply := "\x1b_Gi=1;EPERM:The transmission medium t=t is disabled, use t=T\x1b\\"
+	uid, conn := c.run(`stty raw -echo; q() { printf '\033_Ga=q,i=1,f=24,s=1,v=1,t=t;%s\033\\' "$IMAGE"; }; q; echo one; read x; `+
+		`q; dd bs=1 count=`+strconv.Itoa(len(reply))+` 2>/dev/null | tr '\033' E; printf '\033]2;finished\033\\'; read x`, func(a *NewWindowArgs) {
+		a.Env = append(a.Env, "IMAGE="+encoded)
+		a.Terminal.HardenGraphicsProtocol = new(true)
+	})
+	want := file_command("a=q,i=1,f=24,s=1,v=1,t=t,m=0", "")
+	if got := without_handles(read_until(t, conn, "one")); !strings.HasPrefix(got, want) {
+		t.Fatalf("Unexpected output: %#v", got)
+	}
+	// the setting of the last client is used when there is none
+	if err := c.Request("detach", WindowArgs{uid}, nil); err != nil {
+		t.Fatal(err)
+	}
+	d.find_window(uid).write_input([]byte("\n"))
+	eventually(t, "the program to get the reply", func() bool { return c.list()[0].Windows[0].Title == "finished" })
+	conn, _ = c.attach(uid)
+	read_until(t, conn, "EPERM:The transmission medium ")
+	if _, err := os.Stat(image); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A client that does not say whether to block unverified images wants them blocked, even if an earlier one did not
+func TestBlockingOfUnverifiedImages(t *testing.T) {
+	s, err := vt.NewScreen(10, 2, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	h := screen_host{Screen: s}
+	for _, x := range []struct {
+		info    string
+		blocked bool
+	}{
+		{`{}`, true}, {`{"harden_graphics_protocol":false}`, false}, {`{"harden_graphics_protocol":true}`, true},
+		{`{"harden_graphics_protocol":false}`, false}, {`{}`, true},
+	} {
+		var info TerminalInfo
+		if err := json.Unmarshal([]byte(x.info), &info); err != nil {
+			t.Fatal(err)
+		}
+		h.set_terminal(&info)
+		if s.ImageFilePolicy.RequireVerified != x.blocked {
+			t.Errorf("Unexpected blocking for %s: %v", x.info, s.ImageFilePolicy.RequireVerified)
+		}
+	}
+}
+
 func TestIndexGraphicsCommand(t *testing.T) {
 	for _, data := range []string{
 		"", "\x1b", "\x1b_", "\x1b_G", "a\x1b_Ga=T", "\x1b_x\x1b_G", "\x1b_\x1b_G", "\x1b\x1b_G",
@@ -469,7 +533,7 @@ func TestInlineImagesOnlyInGraphicsCommands(t *testing.T) {
 		}
 	}
 	command := image_command("f=100,t=f", "file")
-	replaced := file_command("f=100,m=0", "secret")
+	replaced := file_command("f=100,t=f,m=0", "secret")
 	// inside another escape code, which the first ST or BEL ends
 	for _, start := range []string{"\x1b]21;", "\x1b]2;title", "\x1bP+q", "\x1b_x", "\x1b^", "\x1bX", "\x1b_Ga=d,"} {
 		check(start+command, start+command, 0)

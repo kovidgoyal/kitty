@@ -786,7 +786,7 @@ func (self *graphics_manager) handle_command(g *GraphicsCommand, payload []byte,
 		if is_query && g.Report_supported != 0 {
 			// A feature query transmits no image data, so it must not
 			// interfere with any chunked load that is in progress
-			return self.finish_command_response_with_keys(&GraphicsCommand{Id: q_iid, Quiet: g.Quiet}, true, supported_keys_for_query(g)), false
+			return self.finish_command_response_with_keys(&GraphicsCommand{Id: q_iid, Quiet: g.Quiet}, true, supported_keys_for_query(g, self.requires_verified())), false
 		}
 		if is_query && self.currently_loading.loading_for.image_id != 0 && self.currently_loading.start_command.Action != 'q' {
 			return self.handle_query_during_load(g, payload, q_iid), self.is_dirty

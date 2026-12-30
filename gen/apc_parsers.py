@@ -603,6 +603,8 @@ def parsers(go_only: bool = False) -> str:
                 '// Set for the private commands that are in DCS codes, see parse_kitty_image_dcs()',
                 'Handle_verb byte',
                 'Image_handle uint64',
+                '// The transmission medium the program used, when the daemon of a domain sends the data instead',
+                'Original_medium byte',
             ),
         )
     )

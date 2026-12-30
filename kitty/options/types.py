@@ -26,6 +26,7 @@ choices_for_allow_remote_control = typing.Literal['password', 'socket-only', 'so
 choices_for_background_image_layout = typing.Literal['mirror-tiled', 'scaled', 'tiled', 'clamped', 'centered', 'cscaled']
 choices_for_default_pointer_shape = typing.Literal['arrow', 'beam', 'text', 'pointer', 'hand', 'help', 'wait', 'progress', 'crosshair', 'cell', 'vertical-text', 'move', 'e-resize', 'ne-resize', 'nw-resize', 'n-resize', 'se-resize', 'sw-resize', 's-resize', 'w-resize', 'ew-resize', 'ns-resize', 'nesw-resize', 'nwse-resize', 'zoom-in', 'zoom-out', 'alias', 'copy', 'not-allowed', 'no-drop', 'grab', 'grabbing']
 choices_for_focus_follows_mouse = typing.Literal['no', 'n', 'false', 'y', 'yes', 'true', 'drop']
+choices_for_harden_graphics_protocol = typing.Literal['no', 'n', 'false', 'yes', 'y', 'true', 'warn-and-allow', 'warn-and-block']
 choices_for_hyperlink_target_position = typing.Literal['top', 'bottom', 'below', 'tooltip']
 choices_for_linux_display_server = typing.Literal['auto', 'wayland', 'x11']
 choices_for_macos_colorspace = typing.Literal['srgb', 'default', 'displayp3']
@@ -380,6 +381,7 @@ option_names = (
     'foreground',
     'forward_stdio',
     'gpu_driver',
+    'harden_graphics_protocol',
     'hide_window_decorations',
     'hyperlink_target_position',
     'ime_preedit_style',
@@ -609,6 +611,7 @@ class Options:
     foreground: Color = Color(221, 221, 221)
     forward_stdio: bool = False
     gpu_driver: tuple[str, ...] = ('metal', 'vulkan', 'opengl', 'software')
+    harden_graphics_protocol: choices_for_harden_graphics_protocol = 'no'
     hide_window_decorations: int = 0
     hyperlink_target_position: choices_for_hyperlink_target_position = 'top'
     ime_preedit_style: ImePreeditStyle = ImePreeditStyle(bold=False, dim=False, italic=True, reverse=False, strikethrough=False, underline=5, underline_color=None)

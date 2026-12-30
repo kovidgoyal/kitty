@@ -1658,6 +1658,7 @@ func (w *state_writer) unfinished_transmission(gm *graphics_manager, is_other_sc
 		case first && is_other_screen:
 			w.private_command(&w.sb, 'c', handle, graphics_command_keys(&g), chunk)
 		case first && g.Handle_verb == 'f':
+			g.Transmission_type = g.Original_medium
 			w.private_command(&w.sb, 'f', g.Image_handle, graphics_command_keys(&g), chunk)
 		case first:
 			fmt.Fprintf(&w.sb, "\x1b_G%s;%s\x1b\\", graphics_command_keys(&g), chunk)

@@ -508,6 +508,16 @@ its image. kitty answers with ``EBADF:Failed to read image file`` for all of
 these and writes the actual reason to its log, which only the local user can
 see.
 
+Terminal emulators may refuse to use the ``t=f``, ``t=t`` and ``t=s`` media
+altogether, as they do not need proof that the program can access the data. If
+they do so without examining the payload, they can use a different error
+response for it, as that reveals nothing about any file. They must refuse
+:ref:`queries <querying>` that use these media in the same way. kitty does this
+when :opt:`harden_graphics_protocol` is set, with the error code ``EPERM``, and
+does not delete the file or shared memory object. Programs should use the
+verified media ``t=F``, ``t=T`` and ``t=S`` described below, falling back to
+``t=d``.
+
 .. _graphics_verified_files:
 
 Verified files
@@ -807,6 +817,8 @@ image and do not want it stored by the terminal emulator. In that case, you can
 use the *query action*, set ``a=q``. Then the terminal emulator will try to load
 the image and respond with either OK or an error, as above, but it will not
 replace an existing image with the same id, nor will it store the image.
+Programs should always use the *query action* to find out which transmission
+media work, as terminals can then tell that no image is meant to be displayed.
 
 We intend that any terminal emulator that wishes to support it can do so. To
 check if a terminal emulator supports the graphics protocol the best way is to

@@ -514,7 +514,7 @@ func (b *query_keys) put(g *GraphicsCommand) {
 
 // The keys of the command g, of a query with e=, that are supported for its action, to tell the client what is.
 // Matches supported_keys_for_query()
-func supported_keys_for_query(g *GraphicsCommand) string {
+func supported_keys_for_query(g *GraphicsCommand, requires_verified bool) string {
 	action := g.Report_supported
 	if action == 0 || !strings.ContainsRune("tTqpdfacr", rune(action)) {
 		return ""
@@ -523,7 +523,9 @@ func supported_keys_for_query(g *GraphicsCommand) string {
 	b.printf(",e=%c", action)
 	switch action {
 	case 't', 'T', 'q', 'f':
-		b.flag('t', g.Transmission_type)
+		if !requires_verified || unverified_medium(g) == 0 {
+			b.flag('t', g.Transmission_type)
+		}
 		b.flag('o', g.Compressed)
 		f := g.Format
 		if f == graphics_format_rgb || f == graphics_format_rgba || f == graphics_format_png || (action != 'f' && (f == graphics_format_indexed || f == graphics_format_indexed_alpha)) {

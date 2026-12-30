@@ -657,6 +657,7 @@ def create_os_window(
 ) -> int:
     pass
 
+def show_window_banner(os_window_id: int, tab_id: int, window_id: int, text: str, duration: float) -> None: ...
 def update_window_title(os_window_id: int, tab_id: int, window_id: int, title: str) -> None:
     pass
 

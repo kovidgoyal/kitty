@@ -174,6 +174,7 @@ class TerminalInfo(TypedDict):
     color_scheme: str
     capabilities: dict[str, str]
     protocols: list[str]
+    harden_graphics_protocol: bool
 
 
 class QueuedRequest(NamedTuple):
@@ -228,7 +229,7 @@ def wait_status_from(exit_code: JSONValue) -> int:
 def terminal_info(color_schemes: 'ColorSchemeVariants | None' = None) -> TerminalInfo:
     """What the daemon needs to answer queries while no kitty is attached"""
     from .terminfo import names, queryable_capability_values
-    from .window import da1
+    from .window import are_unverified_images_blocked, da1
 
     opts = get_options()
     cp = ColorProfile(opts)
@@ -255,6 +256,7 @@ def terminal_info(color_schemes: 'ColorSchemeVariants | None' = None) -> Termina
         'color_scheme': f'?997;{1 if cp.configured_default_bg.is_dark else 2}n',
         'capabilities': {'TN': names[0], 'name': names[0]} | queryable_capability_values(),
         'protocols': list(SUPPORTED_PROTOCOLS),
+        'harden_graphics_protocol': are_unverified_images_blocked(opts),
     }
 
 

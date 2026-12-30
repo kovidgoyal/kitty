@@ -5,6 +5,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import sys
 import weakref
 from collections import deque
@@ -103,6 +104,7 @@ from .fast_data_types import (
     set_window_padding,
     set_window_render_data,
     set_window_title_bar_render_data,
+    show_window_banner,
     start_drag_with_data,
     update_ime_position_for_window,
     update_window_title,
@@ -548,6 +550,20 @@ class WindowCreationSpec(NamedTuple):
     spacing: tuple[str, ...] = ()
     user_vars: tuple[tuple[str, str], ...] = ()
     domain: str = ''
+
+
+# For harden_graphics_protocol
+UNVERIFIED_IMAGE_BANNER_DURATION = 10.0  # seconds
+MAX_UNVERIFIED_IMAGE_REPORTS = 16  # per window, so that programs cannot use them to annoy the user or fill the log
+
+
+def sanitize_cmdline_arg(x: str) -> str:
+    # newlines, which sanitize_control_codes() keeps, would allow programs to forge log entries
+    return sanitize_control_codes(' '.join(x.splitlines()))
+
+
+def are_unverified_images_blocked(opts: Options) -> bool:
+    return opts.harden_graphics_protocol in ('yes', 'y', 'true', 'warn-and-block')
 
 
 def ignored_when_read_only[**P](func: Callable[Concatenate['Window', P], None]) -> Callable[Concatenate['Window', P], None]:
@@ -1120,6 +1136,10 @@ class Window:
         self.text_source_window_id = 0
         self.text_source_domain = ''
         self.last_cmd_cmdline = ''
+        # The programs, transmission media and option values reported because of harden_graphics_protocol
+        # and when the program using each medium was last looked up
+        self.unverified_image_reports: set[tuple[str, str, str]] = set()
+        self.unverified_image_checks: dict[str, float] = {}
         self.last_cmd_exit_status = 0
         self.actions_on_close: list[Callable[['Window'], None]] = []
         # Like actions_on_close, but they only report on the window to whoever
@@ -1881,6 +1901,42 @@ class Window:
         if self.child.is_read_only:
             return  # the kitty that controls the window notifies the user
         get_boss().notification_manager.handle_notification_cmd(self.id, osc_code, raw_data)
+
+    @ignored_when_read_only
+    def on_unverified_image_medium(self, medium: str) -> None:
+        """A program displayed an image using t=f, t=t or t=s or was prevented from doing so, see harden_graphics_protocol"""
+        now = monotonic()
+        # Finding the program is slow and programs can display many images a second
+        if (last := self.unverified_image_checks.get(medium)) is not None and now - last < UNVERIFIED_IMAGE_BANNER_DURATION:
+            return
+        self.unverified_image_checks[medium] = now
+        if len(self.unverified_image_reports) >= MAX_UNVERIFIED_IMAGE_REPORTS:
+            return
+        cmdline = self.child.foreground_cmdline
+        cmdlines = [list(p['cmdline']) for p in self.child.foreground_processes if p['cmdline']] or [cmdline]
+        for q in cmdlines:
+            if q and os.path.basename(q[0]) == 'ssh':
+                cmdline = q  # the actual program is not known
+                break
+        program = sanitize_cmdline_arg(os.path.basename(cmdline[0]) if cmdline else '')[:32] or _('A program')
+        opts = get_options()
+        if (key := (program, medium, opts.harden_graphics_protocol)) in self.unverified_image_reports:
+            return
+        self.unverified_image_reports.add(key)
+        running = ' and '.join(shlex.join(map(sanitize_cmdline_arg, q)) for q in cmdlines)
+        blocked = are_unverified_images_blocked(opts)
+        log_error(
+            f'{"Blocked" if blocked else "Allowed"} an image sent with the insecure t={medium} transmission medium in window {self.id} by:'
+            f' {running[:1024] or program}. The program should use t={medium.upper()} instead,'
+            ' see harden_graphics_protocol in the kitty documentation'
+        )
+        if opts.harden_graphics_protocol.startswith('warn-'):
+            fmt = (
+                _('{0}: blocked insecure image transfer (t={1}), see harden_graphics_protocol')
+                if blocked
+                else _('{0}: used insecure image transfer (t={1}), see harden_graphics_protocol')
+            )
+            show_window_banner(self.os_window_id, self.tab_id, self.id, fmt.format(program, medium), UNVERIFIED_IMAGE_BANNER_DURATION)
 
     def clear_progress_if_needed(self, timer_id: int | None = None) -> None:
         # Clear stuck or completed progress
