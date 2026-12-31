@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -952,6 +953,30 @@ func TestDomainSlowClient(t *testing.T) {
 	}
 	eventually(t, "the window to be killed", func() bool { return len(c.list()) == 1 })
 	runtime.KeepAlive(sconn)
+}
+
+// Waiting for pending data to be taken for writing ends even when the write
+// then blocks, otherwise the program could wait with nothing pending
+//
+//kitty:race
+func TestDomainOutputWaitWakesUp(t *testing.T) {
+	conn, peer := unix_pair(t)
+	defer func() { _ = peer.Close() }()
+	o := &output{conn: conn, pending: make([]byte, 4*1024*1024)} // more than the socket accepts
+	o.changed = sync.NewCond(&o.mu)
+	defer o.close()
+	done := make(chan struct{})
+	go func() {
+		o.wait(0)
+		close(done)
+	}()
+	time.Sleep(10 * time.Millisecond) // for the waiter to start waiting
+	go o.write_pending()
+	select {
+	case <-done:
+	case <-time.After(test_timeout):
+		t.Fatal("Still waiting after the data was taken for writing")
+	}
 }
 
 // A lot of output arrives complete and in order

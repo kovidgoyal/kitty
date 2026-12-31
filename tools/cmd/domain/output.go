@@ -97,6 +97,8 @@ func (o *output) write_pending() {
 		}
 		data := o.pending
 		o.pending, o.writing = nil, true
+		// otherwise wait() sleeps until the write is done, with nothing pending
+		o.changed.Broadcast()
 		o.mu.Unlock()
 		n, err := o.conn.Write(data)
 		if n > 0 && o.on_written != nil {
