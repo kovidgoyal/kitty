@@ -266,6 +266,7 @@ func EntryPoint(root *cli.Command) {
 		Type: "bool-set",
 		Help: "!",
 	})
+	add_connect_command(parent)
 	kill := parent.AddSubCommand(&cli.Command{
 		Name:             "kill",
 		Usage:            "[options] domain",

@@ -1443,6 +1443,8 @@ def parse_domain_address(spec: str) -> str:
                 raise ValueError(f'The name of a domain must not contain control characters or invalid UTF-8: {rest!r}')
             return spec
         case 'unix':
+            if has_control_characters(rest):
+                raise ValueError(f'The path to the socket of a domain must not contain control characters or invalid UTF-8: {rest!r}')
             if rest.startswith('@'):
                 if sys.platform != 'linux':
                     raise ValueError(f'Abstract UNIX sockets are only supported on Linux. Cannot use: {spec}')

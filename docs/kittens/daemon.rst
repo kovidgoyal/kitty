@@ -114,6 +114,10 @@ that:
 :ac:`connect_domain`
     Opens the windows in a domain, or a shell if nothing is running in it.
 
+``kitten domain connect``
+    The same as :ac:`connect_domain`, but typed at a shell prompt, see
+    :ref:`domain_connect_command`.
+
 :option:`launch --domain`
     Runs any program in a domain. The window can be anywhere, including next to
     windows that are not in the domain:
@@ -217,6 +221,31 @@ used. Without arguments, you choose from a list of what is running:
 .. code-block:: conf
 
     map f5 connect_domain
+
+
+.. _domain_connect_command:
+
+From a shell prompt
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+To connect to a domain from inside a running kitty, without needing a shortcut or
+starting another kitty, run:
+
+.. code-block:: sh
+
+    kitten domain connect ssh://me@example.com
+    # The group named mail in the domain named work
+    kitten domain connect work mail
+    # Choose from a list
+    kitten domain connect
+
+This does the same as :ac:`connect_domain`. It works only on the computer kitty is
+running on, not, for example, over SSH.
+
+As connecting to a domain can run commands, a program that uses this has to prove
+that it could do so anyway, by briefly creating a file in the :ref:`kitty config
+folder <confloc>`. Programs in a sandbox or a container, that cannot write there, cannot use
+this to escape from it. So, if your config folder is read-only, use :ac:`connect_domain` instead.
 
 
 .. _domain_connect_cli:
@@ -1029,7 +1058,10 @@ use a shortcut::
     map f2 connect_domain ssh://me@example.com
 
 Or use :ac:`connect_domain` without an address, to choose from a list of domains or
-enter any address, so that a single shortcut is enough for all your servers.
+enter any address, so that a single shortcut is enough for all your servers. Or, at a
+shell prompt, run::
+
+    kitten domain connect ssh://me@example.com
 
 Addresses need no configuration, but :ref:`aliases <domain_aliases>` are shorter
 to type. If the connection is lost, or the laptop sleeps, kitty connects again

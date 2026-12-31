@@ -712,7 +712,7 @@ func TestDomainQueries(t *testing.T) {
 	script := `stty raw -echo; echo ready; q() { printf "$1"; dd bs=1 count=$2 2>/dev/null | tr '\033' E; printf ":$3\r\n"; }; ` +
 		`q '\033[c' 1 attached; dd bs=1 count=1 2>/dev/null; echo got; while ! [ -e "$FLAG" ]; do sleep 0.01; done; ` +
 		`q '\033P@kitty-cmd{"no_response":true}\033\\\033P@kitty-cmd{"cmd":"ls"}\033\\' ` + strconv.Itoa(len(rc_error_response(rc_error_no_kitty))) + ` rc; q '\033[c' 10 da1; q '\033[?996n' 9 scheme; q '\033]11;?\033\\' 25 bg; q '\033]4;7;?\033\\' 26 table; ` +
-		`q '\033P+q5463;636f6c6f7273;78\033\\' 46 caps; q '\033P@kitty-edit2|hello\033\\' 29 edit; printf '\033]2;finished\033\\'; read x`
+		`q '\033P+q5463;636f6c6f7273;78\033\\' 46 caps; q '\033P@kitty-edit2|hello\033\\' 29 edit; q '\033P@kitty-domain-connect|hello\033\\' 38 connect; printf '\033]2;finished\033\\'; read x`
 	flag := filepath.Join(t.TempDir(), "flag")
 	uid, conn := c.run(script, func(a *NewWindowArgs) {
 		a.Terminal, a.Env, a.Size = term, append(a.Env, "FLAG="+flag), WindowSize{Columns: 100, Lines: 20}
@@ -731,10 +731,11 @@ func TestDomainQueries(t *testing.T) {
 	// not by attaching, as then the client would have to answer
 	eventually(t, "the program to get the replies", func() bool { return c.list()[0].Windows[0].Title == "finished" })
 	conn, _ = c.attach(uid, func(a *AttachArgs) { a.Size = WindowSize{} })
-	state := read_until(t, conn, ":edit")
+	state := read_until(t, conn, ":connect")
 	for _, want := range []string{
 		`EP@kitty-cmd{"ok":false,"error":"No kitty`, "E\\:rc", "E[?62;52;c:da1", "E[?997;1n:scheme", "E]11;rgb:ffff/0101/0202E\\:bg", "E]4;7;rgb:ffff/0101/0202E\\:table",
 		"EP1+r5463E\\EP1+r636f6c6f7273=323536E\\EP0+r78E\\:caps", "EP@kitty-edit2|UNAVAILABLE;E\\:edit",
+		"EP@kitty-domain-connect|UNAVAILABLE;E\\:connect",
 	} {
 		if !strings.Contains(state, want) {
 			t.Errorf("Did not find %#v in: %#v", want, state)
@@ -1197,7 +1198,7 @@ func TestDomainAddress(t *testing.T) {
 		}
 	}
 	for _, spec := range []string{
-		"local", "x:y", "unix:", "unix:rel", "local:a\nb", "local:\xff", "unix:/" + strings.Repeat("a", 200), "local:" + strings.Repeat("a", 200),
+		"local", "x:y", "unix:", "unix:rel", "unix:/a\x00b", "unix:/\xff", "local:a\nb", "local:\xff", "unix:/" + strings.Repeat("a", 200), "local:" + strings.Repeat("a", 200),
 		"tcp://h:1", "ssh:h", "ssh://", "ssh:///x", "ssh://@h", "ssh://u@", "ssh://-h", "ssh://h:", "ssh://h:0", "ssh://h:65536", "ssh://h:x", "ssh://::1",
 		"ssh://[::1", "ssh://[::1]x", "ssh://h/%zz", "ssh://h/%0a", "ssh://h/%ff", `ssh://h -J "a`,
 		"podman:c", "podman://", "podman://-c", "podman://c:1", "podman://@c", "podman://c d\x01", "docker://a@b@", "distrobox://u@c", "toolbox://u@c", "k8s://u@p", "incus://-u@c", "incus://a:b:c", "lxd://s:", "podman://s:c", `docker://c "a`,

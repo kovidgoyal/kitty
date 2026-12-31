@@ -109,7 +109,13 @@ def kitty_slangc_exe() -> str:
     return os.path.join(kitty_base_dir, name)
 
 
+# True when there is no usable config directory, so that a temporary one is used.
+# Other programs can write to it, even ones in sandboxes if they share /tmp
+config_dir_is_temporary = False
+
+
 def _get_config_dir() -> str:
+    global config_dir_is_temporary
     cdir = kitty_run_data.get('config_dir', '')
     if cdir:
         return str(cdir)
@@ -117,6 +123,7 @@ def _get_config_dir() -> str:
     import tempfile
 
     ans = tempfile.mkdtemp(prefix='kitty-conf-')
+    config_dir_is_temporary = True
 
     def cleanup() -> None:
         import shutil

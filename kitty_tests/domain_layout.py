@@ -3,12 +3,15 @@
 
 import json
 import os
+import tempfile
+from base64 import standard_b64decode
 from collections.abc import Callable
+from itertools import count
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
-from kitty.domain_connect import Connector, Target, choose_domain, restore_tab
+from kitty.domain_connect import CONNECT_REQUEST_PREFIX, MAX_CONNECT_TOKENS, ConnectHandshake, Connector, ConnectRequest, Target, choose_domain, restore_tab
 from kitty.domain_layout import (
     MAX_LAYOUT_SIZE,
     MAX_SPLITS_DEPTH,
@@ -294,7 +297,7 @@ class TestDomainLayout(BaseTest):
             choose=lambda msg, callback, *a, **kw: prompts.append((msg, callback)),
             add_os_window=lambda session: 1,
             choose_entry=lambda title, entries, callback, window=None: choices.append((list(entries), callback)),
-            show_error=lambda *a: errors.append(a),
+            show_error=lambda *a, window=None: errors.append(a),
         )
 
         def connect(*s, group=None, take_control=False, start_only=False, read_only=False):
@@ -360,7 +363,7 @@ class TestDomainLayout(BaseTest):
 
         boss = SimpleNamespace(
             choose_entry=lambda title, entries, callback, window=None: choices.append((list(entries), callback)),
-            get_line=lambda msg, callback, initial_value='', window_title='': questions.append((msg, initial_value, callback)),
+            get_line=lambda msg, callback, window=None, initial_value='', window_title='': questions.append((msg, initial_value, callback)),
         )
         with patch('kitty.domain_connect.Listing', FakeListing), patch('kitty.domain_connect.Connector', FakeConnector):
             choose_domain(boss, False, True)
@@ -376,6 +379,133 @@ class TestDomainLayout(BaseTest):
             self.ae(questions[1][1], 'nothing')
             questions[1][2](' ssh://me@host -p 22 ')
             self.ae(started, [(Target('ssh://me@host -p 22'), False, True)])
+
+    def test_domain_connect_handshake(self):
+        written: list[str] = []
+        started: list[ConnectRequest] = []
+        timers: dict[int, Callable[[int | None], None]] = {}
+        window = cast(RealWindow, SimpleNamespace(write_to_child=written.append, destroyed=False, is_connect_placeholder=False))
+        handshake = ConnectHandshake()
+        timer_ids = count(1)
+
+        def add_timer(callback, delay, repeats):
+            timers[ans := next(timer_ids)] = callback
+            return ans
+
+        def send(msg: str) -> str:
+            written.clear()
+            handshake.handle(msg, window)
+            return ''.join(written).removeprefix('\x1bP@kitty-domain-connect|').removesuffix('\x1b\\')
+
+        def error_for(token: str) -> str:
+            kind, _, payload = send(f'connect:{token}').partition(';')
+            self.ae(kind, 'DONE')
+            self.ae(os.listdir(tdir), [])
+            self.ae(timers, {})
+            return standard_b64decode(payload).decode()
+
+        def new_token() -> tuple[str, str]:
+            kind, _, token = send('hello').partition(';')
+            self.ae(kind, 'TOKEN')
+            self.assertRegex(token, '^[0-9a-f]{32}$')
+            return token, os.path.join(tdir, CONNECT_REQUEST_PREFIX + token)
+
+        def create(path: str, args: object = (), take_control: object = False, read_only: object = False, mode: int = 0o600) -> None:
+            with open(path, 'w') as f:
+                json.dump({'args': args, 'take_control': take_control, 'read_only': read_only}, f)
+            os.chmod(path, mode)
+
+        with (
+            tempfile.TemporaryDirectory() as tdir,
+            tempfile.TemporaryDirectory() as other,
+            patch('kitty.domain_connect.config_dir', tdir),
+            patch('kitty.domain_connect.add_timer', add_timer),
+            patch('kitty.domain_connect.remove_timer', timers.pop),
+            patch('kitty.domain_connect.get_boss'),
+            patch('kitty.domain_connect.log_error'),
+            patch.object(ConnectRequest, 'start', lambda self, boss, window: started.append(self)),
+        ):
+            for msg in ('', 'junk', 'connect', 'connect:', 'connect:x'):
+                self.ae(send(msg), '', msg)
+            token, path = new_token()
+            create(path, ['ssh://h -p 22', 'g'], True)
+            other_token, other_path = new_token()  # by another program
+            self.assertNotEqual(other_token, token)
+            for bad in ('', token[1:], '../' + token):
+                self.ae(send(f'connect:{bad}'), '')
+            self.ae(started, [])
+            self.ae(send(f'connect:{token}'), 'DONE;')
+            self.ae(started.pop(), (Target('ssh://h -p 22', 'g'), True, False))
+            create(other_path)
+            self.ae(error_for(other_token), '')
+            self.ae(started.pop(), (None, False, False))
+            # it can be used only once
+            create(path)
+            self.ae(send(f'connect:{token}'), '')
+            os.unlink(path)
+            token, path = new_token()
+            create(path)
+            self.ae(error_for(token), '')
+            self.ae(started.pop(), (None, False, False))
+
+            # Requests that cannot be used
+            token, path = new_token()
+            self.assertIn('did not find', error_for(token))
+            for kw in ({'args': 1}, {'args': [1]}, {'read_only': 1}, {'args': ['nothing']}, {'take_control': True, 'read_only': True}, {'mode': 0o622}):
+                token, path = new_token()
+                create(path, **kw)
+                self.assertTrue(error_for(token), kw)
+            token, path = new_token()
+            with open(path, 'wb') as f:
+                f.write(b'[' * 70000)
+            self.assertIn('too large', error_for(token))
+            token, path = new_token()
+            with open(path, 'wb') as f:
+                f.write(b'[' * 60000)
+            self.assertTrue(error_for(token))
+            # something the program could not create in the config directory
+            token, path = new_token()
+            create(target := os.path.join(other, 'x'))
+            os.symlink(target, path)
+            self.assertTrue(error_for(token))
+            self.assertTrue(os.path.exists(target))
+            token, path = new_token()
+            os.mkfifo(path)
+            self.assertTrue(error_for(token))
+            self.ae(started, [])
+
+            # Requests that are abandoned
+            for abandon in (handshake.close, lambda: timers.popitem()[1](None)):
+                token, path = new_token()
+                create(path)
+                abandon()
+                self.ae((os.listdir(tdir), timers), ([], {}))
+                self.ae(send(f'connect:{token}'), '')
+            # too many
+            token, path = new_token()
+            create(path)
+            for i in range(MAX_CONNECT_TOKENS):
+                new_token()
+            self.ae((os.listdir(tdir), len(timers)), ([], MAX_CONNECT_TOKENS))
+            self.ae(send(f'connect:{token}'), '')
+            handshake.close()
+            self.ae(timers, {})
+            self.ae(started, [])
+
+            # Creating a file proves nothing
+            for q, val in (('config_dir_is_temporary', True), ('config_dir_files_ignored', lambda: True)):
+                with patch(f'kitty.domain_connect.{q}', val):
+                    kind, _, payload = send('hello').partition(';')
+                self.ae(kind, 'DONE')
+                self.assertIn(b'not using a config directory', standard_b64decode(payload))
+                self.ae(timers, {})
+
+            # Failure to connect
+            token, path = new_token()
+            create(path)
+            with patch.object(ConnectRequest, 'start', side_effect=OSError('failed')), patch('kitty.domain_connect.get_boss') as gb:
+                self.ae(error_for(token), '')
+                self.ae(gb.return_value.show_error.call_args.args[1], 'failed')
 
     def test_domain_layout_arrange_windows(self):
         def arrange(*docs, uids):

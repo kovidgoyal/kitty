@@ -75,11 +75,15 @@ const address_prefixes = "local:, unix:, ssh:, podman:, docker:, distrobox:, too
 
 const max_name_length = 128
 
+func has_control_characters(x string) bool {
+	return strings.ContainsFunc(x, func(r rune) bool { return r < ' ' || (r >= 0x7f && r < 0xa0) || r == utf8_error })
+}
+
 func check_name(what, name string) error {
 	if len(name) > max_name_length {
 		return fmt.Errorf("The name of a %s must be at most %d bytes long", what, max_name_length)
 	}
-	if strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || (r >= 0x7f && r < 0xa0) || r == utf8_error }) {
+	if has_control_characters(name) {
 		return fmt.Errorf("The name of a %s must not contain control characters or invalid UTF-8: %#v", what, name)
 	}
 	return nil
@@ -102,6 +106,9 @@ func ParseAddress(spec string) (ans Address, err error) {
 		ans.Name = rest
 		return ans, check_name("domain", rest)
 	case "unix":
+		if has_control_characters(rest) {
+			return ans, fmt.Errorf("The path to the socket of a domain must not contain control characters or invalid UTF-8: %#v", rest)
+		}
 		if strings.HasPrefix(rest, "@") {
 			if runtime.GOOS != "linux" {
 				return ans, fmt.Errorf("Abstract UNIX sockets are only supported on Linux. Cannot use: %s", spec)

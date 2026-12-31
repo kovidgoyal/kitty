@@ -1855,7 +1855,7 @@ class TestDomains(BaseTest):
             'incus://a:b:c', 'lxd://s:', 'podman://s:c', 'docker://c "a',
             'exec:', 'exec:x', 'exec:x ""', 'exec:x "a', 'exec:%zz x', 'exec:%0a x',
         )  # fmt: skip
-        for spec in ('local', 'x:y', 'unix:', 'unix:rel', 'local:a\nb', 'unix:@', 'tcp://h:1', *bad_ssh, *bad_containers):
+        for spec in ('local', 'x:y', 'unix:', 'unix:rel', 'unix:/a\0b', 'unix:/\ud800', 'local:a\nb', 'unix:@', 'tcp://h:1', *bad_ssh, *bad_containers):
             self.assertRaises(ValueError, parse_domain_address, spec)
         self.set_options()
         get_options().domains_conf = parse_domains_conf(('alias work local:w',))

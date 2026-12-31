@@ -5,14 +5,17 @@
 
 import json
 import os
+import secrets
+import stat
 import subprocess
 import tempfile
+from base64 import standard_b64encode
 from collections.abc import Callable, Sequence
 from functools import partial
 from gettext import gettext as _
 from typing import NamedTuple, NotRequired, TypedDict, cast
 
-from .constants import appname, clear_handled_signals, is_wayland, kitten_exe
+from .constants import appname, clear_handled_signals, config_dir, config_dir_files_ignored, config_dir_is_temporary, is_wayland, kitten_exe
 from .domain_layout import GroupLayout, OSWindowLayout, TabLayout, WindowLayout, arrange_windows
 from .domains import (
     DEFAULT_GROUP,
@@ -28,7 +31,7 @@ from .domains import (
     display_name_of_domain,
     is_remote_domain,
 )
-from .fast_data_types import add_timer, focus_os_window, get_options, remove_timer
+from .fast_data_types import add_timer, focus_os_window, get_boss, get_options, remove_timer
 from .os_window_size import WindowSize, WindowSizes
 from .session import Session
 from .tabs import Tab, TabManager
@@ -205,7 +208,13 @@ class Listing:
             timer = add_timer(give_up, timeout, False)
 
 
-def enter_address(boss: BossType, callback: Callable[[Target], None], initial_value: str = '', problem: str = '') -> None:
+def window_for_questions(window: Window | None) -> Window | None:
+    """The window over which to ask something, None for the active one, which is also used if the window has been closed since"""
+    # when the user closes a placeholder, there is nothing to ask any more
+    return None if window is not None and window.destroyed and not window.is_connect_placeholder else window
+
+
+def enter_address(boss: BossType, callback: Callable[[Target], None], window: Window | None = None, initial_value: str = '', problem: str = '') -> None:
     """Ask for the address of a domain, until it is valid or the user gives up"""
 
     def entered(text: str) -> None:
@@ -215,33 +224,35 @@ def enter_address(boss: BossType, callback: Callable[[Target], None], initial_va
         try:
             address = address_of_domain(text)
         except ValueError as err:
-            enter_address(boss, callback, text, printable(str(err)))
+            enter_address(boss, callback, window, text, printable(str(err)))
         else:
             callback(Target(address))
 
     msg = _('Enter the address of the domain to connect to, for example: {}').format('ssh://user@host')
     if problem:
         msg = f'{problem}\n\n{msg}'
-    boss.get_line(msg, entered, initial_value=initial_value, window_title=_('Connect to a domain'))
+    boss.get_line(msg, entered, window=window_for_questions(window), initial_value=initial_value, window_title=_('Connect to a domain'))
 
 
-def choose_domain(boss: BossType, take_control: bool, read_only: bool) -> None:
+def choose_domain(boss: BossType, take_control: bool, read_only: bool, window: Window | None = None) -> None:
     """Show all domains on this computer that have windows, the remembered ones and those with aliases. An address can also be entered."""
 
     def connect(target: Target) -> None:
-        Connector(boss, target, take_control, read_only).start()
+        c = Connector(boss, target, take_control, read_only)
+        c.window = window
+        c.start()
 
     def listed(domains: list[DomainInfo], error: str) -> None:
         if error:
-            boss.show_error(_('Failed to list domains'), error)
+            boss.show_error(_('Failed to list domains'), error, window=window_for_questions(window))
             return
         others = tuple(dict.fromkeys((*get_options().domains_conf.aliases.values(), address_of_domain(''))))
-        choose_target(boss, domains, connect, others, on_enter_address=partial(enter_address, boss, connect))
+        choose_target(boss, domains, connect, others, window=window_for_questions(window), on_enter_address=partial(enter_address, boss, connect, window))
 
     try:
         Listing().when_finished(boss, listed)
     except OSError as err:
-        boss.show_error(_('Failed to list domains'), str(err))
+        boss.show_error(_('Failed to list domains'), str(err), window=window_for_questions(window))
 
 
 # }}}
@@ -288,7 +299,8 @@ class Connector:
     def failed(self, err: DomainError) -> None:
         if err.code == NEEDS_USER:
             return  # the user chose not to log in
-        self.boss.show_error(_('Failed to connect to the domain: {}').format(display_name_of_domain(self.address)), printable(str(err)))
+        title = _('Failed to connect to the domain: {}').format(display_name_of_domain(self.address))
+        self.boss.show_error(title, printable(str(err)), window=window_for_questions(self.window))
 
     def cancelled(self) -> None:
         """The user does not want to connect after all"""
@@ -316,7 +328,7 @@ class Connector:
         elif self.group_name is None:
             if len(groups) > 1:
                 d: DomainInfo = {'address': self.address, 'groups': groups}
-                choose_target(self.boss, [d], self.on_group_chosen, window=self.window, on_cancel=partial(self.end, self.cancelled))
+                choose_target(self.boss, [d], self.on_group_chosen, window=window_for_questions(self.window), on_cancel=partial(self.end, self.cancelled))
                 return
             self.group_name = groups[0]['name'] if groups else DEFAULT_GROUP
         group = next((s for s in groups if s['name'] == self.group_name), None)
@@ -365,7 +377,8 @@ class Connector:
             else:
                 self.end(self.cancelled)
 
-        self.boss.choose(msg, on_choice, 't:Take control', 'c;red:Cancel', default='t', window=self.window, title=_('Take control?'))
+        w = window_for_questions(self.window)
+        self.boss.choose(msg, on_choice, 't:Take control', 'c;red:Cancel', default='t', window=w, title=_('Take control?'))
 
     def get_layouts(self, group: GroupInfo) -> None:
         if FEATURE_LAYOUTS in self.domain.features:
@@ -537,21 +550,170 @@ def restore_os_window(tm: TabManager, doc: OSWindowLayout, child_for: ChildFor) 
         active_tab.set_active_window(focused)
 
 
-def connect_domain(boss: BossType, args: Sequence[str]) -> None:
-    take_control, read_only = '--take-control' in args, '--read-only' in args
-    args = [a for a in args if a not in ('--take-control', '--read-only')]
+class ConnectRequest(NamedTuple):
+    target: Target | None  # None means let the user choose
+    take_control: bool
+    read_only: bool
+
+    def start(self, boss: BossType, window: Window | None = None) -> None:
+        """Questions are asked over window, which defaults to the active one"""
+        if self.target is None:
+            choose_domain(boss, self.take_control, self.read_only, window)
+        else:
+            c = Connector(boss, self.target, self.take_control, self.read_only)
+            c.window = window
+            c.start()
+
+
+def connect_request(names: Sequence[str], take_control: bool, read_only: bool) -> ConnectRequest:
+    """Raises ValueError if the request is not valid"""
     if take_control and read_only:
-        boss.show_error(_('Invalid connect_domain action'), _('--take-control and --read-only cannot be used together'))
-        return
-    if len(args) > 2 or (args and args[0].startswith('-')):
-        boss.show_error(_('Invalid connect_domain action'), _('Expected at most a domain and a group, not: {}').format(' '.join(args)))
-        return
-    if not args:
-        choose_domain(boss, take_control, read_only)
-        return
+        raise ValueError(_('--take-control and --read-only cannot be used together'))
+    if len(names) > 2 or (names and names[0].startswith('-')):
+        raise ValueError(_('Expected at most a domain and a group, not: {}').format(' '.join(names)))
+    target = Target(address_of_domain(names[0]), names[1] if len(names) > 1 else None) if names else None
+    return ConnectRequest(target, take_control, read_only)
+
+
+def connect_domain(boss: BossType, args: Sequence[str]) -> None:
+    names = [a for a in args if a not in ('--take-control', '--read-only')]
     try:
-        address = address_of_domain(args[0])
+        r = connect_request(names, '--take-control' in args, '--read-only' in args)
     except ValueError as err:
         boss.show_error(_('Invalid connect_domain action'), str(err))
         return
-    Connector(boss, Target(address, args[1] if len(args) > 1 else None), take_control, read_only).start()
+    r.start(boss)
+
+
+# Requests from kitten domain connect {{{
+# These must match those in connect.go, which has a description of the protocol
+CONNECT_REQUEST_PREFIX = '.domain-connect-'
+CONNECT_TOKEN_TIMEOUT = 30.0  # seconds
+MAX_CONNECT_REQUEST_SIZE = 64 * 1024
+MAX_CONNECT_TOKENS = 8  # for a window, there is more than one only when several kittens are run in it at the same time
+
+
+def remove_request_file(token: str, dir_fd: int | None = None) -> None:
+    name = CONNECT_REQUEST_PREFIX + token
+    try:
+        os.unlink(name if dir_fd is not None else os.path.join(config_dir, name), dir_fd=dir_fd)
+    except FileNotFoundError:
+        pass
+    except OSError as err:
+        log_error(f'Failed to remove the request to connect to a domain: {name} with error: {err}')
+
+
+def take_request_file(token: str) -> bytes:
+    """Read and remove the request, raising OSError or ValueError if there is none that can be trusted"""
+    dir_fd = os.open(config_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        try:
+            # must not block if it is a pipe or follow symlinks to something the program cannot write
+            fd = os.open(CONNECT_REQUEST_PREFIX + token, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+        finally:
+            remove_request_file(token, dir_fd)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                raise ValueError('it is not a regular file that only the current user can write to')
+            with open(fd, 'rb', closefd=False) as f:
+                ans = f.read(MAX_CONNECT_REQUEST_SIZE + 1)
+            if len(ans) > MAX_CONNECT_REQUEST_SIZE:
+                raise ValueError('it is too large')
+            return ans
+        finally:
+            os.close(fd)
+    finally:
+        os.close(dir_fd)
+
+
+def parse_request_file(raw: bytes) -> ConnectRequest:
+    match json.loads(raw):
+        case {'args': list(names), 'take_control': bool(take_control), 'read_only': bool(read_only)} if all(isinstance(x, str) for x in names):
+            return connect_request(names, take_control, read_only)
+    raise ValueError('The request to connect to a domain is malformed')
+
+
+class ConnectHandshake:
+    """
+    Receive requests from kitten domain connect. There is no confirmation, so that a
+    program can make a request has to mean that it can run arbitrary commands
+    outside any sandbox it is in anyway. It is sent a random token and has to put
+    the request in a file with the token in its name, in the kitty config directory. The
+    escape codes themselves are not trusted, as they can be in any output, and neither
+    are they a way to specify a path. As with edit-in-kitty, replies must not
+    contain newlines.
+    """
+
+    def __init__(self) -> None:
+        self.timers: dict[str, int] = {}  # by token, oldest first
+
+    def reply(self, window: Window, kind: str, payload: str) -> None:
+        window.write_to_child(f'\x1bP@kitty-domain-connect|{kind};{payload}\x1b\\')
+
+    def done(self, window: Window, problem: str = '') -> None:
+        self.reply(window, 'DONE', standard_b64encode(problem.encode('utf-8', 'replace')).decode('ascii'))
+
+    def forget(self, token: str) -> None:
+        """Also removes the file for the token, in case the kitten was killed"""
+        if timer := self.timers.pop(token, 0):
+            remove_timer(timer)
+        remove_request_file(token)
+
+    def close(self) -> None:
+        for token in tuple(self.timers):
+            self.forget(token)
+
+    def on_timeout(self, token: str, timer_id: int | None) -> None:
+        self.timers[token] = 0
+        self.forget(token)
+
+    def send_token(self, window: Window) -> None:
+        if config_dir_is_temporary or config_dir_files_ignored():
+            # kitty does not run code from it, or programs in a sandbox could write to it, so
+            # that a file can be created in it proves nothing
+            self.done(window, _('This kitty is not using a config directory, which is needed for this command. Use the connect_domain action instead.'))
+            return
+        # Not one that is pending, so that kittens do not interfere with each other
+        # and the file of one that was killed is not in the way
+        while len(self.timers) >= MAX_CONNECT_TOKENS:
+            self.forget(next(iter(self.timers)))
+        token = secrets.token_hex(16)
+        self.timers[token] = add_timer(partial(self.on_timeout, token), CONNECT_TOKEN_TIMEOUT, False)
+        self.reply(window, 'TOKEN', token)
+
+    def handle(self, msg: str, window: Window) -> None:
+        action, _sep, token = msg.partition(':')
+        if action == 'hello':
+            self.send_token(window)
+            return
+        if action != 'connect' or token not in self.timers:
+            return
+        try:
+            request = parse_request_file(take_request_file(token))
+        except FileNotFoundError:
+            self.done(
+                window,
+                _(
+                    'kitty did not find the request in its config directory. This command can be used only on the computer'
+                    ' kitty is running on and with the same config directory. Use the connect_domain action in kitty.conf instead.'
+                ),
+            )
+            return
+        except (OSError, ValueError, RecursionError) as err:
+            self.done(window, printable(str(err)) or _('The request is not valid'))
+            return
+        finally:
+            self.forget(token)  # it can be used only once
+        self.done(window)
+        boss = get_boss()
+        try:
+            request.start(boss, window)
+        except Exception as err:
+            import traceback
+
+            log_error(f'Failed to connect to a domain with error:\n{traceback.format_exc()}')
+            boss.show_error(_('Failed to connect to a domain'), printable(str(err)), window=window)
+
+
+# }}}

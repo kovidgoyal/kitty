@@ -159,6 +159,7 @@ class ScrollAnimation:
 if TYPE_CHECKING:
     from kittens.tui.handler import OpenUrlHandler
 
+    from .domain_connect import ConnectHandshake
     from .fast_data_types import MousePosition
     from .file_transmission import FileTransmission
     from .launch import EditHandshake
@@ -1126,6 +1127,7 @@ class Window:
         self.created_at = time_ns()
         self.current_remote_data: list[str] = []
         self.edit_handshake: 'EditHandshake | None' = None
+        self.connect_handshake: 'ConnectHandshake | None' = None
         self.old_edit_protocol_reported = False
         self.current_mouse_event_button = 0
         self.current_clipboard_read_ask: bool | None = None
@@ -2859,6 +2861,14 @@ class Window:
         # done with it yet. As programs can send it too, it must not be trusted.
         pass
 
+    @ignored_when_read_only
+    def handle_domain_connect(self, msg: memoryview) -> None:
+        from .domain_connect import ConnectHandshake
+
+        if self.connect_handshake is None:
+            self.connect_handshake = ConnectHandshake()
+        self.connect_handshake.handle(str(msg, 'utf-8', 'replace'), self)
+
     def handle_remote_print(self, msg: memoryview) -> None:
         text = process_remote_print(msg)
         print(text, end='', flush=True)
@@ -3079,6 +3089,8 @@ class Window:
             close_event = {'reason': 'window', 'cause': 'closed', 'confirmed': self.close_confirmed}
         self.call_watchers(self.watchers.on_close, dict(close_event))
         self.destroyed = True
+        if self.connect_handshake is not None:
+            self.connect_handshake.close()
         self.child.on_window_destroyed()
         abort_active_streams_from(window_id=self.id)
         close_live_feeds_of(self.id)

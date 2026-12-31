@@ -130,7 +130,8 @@ Detailed list of changes
 - **Domains**: programs :doc:`keep running </kittens/daemon>` when kitty quits or
   is updated, and their windows come back as they were. Run them locally, over
   :ref:`ssh <domain_ssh>` or in :ref:`containers <domain_containers>` using
-  :option:`launch --domain` and reattach with :ac:`connect_domain` (:iss:`11109`)
+  :option:`launch --domain` and reattach with :ac:`connect_domain` or
+  ``kitten domain connect`` (:iss:`11109`)
 
 - **Much faster**: first frame appears sooner, output throughput is greatly
   improved, especially for non-ASCII text, and the scrollback uses less than half

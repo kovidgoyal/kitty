@@ -245,6 +245,7 @@ const (
 	KittyDCSColorScheme             KittyDCSKind = "color-scheme"
 	KittyDCSRestoreCursorAppearance KittyDCSKind = "restore-cursor-appearance"
 	KittyDCSDomain                  KittyDCSKind = "domain"
+	KittyDCSDomainConnect           KittyDCSKind = "domain-connect"
 )
 
 // The position of a SmoothScrollCommand when it is not specified

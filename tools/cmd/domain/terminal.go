@@ -110,6 +110,9 @@ func (h *screen_host) HandleKittyDCS(kind vt.KittyDCSKind, data []byte) {
 	if kind == vt.KittyDCSEdit2 && string(data) == "hello" {
 		h.reply("\x1bP", "@kitty-edit2|UNAVAILABLE;", "\x1b\\")
 	}
+	if kind == vt.KittyDCSDomainConnect && string(data) == "hello" {
+		h.reply("\x1bP", connect_protocol_prefix+"UNAVAILABLE;", "\x1b\\")
+	}
 }
 
 func (h *screen_host) SetTitle(title []byte) { h.title = string(title) }

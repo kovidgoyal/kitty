@@ -20,7 +20,7 @@ var kitty_dcs_prefixes = func() (ans []kitty_dcs_prefix) {
 	for _, kind := range []KittyDCSKind{
 		KittyDCSOverlayReady, KittyDCSKittenResult, KittyDCSPrint, KittyDCSEcho, KittyDCSSSH, KittyDCSAsk,
 		KittyDCSClone, KittyDCSEdit, KittyDCSEdit2, KittyDCSColorScheme, KittyDCSRestoreCursorAppearance,
-		KittyDCSDomain,
+		KittyDCSDomain, KittyDCSDomainConnect,
 	} {
 		ans = append(ans, kitty_dcs_prefix{[]byte(string(kind) + "|"), kind})
 	}
