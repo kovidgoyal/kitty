@@ -61,6 +61,9 @@ func TestDiffIgnoresGitSettings(t *testing.T) {
 			tdir := t.TempDir()
 			t.Setenv("HOME", tdir)
 			t.Setenv("XDG_CONFIG_HOME", tdir)
+			// these take precedence over the above, so the settings below would not be read
+			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(tdir, "git", "config"))
+			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 			left, right := filepath.Join(tdir, "left"), filepath.Join(tdir, "right")
 			if err := os.Mkdir(filepath.Join(tdir, "git"), 0o700); err != nil {
 				t.Fatal(err)
