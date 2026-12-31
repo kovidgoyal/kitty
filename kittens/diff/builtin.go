@@ -4,6 +4,7 @@ package diff
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/kovidgoyal/kitty/kittens/diff/xdiff"
@@ -22,11 +23,26 @@ func builtin_algorithm() xdiff.Algorithm {
 	}
 }
 
+// title_finder_for returns the function name patterns for the language of the
+// first of paths that has them, nil if none of them do.
+func title_finder_for(paths ...string) xdiff.TitleFinder {
+	for _, path := range paths {
+		language := strings.TrimPrefix(filepath.Ext(path), ".")
+		if alias, found := conf.Syntax_aliases[language]; found {
+			language = alias
+		}
+		if ans := xdiff.TitleFinderFor(language); ans != nil {
+			return ans
+		}
+	}
+	return nil
+}
+
 // builtin_hunks diffs the text of the two files
-func builtin_hunks(data1, data2 string, num_of_context_lines int) []*Hunk {
+func builtin_hunks(data1, data2 string, num_of_context_lines int, find_title xdiff.TitleFinder) []*Hunk {
 	lines1, lines2 := xdiff.SplitLines(data1), xdiff.SplitLines(data2)
 	changes := xdiff.Diff(lines1, lines2, builtin_algorithm())
-	hunks := xdiff.MakeHunks(changes, lines1, lines2, num_of_context_lines, nil)
+	hunks := xdiff.MakeHunks(changes, lines1, lines2, num_of_context_lines, find_title)
 	ans := make([]*Hunk, 0, len(hunks))
 	for _, h := range hunks {
 		title := strings.TrimSpace(sanitize(strings.ToValidUTF8(h.Title, "")))

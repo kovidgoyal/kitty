@@ -109,3 +109,30 @@ func TestSameAsGit(t *testing.T) {
 	a := test_text(r, 20000, 300)
 	run(a, edit(a, 300, 600), Myers, 3)
 }
+
+func TestTitles(t *testing.T) {
+	for _, tc := range []struct{ language, text, expected string }{
+		{"go", "func f() {\nx := 1", "func f() {"},
+		{"py", "class A:\n    async def f(self):\n        pass", "async def f(self):"},
+		// labels are excluded by a negated pattern
+		{"c", "int main(void)\nout:\n  x", "int main(void)"},
+		// case insensitive
+		{"css", "BODY {\n  color: red;", "BODY {"},
+		{"markdown", "## Title\ntext", "## Title"},
+		{"rs", "pub(crate) fn f() {\n    x", "pub(crate) fn f() {"},
+		{"unknown", "start\n  indented", "start"},
+		{"go", "x\n  y", ""},
+		{"unknown", "a" + strings.Repeat("é", 50), "a" + strings.Repeat("é", 39)},
+	} {
+		lines := SplitLines(tc.text + "\n1\n")
+		changed := slices.Clone(lines)
+		changed[len(changed)-1] = "2\n"
+		hunks := MakeHunks(Diff(lines, changed, Myers), lines, changed, 0, TitleFinderFor(tc.language))
+		if len(hunks) != 1 || hunks[0].Title != tc.expected {
+			t.Fatalf("unexpected title for %s %q: %#v", tc.language, tc.text, hunks)
+		}
+	}
+	for name := range drivers {
+		TitleFinderFor(name)("x") // the patterns of every language must compile
+	}
+}

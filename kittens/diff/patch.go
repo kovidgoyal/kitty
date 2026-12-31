@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	parallel "github.com/kovidgoyal/go-parallel"
+	"github.com/kovidgoyal/kitty/kittens/diff/xdiff"
 	"github.com/kovidgoyal/kitty/tools/simdstring"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/images"
@@ -640,7 +641,12 @@ func do_diff(file1, file2 string, context_count int) (ans *Patch, err error) {
 	if err != nil {
 		return
 	}
-	ans = &Patch{all_hunks: builtin_hunks(data1, data2, context_count)}
+	// a symlink target is not text in any language
+	var find_title xdiff.TitleFinder
+	if !is_link1 && !is_link2 {
+		find_title = title_finder_for(file1, file2)
+	}
+	ans = &Patch{all_hunks: builtin_hunks(data1, data2, context_count, find_title)}
 	err = ans.finalize(left_lines, right_lines)
 	return
 }

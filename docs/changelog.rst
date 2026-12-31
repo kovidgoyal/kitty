@@ -333,8 +333,9 @@ Detailed list of changes
   variable in fish >= 4.10 (:iss:`11291`)
 
 - diff kitten: The builtin differ is now a port of the one in git, with a new
-  :opt:`kitten-diff.diff_algorithm` option to choose the algorithm. It is used
-  by default, instead of running git, see :opt:`kitten-diff.diff_cmd`
+  :opt:`kitten-diff.diff_algorithm` option to choose the algorithm and function
+  names in hunk headers for many languages. It is used by default, instead of
+  running git, see :opt:`kitten-diff.diff_cmd`
 
 - diff kitten: Fix crashes, errors and changed files being shown as identical
   because of git settings and attributes that hide or convert the text of

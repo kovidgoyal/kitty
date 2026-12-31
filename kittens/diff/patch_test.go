@@ -370,6 +370,7 @@ func TestBuiltinDiff(t *testing.T) {
 	orig_diff_cmd := diff_cmd
 	defer func() { conf, diff_cmd = nil, orig_diff_cmd }()
 	conf = NewConfig()
+	conf.Syntax_aliases = map[string]string{"xyz": "py"}
 	init_caches()
 	if err := set_diff_command("auto"); err != nil {
 		t.Fatal(err)
@@ -383,8 +384,10 @@ func TestBuiltinDiff(t *testing.T) {
 		left_start, hunks    int
 		added, removed_count int
 	}{
-		{"a.py", text, strings.Replace(text, "\tc\n", "\tC\n", 1), 1, "class A:", 3, 1, 1, 1},
-		{"add.py", text, text + "e\n", 0, "class A:", 5, 1, 1, 0},
+		{"a.py", text, strings.Replace(text, "\tc\n", "\tC\n", 1), 1, "def f(self):", 3, 1, 1, 1},
+		{"a.xyz", text, strings.Replace(text, "\tc\n", "\tC\n", 1), 1, "def f(self):", 3, 1, 1, 1},
+		{"a.txt", text, strings.Replace(text, "\tc\n", "\tC\n", 1), 1, "class A:", 3, 1, 1, 1},
+		{"add.py", text, text + "e\n", 0, "def f(self):", 5, 1, 1, 0},
 		{"new.py", "", "a\nb\n", 3, "", -1, 1, 2, 0},
 		{"same.py", text, text, 3, "", 0, 0, 0, 0},
 		{"eol.py", "a\nb", "a\nb\n", 3, "", 0, 1, 1, 1},
