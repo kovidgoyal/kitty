@@ -59,7 +59,8 @@ domain, though not in the current directory:
 
     new_windows_inherit domain
 
-The names work on the command line too, as in ``kitty +connect work``.
+The names work on the command line too, as in ``kitty +connect work`` or, inside a kitty
+that is already running, ``kitten domain connect work``.
 
 
 Why not use a terminal multiplexer?
@@ -245,7 +246,9 @@ running on, not, for example, over SSH.
 As connecting to a domain can run commands, a program that uses this has to prove
 that it could do so anyway, by briefly creating a file in the :ref:`kitty config
 folder <confloc>`. Programs in a sandbox or a container, that cannot write there, cannot use
-this to escape from it. So, if your config folder is read-only, use :ac:`connect_domain` instead.
+this to escape from it. So the command does not work if your config folder is read-only,
+or if kitty was started with ``--config=NONE``, as it then does not run
+anything from there. Use :ac:`connect_domain` instead.
 
 
 .. _domain_connect_cli:
@@ -1047,21 +1050,28 @@ One command does all of it, whether or not anything is already running there:
 
 .. code-block:: sh
 
-    kitty +connect ssh://me@example.com --single-instance
+    kitten domain connect ssh://me@example.com
 
-The windows of the running programs are opened, and if there are none, you get a
-new shell. With :option:`kitty --single-instance`, this uses the kitty that is
-already running, if it was also started with that option, instead of starting
-another one. ``+connect`` has to come first. From inside kitty, you can instead
-use a shortcut::
+The windows of the running programs are opened in the kitty you run it in, and if
+there are none, you get a new shell. Run it at a shell prompt on your own computer,
+instead of ``ssh``, not after logging in to the server, see
+:ref:`domain_connect_command`.
+
+If you do this often, use a shortcut in :file:`kitty.conf` instead::
 
     map f2 connect_domain ssh://me@example.com
+    # Choose from a list of domains or enter any address
+    map f3 connect_domain
 
-Or use :ac:`connect_domain` without an address, to choose from a list of domains or
-enter any address, so that a single shortcut is enough for all your servers. Or, at a
-shell prompt, run::
+To start kitty already connected, for example, from your desktop, use:
 
-    kitten domain connect ssh://me@example.com
+.. code-block:: sh
+
+    kitty +connect ssh://me@example.com --single-instance
+
+With :option:`kitty --single-instance`, this uses the kitty that is already
+running, if it was also started with that option, instead of starting another
+one. ``+connect`` has to come first.
 
 Addresses need no configuration, but :ref:`aliases <domain_aliases>` are shorter
 to type. If the connection is lost, or the laptop sleeps, kitty connects again
@@ -1080,22 +1090,23 @@ Use a :ref:`group <domain_groups>` where you would use ``tmux new -s mail``:
    * - tmux
      - kitty
    * - ``tmux new -A -s mail``
-     - ``kitty +connect work mail``
+     - ``kitten domain connect work mail``
    * - ``tmux ls``
      - ``kitten domain ls``
    * - ``tmux attach -d -t mail``
-     - ``kitty +connect work mail --take-control``
+     - ``kitten domain connect --take-control work mail``
    * - ``tmux attach -r -t mail``
-     - ``connect_domain --read-only work mail``
+     - ``kitten domain connect --read-only work mail``
    * - :kbd:`prefix d`
      - :ac:`detach_group`, or just close the OS window or quit kitty
    * - :kbd:`prefix s`
-     - :ac:`connect_domain`
+     - :ac:`connect_domain`, or ``kitten domain connect``
    * - ``tmux kill-server``
      - ``kitten domain kill work``
 
 Here ``work`` is an alias, for example, for ``local:work``. To end a single
-group, close its windows.
+group, close its windows. To start kitty with the windows of a group, use
+``kitty +connect work mail``.
 
 
 Switching between sessions
