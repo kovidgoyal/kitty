@@ -342,6 +342,10 @@ Detailed list of changes
   files, such as ``textconv`` and ``clean`` filters, ``-diff``,
   ``core.autocrlf`` and ``diff.suppressBlankEmpty`` (:pull:`11289`)
 
+- :ac:`save_as_session`: Fix environment variables removed with
+  :option:`launch --env` being set to an internal value when the session is
+  loaded (:pull:`11290`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
