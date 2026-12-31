@@ -959,6 +959,17 @@ def conf_parsing(self):
     self.ae(opts.background_blur, 77)
     self.ae(opts.background_image_linear, True)
     self.ae(opts.background_image_layout, 'clamped')
+    # python geninclude scripts that call sys.exit()
+    exit_py = os.path.join(self.tdir, 'exit.py')
+    for code, ok in {'': True, '0': True, '3': False, '"no network"': False}.items():
+        with self.subTest(code=code):
+            with open(exit_py, 'w') as g:
+                print(f'import sys\nprint("background_opacity .66")\nsys.exit({code})', file=g)
+            opts = p(f'geninclude {exit_py}', 'cursor green', num_err=0, bad_line_num=0 if ok else 1)
+            self.ae(opts.background_opacity, 0.66 if ok else defaults.background_opacity)
+            self.ae(opts.cursor, to_color('green'))
+            if not ok:
+                self.assertIn('exit code: ' + code.strip('"'), str(bad_lines[0].exception))
     # absolute and invalid globinclude patterns
     opts = p(f'globinclude {base}/f?', num_err=0)
     self.ae(opts.foreground, to_color('red'))

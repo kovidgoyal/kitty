@@ -232,6 +232,9 @@ def pygeninclude(path: str) -> list[str]:
         runpy.run_path(path, run_name='__main__')
     except FileNotFoundError:
         raise
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            raise GenincludeError(f'Running the geninclude program: {path} failed with exit code: {e.code}')
     except Exception:
         import traceback
 
