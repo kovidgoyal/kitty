@@ -81,6 +81,8 @@ action two
             for url, expected in (
                 ('-a/Applications/Utilities/Terminal.app', './-a/Applications/Utilities/Terminal.app'),
                 ('--args', './--args'),
+                ('+!cmd', './+!cmd'),
+                ('a+b', 'a+b'),
                 ('https://a.com/-b', 'https://a.com/-b'),
                 ('/a/-b', '/a/-b'),
             ):

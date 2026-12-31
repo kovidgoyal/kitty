@@ -12,7 +12,7 @@ from kitty.clipboard import set_clipboard_string, set_primary_selection
 from kitty.constants import website_url
 from kitty.fast_data_types import get_options
 from kitty.typing_compat import BossType, WindowType
-from kitty.utils import get_editor, resolve_custom_file
+from kitty.utils import get_editor, resolve_custom_file, url_as_program_arg
 
 from ..tui.handler import result_handler
 
@@ -446,7 +446,8 @@ def handle_result(args: list[str], data: dict[str, Any], target_window_id: int, 
                         elif text_type == 'path' and w is not None and w.handle_remote_path(m):
                             continue
                     if launch_args:
-                        boss.call_remote_control(self_window=w, args=tuple(launch_args + ([m] if isinstance(m, str) else m)))
+                        match_args = [url_as_program_arg(x) for x in ([m] if isinstance(m, str) else m)]
+                        boss.call_remote_control(self_window=w, args=tuple(launch_args + match_args))
                     else:
                         boss.open_url(m, program, cwd=cwd)
 

@@ -270,11 +270,16 @@ def open_cmd(
     )
 
 
-def open_url(url: str | list[str], program: str | list[str] = 'default', cwd: str | None = None, extra_env: dict[str, str] | None = None) -> 'PopenType[bytes]':
+def url_as_program_arg(url: str) -> str:
     # URLs can come from untrusted programs, do not let ones such as -a/path/to/app
-    # be parsed as options. As they cannot have a scheme, they are relative paths.
-    # Not all programs support using -- for this.
-    args = [f'./{x}' if x.startswith('-') else x for x in ([url] if isinstance(url, str) else url)]
+    # be parsed as options or, by editors such as vim, ones such as +!cmd as commands
+    # to run. As they cannot have a scheme, they are relative paths. Not all programs
+    # support using -- for this.
+    return f'./{url}' if url.startswith(('-', '+')) else url
+
+
+def open_url(url: str | list[str], program: str | list[str] = 'default', cwd: str | None = None, extra_env: dict[str, str] | None = None) -> 'PopenType[bytes]':
+    args = [url_as_program_arg(x) for x in ([url] if isinstance(url, str) else url)]
     return open_cmd(command_for_open(program), args, cwd=cwd, extra_env=extra_env)
 
 

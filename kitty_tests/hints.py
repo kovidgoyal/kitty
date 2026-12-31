@@ -90,6 +90,30 @@ class TestHints(BaseTest):
         handle_result([], data, 1, boss)
         self.ae([c.args[0] for c in boss.open_url.call_args_list], ['https://b'])
 
+    def test_match_is_not_parsed_as_option_by_launched_program(self):
+        for text, expected in {
+            '+!cmd': './+!cmd',
+            '-c!cmd': './-c!cmd',
+            'a/b': 'a/b',
+            '/a/b': '/a/b',
+            'https://a.com/+b': 'https://a.com/+b',
+        }.items():
+            for text_type in ('hyperlink', 'path'):
+                with self.subTest(text=text, text_type=text_type):
+                    boss: Any = Mock()
+                    boss.window_id_map = {}
+                    data = {
+                        'customize_processing': '',
+                        'type': text_type,
+                        'programs': ['launch --type=tab vim'],
+                        'match': [text],
+                        'groupdicts': [{}],
+                        'multiple_joiner': '',
+                        'cwd': '/tmp',
+                    }
+                    handle_result([], data, 1, boss)
+                    boss.call_remote_control.assert_called_once_with(self_window=None, args=('launch', '--cwd=/tmp', '--type=tab', 'vim', expected))
+
     def test_named_groups_are_passed_to_program(self):
         boss: Any = Mock()
         boss.window_id_map = {}
