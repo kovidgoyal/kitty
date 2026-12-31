@@ -343,12 +343,10 @@ class TestFileTransmission(BaseTest):
         os.remove(tf.name)
 
     def test_file_put_differential_aborted(self):
-        base = ''
         before, after = b'hello world ' * 5000, b'goodbye!' * 5000
         names = 'a.bin', 'b.bin'
 
         def start_receiving():
-            nonlocal base
             base = tempfile.mkdtemp(dir=self.tdir)
             for name in names:
                 with open(os.path.join(base, name), 'wb') as f:
@@ -361,12 +359,12 @@ class TestFileTransmission(BaseTest):
                 ft.handle_serialized_command(serialized_cmd(action='file', file_id=name, name=os.path.join(base, name), ftype='regular', ttype='rsync'))
                 deltas.append(delta_for(b''.join(r['data'] for r in ft.test_responses if r.get('action') == 'data'), after))
             ft.test_responses = []
-            return ft, deltas
+            return ft, deltas, base
 
         def send(ft, name, data, action='data'):
             ft.handle_serialized_command(serialized_cmd(action=action, file_id=name, data=data))
 
-        def assert_untouched(*untouched):
+        def assert_untouched(base, *untouched):
             self.ae(sorted(names_in(base)), sorted(names))
             for name in untouched:
                 with open(os.path.join(base, name), 'rb') as f:
@@ -376,14 +374,14 @@ class TestFileTransmission(BaseTest):
         # whether or not the data received so far ends in the middle of an operation
         for end in (2048, -1, None):
             with self.subTest(end=end):
-                ft, deltas = start_receiving()
+                ft, deltas, base = start_receiving()
                 for name, delta in zip(names, deltas):
                     send(ft, name, delta[:end])
                 self.assertGreater(len(tuple(names_in(base))), len(names))
                 ft.handle_serialized_command(serialized_cmd(action='cancel'))
                 self.ae([r['status'] for r in ft.test_responses if r['status'] != 'PROGRESS'], ['CANCELED'])
                 self.assertFalse(ft.active_receives)
-                assert_untouched(*names)
+                assert_untouched(base, *names)
 
         # a file that fails is discarded without affecting the others
         def truncated(ft, delta):
@@ -399,22 +397,22 @@ class TestFileTransmission(BaseTest):
 
         for fail in (truncated, corrupted, disk_full):
             with self.subTest(fail=fail.__name__), suppress_error_logging():
-                ft, deltas = start_receiving()
+                ft, deltas, base = start_receiving()
                 fail(ft, deltas[0])
                 self.assertNotIn(ft.test_responses[-1]['status'], ('OK', 'PROGRESS'))
-                assert_untouched(*names)
+                assert_untouched(base, *names)
                 send(ft, names[1], deltas[1], 'end_data')
                 self.ae(ft.test_responses[-1]['status'], 'OK')
-                assert_untouched(names[0])
+                assert_untouched(base, names[0])
                 with open(os.path.join(base, names[1]), 'rb') as f:
                     self.ae(f.read(), after)
 
         # a transfer that is dropped without being canceled is discarded as well
-        ft, deltas = start_receiving()
+        ft, deltas, base = start_receiving()
         for name, delta in zip(names, deltas):
             send(ft, name, delta[:2048])
         ft.drop_receive('test')
-        assert_untouched(*names)
+        assert_untouched(base, *names)
 
     def test_file_put_cancel_with_close_failure(self):
         base = tempfile.mkdtemp(dir=self.tdir)
