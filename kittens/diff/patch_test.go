@@ -39,7 +39,7 @@ func TestDiffWithCarriageReturns(t *testing.T) {
 }
 
 func TestDiffIgnoresGitSettings(t *testing.T) {
-	if GitExe() == "git" {
+	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
 	orig_diff_cmd := diff_cmd
@@ -104,7 +104,7 @@ func TestDiffIgnoresGitSettings(t *testing.T) {
 
 // git difftool runs the kitten with GIT_DIR set to the repository
 func TestDiffWithGitRepository(t *testing.T) {
-	if GitExe() == "git" {
+	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
 	orig_diff_cmd := diff_cmd
@@ -115,7 +115,7 @@ func TestDiffWithGitRepository(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := filepath.Join(tdir, "repo")
-	if output, err := exec.Command(GitExe(), "init", "--quiet", "--bare", repo).CombinedOutput(); err != nil {
+	if output, err := exec.Command("git", "init", "--quiet", "--bare", repo).CombinedOutput(); err != nil {
 		t.Fatalf("git init failed: %s: %s", err, output)
 	}
 	left, right := filepath.Join(tdir, "left"), filepath.Join(tdir, "right")
@@ -362,6 +362,50 @@ func TestChangedCenter(t *testing.T) {
 		}
 		if diff := cmp.Diff(tc.right_regions, c.right_regions, region_eq); diff != "" {
 			t.Errorf("changed_center(%q, %q) right_regions mismatch: %s", tc.left, tc.right, diff)
+		}
+	}
+}
+
+func TestBuiltinDiff(t *testing.T) {
+	orig_diff_cmd := diff_cmd
+	defer func() { conf, diff_cmd = nil, orig_diff_cmd }()
+	conf = NewConfig()
+	init_caches()
+	if err := set_diff_command("auto"); err != nil {
+		t.Fatal(err)
+	}
+	tdir := t.TempDir()
+	const text = "class A:\n\tdef f(self):\n\t\ta\n\t\tb\n\t\tc\n\t\td\n"
+	for _, tc := range []struct {
+		name, left, right    string
+		context              int
+		title                string
+		left_start, hunks    int
+		added, removed_count int
+	}{
+		{"a.py", text, strings.Replace(text, "\tc\n", "\tC\n", 1), 1, "class A:", 3, 1, 1, 1},
+		{"add.py", text, text + "e\n", 0, "class A:", 5, 1, 1, 0},
+		{"new.py", "", "a\nb\n", 3, "", -1, 1, 2, 0},
+		{"same.py", text, text, 3, "", 0, 0, 0, 0},
+		{"eol.py", "a\nb", "a\nb\n", 3, "", 0, 1, 1, 1},
+	} {
+		left, right := filepath.Join(tdir, "left-"+tc.name), filepath.Join(tdir, "right-"+tc.name)
+		for path, data := range map[string]string{left: tc.left, right: tc.right} {
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		patch, err := do_diff(left, right, tc.context)
+		if err != nil {
+			t.Fatalf("%s: %s", tc.name, err)
+		}
+		if patch.Len() != tc.hunks || patch.added_count != tc.added || patch.removed_count != tc.removed_count {
+			t.Fatalf("%s: unexpected diff: hunks=%d +%d -%d", tc.name, patch.Len(), patch.added_count, patch.removed_count)
+		}
+		if tc.hunks > 0 {
+			if h := patch.all_hunks[0]; h.title != tc.title || h.left_start != tc.left_start {
+				t.Fatalf("%s: unexpected hunk: title=%q left_start=%d", tc.name, h.title, h.left_start)
+			}
 		}
 	}
 }

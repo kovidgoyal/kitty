@@ -46,10 +46,22 @@ opt(
     long_text="""
 The diff command to use. Must contain the placeholder :code:`_CONTEXT_` which
 will be replaced by the number of lines of context. A few special values are allowed:
-:code:`auto` will automatically pick an available diff implementation. :code:`builtin`
-will use the anchored diff algorithm from the Go standard library. :code:`git` will
-use the git command to do the diffing. :code:`diff` will use the diff command to
-do the diffing.
+:code:`builtin` will use the diff implementation that is part of the kitten, which
+is a port of the one in git, and so needs no external programs. :code:`auto` is
+the same as :code:`builtin`. :code:`git` will use the git command to do the
+diffing. :code:`diff` will use the diff command to do the diffing.
+""",
+)
+
+opt(
+    'diff_algorithm',
+    'myers',
+    choices=('myers', 'minimal', 'histogram'),
+    long_text="""
+The algorithm used by the builtin :opt:`diff_cmd`, with the same meaning as the
+git :code:`diff.algorithm` setting. :code:`minimal` spends more time to find the
+smallest possible diff and :code:`histogram` often gives more readable diffs of
+code that has been moved or re-arranged.
 """,
 )
 

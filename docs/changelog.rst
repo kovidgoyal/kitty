@@ -332,6 +332,10 @@ Detailed list of changes
 - fish shell integration: Fix :envvar:`XDG_DATA_DIRS` no longer being a path
   variable in fish >= 4.10 (:iss:`11291`)
 
+- diff kitten: The builtin differ is now a port of the one in git, with a new
+  :opt:`kitten-diff.diff_algorithm` option to choose the algorithm. It is used
+  by default, instead of running git, see :opt:`kitten-diff.diff_cmd`
+
 - diff kitten: Fix crashes, errors and changed files being shown as identical
   because of git settings and attributes that hide or convert the text of
   files, such as ``textconv`` and ``clean`` filters, ``-diff``,
