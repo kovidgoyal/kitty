@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
-from kitty.domain_connect import Connector, Target, restore_tab
+from kitty.domain_connect import Connector, Target, choose_domain, restore_tab
 from kitty.domain_layout import (
     MAX_LAYOUT_SIZE,
     MAX_SPLITS_DEPTH,
@@ -341,6 +341,41 @@ class TestDomainLayout(BaseTest):
         fail = 'some problem\x1b]2;x\a'
         self.ae(connect(('a', 0)), [])
         self.ae(errors, [('Failed to connect to the domain: local:x', 'some problem]2;x')])
+
+    def test_domain_entering_address(self):
+        started: list[tuple[Target, bool, bool]] = []
+        choices: list[tuple[list[tuple[object, str]], Callable[[object], None]]] = []
+        questions: list[tuple[str, str, Callable[[str], None]]] = []
+
+        class FakeListing:
+            def when_finished(self, boss, callback):
+                callback([], '')
+
+        class FakeConnector:
+            def __init__(self, boss, target, take_control, read_only):
+                self.args = target, take_control, read_only
+
+            def start(self):
+                started.append(self.args)
+
+        boss = SimpleNamespace(
+            choose_entry=lambda title, entries, callback, window=None: choices.append((list(entries), callback)),
+            get_line=lambda msg, callback, initial_value='', window_title='': questions.append((msg, initial_value, callback)),
+        )
+        with patch('kitty.domain_connect.Listing', FakeListing), patch('kitty.domain_connect.Connector', FakeConnector):
+            choose_domain(boss, False, True)
+            entries, chosen = choices[0]
+            self.ae(entries[0][0], Target('local:'))
+            chosen(entries[-1][0])
+            self.ae((len(questions), started), (1, []))
+            questions[0][2]('')  # cancelled
+            self.ae((len(questions), started), (1, []))
+            # asked again, keeping what was typed
+            questions[0][2]('nothing')
+            self.assertIn('nothing is neither', questions[1][0])
+            self.ae(questions[1][1], 'nothing')
+            questions[1][2](' ssh://me@host -p 22 ')
+            self.ae(started, [(Target('ssh://me@host -p 22'), False, True)])
 
     def test_domain_layout_arrange_windows(self):
         def arrange(*docs, uids):

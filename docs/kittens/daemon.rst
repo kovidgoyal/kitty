@@ -1028,6 +1028,9 @@ use a shortcut::
 
     map f2 connect_domain ssh://me@example.com
 
+Or use :ac:`connect_domain` without an address, to choose from a list of domains or
+enter any address, so that a single shortcut is enough for all your servers.
+
 Addresses need no configuration, but :ref:`aliases <domain_aliases>` are shorter
 to type. If the connection is lost, or the laptop sleeps, kitty connects again
 by itself. After the server is restarted, the same command gives you a new shell.

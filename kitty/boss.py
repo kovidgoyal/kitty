@@ -4681,9 +4681,10 @@ class Boss:
         Opens windows for the programs, arranged as they were when they were last used in
         kitty. If nothing is running in the domain, a shell is started in it. If another
         kitty is using them, the windows are read-only here, see :ref:`domain_read_only`. Without
-        arguments, the domain is chosen from a list. For example::
+        arguments, the domain is chosen from a list, in which you can also choose to enter
+        the address of a domain that is not in it. For example::
 
-            # Choose from a list
+            # Choose from a list or enter an address
             map f1 connect_domain
             # Connect to the domain named work
             map f2 connect_domain work

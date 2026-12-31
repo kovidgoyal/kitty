@@ -36,6 +36,7 @@ from .typing_compat import BossType
 from .utils import log_error
 from .window import Window
 
+ENTER_ADDRESS = 'enter-address'  # what is chosen to type in an address instead
 MAX_WINDOWS_TO_OPEN = 256  # from another computer, which must not be able to cause all memory to be used
 
 
@@ -118,6 +119,7 @@ def choose_target(
     other_addresses: Sequence[str] = (),
     window: Window | None = None,
     on_cancel: Callable[[], None] = lambda: None,
+    on_enter_address: Callable[[], None] | None = None,
 ) -> None:
     entries: list[tuple[Target | str | None, str]] = []
     for d in domains:
@@ -130,10 +132,14 @@ def choose_target(
         if a not in in_use:
             what = _('connect using {}').format(a.partition(':')[0]) if is_remote_domain(a) else _('nothing running, start a shell')
             entries.append((Target(a), f'{printable(display_name_of_domain(a))} — {what}'))
+    if on_enter_address is not None:
+        entries.append((ENTER_ADDRESS, _('Enter the address of another domain…')))
 
     def chosen(ans: Target | str | None) -> None:
         if isinstance(ans, Target):
             callback(ans)
+        elif ans == ENTER_ADDRESS and on_enter_address is not None:
+            on_enter_address()
         else:
             on_cancel()
 
@@ -199,15 +205,38 @@ class Listing:
             timer = add_timer(give_up, timeout, False)
 
 
+def enter_address(boss: BossType, callback: Callable[[Target], None], initial_value: str = '', problem: str = '') -> None:
+    """Ask for the address of a domain, until it is valid or the user gives up"""
+
+    def entered(text: str) -> None:
+        # not split into a domain and a group, as addresses can contain spaces
+        if not (text := text.strip()):
+            return
+        try:
+            address = address_of_domain(text)
+        except ValueError as err:
+            enter_address(boss, callback, text, printable(str(err)))
+        else:
+            callback(Target(address))
+
+    msg = _('Enter the address of the domain to connect to, for example: {}').format('ssh://user@host')
+    if problem:
+        msg = f'{problem}\n\n{msg}'
+    boss.get_line(msg, entered, initial_value=initial_value, window_title=_('Connect to a domain'))
+
+
 def choose_domain(boss: BossType, take_control: bool, read_only: bool) -> None:
-    """Show all domains on this computer that have windows, the remembered ones and those with aliases"""
+    """Show all domains on this computer that have windows, the remembered ones and those with aliases. An address can also be entered."""
+
+    def connect(target: Target) -> None:
+        Connector(boss, target, take_control, read_only).start()
 
     def listed(domains: list[DomainInfo], error: str) -> None:
         if error:
             boss.show_error(_('Failed to list domains'), error)
             return
         others = tuple(dict.fromkeys((*get_options().domains_conf.aliases.values(), address_of_domain(''))))
-        choose_target(boss, domains, lambda t: Connector(boss, t, take_control, read_only).start(), others)
+        choose_target(boss, domains, connect, others, on_enter_address=partial(enter_address, boss, connect))
 
     try:
         Listing().when_finished(boss, listed)
