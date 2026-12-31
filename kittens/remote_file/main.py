@@ -47,7 +47,8 @@ def main(args: list[str]) -> None:
 
 @result_handler()
 def handle_result(args: list[str], data: str | None, target_window_id: int, boss: BossType) -> None:
-    if data:
+    # programs on the remote machine can send results of any type
+    if isinstance(data, str) and data:
         from kitty.fast_data_types import get_options
 
         # The file is in a temporary directory created by the open action in

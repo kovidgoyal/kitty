@@ -140,7 +140,7 @@ while [ "$1" != "--" ]; do shift; done; shift 2; exec sh -c "$*"
             pass
         boss = Mock()
         with patch('kittens.remote_file.main.open_cmd') as open_cmd:
-            for q in ('https://example.com', 'https://example.com/kitty-remote-file-open-1/x', os.path.join(base, 'other'), path + 'x'):
+            for q in ({'a': 1}, ['x'], 'https://example.com', 'https://example.com/kitty-remote-file-open-1/x', os.path.join(base, 'other'), path + 'x'):
                 handle_result([], q, 0, boss)
                 open_cmd.assert_not_called()
             handle_result([], path, 0, boss)
