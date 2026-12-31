@@ -156,7 +156,7 @@ func (h *Handler) draw_save_file_name_screen() (err error) {
 		h.lp.Println("Use shift+enter (or whatever you mapped the select action to) to enter multiple filenames")
 	}
 	h.lp.Println()
-	h.rl.RedrawNonAtomic()
+	h.rl.DrawAtCursor()
 	h.lp.AllowLineWrapping(false)
 	if len(h.state.selections) > 0 {
 		h.lp.SaveCursorPosition()

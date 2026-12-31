@@ -361,6 +361,12 @@ Detailed list of changes
 - kittens: Search for the config directory in the same order as kitty, using
   :code:`XDG_CONFIG_DIRS` last
 
+- unicode-input, choose-app, choose-files and choose-fonts kittens: Fix text
+  that is too long for one line being drawn over the lines above it as it is
+  typed, and the cursor being in the wrong place after a resize. In the
+  unicode-input kitten, also fix the table of characters scrolling the screen
+  or covering such text
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

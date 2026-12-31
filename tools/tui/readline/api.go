@@ -235,6 +235,24 @@ func (self *Readline) RedrawNonAtomic() {
 	self.redraw()
 }
 
+// DrawAtCursor draws the prompt and text starting at the current line, unlike
+// RedrawNonAtomic(), which draws over what was drawn before, starting above the
+// current line if the cursor was not on the first line of the text. For use
+// when the screen has been cleared. Returns the screen line of the text the
+// cursor was left on, counting from zero, and the number of screen lines used,
+// for drawing below the text.
+func (self *Readline) DrawAtCursor() (cursor_line, num_lines int) {
+	self.cursor_y = 0
+	self.redraw()
+	lines := self.get_screen_lines()
+	for i, sl := range lines {
+		if sl.CursorCell > -1 {
+			cursor_line = i
+		}
+	}
+	return cursor_line, len(lines)
+}
+
 func (self *Readline) OnKeyEvent(event *loop.KeyEvent) error {
 	err := self.handle_key_event(event)
 	if err == ErrCouldNotPerformAction {

@@ -61,7 +61,7 @@ func (self *if_panel) draw_screen() (err error) {
 	}
 	lp.MoveCursorTo(1, cursor_y+1)
 	lp.ClearToEndOfLine()
-	self.rl.RedrawNonAtomic()
+	self.rl.DrawAtCursor()
 	lp.SetCursorVisible(true)
 	return
 }

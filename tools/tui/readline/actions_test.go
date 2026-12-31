@@ -824,3 +824,37 @@ func TestMovingOnVeryNarrowScreens(t *testing.T) {
 		}
 	}
 }
+
+func TestRedrawAfterResize(t *testing.T) {
+	// There is no terminal, so the screen is 80 cells wide
+	for name, draw := range map[string]func(*Readline){"RedrawNonAtomic": (*Readline).RedrawNonAtomic, "DrawAtCursor": func(rl *Readline) { rl.DrawAtCursor() }} {
+		rl := new_rl() // as if last drawn when the screen was 10 cells wide
+		rl.add_text(strings.Repeat("x", 20))
+		if num := len(rl.get_screen_lines()); num != 3 {
+			t.Fatalf("Text is on %d lines instead of 3", num)
+		}
+		draw(rl)
+		if num := len(rl.get_screen_lines()); num != 1 {
+			t.Fatalf("%s: Text is on %d lines instead of 1 after a resize", name, num)
+		}
+	}
+}
+
+func TestDrawAtCursor(t *testing.T) {
+	rl := new_rl()
+	check := func(expected_cursor_line, expected_num_lines int) {
+		t.Helper()
+		if cursor_line, num_lines := rl.DrawAtCursor(); cursor_line != expected_cursor_line || num_lines != expected_num_lines {
+			t.Fatalf("Cursor on line %d of %d instead of %d of %d", cursor_line, num_lines, expected_cursor_line, expected_num_lines)
+		}
+	}
+	check(0, 1)
+	rl.add_text(strings.Repeat("x", 80-rl.prompt.Length-1))
+	check(0, 1)
+	rl.add_text("x") // the cursor goes to the start of the next line
+	check(1, 2)
+	rl.add_text(strings.Repeat("x", 100))
+	check(2, 3)
+	rl.input_state.cursor.X = 0
+	check(0, 3)
+}

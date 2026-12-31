@@ -140,9 +140,8 @@ func (self *Readline) get_screen_lines() []*ScreenLine {
 }
 
 func (self *Readline) redraw() {
-	if self.screen_width == 0 || self.screen_height == 0 {
-		self.update_current_screen_size()
-	}
+	// The screen could have been resized since the last draw
+	self.update_current_screen_size()
 	if self.screen_width < 4 {
 		return
 	}
