@@ -4,6 +4,7 @@ package diff
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -43,6 +44,7 @@ func TestDiffIgnoresGitSettings(t *testing.T) {
 	}
 	orig_diff_cmd := diff_cmd
 	defer func() { conf, diff_cmd = nil, orig_diff_cmd }()
+	const clean_filter = "[filter \"x\"]\n\trequired = true\n\tclean = "
 	for name, tc := range map[string]struct{ attributes, config, left, right string }{
 		"textconv": {
 			"* diff=twice", "[diff \"twice\"]\n\ttextconv = sed -e p", "one\ntwo\n", "one\nthree\n",
@@ -51,13 +53,22 @@ func TestDiffIgnoresGitSettings(t *testing.T) {
 		"suppressBlankEmpty": {
 			"", "[diff]\n\tsuppressBlankEmpty = true", "one\ntwo\n\n", "one\nthree\n\n",
 		},
+		"clean filter adding lines": {"* filter=x", clean_filter + "sed -e p", "one\ntwo\n", "one\nthree\n"},
+		"clean filter removing lines": {
+			"* filter=x", clean_filter + "head -n1", "one\ntwo\n", "one\nthree\n",
+		},
+		"failing clean filter": {"* filter=x", clean_filter + "false", "one\ntwo\n", "one\nthree\n"},
+		"autocrlf":             {"", "[core]\n\tautocrlf = true", "one\ntwo\n", "one\ntwo\r\n"},
+		"text and eol":         {"* text eol=crlf", "", "one\ntwo\n", "one\ntwo\r\n"},
+		"crlf":                 {"* crlf", "", "one\ntwo\n", "one\ntwo\r\n"},
+		"ident":                {"* ident", "", "one\n$Id: a $\n", "one\n$Id: b $\n"},
+		"working-tree-encoding": {
+			"* working-tree-encoding=UTF-16", "", "one\ntwo\n", "one\nthree\n",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			conf = NewConfig()
 			init_caches()
-			if err := set_diff_command("git"); err != nil {
-				t.Fatal(err)
-			}
 			tdir := t.TempDir()
 			t.Setenv("HOME", tdir)
 			t.Setenv("XDG_CONFIG_HOME", tdir)
@@ -77,6 +88,9 @@ func TestDiffIgnoresGitSettings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if err := set_diff_command("git"); err != nil {
+				t.Fatal(err)
+			}
 			patch, err := do_diff(left, right, 3)
 			if err != nil {
 				t.Fatal(err)
@@ -85,6 +99,47 @@ func TestDiffIgnoresGitSettings(t *testing.T) {
 				t.Fatalf("unexpected number of changed lines: +%d -%d", patch.added_count, patch.removed_count)
 			}
 		})
+	}
+}
+
+// git difftool runs the kitten with GIT_DIR set to the repository
+func TestDiffWithGitRepository(t *testing.T) {
+	if GitExe() == "git" {
+		t.Skip("git not available")
+	}
+	orig_diff_cmd := diff_cmd
+	defer func() { conf, diff_cmd = nil, orig_diff_cmd }()
+	conf = NewConfig()
+	init_caches()
+	tdir := t.TempDir()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	repo := filepath.Join(tdir, "repo")
+	if output, err := exec.Command(GitExe(), "init", "--quiet", "--bare", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init failed: %s: %s", err, output)
+	}
+	left, right := filepath.Join(tdir, "left"), filepath.Join(tdir, "right")
+	for path, data := range map[string]string{
+		filepath.Join(repo, "info", "attributes"): "* filter=x\n",
+		// the two changed lines are only in one hunk because of interHunkContext
+		filepath.Join(repo, "config"): "[core]\n\tbare = true\n[filter \"x\"]\n\tclean = head -n1\n[diff]\n\tinterHunkContext = 10\n",
+		left:                          "a\n1\n2\n3\nb\n", right: "A\n1\n2\n3\nB\n",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GIT_DIR", repo)
+	t.Setenv("GIT_COMMON_DIR", repo)
+	if err := set_diff_command("git"); err != nil {
+		t.Fatal(err)
+	}
+	patch, err := do_diff(left, right, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if patch.Len() != 1 || patch.added_count != 2 || patch.removed_count != 2 {
+		t.Fatalf("unexpected diff: hunks=%d +%d -%d", patch.Len(), patch.added_count, patch.removed_count)
 	}
 }
 

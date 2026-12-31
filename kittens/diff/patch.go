@@ -24,8 +24,8 @@ import (
 var _ = fmt.Print
 
 // The hunks must be of the files as they are drawn, so ignore the git settings
-// and attributes that hide or convert text, or leave out the space at the start
-// of empty context lines.
+// that hide or convert text, or leave out the space at the start of empty
+// context lines. See also isolated_git_dir.
 const GIT_DIFF = `git -c diff.suppressBlankEmpty=false diff --no-color --no-ext-diff --no-textconv --text --exit-code -U_CONTEXT_ --no-index --`
 const DIFF_DIFF = `diff -p -U _CONTEXT_ --`
 
@@ -39,26 +39,33 @@ var DiffExe = sync.OnceValue(func() string {
 	return utils.FindExe("diff")
 })
 
-func find_differ() {
+// find_differ returns true if the command it chose is GIT_DIFF
+func find_differ() (is_git bool) {
 	if GitExe() != "git" && exec.Command(GitExe(), "--help").Run() == nil {
 		diff_cmd, _ = shlex.Split(GIT_DIFF)
-	} else if DiffExe() != "diff" && exec.Command(DiffExe(), "--help").Run() == nil {
+		return true
+	}
+	if DiffExe() != "diff" && exec.Command(DiffExe(), "--help").Run() == nil {
 		diff_cmd, _ = shlex.Split(DIFF_DIFF)
 	} else {
 		diff_cmd = []string{}
 	}
+	return false
 }
 
-func set_diff_command(q string) error {
+func set_diff_command(q string) (err error) {
+	is_git := false
+	isolated_git = nil
 	switch q {
 	case "auto":
-		find_differ()
+		is_git = find_differ()
 	case "builtin", "":
 		diff_cmd = []string{}
 	case "diff":
 		diff_cmd, _ = shlex.Split(DIFF_DIFF)
 	case "git":
 		diff_cmd, _ = shlex.Split(GIT_DIFF)
+		is_git = true
 	default:
 		c, err := shlex.Split(q)
 		if err != nil {
@@ -66,7 +73,10 @@ func set_diff_command(q string) error {
 		}
 		diff_cmd = c
 	}
-	return nil
+	if is_git {
+		isolated_git, err = new_isolated_git_dir(diff_cmd[0])
+	}
+	return
 }
 
 // Region represents a highlighted byte range within a line.
@@ -620,6 +630,9 @@ func run_diff(file1, file2 string, num_of_context_lines int) (ok, is_different b
 
 		cmd = append(cmd, path1, path2)
 		c := exec.Command(cmd[0], cmd[1:]...)
+		if isolated_git != nil {
+			isolated_git.apply(c)
+		}
 		stdout, stderr := bytes.Buffer{}, bytes.Buffer{}
 		c.Stdout, c.Stderr = &stdout, &stderr
 		err = c.Run()
