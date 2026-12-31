@@ -99,6 +99,8 @@ As with a multiplexer, programs do not survive
 a restart of the computer they are running on, but :ref:`session files
 <domain_session_files>` can run them again.
 
+Coming from tmux? See :ref:`domain_tmux`.
+
 
 Running programs in a domain
 --------------------------------
@@ -973,6 +975,210 @@ To :ref:`match <search_syntax>` the windows belonging to a domain, use
 .. code-block:: sh
 
     kitten @ focus-window --match domain:work
+
+
+.. _domain_tmux:
+
+Migrating from tmux
+----------------------
+
+The main difference is that there is nothing inside your terminal: tabs, panes
+and scrollback are those of kitty itself, and a domain only keeps the programs
+in them running. Roughly, the concepts correspond as follows:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - tmux
+     - kitty
+   * - server
+     - a :ref:`domain <domain_addresses>`
+   * - session
+     - a :ref:`group <domain_groups>` in a domain, or a separate domain
+   * - window
+     - a :term:`tab`
+   * - pane
+     - a :term:`kitty window <window>`
+   * - :file:`.tmux.conf`
+     - :file:`kitty.conf` and :ref:`domains.conf <domain_config>`
+   * - status bar
+     - the tab bar, see :opt:`tab_title_template`
+
+Before switching, note that you can only get at the programs using kitty, not
+from another terminal, such as an SSH client on a phone. If you need that, keep
+using tmux for those programs.
+
+
+``ssh``, then ``tmux`` or ``tmux attach``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+One command does all of it, whether or not anything is already running there:
+
+.. code-block:: sh
+
+    kitty +connect ssh://me@example.com --single-instance
+
+The windows of the running programs are opened, and if there are none, you get a
+new shell. With :option:`kitty --single-instance`, this uses the kitty that is
+already running, if it was also started with that option, instead of starting
+another one. ``+connect`` has to come first. From inside kitty, you can instead
+use a shortcut::
+
+    map f2 connect_domain ssh://me@example.com
+
+Addresses need no configuration, but :ref:`aliases <domain_aliases>` are shorter
+to type. If the connection is lost, or the laptop sleeps, kitty connects again
+by itself. After the server is restarted, the same command gives you a new shell.
+
+
+Named sessions
+^^^^^^^^^^^^^^^^^^
+
+Use a :ref:`group <domain_groups>` where you would use ``tmux new -s mail``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - tmux
+     - kitty
+   * - ``tmux new -A -s mail``
+     - ``kitty +connect work mail``
+   * - ``tmux ls``
+     - ``kitten domain ls``
+   * - ``tmux attach -d -t mail``
+     - ``kitty +connect work mail --take-control``
+   * - ``tmux attach -r -t mail``
+     - ``connect_domain --read-only work mail``
+   * - :kbd:`prefix d`
+     - :ac:`detach_group`, or just close the OS window or quit kitty
+   * - :kbd:`prefix s`
+     - :ac:`connect_domain`
+   * - ``tmux kill-server``
+     - ``kitten domain kill work``
+
+Here ``work`` is an alias, for example, for ``local:work``. To end a single
+group, close its windows.
+
+
+Switching between sessions
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tmux replaces what is shown in the terminal when you switch sessions. kitty
+instead opens every group in its own OS window, and switching means focusing
+that window. :ac:`connect_domain` with the name of a group opens it if it is not
+open and focuses it if it is, so one shortcut per project is enough::
+
+    map f7>m connect_domain work mail
+    map f7>p connect_domain work project
+    # Choose from a list of everything that is running
+    map f7>s connect_domain
+    # Go back to the previously used OS window
+    map f7>f7 nth_os_window -1
+
+If you prefer to have everything in one OS window, use a single group with one
+or more tabs per project.
+
+
+tmuxinator and similar
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Describe the project in a :doc:`session file </sessions>`, say
+:file:`~/project/app.session`:
+
+.. code-block:: session
+
+    layout tall
+    cd ~/project
+    launch nvim
+    launch
+    new_tab logs
+    launch tail -f app.log
+
+Then start it, or get it back if it is already running, with:
+
+.. code-block:: sh
+
+    kitty +connect local:work app --session ~/project/app.session
+
+The session file is only used when nothing is running in the group ``app``, see
+:ref:`above <domain_connect_session>`. For domains on other computers, use
+:option:`launch --cwd` in the session file, as ``cd`` has no effect there.
+
+Instead of writing the file by hand, arrange the windows the way you want and use
+:ac:`save_as_session`, which can also stand in for tmux-resurrect: the saved
+session connects to the programs that are still running and starts the rest,
+for example, after a reboot.
+
+
+Keeping the tmux shortcuts
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+kitty has its own :doc:`shortcuts </overview>`, but if your fingers insist on a
+prefix key, add something like this to :file:`kitty.conf`:
+
+.. code-block:: conf
+
+    enabled_layouts splits,stack
+
+    # Tabs, which tmux calls windows
+    map ctrl+b>c new_tab_with_cwd
+    map ctrl+b>n next_tab
+    map ctrl+b>p previous_tab
+    map ctrl+b>1 goto_tab 1
+    map ctrl+b>2 goto_tab 2
+    map ctrl+b>w select_tab
+    map ctrl+b>, set_tab_title
+
+    # Windows, which tmux calls panes
+    map ctrl+b>shift+5 launch --location=vsplit --cwd=current
+    map ctrl+b>shift+' launch --location=hsplit --cwd=current
+    map ctrl+b>left neighboring_window left
+    map ctrl+b>right neighboring_window right
+    map ctrl+b>up neighboring_window up
+    map ctrl+b>down neighboring_window down
+    map ctrl+b>z toggle_layout stack
+    map ctrl+b>x close_window_with_confirmation
+    map ctrl+b>shift+1 detach_window new-tab
+
+    # Scrollback and domains
+    map ctrl+b>[ show_scrollback
+    map ctrl+b>d detach_group
+    map ctrl+b>s connect_domain
+
+    # Press ctrl+b twice to send it to the program
+    map ctrl+b>ctrl+b send_key ctrl+b
+
+The new tabs and windows are in the domain of the current window, if it is in
+one.
+
+
+Other things you might be used to
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Copy mode
+    Scroll and select with the mouse as usual. From the keyboard, :sc:`view the
+    scrollback in a pager <show_scrollback>`, :sc:`search it <search_scrollback>`
+    or use the :doc:`hints kitten </kittens/hints>` to pick out URLs, paths and
+    so on.
+
+``synchronize-panes``
+    Use the :doc:`broadcast kitten </kittens/broadcast>`.
+
+``send-keys`` and ``capture-pane``
+    Use :doc:`remote control </remote-control>`: ``kitten @ send-text``,
+    ``kitten @ send-key`` and ``kitten @ get-text``. These work on windows that
+    are open in kitty, so not on detached ones.
+
+``tmux new -d``
+    There is no way to start a program in a domain without kitty. From a running
+    kitty, start it with :option:`launch --domain` and :option:`launch --hold`,
+    then use :ac:`detach_group`.
+
+Pair programming
+    Several kitty instances can show the same windows, see
+    :ref:`domain_read_only`. They must all connect as the same user.
 
 
 .. _domain_managing:

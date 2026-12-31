@@ -464,7 +464,8 @@ I am using tmux/zellij and have a problem
    Press the key to open the windows, quit kitty whenever you like and press it again to
    get everything back, arranged as you left it. The programs run in native kitty windows, with
    nothing in between that has to be told about images, keyboard shortcuts, the clipboard or
-   anything else, so none of the problems below exist. See :doc:`/kittens/daemon`.
+   anything else, so none of the problems below exist. See :doc:`/kittens/daemon`. If you
+   are coming from tmux, see :ref:`domain_tmux`.
 
 Terminal multiplexers are :iss:`a bad idea <391#issuecomment-638320745>`. They
 put a second terminal between your programs and kitty, which breaks or limits
