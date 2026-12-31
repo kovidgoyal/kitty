@@ -102,14 +102,17 @@ func ConfigDirForName(name string) (config_dir string) {
 	if xh := os.Getenv("XDG_CONFIG_HOME"); xh != "" {
 		add(xh)
 	}
-	if dirs := os.Getenv("XDG_CONFIG_DIRS"); dirs != "" {
-		for candidate := range strings.SplitSeq(dirs, ":") {
-			add(candidate)
-		}
-	}
+	// the order must be the same as in get_config_dir() in kitty/launcher/utils.h
 	add("~/.config")
 	if runtime.GOOS == "darwin" {
 		add("~/Library/Preferences")
+	}
+	if dirs := os.Getenv("XDG_CONFIG_DIRS"); dirs != "" {
+		for candidate := range strings.SplitSeq(dirs, ":") {
+			if candidate != "" {
+				add(candidate)
+			}
+		}
 	}
 	for _, loc := range locations {
 		if loc != "" {

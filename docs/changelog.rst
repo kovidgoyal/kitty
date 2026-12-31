@@ -356,6 +356,9 @@ Detailed list of changes
 - Fix kitty quitting at startup when a Python script run by :code:`geninclude`
   in :file:`kitty.conf` calls :code:`sys.exit()`
 
+- kittens: Search for the config directory in the same order as kitty, using
+  :code:`XDG_CONFIG_DIRS` last
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
