@@ -6,7 +6,7 @@ import os
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from kitty.utils import get_editor, open_url
+from kitty.utils import UnsafeURL, get_editor, open_url
 
 from .base import BaseTest
 
@@ -91,6 +91,32 @@ action two
                     self.ae(popen.call_args.args[0][-1], expected)
                     open_url([url], program)
                     self.ae(popen.call_args.args[0][-1], expected)
+
+    def test_unsafe_urls_are_not_opened(self):
+        with patch('subprocess.Popen') as popen:
+            for url in ('term://cmd', 'TERM://cmd'):
+                for arg in (url, ['a', url]):
+                    with self.assertRaises(UnsafeURL):
+                        open_url(arg, 'nvim')
+            popen.assert_not_called()
+            open_url('./term://cmd', 'nvim')
+            popen.assert_called_once()
+
+    def test_relative_paths_in_urls(self):
+        from kitty.open_actions import actions_for_url
+
+        self.set_options()
+        spec = 'url .\naction launch $FILE_PATH $UNSAFE_FILE_PATH'
+        for url, safe, unsafe in (
+            ('file:term%3A//cmd', './term://cmd', 'term://cmd'),
+            ('term%3A//cmd', './term://cmd', 'term://cmd'),
+            ('+!cmd', './+!cmd', '+!cmd'),
+            ('mailto:a@b.c', './a@b.c', 'a@b.c'),
+            ('file:///a/b%20c', '/a/b c', '/a/b c'),
+            ('https://a.com', '', ''),
+        ):
+            (action,) = actions_for_url(url, spec)
+            self.ae(action.args, (safe, unsafe), url)
 
     def test_semicolon_in_url_path(self):
         from kitty.open_actions import KeyAction, actions_for_url

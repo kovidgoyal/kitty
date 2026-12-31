@@ -193,6 +193,7 @@ from .tabs import DropDirection, Inheritance, SpecialWindow, SpecialWindowInstan
 from .types import AsyncResponse, CloseEvent, FloatSpec, LayerShellConfig, SingleInstanceData, TooManyChildren, WindowSystemMouseEvent, ac
 from .typing_compat import PopenType, TypedDict
 from .utils import (
+    UnsafeURL,
     cleanup_ssh_control_masters,
     delete_temp_image_file,
     func_name,
@@ -3712,7 +3713,10 @@ class Boss:
             def doit(activation_token: str = '') -> None:
                 if activation_token:
                     extra_env['XDG_ACTIVATION_TOKEN'] = activation_token
-                open_url(url, program or get_options().open_url_with, cwd=cwd, extra_env=extra_env)
+                try:
+                    open_url(url, program or get_options().open_url_with, cwd=cwd, extra_env=extra_env)
+                except UnsafeURL as e:
+                    self.show_error(_('Unsafe URL'), str(e))
 
             if is_wayland():
                 run_with_activation_token(doit)

@@ -270,7 +270,16 @@ def open_cmd(
     )
 
 
+class UnsafeURL(ValueError):
+    def __init__(self, url: str):
+        super().__init__(f'Not opening the URL: {escape_for_display_to_user(url)} as it can run commands')
+
+
 def url_as_program_arg(url: str) -> str:
+    # nvim runs the command in such URLs. The comparison ignores case as nvim
+    # does so on systems with case insensitive filesystems.
+    if url[:7].lower() == 'term://':
+        raise UnsafeURL(url)
     # URLs can come from untrusted programs, do not let ones such as -a/path/to/app
     # be parsed as options or, by editors such as vim, ones such as +!cmd as commands
     # to run. As they cannot have a scheme, they are relative paths. Not all programs

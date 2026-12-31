@@ -30,7 +30,7 @@ following contents:
     # Open any file with a fragment in vim, fragments are generated
     # by ripgrep or the hyperlinked-grep kitten.
     protocol file
-    fragment_matches [0-9]+
+    fragment_matches ^[0-9]+$
     action launch --type=overlay --cwd=current vim +${FRAGMENT} -- ${FILE_PATH}
 
     # Open text files without fragments in the editor

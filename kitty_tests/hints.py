@@ -114,6 +114,23 @@ class TestHints(BaseTest):
                     handle_result([], data, 1, boss)
                     boss.call_remote_control.assert_called_once_with(self_window=None, args=('launch', '--cwd=/tmp', '--type=tab', 'vim', expected))
 
+    def test_unsafe_urls_are_not_launched(self):
+        boss: Any = Mock()
+        boss.window_id_map = {}
+        data = {
+            'customize_processing': '',
+            'type': 'hyperlink',
+            'programs': ['launch --type=tab nvim'],
+            'match': ['term://cmd', 'https://a.com'],
+            'groupdicts': [{}, {}],
+            'multiple_joiner': '',
+            'cwd': '/tmp',
+        }
+        handle_result([], data, 1, boss)
+        boss.show_error.assert_called_once()
+        # the other matches are still opened
+        boss.call_remote_control.assert_called_once_with(self_window=None, args=('launch', '--cwd=/tmp', '--type=tab', 'nvim', 'https://a.com'))
+
     def test_named_groups_are_passed_to_program(self):
         boss: Any = Mock()
         boss.window_id_map = {}

@@ -123,6 +123,7 @@ from .terminfo import get_capabilities
 from .types import CloseEvent, MouseEvent, NeighborsMap, OverlayType, WindowGeometry, ac, run_once
 from .typing_compat import BossType, ChildType, EdgeLiteral, TabType, TypedDict
 from .utils import (
+    UnsafeURL,
     color_as_int,
     docs_url,
     escape_for_display_to_user,
@@ -3768,7 +3769,10 @@ class Window:
             if args:
                 open_cmd(args, text, cwd=cwd)
             elif text[:5].lower() != 'file:' or not self.handle_remote_file_url(text):
-                open_url(text, cwd=cwd)
+                try:
+                    open_url(text, cwd=cwd)
+                except UnsafeURL as e:
+                    get_boss().show_error(_('Unsafe URL'), str(e))
 
     @ac('cp', 'Clear the current selection')
     def clear_selection(self) -> None:
