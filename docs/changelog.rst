@@ -353,6 +353,9 @@ Detailed list of changes
   :option:`launch --env` being set to an internal value when the session is
   loaded (:pull:`11290`)
 
+- Fix kitty quitting at startup when a Python script run by :code:`geninclude`
+  in :file:`kitty.conf` calls :code:`sys.exit()`
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
