@@ -51,7 +51,8 @@ func (m *ControlMaster) check_call(argv []string) error {
 	return nil
 }
 
-func (m *ControlMaster) Start() (err error) {
+// connect creates the shared connection, if needed
+func (m *ControlMaster) connect() (err error) {
 	if m.conn.uses_control_master() {
 		if err = m.check_call(append(m.conn.cmd_prefix(), "-o", "ControlMaster=auto", "-fN", m.conn.Hostname)); err != nil {
 			return err
@@ -59,6 +60,13 @@ func (m *ControlMaster) Start() (err error) {
 		if err = m.check_call(append(m.conn.batch_cmd_prefix(), "-O", "check", m.conn.Hostname)); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (m *ControlMaster) Start() (err error) {
+	if err = m.connect(); err != nil {
+		return err
 	}
 	if m.Dest == "" {
 		if m.tdir, err = os.MkdirTemp("", "kitty-remote-file"); err != nil {
@@ -504,7 +512,7 @@ func (m *ControlMaster) Upload(suppress_output bool) error {
 // Mirrors Python's check_hostname_matches: strip the combined output, split on
 // lines, drop empty lines, and take the last non-empty line.
 func (m *ControlMaster) remote_hostname() string {
-	if !m.conn.uses_control_master() {
+	if m.conn.Domain != "" {
 		return ""
 	}
 	argv := append(m.conn.batch_cmd_prefix(), m.conn.Hostname, "hostname", "-f")

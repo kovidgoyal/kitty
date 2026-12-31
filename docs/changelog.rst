@@ -191,6 +191,10 @@ Detailed list of changes
 
 - Kittens: Draw the screen with fewer, larger writes to the terminal
 
+- :doc:`Remote file kitten </kittens/remote_file>`: Open the file in an editor on
+  the remote computer, without downloading it. The command to run can be set per
+  host with :opt:`kitten-ssh.remote_file_command`
+
 - Remote control: :option:`kitten @ launch --capture-output` to get the output
   and exit code of a program
 

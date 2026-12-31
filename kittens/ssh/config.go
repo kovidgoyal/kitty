@@ -500,6 +500,24 @@ func (self *ConfigSet) line_handler(key, val string) error {
 	return c.Parse(key, val)
 }
 
+// RemoteFileCommand returns the shell code to open files with on host, which
+// can include a username. If user is not empty it is used instead.
+func RemoteFileCommand(host, user string) (string, error) {
+	username, hostname := get_destination(host)
+	if user != "" {
+		username = user
+	}
+	opts, _, err := load_config(hostname, username, nil)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(opts.Remote_file_command) == "" {
+		// the file itself would be run
+		return NewConfig().Remote_file_command, nil
+	}
+	return opts.Remote_file_command, nil
+}
+
 func load_config(hostname_to_match string, username_to_match string, overrides []string, paths ...string) (*Config, []config.ConfigLine, error) {
 	ans := &ConfigSet{all_configs: []*Config{NewConfig()}}
 	p := config.ConfigParser{LineHandler: ans.line_handler}

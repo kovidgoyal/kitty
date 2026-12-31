@@ -23,9 +23,11 @@ type SSHConnectionData struct {
 	// The address of a domain that is not reached using ssh, such as one in a container
 	Domain string
 	// The options for ssh of a domain that is reached using it
-	SSHOptions       []string
-	Binary           string
-	Hostname         string
+	SSHOptions []string
+	Binary     string
+	Hostname   string
+	// The user of a domain that is reached using ssh, otherwise it is in Hostname, if specified
+	User             string
 	Port             int
 	IdentityFile     string
 	IsSSHKitten      bool
@@ -52,6 +54,9 @@ func parse_conn_data(raw string) (*SSHConnectionData, error) {
 		ans.Binary = ssh.SSHExe()
 		if ans.Hostname, ans.SSHOptions, err = domain.SSHOptionsFor(address); err != nil {
 			return nil, err
+		}
+		if parsed, err := domain.ParseAddress(address); err == nil {
+			ans.User = parsed.User
 		}
 		return ans, nil
 	}
@@ -98,7 +103,7 @@ func (c *SSHConnectionData) cmd_prefix() []string {
 	}
 	ans := []string{
 		c.Binary, "-o", fmt.Sprintf("ControlPath=~/.ssh/kitty-rf-%d-%%C", os.Getpid()),
-		"-o", "TCPKeepAlive=yes", "-o", "ControlPersist=yes",
+		"-o", "TCPKeepAlive=yes", "-o", "ControlPersist=yes", "-o", "RemoteCommand=none",
 	}
 	if len(c.SSHOptions) > 0 {
 		// ssh uses the first value of an option, so these cannot override the
