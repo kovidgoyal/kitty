@@ -18,6 +18,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/tui/readline"
 	"github.com/kovidgoyal/kitty/tools/utils"
+	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
 var _ = fmt.Print
@@ -105,6 +106,16 @@ func show_error(msg string) {
 	_ = wait_for_any_key()
 }
 
+// screen_lines returns the number of lines of the screen used to show the text
+func screen_lines(blocks [][]string, width int) (ans int) {
+	for _, block := range blocks {
+		for _, line := range block {
+			ans += max(1, (wcswidth.Stringwidth(line)+width-1)/width)
+		}
+	}
+	return
+}
+
 func ask_action(opts *Options) (string, error) {
 	allowed := "ceos"
 	conn, err := parse_conn_data(opts.SshConnectionData)
@@ -113,34 +124,34 @@ func ask_action(opts *Options) (string, error) {
 		allowed += "r"
 	}
 	draw := func(lp *loop.Loop, ctx *markup.Context) {
-		separator := func() {
-			// In small windows the name of the file must not be scrolled off the screen
-			if sz, err := lp.ScreenSize(); err != nil || sz.HeightCells > 20 {
-				lp.Println()
-			}
-		}
 		hostname := utils.SanitizeName(opts.Hostname)
 		if hostname == "" {
 			hostname = "unknown"
 		}
-		lp.Println("What would you like to do with the remote file on " + ctx.Magenta(hostname) + ":")
-		lp.Println(ctx.Yellow(utils.SanitizeName(opts.Path)))
-		separator()
-		lp.Println(ctx.Green("E") + "dit the file")
-		lp.Println(lp.SprintStyled("dim", "The file will be downloaded and opened in an editor. Any changes you save will be automatically sent back to the remote machine"))
-		separator()
-		lp.Println(ctx.Green("O") + "pen the file")
-		lp.Println(lp.SprintStyled("dim", "The file will be downloaded and opened by the default open program"))
-		separator()
-		lp.Println(ctx.Green("S") + "ave the file")
-		lp.Println(lp.SprintStyled("dim", "The file will be downloaded to a destination you select"))
-		separator()
-		if can_run {
-			lp.Println(ctx.Green("R") + "un on the remote machine")
-			lp.Println(lp.SprintStyled("dim", "The file will be opened in an editor there, without downloading it"))
-			separator()
+		choice := func(title, description string) []string {
+			return []string{title, lp.SprintStyled("dim", description)}
 		}
-		lp.Println(ctx.Green("C") + "ancel")
+		blocks := [][]string{
+			{"What would you like to do with the remote file on " + ctx.Magenta(hostname) + ":", ctx.Yellow(utils.SanitizeName(opts.Path))},
+			choice(ctx.Green("E")+"dit the file", "The file will be downloaded and opened in an editor. Any changes you save will be automatically sent back to the remote machine"),
+			choice(ctx.Green("O")+"pen the file", "The file will be downloaded and opened by the default open program"),
+			choice(ctx.Green("S")+"ave the file", "The file will be downloaded to a destination you select"),
+		}
+		if can_run {
+			blocks = append(blocks, choice(ctx.Green("R")+"un on the remote machine", "The file will be opened in an editor there, without downloading it"))
+		}
+		blocks = append(blocks, []string{ctx.Green("C") + "ancel"})
+		// In small windows the name of the file must not be scrolled off the screen
+		sz, err := lp.ScreenSize()
+		add_separators := err != nil || sz.WidthCells == 0 || screen_lines(blocks, int(sz.WidthCells))+len(blocks)-1 < int(sz.HeightCells)
+		for i, block := range blocks {
+			if i > 0 && add_separators {
+				lp.Println()
+			}
+			for _, line := range block {
+				lp.Println(line)
+			}
+		}
 	}
 	response, err := get_key_press(draw, allowed, "c")
 	if err != nil {

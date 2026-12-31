@@ -85,9 +85,9 @@ while [ "$1" != "--" ]; do shift; done; shift 2; exec sh -c "$*"
         write('ssh.conf', f'remote_file_command wrong\nhostname me@xyz\nremote_file_command {shlex.quote(editor)} --flag\n')
         env = {**os.environ, 'KITTY_CONFIG_DIRECTORY': base, 'TMPDIR': os.path.join(base, 'missing')}
 
-        def run(*args, data=(ssh, 'me@xyz', None, ''), hostname='yyy', rows=25):
+        def run(*args, data=(ssh, 'me@xyz', None, ''), hostname='yyy', rows=25, columns=80):
             cmd = [kitten_exe(), 'remote-file', '--path=/a b', f'--hostname={hostname}', '--ssh-connection-data', json.dumps(data), *args]
-            return PTY(cmd, rows=rows, env=env)
+            return PTY(cmd, rows=rows, columns=columns, env=env)
 
         def wait_for(pty, text):
             pty.wait_till(lambda: text in pty.screen_contents())
@@ -110,6 +110,11 @@ while [ "$1" != "--" ]; do shift; done; shift 2; exec sh -c "$*"
             pty.write_to_child('n')
             pty.wait_till_child_exits(require_exit_code=0)
             self.assertNotIn(b'editing', pty.received_bytes)
+        with run(rows=21, columns=40) as pty:
+            wait_for(pty, 'Cancel')
+            self.assertIn('/a b', pty.screen_contents())
+            pty.write_to_child('c')
+            pty.wait_till_child_exits(require_exit_code=0)
         for code, expected in (('7', 'exit code: 7'), ('127', 'remote_file_command'), ('255', 'was lost')):
             with self.subTest(code=code), run('--mode=run') as pty:
                 wait_for(pty, 'editing:--flag:/a b:')
