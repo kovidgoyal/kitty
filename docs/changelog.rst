@@ -329,6 +329,9 @@ Detailed list of changes
 - ssh kitten: Fix :opt:`kitten-ssh.password` being sent instead of a code from
   :opt:`kitten-ssh.totp_secret` when asked for a one-time password
 
+- fish shell integration: Fix :envvar:`XDG_DATA_DIRS` no longer being a path
+  variable in fish >= 4.10 (:iss:`11291`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

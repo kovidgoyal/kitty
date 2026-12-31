@@ -390,6 +390,35 @@ class ShellIntegration(BaseTest):
         self.assertIsNotNone(func)
         self.sudo_parser_tests(['fish', '--no-config', '-c'], func)
 
+    @unittest.skipUnless(shutil.which('fish'), 'fish not installed')
+    def test_fish_xdg_data_dirs(self):
+        if self.with_kitten:
+            return
+        # Removing the kitty directory from XDG_DATA_DIRS must not change whether it is a path variable
+        src = os.path.join(shell_integration_dir, 'fish', 'vendor_conf.d', 'kitty-shell-integration.fish')
+        script = """
+function check
+    set -gx KITTY_FISH_XDG_DATA_DIR /kitty
+    set -l before (count $XDG_DATA_DIRS)
+    source $argv[1]
+    set -q KITTY_FISH_XDG_DATA_DIR; and echo leaked
+    echo $before (count $XDG_DATA_DIRS) (sh -c 'echo "${XDG_DATA_DIRS-unset}"')
+end
+check $argv[1]
+set -gx --path XDG_DATA_DIRS "/kitty:/a b:/c"; check $argv[1]
+set -gx --unpath XDG_DATA_DIRS "/kitty:/a b:/c"; check $argv[1]
+set -gx --path XDG_DATA_DIRS "/a b:/c"; check $argv[1]
+set -gx --unpath XDG_DATA_DIRS "/a b:/c"; check $argv[1]
+set -gx XDG_DATA_DIRS /kitty; check $argv[1]
+"""
+        env = basic_shell_env(os.path.expanduser('~')) | {'XDG_DATA_DIRS': '/kitty:/a b:/c'}
+        cp = subprocess.run(['fish', '--no-config', '-c', script, src], env=env, capture_output=True, text=True)
+        self.ae(cp.stderr, '')
+        inherited, *lines = cp.stdout.splitlines()
+        # inherited variables are path variables only in fish >= 4.10
+        self.assertIn(inherited, ('3 2 /a b:/c', '1 1 /a b:/c'))
+        self.ae(lines, ['3 2 /a b:/c', '1 1 /a b:/c', '2 2 /a b:/c', '1 1 /a b:/c', '1 0 unset'])
+
     def test_run0_wrapper(self):
         if self.with_kitten:
             return
