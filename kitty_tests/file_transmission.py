@@ -430,6 +430,29 @@ class TestFileTransmission(BaseTest):
         with open(dest, 'rb') as f:
             self.ae(f.read(), b'original')
 
+    def test_file_put_differential_signature_failures(self):
+        base = tempfile.mkdtemp(dir=self.tdir)
+        ft = FileTransmission()
+        ft.handle_serialized_command(serialized_cmd(action='send'))
+        timers = []
+        ft.callback_after = lambda callback, timeout=0: timers.append(callback)
+        for file_id in ('failed', 'unreadable', 'good'):
+            dest = os.path.join(base, file_id)
+            with open(dest, 'wb') as f:
+                f.write(b'original')
+            ft.handle_serialized_command(serialized_cmd(action='file', file_id=file_id, name=dest, ttype='rsync'))
+        # fails while its signature is still queued, as the data is too early
+        ft.handle_serialized_command(serialized_cmd(action='end_data', file_id='failed', data='abcd'))
+        os.remove(os.path.join(base, 'unreadable'))
+        ft.test_responses = []
+        while timers:
+            timers.pop(0)(None)
+        self.ae([(r['file_id'], r['status']) for r in ft.test_responses if r['action'] == 'status'], [('unreadable', 'ENOENT:Failed to read signature')])
+        self.ae({r['file_id'] for r in ft.test_responses if r['action'] == 'end_data'}, {'good'})
+        self.assertTrue(ft.active_receives['test'].files['unreadable'].failed)
+        ft.drop_receive('test')
+        self.ae(sorted(os.listdir(base)), ['failed', 'good'])
+
     def test_file_put_cancel_with_close_failure(self):
         base = tempfile.mkdtemp(dir=self.tdir)
         delta_dest = os.path.join(base, 'delta')

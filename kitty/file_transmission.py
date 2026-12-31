@@ -745,11 +745,15 @@ class ActiveReceive:
         try:
             df.write_data(self.files, ftc.data, ftc.action is Action.end_data)
         except Exception:
-            df.failed = True
-            with suppress(Exception):
-                df.close()
+            self.fail_file(ftc.file_id)
             raise
         return df
+
+    def fail_file(self, file_id: str) -> None:
+        df = self.files[file_id]
+        df.failed = True  # any further data for it is discarded
+        with suppress(Exception):
+            df.close()
 
     def commit(self, send_os_error: Callable[[OSError, str, 'ActiveReceive', str], None]) -> None:
         directories = sorted((df for df in self.files.values() if df.ftype is FileType.directory), key=lambda x: len(x.name), reverse=True)
@@ -1211,9 +1215,12 @@ class FileTransmission:
                 if self.window_id in get_boss().window_id_map:
                     self.callback_after(partial(self.transmit_rsync_signature, receive_id), timeout=0.1)
                 return
-        if not ar.pending_files_to_transmit_signature_of:
+        pending = ar.pending_files_to_transmit_signature_of
+        while pending and pending[0][0].closed:  # the file failed while waiting
+            pending.popleft()
+        if not pending:
             return
-        fs, file_id = ar.pending_files_to_transmit_signature_of[0]
+        fs, file_id = pending[0]
         pos = 0
         buf = memoryview(bytearray(4096))
         is_finished = False
@@ -1221,12 +1228,14 @@ class FileTransmission:
             try:
                 n = fs.next_signature_block(buf[pos:])
             except OSError as err:
-                if ar.send_errors:
-                    self.send_fail_on_os_error(err, 'Failed to read signature', ar, file_id)
+                ar.fail_file(file_id)
+                self.send_fail_on_os_error(err, 'Failed to read signature', ar, file_id)
+                # carry on with the signatures of the remaining files
+                self.callback_after(partial(self.transmit_rsync_signature, receive_id))
                 return
             if not n:
                 is_finished = True
-                ar.pending_files_to_transmit_signature_of.popleft()
+                pending.popleft()
                 break
             pos += n
 
