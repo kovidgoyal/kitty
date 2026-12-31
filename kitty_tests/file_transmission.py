@@ -416,6 +416,28 @@ class TestFileTransmission(BaseTest):
         ft.drop_receive('test')
         assert_untouched(*names)
 
+    def test_file_put_cancel_with_close_failure(self):
+        base = tempfile.mkdtemp(dir=self.tdir)
+        delta_dest = os.path.join(base, 'delta')
+        with open(delta_dest, 'wb') as f:
+            f.write(b'original')
+        ft = FileTransmission()
+        ft.handle_serialized_command(serialized_cmd(action='send'))
+        ft.handle_serialized_command(serialized_cmd(action='file', file_id='p', name=os.path.join(base, 'plain')))
+        ft.handle_serialized_command(serialized_cmd(action='data', file_id='p', data='abcd'))
+        ft.handle_serialized_command(serialized_cmd(action='file', file_id='d', name=delta_dest, ttype='rsync'))
+        files = ft.active_receives['test'].files
+        files['d'].actual_file.dest_file  # create the temporary file
+        self.ae(len(os.listdir(base)), 3)
+        # a file that fails to flush on close, for example because the disk is full
+        files['p'].actual_file.close()
+        files['p'].actual_file = mock.Mock(close=mock.Mock(side_effect=OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))))
+        ft.test_responses = []
+        with suppress_error_logging():
+            ft.handle_serialized_command(serialized_cmd(action='cancel'))
+        self.ae([r['status'] for r in ft.test_responses], ['CANCELED'])
+        self.ae(sorted(os.listdir(base)), ['delta', 'plain'])
+
     def test_file_put_via_planted_symlink(self):
         def start_receiving():
             ft = FileTransmission()

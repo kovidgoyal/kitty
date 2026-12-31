@@ -511,6 +511,8 @@ class DestFile:
         return f'DestFile(name={self.name}, file_id={self.file_id}, actual_file={self.actual_file})'
 
     def close(self, commit: bool = False) -> None:
+        # commit only matters for differential transfers. Other files are
+        # written to directly, so whatever was received remains in them.
         if not self.closed:
             self.closed = True
             af, self.actual_file = self.actual_file, None
@@ -703,7 +705,11 @@ class ActiveReceive:
 
     def close(self) -> None:
         for x in self.files.values():
-            x.close()
+            try:
+                x.close()
+            except OSError as err:
+                # the remaining files must still be closed
+                log_error(f'Failed to close {x.name} with error: {err}')
         self.files = {}
 
     def cancel(self) -> None:
