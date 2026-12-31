@@ -332,6 +332,11 @@ Detailed list of changes
 - fish shell integration: Fix :envvar:`XDG_DATA_DIRS` no longer being a path
   variable in fish >= 4.10 (:iss:`11291`)
 
+- diff kitten: Fix crashes, errors and changed files being shown as identical
+  because of git settings and attributes that hide or convert the text of
+  files, such as ``textconv`` and ``clean`` filters, ``-diff``,
+  ``core.autocrlf`` and ``diff.suppressBlankEmpty`` (:pull:`11289`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
