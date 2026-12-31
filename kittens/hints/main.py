@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2018, Kovid Goyal <kovid at kovidgoyal.net>
 
+import os
 import sys
 from collections.abc import Sequence
 from functools import lru_cache
@@ -147,6 +148,11 @@ example:
 will open the matched path at the matched line number in vim in
 a new kitty tab. Note that in order to use :option:`--program` to copy or paste
 the provided arguments, you need to use the special value :code:`self`.
+Relative paths are prefixed with :code:`./` so that they cannot be mistaken for
+options or commands. Never use :code:`{path}` inside code that is interpreted by
+another program, for example, :code:`sh -c "vim {path}"`, as the path is text from
+the screen, so that would allow any program that can display text in the terminal to run
+commands. Pass it as a separate argument, instead.
 
 
 --url-prefixes
@@ -291,7 +297,10 @@ def linenum_process_result(data: dict[str, Any]) -> tuple[str, int]:
     for match, g in zip(data['match'], data['groupdicts']):
         path, line = g.get('path'), g.get('line')
         if path and line:
-            return path, int(line)
+            # path is untrusted text from the screen. Ensure it cannot be interpreted
+            # as an option (-c), an Ex command (+cmd) or a URL (term://cmd) by
+            # the editor. Absolute paths are left unchanged by join().
+            return os.path.join('.', path), int(line)
     return '', -1
 
 

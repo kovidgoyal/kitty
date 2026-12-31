@@ -46,6 +46,33 @@ class TestHints(BaseTest):
             handle_result([], data, 1, boss)
         custom_handler.assert_called_once_with([], data, 1, boss, ['extra'])
 
+    def test_linenum_path_is_not_interpreted_by_editor(self):
+        self.set_options({'editor': 'vim'})
+        for path, expected in {
+            '+!cmd/a': './+!cmd/a',
+            '-c!cmd/a': './-c!cmd/a',
+            'term://cmd': './term://cmd',
+            'src/a.c': './src/a.c',
+            '/src/a.c': '/src/a.c',
+        }.items():
+            for extra_cli_args, cmd in (
+                ([], ('vim', '+12', expected)),
+                (['nvim', '+{line}', '{path}'], ('nvim', '+12', expected)),
+            ):
+                with self.subTest(path=path, extra_cli_args=extra_cli_args):
+                    boss: Any = Mock()
+                    boss.window_id_map = {}
+                    data = {
+                        'customize_processing': '',
+                        'type': 'linenum',
+                        'linenum_action': 'tab',
+                        'match': [f'{path}:12'],
+                        'groupdicts': [{'path': path, 'line': '12'}],
+                        'extra_cli_args': extra_cli_args,
+                    }
+                    handle_result([], data, 1, boss)
+                    boss.new_tab_with_cwd.assert_called_once_with(*cmd)
+
     def test_remote_files_are_not_opened_locally(self):
         boss: Any = Mock()
         window = Mock()
