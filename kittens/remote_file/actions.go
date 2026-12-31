@@ -145,26 +145,6 @@ func remove_on_signal(path string) (cancel func()) {
 	}
 }
 
-// can_replace reports whether existing can be replaced by renaming staged, a
-// new file in the same directory, over it without losing anything: its inode
-// identity (hard links), ownership, extended attributes, ACLs and file flags.
-func can_replace(existing, staged *os.File) (bool, error) {
-	est, err := existing.Stat()
-	if err != nil {
-		return false, err
-	}
-	sst, err := staged.Stat()
-	if err != nil {
-		return false, err
-	}
-	e, eok := est.Sys().(*syscall.Stat_t)
-	s, sok := sst.Sys().(*syscall.Stat_t)
-	if !est.Mode().IsRegular() || !eok || !sok || e.Nlink != 1 || e.Uid != s.Uid || e.Gid != s.Gid {
-		return false, nil
-	}
-	return preserved_by_replacing(existing, staged)
-}
-
 // failure_recorder records the first error from writing to w, as exec.Cmd
 // reports such errors poorly, for instance as a broken pipe from the child.
 type failure_recorder struct {
@@ -363,7 +343,7 @@ func (m *ControlMaster) Download() (err error) {
 		staged_path = staged.Name()
 		defer staged.Close()
 		if out != nil {
-			replaceable, err := can_replace(out, staged)
+			replaceable, err := utils.CanReplaceFile(out, staged)
 			if err != nil {
 				return err
 			}

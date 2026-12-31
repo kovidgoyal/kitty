@@ -345,6 +345,11 @@ Detailed list of changes
 - ssh kitten: Fix :opt:`kitten-ssh.password` being sent instead of a code from
   :opt:`kitten-ssh.totp_secret` when asked for a one-time password
 
+- edit-in-kitty: Fix editing a file over SSH changing its owner and, on Linux,
+  removing its ACLs, and the edit being lost when the directory of the file is
+  not writable or the file name is very long. If saving fails for another
+  reason, keep the edited data in a temporary file
+
 - fish shell integration: Fix :envvar:`XDG_DATA_DIRS` no longer being a path
   variable in fish >= 4.10 (:iss:`11291`)
 

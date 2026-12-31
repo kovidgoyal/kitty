@@ -2,7 +2,7 @@
 
 //go:build !linux
 
-package remote_file
+package utils
 
 import (
 	"os"
@@ -11,7 +11,7 @@ import (
 // preserved_by_replacing reports whether replacing existing with staged
 // preserves its ACLs, extended attributes and file flags. On macOS and the
 // BSDs, ACLs cannot be detected without cgo (macOS hides them from
-// listxattr), so existing files are always written in place instead.
+// listxattr), so this is always false.
 func preserved_by_replacing(existing, staged *os.File) (bool, error) {
 	return false, nil
 }
