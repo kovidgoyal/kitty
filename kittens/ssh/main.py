@@ -345,7 +345,9 @@ insecure.
 
 The password is only used for the host you are connecting to, never for jump
 hosts used to reach it, via :code:`ProxyJump` or :code:`ProxyCommand`. You will
-be asked for the passwords of jump hosts.
+be asked for the passwords of jump hosts. If the :program:`ssh` in your
+:envvar:`PATH` is a wrapper script, it must run the real ssh using :code:`exec`,
+otherwise the password is not used.
 """,
 )
 

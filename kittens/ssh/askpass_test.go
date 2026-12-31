@@ -32,13 +32,24 @@ func TestAskpassOnlyForDestination(t *testing.T) {
 		{99, "10", false}, // lookup fails
 		{20, "", false}, {20, "x", false}, {99, "0", false}, {20, "-1", false},
 	} {
-		if actual := is_ssh_for_destination(x.ssh_pid, x.kitten_pid, lookup); actual != x.expected {
+		t.Setenv("KITTY_SSH_ASKPASS_PID", x.kitten_pid)
+		if actual := is_ssh_for_destination(x.ssh_pid, lookup); actual != x.expected {
 			t.Fatalf("ssh_pid: %d kitten_pid: %#v: %v != %v", x.ssh_pid, x.kitten_pid, actual, x.expected)
 		}
 	}
-	// The real lookup
-	if ppid, err := parent_pid(os.Getpid()); err != nil || ppid != os.Getppid() {
-		t.Fatalf("Incorrect parent pid: %d != %d with error: %v", ppid, os.Getppid(), err)
+	for name, f := range map[string]func(int) (int, error){"default": parent_pid, "ps": parent_pid_from_ps} {
+		if ppid, err := f(os.Getpid()); err != nil || ppid != os.Getppid() {
+			t.Fatalf("Incorrect parent pid from %s: %d != %d with error: %v", name, ppid, os.Getppid(), err)
+		}
+	}
+	// The environment set by the kitten is what askpass uses
+	for _, x := range []string{"HOST", "USER", "PID", "OVERRIDES"} {
+		t.Setenv("KITTY_SSH_ASKPASS_"+x, "") // restored when the test ends
+	}
+	set_askpass_lookup_env("host", "user", nil)
+	parents[20] = os.Getpid()
+	if !is_ssh_for_destination(20, lookup) || is_ssh_for_destination(30, lookup) {
+		t.Fatal("The environment set for askpass does not identify the ssh started by this process")
 	}
 }
 
@@ -56,6 +67,15 @@ func TestAskpassAutofill(t *testing.T) {
 		{"alice@hotpot's password: ", password, secret, password},
 		{"(alice@hotpot) Password: ", password, secret, password},
 		{"(password@host) Token: ", password, secret, ""},
+		{"Password for u@HOTPOT.COM: ", password, secret, password},
+		{"Password for hotpot: ", password, secret, password},
+		{"Enter alice@hotpot's old password: ", password, secret, password},
+		// OpenSSH < 8.5 does not add (user@host)
+		{"(OTP) Password: ", password, secret, code},
+		{"(2FA) Enter value: ", password, secret, code},
+		{"TOTP password: ", password, secret, code},
+		{"Enter TOTP: ", password, secret, code},
+		{"YubiOTP: ", password, secret, code},
 		// only one of the secrets is present
 		{"(alice@host) One-time password: ", password, "", password},
 		{"(alice@host) Verification code: ", password, "", ""},

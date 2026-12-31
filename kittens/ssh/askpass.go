@@ -10,8 +10,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	shm "github.com/kovidgoyal/go-shm/v3"
@@ -40,50 +43,60 @@ func trigger_ask(name string) int {
 	return 0
 }
 
-// Remove the user@host that ssh itself adds to prompts, so that it is not
-// mistaken for a part of the question, for example, the otp in hotpot.
-func prompt_without_destination(msg string) string {
-	if strings.HasPrefix(msg, "(") { // (user@host) prompt from server
-		if _, after, found := strings.Cut(msg, ") "); found {
-			return after
-		}
-	} else if strings.HasSuffix(msg, "'s password: ") { // user@host's password:
-		return "password: "
-	}
-	return msg
+var destination_pat = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\S*@\S*`) })
+var otp_word_pat = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[^a-z0-9])(?:[th]?otp|2fa)(?:$|[^a-z0-9])`)
+})
+
+// The prompt in lowercase, without any user@host, which are added by ssh itself
+// and some servers, so that they are not mistaken for a part of the question,
+// for example, the otp in hotpot.
+func normalized_prompt(msg string) string {
+	return destination_pat().ReplaceAllLiteralString(strings.ToLower(msg), " ")
 }
 
 func isPasswordPrompt(msg string) bool {
-	q := strings.ToLower(prompt_without_destination(msg))
-	if strings.Contains(q, "passphrase") {
-		return false
-	}
-	return strings.Contains(q, "password")
+	q := normalized_prompt(msg)
+	return strings.Contains(q, "password") && !strings.Contains(q, "passphrase")
 }
 
 func isOTPPrompt(msg string) bool {
-	q := strings.ToLower(prompt_without_destination(msg))
+	q := normalized_prompt(msg)
 	if strings.Contains(q, "passphrase") {
 		return false
 	}
 	for _, x := range []string{
 		"verification code", "one-time password", "one time password", "authenticator code", "authentication code",
-		"two-factor", "2fa", "otp", "passcode",
+		"two-factor", "passcode",
 	} {
 		if strings.Contains(q, x) {
 			return true
 		}
 	}
-	return false
+	// These are short enough to be found in other words, such as host names, so
+	// be strict when the question could be for the password instead
+	if strings.Contains(q, "password") {
+		return otp_word_pat().MatchString(q)
+	}
+	return strings.Contains(q, "otp") || strings.Contains(q, "2fa")
 }
 
 func parent_pid(pid int) (int, error) {
-	p, err := process.NewProcess(int32(pid))
-	if err != nil {
-		return 0, err
+	if p, err := process.NewProcess(int32(pid)); err == nil {
+		if ans, err := p.Ppid(); err == nil {
+			return int(ans), nil
+		}
 	}
-	ans, err := p.Ppid()
-	return int(ans), err
+	// gopsutil does not support NetBSD and DragonFly BSD
+	return parent_pid_from_ps(pid)
+}
+
+func parent_pid_from_ps(pid int) (int, error) {
+	output, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return 0, fmt.Errorf("Failed to get the parent of process %d using ps with error: %w", pid, err)
+	}
+	return strconv.Atoi(strings.TrimSpace(string(output)))
 }
 
 // Whether the ssh process with the specified pid is the one that connects to
@@ -93,8 +106,8 @@ func parent_pid(pid int) (int, error) {
 // the prompt cannot be used for this as it has the host name after aliases are
 // resolved and is partly controlled by the server. When in doubt the answer is
 // no, so that the user is asked instead.
-func is_ssh_for_destination(ssh_pid int, kitten_pid string, parent_pid func(int) (int, error)) bool {
-	expected, err := strconv.Atoi(kitten_pid)
+func is_ssh_for_destination(ssh_pid int, parent_pid func(int) (int, error)) bool {
+	expected, err := strconv.Atoi(os.Getenv("KITTY_SSH_ASKPASS_PID"))
 	if err != nil || expected < 1 {
 		return false
 	}
@@ -173,7 +186,7 @@ func RunSSHAskpass() int {
 	if !is_confirm && !is_fingerprint_check {
 		host := os.Getenv("KITTY_SSH_ASKPASS_HOST")
 		user := os.Getenv("KITTY_SSH_ASKPASS_USER")
-		if host != "" && is_ssh_for_destination(os.Getppid(), os.Getenv("KITTY_SSH_ASKPASS_PID"), parent_pid) {
+		if host != "" && is_ssh_for_destination(os.Getppid(), parent_pid) {
 			var overrides []string
 			_ = json.Unmarshal([]byte(os.Getenv("KITTY_SSH_ASKPASS_OVERRIDES")), &overrides)
 			if cfg, _, err := load_config(host, user, overrides); err == nil && cfg != nil {

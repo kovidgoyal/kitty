@@ -184,6 +184,17 @@ func master_responds(ctx context.Context, master_cmd []string, hostname string) 
 	return ctx.Err() == nil
 }
 
+// Provide data to askpass so it can lookup auth settings in ssh.conf
+func set_askpass_lookup_env(hostname_for_match, uname string, overrides []string) {
+	os.Setenv("KITTY_SSH_ASKPASS_HOST", hostname_for_match)
+	os.Setenv("KITTY_SSH_ASKPASS_USER", uname)
+	// Secrets are only for the ssh started by this process, not for the ones
+	// that ssh itself starts to connect to jump hosts
+	os.Setenv("KITTY_SSH_ASKPASS_PID", strconv.Itoa(os.Getpid()))
+	ov, _ := json.Marshal(overrides)
+	os.Setenv("KITTY_SSH_ASKPASS_OVERRIDES", string(ov))
+}
+
 func set_askpass(hostname_for_match, uname string, overrides []string) (need_to_request_data bool) {
 	need_to_request_data = true
 	sentinel := filepath.Join(utils.CacheDir(), "openssh-is-new-enough-for-askpass")
@@ -199,14 +210,7 @@ func set_askpass(hostname_for_match, uname string, overrides []string) (need_to_
 	if err == nil {
 		os.Setenv("SSH_ASKPASS", exe)
 		os.Setenv("KITTY_KITTEN_RUN_MODULE", "ssh_askpass")
-		// Provide data to askpass so it can lookup auth settings in ssh.conf
-		os.Setenv("KITTY_SSH_ASKPASS_HOST", hostname_for_match)
-		os.Setenv("KITTY_SSH_ASKPASS_USER", uname)
-		// Secrets are only for the ssh started by this process, not for the ones
-		// that ssh itself starts to connect to jump hosts
-		os.Setenv("KITTY_SSH_ASKPASS_PID", strconv.Itoa(os.Getpid()))
-		ov, _ := json.Marshal(overrides)
-		os.Setenv("KITTY_SSH_ASKPASS_OVERRIDES", string(ov))
+		set_askpass_lookup_env(hostname_for_match, uname, overrides)
 		if !need_to_request_data {
 			os.Setenv("SSH_ASKPASS_REQUIRE", "force")
 		}
