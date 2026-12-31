@@ -403,11 +403,11 @@ class ShellIntegration(BaseTest):
                 else:
                     setup = 'set --global --export --unpath XDG_DATA_DIRS "$argv[2]:/user/share:/system/share"'
                     check = 'not set --query --path XDG_DATA_DIRS; and test "$XDG_DATA_DIRS" = /user/share:/system/share'
-                command = f'''{setup}
+                command = f"""{setup}
 set --global KITTY_FISH_XDG_DATA_DIR $argv[2]
 source $argv[1]
 {check}
-'''
+"""
                 cp = subprocess.run([fish, '--no-config', '-c', command, '--', src, shell_integration_dir], capture_output=True)
                 self.assertEqual(cp.returncode, 0, cp.stderr.decode())
 
