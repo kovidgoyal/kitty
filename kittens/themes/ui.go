@@ -459,10 +459,10 @@ func (self *handler) draw_theme_demo() {
 	write_para := func(text string) {
 		text = whitespace_pat.ReplaceAllLiteralString(text, " ")
 		for text != "" {
-			t, sp := wcswidth.TruncateToVisualLengthWithWidth(text, sz)
+			t := wcswidth.TruncateToVisualLength(text, sz)
 			self.lp.QueueWriteString(t)
 			next_line()
-			text = text[sp:]
+			text = text[len(t):]
 		}
 	}
 
