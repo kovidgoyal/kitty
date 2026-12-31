@@ -623,6 +623,9 @@ class DestFile:
                 self.close()
                 self.apply_metadata(is_symlink=True)
         elif self.ftype is FileType.regular:
+            if isinstance(self.actual_file, PatchFile) and not self.actual_file.signature_done:
+                # there is nothing to apply a delta to as yet
+                raise TransmissionError(file_id=self.file_id, msg='Data received before the signature was sent')
             decompressed = self.decompressor(data, is_last=is_last)
             if self.actual_file is None:
                 self.make_parent_dirs()

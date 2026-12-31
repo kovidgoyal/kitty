@@ -414,6 +414,22 @@ class TestFileTransmission(BaseTest):
         ft.drop_receive('test')
         assert_untouched(base, *names)
 
+    def test_file_put_differential_before_signature(self):
+        base = tempfile.mkdtemp(dir=self.tdir)
+        dest = os.path.join(base, 'file')
+        with open(dest, 'wb') as f:
+            f.write(b'original')
+        ft = FileTransmission()
+        ft.handle_serialized_command(serialized_cmd(action='send'))
+        ft.callback_after = lambda *a, **kw: None  # the signature is never sent
+        ft.handle_serialized_command(serialized_cmd(action='file', file_id='f', name=dest, ttype='rsync'))
+        ft.test_responses = []
+        ft.handle_serialized_command(serialized_cmd(action='end_data', file_id='f', data='abcd'))
+        self.ae([r['status'] for r in ft.test_responses], ['EINVAL:Data received before the signature was sent'])
+        self.ae(os.listdir(base), ['file'])
+        with open(dest, 'rb') as f:
+            self.ae(f.read(), b'original')
+
     def test_file_put_cancel_with_close_failure(self):
         base = tempfile.mkdtemp(dir=self.tdir)
         delta_dest = os.path.join(base, 'delta')
