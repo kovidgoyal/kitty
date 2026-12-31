@@ -390,6 +390,27 @@ class ShellIntegration(BaseTest):
         self.assertIsNotNone(func)
         self.sudo_parser_tests(['fish', '--no-config', '-c'], func)
 
+    @unittest.skipUnless(shutil.which('fish'), 'fish not installed')
+    def test_fish_xdg_data_dirs_preserves_variable_type(self):
+        src = os.path.join(shell_integration_dir, 'fish', 'vendor_conf.d', 'kitty-shell-integration.fish')
+        fish = shutil.which('fish')
+        assert fish is not None
+        for path_variable in (True, False):
+            with self.subTest(path_variable=path_variable):
+                if path_variable:
+                    setup = 'set --global --export --path XDG_DATA_DIRS $argv[2] /user/share /system/share'
+                    check = 'set --query --path XDG_DATA_DIRS; and test "$XDG_DATA_DIRS[1]" = /user/share; and test "$XDG_DATA_DIRS[2]" = /system/share'
+                else:
+                    setup = 'set --global --export --unpath XDG_DATA_DIRS "$argv[2]:/user/share:/system/share"'
+                    check = 'not set --query --path XDG_DATA_DIRS; and test "$XDG_DATA_DIRS" = /user/share:/system/share'
+                command = f'''{setup}
+set --global KITTY_FISH_XDG_DATA_DIR $argv[2]
+source $argv[1]
+{check}
+'''
+                cp = subprocess.run([fish, '--no-config', '-c', command, '--', src, shell_integration_dir], capture_output=True)
+                self.assertEqual(cp.returncode, 0, cp.stderr.decode())
+
     def test_run0_wrapper(self):
         if self.with_kitten:
             return
