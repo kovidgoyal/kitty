@@ -202,6 +202,9 @@ func set_askpass(hostname_for_match, uname string, overrides []string) (need_to_
 		// Provide data to askpass so it can lookup auth settings in ssh.conf
 		os.Setenv("KITTY_SSH_ASKPASS_HOST", hostname_for_match)
 		os.Setenv("KITTY_SSH_ASKPASS_USER", uname)
+		// Secrets are only for the ssh started by this process, not for the ones
+		// that ssh itself starts to connect to jump hosts
+		os.Setenv("KITTY_SSH_ASKPASS_PID", strconv.Itoa(os.Getpid()))
 		ov, _ := json.Marshal(overrides)
 		os.Setenv("KITTY_SSH_ASKPASS_OVERRIDES", string(ov))
 		if !need_to_request_data {

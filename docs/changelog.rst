@@ -321,6 +321,14 @@ Detailed list of changes
   removed and the file being left without a newline at the end, which broke the
   next setting appended to it (:pull:`11288`)
 
+- ssh kitten: Fix the :opt:`kitten-ssh.password` and
+  :opt:`kitten-ssh.totp_secret` saved for a host also being sent to the jump
+  hosts used to connect to it, when they ask for a password or code. You are now
+  asked for those instead
+
+- ssh kitten: Fix :opt:`kitten-ssh.password` being sent instead of a code from
+  :opt:`kitten-ssh.totp_secret` when asked for a one-time password
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -342,6 +342,10 @@ the secret in plain text in the config file. For example:
 
 The backend prefix is required. Beware that storing passwords in plain text is
 insecure.
+
+The password is only used for the host you are connecting to, never for jump
+hosts used to reach it, via :code:`ProxyJump` or :code:`ProxyCommand`. You will
+be asked for the passwords of jump hosts.
 """,
 )
 
@@ -355,7 +359,8 @@ supported. For example:
 
     totp_secret text:JBSWY3DPEHPK3PXP
 
-The backend prefix is required.
+The backend prefix is required. As with :opt:`kitten-ssh.password`, codes are
+never sent to jump hosts.
 """,
 )
 
