@@ -4,6 +4,7 @@ package loop
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -210,6 +211,49 @@ func TestMatchesParsedShortcutUnconditionalAlternateKey(t *testing.T) {
 	evShifted := &KeyEvent{Type: PRESS, Mods: SHIFT, Key: "A", ShiftedKey: "a"}
 	if !evShifted.MatchesPressOrRepeat("a") {
 		t.Fatal("ShiftedKey should match unconditionally in MatchesParsedShortcut")
+	}
+}
+
+func TestKeypadKeysMatchShortcuts(t *testing.T) {
+	// As sent by the terminal in the keyboard mode used by kittens
+	for csi, spec := range map[string]string{
+		"57414u": "enter", "57414;5u": "ctrl+enter", "57414;129u": "enter", "57417u": "left", "57418u": "right",
+		"57419u": "up", "57420u": "down", "57421u": "page_up", "57422u": "page_down", "57423u": "home",
+		"57424u": "end", "57425u": "insert", "57426u": "delete", "57426;2u": "shift+delete",
+	} {
+		ev := KeyEventFromCSI(csi)
+		if ev == nil {
+			t.Fatalf("Failed to parse: %s", csi)
+		}
+		if !ev.MatchesPressOrRepeat(spec) {
+			t.Fatalf("%s does not match %s", ev, spec)
+		}
+		if !ev.MatchesPressOrRepeatWithFallback(spec, "") {
+			t.Fatalf("%s does not match %s without fallbacks", ev, spec)
+		}
+	}
+	ev := &KeyEvent{Type: PRESS, Key: "KP_ENTER"}
+	for _, spec := range []string{"ctrl+enter", "tab", "kp_left"} {
+		if ev.MatchesPressOrRepeat(spec) {
+			t.Fatalf("%s should not match %s", ev, spec)
+		}
+	}
+	// The other way around does not match
+	if (&KeyEvent{Type: PRESS, Key: "ENTER"}).MatchesPressOrRepeat("kp_enter") {
+		t.Fatal("enter should not match kp_enter")
+	}
+	// Keypad keys that generate text are not changed
+	if (&KeyEvent{Type: PRESS, Key: "KP_1", Text: "1"}).MatchesPressOrRepeat("end") {
+		t.Fatal("KP_1 should not match end")
+	}
+	// A shortcut for the keypad key itself is preferred over all others
+	for _, fallback := range []string{"", "shifted", "shifted,ascii"} {
+		if p := ev.MatchesPressOrRepeatPriorityWithFallback("kp_enter", fallback); p != 0 {
+			t.Fatalf("kp_enter should have priority 0, got %d", p)
+		}
+		if p, limit := ev.MatchesPressOrRepeatPriorityWithFallback("enter", fallback), strings.Count(fallback, ",")+1; p <= limit {
+			t.Fatalf("enter should have a priority larger than %d, got %d", limit, p)
+		}
 	}
 }
 

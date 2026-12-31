@@ -309,11 +309,22 @@ func (self *KeyEvent) MatchesParsedShortcutWithFallback(ps *ParsedShortcut, even
 	return self.MatchesParsedShortcutPriorityWithFallback(ps, event_type, allowFallback) >= 0
 }
 
+// The names of the keys on the numeric keypad that do not generate text, mapped
+// to the names of the keys they duplicate
+var keypad_key_equivalents = map[string]string{
+	"KP_ENTER": "ENTER", "KP_LEFT": "LEFT", "KP_RIGHT": "RIGHT", "KP_UP": "UP", "KP_DOWN": "DOWN",
+	"KP_PAGE_UP": "PAGE_UP", "KP_PAGE_DOWN": "PAGE_DOWN", "KP_HOME": "HOME", "KP_END": "END",
+	"KP_INSERT": "INSERT", "KP_DELETE": "DELETE",
+}
+
 // MatchesParsedShortcutPriorityWithFallback returns the match priority for the given shortcut:
 //   - returns -1 if the event does not match
 //   - returns 0 for a direct match (no fallback needed)
 //   - returns the 1-based position of the matching fallback type in allowFallback for a fallback match
 //     (e.g., "shifted" at position 0 in "shifted,ascii" returns 1; "ascii" at position 1 returns 2)
+//   - returns a value larger than all of the above for a key on the numeric keypad that matches because
+//     the shortcut uses the key it duplicates, for example, KP_ENTER for enter. This does not depend on
+//     allowFallback. A shortcut for the keypad key itself is a direct match, so it is preferred.
 //
 // Lower values indicate higher priority, so callers should prefer matches with smaller return values.
 func (self *KeyEvent) MatchesParsedShortcutPriorityWithFallback(ps *ParsedShortcut, event_type KeyEventType, allowFallback string) int {
@@ -337,6 +348,9 @@ func (self *KeyEvent) MatchesParsedShortcutPriorityWithFallback(ps *ParsedShortc
 				return i + 1
 			}
 		}
+	}
+	if mods == ps.Mods && ps.KeyName != "" && keypad_key_equivalents[self.Key] == ps.KeyName {
+		return strings.Count(allowFallback, ",") + 2
 	}
 	return -1
 }

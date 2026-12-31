@@ -361,6 +361,9 @@ Detailed list of changes
 - kittens: Search for the config directory in the same order as kitty, using
   :code:`XDG_CONFIG_DIRS` last
 
+- kittens: Fix the Enter, arrow, Home, End, Page Up/Down, Insert and Delete keys
+  on the numeric keypad being ignored
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
