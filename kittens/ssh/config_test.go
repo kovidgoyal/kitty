@@ -377,3 +377,20 @@ func TestSSHQuoteForSH(t *testing.T) {
 		t.Fatalf("Unexpected value after shell evaluation: %#v != %#v", string(out), expected)
 	}
 }
+
+func TestRemoteFileCommand(t *testing.T) {
+	command, _, err := RemoteFileCommand("host", "", []string{"--kitten", "remote_file_command=nvim -R", "-A"})
+	if err != nil || command != "nvim -R" {
+		t.Fatalf("override not used: %#v %v", command, err)
+	}
+	for _, q := range []string{"vi", "a && b", `find -exec x {} \;`, `echo '#;' "a|"`, "echo ${#x} $# a#b", `a \#`} {
+		if err := check_takes_argument(q); err != nil {
+			t.Errorf("%#v was rejected: %v", q, err)
+		}
+	}
+	for _, q := range []string{"a;", "cd /x && nvim &&", "a &", "a |", "a >", "a <", "a # b", "a;#b", "#a", `a \\;`} {
+		if err := check_takes_argument(q); err == nil {
+			t.Errorf("%#v was not rejected", q)
+		}
+	}
+}

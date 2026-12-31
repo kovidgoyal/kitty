@@ -38,11 +38,26 @@ Hostname of the remote host.
 
 --ssh-connection-data
 The data used to connect over ssh.
+
+
+--kitten
+type=list
+An override for ssh.conf, from the command line of the ssh kitten.
 """
 
 
 def main(args: list[str]) -> None:
     raise SystemExit('This should be run as kitten remote_file')
+
+
+def ssh_kitten_overrides(ssh_kitten_cmdline: list[str]) -> list[str]:
+    "The arguments for this kitten for the settings in an ssh kitten command line that it uses"
+    from kittens.ssh.utils import get_connection_data
+
+    conn_data = get_connection_data(ssh_kitten_cmdline, extra_args=('--kitten',))
+    if conn_data is None:
+        return []
+    return [f'--kitten={val}' for _, val in conn_data.extra_args if val.startswith('remote_file_command=')]
 
 
 @result_handler()

@@ -11,6 +11,7 @@ import (
 
 	"github.com/kovidgoyal/kitty/kittens/ssh"
 	"github.com/kovidgoyal/kitty/tools/cmd/domain"
+	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 )
 
 // Must match kittens/remote_file/main.py is_ssh_kitten_sentinel
@@ -27,7 +28,9 @@ type SSHConnectionData struct {
 	Binary     string
 	Hostname   string
 	// The user of a domain that is reached using ssh, otherwise it is in Hostname, if specified
-	User             string
+	User string
+	// Options from the kitten ssh command line or the address of a domain, for ssh.conf
+	ConfigOptions    []string
 	Port             int
 	IdentityFile     string
 	IsSSHKitten      bool
@@ -57,6 +60,9 @@ func parse_conn_data(raw string) (*SSHConnectionData, error) {
 		}
 		if parsed, err := domain.ParseAddress(address); err == nil {
 			ans.User = parsed.User
+			if ans.ConfigOptions, err = shlex.Split(parsed.Options); err != nil {
+				return nil, err
+			}
 		}
 		return ans, nil
 	}

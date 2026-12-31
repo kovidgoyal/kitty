@@ -55,12 +55,13 @@ func TestParseConnDataSSHDomain(t *testing.T) {
 		host    string
 		options []string
 	}{
-		"ssh://h":                             {"h", []string{"-T"}},
-		"ssh://a%40b@h:22/x%20y -J 'a b'":     {"h", []string{"-J", "a b", "-T", "-l", "a@b", "-p", "22"}},
-		"ssh://u@[::1]:2/x":                   {"::1", []string{"-T", "-l", "u", "-p", "2"}},
-		"ssh://h -F cfg -oPort=2 -S ctl -ldb": {"h", []string{"-F", "cfg", "-o", "Port=2", "-l", "db", "-T"}},
-		"ssh://h --kitten login_shell=sh -A":  {"h", []string{"-A", "-T"}},
-		"ssh://h -MMA -o ControlMaster=no":    {"h", []string{"-A", "-o", "ControlMaster=no", "-T"}},
+		"ssh://h":                                    {"h", []string{"-T"}},
+		"ssh://a%40b@h:22/x%20y -J 'a b'":            {"h", []string{"-J", "a b", "-T", "-l", "a@b", "-p", "22"}},
+		"ssh://u@[::1]:2/x":                          {"::1", []string{"-T", "-l", "u", "-p", "2"}},
+		"ssh://h -F cfg -oPort=2 -S ctl -ldb":        {"h", []string{"-F", "cfg", "-o", "Port=2", "-l", "db", "-T"}},
+		"ssh://h --kitten login_shell=sh -A":         {"h", []string{"-A", "-T"}},
+		"ssh://h --kitten 'remote_file_command=a b'": {"h", []string{"-T"}},
+		"ssh://h -MMA -o ControlMaster=no":           {"h", []string{"-A", "-o", "ControlMaster=no", "-T"}},
 	} {
 		raw, err := json.Marshal([]string{is_domain_sentinel, address})
 		if err != nil {

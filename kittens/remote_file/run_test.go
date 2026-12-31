@@ -81,11 +81,11 @@ func TestRunOnRemoteCommand(t *testing.T) {
 func TestRunOnRemoteErrors(t *testing.T) {
 	conn := &SSHConnectionData{Hostname: "host", Binary: filepath.Join(t.TempDir(), "missing")}
 	for _, path := range []string{"", "-x", "+x", "a/b"} {
-		if err := run_on_remote(conn, path, ""); err == nil || !strings.Contains(err.Error(), "absolute") {
+		if err := run_on_remote(conn, path, "", nil); err == nil || !strings.Contains(err.Error(), "absolute") {
 			t.Errorf("the path %#v was not rejected: %v", path, err)
 		}
 	}
-	if err := run_on_remote(&SSHConnectionData{Domain: "docker:x"}, "/x", ""); err == nil {
+	if err := run_on_remote(&SSHConnectionData{Domain: "docker:x"}, "/x", "", nil); err == nil {
 		t.Error("running in a domain that does not use ssh did not fail")
 	}
 }

@@ -501,21 +501,58 @@ func (self *ConfigSet) line_handler(key, val string) error {
 }
 
 // RemoteFileCommand returns the shell code to open files with on host, which
-// can include a username. If user is not empty it is used instead.
-func RemoteFileCommand(host, user string) (string, error) {
-	username, hostname := get_destination(host)
-	if user != "" {
-		username = user
-	}
-	opts, _, err := load_config(hostname, username, nil)
+// can include a username. If user is not empty it is used instead. The options
+// are those for the kitten ssh command line, of which --kitten overrides
+// ssh.conf. Also returns the lines of the configuration that were ignored.
+func RemoteFileCommand(host, user string, options []string) (string, []config.ConfigLine, error) {
+	h, err := load_config_of_domain_host(host, user, options)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	if strings.TrimSpace(opts.Remote_file_command) == "" {
+	ans := strings.TrimSpace(h.opts.Remote_file_command)
+	if ans == "" {
 		// the file itself would be run
-		return NewConfig().Remote_file_command, nil
+		return NewConfig().Remote_file_command, h.bad_lines, nil
 	}
-	return opts.Remote_file_command, nil
+	if err = check_takes_argument(ans); err != nil {
+		return "", nil, fmt.Errorf("Invalid remote_file_command: %s: %w", ans, err)
+	}
+	return ans, h.bad_lines, nil
+}
+
+// check_takes_argument returns an error if an argument added at the end of the
+// shell code would not be passed to its last command
+func check_takes_argument(code string) error {
+	var quote, previous rune
+	escaped, ends_with_operator := false, false
+	for _, ch := range code {
+		is_operator := false
+		switch {
+		case escaped:
+			escaped = false
+		case ch == '\\' && quote != '\'':
+			escaped = true
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '\'' || ch == '"':
+			quote = ch
+		case ch == '#' && (previous == 0 || strings.ContainsRune(" \t\n;&|()<>", previous)):
+			return errors.New("it must not contain comments")
+		default:
+			is_operator = strings.ContainsRune(";&|<>", ch)
+		}
+		ends_with_operator = is_operator
+		previous = ch
+		if escaped {
+			previous = '\\'
+		}
+	}
+	if ends_with_operator {
+		return errors.New("it must not end with an operator, as the path to the file is added after it")
+	}
+	return nil
 }
 
 func load_config(hostname_to_match string, username_to_match string, overrides []string, paths ...string) (*Config, []config.ConfigLine, error) {

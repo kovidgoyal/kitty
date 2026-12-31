@@ -419,7 +419,7 @@ func handle_action(action string, opts *Options) (result string, err error) {
 			return "", err
 		}
 	case "run":
-		return "", run_on_remote(conn, remote_path, opts.Hostname)
+		return "", run_on_remote(conn, remote_path, opts.Hostname, opts.Kitten)
 	}
 	return "", nil
 }

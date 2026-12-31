@@ -10,9 +10,12 @@ import (
 	"os/exec"
 	"os/signal"
 	"path"
+	"path/filepath"
+	"slices"
 
 	"github.com/kovidgoyal/kitty/kittens/ssh"
 	"github.com/kovidgoyal/kitty/tools/tty"
+	"github.com/kovidgoyal/kitty/tools/utils"
 
 	"golang.org/x/sys/unix"
 )
@@ -32,7 +35,7 @@ func (c *SSHConnectionData) run_command(command, remote_path string) []string {
 
 // run_on_remote runs the command from ssh.conf on the remote machine with the
 // file, in this terminal
-func run_on_remote(conn *SSHConnectionData, remote_path, hostname string) error {
+func run_on_remote(conn *SSHConnectionData, remote_path, hostname string, overrides []string) error {
 	if !conn.can_run_on_remote() {
 		return fmt.Errorf("Running programs on %s is not supported", conn.Domain)
 	}
@@ -40,9 +43,23 @@ func run_on_remote(conn *SSHConnectionData, remote_path, hostname string) error 
 		// could be mistaken for an option
 		return fmt.Errorf("The path to the remote file is not absolute: %s", remote_path)
 	}
-	command, err := ssh.RemoteFileCommand(conn.Hostname, conn.User)
+	options := slices.Clone(conn.ConfigOptions)
+	for _, x := range overrides {
+		options = append(options, "--kitten="+x)
+	}
+	command, bad_lines, err := ssh.RemoteFileCommand(conn.Hostname, conn.User, options)
 	if err != nil {
 		return err
+	}
+	if len(bad_lines) > 0 {
+		// pause as the program would otherwise hide these
+		for _, x := range bad_lines {
+			fmt.Fprintln(os.Stderr, utils.SanitizeText(fmt.Sprintf("Ignoring bad config line: %s:%d with error: %s", filepath.Base(x.Src_file), x.Line_number, x.Err)))
+		}
+		fmt.Println("\r\nPress any key to continue")
+		if err := wait_for_any_key(); err != nil {
+			return err
+		}
 	}
 	// Close the connection when the window is closed
 	ctx, stop := signal.NotifyContext(context.Background(), unix.SIGHUP, unix.SIGTERM)
@@ -72,7 +89,7 @@ func run_on_remote(conn *SSHConnectionData, remote_path, hostname string) error 
 	if errors.As(err, &ee) {
 		switch code := ee.ExitCode(); code {
 		case 255:
-			err = fmt.Errorf("The connection to %s was lost or the program was killed", conn.Hostname)
+			err = fmt.Errorf("Could not connect to %s, or the connection was lost or the program was killed", conn.Hostname)
 		case 126, 127:
 			err = fmt.Errorf("Could not run the program to open the file on %s. It can be changed with remote_file_command in ssh.conf", conn.Hostname)
 		default:

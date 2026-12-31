@@ -2154,19 +2154,21 @@ class Window:
             set_clipboard_string(url)
 
     def handle_remote_file(self, netloc: str, remote_path: str) -> None:
-        from kittens.remote_file.main import is_domain_sentinel, is_ssh_kitten_sentinel
+        from kittens.remote_file.main import is_domain_sentinel, is_ssh_kitten_sentinel, ssh_kitten_overrides
         from kittens.ssh.utils import get_connection_data
 
         from .utils import SSHConnectionData
 
         conn_data: None | list[str] | SSHConnectionData = None
+        overrides: list[str] = []
         if self.child.remote_domain:
             # The command lines are those reported by the other computer, so must not be run on this one
             if any(os.path.basename((p['cmdline'] or [''])[0]) == 'ssh' for p in self.child.foreground_processes):
                 get_boss().show_error('Could not handle remote file', 'Files on a computer connected to from inside a domain cannot be opened')
                 return
             conn_data = [is_domain_sentinel, self.child.remote_domain]
-        elif self.ssh_kitten_cmdline():
+        elif kitten_cmdline := self.ssh_kitten_cmdline():
+            overrides = ssh_kitten_overrides(kitten_cmdline)
             ssh_cmdline = sorted(self.child.foreground_processes, key=lambda p: p['pid'])[-1]['cmdline'] or ['']
             if 'ControlPath=' in ' '.join(ssh_cmdline):
                 idx = ssh_cmdline.index('--')
@@ -2177,7 +2179,9 @@ class Window:
             if conn_data is None:
                 get_boss().show_error('Could not handle remote file', f'No SSH connection data found in: {args}')
                 return
-        get_boss().run_kitten('remote_file', '--hostname', netloc.partition(':')[0], '--path', remote_path, '--ssh-connection-data', json.dumps(conn_data))
+        get_boss().run_kitten(
+            'remote_file', '--hostname', netloc.partition(':')[0], '--path', remote_path, '--ssh-connection-data', json.dumps(conn_data), *overrides
+        )
 
     def send_signal_for_key(self, key_num: bytes) -> bool:
         try:

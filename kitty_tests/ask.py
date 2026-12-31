@@ -110,6 +110,22 @@ while [ "$1" != "--" ]; do shift; done; shift 2; exec sh -c "$*"
             pty.write_to_child('n')
             pty.wait_till_child_exits(require_exit_code=0)
             self.assertNotIn(b'editing', pty.received_bytes)
+        # overrides from the command line of the ssh kitten and ignored settings
+        with run('--mode=run', f'--kitten=remote_file_command={shlex.quote(editor)} --override') as pty:
+            wait_for(pty, 'editing:--override:/a b:')
+            pty.write_to_child('0\r')
+            pty.wait_till_child_exits(require_exit_code=0)
+        with open(os.path.join(base, 'ssh.conf')) as f:
+            valid_conf = f.read()
+        write('ssh.conf', valid_conf + 'remote_file_comand typo\n')
+        with run('--mode=run') as pty:
+            wait_for(pty, 'Press any key to continue')
+            self.assertIn('remote_file_comand', pty.screen_contents().replace('\n', ''))
+            pty.write_to_child('q')
+            wait_for(pty, 'editing:--flag:/a b:')
+            pty.write_to_child('0\r')
+            pty.wait_till_child_exits(require_exit_code=0)
+        write('ssh.conf', valid_conf)
         with run(rows=21, columns=40) as pty:
             wait_for(pty, 'Cancel')
             self.assertIn('/a b', pty.screen_contents())
@@ -131,6 +147,12 @@ while [ "$1" != "--" ]; do shift; done; shift 2; exec sh -c "$*"
             os.kill(pty.child_pid, signal.SIGHUP)
             pty.wait_till_child_exits()
         self.assertTrue(os.path.exists(closed))
+
+    def test_remote_file_ssh_kitten_overrides(self):
+        from kittens.remote_file.main import ssh_kitten_overrides
+
+        cmd = ['kitten', 'ssh', '--kitten', 'remote_file_command=a b', '--kitten=login_shell=sh', '-p', '2', 'host']
+        self.ae(ssh_kitten_overrides(cmd), ['--kitten=remote_file_command=a b'])
 
     def test_remote_file_result(self):
         # programs on the remote machine must not be able to have things opened on this one
