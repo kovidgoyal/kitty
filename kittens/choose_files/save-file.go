@@ -37,6 +37,7 @@ func FilePromptCompleter(getcwd func() string) func(string, string) *cli.Complet
 		if idx := strings.Index(path, string(os.PathSeparator)); idx > -1 {
 			d := filepath.Dir(path)
 			prefix = d + utils.IfElse(strings.HasSuffix(d, string(os.PathSeparator)), "", string(os.PathSeparator))
+			path = utils.Expanduser(path)
 		}
 		dir := ""
 		if path == "" {
