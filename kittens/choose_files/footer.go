@@ -20,7 +20,9 @@ type single_line_region struct {
 	callback    func(string) error
 }
 
-func (h *Handler) draw_footer() (num_lines int, err error) {
+// draw_footer draws the footer at the bottom of the screen, using at most
+// max_lines lines.
+func (h *Handler) draw_footer(max_lines int) (num_lines int, err error) {
 	lines := []string{}
 	screen_width := h.screen_size.width
 	sctx := style.Context{AllowEscapeCodes: true}
@@ -99,11 +101,15 @@ func (h *Handler) draw_footer() (num_lines int, err error) {
 			}
 			flush()
 		}
-		offset := h.screen_size.height - len(lines)
+		offset := h.screen_size.height - min(len(lines), max(0, max_lines))
 		for _, cr := range crs {
+			if cr.y >= max_lines {
+				continue
+			}
 			h.state.mouse_state.AddCellRegion(cr.id, cr.x, cr.y+offset, cr.x+cr.width, cr.y+offset, cr.callback).HoverStyle = HOVER_STYLE
 		}
 	}
+	lines = lines[:min(len(lines), max(0, max_lines))]
 	if len(lines) > 0 {
 		h.lp.MoveCursorTo(1, h.screen_size.height-len(lines)+1)
 		if h.state.screen == SAVE_FILE {

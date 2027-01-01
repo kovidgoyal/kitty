@@ -10,6 +10,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
+	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
 
 var _ = fmt.Print
@@ -148,20 +149,26 @@ func (h *Handler) initialize_save_file_name(fname string) {
 func (h *Handler) draw_save_file_name_screen() (err error) {
 	h.lp.AllowLineWrapping(true)
 	desc := utils.IfElse(h.state.mode == SELECT_SAVE_FILE, "file", "directory")
+	used_lines := 0
+	println := func(text string) {
+		h.lp.Println(text)
+		used_lines += wcswidth.NumberOfScreenLines(text, h.screen_size.width)
+	}
 	if h.state.DisplayTitle() {
-		h.lp.Println(h.state.WindowTitle())
+		println(h.state.WindowTitle())
 	}
-	h.lp.Println("Enter the name of the", desc, "below, relative to:")
-	h.lp.Println(h.lp.SprintStyled("fg=green", sanitize_name(h.state.CurrentDir())))
+	println(fmt.Sprintf("Enter the name of the %s below, relative to:", desc))
+	println(h.lp.SprintStyled("fg=green", sanitize_name(h.state.CurrentDir())))
 	if h.state.mode.AllowsMultipleSelection() {
-		h.lp.Println("Use shift+enter (or whatever you mapped the select action to) to enter multiple filenames")
+		println("Use shift+enter (or whatever you mapped the select action to) to enter multiple filenames")
 	}
-	h.lp.Println()
-	h.rl.DrawAtCursor()
+	println("")
+	_, num_lines := h.rl.DrawAtCursor()
+	used_lines += num_lines
 	h.lp.AllowLineWrapping(false)
 	if len(h.state.selections) > 0 {
 		h.lp.SaveCursorPosition()
-		h.draw_footer()
+		h.draw_footer(h.screen_size.height - used_lines)
 		h.lp.RestoreCursorPosition()
 	}
 	return

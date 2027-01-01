@@ -267,7 +267,7 @@ func (h *Handler) draw_screen() (err error) {
 		matches, is_complete := h.get_results()
 		h.lp.SetWindowTitle(h.state.WindowTitle())
 		y := SEARCH_BAR_HEIGHT + utils.IfElse(h.state.DisplayTitle(), 1, 0)
-		footer_height, err := h.draw_footer()
+		footer_height, err := h.draw_footer(h.screen_size.height)
 		if err != nil {
 			return err
 		}
