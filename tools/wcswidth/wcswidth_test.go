@@ -163,6 +163,10 @@ func TestTruncateEscapeCodeOffsets(t *testing.T) {
 		{"\x1b[200~ab\x1b[31mcd", 2, "\x1b[200~ab\x1b", 2},
 		{"\x1b[200~a\x1b\xff[b", 1, "\x1b[200~a\x1b\xff", 1},
 		{"\x1b[200~\\\x1b[🌷", 1, "\x1b[200~\\\x1b", 1},
+		// runes do not combine across escape codes
+		{"🌷\x1b[m\ufe0ex", 1, "", 0},
+		{"a🌷\x1b]8;;\x07\ufe0eb", 2, "a", 1},
+		{"©\x1b[m\ufe0fx", 1, "©\x1b[m\ufe0f", 1},
 	} {
 		actual, actual_width := TruncateToVisualLengthWithWidth(tc.text, tc.limit)
 		if actual != tc.expected || actual_width != tc.expected_width {

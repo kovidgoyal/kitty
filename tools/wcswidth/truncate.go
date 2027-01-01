@@ -47,6 +47,9 @@ func (self *truncate_iterator) handle_csi(csi []byte) error {
 			}
 		}
 	}
+	// as in WCWidthIterator, runes do not combine across escape codes
+	self.w.can_combine = false
+	self.w.seg = 0
 	return nil
 }
 
@@ -65,6 +68,11 @@ func create_truncate_iterator() *truncate_iterator {
 	var ans truncate_iterator
 	ans.w.parser.HandleRune = ans.handle_rune
 	ans.w.parser.HandleCSI = ans.handle_csi
+	ans.w.parser.HandleOSC = ans.w.handle_st_terminated
+	ans.w.parser.HandleAPC = ans.w.handle_st_terminated
+	ans.w.parser.HandleDCS = ans.w.handle_st_terminated
+	ans.w.parser.HandlePM = ans.w.handle_st_terminated
+	ans.w.parser.HandleSOS = ans.w.handle_st_terminated
 	return &ans
 }
 
