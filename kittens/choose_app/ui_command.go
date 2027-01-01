@@ -221,11 +221,14 @@ func (h *Handler) draw_command_screen() {
 	h.draw_header()
 	lp.MoveCursorTo(1, header_height+2)
 	lp.AllowLineWrapping(true)
-	lp.Println(" Type the command to open with. " + h.styled(accent_style, "%f") + " is replaced by a single file, " +
+	instructions := " Type the command to open with. " + h.styled(accent_style, "%f") + " is replaced by a single file, " +
 		h.styled(accent_style, "%F") + " by all the files and " + h.styled(accent_style, "%u") + ", " + h.styled(accent_style, "%U") +
-		" by URLs. Without them, the file is added at the end.")
+		" by URLs. Without them, the file is added at the end."
+	lp.Println(instructions)
 	lp.Println()
-	h.cmd_rl.DrawAtCursor()
+	_, num_lines := h.cmd_rl.DrawAtCursor()
+	// the first line below the command and its completions
+	first_free_y := header_height + 2 + wcswidth.NumberOfScreenLines(instructions, int(h.screen_size.WidthCells)) + 1 + num_lines
 	lp.AllowLineWrapping(false)
 
 	lp.SaveCursorPosition()
@@ -233,8 +236,8 @@ func (h *Handler) draw_command_screen() {
 	width := int(h.screen_size.WidthCells) - 2
 	preview := h.command_preview()
 	controls_y := int(h.screen_size.HeightCells) - 2
-	y := controls_y - len(preview) - 1
-	for _, line := range preview {
+	y := max(controls_y-len(preview)-1, first_free_y)
+	for _, line := range preview[:max(0, min(len(preview), controls_y-y))] {
 		lp.MoveCursorTo(2, y)
 		lp.QueueWriteString(wcswidth.TruncateToVisualLength(line, width))
 		y++
@@ -247,6 +250,9 @@ func (h *Handler) draw_command_screen() {
 			text += " (" + sc + ")"
 		}
 		w := wcswidth.Stringwidth(text)
+		if first_free_y > controls_y {
+			return
+		}
 		lp.MoveCursorTo(x+1, controls_y)
 		lp.QueueWriteString(utils.IfElse(on, h.styled(accent_style, text), text))
 		h.mouse_state.AddCellRegion(id, x, controls_y-1, x+w-1, controls_y-1, func(string) error {
@@ -265,8 +271,10 @@ func (h *Handler) draw_command_screen() {
 	if sc := h.shortcut_for("quit"); sc != "" {
 		hints = append(hints, h.styled(accent_style, sc)+" back to applications")
 	}
-	lp.MoveCursorTo(2, controls_y+1)
-	lp.QueueWriteString(wcswidth.TruncateToVisualLength(strings.Join(hints, "  "), width))
+	if first_free_y <= controls_y+1 {
+		lp.MoveCursorTo(2, controls_y+1)
+		lp.QueueWriteString(wcswidth.TruncateToVisualLength(strings.Join(hints, "  "), width))
+	}
 }
 
 // program_exists returns true if the program is an executable file, looking
