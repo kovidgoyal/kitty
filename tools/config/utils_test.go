@@ -344,3 +344,38 @@ func TestCopyOnSelect(t *testing.T) {
 		}
 	}
 }
+
+func TestShortcutTrackerKeypadKeys(t *testing.T) {
+	var actions []*KeyAction
+	for _, line := range []string{
+		"enter main", "kp_enter>a keypad_sequence",
+		"x>home main_second", "x>kp_home>a keypad_second_sequence",
+		"end fallback",
+	} {
+		ac, err := ParseMap(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		actions = append(actions, ac)
+	}
+	tracker := ShortcutTracker{}
+	press := func(key, expected string) {
+		t.Helper()
+		actual := ""
+		if ac := tracker.Match(&loop.KeyEvent{Type: loop.PRESS, Key: key}, actions); ac != nil {
+			actual = ac.Name
+		}
+		if actual != expected {
+			t.Fatalf("Pressing %s gave %#v instead of %#v", key, actual, expected)
+		}
+	}
+	press("KP_ENTER", "")
+	press("a", "keypad_sequence")
+	press("ENTER", "main")
+	press("x", "")
+	press("KP_HOME", "")
+	press("a", "keypad_second_sequence")
+	press("x", "")
+	press("HOME", "main_second")
+	press("KP_END", "fallback")
+}

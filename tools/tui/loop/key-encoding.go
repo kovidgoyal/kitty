@@ -317,14 +317,18 @@ var keypad_key_equivalents = map[string]string{
 	"KP_INSERT": "INSERT", "KP_DELETE": "DELETE",
 }
 
+// KeypadMatchPriority is the match priority of a key on the numeric keypad that matches a shortcut for
+// the key it duplicates. It is larger, meaning lower priority, than that of any direct or fallback match.
+const KeypadMatchPriority = math.MaxInt32
+
 // MatchesParsedShortcutPriorityWithFallback returns the match priority for the given shortcut:
 //   - returns -1 if the event does not match
 //   - returns 0 for a direct match (no fallback needed)
 //   - returns the 1-based position of the matching fallback type in allowFallback for a fallback match
 //     (e.g., "shifted" at position 0 in "shifted,ascii" returns 1; "ascii" at position 1 returns 2)
-//   - returns a value larger than all of the above for a key on the numeric keypad that matches because
-//     the shortcut uses the key it duplicates, for example, KP_ENTER for enter. This does not depend on
-//     allowFallback. A shortcut for the keypad key itself is a direct match, so it is preferred.
+//   - returns KeypadMatchPriority for a key on the numeric keypad that matches because the shortcut uses
+//     the key it duplicates, for example, KP_ENTER for enter. This does not depend on allowFallback. A
+//     shortcut for the keypad key itself is a direct match, so it is preferred.
 //
 // Lower values indicate higher priority, so callers should prefer matches with smaller return values.
 func (self *KeyEvent) MatchesParsedShortcutPriorityWithFallback(ps *ParsedShortcut, event_type KeyEventType, allowFallback string) int {
@@ -350,7 +354,7 @@ func (self *KeyEvent) MatchesParsedShortcutPriorityWithFallback(ps *ParsedShortc
 		}
 	}
 	if mods == ps.Mods && ps.KeyName != "" && keypad_key_equivalents[self.Key] == ps.KeyName {
-		return strings.Count(allowFallback, ",") + 2
+		return KeypadMatchPriority
 	}
 	return -1
 }

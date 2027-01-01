@@ -319,6 +319,18 @@ func ParseMap(val string) (*KeyAction, error) {
 type partialMatch struct {
 	action   *KeyAction
 	priority int
+	// Whether the last key pressed matched only as the duplicate of a key on the numeric keypad
+	keypad_equivalent bool
+}
+
+// A shortcut that matches the pressed key itself, even if only the start of it,
+// wins over shortcuts for the key that a keypad key duplicates. Otherwise a
+// shortcut for enter would prevent typing a sequence that starts with kp_enter.
+func prefer_non_keypad_matches(matches []partialMatch) []partialMatch {
+	if slices.ContainsFunc(matches, func(pm partialMatch) bool { return !pm.keypad_equivalent }) {
+		return slices.DeleteFunc(matches, func(pm partialMatch) bool { return pm.keypad_equivalent })
+	}
+	return matches
 }
 
 type ShortcutTracker struct {
@@ -339,10 +351,11 @@ func (self *ShortcutTracker) Match(ev *loop.KeyEvent, all_actions []*KeyAction) 
 				if p > pm.priority {
 					pm.priority = p
 				}
+				pm.keypad_equivalent = p == loop.KeypadMatchPriority
 				new_matches = append(new_matches, pm)
 			}
 		}
-		self.partial_matches = new_matches
+		self.partial_matches = prefer_non_keypad_matches(new_matches)
 		if len(self.partial_matches) == 0 {
 			self.partial_num_consumed = 0
 			return nil
@@ -352,10 +365,10 @@ func (self *ShortcutTracker) Match(ev *loop.KeyEvent, all_actions []*KeyAction) 
 		for _, ac := range all_actions {
 			p := ev.MatchesPressOrRepeatPriorityWithFallback(ac.Normalized_keys[0], ac.AllowFallback)
 			if p >= 0 {
-				new_matches = append(new_matches, partialMatch{action: ac, priority: p})
+				new_matches = append(new_matches, partialMatch{action: ac, priority: p, keypad_equivalent: p == loop.KeypadMatchPriority})
 			}
 		}
-		self.partial_matches = new_matches
+		self.partial_matches = prefer_non_keypad_matches(new_matches)
 		if len(self.partial_matches) == 0 {
 			return nil
 		}

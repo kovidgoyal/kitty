@@ -4,7 +4,6 @@ package loop
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -251,8 +250,8 @@ func TestKeypadKeysMatchShortcuts(t *testing.T) {
 		if p := ev.MatchesPressOrRepeatPriorityWithFallback("kp_enter", fallback); p != 0 {
 			t.Fatalf("kp_enter should have priority 0, got %d", p)
 		}
-		if p, limit := ev.MatchesPressOrRepeatPriorityWithFallback("enter", fallback), strings.Count(fallback, ",")+1; p <= limit {
-			t.Fatalf("enter should have a priority larger than %d, got %d", limit, p)
+		if p := ev.MatchesPressOrRepeatPriorityWithFallback("enter", fallback); p != KeypadMatchPriority {
+			t.Fatalf("enter should have priority %d, got %d", KeypadMatchPriority, p)
 		}
 	}
 }

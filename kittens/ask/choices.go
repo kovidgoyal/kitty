@@ -469,7 +469,7 @@ func GetChoices(o *Options) (response string, err error) {
 		if ev.MatchesPressOrRepeat("esc") || ev.MatchesPressOrRepeat("ctrl+c") {
 			ev.Handled = true
 			lp.Quit(1)
-		} else if ev.MatchesPressOrRepeat("enter") || ev.MatchesPressOrRepeat("kp_enter") {
+		} else if ev.MatchesPressOrRepeat("enter") {
 			ev.Handled = true
 			response = response_on_accept
 			lp.Quit(0)
