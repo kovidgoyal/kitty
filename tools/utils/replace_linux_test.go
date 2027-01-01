@@ -22,12 +22,23 @@ func file_for_update(t *testing.T, contents []byte, perm os.FileMode) string {
 	return path
 }
 
-// Run the copy of sleep at path until the end of the test
+const sleep_env_var = "KITTY_TEST_SLEEP"
+
+// The test binary is used as a program that stays running, as system programs
+// such as sleep can be multi-call binaries that refuse to run when renamed
+func init() {
+	if os.Getenv(sleep_env_var) != "" {
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+}
+
+// Run the copy of the test binary at path until the end of the test
 func run_program(t *testing.T, path string) {
 	t.Helper()
 	for range 100 {
-		cmd := exec.Command(path, "60")
-		cmd.Args[0] = "sleep" // for multi-call binaries
+		cmd := exec.Command(path)
+		cmd.Env = append(os.Environ(), sleep_env_var+"=1")
 		err := cmd.Start()
 		if err == nil {
 			t.Cleanup(func() {
@@ -100,9 +111,9 @@ func TestSameSELinuxAccess(t *testing.T) {
 }
 
 func TestUpdateFileContentsOfRunningProgram(t *testing.T) {
-	exe, err := exec.LookPath("sleep")
+	exe, err := os.Executable()
 	if err != nil {
-		t.Skip("No sleep program")
+		t.Fatal(err)
 	}
 	program, err := os.ReadFile(exe)
 	if err != nil {
