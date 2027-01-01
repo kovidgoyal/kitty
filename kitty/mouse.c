@@ -885,8 +885,10 @@ detailed_mouse_position(Window *w) {
         }
         clamp_to_window = saved;
     }
-    ans.px = llround(w->mouse_pos.global_x);
-    ans.py = llround(w->mouse_pos.global_y);
+    // The top left pixel of the first cell is (0, 0), so round down to get the
+    // pixel under the pointer
+    ans.px = (long long)floor(w->mouse_pos.global_x);
+    ans.py = (long long)floor(w->mouse_pos.global_y);
     return ans;
 }
 

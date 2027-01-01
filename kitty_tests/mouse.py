@@ -979,6 +979,12 @@ class TestMouse(BaseTest):
         )
         # The padding is in the window
         ae([e('move', 15, 50, 6000), e('move', 14, 50, 7000)], '5:S;1;2;5:1;30;0;1;0:6000', '3:S;1;2;6:1;30;0;1;0:7000')
+        # The top left pixel of the first cell is (0, 0) and fractions of a
+        # pixel are rounded down
+        ae([e('move', 20, 20, 8000)], '3:S;1;1;0;0;0;1;0:8000')
+        ae([e('move', 19.5, 19.5, 9000)], '3:S;1;1;1:1;1:1;0;1;0:9000')
+        ae([e('move', 29.75, 39.75, 10000)], '3:S;1;1;9;19;0;1;0:10000')
+        ae([e('move', 30, 40, 11000)], '3:S;2;2;10;20;0;1;0:11000')
         # Times are seconds:microseconds
         ae([e('move', 66, 50, 1000000)], '3:S;5;2;46;30;0;1;1:0')
         # Click counts: presses of the same button, each within the double

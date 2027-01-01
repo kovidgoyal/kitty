@@ -292,12 +292,22 @@ The common parameters are:
     while it is grabbed, it is the cell nearest to the pointer.
 
 ``px ; py``
-    The position of the mouse pointer in pixels, as signed values, relative
-    to the top left corner of the first cell of the screen. This is the same
-    pixel coordinate system as used for SGR pixel mouse reporting and the
-    ``CSI 14 t`` query. It is negative when the pointer is to the left of or
-    above the first cell, for example, ``7:1`` when it is seven pixels to its
-    left, in the padding or outside the window.
+    The position of the pixel under the mouse pointer, as signed values. The
+    origin is the top left pixel of the first cell of the screen, whose
+    position is ``0 ; 0``. Note that this differs from cell positions, which
+    start at ``1``. ``px`` increases to the right and ``py`` downwards, so
+    with cells that are ``w`` pixels wide, the first column of cells covers
+    ``px`` from ``0`` to ``w - 1`` and the second starts at ``w``. Positions
+    with fractions of a pixel are rounded down. A value is negative when the
+    pointer is to the left of or above the first cell, in the padding or
+    outside the window, for example, ``px`` is ``1:1`` in the column of
+    pixels just left of the first cell.
+
+    The unit is the same pixel as used in the reply to the ``CSI 16 t``
+    query, which reports the size of a cell. The origin is specified here and
+    does not depend on that of SGR pixel mouse reporting (mode ``1016``), for
+    which terminals disagree on whether the top left pixel is ``0 ; 0`` or
+    ``1 ; 1``.
 
 ``buttons``
     The buttons held down after the event, among those whose presses were
