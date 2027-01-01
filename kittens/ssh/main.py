@@ -371,7 +371,7 @@ opt(
     '6',
     option_type='int',
     long_text="""
-Number of digits for the generated TOTP codes. Default is 6.
+Number of digits for the generated TOTP codes, from 1 to 9. Default is 6.
 """,
 )
 
@@ -380,7 +380,7 @@ opt(
     '30',
     option_type='int',
     long_text="""
-Time period in seconds for the TOTP code validity. Default is 30.
+Time period in seconds for the TOTP code validity, must be positive. Default is 30.
 """,
 )
 

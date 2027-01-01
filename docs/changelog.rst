@@ -312,7 +312,8 @@ Detailed list of changes
   ``@``, copying files, multi-line bash prompts, ``set -eu`` and working
   directories
 
-- ssh kitten: do not crash when generating a TOTP code with an invalid period
+- ssh kitten: do not crash when generating a TOTP code with an invalid period or
+  number of digits
 
 - Fix remote control commands, layout switching, desktop notifications and
   ``map`` with options

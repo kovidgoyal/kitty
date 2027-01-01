@@ -132,6 +132,10 @@ func generateTOTP(secret string, digits, period int64, t time.Time) (string, err
 	if period <= 0 {
 		return "", fmt.Errorf("TOTP period must be positive, got %d", period)
 	}
+	// 10 to the power of more than 9 does not fit in the uint32 used below
+	if digits < 1 || digits > 9 {
+		return "", fmt.Errorf("TOTP digits must be from 1 to 9, got %d", digits)
+	}
 	s := strings.ToUpper(strings.TrimSpace(secret))
 	s = strings.ReplaceAll(s, " ", "")
 	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(s)
