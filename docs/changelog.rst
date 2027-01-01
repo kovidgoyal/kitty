@@ -326,6 +326,9 @@ Detailed list of changes
 - Fix remote control commands, layout switching, desktop notifications and
   ``map`` with options
 
+- Fix custom kittens run via a :code:`map` not having the :code:`sys` and
+  :code:`os` modules available, unlike when run via :code:`kitty +kitten`
+
 - Fix color mapping for colors in OKLCH and CIE LAB formats to match the CSS
   spec exactly, as documented
 

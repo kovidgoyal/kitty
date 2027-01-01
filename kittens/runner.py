@@ -59,7 +59,8 @@ def import_kitten_main_module(config_dir: str, kitten: str) -> dict[str, Any]:
             with open(path) as f:
                 src = f.read()
             code = compile(src, path, 'exec')
-            g = {'__name__': 'kitten'}
+            # match the globals run_kitten() provides, for kitty +kitten
+            g = {'__name__': 'kitten', 'sys': sys, 'os': os}
             exec(code, g)
             hr = g.get('handle_result', lambda *a, **kw: None)
         return {'start': g['main'], 'end': hr}

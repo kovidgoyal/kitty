@@ -67,6 +67,15 @@ def create_lbuf(*lines):
 
 
 class TestDataTypes(BaseTest):
+    def test_custom_kitten_globals(self):
+        from kittens.runner import import_kitten_main_module
+
+        with tempfile.TemporaryDirectory() as tdir:
+            with open(os.path.join(tdir, 'k.py'), 'w') as f:
+                f.write('def main(args): return sys.argv, os.sep')
+            m = import_kitten_main_module(tdir, 'k.py')
+            self.ae(m['start']([]), (sys.argv, os.sep))
+
     def test_cursor_text_blink(self) -> None:
         cursor = C()
         buffer = LineBuf(1, 1)
