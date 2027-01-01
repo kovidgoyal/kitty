@@ -363,18 +363,25 @@ func (self *handler) draw_screen() {
 	self.lp.AllowLineWrapping(false)
 	self.lp.SaveCursorPosition()
 	defer self.lp.RestoreCursorPosition()
-	// Everything else goes below the last line of the typed text
+	// Everything else goes below the last line of the typed text, as far as it
+	// fits on the screen, as writing any more would scroll the screen
 	self.lp.MoveCursorVertically(num_lines - 1 - cursor_line)
-	y += num_lines - 1
-	writeln()
-	writeln(self.choice_line)
+	y += num_lines - 1 // the line the cursor is now on
 	sz, _ := self.lp.ScreenSize()
+	height := int(sz.HeightCells)
+	write_below := func(text string) {
+		if y+1 < height {
+			self.lp.QueueWriteString("\r\n" + text)
+			y++
+		}
+	}
+	write_below(self.choice_line)
 
 	write_help := func(x string) {
 		lines := style.WrapTextAsLines(x, int(sz.WidthCells)-1, style.WrapOptions{})
 		for _, line := range lines {
 			if line != "" {
-				writeln(self.dim_formatter(line))
+				write_below(self.dim_formatter(line))
 			}
 		}
 	}
@@ -387,9 +394,11 @@ func (self *handler) draw_screen() {
 	case FAVORITES:
 		write_help("Press F12 to edit the list of favorites")
 	}
-	q := self.table.layout(int(sz.HeightCells)-y, int(sz.WidthCells))
-	if q != "" {
-		self.lp.QueueWriteString(q)
+	// the table is laid out even when there is no room for it, as moving the
+	// current character needs the number of columns
+	rows := height - y - 1
+	if q := self.table.layout(rows, int(sz.WidthCells)); q != "" && rows > 0 {
+		self.lp.QueueWriteString("\r\n" + q)
 	}
 }
 
