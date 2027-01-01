@@ -1521,6 +1521,7 @@ class Boss:
         else:
             window = q or self.active_window
         if window:
+            window.marked_for_close = True
             if not self.child_monitor.mark_for_close(window.id) and window.child.is_disconnected:
                 # as the child monitor would do, that is, later
                 window_id = window.id
@@ -1797,7 +1798,8 @@ class Boss:
         "The window and the docked and floating windows that are closed when it is closed"
         if (tab := window.tabref()) is None:
             return (window,)
-        if tab.windows.is_last_normal_window(window):
+        # When a float is promoted, the tab and everything attached to it remains
+        if tab.windows.is_last_normal_window(window) and tab.windows.float_to_promote() is None:
             return self._windows_closed_with_tab(tab)
         return window, *tab.windows.windows_attached_to(window)
 

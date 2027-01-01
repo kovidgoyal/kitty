@@ -414,8 +414,8 @@ A :code:`float-window` belongs to the window it floats over. It is placed
 within the area of that window, including the area of the windows docked to
 it, see :ref:`docks`. It is shown whenever that window is shown, moves with it when it is moved to another tab
 and is closed when it is closed. A :code:`float-tab` is closed when the last
-window in the tab that is not docked or floating is closed. A
-:code:`float-os-window` is shown in every tab of its OS window, at the same
+window in the tab that is not docked or floating is closed, see below for how
+to keep it. A :code:`float-os-window` is shown in every tab of its OS window, at the same
 position and size, and is closed when the OS window is closed, like an
 :code:`os-window-dock`. Floating windows are drawn on top of all other
 windows, the ones floating over a window first, then the ones floating over the
@@ -491,6 +491,23 @@ hides it. The scratch pad must be created hidden and with :option:`launch
 used in the match expressions. When the scratch pad is shown, but does not have
 the keyboard focus, for example, after switching tabs, the key focuses it,
 otherwise it hides it.
+
+By default, a :code:`float-tab` window, even a hidden one, is closed along with
+whatever is running in it when the last window in its tab that is not docked or
+floating is closed or moved to another tab. With
+:code:`on-last-window-close=promote` in :option:`launch --float-spec`, it
+instead takes the place of that window, becoming a normal window, and the tab
+stays open. If there are several such windows, only one is promoted: the most recently
+focused one that is not hidden, otherwise the topmost one, preferring windows
+that are not hidden. The others keep floating, or stay hidden,
+until the promoted window is itself closed. Closing the tab closes all
+windows in it, as usual. For example, for a scratch pad in every tab, whose
+programs are not lost when the other windows in the tab are closed::
+
+    map f12 combine | launch --type=float-tab --float-spec "size=80%x80% hidden=yes on-last-window-close=promote" --var scratch --focus-existing="var:scratch and state:parent_focused and state:floating" --keep-focus | toggle_floating_window var:scratch and state:parent_focused
+
+Here, :code:`state:floating` is used so that once the scratch pad has been promoted, and so
+no longer floats, pressing F12 creates a new one.
 
 Floating windows created with :code:`modal=yes` in :option:`launch
 --float-spec` are *modal*, like the popups kitty uses for its own

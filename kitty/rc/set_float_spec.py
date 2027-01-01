@@ -80,6 +80,7 @@ class SetFloatSpec(RemoteCommand):
                 spec = parse_float_spec(*settings, base=group.floating)
                 if toggle:
                     spec = spec._replace(hidden=not group.floating.hidden)
+                spec.check_scope(group.float_scope)
                 changes.append((w, spec))
         except ValueError as e:
             # Invalid settings

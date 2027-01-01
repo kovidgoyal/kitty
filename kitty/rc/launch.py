@@ -6,10 +6,10 @@ import os
 from typing import TYPE_CHECKING
 
 from kitty.cli_stub import LaunchCLIOptions
-from kitty.launch import float_launch_types, launch_types, non_window_launch_types, parse_launch_args
+from kitty.launch import float_launch_types, float_spec_from_opts, launch_types, non_window_launch_types, parse_launch_args
 from kitty.launch import launch as do_launch
 from kitty.launch import options_spec as launch_options_spec
-from kitty.types import AsyncResponse, parse_float_spec
+from kitty.types import AsyncResponse
 
 from .base import (
     MATCH_TAB_OPTION,
@@ -170,7 +170,7 @@ instead of the active tab
                 opts.copy_env = ceval
         if opts.type in float_launch_types:
             try:
-                parse_float_spec(*opts.float_spec)
+                float_spec_from_opts(opts)
             except ValueError as e:
                 # Report invalid settings without a traceback, as for set-float-spec
                 raise RemoteControlErrorWithoutTraceback(str(e)) from e

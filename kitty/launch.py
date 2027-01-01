@@ -39,6 +39,7 @@ from .types import (
     dock_edges,
     float_anchors,
     float_border_styles,
+    float_scopes,
     parse_dock_spec,
     parse_float_spec,
     run_once,
@@ -155,7 +156,8 @@ Where to launch the child process:
 :code:`float-tab`
     A new :term:`kitty window <window>` floating over the current tab. It is
     closed when the last window in the tab that is not docked or floating is
-    closed. See :ref:`floats`.
+    closed, unless it uses the :code:`on-last-window-close` setting of
+    :option:`launch --float-spec`. See :ref:`floats`.
 
 :code:`float-os-window`
     A new :term:`kitty window <window>` floating over the current
@@ -363,6 +365,17 @@ The available settings are:
     when it is created or shown, or its size or placement is changed, other
     than by moving it, and the steps are added to its :code:`offset`. If there
     is no room left to move it, it is not moved. Defaults to :code:`no`.
+
+:code:`on-last-window-close`
+    What to do when the last window in the tab that is not docked or floating
+    is closed or moved to another tab, either :code:`close`, to close this window
+    too, or :code:`promote`, to have it take the place of that window,
+    as a normal window in the layout, keeping the tab open. Only one
+    window is promoted, the most recently focused one that is not hidden, if any,
+    all other docked and floating windows in the tab are unaffected. Closing
+    the tab itself closes this window regardless. Can be used only with
+    :code:`float-tab` windows that are not :code:`modal`. Defaults to
+    :code:`close`.
 
 
 --keep-focus --dont-take-focus
@@ -976,6 +989,15 @@ def dock_spec_from_opts(opts: LaunchCLIOptions) -> DockSpec:
     return parse_dock_spec(*legacy, *opts.dock_spec)
 
 
+def float_spec_from_opts(opts: LaunchCLIOptions) -> FloatSpec:
+    "Raises ValueError for settings that are invalid or cannot be used with the type of window being launched"
+    ans = parse_float_spec(*opts.float_spec)
+    for scope in float_scopes:
+        if opts.type == f'float-{scope}':
+            ans.check_scope(scope)
+    return ans
+
+
 def parse_remote_control_passwords(allow_remote_control: bool, passwords: Sequence[str]) -> dict[str, Sequence[str]] | None:
     remote_control_restrictions: dict[str, Sequence[str]] | None = None
     if allow_remote_control and passwords:
@@ -1315,7 +1337,7 @@ def _launch(
         if opts.type in dock_launch_types:
             kw['dock'] = dock_spec_from_opts(opts)
         elif opts.type in float_launch_types:
-            kw['floating'] = parse_float_spec(*opts.float_spec)
+            kw['floating'] = float_spec_from_opts(opts)
         boss.ensure_room_for_child()
         if force_target_tab and target_tab is not None:
             tab = target_tab

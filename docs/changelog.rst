@@ -141,7 +141,9 @@ Detailed list of changes
   fallback to OpenGL and even CPU rendering, see :opt:`gpu_driver`
 
 - **Floating windows**: float a window over another window, a tab or the OS
-  window with :code:`launch --type=float-window|tab|os-window`
+  window with :code:`launch --type=float-window|tab|os-window`. Floats can
+  :option:`take the place <launch --float-spec>` of the last normal window in a
+  tab, when it closes
 
 - **A new pager** for the scrollback, :doc:`replacing less </kittens/pager>`:
   images, incremental search, hyperlinks, live output and re-wrapping on resize

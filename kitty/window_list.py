@@ -137,6 +137,12 @@ class WindowGroup:
             return self.floating.focusable and not self.floating.hidden
         return True
 
+    def stop_floating(self) -> None:
+        "Turn a floating group into a normal one"
+        self.floating = self.float_area = None
+        self.float_drag_offset = 0, 0
+        self.cascade_pending = False
+
     def __len__(self) -> int:
         return len(self.windows)
 
@@ -1172,6 +1178,39 @@ class WindowList:
                 self._active_group_idx = self.groups.index(owner)
         else:
             self._active_group_idx = -1
+            self._promote_float()
+
+    def float_to_promote(self) -> WindowGroup | None:
+        """
+        The group floating over the tab that becomes a normal group when the last
+        normal group is removed, because of its on-last-window-close setting.
+        Prefers the most recently focused shown group, then the topmost
+        shown one and then the topmost hidden one. Groups that are
+        about to go away, as when closing the whole tab, are not considered.
+        """
+        candidates: list[WindowGroup] = []
+        shown: dict[int, WindowGroup] = {}
+        for g in self.tab_floats:
+            if (spec := g.floating) is None or spec.on_last_window_close != 'promote' or spec.modal or all(w.marked_for_close for w in g):
+                continue
+            candidates.append(g)
+            if not spec.hidden:
+                shown[g.id] = g
+        for gid in chain((self._active_attached_id,), reversed(self.active_group_history)):
+            if (ans := shown.get(gid)) is not None:
+                return ans
+        return next(chain(reversed(shown.values()), reversed(candidates)), None)
+
+    def _promote_float(self) -> None:
+        if (group := self.float_to_promote()) is None:
+            return
+        self.tab_floats.remove(group)
+        group.stop_floating()
+        self.groups.append(group)
+        self._active_group_idx = 0
+        if self._active_attached_id == group.id:
+            # It keeps the focus, as a normal group
+            self._active_attached_id = 0
 
     def active_window_in_nth_group(self, n: int, clamp: bool = False) -> WindowType | None:
         if clamp:

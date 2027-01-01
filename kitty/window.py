@@ -1083,6 +1083,8 @@ class Window:
     is_connect_placeholder: bool = False  # see StartupConnect.ensure_placeholder()
     # Set when the user confirmed closing this window or its tab
     close_confirmed: bool = False
+    # Set when this window is going to be closed by kitty, see Boss.mark_window_for_close()
+    marked_for_close: bool = False
     child_exit_status: int = 0
     child_exit_code: int = 0
 

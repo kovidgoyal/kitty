@@ -1702,7 +1702,8 @@ class Tab:  # {{{
             remove_window(self.os_window_id, self.id, window.id)
         else:
             detach_window(self.os_window_id, self.id, window.id)
-        # Docks and floats go away with whatever they are attached to
+        # Docks and floats go away with whatever they are attached to. If a float
+        # was promoted to a normal window, the tab still has a normal window.
         doomed = [w for d in self.windows.orphaned_docks if d not in orphans_before for w in d]
         if had_normal_windows and not self.windows.groups:
             doomed.extend(w for d in chain(self.windows.tab_docks, self.windows.tab_floats) for w in d)

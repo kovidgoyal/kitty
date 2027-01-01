@@ -22,6 +22,7 @@ from .base import BaseTest
 class Window:
     show_title_bar = False
     is_modal_popup = False
+    marked_for_close = False
     border_flash_on = False
     overlay_type = OverlayType.transient
     effective_session_name = ''

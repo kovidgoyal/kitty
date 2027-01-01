@@ -73,6 +73,7 @@ DockEdge = Literal['left', 'top', 'right', 'bottom']
 DockScope = Literal['window', 'tab', 'os-window']
 # What a floating window floats over: a window, a tab or an OS window
 FloatScope = DockScope
+float_scopes: tuple[FloatScope, ...] = ('window', 'tab', 'os-window')
 CloseReason = Literal['window', 'os_window', 'quit']
 
 
@@ -221,6 +222,11 @@ FloatAnchor = Literal['center', 'top', 'bottom', 'left', 'right', 'top-left', 't
 float_anchors: tuple[FloatAnchor, ...] = ('center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right')
 
 
+# What happens to a window floating over a tab when the last window in the tab that is not docked or floating goes away
+FloatOnLastWindowClose = Literal['close', 'promote']
+float_on_last_window_close_actions: tuple[FloatOnLastWindowClose, ...] = ('close', 'promote')
+
+
 class FloatSpec(NamedTuple):
     "The placement of a floating window within the window, tab or OS window it floats over"
 
@@ -260,6 +266,13 @@ class FloatSpec(NamedTuple):
     # placed exactly over another one is moved, (0, 0) to not move it, see
     # Layout.cascade_float()
     cascade: tuple[float, float] = (0, 0)
+    # Only for windows floating over a tab, see WindowList.float_to_promote()
+    on_last_window_close: FloatOnLastWindowClose = 'close'
+
+    def check_scope(self, scope: FloatScope) -> None:
+        "Raise ValueError if there are settings that cannot be used for windows floating over scope"
+        if self.on_last_window_close != 'close' and scope != 'tab':
+            raise ValueError(f'on-last-window-close={self.on_last_window_close} can only be used for windows floating over a tab, that is, of type float-tab')
 
     @property
     def size_as_string(self) -> str:
@@ -342,6 +355,8 @@ class FloatSpec(NamedTuple):
             ans.append(f'modal={"yes" if self.modal else "no"}')
         if self.cascade != d.cascade:
             ans.append(f'cascade={self.cascade_as_string}')
+        if self.on_last_window_close != d.on_last_window_close:
+            ans.append(f'on-last-window-close={self.on_last_window_close}')
         return ' '.join(ans)
 
     def as_launch_args(self, scope: FloatScope) -> list[str]:
@@ -370,6 +385,7 @@ class FloatSpec(NamedTuple):
             'shadow_offset': f'{self.shadow_offset[0]},{self.shadow_offset[1]}',
             'modal': self.modal,
             'cascade': self.cascade_as_string,
+            'on_last_window_close': self.on_last_window_close,
             'spec': self.as_spec_string,
         }
 
@@ -502,13 +518,20 @@ def parse_float_spec(*settings: str, base: FloatSpec = FloatSpec()) -> FloatSpec
                 ans = ans._replace(shadow_offset=(dx, dy))
             case 'cascade':
                 ans = ans._replace(cascade=parse_float_cascade(val))
+            case 'on-last-window-close':
+                if (action := next((x for x in float_on_last_window_close_actions if x == val), None)) is None:
+                    raise ValueError(f'{val!r} is not a valid value for on-last-window-close, must be one of: {", ".join(float_on_last_window_close_actions)}')
+                ans = ans._replace(on_last_window_close=action)
             case _:
                 raise ValueError(
                     f'{key!r} is not a valid float setting, must be one of: size, anchor, offset, opacity, focusable, title-bar, hidden,'
-                    ' border-style, border-width, border-radius, border-color, border-active-color, shadow, shadow-color, shadow-offset, modal, cascade'
+                    ' border-style, border-width, border-radius, border-color, border-active-color, shadow, shadow-color, shadow-offset, modal, cascade,'
+                    ' on-last-window-close'
                 )
     if ans.modal and not ans.focusable:
         raise ValueError('A modal floating window must be focusable, as it keeps the focus until it is closed')
+    if ans.modal and ans.on_last_window_close == 'promote':
+        raise ValueError('A modal floating window cannot be promoted to a normal window')
     return ans
 
 
