@@ -421,6 +421,7 @@ png_from_data(void *png_data, size_t png_data_sz, const char *path_for_error_mes
 bool image_path_to_bitmap(const char *path, uint8_t **data, unsigned int *width, unsigned int *height, size_t *sz);
 bool scan_active_animations(GraphicsManager *self, const monotonic_t now, monotonic_t *minimum_gap, bool os_window_context_set);
 void grman_pause_rendering(GraphicsManager *self, GraphicsManager *dest);
+bool grman_add_rgba_image(GraphicsManager *self, GraphicsManager *owner, uint32_t client_id, uint32_t width, uint32_t height, const uint8_t *rgba);
 void grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool only_placed, bool only_new);
 void grman_set_read_token(GraphicsManager *self, const uint8_t *token, size_t sz);
 const char *grman_read_reply(const GraphicsManager *self, size_t *sz);

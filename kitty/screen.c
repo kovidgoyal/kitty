@@ -11282,6 +11282,23 @@ copy_images_for_pager(Screen *self, PyObject *args) {
     Py_RETURN_NONE;
 }
 
+// Adds an image to those given to the program in the window when it is ready, see receive_images_for_pager(). The
+// program refers to it by image_id. Used for kittens showing images made by kitty, avoids sending them over the TTY.
+static PyObject *
+add_image_for_kitten(Screen *self, PyObject *args) {
+    unsigned image_id, width, height;
+    const char *rgba;
+    Py_ssize_t sz;
+    if (!PyArg_ParseTuple(args, "IIIy#", &image_id, &width, &height, &rgba, &sz)) return NULL;
+    if (!image_id || !width || !height || (size_t)sz != (size_t)4 * width * height) {
+        PyErr_Format(PyExc_ValueError, "Invalid image, id: %u width: %u height: %u number of bytes: %zd", image_id, width, height, sz);
+        return NULL;
+    }
+    if (!self->pager_images && !(self->pager_images = grman_alloc(true))) return NULL;
+    if (!grman_add_rgba_image(self->pager_images, self->main_grman, image_id, width, height, (const uint8_t *)rgba)) return NULL;
+    Py_RETURN_NONE;
+}
+
 // Gives the screen the scrollback pager uses, the main or alternate one, the images copied by copy_images_for_pager(),
 // once it is ready, as switching to the alternate screen clears it. Returns whether there were images copied.
 static PyObject *
@@ -12342,18 +12359,19 @@ static PyMethodDef methods[] = {
                     MND(send_escape_code_to_child, METH_VARARGS) MND(send_large_reply_to_child, METH_VARARGS) MND(consume_activation_serial, METH_VARARGS) MND(
                         pause_rendering, METH_VARARGS) MND(copy_images_for_pager, METH_VARARGS) MND(images_for_pager, METH_NOARGS) MND(use_pager_images, METH_O)
                         MND(live_history_subscribe, METH_VARARGS) MND(live_history_read, METH_VARARGS) MND(wake_live_readers, METH_NOARGS)
-                            MND(live_history_unsubscribe, METH_O) MND(receive_images_for_pager, METH_NOARGS) MND(grant_image_read_token, METH_VARARGS)
-                                MND(pager_virtual_placements, METH_NOARGS) MND(smooth_scroll_define, METH_VARARGS) MND(smooth_scroll, METH_VARARGS)
-                                    MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS) MND(smooth_scroll_regions, METH_NOARGS) MND(
-                                        smooth_scroll_overflow, METH_VARARGS) MND(test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS)
-                                        MND(registered_glyph_at, METH_VARARGS) MND(glyph_usage, METH_NOARGS) MND(toggle_alt_screen, METH_NOARGS)
-                                            MND(reset_callbacks, METH_NOARGS) MND(paste, METH_O) MND(paste_bytes, METH_O) MND(focus_changed, METH_O)
-                                                MND(has_focus, METH_NOARGS) MND(has_activity_since_last_focus, METH_NOARGS) MND(copy_colors_from, METH_O)
-                                                    MND(set_marker, METH_VARARGS) MND(marked_cells, METH_NOARGS) MND(scroll_to_next_mark, METH_VARARGS)
-                                                        MND(update_only_line_graphics_data, METH_NOARGS) MND(bell, METH_NOARGS)
-                                                            MND(current_selections, METH_VARARGS) MND(update_graphics_layers, METH_NOARGS)
-                                                                MND(rendered_scroll_state, METH_NOARGS) MND(scrollbar_geometry, METH_NOARGS)
-                                                                    MND(has_scrollbar, METH_O) MND(is_selection_dirty, METH_NOARGS){
+                            MND(live_history_unsubscribe, METH_O) MND(receive_images_for_pager, METH_NOARGS) MND(add_image_for_kitten, METH_VARARGS)
+                                MND(grant_image_read_token, METH_VARARGS) MND(pager_virtual_placements, METH_NOARGS) MND(smooth_scroll_define, METH_VARARGS)
+                                    MND(smooth_scroll, METH_VARARGS) MND(smooth_scroll_to, METH_VARARGS) MND(smooth_scroll_remove, METH_VARARGS)
+                                        MND(smooth_scroll_regions, METH_NOARGS) MND(smooth_scroll_overflow, METH_VARARGS) MND(
+                                            test_text_of_line_for_cursor, METH_VARARGS) MND(hyperlink_at, METH_VARARGS) MND(registered_glyph_at, METH_VARARGS)
+                                            MND(glyph_usage, METH_NOARGS) MND(toggle_alt_screen, METH_NOARGS) MND(reset_callbacks, METH_NOARGS)
+                                                MND(paste, METH_O) MND(paste_bytes, METH_O) MND(focus_changed, METH_O) MND(has_focus, METH_NOARGS)
+                                                    MND(has_activity_since_last_focus, METH_NOARGS) MND(copy_colors_from, METH_O) MND(set_marker, METH_VARARGS)
+                                                        MND(marked_cells, METH_NOARGS) MND(scroll_to_next_mark, METH_VARARGS)
+                                                            MND(update_only_line_graphics_data, METH_NOARGS) MND(bell, METH_NOARGS)
+                                                                MND(current_selections, METH_VARARGS) MND(update_graphics_layers, METH_NOARGS)
+                                                                    MND(rendered_scroll_state, METH_NOARGS) MND(scrollbar_geometry, METH_NOARGS) MND(
+                                                                        has_scrollbar, METH_O) MND(is_selection_dirty, METH_NOARGS){
                                                                         "select_graphic_rendition", (PyCFunction)_select_graphic_rendition, METH_VARARGS, ""},
 
     {NULL} /* Sentinel */

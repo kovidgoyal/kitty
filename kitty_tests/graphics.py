@@ -1535,6 +1535,26 @@ class TestGraphics(BaseTest):
         parse_bytes(d, text.replace('\n', '\r\n').encode())
         self.ae(len(layers(d)), 2)
 
+    def test_images_for_kittens(self):
+        s = self.create_screen()
+        a, b = bytes(range(24)), bytes(range(100, 116))
+        s.add_image_for_kitten(1, 1, 1, b'1234')
+        s.add_image_for_kitten(1, 3, 2, a)  # replaces the previous one
+        s.add_image_for_kitten(2, 2, 2, b)
+        for args in ((0, 1, 1, b'1234'), (3, 1, 1, b'123'), (3, 0, 1, b''), (3, 10001, 1, b'1234' * 10001)):
+            self.assertRaises(ValueError, s.add_image_for_kitten, *args)
+        self.ae(s.grman.image_count, 0)
+        # entering the alternate screen clears it, the images are given to the kitten after that
+        parse_bytes(s, b'\x1b[?1049h')
+        self.assertTrue(s.receive_images_for_pager())
+        self.assertFalse(s.receive_images_for_pager())
+        self.ae(s.grman.image_count, 2)
+        for image_id, width, height, data in ((1, 3, 2, a), (2, 2, 2, b)):
+            img = s.grman.image_for_client_id(image_id)
+            self.ae((img['width'], img['height'], img['data']), (width, height, data))
+        parse_bytes(s, b'\x1b_Ga=p,i=2,q=2\x1b\\')
+        self.ae(len(s.grman.update_layers(0, -1, 1, 0.1, 0.1, s.columns, s.lines, 10, 20)), 1)
+
     def test_failed_scrollback_pager_copy_does_not_change_the_used_storage(self):
         s, d = self.create_screen(), self.create_screen()
 

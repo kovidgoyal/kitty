@@ -1535,6 +1535,50 @@ upload_to_gpu(GraphicsManager *self, Image *img, const bool is_opaque, const boo
     else send_image_to_gpu(&img->texture->id, data, img->width, img->height, is_opaque, is_4byte_aligned, true, REPEAT_CLAMP_TO_EDGE);
 }
 
+// Adds an image created by kitty itself to self, a graphics manager without a
+// disk cache, such as that used for the copies of images for the scrollback
+// pager, see grman_copy_images_for_pager(). Its frame is in the disk cache of
+// owner, the graphics manager of the window that will use the image. rgba has
+// width * height pixels whose alpha is not premultiplied. Returns false with
+// a Python exception set on failure.
+bool
+grman_add_rgba_image(GraphicsManager *self, GraphicsManager *owner, uint32_t client_id, uint32_t width, uint32_t height, const uint8_t *rgba) {
+    if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) {
+        PyErr_Format(PyExc_ValueError, "Image too large, width or height greater than %u", MAX_IMAGE_DIMENSION);
+        return false;
+    }
+    const size_t sz = (size_t)4 * width * height;
+    void *data = malloc(sz);
+    if (!data) {
+        PyErr_NoMemory();
+        return false;
+    }
+    memcpy(data, rgba, sz);
+    Image *img = img_by_client_id(self, client_id);
+    if (img) remove_image(self, img);
+    bool existing;
+    img = find_or_create_image(self, client_id, &existing);
+    img->atime = monotonic();
+    img->width = width;
+    img->height = height;
+    img->frames_cache = Py_NewRef(owner->disk_cache);
+    img->root_frame = (const Frame){.id = ++img->frame_id_counter, .is_4byte_aligned = true, .width = width, .height = height};
+    // Upload before caching, the cache takes ownership of the data
+    owner->context_made_current_for_this_command = false;
+    upload_to_gpu(owner, img, false, true, data);
+    owner->context_made_current_for_this_command = false;
+    if (!add_to_cache(self, img, img->root_frame.id, &data, sz, false)) {
+        free(data);
+        remove_image(self, img);
+        if (!PyErr_Occurred()) PyErr_SetString(PyExc_OSError, "Failed to store image data in cache");
+        return false;
+    }
+    img->used_storage = sz;
+    self->used_storage += sz;
+    img->root_frame_data_loaded = true;
+    return true;
+}
+
 static Image *
 handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty, uint32_t iid, bool is_query, id_type keep_image) {
     bool existing, init_img = true;
