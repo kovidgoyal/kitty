@@ -628,14 +628,14 @@ func do_diff(file1, file2 string, context_count int) (ans *Patch, err error) {
 			return
 		}
 	}
-	left_lines, err := lines_for_path(file1)
-	if err != nil {
+	var lines [2][]string
+	if err = for_each_in_parallel(0, 2, func(i int) (err error) {
+		lines[i], err = lines_for_path([]string{file1, file2}[i])
+		return
+	}); err != nil {
 		return
 	}
-	right_lines, err := lines_for_path(file2)
-	if err != nil {
-		return
-	}
+	left_lines, right_lines := lines[0], lines[1]
 	data1, err := data_for_path(file1)
 	if err != nil {
 		return
