@@ -17,6 +17,7 @@ Extend with kittens
    kittens/quick-access-terminal
    kittens/choose-files
    kittens/choose-app
+   kittens/choose-window
    kittens/dnd
    kittens/panel
    kittens/remote_file
@@ -70,6 +71,10 @@ Some prominent kittens:
 :doc:`Command palette <kittens/command-palette>`
     Browse, search and trigger all keyboard shortcuts and actions from a
     single searchable overlay.
+
+
+:doc:`Select tabs and windows <kittens/choose-window>`
+    Switch to another tab or window by choosing it from thumbnails
 
 
 :doc:`Quick access terminal <kittens/quick-access-terminal>`

@@ -124,6 +124,8 @@ class InvalidMods(ValueError):
     'detach_domain',
     'set_session',
     'command_palette',
+    'select_tab',
+    'select_window',
 )
 def shlex_parse(func: str, rest: str) -> FuncArgsType:
     return func, to_cmdline(rest)

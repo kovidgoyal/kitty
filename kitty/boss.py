@@ -4797,26 +4797,84 @@ class Boss:
     def set_session(self, *args: str) -> None:
         self.remote_control('set-session', *args)
 
-    @ac('tab', 'Interactively select a tab to switch to')
-    def select_tab(self) -> None:
+    @ac(
+        'tab',
+        """
+        Interactively select a tab to switch to, from thumbnails of all tabs in all OS windows
 
-        def chosen(ans: None | str | int) -> None:
-            if isinstance(ans, int):
-                for tab in self.all_tabs:
-                    if tab.id == ans:
-                        self.set_active_tab(tab)
+        The most recently used tabs are shown first, with the previously used one
+        selected. Type to search for tabs by title, working directory or running
+        program. Click on a window in a thumbnail to go directly to it. The popup
+        floats over the current tab. Its placement and appearance can be changed with
+        :code:`--float-spec` options, which take the same settings as
+        :option:`launch --float-spec`, for example::
 
-        def format_tab_title(tab: Tab) -> str:
-            w = 'windows' if tab.num_window_groups > 1 else 'window'
-            return f'{tab.name or tab.title} [{tab.num_window_groups} {w}]'
+            map f1 select_tab
+            map f2 select_tab --float-spec "size=60%x60% anchor=top offset=0,2"
 
-        w = self.window_for_dispatch or self.active_window
-        ct = w.tabref() if w else None
-        self.choose_entry(
-            'Choose a tab to switch to',
-            ((None, f'Current tab: {format_tab_title(t)}') if t is ct else (t.id, format_tab_title(t)) for t in self.all_tabs),
-            chosen,
+        See :doc:`/kittens/choose-window` for details.
+        """,
+    )
+    def select_tab(self, *args: str) -> None:
+        self._choose_window('tab', args)
+
+    @ac(
+        'win',
+        """
+        Interactively select a window to switch to, from thumbnails of the windows in all tabs of all OS windows
+
+        Works like :ac:`select_tab`, and takes the same options, for example::
+
+            map f1 select_window
+            map f2 select_window --float-spec "size=60%x60%"
+
+        To select a window in the current tab using its number, use :ac:`focus_visible_window` instead.
+        """,
+    )
+    def select_window(self, *args: str) -> None:
+        self._choose_window('window', args)
+
+    def _choose_window(self, kind: Literal['tab', 'window'], args: tuple[str, ...]) -> None:
+        from .choose_window import collect_chooser_data
+        from .popups import parse_kitten_popup_args, popup_for_kitten
+
+        try:
+            specs, rest = parse_kitten_popup_args(args)
+            if rest:
+                raise ValueError(f'Unknown arguments: {" ".join(rest)}')
+            floating = popup_for_kitten('opacity=1', *(specs or ()))  # text showing through makes thumbnails hard to see
+        except ValueError as e:
+            self.show_error(_('Invalid select_{} arguments').format(kind), str(e))
+            return
+        data, thumbnails = collect_chooser_data(self, kind)
+        chosen: dict[str, int] = {}
+
+        def done(result: dict[str, Any], target_window_id: int, boss: Boss) -> None:
+            chosen.update(result)
+
+        def switch(target_window_id: int, boss: Boss) -> None:
+            # Run after the popup is removed, as it keeps the focus in its tab
+            if window_id := chosen.get('window'):
+                self.set_active_window(window_id, switch_os_window_if_needed=True)
+            elif (tab := self.tab_for_id(chosen.get('tab', 0))) is not None:
+                if (w := tab.active_window) is not None:
+                    self.set_active_window(w, switch_os_window_if_needed=True)
+                elif (tm := tab.tab_manager_ref()) is not None:
+                    tm.set_active_tab(tab)
+
+        w = self.run_kitten_with_metadata(
+            'choose-window',
+            input_data=json.dumps(data),
+            window=self.window_for_dispatch,
+            custom_callback=done,
+            action_on_removal=switch,
+            floating=floating,
+            float_over_tab=True,
         )
+        if isinstance(w, Window):
+            # Given to the kitten when it is ready, see Window.handle_overlay_ready()
+            for image_id, t in thumbnails.items():
+                w.screen.add_image_for_kitten(image_id, t.width, t.height, t.rgba)
 
     @ac(
         'win',

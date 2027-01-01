@@ -152,6 +152,11 @@ Detailed list of changes
 - **Choose apps**: :doc:`pick the application </kittens/choose-app>` to open files
   and URLs from a grid of icons, can replace :program:`xdg-open`
 
+- **Select tabs and windows visually**: :ac:`select_tab` now shows thumbnails of
+  the tabs in all OS windows, with search, in a popup. The new
+  :ac:`select_window` does the same for windows, see
+  :doc:`/kittens/choose-window`
+
 .. rubric:: More new features
 
 - Set :opt:`multi_key_hint_delay` to see the possible next keys when pausing
@@ -178,8 +183,8 @@ Detailed list of changes
 
 - Lower latency and CPU use, smoother OS window resizing
 
-- :ac:`select_tab` and the other actions that show a list to choose from: Show
-  the list 100 ms sooner, by not starting Python for it
+- Actions that show a list to choose from, such as :ac:`detach_window`: Show the
+  list 100 ms sooner, by not starting Python for it
 
 - Start kittens and ``kitten @`` commands faster
 
