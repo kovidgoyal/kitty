@@ -384,13 +384,9 @@ func (self *handler) draw_bottom_bar() {
 }
 
 func (self *handler) draw_search_bar() {
-	sz, err := self.lp.ScreenSize()
-	if err != nil {
-		return
+	if self.rl.DrawAtBottom() {
+		self.draw_screen()
 	}
-	self.lp.MoveCursorTo(1, int(sz.HeightCells))
-	self.lp.ClearToEndOfLine()
-	self.rl.RedrawNonAtomic()
 }
 
 func (self *handler) mark_shortcut(text, acc string) string {

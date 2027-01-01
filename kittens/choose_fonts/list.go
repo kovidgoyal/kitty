@@ -44,17 +44,14 @@ func (self *FontList) initialize(h *handler) error {
 	return nil
 }
 
-func (self *FontList) draw_search_bar() {
+func (self *FontList) draw_search_bar() (err error) {
 	lp := self.handler.lp
 	lp.SetCursorVisible(true)
 	lp.SetCursorShape(loop.BAR_CURSOR, true)
-	sz, err := lp.ScreenSize()
-	if err != nil {
-		return
+	if self.rl.DrawAtBottom() {
+		return self.handler.draw_screen()
 	}
-	lp.MoveCursorTo(1, int(sz.HeightCells))
-	lp.ClearToEndOfLine()
-	self.rl.RedrawNonAtomic()
+	return
 }
 
 const SEPARATOR = "║"
@@ -211,8 +208,7 @@ func (self *FontList) draw_screen() (err error) {
 			return err
 		}
 	}
-	self.draw_search_bar()
-	return
+	return self.draw_search_bar()
 }
 
 func (self *FontList) on_click(id string) error {
@@ -231,13 +227,12 @@ func (self *FontList) on_click(id string) error {
 	return nil
 }
 
-func (self *FontList) update_family_search() {
+func (self *FontList) update_family_search() error {
 	text := self.rl.AllText()
 	if self.family_list.UpdateSearch(text) {
-		self.handler.draw_screen()
-	} else {
-		self.draw_search_bar()
+		return self.handler.draw_screen()
 	}
+	return self.draw_search_bar()
 }
 
 func (self *FontList) next(delta int, allow_wrapping bool) error {
@@ -261,8 +256,9 @@ func (self *FontList) on_key_event(event *loop.KeyEvent) (err error) {
 		event.Handled = true
 		if self.rl.AllText() != "" {
 			self.rl.ResetText()
-			self.update_family_search()
-			self.handler.draw_screen()
+			if err = self.update_family_search(); err == nil {
+				err = self.handler.draw_screen()
+			}
 		} else {
 			return fmt.Errorf("canceled by user")
 		}
@@ -301,16 +297,16 @@ func (self *FontList) on_key_event(event *loop.KeyEvent) (err error) {
 		return err
 	}
 	if event.Handled {
-		self.update_family_search()
+		if err = self.update_family_search(); err != nil {
+			return
+		}
 	}
-	self.draw_search_bar()
-	return
+	return self.draw_search_bar()
 }
 
 func (self *FontList) on_text(text string, from_key_event bool, in_bracketed_paste bool) (err error) {
 	if err = self.rl.OnText(text, from_key_event, in_bracketed_paste); err != nil || in_bracketed_paste {
 		return err
 	}
-	self.update_family_search()
-	return
+	return self.update_family_search()
 }

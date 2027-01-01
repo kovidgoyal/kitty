@@ -377,6 +377,10 @@ Detailed list of changes
 - kittens: Fix a line of text with a list of completions below it being redrawn
   from the wrong line once the text wrapped
 
+- themes, choose-fonts and diff kittens: Fix a wrapped search line being drawn in
+  the wrong place after the window is resized or the cursor is moved to an earlier
+  line of it
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

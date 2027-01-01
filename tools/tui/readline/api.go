@@ -248,6 +248,22 @@ func (self *Readline) DrawAtCursor() (cursor_line, num_lines int) {
 	return self.redraw()
 }
 
+// DrawAtBottom draws the prompt and text so that they end on the last line of
+// the screen, wherever the cursor is. Returns true if this used fewer lines
+// than the previous call, in which case the lines above still show the old
+// text and the caller must redraw them.
+func (self *Readline) DrawAtBottom() (shrunk bool) {
+	self.update_current_screen_size()
+	csl, _ := self.completion_screen_lines()
+	num_lines := len(self.get_screen_lines()) + len(csl)
+	self.loop.MoveCursorTo(1, max(1, self.screen_height-num_lines+1))
+	self.cursor_y = 0
+	self.redraw()
+	shrunk = num_lines < self.lines_at_bottom
+	self.lines_at_bottom = num_lines
+	return
+}
+
 func (self *Readline) OnKeyEvent(event *loop.KeyEvent) error {
 	err := self.handle_key_event(event)
 	if err == ErrCouldNotPerformAction {

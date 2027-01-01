@@ -603,7 +603,9 @@ func (self *Handler) draw_status_line() {
 	self.lp.ClearToEndOfLine()
 	self.lp.SetCursorVisible(self.inputting_command)
 	if self.inputting_command {
-		self.rl.RedrawNonAtomic()
+		if self.rl.DrawAtBottom() {
+			self.draw_screen()
+		}
 	} else if self.statusline_message != "" {
 		self.lp.QueueWriteString(message_format(wcswidth.TruncateToVisualLength(sanitize(self.statusline_message), self.screen_size.columns)))
 	} else {
