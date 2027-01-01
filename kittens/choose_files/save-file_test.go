@@ -9,9 +9,10 @@ import (
 )
 
 func TestFilePromptCompleter(t *testing.T) {
-	home, cwd := t.TempDir(), t.TempDir()
+	root, cwd := t.TempDir(), t.TempDir()
+	home := filepath.Join(root, "me")
 	t.Setenv("HOME", home)
-	for _, x := range []string{filepath.Join(home, "Documents", "work"), filepath.Join(home, "Downloads"), filepath.Join(cwd, "Data")} {
+	for _, x := range []string{filepath.Join(home, "Documents", "work"), filepath.Join(home, "Downloads"), filepath.Join(root, "alice"), filepath.Join(cwd, "Data")} {
 		if err := os.MkdirAll(x, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -28,6 +29,7 @@ func TestFilePromptCompleter(t *testing.T) {
 		"Da":               {"Data"},
 		home + "/Down":     {home + "/Downloads"},
 		"~/does-not-exist": {},
+		"~/../al":          {"~/../alice"},
 	} {
 		actual := []string{}
 		if c := complete(before_cursor, ""); c != nil {
