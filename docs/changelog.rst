@@ -409,6 +409,11 @@ Detailed list of changes
   single-character escape codes, repeat sequences, bracketed paste markers,
   characters that would combine across an escape code or invalid UTF-8
 
+- Fix matching query parsing silently replacing a field's value with a
+  following quoted word (for example, ``id:1 "2"``, ``title:foo "bar"``, or
+  ``env:FOO=""`` matching any window with an environment variable), and
+  treating quoted ``"and"``, ``"or"``, or ``"not"`` as boolean operators
+
 - macOS: Clipboard protocol: Allow programs to copy files to and paste files from
   native applications, such as Finder, using the ``text/uri-list`` MIME type
   (:disc:`10317`)
