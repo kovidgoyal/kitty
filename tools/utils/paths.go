@@ -32,12 +32,12 @@ func Expanduser(path string) string {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		usr, err := user.Current()
-		if err == nil {
+		// HOME is not set
+		if usr, err := user.Current(); err == nil {
 			home = usr.HomeDir
 		}
 	}
-	if err != nil || home == "" {
+	if home == "" {
 		return path
 	}
 	if path == "~" {

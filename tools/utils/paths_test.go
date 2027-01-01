@@ -5,6 +5,7 @@ package utils
 import (
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"testing"
 )
@@ -35,5 +36,18 @@ func TestConfigDirOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(dir(name))
+	}
+}
+
+func TestExpanduserWithoutHome(t *testing.T) {
+	usr, err := user.Current()
+	if err != nil || usr.HomeDir == "" {
+		t.Skip("the current user has no home directory")
+	}
+	t.Setenv("HOME", "")
+	for path, expected := range map[string]string{"~": usr.HomeDir, "~/x": usr.HomeDir + Sep + "x", "x/~": "x/~"} {
+		if actual := Expanduser(path); actual != expected {
+			t.Fatalf("Expanduser(%#v) returned %#v instead of %#v", path, actual, expected)
+		}
 	}
 }

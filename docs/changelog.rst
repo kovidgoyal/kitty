@@ -418,6 +418,9 @@ Detailed list of changes
   native applications, such as Finder, using the ``text/uri-list`` MIME type
   (:disc:`10317`)
 
+- kittens: Fix ``~`` not being expanded in paths when the ``HOME`` environment
+  variable is not set
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
