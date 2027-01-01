@@ -475,6 +475,7 @@ typedef struct {
     // Private commands must have it, see parse_kitty_image_dcs(). Empty to
     // reject them all.
     char image_command_token[65];
+    struct { bool active; index_type x, y; } vi_cursor;
 } Screen;
 
 // Text is drawn by the recording loop while bidi mode is on or the active buffer has a stamp, so that one load picks the loop

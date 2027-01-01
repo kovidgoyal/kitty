@@ -1222,11 +1222,19 @@ collect_cursor_info(CursorRenderInfo *ans, Window *w, monotonic_t now, OSWindow 
         ans->multicursor_count = screen_multi_cursor_count(rd->screen);
         ans->is_visible = screen_is_cursor_visible(rd->screen);
     }
+    const bool vi = rd->screen->vi_cursor.active;
+    if (vi) {
+        // Draw the real cursor at the vi position, which also hides it from the shell position
+        ans->x = rd->screen->vi_cursor.x;
+        ans->y = rd->screen->vi_cursor.y;
+        ans->is_visible = true;
+        ans->multicursor_count = 0;
+    }
     if (!ans->is_visible && ans->multicursor_count == 0 && !rd->screen->sgr_blink_was_used) return cursor_needs_render(w);
     monotonic_t time_since_start_blink = now - os_window->cursor_blink_zero_time;
     const bool allow_blinking = OPT(cursor_blink_interval) > 0;
     const bool blink_has_ceased = OPT(cursor_stop_blinking_after) != 0 && time_since_start_blink > OPT(cursor_stop_blinking_after);
-    const bool cursor_blinking = !cursor->non_blinking && os_window->is_focused;
+    const bool cursor_blinking = !vi && !cursor->non_blinking && os_window->is_focused;
     float blink_opacity = 1.f;
     if (allow_blinking && !blink_has_ceased && (cursor_blinking || rd->screen->sgr_blink_was_used)) {
         if (animation_is_valid(OPT(animation.cursor))) {

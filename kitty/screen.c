@@ -10223,6 +10223,43 @@ ignore_bells_for(Screen *self, PyObject *args) {
 }
 
 static PyObject *
+set_vi_cursor(Screen *self, PyObject *args) {
+    int x = -1, y = 0;
+    if (!PyArg_ParseTuple(args, "|ii", &x, &y)) return NULL;
+    self->vi_cursor.active = x >= 0 && y >= 0;
+    if (self->vi_cursor.active) {
+        self->vi_cursor.x = MIN((index_type)x, self->columns - 1);
+        self->vi_cursor.y = MIN((index_type)y, self->lines - 1);
+    }
+    self->is_dirty = true;
+    Py_RETURN_NONE;
+}
+
+static void
+set_boundary(Screen *self, SelectionBoundary *b, unsigned int *scrolled_by, unsigned int line, unsigned int x, bool left) {
+    // line counts from the oldest line of scrollback
+    const unsigned int history = self->historybuf->count;
+    b->x = x;
+    b->in_left_half_of_cell = left;
+    b->y = line < history ? 0 : line - history;
+    *scrolled_by = line < history ? history - line : 0;
+}
+
+static PyObject *
+vi_select(Screen *self, PyObject *args) {
+    unsigned int ay, ax, cy, cx;
+    int rectangle = 0;
+    if (!PyArg_ParseTuple(args, "IIII|p", &ay, &ax, &cy, &cx, &rectangle)) return NULL;
+    const bool forward = rectangle ? cx >= ax : (cy > ay || (cy == ay && cx >= ax));
+    screen_start_selection(self, 0, 0, true, rectangle, EXTEND_CELL);
+    Selection *s = self->selections.items;
+    set_boundary(self, &s->start, &s->start_scrolled_by, ay, ax, forward);
+    set_boundary(self, &s->end, &s->end_scrolled_by, cy, cx, !forward);
+    self->selections.in_progress = false;
+    Py_RETURN_NONE;
+}
+
+static PyObject *
 start_selection(Screen *self, PyObject *args) {
     unsigned int x, y;
     int rectangle_select = 0, extend_mode = EXTEND_CELL, in_left_half_of_cell = 1;
@@ -12350,7 +12387,7 @@ static PyMethodDef methods[] = {
         MND(cmd_output, METH_VARARGS) MND(cmd_output_is_latest, METH_VARARGS) MND(cmd_output_range, METH_VARARGS) MND(tab, METH_NOARGS)
             MND(backspace, METH_NOARGS) MND(linefeed, METH_NOARGS) MND(carriage_return, METH_NOARGS) MND(set_tab_stop, METH_NOARGS)
                 MND(clear_tab_stop, METH_VARARGS) MND(reset_tab_stops, METH_NOARGS) MND(start_selection, METH_VARARGS)
-                    MND(update_selection, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
+                    MND(update_selection, METH_VARARGS) MND(set_vi_cursor, METH_VARARGS) MND(vi_select, METH_VARARGS){"clear_selection", (PyCFunction)clear_selection_, METH_NOARGS, ""},
     MND(reverse_index,
         METH_NOARGS) MND(mark_as_dirty, METH_NOARGS) MND(reload_all_gpu_data, METH_NOARGS) MND(resize, METH_VARARGS) MND(ignore_bells_for, METH_VARARGS)
         MND(set_margins, METH_VARARGS) MND(detect_url, METH_VARARGS) MND(rescale_images, METH_VARARGS) MND(current_key_encoding_flags, METH_NOARGS)

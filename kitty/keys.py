@@ -26,6 +26,7 @@ from .fast_data_types import (
 from .options.types import Options
 from .options.utils import KeyboardMode, KeyDefinition, KeyFallbackType, KeyMap, KeyMapOptions
 from .typing_compat import ScreenType
+from .vi_mode import ViMode
 
 if TYPE_CHECKING:
     from .key_hints import KeyHints
@@ -239,6 +240,10 @@ class Mappings:
 
     def dispatch_possible_special_key(self, ev: KeyEvent) -> bool:
         # Handles shortcuts, return True if the key was consumed
+        if not hasattr(self, 'vi_mode'):
+            self.vi_mode = ViMode()
+        if (w := self.get_active_window()) is not None and self.vi_mode.handle(w, ev):
+            return True
         if (w := self.get_active_window()) is not None and w.is_modal_popup and self.blocked_by_modal_popup(ev, w):
             return True
         return self._dispatch_possible_special_key(ev)
