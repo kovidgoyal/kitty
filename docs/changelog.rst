@@ -331,8 +331,8 @@ Detailed list of changes
 - :ac:`close_window_with_confirmation`: Also ask about programs running in the
   docked and floating windows that close with the window
 
-- Fix custom kittens run via a :code:`map` not having the :code:`sys` and
-  :code:`os` modules available, unlike when run via :code:`kitty +kitten`
+- Fix custom kittens run via a :code:`map` not having the :code:`sys`, :code:`os`
+  and :code:`__file__` globals available, unlike when run via :code:`kitty +kitten`
 
 - Fix color mapping for colors in OKLCH and CIE LAB formats to match the CSS
   spec exactly, as documented
