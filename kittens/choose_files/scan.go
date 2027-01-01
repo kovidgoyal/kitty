@@ -85,10 +85,11 @@ type FileSystemScanner struct {
 	filter_func                  func(filename string) bool
 	global_gitignore             ignorefiles.IgnoreFile
 	global_ignore                ignorefiles.IgnoreFile
-	global_gitignore_relpath     string // relative to the top of each working tree
 	respect_ignores, show_hidden bool
 	sort_by_last_modified        bool
 	max_depth                    uint64
+	// if set, used instead of global_gitignore
+	global_gitignore_for func(ignorefiles.GitRepository) ignorefiles.IgnoreFile
 
 	err error
 }
@@ -241,37 +242,41 @@ func as_lower(s string, output []byte) int {
 
 func accept_all(filename string) bool { return true }
 
-// The path to the info/exclude file of the repository whose working tree is at
-// dir. In worktrees and submodules .git is a file that points to the git
-// directory and worktrees additionally share the info directory of the main
-// repository. The paths are not cleaned as that would resolve .. incorrectly in
-// the presence of symlinks.
-func (fss *FileSystemScanner) git_exclude_path(dir, dot_git string, is_file bool) (string, bool) {
+// The repository whose working tree is at dir. In worktrees and submodules .git
+// is a file that points to the git directory and worktrees additionally share
+// the common directory of the main repository. GitDir and CommonDir are empty
+// if they cannot be determined. The paths are not cleaned as that would resolve
+// .. incorrectly in the presence of symlinks.
+func (fss *FileSystemScanner) git_repository(dir, dot_git string, is_file bool) ignorefiles.GitRepository {
+	sep := string(os.PathSeparator)
+	worktree := utils.IfElse(dir == sep, dir, strings.TrimSuffix(dir, sep))
 	git_dir := dir + dot_git
-	if is_file {
-		read_path := func(path, prefix, relative_to string) (string, bool) {
-			data, err := fss.file_reader(path)
-			if err != nil {
-				return "", false
-			}
-			ans, found := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), prefix)
-			if !found || ans == "" {
-				return "", false
-			}
-			if !filepath.IsAbs(ans) {
-				ans = relative_to + string(os.PathSeparator) + ans
-			}
-			return ans, true
-		}
-		var found bool
-		if git_dir, found = read_path(git_dir, "gitdir: ", strings.TrimSuffix(dir, string(os.PathSeparator))); !found {
+	if !is_file {
+		return ignorefiles.GitRepository{Worktree: worktree, GitDir: git_dir, CommonDir: git_dir}
+	}
+	read_path := func(path, prefix, relative_to string) (string, bool) {
+		data, err := fss.file_reader(path)
+		if err != nil {
 			return "", false
 		}
-		if common_dir, found := read_path(git_dir+string(os.PathSeparator)+"commondir", "", git_dir); found {
-			git_dir = common_dir
+		ans, found := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), prefix)
+		if !found || ans == "" {
+			return "", false
 		}
+		if !filepath.IsAbs(ans) {
+			ans = relative_to + sep + ans
+		}
+		return ans, true
 	}
-	return git_dir + string(os.PathSeparator) + filepath.Join("info", "exclude"), true
+	git_dir, found := read_path(git_dir, "gitdir: ", strings.TrimSuffix(dir, sep))
+	if !found {
+		return ignorefiles.GitRepository{Worktree: worktree}
+	}
+	common_dir, found := read_path(git_dir+sep+"commondir", "", git_dir)
+	if !found {
+		common_dir = git_dir
+	}
+	return ignorefiles.GitRepository{Worktree: worktree, GitDir: git_dir, CommonDir: common_dir}
 }
 
 func (fss *FileSystemScanner) worker() {
@@ -417,14 +422,16 @@ func (fss *FileSystemScanner) worker() {
 				in_git_tree = true
 				// git rules of an enclosing repository do not apply inside this one
 				ignore_files = utils.Filter(ignore_files, func(f ignore_file_with_prefix) bool { return !f.is_git })
-				if fss.global_gitignore.Len() > 0 {
-					add_ignore_file_from_impl(fss.global_gitignore, true)
+				repo := fss.git_repository(dir, dot_git, dot_git_is_file)
+				global_gitignore := fss.global_gitignore
+				if fss.global_gitignore_for != nil {
+					global_gitignore = fss.global_gitignore_for(repo)
 				}
-				if fss.global_gitignore_relpath != "" {
-					add_ignore_file(dir+fss.global_gitignore_relpath, true)
+				if global_gitignore != nil && global_gitignore.Len() > 0 {
+					add_ignore_file_from_impl(global_gitignore, true)
 				}
-				if path, found := fss.git_exclude_path(dir, dot_git, dot_git_is_file); found {
-					add_ignore_file(path, true)
+				if repo.CommonDir != "" {
+					add_ignore_file(repo.CommonDir+string(os.PathSeparator)+filepath.Join("info", "exclude"), true)
 				}
 			}
 			// .gitignore files apply anywhere inside a working tree
@@ -533,10 +540,7 @@ func (fss *FileSystemScorer) Start() {
 		if fss.global_gitignore != nil {
 			sc.global_gitignore = fss.global_gitignore
 		} else {
-			if ignore := ignorefiles.GlobalGitignore(); ignore != nil {
-				sc.global_gitignore = ignore
-			}
-			sc.global_gitignore_relpath = ignorefiles.RelativeGlobalGitignorePath()
+			sc.global_gitignore_for = ignorefiles.NewGlobalGitignoreLoader(sc.file_reader)
 		}
 		if fss.global_ignore != nil {
 			sc.global_ignore = fss.global_ignore

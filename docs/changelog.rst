@@ -392,6 +392,9 @@ Detailed list of changes
   ``core.excludesfile``, handling comments after section headers, continued lines,
   paths relative to the working tree and an empty value to disable the file
 
+- choose-files kitten: Follow ``include`` and ``includeIf`` directives in git
+  config files when looking for ``core.excludesfile``
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -193,29 +193,44 @@ func TestChooseFilesIgnore(t *testing.T) {
 	scan(false, dirs_only, `x y z x/s y/s z/d`)
 }
 
-// A relative core.excludesfile is read from the top of each working tree
+// The global gitignore is determined for each repository
 //
 //kitty:race
-func TestChooseFilesRelativeGlobalGitignore(t *testing.T) {
+func TestChooseFilesPerRepositoryGlobalGitignore(t *testing.T) {
 	root := tree_from_files(map[string]string{
-		"a/.git/x": "", "a/ig": "one", "a/one": "", "a/sub/one": "", "a/two": "",
-		"b/.git/x": "", "b/ig": "two", "b/one": "", "b/two": "",
+		"a/.git/x": "", "a/one": "", "a/sub/one": "", "a/two": "",
+		"b/.git": "gitdir: /store/b", "b/one": "", "b/two": "",
 		"c/one": "", "c/two": "",
+		"store/b/commondir": "../common",
 	})
 	ch := make(chan bool)
 	s := new_filesystem_scanner("/", ch, nil)
 	s.dir_reader = root.ReadDir
 	s.file_reader = root.ReadFile
-	s.global_gitignore_relpath = "ig"
+	var repos []ignorefiles.GitRepository
+	s.global_gitignore_for = func(repo ignorefiles.GitRepository) ignorefiles.IgnoreFile {
+		repos = append(repos, repo)
+		ans := ignorefiles.NewGitignore()
+		if err := ans.LoadLines(utils.IfElse(repo.Worktree == "/a", "one", "two")); err != nil {
+			t.Error(err)
+		}
+		return ans
+	}
 	s.Start()
 	for range ch {
 	}
 	if s.err != nil {
 		t.Fatal(s.err)
 	}
+	if diff := cmp.Diff([]ignorefiles.GitRepository{
+		{Worktree: "/a", GitDir: "/a/.git", CommonDir: "/a/.git"},
+		{Worktree: "/b", GitDir: "/store/b", CommonDir: "/store/b/../common"},
+	}, repos); diff != "" {
+		t.Fatalf("Incorrect repositories:\n%s", diff)
+	}
 	ci := CollectionIndex{}
 	actual := utils.Map(func(x ResultItem) string { return x.text }, s.Batch(&ci))
-	expected := `a b c a/sub a/ig a/two b/ig b/one c/one c/two`
+	expected := `a b c store a/sub a/two b/one c/one c/two store/b store/b/commondir`
 	if diff := cmp.Diff(strings.Split(expected, ` `), actual); diff != "" {
 		t.Fatalf("Incorrect ignoring:\n%s", diff)
 	}

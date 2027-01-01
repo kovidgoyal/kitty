@@ -223,7 +223,7 @@ excludesfile = one
 [core]
 excludesfile = ~/global-gitignore
 `), 0600)
-	if ef := _get_global_gitconfig_excludesfile(gc); ef != utils.Expanduser("~/global-gitignore") {
+	if ef := get_global_gitconfig_excludesfile(GitRepository{}, os.ReadFile, "", gc); ef != utils.Expanduser("~/global-gitignore") {
 		t.Fatalf("global gitconfig excludes file incorrect: %s != %s", utils.Expanduser("~/global-gitignore"), ef)
 	}
 
@@ -236,7 +236,7 @@ excludesfile = ~/global-gitignore
 	check := func(config, expected string) {
 		t.Helper()
 		write(config)
-		if diff := cmp.Diff(expected, _get_global_gitconfig_excludesfile(gc)); diff != "" {
+		if diff := cmp.Diff(expected, get_global_gitconfig_excludesfile(GitRepository{}, os.ReadFile, "", gc)); diff != "" {
 			t.Fatalf("global gitconfig excludes file incorrect for config: %#v\n%s", config, diff)
 		}
 	}
