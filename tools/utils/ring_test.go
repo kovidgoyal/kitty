@@ -52,4 +52,11 @@ func TestRingBuffer(t *testing.T) {
 	}
 	test_contents(10, 11, 12, 13, 14, 15, 16, 17)
 
+	// Growing preserves the contents, including when they wrap around
+	r.WriteAllAndDiscardOld(1, 2, 3, 4, 5, 6, 7, 8)
+	r.WriteAllAndDiscardOld(9, 10)
+	r.Grow(16)
+	r.WriteTillFull(11)
+	test_contents(3, 4, 5, 6, 7, 8, 9, 10, 11)
+
 }
