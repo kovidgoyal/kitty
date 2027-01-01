@@ -178,7 +178,7 @@ func TestImagesAreResizedAfterLoading(t *testing.T) {
 	defer func(c *graphics.ImageCollection) { image_collection = c }(image_collection)
 	image_collection = graphics.NewImageCollection()
 	buf := bytes.Buffer{}
-	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 4))); err != nil {
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 40))); err != nil {
 		t.Fatal(err)
 	}
 	path := write_file(t, t.TempDir(), "image.png", buf.String())
@@ -211,6 +211,13 @@ func TestImagesAreResizedAfterLoading(t *testing.T) {
 		t.Fatal("images not resized after loading")
 	}
 	if _, err := image_collection.GetSizeIfAvailable(path, h.images_resized_to); err != nil {
+		t.Fatal(err)
+	}
+	// no space for images
+	h.logical_lines = &LogicalLines{columns: 9, margin_size: 5}
+	h.resize_all_images_if_needed()
+	handle(<-h.async_results)
+	if _, err = image_lines(path, "", h.screen_size, 5, h.images_resized_to, nil); err != nil {
 		t.Fatal(err)
 	}
 }

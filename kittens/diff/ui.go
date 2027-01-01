@@ -322,7 +322,7 @@ func (self *Handler) resize_all_images_if_needed() {
 	}
 	margin_size := self.logical_lines.margin_size
 	columns := self.logical_lines.columns
-	available_cols := columns/2 - margin_size
+	available_cols := max(1, columns/2-margin_size)
 	sz := graphics.Size{
 		Width:  available_cols * self.screen_size.cell_width,
 		Height: self.screen_size.num_lines * 2 * self.screen_size.cell_height,
