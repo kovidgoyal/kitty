@@ -5,8 +5,9 @@
 #
 # update: Build the macOS dmg and install it on the remote machine.
 #
-# copy: Copy any new commits from the same branch in the kitty source tree on
-# the remote machine onto the current branch of this tree, preserving merges.
+# copy: Copy any new commits from the branch checked out in the kitty source
+# tree on the remote machine onto the current branch of this tree, preserving
+# merges.
 # If there are conflicts, a shell is started to resolve them in. The copied
 # commits are signed, have any Co-authored-by trailers removed from their
 # messages and authors with kovid@whatever emails replaced by the local git
@@ -133,6 +134,14 @@ def sign_and_clean(before: str, head: str) -> str:
     return mapping[head]
 
 
+def checked_out_ref(url: str) -> str:
+    # The branch checked out in the repository at url, or HEAD if it is detached
+    for line in output(f'git ls-remote --symref {url} HEAD').splitlines():
+        if line.startswith('ref: '):
+            return line.split()[1].removeprefix('refs/heads/')
+    return 'HEAD'
+
+
 class CopyFailed(Exception):
     pass
 
@@ -149,7 +158,11 @@ def copy(args: argparse.Namespace) -> None:
         run(f'git checkout {branch}')
 
     before = output('git rev-parse HEAD')
-    run(f'git fetch ssh://{args.host}/{args.remote_path} {branch}')
+    url = f'ssh://{args.host}/{args.remote_path}'
+    remote_ref: str = args.branch or checked_out_ref(url)
+    if remote_ref != branch:
+        print(f'Copying from {remote_ref} on {args.host} onto {branch}')
+    run(f'git fetch {url} {remote_ref}')
     remote_head = output('git rev-parse FETCH_HEAD')
     # Non-merge commits reachable from FETCH_HEAD but not HEAD whose changes
     # are not already present in HEAD
@@ -191,8 +204,8 @@ def main() -> None:
     p.add_argument('--notarize', action='store_true', help='Sign and notarize the installers')
     p.set_defaults(func=update)
 
-    p = sub.add_parser('copy', parents=[common], help='Copy new commits from the kitty source tree on the remote host onto the current branch')
-    p.add_argument('--branch', default='', help='The branch to copy commits from and onto. Default: the current branch')
+    p = sub.add_parser('copy', parents=[common], help='Copy new commits from the branch checked out on the remote host onto the current branch')
+    p.add_argument('--branch', default='', help='The branch to copy commits from and onto. Default: from the branch checked out on the remote host onto the current branch')
     p.add_argument('--remote-path', default='~/kitty-src', help='Path to the kitty source tree on the remote host. Default: %(default)s')
     p.set_defaults(func=copy)
 
