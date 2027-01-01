@@ -92,3 +92,16 @@ func TestAskpassAutofill(t *testing.T) {
 		}
 	}
 }
+
+func TestAskpassAutofillRejectsInvalidTOTPPeriod(t *testing.T) {
+	const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	cfg := NewConfig()
+	cfg.Totp_secret = secret
+	for _, period := range []int64{0, -1} {
+		cfg.Totp_period = period
+		actual, ok := autofill_response("(alice@host) One-time password: ", cfg, time.Unix(59, 0))
+		if actual != "" || ok {
+			t.Errorf("period %d: unexpected autofill response %#v (%v)", period, actual, ok)
+		}
+	}
+}

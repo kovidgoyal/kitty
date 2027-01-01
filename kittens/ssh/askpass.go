@@ -129,6 +129,9 @@ func autofill_response(msg string, cfg *Config, now time.Time) (string, bool) {
 }
 
 func generateTOTP(secret string, digits, period int64, t time.Time) (string, error) {
+	if period <= 0 {
+		return "", fmt.Errorf("TOTP period must be positive, got %d", period)
+	}
 	s := strings.ToUpper(strings.TrimSpace(secret))
 	s = strings.ReplaceAll(s, " ", "")
 	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(s)
