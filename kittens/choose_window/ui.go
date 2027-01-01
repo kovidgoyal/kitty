@@ -359,6 +359,9 @@ func (h *Handler) draw_search_bar() {
 		return
 	}
 	tui.DrawFrame(h.lp, 0, 0, width, tui.LargeInputFrameHeight, "")
+	h.lp.MoveCursorTo(3, 2)
+	// Even when empty this draws a scaled space, so that the cursor is large
+	tui.DrawLargeInput(h.lp, h.search_rl.TextBeforeCursor(), h.search_rl.TextAfterCursor(), width-4)
 	if h.query == "" {
 		h.lp.MoveCursorTo(5, 2)
 		pre, post, _ := strings.Cut(h.styled(dim_style, " "), " ")
@@ -368,10 +371,7 @@ func (h *Handler) draw_search_bar() {
 		}
 		h.lp.QueueWriteString(post)
 		h.lp.MoveCursorTo(3, 2)
-		return
 	}
-	h.lp.MoveCursorTo(3, 2)
-	tui.DrawLargeInput(h.lp, h.search_rl.TextBeforeCursor(), h.search_rl.TextAfterCursor(), width-4)
 }
 
 // place_thumbnail draws the thumbnail in the box whose top left is the
