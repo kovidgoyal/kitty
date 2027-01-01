@@ -199,6 +199,9 @@ Detailed list of changes
 - Remote control: :option:`kitten @ launch --capture-output` to get the output
   and exit code of a program
 
+- Remote control: :ref:`kitten @ screenshot <at-screenshot>` can now capture
+  tabs and windows that are not visible
+
 - Linux: programs can disable the input method, for example in vim's normal
   mode (:iss:`10142`)
 

@@ -3235,27 +3235,33 @@ create_render_targets_for_os_window(OSWindow *w) {
     if (w->persist_texture_id) create_render_target_for(&w->persist_fbo_id, w->persist_texture_id);
 }
 
+// The render target used when rendering the OS Window in layers
+static void
+ensure_layers_render_target(OSWindow *os_window) {
+    // Ensure the global shared texture is large enough for this window
+    if (global_state.layers_render_texture.width < os_window->viewport_width || global_state.layers_render_texture.height < os_window->viewport_height) {
+        free_layers_render_texture();
+        unsigned new_w = (unsigned)MAX(global_state.layers_render_texture.width, os_window->viewport_width);
+        unsigned new_h = (unsigned)MAX(global_state.layers_render_texture.height, os_window->viewport_height);
+        setup_shared_render_texture(new_w, new_h, &global_state.layers_render_texture.texture_id);
+        global_state.layers_render_texture.width = (int)new_w;
+        global_state.layers_render_texture.height = (int)new_h;
+        global_state.layers_render_texture.texture_generation++;
+    }
+    // Create per-window framebuffer if needed and attach the global texture to it
+    if (!os_window->indirect_output.framebuffer_id ||
+        os_window->indirect_output.attached_texture_generation != global_state.layers_render_texture.texture_generation) {
+        create_render_target_for(&os_window->indirect_output.framebuffer_id, global_state.layers_render_texture.texture_id);
+        os_window->indirect_output.attached_texture_generation = global_state.layers_render_texture.texture_generation;
+    }
+}
+
 static void
 start_os_window_rendering(OSWindow *os_window, Tab *tab) {
     // note that during live resize rendering is done in layers
     if (os_window->live_resize.in_progress) blank_os_window(os_window);
     if (os_window->needs_layers) {
-        // Ensure the global shared texture is large enough for this window
-        if (global_state.layers_render_texture.width < os_window->viewport_width || global_state.layers_render_texture.height < os_window->viewport_height) {
-            free_layers_render_texture();
-            unsigned new_w = (unsigned)MAX(global_state.layers_render_texture.width, os_window->viewport_width);
-            unsigned new_h = (unsigned)MAX(global_state.layers_render_texture.height, os_window->viewport_height);
-            setup_shared_render_texture(new_w, new_h, &global_state.layers_render_texture.texture_id);
-            global_state.layers_render_texture.width = (int)new_w;
-            global_state.layers_render_texture.height = (int)new_h;
-            global_state.layers_render_texture.texture_generation++;
-        }
-        // Create per-window framebuffer if needed and attach the global texture to it
-        if (!os_window->indirect_output.framebuffer_id ||
-            os_window->indirect_output.attached_texture_generation != global_state.layers_render_texture.texture_generation) {
-            create_render_target_for(&os_window->indirect_output.framebuffer_id, global_state.layers_render_texture.texture_id);
-            os_window->indirect_output.attached_texture_generation = global_state.layers_render_texture.texture_generation;
-        }
+        ensure_layers_render_target(os_window);
         if (custom_shaders.end.num_groups > 1) {
             // Lazily create the global shared extra texture (ping-pong target for multi-group end shaders)
             if (!global_state.layers_render_texture.extra_texture_id) {
@@ -4097,6 +4103,8 @@ take_screenshot_of_rectangular_region(OSWindow *os_window, Region region, unsign
 
     // Set the source texture size for proper downscaling
     param_2f(program_param(SCREENSHOT_PROGRAM, "src_size"), (float)vw, (float)vh);
+    // The number of source pixels averaged for every pixel of the thumbnail, in each direction
+    param_2f(program_param(SCREENSHOT_PROGRAM, "scale"), (float)src_width / (float)*thumb_w, (float)src_height / (float)*thumb_h);
 
     // Bind the source texture
     gpu_bind_texture(program_texture_slot(SCREENSHOT_PROGRAM, "image"), src_texture);
@@ -4115,6 +4123,54 @@ take_screenshot_of_rectangular_region(OSWindow *os_window, Region region, unsign
     free_texture(&src_texture);
     free_texture(&temp_texture);
     free_framebuffer(&temp_framebuffer);
+}
+
+// Start rendering some contents of the OS Window that are not to be shown in
+// it. The OS Window must be current and os_window->needs_layers must be set
+// until finish_offscreen_rendering() is called. The surface of the OS Window
+// is never used, so nothing of this can appear on screen and it works for OS
+// Windows that are not visible.
+void
+start_offscreen_rendering(OSWindow *os_window, Tab *tab, bool with_background_image) {
+    ensure_layers_render_target(os_window);
+    set_framebuffer_to_use_for_output(os_window->indirect_output.framebuffer_id);
+    bind_framebuffer_for_output(0);
+    save_viewport(0, 0, os_window->viewport_width, os_window->viewport_height);
+    clear_current_framebuffer();
+    if (with_background_image) draw_bg_image(os_window, tab);
+}
+
+// Read back what was rendered since start_offscreen_rendering(). The arguments
+// are as for take_screenshot_of_rectangular_region().
+void
+finish_offscreen_rendering(OSWindow *os_window, Tab *tab, Region region, unsigned char *dst_buf, unsigned *thumb_w, unsigned *thumb_h, bool no_scaling) {
+    // Layers are linear, convert to what would have been in the framebuffer of
+    // the OS Window, see stop_os_window_rendering()
+    const unsigned vw = os_window->viewport_width, vh = os_window->viewport_height;
+    const GPUTextureDesc desc = {
+        .kind = GPU_TEXTURE_2D, .format = GPU_FORMAT_RGBA8, .width = vw, .height = vh, .filter = GPU_FILTER_LINEAR, .wrap = GPU_WRAP_CLAMP_TO_EDGE};
+    gpu_texture_t texture = create_texture_or_die(&desc, NULL);
+    gpu_render_target_t target = GPU_NULL_HANDLE;
+    create_render_target_for(&target, texture);
+    bind_framebuffer_for_output(target);
+    bind_program(BLIT_PROGRAM);
+    // no vertex data is used, but *some* VAO must be bound, drawing borders unbinds it
+    bind_vertex_array(tab->border_rects.vao_idx);
+    gpu_bind_texture(program_texture_slot(BLIT_PROGRAM, "image"), global_state.layers_render_texture.texture_id);
+    param_4f(
+        program_param(BLIT_PROGRAM, "src_rect"),
+        0,
+        0,
+        (float)vw / (float)global_state.layers_render_texture.width,
+        (float)vh / (float)global_state.layers_render_texture.height);
+    param_4f(program_param(BLIT_PROGRAM, "dest_rect"), -1, -1, 1, 1);
+    draw_quad(false, 0);
+    take_screenshot_of_rectangular_region(os_window, region, dst_buf, thumb_w, thumb_h, no_scaling);
+    set_framebuffer_to_use_for_output(0);
+    bind_framebuffer_for_output(0);
+    restore_viewport();
+    free_framebuffer(&target);
+    free_texture(&texture);
 }
 // }}}
 

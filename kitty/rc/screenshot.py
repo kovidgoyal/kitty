@@ -20,6 +20,7 @@ from .base import (
     RemoteCommand,
     RemoteControlErrorWithoutTraceback,
     ResponseType,
+    Tab,
     Window,
 )
 
@@ -37,9 +38,8 @@ class Screenshot(RemoteCommand):
     short_desc = 'Take a screenshot of a kitty OS window, tab or window'
     desc = (
         'Take a screenshot, as a PNG image, of an entire kitty OS window. Restrict the screenshot to a single'
-        ' kitty window or tab with :option:`--match`/:option:`--match-tab`. The specified window/tab must be'
-        ' currently visible, i.e. it must be in the active tab of its OS window and, in the case of a window,'
-        ' not hidden behind another window by the layout, otherwise this command will fail.\n\n'
+        ' kitty window or tab with :option:`--match`/:option:`--match-tab`. The specified window/tab does not'
+        ' need to be visible, it can be in an inactive tab or hidden behind another window by the layout.\n\n'
         'By default, the PNG image data is written to STDOUT. If instead a file path is specified, kitty itself'
         ' (rather than this :program:`kitten` process) saves the screenshot to that path. Since kitty and the'
         ' kitten are typically running on the same computer, this avoids copying the (potentially large)'
@@ -68,6 +68,7 @@ class Screenshot(RemoteCommand):
         match_tab = payload_get('match_tab')
         target_window_id = 0
         include_tab_bar = False
+        hidden_tab: Tab | None = None  # set if what is to be captured is not visible
 
         if match:
             windows = list(boss.match_windows(match, window))
@@ -76,8 +77,10 @@ class Screenshot(RemoteCommand):
             w = windows[0]
             tab = w.tabref()
             tm = tab.tab_manager_ref() if tab is not None else None
-            if tab is None or tm is None or tm.active_tab is not tab or not w.is_visible_in_layout:
-                raise RemoteControlErrorWithoutTraceback('The matched window is not currently visible, screenshots can only be taken of visible windows')
+            if tab is None or tm is None:
+                raise RemoteControlErrorWithoutTraceback('The matched window is not in any tab')
+            if tm.active_tab is not tab or not w.is_visible_in_layout:
+                hidden_tab = tab
             os_window_id = w.os_window_id
             target_window_id = w.id
         elif match_tab:
@@ -86,8 +89,10 @@ class Screenshot(RemoteCommand):
                 raise MatchError(match_tab, 'tabs')
             tab = tabs[0]
             tm = tab.tab_manager_ref()
-            if tm is None or tm.active_tab is not tab:
-                raise RemoteControlErrorWithoutTraceback('The matched tab is not currently visible, screenshots can only be taken of visible tabs')
+            if tm is None:
+                raise RemoteControlErrorWithoutTraceback('The matched tab is not in any OS window')
+            if tm.active_tab is not tab:
+                hidden_tab = tab
             os_window_id = tab.os_window_id
         else:
             atm = boss.active_tab_manager
@@ -101,7 +106,7 @@ class Screenshot(RemoteCommand):
 
         def callback(cb_os_window_id: int, cb_window_id: int, pixels: bytes, width: int, height: int) -> None:
             if not pixels:
-                responder.send_error('Failed to take screenshot, the OS window may have been closed')
+                responder.send_error('Failed to take screenshot, the OS window may have been closed or be too small')
                 return
             try:
                 png_data = png_from_32bit_rgba_data(pixels, width, height)
@@ -114,7 +119,11 @@ class Screenshot(RemoteCommand):
             except Exception as e:
                 responder.send_error(f'Failed to save screenshot: {e}')
 
-        boss.request_thumbnail(os_window_id, callback, window_id=target_window_id, include_tab_bar=include_tab_bar, no_scaling=True)
+        if hidden_tab is not None:
+            pixels, width, height = hidden_tab.capture(target_window_id) or (b'', 0, 0)
+            callback(os_window_id, target_window_id, pixels, width, height)
+        else:
+            boss.request_thumbnail(os_window_id, callback, window_id=target_window_id, include_tab_bar=include_tab_bar, no_scaling=True)
         return AsyncResponse()
 
 

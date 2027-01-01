@@ -36,6 +36,7 @@ from .fast_data_types import (
     add_timer,
     attach_window,
     buffer_keys_in_window,
+    capture_offscreen,
     cell_size_for_window,
     current_focused_os_window_id,
     detach_window,
@@ -915,6 +916,16 @@ class Tab:  # {{{
 
     def on_bell(self, window: Window) -> None:
         self.mark_tab_bar_dirty()
+
+    def capture(self, window_id: int = 0, max_width: int = 0, max_height: int = 0, skip_window_id: int = 0) -> tuple[bytes, int, int] | None:
+        """
+        Render this tab, without the tab bar, or only the window window_id in it, whether or not they are visible, see
+        capture_offscreen(). Includes the OS window docks, as they are shown with every tab, but the OS window floats only
+        in the active tab. skip_window_id is left out.
+        """
+        tm = self.tab_manager_ref()
+        docks = () if tm is None or window_id else tuple(g.active_window_id for g in tm.os_window_docks if g.active_window_id != skip_window_id)
+        return capture_offscreen(self.os_window_id, self.id, window_id, max_width, max_height, skip_window_id, docks)
 
     def relayout(self) -> None:
         if self.allow_relayouts:

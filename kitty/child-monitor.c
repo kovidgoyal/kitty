@@ -1532,9 +1532,11 @@ thumbnail_callback(OSWindow *os_window) {
         thumb_h = (unsigned)(vh * tc.scale);
         if (thumb_w > tc.max_width) {
             thumb_w = tc.max_width;
-            double scale = 300. / vw;
-            thumb_h = (unsigned)(vh * scale + 0.5f);
+            thumb_h = (unsigned)(vh * ((double)tc.max_width / vw) + 0.5);
         }
+        // zero means no scaling to take_screenshot_of_rectangular_region()
+        thumb_w = MAX(1u, thumb_w);
+        thumb_h = MAX(1u, thumb_h);
     }
     RAII_PyObject(pixels, PyBytes_FromStringAndSize(NULL, (Py_ssize_t)4 * thumb_w * thumb_h));
     if (pixels && global_state.boss) {
@@ -1762,6 +1764,243 @@ render(monotonic_t now) {
 #undef TD
 }
 
+
+// Rendering tabs and windows that are not visible {{{
+
+// Upload what is needed to draw the window, as prepare_to_render_os_window()
+// does for the windows of the active tab, but without any of the side effects
+// on the OS window. The cursor_render_info of the screen is changed, callers
+// must restore it after drawing, as rendering normally does not set all of it
+// for inactive windows.
+static void
+prepare_window_for_offscreen_rendering(OSWindow *os_window, Window *w, bool has_cursor, monotonic_t now) {
+    Screen *screen = w->render_data.screen;
+    CursorRenderInfo *cri = &screen->cursor_render_info;
+    // Expired banners are normally removed when rendering, which does not happen for hidden windows
+    if (w->banner.text && now >= w->banner.expires_at) Py_CLEAR(w->banner.text);
+    screen_check_pause_rendering(screen, now);
+    if (has_cursor || cri->render_even_when_unfocused) collect_cursor_info(cri, w, now, os_window);
+    cri->is_focused = has_cursor;
+    // No blinking, so that the cursor and blinking text are always visible
+    cri->cursor_opacity = has_cursor || cri->render_even_when_unfocused ? 1 : 0;
+    cri->text_blink_opacity = 1;
+    send_cell_data_to_gpu(w->render_data.vao_idx, screen, os_window);
+    update_crop(&w->render_data, os_window->fonts_data->fcm.cell_width, os_window->fonts_data->fcm.cell_height);
+    WindowRenderData *trd = &w->window_title_render_data;
+    if (trd->screen && trd->geometry.bottom > trd->geometry.top && trd->geometry.right > trd->geometry.left) {
+        trd->screen->cursor_render_info.is_visible = false;
+        send_cell_data_to_gpu(trd->vao_idx, trd->screen, os_window);
+    }
+}
+
+static color_type
+default_bg_for_window(const Window *w) {
+    const ColorProfile *cp = w->render_data.screen->color_profile;
+    return colorprofile_to_color(cp, cp->overridden.default_bg, cp->configured.default_bg).rgb;
+}
+
+static void
+draw_title_bar_offscreen(OSWindow *os_window, const Window *w, bool is_active, monotonic_t now) {
+    const WindowRenderData *trd = &w->window_title_render_data;
+    if (trd->screen && trd->geometry.right > trd->geometry.left && trd->geometry.bottom > trd->geometry.top)
+        draw_cells(trd, os_window, is_active, true, false, NULL, w, now);
+}
+
+// The windows of docks attached to the OS window are only in its active tab,
+// but space is reserved for them in every tab. Draw the area of such a dock,
+// that is, the window with the borders and the blank space around it.
+static void
+draw_os_window_dock_offscreen(OSWindow *os_window, Tab *active_tab, Window *w, monotonic_t now) {
+    const CursorRenderInfo saved = w->render_data.screen->cursor_render_info;
+    prepare_window_for_offscreen_rendering(os_window, w, false, now);
+    const WindowGeometry *g = &w->render_data.geometry;
+    const Viewport area = {
+        .left = g->left - MIN(g->left, g->spaces.left),
+        .top = g->top - MIN(g->top, g->spaces.top),
+        .width = g->right - g->left + MIN(g->left, g->spaces.left) + g->spaces.right,
+        .height = g->bottom - g->top + MIN(g->top, g->spaces.top) + g->spaces.bottom,
+    };
+    BorderRects *br = &active_tab->border_rects;
+    // The number of windows is used only to choose the color of blank areas
+#define BORDER_ARGS OPT(background), 1, true, os_window, NULL
+    set_clip_rect(&area);
+    draw_borders(br, 0, br->num_base_rects, BORDER_ARGS);
+    set_clip_rect(NULL); // draw_cells() can set its own
+    draw_cells(&w->render_data, os_window, false, false, false, w, NULL, now);
+    draw_title_bar_offscreen(os_window, w, false, now);
+    set_clip_rect(&area);
+    draw_rounded_borders(br, 0, br->num_base_rects, BORDER_ARGS);
+    set_clip_rect(NULL);
+#undef BORDER_ARGS
+    w->render_data.screen->cursor_render_info = saved;
+}
+
+// Draw the visible windows of the tab and their borders, as in
+// render_prepared_os_window(), except for the window skip_window_id.
+// saved_cursors must have space for the cursors of all windows in the tab.
+static void
+draw_tab_offscreen(OSWindow *os_window, Tab *tab, id_type skip_window_id, CursorRenderInfo *saved_cursors, monotonic_t now) {
+    Window *active_window = tab->active_window < tab->num_windows ? tab->windows + tab->active_window : NULL;
+    // The skipped window is typically a popup, show the window it was opened from as active
+    if (active_window && active_window->id == skip_window_id) active_window = title_window_for_tab(tab);
+    unsigned num_visible_windows = 0;
+    bool all_windows_have_same_bg = true;
+    color_type first_window_bg = OPT(background);
+#define is_drawn(w) ((w)->visible && (w)->render_data.screen && (w)->id != skip_window_id)
+    for (unsigned i = 0; i < tab->num_windows; i++) {
+        Window *w = tab->windows + i;
+        if (!is_drawn(w)) continue;
+        saved_cursors[i] = w->render_data.screen->cursor_render_info;
+        prepare_window_for_offscreen_rendering(os_window, w, w == active_window, now);
+        if (w->float_z) continue;
+        const color_type bg = default_bg_for_window(w);
+        if (!num_visible_windows++) first_window_bg = bg;
+        else if (bg != first_window_bg) all_windows_have_same_bg = false;
+    }
+    const color_type active_window_bg =
+        active_window && is_drawn(active_window) && !active_window->float_z ? default_bg_for_window(active_window) : first_window_bg;
+    BorderRects *br = &tab->border_rects;
+#define BORDER_ARGS active_window_bg, num_visible_windows, all_windows_have_same_bg, os_window
+    draw_borders(br, 0, br->num_base_rects, BORDER_ARGS, NULL);
+    bool drew_base_rounded_borders = false;
+    for (unsigned i = 0; i < tab->num_windows; i++) {
+        Window *w = tab->windows + i;
+        if (w->float_z && !drew_base_rounded_borders) {
+            drew_base_rounded_borders = true;
+            draw_rounded_borders(br, 0, br->num_base_rects, BORDER_ARGS, NULL);
+        }
+        if (!is_drawn(w)) continue;
+        if (w->float_z) {
+            unsigned start = br->num_base_rects, count = 0;
+            while (start < br->num_border_rects && br->rect_buf[start].owner != w->id) start++;
+            while (start + count < br->num_border_rects && br->rect_buf[start + count].owner == w->id) count++;
+            if (count) draw_rounded_borders(br, start, count, BORDER_ARGS, w);
+        }
+        // The text of a window shown alone is never faded, whether or not the OS window is focused
+        const bool is_active = w == active_window || (num_visible_windows == 1 && !w->float_z);
+        draw_cells(&w->render_data, os_window, is_active, false, false, w, NULL, now);
+        draw_title_bar_offscreen(os_window, w, w == active_window, now);
+        w->render_data.screen->cursor_render_info = saved_cursors[i];
+    }
+    if (!drew_base_rounded_borders) draw_rounded_borders(br, 0, br->num_base_rects, BORDER_ARGS, NULL);
+#undef BORDER_ARGS
+}
+
+static Window *
+window_in_tab(Tab *tab, id_type window_id) {
+    for (unsigned i = 0; i < tab->num_windows; i++) {
+        if (tab->windows[i].id == window_id) return tab->windows + i;
+    }
+    return NULL;
+}
+
+// Convert from premultiplied alpha
+static void
+unpremultiply_pixels(uint8_t *p, size_t num_pixels) {
+    for (const uint8_t *end = p + 4 * num_pixels; p < end; p += 4) {
+        const unsigned a = p[3];
+        if (!a || a == 255) continue;
+        for (unsigned i = 0; i < 3; i++) p[i] = (uint8_t)MIN(255u, (p[i] * 255u + a / 2) / a);
+    }
+}
+
+static PyObject *
+capture_offscreen(PyObject *self UNUSED, PyObject *args) {
+#define capture_offscreen_doc                                                                                                                  \
+    "capture_offscreen(os_window_id, tab_id, window_id=0, max_width=0, max_height=0, skip_window_id=0, os_window_dock_ids=()) -> "             \
+    "(RGBA pixels, width, height) | None\n\n"                                                                                                  \
+    "Render a tab, without the tab bar, or only the window in it, if window_id is specified, and return the result. They need not be visible," \
+    " nothing shown on screen changes. The result is scaled down to fit in max_width and max_height, when those are not zero."                 \
+    " When both are zero the pixels are exactly those of the framebuffer, which has premultiplied alpha, otherwise, alpha is not"              \
+    " premultiplied. When rendering a tab, the window skip_window_id is left out and the windows os_window_dock_ids, from the active tab,"     \
+    " are added. Returns None if there is nothing to render. Use Tab.capture() instead of this function."
+    unsigned long long os_window_id, tab_id, window_id = 0, skip_window_id = 0;
+    unsigned max_width = 0, max_height = 0;
+    PyObject *dock_ids = NULL;
+    if (!PyArg_ParseTuple(args, "KK|KIIKO!", &os_window_id, &tab_id, &window_id, &max_width, &max_height, &skip_window_id, &PyTuple_Type, &dock_ids))
+        return NULL;
+    if (atomic_load(&render_in_progress)) {
+        PyErr_SetString(PyExc_RuntimeError, "Cannot capture while rendering is in progress");
+        return NULL;
+    }
+    OSWindow *os_window = os_window_for_id(os_window_id);
+    if (!os_window || !os_window->handle || !os_window->gpu_surface || !os_window->fonts_data) Py_RETURN_NONE;
+    const long vw = os_window->viewport_width, vh = os_window->viewport_height;
+    Tab *tab = NULL;
+    for (unsigned i = 0; i < os_window->num_tabs && !tab; i++) {
+        if (os_window->tabs[i].id == tab_id) tab = os_window->tabs + i;
+    }
+    if (!tab || vw < 1 || vh < 1) Py_RETURN_NONE;
+    Window *window = NULL;
+    Region region = {.right = (unsigned)vw, .bottom = (unsigned)vh};
+    if (window_id) {
+        window = window_in_tab(tab, window_id);
+        if (!window || !window->render_data.screen) Py_RETURN_NONE;
+        const WindowGeometry *g = &window->render_data.geometry;
+        region = (Region){.left = g->left, .top = g->top, .right = g->right, .bottom = g->bottom};
+    } else {
+        Region central = {0}, tab_bar = {0};
+        os_window_regions(os_window, &central, &tab_bar);
+        if (tab_bar.bottom > tab_bar.top) region = central;
+        bool has_windows = false;
+        for (unsigned i = 0; i < tab->num_windows && !has_windows; i++) has_windows = is_drawn(tab->windows + i);
+        if (!has_windows) Py_RETURN_NONE;
+    }
+#undef is_drawn
+    // Windows can extend beyond the OS window when it is very small
+    region.right = MIN(region.right, (unsigned)vw);
+    region.bottom = MIN(region.bottom, (unsigned)vh);
+    if (region.right <= region.left || region.bottom <= region.top) Py_RETURN_NONE;
+    const unsigned width = region.right - region.left, height = region.bottom - region.top;
+    double scale = 1;
+    if (max_width) scale = MIN(scale, (double)max_width / width);
+    if (max_height) scale = MIN(scale, (double)max_height / height);
+    const bool no_scaling = scale >= 1;
+    unsigned thumb_w = no_scaling ? width : MAX(1u, (unsigned)(width * scale + 0.5)), thumb_h = no_scaling ? height : MAX(1u, (unsigned)(height * scale + 0.5));
+    RAII_PyObject(pixels, PyBytes_FromStringAndSize(NULL, (Py_ssize_t)4 * thumb_w * thumb_h));
+    if (!pixels) return NULL;
+    RAII_ALLOC(CursorRenderInfo, saved_cursors, calloc(tab->num_windows, sizeof(CursorRenderInfo)));
+    if (!saved_cursors) return PyErr_NoMemory();
+    // Converted before rendering starts, so that errors need no cleanup of the rendering state
+    const size_t num_docks = dock_ids && !window ? (size_t)PyTuple_GET_SIZE(dock_ids) : 0;
+    RAII_ALLOC(Window *, docks, calloc(num_docks + 1, sizeof(Window *)));
+    if (!docks) return PyErr_NoMemory();
+    Tab *active_tab = os_window->tabs + os_window->active_tab;
+    for (size_t i = 0; i < num_docks; i++) {
+        const id_type id = PyLong_AsUnsignedLongLong(PyTuple_GET_ITEM(dock_ids, i));
+        if (PyErr_Occurred()) return NULL;
+        // Those in the tab itself are drawn along with its other windows
+        if (active_tab != tab && (docks[i] = window_in_tab(active_tab, id)) && (!docks[i]->visible || !docks[i]->render_data.screen)) docks[i] = NULL;
+    }
+
+    const monotonic_t now = monotonic(), saved_maximum_wait = maximum_wait;
+    const gpu_surface_t orig_surface = make_os_window_context_current(os_window);
+    const bool needs_layers = os_window->needs_layers;
+    os_window->needs_layers = true;
+    start_offscreen_rendering(os_window, tab, !window || !window->float_z);
+    if (window) {
+        const CursorRenderInfo saved = window->render_data.screen->cursor_render_info;
+        prepare_window_for_offscreen_rendering(os_window, window, tab->active_window < tab->num_windows && window == tab->windows + tab->active_window, now);
+        draw_cells(&window->render_data, os_window, true, false, false, window, NULL, now);
+        window->render_data.screen->cursor_render_info = saved;
+    } else {
+        for (size_t i = 0; i < num_docks; i++) {
+            if (docks[i]) draw_os_window_dock_offscreen(os_window, active_tab, docks[i], now);
+        }
+        draw_tab_offscreen(os_window, tab, skip_window_id, saved_cursors, now);
+    }
+    finish_offscreen_rendering(os_window, tab, region, (unsigned char *)PyBytes_AS_STRING(pixels), &thumb_w, &thumb_h, no_scaling);
+    os_window->needs_layers = needs_layers;
+    // The changes to screens that were uploaded above are no longer reported as
+    // changes the next time the OS window is rendered
+    os_window->needs_render = true;
+    maximum_wait = saved_maximum_wait;
+    // Scaling already does this
+    if (no_scaling && (max_width || max_height)) unpremultiply_pixels((uint8_t *)PyBytes_AS_STRING(pixels), (size_t)thumb_w * thumb_h);
+    if (orig_surface) gpu_make_surface_current(orig_surface);
+    return Py_BuildValue("OII", pixels, thumb_w, thumb_h);
+}
+// }}}
 
 typedef struct {
     int fd;
@@ -3670,6 +3909,7 @@ simulate_cursor_trail_tab_switch(PyObject *self UNUSED, PyObject *args) {
 static PyMethodDef module_methods[] = {
     METHODB(safe_pipe, METH_VARARGS),
     METHODB(is_render_in_progress, METH_NOARGS),
+    METHODB(capture_offscreen, METH_VARARGS),
     METHODB(simulate_cursor_trail_tab_switch, METH_VARARGS),
     {"add_timer", (PyCFunction)add_python_timer, METH_VARARGS, ""},
     {"remove_timer", (PyCFunction)remove_python_timer, METH_VARARGS, ""},

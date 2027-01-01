@@ -11,9 +11,14 @@ struct Params {
     float4 src_rect;
     float4 dest_rect;
     float2 src_size;
+    // The number of source pixels per destination pixel
+    float2 scale;
 };
 [[vk::push_constant]]
 ConstantBuffer<Params> uniforms;
+
+// Downscaling by more than this skips some source pixels
+#define MAX_SAMPLES 32
 
 struct VSOutput {
     float2 texcoord : TEXCOORD;
@@ -45,48 +50,24 @@ safe_unpremult_to_linear(float4 s) {
 float4
 fragment_main(float2 texcoord: TEXCOORD)
     : SV_Target {
-    float4 s00, s10, s01, s11;
-    float2 texel_size = 1.0 / uniforms.src_size;
-
-    // Use Slang target switches to dynamically compile for specific backend features
-    __target_switch {
-    // Modern backends with full texture gathering capabilities
-    case spirv:
-    case hlsl:
-    case metal: {
-        float2 gather_coord = texcoord - (0.5 * texel_size);
-
-        float4 r_gather = image.GatherRed(gather_coord);
-        float4 g_gather = image.GatherGreen(gather_coord);
-        float4 b_gather = image.GatherBlue(gather_coord);
-        float4 a_gather = image.GatherAlpha(gather_coord);
-
-        s00 = float4(r_gather.w, g_gather.w, b_gather.w, a_gather.w); // Bottom-Left
-        s10 = float4(r_gather.z, g_gather.z, b_gather.z, a_gather.z); // Bottom-Right
-        s01 = float4(r_gather.x, g_gather.x, b_gather.x, a_gather.x); // Top-Left
-        s11 = float4(r_gather.y, g_gather.y, b_gather.y, a_gather.y); // Top-Right
+    // A box filter: average all the source pixels that are covered by this
+    // pixel. The samples are centered on source pixels when the scale is a
+    // whole number and never more than a source pixel apart, otherwise thin
+    // lines and text would be lost when downscaling by more than a factor of two.
+    const int2 num = int2(clamp(ceil(uniforms.scale - 0.001), float2(1.0), float2(MAX_SAMPLES)));
+    const float2 pixel_size = uniforms.scale / uniforms.src_size;
+    float3 weighted_sum = float3(0.0f);
+    float total_weight = 0.0f;
+    for (int y = 0; y < num.y; y++) {
+        for (int x = 0; x < num.x; x++) {
+            const float2 offset = (float2(x, y) + 0.5) / float2(num) - 0.5;
+            const float4 s = image.SampleLevel(texcoord + offset * pixel_size, 0);
+            // For proper downsampling with transparency, weight colors by their alpha
+            weighted_sum += safe_unpremult_to_linear(s) * s.a;
+            total_weight += s.a;
+        }
     }
-    // Fallback for older targets or legacy GLSL versions
-    default: {
-        s00 = image.Sample(texcoord + float2(-0.25, -0.25) * texel_size);
-        s10 = image.Sample(texcoord + float2(0.25, -0.25) * texel_size);
-        s01 = image.Sample(texcoord + float2(-0.25, 0.25) * texel_size);
-        s11 = image.Sample(texcoord + float2(0.25, 0.25) * texel_size);
-    }
-    }
-
-    // Unpremultiply and convert to linear for each sample
-    float3 linear00 = safe_unpremult_to_linear(s00);
-    float3 linear10 = safe_unpremult_to_linear(s10);
-    float3 linear01 = safe_unpremult_to_linear(s01);
-    float3 linear11 = safe_unpremult_to_linear(s11);
-
-    // Average the alpha values
-    float avg_alpha = (s00.a + s10.a + s01.a + s11.a) * 0.25;
-
-    // For proper downsampling with transparency, weight colors by their alpha
-    float3 weighted_sum = linear00 * s00.a + linear10 * s10.a + linear01 * s01.a + linear11 * s11.a;
-    float total_weight = s00.a + s10.a + s01.a + s11.a;
+    const float avg_alpha = total_weight / float(num.x * num.y);
 
     // Calculate the weighted average color in linear space
     float safe_total_weight = lerp(1.0f, total_weight, step(0.00001f, total_weight));
