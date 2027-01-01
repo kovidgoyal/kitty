@@ -36,7 +36,7 @@ var link_cache *utils.LRUCache[string, link_info]
 func init_caches() {
 	path_name_map = make(map[string]string, 32)
 	remote_dirs = make(map[string]string, 32)
-	const sz = 4096
+	const sz = 0 // no limit, all files being shown are needed every time they are rendered
 	size_cache = utils.NewLRUCache[string, int64](sz)
 	mimetypes_cache = utils.NewLRUCache[string, string](sz)
 	data_cache = utils.NewLRUCache[string, string](sz)

@@ -138,6 +138,19 @@ func TestDiffCollectDirectories(t *testing.T) {
 	}
 }
 
+func TestDiffCachesKeepAllFiles(t *testing.T) {
+	use_defaults(t)
+	const num = 10000
+	for i := range num {
+		dark_highlighted_lines_cache.Set(fmt.Sprint(i), nil)
+	}
+	for i := range num {
+		if _, found := dark_highlighted_lines_cache.Get(fmt.Sprint(i)); !found {
+			t.Fatalf("highlighting of file %d was lost", i)
+		}
+	}
+}
+
 func TestDiffCollectRenames(t *testing.T) {
 	init_caches()
 	conf = NewConfig()
