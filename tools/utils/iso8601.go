@@ -51,7 +51,8 @@ func ISO8601Parse(raw string) (time.Time, error) {
 
 	}
 	optional_separator := func(x byte) bool {
-		if len(raw) > 0 && raw[0] == x {
+		// a separator that is not followed by a digit is left in place
+		if len(raw) > 1 && raw[0] == x && is_digit(raw[1]) {
 			raw = raw[1:]
 		}
 		return len(raw) > 0 && is_digit(raw[0])
@@ -83,10 +84,9 @@ func ISO8601Parse(raw string) (time.Time, error) {
 
 	var hour, minute, second int
 	var nsec int64
-	has_time := false
 
-	if len(raw) > 0 && (raw[0] == 'T' || raw[0] == ' ') {
-		has_time = true
+	has_time := len(raw) > 0 && (raw[0] == 'T' || raw[0] == ' ')
+	if has_time {
 		raw = raw[1:]
 		hour, err = required_number(2)
 		if err != nil {
@@ -138,11 +138,17 @@ func ISO8601Parse(raw string) (time.Time, error) {
 	case second < 0 || second > 59:
 		return errf("timestamp has invalid second value")
 	}
+	// only a timestamp with a time component can have a timezone
+	if raw != "" && !has_time {
+		return errf("timestamp has invalid trailing data")
+	}
 	loc := time.UTC
 	tzsign, tzhour, tzminute := 0, 0, 0
 
 	if len(raw) > 0 {
 		switch raw[0] {
+		case 'Z', 'z':
+			raw = raw[1:]
 		case '+':
 			tzsign = 1
 		case '-':
@@ -169,9 +175,7 @@ func ISO8601Parse(raw string) (time.Time, error) {
 		loc = time.FixedZone("", tzsign*seconds)
 	}
 	if raw != "" {
-		if raw != "Z" || !has_time {
-			return errf("timestamp has invalid trailing data")
-		}
+		return errf("timestamp has invalid trailing data")
 	}
 	return time.Date(year, time.Month(month), day, hour, minute, second, int(nsec), loc), nil
 }
