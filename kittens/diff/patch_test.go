@@ -3,6 +3,7 @@
 package diff
 
 import (
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -337,6 +338,24 @@ func TestWordDiffCenter(t *testing.T) {
 		}
 		if diff := cmp.Diff(tc.right_regions, c.right_regions, region_eq); diff != "" {
 			t.Errorf("word_diff_center(%q, %q) right_regions mismatch: %s", tc.left, tc.right, diff)
+		}
+	}
+}
+
+func TestDefaultWordRegex(t *testing.T) {
+	if r := NewConfig().Word_regex; r != default_word_regex {
+		t.Fatalf("the default for word_regex has changed to: %s", r)
+	}
+	// the group prevents the special casing of the default
+	regex, slow_regex := regexp.MustCompile(default_word_regex), regexp.MustCompile("("+default_word_regex+")")
+	parts := []string{"a", "bc", "é", "字", "\u0301", "1", " ", "\t", "\n", "\v", "\f", "\r", "\u00a0", "\u2003", ".", "_", "$", "+", "。", "«", "\xff", "\xe9"}
+	for range 10000 {
+		text := ""
+		for range rand.Intn(12) {
+			text += parts[rand.Intn(len(parts))]
+		}
+		if diff := cmp.Diff(words_in(text, slow_regex), words_in(text, regex), cmp.AllowUnexported(word{}), cmpopts.EquateEmpty()); diff != "" {
+			t.Fatalf("incorrect words in %#v:\n%s", text, diff)
 		}
 	}
 }
