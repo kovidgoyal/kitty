@@ -329,6 +329,8 @@ Detailed list of changes
 - Fix color mapping for colors in OKLCH and CIE LAB formats to match the CSS
   spec exactly, as documented
 
+- Fix malformed timestamps in the themes cache being treated as valid
+
 - transfer kitten: Fix receiving hanging when a file is removed or cannot be
   read after the transfer starts and silently skipping sub-directories that
   cannot be read (:pull:`11279`, :pull:`11285`)

@@ -83,8 +83,10 @@ func ISO8601Parse(raw string) (time.Time, error) {
 
 	var hour, minute, second int
 	var nsec int64
+	has_time := false
 
 	if len(raw) > 0 && (raw[0] == 'T' || raw[0] == ' ') {
+		has_time = true
 		raw = raw[1:]
 		hour, err = required_number(2)
 		if err != nil {
@@ -165,6 +167,11 @@ func ISO8601Parse(raw string) (time.Time, error) {
 		}
 		seconds := tzhour*3600 + tzminute*60
 		loc = time.FixedZone("", tzsign*seconds)
+	}
+	if raw != "" {
+		if raw != "Z" || !has_time {
+			return errf("timestamp has invalid trailing data")
+		}
 	}
 	return time.Date(year, time.Month(month), day, hour, minute, second, int(nsec), loc), nil
 }
