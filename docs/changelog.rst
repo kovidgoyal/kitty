@@ -313,7 +313,7 @@ Detailed list of changes
   directories
 
 - ssh kitten: do not crash when generating a TOTP code with an invalid period or
-  number of digits
+  number of digits, and report why a code could not be generated
 
 - Fix remote control commands, layout switching, desktop notifications and
   ``map`` with options

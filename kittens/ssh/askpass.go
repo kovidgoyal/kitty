@@ -115,17 +115,18 @@ func is_ssh_for_destination(ssh_pid int, parent_pid func(int) (int, error)) bool
 	return err == nil && actual == expected
 }
 
-// The answer to the prompt from the secrets in cfg, if there is one
-func autofill_response(msg string, cfg *Config, now time.Time) (string, bool) {
+// The answer to the prompt from the secrets in cfg, if there is one. An error
+// means the secret for the prompt is present but cannot be used.
+func autofill_response(msg string, cfg *Config, now time.Time) (string, bool, error) {
 	// OTP must be checked first as "One-time password" is also a password prompt
 	if cfg.Totp_secret != "" && isOTPPrompt(msg) {
 		code, err := generateTOTP(cfg.Totp_secret, int64(cfg.Totp_digits), int64(cfg.Totp_period), now)
-		return code, err == nil
+		return code, err == nil, err
 	}
 	if cfg.Password != "" && isPasswordPrompt(msg) {
-		return cfg.Password, true
+		return cfg.Password, true, nil
 	}
-	return "", false
+	return "", false, nil
 }
 
 func generateTOTP(secret string, digits, period int64, t time.Time) (string, error) {
@@ -200,9 +201,14 @@ func RunSSHAskpass() int {
 				if err = resolve_secrets(cfg, false); err != nil {
 					return fatal(err)
 				}
-				if response, ok := autofill_response(msg, cfg, time.Now()); ok {
+				response, ok, err := autofill_response(msg, cfg, time.Now())
+				if ok {
 					fmt.Println(response)
 					return 0
+				}
+				if err != nil {
+					// the user is asked instead, say why
+					cli.ShowError(fmt.Errorf("Not auto-filling the one-time code: %w", err))
 				}
 			}
 		}

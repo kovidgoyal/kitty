@@ -86,9 +86,9 @@ func TestAskpassAutofill(t *testing.T) {
 	} {
 		cfg := NewConfig()
 		cfg.Password, cfg.Totp_secret = x.password, x.secret
-		actual, ok := autofill_response(x.msg, cfg, now)
-		if actual != x.expected || ok != (x.expected != "") {
-			t.Fatalf("%#v: %#v (%v) != %#v", x, actual, ok, x.expected)
+		actual, ok, err := autofill_response(x.msg, cfg, now)
+		if actual != x.expected || ok != (x.expected != "") || (err != nil) != (x.secret == "not base32!") {
+			t.Fatalf("%#v: %#v (%v) != %#v with error: %v", x, actual, ok, x.expected, err)
 		}
 	}
 }
@@ -101,9 +101,9 @@ func TestAskpassAutofillRejectsInvalidTOTPSettings(t *testing.T) {
 		cfg := NewConfig()
 		cfg.Totp_secret = secret
 		cfg.Totp_period, cfg.Totp_digits = x.period, x.digits
-		actual, ok := autofill_response("(alice@host) One-time password: ", cfg, time.Unix(59, 0))
-		if actual != "" || ok {
-			t.Errorf("%#v: unexpected autofill response %#v (%v)", x, actual, ok)
+		actual, ok, err := autofill_response("(alice@host) One-time password: ", cfg, time.Unix(59, 0))
+		if actual != "" || ok || err == nil {
+			t.Errorf("%#v: unexpected autofill response %#v (%v) with error: %v", x, actual, ok, err)
 		}
 	}
 }
