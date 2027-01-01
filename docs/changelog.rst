@@ -304,6 +304,10 @@ Detailed list of changes
 
 - choose-files kitten: match git's ignore rules, fix crashes and missing results
 
+- Fix completion of paths starting with ``~/`` in the save file prompt of the
+  choose-files kitten and in the prompts of the ask and remote_file kittens
+  (:pull:`11301`)
+
 - ssh kitten and shell integration: fix problems with user names containing
   ``@``, copying files, multi-line bash prompts, ``set -eu`` and working
   directories
