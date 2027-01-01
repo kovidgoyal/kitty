@@ -43,4 +43,13 @@ func TestRingBuffer(t *testing.T) {
 	r.WriteAllAndDiscardOld(5, 6, 7, 8, 9)
 	test_contents(2, 3, 4, 5, 6, 7, 8, 9)
 
+	// Filling the buffer to capacity when tail != 0 wraps tail == write_end.
+	r.Clear()
+	r.WriteTillFull(1, 2, 3, 4)
+	test_contents(1, 2, 3, 4)
+	if n := r.WriteTillFull(10, 11, 12, 13, 14, 15, 16, 17); n != 8 {
+		t.Fatalf("Expected to write 8 items, wrote %d", n)
+	}
+	test_contents(10, 11, 12, 13, 14, 15, 16, 17)
+
 }

@@ -64,7 +64,7 @@ func (self *RingBuffer[T]) WriteTillFull(p ...T) uint64 {
 	write_end := (self.read_pos + self.use_count + sz) % ssz
 	self.use_count += sz
 	p = p[:sz]
-	if tail <= write_end {
+	if tail < write_end {
 		copy(self.buffer[tail:], p)
 	} else {
 		first_write := ssz - tail
