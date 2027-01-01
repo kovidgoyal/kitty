@@ -49,6 +49,13 @@ type EscapeCodeParser struct {
 	bracketed_paste_buffer []simdstring.UTF8State
 	current_callback       func([]byte) error
 
+	// The number of bytes passed to ParseByte, and the value it had after the
+	// last byte of the rune passed to HandleRune. The two differ for runes that
+	// are held back as they could be the end of a bracketed paste, whose values
+	// are stored in bracketed_paste_ends.
+	bytes_parsed, rune_end int
+	bracketed_paste_ends   []int
+
 	ReplaceInvalidUtf8Bytes bool
 
 	// Callbacks
@@ -69,6 +76,11 @@ func (self *EscapeCodeParser) ParseString(s string) error {
 }
 
 func (self *EscapeCodeParser) ParseByte(b byte) error {
+	self.bytes_parsed++
+	return self.parse_byte(b)
+}
+
+func (self *EscapeCodeParser) parse_byte(b byte) error {
 	switch self.state {
 	case normal, bracketed_paste:
 		prev_utf8_state := self.utf8_state
@@ -83,7 +95,7 @@ func (self *EscapeCodeParser) ParseByte(b byte) error {
 			self.utf8_state = simdstring.UTF8_ACCEPT
 			if prev_utf8_state != simdstring.UTF8_ACCEPT {
 				// reparse this byte with state set to UTF8_ACCEPT
-				return self.ParseByte(b)
+				return self.parse_byte(b)
 			}
 			if self.ReplaceInvalidUtf8Bytes {
 				err := self.dispatch_char(simdstring.UTF8State(0xfffd))
@@ -114,6 +126,7 @@ func (self *EscapeCodeParser) Parse(data []byte) error {
 
 func (self *EscapeCodeParser) Reset() {
 	self.reset_state()
+	self.bytes_parsed, self.rune_end = 0, 0
 }
 
 func (self *EscapeCodeParser) write_ch(ch byte) {
@@ -136,6 +149,7 @@ func csi_type(ch byte) csi_char_type {
 func (self *EscapeCodeParser) reset_state() {
 	self.current_buffer = self.current_buffer[:0]
 	self.bracketed_paste_buffer = self.bracketed_paste_buffer[:0]
+	self.bracketed_paste_ends = self.bracketed_paste_ends[:0]
 	self.state = normal
 	self.utf8_state = simdstring.UTF8_ACCEPT
 	self.utf8_codep = simdstring.UTF8_ACCEPT
@@ -161,7 +175,8 @@ func (self *EscapeCodeParser) invalid_escape_code() {
 	self.reset_state()
 }
 
-func (self *EscapeCodeParser) dispatch_rune(ch simdstring.UTF8State) error {
+func (self *EscapeCodeParser) dispatch_rune(ch simdstring.UTF8State, end int) error {
+	self.rune_end = end
 	if self.HandleRune != nil {
 		return self.HandleRune(rune(ch))
 	}
@@ -184,19 +199,21 @@ func (self *EscapeCodeParser) dispatch_char(ch simdstring.UTF8State) error {
 	if self.state == bracketed_paste {
 		dispatch := func() error {
 			if len(self.bracketed_paste_buffer) > 0 {
-				for _, c := range self.bracketed_paste_buffer {
-					err := self.dispatch_rune(c)
+				for i, c := range self.bracketed_paste_buffer {
+					err := self.dispatch_rune(c, self.bracketed_paste_ends[i])
 					if err != nil {
 						return err
 					}
 				}
 				self.bracketed_paste_buffer = self.bracketed_paste_buffer[:0]
+				self.bracketed_paste_ends = self.bracketed_paste_ends[:0]
 			}
-			return self.dispatch_rune(ch)
+			return self.dispatch_rune(ch, self.bytes_parsed)
 		}
 		handle_ch := func(chars ...simdstring.UTF8State) error {
 			if self.bp_buffer_equals(chars) {
 				self.bracketed_paste_buffer = append(self.bracketed_paste_buffer, ch)
+				self.bracketed_paste_ends = append(self.bracketed_paste_ends, self.bytes_parsed)
 				if self.bracketed_paste_buffer[len(self.bracketed_paste_buffer)-1] == '~' {
 					self.reset_state()
 					if self.HandleEndOfBracketedPaste != nil {
@@ -250,7 +267,7 @@ func (self *EscapeCodeParser) dispatch_char(ch simdstring.UTF8State) error {
 		self.state = st
 		self.current_callback = self.HandleAPC
 	default:
-		return self.dispatch_rune(ch)
+		return self.dispatch_rune(ch, self.bytes_parsed)
 	}
 	return nil
 }
@@ -279,7 +296,7 @@ func (self *EscapeCodeParser) dispatch_byte(ch byte) error {
 		default:
 			// we drop this dangling Esc and reparse the byte after the esc
 			self.reset_state()
-			return self.ParseByte(ch)
+			return self.parse_byte(ch)
 		}
 	case csi:
 		self.write_ch(ch)

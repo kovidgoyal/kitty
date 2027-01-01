@@ -26,7 +26,7 @@ func (self *truncate_error) Error() string {
 type truncate_iterator struct {
 	w WCWidthIterator
 
-	pos, limit        int
+	limit             int
 	limit_exceeded_at *truncate_error
 }
 
@@ -42,7 +42,7 @@ func (self *truncate_iterator) handle_csi(csi []byte) error {
 			for ; n > 0; n-- {
 				self.w.handle_rune(self.w.prev_ch)
 				if self.w.current_width > self.limit {
-					return &truncate_error{pos: self.pos - len(csi) - 2, width: width_before_repeat}
+					return &truncate_error{pos: self.w.parser.bytes_parsed - len(csi) - 2, width: width_before_repeat}
 				}
 			}
 		}
@@ -70,29 +70,25 @@ func create_truncate_iterator() *truncate_iterator {
 
 func (self *truncate_iterator) handle_rune(ch rune) error {
 	width := self.w.current_width
+	end := self.w.parser.rune_end // byte offset just after ch
 	self.w.handle_rune(ch)
 	if self.limit_exceeded_at != nil {
 		if self.w.current_width <= self.limit { // emoji variation selectors can cause width to decrease
-			return &truncate_error{pos: self.pos, width: self.w.current_width}
+			return &truncate_error{pos: end, width: self.w.current_width}
 		}
 		return self.limit_exceeded_at
 	}
 	if self.w.current_width > self.limit {
-		self.limit_exceeded_at = &truncate_error{pos: self.pos - utf8.RuneLen(ch), width: width}
+		self.limit_exceeded_at = &truncate_error{pos: end - utf8.RuneLen(ch), width: width}
 	}
 	return nil
 }
 
 func (self *truncate_iterator) parse(b []byte) (ans int, width int) {
-	for i, ch := range b {
-		self.pos = i + 1
-		if err := self.w.parser.ParseByte(ch); err != nil {
-			var te *truncate_error
-			if errors.As(err, &te) {
-				return te.pos, te.width
-			}
-			break
-		}
+	err := self.w.parser.Parse(b)
+	var te *truncate_error
+	if err != nil && errors.As(err, &te) {
+		return te.pos, te.width
 	}
 	if self.limit_exceeded_at != nil {
 		return self.limit_exceeded_at.pos, self.limit_exceeded_at.width
