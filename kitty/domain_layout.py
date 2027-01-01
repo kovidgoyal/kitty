@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, NotRequired, TypedDict, c
 from .constants import appname, is_wayland
 from .fast_data_types import WINDOW_FULLSCREEN, WINDOW_MAXIMIZED, WINDOW_MINIMIZED, get_os_window_geometry
 from .layout.interface import all_layouts
-from .types import DockScope, OverlayType, parse_dock_spec, parse_float_spec
+from .types import DockScope, FloatSpec, OverlayType, parse_dock_spec, parse_float_spec
 from .utils import log_error, sanitize_control_codes
 from .window_list import WindowGroup
 
@@ -385,14 +385,32 @@ def read_window(x: JSONValue) -> WindowLayout:
     return ans
 
 
+def read_float_spec(x: JSONValue) -> FloatSpec:
+    """
+    The daemon does not interpret layouts, so this can be from a newer kitty.
+    Settings, or values of them, that this version does not know are ignored, as
+    the window is still usable without them.
+    """
+    ans = FloatSpec()
+    ignored: list[str] = []
+    for setting in as_text(x).split():
+        try:
+            ans = parse_float_spec(setting, base=ans)
+        except ValueError:
+            ignored.append(setting)
+    if ignored:
+        log_error(f'Ignoring unknown settings of a floating window received from the daemon of a domain: {" ".join(ignored)!r}')
+    # a modal window would prevent the rest from being used
+    return ans._replace(modal=False)
+
+
 def read_group(x: JSONValue) -> GroupLayout:
     raw = as_object(x)
     ans: GroupLayout = {'windows': [read_window(w) for w in as_list(raw['windows'])]}
     if 'dock' in raw:
         ans['dock'] = parse_dock_spec(as_text(raw['dock'])).as_spec_string
     elif 'float' in raw:
-        # a modal window would prevent the rest from being used
-        ans['float'] = parse_float_spec(as_text(raw['float']))._replace(modal=False).as_spec_string
+        ans['float'] = read_float_spec(raw['float']).as_spec_string
     else:
         return ans
     if (scope := next((s for s in scopes if s == raw['scope']), None)) is None:

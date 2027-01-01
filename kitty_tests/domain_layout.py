@@ -587,10 +587,24 @@ class TestDomainLayout(BaseTest):
             lambda d, t, g, s: g['windows'][0].update(padding={'left': float('nan')}),
             lambda d, t, g, s: g.update(dock='edge=top size=x', scope='tab'),
             lambda d, t, g, s: g.update(dock='edge=top size=1', scope='nope'),
-            lambda d, t, g, s: g.update(float='cmd=rm', scope='tab'),
+            lambda d, t, g, s: g.update(float=1, scope='tab'),
+            lambda d, t, g, s: g.update(float='size=1x1', scope='nope'),
         ):
             self.assertIsNone(modified(f))
             self.ae(len(self.errors), 1)
+        # settings of floating windows from newer versions of kitty are ignored, the rest are used
+        for spec, expected, num_errors in (
+            ('size=10x5 new-setting=1 anchor=top', 'size=10x5 anchor=top', 1),
+            ('border-style=new size=10x5 flag other=2', 'size=10x5', 1),
+            ('cmd=rm', '', 1),
+            ('focusable=no modal=yes', 'focusable=no', 1),
+            ('size=10x5 modal=yes', 'size=10x5', 0),
+        ):
+            with self.subTest(spec=spec):
+                doc = modified(lambda d, t, g, s: g.update(float=spec, scope='tab'))
+                assert doc is not None
+                self.ae((doc['tabs'][0]['groups'][0]['float'], len(self.errors)), (expected, num_errors))
+                self.ae(uids_in(doc), uids_in(good))
         # the state of the layout is not needed
         for f, base in (
             (lambda d, t, g, s: s.update({'class': 'Fat'}), good),
