@@ -85,6 +85,7 @@ type FileSystemScanner struct {
 	filter_func                  func(filename string) bool
 	global_gitignore             ignorefiles.IgnoreFile
 	global_ignore                ignorefiles.IgnoreFile
+	global_gitignore_relpath     string // relative to the top of each working tree
 	respect_ignores, show_hidden bool
 	sort_by_last_modified        bool
 	max_depth                    uint64
@@ -419,6 +420,9 @@ func (fss *FileSystemScanner) worker() {
 				if fss.global_gitignore.Len() > 0 {
 					add_ignore_file_from_impl(fss.global_gitignore, true)
 				}
+				if fss.global_gitignore_relpath != "" {
+					add_ignore_file(dir+fss.global_gitignore_relpath, true)
+				}
 				if path, found := fss.git_exclude_path(dir, dot_git, dot_git_is_file); found {
 					add_ignore_file(path, true)
 				}
@@ -528,8 +532,11 @@ func (fss *FileSystemScorer) Start() {
 		}
 		if fss.global_gitignore != nil {
 			sc.global_gitignore = fss.global_gitignore
-		} else if ignore := ignorefiles.GlobalGitignore(); ignore != nil {
-			sc.global_gitignore = ignore
+		} else {
+			if ignore := ignorefiles.GlobalGitignore(); ignore != nil {
+				sc.global_gitignore = ignore
+			}
+			sc.global_gitignore_relpath = ignorefiles.RelativeGlobalGitignorePath()
 		}
 		if fss.global_ignore != nil {
 			sc.global_ignore = fss.global_ignore

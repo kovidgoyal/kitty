@@ -193,6 +193,34 @@ func TestChooseFilesIgnore(t *testing.T) {
 	scan(false, dirs_only, `x y z x/s y/s z/d`)
 }
 
+// A relative core.excludesfile is read from the top of each working tree
+//
+//kitty:race
+func TestChooseFilesRelativeGlobalGitignore(t *testing.T) {
+	root := tree_from_files(map[string]string{
+		"a/.git/x": "", "a/ig": "one", "a/one": "", "a/sub/one": "", "a/two": "",
+		"b/.git/x": "", "b/ig": "two", "b/one": "", "b/two": "",
+		"c/one": "", "c/two": "",
+	})
+	ch := make(chan bool)
+	s := new_filesystem_scanner("/", ch, nil)
+	s.dir_reader = root.ReadDir
+	s.file_reader = root.ReadFile
+	s.global_gitignore_relpath = "ig"
+	s.Start()
+	for range ch {
+	}
+	if s.err != nil {
+		t.Fatal(s.err)
+	}
+	ci := CollectionIndex{}
+	actual := utils.Map(func(x ResultItem) string { return x.text }, s.Batch(&ci))
+	expected := `a b c a/sub a/ig a/two b/ig b/one c/one c/two`
+	if diff := cmp.Diff(strings.Split(expected, ` `), actual); diff != "" {
+		t.Fatalf("Incorrect ignoring:\n%s", diff)
+	}
+}
+
 // build a tree from a map of file paths to file contents
 func tree_from_files(files map[string]string) node {
 	root := node{name: string(os.PathSeparator), children: map[string]*node{}}

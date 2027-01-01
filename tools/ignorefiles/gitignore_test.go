@@ -227,6 +227,19 @@ excludesfile = ~/global-gitignore
 		t.Fatalf("global gitconfig excludes file incorrect: %s != %s", utils.Expanduser("~/global-gitignore"), ef)
 	}
 
+	write := func(config string) {
+		t.Helper()
+		if err := os.WriteFile(gc, []byte(config), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(config, expected string) {
+		t.Helper()
+		write(config)
+		if diff := cmp.Diff(expected, _get_global_gitconfig_excludesfile(gc)); diff != "" {
+			t.Fatalf("global gitconfig excludes file incorrect for config: %#v\n%s", config, diff)
+		}
+	}
 	for raw, expected := range map[string]string{
 		`"~/quoted"`:          "~/quoted",
 		`~/comment # a`:       "~/comment",
@@ -236,10 +249,32 @@ excludesfile = ~/global-gitignore
 		`"~/trailing " # a`:   "~/trailing ",
 		`~/partly" quo"ted`:   "~/partly quoted",
 		`"~/a\\b\"c\td"`:      "~/a\\b\"c\td",
+		`"" ~/empty-quotes`:   "~/empty-quotes",
+		"~/con\\\ntinued":     "~/continued",
+		"\"~/a \\\n b\"":      "~/a  b",
+		"~/crlf\\\r\nb\r":     "~/crlfb",
+		"~/a # b \\\nc = d":   "~/a",
+		"~/space \\\n# a":     "~/space ",
+		"relative/path":       "relative/path",
 	} {
-		os.WriteFile(gc, []byte("[core]\n\texcludesfile = "+raw+"\n"), 0600)
-		if diff := cmp.Diff(utils.Expanduser(expected), _get_global_gitconfig_excludesfile(gc)); diff != "" {
-			t.Fatalf("global gitconfig excludes file incorrect for value: %s\n%s", raw, diff)
-		}
+		check("[core]\n\texcludesfile = "+raw+"\n", utils.Expanduser(expected))
+	}
+	default_path := filepath.Join(tdir, "git", "ignore")
+	t.Setenv("XDG_CONFIG_HOME", tdir)
+	for config, expected := range map[string]string{
+		"[core]\n":                                          default_path,
+		"[core]\nexcludesfile = \"\"\n":                     "",
+		"[core]\nexcludesfile =\n":                          "",
+		"[core] # a\nexcludesfile = /a\n":                   "/a",
+		"[CORE];a\nExcludesFile = /a\n":                     "/a",
+		"[core] excludesfile = /a\n":                        "/a",
+		"[x][core]excludesfile = /a\n":                      "/a",
+		"[core]\n[Core]\nexcludesfile = /a\n":               "/a",
+		"[core \"sub\"]\nexcludesfile = /a\n":               default_path,
+		"[core]\n[other]\nexcludesfile = /a\n":              default_path,
+		"[alias]\nx = a \\\n[core] \\\nexcludesfile = /a\n": default_path,
+		"[core]\n# a \\\nexcludesfile = /a\n":               "/a",
+	} {
+		check(config, expected)
 	}
 }

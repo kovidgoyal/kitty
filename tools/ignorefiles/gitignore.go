@@ -6,8 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -314,9 +316,10 @@ func CompileGitIgnoreLine(line string) (ans GitPattern, skipped_line bool) {
 }
 
 // parse_gitconfig_value removes the quotes, escapes and trailing comment from
-// the value of a git config key, see the Syntax section of man git-config
-func parse_gitconfig_value(raw string) string {
-	raw = strings.TrimSpace(raw)
+// the value of a git config key, see the Syntax section of man git-config.
+// continued is true if raw ends with a backslash that joins the next line to it,
+// the lines of a continued value are separated by newlines in raw.
+func parse_gitconfig_value(raw string) (value string, continued bool) {
 	ans := strings.Builder{}
 	in_quotes, length := false, 0 // length excludes trailing unquoted whitespace
 	for i := 0; i < len(raw); i++ {
@@ -327,13 +330,22 @@ func parse_gitconfig_value(raw string) string {
 			length = ans.Len()
 			continue
 		case !in_quotes && (ch == '#' || ch == ';'):
-			return ans.String()[:length]
-		case !in_quotes && (ch == ' ' || ch == '\t'):
-			ans.WriteByte(ch)
+			return ans.String()[:length], false
+		case !in_quotes && (ch == ' ' || ch == '\t' || ch == '\r'):
+			if ans.Len() > 0 {
+				ans.WriteByte(ch)
+			}
 			continue
-		case ch == '\\' && i+1 < len(raw):
+		case ch == '\\':
+			if i+1 == len(raw) {
+				// as in git, whitespace before the backslash is kept
+				return ans.String(), true
+			}
 			i++
 			switch ch = raw[i]; ch {
+			case '\n':
+				length = ans.Len()
+				continue
 			case 'n':
 				ch = '\n'
 			case 't':
@@ -345,9 +357,17 @@ func parse_gitconfig_value(raw string) string {
 		ans.WriteByte(ch)
 		length = ans.Len()
 	}
-	return ans.String()[:length]
+	return ans.String()[:length], false
 }
 
+// A section header such as [name] or [name "subsection"]
+var gitconfig_section_pat = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\[[^\]"]*(?:"(?:[^"\\]|\\.)*")?\]`)
+})
+
+// The value of core.excludesfile or the default location of the global git
+// ignore file. Empty if core.excludesfile is set to the empty string. A
+// relative path is relative to the top of a git working tree.
 func get_global_gitconfig_excludesfile() (ans string) {
 	return _get_global_gitconfig_excludesfile(utils.Expanduser("~/.gitconfig"))
 }
@@ -357,41 +377,50 @@ func _get_global_gitconfig_excludesfile(home_gitconfig string) (ans string) {
 	if cfhome == "" {
 		cfhome = utils.Expanduser("~/.config")
 	}
+	is_set := false
+	const whitespace = " \t\r"
 	for _, candidate := range []string{"/etc/gitconfig", filepath.Join(cfhome, "git", "config"), home_gitconfig} {
 		if data, err := os.ReadFile(candidate); err == nil {
 			s := utils.NewLineScanner(utils.UnsafeBytesToString(data))
 			in_core := false
 			for s.Scan() {
-				line := strings.TrimSpace(s.Text())
-				if in_core {
-					if strings.HasPrefix(line, "[") {
-						in_core = line == "[core]"
-						continue
+				line := strings.TrimLeft(s.Text(), whitespace)
+				// a key or more headers can follow a header on the same line
+				for header := ""; ; {
+					if header = gitconfig_section_pat().FindString(line); header == "" {
+						break
 					}
-					if k, rest, found := strings.Cut(line, "="); found && strings.ToLower(strings.TrimSpace(k)) == `excludesfile` {
-						ans = parse_gitconfig_value(rest)
-						ans = utils.Expanduser(ans)
-						if !filepath.IsAbs(ans) {
-							if a, err := filepath.Abs(ans); err != nil {
-								ans = a
-							}
-						}
-					}
-				} else if strings.ToLower(line) == "[core]" {
-					in_core = true
+					in_core = strings.EqualFold(header, "[core]")
+					line = strings.TrimLeft(line[len(header):], whitespace)
+				}
+				if line == "" || line[0] == '#' || line[0] == ';' {
+					continue
+				}
+				key, raw, found := strings.Cut(line, "=")
+				if !found {
+					continue
+				}
+				// continuation lines are consumed for all keys, so that they
+				// are not mistaken for keys or section headers
+				value, continued := parse_gitconfig_value(raw)
+				for continued && s.Scan() {
+					raw += "\n" + s.Text()
+					value, continued = parse_gitconfig_value(raw)
+				}
+				if in_core && strings.EqualFold(strings.TrimSpace(key), "excludesfile") {
+					ans, is_set = value, true
 				}
 			}
 		}
 	}
-	if ans == "" {
-		ans = filepath.Join(cfhome, "git", "ignore")
+	if !is_set {
+		return filepath.Join(cfhome, "git", "ignore")
 	}
-	return
+	return utils.Expanduser(ans)
 }
 
-func get_global_gitignore() (ans IgnoreFile) {
-	excludesfile := get_global_gitconfig_excludesfile()
-	if data, err := os.ReadFile(excludesfile); err == nil {
+func load_gitignore_file(path string) (ans IgnoreFile) {
+	if data, err := os.ReadFile(path); err == nil {
 		q := NewGitignore()
 		if q.LoadString(utils.UnsafeBytesToString(data)) == nil {
 			ans = q

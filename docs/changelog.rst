@@ -388,6 +388,10 @@ Detailed list of changes
   of ``core.excludesfile`` in :file:`~/.gitconfig` is quoted or followed by a
   comment
 
+- choose-files kitten: Read git config files as git does when looking for
+  ``core.excludesfile``, handling comments after section headers, continued lines,
+  paths relative to the working tree and an empty value to disable the file
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

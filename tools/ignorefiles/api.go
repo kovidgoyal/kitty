@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path/filepath"
 	"sync"
 )
 
@@ -28,7 +29,22 @@ type IgnoreFile interface {
 
 func NewGitignore() IgnoreFile { return &Gitignore{} }
 
-// The global gitignore from ~/.config/git/ignore
+var global_gitconfig_excludesfile = sync.OnceValue(get_global_gitconfig_excludesfile)
+
+// The global gitignore, from core.excludesfile or ~/.config/git/ignore. nil if
+// it cannot be read or its path is relative, see RelativeGlobalGitignorePath.
 var GlobalGitignore = sync.OnceValue(func() IgnoreFile {
-	return get_global_gitignore()
+	if path := global_gitconfig_excludesfile(); filepath.IsAbs(path) {
+		return load_gitignore_file(path)
+	}
+	return nil
 })
+
+// The value of core.excludesfile if it is a relative path, otherwise empty. As
+// in git, it is relative to the top of each working tree.
+func RelativeGlobalGitignorePath() string {
+	if path := global_gitconfig_excludesfile(); !filepath.IsAbs(path) {
+		return path
+	}
+	return ""
+}
