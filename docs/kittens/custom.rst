@@ -99,6 +99,8 @@ like. For example:
 
 .. code-block:: py
 
+    import sys
+
     from kitty.boss import Boss
 
     # in main, STDIN is for the kitten process and will contain
