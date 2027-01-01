@@ -3,6 +3,8 @@
 package diff
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,5 +93,41 @@ func TestDiffColorSchemeChanges(t *testing.T) {
 		if is_dark := text() == dark; is_dark != (x == loop.DARK_COLOR_PREFERENCE) {
 			t.Fatalf("incorrect colors for: %v", x)
 		}
+	}
+}
+
+func TestChangingContextWhileDiffing(t *testing.T) {
+	use_defaults(t)
+	defer func(l *loop.Loop) { lp, light_highlight_started, dark_highlight_started = l, false, false }(lp)
+	lp, _ = loop.New()
+	create_formatters()
+	light_highlight_started, dark_highlight_started = true, true // no need for highlighting
+	h := Handler{lp: lp, async_results: make(chan AsyncResult, 8), terminal_capabilities_received: true}
+	h.screen_size = screen_size{rows: 25, columns: 120, num_lines: 24}
+	h.init_auto_scroll()
+	// must not crash before the files are collected
+	h.change_context_count(1)
+	dir, same := t.TempDir(), strings.Repeat("same\n", 20)
+	c, err := create_collection(write_file(t, dir, "left", same+"old\n"+same), write_file(t, dir, "right", same+"new\n"+same))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.collection = c
+	h.generate_diff()
+	h.change_context_count(2)
+	h.change_context_count(4)
+	var results []AsyncResult
+	for range 3 {
+		results = append(results, <-h.async_results)
+	}
+	// the results can arrive in any order
+	slices.SortFunc(results, func(a, b AsyncResult) int { return b.context_count - a.context_count })
+	for _, r := range results {
+		if err = h.handle_async_result(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := h.diff_map[dir+"/left"].all_hunks[0].left_count; n != 9 {
+		t.Fatalf("incorrect number of lines: %d", n)
 	}
 }

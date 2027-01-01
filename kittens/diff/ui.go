@@ -50,6 +50,8 @@ type AsyncResult struct {
 	collection *Collection
 	diff_map   map[string]*Patch
 	page_size  graphics.Size
+
+	context_count int // of diff_map
 }
 
 var image_collection *graphics.ImageCollection
@@ -174,7 +176,7 @@ func (self *Handler) on_capabilities_received(tc loop.TerminalCapabilities) erro
 	set_terminal_colors(self.lp)
 	self.terminal_capabilities_received = true
 	if self.diff_map != nil {
-		return self.handle_async_result(AsyncResult{rtype: DIFF, diff_map: self.diff_map})
+		return self.handle_async_result(AsyncResult{rtype: DIFF, diff_map: self.diff_map, context_count: self.current_context_count})
 	}
 	self.draw_screen()
 	return nil
@@ -223,6 +225,9 @@ func (self *Handler) initialize() {
 }
 
 func (self *Handler) generate_diff() {
+	if self.collection == nil { // will be called again when the collection is ready
+		return
+	}
 	self.diff_map = nil
 	jobs := make([]diff_job, 0, 32)
 	_ = self.collection.Apply(func(path, typ, changed_path string) error {
@@ -233,10 +238,10 @@ func (self *Handler) generate_diff() {
 		}
 		return nil
 	})
+	r := AsyncResult{rtype: DIFF, context_count: self.current_context_count}
 	go func() {
 		defer self.lp.RecoverFromPanicInGoRoutine()
-		r := AsyncResult{rtype: DIFF}
-		r.diff_map, r.err = diff(jobs, self.current_context_count)
+		r.diff_map, r.err = diff(jobs, r.context_count)
 		self.async_results <- r
 		self.lp.WakeupMainThread()
 	}()
@@ -351,6 +356,9 @@ func (self *Handler) handle_async_result(r AsyncResult) error {
 		self.highlight_all()
 		self.load_all_images()
 	case DIFF:
+		if r.context_count != self.current_context_count {
+			return nil // the diff for the current count is still being generated
+		}
 		self.diff_map = r.diff_map
 		if !self.terminal_capabilities_received {
 			return nil // on_capabilities_received() handles it
