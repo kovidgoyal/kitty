@@ -774,6 +774,16 @@ class WindowList:
                     return g
         return None
 
+    def is_last_normal_window(self, window: WindowType) -> bool:
+        "True if no normal groups remain when window is closed"
+        return len(self.groups) == 1 and len(self.groups[0]) == 1 and window in self.groups[0]
+
+    def windows_attached_to(self, window: WindowType) -> Iterator[WindowType]:
+        "The windows docked to or floating over the group of window, if window is the only one in it, as they are closed along with the group"
+        if (g := self.group_for_window(window)) is not None and len(g) == 1:
+            for attached in chain(g.docks, g.floats):
+                yield from attached
+
     def groups_to_save(
         self, os_window_docks: Iterable[WindowGroup] = (), os_window_floats: Iterable[WindowGroup] = ()
     ) -> Iterator[tuple[WindowGroup, DockScope | None]]:

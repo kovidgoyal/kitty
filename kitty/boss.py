@@ -1580,19 +1580,29 @@ class Boss:
         window = self.window_for_dispatch or self.active_window
         if window is None:
             return
-        msg = self.close_windows_with_confirmation_msg((window,), window)[0]
+        windows = self._windows_closed_with_window(window)
+        msg = self.close_windows_with_confirmation_msg(windows, window)[0]
         if not msg and not ignore_shell:
             msg = _('It is running a shell.')
         if msg:
-            msg = _('Are you sure you want to close this window?') + ' ' + msg
+            if num_attached := sum(1 for w in windows if w is not window and not w.is_kitty_popup):
+                question = ngettext(
+                    _('Are you sure you want to close this window and the docked or floating window that closes with it?'),
+                    _('Are you sure you want to close this window and the {} docked or floating windows that close with it?'),
+                    num_attached,
+                ).format(num_attached)
+            else:
+                question = _('Are you sure you want to close this window?')
+            msg = question + ' ' + msg
             self.confirm(msg, self.handle_close_window_confirmation, window.id, window=window, title=_('Close window?'))
         else:
             self.mark_window_for_close(window)
 
     def handle_close_window_confirmation(self, allowed: bool, window_id: int) -> None:
         if allowed:
-            if (w := self.window_id_map.get(window_id)) is not None:
-                w.close_confirmed = True
+            if (window := self.window_id_map.get(window_id)) is not None:
+                for w in self._windows_closed_with_window(window):
+                    w.close_confirmed = True
             self.mark_window_for_close(window_id)
 
     @ac('tab', 'Close the current tab')
@@ -1782,6 +1792,14 @@ class Boss:
             # leave room for the completions
             floating=popup_for_line(msg, extra_rows=10),
         )
+
+    def _windows_closed_with_window(self, window: Window) -> tuple[Window, ...]:
+        "The window and the docked and floating windows that are closed when it is closed"
+        if (tab := window.tabref()) is None:
+            return (window,)
+        if tab.windows.is_last_normal_window(window):
+            return self._windows_closed_with_tab(tab)
+        return window, *tab.windows.windows_attached_to(window)
 
     def _windows_closed_with_tab(self, tab: Tab) -> tuple[Window, ...]:
         # The OS window docks are not closed with the tab, unless it is the

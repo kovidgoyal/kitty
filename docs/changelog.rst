@@ -326,6 +326,9 @@ Detailed list of changes
 - Fix remote control commands, layout switching, desktop notifications and
   ``map`` with options
 
+- :ac:`close_window_with_confirmation`: Also ask about programs running in the
+  docked and floating windows that close with the window
+
 - Fix custom kittens run via a :code:`map` not having the :code:`sys` and
   :code:`os` modules available, unlike when run via :code:`kitty +kitten`
 

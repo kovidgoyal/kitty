@@ -21,7 +21,20 @@ from .base import BaseTest
 
 if TYPE_CHECKING:
     from kitty.boss import Boss
-from .docks import CELL_HEIGHT, CELL_WIDTH, DECORATION, VIEWPORT, CountingWindow, OSWindowTab, OSWindowTabManager, dock_spec, make_layout, make_windows, rect
+from .docks import (
+    CELL_HEIGHT,
+    CELL_WIDTH,
+    DECORATION,
+    VIEWPORT,
+    CountingWindow,
+    OSWindowTab,
+    OSWindowTabManager,
+    add_dock,
+    dock_spec,
+    make_layout,
+    make_windows,
+    rect,
+)
 
 
 def add_float(layout, windows, win_id, size='50%x50%', anchor='center', offset='0,0', focusable=True, owner=None, title_bar=False):
@@ -1586,6 +1599,70 @@ class TestFloats(BaseTest):
         self.ae(msg([window('kitten', True)]), ('', 0))
         # Programs in modal windows created by launch are
         self.ae(msg([window('kitten', True), window('vim')])[1], 1)
+
+    def test_close_confirmation_counts_attached_windows(self):
+        from kitty.boss import Boss
+
+        tab, q, windows = self.make_float_tab(2)
+        tabs = [tab, None]
+        tab.tab_manager_ref = lambda: tabs
+        first, second = windows
+        tab_float = self.add_tab_float(tab, 10, 'hidden=yes')
+        owned = add_float(q, windows, 11, owner=windows.groups[0])
+        dock = add_dock(q, windows, 12, owner=windows.groups[0])
+        for w in windows:
+            w.tabref = lambda: tab
+            w.is_kitty_popup = w.close_confirmed = w.has_running_program = False
+            w.child = SimpleNamespace(foreground_cmdline=[f'prog{w.id}'], background_processes=[])
+        boss = SimpleNamespace(window_for_dispatch=None, confirm=Mock(), mark_window_for_close=Mock(), window_id_map=windows.id_map)
+        for name in (
+            '_windows_closed_with_window',
+            '_windows_closed_with_tab',
+            'close_windows_with_confirmation_msg',
+            'close_window_with_confirmation',
+            'handle_close_window_confirmation',
+        ):
+            setattr(boss, name, getattr(Boss, name).__get__(boss))
+
+        def closed_with(w):
+            return {x.id for x in boss._windows_closed_with_window(w)}
+
+        self.ae(closed_with(first), {1, 11, 12})
+        self.ae(closed_with(second), {2})
+        self.ae(closed_with(tab_float), {10})
+        # A window with an overlay does not take anything with it
+        overlay = CountingWindow(13)
+        q.add_window(windows, overlay, overlay_for=first.id)
+        overlay.tabref = lambda: tab
+        self.ae((closed_with(first), closed_with(overlay)), ({1}, {13}))
+        windows.remove_window(overlay)
+
+        def confirm(w):
+            boss.confirm.reset_mock()
+            boss.mark_window_for_close.reset_mock()
+            boss.window_for_dispatch = w
+            boss.close_window_with_confirmation(ignore_shell=True)
+            return boss.confirm.call_args.args[0] if boss.confirm.called else ''
+
+        self.ae(confirm(first), '')
+        boss.mark_window_for_close.assert_called_once_with(first)
+        owned.has_running_program = True
+        msg = confirm(first)
+        self.assertIn('prog11', msg)
+        self.assertIn('the 2 docked or floating windows', msg)
+        boss.mark_window_for_close.assert_not_called()
+        self.ae(confirm(second), '')
+        boss.handle_close_window_confirmation(True, first.id)
+        self.ae({w.id for w in windows if w.close_confirmed}, {1, 11, 12})
+        # The last normal window takes the docks and floats of the tab with it
+        for w in (owned, dock, first):
+            windows.remove_window(w)
+        self.ae(closed_with(second), {2, 10})
+        self.ae(confirm(second), '')
+        tab_float.has_running_program = True
+        msg = confirm(second)
+        self.assertIn('prog10', msg)
+        self.assertIn('the docked or floating window that', msg)
 
     def test_close_confirmation_counts_background_windows(self):
         from kitty.boss import Boss
