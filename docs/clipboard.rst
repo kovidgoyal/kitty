@@ -180,6 +180,23 @@ the data, but create multiple references to it in the system clipboard. Alias
 packets can be sent anytime after the initial write packet and before the end
 of data packet.
 
+Copying and pasting files
+----------------------------
+
+Files are represented by the ``text/uri-list`` MIME type, see :rfc:`2483`. It
+contains one percent-encoded ``file://`` URL per line. Note that ``#`` and ``?``
+in file names must also be percent-encoded. On platforms where native
+applications use some other representation for files on the clipboard, such as
+macOS, the terminal *should* convert ``text/uri-list`` to and from the native
+representation, so that terminal programs need only ever use ``text/uri-list``,
+no matter what platform the terminal is running on.
+
+The URLs refer to files on the computer the terminal is running on. Terminals
+*should not* convert ``file://`` URLs whose host is some other computer, as
+native applications could then use unrelated local files that happen to have the
+same path. Programs running on a different computer than the terminal, for
+example over SSH, should therefore include the hostname in the URLs.
+
 .. _clipboard_repeated_permission:
 
 Avoiding repeated permission prompts

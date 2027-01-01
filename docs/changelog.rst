@@ -403,6 +403,10 @@ Detailed list of changes
 - choose-files kitten: Follow ``include`` and ``includeIf`` directives in git
   config files when looking for ``core.excludesfile``
 
+- macOS: Clipboard protocol: Allow programs to copy files to and paste files from
+  native applications, such as Finder, using the ``text/uri-list`` MIME type
+  (:disc:`10317`)
+
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

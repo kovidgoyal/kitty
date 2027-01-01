@@ -86,6 +86,39 @@ uti_to_mime(NSString *uti) {
     return "";
 }
 
+// Get the next URI from a text/uri-list, skipping blank lines and comments.
+// Lines are split exactly as parse_uri_list() in kitty/dnd.c does.
+static bool
+next_uri_in_list(const char **pos, const char *limit, const char **uri, size_t *uri_sz) {
+    const char *p = *pos;
+    bool found = false;
+    while (p < limit && !found) {
+        while (p < limit && (*p == '\r' || *p == '\n')) p++;
+        const char *line_start = p;
+        while (p < limit && *p != '\r' && *p != '\n') p++;
+        const char *line_end = p;
+        while (line_end > line_start && (line_end[-1] == ' ' || line_end[-1] == '\t')) line_end--;
+        if (line_end == line_start || *line_start == '#') continue;
+        *uri = line_start;
+        *uri_sz = line_end - line_start;
+        found = true;
+    }
+    *pos = p;
+    return found;
+}
+
+static NSData *
+uri_list_from_urls(NSArray<NSURL *> *urls) {
+    NSMutableArray<NSString *> *items = [NSMutableArray arrayWithCapacity:urls.count];
+    for (NSURL *url in urls) {
+        // Finder uses file reference URLs, that are meaningless to other
+        // programs. There is no path if the referenced file no longer exists.
+        NSString *uri = (url.isFileURL ? url.filePathURL : url).absoluteString;
+        if (uri) [items addObject:uri];
+    }
+    return [[items componentsJoinedByString:@"\r\n"] dataUsingEncoding:NSUTF8StringEncoding];
+}
+
 static const char *
 polymorphic_string_as_utf8(id string) {
     if (string == nil) return "(nil)";
@@ -1771,14 +1804,8 @@ send_data_available_event_on_next_event_loop_tick(GLFWid wid, const char *mime) 
 
 static void
 create_uri_list(_GLFWDropData *d, NSArray *urls) {
-    NSMutableArray<NSString *> *items = [NSMutableArray array];
-    for (NSURL *url in urls) {
-        if ([url isFileURL]) url = [url filePathURL];
-        [items addObject:url.absoluteString];
-    }
-    NSString *result = [items componentsJoinedByString:@"\r\n"];
-    debug("Drop uri-list: %s\n", [result UTF8String]);
-    NSData *data = [result dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *data = uri_list_from_urls(urls);
+    debug("Drop uri-list: %.*s\n", (int)data.length, (const char *)data.bytes);
     NSInputStream *inputStream = [NSInputStream inputStreamWithData:data];
     [inputStream open];
     d->in_progress_drop.data_map[@"text/uri-list"] = inputStream;
@@ -4058,6 +4085,23 @@ _glfwPlatformToggleFullscreen(_GLFWwindow *w, unsigned int flags) {
 
 // Clipboard {{{
 
+// On macOS native applications do not use text/uri-list. Instead there is one
+// pasteboard item per URL, of type public.file-url or public.url. So a
+// text/uri-list is converted to and from such items. When writing, the original
+// data is also stored, unmodified, using the UTI from mime_to_uti(). Its presence
+// means the pasteboard contents came from us.
+
+#define URI_LIST_MIME "text/uri-list"
+// Creating pasteboard items is slow and programs can write to the clipboard
+// without confirmation, so limit how long they can block the main thread for.
+#define MAX_PASTEBOARD_URLS 10000
+#define MAX_PASTEBOARD_URI_LIST_SIZE (4u * 1024u * 1024u)
+
+static bool
+has_verbatim_uri_list(NSPasteboard *pasteboard) {
+    return [pasteboard availableTypeFromArray:@[ mime_to_uti(URI_LIST_MIME) ]] != nil;
+}
+
 static void
 list_clipboard_mimetypes(GLFWclipboardwritedatafun write_data, void *object) {
 #define w(x)                                           \
@@ -4072,6 +4116,7 @@ list_clipboard_mimetypes(GLFWclipboardwritedatafun write_data, void *object) {
     bool ok = true;
     if (has_strings) w("text/plain");
     if (has_file_urls) w("text/local-path-list");
+    if ([pasteboard canReadObjectForClasses:@[ [NSURL class] ] options:nil]) w(URI_LIST_MIME);
     for (NSPasteboardItem *item in pasteboard.pasteboardItems) {
         for (NSPasteboardType type in item.types) {
             /* NSLog(@"%@", type); */
@@ -4088,6 +4133,15 @@ list_clipboard_mimetypes(GLFWclipboardwritedatafun write_data, void *object) {
 static void
 get_text_plain(GLFWclipboardwritedatafun write_data, void *object) {
     NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    if (has_verbatim_uri_list(pasteboard)) {
+        // The program that copied these files also chose the text to go with
+        // them, so use that text rather than the paths of the files
+        NSData *text = [[pasteboard stringForType:NSPasteboardTypeString] dataUsingEncoding:NSUTF8StringEncoding];
+        if (text.length > 0) {
+            write_data(object, text.bytes, text.length);
+            return;
+        }
+    }
     NSDictionary *options = @{NSPasteboardURLReadingFileURLsOnlyKey : @YES};
     NSArray *objs = [pasteboard readObjectsForClasses:@[ [NSURL class], [NSString class] ] options:options];
     bool found = false;
@@ -4141,6 +4195,9 @@ _glfwPlatformGetClipboard(GLFWClipboardType clipboard_type, const char *mime_typ
         NSData *data = [pasteboard dataForType:t]; // auto-released
         /* NSLog(@"data: %@", data); */
         if (data != nil && data.length > 0) { write_data(object, data.bytes, data.length); }
+    } else if (strcmp(mime_type, URI_LIST_MIME) == 0) {
+        NSData *data = uri_list_from_urls([pasteboard readObjectsForClasses:@[ [NSURL class] ] options:nil]);
+        if (data.length > 0) write_data(object, data.bytes, data.length);
     }
     GLFW_GUARD_END();
 }
@@ -4162,12 +4219,90 @@ get_clipboard_data(const _GLFWClipboardData *cd, const char *mime) {
     return ans;
 }
 
+static bool
+is_local_host(NSString *host) {
+    // Same rules as is_local_netloc() in kitty/utils.py
+    if (host.length > 1 && [host hasSuffix:@"."]) host = [host substringToIndex:host.length - 1];
+    if (host.length == 0 || [host caseInsensitiveCompare:@"localhost"] == NSOrderedSame) return true;
+    char buf[256] = {0};
+    if (gethostname(buf, sizeof(buf) - 1) != 0) return false;
+    NSString *hostname = @(buf);
+    if (hostname.length > 1 && [hostname hasSuffix:@"."]) hostname = [hostname substringToIndex:hostname.length - 1];
+    return hostname.length > 0 && [host caseInsensitiveCompare:hostname] == NSOrderedSame;
+}
+
+static bool
+add_uri_to_pasteboard_item(NSPasteboardItem *item, const char *uri, size_t uri_sz) {
+    NSString *text = [[[NSString alloc] initWithBytes:uri length:uri_sz encoding:NSUTF8StringEncoding] autorelease];
+    NSURL *url = text ? [NSURL URLWithString:text] : nil;
+    if (!url || url.scheme.length == 0) return false;
+    if (!url.isFileURL) return [item setString:url.absoluteString forType:NSPasteboardTypeURL];
+    // path is nil when it is not valid UTF-8
+    if (![url.path hasPrefix:@"/"]) return false;
+    NSURLComponents *c = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+    // A query or fragment means # or ? in the file name was not percent-encoded,
+    // without it, the URL is for a different file.
+    if (!c || c.percentEncodedQuery || c.percentEncodedFragment) return false;
+    // macOS ignores the host in file URLs, so a file on another computer would
+    // become whatever file has the same path on this one.
+    if (!is_local_host(c.host) || [c.percentEncodedPath containsString:@"%00"]) return false;
+    // Normalize to file:///path, without changing how the path is encoded
+    c.scheme = @"file";
+    c.user = nil;
+    c.password = nil;
+    c.port = nil;
+    c.host = @"";
+    NSString *ans = c.URL.absoluteString;
+    return ans && [item setString:ans forType:NSPasteboardTypeFileURL];
+}
+
+static void
+set_clipboard_with_uri_list(NSPasteboard *pasteboard) {
+    // The first item has the first URL and the data for all MIME types, since
+    // they are all representations of the same thing. The remaining URLs get an
+    // item each.
+    NSPasteboardItem *first = [[[NSPasteboardItem alloc] init] autorelease];
+    NSMutableArray<NSPasteboardItem *> *items = [NSMutableArray arrayWithObject:first];
+    NSData *uri_list = nil;
+    for (size_t i = 0; i < _glfw.clipboard.num_mime_types; i++) {
+        const char *mime = _glfw.clipboard.mime_types[i];
+        NSData *data = get_clipboard_data(&_glfw.clipboard, mime);
+        if (!data) continue;
+        [first setData:data forType:mime_to_uti(mime)];
+        if (strcmp(mime, URI_LIST_MIME) == 0) uri_list = data;
+    }
+    const char *p = uri_list.bytes, *limit = p + uri_list.length, *uri;
+    size_t uri_sz, count = 0;
+    bool too_large = uri_list.length > MAX_PASTEBOARD_URI_LIST_SIZE;
+    while (!too_large && next_uri_in_list(&p, limit, &uri, &uri_sz)) too_large = ++count > MAX_PASTEBOARD_URLS;
+    // Making only some of the URLs available would be worse than none
+    if (too_large) _glfwInputError(GLFW_PLATFORM_ERROR, "Cocoa: text/uri-list is too large, native applications will not see its contents");
+    p = too_large ? limit : uri_list.bytes;
+    bool first_has_url = false;
+    while (next_uri_in_list(&p, limit, &uri, &uri_sz)) {
+        @autoreleasepool {
+            // Unusable entries are skipped, they are still in the original data
+            NSPasteboardItem *item = first_has_url ? [[[NSPasteboardItem alloc] init] autorelease] : first;
+            if (!add_uri_to_pasteboard_item(item, uri, uri_sz)) continue;
+            if (first_has_url) [items addObject:item];
+            first_has_url = true;
+        }
+    }
+    [pasteboard clearContents];
+    if (![pasteboard writeObjects:items]) _glfwInputError(GLFW_PLATFORM_ERROR, "Cocoa: Failed to write text/uri-list to pasteboard");
+}
 
 void
 _glfwPlatformSetClipboard(GLFWClipboardType t) {
     GLFW_GUARD_BEGIN;
     if (t != GLFW_CLIPBOARD) return;
     NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    for (size_t i = 0; i < _glfw.clipboard.num_mime_types; i++) {
+        if (strcmp(_glfw.clipboard.mime_types[i], URI_LIST_MIME) == 0) {
+            set_clipboard_with_uri_list(pasteboard);
+            return;
+        }
+    }
     NSMutableArray<NSPasteboardType> *ptypes = [NSMutableArray arrayWithCapacity:_glfw.clipboard.num_mime_types]; // auto-released
     for (size_t i = 0; i < _glfw.clipboard.num_mime_types; i++) { [ptypes addObject:mime_to_uti(_glfw.clipboard.mime_types[i])]; }
     [pasteboard declareTypes:ptypes owner:nil];
@@ -4942,20 +5077,14 @@ add_uri_list_drag_items(
     const char *uri_list,
     size_t uri_list_sz,
     bool use_promises) {
-    // Lines are split and indexed exactly as parse_uri_list() in kitty/dnd.c does, so that the
+    // URIs are indexed exactly as parse_uri_list() in kitty/dnd.c does, so that the
     // indices in kitty-internal/uri-list-item-N refer to the same URIs. Invalid entries are skipped
     // rather than failing the entire drag.
-    const char *p = uri_list, *limit = uri_list + uri_list_sz;
-    size_t count = 0;
-    while (p < limit) {
-        while (p < limit && (*p == '\r' || *p == '\n')) p++;
-        const char *line_start = p;
-        while (p < limit && *p != '\r' && *p != '\n') p++;
-        const char *line_end = p;
-        while (line_end > line_start && (line_end[-1] == ' ' || line_end[-1] == '\t')) line_end--;
-        if (line_end == line_start || *line_start == '#') continue;
+    const char *p = uri_list, *limit = uri_list + uri_list_sz, *uri;
+    size_t count = 0, uri_sz;
+    while (next_uri_in_list(&p, limit, &uri, &uri_sz)) {
         const size_t idx = count++;
-        NSString *line = [[[NSString alloc] initWithBytes:line_start length:line_end - line_start encoding:NSUTF8StringEncoding] autorelease];
+        NSString *line = [[[NSString alloc] initWithBytes:uri length:uri_sz encoding:NSUTF8StringEncoding] autorelease];
         if (!line) continue;
         NSURL *url = [NSURL URLWithString:line];
         // AppKit drops relative URLs from the pasteboard, but still counts their drag images.
