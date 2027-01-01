@@ -35,6 +35,9 @@ func (self *truncate_iterator) handle_csi(csi []byte) error {
 		num_string := utils.UnsafeBytesToString(csi[:len(csi)-1])
 		n, err := strconv.Atoi(num_string)
 		if err == nil && n > 0 {
+			if self.limit_exceeded_at != nil {
+				return self.limit_exceeded_at
+			}
 			width_before_repeat := self.w.current_width
 			for ; n > 0; n-- {
 				self.w.handle_rune(self.w.prev_ch)

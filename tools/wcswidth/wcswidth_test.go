@@ -158,6 +158,7 @@ func TestTruncateEscapeCodeOffsets(t *testing.T) {
 		{"\x1b]8;;https://example.com\x07a🌷\ufe0eb", 2, "\x1b]8;;https://example.com\x07a🌷\ufe0e", 2},
 		{"\x1b]8;;https://example.com\x07a🌷b", 2, "\x1b]8;;https://example.com\x07a", 1},
 		{"a\x1b]8;;\x07\x1b]8;;\x07\x1b]8;;\x07bc", 2, "a\x1b]8;;\x07\x1b]8;;\x07\x1b]8;;\x07b", 2},
+		{"日\x1b[2b", 1, "", 0},
 	} {
 		actual, actual_width := TruncateToVisualLengthWithWidth(tc.text, tc.limit)
 		if actual != tc.expected || actual_width != tc.expected_width {
