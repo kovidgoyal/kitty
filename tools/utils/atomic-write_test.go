@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -141,6 +142,7 @@ func TestUpdateFileContents(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer original.Close()
+		skip_if_not_replaceable(t, path)
 		if err = UpdateFileContents(path, []byte("changed"), 0o640); err != nil {
 			t.Fatal(err)
 		}
@@ -154,6 +156,30 @@ func TestUpdateFileContents(t *testing.T) {
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 			return os.Chmod(dir, 0o500)
 		})
+	}
+}
+
+// For example, a default ACL on the temporary directory prevents replacing
+func skip_if_not_replaceable(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return // files are replaced even though ACLs, etc. cannot be checked
+	}
+	existing, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer existing.Close()
+	sibling, err := os.Create(path + "-sibling")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(sibling.Name())
+	defer sibling.Close()
+	if ok, err := CanReplaceFile(existing, sibling); err != nil {
+		t.Fatal(err)
+	} else if !ok {
+		t.Skip("Files in the temporary directory cannot be replaced")
 	}
 }
 

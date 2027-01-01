@@ -187,6 +187,9 @@ func CanReplaceFile(existing, staged *os.File) (bool, error) {
 	return preserved_by_replacing(existing, staged)
 }
 
+// How long write_in_place() waits for the lock, changed in tests
+var in_place_lock_timeout = 2 * time.Second
+
 // Write data to the existing regular file f, keeping everything else about it.
 // The part that extends the file is written first, so that running out of
 // space, the likeliest cause of failure, normally leaves the existing contents
@@ -194,8 +197,8 @@ func CanReplaceFile(existing, staged *os.File) (bool, error) {
 // restored if anything fails before that. Closes f on success.
 func write_in_place(f *os.File, data []byte) error {
 	// Prevent simultaneous edits of the file from being mixed together. Give up
-	// after two seconds, as some program could be keeping the file locked.
-	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	// eventually, as some program could be keeping the file locked.
+	for deadline := time.Now().Add(in_place_lock_timeout); ; time.Sleep(50 * time.Millisecond) {
 		if err := lock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB, f.Name()); !errors.Is(err, unix.EWOULDBLOCK) {
 			break // locked, or the filesystem does not support locking
 		}
@@ -229,8 +232,11 @@ func write_in_place(f *os.File, data []byte) error {
 		err = f.Truncate(int64(len(data)))
 	}
 	if err != nil {
-		_, _ = f.WriteAt(original, 0)
-		return errors.Join(err, f.Truncate(st.Size()))
+		_, werr := f.WriteAt(original, 0)
+		if rerr := errors.Join(werr, f.Truncate(st.Size())); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("restoring the old contents failed, the file may be damaged: %w", rerr))
+		}
+		return err
 	}
 	if err = f.Sync(); err != nil {
 		return err
@@ -265,11 +271,20 @@ func UpdateFileContents(path string, data []byte, perm fs.FileMode) (err error) 
 	}
 	if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() {
 		existing, err := os.OpenFile(path, os.O_RDWR, 0)
+		var busy error
+		if errors.Is(err, syscall.ETXTBSY) {
+			// A running program can be replaced, but not written to
+			busy = err
+			existing, err = os.Open(path)
+		}
 		if err != nil {
 			return err
 		}
 		defer existing.Close()
 		if err = atomic_write_file(path, bytes.NewReader(data), st.Mode().Perm(), existing); err == errCannotReplace {
+			if busy != nil {
+				return busy
+			}
 			err = write_in_place(existing, data)
 		}
 		return err

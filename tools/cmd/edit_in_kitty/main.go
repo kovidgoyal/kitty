@@ -99,7 +99,9 @@ func send_in_chunks(data string, send func(chunk_num int, chunk string)) {
 	}
 }
 
-func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallback) (exit_code int, err error) {
+// before_kill is called when a signal is received, before the process kills
+// itself with that signal
+func edit_loop(data_to_send string, before_kill func(), on_data OnDataCallback) (exit_code int, err error) {
 	lp, err := loop.New(loop.NoAlternateScreen, loop.NoRestoreColors, loop.NoMouseTracking)
 	if err != nil {
 		return
@@ -283,14 +285,10 @@ func edit_loop(data_to_send string, kill_if_signaled bool, on_data OnDataCallbac
 		return 1, tui.Canceled
 	}
 
-	ds := lp.DeathSignalName()
-	if ds != "" {
+	if lp.DeathSignalName() != "" {
 		fmt.Print(abort_msg())
-		if kill_if_signaled {
-			lp.KillIfSignalled()
-			return
-		}
-		return 1, &tui.KilledBySignal{Msg: fmt.Sprint("Killed by signal: ", ds), SignalName: ds}
+		before_kill()
+		lp.KillIfSignalled()
 	}
 	return
 }
@@ -429,7 +427,13 @@ func edit_in_kitty(path string, cmd *cli.Command, opts *Options) (exit_code int,
 	add_encoded("file_data", utils.UnsafeBytesToString(file_data))
 	fmt.Println("Waiting for editing to be completed, press Esc to abort...")
 	saver := file_saver{path: path, perm: fs.FileMode(s.Mode).Perm()}
-	exit_code, err = edit_loop(data.String(), true, saver.save)
+	// The code below does not run if a signal is received
+	report_failed_save := func() {
+		if saver.err != nil {
+			fmt.Fprintln(os.Stderr, saver.err)
+		}
+	}
+	exit_code, err = edit_loop(data.String(), report_failed_save, saver.save)
 	if saver.err != nil {
 		return 1, saver.err
 	}
