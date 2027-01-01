@@ -5,6 +5,8 @@ package choose_app
 import (
 	"fmt"
 
+	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/tui/tile_grid"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
@@ -37,92 +39,52 @@ func new_tile_geometry(icon_rows, width int) tile_geometry {
 
 var default_tile_geometry = new_tile_geometry(default_icon_rows, default_tile_width)
 
-// grid_row is either a section header or a row of tiles
-type grid_row struct {
-	header string
-	// indices into the list of matching items
-	items []int
-	// the height of a row of tiles
-	tile_height int
-}
-
-func (r grid_row) is_header() bool { return r.header != "" }
-func (r grid_row) height() int     { return utils.IfElse(r.is_header(), 1, r.tile_height) }
-
 func num_grid_columns(width int, tiles tile_geometry) int {
 	return max(1, width/tiles.width())
 }
 
 // layout_grid arranges the matching items into rows. With sections, the
 // recommended items and the others are placed in separate sections.
-func layout_grid(items []*item, with_sections bool, ncols int, tiles tile_geometry) (rows []grid_row) {
-	add_tiles := func(start, end int) {
-		for i := start; i < end; i += ncols {
-			r := grid_row{tile_height: tiles.height()}
-			for j := i; j < min(end, i+ncols); j++ {
-				r.items = append(r.items, j)
-			}
-			rows = append(rows, r)
-		}
-	}
+func layout_grid(items []*item, with_sections bool, ncols int, tiles tile_geometry) []tile_grid.Row {
 	if !with_sections {
-		add_tiles(0, len(items))
-		return
+		return tile_grid.Layout(ncols, tiles.height(), tile_grid.Section{Count: len(items)})
 	}
 	num_recommended := 0
 	for num_recommended < len(items) && items[num_recommended].recommended {
 		num_recommended++
 	}
-	if num_recommended > 0 {
-		rows = append(rows, grid_row{header: "Recommended"})
-		add_tiles(0, num_recommended)
-	}
-	if num_recommended < len(items) {
-		rows = append(rows, grid_row{header: utils.IfElse(num_recommended > 0, "Other applications", "All applications")})
-		add_tiles(num_recommended, len(items))
-	}
-	return
+	return tile_grid.Layout(
+		ncols, tiles.height(), tile_grid.Section{Header: "Recommended", Count: num_recommended},
+		tile_grid.Section{Header: utils.IfElse(num_recommended > 0, "Other applications", "All applications"), Count: len(items) - num_recommended})
 }
 
-// position_of returns the row and column of the item with the specified index
-func position_of(rows []grid_row, idx int) (row, col int) {
-	for r, gr := range rows {
-		for c, i := range gr.items {
-			if i == idx {
-				return r, c
-			}
-		}
+// The id of the smooth scroll region of the grid
+const grid_region_id = 1
+
+// The number of lines of the grid the terminal keeps on each side of the
+// smooth scroll region, enough for a row of tiles, so that it is restored
+// when changing the direction of scrolling
+const grid_region_capacity = 8
+
+// The number of lines to scroll per wheel click, when the terminal does not report it
+const grid_lines_per_click = 3
+
+// tile_at returns the index of the item whose tile is displayed at the
+// specified zero based cell, or -1
+func (h *Handler) tile_at(x, y int) int {
+	if h.in_command_mode {
+		return -1
 	}
-	return -1, -1
+	idx, _, _ := h.grid.TileAt(x, y)
+	return idx
 }
 
-// tile_row_from returns the index of the first row of tiles at or after
-// (delta > 0) or at or before (delta < 0) the specified row, or -1
-func tile_row_from(rows []grid_row, r, delta int) int {
-	for ; r >= 0 && r < len(rows); r += delta {
-		if !rows[r].is_header() {
-			return r
-		}
+// handle_grid_mouse handles scrolling the grid with the mouse, returning true
+// if the event was consumed. Must be called inside an atomic update.
+func (h *Handler) handle_grid_mouse(ev *loop.MouseEvent) bool {
+	if h.in_command_mode {
+		h.grid.StopMouse()
+		return false
 	}
-	return -1
-}
-
-// move_vertically returns the index of the item amt rows of tiles below (or
-// above if negative) the item idx, keeping the column if possible. Stops at
-// the first or last row.
-func move_vertically(rows []grid_row, idx, amt int) int {
-	r, c := position_of(rows, idx)
-	if r < 0 {
-		return idx
-	}
-	delta := utils.IfElse(amt > 0, 1, -1)
-	for range max(amt, -amt) {
-		next := tile_row_from(rows, r+delta, delta)
-		if next < 0 {
-			break
-		}
-		r = next
-	}
-	items := rows[r].items
-	return items[min(c, len(items)-1)]
+	return h.grid.HandleMouse(h.lp, ev)
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/tui/readline"
 	"github.com/kovidgoyal/kitty/tools/tui/scrolling"
+	"github.com/kovidgoyal/kitty/tools/tui/tile_grid"
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
 )
@@ -75,7 +76,6 @@ type Handler struct {
 
 	all_items []*item
 	matches   []*item
-	rows      []grid_row
 	current   int // index into matches
 	query     string
 	search_rl *readline.Readline
@@ -101,11 +101,7 @@ type Handler struct {
 	activation_token_query_id, activation_token_request_id string
 
 	screen_size loop.ScreenSize
-	// The grid as lines of cells, scrolled by the scroller, and its left edge
-	grid      grid_scroll
-	grid_left int
-	scroller  scrolling.Scroller
-	indicator scrolling.Indicator
+	grid        tile_grid.Grid
 	// Whether to scroll the current item into view after drawing the grid
 	want_current_visible bool
 	// The first error placing an icon while drawing the grid
@@ -140,8 +136,10 @@ func NewHandler(lp *loop.Loop, settings *Settings, db *AppDatabase, store *Choic
 		}
 		return icon_theme_name(h.dirs)
 	})
-	h.scroller = scrolling.Scroller{Id: grid_region_id, Capacity: grid_region_capacity, Paint: h.paint_grid_line}
-	h.indicator = scrolling.Indicator{TrackStyle: "\x1b[2m"}
+	h.grid = tile_grid.Grid{
+		Scroller:  scrolling.Scroller{Id: grid_region_id, Capacity: grid_region_capacity, Paint: h.paint_grid_line},
+		Indicator: scrolling.Indicator{TrackStyle: "\x1b[2m"}, LinesPerClick: grid_lines_per_click,
+	}
 	h.search_rl = readline.New(lp, readline.RlInit{DontMarkPrompts: true})
 	h.init_command_rl()
 	h.command_entry = new_command_entry_item()
@@ -205,8 +203,8 @@ func (h *Handler) on_escape_code(etype loop.EscapeCodeType, payload []byte) erro
 		return nil
 	}
 	if etype == loop.OSC && loop.IsSmoothScrollQueryResponse(payload) {
-		if !h.scroller.Supported() {
-			h.scroller.SetSupported()
+		if !h.grid.Scroller.Supported() {
+			h.grid.Scroller.SetSupported()
 			return h.draw_screen()
 		}
 		return nil
@@ -224,7 +222,7 @@ func (h *Handler) on_escape_code(etype loop.EscapeCodeType, payload []byte) erro
 		}
 	}
 	if etype == loop.APC {
-		if t := h.indicator.Thumb; t != nil && !t.Supported && t.IsSupportResponse(payload) {
+		if t := h.grid.Indicator.Thumb; t != nil && !t.Supported && t.IsSupportResponse(payload) {
 			// Indexed color data is supported, used for the thumb
 			t.Supported = true
 			return h.draw_screen()
@@ -261,26 +259,14 @@ func (h *Handler) set_query(q string) error {
 	}
 	h.matches = matches
 	h.current = 0
-	h.scroller.SetPosition(0)
+	h.grid.Scroller.SetPosition(0)
 	return nil
 }
 
-// grid_width is the width of the grid, which starts in the second column and
-// ends with an empty column before the scroll indicator
-func (h *Handler) grid_width() int {
-	return max(1, scroll_indicator_column(int(h.screen_size.WidthCells))-2)
-}
-
 func (h *Handler) layout() {
-	ncols := num_grid_columns(h.grid_width(), h.tiles)
-	h.rows = layout_grid(h.matches, h.query == "", ncols, h.tiles)
-	h.grid = new_grid_scroll(h.rows)
-	h.grid_left = 1 + (h.grid_width()-ncols*h.tiles.width())/2
-	top, height, x := header_height+search_bar_height, max(0, h.grid_height()), scroll_indicator_column(int(h.screen_size.WidthCells))
-	h.scroller.SetNumLines(h.grid.total)
-	// The scroll region is the grid, up to the scroll indicator
-	h.scroller.SetGeometry(0, top, x, height, int(h.screen_size.CellHeight))
-	h.indicator.SetGeometry(x, top, height, int(h.screen_size.CellWidth), int(h.screen_size.CellHeight))
+	ncols := num_grid_columns(tile_grid.AvailableWidth(int(h.screen_size.WidthCells)), h.tiles)
+	h.grid.SetRows(layout_grid(h.matches, h.query == "", ncols, h.tiles))
+	h.grid.SetGeometry(header_height+search_bar_height, h.grid_height(), ncols, h.tiles.width(), h.screen_size)
 }
 
 func (h *Handler) grid_height() int {
@@ -304,13 +290,13 @@ func (h *Handler) move(how string) {
 	case "last":
 		h.current = len(h.matches) - 1
 	case "up":
-		h.current = move_vertically(h.rows, h.current, -1)
+		h.current = tile_grid.MoveVertically(h.grid.Rows, h.current, -1)
 	case "down":
-		h.current = move_vertically(h.rows, h.current, 1)
+		h.current = tile_grid.MoveVertically(h.grid.Rows, h.current, 1)
 	case "page_up":
-		h.current = move_vertically(h.rows, h.current, -h.visible_tile_rows())
+		h.current = tile_grid.MoveVertically(h.grid.Rows, h.current, -h.visible_tile_rows())
 	case "page_down":
-		h.current = move_vertically(h.rows, h.current, h.visible_tile_rows())
+		h.current = tile_grid.MoveVertically(h.grid.Rows, h.current, h.visible_tile_rows())
 	default:
 		if n, err := strconv.Atoi(how); err == nil {
 			h.current = max(0, min(len(h.matches)-1, h.current+n))
@@ -420,9 +406,9 @@ func (h *Handler) OnInitialize() (string, error) {
 	h.lp.QuerySmoothScrolling()
 	h.text_parts.Query(h.lp)
 	h.icon_display.Initialize(h.lp)
-	h.indicator.Thumb = graphics.NewScrollThumb(h.icon_display.next_id)
+	h.grid.Indicator.Thumb = graphics.NewScrollThumb(h.icon_display.next_id)
 	h.icon_display.next_id++
-	h.indicator.Thumb.Query(h.lp)
+	h.grid.Indicator.Thumb.Query(h.lp)
 	h.load_icons()
 	if err = h.draw_screen(); err != nil {
 		return "", err
@@ -435,7 +421,7 @@ func (h *Handler) OnResize(old, new_size loop.ScreenSize) error {
 	h.screen_size = new_size
 	h.search_rl.ClearCachedScreenSize()
 	// The terminal removes smooth scroll regions when it is resized
-	h.scroller.Invalidate()
+	h.grid.Scroller.Invalidate()
 	if h.tiles.icon_rows*int(new_size.CellHeight) != h.icon_px {
 		h.load_icons()
 	}
@@ -529,9 +515,9 @@ func (h *Handler) OnWakeup() error {
 }
 
 func (h *Handler) OnFinalize() string {
-	h.scroller.Remove(h.lp)
+	h.grid.Scroller.Remove(h.lp)
 	h.icon_display.Finalize(h.lp)
-	h.indicator.Free(h.lp)
+	h.grid.Indicator.Free(h.lp)
 	return ""
 }
 
@@ -542,28 +528,11 @@ func (h *Handler) OnFinalize() string {
 func (h *Handler) styled(style, text string) string { return h.lp.SprintStyled(style, text) }
 
 // update_pointer_shape sets the shape of the mouse pointer, which is at the
-// specified zero based cell, for the grid and the scroll indicator. Elsewhere
-// it is set by the mouse state for the cell regions.
+// specified zero based cell, for the grid. Elsewhere it is set by the mouse
+// state for the cell regions.
 func (h *Handler) update_pointer_shape(x, y int) {
-	ps := loop.DEFAULT_POINTER
-	switch {
-	case h.indicator.Dragging:
-		ps = loop.GRABBING_POINTER
-	case h.indicator.Hovering:
-		ps = loop.GRAB_POINTER
-	case h.tile_at(x, y) > -1:
-		ps = loop.POINTER_POINTER
-	default:
-		if !h.in_grid(x, y) {
-			// Over the cell regions, if any
-			return
-		}
-	}
-	if ps == loop.DEFAULT_POINTER {
-		h.lp.ClearPointerShapes()
-	} else if cur, has := h.lp.CurrentPointerShape(); !has || cur != ps {
-		h.lp.PopPointerShape()
-		h.lp.PushPointerShape(ps)
+	if !h.in_command_mode {
+		h.grid.UpdatePointerShape(h.lp, x, y)
 	}
 }
 
@@ -584,10 +553,10 @@ func (h *Handler) draw_screen() (err error) {
 	if h.in_command_mode {
 		h.icon_display.FinishRender(lp) // removes all icons
 		// The command screen is drawn over the grid
-		h.scroller.Remove(lp)
-		h.indicator.Dragging, h.indicator.Hovering = false, false
-		if h.indicator.Thumb != nil {
-			h.indicator.Thumb.Hide(lp)
+		h.grid.Scroller.Remove(lp)
+		h.grid.StopMouse()
+		if h.grid.Indicator.Thumb != nil {
+			h.grid.Indicator.Thumb.Hide(lp)
 		}
 		h.draw_command_screen()
 		h.mouse_state.UpdateHoveredIds()
@@ -600,7 +569,7 @@ func (h *Handler) draw_screen() (err error) {
 		return err
 	}
 	h.icon_display.FinishRender(lp)
-	h.draw_scroll_indicator()
+	h.grid.DrawIndicator(h.lp)
 	h.draw_footer()
 	h.mouse_state.UpdateHoveredIds()
 	h.mouse_state.ApplyHoverStyles(lp)
@@ -646,32 +615,6 @@ func sanitize(text string) string {
 	}, text)
 }
 
-func (h *Handler) draw_frame(x, y, width, height int, style string) {
-	for i := range height {
-		h.draw_frame_line(x, y+i, width, height, i, style)
-	}
-}
-
-// draw_frame_line draws line i of a frame of the specified height, in the
-// zero based row y
-func (h *Handler) draw_frame_line(x, y, width, height, i int, style string) {
-	lp := h.lp
-	pre, post, _ := strings.Cut(h.styled(style, " "), " ")
-	lp.QueueWriteString(pre)
-	lp.MoveCursorTo(x+1, y+1)
-	switch i {
-	case 0:
-		lp.QueueWriteString("╭" + strings.Repeat("─", width-2) + "╮")
-	case height - 1:
-		lp.QueueWriteString("╰" + strings.Repeat("─", width-2) + "╯")
-	default:
-		lp.QueueWriteString("│")
-		lp.MoveCursorHorizontally(width - 2)
-		lp.QueueWriteString("│")
-	}
-	lp.QueueWriteString(post)
-}
-
 func (h *Handler) draw_controls(y int) (width int) {
 	remember := utils.IfElse(h.remember, "󰄲 ", "󰄱 ") + "remember"
 	command := "\uf489 command"
@@ -696,19 +639,9 @@ func (h *Handler) draw_search_bar(y int) {
 	if width < 8 {
 		return
 	}
-	h.draw_frame(0, y, width, search_bar_height, "")
+	tui.DrawFrame(h.lp, 0, y, width, search_bar_height, "")
 	h.lp.MoveCursorTo(3, y+2)
-	// The text is drawn at double size, so only half the width is available,
-	// and one cell is reserved for the cursor at the end of the text
-	available := (width-4)/2 - 1
-	before, after := h.search_rl.TextBeforeCursor(), h.search_rl.TextAfterCursor()
-	for wcswidth.Stringwidth(before) > available {
-		g := wcswidth.SplitIntoGraphemes(before)
-		before = strings.Join(g[1:], "")
-	}
-	after = wcswidth.TruncateToVisualLength(after, max(0, available-wcswidth.Stringwidth(before)))
-	h.lp.DrawSizedText(before+after+" ", loop.SizedText{Scale: 2})
-	h.lp.MoveCursorHorizontally(-2 * (wcswidth.Stringwidth(after) + 1))
+	tui.DrawLargeInput(h.lp, h.search_rl.TextBeforeCursor(), h.search_rl.TextAfterCursor(), width-4)
 }
 
 // wrapped_line is a line of a wrapped name as a range of runes
@@ -786,7 +719,7 @@ func (h *Handler) draw_tile_line(it *item, idx, x, y, k, row int, with_placehold
 	lp := h.lp
 	t := h.tiles
 	if idx == h.current {
-		h.draw_frame_line(x, y, t.width(), t.height(), k, accent_style)
+		tui.DrawFrameLine(h.lp, x, y, t.width(), t.height(), k, accent_style)
 	}
 	if ik := k - 1; ik >= 0 && ik < t.icon_rows {
 		if with_placeholder {
@@ -921,8 +854,8 @@ func (h *Handler) draw_scaled_icon_line(it *item, x, y, ik int) {
 	if h.text_parts.Supported {
 		spec.Part_y, spec.Part_rows = ik, 1
 	} else {
-		top := h.scroller.Top()
-		if y -= ik; y < top || y+t.icon_rows > top+h.scroller.Height() {
+		top := h.grid.Scroller.Top()
+		if y -= ik; y < top || y+t.icon_rows > top+h.grid.Scroller.Height() {
 			return
 		}
 	}
@@ -941,14 +874,14 @@ func (h *Handler) draw_scaled_icon_line(it *item, x, y, ik int) {
 // placeholder_columns returns the zero based columns [start, end) of the
 // parts of placeholders and glyphs drawn in the specified line of the
 // specified row of the grid, those of the tiles whose with_placeholder is true
-func (h *Handler) placeholder_columns(gr grid_row, k int, with_placeholder []bool) (ans [][2]int) {
+func (h *Handler) placeholder_columns(gr tile_grid.Row, k int, with_placeholder []bool) (ans [][2]int) {
 	t := h.tiles
 	if !h.text_parts.Supported || k < 1 || k > t.icon_rows {
 		return
 	}
-	for c, idx := range gr.items {
+	for c, idx := range gr.Items {
 		if with_placeholder[c] {
-			if _, width, left, _, ok := h.scaled_icon_layout(h.matches[idx], h.grid_left+c*t.width()); ok {
+			if _, width, left, _, ok := h.scaled_icon_layout(h.matches[idx], h.grid.Left+c*t.width()); ok {
 				ans = append(ans, [2]int{left, left + t.icon_rows*width})
 			}
 		}
@@ -961,8 +894,8 @@ func (h *Handler) placeholder_columns(gr grid_row, k int, with_placeholder []boo
 // and to draw lines again
 func (h *Handler) paint_grid_line(row, line int) {
 	lp := h.lp
-	y := h.scroller.Top() + row
-	left, right := h.scroller.Left(), h.scroller.Left()+h.scroller.Width()
+	y := h.grid.Scroller.Top() + row
+	left, right := h.grid.Scroller.Left(), h.grid.Scroller.Left()+h.grid.Scroller.Width()
 	lp.QueueWriteString("\x1b[m")
 	erase := func(start, end int) {
 		if end > start {
@@ -970,20 +903,20 @@ func (h *Handler) paint_grid_line(row, line int) {
 			lp.QueueWriteString(fmt.Sprintf("\x1b[%dX", end-start))
 		}
 	}
-	r, k := h.grid.row_at(line)
-	if r < 0 || r >= len(h.rows) || h.rows[r].is_header() {
+	r, k := h.grid.RowAt(line)
+	if r < 0 || h.grid.Rows[r].IsHeader() {
 		// Erase the row, except for the scroll indicator, outside the scroll region
 		erase(left, right)
-		if r >= 0 && r < len(h.rows) {
-			lp.MoveCursorTo(h.grid_left+3, y+1)
-			lp.QueueWriteString(h.styled(section_style, h.rows[r].header))
+		if r >= 0 {
+			lp.MoveCursorTo(h.grid.Left+3, y+1)
+			lp.QueueWriteString(h.styled(section_style, h.grid.Rows[r].Header))
 		}
 		return
 	}
-	gr := h.rows[r]
+	gr := h.grid.Rows[r]
 	// Whether the icon is drawn as scaled text, a glyph or a placeholder
-	with_placeholder := make([]bool, len(gr.items))
-	for c, idx := range gr.items {
+	with_placeholder := make([]bool, len(gr.Items))
+	for c, idx := range gr.Items {
 		_, kind := h.icon_for(h.matches[idx])
 		with_placeholder[c] = kind != image_icon
 	}
@@ -997,8 +930,8 @@ func (h *Handler) paint_grid_line(row, line int) {
 		pos = max(pos, cols[1])
 	}
 	erase(pos, right)
-	for c, idx := range gr.items {
-		h.draw_tile_line(h.matches[idx], idx, h.grid_left+c*h.tiles.width(), y, k, row, with_placeholder[c])
+	for c, idx := range gr.Items {
+		h.draw_tile_line(h.matches[idx], idx, h.grid.Left+c*h.tiles.width(), y, k, row, with_placeholder[c])
 	}
 }
 
@@ -1007,13 +940,13 @@ func (h *Handler) draw_grid() error {
 		return nil
 	}
 	h.paint_err = nil
-	h.scroller.Draw(h.lp)
+	h.grid.Scroller.Draw(h.lp)
 	if h.want_current_visible {
 		h.want_current_visible = false
-		h.ensure_current_visible()
+		h.grid.EnsureVisible(h.lp, h.current)
 	}
 	if len(h.matches) == 0 {
-		h.lp.MoveCursorTo(3, h.scroller.Top()+2)
+		h.lp.MoveCursorTo(3, h.grid.Scroller.Top()+2)
 		h.lp.QueueWriteString("No applications found")
 	}
 	return h.paint_err

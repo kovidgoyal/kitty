@@ -11,6 +11,7 @@ import (
 	"github.com/kovidgoyal/kitty/tools/fzf"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/tui/readline"
+	"github.com/kovidgoyal/kitty/tools/tui/tile_grid"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
@@ -138,9 +139,9 @@ func TestChooserGrid(t *testing.T) {
 	}
 	var actual []r
 	for _, x := range rows {
-		actual = append(actual, r{x.header, x.items})
-		if x.height() != utils.IfElse(x.is_header(), 1, default_tile_geometry.height()) {
-			t.Fatalf("Incorrect row height: %d", x.height())
+		actual = append(actual, r{x.Header, x.Items})
+		if x.Height() != utils.IfElse(x.IsHeader(), 1, default_tile_geometry.height()) {
+			t.Fatalf("Incorrect row height: %d", x.Height())
 		}
 	}
 	if diff := cmp.Diff([]r{{"Recommended", nil}, {"", []int{0, 1}}, {"Other applications", nil}, {"", []int{2, 3, 4}}, {"", []int{5, 6}}}, actual); diff != "" {
@@ -149,16 +150,8 @@ func TestChooserGrid(t *testing.T) {
 	if n := len(layout_grid(items, false, 3, default_tile_geometry)); n != 3 {
 		t.Fatalf("Incorrect number of rows without sections: %d", n)
 	}
-	if rows := layout_grid(items[2:], true, 3, default_tile_geometry); rows[0].header != "All applications" {
+	if rows := layout_grid(items[2:], true, 3, default_tile_geometry); rows[0].Header != "All applications" {
 		t.Fatalf("Incorrect header with no recommendations: %#v", rows[0])
-	}
-	for _, tc := range []struct{ idx, amt, expected int }{
-		{0, 1, 2}, {1, 1, 3}, {2, -1, 0}, {4, -1, 1}, {4, 1, 6}, {3, 1, 6}, {2, 1, 5},
-		{0, 10, 5}, {6, -10, 1}, {0, -1, 0}, {6, 1, 6},
-	} {
-		if actual := move_vertically(rows, tc.idx, tc.amt); actual != tc.expected {
-			t.Errorf("Moving %d from %d gave %d instead of %d", tc.amt, tc.idx, actual, tc.expected)
-		}
 	}
 	if num_grid_columns(5, default_tile_geometry) != 1 || num_grid_columns(default_tile_geometry.width()*3+1, default_tile_geometry) != 3 {
 		t.Fatalf("Incorrect number of grid columns")
@@ -257,35 +250,6 @@ func TestCommandCompleter(t *testing.T) {
 	}
 }
 
-func TestGridScroll(t *testing.T) {
-	// A header and 4 rows of tiles, of total height 1 + 4*7 = 29
-	rows := []grid_row{{header: "H"}, {items: []int{0}, tile_height: 7}, {items: []int{1}, tile_height: 7}, {items: []int{2}, tile_height: 7}, {items: []int{3}, tile_height: 7}}
-	g := new_grid_scroll(rows)
-	if diff := cmp.Diff([]int{0, 1, 8, 15, 22}, g.offsets); diff != "" || g.total != 29 {
-		t.Fatalf("Incorrect offsets: %d\n%s", g.total, diff)
-	}
-	for line, expected := range map[int][2]int{-1: {-1, 0}, 0: {0, 0}, 1: {1, 0}, 7: {1, 6}, 8: {2, 0}, 28: {4, 6}, 29: {-1, 0}} {
-		if r, k := g.row_at(line); r != expected[0] || k != expected[1] {
-			t.Fatalf("Incorrect row for line %d: (%d, %d) != %v", line, r, k, expected)
-		}
-	}
-	if r, _ := new_grid_scroll(nil).row_at(0); r != -1 {
-		t.Fatalf("Empty grid has a row")
-	}
-	// Scrolling a row into view
-	for _, tc := range []struct{ top, bottom, pos, viewport, expected int }{
-		{10, 17, 5, 15, -1},
-		{10, 17, 12, 15, 10},
-		{10, 17, 0, 15, 2},
-		// Rows taller than the viewport show their top
-		{10, 30, 0, 15, 10},
-	} {
-		if got := target_for_row(tc.top, tc.bottom, tc.pos, tc.viewport); got != tc.expected {
-			t.Fatalf("Incorrect scroll target for %v: %d", tc, got)
-		}
-	}
-}
-
 func TestTileSize(t *testing.T) {
 	for _, tc := range []struct {
 		icon_size, tile_width string
@@ -324,7 +288,7 @@ func TestActivationTokenIds(t *testing.T) {
 
 func TestPlaceholderLayout(t *testing.T) {
 	tiles := new_tile_geometry(3, 16)
-	h := &Handler{tiles: tiles, grid_left: 2}
+	h := &Handler{tiles: tiles, grid: tile_grid.Grid{Left: 2}}
 	h.matches = []*item{
 		{entry: &DesktopEntry{Name: "alpha"}, choice: Choice{DesktopID: "a.desktop"}},
 		{entry: &DesktopEntry{Name: "bravo"}, choice: Choice{DesktopID: "b.desktop"}},
@@ -346,7 +310,7 @@ func TestPlaceholderLayout(t *testing.T) {
 
 	// The columns of the parts of placeholders, which are not erased when
 	// drawing a line of the grid, as that would erase the whole placeholder
-	gr := grid_row{items: []int{0, 1, 2}, tile_height: tiles.height()}
+	gr := tile_grid.Row{Items: []int{0, 1, 2}, TileHeight: tiles.height()}
 	with_placeholder := []bool{true, false, true}
 	if cols := h.placeholder_columns(gr, 1, with_placeholder); cols != nil {
 		t.Fatalf("Placeholder columns without support for drawing parts: %v", cols)
@@ -354,7 +318,7 @@ func TestPlaceholderLayout(t *testing.T) {
 	h.text_parts.Supported = true
 	expected := [][2]int{}
 	for _, c := range []int{0, 2} {
-		_, _, left, _ := h.placeholder_layout(h.matches[c], h.grid_left+c*tiles.width())
+		_, _, left, _ := h.placeholder_layout(h.matches[c], h.grid.Left+c*tiles.width())
 		expected = append(expected, [2]int{left, left + 3})
 	}
 	for k := range tiles.height() {

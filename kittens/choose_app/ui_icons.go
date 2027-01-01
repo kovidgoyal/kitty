@@ -434,41 +434,10 @@ func (d *icon_display) Place(lp *loop.Loop, ii icon_info, placement_id uint32, x
 	if err != nil {
 		return err
 	}
-	cw, ch := max(1, int(sz.CellWidth)), max(1, int(sz.CellHeight))
-	box_w, box_h := width_cells*cw, height_cells*ch
-	// The top of the part of the box that is drawn, in pixels
-	visible_top := skip_rows * ch
 	gc := d.new_command()
 	gc.SetAction(graphics.GRT_action_display).SetImageId(id).SetPlacementId(placement_id).SetCursorMovement(graphics.GRT_cursor_static).SetQuiet(graphics.GRT_quiet_silent)
-	// The terminal scales the image to exactly fill the specified number of
-	// rows or columns, preserving the aspect ratio when only one is
-	// specified. When part of the image is not drawn, only the rest of it
-	// is placed, using a source rectangle.
-	if ii.width*box_h <= ii.height*box_w {
-		// fills the height, center horizontally
-		left := (box_w - ii.width*box_h/ii.height) / 2
-		x += left / cw
-		gc.SetXOffset(uint64(left % cw))
-		if skip_rows > 0 {
-			src_top := visible_top * ii.height / box_h
-			gc.SetTopEdge(uint64(src_top)).SetHeight(uint64(ii.height - src_top))
-			y += skip_rows
-		}
-		gc.SetRows(uint64(height_cells - skip_rows))
-	} else {
-		// fills the width, center vertically
-		height := ii.height * box_w / ii.width
-		top := (box_h - height) / 2
-		if top >= visible_top {
-			y += top / ch
-			gc.SetYOffset(uint64(top % ch))
-		} else {
-			src_top := (visible_top - top) * ii.height / max(1, height)
-			gc.SetTopEdge(uint64(src_top)).SetHeight(uint64(max(1, ii.height-src_top)))
-			y += skip_rows
-		}
-		gc.SetColumns(uint64(width_cells))
-	}
+	dx, dy := gc.FitInBox(ii.width, ii.height, width_cells, height_cells, skip_rows, int(sz.CellWidth), int(sz.CellHeight))
+	x, y = x+dx, y+dy
 	lp.MoveCursorTo(x+1, y+1)
 	if err = gc.WriteWithPayloadToLoop(lp, nil); err != nil {
 		return err
