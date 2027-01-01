@@ -25,7 +25,21 @@ func NewLRUCache[K comparable, V any](max_size int) *LRUCache[K, V] {
 func (self *LRUCache[K, V]) Clear() {
 	self.lock.Lock()
 	clear(self.data)
+	self.lru.Init()
 	self.lock.Unlock()
+}
+
+func (self *LRUCache[K, V]) store_locked(key K, val V) {
+	if _, exists := self.data[key]; exists {
+		self.data[key] = val
+		return
+	}
+	self.data[key] = val
+	self.lru.PushFront(key)
+	if self.max_size > 0 && self.lru.Len() > self.max_size {
+		k := self.lru.Remove(self.lru.Back())
+		delete(self.data, k.(K))
+	}
 }
 
 func (self *LRUCache[K, V]) Get(key K) (ans V, found bool) {
@@ -37,7 +51,7 @@ func (self *LRUCache[K, V]) Get(key K) (ans V, found bool) {
 
 func (self *LRUCache[K, V]) Set(key K, val V) {
 	self.lock.Lock()
-	self.data[key] = val
+	self.store_locked(key, val)
 	self.lock.Unlock()
 }
 
@@ -51,12 +65,7 @@ func (self *LRUCache[K, V]) GetOrCreate(key K, create func(key K) (V, error)) (V
 	ans, err := create(key)
 	if err == nil {
 		self.lock.Lock()
-		self.data[key] = ans
-		self.lru.PushFront(key)
-		if self.max_size > 0 && self.lru.Len() > self.max_size {
-			k := self.lru.Remove(self.lru.Back())
-			delete(self.data, k.(K))
-		}
+		self.store_locked(key, ans)
 		self.lock.Unlock()
 	}
 	return ans, err
@@ -71,7 +80,7 @@ func (self *LRUCache[K, V]) MustGetOrCreate(key K, create func(key K) V) V {
 	}
 	ans = create(key)
 	self.lock.Lock()
-	self.data[key] = ans
+	self.store_locked(key, ans)
 	self.lock.Unlock()
 	return ans
 }
